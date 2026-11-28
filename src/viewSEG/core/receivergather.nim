@@ -8,6 +8,11 @@
 ## never names a station), and the trace's component. A file with several such traces gives
 ## all of them, in file order.
 ##
+## The component asked for is the trace's own. The two formats number a sensor differently
+## (SEG-D sensor type 1, 2, 3, 4; SEG-Y code 11, 12, 14, 13: hydrophone, vertical, inline,
+## crossline): those are one component (`sensorKey`), and a trace that states none is taken
+## when one is asked for; the sentence counts both. A file with traces at the station but
+## of another component is named with that component, not counted as having none.##
 ## Each file is read with its default reading, as the recorded fold reads it. The survey that
 ## places the traces is the one the recorded fold uses: the survey files loaded on the map, in
 ## a project and outside one (`GatherAsk.relations` and `stations`; the job lays them out as
@@ -46,7 +51,7 @@ import std/[algorithm, atomics, math, os, sets, strutils, times]
 import parseSEG
 import parseSEG/model/traceindex # (`mindex`: the keys of the new file are set below)
 import processSEG/core/rows
-import filejobs, filesystem, inbox, itempool, jobs, join, session, stationmoves, survey,
+import components, filejobs, filesystem, inbox, itempool, jobs, join, session, stationmoves, survey,
   surveyjobs, threads
 
 const
@@ -95,12 +100,19 @@ type
     keys: TraceKeys
     samples: seq[float32]
 
+  ComponentMatch = enum
+    cmNo       ## another component
+    cmSame     ## the component asked for
+    cmRenamed  ## the same sensor under the other format's number
+    cmUnstated ## the trace states no component, the one asked for does
+
   GatherPart = object
     ## What reading one file came to. `skip`: why it gave nothing, "" when it gave traces.
-    ## `stopped`: the file was not opened, the gather being full.
-    skip: string
+    ## `stopped`: the file was not opened, the gather being full. `elsewhere`: the first
+    ## component of a trace at the station that is not the one asked for ("" when none).
+    skip, elsewhere: string
     stopped: bool
-    killed: int
+    killed, renamed, unstated: int
     traces: seq[GatherTrace]
 
   GatherItems = object
@@ -124,6 +136,7 @@ type
     absent, unreadable: int ## files with no trace at the station, files that could not be read
     others: seq[string]     ## sentences of the files left out for another reason
     padded, cut, mismatched, notAdded, shifted, lostEnds, killed, twice: int
+    renamed, unstated: int  ## traces taken under the other format's component, or with none
     capped: string
     maxTraces: int
     maxBytes: int64
@@ -145,6 +158,25 @@ func gatherTitle*(line, point: float64): string =
 func plural(n: int; word: string): string = $n & " " & word & (if n == 1: "" else: "s")
 
 func sameNumber(a, b: float64): bool {.inline.} = abs(a - b) < 0.005
+
+func sensorKey(code: uint8): uint8 =
+  ## `code` with the SEG-D sensor type (1, 2, 3, 4) and the SEG-Y identification code of the
+  ## same sensor (11, 12, 14, 13) given one number; any other code is its own.
+  case code
+  of 1, 11: 1
+  of 2, 12: 2
+  of 3, 14: 3
+  of 4, 13: 4
+  else: code
+
+func matchComponent(have: uint8; want: int): ComponentMatch =
+  ## Whether a trace of component `have` is the component `want` (not `AnyComponent`). A
+  ## SEG-D sensor type and a SEG-Y code for the same sensor are the same component; a trace
+  ## that states none is taken when one is asked for (its file does not say, the other does).
+  if int(have) == want: cmSame
+  elif have != 0 and want > 0 and sensorKey(have) == sensorKey(uint8(want)): cmRenamed
+  elif have == 0 and want > 0: cmUnstated
+  else: cmNo
 
 proc openKeys(path, cacheDir: string; it: ItemContext): Session =
   ## The file at `path`, keys only, closed by the caller. A current index cache in `cacheDir`
@@ -195,12 +227,18 @@ proc readStation(it: ItemContext; a: ptr GatherItems; k: int): GatherPart {.nimc
             if (t + j) mod CancelEvery == 0: it.checkCancelled()
             template key: untyped = keys[j]
             if key.status != tsAuxiliary and sameNumber(key.rcvLine, line) and
-                sameNumber(key.rcvPoint, point) and
-                (component == AnyComponent or int(key.component) == component):
-              if ask.files[k].kills.binarySearch(t + j) >= 0: inc result.killed
+                sameNumber(key.rcvPoint, point):
+              let have = componentOf(key)
+              let m = if component == AnyComponent: cmSame else: matchComponent(have, component)
+              if m == cmNo:
+                if result.elsewhere.len == 0:
+                  result.elsewhere = if have == 0: "no component" else: "component " & $have
+              elif ask.files[k].kills.binarySearch(t + j) >= 0: inc result.killed
               else:
                 at.add t + j
                 result.traces.add GatherTrace(keys: key)
+                if m == cmRenamed: inc result.renamed
+                elif m == cmUnstated: inc result.unstated
           t += m
         var bytes = 0'i64
         for i, trace in at:
@@ -259,7 +297,11 @@ proc add(c: var Collected; path: string; part: sink GatherPart) =
     c.others.add path.extractFilename & " (" & part.skip & ")"
   else:
     c.killed += part.killed
-    if part.traces.len == 0: inc c.absent
+    if part.traces.len == 0 and part.elsewhere.len > 0:
+      inc c.unreadable
+      c.others.add path.extractFilename & " (at the station it has " & part.elsewhere &
+        ", not the one asked for)"
+    elif part.traces.len == 0: inc c.absent
     elif c.capped.len > 0: inc c.notAdded
     else:
       var named = false
@@ -310,7 +352,10 @@ proc add(c: var Collected; path: string; part: sink GatherPart) =
             c.rows.add GatherRow(keys: t.keys, samples: move t.samples, file: file,
               order: c.rows.len)
             inc added
-      if added > 0: c.paths.add path
+      if added > 0:
+        c.paths.add path
+        c.renamed += part.renamed
+        c.unstated += part.unstated
 
 func sentence(c: Collected; ask: GatherAsk; kept, listed: int): string =
   ## What the gather came to, in plain words.
@@ -336,6 +381,15 @@ func sentence(c: Collected; ask: GatherAsk; kept, listed: int): string =
     if c.others.len > MaxNamed:
       result.add ", and " & plural(c.others.len - MaxNamed, "more file") & "."
     else: result.add "."
+  if ask.component != AnyComponent and (c.renamed > 0 or c.unstated > 0):
+    if c.renamed > 0:
+      result.add " " & plural(c.renamed, "trace") & " of another format number" &
+        (if c.renamed == 1: "s" else: "") & " the same sensor differently and " &
+        (if c.renamed == 1: "was" else: "were") & " taken as component " & $ask.component & "."
+    if c.unstated > 0:
+      result.add " " & plural(c.unstated, "trace") & " state" &
+        (if c.unstated == 1: "s" else: "") & " no component and " &
+        (if c.unstated == 1: "was" else: "were") & " taken as component " & $ask.component & "."
   if c.padded > 0 or c.cut > 0:
     result.add " The gather has " & plural(c.length, "sample") & " per trace, as the first " &
       "file has:"

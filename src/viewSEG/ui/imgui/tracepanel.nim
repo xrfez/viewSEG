@@ -1919,7 +1919,7 @@ func receiverGatherCommand(st: AppState; under: int; keys: Option[TraceKeys]): C
   if keys.isSome:
     result.gatherLine = keys.get.rcvLine
     result.gatherPoint = keys.get.rcvPoint
-    result.gatherComponent = int(keys.get.component)
+    result.gatherComponent = int(componentOf(keys.get))
 
 proc drawTraceMenu(tp: var TracePanelUi; st: AppState; k: int; marks: var Marks;
     res: var PanelOutput) =

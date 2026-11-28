@@ -25,10 +25,17 @@
 ## - The gather's key reaches no file system call, a reopen is refused, a station move leaves
 ##   its keys alone, and replacing it says it was closed.
 ##
+## - SEG-Y and SEG-D files of the vibroseis sample listed together give the traces of both
+##   formats at a station, asked from a trace of either (the SEG-Y code 12 and the SEG-D
+##   sensor type 2 are one sensor, and the sentence says so); a trace that states no component
+##   is taken when one is asked for, and a file at the station with another component is named.
+##
 ## - A project survey being updated while one is loaded refuses the command with its own
 ##   sentence; a survey that failed to load gets the same note as one never loaded.
 ##
-## Seen to fail: with the project-survey update not told apart, "surveyUpdating" found the loading sentence; with the refusal on `projectSurveyLoading` back, a cancelled project survey load
+## Seen to fail: with the sensor numbers of the two formats not tied, the SEG-Y trace's gather
+## held 6 SEG-Y traces and no SEG-D one ("6 files have no trace at the station"); with the
+## project-survey update not told apart, "surveyUpdating" found the loading sentence; with the refusal on `projectSurveyLoading` back, a cancelled project survey load
 ## refused the gather for good; with the window test taken out, "b-far.sgy" came as a trace of zeros; with the
 ## refusal in `editTraces` taken out, "an edit is refused" failed on
 ## the first edit; with the sort by record time left out, trace 0 was the first file's, not
@@ -152,6 +159,12 @@ proc gatherSamples(s: Session; trace: int): seq[float32] =
   let block1 = s.filePtr[].readTraces([trace], 0 ..< Samples, log)
   result = newSeq[float32](Samples)
   for i in 0 ..< Samples: result[i] = block1[0, i]
+
+proc traceKeysOf(path: string; index: int): TraceKeys =
+  ## The keys of trace `index` of the file at `path`.
+  var f = openSeismic(path, keys = true)
+  result = f.index.keys[index]
+  f.close()
 
 proc sayings(st: AppState; word: string): int =
   for e in st.log:
@@ -412,7 +425,7 @@ proc main*() =
       doAssert "c-frac.sgy (starts 1 ms from the gather's start, not a whole number of " &
         "samples)" in said, said
       doAssert "0-nointerval.sgy (sample interval not given)" in said and
-        "e-comp.sgd" notin said, said
+        "e-comp.sgd (at the station it has component 2, not the one asked for)" in said, said
       # any component takes e-comp's trace too, in file order
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: d2 / "a.sgy")
       doAssert st.settle(st.sessions.len == 1 and not st.sessions[0].gathered)
@@ -424,8 +437,18 @@ proc main*() =
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: d2 / "a.sgy")
       doAssert st.settle(st.sessions.len == 1 and not st.sessions[0].gathered)
       st.ask(component = 7)
-      doAssert st.settle(st.jobs.active.len == 0 and
-        "No listed file holds receiver station 100/105 (component 7)" in st.lastSaid), st.lastSaid
+      doAssert st.settle(st.jobs.active.len == 0 and st.sessions.len == 1 and
+        st.sessions[0].gathered), st.lastSaid
+      # the files that state no component are taken and say so; the one that states another
+      # is named
+      doAssert st.sessions[0].len == 3 and d2 / "e-comp.sgd" notin st.sessions[0].gatherSources,
+        st.lastSaid
+      doAssert "3 traces state no component and were taken as component 7" in st.lastSaid and
+        "e-comp.sgd (at the station it has component 2, not the one asked for)" in st.lastSaid,
+        st.lastSaid
+
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: d2 / "a.sgy")
+      doAssert st.settle(st.sessions.len == 1 and not st.sessions[0].gathered)
 
     block outsideWindow:
       # a trace that starts so far away that none of its samples is in the gather's window is
@@ -591,6 +614,50 @@ proc main*() =
         "No listed file holds receiver station 100/105" in bad.lastSaid), bad.lastSaid
       doAssert "The project's survey is not loaded" in bad.lastSaid, bad.lastSaid
       bad.shutdown()
+    block mixedFormats:
+      # SEG-Y and SEG-D files of the vibroseis sample, listed together: a station both record
+      # gathers the traces of both formats, whichever format the asked trace is from
+      let shots = currentSourcePath.parentDir.parentDir / "samples" / "vibroseis" / "shots"
+      let survey = currentSourcePath.parentDir.parentDir / "samples" / "vibroseis" / "survey"
+      let mixed = fx.dir / "mixed"
+      createDir(mixed)
+      for kind, p in walkDir(shots):
+        if p.endsWith(".sgy") or p.endsWith(".sgd"): copyFile(p, mixed / p.extractFilename)
+      var mx = initAppState()
+      mx.rememberFilesIn(fx.dir / "config6")
+      mx.apply Command(kind: ckShowFile, panel: MainPanel, path: mixed / "ffid_101.sgy")
+      doAssert mx.settle(mx.sessions.len == 1 and mx.panel(MainPanel).laidOut)
+      mx.apply Command(kind: ckNewProject, projectPath: fx.dir / "Job 2", dataFolders: @[mixed])
+      doAssert mx.settle(mx.inProject and mx.projectOpening.len == 0)
+      let serial = mx.joinReport.serial
+      mx.apply Command(kind: ckJoin, joinFile: mx.sessions[0].id, joinFiles: @[
+        JoinFile(path: survey / "vibroseis.s", kind: jkSps),
+        JoinFile(path: survey / "vibroseis.r", kind: jkSps),
+        JoinFile(path: survey / "vibroseis.x", kind: jkSps)])
+      doAssert mx.settle(mx.joinReport.serial > serial and not mx.importing)
+      doAssert mx.settle(mx.project.survey == srLoaded and mx.project.doc.hasStore)
+      mx.apply Command(kind: ckBrowse, paths: @[mixed])
+      doAssert mx.settle(not mx.fileList.scanning and mx.fileList.folder == mixed)
+      let shotCount = 6
+      for (name, format) in [("ffid_101.sgy", "SEG-Y"), ("ffid_101.sgd", "SEG-D")]:
+        let keys = traceKeysOf(mixed / name, 2)
+        mx.apply Command(kind: ckShowFile, panel: MainPanel, path: mixed / "ffid_101.sgy")
+        doAssert mx.settle(mx.sessions.len == 1 and not mx.sessions[0].gathered)
+        mx.ask(line = keys.rcvLine, point = keys.rcvPoint, component = int(keys.component))
+        doAssert mx.settle(mx.jobs.active.len == 0 and mx.sessions.len == 1 and
+          mx.sessions[0].gathered), mx.lastSaid
+        let s = mx.sessions[0]
+        echo format, " trace (component ", keys.component, "): ", mx.lastSaid
+        var sgy, sgd = 0
+        for i in 0 ..< s.len:
+          if s.gatherSource(i).endsWith(".sgy"): inc sgy
+          else: inc sgd
+        doAssert "6 traces of another format number the same sensor differently" in mx.lastSaid,
+          mx.lastSaid
+        doAssert sgy == shotCount and sgd == shotCount,
+          "asked from a " & format & " trace: " & $sgy & " SEG-Y and " & $sgd &
+          " SEG-D traces: " & mx.lastSaid
+      mx.shutdown()
   echo "treceivergather: done"
 
 when isMainModule:
