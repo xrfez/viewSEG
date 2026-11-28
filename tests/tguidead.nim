@@ -1,18 +1,17 @@
-## A trace the file marks dead is never drawn, headless, on a shot whose
-## channel 5 is marked dead in the file while it holds samples (1000 times
-## the survey's, as loud as its neighbours), at overlap 0.4 so that no
-## neighbour's lobe reaches its baseline: under every gain type (Automatic,
-## None, Fixed, Normalized per trace and for the record, Exponential, Float,
-## AGC) and in every display mode (wiggles, wiggles over density, density),
-## the plot's image is what the CPU reference draws, and the dead trace's
-## column is the plot's background from top to bottom (no line, no fill, no
-## grey), where its live neighbour's is not. Over it, the status bar says
-## "dead".
+## A trace the file marks dead is drawn as its flat line of zeros, and its density
+## is blank, headless, on a shot whose channel 5 is marked dead in the file while
+## it holds samples (1000 times the survey's, as loud as its neighbours), at
+## overlap 0.4 so that no neighbour's lobe reaches its baseline: under every gain
+## type (Automatic, None, Fixed, Normalized per trace and for the record,
+## Exponential, Float, AGC) and in every display mode (wiggles, wiggles over
+## density, density), the plot's image is what the CPU reference draws; in the
+## wiggle modes the dead trace's baseline column holds a line from top to bottom
+## (none of the loud samples), in density mode it is the plot's background. Over
+## it, the status bar says "dead".
 ##
-## Seen to fail: with `Tile.isBlank` left out of the GPU's marks
-## (`textures.marksOf` marking killed traces only), "wiggle, none: 165 of
-## 51480 pixels off the reference" (the dead trace's line of zeros drawn
-## down its baseline). The reader's side (the dead trace's samples blanked
+## Seen to fail: with `Tile.isBlank` in `traceInk` and in the GPU's wiggle marks
+## (the dead trace left blank, as it was), "wiggle, none: 179 of 51552 pixels off
+## the reference". The reader's side (the dead trace's samples blanked
 ## under every gain, its level left out) is `tgain`'s `deadAndNotANumber`.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
@@ -87,8 +86,12 @@ proc main*() =
           let s = f.capture
           let (bad, seen) = s.offReference()
           doAssert bad == 0, what & ": " & $bad & " of " & $seen & " pixels off the reference"
-          doAssert s.ink(Dead) == 0, what & ": the dead trace's column has " & $s.ink(Dead) &
-            " pixels of ink"
+          if mode == dmDensity:
+            doAssert s.ink(Dead) == 0, what & ": the dead trace's column has " &
+              $s.ink(Dead) & " pixels of ink"
+          else: # its line of zeros, from top to bottom of the baseline
+            doAssert s.ink(Dead) > s.h * 3 div 4, what & ": the dead trace's line has " &
+              $s.ink(Dead) & " pixels of ink"
           doAssert s.ink(Live) > s.h div 4, what & ": the live trace's column has " &
             $s.ink(Live) & " pixels of ink"
 

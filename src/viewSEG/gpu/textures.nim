@@ -26,6 +26,9 @@ const
   SelectedMark* = 1'u8 ## a mark's bit: the trace is selected
   KilledMark* = 2'u8   ## a mark's bit: the trace is killed (drawn blank)
   HoveredMark* = 4'u8  ## a mark's bit: the trace is lit up from the map (drawn as hovered)
+  DeadMark* = 64'u8
+    ## a mark's bit: the file marks the trace dead: its density is blank, its wiggle
+    ## (a flat line of zeros) is drawn
 
 type
   TileTextures* = object
@@ -94,14 +97,15 @@ func marksOf(t: Tile; b: TileBlock; selected, hovered: openArray[bool];
     slots: array[256, uint8]; useSlots: bool): seq[uint8] =
   ## The marks of block `b`'s rows: selected (`selected[row]`; a row past
   ## its end is not), lit up from the map (`hovered[row]`), drawn blank
-  ## (killed, or dead in the file). With `useSlots`, the component colour
+  ## (killed; dead in the file: its density only). With `useSlots`, the component colour
   ## is `slots[code]` (the record's buttons); otherwise the code's own slot.
   result = newSeq[uint8](b.rows)
   for i in 0 ..< b.rows:
     let row = b.row + i
     if row < selected.len and selected[row]: result[i] = result[i] or SelectedMark
     if row < hovered.len and hovered[row]: result[i] = result[i] or HoveredMark
-    if t.isBlank(row): result[i] = result[i] or KilledMark
+    if t.isKilled(row): result[i] = result[i] or KilledMark
+    elif t.isDead(row): result[i] = result[i] or DeadMark
     if row < t.keys.len:
       let code = componentOf(t.keys[row])
       let slot = if useSlots: int(slots[code]) else: colourSlot(code)
