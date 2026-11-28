@@ -45,7 +45,7 @@ read it and what can mislead. The words for each plot are in
 one, **Open project...** and **Recent projects** open one, **Project...** opens its
 window (ticked while it is open) and **Close project** goes back to working without one.
 The toolbar under the menu bar repeats the menus' most used items, in groups set
-apart by a thin line: Open file, Open folder and Reopen with options; Undo and Redo
+apart by a thin line: Open file, Open folder, Reopen with options and Close file (grey while no file is shown); Undo and Redo
 (grey while there is nothing to undo or redo); a button for each plot of the selected
 traces (enabled whenever a file is shown: with no trace selected, a plot opens
 and says which trace to click), then the Reference archive; Jobs. Each has the menu item's name, and its
