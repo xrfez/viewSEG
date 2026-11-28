@@ -5,7 +5,7 @@
 ## plot window, wherever the focus is in the window but in the filter box,
 ## where Down is the box's; Tab and Shift + Tab move the focus between the
 ## window's controls (from the list to the folder, back to the list at the
-## file shown, on to the filter in four Tabs, out of it to "Latest"),
+## file shown, on to the filter in five Tabs, out of it to "Latest"),
 ## showing no other file; the same keys in the plot window do not step; a
 ## folder dropped on the window is listed and its first file shown, a file
 ## dropped is shown with its folder listed; Ctrl + W closes the file shown;
@@ -137,8 +137,8 @@ proc main*() =
         if wait == 2: f.pressKey(skTab, true)
         if wait == 3: f.pressKey(skTab, false)
         if wait == 9:
-          for n in ["files.folder", "files.open folder", "files.refresh", "files.filter",
-              "files.follow", "files.row shot2.sgd"]:
+          for n in ["files.folder", "files.open folder", "files.refresh", "files.up",
+              "files.filter", "files.follow", "files.row shot2.sgd"]:
             if f.markOf("files.focused") == f.markOf(n): echo "tguifiles: Tab reached ", n
           doAssert shown == dir / "shot2.sgd", "Tab showed " & shown
           doAssert f.markOf("files.focused") == f.markOf("files.folder"),
@@ -155,13 +155,13 @@ proc main*() =
             "Shift + Tab did not move back to the list: " & $f.markOf("files.focused")
           tabs = 0
         if wait > 10:
-          # Tab on to the filter (the folder, its two buttons, the filter)
+          # Tab on to the filter (the folder, its three buttons, the filter)
           if wait mod 6 == 0 and not f.typing:
             f.pressKey(skTab, true)
             inc tabs
           if wait mod 6 == 1: f.pressKey(skTab, false)
           if f.typing:
-            doAssert tabs == 4, $tabs & " Tabs to the filter"
+            doAssert tabs == 5, $tabs & " Tabs to the filter"
             f.next "shift tab"
           doAssert not overdue(wait, 100, since), "Tab did not reach the filter"
       of 5: # in the filter Down is the box's; out of it (Tab on), Down steps

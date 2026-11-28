@@ -172,10 +172,10 @@ func folderLabel(f: FileList): string =
 proc drawFolderRow(ui: var FileListUi; f: FileList; recent: openArray[string]; t: Theme;
     marks: var Marks; res: var FileListOutput) =
   ## The folder listed, with the folders opened before in its drop-down, the
-  ## "open folder" and the refresh buttons.
+  ## "open folder", the refresh and the "up one folder" buttons.
   let style = igGetStyle()
   let button = igGetFrameHeight()
-  igSetNextItemWidth(max(button, igGetContentRegionAvail().x - 2 * (button + style.ItemSpacing.x)))
+  igSetNextItemWidth(max(button, igGetContentRegionAvail().x - 3 * (button + style.ItemSpacing.x)))
   let label = IconFolder & "  " & folderLabel(f)
   ui.keys.beforeFirst()
   if igBeginCombo("##folder", label.cstring, 0):
@@ -206,6 +206,18 @@ proc drawFolderRow(ui: var FileListUi; f: FileList; recent: openArray[string]; t
   marks.mark("files.refresh")
   focused(marks)
   tip("List the folder again")
+  igSameLine(0, -1)
+  let (up, why) =
+    if f.folder.len == 0: (false, "The list holds chosen files, not a folder")
+    elif f.folder.isRootDir: (false, "The folder is at the top of its drive")
+    else: (true, "List the folder above this one")
+  igBeginDisabled(not up)
+  if igButton((IconArrowUp & "##upfolder").cstring, ImVec2_c(x: button, y: button)):
+    res.commands.add Command(kind: ckBrowse, paths: @[f.folder.parentDir])
+  igEndDisabled()
+  marks.mark("files.up")
+  focused(marks)
+  tip(why)
 
 proc drawSweepFilters(ui: var FileListUi; t: Theme; marks: var Marks) =
   ## The Controller and Vibrator drop-downs: the values seen in the listing; they combine with the

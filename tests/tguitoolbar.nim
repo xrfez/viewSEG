@@ -5,11 +5,12 @@
 ## trace edit back and make it again (they do nothing with nothing to undo),
 ## and Reference archive opens the archive window. With
 ## `VIEWSEG_SCREENSHOTS=<dir>` the window is saved in both themes
-## (toolbar-dark.png, toolbar-light.png).
+## (toolbar-dark.png, toolbar-light.png; toolbar-close.png shows the Close file button
+## enabled). Close file closes the file shown and, with none shown, does nothing.
 ##
 ## Seen to fail: with the Redo button drawn before Undo, "the toolbar reads
 ## @[..., "Redo", "Undo", ...]"; with Undo sending nothing, "Undo did not
-## take the edit back".
+## take the edit back"; with Close file sending nothing, "Close file did not happen".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -24,7 +25,7 @@ type
     act: proc (f: FrameInfo)
     done: proc (f: FrameInfo): bool
 
-const Buttons = ["Open file", "Open folder", "Reopen with options", "Undo", "Redo", "FFT",
+const Buttons = ["Open file", "Open folder", "Reopen with options", "Close file", "Undo", "Redo", "FFT",
   "Spectrogram", "Envelope and instantaneous phase", "Phase spectrum", "Cross-correlation",
   "Vibrator signature", "f-k", "Node orientation", "Reference archive", "Jobs"]
 
@@ -63,7 +64,9 @@ proc run(fx: Fixtures; choice: ThemeChoice; file: string) =
       got.len == Buttons.len
     if result:
       doAssert got == @Buttons, "the toolbar reads " & $got
-      if shots.len > 0: doAssert f.savePng(shots / file), "cannot save " & file)
+      if shots.len > 0:
+        doAssert f.savePng(shots / file), "cannot save " & file
+        if file == "toolbar-dark.png": doAssert f.savePng(shots / "toolbar-close.png"))
   step("Undo with nothing to undo", proc (f: FrameInfo) =
     doAssert f.edits.undoText.len == 0 and f.edits.redoText.len == 0
     f.click(f.markOf("tool.Undo").centre), proc (f: FrameInfo): bool =
@@ -87,6 +90,13 @@ proc run(fx: Fixtures; choice: ThemeChoice; file: string) =
   step("Reference archive", proc (f: FrameInfo) =
     f.click(f.markOf("tool.Reference archive").centre), proc (f: FrameInfo): bool =
     f.markOf("references").size.x > 0)
+  step("Close file", proc (f: FrameInfo) =
+    doAssert f.core.sessions.len == 1
+    f.click(f.markOf("tool.Close file").centre), proc (f: FrameInfo): bool =
+    f.core.sessions.len == 0)
+  step("Close file with none open", proc (f: FrameInfo) =
+    f.click(f.markOf("tool.Close file").centre), proc (f: FrameInfo): bool =
+    f.core.sessions.len == 0)
 
   var at = 0
   var started = false

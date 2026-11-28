@@ -413,6 +413,12 @@ proc drawToolbar*(t: Theme; marks: var Marks; input: MenuInput;
     if iconButton(IconRefresh, "Reopen with options", "", size, t, marks,
         tipText = menuLabel(maReopen), enabled = input.canClose and input.canReopen):
       result.actions.incl maReopen
+    igSameLine(0, ButtonGap)
+    let closeTip =
+      if input.canClose: "Close the file the plot window shows" else: "Close: no file is open"
+    if iconButton(IconClose, "Close file", shortcutName(maClose), size, t, marks,
+        tipText = closeTip, enabled = input.canClose):
+      result.actions.incl maClose
     groupDivider(t, size)
     if iconButton(IconUndo, "Undo", shortcutName(maUndo), size, t, marks,
         tipText = (if input.undo.len > 0: "Undo " & input.undo else: menuLabel(maUndo)),
