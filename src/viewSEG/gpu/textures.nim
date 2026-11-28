@@ -11,7 +11,8 @@
 ## - its marks, `R8`, one texel per trace: whether the trace is selected
 ##   (`SelectedMark`), whether it was recorded at a point under the map's
 ##   pointer (`HoveredMark`: drawn as the hovered trace) and whether it was
-##   killed when the tile was made (`KilledMark`: drawn blank), replaced
+##   killed or dead when the tile was made (`KilledMark`: its density is blank,
+##   its wiggle is the flat line of zeros), replaced
 ##   (`setMarks`) when the selection or the map's hover changes, so neither
 ##   uploads samples again.
 ##

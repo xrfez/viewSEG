@@ -225,6 +225,29 @@ proc main*() =
     let edge = t.traceInk(s, 0, 20.5, 1, st, ink)
     doAssert abs(edge.a - 0.5) < 1e-9, $edge
 
+  block zeroTraceIsDrawn:
+    # a trace the file marks dead holds zeros: its flat line is drawn on its
+    # baseline in every wiggle fill mode (the plot turns the ink for the
+    # other orientation), and so is a killed trace's
+    var t = tileOf([0'f32, 0, 0, 0, 0, 0, 0, 0, 0], 3, dtMs = 1)
+    t.dead = @[false, true, false]
+    t.edits = @[{}, {}, {teKilled}]
+    let s = t.series
+    let ink = WiggleInk(line: Rgba(r: 0, g: 0, b: 0, a: 255),
+      positive: Rgba(r: 0, g: 0, b: 255, a: 255), negative: Rgba(r: 255, g: 0, b: 0, a: 255),
+      hover: Rgba(r: 255, g: 128, b: 0, a: 255), selected: Rgba(r: 0, g: 160, b: 0, a: 255))
+    for fills in [{}, {wfPositive}, {wfNegative}, {wfPositive, wfNegative}]:
+      for swing in [1.0, -1.0]:
+        let st = WiggleStyle(scale: 1, overlap: 1, pixelsPerTrace: 20, msPerPixel: 0.1,
+          lineWidth: 1, markedWidth: 2, fills: fills, swing: swing)
+        for row in 0 .. 2:
+          for tMs in [0.5, 1.0, 1.5]:
+            let c = t.traceInk(s, row, 0, tMs, st, ink)
+            doAssert c.a == 1.0,
+              "row " & $row & ": line at its baseline " & $c
+            doAssert abs(c.r) < Inf and abs(c.g) < Inf and abs(c.b) < Inf, $c
+            doAssert t.traceInk(s, row, 10, tMs, st, ink).a == 0, "no fill, no swing"
+
   block densityOnlyWhenAsked:
     # the mode alone decides; the trace spacing never does (the wiggle modes
     # never zoom out past a pixel a trace instead: tzoom, wiggleLimit)

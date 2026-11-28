@@ -534,11 +534,14 @@ proc main*() =
         echo "tguiedits: ", name, ": ", seen, " pixels, ", bad, " off the reference"
         doAssert bad == 0, name & ": " & $bad & " of " & $seen & " pixels off the reference"
 
-    block killedIsBlank:
+    block killedIsAFlatLine:
       for (name, plain, position) in [("killed", "plain", 9), ("killed density", "plain density",
           9), ("edited sorted", "plain sorted", 3), ("edited sorted density", "plain sorted", 3)]:
         let n = shots[name].inked(float64(position))
-        doAssert n == 0, name & ": " & $n & " pixels of the trace's band are not the paper"
+        if "density" in name:
+          doAssert n == 0, name & ": " & $n & " pixels of the trace's band are not the paper"
+        else:
+          doAssert n > 50, name & ": the killed trace's line of zeros is not drawn (" & $n & ")"
         doAssert shots[plain].inked(float64(position)) > 50, plain & ": the trace was blank before"
 
     block backAgain:

@@ -1736,7 +1736,7 @@ draw its whole image (its marks change). A GPU draws either in a fraction of tha
 ## The plot's menu: functions on the data
 
 Right-click the plot. The menu holds only what acts on the data; how the plot looks is in
-the strip (display modes, gain, sort, zoom, fit, back) and in the gear popover (colours, killed traces hidden or blank,
+the strip (display modes, gain, sort, zoom, fit, back) and in the gear popover (colours, killed traces hidden or a flat line,
 trace overlap, display header, scales), and the display header has its own menu (a right
 click on it).
 
@@ -1748,7 +1748,7 @@ traces"); the selection stays as it was. Over no trace it says "No trace here".
 |---|---|---|
 | *The trace under the pointer* | | The menu is in short groups, each under a muted heading. The first holds the trace operations |
 | Reverse polarity | `R` | that trace or the selection, 180 degrees out of phase; ticked while the trace under the pointer is reversed, and then it puts the polarity back |
-| Kill / Restore | `K` | drawn blank (or left out of the plot: the gear popover's "Hide killed traces"), left out of the processing, of the levels the gain computes over the record and of spectra; "Restore" over a killed trace |
+| Kill / Restore | `K` | drawn as a flat line of zeros (or left out of the plot: the gear popover's "Hide killed traces"), left out of the processing, of the levels the gain computes over the record and of spectra; "Restore" over a killed trace |
 | Exclude from plot filters | `E` | the plot's filters (the Filters menu's, the Aux traces too when that is on) never touch that trace or the selection; ticked while the trace under the pointer is excluded, and then it puts the filters back. A filter of the trace's own (Filter this trace...) still runs; marked **E** |
 | Filter this trace... | | gives the trace (or the selection) a frequency filter of its own; "Remove the trace's filter" appears when one has it |
 | **Analyse** | | |
@@ -1810,7 +1810,7 @@ place are kept with the layout.
   Up, Page Down, Home, End, Ctrl+G) and the gear's display presets, density colour map,
   component colours and Scales tab.
 - **The gear** has the Look tab (colours, the cursor time line, time across) and the Traces
-  tab (trace overlap, killed traces hidden or blank, the display header's rows).
+  tab (trace overlap, killed traces hidden or a flat line, the display header's rows).
 - **The right-click menu** is the Seismic window's one (above) without Map, Whole record,
   Exclude and Filter: Reverse polarity, Kill / Restore, Analyse (New plot, Compare, Store as
   reference), Undo, Redo, Explain.
@@ -1827,7 +1827,7 @@ place are kept with the layout.
 
 Killing a trace and reversing its polarity are edits: lists kept per file, by the trace's
 index in the file, beside the file and never in it (the file is opened read-only). A
-killed trace is drawn blank (the plot's background, no wiggle); with "Hide killed traces"
+killed trace is zeroed: its wiggle is a flat line on its baseline (its density is the plot's background); with "Hide killed traces"
 (the gear popover, a setting) it is left out of the plot instead, and the traces beside it
 close up: the record is laid out again without it, at the same scales and place, and
 again with it when it is restored or the setting is turned off.
