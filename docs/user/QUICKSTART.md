@@ -200,7 +200,8 @@ vendor header maps change, since a start time may come from a vendor block.
   every word typed are shown.
 - **Sort** by any column: click its header (click again to reverse).
 - The drop-down at the top lists the **folders opened before**; the buttons beside it open
-  another folder and list this one again.
+  another folder, list this one again and list the folder above it (grey at the top of a
+  drive, and when the list holds files chosen one by one).
 
 A file stepped away from is closed, so stepping through hundreds of files keeps one open.
 Coming back to it is quick: its index is kept in the index cache (`viewSEG --paths`
