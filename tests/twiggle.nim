@@ -228,7 +228,7 @@ proc main*() =
   block zeroTraceIsDrawn:
     # a trace the file marks dead holds zeros: its flat line is drawn on its
     # baseline in every wiggle fill mode (the plot turns the ink for the
-    # other orientation); a killed trace stays blank
+    # other orientation), and so is a killed trace's
     var t = tileOf([0'f32, 0, 0, 0, 0, 0, 0, 0, 0], 3, dtMs = 1)
     t.dead = @[false, true, false]
     t.edits = @[{}, {}, {teKilled}]
@@ -243,7 +243,7 @@ proc main*() =
         for row in 0 .. 2:
           for tMs in [0.5, 1.0, 1.5]:
             let c = t.traceInk(s, row, 0, tMs, st, ink)
-            doAssert c.a == (if row == 2: 0.0 else: 1.0),
+            doAssert c.a == 1.0,
               "row " & $row & ": line at its baseline " & $c
             doAssert abs(c.r) < Inf and abs(c.g) < Inf and abs(c.b) < Inf, $c
             doAssert t.traceInk(s, row, 10, tMs, st, ink).a == 0, "no fill, no swing"

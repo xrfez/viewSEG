@@ -1702,7 +1702,7 @@ proc drawControls(tp: var TracePanelUi; st: AppState; p: Panel; t: Theme; marks:
           res.commands.add Command(kind: ckSettings, settings: s)
         marks.mark("plot.more.hide killed")
         tip("On: killed traces are left out of the plot, the traces beside them close up. " &
-          "Off: they are drawn blank. Either way they are left out of the levels and spectra.")
+          "Off: they are drawn as a flat line of zeros. Either way they are left out of the levels and spectra.")
         igSeparatorText("Display header")
         drawHeaderChoice(p, st, marks, "plot.more.header.", res)
       if stScales in caps.settingsTabs: tab("Scales", "plot.more tab scales"):

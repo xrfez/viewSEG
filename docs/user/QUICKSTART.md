@@ -912,8 +912,8 @@ selection when that trace is selected. Then:
   back. An open window that is not frozen asks again when a trace it shows is reversed,
   put back or undone. A cross-correlation's reference is the one chosen in References
   and is not reversed with the file.
-- **Kill** (`K`): the trace is drawn blank (the plot's background, in every display mode)
-  and left out of whatever the gain computes over the record (Float, Normalized for the
+- **Kill** (`K`): the trace is zeroed: its wiggle is drawn as a flat line on its baseline (in
+  density it is the plot's background) and it is left out of whatever the gain computes over the record (Float, Normalized for the
   whole record, the automatic level), so a noisy trace stops setting the brightness. Over
   a killed trace the item reads **Restore**. To have killed traces left out of the plot
   altogether (the traces beside them close up), tick **Hide killed traces** in the gear
@@ -1026,7 +1026,7 @@ box shows the unit
 ("+0.0 dB"; typing a bare number still works). Type a value, click - or
 +, or press `]` and `[` (keypad `*` and `/`), 3 dB a step or 12 dB with Shift; the
 buttons and keys repeat while held, and the picture brightens or darkens at once. A trace the file
-marks dead is never drawn, whatever the gain: it is blank, like a killed trace, it does
+marks dead is never drawn, whatever the gain: it is a flat line of zeros in the wiggles and blank in density, like a killed trace, it does
 not count in the brightness, and the status bar says "dead" over it. A trace that is not
 seismic data says what it is there too, by its SEG-Y trace identification code in words
 ("vibrator baseplate (19)"); a code the standard does not list is shown as it is ("code 29

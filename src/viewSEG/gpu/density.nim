@@ -69,7 +69,7 @@ void main() {
   int j1 = clamp(int(j) + 1, 0, size.x - 1);
   float f = clamp(texel.y - j, 0.0, 1.0);
   int m = int(texelFetch(marks, ivec2(row, 0), 0).r * 255.0 + 0.5);
-  if ((m & 66) != 0) colour = solidColour; // killed or dead: blank
+  if ((m & 2) != 0) colour = solidColour; // killed: blank
   else {
     float a0 = texelFetch(amps, ivec2(j0, row), 0).r;
     float a1 = texelFetch(amps, ivec2(j1, row), 0).r;
@@ -82,7 +82,7 @@ void main() {
     if (row == hoverRow || (m & 4) != 0) colour = mix(colour, hoverColour, tint);
     else if ((m & 1) != 0) colour = mix(colour, selectedColour, tint);
   }
-  if (bandPx > 0 && (m & 66) == 0) {
+  if (bandPx > 0 && (m & 2) == 0) {
     int kind = (m >> 3) & 7;
     bool edge = bandEdge == 0 ? gl_FragCoord.y >= imageSize.y - float(bandPx)
                               : gl_FragCoord.x < float(bandPx);

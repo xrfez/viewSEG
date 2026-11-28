@@ -31,7 +31,7 @@
 ## chosen (`WiggleFill`). Fill and line are drawn with that coverage, the
 ## line over the fill, so their edges are smooth.
 ##
-## **Killed traces** put no ink at all: they are drawn blank.
+## **Killed traces** hold zeros: they are drawn as their flat line (their density is blank).
 ##
 ## **Order.** Traces are drawn in their order, each over the ones before
 ## it; then the hovered and selected traces once more, on top, in their
@@ -218,13 +218,11 @@ func traceInk*(t: Tile; s: Series; row: int; xPx, tMs: float64; st: WiggleStyle;
     ink: WiggleInk; mark = tmNone): Ink =
   ## What row `row`'s trace puts on the pixel whose centre lies `xPx` pixels
   ## from the trace's baseline towards later positions at time `tMs`: its
-  ## fill, then its line over it; nothing for a killed trace, which is drawn
-  ## blank. A trace the file marks dead (all zeros) is drawn: its flat line at
-  ## the baseline. A hovered or selected trace keeps its ink for the fills, and
+  ## fill, then its line over it. A killed or dead trace holds zeros and is drawn
+  ## as its flat line at the baseline (its density is blank: `densityAt`). A hovered or selected trace keeps its ink for the fills, and
   ## its line takes the mark's colour (and `markedWidth`) only where it reads
   ## as a line (not a band, `BandPx`); the tint of its column is `tintInk`.
   ## With `st.swing` -1 the wiggle is mirrored about its baseline.
-  if t.isKilled(row): return Ink()
   let xPx = xPx * st.swing # pixels towards where a positive amplitude swings
   let (line, positive, negative) = (ink.line, ink.positive, ink.negative)
   let width = if mark == tmNone: st.lineWidth else: st.markedWidth
