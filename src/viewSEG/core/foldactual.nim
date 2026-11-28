@@ -32,7 +32,7 @@ import parseSEG
 import processSEG/qc/fold
 import processSEG/stack/binning
 import edits, filejobs, filekinds, filelist, filesystem, foldsplit, itempool, jobs, join, project,
-  session, state, stationmoves, survey, surveyjobs, threads
+  session, state, stationmoves, survey, surveyjobs, threads, tracerules
 
 export foldsplit
 
@@ -392,6 +392,11 @@ proc actualInputs*(st: AppState): ref ActualInputs =
     var f = ActualFile(path: e.path, size: e.size)
     let edits = st.editsAt(e.path)
     f.kills = edits.shown.lists[teKilled]
+    if st.project.doc.traceRules.anyKill: # a project rule's kills, for a file that is open
+      for s in st.sessions:
+        if s.path == e.path and s.filePtr != nil:
+          f.kills = sortedUnion(f.kills, st.project.doc.traceRules.ruleTraces(
+            s.filePtr[], 0 ..< s.filePtr[].len, rkKilled))
     f.kills.sort()
     f.id = e.path & "|" & $e.size & "|" & $e.modified.toUnix & "." & $e.modified.nanosecond &
       "|" & killsId(f.kills)

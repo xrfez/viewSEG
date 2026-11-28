@@ -107,6 +107,12 @@
 ## the station. Absent means no moves. The position is not written into the
 ## seismic file or the survey file.
 ##
+## The edits that hold for one receiver from a record on are
+## `(traceRules (rule (line ...) (point ...) (index ...) (component 2) (kind killed) (on true)
+## (fromTime ...)))`; `(kind filter)` adds `(place after)` and a `(processing ...)` tree. Absent
+## means none; an older program keeps the node as a child it does not know. A rule with no
+## usable station, component, kind or time, and any past `MaxTraceRules`, is said and left out.
+##
 ## The sensors are `(sensors (sensor (component 2) (value 80.0) (unit vPerMPerS)))`: one
 ## per component, the sensitivity as typed and the unit it was typed in (`vPerMPerS`,
 ## `vPerInPerS`, `vPerMPerS2`, `vPerG`, `vPerBar`, `vPerPa`, `microVPerPa`), never
@@ -118,7 +124,7 @@ import std/[algorithm, math, options, sequtils, strutils, times, unicode]
 import parseSEG
 import analysis, breakmodel, edits, identity, join, nif, outputbinary, outputnames, outputtext,
     processing, project, settings,
-  sensors, settingsnif, shotlog, stationmoves, vendormaps, vibprofile
+  sensors, settingsnif, shotlog, stationmoves, tracerules, vendormaps, vibprofile
 
 const
   KindNames: array[JoinFileKind, string] = ["sps", "p1", "csv"]
@@ -184,6 +190,24 @@ proc writeMove(w: var NifWriter; m: StationMove) =
   w.value("y", m.y)
   if m.elev.isSome: w.value("elev", m.elev.get)
   if m.note.len > 0: w.value("note", m.note)
+  w.close
+
+proc writeRule(w: var NifWriter; t: TraceRule) =
+  w.open "rule"
+  w.value("line", t.station.line)
+  w.value("point", t.station.point)
+  w.value("index", int64(t.station.index))
+  w.value("component", int64(t.component))
+  w.open "kind"
+  w.ident $t.kind
+  w.close
+  w.value("on", t.on)
+  w.value("fromTime", t.fromTime)
+  if t.kind == rkFilter:
+    w.open "place"
+    w.ident $t.filter.place
+    w.close
+    w.writeProcessing t.filter.spec
   w.close
 
 proc writeSensors(w: var NifWriter; d: ProjectDoc) =
@@ -485,6 +509,10 @@ proc projectDocument*(d: ProjectDoc): string =
     w.open "stationMoves"
     for m in d.stationMoves: w.writeMove m
     w.close
+  if d.traceRules.len > 0:
+    w.open "traceRules"
+    for t in d.traceRules: w.writeRule t
+    w.close
   if d.sensors.len > 0 or d.sensorsLater.len > 0: w.writeSensors d
   if d.lastFolder.len > 0: w.value("lastFolder", d.lastFolder)
   if d.includeSubfolders: w.value("includeSubfolders", true)
@@ -722,6 +750,77 @@ proc readMoves(r: var Reading; n: NifNode; moves: var StationMoves) =
   for c in n.kids:
     if c.isTree("move"): r.readMove(c, moves)
     else: r.problem(c, "(stationMoves) holds moves")
+
+proc wordOf[T: enum](word: string; x: var T): bool =
+  ## Puts the value of `T` spelled `word` into `x`; false when none is.
+  for v in T:
+    if $v == word:
+      x = v
+      return true
+
+proc readRule(r: var Reading; n: NifNode; rules: var TraceRules) =
+  ## One `(rule ...)`. A rule without a usable line, point, component, kind or time is said
+  ## and left out; so is one the list has no room for.
+  var
+    rule = TraceRule(on: true, filter: OwnFilter())
+    kind = ""
+    place = ""
+    index: int16
+    hasLine, hasPoint, hasComponent, hasFrom, bad: bool
+    spec = Processing()
+    hasSpec = false
+  for k in n.kids:
+    if k.kind != nkTree: r.problem(k, "(rule) holds trees")
+    else:
+      case k.tag
+      of "line":
+        if finiteNumber(k, rule.station.line): hasLine = true
+        else: r.problem(k, "(line) needs a number")
+      of "point":
+        if finiteNumber(k, rule.station.point): hasPoint = true
+        else: r.problem(k, "(point) needs a number")
+      of "index":
+        if k.kids.len == 1 and k.kids[0].kind == nkInt and
+            k.kids[0].intVal >= low(int16).int64 and k.kids[0].intVal <= high(int16).int64:
+          index = int16(k.kids[0].intVal)
+        else:
+          bad = true
+          r.problem(k, "(index) needs a whole number from " & $low(int16) & " to " &
+            $high(int16))
+      of "component":
+        if k.kids.len == 1 and k.kids[0].kind == nkInt and k.kids[0].intVal in 0 .. 255:
+          rule.component = int(k.kids[0].intVal)
+          hasComponent = true
+        else: r.problem(k, "(component) needs a whole number from 0 to 255")
+      of "kind":
+        if k.kids.len == 1 and k.kids[0].kind == nkIdent: kind = k.kids[0].text
+        else: r.problem(k, "(kind) needs a word")
+      of "place":
+        if k.kids.len == 1 and k.kids[0].kind == nkIdent: place = k.kids[0].text
+        else: r.problem(k, "(place) needs a word")
+      of "on": r.flag(k, rule.on)
+      of "fromTime":
+        if finiteNumber(k, rule.fromTime): hasFrom = true
+        else: r.problem(k, "(fromTime) needs a time")
+      of "processing":
+        spec = readProcessing(k, "project", Processing(), r.problems)
+        hasSpec = true
+      else: discard
+  if bad or not hasLine or not hasPoint or not hasComponent or not hasFrom or
+      not wordOf(kind, rule.kind):
+    r.problem(n, "a trace rule is left out")
+    return
+  rule.station.index = index
+  if rule.kind == rkFilter:
+    rule.filter.spec = spec
+    if place.len > 0 and not wordOf(place, rule.filter.place):
+      r.problem(n, "\"" & place & "\" is not after or instead; after is used")
+  if not rules.put(rule): r.problem(n, "a trace rule is left out: it cannot be kept")
+
+proc readRules(r: var Reading; n: NifNode; rules: var TraceRules) =
+  for c in n.kids:
+    if c.isTree("rule"): r.readRule(c, rules)
+    else: r.problem(c, "(traceRules) holds rules")
 
 proc readSensor(r: var Reading; n: NifNode; d: var ProjectDoc) =
   ## One `(sensor ...)`: left out, and said, when its component, value or unit is not
@@ -1565,6 +1664,7 @@ proc readProject*(doc: openArray[NifNode]; name: string; problems: var seq[strin
       of "vibProfile": r.vibProfile(c, result)
       of "vibWeights": r.vibWeights(c, result)
       of "stationMoves": r.readMoves(c, result.stationMoves)
+      of "traceRules": r.readRules(c, result.traceRules)
       of "sensors": r.readSensors(c, result)
       of "vendorMap":
         var name = ""

@@ -413,7 +413,7 @@ proc askPlot(state: var AppState; w: int): bool =
   # the offsets' unit: the import's when joined, else the header's measurement system
   a.offsetUnit = if imported: state.joins[joined].units.file else: offsetUnitOf(s.crs)
   let edits = state.editsAt(s.path)
-  var killed = if pw.frozen: pw.killed else: killedOf(edits, traces)
+  var killed = if pw.frozen: pw.killed else: state.killedOf(i, edits, traces)
   if pw.view in {avCorrelation, avEnvelope}:
     # the chosen reference only: none, gone, or another interval is said (a
     # correlation then draws nothing, no auxiliary trace, no first trace; an
@@ -1413,7 +1413,7 @@ proc followFilters(state: var AppState; w, k: int) =
   for t in pw.traces:
     if t in s: fileTraces.add t - s.base
   let e = state.editsAt(s.path)
-  var killed = killedOf(e, fileTraces)
+  var killed = state.killedOf(i, e, fileTraces)
   killed.sort()
   let ownMoved = e.revision != pw.editsSeen and ownKeyOf(e, fileTraces) != pw.ownKey
   let now = LiveKey(session: s.id, traces: fileTraces, processing: pr, killed: killed)
@@ -1600,7 +1600,7 @@ proc followSpectrumFilters(state: var AppState; w, k: int) =
     let s = state.sessions[i]
     for t in sw.traces:
       if t in s: fileTraces.add t - s.base
-    killed = killedOf(state.editsAt(s.path), fileTraces)
+    killed = state.killedOf(i, state.editsAt(s.path), fileTraces)
     killed.sort()
     if revision != sw.editsSeen:
       ownMoved = ownKeyOf(state.editsAt(s.path), fileTraces) != sw.ownKey

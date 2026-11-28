@@ -22,7 +22,7 @@ import std/[options, os, strutils, times]
 import parseSEG
 import breakmodel, displaypresets, edits, filesystem, join, nif, outputbinary, outputnames,
     outputtext, processing, shotlayout, shotlog,
-  sensors, stationmoves, vendormaps, vibprofile
+  sensors, stationmoves, tracerules, vendormaps, vibprofile
 
 const
   ProjectFileName* = "project.nif"       ## the project document, in the project folder
@@ -207,6 +207,9 @@ type
     stationMoves*: StationMoves
       ## receiver stations moved during a deployment: a new position from a time
       ## on, not written into the seismic file or the survey file
+    traceRules*: TraceRules
+      ## edits that hold for one receiver from a record on (`core/tracerules`), not written
+      ## into the seismic file
     sensors*: SensorTable
       ## the sensors the traces were recorded with, one row per component, as typed
     sensorsLater*: seq[NifNode]

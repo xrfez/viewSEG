@@ -1,0 +1,230 @@
+## Trace rules (`core/tracerules`): an edit that holds for one receiver's component from a record
+## on, kept in the project. The lookup (the latest `fromTime` not after the trace's time; the
+## time itself is in; a later entry that is off ends the rule; another component, another
+## station, a trace with no time are matched by nothing; the same four replace each other), the
+## project document written and read back with an own filter and read as none from an old
+## project, a record read under the rules (a killed station's trace blank from the second record
+## on and not in the first, a reversed one reversed, the file's own edit kept beside a rule, an
+## own filter of the file winning over a rule's), the command (kept for this run with no project,
+## forgotten, refused when it does not fit), and the status words.
+##
+## Seen to fail: with the lookup taking `fromTime < time`, "the time itself is in"; with
+## `ruledEdits` not folding the kills in, "record 2's trace 97 is not blank"; with a rule's
+## filter replacing the file's own, "the file's own filter wins"; with `traceRules` left out of
+## `projectDocument`, "the document writes the rules".
+
+import std/[math, options, os, sequtils, strutils]
+import parseSEG
+import viewSEG/core/[edits, processing, project, projectnif, state, tracerules, stationindex]
+import utils/[fixtures, waiting]
+
+const
+  Land = currentSourcePath.parentDir.parentDir / "samples" / "land" / "shots.sgy"
+  Second = 1772323230.0 ## the time of the second record
+  Station = StationKey(line: 1001, point: 101, index: 1)
+  Comp = 12             ## the component the land samples carry
+
+proc rule(kind: RuleKind; fromTime: float64; on = true; component = Comp;
+    station = Station): TraceRule =
+  TraceRule(station: station, component: component, kind: kind, on: on, fromTime: fromTime)
+
+proc answered(st: AppState): bool =
+  let p = st.panel(MainPanel)
+  not p.pending.isEmpty and p.pending.gen == p.requestGen and st.tiles(0).len > 0 and
+    st.tiles(0)[^1].request == p.pending
+
+proc rowOf(t: Tile; trace: int): seq[float32] =
+  let r = t.traces.find(trace)
+  doAssert r >= 0, "trace " & $(trace + 1) & " is not in the tile"
+  t.data[r * t.columns ..< (r + 1) * t.columns]
+
+func blank(v: openArray[float32]): bool =
+  for x in v:
+    if x != 0: return false
+  true
+
+proc said(st: AppState; words: string): bool =
+  st.log.anyIt(words in it.text)
+
+proc ruleCmd(kind: RuleKind; fromTime: float64; on = true; forget = false): Command =
+  Command(kind: ckTraceRule, ruleLine: 1001, rulePoint: 101, ruleIndex: 1, ruleComponent: Comp,
+    ruleKind: kind, ruleOn: on, ruleFrom: fromTime, ruleForget: forget)
+
+proc main*() =
+  block lookup:
+    var rules: TraceRules
+    doAssert rules.put(rule(rkKilled, 100.0))
+    doAssert rules.put(rule(rkKilled, 200.0, on = false))
+    doAssert rules.put(rule(rkReversed, 150.0))
+    doAssert rules.len == 3
+    doAssert rules.inForce(Station, Comp, rkKilled, 99.0).isNone, "before the first entry"
+    doAssert rules.holds(Station, Comp, rkKilled, 100.0), "the time itself is in"
+    doAssert rules.holds(Station, Comp, rkKilled, 199.5)
+    doAssert rules.inForce(Station, Comp, rkKilled, 200.0).get.on == false and
+      not rules.holds(Station, Comp, rkKilled, 5000.0), "a later entry that is off ends it"
+    doAssert not rules.holds(Station, Comp, rkReversed, 149.0) and
+      rules.holds(Station, Comp, rkReversed, 1e9)
+    doAssert not rules.holds(Station, Comp + 1, rkKilled, 150.0), "another component"
+    doAssert not rules.holds(StationKey(line: 1001, point: 102, index: 1), Comp, rkKilled, 150.0)
+    doAssert not rules.holds(Station, Comp, rkKilled, NaN), "a trace with no time"
+    doAssert not rules.holds(StationKey(line: NaN, point: 1, index: 1), Comp, rkKilled, 150.0)
+    # the same station, component, kind and time replace each other; the list stays sorted
+    doAssert rules.put(rule(rkKilled, 100.0, on = false))
+    doAssert rules.len == 3 and not rules.holds(Station, Comp, rkKilled, 150.0)
+    doAssert not rules.put(rule(rkKilled, NaN)) and not rules.put(rule(rkKilled, 1.0,
+      component = 256)) and rules.len == 3
+    doAssert rules.forget(Station, Comp, rkKilled, 100.0) and
+      not rules.forget(Station, Comp, rkKilled, 100.0) and rules.len == 2
+    var last = low(float64)
+    for r in rules:
+      doAssert r.fromTime >= last or r.kind != rkKilled
+      last = r.fromTime
+    # an own filter's entries replace each other whatever the filter
+    var f = TraceRule(station: Station, component: Comp, kind: rkFilter, on: true, fromTime: 5)
+    f.filter.spec.band = pbBandPass
+    doAssert rules.put(f)
+    f.filter.spec.band = pbLowCut
+    doAssert rules.put(f) and rules.len == 3
+    doAssert rules.inForce(Station, Comp, rkFilter, 5).get.filter.spec.band == pbLowCut
+
+  block document:
+    var d = ProjectDoc(name: "Rules")
+    var rules: TraceRules
+    doAssert rules.put(rule(rkKilled, Second))
+    var f = TraceRule(station: Station, component: 2, kind: rkFilter, on: true,
+      fromTime: 1.5e9 + 0.25, filter: OwnFilter(place: fpInstead))
+    f.filter.spec = Processing(band: pbBandPass, f1: 5, f2: 10, f3: 50, f4: 70,
+      notches: @[NotchFilter(on: true, hz: 50, widthHz: 2, harmonics: 3)])
+    doAssert rules.put(f)
+    d.traceRules = rules
+    let text = projectDocument(d)
+    doAssert "(traceRules" in text, "the document writes the rules"
+    var problems: seq[string]
+    let back = readProject(text, "project.nif", problems)
+    doAssert problems.len == 0, $problems
+    doAssert back.traceRules.len == 2
+    let g = back.traceRules.inForce(Station, 2, rkFilter, 1.6e9).get
+    doAssert g.filter.place == fpInstead and g.filter.spec.band == pbBandPass and
+      g.filter.spec.f3 == 50 and g.filter.spec.notches.len == 1 and
+      g.filter.spec.notches[0].harmonics == 3 and g.fromTime == 1.5e9 + 0.25
+    doAssert back.traceRules.holds(Station, Comp, rkKilled, Second)
+    # an old project has none; one with nothing to write writes no node
+    doAssert readProject(projectDocument(ProjectDoc(name: "Old")), "x", problems)
+      .traceRules.len == 0
+    doAssert "traceRules" notin projectDocument(ProjectDoc(name: "Old"))
+    # a rule that cannot be used is said and left out
+    problems.setLen 0
+    let bad = text.replace("(component 12)", "(component 300)")
+    doAssert readProject(bad, "x", problems).traceRules.len == 1 and problems.len > 0
+    # hostile: the list stops at what a project keeps (the NIF reader's own node bound is
+    # reached first through a document)
+    var full: TraceRules
+    for i in 0 ..< MaxTraceRules:
+      doAssert full.put(rule(rkKilled, 1.0, station = StationKey(line: 1, point: float64(i),
+        index: 1)))
+    doAssert not full.put(rule(rkKilled, 1.0, station = StationKey(line: 2, point: 1,
+      index: 1))) and full.len == MaxTraceRules
+    doAssert full.put(rule(rkKilled, 1.0, on = false, station = StationKey(line: 1, point: 5,
+      index: 1))), "a replacement still fits"
+
+  block records:
+    var f = openSeismic(Land, keys = true)
+    # trace 0: station 1001/101 in record 1; trace 96: the same in record 2
+    let k0 = f.traceKeys(0)
+    let k96 = f.traceKeys(96)
+    doAssert k0.rcvPoint == 101 and k96.rcvPoint == 101 and k96.time == Second and
+      int(k0.component) == Comp
+    var rules: TraceRules
+    doAssert rules.put(rule(rkKilled, Second))
+    doAssert rules.put(rule(rkReversed, Second))
+    doAssert rules.put(rule(rkExcluded, Second))
+    let e = FileEdits()
+    let first = rules.ruledEdits(f, e, 0 .. 95)
+    doAssert first.killed.len == 0 and first.reversed.len == 0 and first.own.len == 0,
+      "record 1 is before the rule"
+    let second = rules.ruledEdits(f, e, 96 .. 191)
+    doAssert second.killed == @[96] and second.reversed == @[96] and second.excluded == @[96]
+    doAssert second.own.len == 1 and second.own[0].trace == 96 and
+      second.own[0].filter.place == fpInstead, "excluded runs its filter instead"
+    doAssert rules.killedIn(f, e, 0 .. 575) == @[96, 192, 288, 384, 480], "every later record"
+    # OR with the file's own edit; the file's own filter wins
+    var own: FileEdits
+    doAssert own.change(teKilled, [97, 96], true) == 2
+    discard own.setOwnFilters([96], OwnFilter(spec: Processing(band: pbLowCut), place: fpAfter),
+      keep = true)
+    var withFilter = rules
+    var rf = TraceRule(station: Station, component: Comp, kind: rkFilter, on: true,
+      fromTime: Second)
+    rf.filter.spec.band = pbHighCut
+    doAssert withFilter.put(rf)
+    let both = withFilter.ruledEdits(f, own, 96 .. 191)
+    doAssert both.killed == @[96, 97], "the file's kill stays beside the rule's"
+    doAssert both.own.len == 1 and both.own[0].filter.spec.band == pbLowCut,
+      "the file's own filter wins"
+    let alone = withFilter.ruledEdits(f, FileEdits(), 96 .. 191)
+    doAssert alone.own[0].filter.spec.band == pbHighCut and alone.own[0].filter.place ==
+      fpInstead, "a rule's filter on a trace the file has none on (excluded: instead)"
+    doAssert rules.ruleWords(f.traceKeys(96), proc (t: float64): string = "T").len == 3
+    doAssert rules.ruleWords(f.traceKeys(0), proc (t: float64): string = "T").len == 0
+    doAssert rules.ruleWords(f.traceKeys(96), proc (t: float64): string = "T")[0] ==
+      "polarity reversed from T on by a project rule"
+    # a rule ended later: from the third record on the trace is whole again
+    doAssert rules.put(rule(rkKilled, Second + 30, on = false))
+    doAssert rules.killedIn(f, e, 0 .. 575) == @[96]
+    f.close()
+
+  block theReadRecord:
+    withFixtures fx:
+      var st = initAppState()
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: Land)
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+      var d = st.panel(MainPanel).layers[0].display
+      d.gain = dgNone
+      st.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
+      let lay = st.panel(MainPanel).layout
+      st.apply Command(kind: ckView, panel: MainPanel, view: fitAll(lay, 640, 2 * lay.samples))
+      doAssert st.settle(st.answered)
+      let base = st.sessions[0].base
+      let plain = st.tiles(0)[^1].rowOf(0)
+      doAssert not plain.blank
+      # no project: kept for this run, and said
+      st.apply ruleCmd(rkKilled, Second)
+      doAssert st.project.doc.traceRules.len == 1
+      doAssert st.said("for this run only (no project is open)") and
+        st.said("killed from 2026-03-01 00:00:30 UTC on"), $st.log.mapIt(it.text)
+      doAssert st.settle(st.answered)
+      doAssert not st.tiles(0)[^1].rowOf(0).blank, "record 1 is before the rule"
+      doAssert st.traceRuleWords(base + 0).len == 0
+      st.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
+      doAssert st.settle(st.answered and st.tiles(0)[^1].traces.len > 0 and
+        96 in st.tiles(0)[^1].traces)
+      var t = st.tiles(0)[^1]
+      doAssert t.rowOf(96).blank, "record 2's trace 97 is not blank"
+      doAssert not t.rowOf(97).blank
+      doAssert st.traceRuleWords(base + 96) ==
+        @["killed from 2026-03-01 00:00:30 UTC on by a project rule"]
+      # the file's own kill beside the rule
+      st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, edited: @[base + 97],
+        on: true)
+      doAssert st.settle(st.answered)
+      t = st.tiles(0)[^1]
+      doAssert t.rowOf(96).blank and t.rowOf(97).blank and not t.rowOf(98).blank
+      # a reversed rule on another component's station is not touched; ours reverses
+      st.apply ruleCmd(rkKilled, Second, forget = true)
+      st.apply ruleCmd(rkReversed, Second)
+      doAssert st.settle(st.answered)
+      t = st.tiles(0)[^1]
+      doAssert not t.rowOf(96).blank
+      # forgetting something that is not there is said
+      st.apply ruleCmd(rkExcluded, Second, forget = true)
+      doAssert st.said("no excluded rule of component 12 of receiver 1001/101")
+      var bad = ruleCmd(rkKilled, Second)
+      bad.ruleComponent = 300
+      let n = st.project.doc.traceRules.len
+      st.apply bad
+      doAssert st.project.doc.traceRules.len == n and st.said("a component is a number")
+      st.shutdown()
+
+when isMainModule:
+  main()
+  echo "ttracerules: done"
