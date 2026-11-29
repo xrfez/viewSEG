@@ -52,7 +52,7 @@ proc lzwDecode*(src: openArray[byte], dst: var openArray[byte],
     place: array[LzwTableSize, ptr UncheckedArray[byte]]
     length: array[LzwTableSize, uint16]
     first: array[LzwTableSize, uint8]
-    bytes: array[256 + 8, uint8]
+    bytes: array[256 + 8, uint8] # +8: the 8-byte word read of a literal near 255 stays inside
   let out0 = if dst.len > 0: cast[ptr UncheckedArray[byte]](addr dst[0]) else: nil
   for i in 0 .. 255:
     bytes[i] = uint8(i)
@@ -215,6 +215,9 @@ proc undoPredictor2*(buf: var openArray[byte], width, samples: int): CodecOutcom
   # `buf.len` is a whole number of rows of `rowBytes` bytes, so every index below
   # is inside `buf`; the raw pointer keeps a check off each element.
   let p = cast[ptr UncheckedArray[byte]](addr buf[0])
+  # No overflow can happen below: `r` and `e` stay within `buf.len` (whole rows) and
+  # an index is at most `e + samples`, far under `high(int)`; so the checks are off.
+  {.push overflowChecks: off.}
   var r = 0
   while r < buf.len:
     let e = r + rowBytes
@@ -258,4 +261,5 @@ proc undoPredictor2*(buf: var openArray[byte], width, samples: int): CodecOutcom
       for i in r + samples ..< e:
         p[i] += p[i - samples]
     r = e
+  {.pop.}
   result = coOk
