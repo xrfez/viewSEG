@@ -1,0 +1,320 @@
+## Colours from the blocks of a TIFF picture: one rectangle of a picture (at one level) of
+## at most 512 x 512 pixels turned into RGBA8, ready for a texture.
+##
+## `readPiece` finds the blocks (strips or tiles) the rectangle touches, reads each one
+## once through the `TiffFile`'s own source, decodes it (no compression, LZW, deflate,
+## PackBits, with the horizontal predictor) and converts the pixels it needs. The result
+## is premultiplied RGBA8, four bytes a pixel, rows from the top: transparent pixels are
+## four zero bytes.
+##
+## Colours: grey of 1, 2, 4 or 8 bits (either sense of zero), palette of 1, 2, 4 or 8 bits
+## (the colour map's 16-bit values taken by their high byte), RGB of 8 bits. Extra samples
+## are skipped but for one alpha sample. An alpha that is stored premultiplied
+## (`akAssociated`) is kept (a colour above its alpha is cut to it); one that is not
+## (`akUnassociated`) is multiplied in with rounding. Pixels equal to `GDAL_NODATA` (8-bit
+## pictures, whole number values 0 to 255; in every colour sample for RGB) are transparent.
+##
+## Transparent too: the part of the rectangle outside the picture, a sparse block (no
+## data stored), and a block that cannot be read or decoded (damaged, cut short, the wrong
+## size). A damaged block is not an error: the rest of the piece is right, and the result
+## names the first such block once. A rectangle that spans several blocks reads each once.
+## Uncompressed blocks are read only for the rows needed, in bands of at most
+## `BandBytes`, so a picture kept in one huge strip is read a piece at a time.
+##
+## Nothing raises and nothing here opens a file or holds global state: the module is for
+## a reader thread, with one `PieceBuffers` for each thread (it keeps the compressed and
+## the decoded bytes of the block in hand, reused from call to call). The largest buffer
+## is a decoded compressed block: at most `MaxBlockBytes` (checked at open).
+
+import std/parseutils
+import inflate, tiffcodecs, tiffread
+
+{.push raises: [].}
+
+const
+  MaxPieceSide* = 512
+    ## The longest side of a piece, in pixels.
+  BandBytes* = 8 shl 20
+    ## Bytes of an uncompressed block read at one time (at least one row).
+
+type
+  PieceBuffers* = object
+    ## The reusable bytes of `readPiece`: keep one for each thread and pass it every call.
+    stored: seq[byte]
+    decoded: seq[byte]
+
+  PieceResult* = object
+    ok*: bool
+      ## False when the request is not one: no such level, a side not in 1 to
+      ## `MaxPieceSide`, or an output buffer that is too small. The buffer is then
+      ## untouched and `note` says which.
+    damaged*: int
+      ## Blocks of the piece that are transparent because they could not be read.
+    note*: string
+      ## Empty, or one phrase for the first block that could not be read, such as
+      ## "block 7: the data is shorter than it should be".
+
+  Plan = object
+    width, height, blockW, blockH, across: int
+    spp, bits: int
+    rgb: bool
+    alpha: AlphaKind
+    compression, predictor: int
+    hasNoData: bool
+    noData: int
+    tab: array[256, array[4, byte]]
+      ## The colour of each sample value of a grey or palette picture; a no-data value is
+      ## all zero.
+
+# ------------------------------------------------------------------- planning --
+
+func noDataValue(text: string): int =
+  ## The no-data value of an 8-bit picture, or -1 when the text is not a whole number
+  ## from 0 to 255.
+  result = -1
+  var f = 0.0
+  if text.len > 0 and parseFloat(text, f, 0) == text.len and f >= 0.0 and f <= 255.0 and
+      f == float(int(f)):
+    result = int(f)
+
+proc makePlan(img: TiffImage): Plan =
+  result = Plan(width: img.width, height: img.height, blockW: img.blockWidth,
+    blockH: img.blockHeight, across: img.blocksAcross, spp: img.samplesPerPixel,
+    bits: img.bitsPerSample, rgb: img.photometric == pmRgb, alpha: img.alpha,
+    compression: img.compression, predictor: img.predictor)
+  let nd = if img.bitsPerSample == 8: noDataValue(img.noData) else: -1
+  result.hasNoData = nd >= 0
+  result.noData = nd
+  if not result.rgb:
+    let n = 1 shl img.bitsPerSample
+    for v in 0 ..< n:
+      var c: array[4, byte] = [0'u8, 0, 0, 255]
+      if img.photometric == pmPalette:
+        if img.colorMap.len >= 3 * n:
+          c[0] = byte(img.colorMap[v] shr 8)
+          c[1] = byte(img.colorMap[n + v] shr 8)
+          c[2] = byte(img.colorMap[2 * n + v] shr 8)
+        else:
+          c[3] = 0
+      else:
+        let g = (v * 255 + (n - 1) div 2) div (n - 1)
+        let level = byte(if img.photometric == pmWhiteIsZero: 255 - g else: g)
+        c = [level, level, level, 255'u8]
+      if v == nd: c = [0'u8, 0, 0, 0]
+      result.tab[v] = c
+
+# -------------------------------------------------------------------- kernels --
+
+func div255(t: int): int {.inline.} =
+  ## `t / 255` rounded, for `t` from 0 to 65025.
+  let u = t + 128
+  (u + (u shr 8)) shr 8
+
+func sampleAt(buf: openArray[byte]; rowAt, bitPos, bits: int): int {.inline.} =
+  ## The sample whose first bit is `bitPos` of the row at `rowAt`; a sample of 1, 2 or 4
+  ## bits never straddles a byte.
+  let b = int(buf[rowAt + (bitPos shr 3)])
+  if bits == 8: b
+  else: (b shr (8 - bits - (bitPos and 7))) and ((1 shl bits) - 1)
+
+func alphaOf(v, bits: int): int {.inline.} =
+  if bits == 8: v else: (v * 255) div ((1 shl bits) - 1)
+
+func apply(c: array[4, byte]; a: int; kind: AlphaKind; o: var openArray[byte];
+    at: int) {.inline.} =
+  ## Writes colour `c` with alpha `a` as a premultiplied pixel.
+  if c[3] == 0 or a == 0:
+    o[at] = 0
+    o[at + 1] = 0
+    o[at + 2] = 0
+    o[at + 3] = 0
+  else:
+    for k in 0 .. 2:
+      let v = int(c[k])
+      o[at + k] =
+        if kind == akAssociated: byte(min(v, a))
+        else: byte(div255(v * a))
+    o[at + 3] = byte(a)
+
+proc convertRow(p: Plan; buf: openArray[byte]; rowAt, px0, count: int;
+    o: var openArray[byte]; at: int) =
+  ## `count` pixels of the row at `rowAt`, from pixel `px0` of the block, to `o` at `at`.
+  ## The caller's rows lie inside `buf`; a row that does not is left transparent.
+  let lastBit = int64(px0 + count) * int64(p.spp) * int64(p.bits)
+  if count < 1 or px0 < 0 or at < 0 or rowAt < 0 or
+      int64(rowAt) + (lastBit + 7) div 8 > int64(buf.len) or
+      int64(at) + 4 * int64(count) > int64(o.len):
+    return
+  {.push boundChecks: off, overflowChecks: off.}
+  if p.rgb:
+    let stride = p.spp
+    let nd = p.noData
+    for i in 0 ..< count:
+      let s = rowAt + (px0 + i) * stride
+      let r = int(buf[s])
+      let g = int(buf[s + 1])
+      let b = int(buf[s + 2])
+      let d = at + 4 * i
+      if p.hasNoData and r == nd and g == nd and b == nd:
+        o[d] = 0
+        o[d + 1] = 0
+        o[d + 2] = 0
+        o[d + 3] = 0
+      elif p.alpha == akNone:
+        o[d] = byte(r)
+        o[d + 1] = byte(g)
+        o[d + 2] = byte(b)
+        o[d + 3] = 255
+      else:
+        let a = int(buf[s + 3])
+        apply([byte(r), byte(g), byte(b), 255'u8], a, p.alpha, o, d)
+  elif p.alpha == akNone:
+    if p.bits == 8 and p.spp == 1:
+      for i in 0 ..< count:
+        let c = p.tab[int(buf[rowAt + px0 + i])]
+        let d = at + 4 * i
+        o[d] = c[0]
+        o[d + 1] = c[1]
+        o[d + 2] = c[2]
+        o[d + 3] = c[3]
+    else:
+      for i in 0 ..< count:
+        let c = p.tab[sampleAt(buf, rowAt, (px0 + i) * p.spp * p.bits, p.bits)]
+        let d = at + 4 * i
+        o[d] = c[0]
+        o[d + 1] = c[1]
+        o[d + 2] = c[2]
+        o[d + 3] = c[3]
+  else:
+    for i in 0 ..< count:
+      let bit = (px0 + i) * p.spp * p.bits
+      let c = p.tab[sampleAt(buf, rowAt, bit, p.bits)]
+      let a = alphaOf(sampleAt(buf, rowAt, bit + p.bits, p.bits), p.bits)
+      apply(c, a, p.alpha, o, at + 4 * i)
+  {.pop.}
+
+# ---------------------------------------------------------------------- blocks --
+
+proc decodeStored(p: Plan; name: string; stored: openArray[byte];
+    dst: var openArray[byte]): string =
+  ## Decodes a compressed block into `dst`, which has the decoded size. "" when it is
+  ## whole; otherwise a phrase for what is wrong.
+  var written = 0
+  var outcome = coOk
+  case p.compression
+  of 8, 32946:
+    let r = inflateInto(stored, dst)
+    if r.status != isOk and r.status != isTrailing:
+      return "the data cannot be read (" & describe(r.status) & ")"
+  of 5:
+    outcome = lzwDecode(stored, dst, written)
+  of 32773:
+    outcome = packBitsDecode(stored, dst, written)
+  else:
+    return "its compression is not read"
+  case outcome
+  of coOk, coTooLong: discard
+  of coTooShort: return "the data is shorter than it should be"
+  of coMalformed: return "the data cannot be read"
+  of coOldLzw: return oldLzwRefusal(name).reason
+  if p.predictor == 2 and undoPredictor2(dst, p.blockW, p.spp) != coOk:
+    return "its predictor cannot be undone"
+  ""
+
+func clearRect(o: var openArray[byte]; w, x0, y0, x1, y1: int) =
+  ## Makes the pixels `x0 ..< x1`, `y0 ..< y1` of a piece `w` wide transparent.
+  for y in y0 ..< y1:
+    let a = 4 * (y * w + x0)
+    let b = 4 * (y * w + x1)
+    for i in a ..< b:
+      o[i] = 0
+
+proc readPiece*(tf: var TiffFile; level, x0, y0, w, h: int; rgba: var openArray[byte];
+    bufs: var PieceBuffers): PieceResult =
+  ## Fills `rgba` (at least `w * h * 4` bytes) with the rectangle of `w` x `h` pixels
+  ## whose top left is pixel (`x0`, `y0`) of picture `level` (0 the full picture, then
+  ## the overviews), as premultiplied RGBA8. The rectangle may reach outside the picture
+  ## (transparent there). See the module comment for what is transparent and how a
+  ## damaged block shows. Never raises.
+  result = PieceResult()
+  if level < 0 or level >= tf.images.len:
+    result.note = "there is no picture " & $level
+    return
+  if w < 1 or h < 1 or w > MaxPieceSide or h > MaxPieceSide:
+    result.note = "a piece is 1 to " & $MaxPieceSide & " pixels on a side"
+    return
+  if rgba.len < w * h * 4:
+    result.note = "the buffer is smaller than the piece"
+    return
+  result.ok = true
+  zeroMem(addr rgba[0], w * h * 4)
+  let p = makePlan(tf.images[level])
+  if x0 >= p.width or y0 >= p.height or x0 <= -w or y0 <= -h: return
+  let
+    cx0 = max(x0, 0)
+    cy0 = max(y0, 0)
+    cx1 = min(x0 + w, p.width)
+    cy1 = min(y0 + h, p.height)
+    bx0 = cx0 div p.blockW
+    bx1 = (cx1 - 1) div p.blockW
+    by0 = cy0 div p.blockH
+    by1 = (cy1 - 1) div p.blockH
+    rowBytes = int(blockRowBytes(tf.images[level]))
+  for by in by0 .. by1:
+    for bx in bx0 .. bx1:
+      let
+        index = by * p.across + bx
+        ox = bx * p.blockW
+        oy = by * p.blockH
+        ix0 = max(cx0, ox)
+        ix1 = min(cx1, ox + p.blockW)
+        iy0 = max(cy0, oy)
+        iy1 = min(cy1, oy + p.blockH)
+        # Where the block's pixels go in the piece.
+        px = ix0 - x0
+        py = iy0 - y0
+      var
+        why = ""
+        loc = BlockLocation()
+        refused = TiffRefusal()
+      if not blockLocation(tf, level, index, loc, refused):
+        why = refused.reason
+      elif not loc.sparse:
+        if p.compression == 1:
+          # Only the rows needed, a band at a time.
+          let band = max(1, min(iy1 - iy0, BandBytes div max(rowBytes, 1)))
+          var r = iy0 - oy
+          let rEnd = iy1 - oy
+          while r < rEnd and why.len == 0:
+            let n = min(band, rEnd - r)
+            if not readBlock(tf, level, index, bufs.stored, refused, int64(r) * rowBytes,
+                int64(n) * rowBytes):
+              why = refused.reason
+            elif bufs.stored.len != n * rowBytes:
+              why = "the data could not be read"
+            else:
+              for k in 0 ..< n:
+                convertRow(p, bufs.stored, k * rowBytes, ix0 - ox, ix1 - ix0, rgba,
+                  4 * ((py + r - (iy0 - oy) + k) * w + px))
+            r += n
+        else:
+          let size = decodedBytes(tf.images[level], index)
+          if size < 1 or size > MaxBlockBytes:
+            why = "its size is not allowed"
+          elif not readBlock(tf, level, index, bufs.stored, refused):
+            why = refused.reason
+          else:
+            if bufs.decoded.len < int(size): bufs.decoded.setLen(int(size))
+            why = decodeStored(p, tf.name, bufs.stored,
+              toOpenArray(bufs.decoded, 0, int(size) - 1))
+            if why.len == 0:
+              for r in iy0 - oy ..< iy1 - oy:
+                convertRow(p, bufs.decoded, r * rowBytes, ix0 - ox, ix1 - ix0, rgba,
+                  4 * ((py + r - (iy0 - oy)) * w + px))
+      if why.len > 0:
+        clearRect(rgba, w, px, py, px + (ix1 - ix0), py + (iy1 - iy0))
+        inc result.damaged
+        if result.note.len == 0:
+          result.note = "block " & $index & ": " & why
+
+{.pop.}
