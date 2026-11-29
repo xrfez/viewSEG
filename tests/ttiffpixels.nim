@@ -69,7 +69,7 @@ func expected(k: Kind; x, y: int; noData = -1): array[4, byte] =
     let v = sample(k, x, y, 0)
     let g = if k.photo == 0: 255 - v * unit else: v * unit
     for i in 0 .. 2: c[i] = g
-  if noData >= 0 and k.bits == 8:
+  if noData >= 0 and noData < 1 shl k.bits:
     var all = true
     for i in 0 ..< cs:
       if sample(k, x, y, i) != noData: all = false
@@ -233,7 +233,7 @@ proc main*() =
     var combo = 0
     for k in kinds():
       for (comp, pred) in [(1, 1), (5, 1), (8, 1), (32946, 1), (32773, 1), (5, 2), (8, 2),
-          (32946, 2)]:
+          (32946, 2), (32773, 2)]:
         if pred == 2 and k.bits != 8: continue
         for tiled in [false, true]:
           for be in [false, true]:
@@ -297,13 +297,21 @@ proc main*() =
 
   block no_data:
     for (text, nd) in [("7", 7), (" 7\n", 7), ("7.0", 7), ("0", 0), ("255", 255), ("nan", -1),
-        ("-1", -1), ("256", -1), ("1.5", -1), ("seven", -1), ("", -1), ("1e1", 10)]:
+        ("-1", -1), ("256", -1), ("1.5", -1), ("seven", -1), ("", -1), ("1e1", 10), ("1", 1),
+        ("2", 2), ("3", 3), ("9", 9), ("15", 15), ("16", 16)]:
       for k in [Kind(name: "grey", photo: 1, bits: 8, spp: 1),
           Kind(name: "grey wiz", photo: 0, bits: 8, spp: 1),
           Kind(name: "palette", photo: 3, bits: 8, spp: 1),
           Kind(name: "rgb", photo: 2, bits: 8, spp: 3),
           Kind(name: "rgba", photo: 2, bits: 8, spp: 4, extras: @[2]),
-          Kind(name: "grey4", photo: 1, bits: 4, spp: 1)]:
+          Kind(name: "grey4", photo: 1, bits: 4, spp: 1),
+          Kind(name: "grey4 wiz", photo: 0, bits: 4, spp: 1),
+          Kind(name: "grey2", photo: 1, bits: 2, spp: 1),
+          Kind(name: "grey1 wiz", photo: 0, bits: 1, spp: 1),
+          Kind(name: "palette4", photo: 3, bits: 4, spp: 1),
+          Kind(name: "palette2", photo: 3, bits: 2, spp: 1),
+          Kind(name: "palette1", photo: 3, bits: 1, spp: 1),
+          Kind(name: "grey2 alpha", photo: 1, bits: 2, spp: 2, extras: @[2])]:
         var p = makePicture(k, W, H, 8, 1, true)
         p.extra.add noDataTag(text)
         var tf = openMade(mk(false, false, p))
@@ -407,24 +415,20 @@ proc main*() =
         p.overrides = @[(4, m.data[m.blockAt[0][4] ..< m.blockAt[0][4] + m.blockLen[0][4]])])
       doAssert bad.len == 0, "long deflate tiled " & $tiled & ": " & bad
 
-  block short_uncompressed_block_is_damaged_only_where_rows_are_missing:
-    # A 16 x 16 tile of 16 x 16 grey bytes stored one row short: rows 0 to 14 read, row 15
-    # is transparent with one note.
+  block short_uncompressed_block_is_damaged_whatever_rows_are_asked:
+    # A 16 x 16 tile of grey bytes stored one row short: every piece that touches it is
+    # transparent there, with one note, the first rows as much as the last.
     let k = Kind(name: "g", photo: 1, bits: 8, spp: 1)
     var p = makePicture(k, 16, 16, 1, 1, true)
     p.overrides = @[(0, p.content[0][0 ..< 15 * 16])]
     var tf = openMade(mk(false, false, p))
     var bufs: PieceBuffers
     var buf: seq[byte]
-    let want = wantFor(k, 16, 16)
-    var r = piece(tf, 0, 0, 0, 16, 15, bufs, buf)
-    doAssert r.damaged == 0 and differs(buf, 16, 15, 0, 0, want).len == 0
-    r = piece(tf, 0, 0, 15, 16, 1, bufs, buf)
-    doAssert r.damaged == 1 and r.note.startsWith("block 0: "), r.note
-    doAssert differs(buf, 16, 1, 0, 15, proc (x, y: int): array[4, byte] = [0'u8, 0, 0, 0]).len == 0
-    r = piece(tf, 0, 0, 10, 16, 6, bufs, buf)
-    doAssert r.damaged == 1
-    doAssert differs(buf, 16, 6, 0, 10, proc (x, y: int): array[4, byte] = [0'u8, 0, 0, 0]).len == 0
+    for (y0, h) in [(0, 1), (0, 15), (15, 1), (10, 6), (0, 16)]:
+      let r = piece(tf, 0, 0, y0, 16, h, bufs, buf)
+      doAssert r.damaged == 1 and r.note.startsWith("block 0: "), r.note
+      doAssert differs(buf, 16, h, 0, y0, proc (x, y: int): array[4, byte] =
+        [0'u8, 0, 0, 0]).len == 0
 
   block old_lzw_and_wrong_codes:
     let k = Kind(name: "g", photo: 1, bits: 8, spp: 1)
@@ -538,20 +542,133 @@ proc main*() =
       doAssert buf[4 * (y * 512 + x) + 3] == 255
 
   block band_that_fails_after_a_good_band_clears_the_block:
-    # The same strip stored a few bytes into its last row short: the first band (39 rows)
-    # converts, the second cannot be read, and the whole block's part of the piece is
-    # transparent.
+    # The strip of 40 rows is read in two bands; the source fails on the second read of
+    # the block's data. The first band was converted; the whole block's part of the piece
+    # must still end transparent.
     let wide = 70_000
     var p = picture(wide, 40, 8, 3, 2)
     p.rowsPerStrip = 40
-    p.overrides = @[(0, newSeq[byte](39 * wide * 3 + 5).mapIt(0x55'u8))]
-    var tf = openMade(mk(true, false, p))
+    let m = mk(true, false, p)
+    let at = int64(m.blockAt[0][0])
+    var dataReads = 0
+    let inner = memorySource(m.data)
+    let flaky = TiffSource(size: inner.size,
+      read: proc (off: int64; n: int): seq[byte] {.gcsafe, raises: [].} =
+      if off >= at and off < at + int64(m.blockLen[0][0]):
+        {.cast(gcsafe).}:
+          inc dataReads
+          if dataReads == 2: return @[]
+      inner.read(off, n))
+    var tf: TiffFile
+    var why: TiffRefusal
+    doAssert openTiff(flaky, "f.tif", tf, why)
     var bufs: PieceBuffers
     var buf = newSeq[byte](512 * 40 * 4)
     for i in 0 ..< buf.len: buf[i] = 9
     let r = readPiece(tf, 0, 30_000, 0, 512, 40, buf, bufs)
+    doAssert dataReads == 2
     doAssert r.ok and r.damaged == 1
     for b in buf: doAssert b == 0
+
+  block predictor_is_undone_for_lzw_and_deflate_only:
+    # PackBits and uncompressed blocks with tag 317 = 2: the stored bytes are the pixels.
+    let k = Kind(name: "rgb", photo: 2, bits: 8, spp: 3)
+    for comp in [1, 32773]:
+      var tf = openMade(mk(false, false, makePicture(k, W, H, comp, 2, false)))
+      doAssert sweep(tf, 0, W, H, wantFor(k, W, H)).len == 0
+
+  block blocks_are_decoded_once_across_pieces:
+    # 8192 x 512 grey in strips of 16 rows, 16 pieces of 512 x 512: each strip is read
+    # once, not once a piece.
+    var p = picture(8192, 512, 8, 1, 1)
+    p.rowsPerStrip = 16
+    p.compression = 8
+    p.encode = true
+    let m = mk(false, false, p)
+    let c = Counter()
+    var tf = openMade(m, c)
+    c.reads.setLen(0)
+    var bufs: PieceBuffers
+    var buf = newSeq[byte](512 * 512 * 4)
+    for i in 0 ..< 16:
+      doAssert readPiece(tf, 0, i * 512, 0, 512, 512, buf, bufs).damaged == 0
+      for (x, y) in [(0, 0), (511, 511), (100, 37)]:
+        let v = byte(((y div 16) * 7 + (y mod 16) * 8192 + i * 512 + x) mod 251)
+        doAssert buf[4 * (y * 512 + x)] == v
+    var perBlock = newSeq[int](m.blockAt[0].len)
+    for (off, n) in c.reads:
+      for i, at in m.blockAt[0]:
+        if off >= int64(at) and off < int64(at + m.blockLen[0][i]): inc perBlock[i]
+    for i, n in perBlock: doAssert n == 1, "strip " & $i & " read " & $n & " times"
+    # With the cache off every piece reads every strip again.
+    bufs.setCacheBudget(0)
+    c.reads.setLen(0)
+    for i in 0 ..< 4:
+      doAssert readPiece(tf, 0, i * 512, 0, 512, 512, buf, bufs).damaged == 0
+    doAssert c.reads.len >= 4 * 32
+
+  block a_big_tile_cut_into_pieces_is_decoded_once:
+    var p = tiledPicture(2048, 2048, 2048, 8, 1, 1)
+    p.compression = 8
+    p.encode = true
+    let m = mk(true, false, p)
+    let c = Counter()
+    var tf = openMade(m, c)
+    c.reads.setLen(0)
+    var bufs: PieceBuffers
+    var buf = newSeq[byte](512 * 512 * 4)
+    for i in 0 ..< 16:
+      doAssert readPiece(tf, 0, (i mod 4) * 512, (i div 4) * 512, 512, 512, buf,
+        bufs).damaged == 0
+    var dataReads = 0
+    for (off, n) in c.reads:
+      if off >= int64(m.blockAt[0][0]) and off < int64(m.blockAt[0][0] + m.blockLen[0][0]):
+        inc dataReads
+    doAssert dataReads == 1, $dataReads
+
+  block the_budget_evicts_least_recently_used:
+    # Four 16 x 16 tiles (256 bytes decoded each), a budget of two.
+    let k = Kind(name: "g", photo: 1, bits: 8, spp: 1)
+    let m = mk(false, false, makePicture(k, 64, 16, 8, 1, true))
+    let c = Counter()
+    var tf = openMade(m, c)
+    var bufs: PieceBuffers
+    bufs.setCacheBudget(512)
+    var buf: seq[byte]
+    proc readsOf(t: int): int =
+      for (off, n) in c.reads:
+        if off >= int64(m.blockAt[0][t]) and off < int64(m.blockAt[0][t] + m.blockLen[0][t]):
+          inc result
+    let want = wantFor(k, 64, 16)
+    proc touch(t: int) =
+      let r = piece(tf, 0, 16 * t, 0, 16, 16, bufs, buf)
+      doAssert r.damaged == 0 and differs(buf, 16, 16, 16 * t, 0, want).len == 0
+    for t in [0, 1, 2]: touch t
+    touch 2
+    doAssert readsOf(2) == 1
+    touch 1
+    doAssert readsOf(1) == 1, "tile 1 should still be held"
+    touch 0
+    doAssert readsOf(0) == 2, "tile 0 should have been dropped"
+    # A block larger than the budget is decoded each time and still right.
+    bufs.setCacheBudget(100)
+    touch 3
+    touch 3
+    doAssert readsOf(3) == 2
+    bufs.setCacheBudget(0)
+    for t in [0, 1, 0]: touch t
+
+  block reset_makes_buffers_serve_another_file:
+    let k = Kind(name: "g", photo: 1, bits: 8, spp: 1)
+    let k2 = Kind(name: "g2", photo: 0, bits: 8, spp: 1)
+    var a = openMade(mk(false, false, makePicture(k, 32, 32, 8, 1, true)))
+    var b = openMade(mk(false, false, makePicture(k2, 32, 32, 8, 1, true)))
+    var bufs: PieceBuffers
+    var buf: seq[byte]
+    discard piece(a, 0, 0, 0, 16, 16, bufs, buf)
+    bufs.reset()
+    discard piece(b, 0, 0, 0, 16, 16, bufs, buf)
+    doAssert differs(buf, 16, 16, 0, 0, wantFor(k2, 32, 32)).len == 0
 
   block piece_buffers_are_reused_across_calls_and_levels:
     let k = Kind(name: "pal", photo: 3, bits: 4, spp: 1)

@@ -161,7 +161,7 @@ proc storedBytes(p: PictureSpec; index: int): seq[byte] =
   else:
     for j in 0 ..< blockBytes(p, index): raw.add blockByte(index, j)
   if not p.encode or p.compression == 1: return raw
-  if p.predictor == 2:
+  if p.predictor == 2 and p.compression in [5, 8, 32946]:
     let across = if p.tiled: p.tileWidth else: p.width
     raw = differenced(raw, across, p.samples)
   case p.compression

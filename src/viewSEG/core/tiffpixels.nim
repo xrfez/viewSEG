@@ -11,15 +11,24 @@
 ## (the colour map's 16-bit values taken by their high byte), RGB of 8 bits. Extra samples
 ## are skipped but for one alpha sample. An alpha that is stored premultiplied
 ## (`akAssociated`) is kept (a colour above its alpha is cut to it); one that is not
-## (`akUnassociated`) is multiplied in with rounding. Pixels equal to `GDAL_NODATA` (8-bit
-## pictures, whole number values 0 to 255; in every colour sample for RGB) are transparent.
+## (`akUnassociated`) is multiplied in with rounding. Pixels equal to `GDAL_NODATA` (a whole
+## number below 2^bits; in every colour sample for RGB) are transparent.
 ##
 ## Transparent too: the part of the rectangle outside the picture, a sparse block (no
 ## data stored), and a block that cannot be read or decoded (damaged, cut short, the wrong
 ## size). A damaged block is not an error: the rest of the piece is right, and the result
 ## names the first such block once. A rectangle that spans several blocks reads each once.
-## Uncompressed blocks are read only for the rows needed, in bands of at most
-## `BandBytes`, so a picture kept in one huge strip is read a piece at a time.
+## An uncompressed block is damaged as a whole when fewer bytes are stored than its size
+## (so a pixel never shows in one piece and not in another); a whole block is not read,
+## only the rows needed, in bands of at most `BandBytes`, so a picture kept in one huge
+## strip is read a piece at a time.
+##
+## The predictor (tag 317 = 2) is undone for LZW and deflate only, as common readers do.
+##
+## `PieceBuffers` keeps the decoded compressed blocks last used (least recently used
+## dropped first, within a byte budget, 32 MiB unless set), so the pieces of a wide strip
+## or a large tile decode it once. Damaged blocks are not kept. One `PieceBuffers` serves
+## one open file at a time: call `reset` before using it with another file.
 ##
 ## Nothing raises and nothing here opens a file or holds global state: the module is for
 ## a reader thread, with one `PieceBuffers` for each thread (it keeps the compressed and
@@ -36,12 +45,23 @@ const
     ## The longest side of a piece, in pixels.
   BandBytes* = 8 shl 20
     ## Bytes of an uncompressed block read at one time (at least one row).
+  DefaultCacheBytes* = 32 shl 20
+    ## The default budget of decoded blocks a `PieceBuffers` keeps.
 
 type
+  CachedBlock = object
+    level, index, stamp: int
+    data: seq[byte]
+
   PieceBuffers* = object
     ## The reusable bytes of `readPiece`: keep one for each thread and pass it every call.
     stored: seq[byte]
     decoded: seq[byte]
+    cache: seq[CachedBlock]
+    cacheUsed: int
+    clock: int
+    limit: int
+      ## 0: the default budget; below 0: no cache; else the budget in bytes.
 
   PieceResult* = object
     ok*: bool
@@ -82,7 +102,8 @@ proc makePlan(img: TiffImage): Plan =
     blockH: img.blockHeight, across: img.blocksAcross, spp: img.samplesPerPixel,
     bits: img.bitsPerSample, rgb: img.photometric == pmRgb, alpha: img.alpha,
     compression: img.compression, predictor: img.predictor)
-  let nd = if img.bitsPerSample == 8: noDataValue(img.noData) else: -1
+  var nd = noDataValue(img.noData)
+  if nd >= 1 shl img.bitsPerSample: nd = -1
   result.hasNoData = nd >= 0
   result.noData = nd
   if not result.rgb:
@@ -217,9 +238,31 @@ proc decodeStored(p: Plan; name: string; stored: openArray[byte];
   of coTooShort: return "the data is shorter than it should be"
   of coMalformed: return "the data cannot be read"
   of coOldLzw: return oldLzwRefusal(name).reason
-  if p.predictor == 2 and undoPredictor2(dst, p.blockW, p.spp) != coOk:
+  if p.predictor == 2 and p.compression != 32773 and undoPredictor2(dst, p.blockW, p.spp) != coOk:
     return "its predictor cannot be undone"
   ""
+
+proc reset*(bufs: var PieceBuffers) =
+  ## Forgets the decoded blocks kept, for use with another file.
+  bufs.cache.setLen(0)
+  bufs.cacheUsed = 0
+
+func budget(bufs: PieceBuffers): int =
+  if bufs.limit == 0: DefaultCacheBytes else: max(bufs.limit, 0)
+
+proc evictTo(bufs: var PieceBuffers; room: int) =
+  ## Drops least recently used blocks until `room` more bytes fit the budget.
+  while bufs.cache.len > 0 and bufs.cacheUsed + room > bufs.budget():
+    var oldest = 0
+    for i in 1 ..< bufs.cache.len:
+      if bufs.cache[i].stamp < bufs.cache[oldest].stamp: oldest = i
+    bufs.cacheUsed -= bufs.cache[oldest].data.len
+    bufs.cache.delete(oldest)
+
+proc setCacheBudget*(bufs: var PieceBuffers; bytes: int) =
+  ## Sets the bytes of decoded blocks kept (0: none); blocks over it are dropped now.
+  bufs.limit = if bytes <= 0: -1 else: bytes
+  evictTo(bufs, 0)
 
 func clearRect(o: var openArray[byte]; w, x0, y0, x1, y1: int) =
   ## Makes the pixels `x0 ..< x1`, `y0 ..< y1` of a piece `w` wide transparent.
@@ -281,6 +324,8 @@ proc readPiece*(tf: var TiffFile; level, x0, y0, w, h: int; rgba: var openArray[
         why = refused.reason
       elif not loc.sparse:
         if p.compression == 1:
+          if loc.count < decodedBytes(tf.images[level], index):
+            why = "the data is shorter than it should be"
           # Only the rows needed, a band at a time.
           let band = max(1, min(iy1 - iy0, BandBytes div max(rowBytes, 1)))
           var r = iy0 - oy
@@ -298,19 +343,37 @@ proc readPiece*(tf: var TiffFile; level, x0, y0, w, h: int; rgba: var openArray[
                   4 * ((py + r - (iy0 - oy) + k) * w + px))
             r += n
         else:
+          template convertFrom(data: untyped) =
+            for r in iy0 - oy ..< iy1 - oy:
+              convertRow(p, data, r * rowBytes, ix0 - ox, ix1 - ix0, rgba,
+                4 * ((py + r - (iy0 - oy)) * w + px))
           let size = decodedBytes(tf.images[level], index)
-          if size < 1 or size > MaxBlockBytes:
+          var hit = -1
+          for i in 0 ..< bufs.cache.len:
+            if bufs.cache[i].level == level and bufs.cache[i].index == index: hit = i
+          if hit >= 0:
+            inc bufs.clock
+            bufs.cache[hit].stamp = bufs.clock
+            convertFrom(bufs.cache[hit].data)
+          elif size < 1 or size > MaxBlockBytes:
             why = "its size is not allowed"
           elif not readBlock(tf, level, index, bufs.stored, refused):
             why = refused.reason
+          elif size <= bufs.budget():
+            evictTo(bufs, int(size))
+            var fresh = newSeqUninit[byte](int(size))
+            why = decodeStored(p, tf.name, bufs.stored, fresh)
+            if why.len == 0:
+              convertFrom(fresh)
+              inc bufs.clock
+              bufs.cacheUsed += fresh.len
+              bufs.cache.add CachedBlock(level: level, index: index, stamp: bufs.clock,
+                data: move fresh)
           else:
             if bufs.decoded.len < int(size): bufs.decoded.setLen(int(size))
             why = decodeStored(p, tf.name, bufs.stored,
               toOpenArray(bufs.decoded, 0, int(size) - 1))
-            if why.len == 0:
-              for r in iy0 - oy ..< iy1 - oy:
-                convertRow(p, bufs.decoded, r * rowBytes, ix0 - ox, ix1 - ix0, rgba,
-                  4 * ((py + r - (iy0 - oy)) * w + px))
+            if why.len == 0: convertFrom(bufs.decoded)
       if why.len > 0:
         clearRect(rgba, w, px, py, px + (ix1 - ix0), py + (iy1 - iy0))
         inc result.damaged
