@@ -217,67 +217,101 @@ An absolute path is taken as it is. The paths `state` reports are the program's.
 
 An agent that checks first breaks or geometry should read numbers, not wide pictures. Two
 parts of `state` give a row per trace of the record a panel shows, as the program holds the
-values (read only; nothing is written):
+values (read only; nothing is written). They are given when named in `parts`; without `parts`
+they give their summaries and no rows. Naming `only` without the part it is for is refused.
 
 - `picks`: the first-break picks. The first-break overlay must be on in that panel (command
-  `display`, `firstBreaks` true; then `wait`). Columns: `trace` (the survey-wide id), the source
-  and receiver stations (`srcLine`, `srcPoint`, `rcvLine`, `rcvPoint`), `offset` (the offset the
-  model used), `pickMs`, `modelMs`, `residualMs` (pick less model), `confidence`, `flags` (any of
-  `offModel`, `farOff`, `offNeighbours`, `noBreak`, `beyondRange`, `faint`: the flags the map's
-  filters and the overlay's marks use) and `why`. Times are in ms in the record's file time: the
-  plot draws a pick moved by its trace's header alignment and edit shift.
-- `geometry`: the source and the receiver of each trace (line, point, index, position as the
-  program holds it: the survey's when the file is joined to one, else the headers'), `status`
-  (`live`, `dead`, `auxiliary`), `offset` as the headers give it, `offsetFromPositions` (the
-  distance between the two positions, when both are lengths), `positionError` (how far the
-  receiver's header position is from its position in force; the check of the map's filter
-  "header position disagrees with the survey", which must have run for the record: `positionCheck`
-  says whether it has, and why not) and `exceedsTolerance`.
+  `display`, `firstBreaks` true; then `wait`). Columns: `trace` (the survey-wide id: the file's
+  `firstTrace`, which the answer's `file` gives, plus the trace's index), `position` (its place in
+  the panel, null when the trace filter hides it: every trace of the record has a row, in file
+  order), the source and receiver stations, `offset` (the offset the model used), `pickMs`,
+  `modelMs`, `residualMs` (pick less model), `alignMs`, `editShiftMs`, `drawnPickMs`,
+  `drawnModelMs`, `confidence`, `flags` and `why`.
+- `geometry`: `trace`, `position`, `status` (`live`, `dead`, `auxiliary`), the source and the
+  receiver (line, point, index, position as the program holds it: the survey's when the file is
+  joined to one, else the headers'; `positionsFrom` says which), `offset` as the headers give it,
+  `offsetFromPositions` (the distance between the two positions, when both are lengths),
+  `positionError` (how far the receiver's header position is from its position in force: the
+  check of the map's filter "header position disagrees with the survey", which must have run for
+  the record: `positionCheck` says whether it has, and why not) and `exceedsTolerance`. The
+  offset's unit is the file's, or the survey's when a join replaced the offsets.
 
-Both answer `{available, columns, rows, summary, total, offset, returned, next, hardCap, unit,
-nulls, notes}`. `rows` are arrays in the order of `columns`. A number the program does not have
-is `null`, never 0, and the row's `why` says which are missing and why (`nulls` says what each
-column's `null` means). Numbers are not rounded. A page is `rows` rows (200; at most 2000, the
-`hardCap`) from `offset` of the `total` rows `only` keeps; `next` is the offset of the next page,
-`null` after the last. `only` for `picks` is `all`, `picked`, `unpicked`, `offModel`,
-`offNeighbours` or `flagged`; for `geometry` `all`, `disagree`, `noPosition` or `notJudged`.
-With no row to give, the answer says why in `why` (`available` false): no record shown, the
-overlay off, the first breaks still being made or failed, no model for a judgement, a position
-check that did not run. A 10 000-trace record is answered in about a millisecond on the UI thread.
+**Time base.** `pickMs`, `modelMs` and `residualMs` are the record's file time. The plot draws a
+pick moved by its trace's header alignment (`alignMs`) and edit shift (`editShiftMs`), at
+`drawnPickMs`, and the model moved by the alignment only, at `drawnModelMs`: plot time, the time
+of what `screenshot` shows (the `strip` text says "plot time" too). The answer's `timeBase` says
+this.
 
-The `summary` of `picks` has `traces`, `picked`, `unpicked`, `modelled`, `compared`, `offModel`,
-`farOffModel`, `offNeighbours`, `flagged`, `noBreakFound`, `beyondRange`, `withResidual`,
-`residualMedianMs`, `residualSpreadMs` (1.4826 times the median absolute deviation of pick less
-model) and the rule's `limitMs`, `sigmaMs` and `neighbourLimitMs`; that of `geometry` the counts
-by status, of positions and offsets, `positionsJudged`, `positionDisagrees` and the median and
-largest `positionError`.
+**Flags** (`picks`): `killed`, `offModel`, `farOff`, `offNeighbours`, `noBreak`, `beyondRange`
+and `faint` (a pick not compared with the model; only on a trace that has a pick). A killed
+trace, a trace that is not a seismic trace, one with another sample interval than the record's
+and one whose samples could not be read (inferred: the keys give it an offset the model has
+none of) are not looked at by the picker: `why` says which, and the summary counts them under
+`skipped`, not under `unpicked` (traces the picker looked at and found no break in); `picked +
+unpicked + skippedTotal` is `traces`. `only` `skipped` gives them.
 
-Check the picks of this record:
+**Summary** (`picks`): the program's own counts under the program's names, those of `panels`'
+`firstBreaks`: `comparableTraces`, `noBreakFoundTraces`, `beyondRangeTraces`,
+`farOffModelTraces`, `offModelTraces` (which does not include the far-off ones: `only` `offModel`
+gives both, `offModelRows` in all), `offNeighbourTraces`, `flaggedTraces` (each flagged trace
+once: do not add the others to it), `limitMs`, `sigmaMs`, `neighbourLimitMs` and
+`medianPickMinusModelMs` (the median of the comparable traces' residuals). Apart from them,
+`residualMedianAllMs` and `residualSpreadAllMs` cover every trace with both a pick and a model
+time (1.4826 times the median absolute deviation), not only the comparable ones.
+`picksGuided` and `guideNote` say, as `panels` does, when the picks shown were guided by another
+model than the one shown (while this one's are made, or when they could not be): then the
+residuals are those of another guide's picks.
+
+The summary of `geometry` has the counts by status, of positions and offsets,
+`positionsJudged` (the program's count of traces whose header position was compared),
+`positionErrors` (rows that have a `positionError`), `positionDisagrees` and the median and
+largest error.
+
+Both answer `{available, file, record, columns, rows, summary, revision, total, offset,
+returned, next, hardCap, unit, nulls, notes}`. `rows` are arrays in the order of `columns`. A
+number the program does not have is `null`, never 0, and the row's `why` says which are missing
+and why (`nulls` says what each column's `null` means). Numbers are not rounded. A page is `rows`
+rows (200; at most 2000, the `hardCap`) from `offset` of the `total` rows `only` keeps (`picks`:
+`all`, `picked`, `unpicked`, `skipped`, `offModel`, `offNeighbours`, `flagged`; `geometry`:
+`all`, `disagree`, `noPosition`, `notJudged`); `next` is the offset of the next page, `null` when
+none follows. `revision` changes when any value of the table does (a model, an edit, a record,
+new picks): compare it between pages to know they are of one table. With no row to give the
+answer says why in `why` (`available` false): no record shown, the overlay off, the first
+breaks being made or failed, no model for a judgement, a position check that did not run, a job
+that has the file to itself (a join changes its keys on a job: call `wait`). Trace ids are the
+shown file's own: a derived file (a receiver gather, a correlated view) has ids of its own, and
+`file` says so. A 10 000-trace record is answered in about a millisecond on the UI thread.
+
+Check the picks of this record (the numbers below are illustrative, not real output):
 
 ```json
 {"name": "state", "arguments": {"parts": ["picks"], "rows": 1}}
 ```
 
-reads `summary` (here 30 of 31 traces picked, 2 off the model, residual median 0.4 ms), then
+reads `summary` (say 47 of 48 traces picked, 2 off the model), then
 
 ```json
 {"name": "state", "arguments": {"parts": ["picks"], "only": "offModel", "rows": 50}}
 ```
 
-pages the off-model rows (`columns` then `rows`: `[1019, 3, 119, 2, 119, 1100.0, 98.5, 61.0,
-37.5, 0.92, ["offModel"], null]` is trace 1019, its pick 37.5 ms later than the model), and
+pages the off-model rows (`columns` then `rows`; a row such as `[1020, 20, null, null, null, null,
+1100.0, 98.5, 61.0, 37.5, 0.0, 0.0, 98.5, 61.0, 0.92, ["offModel"], null]` is a trace whose pick
+is 37.5 ms later than the model), and
 
 ```json
 {"name": "screenshot", "arguments": {"strip": {"traces": [1015, 1025], "windowMs": 60},
   "maxSize": 600}}
 ```
 
-returns the Seismic window's plot cut to the strip around those traces' picks, the bars drawn in
-it (the picks' earliest time less `windowMs` to the latest plus `windowMs`; `traces` are
-survey-wide ids, all the traces with a pick when not given). It is cut from the last frame, so
-the plot's view decides what is in it: the part of the strip the plot shows (change the view
-with command `view`), and a strip outside the view is refused with a sentence. Its answer's
-text gives the positions and times it covers. Geometry the same way:
+returns the Seismic plot's own picture (as `plot` takes it, not a part of the window, so another
+window over the plot changes nothing) cut to the strip around those traces' picks, with the
+picks' and the model's bars painted on it in the overlay's colours: the time from the earliest
+pick less `windowMs` to the latest plus `windowMs` (plot time), the traces `traces` names (survey-wide
+ids; every trace with a pick when not given). Under a sort or a filter the strip holds the
+plot's positions from the first to the last of them, so it may hold other traces between: its
+text names the trace ids it holds. The plot's view decides what is in it: the part of the strip
+the plot shows (change the view with command `view`), and a strip outside the view is refused
+with a sentence. Geometry the same way:
 
 ```json
 {"name": "state", "arguments": {"parts": ["geometry"], "only": "disagree", "rows": 50}}

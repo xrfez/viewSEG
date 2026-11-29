@@ -68,6 +68,12 @@ proc stripShot*(state: AppState; fe: Frontend; arguments: string;
   if not layer.display.breakShowPicks:
     return textResult("the overlay does not draw the picks (display breakShowPicks is false)",
       isError = true)
+  if state.sessions[i].derived:
+    return textResult("panel " & $panel & " shows a derived file: the overlay draws no picks " &
+      "on it", isError = true)
+  if state.breaksIndex(k) < 0:
+    return textResult("the first breaks of this record are not being made: call wait and " &
+      "ask again", isError = true)
   let b = state.shownBreaks(k)
   case b.state
   of bkComputing:
@@ -82,7 +88,8 @@ proc stripShot*(state: AppState; fe: Frontend; arguments: string;
   let dt = state.panels[k].layout.dtMs
   var ask = StripAsk(firstPos: high(int), lastPos: -1, loMs: Inf, hiMs: -Inf)
   var picks = 0
-  for pos, t in state.panels[k].shown:
+  let shown = state.panels[k].shown
+  for pos, t in shown:
     let id = base + t
     let pick = b.pickOf(t)
     if id >= first and id <= last and not pick.isNaN and
@@ -106,7 +113,21 @@ proc stripShot*(state: AppState; fe: Frontend; arguments: string;
   if shot.error.len > 0: return textResult("no picture: " & shot.error, isError = true)
   if shot.width <= 0 or shot.height <= 0 or shot.pixels.len != shot.width * shot.height:
     return textResult("no picture: the frontend gave none", isError = true)
+  # the traces the strip holds: the plot's positions firstPos .. lastPos, which a sort or a
+  # filter may fill with traces outside the range asked for
+  var inside: seq[int] = @[]
+  for pos in ask.firstPos .. min(ask.lastPos, shown.high): inside.add base + shown[pos]
+  var ids = ""
+  for n, id in inside:
+    if n < 12: ids.add (if n > 0: " " else: "") & $id
+  if inside.len > 12: ids.add " ... (" & $inside.len & " traces)"
+  var outside = 0
+  for id in inside:
+    if id < first or id > last: inc outside
   picture = Picture(shot: move shot, maxSide: side, target: "picks strip of panel " & $panel &
-    " (positions " & $ask.firstPos & " to " & $ask.lastPos & ", " & $ask.loMs & " to " &
-    $ask.hiMs & " ms, window pixels from " & $region.x & "," & $region.y & ")")
+    " (plot time " & $ask.loMs & " to " & $ask.hiMs & " ms; positions " & $ask.firstPos &
+    " to " & $ask.lastPos & ", trace ids " & ids &
+    (if outside > 0: "; " & $outside & " of them outside the range asked for, the plot's " &
+      "order puts them between" else: "") & "; plot image pixels from " & $region.x & "," &
+    $region.y & ")")
   ""

@@ -12,14 +12,26 @@
 ## - the strip's pixels (`core/pickstrip`): the plot's pixels the picks' positions and times
 ##   cover, for a plot turned either way and reversed or not, kept within the plot.
 ##
+## Also: the time base (`alignMs`, `editShiftMs`, `drawnPickMs`: an 8 ms edit shift moves the
+## drawn pick, not the file time), a killed trace named as such and left out of `unpicked`,
+## the guide of the picks, a `revision` that changes with the model, the program's own
+## summary names, the offset unit of a join that replaced the offsets, a job that has the
+## file to itself (a sentence, no keys read), paging's `next`, and `only` without a part.
+##
 ## Seen to fail: with a missing number written as 0.0, "a missing pick was 0.0"; with the
 ## off-model rows leaving out the far-off traces, "the off-model filter missed the far-off
-## trace"; with a page one row too long, "two[\"returned\"].getInt == 2" failed.
+## trace"; with a page one row too long, "two[\"returned\"].getInt == 2" failed; with the edit
+## shift left out of the drawn pick, "the drawn pick is not the plot's"; with a killed trace
+## counted as unpicked, "a killed trace is not unpicked"; with `revision` not hashing the model,
+## "the revision did not change with the model"; with the unit taken from the header always,
+## "the join's offsets are in the survey's unit".
 
-import std/[json, math, sequtils, strutils]
+import std/[atomics, json, math, os, sequtils, strutils]
 import parseSEG
-import viewSEG/core/[firstbreaks, geometry, orientation, pickstrip, state, viewport]
-import viewSEG/remote/[protocol, tables, tools]
+import viewSEG/core/[edits, firstbreaks, geometry, jobs, join, mapkinds, orientation,
+  pickstrip, state,
+  viewport]
+import viewSEG/remote/[protocol, agenttables, strips, tools]
 import utils/[breakfiles, fixtures, waiting]
 
 proc isError(answer: string): bool = parseJson(answer)["isError"].getBool
@@ -28,8 +40,8 @@ proc body(answer: string): JsonNode =
   parseJson(parseJson(answer)["content"][0]["text"].getStr)
 
 proc handMade(): FirstBreaks =
-  ## Six traces from the file's trace 2: a clean one, a pick on the model, one with no pick, one
-  ## with no model time, one off its neighbours and one off the model.
+  ## Six traces from the file's trace 2: a clean one, a pick on the model, one with no pick,
+  ## one with no model time, one off its neighbours and one off the model.
   result = FirstBreaks(state: bkDone, first: 2, modelled: 5, picked: 5)
   result.pickMs = @[10.0, 20.0, NaN, 40.0, 50.0, 60.0]
   result.modelMs = @[10.5, 20.0, 30.0, NaN, 48.0, 40.0]
@@ -42,6 +54,9 @@ proc handMade(): FirstBreaks =
   result.rule.comparable = @[true, true, false, false, true, true]
   result.rule.limitMs = 12.0
   (result.rule.sigmaMs, result.rule.stationLimitMs) = (NaN, NaN)
+  result.rule.medianMs = 0.25 # the program's: not the median of every residual
+  (result.rule.nComparable, result.rule.nNoBreak, result.rule.nOffModel) = (4, 1, 1)
+  (result.rule.nOffNeighbours, result.rule.nFlagged) = (1, 2)
   result.flagged = @[false, false, false, false, true, true]
 
 proc keysOf(n: int): seq[TraceKeys] =
@@ -49,8 +64,7 @@ proc keysOf(n: int): seq[TraceKeys] =
     var k = initTraceKeys()
     (k.srcLine, k.srcPoint, k.rcvLine, k.rcvPoint) = (1.0, 7.0, 2.0, float64(100 + i))
     (k.srcX, k.srcY, k.rcvX, k.rcvY) = (1000.0, 500.0, 1000.0 + 50.0 * float64(i), 500.0)
-    k.offset = 50.0 * float64(i)
-    k.status = tsLive
+    (k.offset, k.status, k.intervalUs) = (50.0 * float64(i), tsLive, 2000.0)
     result.add k
 
 func rowsOf(t: JsonNode): seq[JsonNode] = t["rows"].elems
@@ -60,14 +74,24 @@ func col(t: JsonNode; name: string): int =
     if c.getStr == name: return i
   -1
 
+proc context(base = 1000): PickContext =
+  PickContext(file: RecordFile(id: 1, firstTrace: base, record: 0), offsetUnit: "metres",
+    dtMs: 2.0, positions: @[0, 1, 2, 3, -1, 5])
+
+proc table(b: FirstBreaks; only = ""; page = Page(offset: 0, limit: 100); base = 1000;
+    edits = FileEdits(); ctx = context()): JsonNode =
+  picksTable(b, keysOf(10), edits, ctx, only, page)
+
 proc main*() =
   let page = Page(offset: 0, limit: 100)
 
   block picksValues:
     let b = handMade()
-    let t = picksTable(b, 1000, keysOf(10), "metres", "", page)
+    let t = b.table()
     doAssert t["available"].getBool and t["total"].getInt == 6 and t["returned"].getInt == 6
     doAssert t["unit"]["time"].getStr == "ms" and t["unit"]["offset"].getStr == "metres"
+    doAssert "drawnPickMs" in t["timeBase"].getStr and "file time" in t["timeBase"].getStr
+    doAssert t["file"]["firstTrace"].getInt == 1000 and not t["file"]["derived"].getBool
     let (cTrace, cPick, cModel, cRes, cConf, cFlags, cWhy, cOff) = (t.col("trace"),
       t.col("pickMs"), t.col("modelMs"), t.col("residualMs"), t.col("confidence"),
       t.col("flags"), t.col("why"), t.col("offset"))
@@ -78,6 +102,7 @@ proc main*() =
       if p.isNaN:
         doAssert rows[i][cPick].kind == JNull, "a missing pick was " & $rows[i][cPick]
         doAssert rows[i][cConf].kind == JNull
+        doAssert rows[i][t.col("drawnPickMs")].kind == JNull
       else: doAssert rows[i][cPick].getFloat == p
       if m.isNaN: doAssert rows[i][cModel].kind == JNull
       else: doAssert rows[i][cModel].getFloat == m
@@ -90,72 +115,136 @@ proc main*() =
     doAssert rows[0][cWhy].kind == JNull, "a complete row has no reason"
     doAssert rows[5][cFlags].elems == @[%"offModel"], $rows[5][cFlags]
     doAssert rows[4][cFlags].elems == @[%"offNeighbours"]
-    doAssert %"noBreak" in rows[2][cFlags].elems and %"faint" in rows[2][cFlags].elems
+    doAssert %"noBreak" in rows[2][cFlags].elems and %"faint" notin rows[2][cFlags].elems,
+      "faint is for a pick: " & $rows[2][cFlags]
     doAssert rows[1][t.col("srcPoint")].getFloat == 7.0 and
       rows[1][t.col("rcvPoint")].getFloat == 103.0, "stations from the keys of trace 3"
+    doAssert rows[0][t.col("position")].getInt == 0 and
+      rows[4][t.col("position")].kind == JNull, "a trace the filter hides has no position"
     let s = t["summary"]
     doAssert s["traces"].getInt == 6 and s["picked"].getInt == 5 and s["unpicked"].getInt == 1
-    doAssert s["modelled"].getInt == 5 and s["offModel"].getInt == 1 and
-      s["offNeighbours"].getInt == 1 and s["flagged"].getInt == 2 and
-      s["noBreakFound"].getInt == 1 and s["compared"].getInt == 4
-    # residuals -0.5, 0, 2, 20 (the traces with both): median 1
-    doAssert s["withResidual"].getInt == 4 and s["residualMedianMs"].getFloat == 1.0
-    doAssert abs(s["residualSpreadMs"].getFloat - 1.4826 * 1.25) < 1e-12,
-      $s["residualSpreadMs"] # deviations 1, 1, 1.5, 19: their median is 1.25
+    doAssert s["modelled"].getInt == 5 and s["offModelTraces"].getInt == 1 and
+      s["offNeighbourTraces"].getInt == 1 and s["flaggedTraces"].getInt == 2 and
+      s["noBreakFoundTraces"].getInt == 1 and s["comparableTraces"].getInt == 4
+    doAssert s["medianPickMinusModelMs"].getFloat == 0.25, "the program's median, its name"
+    # residuals -0.5, 0, 2, 20 (the traces with both): median 1; deviations 1, 1, 1.5, 19
+    doAssert s["residualRows"].getInt == 4 and s["residualMedianAllMs"].getFloat == 1.0
+    doAssert abs(s["residualSpreadAllMs"].getFloat - 1.4826 * 1.25) < 1e-12
+    doAssert not s.hasKey("residualMedianMs") and not s.hasKey("offModel")
     doAssert s["limitMs"].getFloat == 12.0 and s["sigmaMs"].kind == JNull
+
+  block timeBase:
+    # trace 4 of the file (row 2... row index 4 - 2 = 2 is the unpicked): use trace 5 (row 3)
+    # with an 8 ms edit shift and a header alignment of 3 ms
+    var b = handMade()
+    b.shiftMs = @[0.0, 0.0, 0.0, 0.0, 3.0, 0.0]
+    let plain = b.table()
+    let e = FileEdits()
+    doAssert e.shiftOf(6) == 0.0
+    let r = plain.rowsOf[4] # file trace 6
+    doAssert r[plain.col("alignMs")].getFloat == 3.0 and r[plain.col("editShiftMs")].getFloat ==
+      0.0
+    doAssert r[plain.col("drawnPickMs")].getFloat == 53.0 and
+      r[plain.col("drawnModelMs")].getFloat == 51.0, "the drawn pick is not the plot's: " & $r
+    doAssert r[plain.col("pickMs")].getFloat == 50.0, "the file time is unchanged"
+
+  block skippedTraces:
+    var b = handMade()
+    b.key.killed = @[4] # file trace 4 is row 2, the one with no pick
+    let t = b.table()
+    let rows = t.rowsOf
+    doAssert %"killed" in rows[2][t.col("flags")].elems and
+      "killed" in rows[2][t.col("why")].getStr and %"faint" notin rows[2][t.col("flags")].elems
+    let s = t["summary"]
+    doAssert s["unpicked"].getInt == 0, "a killed trace is not unpicked"
+    doAssert s["skipped"]["killed"].getInt == 1 and s["skippedTotal"].getInt == 1 and
+      s["picked"].getInt + s["unpicked"].getInt + s["skippedTotal"].getInt == s["traces"].getInt
+    doAssert b.table("skipped")["total"].getInt == 1 and b.table("unpicked")["total"].getInt == 0
+    doAssert handMade().table("unpicked")["total"].getInt == 1
+    # another sample interval, and a trace that is no seismic trace
+    var keys = keysOf(10)
+    keys[3].intervalUs = 4000.0 # row 1
+    keys[5].status = tsAuxiliary # row 3
+    keys[5].intervalUs = 2000.0
+    let u = picksTable(handMade(), keys, FileEdits(), context(), "skipped", page)
+    doAssert u["summary"]["skipped"]["otherInterval"].getInt == 1 and u["total"].getInt >= 1,
+      $u["summary"]["skipped"]
+
+  block guideRevisionAndNames:
+    var b = handMade()
+    doAssert b.table()["picksGuided"].getStr == "by this model"
+    b.guided = gdMaking
+    let g = b.table()
+    doAssert "another model" in g["picksGuided"].getStr and g["guideNote"].getStr.len > 0 and
+      g["notes"].len > 0, "the guide of the picks is said"
+    let base = handMade()
+    let rev = base.table()["revision"].getInt
+    doAssert base.table(page = Page(offset: 3, limit: 2))["revision"].getInt == rev,
+      "a page does not change the revision"
+    var other = base
+    other.modelMs[0] = 11.0
+    doAssert other.table()["revision"].getInt != rev, "the revision did not change with the model"
+    var shifted = base
+    shifted.shiftMs = @[1.0, 0, 0, 0, 0, 0]
+    doAssert shifted.table()["revision"].getInt != rev
 
   block picksPaging:
     let b = handMade()
-    let keys = keysOf(10)
-    let two = picksTable(b, 0, keys, "m", "", Page(offset: 0, limit: 2))
+    let two = b.table(page = Page(offset: 0, limit: 2))
     doAssert two["returned"].getInt == 2 and two["total"].getInt == 6 and
       two["next"].getInt == 2, "returned " & $two["returned"]
-    let last = picksTable(b, 0, keys, "m", "", Page(offset: 4, limit: 5))
+    let last = b.table(page = Page(offset: 4, limit: 5))
     doAssert last["returned"].getInt == 2 and last["next"].kind == JNull
-    let past = picksTable(b, 0, keys, "m", "", Page(offset: 40, limit: 5))
+    let past = b.table(page = Page(offset: 40, limit: 5))
     doAssert past["returned"].getInt == 0 and past["total"].getInt == 6 and
-      "past the last row" in $past["notes"], "an empty page says why: " & $past["notes"]
-    let none = picksTable(b, 0, keys, "m", "", Page(offset: 0, limit: 0))
-    doAssert none["returned"].getInt == 0 and "named" in $none["notes"]
+      "past the last row" in $past["notes"] and past["next"].kind == JNull,
+      "an empty page says why and has no next: " & $past["notes"]
+    let none = b.table(page = Page(offset: 0, limit: 0))
+    doAssert none["returned"].getInt == 0 and "named" in $none["notes"] and
+      none["next"].kind == JNull
     doAssert none["summary"]["picked"].getInt == 5, "the summary needs no rows"
     for (only, want) in [("picked", 5), ("unpicked", 1), ("offModel", 1), ("offNeighbours", 1),
         ("flagged", 2), ("all", 6)]:
-      let t = picksTable(b, 0, keys, "m", only, page)
+      let t = b.table(only)
       doAssert t["total"].getInt == want and t.rowsOf.len == want, only & ": " & $t["total"]
     var far = b # a far-off trace is off the model too
     far.rule.farOff[0] = true
     far.flagged[0] = true
-    doAssert picksTable(far, 0, keys, "m", "offModel", page)["total"].getInt == 2,
+    far.rule.nFarOff = 1
+    doAssert far.table("offModel")["total"].getInt == 2,
       "the off-model filter missed the far-off trace"
+    doAssert far.table()["summary"]["offModelRows"].getInt == 2
 
   block picksSentences:
     var b = handMade()
     b.state = bkComputing
-    let computing = picksTable(b, 0, keysOf(10), "m", "", page)
+    let computing = b.table()
     doAssert not computing["available"].getBool and "being made" in computing["why"].getStr
     doAssert not computing.hasKey("rows")
     b.state = bkFailed
     b.why = "no samples"
-    doAssert "no samples" in picksTable(b, 0, keysOf(10), "m", "", page)["why"].getStr
+    doAssert "no samples" in b.table()["why"].getStr
     b = handMade()
     b.modelled = 0 # no model: a pick list is still true, a judgement is not
-    let plain = picksTable(b, 0, keysOf(10), "m", "", page)
+    let plain = b.table()
     doAssert plain["available"].getBool and not plain["hasModel"].getBool and
       plain["notes"].len > 0
-    let judged = picksTable(b, 0, keysOf(10), "m", "offModel", page)
+    let judged = b.table("offModel")
     doAssert not judged["available"].getBool and "no trace can be off the model" in
       judged["why"].getStr, "no model must not look like a clean record"
 
   block geometryRows:
     let keys = keysOf(8)
-    var facts = PositionFacts(checked: true, tolerance: 5.0, unit: "metres")
+    var facts = PositionFacts(checked: true, tolerance: 5.0, unit: "metres", judged: 6)
     facts.distance = @[0.0, 1.0, NaN, 9.0, 2.0, NaN, 0.5, 30.0]
     var dead = keys
     dead[1].status = tsDead
     dead[2].rcvX = 0 # no position at all
     dead[2].rcvY = 0
     dead[5].offset = NaN
-    let t = geometryTable(dead, 0 .. 7, 500, true, "metres", "metres", facts, "", page)
+    let ctx = GeometryContext(file: RecordFile(id: 1, firstTrace: 500), lengths: true,
+      coordinateUnit: "metres", offsetUnit: "metres", positions: @[0, 1, 2, 3, 4, 5, 6, -1])
+    let t = geometryTable(dead, 0 .. 7, ctx, facts, "", page)
     doAssert t["available"].getBool and t["total"].getInt == 8
     let (cTrace, cStatus, cOff, cBetween, cErr, cOver, cWhy) = (t.col("trace"),
       t.col("status"), t.col("offset"), t.col("offsetFromPositions"), t.col("positionError"),
@@ -169,32 +258,35 @@ proc main*() =
     doAssert rows[2][cBetween].kind == JNull and "no receiver position" in rows[2][cWhy].getStr
     doAssert rows[5][cOff].kind == JNull and "no offset in the headers" in rows[5][cWhy].getStr
     doAssert rows[4][cBetween].getFloat == 200.0 and rows[4][cOff].getFloat == 200.0
+    doAssert rows[7][t.col("position")].kind == JNull
     let s = t["summary"]
     doAssert s["traces"].getInt == 8 and s["dead"].getInt == 1 and s["live"].getInt == 7 and
-      s["positionsJudged"].getInt == 6 and s["positionDisagrees"].getInt == 2 and
+      s["positionsJudged"].getInt == 6 and s["positionErrors"].getInt == 6 and
+      s["positionDisagrees"].getInt == 2 and
       s["positionErrorMax"].getFloat == 30.0 and s["withReceiverPosition"].getInt == 7
-    doAssert geometryTable(dead, 0 .. 7, 0, true, "m", "m", facts, "disagree",
-      page)["total"].getInt == 2
-    doAssert geometryTable(dead, 0 .. 7, 0, true, "m", "m", facts, "noPosition",
-      page)["total"].getInt == 1
-    doAssert geometryTable(dead, 0 .. 7, 0, true, "m", "m", facts, "notJudged",
-      page)["total"].getInt == 2
-    let angles = geometryTable(dead, 0 .. 7, 0, false, "degrees", "m", facts, "", page)
-    doAssert angles.rowsOf[4][cBetween].kind == JNull, "angles are no lengths"
+    doAssert geometryTable(dead, 0 .. 7, ctx, facts, "disagree", page)["total"].getInt == 2
+    doAssert geometryTable(dead, 0 .. 7, ctx, facts, "noPosition", page)["total"].getInt == 1
+    doAssert geometryTable(dead, 0 .. 7, ctx, facts, "notJudged", page)["total"].getInt == 2
+    var angles = ctx
+    angles.lengths = false
+    doAssert geometryTable(dead, 0 .. 7, angles, facts, "", page).rowsOf[4][cBetween].kind ==
+      JNull, "angles are no lengths"
+    let rev = t["revision"].getInt
+    dead[3].rcvX += 1.0
+    doAssert geometryTable(dead, 0 .. 7, ctx, facts, "", page)["revision"].getInt != rev
     # no survey: rows from the headers, the check said not to have run
     let bare = PositionFacts(why: "no survey is imported")
-    let nosurvey = geometryTable(dead, 0 .. 7, 0, true, "m", "m", bare, "", page)
+    let nosurvey = geometryTable(dead, 0 .. 7, ctx, bare, "", page)
     doAssert nosurvey["available"].getBool and not nosurvey["positionCheck"]["done"].getBool and
       nosurvey["positionCheck"]["why"].getStr == "no survey is imported"
     doAssert nosurvey.rowsOf[0][cErr].kind == JNull
-    let refused = geometryTable(dead, 0 .. 7, 0, true, "m", "m", bare, "disagree", page)
+    let refused = geometryTable(dead, 0 .. 7, ctx, bare, "disagree", page)
     doAssert not refused["available"].getBool and refused["why"].getStr ==
       "no survey is imported", "a filter on a check that did not run is no empty table"
-    doAssert not geometryTable(dead, 0 .. -1, 0, true, "m", "m", bare, "", page)[
-      "available"].getBool
-    let paged = geometryTable(dead, 0 .. 7, 0, true, "m", "m", facts, "", Page(offset: 6,
-      limit: 5))
-    doAssert paged["returned"].getInt == 2 and paged["total"].getInt == 8
+    doAssert not geometryTable(dead, 0 .. -1, ctx, bare, "", page)["available"].getBool
+    let paged = geometryTable(dead, 0 .. 7, ctx, facts, "", Page(offset: 6, limit: 5))
+    doAssert paged["returned"].getInt == 2 and paged["total"].getInt == 8 and
+      paged["next"].kind == JNull
 
   block theStripsPixels:
     # a view of positions 0 .. 100 over time 0 .. 1000 ms in a plot of 400 x 300 pixels at
@@ -252,33 +344,31 @@ proc main*() =
       st.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
       doAssert st.settle(st.jobs.active.len == 0)
       let k = st.findPanel(MainPanel)
-      let b = st.shownBreaks(k)
+      var b = st.shownBreaks(k)
       doAssert b.state == bkDone and b.hasModel
       let base = st.sessions[0].base
       a = st.stateReport(Frontend(), """{"parts":["picks"],"rows":1000}""").body
       let p = a["picks"]
       doAssert p["available"].getBool and p["total"].getInt == Traces and
-        p["returned"].getInt == Traces
+        p["returned"].getInt == Traces and p["file"]["firstTrace"].getInt == base
       for r in p.rowsOf:
         let t = r[p.col("trace")].getInt - base
         doAssert r[p.col("pickMs")].getFloat == b.pickOf(t)
         doAssert r[p.col("modelMs")].getFloat == b.modelOf(t)
         doAssert r[p.col("residualMs")].getFloat == b.differenceMs(t)
         doAssert r[p.col("offset")].getFloat == b.offsetAbs[t - b.first]
-        doAssert (r[p.col("flags")].len > 0) == (b.rule.offModel[t - b.first] or
-          b.rule.farOff[t - b.first] or b.rule.offNeighbours[t - b.first] or
-          b.rule.noBreak[t - b.first] or b.rule.beyond[t - b.first] or b.faintOf(t))
-      doAssert p["summary"]["flagged"].getInt == b.rule.nFlagged
+        doAssert r[p.col("position")].getInt == st.panels[k].shown.find(t)
+      doAssert p["summary"]["flaggedTraces"].getInt == b.rule.nFlagged
       doAssert base + PlantedTrace in p.rowsOf.mapIt(it[0].getInt) and
-        p["summary"]["offModel"].getInt >= 1
+        p["summary"]["offModelTraces"].getInt + p["summary"]["farOffModelTraces"].getInt >= 1
       let off = st.stateReport(Frontend(),
         """{"parts":["picks"],"only":"offModel","rows":5}""").body["picks"]
-      doAssert off["total"].getInt == p["summary"]["offModel"].getInt and
+      doAssert off["total"].getInt == p["summary"]["offModelRows"].getInt and
         off.rowsOf.anyIt(it[0].getInt == base + PlantedTrace), "the planted trace is off"
       # the default answer has the summaries and no rows
       let all = st.stateReport(Frontend(), "{}").body
-      doAssert all["picks"]["returned"].getInt == 0 and all["picks"]["summary"]["picked"].getInt ==
-        p["summary"]["picked"].getInt
+      doAssert all["picks"]["returned"].getInt == 0 and all["picks"]["next"].kind == JNull and
+        all["picks"]["summary"]["picked"].getInt == p["summary"]["picked"].getInt
       let g = st.stateReport(Frontend(), """{"parts":["geometry"],"rows":10}""").body["geometry"]
       doAssert g["available"].getBool and g["total"].getInt == Traces and g["returned"].getInt == 10
       doAssert not g["positionCheck"]["done"].getBool and
@@ -288,8 +378,98 @@ proc main*() =
       doAssert g.rowsOf[3][g.col("trace")].getInt == base + 3
       # refused
       for bad in ["""{"parts":["picks"],"only":"disagree"}""", """{"rows":0}""",
-          """{"rows":5000}""", """{"only":"x"}""", """{"offset":-1}""", """{"panel":0}"""]:
+          """{"rows":5000}""", """{"only":"x"}""", """{"offset":-1}""", """{"panel":0}""",
+          """{"only":"offModel"}"""]:
         doAssert st.stateReport(Frontend(), bad).isError, bad
+      # a time shift edit on trace 10 moves the drawn pick, not the file time; a kill on
+      # trace 5 is no picker failure
+      let rev = p["revision"].getInt
+      st.apply Command(kind: ckTimeShift, panel: MainPanel, edited: @[base + 10], on: true,
+        ms: 8.0)
+      doAssert st.settle(st.jobs.active.len == 0)
+      st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, on: true,
+        edited: @[base + 5])
+      doAssert st.settle(st.jobs.active.len == 0)
+      b = st.shownBreaks(k)
+      let after = st.stateReport(Frontend(), """{"parts":["picks"],"rows":1000}""").body["picks"]
+      let r10 = after.rowsOf[10 - b.first]
+      let shift = displayShiftMs(st.editsOf(k), 10, st.panels[k].layout.dtMs, false)
+      doAssert shift != 0.0 and r10[after.col("editShiftMs")].getFloat == shift
+      doAssert r10[after.col("drawnPickMs")].getFloat == r10[after.col("pickMs")].getFloat +
+        r10[after.col("alignMs")].getFloat + shift, "the drawn pick is not the plot's"
+      doAssert r10[after.col("pickMs")].getFloat == b.pickOf(10), "file time is unchanged"
+      doAssert after["revision"].getInt != rev, "the revision did not change with the edit"
+      let r5 = after.rowsOf[5 - b.first]
+      doAssert %"killed" in r5[after.col("flags")].elems, $r5
+      doAssert after["summary"]["skipped"]["killed"].getInt == 1 and
+        after["summary"]["unpicked"].getInt == p["summary"]["unpicked"].getInt,
+        "a killed trace is not unpicked: " & $after["summary"]
+      # the strip names the traces it holds, in the plot's order, under a sort
+      let fake = Frontend(shootStrip: proc (panel: PanelId; ask: StripAsk;
+          region: var PixelRect): Shot =
+        region = PixelRect(x: 1, y: 2, w: 3, h: 3)
+        Shot(pixels: newSeq[Rgba](9), width: 3, height: 3))
+      st.apply Command(kind: ckView, panel: MainPanel, view: Viewport(
+        traces: Span(lo: -0.5, hi: float64(Traces) - 0.5), timeMs: Span(lo: 0, hi: 998),
+        columns: 640, rows: 1000))
+      st.apply Command(kind: ckSort, panel: MainPanel,
+        order: @[SortKey(field: hfChannel, descending: true)])
+      doAssert st.settle(busy(st, Frontend()).len == 0), $busy(st, Frontend())
+      doAssert st.panels[k].shown[0] == Traces - 1, $st.panels[k].shown[0 .. 3]
+      var picture: Picture
+      let said = st.stripShot(fake, "{\"strip\":{\"traces\":[" & $(base + 10) & "," & $(base + 12) &
+        "]}}", picture)
+      doAssert said == "", said
+      doAssert " " & $(base + 12) & " " & $(base + 11) & " " & $(base + 10) & ";" in
+          picture.target or
+        "ids " & $(base + 12) & " " & $(base + 11) & " " & $(base + 10) & ";" in picture.target,
+        picture.target
+      doAssert "plot time" in picture.target
+      # a job that has the file to itself, queued or running (a join's step changes the
+      # keys on its thread): no keys are read
+      var release: Atomic[bool]
+      let holder = st.jobs.submit(JobSpec(title: "Hold the file", lane: jlInteractive,
+        exclusive: @[path]), proc (ctx: JobContext) {.gcsafe.} =
+        while not release.load: sleep 5)
+      doAssert st.jobs.info(holder).get.state in {jsQueued, jsRunning}
+      for part in ["picks", "geometry"]:
+        let busy = st.stateReport(Frontend(), """{"parts":["""" & part & """"]}""").body[part]
+        doAssert not busy["available"].getBool and "has the file to itself" in busy["why"].getStr,
+          $busy
+      release.store true
+      st.apply Command(kind: ckCancelJob, job: holder)
+      doAssert st.settle(st.jobs.active.len == 0)
+      doAssert st.stateReport(Frontend(), """{"parts":["geometry"]}""").body["geometry"][
+        "available"].getBool
+      st.shutdown()
+
+  block geometryOffsetUnitAfterAJoinThatReplaced:
+    withFixtures fx:
+      var st = initAppState()
+      let path = fx.surveySegy()
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+      let sps = fx.surveySps()
+      let before = st.joinReport.serial
+      st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id,
+        joinFiles: @[JoinFile(path: sps.s, kind: jkSps), JoinFile(path: sps.r, kind: jkSps),
+        JoinFile(path: sps.x, kind: jkSps)], joinUnits: JoinUnits(survey: suFeet, file: suMetres),
+        joinOptions: JoinOptions(coordinates: hcReplace))
+      doAssert st.settle(st.joinReport.serial > before and st.jobs.active.len == 0)
+      doAssert st.joinReport.outcome == joJoined and st.joins[0].plan.replace
+      let g = st.stateReport(Frontend(), """{"parts":["geometry"],"rows":1}""").body["geometry"]
+      doAssert g["unit"]["offset"].getStr == $suFeet,
+        "the join's offsets are in the survey's unit: " & $g["unit"] & " " & $st.joins[0].units
+      doAssert "survey" in g["positionsFrom"].getStr
+      # another filter on, the position filter not: the check ran for its own filter, and the
+      # positions were not asked for; the answer says when the check runs, not "not asked"
+      var cfg = st.settings
+      cfg.map.filters = {mfNoisy}
+      st.apply Command(kind: ckSettings, settings: cfg)
+      doAssert st.settle(st.jobs.active.len == 0 and st.recordQc.geometry.ready)
+      let why = st.stateReport(Frontend(), """{"parts":["geometry"],"rows":1}""").body[
+        "geometry"]["positionCheck"]["why"].getStr
+      doAssert "runs while the map shows its filter" in why and "not asked" notin why, why
       st.shutdown()
 
 when isMainModule:

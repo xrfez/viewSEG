@@ -241,8 +241,10 @@ proc checkPositions(f: SeismicFile; traces: Slice[int]; base: int; ask: Geometry
   if ask.units.angles: s.positionWhy = ask.units.why
   elif ask.survey.isNil: s.positionWhy = NoSurveyWhy
   elif own.rows.len != traces.len:
-    s.positionWhy = "the file's own headers could not be read (" &
-      (if own.why.len > 0: own.why else: "not asked") & ")"
+    s.positionWhy = if own.why.len > 0: "the file's own headers could not be read (" &
+        own.why & ")"
+      else: "the position check runs while the map shows its filter \"" &
+        $mfPositionOff & "\""
   if s.positionWhy.len > 0: return
   let tol = ask.tolerance
   var facts: seq[StationFact] = @[]

@@ -21,23 +21,24 @@ type
 
 func isEmpty*(r: PixelRect): bool {.inline.} = r.w <= 0 or r.h <= 0
 
-func screenOf(view: Viewport; m: Turn; plot: Rect; axis: Axis; value: float64): float64 =
-  ## Where `value` (a position, or ms) lies on the window along `axis`'s screen axis.
+func screenOf*(view: Viewport; m: Turn; plot: Rect; axis: Axis; value: float64): float32 =
+  ## Where `value` (a position, or ms) lies on the screen along `axis`'s screen axis, in a
+  ## plot at `plot` drawn with `view` and turned as `m`: the one mapping between the data and
+  ## the screen (the first-break marks and the strip use it).
   let s = m.along[axis]
   let span = if axis == axTraces: view.traces else: view.timeMs
-  let extent = float64(if s == saX: plot.size.x else: plot.size.y)
-  let origin = float64(if s == saX: plot.pos.x else: plot.pos.y)
-  let d = (value - span.lo) * extent / max(span.hi - span.lo, 1e-9)
+  let (extent, origin) = if s == saX: (plot.size.x, plot.pos.x) else: (plot.size.y, plot.pos.y)
+  let d = float32((value - span.lo) * float64(extent) / max(span.hi - span.lo, 1e-9))
   if m.reversed[axis]: origin + extent - d else: origin + d
 
 func stripRect*(view: Viewport; m: Turn; plot: Rect; ask: StripAsk): PixelRect =
   ## The pixels of `plot` (its rectangle in the window's pixels, drawn with `view`)
   ## that `ask` covers, rounded outwards and kept within the plot; empty when the
   ## strip lies outside what the plot shows.
-  let (a0, a1) = (screenOf(view, m, plot, axTraces, float64(ask.firstPos) - 0.5),
-    screenOf(view, m, plot, axTraces, float64(ask.lastPos) + 0.5))
-  let (b0, b1) = (screenOf(view, m, plot, axTime, ask.loMs),
-    screenOf(view, m, plot, axTime, ask.hiMs))
+  let (a0, a1) = (float64(screenOf(view, m, plot, axTraces, float64(ask.firstPos) - 0.5)),
+    float64(screenOf(view, m, plot, axTraces, float64(ask.lastPos) + 0.5)))
+  let (b0, b1) = (float64(screenOf(view, m, plot, axTime, ask.loMs)),
+    float64(screenOf(view, m, plot, axTime, ask.hiMs)))
   # the screen axis each data axis runs along: the traces' span and the time's
   var (x0, x1, y0, y1) = (float64(plot.pos.x), float64(plot.pos.x + plot.size.x),
     float64(plot.pos.y), float64(plot.pos.y + plot.size.y))

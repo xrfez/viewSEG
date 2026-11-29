@@ -26,7 +26,7 @@ import std/[algorithm, base64, json, math, monotimes, os, sets, strutils, tables
 import parseSEG
 import ../core/[explain, firstbreaks, geometry, join, log, optiondocs, pickstrip, properties,
   shortcuts, state, traceorder, tracerules, treatas, units, versions]
-import protocol, schema, tables
+import protocol, schema, agenttables
 
 const
   ToolNames* = ["command", "state", "headers", "screenshot", "wait"]
@@ -95,9 +95,9 @@ type
       ## shows `view` in `panel`'s plot, as a pan or zoom of the user's would;
       ## false when the frontend has no plot for it
     shootStrip*: proc (panel: PanelId; ask: StripAsk; region: var PixelRect): Shot {.closure.}
-      ## the pixels of the part of `panel`'s plot that `ask` covers, as the last frame drew
-      ## it (the first-break marks included), and where it lies in the window; an `error`
-      ## when the plot is not drawn or the part is outside what it shows
+      ## the pixels of the part of `panel`'s plot image (as `plot` takes it) that `ask`
+      ## covers, with the first-break marks painted on them, and where it lies in that image;
+      ## an `error` when the plot is not drawn or the part is outside what it shows
     showMapView*: proc (view: MapView): bool {.closure.}
       ## shows `view` in the map, as a pan or zoom of the user's would; false
       ## when the frontend has no map
@@ -1253,6 +1253,8 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
       problems.add "only: one of " & PickRows.join(", ") & " (picks) or " &
         GeometryRows.join(", ") & " (geometry)"
     else: table.only = only.str
+  if table.only.len > 0 and parts == nil:
+    problems.add "only: name the part it is for in `parts` (picks or geometry)"
   if table.only.len > 0:
     if parts != nil and "picks" in wanted and table.only notin PickRows:
       problems.add "only \"" & table.only & "\" is not for picks: " & PickRows.join(", ")

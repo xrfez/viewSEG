@@ -48,7 +48,8 @@ from ../../core/editmarks import shiftWords
 import ../../platform/[paths, trayguard, trayhost]
 import ../../remote/control
 import curveplot as curveplotui
-import ../../view/[jobstatus, missingwords, outputwords, qualitywords, vibfolderwords]
+import ../../view/[breakbars, breakpaint, jobstatus, missingwords, outputwords, plotink,
+  qualitywords, vibfolderwords]
 import aboutbox, agentshot, auxmarkmenu, chrome, clearshotlog, clearsurvey, dpi, filelist, fonts,
     frames,
     genpreview,
@@ -1993,9 +1994,11 @@ proc shoot(ui: var Ui; target: string): Shot =
   Shot(pixels: move pixels, width: w, height: h)
 
 proc shootStrip(ui: var Ui; panel: PanelId; ask: StripAsk; region: var PixelRect): Shot =
-  ## The pixels of the part `ask` covers of the plot of `panel` (the Seismic window's, or
-  ## the Aux window's), as this frame drew it with the first-break marks in it: the plot's
-  ## rectangle is the one its marks name, the view the one it was drawn for.
+  ## The part `ask` covers of the plot image of `panel` (the Seismic window's, or the Aux
+  ## window's: the one `plot` and `aux plot` take, pixels that are the data at the panel's
+  ## view) with the first-break marks painted onto it (`view/breakpaint`), in plot time as the
+  ## overlay draws them. `region` is where it lies in the image. Not a part of the window's
+  ## frame, so another window over the plot, or the plot in a window of its own, changes nothing.
   let main = panel == MainPanel
   let k = ui.core.findPanel(panel)
   let aux = ui.core.auxIndex
@@ -2005,25 +2008,29 @@ proc shootStrip(ui: var Ui; panel: PanelId; ask: StripAsk; region: var PixelRect
   template tp: untyped = (if main: ui.trace else: ui.auxTrace)
   if not tp.plotShown:
     return Shot(error: "the " & window & " window shows no picture of traces now")
-  var plot = Rect()
-  for (n, m) in ui.marks:
-    if n == (if main: "plot.data" else: "aux.data"): plot = m
-  if plot.size.x < 1 or plot.size.y < 1:
-    return Shot(error: "the " & window & " window's plot is not on screen")
-  region = stripRect(tp.drawnView, ui.core.panels[k].layers[0].display.turn, plot, ask)
+  var (pixels, w, h) = tp.plotImage
+  if w <= 1 or h <= 1 or pixels.len != w * h:
+    return Shot(error: "the " & window & " window leaves its plot no room (" & $w & " x " & $h &
+      " pixels): make the window larger")
+  let layer = ui.core.panels[k].layers[0]
+  let view = tp.drawnView
+  let plot = Rect(pos: vec2(0, 0), size: vec2(float32(w), float32(h)))
+  region = stripRect(view, layer.display.turn, plot, ask)
   if region.isEmpty:
-    return Shot(error: "the strip lies outside what the plot shows now (traces " &
-      $ask.firstPos & " to " & $ask.lastPos & " in positions, " & $ask.loMs & " to " &
-      $ask.hiMs & " ms): change its view (command view) to show it")
-  var fw, fh: cint
-  discard SDL_GetWindowSizeInPixels(ui.window, addr fw, addr fh)
-  region.x = clamp(region.x, 0, fw.int)
-  region.y = clamp(region.y, 0, fh.int)
-  region.w = min(region.w, fw.int - region.x)
-  region.h = min(region.h, fh.int - region.y)
-  if region.isEmpty: return Shot(error: "the strip is outside the main window")
-  Shot(pixels: readRegion(fh.int, region.x, region.y, region.w, region.h), width: region.w,
-    height: region.h)
+    return Shot(error: "the strip lies outside what the plot shows now (positions " &
+      $ask.firstPos & " to " & $ask.lastPos & ", " & $ask.loMs & " to " & $ask.hiMs &
+      " ms): change its view (command view) to show it")
+  let ink = plotInk(ui.theme, layer.display)
+  let g = breakGeometry(ui.core.shownBreaks(k), ui.core.panels[k].shown,
+    ui.core.panels[k].layout, view, layer.display.turn, plot, layer.display.breakSize, 1,
+    layer.display.breakShowWeak, ui.core.editsOf(k), ui.core.cachedEffective(k).killed)
+  pixels.paintMarks(w, h, g, layer.display.breakSize, layer.display.breakShowPicks,
+    layer.display.breakShowModel, ink.breakPick, ink.breakModel)
+  var cut = newSeq[Rgba](region.w * region.h)
+  for y in 0 ..< region.h:
+    for x in 0 ..< region.w:
+      cut[y * region.w + x] = pixels[(region.y + y) * w + region.x + x]
+  Shot(pixels: cut, width: region.w, height: region.h)
 
 proc stripShot*(frame: FrameInfo; panel: PanelId; ask: StripAsk; region: var PixelRect): Shot =
   ## What an agent's strip picture of `panel` gets, as this frame drew it (tests).
