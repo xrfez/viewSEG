@@ -65,10 +65,21 @@ proc storeError(code: int; msg: string): ref StoreError =
   result = newException(StoreError, msg)
   result.code = code and 0xff
 
+const BusyKey = "store.busyMs" ## the busy wait of a connection, kept by SQLite with it
+
+proc inWords(db: Sqlite3; code: cint; sqliteWords: string): string =
+  ## SQLite's words for the result `code`, after plain ones when the file was busy.
+  if (code and 0xff) == SQLITE_BUSY and db != nil:
+    let ms = cast[int](sqlite3_get_clientdata(db, BusyKey))
+    result = "another program is using the database (waited up to " &
+      formatFloat(ms / 1000, ffDecimal, 1) & " s): " & sqliteWords
+  else:
+    result = sqliteWords
+
 proc fail(db: Sqlite3; code: cint; what: string) {.noreturn.} =
   ## Raises for the result `code` of `what`, with SQLite's own words.
   let words = if db == nil: $sqlite3_errstr(code) else: $sqlite3_errmsg(db)
-  raise storeError(code, what & ": " & words)
+  raise storeError(code, what & ": " & inWords(db, code, words))
 
 proc toCint(n: int; what: string): cint =
   if n < 0 or n > MaxTextBytes:
@@ -122,7 +133,7 @@ proc exec*(db: Database; sql: string) =
     var words = if err != nil: $err else: $sqlite3_errstr(rc)
     if err != nil:
       sqlite3_free(err)
-    raise storeError(rc, words)
+    raise storeError(rc, inWords(h, rc, words))
 
 proc changes*(db: Database): int64 =
   ## Rows the last insert, update or delete changed.
@@ -640,6 +651,7 @@ proc open*(path: string; appId: int32; migrations: openArray[string];
   except StoreError as e:
     raise storeError(e.code, "open " & path & ": " & e.msg)
   discard sqlite3_busy_timeout(h, busyCint(busyMs))
+  discard sqlite3_set_clientdata(h, BusyKey, cast[pointer](int(busyCint(busyMs))), nil)
   discard sqlite3_db_config(h, SQLITE_DBCONFIG_DEFENSIVE, 1.cint, nil)
   if mode == dmReadWrite and sqlite3_db_readonly(h, "main") == 1:
     # SQLite opens a write-protected file read-only without a word
