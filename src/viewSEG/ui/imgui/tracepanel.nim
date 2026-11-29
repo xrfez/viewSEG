@@ -2128,7 +2128,7 @@ func stationCommand(st: AppState; k, under: int): Command =
   ## (with the station's traces), or those of the selection that holds it;
   ## the receiver, or in a receiver gather the source.
   Command(kind: ckSelectPoints, points: st.stationsOf(st.selection.targets(under),
-    st.stationRole(k)), pointMode: smReplace)
+    st.stationRole(k)), pointMode: smReplace, zoomMap: true)
 
 proc editKeys(st: AppState; k, under: int; res: var PanelOutput) =
   ## The trace operations' keys, while the plot has the focus, or while the

@@ -9,10 +9,14 @@ import std/[math, options, parseutils, sequtils, strutils]
 import imguin/cimgui
 import parseSEG
 import ../../core/[join, state, stationindex, stationmoves]
-import marks, placement
+import marks, menurows, placement
 
 const
-  HeaderItem = "Move this station to the position in this trace's headers"
+  RowLabel = "Move this station"
+  HeaderItem = "To the position in this trace's headers"
+  TypedItem = "To a position you type..."
+  RemoveItem = "Remove the move of this station"
+  HeaderNote = "the position in the trace's headers" ## the note a header move carries
   DialogId = "Move station###stamove"
 
 type
@@ -58,14 +62,16 @@ proc forgetCommand*(m: StationMove): Command =
 
 proc drawStationMoveGroup*(ui: var StationMoveUi; st: AppState; under: int;
     found: Option[TraceKeys]; busy: bool; marks: var Marks; cmds: var seq[Command]) =
-  ## The three choices for the receiver station of survey-wide trace `under`, whose keys
-  ## `found` is the copy taken when the menu opened; nothing for a trace with no station (an
+  ## The row "Move this station" (its click asks for the dialog; its submenu: the header
+  ## position, a typed one, take the move away) for the receiver station of survey-wide
+  ## trace `under`, whose keys `found` is the copy taken when the menu opened; nothing for a trace with no station (an
   ## auxiliary trace, a file without keys). `busy`: a job had the file to itself when the menu
   ## opened, so the keys were not copied and the choices are dim.
   if busy:
-    for label in [HeaderItem, "Move this station...", "Remove the move of this station"]:
-      discard igMenuItem_Bool(label.cstring, nil, false, false)
-      tip("The file is busy: try again in a moment")
+    let row = splitMenu(RowLabel, "", false, false)
+    row.endSplitMenu()
+    marks.markRow("plot.menu.stamove", row)
+    row.splitTip("The file is busy: try again in a moment")
     return
   if found.isNone: return
   let keys = found.get
@@ -86,23 +92,10 @@ proc drawStationMoveGroup*(ui: var StationMoveUi; st: AppState; under: int;
   let label = HeaderItem & (if offered: " (" & st.moveDistanceWords(d) & " from " & source &
     " position)" else: "")
   let hasElev = own.isSome and own.get.z == own.get.z and own.get.z != 0
-  if igMenuItem_Bool(label.cstring, nil, false, offered):
-    cmds.add Command(kind: ckStationMove, moveLine: key.line, movePoint: key.point,
-      moveIndex: int(key.index), moveX: own.get.x, moveY: own.get.y,
-      moveElev: own.get.z, moveHasElev: hasElev, moveHasWas: inForce.x == inForce.x,
-      moveWasX: inForce.x, moveWasY: inForce.y, moveNote: "the position in the trace's headers")
-  marks.mark("plot.menu.stamove.header")
-  marks.mark("plot.menu.stamove.header.item " & label)
-  tip(if offered: "Put " & word & " at the position this trace's own header gives, for every " &
-        "trace of the station. Kept in the project; no survey or seismic file is changed. " &
-        "An elevation of exactly 0 in the header counts as not given: the survey's elevation " &
-        "stays." & (if dated: " A move of this station from a time on is kept: the traces " &
-        "from that time on keep that position." else: "")
-      elif units.len > 0: "Not offered: " & units & "."
-      elif own.isNone: ownPositionTip(ownState.kind, ownState.why, word)
-      else: "This trace's header agrees with the position in force for " & word & " (within " &
-        "1 m).")
-  if igMenuItem_Bool("Move this station...", nil, false, true):
+  # The choice in force is the move that holds last: the header's, or one typed.
+  let byHeader = moves.len > 0 and moves[^1].note == HeaderNote
+  let byTyped = moves.len > 0 and not byHeader
+  template askDialog() =
     ui.key = key
     ui.time = keys.time
     ui.was = inForce
@@ -112,14 +105,38 @@ proc drawStationMoveGroup*(ui: var StationMoveUi; st: AppState; under: int;
     ui.elev.fill num(keys.rcvZ)
     ui.note.fill ""
     ui.ask = true
-  marks.mark("plot.menu.stamove.dialog")
-  tip("Say where " & word & " sits: every trace of it, or from this trace's time on")
-  if igMenuItem_Bool("Remove the move of this station", nil, false, moves.len > 0):
-    for m in moves: cmds.add forgetCommand(m)
-  marks.mark("plot.menu.stamove.remove")
-  tip(if moves.len > 0: "Take the move of " & word & " away: the survey's or the header's " &
-        "position holds again"
-      else: "No move is kept for " & word)
+  let row = splitMenu(RowLabel, "", moves.len > 0, true)
+  marks.markRow("plot.menu.stamove", row)
+  if row.clicked: askDialog()
+  row.splitTip("Say where " & word & " sits: every trace of it, or from this trace's time " &
+    "on. The arrow offers the header's position, a typed one and taking the move away.")
+  if row.open:
+    if igMenuItem_Bool(label.cstring, nil, byHeader, offered):
+      cmds.add Command(kind: ckStationMove, moveLine: key.line, movePoint: key.point,
+        moveIndex: int(key.index), moveX: own.get.x, moveY: own.get.y,
+        moveElev: own.get.z, moveHasElev: hasElev, moveHasWas: inForce.x == inForce.x,
+        moveWasX: inForce.x, moveWasY: inForce.y, moveNote: HeaderNote)
+    marks.mark("plot.menu.stamove.header")
+    marks.mark("plot.menu.stamove.header.item " & label)
+    tip(if offered: "Put " & word & " at the position this trace's own header gives, for " &
+          "every trace of the station. Kept in the project; no survey or seismic file is " &
+          "changed. An elevation of exactly 0 in the header counts as not given: the " &
+          "survey's elevation stays." & (if dated: " A move of this station from a time " &
+          "on is kept: the traces from that time on keep that position." else: "")
+        elif units.len > 0: "Not offered: " & units & "."
+        elif own.isNone: ownPositionTip(ownState.kind, ownState.why, word)
+        else: "This trace's header agrees with the position in force for " & word &
+          " (within 1 m).")
+    if igMenuItem_Bool(TypedItem, nil, byTyped, true): askDialog()
+    marks.mark("plot.menu.stamove.dialog")
+    tip("Say where " & word & " sits: every trace of it, or from this trace's time on")
+    if igMenuItem_Bool(RemoveItem, nil, false, moves.len > 0):
+      for m in moves: cmds.add forgetCommand(m)
+    marks.mark("plot.menu.stamove.remove")
+    tip(if moves.len > 0: "Take the move of " & word & " away: the survey's or the header's " &
+          "position holds again"
+        else: "No move is kept for " & word)
+  row.endSplitMenu()
 
 proc drawStationMoveDialog*(ui: var StationMoveUi; st: AppState; marks: var Marks;
     cmds: var seq[Command]) =

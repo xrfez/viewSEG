@@ -59,7 +59,7 @@ func ownPositionTip*(kind: OwnPositionKind; why, station: string): string =
   ## naming it): the header gives none, is not read yet, or was not read for `why`.
   case kind
   of opNotRead: "This trace's header was not read: " & why & ". The position can be typed " &
-    "with \"Move this station...\"."
+    "with \"Move this station\"."
   of opNone: "This trace's header gives " & station & " no position to move it to."
   of opReading, opGiven: "This trace's header is still being read."
 

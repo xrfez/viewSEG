@@ -1196,7 +1196,11 @@ old place. A **station move** says where the station really sits, for every trac
 from a time on.
 
 - **Make one.** Right-click a trace in the Seismic window; under **Map**:
-  - *Move this station to the position in this trace's headers* is offered when the position
+  - *Move this station* is one row that is also a submenu: a click on its name opens the
+    dialog of *To a position you type...* (below); its arrow (or hovering it) opens the
+    choices. The row carries a tick while the station has a move, and the choice that made
+    it is ticked inside.
+  - *To the position in this trace's headers* is offered when the position
     the trace's own header gives (read from the file on disk, not the survey's) is more than
     1 m from the position in force; the item ends with the distance, for example "41.8 m
     from the survey's position". When the two agree, or the header gives no position, the
@@ -1205,14 +1209,14 @@ from a time on.
     than the survey's (type the position instead). An elevation of exactly 0 in the header
     counts as not given. It holds for every trace of the station: a move of the station from
     a time on, if there is one, keeps the traces from that time on.
-  - *Move this station...* opens a small dialog with the station, X, Y and an optional
+  - *To a position you type...* opens a small dialog with the station, X, Y and an optional
     elevation (filled in with the position in force, in the survey's units), a tick
     **From this trace's time on** (off: every trace of the station; on: from this trace's
     time, shown in UTC), and a note.
 - **See them.** **Project > Project...** lists every move under **Station moves**: the
   station, from when, the position and the note.
 - **Remove one.** Press **Remove** beside it in the Project window, or right-click a trace of
-  the station and choose *Remove the move of this station*. The survey's (or the header's)
+  the station and open the arrow of *Move this station* and choose *Remove the move of this station*. The survey's (or the header's)
   position holds again.
 
 A move is kept in the project. With no project open, or a read-only one, it holds for this
@@ -1432,7 +1436,7 @@ move that applies; any format. Beside it, the tolerance: "more than [ 5 ] m from
 in the survey's unit (5 m by default, 16 ft when the survey is in feet; 0.1 to 1000; empty the
 box for the default), kept with the settings; a number typed is kept as typed, so a survey in
 another unit loaded later reads it in that unit. A marked trace is the one to move the station
-for: "Move this station to the position in this trace's headers", after which it is no longer
+for: "To the position in this trace's headers" (under Move this station), after which it is no longer
 marked and the list says "1 station moved to agree with the headers". A source that is off
 marks its source point on the map, not the receivers' traces, and the list names it ("The
 source 1/1001 is 25 m from the survey."). When most of the record's stations sit the same
@@ -1462,7 +1466,7 @@ stays off. Where the overlay has no model (no offsets, no coordinates, too few p
 say "not checked" with its reason; the traces with no break found and those beyond the
 offsets where breaks are seen are not judged, and a line under the list says how many. A
 station marked by a first-break filter and by "header position disagrees with the survey"
-is the clear case for "Move this station...". Hover a filter for what it counts; **Select** selects its traces in the
+is the clear case for "Move this station". Hover a filter for what it counts; **Select** selects its traces in the
 plot; point at a ringed receiver and its description says which filters mark it.
 
 **Noisy traces and the area left out.** With a relation file, **noisy** and **weak** are
@@ -1509,7 +1513,8 @@ Move the pointer over a trace in the plot: its **source and receiver light up on
 up in the plot**, in the same colour; over a source, its whole record does. The record on
 show is always marked on the map: its receivers in a darker shade (the spread it was
 recorded on), its source larger and outlined. With the pointer on a trace, `M` selects its
-receiver on the map (the plot's right-click menu has it too). Try it on the land sample:
+receiver on the map and zooms the map to it, a few station spacings round it (the plot's
+right-click menu has it too). Try it on the land sample:
 
 ```
 bin/viewSEG samples/land/shots.sgy samples/land/land.?
