@@ -53,6 +53,15 @@ type
       ## no point went through a non-ballpark operation, so no search for better
       ## operations was made
     failure*: string ## why the transform could not be made, when it could not
+    noTarget*: bool ## there was no system to place into: the points are as the file gives them
+    assumed*: bool ## the file names no system: taken to be in the target's
+    unitConflict*: string
+      ## what the file's headers say of its unit ("\"feet\" (H20)") when that is another
+      ## unit than the source system's; "" when they agree or say nothing
+    placedUnit*: SurveyUnit
+      ## the unit the points are in after placing: the target's, or the source's when
+      ## there was no target
+    withoutCoordinates*: int ## records that had no coordinates to place (left as they were)
 
 func accuracyText(m: float): string =
   ## "0.15 m", "11 m", "0.004 m"; 0 is "exact (a conversion)".
@@ -174,6 +183,12 @@ func wayText(r: CoordReport; w: BetterWay; fileName: string): string =
   result.add "<project>/grids (this project) or <program folder>/grids (every project), " &
     "then import the survey again. viewSEG downloads nothing."
 
+func unitConflictWords(r: CoordReport; fileName: string): seq[(Severity, string)] =
+  if r.unitConflict.len > 0:
+    result.add (sevWarning, fileName & "'s headers say " & r.unitConflict &
+      ", but the system chosen for it, " & sourceText(r, fileName) & ", is in " &
+      $r.source.unit & ": the system's unit is used.")
+
 func coordWords*(report: CoordReport; fileName: string): seq[(Severity, string)] =
   ## The Messages lines for one file's report: the failure alone, or "same
   ## system" alone, or the transform, the counts of points that were not clean,
@@ -182,13 +197,29 @@ func coordWords*(report: CoordReport; fileName: string): seq[(Severity, string)]
     return @[(sevError, fileName & ": cannot transform from " &
       sourceText(report, fileName) & " to " & targetText(report, fileName) &
       ": " & report.failure & ". The survey was not imported.")]
+  if report.noTarget:
+    if report.source.id.len > 0 or report.source.name.len > 0:
+      result.add (sevInfo, fileName & " is in " & sourceText(report, fileName) &
+        (if report.sourceFromHeader: ", as its headers say" else: "") &
+        "; the project has no coordinate system, so its coordinates are drawn as they " &
+        "are. Choose the project's system (Project window) to have surveys in other " &
+        "systems transformed.")
+    result.add unitConflictWords(report, fileName)
+    return
   if report.sameSystem:
-    return @[(sevInfo, fileName & " is in the project's system, " &
-      labelText(report.target, fileName) & ": no transform.")]
+    if report.assumed:
+      result.add (sevInfo, fileName & "'s headers name no coordinate system: taken to " &
+        "be in " & labelText(report.target, fileName) & ".")
+    else:
+      result.add (sevInfo, fileName & " is in the project's system, " &
+        labelText(report.target, fileName) & ": no transform.")
+    result.add unitConflictWords(report, fileName)
+    return
   if report.operations.len > 0:
     result.add (sevInfo, transformedText(report, fileName))
   if report.ballpark > 0 or report.outsideArea > 0 or report.failed > 0:
     result.add (sevWarning, countsText(report, fileName))
+  result.add unitConflictWords(report, fileName)
   for w in report.better:
     result.add (sevWarning, wayText(report, w, fileName))
   if report.betterLeftOut > 0:

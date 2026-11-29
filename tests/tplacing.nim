@@ -1,0 +1,209 @@
+## Placing one survey file's points: the counts of several parts of a file merge into
+## one report, a point that fails is NaN and named by its station, a ballpark point is
+## named, a P1 file with latitude and longitude only is projected into the target's
+## unit while one with grid coordinates leaves its lat/long-only records alone, no
+## target and the same system change no coordinate bit and say so, a file's unit
+## against its system's is noted, and a missing grid file is named. Every case runs
+## on a worker thread, as the service is for job threads.
+##
+## Not on Windows: nimProjStatic is built for Windows only with zig.
+##
+## Seen to fail: with the count of records without coordinates left out, the P1
+## case failed; with the results not written back into the points, the chunk case
+## found its failed point not NaN; with the unit comparison turned round, the unit
+## conflict was not noted.
+
+import std/[math, options, strutils]
+import parseSEG
+import parseSEG/common/diagnostics
+import ../src/viewSEG/core/[coords, coordreport, join, surveycrs, surveyunit]
+
+proc onWorker(body: proc () {.nimcall.}) =
+  var th: Thread[proc () {.nimcall.}]
+  createThread(th, proc (b: proc () {.nimcall.}) {.thread.} =
+    {.cast(gcsafe).}:
+      b(), body)
+  joinThread(th) # an uncaught failure in the thread ends the program
+
+func src(code: string; origin = coHeader; unit = ""): Option[SourceCrs] =
+  some(SourceCrs(def: CrsDef(code: code, unit: unit), origin: origin))
+
+func tgt(code: string; unit = ""): Option[CrsDef] =
+  some(CrsDef(code: code, unit: unit))
+
+func near(a, b, tol: float): bool =
+  abs(a - b) <= tol
+
+func spsPoint(line, point: string; x, y: float): SpsPoint =
+  result = initSpsPoint()
+  result.lineName = line
+  result.pointName = point
+  result.easting = x
+  result.northing = y
+
+func spsPart(points: varargs[SpsPoint]): SpsFile =
+  result.points = @points
+
+func p1Record(line, point: string; lon, lat, e, n: float): P1Record =
+  result = initP1Record()
+  result.lineName = line
+  result.pointName = point
+  result.longitude = lon
+  result.latitude = lat
+  result.easting = e
+  result.northing = n
+
+func p1Of(records: varargs[P1Record]): P1File =
+  result.files = @[PLogicalFile(format: pfP1, records: @records)]
+
+proc chunks() =
+  var p = newPlacing(FilePlace(source: src("EPSG:4267"), target: tgt("EPSG:4269"),
+    name: "a.sps"))
+  var a = spsPart(spsPoint("1", "1", -99.0, 30.0), spsPoint("1", "2", -98.9, 30.1),
+    spsPoint("10", "3", 10.0, 50.0)) # the last lies in Europe: a ballpark
+  var b = spsPart(spsPoint("2", "1", -98.8, 30.2), spsPoint("2001", "102", -99.0, 95.0),
+    spsPoint("2", "9", NaN, NaN))
+  p.place(a)
+  p.place(b)
+  let r = p.finish()
+  doAssert r.points == 5 and r.failed == 1 and r.ballpark == 1, $r
+  doAssert r.withoutCoordinates == 1, $r.withoutCoordinates
+  doAssert r.failedStations == @["2001/102"], $r.failedStations
+  doAssert r.ballparkStations == @["10/3"], $r.ballparkStations
+  doAssert b.points[1].easting.isNaN and b.points[1].northing.isNaN
+  doAssert b.points[2].easting.isNaN
+  doAssert not a.points[0].easting.isNaN and near(a.points[0].easting, -99.0, 0.01)
+  doAssert r.sourceFromHeader and r.target.id == "EPSG:4269", $r
+
+proc latLonP1() =
+  var p = newPlacing(FilePlace(source: src("EPSG:4267"), target: tgt("EPSG:32040"),
+    latLon: true, name: "land.p1"))
+  var f = p1Of(
+    p1Record("L1", "1", -96.0, 28.5, NaN, NaN),
+    p1Record("L1", "2", -99.0, 27.833333333333333, NaN, NaN),
+    p1Record("L1", "3", NaN, NaN, NaN, NaN))
+  p.place(f, true)
+  let r = p.finish()
+  let rs = f.files[0].records
+  doAssert near(rs[0].easting, 2_963_503.91, 0.01) and near(rs[0].northing, 254_759.80, 0.01),
+    $rs[0].easting & " " & $rs[0].northing
+  doAssert near(rs[1].easting, 2_000_000.0, 0.01) and near(rs[1].northing, 0.0, 0.01),
+    $rs[1].easting & " " & $rs[1].northing
+  doAssert rs[2].easting.isNaN and rs[2].northing.isNaN
+  doAssert r.points == 2 and r.withoutCoordinates == 1 and r.failed == 0, $r
+  doAssert r.placedUnit == suUsFeet, $r.placedUnit
+  # the geographic fields stay as they were read
+  doAssert rs[0].longitude == -96.0 and rs[0].latitude == 28.5
+
+proc gridP1() =
+  var p = newPlacing(FilePlace(source: src("EPSG:32140"), target: tgt("EPSG:2278"),
+    name: "grid.p1"))
+  var f = p1Of(
+    p1Record("L1", "1", NaN, NaN, 600_000.0, 4_000_000.0),
+    p1Record("L1", "2", -99.0, 28.0, NaN, NaN))
+  p.place(f, false)
+  let r = p.finish()
+  let rs = f.files[0].records
+  doAssert near(rs[0].easting, 600_000.0 * 3937.0 / 1200.0, 1e-3), $rs[0].easting
+  doAssert near(rs[0].northing, 4_000_000.0 * 3937.0 / 1200.0, 1e-3), $rs[0].northing
+  doAssert rs[1].easting.isNaN and rs[1].northing.isNaN and rs[1].longitude == -99.0
+  doAssert r.points == 1 and r.withoutCoordinates == 1, $r
+  doAssert r.placedUnit == suUsFeet
+
+proc bits(x: float): uint64 =
+  cast[uint64](x)
+
+proc noOps() =
+  # no target
+  var a = spsPart(spsPoint("1", "1", 600_000.0, 4_000_000.0), spsPoint("1", "2", NaN, 5.0))
+  let before = (a.points[0].easting.bits, a.points[0].northing.bits, a.points[1].easting.bits,
+    a.points[1].northing.bits)
+  var none = newPlacing(FilePlace(source: src("EPSG:32140", unit = "metres"), name: "a.sps"))
+  none.place(a)
+  let n = none.finish()
+  doAssert before == (a.points[0].easting.bits, a.points[0].northing.bits,
+    a.points[1].easting.bits, a.points[1].northing.bits)
+  doAssert n.noTarget and n.points == 1 and n.withoutCoordinates == 1, $n
+  doAssert n.placedUnit == suMetres, $n.placedUnit
+  let nw = coordWords(n, "a.sps")
+  doAssert nw.len == 1 and "no coordinate system" in nw[0][1] and
+    "as its headers say" in nw[0][1], $nw
+  # the same system
+  var same = newPlacing(FilePlace(source: src("EPSG:2278"), target: tgt("EPSG:2278"),
+    name: "b.sps"))
+  var b = spsPart(spsPoint("1", "1", 1.5, 2.5))
+  let bb = (b.points[0].easting.bits, b.points[0].northing.bits)
+  same.place(b)
+  let s = same.finish()
+  doAssert bb == (b.points[0].easting.bits, b.points[0].northing.bits)
+  doAssert s.sameSystem and s.points == 1 and not s.noTarget, $s
+  let sw = coordWords(s, "b.sps")
+  doAssert sw.len == 1 and "no transform" in sw[0][1], $sw
+  # the same system found by the library: a code and a name for it
+  var same2 = newPlacing(FilePlace(source: src("EPSG:4326"),
+    target: some(CrsDef(wkt: crsWkt(CrsDef(code: "EPSG:4326")))), name: "d.sps"))
+  var d = spsPart(spsPoint("1", "1", -99.0, 28.0))
+  same2.place(d)
+  let s2 = same2.finish()
+  doAssert s2.sameSystem and s2.points == 1 and d.points[0].easting == -99.0, $s2
+  # a file that names no system, in a project that has one
+  var asm1 = newPlacing(FilePlace(source: none(SourceCrs), target: tgt("EPSG:2278"),
+    name: "c.sps"))
+  var c = spsPart(spsPoint("1", "1", 1.5, 2.5))
+  asm1.place(c)
+  let r = asm1.finish()
+  doAssert r.assumed and r.sameSystem and c.points[0].easting == 1.5, $r
+  let aw = coordWords(r, "c.sps")
+  doAssert aw.len == 1 and "name no coordinate system" in aw[0][1] and
+    "taken to be in" in aw[0][1], $aw
+
+proc unitConflict() =
+  let feet = HeadUnit(unit: suFeet, said: "\"feet\" (H20)")
+  var p = newPlacing(FilePlace(source: src("EPSG:32140", unit = "metres"),
+    target: tgt("EPSG:32140", unit = "metres"), name: "u.sps", headUnit: feet))
+  var a = spsPart(spsPoint("1", "1", 600_000.0, 4_000_000.0))
+  p.place(a)
+  let r = p.finish()
+  doAssert r.unitConflict == "\"feet\" (H20)" and r.placedUnit == suMetres, $r
+  let w = coordWords(r, "u.sps")
+  doAssert w[^1][0] == sevWarning and "headers say \"feet\" (H20)" in w[^1][1] and
+    "is in metres: the system's unit is used" in w[^1][1], $w
+  # through the library: the unit is the system's
+  var q = newPlacing(FilePlace(source: src("EPSG:32140"), target: tgt("EPSG:2278"),
+    name: "u.sps", headUnit: feet))
+  var b = spsPart(spsPoint("1", "1", 600_000.0, 4_000_000.0))
+  q.place(b)
+  let rq = q.finish()
+  doAssert rq.unitConflict.len > 0 and rq.source.unit == suMetres, $rq
+  # agreeing units: no note
+  var g = newPlacing(FilePlace(source: src("EPSG:32140"), target: tgt("EPSG:2278"),
+    name: "u.sps", headUnit: HeadUnit(unit: suMetres, said: "\"metres\" (H20)")))
+  var c = spsPart(spsPoint("1", "1", 600_000.0, 4_000_000.0))
+  g.place(c)
+  doAssert g.finish().unitConflict == ""
+
+proc missingGrid() =
+  setGridFolders(@[])
+  var p = newPlacing(FilePlace(source: src("EPSG:32039"), target: tgt("EPSG:2277"),
+    name: "g.sps"))
+  var a = spsPart(spsPoint("1", "1", 2_100_000.0, 500_000.0))
+  p.place(a)
+  let r = p.finish()
+  var found = false
+  for (sev, text) in coordWords(r, "g.sps"):
+    if text.startsWith("Grid not found: us_noaa_conus.tif"):
+      found = true
+      doAssert sev == sevWarning
+  doAssert found, $coordWords(r, "g.sps")
+
+proc main*() =
+  doAssert HaveCoords
+  onWorker(chunks)
+  onWorker(latLonP1)
+  onWorker(gridP1)
+  onWorker(noOps)
+  onWorker(unitConflict)
+  onWorker(missingGrid)
+
+when isMainModule:
+  main()
