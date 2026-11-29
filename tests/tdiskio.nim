@@ -98,11 +98,42 @@ proc main*() =
     for kind, f in walkDir(tmp / "sync"):
       doAssert not f.endsWith(".tmp"), "a temporary file was left: " & f
     let said = box.warnings
-    doAssert said.len == 1 and said[0].startsWith("Could not save the document"), $said
+    doAssert said.len == 1 and said[0].startsWith("Could not save the document in " & path &
+      ": ") and "drive gone" in said[0], $said
     d.replace(path, "after\n", "the document")
     d.flush()
     doAssert readFile(path) == "after\n", "the thread did not go on"
     d.stop()
+
+  block temporaryNameTaken:
+    # a link or a file someone else left at the temporary's name is neither followed, nor
+    # truncated, nor removed; the write goes through the next name
+    let box = initInbox()
+    var d = newDiskIo(box.poster)
+    createDir(tmp / "taken")
+    let path = tmp / "taken" / "doc.nif"
+    let name = path & "." & $getCurrentProcessId() & ".tmp"
+    writeFile(path, "good\n")
+    writeFile(tmp / "taken" / "other", "someone else's")
+    var linked = false
+    when not defined(windows):
+      createSymlink(tmp / "taken" / "victim", name)
+      writeFile(tmp / "taken" / "victim", "victim bytes")
+      linked = true
+    if not linked: writeFile(name, "someone else's")
+    d.replace(path, "after\n", "the document")
+    d.flush()
+    doAssert readFile(path) == "after\n" and not symlinkExists(path)
+    if linked:
+      doAssert readFile(tmp / "taken" / "victim") == "victim bytes", "a link was followed"
+      doAssert symlinkExists(name), "a link was removed"
+    else:
+      doAssert readFile(name) == "someone else's"
+    doAssert box.warnings.len == 0
+    d.stop()
+    let doc = docName(FileIdentity(size: 10, quick: 7), 1)
+    doAssert isLeftover(doc & ".123.tmp") and isLeftover(doc & ".123.4.tmp")
+    doAssert not isLeftover(doc & ".x.tmp") and not isLeftover("other.123.4.tmp")
 
   block moveTreatNeedsTheFirstWrite:
     # a choice moved from one document to another leaves the first only once the second holds
