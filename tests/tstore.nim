@@ -32,7 +32,9 @@
 ## file beside its -wal opened"; with every -journal judged to hold pages, the file
 ## left by a crash in `claim` is refused ("own_crash_windows: mid id"), and with none,
 ## "... an empty or missing file beside its -journal opened"; with `judgeOpened`
-## taking id 0 or ignoring side files, "foreign_matrix: opened ..."; with `open`
+## taking id 0 or ignoring side files, "foreign_matrix: opened ..."; with
+## side files followed when they are links, "side_links: opened beside a linked
+## -journal (e)"; with `open`
 ## reading the header through a descriptor of its own, "locks_kept: a second open
 ## dropped the locks" and "... opening a zombie's file dropped its locks"; with
 ## the id written after the write-ahead log is on, the header of a new file holds no
@@ -626,6 +628,40 @@ proc main*() =
                   (if e == nil: "opened" else: "touched")
               elif mode == dmReadWrite:
                 doAssert e == nil, "foreign_matrix: " & label & " refused: " & e.msg
+
+    block side_links:
+      when defined(posix):
+        # a link where a side file goes: SQLite would follow it (delete, truncate or
+        # write through it), so the file is refused, nothing is made and the link
+        # and what it leads to stay as they are
+        let far = dir / "links-far"
+        createDir(far)
+        writeFile(far / "precious.txt", "keep me")
+        for (name, ext, target, made) in [("e", "-journal", far / "precious.txt", true),
+            ("e2", "-journal", far / "notyet.db", false), ("e3", "-wal", far / "notyet-wal",
+            false), ("e4", "-shm", far / "notyet-shm", false)]:
+          let sub = dir / ("links-" & name)
+          createDir(sub)
+          let p = sub / "x.db"
+          createSymlink(target, p & ext)
+          for m in [dmReadWrite, dmReadOnly]:
+            let mode = m
+            let before = folderSnapshot(sub)
+            let e = raisesStore(proc () = discard open(p, AppId, Steps, mode))
+            doAssert e != nil, "side_links: opened beside a linked " & ext & " (" & name & ")"
+            doAssert folderSnapshot(sub) == before and symlinkExists(p & ext) and
+              not fileExists(p), "side_links: touched (" & name & ")"
+            doAssert fileExists(target) == made, "side_links: the target was made (" &
+              name & ")"
+        doAssert readFile(far / "precious.txt") == "keep me"
+        # a file of ours with a link for its -wal is refused too
+        let own = dir / "links-own.db"
+        block:
+          discard open(own, AppId, Steps)
+        createSymlink(far / "own-wal", own & "-wal")
+        doAssert raisesStore(proc () = discard open(own, AppId, Steps)) != nil,
+          "side_links: our file opened beside a linked -wal"
+        doAssert not fileExists(far / "own-wal")
 
     block id_before_wal:
       # a new file of ours has the id in its main file while its first -wal holds

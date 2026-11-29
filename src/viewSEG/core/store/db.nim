@@ -457,7 +457,7 @@ proc sideWithData(path: string): string =
   for ext in ["-wal", "-journal"]:
     if result.len == 0:
       try:
-        let info = getFileInfo(path & ext)
+        let info = getFileInfo(path & ext, followSymlink = false)
         let regular = info.kind == pcFile and not info.isSpecial
         if not regular or (info.size > 0 and (ext == "-wal" or journalHasPages(path & ext))):
           result = ext
@@ -482,8 +482,10 @@ proc refuseSides(path: string) =
 proc precheck(path: string) =
   ## What is judged before SQLite opens `path`, by `stat` alone (no descriptor of
   ## the main file is opened): anything but a regular file (or a link to one) is
-  ## refused, as opening a FIFO waits for a writer forever; a missing or empty main
-  ## file is judged by its side files (`refuseSides`), so a refusal creates nothing.
+  ## refused, as opening a FIFO waits for a writer forever; so is a file with a link
+  ## for a side file; a missing or empty main file is judged by its side files
+  ## (`refuseSides`), so a refusal creates nothing. Side files are only looked at
+  ## (`lstat`), except the header of a `-journal` (`journalHasPages`).
   var info = default(FileInfo)
   var there = true
   try:
@@ -492,6 +494,11 @@ proc precheck(path: string) =
     there = false
   if there and (info.kind != pcFile or info.isSpecial): # a FIFO is a special pcFile
     raise storeError(StoreCantOpen, "not a regular file")
+  for ext in ["-wal", "-journal", "-shm"]:
+    # SQLite would follow a link there: write, truncate or delete through it
+    if symlinkExists(path & ext):
+      raise storeError(StoreCantOpen, "its " & ext & " file is a link; it is left as " &
+        "it is")
   if not there or info.size == 0:
     refuseSides(path)
 
