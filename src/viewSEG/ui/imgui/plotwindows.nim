@@ -143,10 +143,16 @@ proc keysNow(focused: bool): Keys =
     up: held(ImGui_Key_UpArrow), down: held(ImGui_Key_DownArrow), home: once(ImGui_Key_Home),
     ending: once(ImGui_Key_End), escape: once(ImGui_Key_Escape))
 
+proc fitBoxWidth(text: cstring; width: float32): float32 =
+  ## The width of a number box: `width` at least, more when `text` needs it (a long number is
+  ## never cut off), up to the room left on the line.
+  let fit = round(igCalcTextSize(text, nil, false, -1).x + 2 * igGetStyle().FramePadding.x + 2)
+  min(max(width, fit), max(width, igGetContentRegionAvail().x))
+
 proc numberBox(id: string; value: float64; width: float32; typed: var float64): bool =
   ## A box for a number: true once the user has finished typing into it.
   var v = cdouble(value)
-  igSetNextItemWidth(width)
+  igSetNextItemWidth(fitBoxWidth(sensible(value).cstring, width))
   discard igInputDouble(id.cstring, addr v, 0, 0, "%.9g", 0)
   typed = float64(v)
   igIsItemDeactivatedAfterEdit()
@@ -168,7 +174,7 @@ proc limitBox(id: string; value: float64; width: float32; typed: var float64): b
     let text = if value.isNaN: "" else: sensible(value)
     for i, c in text:
       if i < heldBoxes[id].text.high: heldBoxes[id].text[i] = c
-  igSetNextItemWidth(width)
+  igSetNextItemWidth(fitBoxWidth(cast[cstring](addr heldBoxes[id].text[0]), width))
   discard igInputText(id.cstring, cast[cstring](addr heldBoxes[id].text[0]),
     csize_t(heldBoxes[id].text.len), ImGui_InputTextFlags_CharsScientific.cint, nil, nil)
   heldBoxes[id].active = igIsItemActive()
