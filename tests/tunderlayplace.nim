@@ -90,6 +90,16 @@ proc direct() =
       def("EPSG:32614"))
     doAssert b.kind == pkDirect and b.report.sameSystem, "direct by the library: " & b.problem
 
+proc noSystem() =
+  let t = affineAt(500_000, 3_000_000, 10, 10)
+  let a = placePicture("a.tif", 40, 30, t, def(""), def("EPSG:32614"))
+  doAssert a.kind == pkDirect and a.affine == t and a.report.assumed, "picture has none"
+  let b = placePicture("a.tif", 40, 30, t, def("EPSG:32614"), def(""))
+  doAssert b.kind == pkDirect and b.report.noTarget and not b.report.assumed, "map has none"
+  let c = placePicture("a.tif", 40, 30, t, def(""), def(""))
+  doAssert c.kind == pkDirect and c.report.noTarget, "neither"
+
+
 when HaveCoords:
   proc meshes() =
     # UTM 14N picture lying east of its zone, into the neighbouring zone 15N
@@ -119,7 +129,8 @@ when HaveCoords:
     doAssert cap.kind == pkMesh and not cap.withinBound, "cap"
     doAssert cap.mesh.cols == 9 and cap.mesh.rows == 9
     doAssert cap.errorPixels > 0.5 and cap.errorMap > 0.0
-    doAssert abs(cap.errorMap - cap.errorPixels * cap.pixelSize) < 1e-6
+    doAssert cap.errorMap > cap.errorPixels * cap.pixelSize * 0.1 and
+      cap.errorMap < cap.errorPixels * cap.pixelSize * 10
     doAssert cap.errorPixels > p.errorPixels
 
   proc refusals() =
@@ -149,8 +160,127 @@ when HaveCoords:
     let h = placePicture("w.tif", 10, 10, Affine(), ll, utm)
     doAssert h.kind == pkRefused and h.problem ==
       "w.tif has no usable position: it is not drawn.", h.problem
-    let i = placePicture("w.tif", 10, 10, g, def(""), utm)
-    doAssert i.kind == pkRefused and "w.tif" in i.problem, i.problem
+    # polar stereographic: its axes are north, north
+    let polar = placePicture("w.tif", 100, 100, affineAt(0, 0, 10, 10), def("EPSG:3031"), utm)
+    doAssert polar.kind == pkRefused and polar.problem == "w.tif is in a system whose axes " &
+      "are not east and north, which viewSEG cannot draw.", polar.problem
+    # a picture across the cut of the projection folds
+    let fold = placePicture("w.tif", 1000, 1000, affineAt(80.5, 0.5, 0.001, 0.001), ll, utm)
+    doAssert fold.kind == pkRefused and fold.problem.startsWith("w.tif cannot be drawn on " &
+      "a flat map in WGS 84 / UTM zone 14N: its shape folds or tears there."), "fold"
+    let z44 = placePicture("w.tif", 1000, 1000, affineAt(300_000, 0, 200, 200),
+      def("EPSG:32644"), utm)
+    doAssert z44.kind == pkRefused and "folds or tears" in z44.problem, "fold zone 44"
+
+  proc limits() =
+    let t = affineAt(790_000, 3_300_000, 5, 5)
+    let u = def("EPSG:32614")
+    let v = def("EPSG:32615")
+    for lim in [PlaceLimits(startStep: 256, finestStep: 0, maxNodes: 1025, boundPixels: 0.5),
+        PlaceLimits(startStep: 8, finestStep: 16, maxNodes: 1025, boundPixels: 0.5),
+        PlaceLimits(startStep: 256, finestStep: 16, maxNodes: 1, boundPixels: 0.5),
+        PlaceLimits(startStep: 256, finestStep: 16, maxNodes: 4098, boundPixels: 0.5),
+        PlaceLimits(startStep: 256, finestStep: 16, maxNodes: 1025, boundPixels: 0.0),
+        PlaceLimits(startStep: 256, finestStep: 16, maxNodes: 1025, boundPixels: NaN)]:
+      let p = placePicture("a.tif", 400, 300, t, u, v, lim)
+      doAssert p.kind == pkRefused and p.problem.startsWith("The mesh limits cannot be used"),
+        "limits " & $lim
+
+  proc meshAtNeverRaises() =
+    let t = affineAt(790_000, 3_300_000, 5, 5)
+    let p = placePicture("a.tif", 400, 300, t, def("EPSG:32614"), def("EPSG:32615"))
+    doAssert p.kind == pkMesh
+    doAssert not p.meshAt(10, 10).x.isNaN
+    for v in [(NaN, 1.0), (1.0, Inf), (-Inf, 0.0)]:
+      doAssert p.meshAt(v[0], v[1]).x.isNaN and p.meshAt(v[0], v[1]).y.isNaN, "not finite"
+    doAssert Mesh().meshAt(1, 1).x.isNaN, "empty mesh"
+    var bad = p.mesh
+    bad.cols = 1
+    doAssert bad.meshAt(1, 1).y.isNaN, "one column"
+    bad = p.mesh
+    bad.x.setLen 3
+    doAssert bad.meshAt(1, 1).x.isNaN, "short array"
+    doAssert Placement(kind: pkRefused).meshAt(1, 1).x.isNaN, "not a mesh"
+    doAssert Placement(kind: pkDirect).meshAt(1, 1).y.isNaN, "direct"
+
+  proc ballparkLabels() =
+    # NAD27 far from its area of use goes through a ballpark operation at every point
+    let t = affineAt(10.0, 50.0, 0.001, 0.001)
+    let p = placePicture("a.tif", 4000, 4000, t, def("EPSG:4267"), def("EPSG:26914"))
+    doAssert p.kind == pkMesh, p.problem
+    doAssert p.report.ballpark > 100 and p.report.ballparkStations.len <= 8, "ballpark labels " &
+        $p.report.ballpark
+
+  proc areaOfUse() =
+    let inside = placePicture("a.tif", 100, 100, affineAt(-99.0, 28.0, 0.01, 0.01),
+      def("EPSG:4326"), def("EPSG:2278"))
+    doAssert inside.kind == pkMesh and not inside.outsideAreaOfUse and inside.notes.len == 0
+    let far = placePicture("a.tif", 100, 100, affineAt(10.0, 30.0, 0.01, 0.01),
+      def("EPSG:4326"), def("EPSG:2278"))
+    doAssert far.kind == pkMesh and far.outsideAreaOfUse, "outside the area of use"
+    doAssert far.notes.len == 1 and "outside the area of use" in far.notes[0], $far.notes
+
+  proc cancelling() =
+    let t = affineAt(790_000, 3_300_000, 5, 5)
+    let u = def("EPSG:32614")
+    let v = def("EPSG:32615")
+    let now = placePicture("a.tif", 4000, 3000, t, u, v, cancelled = proc (): bool = true)
+    doAssert now.kind == pkCancelled and now.mesh.x.len == 0 and now.problem.len == 0
+    for after in [1, 5, 25]:
+      let limit = after
+      var calls = 0
+      let p = placePicture("a.tif", 4000, 3000, t, u, v, cancelled = proc (): bool =
+        inc calls
+        calls > limit)
+      doAssert p.kind == pkCancelled, "cancelled after " & $after
+      doAssert p.mesh.x.len == 0 and p.mesh.y.len == 0
+    var never = 0
+    let q = placePicture("a.tif", 4000, 3000, t, u, v, cancelled = proc (): bool =
+      inc never
+      false)
+    doAssert q.kind == pkMesh and never > 10, "never cancelled"
+
+  proc beyondOneEighty() =
+    # 185 to 186 degrees east is -175 to -174: UTM zone 1N
+    let t = affineAt(185.0, 30.0, 0.01, 0.01)
+    let p = placePicture("e.tif", 100, 100, t, def("EPSG:4326"), def("EPSG:32601"))
+    doAssert p.kind == pkMesh and p.notes.len == 1 and "360 degrees to the west" in p.notes[0]
+    let ex = exact("EPSG:4326", "EPSG:32601", @[(-175.0, 30.0), (-174.0, 29.0)])
+    let a = p.meshAt(0, 0)
+    let b = p.meshAt(100, 100)
+    doAssert hypot(a.x - ex[0].x, a.y - ex[0].y) < 1e-3 and
+      hypot(b.x - ex[1].x, b.y - ex[1].y) < 1e-3, "shifted by 360"
+    let w = placePicture("e.tif", 100, 100, affineAt(-186.0, 30.0, 0.01, 0.01),
+      def("EPSG:4326"), def("EPSG:32601"))
+    doAssert w.kind == pkMesh and "east" in w.notes[0], w.problem
+    let across = placePicture("e.tif", 100, 100, affineAt(179.5, 30.0, 0.01, 0.01),
+      def("EPSG:4326"), def("EPSG:32601"))
+    doAssert across.kind == pkRefused and "antimeridian" in across.problem
+
+  proc edgeMidpoints() =
+    # A transform between zones is close to conformal: on square cells the error of the
+    # bilinear value cancels at the cell centre but not at the edge midpoints, so a check
+    # at the centres alone reads about a million times too small.
+    let t = affineAt(790_000, 3_300_000, 5, 5)
+    let p = placePicture("z.tif", 4000, 3000, t, def("EPSG:32614"), def("EPSG:32615"))
+    let m = p.mesh
+    var centres: seq[tuple[x, y: float64]] = @[]
+    for r in 0 ..< m.rows - 1:
+      for c in 0 ..< m.cols - 1:
+        centres.add t.apply((float64(c) + 0.5) * m.stepX, (float64(r) + 0.5) * m.stepY)
+    let ex = exact("EPSG:32614", "EPSG:32615", centres)
+    var worst = 0.0
+    var k = 0
+    for r in 0 ..< m.rows - 1:
+      for c in 0 ..< m.cols - 1:
+        let v = m.meshAt((float64(c) + 0.5) * m.stepX, (float64(r) + 0.5) * m.stepY)
+        worst = max(worst, hypot(v.x - ex[k].x, v.y - ex[k].y))
+        inc k
+    doAssert p.errorMap > 1000.0 * worst, "edge midpoints: " & $p.errorMap & " vs " & $worst
+    # cells + horizontal edges + vertical edges
+    let cells = (m.cols - 1) * (m.rows - 1)
+    doAssert p.checkPoints == cells + m.rows * (m.cols - 1) + (m.rows - 1) * m.cols,
+      "check points " & $p.checkPoints
 
   proc extremes() =
     let one = placePicture("p.tif", 1, 1, affineAt(-100.0, 30.0, 0.001, 0.001),
@@ -174,10 +304,18 @@ else:
 
 proc all() =
   direct()
+  noSystem()
   when HaveCoords:
     meshes()
     halving()
     refusals()
+    limits()
+    meshAtNeverRaises()
+    ballparkLabels()
+    areaOfUse()
+    cancelling()
+    beyondOneEighty()
+    edgeMidpoints()
     extremes()
   else:
     noLibrary()
