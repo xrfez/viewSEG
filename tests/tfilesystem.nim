@@ -52,7 +52,11 @@ const
     ("platform/winres.nim", "writeFile", "at compile time"),
     ("core/versions.nim", "fileExists", "the libraries' nimble files, at compile time"),
     ("platform/trayhost.nim", "getFileInfo",
-      "the session bus's socket in $XDG_RUNTIME_DIR, a local in-memory folder")]
+      "the session bus's socket in $XDG_RUNTIME_DIR, a local in-memory folder"),
+    ("core/store/db.nim", "expandFilename fileExists getFileInfo readBuffer readFile " &
+      "symlinkExists tryRemoveFile",
+      "the database layer looks at its own files by stat and opens none through `fs`, " &
+      "which refuses them")]
     ## every call past the seam the program makes, and why it may: each on
     ## the program's own folders, or on a thread of its own
   UiThread = ["core/state.nim", "remote/", "view/", "ui/"]

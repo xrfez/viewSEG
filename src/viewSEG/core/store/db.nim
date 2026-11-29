@@ -30,6 +30,7 @@
 ## message; a corrupt, locked or foreign file never raises a Defect.
 
 import std/[locks, monotimes, os, strutils, times]
+import ../filesystem
 import ./sqlite
 
 type
@@ -162,6 +163,10 @@ proc isStoreFile*(path: string): bool =
       result = result or isListed(getFileInfo(main).id)
     except OSError:
       discard # nothing there
+
+proc storeCheck(path: string): bool {.nimcall, gcsafe, raises: [].} =
+  {.cast(gcsafe).}:
+    isStoreFile(path)
 
 proc release(h: Sqlite3; id: FileIdentity; listed: bool) =
   ## Closes the connection `h` and takes its file off the list, unless a statement of
@@ -747,6 +752,7 @@ proc open*(path: string; appId: int32; migrations: openArray[string];
     result.id = getFileInfo(path).id
     list(result.id)
     result.listed = true
+    setStoreCheck(storeCheck) # from now on the file system refuses these files
   except OSError:
     discard # gone again: SQLite reports it
   discard sqlite3_busy_timeout(h, busyCint(busyMs))

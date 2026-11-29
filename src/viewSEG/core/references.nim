@@ -1258,6 +1258,7 @@ proc writeReferenceFile*(path, name: string; intervalUs: float64; samples: openA
     if intervalUs > 0:
       lines.add "length " & lengthWords(samples.len, intervalUs / 1000)
   var problems: seq[string] = @[]
+  fs.refuseDbFile(path)
   {.cast(gcsafe).}:
     var w = openSeismicWriter(path, SegyOutputOptions(text: lines))
     var k = initTraceKeys()
@@ -1283,6 +1284,7 @@ proc readReferenceFile*(path: string): tuple[samples: seq[float32];
   assertWorkerThread()
   if not fs.fileExists(path):
     raise newException(IOError, "the reference file is missing")
+  fs.refuseDbFile(path)
   var rows: seq[float32] = @[]
   var us = 0.0
   {.cast(gcsafe).}:

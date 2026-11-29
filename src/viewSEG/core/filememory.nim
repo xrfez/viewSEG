@@ -1073,7 +1073,8 @@ proc seenPathOf(path: string): string =
   ## bytes only ("" when they do not say): `(seen ... (path "..."))` comes
   ## before the lists, so a large document is not read whole.
   var f: File
-  if not fs.open(f, path): return ""
+  let readable = try: fs.open(f, path) except IOError: false # (a database file)
+  if not readable: return ""
   var head = newString(8192)
   try:
     head.setLen fs.readBuffer(f, path, addr head[0], head.len)

@@ -31,6 +31,14 @@
 ##   (`headers = true`, `foHeaders`), so that a test can hold those alone.
 ##   What stays untestable: a fault inside parseSEG's own decode threads, and
 ##   the crash on a page that cannot be read.
+## - **Database files.** While a database is open (`core/store/db`), a call that
+##   would open a descriptor on one of its files refuses it with an `IOError`
+##   ("... is a viewSEG database file: it is read only through the database"):
+##   closing any descriptor of such a file drops the locks SQLite holds on it.
+##   The names `.vsdb`, `.vsdb-wal`, `.vsdb-shm` and `.vsdb-journal` are refused
+##   in any letter case, and the store's check (`setStoreCheck`) refuses a link or
+##   another name for an open database. `refuseDbFile` is for code that hands a
+##   path to a library which opens files itself.
 ## - **Its clock.** `fs.now` is the monotonic clock plus what a test hook has
 ##   moved it on (`advanceFsClock`): the times the viewer measures against
 ##   the file system (how long a read took, how long a job has not answered)
@@ -69,13 +77,18 @@ type
     ## Called before each call, on the thread that makes it; it may sleep,
     ## block, or raise `OSError` to fail the call.
 
+  StoreCheck* = proc (path: string): bool {.nimcall, gcsafe, raises: [].}
+    ## Whether `path` is a file of a database this program has open (the store's
+    ## `isStoreFile`). It must only look at the file (stat), never open it.
+
 const fs* = FileSystem()
   ## The file system: `fs.getFileInfo(path)`.
 
 var
-  hook: Atomic[pointer]   # an `FsHook`; nil for none
-  ioHook: Atomic[pointer] # a test seam: raises `IOError` (an unmapped read that fails)
-  offset: Atomic[int64]   # ns `now` is ahead of the monotonic clock
+  hook: Atomic[pointer]       # an `FsHook`; nil for none
+  ioHook: Atomic[pointer]     # a test seam: raises `IOError` (an unmapped read that fails)
+  offset: Atomic[int64]       # ns `now` is ahead of the monotonic clock
+  storeCheck: Atomic[pointer] # a `StoreCheck`; nil until the store opens a database
 
 proc setFsHook*(h: FsHook) =
   ## Calls `h` before every call from now on; nil for none (tests).
@@ -86,6 +99,43 @@ proc setIoHook*(h: proc (path: string) {.nimcall, gcsafe, raises: [IOError].}) =
   ## A test uses it to make a read raise `IOError`, as an unmapped read that
   ## fails does (`parseSEG`'s `raiseReadFailed`).
   ioHook.store(cast[pointer](h))
+
+proc setStoreCheck*(check: StoreCheck) =
+  ## Makes every call that would open a descriptor on a file refuse the files
+  ## `check` names, whatever their names (a link, a second name): the store
+  ## sets it when it opens its first database. This module knows no database.
+  storeCheck.store(cast[pointer](check))
+
+const DbSuffixes = [".vsdb", ".vsdb-wal", ".vsdb-shm", ".vsdb-journal"]
+
+func hasDbName*(path: string): bool =
+  ## Whether `path` ends with the name of a database file or of one of its side
+  ## files, in any letter case (Windows names are not case-sensitive).
+  result = false
+  for suffix in DbSuffixes:
+    if path.len >= suffix.len and
+        cmpIgnoreCase(path[path.len - suffix.len .. path.high], suffix) == 0:
+      return true
+
+proc isDbFile(path: string): bool {.raises: [].} =
+  result = hasDbName(path)
+  if not result:
+    let check = cast[StoreCheck](storeCheck.load(moRelaxed))
+    result = check != nil and check(path)
+
+proc refusal(path: string): string =
+  path & " is a viewSEG database file: it is read only through the database"
+
+proc refuse(path: string) {.raises: [IOError].} =
+  ## Raises `IOError` for a database file or a side file of one: any descriptor
+  ## the program closes on it drops the locks SQLite holds on it.
+  if isDbFile(path): raise newException(IOError, refusal(path))
+
+proc refuseDbFile*(_: FileSystem; path: string) {.raises: [IOError].} =
+  ## Raises `IOError` ("... is a viewSEG database file: it is read only through the
+  ## database") when `path` is a database file or a side file of one. Called before
+  ## handing a path to code that opens files itself (parseSEG).
+  refuse(path)
 
 proc advanceFsClock*(d: Duration) =
   ## Moves `fs.now` on by `d`, as if that much time had passed (tests: a slow
@@ -218,8 +268,11 @@ iterator walkFiles*(_: FileSystem; pattern: string): string =
 
 # ----------------------------------------------------------- open, read --
 
-proc open*(_: FileSystem; f: var File; path: string; mode = fmRead): bool {.raises: [].} =
-  ## `open(File)`: false when it cannot be opened, the drive failing too.
+proc open*(_: FileSystem; f: var File; path: string; mode = fmRead): bool {.
+    raises: [IOError].} =
+  ## `open(File)`: false when it cannot be opened, the drive failing too. Raises
+  ## `IOError` for a database file (see `fs.refuseDbFile`).
+  refuse(path)
   try:
     enter(foOpen, path)
   except OSError:
@@ -236,7 +289,8 @@ proc readBuffer*(_: FileSystem; f: File; path: string; buffer: pointer; len: Nat
   readBuffer(f, buffer, len)
 
 proc readFile*(_: FileSystem; path: string): string {.raises: [IOError].} =
-  ## `os.readFile`.
+  ## `os.readFile`. Raises `IOError` for a database file.
+  refuse(path)
   try:
     enter(foOpen, path)
     enter(foRead, path)
@@ -281,6 +335,8 @@ proc moveFile*(_: FileSystem; source, dest: string) {.raises: [OSError, IOError,
   ## program lets go, which takes milliseconds: the move is tried again for
   ## about a fifth of a second when Windows says access denied, sharing or lock
   ## violation, before it fails.
+  refuse(source)
+  refuse(dest)
   enter(foWrite, dest)
   when defined(windows):
     var attempt = 0
@@ -298,11 +354,14 @@ proc moveFile*(_: FileSystem; source, dest: string) {.raises: [OSError, IOError,
 
 proc copyFile*(_: FileSystem; source, dest: string) {.raises: [OSError, IOError, Exception].} =
   ## `os.copyFile`.
+  refuse(source)
+  refuse(dest)
   enter(foWrite, dest)
   os.copyFile(source, dest)
 
-proc removeFile*(_: FileSystem; path: string) {.raises: [OSError].} =
-  ## `os.removeFile`.
+proc removeFile*(_: FileSystem; path: string) {.raises: [OSError, IOError].} =
+  ## `os.removeFile`. Raises `IOError` for a database file.
+  refuse(path)
   enter(foWrite, path)
   os.removeFile(path)
 
@@ -317,7 +376,9 @@ proc tryRemoveDir*(_: FileSystem; dir: string): bool {.raises: [].} =
     false
 
 proc tryRemoveFile*(_: FileSystem; path: string): bool {.raises: [].} =
-  ## `os.tryRemoveFile`: false when the file stays (the drive failing too).
+  ## `os.tryRemoveFile`: false when the file stays (the drive failing too, or a
+  ## database file, which is never removed here).
+  if isDbFile(path): return false
   try:
     enter(foWrite, path)
   except OSError:
@@ -350,6 +411,7 @@ proc writeTextAtomic*(_: FileSystem; path, text: string) {.raises: [IOError, OSE
   ## `text` written to `path` through a temporary file beside it, flushed and
   ## synced to the disk, then moved over `path`: a reader sees the old file or
   ## the whole new one. A failure leaves no temporary file behind.
+  refuse(path)
   let tmp = path & "." & $getCurrentProcessId() & ".tmp"
   var f: File
   if not fs.open(f, tmp, fmWrite): raise newException(IOError, "cannot write " & tmp)
@@ -398,7 +460,9 @@ proc lockFile*(_: FileSystem; path: string; wait: Duration): FileLock {.raises: 
   ## (and other `FileLock`s of this one) taking it wait for, waiting up to
   ## `wait` for one that holds it; not `locked` when it could not be taken
   ## by then, or the drive fails. The system lets it go when the program
-  ## ends, however it ends. Let it go with `unlock`.
+  ## ends, however it ends. Let it go with `unlock`. A database file is never
+  ## locked here (`failure` says so).
+  if isDbFile(path): return FileLock(failure: refusal(path))
   try:
     enter(foOpen, path)
   except OSError as e:
@@ -435,11 +499,12 @@ proc unlock*(_: FileSystem; l: var FileLock) {.raises: [].} =
     else: discard posix.close(l.fd)
     l.locked = false
 
-proc createExclusive*(_: FileSystem; path: string): bool {.raises: [OSError].} =
+proc createExclusive*(_: FileSystem; path: string): bool {.raises: [OSError, IOError].} =
   ## Creates a new empty file at `path`. True when it did. False when `path`
   ## already exists: that file is left as it is and never opened. Raises
   ## `OSError` when it cannot be created for another reason (no folder, a
-  ## drive that does not answer).
+  ## drive that does not answer), and `IOError` for a database file name.
+  refuse(path)
   enter(foWrite, path)
   when defined(windows):
     let name = newWideCString(path)
@@ -665,7 +730,7 @@ when not defined(windows):
     of srExists: false
     of srUnsupported: failWith(int(posix.EOPNOTSUPP))
 
-proc moveNoReplace*(_: FileSystem; src, dst: string): bool {.raises: [OSError].} =
+proc moveNoReplace*(_: FileSystem; src, dst: string): bool {.raises: [OSError, IOError].} =
   ## Moves `src` onto `dst` only when `dst` does not exist. True when it did:
   ## `src` is gone and `dst` is that file. False when `dst` already exists:
   ## both files are left as they are, and neither is opened. Raises `OSError`
@@ -674,7 +739,10 @@ proc moveNoReplace*(_: FileSystem; src, dst: string): bool {.raises: [OSError].}
   ## system can rename without replacing or link (so another program cannot
   ## see a partial `dst`); on a drive with neither (FAT, exFAT, some network
   ## shares) or across drives it copies into a `dst` created exclusively, and
-  ## removes that `dst` again when the copy fails.
+  ## removes that `dst` again when the copy fails. Raises `IOError` for a
+  ## database file on either side.
+  refuse(src)
+  refuse(dst)
   enter(foWrite, dst)
   when defined(windows):
     const
