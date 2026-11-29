@@ -496,7 +496,9 @@ proc main*() =
       doAssert why.len > 0, "a root that steps back through a link and a missing folder was allowed"
       doAssert refuseOutputRoot(top / "real", top & "/out/lnk/../newdir").len > 0
       doAssert refuseOutputRoot(top / "real" / "src", top / "out" / "newdir").len == 0
-      doAssert refuseOutputRoot(top / "real" / "src", top & "/out/newdir/./x") == StepsBackRefusal
+      doAssert refuseOutputRoot(top / "real" / "src", top & "/out/newdir/./x").len == 0
+      doAssert refuseOutputRoot(top / "real" / "src", top & "/out/lnk/./missing/../x") ==
+        StepsBackRefusal
       removeFile(top / "out" / "lnk")
       removeDir(top)
 

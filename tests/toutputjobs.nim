@@ -571,7 +571,10 @@ proc main*() =
       createSymlink(top / "real" / "src" / "open.sgy", top / "out" / "via.sgy")
       doAssert "folder" in refuseDestination(top / "real" / "src" / "new.sgy",
         @[top / "out" / "via.sgy"]), "an open file given as a link protected the link's folder"
-      doAssert refuseDestination(top / "out" / "new.sgy", @[top / "out" / "via.sgy"]).len == 0
+      doAssert "folder" in refuseDestination(top / "out" / "new.sgy",
+        @[top / "out" / "via.sgy"]), "a link's own folder was not protected"
+      doAssert refuseDestination(top & "/elsewhere/new/./x.sgy", open).len == 0
+      doAssert refuseDestination(top & "/out/lnk/./missing/../x.sgy", open) == StepsBackRefusal
       removeFile(top / "out" / "via.sgy")
       removeFile(top / "out" / "lnk")
       removeDir(top)

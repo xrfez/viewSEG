@@ -290,8 +290,8 @@ proc resolveByExisting*(path: string): tuple[path: string; stepsBack: bool] =
         base = cur.normalizedPath
         break
       let name = cur.substr(cut + 1)
-      if name == "." or name == "..": result.stepsBack = true
-      if name.len > 0: missing.add name
+      if name == "..": result.stepsBack = true
+      if name.len > 0 and name != ".": missing.add name
       let up = trimSeps(cur.substr(0, cut))
       if up == cur: # a root that cannot be resolved
         base = cur.normalizedPath
@@ -347,6 +347,12 @@ proc refuseDestination*(dest: string; openPaths: openArray[string]): string =
     if samePath(to, open):
       return "The destination is an open file (" & extractFilename(open) & ")."
     if insideFolder(to, open.parentDir):
+      return "The destination is inside the folder of an open file (" &
+        extractFilename(open) & ")."
+    # an open file given as a link also protects the link's own folder
+    var cut = raw.high
+    while cut > 0 and raw[cut] notin {DirSep, AltSep}: dec cut
+    if cut > 0 and insideFolder(to, resolveByExisting(raw.substr(0, cut)).path):
       return "The destination is inside the folder of an open file (" &
         extractFilename(open) & ")."
 
