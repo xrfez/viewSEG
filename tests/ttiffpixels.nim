@@ -485,7 +485,8 @@ proc main*() =
         for i, n in perBlock: doAssert n == 1, "block " & $i & " read " & $n & " times"
 
   block large_uncompressed_strip_reads_only_the_rows_needed:
-    # One strip of 64 x 2000 grey bytes: a piece of 10 rows reads 10 rows.
+    # One strip of 64 x 2000 grey bytes: a piece of 20 x 10 pixels reads, from each of 10
+    # rows, the 20 bytes of its own.
     var p = picture(64, 2000, 8, 1, 1)
     p.rowsPerStrip = 2000
     let m = mk(true, false, p)
@@ -502,8 +503,8 @@ proc main*() =
       if off >= int64(at) and off < int64(at + m.blockLen[0][0]):
         dataBytes += n
         inc dataReads
-        doAssert off == int64(at + 1000 * 64), "read from " & $off
-    doAssert dataReads == 1 and dataBytes == 10 * 64, $dataReads & " reads of " & $dataBytes
+        doAssert off == int64(at + (999 + dataReads) * 64 + 10), "read from " & $off
+    doAssert dataReads == 10 and dataBytes == 10 * 20, $dataReads & " reads of " & $dataBytes
     let w = proc (x, y: int): array[4, byte] =
       let v = byte((y * 64 + x) mod 251)
       [v, v, v, 255'u8]
@@ -514,9 +515,9 @@ proc main*() =
       if y >= 2000: [0'u8, 0, 0, 0] else: w(x, y)).len == 0
     doAssert piece(tf, 0, 0, 0, 64, 1, bufs, buf).damaged == 0
 
-  block wide_strip_is_read_in_bands:
-    # Rows wider than a quarter of the band: a piece of 512 rows is read in several calls,
-    # none above the band size, and comes out right.
+  block wide_strip_reads_only_the_columns_of_the_piece:
+    # Rows 70 000 pixels wide: a piece 512 wide reads from each row the 1536 bytes of its
+    # own pixels, none above the band size, and comes out right.
     let wide = 70_000
     var p = picture(wide, 40, 8, 3, 2)
     p.rowsPerStrip = 40
@@ -533,7 +534,7 @@ proc main*() =
       if off >= int64(at) and off < int64(at + m.blockLen[0][0]):
         total += n
         doAssert n <= BandBytes
-    doAssert total == 40 * wide * 3, $total
+    doAssert total == 40 * 512 * 3, $total
     let rowBytes = wide * 3
     for (x, y) in [(0, 0), (511, 39), (100, 20)]:
       let j = y * rowBytes + (30_000 + x) * 3
@@ -796,6 +797,106 @@ proc main*() =
     let after = getAllocStats()
     doAssert repr(after - before) == repr(default(AllocStats)), repr(after - before)
 
+  block rows_of_every_block_are_the_pieces_pixels:
+    # Every kind, compression and layout: the rows of each block, asked for a few at a time
+    # in blocks taken in file order, are the picture's own colours.
+    var count = 0
+    for k in kinds():
+      for (comp, pred) in [(1, 1), (5, 1), (8, 1), (32946, 1), (32773, 1), (5, 2), (8, 2),
+          (32946, 2), (32773, 2)]:
+        if pred == 2 and k.bits != 8: continue
+        for tiled in [false, true]:
+          var tf = openMade(mk(comp mod 2 == 0, comp mod 3 == 0,
+            makePicture(k, W, H, comp, pred, tiled)))
+          let want = wantFor(k, W, H)
+          let img = tf.images[0]
+          var bufs: PieceBuffers
+          for index in 0 ..< img.blockCount:
+            let ox = (index mod img.blocksAcross) * img.blockWidth
+            let oy = (index div img.blocksAcross) * img.blockHeight
+            let cols = min(img.blockWidth, W - ox)
+            let avail = min(blockRows(img, index), H - oy)
+            var r = 0
+            while r < avail:
+              let n = min(1 + (r + index) mod 4, avail - r)
+              var buf = newSeq[byte](n * cols * 4)
+              let res = readRows(tf, 0, index, r, r + n, buf, bufs)
+              doAssert res.ok and res.damaged == 0, k.name & ": " & res.note
+              for y in 0 ..< n:
+                for x in 0 ..< cols:
+                  let e = want(ox + x, oy + r + y)
+                  for c in 0 .. 3:
+                    doAssert buf[4 * (y * cols + x) + c] == e[c], k.name & " comp " & $comp &
+                      " tiled " & $tiled & " block " & $index & " pixel " & $(ox + x) & "," &
+                      $(oy + r + y)
+              r += n
+          inc count
+    doAssert count > 150
+
+  block rows_of_a_block_sparse_damaged_and_refused_requests:
+    let k = Kind(name: "rgb", photo: 2, bits: 8, spp: 3)
+    for comp in [1, 8]:
+      for tiled in [false, true]:
+        var p = makePicture(k, W, H, comp, 1, tiled)
+        p.sparse = @[2]
+        p.overrides = @[(4, @[1'u8, 2, 3])]
+        var tf = openMade(mk(false, false, p))
+        let img = tf.images[0]
+        var bufs: PieceBuffers
+        let cols = min(img.blockWidth, W)
+        var buf = newSeq[byte](2 * cols * 4)
+        for i in 0 ..< buf.len: buf[i] = 0xEE
+        var res = readRows(tf, 0, 2, 0, 2, buf, bufs)
+        doAssert res.ok and res.damaged == 0, "a sparse block is transparent, not damaged"
+        for i in 0 ..< 2 * min(img.blockWidth, W - (2 mod img.blocksAcross) * img.blockWidth) * 4:
+          doAssert buf[i] == 0
+        for i in 0 ..< buf.len: buf[i] = 0xEE
+        res = readRows(tf, 0, 4, 0, 2, buf, bufs)
+        doAssert res.ok and res.damaged == 1 and res.note.startsWith("block 4: "), res.note
+        for i in 0 ..< 2 * min(img.blockWidth, W - (4 mod img.blocksAcross) * img.blockWidth) * 4:
+          doAssert buf[i] == 0
+        # the damage is said again for the next rows of the same block, from what is held
+        res = readRows(tf, 0, 4, 2, 4, buf, bufs)
+        doAssert res.ok and res.damaged == 1
+        # requests that are not requests leave the buffer alone
+        for i in 0 ..< buf.len: buf[i] = 0xEE
+        doAssert not readRows(tf, 1, 0, 0, 1, buf, bufs).ok
+        doAssert not readRows(tf, 0, img.blockCount, 0, 1, buf, bufs).ok
+        doAssert not readRows(tf, 0, 0, 1, 1, buf, bufs).ok
+        doAssert not readRows(tf, 0, 0, 0, 99, buf, bufs).ok
+        var small = newSeq[byte](4)
+        doAssert not readRows(tf, 0, 0, 0, 2, small, bufs).ok
+        for i in 0 ..< buf.len: doAssert buf[i] == 0xEE
+
+  block rows_of_a_compressed_block_decode_it_once_and_uncompressed_rows_read_only_themselves:
+    let k = Kind(name: "rgb", photo: 2, bits: 8, spp: 3)
+    for comp in [8, 1]:
+      let m = mk(false, false, makePicture(k, W, H, comp, 1, false))
+      let c = Counter()
+      var tf = openMade(m, c)
+      c.reads.setLen(0)
+      var bufs: PieceBuffers
+      let img = tf.images[0]
+      var buf = newSeq[byte](W * 4)
+      var bytes = 0
+      for index in 0 ..< img.blockCount:
+        for r in 0 ..< min(blockRows(img, index), H - index * img.blockHeight):
+          doAssert readRows(tf, 0, index, r, r + 1, buf, bufs).damaged == 0
+      for (off, n) in c.reads:
+        if off >= int64(m.blockAt[0][0]) and off < int64(m.blockAt[0][^1] + m.blockLen[0][^1]):
+          bytes += n
+      var stored = 0
+      for n in m.blockLen[0]: stored += n
+      if comp == 8:
+        for i, at in m.blockAt[0]:
+          var hits = 0
+          for (off, n) in c.reads:
+            if off == int64(at): inc hits
+          doAssert hits == 1, "block " & $i & " read " & $hits & " times"
+        doAssert bytes == stored
+      else:
+        doAssert bytes == H * W * 3, $bytes
+
   block piece_buffers_are_reused_across_calls_and_levels:
     let k = Kind(name: "pal", photo: 3, bits: 4, spp: 1)
     var tf = openMade(mk(false, false, makePicture(k, W, H, 8, 1, true)))
@@ -805,6 +906,37 @@ proc main*() =
       discard piece(tf, 0, 3 * round, 2 * round, 30, 30, bufs, buf)
       doAssert differs(buf, 30, 30, 3 * round, 2 * round, wantFor(k, W, H)).len == 0
   echo "ttiffpixels: ok"
+
+  block pieces_of_a_wide_uncompressed_block_read_each_stored_byte_once:
+    # A picture 700 wide cut into pieces of 100 columns (not on a block edge): the pieces
+    # together read from the strips (or tiles) about the bytes the picture stores (a byte shared
+    # by two pieces at a cut is read twice), for a
+    # kind whose pixels begin on a byte (8 bits and more, and 1, 2 and 4 bits).
+    for (bits, spp, photo) in [(8, 3, 2), (8, 1, 1), (4, 1, 1), (2, 1, 1), (1, 1, 0)]:
+      for tiled in [false, true]:
+        var p = if tiled: tiledPicture(700, 40, 256, bits, spp, photo)
+          else: picture(700, 40, bits, spp, photo)
+        p.rowsPerStrip = 8
+        let m = mk(false, false, p)
+        let c = Counter()
+        var tf = openMade(m, c)
+        c.reads.setLen(0)
+        var bufs: PieceBuffers
+        var buf: seq[byte]
+        var x = 0
+        while x < 700:
+          for y in countup(0, 39, 20):
+            doAssert piece(tf, 0, x, y, min(100, 700 - x), 20, bufs, buf).damaged == 0
+          x += 100
+        var read = 0
+        for (off, n) in c.reads:
+          if off >= int64(m.blockAt[0][0]) and off < int64(m.blockAt[0][^1] + m.blockLen[0][^1]):
+            read += n
+        var stored = 0
+        for n in m.blockLen[0]: stored += n
+        doAssert read * 10 <= stored * 11, "bits " & $bits & " tiled " & $tiled & ": " & $read &
+          " bytes read of " & $stored
+        doAssert read >= 40 * ((700 * spp * bits + 7) div 8), "every pixel was read: " & $read
 
 when isMainModule:
   main()
