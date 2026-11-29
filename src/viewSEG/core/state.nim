@@ -2415,6 +2415,20 @@ proc storeAtQuit(state: var AppState; wait: Duration) =
         if int64(c) notin state.bound: state.bound[int64(c)] = Bound(savedRev: -1)
   state.storeEdits(atQuit = true)
 
+func recordsQuiet*(state: AppState): bool =
+  ## Whether every kept edit of a file open this run was handed to the store thread and its
+  ## write answered, and no other request to it waits for its answer (tests).
+  result = state.recRequests.len == 0
+  for r in state.remembered:
+    let key = state.keyOf(r.path)
+    if result and key in state.edits:
+      case r.state
+      of rsNew: result = state.edits[key].kept.isEmpty
+      of rsConfirmed:
+        result = int64(r.content) notin state.bound or
+          state.bound[int64(r.content)].savedRev == state.edits[key].keptRevision
+      else: discard
+
 proc sayProfileChange(state: var AppState; now: MonoTime; force: bool) =
   ## Tells the Messages window, once and in words, what changed in the project's
   ## vibrator QC profile since it was last said, when it has stayed as it is for
