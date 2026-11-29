@@ -530,6 +530,10 @@ proc main*() =
     if made:
       let why = refuseDestination(link / "out.sgy", @[real / "open.sgy"])
       doAssert "folder" in why, "a symlinked folder was not resolved: " & why
+      # A folder that is not there yet is resolved by its nearest existing folder (seen to
+      # fail on Windows, where a short name was kept for it and not for the open file).
+      let deep = refuseDestination(link / "new" / "out.sgy", @[real / "open.sgy"])
+      doAssert "folder" in deep, "a missing folder under a symlink was not resolved: " & deep
       doAssert refuseDestination(dir / "elsewhere.sgy", @[real / "open.sgy"]).len == 0,
         "a path outside the folder was refused"
       dropDirLink(link)
