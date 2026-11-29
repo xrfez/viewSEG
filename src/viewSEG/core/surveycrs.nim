@@ -11,10 +11,16 @@
 ##
 ## `latLonOf` says whether the headers give the coordinates as angles (SPS
 ## H20 and H201 say degrees).
+##
+## `Placing` is the seam through which one survey file's points are put into
+## the project's system (`place`, `finish`). **For job threads only**, as
+## `core/coords` is; the library is reached through that module alone. A file that
+## gives latitude and longitude and is to be placed into a system is refused in a
+## build with no coordinate library, even when the two systems are the same code.
 
-import std/strutils
+import std/[math, options, strutils]
 import parseSEG
-import crsnames, join
+import crsnames, join, coords, coordreport
 
 func quoted(line: string): string =
   line.strip
@@ -152,3 +158,195 @@ proc latLonOf*(head: string; kind: JoinFileKind; whole = false): bool =
   ## Whether the headers give the coordinates as angles (SPS H20 and H201:
   ## degrees, arc seconds, or degrees, minutes and seconds).
   headUnitOf(head, kind, whole).unit in {suDegrees, suArcSeconds, suDms}
+
+# ------------------------------------------------------------------ placing --
+
+type
+  FilePlace* = object
+    ## What a job needs to place one survey file's points.
+    source*: Option[SourceCrs] ## the file's system; none: the headers name none
+    target*: Option[CrsDef]    ## the project's or the run's system; none: nothing to place into
+    latLon*: bool              ## the file gives latitude and longitude only
+    name*: string              ## the file's name, for messages
+    headUnit*: HeadUnit        ## what the file's headers say of the unit, for the conflict note
+
+  PlaceMode = enum
+    pmNone   ## no target: points are counted and left as they are
+    pmSame   ## the same system by code: counted, left as they are
+    pmPlacer ## through the coordinate library (which also finds a same system)
+
+  Placing* = object
+    ## Places the points of one survey file, in as many parts as the reader hands over.
+    ## Made per file on a job thread; the two buffers are reused across calls.
+    fp: FilePlace
+    mode: PlaceMode
+    placer: Placer
+    report: CoordReport ## of the modes that do not use the library
+    xs, ys: seq[float]
+    at: seq[int] ## the index in the part of each point in the buffers
+
+proc labelOf(def: CrsDef): CrsLabel =
+  ## A system as people read it: the library's facts (the unit and whether it is
+  ## geographic come from its axes, never from the unit word the project keeps), with
+  ## the name the project keeps for it. When the library cannot resolve the system (or
+  ## the build has none) the label carries the def's own code and name, no unit and not
+  ## geographic: a file drawn as read still has its words.
+  result = CrsLabel(id: if def.custom: "" else: normalCode(def.code), name: def.name)
+  when HaveCoords:
+    try:
+      result = crsFacts(def)
+      if def.name.len > 0:
+        result.name = def.name
+    except CoordError:
+      discard
+
+func normal(def: CrsDef): CrsDef =
+  result = def
+  result.code = normalCode(def.code)
+
+func identical(a, b: CrsDef): bool =
+  ## The same code, spelled alike once normalised, or the same custom WKT. A differing WKT snapshot of the same
+  ## code is not looked at here: the project-open check of the EPSG version handles it.
+  (a.code.len > 0 and a.code == b.code and not a.custom and not b.custom) or
+    (a.custom and b.custom and a.wkt.len > 0 and a.wkt == b.wkt)
+
+func named(def: CrsDef): string =
+  if def.code.len > 0 and def.name.len > 0: def.name & " (" & def.code & ")"
+  elif def.code.len > 0: def.code
+  elif def.name.len > 0: def.name
+  else: "a custom system"
+
+proc refuseAngles(fp: FilePlace; src: Option[SourceCrs]) =
+  ## A file that gives latitude and longitude is never placed on a guess: it needs a
+  ## geographic system of its own. Raises `CoordError` with the refusal in words.
+  if src.isNone:
+    raise newException(CoordError, fp.name & " gives latitude and longitude, and its " &
+      "headers name no datum: choose the system they are in (Import survey window, " &
+      "Coordinates) before importing it.")
+  let def = src.get.def
+  if not crsFacts(def).geographic:
+    let which = case src.get.origin
+      of coHeader: "the system its headers state"
+      of coUser: "the system chosen for it"
+      of coAssumed: "the system it is taken to be in"
+    raise newException(CoordError, fp.name & " gives latitude and longitude, but " & which &
+      ", " & named(def) & ", is not a geographic one: choose its datum.")
+
+proc newPlacing*(fp: FilePlace): Placing =
+  ## Raises `CoordError` when the library cannot make the transform (or the build has
+  ## none and one is needed), and, for a file that gives latitude and longitude
+  ## (`latLon`) and is to be placed into a system, when it has no source system or its
+  ## source is not geographic.
+  var fp = fp
+  if fp.source.isSome:
+    fp.source.get.def = normal(fp.source.get.def)
+  if fp.target.isSome:
+    fp.target = some(normal(fp.target.get))
+  result.fp = fp
+  var src = SourceCrs()
+  var assumed = false
+  if fp.latLon and fp.target.isSome:
+    refuseAngles(fp, fp.source)
+  if fp.source.isSome:
+    src = fp.source.get
+  elif fp.target.isSome:
+    src = SourceCrs(def: fp.target.get, origin: coAssumed)
+    assumed = true
+  result.report.assumed = assumed
+  result.report.sourceFromHeader = src.origin == coHeader
+  if fp.target.isNone:
+    result.mode = pmNone
+    result.report.noTarget = true
+    if fp.source.isSome:
+      result.report.source = labelOf(src.def)
+  elif identical(src.def, fp.target.get):
+    result.mode = pmSame
+    result.report.sameSystem = true
+    result.report.source = labelOf(src.def)
+    result.report.target = labelOf(fp.target.get)
+  else:
+    result.mode = pmPlacer
+    result.placer = newPlacer(src.def, fp.target.get)
+
+proc usable(x, y: float): bool {.inline.} =
+  not (x.isNaN or y.isNaN)
+
+proc gather(p: var Placing) =
+  p.xs.setLen 0
+  p.ys.setLen 0
+  p.at.setLen 0
+
+proc run(p: var Placing; label: proc (i: int): string) =
+  ## Places the gathered points, in the buffers, unless this mode leaves them.
+  if p.mode == pmPlacer and p.xs.len > 0:
+    p.placer.place(p.xs, p.ys, label)
+  elif p.mode != pmPlacer:
+    inc p.report.points, p.xs.len
+
+proc place*(p: var Placing; part: var SpsFile) =
+  ## Places the points of `part` (SPS R and S records): their easting and northing
+  ## become the system's, a point that fails becomes NaN in both. A record with no
+  ## coordinates is left alone and counted. May be called for each part of a file;
+  ## `finish` reports them all. Raises `CoordError`.
+  p.gather()
+  let pts = addr part.points
+  for i in 0 ..< pts[].len:
+    if usable(pts[][i].easting, pts[][i].northing):
+      p.xs.add pts[][i].easting
+      p.ys.add pts[][i].northing
+      p.at.add i
+    else:
+      inc p.report.withoutCoordinates
+  let at = addr p.at
+  p.run(proc (k: int): string =
+    let r = addr pts[][at[][k]]
+    r.lineName & "/" & r.pointName)
+  if p.mode == pmPlacer:
+    for k, i in p.at:
+      pts[][i].easting = p.xs[k]
+      pts[][i].northing = p.ys[k]
+
+proc place*(p: var Placing; pf: var P1File) =
+  ## Places the records of `pf`. With the file's `latLon` the input is each record's longitude and
+  ## latitude (degrees, negative west and south, as parseSEG reads them) and the results
+  ## go into its easting and northing; a record with neither is left alone and counted.
+  ## Without it the input is the records' easting and northing, and a record with none
+  ## is left alone and counted. With no target system nothing is written. Raises
+  ## `CoordError`.
+  let latLon = p.fp.latLon
+  for lf in pf.files.mitems:
+    p.gather()
+    let recs = addr lf.records
+    for i in 0 ..< recs[].len:
+      let r = addr recs[][i]
+      let (x, y) = if latLon: (r.longitude, r.latitude) else: (r.easting, r.northing)
+      if usable(x, y):
+        p.xs.add x
+        p.ys.add y
+        p.at.add i
+      else:
+        inc p.report.withoutCoordinates
+    let at = addr p.at
+    p.run(proc (k: int): string =
+      let r = addr recs[][at[][k]]
+      r.lineName & "/" & r.pointName)
+    if p.mode == pmPlacer or (latLon and p.mode == pmSame):
+      for k, i in p.at:
+        recs[][i].easting = p.xs[k]
+        recs[][i].northing = p.ys[k]
+
+proc finish*(p: var Placing): CoordReport =
+  ## The report of every point placed so far. Raises `CoordError`.
+  if p.mode == pmPlacer:
+    result = p.placer.finish()
+    result.withoutCoordinates = p.report.withoutCoordinates
+    result.assumed = p.report.assumed
+    result.sourceFromHeader = p.report.sourceFromHeader
+  else:
+    result = p.report
+  result.placedUnit = if p.fp.target.isSome: result.target.unit else: result.source.unit
+  let head = p.fp.headUnit.unit
+  if head != suNotGiven and result.source.unit != suNotGiven and head != result.source.unit and
+      not result.source.geographic and not p.fp.latLon:
+    result.unitConflict =
+      if p.fp.headUnit.said.len > 0: p.fp.headUnit.said else: $head
