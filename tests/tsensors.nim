@@ -209,9 +209,9 @@ proc main*() =
     p.keys = keysOf(2)
     p.scale = fileScale(0.298e-6)
     p.convertRaw(t, aiPhysical, imperial = false)
-    doAssert p.text(rfRawAmplitude) == "3.725 µm/s", p.text(rfRawAmplitude)
+    doAssert p.text(rfRawAmplitude) == "3.725 µm/s (flat band)", p.text(rfRawAmplitude)
     p.convertRaw(t, aiPhysical, imperial = true)
-    doAssert p.text(rfRawAmplitude) == "146.7 µin/s", p.text(rfRawAmplitude)
+    doAssert p.text(rfRawAmplitude) == "146.7 µin/s (flat band)", p.text(rfRawAmplitude)
     p.convertRaw(t, aiVolts, imperial = false)
     doAssert p.text(rfRawAmplitude) == "298 µV", p.text(rfRawAmplitude)
     p.convertRaw(t, aiCounts, imperial = false)
@@ -298,14 +298,14 @@ proc main*() =
     p.keys = keysOf(2)
     p.scale = s
     p.convertRaw(SensorTable(), aiPhysical, false)
-    doAssert p.text(rfRawAmplitude) == "20 µm/s (file)", p.text(rfRawAmplitude)
+    doAssert p.text(rfRawAmplitude) == "20 µm/s (flat band, file)", p.text(rfRawAmplitude)
     doAssert "in the file's headers (50 V per m/s)" in p.rawTip and
       "none is typed for Z (vertical) in Project > Sensors" in p.rawTip, p.rawTip
     # a typed row differing from the file's figure: both are said, the typed one used
     var t = SensorTable()
     doAssert t.put(SensorRow(component: 2, value: 80, unit: suVPerMPerS))
     p.convertRaw(t, aiPhysical, false)
-    doAssert p.text(rfRawAmplitude) == "12.5 µm/s", p.text(rfRawAmplitude)
+    doAssert p.text(rfRawAmplitude) == "12.5 µm/s (flat band)", p.text(rfRawAmplitude)
     doAssert "50 V per m/s" in p.rawTip and "typed 80 V/(m/s) was used" in p.rawTip, p.rawTip
     # the file says its samples are already physical: its descale is used, and it says so
     var phys = fileScale(1e-9)
@@ -313,7 +313,8 @@ proc main*() =
     phys.unit = auVelocity
     p.scale = phys
     p.convertRaw(t, aiPhysical, false)
-    doAssert p.text(rfRawAmplitude).endsWith(" (file)") and "1 µm/s" in p.text(rfRawAmplitude) and
+    doAssert p.text(rfRawAmplitude).endsWith(" (flat band, file)") and "1 µm/s" in p.text(
+        rfRawAmplitude) and
       "the file's was used" in p.rawTip and "80" in p.rawTip, p.text(rfRawAmplitude) & p.rawTip
     # an auxiliary trace in physical units reads volts and names no sensor
     p.scale = fileScale(1e-6)
@@ -338,6 +339,55 @@ proc main*() =
         doAssert p.text(rfRawAmplitude) == "1000 counts" and
           p.rawTip == "A dead or auxiliary trace without a descale is shown as recorded.",
           $st & " " & p.text(rfRawAmplitude)
+
+  block precedenceCases:
+    # neither, file only, project only, both: a velocity (V/(m/s)) and a pressure (V/Pa)
+    # figure; the project's typed value wins and only a file-only value says "file"
+    for (u, comp, sensor, fileUnit, typed, fileSens, text) in [
+        (suVPerMPerS, 2'u8, 2'u8, auVelocity, 80.0, 50.0, "m/s"),
+        (suVPerPa, 1'u8, 1'u8, auPressure, 4.0, 2.0, "Pa")]:
+      var s = fileScale(1e-6)
+      var p = noPick()
+      (p.inside, p.found, p.raw, p.hasScale) = (true, true, 1000'f32, true)
+      p.keys = keysOf(comp, sensor)
+      let none = SensorTable()
+      var row = SensorTable()
+      doAssert row.put(SensorRow(component: comp, value: typed, unit: u))
+      # neither: no number
+      p.scale = s
+      p.convertRaw(none, aiPhysical, false)
+      doAssert p.text(rfRawAmplitude).startsWith("no sensor"), p.text(rfRawAmplitude)
+      # file only: the file's sensitivity, marked "file"
+      s.sensitivity = fileSens
+      s.unit = fileUnit
+      p.scale = s
+      p.convertRaw(none, aiPhysical, false)
+      doAssert p.text(rfRawAmplitude).endsWith(text & " (flat band, file)"), p.text(rfRawAmplitude)
+      # project only: marked flat band, not file
+      var noFile = fileScale(1e-6)
+      p.scale = noFile
+      p.convertRaw(row, aiPhysical, false)
+      doAssert p.text(rfRawAmplitude).endsWith(text & " (flat band)") and
+        "file" notin p.text(rfRawAmplitude), p.text(rfRawAmplitude)
+      let alone = p.text(rfRawAmplitude)
+      # both: the typed value wins and the readout is the same as with the project's alone
+      p.scale = s
+      p.convertRaw(row, aiPhysical, false)
+      doAssert p.text(rfRawAmplitude) == alone and "file" notin p.text(rfRawAmplitude),
+        p.text(rfRawAmplitude) & " vs " & alone
+
+  block flatBandTip:
+    var p = noPick()
+    (p.inside, p.found, p.raw, p.hasScale) = (true, true, 1000'f32, true)
+    p.keys = keysOf(2)
+    p.scale = fileScale(1e-6)
+    var t = SensorTable()
+    doAssert t.put(SensorRow(component: 2, value: 80, unit: suVPerMPerS))
+    p.convertRaw(t, aiPhysical, false)
+    doAssert "sensor's response is not removed" in p.rawTip, p.rawTip
+    # volts name no sensor: no mark
+    p.convertRaw(t, aiVolts, false)
+    doAssert "flat band" notin p.text(rfRawAmplitude), p.text(rfRawAmplitude)
 
   block pickOfSecondRow:
     withFixtures fx:
@@ -388,7 +438,7 @@ proc main*() =
       doAssert b.text(rfRawAmplitude) == "244.1 mV", b.text(rfRawAmplitude) # 1000 * 2^-12
       b.convertRaw(table, aiPhysical, false)
       doAssert near(b.raw.float64 * pow(2.0, -12), 0.244140625) and
-        b.text(rfRawAmplitude) == "244.1 mm/s", b.text(rfRawAmplitude)
+        b.text(rfRawAmplitude) == "244.1 mm/s (flat band)", b.text(rfRawAmplitude)
 
   block editKeepsLater:
     var st = initAppState()

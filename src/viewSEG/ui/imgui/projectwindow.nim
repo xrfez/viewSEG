@@ -312,6 +312,8 @@ proc drawSensors(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     "sensitivity, and a damping shunt lowers it, so use the figure for your shunt.")
   t.dim("Only the flat band is converted: below the sensor's natural frequency the true " &
     "motion is larger than shown.")
+  t.dim("Physical units divide volts by this one number. That is right in the sensor's flat " &
+    "band, above its natural frequency; the sensor's response is not removed.")
   igTextUnformatted("Raw amplitude in:", nil)
   for a in AmplitudeIn:
     igSameLine(0, 8)
