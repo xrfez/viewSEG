@@ -20,8 +20,10 @@
 ## names the first such block once. A rectangle that spans several blocks reads each once.
 ## An uncompressed block is damaged as a whole when fewer bytes are stored than its size
 ## (so a pixel never shows in one piece and not in another); a whole block is not read,
-## only the rows needed, in bands of at most `BandBytes`, so a picture kept in one huge
-## strip is read a piece at a time.
+## only the rows needed, in bands of at most `BandBytes` when the piece holds the block's
+## whole width, and otherwise (a pixel that begins on a byte) only the bytes of the piece's
+## own pixels from each row, so a picture kept in one huge strip is read a piece at a time
+## and the pieces side by side read each stored byte about once.
 ##
 ## The predictor (tag 317 = 2) is undone for LZW and deflate only, as common readers do.
 ##
@@ -439,22 +441,44 @@ proc readPiece*(tf: var TiffFile; level, x0, y0, w, h: int; rgba: var openArray[
         if p.compression == 1:
           if loc.count < decodedBytes(tf.images[level], index):
             why = "the data is shorter than it should be"
-          # Only the rows needed, a band at a time.
-          let band = max(1, min(iy1 - iy0, BandBytes div max(rowBytes, 1)))
-          var r = iy0 - oy
-          let rEnd = iy1 - oy
-          while r < rEnd and why.len == 0:
-            let n = min(band, rEnd - r)
-            if not readBlock(tf, level, index, bufs.stored, refused, int64(r) * rowBytes,
-                int64(n) * rowBytes):
-              why = refused.reason
-            elif bufs.stored.len != n * rowBytes:
-              why = "the data could not be read"
-            else:
-              for k in 0 ..< n:
-                convertRow(p, bufs.stored, k * rowBytes, ix0 - ox, ix1 - ix0, rgba,
-                  4 * ((py + r - (iy0 - oy) + k) * w + px))
-            r += n
+          # Only the rows needed. A piece that holds the block's whole width reads them a
+          # band at a time; a narrower one reads from each row just the bytes of its own
+          # pixels (when they begin and end on a byte), so the pieces of a wide strip or
+          # tile together read each stored byte once.
+          let bpp = p.spp * p.bits
+          let whole = ix0 == ox and ix1 == min(ox + p.blockW, p.width)
+          let ranged = not whole and (bpp mod 8 == 0 or 8 mod bpp == 0)
+          if ranged:
+            let first = ((ix0 - ox) * bpp) div 8
+            let span = ((ix1 - ox) * bpp + 7) div 8 - first
+            let local = (ix0 - ox) - first * 8 div bpp
+            var r = iy0 - oy
+            while r < iy1 - oy and why.len == 0:
+              if not readBlock(tf, level, index, bufs.stored, refused,
+                  int64(r) * rowBytes + first, int64(span)):
+                why = refused.reason
+              elif bufs.stored.len != span:
+                why = "the data could not be read"
+              else:
+                convertRow(p, bufs.stored, 0, local, ix1 - ix0, rgba,
+                  4 * ((py + r - (iy0 - oy)) * w + px))
+              inc r
+          else:
+            let band = max(1, min(iy1 - iy0, BandBytes div max(rowBytes, 1)))
+            var r = iy0 - oy
+            let rEnd = iy1 - oy
+            while r < rEnd and why.len == 0:
+              let n = min(band, rEnd - r)
+              if not readBlock(tf, level, index, bufs.stored, refused, int64(r) * rowBytes,
+                  int64(n) * rowBytes):
+                why = refused.reason
+              elif bufs.stored.len != n * rowBytes:
+                why = "the data could not be read"
+              else:
+                for k in 0 ..< n:
+                  convertRow(p, bufs.stored, k * rowBytes, ix0 - ox, ix1 - ix0, rgba,
+                    4 * ((py + r - (iy0 - oy) + k) * w + px))
+              r += n
         else:
           template convertFrom(data: untyped) =
             for r in iy0 - oy ..< iy1 - oy:

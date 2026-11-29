@@ -485,7 +485,8 @@ proc main*() =
         for i, n in perBlock: doAssert n == 1, "block " & $i & " read " & $n & " times"
 
   block large_uncompressed_strip_reads_only_the_rows_needed:
-    # One strip of 64 x 2000 grey bytes: a piece of 10 rows reads 10 rows.
+    # One strip of 64 x 2000 grey bytes: a piece of 20 x 10 pixels reads, from each of 10
+    # rows, the 20 bytes of its own.
     var p = picture(64, 2000, 8, 1, 1)
     p.rowsPerStrip = 2000
     let m = mk(true, false, p)
@@ -502,8 +503,8 @@ proc main*() =
       if off >= int64(at) and off < int64(at + m.blockLen[0][0]):
         dataBytes += n
         inc dataReads
-        doAssert off == int64(at + 1000 * 64), "read from " & $off
-    doAssert dataReads == 1 and dataBytes == 10 * 64, $dataReads & " reads of " & $dataBytes
+        doAssert off == int64(at + (999 + dataReads) * 64 + 10), "read from " & $off
+    doAssert dataReads == 10 and dataBytes == 10 * 20, $dataReads & " reads of " & $dataBytes
     let w = proc (x, y: int): array[4, byte] =
       let v = byte((y * 64 + x) mod 251)
       [v, v, v, 255'u8]
@@ -514,9 +515,9 @@ proc main*() =
       if y >= 2000: [0'u8, 0, 0, 0] else: w(x, y)).len == 0
     doAssert piece(tf, 0, 0, 0, 64, 1, bufs, buf).damaged == 0
 
-  block wide_strip_is_read_in_bands:
-    # Rows wider than a quarter of the band: a piece of 512 rows is read in several calls,
-    # none above the band size, and comes out right.
+  block wide_strip_reads_only_the_columns_of_the_piece:
+    # Rows 70 000 pixels wide: a piece 512 wide reads from each row the 1536 bytes of its
+    # own pixels, none above the band size, and comes out right.
     let wide = 70_000
     var p = picture(wide, 40, 8, 3, 2)
     p.rowsPerStrip = 40
@@ -533,7 +534,7 @@ proc main*() =
       if off >= int64(at) and off < int64(at + m.blockLen[0][0]):
         total += n
         doAssert n <= BandBytes
-    doAssert total == 40 * wide * 3, $total
+    doAssert total == 40 * 512 * 3, $total
     let rowBytes = wide * 3
     for (x, y) in [(0, 0), (511, 39), (100, 20)]:
       let j = y * rowBytes + (30_000 + x) * 3
@@ -805,6 +806,37 @@ proc main*() =
       discard piece(tf, 0, 3 * round, 2 * round, 30, 30, bufs, buf)
       doAssert differs(buf, 30, 30, 3 * round, 2 * round, wantFor(k, W, H)).len == 0
   echo "ttiffpixels: ok"
+
+  block pieces_of_a_wide_uncompressed_block_read_each_stored_byte_once:
+    # A picture 700 wide cut into pieces of 100 columns (not on a block edge): the pieces
+    # together read from the strips (or tiles) about the bytes the picture stores (a byte shared
+    # by two pieces at a cut is read twice), for a
+    # kind whose pixels begin on a byte (8 bits and more, and 1, 2 and 4 bits).
+    for (bits, spp, photo) in [(8, 3, 2), (8, 1, 1), (4, 1, 1), (2, 1, 1), (1, 1, 0)]:
+      for tiled in [false, true]:
+        var p = if tiled: tiledPicture(700, 40, 256, bits, spp, photo)
+          else: picture(700, 40, bits, spp, photo)
+        p.rowsPerStrip = 8
+        let m = mk(false, false, p)
+        let c = Counter()
+        var tf = openMade(m, c)
+        c.reads.setLen(0)
+        var bufs: PieceBuffers
+        var buf: seq[byte]
+        var x = 0
+        while x < 700:
+          for y in countup(0, 39, 20):
+            doAssert piece(tf, 0, x, y, min(100, 700 - x), 20, bufs, buf).damaged == 0
+          x += 100
+        var read = 0
+        for (off, n) in c.reads:
+          if off >= int64(m.blockAt[0][0]) and off < int64(m.blockAt[0][^1] + m.blockLen[0][^1]):
+            read += n
+        var stored = 0
+        for n in m.blockLen[0]: stored += n
+        doAssert read * 10 <= stored * 11, "bits " & $bits & " tiled " & $tiled & ": " & $read &
+          " bytes read of " & $stored
+        doAssert read >= 40 * ((700 * spp * bits + 7) div 8), "every pixel was read: " & $read
 
 when isMainModule:
   main()
