@@ -346,6 +346,16 @@ proc parseNif*(text: string; name: string; most = MaxNifBytes): seq[NifNode] =
 
 # --------------------------------------------------------------- the tree --
 
+func `==`*(a, b: NifNode): bool =
+  ## Whether `a` and `b` hold the same: the same kinds, tags, text and numbers all the way
+  ## down. Where they start (`line`) is not compared.
+  if a.kind != b.kind: return false
+  case a.kind
+  of nkTree: a.tag == b.tag and a.kids == b.kids
+  of nkIdent, nkString: a.text == b.text
+  of nkInt: a.intVal == b.intVal
+  of nkFloat: a.floatVal == b.floatVal
+
 func isTree*(n: NifNode; tag: string): bool {.inline.} =
   ## Whether `n` is a node `(tag ...)`.
   n.kind == nkTree and n.tag == tag

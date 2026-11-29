@@ -20,7 +20,7 @@
 
 import std/[options, os, strutils, times]
 import parseSEG
-import breakmodel, displaypresets, edits, filesystem, join, nif, outputbinary, outputnames,
+import breakmodel, crsdef, displaypresets, edits, filesystem, join, nif, outputbinary, outputnames,
     outputtext, processing, shotlayout, shotlog,
   sensors, stationmoves, tracerules, vendormaps, vibprofile
 
@@ -68,6 +68,10 @@ type
     changedModified*: Time
       ## the original's modification time when it was found changed by a read of every
       ## byte: not read again until its time moves
+    crs*: Option[SourceCrs]
+      ## the system its coordinates are in, when known
+    crsLater*: seq[NifNode]
+      ## children of its `(crs)` this version does not know, written back
 
   ImportFile* = object
     ## A survey file of an import that is being copied into the project: its
@@ -140,6 +144,8 @@ type
     options*: JoinOptions          ## the import's options
     units*: JoinUnits              ## its units, as the user confirmed them or the headers said
     notes*: seq[string]            ## what the survey files' headers say of the datum and the units
+    crs*: Option[CrsDef]           ## the project's coordinate reference system, when chosen
+    crsLater*: seq[NifNode]        ## children of its `(crs)` this version does not know
     imported*: Time                ## when the survey was imported
     store*: StoreInfo
     displayPresets*: seq[DisplayPreset]

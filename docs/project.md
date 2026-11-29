@@ -140,12 +140,24 @@ Land 2026/                  the project folder: this is what is opened
   (imported "2026-11-15T21:42:10Z")
   (store (format 1) (bytes 4096) (hash "51f3a0c4e2d4b6a7") (sources 6)
    (receivers 96) (relations 6) (receiverRelations 0)))
+ (crs (code "EPSG:2278") (name "NAD83 / Texas South Central (ftUS)") (unit usFeet)
+  (epsg "v13.102") (wkt "PROJCRS[...]"))
  (processing (dc none) (band bandPass) (f1 4.0) (f2 8.0) (f3 60.0) (f4 80.0) (aux false))
  (displayPresets (preset "Section" (mode density) ...))
  (outputPatterns (pattern "Line" (separator "_") (part "srcLine" (pad 5))
   (part "text" (text "abc"))))
  (outputPattern "Line"))
 ```
+
+  `crs` is the project's coordinate reference system: its code, a snapshot of its definition
+  (`wkt`, on one line), and for people its `name`, `unit` and the EPSG dataset version (`epsg`)
+  the code was looked up in. A system with no code is `(crs (wkt "...") (name "...") (custom
+  true))`. A survey file's own system sits inside its `(file ...)`: `(crs (code "EPSG:4267")
+  (from header) (said "H1500 ..."))`, `from` being `header` (the file says it), `user` (chosen
+  by the user) or `assumed` (taken to be the project's). A `crs` with neither code nor wkt, a
+  value of the wrong kind, or a file's with no or an unknown `from` is said and left out; the
+  rest of the document is read. A child this version does not know is kept and written back.
+  Absent means none, and a document with none is written as before.
 
   `relations` counts the survey's X records and `receiverRelations` its O records. A
   document with only `relations` (an earlier build's, where it counted both) is read with the
