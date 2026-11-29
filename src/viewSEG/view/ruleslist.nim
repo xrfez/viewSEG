@@ -1,0 +1,72 @@
+## The rows of the Trace rules window: one per entry of the project's trace rules, worded
+## as the trace menu words them, in the order a header asks for, and the command that takes
+## an entry away. Drawing lives in the frontend; nothing here needs a toolkit.
+
+import std/[algorithm, strutils]
+import ../core/[rulewords, state, tracerules]
+export rulewords
+
+const
+  EmptyWords* = "No trace rules in this project."
+  RemoveLabel* = "Remove"
+  RemoveTip* = "Take this rule away. The traces it held for go back to their own file edits, " &
+    "or to the rule before it."
+  RuleListTip* = "Every trace rule of the project: a receiver's component reversed, killed, " &
+    "left out of the plot's filters or given a filter of its own, in all records or from a " &
+    "record's time on. Rules are made in the plot's right-click menu."
+
+type
+  RuleColumn* = enum
+    ## The columns, in the order the table shows them.
+    rcStation = "Station", rcComponent = "Component", rcRule = "Rule", rcApplies = "Applies"
+
+  RuleRow* = object
+    rule*: TraceRule                              ## the entry
+    station*, component*, what*, applies*: string ## the cells' words
+
+proc ruleRows*(rules: TraceRules): seq[RuleRow] =
+  ## One row for each entry, in the list's own order (station, component, kind, time).
+  result = newSeqOfCap[RuleRow](rules.len)
+  for r in rules:
+    result.add RuleRow(rule: r, station: stationWords(r.station),
+      component: $r.component, what: ruleWords(r), applies: appliesWords(r))
+
+func cmpFloat(a, b: float64): int =
+  if a < b: -1 elif a > b: 1 else: 0
+
+func cmpRows(a, b: RuleRow; by: RuleColumn): int =
+  ## Stations and components sort as numbers, the edit by kind then wording, the start with
+  ## "All records" first, then by time.
+  let (x, y) = (a.rule, b.rule)
+  case by
+  of rcStation:
+    result = cmpFloat(x.station.line, y.station.line)
+    if result == 0: result = cmpFloat(x.station.point, y.station.point)
+    if result == 0: result = cmp(x.station.index, y.station.index)
+  of rcComponent:
+    result = cmp(x.component, y.component)
+  of rcRule:
+    result = cmp(ord(x.kind), ord(y.kind))
+    if result == 0: result = cmp(ord(not x.on), ord(not y.on))
+    if result == 0: result = cmp(a.what, b.what)
+  of rcApplies:
+    result = cmp(ord(not x.always), ord(not y.always))
+    if result == 0: result = cmpFloat(x.fromTime, y.fromTime)
+
+proc sortRows*(rows: var seq[RuleRow]; by: RuleColumn; descending = false) =
+  ## Sorts `rows` by column `by`. Rows that tie keep the order they had (the sort is stable
+  ## whichever way it runs).
+  rows.sort(proc (a, b: RuleRow): int = cmpRows(a, b, by),
+    if descending: Descending else: Ascending)
+
+func countWords*(n: int): string =
+  ## "1 trace rule in this project." or "3 trace rules in this project."
+  $n & (if n == 1: " trace rule" else: " trace rules") & " in this project."
+
+func forgetCommand*(rule: TraceRule): Command =
+  ## The command that takes `rule` away: the one the trace menu's "Remove this rule" (and the
+  ## ticked "All records" row) sends.
+  Command(kind: ckTraceRule, ruleLine: rule.station.line, rulePoint: rule.station.point,
+    ruleIndex: int(rule.station.index), ruleComponent: rule.component, ruleKind: rule.kind,
+    ruleAlways: rule.always, ruleFrom: if rule.always: 0.0 else: rule.fromTime,
+    ruleForget: true)

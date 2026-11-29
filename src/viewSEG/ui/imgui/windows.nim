@@ -42,11 +42,13 @@ type
     awSeismic = "plot", awFiles = "files", awRecords = "records", awMap = "map",
     awHeaders = "headers", awJobs = "jobs", awMessages = "Messages", awSpectrum = "spectrum",
     awAux = "aux", awMissing = "missing", awQuality = "quality",
-    awVibFolder = "vibfolder", awOutput = "output", awShotLog = "shotlog"
+    awVibFolder = "vibfolder", awOutput = "output", awShotLog = "shotlog",
+    awRules = "rules"
 
   WindowsUi* = object
     ## The windows' state between frames.
-    hidden*: set[AppWindow] = {awAux, awMissing, awQuality, awVibFolder, awOutput, awShotLog}
+    hidden*: set[AppWindow] =
+      {awAux, awMissing, awQuality, awVibFolder, awOutput, awShotLog, awRules}
       ## not drawn: unticked in the Window menu (the same set as `ClosedAtStart`)
     front: set[AppWindow]   ## brought forward when next drawn
     unknown: set[AppWindow] ## the layout arranged last does not name them
@@ -65,6 +67,9 @@ type
     placeOutput: bool = true
       # dock Output beside the Seismic window the next time it is shown with no
       # dock node (a first open, and after Reset the windows)
+    placeRules: bool = true
+      # dock Trace rules beside the Seismic window the next time it is shown with no
+      # dock node (a first open, and after Reset the windows)
     placeShotLog: bool = true
       # dock the Shot log beside Jobs and Messages the next time it is shown with no
       # dock node (a first open, and after Reset the windows)
@@ -74,25 +79,28 @@ type
 const
   WindowNames*: array[AppWindow, string] = ["Seismic", "Files", "Records", "Map", "Headers",
     "Jobs", "Messages", "Spectrum", "Aux", "Missing traces", "Trace quality",
-    "Vibrator QC", "Output", "Shot log"]
+    "Vibrator QC", "Output", "Shot log", "Trace rules"]
     ## what the Window menu calls them (the Seismic window's title follows
     ## what it shows: `windowTitle`)
   AlwaysShown* = {awSeismic} ## the plot: brought forward, never hidden
-  OffUnlessNamed* = {awSpectrum, awAux, awMissing, awQuality, awVibFolder, awOutput, awShotLog}
+  OffUnlessNamed* =
+    {awSpectrum, awAux, awMissing, awQuality, awVibFolder, awOutput, awShotLog, awRules}
     ## hidden when a layout does not name them (it was written before they came,
     ## or it never opened a window that stays closed until asked)
-  ClosedAtStart* = {awAux, awMissing, awQuality, awVibFolder, awOutput, awShotLog}
+  ClosedAtStart* =
+    {awAux, awMissing, awQuality, awVibFolder, awOutput, awShotLog, awRules}
     ## hidden until opened: a first start, a layout that does not say, and Reset the
     ## windows. The Aux window shows a second plot, which most work does not want;
     ## Missing traces, Trace quality and Vibrator QC are reports, opened from the
     ## Reports menu; Output is opened from the File menu; the Shot log opens when a shot
-    ## log is imported.
+    ## log is imported; Trace rules is opened from the Project menu.
   SectionHeader = "[viewSEG][Windows]"
   neighbours: array[AppWindow, seq[AppWindow]] = [awSeismic: @[], awFiles: @[awRecords],
     awRecords: @[awFiles], awMap: @[awHeaders], awHeaders: @[awMap], awJobs: @[awMessages],
     awMessages: @[awJobs], awSpectrum: @[awMap, awHeaders], awAux: @[awSeismic],
     awMissing: @[awSeismic], awQuality: @[awSeismic], awVibFolder: @[awSeismic],
-    awOutput: @[awSeismic], awShotLog: @[awMessages, awJobs, awHeaders, awSeismic]]
+    awOutput: @[awSeismic], awShotLog: @[awMessages, awJobs, awHeaders, awSeismic],
+    awRules: @[awSeismic]]
     ## where a window a layout does not know is docked (as a tab): beside
     ## the first of these that is docked, as in the default layout; else
     ## beside the plot
@@ -251,6 +259,7 @@ proc arranged*(ws: var WindowsUi; text: string; docked: bool) =
     ws.placeVibFolder = not text.named(awVibFolder)
     ws.placeOutput = not text.named(awOutput)
     ws.placeShotLog = not text.named(awShotLog)
+    ws.placeRules = not text.named(awRules)
 
 proc dockIdOf(w: AppWindow): ImGuiID =
   ## The dock node `w` is in, or was put in by the layout; 0 for none.
@@ -319,6 +328,18 @@ proc beforeDrawing*(ws: var WindowsUi; w: AppWindow) =
       changed()
   elif w == awOutput and dockIdOf(w) != 0:
     ws.placeOutput = false
+  if w == awRules and ws.placeRules and dockIdOf(w) == 0:
+    ws.unknown.excl w
+    var id = dockIdOf(awSeismic)
+    if id == 0:
+      let centre = igDockBuilderGetCentralNode(ws.dockspace)
+      if centre != nil: id = centre.ID
+    if id != 0:
+      igSetNextWindowDockID(id, ImGui_Cond_Always.cint)
+      igSetNextWindowFocus()
+      changed()
+  elif w == awRules and dockIdOf(w) != 0:
+    ws.placeRules = false
   if w == awShotLog and ws.placeShotLog and dockIdOf(w) == 0:
     # a tab of the wide pane under the plot (beside Jobs and Messages), else of the
     # Headers window, else of the plot's node

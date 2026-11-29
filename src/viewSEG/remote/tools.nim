@@ -25,7 +25,7 @@
 import std/[algorithm, base64, json, math, monotimes, os, sets, strutils, tables, times]
 import parseSEG
 import ../core/[explain, firstbreaks, geometry, join, log, optiondocs, properties, shortcuts,
-  state, traceorder, tracerules, treatas, units, versions]
+  rulewords, state, traceorder, tracerules, treatas, units, versions]
 import protocol, schema
 
 const
@@ -1056,8 +1056,15 @@ proc projectJson(state: AppState; limit: int): JsonNode =
     for c in state.earlierOf(state.sessions[shown].path):
       earlier.add %*{"document": c.doc, "kept": keptWords(c.edits), "traces": c.traces,
         "opened": $c.opened}
+  var kept = newJArray() # the trace rules, as the Trace rules window lists them
+  for r in p.doc.traceRules:
+    kept.add %*{"line": r.station.line, "point": r.station.point, "index": int(r.station.index),
+      "station": stationWords(r.station), "component": r.component, "kind": $r.kind,
+      "on": r.on, "always": r.always, "from": (if r.always: newJNull() else: %r.fromTime),
+      "rule": ruleWords(r), "applies": appliesWords(r)}
   if not state.inProject:
-    return %*{"open": false, "opening": state.projectOpening, "earlierOutputs": earlier}
+    return %*{"open": false, "opening": state.projectOpening, "earlierOutputs": earlier,
+      "traceRules": kept}
   var folders = newJArray()
   for i, d in p.doc.data:
     let look = if i < p.folders.len: p.folders[i] else: PlaceLook()
@@ -1079,7 +1086,7 @@ proc projectJson(state: AppState; limit: int): JsonNode =
       "restoreMs": p.restoreMs},
     "displayPresets": (if p.doc.hasPresets: p.doc.displayPresets.len else: -1),
     "filters": p.doc.hasProcessing, "opening": state.projectOpening,
-    "earlierOutputs": earlier}
+    "earlierOutputs": earlier, "traceRules": kept}
 
 proc vendorMapsJson(state: AppState): JsonNode =
   ## The `vendorMaps` part: the folders maps are loaded from, in order of

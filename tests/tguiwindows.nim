@@ -48,7 +48,7 @@ import std/[math, monotimes, options, os, strutils]
 import viewSEG/core/[geometry, screens, state]
 import viewSEG/ui/imgui/app
 from viewSEG/ui/imgui/windows import AppWindow, askClose, awFiles, awRecords, awMap, awHeaders, awJobs,
-  awMessages, awSpectrum, awOutput, awShotLog
+  awMessages, awSpectrum, awOutput, awShotLog, awRules
 import viewSEG/view/theme
 import privatefiles
 import utils/[fixtures, waiting]
@@ -215,7 +215,7 @@ proc main*() =
         doAssert p.rect.inside(m), id & " is not inside the main window " & what & ": " &
           $p.rect & " in " & $m
       doAssert f.hiddenWindows == {awAux, awMissing, awQuality, awVibFolder, awOutput,
-          awShotLog}, "hidden " & what & ": " & $f.hiddenWindows
+          awShotLog, awRules}, "hidden " & what & ": " & $f.hiddenWindows
 
     step("the file is shown", noop, proc (f: FrameInfo): bool =
       let p = f.core.panels[f.core.findPanel(MainPanel)]
@@ -253,7 +253,7 @@ proc main*() =
         for id in ["records", "Messages"]:
           doAssert not f.windowPlace(id).shown, id & " is drawn"
         doAssert f.hiddenWindows == {awRecords, awMessages, awAux, awMissing, awQuality,
-            awVibFolder, awOutput, awShotLog},
+            awVibFolder, awOutput, awShotLog, awRules},
           $f.hiddenWindows)
     menu("Reset the windows", "menu.Reset the windows", proc (f: FrameInfo): bool =
       result = wait > 10 and f.windowPlace("records").shown
@@ -276,7 +276,8 @@ proc main*() =
     menu("the Seismic window: never hidden", "menu.window.plot", proc (f: FrameInfo): bool =
       result = wait > 4
       if result: doAssert f.windowPlace("plot").inSight and
-        f.hiddenWindows == {awAux, awMissing, awQuality, awVibFolder, awOutput, awShotLog})
+        f.hiddenWindows == {awAux, awMissing, awQuality, awVibFolder, awOutput, awShotLog,
+          awRules})
     # ------------------------------------------- the title bars' close buttons --
     # A close button's click is `askClose` (the helper `beginClosable` calls when Dear
     # ImGui reports the window closed): clicking the tab's button itself is not driven here.
@@ -372,13 +373,14 @@ proc main*() =
       result = wait > 5
       if result:
         doAssert f.hiddenWindows == {awJobs, awAux, awMissing, awQuality, awVibFolder, awOutput,
-          awShotLog},
+          awShotLog, awRules},
           "hidden at start: " &
           $f.hiddenWindows
         doAssert not f.windowPlace("jobs").shown)
     menu("Jobs shown", "menu.window.jobs", proc (f: FrameInfo): bool =
       wait > 4 and f.windowPlace("jobs").inSight and
-        f.hiddenWindows == {awAux, awMissing, awQuality, awVibFolder, awOutput, awShotLog})
+        f.hiddenWindows == {awAux, awMissing, awQuality, awVibFolder, awOutput, awShotLog,
+          awRules})
     next = steps
     drive(next, opts)
     echo "tguiwindows: ", next.len, " steps in the second run"
