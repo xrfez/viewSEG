@@ -40,7 +40,7 @@
 import std/[algorithm, math, os, strutils, tables]
 import parseSEG
 import processSEG/qc/record
-import session, stationindex, survey
+import crsnames, session, stationindex, survey
 
 export TraceMatch
 
@@ -124,6 +124,7 @@ type
     file*: JoinFile
     done*: bool      ## read (or failed); false while its job runs
     head*: HeadUnit
+    crs*: HeadCrs    ## the coordinate system they name (a proposal)
     problem*: string ## why it could not be read, in plain words; "" when it was
 
   Extent* = object
@@ -387,7 +388,7 @@ func headUnitOf*(g: GridUnit): HeadUnit =
   ## warning when the two contradict each other.
   HeadUnit(unit: unitOf(g), said: describe(g), warning: gridConflict(g, "H20", "H201"))
 
-func headLines(head: string; whole: bool): seq[string] =
+func headLines*(head: string; whole: bool): seq[string] =
   ## The lines of the start of a file: cut at its line ends (the last,
   ## possibly cut short, left out unless `head` is the `whole` file), else
   ## as 80-byte cards; a UTF-8 BOM passed by.

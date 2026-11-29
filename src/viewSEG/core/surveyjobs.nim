@@ -34,7 +34,7 @@ import std/[cpuinfo, locks, options, os, strutils, tables, times]
 import parseSEG
 import processSEG/qc/record
 import filejobs, filekinds, filesystem, inbox, jobs, join, log, mapkinds, relationcheck, session,
-  signatures, stationmoves, survey, threads
+  signatures, stationmoves, survey, surveycrs, threads
 
 const
   SurveyChunk* = 4 * 1024 * 1024 ## bytes of an SPS file parsed at a time
@@ -468,6 +468,7 @@ proc surveyHeadWork*(file: JoinFile; to: Poster): JobWork =
         elif kind.isSurvey: h.file.kind = jkSps
       {.cast(gcsafe).}:
         h.head = headUnitOf(head, h.file.kind, whole = got >= info.size)
+        h.crs = headCrsOf(head, h.file.kind, whole = got >= info.size)
     except CatchableError as e:
       h.problem = "its headers cannot be read (" & e.msg.splitLines()[0] & ")"
     discard ctx.progress(1, 1)
