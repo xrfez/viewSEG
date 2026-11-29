@@ -8,7 +8,9 @@
 ## with the `..` component rule taken out of `nameProblem`, `hostileNames` names
 ## "a/../b"; with the link test (`kind != 0x8000`) taken out, `linkEntry` fails.
 
-import std/[algorithm, os, osproc, posix, sequtils, strutils, unicode]
+import std/[algorithm, os, osproc, sequtils, strutils, unicode]
+when not defined(windows):
+  import std/posix
 import viewSEG/core/[archive, filesystem]
 
 proc put16(s: var string; v: int) =
@@ -111,26 +113,28 @@ proc bad(bytes: string; needle: string; maxEntries = DefaultMaxEntries): string 
     doAssert needle in e.msg, "refused for the wrong reason: '" & e.msg & "', expected '" & needle & "'"
     return e.msg
 
-let rlimitFsize {.importc: "RLIMIT_FSIZE", header: "<sys/resource.h>".}: cint
 var victimPath = ""
 
-proc inChild(body: proc (): bool): bool =
-  ## Runs `body` in a forked child with writes limited to 1024 bytes per file
-  ## (the signal ignored, so a write fails as it does on a full disk); true
-  ## when the child says yes.
-  let pid = fork()
-  if pid == 0:
-    var code = 2
-    try:
-      signal(SIGXFSZ, SIG_IGN)
-      var rl = RLimit(rlim_cur: 1024, rlim_max: 1024)
-      discard setrlimit(rlimitFsize, rl)
-      code = if body(): 0 else: 1
-    except CatchableError: code = 3
-    exitnow(cint(code))
-  var status: cint
-  discard waitpid(pid, status, 0)
-  WIFEXITED(status) and WEXITSTATUS(status) == 0
+when not defined(windows):
+  let rlimitFsize {.importc: "RLIMIT_FSIZE", header: "<sys/resource.h>".}: cint
+
+  proc inChild(body: proc (): bool): bool =
+    ## Runs `body` in a forked child with writes limited to 1024 bytes per file
+    ## (the signal ignored, so a write fails as it does on a full disk); true
+    ## when the child says yes.
+    let pid = fork()
+    if pid == 0:
+      var code = 2
+      try:
+        signal(SIGXFSZ, SIG_IGN)
+        var rl = RLimit(rlim_cur: 1024, rlim_max: 1024)
+        discard setrlimit(rlimitFsize, rl)
+        code = if body(): 0 else: 1
+      except CatchableError: code = 3
+      exitnow(cint(code))
+    var status: cint
+    discard waitpid(pid, status, 0)
+    WIFEXITED(status) and WEXITSTATUS(status) == 0
 
 proc entry(name, data: string): Raw = Raw(name: name, data: data)
 
@@ -560,31 +564,32 @@ proc main*() =
     doAssert readAll(c / "sub" / "file.txt") == "inside"
 
 
-  block fullDisk:
-    # the limit is hit when the buffered end of the archive is flushed
-    let target = root / "efbig.zip"
-    doAssert inChild(proc (): bool =
-      let w = archive.create(target, "m", 'x'.repeat(960))
-      try:
-        discard w.finish()
-        return false
-      except IOError:
-        return not fileExists(target) and listing(root).filterIt(it.endsWith(".tmp")).len == 0)
-    doAssert not fileExists(target)
-    # a restore onto a full disk raises and leaves no file and no part
-    let src = root / "efbig-src.zip"
-    let w = archive.create(src, "m", "")
-    w.add("e.bin", 'z'.repeat(2000))
-    doAssert w.finish()
-    let a = archive.open(src)
-    let dest = newExtractFolder(root, "efbig-out")
-    doAssert inChild(proc (): bool =
-      try:
-        discard a.extractUnder(a.entries[1], dest)
-        return false
-      except IOError:
-        return listing(dest).len == 0)
-    doAssert listing(dest).len == 0
+  when not defined(windows):
+    block fullDisk:
+      # the limit is hit when the buffered end of the archive is flushed
+      let target = root / "efbig.zip"
+      doAssert inChild(proc (): bool =
+        let w = archive.create(target, "m", 'x'.repeat(960))
+        try:
+          discard w.finish()
+          return false
+        except IOError:
+          return not fileExists(target) and listing(root).filterIt(it.endsWith(".tmp")).len == 0)
+      doAssert not fileExists(target)
+      # a restore onto a full disk raises and leaves no file and no part
+      let src = root / "efbig-src.zip"
+      let w = archive.create(src, "m", "")
+      w.add("e.bin", 'z'.repeat(2000))
+      doAssert w.finish()
+      let a = archive.open(src)
+      let dest = newExtractFolder(root, "efbig-out")
+      doAssert inChild(proc (): bool =
+        try:
+          discard a.extractUnder(a.entries[1], dest)
+          return false
+        except IOError:
+          return listing(dest).len == 0)
+      doAssert listing(dest).len == 0
 
   block moveFails:
     let target = root / "mv.zip"
@@ -636,36 +641,37 @@ proc main*() =
     setFsHook(nil)
     doAssert raised and readAll(victim) == "precious"
 
-  block extractFolders:
-    let a = archive.open(root / "inside.zip")
-    let open1 = root / "open1"
-    createDir open1
-    setFilePermissions(open1, {fpUserRead, fpUserWrite, fpUserExec, fpGroupWrite, fpGroupRead,
-      fpGroupExec})
-    var raised = false
-    try: discard a.extractUnder(a.entries[1], open1)
-    except ArchiveError as e: raised = "group or others" in e.msg
-    doAssert raised and listing(open1).len == 0
-    let real = newExtractFolder(root, "real")
-    createSymlink(real, root / "linked")
-    raised = false
-    try: discard a.extractUnder(a.entries[1], root / "linked")
-    except ArchiveError as e: raised = "is a link" in e.msg
-    doAssert raised and listing(real).len == 0
-    # (a folder of another user cannot be made without privileges: not tested)
-    let ok = newExtractFolder(root, "private")
-    doAssert getFilePermissions(ok) == {fpUserRead, fpUserWrite, fpUserExec}
-    discard a.extractUnder(a.entries[1], ok)
-    doAssert getFilePermissions(ok / "sub") == {fpUserRead, fpUserWrite, fpUserExec}
-    raised = false
-    try: discard newExtractFolder(root, "private")
-    except ArchiveError: raised = true
-    doAssert raised
-    for n in ["a/b", "..", ""]:
+  when not defined(windows):
+    block extractFolders:
+      let a = archive.open(root / "inside.zip")
+      let open1 = root / "open1"
+      createDir open1
+      setFilePermissions(open1, {fpUserRead, fpUserWrite, fpUserExec, fpGroupWrite, fpGroupRead,
+        fpGroupExec})
+      var raised = false
+      try: discard a.extractUnder(a.entries[1], open1)
+      except ArchiveError as e: raised = "group or others" in e.msg
+      doAssert raised and listing(open1).len == 0
+      let real = newExtractFolder(root, "real")
+      createSymlink(real, root / "linked")
       raised = false
-      try: discard newExtractFolder(root, n)
+      try: discard a.extractUnder(a.entries[1], root / "linked")
+      except ArchiveError as e: raised = "is a link" in e.msg
+      doAssert raised and listing(real).len == 0
+      # (a folder of another user cannot be made without privileges: not tested)
+      let ok = newExtractFolder(root, "private")
+      doAssert getFilePermissions(ok) == {fpUserRead, fpUserWrite, fpUserExec}
+      discard a.extractUnder(a.entries[1], ok)
+      doAssert getFilePermissions(ok / "sub") == {fpUserRead, fpUserWrite, fpUserExec}
+      raised = false
+      try: discard newExtractFolder(root, "private")
       except ArchiveError: raised = true
-      doAssert raised, n
+      doAssert raised
+      for n in ["a/b", "..", ""]:
+        raised = false
+        try: discard newExtractFolder(root, n)
+        except ArchiveError: raised = true
+        doAssert raised, n
 
   block deviceNames:
     for n in ["a.", "a ", "nul", "NUL.txt", "dir/con", "Aux.tar.gz", "com1", "lpt9.x",
@@ -688,6 +694,24 @@ proc main*() =
   block rootFolder:
     doAssert isInside("/a", "/") and isInside("/", "/") and isInside("/a/b", "/a")
     doAssert isInside("/a", "/a") and not isInside("/ab", "/a") and not isInside("/", "/a")
+
+  block partNotOurs:
+    # a file that is already at the part name is not ours to remove
+    let pid = $getCurrentProcessId()
+    let p = root / "del.zip"
+    let w = archive.create(p, "m", "")
+    w.add("a." & pid & ".part", "I WAS EXTRACTED FIRST")
+    w.add("a", "second")
+    doAssert w.finish()
+    let a = archive.open(p)
+    let dest = newExtractFolder(root, "del-out")
+    discard a.extractUnder(a.entries[1], dest)
+    var raised = false
+    try: discard a.extractUnder(a.entries[2], dest)
+    except ArchiveError as e: raised = "exists already" in e.msg
+    doAssert raised
+    doAssert readAll(dest / ("a." & pid & ".part")) == "I WAS EXTRACTED FIRST"
+    doAssert not fileExists(dest / "a")
 
   removeDir root
   echo "tarchive: ok"

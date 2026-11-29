@@ -696,9 +696,11 @@ proc extract*(a: Archive; e: ArchiveEntry; toPath: string; chunkSize = DefaultCh
   var ok = false
   var f: File
   var opened = false
+  var made = false # the part file is ours: only then is it ours to remove
   try:
     # created and opened in one step: a link put at the name is not followed
     if not fs.createNew(f, part): fail("'" & part & "' exists already")
+    made = true
     opened = true
     a.stream(e, chunkSize, progress, proc (data: openArray[byte]) =
       if data.len > 0 and fs.writeBuffer(f, part, unsafeAddr data[0], data.len) != data.len:
@@ -710,7 +712,7 @@ proc extract*(a: Archive; e: ArchiveEntry; toPath: string; chunkSize = DefaultCh
     ok = true
   finally:
     if opened: f.close()
-    if not ok: discard fs.tryRemoveFile(part)
+    if made and not ok: discard fs.tryRemoveFile(part)
 
 proc isInside*(path, root: string): bool =
   ## Whether `path` is `root` or lies under it (both resolved, absolute).
@@ -718,7 +720,9 @@ proc isInside*(path, root: string): bool =
 
 proc newExtractFolder*(parent, name: string): string =
   ## Makes the folder `name` (one component) in the existing `parent`, for its
-  ## owner alone, and returns its path. Raises `ArchiveError` when anything
+  ## owner alone, and returns its path. `parent` must be a folder of the
+  ## user's own: one that others can write in lets them rename the new
+  ## folder away. Raises `ArchiveError` when anything
   ## is at that path or the name is not a plain name. Make the folder
   ## `extractUnder` is given this way.
   let why = nameProblem(name)

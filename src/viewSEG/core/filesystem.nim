@@ -700,6 +700,7 @@ proc c_fclose(f: File): cint {.importc: "fclose", header: "<stdio.h>".}
 when not defined(windows):
   let cNoFollow {.importc: "O_NOFOLLOW", header: "<fcntl.h>".}: cint
 else:
+  proc c_close(fd: cint): cint {.importc: "_close", header: "<io.h>".}
   proc c_open_osfhandle(h: int; flags: cint): cint {.importc: "_open_osfhandle",
     header: "<io.h>".}
 
@@ -750,9 +751,14 @@ proc createNew*(_: FileSystem; f: var File; path: string; readWrite = false): bo
     if h == winlean.INVALID_HANDLE_VALUE:
       if osLastError().int32 == 80: return false # ERROR_FILE_EXISTS
       raiseOSError(osLastError())
-    let fd = c_open_osfhandle(cast[int](h), 0)
-    if fd < 0 or not system.open(f, FileHandle(fd), (if readWrite: fmReadWrite else: fmWrite)):
+    let fd = c_open_osfhandle(cast[int](h), 0x8000) # _O_BINARY
+    if fd < 0:
       discard winlean.closeHandle(h)
+      discard winlean.deleteFileW(newWideCString(path))
+      raise newException(IOError, "cannot open " & path)
+    if not system.open(f, FileHandle(fd), (if readWrite: fmReadWrite else: fmWrite)):
+      discard c_close(fd) # closes the handle too
+      discard winlean.deleteFileW(newWideCString(path))
       raise newException(IOError, "cannot open " & path)
     true
   else:
@@ -764,6 +770,7 @@ proc createNew*(_: FileSystem; f: var File; path: string; readWrite = false): bo
       raiseOSError(osLastError())
     if not system.open(f, FileHandle(fd), (if readWrite: fmReadWrite else: fmWrite)):
       discard posix.close(fd)
+      discard posix.unlink(cstring(path)) # the file this call made
       raise newException(IOError, "cannot open " & path)
     true
 
@@ -784,7 +791,10 @@ proc makeOwnerFolder*(_: FileSystem; path: string): bool {.raises: [OSError, IOE
 proc privateFolderProblem*(_: FileSystem; path: string): string {.raises: [OSError].} =
   ## Why `path` is not a folder only its owner can change, or "" when it is:
   ## a link, not a folder, owned by another user, or writable by its group or
-  ## by others. POSIX only: on Windows it answers "" and checks nothing.
+  ## by others. POSIX only: on Windows it answers "" and checks nothing. It
+  ## checks the folder itself, not its ancestors: a parent that another user
+  ## can write in (and that is not sticky) lets that user rename the folder
+  ## away, so the parent must be the user's own too.
   enter(foStat, path)
   when defined(windows):
     ""
