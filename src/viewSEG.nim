@@ -19,7 +19,9 @@
 ##
 ## Options that print and exit without opening a window:
 ## - `--version`: the versions of viewSEG, parseSEG and processSEG;
-## - `--paths` (or `--where`): the directories in use, one `name: path` per line.
+## - `--paths` (or `--where`): the directories in use, one `name: path` per line;
+## - `--coords-check`: the coordinate library's versions, the grid folders and one
+##   known transform; exit code 0 when the transform is right, else 1.
 ##
 ## Options that talk to a running viewSEG's agent control, without a window:
 ## - `--mcp-stdio[=<socket>]`: the MCP server an MCP client starts (stdio);
@@ -27,15 +29,15 @@
 ##   call, its answer printed (an image written to `--png`'s file).
 
 import std/[os, strutils]
-import viewSEG/core/[vendormaps, versions]
+import viewSEG/core/[coords, vendormaps, versions]
 import viewSEG/platform/[paths, winres] # winres: Windows manifest, icon, version, subsystem
 import viewSEG/remote/client
 
 const frontend {.strdefine.} = "imgui"
 
 const
-  Usage = "usage: viewSEG [--version] [--paths | --where] [--help] [--reset-windows] " &
-    "[--mcp[=<socket>]] [--] [file ...]\n" &
+  Usage = "usage: viewSEG [--version] [--paths | --where] [--coords-check] [--help] " &
+    "[--reset-windows] [--mcp[=<socket>]] [--] [file ...]\n" &
     "       viewSEG --mcp-stdio[=<socket>]\n" &
     "       viewSEG --mcp-call[=<socket>] <tool> [<arguments as JSON>] [--png=<file>]"
   Help* = """
@@ -53,6 +55,8 @@ Options:
                       default one).
   --version, -v       Print the versions of viewSEG, parseSEG and processSEG.
   --paths, --where    Print the folders in use (settings, logs, cache, assets).
+  --coords-check      Check the coordinate library: its versions, the grid folders and
+                      one known transform. Exit code 0 when it is right, else 1.
   --help, -h          Print this.
   --                  End the options: what follows names files.
   --mcp-stdio         Serve an MCP client on stdio, through a running viewSEG's
@@ -67,13 +71,14 @@ else:
 
 type
   CommandAction* = enum
-    caRun = "run"            ## open the window (and `files`)
-    caVersion = "version"    ## print the versions and exit
-    caPaths = "paths"        ## print the directories and exit
-    caHelp = "help"          ## print the usage and exit
-    caError = "error"        ## a bad argument: print `error` and the usage, exit 1
-    caMcpStdio = "mcp-stdio" ## serve an MCP client on stdio, through the socket
-    caMcpCall = "mcp-call"   ## make one tool call through the socket
+    caRun = "run"                  ## open the window (and `files`)
+    caVersion = "version"          ## print the versions and exit
+    caPaths = "paths"              ## print the directories and exit
+    caCoordsCheck = "coords-check" ## check the coordinate library, print, and exit
+    caHelp = "help"                ## print the usage and exit
+    caError = "error"              ## a bad argument: print `error` and the usage, exit 1
+    caMcpStdio = "mcp-stdio"       ## serve an MCP client on stdio, through the socket
+    caMcpCall = "mcp-call"         ## make one tool call through the socket
 
   CommandLine* = object
     ## What the command line asks for.
@@ -107,7 +112,8 @@ func parseMcpCall(args: openArray[string]; socket: string): CommandLine =
 
 func parseCommandLine*(args: openArray[string]): CommandLine =
   ## Reads the program's arguments: options first wins (`--version`,
-  ## `--paths`, `--help`, `--mcp-stdio`, `--mcp-call` and what follows it);
+  ## `--paths`, `--coords-check`, `--help`, `--mcp-stdio`, `--mcp-call` and what follows
+  ## it);
   ## `--mcp` turns agent control on and `--reset-windows` starts with the
   ## windows as at a first start; anything else not starting with `-` names
   ## a file; after `--` every argument names a file.
@@ -129,6 +135,7 @@ func parseCommandLine*(args: openArray[string]): CommandLine =
       of "--reset-windows": result.resetWindows = true
       of "--version", "-v": return CommandLine(action: caVersion)
       of "--paths", "--where": return CommandLine(action: caPaths)
+      of "--coords-check": return CommandLine(action: caCoordsCheck)
       of "--help", "-h": return CommandLine(action: caHelp)
       else: return CommandLine(action: caError, error: "unknown argument " & arg)
     elif arg.len > 0:
@@ -159,6 +166,22 @@ proc pathsReport*(c: PathContext): string =
       result.add "vendormaps: " & d & (if there: "" else: " (not there yet)") & "\n"
   result.add "vendormaps in a project: <project>/vendormaps\n"
 
+proc coordsCheckReport*(c: PathContext): tuple[text: string; ok: bool] =
+  ## What `--coords-check` prints: the PROJ and EPSG dataset versions, the
+  ## folders searched for grid files (each with whether it exists) and WGS 84 at
+  ## longitude -99, latitude 0 as UTM 14N, which must be 500000.000 0.000 to within
+  ## 1e-3. `ok` is false when that is off or the build has no coordinate library.
+  try:
+    let k = coordsCheck()
+    result.text = "PROJ " & k.projVersion & "\nEPSG dataset " & k.epsgVersion & "\n"
+    for (d, there) in c.gridCandidates:
+      result.text.add "grids: " & d & (if there: "" else: " (not there)") & "\n"
+    result.text.add "EPSG:4326 -> EPSG:32614 at (-99, 0): " &
+      formatFloat(k.easting, ffDecimal, 3) & " " & formatFloat(k.northing, ffDecimal, 3) & "\n"
+    result.ok = abs(k.easting - 500000.0) <= 1e-3 and abs(k.northing) <= 1e-3
+  except CoordError as e:
+    result = (e.msg & "\n", false)
+
 when isMainModule:
   let cmd = parseCommandLine(commandLineParams())
   case cmd.action
@@ -166,6 +189,11 @@ when isMainModule:
     echo versionLine()
   of caPaths:
     stdout.write pathsReport(currentContext())
+  of caCoordsCheck:
+    let (text, ok) = coordsCheckReport(currentContext())
+    if ok: stdout.write text
+    else: stderr.write text
+    quit(if ok: QuitSuccess else: QuitFailure)
   of caHelp:
     echo versionLine(), "\n", Usage, "\n\n", Help
   of caError:

@@ -3,6 +3,7 @@
 ## Takes `bin/viewSEG` (`new`: `bin/viewSEG.new`, or a path) and checks that
 ##
 ## - `--version` prints the versions of viewSEG, parseSEG and processSEG;
+## - `--coords-check` exits 0 and prints the known transform's numbers;
 ## - the program starts with no file, with `samples/land/shots.sgy` and with
 ##   `samples/land/shots.sgd`, stays up for a few seconds, and answers on its
 ##   agent interface: `state` names the file, and a screenshot of the window
@@ -186,6 +187,10 @@ proc main() =
     check vcode == 0, "--version: exit code " & $vcode
     check version.strip.startsWith("viewSEG ") and " (parseSEG " in version and
       ", processSEG " in version, "--version does not print the three versions: " & version
+    let (coords, ccode) = runIn(exe, @["--coords-check"], env)
+    echo "  ", coords.strip.splitLines.join("\n  ")
+    check ccode == 0, "--coords-check: exit code " & $ccode
+    check "500000.000 0.000" in coords, "--coords-check does not print the transform: " & coords
     smokeRun(exe, work, "no-file", "", pairs)
     smokeRun(exe, work, "shots-sgy", root / Fixtures[1], pairs)
     smokeRun(exe, work, "shots-sgd", root / Fixtures[2], pairs)

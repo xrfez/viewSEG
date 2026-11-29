@@ -4,7 +4,7 @@
 ## arguments and `--png`) and the socket `--paths` reports; `--reset-windows`,
 ## and what `--help` says of it.
 ##
-## Seen to fail: with `--` not ending the options, `dashDash` refused
+## Seen to fail: with the coordinate check's expected easting changed, `coordsCheck` failed; with `--` not ending the options, `dashDash` refused
 ## "-odd.sgy" as an unknown argument; with `--mcp-call`'s arguments read as
 ## files, `agentOptions` saw "unknown argument --png=shot.png"; before
 ## `--reset-windows` was known, `resetWindows` saw "unknown argument
@@ -12,6 +12,7 @@
 
 import std/strutils
 import viewSEG
+import viewSEG/core/coords
 import viewSEG/platform/paths
 
 proc main*() =
@@ -28,6 +29,16 @@ proc main*() =
     doAssert parseCommandLine(["a.sgy", "--paths"]).action == caPaths
     doAssert parseCommandLine(["--where"]).action == caPaths
     doAssert parseCommandLine(["-h"]).action == caHelp
+    doAssert parseCommandLine(["--coords-check"]).action == caCoordsCheck
+
+  block coordsCheck:
+    let (text, ok) = coordsCheckReport(currentContext())
+    when HaveCoords:
+      doAssert ok, text
+      doAssert "500000.000 0.000" in text and text.startsWith("PROJ "), text
+      doAssert "EPSG dataset" in text and "grids: " in text, text
+    else:
+      doAssert not ok and "no coordinate library" in text, text
 
   block dashDash:
     let c = parseCommandLine(["a.sgy", "--", "-odd.sgy", "--version"])

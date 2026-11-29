@@ -335,6 +335,9 @@ jobs:
           grep -q '^portable: yes' out.txt   # the package's config/ folder is there
           grep -q '^config: .*config' out.txt
           "$exe" --help > out.txt 2>&1; grep -q -- '--reset-windows' out.txt
+          # the coordinate library is in the program: exit 0 and the known transform
+          "$exe" --coords-check > out.txt 2> err.txt; echo "--coords-check exit $?"; cat out.txt err.txt
+          grep -q '500000.000' out.txt
           set +e
           echo '{}' | "$exe" --mcp-stdio > out.txt 2> err.txt; code=$?
           echo "--mcp-stdio exit $code"; cat err.txt

@@ -86,7 +86,9 @@ settings nor a running viewSEG. It needs Xvfb.
 **Portable mode.** While `config/` next to the executable exists and is writable, viewSEG
 writes everything (settings, `logs/`, `cache/`) inside its own folder. Without it, or in a
 read-only location such as `Program Files`, it uses the per-user directories of the OS.
-`viewSEG --paths` prints the directories in use and exits; `viewSEG --version` prints the
+`viewSEG --paths` prints the directories in use and exits; `viewSEG --coords-check` prints the
+coordinate library's versions, the grid folders and one known transform (exit code 0 when it is
+right); `viewSEG --version` prints the
 version; `viewSEG --help` lists the options. `viewSEG --reset-windows` starts with the
 windows as at a first start and the main window on the primary screen, for when they are
 arranged so that the menus cannot be reached (Window > Reset the windows, Ctrl+Shift+R, in
