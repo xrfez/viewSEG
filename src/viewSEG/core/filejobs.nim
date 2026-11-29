@@ -622,4 +622,5 @@ proc kindsWork*(gen: uint64; vendorGen: int; asks: seq[WatchedFile]; vendors: Ve
                 if not batch.kinds[i].treat.isSet and c.treatOf.isSet:
                   batch.kinds[i].treat = c.treatOf
                   batch.kinds[i].treatUnconfirmed = true
+    if batch.kinds.len > 0:
       to.post move batch

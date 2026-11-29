@@ -2,15 +2,16 @@
 
 A project is the home of one job's work. The user imports the survey into it once, and
 the survey is never imported again: not when the program starts again, not for the next
-file, and not on another machine the project is handed to. Kills, polarity, the plot's
-filters, display presets and the windows' arrangement for that job go there too (later
-picks, flags, QC results and notes), so the whole job can be copied or handed over as one
-folder.
+file, and not on another machine the project is handed to. The plot's filters, display
+presets and the windows' arrangement for that job go there too (later the files' kills and
+polarity, picks, flags, QC results and notes), so the whole job can be copied or handed over
+as one folder.
 
-A project is optional. Without one, the program works as it always has: what is
-remembered about each file lives in the program's own folder (`<config>/files/`, keyed
-by the file's content), a survey is imported for the session, and the windows, presets
-and filters are the user's own.
+A project is optional. Without one, the program works as it always has: a survey is
+imported for the session, and the windows, presets and filters are the user's own. What is
+remembered about each file (its kills, reversals and the like, keyed by the file's content)
+lives in the program's own records database (`<config>/records/records.vsdb`), with a
+project open as well as without one, for now: a project's own database is to come.
 
 The choices made with the user are listed under [Decisions](#decisions) at the end.
 
@@ -23,7 +24,6 @@ project; nothing about it lives anywhere else (the user's recent projects aside)
 Land 2026/                  the project folder: this is what is opened
   project.nif               the project document (NIF text)
   layout.nif                the windows as they were arranged in the project
-  files/                    what is remembered about each data file, one document per file
   survey/
     files/                  copies of the survey files imported (SPS, SEG P1, CSV tables)
     survey.bin              the survey as imported: what parseSEG read from the copies
@@ -58,9 +58,9 @@ Land 2026/                  the project folder: this is what is opened
   opens itself takes the project's survey join and station moves, worked out for
   its own traces, as an open file does, and the result says so; one the survey does
   not cover is written with its own positions, and the result says that.
-- **`files/`** is the store of what is remembered about files (`core/filememory`), in the
-  same documents as `<config>/files/`. While a project is open it is the store's home, so
-  every edit made goes there and nothing changes in the program's own store.
+- What is remembered about the data files is in the program's own records database for
+  now (`<config>/records/records.vsdb`), not in the project: a project made by an earlier
+  version may have a `files/` folder, which is not read.
 - **`survey/files/`** holds copies of the survey files imported, so a project handed over
   carries its survey. Each copy keeps its original's path and identity (below).
 - **`shotlogs/`** holds copies of shot logs imported into the project. The document
@@ -317,37 +317,22 @@ again under the same name; what was done to the first output must not land on th
 second.
 
 - **A data file is known by its content.** Its size and a hash of its first and last
-  64 KiB are read when it opens (a few milliseconds); a hash of every byte follows in
-  the background. Its kills and reversals are kept under that identity (`files/`), so a
-  file renamed or moved keeps them, and another file under the same name does not get
-  them. The path is kept only as a hint of where the file was last seen. (The project's
-  filters and presets are the project's, not a file's.)
-- **Brought back at once, then checked.** When the size, the ends and the modification
-  time are those the edits were made on, the edits are shown at once, and the plot's
-  title says "(edits being checked)" until the hash of every byte agrees. If it does not
-  (the same size and ends, one trace in the middle re-processed), they are taken off
-  again and Messages says so. With another modification time, they wait for that hash
-  and are never shown on another file.
-- **Edits made during the check are the user's own, kept apart.** The brought-back
-  document is not written until the hash agrees. What the user does meanwhile goes into
-  a record of its own (the quick identity, the modification time, the trace count and
-  the date; no hash of every byte), holding the whole state as the user has it, so an edit
-  taken off a brought-back one is kept too. When the hash agrees, it joins the document.
-  When it differs, the brought-back edits are taken off and the user's own stay as this
-  file's record; Messages says both.
-- **A record never confirmed is never applied by itself.** A quit (or a close) during the
-  check leaves the brought-back document as it was and that record of the user's own
-  edits, marked unconfirmed. No later hash can say whether they were made on this file or
-  on the other one of the same size, ends and time, so at the next open of a file of that
-  quick identity nothing of them is applied: the normal path runs, and Messages says once
-  that the edits were not yet confirmed as this file's. The Project window lists them with
-  the earlier outputs ("Edits you made on 2026-11-14 10:32 before the file's content was
-  compared"), with **Apply them to this file** (the file's edits become that state, in
-  one step Edit > Undo takes back; offered only when the trace counts match) and
-  **Forget them**. It does so without a project too, for the program's own store.
-- **Paths of one content are linked only when confirmed.** Two open paths of one size, ends
-  and modification time are not linked at once while edits brought back for either are
-  being checked: each waits for its own hash of every byte.
+  64 KiB are read with its modification time when it opens (a few milliseconds). Its kills
+  and reversals are kept under its content in the records database, so a file renamed or
+  moved keeps them, and another file under the same name does not get them. The path is
+  kept only as where the file was seen. (The project's filters and presets are the
+  project's, not a file's.)
+- **Shown at once when the stamp proves it, else checked first.** When the size, the ends
+  and the modification time are those of a file remembered, its edits are shown at once.
+  When only the size and the ends are (a file copied or touched since), the file is hashed
+  whole first: meanwhile the plot's title says "(edits being checked)", nothing remembered
+  is shown and an edit is refused with words, so no edit is ever made on a base that is not
+  yet known. Then the edits come (the content is the one remembered), or none do (another
+  content: Messages says so). A rewrite that keeps the size, both 64 KiB ends and sets the
+  modification time back is the one case this does not see.
+- **A file rewritten while open loses the earlier content's edits.** Opened again after
+  another program wrote it, a file shows none of the edits made on its earlier content, and
+  Messages says so; they stay remembered for that content.
 - **An earlier output is said, kept and listed.** When the file at a path is not the
   one the edits there were made on, Messages says it once ("line7.sgy is not the file
   your edits were made on (output again since 2026-11-14 10:32: other contents): its
@@ -425,9 +410,6 @@ session takes along:
 
 - *Use the survey loaded now* (when survey files are on the map): copied into the project
   with the import's options and units;
-- *Bring what is remembered about the files in these folders*: the program's store's
-  documents whose file was last seen in those folders are copied into the project's
-  `files/` (the program's own store keeps them);
 - *Take my display presets*: copied into the project.
 
 The plot's filters are taken along too. The session then becomes the project's: the files
@@ -497,7 +479,8 @@ each opened file queued to be matched (`followProject`).
   units; sources, receivers, relations (X records) and receiverRelations (O records), `survey.bin`'s size; `restoreMs`, `updateOffered`),
   and whether it holds its own presets and filters.
 - **Commands:** `new project` (`projectPath`: the folder to make; `projectName`,
-  `dataFolders`, `useSurvey`, `bringMemory`, `takePresets`), `open project` (`projectPath`:
+  `dataFolders`, `useSurvey`, `bringMemory` (accepted; nothing to bring for now),
+  `takePresets`), `open project` (`projectPath`:
   the folder or its project.nif), `close project`. `wait` covers the project's jobs.
 - **What an agent's commands keep:** as for everything else, an agent's changes are for
   the session. It may make (a new folder only), open and close projects; its trace edits,

@@ -35,9 +35,12 @@
 ## **Edit writes and the caller's protocol.** There is no coalescing: every edit
 ## write is applied in the order handed in, with its own `expected`, and answered
 ## with its own outcome and revision. A caller that hands in write B before A's
-## answer arrived counts up: B expects what A expected, plus one. If A conflicts or
-## its content is gone, B conflicts (or is gone) too, and the caller resolves from
-## the stored row in the answer. Two callers who both expect revision r get one
+## answer arrived counts up: B expects what A expected, plus one. If A's content is
+## gone, B is gone too; if A conflicts because another program wrote ONCE since, B
+## expects that program's revision and is written over its row unmerged, so a caller
+## that must not lose another's write keeps one edits write of a content in flight
+## at a time (the program does, but at the quit) and resolves a conflict from the
+## stored row in the answer. Two callers who both expect revision r get one
 ## `ewWritten` and one `ewConflict`, whether their writes fall in one turn or two.
 ##
 ## **Answers.** Each request has an id (`send`, `ask`); its answer carries it, with
@@ -384,7 +387,8 @@ proc readFor(w: Worker; q: var Queued) =
 proc applyOp(db: Database; ch: ChangeSeq; op: WriteOp): WriteResult =
   case op.kind
   of wkEdits:
-    result.edits = db.writeEdits(ch, op.id, op.expected, op.row)
+    result.edits = db.writeEdits(ch, op.id, op.expected,
+      if op.encode: toEditsRow(op.lists, op.row.changedAt) else: op.row)
   of wkTreat:
     result.done = db.setTreatPart(ch, op.id, op.part, op.value, op.now)
   of wkTreatIfOlder:

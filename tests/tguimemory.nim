@@ -6,14 +6,15 @@
 ##   the plot; Ctrl+Z there undoes the kill, Ctrl+Shift+Z makes it again,
 ##   Ctrl+Z and Ctrl+Y the same; Edit > Undo and Edit > Redo do it with the
 ##   mouse;
-## - the kill is written to the store a moment later; Edit > File memory...
-##   lists it beside two entries put there before (one not opened for years,
-##   one whose file is gone); "Remove those not opened for 90 days" asks
-##   first, naming the entry, then removes it, and Messages says so; "Remove
-##   the gone" the same; the file shown, selected and removed, is shown as
-##   the file has it, and its entry goes; the store listed again while a
-##   confirmation is open (an entry more, first) changes nothing of what
-##   the confirmation takes away;
+## - the kill is written to the records database a moment later; Edit > File
+##   memory... lists it beside two entries put there before (one not opened
+##   for years, one whose file is gone), each named by its key; "Remove those
+##   not opened for 90 days" asks first, naming the entry, then removes it
+##   from the database, and Messages says so; "Remove the gone" the same; the
+##   file shown, selected and removed, is shown as the file has it, and its
+##   entry goes; the list asked for again while a confirmation is open (an
+##   entry more, first, written to the database meanwhile) changes nothing
+##   of what the confirmation takes away;
 ## - the data file is never changed.
 ##
 ## Seen to fail: with the Edit menu's shortcuts left out (Ctrl+Z only in
@@ -30,9 +31,11 @@
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
 import std/[math, monotimes, options, os, sequtils, strutils, times]
-import viewSEG/core/[geometry, state]
+import viewSEG/core/[edits, geometry, state]
+import viewSEG/core/store/db
+import viewSEG/core/records/schema
 import viewSEG/ui/imgui/app
-import utils/[fixtures, waiting]
+import utils/[fixtures, records, waiting]
 
 type
   Step = object
@@ -42,28 +45,37 @@ type
 
 func centre(r: Rect): Vec2 = vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y + r.size.y / 2))
 
+proc seed(config: string; size: int64; quick: uint64; name, path: string; seen: Time;
+    edits: EditLists): ContentId =
+  ## A content of `size` bytes seen at `path` at `seen`, with `edits`, written to the records
+  ## database of `config` (made when there is none).
+  createDir(config / RecordsFolder)
+  var conn = open(recordsFileIn(config), RecordsAppId, Migrations, dmReadWrite)
+  try:
+    conn.writing ch:
+      result = conn.upsertContent(ch, size, quick, none(uint64), 0, nsOf(seen))
+      doAssert conn.upsertSighting(ch, result, path, name, nsOf(seen), nsOf(seen))
+      doAssert conn.writeEdits(ch, result, 0, edits.toEditsRow(nsOf(seen))).outcome == ewWritten
+  finally:
+    conn.close()
+
 proc main*() =
 
   withFixtures fx:
     let path = fx.surveySegy()
     let before = (readFile(path), getLastModificationTime(path))
     let config = fx.dir / "config"
-    let store = Store(home: config / StoreFolder)
-    createDir(store.home)
     # two entries from before: one not opened for years (its file in place),
     # one whose file is gone
     let oldFile = fx.dir / "old.sgy"
     writeFile(oldFile, newString(5000))
-    var old = FileRecord(identity: FileIdentity(size: 5000, quick: 1), name: "old.sgy",
-      path: oldFile, opened: initTime(1_577_836_800, 0))
-    old.edits.lists[teKilled] = @[1, 2]
-    old.doc = docName(old.identity, 1)
-    writeFile(store.docPath(old.doc), memoryDocument(old))
-    var gone = FileRecord(identity: FileIdentity(size: 7000, quick: 2), name: "gone.sgy",
-      path: fx.dir / "gone.sgy", opened: getTime() - initDuration(days = 2))
-    gone.edits.allReversed = true
-    gone.doc = docName(gone.identity, 1)
-    writeFile(store.docPath(gone.doc), memoryDocument(gone))
+    var oldEdits, goneEdits: EditLists
+    oldEdits.lists[teKilled] = @[1, 2]
+    goneEdits.allReversed = true
+    let oldKey = recordKey(seed(config, 5000, 1, "old.sgy", oldFile,
+      initTime(1_577_836_800, 0), oldEdits))
+    let goneKey = recordKey(seed(config, 7000, 2, "gone.sgy", fx.dir / "gone.sgy",
+      getTime() - initDuration(days = 2), goneEdits))
 
     var steps: seq[Step]
     var at = 0
@@ -116,48 +128,51 @@ proc main*() =
         f.markOf("menu." & item).size.x > 0)
       clickOn(name, "menu." & item, done)
 
-    # an entry the store gets while a confirmation is open (another file's
-    # edits written, then the store listed again, as an agent's "list file
-    # memory" does): the newest, so the rows move under the confirmation
+    # an entry the database gets while a confirmation is open (another file's edits written,
+    # then the list asked for again, as an agent's "list file memory" does): the newest, so the
+    # rows move under the confirmation
     let newerFile = fx.dir / "newer.sgy"
     writeFile(newerFile, newString(9000))
-    var newer = FileRecord(identity: FileIdentity(size: 9000, quick: 3), name: "newer.sgy",
-      path: newerFile, opened: getTime() + initDuration(hours = 1))
-    newer.edits.lists[teKilled] = @[4]
-    newer.doc = docName(newer.identity, 1)
+    var newerKey = ""
 
-    proc removal(name, button: string; goes: string; relist = false) =
+    proc stored(key: string): bool =
+      ## Whether the database holds the content named by `key`.
+      rowsIn(config).anyIt(recordKey(it.id) == key)
+
+    proc removal(name, button: string; goes: proc (): string; relist = false) =
       ## A click in the window (it acts only once focused), the button, the
-      ## confirmation naming what goes, then Remove; with `relist`, the store
-      ## listed again with an entry more while the confirmation is open.
+      ## confirmation naming what goes, then Remove; with `relist`, the list
+      ## asked for again with an entry more while the confirmation is open.
       clickOn(name & ": the window", "memory", proc (f: FrameInfo): bool = wait > 3)
       clickOn(name, button, proc (f: FrameInfo): bool =
         result = f.markOf("memory.confirm").size.x > 0 and wait > 4
-        if result and shots.len > 0 and goes == old.doc:
+        if result and shots.len > 0 and goes() == oldKey:
           doAssert f.savePng(shots / "file-memory-confirm.png"))
       step(name & ": asks first", noop, proc (f: FrameInfo): bool =
         result = wait > 3
         if result:
-          doAssert f.core.memoryList.records.len > 0 and
-            f.core.store.docPath(goes).fileExists, "the removal did not ask first")
+          doAssert f.core.memoryList.records.len > 0 and stored(goes()),
+            "the removal did not ask first")
       if relist:
         step(name & ": listed again meanwhile", proc (f: FrameInfo) =
-          writeFile(f.core.store.docPath(newer.doc), memoryDocument(newer))
+          var newer: EditLists
+          newer.lists[teKilled] = @[4]
+          newerKey = recordKey(seed(config, 9000, 3, "newer.sgy", newerFile,
+            getTime() + initDuration(hours = 1), newer))
           f.apply(Command(kind: ckFileMemory, origin: coAgent)), proc (f: FrameInfo): bool =
           f.core.memoryList.listed and not f.core.memoryList.listing and
-            f.core.memoryList.records.anyIt(it.doc == newer.doc))
+            f.core.memoryList.records.anyIt(it.doc == newerKey))
       clickOn(name & ": remove", "memory.confirm.remove", proc (f: FrameInfo): bool =
         f.markOf("memory.confirm").size.x == 0 and
-          f.core.memoryList.records.allIt(it.doc != goes))
-      step(name & ": removed from the store", noop, proc (f: FrameInfo): bool =
-        result = not fileExists(f.core.store.docPath(goes))
+          f.core.memoryList.records.allIt(it.doc != goes()))
+      step(name & ": removed from the database", noop, proc (f: FrameInfo): bool =
+        result = f.core.allWritten and not stored(goes())
         if result and relist:
-          doAssert fileExists(f.core.store.docPath(gone.doc)) and
-            fileExists(f.core.store.docPath(newer.doc)),
+          doAssert stored(goneKey) and stored(newerKey),
             "the confirmation removed another entry than the one it named")
 
     step("shown", noop, proc (f: FrameInfo): bool =
-      f.panel.laidOut and f.core.sessions.len == 1 and f.core.remembering(path).known)
+      f.panel.laidOut and f.core.sessions.len == 1 and f.core.decided(path))
     var q: Vec2
     step("the plot takes the keys", proc (f: FrameInfo) =
       q = f.pointAt(killed)
@@ -181,9 +196,9 @@ proc main*() =
       f.markOf("menu.Undo").size.x == 0)
     menu("Edit > Undo", "Edit", "Undo", proc (f: FrameInfo): bool = not f.isKilled)
     menu("Edit > Redo", "Edit", "Redo", proc (f: FrameInfo): bool = f.isKilled)
-    step("written to the store", noop, proc (f: FrameInfo): bool =
-      f.core.remembering(path).doc.len > 0 and
-        fileExists(f.core.store.docPath(f.core.remembering(path).doc)))
+    step("written to the database", noop, proc (f: FrameInfo): bool =
+      f.core.allWritten and f.core.remembering(path).content > 0 and
+        editsAt(config, path).lists[teKilled].len == 1)
     menu("Edit > File memory...", "Edit", "File memory...", proc (f: FrameInfo): bool =
       f.markOf("memory").size.x > 0 and f.core.memoryList.listed and
         not f.core.memoryList.listing)
@@ -193,22 +208,23 @@ proc main*() =
         doAssert f.core.memoryList.records.len == 3, $f.core.memoryList.records.len
         doAssert f.core.memoryList.records[0].path == path, "the newest opened is not first"
         if shots.len > 0: doAssert f.savePng(shots / "file-memory.png"))
-    removal("Remove those not opened for 90 days", "memory.old", old.doc, relist = true)
-    removal("Remove the gone", "memory.gone", gone.doc)
+    removal("Remove those not opened for 90 days", "memory.old", (proc (): string = oldKey),
+      relist = true)
+    removal("Remove the gone", "memory.gone", (proc (): string = goneKey))
     clickOn("the newer, selected", "memory.row.0", proc (f: FrameInfo): bool = wait > 3)
-    removal("Remove the newer, selected", "memory.remove", newer.doc)
+    removal("Remove the newer, selected", "memory.remove", (proc (): string = newerKey))
     clickOn("the file shown, selected", "memory.row.0", proc (f: FrameInfo): bool = wait > 3)
     var shownDoc = ""
     step("its entry", noop, proc (f: FrameInfo): bool =
-      shownDoc = f.core.remembering(path).doc
-      shownDoc.len > 0)
+      shownDoc = recordKey(ContentId(f.core.remembering(path).content))
+      f.core.remembering(path).content > 0)
     clickOn("Remove: the window", "memory", proc (f: FrameInfo): bool = wait > 3)
     clickOn("Remove", "memory.remove", proc (f: FrameInfo): bool =
       f.markOf("memory.confirm").size.x > 0)
     clickOn("Remove: confirmed", "memory.confirm.remove", proc (f: FrameInfo): bool =
-      not f.isKilled and f.core.remembering(path).doc.len == 0)
+      not f.isKilled and f.core.remembering(path).content == 0)
     step("its entry removed", noop, proc (f: FrameInfo): bool =
-      not fileExists(f.core.store.docPath(shownDoc)))
+      f.core.allWritten and not stored(shownDoc))
     step("Messages says so", noop, proc (f: FrameInfo): bool =
       var said: seq[string]
       for m in f.messages:

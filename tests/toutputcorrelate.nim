@@ -58,6 +58,7 @@ import parseSEG/model/traceindex
 import processSEG
 import viewSEG/core/[correlatejobs, cutfile, edits, filememory, jobs, outputbatch, outputjobs,
   processing, references, session]
+import viewSEG/core/records/storethread
 import utils/waiting
 
 const
@@ -1186,7 +1187,7 @@ proc main*() =
       spanMs: float64(SweepLen) * DtMs))))
     let jobs = initJobs()
     let sink = BatchSink()
-    let id = jobs.submit(outputBatchSpec(ask), outputBatchWork(ask, Store(), @[], sink))
+    let id = jobs.submit(outputBatchSpec(ask), outputBatchWork(ask, RecordsAccess(), @[], sink))
     doAssert waitUntil(state(jobs, id) in {jsDone, jsFailed, jsCancelled})
     doAssert state(jobs, id) == jsDone, jobs.info(id).get.error
     let done = sink.result

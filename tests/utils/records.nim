@@ -3,8 +3,8 @@
 ## connection of its own (read-only, beside the run's store thread), and the waits on where an
 ## opened file stands (`RecordState`).
 
-import std/[options, os, tables]
-import viewSEG/core/[edits, filememory, state, treatas]
+import std/[options, os, tables, times]
+import viewSEG/core/[edits, filememory, identity, state, treatas]
 import viewSEG/core/store/db
 import viewSEG/core/records/[queries, schema]
 
@@ -104,3 +104,23 @@ proc dumpRows*(config: string): string =
     result.add $r.id & " size " & $r.size & " full " & $r.full.isSome & " edits " &
       keptWords(r.listsOf) & " treat " & $r.treatOf.isSet & " at " &
       $sightings.getOrDefault(int64(r.id)) & "\n"
+
+proc seedContentWithChoice*(config: string; id: FileIdentity; at: string; seen: Time;
+    full: Option[uint64]; treat = TreatAs(); edits = EditLists()): ContentId =
+  ## A content of the size and ends of `id`, seen at `at` at `seen`, with what the user forced
+  ## (`treat`) and `edits` when they are not empty, put in the records database of `config`
+  ## (made when there is none) before a run.
+  createDir(config / RecordsFolder)
+  var conn = open(recordsFileIn(config), RecordsAppId, Migrations, dmReadWrite)
+  try:
+    conn.writing ch:
+      result = conn.upsertContent(ch, id.size, id.quick, full, 0, nsOf(seen))
+      doAssert conn.upsertSighting(ch, result, at, at.extractFilename, nsOf(seen), nsOf(seen))
+      for part in TreatPart:
+        if partValue(treat, part).isSome:
+          doAssert conn.setTreatPart(ch, result, part, partValue(treat, part), nsOf(seen))
+      if not edits.isEmpty:
+        doAssert conn.writeEdits(ch, result, 0, edits.toEditsRow(nsOf(seen))).outcome ==
+          ewWritten
+  finally:
+    conn.close()

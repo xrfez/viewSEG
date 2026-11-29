@@ -3,9 +3,8 @@
 ## keep their order; a prune keeps the newest names and the file it spares;
 ## a file that cannot be written is said once, through the inbox; a named
 ## pipe is never read; `stop` writes what was left; two writes under a
-## name no file has (two backups asked for under one name) are both kept;
-## the store's temporary files a write cut short left are removed at the
-## start, only those. `AppState` writes each
+## name no file has (two backups asked for under one name) are both kept.
+## `AppState` writes each
 ## log entry to this run's
 ## session log, one line each, the entries logged before `logTo` first,
 ## prunes the old session logs, and writes the last entries at shutdown.
@@ -28,8 +27,7 @@
 ## newest-only rule of `leave`), `freshNeverDropped` found "a backup was
 ## dropped: @["second"]" (the cause of `tsettings`'s `twoResetsKeepBoth`
 ## failing about one run in nine under load: one backup, the settings before
-## the first reset lost); with no sweep at the start, "a temporary file a
-## write cut short left stays". On a slow disk at the quit (`slowDiskAtTheQuit`):
+## the first reset lost). On a slow disk at the quit (`slowDiskAtTheQuit`):
 ## with the disk thread waited for no longer than the other threads (0.8 s),
 ## "4 of the 8 named layouts written"; and with the settings and the layout
 ## not handed first either, settings.nif was not there. With every write
@@ -40,8 +38,7 @@
 ## not written behind a write held before the quit".
 
 import std/[monotimes, options, os, sequtils, strutils, times]
-import viewSEG/core/[diskio, filememory, identity, inbox, layouts, log, nif, persist, state,
-  treatas, recordingkind]
+import viewSEG/core/[diskio, inbox, layouts, log, nif, persist, state]
 import utils/[faultyfs, waiting]
 when not defined(windows):
   from std/posix import nil
@@ -130,40 +127,6 @@ proc main*() =
     else:
       doAssert readFile(name) == "someone else's"
     doAssert box.warnings.len == 0
-    d.stop()
-    let doc = docName(FileIdentity(size: 10, quick: 7), 1)
-    doAssert isLeftover(doc & ".123.tmp") and isLeftover(doc & ".123.4.tmp")
-    doAssert not isLeftover(doc & ".x.tmp") and not isLeftover("other.123.4.tmp")
-
-  block moveTreatNeedsTheFirstWrite:
-    # a choice moved from one document to another leaves the first only once the second holds
-    # it: a second that cannot be written leaves the first as it was
-    let box = initInbox()
-    var d = newDiskIo(box.poster)
-    let id = FileIdentity(size: 10, quick: 7)
-    let when0 = getTime()
-    let force = TreatAs(kind: some rkReceiverContinuous)
-    let other = tmp / "move" / "other.nim"
-    var rec = FileRecord(identity: id, name: "f.sgd", path: "/f.sgd", opened: when0,
-      modified: when0, treat: force)
-    createDir(tmp / "move")
-    writeFile(other, memoryDocument(rec))
-    writeFile(tmp / "move" / "afile", "x") # (a folder under a file cannot be made)
-    var bare = rec
-    bare.treat = TreatAs()
-    d.moveTreat(tmp / "move" / "afile" / "taken.nim", rec, {tpKind}, other, bare, {tpKind},
-      "what is remembered", NoDoc, NoDoc)
-    d.flush()
-    var problems: seq[string]
-    doAssert fileExists(other) and readMemoryFile(other, problems).treat == force,
-      "the force left a document " &
-      "that its taker could not write"
-    d.moveTreat(tmp / "move" / "taken.nim", rec, {tpKind}, other, bare, {tpKind},
-      "what is remembered", NoDoc, NoDoc)
-    d.flush()
-    doAssert readMemoryFile(tmp / "move" / "taken.nim", problems).treat == force
-    doAssert not fileExists(other) or not readMemoryFile(other, problems).treat.isSet,
-      "the force stayed in the document it moved from"
     d.stop()
 
   block burst:
@@ -435,30 +398,6 @@ proc main*() =
     doAssert waitUntil(hung() == 0)
     echo "tdiskio: with the disk thread held on a share, the settings written; the quit took ",
       took.inMilliseconds, " ms"
-
-  block leftoverTemporaryFiles:
-    # the temporary files of the store's documents that a write cut short
-    # left (a kill between the write and the rename) go at the start; one
-    # written since the program started (another viewSEG's, in flight), a
-    # file of another name, and one outside the store's folder stay
-    let config = tmp / "sweep"
-    let store = config / StoreFolder
-    createDir(store)
-    let id = FileIdentity(size: 123_456, quick: 0x1234_5678_9abc_def0'u64)
-    let old = store / docName(id, 1) & ".4242.tmp"
-    let fresh = store / docName(id, 2) & ".4243.tmp"
-    let notOurs = store / "notes.4242.tmp"
-    let outside = config / docName(id, 1) & ".4242.tmp"
-    for f in [old, fresh, notOurs, outside]: writeFile(f, "x")
-    let hourAgo = getTime() - initDuration(hours = 1)
-    for f in [old, notOurs, outside]: setLastModificationTime(f, hourAgo)
-    var st = initAppState()
-    st.rememberFilesIn(config)
-    st.flushFiles()
-    doAssert not fileExists(old), "a temporary file a write cut short left stays"
-    doAssert fileExists(fresh), "a temporary file written since the start was removed"
-    doAssert fileExists(notOurs) and fileExists(outside), "another file was removed"
-    st.shutdown()
 
   block entryWithLocation:
     var e = LogEntry(time: getTime(), severity: sevWarning, source: "a.sgy", text: "short",

@@ -2368,8 +2368,8 @@ proc writeEdits(state: var AppState; c: ContentId; key, path: string; atQuit: bo
     b.savedRev = e.keptRevision # (no row, and nothing to keep: none is made)
   elif e.keptRevision != b.savedRev and (not busy or (atQuit and e.keptRevision != b.sentRev)):
     let expected = if busy: b.revision + 1 else: b.revision
-    let id = state.sendRecords(@[editsOp(c, expected, toEditsRow(e.kept, nsOf(getTime())))],
-      rwEdits, c, path)
+    let id = state.sendRecords(@[editsOp(c, expected, e.kept, nsOf(getTime()))], rwEdits, c,
+      path) # (made into a row on the store thread)
     if id != NoRequest:
       (b.writing, b.sent, b.sentRev) = (id, e.kept, e.keptRevision)
 

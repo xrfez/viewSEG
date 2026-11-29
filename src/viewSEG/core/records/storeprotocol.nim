@@ -9,7 +9,7 @@
 
 import std/options
 import ../store/db
-import ../treatas
+import ../[edits, treatas]
 import ./queries
 
 type
@@ -66,6 +66,10 @@ type
     id*: ContentId ## all but `wkContent`, `wkPause`
     expected*: int64 ## `wkEdits`: the revision the caller read (0: no row)
     row*: EditsRow ## `wkEdits`
+    lists*: EditLists
+      ## `wkEdits` with `encode`: the edits, made into `row` on the store thread
+      ## (`toEditsRow`: a list of a million traces is a third of a second's work)
+    encode*: bool ## `wkEdits`: `row` is made from `lists` and `row.changedAt`
     part*: TreatPart ## `wkTreat`
     value*: Option[string] ## `wkTreat`: none is automatic
     path*, name*: string ## `wkSighting`, `wkContent`
@@ -157,6 +161,11 @@ func isBulk*(k: RequestKind): bool =
 
 func editsOp*(id: ContentId; expected: int64; row: EditsRow): WriteOp =
   WriteOp(kind: wkEdits, id: id, expected: expected, row: row)
+
+func editsOp*(id: ContentId; expected: int64; lists: sink EditLists; changedAt: int64): WriteOp =
+  ## `editsOp` of `lists`, made into a row on the store thread, not the caller's.
+  WriteOp(kind: wkEdits, id: id, expected: expected, lists: lists, encode: true,
+    row: EditsRow(changedAt: changedAt))
 
 func treatOp*(id: ContentId; part: TreatPart; value: Option[string]; now: int64): WriteOp =
   WriteOp(kind: wkTreat, id: id, part: part, value: value, now: now)
