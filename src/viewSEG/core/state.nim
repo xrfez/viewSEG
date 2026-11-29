@@ -3147,7 +3147,7 @@ func joinedOf*(state: AppState; session: SessionId): int =
     if state.joins[i].session == session: return i
   -1
 
-func geometryUnitsOf(state: AppState; i: int): GeometryUnits =
+func geometryUnitsOf*(state: AppState; i: int): GeometryUnits =
   ## Whether the offsets and the coordinates of open file `sessions[i]` are lengths of one
   ## unit, so its geometry can be checked (`core/geometryqc`): the units its join confirmed
   ## (the survey's when the join replaced the coordinates and the offsets with them),

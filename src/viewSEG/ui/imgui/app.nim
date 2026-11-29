@@ -42,7 +42,7 @@ import asserts # before imguin: Nim keys its cache of imguin's C++ objects on th
 import sdl3_nim
 import imguin/[cimgui, impl_sdl3, impl_opengl]
 import imguin/glad/gl
-import ../../core/[filesystem, geometry, leapfile, ofile, readout, screens, state, watchdog]
+import ../../core/[filesystem, geometry, leapfile, ofile, pickstrip, readout, screens, state, watchdog]
 from ../../core/vibfolderqc import FolderRow
 from ../../core/editmarks import shiftWords
 import ../../platform/[paths, trayguard, trayhost]
@@ -1992,6 +1992,43 @@ proc shoot(ui: var Ui; target: string): Shot =
     pixels = readRegion(fh.int, x0, y0, w, h)
   Shot(pixels: move pixels, width: w, height: h)
 
+proc shootStrip(ui: var Ui; panel: PanelId; ask: StripAsk; region: var PixelRect): Shot =
+  ## The pixels of the part `ask` covers of the plot of `panel` (the Seismic window's, or
+  ## the Aux window's), as this frame drew it with the first-break marks in it: the plot's
+  ## rectangle is the one its marks name, the view the one it was drawn for.
+  let main = panel == MainPanel
+  let k = ui.core.findPanel(panel)
+  let aux = ui.core.auxIndex
+  let window = if main: "Seismic" else: "Aux"
+  if k < 0 or ui.core.panels[k].layers.len == 0 or (not main and (aux < 0 or aux != k)):
+    return Shot(error: "no window shows panel " & $int(panel))
+  template tp: untyped = (if main: ui.trace else: ui.auxTrace)
+  if not tp.plotShown:
+    return Shot(error: "the " & window & " window shows no picture of traces now")
+  var plot = Rect()
+  for (n, m) in ui.marks:
+    if n == (if main: "plot.data" else: "aux.data"): plot = m
+  if plot.size.x < 1 or plot.size.y < 1:
+    return Shot(error: "the " & window & " window's plot is not on screen")
+  region = stripRect(tp.drawnView, ui.core.panels[k].layers[0].display.turn, plot, ask)
+  if region.isEmpty:
+    return Shot(error: "the strip lies outside what the plot shows now (traces " &
+      $ask.firstPos & " to " & $ask.lastPos & " in positions, " & $ask.loMs & " to " &
+      $ask.hiMs & " ms): change its view (command view) to show it")
+  var fw, fh: cint
+  discard SDL_GetWindowSizeInPixels(ui.window, addr fw, addr fh)
+  region.x = clamp(region.x, 0, fw.int)
+  region.y = clamp(region.y, 0, fh.int)
+  region.w = min(region.w, fw.int - region.x)
+  region.h = min(region.h, fh.int - region.y)
+  if region.isEmpty: return Shot(error: "the strip is outside the main window")
+  Shot(pixels: readRegion(fh.int, region.x, region.y, region.w, region.h), width: region.w,
+    height: region.h)
+
+proc stripShot*(frame: FrameInfo; panel: PanelId; ask: StripAsk; region: var PixelRect): Shot =
+  ## What an agent's strip picture of `panel` gets, as this frame drew it (tests).
+  frame.ui[].shootStrip(panel, ask, region)
+
 proc screenshot*(frame: FrameInfo; target: string): Shot =
   ## What an agent's screenshot of `target` gets, as this frame drew it (tests).
   frame.ui[].shoot(target)
@@ -2024,8 +2061,12 @@ proc frontendOf(ui: ptr Ui; minimized: bool): Frontend =
   if minimized:
     result.shoot = proc (target: string): Shot =
       Shot(error: "the window is minimized")
+    result.shootStrip = proc (panel: PanelId; ask: StripAsk; region: var PixelRect): Shot =
+      Shot(error: "the window is minimized")
   else:
     result.shoot = proc (target: string): Shot = ui[].shoot(target)
+    result.shootStrip = proc (panel: PanelId; ask: StripAsk; region: var PixelRect): Shot =
+      ui[].shootStrip(panel, ask, region)
 
 proc frontend*(frame: FrameInfo): Frontend =
   ## What agent control gets of this frontend, as this frame drew it (tests).
