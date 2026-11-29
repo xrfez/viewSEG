@@ -108,6 +108,9 @@ type
     leave: set[TreatPart] ## ... the parts taken from it
     srcStamp: DocStamp ## ... its stamp as this run last read it
     first: bool ## left before the tasks waiting (after those left so before it)
+    report: SavedDoc ## a replace: which document it is, reported as written or failed (`mkSaved`)
+    revision: int ## ... and the revision of it that this write holds
+    serial: int ## ... and which handing of the document it is (told back, to tell old from new)
 
   DiskObj = object
     lock: Lock
@@ -139,6 +142,11 @@ type
     log: File      ## the file appended to last; nil for none
     logPath: string
     failed: string ## the file an append failed on last; "" for none
+    cur: SavedDoc  ## the reported document being written; `sdNone` for none
+    curFirst: bool ## ... it is a quit's write: its warning is always said
+    lastWarn: array[SavedDoc, string]
+      ## per reported document, the warning said last for it, until it is written: the same
+      ## warning again (a retry that fails as before) is not said again
     written: Table[string, tuple[stamp: DocStamp; edits: EditLists; treat: TreatAs]]
       ## the documents of the store written (or removed) here: their stamp
       ## after it, and the edits and the `treat` they held
@@ -158,7 +166,11 @@ proc say(w: Writer; severity: Severity; text: string) =
   w.d.poster.post Msg(job: NoJob, kind: mkLog, entry: LogEntry(time: getTime(),
     severity: severity, source: "files", text: text))
 
-proc warn(w: Writer; text: string) = w.say(sevWarning, text)
+proc warn(w: var Writer; text: string) =
+  if w.cur != sdNone:
+    if text == w.lastWarn[w.cur] and not w.curFirst: return
+    w.lastWarn[w.cur] = text
+  w.say(sevWarning, text)
 
 proc body(t: Task): string =
   ## What `t` writes: its text (or its record's document), then its log
@@ -300,6 +312,18 @@ proc replaceFile(w: var Writer; t: Task): bool {.discardable.} =
       msg.add " "
       msg.add t.failNote
     w.warn(msg)
+
+proc replaceReporting(w: var Writer; t: Task) =
+  ## `replaceFile`, and for a reported document (`t.report`) says how it ended. A write that
+  ## fails again for the same cause (a retry) does not repeat the warning, except at the
+  ## quit (`t.first`), which must tell it; another cause is said.
+  (w.cur, w.curFirst) = (t.report, t.first)
+  let ok = w.replaceFile(t)
+  w.cur = sdNone
+  if t.report != sdNone:
+    if ok: w.lastWarn[t.report] = ""
+    w.d.poster.post Msg(job: NoJob, kind: mkSaved, outcomeDoc: t.report,
+      outcomeRev: t.revision, outcomeSerial: t.serial, outcomeOk: ok)
 
 proc closeLog(w: var Writer) =
   if w.log != nil:
@@ -539,7 +563,7 @@ proc run(d: ptr DiskObj) {.thread.} =
     d.take(t)
     case t.kind
     of tkAppend: w.appendTo(t)
-    of tkReplace: w.replaceFile(t)
+    of tkReplace: w.replaceReporting(t)
     of tkPrune: w.pruneDir(t)
     of tkRead: w.readFor(t)
     of tkRemove: w.removeFor(t)
@@ -585,7 +609,7 @@ proc rescue(d: ptr DiskObj) {.thread.} =
     if not d.knows(t): look(t)
     withLock d.lock:
       d.helperAnswering = true
-    w.replaceFile(t) # (only replaces are left first)
+    w.replaceReporting(t) # (only replaces are left first)
     d.answeredIn(t)
     withLock d.lock:
       d.helperBusy = false
@@ -728,7 +752,8 @@ proc leave(x: DiskIo; t: sink Task) =
     signal(x.p.changed)
 
 proc replace*(x: DiskIo; path: string; text: sink string; what: string; done = "";
-    entries: sink seq[LogEntry] = @[]; fresh = false; first = false; failNote = "") =
+    entries: sink seq[LogEntry] = @[]; fresh = false; first = false; failNote = "";
+    report = sdNone; revision = 0; serial = 0) =
   ## Writes `text`, then each of `entries` as a line (`fileLine`), to `path`
   ## atomically, soon (the module documentation); `what` names the document
   ## in a message ("the settings"), and `done`, when not "", is logged once
@@ -736,10 +761,12 @@ proc replace*(x: DiskIo; path: string; text: sink string; what: string; done = "
   ## no file has (`path`, or `-2`, `-3` ... before its extension), and
   ## `done` is followed by that path and a full stop. With `first`, before
   ## what waits to be written. `failNote`, when not "", ends the warning if
-  ## the save fails.
+  ## the save fails. With a `report`, how the write ended comes back as an `mkSaved` message
+  ## with `revision` and `serial`; the same warning again for it is not said again.
   if x.p != nil:
     x.leave Task(kind: tkReplace, path: path, text: text, what: what, done: done,
-      entries: entries, fresh: fresh, first: first, failNote: failNote)
+      entries: entries, fresh: fresh, first: first, failNote: failNote, report: report,
+      revision: revision, serial: serial)
 
 proc replace*(x: DiskIo; path: string; record: sink FileRecord; what: string) =
   ## Writes `record`'s document (`memoryDocument`, made on the disk thread:

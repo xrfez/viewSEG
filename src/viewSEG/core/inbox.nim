@@ -56,6 +56,9 @@ type
     mkMemoryMerged
       ## a document of what is remembered that another program (a second
       ## viewSEG) changed since this run read or wrote it: written merged
+    mkSaved
+      ## whether the disk thread wrote a document the program keeps (the settings, the window
+      ## layout, the project's file), and which revision of it
     mkEditsList ## a file's list of edits, as the text of the file it is exported to
     mkEditsRead ## a file's list of edits the user imports, read
     mkSpectrum ## a spectrum window's spectrum, from the spectrum reader
@@ -77,6 +80,13 @@ type
     ucFailed = "failed" ## its drive went away or fails (an I/O error)
     ucCutShort = "cut short" ## it is shorter than when it was opened
     ucStopped = "stopped" ## the user stopped waiting for its drive
+
+  SavedDoc* = enum
+    ## The documents whose save the disk thread reports (`mkSaved`).
+    sdNone   ## none: not reported
+    sdSettings
+    sdLayout ## the window layout (the project's while one is open)
+    sdProject
 
   ReadPurpose* = enum
     ## What a document is read for.
@@ -319,6 +329,11 @@ type
       lookedFolder*: string ## the folder looked in
       looked*: seq[tuple[doc: string; gone, unreached: bool]]
         ## each document of a file last seen there, and where it stands
+    of mkSaved:
+      outcomeDoc*: SavedDoc ## the document
+      outcomeRev*: int ## the revision the save was handed with
+      outcomeSerial*: int ## which handing of the document it was (`SaveTrack.serial`)
+      outcomeOk*: bool ## it was written
     of mkEditsList:
       listText*: string ## the text to write
       listDest*: string ## the file to write it to
