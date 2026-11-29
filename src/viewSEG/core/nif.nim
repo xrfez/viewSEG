@@ -204,12 +204,16 @@ proc add*(w: var NifWriter; n: NifNode) =
   of nkTree:
     if isNifIdent(n.tag): w.open n.tag
     else: # no tag, or a directive's: as it was read
+      assert n.tag.len == 0 or n.tag[0] == '.' and (n.tag.len == 1 or isNifIdent(n.tag[1 .. ^1])),
+        "a tree's tag is \"\", \".\", \".name\" or a name, as `parseNif` reads it: " & n.tag
       if w.depth <= w.breakDepth:
         w.text.add '\n'
         w.text.add repeat(' ', w.depth)
       else: w.separate()
       w.text.add '('
       w.text.add n.tag
+      # `( a)`: a first child that is a word would read as the tag without the blank
+      if n.tag.len == 0 and n.kids.len > 0 and n.kids[0].kind == nkIdent: w.text.add ' '
       w.opened
     for k in n.kids: w.add k
     w.close

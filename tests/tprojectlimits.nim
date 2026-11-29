@@ -264,7 +264,7 @@ proc main*() =
       seed = seed * 1664525'u32 + 1013904223'u32
       int((seed shr 8) mod uint32(n))
     proc randomNode(depth: int): NifNode =
-      case next(if depth > 3: 5 else: 6)
+      case next(if depth > 3: 5 else: 7)
       of 0: result = NifNode(kind: nkInt, intVal: int64(next(1000)) - 500)
       of 1: result = NifNode(kind: nkFloat, floatVal: float64(next(100000)) / 7.0)
       of 2: result = NifNode(kind: nkIdent, text: "word" & $next(50))
@@ -272,9 +272,13 @@ proc main*() =
         var t = ""
         for i in 0 ..< next(12): t.add char(next(256)) # any byte, quotes and brackets too
         result = NifNode(kind: nkString, text: t)
-      else:
+      of 5:
         result = NifNode(kind: nkTree, tag: "t" & $next(9))
         for i in 0 ..< next(4): result.kids.add randomNode(depth + 1)
+      else: # a tree with no tag, or a directive's, as `( a)` is read
+        result = NifNode(kind: nkTree, tag: ["", ".", ".d"][next(3)])
+        if next(2) == 0: result.kids.add NifNode(kind: nkIdent, text: "a" & $next(5))
+        for i in 0 ..< next(3): result.kids.add randomNode(depth + 1)
     proc chain(depth: int): NifNode =
       result = NifNode(kind: nkTree, tag: "c")
       for i in 1 ..< depth: result = NifNode(kind: nkTree, tag: "c", kids: @[result])
@@ -297,6 +301,27 @@ proc main*() =
     w.add chain(MaxNifDepth + 1)
     doAssert w.exceeded == nlDepth
     doAssert initNifWriter().exceeded == nlNone
+
+  block raw_trees:
+    # a tree with no tag reads back as it was: read, write, read
+    for text in ["( a)", "()", "( \"s\")", "( 1)", "(( a) ( b))", "( a ( b ( c)))", "(a ( b))",
+        "(.d ( x))", "( 1.5 a)"]:
+      let first = parseNif("(.nif27)\n" & text, "x")
+      var w = initNifWriter()
+      for n in first[1 ..< first.len]: w.add n
+      let again = parseNif(w.finish, "x")
+      doAssert again[2 ..< again.len] == first[1 ..< first.len], text & " after a write"
+      let (why, nodes) = nifProblem("(.nif27)\n" & text, "x")
+      doAssert why.len == 0
+      doAssert w.nodes - 3 == nodes - 1, text & ": the writer counts " & $w.nodes
+    # a tag that is not a name is refused by the writer, not written as another shape
+    var w = initNifWriter()
+    var bad = false
+    try:
+      w.add NifNode(kind: nkTree, tag: "9tag")
+    except AssertionDefect:
+      bad = true
+    doAssert bad, "a tag that does not start as a name is not written"
 
   block checked_document:
     # the writer's answer is the walk's and the reader's, for a document written whole
@@ -378,14 +403,16 @@ proc main*() =
     checkEdge("plain rule bytes", true, false, "", rkReversed)
     checkEdge("filter rule bytes", true, false, "", rkFilter)
     checkEdge("filter rule nodes", false, false, "", rkFilter)
-    # the document that does not save already is not made worse by an add the user must undo
+    # a document that does not save already: an add that makes it larger is refused, one that
+    # leaves it as it is is taken
     var over = ProjectDoc(name: "Over")
     over.later.add NifNode(kind: nkTree, tag: "filler",
       kids: @[NifNode(kind: nkString, text: "y".repeat(MaxNifBytes))])
     var one: StationMoves
     one.add worstMove(1, "n")
-    doAssert not over.fitsDocument(one, over.traceRules) and not over.breaksDocument(one,
-      over.traceRules)
+    doAssert not over.fitsDocument(one, over.traceRules)
+    doAssert over.breaksDocument(one, over.traceRules), "larger: refused"
+    doAssert not over.breaksDocument(over.stationMoves, over.traceRules), "the same: taken"
 
   block the_two_that_were_wrong:
     # 6000 moves whose notes are quotes (each quote is three bytes in the file): the document
@@ -428,6 +455,36 @@ proc main*() =
     tight.stationMoves = longer
     let (_, problem) = projectDocumentChecked(tight)
     doAssert "larger than 4 MB" in problem, "the save refuses the lengthened entry"
+
+  block over_the_limit_at_the_click:
+    withFixtures fx:
+      # a project already too large (through a list the click does not check): an add that
+      # makes it larger is refused, a replacement that shrinks it and a removal are taken
+      let each = "\"".repeat(200)
+      var moves: StationMoves
+      for i in 0 ..< 7000: moves.add(move(i, each), high(int))
+      doAssert projectDocumentProblem(projectDocument(ProjectDoc(name: "",
+        stationMoves: moves))).len > 0, "the setup is over the limit"
+      var st = initAppState()
+      st.setStationMoves moves
+      proc commandFor(i: int; note: string; forget = false): Command =
+        Command(kind: ckStationMove, moveLine: float64(1 + i div 1000),
+          movePoint: float64(i mod 1000), moveIndex: 1, moveHasFrom: true,
+          moveFrom: 1.7e9 + float64(i), moveX: 1234567.25 + float64(i), moveY: 7654321.5,
+          moveNote: note, moveForget: forget)
+      st.apply commandFor(900_000, "n") # a new move
+      doAssert st.project.doc.stationMoves.len == 7000, "a growing add is refused"
+      doAssert st.log.anyIt("too large to hold more station moves" in it.text)
+      st.apply commandFor(5, "\"".repeat(256)) # a longer note
+      doAssert st.project.doc.stationMoves.anyIt(it.note.len == 200 and it.fromTime ==
+        some(1.7e9 + 5.0)), "a growing replacement is refused"
+      st.apply commandFor(5, "\"".repeat(50)) # a shorter note
+      doAssert st.project.doc.stationMoves.anyIt(it.note.len == 50), "a shrinking one is taken"
+      st.apply commandFor(6, each) # the same size
+      doAssert st.project.doc.stationMoves.len == 7000
+      st.apply commandFor(7, "", forget = true)
+      doAssert st.project.doc.stationMoves.len == 6999, "a removal is taken"
+      st.shutdown()
 
   block the_click:
     withFixtures fx:

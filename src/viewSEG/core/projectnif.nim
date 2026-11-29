@@ -702,11 +702,16 @@ proc fitsDocument*(d: ProjectDoc; moves: StationMoves; rules: TraceRules): bool 
   writeProject(d, moves, rules).exceeded == nlNone
 
 proc breaksDocument*(d: ProjectDoc; moves: StationMoves; rules: TraceRules): bool =
-  ## Whether putting `moves` and `rules` into `d` makes a document that saved no longer save:
-  ## the answer the commands that add a move or a rule ask, so the user is told at the click.
-  ## A document that did not save already is not made worse by this: the user must remove
-  ## something, and may replace or remove whatever helps.
-  not d.fitsDocument(moves, rules) and d.fitsDocument(d.stationMoves, d.traceRules)
+  ## Whether putting `moves` and `rules` into `d` is to be refused at the click: the document
+  ## with them cannot be saved and the add is what makes it so, or the document did not save
+  ## already and this makes it larger (in bytes or in nodes). An add or a replacement that
+  ## leaves a document that does not save the same size or smaller is taken, so the user can
+  ## work back to a document that saves; removals are never asked.
+  let with = writeProject(d, moves, rules)
+  if with.exceeded == nlNone: return false
+  let now = writeProject(d, d.stationMoves, d.traceRules)
+  if now.exceeded == nlNone: return true
+  with.bytes > now.bytes or with.nodes > now.nodes
 
 # ----------------------------------------------------------------- reading --
 
