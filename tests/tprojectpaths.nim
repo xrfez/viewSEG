@@ -95,14 +95,14 @@ proc main*() =
           JoinFile(path: survey.x, kind: jkSps)])
         doAssert st.settle(st.project.survey == srLoaded and st.project.doc.hasStore),
           $st.project.survey & " " & st.project.surveyNote
-        doAssert st.project.doc.survey.len == 3
+        doAssert st.project.doc.survey.len == 4
         st.flushFiles()
         st.shutdown()
         var again = initAppState()
         again.rememberFilesIn(config)
         again.apply Command(kind: ckOpenProject, projectPath: job)
         doAssert again.settle(again.inProject and again.project.survey in {srLoaded, srFailed})
-        doAssert again.project.doc.survey.len == 3, "a survey file was dropped: " &
+        doAssert again.project.doc.survey.len == 4, "a survey file was dropped: " &
           $again.project.doc.survey.len
         again.flushFiles()
         again.shutdown()

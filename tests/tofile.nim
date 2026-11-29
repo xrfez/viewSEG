@@ -1,11 +1,11 @@
 ## The O file made from the imported survey's X records (`core/ofile`,
-## `ckGenerateOFile`): the O records equal parseSEG's `receiverRelations`,
+## `autoOWork`): the O records equal parseSEG's `receiverRelations`,
 ## written in the X file's revision with its H records, and read back they
 ## give the pairs of source and receiver stations the X records gave, none
 ## lost and none made up (samples/land, samples/obn, samples/vibroseis, with
 ## and without several channels per station). The job: a cancel leaves no
 ## file, a folder that cannot be made fails with the reason, an existing file
-## is replaced whole, a survey file or an open file is refused. A receiver
+## is replaced whole. A receiver
 ## gather is checked by Missing traces the same against the O file as
 ## against the X records it was made from, and the O file loaded with its X
 ## file gives every receiver the X records' sources. Several X files give what
@@ -16,9 +16,7 @@
 ##
 ## Seen to fail: with the last O record left out of the file, "not the library's"
 ## (land, by the record count); with the H records left out, "H records differ"; with a cancel not
-## checked before the write, "a cancelled job wrote the file"; with the
-## refusal left out, "the X file was overwritten"; with only the names compared, "the file
-## behind a link is not refused". With the pairs of an earlier file left out of a later
+## checked before the write, "a cancelled job wrote the file". With the pairs of an earlier file left out of a later
 ## one, "a pair two files give is not two traces: 9" and "the reshoot on day 2 is lost: 9
 ## pairs"; with the components counted by the first file's setting, "components: 0 with the
 ## one-component file first"; with a receiver's traces cut into further gathers, "a
@@ -70,13 +68,20 @@ proc cancelAtWrite(id: JobId; phase: string; back: bool) {.nimcall, gcsafe, rais
   if not back and phase == "Writing": discard lane.cancel(id)
 
 proc runOFile(g: ref SurveyGeometry; source, dest: string):
-    tuple[st: JobState; sink: OFileSink] =
+    tuple[st: JobState; sink: AutoOSink] =
+  ## The job that makes the O file of `g` and writes it to `dest`; a reason the file was not
+  ## made or written is `sink.summary.error`.
   lane = initJobs()
-  let sink = OFileSink(sources: @[source], dest: dest)
-  let id = lane.submit(oFileSpec(dest), oFileWork(@[g], sink))
+  let sink = AutoOSink(sources: @[source], targets: @[dest])
+  let id = lane.submit(autoOSpec(dest.extractFilename, @[dest]), autoOWork(@[g], sink))
   doAssert waitUntil(lane.state(id) in {jsDone, jsFailed, jsCancelled}),
     "the job did not finish: " & $lane.state(id)
+  if sink.kind in {aoMemory, aoFailed} and sink.summary.error.len == 0:
+    sink.summary.error = sink.why
   (lane.state(id), sink)
+
+proc oFileSentences(s: OFileSummary; name: string; sources: openArray[string]): string =
+  autoOSentences(AutoOSink(kind: aoMade, path: "/project/" & name, summary: s), sources)
 
 proc said(st: AppState; text: string): bool =
   for e in st.log:
@@ -308,32 +313,6 @@ proc main*() =
       doAssert x.len > 0 and x == both.pairCounts(rdReceiver), "the O file's pairs are not " &
         "the X records' in " & path
 
-  block refused_targets:
-    doAssert refusedTarget("/a/x.ops", ["/a/x.ops"]).len > 0
-    doAssert refusedTarget("/a/y.ops", ["/a/x.ops"]).len == 0
-    doAssert refusedTarget("", ["/a/x.ops"]).len > 0
-
-  block symlinked_survey_file_is_refused:
-    when defined(posix):
-      let real = dir / "real"
-      createDir(real)
-      let target = real / "land.x"
-      copyFile(Surveys[0], target)
-      let bytes = readFile(target)
-      createSymlink(target, dir / "link.x")
-      doAssert refusedTarget(target, [dir / "link.x"]).len > 0,
-        "the file behind a link is not refused"
-      doAssert refusedTarget(dir / "link.x", [target]).len > 0, "a link to the X file is not refused"
-      doAssert refusedTarget(real / "other.ops", [dir / "link.x"]).len == 0
-      doAssert refusedTarget(target, [dir / "gone.x"]).len == 0, "a missing source refused a target"
-      var st = initAppState()
-      st.apply Command(kind: ckLoadSurvey, paths: @[dir / "link.x"])
-      doAssert st.settle(st.relationLayer >= 0), "the linked X file was not loaded"
-      st.apply Command(kind: ckGenerateOFile, oDest: target)
-      doAssert not st.oFileRunning and readFile(target) == bytes,
-        "the X file was overwritten through a link"
-      doAssert "own files" in st.oFileOutcome, st.oFileOutcome
-
   block full_disk_is_an_error:
     when defined(linux):
       # A file size limit stands for a full disk: the write comes up short.
@@ -375,18 +354,6 @@ proc main*() =
     doAssert back.oPairs == union, "pairs differ: " & $back.oPairs.len & " against " & $union.len
     doAssert made.summary.pairs == 12, "a pair two files give is not two traces: " &
       $made.summary.pairs
-    var st = initAppState()
-    st.apply Command(kind: ckLoadSurvey, paths: @[one, two])
-    # one X file is loaded at a time: the later in the list is the survey's
-    doAssert st.settle(st.survey.layers.len == 1 and st.relationLayer >= 0 and
-      st.jobs.active.len == 0), "no X file"
-    let dest = dir / "both.ops"
-    st.apply Command(kind: ckGenerateOFile, oDest: dest)
-    doAssert st.settle(not st.oFileRunning and st.oFileWritten.len > 0), st.oFileOutcome
-    doAssert "two.x" in st.oFileOutcome and "one.x" notin st.oFileOutcome, st.oFileOutcome
-    var file = initSurveyGeometry()
-    file.addSps(dest)
-    doAssert file.oPairs.len == 6, $file.oPairs.len
 
   block several_x_files_are_one_file:
     # Shot point 5 is shot on day 1 and again on day 2, each day's records numbered from 1:
@@ -548,31 +515,6 @@ proc main*() =
     writeFile(dir / "nohead.x", xRec(1, 1, 1, 3, 1, 3))
     doAssert readHead(dir / "nohead.x").headers.len == 0
     doAssert readHead(dir / "nohead.x").relations.len == 1
-
-  block the_command:
-    let source = dir / "cmd.x"
-    copyFile(Surveys[0], source)
-    let bytes = readFile(source)
-    var st = initAppState()
-    # No relation file: nothing to take O records from.
-    st.apply Command(kind: ckGenerateOFile, oDest: dir / "none.ops")
-    doAssert not st.oFileRunning and st.said("no X records"), "no refusal without X records"
-    st.apply Command(kind: ckLoadSurvey, paths: @[source])
-    doAssert st.settle(st.relationLayer >= 0), "the X file was not loaded"
-    st.apply Command(kind: ckGenerateOFile, oDest: "")
-    doAssert not st.oFileRunning and st.said("no file name")
-    st.apply Command(kind: ckGenerateOFile, oDest: source)
-    doAssert not st.oFileRunning and readFile(source) == bytes and
-      st.oFileOutcome.startsWith("The O file was not written") and
-      "own files" in st.oFileOutcome, "the X file was overwritten: " & st.oFileOutcome
-    let dest = dir / "cmd.ops"
-    st.apply Command(kind: ckGenerateOFile, oDest: dest)
-    doAssert st.settle(not st.oFileRunning and st.oFileWritten == canonical(dest)),
-      "no file: " & st.oFileOutcome
-    doAssert fileExists(dest) and readFile(source) == bytes
-    doAssert st.said("Wrote ") and st.said("O records to cmd.ops") and st.said("not imported"),
-      st.oFileOutcome
-    doAssert "receivers" in st.oFileOutcome and "source points" in st.oFileOutcome
 
   block missing_traces_the_same_from_x_and_from_o:
     # Three shots recorded by three receivers on line 10.

@@ -41,7 +41,7 @@ Capabilities are the rows below, each counted by the first part of its status ("
 
 | Status | parseSEG 0.22.0: capabilities | names | processSEG 0.14.1: capabilities | names |
 |---|---:|---:|---:|---:|
-| `built` | 68 (27 in part) | 240 | 52 (32 in part) | 296 |
+| `built` | 68 (26 in part) | 240 | 52 (32 in part) | 296 |
 | `internal` | 22 | 68 | 10 | 91 |
 | `planned` | 32 | 208 | 34 | 314 |
 | `to plan` | 2 | 9 | 1 | 5 |
@@ -181,7 +181,7 @@ Capabilities are the rows below, each counted by the first part of its status ("
 | Coordinates from the user's own table | `GeometryTable`, `addSource`, `addReceiver`, `applyGeometry` | Import survey from a CSV table of stations (`core/join.addCsv`: a header row naming the columns, or line, point, x, y, z; S / R per row or one role for the table), joined with `applyGeometry` | built; not applicable (`GeometryTable`: the survey's `table`, never named) |
 | Write SPS and P1 (1.0 ↔ 2.1, byte-exact) | `writeSps`, `spsText`, `encodeSps`, `writeP1`, `p1Text`, `encodeP1`, `SurveyText`, `SpsWriteOptions`, `P1WriteOptions` | Shot log window > Export SPS...: a log's source points as an SPS file, revision 1.0 or 2.1 (`spsText`, `SpsFile`); export of survey files (corrected, or in another SPS revision) to come | built (shot log source points); planned (survey files, P1) |
 | Shot log source points as an SPS file | `spsText` | internal: a shot log's source points written as SPS S records by `core/shotlogsps.nim`, until a menu exists | internal |
-| Receiver-domain relations | `receiverRelations` | The map's template box for a file of receiver gathers when only X records are loaded (made on a job); export .ops (receiver gathers) | built (the map); planned (the export) |
+| Receiver-domain relations | `receiverRelations` | The map's template box for a file of receiver gathers when only X records are loaded (made on a job); the O file of an import that brought X records and no O records (`deriveOFile`, `renderOFile`: one gather per receiver, in the X file's revision and H records), written into the project's survey folder and kept with its survey files, else kept in memory | built |
 | Preview what a geometry write would change | `geometryChanges`, `GeometryChanges`, `$` | "Write geometry…" preview step | planned |
 | Write joined geometry in place, journaled | `writeGeometry`, `GeometryFields` | Write geometry into the file (undoable) | planned |
 | Copy or convert with geometry | `copyWithGeometry`, `convertWithGeometry`, `GeometryCopy` | Save a copy with geometry; export SEG-Y with geometry | planned |
