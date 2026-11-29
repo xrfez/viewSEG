@@ -163,7 +163,10 @@ Land 2026/                  the project folder: this is what is opened
   document, so an older program keeps them and writes them back. A `crs` with neither code nor
   wkt, a value of the wrong kind, or a file's with no or an unknown `from` is said and left
   out; the rest of the document is read. A child this version does not know is kept and
-  written back.
+  written back. A `crs` or `surveycrs` given twice, or an `of` for a copy that has one, is
+  said and skipped: the first counts. A WKT over 64 KiB is said and its `crs` left out, and a
+  file's `crs` carries its WKT only when it has no code. The program does not save a project
+  document larger than 4 MB, which it could not open again; it says so instead.
   Absent means none, and a document with none is written as before.
 
   `relations` counts the survey's X records and `receiverRelations` its O records. A

@@ -59,6 +59,9 @@ proc load(text: string; problems: var seq[string]): ProjectDoc =
   problems.setLen 0
   readProject(text, "project.nif", problems)
 
+const TexasCode = CrsDef(code: "EPSG:2278", name: "NAD83 / Texas South Central (ftUS)",
+  unit: "usFeet", epsgVersion: "v13.102") ## as a survey file's: no definition repeated
+
 const Texas = CrsDef(code: "EPSG:2278", name: "NAD83 / Texas South Central (ftUS)",
   unit: "usFeet", epsgVersion: "v13.102", wkt: "PROJCRS[\"NAD83\",ID[\"EPSG\",2278]]")
 
@@ -94,7 +97,7 @@ proc main*() =
       said: "H1500 GEODETIC DATUM AS PLOTTED NAD27"))
     d.survey[1].crs = some(SourceCrs(def: CrsDef(code: "EPSG:2278"), origin: coUser))
     for origin in [coHeader, coUser, coAssumed]:
-      d.survey[1].crs = some(SourceCrs(def: Texas, origin: origin))
+      d.survey[1].crs = some(SourceCrs(def: TexasCode, origin: origin))
       let text = projectDocument(d)
       let back = load(text, problems)
       doAssert problems.len == 0, $problems
@@ -187,6 +190,8 @@ proc main*() =
       twice.surveyCrsLater == back.surveyCrsLater
 
   block older_program:
+    # A simulation: the promise itself was checked outside the suite with the released
+    # reader and the one before this branch, which both kept the nodes byte for byte.
     # A program that does not know `crs` and `surveycrs` keeps each as a child it does not
     # know and writes it back with `add`: that text is the node's text in the new document,
     # byte for byte, and a document written so reads the same.
@@ -194,7 +199,7 @@ proc main*() =
     d.crs = some(Texas)
     d.survey[0].crs = some(SourceCrs(def: CrsDef(code: "EPSG:4267"), origin: coHeader,
       said: "H1500 NAD27"))
-    d.survey[1].crs = some(SourceCrs(def: Texas, origin: coAssumed))
+    d.survey[1].crs = some(SourceCrs(def: TexasCode, origin: coAssumed))
     let text = projectDocument(d)
     var older = ""
     var moved: seq[string] = @[]
@@ -219,6 +224,71 @@ proc main*() =
     doAssert problems.len == 0, $problems
     doAssert back.crs == d.crs and back.survey[0].crs == d.survey[0].crs and
       back.survey[1].crs == d.survey[1].crs, "a document an older program wrote"
+
+  block size_and_duplicates:
+    var d = sample()
+    d.crs = some(Texas)
+    d.survey[0].crs = some(SourceCrs(def: Texas, origin: coUser))
+    let text = projectDocument(d)
+    doAssert text.count("PROJCRS") == 1, "a file's code identifies its system: no wkt again"
+    doAssert load(text, problems).survey[0].crs.get.def.code == "EPSG:2278"
+    # A WKT over the limit is said and its node left out; the check is exported.
+    doAssert wktProblem("x".repeat(MaxWktBytes)).len == 0
+    doAssert wktProblem("x".repeat(MaxWktBytes + 1)).len > 0
+    d.crs = some(CrsDef(wkt: "x".repeat(MaxWktBytes + 1), custom: true))
+    let big = load(projectDocument(d), problems)
+    doAssert big.crs.isNone and problems.len >= 1 and "(wkt)" in problems.join("\n"), $problems
+    # A document that could not be opened again is not to be saved.
+    doAssert projectDocumentProblem(text).len == 0
+    doAssert "could not be opened again" in projectDocumentProblem("x".repeat(MaxNifBytes + 1))
+    # Given twice: the first counts, once said.
+    var plain = projectDocument(sample())
+    let one = "(crs (code \"A:1\"))"
+    let two = "(crs (code \"B:2\"))"
+    var back = load(plain.replace("(survey", one & "\n " & two & "\n (survey"), problems)
+    doAssert back.crs.get.code == "A:1" and problems.len == 1 and
+      "given twice" in problems[0], $problems
+    d = sample()
+    d.survey[0].crs = some(SourceCrs(def: CrsDef(code: "EPSG:4267"), origin: coUser))
+    let doc = projectDocument(d)
+    let ofNode = "(of \"survey/files/a.sps\" (size 10) (quick \"0000000000000001\") " &
+      "(crs (code \"EPSG:4267\") (from user)))"
+    doAssert ofNode in doc
+    back = load(doc.replace(ofNode, ofNode & "\n  " &
+      ofNode.replace("EPSG:4267", "EPSG:9999")), problems)
+    doAssert back.survey[0].crs.get.def.code == "EPSG:4267" and problems.len == 1 and
+      "given twice" in problems[0], $problems
+    back = load(doc.replace("(surveycrs", "(surveycrs)\n (surveycrs"), problems)
+    doAssert back.survey[0].crs.isNone and problems.len == 1 and "given twice" in problems[0],
+      $problems
+
+  block damaged_identity:
+    var d = sample()
+    d.survey[0].crs = some(SourceCrs(def: CrsDef(code: "EPSG:4267"), origin: coUser))
+    let doc = projectDocument(d)
+    let back = load(doc.replace("(quick \"0000000000000001\") (crs", "(quick \"zz\") (crs"),
+      problems)
+    doAssert back.survey[0].crs.isNone and problems.len == 1 and
+      "no longer" notin problems[0], $problems
+    # `custom` is still refused after more problems than the worded list holds.
+    var text = projectDocument(sample())
+    var junk = ""
+    for i in 0 ..< 120: junk.add "(vibRole 5) "
+    text = text.replace("(survey", junk & "\n (crs (wkt \"x\") (custom 3))\n (survey")
+    let late = load(text, problems)
+    doAssert problems.len >= 121 and late.crs.isNone, "a bad custom is refused late"
+
+  block recopied:
+    var c = SurveyCopy(copy: "survey/files/a.sps", crs: some(SourceCrs(
+      def: CrsDef(code: "EPSG:4267"), origin: coUser)), crsLater: @[NifNode(kind: nkTree,
+      tag: "x")])
+    c.forgetStatedCrs
+    doAssert c.crs.isSome and c.crsLater.len == 1, "the user's choice stays"
+    for origin in [coHeader, coAssumed]:
+      c.crs = some(SourceCrs(def: CrsDef(code: "EPSG:4267"), origin: origin))
+      c.crsOfLater = @[NifNode(kind: nkTree, tag: "y")]
+      c.forgetStatedCrs
+      doAssert c.crs.isNone and c.crsLater.len == 0 and c.crsOfLater.len == 0, $origin
 
   echo "tprojectcrs: done"
 

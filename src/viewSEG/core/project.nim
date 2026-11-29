@@ -348,6 +348,14 @@ proc `jobWeights=`*(d: var ProjectDoc; w: VibJobWeights) =
   ## Stores the job's vibrator weights. A weight not set is NaN.
   d.vibJobWeights = w
 
+func forgetStatedCrs*(c: var SurveyCopy) =
+  ## The copy was made again from a changed original: a system the user chose stays, one
+  ## the old file's header gave or that was assumed from it goes.
+  if c.crs.isSome and c.crs.get.origin != coUser:
+    c.crs = none(SourceCrs)
+    c.crsLater = @[]
+    c.crsOfLater = @[]
+
 func hasSurvey*(d: ProjectDoc): bool {.inline.} =
   ## Whether a survey was imported into the project.
   d.survey.len > 0
