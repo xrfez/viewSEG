@@ -46,6 +46,10 @@
 ## - writes the traces as an in-memory SEG-Y file (float32, so the samples are the source
 ##   traces' own, bit for bit) and opens it as a `Session`, which `asGathered` marks read-only.
 ##
+## The first-break overlay works on the session (`core/firstbreakjobs`, `gather`): the traces keep
+## what the join changed in their keys (`markJoined`), the file each came from and its trace
+## number there (`gatherSourceTrace`).
+##
 ## Each trace keeps its own source and receiver keys (the file's keys as the join left them,
 ## not what a SEG-Y header can hold), so the record list, the headers window and the offsets
 ## show the shots. The files the traces came from are kept by the session (`gatherSource`).
@@ -107,8 +111,10 @@ type
 
   GatherTrace = object
     keys: TraceKeys
-    renamed: bool  ## taken by its kind of sensor, its component number not the asked one
-    byNumber: bool ## a SEG-D trace taken by its number alone, its sensor not stated
+    groups: set[JoinGroup] ## what the join changed in the keys (`TraceIndex.joinedGroups`)
+    trace: int32           ## its trace number in its file
+    renamed: bool          ## taken by its kind of sensor, its component number not the asked one
+    byNumber: bool         ## a SEG-D trace taken by its number alone, its sensor not stated
     samples: seq[float32]
 
   SensorFamily* = enum
@@ -151,6 +157,8 @@ type
 
   GatherRow = object
     keys: TraceKeys
+    groups: set[JoinGroup]
+    trace: int32
     samples: seq[float32]
     file: int32 ## index in `Collected.paths`
     order: int  ## the place in file order
@@ -320,6 +328,7 @@ proc readStation(it: ItemContext; a: ptr GatherItems; k: int): GatherPart {.nimc
               else:
                 at.add t + j
                 result.traces.add GatherTrace(keys: key,
+                  groups: file[].index.joinedGroups(t + j), trace: int32(t + j),
                   renamed: component != AnyComponent and own.component != component,
                   byNumber: component != AnyComponent and own.family == sfSegd and
                     own.kind == ckOther and own.component != 0)
@@ -434,8 +443,8 @@ proc add(c: var Collected; path: string; part: sink GatherPart) =
               t.samples = t.samples.shiftedBy(int(whole), c.length)
             else: t.samples.setLen c.length
             t.keys.t0Ms = c.t0Ms
-            c.rows.add GatherRow(keys: t.keys, samples: move t.samples, file: file,
-              order: c.rows.len)
+            c.rows.add GatherRow(keys: t.keys, groups: t.groups, trace: t.trace,
+              samples: move t.samples, file: file, order: c.rows.len)
             inc added
             if t.renamed: inc c.renamed
             if t.byNumber: inc c.byNumber
@@ -527,10 +536,11 @@ proc buildSession(c: var Collected; ask: GatherAsk): Session =
     k.intervalUs = c.intervalUs
     k.ensemble = ask.point
     opened.mindex.keys[i] = k
+    opened.mindex.markJoined(i, r.groups) # the survey's positions stay known as its own
   result = newSession(key, opened, size, getTime())
-  var fileOf = newSeq[int32](c.rows.len)
-  for i, r in c.rows: fileOf[i] = r.file
-  result.asGathered(title, c.paths, fileOf)
+  var fileOf, traceOf = newSeq[int32](c.rows.len)
+  for i, r in c.rows: (fileOf[i], traceOf[i]) = (r.file, r.trace)
+  result.asGathered(title, c.paths, fileOf, traceOf)
 
 proc geometryOf(rel: ptr SurveyGeometry; stations: array[PointRole, GatherStations]):
     SurveyGeometry =

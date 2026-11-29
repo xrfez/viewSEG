@@ -10545,7 +10545,8 @@ proc followRecordQc(state: var AppState) =
   let own = state.ownOfTraces(i, gatherTraces)
   let reversed = state.reversedOf(i, gatherTraces)
   let shifts = shiftsOfTraces(state.editsAt(s.path), gatherTraces)
-  var work = NoiseWork(on: samples and filters * NoiseFilters != {})
+  var work = NoiseWork(on: samples and filters * NoiseFilters != {},
+    gather: state.sessions[i].gathered)
   var share = 0
   if work.on:
     work.settings = state.settings.noise.bounded
@@ -10720,7 +10721,8 @@ proc followFirstBreaks(state: var AppState) =
     if on and (key, i) notin wanted: wanted.add (key, i)
   # the map's first-break filters ask for the same result, with the overlay off too
   let forFilters = state.breakFiltersKey
-  if forFilters.on and (forFilters.key, forFilters.session) notin wanted:
+  if forFilters.on and not state.sessions[forFilters.session].gathered and
+      (forFilters.key, forFilters.session) notin wanted:
     wanted.add (forFilters.key, forFilters.session)
   # one result per record and guide: two panels on one record with different models each keep
   # theirs, and neither is given up for the other's
@@ -10768,11 +10770,11 @@ proc followFirstBreaks(state: var AppState) =
     # its answer is kept
     have = have or (not key.guide.given and state.recordQc.job != NoJob and
       state.recordQc.picks and state.recordQc.pickKey == key)
-    if not have and not s.derived:
+    if not have and s.findsFirstBreaks:
       var b = FirstBreaks(key: key, state: bkComputing, first: traces.a)
       b.job = state.jobs.submit(JobSpec(title: "Find the first breaks of the record shown",
         lane: jlBackground, auto: true, reads: @[s.path]), firstBreaksWork(s.filePtr, s.path,
-        key, traces, state.inbox.poster))
+        key, traces, state.inbox.poster, gather = s.gathered))
       state.breaks.add b
   # what each panel's overlay shows, made again only when its result or model changed
   var views: seq[BreakView]
@@ -10804,7 +10806,8 @@ proc followBreakFilters(state: var AppState) =
     let s = state.sessions[i]
     (made.file, made.gather, made.base) = (s.id, key.gather, s.base)
     if s.derived:
-      made.why = "no first breaks are found for a record derived from another file"
+      made.why = if s.gathered: GatherFilterWhy
+                 else: "no first breaks are found for a record derived from another file"
     elif k >= 0:
       let (bi, v) = state.viewOfPanel(k)
       if bi >= 0:

@@ -111,6 +111,8 @@ type
       ## a receiver gather: the seismic files its traces come from, each once
     gatherFile: seq[int32]
       ## a receiver gather: per trace, the index in `gatherPaths` of the file it was read from
+    gatherTrace: seq[int32]
+      ## a receiver gather: per trace, its trace number in that file
 
 proc `=destroy`(h: ViewHold)
 proc `=wasMoved`(h: var ViewHold)
@@ -296,16 +298,19 @@ proc freshGatherKey*(title: string): string =
   ## or other derived session, so nothing keyed by it (the edits) is shared with a file.
   title & "\0gathered" & $(derivedKeys.fetchAdd(1, moRelaxed) + 1)
 
-proc asGathered*(s: Session; title: string; sources: seq[string]; fileOf: seq[int32]) =
+proc asGathered*(s: Session; title: string; sources: seq[string]; fileOf: seq[int32];
+    traceOf: seq[int32] = @[]) =
   ## Marks `s`, made by `newSession` under the path `freshGatherKey(title)`, as a receiver
   ## gather: read-only, titled `title`, with no file on disk behind it (its `origin` is its own
   ## key). `sources` are the files its traces were read from and `fileOf` holds, per trace, the
-  ## index in `sources` of its file.
+  ## index in `sources` of its file, and `traceOf` (when given) its trace number there.
   assert fileOf.len == s.file.len, "a source file is named for each trace"
+  assert traceOf.len == 0 or traceOf.len == fileOf.len, "a source trace for each trace"
   s.origin = s.path
   s.gatherTitle = title
   s.gatherPaths = sources
   s.gatherFile = fileOf
+  s.gatherTrace = traceOf
 
 proc markStoredHeaders(facts: var FileFacts) =
   ## Binary and general-header rows are the raw file's. `facts.rows` groups
@@ -429,6 +434,13 @@ func gatherSource*(s: Session; trace: int): string =
   ## empty for another session or a trace outside it.
   if s.gathered and trace in 0 ..< s.gatherFile.len: s.gatherPaths[s.gatherFile[trace]]
   else: ""
+func gatherSourceTrace*(s: Session; trace: int): int =
+  ## The trace number in its source file of trace `trace` (the session's own index) of a
+  ## receiver gather; -1 for another session, a trace outside it, or when it is not known.
+  if s.gathered and trace in 0 ..< s.gatherTrace.len: int(s.gatherTrace[trace]) else: -1
+func findsFirstBreaks*(s: Session): bool {.inline.} = not s.derived or s.gathered
+  ## Whether the first-break overlay finds the first breaks in this session: a file on disk,
+  ## or a receiver gather (its own traces, each from another shot). Not a correlated view.
 func gatherSources*(s: Session): lent seq[string] {.inline.} = s.gatherPaths
   ## The files a receiver gather's traces come from, each once; none for another session.
 func name*(s: Session): string =

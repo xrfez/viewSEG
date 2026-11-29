@@ -1967,6 +1967,21 @@ Seismic window's title says "read-only", the Headers window's Trace table gains 
 file** column (the full path in its tooltip), and the status bar names the file of the trace
 under the pointer. Traces come in order of the shots' times.
 
+**First breaks of a gather.** The first-break overlay works on a gather: one receiver's traces
+are picked and judged as one record, as a shot record's are, because by reciprocity the first
+arrival moves out with the source-receiver offset the same way. The picker, the fitted model
+(fitted to this receiver's gather) and the rule are the shot record's; the traces beside a trace
+are the ones nearest in offset, whatever order the gather is shown in, and the offsets are the
+survey's positions where the shot files were joined to it, else their headers'. A trace of
+another sample interval than most is left out, as are killed traces. Each trace is from another
+shot: shot statics (each shot's time zero, hole depth and uphole) are not removed, so a
+receiver whose shots differ in those shows it in the picks. The picks are made when the overlay
+is on, on a job (the Jobs window; Cancel stops it), and belong to the gather shown: a gather made
+again is picked again. The map's first-break filters are not made for a gather, and say so. An
+agent's `picks` and `geometry` tables name, for every trace, the shot file it was read from and
+its trace there, its source station and its shot time, so "this receiver is bad on shots A, B,
+C" can be read from them.
+
 Each file is read with its default reading, as the Files window opens it, and the files are
 not changed. Messages says what the gather came to and what it left out, naming the files:
 a file with no trace at the station, a file that cannot be read, a trace of another sample

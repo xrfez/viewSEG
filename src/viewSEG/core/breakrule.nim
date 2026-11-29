@@ -521,8 +521,9 @@ func earlyBearingDeg*(r: BreakRule): float64 =
   ## x as east and y as north; NaN without a lean.
   if r.earlyTowardDeg.isNaN: NaN else: (450.0 - r.earlyTowardDeg) mod 360.0
 
-func statementWords*(r: BreakRule): string =
-  ## The record's words about the source; "" when the rule finds nothing.
+func statementWords*(r: BreakRule; receiverGather = false): string =
+  ## The record's words about the source; "" when the rule finds nothing. In a receiver
+  ## gather every trace is another shot, so a constant is said of the receiver and the shots.
   func ms(x: float64): string = $int(round(x)) & " ms"
   if lkSide in r.statement:
     result = "the picks lean to one side of the source by " & ms(r.leanMs) &
@@ -533,4 +534,8 @@ func statementWords*(r: BreakRule): string =
     if result.len > 0: result.add "; "
     result.add "every pick is " & (if r.constantMs < 0: "early" else: "late") & " by " &
       ms(abs(r.constantMs))
-    if lkSide notin r.statement: result.add ": the source may be placed or named wrongly"
+    if lkSide in r.statement: discard
+    elif receiverGather:
+      result.add ": the receiver may be placed or named wrongly, or the shots' time zeros " &
+        "differ"
+    else: result.add ": the source may be placed or named wrongly"

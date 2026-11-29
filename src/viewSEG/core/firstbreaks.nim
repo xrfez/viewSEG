@@ -28,7 +28,13 @@ import breakmodel, breakrule, components, edits, jobs, join, mapkinds, processin
 
 export breakrule
 
-const FirstPassWindowMs* = 20.0 ## the first pass's window: the picker's default
+const
+  FirstPassWindowMs* = 20.0 ## the first pass's window: the picker's default
+  GatherShotNote* = "A receiver gather's traces are each from another shot: shot statics " &
+    "(each shot's time zero, hole depth and uphole) are not removed, and the traces beside " &
+    "a trace are those nearest in offset."
+  GatherFilterWhy* = "not for a receiver gather: its traces are shots at different places, " &
+    "which the map's filters do not mark (the first-break overlay on the plot flags them)"
 
 type
   BreakSource* = enum
@@ -129,6 +135,9 @@ type
       ## with `gdMaking` or `gdFailed`: the model the picks shown were guided by (`BreakModel()`:
       ## the record's fit)
     guideWhy*: string ## with `gdFailed`: why picking for the model shown did not finish
+    receiverGather*: bool
+      ## the record is a receiver gather: each trace is from another shot (`GatherShotNote`),
+      ## and the traces beside a trace are those nearest in offset
     revision*: int ## bumped when the lists change
 
 func sameRecord*(a, b: BreakKey): bool =
@@ -595,7 +604,8 @@ func ruleWords*(b: FirstBreaks; unit: SurveyUnit): string =
       if b.segments == 2:
         result.add " (" & number(b.fit.v2) & " beyond " & number(b.fit.crossover) & ")"
       result.add " with an intercept of " & formatFloat(b.fit.interceptMs, ffDecimal, 1) & " ms"
-  let s = r.statementWords
+  let s = r.statementWords(b.receiverGather)
+  if b.receiverGather: result.add "\n" & GatherShotNote
   if s.len > 0: result.add "\nThe record: " & s
   if b.passNote.len > 0: result.add "\n" & b.passNote
   let g = b.guideNote
@@ -630,8 +640,9 @@ func modelWordsOf(b: FirstBreaks; unit: SurveyUnit): string =
     return
   let n = b.segments
   if n == 0: return ""
-  result = "The model is a straight-line refraction fit to this record's own picks " &
-    "against offset. No velocity is typed in: it is found from the picks."
+  result = "The model is a straight-line refraction fit to " &
+    (if b.receiverGather: "the picks of this receiver's gather" else: "this record's own picks") &
+    " against offset. No velocity is typed in: it is found from the picks."
   if n == 1:
     result.add "\nVelocity: " & number(b.fit.v1) & " " & v
   else:

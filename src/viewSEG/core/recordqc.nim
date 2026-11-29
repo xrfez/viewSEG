@@ -110,6 +110,7 @@ type NoiseWork* = object
   on*: bool      ## run it (a filter of `NoiseFilters` is on)
   settings*: NoiseSettings
   key*: BreakKey ## the first breaks it needs: the record, its keys, its killed traces
+  gather*: bool  ## the record is a receiver gather (`breaksOfRecord`)
   shared*: FirstBreaks
     ## the record's first breaks when they exist (`bkDone`): used, not found again; else
     ## the job finds them and posts them
@@ -483,7 +484,7 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
             ctx.setPhase "picking the first breaks"
             br = breaksOfRecord(file, path, traces, noise.key.killed,
               proc (done, total: int): bool = ctx.progress(done, 2 * total), noise.key.off,
-                noise.key.guide, noise.key.pick, view = view)
+                noise.key.guide, noise.key.pick, view = view, gather = noise.gather)
             br.key = noise.key
             found = br
             picked = true

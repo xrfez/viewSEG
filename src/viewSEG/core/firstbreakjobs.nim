@@ -36,6 +36,12 @@
 ## header's own, else the one parseSEG derives from the file's own coordinates
 ## when it reads the keys. Which of the two it was is `FirstBreaks.source`.
 ##
+## **A receiver gather** (`gather`, `core/receivergather`) is read as a record: its in-memory file
+## is read a chunk at a time like any file (the samples are never copied whole), its sample
+## interval is the one most traces have, and the rule's neighbours are the traces nearest in
+## offset (one line), with no azimuth, whatever the order the gather is in. Each trace is from
+## another shot: shot statics are not removed (`GatherShotNote`).
+##
 ## **Killed traces** (`BreakKey.killed`) and traces that cannot be decoded are
 ## not live for the picker and the fit: they get no pick, and the model
 ## ignores them.
@@ -119,11 +125,26 @@ proc smoothedCopy*(samples: Tensor[float32]; meta: ChunkMeta; plan: IirPlan[floa
   result = samples.clone()
   plan.applyFilter(result, meta, ws)
 
+func majorityInterval(keys: openArray[TraceKeys]): float64 =
+  ## The sample interval (us) most seismic traces have, the first found of equals; NaN for none.
+  var seen: seq[(float64, int)] = @[]
+  for k in keys:
+    if k.isSeismic and k.intervalUs > 0 and k.intervalUs < Inf:
+      var at = -1
+      for j in 0 ..< seen.len:
+        if abs(seen[j][0] - k.intervalUs) <= 1e-9 * k.intervalUs: at = j
+      if at < 0: seen.add (k.intervalUs, 1)
+      else: inc seen[at][1]
+  result = NaN
+  var most = 0
+  for (us, count) in seen:
+    if count > most: (result, most) = (us, count)
+
 proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
     killed: openArray[int]; progress: BreakProgress = nil;
     off: openArray[uint8] = []; guide: BreakModel = BreakModel();
     pick: PickBasis = pbSmoothed; workers = 0; view: ref CorrelateView = nil;
-    shared: ptr ProcessPool = nil): FirstBreaks =
+    shared: ptr ProcessPool = nil; gather = false): FirstBreaks =
   ## The first breaks of the record `traces` of `file` (at `path`), the
   ## traces in `killed` (file trace numbers, ascending) left out. Reads
   ## the record in place; raises `JobCancelledError` when `progress` says stop.
@@ -143,6 +164,11 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
   ## - With `view`, the samples are that view's listen time, each trace read whole through
   ##   `readListenTraces` (so the picks are those of the correlated file), and `path` is not
   ##   mapped; the traces keep the keys of the raw file, each its own `t0Ms`.
+  ## - With `gather`, the record is a receiver gather (`core/receivergather`): one receiver's
+  ##   traces, each from another shot, read from the in-memory file like any record. The sample
+  ##   interval is the one most traces have; the rule's neighbours of a trace are the traces
+  ##   nearest in offset (whatever order the gather is shown in), and no azimuth is given, so
+  ##   nothing is said of a source's place. Shot statics are not removed (`GatherShotNote`).
   ## - `workers` is the number of threads the filtering and picking of a chunk are shared among
   ##   (0: `defaultBreakWorkers`); the result does not depend on it.
   ## - With `shared`, those threads are that pool's (a caller that judges many records makes
@@ -152,7 +178,7 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
   let n = traces.len
   result = FirstBreaks(state: bkDone, first: traces.a, pickMs: newSeq[float64](n),
     modelMs: newSeq[float64](n), confidence: newSeq[float64](n), shiftMs: newSeq[float64](n),
-    flagged: newSeq[bool](n), dtMs: NaN, thresholdMs: NaN)
+    flagged: newSeq[bool](n), dtMs: NaN, thresholdMs: NaN, receiverGather: gather)
   for i in 0 ..< n:
     result.pickMs[i] = NaN
     result.modelMs[i] = NaN
@@ -161,10 +187,12 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
   var dt = NaN
   var layoutT0 = 0.0
   var firstUs = NaN
+  for i in 0 ..< n: keys[i] = f.index.keys[traces.a + i]
+  let majority = if gather: majorityInterval(keys) else: NaN
   for i in 0 ..< n:
-    keys[i] = f.index.keys[traces.a + i]
     let k = keys[i]
-    if dt.isNaN and k.isSeismic and k.intervalUs > 0 and k.intervalUs < Inf:
+    if dt.isNaN and k.isSeismic and k.intervalUs > 0 and k.intervalUs < Inf and
+        (not gather or k.intervalUs == majority):
       (dt, firstUs) = (k.intervalUs / 1000, k.intervalUs)
       if k.t0Ms.classify notin {fcNan, fcInf, fcNegInf}: layoutT0 = k.t0Ms
   if dt.isNaN:
@@ -361,6 +389,17 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
     if not (dx.isNaN or dy.isNaN) and (dx != 0 or dy != 0): azimuth[i] = arctan2(dy, dx)
   result.geometry = RuleGeometry(eligible: eligible, lines: stationLines(lineKey, pointKey,
     eligible), azimuth: azimuth)
+  if gather:
+    # one receiver: its traces' neighbours are the ones nearest in offset, one line of them
+    # whatever the order the gather is in; the source is a different one for each trace
+    var byOffset: seq[int] = @[]
+    for i in 0 ..< n:
+      if eligible[i]: byOffset.add i
+    byOffset.sort(proc (a, b: int): int =
+      result = cmp(offs[a], offs[b])
+      if result == 0: result = cmp(a, b))
+    result.geometry.lines = @[byOffset]
+    for i in 0 ..< n: result.geometry.azimuth[i] = NaN
   let zeros = newSeq[int](n)
   let meta = initChunkMeta(rowsOf(keys, zeros), dt, 0, dead)
 
@@ -530,7 +569,7 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
     result.setRule()
 
 proc firstBreaksWork*(file: ptr SeismicFile; path: string; key: BreakKey;
-    traces: Slice[int]; to: Poster): JobWork =
+    traces: Slice[int]; to: Poster; gather = false): JobWork =
   ## The work of a job that finds the first breaks of record `key.gather`
   ## (`traces`) of open file `key.file` (`file`, at `path`) and posts them
   ## (`mkFirstBreaks`). Submitted with the file in `reads`.
@@ -540,7 +579,7 @@ proc firstBreaksWork*(file: ptr SeismicFile; path: string; key: BreakKey;
       ctx.setPhase "picking and fitting the first breaks"
       found = breaksOfRecord(file, path, traces, key.killed,
         proc (done, total: int): bool = ctx.progress(done, total), key.off, key.guide,
-        key.pick)
+        key.pick, gather = gather)
       found.key = key
     discard ctx.progress(1, 1)
     clearCycleRoots()
