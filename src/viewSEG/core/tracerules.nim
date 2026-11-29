@@ -27,12 +27,19 @@
 ## Everything here is plain data and pure functions, so a copy of the list can go to a
 ## job's thread.
 
-import std/[algorithm, math, options]
+import std/[algorithm, math, options, sequtils]
 import parseSEG
 import parseSEG/model/traceindex
 import edits, processing, stationindex
 
-const MaxTraceRules* = 10_000 ## entries a project keeps
+const
+  MaxTraceRules* = 1_000   ## entries a project keeps
+  MaxFilterRules* = 100    ## of them, rules that carry a filter
+  MaxStoredRules* = 10_000 ## entries a document is read with, as it was once allowed
+  # In the project document a rule is 16 nodes, a rule with a filter up to 105 (eight
+  # notches), and the reader takes 100,000 nodes in all (`MaxNifNodes`): at most 900 * 16 +
+  # 100 * 105 = 24,900 nodes of the 60,000 a project is held to (`tests/tprojectlimits.nim`
+  # measures it, with every other list full).
 
 type
   RuleKind* = enum
@@ -146,13 +153,15 @@ func rounded(station: StationKey): StationKey =
 func usable(station: StationKey): bool =
   finite(station.line) and finite(station.point)
 
-func put*(rules: var TraceRules; rule: TraceRule): bool =
+func put*(rules: var TraceRules; rule: TraceRule; limit = MaxTraceRules;
+    filters = MaxFilterRules): bool =
   ## Puts `rule` in, in sorted order; the same station, component, kind and `fromTime` (or
   ## the same station, component and kind, for an `always` rule) replaces the entry there.
   ## False, and nothing changed, when the station's line or point is not a finite number,
   ## the `fromTime` of a dated rule is not a `keptTime`, the component is not 0 to
-  ## 255, or the list already holds `MaxTraceRules` entries and this is a new one. An own
-  ## filter is stored bounded (`bounded`); another kind stores no filter.
+  ## 255, or the list already holds `limit` entries (`filters` of them with a filter, for a
+  ## new filter rule) and this is a new one. The reader of a document passes more
+  ## (`MaxStoredRules`): what was saved is read. An own filter is stored bounded (`bounded`); another kind stores no filter.
   var stored = rule
   stored.station = rounded(rule.station)
   if rule.always: stored.fromTime = 0
@@ -165,7 +174,9 @@ func put*(rules: var TraceRules; rule: TraceRule): bool =
       stored.fromTime):
     rules.list[at] = stored
     return true
-  if rules.list.len >= MaxTraceRules: return false
+  if rules.list.len >= limit: return false
+  if stored.kind == rkFilter and rules.list.countIt(it.kind == rkFilter) >= filters:
+    return false
   rules.list.insert(stored, at)
   true
 

@@ -43,10 +43,10 @@
 ## `of` or `surveycrs`, is kept and written back. A `crs` or `surveycrs` given twice, or an
 ## `of` for a copy that has one, is said and skipped: the first counts. A WKT over
 ## `MaxWktBytes` is said and its `crs` left out; a file's `crs` repeats the WKT only when it has
-## no code. A document that would be larger than `MaxNifBytes` is refused by
-## `projectDocumentProblem`, so the program does not save what it could not open. Both nodes sit at the top of the document,
-## so an older program keeps them as children it does not know (`ProjectDoc.later`) and
-## writes them back. Absent means none.
+## no code. A document the reader would refuse (over `MaxNifBytes`, `MaxNifNodes` or
+## `MaxNifDepth`) is refused by `projectDocumentProblem`, so the program does not save what it
+## could not open. Both nodes sit at the top of the document, so an older program keeps them
+## as children it does not know (`ProjectDoc.later`) and writes them back. Absent means none.
 ##
 ## The pictures under the map are `(underlays (underlay (name "ortho") (file (path
 ## "maps/ortho.tif") (absolute "/data/job/maps/ortho.tif")) (size 1) (modified 0 0) (quick
@@ -143,7 +143,8 @@
 ## all records. `(kind filter)` adds `(place after)` and a `(processing ...)` tree. Absent
 ## means none; an older program keeps the node as a child it does not know. A rule with no
 ## usable station, component, kind or time, one with both a time and `always`, and any past
-## `MaxTraceRules`, is said and left out.
+## `MaxStoredRules`, is said and left out. The program keeps fewer (`MaxTraceRules`,
+## `MaxStationMoves`) so that what it saves can be read again; a document with more is read whole.
 ##
 ## The sensors are `(sensors (sensor (component 2) (value 80.0) (unit vPerMPerS)))`: one
 ## per component, the sensitivity as typed and the unit it was typed in (`vPerMPerS`,
@@ -545,13 +546,25 @@ proc writeAuxMarks(w: var NifWriter; d: ProjectDoc) =
   for n in d.auxMarksLater: w.add n
   w.close
 
-func projectDocumentProblem*(text: string): string =
-  ## Why the document `text` must not be saved: "" when it can be. A document longer than
-  ## `MaxNifBytes` would be written and then could not be opened again.
+proc projectDocumentProblem*(text: string): string =
+  ## Why the document `text` must not be saved: "" when it can be. The test is the reader's
+  ## own (`nifProblem`): a document it would refuse for its size, its nesting or its number of
+  ## nodes would be written and then could not be opened again.
   result = ""
   if text.len > MaxNifBytes:
     result = "The project file would be larger than " & $(MaxNifBytes shr 20) &
-      " MB and could not be opened again: it is not saved (it is " & $text.len & " bytes)."
+      " MB and could not be opened again: it is not saved (it is " & $text.len & " bytes). " &
+      "Remove some station moves or trace rules."
+  else:
+    let (why, nodes) = nifProblem(text, "the project")
+    if why.len > 0:
+      if nodes > MaxNifNodes:
+        result = "The project has grown too large to save: it would hold more than " &
+          $MaxNifNodes & " items and could not be opened again. Remove some station moves " &
+          "or trace rules."
+      else:
+        result = "The project document could not be opened again, so it is not saved (" &
+          why & ")."
 
 proc projectDocument*(d: ProjectDoc): string =
   ## `d` as the project document (the module's documentation).
@@ -997,7 +1010,7 @@ proc readMove(r: var Reading; n: NifNode; moves: var StationMoves) =
       r.problem(n, "a station's line or point cannot be stored; the move is left out")
     else:
       moves.add StationMove(station: StationKey(line: line, point: point, index: index),
-        fromTime: fromTime, x: x, y: y, elev: elev, note: cleanNote(note))
+        fromTime: fromTime, x: x, y: y, elev: elev, note: cleanNote(note)), high(int)
 
 proc readMoves(r: var Reading; n: NifNode; moves: var StationMoves) =
   for c in n.kids:
@@ -1072,7 +1085,7 @@ proc readRule(r: var Reading; n: NifNode; rules: var TraceRules) =
     rule.filter.spec = spec
     if place.len > 0 and not wordOf(place, rule.filter.place):
       r.problem(n, "\"" & place & "\" is not after or instead; after is used")
-  if not rules.put(rule): r.problem(n, "a trace rule is left out: it cannot be kept")
+  if not rules.put(rule, MaxStoredRules, MaxStoredRules): r.problem(n, "a trace rule is left out: it cannot be kept")
 
 proc readRules(r: var Reading; n: NifNode; rules: var TraceRules) =
   for c in n.kids:

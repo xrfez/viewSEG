@@ -13433,6 +13433,9 @@ proc stationMove(state: var AppState; cmd: Command) =
     if not moves.remove(key, whenFrom):
       state.ignore(cmd, "no move of " & station & fromWords & " is kept")
       return
+  elif not moves.fits(key, whenFrom):
+    state.ignore(cmd, "at most " & $MaxStationMoves & " station moves are kept")
+    return
   else:
     moves.add StationMove(station: key, fromTime: whenFrom, x: cmd.moveX, y: cmd.moveY,
       elev: (if cmd.moveHasElev: some(cmd.moveElev) else: none(float64)),
@@ -13504,7 +13507,8 @@ proc traceRuleCommand(state: var AppState; cmd: Command) =
       filter: OwnFilter(spec: cmd.ruleProcessing, place: cmd.rulePlace), on: cmd.ruleOn,
       always: cmd.ruleAlways, fromTime: if cmd.ruleAlways: 0.0 else: cmd.ruleFrom)
     if not rules.put(rule):
-      state.ignore(cmd, "at most " & $MaxTraceRules & " trace rules are kept")
+      state.ignore(cmd, "at most " & $MaxTraceRules & " trace rules are kept, " &
+        $MaxFilterRules & " of them with a filter")
       return
   state.setTraceRules(rules)
   if cmd.ruleForget:

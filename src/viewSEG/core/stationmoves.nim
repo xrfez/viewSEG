@@ -33,7 +33,12 @@ import parseSEG
 import parseSEG/model/traceindex
 import stationindex
 
-const MaxMoveNote* = 256 ## bytes of a move's note
+const
+  MaxMoveNote* = 256 ## bytes of a move's note
+  MaxStationMoves* = 800
+    ## moves a project keeps. A move is at most 17 nodes of the project document, whose
+    ## reader takes 100,000 nodes in all (`MaxNifNodes`): 800 moves are 13,600 of the 60,000
+    ## a project is held to (`tests/tprojectlimits.nim` measures it, with every other list full)
 
 func cleanNote*(note: string): string =
   ## `note` cut to `MaxMoveNote` bytes at a character's edge (a character that ends exactly
@@ -137,9 +142,18 @@ func sameSlot(moves: StationMoves; i: int; key: StationKey; fromTime: Option[flo
   i < moves.list.len and moves.list[i].station == key and
     cmpTime(moves.list[i].fromTime, fromTime) == 0
 
-proc add*(moves: var StationMoves; move: StationMove) =
+func fits*(moves: StationMoves; station: StationKey; fromTime: Option[float64]): bool =
+  ## Whether a move of `station` at `fromTime` can be kept: it replaces one already there, or
+  ## the list holds fewer than `MaxStationMoves`.
+  let key = stationKey(station.line, station.point, station.index)
+  let whenFrom = finiteOpt(fromTime)
+  let at = slot(moves, key, whenFrom)
+  sameSlot(moves, at, key, whenFrom) or moves.list.len < MaxStationMoves
+
+proc add*(moves: var StationMoves; move: StationMove; limit = MaxStationMoves) =
   ## Puts `move` in, in station then time order. The same station and the
-  ## same `fromTime` replaces the move already there. Line and point are
+  ## same `fromTime` replaces the move already there. A new move is not added when the list
+  ## already holds `limit` (the reader of a document passes more: what was saved is read). Line and point are
   ## stored as `stationKey` rounds them. A station whose line or point is
   ## not a finite number, whose x or y is not, or whose elevation is given
   ## and not finite, is not added; nor is one whose `fromTime` is a number
@@ -157,7 +171,7 @@ proc add*(moves: var StationMoves; move: StationMove) =
   stored.elev = move.elev
   let at = slot(moves, key, stored.fromTime)
   if sameSlot(moves, at, key, stored.fromTime): moves.list[at] = stored
-  else: moves.list.insert(stored, at)
+  elif moves.list.len < limit: moves.list.insert(stored, at)
 
 proc remove*(moves: var StationMoves; station: StationKey; fromTime: Option[float64]): bool =
   ## Takes out the move of `station` at `fromTime` (none: the undated move).
