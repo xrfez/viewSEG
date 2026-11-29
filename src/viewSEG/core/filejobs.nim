@@ -605,7 +605,7 @@ proc kindsWork*(gen: uint64; vendorGen: int; asks: seq[WatchedFile]; vendors: Ve
         ids.add id
         items.add LookupItem(path: a.path, stamp: stampOf(id, modified))
       ctx.checkCancelled()
-      let found = access.link.ask(lookupRequest(access.store, items), JobAskMs)
+      let found = access.link.ask(lookupRequest(access.store, items), jobAskMs)
       if found.kind == akOk and found.lookups.len == batch.kinds.len:
         for i in 0 ..< batch.kinds.len:
           template l: untyped = found.lookups[i]

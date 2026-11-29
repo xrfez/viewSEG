@@ -27,9 +27,10 @@ import parseSEG
 import filememory, filesystem, identity, inbox, jobs, nif, threads, treatas
 import records/[queries, storeprotocol, storethread]
 
-proc identifyWork*(path: string; access: RecordsAccess; to: Poster): JobWork =
+proc identifyWork*(path: string; access: RecordsAccess; to: Poster; lookUp = true): JobWork =
   ## Posts `mkIdentified`: the quick identity and modification time of the file at `path`,
-  ## and the records database's lookup of that stamp (`lookup`). Raises `IOError` or
+  ## and, with `lookUp`, the records database's lookup of that stamp (`lookup`; without it
+  ## `identAnswer` is empty and the database is not waited for). Raises `IOError` or
   ## `OSError` when the file cannot be read.
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.setPhase "reading its first and last bytes"
@@ -38,8 +39,9 @@ proc identifyWork*(path: string; access: RecordsAccess; to: Poster): JobWork =
     ctx.setPhase "looking up what is remembered"
     var msg = Msg(job: ctx.id, kind: mkIdentified, identPath: path, identity: id,
       identModified: modified)
-    msg.identAnswer = access.link.ask(lookupRequest(access.store,
-      @[LookupItem(path: path, stamp: stampOf(id, modified))]), JobAskMs)
+    if lookUp:
+      msg.identAnswer = access.link.ask(lookupRequest(access.store,
+        @[LookupItem(path: path, stamp: stampOf(id, modified))]), jobAskMs)
     clearCycleRoots()
     to.post move msg
 
@@ -76,7 +78,7 @@ proc listMemoryWork*(access: RecordsAccess; to: Poster): JobWork =
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.setPhase "reading what is remembered"
     var msg = Msg(job: ctx.id, kind: mkMemoryList)
-    let page = access.link.ask(pageRequest(access.store, MaxListed, 0), JobAskMs)
+    let page = access.link.ask(pageRequest(access.store, MaxListed, 0), jobAskMs)
     if page.kind != akOk:
       msg.listProblems.add "what is remembered cannot be read: " & page.why
     else:
@@ -87,7 +89,7 @@ proc listMemoryWork*(access: RecordsAccess; to: Poster): JobWork =
       var ids: seq[ContentId] = @[]
       for r in rows: ids.add r.id
       ctx.checkCancelled()
-      let seen = if ids.len > 0: access.link.ask(sightingsRequest(access.store, ids), JobAskMs)
+      let seen = if ids.len > 0: access.link.ask(sightingsRequest(access.store, ids), jobAskMs)
         else: Answer(kind: akOk)
       var latest = initTable[int64, Sighting]()
       for s in seen.sightings:
@@ -213,7 +215,7 @@ proc treatWork*(path: string; access: RecordsAccess; hashing: bool; to: Poster):
       msg.treatModified = modified
       let stamp = stampOf(id, modified)
       let found = access.link.ask(lookupRequest(access.store,
-        @[LookupItem(path: path, stamp: stamp)]), JobAskMs)
+        @[LookupItem(path: path, stamp: stamp)]), jobAskMs)
       if found.kind != akOk:
         msg.treatFailure = "what is remembered cannot be read (" & found.why & ")"
       else:
@@ -239,7 +241,7 @@ proc treatWork*(path: string; access: RecordsAccess; hashing: bool; to: Poster):
         elif content.isSome:
           ops.add sightingOp(content.get, path, path.extractFilename, stamp.modified, now)
         if ops.len > 0:
-          let w = access.link.ask(writeRequest(access.store, ops), JobAskMs)
+          let w = access.link.ask(writeRequest(access.store, ops), jobAskMs)
           if w.kind != akOk or w.results.len == 0:
             msg.treatFailure = "what is remembered cannot be written (" & w.why & ")"
           elif w.results[0].failed.len > 0:

@@ -1021,14 +1021,16 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   never in the file and never by its path, in **the records database**
   `<config>/records/records.vsdb` (`core/records/schema`; `rememberFilesIn`, which the
   frontend calls with the settings' folder: tests that do not call it remember nothing), the
-  one database for every file whether a project is open or not (`storeFor` names it). A content is a row (`content`: its size, the XXH64
+  one database for every file whether a project is open or not (`storeFor` names it). A
+  records database made by an earlier development build must be deleted: its schema changed
+  before any was shipped, and none is migrated. A content is a row (`content`: its size, the XXH64
   hash of its first and last 64 KiB, `quickIdentity`, and of every byte, `fullHash`, once
   taken), with where it was seen (`sighting`: the path, the name and the modification time to
   the nanosecond), its edits (`edits`: the lists as NIF, `editPartsText`, the counts, and a
   revision) and its treat parts (`treat`, a column and a time each). **Only the store thread
   touches it** (`core/records/storethread`, the threads table): the UI thread hands it
   requests and takes the answers from the inbox (`mkRecords*`, `takeRecords`); a job asks it
-  and waits up to `JobAskMs` (`ask` through a `StoreLink`, `RecordsAccess`); the file layer
+  and waits up to `jobAskMs` (`ask` through a `StoreLink`, `RecordsAccess`); the file layer
   refuses every `*.vsdb` name to anything else.
   **At open** (`identify`) the file's stamp (size, quick hash, modification time) is read by a
   job on the interactive lane and looked up (`identifyWork`: never on the UI thread; a drive

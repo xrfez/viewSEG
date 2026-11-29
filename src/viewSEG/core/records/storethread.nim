@@ -104,6 +104,10 @@ const
   OpenRetries = 5
   OpenRetryMs = 200
 
+var storeBusyMs* = 30_000
+  ## how long a connection waits for another program's write lock before a write fails
+  ## (`db.open`'s `busyMs`); set before a thread opens a database (a test shortens it)
+
 type
   Waiter = object
     lock: Lock
@@ -294,7 +298,7 @@ proc whyNot(w: Worker; i: int; writing: bool): string =
 
 proc openOnce(s: var Slot; mode: DatabaseMode; code: var int): bool =
   try:
-    s.db = db.open(s.path, RecordsAppId, Migrations, mode)
+    s.db = db.open(s.path, RecordsAppId, Migrations, mode, busyMs = storeBusyMs)
     result = true
   except StoreError as e:
     code = e.code
@@ -834,8 +838,8 @@ proc stuckOn*(x: StoreThread): string =
 
 # ------------------------------------------------------------- access ---
 
-const JobAskMs* = 10_000
-  ## how long a job waits for an answer of the records database (`ask`)
+var jobAskMs* = 10_000
+  ## how long a job waits for an answer of the records database (`ask`); a test shortens it
 
 type RecordsAccess* = object
   ## A job's way to the records database: a link to the store thread and the database a

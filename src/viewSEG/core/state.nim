@@ -2448,7 +2448,9 @@ proc handOverRecords(state: var AppState; wait: Duration): seq[string] =
   ## merged and written again, a content made, a content gone made again); what else comes
   ## meanwhile is kept for the next `drainInbox` (`heldMail`). Returns the names of the files
   ## whose edits are not known to be written then (`unwritten`): the caller says so. Used at
-  ## the quit and when a project opens or closes.
+  ## the quit and when a project opens or closes: a project change so waits on the UI thread,
+  ## at most `HandOverWait` (2 s) when the store thread is slow, bounded and said. The wait
+  ## looks at the inbox every millisecond (`Inbox` has no wait of its own to sleep on).
   if not state.recordsOn: return
   let deadline = getMonoTime() + wait
   var got: seq[Msg] = @[]
@@ -2576,9 +2578,12 @@ proc tellLateWarnings(state: var AppState; diskEnded: bool) =
   ## After the disk thread has stopped: what it posted since the last frame that is a warning
   ## (a save that failed at the quit) goes to the session log when it can still be written
   ## (the thread's own last write is done; not when it is held), and always to standard
-  ## error, a line each, as the log has it. What else was posted goes back to the inbox.
-  var late: seq[Msg] = @[]
-  state.inbox.drainInto(late)
+  ## error, a line each, as the log has it. What else was posted goes back to the inbox. What
+  ## the quit's hand-over of records held back (`heldMail`) comes first, in its order.
+  var late = move state.heldMail
+  var more: seq[Msg] = @[]
+  state.inbox.drainInto(more)
+  for m in more.mitems: late.add move m
   var told: seq[LogEntry] = @[]
   for m in late.mitems:
     if m.kind == mkLog and m.entry.source == "files" and m.entry.severity >= sevWarning:
@@ -6193,12 +6198,13 @@ proc lostRecords(state: var AppState; i: int; why: string) =
     state.log.add(sevWarning, "file memory", "What is remembered about files cannot be read " &
       "now (" & why & "): edits are kept for this session only.")
 
-const LookupWait* = initDuration(seconds = 10)
+var lookupWait* = initDuration(seconds = 10)
   ## how long a lookup the program asked for itself is waited for before it is asked again
+  ## (UI thread; a test shortens it)
 
 proc askLookup(state: var AppState; i: int) =
   ## Asks the store thread for the lookup of `remembered[i]`'s stamp (its job's ask did not
-  ## get an answer in time); asked again after `LookupWait` (`followLookups`).
+  ## get an answer in time); asked again after `lookupWait` (`followLookups`).
   template r: untyped = state.remembered[i]
   r.state = rsLookingUp
   r.lookupAt = getMonoTime()
@@ -6207,14 +6213,14 @@ proc askLookup(state: var AppState; i: int) =
   if r.lookup == NoRequest: state.lostRecords(i, "the store thread has stopped")
 
 proc followLookups(state: var AppState) =
-  ## Once a frame: a lookup unanswered for `LookupWait` is asked again, and said.
+  ## Once a frame: a lookup unanswered for `lookupWait` is asked again, and said.
   for i in 0 ..< state.remembered.len:
     template r: untyped = state.remembered[i]
     if r.state == rsLookingUp and r.lookup != NoRequest and
-        getMonoTime() - r.lookupAt >= LookupWait:
+        getMonoTime() - r.lookupAt >= lookupWait:
       let name = r.path.extractFilename
       state.log.add(sevInfo, name, "What is remembered about " & name & " was not looked up " &
-        "in " & $LookupWait.inSeconds & " s: asked again; its edits wait meanwhile.")
+        "in " & $lookupWait.inMilliseconds & " ms: asked again; its edits wait meanwhile.")
       state.askLookup(i)
 
 proc checkAgain(state: var AppState; i: int) =
@@ -6243,7 +6249,8 @@ proc identify(state: var AppState; s: Session) =
       # kept both), so they are read again, its edits waiting for a moment (`takeIdentified`)
       r.verifying = true
       r.job = state.jobs.submit(JobSpec(title: "Look up what is remembered about " & s.name,
-        lane: jlInteractive), identifyWork(s.path, state.recordsAccess, state.inbox.poster))
+        lane: jlInteractive), identifyWork(s.path, state.recordsAccess, state.inbox.poster,
+        lookUp = false)) # (the stamp alone: no wait for the records database)
       state.memoryWork.add r.job
     else: state.checkAgain(i)
     return
@@ -6285,9 +6292,14 @@ proc link(state: var AppState; i, j: int) =
   let c = if state.remembered[j].content != NoContent: state.remembered[j].content
           else: state.remembered[i].content
   if c != NoContent:
+    let now = nsOf(getTime())
+    var seen: seq[WriteOp] = @[]
     for x in state.remembered.mitems:
       if state.keyOf(x.path) == key and x.state in {rsNew, rsConfirmed}:
+        if x.content != c: # bound now: seen here, so its stamp confirms it next time
+          seen.add sightingOp(c, x.path, x.path.extractFilename, nsOf(x.modified), now)
         (x.content, x.state) = (c, rsConfirmed)
+    if seen.len > 0 and state.recordsOn: discard state.sendRecords(seen, rwOther, c)
   let (a, b) = (state.remembered[j].path.extractFilename,
     state.remembered[i].path.extractFilename)
   state.log.add(sevInfo, b, b & " holds what " & a & " holds (a copy or a link of it, " &
@@ -6297,9 +6309,10 @@ proc link(state: var AppState; i, j: int) =
 
 proc linkSame(state: var AppState; i: int) =
   ## Links `remembered[i]`'s file to another path opened this run that holds the same
-  ## content (`link`): bound to the same content, the same hash of every byte, or, while no
-  ## content was made for one of them, the same size, ends and modification time (a link, or a
-  ## copy that kept its time). Two files bound to two contents are never linked.
+  ## content (`link`): bound to the same content, or of the same hash of every byte. Two of
+  ## one size and ends whose content is not known to be one (neither bound to it) are hashed
+  ## to tell: their size, ends and time agreeing is not enough to give one's edits to the
+  ## other. Two files bound to two contents are never linked.
   template r: untyped = state.remembered[i]
   if r.state notin {rsNew, rsConfirmed}: return
   for j in 0 ..< state.remembered.len:
@@ -6308,9 +6321,11 @@ proc linkSame(state: var AppState; i: int) =
         o.identity.quick == r.identity.quick and state.keyOf(o.path) != state.keyOf(r.path):
       let one = r.content == NoContent or o.content == NoContent or r.content == o.content
       let same = (r.content != NoContent and r.content == o.content) or
-        (r.identity.fullKnown and o.identity.fullKnown and r.identity.full == o.identity.full) or
-        r.modified == o.modified
+        (r.identity.fullKnown and o.identity.fullKnown and r.identity.full == o.identity.full)
       if one and same: state.link(i, j)
+      elif one and not (r.identity.fullKnown and o.identity.fullKnown):
+        state.hashFile(i)
+        state.hashFile(j)
 
 proc sayEarlier(state: var AppState; path: string; c: FileRecord) =
   ## An earlier output of `path`'s name, whose edits are not this file's:
@@ -6552,11 +6567,14 @@ proc takeIdentified(state: var AppState; m: sink Msg) =
         discard state.sendRecords(@[touchOp(@[r.content], nsOf(getTime()), opened = true)],
           rwOther, r.content, r.path)
       return
-    # rewritten keeping its size and time: another content
+    # rewritten keeping its size and time: another content, looked up now
     state.detach(i, m.identModified)
     let was = state.remembered[i]
     state.remembered.replaceAt i, Remembered(path: was.path, size: was.size,
-      openModified: was.openModified, opened: was.opened, state: rsReading)
+      openModified: was.openModified, opened: was.opened, state: rsReading,
+      identity: m.identity, modified: m.identModified)
+    state.askLookup(i)
+    return
   (r.identity, r.modified, r.state) = (m.identity, m.identModified, rsLookingUp)
   case m.identAnswer.kind
   of akOk:
@@ -7101,12 +7119,17 @@ proc takeMade(state: var AppState; w: RecWrite; ans: Answer; failed: string) =
           made.add i
     if made.len == 0: return
     if int64(id) in state.bound: b = state.bound[int64(id)]
+    var seen: seq[WriteOp] = @[]
     for i in made:
       template r: untyped = state.remembered[i]
+      if r.path != w.path: # (a path that shares its edits: seen too, so its stamp confirms it)
+        seen.add sightingOp(id, r.path, r.path.extractFilename, nsOf(r.modified),
+          nsOf(getTime()))
       if r.identity.fullKnown:
         discard state.sendRecords(@[fullOp(id, r.identity.full)], rwOther, id, r.path)
       else: state.hashFile(i)
       if state.treatParts.getOrDefault(r.path) != {}: state.storeTreat(id, r.path)
+    if seen.len > 0: discard state.sendRecords(seen, rwOther, id)
   b.writing = NoRequest
   if w.sentRev == -2: # (made for a choice alone: no edits written with it)
     state.bound[int64(id)] = b
@@ -7176,6 +7199,11 @@ proc takeJoined(state: var AppState; w: RecWrite; ans: Answer; failed: string) =
         let name = state.remembered[i].path.extractFilename
         state.log.add(sevInfo, name, name & " holds the content remembered under another " &
           "name too: their edits are joined, " & keptWords(now) & " now.")
+  for i in 0 ..< state.remembered.len: # (a file being checked against the row that went)
+    template r: untyped = state.remembered[i]
+    if r.candidates.anyIt(it.id == ContentId(dup)):
+      r.candidates.keepItIf(it.id != ContentId(dup))
+      if r.state == rsChecking and r.candidates.len == 0: state.becomeNew(i)
   if keep notin state.bound:
     state.bound[keep] = Bound(savedRev: -1)
   template k: untyped = state.bound[keep]

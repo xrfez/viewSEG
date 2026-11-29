@@ -425,7 +425,7 @@ proc savedEdits(ctx: JobContext; access: RecordsAccess; path: string; modified: 
     lines.add "The file changed while it was opened; saved edits were not applied."
     return
   let found = access.link.ask(lookupRequest(access.store,
-    @[LookupItem(path: path, stamp: stampOf(id, seen))]), JobAskMs)
+    @[LookupItem(path: path, stamp: stampOf(id, seen))]), jobAskMs)
   if found.kind != akOk or found.lookups.len != 1:
     lines.add "Saved edits were not read (" & found.why & ")."
     return

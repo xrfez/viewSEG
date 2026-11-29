@@ -25,28 +25,42 @@
 ## - extraKeptAndUnreadable, notEditParts: what a later version wrote in a row is written back
 ##   as it was; a row whose lists cannot be read (also lists that are not edit parts at all)
 ##   is said once and left as it is;
-## - removedIdReused: when another program forgets a content and makes one of another file
-##   under the same id, this run's next write does not go into that file's row.
+## - removedIdReused: when another program forgets a content and makes one of another file,
+##   this run's next write does not go into that file's row;
+## - reshowBusyStore: a file shown again is read again at its ends only, never waiting for a
+##   busy store; lateWarningAtQuit: a warning that comes during the quit's hand-over is said;
+## - joinedCandidates, linkedCopySighted: a row joined away is no file's candidate any more,
+##   and a copy bound with its file is seen, so its stamp confirms it next time;
+## - closeProjectBusy, sameTimeTwins: a write in flight and one behind it are stored at a
+##   project change; two files of one size, ends and time are two rows;
+## - writeFailSaidAndReset, lookupAskedAgain: a write failure is said once until a write is
+##   made; a lookup with no answer is asked again and said.
 ##
 ## Seen to fail: with `confirm` never taking back the parked edits, "the history did not come
 ## back"; with `writeEdits` handing over a second write while one is in flight (counting up),
 ## "the other program's kill was lost"; with `takeEditsWritten` keeping the old base after a
-## write, "the kill taken back came back". As the program is: removedIdReused, "another file's
-## row was written over" (SQLite gives the id of the content removed last to the next one
-## made); notEditParts, an unhandled `NifError` from `confirm` (`readEditParts` raises on lists
-## that hold no `editParts` node).
+## write, "the kill taken back came back"; with ids given again, removedIdReused, "another
+## file's row was written over"; with `readEditParts` raising out of `confirm`, notEditParts
+## ended the program (an unhandled `NifError` on lists that hold no `editParts` node); with
+## the check of a file shown again asking the store, "the edits waited for the store"; with
+## `tellLateWarnings` not taking what the hand-over held back, "the late warning was not
+## said"; with `takeJoined` leaving the candidates, "a row joined away is still a candidate";
+## with `link` writing no sighting, the copy was checked again (linkedCopySighted); with the
+## hand-over not waiting at a project change, closeProjectBusy lost the kills; with
+## `makeContentAt` matching by size, ends and time at any path, "the twins are one row".
 
 import std/[importutils, monotimes, options, os, sequtils, strutils, tables, times]
 from std/posix import getuid
 import parseSEG
 import viewSEG/core/state {.all.}
-import viewSEG/core/[edits, filememory, identity]
+import viewSEG/core/[edits, filememory, identity, pathlist]
 import viewSEG/core/store/db
 import viewSEG/core/records/[schema, storeprotocol, storethread]
 import utils/[fixtures, records, steps, waiting]
 
 privateAccess(AppState)
 privateAccess(Bound)
+privateAccess(Remembered)
 
 const
   Time0 = 1_700_000_000.0
@@ -387,10 +401,11 @@ proc main*() =
       q.at(1_700_000_460)
       var st = start(config)
       let two = st.addPanel()
-      st.openFile(p)
-      st.openFile(q, two)
+      holdStep(Hashing) # (two of one size and ends are hashed at once: held, they stay two)
+      st.show(p)
+      st.show(q, two)
+      doAssert st.settle(st.decided(p) and st.decided(q) and st.shownPath(two) == q)
       doAssert st.recordState(p) == rsNew and st.recordState(q) == rsNew
-      holdStep(Hashing)
       st.edit(teKilled, 2)
       st.edit(teKilled, 7, panel = two)
       doAssert st.settle(st.allWritten and inStep(Hashing).len == 2), dumpRows(config)
@@ -439,10 +454,11 @@ proc main*() =
       block firstRun:
         var st = start(config)
         let two = st.addPanel()
-        st.openFile(p)
-        st.openFile(q, two)
+        holdStep(Hashing) # (two of one size and ends are hashed at once: held)
+        st.show(p)
+        st.show(q, two)
+        doAssert st.settle(st.decided(p) and st.decided(q) and st.shownPath(two) == q)
         doAssert st.remembering(p).identity.quick == st.remembering(q).identity.quick
-        holdStep(Hashing)
         st.edit(teKilled, 2)
         st.edit(teKilled, 11, panel = two)
         doAssert st.settle(st.allWritten and inStep(Hashing).len == 2), dumpRows(config)
@@ -599,6 +615,209 @@ proc main*() =
       shotFile(y, 20, Time0)
       y.at(1_700_000_990)
       unreadable(fresh(), y, "(killed \"x\")")
+
+    block reshowBusyStore:
+      # shown again at its size and time: only its ends are read, the store not waited for
+      let config = fresh()
+      let f = dir / "reshow-f.sgy"
+      let h = dir / "reshow-h.sgy"
+      shotFile(f, 31, Time0)
+      shotFile(h, 32, Time0)
+      var st = start(config)
+      st.openFile(f)
+      st.edit(teKilled, 1)
+      doAssert st.written
+      st.openFile(h)
+      st.holdStore(4000)
+      let began = getMonoTime()
+      st.show(f)
+      doAssert st.settle(st.shownPath == f and not st.editsChecking(f)),
+        st.checkingWords(f)
+      doAssert getMonoTime() - began < initDuration(milliseconds = 2500),
+        "the edits waited for the store: " & $(getMonoTime() - began)
+      st.edit(teKilled, 2)
+      doAssert st.kills == @[1, 2], "the edit was refused: " & $st.kills
+      st.shutdown()
+
+    block lateWarningAtQuit:
+      # a warning of the disk thread that comes while the quit hands records over is said
+      let config = fresh()
+      let x = dir / "late.sgy"
+      shotFile(x, 33, Time0)
+      var st = start(config)
+      st.openFile(x)
+      st.holdStore(1500)
+      st.edit(teKilled, 3) # (a write the hand-over waits for)
+      const Late = "Could not save the test's document: a disk that failed at the quit"
+      st.inbox.poster.post Msg(job: NoJob, kind: mkLog, entry: LogEntry(severity: sevWarning,
+        source: "files", text: Late))
+      st.shutdown()
+      doAssert st.said(Late, sevWarning) == 1, "the late warning was not said"
+
+    block joinedCandidates:
+      if getuid() == 0:
+        echo "joinedCandidates: skipped (root reads a file of mode 000)"
+      else:
+        # a file checked against two rows of one content keeps neither the row joined away
+        let config = fresh()
+        let p = dir / "jc-p.sgy"
+        let q = dir / "jc-q.sgy"
+        let r = dir / "jc-r.sgy"
+        shotFile(p, 34, Time0)
+        copyFile(p, q)
+        copyFile(p, r)
+        p.at(1_700_001_000)
+        q.at(1_700_001_060)
+        r.at(1_700_001_120)
+        var st = start(config)
+        let two = st.addPanel()
+        holdStep(Hashing)
+        st.show(p)
+        st.show(q, two)
+        doAssert st.settle(st.decided(p) and st.decided(q) and st.shownPath(two) == q)
+        st.edit(teKilled, 2)
+        st.edit(teKilled, 7, panel = two)
+        doAssert st.settle(st.allWritten and countsIn(config).contents == 2), dumpRows(config)
+        doAssert st.checking(r), $st.recordState(r)
+        doAssert st.remembered[st.rememberedAt(r)].candidates.len == 2
+        setFilePermissions(r, {}) # (its hash fails: it stays checked)
+        releaseStep(Hashing)
+        doAssert st.settle(st.jobs.active.len == 0 and st.allWritten and
+          countsIn(config).contents == 1), dumpRows(config)
+        let kept = rowsIn(config)[0].id
+        let left = st.remembered[st.rememberedAt(r)].candidates
+        doAssert left.allIt(it.id == kept), "a row joined away is still a candidate"
+        setFilePermissions(r, {fpUserRead, fpUserWrite})
+        st.shutdown()
+
+    block linkedCopySighted:
+      # the copy bound with the file is seen too: next run its stamp confirms it, no hash
+      let config = fresh()
+      let f = dir / "ls-f.sgy"
+      let g = dir / "ls-g.sgy"
+      shotFile(f, 35, Time0, samples = 4000)
+      copyFile(f, g)
+      f.at(1_700_002_000)
+      g.at(1_700_002_030)
+      block run1:
+        var st = start(config)
+        let two = st.addPanel()
+        st.openFile(f)
+        st.openFile(g, two)
+        st.edit(teKilled, 2)
+        doAssert st.written
+        doAssert st.remembering(g).content == st.remembering(f).content and
+          st.remembering(g).content != 0, dumpRows(config)
+        st.shutdown()
+      var st = start(config)
+      holdStep(Hashing)
+      st.show(g)
+      doAssert st.settle(st.shownPath == g and st.decided(g)), $st.recordState(g)
+      doAssert st.recordState(g) == rsConfirmed and inStep(Hashing).len == 0,
+        "the copy was hashed again: " & $st.recordState(g)
+      doAssert st.kills == @[2], $st.kills
+      releaseStep(Hashing)
+      st.shutdown()
+
+    block closeProjectBusy:
+      # a write in flight and an edit behind it at a project change: both stored
+      let config = fresh()
+      let field = fx.dir / "busy-field"
+      createDir(field)
+      let z = field / "busy.sgy"
+      shotFile(z, 36, Time0)
+      var st = start(config)
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "busy-job",
+        dataFolders: @[field])
+      doAssert st.settle(st.inProject and st.projectOpening.len == 0)
+      st.openFile(z)
+      st.edit(teKilled, 7)
+      doAssert st.written
+      st.holdStore(300)
+      st.edit(teKilled, 8)
+      discard st.drainInbox() # the write of 8 in flight
+      st.edit(teKilled, 9)
+      st.apply Command(kind: ckCloseProject)
+      doAssert not st.inProject
+      doAssert editsAt(config, z).lists[teKilled] == @[7, 8, 9], dumpRows(config)
+      doAssert st.said("before the project changed", sevWarning) == 0
+      st.shutdown()
+
+    block sameTimeTwins:
+      # two files of one size, ends and time, other middles, at two paths: never one row
+      let config = fresh()
+      let p = dir / "st-p.sgy"
+      let q = dir / "st-q.sgy"
+      shotFile(p, 37, Time0, samples = 4000)
+      shotFile(q, 37, Time0, samples = 4000, bump = 1, bumpTrace = 15)
+      p.at(1_700_003_000)
+      q.at(1_700_003_000)
+      var st = start(config)
+      let two = st.addPanel()
+      holdStep(Hashing)
+      st.show(p)
+      st.show(q, two)
+      doAssert st.settle(st.decided(p) and st.decided(q) and st.shownPath(two) == q)
+      st.edit(teKilled, 2)
+      doAssert st.settle(st.allWritten), dumpRows(config)
+      st.edit(teKilled, 11, panel = two)
+      doAssert st.settle(st.allWritten), dumpRows(config)
+      doAssert countsIn(config).contents == 2, "the twins are one row: " & dumpRows(config)
+      doAssert st.kills == @[2] and st.kills(two) == @[11], $st.kills & $st.kills(two)
+      releaseStep(Hashing)
+      doAssert st.written
+      st.shutdown()
+
+    block writeFailSaidAndReset:
+      # a write another program's lock refuses is said; once one is made, the next failure
+      # is said again
+      let config = fresh()
+      let f = dir / "wf.sgy"
+      shotFile(f, 38, Time0)
+      storeBusyMs = 300
+      var st = start(config)
+      st.openFile(f)
+      st.edit(teKilled, 1)
+      doAssert st.written
+      proc locked(st: var AppState; trace: int): int =
+        var conn = open(recordsFileIn(config), RecordsAppId, Migrations, dmReadWrite)
+        let before = st.said("cannot be written", sevWarning)
+        conn.exec("BEGIN IMMEDIATE")
+        st.edit(teKilled, trace)
+        doAssert waitUntil((discard st.drainInbox(); st.said("cannot be written",
+          sevWarning) > before), initDuration(seconds = 10)), "the failure was not said"
+        conn.exec("COMMIT")
+        conn.close()
+        st.said("cannot be written", sevWarning)
+      doAssert st.locked(2) == 1
+      st.edit(teKilled, 3)
+      doAssert st.written
+      doAssert st.locked(4) == 2, "the second failure was not said"
+      st.edit(teKilled, 5)
+      doAssert st.written
+      doAssert editsAt(config, f).lists[teKilled] == @[1, 2, 3, 4, 5], dumpRows(config)
+      st.shutdown()
+      storeBusyMs = 30_000
+
+    block lookupAskedAgain:
+      # a lookup with no answer in `lookupWait` is asked again, said once, and decided later
+      let config = fresh()
+      let f = dir / "reask.sgy"
+      shotFile(f, 39, Time0)
+      lookupWait = initDuration(milliseconds = 300)
+      jobAskMs = 200 # (the identification's own ask gives up first)
+      var st = start(config)
+      doAssert st.settle(st.recordsReady)
+      st.holdStore(2500)
+      st.show(f)
+      doAssert waitUntil((discard st.drainInbox(); st.said("asked again") >= 1),
+        initDuration(seconds = 15)), $st.recordState(f)
+      doAssert st.editsChecking(f)
+      lookupWait = initDuration(seconds = 10)
+      jobAskMs = 10_000
+      doAssert waitUntil((discard st.drainInbox(); st.decided(f)), initDuration(seconds = 20))
+      doAssert st.recordState(f) == rsNew
+      st.shutdown()
 
 when isMainModule:
   main()
