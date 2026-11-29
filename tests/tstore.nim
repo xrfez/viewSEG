@@ -88,7 +88,9 @@ proc openHandlesUnder(dir: string): string =
   ## when none is found.
   result = ""
   when defined(windows):
-    let root = absolutePath(dir).toLowerAscii.replace('/', '\\')
+    # the last component only: Windows may print `dir` in its 8.3 short form while the
+    # handle's path is the long one
+    let root = dir.lastPathPart.toLowerAscii
     var buf = newSeq[uint16](1024)
     for v in countup(4, 65536, 4):
       if getFileType(v) == 1'u32: # FILE_TYPE_DISK: no pipe, so no wait on one
@@ -139,6 +141,19 @@ proc removeTree(dir: string) =
           "handles of this process on files under it:\n" &
           (if held.len > 0: held else: "  none found\n"))
       sleep(100)
+
+proc copyHot(source, dest: string) =
+  ## `copyDir` for a folder whose database a connection still has open. On Windows
+  ## SQLite holds byte-range locks on the `-shm`, so reading it fails there (this raised
+  ## in the first hot WAL case and, hidden by the failed removal in `main`'s `finally`,
+  ## left the case's connection open). The `-shm` is only an index of the `-wal` that
+  ## SQLite rebuilds when it opens the copy, so it is the one file left out on Windows.
+  createDir(dest)
+  for kind, f in walkDir(source):
+    doAssert kind == pcFile, f
+    if defined(windows) and f.endsWith("-shm"):
+      continue
+    copyFile(f, dest / f.extractFilename)
 
 proc rawBytes(path: string): string =
   readFile(path)
@@ -691,7 +706,7 @@ proc main*() =
                     else: "CREATE TABLE new(a); INSERT INTO new VALUES (randomblob(9000)), " &
                       "(randomblob(9000));")
                   judged = dir / ("mx" & $n & "-copy")
-                  copyDir(made, judged)
+                  copyHot(made, judged)
                   if jm == "WAL" and walBytes.len == 0:
                     walBytes = rawBytes(judged / "f.db-wal")
                   if jm == "DELETE" and tables and journalBytes.len == 0:
@@ -1237,7 +1252,14 @@ proc main*() =
       for k in walkDir("/proc/self/fd"):
         let t = try: expandSymlink(k.path) except OSError: ""
         doAssert not t.startsWith(dir), "a database file is still open: " & t
-    removeTree(dir)
+    # a failed removal must not hide the failure that is already being raised
+    let pending = getCurrentException()
+    try:
+      removeTree(dir)
+    except OSError as e:
+      if pending != nil:
+        e.msg = "the test failed first with: " & pending.msg & "\n\nthen " & e.msg
+      raise
   echo "tstore: ok"
 
 when isMainModule:
