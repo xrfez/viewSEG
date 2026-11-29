@@ -42,14 +42,18 @@ const
   GL_MAX_TEXTURE_SIZE* = 0x0D33'u32
   GL_TEXTURE_2D* = 0x0DE1'u32
   GL_UNSIGNED_BYTE* = 0x1401'u32
+  GL_UNSIGNED_SHORT* = 0x1403'u32
   GL_FLOAT* = 0x1406'u32
   GL_RED* = 0x1903'u32
   GL_RGBA* = 0x1908'u32
   GL_NEAREST* = 0x2600'u32
+  GL_LINEAR* = 0x2601'u32
   GL_TEXTURE_MAG_FILTER* = 0x2800'u32
   GL_TEXTURE_MIN_FILTER* = 0x2801'u32
   GL_TEXTURE_WRAP_S* = 0x2802'u32
   GL_TEXTURE_WRAP_T* = 0x2803'u32
+  GL_BLEND_DST_RGB* = 0x80C8'u32
+  GL_BLEND_SRC_RGB* = 0x80C9'u32
   GL_RGBA8* = 0x8058'u32
   GL_TEXTURE_BINDING_2D* = 0x8069'u32
   GL_CLAMP_TO_EDGE* = 0x812F'u32
@@ -59,6 +63,7 @@ const
   GL_ACTIVE_TEXTURE* = 0x84E0'u32
   GL_VERTEX_ARRAY_BINDING* = 0x85B5'u32
   GL_ARRAY_BUFFER* = 0x8892'u32
+  GL_ELEMENT_ARRAY_BUFFER* = 0x8893'u32
   GL_ARRAY_BUFFER_BINDING* = 0x8894'u32
   GL_STREAM_DRAW* = 0x88E0'u32
   GL_STATIC_DRAW* = 0x88E4'u32
@@ -141,6 +146,8 @@ var
   glDrawArrays*: proc (mode: GLenum; first: GLint; count: GLsizei) {.glcall.}
   glDrawArraysInstanced*: proc (mode: GLenum; first: GLint; count,
     instances: GLsizei) {.glcall.}
+  glDrawElements*: proc (mode: GLenum; count: GLsizei; kind: GLenum;
+    indices: pointer) {.glcall.}
   glMultiDrawArrays*: proc (mode: GLenum; first: ptr GLint; count: ptr GLsizei;
     drawCount: GLsizei) {.glcall.}
 
@@ -204,4 +211,5 @@ proc loadGl*(getProc: GetProcAddress): seq[string] =
   load glVertexAttribDivisor
   load glDrawArrays
   load glDrawArraysInstanced
+  load glDrawElements
   load glMultiDrawArrays

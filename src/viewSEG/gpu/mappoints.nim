@@ -29,8 +29,8 @@
 
 import std/math
 import ../core/[foldgrid, geometry, mapview, maplod, survey]
-import density, gl, mapfold, textures
-export mapfold.FoldDraw
+import density, gl, mapfold, mapunderlay, textures
+export mapfold.FoldDraw, mapunderlay
 
 const
   LodPixels* = 2.0
@@ -101,7 +101,10 @@ type
     marksAbove*: int = int.high
       ## the first set of marked points drawn over the highlight (the rest under it)
     fold*: FoldDraw
-      ## the fold layer's bins, drawn first, under every point (`gpu/mapfold`)
+      ## the fold layer's bins, drawn under every point (`gpu/mapfold`)
+    underlays*: seq[UnderlayDraw]
+      ## the pictures under the map, bottom first, drawn before everything else, under the
+      ## fold layer (`gpu/mapunderlay`); the pieces they draw are given to `underlayGpu`
 
   LayerBuffer = object
     key: uint64      ## the layer's id and role
@@ -125,6 +128,8 @@ type
     mcounts: seq[int]
     morigin: MapPoint
     fold: FoldGpu
+    under: UnderlayGpu
+    lastUnder: int ## the underlays' `version` the last image was drawn at
     fbo, target: GLuint
     width, height: int
     ready: bool
@@ -231,6 +236,9 @@ proc newMapRenderer*(): (MapRenderer, string) =
   let (fold, foldErr) = initFoldGpu()
   if foldErr.len > 0: return (r, foldErr)
   r.fold = fold
+  let (under, underErr) = initUnderlayGpu()
+  if underErr.len > 0: return (r, underErr)
+  r.under = under
   glGenFramebuffers(1, addr r.fbo)
   r.ready = true
   (r, "")
@@ -250,6 +258,9 @@ func foldKey*(r: MapRenderer): int {.inline.} = r.fold.key
 
 func foldDrawn*(r: MapRenderer): int {.inline.} = r.fold.drawn
   ## The blocks the last image's fold layer drew (for tests).
+
+proc underlayGpu*(r: var MapRenderer): var UnderlayGpu {.inline.} = r.under
+  ## The pictures' textures and vertices: upload, replace and drop pieces through it.
 
 func ready*(r: MapRenderer): bool {.inline.} = r.ready
   ## Whether it can draw.
@@ -437,7 +448,7 @@ proc render*(r: var MapRenderer; f: MapFrame; s: Survey): GLuint =
   if not r.ready or width <= 0 or height <= 0 or not (f.area.width > 0) or
       not (f.area.height > 0):
     return 0
-  if r.target != 0 and f == r.last: return r.target
+  if r.target != 0 and f == r.last and r.under.version == r.lastUnder: return r.target
   var lastFbo, lastRead, lastProgram, lastVao, lastBuf: GLint
   var lastViewport: array[4, GLint]
   var lastClear: array[4, float32]
@@ -465,6 +476,7 @@ proc render*(r: var MapRenderer; f: MapFrame; s: Survey): GLuint =
   glEnable(GL_PROGRAM_POINT_SIZE)
   glEnable(GL_BLEND)
   glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA) # premultiplied
+  r.under.draw(f.underlays, f.area)
   r.fold.draw(f.fold, f.area)
   glUseProgram(r.program)
   r.pointsDrawn = 0
@@ -518,6 +530,7 @@ proc render*(r: var MapRenderer; f: MapFrame; s: Survey): GLuint =
     r.pointsDrawn += first
   drawMarks(f.marksAbove .. int.high)
   r.last = f
+  r.lastUnder = r.under.version
   inc r.drawn
 
   glBindFramebuffer(GL_DRAW_FRAMEBUFFER, GLuint(lastFbo))
@@ -561,6 +574,7 @@ proc free*(r: var MapRenderer) =
   if r.mvbo != 0: glDeleteBuffers(1, addr r.mvbo)
   if r.mvao != 0: glDeleteVertexArrays(1, addr r.mvao)
   r.fold.free()
+  r.under.free()
   if r.target != 0: glDeleteTextures(1, addr r.target)
   if r.fbo != 0: glDeleteFramebuffers(1, addr r.fbo)
   if r.program != 0: glDeleteProgram(r.program)
