@@ -10,6 +10,12 @@
 ## A vendor sort key that a file has no field of is said in that file's lines, as in one file's
 ## run. Seen to fail: with the batch dropping the writer's lines, `unknownVendorKey` found no note.
 ##
+## The saved edits are those a run of the program kept in its records database (made with a
+## real run, read by the batch through the access of another): applied when the file's stamp
+## confirms them or the hash of every byte does (the file only touched), left out with words when
+## the content is another (same size and ends), when none are found, and when the file changed
+## while it was opened.
+##
 ## Seen to fail: with the store's edits not applied, "a killed trace was written".
 ## Seen to fail: with `plain` a byte-identical copy of `edited` at the same
 ## time, `back.len == src.len` (that kill is this file's too).
@@ -32,15 +38,16 @@
 ## Runs on copies of samples/land/shots.sgy, samples/land/shots.sgd and
 ## samples/vib/vib_uncorrelated.sgd.
 
-import std/[options, os, sequtils, strutils, times]
+import std/[atomics, options, os, sequtils, strutils, times]
 when defined(windows):
   from std/winlean import nil
 import parseSEG
 import parseSEG/model/traceindex
 import processSEG/core/basic
-import viewSEG/core/[edits, filememory, filesystem, identity, jobs, outputbatch,
-  outputjobs, outputnames, panels, sigtypes, vendormaps]
-import utils/[faultyfs, sensorfiles, sigfiles, vendorfile, waiting]
+import viewSEG/core/[edits, filesystem, identity, jobs, outputbatch, outputjobs, outputnames,
+  panels, sigtypes, state, vendormaps]
+import viewSEG/core/records/storethread
+import utils/[faultyfs, records, sensorfiles, sigfiles, vendorfile, waiting]
 
 const root = currentSourcePath().parentDir.parentDir
 
@@ -80,10 +87,11 @@ proc partLeft(dir: string): bool =
     if kind == pcDir and partLeft(path): return true
     elif kind == pcFile and ".part-" in path.extractFilename: return true
 
-proc differ(path: string) =
+proc differ(path: string; by = 1) =
   ## Changes one sample of `path` inside the ends the quick identity hashes,
   ## so a copy of the same bytes is a different file and not merely a
-  ## different time. The changed byte is a sample's least significant byte.
+  ## different time. The changed byte is a sample's least significant byte, with the bits of
+  ## `by` flipped (another `by`, another content).
   var before: Time
   let old = quickIdentity(path, before)
   var f = openSeismic(path)
@@ -102,7 +110,7 @@ proc differ(path: string) =
   f.close()
   doAssert at >= 0, "no sample in the ends of " & path
   var raw = readFile(path)
-  raw[at] = char(ord(raw[at]) xor 0x01)
+  raw[at] = char(ord(raw[at]) xor by)
   writeFile(path, raw)
   var g = openSeismic(path)
   doAssert g.len == n, "changing a sample broke " & path
@@ -112,15 +120,36 @@ proc differ(path: string) =
   doAssert now.size != old.size or now.quick != old.quick,
     "the changed sample did not change the file's identity"
 
-proc runBatch(ask: BatchAsk; store: Store; openFiles: seq[OpenFile]):
+proc runBatch(ask: BatchAsk; access: RecordsAccess; openFiles: seq[OpenFile]):
     tuple[st: JobState; wrote: BatchResult; error: string] =
   let jobs = initJobs()
   let sink = BatchSink()
-  let id = jobs.submit(outputBatchSpec(ask), outputBatchWork(ask, store, openFiles, sink))
+  let id = jobs.submit(outputBatchSpec(ask), outputBatchWork(ask, access, openFiles, sink))
   doAssert waitUntil(jobs.state(id) in {jsDone, jsFailed, jsCancelled}),
     "the batch did not finish: " & $jobs.state(id)
   let info = jobs.info(id).get
   (info.state, sink.result, info.error)
+
+proc remember(config, path: string; kills: seq[int]; reverses: seq[int] = @[]) =
+  ## One run of the program that opens `path`, kills and reverses those traces, and quits
+  ## once the edits are in the records database (`<config>/records/records.vsdb`) with the
+  ## hash of every byte of the content.
+  var st = initAppState()
+  st.rememberFilesIn(config)
+  doAssert st.settle(st.recordsReady), $st.recordsStatus
+  st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+  doAssert st.settle(st.sessions.anyIt(it.path == path and not it.derived) and
+    st.shownFile(0) >= 0 and st.decided(path) and not st.remembering(path).looking),
+    "not opened: " & path & " (" & $st.recordState(path) & ")"
+  let base = st.sessions[st.shownFile(0)].base
+  for trace in kills:
+    st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, edited: @[base + trace],
+      on: true, origin: coWindow)
+  for trace in reverses:
+    st.apply Command(kind: ckEdit, panel: MainPanel, edit: teReversed, edited: @[base + trace],
+      on: true, origin: coWindow)
+  doAssert st.settle(st.allWritten and st.jobs.active.len == 0), "the edits were not written"
+  st.shutdown()
 
 const LeadMarks = @[AuxMarkEntry(position: 1, marked: true, ms: 500.0)]
   ## the reference trace, the first auxiliary one, shifted 500 ms
@@ -191,6 +220,21 @@ proc sameFile(a, b: string; listen: int) =
   left.close()
   right.close()
 
+const MovingAt = 4
+  ## the look at the file (counting from 1, on the batch thread) that is `savedEdits`'s own
+
+var
+  movingPath: string
+  movingTo: Time
+  movingMain: int
+  movingStats: Atomic[int]
+
+proc moveAtStat(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+  ## Sets the time of `movingPath` on the batch thread's `MovingAt`th look at it.
+  {.cast(gcsafe).}:
+    if op == foStat and path == movingPath and getThreadId() != movingMain:
+      if movingStats.fetchAdd(1) + 1 == MovingAt: setLastModificationTime(path, movingTo)
+
 proc main*() =
   block sameFolderLock:
     let shot = OutputPattern(name: "Shot", separator: nsDot,
@@ -217,10 +261,9 @@ proc main*() =
   let sampleSegd = readFile(segd)
   let dir = getTempDir() / ("viewseg-outb-" & $getCurrentProcessId())
   let srcRoot = dir / "src"
-  let mem = dir / "mem"
+  let config = dir / "config"
   createDir(srcRoot / "line1")
   createDir(srcRoot / "other")
-  createDir(mem)
   let plain = srcRoot / "shots.sgy"
   let edited = srcRoot / "line1" / "shots.sgy"
   let segdCopy = srcRoot / "other" / "extra.sgd"
@@ -240,10 +283,16 @@ proc main*() =
   var lists: EditLists
   lists.lists[teKilled] = @[0]
   lists.lists[teReversed] = @[1]
-  let rec = FileRecord(identity: id, name: "shots.sgy", path: edited, opened: getTime(),
-    modified: modified, edits: lists, doc: docName(id, 1))
-  let store = Store(home: mem)
-  writeFile(store.docPath(rec.doc), memoryDocument(rec))
+  # what a run of the program kept of `edited`: the records database of `config`, read by the
+  # batch through the access of a second run
+  remember(config, edited, kills = @[0], reverses = @[1])
+  var records = initAppState()
+  records.rememberFilesIn(config)
+  doAssert records.settle(records.recordsReady), $records.recordsStatus
+  let access = records.recordsAccess
+  doAssert not access.isNone, "the records database is not open"
+  let kept = editsAt(config, edited)
+  doAssert kept.lists[teKilled] == @[0] and kept.lists[teReversed] == @[1], dumpRows(config)
   let opts = OutputOptions(format: ofSegy, applyReversals: true, dropKilled: true)
   let items = @[
     BatchItem(source: plain, relative: "shots.sgy"),
@@ -255,7 +304,7 @@ proc main*() =
     let sorted = OutputOptions(format: ofSegy, sortKeys: @[vendorKey("noSuchField")])
     let ask = BatchAsk(root: srcRoot, items: items[0 .. 1], destRoot: dest, options: sorted,
       mirrorFolders: true)
-    let got = runBatch(ask, store, @[])
+    let got = runBatch(ask, access, @[])
     doAssert got.st == jsDone, got.error & " / " & got.wrote.reason
     for relative in ["shots.sgy", "line1" / "shots.sgy"]:
       let item = itemOf(got.wrote, relative)
@@ -271,7 +320,7 @@ proc main*() =
     doAssert spec.reads == @[plain, edited, segdCopy]
     doAssert spec.exclusive == @[dest / "shots.sgy", dest / "line1" / "shots.sgy",
       dest / "other" / "extra.sgy"]
-    let got = runBatch(ask, store, @[])
+    let got = runBatch(ask, access, @[])
     doAssert got.st == jsDone, got.error & " / " & got.wrote.reason
     doAssert got.wrote.reason.len == 0 and not got.wrote.cancelled
     doAssert got.wrote.written == 3 and got.wrote.failed == 0 and got.wrote.skipped == 0
@@ -315,7 +364,7 @@ proc main*() =
     for (format, choice, want) in [(ofSegy, orSegy0, "0.0"), (ofSegd, orSegd31, "3.1")]:
       let ask = BatchAsk(root: srcRoot, items: items, destRoot: dest / $choice,
         options: OutputOptions(format: format, revision: choice), mirrorFolders: true)
-      let got = runBatch(ask, store, @[])
+      let got = runBatch(ask, access, @[])
       if format == ofSegd:
         # the SEG-D file in the folder is refused, the others are written
         doAssert got.wrote.written == 2 and got.wrote.failed == 1,
@@ -332,7 +381,7 @@ proc main*() =
     let dest = dir / "flat"
     let ask = BatchAsk(root: srcRoot, items: items, destRoot: dest, options: opts,
       mirrorFolders: false)
-    let got = runBatch(ask, store, @[])
+    let got = runBatch(ask, access, @[])
     doAssert got.st == jsDone, got.error & " / " & got.wrote.reason
     doAssert got.wrote.written == 2 and got.wrote.failed == 1
     let clash = itemOf(got.wrote, "line1" / "shots.sgy")
@@ -346,7 +395,7 @@ proc main*() =
     let dest = srcRoot / "inside"
     let ask = BatchAsk(root: srcRoot, items: items, destRoot: dest, options: opts,
       mirrorFolders: true)
-    let got = runBatch(ask, store, @[])
+    let got = runBatch(ask, access, @[])
     doAssert got.st == jsFailed, "a destination inside the source was written"
     doAssert "inside" in got.wrote.reason, got.wrote.reason
     doAssert "inside" in got.error, got.error
@@ -369,7 +418,7 @@ proc main*() =
     fault(bad, fkFail)
     let ask = BatchAsk(root: badRoot, items: badItems, destRoot: dest, options: opts,
       mirrorFolders: true)
-    let got = runBatch(ask, Store(), @[])
+    let got = runBatch(ask, RecordsAccess(), @[])
     doAssert got.st == jsDone, got.error & " / " & got.wrote.reason
     doAssert got.wrote.written == 2 and got.wrote.failed == 1
     let failed = itemOf(got.wrote, "gone" / "shots.sgy")
@@ -387,7 +436,7 @@ proc main*() =
     let sink = BatchSink()
     setJobHook(stopAtSecond)
     defer: setJobHook(nil)
-    let id = lane.submit(outputBatchSpec(ask), outputBatchWork(ask, store, @[], sink))
+    let id = lane.submit(outputBatchSpec(ask), outputBatchWork(ask, access, @[], sink))
     doAssert waitUntil(lane.state(id) in {jsDone, jsFailed, jsCancelled}),
       "the cancel did not finish: " & $lane.state(id)
     doAssert lane.state(id) == jsCancelled, "a cancel was not a cancel: " & $lane.state(id) &
@@ -409,7 +458,7 @@ proc main*() =
       relative: "line1" / "shots.sgy")], destRoot: dest, options: opts, mirrorFolders: false)
     var opens: seq[OpenFile] = @[]
     opens.add (path: edited, file: addr src, edits: passed, signature: SignatureFacts())
-    let got = runBatch(ask, store, opens)
+    let got = runBatch(ask, access, opens)
     doAssert got.st == jsDone, got.error & " / " & got.wrote.reason
     var back = openSeismic(dest / "shots.sgy", keys = true)
     doAssert back.len == src.len - 1, "the open file's kill was not the one written"
@@ -447,7 +496,7 @@ proc main*() =
       let mirror = OutputOptions(format: ofSegy)
       proc runOne(dest: string): tuple[st: JobState; wrote: BatchResult; error: string] =
         runBatch(BatchAsk(root: srcRoot, items: one, destRoot: dest, options: mirror,
-          mirrorFolders: true), Store(), @[])
+          mirrorFolders: true), RecordsAccess(), @[])
       let toSource = runOne(linkSrc)
       doAssert toSource.st == jsFailed, "a root linked to the source was written: " &
         toSource.error
@@ -504,13 +553,13 @@ proc main*() =
 
   block editLines:
     ## Seen to fail: an item's lines never said which saved edits were applied,
-    ## nor that none were found, nor that a pending document was left unapplied.
+    ## nor that none were found.
     let dest = dir / "lines"
     let ask = BatchAsk(root: srcRoot, items: @[
       BatchItem(source: edited, relative: "line1" / "shots.sgy"),
       BatchItem(source: segdCopy, relative: "other" / "extra.sgd")],
       destRoot: dest, options: opts, mirrorFolders: true)
-    let got = runBatch(ask, store, @[])
+    let got = runBatch(ask, access, @[])
     doAssert got.st == jsDone, got.error & " / " & got.wrote.reason
     let applied = itemOf(got.wrote, "line1" / "shots.sgy")
     doAssert applied.lines.len == 4, $applied.lines
@@ -522,95 +571,81 @@ proc main*() =
     doAssert "1 killed, 1 reversed" in applied.lines[0]
     let none = itemOf(got.wrote, "other" / "extra.sgd")
     doAssert "no saved edits were found for this file" in none.lines, $none.lines
-    let held = srcRoot / "held.sgy"
-    copyFile(segy, held)
-    differ(held)
-    var heldTime: Time
-    let heldId = quickIdentity(held, heldTime)
-    doAssert heldId.size != id.size or heldId.quick != id.quick,
-      "held and edited are one file: the same size and ends"
-    var heldLists: EditLists
-    heldLists.lists[teKilled] = @[0]
-    let heldRec = FileRecord(identity: heldId, name: "held.sgy", path: held,
-      opened: getTime(), modified: heldTime, edits: heldLists, unconfirmed: true,
-      doc: docName(heldId, 1))
-    writeFile(store.docPath(heldRec.doc), memoryDocument(heldRec))
-    let pend = srcRoot / "pend.sgy"
-    copyFile(segy, pend)
-    differ(pend)
-    var pendTime: Time
-    let pendId = quickIdentity(pend, pendTime)
-    doAssert pendId.size != id.size or pendId.quick != id.quick,
-      "pend and edited are one file: the same size and ends"
-    writeFile(store.docPath(pendingName(pend)), "not a document")
-    let ask2 = BatchAsk(root: srcRoot, items: @[
-      BatchItem(source: held, relative: "held.sgy"),
-      BatchItem(source: pend, relative: "pend.sgy")],
-      destRoot: dest / "why", options: opts, mirrorFolders: false)
-    let got2 = runBatch(ask2, store, @[])
-    doAssert got2.st == jsDone, got2.error & " / " & got2.wrote.reason
-    let unconf = itemOf(got2.wrote, "held.sgy")
-    doAssert "Saved edits were left unconfirmed, so they were not applied." in unconf.lines,
-      $unconf.lines
-    doAssert unconf.droppedTraces == 0, "an unconfirmed kill was applied"
-    let pending = itemOf(got2.wrote, "pend.sgy")
-    doAssert "this file has edits that were not yet saved to its document: not applied" in
-      pending.lines, $pending.lines
-    doAssert pending.droppedTraces == 0, "a pending kill was applied"
-    doAssert readFile(store.docPath(pendingName(pend))) == "not a document"
+
+  block hashConfirms:
+    ## A copy of `edited` with the same content and another modification time: the stamp does
+    ## not confirm it, the hash of every byte does, and the saved edits are applied.
+    let touched = srcRoot / "touched.sgy"
+    copyFile(edited, touched)
+    setLastModificationTime(touched, modified + initDuration(seconds = 9))
+    var touchedTime: Time
+    discard quickIdentity(touched, touchedTime)
+    doAssert touchedTime != modified, "the copy has the time of the file the edits are of"
+    let dest = dir / "touched-out"
+    let ask = BatchAsk(root: srcRoot, items: @[
+      BatchItem(source: touched, relative: "touched.sgy")],
+      destRoot: dest, options: opts, mirrorFolders: false)
+    let got = runBatch(ask, access, @[])
+    doAssert got.st == jsDone, got.error & " / " & got.wrote.reason
+    let it = itemOf(got.wrote, "touched.sgy")
+    doAssert it.lines[0] == "applied this file's saved edits: " & keptWords(lists), $it.lines
+    doAssert it.droppedTraces == 1, "the hash that agrees was not applied"
 
   block otherContent:
-    ## Seen to fail: a record matched on size, ends and time was applied even
-    ## when its stored hash of every byte was another file's, so a kill from
+    ## The same size and ends, the middle changed, another time: the hash of every byte tells
+    ## it is not the content the edits are of. Seen to fail: a record matched on size, ends and
+    ## time was applied even when its hash of every byte was another file's, so a kill from
     ## that file was dropped from this one.
     let changed = srcRoot / "changed.sgy"
-    let same = srcRoot / "same.sgy"
     copyFile(segy, changed)
-    copyFile(segy, same)
-    let originalFull = fullHash(changed)
+    differ(changed, 2)
+    let stamp = initTime(getTime().toUnix, 0)
+    setLastModificationTime(changed, stamp)
+    remember(config, changed, kills = @[0])
     var raw = readFile(changed)
     let mid = raw.len div 2
     raw[mid] = char(ord(raw[mid]) xor 0xff)
     writeFile(changed, raw)
-    # A whole second: setting the time keeps microseconds, not the file's
-    # nanoseconds, and the store keeps the time it is given.
-    let stamp = initTime(getTime().toUnix, 0)
-    setLastModificationTime(changed, stamp)
-    var changedTime: Time
-    var changedId = quickIdentity(changed, changedTime)
-    doAssert changedTime == stamp, "the changed file's time was not the one stored"
-    changedId.full = originalFull
-    changedId.fullKnown = true
-    var kill: EditLists
-    kill.lists[teKilled] = @[0]
-    let hashHome = dir / "hashmem"
-    createDir(hashHome)
-    let hashStore = Store(home: hashHome)
-    let changedRec = FileRecord(identity: changedId, name: "changed.sgy", path: changed,
-      opened: getTime(), modified: changedTime, edits: kill, doc: docName(changedId, 1))
-    writeFile(hashStore.docPath(changedRec.doc), memoryDocument(changedRec))
-    var sameTime: Time
-    var sameId = quickIdentity(same, sameTime)
-    sameId.full = fullHash(same)
-    sameId.fullKnown = true
-    let sameRec = FileRecord(identity: sameId, name: "same.sgy", path: same,
-      opened: getTime(), modified: sameTime, edits: kill, doc: docName(sameId, 2))
-    writeFile(hashStore.docPath(sameRec.doc), memoryDocument(sameRec))
+    setLastModificationTime(changed, stamp + initDuration(seconds = 9))
     let dest = dir / "hash-out"
     let ask = BatchAsk(root: srcRoot, items: @[
-      BatchItem(source: changed, relative: "changed.sgy"),
-      BatchItem(source: same, relative: "same.sgy")],
+      BatchItem(source: changed, relative: "changed.sgy")],
       destRoot: dest, options: opts, mirrorFolders: false)
-    let got = runBatch(ask, hashStore, @[])
+    let got = runBatch(ask, access, @[])
     doAssert got.st == jsDone, got.error & " / " & got.wrote.reason
     let wrong = itemOf(got.wrote, "changed.sgy")
     doAssert "saved edits belong to a file with other content: not applied" in wrong.lines,
       $wrong.lines
     doAssert wrong.droppedTraces == 0, "a kill from another file's content was applied"
     doAssert "applied this file's saved edits" notin wrong.lines.join(" ")
-    let agreed = itemOf(got.wrote, "same.sgy")
-    doAssert "applied this file's saved edits: 1 killed" in agreed.lines, $agreed.lines
-    doAssert agreed.droppedTraces == 1, "a hash that agrees was not applied"
+
+  block changedWhileOpened:
+    ## The file's time moves between the batch's opening of it and its look for saved edits:
+    ## nothing is applied, and the item says why. Seen to fail: without the second look at
+    let moving = srcRoot / "moving.sgy"
+    copyFile(segy, moving)
+    differ(moving, 3)
+    let stamp = initTime(getTime().toUnix, 0)
+    setLastModificationTime(moving, stamp)
+    remember(config, moving, kills = @[0])
+    let dest = dir / "moving-out"
+    let ask = BatchAsk(root: srcRoot, items: @[
+      BatchItem(source: moving, relative: "moving.sgy")],
+      destRoot: dest, options: opts, mirrorFolders: false)
+    movingPath = moving
+    movingStats.store(0)
+    movingTo = stamp + initDuration(seconds = 9)
+    movingMain = getThreadId()
+    setFsHook(moveAtStat)
+    let got = runBatch(ask, access, @[])
+    setFsHook(nil)
+    doAssert movingStats.load >= MovingAt, "the file was not looked at again: " &
+      $movingStats.load
+    doAssert got.st == jsDone, got.error & " / " & got.wrote.reason
+    let it = itemOf(got.wrote, "moving.sgy")
+    doAssert "The file changed while it was opened; saved edits were not applied." in it.lines,
+      $it.lines
+    doAssert it.droppedTraces == 0, "edits were applied to a file that changed"
 
   block cancelBeforeFirst:
     ## Seen to fail: a cancel before the first item raised before any plan
@@ -624,7 +659,7 @@ proc main*() =
     let sink = BatchSink()
     let ask = BatchAsk(root: srcRoot, items: items, destRoot: dest, options: opts,
       mirrorFolders: true)
-    let id = lane.submit(outputBatchSpec(ask), outputBatchWork(ask, store, @[], sink))
+    let id = lane.submit(outputBatchSpec(ask), outputBatchWork(ask, access, @[], sink))
     doAssert waitUntil(hung() >= 1), "the destination was not held before the first file"
     doAssert lane.cancel(id)
     release(dest)
@@ -650,7 +685,9 @@ proc main*() =
     let twinA = srcRoot / "twin-a.sgy"
     let twinB = srcRoot / "twin-b.sgy"
     copyFile(segy, twinA)
-    copyFile(segy, twinB)
+    differ(twinA, 4)
+    copyFile(twinA, twinB)
+    let twinBytes = readFile(twinA)
     let stamp = initTime(getTime().toUnix, 0)
     setLastModificationTime(twinA, stamp)
     setLastModificationTime(twinB, stamp)
@@ -659,20 +696,13 @@ proc main*() =
     let idB = quickIdentity(twinB, timeB)
     doAssert timeA == stamp and timeB == stamp, "the copies' times were not the one stored"
     doAssert idA.size == idB.size and idA.quick == idB.quick, "the copies are not the same file"
-    var kill: EditLists
-    kill.lists[teKilled] = @[0]
-    let shareHome = dir / "sharemem"
-    createDir(shareHome)
-    let shareStore = Store(home: shareHome)
-    let shareRec = FileRecord(identity: idA, name: "twin-a.sgy", path: twinA,
-      opened: getTime(), modified: timeA, edits: kill, doc: docName(idA, 1))
-    writeFile(shareStore.docPath(shareRec.doc), memoryDocument(shareRec))
+    remember(config, twinA, kills = @[0])
     let dest = dir / "share-out"
     let ask = BatchAsk(root: srcRoot, items: @[
       BatchItem(source: twinA, relative: "twin-a.sgy"),
       BatchItem(source: twinB, relative: "twin-b.sgy")],
       destRoot: dest, options: opts, mirrorFolders: false)
-    let got = runBatch(ask, shareStore, @[])
+    let got = runBatch(ask, access, @[])
     doAssert got.st == jsDone, got.error & " / " & got.wrote.reason
     for rel in ["twin-a.sgy", "twin-b.sgy"]:
       let it = itemOf(got.wrote, rel)
@@ -683,7 +713,7 @@ proc main*() =
     doAssert back.len == src.len - 1, "the shared kill was not applied to the other path"
     back.close()
     src.close()
-    doAssert readFile(twinA) == readFile(segy) and readFile(twinB) == readFile(segy)
+    doAssert readFile(twinA) == twinBytes and readFile(twinB) == twinBytes
 
   block patternNames:
     let vib = root / "samples" / "vib" / "vib_uncorrelated.sgd"
@@ -709,7 +739,7 @@ proc main*() =
         destRoot: dest, options: segyOpts, pattern: shot)
       doAssert outputBatchSpec(ask).exclusive == @[absolutePath(dest).normalizedPath],
         "the folder was not the lock"
-      let got = runBatch(ask, Store(), @[])
+      let got = runBatch(ask, RecordsAccess(), @[])
       doAssert got.st == jsDone, got.error & " / " & got.wrote.reason
       let it = itemOf(got.wrote, "one.sgd")
       doAssert it.outcome == boWritten, it.why
@@ -723,7 +753,7 @@ proc main*() =
         BatchItem(source: segy, relative: "shots.sgy"),
         BatchItem(source: one, relative: "one.sgd")],
         destRoot: dest, options: segyOpts, pattern: recOnly)
-      let got = runBatch(ask, Store(), @[])
+      let got = runBatch(ask, RecordsAccess(), @[])
       doAssert got.st == jsDone, got.error & " / " & got.wrote.reason
       let shots = itemOf(got.wrote, "shots.sgy")
       doAssert shots.outcome == boFailed, "a file of two shots was written"
@@ -739,7 +769,7 @@ proc main*() =
         BatchItem(source: one, relative: "one.sgd"),
         BatchItem(source: two, relative: "two.sgd")],
         destRoot: dest, options: segyOpts, mirrorFolders: false, pattern: shot)
-      let got = runBatch(ask, Store(), @[])
+      let got = runBatch(ask, RecordsAccess(), @[])
       doAssert got.st == jsDone, got.error & " / " & got.wrote.reason
       let first = itemOf(got.wrote, "one.sgd")
       let second = itemOf(got.wrote, "two.sgd")
@@ -754,7 +784,7 @@ proc main*() =
       writeFile(dest / "2001.0103.0001.sgy", "taken")
       let ask = BatchAsk(root: src, items: @[BatchItem(source: one, relative: "one.sgd")],
         destRoot: dest, options: segyOpts, pattern: shot)
-      let got = runBatch(ask, Store(), @[])
+      let got = runBatch(ask, RecordsAccess(), @[])
       doAssert got.st == jsDone, got.error & " / " & got.wrote.reason
       let it = itemOf(got.wrote, "one.sgd")
       doAssert it.outcome == boFailed, "an existing destination was written"
@@ -772,7 +802,7 @@ proc main*() =
         destRoot: dest, options: OutputOptions(format: ofSegy, writeSessionPositions: false),
         pattern: OutputPattern(name: "Point", separator: nsDot,
           parts: @[NamePart(kind: npSrcPoint, pad: 4)]))
-      let got = runBatch(ask, Store(), @[(path: held, file: addr open,
+      let got = runBatch(ask, RecordsAccess(), @[(path: held, file: addr open,
         edits: FileEdits(), signature: SignatureFacts())])
       doAssert got.st == jsDone, got.error & " / " & got.wrote.reason
       let it = itemOf(got.wrote, "joined.sgd")
@@ -791,7 +821,7 @@ proc main*() =
         destRoot: dest, options: segyOpts, pattern: OutputPattern(name: "Sig",
           separator: nsDot, parts: @[NamePart(kind: npController),
           NamePart(kind: npFileNumber)]))
-      let got = runBatch(ask, Store(), @[])
+      let got = runBatch(ask, RecordsAccess(), @[])
       doAssert got.st == jsDone, got.error & " / " & got.wrote.reason
       let it = itemOf(got.wrote, "ctrl.dat")
       doAssert it.outcome == boWritten, it.why
@@ -802,7 +832,7 @@ proc main*() =
       let ask = BatchAsk(root: src, items: @[BatchItem(source: plain, relative: "plain.sgd")],
         destRoot: dest, options: segyOpts)
       doAssert outputBatchSpec(ask).exclusive == @[dest / "plain.sgy"]
-      let got = runBatch(ask, Store(), @[])
+      let got = runBatch(ask, RecordsAccess(), @[])
       doAssert got.st == jsDone, got.error & " / " & got.wrote.reason
       let it = itemOf(got.wrote, "plain.sgd")
       doAssert it.outcome == boWritten, it.why
@@ -814,7 +844,7 @@ proc main*() =
         BatchItem(source: dat, relative: "same.dat"),
         BatchItem(source: vibSig, relative: "same.vib")],
         destRoot: sigDest, options: segyOpts, mirrorFolders: false)
-      let wrote = runBatch(both, Store(), @[])
+      let wrote = runBatch(both, RecordsAccess(), @[])
       doAssert wrote.st == jsDone, wrote.error & " / " & wrote.wrote.reason
       doAssert itemOf(wrote.wrote, "same.dat").destination.extractFilename == "same.dat.sgy"
       doAssert itemOf(wrote.wrote, "same.vib").destination.extractFilename == "same.vib.sgy"
@@ -834,7 +864,7 @@ proc main*() =
           BatchItem(source: unitDir / "mixed.sgd", relative: "mixed.sgd"),
           BatchItem(source: unitDir / "bare.sgd", relative: "bare.sgd")],
         pattern: unit)
-      let got = runBatch(ask, Store(), @[])
+      let got = runBatch(ask, RecordsAccess(), @[])
       let same = itemOf(got.wrote, "same.sgd")
       doAssert same.outcome == boWritten, same.why
       doAssert same.destination.extractFilename == "u.N0042.sgd", same.destination
@@ -850,7 +880,7 @@ proc main*() =
         items: @[BatchItem(source: unitDir / "mixed.sgd", relative: "mixed.sgd")],
         pattern: OutputPattern(name: "Stem", separator: nsDot,
           parts: @[NamePart(kind: npStem)]))
-      let plain = itemOf(runBatch(plainAsk, Store(), @[]).wrote, "mixed.sgd")
+      let plain = itemOf(runBatch(plainAsk, RecordsAccess(), @[]).wrote, "mixed.sgd")
       doAssert plain.outcome == boWritten, plain.why
       doAssert plain.destination.extractFilename == "mixed.sgd", plain.destination
 
@@ -874,7 +904,7 @@ proc main*() =
           BatchItem(source: vdir / "b.sgd", relative: "b.sgd"),
           BatchItem(source: vdir / "mixed.sgd", relative: "mixed.sgd")],
         pattern: named)
-      let got = runBatch(ask, Store(), @[])
+      let got = runBatch(ask, RecordsAccess(), @[])
       let a = itemOf(got.wrote, "a.sgd")
       doAssert a.outcome == boWritten, a.why
       doAssert a.destination.extractFilename == "a_40.sgd", a.destination
@@ -890,7 +920,7 @@ proc main*() =
         items: @[BatchItem(source: vdir / "a.sgd", relative: "a.sgd")],
         pattern: OutputPattern(name: "U", separator: nsDot,
           parts: @[NamePart(kind: npVendor, text: "nope")]))
-      let lost = itemOf(runBatch(unknown, Store(), @[]).wrote, "a.sgd")
+      let lost = itemOf(runBatch(unknown, RecordsAccess(), @[]).wrote, "a.sgd")
       doAssert lost.outcome != boWritten and
         lost.why == "Vendor field nope is not in this file.", lost.why
 
@@ -898,7 +928,7 @@ proc main*() =
       let dest = dir / "named-leave"
       let ask = BatchAsk(root: src, items: @[BatchItem(source: one, relative: ".." / "one.sgd")],
         destRoot: dest, options: segyOpts, pattern: shot)
-      let got = runBatch(ask, Store(), @[])
+      let got = runBatch(ask, RecordsAccess(), @[])
       doAssert got.st == jsDone, got.error & " / " & got.wrote.reason
       let it = itemOf(got.wrote, ".." / "one.sgd")
       doAssert it.outcome == boFailed, "a path that leaves the folder was written"
@@ -927,7 +957,7 @@ proc main*() =
       destRoot: dest, options: OutputOptions(format: ofSegy),
       correlate: BatchCorrelate(on: true, name: "sweep", path: refPath,
         projectMarks: LeadMarks))
-    let got = runBatch(ask, Store(), @[])
+    let got = runBatch(ask, RecordsAccess(), @[])
     setFsHook(nil)
     doAssert got.st == jsDone, got.error & " / " & got.wrote.reason
     doAssert got.wrote.written == 2 and got.wrote.failed == 0, $got.wrote.failed
@@ -960,7 +990,7 @@ proc main*() =
       destRoot: dest, options: OutputOptions(format: ofSegy),
       correlate: BatchCorrelate(on: true, name: "sweep", path: refPath,
         projectMarks: LeadMarks))
-    let got = runBatch(ask, Store(), @[])
+    let got = runBatch(ask, RecordsAccess(), @[])
     doAssert got.st == jsDone, got.error & " / " & got.wrote.reason
     doAssert got.wrote.written == 1 and got.wrote.failed == 1
     doAssert got.wrote.referenceLoads == 1, "loaded " & $got.wrote.referenceLoads
@@ -993,7 +1023,7 @@ proc main*() =
       destRoot: dest, options: OutputOptions(format: ofSegy),
       correlate: BatchCorrelate(on: true, name: "sweep", path: refPath,
         projectMarks: LeadMarks))
-    let got = runBatch(ask, Store(), @[])
+    let got = runBatch(ask, RecordsAccess(), @[])
     doAssert got.st == jsDone, got.error & " / " & got.wrote.reason
     doAssert got.wrote.referenceLoads == 1
     doAssert itemOf(got.wrote, "rec.sgy").outcome == boWritten
@@ -1010,6 +1040,7 @@ proc main*() =
   doAssert readFile(segy) == sampleSegy and readFile(segd) == sampleSegd
   doAssert readFile(plain) == plainBytes and readFile(edited) == editedBytes and
     readFile(segdCopy) == segdBytes
+  records.shutdown()
   echo "toutputbatch: ok"
 
 when isMainModule:

@@ -186,7 +186,7 @@ proc main*() =
       doAssert again.settle(again.surveyLayers == 4 and not again.oFileRunning)
       # Close project: back to the user's own
       again.apply Command(kind: ckCloseProject)
-      doAssert not again.inProject and again.store.home == config / StoreFolder
+      doAssert not again.inProject
       doAssert again.settings.displayPresets.allIt(it.name != "Job look")
       doAssert again.settings.plot.processing.f3 != 44 and again.sessions.len == 0
       again.shutdown()

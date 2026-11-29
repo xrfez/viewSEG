@@ -28,7 +28,6 @@ const
   ProjectFileName* = "project.nif"       ## the project document, in the project folder
   ProjectVersion* = 1                    ## the document's format
   ProjectLayoutName* = "layout.nif"      ## the windows' arrangement in the project
-  ProjectStoreFolder* = "files"          ## the store of what is remembered about files
   SurveyFolder* = "survey"
   SurveyCopies* = "survey/files"         ## the survey files copied into the project
   ShotLogsFolder* = "shotlogs"           ## copies of shot logs imported into the project
@@ -301,7 +300,6 @@ type
       owner*: Owner                 ## who holds the lock, when it was not taken
       layout*: string               ## the project's window arrangement; "" for none
       created*: bool                ## made by New project
-      brought*: int                 ## documents of what is remembered copied into it
       storeThere*: bool             ## `survey.bin` is there, of the size the document says
     of pnSurvey:
       geometry*: ref SurveyGeometry ## moved, never shared; nil when it failed
@@ -378,7 +376,7 @@ func documentOf*(dir: string): string {.inline.} =
   dir / ProjectFileName
 
 func partOf*(dir, part: string): string {.inline.} =
-  ## A part of the project in `dir` (`SurveyStoreName`, `ProjectStoreFolder`).
+  ## A part of the project in `dir` (`SurveyStoreName`, `SurveyCopies`).
   dir / part.replace('/', DirSep)
 
 func isInside*(path, folder: string): bool =

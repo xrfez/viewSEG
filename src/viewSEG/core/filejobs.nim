@@ -19,8 +19,9 @@
 
 import std/[algorithm, monotimes, os, sequtils, strutils, times]
 import parseSEG
-import cutfile, filelist, filememory, filesystem, geometryqc, identity, inbox, jobs, leapfile,
-  log, recordingprobe, session, sweepinfo, threads, vendormaps
+import cutfile, filelist, filesystem, geometryqc, identity, inbox, jobs, leapfile,
+  log, recordingprobe, session, sweepinfo, threads, treatas, vendormaps
+import records/[queries, storeprotocol, storethread]
 from parseSEG/model/traceindex import mappedSize
 from project import ProjectFileName
 
@@ -556,16 +557,19 @@ const
     ## a kinds job starts no other file after this long: it gives way on its lane
 
 proc kindsWork*(gen: uint64; vendorGen: int; asks: seq[WatchedFile]; vendors: VendorRegistry;
-    store: Store; known: seq[tuple[path: string; id: FileIdentity]]; to: Poster): JobWork =
+    access: RecordsAccess; known: seq[tuple[path: string; id: FileIdentity]];
+    to: Poster): JobWork =
   ## The work of a job that reads the kind of recording of the files of `asks` (path, size and
   ## time as listed) from the file (`kindOfFile`), a file at a time, and posts the answers as
   ## one `mkKinds` message for listing `gen` and the vendor maps' load `vendorGen`. It reads
   ## at most `KindBatch` files and starts none after `KindTurn` (it reads one at least): the
   ## files it leaves are for a job submitted after it, so other work queued on its lane meanwhile
-  ## runs between the two. Each answer carries what the store holds of the kind and the order
-  ## the user forced for the file (`treatsOf`), told by the hash of every byte `known` gives for
-  ## its path when the file is still of that quick identity. A file that cannot be read has no kind; stops
-  ## at a cancel (between files, and inside a file between its steps).
+  ## runs between the two. Each answer carries what the records database holds of the kind and
+  ## the order the user forced for the file: the choice of the content its stamp confirms, or of
+  ## the one the hash of every byte `known` gives for its path is (when the file is still of that
+  ## quick identity); one lookup for the batch. A choice of a content of its size and ends that
+  ## neither proves is the file's is `treatUnconfirmed` (shown, not used). A file that cannot be
+  ## read has no kind; stops at a cancel (between files, and inside a file between its steps).
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.setPhase "reading what the files are"
     var batch = Msg(job: ctx.id, kind: mkKinds, kindsGen: gen, kindsVendors: vendorGen)
@@ -583,9 +587,9 @@ proc kindsWork*(gen: uint64; vendorGen: int; asks: seq[WatchedFile]; vendors: Ve
         of poKnown: ksKnown
       batch.kinds.add KindAnswer(path: a.path, size: a.size, modified: a.modified, state: state,
         kind: probe.kind, order: probe.order)
-    if batch.kinds.len > 0:
+    if batch.kinds.len > 0 and not access.isNone:
+      var items: seq[LookupItem] = @[]
       var ids: seq[FileIdentity] = @[]
-      var times: seq[Time] = @[]
       for a in batch.kinds:
         var modified: Time
         var id = FileIdentity(size: -1)
@@ -599,12 +603,24 @@ proc kindsWork*(gen: uint64; vendorGen: int; asks: seq[WatchedFile]; vendors: Ve
               k.id.quick == id.quick:
             id = k.id
         ids.add id
-        times.add modified
+        items.add LookupItem(path: a.path, stamp: stampOf(id, modified))
       ctx.checkCancelled()
-      {.cast(gcsafe).}:
-        var unsure: seq[bool]
-        let treats = store.treatsOf(ids, times, unsure)
+      let found = access.link.ask(lookupRequest(access.store, items), JobAskMs)
+      if found.kind == akOk and found.lookups.len == batch.kinds.len:
         for i in 0 ..< batch.kinds.len:
-          batch.kinds[i].treat = treats[i]
-          batch.kinds[i].treatUnconfirmed = unsure[i]
+          template l: untyped = found.lookups[i]
+          if ids[i].size >= 0:
+            let mine = confirmedOf(l)
+            var hit = false
+            for c in l.contents:
+              if (mine.isSome and c.id == mine.get) or (mine.isNone and ids[i].fullKnown and
+                  c.full.isSome and c.full.get == ids[i].full):
+                batch.kinds[i].treat = c.treatOf
+                hit = true
+            if not hit:
+              for c in l.contents:
+                if not batch.kinds[i].treat.isSet and c.treatOf.isSet:
+                  batch.kinds[i].treat = c.treatOf
+                  batch.kinds[i].treatUnconfirmed = true
+    if batch.kinds.len > 0:
       to.post move batch

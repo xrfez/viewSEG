@@ -25,8 +25,7 @@
 ##
 ## Seen to fail: with the live panel's key omitting a trace's own filter,
 ## "the live panel did not re-ask"; with a filter step not releveled, "a
-## trace filter did not relevel". With the pending-edits warning listing
-## kills only, "1 filtered" was not in the warning.
+## trace filter did not relevel".
 ##
 ## Runs on samples/land/shots.sgy.
 
@@ -242,30 +241,6 @@ proc main*() =
     doAssert st.panel(MainPanel).relevel, "a trace filter did not relevel"
     doAssert st.settle(st.answered and not st.panel(MainPanel).relevel)
     doAssert abs(st.panel(MainPanel).level.clip - before) > 1e-6, "the level stayed " & $before
-    st.shutdown()
-
-  block changedBeforeIdentity:
-    # A pending document of filters, the file changed since: the warning lists
-    # them, as it lists kills. Seen to fail with the list omitting filters:
-    # the warning ended "They were: ."
-    let config = root / ".scratch" / "ownfilter-pending"
-    createDir(config)
-    if dirExists(config / StoreFolder):
-      for kind, p in walkDir(config / StoreFolder):
-        if kind == pcFile: removeFile(p)
-    var st = initAppState()
-    st.rememberFilesIn(config)
-    createDir(config / StoreFolder)
-    writeFile(config / StoreFolder / pendingName(land), memoryDocument(FileRecord(
-      identity: FileIdentity(size: getFileSize(land) + 1), name: "shots.sgy", path: land,
-      opened: getTime(), modified: getLastModificationTime(land),
-      edits: EditLists(filters: @[FilterEntry(trace: 2, filter: band(10, 60))]))))
-    st.apply Command(kind: ckShowFile, panel: MainPanel, path: land)
-    proc warning(st: AppState): string =
-      for e in st.log:
-        if e.severity == sevWarning: result = e.text
-    doAssert st.settle("1 filtered" in warning(st)), warning(st)
-    doAssert not st.ownAt(land, 2).has, "the dropped filter was applied"
     st.shutdown()
 
   block words:

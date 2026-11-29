@@ -28,7 +28,6 @@ type
     place*: string            ## where the project folder is made (its parent)
     data*: seq[string]        ## its data folders
     useSurvey*: bool = true
-    bringMemory*: bool = true
     takePresets*: bool = true
     locating*: string         ## the missing folder a Locate... is for
     wasOffered: bool          ## the project offered an update at the frame before
@@ -153,11 +152,6 @@ proc drawNew(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks: va
     marks.mark("newproject.survey")
     tip(if layers > 0: "Its " & $layers & " survey files are copied into the project and kept " &
           "there, with the import's options and units" else: "No survey file is on the map")
-    discard igCheckbox("Bring what is remembered about the files in these folders",
-      addr ui.bringMemory)
-    marks.mark("newproject.memory")
-    tip("Their kills and polarity reversals are copied into the project (viewSEG keeps its own " &
-      "copy too)")
     discard igCheckbox("Take my display presets", addr ui.takePresets)
     marks.mark("newproject.presets")
     tip("Copy the display presets kept on this computer into the project")
@@ -178,7 +172,7 @@ proc drawNew(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks: va
         ui.focus.acts:
       res.commands.add Command(kind: ckNewProject, projectPath: dir, projectName: name,
         dataFolders: ui.data, useSurvey: ui.useSurvey and layers > 0,
-        bringMemory: ui.bringMemory, takePresets: ui.takePresets)
+        takePresets: ui.takePresets)
       ui.making = false
     igSameLine(0, -1)
     if button("Cancel##newproject", "newproject.cancel", "Make nothing", true, marks):
@@ -212,23 +206,23 @@ proc drawShownFile(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
   let shown = st.shownFile(st.findPanel(MainPanel))
   if shown < 0: return
   let s = st.sessions[shown]
-  if st.editsChecking(s.path):
-    igTextColored(vec4(t.roles[rlWarning]), "%s", (IconWarning & "  The edits of " & s.name &
-      " are being checked: brought back on its size, first and last bytes and time, they " &
-      "are taken back if its whole content differs.").cstring)
+  let checking = st.checkingWords(s.path)
+  if checking.len > 0:
+    igTextColored(vec4(t.roles[rlWarning]), "%s", (IconWarning & "  " & checking &
+      ". Its edits wait until that is done: none is shown or taken meanwhile.").cstring)
   let earlier = st.earlierOf(s.path)
   if earlier.len == 0: return
   igSeparatorText(("Edits kept apart for " & s.name).cstring)
-  t.dim("Edits made on other contents under the same name, or before the file's content was " &
-    "compared, are not applied to it. They are kept, to apply or to forget.")
+  t.dim("Edits made on other contents under the same name, or on a content its own is not " &
+    "proven to be, are not applied to it. They are kept, to apply or to forget.")
   for i, c in earlier:
     igPushID_Int(cint(4000 + i))
     let made = (if c.opened == Time(): "an earlier day" else:
       c.opened.local.format("yyyy-MM-dd HH:mm"))
     let on = if c.name.len > 0: c.name else: s.name
     if c.unconfirmed:
-      igTextUnformatted(("Edits you made on " & on & " on " & made & " before the file's " &
-        "content was compared: " & keptWords(c.edits)).cstring, nil)
+      igTextUnformatted(("Edits you made on " & on & " on " & made & ", not confirmed as made " &
+        "on this content: " & keptWords(c.edits)).cstring, nil)
     else: igTextUnformatted(("Edits: " & keptWords(c.edits) & lastOpened(c)).cstring, nil)
     marks.mark("project.earlier." & $i)
     let fits = c.traces > 0 and c.traces == s.len
@@ -241,16 +235,14 @@ proc drawShownFile(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
         elif c.traces == 0: "Not offered: how many traces the earlier output had is not " &
           "known, so its trace numbers may not be these"
         else: "Not offered: the earlier output had " & $c.traces & " traces, this file has " &
-          $s.len & ", so its trace numbers are not these"), fits and not st.project.readOnly,
+          $s.len & ", so its trace numbers are not these"), fits and checking.len == 0,
         marks) and ui.focusProject.acts:
-      res.commands.add Command(kind: ckImportEdits, panel: MainPanel,
-        listPath: st.store.docPath(c.doc), replaceEdits: c.unconfirmed)
+      res.commands.add Command(kind: ckImportEdits, panel: MainPanel, listPath: c.doc,
+        replaceEdits: c.unconfirmed)
     igSameLine(0, -1)
     if button("Forget them", "project.earlier.forget." & $i,
-        (if st.project.readOnly: "Not offered: the project is open read-only (" &
-          st.project.whyReadOnly & ")"
-        else: "Remove what is remembered about the earlier output (said in Messages)"),
-        not st.project.readOnly, marks) and ui.focusProject.acts:
+        "Remove what is remembered about the earlier output (said in Messages)", true, marks) and
+        ui.focusProject.acts:
       res.commands.add Command(kind: ckForgetFiles, forget: @[c.doc])
     igPopID()
 

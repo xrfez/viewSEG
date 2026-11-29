@@ -101,7 +101,7 @@ proc batchRun(ask: BatchAsk): BatchSink =
   ## Runs the batch to its end and returns what it said.
   let jobs = initJobs()
   result = BatchSink()
-  let id = jobs.submit(outputBatchSpec(ask), outputBatchWork(ask, Store(), @[], result))
+  let id = jobs.submit(outputBatchSpec(ask), outputBatchWork(ask, RecordsAccess(), @[], result))
   doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
   doAssert jobs.info(id).get.state == jsDone and result.result.written == 1,
     jobs.info(id).get.error & " / " & result.result.reason & " / " & $result.result.items

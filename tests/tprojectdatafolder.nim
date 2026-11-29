@@ -95,7 +95,7 @@ proc main*() =
       discard st.settle(st.jobs.active.len == 0)
       doAssert not st.inProject
       doAssert fileExists(job / "Thumbs.db") and readFile(job / "Thumbs.db") == "not a project's"
-      doAssert not dirExists(job / "survey") and not dirExists(job / ProjectStoreFolder) and
+      doAssert not dirExists(job / "survey") and
         not fileExists(job / ProjectFileName), "what the failed make made is still there"
       fault(job / CacheFolder, fkNone)
       st.apply Command(kind: ckNewProject, projectPath: job)

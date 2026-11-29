@@ -9,7 +9,7 @@
 
 import std/options
 import ../store/db
-import ../treatas
+import ../[edits, treatas]
 import ./queries
 
 type
@@ -56,6 +56,8 @@ type
     wkFull            ## `setFull`
     wkTouch           ## `touch`
     wkPause           ## waits `ms` once the rest of its chunk is committed (pacing a bulk write; tests)
+    wkRemove          ## `removeContents` of `ids` (interactive writes only)
+    wkRemoveApart     ## `removeApart` of the row `apart` (interactive writes only)
 
   WriteOp* = object
     ## One write. The fields a kind does not use stay at their defaults; build one
@@ -64,6 +66,10 @@ type
     id*: ContentId ## all but `wkContent`, `wkPause`
     expected*: int64 ## `wkEdits`: the revision the caller read (0: no row)
     row*: EditsRow ## `wkEdits`
+    lists*: EditLists
+      ## `wkEdits` with `encode`: the edits, made into `row` on the store thread
+      ## (`toEditsRow`: a list of a million traces is a third of a second's work)
+    encode*: bool ## `wkEdits`: `row` is made from `lists` and `row.changedAt`
     part*: TreatPart ## `wkTreat`
     value*: Option[string] ## `wkTreat`: none is automatic
     path*, name*: string ## `wkSighting`, `wkContent`
@@ -73,7 +79,8 @@ type
     quick*: uint64 ## `wkContent`
     full*: Option[uint64] ## `wkContent`; `wkFull`: the hash to set
     traces*: int ## `wkContent`
-    ids*: seq[ContentId] ## `wkTouch`
+    ids*: seq[ContentId] ## `wkTouch`, `wkRemove`
+    apart*: int64 ## `wkRemoveApart`
     opened*: bool ## `wkTouch`
     ms*: int ## `wkPause`
 
@@ -88,12 +95,14 @@ type
       ## guarded ones, the stored value was newer and stayed
     id*: ContentId ## `wkContent`
     full*: FullSet ## `wkFull`
+    removed*: int64 ## `wkRemove`: how many of the contents existed
 
   RequestKind* = enum
     rqOpen      ## open a database (interactive)
     rqClose     ## close it (interactive)
     rqLookup    ## `lookup` (interactive)
     rqContents  ## `contentsById` (interactive); the answer is `rows`
+    rqSightings ## `sightingsOf` each of `ids` (interactive); the answer is `sightings`
     rqWrite     ## writes, committed with every other write taken in the turn (interactive)
     rqFence     ## answered when everything handed in before it is done (interactive)
     rqBulkWrite ## chunks of writes, a transaction each (bulk)
@@ -108,7 +117,7 @@ type
     storeKind*: StoreKind      ## `rqOpen`
     mode*: DatabaseMode        ## `rqOpen`
     items*: seq[LookupItem]    ## `rqLookup`
-    ids*: seq[ContentId]       ## `rqContents`; `rqPlan`: the contents to spare
+    ids*: seq[ContentId]       ## `rqContents`, `rqSightings`; `rqPlan`: the contents to spare
     ops*: seq[WriteOp]         ## `rqWrite`
     chunks*: seq[seq[WriteOp]] ## `rqBulkWrite`
     limit*, offset*: int       ## `rqPage`
@@ -128,6 +137,7 @@ type
     why*: string
     lookups*: seq[Lookup]      ## `rqLookup`
     rows*: seq[ContentRow]     ## `rqContents`, `rqPage`, `rqPlan`
+    sightings*: seq[Sighting]  ## `rqSightings`: those of each content in turn, the latest first
     results*: seq[WriteResult] ## `rqWrite`; `rqBulkWrite`: the chunk `chunk`'s
     chunk*: int
       ## `rqBulkWrite`: the chunk `results` is of (from 0); the last answer of the request
@@ -151,6 +161,11 @@ func isBulk*(k: RequestKind): bool =
 
 func editsOp*(id: ContentId; expected: int64; row: EditsRow): WriteOp =
   WriteOp(kind: wkEdits, id: id, expected: expected, row: row)
+
+func editsOp*(id: ContentId; expected: int64; lists: sink EditLists; changedAt: int64): WriteOp =
+  ## `editsOp` of `lists`, made into a row on the store thread, not the caller's.
+  WriteOp(kind: wkEdits, id: id, expected: expected, lists: lists, encode: true,
+    row: EditsRow(changedAt: changedAt))
 
 func treatOp*(id: ContentId; part: TreatPart; value: Option[string]; now: int64): WriteOp =
   WriteOp(kind: wkTreat, id: id, part: part, value: value, now: now)
@@ -181,6 +196,13 @@ func touchOp*(ids: seq[ContentId]; now: int64; opened = false): WriteOp =
 func pauseOp*(ms: int): WriteOp =
   WriteOp(kind: wkPause, ms: ms)
 
+func removeOp*(ids: seq[ContentId]): WriteOp =
+  ## The contents go, with their sightings, edits and treat.
+  WriteOp(kind: wkRemove, ids: ids)
+
+func removeApartOp*(apart: int64): WriteOp =
+  WriteOp(kind: wkRemoveApart, apart: apart)
+
 # ------------------------------------------------------------- requests ---
 
 func openRequest*(store: StoreId; path: string; kind: StoreKind;
@@ -196,6 +218,9 @@ func lookupRequest*(store: StoreId; items: seq[LookupItem]): Request =
 func contentsRequest*(store: StoreId; ids: seq[ContentId]): Request =
   Request(store: store, kind: rqContents, ids: ids)
 
+func sightingsRequest*(store: StoreId; ids: seq[ContentId]): Request =
+  Request(store: store, kind: rqSightings, ids: ids)
+
 func writeRequest*(store: StoreId; ops: seq[WriteOp]): Request =
   Request(store: store, kind: rqWrite, ops: ops)
 
@@ -204,7 +229,7 @@ func fenceRequest*(store: StoreId): Request =
 
 func guarded*(kind: WriteKind): bool =
   ## Whether a bulk write may hold it: a newer value cannot lose to it.
-  kind notin {wkTreat, wkSighting}
+  kind notin {wkTreat, wkSighting, wkRemove, wkRemoveApart}
 
 func bulkWriteRequest*(store: StoreId; chunks: seq[seq[WriteOp]]): Request =
   ## Only guarded writes (`guarded`): any other is a `Defect`, the caller's mistake.

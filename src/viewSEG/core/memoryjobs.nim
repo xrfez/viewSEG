@@ -1,12 +1,13 @@
-## The jobs of what is remembered about files (`core/filememory`): each
-## reads off the UI thread, through `fs`, and posts what it found.
+## The jobs of what is remembered about files (the records database, `core/records`): each
+## reads off the UI thread, through `fs` and the store thread (`ask`), and posts what it
+## found.
 ##
-## - `identifyWork` (interactive lane, a few milliseconds): an opened
-##   file's quick identity, and the store's documents of that identity.
+## - `identifyWork` (interactive lane, a few milliseconds): an opened file's quick identity
+##   and modification time (its stamp), and the records database's lookup of that stamp.
 ## - `fullHashWork` (the lane of hashes): the hash of every byte of the file,
 ##   which confirms the identity or tells the files apart.
-## - `listMemoryWork`: every document of the store, for the File memory
-##   window; then `lookWork`: whether each file is where it was last seen,
+## - `listMemoryWork`: the contents the records database keeps edits or a choice for, for
+##   the File memory window; then `lookWork`: whether each file is where it was last seen,
 ##   folder by folder (a folder whose drive does not answer holds only its
 ##   own entries).
 ## - `exportEditsWork`: a file's list, with each edited trace's record and
@@ -15,19 +16,20 @@
 ##   apart here (a CSV of a million rows is half a second's work), so the UI
 ##   thread only adds its edits.
 ## - `treatWork` (interactive lane; the lane of hashes when the hash of every
-##   byte is needed): which document keeps what the user forced for a file.
+##   byte is needed): which content keeps what the user forced for a file, made when none does.
 ##
 ## None of them is given the file in `reads`: they open it themselves (or
 ## read only the keys in memory), so a close or a step to another file
 ## never waits for a hash of a large file.
 
-import std/[os, sequtils, strutils, times]
+import std/[options, os, strutils, tables, times]
 import parseSEG
-import edits, filememory, filesystem, identity, inbox, jobs, nif, threads
+import filememory, filesystem, identity, inbox, jobs, nif, threads, treatas
+import records/[queries, storeprotocol, storethread]
 
-proc identifyWork*(path: string; store: Store; to: Poster): JobWork =
-  ## Posts `mkIdentified`: the quick identity of the file at `path` and the
-  ## documents of `store` with that quick identity. Raises `IOError` or
+proc identifyWork*(path: string; access: RecordsAccess; to: Poster): JobWork =
+  ## Posts `mkIdentified`: the quick identity and modification time of the file at `path`,
+  ## and the records database's lookup of that stamp (`lookup`). Raises `IOError` or
   ## `OSError` when the file cannot be read.
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.setPhase "reading its first and last bytes"
@@ -36,21 +38,8 @@ proc identifyWork*(path: string; store: Store; to: Poster): JobWork =
     ctx.setPhase "looking up what is remembered"
     var msg = Msg(job: ctx.id, kind: mkIdentified, identPath: path, identity: id,
       identModified: modified)
-    try:
-      msg.candidates = store.recordsOf(id, msg.taken, msg.memoryProblems)
-      # edits made when its identity could not be read, kept by its path
-      let pending = store.docPath(pendingName(path))
-      if fs.fileExists(pending):
-        try:
-          var p: seq[string]
-          msg.pending = readMemoryFile(pending, p)
-          msg.pending.doc = pendingName(path)
-          msg.pendingFits = msg.pending.path == path and msg.pending.identity.size == id.size and
-            msg.pending.modified == modified
-        except NifError, IOError, OSError:
-          msg.memoryProblems.add pendingName(path) & ": " & getCurrentExceptionMsg()
-    except OSError as e:
-      msg.memoryProblems.add "the folder " & store.home & " cannot be read: " & e.msg
+    msg.identAnswer = access.link.ask(lookupRequest(access.store,
+      @[LookupItem(path: path, stamp: stampOf(id, modified))]), JobAskMs)
     clearCycleRoots()
     to.post move msg
 
@@ -76,33 +65,50 @@ proc fullHashWork*(path: string; id: FileIdentity; modified: Time; to: Poster): 
       raise newException(IOError, "it changed while it was read")
     to.post Msg(job: ctx.id, kind: mkHashed, hashedPath: path, hashed: full)
 
-proc listMemoryWork*(store: Store; to: Poster): JobWork =
-  ## Posts `mkMemoryList`: every document of `store`, read, and whether its
-  ## file is gone.
+const MaxListed* = 100_000 ## the most contents File memory lists
+
+proc listMemoryWork*(access: RecordsAccess; to: Poster): JobWork =
+  ## Posts `mkMemoryList`: the contents the records database keeps edits or a choice for, the
+  ## most recently seen first, each with where it was seen last (`FileRecord.doc` is its key,
+  ## `recordKey`).
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.setPhase "reading what is remembered"
     var msg = Msg(job: ctx.id, kind: mkMemoryList)
-    try:
-      msg.records = store.listRecords(msg.listProblems, proc (done, total: int): bool =
-        ctx.progress(done, total), look = false)
-    except OSError as e:
-      msg.listProblems.add "the folder " & store.home & " cannot be read: " & e.msg
-    ctx.checkCancelled()
-    clearCycleRoots()
-    to.post move msg
-
-proc earlierWork*(store: Store; path: string; id: FileIdentity; to: Poster): JobWork =
-  ## Posts `mkEarlier`: the documents of `store` whose file was last seen at
-  ## `path` but is another file than the one of identity `id` there now (an
-  ## earlier output of that name: `earlierOutputs`).
-  result = proc (ctx: JobContext) {.gcsafe.} =
-    ctx.setPhase "looking for earlier outputs of " & path.extractFilename
-    var msg = Msg(job: ctx.id, kind: mkEarlier, earlierPath: path, earlierOf: id)
-    try:
-      msg.earlier = store.earlierOutputs(path, id, msg.earlierProblems)
-    except OSError as e:
-      msg.earlierProblems.add "the folder " & store.home & " cannot be read: " & e.msg
-    ctx.checkCancelled()
+    let page = access.link.ask(pageRequest(access.store, MaxListed, 0), JobAskMs)
+    if page.kind != akOk:
+      msg.listProblems.add "what is remembered cannot be read: " & page.why
+    else:
+      var rows: seq[ContentRow] = @[]
+      for r in page.rows:
+        if (r.edits.isSome and r.edits.get.lists.len > 0) or r.treatOf.isSet:
+          rows.add r
+      var ids: seq[ContentId] = @[]
+      for r in rows: ids.add r.id
+      ctx.checkCancelled()
+      let seen = if ids.len > 0: access.link.ask(sightingsRequest(access.store, ids), JobAskMs)
+        else: Answer(kind: akOk)
+      var latest = initTable[int64, Sighting]()
+      for s in seen.sightings:
+        if int64(s.contentId) notin latest or latest[int64(s.contentId)].seenAt < s.seenAt:
+          latest[int64(s.contentId)] = s
+      for i, r in rows:
+        if not ctx.progress(i, rows.len): raise newException(JobCancelledError, "cancelled")
+        var rec = FileRecord(identity: FileIdentity(size: r.size, quick: r.quick,
+          full: r.full.get(0), fullKnown: r.full.isSome), doc: recordKey(r.id),
+          traces: int(r.traces), treat: r.treatOf,
+          opened: timeOfNs(r.lastOpened.get(r.lastSeen)), looking: true)
+        if int64(r.id) in latest:
+          let s = latest[int64(r.id)]
+          (rec.name, rec.path, rec.modified) = (s.name, s.path, timeOfNs(s.modified))
+        else:
+          rec.looking = false
+        if r.edits.isSome:
+          var problems: seq[string] = @[]
+          var outside = 0
+          rec.edits = r.edits.get.toEditLists(problems, high(int), outside)
+          for p in problems: msg.listProblems.add rec.name & ": " & p
+          rec.damaged = problems.len > 0
+        msg.records.add rec
     clearCycleRoots()
     to.post move msg
 
@@ -189,16 +195,13 @@ proc importEditsWork*(path: string; traces: int; to: Poster): JobWork =
     clearCycleRoots()
     to.post move msg
 
-proc treatWork*(path: string; store: Store; hint: FileRecord; taken: seq[string]; hashing: bool;
-    to: Poster): JobWork =
-  ## Posts `mkTreated`: the document of `store` that keeps what the user forces for the file at
-  ## `path` (`fileDoc`, among the documents of its quick identity), or the name of a new one
-  ## (none of `taken`, the names the UI thread has given, nor of the store). `hint` is what the
-  ## UI thread knows of the file: its document (`doc`, taken while the file is of that quick
-  ## identity) or the hash of every byte. The hash is taken only with `hashing` (the lane of
-  ## hashes), and only when the documents need it to be told apart, or the only one knows its
-  ## file's; without `hashing` the message then asks for it (`treatHash`). The document itself is
-  ## changed by the disk thread (`DiskIo.treat`), with what is forced then.
+proc treatWork*(path: string; access: RecordsAccess; hashing: bool; to: Poster): JobWork =
+  ## Posts `mkTreated`: the content of the records database that keeps what the user forces
+  ## for the file at `path`: the one its stamp confirms, else the one its hash of every byte
+  ## is, else a new one, seen at `path` (made here). The hash is taken only with `hashing`
+  ## (the lane of hashes), and only when contents of the file's size and ends are remembered
+  ## and none is confirmed by the stamp; without `hashing` the message then asks for it
+  ## (`treatHash`). The treat parts themselves are written by the UI thread.
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.setPhase "looking up what is remembered"
     var msg = Msg(job: ctx.id, kind: mkTreated, treatPath: path)
@@ -206,34 +209,43 @@ proc treatWork*(path: string; store: Store; hint: FileRecord; taken: seq[string]
       var modified: Time
       var id = quickIdentity(path, modified)
       msg.treatModified = modified
-      let same = hint.identity.size == id.size and hint.identity.quick == id.quick
-      if same and hint.identity.fullKnown: id = hint.identity
-      if same and hint.doc.len > 0:
-        msg.treatDoc = hint.doc
+      let stamp = stampOf(id, modified)
+      let found = access.link.ask(lookupRequest(access.store,
+        @[LookupItem(path: path, stamp: stamp)]), JobAskMs)
+      if found.kind != akOk:
+        msg.treatFailure = "what is remembered cannot be read (" & found.why & ")"
       else:
-        var names = taken
-        var problems: seq[string]
-        var found: seq[FileRecord] = @[]
-        for r in store.recordsOf(id, names, problems):
-          # (edits without a hash, made at another time, are never taken for the file: an open
-          # would not find the choice there)
-          if not r.unconfirmed and
-              (r.identity.fullKnown or r.modified == modified or r.edits.isEmpty):
-            found.add r
-        if not id.fullKnown and (found.len > 1 or found.anyIt(it.identity.fullKnown)):
+        let l = found.lookups[0]
+        var content = confirmedOf(l)
+        var make = content.isNone
+        if content.isNone and l.contents.len > 0:
           if not hashing:
             msg.treatHash = true
+            make = false
           else:
             ctx.setPhase "reading every byte"
             id.full = fullHash(path, proc (done, total: int64): bool = ctx.progress(done, total))
             id.fullKnown = true
-        if not msg.treatHash:
-          let pick = fileDoc(found, id)
-          if pick.at >= 0: msg.treatDoc = found[pick.at].doc
-          elif pick.several:
-            msg.treatFailure = "several documents of what is remembered may be its own, so " &
-              "the file must be opened once first"
-          else: msg.treatDoc = freeDocName(id, names)
+            for c in l.contents:
+              if c.full.isSome and c.full.get == id.full: content = some(c.id)
+            make = content.isNone
+        let now = nsOf(getTime())
+        var ops: seq[WriteOp] = @[]
+        if make:
+          ops.add contentOp(id.size, id.quick, (if id.fullKnown: some(id.full) else:
+            none(uint64)), 0, now, path, path.extractFilename, stamp.modified)
+        elif content.isSome:
+          ops.add sightingOp(content.get, path, path.extractFilename, stamp.modified, now)
+        if ops.len > 0:
+          let w = access.link.ask(writeRequest(access.store, ops), JobAskMs)
+          if w.kind != akOk or w.results.len == 0:
+            msg.treatFailure = "what is remembered cannot be written (" & w.why & ")"
+          elif w.results[0].failed.len > 0:
+            msg.treatFailure = "what is remembered cannot be written (" & w.results[0].failed &
+              ")"
+          elif make:
+            content = some(w.results[0].id)
+        if content.isSome: msg.treatContent = content.get
       msg.treatIdentity = id
     except IOError, OSError:
       msg.treatFailure = getCurrentExceptionMsg()

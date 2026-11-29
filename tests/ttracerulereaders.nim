@@ -24,7 +24,7 @@ import std/[math, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[correlatejobs, edits, headers, jobs, outputjobs, processing, references,
   spectra, state, tracerules, stationindex]
-import utils/[fixtures, waiting]
+import utils/[fixtures, records, waiting]
 
 const
   Land = currentSourcePath.parentDir.parentDir / "samples" / "land" / "shots.sgy"
@@ -135,7 +135,8 @@ proc main*() =
     var st = initAppState()
     st.rememberFilesIn(fx.dir / "config")
     st.apply Command(kind: ckShowFile, panel: MainPanel, path: Land)
-    doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+    doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and
+      st.decided(Land))
     doAssert st.settle(st.referencesLoaded), "the archive was not read"
     var d = st.panel(MainPanel).layers[0].display
     d.gain = dgNone

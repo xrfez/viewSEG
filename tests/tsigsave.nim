@@ -39,6 +39,7 @@ import parseSEG
 import parseSEG/model/traceindex
 import viewSEG/core/[edits, filememory, headers, jobs, outputbatch, outputjobs, sigtypes,
   state, vendormaps]
+import viewSEG/core/records/storethread
 import utils/[fixtures, sigfiles, waiting]
 
 const maps = currentSourcePath().parentDir.parentDir / "vendormaps"
@@ -80,11 +81,11 @@ proc runWrite(file: ptr SeismicFile; source, dest: string; format: OutputFormat;
   let info = jobs.info(id).get
   (info.state, sink.result, info.error)
 
-proc runBatch(ask: BatchAsk; store: Store; openFiles: seq[OpenFile]):
+proc runBatch(ask: BatchAsk; access: RecordsAccess; openFiles: seq[OpenFile]):
     tuple[st: JobState; wrote: BatchResult; error: string] =
   let jobs = initJobs()
   let sink = BatchSink()
-  let id = jobs.submit(outputBatchSpec(ask), outputBatchWork(ask, store, openFiles, sink))
+  let id = jobs.submit(outputBatchSpec(ask), outputBatchWork(ask, access, openFiles, sink))
   doAssert waitUntil(jobs.state(id) in {jsDone, jsFailed, jsCancelled}),
     "the batch did not finish: " & $jobs.state(id)
   let info = jobs.info(id).get
@@ -364,12 +365,11 @@ proc main*() =
       let beforeA = readFile(a)
       let beforeB = readFile(b)
       let beforeV = readFile(v)
-      let store = Store(home: fx.dir / "mem")
-      createDir(store.home)
+      let access = RecordsAccess()
       let cold = fx.dir / "cold"
       let coldAsk = BatchAsk(root: root, items: items, destRoot: cold,
         options: OutputOptions(format: ofSegy))
-      let closed = runBatch(coldAsk, store, @[])
+      let closed = runBatch(coldAsk, access, @[])
       doAssert closed.st == jsDone, closed.error & " " & closed.wrote.reason
       doAssert closed.wrote.written == 3 and closed.wrote.failed == 0,
         "unopened sweeps written " & $closed.wrote.written & " failed " &
@@ -396,7 +396,7 @@ proc main*() =
       let warm = fx.dir / "warm"
       let ask = BatchAsk(root: root, items: items, destRoot: warm,
         options: OutputOptions(format: ofSegy))
-      let got = runBatch(ask, store, opens)
+      let got = runBatch(ask, access, opens)
       doAssert got.st == jsDone, got.error & " " & got.wrote.reason
       doAssert got.wrote.written == 3 and got.wrote.failed == 0, $got.wrote.failed
       var traces = 0
@@ -437,11 +437,10 @@ proc main*() =
         BatchItem(source: good, relative: "0042_a.dat"),
         BatchItem(source: bad, relative: "bad.dat"),
         BatchItem(source: v, relative: "0007.VIB")]
-      let store = Store(home: fx.dir / "mem")
-      createDir(store.home)
+      let access = RecordsAccess()
       let dest = fx.dir / "out"
       let got = runBatch(BatchAsk(root: root, items: items, destRoot: dest,
-        options: OutputOptions(format: ofSegy)), store, @[])
+        options: OutputOptions(format: ofSegy)), access, @[])
       doAssert got.st == jsDone, got.error & " " & got.wrote.reason
       doAssert got.wrote.written == 2 and got.wrote.failed == 1,
         $got.wrote.written & " written, " & $got.wrote.failed & " failed"
@@ -467,11 +466,10 @@ proc main*() =
       let items = @[
         BatchItem(source: v, relative: "a.vib"),
         BatchItem(source: d, relative: "a.dat")]
-      let store = Store(home: fx.dir / "mem")
-      createDir(store.home)
+      let access = RecordsAccess()
       let dest = fx.dir / "out"
       let got = runBatch(BatchAsk(root: root, items: items, destRoot: dest,
-        options: OutputOptions(format: ofSegy)), store, @[])
+        options: OutputOptions(format: ofSegy)), access, @[])
       doAssert got.st == jsDone, got.error & " " & got.wrote.reason
       doAssert got.wrote.written == 2 and got.wrote.failed == 0,
         $got.wrote.failed & " failed"
@@ -508,11 +506,10 @@ proc main*() =
       let items = @[
         BatchItem(source: segy, relative: "a.dat"),
         BatchItem(source: v, relative: "a.vib")]
-      let store = Store(home: fx.dir / "mem")
-      createDir(store.home)
+      let access = RecordsAccess()
       let dest = fx.dir / "out"
       let got = runBatch(BatchAsk(root: root, items: items, destRoot: dest,
-        options: OutputOptions(format: ofSegy)), store, @[])
+        options: OutputOptions(format: ofSegy)), access, @[])
       doAssert got.st == jsDone, got.error & " " & got.wrote.reason
       doAssert got.wrote.written == 1 and got.wrote.failed == 1,
         $got.wrote.written & " written, " & $got.wrote.failed & " failed"

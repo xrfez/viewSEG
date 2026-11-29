@@ -104,7 +104,7 @@ import processSEG/core/[rows, types]
 import processSEG/filter/design
 import viewSEG/core/[settingsnif, spectrumreader, state]
 import viewSEG/view/[curveplot, spectrumview, theme]
-import utils/[faultyfs, fixtures, waiting]
+import utils/[faultyfs, fixtures, records, waiting]
 
 proc open(st: var AppState; path: string) =
   st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
@@ -854,7 +854,7 @@ proc main*() =
       for p in [path, link]:
         two.apply Command(kind: ckShowFile, panel: MainPanel, path: p)
         doAssert ready(two.sessions.len >= 1 and two.sessions[^1].path == p and
-          two.panel(MainPanel).laidOut and two.remembering(p).known), "not shown: " & p
+          two.panel(MainPanel).laidOut and two.decided(p)), "not shown: " & p
       let b = two.sessions[^1].base
       two.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, edited: @[b + 8], on: true)
       doAssert teKilled in two.traceEdits(b + 8), "the kill was not made"

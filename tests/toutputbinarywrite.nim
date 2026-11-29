@@ -264,7 +264,7 @@ proc main*() =
     let jobs = initJobs()
     let sink = BatchSink()
     let id = jobs.submit(outputBatchSpec(ask),
-      outputBatchWork(ask, Store(home: base / "mem"), @[], sink))
+      outputBatchWork(ask, RecordsAccess(), @[], sink))
     doAssert waitUntil(jobs.state(id) in {jsDone, jsFailed, jsCancelled}), "the batch did not end"
     doAssert jobs.state(id) == jsDone, jobs.info(id).get.error
     doAssert sink.result.written == 2 and sink.result.failed == 0

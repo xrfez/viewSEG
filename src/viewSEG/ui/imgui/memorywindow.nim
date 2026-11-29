@@ -135,7 +135,8 @@ proc drawMemory*(ui: var MemoryUi; title: string; st: AppState; t: Theme;
     igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
     igTextWrapped("%s", ("What viewSEG remembers about the files you opened: their kills " &
       "and polarity reversals, kept by each file's content (so a file renamed or moved " &
-      "keeps them) in " & (if st.store.isNowhere: "no folder in this run" else: st.store.home) &
+      "keeps them) in " & (if st.recordsFile.len == 0: "nothing in this run" else:
+      "the records database " & st.recordsFile) &
       ". The files themselves are never changed.").cstring)
     igPopStyleColor(1)
     if list.listing: igTextDisabled("Reading...")

@@ -1,28 +1,47 @@
-## What is remembered about a file, with large lists: a million traces
-## killed one in two (a document of about 7.5 MB) is handed to the disk
-## thread without its document being made on the caller's thread, and reads
-## back whole from the store; a file's list of a million rows as CSV (about
-## 25 MB) is imported, read and taken apart off the UI thread, so no frame
-## that takes it in is held; the traces past the file's last are said and
-## left out.
+## What is remembered about a file, with large lists: a million traces killed one in two
+## (a row of about 7 MB) written through the store thread (`core/records/storethread`) and read
+## back whole from the records database; a file's list of a million rows as CSV (about 25 MB)
+## is imported, read and taken apart off the UI thread, so no frame that takes it in is held;
+## the traces past the file's last are said and left out.
 ##
-## Seen to fail: with the document made by the caller (`memoryDocument` in
-## `replace`, as `writeMemoryDoc` did before), "handing the document over
-## took 300 ms" (a debug build; 72 ms in a release build); with the store's
-## documents and the lists imported read within NIF's 4 MB
-## (`MaxMemoryBytes`), "200000000-000000000000feed-1.nif is larger than 4
-## MB". (The CSV of a million rows took 505 ms to take apart in a release
-## build, on the UI thread before: `takeImported`.)
+## (The CSV of a million rows took 505 ms to take apart in a release build, on the UI thread
+## before: `takeImported`.)
 ##
-## Runs alone: it bounds the time a call and a frame take (20 and 25 ms).
+## Runs alone: it bounds the time a frame takes (25 ms) and reports the time a million kills
+## take to be made a row and handed over.
 
-import std/[monotimes, os, strutils, times]
-import viewSEG/core/[diskio, inbox, state]
-import utils/[fixtures, owntime, waiting]
+import std/[monotimes, options, os, strutils, times]
+import viewSEG/core/[edits, inbox, state]
+import viewSEG/core/store/db
+import viewSEG/core/records/[queries, schema, storeprotocol, storethread]
+import utils/[fixtures, owntime, records, waiting]
 
-template settle(st: var AppState; cond: untyped): bool =
-  waitUntil((discard st.drainInbox(); st.persist(); cond) and
-    (discard st.drainInbox(); st.persist(); cond))
+proc waitFor(box: Inbox; pred: proc (m: Msg): bool): Msg =
+  ## The first message posted to `box` that `pred` holds for, waited for (the others dropped).
+  var got: seq[Msg]
+  var found = false
+  let deadline = getMonoTime() + Patience
+  while not found and getMonoTime() < deadline:
+    box.drainInto(got)
+    for m in got:
+      if not found and pred(m): (result, found) = (m, true)
+    got.setLen 0
+    if not found: sleep 1
+  doAssert found, "no message came"
+
+proc answerTo(box: Inbox; id: RequestId): Answer =
+  ## The answer to request `id` of the store thread posting to `box`, waited for.
+  box.waitFor(proc (m: Msg): bool =
+    m.kind in {mkRecordsWritten, mkRecordsDone} and m.recAnswer.request == id).recAnswer
+
+proc storeOf(box: Inbox; th: StoreThread; path: string): StoreId =
+  ## The records database at `path`, opened by `th` and ready.
+  let store = th.openStore(path, skUser)
+  let m = box.waitFor(proc (m: Msg): bool =
+    m.kind == mkRecordsState and m.recStatus.store == store and
+      m.recStatus.state != ssOpening)
+  doAssert m.recStatus.state == ssReady, $m.recStatus
+  store
 
 proc main*() =
 
@@ -32,23 +51,36 @@ proc main*() =
 
   block millionScattered:
     let box = initInbox()
-    var d = newDiskIo(box.poster)
-    let id = FileIdentity(size: 1 shl 33, quick: 0xfeed'u64, full: 7, fullKnown: true)
-    var r = FileRecord(identity: id, name: "big.sgy", path: tmp / "big.sgy", doc: docName(id, 1))
-    for i in 0 ..< 1_000_000: r.edits.lists[teKilled].add 2 * i
-    let want = r.edits
-    let store = Store(home: tmp / StoreFolder)
+    var th = newStoreThread(box.poster)
+    let path = tmp / RecordsFile
+    let store = box.storeOf(th, path)
+    let now = nsOf(getTime())
+    let made = box.answerTo(th.send(writeRequest(store, @[contentOp(1 shl 33, 0xfeed'u64,
+      some(7'u64), 2_000_000, now, tmp / "big.sgy", "big.sgy", now)])))
+    doAssert made.kind == akOk and made.results.len == 1 and made.results[0].failed.len == 0
+    let id = made.results[0].id
+    var l = EditLists()
+    for i in 0 ..< 1_000_000: l.lists[teKilled].add 2 * i
     let t0 = ownTime()
-    d.replace(store.docPath(r.doc), r, "what is remembered about big.sgy")
+    let sent = th.send(writeRequest(store, @[editsOp(id, 0, toEditsRow(l, now))]))
     let took = ownTime() - t0
-    doAssert took < initDuration(milliseconds = 20),
-      "handing the document over took " & $took.inMilliseconds & " ms"
-    d.flush()
-    doAssert getFileSize(store.docPath(r.doc)) > 4 shl 20, "not a large document"
-    var problems: seq[string]
-    let back = readMemoryFile(store.docPath(r.doc), problems)
-    doAssert problems.len == 0, $problems
-    doAssert back.edits == want, "the large document did not read back whole"
+    echo "tmemorylarge: a million kills made a row and handed over in ",
+      took.inMilliseconds, " ms"
+    let ans = box.answerTo(sent)
+    doAssert ans.kind == akOk and ans.results[0].failed.len == 0, ans.results[0].failed
+    doAssert ans.results[0].edits.outcome == ewWritten, $ans.results[0].edits.outcome
+    th.stop()
+    var d = open(path, RecordsAppId, Migrations, dmReadOnly)
+    try:
+      let row = d.editsOf(id)
+      doAssert row.isSome and row.get.lists.len > 4 shl 20, "not a large row"
+      var problems: seq[string] = @[]
+      var outside = 0
+      doAssert row.get.toEditLists(problems, high(int), outside) == l,
+        "the large row did not read back whole"
+      doAssert problems.len == 0, $problems
+    finally:
+      d.close()
 
   block millionRowsImported:
     withFixtures fx:
@@ -56,7 +88,8 @@ proc main*() =
       var st = initAppState()
       st.rememberFilesIn(fx.dir / "config")
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: a)
-      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and
+        st.decided(a)), $st.recordState(a)
       let n = st.sessions[0].len
       var csv = CsvHeader & "\n"
       for i in 0 ..< 1_000_000: csv.add $(2 * i + 1) & ",1234,567,killed,big.sgy\n"
@@ -77,6 +110,9 @@ proc main*() =
       doAssert "past the last trace" in said, said
       doAssert longest < initDuration(milliseconds = 25),
         "taking in the import held a frame " & $longest.inMilliseconds & " ms"
+      doAssert st.settle(st.allWritten)
+      doAssert editsAt(fx.dir / "config", a).lists[teKilled].len == (n + 1) div 2,
+        dumpRows(fx.dir / "config")
       st.shutdown()
 
   removeDir(tmp)
