@@ -123,6 +123,40 @@ proc main*() =
     let blank = headCrsOf(rec("H1400", ""), jkP1)
     doAssert blank.datumEpsg == 0 and "H1400 names no datum" in blank.said, $blank
 
+  block more_checks:
+    # three records: the first name does not win
+    let three = headCrsOf(rec("H1400", "WGS84") & rec("H1500", "WGS84") &
+      rec("H1500", "NAD27"), jkP1)
+    doAssert three.datumsDisagree and three.datumEpsg == 0, $three
+    let three2 = headCrsOf(rec("H1400", "NAD27") & rec("H1400", "NAD27") &
+      rec("H1500", "WGS84"), jkP1)
+    doAssert three2.datumsDisagree and three2.datumEpsg == 0, $three2
+    # a name running past column 44 is cut: nothing
+    let cut = headCrsOf(rec("H1400", "NAD83      (2011)"), jkP1)
+    doAssert cut.datumEpsg == 0 and cut.datum == "", $cut
+    let cut2 = headCrsOf(rec("H1400", "NAD 83 (2011)"), jkP1)
+    doAssert cut2.datumEpsg == 0 and cut2.datum == "", $cut2
+    let exact = headCrsOf(rec("H1400", "NAD83(2011)", " tail"), jkP1)
+    doAssert exact.datumEpsg == 6318, $exact
+    let fits = headCrsOf(rec("H1400", "NAD83(HARN)  ", "x"), jkP1)
+    doAssert fits.datumEpsg == 4152, $fits
+    # P1/11: the code is the stronger statement
+    let base = "HC,1,4,0,CRS,1,4326,2,geographic 2D,WGS 84\n" &
+      "HC,1,4,3,Base Geographic CRS,1,1,4326,WGS 84\n"
+    let unknownCode = headCrsOf(base & "HC,1,4,4,Geodetic Datum,1,9999,WGS 84,1984:01:01\n",
+      jkP1)
+    doAssert unknownCode.datumEpsg == 0 and not unknownCode.datumsDisagree, $unknownCode
+    let clash = headCrsOf(base & "HC,1,4,4,Geodetic Datum,1,6326,NAD27,1984:01:01\n", jkP1)
+    doAssert clash.datumEpsg == 0 and clash.datumsDisagree, $clash
+    let agree = headCrsOf(base & "HC,1,4,4,Geodetic Datum,1,6326,WGS 84,1984:01:01\n", jkP1)
+    doAssert agree.datumEpsg == 4326 and not agree.datumsDisagree, $agree
+    # SPS: an unreadable H12 counts against a readable one
+    let bessel = headCrsOf("H12 Geodetic datum spheroid     WGS84;\n" &
+      "H12 RD datum Bessel 1841                             ;\n", jkSps)
+    doAssert bessel.datumEpsg == 0, $bessel
+    let single = headCrsOf("H12 RD datum Bessel 1841                             ;\n", jkSps)
+    doAssert single.datumEpsg == 0, $single
+
   block sps_datums:
     let two = headCrsOf("H12 Geodetic datum spheroid     NAD83;\n" &
       "H12 Geodetic datum spheroid     NAD27;\n", jkSps)

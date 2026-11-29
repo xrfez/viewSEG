@@ -22,8 +22,11 @@ func quoted(line: string): string =
 func datumField(line: string): string =
   ## The datum name of a P1/90 H1400 or H1500 record: its columns 33 to 44
   ## (12 characters), trimmed. The layout is taken from the SPS H12 copy of
-  ## it and was not checked against the P1/90 text.
-  if line.len > 32: line[32 ..< min(line.len, 44)].strip else: ""
+  ## it and was not checked against the P1/90 text. A name that runs past
+  ## column 44 (non-blank in columns 44 and 45) is cut: nothing is read.
+  if line.len > 44 and line[43] != ' ' and line[44] != ' ': ""
+  elif line.len > 32: line[32 ..< min(line.len, 44)].strip
+  else: ""
 
 func setDatum(h: var HeadCrs; name: string) =
   h.datum = name
@@ -32,6 +35,8 @@ func setDatum(h: var HeadCrs; name: string) =
 proc fromSps(lines: openArray[string]; h: var HeadCrs) =
   var text = ""
   var names: seq[string]
+  var unreadable = false # an H12 with content whose datum cannot be read
+  var records = 0
   for line in lines:
     if line.len > 0 and line[0] in {'S', 'R', 'X', 'O'}: break
     if line.len > 0 and line[0] == 'H':
@@ -44,12 +49,16 @@ proc fromSps(lines: openArray[string]; h: var HeadCrs) =
         try: n = parseSps(line & "\n").crs.datum.name.strip(chars = Whitespace + {';'})
         except CatchableError: discard
         if n.len > 0: names.add n
+        elif line[3 .. ^1].strip.len > 0: unreadable = true
+        inc records
   var c = CoordinateReference()
   try: c = parseSps(text).crs
   except CatchableError: discard # (header text never raises)
   for n in names:
     if plainName(n) != plainName(names[0]): h.datumsDisagree = true
-  if not h.datumsDisagree: h.setDatum c.datum.name.strip(chars = Whitespace + {';'})
+  # with several H12 records, one that cannot be read counts against the rest
+  if not h.datumsDisagree and not (records > 1 and unreadable): h.setDatum c.datum.name.strip(
+      chars = Whitespace + {';'})
   h.projection = c.projection.name
   h.zone = c.projection.zone
 
@@ -64,8 +73,14 @@ proc fromP111(lines: openArray[string]; h: var HeadCrs) =
   except CatchableError: discard # (a header that says nothing)
   h.epsg = c.epsg
   h.setDatum c.datum.name
-  let byCode = datumCodeOfEpsg(c.datum.epsg)
-  if byCode != 0: h.datumEpsg = byCode
+  if c.datum.epsg != 0:
+    ## the code is the stronger statement: a code the table lacks proposes
+    ## nothing, and a code and a name that name different datums disagree
+    let byCode = datumCodeOfEpsg(c.datum.epsg)
+    if byCode != 0 and h.datumEpsg != 0 and h.datumEpsg != byCode:
+      h.datumsDisagree = true
+      h.datumEpsg = 0
+    else: h.datumEpsg = byCode
   h.projection = c.projection.name
   h.zone = c.projection.zone
 
@@ -85,9 +100,9 @@ proc fromP190(lines: openArray[string]; h: var HeadCrs) =
     if d.len > 0: named.add d
     else: h.said.add id & " names no datum"
   if named.len == present.len and named.len > 0:
-    if named.len == 2 and plainName(named[0]) != plainName(named[1]):
-      h.datumsDisagree = true
-    else: h.setDatum named[0]
+    for n in named:
+      if plainName(n) != plainName(named[0]): h.datumsDisagree = true
+    if not h.datumsDisagree: h.setDatum named[0]
 
 proc fromSegP1(lines: openArray[string]; h: var HeadCrs) =
   ## SEG P1 (1983): "KEY: value" lines, the informal convention of its
