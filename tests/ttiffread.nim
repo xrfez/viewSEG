@@ -769,6 +769,9 @@ proc main*() =
   truncation()
   tags()
   lazyTables()
+  block file_size:
+    let m = mk(false, false, picture(8, 8))
+    doAssert openOk(m).fileSize == int64(m.data.len)
   echo "ttiffread: ok"
 
 when isMainModule:
