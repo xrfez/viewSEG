@@ -721,7 +721,8 @@ proc isInsideAs*(path, root: string; windows: bool): bool =
   ## outside, the safe way round), and a drive root (`C:\`) or a UNC share root
   ## (`\\srv\share`) is a folder like any other. On POSIX only `/` separates
   ## and case counts. Both paths are taken as resolved and absolute: `..` is not
-  ## looked at.
+  ## looked at. An empty `root` holds nothing.
+  if root.len == 0: return false
   if windows:
     let p = path.replace('/', '\\').toLowerAscii
     let r = root.replace('/', '\\').toLowerAscii

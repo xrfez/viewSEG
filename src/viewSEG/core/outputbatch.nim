@@ -309,42 +309,12 @@ proc outputBatchSpec*(ask: BatchAsk): JobSpec =
     lane: jlBackground, reads: reads, exclusive: exclusive)
 
 proc resolvedRoot(path: string): string =
-  ## Absolute path, with this path's own links resolved. An existing path is
-  ## the seam's `expandFilename`. A path that is not there yet is its nearest
-  ## existing ancestor resolved, with the missing parts joined. Reads the
-  ## file system: not for the UI thread.
+  ## Absolute path, with this path's own links resolved: the whole path when
+  ## it exists, otherwise its longest existing prefix with the missing parts
+  ## joined (see `resolveByExisting`). Reads the file system: not for the UI
+  ## thread.
   if path.len == 0: return ""
-  try:
-    return fs.expandFilename(path).normalizedPath
-  except OSError, ValueError:
-    discard
-  var abs = path
-  try:
-    abs = absolutePath(path)
-  except OSError, ValueError:
-    discard
-  abs = abs.normalizedPath
-  var missing: seq[string] = @[]
-  var cur = abs
-  var guard = 0
-  while cur.len > 0 and guard < 64:
-    inc guard
-    let name = cur.extractFilename
-    let parent = cur.parentDir
-    if parent == cur or parent.len == 0 or name.len == 0: break
-    missing.add name
-    if fs.dirExists(parent) or fs.fileExists(parent):
-      var base = parent
-      try:
-        base = fs.expandFilename(parent)
-      except OSError, ValueError:
-        discard
-      base = base.normalizedPath
-      for i in countdown(missing.high, 0):
-        base = base / missing[i]
-      return base.normalizedPath
-    cur = parent
-  abs
+  resolveByExisting(path).path
 
 proc refuseOutputRoot*(sourceRoot, destRoot: string): string =
   ## "" when `destRoot` may receive files from `sourceRoot`. The destination
@@ -353,8 +323,9 @@ proc refuseOutputRoot*(sourceRoot, destRoot: string): string =
   ## should be written. Reads the file system: not for the UI thread.
   if destRoot.len == 0: return "No destination folder was given."
   if sourceRoot.len == 0: return "No source folder was given."
-  let src = resolvedRoot(sourceRoot)
-  let dest = resolvedRoot(destRoot)
+  let (src, srcBack) = resolveByExisting(sourceRoot)
+  let (dest, destBack) = resolveByExisting(destRoot)
+  if srcBack or destBack: return StepsBackRefusal
   if pathsEqual(src, dest): return "The destination folder is the source folder."
   if pathInside(dest, src):
     return "The destination folder is inside the source folder."
@@ -670,11 +641,10 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; store: Store; openFiles: seq[OpenF
   if sink != nil: sink.result = BatchResult(items: @[])
   if ask.correlate.on and sink != nil:
     sink.result.correlatedWith = ask.correlate.name
-  let destRoot = resolvedRoot(ask.destRoot)
-  var writing = ask
-  writing.destRoot = destRoot
-  let refused = refuseOutputRoot(writing.root, writing.destRoot)
+  let refused = refuseOutputRoot(ask.root, ask.destRoot)
   if refused.len > 0: failBatch(sink, refused)
+  var writing = ask
+  writing.destRoot = resolvedRoot(ask.destRoot)
   let count = writing.items.len
   if count == 0: return
   var kinds = newSeq[FileKind](count)
