@@ -77,6 +77,21 @@ proc tempFolder(name: string): string =
   removeDir(result)
   createDir(result)
 
+proc removeTree(dir: string) =
+  ## Removes `dir`. Windows may keep a file busy for a moment after SQLite closed it (a
+  ## scanner or indexer looking at it, or the system still releasing a mapped `-shm`), so
+  ## a refusal there is tried again for up to 15 s before it is raised.
+  var tries = 0
+  while true:
+    try:
+      removeDir(dir)
+      break
+    except OSError:
+      inc tries
+      if not defined(windows) or tries >= 150:
+        raise
+      sleep(100)
+
 proc rawBytes(path: string): string =
   readFile(path)
 
@@ -1166,7 +1181,7 @@ proc main*() =
       for k in walkDir("/proc/self/fd"):
         let t = try: expandSymlink(k.path) except OSError: ""
         doAssert not t.startsWith(dir), "a database file is still open: " & t
-    removeDir(dir)
+    removeTree(dir)
   echo "tstore: ok"
 
 when isMainModule:
