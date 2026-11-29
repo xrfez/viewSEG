@@ -1336,6 +1336,18 @@ type
       ## why the job ended without them (cancelled, or its error); "" when it did not. Not
       ## derived again until the user asks (`retry` of `derivedFor`)
 
+  SaveTrack = object
+    ## A saved document (the settings, the layout, the project's file) as the disk thread
+    ## reports its saves (`takeSaved`). A save counts as done once handed over; a failure
+    ## takes that back, and the document is tried again `SaveRetry` after the failure.
+    serial: int ## counts the handings; an outcome of an older one is ignored
+    inFlight: bool ## the save handed over last (`serial`) has not reported yet
+    failed: bool ## the last outcome was a failure, of revision `failedRev`
+    failedRev: int
+    retryAt: MonoTime ## not tried again before this, unless it changed meanwhile
+    warned: bool ## a failure was seen since the last success: the recovery is said
+    name: string ## the document in words, as the last save named it
+
   AppState* = object
     ## Everything the views show. Move-only.
     log: MessageLog
@@ -1724,6 +1736,8 @@ type
     arrangement: string ## how the windows are arranged now (the toolkit's text)
     layoutRev, layoutSaved: int
     layoutAt: MonoTime ## when the arrangement last changed
+    persistAt: MonoTime ## the `now` of the last `persist`: the clock the retries follow
+    saves: array[SavedDoc, SaveTrack] ## what the disk thread said of the saves handed to it
     layoutList: seq[SavedLayout]
     loaded: Layout ## the layout loaded last, for the frontend to show
     loads: int ## bumped each time a layout is loaded
@@ -1822,6 +1836,9 @@ proc initAppState*(logCapacity: Positive = DefaultLogCapacity;
 let ProgramStart* = getTime()
   ## when the program started: a temporary file of the store last written
   ## well before it is what a write cut short left (`DiskIo.sweep`)
+
+const SaveRetry* = initDuration(seconds = 10)
+  ## how long after a failed save of a document the next try waits, at the soonest
 
 const SaveDelay* = initDuration(seconds = 1)
   ## settings are saved this long after their last change (and at shutdown)
@@ -1955,11 +1972,35 @@ func itemThreads*(state: AppState): int =
   ## Files one folder report reads at once now (`Settings.itemThreads`, or the automatic number).
   state.jobs.itemThreads
 
+func held(t: SaveTrack; rev: int; now: MonoTime): bool =
+  ## Whether the save of revision `rev` waits for its retry time: that very revision failed
+  ## lately. A newer revision is not held.
+  t.failed and t.failedRev == rev and now < t.retryAt
+
+proc handing(state: var AppState; doc: SavedDoc; name: string): int =
+  ## Notes that a save of `doc` goes to the disk thread, whose outcome comes (`takeSaved`);
+  ## the number of this handing, which the outcome carries back.
+  inc state.saves[doc].serial
+  state.saves[doc].inFlight = true
+  state.saves[doc].name = name
+  state.saves[doc].serial
+
+proc forgetSaves(state: var AppState) =
+  ## The project's document and the window layout are another file now (a project opened
+  ## or left): the outcome of a save of the old one is no longer news.
+  for doc in [sdLayout, sdProject]:
+    inc state.saves[doc].serial
+    state.saves[doc].inFlight = false
+    state.saves[doc].failed = false
+    state.saves[doc].warned = false
+
 proc saveSettings(state: var AppState; first = false) =
   ## Hands the settings to the disk thread; `first`: before what waits there.
   let file = state.settingsFile
   if file.len > 0:
-    state.disk.replace(file, settingsDocument(state.kept), "the settings", first = first)
+    state.disk.replace(file, settingsDocument(state.kept), "the settings", first = first,
+      report = sdSettings, revision = state.keptRev,
+      serial = state.handing(sdSettings, "the settings"))
   state.savedRev = state.keptRev
 
 proc saveArrangement(state: var AppState; first = false) =
@@ -1970,26 +2011,78 @@ proc saveArrangement(state: var AppState; first = false) =
       if not state.project.readOnly:
         state.diskIo.replace(state.project.dir / ProjectLayoutName,
           layoutDocument(Layout(imgui: state.arrangement)), "the project's window layout",
-          first = first)
+          first = first, report = sdLayout, revision = state.layoutRev,
+          serial = state.handing(sdLayout, "the project's window layout"))
     elif state.configDir.len > 0:
       state.disk.replace(state.configDir / LayoutFileName,
-        layoutDocument(Layout(imgui: state.arrangement)), "the window layout", first = first)
+        layoutDocument(Layout(imgui: state.arrangement)), "the window layout", first = first,
+        report = sdLayout, revision = state.layoutRev,
+        serial = state.handing(sdLayout, "the window layout"))
   state.layoutSaved = state.layoutRev
 
-proc saveProject(state: var AppState; first = false) =
-  ## Hands the project's document to the disk thread, when it changed;
-  ## `first`: before what waits there. A project opened read-only is never
-  ## written.
+proc saveProject(state: var AppState; first = false; again = false) =
+  ## Hands the project's document to the disk thread, when it changed (or `again`: its
+  ## last save has not reported yet); `first`: before what waits there. A project opened
+  ## read-only is never written.
   template p: untyped = state.project
-  if p.dir.len > 0 and not p.readOnly and p.docRev != p.savedRev:
+  if p.dir.len > 0 and not p.readOnly and (p.docRev != p.savedRev or again):
     let text = projectDocument(p.doc)
     let why = projectDocumentProblem(text)
     if why.len > 0:
       if p.refusedRev != p.docRev: state.log.add(sevError, "project", why)
       p.refusedRev = p.docRev
       return # stays marked as needing a save
-    state.diskIo.replace(documentOf(p.dir), text, "the project " & p.doc.name, first = first)
+    state.diskIo.replace(documentOf(p.dir), text, "the project " & p.doc.name, first = first,
+      report = sdProject, revision = p.docRev,
+      serial = state.handing(sdProject, "the project " & p.doc.name))
   p.savedRev = p.docRev
+
+func needsSave*(state: AppState; doc: SavedDoc): bool =
+  ## Whether `doc` holds a change that is not yet known to be written: not handed to the
+  ## disk thread, or handed and not reported, or reported failed (it is tried again).
+  case doc
+  of sdSettings: state.savedRev != state.keptRev or state.saves[doc].inFlight
+  of sdLayout: state.layoutSaved != state.layoutRev or state.saves[doc].inFlight
+  of sdProject:
+    state.project.docRev != state.project.savedRev or state.saves[doc].inFlight
+  of sdNone: false
+
+func saveSerial*(state: AppState; doc: SavedDoc): int {.inline.} =
+  ## Which handing of `doc` to the disk thread was the last (its outcome carries it).
+  state.saves[doc].serial
+
+func savePending*(state: AppState; doc: SavedDoc): bool {.inline.} =
+  ## Whether a save of `doc` was handed to the disk thread and its outcome has not come in.
+  state.saves[doc].inFlight
+
+proc takeSaved(state: var AppState; m: Msg) =
+  ## The disk thread wrote a saved document, or could not (it has said why, once). A failure
+  ## makes the document need a save again, tried after `SaveRetry` (`persist`) and at the
+  ## quit; a success after a failure says so.
+  assertUiThread()
+  let doc = m.outcomeDoc
+  template t: untyped = state.saves[doc]
+  if m.outcomeSerial != t.serial: return # of an older save: the newer one will report
+  t.inFlight = false
+  if m.outcomeOk:
+    if t.warned:
+      state.log.add(sevInfo, "files", "Saved " & t.name & " after an earlier failure.")
+    t.warned = false
+    t.failed = false
+  else:
+    t.warned = true
+    case doc
+    of sdSettings:
+      if state.savedRev == m.outcomeRev: state.savedRev = m.outcomeRev - 1
+    of sdLayout:
+      if state.layoutSaved == m.outcomeRev: state.layoutSaved = m.outcomeRev - 1
+    of sdProject:
+      if state.project.savedRev == m.outcomeRev: state.project.savedRev = m.outcomeRev - 1
+    of sdNone: discard
+    t.failed = true
+    t.failedRev = m.outcomeRev
+    t.retryAt = (if state.persistAt == MonoTime(): getMonoTime() else: state.persistAt) +
+      SaveRetry
 
 # ----------------------------------------------------------- file memory --
 
@@ -2467,14 +2560,18 @@ proc persist*(state: var AppState; now = getMonoTime()) =
   ## since they last changed. Call it once per frame, after the frame's
   ## commands; it never waits.
   assertUiThread()
+  state.persistAt = now
   state.sayProfileChange(now, force = false)
   state.writeLog()
-  if state.savedRev != state.keptRev and now - state.changedAt >= SaveDelay:
+  if state.savedRev != state.keptRev and now - state.changedAt >= SaveDelay and
+      not state.saves[sdSettings].held(state.keptRev, now):
     state.saveSettings()
-  if state.layoutSaved != state.layoutRev and now - state.layoutAt >= SaveDelay:
+  if state.layoutSaved != state.layoutRev and now - state.layoutAt >= SaveDelay and
+      not state.saves[sdLayout].held(state.layoutRev, now):
     state.saveArrangement()
   if state.project.docRev != state.project.savedRev and
-      now - state.project.changedAt >= SaveDelay:
+      now - state.project.changedAt >= SaveDelay and
+      not state.saves[sdProject].held(state.project.docRev, now):
     state.saveProject()
   state.saveMemory(now, force = false)
 
@@ -2526,6 +2623,40 @@ proc keepForStragglers(state: var AppState) =
   for h in state.correlateRetired:
     if not h.isNil: GC_ref(h)
 
+proc tellLateWarnings(state: var AppState; diskEnded: bool) =
+  ## After the disk thread has stopped: what it posted since the last frame that is a warning
+  ## (a save that failed at the quit) goes to the session log when it can still be written
+  ## (the thread's own last write is done; not when it is held), and always to standard
+  ## error, a line each, as the log has it. What else was posted goes back to the inbox.
+  var late: seq[Msg] = @[]
+  state.inbox.drainInto(late)
+  var told: seq[LogEntry] = @[]
+  for m in late.mitems:
+    if m.kind == mkLog and m.entry.source == "files" and m.entry.severity >= sevWarning:
+      state.log.add(m.entry)
+      told.add m.entry
+    else:
+      state.inbox.poster.post(move m)
+  if told.len == 0: return
+  state.logged = state.log.nextSerial # these are written here, not by the thread
+  if diskEnded and state.logFile.len > 0:
+    var f: File
+    try:
+      fs.createDir(state.logFile.parentDir)
+      if fs.open(f, state.logFile, fmAppend):
+        try:
+          for e in told: f.write fileLine(e)
+          fs.flushChecked(f, state.logFile)
+        finally:
+          fs.closeChecked(f, state.logFile)
+    except IOError, OSError:
+      discard # the disk that failed the save may fail this too: standard error has it
+  for e in told:
+    try:
+      stderr.writeLine "viewSEG: ", e.text
+    except IOError:
+      discard # no standard error: the log has it
+
 proc shutdown*(state: var AppState; wait = QuitWait; diskLimit = DiskQuitLimit;
     tick: proc () {.closure, raises: [].} = nil): bool {.discardable.} =
   ## Asks every thread to end at once (the panels' readers, the watch, the
@@ -2548,9 +2679,12 @@ proc shutdown*(state: var AppState; wait = QuitWait; diskLimit = DiskQuitLimit;
   for r in state.readers: r.askStop()
   state.watch.askStop()
   state.jobs.askStop()
-  if state.savedRev != state.keptRev: state.saveSettings(first = true)
-  if state.layoutSaved != state.layoutRev: state.saveArrangement(first = true)
-  state.saveProject(first = true)
+  # (also a save handed over whose outcome has not been taken in: it may have failed)
+  if state.savedRev != state.keptRev or state.saves[sdSettings].inFlight:
+    state.saveSettings(first = true)
+  if state.layoutSaved != state.layoutRev or state.saves[sdLayout].inFlight:
+    state.saveArrangement(first = true)
+  state.saveProject(first = true, again = state.saves[sdProject].inFlight)
   state.saveMemory(getMonoTime(), force = true)
   for path in toSeq(state.treatJobs.keys): # a choice whose look-up had not ended
     let hint = state.treatHint(path)
@@ -2588,7 +2722,8 @@ proc shutdown*(state: var AppState; wait = QuitWait; diskLimit = DiskQuitLimit;
   # drive does not answer.
   let began = deadline - wait
   if state.project.lock.locked: fs.unlock(state.project.lock) # (the quit lets it go anyway)
-  if not state.disk.stop(began + diskLimit, stuckAfter = wait, tick = tick):
+  let diskEnded = state.disk.stop(began + diskLimit, stuckAfter = wait, tick = tick)
+  if not diskEnded:
     result = false
     let held = state.disk.stuckOn
     let why = if getMonoTime() >= began + diskLimit:
@@ -2601,6 +2736,7 @@ proc shutdown*(state: var AppState; wait = QuitWait; diskLimit = DiskQuitLimit;
       stderr.writeLine "viewSEG: ", text
     except IOError:
       discard # no standard error: the log has it
+  state.tellLateWarnings(diskEnded)
   # A reader left earlier to end on its own (stuck in a drive: Retry, Stop,
   # another file) is none of `readers`, and an abandoned job's work may have
   # ended its job: what they read is still held (their holds).
@@ -9201,6 +9337,7 @@ proc leaveProject(state: var AppState; restoreUser: bool) =
   let (job, jobDir, jobBy) = (p.job, p.jobDir, p.jobBy)
   state.project = ProjectState(job: job, jobDir: jobDir, jobBy: jobBy, surveyJob: NoJob,
     lookJob: NoJob, originalsJob: NoJob, revision: p.revision + 1)
+  state.forgetSaves()
   inc state.rulesRevision # (none now)
 
 proc openProject(state: var AppState; dir: string; by: CommandOrigin; make = false;
@@ -9689,6 +9826,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
     userArrangement: userArrangement, userPresets: userPresets,
     userProcessing: userProcessing, userBreakModel: userBreakModel, surveyJob: NoJob,
     lookJob: NoJob, originalsJob: NoJob, job: NoJob, revision: p.revision + 1)
+  state.forgetSaves()
   inc state.rulesRevision # (the project's rules are another list now)
   p.readOnly = not p.lock.locked or p.doc.version > ProjectVersion
   p.whyReadOnly = if not p.lock.locked and p.lock.failure.len > 0:
@@ -15383,6 +15521,7 @@ proc drainInbox*(state: var AppState): bool =
     of mkMemoryList: state.takeMemoryList(move m)
     of mkMemoryLooked: state.takeLooked(move m)
     of mkMemoryMerged: state.takeMerged(move m)
+    of mkSaved: state.takeSaved(m)
     of mkEditsList: state.takeEditsList(move m)
     of mkEditsRead: state.takeImported(move m)
     of mkLayout:
