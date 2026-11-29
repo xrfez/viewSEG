@@ -1339,7 +1339,8 @@ type
     ## A saved document (the settings, the layout, the project's file) as the disk thread
     ## reports its saves (`takeSaved`). A save counts as done once handed over; a failure
     ## takes that back, and the document is tried again `SaveRetry` after the failure.
-    inFlight: bool ## a save was handed over, and its outcome has not come
+    serial: int ## counts the handings; an outcome of an older one is ignored
+    inFlight: bool ## the save handed over last (`serial`) has not reported yet
     failed: bool ## the last outcome was a failure, of revision `failedRev`
     failedRev: int
     retryAt: MonoTime ## not tried again before this, unless it changed meanwhile
@@ -1975,18 +1976,30 @@ func held(t: SaveTrack; rev: int; now: MonoTime): bool =
   ## lately. A newer revision is not held.
   t.failed and t.failedRev == rev and now < t.retryAt
 
-proc handed(state: var AppState; doc: SavedDoc; name: string) =
-  ## Notes that a save of `doc` went to the disk thread, whose outcome comes (`takeSaved`).
+proc handing(state: var AppState; doc: SavedDoc; name: string): int =
+  ## Notes that a save of `doc` goes to the disk thread, whose outcome comes (`takeSaved`);
+  ## the number of this handing, which the outcome carries back.
+  inc state.saves[doc].serial
   state.saves[doc].inFlight = true
   state.saves[doc].name = name
+  state.saves[doc].serial
+
+proc forgetSaves(state: var AppState) =
+  ## The project's document and the window layout are another file now (a project opened
+  ## or left): the outcome of a save of the old one is no longer news.
+  for doc in [sdLayout, sdProject]:
+    inc state.saves[doc].serial
+    state.saves[doc].inFlight = false
+    state.saves[doc].failed = false
+    state.saves[doc].warned = false
 
 proc saveSettings(state: var AppState; first = false) =
   ## Hands the settings to the disk thread; `first`: before what waits there.
   let file = state.settingsFile
   if file.len > 0:
     state.disk.replace(file, settingsDocument(state.kept), "the settings", first = first,
-      report = sdSettings, revision = state.keptRev)
-    state.handed(sdSettings, "the settings")
+      report = sdSettings, revision = state.keptRev,
+      serial = state.handing(sdSettings, "the settings"))
   state.savedRev = state.keptRev
 
 proc saveArrangement(state: var AppState; first = false) =
@@ -1997,13 +2010,13 @@ proc saveArrangement(state: var AppState; first = false) =
       if not state.project.readOnly:
         state.diskIo.replace(state.project.dir / ProjectLayoutName,
           layoutDocument(Layout(imgui: state.arrangement)), "the project's window layout",
-          first = first, report = sdLayout, revision = state.layoutRev)
-        state.handed(sdLayout, "the project's window layout")
+          first = first, report = sdLayout, revision = state.layoutRev,
+          serial = state.handing(sdLayout, "the project's window layout"))
     elif state.configDir.len > 0:
       state.disk.replace(state.configDir / LayoutFileName,
         layoutDocument(Layout(imgui: state.arrangement)), "the window layout", first = first,
-        report = sdLayout, revision = state.layoutRev)
-      state.handed(sdLayout, "the window layout")
+        report = sdLayout, revision = state.layoutRev,
+        serial = state.handing(sdLayout, "the window layout"))
   state.layoutSaved = state.layoutRev
 
 proc saveProject(state: var AppState; first = false; again = false) =
@@ -2013,8 +2026,8 @@ proc saveProject(state: var AppState; first = false; again = false) =
   template p: untyped = state.project
   if p.dir.len > 0 and not p.readOnly and (p.docRev != p.savedRev or again):
     state.diskIo.replace(documentOf(p.dir), projectDocument(p.doc), "the project " &
-      p.doc.name, first = first, report = sdProject, revision = p.docRev)
-    state.handed(sdProject, "the project " & p.doc.name)
+      p.doc.name, first = first, report = sdProject, revision = p.docRev,
+      serial = state.handing(sdProject, "the project " & p.doc.name))
   p.savedRev = p.docRev
 
 func needsSave*(state: AppState; doc: SavedDoc): bool =
@@ -2027,6 +2040,10 @@ func needsSave*(state: AppState; doc: SavedDoc): bool =
     state.project.docRev != state.project.savedRev or state.saves[doc].inFlight
   of sdNone: false
 
+func saveSerial*(state: AppState; doc: SavedDoc): int {.inline.} =
+  ## Which handing of `doc` to the disk thread was the last (its outcome carries it).
+  state.saves[doc].serial
+
 func savePending*(state: AppState; doc: SavedDoc): bool {.inline.} =
   ## Whether a save of `doc` was handed to the disk thread and its outcome has not come in.
   state.saves[doc].inFlight
@@ -2038,6 +2055,7 @@ proc takeSaved(state: var AppState; m: Msg) =
   assertUiThread()
   let doc = m.outcomeDoc
   template t: untyped = state.saves[doc]
+  if m.outcomeSerial != t.serial: return # of an older save: the newer one will report
   t.inFlight = false
   if m.outcomeOk:
     if t.warned:
@@ -2621,8 +2639,9 @@ proc tellLateWarnings(state: var AppState; diskEnded: bool) =
       if fs.open(f, state.logFile, fmAppend):
         try:
           for e in told: f.write fileLine(e)
+          fs.flushChecked(f, state.logFile)
         finally:
-          f.close()
+          fs.closeChecked(f, state.logFile)
     except IOError, OSError:
       discard # the disk that failed the save may fail this too: standard error has it
   for e in told:
@@ -9311,6 +9330,7 @@ proc leaveProject(state: var AppState; restoreUser: bool) =
   let (job, jobDir, jobBy) = (p.job, p.jobDir, p.jobBy)
   state.project = ProjectState(job: job, jobDir: jobDir, jobBy: jobBy, surveyJob: NoJob,
     lookJob: NoJob, originalsJob: NoJob, revision: p.revision + 1)
+  state.forgetSaves()
   inc state.rulesRevision # (none now)
 
 proc openProject(state: var AppState; dir: string; by: CommandOrigin; make = false;
@@ -9799,6 +9819,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
     userArrangement: userArrangement, userPresets: userPresets,
     userProcessing: userProcessing, userBreakModel: userBreakModel, surveyJob: NoJob,
     lookJob: NoJob, originalsJob: NoJob, job: NoJob, revision: p.revision + 1)
+  state.forgetSaves()
   inc state.rulesRevision # (the project's rules are another list now)
   p.readOnly = not p.lock.locked or p.doc.version > ProjectVersion
   p.whyReadOnly = if not p.lock.locked and p.lock.failure.len > 0:

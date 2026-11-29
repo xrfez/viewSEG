@@ -332,6 +332,7 @@ type
     of mkSaved:
       outcomeDoc*: SavedDoc ## the document
       outcomeRev*: int ## the revision the save was handed with
+      outcomeSerial*: int ## which handing of the document it was (`SaveTrack.serial`)
       outcomeOk*: bool ## it was written
     of mkEditsList:
       listText*: string ## the text to write
