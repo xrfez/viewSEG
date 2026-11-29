@@ -2226,9 +2226,11 @@ proc drawEditRow(tp: var TracePanelUi; e: FileEdits; tiles: openArray[Tile]; vie
       let has = if pos in vis and not newer: e.editsOf(trace) else: {}
       var ruleSet: set[TraceEdit] # edits a project rule holds (not the file's: never "session")
       var ruleNote = ""
+      var ruleFilter = false # a project rule gives it a filter of its own
       if pos in vis and not newer:
         let rm = ruled.markAt(trace)
         if rm.isSome:
+          ruleFilter = rkFilter in rm.get.kinds
           if rkReversed in rm.get.kinds: ruleSet.incl teReversed
           if rkKilled in rm.get.kinds: ruleSet.incl teKilled
           if rkExcluded in rm.get.kinds: ruleSet.incl teExcluded
@@ -2244,7 +2246,8 @@ proc drawEditRow(tp: var TracePanelUi; e: FileEdits; tiles: openArray[Tile]; vie
       if pos in vis and not newer and filePath.len > 0:
         if slotAOn and filePath == slotAPath and trace + 1 == slotATrace: badge.add "A"
         if slotBOn and filePath == slotBPath and trace + 1 == slotBTrace: badge.add "B"
-      if has != {} or ruleSet != {} or kept != {} or shownF or keptF or shownShift != 0.0 or
+      if has != {} or ruleSet != {} or ruleFilter or kept != {} or shownF or keptF or
+          shownShift != 0.0 or
           keptMs != 0.0 or badge.len > 0:
         func letters(s: set[TraceEdit]; filtered, shifted: bool): string =
           (if teKilled in s: "K" else: "") & (if teReversed in s: "R" else: "") &
@@ -2255,7 +2258,7 @@ proc drawEditRow(tp: var TracePanelUi; e: FileEdits; tiles: openArray[Tile]; vie
         let hiddenShift = keptMs != 0.0 and shownShift == 0.0
         let starred = editStar(has, kept, shownF, keptF, shownFilter, keptFilter,
           shownShift, keptMs)
-        var text = letters(has + ruleSet, shownF, shownShift != 0.0)
+        var text = letters(has + ruleSet, shownF or ruleFilter, shownShift != 0.0)
         if starred: text.add "*"
         if hidden != {} or (keptF and not shownF) or hiddenShift:
           text.add "(" & letters(hidden, keptF and not shownF, hiddenShift) & ")"
@@ -2917,7 +2920,8 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
       if layer.display.firstBreaks and bi >= 0 and not derived:
         let g = breakGeometry(st.shownBreaks(k), p.shown, p.layout, view, turn,
           Rect(pos: vec2(pos.x, pos.y), size: vec2(size.x, size.y)), layer.display.breakSize,
-          max(1'f32, igGetFontSize() / 15), layer.display.breakShowWeak, st.editsOf(k))
+          max(1'f32, igGetFontSize() / 15), layer.display.breakShowWeak, st.editsOf(k),
+          st.cachedEffective(k).killed)
         drawBreakMarks(g, ink, layer.display, marks)
     if edited:
       let path = if source >= 0: st.sessions[source].path else: ""
@@ -3010,7 +3014,8 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
       if layer.display.firstBreaks and res.pick.found and res.pick.trace >= 0:
         let bi = st.breaksIndex(k)
         if bi >= 0:
-          res.pick.breaks = st.shownBreaks(k).readoutText(res.pick.trace, st.editsOf(k))
+          res.pick.breaks = st.shownBreaks(k).readoutText(res.pick.trace, st.editsOf(k),
+            st.cachedEffective(k).killed.binarySearch(res.pick.trace) >= 0)
       if st.settings.cursorLine and res.pick.inside:
         tp.drawCursorLine(mouse, pos, size, turn, res.pick.at.tMs, p.layout.dtMs, ink, t, marks)
         if res.pick.found and res.pick.position >= 0:

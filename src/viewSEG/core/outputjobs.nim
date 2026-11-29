@@ -706,7 +706,7 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
           # is read here to check that the records agree, then dropped; the trace
           # loop reads it again as its record begins.
           pilotLoads = recordPilots(file, loaded.pilot.get, edits,
-            opts.applyReversals, opts.applyShifts)
+            opts.applyReversals, opts.applyShifts, opts.rules)
           planOf = newSeq[int](file[].len)
           for k, rec in pilotLoads:
             if stopAsked(ctx): raise newException(JobCancelledError, "Cancelled.")

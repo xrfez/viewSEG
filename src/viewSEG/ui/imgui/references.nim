@@ -722,8 +722,9 @@ proc drawStore*(d: var StoreDialog; st: AppState; t: Theme; marks: var Marks): s
   if ti >= 0:
     let s = st.sessions[ti]
     let local = d.trace - s.base
-    if st.hasEditAt(s.path, local, teReversed): applied = "stored reversed (this trace is reversed)"
-    if st.hasEditAt(s.path, local, teKilled):
+    let edits = st.traceEdits(d.trace) # (the file's own and a project rule's)
+    if teReversed in edits: applied = "stored reversed (this trace is reversed)"
+    if teKilled in edits:
       applied = "this trace is killed: it cannot be stored"
   igTextWrapped("%s", ("The trace is " & applied &
       ". No filter, reverse-all or gain is applied.").cstring)

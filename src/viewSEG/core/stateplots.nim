@@ -154,7 +154,7 @@ proc pilotFollowKey(state: AppState; w: int): string =
   let g = s.gatherOf(pw.traces[0] - s.base)
   if pw.params.fileReference: rule = fileReferenceRule(s, g)
   if rule.trace < 1: return "none|" & NoFileReference
-  let (rt, _, problem) = s.pilotOfRecord(g, rule, e)
+  let (rt, _, problem) = s.pilotOfRecord(g, rule, e, state.project.doc.traceRules)
   if rt < 0: return "none|" & problem
   $rt & "|" & pilotKeyOf(e, rt)
 
@@ -218,7 +218,7 @@ proc chosenReferenceFor(state: var AppState; w: int; s: Session; dtMs: float64;
     if records.len > 1:
       return ("These traces come from " & $records.len &
         " records; a record's reference trace needs traces of one record.", FileReferenceName)
-    let (rt, record, problem) = s.pilotOfRecord(g, rule, edits)
+    let (rt, record, problem) = s.pilotOfRecord(g, rule, edits, state.project.doc.traceRules)
     if problem.len > 0: return (problem, FileReferenceName)
     a.pilotTrace = rt
     a.pilotRule = rule
@@ -244,7 +244,8 @@ proc chosenReferenceFor(state: var AppState; w: int; s: Session; dtMs: float64;
     if records.len > 1:
       return ("These traces come from " & $records.len &
         " records; a record's pilot needs traces of one record.", e.name)
-    let (rt, record, problem) = s.pilotOfRecord(s.gatherOf(local), rule, edits)
+    let (rt, record, problem) = s.pilotOfRecord(s.gatherOf(local), rule, edits,
+      state.project.doc.traceRules)
     if problem.len > 0: return (problem, e.name)
     a.pilotTrace = rt
     a.pilotRule = rule

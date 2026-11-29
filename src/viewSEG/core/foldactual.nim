@@ -52,7 +52,7 @@ type
   ActualFile* = object
     path*: string
     size*: int64
-    kills*: seq[int] ## the file's killed traces, ascending
+    kills*: seq[int] ## the file's own killed traces, ascending (a rule's are found in the job)
     id*: string
       ## names the file as listed and edited: its path, size, modification time (as finely as
       ## the file system gives it) and kills; a count keeps its part by it (`core/foldjobs`)
@@ -64,6 +64,9 @@ type
     files*: seq[ActualFile]
     options*: JoinOptions ## how the survey is joined to the files' keys
     moves*: StationMoves
+    rules*: TraceRules
+      ## the project's trace rules, as plain data: the job adds the kills of those that kill
+      ## to each file's own, from the keys of the file it opens
     otherSurvey*: bool
       ## the project's stored survey is not the one on the map (the map's places the traces)
     cacheDir*: string
@@ -184,15 +187,18 @@ proc readActual(it: ItemContext; a: ptr ActualItems; k: int): ActualPart {.nimca
         var classKeys: seq[int64] = @[]
         template split: untyped = a.split
         var (t, nextKill) = (0, 0)
+        var kills = f.kills
+        if a.inp.rules.anyKill: # one pass over this file's keys, only with a rule that kills
+          kills = sortedUnion(kills, a.inp.rules.ruleTraces(file[], 0 ..< n, rkKilled))
         while t < n:
           let m = min(keys.len, n - t)
           file[].traceKeysInto(t ..< t + m, keys.toOpenArray(0, m - 1))
           for j in 0 ..< m:
             let at = t + j
             if at mod CancelEvery == 0: it.checkCancelled()
-            while nextKill < f.kills.len and f.kills[nextKill] < at: inc nextKill
+            while nextKill < kills.len and kills[nextKill] < at: inc nextKill
             if keys[j].status notin {tsLive, tsUnknown}: inc result.notLive
-            elif nextKill < f.kills.len and f.kills[nextKill] == at: inc result.killed
+            elif nextKill < kills.len and kills[nextKill] == at: inc result.killed
             else:
               let bin = a.grid.binOfTrace(keys[j])
               if bin <= -2:
@@ -377,6 +383,17 @@ func killsId*(kills: openArray[int]): string =
   else:
     result = $kills.len & "," & $hash(@kills)
 
+func killRulesId*(rules: TraceRules): string =
+  ## Names the rules that kill, for a file's `id`: empty without one, so a project without
+  ## rules names its files as before, and the same whichever files are open.
+  if rules.anyKill:
+    var h: Hash = 0
+    for r in rules:
+      if r.kind == rkKilled:
+        h = h !& hash(r.station.line) !& hash(r.station.point) !& hash(r.station.index) !&
+          hash(r.component) !& hash(r.on) !& hash(r.fromTime)
+    result = "|r" & $(!$h)
+
 proc actualInputs*(st: AppState): ref ActualInputs =
   ## What the count needs from `st`: every seismic file of the Files window's list (its
   ## subfolders' files when it lists them), the edits' kills, the join options and the station
@@ -385,6 +402,8 @@ proc actualInputs*(st: AppState): ref ActualInputs =
   result.cacheDir = st.indexCache
   result.moves = st.project.doc.stationMoves
   result.options = st.joinOptions
+  result.rules = st.project.doc.traceRules
+  let rulesId = killRulesId(result.rules)
   result.otherSurvey = st.otherSurvey
   var key = "files:" & $st.fileList.recursive & ";"
   for i in st.seismicEntries:
@@ -392,14 +411,9 @@ proc actualInputs*(st: AppState): ref ActualInputs =
     var f = ActualFile(path: e.path, size: e.size)
     let edits = st.editsAt(e.path)
     f.kills = edits.shown.lists[teKilled]
-    if st.project.doc.traceRules.anyKill: # a project rule's kills, for a file that is open
-      for s in st.sessions:
-        if s.path == e.path and s.filePtr != nil:
-          f.kills = sortedUnion(f.kills, st.project.doc.traceRules.ruleTraces(
-            s.filePtr[], 0 ..< s.filePtr[].len, rkKilled))
     f.kills.sort()
     f.id = e.path & "|" & $e.size & "|" & $e.modified.toUnix & "." & $e.modified.nanosecond &
-      "|" & killsId(f.kills)
+      "|" & killsId(f.kills) & rulesId
     key.add f.id & ";"
     result.files.add f
   result.join = "options:" & $result.options & ";moves:" & result.moves.movesKey &

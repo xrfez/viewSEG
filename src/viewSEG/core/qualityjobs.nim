@@ -60,7 +60,7 @@ import processSEG/core/[pool, rows, types, workspace]
 import processSEG/qc/amplitude
 import components, edits, filejobs, filesystem, firstbreakjobs, firstbreaks, foldactual,
   foldjobs, itempool, jobs, join, noisearea, qualityreport, recordingkind, recordqc, relationside,
-  reportside, session, settings, state, stationmoves, surveyjobs, threads
+  reportside, session, settings, state, stationmoves, surveyjobs, threads, tracerules
 from missingreport import StationSide
 from relationcheck import gatherReceiver
 export StationSide
@@ -129,6 +129,9 @@ type
     ## What a scan joins: `survey`, read in place (nil: nothing is joined). The caller keeps it
     ## alive and unchanged until the work is back (the app's `holdRef`).
     survey*: ptr JoinedSurveyObj
+    rules*: TraceRules
+      ## the project's trace rules, as plain data: a trace one kills is counted as killed, as
+      ## one the file's edits kill, found in the job from the keys of the file it opens
 
   QualitySinkObj* = object of RootObj
     ## Filled when the job ends, except when it is cancelled, through its address: the work
@@ -479,6 +482,7 @@ type
     templates: bool ## the template is asked for, and some relation records are given
     join: ptr JoinedSurveyObj ## what is joined to each file (nil: nothing)
     survey: ptr SurveyGeometry ## its geometry (nil: no survey, only the moves)
+    rules: TraceRules ## the project's trace rules
     untold: UntoldKind
     folderRun: bool
     sizes: seq[int64] ## the file sizes: what an item can tell of what runs beside it
@@ -521,7 +525,7 @@ static:
   # what the works hold besides addresses: destroyed on the job's thread, so no `ref` in it
   doAssert plainData(Table[string, FileEdits]) and plainData(EditsSnapshot) and
     plainData(Table[string, RecordingKind]) and plainData(NoiseSettings) and
-    plainData(JoinOptions) and plainData(StationMoves) and
+    plainData(JoinOptions) and plainData(StationMoves) and plainData(TraceRules) and
     plainData(array[PointRole, FoldStations])
 
 proc qualityFile(edits: Table[string, FileEdits]; forced: Table[string, RecordingKind];
@@ -591,7 +595,10 @@ proc qualityItem(it: ItemContext; a: ptr QualityItems; i: int): QualityOne
                 g = derivedReceiverRecords(x[])
                 discard scanBuilds[1].fetchAdd(1))
             it.checkCancelled()
-          measure(s.filePtr, path, {side}, a.files[i].killed, part, partUnread, s.gathers,
+          var killed = a.files[i].killed
+          if a.rules.anyKill: # one pass over this file's keys, only with a rule that kills
+            for t in a.rules.ruleTraces(s.filePtr[], 0 ..< s.file.len, rkKilled): killed.incl t
+          measure(s.filePtr, path, {side}, killed, part, partUnread, s.gathers,
             a.noise, it, addr workers, relation, (if shot: rdSource else: rdReceiver),
             a.traceMatch, a.templates)
           result.measured = true
@@ -708,7 +715,7 @@ proc scanInto(ctx: JobContext; paths: seq[string]; edits: Table[string, FileEdit
       shotTemplate: relations, receiverTemplate: oRecords, deriveFrom: deriveFrom,
       derived: addr derived,
       templates: noise.templateOnly and (relations != nil or oRecords != nil),
-      join: join.survey, survey: survey)
+      join: join.survey, survey: survey, rules: join.rules)
     var seen = initHashSet[string]()
     var at: seq[int] = @[]
     for path in paths:
@@ -730,7 +737,7 @@ proc scanInto(ctx: JobContext; paths: seq[string]; edits: Table[string, FileEdit
           folderRun: folderRun, round: 1, takenAs: one, traceMatch: traceMatch,
           shotTemplate: args.shotTemplate, receiverTemplate: args.receiverTemplate,
           deriveFrom: args.deriveFrom, derived: args.derived, templates: args.templates,
-          join: args.join, survey: args.survey)
+          join: args.join, survey: args.survey, rules: args.rules)
         for k in st.deferredAt: again.files.add args.files[k]
         st.deferred.setLen 0
         st.deferredAt.setLen 0
@@ -888,7 +895,9 @@ proc qualityInputsKey*(st: AppState): string =
   ## Names everything a scan's figures depend on apart from its files and their edits, cheaply
   ## enough for every frame: the noise settings (the exclusion area and Only inside the
   ## template), how traces find their channels, the relation records of each side
-  ## (`relationsKey`) and the survey joined (`qualityJoinKey`). An answer whose key is not the
+  ## (`relationsKey`), the survey joined (`qualityJoinKey`) and the project's rules that kill.
+  ## An answer whose key is not the
   ## one now is stale.
   $st.settings.noise & "|" & $st.settings.join.traceMatch & "|x " &
-    st.relationsKey(rdSource) & "|o " & st.relationsKey(rdReceiver) & "|" & st.qualityJoinKey
+    st.relationsKey(rdSource) & "|o " & st.relationsKey(rdReceiver) & "|" & st.qualityJoinKey &
+    killRulesId(st.project.doc.traceRules) # (a rule that kills leaves traces out)

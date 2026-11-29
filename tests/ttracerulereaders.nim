@@ -13,12 +13,15 @@
 ## reference is not the negated trace"; with the inspector's own filter read from the file's
 ## edits, "the rule's filter was not applied"; with the spectrum's reversals and filters read
 ## from the file's edits, "the reversed trace's phase did not follow its rule"; with the
-## header strip's effective edits not made each frame, "the first frame does not say".
+## header strip's effective edits not made each frame, "the first frame does not say"; with
+## the Compare slot reading the file's own filter, "the Compare slot did not run the rule's
+## filter"; with the pilot's kill or flip read from the file's edits, "a rule-killed trace was
+## taken as the pilot" and "a rule-reversed pilot was not flipped".
 
 import std/[math, os, sequtils, strutils]
 import parseSEG
-import viewSEG/core/[edits, headers, jobs, outputjobs, processing, references, spectra, state,
-  tracerules, stationindex]
+import viewSEG/core/[correlatejobs, edits, headers, jobs, outputjobs, processing, references,
+  spectra, state, tracerules, stationindex]
 import utils/[fixtures, waiting]
 
 const
@@ -168,6 +171,32 @@ proc main*() =
       st.apply Command(kind: ckInspect, inspect: {})
       st.apply Command(kind: ckOwnFilter, panel: MainPanel, edited: @[base + 98], on: false)
       st.apply ruleCmd(Filtered, rkFilter)
+
+    block theCompareAndPilot:
+      # the Compare slot runs the rule's filter, as the plot does
+      let (hasOwn, _) = st.ownAt(Land, 98)
+      let (hasShown, shownF) = st.shownOwnAt(Land, 98)
+      doAssert not hasOwn and hasShown and shownF.spec == Band, "the shown filter is not the rule's"
+      st.apply Command(kind: ckSetCompare, compareSlot: cwA, compareTrace: base + 98)
+      doAssert st.settle(st.compareA.filled and not st.compareA.waiting and
+        st.compareA.samples.len > 0)
+      let plain = samplesOf(raw, 98)
+      doAssert st.compareA.samples.len == plain.len and st.compareA.samples != plain,
+        "the Compare slot did not run the rule's filter"
+      # a correlation's pilot: a rule-killed trace is no pilot, a rule-reversed one is flipped
+      let file = st.sessions[0].filePtr
+      let rules = st.project.doc.traceRules
+      let first = PilotRule(trace: 1, spanMs: 100)
+      let killedPilot = pilotInSpan(file, 96 .. 191, "FFID 2", first, FileEdits(), rules)
+      doAssert killedPilot.trace < 0 and "killed" in killedPilot.problem,
+        "a rule-killed trace was taken as the pilot"
+      doAssert pilotInSpan(file, 96 .. 191, "FFID 2", first, FileEdits(), TraceRules()).trace ==
+        96
+      let turned = recordPilots(file, PilotRule(trace: 2, spanMs: 100), FileEdits(),
+        rules = rules)
+      doAssert turned.len > 2 and not turned[0].load.flip and turned[1].load.flip and
+        turned[2].load.flip, "a rule-reversed pilot was not flipped"
+      doAssert not recordPilots(file, PilotRule(trace: 2, spanMs: 100), FileEdits())[1].load.flip
 
     block theSpectra:
       proc open(st: var AppState; traces: seq[int]): int =

@@ -3667,19 +3667,23 @@ func ownAt*(state: AppState; path: string; trace: int): tuple[has: bool; filter:
   if state.keyOf(path) in state.edits:
     result = state.edits[state.keyOf(path)].ownOf(trace)
 
-func ownLine*(state: AppState; p: Panel): string =
-  ## What the plot says of the own filters of the traces it shows, in the
-  ## place it names its filters: "Trace 12: own filter, band-pass 10-60 Hz",
-  ## or "N traces have their own filter". "" when none change the samples.
-  if p.layers.len == 0 or not p.laidOut or p.shown.len == 0: return ""
-  let i = state.findSession(p.layers[0].source.file)
-  if i < 0: return ""
-  let e = state.editsAt(state.sessions[i].path)
-  var own = newSeq[OwnFilter](p.shown.len)
-  for k, t in p.shown:
-    let (has, f) = e.ownOf(t)
-    if has: own[k] = f
-  ownShownWords(p.shown[0], own)
+proc shownOwnAt*(state: AppState; path: string; trace: int):
+    tuple[has: bool; filter: OwnFilter] =
+  ## The own filter of file-index `trace` at `path` as the plot runs it: `ownAt`'s, with a
+  ## project rule's filter on a trace the file gives none and a rule's exclusion (which runs
+  ## the trace's own filter instead of the plot's). The file's own when no rule edits the
+  ## trace or the file is not open.
+  result = state.ownAt(path, trace)
+  if state.project.doc.traceRules.len == 0 or trace < 0: return
+  for s in state.sessions:
+    if s.path == path and s.filePtr != nil:
+      let eff = state.project.doc.traceRules.effectiveEdits(s.filePtr[], state.editsAt(path),
+        trace .. trace)
+      if eff.ruled.len > 0:
+        result = (false, OwnFilter())
+        for f in eff.own:
+          if f.trace == trace: result = (true, f.filter)
+      return
 
 proc reverseLine*(state: AppState; p: Panel): string =
   ## What the plot says of the reversed traces it shows, in the place it
@@ -3748,14 +3752,14 @@ func firstAux*(state: AppState; file: int): int =
     if not isSeismic(f[].index, t): return t
   -1
 
-func ownChangesSamples*(state: AppState; w: SpectrumWindow): bool =
+proc ownChangesSamples*(state: AppState; w: SpectrumWindow): bool =
   ## Whether a trace `w` shows has an own filter that changes its samples
   ## (a frequency filter, or one that runs instead of the plot's).
   for t in w.traces:
     let i = state.findTrace(t)
     if i >= 0:
       let s = state.sessions[i]
-      let (has, f) = state.ownAt(s.path, t - s.base)
+      let (has, f) = state.shownOwnAt(s.path, t - s.base)
       if has and f.changesSamples: return true
   false
 
@@ -3831,6 +3835,26 @@ proc keepEffective(state: var AppState) =
     let (i, traces) = state.shownTraces(k)
     if i >= 0 and state.sessions[i].filePtr != nil and traces.b >= traces.a:
       discard state.effectiveFor(k, i, traces)
+
+proc ownLine*(state: AppState; p: Panel): string =
+  ## What the plot says of the own filters of the traces it shows, in the
+  ## place it names its filters: "Trace 12: own filter, band-pass 10-60 Hz",
+  ## or "N traces have their own filter". "" when none change the samples.
+  if p.layers.len == 0 or not p.laidOut or p.shown.len == 0: return ""
+  let i = state.findSession(p.layers[0].source.file)
+  if i < 0: return ""
+  let e = state.editsAt(state.sessions[i].path)
+  var own = newSeq[OwnFilter](p.shown.len)
+  let pk = state.findPanel(p.id)
+  let eff = if pk >= 0: state.cachedEffective(pk) else: state.noEffective # (a rule's, cached)
+  for k, t in p.shown:
+    var (has, f) = e.ownOf(t)
+    if eff.ruled.len > 0 and eff.markAt(t).isSome:
+      has = false
+      for o in eff.own:
+        if o.trace == t: (has, f) = (true, o.filter)
+    if has: own[k] = f
+  ownShownWords(p.shown[0], own)
 
 func gatherEdited*(state: AppState; panelIndex: int): bool =
   ## Whether a trace of the gather `panels[panelIndex]` shows has an edit,
@@ -5265,19 +5289,20 @@ proc ownOfTraces(state: AppState; i: int; traces: openArray[int]): seq[FilterEnt
   for f in state.effectiveOfTraces(i, traces).own:
     if f.trace in traces: result.add f
 
-proc pilotOfRecord(s: Session; g: int; rule: PilotRule; e: FileEdits): tuple[trace: int;
+proc pilotOfRecord(s: Session; g: int; rule: PilotRule; e: FileEdits;
+    rules: TraceRules): tuple[trace: int;
     record, problem: string] =
   ## The trace of file `s` that `rule` takes from its gather `g` (the record):
   ## its index in the file and the record's name; else a `problem` saying what
   ## the record lacks, or that the trace is killed or marked dead (`e`: the
-  ## file's edits). Reads the keys already held, never the file.
+  ## file's edits; `rules`: the project's). Reads the keys already held, never the file.
   result.trace = -1
   if g notin 0 ..< s.gathers.len:
     result.problem = "There is no record on show."
     return
   let span = s.gathers[g].traces
   result.record = s.recordText(span.a)
-  let picked = pilotInSpan(s.filePtr, span, result.record, rule, e)
+  let picked = pilotInSpan(s.filePtr, span, result.record, rule, e, rules)
   result.trace = picked.trace
   result.problem = picked.problem
 
@@ -7452,7 +7477,8 @@ proc planReferenceOf(state: AppState; i: int): RefPlan =
       gather = state.panels[k].layers[0].source.gather
     let rule = entry.pilotRuleOf
     let edits = state.editsAt(s.path)
-    let picked = s.pilotOfRecord(gather, rule, edits)
+    let picked = s.pilotOfRecord(gather, rule, edits,
+      state.project.doc.traceRules)
     if picked.trace < 0:
       result.why = if picked.problem.len > 0: picked.problem else: "the record has no pilot"
       return
@@ -7782,19 +7808,13 @@ proc startReceiverGather(state: var AppState; cmd: Command) =
     component: cmd.gatherComponent,
     relations: (if relations.isNil: nil else: addr relations[]), stations: stations,
     options: (if state.inProject: state.project.doc.options else: state.settings.join),
-    moves: state.project.doc.stationMoves, cacheDir: state.indexCache,
+    moves: state.project.doc.stationMoves, rules: state.project.doc.traceRules,
+    cacheDir: state.indexCache,
     surveyNotLoaded: state.inProject and state.project.doc.hasSurvey and
       state.project.geometry.isNil)
   for i in 0 ..< state.fileList.entries.len:
     if state.fileList.entries[i].kind in SeismicKinds - SignatureFileKinds:
-      var kills = state.editsAt(state.fileList.entries[i].path).shown.lists[teKilled]
-      if state.project.doc.traceRules.anyKill:
-        # a project rule's kills, for a file that is open (its keys are held)
-        for s in state.sessions:
-          if s.path == state.fileList.entries[i].path and s.filePtr != nil:
-            kills = sortedUnion(kills, state.project.doc.traceRules.ruleTraces(
-              s.filePtr[], 0 ..< s.filePtr[].len, rkKilled))
-      kills.sort()
+      let kills = state.editsAt(state.fileList.entries[i].path).shown.lists[teKilled]
       ask.files.add GatherFile(path: state.fileList.entries[i].path,
         size: state.fileList.entries[i].size, kills: kills)
   if ask.files.len == 0:
@@ -13166,7 +13186,8 @@ proc pilotPreviewAsk(state: var AppState; cmd: Command) =
     return
   let s = state.sessions[i]
   let edits = state.editsAt(s.path)
-  let (trace, record, problem) = s.pilotOfRecord(g, rule, edits)
+  let (trace, record, problem) = s.pilotOfRecord(g, rule, edits,
+    state.project.doc.traceRules)
   let flip = trace >= 0 and state.reversedOwnOrRule(s, trace)
   let key = pilotKey(rule, s.path, record, trace, flip, "",
     if trace >= 0: pilotKeyOf(edits, trace) else: "")
@@ -13292,7 +13313,8 @@ proc refreshPilotViews(state: var AppState) =
       if si >= 0:
         let s = state.sessions[si]
         let edits = state.editsAt(s.path)
-        let (trace, record, problem) = s.pilotOfRecord(g, w.pilot, edits)
+        let (trace, record, problem) = s.pilotOfRecord(g, w.pilot, edits,
+          state.project.doc.traceRules)
         w.record = record
         w.noFile = false
         if problem.len > 0:
@@ -13324,7 +13346,8 @@ proc viewReference(state: var AppState; cmd: Command) =
       return
     let s = state.sessions[si]
     let edits = state.editsAt(s.path)
-    let (trace, record, problem) = s.pilotOfRecord(g, rule, edits)
+    let (trace, record, problem) = s.pilotOfRecord(g, rule, edits,
+      state.project.doc.traceRules)
     w.record = record
     if problem.len > 0:
       w.note = problem
@@ -13534,7 +13557,7 @@ proc setCompareTrace(state: var AppState; cmd: Command) =
     return
   let gen = state.armCompare(cmd.compareSlot)
   state.stampCompare(cmd.compareSlot, s.path, s.name, recordText(s, local), local + 1)
-  let own = state.ownAt(s.path, local)
+  let own = state.shownOwnAt(s.path, local)
   let filt = if own.has: own.filter else: OwnFilter()
   let reversed = state.traceReversed(s, local)
   let shiftMs = state.editsAt(s.path).shiftOf(local)

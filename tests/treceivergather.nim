@@ -28,7 +28,8 @@
 ## - A project survey being updated while one is loaded refuses the command with its own
 ##   sentence; a survey that failed to load gets the same note as one never loaded.
 ##
-## Seen to fail: with the project-survey update not told apart, "surveyUpdating" found the loading sentence; with the refusal on `projectSurveyLoading` back, a cancelled project survey load
+## Seen to fail: with a rule's kill not read in the job, "ruleKilled" found 4 traces, not 2;
+## with the project-survey update not told apart, "surveyUpdating" found the loading sentence; with the refusal on `projectSurveyLoading` back, a cancelled project survey load
 ## refused the gather for good; with the window test taken out, "b-far.sgy" came as a trace of zeros; with the
 ## refusal in `editTraces` taken out, "an edit is refused" failed on
 ## the first edit; with the sort by record time left out, trace 0 was the first file's, not
@@ -45,7 +46,8 @@
 
 import std/[atomics, locks, os, sequtils, sets, strutils]
 import parseSEG
-import viewSEG/core/[edits, filesystem, jobs, receivergather, session, state, stationmoves]
+import viewSEG/core/[edits, filesystem, jobs, receivergather, session, state, stationmoves,
+  tracerules]
 import utils/[fixtures, waiting]
 
 const
@@ -499,6 +501,27 @@ proc main*() =
         st.sessions[0].gathered), st.lastSaid
       doAssert st.sessions[0].len == 4 and paths[0] notin st.sessions[0].gatherSources and
         "1 killed trace left out" in st.lastSaid, st.lastSaid
+
+    block ruleKilled:
+      # a project rule's kill (from a time on) leaves the trace out as the file's own does,
+      # with no file open in a panel: the gather is of the files the Files window lists
+      st.ask()
+      doAssert st.settle(st.jobs.active.len == 0 and st.sessions.len == 1 and
+        st.sessions[0].gathered), st.lastSaid
+      let keys = st.sessions[0].filePtr[].traceKeys(0)
+      doAssert st.sessions[0].len == 4 # (a's trace is killed by the file's own edit above)
+      st.apply Command(kind: ckTraceRule, ruleLine: keys.rcvLine, rulePoint: keys.rcvPoint,
+        ruleIndex: keys.rcvIndex, ruleComponent: int(keys.component), ruleKind: rkKilled,
+        ruleOn: true, ruleFrom: Time0 + 250)
+        # (the files at +400 and +500 are later; +300's is killed twice, counted once)
+      st.ask()
+      doAssert st.settle(st.jobs.active.len == 0 and st.sessions.len == 1 and
+        st.sessions[0].gathered and st.sessions[0].len == 2), st.lastSaid & " " &
+        $st.sessions[0].len
+      doAssert st.log.anyIt("3 killed traces left out" in it.text), $st.log.mapIt(it.text)
+      st.apply Command(kind: ckTraceRule, ruleLine: keys.rcvLine, rulePoint: keys.rcvPoint,
+        ruleIndex: keys.rcvIndex, ruleComponent: int(keys.component), ruleKind: rkKilled,
+        ruleOn: true, ruleFrom: Time0 + 250, ruleForget: true)
 
     block noProject:
       # the map's survey files place the traces with no project open; a survey still being
