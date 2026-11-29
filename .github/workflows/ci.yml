@@ -83,6 +83,26 @@ jobs:
       - name: Fetch dependencies (Atlas)
         run: atlas rep atlas.lock
 
+      # The coordinate library compiles PROJ, SQLite, libtiff and zlib the first
+      # time a program that imports it is built (about 8 minutes on 4 cores, and
+      # about 15 MB of downloads). Its build folder is kept between runs. The
+      # folder's own stamp does not name the compiler, so the compilers are in
+      # the key, and there is no restore-keys: a folder built by another
+      # compiler is never brought back. The cache step must come after the fetch:
+      # the build script is in deps/ only then.
+      - name: Name the C and C++ compilers
+        id: cc
+        run: echo "id=gcc-$(gcc -dumpfullversion)-cxx-$(c++ -dumpfullversion)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the coordinate library's native build
+        uses: actions/cache@v4
+        with:
+          path: |
+            deps/nimProjStatic/build/linux-x86_64
+            deps/nimProjStatic/build/downloads
+            deps/nimProjStatic/build/host
+          key: nps-${{ runner.os }}-${{ hashFiles('deps/nimProjStatic/src/nimProjStatic/native/build.sh') }}-${{ steps.cc.outputs.id }}-v1
+
       - name: Check the lock, nim.cfg and deps/ agree
         run: nim depsCheck
 
@@ -135,7 +155,7 @@ jobs:
   # packaged with `nim package`.
   windows-exe:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -164,6 +184,25 @@ jobs:
 
       - name: Fetch dependencies (Atlas)
         run: atlas rep atlas.lock
+
+      # The coordinate library's native build for Windows (PROJ, SQLite, libtiff,
+      # zlib: about 8 minutes cold on 4 cores), kept between runs, with its
+      # downloads and the host tools it builds. The folder's own stamp does not
+      # name the compiler, so zig and the host compilers are in the key, and
+      # there is no restore-keys. After the fetch: the build script is in deps/
+      # only then.
+      - name: Name the host C and C++ compilers
+        id: cc
+        run: echo "id=gcc-$(gcc -dumpfullversion)-cxx-$(c++ -dumpfullversion)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the coordinate library's native build for Windows
+        uses: actions/cache@v4
+        with:
+          path: |
+            deps/nimProjStatic/build/windows-x86_64
+            deps/nimProjStatic/build/downloads
+            deps/nimProjStatic/build/host
+          key: nps-${{ runner.os }}-windows-zig-0.17.1-${{ hashFiles('deps/nimProjStatic/src/nimProjStatic/native/build.sh') }}-${{ steps.cc.outputs.id }}-v1
 
       # Builds SDL3 first when the cache missed.
       - name: Build bin/viewSEG.exe
