@@ -44,7 +44,7 @@
 ##   - **Memory.** At most: the result (`MaxPreviewBytes`, 16 MiB); the rows being
 ##     converted, at most `BandBytes` (8 MiB) of RGBA and never fewer than one row (4 MiB at
 ##     a million pixels); one block: stored bytes and decoded bytes, each up to
-##     `MaxBlockBytes` (64 MiB) for a compressed level, or a band of at most 8 MiB for an
+##     `MaxBlockBytes` (64 MiB; 128 MiB for JPEG) for a compressed level, or a band of at most 8 MiB for an
 ##     uncompressed one; and the sums, 16 bytes for each output pixel of the output rows
 ##     a piece of work touches. For a picture stored in blocks as wide as itself (strips, or
 ##     tiles as wide as the picture) a finished output row is written as soon as the rows

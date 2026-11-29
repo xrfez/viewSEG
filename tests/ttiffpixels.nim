@@ -651,13 +651,56 @@ proc main*() =
     doAssert readsOf(1) == 1, "tile 1 should still be held"
     touch 0
     doAssert readsOf(0) == 2, "tile 0 should have been dropped"
-    # A block larger than the budget (overhead counted) is decoded each time.
+    # A block larger than the budget (overhead counted) is not kept in the cache, but the
+    # last one is held: asked for twice running it is decoded once, after another block once
+    # more.
     bufs.setCacheBudget(1024 + EntryOverhead - 1)
     touch 3
+    touch 3
+    doAssert readsOf(3) == 1
+    touch 2
     touch 3
     doAssert readsOf(3) == 2
     bufs.setCacheBudget(0)
     for t in [0, 1, 0]: touch t
+
+  block a_block_over_the_budget_is_decoded_once_for_all_its_pieces_and_rows:
+    # Tiles of 64 x 64 (4096 bytes decoded) with a budget of 1000: nothing is kept, the
+    # last block decoded is held. 64 pieces of 8 x 8 of one tile cost one read of it, in
+    # every codec, each equal to a fresh reader's; rows of the same tile between the pieces
+    # reuse it too; another tile in between costs one more read of the first.
+    let k = Kind(name: "g", photo: 1, bits: 8, spp: 1)
+    for comp in [5, 8, 32773]:
+      let m = mk(false, false, makePicture(k, 128, 128, comp, 1, true, tile = 64))
+      let c = Counter()
+      var tf = openMade(m, c)
+      var bufs: PieceBuffers
+      bufs.setCacheBudget(1000)
+      proc readsOf(t: int): int =
+        for (off, n) in c.reads:
+          if off >= int64(m.blockAt[0][t]) and off < int64(m.blockAt[0][t] + m.blockLen[0][t]):
+            inc result
+      var fresh = openMade(m)
+      var buf = newSeq[byte](8 * 8 * 4)
+      var want = newSeq[byte](8 * 8 * 4)
+      var rows = newSeq[byte](64 * 4)
+      for i in 0 ..< 64:
+        let (x, y) = ((i mod 8) * 8, (i div 8) * 8)
+        doAssert readPiece(tf, 0, x, y, 8, 8, buf, bufs).damaged == 0
+        var other: PieceBuffers
+        doAssert readPiece(fresh, 0, x, y, 8, 8, want, other).damaged == 0
+        doAssert buf == want, "comp " & $comp & " piece " & $i
+        if i mod 16 == 5:
+          doAssert readRows(tf, 0, 0, i div 8, i div 8 + 1, rows, bufs).damaged == 0
+      doAssert readsOf(0) == 1, "comp " & $comp & ": " & $readsOf(0)
+      doAssert readRows(tf, 0, 1, 0, 1, rows, bufs).damaged == 0
+      doAssert readsOf(1) == 1
+      doAssert readPiece(tf, 0, 0, 0, 8, 8, buf, bufs).damaged == 0
+      doAssert readsOf(0) == 2
+      # a changed file empties the held block
+      reset bufs
+      doAssert readPiece(tf, 0, 0, 0, 8, 8, buf, bufs).damaged == 0
+      doAssert readsOf(0) == 3
 
   block small_blocks_are_not_kept:
     let k = Kind(name: "g", photo: 1, bits: 8, spp: 1)
@@ -667,12 +710,14 @@ proc main*() =
     var bufs: PieceBuffers
     var buf: seq[byte]
     c.reads.setLen(0)
+    # (not in the cache; only the block decoded last is held, so asked for running it is
+    # read once)
     for i in 0 ..< 3: discard piece(tf, 0, 0, 0, 16, 16, bufs, buf)
     var n = 0
     for (off, len) in c.reads:
       if off >= int64(m.blockAt[0][0]) and off < int64(m.blockAt[0][0] + m.blockLen[0][0]):
         inc n
-    doAssert n == 3
+    doAssert n == 1
 
   block a_damaged_block_pushes_nothing_out:
     # Two good 32 x 32 tiles fill a budget of two; a third that is damaged leaves both.

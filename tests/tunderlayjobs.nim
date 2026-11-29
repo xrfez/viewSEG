@@ -43,7 +43,7 @@
 
 import std/[atomics, monotimes, options, os, posix, random, strutils, tempfiles, times]
 import viewSEG/core/[coords, crsdef, geotiff, tiffpixels, tiffread, underlayjobs, underlayplace]
-import utils/[faultyfs, tiffwrite]
+import utils/[faultyfs, jpegtiff, tiffwrite]
 
 const
   Utm14 = [uint64 1, 1, 0, 3, 1024, 0, 1, 1, 1025, 0, 1, 1, 3072, 0, 1, 32614]
@@ -410,7 +410,7 @@ proc main*() =
     doAssert openUnderlay(dir.save("np.tif", flat(8, 6))).problem ==
       noPlace("np.tif")
     var jpeg = flat(8, 6).placed
-    jpeg.compression = 7
+    jpeg.compression = 6
     let j = openUnderlay(dir.save("j.tif", jpeg))
     doAssert not j.ok and "JPEG" in j.problem and "j.tif" in j.problem, j.problem
     doAssert j.size > 0, "the identity is given for a refused file"
@@ -508,6 +508,30 @@ proc main*() =
     doAssert pv.rgba.len == 32 * 24 * 4
     doAssert pv.pixelOf(0, 0) == [77, 88, 99, 255] and pv.pixelOf(31, 23) == [77, 88, 99, 255]
   noLeak "coarsest_level"
+
+  block jpeg_picture_opens_and_previews:
+    # A JPEG-compressed picture (compression 7, tiles, shared tables) opens and its preview
+    # (the read of each block by `readRows`) shows the libjpeg colours; a block that does
+    # not decode is counted and left transparent.
+    let c = jpegCase("t_ycc420")
+    let info = openUnderlay(dir.save("jp.tif", jpegPicture(c).placed.keyed))
+    doAssert info.ok, info.problem
+    doAssert info.photometric == pmYCbCr and info.bits == 8
+    let pv = previewUnderlay(info)
+    doAssert pv.ok and pv.factor == 1 and pv.damaged == 0, pv.problem & pv.note
+    doAssert pv.width == c.width and pv.height == c.height
+    for y in 0 ..< c.height:
+      for x in 0 ..< c.width:
+        let got = pv.pixelOf(x, y)
+        doAssert got[3] == 255
+        for ch in 0 .. 2:
+          doAssert abs(got[ch] - int(c.rgb[3 * (y * c.width + x) + ch])) <= 1
+    var bad = jpegPicture(c).placed.keyed
+    bad.overrides.add (4, @[1'u8, 2, 3])
+    let pb = previewUnderlay(openUnderlay(dir.save("jb.tif", bad)))
+    doAssert pb.ok and pb.damaged == 1 and "block 4" in pb.note, pb.note
+    doAssert pb.pixelOf(20, 20) == [0, 0, 0, 0] and pb.pixelOf(2, 2)[3] == 255
+  noLeak "jpeg_picture_opens_and_previews"
 
   block box_average:
     # 2050 wide: boxes of 2 x 2; columns alternate (0, 0, 0) and (101, 201, 51), so the

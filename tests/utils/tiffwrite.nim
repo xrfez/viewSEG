@@ -7,7 +7,9 @@
 ## uncompressed), which is enough for the structure reader, unless `encode` is set: then
 ## the blocks are really compressed (LZW, deflate, PackBits, with predictor 2), and a
 ## picture may carry its own decoded block bytes (`content`), blocks that hold nothing
-## (`sparse`) and stored bytes of the test's choosing (`overrides`).
+## (`sparse`) and stored bytes of the test's choosing (`overrides`). For compression 7
+## (JPEG) the writer cannot encode: `content` holds the streams as stored (see
+## `jpegtiff.nim`).
 
 import std/algorithm
 from deflatewrite import zlibDynamic, zlibFixed, zlibStored

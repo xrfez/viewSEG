@@ -138,7 +138,7 @@ proc kinds() =
   p.extraSamples = @[1]
   doAssert openOk(mk(false, false, p)).images[0].alpha == akAssociated
   # Compressions we read are accepted (the data is not decoded here).
-  for c in [1, 5, 8, 32946, 32773]:
+  for c in [1, 5, 7, 8, 32946, 32773]:
     p = picture(8, 8)
     p.compression = c
     doAssert openOk(mk(false, false, p)).images[0].compression == c
@@ -191,16 +191,16 @@ proc overviews() =
   doAssert tf.images.len == 1 and tf.notes.len == 0
   # The full picture refused: the file is.
   var lz2 = picture(64, 48)
-  lz2.compression = 7
+  lz2.compression = 6
   discard refused(mk(false, false, lz2, picture(8, 6)))
 
 proc refusals() =
   const rest = "which viewSEG does not read yet."
   var p = picture(8, 8)
-  for (c, name) in [(7, "JPEG"), (6, "JPEG")]:
-    p.compression = c
-    refused(mk(false, false, p)).say(trCompression, "f.tif is compressed with JPEG (TIFF " &
-      "compression " & $c & "), " & rest & " Save it with deflate, LZW or no compression.")
+  p.compression = 6
+  refused(mk(false, false, p)).say(trCompression, "f.tif is compressed with the old form " &
+    "of JPEG (TIFF compression 6, before TIFF 6), which viewSEG does not read. Save it " &
+    "with deflate, LZW, JPEG (compression 7) or no compression.")
   for (c, name) in [(2, "CCITT modified Huffman"), (3, "CCITT Group 3"), (4, "CCITT Group 4"),
       (34925, "LZMA"), (50000, "ZSTD"), (50001, "WebP"), (34887, "LERC"),
       (34712, "JPEG 2000"), (12345, "an unknown method")]:
@@ -646,8 +646,16 @@ proc decodedCap() =
     m.setEntryLong(0, 278, 1000)
     discard openOk(m)
     m.setEntryShort(0, 259, 5)
-    refused(m).say(trBlockSize, "f.tif keeps 96 MB in one compressed piece; viewSEG reads " &
-      "pictures in pieces of at most 64 MB. Save it tiled (or in strips).")
+    refused(m).say(trBlockSize, "f.tif cannot be read: one piece of it decodes to 96 MB; " &
+      "viewSEG reads pictures in pieces of at most 64 MB. Save it tiled (or in smaller " &
+      "strips).")
+    # JPEG blocks may decode to 128 MB: the same strip opens, a larger one does not
+    m.setEntryShort(0, 259, 7)
+    m.setEntryLong(0, 256, 30_000)
+    discard openOk(m)
+    m.setEntryLong(0, 256, 35_000)
+    refused(m).say(trBlockSize, "one piece of it decodes to 134 MB; viewSEG reads pictures " &
+      "in pieces of at most 128 MB.")
 
 proc lenient() =
   for big in [false, true]:
@@ -752,7 +760,37 @@ proc badRanges() =
       $first & " " & $count
     doAssert why.kind == trLimit
 
+proc jpegLayout() =
+  # Compression 7 opens for grey, RGB and YCbCr of 8 bits; a block decodes to RGBA8; the
+  # JPEGTables tag is read as bytes, at most `MaxJpegTablesBytes`, NULs kept.
+  for (photo, spp, kind) in [(1, 1, pmBlackIsZero), (2, 3, pmRgb), (6, 3, pmYCbCr)]:
+    var p = tiledPicture(40, 33, 16, 8, spp, photo)
+    p.compression = 7
+    p.extra = @[TagSpec(tag: 347, typ: 7, count: 6, data: @[0xFF'u8, 0xD8, 0, 1, 0xFF, 0xD9])]
+    let tf = openOk(mk(photo == 6, photo == 2, p))
+    let img = tf.images[0]
+    doAssert img.compression == 7 and img.photometric == kind
+    doAssert img.blockRowBytes == 16 * 4 and img.decodedBytes(0) == 16 * 16 * 4
+    var why: TiffRefusal
+    var b: seq[byte]
+    doAssert tf.readTagBytes(0, TagJpegTables, b, why) and b == @[0xFF'u8, 0xD8, 0, 1, 0xFF, 0xD9]
+    doAssert not tf.readTagBytes(0, TagJpegTables, b, why, maxBytes = 5)
+    why.say(trLimit, "JPEGTables holds more than 5 bytes")
+    doAssert not tf.readTagBytes(0, 33550, b, why), "an absent tag"
+  var p = picture(40, 33, 8, 3, 6)
+  p.compression = 7
+  p.rowsPerStrip = 8
+  let tf = openOk(mk(false, false, p))
+  doAssert tf.images[0].decodedBytes(4) == 40 * 4 * 1, "the last strip is one row"
+  var why: TiffRefusal
+  var b: seq[byte]
+  doAssert not tf.readTagBytes(0, TagJpegTables, b, why), "no tag"
+  # a tag of text type is not bytes
+  p.extra = @[textTag(347, "abc")]
+  doAssert not openOk(mk(false, false, p)).readTagBytes(0, TagJpegTables, b, why)
+
 proc main*() =
+  jpegLayout()
   rgbWithoutSamples()
   laterDirectories()
   decodedCap()

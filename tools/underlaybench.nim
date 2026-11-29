@@ -16,13 +16,14 @@
 ## `codec.lzw`, `open.table.1000000`), so two runs can be compared with `diff` or `join`.
 ## `--quick` uses 1024 pixel pictures, one run and a smaller table (a few seconds);
 ## `--size:N` sets the side of the pictures (default 4096); `--only:TEXT` runs the
-## measurements whose name has TEXT in it; `--huge` adds 16384 pixel pictures (grey, one
+## measurements whose name has TEXT in it (`rgb-tile256-jpeg` is a JPEG picture made of
+## one benchmark tile repeated); `--huge` adds 16384 pixel pictures (grey, one
 ## strip layout, two tile layouts; needs about 3 GB of memory). The build flags and the
 ## CPU target are printed first: compare runs of the same build only.
 
 import std/[monotimes, os, strutils, times]
 import ../src/viewSEG/core/[inflate, tiffcodecs, tiffpixels, tiffread]
-import ../tests/utils/[deflatewrite, lzwwrite, tiffwrite]
+import ../tests/utils/[deflatewrite, jpegtiff, lzwwrite, tiffwrite]
 
 const
   CpuTarget {.strdefine: "cpuTarget".} = "default"
@@ -222,6 +223,38 @@ proc measurePicture(s: Settings; dir: string; c: Case; base: var seq[byte]; size
       report "pan." & label & tag,
         float64(pieces) * PieceSide * PieceSide / 1e6 / t, "Mpix/s", s.runs
 
+proc measureJpeg(s: Settings) =
+  ## A JPEG picture (YCbCr 4:2:0, tiles of 256) whose every tile is the one stream of the
+  ## synthetic benchmark tile: how fast tiles decode, cache off and on.
+  let label = "rgb-tile256-jpeg"
+  if not (s.wanted("level." & label) or s.wanted("pan." & label)): return
+  let c = jpegCase("b_ycc420")
+  let size = max(256, s.size div 256 * 256)
+  var p = tiledPicture(size, size, 256, 8, 3, 6)
+  p.compression = 7
+  p.extra.add jpegTablesTag(c.tables)
+  for _ in 0 ..< (size div 256) * (size div 256):
+    p.content.add c.blocks[0]
+  var tf = openData(build(TiffSpec(pictures: @[p])).data, label & ".tif")
+  var buf = newSeq[byte](PieceSide * PieceSide * 4)
+  var bufs: PieceBuffers
+  for on in [false, true]:
+    let tag = if on: ".cacheon" else: ".cacheoff"
+    if s.wanted("level." & label):
+      let t = best(s.runs):
+        reset bufs
+        cacheOn(bufs, on)
+        discard wholeLevel(tf, bufs, buf)
+      report "level." & label & tag, float64(size) * float64(size) / 1e6 / t, "Mpix/s", s.runs
+    if s.wanted("pan." & label):
+      var pieces = 0
+      let t = best(s.runs):
+        reset bufs
+        cacheOn(bufs, on)
+        pieces = pan(tf, bufs, buf, s.panSteps)
+      report "pan." & label & tag,
+        float64(pieces) * PieceSide * PieceSide / 1e6 / t, "Mpix/s", s.runs
+
 proc measureCodecs(s: Settings) =
   let n = s.codecBytes
   let width = 1024
@@ -331,6 +364,7 @@ proc main() =
           Case(colour: clGrey, layout: lyTile256, codec: cdLzw),
           Case(colour: clGrey, layout: lyTile512, codec: cdDeflatePredictor)]:
         measurePicture(s, dir, c, base, 16384)
+    measureJpeg s
     measureCodecs s
     measureTable s
   finally:
