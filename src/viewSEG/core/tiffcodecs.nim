@@ -44,17 +44,24 @@ proc lzwDecode*(src: openArray[byte], dst: var openArray[byte],
   written = 0
   if src.len >= 2 and src[0] == 0 and (src[1] and 1) != 0:
     return coOldLzw
+  # Each table entry is told by where its string already sits (in `dst`, or for
+  # the 256 one-byte strings in `bytes`): the entry the decoder makes is the
+  # previous string and the first byte of the current one, which follow each
+  # other in the output, so a string is one forward copy.
   var
-    prefix: array[LzwTableSize, uint16]
+    place: array[LzwTableSize, ptr UncheckedArray[byte]]
     length: array[LzwTableSize, uint16]
-    suffix: array[LzwTableSize, uint8]
     first: array[LzwTableSize, uint8]
+    bytes: array[256 + 8, uint8]
+  let out0 = if dst.len > 0: cast[ptr UncheckedArray[byte]](addr dst[0]) else: nil
   for i in 0 .. 255:
-    suffix[i] = uint8(i)
+    bytes[i] = uint8(i)
     first[i] = uint8(i)
     length[i] = 1
+    place[i] = cast[ptr UncheckedArray[byte]](addr bytes[i])
   var
     pos = 0
+    oldPos = 0
     ip = 0
     acc = 0'u64
     nbits = 0
@@ -63,12 +70,20 @@ proc lzwDecode*(src: openArray[byte], dst: var openArray[byte],
     old = -1
     started = false
   while true:
-    while nbits < width and ip < src.len:
-      acc = (acc shl 8) or uint64(src[ip])
-      inc ip
-      nbits += 8
     if nbits < width:
-      break
+      if ip + 4 <= src.len:
+        # four bytes at once; `nbits < 12` here, so the 64 bits hold them all
+        acc = (acc shl 32) or (uint64(src[ip]) shl 24) or (uint64(src[ip + 1]) shl 16) or
+          (uint64(src[ip + 2]) shl 8) or uint64(src[ip + 3])
+        ip += 4
+        nbits += 32
+      else:
+        while nbits < width and ip < src.len:
+          acc = (acc shl 8) or uint64(src[ip])
+          inc ip
+          nbits += 8
+        if nbits < width:
+          break
     nbits -= width
     var code = int((acc shr nbits) and ((1'u64 shl width) - 1))
     if not started and code != LzwClear:
@@ -87,30 +102,44 @@ proc lzwDecode*(src: openArray[byte], dst: var openArray[byte],
         if code != next or old < 0 or next >= LzwTableSize:
           written = pos
           return coMalformed
-        prefix[next] = uint16(old)
-        suffix[next] = first[old]
+        place[next] = cast[ptr UncheckedArray[byte]](addr out0[oldPos])
         first[next] = first[old]
         length[next] = length[old] + 1
         inc next
         added = true
       let n = int(length[code])
-      var c = code
-      var j = pos + n - 1
-      while j >= pos:
-        if j < dst.len:
-          dst[j] = suffix[c]
-        c = int(prefix[c])
-        dec j
-      if n > dst.len - pos:
+      let room = dst.len - pos
+      let from0 = place[code]
+      if n > room:
+        # The part of the string that fits; the string starts before `pos`, so a
+        # forward byte copy is right also when it names itself.
+        for k in 0 ..< room:
+          out0[pos + k] = from0[k]
         written = dst.len
         return coTooLong
+      # Now `pos + n <= dst.len`, and a string in the table ends before `pos`;
+      # only the one just made (`added`) ends one byte past it.
+      if added:
+        copyMem(addr out0[pos], from0, n - 1)
+        out0[pos + n - 1] = from0[0]
+      elif n <= 8 and room >= 8 and cpuEndian == littleEndian:
+        # Eight bytes in, the low `n` of them replaced: the bytes after the string
+        # keep the value they had.
+        var w, o: uint64
+        copyMem(addr w, from0, 8)
+        copyMem(addr o, addr out0[pos], 8)
+        let m = (not 0'u64) shr (64 - 8 * n)
+        o = (w and m) or (o and not m)
+        copyMem(addr out0[pos], addr o, 8)
+      else:
+        copyMem(addr out0[pos], from0, n)
       if old >= 0 and not added and next < LzwTableSize:
-        prefix[next] = uint16(old)
-        suffix[next] = first[code]
+        place[next] = cast[ptr UncheckedArray[byte]](addr out0[oldPos])
         first[next] = first[old]
         length[next] = length[old] + 1
         inc next
         added = true
+      oldPos = pos
       pos += n
       if added and next >= (1 shl width) - 1 and width < 12:
         inc width
