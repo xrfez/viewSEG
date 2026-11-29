@@ -28,6 +28,7 @@
 ## never raise (a problem is said in `problem`).
 
 import std/[math, strutils]
+from numbertext import toFloatGuarded
 import parseSEG/model/[keytypes, tracerows]
 import processSEG/fft/[hilbert, plan, spectrogram, spectrum]
 import processSEG/vibroseis/[crosscorrelate, sweeptrack, vibqc]
@@ -354,7 +355,7 @@ func topsOf*(texts: openArray[string]): seq[TopFrequency] =
     let at = t.find(' ')
     if at > 0 and at + 1 < t.len:
       try:
-        let hz = parseFloat(t[0 ..< at])
+        let hz = toFloatGuarded(t[0 ..< at])
         # (an entry for "the recorded trace" alone is from before tops were kept per file
         # layout: dropped, not migrated)
         if hz > 0 and hz < Inf and t[at + 1 .. ^1] != RecordedKey:

@@ -3,7 +3,8 @@
 ## when its position (from 1 among a record's auxiliary traces) is marked; the file's mark
 ## wins over the project's. A click sends `ckFileAuxMark` or `ckProjectAuxMark`.
 
-import std/[math, parseutils, sequtils, strutils]
+import std/[math, sequtils, strutils]
+from ../../core/numbertext import parseFloatGuarded
 import imguin/cimgui
 import ../../core/[edits, state]
 import marks
@@ -133,7 +134,7 @@ proc parseShift(text: string): tuple[ms: float64; ok: bool] =
   let s = text.strip
   if s.len == 0: return
   var v = 0.0
-  if parseutils.parseFloat(s, v) == s.len: (v, true) else: (0.0, false)
+  if parseFloatGuarded(s, v) == s.len: (v, true) else: (0.0, false)
 
 proc drawAuxShift*(ui: var AuxMarkUi; st: AppState; marks: var Marks; cmds: var seq[Command]) =
   ## The small popover that sets the shift of the position in force: the file's entry when it

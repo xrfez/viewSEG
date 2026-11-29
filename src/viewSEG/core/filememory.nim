@@ -40,6 +40,7 @@
 ## not answer. Every call goes through `fs`.
 
 import std/[algorithm, math, options, os, parseutils, strutils, times]
+from numbertext import parseFloatGuarded
 import edits, filesystem, identity, nif, recordingkind, traceorder, treatas
 
 const
@@ -786,7 +787,8 @@ proc parseNotches(s: string; problems: var seq[string]; at: string): seq[NotchFi
     var n = NotchFilter(on: bits.len == 3 or bits[3] != "0")
     var hz, width: float
     var h: int
-    if bits[0].parseFloat(hz) == bits[0].len and bits[1].parseFloat(width) == bits[1].len and
+    if bits[0].parseFloatGuarded(hz) == bits[0].len and
+        bits[1].parseFloatGuarded(width) == bits[1].len and
         bits[2].parseInt(h) == bits[2].len:
       n.hz = hz
       n.widthHz = width
@@ -806,7 +808,7 @@ func csvTrace(t: string; v: var int): bool =
   if t.len == 0: return false
   if t.parseInt(v) == t.len: return v >= 1 and v <= high(int32)
   var x: float
-  if t.parseFloat(x) == t.len and x >= 1 and x <= float(high(int32)) and x == x.trunc:
+  if t.parseFloatGuarded(x) == t.len and x >= 1 and x <= float(high(int32)) and x == x.trunc:
     v = int(x)
     return true
   false
@@ -887,7 +889,7 @@ proc readEditsCsv*(text, name: string; problems: var seq[string]; upTo: int;
         if csvTrace(t, v) and v - 1 < upTo:
           let s = if msCol >= 0 and msCol < cells.len: cells[msCol] else: ""
           var ms: float
-          if s.len == 0 or s.parseFloat(ms) != s.len:
+          if s.len == 0 or s.parseFloatGuarded(ms) != s.len:
             if problems.len < WordedProblems:
               problems.add at & ": \"" & s & "\" is not a shift in milliseconds"
           elif not shiftStorable(ms):
@@ -919,7 +921,7 @@ proc readEditsCsv*(text, name: string; problems: var seq[string]; upTo: int;
           for i in 0 .. 3:
             let s = cellAt(fCol[i])
             var x: float
-            if s.len > 0 and s.parseFloat(x) == s.len: corners[i] = x
+            if s.len > 0 and s.parseFloatGuarded(x) == s.len: corners[i] = x
           (f.spec.f1, f.spec.f2, f.spec.f3, f.spec.f4) = (corners[0], corners[1], corners[2],
             corners[3])
           f.spec.notches = parseNotches(cellAt(notchCol), problems, at)

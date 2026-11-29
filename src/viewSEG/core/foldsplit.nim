@@ -16,6 +16,7 @@
 ## which class is drawn (`pick`), so another class drawn reads no file again.
 
 import std/[algorithm, math, strutils]
+from numbertext import toFloatGuarded
 import parseSEG
 
 const
@@ -76,7 +77,7 @@ func exactNumber*(v: float64): string =
   ## The shortest text without an exponent that reads back as `v`, no trailing ".0".
   for places in 0 .. 20:
     result = formatFloat(v, ffDecimal, places)
-    if parseFloat(result) == v: break
+    if toFloatGuarded(result) == v: break
   result.trimZeros()
 
 func edgesText*(edges: openArray[float64]): string =
@@ -102,7 +103,7 @@ func parseEdges*(text: string): tuple[edges: seq[float64], error: string] =
   for tok in text.split({',', ';', ' ', '\t'}):
     if tok.len > 0:
       var v = NaN
-      try: v = parseFloat(tok)
+      try: v = toFloatGuarded(tok)
       except ValueError: discard
       if not v.finite:
         return (@[], "\"" & tok & "\" is not a number: give the offsets as numbers such as " &

@@ -18,6 +18,7 @@
 ## Rev 2 file: `overridesOf` leaves each out and says so, in a sentence.
 
 import std/[math, options, parseutils, strutils, unicode]
+from numbertext import parseFloatGuarded
 import parseSEG
 import parseSEG/model/traceindex
 import outputnames
@@ -141,7 +142,7 @@ func numberOf(info: BinaryFieldInfo; text: string; whole: var int64;
   ## else what is wrong with it (no field name in it).
   let t = strip(text)
   if info.kind == bkFloat:
-    let used = if '_' in t: 0 else: parseFloat(t, real)
+    let used = if '_' in t: 0 else: parseFloatGuarded(t, real)
     if used != t.len or t.len == 0 or classify(real) in {fcNan, fcInf, fcNegInf}:
       return "'" & t & "' is not a number."
     if real < 0 or classify(real) == fcSubnormal:
@@ -196,7 +197,7 @@ func twinValue(b: OutputBinary; source: Option[SegyBinaryHeader]; big: string): 
   ## else the source file's; 0 when neither gives one.
   let i = b.find(big)
   if i >= 0:
-    discard parseFloat(strip(b.entries[i].value), result)
+    discard parseFloatGuarded(strip(b.entries[i].value), result)
   elif source.isSome:
     let v = fieldByName(source.get, big)
     if v.isSome: result = v.get.toFloat

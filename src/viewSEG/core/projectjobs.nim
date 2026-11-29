@@ -25,6 +25,7 @@
 ## What they find is posted as `mkProject` (`ProjectNews`).
 
 import std/[locks, monotimes, os, strutils, times]
+from numbertext import toFloatGuarded
 import parseSEG
 import diskio, displaypresets, filesystem, identity, inbox, jobs, join, layouts,
   ofile, persist, processing, project, projectnif, session, shotlogjobs, survey, surveystore,
@@ -619,7 +620,7 @@ func pointIndex(i: int): int16 {.inline.} =
 func p1Number(lineName: string): float64 =
   result = NaN
   if lineName.strip.len > 0:
-    try: result = parseFloat(lineName.strip)
+    try: result = toFloatGuarded(lineName.strip)
     except ValueError: discard
 
 proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; to: Poster): JobWork =

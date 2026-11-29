@@ -8,6 +8,7 @@
 ## (0.0254 m), so pascals become psi with no second factor of their own.
 
 import std/[math, strutils]
+from numbertext import toFloatGuarded
 
 type
   UnitSystem* = enum
@@ -215,7 +216,7 @@ func scaleOf*(storedUnit: string; u: UnitSystem): tuple[unit: string; divisor: f
 
 func scaledCell(text: string; divisor: float64): string =
   if text == "–" or text.len == 0 or divisor == 1.0: return text
-  try: formatFloat(parseFloat(text) / divisor, ffDecimal, 3)
+  try: formatFloat(toFloatGuarded(text) / divisor, ffDecimal, 3)
   except ValueError: text
 
 const ForceHeads = ["Mean force", "Min force", "Max peak"]

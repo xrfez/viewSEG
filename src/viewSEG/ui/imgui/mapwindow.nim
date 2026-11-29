@@ -47,6 +47,7 @@
 ## point clicked last.
 
 import std/[bitops, math, options, strutils]
+from ../../core/numbertext import toFloatGuarded
 import imguin/cimgui
 import ../../core/[explain, foldactual, foldgrid, foldjobs, geometry, join, jobs, mapthin,
   noisearea, optiondocs, receivergather, state]
@@ -678,7 +679,7 @@ proc boxValue(buf: array[24, char]): float64 =
     text.add c
   text = text.strip
   if text.len == 0: return 0
-  try: result = parseFloat(text)
+  try: result = toFloatGuarded(text)
   except ValueError: result = -1
   if not (result > 0 and result < 1e12): result = -1
 

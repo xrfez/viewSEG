@@ -4,7 +4,8 @@
 ##
 ## `Affine` is the pixel-to-map transform every placing source is turned into.
 
-import std/[parseutils, strutils]
+import std/strutils
+from numbertext import parseFloatGuarded
 import crsdef
 
 const
@@ -59,10 +60,6 @@ func isUsable*(t: Affine): bool =
       return false
   true
 
-const
-  MaxExponentChars = 8  ## Longest exponent text, without its sign.
-  MaxExponentDigits = 3 ## Most digits of an exponent, after its leading zeros.
-
 func parseNumber(s: string, value: var float64): bool =
   ## A plain decimal number: digits, a sign, a point and an exponent only (no comma, no
   ## underscore, no "nan" or "inf"). False when it is anything else or does not fit.
@@ -83,25 +80,8 @@ func parseNumber(s: string, value: var float64): bool =
       return false
   if not digits:
     return false
-  # The standard library's `parseFloat` overflows its exponent (a signed overflow) once it
-  # has 19 digits, and reads such a text as another finite number. No value this reader
-  # accepts needs more than three significant exponent digits (a positive exponent past 999
-  # reads as 0.0 for a mantissa that is a multiple of 2^64, before the library's infinity
-  # case), so a longer exponent is refused before the call: at most 8 characters after the
-  # `e`, and at most three of them after the sign and the leading zeros. Only digits before
-  # the `e` count as the mantissa's.
-  let e = s.find({'e', 'E'})
-  if e >= 0:
-    var at = e + 1
-    if at < s.len and s[at] in {'+', '-'}:
-      inc at
-    if s.len - at > MaxExponentChars:
-      return false
-    while at < s.len and s[at] == '0':
-      inc at
-    if s.len - at > MaxExponentDigits:
-      return false
-  parseFloat(s, value) == s.len and value.finiteNumber
+  # `parseFloatGuarded` refuses an exponent the standard library would wrap.
+  parseFloatGuarded(s, value) == s.len and value.finiteNumber
 
 func parseWorldFile*(text: string): WorldFileOutcome =
   ## The transform a world file states. Its six lines are A D B E C F: the pixel width, the

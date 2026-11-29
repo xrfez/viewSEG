@@ -31,6 +31,7 @@
 ## fails); everything else is read as far as it goes.
 
 import std/[cpuinfo, locks, options, os, strutils, tables, times]
+from numbertext import toFloatGuarded
 import parseSEG
 import processSEG/qc/record
 import filejobs, filekinds, filesystem, inbox, jobs, join, log, mapkinds, relationcheck, session,
@@ -383,7 +384,7 @@ func p1Number(lineName: string): float64 =
   ## A P1 record's line field as a number; NaN for a text name.
   result = NaN
   if lineName.strip.len > 0:
-    try: result = parseFloat(lineName.strip)
+    try: result = toFloatGuarded(lineName.strip)
     except ValueError: discard
 
 proc p1Layer(path: string; kind: FileKind; info: FileInfo; file: P1File;

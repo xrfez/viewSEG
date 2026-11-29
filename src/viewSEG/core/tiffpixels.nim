@@ -100,7 +100,8 @@
 ## the decoded bytes of the block in hand, reused from call to call). The largest buffer
 ## is a decoded compressed block: at most `maxDecodedBytes` (checked at open).
 
-import std/[parseutils, tables]
+import std/tables
+from numbertext import parseFloatGuarded
 import inflate, jpegread, tiffcodecs, tiffread
 
 {.push raises: [].}
@@ -215,7 +216,7 @@ func noDataValue(text: string): int =
   ## from 0 to 255.
   result = -1
   var f = 0.0
-  if text.len > 0 and parseFloat(text, f, 0) == text.len and f >= 0.0 and f <= 255.0 and
+  if text.len > 0 and parseFloatGuarded(text, f, 0) == text.len and f >= 0.0 and f <= 255.0 and
       f == float(int(f)):
     result = int(f)
 

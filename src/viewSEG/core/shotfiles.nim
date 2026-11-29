@@ -4,6 +4,7 @@
 ## A module of its own so that the inbox can carry them.
 
 import std/[strutils, times]
+from numbertext import toFloatGuarded
 import parseSEG
 
 export StationKey
@@ -33,7 +34,7 @@ func num(x: float64): string =
   if x.isNaN: "nan" else: $x
 
 func parseNum(s: string): float64 =
-  if s == "nan": NaN else: parseFloat(s)
+  if s == "nan": NaN else: toFloatGuarded(s)
 
 func cacheText*(f: FileShots): string =
   ## `f` as its shot cache file holds it: a header line, the file's size and

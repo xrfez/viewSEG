@@ -7,7 +7,8 @@
 ## filter and its shift exist only here: a reference stored from a record
 ## is never filtered or shifted (the recorder did that).
 
-import std/[math, parseutils, strutils]
+import std/[math, strutils]
+from numbertext import parseFloatGuarded
 import processSEG/vibroseis/recfilter
 import processSEG/vibroseis/pilot
 
@@ -223,7 +224,7 @@ proc parseCoefficients*(text: string): tuple[taps: seq[float64]; problem: string
       var v = 0.0
       var ok = false
       try:
-        let used = parseFloat(word, v)
+        let used = parseFloatGuarded(word, v)
         ok = used == word.len and v == v and abs(v) < Inf
       except ValueError: discard
       if not ok:

@@ -38,6 +38,7 @@
 ## user confirms them.
 
 import std/[algorithm, math, os, strutils, tables]
+from numbertext import toFloatGuarded
 import parseSEG
 import processSEG/qc/record
 import crsnames, session, stationindex, surveyunit, survey
@@ -379,7 +380,7 @@ func p1HeadUnit(lines: openArray[string]): HeadUnit =
           w = w[k .. ^1] # the code: "1", or "1METRES" the code and the name
         if w.len > 0:
           var v = NaN
-          try: v = parseFloat(w)
+          try: v = toFloatGuarded(w)
           except ValueError: discard
           if v.isNaN: names.add w
           elif v > 0 and v < Inf: metres = v
@@ -619,7 +620,7 @@ proc parseLineNames*(text: string; problems: var seq[string]): seq[LineName] =
         let name = item[0 ..< eq].strip
         let number = item[eq + 1 .. ^1].strip
         var line = NaN
-        try: line = parseFloat(number)
+        try: line = toFloatGuarded(number)
         except ValueError: discard
         if name.len == 0: problems.add "\"" & item & "\" names no line"
         elif line.isNaN or abs(line) == Inf:
@@ -647,7 +648,7 @@ func roleOfCell(cell: string): int =
 proc number(cell: string): float64 =
   result = NaN
   if cell.len > 0:
-    try: result = parseFloat(cell)
+    try: result = toFloatGuarded(cell)
     except ValueError: discard
 
 proc addCsv*(g: var SurveyGeometry; text, name: string; role: CsvRole;

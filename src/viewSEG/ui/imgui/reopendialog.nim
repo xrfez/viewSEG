@@ -12,6 +12,7 @@
 ## A modal popup: Enter reopens, Escape cancels.
 
 import std/[os, strutils]
+from ../../core/numbertext import toFloatGuarded
 import imguin/cimgui
 from parseSEG import faMapped, faUnmapped
 import ../../core/state
@@ -146,7 +147,7 @@ proc drawSignatureOptions(ui: var ReopenUi; t: Theme; marks: var Marks): seq[Com
     var good = true
     if typed.len > 0:
       try:
-        us = parseFloat(typed)
+        us = toFloatGuarded(typed)
       except ValueError:
         good = false
       good = good and us > 0 and us < Inf

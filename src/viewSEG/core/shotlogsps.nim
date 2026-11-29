@@ -12,6 +12,7 @@
 ## second does not fit in the time columns and is dropped.
 
 import std/[math, options, sets, strutils]
+from numbertext import toFloatGuarded
 from std/os import getCurrentProcessId, parentDir
 import parseSEG
 import filesystem, shotlog
@@ -105,7 +106,7 @@ proc plain(v: float64): float64 =
 proc exactAt(v: float64; decimals: int): bool =
   let shown = formatFloat(v, ffDecimal, decimals)
   try:
-    let back = parseFloat(shown)
+    let back = toFloatGuarded(shown)
     abs(v - back) <= max(abs(v), abs(back)) * FitTol + FitTol
   except ValueError:
     false
