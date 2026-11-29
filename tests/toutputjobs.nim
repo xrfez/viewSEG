@@ -545,6 +545,40 @@ proc main*() =
     except OSError:
       discard
 
+  block stepsBackThroughLink:
+    ## Seen to fail (the old `canon` folded `..` as text before any link was
+    ## resolved): `out/lnk/../new.sgy` was judged to lie beside `out`, not in
+    ## the real parent of the link's target, so it was not refused; and an open
+    ## file reached through a link protected the link's folder, not the
+    ## target's. POSIX only: a Windows link needs rights the test cannot assume.
+    when not defined(windows):
+      let top = dir / "stepsback"
+      createDir(top / "real" / "src" / "sub")
+      createDir(top / "out")
+      createDir(top / "elsewhere")
+      writeFile(top / "real" / "src" / "open.sgy", "x")
+      createSymlink(top / "real" / "src" / "sub", top / "out" / "lnk")
+      let open = @[top / "real" / "src" / "open.sgy"]
+      doAssert "folder" in refuseDestination(top & "/out/lnk/../new.sgy", open),
+        "a path that leaves a linked folder by .. was not resolved"
+      doAssert refuseDestination(top & "/out/lnk/../deeper/new.sgy", open).len > 0
+      doAssert refuseDestination(
+        top & "/out/lnk/missing/../../new.sgy", open) == StepsBackRefusal
+      doAssert refuseDestination(top & "/out/lnk/./new.sgy", open).len > 0
+      doAssert refuseDestination(top & "/elsewhere/./new.sgy", open).len == 0,
+        "a . part in an existing folder was refused"
+      # an open file given as a link protects the target's folder
+      createSymlink(top / "real" / "src" / "open.sgy", top / "out" / "via.sgy")
+      doAssert "folder" in refuseDestination(top / "real" / "src" / "new.sgy",
+        @[top / "out" / "via.sgy"]), "an open file given as a link protected the link's folder"
+      doAssert "folder" in refuseDestination(top / "out" / "new.sgy",
+        @[top / "out" / "via.sgy"]), "a link's own folder was not protected"
+      doAssert refuseDestination(top & "/elsewhere/new/./x.sgy", open).len == 0
+      doAssert refuseDestination(top & "/out/lnk/./missing/../x.sgy", open) == StepsBackRefusal
+      removeFile(top / "out" / "via.sgy")
+      removeFile(top / "out" / "lnk")
+      removeDir(top)
+
   block cancelRemovesTheFile:
     var src = openSeismic(segy, keys = true)
     let dest = dir / "cancelled.sgy"

@@ -709,6 +709,8 @@ proc main*() =
     doAssert not isInsideAs("C:\\ab", "C:\\a", true) and not isInsideAs("C:\\", "C:\\a", true)
     doAssert not isInsideAs("D:\\a", "C:\\", true) and not isInsideAs("D:\\a", "C:\\a", true)
     doAssert isInsideAs("\\\\srv\\share\\x", "\\\\srv\\share", true)
+    # an empty root holds nothing (seen to fail: every path counted as inside)
+    doAssert not isInsideAs("/a", "", false) and not isInsideAs("C:\\a", "", true)
     doAssert not isInsideAs("\\\\srv\\share2\\x", "\\\\srv\\share", true)
     doAssert not isInsideAs("\\\\other\\share\\x", "\\\\srv\\share", true)
     doAssert isInsideAs("/a/b", "/a", false) and not isInsideAs("C:\\a\\b", "C:\\a", false)

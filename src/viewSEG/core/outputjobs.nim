@@ -253,30 +253,59 @@ proc outputSpec*(source, dest: string): JobSpec =
   JobSpec(title: "Write " & extractFilename(dest), lane: jlBackground, reads: @[source],
     exclusive: @[dest])
 
-proc canon(path: string): string =
-  ## Absolute path, with the links of the nearest existing folder above it
-  ## resolved and the missing parts joined to it. `absolutePath` alone does
-  ## not resolve a missing file, so a destination under a symlinked folder
-  ## would not be seen as inside an open file's folder; and a folder that is
-  ## not there yet must be written as the existing ones are (on Windows
-  ## `expandFilename` gives a short name such as `RUNNER~1` its long form).
-  let abs =
-    try: absolutePath(path).normalizedPath
-    except OSError, ValueError: path.normalizedPath
-  var missing = @[abs.extractFilename]
-  var cur = abs.parentDir
-  result = abs
+const StepsBackRefusal* =
+  "The folder cannot be checked: the path steps back through a folder that does not exist yet."
+
+proc trimSeps(path: string): string =
+  ## `path` without trailing separators, a root (`/`, `C:\`) kept.
+  result = path
+  while result.len > 1 and result[^1] in {DirSep, AltSep} and
+      not (result.len == 3 and result[1] == ':'):
+    result.setLen result.len - 1
+
+proc resolveByExisting*(path: string): tuple[path: string; stepsBack: bool] =
+  ## Absolute path with its links resolved: the whole path when it exists,
+  ## otherwise its longest existing prefix, with the missing parts joined to
+  ## it. `..` is not folded as text (`parentDir`, `/` and `absolutePath` all
+  ## fold it, so the path is cut by hand): the prefix goes to the seam's
+  ## `expandFilename`, so the system resolves it after any link. `stepsBack`
+  ## is true when a missing part is `.` or `..`: such a path cannot be placed
+  ## without guessing, and the caller refuses it. On Windows `expandFilename`
+  ## gives a short name such as `RUNNER~1` its long form. Reads the file
+  ## system: not for the UI thread.
+  var cur =
+    try:
+      trimSeps(if path.isAbsolute: path else: getCurrentDir() & DirSep & path)
+    except OSError, ValueError: trimSeps(path)
+  var missing: seq[string] = @[]
+  var base = cur
   while cur.len > 0:
     try:
-      result = fs.expandFilename(cur).normalizedPath
-      for i in countdown(missing.high, 0):
-        result = result / missing[i]
+      base = fs.expandFilename(cur).normalizedPath
       break
     except OSError, ValueError:
-      let parent = cur.parentDir
-      if parent == cur: break
-      missing.add cur.extractFilename
-      cur = parent
+      var cut = cur.high
+      while cut >= 0 and cur[cut] notin {DirSep, AltSep}: dec cut
+      if cut < 0:
+        base = cur.normalizedPath
+        break
+      let name = cur.substr(cut + 1)
+      if name == "..": result.stepsBack = true
+      if name.len > 0 and name != ".": missing.add name
+      let up = trimSeps(cur.substr(0, cut))
+      if up == cur: # a root that cannot be resolved
+        base = cur.normalizedPath
+        break
+      cur = up
+  result.path = base
+  for i in countdown(missing.high, 0):
+    result.path = result.path / missing[i]
+  if result.stepsBack: result.path = result.path.normalizedPath
+
+proc canon(path: string): string =
+  ## Absolute path, with the links of the longest existing part resolved and
+  ## the missing parts joined to it (see `resolveByExisting`).
+  resolveByExisting(path).path
 
 proc samePath(a, b: string): bool =
   when defined(windows): cmpIgnoreCase(a, b) == 0
@@ -310,13 +339,20 @@ proc refuseDestination*(dest: string; openPaths: openArray[string]): string =
   ## "" when `dest` may be written. A path equal to an open source file, or
   ## inside the folder of one, is refused: a sentence says which.
   if dest.len == 0: return "No destination was given."
-  let to = canon(dest)
+  let (to, stepsBack) = resolveByExisting(dest)
+  if stepsBack: return StepsBackRefusal
   for raw in openPaths:
     if raw.len == 0: continue
     let open = canon(raw)
     if samePath(to, open):
       return "The destination is an open file (" & extractFilename(open) & ")."
     if insideFolder(to, open.parentDir):
+      return "The destination is inside the folder of an open file (" &
+        extractFilename(open) & ")."
+    # an open file given as a link also protects the link's own folder
+    var cut = raw.high
+    while cut > 0 and raw[cut] notin {DirSep, AltSep}: dec cut
+    if cut > 0 and insideFolder(to, resolveByExisting(raw.substr(0, cut)).path):
       return "The destination is inside the folder of an open file (" &
         extractFilename(open) & ")."
 

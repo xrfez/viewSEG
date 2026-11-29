@@ -484,6 +484,24 @@ proc main*() =
     dropDirLink(linkParent)
     dropDirLink(linkOk)
 
+  block stepsBackRoot:
+    ## Seen to fail: `..` after a link was folded as text, so a destination root
+    ## `link/../newdir` (really beside the link's target) was judged beside the link.
+    when not defined(windows):
+      let top = dir / "stepsback-root"
+      createDir(top / "real" / "src" / "sub")
+      createDir(top / "out")
+      createSymlink(top / "real" / "src" / "sub", top / "out" / "lnk")
+      let why = refuseOutputRoot(top / "real" / "src", top & "/out/lnk/../newdir")
+      doAssert why.len > 0, "a root that steps back through a link and a missing folder was allowed"
+      doAssert refuseOutputRoot(top / "real", top & "/out/lnk/../newdir").len > 0
+      doAssert refuseOutputRoot(top / "real" / "src", top / "out" / "newdir").len == 0
+      doAssert refuseOutputRoot(top / "real" / "src", top & "/out/newdir/./x").len == 0
+      doAssert refuseOutputRoot(top / "real" / "src", top & "/out/lnk/./missing/../x") ==
+        StepsBackRefusal
+      removeFile(top / "out" / "lnk")
+      removeDir(top)
+
   block editLines:
     ## Seen to fail: an item's lines never said which saved edits were applied,
     ## nor that none were found, nor that a pending document was left unapplied.
