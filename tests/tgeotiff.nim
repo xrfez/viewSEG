@@ -107,6 +107,41 @@ proc main*() =
     let big = newSeq[float64](6 * 4096 + 6)
     positionFromTags(nm, [], [1.0, 1.0, 0.0], big).refused "tiepoint values"
 
+  block both_position_tags:
+    let m = @[10.0, 0, 0, 100, 0, -20.0, 0, 200, 0, 0, 0, 0, 0, 0, 0, 1]
+    let tie = [0.0, 0.0, 0.0, 100.0, 200.0, 0.0]
+    let agree = positionFromTags(nm, m, [10.0, 20.0, 0.0], tie, rtArea, 100, 50)
+    doAssert agree.state == pFound and agree.source == psMatrix
+    # a tiepoint 50 map units away at a 10 by 20 pixel: more than a pixel
+    let far = [0.0, 0.0, 0.0, 150.0, 200.0, 0.0]
+    positionFromTags(nm, m, [10.0, 20.0, 0.0], far, rtArea, 100, 50).refused(
+      "ortho.tif states its position twice (a transformation and a pixel scale with a " &
+      "tiepoint) and the two disagree: viewSEG cannot place it.")
+    # a different pixel size, with the same origin, differs at the far corner
+    positionFromTags(nm, m, [1.0, 1.0, 0.0], tie, rtArea, 1000, 1000).refused "twice"
+    # a scale and tiepoint that cannot be used do not stop the matrix
+    doAssert positionFromTags(nm, m, [NaN, 1.0, 0.0], tie).state == pFound
+    doAssert positionFromTags(nm, m, [10.0, 20.0, 0.0], tie[0 .. 2]).state == pFound
+    doAssert georeference(nm, 100, 50, tags(matrix = m, scale = @[10.0, 20.0, 0.0],
+      tie = @[0.0, 0.0, 0.0, 100.0, 200.0, 0.0])).ok
+
+  block unused_numbers:
+    # the z column, the scale's z, K, Z and the later tiepoints are not used
+    var m = @[10.0, 0, NaN, 100, 0, -20.0, Inf, 200, NaN, NaN, NaN, Inf, 0, 0, 0, 1]
+    doAssert positionFromTags(nm, m, [], []).state == pFound
+    let tie = [0.0, 0.0, NaN, 100.0, 200.0, Inf, NaN, NaN, NaN, NaN, NaN, NaN]
+    let p = positionFromTags(nm, [], [10.0, 20.0, NaN], tie)
+    doAssert p.state == pFound and p.affine.c == 100.0
+    # a number that is used still refuses
+    positionFromTags(nm, [], [10.0, 20.0, 0.0], [NaN, 0.0, 0.0, 1.0, 1.0, 0.0]).refused "not finite"
+    m[3] = NaN
+    positionFromTags(nm, m, [], []).refused "not finite"
+    # a pixel whose inverse overflows
+    positionFromTags(nm, [], [1e-160, 1e-160, 0.0], [0.0, 0.0, 0.0, 1.0, 1.0,
+        0.0]).refused "no area"
+    doAssert not Affine(a: 1e-160, e: -1e-160).isUsable
+    doAssert Affine(a: 1e-3, e: -1e-3, c: 5, f: 5).isUsable
+
   block bad_tags:
     doAssert positionFromTags(nm, [], [], []).state == pNone
     var m = @[1.0, 0, 0, 0, 0, -1.0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
@@ -143,7 +178,7 @@ proc main*() =
     doAssert near(r.affine.c, 10 - (3 + 0.5) / 2) and near(r.affine.f, 20 - (1 - 3) / 2)
     # the order is A D B E C F
     doAssert r.affine.d == 1.0 and r.affine.b == 0.5
-    for bad in ["", "1\n0\n0\n-1\n5\n", "1\n0\n0\n-1\n5\n6\n7\n", "1\n0\n\n0\n-1\n5\n6\n",
+    for bad in ["", "1\n0\n0\n-1\n5\n", "1\n0\n\n0\n-1\n5\n",
         "1,5\n0\n0\n-1,5\n5\n6\n", "1\n0\n0\n-1\nabc\n6\n", "1\n0\n0\n-1\nnan\n6\n",
         "1\n0\n0\n-1\ninf\n6\n", "1\n0\n0\n-1\n1e999\n6\n", "0\n0\n0\n0\n5\n6\n",
         "1\n1\n1\n1\n5\n6\n", "1_0\n0\n0\n-1\n5\n6\n", "1 2\n0\n0\n-1\n5\n6\n",
@@ -151,9 +186,16 @@ proc main*() =
       let o = positionFromWorldFile(nm, bad)
       o.refused "ortho.tif: "
     positionFromWorldFile(nm, repeat("1\n", 3000)).refused "bytes; at most 4096"
-    positionFromWorldFile(nm, "1\n0\n0\n-1\n5\n").refused "5 lines of numbers instead of 6"
-    positionFromWorldFile(nm, "1\n0\n0\n-1\n5\n6\n7\n").refused "7 lines"
-    positionFromWorldFile(nm, "\n\n").refused "0 lines"
+    positionFromWorldFile(nm, "1\n0\n0\n-1\n5\n").refused "only 5 lines of numbers; 6 are needed"
+    positionFromWorldFile(nm, "\n\n").refused "only 0 lines"
+    # blank lines anywhere, a byte order mark, and lines after the sixth number
+    let plain = positionFromWorldFile(nm, "1\n0\n0\n-1\n5\n6\n").affine
+    for ok in ["\xEF\xBB\xBF1\n0\n0\n-1\n5\n6\n", "1\n\n0\n \n0\n-1\n\n5\n6\n",
+        "1\n0\n0\n-1\n5\n6\n7\nrubbish\n\n"]:
+      let o = positionFromWorldFile(nm, ok)
+      doAssert o.state == pFound and o.affine == plain, ok
+    # the decimal comma stays refused, also after the sixth line's turn
+    positionFromWorldFile(nm, "1\n0\n0\n-1\n5,5\n6\n").refused "line 5"
     # the sidecar names
     doAssert WorldFileExtensions.len == 6 and WorldFileExtensions[0] == ".tfw" and
       WorldFileExtensions[5] == ".WLD" and PrjExtensions == [".prj", ".PRJ"]
@@ -170,6 +212,11 @@ proc main*() =
     # a bad world file beside good tags is left alone
     g = georeference(nm, 100, 50, tags(matrix = mat), some("junk"))
     doAssert g.ok and g.facts.notes.len == 0
+    # the same origin with another pixel size: the far corner is a long way off
+    g = georeference(nm, 1000, 1000, tags(matrix = @[1.0, 0, 0, 10, 0, -1.0, 0, 20, 0, 0, 0, 0,
+      0, 0, 0, 1]), some("2\n0\n0\n-2\n11\n19\n"))
+    doAssert g.ok and g.facts.affine.a == 1.0 and g.facts.notes.len == 1 and
+      "more than a pixel" in g.facts.notes[0]
     # a world file alone
     g = georeference(nm, 100, 50, tags(), world)
     doAssert g.ok and g.facts.positionFrom == psWorldFile and g.facts.affine.c == 10.0
@@ -223,10 +270,33 @@ proc main*() =
     # geocentric
     g = georeference(nm, 1, 1, tags(matrix = mat, dir = keyDir([inPlace(1024, 3)])))
     doAssert not g.ok and "geocentric" in g.problem
-    # a repeated key: the first is taken
+    # a repeated key with the same value is fine; with another value it is refused when
+    # the key is used, and a note when it is not
+    g = georeference(nm, 1, 1, tags(matrix = mat,
+      dir = keyDir([inPlace(1024, 1), inPlace(3072, 32614), inPlace(3072, 32614)])))
+    doAssert g.ok and g.facts.crs.get.def.code == "EPSG:32614"
     g = georeference(nm, 1, 1, tags(matrix = mat,
       dir = keyDir([inPlace(1024, 1), inPlace(3072, 32614), inPlace(3072, 32615)])))
-    doAssert g.facts.crs.get.def.code == "EPSG:32614"
+    doAssert not g.ok and "states key 3072 twice with different values" in g.problem
+    g = georeference(nm, 1, 1, tags(matrix = mat,
+      dir = keyDir([inPlace(1024, 1), inPlace(9000, 1), inPlace(9000, 2)])))
+    doAssert g.ok and "key 9000 twice" in g.facts.notes[0]
+    # no model type: a lone code is used, with a note; two codes, or none, state nothing
+    for model in [-1, 0, 32767]:
+      let m = if model < 0: newSeq[array[4, uint16]]() else: @[inPlace(1024, uint16(model))]
+      g = georeference(nm, 1, 1, tags(matrix = mat,
+        dir = keyDir(m & @[inPlace(3072, 32614)])))
+      doAssert g.ok and g.facts.crs.get.def.code == "EPSG:32614" and
+        "projected or geographic; the code is used" in g.facts.notes[0], $model
+      g = georeference(nm, 1, 1, tags(matrix = mat,
+        dir = keyDir(m & @[inPlace(2048, 4326)])))
+      doAssert g.facts.crs.get.def.code == "EPSG:4326"
+      g = georeference(nm, 1, 1, tags(matrix = mat,
+        dir = keyDir(m & @[inPlace(2048, 4326), inPlace(3072, 32614)])))
+      doAssert g.ok and g.facts.crs.isNone and "EPSG:32614 (projected)" in g.facts.notes[0]
+      g = georeference(nm, 1, 1, tags(matrix = mat,
+        dir = keyDir(m & @[inPlace(2048, 40000)])))
+      doAssert g.ok and g.facts.crs.isNone and "GeographicTypeGeoKey 40000" in g.facts.notes[0]
 
   block system_by_citation_and_prj:
     let mat = @[1.0, 0, 0, 10, 0, -1.0, 0, 20, 0, 0, 0, 0, 0, 0, 0, 1]
@@ -258,11 +328,22 @@ proc main*() =
     doAssert g.ok and g.facts.crs.isNone and "cannot be kept" in g.facts.notes[0]
     g = georeference(nm, 1, 1, tags(matrix = mat), prjText = some("   "))
     doAssert g.ok and g.facts.crs.isNone and "empty" in g.facts.notes[0]
-    # an over-long or empty ESRI citation is not used
-    let huge = "ESRI PE String = " & repeat('x', MaxWktBytes + 1) & "|"
-    g = georeference(nm, 1, 1, tags(matrix = mat, ascii = huge, dir = keyDir([
-      inText(1026, uint16(huge.len mod 65536), 0)])))
-    doAssert not g.ok or g.facts.crs.isNone # too long for the ASCII cap: refused or unused
+    # an ESRI citation that cannot be kept (a control character) or is empty is not used
+    let ctl = "ESRI PE String = PROJCS[\"a\0b\"]|"
+    g = georeference(nm, 1, 1, tags(matrix = mat, ascii = ctl, dir = keyDir([
+      inText(1026, uint16(ctl.len), 0)])))
+    doAssert g.ok and g.facts.crs.isNone and "control character" in g.facts.notes[0]
+    g = georeference(nm, 1, 1, tags(matrix = mat), prjText = some("PROJCS[\"a\x01b\"]"))
+    doAssert g.ok and g.facts.crs.isNone and "control character" in g.facts.notes[0]
+    doAssert wktProblem("a\tb\r\n").len == 0 and wktProblem("a\0b").len > 0
+    # a long text is cut before a UTF-8 character, never inside it
+    let wide = "é".repeat(60) # 120 bytes
+    g = georeference(nm, 1, 1, tags(matrix = mat, ascii = wide & "|", dir = keyDir([
+      inText(1026, uint16(wide.len + 1), 0)])))
+    doAssert g.facts.said == "é".repeat(40) and g.facts.said.len == 80
+    g = georeference(nm, 1, 1, tags(matrix = mat, ascii = "a" & wide & "|", dir = keyDir([
+      inText(1026, uint16(wide.len + 2), 0)])))
+    doAssert g.facts.said == "a" & "é".repeat(39) and g.facts.said.len == 79
     let empty = "ESRI PE String = |"
     g = georeference(nm, 1, 1, tags(matrix = mat, ascii = empty, dir = keyDir([
       inText(1026, uint16(empty.len), 0)])))
@@ -280,25 +361,45 @@ proc main*() =
     refusal tags(matrix = mat, dir = keyDir([inPlace(1024, 1)], count = 2)),
       "says it holds 2 keys, but it has room for 1"
     refusal tags(matrix = mat, dir = keyDir([], count = 65535)), "holds 65535 keys"
-    refusal tags(matrix = mat, dir = keyDir([inDoubles(2060, 2, 1)]), doubles = @[1.0, 2.0]),
+    # a used key (here 3072) with a fault refuses
+    refusal tags(matrix = mat, dir = keyDir([inDoubles(3072, 2, 1)]), doubles = @[1.0, 2.0]),
       "outside its 2 numbers"
-    refusal tags(matrix = mat, dir = keyDir([inDoubles(2060, 0, 0)]), doubles = @[1.0]),
-      "outside"
-    refusal tags(matrix = mat, dir = keyDir([inDoubles(2060, 1, 0)])), "outside its 0 numbers"
-    refusal tags(matrix = mat, dir = keyDir([inDoubles(2060, 1, 0)]), doubles = @[NaN]),
+    refusal tags(matrix = mat, dir = keyDir([inDoubles(3072, 1, 0)])), "outside its 0 numbers"
+    refusal tags(matrix = mat, dir = keyDir([inDoubles(3072, 1, 0)]), doubles = @[NaN]),
       "not finite"
-    # text offset
-    refusal tags(matrix = mat, dir = keyDir([inText(1026, 5, 3)]), ascii = "abcdef|"),
+    # the model type through a place other than the directory is refused, not read
+    refusal tags(matrix = mat, dir = keyDir([inDoubles(1024, 1, 0)]), doubles = @[1.0]),
+      "away from the directory"
+    refusal tags(matrix = mat, dir = keyDir([inText(1024, 2, 0)]), ascii = "1|"),
+      "away from the directory"
+    refusal tags(matrix = mat, dir = keyDir([inText(1024, 5, 3)]), ascii = "abcdef|"),
       "outside its 7 characters"
-    refusal tags(matrix = mat, dir = keyDir([inText(1026, 65535, 65535)]), ascii = "a|"),
+    refusal tags(matrix = mat, dir = keyDir([inText(1025, 65535, 65535)]), ascii = "a|"),
       "outside"
-    refusal tags(matrix = mat, dir = keyDir([inText(1026, 3, 0)]), ascii = "abc|"),
+    refusal tags(matrix = mat, dir = keyDir([inText(2048, 3, 0)]), ascii = "abc|"),
       "no | at its end"
-    refusal tags(matrix = mat, dir = keyDir([inText(1026, 0, 0)]), ascii = "abc|"), "outside"
-    refusal tags(matrix = mat, dir = keyDir([[1026'u16, 12345, 1, 0]])), "tag 12345"
+    refusal tags(matrix = mat, dir = keyDir([inText(3076, 0, 0)]), ascii = "abc|"), "outside"
+    refusal tags(matrix = mat, dir = keyDir([[3072'u16, 12345, 1, 0]])), "tag 12345"
     refusal tags(matrix = mat, dir = keyDir([[1024'u16, 0, 2, 1]])), "count of 2 in place"
-    # a key outside the four it needs is still checked
-    refusal tags(matrix = mat, dir = keyDir([inText(9999, 9, 0)]), ascii = "abc|"), "key 9999"
+    # a key the reader does not use, or a citation, with a fault: a note, the rest is read
+    for bad in [inText(9999, 9, 0), inDoubles(9999, 1, 5), [9999'u16, 12345, 1, 0],
+        [9999'u16, 0, 2, 1], inText(1026, 3, 0), inText(3073, 9, 9), [1026'u16, 0, 1, 5],
+        inDoubles(3073, 1, 0)]:
+      let g = georeference(nm, 1, 1, tags(matrix = mat, ascii = "abc|",
+        dir = keyDir([inPlace(1024, 1), inPlace(3072, 32614), bad])))
+      doAssert g.ok and g.facts.crs.get.def.code == "EPSG:32614" and
+        g.facts.notes.len == 1 and "the key is not used" in g.facts.notes[0], $bad
+    # a faulty citation means no citation: nothing said
+    let gc = georeference(nm, 1, 1, tags(matrix = mat, ascii = "abc|", dir = keyDir([
+      inText(1026, 3, 0)])))
+    doAssert gc.ok and gc.facts.said == "" and gc.facts.notes.len == 1
+    # a non-finite double no key uses is not a fault
+    doAssert georeference(nm, 1, 1, tags(matrix = mat, dir = keyDir([inPlace(1024, 1)]),
+      doubles = @[NaN])).ok
+    # text may end at a zero byte instead of |
+    var z = georeference(nm, 1, 1, tags(matrix = mat, ascii = "abc\0", dir = keyDir([
+      inText(3073, 4, 0)])))
+    doAssert z.ok and z.facts.said == "abc" and z.facts.notes.len == 0
     # a good text value, with the | cut off, and one in the middle of the array
     let g = georeference(nm, 1, 1, tags(matrix = mat, ascii = "xx|abc|", dir = keyDir([
       inText(3073, 4, 3)])))

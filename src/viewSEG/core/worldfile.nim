@@ -43,12 +43,20 @@ func determinant*(t: Affine): float64 =
   t.a * t.e - t.b * t.d
 
 func isUsable*(t: Affine): bool =
-  ## All six numbers are finite and the pixels have an area.
+  ## All six numbers are finite, the pixels have an area, and the inverse transform is
+  ## finite too (a pixel of 1e-160 has an area of 0 or inf as far as the map is concerned).
   let det = t.determinant
   for x in [t.a, t.b, t.c, t.d, t.e, t.f]:
     if not x.finiteNumber:
       return false
-  det.finiteNumber and det != 0.0
+  if not det.finiteNumber or det == 0.0:
+    return false
+  let inv = 1.0 / det
+  for x in [inv, t.e * inv, t.b * inv, t.d * inv, t.a * inv, (t.b * t.f - t.e * t.c) * inv,
+      (t.d * t.c - t.a * t.f) * inv]:
+    if not x.finiteNumber:
+      return false
+  true
 
 func parseNumber(s: string, value: var float64): bool =
   ## A plain decimal number: digits, a sign, a point and an exponent only (no comma, no
@@ -69,36 +77,30 @@ func parseNumber(s: string, value: var float64): bool =
 func parseWorldFile*(text: string): WorldFileOutcome =
   ## The transform a world file states. Its six lines are A D B E C F: the pixel width, the
   ## two rotation terms, the (usually negative) pixel height, and the map position of the
-  ## CENTRE of the top-left pixel, which is moved here to its corner. Blank lines before the
-  ## first and after the last number are allowed; a blank line between them, a seventh
-  ## line, a line that is not a plain number (a decimal comma too), NaN, infinity and a
+  ## CENTRE of the top-left pixel, which is moved here to its corner. A byte order mark and
+  ## blank lines are skipped and lines after the sixth number are ignored; fewer than six
+  ## numbers, a line that is not a plain number (a decimal comma too), NaN, infinity and a
   ## transform with no pixel area are refused.
   result = WorldFileOutcome()
   if text.len > MaxWorldFileBytes:
     result.problem = "its world file is " & $text.len & " bytes; at most " &
       $MaxWorldFileBytes & " are read"
     return
-  var lines = text.splitLines
-  for i in 0 ..< lines.len:
-    lines[i] = lines[i].strip
-  var first = 0
-  var last = lines.high
-  while first <= last and lines[first].len == 0:
-    inc first
-  while last >= first and lines[last].len == 0:
-    dec last
-  let count = last - first + 1
-  if count != 6:
-    result.problem = "its world file has " & $max(count, 0) &
-      " lines of numbers instead of 6"
+  # Blank lines anywhere and a leading byte order mark are skipped; lines after the sixth
+  # number are not read.
+  var lines: seq[string] = @[]
+  for raw in (if text.startsWith("\xEF\xBB\xBF"): text[3 .. ^1] else: text).splitLines:
+    let line = raw.strip
+    if line.len > 0:
+      lines.add line
+      if lines.len == 6:
+        break
+  if lines.len < 6:
+    result.problem = "its world file has only " & $lines.len & " lines of numbers; 6 are needed"
     return
   var v: array[6, float64]
   for i in 0 ..< 6:
-    let line = lines[first + i]
-    if line.len == 0:
-      result.problem = "its world file has a blank line between its numbers"
-      return
-    if not parseNumber(line, v[i]):
+    if not parseNumber(lines[i], v[i]):
       result.problem = "line " & $(i + 1) & " of its world file is not a plain number"
       return
   # A D B E C F: the position is the centre of the top-left pixel.

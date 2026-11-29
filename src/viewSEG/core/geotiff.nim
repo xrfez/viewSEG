@@ -17,7 +17,7 @@
 ## Else nothing is stated. A code of 0 or 32767 (user-defined), or past 32766, is "not
 ## stated by code". The code is labelled EPSG only when a key gives it.
 
-import std/[options, strutils]
+import std/[options, strutils, tables]
 import crsdef, worldfile
 export worldfile.Affine, worldfile.apply, worldfile.determinant, worldfile.isUsable
 
@@ -39,6 +39,9 @@ const
   KeyPcsCitation = 3073'u16
   KeyLinearUnits = 3076'u16
   UserDefined = 32767
+  UsedKeys = {KeyModelType, KeyRasterType, KeyGeographic, KeyProjected, KeyLinearUnits}
+  ShortKeys = UsedKeys
+  CitationKeys = {KeyGtCitation, KeyPcsCitation}
 
 type
   GeoTags* = object
@@ -81,6 +84,7 @@ type
     ok*: bool
     keys*: GeoKeys
     problem*: string
+    notes*: seq[string] ## keys left out for a fault
 
   CrsSource* = enum
     csNone     ## nothing states a system
@@ -133,60 +137,96 @@ func noPlace*(name: string): string =
 func refusedPosition(name, why: string): PositionOutcome =
   PositionOutcome(state: pRefused, problem: name & why)
 
-func positionFromTags*(name: string, matrix, scale, tiepoints: openArray[float64],
-    rasterType = rtArea): PositionOutcome =
-  ## The position the tags give, or `pNone` when the picture has none of the three.
-  result = PositionOutcome(state: pNone)
-  if matrix.len == 0 and scale.len == 0 and tiepoints.len == 0:
-    return
-  if not (matrix.allFinite and scale.allFinite and tiepoints.allFinite):
-    return refusedPosition(name, " has a position tag with a number that is not finite.")
-  var t = Affine()
-  if matrix.len > 0:
-    if matrix.len != 16:
-      return refusedPosition(name, " has a model transformation of " & $matrix.len &
-        " values instead of 16.")
-    if matrix[12] != 0.0 or matrix[13] != 0.0 or matrix[14] != 0.0 or matrix[15] != 1.0:
-      return refusedPosition(name, "'s model transformation is not a flat map " &
-        "transformation (its last row is not 0 0 0 1).")
-    t = Affine(a: matrix[0], b: matrix[1], c: matrix[3], d: matrix[4], e: matrix[5],
-      f: matrix[7])
-    result.source = psMatrix
-  else:
-    if tiepoints.len > MaxTiepointValues:
-      return refusedPosition(name, " has " & $tiepoints.len &
-        " tiepoint values; at most " & $MaxTiepointValues & " are read.")
-    if tiepoints.len mod 6 != 0:
-      return refusedPosition(name, " has a tiepoint tag of " & $tiepoints.len &
-        " values, which is not a multiple of 6.")
-    let n = tiepoints.len div 6
-    if scale.len == 0:
-      if n > 1:
-        return refusedPosition(name, " is placed by " & $n &
-          " control points, which viewSEG does not use yet.")
-      return refusedPosition(name, " has a tiepoint but no pixel scale: " &
-        "viewSEG cannot place it.")
-    if scale.len != 3:
-      return refusedPosition(name, " has a pixel scale of " & $scale.len &
-        " values instead of 3.")
-    if n == 0:
-      return refusedPosition(name, " has a pixel scale but no tiepoint: " &
-        "viewSEG cannot place it.")
-    if n > 1:
-      result.notes.add name & " has " & $n & " tiepoints; the first is used."
-    # I, J, K, X, Y, Z: picture position (I, J) is at map position (X, Y).
-    t = Affine(a: scale[0], e: -scale[1])
-    t.c = tiepoints[3] - tiepoints[0] * t.a
-    t.f = tiepoints[4] - tiepoints[1] * t.e
-    result.source = psScaleTiepoint
+func nearlySame(t, o: Affine, width, height: int): bool =
+  ## Corners of the picture agree to within one pixel.
+  let size = max(abs(t.a) + abs(t.b), abs(t.d) + abs(t.e))       # a generous pixel length
+  let w = float64(max(width, 1))
+  let h = float64(max(height, 1))
+  for (col, row) in [(0.0, 0.0), (w, 0.0), (0.0, h), (w, h)]:
+    let p = t.apply(col, row)
+    let q = o.apply(col, row)
+    if abs(p.x - q.x) > size or abs(p.y - q.y) > size:
+      return false
+  true
+
+func finished(name: string, t: Affine, source: PositionSource, rasterType: RasterType,
+    notes: seq[string]): PositionOutcome =
+  ## The shift of a pixel-is-point picture, and the check that the pixels have an area.
+  var t = t
   if rasterType == rtPoint:
     t.c -= (t.a + t.b) / 2
     t.f -= (t.d + t.e) / 2
   if not t.isUsable:
     return refusedPosition(name, "'s position tags give its pixels no area " &
       "(or a number out of range).")
-  result.state = pFound
-  result.affine = t
+  PositionOutcome(state: pFound, affine: t, source: source, notes: notes)
+
+func fromMatrix(name: string, matrix: openArray[float64], rasterType: RasterType):
+    PositionOutcome =
+  if matrix.len != 16:
+    return refusedPosition(name, " has a model transformation of " & $matrix.len &
+      " values instead of 16.")
+  # the z column (2, 6, 10, 11) is not used, so it need not be finite
+  for i in [0, 1, 3, 4, 5, 7, 12, 13, 14, 15]:
+    if not matrix[i].finiteNumber:
+      return refusedPosition(name, " has a position tag with a number that is not finite.")
+  if matrix[12] != 0.0 or matrix[13] != 0.0 or matrix[14] != 0.0 or matrix[15] != 1.0:
+    return refusedPosition(name, "'s model transformation is not a flat map " &
+      "transformation (its last row is not 0 0 0 1).")
+  let t = Affine(a: matrix[0], b: matrix[1], c: matrix[3], d: matrix[4], e: matrix[5],
+    f: matrix[7])
+  finished(name, t, psMatrix, rasterType, @[])
+
+func fromScaleTiepoint(name: string, scale, tiepoints: openArray[float64],
+    rasterType: RasterType): PositionOutcome =
+  if tiepoints.len > MaxTiepointValues:
+    return refusedPosition(name, " has " & $tiepoints.len &
+      " tiepoint values; at most " & $MaxTiepointValues & " are read.")
+  if tiepoints.len mod 6 != 0:
+    return refusedPosition(name, " has a tiepoint tag of " & $tiepoints.len &
+      " values, which is not a multiple of 6.")
+  let n = tiepoints.len div 6
+  if scale.len == 0:
+    if n > 1:
+      return refusedPosition(name, " is placed by " & $n &
+        " control points, which viewSEG does not use yet.")
+    return refusedPosition(name, " has a tiepoint but no pixel scale: " &
+      "viewSEG cannot place it.")
+  if scale.len != 3:
+    return refusedPosition(name, " has a pixel scale of " & $scale.len &
+      " values instead of 3.")
+  if n == 0:
+    return refusedPosition(name, " has a pixel scale but no tiepoint: " &
+      "viewSEG cannot place it.")
+  # I, J, K, X, Y, Z: picture position (I, J) is at map position (X, Y). K, Z, the scale's
+  # z and the tiepoints after the first are not used, so they need not be finite.
+  for x in [scale[0], scale[1], tiepoints[0], tiepoints[1], tiepoints[3], tiepoints[4]]:
+    if not x.finiteNumber:
+      return refusedPosition(name, " has a position tag with a number that is not finite.")
+  var t = Affine(a: scale[0], e: -scale[1])
+  t.c = tiepoints[3] - tiepoints[0] * t.a
+  t.f = tiepoints[4] - tiepoints[1] * t.e
+  var notes: seq[string] = @[]
+  if n > 1:
+    notes.add name & " has " & $n & " tiepoints; the first is used."
+  finished(name, t, psScaleTiepoint, rasterType, notes)
+
+func positionFromTags*(name: string, matrix, scale, tiepoints: openArray[float64],
+    rasterType = rtArea, width = 1, height = 1): PositionOutcome =
+  ## The position the tags give, or `pNone` when the picture has none of the three. A
+  ## picture with a matrix and also a scale with a tiepoint is placed by the matrix when the
+  ## two agree to within a pixel at the corners of `width` by `height`, and refused when
+  ## they do not. The matrix wins over a scale or tiepoint that cannot be used.
+  if matrix.len == 0 and scale.len == 0 and tiepoints.len == 0:
+    return PositionOutcome(state: pNone)
+  if matrix.len == 0:
+    return fromScaleTiepoint(name, scale, tiepoints, rasterType)
+  result = fromMatrix(name, matrix, rasterType)
+  if result.state == pFound and scale.len > 0 and tiepoints.len > 0:
+    let s = fromScaleTiepoint(name, scale, tiepoints, rasterType)
+    if s.state == pFound and not result.affine.nearlySame(s.affine, width, height):
+      return refusedPosition(name, " states its position twice (a transformation and a " &
+        "pixel scale with a tiepoint) and the two disagree: viewSEG cannot place it.")
 
 func positionFromWorldFile*(name, text: string): PositionOutcome =
   ## The position a world file's text gives.
@@ -199,14 +239,20 @@ func positionFromWorldFile*(name, text: string): PositionOutcome =
 func readGeoKeys*(name: string, directory: openArray[uint16],
     doubles: openArray[float64], ascii: string): GeoKeysOutcome =
   ## Checks the directory (version 1; every key's place, count and index inside its array;
-  ## each text value ends at "|") and takes the keys the system and the raster type need.
-  ## An empty directory is fine and holds no key.
+  ## each text value ends at "|" or a zero byte) and takes the keys the system and the
+  ## raster type need. An empty directory is fine and holds no key.
+  ##
+  ## A fault in the header or the key count refuses the directory, and so does a fault in
+  ## a key that is used (1024, 1025, 2048, 3072, 3076). A fault in any other key is a note
+  ## and the key is left out; for a citation (1026, 3073) that means no citation. A key
+  ## repeated with another value is a fault too.
   result = GeoKeysOutcome()
   result.keys = GeoKeys(modelType: -1, rasterType: -1, geographic: -1, projected: -1,
     linearUnits: -1)
   template refuse(why: string) =
     result.problem = name & "'s GeoKey directory " & why & "."
     result.keys = GeoKeys()
+    result.notes = @[]
     return
   if directory.len == 0:
     result.ok = true
@@ -223,45 +269,62 @@ func readGeoKeys*(name: string, directory: openArray[uint16],
       $((directory.len - 4) div 4)
   if doubles.len > MaxGeoDoubles or ascii.len > MaxGeoAscii:
     refuse "has parameter arrays longer than are read"
-  if not doubles.allFinite:
-    refuse "has a parameter that is not finite"
-  var seen: set[uint16]
+  var seen: Table[uint16, string]
   for i in 0 ..< count:
     let at = 4 + 4 * i
     let key = directory[at]
     let loc = directory[at + 1]
     let n = int(directory[at + 2])
     let off = int(directory[at + 3])
+    let used = key in UsedKeys
+    template fault(why: string) =
+      if used:
+        refuse why
+      result.notes.add name & "'s GeoKey directory " & why & "; the key is not used."
+      continue
     var text = ""
     var value = -1
+    var shown = ""
     if loc == 0:
       if n != 1:
-        refuse "gives key " & $key & " a count of " & $n & " in place"
+        fault "gives key " & $key & " a count of " & $n & " in place"
       value = off
+      shown = "v" & $value
     elif loc == LocDoubles:
       if n < 1 or off + n > doubles.len:
-        refuse "gives key " & $key & " values (" & $off & ", " & $n &
-          ") outside its " & $doubles.len & " numbers"
+        fault "gives key " & $key & " values (" & $off & ", " & $n & ") outside its " &
+          $doubles.len & " numbers"
+      if not doubles.toOpenArray(off, off + n - 1).allFinite:
+        fault "gives key " & $key & " a value that is not finite"
+      shown = "d" & $doubles.toOpenArray(off, off + n - 1)
     elif loc == LocAscii:
       if n < 1 or off + n > ascii.len:
-        refuse "gives key " & $key & " text (" & $off & ", " & $n &
-          ") outside its " & $ascii.len & " characters"
-      if ascii[off + n - 1] != '|':
-        refuse "gives key " & $key & " text with no | at its end"
+        fault "gives key " & $key & " text (" & $off & ", " & $n & ") outside its " &
+          $ascii.len & " characters"
+      if ascii[off + n - 1] notin {'|', '\0'}:
+        fault "gives key " & $key & " text with no | at its end"
       text = ascii[off ..< off + n - 1]
+      shown = "t" & text
     else:
-      refuse "keeps key " & $key & " in tag " & $loc & ", which holds no GeoKey values"
+      fault "keeps key " & $key & " in tag " & $loc & ", which holds no GeoKey values"
+    # a short is used in place, a citation as text
+    if key in ShortKeys and loc != 0:
+      fault "keeps key " & $key & " away from the directory, where it is not read"
+    if key in CitationKeys and loc != LocAscii:
+      fault "gives key " & $key & " as something other than text"
     if key in seen:
-      continue # the first of a repeated key is taken
-    seen.incl key
+      if seen[key] != shown:
+        fault "states key " & $key & " twice with different values"
+      continue
+    seen[key] = shown
     case key
-    of KeyModelType: (if loc == 0: result.keys.modelType = value)
-    of KeyRasterType: (if loc == 0: result.keys.rasterType = value)
-    of KeyGeographic: (if loc == 0: result.keys.geographic = value)
-    of KeyProjected: (if loc == 0: result.keys.projected = value)
-    of KeyLinearUnits: (if loc == 0: result.keys.linearUnits = value)
-    of KeyGtCitation: (if loc == LocAscii: result.keys.gtCitation = text)
-    of KeyPcsCitation: (if loc == LocAscii: result.keys.pcsCitation = text)
+    of KeyModelType: result.keys.modelType = value
+    of KeyRasterType: result.keys.rasterType = value
+    of KeyGeographic: result.keys.geographic = value
+    of KeyProjected: result.keys.projected = value
+    of KeyLinearUnits: result.keys.linearUnits = value
+    of KeyGtCitation: result.keys.gtCitation = text
+    of KeyPcsCitation: result.keys.pcsCitation = text
     else: discard
   result.ok = true
 
@@ -278,14 +341,23 @@ func rasterTypeOf*(keys: GeoKeys, notes: var seq[string], name: string): RasterT
     rtArea
 
 func said80(s: string): string =
-  if s.len <= 80: s else: s[0 ..< 80]
+  ## The first 80 bytes, cut before a UTF-8 character rather than inside it.
+  if s.len <= 80:
+    return s
+  var cut = 80
+  while cut > 0 and (ord(s[cut]) and 0xC0) == 0x80:
+    dec cut
+  s[0 ..< cut]
 
 func codeFromKey(value: int): bool =
   ## An EPSG code a key states (not 0, not user-defined, not out of range).
   value >= 1 and value <= 32766
 
 func crsFromKeys*(name: string, keys: GeoKeys, prjText = none(string)): CrsOutcome =
-  ## The system the keys state, else the `.prj` text, else none.
+  ## The system the keys state, else the `.prj` text, else none. The model type says whether
+  ## the projected or the geographic key is read. When it is absent, 0 or user-defined and
+  ## exactly one of the two holds a code, that code is used, with a note; when both do, no
+  ## system is stated.
   result = CrsOutcome(crs: none(SourceCrs), source: csNone)
   var code = -1
   var keyName = ""
@@ -301,12 +373,27 @@ func crsFromKeys*(name: string, keys: GeoKeys, prjText = none(string)): CrsOutco
     code = keys.geographic
     keyName = "GeographicTypeGeoKey"
   else:
-    discard
+    let p = keys.projected.codeFromKey
+    let g = keys.geographic.codeFromKey
+    if p != g:
+      code = if p: keys.projected else: keys.geographic
+      keyName = if p: "ProjectedCRSGeoKey" else: "GeographicTypeGeoKey"
+      result.notes.add name & " names EPSG:" & $code &
+        " but not whether it is projected or geographic; the code is used."
+    elif p and g:
+      result.notes.add name & " names both EPSG:" & $keys.projected & " (projected) and " &
+        "EPSG:" & $keys.geographic & " (geographic) without saying which applies; " &
+        "neither is used."
   if code.codeFromKey:
     result.crs = some(SourceCrs(def: CrsDef(code: "EPSG:" & $code), origin: coHeader,
       said: "GeoKey " & keyName & " " & $code))
     result.source = csCode
     return
+  for (key, value) in [("ProjectedCRSGeoKey", keys.projected),
+      ("GeographicTypeGeoKey", keys.geographic)]:
+    if value notin [-1, 0, UserDefined] and not value.codeFromKey:
+      result.notes.add name & " has " & key & " " & $value &
+        ", which is not an EPSG code; it is not used."
   # Not stated by code (0, user-defined, absent, out of range): a citation may hold WKT.
   for cit in [keys.pcsCitation, keys.gtCitation]:
     if cit.len == 0:
@@ -333,18 +420,6 @@ func crsFromKeys*(name: string, keys: GeoKeys, prjText = none(string)): CrsOutco
     else:
       result.notes.add name & ": " & p.problem & "."
 
-func nearlySame(t, o: Affine, width, height: int): bool =
-  ## Corners of the picture agree to within one pixel.
-  let size = max(abs(t.a) + abs(t.b), abs(t.d) + abs(t.e))       # a generous pixel length
-  let w = float64(max(width, 1))
-  let h = float64(max(height, 1))
-  for (col, row) in [(0.0, 0.0), (w, 0.0), (0.0, h), (w, h)]:
-    let p = t.apply(col, row)
-    let q = o.apply(col, row)
-    if abs(p.x - q.x) > size or abs(p.y - q.y) > size:
-      return false
-  true
-
 func georeference*(name: string, width, height: int, tags: GeoTags,
     worldText = none(string), prjText = none(string)): GeoOutcome =
   ## Position and system together. `worldText` and `prjText` are the sidecar files' text
@@ -356,8 +431,10 @@ func georeference*(name: string, width, height: int, tags: GeoTags,
     result.problem = k.problem
     return
   var f = GeoFacts(linearUnitsKey: k.keys.linearUnits)
+  f.notes.add k.notes
   f.rasterType = k.keys.rasterTypeOf(f.notes, name)
-  var pos = positionFromTags(name, tags.matrix, tags.scale, tags.tiepoints, f.rasterType)
+  var pos = positionFromTags(name, tags.matrix, tags.scale, tags.tiepoints, f.rasterType,
+    width, height)
   case pos.state
   of pRefused:
     result.problem = pos.problem
