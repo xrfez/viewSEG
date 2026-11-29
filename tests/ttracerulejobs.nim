@@ -1,5 +1,6 @@
 ## Trace rules (`core/tracerules`) read by the jobs that open the files themselves: the
-## recorded fold and the Trace quality scan. A rule's kill is found in the job, from the keys
+## recorded fold, the Trace quality scan and a batch write (its files' own positions kept,
+## the rules matched on the stations the survey's X records give, as the plot shows them). A rule's kill is found in the job, from the keys
 ## of the file it opens, so the answer is the same whether or not the file is open in a
 ## panel; a rule-killed trace is counted as killed, exactly as one the file's own edits kill.
 ## (The Missing traces scan looks at no edit, a file's or a rule's.)
@@ -11,13 +12,16 @@
 ## Seen to fail: with the job's rule kills not added (`ActualInputs.rules` ignored),
 ## "the rule's kills were not counted" found 0 killed; with the rule kills found only for the
 ## files open in a panel (the earlier way), "the key follows what is open" failed; with the
-## rules left out of `QualityJoin`, "the file tab did not count the rule's kill" found 0.
+## rules left out of `QualityJoin`, "the file tab did not count the rule's kill" found 0;
+## with the batch matching the rules on the file's own header keys, "the summary does not
+## count the rules' edits".
 
-import std/[os, sequtils, strutils, tables]
+import std/[math, os, sequtils, strutils, tables]
 import parseSEG
-import viewSEG/core/[edits, foldactual, foldjobs, jobs, qualityjobs, qualityreport,
-  recordingkind, settings, state, tracerules, stationindex]
-import utils/waiting
+import viewSEG/core/[edits, filememory, foldactual, foldjobs, jobs, join, outputbatch,
+  outputjobs, qualityjobs, qualityreport, recordingkind, settings, state, tracerules,
+  stationindex]
+import utils/[fixtures, waiting]
 
 const
   Land = currentSourcePath.parentDir.parentDir / "samples" / "land"
@@ -157,6 +161,66 @@ proc main*() =
     doAssert asOwn.seen == folder.seen and asOwn.killed == folder.killed and
       asOwn.bad == folder.bad, "a rule's kill is not counted as the file's"
     removeDir dir
+
+  block theBatchOfFilesNotOpen:
+    # A file whose headers name no receiver station, its stations from the survey's X
+    # records, written by a batch that opens it with the file's own positions kept: the
+    # rules are matched on the joined stations, as the plot of the open file shows them
+    withFixtures fx:
+      let sps = fx.surveySps()
+      var survey = initSurveyGeometry()
+      for path in [sps.s, sps.r, sps.x]: survey.addSps(path)
+      let inDir = fx.dir / "in"
+      createDir inDir
+      let rec = inDir / "rec.sgd"
+      var w = openSeismicWriter(rec, SegdOutputOptions(sampleIntervalUs: 2000, numSamples: 8,
+        time: Early))
+      for channel in 1 .. 4:
+        var k = initTraceKeys()
+        (k.record, k.channel, k.intervalUs, k.component, k.sensorType, k.status) =
+          (float64(FirstRecord), float64(channel), 2000.0, 1'u8, 1'u8, tsLive)
+        var buf = newSeq[float32](8)
+        for i in 0 ..< 8: buf[i] = float32(channel * 10 + i + 1)
+        w.writeTrace(k, buf)
+      doAssert w.close().len == 0
+      var raw = openSeismic(rec, keys = true)
+      doAssert raw.traceKeys(1).rcvPoint.isNaN, "the header names a station"
+      doAssert raw.applySurvey(survey, overwrite = true) > 0
+      let joined = raw.traceKeys(1)
+      doAssert joined.rcvLine == RcvLine and joined.rcvPoint == FirstRcvPoint + 1 and
+        joined.time == Early, $joined
+      var rules: TraceRules
+      doAssert rules.put(TraceRule(station: StationKey(line: RcvLine, point: FirstRcvPoint + 1,
+        index: joined.rcvIndex), component: int(joined.component), kind: rkKilled, on: true,
+        fromTime: Early - 10))
+      doAssert rules.put(TraceRule(station: StationKey(line: RcvLine, point: FirstRcvPoint + 2,
+        index: joined.rcvIndex), component: int(joined.component), kind: rkReversed, on: true,
+        fromTime: Early - 10))
+      let ask = BatchAsk(root: inDir, items: @[BatchItem(source: rec, relative: "rec.sgd")],
+        destRoot: fx.dir / "out", options: OutputOptions(format: ofSegy, applyReversals: true,
+        dropKilled: true, writeSessionPositions: false, rules: rules),
+        project: BatchProject(survey: addr survey, options: JoinOptions(coordinates: hcReplace)))
+      let jobs = initJobs()
+      let sink = BatchSink()
+      let id = jobs.submit(outputBatchSpec(ask), outputBatchWork(ask, Store(), @[], sink))
+      doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
+      doAssert jobs.info(id).get.state == jsDone and sink.result.written == 1,
+        jobs.info(id).get.error & " / " & sink.result.reason & " / " & $sink.result.items
+      let lines = sink.result.items[0].lines
+      doAssert "1 killed trace was left out, 1 of them by a project rule." in lines and
+        "1 trace had its polarity reversed, 1 of them by a project rule." in lines,
+        "the summary does not count the rules' edits: " & $lines
+      var back = openSeismic(fx.dir / "out" / "rec.sgy", keys = true)
+      doAssert back.len == 3, "the rule-killed trace was written"
+      proc samplesOf(f: SeismicFile; t: int): seq[float32] =
+        let x = f.readTraces(t .. t)
+        for j in 0 ..< x.shape[1]: result.add x[0, j]
+      doAssert samplesOf(back, 0) == samplesOf(raw, 0) and
+        samplesOf(back, 1) == samplesOf(raw, 2).mapIt(-it) and
+        samplesOf(back, 2) == samplesOf(raw, 3), "not as the rules hold on the joined stations"
+      doAssert back.traceKeys(0).rcvPoint.isNaN, "the file's own positions were not kept"
+      back.close()
+      raw.close()
   st.shutdown()
 
 when isMainModule:

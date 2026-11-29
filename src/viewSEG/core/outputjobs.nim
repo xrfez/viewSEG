@@ -617,8 +617,12 @@ func recordName(load: CorrelateLoad; at: int): string =
 
 proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
     opts: OutputOptions; fileEdits: FileEdits; openPaths: seq[string]; sink: OutputSink;
-    report: proc (done, total: int): bool {.gcsafe.}; signature = SignatureFacts()) =
+    report: proc (done, total: int): bool {.gcsafe.}; signature = SignatureFacts();
+    ruleKeys: ptr SeismicFile = nil) =
   ## Writes `file` to `dest` on `ctx`'s thread, as `outputWork` does.
+  ## `ruleKeys` is the file whose keys the project's rules (`opts.rules`) are matched on
+  ## when they are not `file`'s: a copy of it with the project's survey and moves joined,
+  ## as an open file holds them, for a file whose own positions are written. Nil: `file`'s.
   ## `report` is told traces handled of the file's traces, the same numbers
   ## `progress` is told, and false from it cancels. The caller names the
   ## phase. The library path names the write of the part file, so a cancel
@@ -657,7 +661,8 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
         if not file[].hasKeys:
           if not file[].inMemory: fs.mappedRead(source, headers = true)
           file[].ensureKeys()
-        let folded = foldedEdits(opts.rules, file[], fileEdits)
+        let keyed = if ruleKeys != nil: ruleKeys else: file
+        let folded = foldedEdits(opts.rules, keyed[], fileEdits)
         edits = folded.edits
         ruleKilled = folded.ruleKilled
         ruleReversed = folded.ruleReversed
@@ -706,7 +711,7 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
           # is read here to check that the records agree, then dropped; the trace
           # loop reads it again as its record begins.
           pilotLoads = recordPilots(file, loaded.pilot.get, edits,
-            opts.applyReversals, opts.applyShifts, opts.rules)
+            opts.applyReversals, opts.applyShifts) # (`edits` holds the rules' now)
           planOf = newSeq[int](file[].len)
           for k, rec in pilotLoads:
             if stopAsked(ctx): raise newException(JobCancelledError, "Cancelled.")
