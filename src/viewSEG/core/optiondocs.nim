@@ -8,7 +8,7 @@
 ## and `layerDocs` give the same sentences, with the state, to the agent.
 
 import std/strutils
-import mapkinds, mapstate, state, survey
+import firstbreaks, mapkinds, mapstate, state, survey
 
 type
   OptionDoc* = object
@@ -119,6 +119,7 @@ func lacks(st: AppState; f: MapFilter): string =
     if not recordShown:
       result = "needs a record shown: the first breaks are found in one record"
     elif st.sessions[i].isSignature: result = "does not apply to a signature file"
+    elif st.sessions[i].gathered: result = GatherFilterWhy
     elif st.sessions[i].derived:
       result = "no first breaks are found for a record derived from another file"
   elif f in {mfMissing, mfUnlisted, mfDuplicate}:

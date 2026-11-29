@@ -2927,7 +2927,7 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
           Rect(pos: vec2(pos.x, pos.y), size: vec2(size.x, size.y))), ink, marks)
     block firstBreaks:
       let bi = st.breaksIndex(k)
-      let derived = source >= 0 and st.sessions[source].derived
+      let derived = source >= 0 and not st.sessions[source].findsFirstBreaks
       if layer.display.firstBreaks and bi >= 0 and not derived:
         let g = breakGeometry(st.shownBreaks(k), p.shown, p.layout, view, turn,
           Rect(pos: vec2(pos.x, pos.y), size: vec2(size.x, size.y)), layer.display.breakSize,

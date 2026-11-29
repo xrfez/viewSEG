@@ -236,6 +236,18 @@ they give their summaries and no rows. Naming `only` without the part it is for 
   the record: `positionCheck` says whether it has, and why not) and `exceedsTolerance`. The
   offset's unit is the file's, or the survey's when a join replaced the offsets.
 
+Both tables also work on a receiver gather (the overlay on, as for any record) and every row
+then says where its trace came from: `sourceFile` (the shot file's path as the program holds it,
+so two files of one name in different folders differ), `sourceTrace` (its 0-based index in that
+file; the shot files are not open, so it is not a survey-wide id) and `shotTime` (UTC seconds from the headers; any file's rows have this column),
+beside `srcLine` and `srcPoint`, the shot's source station, so a flagged row reads "this
+receiver is bad on shot A". The answer's `file` has `receiverGather` true and its note says the
+traces are picked as one record by offset, with shot statics not removed. In `geometry` the
+source's position changes from row to row and the receiver's is the same on every row;
+`positionsFrom` says the positions are the shot files' (the survey's where they were joined to
+it). The position check of the map's filter does not run on a gather: `positionError` is null
+and `positionCheck` says why. A correlated view still has no picks.
+
 **Time base.** `pickMs`, `modelMs` and `residualMs` are the record's file time. The plot draws a
 pick moved by its trace's header alignment (`alignMs`) and edit shift (`editShiftMs`), at
 `drawnPickMs`, and the model moved by the alignment only, at `drawnModelMs`: plot time, the time
@@ -246,7 +258,8 @@ this.
 and `faint` (a pick not compared with the model; only on a trace that has a pick). The picker
 leaves out a killed trace, one whose sample interval is not the record's and one whose samples
 could not be read: the job records which, and `why` says it (the summary's `skipped` counts
-them as `killed`, `otherInterval` and `unreadable`). A trace left out has no pick; every other
+them as `killed`, `otherInterval`, `unreadable` and `otherUnit`: a receiver gather's trace whose
+offset is in another unit than the gather's and could not be converted). A trace left out has no pick; every other
 trace is `picked` or, when the picker looked and found no break, `unpicked`, so `picked +
 unpicked + skippedTotal` is `traces`. An auxiliary trace is picked like any other. `only`
 `skipped` gives the traces left out.
@@ -315,7 +328,8 @@ the plot shows (change the view with command `view`), and a strip outside the vi
 with a sentence. The bars are painted at the overlay's size for the display's scale and in its
 colours (a flagged trace's link and a weak pick lighter); with the traces closer than three
 pixels the overlay's lines are painted instead of bars; the Aux window draws no overlay, so its
-strip is refused. If the plot's image is not the size of the view it was drawn for the strip
+strip is refused (a receiver gather's plot has one like any record's; a correlated view's has none).
+If the plot's image is not the size of the view it was drawn for the strip
 is refused too, and asks to be tried again. Geometry the same way:
 
 ```json

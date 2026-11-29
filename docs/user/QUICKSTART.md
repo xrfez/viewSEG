@@ -1982,6 +1982,30 @@ Seismic window's title says "read-only", the Headers window's Trace table gains 
 file** column (the full path in its tooltip), and the status bar names the file of the trace
 under the pointer. Traces come in order of the shots' times.
 
+**First breaks of a gather.** The first-break overlay works on a gather: one receiver's traces
+are picked and judged as one record, as a shot record's are, because by reciprocity the first
+arrival moves out with the source-receiver offset the same way. The picker, the fitted model
+(fitted to this receiver's gather) and the rule are the shot record's; where a shot record's
+neighbours are the receivers along its line, a gather's are the adjacent shots along each
+source line (a trace with no source station is beside the traces on its side of the receiver,
+by offset), whatever order the gather is shown in. The offsets are the survey's positions where
+the shot files were joined to it, else their headers', in the project's unit: a file whose
+header names another length unit is converted to it exactly; a file that names none is taken
+as it is only when no other unit is named among the traces, otherwise no pick is made for its
+traces and Messages says so (units are never mixed; US survey feet are written in the gather's
+header as feet). A trace of another
+sample interval and a killed trace were left out when the gather was made (Messages names
+them). The rule's statements are about the receiver: the picks lean toward a displaced
+receiver, and a constant shift is the receiver's own static or an error common to all shots.
+Each trace is from another
+shot: shot statics (each shot's time zero, hole depth and uphole) are not removed, so a
+receiver whose shots differ in those shows it in the picks. The picks are made when the overlay
+is on, on a job (the Jobs window; Cancel stops it), and belong to the gather shown: a gather made
+again is picked again. The map's first-break filters are not made for a gather, and say so. An
+agent's `picks` and `geometry` tables name, for every trace, the shot file it was read from and
+its trace there, its source station and its shot time, so "this receiver is bad on shots A, B,
+C" can be read from them.
+
 Each file is read with its default reading, as the Files window opens it, and the files are
 not changed. Messages says what the gather came to and what it left out, naming the files:
 a file with no trace at the station, a file that cannot be read, a trace of another sample

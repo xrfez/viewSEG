@@ -20,6 +20,8 @@
 ##   shows it or not (`position` is its place in the panel, null when hidden). Trace ids are
 ##   survey-wide ids of the file shown (`firstTrace` plus the index): a derived file, such as a
 ##   receiver gather, is a file of its own with its own ids (the answer's `file` says which).
+##   A receiver gather's rows also name the file and trace each was read from (`sourceFile`,
+##   `sourceTrace`) and the shot's time (`shotTime`: UTC seconds, from the headers).
 ## - `revision` changes when any value of the table does, so pages read at different times can
 ##   be told apart.
 
@@ -30,13 +32,14 @@ import ../core/[edits, firstbreaks, geometryqc, join, mapkinds, recordqc, sessio
 const
   DefaultRows* = 200   ## the rows a page has unless asked
   MaxRows* = 2000      ## the most rows a page may have
-  PickColumns* = ["trace", "position", "srcLine", "srcPoint", "rcvLine", "rcvPoint", "offset",
-    "pickMs", "modelMs", "residualMs", "alignMs", "editShiftMs", "drawnPickMs", "drawnModelMs",
+  PickColumns* = ["trace", "position", "srcLine", "srcPoint", "rcvLine", "rcvPoint",
+    "sourceFile", "sourceTrace", "shotTime", "offset", "pickMs", "modelMs", "residualMs", "alignMs",
+    "editShiftMs", "drawnPickMs", "drawnModelMs",
     "confidence", "flags", "why"]
   GeometryColumns* = ["trace", "position", "status", "srcLine", "srcPoint", "srcIndex", "srcX",
     "srcY",
-    "rcvLine", "rcvPoint", "rcvIndex", "rcvX", "rcvY", "offset", "offsetFromPositions",
-    "positionError", "exceedsTolerance", "why"]
+    "rcvLine", "rcvPoint", "rcvIndex", "rcvX", "rcvY", "sourceFile", "sourceTrace", "shotTime",
+    "offset", "offsetFromPositions", "positionError", "exceedsTolerance", "why"]
   PickRows* = ["all", "picked", "unpicked", "skipped", "offModel", "offNeighbours", "flagged"]
   GeometryRows* = ["all", "disagree", "noPosition", "notJudged"]
   SpreadOfMad = 1.4826 ## a normal distribution's standard deviation over its MAD
@@ -66,7 +69,22 @@ type
   RecordFile* = object
     ## Which file the rows are of.
     id*, firstTrace*, record*: int
-    derived*: bool ## a derived file (a receiver gather, a correlated view): ids are its own
+    derived*: bool          ## a derived file (a receiver gather, a correlated view): ids are its own
+    gathered*: bool         ## a receiver gather: `sources` and `sourceTraces` say where each trace is from
+    sources*: seq[string]
+      ## a receiver gather: per trace of the file, the name of the file it was read from
+    sourceTraces*: seq[int] ## and its trace number there (-1: not known)
+
+const
+  GatherNote = "this is a receiver gather: one receiver's traces, each from another shot. Its " &
+    "trace ids are its own; `sourceFile` and `sourceTrace` say which shot file and trace a row " &
+    "was read from, `srcLine` and `srcPoint` its source station and `shotTime` its time (UTC " &
+    "seconds, from the headers). The traces are picked as one record by offset: shot statics " &
+    "are not removed"
+  GatherPositionWhy = "the position check does not run on a receiver gather: it compares a " &
+    "file's header positions with the survey imported for that file, and a gather's traces " &
+    "are placed by the shot files they were read from (the rows hold the positions they gave)"
+  DerivedNote = "this is a derived file (a correlated view): its trace ids are its own"
 
 func finite(x: float64): bool {.inline.} = x.classify notin {fcNan, fcInf, fcNegInf}
 
@@ -135,6 +153,15 @@ func skipWords(s: Skip): string =
   of srKilled: "killed: the picker left it out"
   of srInterval: "its sample interval differs from the record's: no pick is made"
   of srUnreadable: "its samples could not be read: no pick is made"
+  of srUnit: "its offset is in another unit than the gather's and could not be converted: " &
+    "no pick is made"
+
+func sourceCells(f: RecordFile; t: int; k: TraceKeys): array[3, JsonNode] =
+  ## `sourceFile`, `sourceTrace` and `shotTime` of file trace `t`: the first two for a receiver
+  ## gather only, the time wherever the headers give one.
+  let there = f.gathered and t in 0 ..< f.sources.len
+  [if there: %f.sources[t] else: newJNull(),
+   if there and f.sourceTraces[t] >= 0: %f.sourceTraces[t] else: newJNull(), num(k.time)]
 
 func keyAt(keys: openArray[TraceKeys]; t: int): TraceKeys =
   if t in 0 ..< keys.len: keys[t] else: initTraceKeys()
@@ -181,8 +208,10 @@ proc pickRow(b: FirstBreaks; keys: openArray[TraceKeys]; e: FileEdits; c: PickCo
   if pick.isNaN or model.isNaN: why.add "no residual"
   if not off.finite: why.add "no offset"
   let place = if i < c.positions.len and c.positions[i] >= 0: %c.positions[i] else: newJNull()
+  let src = c.file.sourceCells(t, k)
   result = %*[c.file.firstTrace + t, place, num(k.srcLine), num(k.srcPoint), num(k.rcvLine),
-    num(k.rcvPoint), num(off), num(pick), num(model), num(b.differenceMs(t)), num(align),
+    num(k.rcvPoint), src[0], src[1], src[2], num(off), num(pick), num(model), num(b.differenceMs(
+        t)), num(align),
     num(edit), (if pick.isNaN: newJNull() else: num(pick + align + edit)),
     (if model.isNaN: newJNull() else: num(model + align)),
     (if pick.isNaN: newJNull() else: num(b.confidenceOf(t))), flagsOf(b, skip, i),
@@ -204,7 +233,8 @@ proc revisionOf(b: FirstBreaks; e: FileEdits; c: PickContext): int =
 func countSkips(skips: openArray[Skip]): JsonNode =
   var n: array[Skip, int]
   for s in skips: inc n[s]
-  %*{"killed": n[srKilled], "otherInterval": n[srInterval], "unreadable": n[srUnreadable]}
+  %*{"killed": n[srKilled], "otherInterval": n[srInterval], "unreadable": n[srUnreadable],
+    "otherUnit": n[srUnit]}
 
 func picksSummary(b: FirstBreaks; skips: openArray[Skip]): JsonNode =
   ## The program's own counts under the program's names (those of `state`'s
@@ -279,12 +309,12 @@ func picksTable*(b: FirstBreaks; keys: openArray[TraceKeys]; edits: FileEdits;
   elif rows.len == 0: notes.add "offset " & $page.offset & " is past the last row (" &
     $kept.len & " rows)"
   if not b.hasModel: notes.add b.modelNote
-  if ctx.file.derived: notes.add "this is a derived file (a receiver gather or a " &
-    "correlated view): its trace ids are its own"
+  if ctx.file.gathered: notes.add GatherNote
+  elif ctx.file.derived: notes.add DerivedNote
   if b.guided != gdOwn: notes.add b.guideNote
   result = %*{"available": true, "file": {"id": ctx.file.id, "firstTrace": ctx.file.firstTrace,
-    "derived": ctx.file.derived}, "record": ctx.file.record,
-    "unit": {"time": "ms", "offset": ctx.offsetUnit},
+    "derived": ctx.file.derived, "receiverGather": ctx.file.gathered},
+    "record": ctx.file.record, "unit": {"time": "ms", "offset": ctx.offsetUnit},
     "timeBase": "pickMs, modelMs and residualMs are the record's file time; the plot draws a " &
       "pick at drawnPickMs = pickMs + alignMs + editShiftMs and the model at drawnModelMs = " &
       "modelMs + alignMs (plot time: what `screenshot` shows and its strip is in)",
@@ -308,8 +338,15 @@ func positionsOf(shown: openArray[int]; first, count: int): seq[int] =
     if t >= first and t < first + count: result[t - first] = p
 
 proc fileFacts(state: AppState; i, record: int): RecordFile =
-  RecordFile(id: int(state.sessions[i].id), firstTrace: state.sessions[i].base,
-    record: record, derived: state.sessions[i].derived)
+  let s = state.sessions[i]
+  result = RecordFile(id: int(s.id), firstTrace: s.base, record: record, derived: s.derived,
+    gathered: s.gathered)
+  if s.gathered:
+    result.sources = newSeq[string](s.len)
+    result.sourceTraces = newSeq[int](s.len)
+    for t in 0 ..< s.len:
+      result.sources[t] = s.gatherSource(t)
+      result.sourceTraces[t] = s.gatherSourceTrace(t)
 
 proc picksPart*(state: AppState; ask: TableAsk): JsonNode =
   ## `state`'s `picks`: the first breaks of the record panel `ask.panel` shows.
@@ -377,9 +414,10 @@ func geometryRow(k: TraceKeys; id, i: int; c: GeometryContext; facts: PositionFa
   let between = if c.lengths and haveSrc and haveRcv: hypot(k.rcvX - k.srcX, k.rcvY - k.srcY)
                 else: NaN
   let place = if i < c.positions.len and c.positions[i] >= 0: %c.positions[i] else: newJNull()
+  let src = c.file.sourceCells(id - c.file.firstTrace, k)
   result = %*[id, place, statusWords(k.status), num(k.srcLine), num(k.srcPoint), k.srcIndex,
     num(k.srcX), num(k.srcY), num(k.rcvLine), num(k.rcvPoint), k.rcvIndex, num(k.rcvX),
-    num(k.rcvY), num(k.offset), num(between), num(distance),
+    num(k.rcvY), src[0], src[1], src[2], num(k.offset), num(between), num(distance),
     (if distance.finite: %(distance > facts.tolerance) else: newJNull()),
     (if why.len > 0: %why.join("; ") else: newJNull())]
 
@@ -446,10 +484,13 @@ func geometryTable*(keys: openArray[TraceKeys]; traces: Slice[int]; ctx: Geometr
   elif page.limit == 0: notes.add "no rows are given unless the part is named in `parts`"
   elif rows.len == 0: notes.add "offset " & $page.offset & " is past the last row (" &
     $kept.len & " rows)"
-  if ctx.file.derived: notes.add "this is a derived file (a receiver gather or a " &
-    "correlated view): its trace ids are its own"
+  if ctx.file.gathered:
+    notes.add GatherNote
+    notes.add "the geometry is the source's position on each row and the receiver's, the same " &
+      "on every row"
+  elif ctx.file.derived: notes.add DerivedNote
   result = %*{"available": true, "file": {"id": ctx.file.id, "firstTrace": ctx.file.firstTrace,
-    "derived": ctx.file.derived}, "record": ctx.file.record,
+    "derived": ctx.file.derived, "receiverGather": ctx.file.gathered}, "record": ctx.file.record,
     "unit": {"coordinates": ctx.coordinateUnit, "offset": ctx.offsetUnit,
     "positionError": facts.unit}, "only": (if only.len == 0: "all" else: only),
     "columns": GeometryColumns, "rows": list, "summary": geometrySummary(keys, traces, facts),
@@ -482,7 +523,8 @@ proc geometryPart*(state: AppState; ask: TableAsk): JsonNode =
   var facts = PositionFacts(why: NoSurveyWhy)
   let q = state.recordQc
   let judged = q.key.file == state.sessions[i].id and q.key.gather == g and q.geometry.ready
-  if not judged:
+  if state.sessions[i].gathered: facts.why = GatherPositionWhy
+  elif not judged:
     facts.why = "the position check has not run for this record: it runs while the map shows " &
       "its filter \"" & $mfPositionOff & "\" (`state`'s map options name the command)"
   else:
@@ -510,5 +552,8 @@ proc geometryPart*(state: AppState; ask: TableAsk): JsonNode =
     ask.page)
   if result["available"].getBool:
     result["panel"] = %ask.panel
-    result["positionsFrom"] = %(if state.joinedOf(state.sessions[i].id) >= 0:
-      "the survey (the file is joined with it)" else: "the file's headers")
+    result["positionsFrom"] = %(if state.sessions[i].gathered:
+      "the shot files the traces were read from (the survey's where they were joined to it, " &
+      "else their headers)"
+    elif state.joinedOf(state.sessions[i].id) >= 0: "the survey (the file is joined with it)"
+    else: "the file's headers")

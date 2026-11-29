@@ -68,7 +68,7 @@ proc stripShot*(state: AppState; fe: Frontend; arguments: string;
   if not layer.display.breakShowPicks:
     return textResult("the overlay does not draw the picks (display breakShowPicks is false)",
       isError = true)
-  if state.sessions[i].derived:
+  if not state.sessions[i].findsFirstBreaks:
     return textResult("panel " & $panel & " shows a derived file: the overlay draws no picks " &
       "on it", isError = true)
   if state.breaksIndex(k) < 0:

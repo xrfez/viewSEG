@@ -635,6 +635,18 @@ survey) beside it. Hover it for everything else: the model's velocity or velocit
 intercept, crossover, the record's median of pick less model, the counts, and where the
 offsets came from.
 
+**On a receiver gather.** A receiver gather (Receiver gather across files) is picked and
+judged as one record, as a shot record is: the same picker, the model fitted to the picks of
+this receiver's gather, and the same rule, with the traces beside a trace taken as the
+adjacent shots along its source line (the reciprocal of a shot's receiver line) whatever order
+the gather is shown in; a trace of another sample interval and a killed trace were left out
+when the gather was made (Messages names them). The offsets are in one unit: traces whose
+files name another length unit are converted exactly; one whose file names none is taken as it
+is only when no other unit is named, else no pick is made for it (and Messages says so). Each trace is from another shot, so shot statics
+(time zero, hole depth, uphole) are not removed; the key's tooltip says so. A correlated view
+still has no first breaks, and the map's first-break filters say they are not for a receiver
+gather.
+
 **Showing one kind.** Click the key's "pick" or its "model" to hide that kind of bar and see
 the other alone; a hidden one stays in the key, dimmed with a hollow swatch and its word
 struck through, and a second click shows it again. The line joining a pick to the model is
