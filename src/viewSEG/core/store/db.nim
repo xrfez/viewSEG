@@ -446,21 +446,23 @@ proc checkHeader(path: string; appId: int32; newest: int) =
   ## Anything but a regular file (or a link to one) is refused before it is opened:
   ## opening a FIFO waits for a writer forever.
   var info = default(FileInfo)
+  var there = true
   try:
     info = getFileInfo(path)
   except OSError:
-    return # missing: SQLite creates it or reports it in its own words
-  if info.kind != pcFile or info.isSpecial: # a FIFO or a device is a special pcFile
+    there = false # missing: judged by its side files as an empty one is
+  if there and (info.kind != pcFile or info.isSpecial): # a FIFO is a special pcFile
     raise storeError(StoreCantOpen, "not a regular file")
-  var f: File
-  if not system.open(f, path, fmRead):
-    return # unreadable: SQLite reports it in its own words
   var head: array[108, byte]
   var got = 0
-  try:
-    got = f.readBuffer(addr head[0], head.len)
-  finally:
-    f.close()
+  if there:
+    var f: File
+    if not system.open(f, path, fmRead):
+      return # unreadable: SQLite reports it in its own words
+    try:
+      got = f.readBuffer(addr head[0], head.len)
+    finally:
+      f.close()
   if got > 0:
     const Magic = "SQLite format 3\0"
     var sqlite = got >= head.len
@@ -481,8 +483,8 @@ proc checkHeader(path: string; appId: int32; newest: int) =
       let side = sideFile(path & ext)
       if side.there and not side.empty:
         raise storeError(0, "this is not a database of this program, or one it " &
-          "never finished creating (the file is empty and its " & ext & " file holds " &
-          "data); it is left as it is")
+          "never finished creating (the file is missing or empty and its " & ext &
+          " file holds data); it is left as it is")
 
 proc claim(db: Database; appId: int32; newest: int) =
   ## Writes the application id into a file that has none (a new or empty one), in a

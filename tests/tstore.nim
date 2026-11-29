@@ -26,7 +26,8 @@
 ## called, "foreign_hot: ..."; with `checkHeader` taking a main file with bytes and
 ## id 0, "foreign_wal_first: ... was touched", and with `vet` also taking id 0 with
 ## a schema version, a file of version 1 opens with step 1 skipped ("foreign_no_id");
-## with
+## with `checkHeader` passing a missing main file at once, "... an empty or missing
+## file beside its -wal opened"; with
 ## the id written after the write-ahead log is on, the header of a new file holds no
 ## id ("id_before_wal") and an older file of ours is refused as foreign
 ## (`migrate_from_older`); with the read-only check of `open` removed,
@@ -472,17 +473,22 @@ proc main*() =
       # an empty main file beside another program's -wal (SQLite would delete it) or
       # beside a -journal that holds bytes
       let walBytes = rawBytes(dir / ("wfirsttrue" & $dmReadWrite & ".db-wal"))
-      for side in ["-wal", "-journal"]:
-        let p = dir / ("emptymain" & side & ".db")
-        writeFile(p, "")
-        writeFile(p & side, walBytes)
-        let before = snapshot(p)
-        for m in [dmReadWrite, dmReadOnly]:
-          let mode = m
-          let e = raisesStore(proc () = discard open(p, AppId, Steps, mode))
-          doAssert e != nil, "foreign_wal_first: an empty file beside its " & side & " opened"
-          doAssert snapshot(p) == before and not fileExists(p & "-shm"),
-            "foreign_wal_first: an empty file's " & side & " was touched"
+      # and a missing main file beside them, which a read-write open would create
+      for missing in [false, true]:
+        for side in ["-wal", "-journal"]:
+          let p = dir / ("emptymain" & $missing & side & ".db")
+          if not missing:
+            writeFile(p, "")
+          writeFile(p & side, walBytes)
+          let before = snapshot(p)
+          for m in [dmReadWrite, dmReadOnly]:
+            let mode = m
+            let e = raisesStore(proc () = discard open(p, AppId, Steps, mode))
+            doAssert e != nil, "foreign_wal_first: an empty or missing file beside its " &
+              side & " opened"
+            doAssert snapshot(p) == before and not fileExists(p & "-shm"),
+              "foreign_wal_first: the " & side & " of an empty or missing file was touched"
+            doAssert fileExists(p) != missing, "foreign_wal_first: the missing file was made"
     block foreign_no_id:
       # a main file with a page, no id and no tables is never ours (a file of ours
       # with bytes has its id), whatever its journal mode and schema version: with
