@@ -48,7 +48,9 @@ proc imports(text: string): seq[string] =
       inList = false
       continue
     for part in body.multiReplace(("[", ","), ("]", ","), ("\"", "")).split(','):
-      let name = part.strip
+      # `x as y`, `x except y`, `x / y` and `pkg/x` name the same module as `x`
+      var name = part.split(" as ")[0].split(" except ")[0].replace(" ", "")
+      if name.startsWith("pkg/"): name = name[4..^1]
       if name.len > 0: result.add name
     inList = line.endsWith(",") or ('[' in line and ']' notin line)
 
@@ -150,6 +152,10 @@ proc main*() =
     doAssert projUsers("core/surveycrs.nim", "import std/os, nimProjStatic/[crs, context]\n").len == 1
     doAssert projUsers("core/coords.nim", "import nimProjStatic\nimport nimProjStatic/crs\n").len == 0
     doAssert projUsers("view/x.nim", "import ../core/coords\n").len == 0
+    doAssert projUsers("view/x.nim", "import nimProjStatic as nps\n").len == 1
+    doAssert projUsers("view/x.nim", "import nimProjStatic / transform\n").len == 1
+    doAssert projUsers("view/x.nim", "import nimProjStatic except Coord\n").len == 1
+    doAssert projUsers("view/x.nim", "import pkg/nimProjStatic\n").len == 1
 
   block ssdatCheckerCatchesViolations:
     doAssert ssdatUsers("view/x.nim", "import parseSSDAT\n").len == 1

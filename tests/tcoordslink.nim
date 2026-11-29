@@ -5,12 +5,14 @@
 ## worker thread does the same with a context of its own (a context belongs to
 ## the thread that made it).
 ##
-## Not on Windows: nimProjStatic is built for Windows only with zig
+## Not on Windows: nimProjStatic is built for Windows only with zig.
 
 import std/strutils
 import nimProjStatic
 import nimProjStatic/private/sqlitecheck
 import ../src/viewSEG/core/coords
+
+proc sqlite3_compileoption_used(name: cstring): cint {.importc, cdecl.}
 
 type Answer = tuple[utm, texas: Coord, line: string]
 
@@ -42,6 +44,7 @@ proc main*() =
   block viewSegSqliteSuitsProj:
     doAssert HaveCoords
     doAssert sqliteProblem() == "", sqliteProblem()
+    doAssert sqlite3_compileoption_used("DQS=0") == 1, "not viewSEG's own SQLite"
 
   block publishedValues:
     check compute()

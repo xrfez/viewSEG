@@ -1,9 +1,10 @@
 ## The coordinate library's seam: the one module that imports nimProjStatic (PROJ
 ## and the EPSG database, compiled in). No library type is exported from here.
 ##
-## The library is in the build on Linux, and on Windows when zig compiles it
-## (`nim winRelease`); `-d:noCoords` leaves it out anywhere. Other builds, such as
-## MinGW's gcc, get the stub: `HaveCoords` is false and every proc raises
+## The library is in Linux builds made with gcc and in Windows builds made with zig
+## (`nim winRelease`). A Linux build made with zig has none, because the library's
+## C++ parts are built against another C++ runtime. `-d:noCoords` leaves it out
+## anywhere. Other builds get the stub: `HaveCoords` is false and every proc raises
 ## `CoordError`.
 ##
 ## It uses the SQLite compiled in `core/store/sqlite` (`-d:nimProjStaticExternalSqlite`,
@@ -11,7 +12,7 @@
 ## coordinate library always links that SQLite too, once.
 
 const HaveCoords* = not defined(noCoords) and
-  (defined(linux) or (defined(windows) and defined(zigcc)))
+  ((defined(linux) and not defined(zigcc)) or (defined(windows) and defined(zigcc)))
   ## Whether this build has the coordinate library.
 
 type CoordError* = object of CatchableError
