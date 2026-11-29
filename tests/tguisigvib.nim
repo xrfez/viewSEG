@@ -18,7 +18,8 @@
 ##   line says why), only a `.vib` has the accelerometer set and the weights;
 ## - Reset options (in the wheel) on a `.dat`'s window leaves no drive level and no 100 %
 ##   force typed;
-## - the 100 % force box grows with a long number typed in it (uismall-counts.png).
+## - the 100 % force box grows with a long number typed in it (uismall-counts.png): a small
+##   one, as the box shows the number applied (nine digits, so a long run of decimals).
 ##
 ## With `VIEWSEG_SCREENSHOTS` set, a picture of each step is saved there (synthetic files only).
 ##
@@ -101,7 +102,13 @@ proc steps(file: string; tmp: string; list: seq[Step]; browse = "") =
       failed = (if at < list.len: "step \"" & list[at].name & "\" did not finish; marks " &
         $[f.markOf("new plot 1.polarity"), f.markOf("new plot 1.fleet header"), f.markOf(
             "new plot 1.wheel"), f.markOf("new plot 1.controller"), f.markOf("new plot 1.reverse"),
-          f.markOf("new plot 1.roles popover"), f.markOf("new plot 1.polarity GF")] else: "end")
+          f.markOf("new plot 1.roles popover"), f.markOf("new plot 1.polarity GF")] &
+        (if f.core.plots.len > 0:
+          "; force target " & $f.markOf("new plot 1.force target") & ", waiting " &
+          $f.core.plots[0].waiting & ", typed " & $f.core.plots[0].params.forceHundredPct &
+          ", applied " & $f.core.plots[0].result.qc.hundredPct & ", problem \"" &
+          f.core.plots[0].result.hundredProblem & "\" / \"" & f.core.plots[0].result.problem &
+          "\"" else: "") else: "end")
       f.stop()
   let code = run(RunOptions(windowSize: (1500, 1000), theme: forceDark,
     userThemeDir: some(tmp / "no-user-themes"), indexCacheDir: some(tmp / "cache"),
@@ -200,14 +207,16 @@ proc main*() =
         (q.forceHundredPct, q.forceHundredUnit) = (5000.0, "counts")
         f.apply Command(kind: ckPlotDisplay, plot: f.core.plots[0].id, plotParams: q)
       do:
-        f.shown(W & ".force target") and f.core.plots[0].params.forceHundredPct == 5000.0
+        f.shown(W & ".force target") and f.core.plots[0].params.forceHundredPct == 5000.0 and
+          not f.core.plots[0].waiting # the short number is applied before the long one
       list.step "a long 100 % force is typed":
         shortBox = f.markOf(W & ".force target").size.x
         var q = f.core.plots[0].params
-        (q.forceHundredPct, q.forceHundredUnit) = (123456789.123456, "counts")
+        (q.forceHundredPct, q.forceHundredUnit) = (1.23456789123e-7, "counts")
         f.apply Command(kind: ckPlotDisplay, plot: f.core.plots[0].id, plotParams: q)
       do:
-        f.markOf(W & ".force target").size.x > shortBox
+        f.markOf(W & ".force target").size.x > shortBox and
+          not f.core.plots[0].waiting
       list.step "the long number fits its box":
         let w = f.markOf(W & ".force target").size.x
         doAssert w > shortBox + 20, "the 100 % force box did not grow: " & $shortBox & " -> " & $w
