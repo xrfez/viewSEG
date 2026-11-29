@@ -106,7 +106,8 @@ type
 
   GatherTrace = object
     keys: TraceKeys
-    renamed: bool ## taken by its kind of sensor, its component number not the asked one
+    renamed: bool  ## taken by its kind of sensor, its component number not the asked one
+    byNumber: bool ## a SEG-D trace taken by its number alone, its sensor not stated
     samples: seq[float32]
 
   SensorFamily* = enum
@@ -126,6 +127,9 @@ type
     ## The traces at the station of one file that are not the sensor asked for.
     kinds: set[ComponentKind] ## known kinds, the asked kind known too and another
     numbers: set[uint8]       ## other numbers of the asked format, a kind not known
+    segd: bool                ## SEG-D, its kind not known, the asked kind known
+    askedSegd: bool           ## SEG-D, its kind known, the asked kind not
+    notStated: bool           ## its kind not known, the ask of no format
     across: bool              ## its kind not known, of another format
     askedAcross: bool         ## its kind known, the asked kind not, of another format
     unstated: bool            ## no component and no kind stated
@@ -161,6 +165,7 @@ type
     others: seq[string]     ## sentences of the files left out for another reason
     padded, cut, mismatched, notAdded, shifted, lostEnds, killed, twice: int
     renamed: int            ## traces taken by their kind, numbered otherwise than the ask
+    byNumber: int           ## SEG-D traces taken by their number alone, no sensor stated
     capped: string
     maxTraces: int
     maxBytes: int64
@@ -207,6 +212,9 @@ func sensorsMatch*(a, b: TraceSensor): bool =
   ##   kinds never match, whatever their numbers say.
   ## - Either kind not known: the same family and the same component number; never across
   ##   families, and never with a sensor not given (`sfNotGiven`).
+  ## - SEG-D with exactly one kind known: never. Its number is a group index in Rev 3 and a
+  ##   sensor type before, so it says nothing against a known kind; with neither known, the
+  ##   number is all there is (the sentence says so).
   ## - A trace that states no component (0, no kind) matches only another that states none,
   ##   of its own family.
   ##
@@ -214,12 +222,15 @@ func sensorsMatch*(a, b: TraceSensor): bool =
   if a.kind != ckOther and b.kind != ckOther: a.kind == b.kind
   else:
     a.family == b.family and a.family != sfNotGiven and a.component == b.component and
-      (a.component != 0 or a.kind == b.kind)
+      (a.kind == b.kind or a.family != sfSegd and a.component != 0)
 
 func note(u: var Unmatched; s, asked: TraceSensor) =
   ## Adds why a trace of sensor `s` at the station is not `asked` (`sensorsMatch` is false).
   if s.kind != ckOther and asked.kind != ckOther: u.kinds.incl s.kind
   elif s.kind == ckOther and s.component == 0: u.unstated = true
+  elif asked.family == sfNotGiven: u.notStated = true
+  elif s.family == sfSegd and asked.family == sfSegd and s.kind != asked.kind:
+    if s.kind == ckOther: u.segd = true else: u.askedSegd = true
   elif s.family == asked.family: u.numbers.incl uint8(s.component)
   elif s.kind == ckOther: u.across = true
   else: u.askedAcross = true
@@ -232,14 +243,20 @@ func wordList[T](xs: set[T]): string =
     if n > 1: result.add (if n == card(xs): " and " else: ", ")
     result.add $x
 
+const SegdNumber = "a SEG-D component number alone, a group index in Rev 3 and a sensor " &
+  "type before, cannot be matched"
+
 func text(u: Unmatched; asked: TraceSensor): string =
   ## Why a file's traces at the station are not taken, from all of them; "" when none is there.
   if u.kinds != {}: "it has " & wordList(u.kinds) & ", not the " & $asked.kind & " asked for"
   elif u.numbers != {}:
     "it has component " & wordList(u.numbers) & ", not the one asked for"
+  elif u.segd: "its sensor is not stated, and " & SegdNumber
+  elif u.askedSegd: "the asked trace's sensor is not stated, and " & SegdNumber
   elif u.across: "its sensor is not stated and cannot be matched across formats"
   elif u.askedAcross:
     "the asked trace's sensor is not stated and cannot be matched across formats"
+  elif u.notStated: "its sensor is not stated"
   elif u.unstated: "its traces state no component"
   else: ""
 
@@ -301,7 +318,9 @@ proc readStation(it: ItemContext; a: ptr GatherItems; k: int): GatherPart {.nimc
               else:
                 at.add t + j
                 result.traces.add GatherTrace(keys: key,
-                  renamed: component != AnyComponent and own.component != component)
+                  renamed: component != AnyComponent and own.component != component,
+                  byNumber: component != AnyComponent and own.family == sfSegd and
+                    own.kind == ckOther and own.component != 0)
           t += m
         result.elsewhere = unmatched.text(ask.sensor)
         var bytes = 0'i64
@@ -360,7 +379,7 @@ proc add(c: var Collected; path: string; part: sink GatherPart) =
     inc c.unreadable
     c.others.add path.extractFilename & " (" & part.skip & ")"
   else:
-    c.killed += part.killed
+    if part.traces.len > 0: c.killed += part.killed # a file with only killed ones is named
     if part.traces.len == 0 and part.killed > 0:
       c.others.add path.extractFilename & " (its traces at the station are killed)"
     elif part.traces.len == 0 and part.elsewhere.len > 0:
@@ -417,6 +436,7 @@ proc add(c: var Collected; path: string; part: sink GatherPart) =
               order: c.rows.len)
             inc added
             if t.renamed: inc c.renamed
+            if t.byNumber: inc c.byNumber
       if added > 0: c.paths.add path
 
 func sentence(c: Collected; ask: GatherAsk; kept, listed: int): string =
@@ -450,6 +470,10 @@ func sentence(c: Collected; ask: GatherAsk; kept, listed: int): string =
     result.add " " & plural(c.renamed, "trace") & (if one: " was" else: " were") &
       " taken as the " & $kind & " asked for by the kind of sensor alone: " &
       (if one: "its" else: "their") & " component number is not " & $ask.component & "."
+  if c.byNumber > 0:
+    result.add " " & plural(c.byNumber, "SEG-D trace") &
+      (if c.byNumber == 1: " was taken by number, its" else: " were taken by number, their") &
+      " sensor not stated."
   if c.padded > 0 or c.cut > 0:
     result.add " The gather has " & plural(c.length, "sample") & " per trace, as the first " &
       "file has:"

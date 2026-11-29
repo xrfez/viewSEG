@@ -1935,8 +1935,10 @@ kind of sensor (a SEG-D sensor type, a SEG-Y trace identification code: hydropho
 vertical, inline or crossline), the kind decides, in SEG-Y, SEG-D or both, whatever the
 component numbers; Messages says how many traces were taken by their kind under another
 number. Where they do not, a trace is taken only when it has the same component number in the
-same format (a SEG-D group index or a survey's ordinal means nothing in another format). A
-file left out for this is named with the components it does have.
+same format (a SEG-D group index or a survey's ordinal means nothing in another format). In
+SEG-D the number is a group index in Rev 3 and a sensor type before, so it is matched only
+when neither trace names its sensor, and Messages says how many traces were taken by number.
+A file left out for this is named with the components it does have.
 
 The gather is made in memory by a job in the Jobs window (Cancel stops it) and is temporary
 and read-only: no file is written, its traces cannot be killed, reversed, filtered or moved,

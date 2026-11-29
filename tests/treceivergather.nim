@@ -31,7 +31,9 @@
 ##   one component (`sensorsMatch`, checked over every pair of a small set): two known kinds
 ##   decide alone, in one format or two (a Rev 2 vertical asked takes a Rev 3 vertical of
 ##   group index 3, and no Rev 3 inline of group index 2); a kind not known matches only the
-##   same number in the same format (a SEG-Y survey ordinal takes no SEG-D trace); a trace
+##   same number in the same format (a SEG-Y survey ordinal takes no SEG-D trace), and in
+##   SEG-D only with neither kind known (a group index 2 takes no Rev 2 vertical, a Rev 2
+##   accelerometer no Rev 3 inline of group 6; the sentence counts those taken by number); a trace
 ##   that states no component is taken only for one that states none, or for "any
 ##   component". An ask that names no trace is refused with a number alone, and with a kind
 ##   takes that kind only. Each file at the station that is not taken is named with why, from
@@ -47,7 +49,11 @@
 ## only the first trace's reason kept, "d-mixed.sgd" said its traces state no component; with
 ## a killed file counted as having none, "its traces at the station are killed" was not said;
 ## with a trace that states nothing matching a known kind of its number, the pairs check
-## failed. With a SEG-D group index 2 paired with a SEG-Y vertical, "sensorPairing" took the
+## failed; with a SEG-D number matched against one known kind, the Rev 2 accelerometer's
+## gather took the Rev 3 inline of group 6 (and the pairs check failed); with no wording for
+## an ask of no format, "a-group2.sgd" was said to be of another format; with a file whose
+## traces are all killed counted among the killed too, "killed trace" was said twice. With a
+## SEG-D group index 2 paired with a SEG-Y vertical, "sensorPairing" took the
 ## inline trace in; with the sensor numbers of the two formats not tied, the SEG-Y trace's gather
 ## held 6 SEG-Y traces and no SEG-D one ("6 files have no trace at the station"); with the
 ## project-survey update not told apart, "surveyUpdating" found the loading sentence; with the
@@ -240,7 +246,8 @@ proc gatherOf(st: var AppState; dir, shown: string; component: int;
 proc sensorRules() =
   ## `sensorsMatch` over every pair of a small set of sensors: it is symmetric, two known
   ## and different kinds never match, a kind not known never matches across families or
-  ## with a sensor not given, and a trace that states nothing matches only its like.
+  ## with a sensor not given, a SEG-D number (a group index or a sensor type) never matches
+  ## with one kind known, and a trace that states nothing matches only its like.
   var all: seq[TraceSensor] = @[]
   for f in SensorFamily:
     for k in ComponentKind:
@@ -256,6 +263,8 @@ proc sensorRules() =
       if (a.kind == ckOther or b.kind == ckOther) and
           (a.family != b.family or a.family == sfNotGiven):
         doAssert not m, "a kind not known matched across families: " & pair
+      if a.family == sfSegd and b.family == sfSegd and (a.kind == ckOther) != (b.kind == ckOther):
+        doAssert not m, "a SEG-D number matched with one kind known: " & pair
       if a.kind == ckOther and a.component == 0 and m:
         doAssert b.kind == ckOther and b.component == 0 and b.family == a.family,
           "a trace that states nothing matched " & pair
@@ -707,6 +716,43 @@ proc main*() =
       doAssert st.sessions[0].len == 2 and "1 file listed twice was read once" in st.lastSaid,
         $st.sessions[0].len & ": " & st.lastSaid
 
+    block segdNumbers:
+      # a SEG-D component number is a group index in Rev 3 and a sensor type before: with
+      # one of the two kinds known it matches nothing; with neither known it is all there is,
+      # and the sentence says so
+      let d10 = fx.dir / "segdnumbers"
+      createDir(d10)
+      let group2 = d10 / "a-group2.sgd"
+      sensorsFile(group2, 15.0, [(2, 0)]) # Rev 3: group index 2, sensor not stated
+      sensorsFile(d10 / "b-rev2-vert.sgd", 16.0, [(0, 2)]) # Rev 2: sensor type 2, a vertical
+      sensorsFile(d10 / "c-group2.sgd", 17.0, [(2, 0)])
+      let accel = d10 / "d-rev2-accel.sgd"
+      sensorsFile(accel, 18.0, [(0, 6)]) # Rev 2: sensor type 6, a vertical accelerometer
+      sensorsFile(d10 / "e-group6-inline.sgd", 19.0, [(6, 3)]) # Rev 3: group 6, an inline
+      let asked = sensorAt(group2, 0)
+      doAssert asked == TraceSensor(family: sfSegd, component: 2), $asked
+      var said = st.gatherOf(d10, group2, 2, asked)
+      doAssert st.sessions[0].gathered and st.sessions[0].len == 2, said
+      doAssert d10 / "b-rev2-vert.sgd" notin st.sessions[0].gatherSources, said
+      doAssert "b-rev2-vert.sgd (at the station the asked trace's sensor is not stated, and " &
+        "a SEG-D component number alone, a group index in Rev 3" in said, said
+      doAssert "2 SEG-D traces were taken by number, their sensor not stated." in said, said
+      let accelerometer = sensorAt(accel, 0)
+      doAssert accelerometer == TraceSensor(family: sfSegd, component: 6), $accelerometer
+      said = st.gatherOf(d10, accel, 6, accelerometer)
+      doAssert st.sessions[0].gathered and st.sessions[0].len == 1 and
+        st.sessions[0].gatherSource(0) == accel, said
+      doAssert "e-group6-inline.sgd (at the station the asked trace's sensor is not stated" in
+        said, said
+      doAssert "1 SEG-D trace was taken by number, its sensor not stated." in said, said
+      # an agent's ask of a kind: a trace whose sensor is not stated is said to be so
+      said = st.gatherOf(d10, group2, 2, TraceSensor(kind: ckVertical))
+      doAssert st.sessions[0].len == 1 and st.sessions[0].gatherSource(0) == d10 /
+        "b-rev2-vert.sgd", said
+      doAssert "a-group2.sgd (at the station its sensor is not stated)" in said, said
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: paths[0])
+      doAssert st.settle(st.sessions.len == 1 and not st.sessions[0].gathered)
+
     block killed:
       st.apply Command(kind: ckBrowse, paths: @[dir])
       doAssert st.settle(not st.fileList.scanning and st.fileList.folder == dir)
@@ -717,8 +763,9 @@ proc main*() =
       st.ask()
       doAssert st.settle(st.jobs.active.len == 0 and st.sessions.len == 1 and
         st.sessions[0].gathered), st.lastSaid
+      # (its one trace at the station is killed: the file is named, once)
       doAssert st.sessions[0].len == 4 and paths[0] notin st.sessions[0].gatherSources and
-        "1 killed trace left out" in st.lastSaid, st.lastSaid
+        "killed trace" notin st.lastSaid, st.lastSaid
       doAssert "a-shot1.sgy (its traces at the station are killed)" in st.lastSaid and
         "1 file has no trace at the station" in st.lastSaid, st.lastSaid
 
