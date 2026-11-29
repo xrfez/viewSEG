@@ -37,13 +37,14 @@ proc tempFolder(name: string): string =
   createDir(result)
 
 when defined(posix):
-  proc lockedHere(path: string): bool =
-    ## Whether this process holds a lock on the lock bytes of the database `path`.
+  proc lockedHere(path: string; start = 0x4000_0000; len = 512): bool =
+    ## Whether this process holds a lock on the bytes `start` ..< `start + len` of `path` (by
+    ## default the lock bytes of a database's main file; the shared memory file's are at 128).
     let pid = posix.fork()
     if pid == 0:
       let fd = posix.open(path.cstring, posix.O_RDWR)
       var fl = posix.Tflock(l_type: cshort(posix.F_WRLCK), l_whence: cshort(posix.SEEK_SET),
-        l_start: posix.Off(0x4000_0000), l_len: posix.Off(512))
+        l_start: posix.Off(start), l_len: posix.Off(len))
       let rc = posix.fcntl(fd, posix.F_GETLK, addr fl)
       posix.exitnow(if rc == 0 and fl.l_type != cshort(posix.F_UNLCK): 0 else: 1)
     var status: cint = 0
@@ -118,6 +119,23 @@ proc main*() =
         let hard = dir / "hard.dat"
         createHardlink(main, hard)
         refusedEverywhere("hard link", hard, other)
+        # the side files too: opening and closing any descriptor of the shared memory
+        # file drops SQLite's locks on it
+        let shmLink = dir / "shmlink.dat"
+        createSymlink(main & "-shm", shmLink)
+        refusedEverywhere("link to -shm", shmLink, other)
+        let walHard = dir / "walhard.dat"
+        createHardlink(main & "-wal", walHard)
+        refusedEverywhere("hard link to -wal", walHard, other)
+        let shmHard = dir / "shmhard.dat"
+        createHardlink(main & "-shm", shmHard)
+        refusedEverywhere("hard link to -shm", shmHard, other)
+        # a link to a database that is not open leads to a database name
+        var closed = open(dir / "closed.vsdb", AppId, Steps)
+        closed.close()
+        let closedLink = dir / "closedlink.dat"
+        createSymlink(dir / "closed.vsdb", closedLink)
+        refusedEverywhere("link to a closed database", closedLink, other)
 
     block listing:
       var capped = false
@@ -168,14 +186,17 @@ proc main*() =
 
     when defined(posix):
       doAssert lockedHere(main), "the lock was lost to a refused call"
+      doAssert lockedHere(main & "-shm", 128, 1), "the shared memory lock was lost to a refused call"
     doAssert getFileInfo(main).size == before.size, "the main file changed"
 
     d.close()
     when defined(posix):
-      # no database open on the file now: the other name is no database file's
+      # no database open on the file now: a hard link has no database name, and is no
+      # open database's file; a link to the name is still refused by what it leads to
       var f: File
-      doAssert fs.open(f, dir / "alias.dat"), "link: still refused after the close"
+      doAssert fs.open(f, dir / "hard.dat"), "hard link: still refused after the close"
       f.close()
+      refused "link after the close": discard fs.open(f, dir / "alias.dat")
   finally:
     removeDir(dir)
   echo "tfsguard: ok"

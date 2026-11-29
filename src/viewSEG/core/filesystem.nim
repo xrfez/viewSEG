@@ -118,7 +118,15 @@ func hasDbName*(path: string): bool =
       return true
 
 proc isDbFile(path: string): bool {.raises: [].} =
+  ## By name; by the name a link leads to (a database that is not open too); and
+  ## by file identity, through the store's check. Looks at files only (`lstat`,
+  ## `realpath`, `stat`), never opens one.
   result = hasDbName(path)
+  if not result:
+    try:
+      if os.symlinkExists(path): result = hasDbName(os.expandFilename(path))
+    except OSError:
+      discard # it does not resolve: judged as before
   if not result:
     let check = cast[StoreCheck](storeCheck.load(moRelaxed))
     result = check != nil and check(path)
@@ -272,11 +280,11 @@ proc open*(_: FileSystem; f: var File; path: string; mode = fmRead): bool {.
     raises: [IOError].} =
   ## `open(File)`: false when it cannot be opened, the drive failing too. Raises
   ## `IOError` for a database file (see `fs.refuseDbFile`).
-  refuse(path)
   try:
     enter(foOpen, path)
   except OSError:
     return false
+  refuse(path)
   open(f, path, mode)
 
 proc readBuffer*(_: FileSystem; f: File; path: string; buffer: pointer; len: Natural): int {.
@@ -290,9 +298,12 @@ proc readBuffer*(_: FileSystem; f: File; path: string; buffer: pointer; len: Nat
 
 proc readFile*(_: FileSystem; path: string): string {.raises: [IOError].} =
   ## `os.readFile`. Raises `IOError` for a database file.
-  refuse(path)
   try:
     enter(foOpen, path)
+  except OSError as e:
+    raise newException(IOError, e.msg)
+  refuse(path)
+  try:
     enter(foRead, path)
   except OSError as e:
     raise newException(IOError, e.msg)
@@ -378,11 +389,11 @@ proc tryRemoveDir*(_: FileSystem; dir: string): bool {.raises: [].} =
 proc tryRemoveFile*(_: FileSystem; path: string): bool {.raises: [].} =
   ## `os.tryRemoveFile`: false when the file stays (the drive failing too, or a
   ## database file, which is never removed here).
-  if isDbFile(path): return false
   try:
     enter(foWrite, path)
   except OSError:
     return false
+  if isDbFile(path): return false
   when defined(windows):
     # a file another program has open stays until it lets go (see `moveFile`):
     # tried again on access denied, sharing and lock violations only
@@ -462,11 +473,11 @@ proc lockFile*(_: FileSystem; path: string; wait: Duration): FileLock {.raises: 
   ## by then, or the drive fails. The system lets it go when the program
   ## ends, however it ends. Let it go with `unlock`. A database file is never
   ## locked here (`failure` says so).
-  if isDbFile(path): return FileLock(failure: refusal(path))
   try:
     enter(foOpen, path)
   except OSError as e:
     return FileLock(failure: e.msg)
+  if isDbFile(path): return FileLock(failure: refusal(path))
   let deadline = getMonoTime() + wait
   when defined(windows):
     let name = newWideCString(path)

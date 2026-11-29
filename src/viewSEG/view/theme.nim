@@ -32,6 +32,7 @@ import std/[algorithm, math, os, parseutils, strutils, times]
 when defined(posix):
   from std/posix import Stat, stat, S_ISREG
 import ../core/geometry
+from ../core/filesystem import fs, refuseDbFile
 
 type
   ThemeMode* = enum
@@ -1082,6 +1083,7 @@ proc readThemeFile(path: string; text: var string): string =
   result = ""
   text = ""
   try:
+    fs.refuseDbFile(path) # a database file is never read as a theme
     when defined(posix):
       var st: Stat
       if stat(path.cstring, st) != 0:

@@ -294,7 +294,7 @@ proc replaceFile(w: var Writer; t: Task): bool {.discardable.} =
     let why = getCurrentExceptionMsg()
     try:
       fs.removeFile(tmp)
-    except OSError:
+    except OSError, IOError:
       discard
     var msg = "Could not save " & t.what & " in " & t.path & ": " & why
     if t.failNote.len > 0:
@@ -348,7 +348,7 @@ proc pruneDir(w: var Writer; t: Task) =
   for i in 0 ..< names.len - t.keep:
     try:
       fs.removeFile(names[i])
-    except OSError:
+    except OSError, IOError:
       w.warn("Could not remove the old file " & names[i] & ": " & getCurrentExceptionMsg())
 
 proc removeFor(w: var Writer; t: Task) =
@@ -367,7 +367,7 @@ proc removeFor(w: var Writer; t: Task) =
   try:
     if fs.fileExists(t.path): fs.removeFile(t.path)
     if t.done.len > 0: w.say(sevInfo, t.done)
-  except OSError:
+  except OSError, IOError:
     w.warn("Could not remove " & t.what & " (" & t.path & "): " & getCurrentExceptionMsg())
 
 proc treatOne(w: var Writer; t: Task): bool =
@@ -408,7 +408,7 @@ proc treatOne(w: var Writer; t: Task): bool =
     try:
       fs.removeFile(t.path)
       w.written[t.path] = (NoDoc, EditLists(), TreatAs())
-    except OSError:
+    except OSError, IOError:
       w.warn("Could not remove " & t.what & " (" & t.path & "): " & getCurrentExceptionMsg())
     return
   var x = Task(kind: tkReplace, path: t.path, memory: rec, render: true, what: t.what)
@@ -445,7 +445,7 @@ proc sweepDir(w: var Writer; t: Task) =
           if fs.getLastModificationTime(path) < t.before:
             fs.removeFile(path)
             inc removed
-        except OSError:
+        except OSError, IOError:
           w.warn("Could not remove the temporary file " & path & " a write cut short left: " &
             getCurrentExceptionMsg())
   except OSError:

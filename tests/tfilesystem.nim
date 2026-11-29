@@ -42,8 +42,9 @@ const
     ("remote/server.nim", "dirExists createDir setFilePermissions",
       "the agents' socket folder, on the thread that makes the socket"),
     ("remote/client.nim", "writeFile", "`--mcp-call --png`: a process of its own, no window"),
-    ("view/theme.nim", "dirExists walkDir getFileInfo readBuffer",
-      "theme files (64 KiB at most): at start, and when chosen and changed since"),
+    ("view/theme.nim", "dirExists walkDir getFileInfo readBuffer open",
+      "theme files (64 KiB at most): at start, and when chosen and changed since; a database " &
+      "file is refused first (`fs.refuseDbFile`)"),
     ("ui/imgui/app.nim", "fileExists createDir writeFile",
       "the theme chosen; the start-up failure's log, before any window"),
     ("ui/imgui/fonts.nim", "fileExists readFile", "the bundled fonts, at start"),
@@ -54,9 +55,9 @@ const
     ("platform/trayhost.nim", "getFileInfo",
       "the session bus's socket in $XDG_RUNTIME_DIR, a local in-memory folder"),
     ("core/store/db.nim", "expandFilename fileExists getFileInfo readBuffer readFile " &
-      "symlinkExists tryRemoveFile",
-      "the database layer looks at its own files by stat and opens none through `fs`, " &
-      "which refuses them")]
+      "symlinkExists tryRemoveFile open",
+      "the database layer looks at its own files by stat; it opens the header of a lone " &
+      "journal and reserves a backup name itself, which `fs` would refuse")]
     ## every call past the seam the program makes, and why it may: each on
     ## the program's own folders, or on a thread of its own
   UiThread = ["core/state.nim", "remote/", "view/", "ui/"]
@@ -118,6 +119,26 @@ proc callsIn(text: string; names: openArray[string]): seq[tuple[line: int; name:
       let called = qualifier.len > 0 or after.startsWith("(") or
         (after.startsWith(" ") and after.strip.len > 0 and after.strip[0] notin {'=', ':', ',', ')', ']'})
       if called: result.add (i + 1, name)
+
+proc stdOpens(text: string): seq[tuple[line: int; name: string]] =
+  ## Each std call that opens a file by name (`open(f, path)`, `system.open(f, path, mode)`,
+  ## `posix.open(path, flags)`): unqualified or qualified by a std module, with two
+  ## arguments or more. The seam's own `fs.open`, a writer's `w.open "tag"` and a one-argument
+  ## `open(x)` are not these.
+  for i, raw in toSeq(text.splitLines).pairs:
+    let line = code(raw)
+    var at = line.find("open(")
+    while at >= 0:
+      var q = at
+      while q > 0 and line[q - 1] in IdentChars + {'.'}: dec q
+      let qualifier = line[q ..< at]
+      let args = line[at + 5 .. ^1]
+      let close = args.find(')')
+      let first = if close >= 0: args[0 ..< close] else: args
+      if qualifier in ["", "system.", "syncio.", "posix."] and ',' in first:
+        let declared = line[0 ..< q].strip.endsWith("proc")
+        if not declared: result.add (i + 1, "open")
+      at = line.find("open(", at + 1)
 
 proc main*() =
 
@@ -225,7 +246,7 @@ proc main*() =
       var allowed: seq[string]
       for (file, calls, why) in PastTheSeam:
         if rel == file: allowed = calls.splitWhitespace
-      for (line, name) in callsIn(readFile(path), FsCalls):
+      for (line, name) in callsIn(readFile(path), FsCalls) & stdOpens(readFile(path)):
         if name in allowed: used.add rel & " " & name
         elif rel.startsWith("core/") or rel.startsWith("remote/"):
           found.add rel & ":" & $line & ": " & name & " (call it through `fs`)"
