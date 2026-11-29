@@ -542,7 +542,9 @@ proc panelJson(state: AppState; k: int; fe: Frontend; limit: int): JsonNode =
       var kinds = newJObject()
       for kind in RuleKind:
         if kind in m.kinds:
-          kinds[$kind] = %*{"since": m.since[kind], "sinceWords": utcWords(m.since[kind])}
+          kinds[$kind] =
+            if kind in m.everywhere: %*{"always": true, "sinceWords": "in all records"}
+            else: %*{"since": m.since[kind], "sinceWords": utcWords(m.since[kind])}
       ruled.add %*{"trace": m.trace, "kinds": kinds}
     result["ruleEdits"] = ruled
     var own = newJArray()

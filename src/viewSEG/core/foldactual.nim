@@ -391,7 +391,8 @@ func killRulesId*(rules: TraceRules): string =
     for r in rules:
       if r.kind == rkKilled:
         h = h !& hash(r.station.line) !& hash(r.station.point) !& hash(r.station.index) !&
-          hash(r.component) !& hash(r.on) !& hash(r.fromTime)
+          hash(r.component) !& hash(r.on) !& hash(r.always) !&
+          hash(r.fromTime)
     result = "|r" & $(!$h)
 
 proc actualInputs*(st: AppState): ref ActualInputs =

@@ -202,7 +202,8 @@ proc writeRule(w: var NifWriter; t: TraceRule) =
   w.ident $t.kind
   w.close
   w.value("on", t.on)
-  w.value("fromTime", t.fromTime)
+  if t.always: w.value("always", true)
+  else: w.value("fromTime", t.fromTime)
   if t.kind == rkFilter:
     w.open "place"
     w.ident $t.filter.place
@@ -802,6 +803,7 @@ proc readRule(r: var Reading; n: NifNode; rules: var TraceRules) =
         if k.kids.len == 1 and k.kids[0].kind == nkIdent: place = k.kids[0].text
         else: r.problem(k, "(place) needs a word")
       of "on": r.flag(k, rule.on)
+      of "always": r.flag(k, rule.always)
       of "fromTime":
         if finiteNumber(k, rule.fromTime) and keptTime(rule.fromTime): hasFrom = true
         else: r.problem(k, "(fromTime) needs a time" & TimeBounds)
@@ -809,7 +811,7 @@ proc readRule(r: var Reading; n: NifNode; rules: var TraceRules) =
         spec = readProcessing(k, "project", Processing(), r.problems)
         hasSpec = true
       else: discard
-  if bad or not hasLine or not hasPoint or not hasComponent or not hasFrom or
+  if bad or not hasLine or not hasPoint or not hasComponent or not (hasFrom or rule.always) or
       not wordOf(kind, rule.kind):
     r.problem(n, "a trace rule is left out")
     return

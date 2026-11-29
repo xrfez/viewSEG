@@ -9,6 +9,15 @@
 ## forgotten, refused when it does not fit), a time no record can have refused everywhere, and
 ## the status words.
 ##
+## An `always` rule (no start) holds in every record, a trace with no time included; a dated
+## entry later overrides it; it is written to the project and read back, an old project reads
+## as before, and the command refuses it with no station and forgets it.
+##
+## Seen to fail (the all-records rule): with `inForce` ignoring `always` for a time that is
+## not a number, "the rule does not hold at"; with the `always` entry sorted after the dated ones, "a dated
+## entry ends it"; with the writer dropping `always`, "the document writes it";
+## with the command not checking the station for an `always` rule, "no station".
+##
 ## Seen to fail: with the lookup taking `fromTime < time`, "the time itself is in"; with
 ## `effectiveEdits` not folding the kills in, "record 2's trace 97 is not blank"; with a rule's
 ## filter replacing the file's own, "the file's own filter wins"; with `traceRules` left out of
@@ -54,9 +63,10 @@ func blank(v: openArray[float32]): bool =
 proc said(st: AppState; words: string): bool =
   st.log.anyIt(words in it.text)
 
-proc ruleCmd(kind: RuleKind; fromTime: float64; on = true; forget = false): Command =
+proc ruleCmd(kind: RuleKind; fromTime: float64; on = true; forget = false;
+    always = false): Command =
   Command(kind: ckTraceRule, ruleLine: 1001, rulePoint: 101, ruleIndex: 1, ruleComponent: Comp,
-    ruleKind: kind, ruleOn: on, ruleFrom: fromTime, ruleForget: forget)
+    ruleKind: kind, ruleOn: on, ruleFrom: fromTime, ruleForget: forget, ruleAlways: always)
 
 proc main*() =
   block lookup:
@@ -94,6 +104,84 @@ proc main*() =
     f.filter.spec.band = pbLowCut
     doAssert rules.put(f) and rules.len == 3
     doAssert rules.inForce(Station, Comp, rkFilter, 5).get.filter.spec.band == pbLowCut
+
+  block allRecords:
+    var rules: TraceRules
+    doAssert rules.put(TraceRule(station: Station, component: Comp, kind: rkKilled, on: true,
+      always: true))
+    for t in [-1e9, 0.0, Second, 1e10, NaN]:
+      doAssert rules.holds(Station, Comp, rkKilled, t), "the rule does not hold at " & $t
+    doAssert not rules.holds(Station, Comp + 1, rkKilled, Second), "another component"
+    doAssert not rules.holds(Station, Comp, rkReversed, Second), "another kind"
+    var keys: TraceKeys
+    keys.rcvLine = 1001
+    keys.rcvPoint = 101
+    keys.rcvIndex = 1
+    keys.component = uint8(Comp)
+    keys.time = NaN
+    doAssert rules.holdsFor(keys, rkKilled), "a trace with no time"
+    doAssert rules.markOf(keys).everywhere == {rkKilled}
+    doAssert rules.ruleWords(keys, utcWords) == @["killed in all records by a project rule"]
+    # a dated entry after it overrides it from its time on, as two dated entries combine
+    doAssert rules.put(rule(rkKilled, 200.0, on = false))
+    doAssert rules.holds(Station, Comp, rkKilled, 199.0) and
+      rules.holds(Station, Comp, rkKilled, -5.0)
+    doAssert not rules.holds(Station, Comp, rkKilled, 200.0), "a dated entry ends it"
+    doAssert not rules.holds(Station, Comp, rkKilled, 1e9)
+    doAssert rules.holds(Station, Comp, rkKilled, NaN), "no time: the base state"
+    doAssert rules.put(rule(rkKilled, 300.0)) and rules.holds(Station, Comp, rkKilled, 301.0)
+    doAssert rules.markOf(keys).since[rkKilled] == 0
+    doAssert rules.len == 3
+    # the always entry is one for a station, component and kind; it is replaced, not doubled
+    doAssert rules.put(TraceRule(station: Station, component: Comp, kind: rkKilled, on: true,
+      always: true, fromTime: 77)) and rules.len == 3
+    doAssert rules.alwaysOf(Station, Comp, rkKilled).get.fromTime == 0
+    # the round trip through the project file
+    var d = ProjectDoc(name: "All")
+    d.traceRules = rules
+    let text = projectDocument(d)
+    doAssert "(always true)" in text, "the document writes it"
+    var problems: seq[string]
+    let back = readProject(text, "project.nif", problems)
+    doAssert problems.len == 0, $problems
+    doAssert back.traceRules.len == 3 and back.traceRules.alwaysOf(Station, Comp, rkKilled)
+      .isSome, "the round trip keeps it"
+    doAssert back.traceRules.holds(Station, Comp, rkKilled, 100.0) and
+      not back.traceRules.holds(Station, Comp, rkKilled, 250.0)
+    # an old project's rule has a start and no `always`: it reads as before
+    var dated: TraceRules
+    doAssert dated.put(rule(rkKilled, Second))
+    d.traceRules = dated
+    let old = projectDocument(d)
+    doAssert "always" notin old, "a dated rule writes no field"
+    let was = readProject(old, "project.nif", problems)
+    doAssert was.traceRules.len == 1 and not was.traceRules[0].always and
+      was.traceRules[0].fromTime == Second and not was.traceRules.holds(Station, Comp,
+      rkKilled, NaN)
+    # a rule with neither a start nor `always` is left out and said
+    problems.setLen 0
+    let none = readProject(old.replace("(fromTime ", "(nothing "), "project.nif", problems)
+    doAssert none.traceRules.len == 0 and problems.anyIt("a trace rule is left out" in it)
+    # forgetting it
+    doAssert rules.forget(Station, Comp, rkKilled, 0.0, always = true) and
+      not rules.forget(Station, Comp, rkKilled, 0.0, always = true)
+    doAssert not rules.holds(Station, Comp, rkKilled, 100.0) and rules.len == 2
+    # the command: kept, said, forgotten; refused without a station
+    var st = initAppState()
+    st.apply ruleCmd(rkKilled, 0.0, always = true)
+    doAssert st.project.doc.traceRules.len == 1 and
+      st.project.doc.traceRules[0].always and st.said("in all records"), $st.log.mapIt(it.text)
+    st.apply ruleCmd(rkKilled, NaN, always = true, forget = true)
+    doAssert st.project.doc.traceRules.len == 0 and st.said("is removed"),
+      $st.log.mapIt(it.text)
+    st.apply ruleCmd(rkKilled, 0.0, always = true, forget = true)
+    doAssert st.said("no killed rule of"), $st.log.mapIt(it.text)
+    var noStation = ruleCmd(rkKilled, 0.0, always = true)
+    noStation.ruleLine = NaN
+    st.apply noStation
+    doAssert st.project.doc.traceRules.len == 0 and
+      st.said("a receiver station is a line, a point and an index"), "no station"
+    st.shutdown()
 
   block document:
     var d = ProjectDoc(name: "Rules")

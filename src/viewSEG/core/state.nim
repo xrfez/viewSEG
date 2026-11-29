@@ -758,16 +758,19 @@ type
       ruleOn*: bool
         ## ckTraceRule: the edit holds from `ruleFrom` on (true), or ends there (false: it
         ## ends an earlier rule of this kind from that time on)
+      ruleAlways*: bool
+        ## ckTraceRule: the rule holds in all records, with no start (`ruleFrom` is then not
+        ## used or checked); a dated entry of the same kind later still overrides it
       ruleFrom*: float64
         ## ckTraceRule: the trace time (UTC POSIX seconds) the rule starts at: the shown
-        ## record's start; every rule has one
+        ## record's start; a rule that is not `ruleAlways` has one
       ruleProcessing*: Processing
         ## ckTraceRule, kind `filter`: the filters (`raw` and `aux` are not used)
       rulePlace*: FilterPlace
         ## ckTraceRule, kind `filter`: after the plot's filters, or instead of them
       ruleForget*: bool
         ## ckTraceRule: take away the entry of this station, component, kind and `ruleFrom`
-        ## (`ruleOn` and the filter are then not used)
+        ## (with `ruleAlways`: the always entry; `ruleOn` and the filter are then not used)
     of ckSensor:
       sensorComponent*: int
         ## ckSensor: the component (`componentOf`: 2 vertical geophone, 1 hydrophone, ...) whose
@@ -3872,7 +3875,8 @@ proc reverseLine*(state: AppState; p: Panel): string =
   if ruled.len > 0 and ruled.len <= 3: # (one for each trace named; more: how many)
     for m in ruled:
       result.add (if result.len > 0: "; " else: "") & "Trace " & $(m.trace + 1) &
-        ": reversed from " & utcWords(m.since[rkReversed]) & " on by a project rule"
+        ": reversed " & (if rkReversed in m.everywhere: "in all records"
+        else: "from " & utcWords(m.since[rkReversed]) & " on") & " by a project rule"
   elif ruled.len > 3:
     result.add (if result.len > 0: "; " else: "") & $ruled.len &
       " traces are reversed by a project rule"
@@ -12827,28 +12831,32 @@ proc traceRuleCommand(state: var AppState; cmd: Command) =
   if cmd.ruleComponent notin 0 .. 255:
     state.ignore(cmd, "a component is a number from 0 to 255")
     return
-  if not finite(cmd.ruleFrom):
-    state.ignore(cmd, "the time a rule holds from is not a number")
-    return
-  if not keptTime(cmd.ruleFrom):
-    state.ignore(cmd, KeptTimeWords)
-    return
+  if not cmd.ruleAlways:
+    if not finite(cmd.ruleFrom):
+      state.ignore(cmd, "the time a rule holds from is not a number")
+      return
+    if not keptTime(cmd.ruleFrom):
+      state.ignore(cmd, KeptTimeWords)
+      return
   let key = stationKey(cmd.ruleLine, cmd.rulePoint, int16(cmd.ruleIndex))
   var rules = state.project.doc.traceRules
   let who = "component " & $cmd.ruleComponent & " of receiver " & stationWords(key)
-  let fromWords = " from " & utcWords(cmd.ruleFrom) & " on"
+  let fromWords =
+    if cmd.ruleAlways: " in all records"
+    else: " from " & utcWords(cmd.ruleFrom) & " on"
   let keptIn =
     if not state.inProject: "for this run only (no project is open)"
     elif state.project.readOnly: "for this run only (the project is read-only)"
     else: "in the project"
   if cmd.ruleForget:
-    if not rules.forget(key, cmd.ruleComponent, cmd.ruleKind, cmd.ruleFrom):
+    if not rules.forget(key, cmd.ruleComponent, cmd.ruleKind, cmd.ruleFrom,
+        cmd.ruleAlways):
       state.ignore(cmd, "no " & $cmd.ruleKind & " rule of " & who & fromWords & " is kept")
       return
   else:
     let rule = TraceRule(station: key, component: cmd.ruleComponent, kind: cmd.ruleKind,
       filter: OwnFilter(spec: cmd.ruleProcessing, place: cmd.rulePlace), on: cmd.ruleOn,
-      fromTime: cmd.ruleFrom)
+      always: cmd.ruleAlways, fromTime: if cmd.ruleAlways: 0.0 else: cmd.ruleFrom)
     if not rules.put(rule):
       state.ignore(cmd, "at most " & $MaxTraceRules & " trace rules are kept")
       return

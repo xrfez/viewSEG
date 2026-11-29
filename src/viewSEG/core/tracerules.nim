@@ -5,15 +5,20 @@
 ## `stationKey` to 1/100), one component of it, and an edit: reversed polarity, killed,
 ## excluded from the plot's filters, or a filter of its own (`OwnFilter`). It holds for the
 ## traces of that station and component whose time (`TraceKeys.time`, UTC POSIX seconds) is
-## at or after `fromTime`. A rule always has a start: "from this record on", no further than
-## `MaxKeptTime` from 1970.
+## at or after `fromTime`. A rule starts "from this record on", no further than
+## `MaxKeptTime` from 1970, or is `always`: it holds in every record, a trace with no time
+## included, and has no start.
 ##
 ## The rule in force for a trace is the entry of the same station, component and edit with
 ## the latest `fromTime` that is not after the trace's time. A later entry with `on` false
 ## ends the rule from its time on. Entries of the same station, component, edit kind and
-## `fromTime` replace each other (an own filter's entry replaces another filter's at that
-## time). The station is matched exactly, index included. A trace with no time, a station
-## whose line or point is not a number, or an auxiliary trace is matched by no rule.
+## `fromTime` replace each other, and there is one `always` entry for each station, component
+## and edit kind (an own filter's entry replaces another filter's at that
+## time). An `always` entry is the base state: it holds from before every time, and a dated
+## entry of the same station, component and kind still overrides it from its time on (`on`
+## false ends it there, `on` true holds again), as two dated entries combine. A trace with no
+## time is matched by the `always` entry alone. The station is matched exactly, index included.
+## A station whose line or point is not a number, or an auxiliary trace, is matched by no rule.
 ##
 ## A rule never removes an edit the file's own memory holds: the effective edit is the
 ## file's OR the rule's (`ruledEdits`). An own filter the file keeps on a trace wins over a
@@ -44,6 +49,7 @@ type
     kind*: RuleKind
     filter*: OwnFilter   ## rkFilter: the filter and where it runs; else unused
     on*: bool            ## false ends the rule of this kind from `fromTime` on
+    always*: bool        ## holds in all records, with no start (`fromTime` is then unused, 0)
     fromTime*: float64   ## first trace time (UTC POSIX seconds) the entry holds for
 
   TraceRules* = object
@@ -55,6 +61,7 @@ type
     trace*: int
     kinds*: set[RuleKind]
     since*: array[RuleKind, float64]
+    everywhere*: set[RuleKind] ## the kinds whose rule in force holds in all records (no start)
 
   EffectiveEdits* = object
     ## What a read of a gather carries: the file's own edits with the rules' folded in. The
@@ -92,11 +99,12 @@ func cmpKey(a, b: StationKey): int =
   if result == 0: result = cmp(a.index, b.index)
 
 func cmpRule(a: TraceRule; station: StationKey; component: int; kind: RuleKind;
-    fromTime: float64): int =
+    always: bool; fromTime: float64): int =
   result = cmpKey(a.station, station)
   if result == 0: result = cmp(a.component, component)
   if result == 0: result = cmp(ord(a.kind), ord(kind))
-  if result == 0: result = cmpFloat(a.fromTime, fromTime)
+  if result == 0: result = cmp(ord(not a.always), ord(not always)) # the always entry first
+  if result == 0 and not always: result = cmpFloat(a.fromTime, fromTime)
 
 func len*(rules: TraceRules): int {.inline.} =
   ## How many entries `rules` holds.
@@ -117,19 +125,20 @@ func anyKill*(rules: TraceRules): bool =
     if r.kind == rkKilled and r.on: return true
 
 func slot(rules: TraceRules; station: StationKey; component: int; kind: RuleKind;
-    fromTime: float64): int =
-  ## Where an entry of these four sits, or would sit.
+    always: bool; fromTime: float64): int =
+  ## Where an entry of these sits, or would sit.
   var lo = 0
   var hi = rules.list.len
   while lo < hi:
     let mid = (lo + hi) shr 1
-    if cmpRule(rules.list[mid], station, component, kind, fromTime) < 0: lo = mid + 1
+    if cmpRule(rules.list[mid], station, component, kind, always, fromTime) < 0: lo = mid + 1
     else: hi = mid
   lo
 
 func sameSlot(rules: TraceRules; i: int; station: StationKey; component: int; kind: RuleKind;
-    fromTime: float64): bool =
-  i < rules.list.len and cmpRule(rules.list[i], station, component, kind, fromTime) == 0
+    always: bool; fromTime: float64): bool =
+  i < rules.list.len and
+    cmpRule(rules.list[i], station, component, kind, always, fromTime) == 0
 
 func rounded(station: StationKey): StationKey =
   stationKey(station.line, station.point, station.index)
@@ -138,18 +147,22 @@ func usable(station: StationKey): bool =
   finite(station.line) and finite(station.point)
 
 func put*(rules: var TraceRules; rule: TraceRule): bool =
-  ## Puts `rule` in, in sorted order; the same station, component, kind and `fromTime`
-  ## replaces the entry there. False, and nothing changed, when the station's line or point
-  ## is not a finite number, the `fromTime` is not a `keptTime`, the component is not 0 to
+  ## Puts `rule` in, in sorted order; the same station, component, kind and `fromTime` (or
+  ## the same station, component and kind, for an `always` rule) replaces the entry there.
+  ## False, and nothing changed, when the station's line or point is not a finite number,
+  ## the `fromTime` of a dated rule is not a `keptTime`, the component is not 0 to
   ## 255, or the list already holds `MaxTraceRules` entries and this is a new one. An own
   ## filter is stored bounded (`bounded`); another kind stores no filter.
   var stored = rule
   stored.station = rounded(rule.station)
-  if not usable(stored.station) or not keptTime(rule.fromTime) or
+  if rule.always: stored.fromTime = 0
+  if not usable(stored.station) or (not rule.always and not keptTime(rule.fromTime)) or
       rule.component notin 0 .. 255: return false
   stored.filter = if rule.kind == rkFilter: bounded(rule.filter) else: OwnFilter()
-  let at = slot(rules, stored.station, stored.component, stored.kind, stored.fromTime)
-  if sameSlot(rules, at, stored.station, stored.component, stored.kind, stored.fromTime):
+  let at = slot(rules, stored.station, stored.component, stored.kind, stored.always,
+    stored.fromTime)
+  if sameSlot(rules, at, stored.station, stored.component, stored.kind, stored.always,
+      stored.fromTime):
     rules.list[at] = stored
     return true
   if rules.list.len >= MaxTraceRules: return false
@@ -157,30 +170,42 @@ func put*(rules: var TraceRules; rule: TraceRule): bool =
   true
 
 func forget*(rules: var TraceRules; station: StationKey; component: int; kind: RuleKind;
-    fromTime: float64): bool =
-  ## Takes out the entry of these four. True when one was there.
+    fromTime: float64; always = false): bool =
+  ## Takes out the entry of these four (`always`: the always entry of the first three, and
+  ## `fromTime` is not used). True when one was there.
   let key = rounded(station)
-  if not usable(key) or not keptTime(fromTime): return false
-  let at = slot(rules, key, component, kind, fromTime)
-  if not sameSlot(rules, at, key, component, kind, fromTime): return false
+  if not usable(key) or (not always and not keptTime(fromTime)): return false
+  let from0 = if always: 0.0 else: fromTime
+  let at = slot(rules, key, component, kind, always, from0)
+  if not sameSlot(rules, at, key, component, kind, always, from0): return false
   rules.list.delete(at)
   true
 
 func inForce*(rules: TraceRules; station: StationKey; component: int; kind: RuleKind;
     time: float64): Option[TraceRule] =
   ## The entry of `kind` for `component` of `station` with the latest `fromTime` not after
-  ## `time`; its `on` says whether the edit holds (a later `on` false entry ends it). None
-  ## when no entry applies, and always for a `time` that is not a number or a station whose
-  ## line or point is not.
+  ## `time`, else the `always` entry; its `on` says whether the edit holds (a later `on`
+  ## false entry ends it). None when no entry applies. For a `time` that is not a number only
+  ## the `always` entry applies; a station whose line or point is not a number has none.
   let key = rounded(station)
-  if not usable(key) or not finite(time): return none(TraceRule)
+  if not usable(key): return none(TraceRule)
+  let timed = finite(time)
   looked()
-  var i = slot(rules, key, component, kind, low(float64))
+  var i = slot(rules, key, component, kind, true, 0.0)
   while i < rules.list.len and rules.list[i].station == key and
       rules.list[i].component == component and rules.list[i].kind == kind and
-      rules.list[i].fromTime <= time:
+      (rules.list[i].always or (timed and rules.list[i].fromTime <= time)):
     result = some(rules.list[i])
     inc i
+
+func alwaysOf*(rules: TraceRules; station: StationKey; component: int;
+    kind: RuleKind): Option[TraceRule] =
+  ## The `always` entry of `kind` for `component` of `station`, whether or not it is `on`.
+  let key = rounded(station)
+  if not usable(key): return none(TraceRule)
+  let at = slot(rules, key, component, kind, true, 0.0)
+  if sameSlot(rules, at, key, component, kind, true, 0.0): some(rules.list[at])
+  else: none(TraceRule)
 
 func holds*(rules: TraceRules; station: StationKey; component: int; kind: RuleKind;
     time: float64): bool =
@@ -199,12 +224,14 @@ func ruleEntries(rules: TraceRules; keys: TraceKeys): array[RuleKind, Option[Tra
   ## The entry in force of each kind for the trace with `keys`, in one walk of the entries of
   ## its station and component.
   let key = rounded(ruleStation(keys))
-  if not usable(key) or not finite(keys.time): return
+  if not usable(key): return
+  let timed = finite(keys.time)
   let comp = int(keys.component)
   looked()
-  var i = slot(rules, key, comp, rkReversed, low(float64))
+  var i = slot(rules, key, comp, rkReversed, true, 0.0)
   while i < rules.list.len and rules.list[i].station == key and rules.list[i].component == comp:
-    if rules.list[i].fromTime <= keys.time: result[rules.list[i].kind] = some(rules.list[i])
+    if rules.list[i].always or (timed and rules.list[i].fromTime <= keys.time):
+      result[rules.list[i].kind] = some(rules.list[i])
     inc i
 
 func markOf*(rules: TraceRules; keys: TraceKeys): RuleMark =
@@ -214,11 +241,13 @@ func markOf*(rules: TraceRules; keys: TraceKeys): RuleMark =
     if en[kind].isSome and en[kind].get.on:
       result.kinds.incl kind
       result.since[kind] = en[kind].get.fromTime
+      if en[kind].get.always: result.everywhere.incl kind
 
 proc markWords*(m: RuleMark; utc: proc (t: float64): string {.nimcall.}): seq[string] =
   ## One sentence per edit the rule mark `m` holds, for the status bar and the headers:
   ## "killed from <time> on by a project rule", "polarity reversed from ...", "excluded from
-  ## the plot's filters from ...", "filtered by its own filter from ...". `utc` writes a time.
+  ## the plot's filters from ...", "filtered by its own filter from ...". A rule with no start
+  ## says "in all records" instead of "from <time> on". `utc` writes a time.
   for kind in RuleKind:
     if kind in m.kinds:
       let what = case kind
@@ -226,7 +255,8 @@ proc markWords*(m: RuleMark; utc: proc (t: float64): string {.nimcall.}): seq[st
         of rkKilled: "killed"
         of rkExcluded: "excluded from the plot's filters"
         of rkFilter: "filtered by its own filter"
-      result.add what & " from " & utc(m.since[kind]) & " on by a project rule"
+      result.add what & (if kind in m.everywhere: " in all records"
+        else: " from " & utc(m.since[kind]) & " on") & " by a project rule"
 
 proc ruleWords*(rules: TraceRules; keys: TraceKeys; utc: proc (t: float64): string {.nimcall.}):
     seq[string] =

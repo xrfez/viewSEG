@@ -1,9 +1,10 @@
 ## The plot menu's rows for a trace edit that may also be kept as a project rule: Reverse
 ## polarity, Kill, Exclude from plot filters and the trace's own filter. Each is one row that
-## does the per-file edit on a click (as a plain item does) and opens a submenu with "From this
-## record on", which keeps the edit as a rule for this receiver's component in every file
-## recorded from this record on, and "Remove this rule" when a rule starts at this record. A
-## click sends `ckTraceRule`; the per-file edit is the caller's.
+## does the per-file edit on a click (as a plain item does) and opens a submenu with "All
+## records", which keeps the edit as a rule for this receiver's component in every file of the
+## project (ticked when it does; a click makes it, or ends it), "From this record on", which
+## keeps it for every file recorded from this record on, and "Remove this rule" when a rule
+## starts at this record. A click sends `ckTraceRule`; the per-file edit is the caller's.
 
 import std/options
 import imguin/cimgui
@@ -34,8 +35,13 @@ func ruleRefusal*(keys: Option[TraceKeys]; busy: bool): string =
   elif not keys.get.isSeismic: "Only a seismic trace can have a rule."
   elif keys.get.rcvLine != keys.get.rcvLine or keys.get.rcvPoint != keys.get.rcvPoint:
     "This trace has no receiver station, so no rule can be kept for it."
-  elif keys.get.time != keys.get.time:
-    "This trace has no time, so no rule can be kept from it."
+  else: ""
+
+func startRefusal*(keys: Option[TraceKeys]): string =
+  ## Why no rule can start at the trace whose keys were copied ("From this record on"); ""
+  ## when one can. A rule for all records needs no time.
+  if keys.isSome and keys.get.time != keys.get.time:
+    "This trace has no time, so no rule can start from it; \"All records\" needs none."
   else: ""
 
 func ownOnTrace*(st: AppState; under: int): Option[OwnFilter] =
@@ -49,33 +55,67 @@ func stationOf(keys: TraceKeys): StationKey =
   stationKey(keys.rcvLine, keys.rcvPoint, keys.rcvIndex)
 
 func ruleCommand(keys: TraceKeys; kind: RuleKind; on: bool; at: float64;
-    own: Option[OwnFilter]): Command =
+    own: Option[OwnFilter]; always = false): Command =
   result = Command(kind: ckTraceRule, ruleLine: keys.rcvLine, rulePoint: keys.rcvPoint,
     ruleIndex: int(keys.rcvIndex), ruleComponent: int(keys.component), ruleKind: kind,
-    ruleOn: on, ruleFrom: at)
+    ruleOn: on, ruleAlways: always, ruleFrom: if always: 0.0 else: at)
   if kind == rkFilter and own.isSome:
     result.ruleProcessing = own.get.spec
     result.rulePlace = own.get.place
 
 proc drawChoices(st: AppState; keys: Option[TraceKeys]; busy: bool; kind: RuleKind;
-    own: Option[OwnFilter]; held: bool; name: string; marks: var Marks; cmds: var seq[Command]) =
+    own: Option[OwnFilter]; held, everywhere: bool; name: string; marks: var Marks;
+    cmds: var seq[Command]) =
   let why = ruleRefusal(keys, busy)
   let ok = why.len == 0
-  let starts = if ok:
-      let e = st.project.doc.traceRules.inForce(stationOf(keys.get), int(keys.get.component),
-        kind, keys.get.time)
-      if e.isSome and e.get.fromTime == keys.get.time: e else: none(TraceRule)
+  let station = if ok: stationOf(keys.get) else: StationKey()
+  let rules = st.project.doc.traceRules
+  let base = if ok: rules.alwaysOf(station, int(keys.get.component), kind)
     else: none(TraceRule)
+  let allHeld = base.isSome and base.get.on
+  let starts = if ok:
+      let e = rules.inForce(station, int(keys.get.component), kind, keys.get.time)
+      if e.isSome and not e.get.always and e.get.fromTime == keys.get.time: e
+      else: none(TraceRule)
+    else: none(TraceRule)
+  let ownGone = kind == rkFilter and own.isNone
+  let comp = if ok: " for component " & $int(keys.get.component) & " of this receiver" else: ""
+  # All records: the rule holds in every file of the project, whatever the time
+  if igMenuItem_Bool("All records", nil, allHeld, ok and not (ownGone and not allHeld)):
+    if allHeld:
+      var gone = ruleCommand(keys.get, kind, true, 0.0, none(OwnFilter), always = true)
+      gone.ruleForget = true
+      cmds.add gone
+    else:
+      cmds.add ruleCommand(keys.get, kind, true, 0.0, own, always = true)
+  marks.mark(name & ".rule.all")
+  if allHeld: marks.mark(name & ".rule.all.tick")
+  tip(if not ok: why
+      elif ownGone and not allHeld: "This trace has no filter of its own to keep as a rule: " &
+        "give it one first (Filter this trace...)."
+      elif allHeld: "A project rule holds this edit for this receiver's component in every " &
+        "file of the project. A click takes it away. Kept in the project."
+      else: "Keep a project rule: " & ruleWhat(kind) & comp & ", in all records: it holds " &
+        "for this receiver's component in every file of the project, kept in the project; " &
+        "no seismic file is changed. A click on the ticked row takes it away.")
+  let dated = held and not everywhere
+  let late = startRefusal(keys)
   let needOwn = kind == rkFilter and not held and own.isNone
-  let what = if ok: " for component " & $int(keys.get.component) & " of this receiver" &
-      ", in every file recorded from this record on (" & utcWords(keys.get.time) & ")"
+  let what = if ok and late.len == 0: comp & ", in every file recorded from this record on (" &
+      utcWords(keys.get.time) & ")"
     else: ""
-  if igMenuItem_Bool("From this record on", nil, held, ok and not needOwn):
+  if igMenuItem_Bool("From this record on", nil, dated,
+      ok and late.len == 0 and not needOwn):
     cmds.add ruleCommand(keys.get, kind, not held, keys.get.time, own)
   marks.mark(name & ".rule")
+  if dated: marks.mark(name & ".rule.tick")
   tip(if not ok: why
+      elif late.len > 0: late
       elif needOwn: "This trace has no filter of its own to keep as a rule: give it one " &
         "first (Filter this trace...)."
+      elif everywhere: "A project rule holds this edit in all records. A click ends it from " &
+        "this record on: the traces from here on go back to their own file edits. Kept in " &
+        "the project."
       elif held: "A project rule holds this edit here. A click ends it from this record on: " &
         "the traces from here on go back to their own file edits. Kept in the project."
       else: "Keep a project rule: " & ruleWhat(kind) & what & ". Kept in the project; no " &
@@ -111,6 +151,7 @@ proc ruleRow*(st: AppState; under: int; keys: Option[TraceKeys]; busy: bool; kin
       words.add " This trace is " & w & ": a click here changes only the file's own edit, " &
         "which does not clear it; use the arrow's choices."
   row.splitTip(words)
-  if row.open: drawChoices(st, keys, busy, kind, own, held, name, marks, cmds)
+  if row.open:
+    drawChoices(st, keys, busy, kind, own, held, kind in ruled.everywhere, name, marks, cmds)
   row.endSplitMenu()
   row.clicked

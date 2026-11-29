@@ -5,9 +5,15 @@
 ## says so and offers "Remove this rule", which takes the rule away. The filter row's rule is
 ## disabled while the trace has no filter of its own. Uses `samples/land/shots.sgy`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves ruleui-1.png (a rule in force) and ruleui-2.png (none).
+## "All records" sends an `always` rule (no start): the row and its choice are ticked, "From
+## this record on" is not, and no "Remove this rule" is offered (no rule starts here); a second
+## click takes it away. allrecords.png shows it.
 ##
 ## Seen to fail: with the submenu's click sending nothing, "the rule was not kept"; with
-## `ruleRow` not ticking a held rule, "the row is not ticked by the rule".
+## `ruleRow` not ticking a held rule, "the row is not ticked by the rule"; with the "All
+## records" click sending a dated rule, "the all-records rule was not kept"; with the choice
+## not ticked, "All records is not ticked"; with its second click sending nothing, "the
+## all-records rule was not taken away".
 ##
 ## Needs a display: run under
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
@@ -122,6 +128,38 @@ proc main*() =
     step("Remove took the rule away", noop, proc (f: FrameInfo): bool =
       if f.core.project.doc.traceRules.len == 0: return true
       if wait mod 6 == 3: f.click(f.markOf("plot.menu.reverse.rule.remove").centre)
+      false)
+
+    step("the menu reopens for All records", noop, proc (f: FrameInfo): bool =
+      if openMenu(f): return f.hasMark("plot.menu.reverse")
+      false)
+    step("All records keeps an always rule", noop, proc (f: FrameInfo): bool =
+      if f.core.project.doc.traceRules.len == 1: return true
+      if openSub(f, "plot.menu.reverse", "plot.menu.reverse.rule.all") and wait mod 6 == 3:
+        f.click(f.markOf("plot.menu.reverse.rule.all").centre)
+      false)
+    step("the all-records rule is the receiver's", noop, proc (f: FrameInfo): bool =
+      let r = f.core.project.doc.traceRules[0]
+      let k = f.keysAt(hovered - f.core.sessions[0].base)
+      doAssert r.always and r.kind == rkReversed and r.on, "the all-records rule was not kept"
+      doAssert r.component == int(k.component) and r.station.line == k.rcvLine and
+        r.station.point == k.rcvPoint, "not this receiver's"
+      true)
+    step("both rows are ticked as designed", noop, proc (f: FrameInfo): bool =
+      if not openMenu(f) or wait < 6: return false
+      doAssert f.hasMark("plot.menu.reverse.tick"), "the row is not ticked by the rule"
+      true)
+    step("the submenu ticks All records only", noop, proc (f: FrameInfo): bool =
+      if not openSub(f, "plot.menu.reverse", "plot.menu.reverse.rule.all") or wait < 14:
+        return false
+      doAssert f.hasMark("plot.menu.reverse.rule.all.tick"), "All records is not ticked"
+      doAssert not f.hasMark("plot.menu.reverse.rule.tick"), "From this record on is ticked"
+      doAssert not f.hasMark("plot.menu.reverse.rule.remove"), "a rule starts here"
+      f.shot "allrecords.png"
+      true)
+    step("All records again takes it away", noop, proc (f: FrameInfo): bool =
+      if f.core.project.doc.traceRules.len == 0: return true
+      if wait mod 6 == 3: f.click(f.markOf("plot.menu.reverse.rule.all").centre)
       false)
 
     var at = 0
