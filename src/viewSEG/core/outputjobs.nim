@@ -831,8 +831,8 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
       var dropped = 0
       var written = 0
       var ownFiltered, reversedCount, shiftedCount, ownIgnored = 0
-      var ruleFilteredCount, ruleExcludedCount = 0 ## of `ownFiltered`, and left out of the
-        ## plot's filters: by a rule
+      # by a rule: of `ownFiltered`, and the traces left out of the plot's filters
+      var ruleFilteredCount, ruleExcludedCount = 0
       var ruleDropped, ruleReversedCount = 0 ## of `dropped`, `reversedCount`: by a rule
       var records = 0
       var rec = int64(-1)
