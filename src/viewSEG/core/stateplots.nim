@@ -223,7 +223,7 @@ proc chosenReferenceFor(state: var AppState; w: int; s: Session; dtMs: float64;
     a.pilotTrace = rt
     a.pilotRule = rule
     a.pilotRecord = record
-    a.pilotReversed = edits.has(teReversed, rt)
+    a.pilotReversed = state.reversedOwnOrRule(s, rt)
     a.pilotShiftMs = edits.shiftOf(rt)
     a.archiveName = FileReferenceName
     pw.reference = FileReferenceName
@@ -249,7 +249,7 @@ proc chosenReferenceFor(state: var AppState; w: int; s: Session; dtMs: float64;
     a.pilotTrace = rt
     a.pilotRule = rule
     a.pilotRecord = record
-    a.pilotReversed = edits.has(teReversed, rt)
+    a.pilotReversed = state.reversedOwnOrRule(s, rt)
     a.pilotShiftMs = edits.shiftOf(rt)
     a.archiveName = e.name
   else:
@@ -472,9 +472,9 @@ proc askPlot(state: var AppState; w: int): bool =
   killed.sort()
   a.killed = killed
   if not pw.frozen:
-    pw.own = ownOfTraces(edits, traces)
+    pw.own = state.ownOfTraces(i, traces)
     pw.shifts = shiftsOfTraces(edits, traces)
-    pw.reversed = reversedOf(edits, traces)
+    pw.reversed = state.reversedOf(i, traces)
     pw.allReversed = edits.allReversed
     pw.ownKey = ownKeyOf(edits, traces, state.rulesRevision)
   a.own = pw.own

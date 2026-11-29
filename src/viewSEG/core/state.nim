@@ -3822,6 +3822,16 @@ func cachedEffective*(state: AppState; k: int): lent EffectiveEdits =
     return state.effective[id].data
   state.noEffective
 
+proc keepEffective(state: var AppState) =
+  ## Makes the effective edits of every panel's gather when rules are in force and they are
+  ## not on hand yet, so the header strip and the marks' menu say a rule's edit on the first
+  ## frame, not after the first read has been asked for. A no-op without rules.
+  if state.project.doc.traceRules.len == 0: return
+  for k in 0 ..< state.panels.len:
+    let (i, traces) = state.shownTraces(k)
+    if i >= 0 and state.sessions[i].filePtr != nil and traces.b >= traces.a:
+      discard state.effectiveFor(k, i, traces)
+
 func gatherEdited*(state: AppState; panelIndex: int): bool =
   ## Whether a trace of the gather `panels[panelIndex]` shows has an edit,
   ## shown or kept (an edit an agent hid for the session): then the display
@@ -4010,6 +4020,17 @@ func traceKilled(state: AppState; i, t: int): bool =
   let s = state.sessions[i]
   state.editsAt(s.path).has(teKilled, t) or
     (s.filePtr != nil and state.project.doc.traceRules.ruleHolds(s.filePtr[], t, rkKilled))
+
+func reversedOwnOrRule*(state: AppState; s: Session; t: int): bool =
+  ## Whether trace `t` of `s` is reversed by the file's own edit or by a project rule (not
+  ## counting reverse-all): the pilot's own reversal a correlation applies.
+  state.editsAt(s.path).has(teReversed, t) or
+    (s.filePtr != nil and state.project.doc.traceRules.ruleHolds(s.filePtr[], t, rkReversed))
+
+func traceReversed(state: AppState; s: Session; t: int): bool =
+  ## Whether trace `t` of `s` is reversed as the plot shows it: `reversedOwnOrRule`
+  ## against reverse-all (`effectivelyReversed`'s rule).
+  state.reversedOwnOrRule(s, t) != state.editsAt(s.path).allReversed
 
 func hiddenOf(state: AppState; k: int; path: string; traces: Slice[int]): seq[int] =
   ## The traces of `traces` (the gather `panels[k]` shows, of the file at `path`) its reader
@@ -4987,12 +5008,15 @@ proc followInspect(state: var AppState) =
       if i >= 0:
         let s = state.sessions[i]
         let e = state.editsAt(s.path)
-        var (has, f) = e.ownOf(t - s.base)
-        if e.has(teExcluded, t - s.base): # the plot's filters never touch it: its own run instead
-          has = true
-          f.place = fpInstead
-        want.hasOwn.add has
-        want.own.add f
+        # the own filter the plot runs: the file's, or a rule's on a trace with none, and a
+        # trace excluded from the plot's filters (by the file or a rule) runs it instead
+        let local = t - s.base
+        let listed =
+          if s.filePtr != nil:
+            state.project.doc.traceRules.effectiveEdits(s.filePtr[], e, local .. local).own
+          else: e.plotFiltersIn(local .. local)
+        want.hasOwn.add listed.len > 0
+        want.own.add(if listed.len > 0: listed[0].filter else: OwnFilter())
         want.shiftMs.add e.shiftOf(t - s.base)
       else:
         want.hasOwn.add false
@@ -5199,36 +5223,46 @@ func pilotKeyOf(e: FileEdits; trace: int): string =
   let ms = e.shiftOf(trace)
   if ms != 0.0: result.add "s:" & $ms & ";"
 
-proc reversedOf(e: FileEdits; traces: openArray[int]): seq[int] =
-  ## Those of `traces` effectively reversed (`effectivelyReversed`: own
-  ## reversal or reverse all, not both), ascending. The one list every graph
-  ## flips.
+func spanOf(traces: openArray[int]): Slice[int] =
+  ## The smallest range holding `traces` (empty for none).
+  if traces.len == 0: return 0 .. -1
+  result = traces[0] .. traces[0]
   for t in traces:
-    if e.effectivelyReversed(t): result.add t
+    if t < result.a: result.a = t
+    if t > result.b: result.b = t
+
+proc effectiveOfTraces(state: AppState; i: int; traces: openArray[int]): EffectiveEdits =
+  ## The effective edits (the file's own with the project's rules) of the range that holds
+  ## `traces`, file indices of `sessions[i]`: what every graph of them is made from.
+  let s = state.sessions[i]
+  let span = spanOf(traces)
+  if s.filePtr == nil:
+    return EffectiveEdits(reversed: state.editsAt(s.path).listIn(teReversed, span),
+      own: state.editsAt(s.path).plotFiltersIn(span))
+  state.project.doc.traceRules.effectiveEdits(s.filePtr[], state.editsAt(s.path), span)
+
+proc reversedOf(state: AppState; i: int; traces: openArray[int]): seq[int] =
+  ## Those of `traces` effectively reversed (the file's own reversal or a project rule's,
+  ## against reverse-all: not both), ascending. The one list every graph flips.
+  let eff = state.effectiveOfTraces(i, traces)
+  let all = state.editsAt(state.sessions[i].path).allReversed
+  for t in traces:
+    if (eff.reversed.binarySearch(t) >= 0) != all: result.add t
   result.sort()
 
 func shiftsOfTraces(e: FileEdits; traces: openArray[int]): seq[ShiftEntry] =
   ## The time shifts of `traces`, ascending. Empty when none is shifted.
   if traces.len == 0: return
-  var lo = traces[0]
-  var hi = traces[0]
-  for t in traces:
-    if t < lo: lo = t
-    if t > hi: hi = t
-  for s in e.shiftsIn(lo .. hi):
+  let span = spanOf(traces)
+  for s in e.shiftsIn(span):
     if s.trace in traces: result.add s
 
-func ownOfTraces(e: FileEdits; traces: openArray[int]): seq[FilterEntry] =
+proc ownOfTraces(state: AppState; i: int; traces: openArray[int]): seq[FilterEntry] =
   ## The own filters of `traces` as the readers of the plot's filters need them,
-  ## ascending: a trace excluded from the plot's filters has its own run instead
-  ## of them (`plotFiltersIn`).
+  ## ascending: the file's, or a rule's on a trace with none, and a trace excluded from the
+  ## plot's filters (by the file or a rule) has its own run instead of them.
   if traces.len == 0: return
-  var lo = traces[0]
-  var hi = traces[0]
-  for t in traces:
-    if t < lo: lo = t
-    if t > hi: hi = t
-  for f in e.plotFiltersIn(lo .. hi):
+  for f in state.effectiveOfTraces(i, traces).own:
     if f.trace in traces: result.add f
 
 proc pilotOfRecord(s: Session; g: int; rule: PilotRule; e: FileEdits): tuple[trace: int;
@@ -5269,8 +5303,8 @@ proc askSpectrum(state: var AppState; w: int; i: int; traces: seq[int];
   let e = state.editsAt(s.path)
   var killed = state.killedOf(i, e, traces) # (under its key: `keyOf`)
   killed.sort()
-  let own = ownOfTraces(e, traces)
-  let reversed = reversedOf(e, traces)
+  let own = state.ownOfTraces(i, traces)
+  let reversed = state.reversedOf(i, traces)
   let shifts = shiftsOfTraces(e, traces)
   inc state.spectrumGen
   template sw: untyped = state.spectra[w]
@@ -7423,7 +7457,7 @@ proc planReferenceOf(state: AppState; i: int): RefPlan =
       result.why = if picked.problem.len > 0: picked.problem else: "the record has no pilot"
       return
     result.load = CorrelateLoad(pilotTrace: picked.trace, pilot: rule,
-      flip: edits.has(teReversed, picked.trace), shiftMs: edits.shiftOf(picked.trace),
+      flip: state.reversedOwnOrRule(s, picked.trace), shiftMs: edits.shiftOf(picked.trace),
       record: picked.record)
     return
   let dt = markedDtMs(s.filePtr, result.marked)
@@ -10393,8 +10427,8 @@ proc followRecordQc(state: var AppState) =
   let tr = s.gathers[g.gather].traces
   var gatherTraces = newSeq[int](tr.len)
   for i in 0 ..< tr.len: gatherTraces[i] = tr.a + i
-  let own = ownOfTraces(state.editsAt(s.path), gatherTraces)
-  let reversed = reversedOf(state.editsAt(s.path), gatherTraces)
+  let own = state.ownOfTraces(i, gatherTraces)
+  let reversed = state.reversedOf(i, gatherTraces)
   let shifts = shiftsOfTraces(state.editsAt(s.path), gatherTraces)
   var work = NoiseWork(on: samples and filters * NoiseFilters != {})
   var share = 0
@@ -10416,7 +10450,8 @@ proc followRecordQc(state: var AppState) =
     if units.len > 0: units[0].unit else: suNotGiven)
   let key = (s.id, g.gather, s.keysRevision, (if rel.isNil: nil else: cast[pointer](rel)),
     domain, state.settings.join.traceMatch, placed, samples,
-    ownKeyOf(state.editsAt(s.path), gatherTraces), work.settings, work.key, share, ask,
+    ownKeyOf(state.editsAt(s.path), gatherTraces, state.rulesRevision), work.settings, work.key,
+        share, ask,
     state.vendor.gen)
   if key == q.key: return
   if q.job != NoJob:
@@ -13064,7 +13099,7 @@ proc storeReference(state: var AppState; cmd: Command) =
   discard state.jobs.submit(JobSpec(title: "Store a reference", lane: jlInteractive,
     reads: @[s.path]), storeWork(s.filePtr, s.path, s.size, local, cmd.refStore.fromMs,
     cmd.refStore.toMs, span.intervalUs, record, s.name, name, state.refsHome, local + 1,
-    edits.has(teReversed, local), edits.shiftOf(local), cmd.refStore.phaseDeg,
+    state.traceReversed(s, local), edits.shiftOf(local), cmd.refStore.phaseDeg,
     state.inbox.poster))
 
 proc generateReference(state: var AppState; cmd: Command) =
@@ -13132,7 +13167,7 @@ proc pilotPreviewAsk(state: var AppState; cmd: Command) =
   let s = state.sessions[i]
   let edits = state.editsAt(s.path)
   let (trace, record, problem) = s.pilotOfRecord(g, rule, edits)
-  let flip = trace >= 0 and edits.has(teReversed, trace)
+  let flip = trace >= 0 and state.reversedOwnOrRule(s, trace)
   let key = pilotKey(rule, s.path, record, trace, flip, "",
     if trace >= 0: pilotKeyOf(edits, trace) else: "")
   if problem.len > 0:
@@ -13230,7 +13265,7 @@ proc readPilotView(state: var AppState; wi: int; s: Session; trace: int; edits: 
   w.waiting = true
   w.noFile = false
   w.pilotTrace = s.base + trace
-  w.pilotFlip = edits.has(teReversed, trace)
+  w.pilotFlip = state.reversedOwnOrRule(s, trace)
   w.pilotShiftMs = edits.shiftOf(trace)
   discard state.jobs.submit(JobSpec(title: "Read the reference " & w.name,
     lane: jlInteractive, reads: @[s.path]), pilotWork(s.filePtr, s.path, s.size, trace,
@@ -13249,7 +13284,7 @@ proc refreshPilotViews(state: var AppState) =
       if i >= 0:
         let s = state.sessions[i]
         let edits = state.editsAt(s.path)
-        if edits.has(teReversed, w.pilotTrace - s.base) != w.pilotFlip or
+        if state.reversedOwnOrRule(s, w.pilotTrace - s.base) != w.pilotFlip or
             edits.shiftOf(w.pilotTrace - s.base) != w.pilotShiftMs:
           state.readPilotView(wi, s, w.pilotTrace - s.base, edits)
     elif w.noFile:
@@ -13501,7 +13536,7 @@ proc setCompareTrace(state: var AppState; cmd: Command) =
   state.stampCompare(cmd.compareSlot, s.path, s.name, recordText(s, local), local + 1)
   let own = state.ownAt(s.path, local)
   let filt = if own.has: own.filter else: OwnFilter()
-  let reversed = state.editsAt(s.path).effectivelyReversed(local)
+  let reversed = state.traceReversed(s, local)
   let shiftMs = state.editsAt(s.path).shiftOf(local)
   let job = state.jobs.submit(JobSpec(title: "Copy a trace for compare", lane: jlInteractive,
     reads: @[s.path]), compareTraceWork(s.filePtr, s.path, s.size, local, filt, reversed,
@@ -14776,6 +14811,7 @@ proc drainInbox*(state: var AppState): bool =
   state.inbox.drainInto(state.mail)
   result = finished.len > 0 or state.mail.len > 0
   state.refreshPilotViews()
+  state.keepEffective()
   for m in state.mail.mitems:
     case m.kind
     of mkOpened:

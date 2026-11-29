@@ -53,14 +53,14 @@
 ## cannot be read (a file cut short while it is open, a drive that fails)
 ## fails the write in that job's words, and the part file is removed.
 
-import std/[math, options, os, random, sets, strutils, tables, times]
+import std/[algorithm, math, options, os, random, sets, strutils, tables, times]
 import parseSEG
 import parseSEG/model/traceindex
 import processSEG
 import correlatejobs, edits, filekinds, filesystem, jobs, outputnames, outputnamevalues,
     outputrevision,
   outputbinary, outputtext, panels, plancache, processing, reader, references, session, signatures, sorting,
-  vendorlines, vendormaps
+  tracerules, vendorlines, vendormaps
 
 export outputrevision
 
@@ -176,6 +176,10 @@ type
     dropKilled*: bool
       ## Killed traces left out. A killed trace that is kept is written like
       ## any other, with the chosen options applied: a kill only drops.
+    rules*: TraceRules
+      ## The project's trace rules, copied when the job is made. The write folds them
+      ## into the file's edits (`foldedEdits`), so a reversal, a kill or a filter a rule
+      ## holds is written exactly as the plot shows it, and the summary names them.
     applyOwnFilters*: bool
     applyProcessing*: bool
     processing*: Processing ## the plot's filters, when `applyProcessing`
@@ -603,12 +607,16 @@ proc referenceDelay*(file: SeismicFile; trace: int; heldMs, leadMs: float64;
   elif delayOverrides(file, trace, heldMs - leadMs, over): dwAdded
   else: dwScalar
 
+func byRule(n: int): string =
+  ## The tail of a summary sentence that says how many came from a project rule.
+  if n > 0: ", " & $n & " of them by a project rule" else: ""
+
 func recordName(load: CorrelateLoad; at: int): string =
   ## The record as a sentence names it mid-way: "FFID 5", else "record 3".
   if load.record.len > 0: load.record else: "record " & $(at + 1)
 
 proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
-    opts: OutputOptions; edits: FileEdits; openPaths: seq[string]; sink: OutputSink;
+    opts: OutputOptions; fileEdits: FileEdits; openPaths: seq[string]; sink: OutputSink;
     report: proc (done, total: int): bool {.gcsafe.}; signature = SignatureFacts()) =
   ## Writes `file` to `dest` on `ctx`'s thread, as `outputWork` does.
   ## `report` is told traces handled of the file's traces, the same numbers
@@ -643,6 +651,16 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
         let revisionWhy = refusedRevision(opts.format, opts.revision,
           if signature.isSignature: fkDat else: fileKind(file[].kind))
         if revisionWhy.len > 0: abort(sink, dest, part, false, revisionWhy, false)
+      var edits = fileEdits
+      var ruleKilled, ruleReversed: seq[int] ## the traces only a project rule edits
+      if opts.rules.len > 0 and file != nil and file[].isOpen:
+        if not file[].hasKeys:
+          if not file[].inMemory: fs.mappedRead(source, headers = true)
+          file[].ensureKeys()
+        let folded = foldedEdits(opts.rules, file[], fileEdits)
+        edits = folded.edits
+        ruleKilled = folded.ruleKilled
+        ruleReversed = folded.ruleReversed
       var correlating = false
       var listen = 0
       var recordSamples = 0
@@ -782,12 +800,14 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
       var dropped = 0
       var written = 0
       var ownFiltered, reversedCount, shiftedCount, ownIgnored = 0
+      var ruleDropped, ruleReversedCount = 0 ## of `dropped`, `reversedCount`: by a rule
       var records = 0
       var rec = int64(-1)
       var firstKept = -1
       for i in 0 ..< n:
         if opts.dropKilled and edits.has(teKilled, i):
           inc dropped
+          if ruleKilled.binarySearch(i) >= 0: inc ruleDropped
           continue
         if firstKept < 0: firstKept = i
         if segdOut:
@@ -1105,7 +1125,9 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
             let dtMs = if correlating: corrDtMs else: traceDt(file, t)
             let traceKeys = file[].traceKeys(t)
             if traceKeys.status != tsDead:
-              if reversed: inc reversedCount
+              if reversed:
+                inc reversedCount
+                if ruleReversed.binarySearch(t) >= 0: inc ruleReversedCount
               if shiftMs != 0.0 and traceKeys.isSeismic: inc shiftedCount
               if opts.applyOwnFilters and own.spec.hasFilters: inc ownFiltered
               elif opts.applyProcessing and not opts.applyOwnFilters and
@@ -1285,14 +1307,14 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
           lines.add($ownFiltered & (if ownFiltered == 1: " trace had its own filter applied."
             else: " traces had their own filters applied."))
         if reversedCount > 0:
-          lines.add($reversedCount & (if reversedCount == 1: " trace had its polarity reversed."
-            else: " traces had their polarity reversed."))
+          lines.add($reversedCount & (if reversedCount == 1: " trace had its polarity reversed"
+            else: " traces had their polarity reversed") & byRule(ruleReversedCount) & ".")
         if shiftedCount > 0:
           lines.add($shiftedCount & (if shiftedCount == 1: " trace was time shifted."
             else: " traces were time shifted."))
         if dropped > 0:
-          lines.add($dropped & (if dropped == 1: " killed trace was left out."
-            else: " killed traces were left out."))
+          lines.add($dropped & (if dropped == 1: " killed trace was left out"
+            else: " killed traces were left out") & byRule(ruleDropped) & ".")
         for d in log: lines.add($d)
         for d in w.revisionNotes: lines.add($d)
         if correlating:

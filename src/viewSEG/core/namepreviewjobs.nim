@@ -6,7 +6,7 @@
 
 import std/[options, strutils]
 import parseSEG
-import edits, jobs, outputnames, outputnamevalues, sigtypes, vendormaps
+import edits, jobs, outputnames, outputnamevalues, sigtypes, tracerules, vendormaps
 
 const PreviewTraceLimit* = 200_000
   ## traces of the shown file the example reads vendor values over; a longer file is not read
@@ -35,14 +35,16 @@ func vendorPreviewSpec*(name, path: string): JobSpec =
 proc vendorPreviewWork*(file: ptr SeismicFile; facts: SignatureFacts;
     edits: FileEdits; dropKilled: bool; fields: seq[string];
         vendors: VendorRegistry; key: string;
-    sink: VendorPreview): JobWork =
+    sink: VendorPreview; rules = TraceRules()): JobWork =
   ## Reads `fields` of `file` (which stays open until the job ends) as the output run does,
   ## on a job thread. `sink` is set when it finishes; a cancel leaves it unset, and so
   ## does a file of more than `PreviewTraceLimit` traces (the example keeps its sample values).
+  ## `rules` (the project's, copied when the job is made) kill traces as the run's do.
   result = proc (ctx: JobContext) {.gcsafe.} =
     {.cast(gcsafe).}:
       if file[].len <= PreviewTraceLimit:
-        let got = vendorValuesOf(file[], facts, edits, dropKilled, fields, vendors)
+        let folded = foldedEdits(rules, file[], edits).edits
+        let got = vendorValuesOf(file[], facts, folded, dropKilled, fields, vendors)
         ctx.checkCancelled()
         sink.values = got
         sink.key = key

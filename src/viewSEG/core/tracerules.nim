@@ -336,3 +336,41 @@ func markAt*(e: EffectiveEdits; trace: int): Option[RuleMark] =
     if e.ruled[mid].trace == trace: return some(e.ruled[mid])
     elif e.ruled[mid].trace < trace: lo = mid + 1
     else: hi = mid - 1
+
+type FoldedEdits* = object
+  ## The file's own edits with the rules' folded in, for a writer that takes a `FileEdits`.
+  edits*: FileEdits ## as shown: every effective edit of `effectiveEdits` is in it
+  ruleKilled*, ruleReversed*: seq[int]
+    ## the traces a rule kills or reverses that the file's own edits do not, ascending
+
+proc foldedEdits*(rules: TraceRules; file: SeismicFile; e: FileEdits): FoldedEdits =
+  ## `e` with the rules' edits made the file's own, on a copy (the history of the copy is
+  ## nothing to keep): what `effectiveEdits` says of all of `file`'s traces, in the form
+  ## the writers and the name makers read (`has`, `effectivelyReversed`, `plotFiltersIn`).
+  ## Without entries, or a file without keys, `e` itself.
+  result.edits = e
+  if rules.len == 0 or not file.hasKeys: return
+  let eff = rules.effectiveEdits(file, e, 0 ..< file.len)
+  if eff.ruled.len == 0: return
+  for m in eff.ruled:
+    if rkKilled in m.kinds and not e.has(teKilled, m.trace): result.ruleKilled.add m.trace
+    if rkReversed in m.kinds and not e.has(teReversed, m.trace):
+      result.ruleReversed.add m.trace
+  discard result.edits.change(teReversed, eff.reversed, true, keep = false)
+  discard result.edits.change(teKilled, eff.killed, true, keep = false)
+  discard result.edits.change(teExcluded, eff.excluded, true, keep = false)
+  var groups: seq[tuple[filter: OwnFilter; traces: seq[int]]]
+  var j = 0
+  for m in eff.ruled:
+    if rkFilter in m.kinds and not e.hasFilter(m.trace):
+      while eff.own[j].trace < m.trace: inc j
+      let f = eff.own[j].filter
+      var at = -1
+      for k in 0 ..< groups.len:
+        if groups[k].filter == f: at = k
+      if at < 0:
+        groups.add (f, @[m.trace])
+      else:
+        groups[at].traces.add m.trace
+  for g in groups:
+    discard result.edits.setOwnFilters(g.traces, g.filter, keep = false)

@@ -40,7 +40,7 @@ import parseSEG
 import parseSEG/model/traceindex
 import correlatejobs, edits, filejobs, filekinds, filememory, filesystem, identity, jobs,
   join, outputjobs, outputnames, outputnamevalues, references, session, signatures,
-  sigtypes, stationmoves, surveyjobs, threads, vendormaps
+  sigtypes, stationmoves, surveyjobs, threads, tracerules, vendormaps
 
 const
   BatchScale = 1_000_000 ## one file's share of the job's progress
@@ -585,12 +585,14 @@ proc openOwnKeys(file: SeismicFile; source: string): SeismicFile =
     result = openSeismic(source, keys = false, opts = opts)
 
 proc renderedLeaf(ask: BatchAsk; plan: Plan; file: SeismicFile; source: string;
-    facts: SignatureFacts; edits: FileEdits; own: ptr SeismicFile): string =
+    facts: SignatureFacts; fileEdits: FileEdits; own: ptr SeismicFile): string =
   ## The planned parent with the pattern's leaf. Raises `ValueError` with
   ## the sentence when the file cannot be named, or the path would leave
-  ## the destination folder.
+  ## the destination folder. The first and last trace written are those of the
+  ## effective edits: the project's rules count as the file's own kills.
   var wanted: set[NamePartKind] = {}
   for part in ask.pattern.parts: wanted.incl part.kind
+  let edits = foldedEdits(ask.options.rules, file, fileEdits).edits
   let values = nameValuesOf(file, source, facts, edits, ask.options.dropKilled, own, wanted,
     currentVendors())
   let named = render(ask.pattern, values, extOf(ask.options.format),

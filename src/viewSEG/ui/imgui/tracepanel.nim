@@ -2377,10 +2377,19 @@ proc openMarkMenu(tp: var TracePanelUi; st: AppState; k, base: int; hit: MarkHit
   selected.setLen n
   for t in wanted:
     let (has, _) = st.ownAt(path, t)
-    rows.add TraceEditView(trace: t, edits: st.traceEdits(base + t), hasFilter: has,
+    # the file's own edits only: a project rule's is ended from the trace's menu, so no
+    # removal is offered for it here
+    rows.add TraceEditView(trace: t, edits: st.traceFileEdits(base + t), hasFilter: has,
       hasShift: st.editsOf(k).hasShift(t))
   let entries = markEntries(hit, rows, selected)
-  if entries.len == 0: return
+  var ruleLines: seq[string]
+  let ruled = st.cachedEffective(k)
+  for t in hit.traces:
+    let m = ruled.markAt(t)
+    if m.isSome:
+      for line in m.get.markWords(utcWords):
+        if line notin ruleLines and ruleLines.len < 4: ruleLines.add line
+  if entries.len == 0 and ruleLines.len == 0: return
   tp.markAsk = true
   tp.markMouse = mouse
   tp.markTitle = markTitle(hit)
@@ -2389,6 +2398,9 @@ proc openMarkMenu(tp: var TracePanelUi; st: AppState; k, base: int; hit: MarkHit
     var ids = newSeq[int](e.traces.len)
     for k, t in e.traces: ids[k] = base + t
     tp.markChoices.add MarkChoice(text: entryText(e, hit.shared), item: e.item, traces: ids)
+  for line in ruleLines: # a note, not an action: no traces, so the row is greyed out
+    tp.markChoices.add MarkChoice(text: line.capitalizeAscii,
+      item: miRemoveAll, traces: @[])
 
 proc drawMarkMenu(tp: var TracePanelUi; st: AppState; k: int; marks: var Marks;
     res: var PanelOutput) =
