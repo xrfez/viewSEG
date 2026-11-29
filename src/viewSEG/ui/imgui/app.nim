@@ -2352,7 +2352,7 @@ proc run*(opts = RunOptions()): int =
   if gpuError.len > 0:
     ui.say("The plot cannot be drawn: " & gpuError, mlError)
   discard ui.auxTrace.startGpu(glProc, opts.maxTextureSize)
-  let mapError = ui.map.startGpu()
+  let mapError = ui.map.startGpu(opts.maxTextureSize)
   if mapError.len > 0:
     ui.say("The map cannot be drawn: " & mapError, mlError)
   if opts.agent: ui.toggleAgent()

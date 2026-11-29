@@ -51,6 +51,7 @@ import imguin/cimgui
 import ../../core/[explain, foldactual, foldgrid, foldjobs, geometry, join, jobs, mapthin,
   noisearea, optiondocs, receivergather, state]
 import ../../gpu/mappoints
+from ../../gpu/plotimage import maxTextureSize
 import ../../view/[maplayers, theme]
 import explainmenu, focus, icons, marks, style
 from windows import awMap, beginClosable
@@ -200,6 +201,8 @@ type
     foldGrid: FoldGrid ## `fold.shown` with the levels made for it
     foldFor: int ## the `fold.revision` `foldGrid` is of
     foldBin: int ## the fold bin under the pointer; -1 for none
+    foldCells: int = SafeCells
+      ## the most blocks along a side of a fold level the GPU takes (`startGpu` reads it)
     foldSpans: seq[FoldSpan] ## the runs of fold blocks the view touches (kept between frames)
     foldLabel: string ## the pre-plot layer's line in the Layers popover, as drawn last
     foldLabels: array[FoldKind, string] ## each fold layer's line, as drawn last
@@ -224,10 +227,15 @@ type
     commands*: seq[Command]
     cursor*: string ## the pointer's coordinates for the status bar; "" off the map
 
-proc startGpu*(mu: var MapUi): string =
+proc startGpu*(mu: var MapUi; maxTexture = 0): string =
   ## Makes the map's renderer, with the GL context current and the GL
-  ## functions loaded (the plot's `startGpu`). "" when it can draw.
+  ## functions loaded (the plot's `startGpu`). "" when it can draw. The fold levels are
+  ## limited to the GPU's largest texture side, or to `maxTexture` when that is smaller
+  ## (tests choose).
   mu.started = true
+  var side = maxTextureSize()
+  if maxTexture > 0: side = min(side, maxTexture)
+  mu.foldCells = cellLimit(side)
   let (r, err) = newMapRenderer()
   mu.renderer = r
   mu.gpuError = err
@@ -628,7 +636,7 @@ proc foldWant(mu: var MapUi; st: AppState): FoldWant =
   ## What the follower is asked for this frame: the layer ticked and, for the recorded fold
   ## and the difference, the files to count (built again only when the stamp moved).
   let m = st.settings.map
-  result = FoldWant(kind: m.foldKindOf, on: m.foldAny,
+  result = FoldWant(kind: m.foldKindOf, on: m.foldAny, maxCells: mu.foldCells,
     scope: st.fileList.folder & "|" & $st.fileList.recursive,
     split: splitOf(m.foldOffsets, m.foldOffsetClass, m.foldSectors, m.foldSector))
   if result.on and result.kind != fkPreplot:
@@ -1779,7 +1787,7 @@ proc foldFrame(mu: var MapUi; st: AppState; area: Bounds; perPixel: float64): Fo
   if mu.foldGrid.res != r or mu.foldFor != mu.fold.revision:
     mu.foldGrid = initFoldGrid(r)
     mu.foldFor = mu.fold.revision
-  let factor = mu.foldGrid.factorFor(perPixel)
+  let factor = mu.foldGrid.factorFor(perPixel, r.maxCells)
   r[].visibleSpans(factor, area, mu.foldSpans)
   let key = mu.fold.revision * 64 + factor.countTrailingZeroBits + 1
   let l = mu.foldGrid.level(factor)

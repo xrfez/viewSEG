@@ -66,17 +66,20 @@ func layerTitle*(r: FoldResult; unit: string): string =
 
 func initFoldGrid*(res: ref FoldResult): FoldGrid = FoldGrid(res: res)
 
-func factorFor*(g: FoldGrid; perPixel: float64): int =
+func factorFor*(g: FoldGrid; perPixel: float64; maxCells: int): int =
   ## The block size that makes the bins at least `MinBinPixels` wide on a
-  ## screen showing `perPixel` map units a pixel: 1 when they are.
+  ## screen showing `perPixel` map units a pixel: 1 when they are. A level with more than
+  ## `maxCells` blocks along an axis is never chosen (`FoldResult.maxCells`: the limit the
+  ## levels were made for; 0 for `CellsCap`).
   result = 1
   if g.res.isNil: return
   let pp = if perPixel > 0: perPixel else: 1e-300
   let bin = min(g.res.binAlong, g.res.binAcross)
   let most = max(g.res.inlines, g.res.crosslines)
+  let cells = cellsOf(maxCells)
   while (float64(result) * bin / pp < MinBinPixels and result < most) or
-      (g.res.crosslines + result - 1) div result > MaxCells or
-      (g.res.inlines + result - 1) div result > MaxCells:
+      (g.res.crosslines + result - 1) div result > cells or
+      (g.res.inlines + result - 1) div result > cells:
     result *= 2
 
 func levelIndex(factor: int): int =
@@ -136,11 +139,24 @@ func totalsBase(r: FoldResult; unit: string): string =
       " without coordinates. Bins " & sizeText(r.binAlong) & " x " & sizeText(r.binAcross) &
       " " & unit & "."
 
+func coarsestNote(r: FoldResult; unit: string): string =
+  ## "" when the finest level is the bins themselves, else a sentence saying the graphics
+  ## card's texture limit makes the map coarser than the survey's bins.
+  for l in r.levels:
+    if l.factor > 0:
+      if l.factor > 1:
+        result = " The graphics card takes at most " & $cellsOf(r.maxCells) &
+          " blocks along a side, so the map draws blocks of " & $l.factor & " x " & $l.factor &
+          " bins (" & sizeText(float64(l.factor) * r.binAlong) & " x " &
+          sizeText(float64(l.factor) * r.binAcross) & " " & unit &
+          ") at the most it can show, not single bins."
+      break
+
 func totalsText*(r: FoldResult; unit: string): string =
   ## The totals line of the layer's popover for map `r`, with lengths in `unit`. With a
   ## restriction it says what is drawn and, for the recorded fold, how many traces fell in
   ## none of the classes or sectors.
-  result = r.totalsBase(unit)
+  result = r.totalsBase(unit) & r.coarsestNote(unit)
   if r.split.drawn: result.add " Drawn: " & r.split.drawnLabel(unit) & "."
   if r.kind != fkPreplot and r.split.active:
     result.add " " & plural(r.noClass, "trace") & " of the " & $r.binned & " binned fell in " &
