@@ -3,7 +3,9 @@
 ## SQLite has no NaN to keep), a transaction that raises leaving nothing behind,
 ## the schema brought up from nothing and from an older version (a failing step
 ## leaving the file as it was), a file made by a newer program, a foreign SQLite
-## file and a file that is not SQLite refused without a byte changed, a writer and
+## file and a file that is not SQLite refused without a byte changed (one whose first
+## page lives only in its -wal too), a new file's id in its main file before its
+## first -wal, each point where its creation can stop, a writer and
 ## readers on connections of their own threads (readers never see half a
 ## transaction), the busy timeout, a backup that never overwrites, and the mount
 ## table read for network file systems. That a `Database` or a `Statement` cannot be
@@ -17,7 +19,11 @@
 ## removed, the empty blob is read from nothing (an index error); with the NULL
 ## cases of `columnFloat` and `columnInt` taken out, "null: ..."; with the
 ## current-row check of `column` taken out, "no_row: ..."; with `checkHeader` not
-## called, "foreign_hot: ..."; with the read-only check of `open` removed,
+## called, "foreign_hot: ..."; with the checks of a file without an id beside its
+## side files taken out of `checkHeader`, "foreign_wal_first: ... was touched"; with
+## the id written after the write-ahead log is on, the header of a new file holds no
+## id ("id_before_wal") and an older file of ours is refused as foreign
+## (`migrate_from_older`); with the read-only check of `open` removed,
 ## "write_protected: ..."; with foreign keys left on during migrations, the table
 ## rebuild fails, and with `foreign_key_check` removed "fk: a migration left a
 ## dangling row"; with `backupTo` removing its target unreserved, "backup: ..."; with
@@ -58,6 +64,13 @@ proc rawOpen(path: string): Sqlite3 =
   result = nil
   doAssert sqlite3_open_v2(path.cstring, addr result,
     SQLITE_OPEN_READWRITE or SQLITE_OPEN_CREATE, nil) == SQLITE_OK
+
+proc headerId(path: string): int32 =
+  ## The application id in the main file's header (bytes 68..71, big-endian).
+  let s = readFile(path)
+  doAssert s.len >= 72, path & " has no header"
+  result = cast[int32]((uint32(s[68]) shl 24) or (uint32(s[69]) shl 16) or
+    (uint32(s[70]) shl 8) or uint32(s[71]))
 
 proc raisesStore(body: proc ()): ref StoreError =
   ## The `StoreError` that `body` raises, nil when it raises nothing.
@@ -361,6 +374,143 @@ proc main*() =
           doAssert not fileExists(p & "-shm"), "foreign_hot: a -shm was made"
       discard sqlite3_close_v2(a)
       discard sqlite3_close_v2(b)
+
+    block foreign_wal_first:
+      # another program that turns the write-ahead log on first and only then makes
+      # its tables (and sets its id): page 1 lives only in its -wal, and the main file
+      # has id 0 and no tables. Refused untouched, copied while its writer is open
+      # and as it is beside that writer
+      for withId in [true, false]:
+        let src = dir / ("wfirst" & $withId & ".db")
+        let a = rawOpen(src)
+        a.rawExec "PRAGMA journal_mode=WAL; CREATE TABLE notes(a);" &
+          "INSERT INTO notes VALUES ('x');" & (if withId: "PRAGMA application_id=7;" else: "")
+        doAssert headerId(src) == 0 and getFileSize(src & "-wal") > 0
+        for m in [dmReadWrite, dmReadOnly]:
+          let mode = m
+          let p = dir / ("wfirst" & $withId & $mode & ".db")
+          copyFile(src, p)
+          copyFile(src & "-wal", p & "-wal")
+          for q in [p, src]:
+            let target = q
+            let before = snapshot(target)
+            doAssert raisesStore(proc () = discard open(target, AppId, Steps, mode)) != nil,
+              "foreign_wal_first: opened"
+            doAssert snapshot(target) == before,
+              "foreign_wal_first: a file whose first page is in its -wal was touched"
+          doAssert not fileExists(p & "-shm"), "foreign_wal_first: a -shm was made"
+        discard sqlite3_close_v2(a)
+      # an empty main file beside another program's -wal (SQLite would delete it) or
+      # beside a -journal that holds bytes
+      let walBytes = rawBytes(dir / ("wfirsttrue" & $dmReadWrite & ".db-wal"))
+      for side in ["-wal", "-journal"]:
+        let p = dir / ("emptymain" & side & ".db")
+        writeFile(p, "")
+        writeFile(p & side, walBytes)
+        let before = snapshot(p)
+        for m in [dmReadWrite, dmReadOnly]:
+          let mode = m
+          let e = raisesStore(proc () = discard open(p, AppId, Steps, mode))
+          doAssert e != nil, "foreign_wal_first: an empty file beside its " & side & " opened"
+          doAssert snapshot(p) == before and not fileExists(p & "-shm"),
+            "foreign_wal_first: an empty file's " & side & " was touched"
+      # a main file with a page, no id and no tables: beside any -wal (even an empty
+      # one: SQLite would use it) it is refused; in write-ahead-log mode without one,
+      # too; in the rollback journal and alone it is empty and is taken
+      for walMode in [false, true]:
+        let p = dir / ("noid" & $walMode & ".db")
+        block:
+          let h = rawOpen(p)
+          h.rawExec (if walMode: "PRAGMA journal_mode=WAL;" else: "") &
+            "CREATE TABLE x(a); DROP TABLE x;"
+          doAssert sqlite3_close_v2(h) == SQLITE_OK
+        doAssert not fileExists(p & "-wal") and headerId(p) == 0
+        if walMode:
+          let before = snapshot(p)
+          doAssert raisesStore(proc () = discard open(p, AppId, Steps)) != nil,
+            "foreign_wal_first: a write-ahead-log file without an id was taken"
+          doAssert snapshot(p) == before
+        else:
+          writeFile(p & "-wal", "")
+          let before = snapshot(p)
+          doAssert raisesStore(proc () = discard open(p, AppId, Steps)) != nil,
+            "foreign_wal_first: a file without an id beside an empty -wal was taken"
+          doAssert snapshot(p) == before
+          removeFile(p & "-wal")
+          let d = open(p, AppId, Steps)
+          doAssert d.count("t") == 0
+
+    block id_before_wal:
+      # a new file of ours has the id in its main file while its first -wal holds
+      # the migrations, so a crash at any point after the id is ours to open
+      let path = dir / "idmain.db"
+      let d = open(path, AppId, Steps)
+      doAssert getFileSize(path & "-wal") > 0
+      doAssert headerId(path) == AppId, "id_before_wal: the id is only in the -wal"
+
+    block own_crash_windows:
+      # the creation of a file of ours, stopped at each point: copies of the files
+      # taken while a raw connection is part way
+      # 1. an empty file beside an empty -wal or -journal: created
+      for side in ["-wal", "-journal"]:
+        let p = dir / ("crash-empty" & side & ".db")
+        writeFile(p, "")
+        writeFile(p & side, "")
+        let d = open(p, AppId, Steps)
+        doAssert d.count("t") == 0 and headerId(p) == AppId
+      # 2. in the transaction that writes the id: an empty main file and a -journal
+      # with bytes, which is refused (another program's file in its first transaction
+      # looks the same) and deleted by hand to start again
+      let src = dir / "crash-src.db"
+      let h = rawOpen(src)
+      h.rawExec "BEGIN IMMEDIATE; PRAGMA application_id=" & $AppId & ";"
+      doAssert getFileSize(src) == 0 and getFileSize(src & "-journal") > 0
+      let journal = rawBytes(src & "-journal")
+      h.rawExec "COMMIT"
+      doAssert sqlite3_close_v2(h) == SQLITE_OK
+      let mid = dir / "crash-mid.db"
+      writeFile(mid, "")
+      writeFile(mid & "-journal", journal)
+      let before = snapshot(mid)
+      for m in [dmReadWrite, dmReadOnly]:
+        let mode = m
+        let e = raisesStore(proc () = discard open(mid, AppId, Steps, mode))
+        doAssert e != nil and "never finished" in e.msg, "own_crash_windows: mid id"
+        doAssert snapshot(mid) == before
+      removeFile(mid)
+      removeFile(mid & "-journal")
+      block:
+        let d = open(mid, AppId, Steps)
+        doAssert d.count("t") == 0
+      # 3. the id written to the main file, its -journal not yet deleted: the journal
+      # is rolled back (to nothing) and the file is created
+      let late = dir / "crash-late.db"
+      copyFile(src, late)
+      writeFile(late & "-journal", journal)
+      doAssert headerId(late) == AppId
+      block:
+        let d = open(late, AppId, Steps)
+        doAssert d.count("t") == 0 and headerId(late) == AppId
+      # 4. the id committed, the write-ahead log not yet on: migrated
+      let committed = dir / "crash-committed.db"
+      copyFile(src, committed)
+      block:
+        let d = open(committed, AppId, Steps)
+        let jm = d.prepare("PRAGMA journal_mode")
+        doAssert jm.step() and jm.columnText(0) == "wal"
+        doAssert d.count("u") == 0
+      # 5. a file of ours with a hot -wal: opened, the commits in the -wal kept
+      let w = rawOpen(committed)
+      w.rawExec "PRAGMA wal_autocheckpoint=0; INSERT INTO t(id, n) VALUES (1, 1), (2, 2);"
+      for m in [dmReadWrite, dmReadOnly]:
+        let mode = m
+        let p = dir / ("crash-wal" & $mode & ".db")
+        copyFile(committed, p)
+        copyFile(committed & "-wal", p & "-wal")
+        doAssert getFileSize(p & "-wal") > 0
+        let d = open(p, AppId, Steps, mode)
+        doAssert d.count("t") == 2, "own_crash_windows: the -wal was lost"
+      discard sqlite3_close_v2(w)
 
     block zero_length:
       let path = dir / "zero.db"

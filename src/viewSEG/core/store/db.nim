@@ -404,12 +404,28 @@ proc read(db: Database; appId: int32; newest: int): int =
   vet(id, version, tables > 0, appId, newest)
   result = version
 
+proc sideFile(path: string): tuple[there, empty: bool] =
+  ## Whether the side file `path` exists, and whether it holds nothing (anything but
+  ## an empty regular file counts as holding something).
+  try:
+    let info = getFileInfo(path)
+    result = (true, info.kind == pcFile and not info.isSpecial and info.size == 0)
+  except OSError:
+    result = (false, true)
+
 proc checkHeader(path: string; appId: int32; newest: int) =
   ## Judges an existing file from its first bytes, read by us and never opened by
   ## SQLite: opening a foreign file would recover its hot journal or WAL, checkpoint
   ## it and create its `-shm`, all changes to a file that is not ours. An empty or
   ## missing file passes (it is created). The header's schema version can lag behind
   ## a WAL that holds a newer one, so `open` checks again once SQLite has the file.
+  ##
+  ## A file of ours carries the application id in its main file before any `-wal`
+  ## can exist (`claim`). So a file without the id is not ours when its page 1 may
+  ## live elsewhere: in write-ahead-log mode, beside any `-wal` (SQLite uses one
+  ## whatever the header says), or, when the main file is empty, beside a `-wal` or
+  ## `-journal` that holds bytes. An empty side file beside an empty main file holds
+  ## nothing: SQLite deletes it and the database is created.
   var f: File
   if not system.open(f, path, fmRead):
     return # missing or unreadable: SQLite reports it in its own words
@@ -419,21 +435,53 @@ proc checkHeader(path: string; appId: int32; newest: int) =
     got = f.readBuffer(addr head[0], head.len)
   finally:
     f.close()
-  if got == 0:
-    return
-  const Magic = "SQLite format 3\0"
-  var sqlite = got >= head.len
-  for i in 0 ..< Magic.len:
-    sqlite = sqlite and head[i] == byte(Magic[i])
-  if not sqlite:
-    raise storeError(StoreNotADatabase, "file is not a database")
-  proc be32(at: int): uint32 =
-    (uint32(head[at]) shl 24) or (uint32(head[at + 1]) shl 16) or
-      (uint32(head[at + 2]) shl 8) or uint32(head[at + 3])
-  # page 1 holds the schema table from byte 100: an interior page, or a leaf with cells
-  let cells = (int(head[103]) shl 8) or int(head[104])
-  let hasTables = head[100] == 5 or head[100] == 13 and cells > 0
-  vet(int64(cast[int32](be32(68))), int(be32(60)), hasTables, appId, newest)
+  var id = 0'i64
+  var wal = false
+  if got > 0:
+    const Magic = "SQLite format 3\0"
+    var sqlite = got >= head.len
+    for i in 0 ..< Magic.len:
+      sqlite = sqlite and head[i] == byte(Magic[i])
+    if not sqlite:
+      raise storeError(StoreNotADatabase, "file is not a database")
+    proc be32(at: int): uint32 =
+      (uint32(head[at]) shl 24) or (uint32(head[at + 1]) shl 16) or
+        (uint32(head[at + 2]) shl 8) or uint32(head[at + 3])
+    # page 1 holds the schema table from byte 100: an interior page, or a leaf with
+    # cells
+    let cells = (int(head[103]) shl 8) or int(head[104])
+    let hasTables = head[100] == 5 or head[100] == 13 and cells > 0
+    id = int64(cast[int32](be32(68)))
+    wal = head[18] == 2 or head[19] == 2
+    vet(id, int(be32(60)), hasTables, appId, newest)
+  if id == 0:
+    const NotOurs = "this is not a database of this program"
+    if wal:
+      raise storeError(0, NotOurs & " (it uses the write-ahead log and has no " &
+        "application id); it is left as it is")
+    for ext in ["-wal", "-journal"]:
+      let side = sideFile(path & ext)
+      if side.there and (not side.empty or (got > 0 and ext == "-wal")):
+        raise storeError(0, NotOurs & ", or one it never finished creating (it has " &
+          "no application id and its " & ext & " file may hold its first page); it " &
+          "is left as it is")
+
+proc claim(db: Database; appId: int32; newest: int) =
+  ## Writes the application id into a file that has none (a new or empty one), in a
+  ## transaction of its own and in the rollback journal, before `settle` turns the
+  ## write-ahead log on: so a file of ours has the id in its main file before any
+  ## `-wal` exists, which is what `checkHeader` relies on. A crash part way leaves an
+  ## empty main file beside a `-journal`, which `checkHeader` refuses (it cannot be
+  ## told from another program's file).
+  if db.queryInt("PRAGMA application_id") == 0:
+    db.transaction:
+      # again inside the lock: another connection may have claimed it meanwhile
+      discard db.read(appId, newest)
+      if db.queryInt("PRAGMA application_id") == 0:
+        if queryTexts(db, "PRAGMA journal_mode", 1) == @["wal"]:
+          raise storeError(0, "this is not a database of this program (it uses the " &
+            "write-ahead log and has no application id)")
+        db.exec "PRAGMA application_id=" & $appId
 
 proc busyCint*(ms: int): cint =
   ## A busy wait in milliseconds as SQLite takes it: never negative, never wrapped.
@@ -450,6 +498,14 @@ proc open*(path: string; appId: int32; migrations: openArray[string];
   ## A file that is not ours is refused from its first bytes, read by this module
   ## and never opened by SQLite: a foreign file's hot journal or WAL is not
   ## recovered, checkpointed or given a `-shm` (an empty or missing file is created).
+  ## A new file gets its application id committed in the rollback journal before the
+  ## write-ahead log is turned on, so the id is in the main file before any `-wal`
+  ## exists; a file with no id beside a `-wal` (or an empty one beside a `-journal`
+  ## that holds bytes) is refused as not ours. A crash while the id is written leaves
+  ## exactly that, an empty file beside a `-journal`, which cannot be told from
+  ## another program's: it is refused too and holds nothing, so it is deleted (with
+  ## its `-journal`) by hand to start again. A crash at any later point opens and
+  ## recovers.
   ## Read-write sets the write-ahead log, `synchronous=NORMAL`, foreign keys, and
   ## waits up to `busyMs` for another connection's lock (a reader with no wait
   ## fails while a writer commits); a write-protected file raises `StoreReadonly`.
@@ -495,15 +551,14 @@ proc open*(path: string; appId: int32; migrations: openArray[string];
           $version & ", needs " & $migrations.len & ") and is open read-only")
       result.settle(mode)
     else:
+      result.claim(appId, migrations.len) # before the write-ahead log
       result.settle(mode)
       # no write lock unless there is something to write: an up-to-date file opens
       # while another connection is writing
-      if version < migrations.len or result.queryInt("PRAGMA application_id") == 0:
+      if version < migrations.len:
         result.transaction:
           # again inside the lock: another process may have migrated meanwhile
           let now = result.read(appId, migrations.len)
-          if result.queryInt("PRAGMA application_id") == 0:
-            result.exec "PRAGMA application_id=" & $appId
           for n in now ..< migrations.len:
             result.exec migrations[n]
             result.exec "PRAGMA user_version=" & $(n + 1)
