@@ -1,6 +1,7 @@
 ## Trace rules (`core/tracerules`) read by everything that is made from a trace's edits, not
 ## only by the plot: a written file (a killed trace left out, a reversed one negated, the
-## summary counting those a rule held and saying so), a stored reference (the polarity shown),
+## summary counting those a rule held and saying so), a stored reference (the trace's own or
+## rule's reversal, never reverse-all),
 ## the inspector's samples as displayed (blank, negated, filtered as the plot shows them), a
 ## spectrum (a killed trace left out, the phase of a reversed one, the amplitude of a
 ## filtered one), and the header strip's marks on the first frame.
@@ -10,8 +11,10 @@
 ##
 ## Seen to fail: with `writeOutput` not folding the rules in, "a rule-killed trace was
 ## written"; with the stored reference's flip read from the file's own edits, "the stored
-## reference is not the negated trace"; with the inspector's own filter read from the file's
-## edits, "the rule's filter was not applied"; with the spectrum's reversals and filters read
+## reference is not the negated trace"; with its flip taken as the plot shows it (reverse-all
+## counted), "the stored reference is not the negated trace" (and the plain one is negated);
+## with the inspector's own filter read from the file's edits, "the rule's filter was not
+## applied"; with the spectrum's reversals and filters read
 ## from the file's edits, "the reversed trace's phase did not follow its rule"; with the
 ## header strip's effective edits not made each frame, "the first frame does not say"; with
 ## the Compare slot reading the file's own filter, "the Compare slot did not run the rule's
@@ -126,6 +129,10 @@ proc main*() =
     doAssert st.settle(st.panel(MainPanel).laidOut)
 
     block theStoredReference:
+      # reverse-all is the plot's, never the stored trace's: on, a trace without an edit is
+      # stored as recorded and a rule-reversed one negated
+      st.apply Command(kind: ckReverseAll, panel: MainPanel, reverse: true)
+      doAssert st.editsAt(Land).allReversed
       for (name, trace) in [("turned", base + 97), ("plain", base + 99)]:
         # one at a time: a store holds the file, and a second asked at once is refused
         st.apply Command(kind: ckStoreReference, refStore: StoredReference(name: name,
@@ -141,7 +148,9 @@ proc main*() =
           doAssert samples == samplesOf(raw, 97).negated,
             "the stored reference is not the negated trace"
         else:
-          doAssert samples == samplesOf(raw, 99), "a neighbour's reference changed"
+          doAssert samples == samplesOf(raw, 99),
+            "a trace without an edit was not stored as recorded under reverse-all"
+      st.apply Command(kind: ckReverseAll, panel: MainPanel, reverse: false)
 
     block theInspector:
       var settings = st.settings

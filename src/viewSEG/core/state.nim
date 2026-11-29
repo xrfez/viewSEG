@@ -13119,7 +13119,7 @@ proc storeReference(state: var AppState; cmd: Command) =
   discard state.jobs.submit(JobSpec(title: "Store a reference", lane: jlInteractive,
     reads: @[s.path]), storeWork(s.filePtr, s.path, s.size, local, cmd.refStore.fromMs,
     cmd.refStore.toMs, span.intervalUs, record, s.name, name, state.refsHome, local + 1,
-    state.traceReversed(s, local), edits.shiftOf(local), cmd.refStore.phaseDeg,
+    state.reversedOwnOrRule(s, local), edits.shiftOf(local), cmd.refStore.phaseDeg,
     state.inbox.poster))
 
 proc generateReference(state: var AppState; cmd: Command) =
