@@ -685,7 +685,7 @@ proc busyCint*(ms: int): cint =
   cint(clamp(ms, 0, int(int32.high)))
 
 proc open*(path: string; appId: int32; migrations: openArray[string];
-    mode = dmReadWrite; busyMs = 5000): Database =
+    mode = dmReadWrite; busyMs = 30_000): Database =
   ## Opens (read-write: creates) the database file `path` and brings it up to date.
   ## `appId` (not 0) names the program's files: a SQLite file with another id or a
   ## file that is not SQLite is refused. `migrations` are SQL scripts in order:
@@ -709,6 +709,8 @@ proc open*(path: string; appId: int32; migrations: openArray[string];
   ## Read-write sets the write-ahead log, `synchronous=NORMAL`, foreign keys, and
   ## waits up to `busyMs` for another connection's lock (a reader with no wait
   ## fails while a writer commits); a write-protected file raises `StoreReadonly`.
+  ## The 30 s default is long because the first commit of a new file was seen to
+  ## take 18 s on a busy disk; `open` therefore never runs on the UI thread.
   ## Migrations run with foreign keys OFF (a table rebuild needs it; the pragma has
   ## no effect inside a transaction), then `PRAGMA foreign_key_check` runs before
   ## the commit: rows that break a key roll the migrations back and raise
