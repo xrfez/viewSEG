@@ -111,10 +111,7 @@ func paging(total: int; page: Page; returned: int): JsonNode =
 # ---------------------------------------------------------------- picks --
 
 type
-  Skip = enum
-    ## Why the picker took no look at a trace.
-    skNone = "", skKilled = "killed", skAuxiliary = "auxiliary",
-    skInterval = "otherInterval", skNotRead = "notRead"
+  Skip = SkipReason
 
   PickContext* = object
     ## What the rows need beyond the result: where the file's traces are, how the panel
@@ -127,35 +124,17 @@ type
       ## empty: not known
     ruleKilled*: seq[int] ## the traces a project rule kills, ascending (as the plot reads them)
 
-func skipOf(b: FirstBreaks; k: TraceKeys; i: int; firstUs: float64): Skip =
-  ## Why trace `i` of the record was not looked at by the picker; `skNone` when it was. A
-  ## killed, auxiliary or other-interval trace is known from the keys. A trace the keys give an
-  ## offset to that the model has none of was left out for its samples (undecodable): inferred.
-  let t = b.first + i
-  if b.key.killed.binarySearch(t) >= 0: skKilled
-  elif not k.isSeismic: skAuxiliary
-  elif k.intervalUs > 0 and k.intervalUs < Inf and firstUs.finite and
-      abs(k.intervalUs - firstUs) > 1e-9 * firstUs: skInterval
-  elif b.pickOf(t).isNaN and i < b.offsetAbs.len and b.offsetAbs[i].isNaN and
-      k.offset.finite and k.offset != 0: skNotRead
-  else: skNone
+func skipOf(b: FirstBreaks; i: int): Skip =
+  ## Why the picker left trace `i` of the record out, as the picking job recorded it; `srNone`
+  ## for a trace it looked at, and for any trace that has a pick.
+  if i < b.skipped.len and b.pickOf(b.first + i).isNaN: b.skipped[i] else: srNone
 
 func skipWords(s: Skip): string =
   case s
-  of skNone: ""
-  of skKilled: "killed: the picker left it out"
-  of skAuxiliary: "not a seismic trace: no pick is made"
-  of skInterval: "its sample interval differs from the record's: no pick is made"
-  of skNotRead: "its samples could not be read (inferred): no pick is made"
-
-func firstIntervalUs(b: FirstBreaks; keys: openArray[TraceKeys]): float64 =
-  ## The interval of the first seismic trace that has one: the one the picker takes.
-  result = NaN
-  for i in 0 ..< b.pickMs.len:
-    let t = b.first + i
-    if t in 0 ..< keys.len and keys[t].isSeismic and keys[t].intervalUs > 0 and
-        keys[t].intervalUs < Inf:
-      return keys[t].intervalUs
+  of srNone: ""
+  of srKilled: "killed: the picker left it out"
+  of srInterval: "its sample interval differs from the record's: no pick is made"
+  of srUnreadable: "its samples could not be read: no pick is made"
 
 func keyAt(keys: openArray[TraceKeys]; t: int): TraceKeys =
   if t in 0 ..< keys.len: keys[t] else: initTraceKeys()
@@ -167,8 +146,8 @@ func matchesPick(b: FirstBreaks; skip: Skip; i: int; only: string): bool =
   let t = b.first + i
   case only
   of "picked": not b.pickOf(t).isNaN
-  of "unpicked": b.pickOf(t).isNaN and skip == skNone
-  of "skipped": skip != skNone
+  of "unpicked": b.pickOf(t).isNaN and skip == srNone
+  of "skipped": skip != srNone
   of "offModel": b.offModelAt(i)
   of "offNeighbours": b.rule.offNeighbours.at(i)
   of "flagged": b.mismatched(t)
@@ -176,7 +155,7 @@ func matchesPick(b: FirstBreaks; skip: Skip; i: int; only: string): bool =
 
 func flagsOf(b: FirstBreaks; skip: Skip; i: int): JsonNode =
   result = newJArray()
-  if skip == skKilled: result.add %"killed"
+  if skip == srKilled: result.add %"killed"
   if b.rule.offModel.at(i): result.add %"offModel"
   if b.rule.farOff.at(i): result.add %"farOff"
   if b.rule.offNeighbours.at(i): result.add %"offNeighbours"
@@ -196,7 +175,7 @@ proc pickRow(b: FirstBreaks; keys: openArray[TraceKeys]; e: FileEdits; c: PickCo
   let off = if i < b.offsetAbs.len: b.offsetAbs[i] else: NaN
   let (align, edit) = b.shiftsOf(e, c, i)
   var why: seq[string] = @[]
-  if skip != skNone: why.add skip.skipWords
+  if skip != srNone: why.add skip.skipWords
   elif pick.isNaN: why.add "no pick: the picker found no break"
   if model.isNaN: why.add "no model time"
   if pick.isNaN or model.isNaN: why.add "no residual"
@@ -215,7 +194,8 @@ proc revisionOf(b: FirstBreaks; e: FileEdits; c: PickContext): int =
   var h: Hash = 0
   h = h !& hash(c.file.id) !& hash(c.file.record) !& hash(b.first) !& hash(b.revision) !&
     hash(ord(b.guided)) !& hash(b.pickMs) !& hash(b.modelMs) !& hash(b.flagged) !&
-    hash(b.key.killed) !& hash(c.ruleKilled)
+    hash(b.key.killed) !& hash(c.ruleKilled) !& hash(c.positions)
+  for r in b.skipped: h = h !& hash(ord(r))
   for i in 0 ..< b.pickMs.len:
     let (a, s) = b.shiftsOf(e, c, i)
     h = h !& hash(a) !& hash(s)
@@ -224,8 +204,7 @@ proc revisionOf(b: FirstBreaks; e: FileEdits; c: PickContext): int =
 func countSkips(skips: openArray[Skip]): JsonNode =
   var n: array[Skip, int]
   for s in skips: inc n[s]
-  %*{"killed": n[skKilled], "auxiliary": n[skAuxiliary], "otherInterval": n[skInterval],
-    "notRead": n[skNotRead]}
+  %*{"killed": n[srKilled], "otherInterval": n[srInterval], "unreadable": n[srUnreadable]}
 
 func picksSummary(b: FirstBreaks; skips: openArray[Skip]): JsonNode =
   ## The program's own counts under the program's names (those of `state`'s
@@ -236,8 +215,8 @@ func picksSummary(b: FirstBreaks; skips: openArray[Skip]): JsonNode =
   for i in 0 ..< n:
     let t = b.first + i
     if not b.pickOf(t).isNaN: inc picked
-    elif skips[i] == skNone: inc unpicked
-    if skips[i] != skNone: inc skipped
+    elif skips[i] == srNone: inc unpicked
+    if skips[i] != srNone: inc skipped
     if not b.modelOf(t).isNaN: inc modelled
     let r = b.differenceMs(t)
     if not r.isNaN: residuals.add r
@@ -286,11 +265,10 @@ func picksTable*(b: FirstBreaks; keys: openArray[TraceKeys]; edits: FileEdits;
   if b.pickMs.len == 0: return unavailable("the record has no traces")
   if only in ["offModel", "offNeighbours", "flagged"] and not b.hasModel:
     return unavailable("no trace can be off the model: " & b.modelNote)
-  let firstUs = b.firstIntervalUs(keys)
   var skips = newSeq[Skip](b.pickMs.len)
   var kept: seq[int] = @[]
   for i in 0 ..< b.pickMs.len:
-    skips[i] = b.skipOf(keyAt(keys, b.first + i), i, firstUs)
+    skips[i] = b.skipOf(i)
     if b.matchesPick(skips[i], i, only): kept.add i
   let rows = pageOf(kept.len, page)
   var list = newJArray()
@@ -351,8 +329,8 @@ proc picksPart*(state: AppState; ask: TableAsk): JsonNode =
       "ask again")
   let path = state.sessions[i].path
   if not state.jobs.hold(path):
-    return unavailable("a job has the file to itself and is changing its keys (a join, say): " &
-      "call wait, then ask again")
+    return unavailable("a job has the file to itself or is waiting to (a join changes its " &
+      "keys): call wait, then ask again")
   defer: discard state.jobs.release(path)
   let b = state.shownBreaks(k) # one copy
   var ctx = PickContext(file: state.fileFacts(i, state.panels[k].layers[0].source.gather),
@@ -434,11 +412,12 @@ func geometryRevision(keys: openArray[TraceKeys]; traces: Slice[int]; facts: Pos
     c: GeometryContext): int =
   var h: Hash = 0
   h = h !& hash(c.file.id) !& hash(c.file.record) !& hash(traces.a) !& hash(facts.distance) !&
-    hash(facts.tolerance)
+    hash(facts.tolerance) !& hash(c.positions)
   for i in traces:
     let k = keys[i]
     h = h !& hash(k.srcX) !& hash(k.srcY) !& hash(k.rcvX) !& hash(k.rcvY) !& hash(k.offset) !&
-      hash(k.srcPoint) !& hash(k.rcvPoint) !& hash(ord(k.status))
+      hash(k.srcPoint) !& hash(k.rcvPoint) !& hash(ord(k.status)) !& hash(k.srcLine) !&
+      hash(k.rcvLine) !& hash(k.srcIndex) !& hash(k.rcvIndex)
   result = int(!$h)
 
 func geometryTable*(keys: openArray[TraceKeys]; traces: Slice[int]; ctx: GeometryContext;
@@ -521,8 +500,8 @@ proc geometryPart*(state: AppState; ask: TableAsk): JsonNode =
   let units = state.geometryUnitsOf(i)
   let path = state.sessions[i].path
   if not state.jobs.hold(path):
-    return unavailable("a job has the file to itself and is changing its keys (a join, say): " &
-      "call wait, then ask again")
+    return unavailable("a job has the file to itself or is waiting to (a join changes its " &
+      "keys): call wait, then ask again")
   defer: discard state.jobs.release(path)
   let ctx = GeometryContext(file: state.fileFacts(i, g), lengths: units.judged and
     not units.angles, coordinateUnit: $units.unit, offsetUnit: $state.offsetUnitInForce(i),

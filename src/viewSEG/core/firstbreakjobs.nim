@@ -173,14 +173,18 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
     return
   result.dtMs = dt
   var dead: seq[int] # rows of the record that are not live: killed, other interval, undecodable
+  var why = newSeq[SkipReason](n) # the first reason a row was left out
+  proc leave(row: int; reason: SkipReason) =
+    dead.add row
+    if row in 0 ..< n and why[row] == srNone: why[row] = reason
   for t in killed:
-    if t in traces: dead.add t - traces.a
+    if t in traces: leave(t - traces.a, srKilled)
   var fixT0 = false
   for i in 0 ..< n:
     let k = keys[i]
     if k.isSeismic and k.intervalUs > 0 and k.intervalUs < Inf and
         abs(k.intervalUs - firstUs) > 1e-9 * firstUs:
-      dead.add i
+      leave(i, srInterval)
     if keys[i].t0Ms.classify in {fcNan, fcInf, fcNegInf}:
       keys[i].t0Ms = layoutT0
       fixT0 = true
@@ -238,12 +242,12 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
         for d in log:
           if d.loc.trace in part:
             failed.add d.loc.trace - part.a
-            dead.add d.loc.trace - traces.a
+            leave(d.loc.trace - traces.a, srUnreadable)
       else:
         samples = readListenChunk(view[], file, part, viewWs)
         for r in viewWs.failed:
           failed.add r
-          dead.add part.a + r - traces.a
+          leave(part.a + r - traces.a, srUnreadable)
       for r in dead:
         if r + traces.a in part: failed.add r + traces.a - part.a
       let own = if view == nil: f.rowsOf(part) else: default(typeof(f.rowsOf(part)))
@@ -339,6 +343,7 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
   for r in dead:
     if r in 0 ..< n: result.offsetAbs[r] = NaN # a killed trace has no bars
   result.picks = picks
+  result.skipped = why
   result.source = if not any: bsNone elif surveyed: bsSurvey else: bsFile
   if not any: return
   # one kind of sensor is fitted (a node record's components are not comparable);

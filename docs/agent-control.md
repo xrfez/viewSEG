@@ -243,12 +243,13 @@ of what `screenshot` shows (the `strip` text says "plot time" too). The answer's
 this.
 
 **Flags** (`picks`): `killed`, `offModel`, `farOff`, `offNeighbours`, `noBreak`, `beyondRange`
-and `faint` (a pick not compared with the model; only on a trace that has a pick). A killed
-trace, a trace that is not a seismic trace, one with another sample interval than the record's
-and one whose samples could not be read (inferred: the keys give it an offset the model has
-none of) are not looked at by the picker: `why` says which, and the summary counts them under
-`skipped`, not under `unpicked` (traces the picker looked at and found no break in); `picked +
-unpicked + skippedTotal` is `traces`. `only` `skipped` gives them.
+and `faint` (a pick not compared with the model; only on a trace that has a pick). The picker
+leaves out a killed trace, one whose sample interval is not the record's and one whose samples
+could not be read: the job records which, and `why` says it (the summary's `skipped` counts
+them as `killed`, `otherInterval` and `unreadable`). A trace left out has no pick; every other
+trace is `picked` or, when the picker looked and found no break, `unpicked`, so `picked +
+unpicked + skippedTotal` is `traces`. An auxiliary trace is picked like any other. `only`
+`skipped` gives the traces left out.
 
 **Summary** (`picks`): the program's own counts under the program's names, those of `panels`'
 `firstBreaks`: `comparableTraces`, `noBreakFoundTraces`, `beyondRangeTraces`,
@@ -280,7 +281,7 @@ answer says why in `why` (`available` false): no record shown, the overlay off, 
 breaks being made or failed, no model for a judgement, a position check that did not run, a job
 that has the file to itself (a join changes its keys on a job: call `wait`). Trace ids are the
 shown file's own: a derived file (a receiver gather, a correlated view) has ids of its own, and
-`file` says so. A 10 000-trace record is answered in about a millisecond on the UI thread.
+`file` says so. A 10 000-trace record is answered on the UI thread in about 10 ms with a page of 200 rows and 20 ms with 2000.
 
 Check the picks of this record (the numbers below are illustrative, not real output):
 
@@ -311,7 +312,11 @@ ids; every trace with a pick when not given). Under a sort or a filter the strip
 plot's positions from the first to the last of them, so it may hold other traces between: its
 text names the trace ids it holds. The plot's view decides what is in it: the part of the strip
 the plot shows (change the view with command `view`), and a strip outside the view is refused
-with a sentence. Geometry the same way:
+with a sentence. The bars are painted at the overlay's size for the display's scale and in its
+colours (a flagged trace's link and a weak pick lighter); with the traces closer than three
+pixels the overlay's lines are painted instead of bars; the Aux window draws no overlay, so its
+strip is refused. If the plot's image is not the size of the view it was drawn for the strip
+is refused too, and asks to be tried again. Geometry the same way:
 
 ```json
 {"name": "state", "arguments": {"parts": ["geometry"], "only": "disagree", "rows": 50}}

@@ -7,8 +7,9 @@
 ## - asked for traces 10 to 20 it is smaller, and holds the bars of those traces and no other
 ##   trace's;
 ## - all of that also with the plot turned (time across);
-## - a plot zoomed away from the picks, a range with no pick, an overlay that is off and bad
-##   arguments are refused with a sentence.
+## - a plot zoomed away from the picks, a range with no pick, an overlay that is off, the Aux
+##   window (which draws no overlay) and bad arguments are refused with a sentence;
+## - each pick bar's painted length is the overlay's (the mark's length, within 2 pixels).
 ## It is no part of the window's frame, so another window over the plot changes nothing.
 ##
 ## Seen to fail: with the strip's rectangle taken from the plot's whole size, "the strip is
@@ -58,6 +59,17 @@ proc barsInside(f: FrameInfo; p: Picture; wanted: proc (trace: int): bool): int 
       let (cx, cy) = (pm.centre[0] - int(plot.pos.x) - x0, pm.centre[1] - int(plot.pos.y) - y0)
       let inside = cx >= 0 and cx < w and cy >= 0 and cy < h
       let trace = f.core.panels[f.core.findPanel(MainPanel)].shown[pos]
+      if inside:
+        # the painted bar is as long as the overlay's (the mark: its ends 1 pixel beyond)
+        var run = 0
+        let (bx, by) = (cx, cy)
+        var x = bx
+        while x >= 0 and p.shot.pixels[by * w + x] == p.shot.pixels[cy * w + cx]: (dec x; inc run)
+        x = bx + 1
+        while x < w and p.shot.pixels[by * w + x] == p.shot.pixels[cy * w + cx]: (inc x; inc run)
+        if pm.size.x >= pm.size.y: # a bar across its trace (time down)
+          doAssert abs(float(run) - (pm.size.x - 2)) <= 2.5, "the bar painted " & $run &
+            " pixels long, the overlay's is " & $(pm.size.x - 2)
       doAssert inside == wanted(trace), "position " & $pos & " (trace " & $trace &
         "): inside " & $inside & " at " & $(cx, cy) & " of " & $(w, h)
       if inside:
@@ -121,7 +133,7 @@ proc main*() =
     var wait = 0
     var since = getMonoTime()
     var failed = ""
-    const Last = 7
+    const Last = 7 # the stage that ends the run
     proc onFrame(f: FrameInfo) =
       if stage >= Last or failed.len > 0:
         f.stop()
@@ -167,7 +179,17 @@ proc main*() =
               "]}}", p)
             doAssert answer.len > 0 and "outside what the plot shows" in answer,
               "a strip outside the view: " & answer
+            f.apply(Command(kind: ckAuxWindow, onScreen: true))
             (stage, wait) = (5, 0)
+        of 5:
+          # the Aux window draws no first-break overlay: its strip is refused, in words
+          if wait >= 8 and f.core.auxIndex >= 0:
+            var p: Picture
+            let answer = f.strip("""{"strip":{"panel":""" & $int(f.core.panels[
+                f.core.auxIndex].id) &
+              "}}", p)
+            doAssert answer.len > 0 and "overlay is off" in answer, "the Aux strip: " & answer
+            (stage, wait) = (6, 0)
         else: stage = Last
       except AssertionDefect as e:
         failed = e.msg

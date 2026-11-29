@@ -94,9 +94,11 @@ type
     showView*: proc (panel: PanelId; view: Viewport): bool {.closure.}
       ## shows `view` in `panel`'s plot, as a pan or zoom of the user's would;
       ## false when the frontend has no plot for it
-    shootStrip*: proc (panel: PanelId; ask: StripAsk; region: var PixelRect): Shot {.closure.}
+    shootStrip*: proc (panel: PanelId; ask: StripAsk; breaks: FirstBreaks;
+        region: var PixelRect): Shot {.closure.}
       ## the pixels of the part of `panel`'s plot image (as `plot` takes it) that `ask`
-      ## covers, with the first-break marks painted on them, and where it lies in that image;
+      ## covers, with the first-break marks of `breaks` (the result the panel shows) painted
+      ## on them, and where it lies in that image;
       ## an `error` when the plot is not drawn or the part is outside what it shows
     showMapView*: proc (view: MapView): bool {.closure.}
       ## shows `view` in the map, as a pan or zoom of the user's would; false

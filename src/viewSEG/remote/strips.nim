@@ -109,7 +109,7 @@ proc stripShot*(state: AppState; fe: Frontend; arguments: string;
   if fe.shootStrip == nil:
     return textResult("there is no window to take a picture of", isError = true)
   var region: PixelRect
-  var shot = fe.shootStrip(PanelId(panel), ask, region)
+  var shot = fe.shootStrip(PanelId(panel), ask, b, region)
   if shot.error.len > 0: return textResult("no picture: " & shot.error, isError = true)
   if shot.width <= 0 or shot.height <= 0 or shot.pixels.len != shot.width * shot.height:
     return textResult("no picture: the frontend gave none", isError = true)

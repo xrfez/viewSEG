@@ -24,7 +24,10 @@
 ## shift left out of the drawn pick, "the drawn pick is not the plot's"; with a killed trace
 ## counted as unpicked, "a killed trace is not unpicked"; with `revision` not hashing the model,
 ## "the revision did not change with the model"; with the unit taken from the header always,
-## "the join's offsets are in the survey's unit".
+## "the join's offsets are in the survey's unit"; with a reason shown for a trace that has a
+## pick, "a trace that has a pick is not skipped"; with the picking job not recording its
+## reasons, "killed" missing from the killed trace's flags; with the panel's places left out
+## of `revision`, "the revision did not change with the positions".
 
 import std/[atomics, json, math, os, sequtils, strutils]
 import parseSEG
@@ -150,25 +153,26 @@ proc main*() =
 
   block skippedTraces:
     var b = handMade()
-    b.key.killed = @[4] # file trace 4 is row 2, the one with no pick
+    b.skipped = newSeq[SkipReason](6)
+    b.skipped[2] = srKilled # file trace 4 is row 2, the one with no pick
+    b.skipped[3] = srInterval
+    b.pickMs[3] = NaN
+    b.skipped[4] = srUnreadable # row 4 has a pick: a reason is for a trace that has none
     let t = b.table()
     let rows = t.rowsOf
     doAssert %"killed" in rows[2][t.col("flags")].elems and
       "killed" in rows[2][t.col("why")].getStr and %"faint" notin rows[2][t.col("flags")].elems
+    doAssert "sample interval" in rows[3][t.col("why")].getStr
+    doAssert "no pick" notin rows[4][t.col("why")].getStr and rows[4][t.col("why")].kind == JNull,
+      "a trace that has a pick is not skipped: " & $rows[4]
     let s = t["summary"]
     doAssert s["unpicked"].getInt == 0, "a killed trace is not unpicked"
-    doAssert s["skipped"]["killed"].getInt == 1 and s["skippedTotal"].getInt == 1 and
-      s["picked"].getInt + s["unpicked"].getInt + s["skippedTotal"].getInt == s["traces"].getInt
-    doAssert b.table("skipped")["total"].getInt == 1 and b.table("unpicked")["total"].getInt == 0
+    doAssert s["skipped"]["killed"].getInt == 1 and s["skipped"]["otherInterval"].getInt == 1 and
+      s["skipped"]["unreadable"].getInt == 0 and s["skippedTotal"].getInt == 2, $s["skipped"]
+    doAssert s["picked"].getInt + s["unpicked"].getInt + s["skippedTotal"].getInt ==
+      s["traces"].getInt
+    doAssert b.table("skipped")["total"].getInt == 2 and b.table("unpicked")["total"].getInt == 0
     doAssert handMade().table("unpicked")["total"].getInt == 1
-    # another sample interval, and a trace that is no seismic trace
-    var keys = keysOf(10)
-    keys[3].intervalUs = 4000.0 # row 1
-    keys[5].status = tsAuxiliary # row 3
-    keys[5].intervalUs = 2000.0
-    let u = picksTable(handMade(), keys, FileEdits(), context(), "skipped", page)
-    doAssert u["summary"]["skipped"]["otherInterval"].getInt == 1 and u["total"].getInt >= 1,
-      $u["summary"]["skipped"]
 
   block guideRevisionAndNames:
     var b = handMade()
@@ -184,6 +188,10 @@ proc main*() =
     var other = base
     other.modelMs[0] = 11.0
     doAssert other.table()["revision"].getInt != rev, "the revision did not change with the model"
+    var swapped = context()
+    swapped.positions = @[1, 0, 2, 3, -1, 5]
+    doAssert base.table(ctx = swapped)["revision"].getInt != rev,
+      "the revision did not change with the positions"
     var shifted = base
     shifted.shiftMs = @[1.0, 0, 0, 0, 0, 0]
     doAssert shifted.table()["revision"].getInt != rev
@@ -274,6 +282,17 @@ proc main*() =
     let rev = t["revision"].getInt
     dead[3].rcvX += 1.0
     doAssert geometryTable(dead, 0 .. 7, ctx, facts, "", page)["revision"].getInt != rev
+    dead[3].rcvX -= 1.0
+    for change in 0 .. 3: # the stations, their indices, and the panel's order
+      var keys2 = dead
+      var ctx2 = ctx
+      case change
+      of 0: keys2[2].srcLine += 1
+      of 1: keys2[2].rcvLine += 1
+      of 2: keys2[2].srcIndex += 1
+      else: ctx2.positions = @[1, 0, 2, 3, 4, 5, 6, -1]
+      doAssert geometryTable(keys2, 0 .. 7, ctx2, facts, "", page)["revision"].getInt != rev,
+        "the revision did not change with change " & $change
     # no survey: rows from the headers, the check said not to have run
     let bare = PositionFacts(why: "no survey is imported")
     let nosurvey = geometryTable(dead, 0 .. 7, ctx, bare, "", page)
@@ -406,7 +425,7 @@ proc main*() =
         "a killed trace is not unpicked: " & $after["summary"]
       # the strip names the traces it holds, in the plot's order, under a sort
       let fake = Frontend(shootStrip: proc (panel: PanelId; ask: StripAsk;
-          region: var PixelRect): Shot =
+          breaks: FirstBreaks; region: var PixelRect): Shot =
         region = PixelRect(x: 1, y: 2, w: 3, h: 3)
         Shot(pixels: newSeq[Rgba](9), width: 3, height: 3))
       st.apply Command(kind: ckView, panel: MainPanel, view: Viewport(
@@ -441,6 +460,41 @@ proc main*() =
       doAssert st.settle(st.jobs.active.len == 0)
       doAssert st.stateReport(Frontend(), """{"parts":["geometry"]}""").body["geometry"][
         "available"].getBool
+      st.shutdown()
+
+  block pickedAuxiliaryAndSkippedThroughThePicker:
+    # the real picker: an auxiliary trace is picked, a killed trace and one of another sample
+    # interval are left out and say why, and every trace is picked, unpicked or skipped
+    withFixtures fx:
+      var st = initAppState()
+      let path = fx.customShot("aux.sgy", Traces, proc (i: int; k: var TraceKeys): float64 =
+        if i == 7: k.status = tsAuxiliary
+        if i == 9: k.intervalUs = 4000.0
+        arrivalMs(offsetOf(i)))
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and
+        st.jobs.active.len == 0)
+      var d = st.panel(MainPanel).layers[0].display
+      d.firstBreaks = true
+      st.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
+      doAssert st.settle(st.jobs.active.len == 0)
+      let base = st.sessions[0].base
+      st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, on: true,
+        edited: @[base + 5])
+      doAssert st.settle(st.jobs.active.len == 0)
+      let k = st.findPanel(MainPanel)
+      let b = st.shownBreaks(k)
+      doAssert b.state == bkDone and b.skipped.len == Traces
+      let t = st.stateReport(Frontend(), """{"parts":["picks"],"rows":100}""").body["picks"]
+      let (cPick, cWhy, cFlags) = (t.col("pickMs"), t.col("why"), t.col("flags"))
+      doAssert t.rowsOf[7][cPick].kind == JFloat, "the auxiliary trace is picked: " & $t.rowsOf[7]
+      doAssert t.rowsOf[7][cWhy].kind == JNull and %"killed" notin t.rowsOf[7][cFlags].elems
+      doAssert b.skipped[5] == srKilled and %"killed" in t.rowsOf[5][cFlags].elems
+      doAssert t.rowsOf[9][cPick].kind == JNull and "sample interval" in t.rowsOf[9][cWhy].getStr
+      let s = t["summary"]
+      doAssert s["skipped"]["killed"].getInt == 1 and s["skipped"]["otherInterval"].getInt == 1
+      doAssert s["picked"].getInt + s["unpicked"].getInt + s["skippedTotal"].getInt ==
+        s["traces"].getInt, "picked, unpicked and skipped do not add up: " & $s
       st.shutdown()
 
   block geometryOffsetUnitAfterAJoinThatReplaced:
