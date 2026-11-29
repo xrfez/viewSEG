@@ -16,9 +16,15 @@
 ## (tests); a source over the file-system seam is made by the caller.
 ##
 ## Read: classic TIFF and BigTIFF, either byte order; strips and tiles with the colours
-## interleaved; compression 1, 5, 8, 32946 and 32773 (named only: no codec here); grey,
+## interleaved; compression 1, 5, 8, 32946, 32773 and 7 (named only: no codec here); grey,
 ## palette and RGB pictures of 8 bits a sample (1, 2 or 4 for grey and palette), with one
 ## alpha sample; overviews named by `NewSubfileType` bit 0.
+##
+## Compression 7 is the JPEG of TIFF Technical Note 2: every block is a JPEG stream of its
+## own, its tables possibly shared in the `JPEGTables` tag (`readTagBytes`). It is read for
+## 8-bit grey (photometric 1), RGB (2) and YCbCr (6) pictures of one or three samples
+## and no extra sample; each block decodes to RGBA8 (`blockRowBytes`). Old-style JPEG
+## (compression 6), CMYK, white-is-zero and palette pictures with JPEG are refused.
 ##
 ## The block tables (`StripOffsets`, `TileOffsets` and their byte counts) are read a page
 ## at a time (`PageEntries` entries, at most `MaxPages` pages kept for each of the two
@@ -51,6 +57,9 @@ const
     ## Values in a tag other than the block tables (`readTagUints`, `readTagDoubles`).
   MaxTextBytes* = 64 * 1024
     ## Bytes of a text tag (`readTagText`).
+  MaxJpegTablesBytes* = 64 * 1024
+    ## Bytes of the `JPEGTables` tag (`TagJpegTables`): a tables stream holds at most four
+    ## quantisation and eight Huffman tables, about 2 KB; a segment is at most 64 KB.
   MaxSamples = 16
     ## Samples per pixel, colour and extra.
 
@@ -93,6 +102,8 @@ type
     pmBlackIsZero
     pmRgb
     pmPalette
+    pmYCbCr
+      ## TIFF photometric 6, read only with JPEG compression (the JPEG stream is converted).
 
   AlphaKind* = enum
     akNone
@@ -183,6 +194,7 @@ const
   TagTileCounts = 325
   TagExtraSamples = 338
   TagSampleFormat = 339
+  TagJpegTables* = 347
   TagGdalNoData = 42113
 
 func images*(tf: TiffFile): lent seq[TiffImage] {.inline.} =
@@ -372,6 +384,7 @@ func placeOf(entries: openArray[TiffEntry]; tag: int): int64 =
 
 func tagName(tag: int): string =
   case tag
+  of TagJpegTables: "JPEGTables"
   of TagWidth: "ImageWidth"
   of TagHeight: "ImageLength"
   of TagPhotometric: "PhotometricInterpretation"
@@ -423,7 +436,9 @@ proc scalarOr(tf: TiffFile; entries: openArray[TiffEntry]; tag: int;
 # ------------------------------------------------------------------- layout --
 
 proc blockRowBytes*(img: TiffImage): int64 =
-  ## The bytes of one decoded row of a block (rows are padded to whole bytes).
+  ## The bytes of one decoded row of a block (rows are padded to whole bytes). A JPEG
+  ## block (compression 7) decodes to RGBA8: four bytes a pixel whatever its samples.
+  if img.compression == 7: return int64(img.blockWidth) * 4
   let bits = int64(img.blockWidth) * int64(img.samplesPerPixel) * int64(img.bitsPerSample)
   (bits + 7) div 8
 
@@ -446,11 +461,12 @@ proc checkLayout(tf: TiffFile; entries: seq[TiffEntry]; img: var TiffImage) =
   # Compression.
   img.compression = int(min(scalarOr(tf, entries, TagCompression, 1), 1_000_000'u64))
   case img.compression
-  of 1, 5, 8, 32946, 32773: discard
-  of 6, 7:
-    refuse refusal(trCompression, name & " is compressed with JPEG (TIFF compression " &
-      $img.compression & "), which viewSEG does not read yet. Save it with deflate, " &
-      "LZW or no compression.", reason = "it is compressed with JPEG")
+  of 1, 5, 7, 8, 32946, 32773: discard
+  of 6:
+    refuse refusal(trCompression, name & " is compressed with the old form of JPEG (TIFF " &
+      "compression 6, before TIFF 6), which viewSEG does not read. Save it with deflate, " &
+      "LZW, JPEG (compression 7) or no compression.",
+      reason = "it is compressed with the old form of JPEG")
   else:
     refuse refusal(trCompression, name & " is compressed with " &
       compressionName(img.compression) & " (TIFF compression " & $img.compression &
@@ -495,23 +511,33 @@ proc checkLayout(tf: TiffFile; entries: seq[TiffEntry]; img: var TiffImage) =
         placeOf(entries, TagBits))
   # Photometric.
   let photo = scalarOr(tf, entries, TagPhotometric, -1)
-  if photo > 3:
+  let jpeg = img.compression == 7
+  if photo > 3 and not (jpeg and photo == 6):
     let pn = if photo < 1000: photometricName(int(photo)) else: ""
     if pn.len > 0:
       refuse refusal(trPhotometric, name & " is in " & pn & " colour, which viewSEG " &
         "does not show yet.", reason = "it is in " & pn & " colour")
     refuse refusal(trPhotometric, name & " is in colour model " & $photo &
       ", which viewSEG does not show yet.", reason = "it is in colour model " & $photo)
-  img.photometric = Photometric(int(photo))
+  img.photometric = if photo == 6: pmYCbCr else: Photometric(int(photo))
+  if jpeg and img.photometric in [pmWhiteIsZero, pmPalette]:
+    let what = if img.photometric == pmPalette: "a palette" else: "a white-is-zero grey"
+    refuse refusal(trPhotometric, name & " is " & what & " picture compressed with JPEG, " &
+      "which viewSEG does not read.", reason = "it is " & what & " picture compressed with JPEG")
   let bitsOk =
-    if img.photometric == pmRgb: bits == 8
+    if img.photometric in [pmRgb, pmYCbCr] or jpeg: bits == 8
     else: bits in [1'u64, 2, 4, 8]
   if not bitsOk:
     refuse refusal(trSamples, name & " holds " & $bits & "-bit samples; viewSEG shows " &
       "pictures of 8 bits a sample (or 1, 2 or 4 for grey and palette).",
       reason = "it holds " & $bits & "-bit samples")
   img.bitsPerSample = int(bits)
-  let colours = if img.photometric == pmRgb: 3 else: 1
+  let colours = if img.photometric in [pmRgb, pmYCbCr]: 3 else: 1
+  if jpeg and img.samplesPerPixel != colours:
+    refuse refusal(trSamples, name & " is a JPEG picture with " & $img.samplesPerPixel &
+      " samples a pixel; viewSEG reads JPEG pictures of " & $colours &
+      (if colours == 1: " sample" else: " samples") & " (no extra sample).",
+      reason = "its JPEG blocks hold extra samples")
   if img.samplesPerPixel < colours:
     refuseLimit(name, "an RGB picture needs 3 samples a pixel",
       placeOf(entries, TagSamples))
@@ -888,6 +914,23 @@ proc readTagText*(tf: TiffFile; level, tag: int; text: var string;
     for c in fetch(tf, e.valueOff, int(e.count)):
       if c == 0: break
       text.add char(c)
+    result = true
+  except RefusedError as e:
+    why = e.refusal
+    result = false
+
+proc readTagBytes*(tf: TiffFile; level, tag: int; bytes: var seq[byte];
+    why: var TiffRefusal; maxBytes: Natural = MaxJpegTablesBytes): bool {.raises: [].} =
+  ## The raw bytes of a tag of type BYTE or UNDEFINED (such as `TagJpegTables`), at most
+  ## `maxBytes` of them, NULs included. A tag over the limit is refused before any read.
+  try:
+    let e = entryFor(tf, level, tag)
+    if e.typ != 7 and e.typ != 1:
+      refuseLimit(tf.name, tagName(tag) & " is not a run of bytes", e.valueOff)
+    if e.count > uint64(maxBytes):
+      refuseLimit(tf.name, tagName(tag) & " holds more than " & $maxBytes & " bytes",
+        e.valueOff)
+    bytes = fetch(tf, e.valueOff, int(e.count))
     result = true
   except RefusedError as e:
     why = e.refusal

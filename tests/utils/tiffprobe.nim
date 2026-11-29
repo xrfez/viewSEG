@@ -10,7 +10,7 @@
 
 import std/[monotimes, options, times]
 import viewSEG/core/[geotiff, tiffpixels, tiffread, worldfile]
-import tiffwrite
+import jpegtiff, tiffwrite
 
 const
   Probes = 6
@@ -156,6 +156,18 @@ proc tiffSeeds*(): seq[seq[byte]] =
     g.compression = 5
     g.encode = true
     result.add build(TiffSpec(bigEndian: true, pictures: @[g])).data
+  # JPEG (compression 7): shared tables, tables in the blocks, strips and tiles, an overview.
+  let ycc = jpegCase("t_ycc420")
+  var ov = jpegPicture(jpegCase("t_ov"))
+  ov.subfile = 1
+  result.add build(TiffSpec(pictures: @[jpegPicture(ycc), ov])).data
+  result.add build(TiffSpec(bigTiff: true, bigEndian: true,
+    pictures: @[jpegPicture(jpegCase("t_ycc420_own"))])).data
+  result.add build(TiffSpec(pictures: @[jpegPicture(jpegCase("t_ycc420_notab"),
+    withTables = false)])).data
+  result.add build(TiffSpec(pictures: @[jpegPicture(jpegCase("s_ycc420"))])).data
+  result.add build(TiffSpec(bigEndian: true, pictures: @[jpegPicture(jpegCase("t_grey"))])).data
+  result.add build(TiffSpec(pictures: @[jpegPicture(jpegCase("t_rgb_noadobe"))])).data
   # Overviews, a sparse block, georeference tags.
   var full = tiledPicture(64, 48, 16, 8, 3, 2)
   full.extra = geoExtras(false)
