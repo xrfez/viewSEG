@@ -279,12 +279,14 @@ proc replaceFile(w: var Writer; t: Task): bool {.discardable.} =
     var f: File
     if not fs.open(f, tmp, fmWrite):
       raise newException(IOError, "it cannot be created")
+    var opened = true
     try:
       f.write t.body
-      f.flushFile()
-      syncToDisk(f)
+      fs.syncChecked(f, tmp)
+      opened = false # closed by the next call, whatever it says
+      fs.closeChecked(f, tmp)
     finally:
-      f.close()
+      if opened: f.close()
     fs.moveFile(tmp, t.path)
     if t.render: # what this thread wrote last, merged or not: never another program's
       w.written[t.path] = (stampOf(t.path), t.memory.edits, t.memory.treat)

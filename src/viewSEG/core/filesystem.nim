@@ -409,35 +409,32 @@ when defined(windows):
   proc c_commit(fd: cint): cint {.importc: "_commit", header: "<io.h>".}
   proc c_fileno(f: File): cint {.importc: "_fileno", header: "<stdio.h>".}
 
-proc syncToDisk*(f: File) =
-  ## Asks the OS to put what was written to `f` on the disk (`fsync` on POSIX,
-  ## `_commit` on Windows), so a rename that follows never puts a cut-short
-  ## file in place.
-  when defined(windows):
-    discard c_commit(c_fileno(f))
-  else:
-    discard posix.fsync(getFileHandle(f))
+# defined further down, with the C calls they use
+proc syncChecked*(_: FileSystem; f: File; path: string) {.raises: [IOError], gcsafe.}
+proc closeChecked*(_: FileSystem; f: File; path: string) {.raises: [IOError], gcsafe.}
 
 proc writeTextAtomic*(_: FileSystem; path, text: string) {.raises: [IOError, OSError, Exception].} =
-  ## `text` written to `path` through a temporary file beside it, flushed and
-  ## synced to the disk, then moved over `path`: a reader sees the old file or
-  ## the whole new one. A failure leaves no temporary file behind.
+  ## `text` written to `path` through a temporary file beside it, flushed,
+  ## synced to the disk and closed, then moved over `path`: a reader sees the old
+  ## file or the whole new one. When any of those steps fails (a full disk, a
+  ## reached quota, a drive that dropped) `path` is left as it was, the
+  ## temporary file is removed, and `IOError` names the file and the cause.
   refuse(path)
   let tmp = path & "." & $getCurrentProcessId() & ".tmp"
   var f: File
   if not fs.open(f, tmp, fmWrite): raise newException(IOError, "cannot write " & tmp)
+  var opened = true
   var done = false
   try:
-    try:
-      if text.len > 0 and fs.writeBuffer(f, tmp, unsafeAddr text[0], text.len) != text.len:
-        raise newException(IOError, "the disk did not take " & tmp)
-      flushFile(f)
-      syncToDisk(f)
-    finally:
-      close(f)
+    if text.len > 0 and fs.writeBuffer(f, tmp, unsafeAddr text[0], text.len) != text.len:
+      raise newException(IOError, "the disk did not take " & tmp)
+    fs.syncChecked(f, tmp)
+    opened = false # closed by the next call, whatever it says
+    fs.closeChecked(f, tmp)
     fs.moveFile(tmp, path)
     done = true
   finally:
+    if opened: close(f)
     if not done: discard fs.tryRemoveFile(tmp)
 
 proc setLastModificationTime*(_: FileSystem; path: string; t: Time) {.raises: [OSError].} =
