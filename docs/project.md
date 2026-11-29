@@ -169,6 +169,19 @@ Land 2026/                  the project folder: this is what is opened
   document larger than 4 MB, which it could not open again; it says so instead.
   Absent means none, and a document with none is written as before.
 
+  The pictures under the map are one node, `underlays`, after `surveycrs`, the top picture first:
+  `(underlays (underlay (name "ortho") (file (path "maps/ortho.tif") (absolute
+  "/data/job/maps/ortho.tif")) (size 123456789) (modified 1763200961 0) (quick
+  "9a0c51f3e2d4b6a7") (shown true) (opacity 0.8) (crs (code "EPSG:32614") (from user))))`. A
+  picture is linked, never copied: `path` is relative to the project folder when the file is
+  inside it, and `absolute` is where it was last found. `size`, `modified` and `quick` are its
+  identity when it was added, so a change is noticed. `opacity` runs from 0 to 1 (a value
+  outside is held to it). `crs` is written only when the user chose the system; the file's own
+  is read again at every open, and a `crs` that is not `from user` is said and left out. At
+  most 8 pictures are kept: the rest, a picture with no file, one named twice and a value of
+  the wrong kind are said and left out. A child this version does not know is ignored. Absent
+  means no pictures.
+
   `relations` counts the survey's X records and `receiverRelations` its O records. A
   document with only `relations` (an earlier build's, where it counted both) is read with the
   split unknown: the Project window says "N relation records" and the agent state says
