@@ -14,14 +14,22 @@
 ## A read-only open never changes the main file, but beside a WAL database it may
 ## leave `-wal` and `-shm` side files, so it needs a folder that can take them.
 ##
-## `open` never opens a descriptor of its own on a main file: it reads the header
-## through SQLite's own handle. Closing any descriptor of a file drops every POSIX
-## lock the process holds on it, SQLite's too.
+## THE RULE FOR THE REST OF THE PROGRAM: while any connection of this process is
+## open on a database, no other code may open and close a descriptor of its main
+## file or of its `-wal`, `-shm` or `-journal`: no `readFile`, `copyFile`, hash,
+## folder snapshot or preview of them. Closing any descriptor of a file drops every
+## POSIX lock the process holds on it, SQLite's too, and another program can then
+## change or delete the files under the open connection. Code that reads files of
+## its own asks `isStoreFile` first and leaves those alone; a copy of a database is
+## made with `backupTo` only. This module keeps the rule itself: `open` reads a
+## header through SQLite's own handle, and side files only by `stat` (and the
+## header of a `-journal` beside a missing or empty main file, which no connection
+## can have open).
 ##
 ## Failures are one catchable `StoreError` that carries SQLite's result code and
 ## message; a corrupt, locked or foreign file never raises a Defect.
 
-import std/[monotimes, os, strutils, times]
+import std/[locks, monotimes, os, strutils, times]
 import ./sqlite
 
 type
@@ -39,9 +47,13 @@ type
     ckText
     ckBlob
 
+  FileIdentity = tuple[device: DeviceId; file: FileId]
+
   Database* = object
     ## An open connection. Closed when it goes out of scope; cannot be copied.
     h: Sqlite3
+    id: FileIdentity ## of its main file, in the list of `isStoreFile` when `listed`
+    listed: bool
 
   Statement* = object
     ## A prepared statement of one `Database`, finalised when it goes out of scope.
@@ -86,14 +98,88 @@ proc toCint(n: int; what: string): cint =
     raise storeError(0, what & ": " & $n & " bytes is more than SQLite takes")
   result = cint(n)
 
+# ------------------------------------------------- files open in this process ---
+
+var
+  listLock: Lock
+  listedFiles: ptr UncheckedArray[tuple[id: FileIdentity; count: int]]
+    ## The main files of this process's connections, for `isStoreFile` and nothing
+    ## else (`open` never asks it), under `listLock`; on the shared heap.
+  listedLen, listedCap: int
+
+initLock(listLock)
+
+proc list(id: FileIdentity) =
+  withLock listLock:
+    var i = 0
+    while i < listedLen and listedFiles[i].id != id:
+      inc i
+    if i < listedLen:
+      inc listedFiles[i].count
+    else:
+      if listedLen == listedCap:
+        listedCap = max(8, 2 * listedCap)
+        listedFiles = cast[ptr UncheckedArray[tuple[id: FileIdentity; count: int]]](
+          reallocShared(listedFiles, listedCap * sizeof(listedFiles[0])))
+      listedFiles[listedLen] = (id, 1)
+      inc listedLen
+
+proc unlist(id: FileIdentity) =
+  withLock listLock:
+    var i = 0
+    while i < listedLen and listedFiles[i].id != id:
+      inc i
+    if i < listedLen:
+      dec listedFiles[i].count
+      if listedFiles[i].count == 0:
+        listedFiles[i] = listedFiles[listedLen - 1]
+        dec listedLen
+
+proc isListed(id: FileIdentity): bool =
+  withLock listLock:
+    var i = 0
+    while i < listedLen and listedFiles[i].id != id:
+      inc i
+    result = i < listedLen
+
+proc isStoreFile*(path: string): bool =
+  ## Whether `path` is the main file of a database this process has open, or one of
+  ## its `-wal`, `-shm` or `-journal` files (named so, whether or not it exists yet).
+  ## Code that opens files of its own (hashes, copies, previews, folder scans) asks
+  ## first and leaves these alone: see the rule at the top of this module. The main
+  ## file is known by its device and number, so a link or a second name for it
+  ## counts. A file stays listed while a connection of it is open, and for good once
+  ## one is closed while a statement of it is not finalised (SQLite keeps its
+  ## descriptor and locks then). Files only other programs have open are not known.
+  result = false
+  var mains = @[path]
+  for ext in ["-wal", "-shm", "-journal"]:
+    if path.endsWith(ext):
+      mains.add path[0 ..< path.len - ext.len]
+  for main in mains:
+    try:
+      result = result or isListed(getFileInfo(main).id)
+    except OSError:
+      discard # nothing there
+
+proc release(h: Sqlite3; id: FileIdentity; listed: bool) =
+  ## Closes the connection `h` and takes its file off the list, unless a statement of
+  ## it lives on: SQLite then keeps the connection, its descriptor and its locks
+  ## until the statement is finalised, which the list cannot see, so the file stays.
+  let zombie = sqlite3_next_stmt(h, nil) != nil
+  discard sqlite3_close_v2(h)
+  if listed and not zombie:
+    unlist(id)
+
 # -------------------------------------------------------------- database ---
 
 proc `=destroy`*(x: Database) =
   if x.h != nil:
-    discard sqlite3_close_v2(x.h) # a zombie until its statements are finalised
+    release(x.h, x.id, x.listed) # a zombie until its statements are finalised
 
 proc `=wasMoved`*(x: var Database) =
   x.h = nil
+  x.listed = false
 
 proc `=copy`*(dest: var Database; src: Database) {.error.}
 
@@ -121,8 +207,9 @@ proc handle(db: Database): Sqlite3 =
 proc close*(db: var Database) =
   ## Closes the connection at once. Using it afterwards raises `StoreError`.
   if db.h != nil:
-    discard sqlite3_close_v2(db.h)
+    release(db.h, db.id, db.listed)
     db.h = nil
+    db.listed = false
 
 proc exec*(db: Database; sql: string) =
   ## Runs the statements of `sql` (no parameters, no rows wanted).
@@ -614,7 +701,8 @@ proc open*(path: string; appId: int32; migrations: openArray[string];
   ## (SQLite would delete either). A crash while the id is
   ## written leaves an empty file beside a `-journal` with no pages, which opens (and
   ## so does a second program opening the file meanwhile); a crash at any later
-  ## point opens and recovers.
+  ## point opens and recovers. A foreign file that happens to carry this program's
+  ## application id is taken as ours: the id is the only mark a file has.
   ## Read-write sets the write-ahead log, `synchronous=NORMAL`, foreign keys, and
   ## waits up to `busyMs` for another connection's lock (a reader with no wait
   ## fails while a writer commits); a write-protected file raises `StoreReadonly`.
@@ -650,6 +738,12 @@ proc open*(path: string; appId: int32; migrations: openArray[string];
     judgeOpened(h, path, appId, migrations.len) # before any statement
   except StoreError as e:
     raise storeError(e.code, "open " & path & ": " & e.msg)
+  try:
+    result.id = getFileInfo(path).id
+    list(result.id)
+    result.listed = true
+  except OSError:
+    discard # gone again: SQLite reports it
   discard sqlite3_busy_timeout(h, busyCint(busyMs))
   discard sqlite3_set_clientdata(h, BusyKey, cast[pointer](int(busyCint(busyMs))), nil)
   discard sqlite3_db_config(h, SQLITE_DBCONFIG_DEFENSIVE, 1.cint, nil)

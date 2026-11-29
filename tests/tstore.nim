@@ -34,6 +34,8 @@
 ## left by a crash in `claim` is refused ("own_crash_windows: mid id"), and with none,
 ## "... an empty or missing file beside its -journal opened"; with `judgeOpened`
 ## taking id 0 or ignoring side files, "foreign_matrix: opened ..."; with
+## files not listed when opened, "store_files: not known", and taken off the list at
+## a close that leaves a statement, "store_files: a zombie's file was forgotten"; with
 ## the switch to the write-ahead log not tried again while busy, "wal_switch_waits:
 ## refused after 0.0006 s"; with side files followed when they are links, "side_links: opened beside a linked
 ## -journal (e)"; with `open`
@@ -904,6 +906,34 @@ proc main*() =
           doAssert again.count("t") == 2
         doAssert lockedHere(zpath), "locks_kept: opening a zombie's file dropped its locks"
         doAssert stepping.step() and stepping.columnInt(0) == 2
+
+    block store_files:
+      # the files of a database open here are known, by any name of the main file,
+      # with their side files, for as long as SQLite keeps them; others are not
+      let path = dir / "known.db"
+      let other = dir / "other.txt"
+      writeFile(other, "x")
+      doAssert not isStoreFile(path) and not isStoreFile(other)
+      var a = open(path, AppId, Steps)
+      for name in [path, path & "-wal", path & "-shm", path & "-journal"]:
+        doAssert isStoreFile(name), "store_files: not known: " & name
+      doAssert not isStoreFile(other) and not isStoreFile(dir / "absent.db")
+      when defined(posix):
+        createSymlink(path, dir / "known-link.db")
+        doAssert isStoreFile(dir / "known-link.db") and isStoreFile(dir / "known-link.db-wal")
+      block:
+        let b = open(path, AppId, Steps, dmReadOnly)
+        doAssert b.count("t") == 0
+      doAssert isStoreFile(path), "store_files: closing one of two connections forgot it"
+      a.close()
+      doAssert not isStoreFile(path), "store_files: still known after the last close"
+      # closed while a statement still steps: SQLite keeps the file, so does the list
+      let zpath = dir / "known-zombie.db"
+      var z = open(zpath, AppId, Steps)
+      let stepping = z.prepare("SELECT 1")
+      doAssert stepping.step()
+      z.close()
+      doAssert isStoreFile(zpath), "store_files: a zombie's file was forgotten"
 
     block wal_switch_waits:
       # a file just made ours (its id, the rollback journal, no tables) while another
