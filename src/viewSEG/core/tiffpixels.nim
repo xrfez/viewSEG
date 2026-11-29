@@ -25,6 +25,10 @@
 ## own pixels from each row, so a picture kept in one huge strip is read a piece at a time
 ## and the pieces side by side read each stored byte about once.
 ##
+## `readRows` is the other way in, for a reader that walks a whole level block by block (a
+## small copy of a picture): the rows of one block, with no limit on their width, a
+## compressed block decoded once and held while its rows are asked for.
+##
 ## The predictor (tag 317 = 2) is undone for LZW and deflate only, as common readers do.
 ##
 ## `PieceBuffers` keeps the decoded compressed blocks last used, so the pieces of a wide
@@ -91,6 +95,11 @@ type
     seenName: string
     seen: Shape
     haveSeen: bool
+    held: bool
+      ## `decoded` holds the block `heldLevel`, `heldIndex` (see `readRows`); `heldWhy` is
+      ## what was wrong with it, "" when it decoded.
+    heldLevel, heldIndex: int
+    heldWhy: string
 
   PieceResult* = object
     ok*: bool
@@ -280,6 +289,7 @@ proc reset*(bufs: var PieceBuffers) =
   bufs.free = 0
   bufs.cacheUsed = 0
   bufs.haveSeen = false
+  bufs.held = false
 
 func budget(bufs: PieceBuffers): int =
   if bufs.limit == 0: DefaultCacheBytes else: max(bufs.limit, 0)
@@ -501,6 +511,7 @@ proc readPiece*(tf: var TiffFile; level, x0, y0, w, h: int; rgba: var openArray[
               keep(bufs, level, index, fresh)
           else:
             if bufs.decoded.len < int(size): bufs.decoded.setLen(int(size))
+            bufs.held = false
             why = decodeStored(p, tf.name, bufs.stored,
               toOpenArray(bufs.decoded, 0, int(size) - 1))
             if why.len == 0: convertFrom(bufs.decoded)
@@ -509,5 +520,89 @@ proc readPiece*(tf: var TiffFile; level, x0, y0, w, h: int; rgba: var openArray[
         inc result.damaged
         if result.note.len == 0:
           result.note = "block " & $index & ": " & why
+
+proc readRows*(tf: var TiffFile; level, index, r0, r1: int; rgba: var openArray[byte];
+    bufs: var PieceBuffers): PieceResult =
+  ## Fills `rgba` with rows `r0 ..< r1` of block `index` (a strip or a tile) of picture
+  ## `level`, as premultiplied RGBA8, all the block's columns that lie inside the picture
+  ## (`min(blockWidth, width - left)`, so `rgba` needs `(r1 - r0) * columns * 4` bytes), with
+  ## no limit of 512 pixels: for a reader that walks a whole level block by block.
+  ##
+  ## A compressed block is read and decoded on the first call for it and held in `bufs`
+  ## while its rows are asked for, call after call (a call for another block, or `reset`,
+  ## lets it go), so the block is read and decoded once whatever the rows asked for at a
+  ## time. An uncompressed block reads just the rows asked for, in one call.
+  ##
+  ## The same rules as `readPiece`: a sparse block gives transparent rows; a block that
+  ## cannot be read or decoded gives transparent rows and `damaged` 1, and `note` says why.
+  ## `ok` is false, with the buffer untouched, when the request is not one. Never raises.
+  result = PieceResult()
+  if level < 0 or level >= tf.images.len:
+    result.note = "there is no picture " & $level
+    return
+  let img = tf.images[level]
+  if index < 0 or index >= img.blockCount:
+    result.note = "there is no block " & $index
+    return
+  let
+    across = max(img.blocksAcross, 1)
+    ox = (index mod across) * img.blockWidth
+    oy = (index div across) * img.blockHeight
+    cols = min(img.blockWidth, img.width - ox)
+    avail = min(blockRows(img, index), img.height - oy)
+  if r0 < 0 or r1 <= r0 or r1 > avail or cols < 1:
+    result.note = "rows " & $r0 & " to " & $r1 & " are not in block " & $index
+    return
+  if int64(rgba.len) < int64(r1 - r0) * int64(cols) * 4:
+    result.note = "the buffer is smaller than the rows"
+    return
+  result.ok = true
+  zeroMem(addr rgba[0], (r1 - r0) * cols * 4)
+  matchFingerprint(bufs, tf)
+  let p = makePlan(img)
+  let rowBytes = int(blockRowBytes(img))
+  var
+    why = ""
+    loc = BlockLocation()
+    refused = TiffRefusal()
+  if not blockLocation(tf, level, index, loc, refused):
+    why = refused.reason
+  elif loc.sparse:
+    discard
+  elif p.compression == 1:
+    let n = r1 - r0
+    if loc.count < decodedBytes(img, index):
+      why = "the data is shorter than it should be"
+    elif not readBlock(tf, level, index, bufs.stored, refused, int64(r0) * rowBytes,
+        int64(n) * rowBytes):
+      why = refused.reason
+    elif bufs.stored.len != n * rowBytes:
+      why = "the data could not be read"
+    else:
+      for k in 0 ..< n:
+        convertRow(p, bufs.stored, k * rowBytes, 0, cols, rgba, 4 * k * cols)
+  else:
+    if not (bufs.held and bufs.heldLevel == level and bufs.heldIndex == index):
+      bufs.held = true
+      bufs.heldLevel = level
+      bufs.heldIndex = index
+      bufs.heldWhy = ""
+      let size = decodedBytes(img, index)
+      if size < 1 or size > MaxBlockBytes:
+        bufs.heldWhy = "its size is not allowed"
+      elif not readBlock(tf, level, index, bufs.stored, refused):
+        bufs.heldWhy = refused.reason
+      else:
+        if bufs.decoded.len < int(size): bufs.decoded.setLen(int(size))
+        bufs.heldWhy = decodeStored(p, tf.name, bufs.stored,
+          toOpenArray(bufs.decoded, 0, int(size) - 1))
+    why = bufs.heldWhy
+    if why.len == 0:
+      for k in 0 ..< r1 - r0:
+        convertRow(p, bufs.decoded, (r0 + k) * rowBytes, 0, cols, rgba, 4 * k * cols)
+  if why.len > 0:
+    zeroMem(addr rgba[0], (r1 - r0) * cols * 4)
+    result.damaged = 1
+    result.note = "block " & $index & ": " & why
 
 {.pop.}
