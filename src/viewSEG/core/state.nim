@@ -3844,13 +3844,14 @@ proc ownLine*(state: AppState; p: Panel): string =
   if p.layers.len == 0 or not p.laidOut or p.shown.len == 0: return ""
   let i = state.findSession(p.layers[0].source.file)
   if i < 0: return ""
-  let e = state.editsAt(state.sessions[i].path)
-  var own = newSeq[OwnFilter](p.shown.len)
   let pk = state.findPanel(p.id)
-  let eff = if pk >= 0: state.cachedEffective(pk) else: state.noEffective # (a rule's, cached)
+  if pk < 0: return ""
+  let e = addr state.editsAt(state.sessions[i].path) # (no copy of the edits)
+  let eff = addr state.cachedEffective(pk) # (a rule's, cached; no copy)
+  var own = newSeq[OwnFilter](p.shown.len)
   for k, t in p.shown:
-    var (has, f) = e.ownOf(t)
-    if eff.ruled.len > 0 and eff.markAt(t).isSome: (has, f) = eff.ownFilterAt(t)
+    var (has, f) = e[].ownOf(t)
+    if eff[].ruled.len > 0 and eff[].markAt(t).isSome: (has, f) = eff[].ownFilterAt(t)
     if has: own[k] = f
   ownShownWords(p.shown[0], own)
 
@@ -3860,15 +3861,16 @@ proc reverseLine*(state: AppState; p: Panel): string =
   if p.layers.len == 0 or not p.laidOut or p.shown.len == 0: return ""
   let i = state.findSession(p.layers[0].source.file)
   if i < 0: return ""
-  let e = state.editsAt(state.sessions[i].path)
+  let pk = state.findPanel(p.id)
+  if pk < 0: return ""
+  let e = addr state.editsAt(state.sessions[i].path) # (no copy of the edits)
+  let eff = addr state.cachedEffective(pk) # (no copy)
   var on = newSeq[bool](p.shown.len)
   var ruled: seq[RuleMark] # (the rules' edits as the panel keeps them: no walk of the keys)
-  let pk = state.findPanel(p.id)
-  let eff = if pk >= 0: state.cachedEffective(pk) else: state.noEffective
   for k, t in p.shown:
-    if e.has(teReversed, t): on[k] = true
-    if eff.ruled.len > 0:
-      let m = eff.markAt(t)
+    if e[].has(teReversed, t): on[k] = true
+    if eff[].ruled.len > 0:
+      let m = eff[].markAt(t)
       if m.isSome and rkReversed in m.get.kinds: ruled.add m.get
   result = reverseShownWords(p.shown[0], on)
   if ruled.len > 0 and ruled.len <= 3: # (one for each trace named; more: how many)
