@@ -7,12 +7,15 @@
 ## anywhere. Other builds get the stub: `HaveCoords` is false and every proc raises
 ## `CoordError`.
 ##
-## **For job threads only, never the UI thread.** Each thread that calls in here
-## has a library context of its own (a context belongs to the thread that made
-## it), made on first use with the grid folders `setGridFolders` last gave, made
-## again when they changed, and freed when the thread ends. A `Placer` belongs to
-## the thread that made it and lives inside one job: it is not kept across jobs,
-## so a grid file put into a grid folder is used by the next one.
+## **For job threads only, never the UI thread.** A library context belongs to
+## the thread that made it. `newPlacer` makes a fresh context for its placer (about
+## 8 ms; the placer keeps it alive), so a grid file put into a grid folder is
+## used by the next placer with nothing to reload; a placer belongs to the thread
+## that made it and lives inside one job. `crsFacts`, `crsWkt`, `sameCrs` and
+## `coordVersions` do not depend on grid files: they use a context kept per
+## thread, made on first use, made again when `setGridFolders` changed the
+## folders, and freed when the thread ends. A folder that does not exist is
+## skipped when a context is made.
 ##
 ## Coordinates go in and come out as x = easting or longitude, y = northing or
 ## latitude, in the system's own unit (degrees for a geographic system), whatever
@@ -35,7 +38,7 @@ type CoordError* = object of CatchableError
 const NoLibrary = "this build has no coordinate library"
 
 when HaveCoords:
-  import std/math
+  import std/[algorithm, math, os]
   import nimProjStatic
   {.push warning[UnusedImport]: off.}
   import ./store/db # not used here: it brings the SQLite the library runs on
@@ -52,13 +55,18 @@ when HaveCoords:
       ## one thread, inside one job.
       t: Transformer
       made: bool ## `t` is a transformer (not when the systems are the same)
+      srcGeographic: bool
       report: CoordReport
       ops: seq[tuple[name: string, ballpark: bool, accuracy: Option[float]]]
       usedOps: seq[bool] ## by candidate index: used by a point
+      unknownOp: bool ## a point used an operation PROJ did not list
       opsKnown: bool
+      haveBox: bool
       box: tuple[west, south, east, north: float]
       inputX, inputY: seq[float]
       used: seq[int16]
+
+  const UnlistedOperation = "an operation PROJ did not list"
 
   var
     folderLock: Lock
@@ -82,14 +90,21 @@ when HaveCoords:
     tls.ctx = default(ProjContext)
     tls.generation = 0
 
-  proc context(): var ProjContext =
-    ## This thread's context, made when missing or when the grid folders changed.
+  proc currentFolders(gen: var int): seq[string] =
+    ## The grid folders that exist now, and their generation.
     var dirs: seq[string]
-    var gen = 0
     {.cast(gcsafe).}:
       withLock folderLock:
         dirs = folders
         gen = generation
+    for d in dirs:
+      if dirExists(d):
+        result.add d
+
+  proc context(): var ProjContext =
+    ## This thread's context, made when missing or when the grid folders changed.
+    var gen = 0
+    let dirs = currentFolders(gen)
     if tls.ctx.isNil or tls.generation != gen:
       translate:
         tls.ctx = newProjContext(dirs)
@@ -101,7 +116,8 @@ when HaveCoords:
 
   proc setGridFolders*(dirs: seq[string]) =
     ## The folders searched for grid files, in order. Callable from any thread;
-    ## each job thread makes its context again at its next use when they changed.
+    ## a placer made afterwards sees them, and so does each thread's kept context
+    ## at its next use. A folder that does not exist is skipped.
     {.cast(gcsafe).}:
       withLock folderLock:
         if dirs != folders:
@@ -109,7 +125,10 @@ when HaveCoords:
           inc generation
 
   proc crsOf(ctx: ProjContext; def: CrsDef): Crs =
-    let text = if def.code.len > 0: def.code else: def.wkt
+    let text =
+      if def.custom and def.wkt.len > 0: def.wkt
+      elif def.code.len > 0: def.code
+      else: def.wkt
     if text.len == 0:
       raise newException(CoordError, "a coordinate system with no code and no WKT")
     translate:
@@ -123,9 +142,13 @@ when HaveCoords:
     elif abs(axis.unitFactor - 1200.0 / 3937.0) < 1e-9: suUsFeet
     else: suNotGiven
 
-  proc labelOf(c: Crs): CrsLabel =
+  proc labelOf(c: Crs; def: CrsDef): CrsLabel =
+    ## A custom system is never labelled with an authority code, even when its
+    ## WKT still carries one.
     let axes = c.axes
-    result = CrsLabel(id: c.id, name: c.name)
+    let custom = def.code.len == 0 or def.custom
+    result = CrsLabel(id: if custom: "" else: c.id,
+      name: if custom and def.name.len > 0: def.name else: c.name)
     if axes.len > 0:
       result.unit = unitOf(axes[0])
       result.unitName = axes[0].unitName
@@ -134,9 +157,9 @@ when HaveCoords:
   proc crsFacts*(def: CrsDef): CrsLabel =
     ## The system's name, code, unit (from its first axis: metres, feet, US
     ## survey feet, degrees; any other unit is `suNotGiven` with `unitName`
-    ## kept) and whether it is geographic.
+    ## kept) and whether it is geographic. A custom system has no code.
     translate:
-      result = labelOf(crsOf(context(), def))
+      result = labelOf(crsOf(context(), def), def)
 
   proc crsWkt*(def: CrsDef): string =
     ## The system as WKT2 on one line.
@@ -155,14 +178,17 @@ when HaveCoords:
       result = (projVersion(), context().databaseMetadata("EPSG.VERSION"))
 
   proc newPlacer*(src, dst: CrsDef): Placer =
-    ## A placer from `src` into `dst`. When they are the same system nothing is
+    ## A placer from `src` into `dst`, with a context of its own made now from
+    ## the grid folders as they are now. When the systems are the same nothing is
     ## transformed and the report says so.
     translate:
-      let ctx = addr context() # one context for both: a folder change cannot split them
-      let a = crsOf(ctx[], src)
-      let b = crsOf(ctx[], dst)
-      result.report.source = labelOf(a)
-      result.report.target = labelOf(b)
+      var gen = 0
+      let ctx = newProjContext(currentFolders(gen))
+      let a = crsOf(ctx, src)
+      let b = crsOf(ctx, dst)
+      result.report.source = labelOf(a, src)
+      result.report.target = labelOf(b, dst)
+      result.srcGeographic = result.report.source.geographic
       result.box = (Inf, Inf, -Inf, -Inf)
       if a.isEquivalentTo(b):
         result.report.sameSystem = true
@@ -185,14 +211,32 @@ when HaveCoords:
       p.usedOps = newSeq[bool](p.ops.len)
       p.opsKnown = true
 
-  proc place*(p: var Placer; x, y: var openArray[float]; labels: openArray[string]) =
+  proc outOfRange(x, y: float): bool =
+    ## A longitude or latitude no geographic system has.
+    abs(y) > 90.0 or abs(x) > 360.0
+
+  proc record(p: var Placer; u: int) =
+    ## One transformed point that used candidate `u` (-2: one PROJ did not list).
+    if u >= 0:
+      p.usedOps[u] = true
+      if p.ops[u].accuracy.isNone:
+        inc p.report.unknownAccuracyPoints
+    else:
+      p.unknownOp = true
+      inc p.report.unknownAccuracyPoints
+
+  proc place*(p: var Placer; x, y: var openArray[float]; label: proc (i: int): string) =
     ## Transforms the points (`x[i]`, `y[i]`) in place: easting or longitude in
     ## x, northing or latitude in y. A point that cannot be transformed becomes
-    ## NaN in both (never infinity). `labels[i]` names point i (a station) in the
-    ## report. May be called again for more points; `finish` reports them all.
-    ## Raises `CoordError`.
-    if labels.len != x.len or y.len != x.len:
-      raise newException(ValueError, "place: x, y and labels differ in length")
+    ## NaN in both (never infinity); so does a point of a geographic source with a
+    ## latitude outside -90..90 or a longitude outside -360..360. `label(i)` names
+    ## point i of this call (a station); it is called only for a point that
+    ## failed or went through a ballpark operation. May be called again for more
+    ## points; `finish` reports them all. Raises `CoordError`, and `ValueError`
+    ## when `x` and `y` differ in length.
+    if y.len != x.len:
+      raise newException(ValueError, "place: x and y differ in length: " & $x.len &
+        ", " & $y.len)
     inc p.report.points, x.len
     if not p.made or x.len == 0:
       return
@@ -202,6 +246,9 @@ when HaveCoords:
       p.inputY.setLen x.len
       p.used.setLen x.len
       for i in 0 ..< x.len:
+        if p.srcGeographic and outOfRange(x[i], y[i]):
+          x[i] = NaN
+          y[i] = NaN
         p.inputX[i] = x[i]
         p.inputY[i] = y[i]
       let o = p.t.transform(x, y, p.used)
@@ -212,56 +259,63 @@ when HaveCoords:
           x[i] = NaN
           y[i] = NaN
           inc p.report.failed
-          p.report.failedStations.add labels[i]
+          p.report.failedStations.add label(i)
         else:
-          if u >= 0:
-            p.usedOps[u] = true
-            if p.ops[u].ballpark:
-              inc p.report.ballpark
-              p.report.ballparkStations.add labels[i]
-          else:
-            p.report.worstAccuracy = none(float) # an operation of no known accuracy
-          p.box.west = min(p.box.west, p.inputX[i])
-          p.box.east = max(p.box.east, p.inputX[i])
-          p.box.south = min(p.box.south, p.inputY[i])
-          p.box.north = max(p.box.north, p.inputY[i])
+          let ballpark = u >= 0 and p.ops[u].ballpark
+          p.record(u)
+          if ballpark:
+            inc p.report.ballpark
+            p.report.ballparkStations.add label(i)
+          elif u >= 0:
+            p.haveBox = true
+            p.box.west = min(p.box.west, p.inputX[i])
+            p.box.east = max(p.box.east, p.inputX[i])
+            p.box.south = min(p.box.south, p.inputY[i])
+            p.box.north = max(p.box.north, p.inputY[i])
 
   proc finish*(p: var Placer): CoordReport =
-    ## The report of every point placed so far, with what a better operation
-    ## would be and the grid files it needs that are missing, for the area the
-    ## points cover. Raises `CoordError`.
+    ## The report of every point placed so far, with up to three more accurate
+    ## operations that need grid files that are missing, searched for in the area
+    ## of the points that went through an ordinary (not ballpark) operation.
+    ## Raises `CoordError`.
     result = p.report
     if not p.made:
       return
     translate:
-      var unknown = false
       for i, used in p.usedOps:
         if used:
           let op = p.ops[i]
           if op.name notin result.operations:
             result.operations.add op.name
-          if op.accuracy.isNone:
-            unknown = true
-          elif result.worstAccuracy.isNone or op.accuracy.get > result.worstAccuracy.get:
+          if op.accuracy.isSome and
+              (result.worstAccuracy.isNone or op.accuracy.get > result.worstAccuracy.get):
             result.worstAccuracy = op.accuracy
-      if unknown:
-        result.worstAccuracy = none(float)
-      if p.box.west <= p.box.east:
-        let b = p.box
-        let better = p.t.betterIn([b.west, b.east, b.west, b.east],
-          [b.south, b.south, b.north, b.north])
-        for g in missingGrids(better):
-          var m = MissingGrid(name: g.name, url: g.url, packageName: g.packageName,
-            openLicense: g.openLicense)
-          for op in better:
-            for need in op.grids:
-              if need.name == g.name and op.accuracy.isSome and
-                  (m.accuracy.isNone or op.accuracy.get < m.accuracy.get):
-                m.accuracy = op.accuracy
-          result.missingGrids.add m
-          if m.accuracy.isSome and
-              (result.betterAccuracy.isNone or m.accuracy.get < result.betterAccuracy.get):
-            result.betterAccuracy = m.accuracy
+      if p.unknownOp:
+        result.operations.add UnlistedOperation
+      if not p.haveBox:
+        result.noSearch = result.points > 0
+        return
+      let b = p.box
+      var ways: seq[BetterWay]
+      var seen: seq[string]
+      for op in p.t.betterIn([b.west, b.east, b.west, b.east],
+          [b.south, b.south, b.north, b.north]):
+        if op.accuracy.isNone or (result.worstAccuracy.isSome and
+            op.accuracy.get >= result.worstAccuracy.get):
+          continue
+        var way = BetterWay(accuracy: op.accuracy)
+        var key = ""
+        for g in op.grids:
+          if not g.available:
+            way.grids.add MissingGrid(name: g.name, url: g.url, packageName: g.packageName,
+              openLicense: g.openLicense)
+            key.add g.name & "|"
+        if way.grids.len > 0 and key notin seen:
+          seen.add key
+          ways.add way
+      ways.sort(proc (a, b: BetterWay): int = cmp(a.accuracy.get, b.accuracy.get))
+      result.better = ways[0 ..< min(ways.len, 3)]
+      result.betterLeftOut = ways.len - result.better.len
 
   proc coordsSelfCheck*(): string =
     ## One line that shows the library works: the PROJ version, the EPSG
@@ -306,7 +360,7 @@ else:
     ## Raises `CoordError`: this build has no coordinate library.
     raise newException(CoordError, NoLibrary)
 
-  proc place*(p: var Placer; x, y: var openArray[float]; labels: openArray[string]) =
+  proc place*(p: var Placer; x, y: var openArray[float]; label: proc (i: int): string) =
     ## Raises `CoordError`: this build has no coordinate library.
     raise newException(CoordError, NoLibrary)
 

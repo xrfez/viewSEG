@@ -36,7 +36,7 @@ proc run(src, dst: string; x, y: openArray[float]; labels: seq[string] = @[]):
     for i in 0 ..< xs.len:
       names.add "p" & $i
   var p = newPlacer(def(src), def(dst))
-  p.place(xs, ys, names)
+  p.place(xs, ys, proc (i: int): string = names[i])
   result = (xs, ys, p.finish())
 
 proc near(a, b, tol: float): bool =
@@ -50,9 +50,11 @@ proc liveBytes(): int =
   let m = mallinfo2()
   int(m.uordblks) + int(m.hblkhd)
 
-proc onWorker(body: proc () {.nimcall, gcsafe.}) =
-  var th: Thread[proc () {.nimcall, gcsafe.}]
-  createThread(th, proc (b: proc () {.nimcall, gcsafe.}) {.thread.} = b(), body)
+proc onWorker(body: proc () {.nimcall.}) =
+  var th: Thread[proc () {.nimcall.}]
+  createThread(th, proc (b: proc () {.nimcall.}) {.thread.} =
+    {.cast(gcsafe).}:
+      b(), body)
   joinThread(th) # an uncaught failure in the thread ends the program
 
 proc published() =
@@ -134,19 +136,20 @@ proc grids() =
   setGridFolders(@[])
   let without = run("EPSG:32039", "EPSG:2277", [2_100_000.0], [500_000.0])
   let r = without.report
-  # PROJ also lists the NADCON5 grid for this pair; the one this test keeps is NADCON's
+  # PROJ lists two ways for this pair (NADCON and NADCON5); this test keeps NADCON's
+  doAssert r.better.len in 1 .. 3, $r.better
   var conus = -1
-  for i, g in r.missingGrids:
-    if g.name == "us_noaa_conus.tif":
+  for i, w in r.better:
+    if w.grids.len == 1 and w.grids[0].name == "us_noaa_conus.tif":
       conus = i
-  doAssert conus >= 0, $r.missingGrids
-  doAssert r.missingGrids[conus].url == "https://cdn.proj.org/us_noaa_conus.tif"
+  doAssert conus >= 0, $r.better
+  doAssert r.better[conus].grids[0].url == "https://cdn.proj.org/us_noaa_conus.tif"
+  doAssert near(r.better[conus].accuracy.get, 0.15, 1e-9)
   doAssert r.worstAccuracy.isSome and near(r.worstAccuracy.get, 11.0, 1e-9), $r.worstAccuracy
-  doAssert r.betterAccuracy.isSome and near(r.betterAccuracy.get, 0.15, 1e-9)
   let words = coordWords(r, "a.sps")
   var grid = ""
   for (severity, text) in words:
-    if text.startsWith("Grid not found"):
+    if text.startsWith("Grid not found: us_noaa_conus.tif"):
       doAssert severity == sevWarning
       grid = text
   doAssert "us_noaa_conus.tif" in grid and "https://cdn.proj.org/us_noaa_conus.tif" in grid
@@ -159,7 +162,7 @@ proc grids() =
   copyFile("tests/data/grids/us_noaa_conus.tif", dir / "grids" / "us_noaa_conus.tif")
   setGridFolders(@[dir / "grids"])
   let with = run("EPSG:32039", "EPSG:2277", [2_100_000.0], [500_000.0])
-  doAssert with.report.missingGrids.len == 0, $with.report.missingGrids
+  doAssert with.report.better.len == 0, $with.report.better
   doAssert with.report.worstAccuracy.isSome and
     near(with.report.worstAccuracy.get, 0.15, 1e-9), $with.report.worstAccuracy
   let d = hypot(with.x[0] - without.x[0], with.y[0] - without.y[0])
@@ -196,24 +199,34 @@ proc perPoint() =
   doAssert many.report.ballparkStations.len == 13
   let line = coordWords(many.report, "b.sps")[^1][1]
   doAssert "and 3 more" in line and "s9" in line and "s10" notin line, line
+  # nothing went through an ordinary operation: no search for better ones
+  doAssert many.report.noSearch and many.report.better.len == 0
+  # a geographic source with a latitude no globe has fails before the library sees it
+  let g = run("EPSG:4267", "EPSG:4269", [-96.0, -96.0, 400.0], [28.5, 100.0, 10.0],
+    @["a", "b", "c"])
+  doAssert g.report.failed == 2 and g.report.failedStations == @["b", "c"], $g.report
+  doAssert g.x[1].isNaN and g.y[1].isNaN and g.x[2].isNaN and not g.x[0].isNaN
 
 var
   phase: Atomic[int]
   first, second, other: Atomic[int] # accuracy in centimetres, per thread
 
 proc accuracyCm(): int =
-  let r = run("EPSG:32039", "EPSG:2277", [2_100_000.0], [500_000.0]).report
-  int(round(r.worstAccuracy.get * 100.0))
+  {.cast(gcsafe).}:
+    let r = run("EPSG:32039", "EPSG:2277", [2_100_000.0], [500_000.0]).report
+    result = int(round(r.worstAccuracy.get * 100.0))
 
 proc firstThread() {.thread.} =
-  first.store accuracyCm()
-  phase.store 1
-  while phase.load != 2:
-    sleep 1
-  second.store accuracyCm()
+  {.cast(gcsafe).}:
+    first.store accuracyCm()
+    phase.store 1
+    while phase.load != 2:
+      sleep 1
+    second.store accuracyCm()
 
 proc otherThread() {.thread.} =
-  other.store accuracyCm()
+  {.cast(gcsafe).}:
+    other.store accuracyCm()
 
 proc outsideArea() =
   # into a state plane system PROJ has no ballpark: it uses the operation of the
@@ -224,6 +237,102 @@ proc outsideArea() =
   let words = coordWords(t.report, "a.sps")
   doAssert words.len >= 2 and words[1][0] == sevWarning and
     "1 lies outside the stated area of use" in words[1][1], $words
+
+proc grids2() =
+  let dir = tempRoot() / "dropped"
+  createDir(dir)
+  setGridFolders(@[dir])
+  let before = run("EPSG:32039", "EPSG:2277", [2_100_000.0], [500_000.0]).report
+  doAssert near(before.worstAccuracy.get, 11.0, 1e-9) and before.better.len > 0
+  # the user puts the grid into the folder already set: the next placer on this
+  # same thread uses it, with nothing reloaded
+  copyFile("tests/data/grids/us_noaa_conus.tif", dir / "us_noaa_conus.tif")
+  let after = run("EPSG:32039", "EPSG:2277", [2_100_000.0], [500_000.0]).report
+  doAssert near(after.worstAccuracy.get, 0.15, 1e-9) and after.better.len == 0, $after
+  # a folder that does not exist is skipped, and one made later is picked up
+  let later = tempRoot() / "later"
+  setGridFolders(@[later, tempRoot() / "no-such"])
+  doAssert run("EPSG:32039", "EPSG:2277", [2_100_000.0], [500_000.0]).report.better.len > 0
+  doAssert crsFacts(def("EPSG:2278")).unit == suUsFeet
+  createDir(later)
+  copyFile("tests/data/grids/us_noaa_conus.tif", later / "us_noaa_conus.tif")
+  let found = run("EPSG:32039", "EPSG:2277", [2_100_000.0], [500_000.0]).report
+  doAssert near(found.worstAccuracy.get, 0.15, 1e-9), $found
+  setGridFolders(@[])
+
+proc betterWays() =
+  setGridFolders(@[])
+  # a survey in Texas only: every way named needs the grids it is listed with
+  let t = run("EPSG:4267", "EPSG:4269", [-99.0, -98.9, -98.8], [30.0, 30.1, 30.2])
+  doAssert t.report.better.len in 1 .. 3 and not t.report.noSearch, $t.report.better
+  for w in t.report.better:
+    doAssert w.accuracy.get < t.report.worstAccuracy.get
+  for i in 1 ..< t.report.better.len:
+    doAssert t.report.better[i - 1].accuracy.get <= t.report.better[i].accuracy.get
+  # two Texas points and one in Europe: the ballpark point does not widen the
+  # search area, and at most three grid lines come out
+  let e = run("EPSG:4267", "EPSG:4269", [-99.0, -98.9, 10.0], [30.0, 30.1, 50.0])
+  doAssert e.report.ballpark == 1 and e.report.better.len in 1 .. 3, $e.report.better
+  var gridLines = 0
+  for (_, text) in coordWords(e.report, "f"):
+    if text.startsWith("Grid not found"):
+      inc gridLines
+  doAssert gridLines <= 3, $gridLines
+  # the worst stated accuracy stays a number; points with none are counted
+  doAssert e.report.worstAccuracy.isSome and
+    e.report.unknownAccuracyPoints == e.report.ballpark, $e.report
+  let line = coordWords(e.report, "f")[0][1]
+  doAssert "unknown for the point that went through a ballpark operation" in line, line
+
+proc customSystem() =
+  # a custom WKT that still carries the code of EPSG:2278 is not labelled EPSG
+  let wkt = crsWkt(def("EPSG:2278")).replace("Easting at false origin\",1968500,",
+    "Easting at false origin\",1000000,")
+  doAssert wkt != crsWkt(def("EPSG:2278"))
+  let custom = CrsDef(wkt: wkt, custom: true, name: "my grid")
+  let f = crsFacts(custom)
+  doAssert f.id == "" and f.name == "my grid", $f
+  doAssert not sameCrs(custom, def("EPSG:2278"))
+  var x = @[-99.0]
+  var y = @[27.833333333333333]
+  var p = newPlacer(def("EPSG:4269"), custom)
+  p.place(x, y, proc (i: int): string = "a")
+  doAssert near(x[0], 1_000_000.0, 1e-3), $x
+  let r = p.finish()
+  for (_, text) in coordWords(r, "f.sps"):
+    doAssert "EPSG" notin text.replace("EPSG:4269", ""), text
+  doAssert "the project's system, custom (my grid)" in coordWords(r, "f.sps")[0][1]
+
+proc words() =
+  # accuracy texts and the lines of a hand-made report
+  var r = CoordReport(operations: @["op"], worstAccuracy: some(0.004), points: 1,
+    target: CrsLabel(id: "EPSG:4269", name: "NAD83"),
+    source: CrsLabel(name: "mine"))
+  doAssert "stated accuracy 0.004 m" in coordWords(r, "f")[0][1], $coordWords(r, "f")
+  r.worstAccuracy = some(0.0)
+  doAssert "stated accuracy exact (a conversion)" in coordWords(r, "f")[0][1]
+  doAssert "m: " notin "exact (a conversion)" and "0 m" notin coordWords(r, "f")[0][1]
+  r.worstAccuracy = none(float)
+  doAssert "stated accuracy unknown" in coordWords(r, "f")[0][1]
+  doAssert "from custom (mine)" in coordWords(r, "f")[0][1]
+  r.source = CrsLabel()
+  r.sourceFromHeader = true
+  doAssert "custom (from f's headers)" in coordWords(r, "f")[0][1]
+  # an operation PROJ did not list counts as one of unknown accuracy
+  r.operations = @["op", "an operation PROJ did not list"]
+  r.worstAccuracy = some(16.0)
+  r.unknownAccuracyPoints = 2
+  let line = coordWords(r, "f")[0][1]
+  doAssert "2 operations" in line and "worst stated accuracy 16 m" in line and
+    "unknown for the 2 points that went through an operation that states none" in line, line
+  # a cut list of better ways
+  r.better = @[BetterWay(grids: @[MissingGrid(name: "a.tif", url: "http://x/a.tif"),
+    MissingGrid(name: "b.tif")], accuracy: some(0.15))]
+  r.betterLeftOut = 4
+  let all = coordWords(r, "f")
+  doAssert "Grid not found: a.tif (http://x/a.tif) and b.tif." in all[^2][1], all[^2][1]
+  doAssert "PROJ's database gives no download address for b.tif." in all[^2][1]
+  doAssert "4 more ways need other grids" in all[^1][1]
 
 proc contextGenerations() =
   let dir = tempRoot()
@@ -272,6 +381,10 @@ proc main*() =
   onWorker(grids)
   onWorker(perPoint)
   onWorker(outsideArea)
+  onWorker(grids2)
+  onWorker(betterWays)
+  onWorker(customSystem)
+  onWorker(words)
   onWorker(contextGenerations)
   contextFreed()
 
