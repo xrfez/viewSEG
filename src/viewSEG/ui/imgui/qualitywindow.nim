@@ -166,7 +166,8 @@ func stationMark(r: StationRow): string =
 
 proc tip(text: string) =
   if text.len == 0: return
-  if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
+  if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
+      ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
     igPushTextWrapPos(igGetFontSize() * 30)
     igTextUnformatted(text.cstring, nil)
     igPopTextWrapPos()
@@ -527,11 +528,13 @@ proc drawScan(ui: var QualityUi; st: AppState; folderTab: bool; marks: var Marks
     if igRadioButton_Bool(ReceiversOption.cstring, scan.side == ssReceivers):
       scan.side = ssReceivers
       ui.shownKey = ["", ""]
+    tip(QualitySideTip)
     marks.mark("quality.side receivers")
     igSameLine(0, -1)
     if igRadioButton_Bool(SourcesOption.cstring, scan.side == ssSources):
       scan.side = ssSources
       ui.shownKey = ["", ""]
+    tip(QualitySideTip)
     marks.mark("quality.side sources")
     marks.mark("quality.side")
   let side = scan.side
@@ -557,6 +560,7 @@ proc drawScan(ui: var QualityUi; st: AppState; folderTab: bool; marks: var Marks
     out0.exportPath = (if folderTab and st.settings.quality.folder.len > 0:
       st.settings.quality.folder else: st.shownPath.parentDir) / SuggestedName
   igEndDisabled()
+  tip(QualityExportTip)
   marks.mark("quality.export")
   igSameLine(0, -1)
   discard igCheckbox((WithStats & "##stats").cstring, addr ui.withStats)
@@ -588,6 +592,7 @@ proc drawFolderControls(ui: var QualityUi; st: AppState; marks: var Marks;
   if igButton(FolderButton.cstring, ImVec2_c(x: 0, y: 0)):
     out0.askFolder = true
     out0.askAt = st.settings.quality.folder
+  tip(QualityFolderTip)
   marks.mark("quality.folderbutton")
   igSameLine(0, -1)
   let chosen = st.settings.quality.folder
@@ -605,6 +610,7 @@ proc drawFolderControls(ui: var QualityUi; st: AppState; marks: var Marks;
   igBeginDisabled(chosen.len == 0 or ui.folder.running)
   if igButton(RunButton.cstring, ImVec2_c(x: 0, y: 0)): ui.runAsked = true
   igEndDisabled()
+  tip(QualityRunTip)
   marks.mark("quality.run")
   igTextUnformatted(UntoldLabel.cstring, nil)
   for choice in UntoldKind:
@@ -637,11 +643,13 @@ proc drawQuality*(ui: var QualityUi; title: string; st: AppState; marks: var Mar
     if igBeginTabBar("##qualitytabs", tabFlags):
       marks.mark("quality.tab")
       let fileOn = igBeginTabItem(FileTab.cstring, nil, 0)
+      tip(QualityFileTabTip)
       marks.mark("quality.tab File")
       if fileOn:
         ui.drawScan(st, false, marks, result)
         igEndTabItem()
       let folderOn = igBeginTabItem(FolderTab.cstring, nil, 0)
+      tip(QualityFolderTabTip)
       marks.mark("quality.tab Folder")
       if folderOn:
         ui.drawFolderControls(st, marks, result)

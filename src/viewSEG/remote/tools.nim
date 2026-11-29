@@ -24,15 +24,15 @@
 
 import std/[algorithm, base64, json, math, monotimes, os, sets, strutils, tables, times]
 import parseSEG
-import ../core/[explain, firstbreaks, geometry, join, log, optiondocs, properties, shortcuts,
-  state, traceorder, tracerules, treatas, units, versions]
+import ../core/[explain, firstbreaks, geometry, join, log, optiondocs, properties,
+  reportdocs, shortcuts, state, traceorder, tracerules, treatas, units, versions]
 import protocol, schema
 
 const
   ToolNames* = ["command", "state", "headers", "screenshot", "wait"]
   StateParts* = ["program", "fileList", "files", "panels", "selection", "map", "jobs",
     "messages", "survey", "headers", "memory", "spectra", "displayPresets", "plots", "project",
-    "properties", "compare", "vendorMaps"]
+    "properties", "compare", "vendorMaps", "quality", "missing"]
   ShotTargets* = ["window", "plot", "seismic", "aux", "aux plot", "map", "files", "records",
     "headers", "messages",
     "jobs", "toolbar", "statusbar", "spectrum", "fft", "compare"]
@@ -659,6 +659,13 @@ proc optionJson(o: OptionDoc): JsonNode =
       ("change", o.change), ("refused", o.refused)]:
     if v.len > 0: result[k] = %v
 
+proc optionsJson(docs: openArray[OptionDoc]): JsonNode =
+  ## A window's options, each as `optionJson` describes it.
+  result = newJObject()
+  var options = newJArray()
+  for o in docs: options.add optionJson(o)
+  result["options"] = options
+
 proc mapJson(state: AppState; limit: int): JsonNode =
   ## The map: its view, its layers (each role of each survey layer, shown or
   ## hidden, with its points), the points selected and hovered.
@@ -1265,6 +1272,8 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
       "author": ProgramAuthor, "email": AuthorEmail, "copyright": CopyrightLine,
       "shortcuts": shortcuts}
   if "map" in wanted: r["map"] = state.mapJson(limit)
+  if "quality" in wanted: r["quality"] = optionsJson(state.qualityDocs)
+  if "missing" in wanted: r["missing"] = optionsJson(state.missingDocs)
   if "survey" in wanted:
     var layers = newJArray()
     for l in state.survey.layers:

@@ -13,13 +13,15 @@ import mapkinds, mapstate, state, survey
 type
   OptionDoc* = object
     ## One option of a window, described for the window's tooltip and for the agent.
-    id*: string      ## stable, lower case, dotted: "map.filter.dead", "map.layer.highlight"
-    label*: string   ## as the window shows it
+    id*: string
+      ## stable, lower case, dotted: "map.filter.dead", "map.layer.highlight"; a layer's ends
+      ## with its number, so two files of one name differ
+    label*: string ## as the window shows it
     explain*: string ## what it does, in the tooltip's words
-    unit*: string    ## "" when it has none
-    value*: string   ## now, as text: "on", "off", a number
+    unit*: string ## "" when it has none
+    value*: string ## now, as text: "on", "off", a number
     available*: bool ## it can be used now
-    whyNot*: string  ## when it cannot: the reason the window shows
+    whyNot*: string ## when it cannot: the reason the window shows
     change*: string
       ## how an agent changes it: the `command` kind and its arguments, as
       ## docs/agent-control.md spells them; "" when none is offered
@@ -76,7 +78,6 @@ const FilterOrder* = [mfDead, mfUndecodable, mfKilled, mfNoisy, mfLouder, mfWeak
   mfBreakOffModel, mfBreakOffNeighbours]
   ## the order the filters are listed in: the noisy-trace test's findings together
 static: doAssert FilterOrder.len == ord(high(MapFilter)) + 1, "a filter is not listed"
-static: doAssert FilterOrder.len == ord(high(MapFilter)) + 1, "a filter is not listed"
 
 const
   NoSettingsCommand = "The settings command is not offered to an agent: the user ticks this in" &
@@ -108,6 +109,23 @@ func filterTip*(f: MapFilter; h: FilterHits): string =
     else: " with " & $FilterMarks[f].symbol & " inside") & ": the shape and the colour of " &
     $FilterMarks[f].family & "."
 
+func lacks(st: AppState; f: MapFilter): string =
+  ## What a filter that is off needs and does not have now; "" when it has it. A filter
+  ## that is on says so itself, in its findings' note.
+  let g = st.selection.activeGather
+  let i = st.findSession(g.file)
+  let recordShown = i >= 0 and g.gather in 0 ..< st.sessions[i].gathers.len
+  if f in BreakFilters:
+    if not recordShown:
+      result = "needs a record shown: the first breaks are found in one record"
+    elif st.sessions[i].isSignature: result = "does not apply to a signature file"
+    elif st.sessions[i].derived:
+      result = "no first breaks are found for a record derived from another file"
+  elif f in {mfMissing, mfUnlisted, mfDuplicate}:
+    let domain = st.shownDomain
+    if st.qcRelations(domain)[0].isNil and (domain != rdReceiver or st.surveyXSource.isNil):
+      result = "needs a relation file: the template says which stations a record plans for"
+
 func filterDocs*(st: AppState): seq[OptionDoc] =
   ## The map's filters, in the order the window lists them, with their state now.
   let hits = st.filterHits
@@ -115,10 +133,10 @@ func filterDocs*(st: AppState): seq[OptionDoc] =
     let on = f in st.settings.map.filters
     let h = if on: hits[f] else: FilterHits()
     let blocked = on and h.state == fsNotChecked
+    let why = if blocked: h.note elif on: "" else: st.lacks(f)
     result.add OptionDoc(id: "map.filter." & slug($f),
       label: filterLabel(f, h), explain: filterTip(f, h), value: (if on: "on" else: "off"),
-      available: not blocked, whyNot: (if blocked: h.note else: ""),
-      refused: NoSettingsCommand)
+      available: why.len == 0, whyNot: why, refused: NoSettingsCommand)
 
 func roleName*(r: PointRole; many: bool): string =
   ## "Sources", "Receiver": a point's role as the map says it.
@@ -169,7 +187,8 @@ func layerDocs*(st: AppState): seq[OptionDoc] =
           let joined = kind == loTraces and st.joinedOf(l.session) >= 0
           let own = st.map.shown(key)
           result.add OptionDoc(id: "map.layer." & slug($key.kind) & "." & $r & "." &
-              slug(l.name), label: layerLabel(layerName(key.kind, r, l.name, joined),
+              slug(l.name) & "." & $int(l.id), label: layerLabel(layerName(key.kind, r, l.name,
+                  joined),
               l.points[r].len), explain: layerTip(key.kind, r),
             value: (if not own: "off" elif st.map.drawn(st.settings.map.hiddenGroups, l, r): "on"
             else: "on, hidden with its group"),

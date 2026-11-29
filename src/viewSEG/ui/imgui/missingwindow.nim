@@ -17,7 +17,7 @@ import std/[algorithm, os, strutils, tables]
 import parseSEG
 import imguin/cimgui
 import ../../core/[edits, filejobs, filelist, filesystem, jobs, missingjobs, missingreport,
-  recordingkind, reportside, state]
+  recordingkind, reportdocs, reportside, state]
 import ../../core/records as filerecs
 import ../../view/missingwords
 import focus, icons, marks, overflow
@@ -73,12 +73,6 @@ type
 proc setFolder*(ui: var MissingUi; path: string) =
   ## The folder dialog's answer: kept in the settings on the next draw.
   ui.chosen = path
-
-func relationsLayer(st: AppState): int =
-  ## The loaded layer the reports read: the first with X records, else the first with O
-  ## records alone (its receiver gathers are checked); -1 for none.
-  result = st.relationLayer
-  if result < 0: result = st.survey.listedLayer(rdReceiver)
 
 proc surveyKey(st: AppState): string =
   ## Which survey, and which O records, and which kinds of recording the user set (the
@@ -161,7 +155,8 @@ func placeOf[C](spec: SortSpec[C]; col: C): int =
 
 proc tip(text: string) =
   if text.len == 0: return
-  if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
+  if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
+      ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
     igPushTextWrapPos(igGetFontSize() * 30)
     igTextUnformatted(text.cstring, nil)
     igPopTextWrapPos()
@@ -571,6 +566,7 @@ proc drawScan(ui: var MissingUi; st: AppState; folderTab: bool; marks: var Marks
       out0.exportAsked = true
       out0.exportPath = (if folderTab and st.settings.missing.folder.len > 0:
         st.settings.missing.folder else: st.shownPath.parentDir) / SuggestedName
+    tip(MissingExportTip)
     marks.mark("missing.export")
     igSameLine(0, -1)
     discard igCheckbox((WithStats & "##stats").cstring, addr ui.withStats)
@@ -611,6 +607,7 @@ proc drawFolderControls(ui: var MissingUi; st: AppState; marks: var Marks;
   if igButton(FolderButton.cstring, ImVec2_c(x: 0, y: 0)):
     out0.askFolder = true
     out0.askAt = st.settings.missing.folder
+  tip(MissingFolderTip)
   marks.mark("missing.folderbutton")
   igSameLine(0, -1)
   let chosen = st.settings.missing.folder
@@ -628,6 +625,7 @@ proc drawFolderControls(ui: var MissingUi; st: AppState; marks: var Marks;
   igBeginDisabled(chosen.len == 0 or st.relationsLayer < 0 or ui.folder.running)
   if igButton(RunButton.cstring, ImVec2_c(x: 0, y: 0)): ui.runAsked = true
   igEndDisabled()
+  tip(MissingRunTip)
   marks.mark("missing.run")
   igTextUnformatted(UntoldLabel.cstring, nil)
   for choice in UntoldKind:
@@ -661,6 +659,7 @@ proc drawMissing*(ui: var MissingUi; title: string; st: AppState; marks: var Mar
     if igBeginTabBar("##missingtabs", tabFlags):
       marks.mark("missing.tab")
       let fileOn = igBeginTabItem(FileTab.cstring, nil, 0)
+      tip(MissingFileTabTip)
       marks.mark("missing.tab File")
       if fileOn:
         ui.tab = mtFile
@@ -669,6 +668,7 @@ proc drawMissing*(ui: var MissingUi; title: string; st: AppState; marks: var Mar
         ui.drawScan(st, false, marks, result)
         igEndTabItem()
       let folderOn = igBeginTabItem(FolderTab.cstring, nil, 0)
+      tip(MissingFolderTabTip)
       marks.mark("missing.tab Folder")
       if folderOn:
         ui.tab = mtFolder
