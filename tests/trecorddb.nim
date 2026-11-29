@@ -11,6 +11,8 @@
 ## "cas: a stale write was accepted"; with the `modified` test taken out of the
 ## lookup, "confirmed: another modification time was confirmed"; with `dropIfBare`
 ## never removing, "bare: the content stayed".
+##
+## Travel meta: with the write bumping `changeSeq`, "seq: a meta write bumped changeSeq"; with `aheadOf` always false, "ahead: an edit write is not ahead".
 
 import std/[monotimes, options, os, sequtils, strutils, times]
 import viewSEG/core/store/db
@@ -437,6 +439,75 @@ proc main*() =
         discard d.upsertSighting(ch, other, "/t", "first", 1, 500)
         doAssert not d.upsertSightingIfNewer(ch, other, "/t", "second", 2, 500)
       doAssert d.sightingsOf(other)[0].name == "first"
+
+    block travel_meta:
+      let d = newDb(dir, "tm.vsdb")
+      let a = "0123456789abcdef0123456789abcdef"
+      let b = "fedcba9876543210fedcba9876543210"
+      let c = "00000000000000000000000000000001"
+      doAssert d.readTravelMeta == TravelMeta(), "meta: a fresh database has meta"
+      doAssert not d.aheadOf, "ahead: a fresh copy is ahead"
+      let m = TravelMeta(projectId: a, copyId: b, generation: 12,
+        writtenAt: 1_763_200_961_123_456_789, writtenBy: "host user", sourceSeq: 7,
+        baseCopyId: c, baseGeneration: 11, baseStamp: "4096 1763200961123456789",
+        writtenSeq: 5, pendingCopyId: a, pendingSeq: 6, projectFolder: "/d/p q",
+        projectName: "Survey 1", lastOpenedAt: 1_763_200_999_000_000_000)
+      d.writeTravelMeta m
+      doAssert d.readTravelMeta == m, "meta: the round trip lost a field"
+      doAssert d.currentSeq == 0, "seq: a meta write bumped changeSeq"
+      var z = m
+      z.writtenSeq = 0
+      d.writeTravelMeta z
+      doAssert d.aheadOf == false
+      d.writing ch:
+        discard d.upsertContent(ch, 10, 1, none(uint64), 0, 1)
+      doAssert d.currentSeq == 1
+      doAssert d.aheadOf, "ahead: an edit write is not ahead"
+      var n = d.readTravelMeta
+      n.writtenSeq = d.currentSeq
+      d.writeTravelMeta n
+      doAssert not d.aheadOf, "ahead: still ahead after recording"
+      doAssert d.currentSeq == 1, "seq: a meta write bumped changeSeq"
+      # a write inside a failed transaction leaves the old meta
+      var o = n
+      o.generation = 99
+      o.projectName = "other"
+      try:
+        d.transaction:
+          d.writeTravelMeta o
+          raise newException(ValueError, "fail")
+      except ValueError:
+        discard
+      doAssert d.readTravelMeta == n, "meta: a rolled back write stayed"
+      # a refused write writes nothing
+      for bad in [TravelMeta(projectId: "XYZ"), TravelMeta(copyId: a.toUpperAscii),
+          TravelMeta(projectName: "x\ny"), TravelMeta(writtenBy: 'x'.repeat(4097)),
+          TravelMeta(generation: -1)]:
+        var raised = false
+        try:
+          d.writeTravelMeta bad
+        except StoreError:
+          raised = true
+        doAssert raised, "meta: a malformed value was written"
+        doAssert d.readTravelMeta == n, "meta: a refused write changed rows"
+      # rows written by hand, malformed: each reads as its own zero
+      d.exec "UPDATE meta SET text = 'not hex' WHERE key = 'projectId'"
+      d.exec "UPDATE meta SET text = '" & a.toUpperAscii & "' WHERE key = 'copyId'"
+      d.exec "UPDATE meta SET text = '" & 'z'.repeat(5000) & "' WHERE key = 'projectName'"
+      d.exec "UPDATE meta SET text = 'a" & "\x01" & "b' WHERE key = 'writtenBy'"
+      d.exec "UPDATE meta SET int = NULL WHERE key = 'generation'"
+      d.exec "UPDATE meta SET int = -5 WHERE key = 'sourceSeq'"
+      d.exec "UPDATE meta SET int = NULL, text = 'abc' WHERE key = 'writtenAt'"
+      d.exec "UPDATE meta SET text = NULL WHERE key = 'baseStamp'"
+      d.exec "DELETE FROM meta WHERE key = 'pendingSeq'"
+      let r = d.readTravelMeta
+      doAssert r.projectId == "" and r.copyId == "" and r.projectName == "" and
+        r.writtenBy == "" and r.generation == 0 and r.sourceSeq == 0 and
+        r.writtenAt == 0 and r.baseStamp == "" and r.pendingSeq == 0, "malformed: " & $r
+      doAssert r.baseCopyId == c and r.baseGeneration == 11 and r.pendingCopyId == a and
+        r.projectFolder == "/d/p q" and r.writtenSeq == 1 and r.lastOpenedAt == n.lastOpenedAt,
+        "malformed: a good row changed " & $r
+      doAssert d.integrityCheck().len == 0
 
     block timing:
       let d = newDb(dir, "big.vsdb")

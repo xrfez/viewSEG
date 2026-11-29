@@ -885,3 +885,131 @@ func parseRecordKey*(s: string; kind: var RecordKeyKind; id: var int64): bool =
   kind = if s[0] == 'c': kcContent else: kcApart
   id = n
   true
+
+# ----------------------------------------------------------- travel meta ---
+
+type TravelMeta* = object
+  ## The `meta` rows that say which project a records database belongs to and where
+  ## it stands against its copy in the project folder. Every field not written reads
+  ## as its zero value ("" or 0), which is "no meta": a database with none of the
+  ## rows reads as `TravelMeta()`. A row read with a malformed value reads as that
+  ## field's zero value too (see `readTravelMeta`).
+  projectId*: string ## the project's id (32 lowercase hex), or ""
+  copyId*: string ## a folder copy's own id (32 hex), or ""
+  generation*: int64 ## a folder copy's write-back count in its line; 0: none
+  writtenAt*: int64 ## a folder copy: Unix nanoseconds
+  writtenBy*: string ## a folder copy: host and user words
+  sourceSeq*: int64 ## a folder copy: the working database's `changeSeq` it was made at
+  baseCopyId*: string ## the working database: the folder copy it last wrote or took
+  baseGeneration*: int64 ## that copy's generation
+  baseStamp*: string ## that copy's size and modification time, as text
+  writtenSeq*: int64 ## the working database: its `changeSeq` when that copy was made
+  pendingCopyId*: string ## a copy handed for writing, not yet confirmed
+  pendingSeq*: int64 ## the `changeSeq` that copy was made at
+  projectFolder*: string ## the folder last opened, for the orphan list
+  projectName*: string ## the project's name, for the orphan list
+  lastOpenedAt*: int64 ## Unix nanoseconds
+
+const
+  MetaTextMax = 4096 ## the longest text a meta row may hold
+  CopyIdLen = 32     ## an id: 32 lowercase hex digits
+
+func isHexId(s: string): bool =
+  if s.len != CopyIdLen:
+    return false
+  for c in s:
+    if c notin {'0'..'9', 'a'..'f'}:
+      return false
+  true
+
+func isMetaWord(s: string): bool =
+  ## Short text without control characters (a newline would break a listing).
+  if s.len > MetaTextMax:
+    return false
+  for c in s:
+    if c < ' ' or c == '\x7f':
+      return false
+  true
+
+func okId(s: string): bool = s.len == 0 or s.isHexId
+
+proc readTravelMeta*(db: Database): TravelMeta =
+  ## The travel rows of `meta`. A missing row, a row of the wrong kind (a number
+  ## where text belongs or the reverse, NULL), a negative number, an id that is not 32
+  ## lowercase hex digits and a text over 4096 bytes or with a control character each
+  ## read as that field's zero value: they never raise and never change the other
+  ## fields. A reader that finds a field zero must treat it as "not recorded".
+  let st = db.prepare("SELECT key, int, text FROM meta")
+  while st.step():
+    let num = if st.columnKind(1) == ckInt: max(0'i64, st.columnInt(1)) else: 0'i64
+    let txt = if st.columnKind(2) == ckText: st.columnText(2) else: ""
+    template id(): string = (if txt.okId: txt else: "")
+    template word(): string = (if txt.isMetaWord: txt else: "")
+    case st.columnText(0)
+    of "projectId": result.projectId = id()
+    of "copyId": result.copyId = id()
+    of "generation": result.generation = num
+    of "writtenAt": result.writtenAt = num
+    of "writtenBy": result.writtenBy = word()
+    of "sourceSeq": result.sourceSeq = num
+    of "baseCopyId": result.baseCopyId = id()
+    of "baseGeneration": result.baseGeneration = num
+    of "baseStamp": result.baseStamp = word()
+    of "writtenSeq": result.writtenSeq = num
+    of "pendingCopyId": result.pendingCopyId = id()
+    of "pendingSeq": result.pendingSeq = num
+    of "projectFolder": result.projectFolder = word()
+    of "projectName": result.projectName = word()
+    of "lastOpenedAt": result.lastOpenedAt = num
+    else: discard
+
+proc setMeta(db: Database; key: string; n: int64; text: string; isNum: bool) =
+  let st = db.prepare("INSERT INTO meta(key, int, text) VALUES(?1, ?2, ?3) " &
+    "ON CONFLICT(key) DO UPDATE SET int = excluded.int, text = excluded.text")
+  st.bindText(1, key)
+  if isNum: st.bindInt(2, n) else: st.bindNull(2)
+  if isNum: st.bindNull(3) else: st.bindText(3, text)
+  discard st.step()
+
+proc writeTravelMeta*(db: Database; m: TravelMeta) =
+  ## Writes every travel row, all or none (inside the caller's transaction when one is
+  ## open, else in one of its own). It does NOT bump `changeSeq`: a meta write is not
+  ## an edit. Raises `StoreError`, writing nothing, for an id that is not "" or 32
+  ## lowercase hex digits, a text over 4096 bytes or with a control character, or a
+  ## negative number.
+  for id in [m.projectId, m.copyId, m.baseCopyId, m.pendingCopyId]:
+    if not id.okId:
+      raise newException(StoreError, "a copy or project id must be 32 lowercase hex digits")
+  for w in [m.writtenBy, m.baseStamp, m.projectFolder, m.projectName]:
+    if not w.isMetaWord:
+      raise newException(StoreError, "a meta text is too long or holds a control character")
+  for n in [m.generation, m.writtenAt, m.sourceSeq, m.baseGeneration, m.writtenSeq,
+      m.pendingSeq, m.lastOpenedAt]:
+    if n < 0:
+      raise newException(StoreError, "a meta number is negative")
+  proc all(db: Database) =
+    db.setMeta("projectId", 0, m.projectId, false)
+    db.setMeta("copyId", 0, m.copyId, false)
+    db.setMeta("generation", m.generation, "", true)
+    db.setMeta("writtenAt", m.writtenAt, "", true)
+    db.setMeta("writtenBy", 0, m.writtenBy, false)
+    db.setMeta("sourceSeq", m.sourceSeq, "", true)
+    db.setMeta("baseCopyId", 0, m.baseCopyId, false)
+    db.setMeta("baseGeneration", m.baseGeneration, "", true)
+    db.setMeta("baseStamp", 0, m.baseStamp, false)
+    db.setMeta("writtenSeq", m.writtenSeq, "", true)
+    db.setMeta("pendingCopyId", 0, m.pendingCopyId, false)
+    db.setMeta("pendingSeq", m.pendingSeq, "", true)
+    db.setMeta("projectFolder", 0, m.projectFolder, false)
+    db.setMeta("projectName", 0, m.projectName, false)
+    db.setMeta("lastOpenedAt", m.lastOpenedAt, "", true)
+  if db.inTransaction:
+    db.all
+  else:
+    db.transaction:
+      db.all
+
+proc aheadOf*(db: Database): bool =
+  ## Whether edits were written since the last copy was recorded: `changeSeq`
+  ## is above `writtenSeq` (0 when never recorded).
+  db.currentSeq > db.readTravelMeta.writtenSeq
