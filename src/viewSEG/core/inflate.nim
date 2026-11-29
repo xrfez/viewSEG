@@ -16,6 +16,12 @@
 ## 287, distance 30, 31), a distance reaching before the first byte written,
 ## input that ends inside the stream, a wrong Adler-32, and bytes after the
 ## Adler-32.
+##
+## Speed: while 8 input bytes and 258 bytes of output room remain, `fastCodes` decodes
+## literals and matches with no bounds checks, a 64-bit bit buffer refilled once per
+## step and one table lookup per symbol. Near either end, and for anything unusual
+## (a long code, an invalid symbol), the careful loop decodes the symbol, so the
+## statuses, the counts and the bytes written are those of the careful loop alone.
 
 import std/endians
 
@@ -42,6 +48,9 @@ type
 const
   FastBits = 10
   MaxBits = 15
+  KindMask = 0x300'u32 ## in a `wide` entry: what the first-level code is
+  KindLiteral = 0x100'u32
+  KindLength = 0x200'u32
 
 type
   Huff = object
@@ -49,6 +58,7 @@ type
     symbol: array[288, uint16]
     fast: array[1 shl FastBits, uint16] ## symbol shl 4 or length; 0: not here
     sparse: bool                        ## no code, or one code of one bit: any other pattern is invalid
+    wide: array[1 shl FastBits, uint32] ## for the fast loop, see `buildWide`
 
   Reader = object
     buf: uint64
@@ -64,6 +74,7 @@ const
     769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577]
   DistExtra = [0'u8, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11,
     11, 12, 12, 13, 13]
+  WideDist = [0, 8, 8, 9, 8, 10, 12, 14] ## the least multiple of a distance (1 to 7) that is 8 or more
   ClOrder = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
 
 func describe*(s: InflateStatus): string =
@@ -175,6 +186,29 @@ proc build(h: var Huff; lens: openArray[uint8]; single: bool): bool =
           j += 1 shl l
   result = true
 
+proc buildWide(h: var Huff; isDist: bool) =
+  ## Fills `wide` from `fast`, one 32-bit entry per first-level pattern, so that the fast
+  ## loop needs one lookup for a symbol and what it means. Bits 0 to 3: the code's
+  ## length; 4 to 7: the extra bits; 8 and 9: the kind (a literal, a match length;
+  ## for a distance not used); 16 to 31: the literal, or the base length or distance.
+  ## An entry of 0 is a pattern the fast loop leaves to the careful loop: no code of
+  ## this table, a long code, the end of block or a symbol that has no meaning.
+  for j in 0 ..< h.fast.len:
+    let e = h.fast[j].int
+    var w = 0'u32
+    if e != 0:
+      let l = (e and 15).uint32
+      let sym = e shr 4
+      if isDist:
+        if sym < DistBase.len:
+          w = l or (DistExtra[sym].uint32 shl 4) or (DistBase[sym].uint32 shl 16)
+      elif sym < 256:
+        w = l or KindLiteral or (sym.uint32 shl 16)
+      elif sym >= 257 and sym - 257 < LenBase.len:
+        w = l or (LenExtra[sym - 257].uint32 shl 4) or KindLength or
+          (LenBase[sym - 257].uint32 shl 16)
+    h.wide[j] = w
+
 proc decodeSym(h: Huff; rd: var Reader): int {.inline.} =
   ## The next symbol, -1 when the input is short, -2 when no code matches.
   let e = h.fast[int(rd.buf and ((1 shl FastBits) - 1))].int
@@ -207,10 +241,134 @@ proc decodeSym(h: Huff; rd: var Reader): int {.inline.} =
       first = (first + c) shl 1
       code = code shl 1
 
+proc copy8(p: ptr UncheckedArray[byte]; to, `from`: int) {.inline.} =
+  ## Eight bytes inside `p`, one load and one store (the two areas must not overlap).
+  var tmp: uint64
+  copyMem(addr tmp, addr p[`from`], 8)
+  copyMem(addr p[to], addr tmp, 8)
+
+proc copy4(p: ptr UncheckedArray[byte]; to, `from`: int) {.inline.} =
+  var tmp: uint32
+  copyMem(addr tmp, addr p[`from`], 4)
+  copyMem(addr p[to], addr tmp, 4)
+
+proc copyMatch(dp: ptr UncheckedArray[byte]; op, d, n: int) {.inline.} =
+  ## Writes `n` bytes at `op` as the match of distance `d` (1 <= d <= op), exactly
+  ## `n`, none beyond: a distance under `n` repeats the bytes just written.
+  let stop = op + n
+  var i = op
+  if d >= 8:
+    if n >= 8:
+      while stop - i >= 8:
+        copy8(dp, i, i - d)
+        i += 8
+      # the last eight bytes again: what the overlap rewrites is the same
+      copy8(dp, stop - 8, stop - 8 - d)
+      return
+    if n >= 4:
+      # two overlapping groups of four
+      copy4(dp, op, op - d)
+      copy4(dp, stop - 4, stop - 4 - d)
+      return
+  elif n >= 8:
+    # the first eight bytes one by one, then in chunks of a distance of 8 or more
+    # that is a multiple of `d`: the bytes repeat with period `d`
+    while i < op + 8:
+      dp[i] = dp[i - d]
+      inc i
+    let dd = WideDist[d]
+    while stop - i >= 8:
+      copy8(dp, i, i - dd)
+      i += 8
+  while i < stop:
+    dp[i] = dp[i - d]
+    inc i
+
+proc fastCodes(src: openArray[byte]; rd: var Reader; dst: var openArray[byte]; o: var int;
+    lit, dist: Huff) =
+  ## Decodes symbols while 8 input bytes and 258 bytes of room remain, so that no step
+  ## needs a bounds check: one refill gives at least 56 bits, a step takes at most
+  ## 15 + 5 + 15 + 13 = 48 of them and writes at most 258 bytes. It handles only a
+  ## literal or a valid match whose codes are in the first-level tables. For anything
+  ## else (end of block, a long code, an invalid symbol or distance, a distance before
+  ## the start) it stops with `rd` and `o` just before that symbol, and the careful loop
+  ## in `inflateCodes` decides what it is. It writes exactly the bytes the careful loop
+  ## would write, none beyond them.
+  if src.len < 8 or dst.len < 258:
+    return
+  let sp = cast[ptr UncheckedArray[byte]](unsafeAddr src[0])
+  let dp = cast[ptr UncheckedArray[byte]](addr dst[0])
+  let srcStop = src.len - 8
+  let dstStop = dst.len - 258
+  var buf = rd.buf
+  var cnt = rd.cnt
+  var pos = rd.pos
+  var op = o
+  const Mask = (1'u64 shl FastBits) - 1
+  while pos <= srcStop and op <= dstStop:
+    var raw: uint64
+    var v: uint64
+    copyMem(addr raw, addr sp[pos], 8)
+    littleEndian64(addr v, addr raw)
+    buf = buf or (v shl cnt)
+    let adv = (63 - cnt) shr 3
+    pos += adv
+    cnt += adv * 8
+    var e = lit.wide[int(buf and Mask)]
+    if (e and KindMask) == KindLiteral:
+      # up to three literals on one refill: 3 * 15 bits fit in the 56
+      dp[op] = (e shr 16).byte
+      inc op
+      let l = int(e and 15)
+      buf = buf shr l
+      cnt -= l
+      e = lit.wide[int(buf and Mask)]
+      if (e and KindMask) == KindLiteral:
+        dp[op] = (e shr 16).byte
+        inc op
+        let l = int(e and 15)
+        buf = buf shr l
+        cnt -= l
+        e = lit.wide[int(buf and Mask)]
+        if (e and KindMask) == KindLiteral:
+          dp[op] = (e shr 16).byte
+          inc op
+          let l = int(e and 15)
+          buf = buf shr l
+          cnt -= l
+      continue # a refill before the next symbol: a match needs up to 48 bits
+    if (e and KindMask) != KindLength:
+      break
+    var b = buf shr (e and 15)
+    var c = cnt - int(e and 15)
+    let le = int((e shr 4) and 15)
+    let n = int(e shr 16) + int(b and ((1'u64 shl le) - 1))
+    b = b shr le
+    c -= le
+    let de = dist.wide[int(b and Mask)]
+    if de == 0:
+      break
+    b = b shr (de and 15)
+    c -= int(de and 15)
+    let dx = int((de shr 4) and 15)
+    let d = int(de shr 16) + int(b and ((1'u64 shl dx) - 1))
+    if d > op:
+      break
+    buf = b shr dx
+    cnt = c - dx
+    copyMatch(dp, op, d, n)
+    op += n
+  # bits of `buf` above `cnt` are the next input bytes, as `refill` expects
+  rd.buf = buf
+  rd.cnt = cnt
+  rd.pos = pos
+  o = op
+
 proc inflateCodes(src: openArray[byte]; rd: var Reader; dst: var openArray[byte]; o: var int;
     lit, dist: Huff): InflateStatus =
   ## The symbols of one Huffman-coded block, to its end-of-block symbol.
   while true:
+    fastCodes(src, rd, dst, o, lit, dist)
     rd.refill(src)
     var sym = lit.decodeSym(rd)
     if sym < 0:
@@ -309,6 +467,8 @@ proc readDynamic(src: openArray[byte]; rd: var Reader; lit, dist: var Huff): Inf
   if not lit.build(lens.toOpenArray(0, hlit - 1), true) or
       not dist.build(lens.toOpenArray(hlit, total - 1), true):
     return isBadTable
+  lit.buildWide(false)
+  dist.buildWide(true)
   result = isOk
 
 func fixedSets(): (Huff, Huff) =
@@ -316,11 +476,13 @@ func fixedSets(): (Huff, Huff) =
   for i in 0 ..< 288:
     lens[i] = (if i < 144: 8'u8 elif i < 256: 9 elif i < 280: 7 else: 8)
   doAssert result[0].build(lens, false)
+  result[0].buildWide(false)
   # 32 codes of 5 bits, complete; symbols 30 and 31 are refused when they come up
   var dl32: array[32, uint8]
   for i in 0 ..< 32:
     dl32[i] = 5
   doAssert result[1].build(dl32, false)
+  result[1].buildWide(true)
 
 const
   FixedSets = fixedSets() ## built once, at compile time
