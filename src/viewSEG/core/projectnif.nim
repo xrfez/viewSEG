@@ -26,6 +26,28 @@
 ##  (outputPattern "Line"))
 ## ```
 ##
+## The project's coordinate reference system is `(crs (code "EPSG:2278") (name "NAD83 /
+## Texas South Central (ftUS)") (unit usFeet) (epsg "v13.102") (wkt "PROJCRS[...]"))`, beside
+## `survey`; one with no code is `(crs (wkt "...") (name "...") (custom true))`. Strings may
+## hold anything. `unit` is a word, `epsg` the dataset version
+## the code was looked up in. The systems of the survey files are one node after it:
+## `(surveycrs (of "survey/files/a.sps" (size 10) (quick "...") (full "...") (crs (code
+## "EPSG:4267") (from header) (said "H1500 ..."))))`. An `of` names a copy as stored and
+## gives its identity (`size`, `quick`, and `full` when known); it belongs to the copy with
+## that name and that identity, so another file under the same name does not inherit it.
+## `from` is one of `header`, `user` or `assumed`; `said` is what the header said (written
+## when there is any). An `of` that matches no copy is said, naming the file, and left out;
+## a copy with none has no system. A `crs` with neither code nor wkt, a string child that is
+## not a string, `custom` that is not true or false, or a file's with no `from` or an unknown
+## one is said and left out, the rest read. A child this version does not know, of `crs`,
+## `of` or `surveycrs`, is kept and written back. A `crs` or `surveycrs` given twice, or an
+## `of` for a copy that has one, is said and skipped: the first counts. A WKT over
+## `MaxWktBytes` is said and its `crs` left out; a file's `crs` repeats the WKT only when it has
+## no code. A document that would be larger than `MaxNifBytes` is refused by
+## `projectDocumentProblem`, so the program does not save what it could not open. Both nodes sit at the top of the document,
+## so an older program keeps them as children it does not know (`ProjectDoc.later`) and
+## writes them back. Absent means none.
+##
 ## Reading is forgiving and says what it did: what is missing keeps its
 ## default, what cannot be used is said with its line, and what this
 ## version does not know is kept (`ProjectDoc.later`) and written back as it
@@ -124,8 +146,8 @@
 
 import std/[algorithm, math, options, sequtils, strutils, times, unicode]
 import parseSEG
-import analysis, breakmodel, edits, identity, join, nif, outputbinary, outputnames, outputtext,
-    processing, project, settings,
+import analysis, breakmodel, crsdef, edits, identity, join, nif, outputbinary, outputnames,
+    outputtext, processing, project, settings,
   sensors, settingsnif, shotlog, stationindex, stationmoves, tracerules, vendormaps, vibprofile
 
 const
@@ -241,6 +263,60 @@ proc modified(w: var NifWriter; t: Time; tag = "modified") =
   w.add t.toUnix
   w.add int64(t.nanosecond)
   w.close
+
+const CrsOriginNames: array[CrsOrigin, string] = ["header", "user", "assumed"]
+
+proc hasCrs(def: CrsDef): bool = def.code.len > 0 or def.wkt.len > 0
+
+proc writeCrsChildren(w: var NifWriter; def: CrsDef; perFile: bool) =
+  ## A file's system carries its definition only when it has no code: a code identifies it.
+  if def.code.len > 0: w.value("code", def.code)
+  if def.wkt.len > 0 and def.code.len == 0: w.value("wkt", def.wkt)
+  if def.name.len > 0: w.value("name", def.name)
+  if def.unit.len > 0:
+    if isNifIdent(def.unit): w.choice("unit", def.unit)
+    else: w.value("unit", def.unit)
+  if def.epsgVersion.len > 0: w.value("epsg", def.epsgVersion)
+  if def.wkt.len > 0 and def.code.len > 0 and not perFile: w.value("wkt", def.wkt)
+  if def.custom: w.value("custom", true)
+
+proc writeCrs(w: var NifWriter; def: CrsDef; later: openArray[NifNode]) =
+  ## `(crs ...)` of the project; nothing for a system with neither code nor wkt (it could
+  ## not be read back).
+  if def.hasCrs:
+    w.open "crs"
+    w.writeCrsChildren(def, false)
+    for n in later: w.add n
+    w.close
+
+proc writeSourceCrs(w: var NifWriter; c: SourceCrs; later: openArray[NifNode]) =
+  if c.def.hasCrs:
+    w.open "crs"
+    w.writeCrsChildren(c.def, true)
+    w.choice("from", CrsOriginNames[c.origin])
+    if c.said.len > 0: w.value("said", c.said)
+    for n in later: w.add n
+    w.close
+
+proc writeSurveyCrs(w: var NifWriter; d: ProjectDoc) =
+  ## `(surveycrs (of ...) ...)`: the survey files' systems, each with its copy's identity.
+  var any = d.surveyCrsLater.len > 0
+  for f in d.survey:
+    if f.crs.isSome and f.crs.get.def.hasCrs: any = true
+  if any:
+    w.open "surveycrs"
+    for f in d.survey:
+      if f.crs.isSome and f.crs.get.def.hasCrs:
+        w.open "of"
+        w.add f.copy
+        w.value("size", f.size)
+        w.value("quick", hex(f.quick))
+        if f.full != 0: w.value("full", hex(f.full))
+        w.writeSourceCrs(f.crs.get, f.crsLater)
+        for n in f.crsOfLater: w.add n
+        w.close
+    for n in d.surveyCrsLater: w.add n
+    w.close
 
 proc writeLimit(w: var NifWriter; tag: string; x: float64) =
   if finite(x): w.value(tag, x)
@@ -440,6 +516,14 @@ proc writeAuxMarks(w: var NifWriter; d: ProjectDoc) =
   for n in d.auxMarksLater: w.add n
   w.close
 
+func projectDocumentProblem*(text: string): string =
+  ## Why the document `text` must not be saved: "" when it can be. A document longer than
+  ## `MaxNifBytes` would be written and then could not be opened again.
+  result = ""
+  if text.len > MaxNifBytes:
+    result = "The project file would be larger than " & $(MaxNifBytes shr 20) &
+      " MB and could not be opened again: it is not saved (it is " & $text.len & " bytes)."
+
 proc projectDocument*(d: ProjectDoc): string =
   ## `d` as the project document (the module's documentation).
   var w = initNifWriter(breakDepth = 2)
@@ -490,6 +574,8 @@ proc projectDocument*(d: ProjectDoc): string =
       w.value("receiverRelations", int64(d.store.receiverRelations))
       w.close
     w.close
+  if d.crs.isSome: w.writeCrs(d.crs.get, d.crsLater)
+  w.writeSurveyCrs d
   if d.hasImport:
     w.open "importing"
     for f in d.importing:
@@ -548,8 +634,11 @@ proc projectDocument*(d: ProjectDoc): string =
 type Reading = object
   name: string
   problems: seq[string]
+  said: int              ## every problem so far, the worded ones and the rest: `problems` stops wording
+  crsNodes: seq[NifNode] ## the `(surveycrs)` nodes, taken up once the survey is read
 
 proc problem(r: var Reading; n: NifNode; text: string) =
+  inc r.said
   if r.problems.len < WordedProblems: r.problems.add r.name & " line " & $n.line & ": " & text
   else: r.problems.add ""
 
@@ -609,6 +698,132 @@ proc folders(r: var Reading; n: NifNode; d: var ProjectDoc) =
       if p.path.len == 0 and p.absolute.len == 0: r.problem(c, "(folder) names no folder")
       elif d.data.len < MaxProjectData: d.data.add p
     else: r.problem(c, "(data) holds folders: (folder (path ...) (absolute ...))")
+
+type CrsRead = object
+  def: CrsDef
+  origin: CrsOrigin
+  said: string
+  sawFrom: bool
+  later: seq[NifNode]
+
+proc crsWord(r: var Reading; n: NifNode; x: var string): bool =
+  ## `(tag "text")`, or for a word `(tag word)`: `x`; false and said otherwise.
+  result = n.kids.len == 1 and n.kids[0].kind in {nkString, nkIdent}
+  if result: x = n.kids[0].text
+  else: r.problem(n, "(" & n.tag & ") needs a string")
+
+proc readCrs(r: var Reading; n: NifNode; perFile: bool; read: var CrsRead): bool =
+  ## The children of the `(crs ...)` node `n` into `read`; false, and said, when it cannot
+  ## be used: it is then left out.
+  result = true
+  read = CrsRead(later: @[])
+  for k in n.kids:
+    if k.kind != nkTree:
+      r.problem(k, "(crs) holds trees")
+      result = false
+    else:
+      var ok = true
+      case k.tag
+      of "code": ok = r.crsWord(k, read.def.code)
+      of "wkt":
+        ok = r.crsWord(k, read.def.wkt)
+        if ok and wktProblem(read.def.wkt).len > 0:
+          r.problem(k, "(wkt) is not kept: " & wktProblem(read.def.wkt))
+          read.def.wkt = ""
+          ok = false
+      of "name": ok = r.crsWord(k, read.def.name)
+      of "unit": ok = r.crsWord(k, read.def.unit)
+      of "epsg": ok = r.crsWord(k, read.def.epsgVersion)
+      of "custom":
+        let before = r.said
+        r.flag(k, read.def.custom)
+        ok = r.said == before
+      of "from":
+        if perFile:
+          ok = false
+          if k.kids.len == 1 and k.kids[0].kind == nkIdent:
+            for v, word in CrsOriginNames:
+              if word == k.kids[0].text:
+                read.origin = v
+                read.sawFrom = true
+                ok = true
+          if not ok:
+            r.problem(k, "(from) needs one of " & CrsOriginNames.join(", "))
+        else: read.later.add k
+      of "said":
+        if perFile: ok = r.crsWord(k, read.said)
+        else: read.later.add k
+      else: read.later.add k
+      if not ok: result = false
+  if result and not read.def.hasCrs:
+    r.problem(n, "(crs) has neither a code nor a wkt")
+    result = false
+  if result and perFile and not read.sawFrom:
+    r.problem(n, "(crs) of a survey file needs (from header), (from user) or (from assumed)")
+    result = false
+  if not result: r.problem(n, "this (crs) is left out")
+
+proc surveyCrsOf(r: var Reading; n: NifNode; d: var ProjectDoc) =
+  ## One `(of "copy" (size ..) (quick ..) [(full ..)] (crs ..))`: the system of the copy of
+  ## that name with that identity; said and left out when there is none, or it cannot be used.
+  var copy = ""
+  var size = -1'i64
+  var quick, full = 0'u64
+  var sawQuick = false
+  var crs: Option[SourceCrs] = none(SourceCrs)
+  var crsLater: seq[NifNode] = @[]
+  var later: seq[NifNode] = @[]
+  var ok = n.kids.len > 0 and n.kids[0].kind == nkString
+  var damaged = false ## a field of the identity said so itself
+  if ok: copy = n.kids[0].text
+  else: r.problem(n, "(of) needs the name of a copy")
+  for i, k in n.kids:
+    if i > 0:
+      if k.kind != nkTree:
+        r.problem(k, "(of) holds trees")
+        ok = false
+      else:
+        case k.tag
+        of "size", "quick", "full":
+          let before = r.said
+          if k.tag == "size": r.integer(k, size)
+          elif k.tag == "quick":
+            r.hash(k, quick)
+            sawQuick = true
+          else: r.hash(k, full)
+          if r.said != before: damaged = true
+        of "crs":
+          var read: CrsRead
+          if r.readCrs(k, true, read):
+            crs = some(SourceCrs(def: read.def, origin: read.origin, said: read.said))
+            crsLater = read.later
+          else: ok = false
+        else: later.add k
+  if damaged: ok = false
+  elif ok and (size < 0 or not sawQuick or crs.isNone):
+    r.problem(n, "(of \"" & copy & "\") needs (size), (quick) and (crs); it is left out")
+    ok = false
+  if ok:
+    ok = false
+    for f in d.survey.mitems:
+      if f.copy == copy and f.size == size and f.quick == quick and
+          (f.full == 0 or full == 0 or f.full == full):
+        ok = true
+        if f.crs.isSome:
+          r.problem(n, "(of \"" & copy & "\") is given twice; the first counts.")
+        else:
+          f.crs = crs
+          f.crsLater = crsLater
+          f.crsOfLater = later
+        break
+    if not ok:
+      r.problem(n, copy & " is no longer the file its coordinate system was stated for; " &
+        "the system is left out")
+
+proc surveyCrs(r: var Reading; n: NifNode; d: var ProjectDoc) =
+  for c in n.kids:
+    if c.isTree("of"): r.surveyCrsOf(c, d)
+    else: d.surveyCrsLater.add c
 
 proc isSurveyCopy(copy: string): bool =
   ## `copy` is `survey/files/<name>` with `<name>` a plain file name: not
@@ -1618,6 +1833,16 @@ proc readProject*(doc: openArray[NifNode]; name: string; problems: var seq[strin
       of "created": r.time(c, result.created)
       of "data": r.folders(c, result)
       of "survey": r.survey(c, result)
+      of "crs":
+        if result.crs.isSome: r.problem(c, "(crs) is given twice; the first counts.")
+        else:
+          var read: CrsRead
+          if r.readCrs(c, false, read):
+            result.crs = some(read.def)
+            result.crsLater = read.later
+      of "surveycrs":
+        if r.crsNodes.len > 0: r.problem(c, "(surveycrs) is given twice; the first counts.")
+        else: r.crsNodes.add c
       of "importing": r.importFiles(c, result)
       of "processing":
         result.processing = readProcessing(c, name, Processing(), r.problems)
@@ -1684,6 +1909,7 @@ proc readProject*(doc: openArray[NifNode]; name: string; problems: var seq[strin
       of "shotLogs": r.shotLogs(c, result)
       of "lastShotMap": r.lastShotMap(c, result)
       else: result.later.add c
+  for c in r.crsNodes: r.surveyCrs(c, result)
   r.settleChoice(result, choiceNode, sawChoice)
   r.settleTextChoice(result, textChoiceNode, sawTextChoice)
   r.settleBinaryChoice(result, binaryChoiceNode, sawBinaryChoice)

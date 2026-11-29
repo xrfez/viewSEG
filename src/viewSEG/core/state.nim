@@ -1100,6 +1100,7 @@ type
     rebuilding: bool                ## survey.bin was rejected and is being made again from the copies
     layersAfterKeep: bool           ## the copy under way began at the open: the map's layers follow it
     docRev, savedRev: int
+    refusedRev: int                 ## the revision whose document was too large to save, said once
     changedAt: MonoTime
     userArrangement: string         ## the user's own window arrangement, back when the project closes
     userPresets: seq[DisplayPreset] ## the presets in effect before it opened, back when it closes
@@ -1981,8 +1982,13 @@ proc saveProject(state: var AppState; first = false) =
   ## written.
   template p: untyped = state.project
   if p.dir.len > 0 and not p.readOnly and p.docRev != p.savedRev:
-    state.diskIo.replace(documentOf(p.dir), projectDocument(p.doc), "the project " &
-      p.doc.name, first = first)
+    let text = projectDocument(p.doc)
+    let why = projectDocumentProblem(text)
+    if why.len > 0:
+      if p.refusedRev != p.docRev: state.log.add(sevError, "project", why)
+      p.refusedRev = p.docRev
+      return # stays marked as needing a save
+    state.diskIo.replace(documentOf(p.dir), text, "the project " & p.doc.name, first = first)
   p.savedRev = p.docRev
 
 # ----------------------------------------------------------- file memory --

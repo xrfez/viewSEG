@@ -614,6 +614,7 @@ proc updateSurveyWork*(dir: string; copies: seq[SurveyCopy]; originals: seq[Orig
               ctx.stopAtCancel(done, total))
             news.copies[i].original = placeOf(dir, src)
             news.copies[i].changedModified = Time()
+            news.copies[i].forgetStatedCrs
             sources[i] = tmps[^1][0]
         news.store = writeStore(dir, news.copies, ctx, sources)
         commitCopies(tmps, ctx.id)
