@@ -1,0 +1,425 @@
+## A small, safe layer over SQLite for the program's own database files.
+##
+## Threading rule: a `Database` is opened on ONE thread and never shared. The
+## program runs ORC with non-atomic reference counts, so no `ref` may be reachable
+## from two threads; likewise no `Database` or `Statement` crosses a thread. Each
+## thread that needs the file opens its own connection from a plain path string.
+## Several readers and one writer on separate connections work (WAL).
+##
+## The file must be on a local disk: SQLite's locking is not reliable on a network
+## file system, so `open` refuses a folder it can tell is one (Linux: the mount's
+## type in /proc/self/mounts; Windows: a UNC path or a remote drive). Where it
+## cannot tell (macOS, unusual mounts) the rule stands, but nothing checks it.
+##
+## Failures are one catchable `StoreError` that carries SQLite's result code and
+## message; a corrupt, locked or foreign file never raises a Defect.
+
+import std/[os, strutils]
+import ./sqlite
+
+type
+  StoreError* = object of CatchableError
+    code*: int ## SQLite's primary result code, or 0 when the failure is ours
+
+  DatabaseMode* = enum
+    dmReadWrite ## opens the file, creating it and bringing its schema up to date
+    dmReadOnly  ## opens an existing file; refuses one that needs a newer schema
+
+  ColumnKind* = enum
+    ckNull
+    ckInt
+    ckFloat
+    ckText
+    ckBlob
+
+  Database* = object
+    ## An open connection. Closed when it goes out of scope; cannot be copied.
+    h: Sqlite3
+
+  Statement* = object
+    ## A prepared statement of one `Database`, finalised when it goes out of scope.
+    ## It must not outlive the thread of its connection. Parameters and columns
+    ## count from 1 and 0.
+    h: Stmt
+
+const
+  StoreBusy* = 5 ## the file is locked by another connection past the busy timeout
+  StoreLocked* = 6
+  StoreReadonly* = 8
+  StoreCorrupt* = 11
+  StoreCantOpen* = 14
+  StoreConstraint* = 19
+  StoreNotADatabase* = 26
+  MaxTextBytes = int32.high.int
+
+# ---------------------------------------------------------------- errors ---
+
+proc storeError(code: int; msg: string): ref StoreError =
+  result = newException(StoreError, msg)
+  result.code = code and 0xff
+
+proc fail(db: Sqlite3; code: cint; what: string) {.noreturn.} =
+  ## Raises for the result `code` of `what`, with SQLite's own words.
+  let words = if db == nil: $sqlite3_errstr(code) else: $sqlite3_errmsg(db)
+  raise storeError(code, what & ": " & words)
+
+proc toCint(n: int; what: string): cint =
+  if n < 0 or n > MaxTextBytes:
+    raise storeError(0, what & ": " & $n & " bytes is more than SQLite takes")
+  result = cint(n)
+
+# -------------------------------------------------------------- database ---
+
+proc `=destroy`*(x: Database) =
+  if x.h != nil:
+    discard sqlite3_close_v2(x.h) # a zombie until its statements are finalised
+
+proc `=wasMoved`*(x: var Database) =
+  x.h = nil
+
+proc `=copy`*(dest: var Database; src: Database) {.error.}
+
+proc `=dup`*(src: Database): Database {.error.}
+
+proc `=destroy`*(x: Statement) =
+  if x.h != nil:
+    discard sqlite3_finalize(x.h)
+
+proc `=wasMoved`*(x: var Statement) =
+  x.h = nil
+
+proc `=copy`*(dest: var Statement; src: Statement) {.error.}
+
+proc `=dup`*(src: Statement): Statement {.error.}
+
+proc isOpen*(db: Database): bool =
+  db.h != nil
+
+proc handle(db: Database): Sqlite3 =
+  if db.h == nil:
+    raise storeError(0, "the database is closed")
+  result = db.h
+
+proc close*(db: var Database) =
+  ## Closes the connection at once. Using it afterwards raises `StoreError`.
+  if db.h != nil:
+    discard sqlite3_close_v2(db.h)
+    db.h = nil
+
+proc exec*(db: Database; sql: string) =
+  ## Runs the statements of `sql` (no parameters, no rows wanted).
+  let h = db.handle
+  var err: cstring = nil
+  let rc = sqlite3_exec(h, sql.cstring, nil, nil, addr err)
+  if rc != SQLITE_OK:
+    var words = if err != nil: $err else: $sqlite3_errstr(rc)
+    if err != nil:
+      sqlite3_free(err)
+    raise storeError(rc, words)
+
+proc changes*(db: Database): int64 =
+  ## Rows the last insert, update or delete changed.
+  sqlite3_changes64(db.handle)
+
+proc lastInsertRowId*(db: Database): int64 =
+  sqlite3_last_insert_rowid(db.handle)
+
+# ------------------------------------------------------------ statements ---
+
+proc prepare*(db: Database; sql: string): Statement =
+  ## Compiles one statement. Raises when `sql` is not valid or holds nothing.
+  let h = db.handle
+  var st: Stmt = nil
+  let rc = sqlite3_prepare_v2(h, sql.cstring, toCint(sql.len, "prepare"), addr st, nil)
+  if rc != SQLITE_OK:
+    fail(h, rc, "prepare")
+  if st == nil:
+    raise storeError(0, "prepare: the statement is empty")
+  result = Statement(h: st)
+
+proc check(s: Statement; rc: cint; what: string) =
+  if rc != SQLITE_OK:
+    fail(sqlite3_db_handle(s.h), rc, what)
+
+proc live(s: Statement): Stmt =
+  if s.h == nil:
+    raise storeError(0, "the statement is finalised")
+  result = s.h
+
+proc index(i: int): cint =
+  if i < 0 or i > 32766:
+    raise storeError(0, "no such parameter or column: " & $i)
+  result = cint(i)
+
+proc bindInt*(s: Statement; i: int; v: int64) =
+  ## Parameters count from 1.
+  s.check(sqlite3_bind_int64(s.live, index(i), v), "bind")
+
+proc bindFloat*(s: Statement; i: int; v: float64) =
+  ## A NaN is stored as NULL by SQLite (it has no NaN value): bind NULL on purpose
+  ## and keep the meaning in the schema.
+  s.check(sqlite3_bind_double(s.live, index(i), v), "bind")
+
+proc bindText*(s: Statement; i: int; v: string) =
+  ## The text is copied by SQLite before this returns.
+  s.check(sqlite3_bind_text(s.live, index(i), v.cstring, toCint(v.len, "bind"),
+    SQLITE_TRANSIENT), "bind")
+
+proc bindBlob*(s: Statement; i: int; v: openArray[byte]) =
+  ## The bytes are copied by SQLite before this returns. An empty blob is stored
+  ## as an empty blob, not as NULL.
+  if v.len == 0:
+    s.check(sqlite3_bind_zeroblob(s.live, index(i), 0), "bind")
+  else:
+    s.check(sqlite3_bind_blob(s.live, index(i), unsafeAddr v[0],
+      toCint(v.len, "bind"), SQLITE_TRANSIENT), "bind")
+
+proc bindNull*(s: Statement; i: int) =
+  s.check(sqlite3_bind_null(s.live, index(i)), "bind")
+
+proc clearBindings*(s: Statement) =
+  discard sqlite3_clear_bindings(s.live)
+
+proc step*(s: Statement): bool =
+  ## Advances: true when a row is ready to read, false when the statement is done.
+  ## Raises on every other outcome, a locked file past the busy timeout (code
+  ## `StoreBusy`) included.
+  let h = s.live
+  let rc = sqlite3_step(h)
+  case rc
+  of SQLITE_ROW: result = true
+  of SQLITE_DONE: result = false
+  else: fail(sqlite3_db_handle(h), rc, "step")
+
+proc reset*(s: Statement) =
+  ## Rewinds the statement to run again; bindings stay (see `clearBindings`).
+  discard sqlite3_reset(s.live)
+
+proc columnCount*(s: Statement): int =
+  int(sqlite3_column_count(s.live))
+
+proc columnKind*(s: Statement; i: int): ColumnKind =
+  case sqlite3_column_type(s.live, index(i))
+  of SQLITE_INTEGER: ckInt
+  of SQLITE_FLOAT: ckFloat
+  of SQLITE_TEXT: ckText
+  of SQLITE_BLOB: ckBlob
+  else: ckNull
+
+proc columnInt*(s: Statement; i: int): int64 =
+  sqlite3_column_int64(s.live, index(i))
+
+proc columnFloat*(s: Statement; i: int): float64 =
+  sqlite3_column_double(s.live, index(i))
+
+proc columnText*(s: Statement; i: int): string =
+  ## The text of the column, copied (it may hold NUL bytes). NULL reads as "".
+  let h = s.live
+  let p = sqlite3_column_text(h, index(i)) # first: the length is that of the text
+  let n = int(sqlite3_column_bytes(h, index(i)))
+  result = newString(n)
+  if n > 0 and p != nil:
+    copyMem(addr result[0], p, n)
+
+proc columnBlob*(s: Statement; i: int): seq[byte] =
+  ## The bytes of the column, copied. NULL and an empty blob read as empty.
+  let h = s.live
+  let p = sqlite3_column_blob(h, index(i))
+  let n = int(sqlite3_column_bytes(h, index(i)))
+  result = newSeq[byte](n)
+  if n > 0 and p != nil:
+    copyMem(addr result[0], p, n)
+
+template withColumnBlob*(s: Statement; i: int; name, body: untyped) =
+  ## Runs `body` with `name` an `openArray[byte]` over SQLite's own bytes of the
+  ## column: nothing is copied. The view is valid only inside `body`, and only until
+  ## the statement steps, resets or is read as another type.
+  block:
+    let h = s.live
+    let p = sqlite3_column_blob(h, index(i))
+    let n = int(sqlite3_column_bytes(h, index(i)))
+    let view = cast[ptr UncheckedArray[byte]](p)
+    template name(): untyped {.inject.} =
+      toOpenArray(view, 0, n - 1)
+    body
+
+# --------------------------------------------------------- one-off reads ---
+
+proc queryInt(db: Database; sql: string): int64 =
+  ## The first column of the first row of `sql` as an integer, 0 when no row.
+  let st = db.prepare(sql)
+  if st.step():
+    result = st.columnInt(0)
+
+proc queryTexts(db: Database; sql: string; limit: int): seq[string] =
+  let st = db.prepare(sql)
+  while result.len < limit and st.step():
+    result.add st.columnText(0)
+
+# ----------------------------------------------------------- transactions ---
+
+proc rollbackQuietly*(db: Database) =
+  ## Ends an open transaction without raising (used while an error propagates).
+  if db.h != nil:
+    discard sqlite3_exec(db.h, "ROLLBACK", nil, nil, nil)
+
+template transaction*(db: Database; body: untyped) =
+  ## `BEGIN IMMEDIATE`, `body`, `COMMIT`: the write lock is taken first, so a
+  ## writer waits (the busy timeout) instead of failing half way. Any exception
+  ## rolls back and goes on. `db` is named three times: pass a name. No nesting.
+  db.exec "BEGIN IMMEDIATE"
+  var transactionDone = false
+  try:
+    body
+    db.exec "COMMIT"
+    transactionDone = true
+  finally:
+    if not transactionDone:
+      db.rollbackQuietly()
+
+# ------------------------------------------------------- network file systems ---
+
+const NetworkFileSystems = ["nfs", "nfs4", "cifs", "smb3", "smbfs", "smb2", "afs", "ncpfs",
+  "coda", "ceph", "glusterfs", "lustre", "fuse.sshfs", "fuse.glusterfs", "fuse.rclone",
+  "davfs", "fuse.davfs"]
+
+when defined(windows):
+  proc getDriveTypeW(root: WideCString): uint32 {.importc: "GetDriveTypeW", stdcall,
+    dynlib: "kernel32".}
+
+proc mountKind*(mounts, dir: string): string =
+  ## The file system type of the mount that holds `dir` (an absolute path with its
+  ## links resolved), from the text of /proc/self/mounts: the longest mount point
+  ## that is a parent of `dir` wins. "" when none is listed.
+  result = ""
+  var best = -1
+  for line in mounts.splitLines:
+    let f = line.splitWhitespace
+    if f.len >= 3:
+      let mount = f[1].replace("\\040", " ")
+      let inside = dir == mount or mount == "/" or dir.startsWith(mount & "/")
+      if inside and mount.len > best:
+        best = mount.len
+        result = f[2]
+
+proc networkFileSystem*(folder: string): string =
+  ## What kind of network file system `folder` is on ("nfs", "cifs", "network drive"),
+  ## or "" when it is local or cannot be told.
+  result = ""
+  when defined(linux):
+    try:
+      let kind = mountKind(readFile("/proc/self/mounts"), expandFilename(folder))
+      if kind in NetworkFileSystems:
+        result = kind
+    except OSError, IOError:
+      discard
+  elif defined(windows):
+    let path = absolutePath(folder)
+    if path.startsWith("\\\\") and not path.startsWith("\\\\?\\") or
+        path.toUpperAscii.startsWith("\\\\?\\UNC\\"):
+      result = "network share"
+    elif path.len >= 2 and path[1] == ':':
+      if getDriveTypeW(newWideCString(path[0 .. 1] & "\\")) == 4: # DRIVE_REMOTE
+        result = "network drive"
+
+# ------------------------------------------------------------------- open ---
+
+proc settle(db: Database; mode: DatabaseMode) =
+  ## The settings every connection gets.
+  if mode == dmReadWrite:
+    let rc = queryTexts(db, "PRAGMA journal_mode=WAL", 1)
+    if rc.len == 0 or rc[0].toLowerAscii != "wal":
+      raise storeError(0, "cannot use the write-ahead log on this file system")
+    db.exec "PRAGMA synchronous=NORMAL"
+  db.exec "PRAGMA foreign_keys=ON"
+  db.exec "PRAGMA trusted_schema=OFF"
+
+proc read(db: Database; appId: int32; newest: int): int =
+  ## The schema version of an existing file, after checking that it is ours:
+  ## raises for a foreign file and for one made by a newer program.
+  let id = db.queryInt("PRAGMA application_id")
+  let version = int(db.queryInt("PRAGMA user_version"))
+  let tables = db.queryInt("SELECT count(*) FROM sqlite_schema")
+  if id == 0 and tables > 0 or id != 0 and id != int64(appId):
+    raise storeError(0, "this is not a database of this program (application id " &
+      $id & ")")
+  if version > newest:
+    raise storeError(0, "this database was made by a newer version of the program " &
+      "(schema " & $version & ", this one knows " & $newest & "); it is left as it is")
+  result = version
+
+proc open*(path: string; appId: int32; migrations: openArray[string];
+    mode = dmReadWrite; busyMs = 5000): Database =
+  ## Opens (read-write: creates) the database file `path` and brings it up to date.
+  ## `appId` (not 0) names the program's files: a SQLite file with another id or a
+  ## file that is not SQLite is refused. `migrations` are SQL scripts in order:
+  ## step n takes the schema from version n-1 to n, and the file's `user_version`
+  ## says how many have been applied. All missing steps run in one transaction.
+  ## A file whose version is newer than `migrations` holds is refused untouched.
+  ## Read-write sets the write-ahead log, `synchronous=NORMAL`, foreign keys, and
+  ## waits up to `busyMs` for another connection's lock (a reader with no wait
+  ## fails while a writer commits). Read-only never changes the file, so a file
+  ## that needs migrating is refused.
+  doAssert appId != 0, "an application id of 0 names no program"
+  if path.len == 0:
+    raise storeError(0, "open: no file name")
+  let folder = path.parentDir
+  let local = if folder.len == 0: "." else: folder
+  let net = networkFileSystem(local)
+  if net.len > 0:
+    raise storeError(0, "open " & path & ": the folder is on a network file system (" &
+      net & "); the database needs a local disk")
+  result = Database()
+  let flags = (if mode == dmReadOnly: SQLITE_OPEN_READONLY
+    else: SQLITE_OPEN_READWRITE or SQLITE_OPEN_CREATE) or SQLITE_OPEN_FULLMUTEX
+  var h: Sqlite3 = nil
+  let rc = sqlite3_open_v2(path.cstring, addr h, flags, nil)
+  result.h = h # closed by the destructor if anything below raises
+  if rc != SQLITE_OK:
+    fail(h, rc, "open " & path)
+  discard sqlite3_busy_timeout(h, cint(max(busyMs, 0)))
+  discard sqlite3_db_config(h, SQLITE_DBCONFIG_DEFENSIVE, 1.cint, nil)
+  try:
+    let version = result.read(appId, migrations.len)
+    if mode == dmReadOnly:
+      if version < migrations.len:
+        raise storeError(0, "this database is older than the program (schema " &
+          $version & ", needs " & $migrations.len & ") and is open read-only")
+      result.settle(mode)
+    else:
+      result.settle(mode)
+      # no write lock unless there is something to write: an up-to-date file opens
+      # while another connection is writing
+      if version < migrations.len or result.queryInt("PRAGMA application_id") == 0:
+        result.transaction:
+          # again inside the lock: another process may have migrated meanwhile
+          let now = result.read(appId, migrations.len)
+          if result.queryInt("PRAGMA application_id") == 0:
+            result.exec "PRAGMA application_id=" & $appId
+          for n in now ..< migrations.len:
+            result.exec migrations[n]
+            result.exec "PRAGMA user_version=" & $(n + 1)
+  except StoreError as e:
+    raise storeError(e.code, "open " & path & ": " & e.msg)
+
+# ----------------------------------------------------------- care of a file ---
+
+proc integrityCheck*(db: Database; limit = 100): seq[string] =
+  ## The problems `PRAGMA integrity_check` finds, at most `limit`; empty when the
+  ## file is sound.
+  for line in queryTexts(db, "PRAGMA integrity_check(" & $max(limit, 1) & ")", limit):
+    if line != "ok":
+      result.add line
+
+proc backupTo*(db: Database; path: string) =
+  ## Writes a compacted, consistent copy of the database to `path` (`VACUUM INTO`),
+  ## even while other connections write. Refuses to overwrite an existing file.
+  if path.len == 0 or fileExists(path) or dirExists(path):
+    raise storeError(0, "backup: " & path & " exists already or has no name")
+  let st = db.prepare("VACUUM INTO ?1")
+  st.bindText(1, path)
+  try:
+    discard st.step()
+  except StoreError:
+    discard tryRemoveFile(path) # the target did not exist before: only ours is left
+    raise

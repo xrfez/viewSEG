@@ -1,0 +1,344 @@
+## The database layer (`core/store/db`): every column type read back as written
+## (empty text and blob, NUL bytes, the extremes, infinity; NaN becomes NULL, which
+## SQLite has no NaN to keep), a transaction that raises leaving nothing behind,
+## the schema brought up from nothing and from an older version (a failing step
+## leaving the file as it was), a file made by a newer program, a foreign SQLite
+## file and a file that is not SQLite refused without a byte changed, a writer and
+## readers on connections of their own threads (readers never see half a
+## transaction), the busy timeout, a backup that never overwrites, and the mount
+## table read for network file systems. That a `Database` cannot be copied is
+## `tests/reject/rstorecopy.nim`.
+##
+## Seen to fail: with the rollback taken out of `transaction`, "rollback: the row
+## of the failed transaction stayed"; with the newer-version check taken out of
+## `read`, "newer: the newer database was opened"; with the application id not
+## compared, "foreign: another program's file was opened"; with the busy timeout
+## left at 0, "busy: the wait was not made"; with the empty case of `bindBlob`
+## removed, the empty blob is read from nothing (an index error).
+
+import std/[atomics, os, strutils, times]
+import viewSEG/core/store/[db, sqlite]
+
+const
+  AppId = 0x56534547'i32
+  Steps = [
+    "CREATE TABLE t(id INTEGER PRIMARY KEY, n INTEGER NOT NULL) STRICT;",
+    "CREATE TABLE u(id INTEGER PRIMARY KEY, t_id INTEGER NOT NULL REFERENCES t(id)) " &
+      "STRICT; ALTER TABLE t ADD COLUMN note TEXT;"]
+
+proc tempFolder(name: string): string =
+  result = getTempDir() / ("tstore-" & name & "-" & $getCurrentProcessId())
+  removeDir(result)
+  createDir(result)
+
+proc rawBytes(path: string): string =
+  readFile(path)
+
+proc raisesStore(body: proc ()): ref StoreError =
+  ## The `StoreError` that `body` raises, nil when it raises nothing.
+  result = nil
+  try:
+    body()
+  except StoreError as e:
+    result = e
+
+proc count(d: Database; table: string): int =
+  let st = d.prepare("SELECT count(*) FROM " & table)
+  doAssert st.step()
+  result = int(st.columnInt(0))
+
+# ---------------------------------------------------------- threads ---
+
+type
+  ReaderArg = object
+    path: string
+    ok: ptr Atomic[int]
+    bad: ptr Atomic[int]
+
+proc readerMain(a: ReaderArg) {.thread.} =
+  ## Reads the row count over and over on a connection of its own.
+  try:
+    let d = open(a.path, AppId, Steps, dmReadOnly)
+    var last = 0
+    for _ in 1 .. 300:
+      let st = d.prepare("SELECT count(*) FROM t")
+      if st.step():
+        let n = int(st.columnInt(0))
+        # whole batches only (10 rows a transaction), and never fewer than before
+        if n mod 10 != 0 or n < last:
+          discard a.bad[].fetchAdd(1)
+        last = n
+      discard a.ok[].fetchAdd(1)
+  except StoreError:
+    discard a.bad[].fetchAdd(1)
+
+proc main*() =
+  let dir = tempFolder("main")
+  try:
+    block types:
+      let d = open(dir / "types.db", AppId, [
+        "CREATE TABLE v(k INTEGER PRIMARY KEY, i INTEGER, f REAL, s TEXT, b BLOB) STRICT;"])
+      let ins = d.prepare("INSERT INTO v(k, i, f, s, b) VALUES (?1, ?2, ?3, ?4, ?5)")
+      var k = 0
+      proc put(i: int64; f: float64; s: string; b: openArray[byte]) =
+        inc k
+        ins.reset()
+        ins.bindInt(1, k)
+        ins.bindInt(2, i)
+        ins.bindFloat(3, f)
+        ins.bindText(4, s)
+        ins.bindBlob(5, b)
+        doAssert not ins.step()
+      put(int64.low, -0.0, "", [])
+      put(int64.high, Inf, "ab\0cd", [0'u8, 255, 0, 7])
+      put(0, 1.5e300, "grüße ✓", [1'u8])
+      put(-1, NaN, "x", [])
+      let sel = d.prepare("SELECT i, f, s, b FROM v ORDER BY k")
+      doAssert sel.step()
+      doAssert sel.columnInt(0) == int64.low
+      doAssert sel.columnKind(0) == ckInt
+      doAssert sel.columnFloat(1) == 0.0
+      doAssert sel.columnKind(2) == ckText and sel.columnText(2) == ""
+      doAssert sel.columnKind(3) == ckBlob, "empty blob came back as NULL"
+      doAssert sel.columnBlob(3).len == 0
+      doAssert sel.step()
+      doAssert sel.columnInt(0) == int64.high
+      doAssert sel.columnFloat(1) == Inf
+      doAssert sel.columnText(2) == "ab\0cd" and sel.columnText(2).len == 5
+      doAssert sel.columnBlob(3) == @[0'u8, 255, 0, 7]
+      var viewed: seq[byte]
+      withColumnBlob(sel, 3, bytes):
+        viewed = @bytes
+      doAssert viewed == @[0'u8, 255, 0, 7]
+      doAssert sel.step()
+      doAssert sel.columnFloat(1) == 1.5e300
+      doAssert sel.columnText(2) == "grüße ✓"
+      doAssert sel.step()
+      doAssert sel.columnKind(1) == ckNull, "NaN is stored as NULL"
+      doAssert not sel.step()
+      sel.reset()
+      ins.reset()
+      ins.bindInt(1, 99)
+      ins.bindNull(2)
+      ins.bindNull(3)
+      ins.bindNull(4)
+      ins.bindNull(5)
+      doAssert not ins.step()
+      let nulls = d.prepare("SELECT i, s, b FROM v WHERE k = 99")
+      doAssert nulls.step()
+      doAssert nulls.columnKind(0) == ckNull and nulls.columnKind(1) == ckNull
+      doAssert nulls.columnText(1) == "" and nulls.columnBlob(2).len == 0
+
+    block bad_input:
+      let d = open(dir / "bad.db", AppId, Steps)
+      doAssert raisesStore(proc () = discard d.prepare("SELEKT 1")) != nil
+      doAssert raisesStore(proc () = discard d.prepare("")) != nil
+      doAssert raisesStore(proc () = d.exec("INSERT INTO nowhere VALUES (1)")) != nil
+      let st = d.prepare("INSERT INTO t(id, n) VALUES (?1, ?2)")
+      doAssert raisesStore(proc () = st.bindInt(5, 1)) != nil # no such parameter
+      doAssert raisesStore(proc () = st.bindInt(-1, 1)) != nil
+      st.bindInt(1, 1)
+      st.bindNull(2)
+      let e = raisesStore(proc () = discard st.step())           # NOT NULL
+      doAssert e != nil and e.code == StoreConstraint, "constraint"
+      let fk = d.prepare("INSERT INTO u(id, t_id) VALUES (1, 77)")
+      let e2 = raisesStore(proc () = discard fk.step())
+      doAssert e2 != nil and e2.code == StoreConstraint, "foreign keys are on"
+
+    block closed:
+      var d = open(dir / "closed.db", AppId, Steps)
+      d.close()
+      doAssert not d.isOpen
+      doAssert raisesStore(proc () = d.exec("SELECT 1")) != nil
+      d.close() # twice is fine
+
+    block rollback:
+      let d = open(dir / "rb.db", AppId, Steps)
+      d.transaction:
+        d.exec "INSERT INTO t(id, n) VALUES (1, 1)"
+      try:
+        d.transaction:
+          d.exec "INSERT INTO t(id, n) VALUES (2, 2)"
+          raise newException(ValueError, "stop")
+        doAssert false, "the exception was swallowed"
+      except ValueError:
+        discard
+      doAssert d.count("t") == 1, "rollback: the row of the failed transaction stayed"
+      # a failing statement inside rolls the earlier ones back too
+      doAssert raisesStore(proc () =
+        d.transaction:
+          d.exec "INSERT INTO t(id, n) VALUES (3, 3)"
+          d.exec "INSERT INTO t(id, n) VALUES (3, 3)") != nil
+      doAssert d.count("t") == 1
+      d.transaction: # the connection is usable and in no transaction
+        d.exec "INSERT INTO t(id, n) VALUES (4, 4)"
+      doAssert d.count("t") == 2
+
+    block migrate_from_nothing:
+      let path = dir / "m0.db"
+      block:
+        let d = open(path, AppId, Steps)
+        let st = d.prepare("PRAGMA user_version")
+        doAssert st.step() and st.columnInt(0) == 2
+        let ap = d.prepare("PRAGMA application_id")
+        doAssert ap.step() and ap.columnInt(0) == AppId
+        let jm = d.prepare("PRAGMA journal_mode")
+        doAssert jm.step() and jm.columnText(0) == "wal"
+        doAssert d.integrityCheck().len == 0
+      block: # open again: nothing is applied twice
+        let d = open(path, AppId, Steps)
+        doAssert d.count("t") == 0
+
+    block migrate_from_older:
+      let path = dir / "m1.db"
+      block:
+        let d = open(path, AppId, Steps[0 .. 0])
+        d.exec "INSERT INTO t(id, n) VALUES (1, 10)"
+      block:
+        let d = open(path, AppId, Steps)
+        let st = d.prepare("SELECT n, note FROM t")
+        doAssert st.step() and st.columnInt(0) == 10 and st.columnKind(1) == ckNull
+        let v = d.prepare("PRAGMA user_version")
+        doAssert v.step() and v.columnInt(0) == 2
+      # a read-only open of a file that needs a step is refused, and changes nothing
+      block:
+        let p2 = dir / "m2.db"
+        block:
+          discard open(p2, AppId, Steps[0 .. 0])
+        let before = rawBytes(p2)
+        doAssert raisesStore(proc () = discard open(p2, AppId, Steps, dmReadOnly)) != nil
+        doAssert rawBytes(p2) == before
+      # a failing step leaves the file at its old version, with the steps before it
+      block:
+        let p3 = dir / "m3.db"
+        discard open(p3, AppId, Steps[0 .. 0])
+        let bad = [Steps[0], "CREATE TABLE ok_then_fail(x); NOT SQL AT ALL;"]
+        doAssert raisesStore(proc () = discard open(p3, AppId, bad)) != nil
+        let d = open(p3, AppId, Steps[0 .. 0])
+        let tables = d.prepare("SELECT count(*) FROM sqlite_schema WHERE name = 'ok_then_fail'")
+        doAssert tables.step() and tables.columnInt(0) == 0, "a failed step stayed"
+
+    block newer:
+      let path = dir / "newer.db"
+      block:
+        discard open(path, AppId, Steps)
+      let before = rawBytes(path)
+      let e = raisesStore(proc () = discard open(path, AppId, Steps[0 .. 0]))
+      doAssert e != nil, "newer: the newer database was opened"
+      doAssert "newer" in e.msg, e.msg
+      doAssert raisesStore(proc () = discard open(path, AppId, Steps[0 .. 0], dmReadOnly)) != nil
+      doAssert rawBytes(path) == before, "newer: the file was altered"
+
+    block foreign:
+      let path = dir / "other.db"
+      block:
+        discard open(path, AppId + 1, Steps)
+      let before = rawBytes(path)
+      doAssert raisesStore(proc () = discard open(path, AppId, Steps)) != nil,
+        "foreign: another program's file was opened"
+      doAssert raisesStore(proc () = discard open(path, AppId, Steps, dmReadOnly)) != nil
+      doAssert rawBytes(path) == before
+      # a SQLite file with tables and no application id at all
+      let plain = dir / "plain.db"
+      block:
+        var h: Sqlite3 = nil
+        doAssert sqlite3_open_v2(plain.cstring, addr h,
+          SQLITE_OPEN_READWRITE or SQLITE_OPEN_CREATE, nil) == SQLITE_OK
+        doAssert sqlite3_exec(h, "CREATE TABLE x(a)", nil, nil, nil) == SQLITE_OK
+        doAssert sqlite3_close_v2(h) == SQLITE_OK
+      let plainBefore = rawBytes(plain)
+      doAssert raisesStore(proc () = discard open(plain, AppId, Steps)) != nil
+      doAssert rawBytes(plain) == plainBefore
+
+    block garbage:
+      let path = dir / "garbage.db"
+      writeFile(path, "this is a text file, not a database, and it is long enough " &
+        repeat("x", 300))
+      let before = rawBytes(path)
+      let e = raisesStore(proc () = discard open(path, AppId, Steps))
+      doAssert e != nil and e.code == StoreNotADatabase, "garbage"
+      doAssert raisesStore(proc () = discard open(path, AppId, Steps, dmReadOnly)) != nil
+      doAssert rawBytes(path) == before
+      doAssert raisesStore(proc () = discard open(dir / "nowhere" / "x.db", AppId, Steps)) !=
+        nil
+      doAssert raisesStore(proc () = discard open(dir / "absent.db", AppId, Steps,
+        dmReadOnly)) != nil
+      doAssert raisesStore(proc () = discard open("", AppId, Steps)) != nil
+
+    block threads:
+      let path = dir / "threads.db"
+      let w = open(path, AppId, Steps)
+      var ok, bad: Atomic[int]
+      var readers: array[4, Thread[ReaderArg]]
+      for r in readers.mitems:
+        createThread(r, readerMain, ReaderArg(path: path, ok: addr ok, bad: addr bad))
+      let ins = w.prepare("INSERT INTO t(id, n) VALUES (?1, 0)")
+      var id = 0
+      for _ in 1 .. 30: # batches of 10 rows
+        w.transaction:
+          for _ in 1 .. 10:
+            inc id
+            ins.reset()
+            ins.bindInt(1, id)
+            doAssert not ins.step()
+      joinThreads(readers)
+      doAssert bad.load == 0, "threads: a reader failed or saw half a transaction"
+      doAssert ok.load == 4 * 300
+      let late = open(path, AppId, Steps, dmReadOnly)
+      doAssert late.count("t") == 300, "readers see what was committed"
+
+    block busy:
+      let path = dir / "busy.db"
+      let a = open(path, AppId, Steps)
+      a.exec "BEGIN IMMEDIATE"
+      a.exec "INSERT INTO t(id, n) VALUES (1, 1)"
+      let b0 = open(path, AppId, Steps, busyMs = 0)
+      let e = raisesStore(proc () = b0.exec "BEGIN IMMEDIATE")
+      doAssert e != nil and e.code == StoreBusy, "busy: a second writer did not fail"
+      let b1 = open(path, AppId, Steps, busyMs = 300)
+      let started = epochTime()
+      let e1 = raisesStore(proc () = b1.exec "BEGIN IMMEDIATE")
+      doAssert e1 != nil and e1.code == StoreBusy
+      doAssert epochTime() - started >= 0.25, "busy: the wait was not made"
+      # a reader meanwhile sees the data before the open transaction, without waiting
+      let r = open(path, AppId, Steps, dmReadOnly, busyMs = 0)
+      doAssert r.count("t") == 0
+      a.exec "COMMIT"
+      b1.transaction:
+        b1.exec "INSERT INTO t(id, n) VALUES (2, 2)"
+      doAssert r.count("t") == 2
+
+    block backup_and_check:
+      let d = open(dir / "src.db", AppId, Steps)
+      d.transaction:
+        d.exec "INSERT INTO t(id, n) VALUES (1, 1), (2, 2)"
+      let target = dir / "copy.db"
+      d.backupTo(target)
+      let c = open(target, AppId, Steps, dmReadOnly)
+      doAssert c.count("t") == 2
+      doAssert d.integrityCheck().len == 0
+      let before = rawBytes(target)
+      doAssert raisesStore(proc () = d.backupTo(target)) != nil
+      doAssert rawBytes(target) == before, "backup: an existing file was overwritten"
+      doAssert raisesStore(proc () = d.backupTo(dir)) != nil
+      doAssert raisesStore(proc () = d.backupTo(dir / "nowhere" / "c.db")) != nil
+      doAssert not fileExists(dir / "nowhere" / "c.db")
+
+    block network:
+      let mounts = "overlay / overlay rw 0 0\n" &
+        "srv:/export /mnt/data nfs4 rw 0 0\n" &
+        "tmpfs /mnt/data/local tmpfs rw 0 0\n" &
+        "//nas/share /mnt/my\\040share cifs rw 0 0\n"
+      doAssert mountKind(mounts, "/home/a") == "overlay"
+      doAssert mountKind(mounts, "/mnt/data") == "nfs4"
+      doAssert mountKind(mounts, "/mnt/data/x/y") == "nfs4"
+      doAssert mountKind(mounts, "/mnt/data/local/z") == "tmpfs"
+      doAssert mountKind(mounts, "/mnt/database") == "overlay"
+      doAssert mountKind(mounts, "/mnt/my share/q") == "cifs"
+      doAssert networkFileSystem(dir) == "" # a local folder
+  finally:
+    removeDir(dir)
+  echo "tstore: ok"
+
+when isMainModule:
+  main()

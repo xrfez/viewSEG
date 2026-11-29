@@ -42,7 +42,7 @@ proc expectedFiles(os: string): seq[string] =
     "licences/SDL3-LICENSE.txt", "licences/DearImGui-LICENSE.txt",
     "licences/ImPlot-LICENSE.txt", "licences/cimgui-LICENSE.txt",
     "licences/imguin-LICENSE.txt", "licences/sdl3_nim-LICENSE.txt",
-    "licences/parseSEG-LICENSE.txt"]
+    "licences/parseSEG-LICENSE.txt", "licences/SQLite-LICENSE.txt"]
   # every theme, and the licences of the palettes
   for f in walkFiles(root / "assets" / "themes" / "*"):
     result.add "assets/themes/" & f.extractFilename
