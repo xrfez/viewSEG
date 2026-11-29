@@ -92,6 +92,13 @@ proc findPicture*(list: openArray[UnderlayEntry]; e: UnderlayEntry): int =
     if x.samePicture(e):
       return i
 
+func kept(def: CrsDef): CrsDef =
+  ## The system as a project keeps it: its code in the normal form and, with a code, no
+  ## WKT (the code identifies it); a system with no code keeps its WKT.
+  result = def
+  result.code = normalCode(def.code)
+  if result.code.len > 0: result.wkt = ""
+
 proc systemProblem*(def: CrsDef): string =
   ## Why a system the user chose cannot be kept: "" when it can.
   result = wktProblem(def.wkt)
@@ -119,7 +126,8 @@ proc apply*(list: var seq[UnderlayEntry]; a: UnderlayAction): string =
     var e = a.entry
     e.opacity = clampOpacity(e.opacity)
     if e.crs.isSome and e.crs.get.origin != coUser: e.crs = none(SourceCrs)
-    if e.crs.isSome: e.crs.get.def.code = normalCode(e.crs.get.def.code)
+    if e.crs.isSome: e.crs.get.def = kept(e.crs.get.def)
+    e.crsLater = if e.crs.isSome: e.crsLater else: @[]
     result = e.entryProblem
     if result.len > 0: discard
     elif list.findPicture(e) >= 0: result = e.key & " is under the map already"
@@ -153,11 +161,14 @@ proc apply*(list: var seq[UnderlayEntry]; a: UnderlayAction): string =
     let i = list.find(a.systemFile)
     if i < 0: result = missing(a.systemFile)
     else:
-      var def = a.def
-      def.code = normalCode(def.code)
+      let def = kept(a.def)
       result = systemProblem(def)
-      if result.len == 0: list[i].crs = some(SourceCrs(def: def, origin: coUser))
+      if result.len == 0:
+        list[i].crs = some(SourceCrs(def: def, origin: coUser))
+        list[i].crsLater = @[]
   of uaClearSystem:
     let i = list.find(a.file)
     if i < 0: result = missing(a.file)
-    else: list[i].crs = none(SourceCrs)
+    else:
+      list[i].crs = none(SourceCrs)
+      list[i].crsLater = @[]

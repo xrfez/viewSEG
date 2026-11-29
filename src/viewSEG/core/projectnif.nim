@@ -1101,11 +1101,14 @@ proc readUnderlay(r: var Reading; n: NifNode; d: var ProjectDoc) =
           for f in k.kids:
             if f.kind != nkTree or not r.place(f, p): discard
       of "size":
+        var v = 0'i64
         let before = r.said
-        r.integer(k, size)
+        r.integer(k, v)
         if r.said > before: discard
-        elif size < 0: r.problem(k, "(size) needs a count")
-        else: sawSize = true
+        elif v < 0: r.problem(k, "(size) needs a count")
+        else:
+          size = v
+          sawSize = true
       of "modified":
         if k.kids.len == 2 and k.kids[0].kind == nkInt and k.kids[1].kind == nkInt and
             k.kids[1].intVal in 0 ..< 1_000_000_000:
@@ -1113,9 +1116,12 @@ proc readUnderlay(r: var Reading; n: NifNode; d: var ProjectDoc) =
           sawModified = true
         else: r.problem(k, "(modified) needs seconds and nanoseconds")
       of "quick":
+        var v = 0'u64
         let before = r.said
-        r.hash(k, quick)
-        sawQuick = r.said == before
+        r.hash(k, v)
+        if r.said == before:
+          quick = v
+          sawQuick = true
       of "shown": r.flag(k, e.shown)
       of "opacity":
         var x = 0.0

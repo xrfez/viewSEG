@@ -215,6 +215,44 @@ proc main*() =
     doAssert back.underlays.len == 1 and back.underlays[0].absolute == "/old/m/o.tif"
     doAssert problems.len == 2
 
+  block a_bad_value_does_not_replace_a_good_one:
+    let text = "(.nif27)\n(project (version 1) (underlays\n" &
+      "(underlay (file (path \"a.tif\")) (size 3) (size -5) (modified 1 2)" &
+      " (quick \"0000000000000001\") (quick \"zz\"))))\n"
+    var problems: seq[string] = @[]
+    let back = readBack(text, problems)
+    doAssert back.underlays[0].identified and back.underlays[0].size == 3
+    doAssert back.underlays[0].quick == 1'u64
+    doAssert problems.len == 2, $problems
+    let none = "(.nif27)\n(project (version 1) (underlays\n" &
+      "(underlay (file (path \"a.tif\")) (size -5) (modified 1 2)" &
+      " (quick \"0000000000000001\"))))\n"
+    problems = @[]
+    doAssert not readBack(none, problems).underlays[0].identified
+
+  block a_new_system_forgets_the_old_ones_children:
+    let text = "(.nif27)\n(project (version 1) (underlays (underlay (file (path \"a.tif\"))\n" &
+      " (crs (code \"EPSG:1\") (from user) (old 1)))))\n"
+    var problems: seq[string] = @[]
+    var l = readBack(text, problems).underlays
+    doAssert l[0].crsLater.len == 1
+    doAssert l.act(UnderlayAction(kind: uaSystem, systemFile: "a.tif",
+      def: CrsDef(code: "EPSG:2"))) == ""
+    doAssert l[0].crsLater.len == 0
+    l = readBack(text, problems).underlays
+    doAssert l.act(UnderlayAction(kind: uaClearSystem, file: "a.tif")) == ""
+    doAssert l[0].crsLater.len == 0
+
+  block a_code_is_kept_without_its_wkt:
+    var l: seq[UnderlayEntry] = @[]
+    doAssert l.act(UnderlayAction(kind: uaAdd, entry: entry("", "", "/a.tif"))) == ""
+    doAssert l.act(UnderlayAction(kind: uaSystem, systemFile: "/a.tif",
+      def: CrsDef(code: "EPSG:1", wkt: "W"))) == ""
+    doAssert l[0].crs.get.def.wkt == ""
+    doAssert l.act(UnderlayAction(kind: uaSystem, systemFile: "/a.tif",
+      def: CrsDef(wkt: "W"))) == ""
+    doAssert l[0].crs.get.def.wkt == "W"
+
   block partial_identity:
     let text = "(.nif27)\n(project (version 1) (underlays\n" &
       "(underlay (file (path \"a.tif\")) (size 5) (quick \"00000000000000ff\"))\n" &
@@ -312,6 +350,7 @@ proc main*() =
       doAssert problems.len == 0 and back.underlays.len == l.len,
         "step " & $step & ": " & problems.join("; ")
       doAssert textOf(back) == text, "step " & $step
+      doAssert back.underlays == l, "step " & $step & ": what is read is what is kept"
 
   echo "tunderlaynif: ok"
 
