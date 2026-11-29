@@ -69,7 +69,7 @@ func clampOpacity*(x: float64): float64 =
 proc samePath(a, b: string): bool =
   a.len > 0 and b.len > 0 and (a == b or normalizedPath(a) == normalizedPath(b))
 
-proc sameFile*(e: UnderlayEntry; key: string): bool =
+proc namesPicture*(e: UnderlayEntry; key: string): bool =
   ## Whether `key` names the picture `e`: it is its path or its absolute path.
   samePath(e.path, key) or samePath(e.absolute, key)
 
@@ -82,7 +82,7 @@ proc find*(list: openArray[UnderlayEntry]; key: string): int =
   ## The index of the entry `key` names, or -1.
   result = -1
   for i, e in list:
-    if e.sameFile(key):
+    if e.namesPicture(key):
       return i
 
 proc findPicture*(list: openArray[UnderlayEntry]; e: UnderlayEntry): int =
