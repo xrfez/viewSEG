@@ -1,0 +1,557 @@
+## Reading and writing the records database (`schema.nim`) through a `Database`.
+##
+## Every proc takes the connection it works on: no globals, no threads. A `Database`
+## belongs to one thread (see `core/store/db`), so the caller owns that rule.
+##
+## **Reads** are plain procs. `lookup` reads a batch under one snapshot.
+##
+## **Writes** need a `ChangeSeq`, which only `writing` hands out: it opens a write
+## transaction (`BEGIN IMMEDIATE`), bumps `meta.changeSeq` once, runs its body, and
+## commits, so a write outside a transaction does not compile and one transaction is
+## one sequence number. A proc that sets `content.changed_seq` sets the transaction's
+## number; "what changed since" is then `contentsChangedSince`. Touching `last_seen`
+## or `last_opened` does not count as a change. The seen-or-not question of a
+## deleted content is not answered by `changed_seq`: a row that is gone is gone.
+##
+## Hashes are uint64 stored by bit pattern, times int64 Unix nanoseconds, as the
+## schema says. Failures are `StoreError`. A compare-and-set that loses is not a
+## failure: `writeEdits` says so in its result.
+
+import std/[options, sets]
+import ../store/db
+import ../[edits, filememory]
+
+type
+  ContentId* = distinct int64 ## the compact key of one file content
+
+  ChangeSeq* = distinct int64
+    ## the sequence number of one write transaction; see `writing`
+
+  Stamp* = object
+    ## What a file looks like from outside, to tell it again.
+    size*: int64
+    quick*: uint64   ## the hash of its first and last 64 KiB
+    modified*: int64 ## its modification time, Unix nanoseconds
+
+  EditsRow* = object
+    ## The user's edits of one content. The counts let a list or a page show a file
+    ## without parsing `lists`.
+    revision*: int64 ## 1 for a row just made, +1 per write; ignored when writing
+    changedAt*: int64
+    killed*, reversed*, excluded*, filtered*, shifted*, aux*: int64
+    allReversed*: bool
+    lists*: string ## the edit parts as NIF text (`filememory.editPartsText`)
+    extra*: string ## nodes a later version wrote, kept as read; "" for none
+
+  TreatRow* = object
+    ## What the user said to treat a content as; `none` is automatic.
+    kind*, grouping*, sub*: Option[string]
+    changedAt*: int64
+
+  TreatPart* = enum
+    tpKind = "kind"
+    tpGrouping = "grouping"
+    tpSub = "sub"
+
+  ContentRow* = object
+    ## One content with what is kept for it.
+    id*: ContentId
+    size*: int64
+    quick*: uint64
+    full*: Option[uint64] ## none until the whole file has been hashed
+    traces*: int64        ## the trace count when last seen, 0 when not known
+    firstSeen*, lastSeen*: int64
+    lastOpened*: Option[int64]
+    changedSeq*: int64
+    confirmed*: bool      ## a lookup only: a sighting has the stamp's modification time
+    edits*: Option[EditsRow]
+    treat*: Option[TreatRow]
+
+  OfferKind* = enum
+    okApart   ## an edit set tied to no confirmed content
+    okContent ## another content with edits, seen at the same path
+
+  Offer* = object
+    ## Edits that may belong to the file at a path, offered and never applied alone.
+    kind*: OfferKind
+    apartId*: int64             ## okApart: the row
+    contentId*: ContentId       ## okContent: the content
+    name*, why*, lists*: string ## `why` is 'pending' or 'unconfirmed' for okApart, "" else
+    size*: int64
+    quick*: Option[uint64]
+    modified*, madeAt*: int64
+
+  LookupItem* = object
+    path*: string
+    stamp*: Stamp
+
+  Lookup* = object
+    ## The answer for one `LookupItem`.
+    contents*: seq[ContentRow] ## those with the stamp's size and quick hash
+    offers*: seq[Offer]
+
+  EditsWrite* = object
+    ## The outcome of `writeEdits`.
+    written*: bool
+    revision*: int64          ## the new revision when `written`
+    stored*: Option[EditsRow] ## when not `written`: the row as stored (none: no row)
+
+  Sighting* = object
+    path*, name*: string
+    contentId*: ContentId
+    modified*, seenAt*: int64
+
+  Counts* = object
+    contents*, withEdits*, withTreat*, sightings*, apart*: int64
+
+proc `==`*(a, b: ContentId): bool {.borrow.}
+proc `$`*(a: ContentId): string {.borrow.}
+proc `==`*(a, b: ChangeSeq): bool {.borrow.}
+
+func bits(x: uint64): int64 {.inline.} = cast[int64](x)
+func unbits(x: int64): uint64 {.inline.} = cast[uint64](x)
+
+# ------------------------------------------------------------- reading ---
+
+const
+  ContentColumns = "c.id, c.size, c.quick, c.full, c.traces, c.first_seen, " &
+    "c.last_seen, c.last_opened, c.changed_seq, "
+  EditsColumns = ", e.revision, e.changed_at, e.killed, e.reversed, e.excluded, " &
+    "e.filtered, e.shifted, e.aux, e.all_reversed, e.lists, e.extra, " &
+    "t.kind, t.grouping, t.sub, t.changed_at"
+  ContentFrom = " FROM content c LEFT JOIN edits e ON e.content_id = c.id " &
+    "LEFT JOIN treat t ON t.content_id = c.id "
+  ContentByStampSql* = "SELECT " & ContentColumns &
+    "EXISTS(SELECT 1 FROM sighting s WHERE s.content_id = c.id AND s.modified = ?3)" &
+    EditsColumns & ContentFrom & "WHERE c.size = ?1 AND c.quick = ?2 ORDER BY c.id"
+    ## the lookup of the contents with a stamp's size and quick hash (`?1` size,
+    ## `?2` quick bits, `?3` modified)
+  OffersAtPathSql* = "SELECT s.content_id, s.name, c.size, c.quick, s.modified, " &
+    "e.changed_at, e.lists FROM sighting s JOIN edits e ON e.content_id = s.content_id " &
+    "JOIN content c ON c.id = s.content_id WHERE s.path = ?1"
+    ## other contents with edits seen at a path (`?1`)
+  ApartAtPathSql* = "SELECT id, name, size, quick, modified, made_at, why, lists " &
+    "FROM apart WHERE path = ?1"
+    ## the edit sets set apart at a path (`?1`)
+  SightingsUnderSql* = "SELECT path, content_id, name, modified, seen_at FROM sighting " &
+    "WHERE path >= ?1 AND path < ?2 ORDER BY path"
+    ## the sightings in a range of paths (`?1` first, `?2` past the last)
+  ChangedSinceSql* = "SELECT " & ContentColumns & "0" & EditsColumns & ContentFrom &
+    "WHERE c.changed_seq > ?1 ORDER BY c.changed_seq, c.id"
+    ## the contents written after a sequence number (`?1`)
+  ListPageSql* = "SELECT " & ContentColumns & "0" & EditsColumns & ContentFrom &
+    "ORDER BY c.last_seen DESC, c.id DESC LIMIT ?1 OFFSET ?2"
+    ## a page of contents, the most recently seen first
+
+proc optInt(st: Statement; i: int): Option[int64] =
+  if st.columnIsNull(i): none(int64) else: some(st.columnInt(i))
+
+proc optText(st: Statement; i: int): Option[string] =
+  if st.columnIsNull(i): none(string) else: some(st.columnText(i))
+
+proc editsAt(st: Statement; at: int): EditsRow =
+  ## The edits columns from column `at`: revision, changed_at, six counts,
+  ## all_reversed, lists, extra.
+  EditsRow(revision: st.columnInt(at), changedAt: st.columnInt(at + 1),
+    killed: st.columnInt(at + 2), reversed: st.columnInt(at + 3),
+    excluded: st.columnInt(at + 4), filtered: st.columnInt(at + 5),
+    shifted: st.columnInt(at + 6), aux: st.columnInt(at + 7),
+    allReversed: st.columnInt(at + 8) != 0, lists: st.columnText(at + 9),
+    extra: st.columnText(at + 10))
+
+proc contentAt(st: Statement): ContentRow =
+  ## A row of `ContentColumns`, the confirmed flag, then `EditsColumns`.
+  result = ContentRow(id: ContentId(st.columnInt(0)), size: st.columnInt(1),
+    quick: unbits(st.columnInt(2)), traces: (if st.columnIsNull(4): 0 else: st.columnInt(4)),
+    firstSeen: st.columnInt(5), lastSeen: st.columnInt(6),
+    lastOpened: st.optInt(7), changedSeq: st.columnInt(8),
+    confirmed: st.columnInt(9) != 0)
+  if not st.columnIsNull(3):
+    result.full = some(unbits(st.columnInt(3)))
+  if not st.columnIsNull(10):
+    result.edits = some(st.editsAt(10))
+  if not st.columnIsNull(24):
+    result.treat = some(TreatRow(kind: st.optText(21), grouping: st.optText(22),
+      sub: st.optText(23), changedAt: st.columnInt(24)))
+
+template reading(db: Database; body: untyped) =
+  ## One snapshot for the reads of `body`.
+  db.exec "BEGIN"
+  try:
+    body
+  finally:
+    db.rollbackQuietly()
+
+proc apartOffers(st: Statement): seq[Offer] =
+  while st.step():
+    result.add Offer(kind: okApart, apartId: st.columnInt(0), name: st.columnText(1),
+      size: st.columnInt(2),
+      quick: (if st.columnIsNull(3): none(uint64) else: some(unbits(st.columnInt(3)))),
+      modified: st.columnInt(4), madeAt: st.columnInt(5), why: st.columnText(6),
+      lists: st.columnText(7))
+
+proc lookup*(db: Database; items: openArray[LookupItem]): seq[Lookup] =
+  ## For each item (in order): the contents with its size and quick hash, each marked
+  ## `confirmed` when a sighting of it has the stamp's modification time, with their
+  ## edits and treat rows; and the offers at its path: the edit sets set apart there,
+  ## and the other contents with edits seen there (not those already in `contents`).
+  ## All items are read under one snapshot.
+  result = newSeq[Lookup](items.len)
+  let byStamp = db.prepare(ContentByStampSql)
+  let apart = db.prepare(ApartAtPathSql)
+  let atPath = db.prepare(OffersAtPathSql)
+  db.reading:
+    for i, item in items:
+      byStamp.reset()
+      byStamp.bindInt(1, item.stamp.size)
+      byStamp.bindInt(2, bits(item.stamp.quick))
+      byStamp.bindInt(3, item.stamp.modified)
+      var known = initHashSet[int64]()
+      while byStamp.step():
+        let row = contentAt(byStamp)
+        known.incl int64(row.id)
+        result[i].contents.add row
+      apart.reset()
+      apart.bindText(1, item.path)
+      result[i].offers.add apartOffers(apart)
+      atPath.reset()
+      atPath.bindText(1, item.path)
+      while atPath.step():
+        let id = atPath.columnInt(0)
+        if id notin known:
+          result[i].offers.add Offer(kind: okContent, contentId: ContentId(id),
+            name: atPath.columnText(1), size: atPath.columnInt(2),
+            quick: some(unbits(atPath.columnInt(3))), modified: atPath.columnInt(4),
+            madeAt: atPath.columnInt(5), lists: atPath.columnText(6))
+
+proc rows(db: Database; sql: string; a, b: int64): seq[ContentRow] =
+  let st = db.prepare(sql)
+  st.bindInt(1, a)
+  if b >= 0:
+    st.bindInt(2, b)
+  while st.step():
+    result.add contentAt(st)
+
+proc currentSeq*(db: Database): int64 =
+  ## The sequence number of the last write transaction (0 for none yet).
+  let st = db.prepare("SELECT int FROM meta WHERE key = 'changeSeq'")
+  if st.step():
+    result = st.columnInt(0)
+
+proc contentsChangedSince*(db: Database; since: int64): seq[ContentRow] =
+  ## The contents written after sequence number `since`, oldest change first.
+  db.rows(ChangedSinceSql, since, -1)
+
+proc listContents*(db: Database; limit: Natural; offset: Natural = 0): seq[ContentRow] =
+  ## A page of contents with their edits and treat, the most recently seen first.
+  db.rows(ListPageSql, int64(limit), int64(offset))
+
+proc editsOf*(db: Database; id: ContentId): Option[EditsRow] =
+  ## The edits row of a content, none when it has none.
+  let st = db.prepare("SELECT revision, changed_at, killed, reversed, excluded, " &
+    "filtered, shifted, aux, all_reversed, lists, extra FROM edits WHERE content_id = ?1")
+  st.bindInt(1, int64(id))
+  if st.step():
+    result = some(st.editsAt(0))
+
+proc sightingsOf*(db: Database; id: ContentId): seq[Sighting] =
+  ## Where a content was seen, the latest first.
+  let st = db.prepare("SELECT path, content_id, name, modified, seen_at FROM sighting " &
+    "WHERE content_id = ?1 ORDER BY seen_at DESC, path")
+  st.bindInt(1, int64(id))
+  while st.step():
+    result.add Sighting(path: st.columnText(0), contentId: ContentId(st.columnInt(1)),
+      name: st.columnText(2), modified: st.columnInt(3), seenAt: st.columnInt(4))
+
+proc pathUpper(prefix: string): string =
+  ## The smallest string past every string that starts with `prefix`: the prefix with
+  ## its last byte raised ("" when there is none: the prefix is empty or all 0xFF).
+  result = prefix
+  while result.len > 0 and result[^1] == '\xFF':
+    result.setLen result.len - 1
+  if result.len > 0:
+    result[^1] = char(ord(result[^1]) + 1)
+
+proc sightingsUnder*(db: Database; prefix: string): seq[Sighting] =
+  ## The sightings whose path starts with `prefix` (a folder with its separator),
+  ## in path order, by a range of the primary key.
+  let upper = pathUpper(prefix)
+  let st = db.prepare(if upper.len > 0: SightingsUnderSql else:
+    "SELECT path, content_id, name, modified, seen_at FROM sighting " &
+      "WHERE path >= ?1 ORDER BY path")
+  st.bindText(1, prefix)
+  if upper.len > 0:
+    st.bindText(2, upper)
+  while st.step():
+    result.add Sighting(path: st.columnText(0), contentId: ContentId(st.columnInt(1)),
+      name: st.columnText(2), modified: st.columnInt(3), seenAt: st.columnInt(4))
+
+proc counts*(db: Database): Counts =
+  ## How many rows each table holds.
+  proc one(db: Database; table: string): int64 =
+    let st = db.prepare("SELECT count(*) FROM " & table)
+    if st.step(): result = st.columnInt(0)
+  Counts(contents: db.one("content"), withEdits: db.one("edits"),
+    withTreat: db.one("treat"), sightings: db.one("sighting"), apart: db.one("apart"))
+
+proc compactionPlan*(db: Database; seenBefore: int64;
+    keep: openArray[ContentId]): seq[ContentRow] =
+  ## The contents last seen before `seenBefore` (Unix ns), except those in `keep`,
+  ## the oldest first: what compaction would remove. Nothing is removed here.
+  var spared = initHashSet[int64]()
+  for id in keep:
+    spared.incl int64(id)
+  let st = db.prepare("SELECT " & ContentColumns & "0" & EditsColumns & ContentFrom &
+    "WHERE c.last_seen < ?1 ORDER BY c.last_seen, c.id")
+  st.bindInt(1, seenBefore)
+  while st.step():
+    let row = contentAt(st)
+    if int64(row.id) notin spared:
+      result.add row
+
+# ------------------------------------------------------------- writing ---
+
+proc bumpSeq*(db: Database): ChangeSeq =
+  ## Used by `writing`; call it only inside a write transaction.
+  db.exec "UPDATE meta SET int = int + 1 WHERE key = 'changeSeq'"
+  let st = db.prepare("SELECT int FROM meta WHERE key = 'changeSeq'")
+  if not st.step():
+    raise newException(StoreError, "the records database has no changeSeq")
+  result = ChangeSeq(st.columnInt(0))
+
+template writing*(db: Database; seqName, body: untyped) =
+  ## A write transaction: `seqName` (a `ChangeSeq`) is this transaction's number, one
+  ## more than the last. An exception rolls everything back, the number too.
+  db.transaction:
+    let seqName {.inject.} = bumpSeq(db)
+    body
+
+proc upsertContent*(db: Database; ch: ChangeSeq; size: int64; quick: uint64;
+    full: Option[uint64]; traces: Natural; now: int64): ContentId =
+  ## The content with exactly this size, quick hash and full hash (none: one not
+  ## hashed yet), made if there is none. Its `last_seen` becomes `now`, and `traces`
+  ## is kept when not 0. Use `setFull` to add the hash to one made without it.
+  let find = db.prepare("SELECT id FROM content WHERE size = ?1 AND quick = ?2 " &
+    "AND full IS ?3")
+  find.bindInt(1, size)
+  find.bindInt(2, bits(quick))
+  if full.isSome: find.bindInt(3, bits(full.get)) else: find.bindNull(3)
+  if find.step():
+    result = ContentId(find.columnInt(0))
+    let up = db.prepare("UPDATE content SET last_seen = max(last_seen, ?2), " &
+      "traces = CASE WHEN ?3 > 0 THEN ?3 ELSE traces END, changed_seq = ?4 WHERE id = ?1")
+    up.bindInt(1, int64(result))
+    up.bindInt(2, now)
+    up.bindInt(3, int64(traces))
+    up.bindInt(4, int64(ch))
+    discard up.step()
+  else:
+    let ins = db.prepare("INSERT INTO content(size, quick, full, traces, first_seen, " &
+      "last_seen, changed_seq) VALUES(?1, ?2, ?3, nullif(?4, 0), ?5, ?5, ?6)")
+    ins.bindInt(1, size)
+    ins.bindInt(2, bits(quick))
+    if full.isSome: ins.bindInt(3, bits(full.get)) else: ins.bindNull(3)
+    ins.bindInt(4, int64(traces))
+    ins.bindInt(5, now)
+    ins.bindInt(6, int64(ch))
+    discard ins.step()
+    result = ContentId(db.lastInsertRowId)
+
+proc setFull*(db: Database; ch: ChangeSeq; id: ContentId;
+    full: uint64): Option[ContentId] =
+  ## Records the whole-file hash of a content. When another content already has the
+  ## same size, quick hash and full hash, nothing changes and that content's id is
+  ## returned: the two are one file's content, and the caller merges them.
+  let st = db.prepare("UPDATE content SET full = ?2, changed_seq = ?3 WHERE id = ?1")
+  st.bindInt(1, int64(id))
+  st.bindInt(2, bits(full))
+  st.bindInt(3, int64(ch))
+  try:
+    discard st.step()
+  except StoreError as e:
+    if e.code != StoreConstraint:
+      raise
+    let other = db.prepare("SELECT o.id FROM content o, content c WHERE c.id = ?1 " &
+      "AND o.size = c.size AND o.quick = c.quick AND o.full = ?2")
+    other.bindInt(1, int64(id))
+    other.bindInt(2, bits(full))
+    if other.step():
+      result = some(ContentId(other.columnInt(0)))
+    else:
+      raise
+
+proc upsertSighting*(db: Database; ch: ChangeSeq; id: ContentId; path, name: string;
+    modified, now: int64) =
+  ## Records that the content was seen at `path` with that modification time (the
+  ## row for the path and content is replaced), and that the content was seen `now`.
+  let st = db.prepare("INSERT INTO sighting(path, content_id, name, modified, seen_at) " &
+    "VALUES(?1, ?2, ?3, ?4, ?5) ON CONFLICT(path, content_id) DO UPDATE SET " &
+    "name = excluded.name, modified = excluded.modified, seen_at = excluded.seen_at")
+  st.bindText(1, path)
+  st.bindInt(2, int64(id))
+  st.bindText(3, name)
+  st.bindInt(4, modified)
+  st.bindInt(5, now)
+  discard st.step()
+  let up = db.prepare("UPDATE content SET last_seen = max(last_seen, ?2), " &
+    "changed_seq = ?3 WHERE id = ?1")
+  up.bindInt(1, int64(id))
+  up.bindInt(2, now)
+  up.bindInt(3, int64(ch))
+  discard up.step()
+
+proc touch*(db: Database; ch: ChangeSeq; ids: openArray[ContentId]; now: int64;
+    opened = false) =
+  ## Sets `last_seen` (and `last_opened` when `opened`) to `now` for each content.
+  ## It is not a change: `changed_seq` stays.
+  let st = db.prepare("UPDATE content SET last_seen = max(last_seen, ?2), " &
+    "last_opened = CASE WHEN ?3 THEN max(coalesce(last_opened, 0), ?2) ELSE " &
+    "last_opened END WHERE id = ?1")
+  for id in ids:
+    st.reset()
+    st.bindInt(1, int64(id))
+    st.bindInt(2, now)
+    st.bindInt(3, if opened: 1 else: 0)
+    discard st.step()
+
+proc dropIfBare(db: Database; id: ContentId): bool =
+  ## Removes the content when it has no edits and no treat; true when it did.
+  let st = db.prepare("DELETE FROM content WHERE id = ?1 AND NOT EXISTS(SELECT 1 " &
+    "FROM edits WHERE content_id = ?1) AND NOT EXISTS(SELECT 1 FROM treat " &
+    "WHERE content_id = ?1)")
+  st.bindInt(1, int64(id))
+  discard st.step()
+  result = db.changes > 0
+
+proc writeEdits*(db: Database; ch: ChangeSeq; id: ContentId; expected: int64;
+    row: EditsRow): EditsWrite =
+  ## Writes the edits of a content if the stored revision is `expected` (0: there is
+  ## no row yet). On success the revision becomes `expected + 1` and is returned. On
+  ## a conflict (another program wrote first) nothing changes and the stored row is
+  ## returned, never an exception. The content must exist (`StoreError` otherwise).
+  var changed = false
+  if expected == 0:
+    let st = db.prepare("INSERT INTO edits(content_id, revision, changed_at, killed, " &
+      "reversed, excluded, filtered, shifted, aux, all_reversed, lists, extra) " &
+      "VALUES(?1, 1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) " &
+      "ON CONFLICT(content_id) DO NOTHING")
+    st.bindInt(1, int64(id))
+    st.bindInt(2, row.changedAt)
+    st.bindInt(3, row.killed)
+    st.bindInt(4, row.reversed)
+    st.bindInt(5, row.excluded)
+    st.bindInt(6, row.filtered)
+    st.bindInt(7, row.shifted)
+    st.bindInt(8, row.aux)
+    st.bindInt(9, if row.allReversed: 1 else: 0)
+    st.bindText(10, row.lists)
+    if row.extra.len > 0: st.bindText(11, row.extra) else: st.bindNull(11)
+    discard st.step()
+    changed = db.changes > 0
+  else:
+    let st = db.prepare("UPDATE edits SET revision = revision + 1, changed_at = ?3, " &
+      "killed = ?4, reversed = ?5, excluded = ?6, filtered = ?7, shifted = ?8, " &
+      "aux = ?9, all_reversed = ?10, lists = ?11, extra = ?12 " &
+      "WHERE content_id = ?1 AND revision = ?2")
+    st.bindInt(1, int64(id))
+    st.bindInt(2, expected)
+    st.bindInt(3, row.changedAt)
+    st.bindInt(4, row.killed)
+    st.bindInt(5, row.reversed)
+    st.bindInt(6, row.excluded)
+    st.bindInt(7, row.filtered)
+    st.bindInt(8, row.shifted)
+    st.bindInt(9, row.aux)
+    st.bindInt(10, if row.allReversed: 1 else: 0)
+    st.bindText(11, row.lists)
+    if row.extra.len > 0: st.bindText(12, row.extra) else: st.bindNull(12)
+    discard st.step()
+    changed = db.changes > 0
+  if changed:
+    result = EditsWrite(written: true, revision: expected + 1)
+    let up = db.prepare("UPDATE content SET changed_seq = ?2 WHERE id = ?1")
+    up.bindInt(1, int64(id))
+    up.bindInt(2, int64(ch))
+    discard up.step()
+  else:
+    result = EditsWrite(stored: db.editsOf(id))
+
+proc deleteEdits*(db: Database; ch: ChangeSeq; id: ContentId): bool =
+  ## Removes the edits row of a content. A content left with no edits and no treat is
+  ## removed too, with its sightings, in the same transaction; true when it was.
+  let st = db.prepare("DELETE FROM edits WHERE content_id = ?1")
+  st.bindInt(1, int64(id))
+  discard st.step()
+  result = db.dropIfBare(id)
+
+proc setTreatPart*(db: Database; ch: ChangeSeq; id: ContentId; part: TreatPart;
+    value: Option[string]; now: int64): bool =
+  ## Sets one part of the treat row (none: automatic), making the row if need be.
+  ## A row whose parts are all automatic is removed, and then a content left with no
+  ## edits is removed too, with its sightings; true when the content was.
+  let make = db.prepare("INSERT INTO treat(content_id, changed_at) VALUES(?1, ?2) " &
+    "ON CONFLICT(content_id) DO NOTHING")
+  make.bindInt(1, int64(id))
+  make.bindInt(2, now)
+  discard make.step()
+  # the column name comes from the enum, never from the caller
+  let st = db.prepare("UPDATE treat SET " & $part & " = ?2, changed_at = ?3 " &
+    "WHERE content_id = ?1")
+  st.bindInt(1, int64(id))
+  if value.isSome: st.bindText(2, value.get) else: st.bindNull(2)
+  st.bindInt(3, now)
+  discard st.step()
+  let empty = db.prepare("DELETE FROM treat WHERE content_id = ?1 AND kind IS NULL " &
+    "AND grouping IS NULL AND sub IS NULL")
+  empty.bindInt(1, int64(id))
+  discard empty.step()
+  let up = db.prepare("UPDATE content SET changed_seq = ?2 WHERE id = ?1")
+  up.bindInt(1, int64(id))
+  up.bindInt(2, int64(ch))
+  discard up.step()
+  result = db.dropIfBare(id)
+
+proc addApart*(db: Database; ch: ChangeSeq; path, name: string; size: int64;
+    quick: Option[uint64]; modified, madeAt: int64; why, lists: string): int64 =
+  ## Sets an edit set aside (`why`: 'pending' or 'unconfirmed'); its row id.
+  let st = db.prepare("INSERT INTO apart(path, name, size, quick, modified, made_at, " &
+    "why, lists) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")
+  st.bindText(1, path)
+  st.bindText(2, name)
+  st.bindInt(3, size)
+  if quick.isSome: st.bindInt(4, bits(quick.get)) else: st.bindNull(4)
+  st.bindInt(5, modified)
+  st.bindInt(6, madeAt)
+  st.bindText(7, why)
+  st.bindText(8, lists)
+  discard st.step()
+  result = db.lastInsertRowId
+
+proc removeApart*(db: Database; ch: ChangeSeq; id: int64) =
+  ## Forgets one set-aside edit set.
+  let st = db.prepare("DELETE FROM apart WHERE id = ?1")
+  st.bindInt(1, id)
+  discard st.step()
+
+proc removeContents*(db: Database; ch: ChangeSeq; ids: openArray[ContentId]): int64 =
+  ## Removes the contents, with their sightings, edits and treat; how many existed.
+  let st = db.prepare("DELETE FROM content WHERE id = ?1")
+  for id in ids:
+    st.reset()
+    st.bindInt(1, int64(id))
+    discard st.step()
+    result += db.changes
+
+# ------------------------------------------------------ edits as a row ---
+
+proc toEditsRow*(ed: EditLists; changedAt: int64): EditsRow =
+  ## `ed` as a row to write: its counts and `editPartsText`.
+  EditsRow(changedAt: changedAt, killed: ed.lists[teKilled].len,
+    reversed: ed.lists[teReversed].len, excluded: ed.lists[teExcluded].len,
+    filtered: ed.filters.len, shifted: ed.shifts.len, aux: ed.auxMarks.len,
+    allReversed: ed.allReversed, lists: editPartsText(ed))
+
+proc toEditLists*(row: EditsRow; problems: var seq[string]; upTo: int;
+    outside: var int): EditLists =
+  ## The edits a row holds (`readEditParts`).
+  readEditParts(row.lists, problems, upTo, outside)

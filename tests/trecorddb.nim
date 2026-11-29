@@ -1,0 +1,319 @@
+## The records database (`core/records`): the schema made through `db.open`, the
+## round trip of what is stored (uint64 hashes with the top bit set, nanosecond
+## times, a missing full hash), the unique index on the full hash, the stamp lookup
+## with its confirmation and offers, compare-and-set on the edits, the treat parts,
+## the clean-up of a content with nothing left, the change sequence, pages, counts,
+## the compaction plan, and the plans SQLite chooses (an index for each lookup). The
+## last block inserts 100 000 contents and times 1000 lookups.
+##
+## Seen to fail: with the unique index on `full` made a plain one, "unique: a
+## duplicate full hash was accepted"; with `writeEdits` not testing the revision,
+## "cas: a stale write was accepted"; with the `modified` test taken out of the
+## lookup, "confirmed: another modification time was confirmed"; with `dropIfBare`
+## never removing, "bare: the content stayed".
+
+import std/[monotimes, options, os, strutils, times]
+import viewSEG/core/store/db
+import viewSEG/core/[edits, filememory]
+import viewSEG/core/records/[queries, schema]
+
+const Top = 0xF123_4567_89AB_CDEF'u64 ## the top bit set
+
+proc tempFolder(name: string): string =
+  result = getTempDir() / ("trecorddb-" & name & "-" & $getCurrentProcessId())
+  removeDir(result)
+  createDir(result)
+
+proc plan(d: Database; sql: string): string =
+  let st = d.prepare("EXPLAIN QUERY PLAN " & sql)
+  while st.step():
+    result.add st.columnText(3) & "\n"
+
+proc editsRow(at: int64; lists = "(editParts)"): EditsRow =
+  EditsRow(changedAt: at, killed: 2, lists: lists)
+
+proc newDb(dir, name: string): Database =
+  open(dir / name, RecordsAppId, Migrations)
+
+proc scalar(d: Database; sql: string): int64 =
+  let st = d.prepare(sql)
+  doAssert st.step()
+  st.columnInt(0)
+
+proc main*() =
+  let dir = tempFolder("main")
+  try:
+    block creation:
+      let d = newDb(dir, "c.vsdb")
+      doAssert d.scalar("PRAGMA user_version") == 1
+      doAssert d.scalar("PRAGMA application_id") == RecordsAppId
+      doAssert d.currentSeq == 0
+      doAssert d.counts == Counts()
+      doAssert RecordsFolder == "records" and RecordsFile == "records.vsdb"
+      doAssert d.integrityCheck().len == 0
+
+    block bits:
+      let d = newDb(dir, "bits.vsdb")
+      var id: ContentId
+      d.writing ch:
+        id = d.upsertContent(ch, 1 shl 40, Top, none(uint64), 0, 1_763_200_961_123_456_789)
+        d.upsertSighting(ch, id, "/d/a.sgy", "a.sgy", 1_763_200_961_123_456_789,
+          1_763_200_962_000_000_001)
+      let got = d.lookup([LookupItem(path: "/d/a.sgy",
+        stamp: Stamp(size: 1 shl 40, quick: Top, modified: 1_763_200_961_123_456_789))])
+      doAssert got[0].contents.len == 1, "bits: a hash with the top bit set did not come back"
+      let c = got[0].contents[0]
+      doAssert c.quick == Top and c.full.isNone, "bits: " & $c.quick
+      doAssert c.firstSeen == 1_763_200_961_123_456_789 and c.confirmed
+      doAssert c.traces == 0
+      doAssert d.scalar("SELECT quick FROM content") < 0 # stored by its bit pattern
+      let s = d.sightingsOf(id)
+      doAssert s.len == 1 and s[0].modified == 1_763_200_961_123_456_789 and
+        s[0].seenAt == 1_763_200_962_000_000_001
+      d.writing ch:
+        doAssert d.setFull(ch, id, 0xFFFF_FFFF_FFFF_FFFF'u64).isNone
+      doAssert d.listContents(10)[0].full == some(0xFFFF_FFFF_FFFF_FFFF'u64)
+
+    block unique:
+      let d = newDb(dir, "u.vsdb")
+      d.writing ch:
+        let a = d.upsertContent(ch, 100, 7, some(Top), 0, 1)
+        let b = d.upsertContent(ch, 100, 7, none(uint64), 0, 2)
+        let c = d.upsertContent(ch, 100, 7, none(uint64), 0, 3)
+        doAssert b == c, "unique: an unhashed content was made twice"
+        doAssert a != b
+        # several unhashed rows are allowed by the index (made behind the proc's back)
+        d.exec "INSERT INTO content(size, quick, first_seen, last_seen, changed_seq) " &
+          "VALUES(100, 7, 1, 1, 0)"
+        d.exec "INSERT INTO content(size, quick, first_seen, last_seen, changed_seq) " &
+          "VALUES(100, 7, 1, 1, 0)"
+        doAssert d.scalar("SELECT count(*) FROM content WHERE full IS NULL") == 3
+      var refused = false
+      try:
+        d.exec "INSERT INTO content(size, quick, full, first_seen, last_seen, " &
+          "changed_seq) VALUES(100, 7, " & $cast[int64](Top) & ", 1, 1, 0)"
+      except StoreError as e:
+        refused = e.code == StoreConstraint
+      doAssert refused, "unique: a duplicate full hash was accepted"
+      # two contents with one quick identity and different full hashes
+      d.writing ch:
+        let x = d.upsertContent(ch, 200, 9, some(1'u64), 0, 5)
+        let y = d.upsertContent(ch, 200, 9, some(2'u64), 0, 5)
+        doAssert x != y
+        # setFull onto a taken hash says which content has it
+        let z = d.upsertContent(ch, 200, 9, none(uint64), 0, 5)
+        doAssert d.setFull(ch, z, 1'u64) == some(x)
+        doAssert d.setFull(ch, z, 3'u64).isNone
+      let got = d.lookup([LookupItem(path: "/p", stamp: Stamp(size: 200, quick: 9,
+        modified: 1))])
+      doAssert got[0].contents.len == 3 and got[0].contents[0].full == some(1'u64)
+
+    block confirmed:
+      let d = newDb(dir, "k.vsdb")
+      var id: ContentId
+      d.writing ch:
+        id = d.upsertContent(ch, 500, 11, none(uint64), 1200, 10)
+        d.upsertSighting(ch, id, "/d/s.sgy", "s.sgy", 777, 10)
+        discard d.writeEdits(ch, id, 0, editsRow(10))
+      let same = d.lookup([LookupItem(path: "/elsewhere/s2.sgy",
+        stamp: Stamp(size: 500, quick: 11, modified: 777)),
+        LookupItem(path: "/d/s.sgy", stamp: Stamp(size: 500, quick: 11, modified: 778)),
+        LookupItem(path: "/d/s.sgy", stamp: Stamp(size: 501, quick: 11, modified: 777))])
+      doAssert same[0].contents.len == 1 and same[0].contents[0].confirmed,
+        "confirmed: a moved file with its modification time was not confirmed"
+      doAssert same[0].contents[0].edits.get.killed == 2
+      doAssert same[0].contents[0].traces == 1200
+      doAssert same[1].contents.len == 1 and not same[1].contents[0].confirmed,
+        "confirmed: another modification time was confirmed"
+      doAssert same[2].contents.len == 0
+      # at /d/s.sgy the content with edits is offered when the size is another
+      doAssert same[2].offers.len == 1 and same[2].offers[0].kind == okContent and
+        same[2].offers[0].contentId == id and same[2].offers[0].modified == 777
+      doAssert same[1].offers.len == 0, "offers: a matched content was offered too"
+      d.writing ch:
+        discard d.addApart(ch, "/d/s.sgy", "s.sgy", 9, some(Top), 5, 6, "pending", "(x)")
+        discard d.addApart(ch, "/d/other", "other", 9, none(uint64), 5, 6, "unconfirmed", "(y)")
+      let offered = d.lookup([LookupItem(path: "/d/s.sgy",
+        stamp: Stamp(size: 9, quick: 1, modified: 1))])[0].offers
+      doAssert offered.len == 2, $offered.len
+      doAssert offered[0].kind == okApart and offered[0].why == "pending" and
+        offered[0].quick == some(Top) and offered[1].kind == okContent
+
+    block cas:
+      let d = newDb(dir, "cas.vsdb")
+      var id: ContentId
+      d.writing ch:
+        id = d.upsertContent(ch, 1, 1, none(uint64), 0, 1)
+      d.writing ch:
+        let w1 = d.writeEdits(ch, id, 0, editsRow(100, "(editParts (killed \"1\"))"))
+        doAssert w1.written and w1.revision == 1
+        let w2 = d.writeEdits(ch, id, 0, editsRow(101))
+        doAssert not w2.written, "cas: a second insert was accepted"
+        doAssert w2.stored.get.revision == 1 and w2.stored.get.changedAt == 100
+      d.writing ch:
+        let w3 = d.writeEdits(ch, id, 1, editsRow(102, "(editParts)"))
+        doAssert w3.written and w3.revision == 2
+        let stale = d.writeEdits(ch, id, 1, editsRow(103))
+        doAssert not stale.written, "cas: a stale write was accepted"
+        doAssert stale.stored.get.revision == 2 and stale.stored.get.changedAt == 102
+        doAssert stale.stored.get.lists == "(editParts)"
+      doAssert d.editsOf(id).get.revision == 2
+      var none1: ContentId
+      d.writing ch:
+        none1 = d.upsertContent(ch, 2, 2, none(uint64), 0, 1)
+        let gone = d.writeEdits(ch, none1, 5, editsRow(1))
+        doAssert not gone.written and gone.stored.isNone
+      # a real edit set goes through the NIF text and back
+      var ed: EditLists
+      ed.lists[teKilled] = @[2, 6, 7, 8, 119]
+      ed.lists[teReversed] = @[11]
+      ed.allReversed = true
+      let row = ed.toEditsRow(7)
+      doAssert row.killed == 5 and row.reversed == 1 and row.allReversed
+      d.writing ch:
+        discard d.writeEdits(ch, none1, 0, row)
+      var problems: seq[string]
+      var outside = 0
+      let back = d.editsOf(none1).get.toEditLists(problems, high(int), outside)
+      doAssert problems.len == 0 and back.lists[teKilled] == ed.lists[teKilled] and
+        back.lists[teReversed] == @[11] and back.allReversed
+
+    block bare:
+      let d = newDb(dir, "bare.vsdb")
+      var id: ContentId
+      d.writing ch:
+        id = d.upsertContent(ch, 1, 1, none(uint64), 0, 1)
+        d.upsertSighting(ch, id, "/a", "a", 1, 1)
+        discard d.writeEdits(ch, id, 0, editsRow(1))
+        doAssert not d.setTreatPart(ch, id, tpKind, some("shot"), 2)
+      d.writing ch:
+        doAssert not d.deleteEdits(ch, id), "bare: removed with a treat left"
+      doAssert d.counts.contents == 1 and d.counts.withEdits == 0
+      d.writing ch:
+        doAssert not d.setTreatPart(ch, id, tpGrouping, some("flag"), 3)
+        doAssert not d.setTreatPart(ch, id, tpKind, none(string), 4)
+      let t = d.listContents(5)[0].treat.get
+      doAssert t.kind.isNone and t.grouping == some("flag") and t.sub.isNone and
+        t.changedAt == 4
+      d.writing ch:
+        doAssert d.setTreatPart(ch, id, tpGrouping, none(string), 5),
+          "bare: the content stayed"
+      doAssert d.counts == Counts(), $d.counts # sightings went with it
+      # edits kept: clearing the treat leaves the content
+      d.writing ch:
+        id = d.upsertContent(ch, 1, 1, none(uint64), 0, 1)
+        discard d.writeEdits(ch, id, 0, editsRow(1))
+        doAssert not d.setTreatPart(ch, id, tpSub, some("station"), 2)
+        doAssert not d.setTreatPart(ch, id, tpSub, none(string), 3)
+      doAssert d.counts.contents == 1 and d.counts.withTreat == 0
+      d.writing ch:
+        doAssert d.deleteEdits(ch, id)
+      doAssert d.counts.contents == 0
+
+    block sequence:
+      let d = newDb(dir, "seq.vsdb")
+      var id: ContentId
+      d.writing ch:
+        id = d.upsertContent(ch, 1, 1, none(uint64), 0, 10)
+        let other = d.upsertContent(ch, 2, 2, none(uint64), 0, 20)
+        doAssert int64(ch) == 1 and other != id
+      doAssert d.currentSeq == 1
+      d.writing ch:
+        discard d.upsertContent(ch, 3, 3, none(uint64), 0, 30)
+        doAssert int64(ch) == 2
+      d.writing ch:
+        discard d.writeEdits(ch, id, 0, editsRow(1))
+      doAssert d.currentSeq == 3
+      let ch2 = d.contentsChangedSince(1)
+      doAssert ch2.len == 2 and ch2[0].changedSeq == 2 and ch2[1].id == id and
+        ch2[1].changedSeq == 3 and ch2[1].edits.isSome
+      d.writing ch:
+        d.touch(ch, [id], 99, opened = true)
+      doAssert d.contentsChangedSince(3).len == 0, "sequence: a touch counted as a change"
+      let seen = d.listContents(1)[0]
+      doAssert seen.id == id and seen.lastSeen == 99 and seen.lastOpened == some(99'i64)
+      # a rolled-back transaction leaves the number
+      try:
+        d.writing ch:
+          discard d.upsertContent(ch, 4, 4, none(uint64), 0, 1)
+          raise newException(ValueError, "no")
+      except ValueError:
+        discard
+      doAssert d.currentSeq == 4 and d.counts.contents == 3
+
+    block pages_and_compaction:
+      let d = newDb(dir, "pg.vsdb")
+      var ids: seq[ContentId]
+      d.writing ch:
+        for i in 1 .. 10:
+          ids.add d.upsertContent(ch, int64(i), uint64(i), none(uint64), 0, int64(i) * 100)
+      doAssert d.listContents(4).len == 4 and d.listContents(4)[0].size == 10
+      doAssert d.listContents(4, 8).len == 2 and d.listContents(4, 8)[0].size == 2
+      let plan = d.compactionPlan(450, [ids[0]])
+      doAssert plan.len == 3 and plan[0].size == 2 and plan[2].size == 4, $plan.len
+      d.writing ch:
+        doAssert d.removeContents(ch, [ids[1], ids[2], ContentId(9999)]) == 2
+      doAssert d.counts.contents == 8
+
+    block plans:
+      let d = newDb(dir, "plan.vsdb")
+      proc uses(sql, index: string) =
+        let p = d.plan(sql)
+        doAssert index in p, "plan: " & sql & " ... no " & index & ": " & p
+        doAssert "SCAN content" notin p and "SCAN sighting" notin p and
+          "SCAN edits" notin p, "plan: a scan in " & sql & ": " & p
+      uses(ContentByStampSql, "content_quick")
+      uses(ContentByStampSql, "sighting_content")
+      uses(OffersAtPathSql, "SEARCH s USING PRIMARY KEY (path=?)")
+      uses(ApartAtPathSql, "apart_path")
+      doAssert "PRIMARY KEY" in d.plan(SightingsUnderSql) and
+        "SCAN" notin d.plan(SightingsUnderSql), "plan: path range: " & d.plan(SightingsUnderSql)
+      uses(ChangedSinceSql, "content_changed")
+      uses(ListPageSql, "content_seen")
+      doAssert "content_full" in d.plan("SELECT id FROM content WHERE size = 1 AND " &
+        "quick = 2 AND full = 3")
+      # the range of a prefix reads the right sightings
+      d.writing ch:
+        let id = d.upsertContent(ch, 1, 1, none(uint64), 0, 1)
+        for p in ["/d/a/1", "/d/a/2", "/d/b/1", "/d/a", "/d/a0", "/e"]:
+          d.upsertSighting(ch, id, p, "n", 1, 1)
+      var names: seq[string]
+      for s in d.sightingsUnder("/d/a/"):
+        names.add s.path
+      doAssert names == @["/d/a/1", "/d/a/2"], $names
+      doAssert d.sightingsUnder("").len == 6
+
+    block timing:
+      let d = newDb(dir, "big.vsdb")
+      let t0 = getMonoTime()
+      d.writing ch:
+        for i in 1 .. 100_000:
+          let id = d.upsertContent(ch, int64(i) * 1000, uint64(i) * 0x9E3779B97F4A7C15'u64,
+            none(uint64), 5000, int64(i))
+          d.upsertSighting(ch, id, "/data/line" & $(i mod 50) & "/shot" & $i & ".sgy",
+            "shot" & $i & ".sgy", int64(i) * 7, int64(i))
+          if i mod 5 == 0:
+            discard d.writeEdits(ch, id, 0, editsRow(int64(i), "(editParts (killed \"1-50\"))"))
+      let t1 = getMonoTime()
+      var items: seq[LookupItem]
+      for i in 1 .. 1000:
+        let k = i * 97
+        items.add LookupItem(path: "/data/line" & $(k mod 50) & "/shot" & $k & ".sgy",
+          stamp: Stamp(size: int64(k) * 1000, quick: uint64(k) * 0x9E3779B97F4A7C15'u64,
+            modified: int64(k) * 7))
+      let found = d.lookup(items)
+      let t2 = getMonoTime()
+      for r in found:
+        doAssert r.contents.len == 1 and r.contents[0].confirmed
+      let insertMs = (t1 - t0).inMilliseconds
+      let lookupMs = (t2 - t1).inMicroseconds
+      echo "trecorddb: 100000 contents inserted in ", insertMs, " ms; 1000 lookups in ",
+        lookupMs div 1000, ".", (lookupMs mod 1000) div 100, " ms (",
+        lookupMs div 1000, " us each)"
+      doAssert insertMs < 60_000 and lookupMs < 5_000_000, "timing: far slower than measured"
+  finally:
+    removeDir(dir)
+  echo "trecorddb: ok"
+
+when isMainModule:
+  main()

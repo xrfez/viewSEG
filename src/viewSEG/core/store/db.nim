@@ -789,6 +789,12 @@ proc open*(path: string; appId: int32; migrations: openArray[string];
 
 # ----------------------------------------------------------- care of a file ---
 
+proc dataVersion*(db: Database): int64 =
+  ## SQLite's `data_version`: it differs from the last value read on this connection
+  ## when another connection committed a change since (this connection's own commits
+  ## do not move it). Compare it for equality only.
+  db.queryInt("PRAGMA data_version")
+
 proc integrityCheck*(db: Database; limit = 100): seq[string] =
   ## The problems `PRAGMA integrity_check` finds, at most `limit`; empty when the
   ## file is sound.
