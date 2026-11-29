@@ -1,26 +1,24 @@
-## Trace rules (`core/tracerules`) read by everything that is made from a trace's edits, not
-## only by the plot: a written file (a killed trace left out, a reversed one negated, the
-## summary counting those a rule held and saying so), a stored reference (the trace's own or
-## rule's reversal, never reverse-all),
-## the inspector's samples as displayed (blank, negated, filtered as the plot shows them), a
-## spectrum (a killed trace left out, the phase of a reversed one, the amplitude of a
+## Trace rules (`core/tracerules`) read by everything that is made from a trace's edits, not only by
+## the plot: a written file (a killed trace left out, a reversed one negated, the summary counting
+## those a rule held and saying so), a stored reference (the trace's own or rule's reversal, never
+## reverse-all), the inspector's samples as displayed (blank, negated, filtered as the plot shows
+## them), a spectrum (a killed trace left out, the phase of a reversed one, the amplitude of a
 ## filtered one), and the header strip's marks on the first frame.
 ##
 ## The station 1001/101 is killed and 1001/102 reversed from the second record on; 103 has an
 ## own filter by rule. Each reader is compared with the same edit made as the file's own.
 ##
-## Seen to fail: with `writeOutput` not folding the rules in, "a rule-killed trace was
-## written"; with the own-filter line not counting a rule's filters, the summary's
-## "5 of them by a project rule" was missing; with the stored reference's flip read from the file's own edits, "the stored
+## Seen to fail: with `writeOutput` not folding the rules in, "a rule-killed trace was written";
+## with the own-filter line not counting a rule's filters, the summary's "5 of them by a project
+## rule" was missing; with the stored reference's flip read from the file's own edits, "the stored
 ## reference is not the negated trace"; with its flip taken as the plot shows it (reverse-all
-## counted), "the stored reference is not the negated trace" (and the plain one is negated);
-## with the inspector's own filter read from the file's edits, "the rule's filter was not
-## applied"; with the spectrum's reversals and filters read
-## from the file's edits, "the reversed trace's phase did not follow its rule"; with the
-## header strip's effective edits not made each frame, "the first frame does not say"; with
-## the Compare slot reading the file's own filter, "the Compare slot did not run the rule's
-## filter"; with the pilot's kill or flip read from the file's edits, "a rule-killed trace was
-## taken as the pilot" and "a rule-reversed pilot was not flipped".
+## counted), "the stored reference is not the negated trace" (and the plain one is negated); with
+## the inspector's own filter read from the file's edits, "the rule's filter was not applied"; with
+## the spectrum's reversals and filters read from the file's edits, "the reversed trace's phase did
+## not follow its rule"; with the header strip's effective edits not made each frame, "the first
+## frame does not say"; with the Compare slot reading the file's own filter, "the Compare slot did
+## not run the rule's filter"; with the pilot's kill or flip read from the file's edits, "a
+## rule-killed trace was taken as the pilot" and "a rule-reversed pilot was not flipped".
 
 import std/[math, os, sequtils, strutils]
 import parseSEG

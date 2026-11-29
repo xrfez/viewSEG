@@ -1,8 +1,9 @@
 ## Trace rules (`core/tracerules`) read by the jobs that open the files themselves: the
 ## recorded fold, the Trace quality scan and a batch write (its files' own positions kept,
-## the rules matched on the stations the survey's X records give, as the plot shows them). A rule's kill is found in the job, from the keys
-## of the file it opens, so the answer is the same whether or not the file is open in a
-## panel; a rule-killed trace is counted as killed, exactly as one the file's own edits kill.
+## the rules matched on the stations the survey's X records give, as the plot shows them).
+## A rule's kill is found in the job, from the keys of the file it opens, so the answer is
+## the same whether or not the file is open in a panel; a rule-killed trace is counted as
+## killed, exactly as one the file's own edits kill.
 ## (The Missing traces scan looks at no edit, a file's or a rule's.)
 ##
 ## The station 1001/101 is killed from the second record on (`Second`): five of the 575 traces
@@ -118,49 +119,50 @@ proc main*() =
     doAssert both.killed == 5 and both.counts == ruled.counts
 
   block theKeyDoesNotFollowWhatIsOpen:
-    var other = initAppState()
-    other.rememberFilesIn(getTempDir() / ("viewseg-rules-config-" & $getCurrentProcessId()))
-    other.apply Command(kind: ckBrowse, paths: @[Land])
-    doAssert other.settle(not other.fileList.scanning and other.fileList.folder == Land)
-    other.apply ruleCmd()
-    let closed = actualInputs(other)
-    doAssert closed.rules.len == 1 and closed.files.len > 0
-    other.apply Command(kind: ckShowFile, panel: MainPanel, path: Shots)
-    doAssert other.settle(other.sessions.len == 1 and other.panel(MainPanel).laidOut)
-    let open = actualInputs(other)
-    doAssert open.key == closed.key and open.files.mapIt(it.id) == closed.files.mapIt(it.id),
-      "the key follows what is open"
-    doAssert open.files.allIt(it.kills.len == 0), "a rule's kill was made the file's own"
-    other.apply Command(kind: ckTraceRule, ruleLine: Station.line, rulePoint: Station.point,
-      ruleIndex: Station.index, ruleComponent: Comp, ruleKind: rkKilled, ruleFrom: Second,
-      ruleForget: true)
-    doAssert actualInputs(other).key != closed.key, "the key does not name the rules"
-    other.shutdown()
+    withFixtures fx:
+      var other = initAppState()
+      other.rememberFilesIn(fx.dir / "config")
+      other.apply Command(kind: ckBrowse, paths: @[Land])
+      doAssert other.settle(not other.fileList.scanning and other.fileList.folder == Land)
+      other.apply ruleCmd()
+      let closed = actualInputs(other)
+      doAssert closed.rules.len == 1 and closed.files.len > 0
+      other.apply Command(kind: ckShowFile, panel: MainPanel, path: Shots)
+      doAssert other.settle(other.sessions.len == 1 and other.panel(MainPanel).laidOut)
+      let open = actualInputs(other)
+      doAssert open.key == closed.key and open.files.mapIt(it.id) == closed.files.mapIt(it.id),
+        "the key follows what is open"
+      doAssert open.files.allIt(it.kills.len == 0), "a rule's kill was made the file's own"
+      other.apply Command(kind: ckTraceRule, ruleLine: Station.line, rulePoint: Station.point,
+        ruleIndex: Station.index, ruleComponent: Comp, ruleKind: rkKilled, ruleFrom: Second,
+        ruleForget: true)
+      doAssert actualInputs(other).key != closed.key, "the key does not name the rules"
+      other.shutdown()
 
   block theQualityScan:
-    let dir = getTempDir() / ("viewseg-rules-quality-" & $getCurrentProcessId())
-    createDir dir
-    let (a, b) = (dir / "a.sgd", dir / "b.sgd")
-    oneTrace(a, Early)
-    oneTrace(b, Early + 100)
-    var rules: TraceRules
-    doAssert rules.put(killRule(Scan, 1, Early + 50))
-    # the File tab: the later file's trace is killed, the earlier one's is not
-    doAssert scanned(dir, @[b], rules).killed == 1, "the file tab did not count the rule's kill"
-    doAssert scanned(dir, @[b], TraceRules()).killed == 0
-    doAssert scanned(dir, @[a], rules).killed == 0
-    # the Folder tab: one of the two
-    let folder = scanned(dir, @[a, b], rules, whole = true)
-    doAssert folder.seen == 2 and folder.killed == 1, "the folder tab: " & $folder
-    # the same as the file's own kill of that trace
-    var snap = EditsSnapshot()
-    var own = FileEdits()
-    doAssert own.change(teKilled, [0], true) == 1
-    snap.byKey[b] = own
-    let asOwn = scanned(dir, @[a, b], TraceRules(), snap, whole = true)
-    doAssert asOwn.seen == folder.seen and asOwn.killed == folder.killed and
-      asOwn.bad == folder.bad, "a rule's kill is not counted as the file's"
-    removeDir dir
+    withFixtures fx:
+      let dir = fx.dir / "quality"
+      createDir dir
+      let (a, b) = (dir / "a.sgd", dir / "b.sgd")
+      oneTrace(a, Early)
+      oneTrace(b, Early + 100)
+      var rules: TraceRules
+      doAssert rules.put(killRule(Scan, 1, Early + 50))
+      # the File tab: the later file's trace is killed, the earlier one's is not
+      doAssert scanned(dir, @[b], rules).killed == 1, "the file tab did not count the rule's kill"
+      doAssert scanned(dir, @[b], TraceRules()).killed == 0
+      doAssert scanned(dir, @[a], rules).killed == 0
+      # the Folder tab: one of the two
+      let folder = scanned(dir, @[a, b], rules, whole = true)
+      doAssert folder.seen == 2 and folder.killed == 1, "the folder tab: " & $folder
+      # the same as the file's own kill of that trace
+      var snap = EditsSnapshot()
+      var own = FileEdits()
+      doAssert own.change(teKilled, [0], true) == 1
+      snap.byKey[b] = own
+      let asOwn = scanned(dir, @[a, b], TraceRules(), snap, whole = true)
+      doAssert asOwn.seen == folder.seen and asOwn.killed == folder.killed and
+        asOwn.bad == folder.bad, "a rule's kill is not counted as the file's"
 
   block theBatchOfFilesNotOpen:
     # A file whose headers name no receiver station, its stations from the survey's X

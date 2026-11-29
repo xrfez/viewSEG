@@ -453,6 +453,41 @@ proc main*() =
         st.said("1 station move made with no project open is dropped"), $st.log.mapIt(it.text)
       st.shutdown()
 
+  block readOnlyOneLine:
+    # a rule made in a read-only project is said once, as for this run only
+    withFixtures fx:
+      let job = fx.dir / "job"
+      createDir(fx.dir / "field")
+      var owner = initAppState()
+      owner.rememberFilesIn(fx.dir / "config")
+      owner.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[fx.dir / "field"])
+      doAssert owner.settle(owner.inProject and owner.projectOpening.len == 0)
+      var st = initAppState()
+      st.rememberFilesIn(fx.dir / "config")
+      st.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert st.settle(st.inProject and st.project.readOnly)
+      let before = st.log.len
+      st.apply ruleCmd(rkKilled, Second)
+      var lines: seq[string] = @[]
+      for i in before ..< st.log.len: lines.add st.log[i].text
+      doAssert lines.len == 1 and "for this run only (the project is read-only)" in lines[0],
+        $lines
+      st.shutdown()
+      owner.shutdown()
+
+  block nothingKeptWithoutRules:
+    # the effective edits kept, one a panel, go when the last rule does
+    var st = initAppState()
+    st.apply Command(kind: ckShowFile, panel: MainPanel, path: Land)
+    doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+    st.apply ruleCmd(rkKilled, Second)
+    discard st.drainInbox()
+    doAssert st.keptEffectives == 1
+    st.apply ruleCmd(rkKilled, Second, forget = true)
+    discard st.drainInbox()
+    doAssert st.keptEffectives == 0, "kept with no rules"
+    st.shutdown()
+
   block noRulesNoPass:
     var st = initAppState()
     st.apply Command(kind: ckShowFile, panel: MainPanel, path: Land)

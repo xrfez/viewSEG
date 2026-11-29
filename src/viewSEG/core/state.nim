@@ -3818,11 +3818,18 @@ func cachedEffective*(state: AppState; k: int): lent EffectiveEdits =
     return state.effective[int(state.panels[k].id)].data
   state.noEffective
 
+func keptEffectives*(state: AppState): int {.inline.} =
+  ## How many panels' effective edits are kept (a test's hook).
+  state.effective.len
+
 proc keepEffective(state: var AppState) =
   ## Makes the effective edits of every panel's gather when rules are in force and they are
   ## not on hand yet, so the header strip and the marks' menu say a rule's edit on the first
-  ## frame, not after the first read has been asked for. A no-op without rules.
-  if state.project.doc.traceRules.len == 0: return
+  ## frame, not after the first read has been asked for. Without rules nothing is kept (a
+  ## panel is never taken away, so there is at most one entry a panel).
+  if state.project.doc.traceRules.len == 0:
+    if state.effective.len > 0: state.effective.clear()
+    return
   for k in 0 ..< state.panels.len:
     let (i, traces) = state.shownTraces(k)
     if i >= 0 and state.sessions[i].filePtr != nil and traces.b >= traces.a:
@@ -5955,16 +5962,13 @@ proc editsChanged(state: var AppState; path: string; step = EditStep(kind: skCha
 
 proc setTraceRules*(state: var AppState; rules: TraceRules) =
   ## Replaces the project's trace rules and has every panel read its record again. A
-  ## project with a folder records the change; without one the list is kept for this run.
-  ## Never reads a file on this thread.
+  ## project with a folder records the change; without one, or read-only, the list is kept
+  ## for this run (the command says which, in one line). Never reads a file on this thread.
   assertUiThread()
   state.project.doc.traceRules = rules
   inc state.rulesRevision
   inc state.project.revision
   if state.project.dir.len > 0 and not state.project.readOnly: state.projectChanged()
-  elif state.project.dir.len > 0:
-    state.log.add(sevWarning, "project", "The project is read-only: the trace rules are for " &
-      "this run only.")
   for j in 0 ..< state.panels.len:
     if state.shownTraces(j)[0] >= 0: state.resample(j, relevel = true)
 
