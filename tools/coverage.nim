@@ -126,6 +126,8 @@ const
       "the exported func of the general headers",
     "fieldTable": "the Headers window's own table of fields (ui/imgui/headerswindow)",
     "readSamples": "the Headers window's reader's own (core/inspector), not SEG-2's",
+    "readBlock": "the picture reader's own (core/tiffread: one strip or tile of a TIFF), " &
+      "not parseSEG's block read",
     "recordIndex": "a field of the viewer's `Command` (the SEG-D record a trace counts in)",
     "tracesAt": "the viewer's own `Survey.tracesAt` (core/survey)",
     "SweepSpec": "the viewer's own layer kind (core/panels) and the return type " &
