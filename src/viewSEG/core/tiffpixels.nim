@@ -32,9 +32,14 @@
 ## entry and buffer header), and the least recently used go first, after a new block has
 ## decoded well (a damaged block is not kept and pushes nothing out). Blocks decoding to
 ## less than `MinCachedBytes` are not kept: decoding them again costs about what finding
-## them does. One `PieceBuffers` serves one open file at a time; it notes a fingerprint
-## of the file (name, pictures, size, blocks, compression, samples, where block 0 lies)
-## and empties itself when a call brings another, and `reset` empties it by hand.
+## them does.
+##
+## One `PieceBuffers` serves one file. A caller that reopens a changed file must call
+## `reset`. The buffers also note a fingerprint of the file (name, size in bytes, number
+## of pictures, size, block size, compression, samples, where block 0 lies, and for a
+## picture of at most `PageEntries` blocks where the last one lies) and empty themselves
+## when a call brings another, but that is a safety net only: two files that agree on all
+## of it are not told apart.
 ##
 ## Nothing raises and nothing here opens a file or holds global state: the module is for
 ## a reader thread, with one `PieceBuffers` for each thread (it keeps the compressed and
@@ -65,10 +70,10 @@ type
       ## Neighbours in order of use (1-based; 0 none). A free slot's `next` is the next free.
     data: seq[byte]
 
-  Fingerprint = object
-    name: string
+  Shape = object
+    ## What a file shows of itself without a read: see `matchFingerprint`.
     images, width, height, blockW, blockH, compression, samples: int
-    offset, count: int64
+    size, offset, count, lastOffset, lastCount: int64
 
   PieceBuffers* = object
     ## The reusable bytes of `readPiece`: keep one for each thread and pass it every call.
@@ -81,7 +86,8 @@ type
     limit: int
       ## 0: the default budget; below 0: no cache; else the budget in bytes.
     work: int
-    seen: Fingerprint
+    seenName: string
+    seen: Shape
     haveSeen: bool
 
   PieceResult* = object
@@ -340,19 +346,34 @@ proc keep(bufs: var PieceBuffers; level, index: int; data: var seq[byte]) =
   pushNewest(bufs, id)
 
 proc matchFingerprint(bufs: var PieceBuffers; tf: var TiffFile) =
-  ## Empties the cache when `tf` is not the file it was used with.
-  let img = addr tf.images[0]
+  ## Empties the cache when `tf` is not the file it was used with: a safety net, not a
+  ## proof (see `PieceBuffers`). It copies nothing when the file is the same.
+  var now = Shape(images: tf.images.len, size: tf.fileSize)
+  now.width = tf.images[0].width
+  now.height = tf.images[0].height
+  now.blockW = tf.images[0].blockWidth
+  now.blockH = tf.images[0].blockHeight
+  now.compression = tf.images[0].compression
+  now.samples = tf.images[0].samplesPerPixel
+  let total = tf.images[0].blockCount
   var loc = BlockLocation()
   var why = TiffRefusal()
-  if not blockLocation(tf, 0, 0, loc, why):
-    loc = BlockLocation(offset: -1, count: -1)
-  let now = Fingerprint(name: tf.name, images: tf.images.len, width: img.width,
-    height: img.height, blockW: img.blockWidth, blockH: img.blockHeight,
-    compression: img.compression, samples: img.samplesPerPixel, offset: loc.offset,
-    count: loc.count)
-  if not bufs.haveSeen or bufs.seen != now:
+  now.offset = -1
+  now.count = -1
+  if blockLocation(tf, 0, 0, loc, why):
+    now.offset = loc.offset
+    now.count = loc.count
+  # The last block lies in the first block's page of the table only for a small
+  # picture; for a large one reading it would cost a page, so it is left out.
+  now.lastOffset = -1
+  now.lastCount = -1
+  if total <= PageEntries and blockLocation(tf, 0, total - 1, loc, why):
+    now.lastOffset = loc.offset
+    now.lastCount = loc.count
+  if not bufs.haveSeen or bufs.seen != now or bufs.seenName != tf.name:
     reset(bufs)
     bufs.seen = now
+    bufs.seenName = tf.name
     bufs.haveSeen = true
 
 func clearRect(o: var openArray[byte]; w, x0, y0, x1, y1: int) =

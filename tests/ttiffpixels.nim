@@ -760,6 +760,42 @@ proc main*() =
     discard piece(fr, 0, 0, 0, 32, 32, bufs, buf)
     doAssert buf[0] == 250 and buf[2] == 0
 
+  block a_file_of_another_size_is_not_served_the_first_ones_blocks:
+    # Same name, same layout, same first block and the same place for every block; only
+    # the size of the file (a text tag after the data) and the later blocks differ.
+    let k = Kind(name: "g", photo: 1, bits: 8, spp: 1)
+    var pa = makePicture(k, 64, 64, 8, 1, true, tile = 32)
+    pa.deflateKind = 2 # stored: blocks of equal size whatever they hold
+    var pb = pa
+    for i in 1 .. 3:
+      pa.content[i] = newSeq[byte](1024).mapIt(10'u8)
+      pb.content[i] = newSeq[byte](1024).mapIt(200'u8)
+    pb.extra.add textTag(270, "a longer file")
+    let ma = mk(false, false, pa)
+    let mb = mk(false, false, pb)
+    doAssert ma.blockAt == mb.blockAt and ma.data.len != mb.data.len
+    var fa = openMade(ma)
+    var fb = openMade(mb)
+    doAssert fa.fileSize == int64(ma.data.len)
+    var bufs: PieceBuffers
+    var buf: seq[byte]
+    discard piece(fa, 0, 32, 0, 32, 32, bufs, buf)
+    doAssert buf[0] == 10
+    discard piece(fb, 0, 32, 0, 32, 32, bufs, buf)
+    doAssert buf[0] == 200, "the first file's block was shown"
+
+  block repeated_pieces_of_cached_blocks_allocate_nothing:
+    let k = Kind(name: "g", photo: 1, bits: 8, spp: 1)
+    var tf = openMade(mk(false, false, makePicture(k, 64, 64, 8, 1, true, tile = 32)))
+    var bufs: PieceBuffers
+    var buf = newSeq[byte](48 * 48 * 4)
+    doAssert readPiece(tf, 0, 8, 8, 48, 48, buf, bufs).damaged == 0
+    let before = getAllocStats()
+    for i in 0 ..< 50:
+      doAssert readPiece(tf, 0, 8, 8, 48, 48, buf, bufs).damaged == 0
+    let after = getAllocStats()
+    doAssert repr(after - before) == repr(default(AllocStats)), repr(after - before)
+
   block piece_buffers_are_reused_across_calls_and_levels:
     let k = Kind(name: "pal", photo: 3, bits: 4, spp: 1)
     var tf = openMade(mk(false, false, makePicture(k, W, H, 8, 1, true)))
