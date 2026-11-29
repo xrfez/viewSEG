@@ -398,6 +398,13 @@ proc main*() =
       a.exec "INSERT INTO t(id, n) VALUES (2, 2)"
       doAssert a.dataVersion == second, "data_version: moved by its own commit"
 
+    block in_transaction:
+      let d = open(dir / "tx.db", AppId, Steps)
+      doAssert not d.inTransaction
+      d.transaction:
+        doAssert d.inTransaction, "inTransaction: false inside a transaction"
+      doAssert not d.inTransaction, "inTransaction: true after the commit"
+
     block migrate_from_older:
       let path = dir / "m1.db"
       block:

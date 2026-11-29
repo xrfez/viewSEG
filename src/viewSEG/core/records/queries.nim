@@ -355,6 +355,16 @@ proc compactionPlan*(db: Database; seenBefore: int64;
 
 # ------------------------------------------------------------- writing ---
 
+proc exists(db: Database; id: ContentId): bool =
+  let st = db.prepare("SELECT 1 FROM content WHERE id = ?1")
+  st.bindInt(1, int64(id))
+  st.step()
+
+proc need(db: Database; ch: ChangeSeq) =
+  ## A write proc runs inside the transaction `writing` opened, with its number.
+  doAssert ch.n > 0 and db.inTransaction,
+    "a write of the records database outside `writing`"
+
 proc bumpSeq(db: Database): ChangeSeq =
   db.exec "UPDATE meta SET int = int + 1 WHERE key = 'changeSeq'"
   let st = db.prepare("SELECT int FROM meta WHERE key = 'changeSeq'")
@@ -374,6 +384,7 @@ proc upsertContent*(db: Database; ch: ChangeSeq; size: int64; quick: uint64;
   ## The content with exactly this size, quick hash and full hash (none: one not
   ## hashed yet), made if there is none. Its `last_seen` becomes `now`, and `traces`
   ## is kept when not 0. Use `setFull` to add the hash to one made without it.
+  need(db, ch)
   let find = db.prepare("SELECT id FROM content WHERE size = ?1 AND quick = ?2 " &
     "AND full IS ?3")
   find.bindInt(1, size)
@@ -405,6 +416,7 @@ proc setFull*(db: Database; ch: ChangeSeq; id: ContentId; full: uint64): FullSet
   ## a different one (`sfOtherHash`). When another content already has the same size,
   ## quick hash and full hash, nothing changes and that content is returned in
   ## `other` (`sfDuplicate`): the two are one file's content, and the caller merges.
+  need(db, ch)
   let st = db.prepare("UPDATE content SET full = ?2, changed_seq = ?3 " &
     "WHERE id = ?1 AND (full IS NULL OR full = ?2)")
   st.bindInt(1, int64(id))
@@ -431,9 +443,13 @@ proc setFull*(db: Database; ch: ChangeSeq; id: ContentId; full: uint64): FullSet
       raise
 
 proc upsertSighting*(db: Database; ch: ChangeSeq; id: ContentId; path, name: string;
-    modified, now: int64) =
+    modified, now: int64): bool =
   ## Records that the content was seen at `path` with that modification time (the
   ## row for the path and content is replaced), and that the content was seen `now`.
+  ## False when the content does not exist (removed meanwhile): nothing is written.
+  need(db, ch)
+  if not db.exists(id):
+    return false
   let st = db.prepare("INSERT INTO sighting(path, content_id, name, modified, seen_at) " &
     "VALUES(?1, ?2, ?3, ?4, ?5) ON CONFLICT(path, content_id) DO UPDATE SET " &
     "name = excluded.name, modified = excluded.modified, seen_at = excluded.seen_at")
@@ -449,11 +465,13 @@ proc upsertSighting*(db: Database; ch: ChangeSeq; id: ContentId; path, name: str
   up.bindInt(2, now)
   up.bindInt(3, ch.n)
   discard up.step()
+  result = true
 
 proc touch*(db: Database; ch: ChangeSeq; ids: openArray[ContentId]; now: int64;
     opened = false) =
   ## Sets `last_seen` (and `last_opened` when `opened`) to `now` for each content.
   ## It is not a change: `changed_seq` stays.
+  need(db, ch)
   let st = db.prepare("UPDATE content SET last_seen = max(last_seen, ?2), " &
     "last_opened = CASE WHEN ?3 THEN max(coalesce(last_opened, 0), ?2) ELSE " &
     "last_opened END WHERE id = ?1")
@@ -471,9 +489,8 @@ proc writeEdits*(db: Database; ch: ChangeSeq; id: ContentId; expected: int64;
   ## a conflict (another program wrote first) nothing changes and the stored row is
   ## returned, never an exception. A content that does not exist is `ewGone`, for
   ## `expected` 0 and above alike.
-  let there = db.prepare("SELECT 1 FROM content WHERE id = ?1")
-  there.bindInt(1, int64(id))
-  if not there.step():
+  need(db, ch)
+  if not db.exists(id):
     return EditsWrite(outcome: ewGone)
   var changed = false
   if expected == 0:
@@ -525,6 +542,7 @@ proc writeEdits*(db: Database; ch: ChangeSeq; id: ContentId; expected: int64;
 proc deleteEdits*(db: Database; ch: ChangeSeq; id: ContentId) =
   ## Removes the edits row of a content. The content stays, even when it is left
   ## with no edits and no treat (`removeBare` and `compactionPlan` take those).
+  need(db, ch)
   let st = db.prepare("DELETE FROM edits WHERE content_id = ?1")
   st.bindInt(1, int64(id))
   discard st.step()
@@ -535,10 +553,13 @@ proc deleteEdits*(db: Database; ch: ChangeSeq; id: ContentId) =
     discard up.step()
 
 proc setTreatPart*(db: Database; ch: ChangeSeq; id: ContentId; part: TreatPart;
-    value: Option[string]; now: int64) =
+    value: Option[string]; now: int64): bool =
   ## Sets one part of the treat row (none: automatic), making the row if need be.
   ## A row whose parts are all automatic is removed; the content stays either way.
-  ## The content must exist (`StoreError` otherwise).
+  ## False when the content does not exist (removed meanwhile): nothing is written.
+  need(db, ch)
+  if not db.exists(id):
+    return false
   let make = db.prepare("INSERT INTO treat(content_id, changed_at) VALUES(?1, ?2) " &
     "ON CONFLICT(content_id) DO NOTHING")
   make.bindInt(1, int64(id))
@@ -559,10 +580,12 @@ proc setTreatPart*(db: Database; ch: ChangeSeq; id: ContentId; part: TreatPart;
   up.bindInt(1, int64(id))
   up.bindInt(2, ch.n)
   discard up.step()
+  result = true
 
 proc addApart*(db: Database; ch: ChangeSeq; path, name: string; size: int64;
     quick: Option[uint64]; modified, madeAt: int64; why, lists: string): int64 =
   ## Sets an edit set aside (`why`: 'pending' or 'unconfirmed'); its row id.
+  need(db, ch)
   let st = db.prepare("INSERT INTO apart(path, name, size, quick, modified, made_at, " &
     "why, lists) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")
   st.bindText(1, path)
@@ -578,12 +601,14 @@ proc addApart*(db: Database; ch: ChangeSeq; path, name: string; size: int64;
 
 proc removeApart*(db: Database; ch: ChangeSeq; id: int64) =
   ## Forgets one set-aside edit set.
+  need(db, ch)
   let st = db.prepare("DELETE FROM apart WHERE id = ?1")
   st.bindInt(1, id)
   discard st.step()
 
 proc removeContents*(db: Database; ch: ChangeSeq; ids: openArray[ContentId]): int64 =
   ## Removes the contents, with their sightings, edits and treat; how many existed.
+  need(db, ch)
   let st = db.prepare("DELETE FROM content WHERE id = ?1")
   for id in ids:
     st.reset()
@@ -594,6 +619,7 @@ proc removeContents*(db: Database; ch: ChangeSeq; ids: openArray[ContentId]): in
 proc removeBare*(db: Database; ch: ChangeSeq; keep: openArray[ContentId]): int64 =
   ## Removes every content with no edits and no treat (with its sightings), whenever
   ## it was last seen, except those in `keep`; how many.
+  need(db, ch)
   var spared = initHashSet[int64]()
   for id in keep:
     spared.incl int64(id)

@@ -57,7 +57,7 @@ proc main*() =
       var id: ContentId
       d.writing ch:
         id = d.upsertContent(ch, 1 shl 40, Top, none(uint64), 0, 1_763_200_961_123_456_789)
-        d.upsertSighting(ch, id, "/d/a.sgy", "a.sgy", 1_763_200_961_123_456_789,
+        discard d.upsertSighting(ch, id, "/d/a.sgy", "a.sgy", 1_763_200_961_123_456_789,
           1_763_200_962_000_000_001)
       let got = d.lookup([LookupItem(path: "/d/a.sgy",
         stamp: Stamp(size: 1 shl 40, quick: Top, modified: 1_763_200_961_123_456_789))])
@@ -118,7 +118,7 @@ proc main*() =
       var id: ContentId
       d.writing ch:
         id = d.upsertContent(ch, 500, 11, none(uint64), 1200, 10)
-        d.upsertSighting(ch, id, "/d/s.sgy", "s.sgy", 777, 10)
+        discard d.upsertSighting(ch, id, "/d/s.sgy", "s.sgy", 777, 10)
         discard d.writeEdits(ch, id, 0, editsRow(10))
       let same = d.lookup([LookupItem(path: "/elsewhere/s2.sgy",
         stamp: Stamp(size: 500, quick: 11, modified: 777)),
@@ -150,11 +150,11 @@ proc main*() =
       d.writing ch:
         a = d.upsertContent(ch, 40, 4, some(1'u64), 0, 1)
         b = d.upsertContent(ch, 40, 4, some(2'u64), 0, 1)
-        d.upsertSighting(ch, a, "/x/a", "a", 50, 1)
+        discard d.upsertSighting(ch, a, "/x/a", "a", 50, 1)
       let item = LookupItem(path: "/x/a", stamp: Stamp(size: 40, quick: 4, modified: 50))
       doAssert d.lookup([item])[0].confirmedOf == some(a)
       d.writing ch:
-        d.upsertSighting(ch, b, "/x/b", "b", 50, 1)
+        discard d.upsertSighting(ch, b, "/x/b", "b", 50, 1)
       let two = d.lookup([item])[0]
       doAssert two.contents.len == 2 and two.contents[0].confirmed and
         two.contents[1].confirmed
@@ -165,6 +165,40 @@ proc main*() =
       doAssert got.len == 2 and got[0].id == b and got[1].id == a,
         "byId: a missing id was not absent"
       doAssert d.contentsById([]).len == 0
+
+    block gone_in_batch:
+      let d = newDb(dir, "gone.vsdb")
+      var id: ContentId
+      d.writing ch:
+        id = d.upsertContent(ch, 1, 1, none(uint64), 0, 1)
+      d.writing ch:
+        discard d.writeEdits(ch, id, 0, editsRow(1))
+        doAssert not d.setTreatPart(ch, ContentId(99999), tpKind, some("shot"), 2),
+          "gone: a treat part was written for no content"
+        doAssert not d.upsertSighting(ch, ContentId(99999), "/g", "g", 1, 1),
+          "gone: a sighting was written for no content"
+      doAssert d.editsOf(id).isSome, "gone: the batch was rolled back"
+      doAssert d.counts.withTreat == 0 and d.counts.sightings == 0
+
+    block misuse:
+      let d = newDb(dir, "misuse.vsdb")
+      var kept: ChangeSeq
+      d.writing ch:
+        kept = ch
+        discard d.upsertContent(ch, 1, 1, none(uint64), 0, 1)
+      var raised = false
+      try:
+        discard d.upsertContent(ChangeSeq(), 2, 2, none(uint64), 0, 1)
+      except AssertionDefect:
+        raised = true
+      doAssert raised, "misuse: a zero ChangeSeq wrote"
+      raised = false
+      try:
+        discard d.upsertContent(kept, 2, 2, none(uint64), 0, 1)
+      except AssertionDefect:
+        raised = true
+      doAssert raised, "misuse: a ChangeSeq wrote after its commit"
+      doAssert d.counts.contents == 1
 
     block seq_private:
       let d = newDb(dir, "priv.vsdb")
@@ -219,9 +253,9 @@ proc main*() =
       var id: ContentId
       d.writing ch:
         id = d.upsertContent(ch, 1, 1, none(uint64), 0, 1)
-        d.upsertSighting(ch, id, "/a", "a", 1, 1)
+        discard d.upsertSighting(ch, id, "/a", "a", 1, 1)
         discard d.writeEdits(ch, id, 0, editsRow(1))
-        d.setTreatPart(ch, id, tpKind, some("shot"), 2)
+        discard d.setTreatPart(ch, id, tpKind, some("shot"), 2)
       let before = d.currentSeq
       d.writing ch:
         d.deleteEdits(ch, id)
@@ -230,13 +264,13 @@ proc main*() =
         d.contentsChangedSince(before)[0].id == id,
         "changed: deleteEdits did not mark the content"
       d.writing ch:
-        d.setTreatPart(ch, id, tpGrouping, some("flag"), 3)
-        d.setTreatPart(ch, id, tpKind, none(string), 4)
+        discard d.setTreatPart(ch, id, tpGrouping, some("flag"), 3)
+        discard d.setTreatPart(ch, id, tpKind, none(string), 4)
       let t = d.listContents(5)[0].treat.get
       doAssert t.kind.isNone and t.grouping == some("flag") and t.sub.isNone and
         t.changedAt == 4
       d.writing ch:
-        d.setTreatPart(ch, id, tpGrouping, none(string), 5)
+        discard d.setTreatPart(ch, id, tpGrouping, none(string), 5)
       doAssert d.counts.contents == 1 and d.counts.withTreat == 0 and
         d.counts.sightings == 1, "bare: a write removed the content"
       doAssert d.compactionPlan(0, []).len == 1, "bare: not in the plan"
@@ -252,8 +286,8 @@ proc main*() =
       var id: ContentId
       d.writing ch:
         id = d.upsertContent(ch, 5, 5, none(uint64), 0, 1)
-        d.upsertSighting(ch, id, "/p1", "p", 1, 1)
-        d.upsertSighting(ch, id, "/p2", "p", 1, 1)
+        discard d.upsertSighting(ch, id, "/p1", "p", 1, 1)
+        discard d.upsertSighting(ch, id, "/p2", "p", 1, 1)
         discard d.writeEdits(ch, id, 0, editsRow(1))
       d.writing ch:
         d.deleteEdits(ch, id)
@@ -328,7 +362,7 @@ proc main*() =
       d.writing ch:
         let id = d.upsertContent(ch, 1, 1, none(uint64), 0, 1)
         for p in ["/d/a/1", "/d/a/2", "/d/b/1", "/d/a", "/d/a0", "/e"]:
-          d.upsertSighting(ch, id, p, "n", 1, 1)
+          discard d.upsertSighting(ch, id, p, "n", 1, 1)
       var names: seq[string]
       for s in d.sightingsUnder("/d/a/"):
         names.add s.path
@@ -342,7 +376,7 @@ proc main*() =
         for i in 1 .. 100_000:
           let id = d.upsertContent(ch, int64(i) * 1000, uint64(i) * 0x9E3779B97F4A7C15'u64,
             none(uint64), 5000, int64(i))
-          d.upsertSighting(ch, id, "/data/line" & $(i mod 50) & "/shot" & $i & ".sgy",
+          discard d.upsertSighting(ch, id, "/data/line" & $(i mod 50) & "/shot" & $i & ".sgy",
             "shot" & $i & ".sgy", int64(i) * 7, int64(i))
           if i mod 5 == 0:
             discard d.writeEdits(ch, id, 0, editsRow(int64(i), "(editParts (killed \"1-50\"))"))

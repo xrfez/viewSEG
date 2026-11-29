@@ -227,6 +227,10 @@ proc changes*(db: Database): int64 =
   ## Rows the last insert, update or delete changed.
   sqlite3_changes64(db.handle)
 
+proc inTransaction*(db: Database): bool =
+  ## Whether a transaction is open on this connection.
+  sqlite3_get_autocommit(db.handle) == 0
+
 proc lastInsertRowId*(db: Database): int64 =
   sqlite3_last_insert_rowid(db.handle)
 
