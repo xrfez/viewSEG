@@ -24,17 +24,17 @@
 ## left at 0, "busy: the wait was not made"; with the empty case of `bindBlob`
 ## removed, the empty blob is read from nothing (an index error); with the NULL
 ## cases of `columnFloat` and `columnInt` taken out, "null: ..."; with the
-## current-row check of `column` taken out, "no_row: ..."; with `checkHeader` not
-## called, "foreign_hot: ..."; with `checkHeader` taking a main file with bytes and
+## current-row check of `column` taken out, "no_row: ..."; with `judgeOpened` not
+## called, "foreign_hot: ..."; with `judgeOpened` taking a main file with bytes and
 ## id 0, "foreign_wal_first: ... was touched", and with `vet` also taking id 0 with
 ## a schema version, a file of version 1 opens with step 1 skipped ("foreign_no_id");
-## with `checkHeader` passing a missing main file at once, "... an empty or missing
+## with `precheck` passing a missing main file at once, "... an empty or missing
 ## file beside its -wal opened"; with every -journal judged to hold pages, the file
 ## left by a crash in `claim` is refused ("own_crash_windows: mid id"), and with none,
-## "... an empty or missing file beside its -journal opened"; with `checkHeader`
+## "... an empty or missing file beside its -journal opened"; with `judgeOpened`
 ## taking id 0 or ignoring side files, "foreign_matrix: opened ..."; with `open`
-## reading the header of a file this process has open, "locks_kept: a second open
-## dropped the locks"; with
+## reading the header through a descriptor of its own, "locks_kept: a second open
+## dropped the locks" and "... opening a zombie's file dropped its locks"; with
 ## the id written after the write-ahead log is on, the header of a new file holds no
 ## id ("id_before_wal") and an older file of ours is refused as foreign
 ## (`migrate_from_older`); with the read-only check of `open` removed,
@@ -44,7 +44,7 @@
 ## the refusal of `backupTo` back to one message of code 0, "backup: ... exists
 ## already"; with its failure removing the name whatever file it names,
 ## "backup_swap: a file that took the reserved name was removed"; with
-## the regular-file check of `checkHeader` taken out, "fifo: open waited on a FIFO";
+## the regular-file check of `precheck` taken out, "fifo: open waited on a FIFO";
 ## with the link of the file itself not resolved, "network: the folder a link leads
 ## to is not checked"; with the mount comparison `>`, "network: the automount hid nfs4"; with the count of
 ## partly filled reads removed from the readers, "threads: no read overlapped".
@@ -852,6 +852,20 @@ proc main*() =
           doAssert lockedHere(path), "locks_kept: a second open dropped the locks"
         doAssert lockedHere(path), "locks_kept: closing the second dropped the locks"
         doAssert first.count("t") == 1
+        # a connection closed while a statement still steps lives on with SQLite's
+        # descriptor and locks (a zombie): opening the file again keeps them
+        let zpath = dir / "zombie.db"
+        var z = open(zpath, AppId, Steps)
+        z.exec "INSERT INTO t(id, n) VALUES (1, 1), (2, 2)"
+        let stepping = z.prepare("SELECT n FROM t")
+        doAssert stepping.step()
+        z.close()
+        doAssert lockedHere(zpath), "locks_kept: the zombie holds no lock"
+        block:
+          let again = open(zpath, AppId, Steps)
+          doAssert again.count("t") == 2
+        doAssert lockedHere(zpath), "locks_kept: opening a zombie's file dropped its locks"
+        doAssert stepping.step() and stepping.columnInt(0) == 2
 
     block busy_clamp:
       # a wait that does not fit a C int is clamped, not wrapped to 0 or a negative

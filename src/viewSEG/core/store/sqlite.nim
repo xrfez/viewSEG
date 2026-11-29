@@ -39,6 +39,19 @@ const
 type
   Sqlite3* = ptr object ## a connection (`sqlite3*`)
   Stmt* = ptr object ## a prepared statement (`sqlite3_stmt*`)
+  IoMethods* {.incompleteStruct.} = object
+    ## The first members of `sqlite3_io_methods`, in its order (only these are used).
+    iVersion*: cint
+    xClose*: proc (f: SqliteFile): cint {.cdecl, gcsafe.}
+    xRead*: proc (f: SqliteFile; buf: pointer; n: cint; offset: int64): cint {.cdecl, gcsafe.}
+    xWrite*: pointer
+    xTruncate*: pointer
+    xSync*: pointer
+    xFileSize*: proc (f: SqliteFile; size: ptr int64): cint {.cdecl, gcsafe.}
+  SqliteFileObj* {.incompleteStruct.} = object
+    ## `sqlite3_file`: an open file of a VFS, its methods first.
+    pMethods*: ptr IoMethods
+  SqliteFile* = ptr SqliteFileObj
 
 const
   SQLITE_OK* = 0.cint
@@ -55,43 +68,50 @@ const
   SQLITE_BLOB* = 4.cint
   SQLITE_NULL* = 5.cint
   SQLITE_DBCONFIG_DEFENSIVE* = 1010.cint
+  SQLITE_FCNTL_FILE_POINTER* = 7.cint
+  SQLITE_IOERR_SHORT_READ* = 522.cint
 
 let SQLITE_TRANSIENT* = cast[pointer](-1) ## SQLite copies the bound bytes at once
 
 {.push cdecl, importc.}
 proc sqlite3_libversion*(): cstring
-proc sqlite3_open_v2*(filename: cstring, db: ptr Sqlite3, flags: cint, vfs: cstring): cint
+proc sqlite3_open_v2*(filename: cstring; db: ptr Sqlite3; flags: cint; vfs: cstring): cint
 proc sqlite3_close_v2*(db: Sqlite3): cint
-proc sqlite3_exec*(db: Sqlite3, sql: cstring, cb: pointer, arg: pointer,
+proc sqlite3_exec*(db: Sqlite3; sql: cstring; cb: pointer; arg: pointer;
   err: ptr cstring): cint
 proc sqlite3_free*(p: pointer)
 proc sqlite3_errmsg*(db: Sqlite3): cstring
 proc sqlite3_errstr*(code: cint): cstring
-proc sqlite3_busy_timeout*(db: Sqlite3, ms: cint): cint
-proc sqlite3_db_config*(db: Sqlite3, op: cint): cint {.varargs.}
+proc sqlite3_busy_timeout*(db: Sqlite3; ms: cint): cint
+proc sqlite3_db_config*(db: Sqlite3; op: cint): cint {.varargs.}
 proc sqlite3_changes64*(db: Sqlite3): int64
 proc sqlite3_last_insert_rowid*(db: Sqlite3): int64
-proc sqlite3_db_readonly*(db: Sqlite3, name: cstring): cint
+proc sqlite3_db_readonly*(db: Sqlite3; name: cstring): cint
 proc sqlite3_db_handle*(st: Stmt): Sqlite3
-proc sqlite3_prepare_v2*(db: Sqlite3, sql: cstring, n: cint, st: ptr Stmt,
+proc sqlite3_next_stmt*(db: Sqlite3; st: Stmt): Stmt
+proc sqlite3_file_control*(db: Sqlite3; name: cstring; op: cint; arg: pointer): cint
+proc sqlite3_set_clientdata*(db: Sqlite3; name: cstring; data: pointer;
+  destructor: pointer): cint
+proc sqlite3_get_clientdata*(db: Sqlite3; name: cstring): pointer
+proc sqlite3_prepare_v2*(db: Sqlite3; sql: cstring; n: cint; st: ptr Stmt;
   tail: ptr cstring): cint
 proc sqlite3_step*(st: Stmt): cint
 proc sqlite3_reset*(st: Stmt): cint
 proc sqlite3_clear_bindings*(st: Stmt): cint
 proc sqlite3_finalize*(st: Stmt): cint
 proc sqlite3_bind_parameter_count*(st: Stmt): cint
-proc sqlite3_bind_int64*(st: Stmt, i: cint, v: int64): cint
-proc sqlite3_bind_double*(st: Stmt, i: cint, v: cdouble): cint
-proc sqlite3_bind_text*(st: Stmt, i: cint, s: cstring, n: cint, d: pointer): cint
-proc sqlite3_bind_blob*(st: Stmt, i: cint, p: pointer, n: cint, d: pointer): cint
-proc sqlite3_bind_zeroblob*(st: Stmt, i: cint, n: cint): cint
-proc sqlite3_bind_null*(st: Stmt, i: cint): cint
+proc sqlite3_bind_int64*(st: Stmt; i: cint; v: int64): cint
+proc sqlite3_bind_double*(st: Stmt; i: cint; v: cdouble): cint
+proc sqlite3_bind_text*(st: Stmt; i: cint; s: cstring; n: cint; d: pointer): cint
+proc sqlite3_bind_blob*(st: Stmt; i: cint; p: pointer; n: cint; d: pointer): cint
+proc sqlite3_bind_zeroblob*(st: Stmt; i: cint; n: cint): cint
+proc sqlite3_bind_null*(st: Stmt; i: cint): cint
 proc sqlite3_column_count*(st: Stmt): cint
 proc sqlite3_data_count*(st: Stmt): cint
-proc sqlite3_column_type*(st: Stmt, i: cint): cint
-proc sqlite3_column_bytes*(st: Stmt, i: cint): cint
-proc sqlite3_column_int64*(st: Stmt, i: cint): int64
-proc sqlite3_column_double*(st: Stmt, i: cint): cdouble
-proc sqlite3_column_text*(st: Stmt, i: cint): pointer
-proc sqlite3_column_blob*(st: Stmt, i: cint): pointer
+proc sqlite3_column_type*(st: Stmt; i: cint): cint
+proc sqlite3_column_bytes*(st: Stmt; i: cint): cint
+proc sqlite3_column_int64*(st: Stmt; i: cint): int64
+proc sqlite3_column_double*(st: Stmt; i: cint): cdouble
+proc sqlite3_column_text*(st: Stmt; i: cint): pointer
+proc sqlite3_column_blob*(st: Stmt; i: cint): pointer
 {.pop.}

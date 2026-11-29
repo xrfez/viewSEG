@@ -14,15 +14,14 @@
 ## A read-only open never changes the main file, but beside a WAL database it may
 ## leave `-wal` and `-shm` side files, so it needs a folder that can take them.
 ##
-## Closing any descriptor of a file drops every POSIX lock the process holds on it,
-## SQLite's too: nothing else may open and close a database file while a connection
-## of this process is open on it. `open` reads the header only of a file this process
-## does not have open.
+## `open` never opens a descriptor of its own on a main file: it reads the header
+## through SQLite's own handle. Closing any descriptor of a file drops every POSIX
+## lock the process holds on it, SQLite's too.
 ##
 ## Failures are one catchable `StoreError` that carries SQLite's result code and
 ## message; a corrupt, locked or foreign file never raises a Defect.
 
-import std/[locks, os, strutils]
+import std/[os, strutils]
 import ./sqlite
 
 type
@@ -40,13 +39,9 @@ type
     ckText
     ckBlob
 
-  FileIdentity = tuple[device: DeviceId; file: FileId]
-
   Database* = object
     ## An open connection. Closed when it goes out of scope; cannot be copied.
     h: Sqlite3
-    id: FileIdentity ## of its main file, in `openFiles` when `held`
-    held: bool
 
   Statement* = object
     ## A prepared statement of one `Database`, finalised when it goes out of scope.
@@ -80,67 +75,14 @@ proc toCint(n: int; what: string): cint =
     raise storeError(0, what & ": " & $n & " bytes is more than SQLite takes")
   result = cint(n)
 
-# ------------------------------------------------ files open in this process ---
-
-const MaxOpenFiles = 256
-
-var
-  openLock: Lock
-  openFiles: array[MaxOpenFiles, tuple[id: FileIdentity; count: int]]
-    ## The main files of this process's connections (a count of 0 is a free slot),
-    ## under `openLock`. Closing any descriptor of a file drops every POSIX lock the
-    ## process holds on it, SQLite's too, so `open` reads the header of none of these.
-
-initLock(openLock)
-
-proc identityOf(path: string; id: var FileIdentity): bool =
-  ## The device and number of the file `path` leads to; false when there is none.
-  try:
-    id = getFileInfo(path).id
-    result = true
-  except OSError:
-    result = false
-
-proc isOpenHere(id: FileIdentity): bool =
-  ## Under `openLock`.
-  for e in openFiles:
-    if e.count > 0 and e.id == id:
-      return true
-  result = false
-
-proc remember(id: FileIdentity) =
-  ## Counts one more connection to the file `id`, under `openLock`.
-  var free = -1
-  for i, e in openFiles:
-    if e.count > 0 and e.id == id:
-      inc openFiles[i].count
-      return
-    if e.count == 0 and free < 0:
-      free = i
-  if free < 0:
-    raise storeError(0, "more than " & $MaxOpenFiles & " database files are open at once")
-  openFiles[free] = (id, 1)
-
-proc forget(id: FileIdentity) =
-  ## Counts one connection to the file `id` less.
-  withLock openLock:
-    var i = 0
-    while i < openFiles.len and not (openFiles[i].count > 0 and openFiles[i].id == id):
-      inc i
-    if i < openFiles.len:
-      dec openFiles[i].count
-
 # -------------------------------------------------------------- database ---
 
 proc `=destroy`*(x: Database) =
   if x.h != nil:
     discard sqlite3_close_v2(x.h) # a zombie until its statements are finalised
-  if x.held:
-    forget(x.id)
 
 proc `=wasMoved`*(x: var Database) =
   x.h = nil
-  x.held = false
 
 proc `=copy`*(dest: var Database; src: Database) {.error.}
 
@@ -170,9 +112,6 @@ proc close*(db: var Database) =
   if db.h != nil:
     discard sqlite3_close_v2(db.h)
     db.h = nil
-  if db.held:
-    forget(db.id)
-    db.held = false
 
 proc exec*(db: Database; sql: string) =
   ## Runs the statements of `sql` (no parameters, no rows wanted).
@@ -525,52 +464,67 @@ proc sideWithData(path: string): string =
       except OSError:
         discard # not there
 
-proc readHeader(path: string; head: var array[108, byte]): int =
-  ## Reads the first bytes of `path` into `head`: how many, 0 when the file is
-  ## missing or empty, -1 when it cannot be read. Anything but a regular file (or a
-  ## link to one) is refused before it is opened: opening a FIFO waits for a writer
-  ## forever.
+proc refuseSides(path: string) =
+  ## Raises when a side file of the missing or empty main file `path` holds data,
+  ## unless the main file has bytes by now (another connection of ours made it).
+  let side = sideWithData(path)
+  if side.len > 0:
+    var size = 0'i64
+    try:
+      size = getFileInfo(path).size
+    except OSError:
+      discard # still missing
+    if size == 0:
+      raise storeError(0, "this is not a database of this program, or one it " &
+        "never finished creating (the file is missing or empty and its " & side &
+        " file holds data); it is left as it is")
+
+proc precheck(path: string) =
+  ## What is judged before SQLite opens `path`, by `stat` alone (no descriptor of
+  ## the main file is opened): anything but a regular file (or a link to one) is
+  ## refused, as opening a FIFO waits for a writer forever; a missing or empty main
+  ## file is judged by its side files (`refuseSides`), so a refusal creates nothing.
   var info = default(FileInfo)
+  var there = true
   try:
     info = getFileInfo(path)
   except OSError:
-    return 0
-  if info.kind != pcFile or info.isSpecial: # a FIFO is a special pcFile
+    there = false
+  if there and (info.kind != pcFile or info.isSpecial): # a FIFO is a special pcFile
     raise storeError(StoreCantOpen, "not a regular file")
-  var f: File
-  if not system.open(f, path, fmRead):
-    return -1
-  try:
-    result = f.readBuffer(addr head[0], head.len)
-  finally:
-    f.close()
+  if not there or info.size == 0:
+    refuseSides(path)
 
-proc checkHeader(path: string; appId: int32; newest: int) =
-  ## Judges an existing file from its first bytes, read by us and never opened by
-  ## SQLite: opening a foreign file would recover its hot journal or WAL, checkpoint
-  ## it and create its `-shm`, all changes to a file that is not ours. The header's
-  ## schema version can lag behind a WAL that holds a newer one, so `open` checks
-  ## again once SQLite has the file. An unreadable file passes: SQLite reports it.
+proc judgeOpened(h: Sqlite3; path: string; appId: int32; newest: int) =
+  ## Judges the file SQLite has just opened from its size and first bytes, read
+  ## through SQLite's own handle before any statement runs: no statement has
+  ## recovered a hot journal or WAL, checkpointed or made a `-shm` yet (a statement
+  ## on a foreign file would), and no descriptor of ours touches the main file. It
+  ## is the file SQLite has, whatever happened to the path since `precheck`. The
+  ## header's schema version can lag behind a WAL that holds a newer one, so `open`
+  ## checks again once statements run.
   ##
   ## A file of ours carries the application id in its main file from its first
   ## committed write on (`claim`), so a main file with bytes and without our id is
   ## never ours, whatever its tables, version or journal mode. Only a missing or
-  ## empty main file is taken, and only when no side file beside it holds data
-  ## (`sideWithData`).
-  var head: array[108, byte]
-  var got = readHeader(path, head)
-  if got == 0:
-    let side = sideWithData(path)
-    if side.len > 0:
-      # another connection of ours may have made the file since it was read
-      got = readHeader(path, head)
-      if got == 0:
-        raise storeError(0, "this is not a database of this program, or one it " &
-          "never finished creating (the file is missing or empty and its " & side &
-          " file holds data); it is left as it is")
-  if got > 0:
+  ## empty main file is taken, and only when no side file beside it holds data.
+  var f: SqliteFile = nil
+  if sqlite3_file_control(h, "main", SQLITE_FCNTL_FILE_POINTER, addr f) != SQLITE_OK or
+      f == nil or f.pMethods == nil:
+    raise storeError(StoreCantOpen, "the file cannot be read")
+  var size = 0'i64
+  let rs = f.pMethods.xFileSize(f, addr size)
+  if rs != SQLITE_OK:
+    fail(nil, rs, "size")
+  if size == 0:
+    refuseSides(path) # emptied, or made by another connection, since it was looked at
+  else:
+    var head: array[108, byte]
+    let rc = f.pMethods.xRead(f, addr head[0], cint(head.len), 0)
+    if rc != SQLITE_OK and rc != SQLITE_IOERR_SHORT_READ:
+      fail(nil, rc, "read")
     const Magic = "SQLite format 3\0"
-    var sqlite = got >= head.len
+    var sqlite = rc == SQLITE_OK # a short read: fewer bytes than a header
     for i in 0 ..< Magic.len:
       sqlite = sqlite and head[i] == byte(Magic[i])
     if not sqlite:
@@ -588,7 +542,7 @@ proc claim(db: Database; appId: int32; newest: int) =
   ## Writes the application id into a file that has none (a new or empty one), in a
   ## transaction of its own and in the rollback journal, before `settle` turns the
   ## write-ahead log on: so a file of ours has the id in its main file from its first
-  ## committed write, which is what `checkHeader` relies on. A crash part way leaves
+  ## committed write, which is what `judgeOpened` relies on. A crash part way leaves
   ## an empty main file beside a `-journal` with no pages to put back, which opens.
   if db.queryInt("PRAGMA application_id") == 0:
     db.transaction:
@@ -612,9 +566,10 @@ proc open*(path: string; appId: int32; migrations: openArray[string];
   ## step n takes the schema from version n-1 to n, and the file's `user_version`
   ## says how many have been applied. All missing steps run in one transaction.
   ## A file whose version is newer than `migrations` holds is refused untouched.
-  ## A file that is not ours is refused from its first bytes, read by this module
-  ## and never opened by SQLite: a foreign file's hot journal or WAL is not
-  ## recovered, checkpointed or given a `-shm` (an empty or missing file is created).
+  ## A file that is not ours is refused from its size and first bytes, read through
+  ## SQLite's handle before any statement runs: a foreign file's hot journal or WAL
+  ## is not recovered, checkpointed or given a `-shm` (an empty or missing file is
+  ## created).
   ## Only a missing or empty file is made ours: its application id is committed in
   ## the rollback journal, as its first write, before the write-ahead log is turned
   ## on, so a file of ours with bytes in it has the id in its main file. A file with
@@ -643,29 +598,22 @@ proc open*(path: string; appId: int32; migrations: openArray[string];
     if net.len > 0:
       raise storeError(0, "open " & path & ": the folder is on a network file system (" &
         net & "); the database needs a local disk")
+  try:
+    precheck(path) # before SQLite: a refused missing file is not created
+  except StoreError as e:
+    raise storeError(e.code, "open " & path & ": " & e.msg)
   result = Database()
   let flags = (if mode == dmReadOnly: SQLITE_OPEN_READONLY
     else: SQLITE_OPEN_READWRITE or SQLITE_OPEN_CREATE) or SQLITE_OPEN_FULLMUTEX
   var h: Sqlite3 = nil
-  var rc = SQLITE_OK
-  withLock openLock:
-    # a file open here was judged when it was opened, and reading its header would
-    # drop the locks of its connections; one that is not is judged before SQLite
-    # sees it, and is counted before a statement takes a lock on it
-    var id: FileIdentity
-    if not (identityOf(path, id) and isOpenHere(id)):
-      try:
-        checkHeader(path, appId, migrations.len)
-      except StoreError as e:
-        raise storeError(e.code, "open " & path & ": " & e.msg)
-    rc = sqlite3_open_v2(path.cstring, addr h, flags, nil)
-    result.h = h # closed by the destructor if anything below raises
-    if rc == SQLITE_OK and identityOf(path, id):
-      remember(id)
-      result.id = id
-      result.held = true
+  let rc = sqlite3_open_v2(path.cstring, addr h, flags, nil)
+  result.h = h # closed by the destructor if anything below raises
   if rc != SQLITE_OK:
     fail(h, rc, "open " & path)
+  try:
+    judgeOpened(h, path, appId, migrations.len) # before any statement
+  except StoreError as e:
+    raise storeError(e.code, "open " & path & ": " & e.msg)
   discard sqlite3_busy_timeout(h, busyCint(busyMs))
   discard sqlite3_db_config(h, SQLITE_DBCONFIG_DEFENSIVE, 1.cint, nil)
   if mode == dmReadWrite and sqlite3_db_readonly(h, "main") == 1:
