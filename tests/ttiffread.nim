@@ -56,6 +56,16 @@ proc blocksMatch(m: TiffMade; tf: var TiffFile; level, pic: int) =
     for j in 0 ..< buf.len:
       doAssert buf[j] == blockByte(i, j), "block " & $i & " byte " & $j
 
+proc damagedAfter(tf: TiffFile; n: int) =
+  ## The list of directories ended after picture `n`, said once.
+  var said = 0
+  for note in tf.notes:
+    if ("damaged after picture " & $n & ";") in note:
+      inc said
+      doAssert note == "f.tif: the list of pictures in the file is damaged after picture " &
+        $n & "; its smaller copies after that are not used.", note
+  doAssert said == 1, $tf.notes
+
 proc layouts() =
   for big in [false, true]:
     for be in [false, true]:
@@ -341,7 +351,13 @@ proc hostile() =
       # The next directory past the end.
       m = base
       m.setNextIfd(0, uint64(m.data.len) + 1)
-      discard refused(m)
+      damagedAfter(openOk(m), 1)
+      # The next directory in the header, and in data that is not a directory.
+      for at in [3'u64, 5, uint64(m.blockAt[0][0]) + 1, uint64(m.blockAt[0][1])]:
+        m = base
+        m.setNextIfd(0, at)
+        let t = openOk(m)
+        doAssert t.images.len == 1 and t.notes.len >= 1, "next pointer " & $at
       # A value (the offsets table) past the end.
       m = base
       m.setEntryValue(0, 273, uint64(m.data.len) - 2)
@@ -360,18 +376,16 @@ proc hostile() =
       # A directory that points to itself, and two that point to each other.
       m = base
       m.setNextIfd(0, uint64(m.ifdAt[0]))
-      var r = refused(m)
-      r.say(trLimit, "form a loop")
+      damagedAfter(openOk(m), 1)
       m = mk(big, be, picture(16, 40), picture(8, 20))
       m.setNextIfd(1, uint64(m.ifdAt[0]))
-      refused(m).say(trLimit, "form a loop")
-      # 64 directories open; 65 do not.
+      damagedAfter(openOk(m), 2)
+      # 64 directories open; with 65 the first 64 are kept, with a note.
       var pics: seq[PictureSpec]
       for i in 0 ..< 64: pics.add picture(16, 16)
       doAssert build(TiffSpec(bigTiff: big, bigEndian: be, pictures: pics)).openOk.images.len == 1
       pics.add picture(16, 16)
-      refused(build(TiffSpec(bigTiff: big, bigEndian: be, pictures: pics))).say(trLimit,
-        "more than 64 image directories")
+      damagedAfter(build(TiffSpec(bigTiff: big, bigEndian: be, pictures: pics)).openOk, 64)
       # An entry count too large for the file, and above the limit.
       for n in [1025'u64, 65535, if big: 0xFFFFFFFFFFFFFFFF'u64 else: 70000'u64]:
         m = base
@@ -599,7 +613,7 @@ proc laterDirectories() =
       m.setEntryValue(1, 273, uint64(m.data.len) + 9)
       var tf = openOk(m)
       doAssert tf.images.len == 1 and tf.notes.len == 1, "a value outside the file"
-      doAssert "end at directory 1" in tf.notes[0], tf.notes[0]
+      doAssert "damaged after picture 1" in tf.notes[0], tf.notes[0]
       m = three(big, be)
       patchUint(m.data, m.entryOf(1, 258), 259, 2, be)
       tf = openOk(m)
@@ -617,10 +631,7 @@ proc laterDirectories() =
       tf = openOk(m)
       doAssert tf.images.len == 2 and tf.images[1].width == 16 and tf.notes.len == 1,
         "NewSubfileType with two values: " & $tf.notes
-      # The first directory stays strict, its next pointer too.
-      m = three(big, be)
-      m.setNextIfd(0, uint64(m.data.len) + 4)
-      discard refused(m)
+      # A fault inside the first directory refuses the file.
       m = three(big, be)
       m.setEntryValue(0, 273, uint64(m.data.len) + 9)
       discard refused(m)
@@ -697,6 +708,39 @@ proc sparseBlocks() =
     patchUint(m.data, m.valueOffset(0, 279) + w, 4, w, true)
     tf = openOk(m)
     doAssert tf.blockLocation(0, 1, loc, why) and not loc.sparse
+    # A non-zero offset with count 0 is an empty block, not a sparse one.
+    patchUint(m.data, m.valueOffset(0, 273) + w, 16, w, true)
+    patchUint(m.data, m.valueOffset(0, 279) + w, 0, w, true)
+    tf = openOk(m)
+    doAssert tf.blockLocation(0, 1, loc, why) and not loc.sparse and loc.count == 0
+
+proc hugeCounts() =
+  ## A caller's huge `maxCount` for a tag we do not use, with a count of 2^61: refused, no
+  ## overflow, whether the value lies outside the file or not.
+  for be in [false, true]:
+    var p = picture(8, 8)
+    p.extra = @[intTag(702, 16, [1'u64], be), doubleTag(703, [1.0], be),
+      textTag(704, "text"), intTag(705, 16, [1'u64], be)]
+    var m = mk(true, be, p)
+    for tag in [702, 703, 704, 705]:
+      m.setEntryCount(0, tag, 1'u64 shl 61)
+    let tf = openOk(m)
+    var u: seq[uint64]
+    var d: seq[float64]
+    var text: string
+    var why: TiffRefusal
+    for (tag, name) in [(702, "u"), (705, "u")]:
+      doAssert not tf.readTagUints(0, tag, u, why, maxCount = high(int)), name
+      doAssert why.kind == trLimit
+    doAssert not tf.readTagDoubles(0, 703, d, why, maxCount = high(int))
+    doAssert why.kind == trLimit
+    doAssert not tf.readTagText(0, 704, text, why, maxBytes = high(int))
+    doAssert why.kind == trLimit
+    # A count that fits no memory but lies in the file's range as a size: 2^58 DOUBLEs.
+    m = mk(true, be, p)
+    m.setEntryCount(0, 703, 1'u64 shl 58)
+    let t2 = openOk(m)
+    doAssert not t2.readTagDoubles(0, 703, d, why, maxCount = high(int))
 
 proc badRanges() =
   var tf = openOk(mk(false, false, picture(16, 8)))
@@ -714,6 +758,7 @@ proc main*() =
   decodedCap()
   lenient()
   sparseBlocks()
+  hugeCounts()
   badRanges()
   layouts()
   kinds()

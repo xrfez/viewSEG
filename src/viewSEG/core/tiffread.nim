@@ -21,7 +21,8 @@
 ## alpha sample; overviews named by `NewSubfileType` bit 0.
 ##
 ## The block tables (`StripOffsets`, `TileOffsets` and their byte counts) are read a page
-## at a time (`PageEntries` entries, at most `MaxPages` pages kept for a picture), so a
+## at a time (`PageEntries` entries, at most `MaxPages` pages kept for each of the two
+## tables of a picture: about 1 MiB), so a
 ## table of sixteen million entries is never read whole.
 
 import std/[algorithm, strutils]
@@ -41,7 +42,7 @@ const
   PageEntries* = 4096
     ## Block table entries read at one time.
   MaxPages* = 16
-    ## Pages of block tables kept for one picture.
+    ## Pages kept for each of a picture's two block tables (offsets, byte counts).
   MaxBlockBytes* = 64'i64 shl 20
     ## A compressed block's stored size, and any block's decoded size, at most.
     ## An uncompressed block is exempt (its rows are read as needed), but one call of
@@ -385,6 +386,8 @@ func tagName(tag: int): string =
 proc readValues(tf: TiffFile; e: TiffEntry; first, n: int): seq[uint64] =
   ## `n` integer values of `e` from value `first`; `e` has an integer type.
   let sz = typeSize(e.typ)
+  if n > high(int) div sz:
+    refuseLimit(tf.name, "a tag holds more values than any file does", max(e.valueOff, 0))
   let b = fetch(tf, e.valueOff + int64(first) * int64(sz), n * sz)
   result = newSeq[uint64](n)
   for i in 0 ..< n:
@@ -667,28 +670,30 @@ proc openTiffRaises(src: TiffSource; name: string; tf: var TiffFile) =
   var next = first
   var all: seq[seq[TiffEntry]]
   while next != 0:
-    # The first directory is read strictly. A failure in a later one ends the chain there,
-    # with one note: the pictures read so far are still the file's. A loop and too many
-    # directories refuse the file.
+    # Only a fault inside the first directory refuses the file. The list of directories
+    # being damaged after it (a bad next pointer, a loop, a directory that is not one, more
+    # than `MaxIfds`) ends the chain there, with one note: the pictures read still open.
     let off = int64(min(next, uint64(high(int64))))
-    if off in seen:
-      refuseLimit(name, "the image directories form a loop", off)
-    if seen.len >= MaxIfds:
-      refuseLimit(name, "the file holds more than " & $MaxIfds & " image directories", off)
-    seen.add off
+    var damaged = false
     var entries: seq[TiffEntry] = @[]
-    try:
+    if all.len == 0:
       if next > uint64(src.size):
         refuseLimit(name, "an image directory lies outside the file", off)
       next = readDirectory(tf, off, entries)
+      seen.add off
       all.add entries
-      if next > uint64(src.size):
-        refuseLimit(name, "the next image directory lies outside the file", off)
-    except RefusedError as e:
-      if all.len == 0 or (all.len == 1 and e.refusal.reason.startsWith("the next")):
-        raise
-      tf.notes.add "The image directories of " & name & " end at directory " & $all.len &
-        ": " & e.refusal.reason & "."
+    elif off in seen or seen.len >= MaxIfds or next > uint64(src.size):
+      damaged = true
+    else:
+      seen.add off
+      try:
+        next = readDirectory(tf, off, entries)
+        all.add entries
+      except RefusedError:
+        damaged = true
+    if damaged:
+      tf.notes.add name & ": the list of pictures in the file is damaged after picture " &
+        $all.len & "; its smaller copies after that are not used."
       break
   # The main picture: its refusal is the file's.
   tf.pics.add parseImage(tf, all[0])
@@ -819,7 +824,9 @@ proc entryFor(tf: TiffFile; level, tag: int): TiffEntry =
     refuseLimit(tf.name, "there is no picture " & $level, 0)
   let k = tf.pics[level].tagList.findTag(tag)
   if k < 0: refuseLimit(tf.name, tagName(tag) & " is missing", 0)
-  tf.pics[level].tagList[k]
+  result = tf.pics[level].tagList[k]
+  if result.valueOff < 0:
+    refuseLimit(tf.name, "the value of " & tagName(tag) & " lies outside the file", 0)
 
 proc readTagUints*(tf: TiffFile; level, tag: int; vals: var seq[uint64];
     why: var TiffRefusal; maxCount: Natural = MaxTagValues): bool {.raises: [].} =
@@ -848,6 +855,8 @@ proc readTagDoubles*(tf: TiffFile; level, tag: int; vals: var seq[float64];
       refuseLimit(tf.name, tagName(tag) & " holds more than " & $maxCount & " values",
         e.valueOff)
     let n = int(e.count)
+    if n > high(int) div 8:
+      refuseLimit(tf.name, tagName(tag) & " holds more values than any file does", 0)
     let b = fetch(tf, e.valueOff, n * 8)
     vals = newSeq[float64](n)
     for i in 0 ..< n:
