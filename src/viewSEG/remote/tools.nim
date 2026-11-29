@@ -510,8 +510,8 @@ proc panelJson(state: AppState; k: int; fe: Frontend; limit: int): JsonNode =
     result["display"] = toJson(layer.display)
     result["gainDbApplied"] = %layer.display.appliedGainDb(p.kind)
     if layer.display.normalizesAround(p.kind):
-      result["normAround"] = %*{"mode": $p.around.mode, "traces": p.around.traces,
-        "wholeTrace": p.around.whole, "interpolated": p.around.interpolated,
+      result["normAround"] = %*{"mode": $p.around.effective, "traces": p.around.traces,
+        "wholeTrace": p.around.wholeCount, "interpolated": p.around.interpolated,
         "label": gainBarLabel(layer.display, p.kind, p.around)}
     if layer.display.firstBreaks:
       if state.breaksIndex(k) >= 0:

@@ -1027,10 +1027,12 @@ is not blown out; it applies to seismic traces only: a pilot or other auxiliary 
 as recorded), **Float** (the scale follows what is in view) and **AGC**. Under
 **Normalized**, **Each trace, around the first break** takes each trace's level over a
 window around the time the first-break model expects its first arrival (20 ms before to
-100 ms after, in two boxes) instead of over the whole trace, so a weak first arrival
+40 ms after, in two boxes) instead of over the whole trace, so a weak first arrival
 stays visible when stronger energy follows later on the trace. It uses the model, not the
 picks, so a trace with no pick is scaled like its neighbours, and it needs no overlay
-on: choosing it makes the record's first-break model. A trace with no expected time of its
+on: choosing it makes the record's first breaks as the overlay does. The window follows the
+model's expected time (the model bar): if the model sits on a later arrival, this shows that
+arrival, not the first break. A trace with no expected time of its
 own takes the time between its nearest modelled neighbours, within 5 traces on each side;
 one with none near is scaled on the whole trace, and the list says how many of the record's traces
 that is. With no model for the record at all the display is **Each trace**, and the bar says

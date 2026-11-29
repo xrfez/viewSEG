@@ -185,8 +185,9 @@ proc settings(p: Panel; d: DisplaySettings; t: Theme; marks: var Marks;
     marks.mark("plot.gain around")
     tip(aroundWords(d, if around: p.around else: AroundInfo()) &
       "\nThe level is taken over that window, not the whole trace, so a weak first arrival " &
-      "stays visible when stronger energy follows. It needs the record's first-break model " &
-      "(made when this is chosen), not the picks or the overlay.")
+      "stays visible when stronger energy follows. It needs the record's first-break model, not " &
+      "the picks or the overlay; choosing it makes the record's first breaks as the overlay " &
+      "does, so Trace quality's noisy-trace test uses the panel's pick settings while it is on.")
     if around:
       igTextUnformatted("Window from", nil)
       igSameLine(0, -1)
@@ -209,11 +210,12 @@ proc settings(p: Panel; d: DisplaySettings; t: Theme; marks: var Marks;
       marks.mark("plot.gain around after")
       igSameLine(0, -1)
       igTextUnformatted("ms after the expected first break", nil)
-      let say = case p.around.mode
-        of amOn: $p.around.whole & " of " & $p.around.traces &
-          " traces have no expected time here: scaled on the whole trace"
+      let say = case p.around.effective
+        of amOn: $p.around.wholeCount & " of " & $p.around.traces &
+          " traces have no usable window here: scaled on the whole trace"
         of amWaiting: "The first-break model is being made: each trace meanwhile"
         of amNoModel: "No first-break model for this record: each trace"
+        of amNoWindow: "No trace has a usable first-break window: each trace"
       dimText(say, t)
       marks.mark("plot.gain around state")
     igTextUnformatted("to its", nil)

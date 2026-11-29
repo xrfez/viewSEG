@@ -19,6 +19,7 @@ const
   NoOffset* = [10, 11, 30, 59] ## 10, 11 and 30 have neighbours on both sides; 59 has none
   LaterStart* = [3, 4, 5, 20]
   LaterMs* = 40.0
+  ShortEndMs* = 205.0          ## where the short trace ends: inside the window around its break
 
 func offsetOf*(i: int): float64 = 100.0 + 40.0 * float64(i)
 
@@ -30,9 +31,12 @@ func startOf*(i: int): float64 =
   ## The time of trace `i`'s first sample on its own axis.
   if i in LaterStart: LaterMs else: 0.0
 
-proc aroundShot*(fx: Fixtures; name: string; offsets = true; alignment = false): string =
+proc aroundShot*(fx: Fixtures; name: string; offsets = true; alignment = false;
+    flat: openArray[int] = []; shortTrace = -1): string =
   ## The shot in file `name`; `offsets` false leaves every offset unset (no model);
-  ## `alignment` makes `LaterStart` traces start later.
+  ## `alignment` makes `LaterStart` traces start later; the traces in `flat` hold zeros only (a
+  ## window around their break has a level of zero);
+  ## trace `shortTrace` ends at `ShortEndMs`.
   result = fx.dir / name
   var w = openSeismicWriter(result, SegyOutputOptions(traceSorting: 1,
     text: @["C01 normalising around the first break: a weak onset, then a burst"]))
@@ -44,9 +48,11 @@ proc aroundShot*(fx: Fixtures; name: string; offsets = true; alignment = false):
     if offsets and i notin NoOffset: k.offset = offsetOf(i)
     for j in 0 ..< Samples: buf[j] = 0
     # the onset's peak is 25 ms after its first motion, as a 30 Hz Ricker's is
-    buf.addRicker(Dt, arrivalMs(i) + 25, 30, 1.0, t0Ms = k.t0Ms)
-    buf.addRicker(Dt, arrivalMs(i) + 25 + BurstGapMs, 30, BurstGain, t0Ms = k.t0Ms)
-    buf.addNoise(0.03, int64(i + 1))
-    w.writeTrace(k, buf)
+    if i notin flat: buf.addRicker(Dt, arrivalMs(i) + 25, 30, 1.0, t0Ms = k.t0Ms)
+    if i notin flat:
+      buf.addRicker(Dt, arrivalMs(i) + 25 + BurstGapMs, 30, BurstGain, t0Ms = k.t0Ms)
+    if i notin flat: buf.addNoise(0.03, int64(i + 1))
+    if i == shortTrace: w.writeTrace(k, buf.toOpenArray(0, int(ShortEndMs / Dt) - 1))
+    else: w.writeTrace(k, buf)
   let log = w.close()
   doAssert log.len == 0, $log

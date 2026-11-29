@@ -1,10 +1,10 @@
 ## The gain drop-down's scope "Each trace, around the first break", headless, with real clicks:
 ## on a synthetic shot (a weak onset, then a burst 20 times stronger; `utils/aroundfiles`) with
 ## Normalized each trace shown, the user opens the gain drop-down and picks the scope; the gain
-## label then reads "normalized, around first break (-20/+100 ms)" and the panel's state says
+## label then reads "normalized, around first break (-20/+40 ms)" and the panel's state says
 ## the windows are on (60 traces, 1 scaled on the whole trace: the last has no neighbour), with
 ## the first-break overlay still off. The window's two numbers are typed into their boxes
-## (10 and 45 ms) and the display holds them.
+## (10 and 45 ms), then put back to the defaults (20 and 40 ms) for the pictures and the display holds them.
 ##
 ## With `VIEWSEG_SCREENSHOTS=<dir>` it saves fbnorm-each.png (each trace) and fbnorm-window.png
 ## (the scope; the same view) of the shot, and fbnorm-popover.png (the drop-down open).
@@ -15,7 +15,7 @@
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
 import std/[math, monotimes, options, os, strutils]
-import viewSEG/core/[breakmodel, gainlabel, geometry, state]
+import viewSEG/core/[breakmodel, gainlabel, geometry, panels, state]
 import viewSEG/ui/imgui/app
 import utils/[aroundfiles, fixtures, waiting]
 
@@ -82,8 +82,6 @@ proc main*() =
       d.gain = dgNormalized
       d.normStat = normMax
       d.normAround = false
-      d.normBeforeMs = 20
-      d.normAfterMs = 100
       d.gainDb = 0
       d.breakModel = BreakModel(source: bmGiven, v1: 2500, interceptMs: 20)
       f.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
@@ -97,12 +95,12 @@ proc main*() =
         f.panel.around.traces == Traces
       if result:
         let d = f.display
-        doAssert d.normScope == perTrace and d.normBeforeMs == 20 and d.normAfterMs == 100
+        doAssert d.normScope == perTrace and d.normBeforeMs == 20 and d.normAfterMs == 40
         doAssert not d.firstBreaks, "the overlay is not asked for"
         doAssert f.panel.around.whole == 1 and f.panel.around.interpolated == 3,
           "the count: " & $f.panel.around
         let label = gainBarLabel(d, f.panel.kind, f.panel.around)
-        doAssert label == "Gain: normalized, around first break (-20/+100 ms)", "the label: " &
+        doAssert label == "Gain: normalized, around first break (-20/+40 ms)", "the label: " &
           label
         doAssert f.markOf("plot.gain around before").size.x > 0 and
           f.markOf("plot.gain around after").size.x > 0, "the window's boxes are not shown")
@@ -121,11 +119,11 @@ proc main*() =
     step("close the drop-down", closeDropDown, after(4))
     proc windowAgain(f: FrameInfo) =
       var d = f.display
-      d.normBeforeMs = 20
-      d.normAfterMs = 45
+      d.normBeforeMs = DefaultAroundBeforeMs
+      d.normAfterMs = DefaultAroundAfterMs
       f.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
-    step("the same view, 20 and 45 ms", windowAgain, proc (f: FrameInfo): bool =
-      f.answered and f.display.normAfterMs == 45 and f.display.normBeforeMs == 20)
+    step("the same view, at the defaults", windowAgain, proc (f: FrameInfo): bool =
+      f.answered and f.display.normAfterMs == 40 and f.display.normBeforeMs == 20)
     shoot("fbnorm-window.png")
 
     var at = 0

@@ -234,7 +234,7 @@
     | Gain | Let viewSEG choose (AGC on shot and receiver records, none on stacked data) |
     | AGC window | 500 ms |
     | Fixed amplitude | none until Fixed is chosen: then the record's clip percentile |
-    | Normalized | each trace, to its clip percentile of the whole trace (zooming does not change the level; the reader decodes whole traces, as it does for filters); the window around the first break, when chosen: 20 ms before to 100 ms after |
+    | Normalized | each trace, to its clip percentile of the whole trace (zooming does not change the level; the reader decodes whole traces, as it does for filters); the window around the first break, when chosen: 20 ms before to 40 ms after |
     | Exponential | 6 dB per second (the power of time: 2), until 2 000 ms |
     | Clip percentile | 99 (of \|x\|) |
     | Gain amount | 0 dB, in steps of 3 dB (12 dB with Shift), -300 to +300 dB |
@@ -242,7 +242,7 @@
     **Normalized, each trace around the first break** takes each trace's level (RMS,
     peak or the clip percentile, as chosen) over the samples from `before` ms before to
     `after` ms after the time the first-break model expects its first arrival (20 and
-    100 ms by default, two boxes under the radio; the two numbers are kept with the other
+    40 ms by default, two boxes under the radio; the two numbers are kept with the other
     settings and in a display preset), and scales the whole trace so that level is
     drawn at full scale, as the whole-trace scope does for the whole trace. A weak
     first arrival then stays visible when stronger energy follows later on the trace. What
@@ -255,21 +255,30 @@
       offset, an auxiliary trace) takes the time interpolated by position between its nearest
       modelled neighbours in the order shown, when both lie within 5 places; otherwise the
       whole trace is used, as for **Each trace**.
-    - The window is cut to the samples of the trace. A window that holds fewer than 8
-      samples, or whose level is zero or not a number, leaves the whole-trace scale.
-    - It works with the overlay off. Choosing it makes the record's first-break model
+    - The window is cut to the samples the trace has. A window that holds fewer than 8
+      samples (the model's time lies off the record, or the window is a few samples wide),
+      or whose level is zero or not a number, leaves the whole-trace scale; the tooltip's
+      "N of M" counts those traces too (the zero levels once the picture is drawn), and when
+      no trace has a usable window the bar says "normalized, each trace (no trace has a
+      usable first-break window)" and not "around first break".
+    - **The window follows the model's expected time (the model bar). If the model sits on a
+      later arrival, this shows that arrival, not the first break.** The default window ends 40 ms
+      after the expected time so that stronger energy a little later stays outside it.
+    - It works with the overlay off. Choosing it makes the record's first breaks as the
+      overlay does (the overlay's own pick settings: the Trace quality window's noisy-trace test uses them
+      while the scope is on, as it does with the overlay), that is its first-break model
       (`core/firstbreakjobs`: a fitted model, or the given one of the overlay's settings)
       on a job; until it is there, and for a record the model cannot be made for, the
       display is **Each trace**, and the bar says so in words ("normalized, each trace (the
       first-break model is being made)", "... (no first-break model for this record)"). With the
-      scope on the bar reads "normalized, around first break (-20/+100 ms)", the radio's
+      scope on the bar reads "normalized, around first break (-20/+40 ms)", the radio's
       tooltip says where the level is taken and how many traces are scaled on the whole trace, "N of M here",
-      and the panel's state gives the same (`normAround`: `mode`, `traces`, `wholeTrace`, `interpolated`).
+      and the panel's state gives the same (`normAround`: `mode`, `traces`, `wholeTrace`, `interpolated`). Under Normalized, the Trace tab's "as displayed" samples and the status bar's amplitude are on the same window scale as the plot.
     - The windows follow the model (a given model, another fit, the picking guided by it) and
       are made again only then: a pan or a zoom reads and computes nothing new, as for the
       whole-trace scope. The picks are made on the file's samples, as before; the
       scope scales the display only (the filters, time gain, clip, AGC, exports and every analysis are
-      untouched), and the Trace tab's samples as displayed are the whole-trace scale.
+      untouched).
 
     **The clip percentile** is the drop-down's last setting, under every type's own: a
     box for the percentile of |x| drawn at full scale (99 by default, from 50 to 100: 98

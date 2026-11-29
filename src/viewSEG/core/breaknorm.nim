@@ -36,12 +36,19 @@ type
     amOn = "on"            ## traces are scaled on windows around their expected first breaks
     amWaiting = "waiting"  ## the record's first-break model is being made: each trace meanwhile
     amNoModel = "no model" ## the record has no model time for any trace: each trace
+    amNoWindow = "no window"
+      ## the model places traces, but no trace has a usable window: each trace
 
   AroundInfo* = object
     ## What the scope "around the first break" does for the record shown.
     mode*: AroundMode
     traces*: int       ## the traces of the record shown
-    whole*: int        ## of them, those scaled on the whole trace: no expected time, near or far
+    whole*: int
+      ## of them, those scaled on the whole trace for want of a window: no expected time, near
+      ## or far, or a window with fewer than `MinWindowSamples` samples on the record
+    flat*: int
+      ## and those whose window the reader found flat (a level of zero), reported by the
+      ## newest tile; 0 until it comes
     interpolated*: int ## of them, those whose time is interpolated from their neighbours
 
   WindowEntry* = object
@@ -53,11 +60,21 @@ type
     ## What a request asks the reader for: the traces with a window, ascending, and the
     ## window's size and statistic. No entries: no window anywhere.
     entries*: seq[WindowEntry]
+    t0Ms*: float64 ## the plot's time at sample 0
     beforeMs*, afterMs*: float64
     stat*: NormStat
     percentile*: float64
 
 func finite(x: float64): bool {.inline.} = x - x == 0
+
+func wholeCount*(a: AroundInfo): int =
+  ## The traces scaled on the whole trace, whatever the reason.
+  min(a.traces, a.whole + a.flat)
+
+func effective*(a: AroundInfo): AroundMode =
+  ## What the display does: `a.mode`, but `amNoWindow` when the windows are on and every
+  ## trace falls back to the whole trace.
+  if a.mode == amOn and a.traces > 0 and a.wholeCount >= a.traces: amNoWindow else: a.mode
 
 func centresAround*(own: openArray[float64]): tuple[centres: seq[float64]; interpolated: int] =
   ## The window centres of the positions shown, from `own` (the model's time at each

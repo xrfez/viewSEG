@@ -1147,6 +1147,8 @@ type
       ## gather's kind
     display: DisplaySettings
       ## the plot's display, compared by `sameProcessing`
+    around: int
+      ## the plot's windows around the first break (`AroundCache.sig`); 0 for none
     joins: int
       ## the geometry joins ended so far (`joinReport.serial`): a join
       ## changes the keys the Trace tab shows (read here, never the file's
@@ -3276,7 +3278,8 @@ func guidedIndex(state: AppState; k: int): tuple[exact, other: int] =
 
 func breaksIndex*(state: AppState; k: int): int =
   ## The index in `firstBreaks` of the result the record panel `panels[k]` shows; -1 when it
-  ## has none (the overlay is off, or no record is shown). That of its own guide when it is
+  ## has none (neither the overlay nor the scope "each trace, around the first break" asked
+  ## for one, or no record is shown). That of its own guide when it is
   ## done; while that is being made, or when it failed, a done one of another guide, if any
   ## (`shownBreaks` says so: `FirstBreaks.guided`).
   let (exact, other) = state.guidedIndex(k)
@@ -4439,6 +4442,29 @@ proc timeRead(state: var AppState; t: Tile) =
 
 proc refreshAround(state: var AppState; k: int): bool
 
+proc aroundSpecOf(state: var AppState; k: int): AroundSpec =
+  ## What the reader and the inspector scale the traces of panel `panels[k]` on: the windows
+  ## around their expected first breaks, when its display asks for them and the model gives
+  ## some; empty otherwise.
+  template p: untyped = state.panels[k]
+  if p.layers.len == 0 or not p.layers[0].display.normalizesAround(state.gatherKind(p.layers[0])):
+    return
+  discard state.refreshAround(k)
+  let d = p.layers[0].display
+  for c in state.arounds:
+    if c.panel == p.id and c.info.mode == amOn:
+      result = AroundSpec(entries: c.entries, t0Ms: p.layout.t0Ms, beforeMs: d.normBeforeMs,
+        afterMs: d.normAfterMs, stat: d.normStat, percentile: d.clipPercentile)
+
+proc aroundSigOf(state: var AppState; k: int): int =
+  ## What the windows of panel `panels[k]` are of (0 when it has none): changes with the model.
+  template p: untyped = state.panels[k]
+  if p.layers.len == 0 or not p.layers[0].display.normalizesAround(state.gatherKind(p.layers[0])):
+    return 0
+  discard state.refreshAround(k)
+  for c in state.arounds:
+    if c.panel == p.id and c.info.mode == amOn: result = c.sig
+
 proc requestView(state: var AppState; k: int; readAhead = true) =
   ## Asks `panels[k]`'s reader for its view, unless the request sent last
   ## already covers it. On a slow drive (`slowDrive`) it reads further
@@ -4522,14 +4548,7 @@ proc requestView(state: var AppState; k: int; readAhead = true) =
     # the file's own edits with the project's rules (`tracerules`), made once for the gather
     let ruled = state.effectiveFor(k, i, traces)
     (reversed, killed, excluded, own) = (ruled.reversed, ruled.killed, ruled.excluded, ruled.own)
-  var around = AroundSpec()
-  if p.layers[0].display.normalizesAround(state.gatherKind(p.layers[0])):
-    discard state.refreshAround(k)
-    for c in state.arounds:
-      if c.panel == p.id and c.info.mode == amOn:
-        let d = p.layers[0].display
-        around = AroundSpec(entries: c.entries, beforeMs: d.normBeforeMs,
-          afterMs: d.normAfterMs, stat: d.normStat, percentile: d.clipPercentile)
+  let around = state.aroundSpecOf(k)
   let asked = ReaderRequest(read: req, fields: p.shownFields, flow: flow, around: around,
     filters: filters, filterAux: p.layers[0].processing.aux,
     flowAux: p.layers[0].flowReachesAux(state.gatherKind(p.layers[0])),
@@ -5129,6 +5148,7 @@ proc followInspect(state: var AppState) =
       want.flow = (layer.reversed, stepsText(layer.pipeline) & "|" & stepsText(filters) &
         (if layer.processing.aux: "|aux" else: ""), state.gatherKind(layer))
       want.display = layer.display
+      want.around = state.aroundSigOf(k)
   template was: untyped = state.asked
   if want.parts == was.parts and want.traces == was.traces and want.edits == was.edits and
       want.own == was.own and want.hasOwn == was.hasOwn and want.shiftMs == was.shiftMs and
@@ -5138,7 +5158,8 @@ proc followInspect(state: var AppState) =
       want.table == was.table and want.tableOf == was.tableOf and
       want.shown == was.shown and want.record == was.record and
       want.vendor == was.vendor and want.vendorGen == was.vendorGen and
-      want.flow == was.flow and want.display.sameProcessing(was.display, want.flow[2]):
+      want.flow == was.flow and want.around == was.around and
+      want.display.sameProcessing(was.display, want.flow[2]):
     return
   state.asked = want
   if want.record[0] == NoSession and want.traces.len == 0 and want.tableOf[0] == NoSession and
@@ -5179,6 +5200,7 @@ proc followInspect(state: var AppState) =
     req.filters = layer.processing.filterPipeline(state.panels[k].layout)
     req.filterAux = layer.processing.aux
     req.flowAux = layer.flowReachesAux(state.gatherKind(layer))
+    req.around = state.aroundSpecOf(k)
   if want.tableOf[0] != NoSession:
     req.table = TableAsk(at: state.fileOf(req, held, state.findSession(want.tableOf[0])),
       traces: want.tableOf[1], view: want.table, joins: want.joins,
@@ -10738,8 +10760,15 @@ proc refreshAround(state: var AppState; k: int): bool =
     if at >= 0: state.arounds.delete at
     p.around = AroundInfo()
     return false
+  if p.shown.len == 0 or p.layout.traces == 0:
+    return false # the reader has not said what is shown (a sort in flight): what was kept stays
+  let d = p.layers[0].display
   let (bi, v) = state.viewOfPanel(k)
-  var sig = hash(int(p.sourceGen)) !& hash(p.shown.len) !& hash(bi) !& hash(v.revision)
+  var sig = hash(int(p.sourceGen)) !& hash(int(p.orderGen)) !& hash(int(p.samplesGen)) !&
+    hash(p.shown.len) !& hash(bi) !& hash(v.revision) !& hash(d.normBeforeMs) !&
+    hash(d.normAfterMs) !& hash(p.layout.samples) !& hash(p.layout.dtMs) !& hash(p.layout.t0Ms)
+  let stride = max(1, p.shown.len div 64) # (the order shown, sampled: a sort changes it)
+  for i in countup(0, p.shown.high, stride): sig = sig !& hash(p.shown[i])
   if bi >= 0:
     sig = sig !& hash(int(state.breaks[bi].state)) !& hash(int(v.guided)) !&
       hash(int(v.model.source)) !& hash(v.model.v1) !& hash(v.model.interceptMs) !&
@@ -10757,8 +10786,19 @@ proc refreshAround(state: var AppState; k: int): bool =
     own[i] = if m.isNaN or m.classify == fcInf or m.classify == fcNegInf: NaN
              else: m + breaks.shiftOf(t)
     if not own[i].isNaN: inc modelled
-  let (centres, interpolated) = centresAround(own)
+  let centres = centresAround(own).centres
   cache.entries = entriesAround(p.shown, centres)
+  # a window the reader would not make (fewer than 8 samples on the record: the model past its
+  # end, a window of a sample or two) is a whole-trace trace here, so the count is true
+  let layout = p.layout
+  func usable(e: WindowEntry): bool =
+    let w = windowSpan(e.centreMs, d.normBeforeMs, d.normAfterMs, layout.t0Ms, layout.dtMs, 0,
+      layout.samples)
+    w.a <= w.b
+  cache.entries.keepItIf(it.usable)
+  var interpolated = 0
+  for i, t in p.shown:
+    if own[i].isNaN and not cache.entries.centreOf(t).isNaN: inc interpolated
   let i = state.shownFile(k)
   let waiting = modelled == 0 and ((bi >= 0 and breaks.state == bkComputing) or
     (bi < 0 and i >= 0 and not state.sessions[i].derived and
@@ -15140,6 +15180,8 @@ proc drainInbox*(state: var AppState): bool =
         let since = if following: m.tile.request.gen
                     else: max(state.panels[k].orderGen, state.panels[k].samplesGen)
         state.tiles[k].keepItIf(it.request.gen >= since)
+        if m.tile.request.gen == state.panels[k].requestGen and m.tile.windowed > 0:
+          state.panels[k].around.flat = m.tile.windowless # (the reader found them flat)
         state.tiles[k].add move m.tile
         if state.tiles[k].len > MaxTiles: state.tiles[k].delete(0)
         var values = 0

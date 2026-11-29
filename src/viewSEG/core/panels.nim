@@ -67,13 +67,14 @@ import processSEG/vibroseis/sweep
 import breakmodel, breaknorm, colourmaps, components, geometry, orientation, processing, session,
     viewport, zoom
 
-export breakmodel, breaknorm.AroundInfo, breaknorm.AroundMode, pipeline.Pipeline,
+export breakmodel, breaknorm.AroundInfo, breaknorm.AroundMode, breaknorm.wholeCount,
+    breaknorm.effective, pipeline.Pipeline,
     pipeline.len, sweep.SweepSpec, viewport, orientation, processing,
   GatherKind, NormScope, NormStat, ColourMap
 
 const
   DefaultAroundBeforeMs* = 20.0 ## the window around the expected first break: time before it
-  DefaultAroundAfterMs* = 100.0 ## and after it
+  DefaultAroundAfterMs* = 40.0  ## and after it
   MaxAroundMs* = 20_000.0       ## each side of that window, at most
 
 type

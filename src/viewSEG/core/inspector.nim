@@ -45,7 +45,7 @@ import std/[heapqueue, intsets, locks, monotimes, os, strutils, times]
 import parseSEG
 import processSEG/pipeline
 import processSEG/core/[basic, rows, types, workspace]
-import channelsets, correlateread, cutfile, edits, filesystem, headers, inbox, jobs, log,
+import breaknorm, channelsets, correlateread, cutfile, edits, filesystem, headers, inbox, jobs, log,
   processing, selection, session, threads, tracetable, vendormaps
 
 export tracetable
@@ -127,6 +127,8 @@ type
     filters*: Pipeline      ## the plot's filters, run before `flow`
     filterAux*: bool        ## an auxiliary trace goes through `filters` too
     flowAux*: bool          ## and through `flow`
+    around*: AroundSpec
+      ## the windows the plot scales its traces on after `flow` (`core/breaknorm`)
     table*: TableAsk        ## the trace table's rows and columns
 
   TableAsk* = object
@@ -330,6 +332,13 @@ proc readSamples(d: var TraceDetail; f: ptr SeismicFile; t: InspectTrace;
     let rows = if req.flowAux: f[].rowsOf(list).auxLiveRows(keys, lengths)
                else: f[].rowsOf(list)
     plan.apply(rowBlock(d.samples, 1, whole), initChunkMeta(rows, d.dtMs, 0), ws)
+    # the plot's scope around the first break: the level over the trace's window, as the reader does
+    let centre = req.around.entries.centreOf(t.trace)
+    if not centre.isNaN:
+      let win = windowSpan(centre, req.around.beforeMs, req.around.afterMs, req.around.t0Ms,
+        d.dtMs, 0, whole)
+      if win.a <= win.b:
+        discard d.samples.scaleToWindow(win, req.around.stat, req.around.percentile, ws)
   if whole > kept:
     d.samples.setLen kept # the part kept, of the trace processed whole
   if whole < n and kept < n and processed:

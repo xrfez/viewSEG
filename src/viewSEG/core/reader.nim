@@ -684,6 +684,7 @@ type Preparing = object
   around: AroundSpec         ## the windows the display scales rows on (`scaleToWindow`)
   aroundMs: seq[float64]     ## per row of the request: its window's centre; NaN for none
   t0Ms, dtMs: float64        ## the plot's time axis, sample 0 and the interval
+  windowed, windowless: int  ## rows scaled on a window, and those whose window was flat
   firstSample: int           ## the trace sample of column 0
   notNumbers: int            ## rows that held a sample that is not a number
 
@@ -814,21 +815,26 @@ proc applyPreparedTrace*(samples: var openArray[float32]; keys: TraceKeys; dtMs:
     filterPlan, plot.aux, ownAt, ownKeys, ownPlans, ownReady, 0, passed, nil, "", noted)
   if noted.len > 0: raise newException(ValueError, noted[0])
 
-proc scaleRowsToWindows(pr: Preparing; b: RowBlock[float32]; rows: TraceRows; first: int;
-    passed: openArray[int]) =
+proc scaleRowsToWindows(pr: var Preparing; b: RowBlock[float32]; meta: ChunkMeta;
+    rows: TraceRows; first: int; passed: openArray[int]) =
   ## Rows `first ..< first + b.len` of the request, scaled whole by the display gain, scaled
   ## again so that the level over the window around their expected first break is 1; a row
-  ## with no window, or none that can be made, keeps the whole trace's scale. Rows in
-  ## `passed` and auxiliary rows the gain does not reach are left alone.
+  ## with no window, or none that can be made, keeps the whole trace's scale (a window
+  ## whose level is zero is counted in `windowless`). A trace shorter than the block has its
+  ## window cut to its own samples, not to the padding. Rows the processing passes by, and
+  ## auxiliary rows the gain does not reach, are left alone.
   var ws = initWorkspace()
   for k in 0 ..< b.len:
     let ms = pr.aroundMs[first + k]
     if not ms.isNaN and passed.binarySearch(k) < 0 and (rows.keysAt(k).isSeismic or pr.flowAux):
+      let live = if meta.isFailed(k): b.cols else: meta.liveSamples(k, b.cols)
       let win = windowSpan(ms, pr.around.beforeMs, pr.around.afterMs, pr.t0Ms, pr.dtMs,
-        pr.firstSample, b.cols)
+        pr.firstSample, live)
       if win.a <= win.b:
-        discard b.rowPtr(k).toOpenArray(0, b.cols - 1).scaleToWindow(win, pr.around.stat,
-          pr.around.percentile, ws)
+        inc pr.windowed
+        if not b.rowPtr(k).toOpenArray(0, b.cols - 1).scaleToWindow(win, pr.around.stat,
+            pr.around.percentile, ws):
+          inc pr.windowless
 
 proc prepare(rd: var Reader; pr: var Preparing; b: RowBlock[float32]; rows: TraceRows;
     first: int; failedRows: openArray[int]) =
@@ -869,7 +875,7 @@ proc prepare(rd: var Reader; pr: var Preparing; b: RowBlock[float32]; rows: Trac
         rd.poolOf.apply(pr.plan, b, initChunkMeta(rows.auxLiveRows(keys, lengths),
           rd.layout.dtMs, pr.firstSample, passed))
       else: rd.poolOf.apply(pr.plan, b, meta)
-      if pr.aroundMs.len > 0: pr.scaleRowsToWindows(b, rows, first, passed)
+      if pr.aroundMs.len > 0: pr.scaleRowsToWindows(b, meta, rows, first, passed)
   except ValueError as e:
     rd.note(sevError, "The display processing stopped on " & rd.name & ": " & e.msg)
     pr.processing = false
@@ -1088,6 +1094,7 @@ proc fillFromSpare(rd: var Reader; req: ReaderRequest; q: ReadRequest; window: S
       given = true
       return
   tile.filtered = pr.filtered
+  (tile.windowed, tile.windowless) = (pr.windowed, pr.windowless)
   if failed.len > 0:
     var excluded = failed
     excluded.sort()
@@ -1375,6 +1382,7 @@ proc make(rd: var Reader; req: ReaderRequest; level: bool; tile: var Tile;
       rd.toldIo = false # (said again if its drive fails again)
   if given: return
   tile.filtered = pr.filtered
+  (tile.windowed, tile.windowless) = (pr.windowed, pr.windowless)
   tile.traces = list
   if rd.src.view != nil and not level and rd.raw.valid and
       spareReady(ViewSpare(ready: true, count: q.count, cols: cols, columns: tile.columns,

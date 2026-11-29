@@ -31,7 +31,7 @@ import parseSEG
 import processSEG/core/workspace
 import processSEG/gain/gain
 import viewSEG/core/[breakmodel, breaknorm, firstbreakjobs, firstbreaks, gainlabel, geometry,
-  jobs, panels]
+  jobs, orientation, panels, sorting]
 import viewSEG/core/state
 import utils/[aroundfiles, fixtures, waiting]
 
@@ -99,6 +99,12 @@ proc pure() =
     doAssert windowSpan(5000, 20, 100, 0, 2, 0, 1000).a > windowSpan(5000, 20, 100, 0, 2, 0,
       1000).b, "a window past the trace"
     doAssert windowSpan(Nan, 20, 100, 0, 2, 0, 1000).a > 0
+    # 0 before and 10 ms after, at 2 ms: 6 samples, too few
+    let tiny = windowSpan(400, 0, 10, 0, 2, 0, 1000)
+    doAssert tiny.a > tiny.b, "a window of 6 samples is none: " & $tiny
+    # past the record's end: none
+    let late = windowSpan(5000, 20, 40, 0, 2, 0, 1000)
+    doAssert late.a > late.b
     doAssert windowSpan(400, 20, 100, 0, 0, 0, 1000).a > 0
 
   block theScaleAndItsFallbacks:
@@ -141,12 +147,29 @@ proc answered(st: AppState): bool =
   st.shown.len > 0 and st.shown[^1].request == st.main.pending and
     st.main.pending.gen == st.main.requestGen
 
-proc peak(t: Tile; row: int; fromMs, toMs: float64): float64 =
-  ## The largest |x| of row `row` of the tile between the times.
+proc rowOf(t: Tile; trace: int): int =
+  for r, x in t.traces:
+    if x == trace: return r
+  -1
+
+proc peak(t: Tile; trace: int; fromMs, toMs: float64): float64 =
+  ## The largest |x| of trace `trace`'s row of the tile between the times.
+  let row = t.rowOf(trace)
   for i in 0 ..< t.columns:
     let ms = t.timeOf(float64(i))
     if ms >= fromMs and ms < toMs:
       result = max(result, abs(float64(t.data[row * t.columns + i])))
+
+proc rms(t: Tile; trace: int; fromMs, toMs: float64): float64 =
+  ## The RMS of trace `trace`'s row between the times.
+  let row = t.rowOf(trace)
+  var n = 0
+  for i in 0 ..< t.columns:
+    let ms = t.timeOf(float64(i))
+    if ms >= fromMs and ms < toMs:
+      result += float64(t.data[row * t.columns + i]) ^ 2
+      inc n
+  sqrt(result / float64(max(n, 1)))
 
 proc onset(st: AppState; row: int; aligned = false): float64 =
   ## How far trace `row`'s onset swings, drawn, where the onset is drawn.
@@ -157,17 +180,19 @@ proc burst(st: AppState; row: int; aligned = false): float64 =
   let at = arrivalMs(row) - (if aligned and row in LaterStart: LaterMs else: 0.0)
   st.shown[^1].peak(row, at + 60, at + 120)
 
-proc scope(st: var AppState; around: bool; before = 20.0; after = 40.0) =
+proc scope(st: var AppState; around: bool; before = DefaultAroundBeforeMs;
+    after = DefaultAroundAfterMs; model = TrueModel; stat = normMax) =
+  ## The scope at the defaults (20 ms before, 40 ms after) unless a test says otherwise.
   var d = st.main.layers[0].display
   d.gain = dgNormalized
   d.normScope = perTrace
-  d.normStat = normMax
+  d.normStat = stat
   d.normAround = around
   d.normBeforeMs = before
   d.normAfterMs = after
   d.gainDb = 0
   # the record's own fit lands on the burst, which the picker finds first: the model is given
-  if around: d.breakModel = TrueModel
+  if around: d.breakModel = model
   st.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
 
 proc openShot(st: var AppState; path: string) =
@@ -249,6 +274,81 @@ proc main*() =
       doAssert st.settle(st.jobs.active.len == 0)
       st.shutdown()
 
+  block theDefaultsKeepTheOnsetAndLeaveTheBurstOut:
+    doAssert DefaultAroundBeforeMs == 20 and DefaultAroundAfterMs == 40
+    doAssert DisplaySettings().normBeforeMs == 20 and DisplaySettings().normAfterMs == 40
+    # the burst's centre is 85 ms after the break and its first motion 60 ms: outside 40 ms
+
+  block aWindowTheReaderCannotMakeIsCountedAndSaidInWords:
+    withFixtures fx:
+      var st = initAppState()
+      st.openShot(fx.aroundShot("nowindow.sgy"))
+      for (name, model, before, after) in [("the model past the record's end",
+          BreakModel(source: bmGiven, v1: 2500, interceptMs: 5000), 20.0, 40.0),
+          ("a window of 0 and 10 ms at 2 ms", TrueModel, 0.0, 10.0)]:
+        st.scope(true, before, after, model)
+        doAssert st.settle(st.main.around.effective == amNoWindow and st.answered and
+          st.jobs.active.len == 0), name & ": " & $st.main.around
+        let info = st.main.around
+        doAssert info.traces == Traces and info.wholeCount == Traces and info.whole == Traces,
+          name & ": " & $info
+        let label = gainBarLabel(st.main.layers[0].display, st.main.kind, info)
+        doAssert label == "Gain: normalized, each trace (no trace has a usable first-break " &
+          "window)", name & ": " & label
+        doAssert st.onset(7) < 0.1 * st.burst(7), name & ": the whole trace's scale"
+      st.shutdown()
+
+  block aWindowOfZerosIsReportedByTheReader:
+    withFixtures fx:
+      var st = initAppState()
+      st.openShot(fx.aroundShot("flat.sgy", flat = [5, 6, 40]))
+      st.scope(true)
+      doAssert st.settle(st.main.around.mode == amOn and st.main.around.flat == 3 and
+        st.answered and st.jobs.active.len == 0), "the reader's count: " & $st.main.around
+      let info = st.main.around
+      doAssert info.whole == 1 and info.wholeCount == 4 and info.effective == amOn, $info
+      doAssert st.onset(7) > 0.85 and st.onset(7) < 1.15
+      st.shutdown()
+
+  block aSortKeepsTheWindowsAndNeverSaysNoModel:
+    withFixtures fx:
+      var st = initAppState()
+      st.openShot(fx.aroundShot("sorted.sgy"))
+      st.scope(true)
+      doAssert st.settle(st.main.around.mode == amOn and st.answered and st.jobs.active.len == 0)
+      st.apply Command(kind: ckSort, panel: MainPanel,
+        order: @[SortKey(field: hfOffset, descending: true)])
+      var seen = ""
+      proc sorted(): bool =
+        discard st.drainInbox()
+        if st.main.around.mode != amOn: seen.add $st.main.around.mode & " "
+        st.answered and st.shown[^1].traces.len > 0 and st.shown[^1].traces[0] != 0
+      doAssert waitUntil(sorted()), "the sort was not drawn"
+      doAssert seen.len == 0, "during the sort the scope said: " & seen
+      doAssert st.settle(st.answered and st.jobs.active.len == 0)
+      for t in [0, 7, 25, 45]:
+        doAssert st.onset(t) > 0.85 and st.onset(t) < 1.15, "sorted, trace " & $t &
+          ": the onset is drawn at " & $st.onset(t)
+      # the four traces with no offset lie together in that order: none has a modelled
+      # neighbour on both sides, so all four are scaled on the whole trace
+      doAssert st.main.around.mode == amOn and st.main.around.traces == Traces and
+        st.main.around.whole == 4, $st.main.around
+      st.shutdown()
+
+  block aShortTraceHasItsWindowCutToItsOwnSamples:
+    withFixtures fx:
+      var st = initAppState()
+      st.openShot(fx.aroundShot("short.sgy", shortTrace = 7))
+      st.scope(true, stat = normRms)
+      doAssert st.settle(st.main.around.mode == amOn and st.answered and st.jobs.active.len == 0)
+      # the window 152 .. 212 ms reaches past the trace's end at 205 ms: the RMS is over what
+      # the trace has, not the zeros after it
+      let level = st.shown[^1].rms(7, arrivalMs(7) - 20, ShortEndMs)
+      doAssert level > 0.95 and level < 1.05, "the short trace's RMS over its window: " & $level
+      let long = st.shown[^1].rms(8, arrivalMs(8) - 20, arrivalMs(8) + 40)
+      doAssert long > 0.95 and long < 1.05, "a whole trace's: " & $long
+      st.shutdown()
+
   block aHeaderAlignmentMovesTheWindowWithTheModelBar:
     withFixtures fx:
       var st = initAppState()
@@ -259,6 +359,15 @@ proc main*() =
         let o = st.onset(row, aligned = true)
         doAssert o > 0.85 and o < 1.15, "trace " & $row & (if row in LaterStart:
           " (a later-starting trace)" else: "") & ": the onset is drawn at " & $o
+      # time running across the plot changes nothing in the samples
+      var d = st.main.layers[0].display
+      d.orientation = orTimeAcross
+      st.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
+      doAssert st.settle(st.answered and st.main.layers[0].display.orientation == orTimeAcross)
+      doAssert st.main.around.mode == amOn
+      for row in [0, 3, 20]:
+        let o = st.onset(row, aligned = true)
+        doAssert o > 0.85 and o < 1.15, "time across, trace " & $row & ": " & $o
       st.shutdown()
 
   block noModelFallsBackToEachTraceInWords:
@@ -272,7 +381,7 @@ proc main*() =
       doAssert "each trace" in label and "no first-break model" in label, "no model: the label " &
         label
       doAssert st.onset(7) < 0.1 * st.burst(7), "each trace without a model"
-      doAssert st.main.around.whole == Traces
+      doAssert st.main.around.wholeCount == Traces
       st.shutdown()
 
   echo "tbreaknorm: ok"

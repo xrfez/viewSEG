@@ -51,7 +51,7 @@ proc main*() =
     var a = shot(gain = dgNormalized)
     a.normAround = true
     let on = AroundInfo(mode: amOn, traces: 60, whole: 1, interpolated: 3)
-    doAssert gainBarLabel(a, gkShot, on) == "Gain: normalized, around first break (-20/+100 ms)"
+    doAssert gainBarLabel(a, gkShot, on) == "Gain: normalized, around first break (-20/+40 ms)"
     doAssert gainBarLabel(a, gkShot, AroundInfo(mode: amWaiting)) ==
       "Gain: normalized, each trace (the first-break model is being made)"
     doAssert gainBarLabel(a, gkShot, AroundInfo(mode: amNoModel)) ==
@@ -66,8 +66,17 @@ proc main*() =
     doAssert "5.5 ms before to 250 ms after" in words and
       "scaled on the whole trace: 1 of 60 here" in words, words
     doAssert not (shot(gain = dgNormalized).normAround), "off by default"
-    doAssert bounded(DisplaySettings(normBeforeMs: -4, normAfterMs: NaN)).normBeforeMs == 0 and
-      bounded(DisplaySettings(normAfterMs: NaN)).normAfterMs == DefaultAroundAfterMs
+    doAssert "a later arrival" in words and "not the first break" in words, words
+    # with no traces counted (the scope not chosen) the count is not said
+    doAssert " of 0 here" notin aroundWords(a, AroundInfo()), aroundWords(a, AroundInfo())
+    # every trace falling back is said in words, never "around first break"
+    let none = AroundInfo(mode: amOn, traces: 60, whole: 60)
+    doAssert gainBarLabel(a, gkShot, none) ==
+      "Gain: normalized, each trace (no trace has a usable first-break window)"
+    let flat = AroundInfo(mode: amOn, traces: 60, whole: 10, flat: 50)
+    doAssert gainBarLabel(a, gkShot, flat) ==
+      "Gain: normalized, each trace (no trace has a usable first-break window)"
+    doAssert "No trace has a usable window" in aroundWords(a, none)
 
   echo "tgainlabel: ok"
 
