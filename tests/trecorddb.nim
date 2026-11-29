@@ -14,7 +14,7 @@
 
 import std/[monotimes, options, os, strutils, times]
 import viewSEG/core/store/db
-import viewSEG/core/[edits, filememory]
+import viewSEG/core/[edits, filememory, treatas]
 import viewSEG/core/records/[queries, schema]
 
 const Top = 0xF123_4567_89AB_CDEF'u64 ## the top bit set
@@ -71,7 +71,7 @@ proc main*() =
       doAssert s.len == 1 and s[0].modified == 1_763_200_961_123_456_789 and
         s[0].seenAt == 1_763_200_962_000_000_001
       d.writing ch:
-        doAssert d.setFull(ch, id, 0xFFFF_FFFF_FFFF_FFFF'u64).isNone
+        doAssert d.setFull(ch, id, 0xFFFF_FFFF_FFFF_FFFF'u64).outcome == sfSet
       doAssert d.listContents(10)[0].full == some(0xFFFF_FFFF_FFFF_FFFF'u64)
 
     block unique:
@@ -102,8 +102,13 @@ proc main*() =
         doAssert x != y
         # setFull onto a taken hash says which content has it
         let z = d.upsertContent(ch, 200, 9, none(uint64), 0, 5)
-        doAssert d.setFull(ch, z, 1'u64) == some(x)
-        doAssert d.setFull(ch, z, 3'u64).isNone
+        let dup = d.setFull(ch, z, 1'u64)
+        doAssert dup.outcome == sfDuplicate and dup.other == some(x)
+        doAssert d.setFull(ch, z, 3'u64).outcome == sfSet
+        doAssert d.setFull(ch, z, 3'u64).outcome == sfSet, "full: again is not a change"
+        doAssert d.setFull(ch, z, 4'u64).outcome == sfOtherHash,
+          "full: a hash was replaced"
+        doAssert d.setFull(ch, ContentId(99999), 4'u64).outcome == sfGone
       let got = d.lookup([LookupItem(path: "/p", stamp: Stamp(size: 200, quick: 9,
         modified: 1))])
       doAssert got[0].contents.len == 3 and got[0].contents[0].full == some(1'u64)
@@ -139,6 +144,35 @@ proc main*() =
       doAssert offered[0].kind == okApart and offered[0].why == "pending" and
         offered[0].quick == some(Top) and offered[1].kind == okContent
 
+    block confirmed_of:
+      let d = newDb(dir, "co.vsdb")
+      var a, b: ContentId
+      d.writing ch:
+        a = d.upsertContent(ch, 40, 4, some(1'u64), 0, 1)
+        b = d.upsertContent(ch, 40, 4, some(2'u64), 0, 1)
+        d.upsertSighting(ch, a, "/x/a", "a", 50, 1)
+      let item = LookupItem(path: "/x/a", stamp: Stamp(size: 40, quick: 4, modified: 50))
+      doAssert d.lookup([item])[0].confirmedOf == some(a)
+      d.writing ch:
+        d.upsertSighting(ch, b, "/x/b", "b", 50, 1)
+      let two = d.lookup([item])[0]
+      doAssert two.contents.len == 2 and two.contents[0].confirmed and
+        two.contents[1].confirmed
+      doAssert two.confirmedOf.isNone, "confirmed: two flagged contents confirmed one"
+      doAssert d.lookup([LookupItem(path: "/x", stamp: Stamp(size: 40, quick: 4,
+        modified: 51))])[0].confirmedOf.isNone
+      let got = d.contentsById([b, ContentId(99999), a])
+      doAssert got.len == 2 and got[0].id == b and got[1].id == a,
+        "byId: a missing id was not absent"
+      doAssert d.contentsById([]).len == 0
+
+    block seq_private:
+      let d = newDb(dir, "priv.vsdb")
+      doAssert not compiles(bumpSeq(d)), "seq: bumpSeq is exported"
+      doAssert not compiles(ChangeSeq(n: 5)), "seq: a number can be made"
+      doAssert not compiles(d.upsertContent(5, 1, 1, none(uint64), 0, 1)),
+        "seq: an integer stands for a ChangeSeq"
+
     block cas:
       let d = newDb(dir, "cas.vsdb")
       var id: ContentId
@@ -146,15 +180,15 @@ proc main*() =
         id = d.upsertContent(ch, 1, 1, none(uint64), 0, 1)
       d.writing ch:
         let w1 = d.writeEdits(ch, id, 0, editsRow(100, "(editParts (killed \"1\"))"))
-        doAssert w1.written and w1.revision == 1
+        doAssert w1.outcome == ewWritten and w1.revision == 1
         let w2 = d.writeEdits(ch, id, 0, editsRow(101))
-        doAssert not w2.written, "cas: a second insert was accepted"
+        doAssert w2.outcome == ewConflict, "cas: a second insert was accepted"
         doAssert w2.stored.get.revision == 1 and w2.stored.get.changedAt == 100
       d.writing ch:
         let w3 = d.writeEdits(ch, id, 1, editsRow(102, "(editParts)"))
-        doAssert w3.written and w3.revision == 2
+        doAssert w3.outcome == ewWritten and w3.revision == 2
         let stale = d.writeEdits(ch, id, 1, editsRow(103))
-        doAssert not stale.written, "cas: a stale write was accepted"
+        doAssert stale.outcome == ewConflict, "cas: a stale write was accepted"
         doAssert stale.stored.get.revision == 2 and stale.stored.get.changedAt == 102
         doAssert stale.stored.get.lists == "(editParts)"
       doAssert d.editsOf(id).get.revision == 2
@@ -162,7 +196,9 @@ proc main*() =
       d.writing ch:
         none1 = d.upsertContent(ch, 2, 2, none(uint64), 0, 1)
         let gone = d.writeEdits(ch, none1, 5, editsRow(1))
-        doAssert not gone.written and gone.stored.isNone
+        doAssert gone.outcome == ewConflict and gone.stored.isNone # no row, content there
+        doAssert d.writeEdits(ch, ContentId(99999), 5, editsRow(1)).outcome == ewGone
+        doAssert d.writeEdits(ch, ContentId(99999), 0, editsRow(1)).outcome == ewGone
       # a real edit set goes through the NIF text and back
       var ed: EditLists
       ed.lists[teKilled] = @[2, 6, 7, 8, 119]
@@ -185,30 +221,45 @@ proc main*() =
         id = d.upsertContent(ch, 1, 1, none(uint64), 0, 1)
         d.upsertSighting(ch, id, "/a", "a", 1, 1)
         discard d.writeEdits(ch, id, 0, editsRow(1))
-        doAssert not d.setTreatPart(ch, id, tpKind, some("shot"), 2)
+        d.setTreatPart(ch, id, tpKind, some("shot"), 2)
+      let before = d.currentSeq
       d.writing ch:
-        doAssert not d.deleteEdits(ch, id), "bare: removed with a treat left"
+        d.deleteEdits(ch, id)
       doAssert d.counts.contents == 1 and d.counts.withEdits == 0
+      doAssert d.contentsChangedSince(before).len == 1 and
+        d.contentsChangedSince(before)[0].id == id,
+        "changed: deleteEdits did not mark the content"
       d.writing ch:
-        doAssert not d.setTreatPart(ch, id, tpGrouping, some("flag"), 3)
-        doAssert not d.setTreatPart(ch, id, tpKind, none(string), 4)
+        d.setTreatPart(ch, id, tpGrouping, some("flag"), 3)
+        d.setTreatPart(ch, id, tpKind, none(string), 4)
       let t = d.listContents(5)[0].treat.get
       doAssert t.kind.isNone and t.grouping == some("flag") and t.sub.isNone and
         t.changedAt == 4
       d.writing ch:
-        doAssert d.setTreatPart(ch, id, tpGrouping, none(string), 5),
-          "bare: the content stayed"
+        d.setTreatPart(ch, id, tpGrouping, none(string), 5)
+      doAssert d.counts.contents == 1 and d.counts.withTreat == 0 and
+        d.counts.sightings == 1, "bare: a write removed the content"
+      doAssert d.compactionPlan(0, []).len == 1, "bare: not in the plan"
+      doAssert d.compactionPlan(0, [id]).len == 0
+      d.writing ch:
+        doAssert d.removeBare(ch, [id]) == 0
+        doAssert d.removeBare(ch, []) == 1
       doAssert d.counts == Counts(), $d.counts # sightings went with it
-      # edits kept: clearing the treat leaves the content
+
+    block two_paths:
+      # one content seen at /p1 and /p2: its edits undone at /p1, then written at /p2
+      let d = newDb(dir, "two.vsdb")
+      var id: ContentId
       d.writing ch:
-        id = d.upsertContent(ch, 1, 1, none(uint64), 0, 1)
+        id = d.upsertContent(ch, 5, 5, none(uint64), 0, 1)
+        d.upsertSighting(ch, id, "/p1", "p", 1, 1)
+        d.upsertSighting(ch, id, "/p2", "p", 1, 1)
         discard d.writeEdits(ch, id, 0, editsRow(1))
-        doAssert not d.setTreatPart(ch, id, tpSub, some("station"), 2)
-        doAssert not d.setTreatPart(ch, id, tpSub, none(string), 3)
-      doAssert d.counts.contents == 1 and d.counts.withTreat == 0
       d.writing ch:
-        doAssert d.deleteEdits(ch, id)
-      doAssert d.counts.contents == 0
+        d.deleteEdits(ch, id)
+      d.writing ch:
+        doAssert d.writeEdits(ch, id, 0, editsRow(2)).outcome == ewWritten
+      doAssert d.counts.contents == 1 and d.counts.sightings == 2
 
     block sequence:
       let d = newDb(dir, "seq.vsdb")
@@ -216,11 +267,11 @@ proc main*() =
       d.writing ch:
         id = d.upsertContent(ch, 1, 1, none(uint64), 0, 10)
         let other = d.upsertContent(ch, 2, 2, none(uint64), 0, 20)
-        doAssert int64(ch) == 1 and other != id
+        doAssert ch.value == 1 and other != id
       doAssert d.currentSeq == 1
       d.writing ch:
         discard d.upsertContent(ch, 3, 3, none(uint64), 0, 30)
-        doAssert int64(ch) == 2
+        doAssert ch.value == 2
       d.writing ch:
         discard d.writeEdits(ch, id, 0, editsRow(1))
       doAssert d.currentSeq == 3
@@ -247,6 +298,7 @@ proc main*() =
       d.writing ch:
         for i in 1 .. 10:
           ids.add d.upsertContent(ch, int64(i), uint64(i), none(uint64), 0, int64(i) * 100)
+          discard d.writeEdits(ch, ids[^1], 0, editsRow(1)) # not bare
       doAssert d.listContents(4).len == 4 and d.listContents(4)[0].size == 10
       doAssert d.listContents(4, 8).len == 2 and d.listContents(4, 8)[0].size == 2
       let plan = d.compactionPlan(450, [ids[0]])

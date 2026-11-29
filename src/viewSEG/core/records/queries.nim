@@ -19,12 +19,13 @@
 
 import std/[options, sets]
 import ../store/db
-import ../[edits, filememory]
+import ../[edits, filememory, treatas]
 
 type
   ContentId* = distinct int64 ## the compact key of one file content
 
-  ChangeSeq* = distinct int64
+  ChangeSeq* = object
+    n: int64
     ## the sequence number of one write transaction; see `writing`
 
   Stamp* = object
@@ -48,11 +49,6 @@ type
     kind*, grouping*, sub*: Option[string]
     changedAt*: int64
 
-  TreatPart* = enum
-    tpKind = "kind"
-    tpGrouping = "grouping"
-    tpSub = "sub"
-
   ContentRow* = object
     ## One content with what is kept for it.
     id*: ContentId
@@ -63,7 +59,10 @@ type
     firstSeen*, lastSeen*: int64
     lastOpened*: Option[int64]
     changedSeq*: int64
-    confirmed*: bool      ## a lookup only: a sighting has the stamp's modification time
+    confirmed*: bool
+      ## a lookup only: a sighting has the stamp's modification time. It says only that
+      ## this content's stamp matches: with several contents flagged nothing is
+      ## confirmed, so callers ask `confirmedOf`.
     edits*: Option[EditsRow]
     treat*: Option[TreatRow]
 
@@ -90,11 +89,27 @@ type
     contents*: seq[ContentRow] ## those with the stamp's size and quick hash
     offers*: seq[Offer]
 
+  EditsOutcome* = enum
+    ewWritten  ## the row is written at `revision`
+    ewConflict ## another program wrote first: `stored` is the row as it is (none: no row)
+    ewGone     ## the content does not exist (removed meanwhile)
+
   EditsWrite* = object
     ## The outcome of `writeEdits`.
-    written*: bool
-    revision*: int64          ## the new revision when `written`
-    stored*: Option[EditsRow] ## when not `written`: the row as stored (none: no row)
+    outcome*: EditsOutcome
+    revision*: int64          ## the new revision when `ewWritten`
+    stored*: Option[EditsRow] ## when `ewConflict`
+
+  FullOutcome* = enum
+    sfSet       ## the content has the full hash (it had it already)
+    sfOtherHash ## it already has a different full hash: nothing changed
+    sfDuplicate ## another content has this size, quick and full hash: nothing changed
+    sfGone      ## the content does not exist
+
+  FullSet* = object
+    ## The outcome of `setFull`.
+    outcome*: FullOutcome
+    other*: Option[ContentId] ## `sfDuplicate`: the content that has the hash
 
   Sighting* = object
     path*, name*: string
@@ -106,7 +121,12 @@ type
 
 proc `==`*(a, b: ContentId): bool {.borrow.}
 proc `$`*(a: ContentId): string {.borrow.}
-proc `==`*(a, b: ChangeSeq): bool {.borrow.}
+
+proc value*(ch: ChangeSeq): int64 =
+  ## The sequence number of the transaction.
+  ch.n
+
+const TreatColumns: array[TreatPart, string] = ["kind", "grouping", "sub"]
 
 func bits(x: uint64): int64 {.inline.} = cast[int64](x)
 func unbits(x: int64): uint64 {.inline.} = cast[uint64](x)
@@ -224,6 +244,17 @@ proc lookup*(db: Database; items: openArray[LookupItem]): seq[Lookup] =
             quick: some(unbits(atPath.columnInt(3))), modified: atPath.columnInt(4),
             madeAt: atPath.columnInt(5), lists: atPath.columnText(6))
 
+proc confirmedOf*(l: Lookup): Option[ContentId] =
+  ## The content a lookup confirms: some only when exactly one content has a sighting
+  ## with the stamp's modification time.
+  var found = 0
+  for c in l.contents:
+    if c.confirmed:
+      inc found
+      result = some(c.id)
+  if found != 1:
+    result = none(ContentId)
+
 proc rows(db: Database; sql: string; a, b: int64): seq[ContentRow] =
   let st = db.prepare(sql)
   st.bindInt(1, a)
@@ -245,6 +276,17 @@ proc contentsChangedSince*(db: Database; since: int64): seq[ContentRow] =
 proc listContents*(db: Database; limit: Natural; offset: Natural = 0): seq[ContentRow] =
   ## A page of contents with their edits and treat, the most recently seen first.
   db.rows(ListPageSql, int64(limit), int64(offset))
+
+proc contentsById*(db: Database; ids: openArray[ContentId]): seq[ContentRow] =
+  ## The contents with these ids, in the order given; one that does not exist is
+  ## absent from the result.
+  let st = db.prepare("SELECT " & ContentColumns & "0" & EditsColumns & ContentFrom &
+    "WHERE c.id = ?1")
+  for id in ids:
+    st.reset()
+    st.bindInt(1, int64(id))
+    if st.step():
+      result.add contentAt(st)
 
 proc editsOf*(db: Database; id: ContentId): Option[EditsRow] =
   ## The edits row of a content, none when it has none.
@@ -296,13 +338,15 @@ proc counts*(db: Database): Counts =
 
 proc compactionPlan*(db: Database; seenBefore: int64;
     keep: openArray[ContentId]): seq[ContentRow] =
-  ## The contents last seen before `seenBefore` (Unix ns), except those in `keep`,
-  ## the oldest first: what compaction would remove. Nothing is removed here.
+  ## The contents last seen before `seenBefore` (Unix ns), and every bare content (no
+  ## edits, no treat) whenever it was seen, except those in `keep`, the oldest first:
+  ## what compaction would remove. Nothing is removed here.
   var spared = initHashSet[int64]()
   for id in keep:
     spared.incl int64(id)
   let st = db.prepare("SELECT " & ContentColumns & "0" & EditsColumns & ContentFrom &
-    "WHERE c.last_seen < ?1 ORDER BY c.last_seen, c.id")
+    "WHERE c.last_seen < ?1 OR (e.revision IS NULL AND t.changed_at IS NULL) " &
+    "ORDER BY c.last_seen, c.id")
   st.bindInt(1, seenBefore)
   while st.step():
     let row = contentAt(st)
@@ -311,13 +355,12 @@ proc compactionPlan*(db: Database; seenBefore: int64;
 
 # ------------------------------------------------------------- writing ---
 
-proc bumpSeq*(db: Database): ChangeSeq =
-  ## Used by `writing`; call it only inside a write transaction.
+proc bumpSeq(db: Database): ChangeSeq =
   db.exec "UPDATE meta SET int = int + 1 WHERE key = 'changeSeq'"
   let st = db.prepare("SELECT int FROM meta WHERE key = 'changeSeq'")
   if not st.step():
     raise newException(StoreError, "the records database has no changeSeq")
-  result = ChangeSeq(st.columnInt(0))
+  result = ChangeSeq(n: st.columnInt(0))
 
 template writing*(db: Database; seqName, body: untyped) =
   ## A write transaction: `seqName` (a `ChangeSeq`) is this transaction's number, one
@@ -343,7 +386,7 @@ proc upsertContent*(db: Database; ch: ChangeSeq; size: int64; quick: uint64;
     up.bindInt(1, int64(result))
     up.bindInt(2, now)
     up.bindInt(3, int64(traces))
-    up.bindInt(4, int64(ch))
+    up.bindInt(4, ch.n)
     discard up.step()
   else:
     let ins = db.prepare("INSERT INTO content(size, quick, full, traces, first_seen, " &
@@ -353,21 +396,28 @@ proc upsertContent*(db: Database; ch: ChangeSeq; size: int64; quick: uint64;
     if full.isSome: ins.bindInt(3, bits(full.get)) else: ins.bindNull(3)
     ins.bindInt(4, int64(traces))
     ins.bindInt(5, now)
-    ins.bindInt(6, int64(ch))
+    ins.bindInt(6, ch.n)
     discard ins.step()
     result = ContentId(db.lastInsertRowId)
 
-proc setFull*(db: Database; ch: ChangeSeq; id: ContentId;
-    full: uint64): Option[ContentId] =
-  ## Records the whole-file hash of a content. When another content already has the
-  ## same size, quick hash and full hash, nothing changes and that content's id is
-  ## returned: the two are one file's content, and the caller merges them.
-  let st = db.prepare("UPDATE content SET full = ?2, changed_seq = ?3 WHERE id = ?1")
+proc setFull*(db: Database; ch: ChangeSeq; id: ContentId; full: uint64): FullSet =
+  ## Records the whole-file hash of a content. A hash already set is never replaced by
+  ## a different one (`sfOtherHash`). When another content already has the same size,
+  ## quick hash and full hash, nothing changes and that content is returned in
+  ## `other` (`sfDuplicate`): the two are one file's content, and the caller merges.
+  let st = db.prepare("UPDATE content SET full = ?2, changed_seq = ?3 " &
+    "WHERE id = ?1 AND (full IS NULL OR full = ?2)")
   st.bindInt(1, int64(id))
   st.bindInt(2, bits(full))
-  st.bindInt(3, int64(ch))
+  st.bindInt(3, ch.n)
   try:
     discard st.step()
+    if db.changes > 0:
+      result = FullSet(outcome: sfSet)
+    else:
+      let there = db.prepare("SELECT 1 FROM content WHERE id = ?1")
+      there.bindInt(1, int64(id))
+      result = FullSet(outcome: if there.step(): sfOtherHash else: sfGone)
   except StoreError as e:
     if e.code != StoreConstraint:
       raise
@@ -376,7 +426,7 @@ proc setFull*(db: Database; ch: ChangeSeq; id: ContentId;
     other.bindInt(1, int64(id))
     other.bindInt(2, bits(full))
     if other.step():
-      result = some(ContentId(other.columnInt(0)))
+      result = FullSet(outcome: sfDuplicate, other: some(ContentId(other.columnInt(0))))
     else:
       raise
 
@@ -397,7 +447,7 @@ proc upsertSighting*(db: Database; ch: ChangeSeq; id: ContentId; path, name: str
     "changed_seq = ?3 WHERE id = ?1")
   up.bindInt(1, int64(id))
   up.bindInt(2, now)
-  up.bindInt(3, int64(ch))
+  up.bindInt(3, ch.n)
   discard up.step()
 
 proc touch*(db: Database; ch: ChangeSeq; ids: openArray[ContentId]; now: int64;
@@ -414,21 +464,17 @@ proc touch*(db: Database; ch: ChangeSeq; ids: openArray[ContentId]; now: int64;
     st.bindInt(3, if opened: 1 else: 0)
     discard st.step()
 
-proc dropIfBare(db: Database; id: ContentId): bool =
-  ## Removes the content when it has no edits and no treat; true when it did.
-  let st = db.prepare("DELETE FROM content WHERE id = ?1 AND NOT EXISTS(SELECT 1 " &
-    "FROM edits WHERE content_id = ?1) AND NOT EXISTS(SELECT 1 FROM treat " &
-    "WHERE content_id = ?1)")
-  st.bindInt(1, int64(id))
-  discard st.step()
-  result = db.changes > 0
-
 proc writeEdits*(db: Database; ch: ChangeSeq; id: ContentId; expected: int64;
     row: EditsRow): EditsWrite =
   ## Writes the edits of a content if the stored revision is `expected` (0: there is
   ## no row yet). On success the revision becomes `expected + 1` and is returned. On
   ## a conflict (another program wrote first) nothing changes and the stored row is
-  ## returned, never an exception. The content must exist (`StoreError` otherwise).
+  ## returned, never an exception. A content that does not exist is `ewGone`, for
+  ## `expected` 0 and above alike.
+  let there = db.prepare("SELECT 1 FROM content WHERE id = ?1")
+  there.bindInt(1, int64(id))
+  if not there.step():
+    return EditsWrite(outcome: ewGone)
   var changed = false
   if expected == 0:
     let st = db.prepare("INSERT INTO edits(content_id, revision, changed_at, killed, " &
@@ -468,34 +514,38 @@ proc writeEdits*(db: Database; ch: ChangeSeq; id: ContentId; expected: int64;
     discard st.step()
     changed = db.changes > 0
   if changed:
-    result = EditsWrite(written: true, revision: expected + 1)
+    result = EditsWrite(outcome: ewWritten, revision: expected + 1)
     let up = db.prepare("UPDATE content SET changed_seq = ?2 WHERE id = ?1")
     up.bindInt(1, int64(id))
-    up.bindInt(2, int64(ch))
+    up.bindInt(2, ch.n)
     discard up.step()
   else:
-    result = EditsWrite(stored: db.editsOf(id))
+    result = EditsWrite(outcome: ewConflict, stored: db.editsOf(id))
 
-proc deleteEdits*(db: Database; ch: ChangeSeq; id: ContentId): bool =
-  ## Removes the edits row of a content. A content left with no edits and no treat is
-  ## removed too, with its sightings, in the same transaction; true when it was.
+proc deleteEdits*(db: Database; ch: ChangeSeq; id: ContentId) =
+  ## Removes the edits row of a content. The content stays, even when it is left
+  ## with no edits and no treat (`removeBare` and `compactionPlan` take those).
   let st = db.prepare("DELETE FROM edits WHERE content_id = ?1")
   st.bindInt(1, int64(id))
   discard st.step()
-  result = db.dropIfBare(id)
+  if db.changes > 0:
+    let up = db.prepare("UPDATE content SET changed_seq = ?2 WHERE id = ?1")
+    up.bindInt(1, int64(id))
+    up.bindInt(2, ch.n)
+    discard up.step()
 
 proc setTreatPart*(db: Database; ch: ChangeSeq; id: ContentId; part: TreatPart;
-    value: Option[string]; now: int64): bool =
+    value: Option[string]; now: int64) =
   ## Sets one part of the treat row (none: automatic), making the row if need be.
-  ## A row whose parts are all automatic is removed, and then a content left with no
-  ## edits is removed too, with its sightings; true when the content was.
+  ## A row whose parts are all automatic is removed; the content stays either way.
+  ## The content must exist (`StoreError` otherwise).
   let make = db.prepare("INSERT INTO treat(content_id, changed_at) VALUES(?1, ?2) " &
     "ON CONFLICT(content_id) DO NOTHING")
   make.bindInt(1, int64(id))
   make.bindInt(2, now)
   discard make.step()
-  # the column name comes from the enum, never from the caller
-  let st = db.prepare("UPDATE treat SET " & $part & " = ?2, changed_at = ?3 " &
+  # the column name comes from a constant, never from the caller
+  let st = db.prepare("UPDATE treat SET " & TreatColumns[part] & " = ?2, changed_at = ?3 " &
     "WHERE content_id = ?1")
   st.bindInt(1, int64(id))
   if value.isSome: st.bindText(2, value.get) else: st.bindNull(2)
@@ -507,9 +557,8 @@ proc setTreatPart*(db: Database; ch: ChangeSeq; id: ContentId; part: TreatPart;
   discard empty.step()
   let up = db.prepare("UPDATE content SET changed_seq = ?2 WHERE id = ?1")
   up.bindInt(1, int64(id))
-  up.bindInt(2, int64(ch))
+  up.bindInt(2, ch.n)
   discard up.step()
-  result = db.dropIfBare(id)
 
 proc addApart*(db: Database; ch: ChangeSeq; path, name: string; size: int64;
     quick: Option[uint64]; modified, madeAt: int64; why, lists: string): int64 =
@@ -541,6 +590,21 @@ proc removeContents*(db: Database; ch: ChangeSeq; ids: openArray[ContentId]): in
     st.bindInt(1, int64(id))
     discard st.step()
     result += db.changes
+
+proc removeBare*(db: Database; ch: ChangeSeq; keep: openArray[ContentId]): int64 =
+  ## Removes every content with no edits and no treat (with its sightings), whenever
+  ## it was last seen, except those in `keep`; how many.
+  var spared = initHashSet[int64]()
+  for id in keep:
+    spared.incl int64(id)
+  var bare: seq[ContentId]
+  let st = db.prepare("SELECT c.id FROM content c WHERE NOT EXISTS(SELECT 1 FROM " &
+    "edits WHERE content_id = c.id) AND NOT EXISTS(SELECT 1 FROM treat " &
+    "WHERE content_id = c.id)")
+  while st.step():
+    if st.columnInt(0) notin spared:
+      bare.add ContentId(st.columnInt(0))
+  result = db.removeContents(ch, bare)
 
 # ------------------------------------------------------ edits as a row ---
 
