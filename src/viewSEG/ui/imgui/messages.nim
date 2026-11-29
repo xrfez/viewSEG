@@ -135,10 +135,15 @@ proc update(view: var LogView; log: MessageLog; hidden: set[Severity]) =
     if not hides(hidden, log[i].severity): view.rows.add first + i
 
 proc toggle(label, mark, help: string; on: bool; t: Theme; marks: var Marks): bool =
-  ## A small button that is drawn selected while `on`.
-  if on: igPushStyleColor_Vec4(ImGui_Col_Button.cint, vec4(t.roles[rlSelection]))
+  ## A small button that is drawn selected while `on`, as the display mode buttons are (the
+  ## selection colour, its text in the accent colour); off, its text is dimmed.
+  if on:
+    igPushStyleColor_Vec4(ImGui_Col_Button.cint, vec4(t.roles[rlSelection]))
+    igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlAccent]))
+  else:
+    igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
   result = igSmallButton(label.cstring)
-  if on: igPopStyleColor(1)
+  igPopStyleColor(if on: 2 else: 1)
   marks.mark(mark)
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
     igTextUnformatted(help.cstring, nil)
