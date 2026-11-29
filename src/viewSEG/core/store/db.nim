@@ -599,30 +599,18 @@ proc integrityCheck*(db: Database; limit = 100): seq[string] =
       result.add line
 
 when defined(windows):
-  proc createFileW(name: WideCString; access, share: uint32; security: pointer;
-    disposition, flags: uint32; template0: pointer): int {.importc: "CreateFileW", stdcall,
-    dynlib: "kernel32".}
-  proc closeHandle(h: int): int32 {.importc: "CloseHandle", stdcall, dynlib: "kernel32".}
+  from std/winlean import nil
 else:
   from std/posix import nil
 
-proc createNew(path: string): OSErrorCode =
-  ## Makes an empty file at `path` only if nothing is there (an exclusive create):
-  ## the system's error when the name is taken or the file cannot be made, else 0.
-  result = OSErrorCode(0)
+type Reserved = object
+  ## A file made by an exclusive create and held open while it is written, so that
+  ## no other file can take its identity (device and number) meanwhile.
+  id: tuple[device: DeviceId; file: FileId]
   when defined(windows):
-    let h = createFileW(newWideCString(path), 0x40000000'u32, 0, nil, 1, 0x80, nil)
-    if h == -1:
-      result = osLastError()
-    else:
-      discard closeHandle(h)
+    h: winlean.Handle
   else:
-    let fd = posix.open(path.cstring, posix.O_CREAT or posix.O_EXCL or posix.O_WRONLY,
-      posix.Mode(0o600))
-    if fd < 0:
-      result = osLastError()
-    else:
-      discard posix.close(fd)
+    fd: cint
 
 proc nameTaken(err: OSErrorCode): bool =
   when defined(windows):
@@ -630,23 +618,77 @@ proc nameTaken(err: OSErrorCode): bool =
   else:
     int32(err) == posix.EEXIST
 
+proc reserve(path: string): Reserved =
+  ## Makes an empty file at `path` only if nothing is there and holds it open. A
+  ## name that is taken raises with code 0, a file that cannot be made with
+  ## `StoreCantOpen`; both say the system's reason.
+  var err = OSErrorCode(0)
+  when defined(windows):
+    # shared, so that SQLite can write it and it can be removed while it is held
+    let h = winlean.createFileW(newWideCString(path), winlean.GENERIC_READ,
+      winlean.FILE_SHARE_READ or winlean.FILE_SHARE_WRITE or winlean.FILE_SHARE_DELETE,
+      nil, winlean.CREATE_NEW, winlean.FILE_ATTRIBUTE_NORMAL, 0)
+    var info = default(winlean.BY_HANDLE_FILE_INFORMATION)
+    if h == winlean.INVALID_HANDLE_VALUE:
+      err = osLastError()
+    elif winlean.getFileInformationByHandle(h, addr info) == 0:
+      err = osLastError()
+      discard winlean.closeHandle(h)
+      discard tryRemoveFile(path) # made just now
+    else:
+      # the identity as `getFileInfo` gives it
+      let index = uint64(cast[uint32](info.nFileIndexLow)) or
+        (uint64(cast[uint32](info.nFileIndexHigh)) shl 32)
+      result = Reserved(h: h, id: (DeviceId(info.dwVolumeSerialNumber), cast[FileId](index)))
+  else:
+    let fd = posix.open(path.cstring, posix.O_CREAT or posix.O_EXCL or posix.O_WRONLY or
+      posix.O_CLOEXEC, posix.Mode(0o600))
+    if fd < 0:
+      err = osLastError()
+    else:
+      try:
+        result = Reserved(fd: fd, id: getFileInfo(FileHandle(fd)).id)
+      except OSError as e:
+        err = OSErrorCode(e.errorCode)
+        discard posix.close(fd)
+        discard tryRemoveFile(path) # made just now
+  if err != OSErrorCode(0):
+    raise storeError(if nameTaken(err): 0 else: StoreCantOpen,
+      "backup: " & path & ": " & osErrorMsg(err))
+
+proc release(r: Reserved) =
+  when defined(windows):
+    discard winlean.closeHandle(r.h)
+  else:
+    discard posix.close(r.fd)
+
+proc removeIfHeld(r: Reserved; path: string) =
+  ## Removes `path` while it still names the held file: not when another file, or a
+  ## link, has taken the name since.
+  try:
+    let now = getFileInfo(path, followSymlink = false)
+    if now.kind == pcFile and now.id == r.id:
+      discard tryRemoveFile(path)
+  except OSError:
+    discard # nothing there any more
+
 proc backupTo*(db: Database; path: string) =
   ## Writes a compacted, consistent copy of the database to `path` (`VACUUM INTO`),
   ## even while other connections write. Refuses to overwrite an existing file: the
-  ## name is reserved with an exclusive create first, and on a failure only that
-  ## reserved file is removed, never one that was there before. A name that is taken
+  ## name is reserved with an exclusive create first and held open while the copy is
+  ## written; on a failure it is removed only while it still names that reserved
+  ## file, never a file that was there before or took its place. A name that is taken
   ## raises with code 0, a file that cannot be made with `StoreCantOpen`; both say
   ## the system's reason.
   if path.len == 0:
     raise storeError(StoreCantOpen, "backup: no file name")
-  let err = createNew(path)
-  if err != OSErrorCode(0):
-    raise storeError(if nameTaken(err): 0 else: StoreCantOpen,
-      "backup: " & path & ": " & osErrorMsg(err))
+  let held = reserve(path)
   try:
     let st = db.prepare("VACUUM INTO ?1")
     st.bindText(1, path)
     discard st.step()
   except StoreError:
-    discard tryRemoveFile(path) # ours: reserved above
+    held.removeIfHeld(path) # ours: reserved above
     raise
+  finally:
+    held.release()

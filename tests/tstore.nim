@@ -32,7 +32,8 @@
 ## rebuild fails, and with `foreign_key_check` removed "fk: a migration left a
 ## dangling row"; with `backupTo` removing its target unreserved, "backup: ..."; with
 ## the refusal of `backupTo` back to one message of code 0, "backup: ... exists
-## already"; with
+## already"; with its failure removing the name whatever file it names,
+## "backup_swap: a file that took the reserved name was removed"; with
 ## the regular-file check of `checkHeader` taken out, "fifo: open waited on a FIFO";
 ## with the mount comparison `>`, "network: the automount hid nfs4"; with the count of
 ## partly filled reads removed from the readers, "threads: no read overlapped".
@@ -141,6 +142,28 @@ proc fifoMain(a: FifoArg) {.thread.} =
     a.code[].store(-1)
   except StoreError as e:
     a.code[].store(e.code)
+  a.done[].store(true)
+
+type SwapArg = object
+  path, target: string
+  ready, go, done: ptr Atomic[bool]
+  code: ptr Atomic[int] ## the code of the backup's failure, -1 when it succeeded
+
+proc swapMain(a: SwapArg) {.thread.} =
+  ## Opens `path` read-only, waits for the word, then backs it up to `target`.
+  try:
+    let d = open(a.path, AppId, Steps, dmReadOnly, busyMs = 1500)
+    a.ready[].store(true)
+    while not a.go[].load:
+      sleep(1)
+    try:
+      d.backupTo(a.target)
+      a.code[].store(-1)
+    except StoreError as e:
+      a.code[].store(e.code)
+  except StoreError as e: # the open failed
+    a.code[].store(1000 + e.code)
+    a.ready[].store(true)
   a.done[].store(true)
 
 proc leaveEarly(d: Database) =
@@ -758,6 +781,42 @@ proc main*() =
       let ok = dir / "ok2.db"
       d.backupTo(ok)
       doAssert fileExists(ok) and getFileSize(ok) > 0
+
+    block backup_swap:
+      # a failed backup leaves a file that took the reserved name meanwhile: the copy
+      # waits on a lock of its source (a file of ours in the rollback journal) while
+      # another file is put in the reserved file's place
+      let src = dir / "swap-src.db"
+      block:
+        let h = rawOpen(src)
+        h.rawExec "PRAGMA application_id=" & $AppId & ";" & Steps[0] & Steps[1] &
+          "PRAGMA user_version=2;"
+        doAssert sqlite3_close_v2(h) == SQLITE_OK
+      let target = dir / "swap.db"
+      var ready, go, done: Atomic[bool]
+      var code: Atomic[int]
+      var t: Thread[SwapArg]
+      createThread(t, swapMain, SwapArg(path: src, target: target, ready: addr ready,
+        go: addr go, done: addr done, code: addr code))
+      while not ready.load:
+        sleep(1)
+      let lock = rawOpen(src)
+      lock.rawExec "BEGIN EXCLUSIVE"
+      go.store(true)
+      let start = epochTime()
+      while not fileExists(target) and not done.load and epochTime() - start < 5.0:
+        sleep(1)
+      let swapped = not done.load and fileExists(target)
+      if swapped:
+        removeFile(target)
+        writeFile(target, "theirs")
+      joinThread(t)
+      lock.rawExec "ROLLBACK"
+      doAssert sqlite3_close_v2(lock) == SQLITE_OK
+      doAssert swapped, "backup_swap: the backup did not wait on its source"
+      doAssert code.load == StoreBusy, "backup_swap: failed with code " & $code.load
+      doAssert fileExists(target) and readFile(target) == "theirs",
+        "backup_swap: a file that took the reserved name was removed"
 
     block network:
       let mounts = "overlay / overlay rw 0 0\n" &
