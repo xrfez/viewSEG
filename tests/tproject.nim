@@ -128,6 +128,15 @@ proc main*() =
       problems = @[]
       let got = readProject("(project (version 1) (id \"" & bad & "\"))", "project.nif", problems)
       doAssert got.id == "" and problems.len == 1, bad & ": " & $problems
+    # Two good ids: the first counts and the second is said. A malformed node is one problem.
+    problems = @[]
+    let twice = readProject("(project (version 1) (id \"" & a & "\") (id \"" & newProjectId() &
+      "\"))", "project.nif", problems)
+    doAssert twice.id == a and problems.len == 1, $problems
+    for odd in ["(id)", "(id 5)", "(id \"a\" \"b\")"]:
+      problems = @[]
+      let got = readProject("(project (version 1) " & odd & ")", "project.nif", problems)
+      doAssert got.id == "" and problems.len == 1, odd & ": " & $problems
 
   block shotLogs:
     # A log's map is kept with the project; the text itself is not in the document.

@@ -1981,6 +1981,7 @@ proc readProject*(doc: openArray[NifNode]; name: string; problems: var seq[strin
   result = ProjectDoc(version: 0)
   var choiceNode = NifNode(kind: nkTree, tag: "outputPattern")
   var sawChoice = false
+  var sawId = false
   var sawUnderlays = false
   var textChoiceNode = NifNode(kind: nkTree, tag: "outputText")
   var sawTextChoice = false
@@ -2003,10 +2004,14 @@ proc readProject*(doc: openArray[NifNode]; name: string; problems: var seq[strin
         r.integer(c, v)
         result.version = int(clamp(v, 0, high(int32)))
       of "id":
-        var s = ""
-        r.text(c, s)
-        if s.len == 32 and s.allCharsInSet({'0' .. '9', 'a' .. 'f'}): result.id = s
-        else: r.problem(c, "(id) needs 32 lower-case hexadecimal digits")
+        if sawId: r.problem(c, "(id) is given twice; the first counts.")
+        else:
+          sawId = true
+          if c.kids.len == 1 and c.kids[0].kind == nkString:
+            let s = c.kids[0].text
+            if s.len == 32 and s.allCharsInSet({'0' .. '9', 'a' .. 'f'}): result.id = s
+            else: r.problem(c, "(id) needs 32 lower-case hexadecimal digits")
+          else: r.problem(c, "(id) needs a string")
       of "name": r.text(c, result.name)
       of "created": r.time(c, result.created)
       of "data": r.folders(c, result)
