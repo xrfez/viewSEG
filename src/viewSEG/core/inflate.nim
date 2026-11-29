@@ -48,6 +48,8 @@ type
 const
   FastBits = 10
   MaxBits = 15
+  CarefulRun = 32      ## symbols decoded carefully after the fast loop first made no progress
+  CarefulMax = 4096    ## the most, the run doubling each time it makes none again
   KindMask = 0x300'u32 ## in a `wide` entry: what the first-level code is
   KindLiteral = 0x100'u32
   KindLength = 0x200'u32
@@ -285,10 +287,11 @@ proc copyMatch(dp: ptr UncheckedArray[byte]; op, d, n: int) {.inline.} =
     inc i
 
 proc fastCodes(src: openArray[byte]; rd: var Reader; dst: var openArray[byte]; o: var int;
-    lit, dist: Huff) =
+    lit, dist: Huff) {.noinline.} =
   ## Decodes symbols while 8 input bytes and 258 bytes of room remain, so that no step
-  ## needs a bounds check: one refill gives at least 56 bits, a step takes at most
-  ## 15 + 5 + 15 + 13 = 48 of them and writes at most 258 bytes. It handles only a
+  ## needs a bounds check: one refill gives at least 56 bits, and a step takes at most
+  ## 10 + 5 + 10 + 13 = 38 of them (only codes of `FastBits` bits or fewer are in the
+  ## `wide` tables) and writes at most 258 bytes. It handles only a
   ## literal or a valid match whose codes are in the first-level tables. For anything
   ## else (end of block, a long code, an invalid symbol or distance, a distance before
   ## the start) it stops with `rd` and `o` just before that symbol, and the careful loop
@@ -316,7 +319,7 @@ proc fastCodes(src: openArray[byte]; rd: var Reader; dst: var openArray[byte]; o
     cnt += adv * 8
     var e = lit.wide[int(buf and Mask)]
     if (e and KindMask) == KindLiteral:
-      # up to three literals on one refill: 3 * 15 bits fit in the 56
+      # up to three literals on one refill: 3 * 10 bits fit in the 56
       dp[op] = (e shr 16).byte
       inc op
       let l = int(e and 15)
@@ -336,7 +339,7 @@ proc fastCodes(src: openArray[byte]; rd: var Reader; dst: var openArray[byte]; o
           let l = int(e and 15)
           buf = buf shr l
           cnt -= l
-      continue # a refill before the next symbol: a match needs up to 48 bits
+      continue # a refill before the next symbol: a match needs up to 38 bits
     if (e and KindMask) != KindLength:
       break
     var b = buf shr (e and 15)
@@ -367,8 +370,21 @@ proc fastCodes(src: openArray[byte]; rd: var Reader; dst: var openArray[byte]; o
 proc inflateCodes(src: openArray[byte]; rd: var Reader; dst: var openArray[byte]; o: var int;
     lit, dist: Huff): InflateStatus =
   ## The symbols of one Huffman-coded block, to its end-of-block symbol.
+  var careful = 0 # symbols still to be decoded before the fast loop is tried again
+  var run = CarefulRun
   while true:
-    fastCodes(src, rd, dst, o, lit, dist)
+    if careful > 0:
+      dec careful
+    else:
+      let before = o
+      fastCodes(src, rd, dst, o, lit, dist)
+      if o == before:
+        # no progress (long codes, or the ends of the data): do not pay for the
+        # fast loop on each of the next symbols; wait longer each time it fails again
+        careful = run
+        run = min(run * 2, CarefulMax)
+      else:
+        run = CarefulRun
     rd.refill(src)
     var sym = lit.decodeSym(rd)
     if sym < 0:

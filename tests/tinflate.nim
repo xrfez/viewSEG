@@ -15,7 +15,9 @@
 ## A differential test sets the decoder against `utils/inflateref`, a frozen copy of the
 ## byte-at-a-time decoder: streams of every block type over random, repetitive, text-like
 ## and long-run data, then damaged, cut and random streams, into buffers smaller, equal
-## and larger than the true size and filled with a pattern, as zlib and as raw deflate.
+## and larger than the true size and filled with a pattern, as zlib and as raw deflate,
+## input and output in allocations of exactly their size (the address sanitizer task
+## then sees a read or write past either).
 ## Status, both counts and every byte of the buffer (and of the guard behind it) must be
 ## equal. `-d:inflateDiffInputs=N` runs N inputs (the suite runs a few seconds' worth).
 ##
@@ -178,20 +180,28 @@ proc makeStream(rng: var Lcg; data: var seq[byte]): seq[byte] =
         rng.next() mod 4), final)
   result = w.finish()
 
-proc filled(size, seed: int): seq[byte] =
-  result = newSeq[byte](size + Guard)
+proc filled(size, seed: int; guard: int): seq[byte] =
+  ## `newSeq` allocates exactly `size + guard` bytes (no spare capacity), so that the
+  ## address sanitizer sees a read or write one byte past it when `guard` is 0.
+  result = newSeq[byte](size + guard)
   for i in 0 ..< result.len:
     result[i] = byte((i * 131 + seed) and 0xFF)
 
 proc sameResults(z: openArray[byte]; size, seed: int; raw: bool): InflateStatus =
-  ## Both decoders on `z` into buffers of `size` (and `Guard` bytes behind them), the same
-  ## pattern in each: everything must come out equal.
-  var a = filled(size, seed)
-  var b = filled(size, seed)
-  let ra = if raw: inflateRawInto(z, a.toOpenArray(0, size - 1))
-    else: inflateInto(z, a.toOpenArray(0, size - 1))
-  let rb = if raw: inflateref.inflateRawInto(z, b.toOpenArray(0, size - 1))
-    else: inflateref.inflateInto(z, b.toOpenArray(0, size - 1))
+  ## Both decoders on `z` into buffers of `size` (a third of the time with `Guard`
+  ## bytes behind them, otherwise exactly `size`), the same pattern in each:
+  ## everything must come out equal. The input is copied into an allocation of exactly
+  ## its length first, so that a read past it is not hidden by spare capacity.
+  var zs = newSeq[byte](z.len)
+  for i in 0 ..< z.len:
+    zs[i] = z[i]
+  let guard = if seed mod 3 == 0: Guard else: 0
+  var a = filled(size, seed, guard)
+  var b = filled(size, seed, guard)
+  let ra = if raw: inflateRawInto(zs, a.toOpenArray(0, size - 1))
+    else: inflateInto(zs, a.toOpenArray(0, size - 1))
+  let rb = if raw: inflateref.inflateRawInto(zs, b.toOpenArray(0, size - 1))
+    else: inflateref.inflateInto(zs, b.toOpenArray(0, size - 1))
   doAssert ord(ra.status) == ord(rb.status) and ra.written == rb.written and
     ra.used == rb.used, "raw " & $raw & " size " & $size & ": " & $ra & " against " & $rb
   doAssert a == b, "raw " & $raw & " size " & $size & " status " & $ra.status &
