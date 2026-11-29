@@ -40,6 +40,13 @@ type
   BreakState* = enum
     bkComputing, bkDone, bkFailed
 
+  SkipReason* = enum
+    ## Why the picker left a trace of the record out (it has no pick, and no bars).
+    srNone = ""                          ## it was picked (a pick may still be none)
+    srKilled = "killed"                  ## the trace is killed
+    srInterval = "other sample interval" ## its interval is not the record's
+    srUnreadable = "unreadable"          ## its samples could not be decoded or read
+
   GuideState* = enum
     ## Whether the picks shown were guided by the model shown (`shownBreaks` in the state
     ## shows another model's picks while those of the one asked for are made, or could not be).
@@ -64,6 +71,9 @@ type
     pickMs*: seq[float64]     ## per trace of the record; NaN for no pick
     modelMs*: seq[float64]    ## per trace of the record; NaN where the model gives none
     confidence*: seq[float64] ## of each pick, 0 .. 1
+    skipped*: seq[SkipReason]
+      ## per trace of the record: why the picker left it out, as the job saw it; empty when
+      ## none was (`srNone` for a trace it picked or looked at)
     shiftMs*: seq[float64]
       ## per trace: what to add to its times (they are on its own time axis)
       ## for the plot's, which draws every trace from the layout's first time

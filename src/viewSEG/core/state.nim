@@ -3147,7 +3147,7 @@ func joinedOf*(state: AppState; session: SessionId): int =
     if state.joins[i].session == session: return i
   -1
 
-func geometryUnitsOf(state: AppState; i: int): GeometryUnits =
+func geometryUnitsOf*(state: AppState; i: int): GeometryUnits =
   ## Whether the offsets and the coordinates of open file `sessions[i]` are lengths of one
   ## unit, so its geometry can be checked (`core/geometryqc`): the units its join confirmed
   ## (the survey's when the join replaced the coordinates and the offsets with them),
@@ -3162,6 +3162,18 @@ func geometryUnitsOf(state: AppState; i: int): GeometryUnits =
       geometryUnits(u, u)
     else: geometryUnits(units.file, offsetUnitOf(s.crs))
   else: geometryUnits(headerUnitOf(s.crs), offsetUnitOf(s.crs))
+
+func offsetUnitInForce*(state: AppState; i: int): SurveyUnit =
+  ## The unit of the offsets of open file `sessions[i]` as its keys hold them: the file's own
+  ## (its header's measurement system), or the survey's (else the import's) when the join
+  ## replaced the offsets with ones from the survey's positions.
+  let s = state.sessions[i]
+  let joined = state.joinedOf(s.id)
+  if joined >= 0 and state.joins[joined].units.file != suNotGiven and
+      state.joins[joined].plan.replace:
+    template units: untyped = state.joins[joined].units
+    result = if units.survey in {suMetres, suFeet, suUsFeet}: units.survey else: units.file
+  else: result = offsetUnitOf(s.crs)
 
 func stationsOf(state: AppState; i: int): ref SurveyGeometry =
   ## The stations open file `sessions[i]` is joined with: its join's, else the project's
@@ -10397,7 +10409,7 @@ func surveyLengthUnit(state: AppState): SurveyUnit =
         unitOf(l.gridUnit).lengthUnitKnown:
       result = unitOf(l.gridUnit)
 
-func breakOffsetUnit*(state: AppState; k: int): SurveyUnit =
+func breakOffsetUnit*(state: AppState; k: int; shown: FirstBreaks): SurveyUnit =
   ## The unit of the offsets the first-break model of the record panel `panels[k]` shows
   ## was fitted on, as a label (nothing is converted): the survey's when the offsets are the
   ## distance between its positions, else the file's (the import's when the
@@ -10406,11 +10418,15 @@ func breakOffsetUnit*(state: AppState; k: int): SurveyUnit =
   result = state.fileOffsetUnit(k)
   if result == suNotGiven: result = state.surveyLengthUnit
   # offsets taken from the survey's positions are in the survey's unit
-  if state.shownBreaks(k).fromPositions > 0:
+  if shown.fromPositions > 0:
     let src = state.panels[k].layers[0].source
     let joined = if src.kind == lsRecord: state.joinedOf(src.file) else: -1
     if joined >= 0 and state.joins[joined].units.survey.lengthUnitKnown:
       result = state.joins[joined].units.survey
+
+func breakOffsetUnit*(state: AppState; k: int): SurveyUnit =
+  ## `breakOffsetUnit` of the result the panel shows now.
+  state.breakOffsetUnit(k, state.shownBreaks(k))
 
 func breakUnitFromSurvey*(state: AppState; k: int): bool =
   ## Whether `breakOffsetUnit` is the project's survey's because the file names none.

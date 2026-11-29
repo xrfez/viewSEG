@@ -42,13 +42,14 @@ import asserts # before imguin: Nim keys its cache of imguin's C++ objects on th
 import sdl3_nim
 import imguin/[cimgui, impl_sdl3, impl_opengl]
 import imguin/glad/gl
-import ../../core/[filesystem, geometry, leapfile, ofile, readout, screens, state, watchdog]
+import ../../core/[filesystem, geometry, leapfile, ofile, pickstrip, readout, screens, state, watchdog]
 from ../../core/vibfolderqc import FolderRow
 from ../../core/editmarks import shiftWords
 import ../../platform/[paths, trayguard, trayhost]
 import ../../remote/control
 import curveplot as curveplotui
-import ../../view/[jobstatus, missingwords, outputwords, qualitywords, vibfolderwords]
+import ../../view/[breakbars, breakpaint, jobstatus, missingwords, outputwords, plotink,
+  qualitywords, vibfolderwords]
 import aboutbox, agentshot, auxmarkmenu, chrome, clearshotlog, clearsurvey, dpi, filelist, fonts,
     frames,
     genpreview,
@@ -2001,6 +2002,51 @@ proc shoot(ui: var Ui; target: string): Shot =
     pixels = readRegion(fh.int, x0, y0, w, h)
   Shot(pixels: move pixels, width: w, height: h)
 
+proc shootStrip(ui: var Ui; panel: PanelId; ask: StripAsk; breaks: FirstBreaks;
+    region: var PixelRect): Shot =
+  ## The part `ask` covers of the plot image of `panel` (the Seismic window's, or the Aux
+  ## window's: the one `plot` and `aux plot` take, pixels that are the data at the panel's
+  ## view) with the first-break marks painted onto it (`view/breakpaint`), in plot time as the
+  ## overlay draws them. `region` is where it lies in the image. Not a part of the window's
+  ## frame, so another window over the plot, or the plot in a window of its own, changes nothing.
+  let main = panel == MainPanel
+  let k = ui.core.findPanel(panel)
+  let aux = ui.core.auxIndex
+  let window = if main: "Seismic" else: "Aux"
+  if k < 0 or ui.core.panels[k].layers.len == 0 or (not main and (aux < 0 or aux != k)):
+    return Shot(error: "no window shows panel " & $int(panel))
+  template tp: untyped = (if main: ui.trace else: ui.auxTrace)
+  if not tp.plotShown:
+    return Shot(error: "the " & window & " window shows no picture of traces now")
+  var (pixels, w, h) = tp.plotImage
+  if w <= 1 or h <= 1 or pixels.len != w * h:
+    return Shot(error: "the " & window & " window leaves its plot no room (" & $w & " x " & $h &
+      " pixels): make the window larger")
+  let layer = ui.core.panels[k].layers[0]
+  let view = tp.drawnView
+  if view.screenSize(layer.display.turn) != (w, h):
+    return Shot(error: "the plot's image (" & $w & " x " & $h & " pixels) is not the size of " &
+      "the view it was drawn for: ask again once the window has been drawn")
+  let plot = Rect(pos: vec2(0, 0), size: vec2(float32(w), float32(h)))
+  region = stripRect(view, layer.display.turn, plot, ask)
+  if region.isEmpty:
+    return Shot(error: "the strip lies outside what the plot shows now (positions " &
+      $ask.firstPos & " to " & $ask.lastPos & ", " & $ask.loMs & " to " & $ask.hiMs &
+      " ms): change its view (command view) to show it")
+  let ink = plotInk(ui.theme, layer.display)
+  # the overlay's scale (the font's, as `drawBreakMarks` takes it) in the image's pixels
+  let scale = max(1'f32, igGetFontSize() / 15) * igGetIO_Nil().DisplayFramebufferScale.x
+  let g = breakGeometry(breaks, ui.core.panels[k].shown, ui.core.panels[k].layout, view,
+    layer.display.turn, plot, layer.display.breakSize, scale, layer.display.breakShowWeak,
+    ui.core.editsOf(k), ui.core.cachedEffective(k).killed)
+  pixels.paintMarks(w, h, g, layer.display.breakSize, scale, layer.display.breakShowPicks,
+    layer.display.breakShowModel, ink.breakPick, ink.breakModel)
+  var cut = newSeq[Rgba](region.w * region.h)
+  for y in 0 ..< region.h:
+    for x in 0 ..< region.w:
+      cut[y * region.w + x] = pixels[(region.y + y) * w + region.x + x]
+  Shot(pixels: cut, width: region.w, height: region.h)
+
 proc screenshot*(frame: FrameInfo; target: string): Shot =
   ## What an agent's screenshot of `target` gets, as this frame drew it (tests).
   frame.ui[].shoot(target)
@@ -2033,8 +2079,14 @@ proc frontendOf(ui: ptr Ui; minimized: bool): Frontend =
   if minimized:
     result.shoot = proc (target: string): Shot =
       Shot(error: "the window is minimized")
+    result.shootStrip = proc (panel: PanelId; ask: StripAsk; breaks: FirstBreaks;
+        region: var PixelRect): Shot =
+      Shot(error: "the window is minimized")
   else:
     result.shoot = proc (target: string): Shot = ui[].shoot(target)
+    result.shootStrip = proc (panel: PanelId; ask: StripAsk; breaks: FirstBreaks;
+        region: var PixelRect): Shot =
+      ui[].shootStrip(panel, ask, breaks, region)
 
 proc frontend*(frame: FrameInfo): Frontend =
   ## What agent control gets of this frontend, as this frame drew it (tests).

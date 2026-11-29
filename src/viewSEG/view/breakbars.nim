@@ -22,7 +22,9 @@
 ##   `faint`.
 
 import std/[algorithm, math]
-import ../core/[edits, firstbreaks, geometry, orientation, panels, viewport]
+import ../core/[edits, firstbreaks, geometry, orientation, panels, pickstrip, viewport]
+
+export pickstrip.screenOf
 
 const
   LineBelow* = 3.0     ## pixels a trace, under which the marks are lines
@@ -89,14 +91,6 @@ func at*(s: ScreenAxis; a, b: float32): Vec2 {.inline.} =
   if s == saX: Vec2(x: a, y: b) else: Vec2(x: b, y: a)
 
 func other*(s: ScreenAxis): ScreenAxis {.inline.} = (if s == saX: saY else: saX)
-
-func screenOf*(view: Viewport; m: Turn; plot: Rect; axis: Axis; value: float64): float32 =
-  ## Where `value` (a position, or ms) lies on the screen along `axis`'s screen axis.
-  let s = m.along[axis]
-  let span = if axis == axTraces: view.traces else: view.timeMs
-  let extent = plot.size.along(s)
-  let d = float32((value - span.lo) * float64(extent) / max(span.hi - span.lo, 1e-9))
-  if m.reversed[axis]: plot.pos.along(s) + extent - d else: plot.pos.along(s) + d
 
 func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
     view: Viewport; m: Turn; plot: Rect; size = bzMedium; ui = 1'f32;

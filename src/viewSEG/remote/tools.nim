@@ -24,15 +24,15 @@
 
 import std/[algorithm, base64, json, math, monotimes, os, sets, strutils, tables, times]
 import parseSEG
-import ../core/[explain, firstbreaks, geometry, join, log, optiondocs, properties,
+import ../core/[explain, firstbreaks, geometry, join, log, optiondocs, pickstrip, properties,
   reportdocs, rulewords, shortcuts, state, traceorder, tracerules, treatas, units, versions]
-import protocol, schema
+import protocol, schema, agenttables
 
 const
   ToolNames* = ["command", "state", "headers", "screenshot", "wait"]
   StateParts* = ["program", "fileList", "files", "panels", "selection", "map", "jobs",
     "messages", "survey", "headers", "memory", "spectra", "displayPresets", "plots", "project",
-    "properties", "compare", "vendorMaps", "quality", "missing"]
+    "properties", "compare", "vendorMaps", "quality", "missing", "picks", "geometry"]
   ShotTargets* = ["window", "plot", "seismic", "aux", "aux plot", "map", "files", "records",
     "headers", "messages",
     "jobs", "toolbar", "statusbar", "spectrum", "fft", "compare"]
@@ -94,6 +94,12 @@ type
     showView*: proc (panel: PanelId; view: Viewport): bool {.closure.}
       ## shows `view` in `panel`'s plot, as a pan or zoom of the user's would;
       ## false when the frontend has no plot for it
+    shootStrip*: proc (panel: PanelId; ask: StripAsk; breaks: FirstBreaks;
+        region: var PixelRect): Shot {.closure.}
+      ## the pixels of the part of `panel`'s plot image (as `plot` takes it) that `ask`
+      ## covers, with the first-break marks of `breaks` (the result the panel shows) painted
+      ## on them, and where it lies in that image;
+      ## an `error` when the plot is not drawn or the part is outside what it shows
     showMapView*: proc (view: MapView): bool {.closure.}
       ## shows `view` in the map, as a pan or zoom of the user's would; false
       ## when the frontend has no map
@@ -106,6 +112,11 @@ proc toolList*(): string =
   for t in ShotTargets: shotEnum.add newJString(t)
   var parts = newJArray()
   for p in StateParts: parts.add newJString(p)
+  var allFilters = newJArray()
+  for f in PickRows:
+    allFilters.add newJString(f)
+  for f in GeometryRows:
+    if f != "all": allFilters.add newJString(f)
   let tools = %*[
     {"name": "command",
      "description": "Do one thing the windows do: open or list files, show a file, a " &
@@ -152,8 +163,13 @@ proc toolList*(): string =
        "command \"list file memory\" reads it again), and the named display presets " &
        "(displayPresets: each one's name and display; each panel's displayPreset names the " &
         "one it shows, \"\" for none). The compare window (compare: slot A, slot B, " &
-        "the correlation table, and why a difference is not shown). All parts unless some " &
-        "are named.",
+        "the correlation table, and why a difference is not shown). `picks` and `geometry` are " &
+        "tables of numbers for the record a panel shows, a row per trace (columns, then rows; " &
+        "`total`, `offset`, `rows` page them; `only` picks the rows): the first-break picks " &
+        "with the model's time, the residual and the flags, and the stations, positions and " &
+        "offsets with the header position's distance from the survey's; each with a " &
+        "`summary`, and a sentence in place of rows when there are none to give. All parts " &
+        "unless some are named; the tables give their rows only when named.",
      "inputSchema": {"type": "object", "properties": {
        "parts": {"type": "array", "items": {"type": "string", "enum": parts},
          "description": "the parts to give; all when not given"},
@@ -163,7 +179,18 @@ proc toolList*(): string =
          "description": "only the messages from this serial on"},
        "limit": {"type": "integer", "minimum": 1, "maximum": MaxListed,
          "description": "the longest list given: files listed, positions, selected " &
-           "traces and points, edits (default " & $DefaultListed & ")"}},
+           "traces and points, edits (default " & $DefaultListed & ")"},
+       "panel": {"type": "integer", "minimum": 1,
+         "description": "for `picks` and `geometry`: the panel whose record they are of " &
+           "(default 1)"},
+       "offset": {"type": "integer", "minimum": 0,
+         "description": "for `picks` and `geometry`: the first row of the page (default 0)"},
+       "rows": {"type": "integer", "minimum": 1, "maximum": MaxRows,
+         "description": "for `picks` and `geometry`: the rows in a page (default " &
+           $DefaultRows & ", at most " & $MaxRows & "); `total` says how many there are"},
+       "only": {"type": "string", "enum": allFilters,
+         "description": "for `picks`: all, picked, unpicked, offModel, offNeighbours, " &
+           "flagged; for `geometry`: all, disagree, noPosition, notJudged (default all)"}},
        "additionalProperties": false}},
     {"name": "headers",
      "description": "One trace's keys (geometry, stations, offset, status) and every " &
@@ -194,7 +221,22 @@ proc toolList*(): string =
            "\"new plot 3\" analysis window 3 (New plot)"},
        "maxSize": {"type": "integer", "minimum": 64, "maximum": MaxShotSide,
          "description": "the longest side in pixels; larger pictures are scaled down " &
-           "(default " & $DefaultShotSide & ")"}},
+           "(default " & $DefaultShotSide & ", with `strip` 800)"},
+       "strip": {"type": "object",
+         "description": "instead of a window: the Seismic window's plot cut to the strip " &
+           "around the first-break picks (the overlay must be on), marks drawn: the traces " &
+           "that have a pick (those within `traces`) and the time from the earliest pick " &
+           "less `windowMs` to the latest plus `windowMs`; the part of that the plot shows",
+         "properties": {
+           "panel": {"type": "integer", "minimum": 1,
+             "description": "the panel (default 1, the Seismic window)"},
+           "traces": {"type": "array", "items": {"type": "integer", "minimum": 0},
+             "minItems": 2, "maxItems": 2,
+             "description": "[first, last]: survey-wide trace ids, as `picks` gives them " &
+               "(default every trace with a pick)"},
+           "windowMs": {"type": "number", "minimum": 0, "maximum": 5000,
+             "description": "the time shown either side of the picks (default 100 ms)"}},
+         "additionalProperties": false}},
        "additionalProperties": false}},
     {"name": "wait",
      "description": "Waits until no job runs or waits, every panel's picture is " &
@@ -221,12 +263,12 @@ func isShotTarget*(t: string): bool =
       return true
   false
 
-proc args(text: string; n: var JsonNode): string =
+proc args*(text: string; n: var JsonNode): string =
   ## Parses a call's arguments into `n`; "" when they are a JSON object.
   result = parseBounded(text, n)
   if result.len == 0 and n.kind != JObject: result = "the arguments are an object"
 
-proc intArg(n: JsonNode; key: string; default, lo, hi: int; problems: var seq[string]): int =
+proc intArg*(n: JsonNode; key: string; default, lo, hi: int; problems: var seq[string]): int =
   ## The integer `n[key]` within `lo .. hi`, `default` when not given.
   result = default
   let v = n.getOrDefault(key)
@@ -235,7 +277,7 @@ proc intArg(n: JsonNode; key: string; default, lo, hi: int; problems: var seq[st
     elif v.num < lo or v.num > hi: problems.add key & ": from " & $lo & " to " & $hi
     else: result = int(v.num)
 
-proc refused(problems: openArray[string]): string =
+proc refused*(problems: openArray[string]): string =
   textResult("refused: " & problems.join("; "), isError = true)
 
 func clipped(xs: openArray[int]; limit: int): JsonNode =
@@ -1218,8 +1260,25 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   let count = intArg(n, "messages", DefaultMessages, 0, MaxMessages, problems)
   let since = intArg(n, "since", 0, 0, int.high, problems)
   let limit = intArg(n, "limit", DefaultListed, 1, MaxListed, problems)
+  var table = TableAsk(panel: intArg(n, "panel", 1, 1, int.high, problems),
+    page: Page(offset: intArg(n, "offset", 0, 0, int.high, problems),
+      limit: intArg(n, "rows", DefaultRows, 1, MaxRows, problems)))
+  let only = n.getOrDefault("only")
+  if only != nil:
+    if only.kind != JString or (only.str notin PickRows and only.str notin GeometryRows):
+      problems.add "only: one of " & PickRows.join(", ") & " (picks) or " &
+        GeometryRows.join(", ") & " (geometry)"
+    else: table.only = only.str
+  if table.only.len > 0 and parts == nil:
+    problems.add "only: name the part it is for in `parts` (picks or geometry)"
+  if table.only.len > 0:
+    if parts != nil and "picks" in wanted and table.only notin PickRows:
+      problems.add "only \"" & table.only & "\" is not for picks: " & PickRows.join(", ")
+    if parts != nil and "geometry" in wanted and table.only notin GeometryRows:
+      problems.add "only \"" & table.only & "\" is not for geometry: " &
+        GeometryRows.join(", ")
   for key, _ in n.pairs:
-    if key notin ["parts", "messages", "since", "limit"]:
+    if key notin ["parts", "messages", "since", "limit", "panel", "offset", "rows", "only"]:
       problems.add "no argument " & escapeJson(key.substr(0, 79))
   if problems.len > 0: return refused(problems)
   var r = newJObject()
@@ -1307,6 +1366,9 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   if "project" in wanted: r["project"] = state.projectJson(limit)
   if "compare" in wanted: r["compare"] = state.compareJson
   if "vendorMaps" in wanted: r["vendorMaps"] = state.vendorMapsJson
+  if parts == nil: table.page.limit = 0 # all parts: the summaries; the rows when named
+  if "picks" in wanted: r["picks"] = state.picksPart(table)
+  if "geometry" in wanted: r["geometry"] = state.geometryPart(table)
   if "memory" in wanted:
     let m = state.memoryList
     var files = newJArray()

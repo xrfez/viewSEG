@@ -25,7 +25,7 @@
 
 import std/[json, monotimes, os, strutils, tables, times]
 import ../core/state
-import protocol, server, tools
+import protocol, server, strips, tools
 
 export Frontend, PlotAxes, PngEncoder, Shot, ShotTargets, ToolNames
 
@@ -287,7 +287,8 @@ proc serve*(c: var AgentControl; state: var AppState; fe: Frontend; now = getMon
     of "screenshot":
       shot = true
       var picture: Picture
-      let refusal = screenshot(fe, call.arguments, picture)
+      let refusal = if hasStrip(call.arguments): state.stripShot(fe, call.arguments, picture)
+                    else: screenshot(fe, call.arguments, picture)
       if refusal.len > 0: c.respond(state, call, refusal, written)
       else: c.server.answerPicture(call.serial, move picture)
     of "wait":
