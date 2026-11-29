@@ -530,6 +530,13 @@ proc walk(d: var Dec; data: openArray[byte]): JpegStatus =
 
 # ------------------------------------------------------------------ bit reader
 
+# The bit reader and the block decoder run without the compiler's overflow and bounds
+# checks. `refill` leaves at least 57 bits, `readCoefBlock` asks for one when fewer
+# than 32 remain, a symbol takes at most 16 and a value at most 15 of them; every table
+# index is masked or tested (`idx < nvals`, `k <= 63`); the sums are of values below
+# 2^40. The tests run these procs with the checks on, in the debug build.
+{.push overflowChecks: off, boundChecks: off.}
+
 proc refill(r: var BitReader; data: openArray[byte]) =
   while r.cnt <= 56:
     var b = 0
@@ -593,6 +600,8 @@ proc receiveExtend(r: var BitReader; n: int): int {.inline.} =
     let v = int((r.bits shr (r.cnt - n)) and ((1'u64 shl n) - 1))
     r.cnt -= n
     result = if v < (1 shl (n - 1)): v - (1 shl n) + 1 else: v
+
+{.pop.}
 
 type RestartStep = enum rsOk, rsEnded, rsBad
 
@@ -759,6 +768,8 @@ proc idct(coef: var array[64, int32]; dst: var openArray[byte]; base, stride: in
 
 # ------------------------------------------------------------------ one block
 
+{.push overflowChecks: off, boundChecks: off.}
+
 proc readCoefBlock(r: var BitReader; data: openArray[byte]; dcT, acT: Huff;
     q: array[64, uint16]; pred: var int; coef: var array[64, int32]): int =
   ## Decodes one block's coefficients, dequantised, into `coef` (natural order).
@@ -795,6 +806,8 @@ proc readCoefBlock(r: var BitReader; data: openArray[byte]; dcT, acT: Huff;
       coef[int(Zigzag[k])] = int32(clamp(v * int(q[k]), -Lim, Lim))
       result = k
       inc k
+
+{.pop.}
 
 # ------------------------------------------------------------------ the scan
 

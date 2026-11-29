@@ -17,11 +17,13 @@
 ## whose decoded MCUs equal the full decode and whose rest is the fill value.
 ## Every decode runs with a guard of bytes after the buffer, checked each time.
 ##
-## Seen to fail: with the +128 level shift of the IDCT taken out every fixture
-## differed by 128; with the chroma row of `upsampleRow` dropped the subsampled
-## fixtures failed ("stored ... differs"); with the restart check of the scan
-## accepting any marker, "restart out of order" returned jsOk; with the Adobe
-## inversion left out of `cmykToRgb` the CMYK fixtures differed by up to 255.
+## Seen to fail (each by breaking the decoder, running this file, restoring it): the
+## +128 level shift of one IDCT output changed to +127 ("rgb differs by 3"); the
+## restart check accepting any restart marker ("restart out of order" returned
+## jsOk); the Adobe inversion left out of the CMYK to RGB conversion ("rgb differs
+## by 208"); the check for reading past the data removed (a cut stream returned
+## jsOk); the sample limit removed from the frame header (the 65535 x 65535 stream
+## was accepted); 2:1 chroma upsampling replaced by an empty row ("stored differs").
 
 import std/[os, strutils, times]
 import viewSEG/core/jpegread
