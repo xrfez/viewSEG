@@ -33,7 +33,8 @@
 ## file beside its -wal opened"; with every -journal judged to hold pages, the file
 ## left by a crash in `claim` is refused ("own_crash_windows: mid id"), and with none,
 ## "... an empty or missing file beside its -journal opened"; with `judgeOpened`
-## taking id 0 or ignoring side files, "foreign_matrix: opened ..."; with
+## taking id 0 or ignoring side files, "foreign_matrix: opened ...", and with it
+## judging emptiness by SQLite's size, "... a main file of one byte ... was opened"; with
 ## files not listed when opened, "store_files: not known", and taken off the list at
 ## a close that leaves a statement, "store_files: a zombie's file was forgotten"; with
 ## the switch to the write-ahead log not tried again while busy, "wal_switch_waits:
@@ -632,6 +633,23 @@ proc main*() =
                   (if e == nil: "opened" else: "touched")
               elif mode == dmReadWrite:
                 doAssert e == nil, "foreign_matrix: " & label & " refused: " & e.msg
+      # a main file of one byte is not empty (SQLite's own size of it is 0): refused
+      # as not a database, alone and beside a -journal with pages
+      for withJournal in [false, true]:
+        inc n
+        let made = dir / ("mx" & $n)
+        createDir(made)
+        let p = made / "f.db"
+        writeFile(p, "x")
+        if withJournal:
+          writeFile(p & "-journal", journalBytes)
+        for m in [dmReadWrite, dmReadOnly]:
+          let mode = m
+          let before = folderSnapshot(made)
+          let e = raisesStore(proc () = discard open(p, AppId, Steps, mode))
+          doAssert e != nil and folderSnapshot(made) == before,
+            "foreign_matrix: a main file of one byte (-journal " & $withJournal & ", " &
+            $mode & ") was " & (if e == nil: "opened" else: "touched")
 
     block side_links:
       when defined(posix):

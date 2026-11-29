@@ -635,12 +635,14 @@ proc judgeOpened(h: Sqlite3; path: string; appId: int32; newest: int) =
   if sqlite3_file_control(h, "main", SQLITE_FCNTL_FILE_POINTER, addr f) != SQLITE_OK or
       f == nil or f.pMethods == nil:
     raise storeError(StoreCantOpen, "the file cannot be read")
-  var size = 0'i64
-  let rs = f.pMethods.xFileSize(f, addr size)
-  if rs != SQLITE_OK:
-    fail(nil, rs, "size")
-  if size == 0:
+  # empty when not even one byte can be read: SQLite's own size of a file of one
+  # byte is 0 (`unixFileSize`), and such a file is not empty
+  var first: array[1, byte]
+  let r1 = f.pMethods.xRead(f, addr first[0], 1, 0)
+  if r1 == SQLITE_IOERR_SHORT_READ:
     refuseSides(path) # emptied, or made by another connection, since it was looked at
+  elif r1 != SQLITE_OK:
+    fail(nil, r1, "read")
   else:
     var head: array[108, byte]
     let rc = f.pMethods.xRead(f, addr head[0], cint(head.len), 0)
