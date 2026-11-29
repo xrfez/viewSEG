@@ -369,6 +369,33 @@ proc main*() =
       doAssert names == @["/d/a/1", "/d/a/2"], $names
       doAssert d.sightingsUnder("").len == 6
 
+    block guarded_and_changed:
+      let d = newDb(dir, "guarded.vsdb")
+      var id: ContentId
+      d.writing ch:
+        id = d.upsertContent(ch, 10, 1, none(uint64), 0, 100)
+        doAssert d.setTreatPartIfOlder(ch, id, tpKind, some("a"), 100), "no row: written"
+        doAssert not d.setTreatPartIfOlder(ch, id, tpKind, some("b"), 100), "same time: kept"
+        doAssert d.setTreatPartIfOlder(ch, id, tpKind, some("c"), 101), "newer: written"
+        doAssert not d.setTreatPartIfOlder(ch, id, tpKind, some("d"), 50), "older: kept"
+        doAssert not d.setTreatPartIfOlder(ch, ContentId(999), tpKind, some("d"), 500)
+        doAssert d.upsertSightingIfNewer(ch, id, "/p", "p", 7, 200)
+        doAssert not d.upsertSightingIfNewer(ch, id, "/p", "p", 3, 150), "older: kept"
+        doAssert d.upsertSightingIfNewer(ch, id, "/p", "q", 9, 250)
+      doAssert d.contentsById([id])[0].treat.get.kind == some("c")
+      let sighted = d.sightingsOf(id)[0]
+      doAssert sighted.seenAt == 250 and sighted.name == "q" and sighted.modified == 9
+      var made: seq[ContentId]
+      d.writing ch:
+        for i in 0..<5:
+          made.add d.upsertContent(ch, 20 + i, 2, none(uint64), 0, 100)
+      let some3 = d.changedIds(d.currentSeq - 1, 3)
+      doAssert some3.ids.len == 3 and some3.more and some3.currentSeq == d.currentSeq
+      let all = d.changedIds(d.currentSeq - 1, 5)
+      doAssert all.ids.len == 5 and not all.more and all.ids == made
+      let none = d.changedIds(d.currentSeq, 5)
+      doAssert none.ids.len == 0 and not none.more and none.currentSeq == d.currentSeq
+
     block timing:
       let d = newDb(dir, "big.vsdb")
       let t0 = getMonoTime()

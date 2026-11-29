@@ -1,25 +1,31 @@
 ## The store thread (`core/records/storethread`): a write then a lookup sees the
-## write; a request of 5000 writes is one commit; edit writes of one content queued
-## behind a slow bulk chunk are one row write (the newest row, every write answered);
-## an interactive request is served between two bulk chunks; another connection's
-## write is noticed and posted, and the thread's own are not; a compare-and-set
-## conflict between two store threads on one file is reported with the stored row; an
-## `ask` at its deadline returns the timeout and the thread goes on (its late answer
-## dropped); `ask` is refused on the store thread; `stop` with requests queued commits
-## the interactive ones and drops the bulk ones, and with a short deadline reports
-## that it did not finish; a database that cannot be opened is unavailable with the
-## reason and its requests are answered; a batch that fails is rolled back and says
-## so for each write; a closed database is off `isStoreFile`'s list.
+## write; a request of 5000 writes is one commit; edit writes are applied in order with
+## their own `expected` (two callers expecting one revision: one is written, one a
+## conflict with the stored row; a chain counting up ends at the same revision in one
+## turn or three; a chain whose first conflicts conflicts throughout); a bulk write
+## holds only guarded writes and an older bulk value never replaces a newer one handed
+## in later; an interactive request is served between two bulk chunks; another
+## connection's write is noticed and posted, and the thread's own are not, also after a
+## foreign commit that changed no content; a compare-and-set conflict between two store
+## threads on one file is reported with the stored row; a request that fails in a run
+## is rolled back alone; an `ask` at its deadline returns the timeout and the thread
+## goes on (its late answer dropped); `ask` is refused on the store thread; `stop` with
+## requests queued commits the interactive ones and drops the bulk ones, and with a
+## short deadline reports that it did not finish; a database that cannot be opened is
+## unavailable with the reason and its requests are answered; a closed database is off
+## `isStoreFile`'s list, and closing an unknown one is refused.
 ##
-## Seen to fail: with the coalescing taking the `expected` of the newest write, not
-## the oldest, "coalesced: a write was ewConflict"; with each request of a run of
-## writes committed on its own, "the revision is 3" (the coalescing test); with a bulk
-## chunk taken before the interactive requests, "between: the lookup waited for the
-## whole bulk write"; with the asker freeing the waiter when it gives up (no count for
-## the thread), AddressSanitizer reported a heap-use-after-free in `deliver`
-## (`asksAtTheDeadline`); with `ask` not refusing on the store thread, "refused: ask
-## ran on the store thread"; with the stop not running the interactive queue, "no
-## answer to request" in `stopWithRequestsQueued`.
+## Seen to fail: with a request's writes not in a savepoint of their own, the middle
+## request's failure failed the other two; with `treatIfOlderOp` run as a plain treat,
+## "the user's new stays"; with the edit writes of a run collapsed into the last (the
+## earlier design), "the second is a conflict"; with a bulk chunk taken before the
+## interactive requests, "between: the lookup waited for the whole bulk write"; with the
+## asker freeing the waiter when it gives up (no count for the thread), AddressSanitizer
+## reported a heap-use-after-free in `deliver` (`asksAtTheDeadline`); with `ask` not
+## refusing on the store thread, "refused: ask ran on the store thread"; with the stop
+## not running the interactive queue, "no answer to request" in `stopWithRequestsQueued`;
+## with the poll keeping its last change number when no content changed, "an own write
+## was reported as foreign".
 ##
 ## Runs alone: it times things (a poll within 2 s, deadlines of tens of milliseconds).
 
@@ -174,38 +180,112 @@ proc main*() =
       for x in r.mail.all:
         doAssert x.kind != mkRecordsChanged, "an own write was reported as a change"
 
-    block coalesced:
+    block editChains:
       var r = newRig()
-      let path = dir / "coalesce.vsdb"
+      let path = dir / "chains.vsdb"
       let st = r.opened(path)
-      let other = open(path, RecordsAppId, Migrations)
+      var other = open(path, RecordsAppId, Migrations)
+      var marker = 50
+      template behindSlow(body: untyped) =
+        ## `body` runs while the thread is in a slow bulk chunk, so what it hands in
+        ## is queued and taken as one turn
+        block:
+          let base = other.contentCount
+          inc marker
+          let slow = r.th.send(bulkWriteRequest(st, @[@[contentAt(marker), pauseOp(1500)]]))
+          doAssert waitUntil(other.contentCount == base + 1), "the slow chunk began"
+          body
+          discard r.mail.answerTo(slow, final = true)
+      proc written(a: Answer; rev: int64) =
+        doAssert a.kind == akOk and a.results[0].edits.outcome == ewWritten and
+          a.results[0].edits.revision == rev, "expected revision " & $rev & ", got " &
+          $a.results[0].edits.outcome & " " & $a.results[0].edits.revision
       let x = r.newContent(st, 1)
-      let first = r.th.ask(writeRequest(st, @[editsOp(x, 0, editsRow(1))]), 30_000)
-      doAssert first.results[0].edits.revision == 1
-      let seq0 = other.currentSeq
+      r.th.ask(writeRequest(st, @[editsOp(x, 0, editsRow(1))]), 30_000).written(1)
+      # two callers who both expect revision 1: one is written, the other a conflict
+      # with the stored row, in one turn and in two
+      behindSlow:
+        let a = r.th.send(writeRequest(st, @[editsOp(x, 1, editsRow(10))]))
+        let b = r.th.send(writeRequest(st, @[editsOp(x, 1, editsRow(20))]))
+        r.mail.answerTo(a).written(2)
+        let lost = r.mail.answerTo(b)
+        doAssert lost.results[0].edits.outcome == ewConflict, "the second is a conflict"
+        doAssert lost.results[0].edits.stored.get.killed == 10, "with the first's row"
+      r.th.ask(writeRequest(st, @[editsOp(x, 2, editsRow(30))]), 30_000).written(3)
+      let again = r.th.ask(writeRequest(st, @[editsOp(x, 2, editsRow(40))]), 30_000)
+      doAssert again.results[0].edits.outcome == ewConflict and
+        again.results[0].edits.stored.get.killed == 30
+      # a chain counting up its revision, in one turn: each is answered its own revision
+      behindSlow:
+        var ids: seq[RequestId]
+        for k in 0..<3:
+          ids.add r.th.send(writeRequest(st, @[editsOp(x, 3 + k, editsRow(100 + k))]))
+        for k in 0..<3:
+          r.mail.answerTo(ids[k]).written(4 + k)
+      # and the same chain over three turns ends at the same revision
+      for k in 0..<3:
+        r.th.ask(writeRequest(st, @[editsOp(x, 6 + k, editsRow(200 + k))]), 30_000).written(7 + k)
+      doAssert other.editsOf(x).get.revision == 9 and other.editsOf(x).get.killed == 202
+      # a chain whose first write conflicts: all three do
+      behindSlow:
+        var ids: seq[RequestId]
+        for k in 0..<3:
+          ids.add r.th.send(writeRequest(st, @[editsOp(x, 1 + k, editsRow(300 + k))]))
+        for k in 0..<3:
+          let a = r.mail.answerTo(ids[k])
+          doAssert a.results[0].edits.outcome == ewConflict, "write " & $k & " is a conflict"
+          doAssert a.results[0].edits.stored.get.revision == 9
+      # a chain on a content that is gone: all are gone
+      other.writing ch:
+        discard other.removeContents(ch, [x])
+      for k in 0..<2:
+        let a = r.th.ask(writeRequest(st, @[editsOp(x, 9 + k, editsRow(1))]), 30_000)
+        doAssert a.results[0].edits.outcome == ewGone
+
+    block guardedBulk:
+      var r = newRig()
+      let path = dir / "guarded.vsdb"
+      let st = r.opened(path)
+      var other = open(path, RecordsAppId, Migrations)
+      let x = r.newContent(st, 1)
+      doAssert r.th.ask(writeRequest(st, @[
+        sightingOp(x, "/d/f1.sgy", "f1.sgy", Now, Now + 50)]), 30_000).kind == akOk
       let base = other.contentCount
-      # a slow chunk: its content is made, and then the thread waits
-      let slow = r.th.send(bulkWriteRequest(st, @[@[contentAt(2), pauseOp(1500)]]))
-      doAssert waitUntil(other.contentCount == base + 1), "the slow chunk began"
-      var ids: seq[RequestId]
-      for k in 2..4: # a caller counting up its revision as it writes: the oldest is the base
-        ids.add r.th.send(writeRequest(st, @[editsOp(x, int64(k - 1), editsRow(int64(k)))]))
-      var written, merged = 0
-      for id in ids:
-        let a = r.mail.answerTo(id)
-        doAssert a.kind == akOk
-        doAssert a.results[0].edits.outcome == ewWritten,
-          "coalesced: a write was " & $a.results[0].edits.outcome
-        doAssert a.results[0].edits.revision == 2, "the revision is " &
-          $a.results[0].edits.revision
-        inc written
-        if a.results[0].coalesced:
-          inc merged
-      doAssert written == 3 and merged == 2, "two of the three were replaced"
+      let slow = r.th.send(bulkWriteRequest(st, @[@[contentAt(2), pauseOp(1000)]]))
+      doAssert waitUntil(other.contentCount == base + 1)
+      # an older value handed in as bulk work, then the user's newer one, interactive
+      let old = r.th.send(bulkWriteRequest(st, @[@[
+        treatIfOlderOp(x, tpKind, some("old"), Now + 10),
+        sightingIfNewerOp(x, "/d/f1.sgy", "f1.sgy", Now, Now + 10)]]))
+      let user = r.th.send(writeRequest(st, @[treatOp(x, tpKind, some("new"), Now + 20)]))
+      doAssert r.mail.answerTo(user).results[0].done
+      let oldDone = r.mail.answerTo(old)
+      doAssert not oldDone.results[0].done and not oldDone.results[1].done, "the old one stays out"
+      discard r.mail.answerTo(old, final = true)
       discard r.mail.answerTo(slow, final = true)
-      let row = other.editsOf(x).get
-      doAssert row.killed == 4 and row.revision == 2, "the newest row, written once"
-      doAssert other.currentSeq == seq0 + 2, "the slow chunk, then one commit for the three"
+      doAssert other.contentsById([x])[0].treat.get.kind == some("new"), "the user's new stays"
+      doAssert other.sightingsOf(x)[0].seenAt == Now + 50, "seen_at did not move back"
+      # a bulk treat newer than the stored one is written
+      let newer = r.th.send(bulkWriteRequest(st, @[@[
+        treatIfOlderOp(x, tpKind, some("newest"), Now + 30)]]))
+      doAssert r.mail.answerTo(newer).results[0].done
+      doAssert other.contentsById([x])[0].treat.get.kind == some("newest")
+      # a bulk write holds only guarded writes; a hand-built one is refused, not run
+      let unguarded = @[@[treatOp(x, tpKind, some("z"), Now)]]
+      var refusedBulk = false
+      try:
+        discard bulkWriteRequest(st, unguarded)
+      except AssertionDefect:
+        refusedBulk = true
+      doAssert refusedBulk, "bulkWriteRequest took an unguarded write"
+      let byHand = Request(store: st, kind: rqBulkWrite,
+        chunks: @[@[sightingOp(x, "/d/z", "z", Now, Now)]])
+      let refusedId = r.th.send(byHand)
+      let refusedAns = r.mail.answerTo(refusedId)
+      doAssert refusedAns.kind == akFailed and "guarded" in refusedAns.why
+      let noHash = r.th.ask(writeRequest(st, @[WriteOp(kind: wkFull, id: x)]), 30_000)
+      doAssert noHash.kind == akFailed and "hash" in noHash.why
+      doAssert r.th.ask(fenceRequest(st), 30_000).kind == akOk, "the thread lives"
 
     block between:
       var r = newRig()
@@ -262,6 +342,20 @@ proc main*() =
         x.kind == mkRecordsChanged and x.recChange.changeSeq == 2
       let more = r.mail.indexOf(isSecond, at + 1)
       doAssert more >= 0 and r.mail.all[more].recChange.ids.len == 1
+      # another program's commit that moves the change number without changing a
+      # content (a touch) is taken in, so the thread's own write that follows is not
+      # reported as foreign by the next foreign write
+      other.writing ch:
+        other.touch(ch, [made], Now)
+      sleep 1500
+      let mine = r.newContent(st, 7)
+      var theirs: ContentId
+      other.writing ch:
+        theirs = other.upsertContent(ch, 4244, 9, none(uint64), 0, Now)
+      let last = r.mail.indexOf(proc (x: Msg): bool =
+        x.kind == mkRecordsChanged and theirs in x.recChange.ids)
+      doAssert last >= 0
+      doAssert mine notin r.mail.all[last].recChange.ids, "an own write was reported as foreign"
 
     block conflict:
       var a = newRig()
@@ -308,6 +402,25 @@ proc main*() =
       let good = r.th.ask(writeRequest(st, @[contentAt(2)]), 30_000)
       doAssert good.results[0].failed.len == 0, "the thread went on"
       doAssert other.contentCount == before + 1
+      # one bad request of a run does not fail its neighbours
+      other.exec "CREATE TRIGGER nosight BEFORE INSERT ON sighting BEGIN " &
+        "SELECT RAISE(ABORT, 'no sightings today'); END"
+      let held = other.contentCount
+      let slow = r.th.send(bulkWriteRequest(st, @[@[contentAt(40), pauseOp(1200)]]))
+      doAssert waitUntil(other.contentCount == held + 1)
+      let first = r.th.send(writeRequest(st, @[contentAt(41)]))
+      let middle = r.th.send(writeRequest(st, @[contentAt(42), sightingOp(id, "/d/y", "y", Now,
+        Now)]))
+      let third = r.th.send(writeRequest(st, @[contentAt(43)]))
+      doAssert r.mail.answerTo(first).results[0].failed.len == 0
+      let mid = r.mail.answerTo(middle)
+      doAssert mid.results.len == 2
+      for res in mid.results:
+        doAssert "no sightings today" in res.failed
+      doAssert r.mail.answerTo(third).results[0].failed.len == 0, "the third stands"
+      discard r.mail.answerTo(slow, final = true)
+      doAssert other.contentCount == held + 1 + 2, "the middle one was rolled back alone"
+      other.exec "DROP TRIGGER nosight"
 
     block asksAtTheDeadline:
       var r = newRig()
@@ -453,8 +566,11 @@ proc main*() =
       let st = r.opened(path)
       discard r.newContent(st, 1)
       doAssert isStoreFile(path)
-      discard r.th.closeStore(st)
+      let closeId = r.th.closeStore(st)
       doAssert r.mail.stateOf(st, {ssClosed}).state == ssClosed
+      doAssert r.mail.answerTo(closeId).kind == akOk, "the close is answered"
+      let closeAgain = r.th.closeStore(st)
+      doAssert r.mail.answerTo(closeAgain).kind == akUnavailable, "closing an unknown store is refused"
       doAssert not isStoreFile(path), "no statement outlives its connection"
       let a = r.th.ask(lookupRequest(st, @[]), 30_000)
       doAssert a.kind == akUnavailable

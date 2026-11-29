@@ -47,13 +47,15 @@ type
     overflow*: bool      ## too many to list: `ids` is empty, and everything is read again
 
   WriteKind* = enum
-    wkEdits    ## `writeEdits`: compare-and-set of a content's edits
-    wkTreat    ## `setTreatPart`
-    wkSighting ## `upsertSighting`
-    wkContent  ## `upsertContent`, and `upsertSighting` too when `path` is not empty
-    wkFull     ## `setFull`
-    wkTouch    ## `touch`
-    wkPause    ## waits `ms` once the rest of its chunk is committed (pacing a bulk write; tests)
+    wkEdits           ## `writeEdits`: compare-and-set of a content's edits
+    wkTreat           ## `setTreatPart` (interactive writes only)
+    wkTreatIfOlder    ## `setTreatPartIfOlder`: a stored treat that is newer stays
+    wkSighting        ## `upsertSighting` (interactive writes only)
+    wkSightingIfNewer ## `upsertSightingIfNewer`: `seen_at` never moves backwards
+    wkContent         ## `upsertContent`, and `upsertSighting` too when `path` is not empty
+    wkFull            ## `setFull`
+    wkTouch           ## `touch`
+    wkPause           ## waits `ms` once the rest of its chunk is committed (pacing a bulk write; tests)
 
   WriteOp* = object
     ## One write. The fields a kind does not use stay at their defaults; build one
@@ -80,11 +82,10 @@ type
     failed*: string
       ## empty when the write was made; else why not, in words: a `StoreError` rolled
       ## back the whole batch it was in, and every write of that batch says so
-    coalesced*: bool
-      ## `wkEdits`: a newer write of the same content was in the same turn, and
-      ## `edits` is that one's outcome (this row was never written)
     edits*: EditsWrite ## `wkEdits`
-    done*: bool ## `wkTreat`, `wkSighting`: false when the content is gone
+    done*: bool
+      ## the treat and sighting kinds: false when the content is gone, or, for the
+      ## guarded ones, the stored value was newer and stayed
     id*: ContentId ## `wkContent`
     full*: FullSet ## `wkFull`
 
@@ -154,6 +155,14 @@ func editsOp*(id: ContentId; expected: int64; row: EditsRow): WriteOp =
 func treatOp*(id: ContentId; part: TreatPart; value: Option[string]; now: int64): WriteOp =
   WriteOp(kind: wkTreat, id: id, part: part, value: value, now: now)
 
+func treatIfOlderOp*(id: ContentId; part: TreatPart; value: Option[string];
+    now: int64): WriteOp =
+  WriteOp(kind: wkTreatIfOlder, id: id, part: part, value: value, now: now)
+
+func sightingIfNewerOp*(id: ContentId; path, name: string; modified, now: int64): WriteOp =
+  WriteOp(kind: wkSightingIfNewer, id: id, path: path, name: name, modified: modified,
+    now: now)
+
 func sightingOp*(id: ContentId; path, name: string; modified, now: int64): WriteOp =
   WriteOp(kind: wkSighting, id: id, path: path, name: name, modified: modified, now: now)
 
@@ -193,8 +202,41 @@ func writeRequest*(store: StoreId; ops: seq[WriteOp]): Request =
 func fenceRequest*(store: StoreId): Request =
   Request(store: store, kind: rqFence)
 
+func guarded*(kind: WriteKind): bool =
+  ## Whether a bulk write may hold it: a newer value cannot lose to it.
+  kind notin {wkTreat, wkSighting}
+
 func bulkWriteRequest*(store: StoreId; chunks: seq[seq[WriteOp]]): Request =
+  ## Only guarded writes (`guarded`): any other is a `Defect`, the caller's mistake.
+  for chunk in chunks:
+    for op in chunk:
+      doAssert op.kind.guarded, "a bulk write holds only guarded writes (see `guarded`)"
   Request(store: store, kind: rqBulkWrite, chunks: chunks)
+
+func whyInvalid*(req: Request): string =
+  ## Why the thread would refuse the request, in words; "" when it is whole. Checked
+  ## on the caller's thread, for requests built by hand.
+  func bad(op: WriteOp; bulk: bool): string =
+    if op.kind == wkFull and op.full.isNone:
+      "a wkFull write without a hash"
+    elif bulk and not op.kind.guarded:
+      "a bulk write holds only guarded writes, not " & $op.kind
+    else:
+      ""
+  case req.kind
+  of rqWrite:
+    for op in req.ops:
+      result = bad(op, false)
+      if result.len > 0:
+        return
+  of rqBulkWrite:
+    for chunk in req.chunks:
+      for op in chunk:
+        result = bad(op, true)
+        if result.len > 0:
+          return
+  else:
+    discard
 
 func pageRequest*(store: StoreId; limit, offset: int): Request =
   Request(store: store, kind: rqPage, limit: limit, offset: offset)

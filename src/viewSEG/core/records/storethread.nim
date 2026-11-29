@@ -19,17 +19,26 @@
 ## chunk. Interactive requests are answered in the order handed in, and a read sees
 ## every write handed in before it (a run of consecutive writes is committed
 ## before the read that follows it). Bulk work may be overtaken by interactive
-## writes: the compare-and-set of `writeEdits` is what keeps them apart.
+## writes, so a bulk write accepts only GUARDED writes, which a newer value cannot
+## lose to: edits (compare-and-set), `setFull`, a treat part only if what is stored
+## is older (`wkTreatIfOlder`), a sighting that never moves `seen_at` backwards
+## (`wkSightingIfNewer`), a content, a touch, a pause. `bulkWriteRequest` refuses
+## the others (a `Defect`: the caller's mistake).
 ##
-## **Group commit and coalescing.** The thread takes the whole interactive queue
-## at once (a turn). A run of consecutive writes in it, to one database, is ONE
-## `writing` transaction, one change number. Within that run, edit writes of the
-## same content collapse into one row write: the row of the newest, the
-## `expected` revision of the oldest (the ones between were never written, so the
-## revision the caller read is the oldest's). Every write is still answered, in its
-## own request, and a replaced one says `coalesced` and carries the outcome of the
-## one that was written. A `StoreError` in the batch rolls it back; every write of
-## it is answered `failed` with the words, and the thread goes on.
+## **Group commit.** The thread takes the whole interactive queue at once (a turn).
+## A run of consecutive writes in it, to one database, is ONE `writing` transaction,
+## one change number. Each request's writes are in a SAVEPOINT of their own: a
+## `StoreError` rolls that request back (each of its writes is answered `failed`
+## with the words) and the others in the run stand. If the commit itself fails,
+## every write of the run is answered `failed`. The thread goes on.
+##
+## **Edit writes and the caller's protocol.** There is no coalescing: every edit
+## write is applied in the order handed in, with its own `expected`, and answered
+## with its own outcome and revision. A caller that hands in write B before A's
+## answer arrived counts up: B expects what A expected, plus one. If A conflicts or
+## its content is gone, B conflicts (or is gone) too, and the caller resolves from
+## the stored row in the answer. Two callers who both expect revision r get one
+## `ewWritten` and one `ewConflict`, whether their writes fall in one turn or two.
 ##
 ## **Answers.** Each request has an id (`send`, `ask`); its answer carries it, with
 ## the store's id, so a receiver drops one it no longer waits for. A database
@@ -49,8 +58,9 @@
 ##
 ## **Polling.** About once a second, between turns, the thread reads
 ## `data_version` of each open connection; when another connection committed, it
-## reads `contentsChangedSince` the last change number it knows and posts
-## `mkRecordsChanged` with those ids. Its own commits do not move its
+## reads the contents changed since the last change number it knows (at most
+## `MaxChanged` of them) and posts `mkRecordsChanged` with those ids, then takes the
+## database's current change number as known. Its own commits do not move its
 ## `data_version`, and a change number that follows its own is taken as its own.
 ##
 ## **Stop.** `stop(deadline)` refuses further requests, then: interactive requests
@@ -62,14 +72,17 @@
 ## own (`stuckOn` says what it is held on); a quit with the process killed leaves
 ## SQLite's own crash recovery.
 ##
-## **Not covered.** A model of the queue, the coalescing, `ask` with a deadline
-## and `stop` (a small TLA-style model checked with tlanif) found no flaw, and its
-## guards are each load-bearing: the count on the waiter (without it the thread
-## writes into a freed waiter), interactive-before-bulk, drain-before-exit, refusal
-## after quit, and the check-and-sleep under the lock. The model has an untimed
-## wait: the timed wait of the poll only makes a wake earlier.
+## **Checked by a model.** A small TLA-style model (tlanif) of the waiter and its
+## two counts, the two queue classes, the stop (drain the interactive queue, refuse
+## after quit, drop the bulk) and the check-and-sleep under the lock found no flaw,
+## and each of those guards was shown load-bearing. It has an untimed wait (the
+## timed wait of the poll only wakes earlier). It does NOT cover the poll,
+## `data_version`, the savepoints or the open retry; tests cover those.
+##
+## **Known limits.** `open` runs on this thread and may wait up to 30 s on a file
+## another program holds: every other database's requests wait meanwhile.
 
-import std/[locks, monotimes, options, os, tables, times]
+import std/[locks, monotimes, options, os, times]
 import ../[inbox, threads, timedwait]
 import ../store/db
 import ./[queries, schema, storeprotocol]
@@ -285,13 +298,16 @@ proc openStore(w: var Worker; q: Queued) =
     w.slots.delete at # the id was used twice: the newer open replaces the older
   w.slots.add move(s)
 
-proc closeStore(w: var Worker; q: Queued) =
+proc closeStore(w: var Worker; q: var Queued) =
   let i = w.find(q.req.store)
-  if i >= 0:
+  if i < 0:
+    w.d.reply(q, q.answerFor(akUnavailable, "there is no such database"))
+  else:
     let closed = Slot(id: w.slots[i].id, path: w.slots[i].path, kind: w.slots[i].kind,
       state: ssClosed)
     w.slots.delete i # closes the connection: no statement is alive on it
     w.status(closed)
+    w.d.reply(q, q.answerFor())
 
 # ---------------------------------------------------------------- reading ---
 
@@ -317,14 +333,18 @@ proc readFor(w: Worker; q: var Queued) =
 
 # ---------------------------------------------------------------- writing ---
 
-proc applyOp(db: Database; ch: ChangeSeq; op: WriteOp; expected: int64): WriteResult =
+proc applyOp(db: Database; ch: ChangeSeq; op: WriteOp): WriteResult =
   case op.kind
   of wkEdits:
-    result.edits = db.writeEdits(ch, op.id, expected, op.row)
+    result.edits = db.writeEdits(ch, op.id, op.expected, op.row)
   of wkTreat:
     result.done = db.setTreatPart(ch, op.id, op.part, op.value, op.now)
+  of wkTreatIfOlder:
+    result.done = db.setTreatPartIfOlder(ch, op.id, op.part, op.value, op.now)
   of wkSighting:
     result.done = db.upsertSighting(ch, op.id, op.path, op.name, op.modified, op.now)
+  of wkSightingIfNewer:
+    result.done = db.upsertSightingIfNewer(ch, op.id, op.path, op.name, op.modified, op.now)
   of wkContent:
     result.id = db.upsertContent(ch, op.size, op.quick, op.full, max(op.traces, 0), op.now)
     result.done = true
@@ -342,48 +362,44 @@ proc applyOp(db: Database; ch: ChangeSeq; op: WriteOp; expected: int64): WriteRe
 proc commit(w: var Worker; i: int; groups: seq[seq[WriteOp]]; failed: var string):
     seq[seq[WriteResult]] =
   ## The writes of `groups` (one group a request) in ONE transaction of slot `i`,
-  ## their results in the same shape. Edit writes of one content collapse into
-  ## the last, with the first's `expected`. A `StoreError` rolls everything back.
-  type Pos = tuple[g, o: int]
-  var lastOf = initTable[int64, Pos]()
-  var firstExpected = initTable[int64, int64]()
+  ## applied in order, their results in the same shape. A group is a SAVEPOINT of its
+  ## own: a `StoreError` in it rolls that group back and answers each of its writes
+  ## `failed`; the other groups stand. A failure of the transaction itself fails all.
+  ## `failed` gets the first failure's words.
   var pause = 0
   var real = false ## some write other than a pause: a transaction is needed
   for g in 0..<groups.len:
     result.add newSeq[WriteResult](groups[g].len)
-    for o in 0..<groups[g].len:
-      template op: untyped = groups[g][o]
-      if op.kind == wkEdits:
-        lastOf[int64(op.id)] = (g, o)
-        if int64(op.id) notin firstExpected:
-          firstExpected[int64(op.id)] = op.expected
-      elif op.kind == wkPause:
+    for op in groups[g]:
+      if op.kind == wkPause:
         pause += max(op.ms, 0)
       else:
         real = true
   var number = 0'i64
   try:
     template conn: untyped = w.slots[i].db
-    if real or lastOf.len > 0:
+    if real:
       conn.writing ch:
         number = ch.value
         for g in 0..<groups.len:
-          for o in 0..<groups[g].len:
-            template op: untyped = groups[g][o]
-            if op.kind != wkEdits or lastOf[int64(op.id)] == (g, o):
-              result[g][o] = applyOp(conn, ch, op, firstExpected.getOrDefault(int64(op.id)))
+          conn.exec "SAVEPOINT request"
+          try:
+            for o in 0..<groups[g].len:
+              result[g][o] = applyOp(conn, ch, groups[g][o])
+            conn.exec "RELEASE request"
+          except StoreError as e:
+            conn.exec "ROLLBACK TO request"
+            conn.exec "RELEASE request"
+            if failed.len == 0:
+              failed = e.msg
+            for o in 0..<groups[g].len:
+              result[g][o] = WriteResult(failed: e.msg)
       if number == w.slots[i].lastSeq + 1:
         w.slots[i].lastSeq = number # no other program wrote between: this one is ours
-    for g in 0..<groups.len:
-      for o in 0..<groups[g].len:
-        template op: untyped = groups[g][o]
-        if op.kind == wkPause:
+    else:
+      for g in 0..<groups.len:
+        for o in 0..<groups[g].len:
           result[g][o].done = true
-        elif op.kind == wkEdits:
-          let at = lastOf[int64(op.id)]
-          if at != (g, o):
-            result[g][o] = result[at.g][at.o]
-            result[g][o].coalesced = true
   except CatchableError as e:
     failed = e.msg
     for g in 0..<groups.len:
@@ -506,17 +522,13 @@ proc poll(w: var Worker) =
       try:
         let version = s.db.dataVersion
         if version != s.lastVersion:
-          s.lastVersion = version
-          let rows = s.db.contentsChangedSince(s.lastSeq)
-          if rows.len > 0:
-            var change = StoreChange(store: s.id, changeSeq: s.lastSeq)
-            for row in rows:
-              change.changeSeq = max(change.changeSeq, row.changedSeq)
-              if rows.len <= MaxChanged:
-                change.ids.add row.id
-            change.overflow = rows.len > MaxChanged
-            s.lastSeq = change.changeSeq
-            w.d.poster.post Msg(kind: mkRecordsChanged, recChange: change)
+          let found = s.db.changedIds(s.lastSeq, MaxChanged)
+          s.lastVersion = version # only once the read worked: else the next poll tries again
+          s.lastSeq = max(s.lastSeq, found.currentSeq)
+          if found.ids.len > 0:
+            w.d.poster.post Msg(kind: mkRecordsChanged, recChange: StoreChange(store: s.id,
+              changeSeq: s.lastSeq, ids: if found.more: @[] else: found.ids,
+              overflow: found.more))
       except CatchableError:
         discard # a read that fails now is tried again at the next poll
 
@@ -639,6 +651,16 @@ proc send*(x: StoreThread; req: sink Request): RequestId =
   ## answered then). A wait here is a push under a lock, never a disk.
   if x.p == nil:
     return NoRequest
+  let why = req.whyInvalid
+  if why.len > 0:
+    withLock x.p.lock:
+      if x.p.quit:
+        return NoRequest
+      inc x.p.nextRequest
+      result = RequestId(x.p.nextRequest)
+    x.p.poster.post message(req.kind, true, Answer(store: req.store, request: result,
+      kind: akFailed, why: "refused: " & why, final: true))
+    return
   withLock x.p.lock:
     result = push(x.p, req, nil)
 
@@ -656,7 +678,8 @@ proc openStore*(x: StoreThread; path: string; kind: StoreKind; mode = dmReadWrit
 
 proc closeStore*(x: StoreThread; store: StoreId): RequestId =
   ## Closes the database, after the requests handed in before. Its state
-  ## (`ssClosed`) comes through the inbox.
+  ## (`ssClosed`) comes through the inbox, and the request is answered (`mkRecordsDone`;
+  ## `akUnavailable` for a database that is not open).
   x.send(closeRequest(store))
 
 proc ask*(x: StoreThread; req: sink Request; deadlineMs: int): Answer =
@@ -669,6 +692,9 @@ proc ask*(x: StoreThread; req: sink Request; deadlineMs: int): Answer =
   doAssert not onStore, "ask on the store thread would wait for its own answer"
   doAssert req.kind notin {rqBulkWrite, rqOpen, rqClose},
     "a bulk write, an open and a close are sent, not asked"
+  let why = req.whyInvalid
+  if why.len > 0:
+    return Answer(store: req.store, kind: akFailed, why: "refused: " & why)
   let started = getMonoTime()
   let store = req.store
   let wt = newWaiter()

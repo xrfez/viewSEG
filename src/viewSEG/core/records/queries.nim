@@ -273,6 +273,27 @@ proc contentsChangedSince*(db: Database; since: int64): seq[ContentRow] =
   ## The contents written after sequence number `since`, oldest change first.
   db.rows(ChangedSinceSql, since, -1)
 
+type ChangedIds* = object
+  ## What `changedIds` found.
+  ids*: seq[ContentId] ## the changed contents, oldest change first, at most `limit`
+  more*: bool          ## there are more than `limit`
+  currentSeq*: int64   ## the change number of the last write transaction, in the same snapshot
+
+proc changedIds*(db: Database; since: int64; limit: Natural): ChangedIds =
+  ## The ids of the contents written after change number `since`, at most `limit`,
+  ## with the current change number, all under one snapshot.
+  db.reading:
+    let st = db.prepare("SELECT id FROM content WHERE changed_seq > ?1 " &
+      "ORDER BY changed_seq, id LIMIT ?2")
+    st.bindInt(1, since)
+    st.bindInt(2, int64(limit) + 1)
+    while st.step():
+      if result.ids.len < int(limit):
+        result.ids.add ContentId(st.columnInt(0))
+      else:
+        result.more = true
+    result.currentSeq = db.currentSeq
+
 proc listContents*(db: Database; limit: Natural; offset: Natural = 0): seq[ContentRow] =
   ## A page of contents with their edits and treat, the most recently seen first.
   db.rows(ListPageSql, int64(limit), int64(offset))
@@ -581,6 +602,47 @@ proc setTreatPart*(db: Database; ch: ChangeSeq; id: ContentId; part: TreatPart;
   up.bindInt(2, ch.n)
   discard up.step()
   result = true
+
+proc setTreatPartIfOlder*(db: Database; ch: ChangeSeq; id: ContentId; part: TreatPart;
+    value: Option[string]; now: int64): bool =
+  ## `setTreatPart`, but only when the content has no treat row or its row was
+  ## changed before `now`: a newer choice of the user is never overwritten by an
+  ## older one (a bulk write handed in before it). False when nothing was written
+  ## (the content is gone, or the stored row is as new or newer).
+  need(db, ch)
+  let st = db.prepare("SELECT changed_at FROM treat WHERE content_id = ?1")
+  st.bindInt(1, int64(id))
+  if st.step() and st.columnInt(0) >= now:
+    return false
+  result = db.setTreatPart(ch, id, part, value, now)
+
+proc upsertSightingIfNewer*(db: Database; ch: ChangeSeq; id: ContentId; path, name: string;
+    modified, now: int64): bool =
+  ## `upsertSighting`, but a sighting already stored with a later `seen_at` stays as it
+  ## is: the time never moves backwards. False when nothing was written (no such content,
+  ## or the stored sighting is newer).
+  need(db, ch)
+  if not db.exists(id):
+    return false
+  let st = db.prepare("INSERT INTO sighting(path, content_id, name, modified, seen_at) " &
+    "VALUES(?1, ?2, ?3, ?4, ?5) ON CONFLICT(path, content_id) DO UPDATE SET " &
+    "name = excluded.name, modified = excluded.modified, seen_at = excluded.seen_at " &
+    "WHERE excluded.seen_at >= sighting.seen_at")
+  st.bindText(1, path)
+  st.bindInt(2, int64(id))
+  st.bindText(3, name)
+  st.bindInt(4, modified)
+  st.bindInt(5, now)
+  discard st.step()
+  let written = db.changes > 0
+  let up = db.prepare("UPDATE content SET last_seen = max(last_seen, ?2), " &
+    "changed_seq = CASE WHEN ?4 THEN ?3 ELSE changed_seq END WHERE id = ?1")
+  up.bindInt(1, int64(id))
+  up.bindInt(2, now)
+  up.bindInt(3, ch.n)
+  up.bindInt(4, if written: 1 else: 0)
+  discard up.step()
+  result = written
 
 proc addApart*(db: Database; ch: ChangeSeq; path, name: string; size: int64;
     quick: Option[uint64]; modified, madeAt: int64; why, lists: string): int64 =
