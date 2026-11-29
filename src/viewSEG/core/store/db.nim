@@ -606,28 +606,43 @@ when defined(windows):
 else:
   from std/posix import nil
 
-proc createNew(path: string): bool =
+proc createNew(path: string): OSErrorCode =
   ## Makes an empty file at `path` only if nothing is there (an exclusive create):
-  ## false when the name is taken, or the file cannot be made.
+  ## the system's error when the name is taken or the file cannot be made, else 0.
+  result = OSErrorCode(0)
   when defined(windows):
     let h = createFileW(newWideCString(path), 0x40000000'u32, 0, nil, 1, 0x80, nil)
-    result = h != -1
-    if result:
+    if h == -1:
+      result = osLastError()
+    else:
       discard closeHandle(h)
   else:
     let fd = posix.open(path.cstring, posix.O_CREAT or posix.O_EXCL or posix.O_WRONLY,
       posix.Mode(0o600))
-    result = fd >= 0
-    if result:
+    if fd < 0:
+      result = osLastError()
+    else:
       discard posix.close(fd)
+
+proc nameTaken(err: OSErrorCode): bool =
+  when defined(windows):
+    int32(err) in [80'i32, 183] # ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS
+  else:
+    int32(err) == posix.EEXIST
 
 proc backupTo*(db: Database; path: string) =
   ## Writes a compacted, consistent copy of the database to `path` (`VACUUM INTO`),
   ## even while other connections write. Refuses to overwrite an existing file: the
   ## name is reserved with an exclusive create first, and on a failure only that
-  ## reserved file is removed, never one that was there before.
-  if path.len == 0 or not createNew(path):
-    raise storeError(0, "backup: " & path & " exists already, cannot be made or has no name")
+  ## reserved file is removed, never one that was there before. A name that is taken
+  ## raises with code 0, a file that cannot be made with `StoreCantOpen`; both say
+  ## the system's reason.
+  if path.len == 0:
+    raise storeError(StoreCantOpen, "backup: no file name")
+  let err = createNew(path)
+  if err != OSErrorCode(0):
+    raise storeError(if nameTaken(err): 0 else: StoreCantOpen,
+      "backup: " & path & ": " & osErrorMsg(err))
   try:
     let st = db.prepare("VACUUM INTO ?1")
     st.bindText(1, path)

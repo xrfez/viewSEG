@@ -31,6 +31,8 @@
 ## "write_protected: ..."; with foreign keys left on during migrations, the table
 ## rebuild fails, and with `foreign_key_check` removed "fk: a migration left a
 ## dangling row"; with `backupTo` removing its target unreserved, "backup: ..."; with
+## the refusal of `backupTo` back to one message of code 0, "backup: ... exists
+## already"; with
 ## the regular-file check of `checkHeader` taken out, "fifo: open waited on a FIFO";
 ## with the mount comparison `>`, "network: the automount hid nfs4"; with the count of
 ## partly filled reads removed from the readers, "threads: no read overlapped".
@@ -730,8 +732,17 @@ proc main*() =
       let before = rawBytes(target)
       doAssert raisesStore(proc () = d.backupTo(target)) != nil
       doAssert rawBytes(target) == before, "backup: an existing file was overwritten"
+      # a name that is taken raises with code 0, a file that cannot be made with
+      # StoreCantOpen, and both say the system's reason
+      let taken = raisesStore(proc () = d.backupTo(target))
+      doAssert taken != nil and taken.code == 0 and
+        osErrorMsg(OSErrorCode(when defined(windows): 80 else: 17)) in taken.msg,
+        "backup: " & (if taken == nil: "made" else: taken.msg)
       doAssert raisesStore(proc () = d.backupTo(dir)) != nil
-      doAssert raisesStore(proc () = d.backupTo(dir / "nowhere" / "c.db")) != nil
+      let nowhere = raisesStore(proc () = d.backupTo(dir / "nowhere" / "c.db"))
+      doAssert nowhere != nil and nowhere.code == StoreCantOpen and
+        osErrorMsg(OSErrorCode(when defined(windows): 3 else: 2)) in nowhere.msg,
+        "backup: " & (if nowhere == nil: "made" else: nowhere.msg)
       doAssert not fileExists(dir / "nowhere" / "c.db")
       # a file that is there already is never removed, whatever happens (an empty
       # one used to be taken for ours); a failed backup removes only what it made
