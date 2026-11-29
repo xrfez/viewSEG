@@ -33,7 +33,8 @@
 ## left by a crash in `claim` is refused ("own_crash_windows: mid id"), and with none,
 ## "... an empty or missing file beside its -journal opened"; with `judgeOpened`
 ## taking id 0 or ignoring side files, "foreign_matrix: opened ..."; with
-## side files followed when they are links, "side_links: opened beside a linked
+## the switch to the write-ahead log not tried again while busy, "wal_switch_waits:
+## refused after 0.0006 s"; with side files followed when they are links, "side_links: opened beside a linked
 ## -journal (e)"; with `open`
 ## reading the header through a descriptor of its own, "locks_kept: a second open
 ## dropped the locks" and "... opening a zombie's file dropped its locks"; with
@@ -902,6 +903,28 @@ proc main*() =
           doAssert again.count("t") == 2
         doAssert lockedHere(zpath), "locks_kept: opening a zombie's file dropped its locks"
         doAssert stepping.step() and stepping.columnInt(0) == 2
+
+    block wal_switch_waits:
+      # a file just made ours (its id, the rollback journal, no tables) while another
+      # connection holds its write lock, as a second program making the same file
+      # does: the switch to the write-ahead log waits for it instead of giving up
+      let path = dir / "switch.db"
+      let h = rawOpen(path)
+      h.rawExec "PRAGMA application_id=" & $AppId & ";"
+      h.rawExec "BEGIN IMMEDIATE;"
+      var t: Thread[Sqlite3]
+      createThread(t, proc (x: Sqlite3) {.thread.} =
+        sleep(300)
+        discard sqlite3_exec(x, "COMMIT", nil, nil, nil), h)
+      let started = epochTime()
+      let e = raisesStore(proc () =
+        let d = open(path, AppId, Steps, busyMs = 5000)
+        doAssert d.count("t") == 0)
+      let waited = epochTime() - started
+      joinThread(t)
+      doAssert sqlite3_close_v2(h) == SQLITE_OK
+      doAssert e == nil, "wal_switch_waits: refused after " & $waited & " s: " & e.msg
+      doAssert waited >= 0.25, "wal_switch_waits: opened without waiting"
 
     block busy_clamp:
       # a wait that does not fit a C int is clamped, not wrapped to 0 or a negative

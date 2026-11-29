@@ -21,7 +21,7 @@
 ## Failures are one catchable `StoreError` that carries SQLite's result code and
 ## message; a corrupt, locked or foreign file never raises a Defect.
 
-import std/[os, strutils]
+import std/[monotimes, os, strutils, times]
 import ./sqlite
 
 type
@@ -392,13 +392,31 @@ proc checkedFolders*(path: string): seq[string] =
 
 # ------------------------------------------------------------------- open ---
 
-proc settle(db: Database; mode: DatabaseMode) =
+proc toWal(db: Database; busyMs: int) =
+  ## `PRAGMA journal_mode=WAL`, tried again while it is busy until `busyMs` is up:
+  ## the switch turns a read transaction into a write one, and SQLite gives up at
+  ## once, without its busy wait, while another connection holds the write lock (as
+  ## one making the same new file does).
+  let deadline = getMonoTime() + initDuration(milliseconds = busyMs)
+  var wait = 1
+  var done = false
+  while not done:
+    try:
+      let now = queryTexts(db, "PRAGMA journal_mode=WAL", 1)
+      if now.len == 0 or now[0].toLowerAscii != "wal":
+        raise storeError(0, "cannot use the write-ahead log on this file system")
+      done = true
+    except StoreError as e:
+      if e.code != StoreBusy or getMonoTime() >= deadline:
+        raise
+      sleep(wait)
+      wait = min(2 * wait, 50)
+
+proc settle(db: Database; mode: DatabaseMode; busyMs: int) =
   ## The settings every connection gets. Foreign keys stay off until `open` has run
   ## the migrations (a `PRAGMA foreign_keys` inside a transaction has no effect).
   if mode == dmReadWrite:
-    let rc = queryTexts(db, "PRAGMA journal_mode=WAL", 1)
-    if rc.len == 0 or rc[0].toLowerAscii != "wal":
-      raise storeError(0, "cannot use the write-ahead log on this file system")
+    db.toWal(busyMs)
     db.exec "PRAGMA synchronous=NORMAL"
   db.exec "PRAGMA foreign_keys=OFF"
   db.exec "PRAGMA trusted_schema=OFF"
@@ -632,10 +650,10 @@ proc open*(path: string; appId: int32; migrations: openArray[string];
       if version < migrations.len:
         raise storeError(0, "this database is older than the program (schema " &
           $version & ", needs " & $migrations.len & ") and is open read-only")
-      result.settle(mode)
+      result.settle(mode, busyMs)
     else:
       result.claim(appId, migrations.len) # before the write-ahead log
-      result.settle(mode)
+      result.settle(mode, busyMs)
       # no write lock unless there is something to write: an up-to-date file opens
       # while another connection is writing
       if version < migrations.len:
