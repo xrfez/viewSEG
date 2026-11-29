@@ -14,7 +14,9 @@
 ##
 ## `Placing` is the seam through which one survey file's points are put into
 ## the project's system (`place`, `finish`). **For job threads only**, as
-## `core/coords` is; the library is reached through that module alone.
+## `core/coords` is; the library is reached through that module alone. A file that
+## gives latitude and longitude and is to be placed into a system is refused in a
+## build with no coordinate library, even when the two systems are the same code.
 
 import std/[math, options, strutils]
 import parseSEG
@@ -186,24 +188,27 @@ type
 proc labelOf(def: CrsDef): CrsLabel =
   ## A system as people read it: the library's facts (the unit and whether it is
   ## geographic come from its axes, never from the unit word the project keeps), with
-  ## the name the project keeps for it. A build with no library shows the words as kept.
+  ## the name the project keeps for it. When the library cannot resolve the system (or
+  ## the build has none) the label carries the def's own code and name, no unit and not
+  ## geographic: a file drawn as read still has its words.
+  result = CrsLabel(id: if def.custom: "" else: normalCode(def.code), name: def.name)
   when HaveCoords:
-    result = crsFacts(def)
-    if def.name.len > 0:
-      result.name = def.name
-  else:
-    let unit = unitOfWord(def.unit)
-    result = CrsLabel(id: if def.custom: "" else: def.code, name: def.name, unit: unit,
-      unitName: def.unit, geographic: unit == suDegrees)
+    try:
+      result = crsFacts(def)
+      if def.name.len > 0:
+        result.name = def.name
+    except CoordError:
+      discard
 
 func normal(def: CrsDef): CrsDef =
   result = def
   result.code = normalCode(def.code)
 
 func identical(a, b: CrsDef): bool =
-  ## The same code, spelled alike once normalised. A differing WKT snapshot of the same
+  ## The same code, spelled alike once normalised, or the same custom WKT. A differing WKT snapshot of the same
   ## code is not looked at here: the project-open check of the EPSG version handles it.
-  a.code.len > 0 and a.code == b.code and not a.custom and not b.custom
+  (a.code.len > 0 and a.code == b.code and not a.custom and not b.custom) or
+    (a.custom and b.custom and a.wkt.len > 0 and a.wkt == b.wkt)
 
 func named(def: CrsDef): string =
   if def.code.len > 0 and def.name.len > 0: def.name & " (" & def.code & ")"

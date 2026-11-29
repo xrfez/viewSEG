@@ -267,6 +267,36 @@ proc unitWords() =
   var q = newPlacing(FilePlace(source: src("EPSG:2278"), target: tgt("EPSG:2278")))
   doAssert q.finish().placedUnit == suUsFeet
 
+proc unresolved() =
+  # a system the library cannot resolve: drawn as read where no transform is needed
+  let broken = CrsDef(wkt: "PROJCRS[not wkt", custom: true, name: "mine")
+  let defs = [CrsDef(code: "EPSG:99999999", name: "from a newer build"), broken]
+  for def in defs:
+    var a = spsPart(spsPoint("1", "1", 1.5, 2.5), spsPoint("1", "2", NaN, 3.0))
+    let before = (a.points[0].easting.bits, a.points[0].northing.bits)
+    var n = newPlacing(FilePlace(source: some(SourceCrs(def: def, origin: coHeader)),
+      name: "x.sps", headUnit: HeadUnit(unit: suFeet, said: "feet")))
+    n.place(a)
+    let r = n.finish()
+    doAssert before == (a.points[0].easting.bits, a.points[0].northing.bits)
+    doAssert r.noTarget and r.points == 1 and r.withoutCoordinates == 1, $r
+    doAssert r.source.unit == suNotGiven and r.unitConflict == "" and r.source.name == def.name,
+      $r
+    doAssert r.source.id == (if def.custom: "" else: def.code), $r
+    # the same definition on both sides
+    var s = newPlacing(FilePlace(source: some(SourceCrs(def: def, origin: coHeader)),
+      target: some(def), name: "x.sps"))
+    var b = spsPart(spsPoint("1", "1", 1.5, 2.5))
+    s.place(b)
+    doAssert b.points[0].easting == 1.5 and s.finish().sameSystem
+  # a lat/long file whose system cannot be resolved is not placed
+  let err = refuses(FilePlace(source: src("EPSG:99999999"), target: tgt("EPSG:2278"),
+    latLon: true, name: "y.p1"))
+  doAssert err.len > 0 and "coordinate library failed" in err, err
+  # and a transform from one is raised, as before
+  doAssertRaises CoordError:
+    discard newPlacing(FilePlace(source: src("EPSG:99999999"), target: tgt("EPSG:2278")))
+
 proc main*() =
   doAssert HaveCoords
   onWorker(chunks)
@@ -277,6 +307,7 @@ proc main*() =
   onWorker(missingGrid)
   onWorker(angles)
   onWorker(unitWords)
+  onWorker(unresolved)
 
 when isMainModule:
   main()
