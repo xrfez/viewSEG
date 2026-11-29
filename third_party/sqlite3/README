@@ -1,0 +1,19 @@
+SQLite amalgamation, compiled into viewSEG (src/viewSEG/core/store/sqlite.nim).
+
+Version:    3.54.1 (SQLITE_VERSION in sqlite3.h)
+Source:     https://sqlite.org/2026/sqlite-amalgamation-3540100.zip
+            (download page: https://sqlite.org/download.html)
+SHA3-256 of the zip, as listed on the download page:
+            92281c86e2957f9b9305890f9ac04204caa7b677cc868dc326d942689df28e30
+SHA-256 of the files kept here (taken from the zip unchanged):
+            0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52  sqlite3.c
+            d6c84557261893439b341d2e6c35187ae3ea24fbfd843ad94616f72d89242b8c  sqlite3.h
+Licence:    public domain (see LICENSE, the notice in the head of sqlite3.c).
+
+Only sqlite3.c and sqlite3.h are kept: the shell and sqlite3ext.h are not used (the
+program loads no extensions). The files are not edited. To move to another version,
+download the amalgamation, check the zip against the checksum on the download page,
+replace both files, and update this file.
+
+The compile options are fixed in src/viewSEG/core/store/sqlite.nim, with the reasons.
+The program never loads a SQLite library of the machine: this copy is linked in.

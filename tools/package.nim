@@ -132,6 +132,8 @@ proc licences(p: Packager): seq[Licence] =
       "imguin-LICENSE.txt"),
     row("glad OpenGL loader (generated, in imguin)", "public domain / Apache-2.0", "",
       "glad-LICENSE.txt", required = false),
+    row("SQLite", "public domain", p.root / "third_party/sqlite3/LICENSE",
+      "SQLite-LICENSE.txt"),
     row("Arraymancer (laser CPU detection)", "Apache-2.0",
       p.root / "deps/arraymancer/LICENSE", "Arraymancer-LICENSE.txt"),
     row("Nim runtime and standard library", "MIT", nimHome / "copying.txt",
