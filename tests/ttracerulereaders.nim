@@ -1,22 +1,24 @@
-## Trace rules (`core/tracerules`) read by everything that is made from a trace's edits, not
-## only by the plot: a written file (a killed trace left out, a reversed one negated, the
-## summary counting those a rule held and saying so), a stored reference (the polarity shown),
-## the inspector's samples as displayed (blank, negated, filtered as the plot shows them), a
-## spectrum (a killed trace left out, the phase of a reversed one, the amplitude of a
+## Trace rules (`core/tracerules`) read by everything that is made from a trace's edits, not only by
+## the plot: a written file (a killed trace left out, a reversed one negated, the summary counting
+## those a rule held and saying so), a stored reference (the trace's own or rule's reversal, never
+## reverse-all), the inspector's samples as displayed (blank, negated, filtered as the plot shows
+## them), a spectrum (a killed trace left out, the phase of a reversed one, the amplitude of a
 ## filtered one), and the header strip's marks on the first frame.
 ##
 ## The station 1001/101 is killed and 1001/102 reversed from the second record on; 103 has an
 ## own filter by rule. Each reader is compared with the same edit made as the file's own.
 ##
-## Seen to fail: with `writeOutput` not folding the rules in, "a rule-killed trace was
-## written"; with the stored reference's flip read from the file's own edits, "the stored
-## reference is not the negated trace"; with the inspector's own filter read from the file's
-## edits, "the rule's filter was not applied"; with the spectrum's reversals and filters read
-## from the file's edits, "the reversed trace's phase did not follow its rule"; with the
-## header strip's effective edits not made each frame, "the first frame does not say"; with
-## the Compare slot reading the file's own filter, "the Compare slot did not run the rule's
-## filter"; with the pilot's kill or flip read from the file's edits, "a rule-killed trace was
-## taken as the pilot" and "a rule-reversed pilot was not flipped".
+## Seen to fail: with `writeOutput` not folding the rules in, "a rule-killed trace was written";
+## with the own-filter line not counting a rule's filters, the summary's "5 of them by a project
+## rule" was missing; with the stored reference's flip read from the file's own edits, "the stored
+## reference is not the negated trace"; with its flip taken as the plot shows it (reverse-all
+## counted), "the stored reference is not the negated trace" (and the plain one is negated); with
+## the inspector's own filter read from the file's edits, "the rule's filter was not applied"; with
+## the spectrum's reversals and filters read from the file's edits, "the reversed trace's phase did
+## not follow its rule"; with the header strip's effective edits not made each frame, "the first
+## frame does not say"; with the Compare slot reading the file's own filter, "the Compare slot did
+## not run the rule's filter"; with the pilot's kill or flip read from the file's edits, "a
+## rule-killed trace was taken as the pilot" and "a rule-reversed pilot was not flipped".
 
 import std/[math, os, sequtils, strutils]
 import parseSEG
@@ -49,11 +51,14 @@ proc ruleCmd(station: StationKey; kind: RuleKind; forget = false): Command =
     ruleIndex: station.index, ruleComponent: Comp, ruleKind: kind, ruleOn: true,
     ruleFrom: Second, ruleForget: forget, ruleProcessing: Band, rulePlace: fpAfter)
 
-proc written(src, dest: string; rules: TraceRules; own: FileEdits): OutputResult =
-  ## Writes `src` to `dest` dropping killed and applying reversals, under `rules`.
+proc written(src, dest: string; rules: TraceRules; own: FileEdits;
+    filters = false): OutputResult =
+  ## Writes `src` to `dest` dropping killed and applying reversals (with `filters`, the own
+  ## filters and the plot's `Band` too), under `rules`.
   var file = openSeismic(src, keys = true)
   let opts = OutputOptions(format: ofSegy, applyReversals: true, dropKilled: true,
-    rules: rules)
+    rules: rules, applyOwnFilters: filters, applyProcessing: filters,
+    processing: (if filters: Band else: Processing()))
   let jobs = initJobs()
   let sink = OutputSink()
   let id = jobs.submit(outputSpec(src, dest), outputWork(addr file, src, dest, opts, own,
@@ -102,6 +107,22 @@ proc main*() =
       doAssert at == b.len
       a.close()
       b.close()
+      # a rule's filter and exclusion are counted as the rules' too, and said before
+      var more = rules
+      doAssert more.put(rule(Filtered, rkFilter, filter = true)) and
+        more.put(rule(StationKey(line: 1001, point: 104, index: 1), rkExcluded))
+      let all = written(Land, fx.dir / "filtered.sgy", more, own, filters = true)
+      doAssert "5 traces had their own filters applied, 5 of them by a project rule." in
+        all.lines and "5 traces were left out of the plot's filters by a project rule." in
+        all.lines, $all.lines
+      doAssert rulesSentence(more, true, true, true, true) == "Project rules from an " &
+        "earlier record apply to the traces they hold for: 1 kill, 1 reversal, 1 filter and " &
+        "1 exclusion rules; the summary counts the traces they change."
+      doAssert rulesSentence(more, false, true, false, false) == "Project rules from an " &
+        "earlier record apply to the traces they hold for: 1 reversal rule; the summary " &
+        "counts the traces they change.", "a kill is said when killed traces are kept"
+      doAssert rulesSentence(more, false, false, false, false) == ""
+      doAssert rulesSentence(TraceRules(), true, true, true, true) == ""
     f.close()
 
   withFixtures fx:
@@ -126,6 +147,10 @@ proc main*() =
     doAssert st.settle(st.panel(MainPanel).laidOut)
 
     block theStoredReference:
+      # reverse-all is the plot's, never the stored trace's: on, a trace without an edit is
+      # stored as recorded and a rule-reversed one negated
+      st.apply Command(kind: ckReverseAll, panel: MainPanel, reverse: true)
+      doAssert st.editsAt(Land).allReversed
       for (name, trace) in [("turned", base + 97), ("plain", base + 99)]:
         # one at a time: a store holds the file, and a second asked at once is refused
         st.apply Command(kind: ckStoreReference, refStore: StoredReference(name: name,
@@ -141,7 +166,9 @@ proc main*() =
           doAssert samples == samplesOf(raw, 97).negated,
             "the stored reference is not the negated trace"
         else:
-          doAssert samples == samplesOf(raw, 99), "a neighbour's reference changed"
+          doAssert samples == samplesOf(raw, 99),
+            "a trace without an edit was not stored as recorded under reverse-all"
+      st.apply Command(kind: ckReverseAll, panel: MainPanel, reverse: false)
 
     block theInspector:
       var settings = st.settings

@@ -3608,9 +3608,14 @@ proc surveyStatuses*(st: AppState; traces: openArray[TraceDetail]): seq[SurveySt
       let j = st.joinedOf(st.sessions[i].id)
       if j >= 0: result[k] = surveyStatus(st.joins[j], d)
 
-proc utcWords*(t: float64): string =
-  ## A POSIX time as "2026-03-01 12:00:00 UTC".
-  fromUnix(int64(floor(t))).utc.format("yyyy-MM-dd HH:mm:ss") & " UTC"
+const FirstCalendarSecond = -62_135_596_800.0 ## 0001-01-01 00:00:00 UTC
+
+proc utcWords*(t: float64): string {.raises: [].} =
+  ## A POSIX time as "2026-03-01 12:00:00 UTC". A time before the year 1, beyond
+  ## `MaxKeptTime` or not a number is said in seconds ("1e+300 s, not a calendar time").
+  if t >= FirstCalendarSecond and t <= MaxKeptTime:
+    fromUnix(int64(floor(t))).utc.format("yyyy-MM-dd HH:mm:ss") & " UTC"
+  else: $t & " s, not a calendar time"
 
 func ruleEditsOf*(state: AppState; i, t: int): set[TraceEdit] =
   ## The edits a project rule holds for trace `t` of `sessions[i]` (none for an auxiliary
@@ -3684,28 +3689,6 @@ proc shownOwnAt*(state: AppState; path: string; trace: int):
         for f in eff.own:
           if f.trace == trace: result = (true, f.filter)
       return
-
-proc reverseLine*(state: AppState; p: Panel): string =
-  ## What the plot says of the reversed traces it shows, in the place it
-  ## names an own filter: "Trace 12: reversed", or how many. "" for none.
-  if p.layers.len == 0 or not p.laidOut or p.shown.len == 0: return ""
-  let i = state.findSession(p.layers[0].source.file)
-  if i < 0: return ""
-  let e = state.editsAt(state.sessions[i].path)
-  var on = newSeq[bool](p.shown.len)
-  var ruled: seq[string]
-  for k, t in p.shown:
-    if e.has(teReversed, t): on[k] = true
-    if teReversed in state.ruleEditsOf(i, t):
-      let m = state.project.doc.traceRules.markOf(state.sessions[i].filePtr[].traceKeys(t))
-      ruled.add "Trace " & $(t + 1) & ": reversed from " & utcWords(m.since[rkReversed]) &
-        " on by a project rule"
-  result = reverseShownWords(p.shown[0], on)
-  if ruled.len > 0 and ruled.len <= 3: # (one for each trace named; more: how many)
-    result.add (if result.len > 0: "; " else: "") & ruled.join("; ")
-  elif ruled.len > 3:
-    result.add (if result.len > 0: "; " else: "") & $ruled.len &
-      " traces are reversed by a project rule"
 
 func shiftLine*(state: AppState; p: Panel): string =
   ## What the plot says of the time shifts of the traces it shows, in the
@@ -3797,44 +3780,60 @@ func compareOnGather*(state: AppState; panelIndex: int): bool =
     slot.filled and slot.path == path and slot.trace >= 1 and (slot.trace - 1) in traces
   hit(state.compareA) or hit(state.compareB)
 
-func effectiveKey(state: AppState; i: int; traces: Slice[int]): array[7, int] =
+func effectiveKey(state: AppState; i: int; traces: Slice[int]): array[6, int] =
   let s = state.sessions[i]
   [int(s.id), traces.a, traces.b, s.keysRevision, state.rulesRevision,
-    state.project.revision, state.editsAt(s.path).revision]
+    state.editsAt(s.path).revision]
 
-proc effectiveFor(state: var AppState; k, i: int; traces: Slice[int]): EffectiveEdits =
-  ## The effective edits (the file's own with the project's rules) of the gather `traces` of
-  ## `sessions[i]` that `panels[k]` shows. Made in one pass and kept for the panel: asked
-  ## again with the same session, gather, keys, rules and edits it is the same, and no pass
-  ## is made. Without rules there is nothing to make: the file's lists.
+proc keepEffectiveOf(state: var AppState; k, i: int; traces: Slice[int]) =
+  ## Makes the effective edits (the file's own with the project's rules) of the gather
+  ## `traces` of `sessions[i]` that `panels[k]` shows, in one pass, and keeps them for the
+  ## panel, unless those kept are of the same session, gather, keys, rules and edits: then
+  ## nothing is made or copied.
   let key = state.effectiveKey(i, traces)
   let id = int(state.panels[k].id)
   if id in state.effective and state.effective[id].valid and state.effective[id].key == key:
-    return state.effective[id].data
+    return
   let s = state.sessions[i]
-  result = state.project.doc.traceRules.effectiveEdits(s.filePtr[], state.editsAt(s.path),
-    traces)
-  state.effective[id] = EffectiveCache(valid: true, key: key, data: result)
+  state.effective[id] = EffectiveCache(valid: true, key: key,
+    data: state.project.doc.traceRules.effectiveEdits(s.filePtr[], state.editsAt(s.path), traces))
+
+proc effectiveFor(state: var AppState; k, i: int; traces: Slice[int]): EffectiveEdits =
+  ## A copy of the effective edits of that gather (`keepEffectiveOf`), for a read's request.
+  state.keepEffectiveOf(k, i, traces)
+  state.effective[int(state.panels[k].id)].data
+
+func effectiveOnHand(state: AppState; k: int): bool =
+  ## Whether what `effectiveFor` last made for `panels[k]` is still what that gather would
+  ## give now.
+  let (i, traces) = state.shownTraces(k)
+  let id = int(state.panels[k].id)
+  i >= 0 and id in state.effective and state.effective[id].valid and
+    state.effective[id].key == state.effectiveKey(i, traces)
 
 func cachedEffective*(state: AppState; k: int): lent EffectiveEdits =
   ## What `effectiveFor` last made for `panels[k]` when it is still what that gather would
   ## give now; else none. The screen asks this every frame and makes nothing.
-  let (i, traces) = state.shownTraces(k)
-  let id = int(state.panels[k].id)
-  if i >= 0 and id in state.effective and state.effective[id].valid and
-      state.effective[id].key == state.effectiveKey(i, traces):
-    return state.effective[id].data
+  if state.effectiveOnHand(k):
+    return state.effective[int(state.panels[k].id)].data
   state.noEffective
+
+func keptEffectives*(state: AppState): int {.inline.} =
+  ## How many panels' effective edits are kept (a test's hook).
+  state.effective.len
 
 proc keepEffective(state: var AppState) =
   ## Makes the effective edits of every panel's gather when rules are in force and they are
   ## not on hand yet, so the header strip and the marks' menu say a rule's edit on the first
-  ## frame, not after the first read has been asked for. A no-op without rules.
-  if state.project.doc.traceRules.len == 0: return
+  ## frame, not after the first read has been asked for. Without rules nothing is kept (a
+  ## panel is never taken away, so there is at most one entry a panel).
+  if state.project.doc.traceRules.len == 0:
+    if state.effective.len > 0: state.effective.clear()
+    return
   for k in 0 ..< state.panels.len:
     let (i, traces) = state.shownTraces(k)
     if i >= 0 and state.sessions[i].filePtr != nil and traces.b >= traces.a:
-      discard state.effectiveFor(k, i, traces)
+      state.keepEffectiveOf(k, i, traces)
 
 proc ownLine*(state: AppState; p: Panel): string =
   ## What the plot says of the own filters of the traces it shows, in the
@@ -3849,12 +3848,34 @@ proc ownLine*(state: AppState; p: Panel): string =
   let eff = if pk >= 0: state.cachedEffective(pk) else: state.noEffective # (a rule's, cached)
   for k, t in p.shown:
     var (has, f) = e.ownOf(t)
-    if eff.ruled.len > 0 and eff.markAt(t).isSome:
-      has = false
-      for o in eff.own:
-        if o.trace == t: (has, f) = (true, o.filter)
+    if eff.ruled.len > 0 and eff.markAt(t).isSome: (has, f) = eff.ownFilterAt(t)
     if has: own[k] = f
   ownShownWords(p.shown[0], own)
+
+proc reverseLine*(state: AppState; p: Panel): string =
+  ## What the plot says of the reversed traces it shows, in the place it
+  ## names an own filter: "Trace 12: reversed", or how many. "" for none.
+  if p.layers.len == 0 or not p.laidOut or p.shown.len == 0: return ""
+  let i = state.findSession(p.layers[0].source.file)
+  if i < 0: return ""
+  let e = state.editsAt(state.sessions[i].path)
+  var on = newSeq[bool](p.shown.len)
+  var ruled: seq[RuleMark] # (the rules' edits as the panel keeps them: no walk of the keys)
+  let pk = state.findPanel(p.id)
+  let eff = if pk >= 0: state.cachedEffective(pk) else: state.noEffective
+  for k, t in p.shown:
+    if e.has(teReversed, t): on[k] = true
+    if eff.ruled.len > 0:
+      let m = eff.markAt(t)
+      if m.isSome and rkReversed in m.get.kinds: ruled.add m.get
+  result = reverseShownWords(p.shown[0], on)
+  if ruled.len > 0 and ruled.len <= 3: # (one for each trace named; more: how many)
+    for m in ruled:
+      result.add (if result.len > 0: "; " else: "") & "Trace " & $(m.trace + 1) &
+        ": reversed from " & utcWords(m.since[rkReversed]) & " on by a project rule"
+  elif ruled.len > 3:
+    result.add (if result.len > 0: "; " else: "") & $ruled.len &
+      " traces are reversed by a project rule"
 
 func gatherEdited*(state: AppState; panelIndex: int): bool =
   ## Whether a trace of the gather `panels[panelIndex]` shows has an edit,
@@ -4039,6 +4060,15 @@ func killedInTraces(state: AppState; i: int; traces: Slice[int]): seq[int] =
   if s.filePtr == nil: state.editsAt(s.path).listIn(teKilled, traces)
   else: state.project.doc.traceRules.killedIn(s.filePtr[], state.editsAt(s.path), traces)
 
+func shownKilled(state: AppState; k, i: int; traces: Slice[int]): seq[int] =
+  ## `killedInTraces` of `traces` of `sessions[i]`, taken from the effective edits `panels[k]`
+  ## keeps when it shows that gather and they are on hand (no walk of the keys every frame);
+  ## else, or with no panel (`k` -1), made.
+  if k >= 0 and state.project.doc.traceRules.len > 0 and state.shownTraces(k) == (i, traces) and
+      state.effectiveOnHand(k):
+    return state.cachedEffective(k).killed
+  state.killedInTraces(i, traces)
+
 func traceKilled(state: AppState; i, t: int): bool =
   ## Whether trace `t` of `sessions[i]` is killed by the file's own edit or by a rule.
   let s = state.sessions[i]
@@ -4063,7 +4093,7 @@ func hiddenOf(state: AppState; k: int; path: string; traces: Slice[int]): seq[in
   ## not list.
   if state.settings.hideKilled:
     let i = state.shownTraces(k)[0]
-    result = if i >= 0: state.killedInTraces(i, traces)
+    result = if i >= 0: state.shownKilled(k, i, traces)
              else: state.editsAt(path).listIn(teKilled, traces)
   if state.panels[k].layers.len > 0 and state.panels[k].layers[0].filter.templateOnly:
     let (known, unlisted, _) = state.templateTraces(k)
@@ -5932,16 +5962,13 @@ proc editsChanged(state: var AppState; path: string; step = EditStep(kind: skCha
 
 proc setTraceRules*(state: var AppState; rules: TraceRules) =
   ## Replaces the project's trace rules and has every panel read its record again. A
-  ## project with a folder records the change; without one the list is kept for this run.
-  ## Never reads a file on this thread.
+  ## project with a folder records the change; without one, or read-only, the list is kept
+  ## for this run (the command says which, in one line). Never reads a file on this thread.
   assertUiThread()
   state.project.doc.traceRules = rules
   inc state.rulesRevision
   inc state.project.revision
   if state.project.dir.len > 0 and not state.project.readOnly: state.projectChanged()
-  elif state.project.dir.len > 0:
-    state.log.add(sevWarning, "project", "The project is read-only: the trace rules are for " &
-      "this run only.")
   for j in 0 ..< state.panels.len:
     if state.shownTraces(j)[0] >= 0: state.resample(j, relevel = true)
 
@@ -9024,6 +9051,7 @@ proc leaveProject(state: var AppState; restoreUser: bool) =
   let (job, jobDir, jobBy) = (p.job, p.jobDir, p.jobBy)
   state.project = ProjectState(job: job, jobDir: jobDir, jobBy: jobBy, surveyJob: NoJob,
     lookJob: NoJob, originalsJob: NoJob, revision: p.revision + 1)
+  inc state.rulesRevision # (none now)
 
 proc openProject(state: var AppState; dir: string; by: CommandOrigin; make = false;
     np = NewProject(); useSurvey = false) =
@@ -9338,11 +9366,16 @@ proc takeOpened(state: var AppState; m: sink Msg) =
   let carried = if not wasIn and news.created: p.doc.stationMoves else: StationMoves()
   let carriedRules = if not wasIn and news.created: p.doc.traceRules else: TraceRules()
   let carriedSensors = if not wasIn and news.created: p.doc.sensors else: SensorTable()
+  # made with no project open and not carried into an existing one: said below
+  let (droppedMoves, droppedRules) =
+    if not wasIn and not news.created: (p.doc.stationMoves.len, p.doc.traceRules.len)
+    else: (0, 0)
   p = ProjectState(dir: dir, doc: move news.doc, lock: news.lock, owner: news.owner,
     folders: move news.folders, originals: move news.originals, by: by,
     userArrangement: userArrangement, userPresets: userPresets,
     userProcessing: userProcessing, userBreakModel: userBreakModel, surveyJob: NoJob,
     lookJob: NoJob, originalsJob: NoJob, job: NoJob, revision: p.revision + 1)
+  inc state.rulesRevision # (the project's rules are another list now)
   p.readOnly = not p.lock.locked or p.doc.version > ProjectVersion
   p.whyReadOnly = if not p.lock.locked and p.lock.failure.len > 0:
                     "the project's lock file cannot be opened (" & p.lock.failure & ")"
@@ -9401,6 +9434,10 @@ proc takeOpened(state: var AppState; m: sink Msg) =
     state.log.add(sevInfo, "project", plural(carried.len, "station move") & " made before the " &
       "project " & (if carried.len == 1: "is" else: "are") & (if p.readOnly: " not kept in it " &
       "(it is read-only): they hold for this run only" else: " kept in it") & ".")
+  for (n, what) in [(droppedMoves, "station move"), (droppedRules, "trace rule")]:
+    if n > 0:
+      state.log.add(sevWarning, "project", plural(n, what) & " made with no project open " &
+        (if n == 1: "is" else: "are") & " dropped: the project's own hold.")
   if carriedRules.len > 0:
     state.log.add(sevInfo, "project", plural(carriedRules.len, "trace rule") & " made before " &
       "the project " & (if carriedRules.len == 1: "is" else: "are") &
@@ -10343,6 +10380,23 @@ func breakUnitFromSurvey*(state: AppState; k: int): bool =
   ## Whether `breakOffsetUnit` is the project's survey's because the file names none.
   state.fileOffsetUnit(k) == suNotGiven and state.surveyLengthUnit != suNotGiven
 
+func recordPanel(state: AppState; file: SessionId; gather: int): int =
+  ## The record panel that shows record `gather` of open file `file` (the main panel first);
+  ## -1 for none.
+  result = -1
+  for k in 0 ..< state.panels.len:
+    template p: untyped = state.panels[k]
+    if p.shows == psTraces and p.layers.len > 0 and p.layers[0].source.kind == lsRecord and
+        p.layers[0].source.file == file and p.layers[0].source.gather == gather and
+        (result < 0 or p.id == MainPanel):
+      result = k
+
+func gatherKilled(state: AppState; i, gather: int): seq[int] =
+  ## `killedInTraces` of record `gather` of `sessions[i]`, from the effective edits of a
+  ## record panel showing it when they are on hand (`shownKilled`).
+  state.shownKilled(state.recordPanel(state.sessions[i].id, gather), i,
+    state.sessions[i].gathers[gather].traces)
+
 proc breakKeyOf(state: AppState; k: int; always = false): (bool, BreakKey, int) =
   ## What the first-break overlay of `panels[k]` is of, when it is on (or, with `always`,
   ## would be if it were) and the panel shows a record: its key, and the session's index.
@@ -10360,7 +10414,7 @@ proc breakKeyOf(state: AppState; k: int; always = false): (bool, BreakKey, int) 
     if uint8(c) in p.layers[0].filter.components: off.add uint8(c)
   let model = p.layers[0].display.breakModel.bounded
   result = (true, (src.file, src.gather, s.keysRevision,
-    state.killedInTraces(i, s.gathers[src.gather].traces), off,
+    state.shownKilled(k, i, s.gathers[src.gather].traces), off,
     (if model.given: model else: BreakModel()), p.layers[0].display.breakPickOn), i)
 
 proc breakKeyFor(state: AppState; i, gather: int): BreakKey =
@@ -10377,23 +10431,12 @@ proc breakKeyFor(state: AppState; i, gather: int): BreakKey =
       result.guide = BreakModel()
       return
   let s = state.sessions[i]
-  (s.id, gather, s.keysRevision, state.killedInTraces(i, s.gathers[gather].traces),
-    newSeq[uint8](), BreakModel(), pbSmoothed)
+  (s.id, gather, s.keysRevision, state.gatherKilled(i, gather), newSeq[uint8](), BreakModel(),
+    pbSmoothed)
 
 const SignatureNoFilters = NoiseFilters + BreakFilters + {mfMissing, mfUnlisted}
   ## the filters a signature file has no receivers for: the noise test, the first breaks and
   ## the template's
-
-func recordPanel(state: AppState; file: SessionId; gather: int): int =
-  ## The record panel that shows record `gather` of open file `file` (the main panel first);
-  ## -1 for none.
-  result = -1
-  for k in 0 ..< state.panels.len:
-    template p: untyped = state.panels[k]
-    if p.shows == psTraces and p.layers.len > 0 and p.layers[0].source.kind == lsRecord and
-        p.layers[0].source.file == file and p.layers[0].source.gather == gather and
-        (result < 0 or p.id == MainPanel):
-      result = k
 
 func breakFiltersKey(state: AppState): tuple[on: bool; key: BreakKey; session, panel: int] =
   ## What the map's first-break filters are of, while one is on and a record of a file that is
@@ -10411,7 +10454,7 @@ func breakFiltersKey(state: AppState): tuple[on: bool; key: BreakKey; session, p
     let (on, key, j) = state.breakKeyOf(k, always = true)
     if on and j == i: return (true, key, i, k)
   let s = state.sessions[i]
-  result = (true, (s.id, g.gather, s.keysRevision, state.killedInTraces(i,
+  result = (true, (s.id, g.gather, s.keysRevision, state.shownKilled(k, i,
     s.gathers[g.gather].traces), newSeq[uint8](), BreakModel(), pbSmoothed), i, -1)
 
 proc followRecordQc(state: var AppState) =
@@ -12640,6 +12683,8 @@ func movesAppliedTo*(state: AppState; key: StationKey): seq[StationMove] =
     if result.len > 0: return
 
 const
+  KeptTimeWords = "a time is UTC seconds from 1970, no further from it than " &
+    $int64(MaxKeptTime) & " (the year 5138)"
   MaxStationNumber = 1e8 ## a line or point a move may name (SPS: F10.2)
   MaxMovePosition = 1e9  ## the largest x, y or elevation of a move, in the survey's units
 
@@ -12716,6 +12761,9 @@ proc stationMove(state: var AppState; cmd: Command) =
   if cmd.moveHasFrom and not finite(cmd.moveFrom):
     state.ignore(cmd, "the time a move holds from is not a number")
     return
+  if cmd.moveHasFrom and not keptTime(cmd.moveFrom):
+    state.ignore(cmd, KeptTimeWords)
+    return
   if not cmd.moveForget:
     if not (finite(cmd.moveX) and finite(cmd.moveY) and
         (not cmd.moveHasElev or finite(cmd.moveElev))):
@@ -12781,6 +12829,9 @@ proc traceRuleCommand(state: var AppState; cmd: Command) =
     return
   if not finite(cmd.ruleFrom):
     state.ignore(cmd, "the time a rule holds from is not a number")
+    return
+  if not keptTime(cmd.ruleFrom):
+    state.ignore(cmd, KeptTimeWords)
     return
   let key = stationKey(cmd.ruleLine, cmd.rulePoint, int16(cmd.ruleIndex))
   var rules = state.project.doc.traceRules
@@ -13119,7 +13170,7 @@ proc storeReference(state: var AppState; cmd: Command) =
   discard state.jobs.submit(JobSpec(title: "Store a reference", lane: jlInteractive,
     reads: @[s.path]), storeWork(s.filePtr, s.path, s.size, local, cmd.refStore.fromMs,
     cmd.refStore.toMs, span.intervalUs, record, s.name, name, state.refsHome, local + 1,
-    state.traceReversed(s, local), edits.shiftOf(local), cmd.refStore.phaseDeg,
+    state.reversedOwnOrRule(s, local), edits.shiftOf(local), cmd.refStore.phaseDeg,
     state.inbox.poster))
 
 proc generateReference(state: var AppState; cmd: Command) =

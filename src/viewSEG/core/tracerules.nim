@@ -5,7 +5,8 @@
 ## `stationKey` to 1/100), one component of it, and an edit: reversed polarity, killed,
 ## excluded from the plot's filters, or a filter of its own (`OwnFilter`). It holds for the
 ## traces of that station and component whose time (`TraceKeys.time`, UTC POSIX seconds) is
-## at or after `fromTime`. A rule always has a start: "from this record on".
+## at or after `fromTime`. A rule always has a start: "from this record on", no further than
+## `MaxKeptTime` from 1970.
 ##
 ## The rule in force for a trace is the entry of the same station, component and edit with
 ## the latest `fromTime` that is not after the trace's time. A later entry with `on` false
@@ -66,11 +67,18 @@ type
 type EffectiveCache* = object
   ## The `EffectiveEdits` last made for a panel and what they were made from.
   valid*: bool
-  key*: array[7, int]
+  key*: array[6, int]
   data*: EffectiveEdits
 
 var effectivePasses* {.threadvar.}: int
   ## how many passes over a gather `effectiveEdits` has made on this thread (a test's hook)
+var ruleLookups* {.threadvar.}: int
+  ## how many traces' entries the lookups (`inForce`, `markOf`) have searched on this thread
+  ## (a test's hook: what the screen asks every frame searches none)
+
+template looked() =
+  {.cast(noSideEffect).}:
+    inc ruleLookups
 
 func finite(x: float64): bool {.inline.} =
   x == x and x != Inf and x != -Inf
@@ -132,12 +140,12 @@ func usable(station: StationKey): bool =
 func put*(rules: var TraceRules; rule: TraceRule): bool =
   ## Puts `rule` in, in sorted order; the same station, component, kind and `fromTime`
   ## replaces the entry there. False, and nothing changed, when the station's line or point
-  ## or the `fromTime` is not a finite number, the component is not 0 to 255, or the list
-  ## already holds `MaxTraceRules` entries and this is a new one. An own filter is stored
-  ## bounded (`bounded`); another kind stores no filter.
+  ## is not a finite number, the `fromTime` is not a `keptTime`, the component is not 0 to
+  ## 255, or the list already holds `MaxTraceRules` entries and this is a new one. An own
+  ## filter is stored bounded (`bounded`); another kind stores no filter.
   var stored = rule
   stored.station = rounded(rule.station)
-  if not usable(stored.station) or not finite(rule.fromTime) or
+  if not usable(stored.station) or not keptTime(rule.fromTime) or
       rule.component notin 0 .. 255: return false
   stored.filter = if rule.kind == rkFilter: bounded(rule.filter) else: OwnFilter()
   let at = slot(rules, stored.station, stored.component, stored.kind, stored.fromTime)
@@ -152,7 +160,7 @@ func forget*(rules: var TraceRules; station: StationKey; component: int; kind: R
     fromTime: float64): bool =
   ## Takes out the entry of these four. True when one was there.
   let key = rounded(station)
-  if not usable(key) or not finite(fromTime): return false
+  if not usable(key) or not keptTime(fromTime): return false
   let at = slot(rules, key, component, kind, fromTime)
   if not sameSlot(rules, at, key, component, kind, fromTime): return false
   rules.list.delete(at)
@@ -166,6 +174,7 @@ func inForce*(rules: TraceRules; station: StationKey; component: int; kind: Rule
   ## line or point is not.
   let key = rounded(station)
   if not usable(key) or not finite(time): return none(TraceRule)
+  looked()
   var i = slot(rules, key, component, kind, low(float64))
   while i < rules.list.len and rules.list[i].station == key and
       rules.list[i].component == component and rules.list[i].kind == kind and
@@ -192,6 +201,7 @@ func ruleEntries(rules: TraceRules; keys: TraceKeys): array[RuleKind, Option[Tra
   let key = rounded(ruleStation(keys))
   if not usable(key) or not finite(keys.time): return
   let comp = int(keys.component)
+  looked()
   var i = slot(rules, key, comp, rkReversed, low(float64))
   while i < rules.list.len and rules.list[i].station == key and rules.list[i].component == comp:
     if rules.list[i].fromTime <= keys.time: result[rules.list[i].kind] = some(rules.list[i])
@@ -254,6 +264,19 @@ func killedIn*(rules: TraceRules; file: SeismicFile; e: FileEdits;
   let own = e.listIn(teKilled, traces)
   if not rules.anyKill: return own
   sortedUnion(own, rules.ruleTraces(file, traces, rkKilled))
+
+func ruleCounts*(rules: TraceRules): array[RuleKind, int] =
+  ## How many receivers' components each kind of rule holds for at some time: those with an
+  ## entry of that kind that is `on`.
+  var i = 0
+  while i < rules.list.len:
+    let first = rules.list[i]
+    var on = false
+    while i < rules.list.len and rules.list[i].station == first.station and
+        rules.list[i].component == first.component and rules.list[i].kind == first.kind:
+      on = on or rules.list[i].on
+      inc i
+    if on: inc result[first.kind]
 
 func anyFilter*(rules: TraceRules): bool =
   ## Whether an entry gives an own filter (a read then keeps whole traces).
@@ -337,11 +360,25 @@ func markAt*(e: EffectiveEdits; trace: int): Option[RuleMark] =
     elif e.ruled[mid].trace < trace: lo = mid + 1
     else: hi = mid - 1
 
+func ownFilterAt*(e: EffectiveEdits; trace: int): tuple[has: bool; filter: OwnFilter] =
+  ## The own filter file trace `trace` runs (`e.own`'s entry), found by halving: none when
+  ## it has none.
+  var lo = 0
+  var hi = e.own.high
+  while lo <= hi:
+    let mid = (lo + hi) shr 1
+    if e.own[mid].trace == trace: return (true, e.own[mid].filter)
+    elif e.own[mid].trace < trace: lo = mid + 1
+    else: hi = mid - 1
+
 type FoldedEdits* = object
   ## The file's own edits with the rules' folded in, for a writer that takes a `FileEdits`.
   edits*: FileEdits ## as shown: every effective edit of `effectiveEdits` is in it
   ruleKilled*, ruleReversed*: seq[int]
     ## the traces a rule kills or reverses that the file's own edits do not, ascending
+  ruleFiltered*, ruleExcluded*: seq[int]
+    ## the traces a rule gives its filter (the file gives them none) or excludes from the
+    ## plot's filters that the file's own edits do not, ascending
 
 proc foldedEdits*(rules: TraceRules; file: SeismicFile; e: FileEdits): FoldedEdits =
   ## `e` with the rules' edits made the file's own, on a copy (the history of the copy is
@@ -356,6 +393,9 @@ proc foldedEdits*(rules: TraceRules; file: SeismicFile; e: FileEdits): FoldedEdi
     if rkKilled in m.kinds and not e.has(teKilled, m.trace): result.ruleKilled.add m.trace
     if rkReversed in m.kinds and not e.has(teReversed, m.trace):
       result.ruleReversed.add m.trace
+    if rkFilter in m.kinds and not e.hasFilter(m.trace): result.ruleFiltered.add m.trace
+    if rkExcluded in m.kinds and not e.has(teExcluded, m.trace):
+      result.ruleExcluded.add m.trace
   discard result.edits.change(teReversed, eff.reversed, true, keep = false)
   discard result.edits.change(teKilled, eff.killed, true, keep = false)
   discard result.edits.change(teExcluded, eff.excluded, true, keep = false)

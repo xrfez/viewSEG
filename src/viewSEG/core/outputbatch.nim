@@ -585,14 +585,16 @@ proc openOwnKeys(file: SeismicFile; source: string): SeismicFile =
     result = openSeismic(source, keys = false, opts = opts)
 
 proc renderedLeaf(ask: BatchAsk; plan: Plan; file: SeismicFile; source: string;
-    facts: SignatureFacts; fileEdits: FileEdits; own: ptr SeismicFile): string =
+    facts: SignatureFacts; fileEdits: FileEdits; own, ruleKeys: ptr SeismicFile): string =
   ## The planned parent with the pattern's leaf. Raises `ValueError` with
   ## the sentence when the file cannot be named, or the path would leave
   ## the destination folder. The first and last trace written are those of the
-  ## effective edits: the project's rules count as the file's own kills.
+  ## effective edits: the project's rules count as the file's own kills (matched on
+  ## `ruleKeys`' keys when not nil, see `writeOutput`).
   var wanted: set[NamePartKind] = {}
   for part in ask.pattern.parts: wanted.incl part.kind
-  let edits = foldedEdits(ask.options.rules, file, fileEdits).edits
+  let edits = if ruleKeys != nil: foldedEdits(ask.options.rules, ruleKeys[], fileEdits).edits
+              else: foldedEdits(ask.options.rules, file, fileEdits).edits
   let values = nameValuesOf(file, source, facts, edits, ask.options.dropKilled, own, wanted,
     currentVendors())
   let named = render(ask.pattern, values, extOf(ask.options.format),
@@ -641,6 +643,24 @@ proc joinedOwn(ctx: JobContext; file: ptr SeismicFile; signature: SignatureFacts
   elif did.moved > 0: result.add BatchJoinedMoves
   elif not pr.survey.isNil and did.matched == 0: result.add BatchSurveyNotCovered
   else: result.add BatchOwnPositions
+
+func rulesNeedJoin(ask: BatchAsk; signature: SignatureFacts): bool =
+  ## Whether a file this job opened needs a copy of its keys with the project's survey and
+  ## moves joined for the project's rules alone: its own positions are written (so its keys
+  ## are not joined), and there are rules and a survey or moves.
+  ask.options.rules.len > 0 and not signature.isSignature and
+    not ask.options.writeSessionPositions and
+    (not ask.project.survey.isNil or ask.project.moves.len > 0)
+
+proc joinForRules(ctx: JobContext; copy: ptr SeismicFile; source: string; ask: BatchAsk) =
+  ## Joins the project's survey and moves to `copy` (a file this job opened again from
+  ## `source`), as an open file holds them: the positions the project's rules are matched on.
+  let pr = ask.project
+  if not copy[].inMemory: fs.mappedRead(source, headers = true)
+  copy[].ensureKeys()
+  let progress = proc (done, total: int): bool {.gcsafe, raises: [].} = not ctx.cancelled
+  {.cast(gcsafe).}:
+    discard joinOwnFile(copy, pr.survey, pr.options, pr.moves, pr.tableOnly, progress)
 
 proc runBatch(ctx: JobContext; ask: BatchAsk; store: Store; openFiles: seq[OpenFile];
     sink: BatchSink) =
@@ -698,6 +718,8 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; store: Store; openFiles: seq[OpenF
     var itemLines: seq[string] = @[]
     var ownFile: SeismicFile
     var openedOwn = false
+    var ruleFile: SeismicFile ## the keys the rules are matched on (`rulesNeedJoin`)
+    var openedRules = false
     try:
       for d in newDirs(plans[i].dest, writing.destRoot):
         fs.createDir(d)
@@ -732,6 +754,11 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; store: Store; openFiles: seq[OpenF
           if notes == @[BatchOwnPositions]: notes = @[]
           notes.add BatchSurveyLoading
         itemLines.add notes
+        if file != nil and file[].isOpen and rulesNeedJoin(writing, signature):
+          ruleFile = openOwnKeys(file[], item.source)
+          openedRules = true
+          joinForRules(ctx, addr ruleFile, item.source, writing)
+      let ruleKeys = if openedRules: addr ruleFile else: nil
       if plans[i].note.len > 0: itemLines.add plans[i].note
       if ctx.cancelled: raise newException(JobCancelledError, "Cancelled.")
       if patternOn(writing):
@@ -744,7 +771,8 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; store: Store; openFiles: seq[OpenF
           if ownFile.len != file[].len:
             raise newException(ValueError, "The file's own positions could not be read.")
         let own = if openedOwn: addr ownFile else: nil
-        dest = renderedLeaf(writing, plans[i], file[], item.source, signature, edits, own)
+        dest = renderedLeaf(writing, plans[i], file[], item.source, signature, edits, own,
+          ruleKeys)
         let key = destKey(dest)
         if taken.hasKey(key):
           raise newException(ValueError, dest.extractFilename &
@@ -767,7 +795,7 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; store: Store; openFiles: seq[OpenF
           int64(count) * BatchScale)
       {.cast(gcsafe).}:
         writeOutput(ctx, file, item.source, dest, opts, edits, guard,
-          outSink, report, signature)
+          outSink, report, signature, ruleKeys)
       var lines = itemLines
       for x in outSink.result.lines: lines.add x
       note(sink, item.relative, dest, boWritten, outSink.result.written,
@@ -795,6 +823,7 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; store: Store; openFiles: seq[OpenF
       note(sink, item.relative, dest, boFailed, 0, 0, lines, why)
     finally:
       if openedOwn: ownFile.close()
+      if openedRules: ruleFile.close()
       s = nil
       clearCycleRoots()
     inc doneFiles

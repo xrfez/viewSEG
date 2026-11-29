@@ -6,16 +6,24 @@
 ## project, a record read under the rules (a killed station's trace blank from the second record
 ## on and not in the first, a reversed one reversed, the file's own edit kept beside a rule, an
 ## own filter of the file winning over a rule's), the command (kept for this run with no project,
-## forgotten, refused when it does not fit), and the status words.
+## forgotten, refused when it does not fit), a time no record can have refused everywhere, and
+## the status words.
 ##
 ## Seen to fail: with the lookup taking `fromTime < time`, "the time itself is in"; with
 ## `effectiveEdits` not folding the kills in, "record 2's trace 97 is not blank"; with a rule's
 ## filter replacing the file's own, "the file's own filter wins"; with `traceRules` left out of
-## `projectDocument`, "the document writes the rules".
+## `projectDocument`, "the document writes the rules"; with `utcWords` not bounded, an
+## OverflowDefect at 1e300; with the reader taking any finite `fromTime`, "(fromTime) needs a
+## time" is not said for a rule or a move from 1e300; with the hidden traces, the first breaks'
+## key or the reversal words searching the keys each frame, "a frame searched N traces";
+## without `rulesRevision` bumped when a project is opened, made or left, "the made project's
+## rules" (the kept effective edits are keyed on it alone); with the rules and moves made
+## with no project open dropped unsaid when a project is opened, "is dropped" not said.
 
 import std/[math, options, os, sequtils, strutils]
 import parseSEG
-import viewSEG/core/[edits, processing, project, projectnif, state, tracerules, stationindex]
+import viewSEG/core/[edits, processing, project, projectnif, state, stationindex, stationmoves,
+  tracerules]
 import utils/[fixtures, waiting]
 
 const
@@ -126,6 +134,74 @@ proc main*() =
       index: 1))) and full.len == MaxTraceRules
     doAssert full.put(rule(rkKilled, 1.0, on = false, station = StationKey(line: 1, point: 5,
       index: 1))), "a replacement still fits"
+
+  block farTimes:
+    # a time no record can have is refused by the list, by the reader (said) and by the
+    # command, for a rule and for a station move; its words never raise
+    var rules: TraceRules
+    for t in [1e300, -1e300, 2e11, -2e11, NaN, Inf]:
+      doAssert not rules.put(rule(rkKilled, t)), "a rule from " & $t & " was kept"
+    doAssert rules.put(rule(rkKilled, MaxKeptTime)) and rules.put(rule(rkKilled, -MaxKeptTime))
+    for t in [1e300, -1e300, 1e18, -1e18, 9.3e18, NaN, Inf, -Inf, -7e10]:
+      doAssert "not a calendar time" in utcWords(t), utcWords(t)
+    doAssert utcWords(Second) == "2026-03-01 00:00:30 UTC"
+    doAssert utcWords(MaxKeptTime) == "5138-11-16 09:46:40 UTC"
+    var moves: StationMoves
+    moves.add StationMove(station: Station, fromTime: some(1e300), x: 1, y: 2)
+    doAssert moves.len == 0, "a move from 1e300 was kept"
+    func withTime(text, node, number: string): string =
+      ## `text` with the number of the first `(fromTime ...)` after `node` made `number`
+      let at = text.find("(fromTime ", text.find(node)) + "(fromTime ".len
+      doAssert text.find(node) >= 0 and at >= "(fromTime ".len
+      text[0 ..< at] & number & text[text.find(')', at) .. ^1]
+    var d = ProjectDoc(name: "Far")
+    var one: TraceRules
+    doAssert one.put(rule(rkKilled, Second))
+    d.traceRules = one
+    d.stationMoves.add StationMove(station: Station, fromTime: some(Second), x: 1, y: 2)
+    let text = projectDocument(d)
+    var problems: seq[string]
+    let near = readProject(text.withTime("(traceRules", "5.0"), "project.nif", problems)
+    doAssert near.traceRules.len == 1 and near.stationMoves.len == 1 and problems.len == 0,
+      $problems
+    let far = readProject(text.withTime("(traceRules", "1.0e300"), "project.nif", problems)
+    doAssert far.traceRules.len == 0 and far.stationMoves.len == 1 and
+      problems.anyIt("(fromTime) needs a time (UTC seconds from 1970" in it) and
+      problems.anyIt("a trace rule is left out" in it), $problems
+    problems.setLen 0
+    let farMove = readProject(text.withTime("(stationMoves", "-1.0e300"), "project.nif",
+      problems)
+    doAssert farMove.stationMoves.len == 0 and farMove.traceRules.len == 1 and
+      problems.anyIt("(fromTime) needs a time (UTC seconds from 1970" in it) and
+      problems.anyIt("a station move is left out" in it), $problems
+    withFixtures fx:
+      # a project file holding such a time opens; the rule is left out and said in Messages
+      var st = initAppState()
+      st.rememberFilesIn(fx.dir / "config")
+      let job = fx.dir / "job"
+      createDir(fx.dir / "field")
+      st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[fx.dir / "field"])
+      doAssert st.settle(st.inProject and st.projectOpening.len == 0 and not st.project.readOnly)
+      st.apply ruleCmd(rkKilled, Second)
+      st.flushFiles()
+      let saved = readFile(documentOf(job))
+      doAssert "(traceRules" in saved
+      writeFile(documentOf(job), saved.withTime("(traceRules", "1.0e300"))
+      var other = initAppState()
+      other.rememberFilesIn(fx.dir / "config")
+      other.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert other.settle(other.inProject and other.projectOpening.len == 0)
+      doAssert other.project.doc.traceRules.len == 0 and other.said("a trace rule is left out"),
+        $other.log.mapIt(it.text)
+      # the command refuses such a time with words, for a rule and for a move
+      other.apply ruleCmd(rkKilled, 1e300)
+      doAssert other.project.doc.traceRules.len == 0 and
+        other.said("a time is UTC seconds from 1970"), $other.log.mapIt(it.text)
+      other.apply Command(kind: ckStationMove, moveLine: 1001, movePoint: 101, moveIndex: 1,
+        moveX: 1, moveY: 2, moveHasFrom: true, moveFrom: -1e300)
+      doAssert other.project.doc.stationMoves.len == 0
+      other.shutdown()
+      st.shutdown()
 
   block records:
     var f = openSeismic(Land, keys = true)
@@ -264,6 +340,153 @@ proc main*() =
       st.apply bad
       doAssert st.project.doc.traceRules.len == n and st.said("a component is a number")
       st.shutdown()
+
+  block theScreenSearchesNothing:
+    # with rules in force, killed traces hidden and the first breaks on, a frame's words and
+    # keys come from the effective edits the panel keeps: no trace's entries are searched
+    var st = initAppState()
+    var settings = st.settings
+    settings.hideKilled = true
+    st.apply Command(kind: ckSettings, settings: settings)
+    st.apply Command(kind: ckShowFile, panel: MainPanel, path: Land)
+    doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+    var d = st.panel(MainPanel).layers[0].display
+    d.firstBreaks = true
+    st.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
+    let lay = st.panel(MainPanel).layout
+    st.apply Command(kind: ckView, panel: MainPanel, view: fitAll(lay, 640, 2 * lay.samples))
+    st.apply ruleCmd(rkKilled, Second)
+    var turned = ruleCmd(rkReversed, Second)
+    turned.rulePoint = 102
+    st.apply turned
+    var filtered = ruleCmd(rkFilter, Second)
+    filtered.rulePoint = 103
+    filtered.ruleProcessing = Processing(band: pbHighCut, f3: 20, f4: 30)
+    st.apply filtered
+    st.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
+    doAssert st.settle(st.answered and 97 in st.tiles(0)[^1].traces)
+    discard st.drainInbox()
+    let p = st.panel(MainPanel)
+    doAssert "Trace 98: reversed from 2026-03-01 00:00:30 UTC on by a project rule" in
+      st.reverseLine(p), st.reverseLine(p)
+    doAssert st.ownLine(p) == "1 trace has its own filter", st.ownLine(p)
+    doAssert 96 notin p.shown, "the rule-killed trace is not hidden"
+    let looked = ruleLookups
+    for frame in 0 ..< 3:
+      discard st.drainInbox()
+      discard st.reverseLine(p)
+      discard st.ownLine(p)
+      discard st.gatherEdited(0)
+    doAssert ruleLookups == looked, "a frame searched " & $(ruleLookups - looked) & " traces"
+    st.shutdown()
+
+  block projectSwitch:
+    # the effective edits a panel keeps are those of the project's rules now: through a
+    # project made from the run's rules, the project left and opened again, the list changes
+    # are seen (`rulesRevision`) and no kept result is stale
+    withFixtures fx:
+      var st = initAppState()
+      st.rememberFilesIn(fx.dir / "config")
+      let job = fx.dir / "job"
+      createDir(fx.dir / "field")
+      proc showSecond(st: var AppState) =
+        if st.sessions.len == 0:
+          st.apply Command(kind: ckShowFile, panel: MainPanel, path: Land)
+          doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+        st.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
+        doAssert st.settle(st.panel(MainPanel).laidOut)
+        discard st.drainInbox()
+      proc killedNow(st: AppState): seq[int] =
+        ## what the panel keeps, checked against the rules of now
+        let s = st.sessions[0]
+        let want = st.project.doc.traceRules.effectiveEdits(s.filePtr[], st.editsAt(s.path),
+          s.gathers[1].traces)
+        result = st.cachedEffective(0).killed
+        doAssert result == want.killed, "a stale result: " & $result & " for " & $want.killed
+      st.showSecond()
+      st.apply ruleCmd(rkKilled, Second)
+      discard st.drainInbox()
+      doAssert st.killedNow == @[96]
+      var rev = st.rulesRevision
+      st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[fx.dir / "field"])
+      doAssert st.settle(st.inProject and st.projectOpening.len == 0 and not st.project.readOnly)
+      st.showSecond()
+      doAssert st.rulesRevision > rev and st.project.doc.traceRules.len == 1 and
+        st.killedNow == @[96], "the made project's rules"
+      rev = st.rulesRevision
+      st.apply Command(kind: ckCloseProject)
+      doAssert st.settle(not st.inProject)
+      doAssert st.rulesRevision > rev, "leaving the project changed the rules unseen"
+      st.showSecond()
+      doAssert st.project.doc.traceRules.len == 0 and st.killedNow.len == 0
+      rev = st.rulesRevision
+      st.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert st.settle(st.inProject and st.projectOpening.len == 0)
+      doAssert st.rulesRevision > rev, "opening the project changed the rules unseen"
+      st.showSecond()
+      doAssert st.project.doc.traceRules.len == 1 and st.killedNow == @[96]
+      st.shutdown()
+
+  block droppedOnOpen:
+    # rules and moves made with no project open are not carried into an existing project
+    # opened: that is said, never silent
+    withFixtures fx:
+      let job = fx.dir / "job"
+      createDir(fx.dir / "field")
+      var maker = initAppState()
+      maker.rememberFilesIn(fx.dir / "config")
+      maker.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[fx.dir / "field"])
+      doAssert maker.settle(maker.inProject and maker.projectOpening.len == 0)
+      maker.apply Command(kind: ckCloseProject)
+      doAssert maker.settle(not maker.inProject)
+      maker.shutdown()
+      var st = initAppState()
+      st.rememberFilesIn(fx.dir / "config")
+      st.apply ruleCmd(rkKilled, Second)
+      st.apply Command(kind: ckStationMove, moveLine: 1001, movePoint: 101, moveIndex: 1,
+        moveX: 1, moveY: 2)
+      doAssert st.project.doc.traceRules.len == 1 and st.project.doc.stationMoves.len == 1
+      st.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert st.settle(st.inProject and st.projectOpening.len == 0)
+      doAssert st.project.doc.traceRules.len == 0 and
+        st.said("1 trace rule made with no project open is dropped") and
+        st.said("1 station move made with no project open is dropped"), $st.log.mapIt(it.text)
+      st.shutdown()
+
+  block readOnlyOneLine:
+    # a rule made in a read-only project is said once, as for this run only
+    withFixtures fx:
+      let job = fx.dir / "job"
+      createDir(fx.dir / "field")
+      var owner = initAppState()
+      owner.rememberFilesIn(fx.dir / "config")
+      owner.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[fx.dir / "field"])
+      doAssert owner.settle(owner.inProject and owner.projectOpening.len == 0)
+      var st = initAppState()
+      st.rememberFilesIn(fx.dir / "config")
+      st.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert st.settle(st.inProject and st.project.readOnly)
+      let before = st.log.len
+      st.apply ruleCmd(rkKilled, Second)
+      var lines: seq[string] = @[]
+      for i in before ..< st.log.len: lines.add st.log[i].text
+      doAssert lines.len == 1 and "for this run only (the project is read-only)" in lines[0],
+        $lines
+      st.shutdown()
+      owner.shutdown()
+
+  block nothingKeptWithoutRules:
+    # the effective edits kept, one a panel, go when the last rule does
+    var st = initAppState()
+    st.apply Command(kind: ckShowFile, panel: MainPanel, path: Land)
+    doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+    st.apply ruleCmd(rkKilled, Second)
+    discard st.drainInbox()
+    doAssert st.keptEffectives == 1
+    st.apply ruleCmd(rkKilled, Second, forget = true)
+    discard st.drainInbox()
+    doAssert st.keptEffectives == 0, "kept with no rules"
+    st.shutdown()
 
   block noRulesNoPass:
     var st = initAppState()
