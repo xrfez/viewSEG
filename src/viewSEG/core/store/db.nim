@@ -528,15 +528,40 @@ proc integrityCheck*(db: Database; limit = 100): seq[string] =
     if line != "ok":
       result.add line
 
+when defined(windows):
+  proc createFileW(name: WideCString; access, share: uint32; security: pointer;
+    disposition, flags: uint32; template0: pointer): int {.importc: "CreateFileW", stdcall,
+    dynlib: "kernel32".}
+  proc closeHandle(h: int): int32 {.importc: "CloseHandle", stdcall, dynlib: "kernel32".}
+else:
+  from std/posix import nil
+
+proc createNew(path: string): bool =
+  ## Makes an empty file at `path` only if nothing is there (an exclusive create):
+  ## false when the name is taken, or the file cannot be made.
+  when defined(windows):
+    let h = createFileW(newWideCString(path), 0x40000000'u32, 0, nil, 1, 0x80, nil)
+    result = h != -1
+    if result:
+      discard closeHandle(h)
+  else:
+    let fd = posix.open(path.cstring, posix.O_CREAT or posix.O_EXCL or posix.O_WRONLY,
+      posix.Mode(0o600))
+    result = fd >= 0
+    if result:
+      discard posix.close(fd)
+
 proc backupTo*(db: Database; path: string) =
   ## Writes a compacted, consistent copy of the database to `path` (`VACUUM INTO`),
-  ## even while other connections write. Refuses to overwrite an existing file.
-  if path.len == 0 or fileExists(path) or dirExists(path):
-    raise storeError(0, "backup: " & path & " exists already or has no name")
-  let st = db.prepare("VACUUM INTO ?1")
-  st.bindText(1, path)
+  ## even while other connections write. Refuses to overwrite an existing file: the
+  ## name is reserved with an exclusive create first, and on a failure only that
+  ## reserved file is removed, never one that was there before.
+  if path.len == 0 or not createNew(path):
+    raise storeError(0, "backup: " & path & " exists already, cannot be made or has no name")
   try:
+    let st = db.prepare("VACUUM INTO ?1")
+    st.bindText(1, path)
     discard st.step()
   except StoreError:
-    discard tryRemoveFile(path) # the target did not exist before: only ours is left
+    discard tryRemoveFile(path) # ours: reserved above
     raise

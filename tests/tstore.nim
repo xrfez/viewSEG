@@ -468,6 +468,20 @@ proc main*() =
       doAssert raisesStore(proc () = d.backupTo(dir)) != nil
       doAssert raisesStore(proc () = d.backupTo(dir / "nowhere" / "c.db")) != nil
       doAssert not fileExists(dir / "nowhere" / "c.db")
+      # a file that is there already is never removed, whatever happens (an empty
+      # one used to be taken for ours); a failed backup removes only what it made
+      let held = dir / "held.db"
+      writeFile(held, "mine")
+      doAssert raisesStore(proc () = d.backupTo(held)) != nil
+      doAssert readFile(held) == "mine", "backup: an existing file was removed"
+      var closed = open(dir / "closed-src.db", AppId, Steps)
+      closed.close()
+      let failed = dir / "failed.db"
+      doAssert raisesStore(proc () = closed.backupTo(failed)) != nil
+      doAssert not fileExists(failed), "backup: the reserved file was left behind"
+      let ok = dir / "ok2.db"
+      d.backupTo(ok)
+      doAssert fileExists(ok) and getFileSize(ok) > 0
 
     block network:
       let mounts = "overlay / overlay rw 0 0\n" &
