@@ -9362,6 +9362,10 @@ proc takeOpened(state: var AppState; m: sink Msg) =
   let carried = if not wasIn and news.created: p.doc.stationMoves else: StationMoves()
   let carriedRules = if not wasIn and news.created: p.doc.traceRules else: TraceRules()
   let carriedSensors = if not wasIn and news.created: p.doc.sensors else: SensorTable()
+  # made with no project open and not carried into an existing one: said below
+  let (droppedMoves, droppedRules) =
+    if not wasIn and not news.created: (p.doc.stationMoves.len, p.doc.traceRules.len)
+    else: (0, 0)
   p = ProjectState(dir: dir, doc: move news.doc, lock: news.lock, owner: news.owner,
     folders: move news.folders, originals: move news.originals, by: by,
     userArrangement: userArrangement, userPresets: userPresets,
@@ -9426,6 +9430,10 @@ proc takeOpened(state: var AppState; m: sink Msg) =
     state.log.add(sevInfo, "project", plural(carried.len, "station move") & " made before the " &
       "project " & (if carried.len == 1: "is" else: "are") & (if p.readOnly: " not kept in it " &
       "(it is read-only): they hold for this run only" else: " kept in it") & ".")
+  for (n, what) in [(droppedMoves, "station move"), (droppedRules, "trace rule")]:
+    if n > 0:
+      state.log.add(sevWarning, "project", plural(n, what) & " made with no project open " &
+        (if n == 1: "is" else: "are") & " dropped: the project's own hold.")
   if carriedRules.len > 0:
     state.log.add(sevInfo, "project", plural(carriedRules.len, "trace rule") & " made before " &
       "the project " & (if carriedRules.len == 1: "is" else: "are") &

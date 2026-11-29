@@ -17,7 +17,8 @@
 ## time" is not said for a rule or a move from 1e300; with the hidden traces, the first breaks'
 ## key or the reversal words searching the keys each frame, "a frame searched N traces";
 ## without `rulesRevision` bumped when a project is opened, made or left, "the made project's
-## rules" (the kept effective edits are keyed on it alone).
+## rules" (the kept effective edits are keyed on it alone); with the rules and moves made
+## with no project open dropped unsaid when a project is opened, "is dropped" not said.
 
 import std/[math, options, os, sequtils, strutils]
 import parseSEG
@@ -424,6 +425,32 @@ proc main*() =
       doAssert st.rulesRevision > rev, "opening the project changed the rules unseen"
       st.showSecond()
       doAssert st.project.doc.traceRules.len == 1 and st.killedNow == @[96]
+      st.shutdown()
+
+  block droppedOnOpen:
+    # rules and moves made with no project open are not carried into an existing project
+    # opened: that is said, never silent
+    withFixtures fx:
+      let job = fx.dir / "job"
+      createDir(fx.dir / "field")
+      var maker = initAppState()
+      maker.rememberFilesIn(fx.dir / "config")
+      maker.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[fx.dir / "field"])
+      doAssert maker.settle(maker.inProject and maker.projectOpening.len == 0)
+      maker.apply Command(kind: ckCloseProject)
+      doAssert maker.settle(not maker.inProject)
+      maker.shutdown()
+      var st = initAppState()
+      st.rememberFilesIn(fx.dir / "config")
+      st.apply ruleCmd(rkKilled, Second)
+      st.apply Command(kind: ckStationMove, moveLine: 1001, movePoint: 101, moveIndex: 1,
+        moveX: 1, moveY: 2)
+      doAssert st.project.doc.traceRules.len == 1 and st.project.doc.stationMoves.len == 1
+      st.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert st.settle(st.inProject and st.projectOpening.len == 0)
+      doAssert st.project.doc.traceRules.len == 0 and
+        st.said("1 trace rule made with no project open is dropped") and
+        st.said("1 station move made with no project open is dropped"), $st.log.mapIt(it.text)
       st.shutdown()
 
   block noRulesNoPass:
