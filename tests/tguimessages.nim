@@ -5,13 +5,16 @@
 ## Clear empties the window, and a new message shows; Export (the save
 ## dialog's answer) writes every message to a text file.
 ##
+## The toggles are drawn on their own colour while on: Auto-scroll's face differs once it is
+## off, and equals the Warnings toggle's, which is on.
+##
 ## Seen to fail: with the toggles drawn but `update` ignoring `hidden`, "the
 ## errors toggle hid nothing"; with the line's click not passed on
 ## (`showPath` left empty), "the click on the message did not show trace
 ## 30"; with Clear not moving `cleared`, "Clear left lines".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
-## `VIEWSEG_SCREENSHOTS=<dir>` saves messages.png there.
+## `VIEWSEG_SCREENSHOTS=<dir>` saves messages.png and uismall-messages.png there.
 ##
 ## Runs alone: it counts and clicks the lines of the Messages window, where
 ##   a debug build also warns of a frame over its 50-ms budget.
@@ -19,11 +22,29 @@
 import std/[math, monotimes, options, os, strutils, times]
 import viewSEG/core/[geometry, log]
 import viewSEG/core/state {.all.}
+import viewSEG/view/theme
 import viewSEG/ui/imgui/[app, shell]
 import utils/[fixtures, waiting]
 
 func centre(r: Rect): Vec2 =
   vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y + r.size.y / 2))
+
+proc faceOf(f: FrameInfo; mark: string): Rgba =
+  ## The colour of a button's face, just inside its left edge, where no text is.
+  let r = f.markOf(mark)
+  f.readFrame[int(r.pos.y + r.size.y / 2) * f.width + int(r.pos.x) + 2]
+
+func apart(a, b: Rgba): int = abs(int(a.r) - int(b.r)) + abs(int(a.g) - int(b.g)) +
+  abs(int(a.b) - int(b.b))
+
+proc inkOf(f: FrameInfo; mark: string): Rgba =
+  ## The colour of a button's text: the pixel inside it farthest from its face.
+  let r = f.markOf(mark)
+  let px = f.readFrame
+  let face = px[int(r.pos.y + r.size.y / 2) * f.width + int(r.pos.x) + 2]
+  for y in int(r.pos.y) ..< int(r.pos.y + r.size.y):
+    for x in int(r.pos.x) ..< int(r.pos.x + r.size.x):
+      if apart(px[y * f.width + x], face) > apart(result, face): result = px[y * f.width + x]
 
 func has(lines: seq[Message]; part: string): bool =
   for m in lines:
@@ -46,6 +67,8 @@ proc main*() =
       kept, scrollOff, jumped, cleared, newShown, wrote = false
       lines: seq[Message]
       stuck = ""
+      onFace, offFace, warningsOn, onInk, offInk: Rgba
+      roles: array[Role, Rgba]
     proc onFrame(f: FrameInfo) =
       inc wait
       if f.index == 0: f.moveMouse(vec2(4, 4))
@@ -77,6 +100,11 @@ proc main*() =
           before = f.shownMessages
           next "posted"
       of 2:
+        if wait == 1:
+          # (the pointer is away from the buttons: no hover colour)
+          onFace = f.faceOf("messages.autoscroll")
+          warningsOn = f.faceOf("messages.warnings")
+          onInk = f.inkOf("messages.autoscroll")
         if f.click("messages.errors"):
           hiddenErrors = f.shownMessages
           kept = f.core.settings.messages.hidden == {sevError}
@@ -90,6 +118,16 @@ proc main*() =
           scrollOff = not f.core.settings.messages.autoScroll
           next "auto-scroll"
       of 5:
+        if wait == 1: f.moveMouse(vec2(4, 4))
+        if wait == 6:
+          offFace = f.faceOf("messages.autoscroll")
+          offInk = f.inkOf("messages.autoscroll")
+          roles = f.theme.roles
+          if getEnv("VIEWSEG_SCREENSHOTS").len > 0:
+            createDir(getEnv("VIEWSEG_SCREENSHOTS"))
+            discard f.savePng(getEnv("VIEWSEG_SCREENSHOTS") / "uismall-messages.png")
+          next "toggle faces"
+      of 6:
         if f.click("messages.last"):
           # the gather is read by a job: waited for, not given a number of frames
           let i = f.core.shownFile(k)
@@ -103,18 +141,18 @@ proc main*() =
               createDir(getEnv("VIEWSEG_SCREENSHOTS"))
               discard f.savePng(getEnv("VIEWSEG_SCREENSHOTS") / "messages.png")
             next "jump"
-      of 6:
+      of 7:
         if f.click("messages.clear"):
           cleared = f.shownMessages == 0
           f.core.mailbox.post Msg(kind: mkLog, entry: LogEntry(time: getTime(),
             severity: sevInfo, source: "test", text: "After the clear"))
           next "clear"
-      of 7:
+      of 8:
         if wait > 3:
           newShown = f.shownMessages == 1
           postShellEvent ShellEvent(kind: sePathsChosen, dialog: dkExportLog, paths: @[exported])
           next "new line"
-      of 8:
+      of 9:
         if fileExists(exported) and "After the clear" in readFile(exported) and
             f.messages.has("Messages exported to " & exported):
           wrote = "Planted warning about trace 30" in readFile(exported)
@@ -122,7 +160,7 @@ proc main*() =
           next "export"
           f.stop()
       else: discard
-      if stage <= 8 and overdue(wait, 3000, since):
+      if stage <= 9 and overdue(wait, 3000, since):
         stuck = "nothing came at stage " & $stage & ", after " & $reached
         lines = f.messages
         f.stop()
@@ -138,6 +176,10 @@ proc main*() =
     doAssert kept, "the toggle is not in the settings"
     doAssert shownAgain == before
     doAssert scrollOff, "Auto-scroll did not switch off"
+    doAssert onFace == warningsOn, "two toggles that are on are drawn differently"
+    doAssert offFace != onFace, "the Auto-scroll toggle looks the same off as on"
+    doAssert apart(onInk, roles[rlAccent]) < 90, "an on toggle's text is not in the accent colour"
+    doAssert apart(offInk, roles[rlTextDim]) < 90, "an off toggle's text is not dimmed"
     doAssert jumped, "the click on the message did not show trace 30"
     doAssert cleared, "Clear left lines"
     doAssert newShown, "a message after Clear is not shown"

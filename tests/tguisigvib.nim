@@ -17,7 +17,8 @@
 ## - the wheel's groups are those that apply: a signature file has no Masses group (a muted
 ##   line says why), only a `.vib` has the accelerometer set and the weights;
 ## - Reset options (in the wheel) on a `.dat`'s window leaves no drive level and no 100 %
-##   force typed.
+##   force typed;
+## - the 100 % force box grows with a long number typed in it (uismall-counts.png).
 ##
 ## With `VIEWSEG_SCREENSHOTS` set, a picture of each step is saved there (synthetic files only).
 ##
@@ -25,7 +26,8 @@
 ## choice not reaching the window, "reversed in the roles" did not finish; with the findings
 ## kept in one list for every window, the second window's "told in a second window" did not
 ## finish; with Reset not told the window is a signature file's, the drive level came back as
-## 100 ("Reset options keeps nothing typed").
+## 100 ("Reset options keeps nothing typed"); with the box's width fixed, "the 100 % force box
+## did not grow".
 
 import std/[math, monotimes, options, os, strutils, times]
 import parseSSDAT
@@ -113,6 +115,7 @@ proc main*() =
     if shots.len > 0: doAssert f.savePng(shots / name), name
   const W = "new plot 1"
   withFixtures fx:
+    var shortBox = 0'f32
     block dat:
       var d = SynthDat(samples: 12000)
       let ref0 = parseDat(synthDat(SynthDat(samples: 12000))).data[dcReference]
@@ -192,6 +195,24 @@ proc main*() =
         f.core.plots[0].params.targetPct.isNaN and f.core.plots[0].params.forceHundredPct.isNaN and
           not f.core.plots[0].waiting and f.core.plots[0].result.hundredWords.len == 0 and
           f.shown(W & ".hundred hint")
+      list.step "a short 100 % force is typed":
+        var q = f.core.plots[0].params
+        (q.forceHundredPct, q.forceHundredUnit) = (5000.0, "counts")
+        f.apply Command(kind: ckPlotDisplay, plot: f.core.plots[0].id, plotParams: q)
+      do:
+        f.shown(W & ".force target") and f.core.plots[0].params.forceHundredPct == 5000.0
+      list.step "a long 100 % force is typed":
+        shortBox = f.markOf(W & ".force target").size.x
+        var q = f.core.plots[0].params
+        (q.forceHundredPct, q.forceHundredUnit) = (123456789.123456, "counts")
+        f.apply Command(kind: ckPlotDisplay, plot: f.core.plots[0].id, plotParams: q)
+      do:
+        f.markOf(W & ".force target").size.x > shortBox
+      list.step "the long number fits its box":
+        let w = f.markOf(W & ".force target").size.x
+        doAssert w > shortBox + 20, "the 100 % force box did not grow: " & $shortBox & " -> " & $w
+        f.shoot("uismall-counts.png")
+      do: true
       steps(path, fx.dir / "a", list)
     block vib:
       let dir = fx.dir / "pair"
