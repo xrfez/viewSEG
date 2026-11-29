@@ -178,7 +178,9 @@ proc main*() =
       JoinFile(path: bx, kind: jkSps)])
     doAssert st.keepSettled(st.project.survey == srLoaded and st.project.doc.hasStore and
       not st.project.doc.hasImport), "not imported: " & st.project.surveyNote
-    doAssert st.surveyFiles.len == 2, $st.surveyFiles
+    # (the O file made from the X records is the third file)
+    doAssert st.keepSettled(st.surveyFiles.len == 3 and "b.ops" in st.surveyFiles and
+      "b.x" in st.surveyFiles), $st.surveyFiles
     doAssert st.said("a.x is not kept in the project"), "the left-out file is not said"
     st.flushFiles()
     doAssert "a.x" notin readFile(job / "project.nif"), "the project names the left-out file"
@@ -187,8 +189,8 @@ proc main*() =
     again.rememberFilesIn(config)
     again.apply Command(kind: ckOpenProject, projectPath: job)
     doAssert again.keepSettled(again.inProject and again.project.survey == srLoaded and
-      again.surveyFiles.len == 2), $again.surveyFiles
-    doAssert again.project.doc.survey.len == 2, "the project names " &
+      again.surveyFiles.len == 3), $again.surveyFiles
+    doAssert again.project.doc.survey.len == 3, "the project names " &
       $again.project.doc.survey.len & " files"
     doAssert "b.x" in again.surveyFiles and "a.x" notin again.surveyFiles, $again.surveyFiles
     again.shutdown()
@@ -275,8 +277,9 @@ proc main*() =
       JoinFile(path: ax, kind: jkSps), JoinFile(path: bx, kind: jkSps)])
     doAssert st.keepSettled(st.project.survey == srLoaded and st.project.doc.hasStore and
       not st.project.doc.hasImport), "not imported: " & st.project.surveyNote
-    doAssert st.surveyFiles == @["b.x"], $st.surveyFiles
-    doAssert st.project.doc.survey.len == 1, "the project keeps " &
+    # (and the O file made from it)
+    doAssert st.keepSettled(st.surveyFiles == @["b.x", "b.ops"]), $st.surveyFiles
+    doAssert st.keepSettled(st.project.doc.survey.len == 2), "the project keeps " &
       $st.project.doc.survey.len & " files"
     doAssert st.said("a.x is left out of the import"), "left-out file not said"
     st.shutdown()
@@ -338,6 +341,7 @@ proc main*() =
       # the second X file, written into the store as the earlier build wrote it
       var problems: seq[string] = @[]
       var doc = readProject(readFile(job / "project.nif"), "project.nif", problems)
+      doc.survey.keepItIf(not it.copy.endsWith(".ops")) # (the O file made from the X records)
       doAssert doc.survey.len == 1, $doc.survey.len
       var second = doc.survey[0]
       let outside = dir / ("outside" & $planted)
@@ -368,8 +372,9 @@ proc main*() =
       let reads0 = storeReads.load
       again.apply Command(kind: ckOpenProject, projectPath: job)
       doAssert again.keepSettled(again.inProject and again.project.survey == srLoaded and
-        again.surveyFiles.len == 1), $again.surveyFiles
-      doAssert again.surveyFiles == @["b.x"], $again.surveyFiles
+        again.surveyFiles.filterIt(not it.endsWith(".ops")).len == 1), $again.surveyFiles
+      doAssert "b.x" in again.surveyFiles and "a.x" notin again.surveyFiles,
+        $again.surveyFiles # (and the O file the project makes of its X file)
       doAssert again.said("is no longer used and will not be kept when the project is " &
         "next saved"), "not said"
       doAssert not again.said("It replaces a.x"), "the unused file was loaded"
@@ -383,7 +388,8 @@ proc main*() =
       again.apply Command(kind: ckVibProfile, origin: coWindow,
         vibProfile: VibQcProfile(harmonics: 7))
       doAssert again.keepSettled(again.project.survey == srLoaded and
-        again.project.doc.survey.len == 1), "the unused file stays: " &
+        again.project.doc.survey.filterIt(not it.copy.endsWith(".ops")).len == 1),
+        "the unused file stays: " &
             $again.project.doc.survey.len
       doAssert again.project.doc.store.relations == 2, "the store still holds a.x: " &
         $again.project.doc.store

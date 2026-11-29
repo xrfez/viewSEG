@@ -1050,9 +1050,6 @@ proc onShellEvent(ui: var Ui; ev: ShellEvent) =
     of dkVibFolder: ui.vibfolder.setFolder(ev.paths[0])
     of dkVibFiles: ui.vibfolder.setFiles(ev.paths)
     of dkExportShotSps: ui.shotLog.setSpsDest(ev.paths[0])
-    of dkGenerateOFile:
-      let path = if ev.paths[0].splitFile.ext.len == 0: ev.paths[0] & OFileExt else: ev.paths[0]
-      ui.core.apply Command(kind: ckGenerateOFile, oDest: path)
     of dkShotLog:
       ui.core.apply Command(kind: ckImportShotLog, logPath: ev.paths[0])
       ui.windows.bringForward(awShotLog)
@@ -1835,7 +1832,6 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     ui.core.apply c
   for c in ui.clearSurvey.drawClearSurvey(ui.marks):
     ui.core.apply c
-  if join.generateO.len > 0: ui.ask(dkGenerateOFile, join.generateO)
   if join.addFiles:
     let i = ui.core.shownFile(ui.core.findPanel(MainPanel))
     let folder = if i >= 0: ui.core.sessions[i].path.parentDir & DirSep else: ""

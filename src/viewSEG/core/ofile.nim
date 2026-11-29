@@ -1,5 +1,6 @@
 ## An SPS file of receiver-domain (O) records made from the X records of the
-## imported survey, on a job (`oFileWork`).
+## imported survey, on a job (`autoOWork`), for an import that brought X records and no O
+## records.
 ##
 ## X records say, per shot record, which receiver stations recorded it. O
 ## records say the same per receiver: which source points it recorded.
@@ -12,8 +13,9 @@
 ## further components are not in them, and `OFileSummary` counts what that
 ## leaves out. A receiver gather is never cut in two: one with more traces than
 ## the channel columns hold is an error. The file is written through a
-## temporary file beside it, then renamed; the source files are never opened
-## for writing (`refusedTarget`).
+## temporary file beside its target, then renamed: an old file is replaced only by the whole
+## new one. With no target the records are made and counted and no file is written. The X
+## files are never opened for writing: the target is in the project's folder.
 ##
 ## Memory: with one X file, the job holds the O records, parseSEG's index of the
 ## X records by receiver line (an entry per X record) with the sources of the
@@ -50,12 +52,6 @@ type
       ## record, before them, gives their channels
     widened*: bool ## written as SPS 2.1: the numbers did not fit the X file's SPS 1.0
     error*: string ## why nothing was written; "" when the file was
-
-  OFileSink* = ref object
-    ## Filled when the job ends. Read it after the job is no longer running.
-    sources*: seq[string] ## the X files, in the order of the survey; the first gives the layout
-    dest*: string
-    summary*: OFileSummary
 
 func plural(n: int; one, many: string): string =
   $n & " " & (if n == 1: one else: many)
@@ -124,7 +120,7 @@ proc xCounts(g: SurveyGeometry): tuple[stations, channels: int] =
       result.stations += run.stations
       result.channels += run.stations * run.components
 
-proc mergedX(gs: openArray[ref SurveyGeometry]): SurveyGeometry =
+proc mergedX[T: ref SurveyGeometry | ptr SurveyGeometry](gs: openArray[T]): SurveyGeometry =
   ## The X relations of every geometry of `gs` in one, as one file of all their X
   ## records gives them: each geometry's field records numbered on after the ones
   ## before (two files' records do not meet), each X record as its geometry holds
@@ -203,7 +199,8 @@ proc deriveOFile*(g: SurveyGeometry; head: SpsFile):
   let c = xCounts(g)
   oFileOf(g, head, c.stations, c.channels)
 
-proc deriveOFile*(gs: openArray[ref SurveyGeometry]; head: SpsFile):
+proc deriveOFile*[T: ref SurveyGeometry | ptr SurveyGeometry](gs: openArray[T];
+    head: SpsFile):
     tuple[file: SpsFile; summary: OFileSummary] =
   ## `deriveOFile` of the X relations of every geometry of `gs`, as of one file
   ## that holds all their X records, one geometry's after the other's.
@@ -214,25 +211,6 @@ proc deriveOFile*(gs: openArray[ref SurveyGeometry]; head: SpsFile):
     channels += c.channels
   if gs.len == 1: oFileOf(gs[0][], head, stations, channels)
   else: oFileOf(mergedX(gs), head, stations, channels)
-
-proc refusedTarget*(dest: string; sources: openArray[string]): string =
-  ## Why `dest` may not be written: it is one of `sources` (the survey's files
-  ## and the open files), by name, or, when it exists, the same file as one of
-  ## them (a link, a hard link); "" when it may. Pass canonical paths. A source
-  ## that cannot be looked at decides nothing by itself.
-  let name = dest.extractFilename
-  if name.len == 0: return "no file name was given"
-  let exists = fs.fileExists(dest)
-  for p in sources:
-    var same = p == dest
-    if not same and exists:
-      try:
-        same = fs.sameFile(p, dest)
-      except OSError:
-        discard
-    if same:
-      return name & " is one of the survey's own files or an open file; choose another name"
-  ""
 
 const
   MaxChannel = [sps10: 9999'i64, sps21: 99999'i64] ## traces of a gather the columns hold
@@ -278,59 +256,153 @@ proc renderOFile*(file: SpsFile; s: var OFileSummary): string =
     if first == sps21: break
   ""
 
-proc oFileSpec*(dest: string): JobSpec =
-  ## The job that writes `dest`: background, needing `dest` to itself and reading the X file.
-  JobSpec(title: "Generate O file " & dest.extractFilename, lane: jlBackground,
-    exclusive: @[dest])
+proc renderFromX(ctx: JobContext; gs: seq[ptr SurveyGeometry]; first: string):
+    tuple[text: string; s: OFileSummary] {.raises: [CatchableError].} =
+  ## The text of the O file of the X relations `gs` (the file `first` gives the layout).
+  ## `s.error` is set when there is none.
+  ctx.setPhase("Reading the X file's headers")
+  let head = if first.len > 0: readHead(first) else: SpsFile()
+  ctx.checkCancelled()
+  ctx.setPhase("Deriving the O records")
+  let made = deriveOFile(gs, head)
+  result.s = made.summary
+  ctx.checkCancelled()
+  ctx.setPhase("Writing")
+  if made.file.relations.len > 0: result.text = renderOFile(made.file, result.s)
+  if result.s.error.len == 0 and result.text.len == 0:
+    result.s.error = "the survey has no X records to take O records from"
 
-proc oFileWork*(gs: seq[ref SurveyGeometry]; sink: OFileSink): JobWork =
-  ## Writes the O records of the X relations `gs` (those of the files `sink.sources`) to
-  ## `sink.dest` on a job thread. `sink.summary` is set before the job
-  ## returns; its `error` is empty when the file was written. A file already
-  ## at `dest` is replaced, whole or not at all; a cancel leaves it as it was.
+# ------------------------------------------------------- made on import --
+
+type
+  AutoOKind* = enum
+    ## How the O file of an import came to be.
+    aoNone = "not settled"
+    aoMade = "made"
+    aoReplaced = "replaced"
+    aoCurrent = "already current"
+    aoMemory = "not written"
+    aoFailed = "not made"
+
+  AutoOSink* = ref AutoOSinkObj
+  AutoOSinkObj* = object of RootObj
+    ## What `autoOWork` is given and finds; read it once the job has ended.
+    sources*: seq[string] ## the X files, in the order of the survey
+    targets*: seq[string] ## where the file may go, the first choice first
+    kind*: AutoOKind
+    path*: string         ## the file written or already there; "" when there is none
+    summary*: OFileSummary
+    why*: string          ## why nothing was written, or why the first choice was not used
+
+proc sameBytes(path, text: string): bool =
+  ## Whether the file `path` holds exactly `text`.
+  try:
+    fs.fileExists(path) and fs.getFileSize(path) == int64(text.len) and fs.readFile(path) == text
+  except CatchableError:
+    false
+
+proc autoOSpec*(name: string; exclusive: seq[string]): JobSpec =
+  ## The job `autoOWork` runs as: background, needing the places it may write to itself.
+  JobSpec(title: "Make the O file for " & name, lane: jlBackground, exclusive: exclusive)
+
+proc folderProblem*(folders: openArray[string]): string =
+  ## Why no file may be written in or removed from the last of `folders`, each in the one before
+  ## it inside the project: one of them is a link or not a folder (one not there is none), as
+  ## `ownCopy` looks at the copies' folders; "" when none is.
+  for folder in folders:
+    var kind = pcDir
+    var there = true
+    try:
+      kind = fs.getFileInfo(folder, followSymlink = false).kind
+    except OSError:
+      there = false
+    if there and kind != pcDir:
+      return folder.extractFilename & " in the project is " &
+        (if kind in {pcLinkToDir, pcLinkToFile}: "a link" else: "not a folder")
+
+proc autoOWork*(gs: seq[ptr SurveyGeometry]; sink: ptr AutoOSinkObj): JobWork =
+  ## Makes the O file of the X relations `gs` (of the files `sink.sources`) on a job thread
+  ## and writes it to the first of `sink.targets` that can be written to, replacing a file
+  ## there (`aoReplaced`; `aoMade` when there was none). The job is given the addresses of
+  ## the geometries and of the sink, so that it shares no `ref` with the UI thread: the caller
+  ## keeps both alive until the job has ended (`holdGeometry`, `holdRef`). A target in or
+  ## behind a link, or the same file as an X file, is not written. When no target can be
+  ## written to the kind is `aoMemory`, and when no O file can be made `aoFailed`; `why`
+  ## says. A cancel leaves every file as it was.
   result = proc (ctx: JobContext) {.gcsafe.} =
     {.cast(gcsafe).}:
-      var s = OFileSummary()
+      sink.kind = aoNone
       try:
-        ctx.setPhase("Reading the X file's headers")
-        let head = if sink.sources.len > 0: readHead(sink.sources[0]) else: SpsFile()
-        ctx.checkCancelled()
-        ctx.setPhase("Deriving the O records")
-        let made = deriveOFile(gs, head)
-        s = made.summary
-        ctx.checkCancelled()
-        ctx.setPhase("Writing")
-        let text = if made.file.relations.len > 0: renderOFile(made.file, s) else: ""
-        if s.error.len > 0: discard
-        elif text.len == 0:
-          s.error = "the survey has no X records to take O records from"
+        let made = renderFromX(ctx, gs, sink.sources[0])
+        sink.summary = made.s
+        if made.s.error.len > 0:
+          sink.kind = aoFailed
+          sink.why = made.s.error
         else:
-          ctx.checkCancelled()
-          s.error = writeBeside(sink.dest, text, replace = true)
-          if s.error.len == 0: s.file = sink.dest
+          sink.kind = aoMemory
+          for target in sink.targets:
+            if sink.kind == aoMemory:
+              ctx.checkCancelled()
+              var why = folderProblem([target.parentDir.parentDir, target.parentDir])
+              for x in sink.sources:
+                try:
+                  if why.len == 0 and fs.fileExists(target) and fs.sameFile(x, target):
+                    why = target.extractFilename & " is one of the X files"
+                except OSError:
+                  discard
+              let existed = fs.fileExists(target)
+              if why.len > 0:
+                if sink.why.len == 0: sink.why = why
+              elif sameBytes(target, made.text):
+                sink.kind = aoCurrent
+                sink.path = target
+              else:
+                let err = writeBeside(target, made.text, replace = true)
+                if err.len == 0:
+                  sink.kind = if existed: aoReplaced else: aoMade
+                  sink.path = target
+                  sink.summary.file = target
+                elif sink.why.len == 0:
+                  sink.why = err
       except JobCancelledError:
-        sink.summary = s
         raise
       except CatchableError as e:
-        s.error = if e.msg.len > 0: e.msg else: "the O file could not be made"
-      sink.summary = s
+        sink.kind = aoFailed
+        sink.why = if e.msg.len > 0: e.msg else: "the O file could not be made"
 
-func oFileSentences*(s: OFileSummary; name: string; sources: openArray[string]): string =
-  ## What was written, and what it leaves out, in sentences; with how to use it.
-  result = "Wrote " & plural(s.records, "O record", "O records") & " to " & name & ": " &
-    plural(s.receivers, "receiver", "receivers") & ", " &
-    plural(s.sources, "source point", "source points") & ", " &
-    plural(s.pairs, "source and receiver pair", "source and receiver pairs") &
-    ", made from the X records of " & sources.join(", ") & " in its SPS revision " & $s.revision &
-        " with " &
-    plural(s.headers, "H record", "H records") & "."
-  if s.components > 0:
-    result.add " O records have no component: " & plural(s.components, "channel", "channels") &
-      " beyond each station's first are not in the file."
-  if s.overlapped > 0:
-    result.add " " & plural(s.overlapped, "station", "stations") &
-      " of X records are left out: an X record of the same field record before them gives " &
-      "their channels."
-  if s.widened:
-    result.add " It is written as SPS 2.1: the numbers do not fit SPS 1.0."
-  result.add " The file is not imported: add it in the Import survey window to use it."
+func autoOSentences*(sink: AutoOSink; sources: openArray[string]; replaces = ""): string =
+  ## What `autoOWork` did, in sentences: the Messages line. `sources` are the X files' names;
+  ## `replaces` the O file of the survey the new one replaces.
+  let name = if sink.path.len > 0: sink.path.extractFilename else: ""
+  let x = sources.join(", ")
+  let s = sink.summary
+  case sink.kind
+  of aoMade, aoReplaced, aoCurrent:
+    result = case sink.kind
+      of aoMade: "Made the project's O file " & name & " from the X records of " & x & ": "
+      of aoReplaced: "The project's O file " & name & " was replaced by the O records made " &
+        "from the X records of " & x & ": "
+      else: "The project's O file " & name & " already holds the O records made from the X " &
+        "records of " & x & " (it is already current, not written again): "
+    result.add plural(s.records, "O record", "O records") & ", " &
+      plural(s.receivers, "receiver", "receivers") & ", " &
+      plural(s.sources, "source point", "source points") & ", in " & sink.path & "."
+    if s.components > 0:
+      result.add " O records have no component: " & plural(s.components, "channel", "channels") &
+        " beyond each station's first are not in the file."
+    if s.overlapped > 0:
+      result.add " " & plural(s.overlapped, "station", "stations") &
+        " of X records are left out: an X record of the same field record before them gives " &
+        "their channels."
+    if s.widened:
+      result.add " It is written as SPS 2.1: the numbers do not fit SPS 1.0."
+    if replaces.len > 0:
+      result.add " It replaces the O file " & replaces & " of the survey (there is one O " &
+        "file per survey, made from its X file)."
+  of aoMemory:
+    result = "The O file was not written: " & sink.why & ". No O file is made: the receivers' " &
+      "planned shots are made from the X records."
+  of aoFailed:
+    result = "The O file was not made: " & sink.why & "."
+  of aoNone:
+    result = "The O file was not settled."

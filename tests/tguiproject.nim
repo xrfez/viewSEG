@@ -140,7 +140,7 @@ proc main*() =
     menu("", "Close project", @[], proc (f: FrameInfo): bool =
       not f.core.inProject and f.windowTitle == "viewSEG")
     menu("Recent projects", "project.0", @[], proc (f: FrameInfo): bool =
-      f.core.inProject and f.core.project.survey == srLoaded and f.core.surveyLayers == 3)
+      f.core.inProject and f.core.project.survey == srLoaded and f.core.surveyLayers == 4)
     proc grow() =
       ## an original grows meanwhile: one more source
       var sf = readSps(survey.s)
@@ -161,7 +161,7 @@ proc main*() =
     step("the Project window offers the update", noop, proc (f: FrameInfo): bool =
       f.projectWindows.shown and f.markOf("project.update").size.x > 0)
     press("project.update", @[], proc (f: FrameInfo): bool =
-      f.core.project.survey == srLoaded and f.core.project.originals.len == 3 and
+      f.core.project.survey == srLoaded and f.core.project.originals.len == 4 and
         f.core.project.originals[0].state == osAsCopied and f.core.project.doc.store.sources ==
         Shots + 1)
     runSteps(steps, opts)
@@ -172,7 +172,7 @@ proc main*() =
     again.add Step(name: "the project open at the quit is opened again", act: noop,
       done: proc (f: FrameInfo): bool =
       f.core.inProject and f.core.project.dir == dir and f.core.project.survey == srLoaded and
-        f.core.surveyLayers == 3)
+        f.core.surveyLayers == 4)
     var o2 = opts
     o2.openPaths = @[]
     runSteps(again, o2)
