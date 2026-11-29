@@ -667,7 +667,7 @@ takes the project's survey join and station moves, for its own traces, as an ope
 does, and the notes say so; a file the survey does not cover is written with its own
 positions, and the notes say that.
 The project's trace rules (a receiver's component killed, reversed, filtered or excluded
-from a record on) are written as the plot shows them, matched on the stations the survey
+from a record on or in all records) are written as the plot shows them, matched on the stations the survey
 join gives even when the file's own positions are written. While rules the boxes write are
 kept, a line under the boxes says how many of each kind there are (for example "Project
 rules from an earlier record apply to the traces they hold for: 1 kill and 2 reversal

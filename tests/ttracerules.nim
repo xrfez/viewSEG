@@ -162,6 +162,12 @@ proc main*() =
     problems.setLen 0
     let none = readProject(old.replace("(fromTime ", "(nothing "), "project.nif", problems)
     doAssert none.traceRules.len == 0 and problems.anyIt("a trace rule is left out" in it)
+    # a rule with both a start and `always` is ambiguous: left out and said
+    problems.setLen 0
+    let both = readProject(old.replace("(fromTime ", "(always true) (fromTime "), "project.nif",
+      problems)
+    doAssert both.traceRules.len == 0 and
+      problems.anyIt("gives both a start time and all records" in it), $problems
     # forgetting it
     doAssert rules.forget(Station, Comp, rkKilled, 0.0, always = true) and
       not rules.forget(Station, Comp, rkKilled, 0.0, always = true)

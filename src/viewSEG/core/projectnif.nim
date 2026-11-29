@@ -109,9 +109,11 @@
 ##
 ## The edits that hold for one receiver from a record on are
 ## `(traceRules (rule (line ...) (point ...) (index ...) (component 2) (kind killed) (on true)
-## (fromTime ...)))`; `(kind filter)` adds `(place after)` and a `(processing ...)` tree. Absent
+## (fromTime ...)))`; `(always true)` stands in place of `(fromTime)` for a rule that holds in
+## all records. `(kind filter)` adds `(place after)` and a `(processing ...)` tree. Absent
 ## means none; an older program keeps the node as a child it does not know. A rule with no
-## usable station, component, kind or time, and any past `MaxTraceRules`, is said and left out.
+## usable station, component, kind or time, one with both a time and `always`, and any past
+## `MaxTraceRules`, is said and left out.
 ##
 ## The sensors are `(sensors (sensor (component 2) (value 80.0) (unit vPerMPerS)))`: one
 ## per component, the sensitivity as typed and the unit it was typed in (`vPerMPerS`,
@@ -811,6 +813,9 @@ proc readRule(r: var Reading; n: NifNode; rules: var TraceRules) =
         spec = readProcessing(k, "project", Processing(), r.problems)
         hasSpec = true
       else: discard
+  if rule.always and hasFrom:
+    r.problem(n, "a trace rule is left out: it gives both a start time and all records")
+    return
   if bad or not hasLine or not hasPoint or not hasComponent or not (hasFrom or rule.always) or
       not wordOf(kind, rule.kind):
     r.problem(n, "a trace rule is left out")
