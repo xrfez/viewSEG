@@ -3,15 +3,14 @@
 A project is the home of one job's work. The user imports the survey into it once, and
 the survey is never imported again: not when the program starts again, not for the next
 file, and not on another machine the project is handed to. The plot's filters, display
-presets and the windows' arrangement for that job go there too (later the files' kills and
-polarity, picks, flags, QC results and notes), so the whole job can be copied or handed over
-as one folder.
+presets and the windows' arrangement for that job go there too, so the whole job can be
+copied or handed over as one folder.
 
 A project is optional. Without one, the program works as it always has: a survey is
 imported for the session, and the windows, presets and filters are the user's own. What is
 remembered about each file (its kills, reversals and the like, keyed by the file's content)
 lives in the program's own records database (`<config>/records/records.vsdb`), with a
-project open as well as without one, for now: a project's own database is to come.
+project open as well as without one.
 
 The choices made with the user are listed under [Decisions](#decisions) at the end.
 
@@ -40,7 +39,7 @@ Land 2026/                  the project folder: this is what is opened
   window, a folder listed in Files. Such a folder is opened as the project, never listed;
   any other folder is a data folder, whatever it holds. (Double-clicking a project in the
   desktop's file manager needs a file association, which needs an extension of its own,
-  such as `.viewseg`: a later step.)
+  such as `.viewseg`, and there is none.)
 - **`project.nif`** says what the project is: its name, its data folders, its survey files
   with their originals, the import's options and units, what `survey.bin` holds, the
   project's filters, display presets, output name patterns, text header templates and binary header sets (`core/projectnif`). The sensors typed for the amplitude readout in physical units are a `sensors` entry: one `sensor` for each component, the sensitivity as typed and the unit it was typed in (`vPerMPerS`, `vPerInPerS`, `vPerMPerS2`, `vPerG`, `vPerBar`, `vPerPa`, `microVPerPa`), never converted; a row with a value that is not a finite figure within 1e-12 and 1e12 volts per unit in SI, a unit not in that list or a second row of one component is said and left out. A station
@@ -58,8 +57,8 @@ Land 2026/                  the project folder: this is what is opened
   opens itself takes the project's survey join and station moves, worked out for
   its own traces, as an open file does, and the result says so; one the survey does
   not cover is written with its own positions, and the result says that.
-- What is remembered about the data files is in the program's own records database for
-  now (`<config>/records/records.vsdb`), not in the project: a project made by an earlier
+- What is remembered about the data files is in the program's own records database
+  (`<config>/records/records.vsdb`), not in the project: a project made by an earlier
   version may have a `files/` folder, which is not read.
 - **`survey/files/`** holds copies of the survey files imported, so a project handed over
   carries its survey. Each copy keeps its original's path and identity (below).
@@ -479,7 +478,8 @@ each opened file queued to be matched (`followProject`).
   units; sources, receivers, relations (X records) and receiverRelations (O records), `survey.bin`'s size; `restoreMs`, `updateOffered`),
   and whether it holds its own presets and filters.
 - **Commands:** `new project` (`projectPath`: the folder to make; `projectName`,
-  `dataFolders`, `useSurvey`, `bringMemory` (accepted; nothing to bring for now),
+  `dataFolders`, `useSurvey`, `bringMemory` (accepted; it brings nothing: every file's records are in the program's own
+  database),
   `takePresets`), `open project` (`projectPath`:
   the folder or its project.nif), `close project`. `wait` covers the project's jobs.
 - **What an agent's commands keep:** as for everything else, an agent's changes are for

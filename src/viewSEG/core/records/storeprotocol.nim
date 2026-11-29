@@ -58,6 +58,11 @@ type
     wkPause           ## waits `ms` once the rest of its chunk is committed (pacing a bulk write; tests)
     wkRemove          ## `removeContents` of `ids` (interactive writes only)
     wkRemoveApart     ## `removeApart` of the row `apart` (interactive writes only)
+    wkMake
+      ## `makeContentAt` (a file's content, found only by its path and time when it has no
+      ## full hash), and with `encode` its first edits written in the same write
+      ## (`writeEdits`, expecting the row the content has: none for a new one)
+    wkJoin ## `joinContents` of `ids[0]` into `ids[1]` (interactive writes only)
 
   WriteOp* = object
     ## One write. The fields a kind does not use stay at their defaults; build one
@@ -96,6 +101,8 @@ type
     id*: ContentId ## `wkContent`
     full*: FullSet ## `wkFull`
     removed*: int64 ## `wkRemove`: how many of the contents existed
+    join*: JoinOutcome ## `wkJoin`
+    why*: string ## `wkJoin`: what could not be read, when it was not done
 
   RequestKind* = enum
     rqOpen      ## open a database (interactive)
@@ -162,10 +169,12 @@ func isBulk*(k: RequestKind): bool =
 func editsOp*(id: ContentId; expected: int64; row: EditsRow): WriteOp =
   WriteOp(kind: wkEdits, id: id, expected: expected, row: row)
 
-func editsOp*(id: ContentId; expected: int64; lists: sink EditLists; changedAt: int64): WriteOp =
-  ## `editsOp` of `lists`, made into a row on the store thread, not the caller's.
+func editsOp*(id: ContentId; expected: int64; lists: sink EditLists; changedAt: int64;
+    extra = ""): WriteOp =
+  ## `editsOp` of `lists`, made into a row on the store thread, not the caller's; `extra`
+  ## (what a later version wrote, as it was read) is written back unchanged.
   WriteOp(kind: wkEdits, id: id, expected: expected, lists: lists, encode: true,
-    row: EditsRow(changedAt: changedAt))
+    row: EditsRow(changedAt: changedAt, extra: extra))
 
 func treatOp*(id: ContentId; part: TreatPart; value: Option[string]; now: int64): WriteOp =
   WriteOp(kind: wkTreat, id: id, part: part, value: value, now: now)
@@ -195,6 +204,24 @@ func touchOp*(ids: seq[ContentId]; now: int64; opened = false): WriteOp =
 
 func pauseOp*(ms: int): WriteOp =
   WriteOp(kind: wkPause, ms: ms)
+
+func makeOp*(size: int64; quick: uint64; full: Option[uint64]; traces: int; now: int64;
+    path, name: string; modified: int64): WriteOp =
+  ## The content of the file at `path` (`makeContentAt`), made or found.
+  WriteOp(kind: wkMake, size: size, quick: quick, full: full, traces: traces, now: now,
+    path: path, name: name, modified: modified)
+
+func makeOp*(size: int64; quick: uint64; full: Option[uint64]; traces: int; now: int64;
+    path, name: string; modified: int64; lists: sink EditLists; extra = ""): WriteOp =
+  ## `makeOp` with the content's first edits, written in the same write: one transaction, so
+  ## a content is never left made without them.
+  WriteOp(kind: wkMake, size: size, quick: quick, full: full, traces: traces, now: now,
+    path: path, name: name, modified: modified, lists: lists, encode: true,
+    row: EditsRow(changedAt: now, extra: extra))
+
+func joinOp*(dup, keep: ContentId; now: int64): WriteOp =
+  ## `dup` joined into `keep` (`joinContents`).
+  WriteOp(kind: wkJoin, ids: @[dup, keep], now: now)
 
 func removeOp*(ids: seq[ContentId]): WriteOp =
   ## The contents go, with their sightings, edits and treat.
@@ -229,7 +256,7 @@ func fenceRequest*(store: StoreId): Request =
 
 func guarded*(kind: WriteKind): bool =
   ## Whether a bulk write may hold it: a newer value cannot lose to it.
-  kind notin {wkTreat, wkSighting, wkRemove, wkRemoveApart}
+  kind notin {wkTreat, wkSighting, wkRemove, wkRemoveApart, wkJoin, wkMake}
 
 func bulkWriteRequest*(store: StoreId; chunks: seq[seq[WriteOp]]): Request =
   ## Only guarded writes (`guarded`): any other is a `Defect`, the caller's mistake.

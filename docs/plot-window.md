@@ -1936,7 +1936,11 @@ checked)" and an edit is refused with words (Messages): a file just opened is de
 a frame or two; a file of the size and ends of one remembered but another time (copied or
 touched since) is hashed whole first ("being checked n %"), and then shows what is remembered
 of it, or nothing when its content is another ("holds other content", said). A file whose
-drive does not answer opens as always; its edits wait until it can be read. Edits are
+drive does not answer opens as always; its edits wait until it can be read (a check that
+stopped, a hash that could not be taken or a lookup with no answer, goes on when the file
+is shown again; a lookup with no answer is asked again after 10 s by itself). A file opened
+again at the size and time it had is read again at its first and last bytes, so a rewrite
+that kept both is told too. Edits are
 written a frame after they are made, so a crash loses none but the last frame's. A file
 rewritten while it is open (another program wrote it, or a new output under the same name)
 loses the edits made on its earlier content, said ("was rewritten"): they stay remembered

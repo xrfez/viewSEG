@@ -388,8 +388,25 @@ proc readFor(w: Worker; q: var Queued) =
 proc applyOp(db: Database; ch: ChangeSeq; op: WriteOp): WriteResult =
   case op.kind
   of wkEdits:
-    result.edits = db.writeEdits(ch, op.id, op.expected,
-      if op.encode: toEditsRow(op.lists, op.row.changedAt) else: op.row)
+    var row = op.row
+    if op.encode:
+      row = toEditsRow(op.lists, op.row.changedAt)
+      row.extra = op.row.extra
+    result.edits = db.writeEdits(ch, op.id, op.expected, row)
+  of wkMake:
+    result.id = db.makeContentAt(ch, op.size, op.quick, op.full, max(op.traces, 0), op.now,
+      op.path, op.name, op.modified)
+    result.done = true
+    if op.encode:
+      var row = toEditsRow(op.lists, op.row.changedAt)
+      row.extra = op.row.extra
+      result.edits = db.writeEdits(ch, result.id, 0, row) # (a content that has edits: a
+                                                         # conflict, merged by the caller)
+  of wkJoin:
+    var problems: seq[string] = @[]
+    result.join = db.joinContents(ch, op.ids[0], op.ids[1], op.now, problems)
+    result.done = result.join.done
+    if problems.len > 0: result.why = problems[0]
   of wkTreat:
     result.done = db.setTreatPart(ch, op.id, op.part, op.value, op.now)
   of wkTreatIfOlder:

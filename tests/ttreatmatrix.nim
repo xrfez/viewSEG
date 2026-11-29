@@ -10,8 +10,8 @@
 ##   hash:  the hash of every byte not known | known, the file's | known, another content's
 ##          (seen at another path; a content the stamp proves is never one of these)
 ## What this run does: list the folder | list it, then open the file | open the file | open,
-## kill trace 0 | open and, while it is being decided, set the file to time sliced | list, set
-## the file to time sliced.
+## kill trace 0 | open and, while it is being decided, set the file to time sliced (refused,
+## with words, while its hash decides) | list, set the file to time sliced.
 ## The next run opens the file and waits for what is remembered; then:
 ##   - the content is the file's ("own") when the stamp proves it, or when its hash is the
 ##     file's (the hash of every byte decides when the stamp does not; a content whose hash is
@@ -59,9 +59,11 @@ type
 
 func expected(k: DocKind; t: DocTime; h: DocHash; a: Action): Expected =
   let own = k != dkNone and (t == tmSame or h == hhSame)
+  # (open+force while the hash decides: the choice is refused, its content not known yet)
+  let checking = k != dkNone and t != tmSame
   result.listed = k in {dkTreat, dkBoth}
   result.shown =
-    if a in {acForce, acForceOpen}: some rkReceiverSliced
+    if a == acForce or (a == acForceOpen and not checking): some rkReceiverSliced
     elif own and k in {dkTreat, dkBoth}: some rkReceiverContinuous
     else: none(RecordingKind)
   result.stored = own and k in {dkEdits, dkBoth}
@@ -168,7 +170,10 @@ proc main*() =
               one.show(f)
               doAssert one.settle(one.recordState(f) in {rsChecking, rsNew, rsConfirmed}),
                 name & ": " & $one.recordState(f)
+              let checking = one.recordState(f) == rsChecking
               one.apply Command(kind: ckTreatAs, treatPath: f, treatKind: "sliced")
+              doAssert not checking or one.log.anyIt("its choice waits" in it.text),
+                name & ": the choice made while the file is checked was not refused in words"
               releaseStep("reading every byte")
               doAssert one.idle, name & ": the choice was not written"
             one.shutdown()

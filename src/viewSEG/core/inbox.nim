@@ -326,6 +326,9 @@ type
     of mkHashed:
       hashedPath*: string ## the file
       hashed*: FileIdentity ## its identity, `fullKnown`
+      hashChanged*: bool
+        ## the file was not as it was identified, before or after the read (another size,
+        ## other ends or another time): `hashed` is not filled
     of mkMemoryList:
       records*: seq[FileRecord] ## every document of the store, the newest opened first
       listProblems*: seq[string] ## documents that could not be read

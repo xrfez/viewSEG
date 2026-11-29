@@ -701,6 +701,41 @@ proc removeBare*(db: Database; ch: ChangeSeq; keep: openArray[ContentId]): int64
       bare.add ContentId(st.columnInt(0))
   result = db.removeContents(ch, bare)
 
+proc makeContentAt*(db: Database; ch: ChangeSeq; size: int64; quick: uint64;
+    full: Option[uint64]; traces: Natural; now: int64; path, name: string;
+    modified: int64): ContentId =
+  ## The content of the file at `path`, seen there now with modification time `modified`:
+  ## with its full hash, the one of that hash (`upsertContent`); without it, only a content
+  ## with no hash already seen at this very path and time (the same file looked at again),
+  ## else a new one: two files of one size and ends are never taken for one content by those
+  ## alone (their hashes join them later, `joinContents`). The sighting is recorded either way.
+  need(db, ch)
+  var found = false
+  if full.isNone:
+    let st = db.prepare("SELECT c.id FROM content c JOIN sighting s ON s.content_id = c.id " &
+      "WHERE c.size = ?1 AND c.quick = ?2 AND c.full IS NULL AND s.path = ?3 AND " &
+      "s.modified = ?4 ORDER BY c.id LIMIT 1")
+    st.bindInt(1, size)
+    st.bindInt(2, bits(quick))
+    st.bindText(3, path)
+    st.bindInt(4, modified)
+    if st.step():
+      result = ContentId(st.columnInt(0))
+      found = true
+  if not found and full.isSome:
+    result = db.upsertContent(ch, size, quick, full, traces, now)
+  elif not found:
+    let ins = db.prepare("INSERT INTO content(size, quick, full, traces, first_seen, " &
+      "last_seen, changed_seq) VALUES(?1, ?2, NULL, nullif(?3, 0), ?4, ?4, ?5)")
+    ins.bindInt(1, size)
+    ins.bindInt(2, bits(quick))
+    ins.bindInt(3, int64(traces))
+    ins.bindInt(4, now)
+    ins.bindInt(5, ch.n)
+    discard ins.step()
+    result = ContentId(db.lastInsertRowId)
+  discard db.upsertSighting(ch, result, path, name, modified, now)
+
 # ------------------------------------------------------ edits as a row ---
 
 proc toEditsRow*(ed: EditLists; changedAt: int64): EditsRow =
@@ -714,6 +749,60 @@ proc toEditLists*(row: EditsRow; problems: var seq[string]; upTo: int;
     outside: var int): EditLists =
   ## The edits a row holds (`readEditParts`).
   readEditParts(row.lists, problems, upTo, outside)
+
+type JoinOutcome* = object
+  ## What `joinContents` came to.
+  done*: bool              ## false: one of the two is gone, nothing changed
+  edits*: Option[EditsRow] ## the kept content's edits row afterwards
+  differed*: bool          ## the two had different edits
+
+proc joinContents*(db: Database; ch: ChangeSeq; dup, keep: ContentId; now: int64;
+    problems: var seq[string]): JoinOutcome =
+  ## Makes `dup` part of `keep` (two rows found to be one content: the same full hash): their
+  ## edits merged (`merged` from none: each one's edits kept), each treat part the newer of
+  ## the two, `dup`'s sightings moved to `keep`, and `dup` removed. Lists that cannot be read
+  ## leave both rows as they are (`problems` says why).
+  need(db, ch)
+  if not (db.exists(dup) and db.exists(keep)):
+    return
+  let a = db.editsOf(dup)
+  let b = db.editsOf(keep)
+  if a.isSome:
+    var outside = 0
+    let before = problems.len
+    let la = readEditParts(a.get.lists, problems, high(int), outside)
+    let lb = if b.isSome: readEditParts(b.get.lists, problems, high(int), outside)
+             else: EditLists()
+    if problems.len > before:
+      return
+    let joined = merged(EditLists(), lb, la)
+    result.differed = joined != lb
+    if result.differed or b.isNone:
+      var row = toEditsRow(joined, now)
+      row.extra = if b.isSome: b.get.extra else: a.get.extra
+      let expected = if b.isSome: b.get.revision else: 0'i64
+      discard db.writeEdits(ch, keep, expected, row)
+  for part in TreatPart:
+    let col = TreatColumns[part]
+    let st = db.prepare("SELECT d." & col & ", d." & col & "_at FROM treat d WHERE " &
+      "d.content_id = ?1 AND d." & col & "_at > coalesce((SELECT k." & col & "_at FROM " &
+      "treat k WHERE k.content_id = ?2), -1)")
+    st.bindInt(1, int64(dup))
+    st.bindInt(2, int64(keep))
+    if st.step():
+      let value = if st.columnIsNull(0): none(string) else: some(st.columnText(0))
+      discard db.setTreatPart(ch, keep, part, value, st.columnInt(1))
+  let mv = db.prepare("INSERT INTO sighting(path, content_id, name, modified, seen_at) " &
+    "SELECT path, ?2, name, modified, seen_at FROM sighting WHERE content_id = ?1 " &
+    "ON CONFLICT(path, content_id) DO UPDATE SET name = excluded.name, " &
+    "modified = excluded.modified, seen_at = excluded.seen_at " &
+    "WHERE excluded.seen_at > sighting.seen_at")
+  mv.bindInt(1, int64(dup))
+  mv.bindInt(2, int64(keep))
+  discard mv.step()
+  discard db.removeContents(ch, [dup])
+  result.done = true
+  result.edits = db.editsOf(keep)
 
 # ------------------------------------------------------ treat as a row ---
 
