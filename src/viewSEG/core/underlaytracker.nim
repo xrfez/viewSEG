@@ -38,12 +38,14 @@
 ## pieces and waits when it is full, so what is not taken is not read: the farthest pieces
 ## of a list are the last read. The tracker itself holds only what one `poll` takes.
 ##
-## **The GPU budget** (`gpuBudget`, `TrackerGpuBytes` by default, for all the pictures): after
-## new pieces the pieces that are not wanted go, furthest in level from the one drawn first,
-## then the least recently wanted (`chooseDrops`). A wanted piece is never dropped; while a
-## picture's wanted pieces in the view have not all arrived, its coarser pieces count as
-## wanted too, so there is no hole while zooming in. The number of pieces asked for of a
-## picture is kept to what the budget holds, shared by the shown pictures.
+## **The GPU budget** (`gpuBudget`, `TrackerGpuBytes` by default, for all the pictures; a
+## piece is 4 bytes a pixel, no mipmaps): after new pieces the pieces that are not wanted
+## go, furthest in level from the one drawn first, then the least recently wanted
+## (`chooseDrops`). A wanted piece is never dropped; while a picture's wanted pieces in the
+## view have not all arrived, its coarser pieces count as wanted too, so there is no hole
+## while zooming in. What is wanted is kept to the budget by `update`, which shares it by
+## need, the top picture first, and steps the bottom pictures to coarser levels; it never
+## asks for nothing of a picture that has something in view.
 ##
 ## **Origin.** Vertices go to the GPU relative to an origin (`setOrigin`). When it changes,
 ## every resident piece's mesh and the preview's are given again (`ukPieceMesh`,
@@ -52,17 +54,24 @@
 ## **Mesh index.** A mesh placement needs `buildMeshIndex`, which can take long for a
 ## warped picture. It runs on a thread of its own, one for each build, that the tracker
 ## polls (a flag it sets last); the pieces of the picture are asked for when it is ready,
-## and the preview is drawn meanwhile. A build of a placement since replaced is thrown away
-## when it ends. This is simpler than a pool or the job system, which would need the
-## caller's lanes and a cancel the build cannot honour, and it needs nothing outside `core`.
+## and the preview is drawn meanwhile. One build runs for a picture at a time: a newer
+## placement waits (one only) and is started when the running build ends, whose result is
+## thrown away. A thread that cannot be made is said (`mkBuildFailed`). This is simpler
+## than a pool or the job system, which would need the caller's lanes and a cancel the build
+## cannot honour, and it needs nothing outside `core`.
 ## The thread hands over only plain data (a mesh and its index), as the reader does.
 ##
 ## **Hidden pictures** ask for nothing (their wanted list is empty, their resident pieces
 ## stay in the list's tail); after `hiddenAfter` the reader side is dropped and the pieces
 ## are given up. **Close.** `close` stops the reader with a short deadline, leaves a read
 ## that is stuck to `sweepStragglers`, and never waits for an index build (a build still
-## running is swept later, by `sweepBuilds`). There is no `=destroy` that waits: close the
-## tracker before it goes.
+## running is swept later, by `sweepBuilds`). The tracker is dead after `close`. The
+## destructor does the same with the same short deadline (`TrackerStopWait`), so a tracker
+## that goes without `close` leaks no build and does not wait for the reader's long one.
+##
+## **Stalled reads.** `mkStalled` is said when the reader's read in hand has lasted
+## `stallAfter` by the reader's own real clock, not the `now` the caller gives; `mkAnswers`
+## is said once when it returns (or the picture is removed).
 ##
 ## **Preview.** Its mesh is the whole picture as one grid with u and v from 0 to 1 over the
 ## picture's edges (2 x 2 points for a direct placement, 33 x 33 for a mesh). The caller
@@ -70,7 +79,7 @@
 ## the texture over the covered extent so nothing past the preview's source is shown; the
 ## mesh is therefore not scaled again here.
 
-import std/[atomics, hashes, locks, math, monotimes, sets, tables, times]
+import std/[algorithm, atomics, hashes, locks, math, monotimes, os, sets, tables, times]
 import ./[underlayplace, underlayreader, underlaytiles, worldfile]
 from ./mapview import MapPoint
 from ./underlayjobs import UnderlayInfo, UnderlayPreview
@@ -80,7 +89,7 @@ export MapPoint, PictureFile, PieceKey, PieceMesh
 const
   TrackerGpuBytes* = 256'i64 shl 20
     ## The default GPU budget of one tracker: the textures of all its pictures' pieces
-    ## (with mipmaps), the previews not counted.
+    ## (no mipmaps are made, so 4 bytes a pixel), the previews not counted.
   QueueBytes* = 64 shl 20
     ## The decoded bytes that wait for the tracker, at most (the reader's outbox).
   PiecesPerPoll* = 8
@@ -112,10 +121,14 @@ type
     ukMessage ## a sentence for the layer's row: `message` and `text`
 
   MessageKind* = enum
-    mkChanged    ## the file is not the one that was opened
-    mkUnreadable ## the file cannot be read
-    mkStalled    ## "the drive does not answer": a read has lasted `stallAfter`
-    mkPreview    ## the small copy could not be made
+    mkChanged     ## the file is not the one that was opened
+    mkUnreadable  ## the file cannot be read
+    mkStalled     ## "the drive does not answer": a read has lasted `stallAfter`
+    mkPreview     ## the small copy could not be made
+    mkAnswers     ## the drive that did not answer (`mkStalled`) answers again
+    mkRefused     ## the reader serves too many pictures: this one gets no pieces
+    mkBuildFailed ## the placement's index could not be started: the picture stays on its preview
+    mkPreviewLost ## the preview was lost on the GPU: give it again with `setPreview`
 
   UnderlayCommand* = object
     ## One thing to do to the GPU layer; `kind` says which fields are set. Every command
@@ -152,9 +165,13 @@ type
     listDirty: bool              ## send the list even when it is the same
     shown: bool
     hiddenSince: MonoTime
-    served: bool                 ## the reader has a slot for it (it was asked and not dropped)
+    served: bool                 ## the reader may hold a slot for it: drop it before forgetting
+    building: bool               ## an index build of this picture is running
+    needBuild: bool              ## the placement has no index yet and none is running for it
+    refusedSaid: bool            ## the reader refused the list and it was said
     blocked: bool                ## changed or unreadable: nothing is asked until it is given again
     level: int                   ## the level drawn, as of the last `update`
+    need, take: int              ## pieces in the view at `level`, and the share given them
     wantedSet: HashSet[PieceKey] ## the pieces wanted now
     inView: seq[PieceKey]        ## of them, those in the view (not the ring)
     lastList: seq[PieceKey]
@@ -178,6 +195,11 @@ type
     task: ptr BuildTask
     picture, serial: int
 
+  Service = object
+    ## What must be shut down when the tracker goes: the reader and the builds running.
+    reader: UnderlayReader
+    builds: seq[Build]
+
   UnderlayTracker* = object
     ## Move-only (it owns the reader). Make one with `newUnderlayTracker`; `close` it.
     gpuBudget*: int64 = TrackerGpuBytes
@@ -186,9 +208,8 @@ type
     stallAfter*: Duration = ReadStallAfter
     ring*: bool = true
       ## Also ask for the pieces just outside the view, after those in it.
-    reader: UnderlayReader
+    svc: Service
     pics: seq[Pic]
-    builds: seq[Build]
     origin: MapPoint
     frame: int64
     pending: seq[UnderlayCommand]
@@ -198,6 +219,10 @@ type
     stalledSent: int
     wants: int
     closed: bool
+
+proc `=destroy`(s: var Service)
+proc `=copy`(dest: var Service; src: Service) {.error.}
+proc `=dup`(src: Service): Service {.error.}
 
 # ------------------------------------------------------------------ helpers ---
 
@@ -216,10 +241,9 @@ func find(pics: openArray[Pic]; id: int): int =
     if pics[i].id == id:
       return i
 
-func pieceBytes(width, height: int): int64 =
-  ## The texture of a piece with its mipmaps.
-  let b = int64(width) * int64(height) * 4
-  b + b div 3
+func pieceBytes*(width, height: int): int64 =
+  ## The texture of a piece: 4 bytes a pixel (no mipmaps are made).
+  int64(width) * int64(height) * 4
 
 func residentBytes(p: Pic): int64 =
   for r in p.resident.values:
@@ -269,7 +293,14 @@ var
     ## Builds still running when their tracker was closed.
 initLock buildLock
 
+var holdBuilds*: Atomic[bool]
+  ## For tests only: while true, a build thread waits before it builds, so a test can
+  ## hold a build running and release it.
+
 proc buildMain(t: ptr BuildTask) {.thread, nimcall.} =
+  {.cast(gcsafe).}:
+    while holdBuilds.load(moAcquire):
+      sleep 1
   try:
     t.idx = buildMeshIndex(t.placement)
   except CatchableError:
@@ -294,12 +325,26 @@ proc sweepBuilds*(): int {.discardable.} =
     strayBuilds = kept
     result = strayBuilds.len
 
-proc startBuild(t: var UnderlayTracker; picture, serial: int; p: Placement) =
+proc startBuild(t: var UnderlayTracker; i: int) =
+  ## Starts the index build of picture `i`'s placement; a thread that cannot be made is
+  ## said and leaves the picture on its preview.
+  template p: untyped = t.pics[i]
+  p.needBuild = false
   let task = createShared(BuildTask)
-  task.placement = Placement(kind: pkMesh, mesh: p.mesh, pixelSize: p.pixelSize,
-    affine: p.affine, step: p.step)
-  createThread(task.thread, buildMain, task)
-  t.builds.add Build(task: task, picture: picture, serial: serial)
+  task.placement = Placement(kind: pkMesh, mesh: p.placement.mesh,
+    pixelSize: p.placement.pixelSize, affine: p.placement.affine, step: p.placement.step)
+  var started = true
+  try:
+    createThread(task.thread, buildMain, task)
+  except CatchableError as e:
+    started = false
+    `=destroy`(task[])
+    freeShared(task)
+    t.pending.add message(p.id, mkBuildFailed,
+      "the picture's placement could not be prepared: " & e.msg)
+  if started:
+    p.building = true
+    t.svc.builds.add Build(task: task, picture: p.id, serial: p.placeSerial)
 
 # ------------------------------------------------------------------- the API ---
 
@@ -307,8 +352,8 @@ proc newUnderlayTracker*(queueBytes = QueueBytes; recheck = IdentityEvery): Unde
   ## A tracker with its reader (a thread only when the first list is asked for). At most
   ## `queueBytes` of decoded pieces wait for it; `recheck` is the reader's.
   discard sweepBuilds()
-  UnderlayTracker(reader: newUnderlayReader(bound = max(1, queueBytes div PieceBytes),
-    recheck = recheck), stalledSent: -1)
+  UnderlayTracker(svc: Service(reader: newUnderlayReader(
+    bound = max(1, queueBytes div PieceBytes), recheck = recheck)), stalledSent: -1)
 
 proc setOrigin*(t: var UnderlayTracker; origin: MapPoint) =
   ## The origin the vertices of the commands are relative to. A different one makes the next
@@ -350,19 +395,26 @@ proc setPicture*(t: var UnderlayTracker; id: int; info: UnderlayInfo;
   ## Call it when a picture was opened or placed again, not every frame. Another file
   ## identity than before is a reopened picture: everything of it is given up and read
   ## again, and a changed or unreadable state ends. The same identity with a new placement
-  ## keeps the pixels and gives the meshes again. A picture is shown until `setShown` says
-  ## it is not.
+  ## keeps the pixels and gives the meshes again. A picture that changed or cannot be read
+  ## (blocked) is always reset: giving it again is the retry, with the same identity too.
+  ## A picture is shown until `setShown` says it is not. Does nothing after `close`.
+  if t.closed:
+    return
   var i = t.pics.find(id)
   if i < 0:
     t.pics.add Pic(id: id, shown: true)
     i = t.pics.high
   template p: untyped = t.pics[i]
   let file = PictureFile(path: info.path, size: info.size, modified: info.modified)
-  if p.file.path.len > 0 and not p.file.sameIdentity(file):
+  let another = p.file.path.len > 0 and not p.file.sameIdentity(file)
+  if another or p.blocked:
+    t.svc.reader.drop(id) # the slot and the replies waiting for it, whether or not it is held
     p.dropResident(t.pending)
-    p.dropPreview(t.pending)
+    if another:
+      p.dropPreview(t.pending)
     p.forget()
     p.blocked = false
+    p.refusedSaid = false
   p.file = file
   p.rank = rank
   p.levels.setLen 0
@@ -376,8 +428,9 @@ proc setPicture*(t: var UnderlayTracker; id: int; info: UnderlayInfo;
   p.idxReady = p.placement.kind != pkMesh
   p.meshDirty = true
   p.listDirty = true
-  if p.placement.kind == pkMesh:
-    t.startBuild(id, p.placeSerial, p.placement)
+  p.needBuild = p.placement.kind == pkMesh
+  if p.needBuild and not p.building:
+    t.startBuild(i)
 
 proc setShown*(t: var UnderlayTracker; id: int; shown: bool; now: MonoTime) =
   ## Shows or hides a picture. A hidden one asks for nothing, and gives up its reader side
@@ -392,10 +445,12 @@ proc removePicture*(t: var UnderlayTracker; id: int) =
   ## Forgets a picture: its reader side goes, and `ukRemovePicture` is given.
   let i = t.pics.find(id)
   if i >= 0:
-    if t.pics[i].served:
-      t.reader.drop(id)
+    t.svc.reader.drop(id)
     t.pics.delete i
     t.pending.add UnderlayCommand(kind: ukRemovePicture, picture: id)
+    if t.stalledSent == id:
+      t.pending.add message(id, mkAnswers, "the drive answers again")
+      t.stalledSent = -1
 
 proc blockChanged(p: var Pic; text: string; cmds: var seq[UnderlayCommand]) =
   ## The file is not the one that was opened: every piece and the preview go, once.
@@ -416,6 +471,8 @@ proc setPreview*(t: var UnderlayTracker; id: int; preview: sink UnderlayPreview)
     template p: untyped = t.pics[i]
     if preview.changed:
       p.blockChanged(preview.problem, t.pending)
+    elif p.blocked:
+      discard # a copy of a file that changed or cannot be read is not drawn
     elif not preview.ok:
       t.pending.add message(id, mkPreview, preview.problem)
     elif preview.width > 0 and preview.height > 0 and
@@ -426,6 +483,19 @@ proc setPreview*(t: var UnderlayTracker; id: int; preview: sink UnderlayPreview)
       p.previewSent = false
     else:
       t.pending.add message(id, mkPreview, "the small copy has the wrong size")
+
+proc markPreviewLost*(t: var UnderlayTracker; id: int) =
+  ## The caller does not hold the preview (the GPU layer refused it, or lost the texture):
+  ## it is no longer taken to be drawn, and `mkPreviewLost` says the small copy is needed
+  ## again, for `setPreview`.
+  let i = t.pics.find(id)
+  if i >= 0:
+    template p: untyped = t.pics[i]
+    p.havePreview = false
+    p.previewSent = false
+    p.preview = UnderlayPreview()
+    p.previewBytes = 0
+    t.pending.add message(id, mkPreviewLost, "the small copy is needed again")
 
 proc markLost*(t: var UnderlayTracker; id: int; key: PieceKey) =
   ## The caller does not hold the piece (the GPU layer refused it, or lost it): it is
@@ -448,7 +518,7 @@ proc sendList(t: var UnderlayTracker; i: int) =
     if k in p.resident and k notin p.wantedSet:
       keys.add k
   if (p.served or keys.len > 0) and (p.listDirty or p.again.len > 0 or keys != p.lastList):
-    if t.reader.want(p.id, p.file, p.rank, p.gen + 1, keys, p.again):
+    if t.svc.reader.want(p.id, p.file, p.rank, p.gen + 1, keys, p.again):
       inc p.gen
       inc t.wants
       p.lastList = keys
@@ -458,59 +528,110 @@ proc sendList(t: var UnderlayTracker; i: int) =
       p.again.setLen 0
       p.listDirty = false
       p.served = true
+      p.refusedSaid = false
+    elif not t.closed and not p.refusedSaid:
+      p.refusedSaid = true
+      t.pending.add message(p.id, mkRefused,
+        "too many pictures are being read: this one is not drawn")
 
-proc updatePicture(t: var UnderlayTracker; i: int; view: Bounds; mapPerPixel: float64;
-    now: MonoTime; budgetPieces, shownCount: int) =
-  template p: untyped = t.pics[i]
-  t.found.setLen 0
+proc clearWanted(p: var Pic) =
   p.wantedSet.clear()
   p.inView.setLen 0
-  if p.blocked:
-    return
-  if not p.shown:
-    if p.served and now - p.hiddenSince >= t.hiddenAfter:
-      t.reader.drop(p.id)
-      p.dropResident(t.pending)
-      p.forget()
-    else:
-      t.sendList(i)
-    return
-  if p.idxReady and p.placement.drawn and p.levels.len > 0:
-    p.level = levelFor(p.levels, localPixelSize(p.placement), mapPerPixel)
-    let maxCount = clamp(budgetPieces div max(shownCount, 1), 1, MaxWantedPieces)
-    let inView = wanted(t.found, t.scratch, p.placement, p.idx, p.levels, p.level, view,
-      maxCount, t.ring)
-    if inView > maxCount and p.previewSent:
-      t.found.setLen 0 # too many pieces for the budget: the preview is drawn
-    for w in t.found:
-      p.wantedSet.incl w.key
-      if not w.ring:
-        p.inView.add w.key
-      if w.key in p.resident:
-        p.resident[w.key].lastUsed = t.frame
-    var due: seq[PieceKey] = @[]
-    for key, at in p.damagedAt.pairs:
-      if key in p.wantedSet and now - at >= t.retryEvery:
-        due.add key
-    for key in due:
-      p.damagedAt.del key
-      p.again.addUnique key
+
+proc retriesDue(p: var Pic; now: MonoTime; every: Duration) =
+  ## A damaged piece that is wanted and was last read `every` ago is named in `again`.
+  var due: seq[PieceKey] = @[]
+  for key, at in p.damagedAt.pairs:
+    if key in p.wantedSet and now - at >= every:
+      due.add key
+  for key in due:
+    p.damagedAt.del key
+    p.again.addUnique key
+
+proc hiddenPicture(t: var UnderlayTracker; i: int; now: MonoTime) =
+  ## A hidden picture asks for nothing (its list is the tail alone); after `hiddenAfter` its
+  ## reader side and pieces go.
+  template p: untyped = t.pics[i]
+  t.found.setLen 0
+  p.clearWanted()
+  if p.served and now - p.hiddenSince >= t.hiddenAfter:
+    t.svc.reader.drop(p.id)
+    p.dropResident(t.pending)
+    p.forget()
+  else:
     t.sendList(i)
+
+proc chooseLevel(t: var UnderlayTracker; i: int; view: Bounds; mapPerPixel: float64;
+    remaining: var int) =
+  ## The level of one picture, within what is left of the budget (in pieces) after the
+  ## pictures above it: while the pieces in the view are more than that (or more than
+  ## `MaxWantedPieces`) the level steps coarser; at the coarsest the nearest pieces that fit
+  ## are taken, and never none for a picture with something in view.
+  template p: untyped = t.pics[i]
+  var level = levelFor(p.levels, localPixelSize(p.placement), mapPerPixel)
+  let allow = min(remaining, MaxWantedPieces)
+  var need = wanted(t.found, t.scratch, p.placement, p.idx, p.levels, level, view, 1, false)
+  while level < p.levels.high and need > allow:
+    inc level
+    need = wanted(t.found, t.scratch, p.placement, p.idx, p.levels, level, view, 1, false)
+  p.level = level
+  p.need = need
+  p.take = if need > 0: min(need, max(1, allow)) else: 0 # nothing in view takes no share
+  remaining = max(0, remaining - p.take)
+
+proc fillPicture(t: var UnderlayTracker; i: int; view: Bounds; now: MonoTime;
+    leftover: var int) =
+  ## The pieces of one picture at its level: the share it was given, and, with `ring`, the
+  ## pieces around the view from what the pictures left over (at most half the view's
+  ## again, and 8).
+  template p: untyped = t.pics[i]
+  t.found.setLen 0
+  p.clearWanted()
+  if p.take > 0:
+    let ring = if t.ring: min(leftover, p.need div 2 + 8) else: 0
+    discard wanted(t.found, t.scratch, p.placement, p.idx, p.levels, p.level, view,
+      p.take + ring, t.ring)
+    leftover = max(0, leftover - max(0, t.found.len - p.take))
+  for w in t.found:
+    p.wantedSet.incl w.key
+    if not w.ring:
+      p.inView.add w.key
+    if w.key in p.resident:
+      p.resident[w.key].lastUsed = t.frame
+  p.retriesDue(now, t.retryEvery)
+  t.sendList(i)
 
 proc update*(t: var UnderlayTracker; view: Bounds; mapPerPixel: float64; now: MonoTime) =
   ## One frame: the pieces of each shown picture the view needs (`view` is the map
   ## rectangle in the placements' coordinates, `mapPerPixel` the map units across a screen
   ## pixel), and the list to the reader when it changed. The reader is never waited for.
+  ##
+  ## The budget (`gpuBudget`, in pieces) is shared by need, the top picture (lowest `rank`)
+  ## first: a picture takes the pieces its view needs at its level, none when nothing of it
+  ## is in view; when what is left is not enough, it steps to coarser levels until it fits
+  ## (so the bottom pictures step coarser first), and at the coarsest asks for the nearest
+  ## pieces that fit. A picture whose placement is not ready, or that is not drawn, asks
+  ## for nothing.
   if not t.closed:
     inc t.frame
-    var shown = 0
-    for p in t.pics:
-      if p.shown and not p.blocked:
-        inc shown
-    let perPiece = pieceBytes(PieceSide, PieceSide)
-    let budgetPieces = int(clamp(t.gpuBudget div perPiece, 1'i64, 1'i64 shl 20))
+    var order: seq[tuple[rank, id, at: int]] = @[]
     for i in 0 ..< t.pics.len:
-      t.updatePicture(i, view, mapPerPixel, now, budgetPieces, shown)
+      template p: untyped = t.pics[i]
+      if p.blocked:
+        p.clearWanted()
+      elif not p.shown:
+        t.hiddenPicture(i, now)
+      elif p.idxReady and p.placement.drawn and p.levels.len > 0:
+        order.add (p.rank, p.id, i)
+      else:
+        p.clearWanted()
+    order.sort()
+    var remaining = int(clamp(t.gpuBudget div pieceBytes(PieceSide, PieceSide), 1'i64,
+      1'i64 shl 20))
+    for o in order:
+      t.chooseLevel(o.at, view, mapPerPixel, remaining)
+    for o in order:
+      t.fillPicture(o.at, view, now, remaining)
 
 # ---------------------------------------------------------------------- poll ---
 
@@ -603,20 +724,25 @@ proc poll*(t: var UnderlayTracker; now: MonoTime; commands: var seq[UnderlayComm
   for c in t.pending.mitems:
     commands.add move(c)
   t.pending.setLen 0
-  # finished index builds
-  var running: seq[Build] = @[]
-  for b in t.builds:
+  # finished index builds; a newer placement of the picture is started at the end of the
+  # running one (one build at a time for a picture), the result of the older is dropped
+  let old = move t.svc.builds
+  t.svc.builds = @[]
+  for b in old:
     if b.task.done.load(moAcquire):
       let i = t.pics.find(b.picture)
-      if i >= 0 and t.pics[i].placeSerial == b.serial:
-        t.pics[i].idx = move b.task.idx
-        t.pics[i].idxReady = true
-        t.pics[i].meshDirty = true
-        t.pics[i].listDirty = true
+      if i >= 0:
+        t.pics[i].building = false
+        if t.pics[i].placeSerial == b.serial:
+          t.pics[i].idx = move b.task.idx
+          t.pics[i].idxReady = true
+          t.pics[i].meshDirty = true
+          t.pics[i].listDirty = true
+        elif t.pics[i].needBuild:
+          t.startBuild(i)
       release b.task
     else:
-      running.add b
-  t.builds = running
+      t.svc.builds.add b
   # the meshes of the pieces held, when the origin or the placement changed
   for p in t.pics.mitems:
     if p.meshDirty and p.idxReady:
@@ -630,7 +756,7 @@ proc poll*(t: var UnderlayTracker; now: MonoTime; commands: var seq[UnderlayComm
   t.replies.setLen 0
   var pieces = 0
   var bytes = 0
-  while pieces < maxPieces and bytes < maxBytes and t.reader.take(t.replies, 1) > 0:
+  while pieces < maxPieces and bytes < maxBytes and t.svc.reader.take(t.replies, 1) > 0:
     if t.replies[^1].kind == rkPiece:
       inc pieces
       bytes += t.replies[^1].rgba.len
@@ -648,10 +774,15 @@ proc poll*(t: var UnderlayTracker; now: MonoTime; commands: var seq[UnderlayComm
           t.pics[i].blocked = true
           commands.add message(r.picture, mkUnreadable, r.note)
   t.replies.setLen 0
-  let stuck = t.reader.stalled(t.stallAfter)
-  if stuck >= 0 and stuck != t.stalledSent:
-    commands.add message(stuck, mkStalled, "the drive does not answer")
-  t.stalledSent = stuck
+  var stuck = t.svc.reader.stalled(t.stallAfter)
+  if stuck >= 0 and t.pics.find(stuck) < 0:
+    stuck = -1 # a removed picture's read is nobody's to say
+  if stuck != t.stalledSent:
+    if t.stalledSent >= 0:
+      commands.add message(t.stalledSent, mkAnswers, "the drive answers again")
+    if stuck >= 0:
+      commands.add message(stuck, mkStalled, "the drive does not answer")
+    t.stalledSent = stuck
   t.evict(commands)
 
 # --------------------------------------------------------------------- query ---
@@ -716,25 +847,45 @@ proc wantsMade*(t: UnderlayTracker): int =
 
 proc waiting*(t: UnderlayTracker): int =
   ## The decoded pieces that wait in the reader for `poll`.
-  t.reader.waiting
+  t.svc.reader.waiting
 
 proc reader*(t: UnderlayTracker): lent UnderlayReader =
   ## The reader, for a test that counts or stops reads.
-  t.reader
+  t.svc.reader
 
-proc close*(t: var UnderlayTracker; deadline = getMonoTime() + TrackerStopWait): bool
-    {.discardable.} =
-  ## Stops the reader, waiting until `deadline`: true when it ended; false when a read is
-  ## stuck, which is left to end on its own (`sweepStragglers`). A build still running is
-  ## left too (`sweepBuilds`). The tracker then does nothing.
-  t.closed = true
-  result = t.reader.stop(deadline)
-  for b in t.builds:
+proc shutdown(s: var Service; deadline: MonoTime): bool =
+  ## What `close` and the destructor do: stop the reader until `deadline`, hand the builds
+  ## still running to the stray list and free the ones that ended.
+  result = s.reader.stop(deadline)
+  for b in s.builds:
     if b.task.done.load(moAcquire):
       release b.task
     else:
       withLock buildLock:
         strayBuilds.add b.task
-  t.builds.setLen 0
+  s.builds.setLen 0
   discard sweepStragglers()
   discard sweepBuilds()
+
+proc close*(t: var UnderlayTracker; deadline = getMonoTime() + TrackerStopWait): bool
+    {.discardable.} =
+  ## Stops the reader, waiting until `deadline`: true when it ended; false when a read is
+  ## stuck, which is left to end on its own (`sweepStragglers`). A build still running is
+  ## left too (`sweepBuilds`). The tracker is dead after this: `setPicture`, `update` and
+  ## `poll` do nothing.
+  t.closed = true
+  t.svc.shutdown(deadline)
+
+proc `=destroy`(s: var Service) =
+  ## Does what `close` does, waiting at most `TrackerStopWait`, so a tracker that goes
+  ## without `close` leaks no build and does not wait for the reader's own long deadline.
+  ## (A custom destructor does not destroy the fields: the two are destroyed here.)
+  discard s.shutdown(getMonoTime() + TrackerStopWait)
+  `=destroy`(s.reader)
+  `=destroy`(s.builds)
+
+proc listSent*(t: UnderlayTracker; id: int): seq[PieceKey] =
+  ## The last list given to the reader: the wanted pieces, then the tail.
+  let i = t.pics.find(id)
+  if i >= 0:
+    result = t.pics[i].lastList

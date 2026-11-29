@@ -27,9 +27,9 @@
 ## piece not named in `again` (evicted_piece_is_asked_for_at_once); the hidden drop left out
 ## (hidden_pictures).
 
-import std/[monotimes, os, sets, strutils, tables, tempfiles, times]
+import std/[atomics, monotimes, os, sets, tables, tempfiles, times]
 import viewSEG/core/[threads, underlayjobs, underlayreader, underlaytracker]
-from viewSEG/core/underlaytiles import PieceKey, PieceMesh, PieceSide
+import viewSEG/core/underlaytiles
 import utils/[faultyfs, tiffwrite]
 
 const Step = 5 ## ms between looks
@@ -67,13 +67,47 @@ proc save(name: string; w, h: int; levels = 2): string =
   writeFile(result, cast[string](TiffSpec(pictures: pics).build.data))
 
 proc infoOf(path: string; w, h: int; levels = 2): UnderlayInfo =
-  let fi = getFileInfo(path)
-  result = UnderlayInfo(path: path, name: extractFilename(path), ok: true, size: fi.size,
-    modified: fi.lastWriteTime, width: w, height: h)
+  ## A picture's facts; of a file that is not there (a test that never reads), a made-up
+  ## size and time.
+  result = UnderlayInfo(path: path, name: extractFilename(path), ok: true, width: w, height: h)
+  if fileExists(path):
+    let fi = getFileInfo(path)
+    result.size = fi.size
+    result.modified = fi.lastWriteTime
+  else:
+    result.size = 1000
   var a = w
   var b = h
   for i in 0 ..< levels:
     result.levels.add underlayjobs.LevelSize(width: a, height: b)
+    a = (a + 1) div 2
+    b = (b + 1) div 2
+
+proc threadCount(): int =
+  when defined(linux):
+    for _ in walkDir("/proc/self/task"): inc result
+  else:
+    0
+
+func viewAt(cx, cy, mpp: float64; sw = 3840.0; sh = 2160.0): Bounds =
+  ## A screen of `sw` x `sh` pixels centred on (`cx`, `cy`) at `mpp` map units a pixel.
+  Bounds(west: cx - sw * mpp / 2, east: cx + sw * mpp / 2, south: cy - sh * mpp / 2,
+    north: cy + sh * mpp / 2)
+
+func pieces(n: int): int64 =
+  ## The bytes of `n` full pieces.
+  int64(n) * pieceBytes(512, 512)
+
+func bigPreview(): UnderlayPreview =
+  UnderlayPreview(ok: true, width: 8, height: 6, factor: 4096, sourceWidth: 32768,
+    sourceHeight: 24576, coveredWidth: 32768, coveredHeight: 24576,
+    rgba: newSeq[byte](8 * 6 * 4))
+
+proc pyramid(w, h, n: int): seq[underlaytiles.LevelSize] =
+  var a = w
+  var b = h
+  for i in 0 ..< n:
+    result.add underlaytiles.LevelSize(width: a, height: b)
     a = (a + 1) div 2
     b = (b + 1) div 2
 
@@ -142,13 +176,20 @@ proc arrived(t: UnderlayTracker; id: int): bool =
   for k in want:
     result = result and t.isResident(id, k)
 
-proc driveFor(t: var UnderlayTracker; f: var Fake; v: Bounds; mpp: float64; now: MonoTime;
-    ms: int) =
-  ## Frames for `ms` milliseconds.
-  let stopAt = getMonoTime() + initDuration(milliseconds = ms)
-  while getMonoTime() < stopAt:
+proc quiet(t: var UnderlayTracker; f: var Fake; v: Bounds; mpp: float64; now: MonoTime) =
+  ## Frames until the reader has made no read and holds nothing new for ten looks in a row
+  ## (the counted reads, not a fixed time): a piece read again by mistake shows in them.
+  let stopAt = getMonoTime() + initDuration(seconds = 10)
+  var stable = 0
+  var last = -1
+  while stable < 10 and getMonoTime() < stopAt:
     t.step(f, v, mpp, now)
-    sleep 3
+    let seen = calls(foRead) * 1000 + t.waiting
+    if seen == last: inc stable
+    else:
+      stable = 0
+      last = seen
+    sleep 4
 
 proc settle(t: var UnderlayTracker; f: var Fake; v: Bounds; mpp: float64; now: MonoTime;
     id = 1; ms = 15_000) =
@@ -162,8 +203,7 @@ proc settle(t: var UnderlayTracker; f: var Fake; v: Bounds; mpp: float64; now: M
       done = 0
       sleep Step
   doAssert done >= 4, "the wanted pieces did not arrive: " & $t.wantedKeys(id).len
-  # a little longer: a piece read again by mistake would arrive in these frames
-  t.driveFor(f, v, mpp, now, 60)
+  t.quiet(f, v, mpp, now)
 
 template until(cond: untyped; ms = 10_000) =
   let stopAt = getMonoTime() + initDuration(milliseconds = ms)
@@ -197,6 +237,7 @@ proc main*() =
     let b = view(1546, 522, 2550, 1526)
     t.settle(f, b, 1.0, t0)
     doAssert t.residentCount(1) == 8
+    doAssert t.listSent(1).len == 8, "the pieces that left the view are not in the list's tail"
     t.settle(f, a, 1.0, t0)
     t.settle(f, b, 1.0, t0)
     doAssert f.count(ukPiece) == 8, "panning back read pieces again"
@@ -262,9 +303,7 @@ proc main*() =
     for i in 0 ..< 30:
       t.step(f, a, 1.0, t0)
     doAssert t.wantsMade == wants + 1
-    sleep 100
-    for i in 0 ..< 5:
-      t.step(f, a, 1.0, t0)
+    t.quiet(f, a, 1.0, t0)
     doAssert f.uploads(1, lost) == 2
     doAssert f.count(ukPiece) == 5
     doAssert t.close()
@@ -285,20 +324,32 @@ proc main*() =
     t.settle(f, v, 1.0, t0)
     let first = f.count(ukPiece)
     doAssert first == 5
-    # inside the retry time nothing is asked for again, however many frames come
-    t.driveFor(f, v, 1.0, t0 + initDuration(seconds = 1), 300)
-    doAssert f.count(ukPiece) == first, "a damaged piece was asked for inside the time"
-    # past it, once for each damaged piece, though the frames go on
+    # inside the retry time no list is made, however many frames come (no waiting: the
+    # tracker's own count of lists)
+    let lists = t.wantsMade
+    for i in 0 ..< 40:
+      t.step(f, v, 1.0, t0 + initDuration(seconds = 1))
+    doAssert t.wantsMade == lists, "a damaged piece was asked for inside the time"
+    # past it, one list names the four damaged pieces; their retries are damaged again at
+    # the new time, which starts the wait afresh
     let later = t0 + DamagedRetryEvery + initDuration(seconds = 1)
-    t.driveFor(f, v, 1.0, later, 400)
+    t.step(f, v, 1.0, later)
+    doAssert t.wantsMade == lists + 1
+    until(f.count(ukPiece) == first + 4 or (t.step(f, v, 1.0, later); false))
     doAssert f.count(ukPiece) == first + 4, "retries: " & $(f.count(ukPiece) - first)
+    for i in 0 ..< 40:
+      t.step(f, v, 1.0, later + initDuration(seconds = 1))
+    doAssert t.wantsMade == lists + 1, "retried again inside the time"
     # the drive answers: the next retry gives whole pieces, and then no more
     release(path)
     let again = later + DamagedRetryEvery + initDuration(seconds = 1)
-    t.driveFor(f, v, 1.0, again, 400)
+    t.step(f, v, 1.0, again)
+    doAssert t.wantsMade == lists + 2
+    until(f.count(ukPiece) == first + 8 or (t.step(f, v, 1.0, again); false))
+    for i in 0 ..< 40:
+      t.step(f, v, 1.0, again + DamagedRetryEvery * 3)
+    doAssert t.wantsMade == lists + 2, "a whole piece was asked for again"
     doAssert f.count(ukPiece) == first + 8
-    t.driveFor(f, v, 1.0, again + DamagedRetryEvery * 3, 400)
-    doAssert f.count(ukPiece) == first + 8, "a whole piece was asked for again"
     doAssert t.close()
 
   block changed_file:
@@ -384,7 +435,7 @@ proc main*() =
     var t = newUnderlayTracker()
     t.ring = false
     var f = Fake(strictWanted: true)
-    t.gpuBudget = 6 * 512 * 512 * 4 * 4 div 3
+    t.gpuBudget = 6 * 512 * 512 * 4
     t.setPicture(1, infoOf(path, 3072, 2048), northUp(2048))
     # a walk along a row of the picture: six pieces fit, the rest go, oldest first
     for x in 0 ..< 6:
@@ -415,7 +466,7 @@ proc main*() =
     var t = newUnderlayTracker()
     t.ring = false
     var f = Fake(strictWanted: true)
-    t.gpuBudget = 2 * 512 * 512 * 4 * 4 div 3
+    t.gpuBudget = 2 * 512 * 512 * 4
     t.setPicture(1, infoOf(path, 3072, 2048), northUp(2048))
     let a = view(20, 522, 400, 1000)
     let b = view(532, 522, 912, 1000)
@@ -437,31 +488,30 @@ proc main*() =
     var t = newUnderlayTracker()
     t.ring = false
     var f = Fake()
+    t.gpuBudget = 6 * 512 * 512 * 4
     t.setPicture(1, infoOf(path, 3072, 2048), northUp(2048))
     let wide = view(0, 0, 3072, 2048)
     t.settle(f, wide, 2.0, t0)
     doAssert t.residentCount(1) == 6 and t.level(1) == 1
-    # zoomed in with the drive held: the coarse pieces stay, though the budget is short
-    t.gpuBudget = 3 * 512 * 512 * 4 * 4 div 3
-    fault(path, fkHang, {foRead})
+    # zoomed in: the four fine pieces are read, but taken one at a time. While some are
+    # missing the coarse pieces stay, though the budget is full; when the last is in, the
+    # coarse ones that do not fit go
     let fine = view(522, 522, 1526, 1526)
-    for i in 0 ..< 10:
-      t.step(f, fine, 1.0, t0)
-      sleep Step
-    doAssert t.level(1) == 0
-    doAssert t.residentCount(1) == 6 and f.count(ukDropPiece) == 0,
-      "a coarse piece went before the fine ones came"
-    # the fine pieces arrive: now the coarse ones go, within the budget
-    t.gpuBudget = 5 * 512 * 512 * 4 * 4 div 3
-    release(path)
-    t.settle(f, fine, 1.0, t0)
-    for i in 0 ..< 10:
-      t.step(f, fine, 1.0, t0)
-    var fineHeld = 0
+    t.update(fine, 1.0, t0)
+    doAssert t.level(1) == 0 and t.wantedKeys(1).len == 4
+    until(t.waiting == 4)
+    var cmds: seq[UnderlayCommand] = @[]
+    for k in 1 .. 4:
+      cmds.setLen 0
+      t.poll(t0, cmds, maxPieces = 1)
+      f.apply(t, cmds)
+      if k < 4:
+        doAssert t.residentCount(1) == 6 + k and f.count(ukDropPiece) == 0,
+          "a coarse piece went before the fine ones came"
+    doAssert f.count(ukDropPiece) == 4 and t.residentCount(1) == 6
     for k in t.wantedKeys(1):
-      if t.isResident(1, k) and k.level == 0: inc fineHeld
-    doAssert fineHeld == 4
-    doAssert t.gpuBytes <= t.gpuBudget and t.residentCount(1) == 5, $t.residentCount(1)
+      doAssert t.isResident(1, k) and k.level == 0
+    doAssert t.gpuBytes <= t.gpuBudget
     doAssert t.close()
 
   block hidden_pictures:
@@ -505,11 +555,19 @@ proc main*() =
     var t = newUnderlayTracker()
     t.ring = false
     var f = Fake()
+    holdBuilds.store(true)
     t.setPicture(1, infoOf(path, 3072, 2048), warped(3072, 2048))
+    t.setPreview(1, UnderlayPreview(ok: true, width: 4, height: 2, factor: 768,
+      sourceWidth: 3072, sourceHeight: 2048, coveredWidth: 3072, coveredHeight: 2048,
+      rgba: newSeq[byte](4 * 2 * 4)))
     let a = view(522, 522, 1526, 1526)
-    t.step(f, a, 1.0, t0)
-    if not t.isReady(1):
-      doAssert t.wantsMade == 0, "pieces were asked for before the index was ready"
+    # the index is held back: the preview is drawn, nothing is asked for, and the picture
+    # has no level yet (it is not placed)
+    for i in 0 ..< 20:
+      t.step(f, a, 2.0, t0)
+    doAssert not t.isReady(1) and f.count(ukPreview) == 1 and f.count(ukPiece) == 0
+    doAssert t.wantsMade == 0 and t.level(1) == 0 and t.wantedKeys(1).len == 0
+    holdBuilds.store(false)
     t.settle(f, a, 1.0, t0)
     doAssert t.isReady(1) and t.residentCount(1) >= 4
     doAssert t.stray(1) >= 0.0
@@ -524,6 +582,58 @@ proc main*() =
     doAssert f.count(ukPieceMesh) == n and f.count(ukPiece) == n
     doAssert calls(foRead, path) == reads
     doAssert t.close()
+
+  block builds_one_at_a_time_newest_wins:
+    let path = save("one.tif", 3072, 2048)
+    var t = newUnderlayTracker()
+    t.ring = false
+    var f = Fake()
+    let base = threadCount()
+    holdBuilds.store(true)
+    var shifted = warped(3072, 2048)
+    for x in shifted.mesh.x.mitems:
+      x += 5000.0
+    t.setPicture(1, infoOf(path, 3072, 2048), warped(3072, 2048))
+    t.setPicture(1, infoOf(path, 3072, 2048), shifted)
+    t.setPicture(1, infoOf(path, 3072, 2048), shifted)
+    when defined(linux):
+      doAssert threadCount() == base + 1, "more than one build runs for a picture"
+    holdBuilds.store(false)
+    let a = view(5522, 522, 6526, 1526)
+    t.settle(f, a, 1.0, t0)
+    for c in f.log:
+      if c.kind == ukPiece:
+        doAssert c.mesh.x[0] > 4000.0, "the result of the replaced placement was used"
+    doAssert t.close()
+
+  block close_with_a_build_running:
+    let path = save("cb.tif", 3072, 2048)
+    var t = newUnderlayTracker()
+    holdBuilds.store(true)
+    t.setPicture(1, infoOf(path, 3072, 2048), warped(3072, 2048))
+    doAssert t.close()
+    doAssert sweepBuilds() == 1, "the running build was not handed on"
+    # a closed tracker is dead: nothing is started
+    let base = threadCount()
+    t.setPicture(2, infoOf(path, 3072, 2048), warped(3072, 2048))
+    doAssert sweepBuilds() == 1 and not t.isReady(2)
+    when defined(linux):
+      doAssert threadCount() == base, "a closed tracker started a build"
+    holdBuilds.store(false)
+    until(sweepBuilds() == 0)
+
+  block tracker_dropped_without_close:
+    let path = save("dr.tif", 3072, 2048)
+    holdBuilds.store(true)
+    block gone:
+      var t = newUnderlayTracker()
+      var f = Fake()
+      t.setPicture(1, infoOf(path, 3072, 2048), warped(3072, 2048))
+      t.setPicture(2, infoOf(path, 3072, 2048), northUp(2048))
+      t.step(f, view(522, 522, 1526, 1526), 1.0, t0)
+    doAssert sweepBuilds() == 1, "a build leaked with the tracker"
+    holdBuilds.store(false)
+    until(sweepBuilds() == 0)
 
   block stuck_read_and_close:
     let path = save("stuck.tif", 3072, 2048)
@@ -549,6 +659,307 @@ proc main*() =
       doAssert not ended and took < initDuration(milliseconds = 600),
         "close took " & $took.inMilliseconds & " ms"
     # the drive answers; the tracker is gone, so the abandoned reader is swept
+    release(path)
+    var left = 1
+    for i in 0 ..< 400:
+      left = sweepStragglers()
+      if left == 0: break
+      sleep Step
+    doAssert left == 0
+
+  block slot_leak_and_refusal:
+    # a picture reopened while hidden, then removed, must leave no slot in the reader: after
+    # eight of them a ninth is still read
+    let path = save("sl.tif", 1024, 1024, 1)
+    let info = infoOf(path, 1024, 1024, 1)
+    let place = northUp(1024)
+    let onScreen = view(10, 10, 1000, 1000)
+    let offScreen = view(1.0e6, 1.0e6, 1.0e6 + 900, 1.0e6 + 900)
+    var t = newUnderlayTracker()
+    var f = Fake()
+    for id in 1 .. 8:
+      t.setPicture(id, info, place)
+      t.update(onScreen, 1.0, t0)
+      doAssert t.isServed(id)
+      t.setShown(id, false, t0)
+      var reopened = info
+      reopened.modified = info.modified + initDuration(seconds = 1)
+      t.setPicture(id, reopened, place)
+      t.update(offScreen, 1.0, t0)
+      t.removePicture(id)
+      t.step(f, offScreen, 1.0, t0)
+    t.setPicture(9, info, place)
+    t.settle(f, onScreen, 1.0, t0, id = 9)
+    doAssert t.residentCount(9) > 0 and f.messages(mkRefused) == 0
+    doAssert t.close()
+    # the same with pictures only shown and removed
+    var v = newUnderlayTracker()
+    var h = Fake()
+    for id in 1 .. 8:
+      v.setPicture(id, info, place)
+      v.update(onScreen, 1.0, t0)
+      doAssert v.isServed(id)
+      v.removePicture(id)
+    v.setPicture(9, info, place)
+    v.settle(h, onScreen, 1.0, t0, id = 9)
+    doAssert v.residentCount(9) > 0
+    doAssert v.close()
+    # nine pictures at once: the ninth is refused, said once, and read when room is made
+    var u = newUnderlayTracker()
+    var g = Fake()
+    for id in 1 .. 9:
+      u.setPicture(id, info, place, rank = id)
+    for i in 0 ..< 20:
+      u.step(g, onScreen, 1.0, t0)
+    doAssert g.messages(mkRefused) == 1 and not u.isServed(9)
+    u.removePicture(1)
+    u.settle(g, onScreen, 1.0, t0, id = 9)
+    doAssert g.messages(mkRefused) == 1 and u.residentCount(9) > 0
+    doAssert u.close()
+
+  block reopened_picture_gets_no_old_pieces:
+    let path = save("ro.tif", 3072, 2048)
+    let info = infoOf(path, 3072, 2048)
+    var t = newUnderlayTracker(queueBytes = 4 shl 20)
+    t.ring = false
+    var f = Fake()
+    t.setPicture(1, info, northUp(2048))
+    t.update(view(0, 0, 3072, 2048), 1.0, t0)
+    until(t.waiting >= 4)
+    var other = info
+    other.modified = info.modified + initDuration(seconds = 1)
+    t.setPicture(1, other, northUp(2048))
+    var cmds: seq[UnderlayCommand] = @[]
+    t.poll(t0, cmds)
+    for c in cmds:
+      doAssert c.kind != ukPiece, "a piece of the old file was given under the new identity"
+    doAssert t.waiting == 0
+    doAssert t.close()
+
+  block unreadable_then_given_again:
+    let path = save("un.tif", 3072, 2048)
+    let info = infoOf(path, 3072, 2048)
+    var t = newUnderlayTracker()
+    t.ring = false
+    var f = Fake()
+    t.setPicture(1, info, northUp(2048))
+    moveFile(path, path & ".away")
+    let a = view(522, 522, 1526, 1526)
+    until(t.isBlocked(1) or (t.step(f, a, 1.0, t0); false))
+    doAssert f.messages(mkUnreadable) == 1
+    let lists = t.wantsMade
+    for i in 0 ..< 30:
+      t.step(f, a, 1.0, t0)
+    doAssert f.messages(mkUnreadable) == 1 and t.wantsMade == lists
+    # the file is back, the same path, size and time: giving the picture again is the retry
+    moveFile(path & ".away", path)
+    doAssert infoOf(path, 3072, 2048).modified == info.modified
+    t.setPicture(1, info, northUp(2048))
+    doAssert not t.isBlocked(1)
+    t.settle(f, a, 1.0, t0)
+    doAssert t.residentCount(1) == 4 and f.messages(mkUnreadable) == 1
+    doAssert t.close()
+
+  block previews_lost_late_and_failed:
+    let path = save("pv.tif", 3072, 2048)
+    var t = newUnderlayTracker()
+    var f = Fake()
+    let a = view(522, 522, 1526, 1526)
+    t.setPicture(1, infoOf(path, 3072, 2048), northUp(2048))
+    t.setPicture(2, infoOf(path, 3072, 2048), northUp(2048))
+    let small = UnderlayPreview(ok: true, width: 4, height: 2, factor: 768,
+      sourceWidth: 3072, sourceHeight: 2048, coveredWidth: 3072, coveredHeight: 2048,
+      rgba: newSeq[byte](4 * 2 * 4))
+    t.setPreview(1, small)
+    t.step(f, a, 1.0, t0)
+    doAssert f.count(ukPreview, 1) == 1
+    # the GPU lost it: said, no longer assumed drawn (an origin change gives no mesh for it),
+    # and given again with setPreview
+    t.markPreviewLost(1)
+    t.setOrigin(MapPoint(x: 5, y: 5))
+    t.step(f, a, 1.0, t0)
+    doAssert f.messages(mkPreviewLost) == 1 and f.count(ukPreviewMesh) == 0
+    t.setPreview(1, small)
+    t.step(f, a, 1.0, t0)
+    doAssert f.count(ukPreview, 1) == 2
+    # a copy that failed is said, and the picture goes on
+    t.setPreview(2, UnderlayPreview(ok: false, problem: "the small copy failed"))
+    t.step(f, a, 1.0, t0)
+    doAssert f.messages(mkPreview) == 1 and f.count(ukPreview, 2) == 0
+    # a changed file: said once, and a good copy that arrives after it is not drawn
+    t.setPreview(2, UnderlayPreview(changed: true, problem: "the file changed"))
+    t.setPreview(2, small)
+    t.step(f, a, 1.0, t0)
+    doAssert f.messages(mkChanged) == 1 and t.isBlocked(2) and f.count(ukPreview, 2) == 0
+    doAssert t.close()
+
+  block zoom_sweep_keeps_pieces_and_a_level:
+    # one picture on a 4K view: from 1 to 8 map units a pixel, never back to the preview, and
+    # the level never finer than before
+    var t = newUnderlayTracker()
+    var f = Fake()
+    t.setPicture(1, infoOf(dir / "none.tif", 32768, 24576, 7), northUp(24576))
+    t.setPreview(1, bigPreview())
+    var cmds: seq[UnderlayCommand] = @[]
+    t.poll(t0, cmds)
+    f.apply(t, cmds)
+    doAssert f.count(ukPreview) == 1
+    var mpp = 1.0
+    var last = 0
+    var most = 0
+    while mpp < 8.0:
+      t.update(viewAt(16000, 12000, mpp), mpp, t0)
+      doAssert t.wantedKeys(1).len > 0, "nothing wanted at " & $mpp
+      doAssert t.level(1) >= last, "the level went finer at " & $mpp
+      last = t.level(1)
+      most = max(most, t.wantedKeys(1).len)
+      mpp *= 1.01
+    doAssert last == 3 and most <= MaxWantedPieces
+    discard t.close(getMonoTime() + initDuration(milliseconds = 50))
+
+  block max_wanted_covers_a_4k_view:
+    # the view's pieces are all asked for at every point of a zoom sweep and five offsets
+    let levels = pyramid(32768, 24576, 7)
+    var t = newUnderlayTracker()
+    t.setPicture(1, infoOf(dir / "none.tif", 32768, 24576, 7), northUp(24576))
+    var found: seq[WantedPiece] = @[]
+    var scratch = WantedScratch()
+    var worstView = 0
+    var worstAll = 0
+    var mpp = 0.5
+    while mpp < 70.0:
+      for off in [0.0, 100.0, 255.0, 300.0, 511.0]:
+        let v = viewAt(16000 + off * mpp, 12000 + off * 0.7 * mpp, mpp)
+        t.update(v, mpp, t0)
+        let nView = wanted(found, scratch, northUp(24576), MeshIndex(), levels, t.level(1), v,
+          100000, true)
+        worstView = max(worstView, nView)
+        worstAll = max(worstAll, found.len)
+        var asked = initHashSet[(int, int, int)]()
+        for k in t.wantedKeys(1):
+          asked.incl (k.level, k.col, k.row)
+        for w in found:
+          if not w.ring:
+            doAssert (w.key.level, w.key.col, w.key.row) in asked,
+              "a piece in the view was not asked for at " & $mpp
+      mpp *= 1.02
+    doAssert worstView <= MaxWantedPieces and worstAll <= MaxWantedPieces,
+      $worstView & " in view, " & $worstAll & " with the ring"
+    doAssert worstView >= 130 and worstAll >= 180, "the sweep no longer finds the worst case"
+    discard t.close(getMonoTime() + initDuration(milliseconds = 50))
+
+  block share_by_need:
+    # pictures with nothing in view take no share: picture 1 is asked for and drawn as if it
+    # were alone
+    let mpps = [1.0, 1.9, 3.0, 6.0]
+    var alone: seq[(int, int)] = @[]
+    for n in [1, 2, 5]:
+      var t = newUnderlayTracker()
+      t.gpuBudget = pieces(300)
+      for id in 1 .. n:
+        let place = Placement(kind: pkDirect, affine: Affine(a: 1, c: 1.0e8 * float64(id - 1),
+          e: -1, f: 24576))
+        t.setPicture(id, infoOf(dir / "none.tif", 32768, 24576, 7), place, rank = id)
+      for m in 0 ..< mpps.len:
+        t.update(viewAt(16000, 12000, mpps[m]), mpps[m], t0)
+        if n == 1:
+          alone.add (t.level(1), t.wantedKeys(1).len)
+        else:
+          doAssert (t.level(1), t.wantedKeys(1).len) == alone[m],
+            "picture 1 is not drawn as if alone with " & $n & " pictures"
+        for id in 2 .. n:
+          doAssert t.wantedKeys(id).len == 0
+      discard t.close(getMonoTime() + initDuration(milliseconds = 50))
+
+  block rank_decides_who_steps_coarser:
+    # two pictures on the same view with room for one at its level: the lower one steps
+    # coarser, and the other way round when the ranks swap; five pictures stay in budget
+    let wide = viewAt(16000, 12000, 1.0)
+    var t = newUnderlayTracker()
+    t.gpuBudget = pieces(60)
+    t.ring = false
+    t.setPicture(1, infoOf(dir / "none.tif", 32768, 24576, 7), northUp(24576), rank = 0)
+    t.setPicture(2, infoOf(dir / "none.tif", 32768, 24576, 7), northUp(24576), rank = 1)
+    t.update(wide, 1.0, t0)
+    doAssert t.level(1) == 0 and t.level(2) >= 1, $(t.level(1), t.level(2))
+    doAssert t.wantedKeys(1).len > 0 and t.wantedKeys(2).len > 0
+    doAssert t.wantedKeys(1).len + t.wantedKeys(2).len <= 60
+    t.setPicture(1, infoOf(dir / "none.tif", 32768, 24576, 7), northUp(24576), rank = 2)
+    t.update(wide, 1.0, t0)
+    doAssert t.level(2) == 0 and t.level(1) >= 1, $(t.level(1), t.level(2))
+    discard t.close(getMonoTime() + initDuration(milliseconds = 50))
+    var u = newUnderlayTracker()
+    u.gpuBudget = pieces(100)
+    for id in 1 .. 5:
+      u.setPicture(id, infoOf(dir / "none.tif", 32768, 24576, 7), northUp(24576), rank = id)
+    u.update(wide, 1.0, t0)
+    var total = 0
+    for id in 1 .. 5:
+      doAssert u.wantedKeys(id).len > 0
+      if id > 1:
+        doAssert u.level(id) >= u.level(id - 1)
+      total += u.wantedKeys(id).len
+    doAssert total <= 100 and u.level(5) > u.level(1), $total
+    discard u.close(getMonoTime() + initDuration(milliseconds = 50))
+
+  block never_nothing_when_nothing_fits:
+    # one level only, a budget of ten pieces for a view of fifty: the nearest ten, with or
+    # without a preview drawn
+    var t = newUnderlayTracker()
+    t.ring = false
+    t.gpuBudget = pieces(10)
+    t.setPicture(1, infoOf(dir / "none.tif", 32768, 24576, 1), northUp(24576))
+    t.update(viewAt(16000, 12000, 1.0), 1.0, t0)
+    doAssert t.wantedKeys(1).len == 10
+    t.setPreview(1, bigPreview())
+    var cmds: seq[UnderlayCommand] = @[]
+    t.poll(t0, cmds)
+    t.update(viewAt(16000, 12000, 1.0), 1.0, t0)
+    doAssert t.wantedKeys(1).len == 10
+    discard t.close(getMonoTime() + initDuration(milliseconds = 50))
+
+  block stall_is_said_and_taken_back:
+    let path = save("sa.tif", 3072, 2048)
+    let other = save("sb.tif", 3072, 2048)
+    var t = newUnderlayTracker()
+    t.ring = false
+    t.stallAfter = initDuration(milliseconds = 30)
+    var f = Fake()
+    let a = view(522, 522, 1526, 1526)
+    t.setPicture(1, infoOf(path, 3072, 2048), northUp(2048))
+    fault(path, fkHang, {foOpen})
+    until(f.messages(mkStalled) == 1 or (t.step(f, a, 1.0, t0); false))
+    doAssert f.messages(mkAnswers) == 0
+    release(path)
+    t.settle(f, a, 1.0, t0)
+    doAssert f.messages(mkStalled) == 1 and f.messages(mkAnswers) == 1
+    # a picture removed while its read is stuck: taken back at once
+    t.setPicture(2, infoOf(other, 3072, 2048), northUp(2048))
+    fault(other, fkHang, {foOpen})
+    until(f.messages(mkStalled) == 2 or (t.step(f, a, 1.0, t0); false))
+    t.removePicture(2)
+    t.step(f, a, 1.0, t0)
+    doAssert f.messages(mkAnswers) == 2
+    for i in 0 ..< 5:
+      t.step(f, a, 1.0, t0)
+    doAssert f.messages(mkStalled) == 2, "said again for a removed picture"
+    release(other)
+    doAssert t.close()
+
+  block dropped_with_a_stuck_read_is_quick:
+    let path = save("dq.tif", 3072, 2048)
+    var began = getMonoTime()
+    block gone:
+      var t = newUnderlayTracker()
+      var f = Fake()
+      t.setPicture(1, infoOf(path, 3072, 2048), northUp(2048))
+      fault(path, fkHang, {foOpen})
+      t.step(f, view(522, 522, 1526, 1526), 1.0, t0)
+      until(hung() == 1)
+      began = getMonoTime()
+    let took = getMonoTime() - began
+    doAssert took < initDuration(milliseconds = 600), "the destructor waited " &
+      $took.inMilliseconds & " ms"
     release(path)
     var left = 1
     for i in 0 ..< 400:
