@@ -340,15 +340,8 @@ proc createDir*(_: FileSystem; dir: string) {.raises: [OSError, IOError].} =
   enter(foWrite, dir)
   os.createDir(dir)
 
-proc moveFile*(_: FileSystem; source, dest: string) {.raises: [OSError, IOError, Exception].} =
-  ## `os.moveFile`. On Windows, a file another program has open (a reader of
-  ## the document, a virus scanner, the indexer) cannot be replaced until that
-  ## program lets go, which takes milliseconds: the move is tried again for
-  ## about a fifth of a second when Windows says access denied, sharing or lock
-  ## violation, before it fails.
-  refuse(source)
-  refuse(dest)
-  enter(foWrite, dest)
+proc moveRaw(source, dest: string) {.raises: [OSError, IOError, Exception].} =
+  ## `os.moveFile`, tried again on Windows (see `moveFile`); no refusal, no hook.
   when defined(windows):
     var attempt = 0
     while true:
@@ -362,6 +355,17 @@ proc moveFile*(_: FileSystem; source, dest: string) {.raises: [OSError, IOError,
         sleep 20
   else:
     os.moveFile(source, dest)
+
+proc moveFile*(_: FileSystem; source, dest: string) {.raises: [OSError, IOError, Exception].} =
+  ## `os.moveFile`. On Windows, a file another program has open (a reader of
+  ## the document, a virus scanner, the indexer) cannot be replaced until that
+  ## program lets go, which takes milliseconds: the move is tried again for
+  ## about a fifth of a second when Windows says access denied, sharing or lock
+  ## violation, before it fails.
+  refuse(source)
+  refuse(dest)
+  enter(foWrite, dest)
+  moveRaw(source, dest)
 
 proc copyFile*(_: FileSystem; source, dest: string) {.raises: [OSError, IOError, Exception].} =
   ## `os.copyFile`.
@@ -422,13 +426,8 @@ proc closeChecked*(_: FileSystem; f: File; path: string) {.raises: [IOError], gc
 proc createNew*(_: FileSystem; f: var File; path: string; readWrite = false): bool {.
     raises: [OSError, IOError], gcsafe.}
 
-proc createTemporary*(_: FileSystem; f: var File; dest: string): string {.raises: [IOError].} =
-  ## Makes and opens (for writing) a new temporary file beside `dest`, named
-  ## `<dest>.<process id>.tmp`, or with `.1` to `.9` before `.tmp` when that name
-  ## is taken (a file a crash left, a link someone put there): a name already in
-  ## use is never opened, followed or replaced. Returns its name; raises
-  ## `IOError` when `dest` is a database file or no name is free.
-  refuse(dest)
+proc makeTemporary(f: var File; dest: string): string {.raises: [IOError].} =
+  ## The naming and the exclusive creation of `createTemporary`, without its refusal.
   let base = dest & "." & $getCurrentProcessId()
   for n in 0 .. 9:
     let name = base & (if n == 0: "" else: "." & $n) & ".tmp"
@@ -437,6 +436,15 @@ proc createTemporary*(_: FileSystem; f: var File; dest: string): string {.raises
     except OSError as e:
       raise newException(IOError, "cannot write " & dest & ": " & e.msg)
   raise newException(IOError, "cannot write " & dest & ": no free name for a temporary file")
+
+proc createTemporary*(_: FileSystem; f: var File; dest: string): string {.raises: [IOError].} =
+  ## Makes and opens (for writing) a new temporary file beside `dest`, named
+  ## `<dest>.<process id>.tmp`, or with `.1` to `.9` before `.tmp` when that name
+  ## is taken (a file a crash left, a link someone put there): a name already in
+  ## use is never opened, followed or replaced. Returns its name; raises
+  ## `IOError` when `dest` is a database file or no name is free.
+  refuse(dest)
+  makeTemporary(f, dest)
 
 proc writeTextAtomic*(_: FileSystem; path, text: string) {.raises: [IOError, OSError, Exception].} =
   ## `text` written to `path` through a temporary file beside it (made new, see
@@ -463,6 +471,169 @@ proc writeTextAtomic*(_: FileSystem; path, text: string) {.raises: [IOError, OSE
   finally:
     if opened: close(f)
     if not done: discard fs.tryRemoveFile(tmp)
+
+# ------------------------------------------------- closed database files --
+
+const ClosedSideSuffixes = ["-wal", "-journal"]
+
+func isMainDbName(path: string): bool =
+  path.len >= 5 and cmpIgnoreCase(path[path.len - 5 .. path.high], ".vsdb") == 0
+
+proc closedProblem(path: string; main: bool): string {.raises: [OSError].} =
+  ## Why `path` is not a closed database file this module may copy, place over or
+  ## remove, or "" when it is. A file is accepted only when:
+  ## - its name ends in `.vsdb` (`main`) or is one of the side file names too
+  ##   (any letter case): a seismic file, or any other name, is never accepted;
+  ## - what is there (if anything) is a plain file with one name: no link, no
+  ##   folder, no hard link, so a database name cannot lead to another file;
+  ## - the store does not hold it open (`setStoreCheck`: by file identity);
+  ## - for a main file, no `-wal` or `-journal` with content lies beside it: the
+  ##   main file alone is then not the whole database (a crash left it, or
+  ##   another program has it open), and replacing it would corrupt it.
+  if not (if main: isMainDbName(path) else: hasDbName(path)):
+    return path & " is not the name of a database file"
+  enter(foStat, path)
+  var info: FileInfo
+  var there = true
+  try:
+    info = os.getFileInfo(path, followSymlink = false)
+  except OSError:
+    there = false # absent: judged by name and by the check alone
+  if there and (info.kind != pcFile or info.linkCount > 1):
+    return path & " is not a plain file with one name"
+  let check = cast[StoreCheck](storeCheck.load(moRelaxed))
+  if check != nil and check(path): return path & " is open: it is closed first"
+  if main:
+    for ext in ClosedSideSuffixes:
+      try:
+        if os.getFileInfo(path & ext, followSymlink = false).size > 0:
+          return path & " has a " & ext[1 .. ^1] & " beside it: it is not closed cleanly"
+      except OSError:
+        discard # none
+  ""
+
+proc requireClosed(path: string; main: bool) {.raises: [OSError, IOError].} =
+  let why = closedProblem(path, main)
+  if why.len > 0: raise newException(IOError, why)
+
+proc copyInto(source, name: string; f: File) {.raises: [IOError].} =
+  ## Streams the plain file `source` into `f`, opened here from `name`, and syncs
+  ## and closes it; `f` is closed whatever happens.
+  var src: File = nil
+  var closed = false
+  try:
+    try:
+      enter(foOpen, source)
+    except OSError as e:
+      raise newException(IOError, e.msg)
+    if not system.open(src, source, fmRead):
+      raise newException(IOError, "cannot read " & source)
+    var buf = newString(65536)
+    while true:
+      try:
+        enter(foRead, source)
+      except OSError as e:
+        raise newException(IOError, e.msg)
+      let n = system.readBuffer(src, addr buf[0], buf.len)
+      if n == 0:
+        if not system.endOfFile(src): raise newException(IOError, "cannot read " & source)
+        break
+      if fs.writeBuffer(f, name, addr buf[0], n) != n:
+        raise newException(IOError, notTaken(name))
+    fs.syncChecked(f, name)
+    closed = true # closed by the next call, whatever it says
+    fs.closeChecked(f, name)
+  finally:
+    if src != nil: close(src)
+    if not closed: close(f)
+
+proc removeOurs(path: string) {.raises: [].} =
+  ## Removes a file this module made and did not finish (a database name:
+  ## `tryRemoveFile` would refuse it).
+  try:
+    enter(foWrite, path)
+    discard os.tryRemoveFile(path)
+  except OSError:
+    discard
+
+proc copyClosedDb*(_: FileSystem; source, dest: string) {.
+    raises: [IOError, OSError, Exception].} =
+  ## Copies the closed database `source` to the new file `dest`, flushed and synced.
+  ## Both names end in `.vsdb`, neither file is open in the store (`closedProblem`:
+  ## also no link, no hard link, no `-wal` or `-journal` with content beside
+  ## either), and `dest` must not exist. Raises `IOError` otherwise, or when a step
+  ## fails ("cannot copy <source>: <cause>"); `dest` is then removed again, never
+  ## left half written.
+  requireClosed(source, true)
+  requireClosed(dest, true)
+  var f: File
+  var made = false
+  try:
+    made = fs.createNew(f, dest)
+  except OSError as e:
+    raise newException(IOError, "cannot copy " & source & ": " & e.msg)
+  if not made: raise newException(IOError, dest & " exists already")
+  var done = false
+  try:
+    try:
+      copyInto(source, dest, f)
+      done = true
+    except IOError as e:
+      raise newException(IOError, "cannot copy " & source & ": " & e.msg)
+  finally:
+    if not done: removeOurs(dest)
+
+proc syncFolder(dir: string) {.raises: [IOError].} =
+  ## Asks the system to record the new name in the folder `dir` (POSIX; Windows
+  ## has no such call: the rename is written through).
+  when not defined(windows):
+    let fd = posix.open(cstring(dir), posix.O_RDONLY or posix.O_CLOEXEC)
+    if fd < 0: raise newException(IOError, notTaken(dir))
+    let failed = posix.fsync(fd) != 0
+    let msg = if failed: notTaken(dir) else: ""
+    discard posix.close(fd)
+    if failed: raise newException(IOError, msg)
+
+proc placeClosedDb*(_: FileSystem; source, dest: string) {.
+    raises: [IOError, OSError, Exception].} =
+  ## Puts a copy of the closed database `source` in `dest`'s place, as
+  ## `writeTextAtomic` does a text: the copy is made into a temporary file beside
+  ## `dest` (new, see `createTemporary`), synced and closed, renamed over `dest`,
+  ## and the folder is synced. A reader sees the old database or the whole new one.
+  ## The same rules as `copyClosedDb`, except that `dest` may exist (it is
+  ## replaced). Raises `IOError` ("cannot place <dest>: <cause>") when a step
+  ## fails: `dest` is then as it was and the temporary file is removed (when the
+  ## error is the folder sync after the rename, the new file is already in place).
+  requireClosed(source, true)
+  requireClosed(dest, true)
+  var f: File
+  let tmp = makeTemporary(f, dest)
+  var done = false
+  try:
+    try:
+      copyInto(source, tmp, f)
+    except IOError as e:
+      raise newException(IOError, "cannot place " & dest & ": " & e.msg)
+    enter(foWrite, dest)
+    moveRaw(tmp, dest)
+    done = true # (in place: nothing of ours left to remove)
+    try:
+      enter(foWrite, dest.parentDir)
+      syncFolder(if dest.parentDir.len > 0: dest.parentDir else: ".")
+    except OSError as e:
+      raise newException(IOError, "cannot place " & dest & ": " & e.msg)
+  finally:
+    if not done: discard fs.tryRemoveFile(tmp)
+
+proc removeClosedDb*(_: FileSystem; path: string) {.raises: [IOError, OSError].} =
+  ## Removes the database file `path` (`.vsdb`, or its `-wal`, `-shm` or
+  ## `-journal`) when it is closed: `closedProblem` without the side file rule
+  ## (the side files of a closed database are removed one by one). Raises
+  ## `IOError` for any other name, a link, a folder, or a file the store has open;
+  ## a file that is not there is no error.
+  requireClosed(path, false)
+  enter(foWrite, path)
+  os.removeFile(path)
 
 proc setLastModificationTime*(_: FileSystem; path: string; t: Time) {.raises: [OSError].} =
   ## `os.setLastModificationTime`.
@@ -770,20 +941,8 @@ when not defined(windows):
     of srExists: false
     of srUnsupported: failWith(int(posix.EOPNOTSUPP))
 
-proc moveNoReplace*(_: FileSystem; src, dst: string): bool {.raises: [OSError, IOError].} =
-  ## Moves `src` onto `dst` only when `dst` does not exist. True when it did:
-  ## `src` is gone and `dst` is that file. False when `dst` already exists:
-  ## both files are left as they are, and neither is opened. Raises `OSError`
-  ## for any other failure (no folder, a drive that does not answer). Never
-  ## replaces a file, even when two movers race for `dst`. Atomic where the
-  ## system can rename without replacing or link (so another program cannot
-  ## see a partial `dst`); on a drive with neither (FAT, exFAT, some network
-  ## shares) or across drives it copies into a `dst` created exclusively, and
-  ## removes that `dst` again when the copy fails. Raises `IOError` for a
-  ## database file on either side.
-  refuse(src)
-  refuse(dst)
-  enter(foWrite, dst)
+proc moveNoReplaceRaw(src, dst: string): bool {.raises: [OSError, IOError].} =
+  ## The move of `moveNoReplace`, without its refusals and its hook call.
   when defined(windows):
     const
       ErrorAlreadyExists = 183'i32 # not a winlean constant
@@ -799,6 +958,41 @@ proc moveNoReplace*(_: FileSystem; src, dst: string): bool {.raises: [OSError, I
     raiseOSError(osLastError())
   else:
     moveNoReplaceUsing(src, dst)
+
+proc moveNoReplace*(_: FileSystem; src, dst: string): bool {.raises: [OSError, IOError].} =
+  ## Moves `src` onto `dst` only when `dst` does not exist. True when it did:
+  ## `src` is gone and `dst` is that file. False when `dst` already exists:
+  ## both files are left as they are, and neither is opened. Raises `OSError`
+  ## for any other failure (no folder, a drive that does not answer). Never
+  ## replaces a file, even when two movers race for `dst`. Atomic where the
+  ## system can rename without replacing or link (so another program cannot
+  ## see a partial `dst`); on a drive with neither (FAT, exFAT, some network
+  ## shares) or across drives it copies into a `dst` created exclusively, and
+  ## removes that `dst` again when the copy fails. Raises `IOError` for a
+  ## database file on either side.
+  refuse(src)
+  refuse(dst)
+  enter(foWrite, dst)
+  moveNoReplaceRaw(src, dst)
+
+proc setAsideClosedDb*(_: FileSystem; path, aside: string) {.
+    raises: [IOError, OSError].} =
+  ## Renames the closed database `path` to `aside`, a `.vsdb` name in the same
+  ## folder, and syncs the folder: a database that cannot be used is kept, out of
+  ## the way. The same rules as `copyClosedDb` for both names (no open database,
+  ## no link, no `-wal` or `-journal` with content beside `path`). It never
+  ## replaces a file: when `aside` exists the call raises `IOError` and both files
+  ## stay (the caller chooses another name; none is made up here). Raises
+  ## `IOError` too when `aside` is in another folder, and `OSError` when the move
+  ## fails: `path` is then where it was.
+  requireClosed(path, true)
+  requireClosed(aside, true)
+  if path.parentDir != aside.parentDir:
+    raise newException(IOError, aside & " is not in the folder of " & path)
+  enter(foWrite, aside)
+  if not moveNoReplaceRaw(path, aside):
+    raise newException(IOError, aside & " exists already")
+  syncFolder(if aside.parentDir.len > 0: aside.parentDir else: ".")
 
 # ------------------------------------- checked writes, files that are new --
 
