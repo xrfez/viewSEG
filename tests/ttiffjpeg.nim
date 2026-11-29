@@ -195,14 +195,18 @@ proc main*() =
     r = readPiece(tf, 0, 0, 16, 40, 8, strip, bufs)
     doAssert r.damaged == 1 and "40 x 16 pixels" in r.note, r.note
 
-  block fingerprint_tells_files_that_differ_in_tables_apart:
+  block fingerprint_tells_files_that_differ_in_tables_size_apart:
+    # The tables' byte count and place in the file are part of the fingerprint (from the
+    # directory, no read). Two files of the same size and layout whose tables tag count differs (
+    # by two bytes, the end marker cut off, and a quantisation value changed) are
+    # told apart and the second shows its own pixels.
     let c = jpegCase("t_ycc420")
     var altered = c
     altered.tables[7] = altered.tables[7] + 40 # the first quantisation value
-    let a = jpegPicture(c)
-    let b = jpegPicture(altered)
-    var fa = openMade(one(a))
-    var fb = openMade(one(b))
+    var fa = openMade(one(jpegPicture(c)))
+    var mb = one(jpegPicture(altered))
+    mb.setEntryCount(0, 347, uint64(altered.tables.len - 2))
+    var fb = openMade(mb)
     var bufs: PieceBuffers
     var pa = newSeq[byte](16 * 16 * 4)
     var pb = newSeq[byte](16 * 16 * 4)
@@ -212,6 +216,18 @@ proc main*() =
     var want = newSeq[byte](16 * 16 * 4)
     doAssert readPiece(fb, 0, 0, 0, 16, 16, want, fresh).damaged == 0
     doAssert pa != pb and pb == want, "the first file's tables were used for the second"
+    # What the fingerprint does not see: tables of the same size and place that differ only
+    # in a value. The first file's stay in use until the caller's `reset`, the real guard.
+    var same = c
+    same.tables[7] = same.tables[7] + 40
+    var fc = openMade(one(jpegPicture(same)))
+    doAssert readPiece(fa, 0, 0, 0, 16, 16, pa, bufs).damaged == 0
+    var pc = newSeq[byte](16 * 16 * 4)
+    doAssert readPiece(fc, 0, 0, 0, 16, 16, pc, bufs).damaged == 0
+    doAssert pc == pa, "not told apart without a reset"
+    reset bufs
+    doAssert readPiece(fc, 0, 0, 0, 16, 16, pc, bufs).damaged == 0
+    doAssert pc != pa, "after a reset the second file's tables are read"
 
   block tables_in_blocks_and_no_tag:
     let own = jpegCase("t_ycc420_own")
@@ -450,8 +466,7 @@ proc main*() =
     let before = allocs()
     for i in 0 ..< 20:
       doAssert readPiece(tf, 0, 0, 0, 40, 34, piece, bufs).damaged == 0
-    # each piece: the blocks' reads, and one read of the tables tag for the fingerprint
-    doAssert allocs() - before == 20 * (c.blocks.len + 1), "allocations: " & $(allocs() - before)
+    doAssert allocs() - before == 20 * c.blocks.len, "allocations: " & $(allocs() - before)
 
 when isMainModule:
   main()

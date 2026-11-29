@@ -90,10 +90,10 @@
 ## `reset`. The buffers also note a fingerprint of the file (name, size in bytes, number
 ## of pictures, size, block size, compression, samples, where block 0 lies, and for a
 ## picture of at most `PageEntries` blocks where the last one lies, and for a JPEG picture
-## the byte count and adler32 of its `JPEGTables`, read with every call: a small read) and
-## empty themselves
-## when a call brings another, but that is a safety net only: two files that agree on all
-## of it are not told apart.
+## the byte count and place of its `JPEGTables`, taken from the directory with no read) and
+## empty themselves when a call brings another, but that is a safety net only: two files
+## that agree on all of it are not told apart (two JPEG files that differ only in the
+## content of their tables, not in their size or place, keep the first one's tables).
 ##
 ## Nothing raises and nothing here opens a file or holds global state: the module is for
 ## a reader thread, with one `PieceBuffers` for each thread (it keeps the compressed and
@@ -128,8 +128,9 @@ type
     ## What a file shows of itself without a read: see `matchFingerprint`.
     images, width, height, blockW, blockH, compression, samples: int
     size, offset, count, lastOffset, lastCount: int64
-    tabCount, tabSum: int64
-      ## The `JPEGTables` tag's byte count and adler32, -1 when there is none.
+    tabCount, tabOffset: int64
+      ## The `JPEGTables` tag's byte count and place in the file (from its directory entry,
+      ## no read), -1 when there is none.
 
   JpegLevel = object
     ## The tables of one picture's JPEG blocks.
@@ -561,14 +562,13 @@ proc matchFingerprint(bufs: var PieceBuffers; tf: var TiffFile) =
   if total <= PageEntries and blockLocation(tf, 0, total - 1, loc, why):
     now.lastOffset = loc.offset
     now.lastCount = loc.count
-  # The tables of a JPEG picture: one small read, so two files that differ only there differ.
+  # The tables of a JPEG picture: their size and place, from the directory in memory.
   now.tabCount = -1
-  now.tabSum = -1
-  if tf.images[0].compression == 7 and tf.images[0].tags.findTag(TagJpegTables) >= 0:
-    var tables: seq[byte] = @[]
-    if readTagBytes(tf, 0, TagJpegTables, tables, why):
-      now.tabCount = tables.len
-      now.tabSum = int64(adler32(tables))
+  now.tabOffset = -1
+  let tabAt = tf.images[0].tags.findTag(TagJpegTables)
+  if tf.images[0].compression == 7 and tabAt >= 0:
+    now.tabCount = int64(min(tf.images[0].tags[tabAt].count, uint64(high(int64))))
+    now.tabOffset = tf.images[0].tags[tabAt].valueOff
   if not bufs.haveSeen or bufs.seen != now or bufs.seenName != tf.name:
     reset(bufs)
     bufs.seen = now
