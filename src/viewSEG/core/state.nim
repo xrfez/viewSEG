@@ -3780,24 +3780,28 @@ func compareOnGather*(state: AppState; panelIndex: int): bool =
     slot.filled and slot.path == path and slot.trace >= 1 and (slot.trace - 1) in traces
   hit(state.compareA) or hit(state.compareB)
 
-func effectiveKey(state: AppState; i: int; traces: Slice[int]): array[7, int] =
+func effectiveKey(state: AppState; i: int; traces: Slice[int]): array[6, int] =
   let s = state.sessions[i]
   [int(s.id), traces.a, traces.b, s.keysRevision, state.rulesRevision,
-    state.project.revision, state.editsAt(s.path).revision]
+    state.editsAt(s.path).revision]
 
-proc effectiveFor(state: var AppState; k, i: int; traces: Slice[int]): EffectiveEdits =
-  ## The effective edits (the file's own with the project's rules) of the gather `traces` of
-  ## `sessions[i]` that `panels[k]` shows. Made in one pass and kept for the panel: asked
-  ## again with the same session, gather, keys, rules and edits it is the same, and no pass
-  ## is made. Without rules there is nothing to make: the file's lists.
+proc keepEffectiveOf(state: var AppState; k, i: int; traces: Slice[int]) =
+  ## Makes the effective edits (the file's own with the project's rules) of the gather
+  ## `traces` of `sessions[i]` that `panels[k]` shows, in one pass, and keeps them for the
+  ## panel, unless those kept are of the same session, gather, keys, rules and edits: then
+  ## nothing is made or copied.
   let key = state.effectiveKey(i, traces)
   let id = int(state.panels[k].id)
   if id in state.effective and state.effective[id].valid and state.effective[id].key == key:
-    return state.effective[id].data
+    return
   let s = state.sessions[i]
-  result = state.project.doc.traceRules.effectiveEdits(s.filePtr[], state.editsAt(s.path),
-    traces)
-  state.effective[id] = EffectiveCache(valid: true, key: key, data: result)
+  state.effective[id] = EffectiveCache(valid: true, key: key,
+    data: state.project.doc.traceRules.effectiveEdits(s.filePtr[], state.editsAt(s.path), traces))
+
+proc effectiveFor(state: var AppState; k, i: int; traces: Slice[int]): EffectiveEdits =
+  ## A copy of the effective edits of that gather (`keepEffectiveOf`), for a read's request.
+  state.keepEffectiveOf(k, i, traces)
+  state.effective[int(state.panels[k].id)].data
 
 func effectiveOnHand(state: AppState; k: int): bool =
   ## Whether what `effectiveFor` last made for `panels[k]` is still what that gather would
@@ -3822,7 +3826,7 @@ proc keepEffective(state: var AppState) =
   for k in 0 ..< state.panels.len:
     let (i, traces) = state.shownTraces(k)
     if i >= 0 and state.sessions[i].filePtr != nil and traces.b >= traces.a:
-      discard state.effectiveFor(k, i, traces)
+      state.keepEffectiveOf(k, i, traces)
 
 proc ownLine*(state: AppState; p: Panel): string =
   ## What the plot says of the own filters of the traces it shows, in the
@@ -9043,6 +9047,7 @@ proc leaveProject(state: var AppState; restoreUser: bool) =
   let (job, jobDir, jobBy) = (p.job, p.jobDir, p.jobBy)
   state.project = ProjectState(job: job, jobDir: jobDir, jobBy: jobBy, surveyJob: NoJob,
     lookJob: NoJob, originalsJob: NoJob, revision: p.revision + 1)
+  inc state.rulesRevision # (none now)
 
 proc openProject(state: var AppState; dir: string; by: CommandOrigin; make = false;
     np = NewProject(); useSurvey = false) =
@@ -9362,6 +9367,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
     userArrangement: userArrangement, userPresets: userPresets,
     userProcessing: userProcessing, userBreakModel: userBreakModel, surveyJob: NoJob,
     lookJob: NoJob, originalsJob: NoJob, job: NoJob, revision: p.revision + 1)
+  inc state.rulesRevision # (the project's rules are another list now)
   p.readOnly = not p.lock.locked or p.doc.version > ProjectVersion
   p.whyReadOnly = if not p.lock.locked and p.lock.failure.len > 0:
                     "the project's lock file cannot be opened (" & p.lock.failure & ")"

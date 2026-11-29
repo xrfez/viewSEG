@@ -15,7 +15,9 @@
 ## `projectDocument`, "the document writes the rules"; with `utcWords` not bounded, an
 ## OverflowDefect at 1e300; with the reader taking any finite `fromTime`, "(fromTime) needs a
 ## time" is not said for a rule or a move from 1e300; with the hidden traces, the first breaks'
-## key or the reversal words searching the keys each frame, "a frame searched N traces".
+## key or the reversal words searching the keys each frame, "a frame searched N traces";
+## without `rulesRevision` bumped when a project is opened, made or left, "the made project's
+## rules" (the kept effective edits are keyed on it alone).
 
 import std/[math, options, os, sequtils, strutils]
 import parseSEG
@@ -376,6 +378,53 @@ proc main*() =
       discard st.gatherEdited(0)
     doAssert ruleLookups == looked, "a frame searched " & $(ruleLookups - looked) & " traces"
     st.shutdown()
+
+  block projectSwitch:
+    # the effective edits a panel keeps are those of the project's rules now: through a
+    # project made from the run's rules, the project left and opened again, the list changes
+    # are seen (`rulesRevision`) and no kept result is stale
+    withFixtures fx:
+      var st = initAppState()
+      st.rememberFilesIn(fx.dir / "config")
+      let job = fx.dir / "job"
+      createDir(fx.dir / "field")
+      proc showSecond(st: var AppState) =
+        if st.sessions.len == 0:
+          st.apply Command(kind: ckShowFile, panel: MainPanel, path: Land)
+          doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+        st.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
+        doAssert st.settle(st.panel(MainPanel).laidOut)
+        discard st.drainInbox()
+      proc killedNow(st: AppState): seq[int] =
+        ## what the panel keeps, checked against the rules of now
+        let s = st.sessions[0]
+        let want = st.project.doc.traceRules.effectiveEdits(s.filePtr[], st.editsAt(s.path),
+          s.gathers[1].traces)
+        result = st.cachedEffective(0).killed
+        doAssert result == want.killed, "a stale result: " & $result & " for " & $want.killed
+      st.showSecond()
+      st.apply ruleCmd(rkKilled, Second)
+      discard st.drainInbox()
+      doAssert st.killedNow == @[96]
+      var rev = st.rulesRevision
+      st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[fx.dir / "field"])
+      doAssert st.settle(st.inProject and st.projectOpening.len == 0 and not st.project.readOnly)
+      st.showSecond()
+      doAssert st.rulesRevision > rev and st.project.doc.traceRules.len == 1 and
+        st.killedNow == @[96], "the made project's rules"
+      rev = st.rulesRevision
+      st.apply Command(kind: ckCloseProject)
+      doAssert st.settle(not st.inProject)
+      doAssert st.rulesRevision > rev, "leaving the project changed the rules unseen"
+      st.showSecond()
+      doAssert st.project.doc.traceRules.len == 0 and st.killedNow.len == 0
+      rev = st.rulesRevision
+      st.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert st.settle(st.inProject and st.projectOpening.len == 0)
+      doAssert st.rulesRevision > rev, "opening the project changed the rules unseen"
+      st.showSecond()
+      doAssert st.project.doc.traceRules.len == 1 and st.killedNow == @[96]
+      st.shutdown()
 
   block noRulesNoPass:
     var st = initAppState()
