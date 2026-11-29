@@ -54,6 +54,8 @@ const
     ## A level may be this much (6 %) coarser than a screen pixel and still be chosen, so
     ## that a zoom of exactly 1:1 does not flip levels on rounding noise.
   MaxStride = 1 shl 20
+  MaxLines = 129
+    ## The most lines a piece has along one side (two edges and 127 mesh lines).
   MaxCoordinate = 1.0e300
 
 type
@@ -93,15 +95,20 @@ type
 
   MeshIndex* = object
     ## What `wanted` and `pieceVertices` need to know about one mesh placement, built once
-    ## by `buildMeshIndex`: the box around each block of 32 x 32 cells, and how much the mesh
-    ## bends (the largest second difference of its nodes along each axis, in map units).
-    ## An index only fits the placement it was built from; one that does not fit makes
-    ## `wanted` and `pieceVertices` give nothing.
+    ## by `buildMeshIndex`: the box around each block of 32 x 32 cells, how much the mesh
+    ## bends (the largest second difference of its nodes along each axis, and the largest
+    ## mixed difference over a cell, in map units), and a fingerprint of the mesh (its two
+    ## steps, its four corner nodes and its middle node, bit for bit).
+    ## An index only fits the placement it was built from; one whose size or fingerprint
+    ## differs makes `wanted` and `pieceVertices` give nothing. (A mesh that differs only in
+    ## nodes other than those five is not noticed: build a new index when a placement is
+    ## made again.)
     usable: bool
     cols, rows, blocksX, blocksY: int
     x0, x1, y0, y1: seq[float64]
     clean: seq[bool]
-    d2x, d2y: float64
+    d2x, d2y, dxy: float64
+    print: array[12, float64]
 
   PieceMesh* = object
     ## The vertices of one piece as a grid of `cols` x `rows` points, row by row from the
@@ -110,10 +117,19 @@ type
     ## edge) to 1 (its right or bottom edge). A direct placement has 2 x 2 points; a mesh
     ## placement has a line at every mesh node the piece crosses, thinned by a stride that
     ## depends only on the level (so two pieces side by side have identical points, bit for
-    ## bit, along their shared edge). The thinning never lets a point of the grid's surface
-    ## stray from the mesh's own bilinear value by more than half a pixel of the level
-    ## drawn, as far as the mesh's second differences measure it (`pieceVertices`).
+    ## bit, along their shared edge). The thinning keeps the grid, drawn as two triangles per
+    ## cell, within half a pixel of the level drawn of the mesh's own surface, unless
+    ## `stray` says otherwise (`pieceVertices`). At most 129 x 129 points: 266 KB of
+    ## positions.
+    ##
+    ## Draw each grid cell as two triangles split along the diagonal from point (i, j) to
+    ## point (i + 1, j + 1). (The bound on `stray` holds for the other diagonal too, but the
+    ## surface differs, so use one throughout.)
     cols*, rows*: int
+    stray*: float64
+      ## 0 when the bound above holds; otherwise the most, in pixels of the level drawn,
+      ## that a point of the drawn surface may lie from the mesh's (the cap of 129 lines a
+      ## side made the bound unreachable). 0 too when the placement gives no pixel size.
     x*, y*: seq[float64]
     u*, v*: seq[float32]
     lineX*, lineY*: seq[float64] ## level-0 pixel position of each column and row of points
@@ -505,10 +521,18 @@ func meshUsable(m: Mesh): bool =
     m.x.len == m.cols * m.rows and m.y.len == m.x.len and m.stepX > 0.0 and
     m.stepX.finiteNumber and m.stepY > 0.0 and m.stepY.finiteNumber
 
+func fingerprint(m: Mesh): array[12, float64] =
+  let last = m.cols * m.rows - 1
+  let mid = (m.rows div 2) * m.cols + m.cols div 2
+  [m.stepX, m.stepY, m.x[0], m.y[0], m.x[m.cols - 1], m.y[m.cols - 1], m.x[last - m.cols + 1],
+    m.y[last - m.cols + 1], m.x[last], m.y[last], m.x[mid], m.y[mid]]
+
 proc buildMeshIndex*(p: Placement): MeshIndex =
   ## The index of a mesh placement for `wanted` and `pieceVertices`; an index that fits
-  ## nothing for any other placement. Allocates the index and reads every node once
-  ## (about 0.1 s for 4097 x 4097 nodes); build it when the placement is made, not per frame.
+  ## nothing for any other placement. Allocates the index (at most about 550 KB: four
+  ## floats and a flag for each of at most 129 x 129 blocks) and reads every node twice:
+  ## about 0.5 s for 4097 x 4097 nodes, 30 ms for 1025 x 1025. Build it on a job thread when
+  ## the placement is made, never on the UI thread and not per frame.
   result = MeshIndex()
   if p.kind == pkMesh and p.mesh.meshUsable:
     let m = p.mesh
@@ -560,9 +584,111 @@ proc buildMeshIndex*(p: Placement): MeshIndex =
             m.y[i - m.cols] - 2.0 * m.y[i] + m.y[i + m.cols])
           if d.finiteNumber:
             result.d2y = max(result.d2y, d)
+        if c < m.cols - 1 and r < m.rows - 1:
+          let j = i + m.cols
+          let d = hypot(m.x[i] - m.x[i + 1] - m.x[j] + m.x[j + 1],
+            m.y[i] - m.y[i + 1] - m.y[j] + m.y[j + 1])
+          if d.finiteNumber:
+            result.dxy = max(result.dxy, d)
+    result.print = fingerprint(m)
 
 func fits(idx: MeshIndex, m: Mesh): bool =
-  idx.usable and m.meshUsable and idx.cols == m.cols and idx.rows == m.rows
+  result = idx.usable and m.meshUsable and idx.cols == m.cols and idx.rows == m.rows
+  if result:
+    let f = fingerprint(m)
+    for i in 0 ..< f.len:
+      result = result and cast[uint64](f[i]) == cast[uint64](idx.print[i])
+
+func boxDist(x0, x1, y0, y1, px, py: float64): float64 =
+  ## How far the point is from the box (0 inside it).
+  hypot(max(max(x0 - px, px - x1), 0.0), max(max(y0 - py, py - y1), 0.0))
+
+func cross(ax, ay, bx, by, px, py: float64): float64 =
+  (bx - ax) * (py - ay) - (by - ay) * (px - ax)
+
+func inTriangle(a, b, c, p: Pt): bool =
+  let d1 = cross(a.x, a.y, b.x, b.y, p.x, p.y)
+  let d2 = cross(b.x, b.y, c.x, c.y, p.x, p.y)
+  let d3 = cross(c.x, c.y, a.x, a.y, p.x, p.y)
+  not ((d1 < 0.0 or d2 < 0.0 or d3 < 0.0) and (d1 > 0.0 or d2 > 0.0 or d3 > 0.0))
+
+proc cellParams(m: Mesh, i: int, px, py: float64): tuple[tx, ty: float64] =
+  ## Where in the cell whose top-left node is `i` the map point lies, as fractions of the
+  ## cell (Newton's method on the bilinear map, kept inside the cell).
+  let j = i + m.cols
+  var tx = 0.5
+  var ty = 0.5
+  for it in 0 ..< 10:
+    let bx = m.x[i + 1] - m.x[i]
+    let by = m.y[i + 1] - m.y[i]
+    let cx = m.x[j] - m.x[i]
+    let cy = m.y[j] - m.y[i]
+    let dx = m.x[i] - m.x[i + 1] - m.x[j] + m.x[j + 1]
+    let dy = m.y[i] - m.y[i + 1] - m.y[j] + m.y[j + 1]
+    let fx = m.x[i] + bx * tx + cx * ty + dx * tx * ty - px
+    let fy = m.y[i] + by * tx + cy * ty + dy * tx * ty - py
+    let ax = bx + dx * ty
+    let ay = by + dy * ty
+    let qx = cx + dx * tx
+    let qy = cy + dy * tx
+    let det = ax * qy - ay * qx
+    if det != 0.0 and det.finiteNumber:
+      tx = clamp(tx - (fx * qy - fy * qx) / det, 0.0, 1.0)
+      ty = clamp(ty - (ax * fy - ay * fx) / det, 0.0, 1.0)
+  (tx, ty)
+
+proc anchorPiece(p: Placement, idx: MeshIndex, g: Geom, w0, h0: float64, view: Bounds,
+    cx, cy: float64, col, row: var int): bool =
+  ## The piece that holds the view's centre: the mesh cell the centre lies in (found in the
+  ## blocks nearest to it) and the place in the cell by Newton's method. A centre outside
+  ## the picture gives the piece under the nearest cell that meets the view.
+  result = false
+  let m = p.mesh
+  var dmin = Inf
+  for k in 0 ..< idx.blocksX * idx.blocksY:
+    if rectHits(idx.x0[k], idx.x1[k], view.west, view.east, false) and
+        rectHits(idx.y0[k], idx.y1[k], view.south, view.north, false):
+      dmin = min(dmin, boxDist(idx.x0[k], idx.x1[k], idx.y0[k], idx.y1[k], cx, cy))
+  if dmin < Inf:
+    var bestD = Inf
+    var bestI = -1
+    var bestC = 0
+    var bestR = 0
+    for jb in 0 ..< idx.blocksY:
+      for ib in 0 ..< idx.blocksX:
+        let k = jb * idx.blocksX + ib
+        if bestD > 0.0 and rectHits(idx.x0[k], idx.x1[k], view.west, view.east, false) and
+            rectHits(idx.y0[k], idx.y1[k], view.south, view.north, false) and
+            boxDist(idx.x0[k], idx.x1[k], idx.y0[k], idx.y1[k], cx, cy) <= dmin:
+          for r in jb * BlockCells ..< min((jb + 1) * BlockCells, m.rows - 1):
+            for c in ib * BlockCells ..< min((ib + 1) * BlockCells, m.cols - 1):
+              let i = r * m.cols + c
+              let j = i + m.cols
+              let d = boxDist(min(min(m.x[i], m.x[i + 1]), min(m.x[j], m.x[j + 1])),
+                max(max(m.x[i], m.x[i + 1]), max(m.x[j], m.x[j + 1])),
+                min(min(m.y[i], m.y[i + 1]), min(m.y[j], m.y[j + 1])),
+                max(max(m.y[i], m.y[i + 1]), max(m.y[j], m.y[j + 1])), cx, cy)
+              if d < bestD or (d == 0.0 and bestD == 0.0 and bestI < 0):
+                var inside = d > 0.0
+                if d == 0.0:
+                  let pt = (x: cx, y: cy)
+                  let n00 = (x: m.x[i], y: m.y[i])
+                  let n10 = (x: m.x[i + 1], y: m.y[i + 1])
+                  let n11 = (x: m.x[j + 1], y: m.y[j + 1])
+                  let n01 = (x: m.x[j], y: m.y[j])
+                  inside = inTriangle(n00, n10, n11, pt) or inTriangle(n00, n11, n01, pt)
+                if inside:
+                  bestD = if d == 0.0: 0.0 else: d
+                  bestI = i
+                  bestC = c
+                  bestR = r
+    if bestI >= 0:
+      let t = m.cellParams(bestI, cx, cy)
+      let px = (float64(bestC) + t.tx) * m.stepX
+      let py = (float64(bestR) + t.ty) * m.stepY
+      col = pieceIndex(min(px, w0) / g.rx / float64(PieceSide), g.cols)
+      row = pieceIndex(min(py, h0) / g.ry / float64(PieceSide), g.rows)
+      result = true
 
 proc setBits(bits: var seq[uint64], start, n: int) =
   ## Sets the bits `start ..< start + n`.
@@ -629,8 +755,6 @@ proc wantedMesh(found: var seq[WantedPiece], sc: var WantedScratch, total: var i
         for r in q.r0 .. q.r1:
           setBits(bits, (r - rmin) * bw + (q.c0 - cmin), q.c1 - q.c0 + 1)
 
-      var anchorD = Inf
-      var anchor = PieceRange()
       # Pass 2: the pieces under each cell that meets the view, a block at a time; a block
       # whose box lies inside the view needs no look at its cells.
       for jb in 0 ..< idx.blocksY:
@@ -645,10 +769,6 @@ proc wantedMesh(found: var seq[WantedPiece], sc: var WantedScratch, total: var i
               piecesOfRect(g, w0, h0, float64(ib * BlockCells) * m.stepX,
                 float64((ib + 1) * BlockCells) * m.stepX, float64(jb * BlockCells) * m.stepY,
                 float64((jb + 1) * BlockCells) * m.stepY, pr):
-            let d = hypot((bx0 + bx1) / 2.0 - cx, (by0 + by1) / 2.0 - cy)
-            if d < anchorD:
-              anchorD = d
-              anchor = pr
             if idx.clean[k] and bx0 >= view.west and bx1 <= view.east and by0 >= view.south and
                 by1 <= view.north:
               sc.inView.fill(pr)
@@ -677,11 +797,13 @@ proc wantedMesh(found: var seq[WantedPiece], sc: var WantedScratch, total: var i
       for k in 0 ..< words:
         candidates += countSetBits(sc.inRing[k])
       # The nearest `maxCount` of the candidates; of a very large set (a view far larger
-      # than a screen) only those in a window of 91 x 91 pieces around the piece under the
-      # block nearest the view's centre are ranked.
-      let ac = (anchor.c0 + anchor.c1) div 2
-      let ar = (anchor.r0 + anchor.r1) div 2
+      # than a screen) only those in a window of 91 x 91 pieces around the piece that holds
+      # the view's centre are ranked.
+      var ac = (cmin + cmax) div 2
+      var ar = (rmin + rmax) div 2
       let windowed = candidates > MeshSelectCap
+      if windowed:
+        discard anchorPiece(p, idx, g, w0, h0, view, cx, cy, ac, ar)
       template consider(tc, tr: int, isView: bool) =
         if isView or ring:
           let cen = g.centre0(tc, tr)
@@ -697,7 +819,17 @@ proc wantedMesh(found: var seq[WantedPiece], sc: var WantedScratch, total: var i
             let k = (row - rmin) * bw + (col - cmin)
             if (sc.inRing[k shr 6] and (1'u64 shl (k and 63))) != 0:
               consider(col, row, (sc.inView[k shr 6] and (1'u64 shl (k and 63))) != 0)
-      else:
+      if windowed and found.len == 0 and total > 0:
+        # nothing in the window (a centre the mesh cannot place): the first pieces found
+        var seen = 0
+        for wi in 0 ..< words:
+          var word = sc.inView[wi]
+          while word != 0 and seen < MeshSelectCap:
+            let k = wi * 64 + countTrailingZeroBits(word)
+            word = word and (word - 1)
+            inc seen
+            consider(cmin + k mod bw, rmin + k div bw, true)
+      if not windowed:
         for wi in 0 ..< words:
           var word = sc.inRing[wi]
           while word != 0:
@@ -718,20 +850,28 @@ proc wanted*(found: var seq[WantedPiece], scratch: var WantedScratch, p: Placeme
   ## them all. `idx` is `buildMeshIndex(p)` for a mesh placement and is ignored for a direct
   ## one (pass `MeshIndex()`).
   ##
-  ## A direct placement gives exactly the pieces whose parallelogram overlaps the view in
-  ## an area (touching an edge or corner does not count, unless the view has no area), and
-  ## the count in the view is exact. Its cost is proportional to `maxCount` and the number
-  ## of piece rows the view crosses (at most 2048), not to the pieces in view: each row's
-  ## columns come from clipping the view against the row, and the nearest pieces are taken
-  ## by merging the rows outwards from the one nearest the centre.
+  ## A direct placement gives every piece whose parallelogram overlaps the view in an area.
+  ## A piece that only touches the view's edge or corner may be included (rounding decides),
+  ## never one that lies apart from it; the count in the view is of the pieces listed that
+  ## way. Its cost is proportional to `maxCount` and the number of piece rows the view
+  ## crosses (at most 2048), not to the pieces in view: each row's columns come from
+  ## clipping the view against the row, and the nearest pieces are taken by merging the rows
+  ## outwards from the one nearest the centre. The nearest are exactly the nearest, by
+  ## `WantedPiece.dist`.
   ##
   ## A mesh placement gives every such piece and possibly a few more where a mesh cell is
-  ## bent (the count includes those). Its cost is proportional to the number of mesh blocks
-  ## (at most 16 641), plus the cells of the blocks that cross the view's edge, plus the
-  ## words of the bitmap of the pieces' box, plus the candidates ranked times their log.
-  ## At most 8192 candidates are ranked: with more, those within 45 pieces of the middle
-  ## of the nearest block are, so a view of many thousands of pieces gets the nearest ones
-  ## only approximately (the count is still exact).
+  ## bent or larger than a piece (the count includes those). Its cost is proportional to the
+  ## number of mesh blocks (at most 16 384), plus the cells of the blocks that cross the
+  ## view's edge, plus the words of the bitmap of the pieces' box, plus the candidates
+  ## ranked times their log. At most 8192 candidates are ranked: with more (a view of many
+  ## thousands of pieces), only those within 45 pieces of the piece that holds the view's
+  ## centre are, the piece found by locating the centre in its mesh cell (a centre outside
+  ## the picture: the piece under the nearest cell that meets the view). Then `found` is
+  ## never empty when the count is above 0, `found[0]` is the piece holding the centre when
+  ## it is in the picture, and the nearest 128 are the true nearest as long as they lie
+  ## within that window (they do for any mesh that is not stretched past 45 : 1 between
+  ## its axes); beyond that window the choice is approximate. With 8192 candidates or
+  ## fewer, every candidate is ranked and the nearest are exact.
   ##
   ## Empty for no levels, a `level` out of range, a refused placement, an index that does
   ## not fit the mesh, or a view that is empty (west > east or south > north), has a NaN or
@@ -764,6 +904,7 @@ proc wanted*(found: var seq[WantedPiece], scratch: var WantedScratch, p: Placeme
 proc clearVertices(pm: var PieceMesh) =
   pm.cols = 0
   pm.rows = 0
+  pm.stray = 0.0
   pm.x.setLen(0)
   pm.y.setLen(0)
   pm.u.setLen(0)
@@ -771,16 +912,18 @@ proc clearVertices(pm: var PieceMesh) =
   pm.lineX.setLen(0)
   pm.lineY.setLen(0)
 
-func strideFor(d2, tol: float64): int =
-  ## The largest power of two `s` with `d2 * (s + 1)^2 / 8 <= tol`: dropping all but every
-  ## `s`-th line of a piecewise linear curve whose second differences are at most `d2`
-  ## moves it at most so far (a chord across `s + 1` steps). 1 when `tol` is not positive.
+func strideFor(k, tol: float64): int =
+  ## The largest power of two `s` with `k * (s + 1)^2 <= tol`, where `k` is the bend of the
+  ## mesh: `(d2x + d2y) / 8 + dxy / 4`. Dropping all but every `s`-th line moves the
+  ## bilinear surface by at most the second differences times (s + 1)^2 / 8 along each axis,
+  ## and drawing it as triangles moves it by at most the mixed difference times (s + 1)^2 / 4
+  ## more. 1 when `tol` is not positive.
   result = 1
   if tol.finiteNumber and tol > 0.0:
-    if not (d2 > 0.0):
+    if not (k > 0.0):
       result = MaxStride
-    elif d2.finiteNumber:
-      let q = sqrt(8.0 * tol / d2) - 1.0
+    elif k.finiteNumber:
+      let q = sqrt(tol / k) - 1.0
       while float64(result) * 2.0 <= q and result < MaxStride:
         result *= 2
 
@@ -806,11 +949,17 @@ proc pieceVertices*(pm: var PieceMesh, p: Placement, idx: MeshIndex,
   ##
   ## Thinning. Every piece of a level keeps the same nodes: every `s`-th by column and by
   ## row, `s` a power of two chosen from the level, the mesh's bending (`idx`) and the
-  ## placement's `pixelSize`, so that the straight lines between kept lines stay within half
-  ## a pixel of the level drawn (a quarter in each axis) of the mesh's own surface. The
-  ## bound is the mesh's largest second difference times (s + 1)^2 / 8 per axis; a mesh
-  ## with no `pixelSize` keeps every node. A strongly bent mesh at a coarse level can
-  ## therefore give a few hundred lines to a piece.
+  ## placement's `pixelSize`, so that the grid drawn as triangles (see `PieceMesh`) stays
+  ## within half a pixel of the level drawn of the mesh's own surface. The bound is
+  ## `(d2x + d2y) * (s + 1)^2 / 8 + dxy * (s + 1)^2 / 4` in map units, from the mesh's
+  ## largest second differences and mixed difference over all of it. A mesh with no
+  ## `pixelSize` keeps every node.
+  ##
+  ## A piece has at most 129 lines a side, so `s` is raised when the bound would need more;
+  ## then the bound may not hold and `pm.stray` says how far the surface may lie from the
+  ## mesh, in pixels of the level. A piece's vertices then take at most 129 x 129 x 16 bytes
+  ## (266 KB). One sharp node anywhere in a mesh sets the bend for all of it; per-region
+  ## bends would thin the rest better, and are possible later work.
   ##
   ## Returns false, with `pm` empty, for a key that is not a piece of the picture, a
   ## placement that is not drawn, an index that does not fit, or a position that is not a
@@ -830,9 +979,22 @@ proc pieceVertices*(pm: var PieceMesh, p: Placement, idx: MeshIndex,
       pm.lineY.add b.y
     else:
       let m = p.mesh
-      let tol = 0.25 * localPixelSize(p) * min(g.rx, g.ry)
-      nodeLines(pm.lineX, a.x, b.x, m.stepX, m.cols - 1, strideFor(idx.d2x, tol))
-      nodeLines(pm.lineY, a.y, b.y, m.stepY, m.rows - 1, strideFor(idx.d2y, tol))
+      let px = localPixelSize(p) * min(g.rx, g.ry) # a pixel of this level, in map units
+      let bend = (idx.d2x + idx.d2y) / 8.0 + idx.dxy / 4.0
+      var stride = strideFor(bend, 0.5 * px)
+      # no more than `MaxLines` lines a side: the most nodes a full piece crosses
+      let full = g.edge0(PieceSide, PieceSide)
+      let nodes = max(full.x / m.stepX, full.y / m.stepY)
+      var capStride = 1
+      while nodes / float64(capStride) > float64(MaxLines - 3) and capStride < MaxStride:
+        capStride *= 2
+      if capStride > stride:
+        stride = capStride
+        let strayMap = bend * float64(stride + 1) * float64(stride + 1)
+        if px.finiteNumber and px > 0.0 and strayMap > 0.5 * px:
+          pm.stray = strayMap / px
+      nodeLines(pm.lineX, a.x, b.x, m.stepX, m.cols - 1, stride)
+      nodeLines(pm.lineY, a.y, b.y, m.stepY, m.rows - 1, stride)
     pm.cols = pm.lineX.len
     pm.rows = pm.lineY.len
     let wpx = float64(r.x1 - r.x0)

@@ -29,8 +29,13 @@
 ## the half-pixel bound case; with a mesh of no bend given a stride of 1 the corners-only
 ## case; with sizes unclamped the budget case; with the `lastUsed` comparison reversed the
 ## order case; with the `wanted` guard dropped the dropping of a wanted piece; with a
-## closure inside `pieceQuad` the allocation case. The strict row test of `rowRange` and
-## the row range taken from the view's box cover for each other: each alone survives.
+## closure inside `pieceQuad` the allocation case; with the window anchored on the middle
+## of the pieces' box instead of the piece holding the centre the windowed case; with the
+## fingerprint compare removed the stale index case; with the mixed difference left out of
+## the bend the twisted and turning meshes; with the cap on lines removed the sharp mesh
+## case; with the strict row test non-strict the ring on a row boundary case. The row
+## range taken from the view's box made inclusive is almost dead code (the strict row test
+## of `rowRange` covers it): kept.
 
 import std/[algorithm, math, random, sequtils]
 import viewSEG/core/[underlayplace, underlaytiles]
@@ -75,6 +80,31 @@ proc meshOf(w, h: int, nx, ny: int, f: proc (x, y: float64): tuple[x, y: float64
 
 proc warp(x, y: float64): tuple[x, y: float64] =
   (1000.0 + x + 40.0 * sin(y / 700.0), 9000.0 - y + 30.0 * cos(x / 500.0))
+
+proc gentle(x, y: float64): tuple[x, y: float64] =
+  (2000.0 + 0.5 * x + 2.0e-6 * y * y, 9000.0 - 0.5 * y + 2.0e-6 * x * x)
+
+proc bent(x, y: float64): tuple[x, y: float64] =
+  (2000.0 + 0.5 * x + 1.0e-4 * y * y, 9000.0 - 0.5 * y + 1.0e-4 * x * x)
+
+proc sharp(x, y: float64): tuple[x, y: float64] =
+  (2000.0 + 0.5 * x + 3.0e-3 * y * y, 9000.0 - 0.5 * y + 3.0e-3 * x * x)
+
+proc twist(x, y: float64): tuple[x, y: float64] =
+  (x + 2.0e-6 * x * y, -y)
+
+proc turning(x, y: float64): tuple[x, y: float64] =
+  let th = 0.2618 * x / 65536.0 # about 15 degrees over the picture
+  (x * cos(th) - y * sin(th), -(x * sin(th) + y * cos(th)))
+
+proc eastUp(x, y: float64): tuple[x, y: float64] =
+  (0.5 * x, -0.5 * y)
+
+proc turned(x, y: float64): tuple[x, y: float64] =
+  (0.5 * (0.866 * x - 0.5 * y), -0.5 * (0.5 * x + 0.866 * y))
+
+proc wavy(x, y: float64): tuple[x, y: float64] =
+  (0.5 * x + 4000.0 * sin(y / 1.0e5), -0.5 * y + 3000.0 * cos(x / 1.0e5))
 
 proc wantedAt(found: var seq[WantedPiece], sc: var WantedScratch, p: Placement,
     levels: openArray[LevelSize], level: int, v: Bounds, maxCount: int, ring = false): int =
@@ -188,6 +218,19 @@ proc main*() =
     # a ring does not pass ring pieces ahead of view pieces even when they are nearer
     discard wantedAt(found, scratch, p, lv, 0, view(0, 0, 4096, 4096), 100, ring = true)
     doAssert found.len == 64
+
+  block wanted_ring_on_a_row_boundary:
+    # a view that is exactly one piece, edges on the boundaries between rows and columns,
+    # with the ring: one in the view, the eight around it
+    let lv = pyramid(4096, 4096, 1)
+    let p = northUp(0, 4096, 1)
+    let total = wantedAt(found, scratch, p, lv, 0, view(1536, 4096 - 2048, 2048, 4096 - 1536),
+      100, ring = true)
+    var inView = 0
+    for f in found:
+      if not f.ring:
+        inc inView
+    doAssert total == 1 and inView == 1 and found.len == 9, $(total, inView, found.len)
 
   block wanted_empty_cases:
     let lv = pyramid(4096, 4096, 3)
@@ -485,44 +528,45 @@ proc main*() =
         doAssert left + drops[^1].bytes > budget, "takes no more than needed"
 
   block thinning_stays_within_half_a_pixel:
-    # curved meshes at every level: a point of the drawn grid (bilinear between its lines)
-    # is within half a pixel of the level drawn of the mesh's own value, and the lines
-    # are fewer than every node where the mesh is gentle
-    let w = 4097
-    let h = 3000
-    let lv = pyramid(w, h, 8)
-    var fewest = high(int)
-    for bendIn in [2.0e-6, 1.0e-4, 3.0e-3]:
-      let bend = bendIn + 0.0
-      let p = meshOf(w, h, 129, 95, proc (x, y: float64): tuple[x, y: float64] =
-        (2000.0 + 0.5 * x + bend * y * y, 9000.0 - 0.5 * y + bend * x * x))
+    # curved, twisted and turning meshes at every level: a point of the grid drawn as
+    # triangles (each cell split from its top-left to its bottom-right point) is within half
+    # a pixel of the level drawn of the mesh's own value, or within what `stray` says
+    var strayed = 0
+    var thinned = 0
+    for kind in 0 .. 4:
+      let size = if kind >= 3: 65536 else: 4097
+      let nodes = if kind >= 3: 129 else: 95
+      let p = case kind
+        of 0: meshOf(size, 3000, nodes, 70, gentle)
+        of 1: meshOf(size, 3000, nodes, 70, bent)
+        of 2: meshOf(size, 3000, nodes, 70, sharp)
+        of 3: meshOf(size, size, nodes, nodes, twist)
+        else: meshOf(size, size, nodes, nodes, turning)
+      let h = if kind >= 3: size else: 3000
+      let lv = pyramid(size, h, if kind >= 3: 8 else: 6)
       let idx = buildMeshIndex(p)
       var pm = PieceMesh()
-      var rng = initRand(11)
+      var rng = initRand(11 + kind)
       for level in 0 ..< lv.len:
-        var g = (rx: float64(w) / float64(lv[level].width),
-          ry: float64(h) / float64(lv[level].height))
-        let tol = 0.5 * p.pixelSize * min(g.rx, g.ry)
-        for k in 0 ..< 12:
+        let rx = float64(size) / float64(lv[level].width)
+        let ry = float64(h) / float64(lv[level].height)
+        let levelPx = p.pixelSize * min(rx, ry)
+        for k in 0 ..< 10:
           let col = rng.rand(0 ..< (lv[level].width + 511) div 512)
           let row = rng.rand(0 ..< (lv[level].height + 511) div 512)
           doAssert pieceVertices(pm, p, idx, lv, PieceKey(level: level, col: col, row: row))
-          fewest = min(fewest, pm.cols)
-          let x0 = pm.lineX[0]
-          let x1 = pm.lineX[pm.cols - 1]
-          let y0 = pm.lineY[0]
-          let y1 = pm.lineY[pm.rows - 1]
+          doAssert pm.cols <= 129 and pm.rows <= 129
+          if pm.stray > 0:
+            inc strayed
+          if pm.cols < 30 and level == 0 or pm.cols < 100 and level > 0:
+            inc thinned
           for t in 0 ..< 200:
-            let px = x0 + (x1 - x0) * rng.rand(0.0 .. 1.0)
-            let py = y0 + (y1 - y0) * rng.rand(0.0 .. 1.0)
-            var i = 0
-            while i < pm.cols - 2 and pm.lineX[i + 1] < px:
-              inc i
-            var j = 0
-            while j < pm.rows - 2 and pm.lineY[j + 1] < py:
-              inc j
-            let tx = (px - pm.lineX[i]) / (pm.lineX[i + 1] - pm.lineX[i])
-            let ty = (py - pm.lineY[j]) / (pm.lineY[j + 1] - pm.lineY[j])
+            let i = rng.rand(0 .. pm.cols - 2)
+            let j = rng.rand(0 .. pm.rows - 2)
+            let tx = rng.rand(0.0 .. 1.0)
+            let ty = rng.rand(0.0 .. 1.0)
+            let px = pm.lineX[i] + (pm.lineX[i + 1] - pm.lineX[i]) * tx
+            let py = pm.lineY[j] + (pm.lineY[j + 1] - pm.lineY[j]) * ty
             func at(pm: PieceMesh, i, j: int): tuple[x, y: float64] =
               (pm.x[j * pm.cols + i], pm.y[j * pm.cols + i])
 
@@ -530,12 +574,36 @@ proc main*() =
             let b = pm.at(i + 1, j)
             let c = pm.at(i, j + 1)
             let d = pm.at(i + 1, j + 1)
-            let gx = (a.x * (1 - tx) + b.x * tx) * (1 - ty) + (c.x * (1 - tx) + d.x * tx) * ty
-            let gy = (a.y * (1 - tx) + b.y * tx) * (1 - ty) + (c.y * (1 - tx) + d.y * tx) * ty
+            var gx, gy: float64
+            if tx >= ty:
+              gx = a.x + (b.x - a.x) * tx + (d.x - b.x) * ty
+              gy = a.y + (b.y - a.y) * tx + (d.y - b.y) * ty
+            else:
+              gx = a.x + (c.x - a.x) * ty + (d.x - c.x) * tx
+              gy = a.y + (c.y - a.y) * ty + (d.y - c.y) * tx
             let m = p.meshAt(px, py)
-            doAssert hypot(gx - m.x, gy - m.y) <= tol,
-              $(bend, level, col, row, hypot(gx - m.x, gy - m.y), tol)
-    doAssert fewest < 12, "a gentle mesh at a coarse level is thinned: " & $fewest
+            let err = hypot(gx - m.x, gy - m.y) / levelPx
+            let allowed = if pm.stray == 0: 0.5 else: pm.stray
+            doAssert err <= allowed * (1.0 + 1e-9), $(kind, level, err, pm.stray)
+    doAssert thinned > 20, "gentle meshes are thinned: " & $thinned
+
+  block sharp_mesh_is_capped_and_says_so:
+    # one displaced node in a 1025 x 1025 mesh: the bound would ask for every node, a piece
+    # of a coarse level stops at 129 lines and reports how far it may stray
+    let size = 4096
+    var m = Mesh(cols: 1025, rows: 1025, stepX: 4.0, stepY: 4.0)
+    for r in 0 ..< 1025:
+      for c in 0 ..< 1025:
+        m.x.add float64(c * 4)
+        m.y.add -float64(r * 4)
+    m.x[500 * 1025 + 500] += 60.0
+    let p = Placement(kind: pkMesh, mesh: m, pixelSize: 1)
+    let idx = buildMeshIndex(p)
+    let lv = pyramid(size, size, 4)
+    var pm = PieceMesh()
+    doAssert pieceVertices(pm, p, idx, lv, PieceKey(level: 3, col: 0, row: 0))
+    doAssert pm.cols <= 129 and pm.rows <= 129 and pm.cols > 50, $pm.cols
+    doAssert pm.stray > 0.5, $pm.stray
 
   block thin_lines_keep_the_overview_ratio:
     # a picture whose overviews shrink differently by axis: u divides by the shrink of x,
@@ -750,8 +818,85 @@ proc main*() =
     doAssert nm == 2048 * 2048 and found.len == MaxWantedPieces
     for i in 1 ..< found.len:
       doAssert found[i - 1].dist <= found[i].dist
-    # only the 91 x 91 pieces around the middle of the nearest block are ranked
-    doAssert abs(found[0].key.col - 1024) <= 256 + 46 and abs(found[0].key.row - 1024) <= 256 + 46
+    # the window sits on the piece that holds the centre, the exact middle of the picture
+    doAssert found[0].key.col in [1023, 1024] and found[0].key.row in [1023, 1024],
+      $found[0].key
+
+  block windowed_mesh_contract:
+    # views of thousands of pieces on 33, 129 and 1025 node meshes over a 2^20 picture:
+    # never empty, the first is the piece holding the view's centre, the nearest 128 are the
+    # true nearest (north-up, against every piece of the view)
+    let side = 1 shl 20
+    let lv = pyramid(side, side, 1)
+    var rng = initRand(31)
+    var windowedRuns = 0
+    for nodes in [33, 129, 1025]:
+      for kind in 0 .. 2:
+        let p = meshOf(side, side, nodes, nodes, case kind
+          of 0: eastUp
+          of 1: turned
+          else: wavy)
+        let idx = buildMeshIndex(p)
+        for iter in 0 ..< 12:
+          # a pixel well inside a piece, so that the holder is not in doubt
+          let col = rng.rand(0 .. 2047)
+          let row = rng.rand(0 .. 2047)
+          let px = (float64(col) + rng.rand(0.2 .. 0.8)) * 512.0
+          let py = (float64(row) + rng.rand(0.2 .. 0.8)) * 512.0
+          let c = p.meshAt(px, py)
+          let half = rng.rand(50.0 .. 150.0) * 256.0
+          let v = view(c.x - half, c.y - half * 0.56, c.x + half, c.y + half * 0.56)
+          let total = wanted(found, scratch, p, idx, lv, 0, v, 128)
+          doAssert total > 0 and found.len > 0, $(nodes, kind, iter, total)
+          doAssert found[0].key.col == col and found[0].key.row == row,
+            $(nodes, kind, iter, found[0].key, col, row, total)
+          if total > 8192:
+            inc windowedRuns
+          if kind == 0:
+            var d: seq[float64] = @[]
+            let cx = (v.west + v.east) / 2
+            let cy = (v.south + v.north) / 2
+            for r in max(0, int(floor(-v.north / 256))) .. min(2047, int(ceil(-v.south / 256)) - 1):
+              for cc in max(0, int(floor(v.west / 256))) .. min(2047, int(ceil(v.east / 256)) - 1):
+                d.add hypot(float64(cc) * 256 + 128 - cx, -(float64(r) * 256 + 128) - cy)
+            d.sort()
+            doAssert found.len == min(128, d.len)
+            for i in 0 ..< found.len:
+              doAssert abs(found[i].dist - d[i]) <= 1e-9 * (1.0 + d[i]),
+                $(nodes, iter, i, found[i].dist, d[i])
+    doAssert windowedRuns > 20, $windowedRuns
+    # a centre outside the picture: still something, from the nearest cell
+    let p = meshOf(side, side, 129, 129, eastUp)
+    let idx = buildMeshIndex(p)
+    let total = wanted(found, scratch, p, idx, lv, 0, view(-1.0e5, -1.0e5, 3.0e5, 3.0e5), 128)
+    doAssert total > 8192 and found.len == 128
+    # the centre lies above the picture at pixel column 200000 (piece 390): the nearest is
+    # in the top row there
+    doAssert found[0].key.row == 0 and abs(found[0].key.col - 390) <= 1, $found[0].key
+
+  block index_is_not_stale:
+    # the same picture placed again in another system has the same size
+    func place(x0, y0: float64): Placement =
+      var m = Mesh(cols: 65, rows: 65, stepX: 64, stepY: 64)
+      for r in 0 ..< 65:
+        for c in 0 ..< 65:
+          m.x.add x0 + float64(c * 64)
+          m.y.add y0 - float64(r * 64)
+      Placement(kind: pkMesh, mesh: m, pixelSize: 1)
+
+    let lv = @[LevelSize(width: 4096, height: 4096)]
+    let old = place(0, 4096)
+    let now = place(500000, 7000000)
+    let shifted = place(320, 4096) # overlaps the old one's map area, five nodes over
+    let v = view(500000, 7000000 - 4096, 504096, 7000000)
+    doAssert wanted(found, scratch, now, buildMeshIndex(now), lv, 0, v, 100) == 64
+    doAssert wanted(found, scratch, now, buildMeshIndex(old), lv, 0, v, 100) == 0
+    doAssert wanted(found, scratch, shifted, buildMeshIndex(old), lv, 0, view(0, 0, 4096, 4096),
+      100) == 0
+    doAssert wanted(found, scratch, old, buildMeshIndex(old), lv, 0, view(0, 0, 4096, 4096),
+      100) == 64
+    var pm = PieceMesh()
+    doAssert not pieceVertices(pm, now, buildMeshIndex(old), lv, PieceKey())
 
   block index_must_fit_the_mesh:
     let lv = pyramid(2048, 2048, 1)
