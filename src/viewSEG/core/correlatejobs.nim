@@ -571,8 +571,9 @@ proc alreadyCorrelated*(file: ptr SeismicFile): bool =
   ## Whether the file's own headers say the data are already correlated.
   ## SEG-Y: binary header byte 3249, or trace header byte 125 of the first
   ## seismic trace, is 2. SEG-D and SEG-2 have no such header field: the answer
-  ## is "not known", which is false here, and nothing is read.
-  if file == nil or file[].kind != skSegy: return false
+  ## is "not known", which is false here, and nothing is read; so is a closed
+  ## file. Raises `SegTruncatedError` for a SEG-Y file found cut short.
+  if file == nil or not file[].isOpen or file[].kind != skSegy: return false
   let binary = file[].findFileField("binary.correlated")
   if binary.isSome and binary.get.kind == fvInt and binary.get.intVal == CorrelatedYes:
     return true

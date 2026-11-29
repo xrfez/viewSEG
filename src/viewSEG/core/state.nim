@@ -105,6 +105,7 @@ import parseSEG
 from processSEG/core/types import sameInterval
 from processSEG/core/workspace import Workspace, initWorkspace
 from processSEG/pipeline import Pipeline, items, initPipeline
+from cutfile import readProblem
 from processing import changesSamples, ownShownWords, reverseShownWords
 from editmarks import shiftNote
 from shotfollow import ShotQuery, ShotMatch
@@ -7316,7 +7317,14 @@ proc startCorrelate(state: var AppState; originIndex: int; keepView: bool) =
   if originIndex notin 0 ..< state.sessions.len: return
   let s = state.sessions[originIndex]
   if s.derived: return
-  if alreadyCorrelated(s.filePtr):
+  var already = false
+  try:
+    already = alreadyCorrelated(s.filePtr)
+  except SegTruncatedError as e:
+    if not keepView or not state.derivedShown(s.diskPath): state.showRawOf(s.diskPath)
+    state.sayCorrelate(s.name & ": " & readProblem(e), failure = true)
+    return
+  if already:
     state.showRawOf(s.diskPath)
     state.sayCorrelate(s.name & " is already correlated (its header says so): shown as it is")
     return
