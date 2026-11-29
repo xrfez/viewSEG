@@ -1,0 +1,121 @@
+(stmts#Hypothesis: some interleaving of the UI thread (want, take, drop, reopen, stop) and the piece reader thread (core/underlayreader) loses a wakeup, delivers a piece for a picture the UI has dropped or reopened, passes the back-pressure bound, leaves a file handle open at stop, or frees the reader's memory under a read that is stuck.
+ Source: src/viewSEG/core/underlayreader.nim. One lock guards the slot table and the outbox. Reader (run): lock; end when quit (handles closed); close the handle of a picture whose slot is gone or whose epoch changed; pick the first wanted piece not yet delivered while fewer than the bound wait in the outbox; else wait on `wake` (check and sleep in one lock region); unlock; read the piece (no lock: it may stall); lock; deliver (only to the same epoch, a piece still wanted and not yet delivered) or drop it. UI: want replaces the list, take frees outbox room, drop purges the outbox and ends the slot, each under the lock and each signals `wake`; stop sets quit and signals, waits to a deadline, frees the shared memory only when the thread has ended, else leaves it to the thread.
+ Variables: ver: lists given, at most V; w1 w2: the keys 1 and 2 are in the newest list; d1 d2: delivered for it; out: pieces waiting in the outbox; sl: the slot exists; ep: the slot's epoch (0 none yet); rpc: reader 0 checks, 1 reads, 2 delivers, 3 sleeps on wake, 4 stuck in a read for good, 5 ended, 6 decided to sleep with the lock released (Mut 7); jk jep: the piece in hand and its epoch; oh: the epoch of the open handle (0 none); quit: stop asked; tick: the deadline passed; ret: stop returned; freed: shared memory freed; err: 1 outbox over the bound, 2 reader ran on freed memory, 3 handle left open at the end, 4 a piece delivered to a slot it was not read for (dropped or reopened).
+ Switches: Mut 0 none; 1 deliver ignores the epoch (and the slot is not looked at beyond existing); 2 want does not signal; 3 take does not signal; 4 stop does not signal; 5 pick ignores the bound; 6 drop does not purge the outbox; 7 the reader decides to sleep and sleeps in two lock regions; 8 the reader ends without closing its handle; 9 stop frees the memory at the deadline though the thread has not ended; 11 drop does not signal. Stopper: stop may be asked; HangOK: a read may never return.
+ Witness 1: after a list change and a reopen both keys of the newest list delivered. Witness 2: stop returned with the thread stuck in a read, memory kept.
+ Run: tlacheck.py docs/models/underlayreader.nif --expect:pass; liveness: --live:Complete --fair:UTake,RPick,RClose,RWait,RSleep,RQuit,RReadEnd,RDeliver with Stopper=(false) HangOK=(false); and --live:Ended with Stopper=(true) HangOK=(false) and UStop in the fair set.
+ Also --live:Closed (same fair set, Stopper false). Expected: base passes safety and liveness; both witnesses fail; Mut 1 5 6 8 9 fail safety; Mut 2 3 7 fail Complete; Mut 4 fails Ended; Mut 11 passes Complete and fails Closed (the drop's signal only closes the handle sooner).#
+  (variables :ver.0. :w1.0. :w2.0. :d1.0. :d2.0. :out.0. :sl.0. :ep.0. :rpc.0. :jk.0. :jep.0. :oh.0. :quit.0. :tick.0. :ret.0. :freed.0. :err.0.)
+  (assign Mut.0. 0)
+  (assign Witness.0. 0)
+  (assign Stopper.0. (true))
+  (assign HangOK.0. (true))
+  (assign N.0. 1)
+  (assign V.0. 3)
+
+  (def :Init.0.
+    (and (prime ver.0. 0) (prime w1.0. (false)) (prime w2.0. (false)) (prime d1.0. (false))
+      (prime d2.0. (false)) (prime out.0. 0) (prime sl.0. (false)) (prime ep.0. 0)
+      (prime rpc.0. 0) (prime jk.0. 0) (prime jep.0. 0) (prime oh.0. 0) (prime quit.0. (false))
+      (prime tick.0. (false)) (prime ret.0. (false)) (prime freed.0. (false)) (prime err.0. 0)))
+
+  (def :Live.0.#The shared memory is still there for the reader.# (not freed.0.))
+  (def :Woken.0.#What a signal does to the reader: a sleeper wakes.# (if (eq rpc.0. 3) 0 rpc.0.))
+  (def :Wanted1.0. (and w1.0. (not d1.0.)))
+  (def :Wanted2.0. (and w2.0. (not d2.0.)))
+  (def :CanPick.0.#Under the lock: a slot, a wanted piece, room in the outbox.#
+    (and sl.0. (or (lt out.0. N.0.) (eq Mut.0. 5)) (or Wanted1.0. Wanted2.0.)))
+  (def :Stale.0.#A handle of a dropped or reopened picture.#
+    (and (not (eq oh.0. 0)) (or (not sl.0.) (not (eq oh.0. ep.0.)))))
+  (def :RAlive.0. (and (eq err.0. 0) (not (eq rpc.0. 4)) (not (eq rpc.0. 5))))
+
+  (def :UWant.0.#want (lock): a new list replaces the old; the first creates the slot, a want after a drop reopens it under a new epoch; signals wake.#
+    (and (eq err.0. 0) (not quit.0.) (lt ver.0. V.0.) (or sl.0. (lt ep.0. 2))
+      (prime ver.0. (plus ver.0. 1))
+      (if sl.0. (unchanged ep.0.) (and (prime sl.0. (true)) (prime ep.0. (plus ep.0. 1))))
+      (exists :m.0 (set 1 2 3)
+        (and (prime w1.0. (in m.0 (set 1 3))) (prime w2.0. (in m.0 (set 2 3)))))
+      (prime d1.0. (false)) (prime d2.0. (false))
+      (prime rpc.0. (if (eq Mut.0. 2) rpc.0. Woken.0.))))
+
+  (def :UTake.0.#take (lock): moves a reply out; room in the outbox; signals wake.#
+    (and (eq err.0. 0) (gt out.0. 0)
+      (prime out.0. (minus out.0. 1))
+      (prime rpc.0. (if (eq Mut.0. 3) rpc.0. Woken.0.))))
+
+  (def :UDrop.0.#drop (lock): the slot ends, the outbox of the picture is purged; signals wake.#
+    (and (eq err.0. 0) sl.0. (not quit.0.)
+      (prime sl.0. (false)) (prime d1.0. (false)) (prime d2.0. (false))
+      (prime out.0. (if (eq Mut.0. 6) out.0. 0))
+      (prime rpc.0. (if (eq Mut.0. 11) rpc.0. Woken.0.))))
+
+  (def :UStop.0.#stop (lock): quit set, signal.#
+    (and (eq err.0. 0) Stopper.0. (not quit.0.)
+      (prime quit.0. (true))
+      (prime rpc.0. (if (eq Mut.0. 4) rpc.0. Woken.0.))))
+
+  (def :UTick.0.#The deadline passes.# (and (eq err.0. 0) quit.0. (not tick.0.) (prime tick.0. (true))))
+
+  (def :UStopReturn.0.#stop returns: joined and freed when the thread ended; else at the deadline it leaves the memory to the thread.#
+    (and (eq err.0. 0) quit.0. (not ret.0.) (or (eq rpc.0. 5) tick.0.)
+      (prime ret.0. (true))
+      (prime freed.0. (or (eq rpc.0. 5) (eq Mut.0. 9)))
+      (prime err.0. (if (and (eq rpc.0. 5) (not (eq oh.0. 0))) 3 0))))
+
+  (def :RClose.0.#reader (its own handle): closes the handle of a picture that is gone or reopened.#
+    (and RAlive.0. Live.0. (eq rpc.0. 0) Stale.0. (prime oh.0. 0)))
+
+  (def :RPick.0.#reader (lock): the first wanted piece; opens the handle if it has none.#
+    (and RAlive.0. Live.0. (eq rpc.0. 0) (not quit.0.) (not Stale.0.) CanPick.0.
+      (prime rpc.0. 1) (prime jep.0. ep.0.) (prime oh.0. ep.0.)
+      (prime jk.0. (if Wanted1.0. 1 2))))
+
+  (def :RWait.0.#reader (lock): nothing to do: sleep on wake in the same lock region as the check (or, Mut 7, decide now and sleep later).#
+    (and RAlive.0. Live.0. (eq rpc.0. 0) (not quit.0.) (not Stale.0.) (not CanPick.0.)
+      (prime rpc.0. (if (eq Mut.0. 7) 6 3))))
+
+  (def :RSleep.0.#Mut 7 only: the sleep after the lock was released.#
+    (and RAlive.0. Live.0. (eq rpc.0. 6) (prime rpc.0. 3)))
+
+  (def :RQuit.0.#reader: quit seen at the top of the loop: closes every handle, ends.#
+    (and RAlive.0. Live.0. (eq rpc.0. 0) quit.0.
+      (prime rpc.0. 5)
+      (prime oh.0. (if (eq Mut.0. 8) oh.0. 0))))
+
+  (def :RReadEnd.0.#reader, no lock: the read of the piece returns.#
+    (and RAlive.0. Live.0. (eq rpc.0. 1) (prime rpc.0. 2)))
+
+  (def :RHang.0.#The read never returns (a drive that stopped answering).#
+    (and RAlive.0. Live.0. HangOK.0. (eq rpc.0. 1) (prime rpc.0. 4)))
+
+  (def :RDeliver.0.#reader (lock): the piece goes to the outbox only for the same slot, if still wanted and not yet delivered; else it is dropped.#
+    (and RAlive.0. Live.0. (eq rpc.0. 2)
+      (prime rpc.0. 0)
+      (if (and sl.0. (or (eq Mut.0. 1) (eq jep.0. ep.0.))
+            (if (eq jk.0. 1) Wanted1.0. Wanted2.0.))
+        (and (prime out.0. (plus out.0. 1))
+          (if (eq jk.0. 1) (prime d1.0. (true)) (prime d2.0. (true)))
+          (prime err.0. (if (gt (plus out.0. 1) N.0.) 1 (if (not (eq jep.0. ep.0.)) 4 0))))
+        (unchanged out.0. d1.0. d2.0.))))
+
+  (def :RFreed.0.#A reader step on freed memory: an error state.#
+    (and (eq err.0. 0) freed.0. (not (eq rpc.0. 4)) (not (eq rpc.0. 5)) (prime err.0. 2)))
+
+  (def :Next.0. (or UWant.0. UTake.0. UDrop.0. UStop.0. UTick.0. UStopReturn.0. RClose.0.
+    RPick.0. RWait.0. RSleep.0. RQuit.0. RReadEnd.0. RHang.0. RDeliver.0. RFreed.0.))
+
+  (def :Safe.0.#No error; a piece waiting belongs to a slot that exists; never over the bound.#
+    (and (eq err.0. 0) (le out.0. N.0.) (implies (gt out.0. 0) sl.0.)))
+
+  (def :Complete.0.#Every piece of the newest list is delivered (or there is no slot).#
+    (or (not sl.0.) (and (implies w1.0. d1.0.) (implies w2.0. d2.0.))))
+  (def :Closed.0.#No handle of a dropped or reopened picture stays open.# (not Stale.0.))
+  (def :Ended.0.#The thread ended.# (eq rpc.0. 5))
+
+  (def :Reached.0.#Witness 1: after a list change and a reopen, both keys of the newest list delivered. Witness 2: stop returned with the reader stuck in a read.#
+    (if (eq Witness.0. 1)
+      (and sl.0. (eq ep.0. 2) w1.0. w2.0. d1.0. d2.0. (eq err.0. 0))
+      (and ret.0. (eq rpc.0. 4) (not freed.0.))))
+
+  (spec (always-stutter Init.0. Next.0. (tuple ver.0. w1.0. w2.0. d1.0. d2.0. out.0. sl.0. ep.0. rpc.0. jk.0. jep.0. oh.0. quit.0. tick.0. ret.0. freed.0. err.0.)))
+  (check (if (eq Witness.0. 0) Safe.0. (not Reached.0.))))
