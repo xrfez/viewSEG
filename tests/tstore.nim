@@ -143,6 +143,7 @@ proc fifoMain(a: FifoArg) {.thread.} =
     a.code[].store(-1)
   except StoreError as e:
     a.code[].store(e.code)
+  GC_fullCollect() # frees the cycle buffer a caught exception left (ORC keeps it)
   a.done[].store(true)
 
 type SwapArg = object
@@ -165,6 +166,7 @@ proc swapMain(a: SwapArg) {.thread.} =
   except StoreError as e: # the open failed
     a.code[].store(1000 + e.code)
     a.ready[].store(true)
+  GC_fullCollect() # as in fifoMain
   a.done[].store(true)
 
 proc leaveEarly(d: Database) =
