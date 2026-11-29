@@ -1057,7 +1057,10 @@ proc main*() =
       lock.rawExec "ROLLBACK"
       doAssert sqlite3_close_v2(lock) == SQLITE_OK
       doAssert swapped, "backup_swap: the backup did not wait on its source"
-      doAssert code.load == StoreBusy, "backup_swap: failed with code " & $code.load
+      # busy while it waits on its source, or not a database when it reaches the
+      # target only after the swap: either way the backup failed, not the open
+      doAssert code.load in [StoreBusy, StoreNotADatabase],
+        "backup_swap: failed with code " & $code.load
       doAssert fileExists(target) and readFile(target) == "theirs",
         "backup_swap: a file that took the reserved name was removed"
 
