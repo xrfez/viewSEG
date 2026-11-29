@@ -1607,7 +1607,11 @@ changed**. The **Import survey** window goes in the order of the work:
   channels beyond its first component; stations of an X record whose channels an earlier X
   record of the same shot gives; none is left out unsaid). A cancel or a failure leaves the
   survey as imported, with its X records only, and the project with the new survey files and
-  no O file until it is opened again.
+  no O file: a cancel until the project is opened again; a failure is said once, and the
+  program does not try that X file again by itself while it runs, only when the X file
+  changes or you import it again. Importing again while the O file is made stops that job
+  (the new import makes its own), and closing the project stops it too, so nothing is written
+  into a project no longer open.
 - **Seismic file**: the file whose traces the survey is matched to, the one the plot
   shows (or another open file), the units its headers give its coordinates in, and its
   coordinate reference system as the file gives it (SEG-Y Rev 2 stanza, SEG-D Rev 3

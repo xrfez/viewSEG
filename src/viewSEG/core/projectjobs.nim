@@ -27,8 +27,8 @@
 import std/[locks, monotimes, os, strutils, times]
 import parseSEG
 import diskio, displaypresets, filememory, filesystem, identity, inbox, jobs, join, layouts,
-  persist, processing, project, projectnif, session, shotlogjobs, survey, surveystore, threads,
-  vendormaps
+  ofile, persist, processing, project, projectnif, session, shotlogjobs, survey, surveystore,
+  threads, vendormaps
 
 type NewProject* = object
   ## What Project > New project makes.
@@ -462,13 +462,15 @@ proc ownCopy*(dir, copy: string): tuple[path, why: string] =
 proc sweepMade(dir: string; copies: openArray[SurveyCopy]) =
   ## Removes what the O files the program makes leave in `survey/made`: a file no copy names as
   ## its original, and a temporary file of a write cut short. Only names that program gives
-  ## them (`<name>.ops`, `<name>.ops.<job>.tmp`), only plain files, only in that folder.
-  let made = dir.partOf(SurveyFolder) / "made"
+  ## them (`<name>.ops`, `<name>.ops.<job>.tmp`), only plain files (no links), only in that
+  ## folder, and only when it and the survey folder are folders, not links (`folderProblem`).
+  let survey = dir.partOf(SurveyFolder)
+  let made = survey / "made"
   var named: seq[string] = @[]
   for c in copies:
     if c.original.path.startsWith("survey/made/"): named.add c.original.path.extractFilename
   try:
-    if fs.dirExists(made):
+    if folderProblem([survey, made]).len == 0 and fs.dirExists(made):
       for kind, path in fs.walkDir(made):
         let name = path.extractFilename
         if kind == pcFile and name notin named and (name.endsWith(".ops") or

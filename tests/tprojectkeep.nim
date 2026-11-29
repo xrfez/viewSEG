@@ -19,6 +19,9 @@
 ##   once when the original was written meanwhile), and is refused while the
 ##   survey is being copied in.
 ##
+## The survey's X records come with no O file: the project makes one and keeps it as a fourth
+## survey file (tests/tautoofile.nim), which these wait for.
+##
 ##
 ## - A resumed import takes only a file with the identity recorded when the
 ##   import began, at the path recorded; a hostile project.nif cannot make
@@ -74,6 +77,10 @@ proc surveyLayers(st: AppState): int =
   for l in st.survey.layers:
     if l.origin == loSurveyFile: inc result
 
+proc keptWithO(st: AppState): bool =
+  ## Whether the O file made from the survey's X records is kept too (one more survey file).
+  st.project.doc.survey.len == 4 and not st.oFileRunning and st.jobs.active.len == 0
+
 proc importSurvey(st: var AppState; survey: tuple[s, r, x: string]) =
   st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[
     JoinFile(path: survey.s, kind: jkSps), JoinFile(path: survey.r, kind: jkSps),
@@ -128,7 +135,8 @@ proc main*() =
         doAssert st.settle(st.inProject and st.project.survey == srLoaded and
           st.project.doc.hasStore), "the survey was not copied at the next open (" & how &
           "): " & $st.project.survey & " " & st.project.surveyNote & "; " & st.story
-        doAssert st.surveyLayers == 3, "the survey is not on the map: " & $st.surveyLayers
+        doAssert st.settle(st.surveyLayers == 4 and st.keptWithO), "the survey and its O file " &
+          "are not on the map: " & $st.surveyLayers
         for p in [survey.s, survey.r, survey.x]:
           doAssert fileExists(job / "survey" / "files" / p.extractFilename), p
         doAssert not st.project.doc.hasImport
@@ -144,7 +152,7 @@ proc main*() =
       doAssert st.settle(st.inProject and st.projectOpening.len == 0)
       st.importSurvey(survey)
       doAssert st.settle(st.project.survey == srLoaded and st.project.doc.hasStore and
-        not st.project.doc.hasImport)
+        not st.project.doc.hasImport and st.keptWithO)
       st.flushFiles()
       st.shutdown()
       let t1 = initTime(getTime().toUnix - 5000, 0)
@@ -154,7 +162,7 @@ proc main*() =
       again.apply Command(kind: ckOpenProject, projectPath: job)
       doAssert again.settle(again.inProject and again.project.survey == srLoaded),
         "the open waited for an original"
-      doAssert again.project.originals.len == 3 and again.project.originals[0].state == osLooking,
+      doAssert again.project.originals.len == 4 and again.project.originals[0].state == osLooking,
         "the originals were looked at before the open ended: " & $again.project.originals[0].state
       # the held look at an original delays no data file's hash
       let data = field / "d.sgy"
@@ -176,7 +184,7 @@ proc main*() =
       again.shutdown()
       var third = start(config)
       third.apply Command(kind: ckOpenProject, projectPath: job)
-      doAssert third.settle(third.project.originals.len == 3 and
+      doAssert third.settle(third.project.originals.len == 4 and
         third.project.originals.allIt(it.state == osAsCopied))
       doAssert not third.project.originals[0].confirmed, "read whole again at the next open"
       third.shutdown()
@@ -189,7 +197,7 @@ proc main*() =
       doAssert st.settle(st.inProject and st.projectOpening.len == 0)
       st.importSurvey(survey)
       doAssert st.settle(st.project.survey == srLoaded and st.project.doc.hasStore and
-        not st.project.doc.hasImport)
+        not st.project.doc.hasImport and st.keptWithO)
       let bytes = st.project.doc.store.bytes
       st.flushFiles()
       st.shutdown()
@@ -201,7 +209,7 @@ proc main*() =
       doAssert again.settle(again.inProject and again.project.survey == srLoaded and
         again.said("made again from the copies")), "not made again: " & $again.project.survey &
         " " & again.project.surveyNote
-      doAssert again.surveyLayers == 3, "the survey is not on the map: " & $again.surveyLayers
+      doAssert again.surveyLayers == 4, "the survey is not on the map: " & $again.surveyLayers
       doAssert not again.said("Import the survey again")
       again.flushFiles()
       again.shutdown()
@@ -251,7 +259,7 @@ proc main*() =
       doAssert st.settle(st.inProject and st.projectOpening.len == 0)
       st.importSurvey(survey)
       doAssert st.settle(st.project.survey == srLoaded and st.project.doc.hasStore and
-        not st.project.doc.hasImport)
+        not st.project.doc.hasImport and st.keptWithO)
       st.flushFiles()
       st.shutdown()
       proc grow(path: string) =
@@ -334,7 +342,7 @@ proc main*() =
       doAssert st.settle(st.inProject and st.projectOpening.len == 0)
       st.importSurvey(survey)
       doAssert st.settle(st.project.survey == srLoaded and st.project.doc.hasStore and
-        not st.project.doc.hasImport)
+        not st.project.doc.hasImport and st.keptWithO)
       st.flushFiles()
       st.shutdown()
       var problems: seq[string]
@@ -363,7 +371,7 @@ proc main*() =
       doAssert st.settle(st.inProject and st.projectOpening.len == 0)
       st.importSurvey(survey)
       doAssert st.settle(st.project.survey == srLoaded and st.project.doc.hasStore and
-        not st.project.doc.hasImport)
+        not st.project.doc.hasImport and st.keptWithO)
       st.flushFiles()
       st.shutdown()
       let copyPath = job / "survey" / "files" / "survey.s"
@@ -448,7 +456,7 @@ proc main*() =
         JoinFile(path: s, kind: jkSps), JoinFile(path: r, kind: jkSps),
         JoinFile(path: x, kind: jkSps)])
       doAssert st.settle(st.project.survey == srLoaded and st.project.doc.hasStore and
-        not st.project.doc.hasImport)
+        not st.project.doc.hasImport and st.keptWithO)
       st.flushFiles()
       st.shutdown()
       proc grow(path: string) =
@@ -476,7 +484,7 @@ proc main*() =
       again.shutdown()
       doAssert readFile(files / s.extractFilename) == sBefore, "the first copy was left replaced"
       for f in walkFiles(files / "*"):
-        doAssert f.extractFilename in [s.extractFilename, x.extractFilename],
+        doAssert f.extractFilename in [s.extractFilename, x.extractFilename, "survey.ops"],
           "a file is left: " & f
   echo "tprojectkeep: done"
 

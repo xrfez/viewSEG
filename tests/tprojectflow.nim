@@ -1,5 +1,6 @@
 ## A project in `core`, without a window (docs/project.md), on synthetic
-## SEG-D records and an SPS survey (S, R, X):
+## SEG-D records and an SPS survey (S, R, X; the project makes its O file, a fourth survey
+## file):
 ##
 ## - New project with its data folder: a kill made, the survey imported into
 ##   it (its files copied in, `survey.bin` written), the plot's filters and a
@@ -89,8 +90,10 @@ proc main*() =
         JoinFile(path: survey.x, kind: jkSps)])
       doAssert st.settle(st.joinReport.serial > before and not st.importing)
       doAssert st.joinReport.outcome == joJoined, $st.joinReport.words
-      doAssert st.settle(st.project.survey == srLoaded and st.project.doc.hasStore),
-        "the survey was not kept: " & $st.project.survey & " " & st.project.surveyNote
+      doAssert st.settle(st.project.survey == srLoaded and st.project.doc.hasStore and
+        st.project.doc.survey.len == 4 and not st.oFileRunning),
+        "the survey and its O file were not kept: " & $st.project.survey & " " &
+        st.project.surveyNote
       for p in [survey.s, survey.r, survey.x]:
         doAssert fileExists(job / "survey" / "files" / p.extractFilename), p
       doAssert st.project.doc.survey[0].original.absolute == survey.s
@@ -120,7 +123,8 @@ proc main*() =
       st.apply Command(kind: ckOpenProject, projectPath: job / "project.nif")
       doAssert st.settle(st.inProject and st.project.survey == srLoaded), "the project's survey " &
         "did not come: " & $st.project.survey & " " & st.project.surveyNote
-      doAssert st.surveyLayers == 3, "the survey is not on the map: " & $st.surveyLayers
+      doAssert st.surveyLayers == 4, "the survey and its O file are not on the map: " &
+        $st.surveyLayers
       doAssert st.settings.plot.processing.f3 == 44, "the project's filters are not back"
       doAssert st.settings.displayPresets.anyIt(it.name == "Job look"), "its preset is not back"
       st.showFile(record)
@@ -179,7 +183,7 @@ proc main*() =
       again.apply Command(kind: ckOpenProject, projectPath: job)
       doAssert again.settle(again.inProject and again.project.survey == srLoaded)
       doAssert again.project.originals[1].state == osNotFound and not again.project.offer
-      doAssert again.surveyLayers == 3
+      doAssert again.settle(again.surveyLayers == 4 and not again.oFileRunning)
       # Close project: back to the user's own
       again.apply Command(kind: ckCloseProject)
       doAssert not again.inProject and again.store.home == config / StoreFolder

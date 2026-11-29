@@ -14,12 +14,26 @@
 ##   survey stays X only, nothing is written outside the project, and the project opened again
 ##   makes the O file;
 ## - the project opened again has its O file from its copy and makes none; an X file updated
-##   from its original makes it again; names with spaces and non-ASCII letters work.
+##   from its original makes it again; names with spaces and non-ASCII letters work;
+## - a `survey/made` that is a link to the user's folder: the user's files there stay;
+## - another import while the O job runs: that job stops, and the project ends with the new
+##   import and its own O file; a made O file loaded while the survey is read from
+##   `survey.bin` waits for that read (never cancels it); a new X takes the old O file off the
+##   map at once;
+## - an O file that cannot be made is said once an import (not again at a keep or an open in
+##   the same run); a made file whose load fails does not stop the next one;
+## - a close, or another project opened, while the job writes or waits: nothing is written
+##   into the project left;
+## - a project made from a survey loaded with X and no O makes the O file once.
 ##
 ## Seen to fail: with the trigger left out, "no O file was made"; with the made O counted as
 ## chosen, "the project keeps two O files"; with the keep of the import left out, "the project
 ## keeps no S, R, X after a quit"; with the link check left out, "a file went outside the
-## project".
+## project"; with the link check of the sweep left out, "the user's files behind the link
+## changed"; with the new import not stopping the O job, "the second import is lost"; with the
+## keep of the made O not waiting, "the read was cancelled"; with the old O left on the map,
+## "the O file of one.x is still on the map"; with the failure not remembered, "said 2
+## times"; with the failed load not let go of, "the O file is not made again".
 
 import std/[algorithm, os, sequtils, strutils, tables]
 import parseSEG
@@ -87,6 +101,7 @@ proc reopened(fx: Fixtures; job: string): AppState =
     result.project.survey == srLoaded and result.jobs.active.len == 0)
 
 proc main*() =
+  installSteps() # once: a job of a block before may still be in the hook
   block no_project_no_file:
     withFixtures fx:
       let sv = fx.surveySps()
@@ -184,7 +199,6 @@ proc main*() =
       st.openProject(fx, job)
       st.importAll(sps(one.s, one.r, one.x))
       doAssert st.settle(st.kept(4))
-      installSteps()
       holdStep("Writing")
       st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(two.s, two.r, two.x),
         joinUnits: JoinUnits(survey: suMetres))
@@ -213,7 +227,6 @@ proc main*() =
       st.openProject(fx, job)
       st.importAll(sps(one.s, one.r, one.x))
       doAssert st.settle(st.kept(4))
-      installSteps()
       holdStep("Writing")
       st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(two.s, two.r, two.x),
         joinUnits: JoinUnits(survey: suMetres))
@@ -308,6 +321,225 @@ proc main*() =
         "the O file is older than its X file"
       again.flushFiles()
       again.shutdown()
+
+  block linked_made_folder_keeps_the_users_files:
+    withFixtures fx:
+      let one = fx.surveySpsIn("one", "", "")
+      let job = fx.dir / "Job 9"
+      var st = initAppState()
+      st.openProject(fx, job)
+      createDir(job / "survey")
+      let user = fx.dir / "usersfolder"
+      createDir(user)
+      writeFile(user / "mine.ops", "the user's own O file\n")
+      writeFile(user / "other.ops", "another\n")
+      let before = folder(user)
+      createSymlink(user, job / "survey" / "made")
+      st.importAll(sps(one.s, one.r, one.x))
+      doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
+      doAssert folder(user) == before, "the user's files behind the link changed: " &
+        $toSeq(folder(user).keys)
+      st.shutdown()
+
+  block import_during_the_o_job:
+    withFixtures fx:
+      let one = fx.surveySpsIn("one", "", "")
+      let two = fx.surveySpsIn("two", "", "")
+      let job = fx.dir / "Job 9"
+      var st = initAppState()
+      st.openProject(fx, job)
+      holdStep("Writing")
+      st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(one.s, one.r, one.x),
+        joinUnits: JoinUnits(survey: suMetres))
+      doAssert st.settle(inStep("Writing").len == 1), "the job did not reach the write"
+      let serial = st.joinReport.serial
+      st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(two.s, two.r, one.x),
+        joinUnits: JoinUnits(survey: suMetres))
+      doAssert st.settle(st.joinReport.serial > serial and not st.importing)
+      releaseStep("Writing")
+      let want = @["one.ops", "one.x", "two.r", "two.s"]
+      doAssert st.settle(st.kept(4) and not st.oFileRunning and copies(job) == want and
+        st.layerWith(true)), "the second import is lost: " & $copies(job)
+      doAssert not st.said("Keep the survey in the project was cancelled"), "a keep was cancelled"
+      st.flushFiles()
+      st.shutdown()
+      var again = reopened(fx, job)
+      doAssert again.settle(again.jobs.active.len == 0 and copies(job) == want and
+        again.layerWith(true) and again.project.doc.survey.len == 4), $copies(job)
+      again.shutdown()
+
+  block made_o_waits_for_the_survey_job:
+    withFixtures fx:
+      let one = fx.surveySpsIn("one", "", "")
+      let job = fx.dir / "Job 9"
+      var st = initAppState()
+      st.openProject(fx, job)
+      holdStep("Writing")
+      st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(one.s, one.r, one.x),
+        joinUnits: JoinUnits(survey: suMetres))
+      doAssert st.settle(inStep("Writing").len == 1), "the job did not reach the write"
+      # the survey is read again from survey.bin while the made O file is loaded
+      holdStep("making the survey kept in the project")
+      releaseStep("Writing")
+      doAssert st.settle(inStep("making the survey kept in the project").len == 1 and
+        st.layerWith(true)), "the made O file is not loaded while the survey is read"
+      releaseStep("making the survey kept in the project")
+      doAssert st.settle(st.kept(4) and st.layerWith(true) and "one.ops" in copies(job)),
+        $copies(job)
+      doAssert not st.said("Load the project's survey was cancelled"), "the read was cancelled"
+      st.flushFiles()
+      st.shutdown()
+
+  block new_x_takes_the_old_o_off_the_map:
+    withFixtures fx:
+      let one = fx.surveySpsIn("one", "", "")
+      let two = fx.surveySpsIn("two", "", "")
+      let job = fx.dir / "Job 9"
+      var st = initAppState()
+      st.openProject(fx, job)
+      st.importAll(sps(one.s, one.r, one.x))
+      doAssert st.settle(st.kept(4) and st.layerWith(true))
+      holdStep("Writing")
+      st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: st.dialogFiles(two.x),
+        joinUnits: JoinUnits(survey: suMetres))
+      doAssert st.settle(inStep("Writing").len == 1), "the job did not reach the write"
+      doAssert not st.layerWith(true), "the O file of one.x is still on the map"
+      releaseStep("Writing")
+      doAssert st.settle(st.kept(4) and "two.ops" in copies(job) and st.layerWith(true)),
+        $copies(job)
+      st.flushFiles()
+      st.shutdown()
+
+  block failure_said_once_an_import:
+    withFixtures fx:
+      let one = fx.surveySpsIn("one", "", "")
+      let job = fx.dir / "Job 9"
+      var st = initAppState()
+      st.openProject(fx, job)
+      createDir(job / "survey")
+      let user = fx.dir / "usersfolder"
+      createDir(user)
+      createSymlink(user, job / "survey" / "made")
+      st.importAll(sps(one.s, one.r, one.x))
+      doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
+      doAssert st.times("is a link") == 1, "said " & $st.times("is a link") & " times"
+      # the project closed and opened again in the same run: not tried again by itself
+      st.flushFiles()
+      st.apply Command(kind: ckCloseProject)
+      doAssert st.settle(not st.inProject and st.jobs.active.len == 0)
+      st.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert st.settle(st.inProject and st.project.survey == srLoaded and
+        st.jobs.active.len == 0)
+      doAssert st.times("is a link") == 1, "tried again at the open: said " &
+        $st.times("is a link") & " times"
+      # an import tries again
+      st.importAll(sps(one.s, one.r, one.x))
+      doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
+      doAssert st.times("is a link") == 2, "said " & $st.times("is a link") & " times"
+      st.flushFiles()
+      st.shutdown()
+
+  block made_load_cancelled_tries_again:
+    withFixtures fx:
+      let one = fx.surveySpsIn("one", "", "")
+      let job = fx.dir / "Job 9"
+      var st = initAppState()
+      st.openProject(fx, job)
+      holdStep("Writing")
+      holdStep("looking at one.x")
+      st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(one.s, one.r, one.x),
+        joinUnits: JoinUnits(survey: suMetres))
+      doAssert st.settle(inStep("Writing").len == 1 and inStep("looking at one.x").len == 1)
+      # the X file changes before its original is looked at: an update is offered
+      var f = readSps(one.x)
+      f.relations.setLen f.relations.len - 1
+      f.order.setLen 0
+      doAssert writeSps(f, one.x).len == 0
+      releaseStep("looking at one.x")
+      doAssert st.settle(st.project.originals.anyIt(it.state == osChanged))
+      # the made file's load fails: the file is gone when it is read
+      holdStep("reading the survey file")
+      releaseStep("Writing")
+      doAssert st.settle(inStep("reading the survey file").len == 1),
+        "the made file is not loaded"
+      removeFile(job / "survey" / "made" / "one.ops")
+      releaseStep("reading the survey file")
+      doAssert st.settle(st.jobs.active.len == 0 and not st.oFileRunning)
+      doAssert st.said("Cannot load"), "the load did not fail"
+      st.apply Command(kind: ckUpdateSurvey)
+      doAssert st.settle(st.kept(4) and st.layerWith(true) and "one.ops" in copies(job)),
+        "the O file is not made again: " & $copies(job)
+      st.flushFiles()
+      st.shutdown()
+
+  block close_during_the_job:
+    withFixtures fx:
+      let one = fx.surveySpsIn("one", "", "")
+      let job = fx.dir / "Job 9"
+      var st = initAppState()
+      st.openProject(fx, job)
+      holdStep("Writing")
+      st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(one.s, one.r, one.x),
+        joinUnits: JoinUnits(survey: suMetres))
+      doAssert st.settle(inStep("Writing").len == 1), "the job did not reach the write"
+      let held = inStep("Writing")[0]
+      st.apply Command(kind: ckCloseProject)
+      doAssert st.settle(not st.inProject)
+      releaseStep("Writing")
+      doAssert st.settle(cameBack(held) and st.jobs.active.len == 0)
+      var left: seq[string] = @[]
+      for _, path in walkDir(job / "survey" / "made"): left.add path.extractFilename
+      doAssert left.len == 0, "written into the closed project: " & $left
+      # another project opened while the job runs: the same
+      holdStep("Writing")
+      st.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert st.settle(st.inProject and st.project.survey == srLoaded and
+        inStep("Writing").len == 1), "the job did not reach the write"
+      let again = inStep("Writing")[0]
+      let other = fx.dir / "Job 10"
+      st.apply Command(kind: ckNewProject, projectPath: other, dataFolders: @[fx.dir / "field"])
+      doAssert st.settle(st.inProject and st.project.dir == other)
+      releaseStep("Writing")
+      doAssert st.settle(cameBack(again) and st.jobs.active.len == 0)
+      left.setLen 0
+      for _, path in walkDir(job / "survey" / "made"): left.add path.extractFilename
+      doAssert left.len == 0, "written into the project left: " & $left
+      # closed while the job waits for the survey's copy to be kept
+      let third = fx.dir / "Job 11"
+      st.apply Command(kind: ckNewProject, projectPath: third, dataFolders: @[fx.dir / "field"])
+      doAssert st.settle(st.inProject and st.project.dir == third)
+      holdStep("copying one.x into the project")
+      st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(one.s, one.r, one.x),
+        joinUnits: JoinUnits(survey: suMetres))
+      doAssert st.settle(inStep("copying one.x into the project").len == 1 and
+        st.oFileRunning), "the O job is not waiting"
+      st.apply Command(kind: ckCloseProject)
+      doAssert st.settle(not st.inProject)
+      releaseStep("copying one.x into the project")
+      doAssert st.settle(st.jobs.active.len == 0)
+      left.setLen 0
+      for _, path in walkDir(third / "survey" / "made"): left.add path.extractFilename
+      doAssert left.len == 0, "written into the closed project: " & $left
+      st.shutdown()
+
+  block new_project_from_the_survey_loaded:
+    withFixtures fx:
+      let sv = fx.surveySps()
+      var st = initAppState()
+      st.importAll(sps(sv.s, sv.r, sv.x))
+      doAssert not st.layerWith(true)
+      let job = fx.dir / "Job 9"
+      createDir(fx.dir / "field")
+      st.rememberFilesIn(fx.dir / "config")
+      st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[fx.dir / "field"],
+        useSurvey: true)
+      doAssert st.settle(st.inProject and st.kept(4) and st.layerWith(true) and
+        not st.oFileRunning), "no O file was made: " & $copies(job)
+      doAssert copies(job) == @["survey.ops", "survey.r", "survey.s", "survey.x"], $copies(job)
+      doAssert st.times("Made the project's O file") == 1, "made " &
+        $st.times("Made the project's O file") & " times"
+      st.flushFiles()
+      st.shutdown()
   echo "tautoofile: done"
 
 when isMainModule:

@@ -305,10 +305,11 @@ proc autoOSpec*(name: string; exclusive: seq[string]): JobSpec =
   ## The job `autoOWork` runs as: background, needing the places it may write to itself.
   JobSpec(title: "Make the O file for " & name, lane: jlBackground, exclusive: exclusive)
 
-proc folderProblem(target: string): string =
-  ## Why `target` may not be written: a folder of its way inside the project (its parent and
-  ## that one's) is a link or not a folder, as `ownCopy` looks at the copies' folders; "".
-  for folder in [target.parentDir.parentDir, target.parentDir]:
+proc folderProblem*(folders: openArray[string]): string =
+  ## Why no file may be written in or removed from the last of `folders`, each in the one before
+  ## it inside the project: one of them is a link or not a folder (one not there is none), as
+  ## `ownCopy` looks at the copies' folders; "" when none is.
+  for folder in folders:
     var kind = pcDir
     var there = true
     try:
@@ -342,7 +343,7 @@ proc autoOWork*(gs: seq[ptr SurveyGeometry]; sink: ptr AutoOSinkObj): JobWork =
           for target in sink.targets:
             if sink.kind == aoMemory:
               ctx.checkCancelled()
-              var why = folderProblem(target)
+              var why = folderProblem([target.parentDir.parentDir, target.parentDir])
               for x in sink.sources:
                 try:
                   if why.len == 0 and fs.fileExists(target) and fs.sameFile(x, target):
