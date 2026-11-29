@@ -2555,6 +2555,7 @@ proc sayProfileChange(state: var AppState; now: MonoTime; force: bool) =
       (if state.profileNoteFile.len > 0: " (from " & state.profileNoteFile & ")" else: ""))
 
 proc persist*(state: var AppState; now = getMonoTime()) =
+  ## (A project document refused as too large is not made again for the same revision.)
   ## Hands what is due to the disk thread: what was logged since the last
   ## call, and the settings and the arrangement once `SaveDelay` has passed
   ## since they last changed. Call it once per frame, after the frame's
@@ -2571,6 +2572,7 @@ proc persist*(state: var AppState; now = getMonoTime()) =
     state.saveArrangement()
   if state.project.docRev != state.project.savedRev and
       now - state.project.changedAt >= SaveDelay and
+      state.project.refusedRev != state.project.docRev and
       not state.saves[sdProject].held(state.project.docRev, now):
     state.saveProject()
   state.saveMemory(now, force = false)

@@ -16,7 +16,7 @@
 import std/[monotimes, os, strutils, times]
 when defined(posix):
   import std/posix
-import viewSEG/core/[inbox, layouts, project, settings]
+import viewSEG/core/[inbox, layouts, nif, project, settings]
 import viewSEG/core/state {.all.}
 import utils/[faultyfs, fixtures, steps, waiting]
 
@@ -62,6 +62,7 @@ proc main*() =
     var stE = settingsState(fx.dir / "cfgE")
     var stF = settingsState(fx.dir / "cfgF")
     var stG = settingsState(fx.dir / "cfgG")
+    var stH = settingsState(fx.dir / "cfgH")
     install()
 
     block settingsRetry:
@@ -75,16 +76,16 @@ proc main*() =
       doAssert st.said("Could not save the settings") == 1
       doAssert st.needsSave(sdSettings), "the settings need no save after the failure"
       # a newer change is not held for the retry time
-      let tries = calls(foWrite, cfg / "settings.nif.")
+      let tries = calls(foWrite, cfg)
       st.apply Command(kind: ckTheme, theme: "second")
       let at = getMonoTime()
       st.pump(sdSettings, at + initDuration(seconds = 2))
-      doAssert calls(foWrite, cfg / "settings.nif.") == tries + 1, "the newer change waited"
+      doAssert calls(foWrite, cfg) == tries + 1, "the newer change waited"
       # 30 simulated seconds of failing
       resetCounts()
       for k in 5 .. 34:
         st.pump(sdSettings, base + initDuration(seconds = k))
-      let attempts = calls(foWrite, cfg / "settings.nif.")
+      let attempts = calls(foWrite, cfg)
       doAssert attempts in 2 .. 4, "a retry storm: " & $attempts & " writes in 30 s"
       doAssert st.said("Could not save the settings") == 1, "the warning was repeated"
       doAssert st.needsSave(sdSettings)
@@ -179,7 +180,7 @@ proc main*() =
       doAssert st.said("Could not save the settings") == 1
       releaseAll()
       createDir(cfg)
-      fault(cfg / "settings.nif", fkFail, {foWrite}) # the move fails: another cause
+      fault(cfg / "settings.nif", fkFail, {foOpen}) # the temporary cannot be made: another cause
       st.pump(sdSettings, base + initDuration(seconds = 13))
       doAssert st.said("Could not save the settings") == 2, "a changed cause was not said"
       st.pump(sdSettings, base + initDuration(seconds = 24))
@@ -201,10 +202,12 @@ proc main*() =
         st.pump(sdSettings, base + initDuration(seconds = 2))
         st.apply Command(kind: ckTheme, theme: "r2")
         fault(cfg, fkHang, {foWrite})
-        st.persist(base + initDuration(seconds = 4))
+        let at2 = getMonoTime()
+        st.persist(at2 + initDuration(seconds = 2))
         doAssert waitUntil(hung() > 0), "the second save did not start"
         st.apply Command(kind: ckTheme, theme: "r3")
-        st.persist(base + initDuration(seconds = 6))
+        let at3 = getMonoTime()
+        st.persist(at3 + initDuration(seconds = 2))
         let serial = st.saveSerial(sdSettings)
         # the second save's failure arrives (the disk thread is held in it)
         st.mailbox.post Msg(kind: mkSaved, outcomeDoc: sdSettings, outcomeRev: 2,
@@ -243,9 +246,40 @@ proc main*() =
       discard st.drainInbox()
       doAssert not st.needsSave(sdProject), "A's failure was taken for B's"
       st.apply Command(kind: ckProjectFolder, folderAction: faAdd, folderPath: extra)
-      st.pump(sdProject, base + initDuration(seconds = 4))
+      let at = getMonoTime()
+      st.pump(sdProject, at + initDuration(seconds = 2))
       doAssert not st.needsSave(sdProject)
       doAssert st.said("after an earlier failure") == 0, "B's first save said it recovered"
+      discard st.shutdown()
+    block tooLarge:
+      # a project document over the size limit is not handed over: no save is counted as
+      # handed, the document stays marked as needing one, the refusal is said once (not
+      # again each frame), and it is written once it fits
+      let field = fx.dir / "fieldH"
+      createDir(field)
+      template st: untyped = stH
+      let job = fx.dir / "JobH"
+      st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
+      doAssert st.settle(st.inProject)
+      st.flushFiles()
+      let serial = st.saveSerial(sdProject)
+      # (the document is made too large by hand: the state's own field)
+      let doc = cast[ptr ProjectState](addr st.project)
+      let name = doc.doc.name
+      doc.doc.name = "x".repeat(MaxNifBytes + 1)
+      st.projectChanged()
+      let base = getMonoTime()
+      for k in 2 .. 6:
+        st.persist(base + initDuration(seconds = k))
+      doAssert st.said("could not be opened again") == 1, "the refusal was not said once"
+      doAssert st.needsSave(sdProject), "a refused document counts as saved"
+      doAssert not st.savePending(sdProject), "a refused document counts as handed over"
+      doAssert st.saveSerial(sdProject) == serial
+      doc.doc.name = name
+      st.projectChanged()
+      st.pump(sdProject, getMonoTime() + initDuration(seconds = 2))
+      doAssert not st.needsSave(sdProject)
+      doAssert name in readFile(documentOf(job))
       discard st.shutdown()
   echo "tsavefail: ok"
 
