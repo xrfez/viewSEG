@@ -139,9 +139,10 @@ proc packBitsDecode*(src: openArray[byte], dst: var openArray[byte],
       if count > src.len - ip:
         result = coMalformed
         break
+      # `pos <= dst.len` always, so `fit` is in 0 .. count, and `ip + count <= src.len`.
       let fit = min(count, dst.len - pos)
-      for k in 0 ..< fit:
-        dst[pos + k] = src[ip + k]
+      if fit > 0:
+        copyMem(addr dst[pos], addr src[ip], fit)
       ip += count
       pos += fit
       if fit < count:
@@ -155,8 +156,12 @@ proc packBitsDecode*(src: openArray[byte], dst: var openArray[byte],
       let v = src[ip]
       inc ip
       let fit = min(count, dst.len - pos)
-      for k in 0 ..< fit:
-        dst[pos + k] = v
+      if fit > 0:
+        # `fit` bytes from `dst[pos]` are inside `dst`; a plain loop on the
+        # pointer is a memset to the C compiler, with no check per byte.
+        let d = cast[ptr UncheckedArray[byte]](addr dst[pos])
+        for k in 0 ..< fit:
+          d[k] = v
       pos += fit
       if fit < count:
         result = coTooLong
