@@ -22,6 +22,8 @@
 ## - a piece is sent once: lists that hold pieces already delivered (or waiting) read nothing
 ##   more, unless the caller names them as lost; a key twice in a list is read once; the
 ##   identity look is rare (counted stats) and a piece outside the picture costs none;
+## - a file rewritten right after a look is reported changed within the recheck time
+##   although no later list comes;
 ## - stop ends the thread after the piece in hand, not the list;
 ## - an abandoned reader's object is freed by `sweepStragglers` once its thread ended;
 ## - 100 starts and stops leave no thread and no descriptor (Linux);
@@ -481,6 +483,28 @@ proc main*() =
     doAssert r.waiting < 24
     release(path)
 
+  block change_within_the_recheck:
+    # a file rewritten in place right after a look: pieces of the new bytes are delivered
+    # before the skipped look is due, which then reports the change with no later want
+    let path = save("cw.tif", 1300, 700)
+    let r = newUnderlayReader(recheck = initDuration(milliseconds = 300))
+    let old = fileOf(path)
+    doAssert r.want(1, old, 0, 1, [key(0, 0)])
+    doAssert r.drain(1).len == 1
+    let made = pictureSpec(1300, 700).build
+    var data = made.data
+    data[made.blockAt[0][5] + 10] = data[made.blockAt[0][5] + 10] xor 0xFF
+    data.add 0'u8
+    writeFile(path, cast[string](data))
+    doAssert r.want(1, old, 0, 2, [key(1, 0), key(2, 0)])
+    var got: seq[PieceReply] = @[]
+    let until = getMonoTime() + initDuration(seconds = 5)
+    while getMonoTime() < until and not (got.len > 0 and got[^1].kind == rkChanged):
+      discard r.take(got)
+      sleep Step
+    doAssert got.len > 0 and got[^1].kind == rkChanged, "the change was never reported"
+    doAssert r.settle(300).len == 0
+
   block eight_pictures:
     let r = newUnderlayReader()
     var paths: seq[string] = @[]
@@ -521,6 +545,7 @@ proc main*() =
   doAssert uiCalls().len == 0, "file calls on the UI thread: " & $uiCalls()
   releaseAll()
   until(fdCount() <= fdStart, 5000)
+  doAssert sweepStragglers() == 0
   removeDir(dir)
   echo "tunderlayreader: ok"
 

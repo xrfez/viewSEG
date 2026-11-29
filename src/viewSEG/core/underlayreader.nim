@@ -38,9 +38,27 @@
 ## **A picture that changed or cannot be read.** The reader `stat`s the file when it first
 ## serves a picture, again before the first piece of a new list once `recheck` (default
 ## one second) has passed since the last look (a pan makes a list every frame), and again
-## when a piece comes back damaged or a piece of the picture is empty. A file replaced
-## by one of the same size and time is not noticed, and a change within `recheck` is
-## noticed by a damaged piece or at the next look. A size or modification time other than the
+## when a piece comes back damaged or a piece of the picture is empty. A look skipped for
+## `recheck` is owed: it is made before the first piece served once `recheck` has passed,
+## also within one list, and when the reader has nothing to do it waits for the time it
+## is due and makes it, so a change is reported although no later `want` comes. A reader
+## makes at most one look at the open and one more for each `recheck` it is working or
+## waiting for a picture. A file replaced by one of the same size and time is not noticed;
+## pieces delivered before the report may be of the new file, so on `rkChanged` the caller
+## throws away every piece of that picture.
+##
+## **What the caller does.**
+## - Keep every `rkPiece`, whatever its `gen`: a reply taken after a newer `want` carries
+##   the older generation, and its key counts as sent. A caller that must discard one
+##   names the key in `again` in its next `want`.
+## - Name a lost piece in `again` once, in the next `want` after losing it, not in every
+##   `want`.
+## - A damaged piece counts as sent. A retry is `again`, and it reads all the blocks of the
+##   piece again, so the caller limits its retries.
+## - After `drop`, or a `want` for the picture with another path, size or time, every piece
+##   is read again.
+## - Width 0 means nothing there, and counts as sent.
+## - On `rkChanged` throw away every piece of that picture, not only later ones. A size or modification time other than the
 ## one `want` gave (`PictureFile`) is one `rkChanged` reply; a file that is gone or cannot
 ## be opened or parsed is one `rkUnreadable` reply. Its handle is closed, and no more
 ## pieces are read for it until the caller drops it, or wants it with another path, size
@@ -82,7 +100,7 @@
 ## the rate limit are covered by tests.
 
 import std/[hashes, locks, monotimes, os, sets, times]
-import ./[filesystem, threads, tiffpixels, tiffread, underlays, underlaytiles]
+import ./[filesystem, threads, timedwait, tiffpixels, tiffread, underlays, underlaytiles]
 
 const
   DefaultWaiting* = 64
@@ -162,6 +180,8 @@ type
     ## A picture on the reader thread.
     id, epoch, checked: int
     checkedAt: MonoTime
+    owed: bool ## a look at the file was skipped (see `recheck`) and is still to be made
+    file: PictureFile
     f: File
     path: string
     tf: TiffFile
@@ -256,6 +276,9 @@ proc closePic(o: var OpenPic) =
   o.tf = TiffFile()
   o.bufs.reset()
 
+proc ceilMs(d: Duration): int =
+  int(clamp((d.inNanoseconds + 999_999) div 1_000_000, 0, int64(int32.high)))
+
 proc resplit(opened: var seq[OpenPic]) =
   ## Shares the decoded-block budget evenly among the open pictures.
   if opened.len > 0:
@@ -271,19 +294,19 @@ proc closeOpen(opened: var seq[OpenPic]; id: int) =
       resplit(opened)
       return
 
-proc lookAt(job: Job; why: var string): Outcome =
+proc lookAt(file: PictureFile; why: var string): Outcome =
   ## Whether the file is the one that was opened.
-  let name = nameOf(job.file.path)
+  let name = nameOf(file.path)
   try:
-    let info = fs.getFileInfo(job.file.path)
+    let info = fs.getFileInfo(file.path)
     if info.kind in {pcDir, pcLinkToDir}:
       why = name & " is a folder, not a picture file."
       result = oUnreadable
-    elif info.size != job.file.size or info.lastWriteTime != job.file.modified:
+    elif info.size != file.size or info.lastWriteTime != file.modified:
       why = name & " has changed since it was opened."
       result = oChanged
   except OSError:
-    if fs.fileExists(job.file.path):
+    if fs.fileExists(file.path):
       why = name & " cannot be looked at."
     else:
       why = name & " is not found."
@@ -295,8 +318,8 @@ proc lookAt(job: Job; why: var string): Outcome =
 proc openPicture(job: Job; pic: var OpenPic; why: var string): Outcome =
   ## Opens the file and its structure on this thread.
   pic = OpenPic(id: job.id, epoch: job.epoch, checked: job.ver, checkedAt: getMonoTime(),
-    path: job.file.path)
-  result = lookAt(job, why)
+    file: job.file, path: job.file.path)
+  result = lookAt(job.file, why)
   if result != oOk:
     return
   let name = nameOf(job.file.path)
@@ -382,15 +405,18 @@ proc serve(d: ptr ReaderObj; opened: var seq[OpenPic]; job: Job) =
       resplit(opened)
     else:
       closePic(pic)
-  elif opened[at].checked != job.ver and
-      getMonoTime() - opened[at].checkedAt >= d.recheck:
-    opened[at].checked = job.ver
-    opened[at].checkedAt = getMonoTime()
-    outcome = lookAt(job, why)
+  elif opened[at].checked != job.ver or opened[at].owed:
+    if getMonoTime() - opened[at].checkedAt >= d.recheck:
+      opened[at].checked = job.ver
+      opened[at].checkedAt = getMonoTime()
+      opened[at].owed = false
+      outcome = lookAt(job.file, why)
+    else:
+      opened[at].owed = true # made once `recheck` has passed, at the latest when idle
   if outcome == oOk:
     var reply = readOne(opened[at], job)
     if reply.damaged > 0 or (reply.width > 0 and reply.rgba.len == 0):
-      outcome = lookAt(job, why) # a block that cannot be read: has the file gone or changed?
+      outcome = lookAt(job.file, why) # a block that cannot be read: has the file gone or changed?
     if outcome == oOk:
       d.deliver(job, reply)
   if outcome != oOk:
@@ -405,6 +431,7 @@ proc run(d: ptr ReaderObj) {.thread.} =
       var job = Job()
       var have, stop = false
       var stale: seq[int] = @[]
+      var owing: seq[int] = @[] # pictures whose skipped look is now due
       withLock d.lock:
         while true:
           stop = d.quit
@@ -420,11 +447,40 @@ proc run(d: ptr ReaderObj) {.thread.} =
             d.readId = job.id
             d.readSince = getMonoTime()
             break
-          wait(d.wake, d.lock)
+          # idle: a look that was skipped is made when due (a change within `recheck` of the
+          # last look must not go unreported when no later list comes)
+          let now = getMonoTime()
+          var soon = initDuration(days = 1)
+          owing.setLen 0
+          for i in 0 ..< opened.len:
+            if opened[i].owed:
+              let left = opened[i].checkedAt + d.recheck - now
+              if left <= DurationZero:
+                owing.add opened[i].id
+              else:
+                soon = min(soon, left)
+          if owing.len > 0:
+            break
+          if soon < initDuration(days = 1):
+            waitFor(d.wake, d.lock, ceilMs(soon))
+          else:
+            wait(d.wake, d.lock)
       for id in stale:
         closeOpen(opened, id)
       if stop:
         break
+      for id in owing:
+        for i in 0 ..< opened.len:
+          if opened[i].id == id:
+            var why = ""
+            opened[i].owed = false
+            opened[i].checkedAt = getMonoTime()
+            let outcome = lookAt(opened[i].file, why)
+            if outcome != oOk:
+              let job = Job(id: id, epoch: opened[i].epoch)
+              closeOpen(opened, id)
+              d.fail(job, if outcome == oChanged: rkChanged else: rkUnreadable, why)
+            break
       if have:
         try:
           d.serve(opened, job)
