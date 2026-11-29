@@ -52,6 +52,22 @@ const
   Wkt = "PROJCS[\"Invented\",GEOGCS[\"G\",DATUM[\"D\",SPHEROID[\"S\",6378137,298.25]]," &
     "PRIMEM[\"Greenwich\",0],UNIT[\"degree\",0.0174532925199433]],PROJECTION[\"X\"]]"
 
+proc place(name: string, matrix, scale, tiepoints: openArray[float64],
+    rasterType = rtArea, width = 100, height = 100): PositionOutcome =
+  ## `positionFromTags` with a picture size.
+  positionFromTags(name, matrix, scale, tiepoints, rasterType, width, height)
+
+proc cannotRaise() {.raises: [].} =
+  ## Compiles only if none of the readers can raise.
+  let t = GeoTags()
+  discard readGeoKeys("a", t.keyDirectory, t.keyDoubles, t.keyAscii)
+  discard crsFromKeys("a", GeoKeys())
+  discard positionFromTags("a", [], [], [], rtArea, 1, 1)
+  discard positionFromWorldFile("a", "")
+  discard parseWorldFile("")
+  discard parsePrj("")
+  discard georeference("a", 1, 1, t)
+
 proc refused(o: PositionOutcome, part: string) =
   doAssert o.state == pRefused, "should be refused: " & part
   doAssert part in o.problem, o.problem
@@ -61,24 +77,24 @@ proc main*() =
 
   block position_scale_tiepoint:
     # north-up: the scale's y is positive, so y falls as the row grows
-    let p = positionFromTags(nm, [], [10.0, 20.0, 0.0], [0.0, 0.0, 0.0, 500000.0, 4000000.0, 0.0])
+    let p = place(nm, [], [10.0, 20.0, 0.0], [0.0, 0.0, 0.0, 500000.0, 4000000.0, 0.0])
     doAssert p.state == pFound and p.source == psScaleTiepoint
     doAssert p.affine == Affine(a: 10.0, b: 0.0, c: 500000.0, d: 0.0, e: -20.0, f: 4000000.0)
     doAssert p.affine.apply(3, 2) == (500030.0, 3999960.0)
     # a tiepoint inside the picture
-    let q = positionFromTags(nm, [], [2.0, 2.0, 0.0], [5.0, 4.0, 0.0, 100.0, 200.0, 0.0])
+    let q = place(nm, [], [2.0, 2.0, 0.0], [5.0, 4.0, 0.0, 100.0, 200.0, 0.0])
     doAssert q.affine.c == 90.0 and q.affine.f == 208.0
     doAssert q.affine.apply(5, 4) == (100.0, 200.0)
 
   block point_shift:
-    let area = positionFromTags(nm, [], [10.0, 20.0, 0.0], [0.0, 0.0, 0.0, 100.0, 200.0, 0.0])
-    let pt = positionFromTags(nm, [], [10.0, 20.0, 0.0], [0.0, 0.0, 0.0, 100.0, 200.0, 0.0],
+    let area = place(nm, [], [10.0, 20.0, 0.0], [0.0, 0.0, 0.0, 100.0, 200.0, 0.0])
+    let pt = place(nm, [], [10.0, 20.0, 0.0], [0.0, 0.0, 0.0, 100.0, 200.0, 0.0],
       rtPoint)
     doAssert area.affine.c == 100.0 and area.affine.f == 200.0
     doAssert pt.affine.c == 95.0 and pt.affine.f == 210.0 # half a pixel back
     # and a matrix, with a rotation term
     let m = @[2.0, 1.0, 0, 100, 0.5, -3.0, 0, 200, 0, 0, 0, 0, 0, 0, 0, 1]
-    let mp = positionFromTags(nm, m, [], [], rtPoint)
+    let mp = place(nm, m, [], [], rtPoint)
     doAssert near(mp.affine.c, 100 - 1.5) and near(mp.affine.f, 200 - (0.5 - 3.0) / 2)
 
   block matrix_rotated:
@@ -86,7 +102,7 @@ proc main*() =
     let (cs, sn) = (cos(th), sin(th))
     let m = @[2 * cs, -2 * sn, 0.0, 1000.0, 2 * sn, 2 * cs, 0.0, 2000.0,
       0.0, 0.0, 1.0, 5.0, 0.0, 0.0, 0.0, 1.0] # a z column is ignored
-    let p = positionFromTags(nm, m, [1.0, 1.0, 1.0], [])
+    let p = place(nm, m, [1.0, 1.0, 1.0], [])
     doAssert p.state == pFound and p.source == psMatrix
     for (col, row) in [(0.0, 0.0), (100.0, 0.0), (0.0, 50.0), (100.0, 50.0)]:
       let got = p.affine.apply(col, row)
@@ -95,78 +111,92 @@ proc main*() =
 
   block several_tiepoints:
     let tie = [0.0, 0.0, 0, 100, 200, 0, 9, 9, 0, 1, 1, 0]
-    let p = positionFromTags(nm, [], [1.0, 1.0, 0.0], tie)
+    let p = place(nm, [], [1.0, 1.0, 0.0], tie)
     doAssert p.state == pFound and p.affine.c == 100.0
     doAssert p.notes.len == 1 and "2 tiepoints" in p.notes[0]
-    let g = positionFromTags(nm, [], [], tie)
+    let g = place(nm, [], [], tie)
     g.refused "ortho.tif is placed by 2 control points, which viewSEG does not use yet."
-    positionFromTags(nm, [], [], tie[0 .. 5]).refused "a tiepoint but no pixel scale"
-    positionFromTags(nm, [], [1.0, 1.0, 0.0], []).refused "a pixel scale but no tiepoint"
-    positionFromTags(nm, [], [1.0, 1.0], tie[0 .. 5]).refused "pixel scale of 2 values"
-    positionFromTags(nm, [], [1.0, 1.0, 0.0], tie[0 .. 6]).refused "not a multiple of 6"
+    place(nm, [], [], tie[0 .. 5]).refused "a tiepoint but no pixel scale"
+    place(nm, [], [1.0, 1.0, 0.0], []).refused "a pixel scale but no tiepoint"
+    place(nm, [], [1.0, 1.0], tie[0 .. 5]).refused "pixel scale of 2 values"
+    place(nm, [], [1.0, 1.0, 0.0], tie[0 .. 6]).refused "not a multiple of 6"
     let big = newSeq[float64](6 * 4096 + 6)
-    positionFromTags(nm, [], [1.0, 1.0, 0.0], big).refused "tiepoint values"
+    place(nm, [], [1.0, 1.0, 0.0], big).refused "tiepoint values"
 
   block both_position_tags:
     let m = @[10.0, 0, 0, 100, 0, -20.0, 0, 200, 0, 0, 0, 0, 0, 0, 0, 1]
     let tie = [0.0, 0.0, 0.0, 100.0, 200.0, 0.0]
-    let agree = positionFromTags(nm, m, [10.0, 20.0, 0.0], tie, rtArea, 100, 50)
+    let agree = place(nm, m, [10.0, 20.0, 0.0], tie, rtArea, 100, 50)
     doAssert agree.state == pFound and agree.source == psMatrix
     # a tiepoint 50 map units away at a 10 by 20 pixel: more than a pixel
     let far = [0.0, 0.0, 0.0, 150.0, 200.0, 0.0]
-    positionFromTags(nm, m, [10.0, 20.0, 0.0], far, rtArea, 100, 50).refused(
+    place(nm, m, [10.0, 20.0, 0.0], far, rtArea, 100, 50).refused(
       "ortho.tif states its position twice (a transformation and a pixel scale with a " &
       "tiepoint) and the two disagree: viewSEG cannot place it.")
     # a different pixel size, with the same origin, differs at the far corner
-    positionFromTags(nm, m, [1.0, 1.0, 0.0], tie, rtArea, 1000, 1000).refused "twice"
+    place(nm, m, [1.0, 1.0, 0.0], tie, rtArea, 1000, 1000).refused "twice"
     # a scale and tiepoint that cannot be used do not stop the matrix
-    doAssert positionFromTags(nm, m, [NaN, 1.0, 0.0], tie).state == pFound
-    doAssert positionFromTags(nm, m, [10.0, 20.0, 0.0], tie[0 .. 2]).state == pFound
+    doAssert place(nm, m, [NaN, 1.0, 0.0], tie).state == pFound
+    doAssert place(nm, m, [10.0, 20.0, 0.0], tie[0 .. 2]).state == pFound
     doAssert georeference(nm, 100, 50, tags(matrix = m, scale = @[10.0, 20.0, 0.0],
       tie = @[0.0, 0.0, 0.0, 100.0, 200.0, 0.0])).ok
 
   block unused_numbers:
     # the z column, the scale's z, K, Z and the later tiepoints are not used
     var m = @[10.0, 0, NaN, 100, 0, -20.0, Inf, 200, NaN, NaN, NaN, Inf, 0, 0, 0, 1]
-    doAssert positionFromTags(nm, m, [], []).state == pFound
+    doAssert place(nm, m, [], []).state == pFound
     let tie = [0.0, 0.0, NaN, 100.0, 200.0, Inf, NaN, NaN, NaN, NaN, NaN, NaN]
-    let p = positionFromTags(nm, [], [10.0, 20.0, NaN], tie)
+    let p = place(nm, [], [10.0, 20.0, NaN], tie)
     doAssert p.state == pFound and p.affine.c == 100.0
     # a number that is used still refuses
-    positionFromTags(nm, [], [10.0, 20.0, 0.0], [NaN, 0.0, 0.0, 1.0, 1.0, 0.0]).refused "not finite"
+    place(nm, [], [10.0, 20.0, 0.0], [NaN, 0.0, 0.0, 1.0, 1.0, 0.0]).refused "not finite"
     m[3] = NaN
-    positionFromTags(nm, m, [], []).refused "not finite"
+    place(nm, m, [], []).refused "not finite"
     # a pixel whose inverse overflows
-    positionFromTags(nm, [], [1e-160, 1e-160, 0.0], [0.0, 0.0, 0.0, 1.0, 1.0,
+    place(nm, [], [1e-160, 1e-160, 0.0], [0.0, 0.0, 0.0, 1.0, 1.0,
         0.0]).refused "no area"
     doAssert not Affine(a: 1e-160, e: -1e-160).isUsable
     doAssert Affine(a: 1e-3, e: -1e-3, c: 5, f: 5).isUsable
 
+  block sizes:
+    cannotRaise()
+    let mat = @[10.0, 0, 0, 100, 0, -20.0, 0, 200, 0, 0, 0, 0, 0, 0, 0, 1]
+    for (w, h) in [(0, 5), (5, 0), (-1, -1)]:
+      let g = georeference(nm, w, h, tags(matrix = mat))
+      doAssert not g.ok and g.problem == "ortho.tif has no size: viewSEG cannot place it."
+      positionFromTags(nm, mat, [], [], rtArea, w, h).refused "has no size"
+    # a pixel of 10 against 10.5 at the same origin: 5000 apart at the far corner
+    let m2 = @[10.0, 0, 0, 0, 0, -10.0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+    positionFromTags(nm, m2, [10.5, 10.5, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0], rtArea, 10000,
+      10000).refused "states its position twice"
+    doAssert positionFromTags(nm, m2, [10.0, 10.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+      rtArea, 10000, 10000).state == pFound
+
   block bad_tags:
-    doAssert positionFromTags(nm, [], [], []).state == pNone
+    doAssert place(nm, [], [], []).state == pNone
     var m = @[1.0, 0, 0, 0, 0, -1.0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
-    doAssert positionFromTags(nm, m, [], []).state == pFound
-    positionFromTags(nm, m[0 .. 14], [], []).refused "15 values instead of 16"
+    doAssert place(nm, m, [], []).state == pFound
+    place(nm, m[0 .. 14], [], []).refused "15 values instead of 16"
     m[15] = 2.0
-    positionFromTags(nm, m, [], []).refused "last row is not 0 0 0 1"
+    place(nm, m, [], []).refused "last row is not 0 0 0 1"
     m[15] = 1.0
     m[12] = 0.5
-    positionFromTags(nm, m, [], []).refused "last row"
+    place(nm, m, [], []).refused "last row"
     m[12] = 0.0
     m[0] = NaN
-    positionFromTags(nm, m, [], []).refused "not finite"
+    place(nm, m, [], []).refused "not finite"
     m[0] = Inf
-    positionFromTags(nm, m, [], []).refused "not finite"
+    place(nm, m, [], []).refused "not finite"
     m[0] = 0.0 # a = 0 and b = 0: no area
-    positionFromTags(nm, m, [], []).refused "no area"
+    place(nm, m, [], []).refused "no area"
     m[0] = 1.0
     m[1] = 1.0
     m[4] = 1.0
     m[5] = 1.0 # a*e - b*d = 0
-    positionFromTags(nm, m, [], []).refused "no area"
-    positionFromTags(nm, [], [0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0, 1.0, 0.0]).refused "no area"
-    positionFromTags(nm, [], [1.0, NaN, 0.0], [0.0, 0.0, 0.0, 1.0, 1.0, 0.0]).refused "not finite"
-    positionFromTags(nm, [], [1e200, 1e200, 0.0], [0.0, 0.0, 0.0, 1.0, 1.0, 0.0]).refused "no area"
+    place(nm, m, [], []).refused "no area"
+    place(nm, [], [0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0, 1.0, 0.0]).refused "no area"
+    place(nm, [], [1.0, NaN, 0.0], [0.0, 0.0, 0.0, 1.0, 1.0, 0.0]).refused "not finite"
+    place(nm, [], [1e200, 1e200, 0.0], [0.0, 0.0, 0.0, 1.0, 1.0, 0.0]).refused "no area"
 
   block world_file:
     let w = positionFromWorldFile(nm, "2.0\n0.0\n0.0\n-2.0\n100.0\n200.0\n")
@@ -194,6 +224,20 @@ proc main*() =
         "1\n0\n0\n-1\n5\n6\n7\nrubbish\n\n"]:
       let o = positionFromWorldFile(nm, ok)
       doAssert o.state == pFound and o.affine == plain, ok
+    doAssert positionFromWorldFile(nm, "1\n0\n0\n-1\n5\n6\n").notes.len == 0
+    doAssert positionFromWorldFile(nm, "\n1\n0\n0\n-1\n5\n6\n\n\n").notes.len == 0
+    let nb = positionFromWorldFile(nm, "1\n\n0\n0\n-1\n5\n6\n")
+    doAssert nb.notes == @["ortho.tif: its world file has blank lines between its numbers; " &
+      "they were skipped."]
+    let ne = positionFromWorldFile(nm, "1\n0\n0\n-1\n5\n6\n7\n")
+    doAssert ne.notes == @["ortho.tif: its world file has lines after the sixth number; " &
+      "they were ignored."]
+    let gw = georeference(nm, 1, 1, tags(), some("1\n0\n\n0\n-1\n5\n6\n7\n"))
+    doAssert gw.ok and gw.facts.notes.len == 2
+    # tags that win do not carry the world file's notes
+    let mw = @[1.0, 0, 0, 10, 0, -1.0, 0, 20, 0, 0, 0, 0, 0, 0, 0, 1]
+    doAssert georeference(nm, 1, 1, tags(matrix = mw), some(
+        "1\n\n0\n0\n-1\n10.5\n19.5\n")).facts.notes.len == 0
     # the decimal comma stays refused, also after the sixth line's turn
     positionFromWorldFile(nm, "1\n0\n0\n-1\n5,5\n6\n").refused "line 5"
     # the sidecar names
@@ -281,6 +325,21 @@ proc main*() =
     g = georeference(nm, 1, 1, tags(matrix = mat,
       dir = keyDir([inPlace(1024, 1), inPlace(9000, 1), inPlace(9000, 2)])))
     doAssert g.ok and "key 9000 twice" in g.facts.notes[0]
+    # a user-defined projection on a geographic base is not the base's code
+    for model in [-1, 0, 32767]:
+      let m = if model < 0: newSeq[array[4, uint16]]() else: @[inPlace(1024, uint16(model))]
+      for extra in [@[inPlace(3072, 32767)], @[inPlace(3072, 32767), inPlace(3074, 32767)],
+          @[inPlace(3074, 32767)], @[inPlace(3075, 1)], @[inPlace(3072, 40000)]]:
+        g = georeference(nm, 1, 1, tags(matrix = mat,
+          dir = keyDir(m & @[inPlace(2048, 4267)] & extra)))
+        doAssert g.ok and g.facts.crs.isNone and g.facts.crsFrom == csNone,
+          $model & $extra
+        doAssert g.facts.notes.len >= 1
+        doAssert g.facts.notes.join(" ").contains("4267"), g.facts.notes.join(" ")
+      # 3072 = 0 and no projection keys: the geographic code stands
+      g = georeference(nm, 1, 1, tags(matrix = mat,
+        dir = keyDir(m & @[inPlace(2048, 4267), inPlace(3072, 0)])))
+      doAssert g.facts.crs.get.def.code == "EPSG:4267"
     # no model type: a lone code is used, with a note; two codes, or none, state nothing
     for model in [-1, 0, 32767]:
       let m = if model < 0: newSeq[array[4, uint16]]() else: @[inPlace(1024, uint16(model))]
@@ -336,6 +395,11 @@ proc main*() =
     g = georeference(nm, 1, 1, tags(matrix = mat), prjText = some("PROJCS[\"a\x01b\"]"))
     doAssert g.ok and g.facts.crs.isNone and "control character" in g.facts.notes[0]
     doAssert wktTextProblem("a\tb\r\n").len == 0 and wktTextProblem("a\0b").len > 0
+    # control characters in what the header said become spaces
+    let ctlsay = "UTM\tzone\n9\x01|"
+    g = georeference(nm, 1, 1, tags(matrix = mat, ascii = ctlsay, dir = keyDir([
+      inText(1026, uint16(ctlsay.len), 0)])))
+    doAssert g.facts.said == "UTM zone 9 "
     # a long text is cut before a UTF-8 character, never inside it
     let wide = "é".repeat(60) # 120 bytes
     g = georeference(nm, 1, 1, tags(matrix = mat, ascii = wide & "|", dir = keyDir([
@@ -389,6 +453,13 @@ proc main*() =
         dir = keyDir([inPlace(1024, 1), inPlace(3072, 32614), bad])))
       doAssert g.ok and g.facts.crs.get.def.code == "EPSG:32614" and
         g.facts.notes.len == 1 and "the key is not used" in g.facts.notes[0], $bad
+    # thousands of faulty keys give eight notes and one count
+    var many: seq[array[4, uint16]] = @[]
+    for i in 0 ..< 4096:
+      many.add [9999'u16, 12345, 1, 0]
+    let gm = georeference(nm, 1, 1, tags(matrix = mat, dir = keyDir(many)))
+    doAssert gm.ok and gm.facts.notes.len == 9 and
+      gm.facts.notes[8] == "and 4088 more keys were not read."
     # a faulty citation means no citation: nothing said
     let gc = georeference(nm, 1, 1, tags(matrix = mat, ascii = "abc|", dir = keyDir([
       inText(1026, 3, 0)])))

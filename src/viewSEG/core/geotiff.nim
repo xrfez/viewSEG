@@ -17,11 +17,12 @@
 ## Else nothing is stated. A code of 0 or 32767 (user-defined), or past 32766, is "not
 ## stated by code". The code is labelled EPSG only when a key gives it.
 
-import std/[options, strutils, tables]
+import std/[options, strutils]
 import crsdef, worldfile
 export worldfile.Affine, worldfile.apply, worldfile.determinant, worldfile.isUsable
 
 const
+  MaxKeyNotes = 8               ## the notes kept for keys that could not be read
   MaxGeoKeys* = 4096            ## the most keys in a directory
   MaxGeoDoubles* = 4096         ## the most values in the double parameters
   MaxGeoAscii* = 64 * 1024      ## the longest ASCII parameters
@@ -36,6 +37,8 @@ const
   KeyGtCitation = 1026'u16
   KeyGeographic = 2048'u16
   KeyProjected = 3072'u16
+  KeyProjMethod = 3074'u16      # ProjectionGeoKey
+  KeyProjCoordTrans = 3075'u16
   KeyPcsCitation = 3073'u16
   KeyLinearUnits = 3076'u16
   UserDefined = 32767
@@ -78,6 +81,7 @@ type
   GeoKeys* = object
     ## What the directory says, with -1 for a key it does not hold.
     modelType*, rasterType*, geographic*, projected*, linearUnits*: int
+    userProjection*: bool             ## a user-defined projection is described (keys 3074 or 3075)
     gtCitation*, pcsCitation*: string ## "" when absent
 
   GeoKeysOutcome* = object
@@ -212,13 +216,15 @@ func fromScaleTiepoint(name: string, scale, tiepoints: openArray[float64],
   finished(name, t, psScaleTiepoint, rasterType, notes)
 
 func positionFromTags*(name: string, matrix, scale, tiepoints: openArray[float64],
-    rasterType = rtArea, width = 1, height = 1): PositionOutcome =
+    rasterType: RasterType, width, height: int): PositionOutcome =
   ## The position the tags give, or `pNone` when the picture has none of the three. A
   ## picture with a matrix and also a scale with a tiepoint is placed by the matrix when the
   ## two agree to within a pixel at the corners of `width` by `height`, and refused when
   ## they do not. The matrix wins over a scale or tiepoint that cannot be used.
   if matrix.len == 0 and scale.len == 0 and tiepoints.len == 0:
     return PositionOutcome(state: pNone)
+  if width < 1 or height < 1:
+    return refusedPosition(name, " has no size: viewSEG cannot place it.")
   if matrix.len == 0:
     return fromScaleTiepoint(name, scale, tiepoints, rasterType)
   result = fromMatrix(name, matrix, rasterType)
@@ -232,7 +238,10 @@ func positionFromWorldFile*(name, text: string): PositionOutcome =
   ## The position a world file's text gives.
   let w = parseWorldFile(text)
   if w.ok:
-    PositionOutcome(state: pFound, source: psWorldFile, affine: w.affine)
+    var notes: seq[string] = @[]
+    for n in w.notes:
+      notes.add name & ": " & n & "."
+    PositionOutcome(state: pFound, source: psWorldFile, affine: w.affine, notes: notes)
   else:
     refusedPosition(name, ": " & w.problem & ".")
 
@@ -269,7 +278,8 @@ func readGeoKeys*(name: string, directory: openArray[uint16],
       $((directory.len - 4) div 4)
   if doubles.len > MaxGeoDoubles or ascii.len > MaxGeoAscii:
     refuse "has parameter arrays longer than are read"
-  var seen: Table[uint16, string]
+  var seen: seq[(uint16, string)] = @[]
+  var faults = 0
   for i in 0 ..< count:
     let at = 4 + 4 * i
     let key = directory[at]
@@ -280,7 +290,9 @@ func readGeoKeys*(name: string, directory: openArray[uint16],
     template fault(why: string) =
       if used:
         refuse why
-      result.notes.add name & "'s GeoKey directory " & why & "; the key is not used."
+      inc faults
+      if faults <= MaxKeyNotes:
+        result.notes.add name & "'s GeoKey directory " & why & "; the key is not used."
       continue
     var text = ""
     var value = -1
@@ -312,11 +324,16 @@ func readGeoKeys*(name: string, directory: openArray[uint16],
       fault "keeps key " & $key & " away from the directory, where it is not read"
     if key in CitationKeys and loc != LocAscii:
       fault "gives key " & $key & " as something other than text"
-    if key in seen:
-      if seen[key] != shown:
+    var first = -1
+    for j in 0 ..< seen.len:
+      if seen[j][0] == key:
+        first = j
+        break
+    if first >= 0:
+      if seen[first][1] != shown:
         fault "states key " & $key & " twice with different values"
       continue
-    seen[key] = shown
+    seen.add (key, shown)
     case key
     of KeyModelType: result.keys.modelType = value
     of KeyRasterType: result.keys.rasterType = value
@@ -325,7 +342,10 @@ func readGeoKeys*(name: string, directory: openArray[uint16],
     of KeyLinearUnits: result.keys.linearUnits = value
     of KeyGtCitation: result.keys.gtCitation = text
     of KeyPcsCitation: result.keys.pcsCitation = text
+    of KeyProjMethod, KeyProjCoordTrans: result.keys.userProjection = true
     else: discard
+  if faults > MaxKeyNotes:
+    result.notes.add "and " & $(faults - MaxKeyNotes) & " more keys were not read."
   result.ok = true
 
 func rasterTypeOf*(keys: GeoKeys, notes: var seq[string], name: string): RasterType =
@@ -341,13 +361,17 @@ func rasterTypeOf*(keys: GeoKeys, notes: var seq[string], name: string): RasterT
     rtArea
 
 func said80(s: string): string =
-  ## The first 80 bytes, cut before a UTF-8 character rather than inside it.
-  if s.len <= 80:
-    return s
-  var cut = 80
-  while cut > 0 and (ord(s[cut]) and 0xC0) == 0x80:
-    dec cut
-  s[0 ..< cut]
+  ## The first 80 bytes, cut before a UTF-8 character rather than inside it, with each
+  ## control character made a space.
+  var cut = s.len
+  if cut > 80:
+    cut = 80
+    while cut > 0 and (ord(s[cut]) and 0xC0) == 0x80:
+      dec cut
+  result = s[0 ..< cut]
+  for ch in result.mitems:
+    if ch < ' ' or ch == '\x7f':
+      ch = ' '
 
 func codeFromKey(value: int): bool =
   ## An EPSG code a key states (not 0, not user-defined, not out of range).
@@ -373,17 +397,29 @@ func crsFromKeys*(name: string, keys: GeoKeys, prjText = none(string)): CrsOutco
     code = keys.geographic
     keyName = "GeographicTypeGeoKey"
   else:
+    # no model type: a code in one of the two keys says which it is
     let p = keys.projected.codeFromKey
     let g = keys.geographic.codeFromKey
-    if p != g:
-      code = if p: keys.projected else: keys.geographic
-      keyName = if p: "ProjectedCRSGeoKey" else: "GeographicTypeGeoKey"
-      result.notes.add name & " names EPSG:" & $code &
-        " but not whether it is projected or geographic; the code is used."
-    elif p and g:
+    # the geographic code stands for the picture only when no projection is stated or
+    # described: 3072 absent or 0, and no 3074 or 3075
+    let projectionStated = keys.projected notin [-1, 0] or keys.userProjection
+    if p and g:
       result.notes.add name & " names both EPSG:" & $keys.projected & " (projected) and " &
         "EPSG:" & $keys.geographic & " (geographic) without saying which applies; " &
         "neither is used."
+    elif p:
+      code = keys.projected
+      keyName = "ProjectedCRSGeoKey"
+      result.notes.add name & " names EPSG:" & $code &
+        " but not whether it is projected or geographic; the code is used."
+    elif g and not projectionStated:
+      code = keys.geographic
+      keyName = "GeographicTypeGeoKey"
+      result.notes.add name & " names EPSG:" & $code &
+        " but not whether it is projected or geographic; the code is used."
+    elif g:
+      result.notes.add name & " is projected by a user-defined projection; its geographic " &
+        "base EPSG:" & $keys.geographic & " is not its system and is not used."
   if code.codeFromKey:
     result.crs = some(SourceCrs(def: CrsDef(code: "EPSG:" & $code), origin: coHeader,
       said: "GeoKey " & keyName & " " & $code))
@@ -429,6 +465,9 @@ func georeference*(name: string, width, height: int, tags: GeoTags,
   let k = readGeoKeys(name, tags.keyDirectory, tags.keyDoubles, tags.keyAscii)
   if not k.ok:
     result.problem = k.problem
+    return
+  if width < 1 or height < 1:
+    result.problem = name & " has no size: viewSEG cannot place it."
     return
   var f = GeoFacts(linearUnitsKey: k.keys.linearUnits)
   f.notes.add k.notes

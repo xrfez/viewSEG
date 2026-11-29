@@ -24,6 +24,7 @@ type
     ok*: bool
     affine*: Affine
     problem*: string
+    notes*: seq[string] ## what was skipped or ignored, in a sentence each
 
   PrjOutcome* = object
     ok*: bool
@@ -87,14 +88,20 @@ func parseWorldFile*(text: string): WorldFileOutcome =
       $MaxWorldFileBytes & " are read"
     return
   # Blank lines anywhere and a leading byte order mark are skipped; lines after the sixth
-  # number are not read.
+  # number are not read. Both are said in a note.
   var lines: seq[string] = @[]
+  var blankBetween = false
+  var extra = false
   for raw in (if text.startsWith("\xEF\xBB\xBF"): text[3 .. ^1] else: text).splitLines:
     let line = raw.strip
-    if line.len > 0:
+    if line.len == 0:
+      if lines.len in 1 .. 5:
+        blankBetween = true
+    elif lines.len < 6:
       lines.add line
-      if lines.len == 6:
-        break
+    else:
+      extra = true
+      break
   if lines.len < 6:
     result.problem = "its world file has only " & $lines.len & " lines of numbers; 6 are needed"
     return
@@ -112,6 +119,10 @@ func parseWorldFile*(text: string): WorldFileOutcome =
     return
   result.ok = true
   result.affine = t
+  if blankBetween:
+    result.notes.add "its world file has blank lines between its numbers; they were skipped"
+  if extra:
+    result.notes.add "its world file has lines after the sixth number; they were ignored"
 
 func wktTextProblem*(wkt: string): string =
   ## Why `wkt` cannot be taken from a picture's sidecar or tag: "" when it can. It is what
