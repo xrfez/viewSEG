@@ -137,6 +137,25 @@ proc main*() =
         createSymlink(dir / "closed.vsdb", closedLink)
         refusedEverywhere("link to a closed database", closedLink, other)
 
+    when defined(posix):
+      block opened_through_a_link:
+        # SQLite keeps the side files beside the link's target: a hard link to the real
+        # -shm under another name is refused, and its lock stays
+        createDir(dir / "real")
+        let real = dir / "real" / "y.vsdb"
+        let viaLink = dir / "ylink.vsdb"
+        var d2 = open(real, AppId, Steps) # made at the real place
+        d2.close()
+        createSymlink(real, viaLink)
+        var linked = open(viaLink, AppId, Steps)
+        linked.exec "INSERT INTO t(id, n) VALUES (1, 1)"
+        doAssert fileExists(real & "-shm"), "the shared memory file is not beside the target"
+        let shmHard = dir / "ylinkshm.dat"
+        createHardlink(real & "-shm", shmHard)
+        refusedEverywhere("hard link to the target's -shm", shmHard, other)
+        doAssert lockedHere(real & "-shm", 128, 1), "the lock was lost through a link"
+        linked.close()
+
     block listing:
       var capped = false
       let names = listedNames(@[dir], capped = capped)

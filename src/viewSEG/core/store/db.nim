@@ -772,7 +772,9 @@ proc open*(path: string; appId: int32; migrations: openArray[string];
     raise storeError(e.code, "open " & path & ": " & e.msg)
   try:
     result.id = getFileInfo(path).id
-    list(result.id, absolutePath(path))
+    # SQLite puts the side files beside a link's target, so the list keeps the real path
+    let real = try: expandFilename(path) except OSError: absolutePath(path)
+    list(result.id, real)
     result.listed = true
     setStoreCheck(storeCheck) # from now on the file system refuses these files
   except OSError:

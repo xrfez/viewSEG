@@ -121,24 +121,31 @@ proc callsIn(text: string; names: openArray[string]): seq[tuple[line: int; name:
       if called: result.add (i + 1, name)
 
 proc stdOpens(text: string): seq[tuple[line: int; name: string]] =
-  ## Each std call that opens a file by name (`open(f, path)`, `system.open(f, path, mode)`,
-  ## `posix.open(path, flags)`): unqualified or qualified by a std module, with two
-  ## arguments or more. The seam's own `fs.open`, a writer's `w.open "tag"` and a one-argument
-  ## `open(x)` are not these.
+  ## Each std call that opens a file by name, written as a call on one line: `open(f, path)`,
+  ## `system.open(f, path, mode)`, `posix.open(path, flags)`, `memfiles.open(path)` and the
+  ## `lines(path)` iterator (also `syncio.lines`), named "open" and "lines". The seam's own
+  ## `fs.open` and a writer's `w.open "tag"` are not these. Not seen: the method form
+  ## `f.open(path)`, command syntax (`open f, path`), a one-argument `open(x)` that returns a
+  ## File, and calls split over lines.
   for i, raw in toSeq(text.splitLines).pairs:
     let line = code(raw)
-    var at = line.find("open(")
-    while at >= 0:
-      var q = at
-      while q > 0 and line[q - 1] in IdentChars + {'.'}: dec q
-      let qualifier = line[q ..< at]
-      let args = line[at + 5 .. ^1]
-      let close = args.find(')')
-      let first = if close >= 0: args[0 ..< close] else: args
-      if qualifier in ["", "system.", "syncio.", "posix."] and ',' in first:
-        let declared = line[0 ..< q].strip.endsWith("proc")
-        if not declared: result.add (i + 1, "open")
-      at = line.find("open(", at + 1)
+    for (word, qualifiers, wanted) in [("open", ["", "system.", "syncio.", "posix."], 2),
+        ("open", ["memfiles.", "memfiles.", "memfiles.", "memfiles."], 1),
+        ("lines", ["", "syncio.", "io.", "system."], 1)]:
+      var at = line.find(word & "(")
+      while at >= 0:
+        var q = at
+        while q > 0 and line[q - 1] in IdentChars + {'.'}: dec q
+        let qualifier = line[q ..< at]
+        let args = line[at + word.len + 1 .. ^1]
+        let close = args.find(')')
+        let first = if close >= 0: args[0 ..< close] else: args
+        let count = if first.strip.len == 0: 0 else: first.count(',') + 1
+        let declared = line[0 ..< q].strip.endsWith("proc") or
+          line[0 ..< q].strip.endsWith("iterator")
+        if qualifier in qualifiers and count >= wanted and not declared:
+          result.add (i + 1, word)
+        at = line.find(word & "(", at + 1)
 
 proc main*() =
 
