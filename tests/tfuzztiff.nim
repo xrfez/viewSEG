@@ -7,7 +7,7 @@
 ## (`index > blockTotal`), the probe's request for block `count` stopped the pass on an
 ## index defect.
 
-import viewSEG/core/tiffread
+import viewSEG/core/[tiffread, worldfile]
 import utils/tiffprobe
 
 const
@@ -22,14 +22,14 @@ const ExponentOverflow = [
   ## Found by the text target under the undefined-behaviour sanitizer: `parseFloat` of the
   ## standard library overflows its exponent (signed overflow in `strmantle`), so a number
   ## whose exponent has 19 digits or more reads as another (the first as 5.0, not infinity).
-  ## Here they only have to be handled without a crash; the wrong values are reported to
-  ## the owner of `worldfile.parseNumber`.
+  ## `worldfile.parseNumber` refuses them (an exponent of more than 4 significant digits).
 
 proc main*() =
   for text in ExponentOverflow:
     var bytes: seq[byte]
     for c in text: bytes.add byte(c)
     probeText(bytes)
+    doAssert not parseWorldFile(text).ok, text
   let seeds = tiffSeeds()
   doAssert seeds.len >= 40
   for s in seeds:
