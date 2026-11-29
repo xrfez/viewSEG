@@ -84,7 +84,7 @@ func countText(n: int): string =
 
 func labelText(l: CrsLabel; fileName: string; fromHeader = false): string =
   if l.id.len > 0:
-    l.name & " (" & l.id & ")"
+    (if l.name.len > 0: l.name & " " else: "") & "(" & l.id & ")"
   elif l.name.len > 0:
     "custom (" & l.name & ")"
   elif fromHeader:
@@ -186,7 +186,8 @@ func wayText(r: CoordReport; w: BetterWay; fileName: string): string =
 func unitConflictWords(r: CoordReport; fileName: string): seq[(Severity, string)] =
   if r.unitConflict.len > 0:
     result.add (sevWarning, fileName & "'s headers say " & r.unitConflict &
-      ", but the system chosen for it, " & sourceText(r, fileName) & ", is in " &
+      (if r.assumed: ", but the system it is taken to be in, "
+        else: ", but the system chosen for it, ") & sourceText(r, fileName) & ", is in " &
       $r.source.unit & ": the system's unit is used.")
 
 func coordWords*(report: CoordReport; fileName: string): seq[(Severity, string)] =

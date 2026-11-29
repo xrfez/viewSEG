@@ -189,15 +189,50 @@ func labelOfDef(def: CrsDef): CrsLabel =
   CrsLabel(id: if def.custom: "" else: def.code, name: def.name, unit: unit,
     unitName: def.unit, geographic: unit == suDegrees)
 
+func normal(def: CrsDef): CrsDef =
+  result = def
+  result.code = normalCode(def.code)
+
 func identical(a, b: CrsDef): bool =
+  ## The same code, spelled alike once normalised. A differing WKT snapshot of the same
+  ## code is not looked at here: the project-open check of the EPSG version handles it.
   a.code.len > 0 and a.code == b.code and not a.custom and not b.custom
+
+func named(def: CrsDef): string =
+  if def.code.len > 0 and def.name.len > 0: def.name & " (" & def.code & ")"
+  elif def.code.len > 0: def.code
+  elif def.name.len > 0: def.name
+  else: "a custom system"
+
+proc refuseAngles(fp: FilePlace; src: Option[CrsDef]) =
+  ## A file that gives latitude and longitude is never placed on a guess: it needs a
+  ## geographic system of its own. Raises `CoordError` with the refusal in words.
+  if src.isNone:
+    raise newException(CoordError, fp.name & " gives latitude and longitude, and its " &
+      "headers name no datum: choose the system they are in (Import survey window, " &
+      "Coordinates) before importing it.")
+  let def = src.get
+  let unit = unitOfWord(def.unit)
+  let geographic = if unit != suNotGiven: unit == suDegrees else: crsFacts(def).geographic
+  if not geographic:
+    raise newException(CoordError, fp.name & " gives latitude and longitude, but the " &
+      "system chosen for it, " & named(def) & ", is not a geographic one: choose its datum.")
 
 proc newPlacing*(fp: FilePlace): Placing =
   ## Raises `CoordError` when the library cannot make the transform (or the build has
-  ## none and one is needed).
+  ## none and one is needed), and, for a file that gives latitude and longitude
+  ## (`latLon`) and is to be placed into a system, when it has no source system or its
+  ## source is not geographic.
+  var fp = fp
+  if fp.source.isSome:
+    fp.source.get.def = normal(fp.source.get.def)
+  if fp.target.isSome:
+    fp.target = some(normal(fp.target.get))
   result.fp = fp
   var src = SourceCrs()
   var assumed = false
+  if fp.latLon and fp.target.isSome:
+    refuseAngles(fp, if fp.source.isSome: some(fp.source.get.def) else: none(CrsDef))
   if fp.source.isSome:
     src = fp.source.get
   elif fp.target.isSome:
@@ -214,7 +249,7 @@ proc newPlacing*(fp: FilePlace): Placing =
     result.mode = pmSame
     result.report.sameSystem = true
     result.report.source = labelOfDef(src.def)
-    result.report.target = result.report.source
+    result.report.target = labelOfDef(fp.target.get)
   else:
     result.mode = pmPlacer
     result.placer = newPlacer(src.def, fp.target.get)
@@ -257,13 +292,14 @@ proc place*(p: var Placing; part: var SpsFile) =
       pts[][i].easting = p.xs[k]
       pts[][i].northing = p.ys[k]
 
-proc place*(p: var Placing; pf: var P1File; latLon: bool) =
-  ## Places the records of `pf`. With `latLon` the input is each record's longitude and
+proc place*(p: var Placing; pf: var P1File) =
+  ## Places the records of `pf`. With the file's `latLon` the input is each record's longitude and
   ## latitude (degrees, negative west and south, as parseSEG reads them) and the results
   ## go into its easting and northing; a record with neither is left alone and counted.
   ## Without it the input is the records' easting and northing, and a record with none
   ## is left alone and counted. With no target system nothing is written. Raises
   ## `CoordError`.
+  let latLon = p.fp.latLon
   for lf in pf.files.mitems:
     p.gather()
     let recs = addr lf.records

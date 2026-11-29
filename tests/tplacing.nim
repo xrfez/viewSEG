@@ -82,7 +82,7 @@ proc latLonP1() =
     p1Record("L1", "1", -96.0, 28.5, NaN, NaN),
     p1Record("L1", "2", -99.0, 27.833333333333333, NaN, NaN),
     p1Record("L1", "3", NaN, NaN, NaN, NaN))
-  p.place(f, true)
+  p.place(f)
   let r = p.finish()
   let rs = f.files[0].records
   doAssert near(rs[0].easting, 2_963_503.91, 0.01) and near(rs[0].northing, 254_759.80, 0.01),
@@ -101,7 +101,7 @@ proc gridP1() =
   var f = p1Of(
     p1Record("L1", "1", NaN, NaN, 600_000.0, 4_000_000.0),
     p1Record("L1", "2", -99.0, 28.0, NaN, NaN))
-  p.place(f, false)
+  p.place(f)
   let r = p.finish()
   let rs = f.files[0].records
   doAssert near(rs[0].easting, 600_000.0 * 3937.0 / 1200.0, 1e-3), $rs[0].easting
@@ -196,6 +196,60 @@ proc missingGrid() =
       doAssert sev == sevWarning
   doAssert found, $coordWords(r, "g.sps")
 
+proc refuses(fp: FilePlace): string =
+  try:
+    discard newPlacing(fp)
+  except CoordError as e:
+    result = e.msg
+
+proc angles() =
+  # no source system: refused, for P1 and SPS alike, with a project or a custom target
+  let none = refuses(FilePlace(source: none(SourceCrs), target: tgt("EPSG:2278"),
+    latLon: true, name: "land.p1"))
+  doAssert none == "land.p1 gives latitude and longitude, and its headers name no datum: " &
+    "choose the system they are in (Import survey window, Coordinates) before importing " &
+    "it.", none
+  let custom = refuses(FilePlace(source: none(SourceCrs),
+    target: some(CrsDef(wkt: crsWkt(CrsDef(code: "EPSG:2278")), custom: true)),
+    latLon: true, name: "a.sps"))
+  doAssert "name no datum" in custom, custom
+  # a projected source
+  let proj = refuses(FilePlace(source: src("EPSG:32040"), target: tgt("EPSG:2278"),
+    latLon: true, name: "a.sps"))
+  doAssert proj.startsWith("a.sps gives latitude and longitude, but the system chosen for it, ") and
+    "EPSG:32040" in proj and proj.endsWith("is not a geographic one: choose its datum."), proj
+  # no target: allowed, nothing is written
+  var f = p1Of(p1Record("L1", "1", -96.0, 28.5, NaN, NaN))
+  var n = newPlacing(FilePlace(source: none(SourceCrs), latLon: true, name: "n.p1"))
+  n.place(f)
+  doAssert f.files[0].records[0].easting.isNaN and n.finish().noTarget
+  # a geographic project system, the file's the same: lon/lat go to easting/northing
+  var g = newPlacing(FilePlace(source: src("EPSG:4326"), target: tgt("EPSG:4326"),
+    latLon: true, name: "g.p1"))
+  g.place(f)
+  let r = g.finish()
+  doAssert r.sameSystem and f.files[0].records[0].easting == -96.0 and
+    f.files[0].records[0].northing == 28.5, $r
+  # a code is read as the library reads it
+  var h = newPlacing(FilePlace(source: src(" epsg:4326 "), target: tgt("EPSG:4326"),
+    latLon: true, name: "h.p1"))
+  doAssert h.finish().sameSystem
+  # words: the project's system keeps its own name; no blank before a bare code
+  var a = newPlacing(FilePlace(source: src("EPSG:32140", unit = "metres"),
+    target: some(CrsDef(code: "EPSG:32140", name: "NAD83 / TX SC", unit: "metres")),
+    name: "w.sps"))
+  doAssert a.finish().target.name == "NAD83 / TX SC"
+  var bare = newPlacing(FilePlace(source: src("EPSG:32140", unit = "metres"),
+    target: tgt("EPSG:32140", unit = "metres"), name: "w.sps"))
+  let w = coordWords(bare.finish(), "w.sps")[0][1]
+  doAssert "(EPSG:32140)" in w and "  (" notin w, w
+  # an assumed system is said so
+  var asm1 = newPlacing(FilePlace(source: none(SourceCrs),
+    target: tgt("EPSG:32140", unit = "metres"), name: "w.sps",
+    headUnit: HeadUnit(unit: suFeet, said: "\"feet\" (H20)")))
+  let aw = coordWords(asm1.finish(), "w.sps")
+  doAssert "the system it is taken to be in" in aw[^1][1], $aw
+
 proc main*() =
   doAssert HaveCoords
   onWorker(chunks)
@@ -204,6 +258,7 @@ proc main*() =
   onWorker(noOps)
   onWorker(unitConflict)
   onWorker(missingGrid)
+  onWorker(angles)
 
 when isMainModule:
   main()

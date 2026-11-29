@@ -2,6 +2,8 @@
 ## project document keeps of them (`core/projectnif`), with no coordinate
 ## library behind it.
 
+import std/strutils
+
 const MaxWktBytes* = 64 * 1024 ## the longest WKT a project keeps
 
 type
@@ -27,6 +29,14 @@ type
     def*: CrsDef
     origin*: CrsOrigin
     said*: string ## what the header said, as written ("H1500 GEODETIC DATUM ..."); "" when none
+
+func normalCode*(code: string): string =
+  ## The code with its blanks trimmed and its authority in capitals: " epsg:2278 " is
+  ## "EPSG:2278". What follows the colon is kept as written.
+  result = code.strip
+  let colon = result.find(':')
+  if colon > 0:
+    result = result[0 ..< colon].toUpperAscii & result[colon .. ^1]
 
 func wktProblem*(wkt: string): string =
   ## Why `wkt` cannot be kept in a project document: "" when it can. A system is set with
