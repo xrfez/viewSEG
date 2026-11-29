@@ -44,19 +44,53 @@ proc main*() =
   block longMantissaIsRefused:
     var v = 0.0
     for s in ["1." & "0".repeat(495), "1." & "0".repeat(600), "1." & "0".repeat(1000),
-        "1" & "0".repeat(600) & "e-500", "-" & "1".repeat(401), "0." & "0".repeat(399)]:
+        "1" & "0".repeat(600) & "e-500", "-" & "1".repeat(MaxMantissaChars + 1),
+        "0." & "0".repeat(MaxMantissaChars - 1), "1" & "0".repeat(MaxMantissaChars) & "e-481"]:
       doAssert parseFloatGuarded(s, v) == 0, $s.len
       doAssertRaises ValueError:
         discard toFloatGuarded(s)
-    # 400 characters of mantissa are read and agree with std, 401 are refused
-    for s in ["1." & "0".repeat(398), "-" & "1".repeat(400) & "e-390", "7".repeat(400),
-        "0." & "0".repeat(397) & "5"]:
+    # MaxMantissaChars characters are read and agree with std
+    let cap = MaxMantissaChars
+    for s in ["1." & "0".repeat(cap - 2), "-" & "1".repeat(cap) & "e-470", "7".repeat(cap),
+        "0." & "0".repeat(cap - 3) & "5", "-0." & "0".repeat(cap - 2)]:
+      doAssert s.len >= cap
       doAssert stdRead(s) == (block:
         let n = parseFloatGuarded(s, v)
         (n, v)), $s.len
-      doAssert s.len >= 400 and parseFloatGuarded(s, v) > 0
-    doAssert parseFloatGuarded("1." & "0".repeat(399), v) == 0
-    doAssert parseFloatGuarded("1" & "0".repeat(400) & "e-400", v) == 0
+      doAssert parseFloatGuarded(s, v) > 0
+    # the first length the library misreads is 495 of sign and digits; the cap is under it
+    doAssert cap + 1 < 494
+
+  block mantissaLengthsAgainstTheValue:
+    # Every mantissa length from 380 to the cap reads as the number it spells: the expected
+    # value is read from a short form of the same number.
+    for n in 380 .. MaxMantissaChars:
+      for sign in ["", "-", "+"]:
+        for ex in [false, true]:
+          let neg = if sign == "-": "-" else: ""
+          let a = n div 2
+          let b = n - 2 - a
+          # (text, short text of the same value); n characters of mantissa each
+          let cases = [
+            # integer form: 1 and zeros
+            (sign & "1" & "0".repeat(n - 1) & (if ex: "e-" & $(n - 1) else: ""),
+              neg & (if ex: "1" else: "1e" & $(n - 1))),
+            # fraction form: 0. zeros and a final 1, 10^-(n - 2)
+            (sign & "0." & "0".repeat(n - 3) & "1" & (if ex: "e" & $(n - 2) else: ""),
+              neg & (if ex: "1" else: "1e-" & $(n - 2))),
+            # mixed: 5, zeros, a point and zeros, 5 * 10^a
+            (sign & "5" & "0".repeat(a) & "." & "0".repeat(b) & (if ex: "e-" & $a else: ""),
+              neg & (if ex: "5" else: "5e" & $a)),
+            # a long fraction with a leading digit: 1.000...
+            (sign & "1." & "0".repeat(n - 2) & (if ex: "e+7" else: ""),
+              neg & (if ex: "1e7" else: "1"))]
+          for (text, short) in cases:
+            doAssert text.len - sign.len >= n
+            var v = 0.0
+            var w = 0.0
+            doAssert parseFloatGuarded(text, v) == text.len, text.substr(0, 12) & $n
+            doAssert parseFloatGuarded(short, w) == short.len
+            doAssert same(v, w), text.substr(0, 12) & " " & $n & ": " & $v & " not " & $w
 
   block longMantissa:
     let digits = "1234567890".repeat(30)

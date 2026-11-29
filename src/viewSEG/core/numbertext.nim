@@ -15,9 +15,12 @@ const
     ## read as infinity.
   MaxExponentChars* = 8
     ## Most characters an exponent may have, leading zeros included, without its sign.
-  MaxMantissaChars* = 400
-    ## Most characters (digits, point, underscore) a mantissa may have: the library keeps
-    ## at most 494 of them and drops the rest without adjusting the exponent.
+  MaxMantissaChars* = 480
+    ## Most characters (digits, point, underscore) a mantissa may have after its sign. The
+    ## library's slow path copies at most 494 characters, the sign and the digits (not the
+    ## point or an underscore), into a buffer and drops the rest without adjusting the
+    ## exponent: 495 of sign and digits is the first length misread. 480 keeps a margin and
+    ## holds every whole number of 480 digits.
   Mantissa = block:
     var table: array[char, bool]
     for c in {'0' .. '9', '.', '_'}:
