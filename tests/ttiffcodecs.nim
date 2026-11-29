@@ -6,14 +6,24 @@
 ## no-op, a run past the input or the output; predictor 2 on 1 to 5 samples and
 ## a row one pixel wide.
 ##
+## A differential test holds each decoder to the copy of its first form in
+## `utils/tiffcodecsref`: the same outcome, the same count and every byte of
+## the output buffer, those past the count included, on valid streams, damaged
+## ones and random ones (`TIFFCODECS_DIFF` sets the count of inputs per decoder;
+## the default runs in a few seconds).
+##
 ## Seen to fail: with the early change taken out of `lzwDecode` (width
 ## raised at 512 entries, not 511), the round trips of 256 bytes up gave
 ## "coTooLong" or wrong bytes; with the PackBits repeat count `1 - n`
 ## written `2 - n`, "packbits runs" failed; with the predictor loop
-## starting at `r + samples + 1`, "predictor 2" failed.
+## starting at `r + samples + 1`, "predictor 2" failed. The differential test failed with the
+## PackBits literal copy one byte short at the end of the buffer, with the LZW copy of a short
+## string writing all eight bytes instead of the string's own, and with the last byte of a
+## KwKwK string taken from the wrong place.
 
-import std/[assertions, monotimes, times]
+import std/[assertions, monotimes, os, parseutils, times]
 import utils/lzwwrite
+from utils/tiffcodecsref import nil
 import ../src/viewSEG/core/tiffcodecs
 
 proc pattern(n: int, seed: uint32 = 1): seq[byte] =
@@ -35,6 +45,169 @@ proc lzwBack(src: openArray[byte], n: int, written: var int): (CodecOutcome, seq
   var dst = newSeq[byte](n)
   let o = lzwDecode(src, dst, written)
   (o, dst)
+
+type Rng = object
+  s: uint64
+
+proc next(r: var Rng): uint64 =
+  r.s = r.s xor (r.s shl 13)
+  r.s = r.s xor (r.s shr 7)
+  r.s = r.s xor (r.s shl 17)
+  r.s
+
+proc below(r: var Rng, n: int): int =
+  int(r.next() mod uint64(n))
+
+proc randomData(r: var Rng): seq[byte] =
+  ## Data of one of a few kinds, 0 to a few thousand bytes (now and then 20000).
+  let n = if r.below(40) == 0: r.below(20000) else: r.below(3000)
+  result = newSeq[byte](n)
+  case r.below(4)
+  of 0:
+    for i in 0 ..< n:
+      result[i] = byte(r.next() shr 20)
+  of 1:
+    var v = byte(r.next() shr 20)
+    for i in 0 ..< n:
+      if r.below(12) == 0:
+        v = byte(r.next() shr 20)
+      result[i] = v
+  of 2:
+    let period = 1 + r.below(40)
+    for i in 0 ..< n:
+      result[i] = if i >= period and r.below(30) != 0: result[i - period]
+        else: byte(r.next() shr 20)
+  else:
+    for i in 0 ..< n:
+      result[i] = byte(i div (1 + r.below(5)))
+
+proc damage(r: var Rng, src: var seq[byte]) =
+  case r.below(6)
+  of 0, 1:
+    discard
+  of 2:
+    if src.len > 0:
+      src.setLen r.below(src.len + 1)
+  of 3:
+    for _ in 0 .. r.below(3):
+      if src.len > 0:
+        src[r.below(src.len)] = byte(r.next() shr 24)
+  of 4:
+    # a stretch of the stream replaced by noise
+    if src.len > 0:
+      let a = r.below(src.len)
+      for i in a ..< min(src.len, a + 1 + r.below(8)):
+        src[i] = byte(r.next() shr 24)
+  else:
+    if src.len > 0 and r.below(2) == 0:
+      src.delete r.below(src.len)
+    else:
+      src.insert byte(r.next() shr 24), r.below(src.len + 1)
+
+proc dstSize(r: var Rng, truth: int): int =
+  case r.below(5)
+  of 0: truth
+  of 1: truth
+  of 2: r.below(truth + 1)
+  of 3: truth + 1 + r.below(40)
+  else: r.below(2 * truth + 2)
+
+proc randomCodes(r: var Rng): seq[int] =
+  ## LZW codes that stay near what the table allows, the code that names the
+  ## entry being made (KwKwK) and a few that are beyond it.
+  result.add 256
+  var next = 258
+  var fresh = true
+  for _ in 0 ..< r.below(6000):
+    var code: int
+    case r.below(100)
+    of 0 .. 54: code = r.below(256)
+    of 55 .. 79: code = if next > 258: 258 + r.below(next - 258) else: r.below(256)
+    of 80 .. 93: code = next
+    of 94: code = 256
+    of 95: code = 257
+    of 96: code = next + 1 + r.below(3)
+    else: code = r.below(4096)
+    result.add code
+    if code == 256:
+      next = 258
+      fresh = true
+    elif code != 257:
+      if not fresh and next < 4096:
+        inc next
+      fresh = false
+  if r.below(2) == 0:
+    result.add 257
+
+proc diffDecoder(name: string, count: int, isLzw: bool) =
+  var r = Rng(s: 0x9E3779B97F4A7C15'u64 + (if isLzw: 1'u64 else: 2'u64))
+  var tally: array[CodecOutcome, int]
+  for it in 0 ..< count:
+    var src: seq[byte]
+    var truth: int
+    if isLzw and r.below(4) == 0:
+      src = lzwPack(randomCodes(r))
+      truth = r.below(12000)
+    elif isLzw:
+      let data = randomData(r)
+      src = lzwEncode(data, [4094, 4094, 300, 511, 1000, 4000][r.below(6)])
+      truth = data.len
+      damage(r, src)
+    elif r.below(4) == 0:
+      src = newSeq[byte](r.below(400))
+      for i in 0 ..< src.len:
+        src[i] = if r.below(3) == 0: byte(r.next() shr 24)
+          elif r.below(2) == 0: byte(r.below(8)) else: byte(256 - r.below(8))
+      truth = r.below(1000)
+    else:
+      let data = randomData(r)
+      src = packBitsEncode(data)
+      truth = data.len
+      damage(r, src)
+    let n = dstSize(r, truth)
+    var da = newSeq[byte](n)
+    var fillByte = byte(0x5A + it)
+    for i in 0 ..< n:
+      da[i] = fillByte
+      fillByte = fillByte * 5 + 3
+    var db = da
+    var wa = r.below(100) - 3
+    var wb = wa + 7
+    let oa = if isLzw: ord tiffcodecsref.lzwDecode(src, da,
+        wa) else: ord tiffcodecsref.packBitsDecode(src, da, wa)
+    let ob = if isLzw: ord lzwDecode(src, db, wb) else: ord packBitsDecode(src, db, wb)
+    doAssert oa == ob and wa == wb and da == db,
+      name & " input " & $it & ": outcome " & $oa & "/" & $ob & ", written " & $wa & "/" &
+      $wb & ", output equal " & $(da == db) & ", stream " & $src.len & " bytes, dst " & $n
+    inc tally[CodecOutcome(oa)]
+  echo "ttiffcodecs: ", name, " outcomes ", tally
+
+proc diffPredictor(count: int) =
+  var r = Rng(s: 0x1234567887654321'u64)
+  for it in 0 ..< count:
+    let samples = 1 + r.below(18)
+    let width = r.below(70)
+    var rows = r.below(4)
+    var buf = newSeq[byte](width * samples * rows)
+    if r.below(8) == 0 and buf.len > 0:
+      buf.setLen buf.len - 1 - r.below(min(buf.len, 3))
+    for i in 0 ..< buf.len:
+      buf[i] = byte(r.next() shr 24)
+    var a = buf
+    var b = buf
+    let oa = ord tiffcodecsref.undoPredictor2(a, width, samples)
+    let ob = ord undoPredictor2(b, width, samples)
+    doAssert oa == ob and a == b, "predictor input " & $it
+
+proc differential() =
+  var count = 4000
+  var text = getEnv("TIFFCODECS_DIFF")
+  if text.len > 0:
+    discard parseInt(text, count)
+  diffDecoder("lzw", count, true)
+  diffDecoder("packbits", count, false)
+  diffPredictor(count)
+  echo "ttiffcodecs: ", count, " inputs per decoder equal to the reference"
 
 proc main*() =
   block lzw_round_trips:
@@ -270,6 +443,9 @@ proc main*() =
     doAssert undoPredictor2(b, 0, 1) == coMalformed
     doAssert undoPredictor2(b, high(int), 4) == coMalformed
     doAssert b == @[byte 1, 2, 3, 4, 5], "a refusal leaves the bytes alone"
+
+  block differential_test:
+    differential()
 
   block lzw_speed_note:
     # not an assertion of speed, only that a large block decodes in one go
