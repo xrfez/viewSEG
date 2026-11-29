@@ -888,31 +888,40 @@ func parseRecordKey*(s: string; kind: var RecordKeyKind; id: var int64): bool =
 
 # ----------------------------------------------------------- travel meta ---
 
-type TravelMeta* = object
-  ## The `meta` rows that say which project a records database belongs to and where
-  ## it stands against its copy in the project folder. Every field not written reads
-  ## as its zero value ("" or 0), which is "no meta": a database with none of the
-  ## rows reads as `TravelMeta()`. A row read with a malformed value reads as that
-  ## field's zero value too (see `readTravelMeta`).
-  projectId*: string ## the project's id (32 lowercase hex), or ""
-  copyId*: string ## a folder copy's own id (32 hex), or ""
-  generation*: int64 ## a folder copy's write-back count in its line; 0: none
-  writtenAt*: int64 ## a folder copy: Unix nanoseconds
-  writtenBy*: string ## a folder copy: host and user words
-  sourceSeq*: int64 ## a folder copy: the working database's `changeSeq` it was made at
-  baseCopyId*: string ## the working database: the folder copy it last wrote or took
-  baseGeneration*: int64 ## that copy's generation
-  baseStamp*: string ## that copy's size and modification time, as text
-  writtenSeq*: int64 ## the working database: its `changeSeq` when that copy was made
-  pendingCopyId*: string ## a copy handed for writing, not yet confirmed
-  pendingSeq*: int64 ## the `changeSeq` that copy was made at
-  projectFolder*: string ## the folder last opened, for the orphan list
-  projectName*: string ## the project's name, for the orphan list
-  lastOpenedAt*: int64 ## Unix nanoseconds
+type
+  TravelKey* = enum
+    ## One value per `meta` row `TravelMeta` holds.
+    tmProjectId, tmCopyId, tmGeneration, tmWrittenAt, tmWrittenBy, tmSourceSeq,
+    tmBaseCopyId, tmBaseGeneration, tmBaseStamp, tmWrittenSeq, tmPendingCopyId,
+    tmPendingSeq, tmProjectFolder, tmProjectName, tmLastOpenedAt
+
+  TravelMeta* = object
+    ## The `meta` rows that say which project a records database belongs to and where
+    ## it stands against its copy in the project folder. A row that is absent reads as
+    ## its zero value ("" or 0), which is "no meta": a database with none of the rows
+    ## reads as `TravelMeta()`. A row that is present but unreadable also reads as zero
+    ## and is named in `unreadable` (see `readTravelMeta`); `writeTravelMeta` ignores it.
+    projectId*: string ## the project's id (32 lowercase hex), or ""
+    copyId*: string ## a folder copy's own id (32 hex), or ""
+    generation*: int64 ## a folder copy's write-back count in its line; 0: none
+    writtenAt*: int64 ## a folder copy: Unix nanoseconds
+    writtenBy*: string ## a folder copy: host and user words
+    sourceSeq*: int64 ## a folder copy: the working database's `changeSeq` it was made at
+    baseCopyId*: string ## the working database: the folder copy it last wrote or took
+    baseGeneration*: int64 ## that copy's generation
+    baseStamp*: string ## that copy's size and modification time, as text
+    writtenSeq*: int64 ## the working database: its `changeSeq` when that copy was made
+    pendingCopyId*: string ## a copy handed for writing, not yet confirmed
+    pendingSeq*: int64 ## the `changeSeq` that copy was made at
+    projectFolder*: string ## the folder last opened, for the orphan list
+    projectName*: string ## the project's name, for the orphan list
+    lastOpenedAt*: int64 ## Unix nanoseconds
+    unreadable*: set[TravelKey] ## rows present but unreadable; empty from a clean read
 
 const
-  MetaTextMax = 4096 ## the longest text a meta row may hold
-  CopyIdLen = 32     ## an id: 32 lowercase hex digits
+  MetaTextMax = 4096   ## the longest text a meta row may hold
+  MetaLabelMax = 65536 ## the longest project folder or name, stored as given
+  CopyIdLen = 32       ## an id: 32 lowercase hex digits
 
 func isHexId(s: string): bool =
   if s.len != CopyIdLen:
@@ -933,34 +942,47 @@ func isMetaWord(s: string): bool =
 
 func okId(s: string): bool = s.len == 0 or s.isHexId
 
+func okLabel(s: string): bool = s.len <= MetaLabelMax
+
 proc readTravelMeta*(db: Database): TravelMeta =
-  ## The travel rows of `meta`. A missing row, a row of the wrong kind (a number
-  ## where text belongs or the reverse, NULL), a negative number, an id that is not 32
-  ## lowercase hex digits and a text over 4096 bytes or with a control character each
-  ## read as that field's zero value: they never raise and never change the other
-  ## fields. A reader that finds a field zero must treat it as "not recorded".
+  ## The travel rows of `meta`. It never raises and a bad row never changes the other
+  ## fields. A row that is absent reads as that field's zero value: "not recorded".
+  ## A row that is present but unreadable (a number where text belongs or the reverse,
+  ## NULL, a negative number, an id that is not 32 lowercase hex digits, a text over
+  ## 4096 bytes or with a control character, a project folder or name over 65536
+  ## bytes) also reads as zero and is named in `unreadable`. A caller treats a working
+  ## database with any unreadable row as one to set aside, and a folder copy with one
+  ## as damaged.
   let st = db.prepare("SELECT key, int, text FROM meta")
   while st.step():
-    let num = if st.columnKind(1) == ckInt: max(0'i64, st.columnInt(1)) else: 0'i64
-    let txt = if st.columnKind(2) == ckText: st.columnText(2) else: ""
-    template id(): string = (if txt.okId: txt else: "")
-    template word(): string = (if txt.isMetaWord: txt else: "")
+    let isInt = st.columnKind(1) == ckInt
+    let isText = st.columnKind(2) == ckText
+    let num = if isInt: st.columnInt(1) else: -1'i64
+    let txt = if isText: st.columnText(2) else: ""
+    template number(key: TravelKey; field: untyped) =
+      if num >= 0: result.field = num else: result.unreadable.incl key
+    template ident(key: TravelKey; field: untyped) =
+      if isText and txt.okId: result.field = txt else: result.unreadable.incl key
+    template word(key: TravelKey; field: untyped) =
+      if isText and txt.isMetaWord: result.field = txt else: result.unreadable.incl key
+    template label(key: TravelKey; field: untyped) =
+      if isText and txt.okLabel: result.field = txt else: result.unreadable.incl key
     case st.columnText(0)
-    of "projectId": result.projectId = id()
-    of "copyId": result.copyId = id()
-    of "generation": result.generation = num
-    of "writtenAt": result.writtenAt = num
-    of "writtenBy": result.writtenBy = word()
-    of "sourceSeq": result.sourceSeq = num
-    of "baseCopyId": result.baseCopyId = id()
-    of "baseGeneration": result.baseGeneration = num
-    of "baseStamp": result.baseStamp = word()
-    of "writtenSeq": result.writtenSeq = num
-    of "pendingCopyId": result.pendingCopyId = id()
-    of "pendingSeq": result.pendingSeq = num
-    of "projectFolder": result.projectFolder = word()
-    of "projectName": result.projectName = word()
-    of "lastOpenedAt": result.lastOpenedAt = num
+    of "projectId": ident(tmProjectId, projectId)
+    of "copyId": ident(tmCopyId, copyId)
+    of "generation": number(tmGeneration, generation)
+    of "writtenAt": number(tmWrittenAt, writtenAt)
+    of "writtenBy": word(tmWrittenBy, writtenBy)
+    of "sourceSeq": number(tmSourceSeq, sourceSeq)
+    of "baseCopyId": ident(tmBaseCopyId, baseCopyId)
+    of "baseGeneration": number(tmBaseGeneration, baseGeneration)
+    of "baseStamp": word(tmBaseStamp, baseStamp)
+    of "writtenSeq": number(tmWrittenSeq, writtenSeq)
+    of "pendingCopyId": ident(tmPendingCopyId, pendingCopyId)
+    of "pendingSeq": number(tmPendingSeq, pendingSeq)
+    of "projectFolder": label(tmProjectFolder, projectFolder)
+    of "projectName": label(tmProjectName, projectName)
+    of "lastOpenedAt": number(tmLastOpenedAt, lastOpenedAt)
     else: discard
 
 proc setMeta(db: Database; key: string; n: int64; text: string; isNum: bool) =
@@ -974,19 +996,33 @@ proc setMeta(db: Database; key: string; n: int64; text: string; isNum: bool) =
 proc writeTravelMeta*(db: Database; m: TravelMeta) =
   ## Writes every travel row, all or none (inside the caller's transaction when one is
   ## open, else in one of its own). It does NOT bump `changeSeq`: a meta write is not
-  ## an edit. Raises `StoreError`, writing nothing, for an id that is not "" or 32
-  ## lowercase hex digits, a text over 4096 bytes or with a control character, or a
-  ## negative number.
-  for id in [m.projectId, m.copyId, m.baseCopyId, m.pendingCopyId]:
+  ## an edit, and `unreadable` is not written. Raises `StoreError`, writing nothing,
+  ## and naming the field, for an id that is not "" or 32 lowercase hex digits, a
+  ## `writtenBy` or `baseStamp` over 4096 bytes or with a control character, a
+  ## `projectFolder` or `projectName` over 65536 bytes (any other text is stored as
+  ## given), or a negative number.
+  ##
+  ## A caller that wraps it in its own transaction uses `transaction`, never `writing`:
+  ## `writing` bumps `changeSeq`, so the copy would read as ahead for ever. The
+  ## `StoreError` must propagate out of that transaction: catching it inside and
+  ## committing keeps a part of the rows.
+  for (name, id) in {"projectId": m.projectId, "copyId": m.copyId,
+      "baseCopyId": m.baseCopyId, "pendingCopyId": m.pendingCopyId}:
     if not id.okId:
-      raise newException(StoreError, "a copy or project id must be 32 lowercase hex digits")
-  for w in [m.writtenBy, m.baseStamp, m.projectFolder, m.projectName]:
+      raise newException(StoreError, name & " must be 32 lowercase hex digits")
+  for (name, w) in {"writtenBy": m.writtenBy, "baseStamp": m.baseStamp}:
     if not w.isMetaWord:
-      raise newException(StoreError, "a meta text is too long or holds a control character")
-  for n in [m.generation, m.writtenAt, m.sourceSeq, m.baseGeneration, m.writtenSeq,
-      m.pendingSeq, m.lastOpenedAt]:
+      raise newException(StoreError,
+        name & " is over " & $MetaTextMax & " bytes or holds a control character")
+  for (name, w) in {"projectFolder": m.projectFolder, "projectName": m.projectName}:
+    if not w.okLabel:
+      raise newException(StoreError, name & " is over " & $MetaLabelMax & " bytes")
+  for (name, n) in {"generation": m.generation, "writtenAt": m.writtenAt,
+      "sourceSeq": m.sourceSeq, "baseGeneration": m.baseGeneration,
+      "writtenSeq": m.writtenSeq, "pendingSeq": m.pendingSeq,
+      "lastOpenedAt": m.lastOpenedAt}:
     if n < 0:
-      raise newException(StoreError, "a meta number is negative")
+      raise newException(StoreError, name & " is negative")
   proc all(db: Database) =
     db.setMeta("projectId", 0, m.projectId, false)
     db.setMeta("copyId", 0, m.copyId, false)

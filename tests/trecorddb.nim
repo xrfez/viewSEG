@@ -479,34 +479,67 @@ proc main*() =
       except ValueError:
         discard
       doAssert d.readTravelMeta == n, "meta: a rolled back write stayed"
-      # a refused write writes nothing
-      for bad in [TravelMeta(projectId: "XYZ"), TravelMeta(copyId: a.toUpperAscii),
-          TravelMeta(projectName: "x\ny"), TravelMeta(writtenBy: 'x'.repeat(4097)),
-          TravelMeta(generation: -1)]:
-        var raised = false
+      doAssert d.readTravelMeta.unreadable == {}, "unreadable: a clean read names rows"
+      # a refused write writes nothing, and names the field
+      for (bad, field) in [(TravelMeta(projectId: "XYZ"), "projectId"),
+          (TravelMeta(copyId: a.toUpperAscii), "copyId"),
+          (TravelMeta(writtenBy: "x\ny"), "writtenBy"),
+          (TravelMeta(baseStamp: 'x'.repeat(4097)), "baseStamp"),
+          (TravelMeta(projectFolder: 'x'.repeat(65537)), "projectFolder"),
+          (TravelMeta(projectName: 'x'.repeat(65537)), "projectName"),
+          (TravelMeta(baseGeneration: -1), "baseGeneration")]:
+        var msg = ""
         try:
           d.writeTravelMeta bad
-        except StoreError:
-          raised = true
-        doAssert raised, "meta: a malformed value was written"
+        except StoreError as e:
+          msg = e.msg
+        doAssert msg.len > 0, "meta: a malformed value was written"
+        doAssert msg.startsWith(field), "meta: the error does not name " & field & ": " & msg
         doAssert d.readTravelMeta == n, "meta: a refused write changed rows"
-      # rows written by hand, malformed: each reads as its own zero
+      # a folder and a name are stored as given
+      var v = n
+      v.projectFolder = "/d/a\nb\tc/" & 'p'.repeat(5000)
+      v.projectName = "Sur\tvey\n\xC3\xA9\xE2\x82\xAC"
+      d.writeTravelMeta v
+      doAssert d.readTravelMeta == v, "meta: a folder or name did not round-trip"
+      v.projectFolder = 'p'.repeat(65536)
+      d.writeTravelMeta v
+      doAssert d.readTravelMeta == v, "meta: a 65536 byte folder did not round-trip"
+      d.writeTravelMeta n
+      # a write opens its own transaction: a failure part way leaves the old rows
+      d.exec "CREATE TRIGGER boom BEFORE UPDATE ON meta WHEN NEW.key = 'baseStamp' " &
+        "BEGIN SELECT RAISE(ABORT, 'x'); END"
+      var failed = false
+      try:
+        d.writeTravelMeta o
+      except StoreError:
+        failed = true
+      doAssert failed, "meta: the trigger did not stop the write"
+      doAssert not d.inTransaction, "meta: a failed write left a transaction open"
+      doAssert d.readTravelMeta == n, "meta: a failed write kept part of the rows"
+      d.exec "DROP TRIGGER boom"
+      # rows written by hand, malformed: each reads as its own zero and is named
       d.exec "UPDATE meta SET text = 'not hex' WHERE key = 'projectId'"
       d.exec "UPDATE meta SET text = '" & a.toUpperAscii & "' WHERE key = 'copyId'"
-      d.exec "UPDATE meta SET text = '" & 'z'.repeat(5000) & "' WHERE key = 'projectName'"
+      d.exec "UPDATE meta SET text = '" & 'z'.repeat(70000) & "' WHERE key = 'projectName'"
       d.exec "UPDATE meta SET text = 'a" & "\x01" & "b' WHERE key = 'writtenBy'"
       d.exec "UPDATE meta SET int = NULL WHERE key = 'generation'"
       d.exec "UPDATE meta SET int = -5 WHERE key = 'sourceSeq'"
       d.exec "UPDATE meta SET int = NULL, text = 'abc' WHERE key = 'writtenAt'"
+      d.exec "UPDATE meta SET int = NULL, text = '12' WHERE key = 'baseGeneration'"
       d.exec "UPDATE meta SET text = NULL WHERE key = 'baseStamp'"
       d.exec "DELETE FROM meta WHERE key = 'pendingSeq'"
       let r = d.readTravelMeta
       doAssert r.projectId == "" and r.copyId == "" and r.projectName == "" and
         r.writtenBy == "" and r.generation == 0 and r.sourceSeq == 0 and
-        r.writtenAt == 0 and r.baseStamp == "" and r.pendingSeq == 0, "malformed: " & $r
-      doAssert r.baseCopyId == c and r.baseGeneration == 11 and r.pendingCopyId == a and
-        r.projectFolder == "/d/p q" and r.writtenSeq == 1 and r.lastOpenedAt == n.lastOpenedAt,
-        "malformed: a good row changed " & $r
+        r.writtenAt == 0 and r.baseStamp == "" and r.pendingSeq == 0 and
+        r.baseGeneration == 0, "malformed: " & $r
+      doAssert r.baseCopyId == c and r.pendingCopyId == a and
+        r.projectFolder == n.projectFolder and r.writtenSeq == 1 and
+        r.lastOpenedAt == n.lastOpenedAt, "malformed: a good row changed " & $r
+      doAssert r.unreadable == {tmProjectId, tmCopyId, tmProjectName, tmWrittenBy,
+        tmGeneration, tmSourceSeq, tmWrittenAt, tmBaseGeneration, tmBaseStamp},
+        "unreadable: " & $r.unreadable
       doAssert d.integrityCheck().len == 0
 
     block timing:
