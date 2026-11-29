@@ -26,7 +26,7 @@ type
     refused*: string ## when `change` is "": why no command is offered
 
 const ClearCase = "A station marked both by a first-break filter and by \"header position" &
-  " disagrees with the survey\" is the clear case for \"Move this station...\" in the" &
+  " disagrees with the survey\" is the clear case for \"Move this station\" in the" &
   " station-move menu"
   ## what the position filter's and the first-break filters' tips end with
 
@@ -57,7 +57,7 @@ const filterTips: array[MapFilter, string] = [
     " not known, or of a node with a component missing. They are not shown as good",
   "Traces whose own header receiver or source position is not where the survey puts their" &
     " station (a station that moved, or a survey that is not the file's). Any format. In the" &
-    " station-move menu, \"Move this station to the position in this trace's headers\"" &
+    " station-move menu, \"Move this station > To the position in this trace's headers\"" &
     " follows it. " & ClearCase,
   "Traces whose first-break pick is further from the refraction model fitted to the record" &
     " than the record's own scatter allows (three times the scatter of the picks near the" &

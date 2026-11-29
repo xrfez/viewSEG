@@ -28,6 +28,7 @@ type
   SplitRow* = object
     open*: bool        ## the submenu is open: draw its items
     clicked*: bool     ## the label area was clicked: do the main action
+    ticked: bool       ## the tick is drawn
     begun: bool        ## `igBeginMenu` returned true: `igEndMenu` is due
     min, max: ImVec2_c ## the row's rectangle
 
@@ -60,7 +61,9 @@ proc splitMenu*(label, shortcut: string; ticked, enabled: bool): SplitRow =
   let hover = igIsMouseHoveringRect(lo, ImVec2_c(x: hi.x - arrowWidth(),
       y: hi.y), false)
   let click = enabled and parentHovered and hover and igIsMouseClicked_Bool(0, false)
-  SplitRow(open: begun and not click, clicked: click, begun: begun, min: lo, max: hi)
+  SplitRow(open: begun and not click, clicked: click, ticked: ticked,
+    begun: begun, min: lo,
+    max: hi)
 
 proc endSplitMenu*(row: SplitRow) =
   ## Ends the row: closes the submenu's list, and the whole menu when the row was clicked.
@@ -72,8 +75,14 @@ proc splitHovered*(row: SplitRow): bool =
   igIsMouseHoveringRect(row.min, row.max, false)
 
 proc markRow*(marks: var Marks; name: string; row: SplitRow) =
-  ## Marks the row's rectangle (the whole row, arrow included) as `name`.
+  ## Marks the row's rectangle (the whole row, arrow included) as `name`, and the tick's as
+  ## `name.tick` while it is drawn.
   marks.markRect(name, row.min, row.max)
+  if row.ticked:
+    let fs = igGetFontSize()
+    let x = row.max.x - arrowWidth() * 2 + fs * 0.4
+    marks.markRect(name & ".tick", ImVec2_c(x: x, y: row.min.y),
+      ImVec2_c(x: x + fs * 0.866, y: row.max.y))
 
 proc splitTip*(row: SplitRow; text: string) =
   ## A tooltip for the row while the pointer is over it and no submenu is open.

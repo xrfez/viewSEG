@@ -67,7 +67,7 @@ proc main*() =
       doAssert st.ownPositionOf(id).isNone
       let tip = ownPositionTip(kind, why, "receiver 100/101")
       doAssert "was not read" in tip and "no index to read one trace from" in tip and
-        "Move this station..." in tip and "no position" notin tip, tip
+        "Move this station" in tip and "no position" notin tip, tip
       st.shutdown()
     withFixtures fb:
       var st = initAppState(indexCache = fb.dir / "cache")
