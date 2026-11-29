@@ -188,15 +188,16 @@ proc main*() =
     var named: seq[string] = @[]
     for w in wants: named.add w.name
     var byFolder: seq[string] = @[]
+    # (`splitFile` keeps the `/` the paths were given with; `parentDir` makes them `\` on Windows)
     for path in listed:
       if path notin named:
-        doAssert path.parentDir in folders.mapIt(it.name), "samples/ holds " & path
+        doAssert path.splitFile.dir in folders.mapIt(it.name), "samples/ holds " & path
         byFolder.add path
     for fo in folders:
       # no folder is empty, or the check would pass on nothing
-      doAssert byFolder.anyIt(it.parentDir == fo.name), fo.name
+      doAssert byFolder.anyIt(it.splitFile.dir == fo.name), fo.name
     for path in byFolder:
-      let fo = folders[folders.mapIt(it.name).find(path.parentDir)]
+      let fo = folders[folders.mapIt(it.name).find(path.splitFile.dir)]
       let probe = kindOfFile(root / path, VendorRegistry())
       doAssert probe.outcome == poKnown and probe.kind == fo.kind, path & ": " & $probe
       doAssert probe.order == fo.order, path & ": " & $probe.order

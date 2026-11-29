@@ -522,7 +522,7 @@ proc main*() =
       for it in got.wrote.items:
         if it.relative == "a.dat":
           doAssert it.outcome == boWritten, it.why
-          doAssert it.destination == dest / "a.sgy", it.destination
+          doAssert sameFile(it.destination, dest / "a.sgy"), it.destination # (Windows: long name)
           for line in it.lines:
             doAssert "kept in the name" notin line, line
           var back = openSeismic(it.destination, keys = true)
@@ -531,7 +531,7 @@ proc main*() =
         else:
           doAssert it.outcome == boFailed, it.relative & " " & it.why
           doAssert "already the output" in it.why, it.why
-          doAssert it.destination == dest / "a.sgy", it.destination
+          doAssert sameFile(it.destination, dest / "a.sgy"), it.destination # (Windows: long name)
           doAssert "kept in the name" notin it.why, it.why
       doAssert readFile(segy) == beforeS and readFile(v) == beforeV,
         "a source was changed"
