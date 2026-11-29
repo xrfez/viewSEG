@@ -157,6 +157,12 @@ proc main*() =
       let d = open(dir / "bad.db", AppId, Steps)
       doAssert raisesStore(proc () = discard d.prepare("SELEKT 1")) != nil
       doAssert raisesStore(proc () = discard d.prepare("")) != nil
+      doAssert raisesStore(proc () = discard d.prepare("INSERT INTO t(id, n) VALUES (1, 1); " &
+        "INSERT INTO t(id, n) VALUES (2, 2)")) != nil, "prepare: a second statement was dropped"
+      doAssert raisesStore(proc () = discard d.prepare("SELECT 1; garbage")) != nil
+      discard d.prepare("SELECT 1; -- done\n /* more */ ;")
+      discard d.prepare("SELECT 1;  ")
+      doAssert d.count("t") == 0
       doAssert raisesStore(proc () = d.exec("INSERT INTO nowhere VALUES (1)")) != nil
       let st = d.prepare("INSERT INTO t(id, n) VALUES (?1, ?2)")
       doAssert raisesStore(proc () = st.bindInt(5, 1)) != nil # no such parameter
@@ -310,6 +316,12 @@ proc main*() =
       doAssert ok.load == 4 * 300
       let late = open(path, AppId, Steps, dmReadOnly)
       doAssert late.count("t") == 300, "readers see what was committed"
+
+    block busy_clamp:
+      # a wait that does not fit a C int is clamped, not wrapped to 0 or a negative
+      doAssert busyCint(int.high) == int32.high
+      doAssert busyCint(0x1_0000_0000 + 300) == int32.high, "busy_clamp: wrapped"
+      doAssert busyCint(-5) == 0 and busyCint(250) == 250
 
     block busy:
       let path = dir / "busy.db"

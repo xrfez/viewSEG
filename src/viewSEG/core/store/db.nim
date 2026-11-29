@@ -127,15 +127,27 @@ proc lastInsertRowId*(db: Database): int64 =
 # ------------------------------------------------------------ statements ---
 
 proc prepare*(db: Database; sql: string): Statement =
-  ## Compiles one statement. Raises when `sql` is not valid or holds nothing.
+  ## Compiles one statement. Raises when `sql` is not valid, holds nothing, or holds
+  ## more than one statement (only whitespace, comments and `;` may follow the first).
   let h = db.handle
   var st: Stmt = nil
-  let rc = sqlite3_prepare_v2(h, sql.cstring, toCint(sql.len, "prepare"), addr st, nil)
+  var tail: cstring = nil
+  let rc = sqlite3_prepare_v2(h, sql.cstring, toCint(sql.len, "prepare"), addr st,
+    addr tail)
   if rc != SQLITE_OK:
     fail(h, rc, "prepare")
   if st == nil:
     raise storeError(0, "prepare: the statement is empty")
-  result = Statement(h: st)
+  result = Statement(h: st) # finalised by its destructor if the check below raises
+  let used = cast[int](tail) - cast[int](sql.cstring)
+  if used < sql.len:
+    # what follows is empty when SQLite compiles it to no statement at all
+    var more: Stmt = nil
+    let rc2 = sqlite3_prepare_v2(h, tail, cint(sql.len - used), addr more, nil)
+    if more != nil:
+      discard sqlite3_finalize(more)
+    if rc2 != SQLITE_OK or more != nil:
+      raise storeError(0, "prepare: more than one statement (use exec for scripts)")
 
 proc check(s: Statement; rc: cint; what: string) =
   if rc != SQLITE_OK:
@@ -378,6 +390,10 @@ proc read(db: Database; appId: int32; newest: int): int =
       "(schema " & $version & ", this one knows " & $newest & "); it is left as it is")
   result = version
 
+proc busyCint*(ms: int): cint =
+  ## A busy wait in milliseconds as SQLite takes it: never negative, never wrapped.
+  cint(clamp(ms, 0, int(int32.high)))
+
 proc open*(path: string; appId: int32; migrations: openArray[string];
     mode = dmReadWrite; busyMs = 5000): Database =
   ## Opens (read-write: creates) the database file `path` and brings it up to date.
@@ -407,7 +423,7 @@ proc open*(path: string; appId: int32; migrations: openArray[string];
   result.h = h # closed by the destructor if anything below raises
   if rc != SQLITE_OK:
     fail(h, rc, "open " & path)
-  discard sqlite3_busy_timeout(h, cint(max(busyMs, 0)))
+  discard sqlite3_busy_timeout(h, busyCint(busyMs))
   discard sqlite3_db_config(h, SQLITE_DBCONFIG_DEFENSIVE, 1.cint, nil)
   try:
     let version = result.read(appId, migrations.len)
