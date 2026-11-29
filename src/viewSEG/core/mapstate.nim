@@ -98,12 +98,16 @@ proc goBack*(m: var MapState): bool =
     inc m.jumps
     inc m.revision
 
-proc followed*(m: var MapState; s: Survey) =
+proc followed*(m: var MapState; s: Survey; extra = Bounds()) =
   ## Follows a change of the survey: a view of the whole survey shows the
-  ## whole new one; another stays, within the new bounds.
-  if s.revision == m.surveyRevision: return
+  ## whole new one; another stays, within the new bounds. The map's limits
+  ## are the survey's bounds and `extra` (the pictures under the map, which
+  ## may be larger than the survey) together; an empty `extra` adds nothing.
+  var all = s.bounds
+  all.incl extra
+  let now = mapLimits(all)
+  if s.revision == m.surveyRevision and now == m.limits: return
   m.surveyRevision = s.revision
-  let now = mapLimits(s.bounds)
   if m.view.isSet and not now.bounds.isEmpty:
     let v = if m.view.showsAll(m.limits) or m.limits.bounds.isEmpty:
         fitMap(now, m.view.columns, m.view.rows)

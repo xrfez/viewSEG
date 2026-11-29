@@ -449,7 +449,8 @@ proc layerRow(l: MapLayerView; i: int; marks: var Marks; res: var MapOutput) =
 const groupTips: array[MapGroup, string] = [
   "The survey files (SPS, SEG P1): the sources and receivers the survey planned",
   "What the seismic files say: their traces' own positions, as their headers give " &
-    "them or as a join with the survey files made them"]
+    "them or as a join with the survey files made them",
+  "The pictures under the map (GeoTIFF)"]
 
 proc numberEntry(id: string; value: float64; format: string; typed: var float64): bool =
   ## A box for a number: true once the user has finished typing into it
@@ -983,6 +984,7 @@ proc drawLayers(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ma
     igPopStyleColor(1)
     marks.mark("map.units disagree")
   for g in MapGroup:
+    if g == mgUnderlays: continue # no picture can be added yet: no row
     var on = g notin st.settings.map.hiddenGroups
     let label = $g & (if g == mgPreplot: ": the survey files" else: ": the seismic files")
     if igCheckbox(label.cstring, addr on):
