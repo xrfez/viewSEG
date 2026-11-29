@@ -14,6 +14,7 @@ import parseSEG
 import analysis, compare, edits, filelist, filememory, firstbreaks, geometryqc, identity, join,
   jobs, layouts, log, mapkinds, nif, noisearea, panels, project, references, session, shotfiles,
   sigtypes, spectra, stationmoves, survey, tiles, vendorfieldlist, vendormaps
+import records/storeprotocol
 
 type
   MsgKind* = enum
@@ -56,6 +57,21 @@ type
     mkMemoryMerged
       ## a document of what is remembered that another program (a second
       ## viewSEG) changed since this run read or wrote it: written merged
+    mkRecordsState
+      ## a records database opened, failed to open or closed (`core/records/storethread`)
+    mkRecordsLookedUp
+      ## the contents a lookup found in a records database
+    mkRecordsWritten
+      ## what writes to a records database came to, each write's outcome (a bulk
+      ## write: one message a chunk)
+    mkRecordsChanged
+      ## another connection changed contents of a records database
+    mkRecordsPage
+      ## a page of contents, or the contents asked for by id, of a records database
+    mkRecordsPlan
+      ## the contents a compaction would remove
+    mkRecordsDone
+      ## a fence reached, or a bulk write over (done or dropped)
     mkEditsList ## a file's list of edits, as the text of the file it is exported to
     mkEditsRead ## a file's list of edits the user imports, read
     mkSpectrum ## a spectrum window's spectrum, from the spectrum reader
@@ -315,6 +331,13 @@ type
       mergedEdits*: EditLists ## what it holds now: both programs' edits
       mergedSent*: EditLists ## what this run had asked to write
       mergedRemoved*: bool ## this run had asked to remove it
+    of mkRecordsState:
+      recStatus*: StoreStatus
+    of mkRecordsLookedUp, mkRecordsWritten, mkRecordsPage, mkRecordsPlan, mkRecordsDone:
+      recAnswer*: Answer
+        ## carries its store and its request's id: a receiver drops one it no longer waits for
+    of mkRecordsChanged:
+      recChange*: StoreChange
     of mkMemoryLooked:
       lookedFolder*: string ## the folder looked in
       looked*: seq[tuple[doc: string; gone, unreached: bool]]

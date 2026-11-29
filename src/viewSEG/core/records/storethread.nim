@@ -1,0 +1,701 @@
+## The one thread that owns every connection to a records database (`schema`), so
+## that no other thread opens, waits on or holds a `Database`. Shaped like
+## `core/diskio`: a shared-heap object, a lock and a condition, and `stop` with a
+## deadline.
+##
+## **What crosses threads.** Requests and answers are plain values (`storeprotocol`):
+## strings, integers, and sequences of the value types of `queries`. A request is
+## moved into the queue under the lock (a push, so the caller never waits for a
+## disk); an answer is moved to the program's inbox as a message (`Poster`), or to
+## the job thread that `ask`ed. No `Database`, `Statement` or `ref` ever leaves the
+## thread: `Slot`, which holds a connection, exists only on it, and the statements
+## of `queries` are locals that end before the proc returns, so a connection is
+## never closed with a statement alive (the file is then off `isStoreFile`'s list).
+##
+## **Two classes.** Interactive requests (open, close, lookup, contents by id,
+## write, fence) are taken before bulk ones (bulk write, page, plan). A bulk
+## write is a list of chunks, each its own transaction; between two chunks the
+## thread takes every interactive request waiting, so a lookup waits for at most one
+## chunk. Interactive requests are answered in the order handed in, and a read sees
+## every write handed in before it (a run of consecutive writes is committed
+## before the read that follows it). Bulk work may be overtaken by interactive
+## writes: the compare-and-set of `writeEdits` is what keeps them apart.
+##
+## **Group commit and coalescing.** The thread takes the whole interactive queue
+## at once (a turn). A run of consecutive writes in it, to one database, is ONE
+## `writing` transaction, one change number. Within that run, edit writes of the
+## same content collapse into one row write: the row of the newest, the
+## `expected` revision of the oldest (the ones between were never written, so the
+## revision the caller read is the oldest's). Every write is still answered, in its
+## own request, and a replaced one says `coalesced` and carries the outcome of the
+## one that was written. A `StoreError` in the batch rolls it back; every write of
+## it is answered `failed` with the words, and the thread goes on.
+##
+## **Answers.** Each request has an id (`send`, `ask`); its answer carries it, with
+## the store's id, so a receiver drops one it no longer waits for. A database
+## that could not be opened is `ssUnavailable` with the reason, and every request
+## for it is answered `akUnavailable` at once, never queued behind it. Open runs on
+## this thread (it may wait up to 30 s on a busy file); a `StoreBusy` while
+## creating a new file (two programs making it at once) is tried again a few times.
+##
+## **Ask.** `ask` is for job threads: it goes through the same queue, so its answer
+## reflects every write handed in before it, and it waits up to a deadline. The
+## waiter is a small shared object with two counts (the asker's and the thread's)
+## and a state word under its own lock: at the deadline the asker marks it
+## abandoned and lets go; the thread's later answer finds it abandoned, is
+## dropped, and the last count frees the waiter. A timeout does not cancel the
+## request: a write asked for may still be made. `ask` refuses (a `Defect`) to
+## run on the store thread, where it would wait for itself.
+##
+## **Polling.** About once a second, between turns, the thread reads
+## `data_version` of each open connection; when another connection committed, it
+## reads `contentsChangedSince` the last change number it knows and posts
+## `mkRecordsChanged` with those ids. Its own commits do not move its
+## `data_version`, and a change number that follows its own is taken as its own.
+##
+## **Stop.** `stop(deadline)` refuses further requests, then: interactive requests
+## still queued are run, and their writes committed; a bulk request is dropped at
+## the next chunk boundary (answered `akDropped`, the chunks done counted), and the
+## chunk in hand is finished; then the connections are closed and the thread is
+## joined. A transaction is never left open: only the thread ends one. When the
+## deadline passes first, `stop` says so (false) and leaves the thread to end on its
+## own (`stuckOn` says what it is held on); a quit with the process killed leaves
+## SQLite's own crash recovery.
+##
+## **Not covered.** A model of the queue, the coalescing, `ask` with a deadline
+## and `stop` (a small TLA-style model checked with tlanif) found no flaw, and its
+## guards are each load-bearing: the count on the waiter (without it the thread
+## writes into a freed waiter), interactive-before-bulk, drain-before-exit, refusal
+## after quit, and the check-and-sleep under the lock. The model has an untimed
+## wait: the timed wait of the poll only makes a wake earlier.
+
+import std/[locks, monotimes, options, os, tables, times]
+import ../[inbox, threads, timedwait]
+import ../store/db
+import ./[queries, schema, storeprotocol]
+
+const
+  StoreStopWait* = initDuration(seconds = 5)
+    ## how long `stop` waits for the thread by default
+  PollEvery = initDuration(seconds = 1)
+  MaxChanged = 10_000 ## more contents than this in one report: `overflow`, no list
+  OpenRetries = 5
+  OpenRetryMs = 200
+
+type
+  Waiter = object
+    lock: Lock
+    ready: Cond
+    state: int ## 0 waiting, 1 answered, 2 abandoned by the asker
+    refs: int  ## the asker's and the thread's; changed atomically
+    answer: Answer
+
+  Queued = object
+    req: Request
+    id: RequestId
+    waiter: ptr Waiter ## nil for a request answered through the inbox
+
+  StoreObj = object
+    lock: Lock
+    changed, over: Cond
+    inter, bulk: seq[Queued]
+    quit, started, ended, abandoned: bool
+    nextStore: int32
+    nextRequest: uint64
+    busy: bool
+    current: string ## `busy`: what the thread is doing
+    poster: Poster
+    thread: Thread[ptr StoreObj]
+
+  StoreThread* = object
+    ## The store thread. Move-only; destroying it stops the thread. A default
+    ## `StoreThread` is none: requests given to it are refused.
+    p: ptr StoreObj
+
+  Slot = object
+    ## One database, on the thread.
+    id: StoreId
+    path: string
+    kind: StoreKind
+    state: StoreState
+    why: string
+    db: Database
+    lastSeq: int64     ## the highest change number this thread knows of
+    lastVersion: int64 ## `data_version` as last read
+
+  Turn = enum
+    tuInteractive, tuBulk, tuPoll, tuStop
+
+  Worker = object
+    d: ptr StoreObj
+    slots: seq[Slot]
+    nextPoll: MonoTime
+    active: Queued    ## the bulk request in hand, when `hasActive`
+    hasActive: bool
+    cursor: int       ## its next chunk
+    failedWhy: string ## the first chunk of the request in hand that failed
+
+var onStore {.threadvar.}: bool
+
+proc markStoreThread*() =
+  ## The store thread marks itself; a test may mark a thread of its own to see
+  ## `ask` refuse there.
+  onStore = true
+
+proc onStoreThread*(): bool =
+  ## Whether the calling thread is marked as the store thread.
+  onStore
+
+# ------------------------------------------------------------------ waiter ---
+
+proc newWaiter(): ptr Waiter =
+  result = cast[ptr Waiter](allocShared0(sizeof(Waiter)))
+  initLock result.lock
+  initCond result.ready
+  result.refs = 2
+
+proc letGo(w: ptr Waiter) =
+  ## Drops one count; the last one frees the waiter (and an answer left in it).
+  if atomicDec(w.refs) == 0:
+    deinitCond w.ready
+    deinitLock w.lock
+    `=destroy`(w[])
+    deallocShared w
+
+proc deliver(w: ptr Waiter; ans: sink Answer) =
+  ## The thread's: hands the answer over unless the asker gave up, then lets go.
+  withLock w.lock:
+    if w.state == 0:
+      w.answer = ans
+      w.state = 1
+      signal w.ready
+  letGo w
+
+proc ceilMs(d: Duration): int =
+  int(clamp((d.inNanoseconds + 999_999) div 1_000_000, 0, int64(int32.high)))
+
+proc await(w: ptr Waiter; deadline: MonoTime; late: sink Answer): Answer =
+  ## The asker's: the answer, or `late` (a timeout) at `deadline`.
+  withLock w.lock:
+    while w.state == 0:
+      let left = deadline - getMonoTime()
+      if left <= DurationZero:
+        break
+      waitFor(w.ready, w.lock, ceilMs(left))
+    if w.state == 1:
+      result = move w.answer
+    else:
+      w.state = 2
+      result = late
+  letGo w
+
+# ------------------------------------------------------------------ worker ---
+
+proc status(w: Worker; s: Slot) =
+  w.d.poster.post Msg(kind: mkRecordsState, recStatus: StoreStatus(store: s.id,
+    path: s.path, kind: s.kind, state: s.state, why: s.why))
+
+proc answerFor(q: Queued; kind = akOk; why = ""): Answer =
+  Answer(store: q.req.store, request: q.id, kind: kind, why: why)
+
+proc message(k: RequestKind; final: bool; ans: sink Answer): Msg =
+  case k
+  of rqLookup: Msg(kind: mkRecordsLookedUp, recAnswer: ans)
+  of rqWrite: Msg(kind: mkRecordsWritten, recAnswer: ans)
+  of rqBulkWrite:
+    if final: Msg(kind: mkRecordsDone, recAnswer: ans)
+    else: Msg(kind: mkRecordsWritten, recAnswer: ans)
+  of rqContents, rqPage: Msg(kind: mkRecordsPage, recAnswer: ans)
+  of rqPlan: Msg(kind: mkRecordsPlan, recAnswer: ans)
+  of rqFence, rqOpen, rqClose: Msg(kind: mkRecordsDone, recAnswer: ans)
+
+proc reply(d: ptr StoreObj; q: var Queued; ans: sink Answer) =
+  ## Gives the answer to the asker, or posts it. A request with a waiter has one answer.
+  if q.waiter != nil:
+    let wt = q.waiter
+    q.waiter = nil
+    deliver(wt, ans)
+  else:
+    let final = ans.final
+    d.poster.post message(q.req.kind, final, ans)
+
+proc find(w: Worker; id: StoreId): int =
+  result = -1
+  for i in 0..<w.slots.len:
+    if w.slots[i].id == id:
+      return i
+
+proc whyNot(w: Worker; i: int; writing: bool): string =
+  ## Why the database of slot `i` (-1: none) cannot take the request; "" when it can.
+  if i < 0:
+    "there is no such database"
+  elif w.slots[i].state == ssUnavailable:
+    w.slots[i].why
+  elif writing and w.slots[i].state == ssReadOnly:
+    "the database is open read-only"
+  else:
+    ""
+
+proc openOnce(s: var Slot; mode: DatabaseMode; code: var int): bool =
+  try:
+    s.db = open(s.path, RecordsAppId, Migrations, mode)
+    result = true
+  except StoreError as e:
+    code = e.code
+    s.why = e.msg
+  except CatchableError as e:
+    code = 0
+    s.why = e.msg
+
+proc quitting(w: Worker): bool =
+  withLock w.d.lock:
+    result = w.d.quit
+
+proc openStore(w: var Worker; q: Queued) =
+  var s = Slot(id: q.req.store, path: q.req.path, kind: q.req.storeKind, state: ssOpening)
+  w.status(s)
+  let isNew = try: not fileExists(s.path) or getFileSize(s.path) == 0
+    except OSError: true
+  var tries = 0
+  var opened = false
+  var code = 0
+  while not opened:
+    opened = openOnce(s, q.req.mode, code)
+    if not opened:
+      if code == StoreBusy and isNew and tries < OpenRetries and not w.quitting():
+        inc tries
+        sleep OpenRetryMs
+      else:
+        break
+  if opened:
+    s.state = if q.req.mode == dmReadOnly: ssReadOnly else: ssReady
+    s.why = ""
+    try:
+      s.lastVersion = s.db.dataVersion
+      s.lastSeq = s.db.currentSeq
+    except CatchableError as e:
+      s.db.close()
+      s.state = ssUnavailable
+      s.why = e.msg
+  else:
+    s.state = ssUnavailable
+  w.status(s)
+  let at = w.find(s.id)
+  if at >= 0:
+    w.slots.delete at # the id was used twice: the newer open replaces the older
+  w.slots.add move(s)
+
+proc closeStore(w: var Worker; q: Queued) =
+  let i = w.find(q.req.store)
+  if i >= 0:
+    let closed = Slot(id: w.slots[i].id, path: w.slots[i].path, kind: w.slots[i].kind,
+      state: ssClosed)
+    w.slots.delete i # closes the connection: no statement is alive on it
+    w.status(closed)
+
+# ---------------------------------------------------------------- reading ---
+
+proc readFor(w: Worker; q: var Queued) =
+  ## A lookup, contents by id, page or plan.
+  let i = w.find(q.req.store)
+  let why = w.whyNot(i, false)
+  if why.len > 0:
+    w.d.reply(q, q.answerFor(akUnavailable, why))
+  else:
+    var ans = q.answerFor()
+    try:
+      case q.req.kind
+      of rqLookup: ans.lookups = w.slots[i].db.lookup(q.req.items)
+      of rqContents: ans.rows = w.slots[i].db.contentsById(q.req.ids)
+      of rqPage:
+        ans.rows = w.slots[i].db.listContents(max(q.req.limit, 0), max(q.req.offset, 0))
+      of rqPlan: ans.rows = w.slots[i].db.compactionPlan(q.req.seenBefore, q.req.ids)
+      else: discard
+    except CatchableError as e:
+      ans = q.answerFor(akFailed, e.msg)
+    w.d.reply(q, ans)
+
+# ---------------------------------------------------------------- writing ---
+
+proc applyOp(db: Database; ch: ChangeSeq; op: WriteOp; expected: int64): WriteResult =
+  case op.kind
+  of wkEdits:
+    result.edits = db.writeEdits(ch, op.id, expected, op.row)
+  of wkTreat:
+    result.done = db.setTreatPart(ch, op.id, op.part, op.value, op.now)
+  of wkSighting:
+    result.done = db.upsertSighting(ch, op.id, op.path, op.name, op.modified, op.now)
+  of wkContent:
+    result.id = db.upsertContent(ch, op.size, op.quick, op.full, max(op.traces, 0), op.now)
+    result.done = true
+    if op.path.len > 0:
+      discard db.upsertSighting(ch, result.id, op.path, op.name, op.modified, op.now)
+  of wkFull:
+    result.full = db.setFull(ch, op.id, op.full.get)
+    result.done = true
+  of wkTouch:
+    db.touch(ch, op.ids, op.now, op.opened)
+    result.done = true
+  of wkPause:
+    result.done = true
+
+proc commit(w: var Worker; i: int; groups: seq[seq[WriteOp]]; failed: var string):
+    seq[seq[WriteResult]] =
+  ## The writes of `groups` (one group a request) in ONE transaction of slot `i`,
+  ## their results in the same shape. Edit writes of one content collapse into
+  ## the last, with the first's `expected`. A `StoreError` rolls everything back.
+  type Pos = tuple[g, o: int]
+  var lastOf = initTable[int64, Pos]()
+  var firstExpected = initTable[int64, int64]()
+  var pause = 0
+  var real = false ## some write other than a pause: a transaction is needed
+  for g in 0..<groups.len:
+    result.add newSeq[WriteResult](groups[g].len)
+    for o in 0..<groups[g].len:
+      template op: untyped = groups[g][o]
+      if op.kind == wkEdits:
+        lastOf[int64(op.id)] = (g, o)
+        if int64(op.id) notin firstExpected:
+          firstExpected[int64(op.id)] = op.expected
+      elif op.kind == wkPause:
+        pause += max(op.ms, 0)
+      else:
+        real = true
+  var number = 0'i64
+  try:
+    template conn: untyped = w.slots[i].db
+    if real or lastOf.len > 0:
+      conn.writing ch:
+        number = ch.value
+        for g in 0..<groups.len:
+          for o in 0..<groups[g].len:
+            template op: untyped = groups[g][o]
+            if op.kind != wkEdits or lastOf[int64(op.id)] == (g, o):
+              result[g][o] = applyOp(conn, ch, op, firstExpected.getOrDefault(int64(op.id)))
+      if number == w.slots[i].lastSeq + 1:
+        w.slots[i].lastSeq = number # no other program wrote between: this one is ours
+    for g in 0..<groups.len:
+      for o in 0..<groups[g].len:
+        template op: untyped = groups[g][o]
+        if op.kind == wkPause:
+          result[g][o].done = true
+        elif op.kind == wkEdits:
+          let at = lastOf[int64(op.id)]
+          if at != (g, o):
+            result[g][o] = result[at.g][at.o]
+            result[g][o].coalesced = true
+  except CatchableError as e:
+    failed = e.msg
+    for g in 0..<groups.len:
+      for o in 0..<groups[g].len:
+        result[g][o] = WriteResult(failed: e.msg)
+  if pause > 0:
+    sleep pause # after the transaction: the write lock is not held while waiting
+
+proc writesTurn(w: var Worker; batch: var seq[Queued]; first, last: int) =
+  ## The run of writes `first..<last` of a turn: one transaction a database.
+  var stores: seq[StoreId]
+  for k in first..<last:
+    if batch[k].req.store notin stores:
+      stores.add batch[k].req.store
+  for sid in stores:
+    var members: seq[int]
+    for k in first..<last:
+      if batch[k].req.store == sid:
+        members.add k
+    let i = w.find(sid)
+    let why = w.whyNot(i, true)
+    if why.len > 0:
+      for k in members:
+        w.d.reply(batch[k], batch[k].answerFor(akUnavailable, why))
+    else:
+      var groups: seq[seq[WriteOp]]
+      for k in members:
+        groups.add move(batch[k].req.ops)
+      var failed = ""
+      var results = w.commit(i, groups, failed)
+      for n in 0..<members.len:
+        var ans = batch[members[n]].answerFor()
+        ans.results = move results[n]
+        w.d.reply(batch[members[n]], ans)
+
+proc chunkTurn(w: var Worker) =
+  ## One chunk (or the whole of a page or plan) of the bulk request in hand.
+  template q: untyped = w.active
+  case q.req.kind
+  of rqBulkWrite:
+    if w.cursor < q.req.chunks.len:
+      let i = w.find(q.req.store)
+      let why = w.whyNot(i, true)
+      if why.len > 0:
+        var ans = q.answerFor(akUnavailable, why)
+        ans.final = true
+        ans.chunk = w.cursor
+        w.d.reply(q, ans)
+        w.hasActive = false
+      else:
+        var ans = q.answerFor()
+        ans.chunk = w.cursor
+        var failed = ""
+        var results = w.commit(i, @[move(q.req.chunks[w.cursor])], failed)
+        ans.results = move results[0]
+        if failed.len > 0 and w.failedWhy.len == 0:
+          w.failedWhy = failed
+        inc w.cursor
+        w.d.reply(q, ans)
+    if w.hasActive and w.cursor >= q.req.chunks.len:
+      var fin = q.answerFor(if w.failedWhy.len > 0: akFailed else: akOk, w.failedWhy)
+      fin.final = true
+      fin.chunk = w.cursor
+      w.d.reply(q, fin)
+      w.hasActive = false
+  of rqPage, rqPlan:
+    w.readFor(q)
+    w.hasActive = false
+  else:
+    w.hasActive = false
+  if not w.hasActive:
+    reset w.active
+    w.cursor = 0
+    w.failedWhy = ""
+
+proc interactiveTurn(w: var Worker; batch: var seq[Queued]) =
+  var i = 0
+  while i < batch.len:
+    case batch[i].req.kind
+    of rqWrite:
+      var j = i
+      while j < batch.len and batch[j].req.kind == rqWrite:
+        inc j
+      w.writesTurn(batch, i, j)
+      i = j
+    of rqOpen:
+      w.openStore(batch[i])
+      inc i
+    of rqClose:
+      w.closeStore(batch[i])
+      inc i
+    of rqFence:
+      w.d.reply(batch[i], batch[i].answerFor())
+      inc i
+    else:
+      w.readFor(batch[i])
+      inc i
+
+proc dropBulk(w: var Worker; rest: var seq[Queued]) =
+  ## At the stop: the bulk request in hand and those waiting are answered dropped.
+  if w.hasActive:
+    var ans = w.active.answerFor(akDropped, "stopped after " & $w.cursor & " of " &
+      $w.active.req.chunks.len & " chunks")
+    ans.final = true
+    ans.chunk = w.cursor
+    w.d.reply(w.active, ans)
+    w.hasActive = false
+  for q in rest.mitems:
+    var ans = q.answerFor(akDropped, "stopped before it began")
+    ans.final = true
+    w.d.reply(q, ans)
+  rest.setLen 0
+
+# ----------------------------------------------------------------- polling ---
+
+proc poll(w: var Worker) =
+  w.nextPoll = getMonoTime() + PollEvery
+  for s in w.slots.mitems:
+    if s.state in {ssReady, ssReadOnly}:
+      try:
+        let version = s.db.dataVersion
+        if version != s.lastVersion:
+          s.lastVersion = version
+          let rows = s.db.contentsChangedSince(s.lastSeq)
+          if rows.len > 0:
+            var change = StoreChange(store: s.id, changeSeq: s.lastSeq)
+            for row in rows:
+              change.changeSeq = max(change.changeSeq, row.changedSeq)
+              if rows.len <= MaxChanged:
+                change.ids.add row.id
+            change.overflow = rows.len > MaxChanged
+            s.lastSeq = change.changeSeq
+            w.d.poster.post Msg(kind: mkRecordsChanged, recChange: change)
+      except CatchableError:
+        discard # a read that fails now is tried again at the next poll
+
+# -------------------------------------------------------------------- loop ---
+
+proc run(d: ptr StoreObj) {.thread.} =
+  markStoreThread()
+  markWorkerThread()
+  var w = Worker(d: d, nextPoll: getMonoTime() + PollEvery)
+  var batch: seq[Queued]
+  var rest: seq[Queued]
+  var turn = tuPoll
+  while turn != tuStop:
+    withLock d.lock:
+      d.busy = false
+      while true:
+        if d.inter.len > 0:
+          swap(batch, d.inter)
+          turn = tuInteractive
+          d.current = "a request of the records database"
+        elif d.quit:
+          swap(rest, d.bulk)
+          turn = tuStop
+        elif w.hasActive or d.bulk.len > 0:
+          if not w.hasActive:
+            w.active = move d.bulk[0]
+            d.bulk.delete 0
+            w.hasActive = true
+            w.cursor = 0
+            w.failedWhy = ""
+          turn = tuBulk
+          d.current = "a bulk request of the records database"
+        else:
+          let left = w.nextPoll - getMonoTime()
+          if left > DurationZero:
+            waitFor(d.changed, d.lock, ceilMs(left))
+          turn = tuPoll
+        if turn != tuPoll or getMonoTime() >= w.nextPoll:
+          break
+      d.busy = turn in {tuInteractive, tuBulk}
+    case turn
+    of tuInteractive:
+      w.interactiveTurn(batch)
+      batch.setLen 0
+    of tuBulk: w.chunkTurn()
+    of tuStop: w.dropBulk(rest)
+    of tuPoll: discard
+    if getMonoTime() >= w.nextPoll and turn != tuStop:
+      w.poll()
+  reset w.slots # the connections close here, before the thread says it has ended
+  clearCycleRoots()
+  withLock d.lock:
+    d.busy = false
+    d.ended = true
+    signal d.over
+
+# --------------------------------------------------------------- public API ---
+
+proc endThread(p: ptr StoreObj; deadline: MonoTime): bool =
+  ## Asks the thread to end and waits for it until `deadline`: true when it has
+  ## ended (and is joined), or was never started.
+  withLock p.lock:
+    p.quit = true
+    signal p.changed
+    while p.started and not p.ended:
+      let left = deadline - getMonoTime()
+      if left <= DurationZero:
+        break
+      waitFor(p.over, p.lock, ceilMs(left))
+    result = p.ended or not p.started
+    p.abandoned = not result
+  if result and p.started:
+    joinThread(p.thread)
+    withLock p.lock:
+      p.started = false
+
+proc `=destroy`*(x: StoreThread) =
+  if x.p != nil and endThread(x.p, getMonoTime() + StoreStopWait):
+    # else the thread still runs: its memory stays with it
+    deinitCond(x.p.changed)
+    deinitCond(x.p.over)
+    deinitLock(x.p.lock)
+    `=destroy`(x.p[])
+    deallocShared(x.p)
+
+proc `=wasMoved`*(x: var StoreThread) =
+  x.p = nil
+
+proc `=copy`*(dest: var StoreThread; src: StoreThread) {.error.}
+proc `=dup`*(src: StoreThread): StoreThread {.error.}
+
+proc newStoreThread*(poster: sink Poster): StoreThread =
+  ## Starts the thread; it reports through `poster`.
+  let p = cast[ptr StoreObj](allocShared0(sizeof(StoreObj)))
+  initLock p.lock
+  initCond p.changed
+  initCond p.over
+  p.poster = poster
+  result = StoreThread(p: p)
+  createThread(p.thread, run, p)
+  p.started = true
+
+proc push(p: ptr StoreObj; req: sink Request; waiter: ptr Waiter): RequestId =
+  ## Queues a request. The lock must be held. `NoRequest` once stopped.
+  if p.quit:
+    return NoRequest
+  inc p.nextRequest
+  result = RequestId(p.nextRequest)
+  let bulk = isBulk(req.kind)
+  let q = Queued(req: req, id: result, waiter: waiter)
+  if bulk:
+    p.bulk.add q
+  else:
+    p.inter.add q
+  signal p.changed
+
+proc send*(x: StoreThread; req: sink Request): RequestId =
+  ## Hands a request to the thread and goes on; its answer comes through the inbox
+  ## with the id returned. `NoRequest` when the thread has stopped (nothing is
+  ## answered then). A wait here is a push under a lock, never a disk.
+  if x.p == nil:
+    return NoRequest
+  withLock x.p.lock:
+    result = push(x.p, req, nil)
+
+proc openStore*(x: StoreThread; path: string; kind: StoreKind; mode = dmReadWrite): StoreId =
+  ## Starts opening the database at `path` (made when it is not there, read-write),
+  ## and names it at once: requests for it may follow, and are served after the open.
+  ## The state comes through the inbox (`mkRecordsState`). `NoStore` once stopped.
+  if x.p == nil:
+    return NoStore
+  withLock x.p.lock:
+    inc x.p.nextStore
+    result = StoreId(x.p.nextStore)
+    if push(x.p, openRequest(result, path, kind, mode), nil) == NoRequest:
+      result = NoStore
+
+proc closeStore*(x: StoreThread; store: StoreId): RequestId =
+  ## Closes the database, after the requests handed in before. Its state
+  ## (`ssClosed`) comes through the inbox.
+  x.send(closeRequest(store))
+
+proc ask*(x: StoreThread; req: sink Request; deadlineMs: int): Answer =
+  ## A job thread's request, answered here: the same queue as `send`, so the answer
+  ## reflects every write handed in before it. At the deadline the answer is
+  ## `akTimeout` (the request is not cancelled: the thread still runs it, and its
+  ## answer is dropped). `akUnavailable` when the thread has stopped. Not for a
+  ## bulk write (`send` it) or an open or close, and a `Defect` on the store thread,
+  ## which would wait for itself.
+  doAssert not onStore, "ask on the store thread would wait for its own answer"
+  doAssert req.kind notin {rqBulkWrite, rqOpen, rqClose},
+    "a bulk write, an open and a close are sent, not asked"
+  let started = getMonoTime()
+  let store = req.store
+  let wt = newWaiter()
+  var id = NoRequest
+  if x.p != nil:
+    withLock x.p.lock:
+      id = push(x.p, req, wt)
+  if id == NoRequest:
+    letGo wt
+    letGo wt
+    result = Answer(store: store, kind: akUnavailable, why: "the store thread has stopped")
+  else:
+    result = await(wt, started + initDuration(milliseconds = max(deadlineMs, 0)),
+      Answer(store: store, request: id, kind: akTimeout,
+        why: "no answer within " & $deadlineMs & " ms"))
+
+proc stop*(x: StoreThread; deadline = getMonoTime() + StoreStopWait): bool {.discardable.} =
+  ## Refuses further requests, runs the interactive ones still queued (their writes
+  ## are committed), drops the bulk ones at the next chunk boundary, closes the
+  ## connections and joins the thread, waiting until `deadline`: true when it has
+  ## ended; false when the deadline came first, and the thread is then left to end
+  ## on its own (`stuckOn`). Idempotent.
+  x.p == nil or endThread(x.p, deadline)
+
+proc stuckOn*(x: StoreThread): string =
+  ## What the thread is held on, when `stop` left it; "" for nothing.
+  if x.p != nil:
+    withLock x.p.lock:
+      if x.p.abandoned and x.p.busy:
+        result = x.p.current
