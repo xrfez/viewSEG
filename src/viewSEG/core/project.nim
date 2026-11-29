@@ -150,6 +150,7 @@ type
     crsLater*: seq[NifNode]        ## children of its `(crs)` this version does not know
     surveyCrsLater*: seq[NifNode]  ## children of `(surveycrs)` this version does not know
     underlays*: seq[UnderlayEntry] ## the pictures under the map, the top one first
+    underlaysLater*: seq[NifNode]  ## children of `(underlays)` this version does not know
     imported*: Time                ## when the survey was imported
     store*: StoreInfo
     displayPresets*: seq[DisplayPreset]

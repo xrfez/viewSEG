@@ -54,7 +54,7 @@
 ## first, after `surveycrs`: a link to the file (`core/underlays`), its identity, and a system
 ## only when the user chose it. A picture with no file, a second of one file, one past
 ## `MaxUnderlays`, or a `crs` not `from user` is said and left out; an unknown child is
-## ignored. Absent means none.
+## kept and written back. Absent means none.
 ##
 ## Reading is forgiving and says what it did: what is missing keeps its
 ## default, what cannot be used is said with its line, and what this
@@ -320,9 +320,11 @@ proc writeUnderlays(w: var NifWriter; d: ProjectDoc) =
       w.modified e.modified
       w.value("quick", hex(e.quick))
     w.value("shown", e.shown)
-    w.value("opacity", e.opacity)
-    if e.crs.isSome and e.crs.get.origin == coUser: w.writeSourceCrs(e.crs.get, [])
+    w.value("opacity", clampOpacity(e.opacity))
+    if e.crs.isSome and e.crs.get.origin == coUser: w.writeSourceCrs(e.crs.get, e.crsLater)
+    for n in e.later: w.add n
     w.close
+  for n in d.underlaysLater: w.add n
   w.close
 
 proc writeSurveyCrs(w: var NifWriter; d: ProjectDoc) =
@@ -603,7 +605,7 @@ proc projectDocument*(d: ProjectDoc): string =
     w.close
   if d.crs.isSome: w.writeCrs(d.crs.get, d.crsLater)
   w.writeSurveyCrs d
-  if d.underlays.len > 0: w.writeUnderlays d
+  if d.underlays.len > 0 or d.underlaysLater.len > 0: w.writeUnderlays d
   if d.hasImport:
     w.open "importing"
     for f in d.importing:
@@ -740,7 +742,8 @@ proc crsWord(r: var Reading; n: NifNode; x: var string): bool =
   if result: x = n.kids[0].text
   else: r.problem(n, "(" & n.tag & ") needs a string")
 
-proc readCrs(r: var Reading; n: NifNode; perFile: bool; read: var CrsRead): bool =
+proc readCrs(r: var Reading; n: NifNode; perFile: bool; read: var CrsRead;
+    owner = "survey file"): bool =
   ## The children of the `(crs ...)` node `n` into `read`; false, and said, when it cannot
   ## be used: it is then left out.
   result = true
@@ -787,7 +790,8 @@ proc readCrs(r: var Reading; n: NifNode; perFile: bool; read: var CrsRead): bool
     r.problem(n, "(crs) has neither a code nor a wkt")
     result = false
   if result and perFile and not read.sawFrom:
-    r.problem(n, "(crs) of a survey file needs (from header), (from user) or (from assumed)")
+    r.problem(n, "(crs) of a " & owner &
+      " needs (from header), (from user) or (from assumed)")
     result = false
   if not result: r.problem(n, "this (crs) is left out")
 
@@ -1076,12 +1080,15 @@ proc readRules(r: var Reading; n: NifNode; rules: var TraceRules) =
     else: r.problem(c, "(traceRules) holds rules")
 
 proc readUnderlay(r: var Reading; n: NifNode; d: var ProjectDoc) =
-  ## One `(underlay ...)`: left out, and said, when it names no file or its system is not
-  ## the user's; a child this version does not know is ignored.
+  ## One `(underlay ...)`: left out, and said, when it names no file or is the same picture
+  ## as an earlier one; a child this version does not know is kept.
   var
     e = initUnderlayEntry("", "")
     p = ProjectPath()
-    sawFile, sawCrs: bool
+    sawFile, sawCrs, sawSize, sawModified, sawQuick: bool
+    size = 0'i64
+    modified = Time()
+    quick = 0'u64
   for k in n.kids:
     if k.kind != nkTree: r.problem(k, "(underlay) holds trees")
     else:
@@ -1094,17 +1101,21 @@ proc readUnderlay(r: var Reading; n: NifNode; d: var ProjectDoc) =
           for f in k.kids:
             if f.kind != nkTree or not r.place(f, p): discard
       of "size":
-        var v = 0'i64
-        r.integer(k, v)
-        if v >= 0: e.size = v
-        else: r.problem(k, "(size) needs a count")
+        let before = r.said
+        r.integer(k, size)
+        if r.said > before: discard
+        elif size < 0: r.problem(k, "(size) needs a count")
+        else: sawSize = true
       of "modified":
         if k.kids.len == 2 and k.kids[0].kind == nkInt and k.kids[1].kind == nkInt and
             k.kids[1].intVal in 0 ..< 1_000_000_000:
-          e.modified = initTime(k.kids[0].intVal, int(k.kids[1].intVal))
-          e.identified = true
+          modified = initTime(k.kids[0].intVal, int(k.kids[1].intVal))
+          sawModified = true
         else: r.problem(k, "(modified) needs seconds and nanoseconds")
-      of "quick": r.hash(k, e.quick)
+      of "quick":
+        let before = r.said
+        r.hash(k, quick)
+        sawQuick = r.said == before
       of "shown": r.flag(k, e.shown)
       of "opacity":
         var x = 0.0
@@ -1112,17 +1123,29 @@ proc readUnderlay(r: var Reading; n: NifNode; d: var ProjectDoc) =
         else: r.problem(k, "(opacity) needs a number from 0 to 1")
       of "crs":
         var read: CrsRead
-        if sawCrs: r.problem(k, "(crs) is given twice; the first counts.")
-        elif r.readCrs(k, true, read):
-          sawCrs = true
-          if read.origin == coUser:
+        if r.readCrs(k, true, read, "picture"):
+          if read.origin != coUser:
+            r.problem(k, "only a system the user chose is kept; this (crs) is left out")
+          elif systemProblem(read.def).len > 0:
+            r.problem(k, systemProblem(read.def) & "; this (crs) is left out")
+          elif sawCrs: r.problem(k, "(crs) is given twice; the first counts.")
+          else:
+            sawCrs = true
             e.crs = some(SourceCrs(def: read.def, origin: coUser, said: read.said))
-          else: r.problem(k, "only a system the user chose is kept; this (crs) is left out")
-      else: discard
+            e.crsLater = read.later
+      else: e.later.add k
   e.path = p.path
   e.absolute = p.absolute
-  if e.key.len == 0: r.problem(n, "a picture under the map names no file; it is left out")
-  elif d.underlays.find(e.key) >= 0:
+  if sawSize and sawModified and sawQuick:
+    e.identified = true
+    e.size = size
+    e.modified = modified
+    e.quick = quick
+  elif sawSize or sawModified or sawQuick:
+    r.problem(n, "a picture's identity needs (size), (modified) and (quick); it is left out")
+  let bad = e.entryProblem
+  if bad.len > 0: r.problem(n, bad & "; this picture is left out")
+  elif d.underlays.findPicture(e) >= 0:
     r.problem(n, "a picture under the map is named twice; the first counts.")
   elif d.underlays.len >= MaxUnderlays:
     r.problem(n, "too many pictures under the map; this one is left out")
@@ -1131,7 +1154,8 @@ proc readUnderlay(r: var Reading; n: NifNode; d: var ProjectDoc) =
 proc readUnderlays(r: var Reading; n: NifNode; d: var ProjectDoc) =
   for c in n.kids:
     if c.isTree("underlay"): r.readUnderlay(c, d)
-    elif c.kind != nkTree: r.problem(c, "(underlays) holds pictures")
+    elif c.kind == nkTree: d.underlaysLater.add c
+    else: r.problem(c, "(underlays) holds pictures")
 
 proc readSensor(r: var Reading; n: NifNode; d: var ProjectDoc) =
   ## One `(sensor ...)`: left out, and said, when its component, value or unit is not

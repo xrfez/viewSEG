@@ -4,20 +4,22 @@
 ## changes a user or an agent can make to the list. `apply` is pure: it keeps the order
 ## (the first entry is the top picture) and says in a plain sentence why it refused.
 
-import std/[options, times]
-import crsdef
+import std/[options, os, times]
+import crsdef, nif
 
 const
-  MaxUnderlays* = 8 ## pictures a project keeps under the map, at most
+  MaxUnderlays* = 8       ## pictures a project keeps under the map, at most
+  MaxUnderlayName* = 256  ## the longest name, in bytes
+  MaxUnderlayPath* = 4096 ## the longest path, in bytes
 
 type
   UnderlayEntry* = object
     ## One picture under the map.
-    name*: string     ## what the list calls it; "" is the file's own name
+    name*: string           ## what the list calls it; "" is the file's own name
     path*: string
-      ## the file relative to the project folder ("/" between parts) when it is inside
-      ## it, else ""
-    absolute*: string ## where it was last found; the only path of a file outside the folder
+      ## the file relative to the project folder ("/" between parts) where it can be, as
+      ## `placeOf` gives it (it may climb out with "../"); "" when it cannot be
+    absolute*: string ## where it was last found
     identified*: bool ## `size`, `modified` and `quick` were taken when it was added
     size*: int64
     modified*: Time
@@ -27,6 +29,8 @@ type
     crs*: Option[SourceCrs]
       ## the system the user chose for it; none is "as the file says". Never an assumed
       ## or a header's system: only `coUser` is kept.
+    crsLater*: seq[NifNode] ## children of its `(crs)` this version does not know
+    later*: seq[NifNode] ## children of its `(underlay)` this version does not know
 
   UnderlayActionKind* = enum
     uaAdd, uaRemove, uaShow, uaOpacity, uaMoveUp, uaMoveDown, uaSystem, uaClearSystem
@@ -62,14 +66,48 @@ func clampOpacity*(x: float64): float64 =
   elif x > 1.0: 1.0
   else: x
 
-func find*(list: openArray[UnderlayEntry]; key: string): int =
-  ## The index of the entry named `key`, or -1.
+proc samePath(a, b: string): bool =
+  a.len > 0 and b.len > 0 and (a == b or normalizedPath(a) == normalizedPath(b))
+
+proc sameFile*(e: UnderlayEntry; key: string): bool =
+  ## Whether `key` names the picture `e`: it is its path or its absolute path.
+  samePath(e.path, key) or samePath(e.absolute, key)
+
+proc samePicture*(a, b: UnderlayEntry): bool =
+  ## Two entries are one picture when their paths are equal, or their absolute paths are
+  ## (a project moved to another place keeps the same relative path).
+  samePath(a.path, b.path) or samePath(a.absolute, b.absolute)
+
+proc find*(list: openArray[UnderlayEntry]; key: string): int =
+  ## The index of the entry `key` names, or -1.
   result = -1
   for i, e in list:
-    if e.key == key:
+    if e.sameFile(key):
       return i
 
-func hasUserSystem(def: CrsDef): bool = def.code.len > 0 or def.wkt.len > 0
+proc findPicture*(list: openArray[UnderlayEntry]; e: UnderlayEntry): int =
+  ## The index of the entry that is the same picture as `e`, or -1.
+  result = -1
+  for i, x in list:
+    if x.samePicture(e):
+      return i
+
+proc systemProblem*(def: CrsDef): string =
+  ## Why a system the user chose cannot be kept: "" when it can.
+  result = wktProblem(def.wkt)
+  if result.len == 0 and normalCode(def.code).len == 0 and def.wkt.len == 0:
+    result = "a coordinate system needs a code or a definition"
+
+proc entryProblem*(e: UnderlayEntry): string =
+  ## Why `e` cannot be kept: "" when it can.
+  result = ""
+  if e.key.len == 0: result = "a picture needs a file"
+  elif e.name.len > MaxUnderlayName:
+    result = "a picture's name is at most " & $MaxUnderlayName & " bytes"
+  elif e.path.len > MaxUnderlayPath or e.absolute.len > MaxUnderlayPath:
+    result = "a picture's path is at most " & $MaxUnderlayPath & " bytes"
+  elif e.crs.isSome and e.crs.get.origin == coUser:
+    result = systemProblem(e.crs.get.def)
 
 proc missing(key: string): string = "no picture " & key & " is under the map"
 
@@ -80,13 +118,14 @@ proc apply*(list: var seq[UnderlayEntry]; a: UnderlayAction): string =
   of uaAdd:
     var e = a.entry
     e.opacity = clampOpacity(e.opacity)
-    if e.key.len == 0: result = "a picture needs a file"
-    elif list.find(e.key) >= 0: result = e.key & " is under the map already"
+    if e.crs.isSome and e.crs.get.origin != coUser: e.crs = none(SourceCrs)
+    if e.crs.isSome: e.crs.get.def.code = normalCode(e.crs.get.def.code)
+    result = e.entryProblem
+    if result.len > 0: discard
+    elif list.findPicture(e) >= 0: result = e.key & " is under the map already"
     elif list.len >= MaxUnderlays:
       result = "at most " & $MaxUnderlays & " pictures go under the map"
-    else:
-      if e.crs.isSome and e.crs.get.origin != coUser: e.crs = none(SourceCrs)
-      list.add e
+    else: list.add e
   of uaRemove:
     let i = list.find(a.file)
     if i < 0: result = missing(a.file)
@@ -113,8 +152,11 @@ proc apply*(list: var seq[UnderlayEntry]; a: UnderlayAction): string =
   of uaSystem:
     let i = list.find(a.systemFile)
     if i < 0: result = missing(a.systemFile)
-    elif not a.def.hasUserSystem: result = "a coordinate system needs a code or a definition"
-    else: list[i].crs = some(SourceCrs(def: a.def, origin: coUser))
+    else:
+      var def = a.def
+      def.code = normalCode(def.code)
+      result = systemProblem(def)
+      if result.len == 0: list[i].crs = some(SourceCrs(def: def, origin: coUser))
   of uaClearSystem:
     let i = list.find(a.file)
     if i < 0: result = missing(a.file)
