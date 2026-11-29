@@ -154,7 +154,8 @@ proc main*() =
     let bessel = headCrsOf("H12 Geodetic datum spheroid     WGS84;\n" &
       "H12 Geodetic datum".alignLeft(32) & "RD datum Bessel 1841 6377397.155 299.15281\n", jkSps)
     doAssert bessel.datumEpsg == 0, $bessel
-    let single = headCrsOf("H12 Geodetic datum".alignLeft(32) & "RD datum Bessel 1841 6377397.155 299.15281\n", jkSps)
+    let single = headCrsOf("H12 Geodetic datum".alignLeft(32) &
+        "RD datum Bessel 1841 6377397.155 299.15281\n", jkSps)
     doAssert single.datumEpsg == 0, $single
 
   block sps_datums:
