@@ -115,14 +115,20 @@ proc main*() =
       doAssert "5 traces had their own filters applied, 5 of them by a project rule." in
         all.lines and "5 traces were left out of the plot's filters by a project rule." in
         all.lines, $all.lines
-      doAssert rulesSentence(more, true, true, true, true) == "Project rules from an " &
-        "earlier record apply to the traces they hold for: 1 kill, 1 reversal, 1 filter and " &
+      doAssert rulesSentence(more, true, true, true, true) == "Project rules " &
+        "apply to the files written: 1 kill, 1 reversal, 1 filter and " &
         "1 exclusion rules; the summary counts the traces they change."
-      doAssert rulesSentence(more, false, true, false, false) == "Project rules from an " &
-        "earlier record apply to the traces they hold for: 1 reversal rule; the summary " &
+      doAssert rulesSentence(more, false, true, false, false) == "Project rules " &
+        "apply to the files written: 1 reversal rule; the summary " &
         "counts the traces they change.", "a kill is said when killed traces are kept"
       doAssert rulesSentence(more, false, false, false, false) == ""
       doAssert rulesSentence(TraceRules(), true, true, true, true) == ""
+      # exclusions are written (and said) only when the plot's filters are applied and filter
+      var band = Processing()
+      band.band = pbBandPass
+      doAssert band.filtering and exclusionsWritten(true, band)
+      doAssert not exclusionsWritten(true, Processing()), "an exclusion is said with no filter"
+      doAssert not exclusionsWritten(false, band), "an exclusion is said with processing off"
     f.close()
 
   withFixtures fx:

@@ -984,9 +984,10 @@ proc drawOptions(ui: var OutputUi; st: AppState; t: Theme; marks: var Marks) =
   marks.mark(if sweep.why.len > 0: "output.correlate.disabled" else: "output.correlate")
   if corr: flagMark(marks, "output.correlate.on")
   igEndTable()
+  var plot = Processing()
+  if ui.processingOn and pk >= 0 and st.panels[pk].layers.len > 0:
+    plot = st.panels[pk].layers[0].processing
   if ui.processingOn:
-    var plot = Processing()
-    if pk >= 0 and st.panels[pk].layers.len > 0: plot = st.panels[pk].layers[0].processing
     let said = processingSentence(plot)
     igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlWarning]))
     igPushTextWrapPos(0)
@@ -995,7 +996,7 @@ proc drawOptions(ui: var OutputUi; st: AppState; t: Theme; marks: var Marks) =
     igPopStyleColor(1)
     marks.mark("output.processing.says " & said)
   let ruled = rulesSentence(st.project.doc.traceRules, ui.dropKilled, ui.reversals,
-    ui.ownFilters, ui.processingOn)
+    ui.ownFilters, exclusionsWritten(ui.processingOn, plot))
   if ruled.len > 0:
     igPushTextWrapPos(0)
     igTextUnformatted(ruled.cstring, nil)
