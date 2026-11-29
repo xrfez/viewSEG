@@ -32,6 +32,7 @@ const
   SurveyFolder* = "survey"
   SurveyCopies* = "survey/files"         ## the survey files copied into the project
   ShotLogsFolder* = "shotlogs"           ## copies of shot logs imported into the project
+  GridsFolder* = "grids"                 ## coordinate transformation grid files of the project
   SurveyStoreName* = "survey/survey.bin" ## the survey as imported
   CacheFolder* = "cache"
   LockName* = ".lock"                    ## the lock between programs

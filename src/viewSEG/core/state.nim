@@ -1642,6 +1642,8 @@ type
     memoryList: MemoryList
     memoryJob: JobId = NoJob ## the listing under way; `NoJob` for none
     vendor: VendorState
+    gridDirs: seq[string]
+      ## the folders of coordinate grid files the frontend gave, in order of preference
     memoryLooks: seq[JobId]
       ## the looks of the listing shown at its files (`lookWork`), the one
       ## under way last: what they post is taken, also late (a drive that
@@ -9285,6 +9287,19 @@ proc setVendorFolders*(state: var AppState; folders: sink seq[VendorFolder]) =
   ## of preference; loads them.
   state.vendor.folders = folders
   state.reloadVendorMaps()
+
+proc gridFolders*(state: AppState): seq[string] =
+  ## The folders coordinate transformation grid files are looked for in, in
+  ## order of preference: the open project's `grids` (listed whether it is
+  ## there or not, as the project's vendor maps are), then those the frontend gave.
+  if state.project.dir.len > 0:
+    result.add state.project.dir.partOf(GridsFolder)
+  result.add state.gridDirs
+
+proc setGridFolders*(state: var AppState; dirs: sink seq[string]) =
+  ## The folders to look for grid files in besides the project's (the user's
+  ## settings folder, beside the program), in order of preference.
+  state.gridDirs = dirs
 
 func missingMap(state: AppState): bool =
   ## The project names a vendor map that is not among those loaded.

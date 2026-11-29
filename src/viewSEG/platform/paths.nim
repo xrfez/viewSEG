@@ -197,6 +197,27 @@ proc vendorMapDirs*(c: PathContext): seq[string] =
   ## `vendorMapSources` without the sources.
   for (d, _) in c.vendorMapSources: result.add d
 
+const GridFolderName* = "grids"
+  ## the folder of coordinate transformation grid files, beside the program and in every project
+
+proc gridCandidates*(c: PathContext): seq[(string, bool)] =
+  ## The directories to search for coordinate transformation grid files, in
+  ## order of preference, each with whether it exists: the user's own
+  ## (`<configDir>/grids`), then the ones beside the program (`<appDir>/grids`,
+  ## then `<appDir>/../grids`: development, as in `assetDirs`). Each once. No
+  ## environment variable is read.
+  var seen: seq[string] = @[]
+  for d in [join(c.os, c.configDir, GridFolderName), join(c.os, c.appDir, GridFolderName),
+      join(c.os, parentOf(c.os, c.appDir), GridFolderName)]:
+    if d.len > 0 and d notin seen:
+      seen.add d
+      result.add (d, c.isDir(d))
+
+proc gridDirs*(c: PathContext): seq[string] =
+  ## `gridCandidates` that exist.
+  for (d, there) in c.gridCandidates:
+    if there: result.add d
+
 proc agentSocket*(c: PathContext): string =
   ## Where agent control's socket goes unless a path is given: next to the
   ## executable when that folder is writable (a build in a repository, a
@@ -261,6 +282,10 @@ proc assetDirs*(): seq[string] =
 proc vendorMapDirs*(): seq[string] =
   ## The vendor header map search list of this process.
   currentContext().vendorMapDirs
+
+proc gridDirs*(): seq[string] =
+  ## The coordinate grid search list of this process.
+  currentContext().gridDirs
 
 proc vendorMapSources*(): seq[(string, VendorSource)] =
   ## The vendor header map search list of this process, with each folder's source.
