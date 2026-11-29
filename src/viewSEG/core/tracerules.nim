@@ -5,7 +5,8 @@
 ## `stationKey` to 1/100), one component of it, and an edit: reversed polarity, killed,
 ## excluded from the plot's filters, or a filter of its own (`OwnFilter`). It holds for the
 ## traces of that station and component whose time (`TraceKeys.time`, UTC POSIX seconds) is
-## at or after `fromTime`. A rule always has a start: "from this record on".
+## at or after `fromTime`. A rule always has a start: "from this record on", no further than
+## `MaxKeptTime` from 1970.
 ##
 ## The rule in force for a trace is the entry of the same station, component and edit with
 ## the latest `fromTime` that is not after the trace's time. A later entry with `on` false
@@ -132,12 +133,12 @@ func usable(station: StationKey): bool =
 func put*(rules: var TraceRules; rule: TraceRule): bool =
   ## Puts `rule` in, in sorted order; the same station, component, kind and `fromTime`
   ## replaces the entry there. False, and nothing changed, when the station's line or point
-  ## or the `fromTime` is not a finite number, the component is not 0 to 255, or the list
-  ## already holds `MaxTraceRules` entries and this is a new one. An own filter is stored
-  ## bounded (`bounded`); another kind stores no filter.
+  ## is not a finite number, the `fromTime` is not a `keptTime`, the component is not 0 to
+  ## 255, or the list already holds `MaxTraceRules` entries and this is a new one. An own
+  ## filter is stored bounded (`bounded`); another kind stores no filter.
   var stored = rule
   stored.station = rounded(rule.station)
-  if not usable(stored.station) or not finite(rule.fromTime) or
+  if not usable(stored.station) or not keptTime(rule.fromTime) or
       rule.component notin 0 .. 255: return false
   stored.filter = if rule.kind == rkFilter: bounded(rule.filter) else: OwnFilter()
   let at = slot(rules, stored.station, stored.component, stored.kind, stored.fromTime)
@@ -152,7 +153,7 @@ func forget*(rules: var TraceRules; station: StationKey; component: int; kind: R
     fromTime: float64): bool =
   ## Takes out the entry of these four. True when one was there.
   let key = rounded(station)
-  if not usable(key) or not finite(fromTime): return false
+  if not usable(key) or not keptTime(fromTime): return false
   let at = slot(rules, key, component, kind, fromTime)
   if not sameSlot(rules, at, key, component, kind, fromTime): return false
   rules.list.delete(at)

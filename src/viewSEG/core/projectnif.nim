@@ -124,7 +124,7 @@ import std/[algorithm, math, options, sequtils, strutils, times, unicode]
 import parseSEG
 import analysis, breakmodel, edits, identity, join, nif, outputbinary, outputnames, outputtext,
     processing, project, settings,
-  sensors, settingsnif, shotlog, stationmoves, tracerules, vendormaps, vibprofile
+  sensors, settingsnif, shotlog, stationindex, stationmoves, tracerules, vendormaps, vibprofile
 
 const
   KindNames: array[JoinFileKind, string] = ["sps", "p1", "csv"]
@@ -685,6 +685,9 @@ proc finiteNumber(n: NifNode; x: var float64): bool =
   else: return false
   finiteValue(x)
 
+const TimeBounds = " (UTC seconds from 1970, no further from it than " &
+  $int64(MaxKeptTime) & ")"
+
 proc readMove(r: var Reading; n: NifNode; moves: var StationMoves) =
   ## One `(move ...)`. A move without a line, a point, an x or a y, or with a
   ## `fromTime` or an index that is not usable, or whose line or point
@@ -717,10 +720,10 @@ proc readMove(r: var Reading; n: NifNode; moves: var StationMoves) =
             $high(int16))
       of "fromTime":
         var t = 0.0
-        if finiteNumber(k, t): fromTime = some(t)
+        if finiteNumber(k, t) and keptTime(t): fromTime = some(t)
         else:
           badFrom = true
-          r.problem(k, "(fromTime) needs a time")
+          r.problem(k, "(fromTime) needs a time" & TimeBounds)
       of "x":
         if finiteNumber(k, x): hasX = true
         else: r.problem(k, "(x) needs a number")
@@ -800,8 +803,8 @@ proc readRule(r: var Reading; n: NifNode; rules: var TraceRules) =
         else: r.problem(k, "(place) needs a word")
       of "on": r.flag(k, rule.on)
       of "fromTime":
-        if finiteNumber(k, rule.fromTime): hasFrom = true
-        else: r.problem(k, "(fromTime) needs a time")
+        if finiteNumber(k, rule.fromTime) and keptTime(rule.fromTime): hasFrom = true
+        else: r.problem(k, "(fromTime) needs a time" & TimeBounds)
       of "processing":
         spec = readProcessing(k, "project", Processing(), r.problems)
         hasSpec = true

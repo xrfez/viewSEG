@@ -6,16 +6,20 @@
 ## project, a record read under the rules (a killed station's trace blank from the second record
 ## on and not in the first, a reversed one reversed, the file's own edit kept beside a rule, an
 ## own filter of the file winning over a rule's), the command (kept for this run with no project,
-## forgotten, refused when it does not fit), and the status words.
+## forgotten, refused when it does not fit), a time no record can have refused everywhere, and
+## the status words.
 ##
 ## Seen to fail: with the lookup taking `fromTime < time`, "the time itself is in"; with
 ## `effectiveEdits` not folding the kills in, "record 2's trace 97 is not blank"; with a rule's
 ## filter replacing the file's own, "the file's own filter wins"; with `traceRules` left out of
-## `projectDocument`, "the document writes the rules".
+## `projectDocument`, "the document writes the rules"; with `utcWords` not bounded, an
+## OverflowDefect at 1e300; with the reader taking any finite `fromTime`, "(fromTime) needs a
+## time" is not said for a rule or a move from 1e300.
 
 import std/[math, options, os, sequtils, strutils]
 import parseSEG
-import viewSEG/core/[edits, processing, project, projectnif, state, tracerules, stationindex]
+import viewSEG/core/[edits, processing, project, projectnif, state, stationindex, stationmoves,
+  tracerules]
 import utils/[fixtures, waiting]
 
 const
@@ -126,6 +130,74 @@ proc main*() =
       index: 1))) and full.len == MaxTraceRules
     doAssert full.put(rule(rkKilled, 1.0, on = false, station = StationKey(line: 1, point: 5,
       index: 1))), "a replacement still fits"
+
+  block farTimes:
+    # a time no record can have is refused by the list, by the reader (said) and by the
+    # command, for a rule and for a station move; its words never raise
+    var rules: TraceRules
+    for t in [1e300, -1e300, 2e11, -2e11, NaN, Inf]:
+      doAssert not rules.put(rule(rkKilled, t)), "a rule from " & $t & " was kept"
+    doAssert rules.put(rule(rkKilled, MaxKeptTime)) and rules.put(rule(rkKilled, -MaxKeptTime))
+    for t in [1e300, -1e300, 1e18, -1e18, 9.3e18, NaN, Inf, -Inf, -7e10]:
+      doAssert "not a calendar time" in utcWords(t), utcWords(t)
+    doAssert utcWords(Second) == "2026-03-01 00:00:30 UTC"
+    doAssert utcWords(MaxKeptTime) == "5138-11-16 09:46:40 UTC"
+    var moves: StationMoves
+    moves.add StationMove(station: Station, fromTime: some(1e300), x: 1, y: 2)
+    doAssert moves.len == 0, "a move from 1e300 was kept"
+    func withTime(text, node, number: string): string =
+      ## `text` with the number of the first `(fromTime ...)` after `node` made `number`
+      let at = text.find("(fromTime ", text.find(node)) + "(fromTime ".len
+      doAssert text.find(node) >= 0 and at >= "(fromTime ".len
+      text[0 ..< at] & number & text[text.find(')', at) .. ^1]
+    var d = ProjectDoc(name: "Far")
+    var one: TraceRules
+    doAssert one.put(rule(rkKilled, Second))
+    d.traceRules = one
+    d.stationMoves.add StationMove(station: Station, fromTime: some(Second), x: 1, y: 2)
+    let text = projectDocument(d)
+    var problems: seq[string]
+    let near = readProject(text.withTime("(traceRules", "5.0"), "project.nif", problems)
+    doAssert near.traceRules.len == 1 and near.stationMoves.len == 1 and problems.len == 0,
+      $problems
+    let far = readProject(text.withTime("(traceRules", "1.0e300"), "project.nif", problems)
+    doAssert far.traceRules.len == 0 and far.stationMoves.len == 1 and
+      problems.anyIt("(fromTime) needs a time (UTC seconds from 1970" in it) and
+      problems.anyIt("a trace rule is left out" in it), $problems
+    problems.setLen 0
+    let farMove = readProject(text.withTime("(stationMoves", "-1.0e300"), "project.nif",
+      problems)
+    doAssert farMove.stationMoves.len == 0 and farMove.traceRules.len == 1 and
+      problems.anyIt("(fromTime) needs a time (UTC seconds from 1970" in it) and
+      problems.anyIt("a station move is left out" in it), $problems
+    withFixtures fx:
+      # a project file holding such a time opens; the rule is left out and said in Messages
+      var st = initAppState()
+      st.rememberFilesIn(fx.dir / "config")
+      let job = fx.dir / "job"
+      createDir(fx.dir / "field")
+      st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[fx.dir / "field"])
+      doAssert st.settle(st.inProject and st.projectOpening.len == 0 and not st.project.readOnly)
+      st.apply ruleCmd(rkKilled, Second)
+      st.flushFiles()
+      let saved = readFile(documentOf(job))
+      doAssert "(traceRules" in saved
+      writeFile(documentOf(job), saved.withTime("(traceRules", "1.0e300"))
+      var other = initAppState()
+      other.rememberFilesIn(fx.dir / "config")
+      other.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert other.settle(other.inProject and other.projectOpening.len == 0)
+      doAssert other.project.doc.traceRules.len == 0 and other.said("a trace rule is left out"),
+        $other.log.mapIt(it.text)
+      # the command refuses such a time with words, for a rule and for a move
+      other.apply ruleCmd(rkKilled, 1e300)
+      doAssert other.project.doc.traceRules.len == 0 and
+        other.said("a time is UTC seconds from 1970"), $other.log.mapIt(it.text)
+      other.apply Command(kind: ckStationMove, moveLine: 1001, movePoint: 101, moveIndex: 1,
+        moveX: 1, moveY: 2, moveHasFrom: true, moveFrom: -1e300)
+      doAssert other.project.doc.stationMoves.len == 0
+      other.shutdown()
+      st.shutdown()
 
   block records:
     var f = openSeismic(Land, keys = true)

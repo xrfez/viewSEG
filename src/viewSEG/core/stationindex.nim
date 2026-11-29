@@ -9,3 +9,12 @@ iterator stationIndexTries*(index: int16): int16 =
   let tries = [index, 0'i16, 1'i16]
   for i in 0 .. (if index == 0: 2 else: 1):
     yield tries[i]
+
+const MaxKeptTime* = 1e11
+  ## The largest time, in UTC POSIX seconds either side of 1970, a station move or a trace
+  ## rule may hold from (the year 5138); a trace's own time lies far inside it.
+
+func keptTime*(t: float64): bool {.inline.} =
+  ## Whether `t` is a time a move or a rule can hold from: a number no further than
+  ## `MaxKeptTime` from 1970.
+  t == t and abs(t) <= MaxKeptTime

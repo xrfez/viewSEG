@@ -3608,9 +3608,14 @@ proc surveyStatuses*(st: AppState; traces: openArray[TraceDetail]): seq[SurveySt
       let j = st.joinedOf(st.sessions[i].id)
       if j >= 0: result[k] = surveyStatus(st.joins[j], d)
 
-proc utcWords*(t: float64): string =
-  ## A POSIX time as "2026-03-01 12:00:00 UTC".
-  fromUnix(int64(floor(t))).utc.format("yyyy-MM-dd HH:mm:ss") & " UTC"
+const FirstCalendarSecond = -62_135_596_800.0 ## 0001-01-01 00:00:00 UTC
+
+proc utcWords*(t: float64): string {.raises: [].} =
+  ## A POSIX time as "2026-03-01 12:00:00 UTC". A time before the year 1, beyond
+  ## `MaxKeptTime` or not a number is said in seconds ("1e+300 s, not a calendar time").
+  if t >= FirstCalendarSecond and t <= MaxKeptTime:
+    fromUnix(int64(floor(t))).utc.format("yyyy-MM-dd HH:mm:ss") & " UTC"
+  else: $t & " s, not a calendar time"
 
 func ruleEditsOf*(state: AppState; i, t: int): set[TraceEdit] =
   ## The edits a project rule holds for trace `t` of `sessions[i]` (none for an auxiliary
@@ -12640,6 +12645,8 @@ func movesAppliedTo*(state: AppState; key: StationKey): seq[StationMove] =
     if result.len > 0: return
 
 const
+  KeptTimeWords = "a time is UTC seconds from 1970, no further from it than " &
+    $int64(MaxKeptTime) & " (the year 5138)"
   MaxStationNumber = 1e8 ## a line or point a move may name (SPS: F10.2)
   MaxMovePosition = 1e9  ## the largest x, y or elevation of a move, in the survey's units
 
@@ -12716,6 +12723,9 @@ proc stationMove(state: var AppState; cmd: Command) =
   if cmd.moveHasFrom and not finite(cmd.moveFrom):
     state.ignore(cmd, "the time a move holds from is not a number")
     return
+  if cmd.moveHasFrom and not keptTime(cmd.moveFrom):
+    state.ignore(cmd, KeptTimeWords)
+    return
   if not cmd.moveForget:
     if not (finite(cmd.moveX) and finite(cmd.moveY) and
         (not cmd.moveHasElev or finite(cmd.moveElev))):
@@ -12781,6 +12791,9 @@ proc traceRuleCommand(state: var AppState; cmd: Command) =
     return
   if not finite(cmd.ruleFrom):
     state.ignore(cmd, "the time a rule holds from is not a number")
+    return
+  if not keptTime(cmd.ruleFrom):
+    state.ignore(cmd, KeptTimeWords)
     return
   let key = stationKey(cmd.ruleLine, cmd.rulePoint, int16(cmd.ruleIndex))
   var rules = state.project.doc.traceRules
