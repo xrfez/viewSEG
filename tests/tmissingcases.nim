@@ -482,9 +482,14 @@ proc main*() =
     doAssert r.sides.shots == 2 and r.shot.stats.records == 2 and r.taken.len > 0
     r = run(f, @[u1, u2], sv, @[u1].forcing(rkReceiverSliced), untold = ukShot)
     doAssert r.mixed.len > 0 and r.sides.shots == 1 and r.sides.receivers == 1
-    let rel = relativePath(u1, getCurrentDir())
-    doAssert not rel.isAbsolute
-    r = run(f, @[rel], sv, @[u1].forcing(rkReceiverSliced))
+    # (relative to the file's own folder: on Windows another drive has no relative path)
+    let rel = u1.extractFilename
+    let here = getCurrentDir()
+    setCurrentDir(u1.parentDir)
+    try:
+      r = run(f, @[rel], sv, @[u1].forcing(rkReceiverSliced))
+    finally:
+      setCurrentDir(here)
     doAssert r.sides.receivers == 1 and r.notChecked.len == 0, $r.sides
 
   block a_receiver_keeps_a_bit_for_each_source:
