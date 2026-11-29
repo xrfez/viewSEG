@@ -1,0 +1,238 @@
+## What happens to a project's records when the project is opened: the working
+## copy kept on this computer (L) against the copy in the project folder (F).
+## One pure function, `decideOpen`, takes what was read of each (no file is
+## touched here) and says what to do and what to tell the user, so every
+## combination can be tested.
+##
+## The rules, in the order of their weight:
+## - nothing is overwritten or deleted when in doubt: a folder copy that cannot
+##   be used (unreadable, damaged, not this program's, another project's) is never
+##   written over or deleted: it is renamed aside in the project folder (the caller
+##   does it, to `FolderInfo.asidePath`) and the user is told, then the records go
+##   on as if the folder held none. A copy from a newer version is left as it is, and
+##   so is every folder copy of a project this program may not write. A working copy
+##   that cannot be used is not touched;
+## - a working copy with work the folder does not hold (ahead), found beside the
+##   folder copy it was made from, is kept and written back (a crash before the
+##   write-back);
+## - a folder copy of another line than the one this computer last wrote is
+##   taken (the folder wins). A working copy that is ahead, or that is older
+##   than the restore, is first set aside whole, to be offered for import;
+## - a project this program may not write (`writable` false) is never written
+##   back, set aside, renamed or replaced.
+##
+## The inputs are classes of what was read, not files: `LocalInfo` holds the
+## meta of the working copy, `FolderInfo` how the folder copy read and its meta.
+
+
+type
+  Severity* = enum
+    ## How the words are shown in the Messages window.
+    svNone ## nothing is said
+    svInfo
+    svWarning
+
+  FolderKind* = enum
+    ## How reading the folder copy went.
+    fkNone        ## there is no records file in the project folder
+    fkReadable    ## read, checked, and it carries this program's meta
+    fkReadFailed  ## the read failed (an I/O error): the file may be fine
+    fkUnusable    ## damaged, not this program's, or the meta says another project
+    fkNewerSchema ## written by a newer version of the program
+
+  LocalInfo* = object
+    ## The working copy on this computer, as read.
+    projectId*: string     ## the project's own id (from the project file): what a folder copy must carry
+    present*: bool         ## a working copy exists
+    readable*: bool        ## it opened and checked out (ignored when it is not present)
+    changeSeq*: int64      ## its count of changes
+    writtenSeq*: int64     ## its `changeSeq` when the base copy was made
+    pendingSeq*: int64     ## its `changeSeq` when a copy was handed for writing
+    baseCopyId*: string    ## the folder copy it last wrote or took ("": none)
+    baseGeneration*: int64 ## that copy's generation (0: none)
+    pendingCopyId*: string ## a copy handed for writing, not confirmed ("": none)
+    changedAtText*: string ## when the last work was done, as words ("" when not known)
+    asidePath*: string     ## where it would be set aside, for the words
+
+  FolderInfo* = object
+    ## The copy in the project folder, as read.
+    kind*: FolderKind
+    projectId*: string     ## its meta's project id (readable only)
+    copyId*: string        ## the copy's own id (readable only)
+    generation*: int64     ## its place in its line (readable only)
+    writtenBy*: string     ## host and user words ("" when not known)
+    writtenAtText*: string ## when it was written, as words ("" when not known)
+    asidePath*: string     ## the name its file is renamed to when it cannot be used
+
+  OpenOutcome* = enum
+    ## What the open does with the records (a writable project).
+    ooNewEmpty            ## a new empty working copy; written back when it is worked on
+    ooTakeFolder          ## the folder copy becomes the working copy (base = it)
+    ooSessionOnly         ## no working copy is made or changed: records live for this run only
+    ooAsideFolderNewEmpty ## the folder file is renamed aside; a new empty working copy
+    ooUseLocal            ## the working copy is used as it is
+    ooUseLocalWriteBack   ## the working copy is used and written into the folder at once
+    ooReplaceWithFolder   ## the folder copy replaces the working copy (it held nothing unwritten)
+    ooSetAsideTakeFolder  ## the working copy is set aside whole, then the folder copy takes its place
+    ooAsideFolderUseLocal ## the folder file is renamed aside; the working copy is used and
+                          ## written back as usual
+    ooReadOnlyLocal       ## read-only project: the working copy is opened read-only
+    ooReadOnlyView        ## read-only project: the folder copy is opened read-only as a view
+    ooReadOnlySession     ## read-only project: no records, this run only
+
+  OpenDecision* = object
+    ## The outcome, the row of the plan's table it came from, and the words.
+    outcome*: OpenOutcome
+    row*: int             ## the row of its table (writable table, or read-only table)
+    confirmPending*: bool ## the pending copy was written: confirm it first (base = it)
+    offerImport*: bool    ## the set-aside copy is offered for import
+    severity*: Severity
+    words*: string        ## what to say; "" exactly when `severity` is `svNone`
+
+const
+  Newest = "newer version of this program"
+
+func ahead(l: LocalInfo): bool =
+  l.changeSeq > l.writtenSeq
+
+func hadBase(l: LocalInfo): bool =
+  l.baseCopyId.len > 0
+
+func effectiveKind(l: LocalInfo; f: FolderInfo): FolderKind =
+  ## A folder copy that reads but carries no copy id, or the id of another
+  ## project (or this project's id is not known), is not usable.
+  if f.kind != fkReadable:
+    f.kind
+  elif f.copyId.len == 0 or f.projectId.len == 0 or f.projectId != l.projectId:
+    fkUnusable
+  else:
+    fkReadable
+
+func writtenPhrase(f: FolderInfo): string =
+  result = "written"
+  if f.writtenBy.len > 0:
+    result.add " by " & f.writtenBy
+  if f.writtenAtText.len > 0:
+    result.add " at " & f.writtenAtText
+
+func decision(outcome: OpenOutcome; row: int; severity = svNone; words = "";
+    confirmPending = false; offerImport = false): OpenDecision =
+  OpenDecision(outcome: outcome, row: row, confirmPending: confirmPending,
+    offerImport: offerImport, severity: severity, words: words)
+
+func lineWords(l: LocalInfo): string =
+  if l.changedAtText.len > 0: " at " & l.changedAtText else: ""
+
+func asideWords(f: FolderInfo; rest: string): string =
+  let why =
+    if f.kind == fkReadFailed:
+      "could not be read"
+    else:
+      "is damaged, is not one of this program's, or belongs to another project"
+  "The records file in the project folder " & why & ". It was renamed to " & f.asidePath &
+    " and nothing was written over it. " & rest
+
+func newerWords(rest: string): string =
+  "The records file in the project folder was made by a " & Newest &
+    ". It is left as it is. " & rest
+
+func decideWritable(l: LocalInfo; f: FolderInfo): OpenDecision =
+  let kind = l.effectiveKind(f)
+  if l.present and not l.readable:
+    # not in the plan's table: touch nothing, say so
+    return decision(ooSessionOnly, 0, svWarning,
+      "The records kept on this computer for this project could not be used. They were not " &
+      "changed. Records made now are kept for this session only.")
+  if l.projectId.len == 0 and f.kind == fkReadable:
+    # not in the plan's table: without the project's id no folder copy can be vouched for,
+    # and none is renamed or taken
+    return decision(ooSessionOnly, 0, svWarning,
+      "This project has no id yet, so the records file in its folder cannot be checked. It " &
+      "is left as it is. Records made now are kept for this session only.")
+  if not l.present:
+    case kind
+    of fkNone:
+      return decision(ooNewEmpty, 1)
+    of fkReadable:
+      return decision(ooTakeFolder, 2)
+    of fkReadFailed:
+      return decision(ooAsideFolderNewEmpty, 3, svWarning,
+        f.asideWords("This computer held no records for the project, so new ones are started."))
+    of fkUnusable:
+      return decision(ooAsideFolderNewEmpty, 4, svWarning,
+        f.asideWords("This computer held no records for the project, so new ones are started."))
+    of fkNewerSchema:
+      return decision(ooSessionOnly, 5, svWarning,
+        newerWords("Records made now are kept for this session only."))
+  case kind
+  of fkNone:
+    if l.ahead:
+      return decision(ooUseLocalWriteBack, 7, svInfo,
+        "Changes made on this computer" & l.lineWords &
+        " are being written into the project folder.")
+    if l.hadBase:
+      return decision(ooUseLocalWriteBack, 6, svWarning,
+        "The records file is gone from the project folder. The records on this computer " &
+        "are kept, and a new copy is being written into the folder.")
+    return decision(ooUseLocal, 6)
+  of fkReadFailed:
+    return decision(ooAsideFolderUseLocal, 14, svWarning,
+      f.asideWords("The records on this computer are used and are written into the folder."))
+  of fkUnusable:
+    return decision(ooAsideFolderUseLocal, 15, svWarning,
+      f.asideWords("The records on this computer are used and are written into the folder."))
+  of fkNewerSchema:
+    return decision(ooSessionOnly, 16, svWarning,
+      newerWords("The records on this computer are left unchanged, and records made now " &
+        "are kept for this session only."))
+  of fkReadable:
+    let isBase = l.hadBase and f.copyId == l.baseCopyId
+    let isPending = not isBase and l.pendingCopyId.len > 0 and f.copyId ==
+        l.pendingCopyId
+    if isBase or isPending:
+      # row 10: a pending copy was placed and its answer was lost; then row 8 or 9
+      let stillAhead = if isPending: l.changeSeq > l.pendingSeq else: l.ahead
+      if stillAhead:
+        return decision(ooUseLocalWriteBack, 9, svInfo,
+          "Changes made on this computer" & l.lineWords &
+          " were written into the project.", confirmPending = isPending)
+      return decision(ooUseLocal, 8, confirmPending = isPending)
+    if l.ahead:
+      return decision(ooSetAsideTakeFolder, 13, svWarning,
+        "The records on this computer and the records in the project folder both changed. " &
+        "The folder's records were taken, and this computer's were set aside at " &
+        l.asidePath & ", ready to be imported.", offerImport = true)
+    if f.generation > l.baseGeneration:
+      return decision(ooReplaceWithFolder, 11, svInfo,
+        "Newer records were taken from the project folder, " & f.writtenPhrase & ".")
+    return decision(ooSetAsideTakeFolder, 12, svWarning,
+      "The records file in the project folder is older than the one this computer last " &
+      "wrote, or was replaced by another copy of the project. The folder's records were " &
+      "taken, and this computer's earlier records were set aside at " &
+      l.asidePath & ".")
+
+func decideReadOnly(l: LocalInfo; f: FolderInfo): OpenDecision =
+  ## A project this program may not write: no write-back, no setting aside, no
+  ## replacing of the working copy. A working copy that cannot be used counts as none.
+  let kind = l.effectiveKind(f)
+  let local = l.present and l.readable
+  let sameLine = kind == fkReadable and local and l.hadBase and
+    (f.copyId == l.baseCopyId or (l.pendingCopyId.len > 0 and f.copyId ==
+        l.pendingCopyId))
+  if local and (kind != fkReadable or sameLine):
+    return decision(ooReadOnlyLocal, 1)
+  if kind == fkReadable:
+    return decision(ooReadOnlyView, 2, svInfo,
+      "The records are shown as the project folder holds them, " &
+      f.writtenPhrase &
+      ". Changes made elsewhere since then show when the project is opened again.")
+  decision(ooReadOnlySession, 3, svInfo,
+    "There are no records to show for this project. Records made now are kept for this " &
+    "session only.")
+
+func decideOpen*(local: LocalInfo; folder: FolderInfo;
+    writable: bool): OpenDecision =
+  ## What to do with the records of a project being opened, and what to say.
+  ## Pure: the same inputs give the same decision. `local.projectId` is the
+  ## project's own id; a folder copy without it is not usable.
+  if writable: decideWritable(local, folder) else: decideReadOnly(local, folder)
