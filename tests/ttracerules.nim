@@ -427,6 +427,42 @@ proc main*() =
       doAssert st.project.doc.traceRules.len == 1 and st.killedNow == @[96]
       st.shutdown()
 
+  block linkedPaths:
+    # A path moved onto another path's edits (a link of the same file, joined once both are
+    # known) shows those edits: the kept effective edits follow (`editsMoved`), though the
+    # two sets of edits stand at the same revision
+    withFixtures fx:
+      let link = fx.dir / "land-link.sgy"
+      let own = fx.dir / "land-own.sgy"
+      copyFile(Land, own)
+      createSymlink(own, link)
+      var st = initAppState()
+      st.rememberFilesIn(fx.dir / "config")
+      st.apply ruleCmd(rkKilled, Second + 1e6) # a rule that kills none of the file's traces
+      proc show(st: var AppState; path: string) =
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+        doAssert st.settle(st.sessions.len >= 1 and st.sessions[^1].path == path and
+          st.panel(MainPanel).laidOut and st.remembering(path).known)
+        st.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
+        doAssert st.settle(st.panel(MainPanel).laidOut)
+      proc kill(st: var AppState; trace: int) =
+        st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled,
+          edited: @[st.sessions[^1].base + trace], on: true)
+      proc wanted(st: AppState): seq[int] =
+        let s = st.sessions[^1]
+        st.project.doc.traceRules.effectiveEdits(s.filePtr[], st.editsAt(s.path),
+          s.gathers[1].traces).killed
+      st.show(own)
+      st.kill(96)
+      discard st.drainInbox()
+      st.show(link)
+      doAssert st.settle(st.said("share their kills")), "the paths were not linked"
+      for _ in 0 .. 3: discard st.drainInbox()
+      doAssert st.cachedEffective(0).killed == st.wanted,
+        "the kept effective edits are not the linked path's: " & $st.cachedEffective(0).killed &
+        " for " & $st.wanted
+      st.shutdown()
+
   block droppedOnOpen:
     # rules and moves made with no project open are not carried into an existing project
     # opened: that is said, never silent

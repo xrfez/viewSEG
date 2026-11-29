@@ -3780,10 +3780,12 @@ func compareOnGather*(state: AppState; panelIndex: int): bool =
     slot.filled and slot.path == path and slot.trace >= 1 and (slot.trace - 1) in traces
   hit(state.compareA) or hit(state.compareB)
 
-func effectiveKey(state: AppState; i: int; traces: Slice[int]): array[6, int] =
+func effectiveKey(state: AppState; i: int; traces: Slice[int]): array[7, int] =
+  ## What the kept effective edits are made from. `editsMoved` is in it: a path moved onto
+  ## another path's edits (`link`) may stand at the same revision as the ones it had.
   let s = state.sessions[i]
   [int(s.id), traces.a, traces.b, s.keysRevision, state.rulesRevision,
-    state.editsAt(s.path).revision]
+    state.editsAt(s.path).revision, state.editsMoved]
 
 proc keepEffectiveOf(state: var AppState; k, i: int; traces: Slice[int]) =
   ## Makes the effective edits (the file's own with the project's rules) of the gather

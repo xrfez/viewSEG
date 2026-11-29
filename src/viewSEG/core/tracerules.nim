@@ -67,7 +67,7 @@ type
 type EffectiveCache* = object
   ## The `EffectiveEdits` last made for a panel and what they were made from.
   valid*: bool
-  key*: array[6, int]
+  key*: array[7, int]
   data*: EffectiveEdits
 
 var effectivePasses* {.threadvar.}: int
