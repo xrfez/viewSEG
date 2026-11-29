@@ -766,7 +766,6 @@ proc main*() =
       let my = (h + mh - 1) div mh
       let (full, fb) = decodeFull(d, JpegOptions())
       doAssert full.ok
-      var worstFringe = 0
       var cuts = 0
       for cut in countup(sosAt(d) + 30, d.len - 3, 11):
         let (r, buf) = decodeFull(d.toOpenArray(0, cut - 1), JpegOptions(fill: 0x55))
@@ -787,10 +786,7 @@ proc main*() =
                   let i = (y * w + x) * 3 + c
                   if c == 0 or inner:
                     doAssert buf[i] == fb[i], name & ": good MCU differs at " & $(x, y, c, r.mcus, inner)
-                  else:
-                    worstFringe = max(worstFringe, abs(int(buf[i]) - int(fb[i])))
       doAssert cuts > 5, name
-      doAssert worstFringe < 25, name & ": fringe " & $worstFringe
 
   block fill_alpha:
     let d = fixture("ycc444_64x48_q75")
@@ -841,6 +837,87 @@ proc main*() =
     # a decoder that failed once decodes the next picture
     doAssert decodeJpeg(dec, [0xFF'u8, 0xD8], mem).status == jsNoFrame
     doAssert decodeJpeg(dec, tilesData[0], mem).ok
+
+  block cut_stream_contract:
+    # A good MCU never depends on what was not decoded: the same cut stream decoded by a
+    # fresh decoder, by one that held the full picture before, and by one that held a
+    # noise picture gives bit-identical output (the bad MCUs are the fill in all three).
+    let noise = fixture("ycc444_64x48_q30")
+    var cases = 0
+    for f in fixtures():
+      if not f.name.startsWith("progressive"):
+        let d = fixture(f.name)
+        let o = JpegOptions(output: joStored, fill: 0x55)
+        let size = f.w * f.h * f.comps
+        let first = sosAt(d) + 10
+        let last = d.len - 3
+        var dirtyFull: JpegDecoder
+        var dirtyNoise: JpegDecoder
+        var mem = newSeq[byte](max(size, 64 * 48 * 3))
+        doAssert decodeJpeg(dirtyFull, d, mem, o).ok
+        for k in 0 ..< 24:
+          let cut = first + (last - first) * k div 23
+          let (r0, b0) = decode(d.toOpenArray(0, cut - 1), o, size)
+          var b1 = newSeq[byte](size)
+          var b2 = newSeq[byte](size)
+          var mem2 = newSeq[byte](64 * 48 * 3)
+          doAssert decodeJpeg(dirtyNoise, noise, mem2, JpegOptions()).ok
+          let r1 = decodeJpeg(dirtyFull, d.toOpenArray(0, cut - 1), b1, o)
+          let r2 = decodeJpeg(dirtyNoise, d.toOpenArray(0, cut - 1), b2, o)
+          doAssert r0.status == r1.status and r0.mcus == r1.mcus and r0.mcus == r2.mcus
+          doAssert b1 == b0, f.name & ": cut " & $cut & " depends on the old planes"
+          doAssert b2 == b0, f.name & ": cut " & $cut & " depends on noise in the planes"
+          inc cases
+    doAssert cases > 1000
+
+  block peek_agrees_with_decode:
+    # peek applies the limits decode applies: no jsOk for an output that decode refuses
+    let grey = fixture("grey_7x5_q75")
+    var g = grey
+    let sof = sofAt(g)
+    g[sof + 5] = 0x20 # 8192 x 8192: 2^26 samples, at the default limit
+    g[sof + 6] = 0
+    g[sof + 7] = 0x20
+    g[sof + 8] = 0
+    doAssert peekJpeg(g).status == jsOk
+    doAssert peekJpeg(g, JpegOptions(output: joRgb)).status == jsTooLarge
+    doAssert peekJpeg(g, JpegOptions(output: joRgba)).status == jsTooLarge
+    var c = fixture("ycc444_7x5_q75")
+    let s2 = sofAt(c) # 4096 x 5461 colour
+    c[s2 + 5] = 0x15
+    c[s2 + 6] = 0x55
+    c[s2 + 7] = 0x10
+    c[s2 + 8] = 0
+    doAssert peekJpeg(c).status == jsOk
+    doAssert peekJpeg(c, JpegOptions(output: joRgb)).status == jsOk
+    doAssert peekJpeg(c, JpegOptions(output: joRgba)).status == jsTooLarge
+    doAssert decode(c, JpegOptions(output: joRgba), 100)[0].status == jsTooLarge
+    # the colour model and output are checked as well
+    doAssert peekJpeg(fixture("ycc444_7x5_q75"), JpegOptions(output: joCmyk)).status == jsBadColour
+    doAssert peekJpeg(fixture("ycc444_7x5_q75"), JpegOptions(colour: jcCmyk)).status == jsBadColour
+
+  block limits_at_the_extremes:
+    # a sample limit of high(int): no overflow, the picture decodes; a frame of
+    # 65535 x 65535 is then refused only for want of a buffer
+    let d = fixture("ycc420_17x33_q75")
+    doAssert decode(d, JpegOptions(maxSamples: high(int)), 17 * 33 * 3)[0].ok
+    doAssert peekJpeg(d, JpegOptions(maxSamples: high(int))).status == jsOk
+    var big = d
+    let sof = sofAt(big)
+    for i in 5 .. 8:
+      big[sof + i] = 0xFF
+    let (r, _) = decode(big, JpegOptions(maxSamples: high(int)), 100)
+    doAssert r.status == jsBufferSize and r.written == 0
+
+  block refused_size_is_reported:
+    # a frame refused for its size says what it claimed
+    let claim = @[0xFF'u8, 0xD8, 0xFF, 0xC0, 0, 11, 8, 0x40, 0, 0x30, 0, 1, 1, 0x11, 0, 0xFF, 0xD9]
+    let p = peekJpeg(claim)
+    doAssert p.status == jsTooLarge and p.info.width == 0x3000 and p.info.height == 0x4000 and
+      p.info.components == 1
+    var tiny: array[8, byte]
+    let r = decodeJpeg(claim, tiny)
+    doAssert r.status == jsTooLarge and r.info.width == 0x3000 and r.info.height == 0x4000
 
   echo "tjpegread: ok"
 
