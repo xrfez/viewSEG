@@ -158,6 +158,12 @@ proc copyHot(source, dest: string) =
 proc rawBytes(path: string): string =
   readFile(path)
 
+proc sizeNow(path: string): int =
+  ## The size of a file a connection still holds open, read through a handle of our own:
+  ## on Windows the size in the folder's entry (what `getFileSize` reads) is brought up
+  ## to date only when the writer's handle is flushed or closed.
+  readFile(path).len
+
 proc snapshot(path: string): string =
   ## The main file and every side file SQLite may make or change, by name and bytes.
   for ext in ["", "-wal", "-shm", "-journal"]:
@@ -589,7 +595,7 @@ proc main*() =
         "INSERT INTO x VALUES (zeroblob(100000));"
       b.rawExec "BEGIN; UPDATE x SET a = zeroblob(200000);"
       for (src, side) in [(wsrc, "-wal"), (jsrc, "-journal")]:
-        doAssert fileExists(src & side) and getFileSize(src & side) > 0, "no hot " & side
+        doAssert fileExists(src & side) and sizeNow(src & side) > 0, "no hot " & side
         for m in [dmReadWrite, dmReadOnly]:
           let mode = m
           let p = dir / ("hot" & side & $mode & ".db")
@@ -613,7 +619,7 @@ proc main*() =
         let a = rawOpen(src)
         a.rawExec "PRAGMA journal_mode=WAL; CREATE TABLE notes(a);" &
           "INSERT INTO notes VALUES ('x');" & (if withId: "PRAGMA application_id=7;" else: "")
-        doAssert headerId(src) == 0 and getFileSize(src & "-wal") > 0
+        doAssert headerId(src) == 0 and sizeNow(src & "-wal") > 0
         for m in [dmReadWrite, dmReadOnly]:
           let mode = m
           let p = dir / ("wfirst" & $withId & $mode & ".db")
@@ -821,7 +827,7 @@ proc main*() =
       # the migrations, so a crash at any point after the id is ours to open
       let path = dir / "idmain.db"
       let d = open(path, AppId, Steps)
-      doAssert getFileSize(path & "-wal") > 0
+      doAssert sizeNow(path & "-wal") > 0
       doAssert headerId(path) == AppId, "id_before_wal: the id is only in the -wal"
 
     block own_crash_windows:
@@ -841,7 +847,7 @@ proc main*() =
       let src = dir / "crash-src.db"
       let h = rawOpen(src)
       h.rawExec "BEGIN IMMEDIATE; PRAGMA application_id=" & $AppId & ";"
-      doAssert getFileSize(src) == 0 and getFileSize(src & "-journal") > 0
+      doAssert sizeNow(src) == 0 and sizeNow(src & "-journal") > 0
       let journal = rawBytes(src & "-journal")
       h.rawExec "COMMIT"
       doAssert sqlite3_close_v2(h) == SQLITE_OK
@@ -881,7 +887,7 @@ proc main*() =
         let p = dir / ("crash-wal" & $mode & ".db")
         copyFile(committed, p)
         copyFile(committed & "-wal", p & "-wal")
-        doAssert getFileSize(p & "-wal") > 0
+        doAssert sizeNow(p & "-wal") > 0
         let d = open(p, AppId, Steps, mode)
         doAssert d.count("t") == 2, "own_crash_windows: the -wal was lost"
       discard sqlite3_close_v2(w)
