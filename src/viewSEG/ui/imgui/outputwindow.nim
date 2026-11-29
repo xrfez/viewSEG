@@ -686,7 +686,7 @@ proc submitRun(ui: var OutputUi; st: AppState) =
   ui.status = Writing
   let opened = liveFiles(st, items)
   ui.runJob = st.jobs.submit(outputBatchSpec(ask),
-    outputBatchWork(ask, st.store, opened, ui.sink))
+    outputBatchWork(ask, st.recordsAccess, opened, ui.sink))
   if not ask.project.survey.isNil: st.holdSurvey(ui.runJob) # the job joins from it until it ends
 
 proc tip(text: string) =

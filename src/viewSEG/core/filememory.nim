@@ -1,13 +1,9 @@
 ## What is remembered about a file: its trace edits, kept by the file's
-## identity (`core/identity`) and never in the file, in a store that has
-## one home at a time.
+## content (`core/identity`) and never in the file. They are kept in the records database
+## (`core/records`): this module holds how they are written as NIF there (the `lists` column,
+## `editPartsText`/`readEditParts`) and in a file's list, and the values the lists show.
 ##
-## **The store** is a folder (`Store.home`): by default `files/` in the
-## program's configuration folder; a project (a folder the user makes for
-## one job) can be the home instead, through the same procs. It holds one
-## NIF document per identity, named after the quick identity
-## (`<size>-<hash>-<n>.nif`, `n` from 1 telling apart files whose first and
-## last 64 KiB agree but whose content does not):
+## A file's list (Edit > Export trace edits..., `.nif`) is a NIF document:
 ##
 ## ```
 ## (.nif27)
@@ -27,21 +23,7 @@
 ## ```
 ##
 ## `treat` is what the user forced for the file's kind and order (a part that is not forced is
-## left out); a file with nothing but that has a document of its own, without edits.
-##
-## **Pending documents.** Edits made on a file whose identity cannot be
-## read yet (a drive that does not give its first and last 64 KiB) are
-## kept by the file's path instead, in `pending-<hash of the path>.nif`
-## (`pendingName`), the same document with the file's size and
-## modification time and no quick hash. When that file's identity is next
-## read, unchanged, they are taken into its own document and the pending
-## one goes; a file that changed since does not take them, and they are
-## said.
-##
-## A document with a part that cannot be read (edited by hand) is not
-## written again until its edits change, so as not to drop that part; when
-## such a file is opened, the time is kept beside it instead, in
-## `<document>.seen` (`seenDocument`), which the listing reads.
+## left out).
 ##
 ## Trace numbers are the file's, from 1, written as runs (`7-9`) so that a
 ## long list stays short. `full` is left out until the whole file has been
@@ -54,18 +36,16 @@
 ## its channel, and the edit. Either can be imported again (`readEdits`),
 ## here or on another machine.
 ##
-## Everything here runs off the UI thread (a job, or the disk thread): the
-## store may be on a drive that does not answer. Every call goes through
-## `fs`.
+## What reads or writes a file runs off the UI thread (a job): it may be on a drive that does
+## not answer. Every call goes through `fs`.
 
 import std/[algorithm, math, options, os, parseutils, strutils, times]
 import edits, filesystem, identity, nif, recordingkind, traceorder, treatas
 
 const
-  StoreFolder* = "files" ## the store's folder in the configuration folder
-  MemoryVersion* = 1     ## the documents' version
+  MemoryVersion* = 1 ## the documents' version
   MaxMemoryBytes* = 64 shl 20
-    ## the largest document read, and the largest list imported: a document
+    ## the largest list read or imported: a list
     ## of a million traces killed one in two is about 7.5 MB, its CSV 25 MB
   MemorySuffix* = ".nif"
   MaxListTraces* = 20_000_000
@@ -75,26 +55,24 @@ const
     ## left out and said
 
 type
-  Store* = object
-    ## Where what is remembered about files is kept: one home at a time.
-    home*: string ## the folder; "" for nowhere (nothing is remembered)
-
   FileRecord* = object
-    ## What is remembered about one file (one identity).
+    ## What is remembered about one file content: a file's list, an entry of File memory,
+    ## or an offer (edits that may be a file's, applied only by the user).
     identity*: FileIdentity
-    name*: string     ## the file's name last seen
-    path*: string     ## where it was last seen
-    opened*: Time     ## when it was last opened
-    modified*: Time   ## its modification time then: a file moved keeps it
+    name*: string ## the file's name last seen
+    path*: string ## where it was last seen
+    opened*: Time ## when it was last opened
+    modified*: Time ## its modification time then: a file moved keeps it
     edits*: EditLists ## what is kept, by trace index from 0
-    treat*: TreatAs   ## what the user told viewSEG to treat the file as (kind, order)
-    traces*: int      ## the file's traces when its edits were made; 0 when not known
-    doc*: string      ## the document's file name in the store; "" until it has one
-    bytes*: int64     ## the document's size (a listing)
+    treat*: TreatAs ## what the user told viewSEG to treat the file as (kind, order)
+    traces*: int ## the file's traces when its edits were made; 0 when not known
+    doc*: string
+      ## its key in the records database (`records/queries.recordKey`, `apartKey`); for a
+      ## list read, its file's name
+    bytes*: int64 ## a list read: its size
     unconfirmed*: bool
-      ## the edits the user left on a file whose brought-back record was still
-      ## being checked when viewSEG closed: the whole state as left, never
-      ## applied by itself (offered, to apply or to forget)
+      ## edits that nothing proves were made on this content (set apart, or of a content
+      ## of the same size and ends that no hash tells): offered, never applied by themselves
     gone*: bool
       ## a listing: no file at `path` any more (in a folder that is there),
       ## or one of another size
@@ -112,67 +90,6 @@ type
     later*: seq[NifNode]
       ## what the document holds that this version does not know (a later
       ## version's), written back as it was
-    stamp*: DocStamp
-      ## the document file's size and modification time when it was read
-      ## (`readMemoryFile`): another program's write since moves it
-
-  DocStamp* = tuple[size: int64; modified: Time; file: int64]
-    ## A document file's size, modification time and file number (a write
-    ## is a new file renamed over it: a new number, also within the time
-    ## stamp's own step); size -1 for no file.
-
-func isNowhere*(s: Store): bool {.inline.} = s.home.len == 0
-  ## Whether nothing is remembered (tests, a run without settings).
-
-func docPath*(s: Store; doc: string): string =
-  ## The document `doc` of the store.
-  s.home / doc
-
-func docName*(id: FileIdentity; n: int): string =
-  ## The name of the `n`th document (from 1) of quick identity `id`.
-  id.key & "-" & $n & MemorySuffix
-
-func isDocName*(name: string): bool =
-  ## Whether `name` can be a document of the store.
-  if not name.endsWith(MemorySuffix): return false
-  let parts = name[0 ..< name.len - MemorySuffix.len].split('-')
-  parts.len == 3 and parts[0].len in 1..16 and parts[0].allCharsInSet(HexDigits) and
-    parts[1].len == 16 and parts[1].allCharsInSet(HexDigits) and
-    parts[2].len in 1..6 and parts[2].allCharsInSet(Digits)
-
-const SeenSuffix* = ".seen"
-  ## a document's side file: when its file was last opened, for a document
-  ## that is not written again (`seenDocument`)
-
-func seenName*(doc: string): string {.inline.} = doc & SeenSuffix
-  ## The side file of document `doc`.
-
-const PendingPrefix* = "pending-"
-
-func pendingName*(path: string): string =
-  ## The pending document of the file at `path`: its edits while its
-  ## identity is not known.
-  PendingPrefix & hex(xxh64(path)) & MemorySuffix
-
-func isPendingName*(name: string): bool =
-  ## Whether `name` can be a pending document of the store.
-  name.len == PendingPrefix.len + 16 + MemorySuffix.len and name.startsWith(PendingPrefix) and
-    name.endsWith(MemorySuffix) and
-    name[PendingPrefix.len ..< PendingPrefix.len + 16].allCharsInSet(HexDigits)
-
-func isStoreName*(name: string): bool =
-  ## Whether `name` is one of the store's own files (a document, a pending
-  ## one, or a document's side file).
-  name.isDocName or name.isPendingName or (name.endsWith(SeenSuffix) and
-    name[0 ..< name.len - SeenSuffix.len].isDocName)
-
-func freeDocName*(id: FileIdentity; taken: openArray[string]): string =
-  ## The first document name of `id` that none of `taken` has.
-  var n = 1
-  result = docName(id, n)
-  while result in taken:
-    inc n
-    result = docName(id, n)
 
 # ----------------------------------------------------------------- runs --
 
@@ -412,30 +329,6 @@ proc memoryDocument*(r: FileRecord): string =
   for n in r.later: w.add n
   w.close
   w.finish
-
-proc seenDocument*(opened: Time): string =
-  ## The side file of a document not written again: when its file was last
-  ## opened.
-  var w = initNifWriter(breakDepth = 1)
-  w.open "fileSeen"
-  w.open "opened"
-  w.add timeText(opened)
-  w.close
-  w.close
-  w.finish
-
-proc readSeenFile(path: string): Time =
-  ## When a document's side file says its file was last opened; zero when
-  ## it cannot be read.
-  try:
-    if fs.getFileSize(path) <= 4096:
-      for n in parseNif(fs.readFile(path), path.extractFilename):
-        if n.isTree("fileSeen"):
-          for k in n.kids:
-            if k.isTree("opened") and k.kids.len == 1 and k.kids[0].kind == nkString:
-              discard parseTimeText(k.kids[0].text, result)
-  except NifError, IOError, OSError:
-    discard
 
 proc hexValue(s: string; x: var uint64): bool =
   s.len == 16 and s.allCharsInSet(HexDigits) and (x = fromHex[uint64](s); true)
@@ -765,12 +658,10 @@ proc readMemoryFile*(path: string; problems: var seq[string]): FileRecord =
   if size > MaxMemoryBytes:
     raise newException(NifError, path.extractFilename & " is larger than " &
       $(MaxMemoryBytes shr 20) & " MB")
-  let info = fs.getFileInfo(path)
   text = fs.readFile(path)
   result = readMemory(parseNif(text, path.extractFilename, MaxMemoryBytes), path.extractFilename,
     problems)
   result.bytes = text.len
-  result.stamp = (info.size, info.lastWriteTime, int64(info.id.file))
 
 # ----------------------------------------------------------------- CSV --
 
@@ -1079,77 +970,6 @@ proc readEdits*(content, name: string; doc: openArray[NifNode]; docError: string
 
 # --------------------------------------------------------------- listing --
 
-proc recordsOf*(s: Store; id: FileIdentity; taken: var seq[string];
-    problems: var seq[string]): seq[FileRecord] =
-  ## The documents of the store that may be about the file of quick
-  ## identity `id`, read; `taken` gets every document name of that quick
-  ## identity. A document that cannot be read is a problem. Raises
-  ## `OSError` only when the store's folder cannot be listed (one that is
-  ## not there yet holds nothing).
-  if s.isNowhere or not fs.dirExists(s.home): return
-  let start = id.key & "-"
-  for kind, path in fs.walkDir(s.home):
-    let name = path.extractFilename
-    if kind == pcFile and name.startsWith(start) and name.isDocName:
-      taken.add name
-      try:
-        var p: seq[string]
-        let r = readMemoryFile(path, p)
-        if r.identity.size == id.size and r.identity.quick == id.quick:
-          for x in p:
-            problems.add name & ": " & x & " (passed by; the rest is brought back)"
-          result.add r
-      except NifError, IOError, OSError:
-        problems.add name & ": " & getCurrentExceptionMsg()
-
-proc seenPathOf(path: string): string =
-  ## The path a document of the store last saw its file at, from its first
-  ## bytes only ("" when they do not say): `(seen ... (path "..."))` comes
-  ## before the lists, so a large document is not read whole.
-  var f: File
-  let readable = try: fs.open(f, path) except IOError: false # (a database file)
-  if not readable: return ""
-  var head = newString(8192)
-  try:
-    head.setLen fs.readBuffer(f, path, addr head[0], head.len)
-  except IOError:
-    head.setLen 0
-  finally:
-    close(f)
-  let at = head.find("(path ")
-  if at < 0: return ""
-  let tail = head[at + 6 .. ^1]
-  let close = tail.find(")")
-  if close < 0: return ""
-  try:
-    for n in parseNif("(path " & tail[0 .. close], "head"):
-      if n.isTree("path") and n.kids.len == 1 and n.kids[0].kind == nkString:
-        return n.kids[0].text
-  except NifError:
-    discard
-  ""
-
-proc earlierOutputs*(s: Store; path: string; id: FileIdentity;
-    problems: var seq[string]): seq[FileRecord] =
-  ## The documents of the store whose file was last seen at `path` but is
-  ## not the file of identity `id` (another size or other ends: a file
-  ## output again under the same name): earlier outputs, whose edits are
-  ## not this file's. Each document's first bytes are read for its path;
-  ## only those of `path` are read whole.
-  result = @[]
-  if s.isNowhere or not fs.dirExists(s.home): return
-  for kind, doc in fs.walkDir(s.home):
-    let name = doc.extractFilename
-    if kind == pcFile and name.isDocName and not name.startsWith(id.key & "-") and
-        seenPathOf(doc) == path:
-      try:
-        var p: seq[string] = @[]
-        let r = readMemoryFile(doc, p)
-        if r.path == path and not sameData(r.identity, id) and not r.edits.isEmpty:
-          result.add r
-      except NifError, IOError, OSError:
-        problems.add name & ": " & getCurrentExceptionMsg()
-
 proc placeOf*(path: string; size: int64): tuple[gone, unreached: bool] =
   ## Whether the file last seen at `path`, of `size` bytes, is gone
   ## (nothing at `path`, in a folder that is there, or a file of another
@@ -1163,38 +983,6 @@ proc placeOf*(path: string; size: int64): tuple[gone, unreached: bool] =
     else: (false, true) # a drive not connected is no file gone
   except OSError:
     (false, true)
-
-proc listRecords*(s: Store; problems: var seq[string];
-    progress: proc (done, total: int): bool {.gcsafe.} = nil; look = true): seq[FileRecord] =
-  ## Every document of the store, read, the newest opened first; with
-  ## `look`, each with whether its file is gone (`placeOf`), else each
-  ## `looking` (the files' drives looked at apart, folder by folder, so
-  ## that one that does not answer holds none of the listing). A document
-  ## that cannot be read is a problem. Raises `OSError` when the folder
-  ## cannot be listed.
-  if s.isNowhere or not fs.dirExists(s.home): return
-  var names, seen: seq[string]
-  for kind, path in fs.walkDir(s.home):
-    if kind == pcFile and path.extractFilename.isDocName: names.add path
-    elif kind == pcFile and path.endsWith(SeenSuffix): seen.add path
-  names.sort()
-  seen.sort()
-  for i, path in names:
-    if progress != nil and not progress(i, names.len): break
-    try:
-      var p: seq[string]
-      var r = readMemoryFile(path, p)
-      for x in p:
-        if problems.len < WordedProblems: problems.add path.extractFilename & ": " & x
-      if seen.binarySearch(path.seenName) >= 0: # opened since, not written again
-        r.opened = max(r.opened, readSeenFile(path.seenName))
-      if look: (r.gone, r.unreached) = placeOf(r.path, r.identity.size)
-      elif r.path.len == 0: r.gone = true
-      else: r.looking = true
-      result.add r
-    except NifError, IOError, OSError:
-      problems.add path.extractFilename & ": " & getCurrentExceptionMsg()
-  result.sort(proc (a, b: FileRecord): int = cmp(b.opened, a.opened))
 
 func merged*(base, ours, theirs: EditLists): EditLists =
   ## The edits of a document two programs changed from `base`: `ours` and
@@ -1223,60 +1011,3 @@ func keptWords*(l: EditLists): string =
     parts.add $l.auxMarks.len & (if l.auxMarks.len == 1: " auxiliary mark" else: " auxiliary marks")
   if l.allReversed: parts.add "all reversed"
   if parts.len == 0: "nothing" else: parts.join(", ")
-
-func fileDoc*(docs: openArray[FileRecord]; id: FileIdentity): tuple[at: int; several: bool] =
-  ## Which of `docs` (documents of the quick identity of the file `id`, none unconfirmed) is the
-  ## file's (`at`, -1 for none): one whose hash of every byte is not the file's never is; of the
-  ## others, the one with the file's hash (the newest when several have it), else the only one.
-  ## `several`: more than one may be, and the file's hash does not say which.
-  var may, exact: seq[int]
-  for i, d in docs:
-    if not (d.identity.fullKnown and id.fullKnown and d.identity.full != id.full):
-      may.add i
-      if d.identity.fullKnown and id.fullKnown: exact.add i
-  result = (-1, false)
-  for i in exact:
-    if result.at < 0 or docs[i].opened > docs[result.at].opened: result.at = i
-  if exact.len == 0:
-    if may.len == 1: result.at = may[0]
-    elif may.len > 1: result.several = true
-
-proc treatsOf*(s: Store; ids: openArray[FileIdentity]; modified: openArray[Time];
-    unconfirmed: var seq[bool]): seq[TreatAs] =
-  ## What the store holds of each file of identity `ids[i]`, modified at `modified[i]`, that the
-  ## user forced (`result[i]`), from the file's document (`fileDoc`; the hash of every byte, when
-  ## `ids[i]` has it, tells the documents of one quick identity apart). A document the hash does
-  ## not say is the file's gives its choice only when it saw the file at that modification time
-  ## (one touched or copied since is automatic until it is identified). Nothing forced for a
-  ## file with no document, for one whose document cannot be told, or that cannot be read. One
-  ## look at the store's folder serves them all. `unconfirmed[i]` says that the choice is of a
-  ## document that knows a hash of every byte the file has not been given: it may be another
-  ## content's. Reads the documents: worker-only.
-  result = newSeq[TreatAs](ids.len)
-  unconfirmed = newSeq[bool](ids.len)
-  if s.isNowhere or ids.len == 0 or not fs.dirExists(s.home): return
-  var names: seq[string] = @[]
-  try:
-    for kind, path in fs.walkDir(s.home):
-      let name = path.extractFilename
-      if kind == pcFile and name.isDocName: names.add name
-  except OSError:
-    return
-  for i, id in ids:
-    let start = id.key & "-"
-    var docs: seq[FileRecord] = @[]
-    for name in names:
-      if name.startsWith(start):
-        try:
-          var p: seq[string]
-          let r = readMemoryFile(s.docPath(name), p)
-          if not r.unconfirmed and r.identity.size == id.size and r.identity.quick == id.quick:
-            docs.add r
-        except NifError, IOError, OSError:
-          discard # said where the document is used
-    let at = fileDoc(docs, id).at
-    if at >= 0:
-      let d = docs[at].identity
-      if (id.fullKnown and d.fullKnown and d.full == id.full) or docs[at].modified == modified[i]:
-        result[i] = docs[at].treat
-        unconfirmed[i] = d.fullKnown and not (id.fullKnown and d.full == id.full)

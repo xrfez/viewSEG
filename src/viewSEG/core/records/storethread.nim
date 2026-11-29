@@ -47,6 +47,11 @@
 ## this thread (it may wait up to 30 s on a busy file); a `StoreBusy` while
 ## creating a new file (two programs making it at once) is tried again a few times.
 ##
+## **Links.** A `StoreLink` (`link`) is a copyable handle a job's closure carries to
+## `send` and `ask` from its thread: a count on the shared object keeps it alive
+## while a link does (a job left to a drive that does not answer may outlive the
+## thread), and a link to a thread that has stopped is answered `akUnavailable`.
+##
 ## **Ask.** `ask` is for job threads: it goes through the same queue, so its answer
 ## reflects every write handed in before it, and it waits up to a deadline. The
 ## waiter is a small shared object with two counts (the asker's and the thread's)
@@ -120,10 +125,16 @@ type
     current: string ## `busy`: what the thread is doing
     poster: Poster
     thread: Thread[ptr StoreObj]
+    links: int      ## the `StoreThread` and every `StoreLink`; changed atomically
 
   StoreThread* = object
     ## The store thread. Move-only; destroying it stops the thread. A default
     ## `StoreThread` is none: requests given to it are refused.
+    p: ptr StoreObj
+
+  StoreLink* = object
+    ## A handle of the store thread for a job's thread (`link`): copyable, it keeps the
+    ## shared object alive. A default `StoreLink` is none: requests given to it are refused.
     p: ptr StoreObj
 
   Slot = object
@@ -148,6 +159,34 @@ type
     hasActive: bool
     cursor: int       ## its next chunk
     failedWhy: string ## the first chunk of the request in hand that failed
+
+proc release(p: ptr StoreObj) =
+  ## Drops one count of the shared object; the last one frees it.
+  if atomicDec(p.links) == 0:
+    deinitCond(p.changed)
+    deinitCond(p.over)
+    deinitLock(p.lock)
+    `=destroy`(p[])
+    deallocShared(p)
+
+proc `=destroy`*(x: StoreLink) =
+  if x.p != nil:
+    release(x.p)
+
+proc `=wasMoved`*(x: var StoreLink) =
+  x.p = nil
+
+proc `=copy`*(dest: var StoreLink; src: StoreLink) =
+  if src.p != nil:
+    atomicInc src.p.links
+  if dest.p != nil:
+    release(dest.p)
+  dest.p = src.p
+
+proc `=dup`*(src: StoreLink): StoreLink =
+  if src.p != nil:
+    atomicInc src.p.links
+  result.p = src.p
 
 var onStore {.threadvar.}: bool
 
@@ -219,7 +258,7 @@ proc message(k: RequestKind; final: bool; ans: sink Answer): Msg =
   of rqBulkWrite:
     if final: Msg(kind: mkRecordsDone, recAnswer: ans)
     else: Msg(kind: mkRecordsWritten, recAnswer: ans)
-  of rqContents, rqPage: Msg(kind: mkRecordsPage, recAnswer: ans)
+  of rqContents, rqSightings, rqPage: Msg(kind: mkRecordsPage, recAnswer: ans)
   of rqPlan: Msg(kind: mkRecordsPlan, recAnswer: ans)
   of rqFence, rqOpen, rqClose: Msg(kind: mkRecordsDone, recAnswer: ans)
 
@@ -270,6 +309,11 @@ proc openStore(w: var Worker; q: Queued) =
   w.status(s)
   let isNew = try: not fs.fileExists(s.path) or fs.getFileSize(s.path) == 0
     except OSError: true
+  if isNew and q.req.mode == dmReadWrite and s.path.parentDir.len > 0:
+    try:
+      fs.createDir(s.path.parentDir) # (its folder: `records/` of the configuration)
+    except OSError, IOError:
+      discard # the open says why it cannot be made
   var tries = 0
   var opened = false
   var code = 0
@@ -324,6 +368,9 @@ proc readFor(w: Worker; q: var Queued) =
       case q.req.kind
       of rqLookup: ans.lookups = w.slots[i].db.lookup(q.req.items)
       of rqContents: ans.rows = w.slots[i].db.contentsById(q.req.ids)
+      of rqSightings:
+        for id in q.req.ids:
+          ans.sightings.add w.slots[i].db.sightingsOf(id)
       of rqPage:
         ans.rows = w.slots[i].db.listContents(max(q.req.limit, 0), max(q.req.offset, 0))
       of rqPlan: ans.rows = w.slots[i].db.compactionPlan(q.req.seenBefore, q.req.ids)
@@ -358,6 +405,12 @@ proc applyOp(db: Database; ch: ChangeSeq; op: WriteOp): WriteResult =
     db.touch(ch, op.ids, op.now, op.opened)
     result.done = true
   of wkPause:
+    result.done = true
+  of wkRemove:
+    result.removed = db.removeContents(ch, op.ids)
+    result.done = true
+  of wkRemoveApart:
+    db.removeApart(ch, op.apart)
     result.done = true
 
 proc commit(w: var Worker; i: int; groups: seq[seq[WriteOp]]; failed: var string):
@@ -613,11 +666,7 @@ proc endThread(p: ptr StoreObj; deadline: MonoTime): bool =
 proc `=destroy`*(x: StoreThread) =
   if x.p != nil and endThread(x.p, getMonoTime() + StoreStopWait):
     # else the thread still runs: its memory stays with it
-    deinitCond(x.p.changed)
-    deinitCond(x.p.over)
-    deinitLock(x.p.lock)
-    `=destroy`(x.p[])
-    deallocShared(x.p)
+    release(x.p)
 
 proc `=wasMoved`*(x: var StoreThread) =
   x.p = nil
@@ -632,6 +681,7 @@ proc newStoreThread*(poster: sink Poster): StoreThread =
   initCond p.changed
   initCond p.over
   p.poster = poster
+  p.links = 1
   result = StoreThread(p: p)
   createThread(p.thread, run, p)
   p.started = true
@@ -650,27 +700,49 @@ proc push(p: ptr StoreObj; req: sink Request; waiter: ptr Waiter): RequestId =
     p.inter.add q
   signal p.changed
 
+proc sendOn(p: ptr StoreObj; req: sink Request): RequestId =
+  if p == nil:
+    return NoRequest
+  let why = req.whyInvalid
+  if why.len > 0:
+    withLock p.lock:
+      if p.quit:
+        return NoRequest
+      inc p.nextRequest
+      result = RequestId(p.nextRequest)
+    p.poster.post message(req.kind, true, Answer(store: req.store, request: result,
+      kind: akFailed, why: "refused: " & why, final: true))
+    return
+  withLock p.lock:
+    result = push(p, req, nil)
+
 proc send*(x: StoreThread; req: sink Request): RequestId =
   ## Hands a request to the thread and goes on; its answer comes through the inbox
   ## with the id returned. `NoRequest` when the thread has stopped (nothing is
   ## answered then). A wait here is a push under a lock, never a disk.
-  if x.p == nil:
-    return NoRequest
-  let why = req.whyInvalid
-  if why.len > 0:
-    withLock x.p.lock:
-      if x.p.quit:
-        return NoRequest
-      inc x.p.nextRequest
-      result = RequestId(x.p.nextRequest)
-    x.p.poster.post message(req.kind, true, Answer(store: req.store, request: result,
-      kind: akFailed, why: "refused: " & why, final: true))
-    return
-  withLock x.p.lock:
-    result = push(x.p, req, nil)
+  sendOn(x.p, req)
+
+proc send*(x: StoreLink; req: sink Request): RequestId =
+  ## `send` through a link, from any thread.
+  sendOn(x.p, req)
+
+proc link*(x: StoreThread): StoreLink =
+  ## A handle of the thread for a job's thread (none for none).
+  if x.p != nil:
+    atomicInc x.p.links
+  StoreLink(p: x.p)
+
+func isNone*(x: StoreThread): bool {.inline.} =
+  ## Whether no thread was started.
+  x.p == nil
+
+func isNone*(x: StoreLink): bool {.inline.} =
+  ## Whether the link is to no thread.
+  x.p == nil
 
 proc openStore*(x: StoreThread; path: string; kind: StoreKind; mode = dmReadWrite): StoreId =
-  ## Starts opening the database at `path` (made when it is not there, read-write),
+  ## Starts opening the database at `path` (made when it is not there, read-write, with its
+  ## folder),
   ## and names it at once: requests for it may follow, and are served after the open.
   ## The state comes through the inbox (`mkRecordsState`). `NoStore` once stopped.
   if x.p == nil:
@@ -687,13 +759,7 @@ proc closeStore*(x: StoreThread; store: StoreId): RequestId =
   ## `akUnavailable` for a database that is not open).
   x.send(closeRequest(store))
 
-proc ask*(x: StoreThread; req: sink Request; deadlineMs: int): Answer =
-  ## A job thread's request, answered here: the same queue as `send`, so the answer
-  ## reflects every write handed in before it. At the deadline the answer is
-  ## `akTimeout` (the request is not cancelled: the thread still runs it, and its
-  ## answer is dropped). `akUnavailable` when the thread has stopped. Not for a
-  ## bulk write (`send` it) or an open or close, and a `Defect` on the store thread,
-  ## which would wait for itself.
+proc askOn(p: ptr StoreObj; req: sink Request; deadlineMs: int): Answer =
   doAssert not onStore, "ask on the store thread would wait for its own answer"
   doAssert req.kind notin {rqBulkWrite, rqOpen, rqClose},
     "a bulk write, an open and a close are sent, not asked"
@@ -704,9 +770,9 @@ proc ask*(x: StoreThread; req: sink Request; deadlineMs: int): Answer =
   let store = req.store
   let wt = newWaiter()
   var id = NoRequest
-  if x.p != nil:
-    withLock x.p.lock:
-      id = push(x.p, req, wt)
+  if p != nil:
+    withLock p.lock:
+      id = push(p, req, wt)
   if id == NoRequest:
     letGo wt
     letGo wt
@@ -715,6 +781,19 @@ proc ask*(x: StoreThread; req: sink Request; deadlineMs: int): Answer =
     result = await(wt, started + initDuration(milliseconds = max(deadlineMs, 0)),
       Answer(store: store, request: id, kind: akTimeout,
         why: "no answer within " & $deadlineMs & " ms"))
+
+proc ask*(x: StoreThread; req: sink Request; deadlineMs: int): Answer =
+  ## A job thread's request, answered here: the same queue as `send`, so the answer
+  ## reflects every write handed in before it. At the deadline the answer is
+  ## `akTimeout` (the request is not cancelled: the thread still runs it, and its
+  ## answer is dropped). `akUnavailable` when the thread has stopped. Not for a
+  ## bulk write (`send` it) or an open or close, and a `Defect` on the store thread,
+  ## which would wait for itself.
+  askOn(x.p, req, deadlineMs)
+
+proc ask*(x: StoreLink; req: sink Request; deadlineMs: int): Answer =
+  ## `ask` through a link (a job's thread).
+  askOn(x.p, req, deadlineMs)
 
 proc stop*(x: StoreThread; deadline = getMonoTime() + StoreStopWait): bool {.discardable.} =
   ## Refuses further requests, runs the interactive ones still queued (their writes
@@ -730,3 +809,18 @@ proc stuckOn*(x: StoreThread): string =
     withLock x.p.lock:
       if x.p.abandoned and x.p.busy:
         result = x.p.current
+
+# ------------------------------------------------------------- access ---
+
+const JobAskMs* = 10_000
+  ## how long a job waits for an answer of the records database (`ask`)
+
+type RecordsAccess* = object
+  ## A job's way to the records database: a link to the store thread and the database a
+  ## file's records go to.
+  link*: StoreLink
+  store*: StoreId
+
+func isNone*(a: RecordsAccess): bool {.inline.} =
+  ## Whether nothing is remembered: no thread, or no database.
+  a.link.isNone or a.store == NoStore

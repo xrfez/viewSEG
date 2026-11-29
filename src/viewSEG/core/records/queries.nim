@@ -17,9 +17,9 @@
 ## schema says. Failures are `StoreError`. A compare-and-set that loses is not a
 ## failure: `writeEdits` says so in its result.
 
-import std/[options, sets]
+import std/[math, options, sets, times]
 import ../store/db
-import ../[edits, filememory, treatas]
+import ../[edits, filememory, identity, recordingkind, traceorder, treatas]
 
 type
   ContentId* = distinct int64 ## the compact key of one file content
@@ -82,6 +82,7 @@ type
     size*: int64
     quick*: Option[uint64]
     modified*, madeAt*: int64
+    traces*: int64              ## okContent: its trace count when last seen, 0 when not known
 
   LookupItem* = object
     path*: string
@@ -150,7 +151,7 @@ const
     ## the lookup of the contents with a stamp's size and quick hash (`?1` size,
     ## `?2` quick bits, `?3` modified)
   OffersAtPathSql* = "SELECT s.content_id, s.name, c.size, c.quick, s.modified, " &
-    "e.changed_at, e.lists FROM sighting s JOIN edits e ON e.content_id = s.content_id " &
+    "e.changed_at, e.lists, c.traces FROM sighting s JOIN edits e ON e.content_id = s.content_id " &
     "JOIN content c ON c.id = s.content_id WHERE s.path = ?1"
     ## other contents with edits seen at a path (`?1`)
   ApartAtPathSql* = "SELECT id, name, size, quick, modified, made_at, why, lists " &
@@ -246,7 +247,8 @@ proc lookup*(db: Database; items: openArray[LookupItem]): seq[Lookup] =
           result[i].offers.add Offer(kind: okContent, contentId: ContentId(id),
             name: atPath.columnText(1), size: atPath.columnInt(2),
             quick: some(unbits(atPath.columnInt(3))), modified: atPath.columnInt(4),
-            madeAt: atPath.columnInt(5), lists: atPath.columnText(6))
+            madeAt: atPath.columnInt(5), lists: atPath.columnText(6),
+            traces: if atPath.columnIsNull(7): 0 else: atPath.columnInt(7))
 
 proc confirmedOf*(l: Lookup): Option[ContentId] =
   ## The content a lookup confirms: some only when exactly one content has a sighting
@@ -712,3 +714,75 @@ proc toEditLists*(row: EditsRow; problems: var seq[string]; upTo: int;
     outside: var int): EditLists =
   ## The edits a row holds (`readEditParts`).
   readEditParts(row.lists, problems, upTo, outside)
+
+# ------------------------------------------------------ treat as a row ---
+
+func partValue*(t: TreatAs; part: TreatPart): Option[string] =
+  ## One part of `t` as the treat row keeps it (none: automatic).
+  case part
+  of tpKind:
+    if t.kind.isSome: some(kindName(t.kind.get)) else: none(string)
+  of tpGrouping:
+    if t.grouping.isSome: some(groupingName(t.grouping.get)) else: none(string)
+  of tpSubSort:
+    if t.subSort.isSome: some(subSortName(t.subSort.get)) else: none(string)
+
+func toTreatAs*(row: TreatRow): TreatAs =
+  ## What a treat row says the content is treated as; a word this version does not know
+  ## (a later version's) is automatic.
+  if row.kind.isSome:
+    var k: RecordingKind
+    if parseKindName(row.kind.get, k): result.kind = some(k)
+  if row.grouping.isSome:
+    var g: TraceGrouping
+    if parseGroupingName(row.grouping.get, g): result.grouping = some(g)
+  if row.sub.isSome:
+    var s: TraceSubSort
+    if parseSubSortName(row.sub.get, s): result.subSort = some(s)
+
+func treatOf*(row: ContentRow): TreatAs =
+  ## What a content is treated as (all automatic when it has no treat row).
+  if row.treat.isSome: toTreatAs(row.treat.get) else: TreatAs()
+
+# ------------------------------------------------------------- times ---
+
+func nsOf*(t: Time): int64 =
+  ## A time as the database keeps it: Unix nanoseconds.
+  t.toUnix * 1_000_000_000 + t.nanosecond
+
+func timeOfNs*(ns: int64): Time =
+  ## A time the database keeps, as a `Time`.
+  initTime(floorDiv(ns, 1_000_000_000), int(floorMod(ns, 1_000_000_000)))
+
+func stampOf*(id: FileIdentity; modified: Time): Stamp =
+  ## The stamp of a file of quick identity `id` modified at `modified`.
+  Stamp(size: id.size, quick: id.quick, modified: nsOf(modified))
+
+# ------------------------------------------------------------- keys ---
+
+type RecordKeyKind* = enum
+  kcContent ## a content: "c" and its id
+  kcApart   ## a row set apart: "a" and its id
+
+func recordKey*(id: ContentId): string =
+  ## How a content is named to the user's commands (Forget) and the lists.
+  "c" & $int64(id)
+
+func apartKey*(id: int64): string =
+  ## How an edit set set apart is named (`recordKey`).
+  "a" & $id
+
+func parseRecordKey*(s: string; kind: var RecordKeyKind; id: var int64): bool =
+  ## Whether `s` is a key `recordKey` or `apartKey` gives, and which.
+  if s.len < 2 or s[0] notin {'c', 'a'}:
+    return false
+  var n = 0'i64
+  for i in 1..<s.len:
+    if s[i] notin {'0'..'9'} or n > (high(int64) - 9) div 10:
+      return false
+    n = n * 10 + int64(ord(s[i]) - ord('0'))
+  if n <= 0 or (s.len > 2 and s[1] == '0'):
+    return false
+  kind = if s[0] == 'c': kcContent else: kcApart
+  id = n
+  true

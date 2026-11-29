@@ -22,36 +22,11 @@
 ##   costs a few microseconds (the local time zone), so a full log is a
 ##   tenth of a second.
 ## - **Prune** keeps the newest files of a folder whose names match.
-## - **Remove** deletes one of the program's own files (a document of what
-##   is remembered about a file), and takes the place of a replace of it
-##   waiting to be written.
-## - **Two programs, one document.** A document of what is remembered may
-##   be written by a second viewSEG at the same time (the same file open in
-##   both). Before it replaces (or removes) one, the thread compares the
-##   document's size and modification time with those this run read or
-##   wrote last; when they moved, it reads the other's and writes both
-##   programs' edits (`merged`, from what this run had last), and posts the
-##   result (`mkMemoryMerged`) so the screen shows them too. From that look
-##   to the stamp taken after the rename it holds the store's lock between
-##   programs (`StoreLockSuffix`), so that no other viewSEG writes the
-##   document in between, which would lose one of the two changes.
-## - **What a file is treated as.** The `treat` node of a document of the
-##   store (`core/treatas`) has one writer: a treat (`treat`), which reads the
-##   document as it is then, under the store's lock, sets the parts of that node
-##   the user changed (the kind, the grouping, the sort: each on its own, so a
-##   second viewSEG's choice of another part stays) and writes it back (or writes a new document, or removes one left with
-##   nothing). Every other write of a document keeps the node as it is on
-##   disk: as this thread last wrote it, else as the UI thread last read it,
-##   else, when another program changed the document, as that one left it.
+## - **Remove** deletes one of the program's own files, and takes the place of
+##   a replace of it waiting to be written.
 ## - **Read** reads a whole file up to a size, and posts it (or why it could
 ##   not be read) for the UI thread, with its NIF tree (`parseNif`) or why
 ##   it is not NIF, so the UI thread only takes in a tree.
-## - **Sweep** removes the temporary files of the store of what is
-##   remembered (`<document>.<process id>.tmp`) that a write cut short left
-##   (the program killed between the write and the rename): only in that
-##   folder, only names of the store's own documents, and only those last
-##   written `SweepMargin` or more before the program started. A write takes
-##   milliseconds, so such a file is never one another viewSEG is writing.
 ##
 ## The thread takes one task at a time, in order; a task left `first` (the
 ## settings and the layout at the quit) goes before those waiting.
@@ -70,14 +45,14 @@
 ## held the thread before the quit does not keep them from their folder.
 
 import std/[algorithm, locks, monotimes, os, strutils, tables, times]
-import edits, filememory, filesystem, inbox, jobs, layouts, log, nif, threads, treatas
+import filesystem, inbox, jobs, layouts, log, nif, threads
 
 when not defined(windows):
   import std/posix
 
 type
   TaskKind = enum
-    tkAppend, tkReplace, tkPrune, tkRead, tkList, tkRemove, tkSweep, tkTreat
+    tkAppend, tkReplace, tkPrune, tkRead, tkList, tkRemove
 
   Task = object
     kind: TaskKind
@@ -94,23 +69,12 @@ type
     purpose: ReadPurpose   ## a read: what for
     limit: int             ## a read: the largest file read, in bytes
     dirs: seq[string]      ## a list of the layouts: the folders of the presets
-    memory: FileRecord     ## a replace with `render`, a treat: the document's record (`treatFor`)
-    render: bool           ## a replace: the text is `memoryDocument(memory)`, made here
-    before: times.Time     ## a sweep: the files last written before this are removed
-    merging: bool
-      ## a replace with `render`, or a remove: a document of the store,
-      ## merged with another program's change (`base`, `expect`)
-    base: EditLists ## `merging`: the edits the document held as this run read or wrote it
-    expect: DocStamp ## `merging`: its stamp then; size -1 for no document
-    parts: set[TreatPart] ## a treat: the parts of `memory.treat` it sets
-    src: string ## a treat that moves: the document the parts come from, left once it is done
-    srcRec: FileRecord ## ... its record, with no treat
-    leave: set[TreatPart] ## ... the parts taken from it
-    srcStamp: DocStamp ## ... its stamp as this run last read it
-    first: bool ## left before the tasks waiting (after those left so before it)
-    report: SavedDoc ## a replace: which document it is, reported as written or failed (`mkSaved`)
-    revision: int ## ... and the revision of it that this write holds
-    serial: int ## ... and which handing of the document it is (told back, to tell old from new)
+    first: bool            ## left before the tasks waiting (after those left so before it)
+    report: SavedDoc
+      ## a replace: which document it is, reported as written or failed (`mkSaved`)
+    revision: int          ## ... and the revision of it that this write holds
+    serial: int
+      ## ... and which handing of the document it is (told back, to tell old from new)
 
   DiskObj = object
     lock: Lock
@@ -147,9 +111,6 @@ type
     lastWarn: array[SavedDoc, string]
       ## per reported document, the warning said last for it, until it is written: the same
       ## warning again (a retry that fails as before) is not said again
-    written: Table[string, tuple[stamp: DocStamp; edits: EditLists; treat: TreatAs]]
-      ## the documents of the store written (or removed) here: their stamp
-      ## after it, and the edits and the `treat` they held
 
 proc `=destroy`*(x: DiskIo)
 proc `=wasMoved`*(x: var DiskIo) = x.p = nil
@@ -173,9 +134,8 @@ proc warn(w: var Writer; text: string) =
   w.say(sevWarning, text)
 
 proc body(t: Task): string =
-  ## What `t` writes: its text (or its record's document), then its log
-  ## entries, a line each.
-  result = if t.render: memoryDocument(t.memory) else: t.text
+  ## What `t` writes: its text, then its log entries, a line each.
+  result = t.text
   for e in t.entries: result.add fileLine(e)
 
 proc freshName(path: string): string =
@@ -188,102 +148,10 @@ proc freshName(path: string): string =
     result = dir / name & "-" & $n & ext
     inc n
 
-const NoDoc* = (size: -1'i64, modified: times.Time(), file: 0'i64)
-  ## the stamp of a document that is not there
-
-proc stampOf(path: string): DocStamp =
-  ## The size and modification time of `path`; size -1 when there is none.
-  try:
-    let info = fs.getFileInfo(path)
-    (info.size, info.lastWriteTime, int64(info.id.file))
-  except OSError:
-    NoDoc
-
-proc mergeOthers(w: var Writer; t: var Task; removing: bool): bool =
-  ## For a document of the store (`t.merging`): when another program
-  ## changed it since this run read or wrote it, its edits and those of
-  ## `t` merged into `t.memory`, and posted. False when it changed and
-  ## cannot be read: nothing is written then.
-  ## The `treat` of `t.memory` becomes the document's as it is on disk (the module
-  ## documentation): only a treat changes it.
-  result = true
-  var (expect, base) = (t.expect, t.base)
-  if t.path in w.written: (expect, base, t.memory.treat) = w.written[t.path]
-  let now = stampOf(t.path)
-  if now == expect: return
-  var theirs = FileRecord()
-  if now.size >= 0:
-    try:
-      var problems: seq[string]
-      theirs = readMemoryFile(t.path, problems)
-      if theirs.damaged:
-        raise newException(NifError, "it has parts this version cannot read")
-      template a: untyped = theirs.identity
-      template b: untyped = t.memory.identity
-      if t.path.extractFilename.isPendingName and (a.size != b.size or
-          theirs.path != t.memory.path or theirs.modified != t.memory.modified):
-        # an earlier run's edits of the file at that path as it was then:
-        # they would not be applied (`takePending`), so they are said and
-        # written over
-        var lists: seq[string]
-        for edit in [teKilled, teReversed, teExcluded]:
-          if theirs.edits.lists[edit].len > 0:
-            lists.add $edit & " " & runsText(theirs.edits.lists[edit])
-        if theirs.edits.filters.len > 0:
-          lists.add $theirs.edits.filters.len & " filtered"
-        if theirs.edits.allReversed: lists.add "all reversed"
-        w.warn("The edits of " & t.memory.name & " kept by its path in an earlier run are " &
-          "not applied: it changed since (its size or time is not the same). They were: " &
-          lists.join("; ") & ".")
-        return
-      if a.size != b.size or a.quick != b.quick or (a.fullKnown and b.fullKnown and a.full != b.full):
-        raise newException(NifError, "it is about another file (its bytes differ)")
-    except NifError, IOError, OSError:
-      w.warn("Could not save " & t.what & " in " & t.path & ": another program changed it " &
-        "meanwhile, and it cannot be read (" & getCurrentExceptionMsg() & "); it is left as " &
-        "that program wrote it.")
-      return false
-  t.memory.treat = theirs.treat # (none when there is no document now)
-  let sent = if removing: EditLists() else: t.memory.edits
-  let both = merged(base, sent, theirs.edits)
-  if both == theirs.edits and now.size >= 0 and not removing and both == sent: return
-  if not t.memory.identity.fullKnown and theirs.identity.fullKnown and
-      theirs.identity.size == t.memory.identity.size and
-      theirs.identity.quick == t.memory.identity.quick:
-    (t.memory.identity.full, t.memory.identity.fullKnown) = (theirs.identity.full, true)
-  if t.memory.later.len == 0: t.memory.later = theirs.later
-  if removing: t.memory = theirs
-  t.memory.edits = both
-  w.d.poster.post Msg(job: NoJob, kind: mkMemoryMerged, mergedDoc: t.path.extractFilename,
-    mergedEdits: both, mergedSent: sent, mergedRemoved: removing)
-
-const
-  StoreLockSuffix* = ".lock"
-    ## beside the store's folder (`files.lock`): the file whose lock a
-    ## program holds from the look at a document's stamp to the stamp after
-    ## its rename (`lockStore`); outside the folder, which lists documents only
-  StoreLockWait* = initDuration(seconds = 2)
-    ## how long a write waits for another program's (it takes milliseconds):
-    ## longer, and it goes on without (that program's drive does not answer)
-
-proc lockStore(path: string): FileLock =
-  ## The lock between programs of the store `path`'s document is in, so
-  ## that no other viewSEG writes it between this one's look at its stamp
-  ## and its rename, or between the rename and the stamp taken after it:
-  ## either would lose that program's change, or this one's.
-  try:
-    fs.createDir(path.parentDir)
-  except IOError, OSError:
-    discard # said by the write
-  fs.lockFile(path.parentDir & StoreLockSuffix, StoreLockWait)
-
 proc replaceFile(w: var Writer; t: Task): bool {.discardable.} =
-  ## Writes the document; true when it is written (merged with another program's changes or not).
+  ## Writes the document; true when it is written.
   var t = t
   if t.fresh: t.path = freshName(t.path)
-  var lock = if t.merging: lockStore(t.path) else: FileLock()
-  defer: fs.unlock(lock)
-  if t.merging and not w.mergeOthers(t, removing = false): return
   result = true
   var tmp = "" # the temporary file this call made, once it has
   try:
@@ -300,8 +168,6 @@ proc replaceFile(w: var Writer; t: Task): bool {.discardable.} =
       if opened: f.close()
     fs.moveFile(tmp, t.path)
     tmp = "" # in place: no longer ours to remove
-    if t.render: # what this thread wrote last, merged or not: never another program's
-      w.written[t.path] = (stampOf(t.path), t.memory.edits, t.memory.treat)
     if t.done.len > 0: w.say(sevInfo, if t.fresh: t.done & t.path & "." else: t.done)
   except IOError, OSError:
     result = false
@@ -375,112 +241,11 @@ proc pruneDir(w: var Writer; t: Task) =
       w.warn("Could not remove the old file " & names[i] & ": " & getCurrentExceptionMsg())
 
 proc removeFor(w: var Writer; t: Task) =
-  var lock = if t.merging: lockStore(t.path) else: FileLock()
-  defer: fs.unlock(lock)
-  if t.merging:
-    var t = t
-    if not w.mergeOthers(t, removing = true): return
-    if not t.memory.edits.isEmpty or t.memory.treat.isSet:
-      # another program's edits, or what the file is treated as: kept, not removed
-      (t.render, t.merging) = (true, false) # merged already
-      w.replaceFile(t)
-      return
-    w.written[t.path] = (NoDoc, EditLists(), TreatAs())
-  else: w.written.del t.path # its next write is as the UI thread knows it
   try:
     if fs.fileExists(t.path): fs.removeFile(t.path)
     if t.done.len > 0: w.say(sevInfo, t.done)
   except OSError, IOError:
     w.warn("Could not remove " & t.what & " (" & t.path & "): " & getCurrentExceptionMsg())
-
-proc treatOne(w: var Writer; t: Task): bool =
-  ## Sets the `treat` of the document `t.path` to `t.memory.treat` and nothing else of it (the
-  ## module documentation); a new document when there is none and something is forced, none
-  ## when it is left with nothing.
-  var lock = lockStore(t.path)
-  defer: fs.unlock(lock)
-  result = true
-  let expect = if t.path in w.written: w.written[t.path].stamp else: t.expect
-  let now = stampOf(t.path)
-  let name = t.memory.name
-  var rec = t.memory
-  if now.size >= 0:
-    try:
-      var problems: seq[string]
-      rec = readMemoryFile(t.path, problems)
-      if rec.damaged: raise newException(NifError, "it has parts this version cannot read")
-      template a: untyped = rec.identity
-      template b: untyped = t.memory.identity
-      if a.size != b.size or a.quick != b.quick or
-          (a.fullKnown and b.fullKnown and a.full != b.full):
-        raise newException(NifError, "it is about another file (its bytes differ)")
-      if b.fullKnown and not a.fullKnown: (a.full, a.fullKnown) = (b.full, true)
-    except NifError, IOError, OSError:
-      w.warn("What " & name & " is treated as is kept for this session only: its document " &
-        t.path & " cannot be read (" & getCurrentExceptionMsg() & "), and it is left as it is.")
-      return false
-    rec.treat = rec.treat.merged(t.memory.treat, t.parts)
-  else:
-    rec.treat = TreatAs().merged(t.memory.treat, t.parts)
-    if not rec.treat.isSet: return # nothing forced and no document
-  rec.doc = t.path.extractFilename
-  # the document as this run knew it, until now: what it holds next is known here too; a
-  # document another program changed meanwhile is merged at this run's next write of it
-  let known = now == expect
-  if rec.edits.isEmpty and not rec.treat.isSet and rec.later.len == 0:
-    try:
-      fs.removeFile(t.path)
-      w.written[t.path] = (NoDoc, EditLists(), TreatAs())
-    except OSError, IOError:
-      w.warn("Could not remove " & t.what & " (" & t.path & "): " & getCurrentExceptionMsg())
-    return
-  var x = Task(kind: tkReplace, path: t.path, memory: rec, render: true, what: t.what)
-  let before = w.written.getOrDefault(t.path)
-  let had = t.path in w.written
-  result = w.replaceFile(x)
-  if not known: # not what this run last knew: its next write merges with it
-    if had: w.written[t.path] = before
-    else: w.written.del t.path
-
-proc treatFor(w: var Writer; t: Task) =
-  ## `treatOne`; for a task that moves a choice, once it is in the document, the parts taken
-  ## are left out of the document they came from (`DiskIo.moveTreat`).
-  let done = t.parts == {} or w.treatOne(t)
-  if done and t.src.len > 0:
-    discard w.treatOne(Task(kind: tkTreat, path: t.src, memory: t.srcRec,
-      parts: t.leave, what: t.what, expect: t.srcStamp))
-
-func isLeftover*(name: string): bool =
-  ## Whether `name` is a temporary file a write of a document of the store
-  ## makes: `<document>.<process id>.tmp`, or `<document>.<process id>.<n>.tmp`
-  ## when the first name was taken (`fs.createTemporary`).
-  if not name.endsWith(".tmp"): return false
-  var stem = name[0 ..< name.len - 4]
-  for round in 0 .. 1: # the number, then the process id
-    let dot = stem.rfind('.')
-    if dot <= 0 or dot == stem.high or not stem[dot + 1 .. ^1].allCharsInSet(Digits): return false
-    stem = stem[0 ..< dot]
-    if isStoreName(stem): return true
-  false
-
-proc sweepDir(w: var Writer; t: Task) =
-  var removed = 0
-  try:
-    for kind, path in fs.walkDir(t.path):
-      if kind == pcFile and path.extractFilename.isLeftover:
-        try:
-          if fs.getLastModificationTime(path) < t.before:
-            fs.removeFile(path)
-            inc removed
-        except OSError, IOError:
-          w.warn("Could not remove the temporary file " & path & " a write cut short left: " &
-            getCurrentExceptionMsg())
-  except OSError:
-    discard # no store yet: nothing left
-  if removed > 0:
-    w.say(sevInfo, "Removed " & $removed & (if removed == 1: " temporary file" else:
-      " temporary files") & " a write cut short (the program ended between a write and its " &
-      "rename) left in " & t.path & ".")
 
 proc readFor(w: var Writer; t: Task) =
   var msg = Msg(job: NoJob, kind: mkRead, purpose: t.purpose, readPath: t.path)
@@ -509,14 +274,13 @@ func named(t: Task): string =
                case t.kind
                of tkPrune: "the old files of a folder"
                of tkList: "the list of the layouts"
-               of tkSweep: "the files a write cut short left"
                of tkRead: "a file to read"
                else: "a file"
   what & " (" & t.path & ")"
 
 func folder(t: Task): string =
   ## The folder `t` works in.
-  if t.kind in {tkPrune, tkList, tkSweep}: t.path else: t.path.parentDir
+  if t.kind in {tkPrune, tkList}: t.path else: t.path.parentDir
 
 proc knows(d: ptr DiskObj; t: Task): bool =
   ## Whether a task ended in `t`'s folder before, this run.
@@ -567,8 +331,6 @@ proc run(d: ptr DiskObj) {.thread.} =
     of tkPrune: w.pruneDir(t)
     of tkRead: w.readFor(t)
     of tkRemove: w.removeFor(t)
-    of tkSweep: w.sweepDir(t)
-    of tkTreat: w.treatFor(t)
     of tkList:
       w.d.poster.post Msg(job: NoJob, kind: mkRead, purpose: rpLayouts, readPath: t.path,
         layouts: listLayouts(t.path, t.dirs))
@@ -714,13 +476,6 @@ proc leave(x: DiskIo; t: sink Task) =
   withLock x.p.lock:
     if x.p.quit: return
     case t.kind
-    of tkTreat: # the newest choice for a document: it carries every one before it
-      for i in countdown(x.p.tasks.high, 0):
-        if x.p.tasks[i].kind == tkTreat and x.p.tasks[i].path == t.path and
-            t.src.len == 0 and x.p.tasks[i].src.len == 0:
-          t.expect = x.p.tasks[i].expect
-          t.parts.incl x.p.tasks[i].parts # (the newer has the newest of every part)
-          x.p.tasks.delete(i)
     of tkReplace, tkRemove: # only the newest document of a path is written (or removed)
       # ... but a write under a name no file has (`fresh`: a backup) is a
       # file of its own, whatever name it was asked under: two resets in one
@@ -729,8 +484,6 @@ proc leave(x: DiskIo; t: sink Task) =
         for i in countdown(x.p.tasks.high, 0):
           if x.p.tasks[i].kind in {tkReplace, tkRemove} and not x.p.tasks[i].fresh and
               x.p.tasks[i].path == t.path:
-            if x.p.tasks[i].merging and t.merging: # never written: what was there before it
-              (t.base, t.expect) = (x.p.tasks[i].base, x.p.tasks[i].expect)
             x.p.tasks.delete(i)
     of tkAppend: # one write for a run of appends to one file
       if x.p.tasks.len > 0 and x.p.tasks[^1].kind == tkAppend and
@@ -743,7 +496,7 @@ proc leave(x: DiskIo; t: sink Task) =
         if t.text.len == 0:
           last.entries.add t.entries
           return
-    of tkPrune, tkRead, tkList, tkSweep: discard
+    of tkPrune, tkRead, tkList: discard
     if t.first:
       var at = 0
       while at < x.p.tasks.len and x.p.tasks[at].first: inc at
@@ -767,54 +520,6 @@ proc replace*(x: DiskIo; path: string; text: sink string; what: string; done = "
     x.leave Task(kind: tkReplace, path: path, text: text, what: what, done: done,
       entries: entries, fresh: fresh, first: first, failNote: failNote, report: report,
       revision: revision, serial: serial)
-
-proc replace*(x: DiskIo; path: string; record: sink FileRecord; what: string) =
-  ## Writes `record`'s document (`memoryDocument`, made on the disk thread:
-  ## a list of a million traces is tens of milliseconds' work) to `path` as
-  ## `replace` writes a text.
-  if x.p != nil:
-    x.leave Task(kind: tkReplace, path: path, memory: record, render: true, what: what)
-
-proc replace*(x: DiskIo; path: string; record: sink FileRecord; what: string;
-    base: EditLists; expect: DocStamp) =
-  ## `replace` of a document of the store that another program may write
-  ## too: when its stamp is no longer `expect` (or what this thread wrote
-  ## last), the other's edits are merged in (the module documentation);
-  ## `base` is what it held then.
-  if x.p != nil:
-    x.leave Task(kind: tkReplace, path: path, memory: record, render: true, what: what,
-      merging: true, base: base, expect: expect)
-
-proc removeMerging*(x: DiskIo; path: string; record: sink FileRecord; what: string;
-    base: EditLists; expect: DocStamp) =
-  ## `remove` of a document of the store whose file keeps nothing now: when
-  ## another program changed it since (`replace`'s `expect`), what that one
-  ## added is kept instead (`record` names the file).
-  if x.p != nil:
-    x.leave Task(kind: tkRemove, path: path, memory: record, what: what, merging: true,
-      base: base, expect: expect)
-
-proc treat*(x: DiskIo; path: string; record: sink FileRecord; parts: set[TreatPart];
-    what: string; expect: DocStamp) =
-  ## Sets the `parts` of what the file of `record` is treated as (as `record.treat` has them)
-  ## in the document of the store `path`, as it is when it is written, and nothing else of it
-  ## (the module documentation): `record` is the new document when there is none. `expect` is
-  ## the document's stamp as this run last read it (`replace`'s).
-  if x.p != nil and parts != {}:
-    x.leave Task(kind: tkTreat, path: path, memory: record, what: what, expect: expect,
-      parts: parts)
-
-proc moveTreat*(x: DiskIo; path: string; record: sink FileRecord; parts: set[TreatPart];
-    source: string; sourceRecord: sink FileRecord; leaving: set[TreatPart]; what: string;
-    expect, sourceStamp: DocStamp) =
-  ## `treat`, and once the document `path` holds the `parts`, the `leaving` parts leave the
-  ## document `source` (`sourceRecord` says which file it is): if the first cannot be written,
-  ## the source keeps what it says. `parts` may be empty (the document has every part of its
-  ## own).
-  if x.p != nil:
-    x.leave Task(kind: tkTreat, path: path, memory: record, what: what, expect: expect,
-      parts: parts, src: source, srcRec: sourceRecord, leave: leaving,
-      srcStamp: sourceStamp)
 
 proc read*(x: DiskIo; path: string; purpose: ReadPurpose; limit: int) =
   ## Reads `path`, soon, and posts it as an `mkRead` message for `purpose`,
@@ -844,17 +549,6 @@ proc prune*(x: DiskIo; dir, prefix, suffix: string; keep: Natural; spare = "") =
   if x.p != nil:
     x.leave Task(kind: tkPrune, path: dir, text: prefix, suffix: suffix, keep: keep,
       spare: spare)
-
-const SweepMargin* = initDuration(minutes = 1)
-  ## how long before the program's start a temporary file of the store was
-  ## last written, at least, for a sweep to remove it
-
-proc sweep*(x: DiskIo; dir: string; started: times.Time) =
-  ## Removes, soon, the temporary files a write cut short left in the
-  ## store's folder `dir` (the module documentation), those last written
-  ## `SweepMargin` or more before `started`, the program's start.
-  if x.p != nil:
-    x.leave Task(kind: tkSweep, path: dir, before: started - SweepMargin)
 
 proc listLayouts*(x: DiskIo; configDir: string; presetDirs: seq[string]) =
   ## Lists the layouts in `configDir` and the presets in `presetDirs`

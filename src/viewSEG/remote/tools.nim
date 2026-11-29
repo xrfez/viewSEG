@@ -435,6 +435,25 @@ proc runCommand*(state: var AppState; fe: Frontend; arguments: string;
 
 # --------------------------------------------------------------- state --
 
+func recordWord(s: RecordState): string =
+  ## How the `state` tool names where a file stands in what is remembered.
+  case s
+  of rsReading: "reading"
+  of rsLookingUp: "lookingUp"
+  of rsChecking: "checking"
+  of rsNew: "new"
+  of rsConfirmed: "confirmed"
+  of rsSession: "session"
+
+func storeWord(s: StoreState): string =
+  ## How the `state` tool names where the records database stands.
+  case s
+  of ssOpening: "opening"
+  of ssReady: "ready"
+  of ssReadOnly: "readOnly"
+  of ssUnavailable: "unavailable"
+  of ssClosed: "closed"
+
 proc pictureOf(state: AppState; k: int; fe: Frontend): string =
   ## Where `panels[k]`'s picture stands: "complete", or what it waits for.
   template p: untyped = state.panels[k]
@@ -608,8 +627,11 @@ proc panelJson(state: AppState; k: int; fe: Frontend; limit: int): JsonNode =
     result["undo"] = %e.undoText
     result["redo"] = %e.redoText
     let r = state.remembering(state.sessions[i].path)
-    result["remembered"] = %*{"identityKnown": r.known, "confirmed": r.confirmed,
-      "document": r.doc}
+    result["remembered"] = %*{"state": recordWord(r.state),
+      "identityKnown": r.state notin {rsReading, rsSession},
+      "confirmed": r.state == rsConfirmed, "content": r.content,
+      "checking": state.editsChecking(state.sessions[i].path),
+      "checkingWords": state.checkingWords(state.sessions[i].path)}
 
 proc sweepJson(state: AppState; e: FileEntry): JsonNode =
   ## What the file list knows of a signature file from its header: its trigger (a `.vib`'s start
@@ -1108,8 +1130,8 @@ proc projectJson(state: AppState; limit: int): JsonNode =
   let shown = state.shownFile(state.findPanel(MainPanel))
   if shown >= 0:
     for c in state.earlierOf(state.sessions[shown].path):
-      earlier.add %*{"document": c.doc, "kept": keptWords(c.edits), "traces": c.traces,
-        "opened": $c.opened}
+      earlier.add %*{"key": c.doc, "kept": keptWords(c.edits), "traces": c.traces,
+        "opened": $c.opened, "unconfirmed": c.unconfirmed}
   var kept = newJArray() # the trace rules, as the Trace rules window lists them
   for r in p.doc.traceRules:
     kept.add %*{"line": r.station.line, "point": r.station.point, "index": int(r.station.index),
@@ -1380,10 +1402,12 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
     for i in 0 ..< min(m.records.len, limit):
       let f = m.records[i]
       files.add %*{"name": f.name, "path": f.path, "opened": $f.opened, "kept":
-        keptWords(f.edits), "size": f.identity.size, "bytes": f.bytes, "gone": f.gone,
-            "unreached": f.unreached,
-        "looking": f.looking, "notAnswering": f.silent, "document": f.doc}
-    r["memory"] = %*{"listed": m.listed, "listing": m.listing, "count": m.records.len,
+        keptWords(f.edits), "size": f.identity.size, "gone": f.gone, "unreached": f.unreached,
+        "looking": f.looking, "notAnswering": f.silent, "key": f.doc}
+    let rec = state.recordsStatus
+    r["memory"] = %*{"records": {"state": (if state.recordsFile.len == 0: "none"
+      else: storeWord(rec.state)), "path": state.recordsFile, "why": rec.why},
+      "listed": m.listed, "listing": m.listing, "count": m.records.len,
       "files": files, "problems": m.problems}
   textResult($r)
 
