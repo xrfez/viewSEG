@@ -220,20 +220,26 @@ proc sameFile(a, b: string; listen: int) =
   left.close()
   right.close()
 
-const MovingAt = 4
-  ## the look at the file (counting from 1, on the batch thread) that is `savedEdits`'s own
-
 var
   movingPath: string
   movingTo: Time
   movingMain: int
-  movingStats: Atomic[int]
+  movingStats: Atomic[int]   ## the batch thread's looks at the file (stats)
+  movingOpened: Atomic[bool] ## the session read the file's headers: it is open
+  movedAt: Atomic[int]       ## the look the time was moved at; 0 while it was not
 
 proc moveAtStat(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
-  ## Sets the time of `movingPath` on the batch thread's `MovingAt`th look at it.
+  ## Sets the time of `movingPath` on the batch thread's first look at it once the session
+  ## has read its headers (it is open): the look for saved edits, whatever looks the path's
+  ## checks make before the open.
   {.cast(gcsafe).}:
-    if op == foStat and path == movingPath and getThreadId() != movingMain:
-      if movingStats.fetchAdd(1) + 1 == MovingAt: setLastModificationTime(path, movingTo)
+    if path == movingPath and getThreadId() != movingMain:
+      if op == foHeaders: movingOpened.store(true)
+      elif op == foStat:
+        let n = movingStats.fetchAdd(1) + 1
+        if movingOpened.load and movedAt.load == 0:
+          movedAt.store(n)
+          setLastModificationTime(path, movingTo)
 
 proc main*() =
   block sameFolderLock:
@@ -621,7 +627,11 @@ proc main*() =
 
   block changedWhileOpened:
     ## The file's time moves between the batch's opening of it and its look for saved edits:
-    ## nothing is applied, and the item says why. Seen to fail: without the second look at
+    ## nothing is applied, and the item says why (the time is looked at again before the
+    ## lookup, and again around the hash). Seen to fail: with the time moved on a look counted
+    ## from the batch's start, once a check of the path before the open added a look, the time
+    ## moved before the open and the file's own edits were rightly applied ("the time was not
+    ## moved after the open" now says so).
     let moving = srcRoot / "moving.sgy"
     copyFile(segy, moving)
     differ(moving, 3)
@@ -634,13 +644,17 @@ proc main*() =
       destRoot: dest, options: opts, mirrorFolders: false)
     movingPath = moving
     movingStats.store(0)
+    movingOpened.store(false)
+    movedAt.store(0)
     movingTo = stamp + initDuration(seconds = 9)
     movingMain = getThreadId()
     setFsHook(moveAtStat)
     let got = runBatch(ask, access, @[])
     setFsHook(nil)
-    doAssert movingStats.load >= MovingAt, "the file was not looked at again: " &
-      $movingStats.load
+    # (moved before the open, the session would open the file as it is then, and its saved
+    # edits would rightly be its own: the case would not be this one)
+    doAssert movedAt.load > 0, "the time was not moved after the open: " &
+      $movingStats.load & " looks, opened " & $movingOpened.load
     doAssert got.st == jsDone, got.error & " / " & got.wrote.reason
     let it = itemOf(got.wrote, "moving.sgy")
     doAssert "The file changed while it was opened; saved edits were not applied." in it.lines,
