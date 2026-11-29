@@ -514,7 +514,7 @@ proc main*() =
       doAssert st.settle(busy(st, fe).len == 0), $busy(st, fe)
 
     block theProgramAndTheMap:
-      let s = st.stateReport(fe, """{"parts":["program","map"]}""").body
+      let s = st.stateReport(fe, """{"parts":["program","map","quality","missing"]}""").body
       doAssert s["program"]["folder"].getStr == getAppDir() and
         s["program"]["workingFolder"].getStr == getCurrentDir(), $s["program"]
       let layers = s["map"]["layers"]
@@ -522,6 +522,10 @@ proc main*() =
       let options = s["map"]["options"]
       doAssert options.len > 2 and options[0]["explain"].getStr.len > 0 and
         options[options.len - 1]["id"].getStr == "map.layer.highlight", $options
+      for window in ["quality", "missing"]:
+        let own = s[window]["options"]
+        doAssert own.len > 5 and own[0]["id"].getStr.startsWith(window & ".") and
+          own[0]["explain"].getStr.len > 0, $own
       var receivers = newJNull()
       for l in layers:
         doAssert l["shown"].getBool and l["points"].getInt > 0, $l

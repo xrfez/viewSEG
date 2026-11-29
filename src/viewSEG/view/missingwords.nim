@@ -2,22 +2,23 @@
 ## the frontend; this module holds the sentences.
 
 import std/strutils
-import ../core/[missingjobs, missingreport, reportside, settings]
+import ../core/[missingjobs, missingreport, reportdocs, reportside, settings]
+export reportdocs.ReceiversOption, reportdocs.SourcesOption, reportdocs.UntoldLabel,
+  reportdocs.UntoldTip, reportdocs.UntoldNames
 
 const
   MenuTip* = "Stations the survey's relation records call for that a file does not hold: " &
     "the open file, or the files of a folder you choose."
-  NeedFile* = "Open a file first."
+  NeedFile* = NeedFileWhy
   Ready* = "Ready."
   Scanning* = "Scanning."
   Stopped* = "The scan was stopped."
   ScanFailed* = "The scan failed."
   CappedNote* = "The list stopped at the file limit; later files were not scanned."
   NeedFolder* = "Choose a folder, then press Run."
-  NoTemplate* = "No relation records (X records) are imported, so there is nothing to " &
-    "check against: import a survey with an X or O relation file."
+  NoTemplate* = NoRelationsWhy
   KilledNote* = "Killed traces count as present: the file is checked as it is on disk."
-  SignatureNote* = "A vibrator signature file is not checked: it holds no survey stations."
+  SignatureNote* = MissingSignatureWhy
   Continuous* = "This file is a continuous receiver recording; it is not checked."
   NoTemplateRecord* = "No record of the file has a record in the relation records."
   NothingMissing* = "Every station the template calls for is in the data."
@@ -25,18 +26,22 @@ const
     "once, over all the records. In the line counted per record, a station counts once for " &
     "each record that calls for it, so found and missing can add up to more than the " &
     "template: a station found in one record and missing from another is in both."
-  ExportButton* = "Export CSV..."
   StopButton* = "Stop"
-  RunButton* = "Run"
-  FolderButton* = "Folder..."
-  FileTab* = "File"
-  FolderTab* = "Folder"
-  SubfoldersBox* = "Include subfolders"
-  SubfoldersTip* = "Also check the files of the folders inside the chosen folder."
+  ExportButton* = rwMissing.optionLabel(roExport)
+  RunButton* = rwMissing.optionLabel(roRun)
+  FolderButton* = rwMissing.optionLabel(roFolder)
+  FileTab* = rwMissing.optionLabel(roTabFile)
+  FolderTab* = rwMissing.optionLabel(roTabFolder)
+  SubfoldersBox* = rwMissing.optionLabel(roSubfolders)
+  SubfoldersTip* = rwMissing.optionTip(roSubfolders)
+  MissingFileTabTip* = rwMissing.optionTip(roTabFile)
+  MissingFolderTabTip* = rwMissing.optionTip(roTabFolder)
+  MissingFolderTip* = rwMissing.optionTip(roFolder)
+  MissingRunTip* = rwMissing.optionTip(roRun)
+  MissingExportTip* = rwMissing.optionTip(roExport)
   NoFolderChosen* = "No folder chosen."
-  WithStats* = "statistics in a second file"
-  StatsTip* = "Also write a file beside the one you save, with -statistics before the " &
-    "extension."
+  WithStats* = rwMissing.optionLabel(roStats)
+  StatsTip* = rwMissing.optionTip(roStats)
   SuggestedName* = "missing-traces.csv"
   Written* = "Wrote the CSV."
   ExportFailed* = "The CSV could not be written."
@@ -56,18 +61,8 @@ const
   ColMissing* = "Missing"
   MissingTip* = "The records (of the files) whose relation record calls for this station and " &
     "that do not have it."
-  FilterStations* = "Filter by line or point"
-  FilterStationsTip* = "Show only the stations whose line or point holds every word typed here."
-
-const
-  ReceiversOption* = "Receiver stations (shot gathers, continuous recordings)"
-  SourcesOption* = "Source stations (receiver gathers)"
-  UntoldLabel* = "Files whose kind cannot be told are:"
-  UntoldTip* = "A file of one receiver and one source may be one slice of a receiver or a " &
-    "shot of one receiver. When every file whose kind is told is of one side, such files " &
-    "are taken as that side; here you can say what they are taken as instead. A kind set " &
-    "in the Files window always wins."
-  UntoldNames*: array[UntoldKind, string] = ["not checked", "shot gathers", "receiver gathers"]
+  FilterStations* = rwMissing.optionLabel(roFilter)
+  FilterStationsTip* = rwMissing.optionTip(roFilter)
 
 func nothingChecked*(rows: openArray[tuple[path, why: string]]): string =
   ## What the tab says when no file was checked and some were left out on purpose. The

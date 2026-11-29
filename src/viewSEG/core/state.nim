@@ -6912,7 +6912,7 @@ proc resetDerived(state: var AppState) =
     if e.job != NoJob: discard state.jobs.cancel(e.job)
   state.derived.entries.setLen 0
 
-func surveyXSource(state: AppState): ref SurveyGeometry =
+func surveyXSource*(state: AppState): ref SurveyGeometry =
   ## What the survey's O records are derived from when no loaded file has O records: the
   ## X records of its relation file (`relationLayer`). Nil when a loaded file has O
   ## records (they serve, never derived ones), or none has X records.

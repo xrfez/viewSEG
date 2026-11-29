@@ -2,42 +2,47 @@
 ## the frontend; this module holds the sentences.
 
 import std/strutils
-import ../core/[missingreport, qualityreport]
-from missingwords import ReceiversOption, SourcesOption, UntoldLabel, UntoldTip, UntoldNames,
-  stationNoun
-export ReceiversOption, SourcesOption, UntoldLabel, UntoldTip, UntoldNames, stationNoun
+import ../core/[missingreport, qualityreport, reportdocs]
+from missingwords import stationNoun
+export reportdocs.ReceiversOption, reportdocs.SourcesOption, reportdocs.UntoldLabel,
+  reportdocs.UntoldTip, reportdocs.UntoldNames, stationNoun
 
 const
   QualityTip* = "Traces that are dead, all zero, constant, clipped, spiky, offset or not " &
     "finite, and stations that lack a component: the open file, or the files of a folder " &
     "you choose. A killed trace is counted as killed, not as bad."
-  NeedFile* = "Open a file first."
+  NeedFile* = NeedFileWhy
   NeedFolder* = "Choose a folder, then press Run."
   Ready* = "Ready."
   Scanning* = "Scanning."
   Stopped* = "The scan was stopped."
   ScanFailed* = "The scan failed."
   CappedNote* = "The list stopped at the file limit; later files were not scanned."
-  ExportButton* = "Export CSV..."
   StopButton* = "Stop"
-  RunButton* = "Run"
-  FolderButton* = "Folder..."
-  FileTab* = "File"
-  FolderTab* = "Folder"
-  SubfoldersBox* = "Include subfolders"
-  SubfoldersTip* = "Also measure the files of the folders inside the chosen folder."
+  ExportButton* = rwQuality.optionLabel(roExport)
+  RunButton* = rwQuality.optionLabel(roRun)
+  FolderButton* = rwQuality.optionLabel(roFolder)
+  FileTab* = rwQuality.optionLabel(roTabFile)
+  FolderTab* = rwQuality.optionLabel(roTabFolder)
+  SubfoldersBox* = rwQuality.optionLabel(roSubfolders)
+  SubfoldersTip* = rwQuality.optionTip(roSubfolders)
+  QualityFileTabTip* = rwQuality.optionTip(roTabFile)
+  QualityFolderTabTip* = rwQuality.optionTip(roTabFolder)
+  QualityFolderTip* = rwQuality.optionTip(roFolder)
+  QualityRunTip* = rwQuality.optionTip(roRun)
+  QualitySideTip* = rwQuality.optionTip(roSide)
+  QualityExportTip* = rwQuality.optionTip(roExport)
   NoFolderChosen* = "No folder chosen."
   UnreadFiles* = "Unread"
-  WithStats* = "statistics in a second file"
-  StatsTip* = "Also write a file beside the one you save, with -statistics before the " &
-    "extension."
+  WithStats* = rwQuality.optionLabel(roStats)
+  StatsTip* = rwQuality.optionTip(roStats)
   SuggestedName* = "trace-quality.csv"
   Written* = "Wrote the CSV."
   ExportFailed* = "The CSV could not be written."
   NoRows* = "Nothing to show."
   ExportIsData* = "The CSV was not written: that file is one the scan read, or one that is " &
     "open in viewSEG."
-  SignatureNote* = "A vibrator signature file is not measured here: use Vibrator QC."
+  SignatureNote* = QualitySignatureWhy
   NoStations* = "No trace of the file has a station."
   NoneUnread* = "No file was unread."
   ColLine* = "Line"
@@ -90,9 +95,8 @@ const
   BadTip* = "Traces with a finding. A killed trace is not among them."
   FiguresTip* = "Each station (line and point) counts once, over all its components and " &
     "files. A trace with several findings is one bad trace."
-  FilterStations* = "Filter by line, point or component"
-  FilterStationsTip* = "Show only the stations whose line, point or lacking components " &
-    "hold every word typed here."
+  FilterStations* = rwQuality.optionLabel(roFilter)
+  FilterStationsTip* = rwQuality.optionTip(roFilter)
 
 func plural(n: int; one, many: string): string =
   $n & " " & (if n == 1: one else: many)
