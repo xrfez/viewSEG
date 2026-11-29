@@ -25,17 +25,23 @@
 ##
 ## The predictor (tag 317 = 2) is undone for LZW and deflate only, as common readers do.
 ##
-## `PieceBuffers` keeps the decoded compressed blocks last used (least recently used
-## dropped first, within a byte budget, 32 MiB unless set), so the pieces of a wide strip
-## or a large tile decode it once. Damaged blocks are not kept. One `PieceBuffers` serves
-## one open file at a time: call `reset` before using it with another file.
+## `PieceBuffers` keeps the decoded compressed blocks last used, so the pieces of a wide
+## strip or a large tile decode it once. Lookup, insertion and eviction take the same time
+## whatever the number kept (a hash table and a list in order of use). The budget is 32 MiB
+## unless set; each block counts its decoded bytes plus `EntryOverhead` (its slot, table
+## entry and buffer header), and the least recently used go first, after a new block has
+## decoded well (a damaged block is not kept and pushes nothing out). Blocks decoding to
+## less than `MinCachedBytes` are not kept: decoding them again costs about what finding
+## them does. One `PieceBuffers` serves one open file at a time; it notes a fingerprint
+## of the file (name, pictures, size, blocks, compression, samples, where block 0 lies)
+## and empties itself when a call brings another, and `reset` empties it by hand.
 ##
 ## Nothing raises and nothing here opens a file or holds global state: the module is for
 ## a reader thread, with one `PieceBuffers` for each thread (it keeps the compressed and
 ## the decoded bytes of the block in hand, reused from call to call). The largest buffer
 ## is a decoded compressed block: at most `MaxBlockBytes` (checked at open).
 
-import std/parseutils
+import std/[parseutils, tables]
 import inflate, tiffcodecs, tiffread
 
 {.push raises: [].}
@@ -47,21 +53,36 @@ const
     ## Bytes of an uncompressed block read at one time (at least one row).
   DefaultCacheBytes* = 32 shl 20
     ## The default budget of decoded blocks a `PieceBuffers` keeps.
+  EntryOverhead* = 128
+    ## Bytes counted against the budget for each block kept, besides its data.
+  MinCachedBytes* = 1024
+    ## A block that decodes to less is not kept.
 
 type
-  CachedBlock = object
-    level, index, stamp: int
+  Slot = object
+    level, index: int
+    prev, next: int
+      ## Neighbours in order of use (1-based; 0 none). A free slot's `next` is the next free.
     data: seq[byte]
+
+  Fingerprint = object
+    name: string
+    images, width, height, blockW, blockH, compression, samples: int
+    offset, count: int64
 
   PieceBuffers* = object
     ## The reusable bytes of `readPiece`: keep one for each thread and pass it every call.
     stored: seq[byte]
     decoded: seq[byte]
-    cache: seq[CachedBlock]
+    slots: seq[Slot]
+    where: Table[int, int]
+    newest, oldest, free: int
     cacheUsed: int
-    clock: int
     limit: int
       ## 0: the default budget; below 0: no cache; else the budget in bytes.
+    work: int
+    seen: Fingerprint
+    haveSeen: bool
 
   PieceResult* = object
     ok*: bool
@@ -244,25 +265,95 @@ proc decodeStored(p: Plan; name: string; stored: openArray[byte];
 
 proc reset*(bufs: var PieceBuffers) =
   ## Forgets the decoded blocks kept, for use with another file.
-  bufs.cache.setLen(0)
+  bufs.slots.setLen(0)
+  bufs.where.clear()
+  bufs.newest = 0
+  bufs.oldest = 0
+  bufs.free = 0
   bufs.cacheUsed = 0
+  bufs.haveSeen = false
 
 func budget(bufs: PieceBuffers): int =
   if bufs.limit == 0: DefaultCacheBytes else: max(bufs.limit, 0)
 
+func cacheWork*(bufs: PieceBuffers): int =
+  ## Slots looked at, linked or dropped so far: a test counts it to see that the cost of
+  ## a block does not grow with the number kept.
+  bufs.work
+
+func key(level, index: int): int {.inline.} = (level shl 32) or index
+
+proc unlink(bufs: var PieceBuffers; id: int) =
+  inc bufs.work
+  let (pv, nx) = (bufs.slots[id - 1].prev, bufs.slots[id - 1].next)
+  if pv != 0: bufs.slots[pv - 1].next = nx else: bufs.newest = nx
+  if nx != 0: bufs.slots[nx - 1].prev = pv else: bufs.oldest = pv
+
+proc pushNewest(bufs: var PieceBuffers; id: int) =
+  inc bufs.work
+  bufs.slots[id - 1].prev = 0
+  bufs.slots[id - 1].next = bufs.newest
+  if bufs.newest != 0: bufs.slots[bufs.newest - 1].prev = id else: bufs.oldest = id
+  bufs.newest = id
+
+proc dropOldest(bufs: var PieceBuffers) =
+  let id = bufs.oldest
+  unlink(bufs, id)
+  bufs.where.del(key(bufs.slots[id - 1].level, bufs.slots[id - 1].index))
+  bufs.cacheUsed -= bufs.slots[id - 1].data.len + EntryOverhead
+  bufs.slots[id - 1].data = @[]
+  bufs.slots[id - 1].next = bufs.free
+  bufs.free = id
+
 proc evictTo(bufs: var PieceBuffers; room: int) =
   ## Drops least recently used blocks until `room` more bytes fit the budget.
-  while bufs.cache.len > 0 and bufs.cacheUsed + room > bufs.budget():
-    var oldest = 0
-    for i in 1 ..< bufs.cache.len:
-      if bufs.cache[i].stamp < bufs.cache[oldest].stamp: oldest = i
-    bufs.cacheUsed -= bufs.cache[oldest].data.len
-    bufs.cache.delete(oldest)
+  while bufs.oldest != 0 and bufs.cacheUsed + room > bufs.budget():
+    dropOldest(bufs)
 
 proc setCacheBudget*(bufs: var PieceBuffers; bytes: int) =
   ## Sets the bytes of decoded blocks kept (0: none); blocks over it are dropped now.
   bufs.limit = if bytes <= 0: -1 else: bytes
   evictTo(bufs, 0)
+
+proc lookup(bufs: var PieceBuffers; level, index: int): int =
+  ## The slot holding the block, made the newest; 0 when it is not kept.
+  result = bufs.where.getOrDefault(key(level, index), 0)
+  inc bufs.work
+  if result != 0 and result != bufs.newest:
+    unlink(bufs, result)
+    pushNewest(bufs, result)
+
+proc keep(bufs: var PieceBuffers; level, index: int; data: var seq[byte]) =
+  ## Keeps a block that decoded well, making room first.
+  evictTo(bufs, data.len + EntryOverhead)
+  var id = bufs.free
+  if id != 0:
+    bufs.free = bufs.slots[id - 1].next
+  else:
+    bufs.slots.add Slot()
+    id = bufs.slots.len
+  bufs.slots[id - 1].level = level
+  bufs.slots[id - 1].index = index
+  bufs.cacheUsed += data.len + EntryOverhead
+  bufs.slots[id - 1].data = move data
+  bufs.where[key(level, index)] = id
+  pushNewest(bufs, id)
+
+proc sameFile(bufs: var PieceBuffers; tf: var TiffFile) =
+  ## Empties the cache when `tf` is not the file it was used with.
+  let img = addr tf.images[0]
+  var loc = BlockLocation()
+  var why = TiffRefusal()
+  if not blockLocation(tf, 0, 0, loc, why):
+    loc = BlockLocation(offset: -1, count: -1)
+  let now = Fingerprint(name: tf.name, images: tf.images.len, width: img.width,
+    height: img.height, blockW: img.blockWidth, blockH: img.blockHeight,
+    compression: img.compression, samples: img.samplesPerPixel, offset: loc.offset,
+    count: loc.count)
+  if not bufs.haveSeen or bufs.seen != now:
+    reset(bufs)
+    bufs.seen = now
+    bufs.haveSeen = true
 
 func clearRect(o: var openArray[byte]; w, x0, y0, x1, y1: int) =
   ## Makes the pixels `x0 ..< x1`, `y0 ..< y1` of a piece `w` wide transparent.
@@ -291,6 +382,7 @@ proc readPiece*(tf: var TiffFile; level, x0, y0, w, h: int; rgba: var openArray[
     return
   result.ok = true
   zeroMem(addr rgba[0], w * h * 4)
+  sameFile(bufs, tf)
   let p = makePlan(tf.images[level])
   if x0 >= p.width or y0 >= p.height or x0 <= -w or y0 <= -h: return
   let
@@ -348,27 +440,20 @@ proc readPiece*(tf: var TiffFile; level, x0, y0, w, h: int; rgba: var openArray[
               convertRow(p, data, r * rowBytes, ix0 - ox, ix1 - ix0, rgba,
                 4 * ((py + r - (iy0 - oy)) * w + px))
           let size = decodedBytes(tf.images[level], index)
-          var hit = -1
-          for i in 0 ..< bufs.cache.len:
-            if bufs.cache[i].level == level and bufs.cache[i].index == index: hit = i
-          if hit >= 0:
-            inc bufs.clock
-            bufs.cache[hit].stamp = bufs.clock
-            convertFrom(bufs.cache[hit].data)
+          let useCache = size >= MinCachedBytes and size + EntryOverhead <= bufs.budget()
+          let hit = if useCache: lookup(bufs, level, index) else: 0
+          if hit != 0:
+            convertFrom(bufs.slots[hit - 1].data)
           elif size < 1 or size > MaxBlockBytes:
             why = "its size is not allowed"
           elif not readBlock(tf, level, index, bufs.stored, refused):
             why = refused.reason
-          elif size <= bufs.budget():
-            evictTo(bufs, int(size))
+          elif useCache:
             var fresh = newSeqUninit[byte](int(size))
             why = decodeStored(p, tf.name, bufs.stored, fresh)
             if why.len == 0:
               convertFrom(fresh)
-              inc bufs.clock
-              bufs.cacheUsed += fresh.len
-              bufs.cache.add CachedBlock(level: level, index: index, stamp: bufs.clock,
-                data: move fresh)
+              keep(bufs, level, index, fresh)
           else:
             if bufs.decoded.len < int(size): bufs.decoded.setLen(int(size))
             why = decodeStored(p, tf.name, bufs.stored,

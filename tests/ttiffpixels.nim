@@ -96,8 +96,8 @@ proc packBlock(k: Kind; x0, y0, bw, rows: int): seq[byte] =
         result[r * rowBytes + pos div 8] = result[r * rowBytes + pos div 8] or
           byte(v shl (8 - k.bits - pos mod 8))
 
-proc makePicture(k: Kind; w, h, comp, pred: int; tiled: bool; rps = 5): PictureSpec =
-  result = if tiled: tiledPicture(w, h, 16, k.bits, k.spp, k.photo)
+proc makePicture(k: Kind; w, h, comp, pred: int; tiled: bool; rps = 5; tile = 16): PictureSpec =
+  result = if tiled: tiledPicture(w, h, tile, k.bits, k.spp, k.photo)
     else: picture(w, h, k.bits, k.spp, k.photo)
   result.rowsPerStrip = rps
   result.compression = comp
@@ -109,9 +109,9 @@ proc makePicture(k: Kind; w, h, comp, pred: int; tiled: bool; rps = 5): PictureS
     for c in 0 .. 2:
       for i in 0 ..< (1 shl k.bits): result.colorMap.add cmEntry(c, i)
   if tiled:
-    for by in 0 ..< (h + 15) div 16:
-      for bx in 0 ..< (w + 15) div 16:
-        result.content.add packBlock(k, bx * 16, by * 16, 16, 16)
+    for by in 0 ..< (h + tile - 1) div tile:
+      for bx in 0 ..< (w + tile - 1) div tile:
+        result.content.add packBlock(k, bx * tile, by * tile, tile, tile)
   else:
     for by in 0 ..< (h + rps - 1) div rps:
       result.content.add packBlock(k, 0, by * rps, w, min(rps, h - by * rps))
@@ -132,10 +132,10 @@ proc kinds(): seq[Kind] =
   result.add Kind(name: "grey2 unassociated", photo: 1, bits: 2, spp: 2, extras: @[2])
   result.add Kind(name: "grey1 unassociated", photo: 0, bits: 1, spp: 2, extras: @[2])
 
-proc openMade(m: TiffMade; c: Counter = nil): TiffFile =
+proc openMade(m: TiffMade; c: Counter = nil; name = "f.tif"): TiffFile =
   var why: TiffRefusal
   let src = if c == nil: memorySource(m.data) else: counted(memorySource(m.data), c)
-  doAssert openTiff(src, "f.tif", result, why), "refused: " & why.text
+  doAssert openTiff(src, name, result, why), "refused: " & why.text
 
 proc mk(big, be: bool; pics: varargs[PictureSpec]): TiffMade =
   build(TiffSpec(bigTiff: big, bigEndian: be, pictures: @pics))
@@ -627,22 +627,22 @@ proc main*() =
     doAssert dataReads == 1, $dataReads
 
   block the_budget_evicts_least_recently_used:
-    # Four 16 x 16 tiles (256 bytes decoded each), a budget of two.
+    # Four 32 x 32 tiles (1024 bytes decoded each), a budget of two with their overhead.
     let k = Kind(name: "g", photo: 1, bits: 8, spp: 1)
-    let m = mk(false, false, makePicture(k, 64, 16, 8, 1, true))
+    let m = mk(false, false, makePicture(k, 128, 32, 8, 1, true, tile = 32))
     let c = Counter()
     var tf = openMade(m, c)
     var bufs: PieceBuffers
-    bufs.setCacheBudget(512)
+    bufs.setCacheBudget(2 * (1024 + EntryOverhead))
     var buf: seq[byte]
     proc readsOf(t: int): int =
       for (off, n) in c.reads:
         if off >= int64(m.blockAt[0][t]) and off < int64(m.blockAt[0][t] + m.blockLen[0][t]):
           inc result
-    let want = wantFor(k, 64, 16)
+    let want = wantFor(k, 128, 32)
     proc touch(t: int) =
-      let r = piece(tf, 0, 16 * t, 0, 16, 16, bufs, buf)
-      doAssert r.damaged == 0 and differs(buf, 16, 16, 16 * t, 0, want).len == 0
+      let r = piece(tf, 0, 32 * t, 0, 32, 32, bufs, buf)
+      doAssert r.damaged == 0 and differs(buf, 32, 32, 32 * t, 0, want).len == 0
     for t in [0, 1, 2]: touch t
     touch 2
     doAssert readsOf(2) == 1
@@ -650,25 +650,115 @@ proc main*() =
     doAssert readsOf(1) == 1, "tile 1 should still be held"
     touch 0
     doAssert readsOf(0) == 2, "tile 0 should have been dropped"
-    # A block larger than the budget is decoded each time and still right.
-    bufs.setCacheBudget(100)
+    # A block larger than the budget (overhead counted) is decoded each time.
+    bufs.setCacheBudget(1024 + EntryOverhead - 1)
     touch 3
     touch 3
     doAssert readsOf(3) == 2
     bufs.setCacheBudget(0)
     for t in [0, 1, 0]: touch t
 
+  block small_blocks_are_not_kept:
+    let k = Kind(name: "g", photo: 1, bits: 8, spp: 1)
+    let m = mk(false, false, makePicture(k, 16, 16, 8, 1, true))
+    let c = Counter()
+    var tf = openMade(m, c)
+    var bufs: PieceBuffers
+    var buf: seq[byte]
+    c.reads.setLen(0)
+    for i in 0 ..< 3: discard piece(tf, 0, 0, 0, 16, 16, bufs, buf)
+    var n = 0
+    for (off, len) in c.reads:
+      if off >= int64(m.blockAt[0][0]) and off < int64(m.blockAt[0][0] + m.blockLen[0][0]):
+        inc n
+    doAssert n == 3
+
+  block a_damaged_block_pushes_nothing_out:
+    # Two good 32 x 32 tiles fill a budget of two; a third that is damaged leaves both.
+    let k = Kind(name: "g", photo: 1, bits: 8, spp: 1)
+    var p = makePicture(k, 96, 32, 8, 1, true, tile = 32)
+    p.overrides = @[(2, newSeq[byte](20).mapIt(0xFF'u8))]
+    let m = mk(false, false, p)
+    let c = Counter()
+    var tf = openMade(m, c)
+    var bufs: PieceBuffers
+    bufs.setCacheBudget(2 * (1024 + EntryOverhead))
+    var buf: seq[byte]
+    for t in [0, 1, 2]: discard piece(tf, 0, 32 * t, 0, 32, 32, bufs, buf)
+    c.reads.setLen(0)
+    for t in [0, 1]:
+      doAssert piece(tf, 0, 32 * t, 0, 32, 32, bufs, buf).damaged == 0
+    for (off, n) in c.reads:
+      doAssert off < int64(m.blockAt[0][0]) or off >= int64(m.blockAt[0][0] + 100000) or
+        off >= int64(m.blockAt[0][2]), "a kept block was read again"
+
+  block heavy_eviction_matches_the_uncached_result_in_bounded_work:
+    # 2048 x 2048 in 4096 tiles of 32, a budget of about 100 blocks, random 37 x 29 pieces
+    # (each touches at most four tiles): the pixels equal those read with no cache, and the
+    # work done per piece does not grow with the blocks kept.
+    let k = Kind(name: "g", photo: 1, bits: 8, spp: 1)
+    var p = tiledPicture(2048, 2048, 32, 8, 1, 1)
+    p.compression = 8
+    p.encode = true
+    let m = mk(true, false, p)
+    var tf = openMade(m)
+    var small, none: PieceBuffers
+    small.setCacheBudget(100 * (1024 + EntryOverhead))
+    none.setCacheBudget(0)
+    var a, b: seq[byte]
+    var s = 777'u32
+    proc next(n: int): int =
+      s = s * 1664525'u32 + 1013904223'u32
+      int(s shr 8) mod n
+    for round in 0 ..< 600:
+      let (x0, y0) = (next(2048 + 20) - 10, next(2048 + 20) - 10)
+      discard piece(tf, 0, x0, y0, 37, 29, small, a)
+      discard piece(tf, 0, x0, y0, 37, 29, none, b)
+      doAssert a == b, "piece " & $x0 & "," & $y0
+    doAssert small.cacheWork <= 600 * 4 * 8, $small.cacheWork
+    # The same pieces with a budget for all 4096 blocks cost no more per piece.
+    var big: PieceBuffers
+    big.setCacheBudget(5000 * (1024 + EntryOverhead))
+    s = 777'u32
+    for round in 0 ..< 600:
+      let (x0, y0) = (next(2048 + 20) - 10, next(2048 + 20) - 10)
+      discard piece(tf, 0, x0, y0, 37, 29, big, a)
+    doAssert big.cacheWork <= 600 * 4 * 8, $big.cacheWork
+
   block reset_makes_buffers_serve_another_file:
     let k = Kind(name: "g", photo: 1, bits: 8, spp: 1)
     let k2 = Kind(name: "g2", photo: 0, bits: 8, spp: 1)
-    var a = openMade(mk(false, false, makePicture(k, 32, 32, 8, 1, true)))
-    var b = openMade(mk(false, false, makePicture(k2, 32, 32, 8, 1, true)))
+    var a = openMade(mk(false, false, makePicture(k, 64, 64, 8, 1, true, tile = 32)))
+    var b = openMade(mk(false, false, makePicture(k2, 64, 64, 8, 1, true, tile = 32)))
     var bufs: PieceBuffers
     var buf: seq[byte]
-    discard piece(a, 0, 0, 0, 16, 16, bufs, buf)
+    discard piece(a, 0, 0, 0, 32, 32, bufs, buf)
     bufs.reset()
-    discard piece(b, 0, 0, 0, 16, 16, bufs, buf)
-    doAssert differs(buf, 16, 16, 0, 0, wantFor(k2, 32, 32)).len == 0
+    discard piece(b, 0, 0, 0, 32, 32, bufs, buf)
+    doAssert differs(buf, 32, 32, 0, 0, wantFor(k2, 64, 64)).len == 0
+
+  block a_second_file_through_the_same_buffers_shows_its_own_blocks:
+    # Two files of one layout whose first blocks are the same size and lie in the same
+    # place; only the name and the colour differ ("red" then "blue").
+    let red = Kind(name: "red", photo: 2, bits: 8, spp: 3)
+    var pr = makePicture(red, 64, 64, 8, 1, true, tile = 32)
+    var pb = pr
+    pr.content[0] = newSeq[byte](32 * 32 * 3).mapIt(0'u8)
+    pb.content[0] = newSeq[byte](32 * 32 * 3).mapIt(0'u8)
+    for i in 0 ..< 32 * 32:
+      pr.content[0][3 * i] = 250
+      pb.content[0][3 * i + 2] = 250
+    var fr = openMade(mk(false, false, pr), name = "red.tif")
+    var fb = openMade(mk(false, false, pb), name = "blue.tif")
+    var bufs: PieceBuffers
+    var buf: seq[byte]
+    discard piece(fr, 0, 0, 0, 32, 32, bufs, buf)
+    doAssert buf[0] == 250 and buf[2] == 0
+    discard piece(fb, 0, 0, 0, 32, 32, bufs, buf)
+    doAssert buf[0] == 0 and buf[2] == 250, "the first file's block was shown"
+    # And back.
+    discard piece(fr, 0, 0, 0, 32, 32, bufs, buf)
+    doAssert buf[0] == 250 and buf[2] == 0
 
   block piece_buffers_are_reused_across_calls_and_levels:
     let k = Kind(name: "pal", photo: 3, bits: 4, spp: 1)
