@@ -216,7 +216,7 @@ proc angles() =
   # a projected source
   let proj = refuses(FilePlace(source: src("EPSG:32040"), target: tgt("EPSG:2278"),
     latLon: true, name: "a.sps"))
-  doAssert proj.startsWith("a.sps gives latitude and longitude, but the system chosen for it, ") and
+  doAssert proj.startsWith("a.sps gives latitude and longitude, but the system its headers state, ") and
     "EPSG:32040" in proj and proj.endsWith("is not a geographic one: choose its datum."), proj
   # no target: allowed, nothing is written
   var f = p1Of(p1Record("L1", "1", -96.0, 28.5, NaN, NaN))
@@ -250,6 +250,23 @@ proc angles() =
   let aw = coordWords(asm1.finish(), "w.sps")
   doAssert "the system it is taken to be in" in aw[^1][1], $aw
 
+proc unitWords() =
+  # the unit word a project keeps is shown, never believed
+  let lie = refuses(FilePlace(source: src("EPSG:2278", unit = "degrees"),
+    target: tgt("EPSG:2278"), latLon: true, name: "a.p1"))
+  doAssert "is not a geographic one" in lie and "its headers state" in lie, lie
+  let chosen = refuses(FilePlace(source: src("EPSG:2278", origin = coUser),
+    target: tgt("EPSG:2278"), latLon: true, name: "a.p1"))
+  doAssert "the system chosen for it, " in chosen, chosen
+  var p = newPlacing(FilePlace(source: src("EPSG:4267", unit = "metres"),
+    target: tgt("EPSG:32040"), latLon: true, name: "b.p1"))
+  var f = p1Of(p1Record("L1", "1", -96.0, 28.5, NaN, NaN))
+  p.place(f)
+  doAssert near(f.files[0].records[0].easting, 2_963_503.91, 0.01)
+  # no unit word in the project's system: the unit is the library's
+  var q = newPlacing(FilePlace(source: src("EPSG:2278"), target: tgt("EPSG:2278")))
+  doAssert q.finish().placedUnit == suUsFeet
+
 proc main*() =
   doAssert HaveCoords
   onWorker(chunks)
@@ -259,6 +276,7 @@ proc main*() =
   onWorker(unitConflict)
   onWorker(missingGrid)
   onWorker(angles)
+  onWorker(unitWords)
 
 when isMainModule:
   main()

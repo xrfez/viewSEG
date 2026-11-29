@@ -183,11 +183,18 @@ type
     xs, ys: seq[float]
     at: seq[int] ## the index in the part of each point in the buffers
 
-func labelOfDef(def: CrsDef): CrsLabel =
-  ## A system as people read it, from what the project keeps of it (no library).
-  let unit = unitOfWord(def.unit)
-  CrsLabel(id: if def.custom: "" else: def.code, name: def.name, unit: unit,
-    unitName: def.unit, geographic: unit == suDegrees)
+proc labelOf(def: CrsDef): CrsLabel =
+  ## A system as people read it: the library's facts (the unit and whether it is
+  ## geographic come from its axes, never from the unit word the project keeps), with
+  ## the name the project keeps for it. A build with no library shows the words as kept.
+  when HaveCoords:
+    result = crsFacts(def)
+    if def.name.len > 0:
+      result.name = def.name
+  else:
+    let unit = unitOfWord(def.unit)
+    result = CrsLabel(id: if def.custom: "" else: def.code, name: def.name, unit: unit,
+      unitName: def.unit, geographic: unit == suDegrees)
 
 func normal(def: CrsDef): CrsDef =
   result = def
@@ -204,19 +211,21 @@ func named(def: CrsDef): string =
   elif def.name.len > 0: def.name
   else: "a custom system"
 
-proc refuseAngles(fp: FilePlace; src: Option[CrsDef]) =
+proc refuseAngles(fp: FilePlace; src: Option[SourceCrs]) =
   ## A file that gives latitude and longitude is never placed on a guess: it needs a
   ## geographic system of its own. Raises `CoordError` with the refusal in words.
   if src.isNone:
     raise newException(CoordError, fp.name & " gives latitude and longitude, and its " &
       "headers name no datum: choose the system they are in (Import survey window, " &
       "Coordinates) before importing it.")
-  let def = src.get
-  let unit = unitOfWord(def.unit)
-  let geographic = if unit != suNotGiven: unit == suDegrees else: crsFacts(def).geographic
-  if not geographic:
-    raise newException(CoordError, fp.name & " gives latitude and longitude, but the " &
-      "system chosen for it, " & named(def) & ", is not a geographic one: choose its datum.")
+  let def = src.get.def
+  if not crsFacts(def).geographic:
+    let which = case src.get.origin
+      of coHeader: "the system its headers state"
+      of coUser: "the system chosen for it"
+      of coAssumed: "the system it is taken to be in"
+    raise newException(CoordError, fp.name & " gives latitude and longitude, but " & which &
+      ", " & named(def) & ", is not a geographic one: choose its datum.")
 
 proc newPlacing*(fp: FilePlace): Placing =
   ## Raises `CoordError` when the library cannot make the transform (or the build has
@@ -232,7 +241,7 @@ proc newPlacing*(fp: FilePlace): Placing =
   var src = SourceCrs()
   var assumed = false
   if fp.latLon and fp.target.isSome:
-    refuseAngles(fp, if fp.source.isSome: some(fp.source.get.def) else: none(CrsDef))
+    refuseAngles(fp, fp.source)
   if fp.source.isSome:
     src = fp.source.get
   elif fp.target.isSome:
@@ -244,12 +253,12 @@ proc newPlacing*(fp: FilePlace): Placing =
     result.mode = pmNone
     result.report.noTarget = true
     if fp.source.isSome:
-      result.report.source = labelOfDef(src.def)
+      result.report.source = labelOf(src.def)
   elif identical(src.def, fp.target.get):
     result.mode = pmSame
     result.report.sameSystem = true
-    result.report.source = labelOfDef(src.def)
-    result.report.target = labelOfDef(fp.target.get)
+    result.report.source = labelOf(src.def)
+    result.report.target = labelOf(fp.target.get)
   else:
     result.mode = pmPlacer
     result.placer = newPlacer(src.def, fp.target.get)
