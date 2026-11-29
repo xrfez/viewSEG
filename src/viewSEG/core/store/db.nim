@@ -875,7 +875,8 @@ proc backupTo*(db: Database; path: string) =
   ## even while other connections write. Refuses to overwrite an existing file: the
   ## name is reserved with an exclusive create first and held open while the copy is
   ## written; on a failure it is removed only while it still names that reserved
-  ## file, never a file that was there before or took its place. A name that is taken
+  ## file, never a file that was there before or took its place; when another file
+  ## took the name while the copy was written, it raises. A name that is taken
   ## raises with code 0, a file that cannot be made with `StoreCantOpen`; both say
   ## the system's reason.
   if path.len == 0:
@@ -885,6 +886,16 @@ proc backupTo*(db: Database; path: string) =
     let st = db.prepare("VACUUM INTO ?1")
     st.bindText(1, path)
     discard st.step()
+    # the copy went into the file SQLite attached by name before it waited for the
+    # source: is that still the file the name gives?
+    var there = false
+    try:
+      there = getFileInfo(path, followSymlink = false).id == held.id
+    except OSError:
+      discard # gone
+    if not there:
+      raise storeError(0, "backup: " & path & ": the copy is not there (another file " &
+        "took the name while it was written)")
   except StoreError:
     held.removeIfHeld(path) # ours: reserved above
     raise

@@ -50,7 +50,9 @@
 ## dangling row"; with `backupTo` removing its target unreserved, "backup: ..."; with
 ## the refusal of `backupTo` back to one message of code 0, "backup: ... exists
 ## already"; with its failure removing the name whatever file it names,
-## "backup_swap: a file that took the reserved name was removed"; with
+## "backup_swap: a file that took the reserved name was removed", and with the copy
+## not checked to be at the path, "backup_swap: a copy not at the path was taken for
+## done"; with
 ## the regular-file check of `precheck` taken out, "fifo: open waited on a FIFO";
 ## with the link of the file itself not resolved, "network: the folder a link leads
 ## to is not checked"; with the mount comparison `>`, "network: the automount hid nfs4"; with the count of
@@ -172,12 +174,23 @@ proc fifoMain(a: FifoArg) {.thread.} =
 type SwapArg = object
   path, target: string
   ready, go, done: ptr Atomic[bool]
-  code: ptr Atomic[int] ## the code of the backup's failure, -1 when it succeeded
+  lost: ptr Atomic[bool] ## the backup said its copy is not at the path
+  code: ptr Atomic[int]  ## the code of the backup's failure, -1 when it succeeded
+
+proc descriptorsOf(path: string): int =
+  ## How many descriptors of this process lead to `path` (Linux).
+  result = 0
+  for _, fd in walkDir("/proc/self/fd"):
+    try:
+      if expandSymlink(fd) == path:
+        inc result
+    except OSError:
+      discard # closed meanwhile
 
 proc swapMain(a: SwapArg) {.thread.} =
   ## Opens `path` read-only, waits for the word, then backs it up to `target`.
   try:
-    let d = open(a.path, AppId, Steps, dmReadOnly, busyMs = 1500)
+    let d = open(a.path, AppId, Steps, dmReadOnly, busyMs = 10_000)
     a.ready[].store(true)
     while not a.go[].load:
       sleep(1)
@@ -185,6 +198,7 @@ proc swapMain(a: SwapArg) {.thread.} =
       d.backupTo(a.target)
       a.code[].store(-1)
     except StoreError as e:
+      a.lost[].store("is not there" in e.msg)
       a.code[].store(e.code)
   except StoreError as e: # the open failed
     a.code[].store(1000 + e.code)
@@ -1045,43 +1059,44 @@ proc main*() =
       doAssert fileExists(ok) and getFileSize(ok) > 0
 
     block backup_swap:
-      # a failed backup leaves a file that took the reserved name meanwhile: the copy
-      # waits on a lock of its source (a file of ours in the rollback journal) while
-      # another file is put in the reserved file's place
-      let src = dir / "swap-src.db"
-      block:
-        let h = rawOpen(src)
-        h.rawExec "PRAGMA application_id=" & $AppId & ";" & Steps[0] & Steps[1] &
-          "PRAGMA user_version=2;"
-        doAssert sqlite3_close_v2(h) == SQLITE_OK
-      let target = dir / "swap.db"
-      var ready, go, done: Atomic[bool]
-      var code: Atomic[int]
-      var t: Thread[SwapArg]
-      createThread(t, swapMain, SwapArg(path: src, target: target, ready: addr ready,
-        go: addr go, done: addr done, code: addr code))
-      while not ready.load:
-        sleep(1)
-      let lock = rawOpen(src)
-      lock.rawExec "BEGIN EXCLUSIVE"
-      go.store(true)
-      let start = epochTime()
-      while not fileExists(target) and not done.load and epochTime() - start < 5.0:
-        sleep(1)
-      let swapped = not done.load and fileExists(target)
-      if swapped:
-        removeFile(target)
-        writeFile(target, "theirs")
-      joinThread(t)
-      lock.rawExec "ROLLBACK"
-      doAssert sqlite3_close_v2(lock) == SQLITE_OK
-      doAssert swapped, "backup_swap: the backup did not wait on its source"
-      # busy while it waits on its source, or not a database when it reaches the
-      # target only after the swap: either way the backup failed, not the open
-      doAssert code.load in [StoreBusy, StoreNotADatabase],
-        "backup_swap: failed with code " & $code.load
-      doAssert fileExists(target) and readFile(target) == "theirs",
-        "backup_swap: a file that took the reserved name was removed"
+      when defined(linux):
+        # another file takes the reserved name while the copy waits on a lock of its
+        # source (a file of ours in the rollback journal), after SQLite attached the
+        # target: the copy then goes into the unlinked file, and backupTo says so and
+        # leaves the other file alone
+        let src = dir / "swap-src.db"
+        block:
+          let h = rawOpen(src)
+          h.rawExec "PRAGMA application_id=" & $AppId & ";" & Steps[0] & Steps[1] &
+            "PRAGMA user_version=2;"
+          doAssert sqlite3_close_v2(h) == SQLITE_OK
+        let target = dir / "swap.db"
+        var ready, go, done, lost: Atomic[bool]
+        var code: Atomic[int]
+        var t: Thread[SwapArg]
+        createThread(t, swapMain, SwapArg(path: src, target: target, ready: addr ready,
+          go: addr go, done: addr done, lost: addr lost, code: addr code))
+        while not ready.load:
+          sleep(1)
+        let lock = rawOpen(src)
+        lock.rawExec "BEGIN EXCLUSIVE"
+        go.store(true)
+        # attached: the reserved file has two descriptors, ours and SQLite's
+        let start = epochTime()
+        while descriptorsOf(target) < 2 and not done.load and epochTime() - start < 5.0:
+          sleep(1)
+        let attached = descriptorsOf(target) >= 2 and not done.load
+        if attached:
+          removeFile(target)
+          writeFile(target, "theirs")
+        lock.rawExec "ROLLBACK"
+        joinThread(t)
+        doAssert sqlite3_close_v2(lock) == SQLITE_OK
+        doAssert attached, "backup_swap: the backup did not attach and wait"
+        doAssert code.load == 0 and lost.load,
+          "backup_swap: a copy not at the path was taken for done (code " & $code.load & ")"
+        doAssert fileExists(target) and readFile(target) == "theirs",
+          "backup_swap: a file that took the reserved name was removed"
 
     block network:
       let mounts = "overlay / overlay rw 0 0\n" &
