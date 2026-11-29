@@ -44,7 +44,7 @@ proc make(line, blocks, tables, rgb: string): JpegCase =
 
 const Names* = ["t_ycc444", "t_ycc422", "t_ycc420", "t_grey", "t_rgb", "t_rgb_noadobe",
   "t_ycc420_own", "t_ycc420_notab", "t_ov", "s_ycc420", "s_ycc444", "s_grey", "s_rgb",
-  "b_ycc420"]
+  "t_prog", "s_prog", "s_fulllast", "s_fulllast_252", "b_ycc420"]
 
 proc indexLine(nm: string): string =
   for l in Index.splitLines:

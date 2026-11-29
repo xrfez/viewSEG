@@ -28,19 +28,52 @@
 ## JPEG (compression 7): a block is an abbreviated JPEG stream, decoded against the
 ## picture's `JPEGTables` (parsed once for each picture of a file and kept; a block that
 ## carries tables of its own uses them) by `core/jpegread` straight to RGBA8, so the
-## conversion below needs no second pass over the samples. The colour rule: a stream with
-## an Adobe segment says itself whether it is RGB (transform 0) or YCbCr (as libjpeg and
-## libtiff read it); otherwise the picture's photometric decides (6 YCbCr, converted;
-## 2 RGB, taken as stored; 1 grey). The block's JPEG frame must be the block's size (a
-## tile's sides, a strip's width by its rows): another size, or a stream that is not
-## the picture's kind of JPEG, makes the block damaged, whatever the frame claims. A cut
-## or damaged stream gives the part that decoded (the rest transparent) and the block
-## counts as damaged with a note; such a block is not kept in the cache. The horizontal
-## predictor tag is ignored for JPEG.
+## conversion below needs no second pass over the samples. Baseline, extended sequential
+## and progressive streams decode.
+##
+## The colour rule, for a stream of three components: an Adobe segment decides (transform 0
+## is RGB, taken as stored; any other transform is YCbCr, converted); without one, a JFIF
+## segment means YCbCr, converted; a stream with neither follows the picture's photometric
+## (2 RGB as stored, 6 YCbCr converted); component ids are never looked at. The reason: the
+## markers of a stream say what its writer put in it, so every file whose markers tell the
+## truth shows right, and every file that real writers make (their markers and photometric
+## agree, or there are no markers) is read as the common TIFF library reads it. That
+## library ignores markers and takes the photometric alone; where an Adobe or JFIF segment
+## contradicts the photometric we follow the segment and differ from it, on purpose.
+##
+## The block's JPEG frame must be the block's size (a tile's sides; a strip's width by its
+## rows). One exception: the last strip, which holds fewer rows than the others, may carry
+## a frame as tall as a whole strip (`RowsPerStrip`, as some writers make it); its top rows
+## are the block. Any other size, or a stream that is not the picture's kind of JPEG, makes
+## the block damaged, whatever the frame claims; the decoder is given the block's own size
+## as its limit, so a small block that claims a huge frame costs nothing. A cut or damaged
+## stream gives the part that decoded (the rest transparent) and the block counts as
+## damaged with a note; such a block is not kept in the cache. A progressive stream whose
+## script ends early (whole scans, then the end of image) shows its coarser picture whole,
+## with a note and no damage, not kept. The horizontal predictor tag is ignored for JPEG.
+##
+## The most a JPEG block may decode to is `MaxJpegBlockBytes` (128 MiB: 32 megapixels in
+## one strip, as cameras and scanners write); other codecs keep `MaxBlockBytes` (64 MiB).
+## The memory of reading one JPEG block of N pixels: its decoded RGBA, 4 N bytes; the
+## decoder's planes, up to 3 N bytes (4:4:4, padded to whole MCUs; 1.5 N for 4:2:0), and
+## for a progressive block the coefficient store as well, twice the planes (up to 6 N);
+## and the stored bytes. For a 6000 x 4000 picture in one strip: 96 MB decoded plus 36 MB
+## of planes (4:2:0) for a baseline block (140 MB of resident memory measured), and 72 MB
+## more for a progressive one (210 MB measured). `PieceBuffers` keeps its decoded buffer
+## and the decoder's planes for as long as it lives, outside the cache budget; a last
+## strip with a whole-strip frame also keeps a scratch of that frame.
 ##
 ## `readRows` is the other way in, for a reader that walks a whole level block by block (a
 ## small copy of a picture): the rows of one block, with no limit on their width, a
 ## compressed block decoded once and held while its rows are asked for.
+##
+## The held block is shared: of the blocks that the cache does not keep (a block over the
+## budget, any block with the cache off, a damaged or noted one) the last one decoded stays
+## in `PieceBuffers` with what was wrong with it, keyed by picture and block, by `readPiece`
+## and `readRows` alike. The 64 pieces of one 4096 x 4096 tile that does not fit the cache
+## decode it once, and so do the rows of it asked for between them; a call for another block
+## lets it go (and a call for it again decodes it again). `reset` and a changed fingerprint
+## clear it.
 ##
 ## The predictor (tag 317 = 2) is undone for LZW and deflate only, as common readers do.
 ##
@@ -56,14 +89,16 @@
 ## One `PieceBuffers` serves one file. A caller that reopens a changed file must call
 ## `reset`. The buffers also note a fingerprint of the file (name, size in bytes, number
 ## of pictures, size, block size, compression, samples, where block 0 lies, and for a
-## picture of at most `PageEntries` blocks where the last one lies) and empty themselves
+## picture of at most `PageEntries` blocks where the last one lies, and for a JPEG picture
+## the byte count and adler32 of its `JPEGTables`, read with every call: a small read) and
+## empty themselves
 ## when a call brings another, but that is a safety net only: two files that agree on all
 ## of it are not told apart.
 ##
 ## Nothing raises and nothing here opens a file or holds global state: the module is for
 ## a reader thread, with one `PieceBuffers` for each thread (it keeps the compressed and
 ## the decoded bytes of the block in hand, reused from call to call). The largest buffer
-## is a decoded compressed block: at most `MaxBlockBytes` (checked at open).
+## is a decoded compressed block: at most `maxDecodedBytes` (checked at open).
 
 import std/[parseutils, tables]
 import inflate, jpegread, tiffcodecs, tiffread
@@ -93,6 +128,8 @@ type
     ## What a file shows of itself without a read: see `matchFingerprint`.
     images, width, height, blockW, blockH, compression, samples: int
     size, offset, count, lastOffset, lastCount: int64
+    tabCount, tabSum: int64
+      ## The `JPEGTables` tag's byte count and adler32, -1 when there is none.
 
   JpegLevel = object
     ## The tables of one picture's JPEG blocks.
@@ -100,6 +137,15 @@ type
     tables: JpegTables
     problem: string
       ## "" or why the `JPEGTables` tag is not used (blocks that need it are damaged).
+
+  BlockState = enum
+    ## What a decoded block shows. `bsWhole` with a reason: nothing (the block is damaged);
+    ## `bsPartial`: the part that decoded, the rest transparent, the block damaged;
+    ## `bsCoarse`: the whole picture, a note and no damage (a progressive JPEG whose script
+    ## ends before its last refinement).
+    bsWhole
+    bsPartial
+    bsCoarse
 
   PieceBuffers* = object
     ## The reusable bytes of `readPiece`: keep one for each thread and pass it every call.
@@ -116,11 +162,15 @@ type
     seen: Shape
     haveSeen: bool
     held: bool
-      ## `decoded` holds the block `heldLevel`, `heldIndex` (see `readRows`); `heldWhy` is
-      ## what was wrong with it, "" when it decoded; `heldPartial`: it is still shown.
+      ## `decoded` holds the block `heldLevel`, `heldIndex`, the last one decoded that the
+      ## cache did not keep (a block over the budget, or any block with the cache off, or
+      ## one that was damaged or noted): `readPiece` and `readRows` both reuse it. `heldWhy`
+      ## is what was wrong with it, "" when it decoded; `heldState` says what it shows.
     heldLevel, heldIndex: int
     heldWhy: string
-    heldPartial: bool
+    heldState: BlockState
+    scratch: seq[byte]
+      ## A last strip whose JPEG frame is a whole strip tall decodes here first.
     jpeg: JpegDecoder
       ## The decoder of JPEG blocks: it keeps its planes from block to block.
     jtabs: seq[JpegLevel]
@@ -150,6 +200,7 @@ type
     alpha: AlphaKind
     compression, predictor: int
     jpegKind: JpegKind
+    tiled: bool
     hasNoData: bool
     noData: int
     tab: array[256, array[4, byte]]
@@ -171,7 +222,7 @@ proc makePlan(img: TiffImage): Plan =
   result = Plan(width: img.width, height: img.height, blockW: img.blockWidth,
     blockH: img.blockHeight, across: img.blocksAcross, spp: img.samplesPerPixel,
     bits: img.bitsPerSample, rgb: img.photometric == pmRgb, alpha: img.alpha,
-    compression: img.compression, predictor: img.predictor)
+    compression: img.compression, predictor: img.predictor, tiled: img.tiled)
   if img.compression == 7:
     # A JPEG block decodes to RGBA8 with alpha 255, or 0 where the stream was cut.
     result.jpegKind =
@@ -345,40 +396,61 @@ proc jpegTables(bufs: var PieceBuffers; tf: TiffFile; level: int): int =
           bufs.jtabs[level].problem = "its JPEG tables are not valid (" & describe(st) & ")"
 
 proc decodeJpegBlock(p: Plan; stored: openArray[byte]; dst: var openArray[byte];
-    dec: var JpegDecoder; lev: JpegLevel; partial: var bool): string =
+    scratch: var seq[byte]; dec: var JpegDecoder; lev: JpegLevel;
+    state: var BlockState): string =
   ## Decodes a JPEG block into `dst`, the block's `blockW` x rows of RGBA8. "" when it is
-  ## whole; otherwise a phrase, with `partial` set when `dst` holds a picture all the same
-  ## (the decoded part, the rest transparent).
+  ## whole; otherwise a phrase, with `state` saying whether `dst` holds a picture all the
+  ## same. The frame is the block's size; a last strip may also be a whole strip tall
+  ## (`RowsPerStrip` rows, as some writers make it), of which the top rows are the block.
   let w = p.blockW
   let h = dst.len div (4 * w)
   if h < 1 or dst.len != 4 * w * h:
     return "its size is not allowed"
+  let tallH = if not p.tiled and h < p.blockH: p.blockH else: h
   # The headers first: a frame of another size is damaged, and nothing is allocated for it.
-  var peekOpts = JpegOptions(output: joRgba, maxWidth: w, maxHeight: h, maxSamples: dst.len)
+  var peekOpts = JpegOptions(output: joRgba, maxWidth: w, maxHeight: tallH,
+    maxSamples: 4 * w * tallH)
   let pk = peekJpeg(stored, peekOpts)
-  if pk.info.width > 0 and (pk.info.width != w or pk.info.height != h):
+  if pk.info.width > 0 and (pk.info.width != w or
+      (pk.info.height != h and pk.info.height != tallH)):
     return "its JPEG picture is " & $pk.info.width & " x " & $pk.info.height &
       " pixels, not the block's " & $w & " x " & $h
   if pk.status != jsOk:
     return describe(pk.status)
   let wanted = if p.jpegKind == jkGrey: 1 else: 3
   if pk.info.components != wanted:
-    return "its JPEG picture has " & $pk.info.components & " colour components, not " & $wanted
+    return "its JPEG picture has " & $pk.info.components & " colour component" &
+      (if pk.info.components == 1: "" else: "s") & ", not " & $wanted
   var opts = peekOpts
   case p.jpegKind
   of jkGrey: opts.colour = jcGrey
   of jkNone: discard
   of jkRgb, jkYCbCr:
-    # An Adobe segment names the stream's own colour model and wins; without one the
-    # picture's photometric says (never the stream's component ids or JFIF).
+    # The stream's own markers decide when they speak: an Adobe segment (transform 0 is
+    # RGB, any other YCbCr), else a JFIF segment (YCbCr). Only a stream with neither
+    # follows the picture's photometric. Component ids are never looked at.
     opts.colour =
       if pk.info.adobe: (if pk.info.adobeTransform == 0: jcRgb else: jcYCbCr)
+      elif pk.info.jfif: jcYCbCr
       elif p.jpegKind == jkRgb: jcRgb
       else: jcYCbCr
-  let r = decodeJpeg(dec, stored, lev.tables, dst, opts)
+  var r: JpegResult
+  let tall = pk.info.height != h
+  if tall:
+    let need = 4 * w * pk.info.height
+    if scratch.len < need: scratch.setLen(need)
+    opts.maxSamples = need
+    r = decodeJpeg(dec, stored, lev.tables, scratch.toOpenArray(0, need - 1), opts)
+    if r.written == need:
+      copyMem(addr dst[0], addr scratch[0], dst.len)
+  else:
+    r = decodeJpeg(dec, stored, lev.tables, dst, opts)
   if r.status == jsOk:
+    if r.info.incomplete:
+      state = bsCoarse
+      return "its progressive JPEG stops before its finest detail, so it is shown coarser"
     return ""
-  partial = r.written == dst.len
+  if r.written == (if tall: 4 * w * pk.info.height else: dst.len): state = bsPartial
   if r.status == jsMissingTable and lev.problem.len > 0:
     result = lev.problem
   elif r.status == jsMissingTable:
@@ -489,6 +561,14 @@ proc matchFingerprint(bufs: var PieceBuffers; tf: var TiffFile) =
   if total <= PageEntries and blockLocation(tf, 0, total - 1, loc, why):
     now.lastOffset = loc.offset
     now.lastCount = loc.count
+  # The tables of a JPEG picture: one small read, so two files that differ only there differ.
+  now.tabCount = -1
+  now.tabSum = -1
+  if tf.images[0].compression == 7 and tf.images[0].tags.findTag(TagJpegTables) >= 0:
+    var tables: seq[byte] = @[]
+    if readTagBytes(tf, 0, TagJpegTables, tables, why):
+      now.tabCount = tables.len
+      now.tabSum = int64(adler32(tables))
   if not bufs.haveSeen or bufs.seen != now or bufs.seenName != tf.name:
     reset(bufs)
     bufs.seen = now
@@ -496,13 +576,14 @@ proc matchFingerprint(bufs: var PieceBuffers; tf: var TiffFile) =
     bufs.haveSeen = true
 
 proc decodeCompressed(bufs: var PieceBuffers; tf: TiffFile; level: int; p: Plan;
-    dst: var openArray[byte]; partial: var bool): string =
+    dst: var openArray[byte]; state: var BlockState): string =
   ## Decodes the block held in `bufs.stored` into `dst` (the decoded size), whatever its
   ## compression; see `decodeStored` and `decodeJpegBlock`.
-  partial = false
+  state = bsWhole
   if p.compression == 7:
     let li = jpegTables(bufs, tf, level)
-    result = decodeJpegBlock(p, bufs.stored, dst, bufs.jpeg, bufs.jtabs[li], partial)
+    result = decodeJpegBlock(p, bufs.stored, dst, bufs.scratch, bufs.jpeg, bufs.jtabs[li],
+      state)
   else:
     result = decodeStored(p, tf.name, bufs.stored, dst)
 
@@ -563,7 +644,7 @@ proc readPiece*(tf: var TiffFile; level, x0, y0, w, h: int; rgba: var openArray[
         why = ""
         loc = BlockLocation()
         refused = TiffRefusal()
-        partial = false # a damaged block that still shows what decoded
+        state = bsWhole
       if not blockLocation(tf, level, index, loc, refused):
         why = refused.reason
       elif not loc.sparse:
@@ -618,28 +699,39 @@ proc readPiece*(tf: var TiffFile; level, x0, y0, w, h: int; rgba: var openArray[
           let hit = if useCache: lookup(bufs, level, index) else: 0
           if hit != 0:
             convertFrom(bufs.slots[hit - 1].data)
-          elif size < 1 or size > MaxBlockBytes:
+          elif size < 1 or size > maxDecodedBytes(p.compression):
             why = "its size is not allowed"
+          elif not useCache and bufs.held and bufs.heldLevel == level and
+              bufs.heldIndex == index:
+            # The block decoded last and not kept: its pieces side by side decode it once.
+            why = bufs.heldWhy
+            state = bufs.heldState
+            if why.len == 0 or state != bsWhole: convertFrom(bufs.decoded)
           elif not readBlock(tf, level, index, bufs.stored, refused):
             why = refused.reason
           elif useCache:
             var fresh = newSeqUninit[byte](int(size))
-            why = decodeCompressed(bufs, tf, level, p, fresh, partial)
+            why = decodeCompressed(bufs, tf, level, p, fresh, state)
             if why.len == 0:
               convertFrom(fresh)
               keep(bufs, level, index, fresh)
-            elif partial:
+            elif state != bsWhole:
               convertFrom(fresh)
           else:
             if bufs.decoded.len < int(size): bufs.decoded.setLen(int(size))
             bufs.held = false
-            why = decodeCompressed(bufs, tf, level, p, toOpenArray(bufs.decoded, 0, int(size) - 1),
-              partial)
-            if why.len == 0 or partial: convertFrom(bufs.decoded)
+            why = decodeCompressed(bufs, tf, level, p,
+              toOpenArray(bufs.decoded, 0, int(size) - 1), state)
+            bufs.held = true
+            bufs.heldLevel = level
+            bufs.heldIndex = index
+            bufs.heldWhy = why
+            bufs.heldState = state
+            if why.len == 0 or state != bsWhole: convertFrom(bufs.decoded)
       if why.len > 0:
-        if not partial:
+        if state == bsWhole:
           clearRect(rgba, w, px, py, px + (ix1 - ix0), py + (iy1 - iy0))
-        inc result.damaged
+        if state != bsCoarse: inc result.damaged
         if result.note.len == 0:
           result.note = "block " & $index & ": " & why
 
@@ -687,7 +779,7 @@ proc readRows*(tf: var TiffFile; level, index, r0, r1: int; rgba: var openArray[
     why = ""
     loc = BlockLocation()
     refused = TiffRefusal()
-    partial = false
+    state = bsWhole
   if not blockLocation(tf, level, index, loc, refused):
     why = refused.reason
   elif loc.sparse:
@@ -710,24 +802,24 @@ proc readRows*(tf: var TiffFile; level, index, r0, r1: int; rgba: var openArray[
       bufs.heldLevel = level
       bufs.heldIndex = index
       bufs.heldWhy = ""
-      bufs.heldPartial = false
+      bufs.heldState = bsWhole
       let size = decodedBytes(img, index)
-      if size < 1 or size > MaxBlockBytes:
+      if size < 1 or size > maxDecodedBytes(p.compression):
         bufs.heldWhy = "its size is not allowed"
       elif not readBlock(tf, level, index, bufs.stored, refused):
         bufs.heldWhy = refused.reason
       else:
         if bufs.decoded.len < int(size): bufs.decoded.setLen(int(size))
         bufs.heldWhy = decodeCompressed(bufs, tf, level, p,
-          toOpenArray(bufs.decoded, 0, int(size) - 1), bufs.heldPartial)
+          toOpenArray(bufs.decoded, 0, int(size) - 1), bufs.heldState)
     why = bufs.heldWhy
-    partial = bufs.heldPartial
-    if why.len == 0 or partial:
+    state = bufs.heldState
+    if why.len == 0 or state != bsWhole:
       for k in 0 ..< r1 - r0:
         convertRow(p, bufs.decoded, (r0 + k) * rowBytes, 0, cols, rgba, 4 * k * cols)
   if why.len > 0:
-    if not partial: zeroMem(addr rgba[0], (r1 - r0) * cols * 4)
-    result.damaged = 1
+    if state == bsWhole: zeroMem(addr rgba[0], (r1 - r0) * cols * 4)
+    if state != bsCoarse: result.damaged = 1
     result.note = "block " & $index & ": " & why
 
 {.pop.}

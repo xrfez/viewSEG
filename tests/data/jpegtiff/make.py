@@ -92,20 +92,25 @@ def padded(im, x, y, w, h):
     return out
 
 
-def encode(blk, mode, quality, sub):
+def encode(blk, mode, quality, sub, progressive=False):
     b = io.BytesIO()
     if mode == "grey":
-        blk.convert("L").save(b, "JPEG", quality=quality)
+        blk.convert("L").save(b, "JPEG", quality=quality, progressive=progressive)
     elif mode == "rgb":
-        blk.save(b, "JPEG", quality=quality, keep_rgb=True)
+        blk.save(b, "JPEG", quality=quality, keep_rgb=True, progressive=progressive)
     else:
-        blk.save(b, "JPEG", quality=quality, subsampling=sub)
+        blk.save(b, "JPEG", quality=quality, subsampling=sub, progressive=progressive)
     return b.getvalue()
 
 
 def case(name, w, h, tiled, bw, bh, mode, sub=2, quality=75, seed=1, kind="mixed", note="",
-         noadobe=False, own=(), no_tables=False):
-    """own: block numbers written whole (with tables); no_tables: all of them."""
+         noadobe=False, own=(), no_tables=False, progressive=False, full_last=False):
+    """own: block numbers written whole (with tables); no_tables: all of them (a progressive
+    stream defines its Huffman tables between the scans, so its blocks are always whole);
+    full_last: the last strip's frame is a whole strip tall (the rows past the picture are
+    the edge replicated), as some writers make it."""
+    if progressive:
+        no_tables = True
     src = jm.make_image(w, h, "RGB", seed=seed, kind=kind)
     photo = {"grey": 1, "rgb": 2}.get(mode, 6)
     across = -(-w // bw) if tiled else 1
@@ -115,14 +120,14 @@ def case(name, w, h, tiled, bw, bh, mode, sub=2, quality=75, seed=1, kind="mixed
     for by in range(down):
         for bx in range(across):
             x, y = (bx * bw, by * bh) if tiled else (0, by * bh)
-            bhh = bh if tiled else min(bh, h - y)
+            bhh = bh if (tiled or full_last) else min(bh, h - y)
             bww = bw if tiled else w
             blk = padded(src, x, y, bww, bhh)
-            full = encode(blk, mode, quality, sub)
+            full = encode(blk, mode, quality, sub, progressive)
             t, a = split(full)
             if tables is None:
                 tables = t
-            assert t == tables, "tables differ between blocks"
+            assert progressive or t == tables, "tables differ between blocks"
             n = by * across + bx
             exp = Image.open(io.BytesIO(full)).convert("RGB")
             exp.load()
@@ -159,6 +164,16 @@ if __name__ == "__main__":
     case("s_ycc444", 40, 35, False, 40, 16, "ycc", sub=0, seed=8, note="strips of 16 rows, last of 3")
     case("s_grey", 37, 35, False, 37, 8, "grey", seed=9, note="grey strips")
     case("s_rgb", 40, 35, False, 40, 8, "rgb", seed=10, quality=90, note="RGB strips")
+    # progressive streams: whole blocks, every scan kind libjpeg writes
+    case("t_prog", 40, 34, True, 16, 16, "ycc", sub=2, seed=12, progressive=True,
+         note="progressive 4:2:0 tiles")
+    case("s_prog", 40, 35, False, 40, 8, "ycc", sub=0, seed=13, progressive=True,
+         note="progressive 4:4:4 strips")
+    # the last strip as a whole strip tall
+    case("s_fulllast", 40, 35, False, 40, 8, "ycc", sub=2, seed=14, full_last=True,
+         note="last strip of 3 rows holds a frame of 8")
+    case("s_fulllast_252", 252, 125, False, 252, 8, "ycc", sub=2, seed=15, full_last=True,
+         note="252 x 125, strips of 8, last of 5 rows holds a frame of 8")
     # one 256 x 256 tile, for the benchmark and the allocation test
     case("b_ycc420", 256, 256, True, 256, 256, "ycc", sub=2, seed=11, quality=80, note="benchmark tile")
     with open(os.path.join(HERE, "index.txt"), "w") as f:

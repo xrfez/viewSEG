@@ -41,7 +41,7 @@
 ##     * 16` bytes (at most 64 MiB, and a few hundred KiB for tiles of 512 rows at a factor
 ##     of 30); the rows being converted, at most `BandBytes` (8 MiB) of RGBA and never
 ##     fewer than one row (4 MiB at a million pixels); and one block: stored bytes and
-##     decoded bytes, each up to `MaxBlockBytes` (64 MiB) for a compressed level, or a band
+##     decoded bytes, each up to `MaxBlockBytes` (64 MiB; 128 MiB for JPEG) for a compressed level, or a band
 ##     of at most 8 MiB for an uncompressed one. So about 270 MiB for the worst compressed
 ##     level, a few tens for an ordinary one, whatever the file claims.
 ##   - **The file that was opened.** Before and after reading, the file's size and time must

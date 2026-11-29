@@ -646,8 +646,16 @@ proc decodedCap() =
     m.setEntryLong(0, 278, 1000)
     discard openOk(m)
     m.setEntryShort(0, 259, 5)
-    refused(m).say(trBlockSize, "f.tif keeps 96 MB in one compressed piece; viewSEG reads " &
-      "pictures in pieces of at most 64 MB. Save it tiled (or in strips).")
+    refused(m).say(trBlockSize, "f.tif cannot be read: one piece of it decodes to 96 MB; " &
+      "viewSEG reads pictures in pieces of at most 64 MB. Save it tiled (or in smaller " &
+      "strips).")
+    # JPEG blocks may decode to 128 MB: the same strip opens, a larger one does not
+    m.setEntryShort(0, 259, 7)
+    m.setEntryLong(0, 256, 30_000)
+    discard openOk(m)
+    m.setEntryLong(0, 256, 35_000)
+    refused(m).say(trBlockSize, "one piece of it decodes to 134 MB; viewSEG reads pictures " &
+      "in pieces of at most 128 MB.")
 
 proc lenient() =
   for big in [false, true]:

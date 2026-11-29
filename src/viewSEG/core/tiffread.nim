@@ -23,8 +23,8 @@
 ## Compression 7 is the JPEG of TIFF Technical Note 2: every block is a JPEG stream of its
 ## own, its tables possibly shared in the `JPEGTables` tag (`readTagBytes`). It is read for
 ## 8-bit grey (photometric 1), RGB (2) and YCbCr (6) pictures of one or three samples
-## and no extra sample; each block decodes to RGBA8 (`blockRowBytes`). Old-style JPEG
-## (compression 6), CMYK, white-is-zero and palette pictures with JPEG are refused.
+## and no extra sample; each block decodes to RGBA8 (`blockRowBytes`, at most
+## `MaxJpegBlockBytes`). Old-style JPEG (compression 6), CMYK, white-is-zero and palette pictures with JPEG are refused.
 ##
 ## The block tables (`StripOffsets`, `TileOffsets` and their byte counts) are read a page
 ## at a time (`PageEntries` entries, at most `MaxPages` pages kept for each of the two
@@ -57,6 +57,9 @@ const
     ## Values in a tag other than the block tables (`readTagUints`, `readTagDoubles`).
   MaxTextBytes* = 64 * 1024
     ## Bytes of a text tag (`readTagText`).
+  MaxJpegBlockBytes* = 128'i64 shl 20
+    ## A JPEG block's decoded size (RGBA8, four bytes a pixel), at most: a single strip of
+    ## 32 megapixels, as cameras and scanners write. Other codecs keep `MaxBlockBytes`.
   MaxJpegTablesBytes* = 64 * 1024
     ## Bytes of the `JPEGTables` tag (`TagJpegTables`): a tables stream holds at most four
     ## quantisation and eight Huffman tables, about 2 KB; a segment is at most 64 KB.
@@ -435,6 +438,11 @@ proc scalarOr(tf: TiffFile; entries: openArray[TiffEntry]; tag: int;
 
 # ------------------------------------------------------------------- layout --
 
+func maxDecodedBytes*(compression: int): int64 =
+  ## The most a block of this compression may decode to: `MaxJpegBlockBytes` for JPEG
+  ## (compression 7), else `MaxBlockBytes`.
+  if compression == 7: MaxJpegBlockBytes else: MaxBlockBytes
+
 proc blockRowBytes*(img: TiffImage): int64 =
   ## The bytes of one decoded row of a block (rows are padded to whole bytes). A JPEG
   ## block (compression 7) decodes to RGBA8: four bytes a pixel whatever its samples.
@@ -650,11 +658,13 @@ proc checkBlocks(tf: TiffFile; entries: seq[TiffEntry]; img: var TiffImage) =
     if t.count != uint64(total):
       refuseLimit(name, tagName(tag) & " holds " & $t.count & " entries; the picture's " &
         "size gives " & $total, t.valueOff)
-  # A compressed block decodes to at most `MaxBlockBytes`; the first block is the largest.
-  if img.compression != 1 and decodedBytes(img, 0) > MaxBlockBytes:
-    refuse refusal(trBlockSize, name & " keeps " & $megabytes(decodedBytes(img, 0)) &
-      " MB in one compressed piece; viewSEG reads pictures in pieces of at most 64 MB. " &
-      "Save it tiled (or in strips).", reason = "its pieces are over 64 MB when decoded")
+  # A compressed block decodes to at most `maxDecodedBytes`; the first block is the largest.
+  let cap = maxDecodedBytes(img.compression)
+  if img.compression != 1 and decodedBytes(img, 0) > cap:
+    refuse refusal(trBlockSize, name & " cannot be read: one piece of it decodes to " &
+      $megabytes(decodedBytes(img, 0)) & " MB; viewSEG reads pictures in pieces of at most " &
+      $megabytes(cap) & " MB. Save it tiled (or in smaller strips).",
+      reason = "its pieces are over " & $megabytes(cap) & " MB when decoded")
 
 proc parseImage(tf: TiffFile; entries: seq[TiffEntry]): TiffImage =
   result = TiffImage(tagList: entries, bigEndian: tf.bigEndian, bigTiff: tf.bigTiff)

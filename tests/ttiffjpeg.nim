@@ -135,6 +135,84 @@ proc main*() =
     run "s_grey"
     run "s_rgb"
 
+  block progressive_blocks:
+    # Progressive tiles and strips (whole blocks: the tables are defined between the scans)
+    # decode exactly as libjpeg does.
+    let tiles = jpegCase("t_prog")
+    check(tiles, jpegPicture(tiles, withTables = false), "progressive tiles")
+    let strips = jpegCase("s_prog")
+    check(strips, jpegPicture(strips, withTables = false), "progressive strips")
+    # A script that ends early (only its first two scans, then the end of image) is shown
+    # whole but coarse: a note, no damage, and not kept in the cache.
+    var cut = tiles.blocks[4]
+    var scans: seq[int] = @[]
+    for i in 0 ..< cut.len - 1:
+      if cut[i] == 0xFF and cut[i + 1] == 0xDA: scans.add i
+    doAssert scans.len > 3, $scans.len
+    cut.setLen(scans[2])
+    cut.add [0xFF'u8, 0xD9]
+    var p = jpegPicture(tiles, withTables = false)
+    p.overrides.add (4, cut)
+    var tf = openMade(one(p))
+    var bufs: PieceBuffers
+    var piece = newSeq[byte](16 * 16 * 4)
+    for round in 0 .. 1:
+      let r = readPiece(tf, 0, 16, 16, 16, 16, piece, bufs)
+      doAssert r.ok and r.damaged == 0 and r.note.startsWith("block 4: ") and
+        "progressive" in r.note, r.note
+      doAssert rgbOf(piece, 256).len == 768, "all opaque"
+    let rr = readRows(tf, 0, 4, 0, 16, piece, bufs)
+    doAssert rr.damaged == 0 and "progressive" in rr.note, rr.note
+    # the other blocks of the picture are whole and silent
+    let ok = readPiece(tf, 0, 0, 0, 16, 16, piece, bufs)
+    doAssert ok.damaged == 0 and ok.note.len == 0
+
+  block last_strip_with_a_whole_strip_frame:
+    # A last strip of fewer rows whose stream holds a frame of the whole RowsPerStrip is read
+    # (its top rows are the block); a frame of another height is damaged.
+    let small = jpegCase("s_fulllast")
+    check(small, jpegPicture(small), "s_fulllast")
+    let wide = jpegCase("s_fulllast_252")
+    check(wide, jpegPicture(wide), "s_fulllast_252")
+    let c = jpegCase("s_ycc420") # strips of 8, the last of 3 rows with a frame of 3
+    let tall = jpegCase("s_fulllast")
+    var p = jpegPicture(c)
+    p.overrides.add (4, tall.blocks[4]) # a frame of 8 where 3 rows are
+    var tf = openMade(one(p))
+    var bufs: PieceBuffers
+    var piece = newSeq[byte](40 * 3 * 4)
+    doAssert readPiece(tf, 0, 0, 32, 40, 3, piece, bufs).damaged == 0
+    # a frame smaller than the block, in a strip that is not the last, and a taller one
+    p = jpegPicture(c)
+    p.overrides.add (1, c.blocks[4]) # 3 rows where 8 are
+    p.overrides.add (2, jpegCase("s_ycc444").blocks[0]) # 16 rows where 8 are
+    p.overrides.add (3, tall.blocks[4]) # 8 rows: right
+    tf = openMade(one(p))
+    bufs = PieceBuffers()
+    var strip = newSeq[byte](40 * 8 * 4)
+    var r = readPiece(tf, 0, 0, 8, 40, 8, strip, bufs)
+    doAssert r.damaged == 1 and "40 x 3 pixels, not the block's 40 x 8" in r.note, r.note
+    r = readPiece(tf, 0, 0, 16, 40, 8, strip, bufs)
+    doAssert r.damaged == 1 and "40 x 16 pixels" in r.note, r.note
+
+  block fingerprint_tells_files_that_differ_in_tables_apart:
+    let c = jpegCase("t_ycc420")
+    var altered = c
+    altered.tables[7] = altered.tables[7] + 40 # the first quantisation value
+    let a = jpegPicture(c)
+    let b = jpegPicture(altered)
+    var fa = openMade(one(a))
+    var fb = openMade(one(b))
+    var bufs: PieceBuffers
+    var pa = newSeq[byte](16 * 16 * 4)
+    var pb = newSeq[byte](16 * 16 * 4)
+    doAssert readPiece(fa, 0, 0, 0, 16, 16, pa, bufs).damaged == 0
+    doAssert readPiece(fb, 0, 0, 0, 16, 16, pb, bufs).damaged == 0
+    var fresh: PieceBuffers
+    var want = newSeq[byte](16 * 16 * 4)
+    doAssert readPiece(fb, 0, 0, 0, 16, 16, want, fresh).damaged == 0
+    doAssert pa != pb and pb == want, "the first file's tables were used for the second"
+
   block tables_in_blocks_and_no_tag:
     let own = jpegCase("t_ycc420_own")
     check(own, jpegPicture(own), "two blocks with tables of their own")
@@ -159,13 +237,15 @@ proc main*() =
     doAssert maxDiff(rgbOf(b, ov.width * ov.height), ov.rgb) <= 1
 
   block colour_rule:
-    # RGB without a colour transform: with an Adobe segment (transform 0) or without any
+    # The colour rule: an Adobe segment decides (transform 0 RGB as stored, else YCbCr
+    # converted); without one a JFIF segment means YCbCr; with neither the photometric
+    # decides. RGB without a colour transform: with an Adobe segment (transform 0) or without any
     # marker, the photometric (2) says RGB: the samples are taken as stored.
     let rgb = jpegCase("t_rgb")
     let noAdobe = jpegCase("t_rgb_noadobe")
     check(rgb, jpegPicture(rgb), "RGB, Adobe transform 0")
     check(noAdobe, jpegPicture(noAdobe), "RGB, no marker")
-    # The same stream told it is YCbCr (photometric 6): without an Adobe segment the
+    # The same stream told it is YCbCr (photometric 6): with no Adobe and no JFIF segment the
     # photometric rules, so the transform is applied and the colours differ.
     var tf = openMade(one(jpegPicture(noAdobe, photometric = 6)))
     var bufs: PieceBuffers
@@ -178,13 +258,21 @@ proc main*() =
     let (kept, d2, _) = wholePicture(tf, 0, rgb.width, rgb.height, 64, bufs)
     doAssert d2 == 0
     doAssert maxDiff(rgbOf(kept, rgb.width * rgb.height), rgb.rgb) <= 1
-    # A YCbCr stream (JFIF, no Adobe) told it is RGB (photometric 2) is taken as stored.
+    # A YCbCr stream with a JFIF segment and no Adobe segment, told it is RGB
+    # (photometric 2): the JFIF segment says YCbCr, so it is converted all the same.
     let ycc = jpegCase("t_ycc444")
-    tf = openMade(one(jpegPicture(ycc, photometric = 2)))
-    bufs = PieceBuffers()
-    let (stored, d3, _) = wholePicture(tf, 0, ycc.width, ycc.height, 64, bufs)
-    doAssert d3 == 0
-    doAssert maxDiff(rgbOf(stored, ycc.width * ycc.height), ycc.rgb) > 20
+    check(ycc, jpegPicture(ycc, photometric = 2), "JFIF YCbCr under photometric 2")
+    # An Adobe segment beats a JFIF segment: RGB data (Adobe transform 0) with a JFIF
+    # segment added stays RGB under photometric 6; a JFIF stream with an Adobe segment of
+    # transform 1 is YCbCr under photometric 2.
+    const Jfif = [0xFF'u8, 0xE0, 0, 16, 0x4A, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0]
+    const AdobeYcc = [0xFF'u8, 0xEE, 0, 14, 0x41, 0x64, 0x6F, 0x62, 0x65, 0, 100, 0, 0, 0, 0, 1]
+    var marked = jpegPicture(rgb, photometric = 6)
+    for b in marked.content.mitems: b = @[b[0], b[1]] & @Jfif & b[2 .. ^1]
+    check(rgb, marked, "Adobe RGB and JFIF under photometric 6")
+    marked = jpegPicture(ycc, photometric = 2)
+    for b in marked.content.mitems: b = @[b[0], b[1]] & @AdobeYcc & b[2 .. ^1]
+    check(ycc, marked, "Adobe YCbCr and JFIF under photometric 2")
 
   block frame_of_another_size:
     # A stream of 256 x 256 in a tile of 16 x 16, and a strip of 40 x 8 in a tile: damaged
@@ -258,7 +346,7 @@ proc main*() =
     let rr = readRows(tf, 0, 4, 0, 16, rows, bufs)
     doAssert rr.ok and rr.damaged == 1 and rr.note.startsWith("block 4:"), rr.note
     # garbage and the rest
-    for (index, why) in [(5, "not a JPEG stream"), (7, "1 colour components, not 3"),
+    for (index, why) in [(5, "not a JPEG stream"), (7, "1 colour component, not 3"),
         (8, "has no frame")]:
       let x = (index mod 3) * 16
       let y = (index div 3) * 16
@@ -362,7 +450,8 @@ proc main*() =
     let before = allocs()
     for i in 0 ..< 20:
       doAssert readPiece(tf, 0, 0, 0, 40, 34, piece, bufs).damaged == 0
-    doAssert allocs() - before == 20 * c.blocks.len, "allocations: " & $(allocs() - before)
+    # each piece: the blocks' reads, and one read of the tables tag for the fingerprint
+    doAssert allocs() - before == 20 * (c.blocks.len + 1), "allocations: " & $(allocs() - before)
 
 when isMainModule:
   main()
