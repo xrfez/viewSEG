@@ -71,6 +71,42 @@ proc main*() =
       doAssert st.map.limits.bounds == s
       doAssert st.map.view == keptMap(close, mapLimits(s)), $st.map.view
 
+  block extraLimits:
+    # Seen to fail: with `extra` left out of the union, the limits stayed the survey's.
+    let survey = block:
+      var s = Survey(revision: 1)
+      discard s.add SurveyLayer(origin: loSurveyFile, bounds: Bounds(minX: 0, minY: 0,
+        maxX: 1000, maxY: 500))
+      s
+    doAssert survey.bounds == Bounds(minX: 0, minY: 0, maxX: 1000, maxY: 500), $survey.bounds
+    let big = Bounds(minX: -2000, minY: -1000, maxX: 5000, maxY: 3000)
+    var plain, widened, same: MapState
+    plain.followed survey
+    same.followed(survey, Bounds())
+    doAssert plain.limits == same.limits and plain.limits.bounds == survey.bounds,
+      "an empty extra changes nothing"
+    widened.followed(survey, big)
+    var u = survey.bounds
+    u.incl big
+    doAssert widened.limits.bounds == u and u == big, $widened.limits.bounds
+    doAssert widened.limits != plain.limits, "extra widens the limits"
+    # the same revision with other extra bounds updates the limits
+    plain.followed(survey, big)
+    doAssert plain.limits.bounds == big, "a picture added later widens the limits"
+    plain.followed(survey)
+    doAssert plain.limits.bounds == survey.bounds, "and one removed narrows them"
+    # no survey: the extra bounds alone
+    var none: MapState
+    none.followed(Survey(revision: 1), big)
+    doAssert none.limits.bounds == big, $none.limits.bounds
+    var empty: MapState
+    empty.followed(Survey(revision: 1))
+    doAssert empty.limits.bounds.isEmpty, "no survey and no extra: empty limits"
+    # Fit takes the limits it is given: the survey's alone is unaffected by extra
+    doAssert fitMap(mapLimits(survey.bounds), 400, 300) ==
+      fitMap(plain.limits, 400, 300), "Fit of the survey is as before"
+    doAssert fitMap(widened.limits, 400, 300) != fitMap(plain.limits, 400, 300)
+
   block layersHide:
     withFixtures fx:
       let sps = fx.mapSps()

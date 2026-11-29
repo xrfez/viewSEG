@@ -53,6 +53,8 @@ type
       ## the survey files: the sources and receivers the survey planned
     mgRecorded = "Recorded"
       ## what the seismic files say: their traces' own positions
+    mgUnderlays = "Underlays"
+      ## the pictures under the map: listed after the point groups, drawn under the fold layer
 
   TemplateShape* = enum
     ## How a template gives the receivers planned for a shot.

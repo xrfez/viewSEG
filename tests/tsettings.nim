@@ -62,7 +62,7 @@ proc everyFieldSet(): Settings =
     customOrder: @[SortKey(field: hfSrcPoint), SortKey(field: hfTrace, descending: true)],
     messages: MessagesView(autoScroll: false, hidden: {sevInfo, sevWarning}), cursorLine: true,
     files: FilesView(followLatest: true, prepareNext: false),
-    map: MapOptions(info: miStrip, lengths: dlUsFeet, hiddenGroups: {mgRecorded},
+    map: MapOptions(info: miStrip, lengths: dlUsFeet, hiddenGroups: {mgRecorded, mgUnderlays},
       templateBox: true, spreadTemplate: TemplateSpec(shape: tsBox, lines: 12, channels: 240,
       inlineHalf: 2500.5, crosslineHalf: 750), folderShots: false, foldLayer: true,
       foldActual: true, foldDifference: true, foldAlong: 25.5, foldAcross: 12.25,
