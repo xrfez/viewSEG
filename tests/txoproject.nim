@@ -87,6 +87,7 @@ proc main*() =
     let wantX = both.relationCount(rdSource)
     let wantO = both.relationCount(rdReceiver)
     doAssert wantX > 0 and wantO > 0 and wantX != wantO, $(wantX, wantO)
+    let wantMade = reference.receiverRelations().len
     let js = surveyOf(both, [survey.s, survey.r, survey.x, ops])
     doAssert js.xRelations == wantX and js.oRelations == wantO and
       js.relations == wantX + wantO, "the join's survey counts them apart: " & $js.relations
@@ -208,8 +209,12 @@ proc main*() =
       doAssert st.settle(st.joinReport.serial > before and not st.importing)
       st.onSurveyLoaded "the first import did not come"
       doAssert st.settle(st.project.doc.hasStore)
+      # an X-only import makes the O file from its X records and keeps it too: the survey is
+      # the three files and the made one, and its O records are the ones the X records give
+      doAssert st.settle(st.project.doc.survey.len == 4 and not st.oFileRunning and
+        st.jobs.active.len == 0), "the made O file was not kept: " & $st.project.doc.store
       doAssert st.project.doc.store.relations == wantX and
-        st.project.doc.store.receiverRelations == 0, $st.project.doc.store
+        st.project.doc.store.receiverRelations == wantMade, $st.project.doc.store
       before = st.joinReport.serial
       # (the Import survey window lists the files already imported: the import is the whole list)
       st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id, joinFiles: @[
@@ -255,7 +260,8 @@ proc main*() =
       var said = ""
       for e in st.log: said.add e.text & "\n"
       doAssert "No longer in the survey: survey.x." in said, said
-      doAssert "The survey now has no X records." in said and "no O records" notin said, said
+      doAssert "The survey now has no X records." in said and
+        "The survey now has no O records." notin said, said
       st.shutdown()
   echo "txoproject: ok"
 

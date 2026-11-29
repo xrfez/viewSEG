@@ -211,6 +211,10 @@ proc main*() =
     doAssert st.settle(st.joinReport.serial > before and not st.importing and
       st.project.survey == srLoaded and st.project.doc.hasStore),
       "the survey was not kept: " & $st.project.survey & " " & st.project.surveyNote
+    # (the O file made from the X records is kept as one more survey file: the project is
+    # closed once that copy has ended, or the next open would find it half made)
+    doAssert st.settle(st.project.doc.survey.len == 4 and not st.oFileRunning and
+      st.jobs.active.len == 0), "the made O file was not kept: " & $st.project.doc.survey.len
     var moves = StationMoves()
     moves.add moveAt(RcvLine + 1, FirstRcvPoint, 0, none(float64), 7000, OriginY)
     st.setStationMoves(moves)
