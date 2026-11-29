@@ -371,6 +371,13 @@ proc main*() =
       doAssert mountKind(mounts, "/mnt/data/local/z") == "tmpfs"
       doAssert mountKind(mounts, "/mnt/database") == "overlay"
       doAssert mountKind(mounts, "/mnt/my share/q") == "cifs"
+      # two mounts on one point: the last listed is on top
+      let auto = "overlay / overlay rw 0 0\n" &
+        "systemd-1 /mnt/nas autofs rw,fd=48 0 0\n" &
+        "nas:/export /mnt/nas nfs4 rw 0 0\n"
+      doAssert mountKind(auto, "/mnt/nas/x") == "nfs4", "network: the automount hid nfs4"
+      let over = "/dev/sda1 /data ext4 rw 0 0\n//srv/s /data cifs rw 0 0\n"
+      doAssert mountKind(over, "/data/q") == "cifs", "network: cifs over ext4 not seen"
       doAssert networkFileSystem(dir) == "" # a local folder
   finally:
     removeDir(dir)

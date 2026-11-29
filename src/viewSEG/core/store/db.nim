@@ -332,7 +332,9 @@ when defined(windows):
 proc mountKind*(mounts, dir: string): string =
   ## The file system type of the mount that holds `dir` (an absolute path with its
   ## links resolved), from the text of /proc/self/mounts: the longest mount point
-  ## that is a parent of `dir` wins. "" when none is listed.
+  ## that is a parent of `dir` wins, and of two mounts on the same point the LAST
+  ## listed (the one on top: an automount's real file system follows its autofs
+  ## entry). "" when none is listed.
   result = ""
   var best = -1
   for line in mounts.splitLines:
@@ -340,7 +342,7 @@ proc mountKind*(mounts, dir: string): string =
     if f.len >= 3:
       let mount = f[1].replace("\\040", " ")
       let inside = dir == mount or mount == "/" or dir.startsWith(mount & "/")
-      if inside and mount.len > best:
+      if inside and mount.len >= best:
         best = mount.len
         result = f[2]
 
@@ -350,7 +352,9 @@ proc networkFileSystem*(folder: string): string =
   result = ""
   when defined(linux):
     try:
-      let kind = mountKind(readFile("/proc/self/mounts"), expandFilename(folder))
+      # first: touching the folder triggers an automount, so the table lists it
+      let path = expandFilename(folder)
+      let kind = mountKind(readFile("/proc/self/mounts"), path)
       if kind in NetworkFileSystems:
         result = kind
     except OSError, IOError:
