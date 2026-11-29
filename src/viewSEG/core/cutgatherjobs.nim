@@ -742,6 +742,10 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
       ctx.setPhase "slicing"
       if not tell(0, expected): abort(sink, dest, part, false, "Cancelled.", true)
 
+      try:
+        fs.refuseDbFile(dest)
+      except IOError as e:
+        abort(sink, dest, part, false, e.msg, false)
       part = claimPart(dest)
       if part.len == 0:
         abort(sink, dest, part, false, "The destination's folder has no free name.", false)

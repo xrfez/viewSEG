@@ -102,6 +102,7 @@ proc openSession*(path: string; progress: Progress = nil; cache = "";
   assertWorkerThread()
   # Checked here too, for a plainer message, and because parseSEG 0.11 loses
   # a small allocation when it cannot open the file it is given.
+  fs.refuseDbFile(path)
   if not fs.fileExists(path):
     raise newException(IOError, "there is no such file")
   fs.mappedRead(path) # the walk of its headers reads the map
@@ -312,6 +313,7 @@ proc ownRowsOf*(file: ptr SeismicFile; path: string; traces: Slice[int]; how: Ow
     else: true
   var keys: seq[TraceKeys] = @[]
   try:
+    fs.refuseDbFile(path)
     fs.mappedRead(path, headers = true)
     let disk = openSeismic(path, keys = false, progress = step,
       opts = openOptions(how.choice, if cached: how.cache else: "", currentVendors()))
@@ -352,6 +354,7 @@ proc ownPositionWork*(file: ptr SeismicFile; path: string; session: SessionId; i
       let cheap = cached or sampled or (file[].kind != skSegd and file[].mappedSize <= limit)
       if not file[].inMemory and index in 0 ..< file[].len and cheap:
         why = OwnUnreadableWhy
+        fs.refuseDbFile(path)
         fs.mappedRead(path, headers = true)
         let disk = openSeismic(path, keys = false,
           opts = openOptions(choice, if cached: cache else: "", currentVendors()))
@@ -381,7 +384,8 @@ proc sniff*(path: string; opened: var bool): FileKind =
   if not fs.fileExists(path): return fkUnknown
   var head = newSeq[byte](SniffBytes)
   var f: File
-  if not fs.open(f, path, fmRead):
+  let readable = try: fs.open(f, path, fmRead) except IOError: false # (a database file)
+  if not readable:
     opened = false
     return fkUnknown
   try:
@@ -401,7 +405,7 @@ proc sniff*(path: string): FileKind =
 proc treeNames*(root: string; cap: int; capped: var bool;
     visit: proc (found: int): bool {.gcsafe, raises: [].}): seq[string] =
   ## The files of folder `root` and of every folder below it (normalized): not
-  ## hidden files or folders, and no folder that is a symbolic link is entered, so
+  ## hidden files or folders, no database files (`hasDbName`), and no folder that is a symbolic link is entered, so
   ## a loop of links ends. Stops at `cap` files (`capped` says so) and when `visit`,
   ## called every 256 files with how many were found, returns false (then what was
   ## found so far is returned). Raises `OSError` when `root` cannot be read; a
@@ -413,7 +417,7 @@ proc treeNames*(root: string; cap: int; capped: var bool;
     try:
       for kind, path in fs.walkDir(dir, checkDir = true):
         let name = path.extractFilename
-        if name.startsWith("."): continue
+        if name.startsWith(".") or hasDbName(name): continue
         if kind == pcDir:
           stack.add path
         elif kind in {pcFile, pcLinkToFile}:
@@ -439,7 +443,9 @@ proc listedNames*(paths: openArray[string]; recursive = false; capped: var bool;
           (proc (found: int): bool {.gcsafe, raises: [].} = true) else: visit)
       else:
         for kind, path in fs.walkDir(p, checkDir = true):
-          if kind in {pcFile, pcLinkToFile} and not path.extractFilename.startsWith("."):
+          let name = path.extractFilename
+          if kind in {pcFile, pcLinkToFile} and not name.startsWith(".") and
+              not hasDbName(name):
             result.add path.normalizedPath
     elif p.len > 0:
       result.add p.normalizedPath

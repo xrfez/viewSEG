@@ -42,7 +42,8 @@ proc readHead*(path: string; head: var seq[byte]): int64 =
   ## The file's first bytes into `head` and its size; -1 when it cannot be read.
   result = -1
   var f: File
-  if not fs.open(f, path, fmRead): return
+  let readable = try: fs.open(f, path, fmRead) except IOError: false # (a database file)
+  if not readable: return
   try:
     head.setLen SignatureHeadBytes
     head.setLen fs.readBuffer(f, path, addr head[0], SignatureHeadBytes)

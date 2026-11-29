@@ -218,7 +218,8 @@ proc look(w: var Watcher): seq[WatchedFile] =
             continue
           for kind, name in fs.walkDir(p, relative = true, checkDir = true):
             # `p` is normalized, so `p / name` is the path the scan listed.
-            if kind in {pcFile, pcLinkToFile} and not name.startsWith("."):
+            if kind in {pcFile, pcLinkToFile} and not name.startsWith(".") and
+                not hasDbName(name):
               w.see(p / name, true, result, pause)
             inc n
             if n mod 256 == 0 and w.p.quitting: return

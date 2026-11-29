@@ -42,8 +42,9 @@ const
     ("remote/server.nim", "dirExists createDir setFilePermissions",
       "the agents' socket folder, on the thread that makes the socket"),
     ("remote/client.nim", "writeFile", "`--mcp-call --png`: a process of its own, no window"),
-    ("view/theme.nim", "dirExists walkDir getFileInfo readBuffer",
-      "theme files (64 KiB at most): at start, and when chosen and changed since"),
+    ("view/theme.nim", "dirExists walkDir getFileInfo readBuffer open",
+      "theme files (64 KiB at most): at start, and when chosen and changed since; a database " &
+      "file is refused first (`fs.refuseDbFile`)"),
     ("ui/imgui/app.nim", "fileExists createDir writeFile",
       "the theme chosen; the start-up failure's log, before any window"),
     ("ui/imgui/fonts.nim", "fileExists readFile", "the bundled fonts, at start"),
@@ -52,7 +53,11 @@ const
     ("platform/winres.nim", "writeFile", "at compile time"),
     ("core/versions.nim", "fileExists", "the libraries' nimble files, at compile time"),
     ("platform/trayhost.nim", "getFileInfo",
-      "the session bus's socket in $XDG_RUNTIME_DIR, a local in-memory folder")]
+      "the session bus's socket in $XDG_RUNTIME_DIR, a local in-memory folder"),
+    ("core/store/db.nim", "expandFilename fileExists getFileInfo readBuffer readFile " &
+      "symlinkExists tryRemoveFile open",
+      "the database layer looks at its own files by stat; it opens the header of a lone " &
+      "journal and reserves a backup name itself, which `fs` would refuse")]
     ## every call past the seam the program makes, and why it may: each on
     ## the program's own folders, or on a thread of its own
   UiThread = ["core/state.nim", "remote/", "view/", "ui/"]
@@ -114,6 +119,33 @@ proc callsIn(text: string; names: openArray[string]): seq[tuple[line: int; name:
       let called = qualifier.len > 0 or after.startsWith("(") or
         (after.startsWith(" ") and after.strip.len > 0 and after.strip[0] notin {'=', ':', ',', ')', ']'})
       if called: result.add (i + 1, name)
+
+proc stdOpens(text: string): seq[tuple[line: int; name: string]] =
+  ## Each std call that opens a file by name, written as a call on one line: `open(f, path)`,
+  ## `system.open(f, path, mode)`, `posix.open(path, flags)`, `memfiles.open(path)` and the
+  ## `lines(path)` iterator (also `syncio.lines`), named "open" and "lines". The seam's own
+  ## `fs.open` and a writer's `w.open "tag"` are not these. Not seen: the method form
+  ## `f.open(path)`, command syntax (`open f, path`), a one-argument `open(x)` that returns a
+  ## File, and calls split over lines.
+  for i, raw in toSeq(text.splitLines).pairs:
+    let line = code(raw)
+    for (word, qualifiers, wanted) in [("open", ["", "system.", "syncio.", "posix."], 2),
+        ("open", ["memfiles.", "memfiles.", "memfiles.", "memfiles."], 1),
+        ("lines", ["", "syncio.", "io.", "system."], 1)]:
+      var at = line.find(word & "(")
+      while at >= 0:
+        var q = at
+        while q > 0 and line[q - 1] in IdentChars + {'.'}: dec q
+        let qualifier = line[q ..< at]
+        let args = line[at + word.len + 1 .. ^1]
+        let close = args.find(')')
+        let first = if close >= 0: args[0 ..< close] else: args
+        let count = if first.strip.len == 0: 0 else: first.count(',') + 1
+        let declared = line[0 ..< q].strip.endsWith("proc") or
+          line[0 ..< q].strip.endsWith("iterator")
+        if qualifier in qualifiers and count >= wanted and not declared:
+          result.add (i + 1, word)
+        at = line.find(word & "(", at + 1)
 
 proc main*() =
 
@@ -221,7 +253,7 @@ proc main*() =
       var allowed: seq[string]
       for (file, calls, why) in PastTheSeam:
         if rel == file: allowed = calls.splitWhitespace
-      for (line, name) in callsIn(readFile(path), FsCalls):
+      for (line, name) in callsIn(readFile(path), FsCalls) & stdOpens(readFile(path)):
         if name in allowed: used.add rel & " " & name
         elif rel.startsWith("core/") or rel.startsWith("remote/"):
           found.add rel & ":" & $line & ": " & name & " (call it through `fs`)"

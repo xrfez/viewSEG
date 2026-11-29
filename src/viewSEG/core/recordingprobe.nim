@@ -67,6 +67,7 @@ proc cancelledBy(check: proc () {.gcsafe.}): Progress =
 proc wholeKind(path: string; vendors: VendorRegistry; check: proc () {.gcsafe.}): KindProbe =
   ## The kind of `path` opened whole, as the program opens a file to show it.
   result = KindProbe(outcome: poNone)
+  fs.refuseDbFile(path)
   fs.mappedRead(path, headers = true) # (the seam: a drive that stops answering holds here)
   var f: SeismicFile
   try:
@@ -88,9 +89,11 @@ proc kindOfFile*(path: string; vendors: VendorRegistry;
   ## The kind of the seismic file `path` (see the module's comment); a file up to `wholeBytes`
   ## is opened whole. `poNone` for a file that is not seismic, cannot be read (the failure is
   ## not reported: the file is only without a kind) or has no live trace with a sample
-  ## interval. `check` may raise to stop. Worker-only: it reads the file.
+  ## interval. `check` may raise to stop. Worker-only: it reads the file. A database
+  ## file of the program's own is never opened (`fs.refuseDbFile`): it has no kind.
   result = KindProbe(outcome: poNone)
   try:
+    fs.refuseDbFile(path)
     let size = fs.getFileSize(path)
     var file: File
     if size <= 0 or not fs.open(file, path): return

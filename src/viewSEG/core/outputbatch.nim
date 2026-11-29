@@ -583,6 +583,7 @@ proc openOwnKeys(file: SeismicFile; source: string): SeismicFile =
     var bytes = file.copyBytes(0, int(n))
     result = openSeismicBytes(bytes, source, keys = false, opts = opts)
   else:
+    fs.refuseDbFile(source)
     fs.mappedRead(source)
     result = openSeismic(source, keys = false, opts = opts)
 

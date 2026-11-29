@@ -30,6 +30,7 @@
 ## message; a corrupt, locked or foreign file never raises a Defect.
 
 import std/[locks, monotimes, os, strutils, times]
+import ../filesystem
 import ./sqlite
 
 type
@@ -101,16 +102,25 @@ proc toCint(n: int; what: string): cint =
 
 # ------------------------------------------------- files open in this process ---
 
+type ListedFile = tuple[id: FileIdentity; count: int; path: cstring]
+
 var
   listLock: Lock
-  listedFiles: ptr UncheckedArray[tuple[id: FileIdentity; count: int]]
-    ## The main files of this process's connections, for `isStoreFile` and nothing
-    ## else (`open` never asks it), under `listLock`; on the shared heap.
+  listedFiles: ptr UncheckedArray[ListedFile]
+    ## The main files of this process's connections (identity, how many connections,
+    ## and the path they were opened by, to find their side files), for
+    ## `isStoreFile` and nothing else (`open` never asks it), under `listLock`; on
+    ## the shared heap.
   listedLen, listedCap: int
 
 initLock(listLock)
 
-proc list(id: FileIdentity) =
+proc sharedCopy(s: string): cstring =
+  let p = cast[cstring](allocShared0(s.len + 1))
+  if s.len > 0: copyMem(p, s.cstring, s.len)
+  p
+
+proc list(id: FileIdentity; path: string) =
   withLock listLock:
     var i = 0
     while i < listedLen and listedFiles[i].id != id:
@@ -120,9 +130,9 @@ proc list(id: FileIdentity) =
     else:
       if listedLen == listedCap:
         listedCap = max(8, 2 * listedCap)
-        listedFiles = cast[ptr UncheckedArray[tuple[id: FileIdentity; count: int]]](
+        listedFiles = cast[ptr UncheckedArray[ListedFile]](
           reallocShared(listedFiles, listedCap * sizeof(listedFiles[0])))
-      listedFiles[listedLen] = (id, 1)
+      listedFiles[listedLen] = (id, 1, sharedCopy(path))
       inc listedLen
 
 proc unlist(id: FileIdentity) =
@@ -133,28 +143,41 @@ proc unlist(id: FileIdentity) =
     if i < listedLen:
       dec listedFiles[i].count
       if listedFiles[i].count == 0:
+        deallocShared(listedFiles[i].path)
         listedFiles[i] = listedFiles[listedLen - 1]
         dec listedLen
 
+const SideFiles = ["-wal", "-shm", "-journal"]
+
 proc isListed(id: FileIdentity): bool =
+  ## Whether `id` is an open database's main file, or one of its side files (a hard
+  ## link to one counts): the side files are looked at by `stat` and may not exist.
+  var mains: seq[string] = @[]
   withLock listLock:
-    var i = 0
-    while i < listedLen and listedFiles[i].id != id:
-      inc i
-    result = i < listedLen
+    for i in 0 ..< listedLen:
+      if listedFiles[i].id == id: return true
+      mains.add $listedFiles[i].path
+  for main in mains:
+    for ext in SideFiles:
+      try:
+        if getFileInfo(main & ext).id == id: return true
+      except OSError:
+        discard # not there
+  result = false
 
 proc isStoreFile*(path: string): bool =
   ## Whether `path` is the main file of a database this process has open, or one of
   ## its `-wal`, `-shm` or `-journal` files (named so, whether or not it exists yet).
   ## Code that opens files of its own (hashes, copies, previews, folder scans) asks
-  ## first and leaves these alone: see the rule at the top of this module. The main
-  ## file is known by its device and number, so a link or a second name for it
-  ## counts. A file stays listed while a connection of it is open, and for good once
-  ## one is closed while a statement of it is not finalised (SQLite keeps its
-  ## descriptor and locks then). Files only other programs have open are not known.
+  ## first and leaves these alone: see the rule at the top of this module. The files
+  ## are known by their device and number, so a link or a second name for the main
+  ## file or a side file counts. A file stays listed while a connection of it is
+  ## open, and for good once one is closed while a statement of it is not finalised
+  ## (SQLite keeps its descriptor and locks then). Files only other programs have
+  ## open are not known. It only looks at files (`stat`), never opens one.
   result = false
   var mains = @[path]
-  for ext in ["-wal", "-shm", "-journal"]:
+  for ext in SideFiles:
     if path.endsWith(ext):
       mains.add path[0 ..< path.len - ext.len]
   for main in mains:
@@ -162,6 +185,10 @@ proc isStoreFile*(path: string): bool =
       result = result or isListed(getFileInfo(main).id)
     except OSError:
       discard # nothing there
+
+proc storeCheck(path: string): bool {.nimcall, gcsafe, raises: [].} =
+  {.cast(gcsafe).}:
+    isStoreFile(path)
 
 proc release(h: Sqlite3; id: FileIdentity; listed: bool) =
   ## Closes the connection `h` and takes its file off the list, unless a statement of
@@ -749,8 +776,11 @@ proc open*(path: string; appId: int32; migrations: openArray[string];
     raise storeError(e.code, "open " & path & ": " & e.msg)
   try:
     result.id = getFileInfo(path).id
-    list(result.id)
+    # SQLite puts the side files beside a link's target, so the list keeps the real path
+    let real = try: expandFilename(path) except OSError: absolutePath(path)
+    list(result.id, real)
     result.listed = true
+    setStoreCheck(storeCheck) # from now on the file system refuses these files
   except OSError:
     discard # gone again: SQLite reports it
   discard sqlite3_busy_timeout(h, busyCint(busyMs))

@@ -20,7 +20,8 @@ proc convertedSegy*(path: string): bool =
   ## header and four trace headers (big-endian files, fixed trace length) and nothing else.
   ## Raises nothing: a file that cannot be read is not one.
   var f: File
-  if not fs.open(f, path, fmRead): return false
+  let readable = try: fs.open(f, path, fmRead) except IOError: false # (a database file)
+  if not readable: return false
   try:
     var head: seq[byte] = @[]
     f.readAt(path, 0, 3600, head)
@@ -57,7 +58,8 @@ proc readSweepInfo*(path: string; kind: SignatureKind; size: int64): SweepInfo =
   ## a file that cannot be read gives `problem`.
   result = SweepInfo(kind: kind)
   var f: File
-  if not fs.open(f, path, fmRead):
+  let readable = try: fs.open(f, path, fmRead) except IOError: false # (a database file)
+  if not readable:
     result.problem = "it cannot be read"
     return
   try:

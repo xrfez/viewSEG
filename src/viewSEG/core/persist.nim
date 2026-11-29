@@ -87,7 +87,7 @@ proc pruneBackups*(path: string; keep = KeptBackups) =
   for i in 0 ..< names.len - keep:
     try:
       fs.removeFile(names[i])
-    except OSError:
+    except OSError, IOError:
       discard
 
 proc readDocument*(path: string; text: var string): string =
