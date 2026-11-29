@@ -1975,8 +1975,10 @@ neighbours are the receivers along its line, a gather's are the adjacent shots a
 source line (a trace with no source station is beside the traces on its side of the receiver,
 by offset), whatever order the gather is shown in. The offsets are the survey's positions where
 the shot files were joined to it, else their headers', in the project's unit: a file whose
-header gives another known unit is converted when every unit is known, otherwise its traces
-are left out of the fit and Messages says so (units are never mixed). A trace of another
+header names another length unit is converted to it exactly; a file that names none is taken
+as it is only when no other unit is named among the traces, otherwise no pick is made for its
+traces and Messages says so (units are never mixed; US survey feet are written in the gather's
+header as feet). A trace of another
 sample interval and a killed trace were left out when the gather was made (Messages names
 them). The rule's statements are about the receiver: the picks lean toward a displaced
 receiver, and a constant shift is the receiver's own static or an error common to all shots.

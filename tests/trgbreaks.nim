@@ -295,23 +295,62 @@ proc main*() =
     st.shutdown()
 
   block offsetsInOneUnit:
-    let (m, f, none) = (suMetres, suFeet, suNotGiven)
-    var p = unitPlan([m, f, m], [false, false, false], m)
-    doAssert p.unit == m and p.factor[0] == 1.0 and abs(p.factor[1] - 0.3048) < 1e-12 and
-      p.factor[2] == 1.0, "feet in a metres project are converted"
-    p = unitPlan([f, f], [false, false], m)
-    doAssert p.factor == @[0.3048, 0.3048], $p.factor
-    # a trace whose file names no unit, beside one in feet: the feet cannot be converted
-    p = unitPlan([m, f, none], [false, false, false], m)
-    doAssert p.factor == @[1.0, 0.0, 1.0], "never fit mixed units: " & $p.factor
-    # no project unit: the most common one, the others left out
-    p = unitPlan([f, f, m], [false, false, false], none)
-    doAssert p.unit == f and p.factor == @[1.0, 1.0, 0.0], $p.factor
+    let (m, f, u, none) = (suMetres, suFeet, suUsFeet, suNotGiven)
+    func fill(n: int; x: SurveyUnit): seq[SurveyUnit] = newSeqWith(n, x)
+    func no(n: int): seq[bool] = newSeq[bool](n)
+    # a metres project and 40 feet files: all 40 converted, exactly
+    var p = unitPlan(fill(40, f), no(40), m)
+    doAssert p.unit == m and p.factor.allIt(abs(it - 0.3048) < 1e-12), $p.factor[0]
+    # the same and one file that names no unit: the 40 converted, the one left out
+    p = unitPlan(fill(40, f) & @[none], no(41), m)
+    doAssert p.factor[0 ..< 40].allIt(abs(it - 0.3048) < 1e-12) and p.factor[40] == 0.0
+    # a file that names no unit beside files that all name the gather's: kept as it is
+    p = unitPlan(fill(5, m) & @[none], no(6), m)
+    doAssert p.factor == @[1.0, 1.0, 1.0, 1.0, 1.0, 1.0], $p.factor
+    # no project unit: 40 feet and 10 metres, all named: the gather is in feet, the metres
+    # converted, none left out
+    p = unitPlan(fill(40, f) & fill(10, m), no(50), none)
+    doAssert p.unit == f and p.factor[0 ..< 40].allIt(it == 1.0) and
+      p.factor[40 ..< 50].allIt(abs(it - 1 / 0.3048) < 1e-12) and p.factor.allIt(it > 0)
+    # no unit anywhere: taken as they are, the unit not known
+    p = unitPlan(fill(3, none), no(3), none)
+    doAssert p.unit == none and p.factor == @[1.0, 1.0, 1.0]
+    # no project unit: a file that names none beside files that all name the gather's is taken
+    # as it is; beside files that name two units it gets no pick
+    p = unitPlan(@[f, none], no(2), none)
+    doAssert p.unit == f and p.factor == @[1.0, 1.0], $p.factor
+    p = unitPlan(@[f, f, m, none], no(4), none)
+    doAssert p.unit == f and p.factor[0 .. 1] == @[1.0, 1.0] and
+      abs(p.factor[2] - 1 / 0.3048) < 1e-12 and p.factor[3] == 0.0, $p.factor
     # the survey's distances are the project's and never changed
-    p = unitPlan([f, f], [true, false], m)
+    p = unitPlan(@[f, f], @[true, false], m)
     doAssert p.factor[0] == 1.0 and abs(p.factor[1] - 0.3048) < 1e-12, $p.factor
-    p = unitPlan([none, none], [false, false], none)
-    doAssert p.unit == none and p.factor == @[1.0, 1.0]
+    # US survey feet are not international feet: metres and feet convert by their own factors
+    p = unitPlan(@[m, f, u], no(3), u)
+    doAssert p.unit == u and abs(p.factor[0] - 3937.0 / 1200.0) < 1e-12 and
+      abs(p.factor[1] - 0.3048 * 3937.0 / 1200.0) < 1e-12 and p.factor[2] == 1.0, $p.factor
+    doAssert abs(p.factor[1] - 1.0) > 1e-7 and abs(p.factor[1] - 1.0) < 1e-5,
+      "feet are not US survey feet: " & $p.factor[1]
+    # offsets that are a distance of angles are no length: left out, whatever the unit
+    p = unitPlan(@[m, none, m], no(3), m, @[false, true, false])
+    doAssert p.factor == @[1.0, 0.0, 1.0], $p.factor
+    p = unitPlan(@[none, none], no(2), none, @[true, false])
+    doAssert p.factor == @[0.0, 1.0], $p.factor
+
+  block theUnitOfAnOffsetParseSegDerivedIsTheCoordinates:
+    var k = shotKeys(0)
+    (k.srcX, k.srcY, k.rcvX, k.rcvY) = (0.0, 0.0, 300.0, 400.0)
+    k.offset = 123.0 # a header's own offset: the measurement system's unit
+    let feet = FileCrs(units: cuMeters, measurement: 2)
+    doAssert offsetUnitOfTrace(feet, k) == (suFeet, false)
+    k.offset = 500.0 # the distance between the coordinates: theirs, whatever the headers say
+    doAssert offsetUnitOfTrace(feet, k) == (suMetres, false)
+    doAssert offsetUnitOfTrace(FileCrs(units: cuFeet, measurement: 1), k) == (suFeet, false)
+    # coordinates that are angles: the distance is no length
+    for angles in [cuArcSeconds, cuDegrees, cuDms]:
+      doAssert offsetUnitOfTrace(FileCrs(units: angles, measurement: 1), k).angular
+    k.offset = 123.0
+    doAssert offsetUnitOfTrace(FileCrs(units: cuDegrees, measurement: 1), k) == (suMetres, false)
 
   block tracesLeftOutForTheirUnitHaveNoPickAndSayWhy:
     var st = initAppState()

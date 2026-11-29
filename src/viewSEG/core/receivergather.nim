@@ -51,10 +51,14 @@
 ## number there (`gatherSourceTrace`).
 ##
 ## The offsets of a gather are in one unit (`unitPlan`): the project's when it is a length, else
-## the one most traces' file headers give. A trace whose file gives another unit is converted when
-## every unit is known and the project's too, else left out of the first-break fit (`srUnit`),
-## and Messages says so; offsets that are the distance between the survey's positions are the
-## survey's and stay as they are. The gather's header says the unit.
+## the one most traces' files name, else none. Every trace whose file names a length unit is
+## converted to it exactly; one whose file names none is taken as it is only when no other unit
+## is named among the traces, else it gets no pick (`srUnit`); so does one whose offset is a
+## distance of coordinates that are angles. Messages says so. Offsets that are the distance
+## between the survey's positions are the survey's and stay as they are, and one parseSEG derived
+## from the file's own coordinates is in the coordinates' unit (`offsetUnitOfTrace`). The
+## gather's header says the unit (1 metres, 2 feet: US survey feet are written as feet, and the
+## sentence says so).
 ##
 ## Each trace keeps its own source and receiver keys (the file's keys as the join left them,
 ## not what a SEG-Y header can hold), so the record list, the headers window and the offsets
@@ -122,6 +126,7 @@ type
     trace: int32           ## its trace number in its file
     unit: SurveyUnit       ## the unit its file's header gives its offsets (`suNotGiven`: none)
     survey: bool           ## its offset is the distance between the survey's positions
+    angular: bool          ## its offset is a distance of coordinates that are angles
     renamed: bool          ## taken by its kind of sensor, its component number not the asked one
     byNumber: bool         ## a SEG-D trace taken by its number alone, its sensor not stated
     samples: seq[float32]
@@ -170,6 +175,7 @@ type
     trace: int32
     unit: SurveyUnit
     survey: bool
+    angular: bool
     left: bool  ## its offset is in another unit that could not be converted (`settleUnits`)
     samples: seq[float32]
     file: int32 ## index in `Collected.paths`
@@ -284,6 +290,21 @@ func text(u: Unmatched; asked: TraceSensor): string =
   elif u.unstated: "its traces state no component"
   else: ""
 
+func offsetUnitOfTrace*(c: FileCrs; k: TraceKeys): tuple[unit: SurveyUnit; angular: bool] =
+  ## The unit a trace's offset is in. A header's offset is in the binary header's measurement
+  ## system; one parseSEG derived from the file's own coordinates (the distance between them)
+  ## is in the coordinates' unit, which is no length when they are angles.
+  let d = hypot(k.rcvX - k.srcX, k.rcvY - k.srcY)
+  let derived = k.hasSourceXY and k.hasReceiverXY and not k.offset.isNaN and
+    abs(abs(k.offset) - d) <= 1e-6 * max(1.0, d)
+  result = (offsetUnitOf(c), false)
+  if derived:
+    case c.units
+    of cuMeters: result.unit = suMetres
+    of cuFeet: result.unit = suFeet
+    of cuArcSeconds, cuDegrees, cuDms: result = (suNotGiven, true)
+    else: discard
+
 proc openKeys(path, cacheDir: string; it: ItemContext): Session =
   ## The file at `path`, keys only, closed by the caller. A current index cache in `cacheDir`
   ## is read instead of walking the headers; a walk saves one (a failed save is ignored).
@@ -342,9 +363,10 @@ proc readStation(it: ItemContext; a: ptr GatherItems; k: int): GatherPart {.nimc
                   ask.rules.holdsFor(key, rkKilled): inc result.killed
               else:
                 at.add t + j
+                let traceUnit = offsetUnitOfTrace(s.crs, key)
                 result.traces.add GatherTrace(keys: key,
                   groups: file[].index.joinedGroups(t + j), trace: int32(t + j),
-                  unit: offsetUnitOf(s.crs),
+                  unit: traceUnit.unit, angular: traceUnit.angular,
                   survey: {jgSourceXy, jgReceiverXy} <= file[].index.joinedGroups(t + j),
                   renamed: component != AnyComponent and own.component != component,
                   byNumber: component != AnyComponent and own.family == sfSegd and
@@ -461,7 +483,7 @@ proc add(c: var Collected; path: string; part: sink GatherPart) =
             else: t.samples.setLen c.length
             t.keys.t0Ms = c.t0Ms
             c.rows.add GatherRow(keys: t.keys, groups: t.groups, trace: t.trace, unit: t.unit,
-              survey: t.survey,
+              survey: t.survey, angular: t.angular,
               samples: move t.samples, file: file, order: c.rows.len)
             inc added
             if t.renamed: inc c.renamed
@@ -513,12 +535,16 @@ func sentence(c: Collected; ask: GatherAsk; kept, listed: int): string =
   if c.converted > 0:
     result.add " " & plural(c.converted, "trace") & "'s offset" &
       (if c.converted == 1: " was" else: "s were") & " converted to " & $c.unit &
-      ", the project's unit."
+      ", the gather's unit."
   if c.unitLeft > 0:
     result.add " " & plural(c.unitLeft, "trace") & " (" &
-      (if c.unitLeft == 1: "its" else: "their") & " offset in another unit than " & $c.unit &
-      ", the gather's, and no unit to convert by) " & (if c.unitLeft == 1: "is" else: "are") &
-      " left out of the first-break fit."
+      (if c.unitLeft == 1: "its" else: "their") & " offset in no unit that can be told to be " &
+      $c.unit & ", the gather's, or in a distance of angles) " &
+      (if c.unitLeft == 1: "gets" else: "get") & " no pick."
+  if kept > 0 and c.unit == suNotGiven:
+    result.add " The unit of the offsets is not known: no project unit, and no file names one."
+  if c.unit == suUsFeet:
+    result.add " The offsets are in US survey feet, which the gather's header can only call feet."
   if c.shifted > 0:
     result.add " " & plural(c.shifted, "trace") & " start" & (if c.shifted == 1: "s" else: "") &
       " at another time and " & (if c.shifted == 1: "was" else: "were") &
@@ -549,40 +575,51 @@ type UnitPlan* = object
     ## first-break fit (its unit differs and cannot be converted)
 
 func unitPlan*(units: openArray[SurveyUnit]; fromSurvey: openArray[bool];
-    project: SurveyUnit): UnitPlan =
-  ## The plan for traces whose file headers give `units` (`suNotGiven`: none) and whose offsets
-  ## are the survey's positions' distance where `fromSurvey` (in the project's unit `project`,
-  ## never changed). The gather's unit is the project's when it is a length, else the one most
-  ## traces of known unit have. A trace in another known unit is converted to it when every
-  ## trace is of a known unit and the project's is known; otherwise it is left out. A trace
-  ## whose file names no unit is taken as it is: it cannot be told apart. Units are never mixed.
+    project: SurveyUnit; angular: openArray[bool] = []): UnitPlan =
+  ## The plan for traces whose offsets are in `units` (`suNotGiven`: the file names none) or,
+  ## where `fromSurvey`, the survey's positions' distance (the project's unit, never changed), or,
+  ## where `angular`, a distance of coordinates that are angles (no length at all).
+  ##
+  ## The gather's unit is the project's when it is a length, else the one most traces' files
+  ## name, else none. With a unit:
+  ## - a trace whose file names a length unit is converted to it exactly (a factor of 1 for the
+  ##   same unit), always;
+  ## - a trace whose file names none is taken as it is only when every unit named among the
+  ##   traces is the gather's (nothing suggests mixing), else it is left out;
+  ## - an angular one is left out.
+  ## With none, every trace is taken as it is (the unit of the offsets is not known), an angular
+  ## one excepted. Units are never mixed.
   result.factor = newSeq[float64](units.len)
   for i in 0 ..< units.len: result.factor[i] = 1.0
   var counts: array[SurveyUnit, int]
-  var allKnown = project.metresOf > 0
   for i, u in units:
-    if not fromSurvey[i]:
-      if u.metresOf > 0: inc counts[u]
-      else: allKnown = false
+    if not fromSurvey[i] and not (i < angular.len and angular[i]) and u.metresOf > 0:
+      inc counts[u]
   result.unit = if project.metresOf > 0: project else: suNotGiven
   if result.unit == suNotGiven:
     var most = 0
     for u in [suMetres, suFeet, suUsFeet]:
       if counts[u] > most: (result.unit, most) = (u, counts[u])
+  var unmixed = true
+  for u in [suMetres, suFeet, suUsFeet]:
+    if counts[u] > 0 and u != result.unit: unmixed = false
   for i, u in units:
-    if not fromSurvey[i] and u.metresOf > 0 and u != result.unit and result.unit.metresOf > 0:
-      result.factor[i] = if allKnown: u.metresOf / result.unit.metresOf else: 0.0
+    if i < angular.len and angular[i]: result.factor[i] = 0.0
+    elif not fromSurvey[i] and result.unit.metresOf > 0:
+      if u.metresOf > 0: result.factor[i] = u.metresOf / result.unit.metresOf
+      elif not unmixed: result.factor[i] = 0.0
 
 proc settleUnits(c: var Collected; ask: GatherAsk) =
   ## Converts, or marks as left out, the traces whose offsets are in another unit than the
   ## gather's (`unitPlan`), and sets the gather's unit. Offsets from the survey's positions
   ## stay as they are.
   var units: seq[SurveyUnit] = @[]
-  var surveyed: seq[bool] = @[]
+  var surveyed, angular: seq[bool] = @[]
   for r in c.rows:
     units.add r.unit
     surveyed.add r.survey
-  let plan = unitPlan(units, surveyed, ask.projectUnit)
+    angular.add r.angular
+  let plan = unitPlan(units, surveyed, ask.projectUnit, angular)
   c.unit = plan.unit
   for i, f in plan.factor:
     if f == 0.0:

@@ -37,10 +37,11 @@
 ## when it reads the keys. Which of the two it was is `FirstBreaks.source`.
 ##
 ## **A receiver gather** (`gather`, `core/receivergather`) is read as a record: its in-memory file
-## is read a chunk at a time like any file (the samples are never copied whole), its sample
-## interval is the one most traces have, and the rule's neighbours are the traces nearest in
-## source shot points (the reciprocal of a shot's receiver lines), whatever the order the gather is in. Each trace is from
-## another shot: shot statics are not removed (`GatherShotNote`).
+## is read a chunk at a time like any file (the samples are never copied whole), its traces are
+## all of one sample interval (the gather left others out when it was made), and the rule's
+## neighbours are the adjacent shot points along each source line (the reciprocal of a shot's
+## receiver lines), whatever the order the gather is in. Each trace is from another shot: shot
+## statics are not removed (`GatherShotNote`).
 ##
 ## **Killed traces** (`BreakKey.killed`) and traces that cannot be decoded are
 ## not live for the picker and the fit: they get no pick, and the model

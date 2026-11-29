@@ -114,7 +114,7 @@ type
     gatherTrace: seq[int32]
       ## a receiver gather: per trace, its trace number in that file
     gatherLeft: seq[int]
-      ## a receiver gather: its traces left out of the first-break fit for their offset's unit
+      ## a receiver gather: its traces that get no pick for their offset's unit
 
 proc `=destroy`(h: ViewHold)
 proc `=wasMoved`(h: var ViewHold)
@@ -442,8 +442,8 @@ func gatherSourceTrace*(s: Session; trace: int): int =
   ## receiver gather; -1 for another session, a trace outside it, or when it is not known.
   if s.gathered and trace in 0 ..< s.gatherTrace.len: int(s.gatherTrace[trace]) else: -1
 func gatherUnitOff*(s: Session): lent seq[int] {.inline.} = s.gatherLeft
-  ## The traces of a receiver gather left out of the first-break fit: their offset is in another
-  ## unit than the gather's and could not be converted (`core/receivergather`).
+  ## The traces of a receiver gather that get no pick: their offset is in no unit that can be
+  ## told to be the gather's, or a distance of angles (`core/receivergather`).
 func findsFirstBreaks*(s: Session): bool {.inline.} = not s.derived or s.gathered
   ## Whether the first-break overlay finds the first breaks in this session: a file on disk,
   ## or a receiver gather (its own traces, each from another shot). Not a correlated view.
