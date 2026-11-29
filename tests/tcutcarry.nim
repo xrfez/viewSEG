@@ -953,7 +953,8 @@ proc main*() =
   checkOrder(dir, jobs)
   checkFallback(dir, jobs)
   checkTimestampKeys(dir, jobs)
-  checkCutBeforeJob(dir, jobs, load.registry)
+  when not defined(windows): # Windows refuses to cut a file that is mapped
+    checkCutBeforeJob(dir, jobs, load.registry)
   publishVendors(load.registry)
   checkGapsAndRefusals(dir, jobs)
   checkSourceFormat(dir, jobs)

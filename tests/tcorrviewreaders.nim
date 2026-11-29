@@ -345,6 +345,8 @@ proc main*() =
   # A file cut short while open: its lost rows are unread, not undecodable, on a view as on
   # a plain file.
   block cutShortWhileOpen:
+    when defined(windows):
+      break cutShortWhileOpen # Windows refuses to cut a file that is mapped
     let cutPath = dir / "cut.sgy"
     writeRaw(cutPath, sweep)
     var plainFile = openSeismic(cutPath, keys = true)
