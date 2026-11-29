@@ -39,10 +39,11 @@ type
     status*: CatalogStatus
     rows*: seq[CrsRow]
     reason*: string ## why it is `catUnavailable`
+    retry*: bool    ## a later ask may read it (not in a build with no library)
 
 func catalogEntries*(rows: openArray[CrsRow]): seq[CatalogEntry] =
   ## The projected systems that are not deprecated, as `proposeCrs` takes them,
   ## with the unit the library gave.
   for r in rows:
-    if r.kind == rkProjected and not r.deprecated:
+    if r.kind == rkProjected and not r.deprecated and r.number > 0:
       result.add CatalogEntry(code: r.number, name: r.name, unit: r.unit)

@@ -16,6 +16,11 @@ import viewSEG/view/crslist
 func row(number: int; name: string; area = ""; unit = cuMetres;
     kind = rkProjected; deprecated = false): CrsRow =
   CrsRow(code: "EPSG:" & $number, number: number, name: name, areaName: area, unit: unit,
+    unitName: (case unit
+    of cuMetres: "metre"
+    of cuFtUs: "US survey foot"
+    of cuFt: "foot"
+    of cuOther: "degree"),
     kind: kind, deprecated: deprecated)
 
 func codes(rows: openArray[CrsRow]; found: seq[int]): seq[int] =
@@ -49,13 +54,63 @@ proc main*() =
   block words:
     doAssert rows.codes(searchCrs(rows, "texas south central")) ==
       @[2278, 9002, 32040, 32140]
-    doAssert rows.codes(searchCrs(rows, "TEXAS SOUTH CENTRAL FTUS")) == @[2278]
+    doAssert rows.codes(searchCrs(rows, "TEXAS SOUTH CENTRAL FTUS")) ==
+      @[2278, 32040], "the unit counts, whatever the name says"
     doAssert rows.codes(searchCrs(rows, "nad83 utm")).len == 0, "all words must match"
     doAssert rows.codes(searchCrs(rows, "wgs utm 14n")) == @[32614]
     doAssert rows.codes(searchCrs(rows, "nad27 usa")) == @[32040], "the area counts"
     doAssert rows.codes(searchCrs(rows, "zone 4")) == @[32604]
     doAssert rows.codes(searchCrs(rows, "zone 4n")) == @[32604]
     doAssert rows.codes(searchCrs(rows, "nad83/texas,central")) == @[2277, 2278, 32140]
+
+  block unitWords:
+    let feet = row(7001, "Foot system", "Somewhere", cuFt)
+    let all = rows & feet
+    doAssert all.codes(searchCrs(all, "texas south central ftus")) == @[2278, 32040]
+    doAssert all.codes(searchCrs(all, "nad27 texas south central ftus")) == @[32040]
+    doAssert all.codes(searchCrs(all, "nad27 texas south central metres")).len == 0
+    doAssert all.codes(searchCrs(all, "nad83 texas south central meters")) == @[32140]
+    doAssert all.codes(searchCrs(all, "nad83 texas south central metre")) == @[32140]
+    doAssert all.codes(searchCrs(all, "nad27 texas south central us survey feet")) == @[32040]
+    doAssert all.codes(searchCrs(all, "nad27 texas south central survey foot")) == @[32040]
+    doAssert all.codes(searchCrs(all, "nad27 texas south central usft")) == @[32040]
+    doAssert all.codes(searchCrs(all, "system ftus")).len == 0
+    doAssert all.codes(searchCrs(all, "system intl")) == @[7001]
+    # a bare foot word matches both kinds of foot, "ftus" only the US one
+    for bare in ["ft", "foot", "feet"]:
+      doAssert all.codes(searchCrs(all, "texas south central " & bare)) == @[2278, 32040]
+      doAssert 7001 in all.codes(searchCrs(all, bare)), bare
+    doAssert 7001 notin all.codes(searchCrs(all, "ftus"))
+
+  block lettersAndDigits:
+    doAssert rows.codes(searchCrs(rows, "nad 83 texas south")) == @[2278, 32140]
+    doAssert rows.codes(searchCrs(rows, "nad83 texas south")) == @[2278, 32140]
+    doAssert rows.codes(searchCrs(rows, "utm 14n")) == @[32614]
+    doAssert rows.codes(searchCrs(rows, "utm14n")) == @[32614]
+    doAssert rows.codes(searchCrs(rows, "wgs84")) == @[32604, 32614]
+    doAssert rows.codes(searchCrs(rows, "wgs 84 zone 14 n")) == @[32614]
+    doAssert rows.codes(searchCrs(rows, "epsg2278")) == @[2278]
+    doAssert rows.codes(searchCrs(rows, "EPSG 2278")) == @[2278]
+    # a bare number: the code first, then names that start with it, then the rest
+    let ranked = @[row(7, "Texas 20 b", "Z"), row(20, "Zone", "Z"), row(9, "20 Texas", "Z"),
+      row(1, "Other 200", "Z")]
+    doAssert ranked.codes(searchCrs(ranked, "20")) == @[20, 9, 1, 7]
+
+  block accents:
+    let places = @[row(3727, "Reunion 1947 / TM Reunion", "Réunion"),
+      row(2975, "RGR92 / UTM zone 40S", "Réunion - onshore"),
+      row(2990, "Réunion 1947", "France - RÉUNION"),
+      row(2991, "Zürich Ñandú naïve", "Straße 日本"),
+      row(2992, "Plain", "Elsewhere")]
+    let found = places.codes(searchCrs(places, "reunion"))
+    doAssert found == @[2990, 3727, 2975], "names that start with it first"
+    doAssert places.codes(searchCrs(places, "Réunion")) == found
+    doAssert places.codes(searchCrs(places, "RÉUNION")) == found
+    doAssert places.codes(searchCrs(places, "zurich nandu naive")) == @[2991]
+    doAssert places.codes(searchCrs(places, "Zürich")) == @[2991]
+    doAssert places.codes(searchCrs(places, "straße 日本")) == @[2991]
+    doAssert places.codes(searchCrs(places, "日本")) == @[2991]
+    doAssert places.codes(searchCrs(places, "stra")) == @[2991]
 
   block substring:
     doAssert rows.codes(searchCrs(rows, "outh central")).len == 0
@@ -107,6 +162,7 @@ proc main*() =
   block units:
     let entries = rows.catalogEntries
     doAssert entries.len == 8 and entries[0].code == 32140
+    doAssert (rows & row(0, "No number")).catalogEntries.len == 8, "number 0 is left out"
     for e in entries:
       if e.code == 32040: doAssert e.unit == cuFtUs, "no suffix in its name"
       if e.code == 32140: doAssert e.unit == cuMetres

@@ -379,6 +379,7 @@ type
     of mkCrsCatalog:
       catalogRows*: seq[CrsRow] ## moved, never shared
       catalogProblem*: string ## why there are none; "" when they were read
+      catalogRetry*: bool ## a later try may succeed (the build has the library)
     of mkProject:
       news*: ProjectNews ## moved, never shared
     of mkVendor:

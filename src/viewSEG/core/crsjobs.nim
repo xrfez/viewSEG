@@ -18,4 +18,5 @@ proc crsCatalogWork*(to: Poster): JobWork =
       why = e.msg
       if why.len == 0: why = "the list could not be read"
     discard ctx.progress(1, 1)
-    to.post Msg(job: ctx.id, kind: mkCrsCatalog, catalogRows: move rows, catalogProblem: why)
+    to.post Msg(job: ctx.id, kind: mkCrsCatalog, catalogRows: move rows, catalogProblem: why,
+      catalogRetry: HaveCoords)

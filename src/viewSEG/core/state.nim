@@ -3553,7 +3553,8 @@ func unitChoices*(state: AppState): lent ImportUnits {.inline.} =
 func crsCatalog*(state: AppState): lent CrsCatalog {.inline.} =
   ## The coordinate systems the library lists, for the chooser: `catIdle` until
   ## `needCrsCatalog` asked, `catLoading` while the job reads them, then
-  ## `catReady` with the rows or `catUnavailable` with the reason.
+  ## `catReady` with the rows or `catUnavailable` with the reason (`retry`: a later
+  ## ask tries again).
   state.catalog
 
 func heads*(state: AppState): lent seq[SurveyHead] {.inline.} =
@@ -11815,9 +11816,12 @@ proc rereadKinds(state: var AppState) =
 
 proc needCrsCatalog*(state: var AppState) =
   ## Asks for the list of coordinate systems: the first call starts the job,
-  ## later ones (while it reads, or once it is read or has failed) do nothing.
-  if state.catalog.status == catIdle:
-    state.catalog.status = catLoading
+  ## later ones (while it reads, or once it is read) do nothing. After a job
+  ## that was cancelled or failed, a later call starts it again; not in a build
+  ## with no coordinate library, which says so for good.
+  if state.catalog.status == catIdle or
+      (state.catalog.status == catUnavailable and state.catalog.retry):
+    state.catalog = CrsCatalog(status: catLoading)
     state.catalogJob = state.jobs.submit(JobSpec(title: "List the coordinate systems",
       lane: jlInteractive), crsCatalogWork(state.inbox.poster))
 
@@ -11913,6 +11917,7 @@ proc onFinished(state: var AppState; job: JobInfo) =
     if state.catalog.status == catLoading:
       # It posted before it finished, unless it was cancelled or failed.
       state.catalog.status = catUnavailable
+      state.catalog.retry = true
       state.catalog.reason = if job.state == jsFailed: "the list failed (" & job.error & ")"
         else: "the list was not read (the reading was stopped)"
     return
@@ -15535,7 +15540,8 @@ proc drainInbox*(state: var AppState): bool =
     of mkCrsCatalog:
       if m.job == state.catalogJob:
         if m.catalogProblem.len > 0:
-          state.catalog = CrsCatalog(status: catUnavailable, reason: m.catalogProblem)
+          state.catalog = CrsCatalog(status: catUnavailable, reason: m.catalogProblem,
+            retry: m.catalogRetry)
         else:
           state.catalog = CrsCatalog(status: catReady, rows: move m.catalogRows)
     of mkProject: state.takeProject(move m)

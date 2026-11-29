@@ -7,12 +7,15 @@
 ##
 ## Seen to fail: with the unit read from the name's "(ftUS)" (else metres),
 ## EPSG:2223 (feet, "(ft)") was metres; with the job started at every ask,
-## "asked twice, one job".
+## "asked twice, one job"; with the cancelled job left unavailable for good,
+## `cancelled` found no new job.
 
 import std/[monotimes, os, strutils, times]
-import viewSEG/core/[coords, crsnames, crsrows, join, state, surveycrs]
+import viewSEG/core/[coords, crsnames, crsrows, jobs, join, state, surveycrs]
 import viewSEG/view/crslist
 import utils/waiting
+
+var hold: Gate
 
 template settle(st: var AppState; cond: untyped): bool =
   waitUntil((discard st.drainInbox(); cond))
@@ -83,7 +86,12 @@ proc search() =
   echo "tcrscatalog: a search over ", cached.len, " rows takes about ", each, " us"
   doAssert found > 0
   let hit = searchCrs(cached, "texas south central ftus")
-  doAssert hit.len > 0 and cached[hit[0]].number != 0
+  var numbers: seq[int]
+  for i in hit: numbers.add cached[i].number
+  doAssert 2278 in numbers and 32040 in numbers, "the unit counts, not the name: " & $numbers
+  var one: seq[int]
+  for i in searchCrs(cached, "nad27 texas south central ftus"): one.add cached[i].number
+  doAssert one == @[32040], $one
   doAssert cached[searchCrs(cached, "EPSG:2278")[0]].number == 2278
   doAssert searchCrs(cached, "").len == MaxCrsMatches
 
@@ -107,6 +115,33 @@ proc main*() =
     let once = st.jobs.list.len
     st.needCrsCatalog()
     doAssert st.jobs.list.len == once, "read once"
+    discard st.shutdown()
+
+  block cancelled:
+    # The lane is held by another job, so the list waits queued; cancelled, it is
+    # unavailable, and asked again it is made again, once.
+    var st = initAppState()
+    hold.close()
+    discard st.jobs.submit(JobSpec(title: "Holds the lane", lane: jlInteractive),
+      proc (ctx: JobContext) {.gcsafe.} =
+      {.cast(gcsafe).}:
+        hold.waitAt(ctx))
+    st.needCrsCatalog()
+    var id = NoJob
+    for j in st.jobs.list:
+      if j.spec.title == "List the coordinate systems": id = j.id
+    doAssert id != NoJob and st.jobs.cancel(id)
+    doAssert st.settle(st.crsCatalog.status == catUnavailable)
+    doAssert st.crsCatalog.retry and st.crsCatalog.reason.len > 0
+    let before = st.jobs.list.len
+    st.needCrsCatalog()
+    doAssert st.crsCatalog.status == catLoading
+    doAssert st.jobs.list.len == before + 1, "one new job"
+    st.needCrsCatalog()
+    doAssert st.jobs.list.len == before + 1, "not two"
+    hold.open()
+    doAssert st.settle(st.crsCatalog.status == catReady), st.crsCatalog.reason
+    doAssert st.crsCatalog.rows.len == cached.len
     discard st.shutdown()
   echo "tcrscatalog: ok"
 

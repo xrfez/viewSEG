@@ -192,17 +192,22 @@ when HaveCoords:
     of suFeet: cuFt
     else: cuOther
 
+  func numberOf(code: string): int =
+    ## The code's number; 0 for a code that is not one.
+    try: parseInt(code)
+    except ValueError: 0
+
   proc crsCatalogRows*(): seq[CrsRow] =
     ## Every projected and geographic (2D) system of the EPSG dataset, deprecated
     ## ones marked, sorted by code as text. The unit of each is read from the
     ## library (the first axis of the system itself, which the list does not
     ## give): about 0.4 s for the 6 000 systems, so it is for a job, made once and
-    ## kept. A system the library cannot make has the unit `cuOther` and no unit
+    ## kept. A code that is not a number keeps its row with number 0. A system the library cannot make has the unit `cuOther` and no unit
     ## name. Raises `CoordError`.
     translate:
       let ctx = addr context()
       for info in ctx[].crsCatalog(deprecated = true):
-        var row = CrsRow(code: info.id, number: parseInt(info.code), name: info.name,
+        var row = CrsRow(code: info.id, number: numberOf(info.code), name: info.name,
           kind: if info.kind == ckProjected: rkProjected else: rkGeographic,
           deprecated: info.deprecated, areaName: info.areaName,
           projectionMethod: info.projectionMethod, hasArea: info.area.isSome)
