@@ -2550,6 +2550,7 @@ them.
 ```
 viewSEG --version         the version
 viewSEG --paths           the folders in use (settings, logs, cache, assets, vendor maps)
+viewSEG --coords-check    check the coordinate library: versions, grid folders, one known transform
 viewSEG --help            the options, each with what it does
 viewSEG --reset-windows   start with the windows as at a first start (see Layouts)
 ```
