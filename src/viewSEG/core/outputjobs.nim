@@ -611,12 +611,17 @@ func byRule(n: int): string =
   ## The tail of a summary sentence that says how many came from a project rule.
   if n > 0: ", " & $n & " of them by a project rule" else: ""
 
+func exclusionsWritten*(applyProcessing: bool; processing: Processing): bool =
+  ## Whether the project's exclusion rules change what is written: the plot's filters are
+  ## applied and filter (the writer leaves out of them the traces a rule excludes).
+  applyProcessing and processing.filtering
+
 func rulesSentence*(rules: TraceRules; dropKilled, reversals, ownFilters,
     processing: bool): string =
   ## The line said before a write when the project's rules change what is written: how many
   ## rules of each kind the options write hold (a kill only when killed traces are left out,
-  ## a reversal when reversals are applied, a filter with the own filters, an exclusion with
-  ## the plot's filters), each for a receiver's component from its record on. The traces are
+  ## a reversal when reversals are applied, a filter with the own filters, an exclusion when
+  ## the plot's filters are applied and filter), each for a receiver's component from its record on. The traces are
   ## not counted here (that reads every trace's keys of every file chosen, open or not): the
   ## summary counts those they changed. "" when none applies.
   if rules.len == 0: return ""
@@ -631,7 +636,7 @@ func rulesSentence*(rules: TraceRules; dropKilled, reversals, ownFilters,
   if parts.len == 0: return ""
   let listed = if parts.len == 1: parts[0]
                else: parts[0 ..< ^1].join(", ") & " and " & parts[^1]
-  "Project rules from an earlier record apply to the traces they hold for: " & listed &
+  "Project rules apply to the files written: " & listed &
     (if total == 1: " rule" else: " rules") & "; the summary counts the traces they change."
 
 func recordName(load: CorrelateLoad; at: int): string =
@@ -1168,7 +1173,7 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
               elif opts.applyProcessing and not opts.applyOwnFilters and
                   opts.processing.filtering and own.place == fpInstead:
                 inc ownIgnored
-              if opts.applyProcessing and opts.processing.filtering and
+              if exclusionsWritten(opts.applyProcessing, opts.processing) and
                   own.place == fpInstead and ruleExcluded.binarySearch(t) >= 0:
                 inc ruleExcludedCount
             applyPreparedTrace(samples, file[].traceKeys(t), dtMs, reversed, shiftMs,

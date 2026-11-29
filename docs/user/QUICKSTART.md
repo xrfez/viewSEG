@@ -670,7 +670,7 @@ The project's trace rules (a receiver's component killed, reversed, filtered or 
 from a record on or in all records) are written as the plot shows them, matched on the stations the survey
 join gives even when the file's own positions are written. While rules the boxes write are
 kept, a line under the boxes says how many of each kind there are (for example "Project
-rules from an earlier record apply to the traces they hold for: 1 kill and 2 reversal
+rules apply to the files written: 1 kill and 2 reversal
 rules; the summary counts the traces they change."); each file's notes count the traces
 killed, reversed, filtered or left out of the plot's filters by a project rule.
 Display-only gain is not written.

@@ -53,6 +53,8 @@ const
     ## What a file this job opened took, as an open file does.
   BatchSurveyLoading* = "The project's survey was not loaded yet, so it was not joined to " &
     "the file."
+  BatchRulesOnOwnStations* = "The project's survey was not loaded yet: the project's rules " &
+    "were matched on the file's own stations."
   BatchSurveyNotCovered* = "The project's survey does not cover this file: its own positions " &
     "were written."
     ## The survey matched no trace of a file this job opened.
@@ -753,6 +755,9 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; store: Store; openFiles: seq[OpenF
             not signature.isSignature:
           if notes == @[BatchOwnPositions]: notes = @[]
           notes.add BatchSurveyLoading
+        elif writing.project.loading and writing.options.rules.len > 0 and
+            not writing.options.writeSessionPositions and not signature.isSignature:
+          notes.add BatchRulesOnOwnStations
         itemLines.add notes
         if file != nil and file[].isOpen and rulesNeedJoin(writing, signature):
           ruleFile = openOwnKeys(file[], item.source)

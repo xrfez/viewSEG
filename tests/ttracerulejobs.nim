@@ -15,7 +15,8 @@
 ## files open in a panel (the earlier way), "the key follows what is open" failed; with the
 ## rules left out of `QualityJoin`, "the file tab did not count the rule's kill" found 0;
 ## with the batch matching the rules on the file's own header keys, "the summary does not
-## count the rules' edits".
+## count the rules' edits"; with the loading-survey line not added, "the loading survey is not
+## said" failed.
 
 import std/[math, os, sequtils, strutils, tables]
 import parseSEG
@@ -95,6 +96,15 @@ proc scanned(folder: string; paths: seq[string]; rules: TraceRules; edits = Edit
   for r in sink.result.receivers.stations:
     if r.line == Scan.line and r.point == Scan.point: return r
   doAssert false, "no row for the station"
+
+proc batchRun(ask: BatchAsk): BatchSink =
+  ## Runs the batch to its end and returns what it said.
+  let jobs = initJobs()
+  result = BatchSink()
+  let id = jobs.submit(outputBatchSpec(ask), outputBatchWork(ask, Store(), @[], result))
+  doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
+  doAssert jobs.info(id).get.state == jsDone and result.result.written == 1,
+    jobs.info(id).get.error & " / " & result.result.reason & " / " & $result.result.items
 
 proc main*() =
   var st = initAppState()
@@ -202,12 +212,7 @@ proc main*() =
         destRoot: fx.dir / "out", options: OutputOptions(format: ofSegy, applyReversals: true,
         dropKilled: true, writeSessionPositions: false, rules: rules),
         project: BatchProject(survey: addr survey, options: JoinOptions(coordinates: hcReplace)))
-      let jobs = initJobs()
-      let sink = BatchSink()
-      let id = jobs.submit(outputBatchSpec(ask), outputBatchWork(ask, Store(), @[], sink))
-      doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
-      doAssert jobs.info(id).get.state == jsDone and sink.result.written == 1,
-        jobs.info(id).get.error & " / " & sink.result.reason & " / " & $sink.result.items
+      let sink = batchRun(ask)
       let lines = sink.result.items[0].lines
       doAssert "1 killed trace was left out, 1 of them by a project rule." in lines and
         "1 trace had its polarity reversed, 1 of them by a project rule." in lines,
@@ -223,6 +228,16 @@ proc main*() =
       doAssert back.traceKeys(0).rcvPoint.isNaN, "the file's own positions were not kept"
       back.close()
       raw.close()
+      # the survey still loading: the rules were matched on the file's own stations, said
+      var loading = ask
+      loading.project = BatchProject(loading: true)
+      loading.destRoot = fx.dir / "out-loading"
+      let said = batchRun(loading).result.items[0].lines
+      doAssert BatchRulesOnOwnStations in said, "the loading survey is not said: " & $said
+      loading.destRoot = fx.dir / "out-loading-plain"
+      loading.options.rules = TraceRules()
+      let plain = batchRun(loading).result.items[0].lines
+      doAssert BatchRulesOnOwnStations notin plain, "said with no rule: " & $plain
   st.shutdown()
 
 when isMainModule:
