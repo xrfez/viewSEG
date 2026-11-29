@@ -37,7 +37,8 @@
 ## covers the scale bar".
 ##
 ## Needs a display: run under `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
-## `VIEWSEG_SCREENSHOTS=<dir>` saves map-fold-*.png there.
+## With a GPU limit of 4 (`maxTextureSize`) the layer is counted for it, draws, and says why
+## the bins are not single. `VIEWSEG_SCREENSHOTS=<dir>` saves map-fold-*.png there.
 
 import std/[math, monotimes, options, os, strformat, strutils, tables]
 import parseSEG
@@ -139,7 +140,7 @@ proc probe(f: FrameInfo; r: FoldResult; bins: seq[int];
     k += stride
 
 proc runStages(fx: Fixtures; config: string; paths: seq[string]; list: seq[Step];
-    size = (1400, 900)) =
+    size = (1400, 900); texture = 0) =
   let steps = list
   var at = 0
   var started = false
@@ -164,7 +165,8 @@ proc runStages(fx: Fixtures; config: string; paths: seq[string]; list: seq[Step]
         f.stop()
   let code = run(RunOptions(openPaths: paths, windowSize: size, theme: forceDark,
     userThemeDir: some(fx.dir / "no-user-themes"), indexCacheDir: some(fx.dir / "cache"),
-    persist: true, configDir: some(config), logDir: some(fx.dir / "logs"), onFrame: onFrame))
+    persist: true, maxTextureSize: texture, configDir: some(config), logDir: some(fx.dir / "logs"),
+        onFrame: onFrame))
   doAssert code == 0, "run() exit code " & $code
   doAssert failed.len == 0, failed
   doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
@@ -543,6 +545,30 @@ proc main*() =
         result = f.mapWindow.foldStatus == fmReady and not r.isNil
         if result: doAssert abs(r.binAlong - 40) < 1e-6)
       runStages(fx, config, @[sFile, rFile, xFile], steps)
+
+    block smallTexture:
+      # a GPU taking only small textures: the layer is counted for its limit, draws blocks no
+      # wider than it, and says why the bins are not single
+      var steps: seq[Step]
+      steps.add Step(name: "counted for the limit", act: proc (f: FrameInfo) = discard,
+        done: proc (f: FrameInfo): bool =
+        let r = f.mapWindow.foldResult
+        result = f.mapWindow.foldStatus == fmReady and not r.isNil and r.maxCells == 4
+        if result:
+          for l in r.levels: doAssert l.factor == 0 or (l.cols <= 4 and l.rows <= 4))
+      steps.add Step(name: "fitted", act: proc (f: FrameInfo) =
+        let p = f.markOf("map.fit")
+        let c = vec2(round(p.pos.x + p.size.x / 2), round(p.pos.y + p.size.y / 2))
+        f.moveMouse(c)
+        f.pressMouse(c, true)
+        f.pressMouse(c, false), done: proc (f: FrameInfo): bool =
+        result = wait > 8 and f.mapWindow.foldBlocksDrawn > 0
+        if result:
+          doAssert "graphics card" in f.mapWindow.foldResult[].totalsText("m")
+          if shots.len > 0:
+            createDir(shots)
+            discard f.savePng(shots / "foldcells.png"))
+      runStages(fx, config, @[sFile, rFile, xFile], steps, texture = 4)
 
 when isMainModule:
   main()

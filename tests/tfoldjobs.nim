@@ -18,7 +18,8 @@
 ## - A survey rotated by 33 degrees (made here from the sample): its corner and inner bins are
 ##   where the library's `location` puts them, and `binAt` finds them again.
 ##
-## Seen to fail: with the first of a tie kept, "halvedTies" found -2 for -2 then 2; with a
+## Seen to fail: with the levels cut at `CellsCap` instead of the limit, "textureLimit" found a
+## level wider than 8; with the first of a tie kept, "halvedTies" found -2 for -2 then 2; with a
 ## cancelled job left unhandled, "a cancel from the Jobs window" found it
 ## still computing; with the layer's id left out of the cache key, "a file read again" kept the old
 ## map; with a forgotten job's record left unhandled the follower stayed "computing" (the test
@@ -232,6 +233,39 @@ proc main*() =
     for k, l in r.levels:
       doAssert l.factor == 0 or (l.factor == 1 shl k and l.colours.len == l.cols * l.rows)
     doAssert initFoldGrid(r).level(1).colours.len == r.counts.len
+
+  block textureLimit:
+    # a GPU that takes small textures: the levels wider than its side are left out, a coarser
+    # one is chosen, no level that is drawn is wider than the limit, the sentence says so, and
+    # a map made for one limit is not taken for another's
+    var st = initAppState()
+    doAssert st.loaded(Land & ".s", Land & ".r", Land & ".x")
+    var t: FoldTracker
+    let wide = FoldWant(kind: fkPreplot, on: true, maxCells: 4096)
+    t.follow(st.jobs, st.survey, wide, NaN, NaN)
+    doAssert waitUntil((t.follow(st.jobs, st.survey, wide, NaN, NaN); t.status != fmComputing))
+    let full = t.shown
+    doAssert max(full.inlines, full.crosslines) > 8, "the sample grid is wider than the test limit"
+    doAssert initFoldGrid(full).factorFor(1e-9, full.maxCells) == 1
+    doAssert "graphics card" notin full[].totalsText("m")
+    let small = FoldWant(kind: fkPreplot, on: true, maxCells: 8)
+    t.follow(st.jobs, st.survey, small, NaN, NaN)
+    doAssert t.status == fmComputing, "another limit is another map"
+    doAssert waitUntil((t.follow(st.jobs, st.survey, small, NaN, NaN); t.status != fmComputing))
+    let r = t.shown
+    doAssert r != full and r.maxCells == 8 and r.counts == full.counts
+    let g = initFoldGrid(r)
+    let f = g.factorFor(1e-9, r.maxCells)
+    doAssert f > 1, "zoomed right in the map still draws blocks"
+    for l in r.levels:
+      doAssert l.factor == 0 or (l.cols <= 8 and l.rows <= 8 and l.colours.len <= 64)
+    let l = g.level(f)
+    doAssert l.factor == f and l.colours.len == l.cols * l.rows and l.cols <= 8 and l.rows <= 8
+    let note = r[].totalsText("m")
+    doAssert "takes at most 8 blocks" in note and "blocks of " & $f & " x " & $f in note, note
+    t.follow(st.jobs, st.survey, wide, NaN, NaN)
+    doAssert t.status == fmReady and t.shown == full, "the first limit's map is kept"
+    doAssert cellLimit(0) == SafeCells and cellLimit(65536) == CellsCap and cellLimit(2048) == 2048
 
   block quickChanges:
     var st = initAppState()

@@ -76,11 +76,23 @@ const
   NoRelations* = "The survey has no relation (X) records: the pre-plot fold counts " &
     "the source and receiver pairs they list."
   NoStations* = "The survey files give no source or receiver with coordinates."
-  CachedMaps = 3   ## results kept, by survey and bin size
-  MaxCells* = 4096 ## the most blocks a level has along either axis (a GPU texture's size)
+  CachedMaps = 3    ## results kept, by survey and bin size
+  CellsCap* = 4096
+    ## the most blocks a level has along either axis, whatever the GPU allows (the memory bound)
+  SafeCells* = 1024 ## what every OpenGL 3.3 GPU takes as a texture side: used until it is read
   Waiting = "Waiting for the earlier count to stop."
   Cancelled* = "The count was cancelled. Turn the layer off and on, or change a bin size, " &
     "to count again."
+
+func cellLimit*(gpuSide: int): int =
+  ## The most blocks along an axis a level may have for a GPU whose largest texture side is
+  ## `gpuSide`: `SafeCells` when that is not known (0 or less), never above `CellsCap`. A
+  ## limit of 0 given to the job or `factorFor` stands for `CellsCap`.
+  if gpuSide <= 0: SafeCells else: min(gpuSide, CellsCap)
+
+func cellsOf*(limit: int): int {.inline.} =
+  ## `limit` as the job takes it: 0 or less stands for `CellsCap`, and none is above it.
+  if limit <= 0: CellsCap else: min(limit, CellsCap)
 
 var foldCacheBytes* = 256 shl 20
   ## The most bytes the results kept and the files' parts may hold together (the newest
@@ -112,7 +124,9 @@ type
     counts*: seq[int32]                     ## `inlines * crosslines`, bin = inline * crosslines + crossline
     levels*: seq[FoldLevel]
       ## index `log2(factor)`: blocks of the highest fold of `factor x factor` bins, up to one
-      ## block; a level wider than `MaxCells` blocks is left out (`factor` 0)
+      ## block; a level wider than `maxCells` blocks is left out (`factor` 0)
+    maxCells*: int
+      ## the most blocks along an axis the levels were made for (`cellLimit`)
     maxFold*: int32
       ## the highest count; for a difference, the largest magnitude (the scale's end)
     binned*, outside*, noCoordinates*: int
@@ -156,6 +170,7 @@ type
     relations*: ref SurveyGeometry ## kept alive by the caller while the job runs
     stations*: array[PointRole, FoldStations]
     binAlong*, binAcross*: float64 ## NaN: the library's natural bin
+    maxCells*: int                 ## the most blocks along an axis of a level (0: `CellsCap`)
     kind*: FoldKind
     split*: FoldSplit
     actual*: ref ActualInputs      ## the files to count, for the recorded fold and the difference
@@ -181,6 +196,9 @@ type
       ## `why` passes by itself (the folder is being listed): a map of the same scope stays
     stamp*: int       ## changes when `actual` is another build
     split*: FoldSplit ## the class or sector to draw
+    maxCells*: int
+      ## the most blocks along an axis of a level the GPU takes (0: `CellsCap`); a map made
+      ## for another limit is not shown
     scope*: string
       ## names what a recorded fold is of apart from the files' state (the folder listed): a
       ## map of another scope is never shown while a new count runs
@@ -224,7 +242,7 @@ type
     partsBytes: int
     counts: int ## counts of recorded traces started
     seen: tuple[survey: int, on: bool, along, across: float64, kind: FoldKind, stamp: int,
-      split: string]
+      split: string, maxCells: int]
     seenSet: bool
     pending: bool
       ## a count waits: for the retired jobs' work to end, or for the running count of the same
@@ -267,10 +285,12 @@ func splitKey(kind: FoldKind; split: FoldSplit): string =
   if split.drawn or (split.active and kind.isActual): "#" & split.pickId else: ""
 
 func foldKey(s: Survey; along, across: float64; kind = fkPreplot;
-    actual: ref ActualInputs = nil; split = FoldSplit()): string =
+    actual: ref ActualInputs = nil; split = FoldSplit(); maxCells = 0): string =
   ## Names the survey, the bin sizes and the layer; for the recorded fold and the difference
-  ## also the files counted (`ActualInputs.key`); and the restriction.
-  result = s.surveySignature & "#" & binText(along) & "x" & binText(across)
+  ## also the files counted (`ActualInputs.key`); the restriction; and the limit the levels
+  ## are made for.
+  result = s.surveySignature & "#" & binText(along) & "x" & binText(across) & "#c" &
+    $cellsOf(maxCells)
   if kind != fkPreplot: result.add "#" & $kind & (if actual.isNil: "" else: "#" & actual.key)
   result.add splitKey(kind, split)
 
@@ -292,13 +312,14 @@ proc surveyStations*(s: Survey):
             result.stations[r].ys.add p.index.y(k)
 
 proc foldInputs*(s: Survey; along, across: float64; kind = fkPreplot;
-    actual: ref ActualInputs = nil; split = FoldSplit()): FoldInputs =
+    actual: ref ActualInputs = nil; split = FoldSplit(); maxCells = 0): FoldInputs =
   ## What the job needs from survey `s`, with bin sizes `along` and `across`
   ## the receiver lines (NaN: natural). Needs `foldReason(s) == ""`. `kind` names the
   ## layer; the recorded fold and the difference count `actual`'s files too; `split` is the
-  ## restriction.
-  result = FoldInputs(key: foldKey(s, along, across, kind, actual, split), binAlong: along,
-    binAcross: across, kind: kind, split: split, actual: actual)
+  ## restriction; `maxCells` the most blocks along an axis of a level (`cellLimit`).
+  result = FoldInputs(key: foldKey(s, along, across, kind, actual, split, maxCells),
+    binAlong: along, binAcross: across, maxCells: cellsOf(maxCells), kind: kind, split: split,
+    actual: actual)
   (result.relations, result.stations) = surveyStations(s)
 
 func foldSpec*(kind = fkPreplot): JobSpec =
@@ -389,7 +410,7 @@ func levelOne(r: FoldResult): seq[int32] =
   for k in 0 ..< r.counts.len:
     result[k] = if r.counts[k] == 0 and r.planned[k] == 0: NoData else: r.counts[k]
 
-proc makeLevels(r: FoldResult; ctx: JobContext): seq[FoldLevel] =
+proc makeLevels(r: FoldResult; ctx: JobContext; maxCells: int): seq[FoldLevel] =
   ## The levels of `r` (see `FoldResult.levels`): each is the highest fold of
   ## the blocks of the one before, so the cost is a little over the count's. A difference
   ## keeps the value of the largest magnitude of a block and is coloured with `diffRgba`.
@@ -401,7 +422,7 @@ proc makeLevels(r: FoldResult; ctx: JobContext): seq[FoldLevel] =
   while true:
     ctx.checkCancelled()
     var l = FoldLevel()
-    if cols <= MaxCells and rows <= MaxCells:
+    if cols <= maxCells and rows <= maxCells:
       l = FoldLevel(factor: factor, cols: cols, rows: rows, colours: newSeq[uint32](cols * rows))
       let src = if factor == 1: base else: peak
       if diff:
@@ -460,7 +481,7 @@ proc describe(res: var FoldResult; grid: Binning; along, across: float64) =
 
 func plural(n: int; word: string): string = $n & " " & word & (if n == 1: "" else: "s")
 
-proc recorded(base: FoldResult; ctx: JobContext; pre, actual: FoldMap;
+proc recorded(base: FoldResult; ctx: JobContext; maxCells: int; pre, actual: FoldMap;
     totals, plannedTotals: sink seq[int32]): tuple[actual, difference: FoldResult] =
   ## The recorded fold and the difference (planned less recorded) of `actual` against `pre`,
   ## both over `base`'s grid, with their zoom levels (the totals are the caller's to add);
@@ -478,8 +499,8 @@ proc recorded(base: FoldResult; ctx: JobContext; pre, actual: FoldMap;
   d.maxFold = 0
   for v in d.counts: d.maxFold = max(d.maxFold, abs(v))
   ctx.setPhase "preparing the zoom levels"
-  a.levels = makeLevels(a, ctx)
-  d.levels = makeLevels(d, ctx)
+  a.levels = makeLevels(a, ctx, maxCells)
+  d.levels = makeLevels(d, ctx, maxCells)
   (result.actual, result.difference) = (a, d)
 
 const MaxSplitCells = 1 shl 26
@@ -521,10 +542,11 @@ proc foldWork*(inp: FoldInputs; sink: FoldSink): JobWork =
   var files = ActualInputs()
   if not inp.actual.isNil: files = inp.actual[]
   let known = inp.known
+  let cells = cellsOf(inp.maxCells)
   let into = addr sink[] # the job shares no `ref`: the caller keeps the sink
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.checkCancelled()
-    var res = FoldResult(kind: kind, firstInline: 1, firstCrossline: 1)
+    var res = FoldResult(kind: kind, firstInline: 1, firstCrossline: 1, maxCells: cells)
     var other = FoldResult()
     var fresh: seq[ActualPart] = @[]
     {.cast(gcsafe).}:
@@ -553,7 +575,7 @@ proc foldWork*(inp: FoldInputs; sink: FoldSink): JobWork =
           let tally = ctx.countActual(addr files, known, addr g, grid, split, actual, totals,
             fresh)
           ctx.checkCancelled()
-          var made = res.recorded(ctx, m, actual, totals, plannedTotals)
+          var made = res.recorded(ctx, cells, m, actual, totals, plannedTotals)
           for r in [addr made.actual, addr made.difference]:
             (r.files, r.traces, r.notLive, r.killed, r.unplaced, r.skipped) =
               (tally.files, tally.traces, tally.notLive, tally.killed, tally.unplaced,
@@ -589,7 +611,7 @@ proc foldWork*(inp: FoldInputs; sink: FoldSink): JobWork =
           res.totals = plannedTotals
           for v in res.counts: res.maxFold = max(res.maxFold, v)
           ctx.setPhase "preparing the zoom levels"
-          res.levels = makeLevels(res, ctx)
+          res.levels = makeLevels(res, ctx, cells)
           (res.binned, res.outside, res.noCoordinates) = (m.binned, m.outside, m.noCoordinates)
           res.ok = true
       except JobCancelledError:
@@ -790,7 +812,7 @@ proc start(t: var FoldTracker; jobs: Jobs; s: Survey; want: FoldWant; along, acr
     key, otherKey, scope: string) =
   ## Submits the count of `want`. A recorded fold is lent the parts of the files kept from an
   ## earlier count of the same grid and join, by address, and pins them until its work is back.
-  var inp = foldInputs(s, along, across, want.kind, want.actual, want.split)
+  var inp = foldInputs(s, along, across, want.kind, want.actual, want.split, want.maxCells)
   t.pins = FoldPins(relations: inp.relations, sink: FoldSink())
   t.jobFiles.setLen 0
   t.jobJoin = ""
@@ -832,8 +854,10 @@ proc follow*(t: var FoldTracker; jobs: Jobs; s: Survey; want: FoldWant; along, a
   let on = want.on
   var changed = not t.seenSet or t.seen.survey != s.revision or t.seen.on != on or
     binText(t.seen.along) != binText(along) or binText(t.seen.across) != binText(across) or
-    t.seen.kind != want.kind or t.seen.stamp != want.stamp or t.seen.split != want.split.pickId
-  t.seen = (s.revision, on, along, across, want.kind, want.stamp, want.split.pickId)
+    t.seen.kind != want.kind or t.seen.stamp != want.stamp or t.seen.split != want.split.pickId or
+    t.seen.maxCells != want.maxCells
+  t.seen = (s.revision, on, along, across, want.kind, want.stamp, want.split.pickId,
+    want.maxCells)
   t.seenSet = true
   if t.retired.len > 0: t.release(jobs)
   if t.pending and t.retired.len == 0 and t.job == NoJob: changed = true
@@ -868,10 +892,10 @@ proc follow*(t: var FoldTracker; jobs: Jobs; s: Survey; want: FoldWant; along, a
       t.wantKey = ""
       if not t.shown.isNil: t.show(nil)
     else:
-      let key = foldKey(s, along, across, want.kind, want.actual, want.split)
+      let key = foldKey(s, along, across, want.kind, want.actual, want.split, want.maxCells)
       let otherKind = if want.kind == fkActual: fkDifference else: fkActual
       let otherKey = if want.kind.isActual:
-          foldKey(s, along, across, otherKind, want.actual, want.split)
+          foldKey(s, along, across, otherKind, want.actual, want.split, want.maxCells)
         else: ""
       t.wantKey = key
       var held: ref FoldResult = nil
