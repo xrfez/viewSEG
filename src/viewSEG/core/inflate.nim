@@ -48,6 +48,7 @@ type
     count: array[MaxBits + 1, uint16]
     symbol: array[288, uint16]
     fast: array[1 shl FastBits, uint16] ## symbol shl 4 or length; 0: not here
+    sparse: bool                        ## no code, or one code of one bit: any other pattern is invalid
 
   Reader = object
     buf: uint64
@@ -134,11 +135,12 @@ proc getBits(rd: var Reader; src: openArray[byte]; n: int; v: var int): bool =
 proc build(h: var Huff; lens: openArray[uint8]; single: bool): bool =
   ## Builds the decoding tables for the code lengths `lens`. False when the set
   ## is over-subscribed or incomplete; `single` lets one code of one bit pass
-  ## (the distance code of RFC 1951).
+  ## (the distance code of RFC 1951; for the literal/length code, a lone end of block).
   h = Huff()
   for l in lens:
     inc h.count[l]
   if h.count[0].int == lens.len:
+    h.sparse = true
     return true # no codes at all: nothing decodes
   var left = 1
   for l in 1 .. MaxBits:
@@ -147,6 +149,7 @@ proc build(h: var Huff; lens: openArray[uint8]; single: bool): bool =
       return false
   if left > 0 and not (single and lens.len - h.count[0].int == 1 and h.count[1] == 1):
     return false
+  h.sparse = left > 0
   var offs: array[MaxBits + 2, int]
   var next: array[MaxBits + 2, int] # the first canonical code of each length
   var code = 0
@@ -188,7 +191,8 @@ proc decodeSym(h: Huff; rd: var Reader): int {.inline.} =
     var index = 0
     var buf = rd.buf
     result = -2
-    for l in 1 .. MaxBits:
+    # a sparse set has no code that more bits could complete: it is invalid at once
+    for l in 1 .. (if h.sparse: 0 else: MaxBits):
       if l > rd.cnt:
         result = -1
         break
@@ -302,21 +306,26 @@ proc readDynamic(src: openArray[byte]; rd: var Reader; lit, dist: var Huff): Inf
         inc idx
   if lens[256] == 0:
     return isBadTable
-  if not lit.build(lens.toOpenArray(0, hlit - 1), false) or
+  if not lit.build(lens.toOpenArray(0, hlit - 1), true) or
       not dist.build(lens.toOpenArray(hlit, total - 1), true):
     return isBadTable
   result = isOk
 
-proc fixedTables(lit, dist: var Huff) =
+func fixedSets(): (Huff, Huff) =
   var lens: array[288, uint8]
   for i in 0 ..< 288:
     lens[i] = (if i < 144: 8'u8 elif i < 256: 9 elif i < 280: 7 else: 8)
-  doAssert lit.build(lens, false)
+  doAssert result[0].build(lens, false)
   # 32 codes of 5 bits, complete; symbols 30 and 31 are refused when they come up
   var dl32: array[32, uint8]
   for i in 0 ..< 32:
     dl32[i] = 5
-  doAssert dist.build(dl32, false)
+  doAssert result[1].build(dl32, false)
+
+const
+  FixedSets = fixedSets() ## built once, at compile time
+  FixedLit = FixedSets[0]
+  FixedDist = FixedSets[1]
 
 proc inflateRawInto*(src: openArray[byte]; dst: var openArray[byte]): InflateResult =
   ## Decodes the raw deflate stream `src` (RFC 1951, no zlib header) into `dst`.
@@ -361,9 +370,7 @@ proc inflateRawInto*(src: openArray[byte]; dst: var openArray[byte]): InflateRes
               o += n
               rd.pos += n
       of 1:
-        var lit, dist: Huff
-        fixedTables(lit, dist)
-        st = inflateCodes(src, rd, dst, o, lit, dist)
+        st = inflateCodes(src, rd, dst, o, FixedLit, FixedDist)
       of 2:
         var lit, dist: Huff
         st = readDynamic(src, rd, lit, dist)
@@ -379,7 +386,10 @@ proc inflateInto*(src: openArray[byte]; dst: var openArray[byte]): InflateResult
   ## Decodes the zlib stream `src` (RFC 1950) into `dst`, which the caller sizes to
   ## exactly what the stream must give. Never writes past `dst`; `isOk` only when
   ## the stream gives exactly `dst.len` bytes, its Adler-32 matches and nothing
-  ## follows it. On `isTooShort` `written` bytes are valid.
+  ## follows it. On `isTooShort` `written` bytes are valid. `isTrailing` is given
+  ## only for a stream that is otherwise `isOk`: `written == dst.len` and the
+  ## checksum was verified, so a caller that accepts padding after the stream may
+  ## use the buffer. A short stream followed by bytes stays `isTooShort`.
   if src.len < 2:
     return InflateResult(status: isTruncated)
   let cmf = src[0].int
@@ -400,5 +410,5 @@ proc inflateInto*(src: openArray[byte]; dst: var openArray[byte]): InflateResult
         result.status = isBadAdler
       else:
         result.used = at + 4
-        if result.used < src.len:
+        if result.status == isOk and result.used < src.len:
           result.status = isTrailing

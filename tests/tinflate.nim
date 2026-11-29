@@ -18,6 +18,7 @@
 ## wrote past the buffer"; with the distance check `d > o` dropped, "distance
 ## before the start: ..." (and the fuzz run fell over an index).
 
+import std/[sequtils, times]
 import viewSEG/core/inflate
 import utils/deflatewrite
 
@@ -106,6 +107,9 @@ proc main*() =
   block adler:
     doAssert adler32(bytesOf("Wikipedia")) == 0x11E60398'u32
     doAssert adler32(newSeq[byte](0)) == 1'u32
+    # fixed vectors, not made by the code under test (the 5552 bound raised: these fail)
+    doAssert adler32(repeat(0xFF'u8, 1 shl 20)) == 0x8E88EF11'u32
+    doAssert adler32(repeat(0xFF'u8, 100_000)) == 0x149A302C'u32
   block round_trips:
     roundTrip(@[])
     roundTrip(@[42'u8])
@@ -235,7 +239,14 @@ proc main*() =
       status(zlibWrap(w.finish(), []), 0)
     doAssert dyn(litLens({0: 1, 1: 1, 256: 1}), [0]) == isBadTable,
       "over-subscribed code lengths"
-    doAssert dyn(litLens({256: 1}), [0]) == isBadTable, "incomplete literal set"
+    block lone_end_of_block:
+      var w = BitWriter()
+      w.dynamicHeader(litLens({256: 1}), [0])
+      w.putCode(0, 1)
+      doAssert status(zlibWrap(w.finish(), []), 0) == isOk, "a lone end of block"
+      doAssert status(zlibWrap(w.finish(), []), 1) == isTooShort
+    doAssert dyn(litLens({97: 1}), [0]) == isBadCode or
+      dyn(litLens({97: 1}), [0]) == isBadTable, "a lone literal"
     doAssert dyn(litLens({0: 1, 256: 2}), [0]) == isBadTable, "incomplete literal set 2"
     doAssert dyn(litLens({97: 1, 256: 1}), [1, 1, 1]) == isBadTable, "over-subscribed distance"
     doAssert dyn(litLens({97: 1, 256: 1}), [2, 2]) == isBadTable, "incomplete distance set"
@@ -308,6 +319,13 @@ proc main*() =
     w.putCode(2, 2)
     w.put(0, 64)
     doAssert status(zlibWrap(w.finish(), []), 4) == isBadCode
+    # the same stream ending right after the length: invalid, not "ends too soon"
+    w = BitWriter()
+    w.dynamicHeader(litLens({97: 2, 256: 2, 257: 2, 258: 2}, 259), [0])
+    w.putCode(0, 2)
+    w.putCode(2, 2)
+    var four = newSeq[byte](4)
+    doAssert inflateRawInto(w.finish(), four).status == isBadCode
   block distance_before_start:
     var w = BitWriter()
     w.putFixed([Token(value: 3, dist: 1)], true)
@@ -334,11 +352,26 @@ proc main*() =
       doAssert status(z, data.len - 1) == isTooLong
       doAssert status(z, data.len + 1) == isTooShort
       doAssert status(z & @[0'u8], data.len) == isTrailing
+      doAssert status(z & @[0'u8], data.len + 1) == isTooShort
       var g = true
       let (r, b) = decode(z, data.len + 1, g)
       doAssert r.written == data.len and b[0 ..< data.len] == data
+    block short_then_extra:
+      let three = zlibStored(bytesOf("abc")) & @[0'u8]
+      var g = true
+      let (r, _) = decode(three, 10, g)
+      doAssert r.status == isTooShort and r.written == 3, $r.status
     doAssert status(zlibStored([]), 0) == isOk
     doAssert status(zlibStored([]), 1) == isTooShort
+  block many_empty_fixed_blocks:
+    # 200,000 empty fixed blocks cost nothing: their tables are built once
+    var w = BitWriter()
+    for i in 0 ..< 200_001:
+      w.putFixed([], i == 200_000)
+    let z = zlibWrap(w.finish(), [])
+    let t0 = cpuTime()
+    doAssert status(z, 0) == isOk
+    doAssert cpuTime() - t0 < 1.0, "empty fixed blocks are slow"
   block raw_stream:
     let data = patterned(3000)
     let raw = deflateDynamic(data) & @[1'u8, 2, 3]
