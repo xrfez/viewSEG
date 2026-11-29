@@ -111,6 +111,7 @@ from editmarks import shiftNote
 from shotfollow import ShotQuery, ShotMatch
 import pathlist, signatures, sweeppairs
 import analysis, analysisreader, breaknorm, closer, compare, comparejobs, components, correlatejobs,
+  crsjobs, crsrows,
   correlateread, cutgather, cutgatherjobs, diskio,
   edits, filejobs,
   filelist, filememory, filesystem, firstbreakjobs, firstbreaks, identity, inbox, inspector, jobs,
@@ -1487,6 +1488,9 @@ type
       ## import's window (`ckSurveyUnits`), by the path it named
     headJobs: seq[tuple[job: JobId; path: string]]
       ## the job reading each of `heads` that is not done
+    catalog: CrsCatalog
+      ## the coordinate systems the library lists, read once (`needCrsCatalog`)
+    catalogJob: JobId = NoJob
     unitChoices: ImportUnits
       ## the units the user chose by hand in the import's window
     spreads: Spreads
@@ -3545,6 +3549,13 @@ func unitChoices*(state: AppState): lent ImportUnits {.inline.} =
   ## The units the user chose by hand (`ckChooseUnit`): per survey (its
   ## files) and per seismic file; what the headers say never replaces them.
   state.unitChoices
+
+func crsCatalog*(state: AppState): lent CrsCatalog {.inline.} =
+  ## The coordinate systems the library lists, for the chooser: `catIdle` until
+  ## `needCrsCatalog` asked, `catLoading` while the job reads them, then
+  ## `catReady` with the rows or `catUnavailable` with the reason (`retry`: a later
+  ## ask tries again).
+  state.catalog
 
 func heads*(state: AppState): lent seq[SurveyHead] {.inline.} =
   ## What survey files' headers say of their unit (`ckSurveyUnits`); `done`
@@ -11803,6 +11814,17 @@ proc rereadKinds(state: var AppState) =
       state.files.changedAt(i)
   state.startKinds()
 
+proc needCrsCatalog*(state: var AppState) =
+  ## Asks for the list of coordinate systems: the first call starts the job,
+  ## later ones (while it reads, or once it is read) do nothing. After a job
+  ## that was cancelled or failed, a later call starts it again; not in a build
+  ## with no coordinate library, which says so for good.
+  if state.catalog.status == catIdle or
+      (state.catalog.status == catUnavailable and state.catalog.retry):
+    state.catalog = CrsCatalog(status: catLoading)
+    state.catalogJob = state.jobs.submit(JobSpec(title: "List the coordinate systems",
+      lane: jlInteractive), crsCatalogWork(state.inbox.poster))
+
 proc onFinished(state: var AppState; job: JobInfo) =
   ## Says how a job ended, and lets go of what the state kept for it.
   if job.id == state.cutJob:
@@ -11890,6 +11912,15 @@ proc onFinished(state: var AppState; job: JobInfo) =
   if state.endMapWork(job): return
   if state.endBreaksWork(job): return
   if state.endMemoryWork(job): return
+  if job.id == state.catalogJob:
+    state.catalogJob = NoJob
+    if state.catalog.status == catLoading:
+      # It posted before it finished, unless it was cancelled or failed.
+      state.catalog.status = catUnavailable
+      state.catalog.retry = true
+      state.catalog.reason = if job.state == jsFailed: "the list failed (" & job.error & ")"
+        else: "the list was not read (the reading was stopped)"
+    return
   for k, h in state.headJobs:
     if h.job == job.id:
       # Its head was posted before it finished, unless it was cancelled or failed.
@@ -15506,6 +15537,13 @@ proc drainInbox*(state: var AppState): bool =
     of mkSurveyHead:
       let i = state.surveyHead(m.surveyHead.file.path)
       if i >= 0: state.heads[i] = move m.surveyHead
+    of mkCrsCatalog:
+      if m.job == state.catalogJob:
+        if m.catalogProblem.len > 0:
+          state.catalog = CrsCatalog(status: catUnavailable, reason: m.catalogProblem,
+            retry: m.catalogRetry)
+        else:
+          state.catalog = CrsCatalog(status: catReady, rows: move m.catalogRows)
     of mkProject: state.takeProject(move m)
     of mkVendor: state.takeVendor(move m)
     of mkEarlier: state.takeEarlier(move m)

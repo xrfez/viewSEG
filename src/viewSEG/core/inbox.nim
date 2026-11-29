@@ -11,7 +11,7 @@
 
 import std/[locks, times]
 import parseSEG
-import analysis, compare, edits, filelist, filememory, firstbreaks, geometryqc, identity, join,
+import analysis, compare, crsrows, edits, filelist, filememory, firstbreaks, geometryqc, identity, join,
   jobs, layouts, log, mapkinds, nif, noisearea, panels, project, references, session, shotfiles,
   sigtypes, spectra, stationmoves, survey, tiles, vendorfieldlist, vendormaps
 import records/storeprotocol
@@ -80,6 +80,7 @@ type
     mkSpectrum ## a spectrum window's spectrum, from the spectrum reader
     mkAnalysis ## an analysis window's numbers, from the analysis reader (New plot)
     mkSurveyHead ## what a survey file's headers say of its unit, for the import's window
+    mkCrsCatalog ## the coordinate systems the library lists, or why it cannot
     mkProject ## what a project's job found (`core/projectjobs`)
     mkEarlier ## what is remembered about earlier outputs of a file's name (`earlierOutputs`)
     mkReferences ## a reference archive read or changed (`core/references`)
@@ -375,6 +376,10 @@ type
       analysis*: AnalysisResult ## moved, never shared
     of mkSurveyHead:
       surveyHead*: SurveyHead
+    of mkCrsCatalog:
+      catalogRows*: seq[CrsRow] ## moved, never shared
+      catalogProblem*: string ## why there are none; "" when they were read
+      catalogRetry*: bool ## a later try may succeed (the build has the library)
     of mkProject:
       news*: ProjectNews ## moved, never shared
     of mkVendor:

@@ -26,7 +26,7 @@
 ## coordinate library always links that SQLite too, once.
 
 import std/[locks, options, strutils]
-import ./coordreport
+import ./[coordreport, crsrows]
 
 const HaveCoords* = not defined(noCoords) and
   ((defined(linux) and not defined(zigcc)) or (defined(windows) and defined(zigcc)))
@@ -184,6 +184,47 @@ when HaveCoords:
     ## The PROJ release and the EPSG dataset version compiled in.
     translate:
       result = (projVersion(), context().databaseMetadata("EPSG.VERSION"))
+
+  proc catalogUnit(axis: Axis): CatalogUnit =
+    case unitOf(axis)
+    of suMetres: cuMetres
+    of suUsFeet: cuFtUs
+    of suFeet: cuFt
+    else: cuOther
+
+  func numberOf(code: string): int =
+    ## The code's number; 0 for a code that is not one.
+    try: parseInt(code)
+    except ValueError: 0
+
+  proc crsCatalogRows*(): seq[CrsRow] =
+    ## Every projected and geographic (2D) system of the EPSG dataset, deprecated
+    ## ones marked, sorted by code as text. The unit of each is read from the
+    ## library (the first axis of the system itself, which the list does not
+    ## give): about 0.4 s for the 6 000 systems, so it is for a job, made once and
+    ## kept. A code that is not a number keeps its row with number 0. A system the library cannot make has the unit `cuOther` and no unit
+    ## name. Raises `CoordError`.
+    translate:
+      let ctx = addr context()
+      for info in ctx[].crsCatalog(deprecated = true):
+        var row = CrsRow(code: info.id, number: numberOf(info.code), name: info.name,
+          kind: if info.kind == ckProjected: rkProjected else: rkGeographic,
+          deprecated: info.deprecated, areaName: info.areaName,
+          projectionMethod: info.projectionMethod, hasArea: info.area.isSome)
+        if info.area.isSome:
+          let a = info.area.get
+          row.west = a.west
+          row.south = a.south
+          row.east = a.east
+          row.north = a.north
+        try:
+          let axes = ctx[].newCrs(info.id).axes
+          if axes.len > 0:
+            row.unit = catalogUnit(axes[0])
+            row.unitName = axes[0].unitName
+        except ProjError:
+          discard # the row stays, its unit unknown
+        result.add move(row)
 
   proc newPlacer*(src, dst: CrsDef): Placer =
     ## A placer from `src` into `dst`, with a context of its own made now from
@@ -360,6 +401,10 @@ else:
     raise newException(CoordError, NoLibrary)
 
   proc coordVersions*(): tuple[proj, epsg: string] =
+    ## Raises `CoordError`: this build has no coordinate library.
+    raise newException(CoordError, NoLibrary)
+
+  proc crsCatalogRows*(): seq[CrsRow] =
     ## Raises `CoordError`: this build has no coordinate library.
     raise newException(CoordError, NoLibrary)
 
