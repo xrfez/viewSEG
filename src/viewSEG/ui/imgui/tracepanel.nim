@@ -90,6 +90,7 @@
 ## amplitude spectrum of the same traces (`ckSpectrum`, `spectrumwindow`).
 
 import std/[algorithm, math, options, os, strutils, tables]
+from ../../core/numbertext import toFloatGuarded
 import imguin/cimgui
 from parseSEG import TraceKeys, kind
 import ../../core/[components, editmarks, explain, geometry, openchoice, receivergather, state,
@@ -1042,7 +1043,7 @@ proc askScale(box: ScaleBox; kind: ViewAskKind; what: string; ask: var ViewAsk;
   let text = box.typed.strip
   var v = NaN
   try:
-    v = parseFloat(text)
+    v = toFloatGuarded(text)
   except ValueError:
     discard
   if v > 0 and v < Inf:
@@ -1255,7 +1256,7 @@ proc drawGoTo(tp: var TracePanelUi; st: AppState; p: Panel; marks: var Marks;
       var to = -1
       try:
         if byFfid:
-          if i >= 0: to = findRecord(st.sessions[i].records, parseFloat(typed))
+          if i >= 0: to = findRecord(st.sessions[i].records, toFloatGuarded(typed))
           if to < 0: tp.goto.problem = "No record has FFID " & typed & "."
         else:
           let n = parseInt(typed)

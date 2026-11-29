@@ -25,6 +25,7 @@
 ## read as such; EBCDIC survey files are not recognised.
 
 import std/[os, strutils]
+from numbertext import toFloatGuarded
 import parseSEG/common/seismickind
 import parseSEG/model/indexwalk
 import sigdat, sigtypes, sigvib
@@ -97,7 +98,7 @@ func number(field: string): bool =
   let t = field.strip
   if t.len == 0: return false
   try:
-    discard parseFloat(t)
+    discard toFloatGuarded(t)
     true
   except ValueError:
     false

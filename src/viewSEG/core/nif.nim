@@ -20,6 +20,7 @@
 ## place.
 
 import std/[strutils, unicode]
+from numbertext import toFloatGuarded
 
 const
   MaxNifBytes* = 4 shl 20 ## the largest document `parseNif` reads, in bytes
@@ -317,7 +318,7 @@ proc number(p: var Parser): NifNode =
   if t.contains({'.', 'e', 'E'}):
     var x = 0.0
     try:
-      x = parseFloat(t)
+      x = toFloatGuarded(t)
     except ValueError:
       p.fail("bad number " & t)
     if x != x or x == Inf or x == -Inf: p.fail("number out of range: " & t)

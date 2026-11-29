@@ -9,7 +9,8 @@
 ## (Enter, Tab or a click away), the panel's reader filters the samples it holds again off this thread, and
 ## the plot keeps what it drew until the new tile comes (`core/processing`).
 
-import std/[math, parseutils, strutils]
+import std/[math, strutils]
+from ../../core/numbertext import parseFloatGuarded
 import imguin/cimgui
 import ../../core/[editmarks, edits, state]
 import ../../view/theme
@@ -435,7 +436,7 @@ proc parseShift(text: string): tuple[ms: float64; ok: bool] =
   let s = text.strip
   if s.len == 0: return
   var v = 0.0
-  let n = parseutils.parseFloat(s, v)
+  let n = parseFloatGuarded(s, v)
   if n == s.len: (v, true) else: (0.0, false)
 
 proc drawTimeShift*(text: var array[32, char]; mixed: bool; n: int; dtMs: float64;

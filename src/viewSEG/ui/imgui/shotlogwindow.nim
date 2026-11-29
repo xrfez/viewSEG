@@ -5,6 +5,7 @@
 ## shows the row the plot is on.
 
 import std/[algorithm, math, options, os, strutils, tables]
+from ../../core/numbertext import toFloatGuarded
 import imguin/cimgui
 import parseSEG/survey/sps
 import ../../core/[destwatch, geometry, shotlayout, shotlog, shotlogsps, shotsort, state]
@@ -188,7 +189,7 @@ proc spsOptions(ui: ShotLogUi): tuple[ok: bool, opts: ShotSpsOptions] =
   var ok = true
   if typed.len > 0:
     try:
-      o.defaultLine = parseFloat(typed)
+      o.defaultLine = toFloatGuarded(typed)
     except ValueError:
       ok = false
   (ok, o)

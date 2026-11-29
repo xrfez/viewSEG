@@ -31,7 +31,8 @@
 ## holds a frame; the last batch sorts. It is kept by its caller, which makes a new one
 ## when the log, its revision or the sort changes.
 
-import std/[algorithm, options, parseutils, strutils]
+import std/[algorithm, options, strutils]
+from numbertext import parseFloatGuarded
 import shotlog
 
 type
@@ -131,9 +132,9 @@ proc readNumber(t: string; decimalComma: bool; v: var float64): bool =
     if digit and '_' notin t:
       if decimalComma and ',' in t:
         let u = t.replace(',', '.')
-        result = parseutils.parseFloat(u, v) == u.len
+        result = parseFloatGuarded(u, v) == u.len
       else:
-        result = parseutils.parseFloat(t, v) == t.len
+        result = parseFloatGuarded(t, v) == t.len
 
 func exactInt(t: string): string =
   ## A whole number `t` (already stripped, see `isWhole`) as its sign and its digits

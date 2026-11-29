@@ -17,6 +17,7 @@
 ## kept until the file or its keys change).
 
 import std/[algorithm, math, strutils]
+from numbertext import toFloatGuarded
 import parseSEG
 import processSEG/qc/geometry
 import components
@@ -186,12 +187,12 @@ func parseFind*(text: string): Find =
     parts = if cut > 0: @[t[0 ..< cut], t[cut + 1 .. ^1]] else: @[t]
   try:
     if parts.len == 1:
-      let x = parseFloat(parts[0].strip)
+      let x = toFloatGuarded(parts[0].strip)
       if abs(x) < Inf: # (not NaN, nor infinite)
         let slack = typedSlack(parts[0])
         result = Find(lo: x, hi: x, loSlack: slack, hiSlack: slack, valid: true)
     elif parts.len == 2:
-      let (a, b) = (parseFloat(parts[0].strip), parseFloat(parts[1].strip))
+      let (a, b) = (toFloatGuarded(parts[0].strip), toFloatGuarded(parts[1].strip))
       if abs(a) < Inf and abs(b) < Inf:
         let (sa, sb) = (typedSlack(parts[0]), typedSlack(parts[1]))
         result = if a <= b: Find(lo: a, loSlack: sa, hi: b, hiSlack: sb, valid: true)

@@ -4,6 +4,7 @@
 ## gain box shows.
 
 import std/[math, strutils]
+from ../core/numbertext import toFloatGuarded
 import ../core/panels
 
 type
@@ -133,6 +134,6 @@ func parseGainDb*(text: string): float64 =
     s = s[0 ..< s.len - 2].strip
   if s.len == 0: return NaN
   try:
-    parseFloat(s)
+    toFloatGuarded(s)
   except ValueError:
     NaN

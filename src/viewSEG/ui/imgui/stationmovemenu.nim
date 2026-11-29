@@ -5,7 +5,8 @@
 ## is read off the UI thread by `ckOwnPosition`, sent when the menu opens. A move is kept in
 ## the project and never written into a survey or seismic file.
 
-import std/[math, options, parseutils, sequtils, strutils]
+import std/[math, options, sequtils, strutils]
+from ../../core/numbertext import parseFloatGuarded
 import imguin/cimgui
 import parseSEG
 import ../../core/[join, state, stationindex, stationmoves]
@@ -52,7 +53,7 @@ proc parse(s: string): Option[float64] =
   ## The number `s` says (blanks around it allowed); none for anything else.
   let t = s.strip
   var v = 0.0
-  if t.len > 0 and parseutils.parseFloat(t, v) == t.len and v == v and abs(v) < Inf: some(v)
+  if t.len > 0 and parseFloatGuarded(t, v) == t.len and v == v and abs(v) < Inf: some(v)
   else: none(float64)
 
 proc forgetCommand*(m: StationMove): Command =

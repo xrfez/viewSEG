@@ -18,6 +18,7 @@
 ## `ckClosePlot` when one is closed.
 
 import std/[math, sets, strutils, tables]
+from ../../core/numbertext import toFloatGuarded
 import imguin/cimgui
 import ../../core/[colourmaps, explain, geometry, plotcursor, plotoptions, state, units,
   vibprofile]
@@ -179,7 +180,7 @@ proc limitBox(id: string; value: float64; width: float32; typed: var float64): b
     csize_t(heldBoxes[id].text.len), ImGui_InputTextFlags_CharsScientific.cint, nil, nil)
   heldBoxes[id].active = igIsItemActive()
   let got = $cast[cstring](addr heldBoxes[id].text[0])
-  typed = try: parseFloat(got.strip) except ValueError: NaN
+  typed = try: toFloatGuarded(got.strip) except ValueError: NaN
   igIsItemDeactivatedAfterEdit()
 
 proc drawReset(line: ControlLine; w: AnalysisWindow; name: string; marks: var Marks;

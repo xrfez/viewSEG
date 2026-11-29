@@ -18,7 +18,8 @@
 ## writes the log back with the same delimiter and the same header; an
 ## unedited log is the text that was parsed, byte for byte.
 
-import std/[hashes, math, options, parseutils, strutils, tables]
+import std/[hashes, math, options, strutils, tables]
+from numbertext import parseFloatGuarded
 import parseSEG
 
 const
@@ -886,7 +887,7 @@ func parseNum(s: openArray[char]; decimalComma = false): tuple[ok: bool; value: 
   if simple.ok: return simple
   var n = 0.0
   if not decimalComma:
-    let c = parseutils.parseFloat(s.toOpenArray(span.a, span.b - 1), n)
+    let c = parseFloatGuarded(s.toOpenArray(span.a, span.b - 1), n)
     if c == span.b - span.a and c > 0: (true, n) else: (false, NaN)
   else:
     var comma = false
@@ -895,7 +896,7 @@ func parseNum(s: openArray[char]; decimalComma = false): tuple[ok: bool; value: 
         comma = true
         break
     if not comma:
-      let c = parseutils.parseFloat(s.toOpenArray(span.a, span.b - 1), n)
+      let c = parseFloatGuarded(s.toOpenArray(span.a, span.b - 1), n)
       if c == span.b - span.a and c > 0: (true, n) else: (false, NaN)
     elif span.b - span.a <= 128:
       var buf: array[128, char]
@@ -903,11 +904,11 @@ func parseNum(s: openArray[char]; decimalComma = false): tuple[ok: bool; value: 
       for i in span.a ..< span.b:
         buf[k] = if s[i] == ',': '.' else: s[i]
         inc k
-      let c = parseutils.parseFloat(toOpenArray(buf, 0, k - 1), n)
+      let c = parseFloatGuarded(toOpenArray(buf, 0, k - 1), n)
       if c == k and c > 0: (true, n) else: (false, NaN)
     else:
       let t = dotDecimal(copySpan(s, span.a, span.b), true)
-      let c = parseutils.parseFloat(t, n)
+      let c = parseFloatGuarded(t, n)
       if c == t.len and c > 0: (true, n) else: (false, NaN)
 
 func isMissing(cell: openArray[char]; sentText: openArray[string];
@@ -2014,11 +2015,11 @@ proc sentinelLists(map: ShotLogMap): tuple[text: seq[string]; val: seq[float64]]
     if u.len > 0:
       result.text.add u.toLowerAscii
       var n = 0.0
-      if parseutils.parseFloat(u, n) == u.len:
+      if parseFloatGuarded(u, n) == u.len:
         result.val.add n
       elif map.decimalComma:
         let d = dotDecimal(u, true)
-        if parseutils.parseFloat(d, n) == d.len and d.len > 0:
+        if parseFloatGuarded(d, n) == d.len and d.len > 0:
           result.val.add n
 
 func timeColumn*(map: ShotLogMap): int =

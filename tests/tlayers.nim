@@ -12,6 +12,11 @@
 ## releases no longer ship. Seen to fail: with tests/tfilesystem.nim importing
 ## `re` again, `noRegexEngine` names it. With `proc main*` taken out of this
 ## file, `testsExportMain` named it.
+##
+## And no file under src/viewSEG but `core/numbertext.nim` calls the standard library's
+## `parseFloat` or `parseBiggestFloat` (they wrap a huge exponent). Seen to fail: with
+## `strutils.parseFloat` called again in `core/units.nim`, `floatsReadOnlyByNumbertext`
+## names it.
 
 import std/[os, sequtils, strutils]
 
@@ -94,6 +99,45 @@ proc ssvibUsers(file, text: string): seq[string] =
 proc projUsers(file, text: string): seq[string] =
   ## nimProjStatic: only `core/coords.nim` imports the coordinate library.
   libraryUsers("nimProjStatic", "core/coords.nim", file, text)
+
+proc codeOf(line: string): string =
+  ## `line` without a trailing comment: a `#` inside a string literal does not start one.
+  var inString = false
+  var i = 0
+  while i < line.len:
+    let c = line[i]
+    if inString:
+      if c == '\\':
+        inc i
+      elif c == '"':
+        inString = false
+    elif c == '"':
+      inString = true
+    elif c == '#':
+      return line.substr(0, i - 1)
+    inc i
+  line
+
+proc stdFloatCalls(file, text: string): seq[string] =
+  ## Each identifier in `text` that is the standard library's `parseFloat` or
+  ## `parseBiggestFloat` as Nim reads names (case after the first letter and underscores
+  ## do not matter; a comment excepted): they wrap a huge exponent, so
+  ## `core/numbertext.nim` is the one place that reads a float from text.
+  for raw in text.splitLines:
+    let line = codeOf(raw)
+    var at = 0
+    while at < line.len:
+      if line[at] in IdentStartChars:
+        var stop = at
+        while stop < line.len and line[stop] in IdentChars:
+          inc stop
+        let word = line.substr(at, stop - 1)
+        for name in ["parseFloat", "parseBiggestFloat"]:
+          if word[0] == name[0] and cmpIgnoreStyle(word, name) == 0:
+            result.add file & " calls " & name
+        at = stop
+      else:
+        inc at
 
 proc main*() =
 
@@ -193,6 +237,28 @@ proc main*() =
                 problems.add file.relativePath(srcDir) & " calls " & n
               at = text.find(n & sep, at + 1)
     doAssert problems.len == 0, "a library path proc is called:\n  " & problems.join("\n  ")
+
+  block floatsReadOnlyByNumbertext:
+    var problems: seq[string]
+    for file in walkDirRec(srcDir):
+      let rel = file.relativePath(srcDir).replace('\\', '/')
+      if file.endsWith(".nim") and rel != "core/numbertext.nim":
+        problems.add stdFloatCalls(rel, readFile(file))
+    doAssert problems.len == 0,
+      "read a float with core/numbertext, not the standard library:\n  " & problems.join("\n  ")
+
+  block floatCheckerCatchesViolations:
+    doAssert stdFloatCalls("x.nim", "let v = parseFloat(s)\n").len == 1
+    doAssert stdFloatCalls("x.nim", "if parseutils.parseFloat(s, v) == s.len:\n").len == 1
+    doAssert stdFloatCalls("x.nim", "n = s.parseBiggestFloat(v)\n").len == 1
+    doAssert stdFloatCalls("x.nim", "let v = parseFloatGuarded(s, x)\n").len == 0
+    doAssert stdFloatCalls("x.nim", "let v = toFloatGuarded(s)  # not parseFloat\n").len == 0
+    doAssert stdFloatCalls("x.nim", "let v = myparseFloat(s)\n").len == 0
+    doAssert stdFloatCalls("x.nim", "let v = parsefloat(s)\n").len == 1
+    doAssert stdFloatCalls("x.nim", "let v = parse_float(s)\n").len == 1
+    doAssert stdFloatCalls("x.nim", "let v = strutils.parseFLOAT(s)\n").len == 1
+    doAssert stdFloatCalls("x.nim", "let v = ParseFloat(s)\n").len == 0 # the first letter counts
+    doAssert stdFloatCalls("x.nim", "let v = \"#\" & parseFloat(s)\n").len == 1
 
   block noRegexEngine:
     var problems: seq[string]

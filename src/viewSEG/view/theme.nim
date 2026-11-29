@@ -29,6 +29,7 @@
 ## greyscale density map stays neutral whatever the theme.
 
 import std/[algorithm, math, os, parseutils, strutils, times]
+from ../core/numbertext import parseFloatGuarded
 when defined(posix):
   from std/posix import Stat, stat, S_ISREG
 import ../core/geometry
@@ -795,7 +796,7 @@ func parseValue(text: string; v: var Value): string =
   else:
     v = Value(kind: vkNumber)
     let clean = s.replace("_", "")
-    if parseFloat(clean, v.num) != clean.len or clean.len == 0:
+    if parseFloatGuarded(clean, v.num) != clean.len or clean.len == 0:
       result = "not a value: " & s
 
 func entries(text: string; messages: var seq[string]; where: string): seq[Entry] =
