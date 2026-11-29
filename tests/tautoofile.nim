@@ -19,7 +19,7 @@
 ## - another import while the O job runs: that job stops, and the project ends with the new
 ##   import and its own O file; a made O file loaded while the survey is read from
 ##   `survey.bin` waits for that read (never cancels it); a new X takes the old O file off the
-##   map at once;
+##   map at once, also when none is made (a read-only project, an agent's import);
 ## - an O file that cannot be made is said once an import (not again at a keep or an open in
 ##   the same run); a made file whose load fails does not stop the next one;
 ## - a close, or another project opened, while the job writes or waits: nothing is written
@@ -32,8 +32,9 @@
 ## project"; with the link check of the sweep left out, "the user's files behind the link
 ## changed"; with the new import not stopping the O job, "the second import is lost"; with the
 ## keep of the made O not waiting, "the read was cancelled"; with the old O left on the map,
-## "the O file of one.x is still on the map"; with the failure not remembered, "said 2
-## times"; with the failed load not let go of, "the O file is not made again".
+## "the O file of one.x is still on the map" (on the read-only map, when none is made); with
+## the failure not remembered, "said 2 times"; with the failed load not let go of, "the O file
+## is not made again".
 
 import std/[algorithm, os, sequtils, strutils, tables]
 import parseSEG
@@ -408,6 +409,41 @@ proc main*() =
       doAssert st.settle(st.kept(4) and "two.ops" in copies(job) and st.layerWith(true)),
         $copies(job)
       st.flushFiles()
+      st.shutdown()
+
+  block new_x_and_no_o_made_takes_the_old_o_off_the_map:
+    withFixtures fx:
+      let one = fx.surveySpsIn("one", "", "")
+      let two = fx.surveySpsIn("two", "", "")
+      let job = fx.dir / "Job 9"
+      var st = initAppState()
+      st.openProject(fx, job)
+      st.importAll(sps(one.s, one.r, one.x))
+      doAssert st.settle(st.kept(4) and st.layerWith(true))
+      st.flushFiles()
+      # a second program has the project read-only: its import of another X makes none
+      var ro = initAppState()
+      ro.rememberFilesIn(fx.dir / "config2")
+      ro.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert ro.settle(ro.inProject and ro.project.readOnly and
+        ro.project.survey == srLoaded and ro.layerWith(true) and ro.jobs.active.len == 0)
+      ro.importAll(sps(two.x))
+      doAssert ro.said("No O file is made (the project is read-only)")
+      doAssert not ro.layerWith(true), "the O file of one.x is still on the read-only map"
+      ro.shutdown()
+      # an agent's import of another X
+      let before = st.joinReport.serial
+      st.apply Command(kind: ckJoin, origin: coAgent, joinFile: NoSession,
+        joinFiles: sps(two.x), joinUnits: JoinUnits(survey: suMetres))
+      doAssert st.settle(st.joinReport.serial > before and not st.importing and
+        st.jobs.active.len == 0)
+      doAssert st.said("No O file is made (an agent's import writes no file)")
+      doAssert not st.layerWith(true), "the O file of one.x is still on the map"
+      # no project open: the made O file left with it
+      st.apply Command(kind: ckCloseProject)
+      doAssert st.settle(not st.inProject and st.jobs.active.len == 0)
+      st.importAll(sps(one.s, one.r, one.x))
+      doAssert st.said("No O file is made (no project is open)") and not st.layerWith(true)
       st.shutdown()
 
   block failure_said_once_an_import:

@@ -9286,8 +9286,9 @@ proc planO(state: AppState; j: Joining): AutoOPlan =
 
 proc makeO(state: var AppState; plan: AutoOPlan) =
   ## Starts the job that makes the O file of `plan` (`autoOWork`); its end loads the file and
-  ## the project keeps it (`finishAutoO`); the O file made before is off the map at once. With
-  ## no project to keep it in, none is made.
+  ## the project keeps it (`finishAutoO`). The O file made before is off the map at once, also
+  ## when none is made (no project to keep it in, read-only, an agent's import).
+  state.dropMadeLayers()
   if plan.staging.len == 0:
     let said = "No O file is made (" & plan.why & "): receiver gathers and the receiver-side " &
       "reports take the receivers' shots from the X records."
@@ -9295,7 +9296,6 @@ proc makeO(state: var AppState; plan: AutoOPlan) =
     state.oPath = ""
     state.log.add(sevInfo, "O file", said)
     return
-  state.dropMadeLayers()
   state.autoSink = AutoOSink(sources: plan.sources, targets: @[plan.staging])
   state.autoPlan = plan
   state.oOutcome = ""
