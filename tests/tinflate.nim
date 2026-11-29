@@ -12,6 +12,15 @@
 ## checksum, a stream decoding to 100 MB into a 1 KB buffer (refused with no
 ## allocation), and many thousands of random and damaged streams.
 ##
+## A differential test sets the decoder against `utils/inflateref`, a frozen copy of the
+## byte-at-a-time decoder: streams of every block type over random, repetitive, text-like
+## and long-run data, then damaged, cut and random streams, into buffers smaller, equal
+## and larger than the true size and filled with a pattern, as zlib and as raw deflate,
+## input and output in allocations of exactly their size (the address sanitizer task
+## then sees a read or write past either).
+## Status, both counts and every byte of the buffer (and of the guard behind it) must be
+## equal. `-d:inflateDiffInputs=N` runs N inputs (the suite runs a few seconds' worth).
+##
 ## Seen to fail: with the over-subscription test in `build` taken out, the
 ## three sets of ones were taken ("over-subscribed code lengths: isOk");
 ## with the end of `inflateCodes` allowing a match past `dst.len`, "the bomb
@@ -21,6 +30,7 @@
 import std/[sequtils, times]
 import viewSEG/core/inflate
 import utils/deflatewrite
+from utils/inflateref import nil
 
 const Guard = 64
 
@@ -102,6 +112,136 @@ proc litLens(special: openArray[(int, int)]; n = 259): seq[int] =
   result = newSeq[int](n)
   for (s, l) in special:
     result[s] = l
+
+const DiffInputs {.intdefine: "inflateDiffInputs".} = 4_000
+
+proc skewed(rng: var Lcg): int =
+  ## A byte value with a few common and many rare ones, so that Huffman codes grow
+  ## past the first-level table.
+  var v = rng.next() mod 256
+  while rng.next() mod 3 != 0 and v > 1:
+    v = v div 2
+  result = (v + 3 * (rng.next() mod 2)) and 255
+
+proc makeTokens(rng: var Lcg; data: var seq[byte]; count, style: int): seq[Token] =
+  ## `count` tokens of literals and valid matches against `data` (which grows), in a
+  ## style: 0 random bytes, 1 skewed bytes, 2 text-like, 3 long runs and long matches.
+  for _ in 0 ..< count:
+    let pick = rng.next() mod 100
+    let wantMatch = data.len > 0 and
+      pick < [30, 45, 60, 85][style]
+    if wantMatch:
+      var d = 1
+      case rng.next() mod 4
+      of 0: d = 1 + rng.next() mod min(data.len, 8)
+      of 1: d = 1 + rng.next() mod min(data.len, 64)
+      of 2: d = 1 + rng.next() mod min(data.len, 1024)
+      else: d = 1 + rng.next() mod min(data.len, 32768)
+      var n = 3 + rng.next() mod 12
+      case rng.next() mod 6
+      of 0: n = 3 + rng.next() mod 256
+      of 1: n = 258
+      of 2: n = 8 + rng.next() mod 20
+      else: discard
+      if style == 3 and rng.next() mod 2 == 0:
+        n = 258
+      result.add Token(value: n, dist: d)
+      for _ in 0 ..< n:
+        data.add data[data.len - d]
+    else:
+      var b = 0
+      case style
+      of 0: b = rng.next() mod 256
+      of 1: b = skewed(rng)
+      of 2: b = (if rng.next() mod 6 == 0: 10 else: 97 + rng.next() mod 12)
+      else: b = (if rng.next() mod 20 == 0: rng.next() mod 256 else: 0)
+      result.add Token(value: b)
+      data.add b.byte
+
+proc makeStream(rng: var Lcg; data: var seq[byte]): seq[byte] =
+  ## A raw deflate stream of one to five blocks of mixed types, and the data it gives.
+  data = @[]
+  var w = BitWriter()
+  let blocks = 1 + rng.next() mod 5
+  let big = rng.next() mod 40 == 0
+  for k in 0 ..< blocks:
+    let final = k == blocks - 1
+    case rng.next() mod 4
+    of 0:
+      let n = rng.next() mod 300
+      let chunk = randomBytes(n, uint64(rng.next()), 1 + rng.next() mod 256)
+      w.putStored(chunk, final)
+      data.add chunk
+    of 1:
+      w.putFixed(makeTokens(rng, data, rng.next() mod (if big: 4000 else: 300),
+        rng.next() mod 4), final)
+    else:
+      w.putDynamic(makeTokens(rng, data, 1 + rng.next() mod (if big: 12000 else: 700),
+        rng.next() mod 4), final)
+  result = w.finish()
+
+proc filled(size, seed: int; guard: int): seq[byte] =
+  ## `newSeq` allocates exactly `size + guard` bytes (no spare capacity), so that the
+  ## address sanitizer sees a read or write one byte past it when `guard` is 0.
+  result = newSeq[byte](size + guard)
+  for i in 0 ..< result.len:
+    result[i] = byte((i * 131 + seed) and 0xFF)
+
+proc sameResults(z: openArray[byte]; size, seed: int; raw: bool): InflateStatus =
+  ## Both decoders on `z` into buffers of `size` (a third of the time with `Guard`
+  ## bytes behind them, otherwise exactly `size`), the same pattern in each:
+  ## everything must come out equal. The input is copied into an allocation of exactly
+  ## its length first, so that a read past it is not hidden by spare capacity.
+  var zs = newSeq[byte](z.len)
+  for i in 0 ..< z.len:
+    zs[i] = z[i]
+  let guard = if seed mod 3 == 0: Guard else: 0
+  var a = filled(size, seed, guard)
+  var b = filled(size, seed, guard)
+  let ra = if raw: inflateRawInto(zs, a.toOpenArray(0, size - 1))
+    else: inflateInto(zs, a.toOpenArray(0, size - 1))
+  let rb = if raw: inflateref.inflateRawInto(zs, b.toOpenArray(0, size - 1))
+    else: inflateref.inflateInto(zs, b.toOpenArray(0, size - 1))
+  doAssert ord(ra.status) == ord(rb.status) and ra.written == rb.written and
+    ra.used == rb.used, "raw " & $raw & " size " & $size & ": " & $ra & " against " & $rb
+  doAssert a == b, "raw " & $raw & " size " & $size & " status " & $ra.status &
+    " written " & $ra.written & ": the buffers differ"
+  result = ra.status
+
+proc differential(inputs: int): int =
+  ## Runs `inputs` comparisons; returns how many different statuses were seen.
+  var rng = Lcg(s: 20261129)
+  var seen: set[InflateStatus]
+  var done = 0
+  while done < inputs:
+    var data: seq[byte]
+    let raw = makeStream(rng, data)
+    let z = zlibWrap(raw, data)
+    for variant in 0 ..< 12:
+      var s = (if variant mod 3 == 0: raw else: z)
+      let asRaw = variant mod 3 == 0
+      case variant mod 6
+      of 0, 1: discard
+      of 2, 3:
+        for _ in 0 ..< 1 + rng.next() mod 3:
+          if rng.next() mod 2 == 0:
+            s[rng.next() mod s.len] = byte(rng.next())
+          else:
+            s[rng.next() mod s.len] = s[rng.next() mod s.len] xor byte(1 shl (rng.next() mod 8))
+      of 4:
+        s.setLen(rng.next() mod (s.len + 1))
+      else:
+        if rng.next() mod 3 == 0:
+          s = (if asRaw: @[] else: @[0x78'u8, 0x9C]) & randomBytes(rng.next() mod 400,
+            uint64(rng.next()), 256)
+        else:
+          s.add randomBytes(1 + rng.next() mod 8, uint64(rng.next()), 256)
+      let n = data.len
+      for size in [n, n - 1, n + 1, n + 300, rng.next() mod (2 * n + 2), n div 2, 0]:
+        if size >= 0:
+          seen.incl sameResults(s, size, rng.next() and 0xFF, asRaw)
+          inc done
+  result = seen.card
 
 proc main*() =
   block adler:
@@ -413,6 +553,12 @@ proc main*() =
       doAssert g, "wrote past the buffer"
       doAssert r.written <= data.len and r.used <= z.len
     doAssert seen.card >= 4, $seen
+  block differential_against_the_reference:
+    let t0 = cpuTime()
+    let kinds = differential(DiffInputs)
+    doAssert kinds >= 6, "only " & $kinds & " statuses seen"
+    when DiffInputs > 100_000:
+      echo "differential: ", DiffInputs, " inputs, ", cpuTime() - t0, " s"
   echo "tinflate: ok"
 
 when isMainModule:
