@@ -26,6 +26,11 @@ when defined(amd64) and not defined(baselineCpu) and not mingwGcc:
 
 const baseTarget = when defined(amd64): " --passC:-march=x86-64 " else: " "
 
+# nimProjStatic (coordinate transformations) uses the SQLite this program
+# compiles itself (src/viewSEG/core/store/sqlite.nim) instead of bringing a
+# second copy; core/coords.nim imports store/db so the link always has it.
+switch("define", "nimProjStaticExternalSqlite")
+
 # ------------------------------------------------------------- GUI stack --
 # imguin compiles only the Dear ImGui add-ons that are defined.
 switch("define", "ImPlot")
