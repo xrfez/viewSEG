@@ -15,6 +15,8 @@
 ##   fall on one another.
 ## - Zoomed in as far as the map goes, the mark is the same size on the
 ##   screen.
+## - A project rule that kills another receiver's trace marks it at once, with the killed
+##   filter alone on (nothing else the marks follow changes).
 ## - With every trace of the shot killed, each receiver is one mark, though
 ##   each trace is marked at its file's own position and its survey
 ##   station's, one place: the glyphs are merged by place before they go to
@@ -24,13 +26,15 @@
 ## than the stations' where they crowd), "dead in the headers: N pixels of
 ## its mark round (1, 2) at the farthest zoom" (0); with a glyph uploaded
 ## for each place marked, as at first, "a mark a receiver" found 124 glyphs
-## for 124 places.
+## for 124 places; with the marks not following the rules' revision, "the rule's kill is
+## not marked: 2 places, 2 before".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves map-flags-*.png there.
 
 import std/[math, monotimes, options, os, strutils]
-import viewSEG/core/[edits, geometry, state]
+import parseSEG
+import viewSEG/core/[edits, geometry, state, tracerules]
 import viewSEG/ui/imgui/app
 import viewSEG/view/[maplayers, theme]
 import utils/[fixtures, waiting]
@@ -140,6 +144,24 @@ proc runMain() =
           filterInk(f.theme, mfDead, ink.background))
         doAssert n >= 20, "zoomed in: " & $n & " pixels of the dead mark"
         f.shot("map-flags-near.png"))
+    var placesBefore = 0
+    step("the killed filter alone", proc (f: FrameInfo) =
+      var s = f.core.settings
+      s.map.filters = {mfKilled}
+      f.apply(Command(kind: ckSettings, settings: s)), proc (f: FrameInfo): bool =
+      result = wait > 6 and f.core.jobs.active.len == 0
+      if result: placesBefore = f.mapWindow.mapMarkCounts(mfKilled)[0])
+    step("a project rule kills another receiver's trace: it is marked", proc (f: FrameInfo) =
+      let k = f.core.sessions[0].filePtr[].traceKeys(5)
+      doAssert k.time == k.time and k.rcvPoint == k.rcvPoint, "no station or time: " & $k
+      f.apply(Command(kind: ckTraceRule, ruleLine: k.rcvLine, rulePoint: k.rcvPoint,
+        ruleIndex: k.rcvIndex, ruleComponent: int(k.component), ruleKind: rkKilled,
+        ruleOn: true, ruleFrom: k.time)), proc (f: FrameInfo): bool =
+      result = f.core.filterHits[mfKilled].count == 2 and wait > 6
+      if result:
+        let places = f.mapWindow.mapMarkCounts(mfKilled)[0]
+        doAssert places > placesBefore, "the rule's kill is not marked: " & $places &
+          " places, " & $placesBefore & " before")
     step("every trace killed: a mark a receiver", proc (f: FrameInfo) =
       var all: seq[int]
       for i in 1 .. 3 * 21: all.add f.core.sessions[0].base + i # (trace 0: the time break)
