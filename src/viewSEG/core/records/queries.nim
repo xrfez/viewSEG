@@ -19,7 +19,7 @@
 
 import std/[math, options, sets, times]
 import ../store/db
-import ../[edits, filememory, identity, recordingkind, traceorder, treatas]
+import ../[edits, filememory, identity, nif, recordingkind, traceorder, treatas]
 
 type
   ContentId* = distinct int64 ## the compact key of one file content
@@ -745,10 +745,20 @@ proc toEditsRow*(ed: EditLists; changedAt: int64): EditsRow =
     filtered: ed.filters.len, shifted: ed.shifts.len, aux: ed.auxMarks.len,
     allReversed: ed.allReversed, lists: editPartsText(ed))
 
+proc readLists*(text: string; problems: var seq[string]; upTo: int;
+    outside: var int): EditLists =
+  ## The edits of a row's `lists` (`readEditParts`); text that is not NIF, or holds no
+  ## `editParts` node (another program's, a later version's), is a problem, never an
+  ## exception: a row comes from another program and is read on the UI thread.
+  try:
+    result = readEditParts(text, problems, upTo, outside)
+  except NifError as e:
+    problems.add e.msg
+
 proc toEditLists*(row: EditsRow; problems: var seq[string]; upTo: int;
     outside: var int): EditLists =
-  ## The edits a row holds (`readEditParts`).
-  readEditParts(row.lists, problems, upTo, outside)
+  ## The edits a row holds (`readLists`).
+  readLists(row.lists, problems, upTo, outside)
 
 type JoinOutcome* = object
   ## What `joinContents` came to.
@@ -770,8 +780,8 @@ proc joinContents*(db: Database; ch: ChangeSeq; dup, keep: ContentId; now: int64
   if a.isSome:
     var outside = 0
     let before = problems.len
-    let la = readEditParts(a.get.lists, problems, high(int), outside)
-    let lb = if b.isSome: readEditParts(b.get.lists, problems, high(int), outside)
+    let la = readLists(a.get.lists, problems, high(int), outside)
+    let lb = if b.isSome: readLists(b.get.lists, problems, high(int), outside)
              else: EditLists()
     if problems.len > before:
       return

@@ -4,7 +4,9 @@
 ## `meta` table says which kind a file is.
 ##
 ## All tables are STRICT. Times are INTEGER Unix nanoseconds; the hashes are uint64
-## stored by their bit pattern in an INTEGER (`cast[int64]`). A shipped step is never
+## stored by their bit pattern in an INTEGER (`cast[int64]`). A content's and an edit set's
+## id is never given again (AUTOINCREMENT): a program still bound to a content another one
+## removed finds it gone, never another file's. A shipped step is never
 ## edited: a later step adds to it, and new columns are nullable.
 
 const
@@ -18,7 +20,7 @@ CREATE TABLE meta(key TEXT PRIMARY KEY, int INTEGER, text TEXT) STRICT, WITHOUT 
 INSERT INTO meta(key, int) VALUES('changeSeq', 0);
 
 CREATE TABLE content(
-  id INTEGER PRIMARY KEY,
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
   size INTEGER NOT NULL,
   quick INTEGER NOT NULL,
   full INTEGER,
@@ -60,7 +62,7 @@ CREATE TABLE treat(
   changed_at INTEGER NOT NULL) STRICT;
 
 CREATE TABLE apart(
-  id INTEGER PRIMARY KEY, path TEXT NOT NULL, name TEXT NOT NULL,
+  id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL, name TEXT NOT NULL,
   size INTEGER NOT NULL, quick INTEGER, modified INTEGER NOT NULL,
   made_at INTEGER NOT NULL, why TEXT NOT NULL,
   lists TEXT NOT NULL) STRICT;

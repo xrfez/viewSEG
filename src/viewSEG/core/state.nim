@@ -6366,7 +6366,7 @@ proc offer(state: var AppState; i: int; unconfirmed: seq[ContentRow] = @[]) =
   for o in r.offers:
     var problems: seq[string] = @[]
     var outside = 0
-    let l = readEditParts(o.lists, problems, high(int), outside)
+    let l = readLists(o.lists, problems, high(int), outside)
     if not l.isEmpty:
       list.add FileRecord(doc: (if o.kind == okApart: apartKey(o.apartId)
         else: recordKey(o.contentId)), name: o.name, path: r.path,
