@@ -312,7 +312,8 @@ proc openStore(w: var Worker; q: Queued) =
   w.status(s)
   let isNew = try: not fs.fileExists(s.path) or fs.getFileSize(s.path) == 0
     except OSError: true
-  if isNew and q.req.mode == dmReadWrite and s.path.parentDir.len > 0:
+  if isNew and q.req.mode == dmReadWrite and q.req.storeKind == skUser and
+      s.path.parentDir.len > 0:
     try:
       fs.createDir(s.path.parentDir) # (its folder: `records/` of the configuration)
     except OSError, IOError:
@@ -745,8 +746,8 @@ func isNone*(x: StoreLink): bool {.inline.} =
   x.p == nil
 
 proc openStore*(x: StoreThread; path: string; kind: StoreKind; mode = dmReadWrite): StoreId =
-  ## Starts opening the database at `path` (made when it is not there, read-write, with its
-  ## folder),
+  ## Starts opening the database at `path` (made when it is not there, read-write; the
+  ## program's own, `skUser`, with its folder),
   ## and names it at once: requests for it may follow, and are served after the open.
   ## The state comes through the inbox (`mkRecordsState`). `NoStore` once stopped.
   if x.p == nil:
