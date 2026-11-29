@@ -583,6 +583,7 @@ proc writeProject(d: ProjectDoc; moves: StationMoves; rules: TraceRules): NifWri
   var w = initNifWriter(breakDepth = 2)
   w.open "project"
   w.value("version", int64(ProjectVersion))
+  if d.id.len > 0: w.value("id", d.id)
   w.value("name", d.name)
   if d.created != Time(): w.value("created", timeText(d.created))
   w.open "data"
@@ -2001,6 +2002,11 @@ proc readProject*(doc: openArray[NifNode]; name: string; problems: var seq[strin
         var v = 0'i64
         r.integer(c, v)
         result.version = int(clamp(v, 0, high(int32)))
+      of "id":
+        var s = ""
+        r.text(c, s)
+        if s.len == 32 and s.allCharsInSet({'0' .. '9', 'a' .. 'f'}): result.id = s
+        else: r.problem(c, "(id) needs 32 lower-case hexadecimal digits")
       of "name": r.text(c, result.name)
       of "created": r.time(c, result.created)
       of "data": r.folders(c, result)

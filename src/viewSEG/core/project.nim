@@ -137,6 +137,7 @@ type
   ProjectDoc* = object
     ## What the project document holds.
     version*: int = ProjectVersion ## as read: a later version's is opened read-only
+    id*: string ## 32 lower-case hexadecimal characters, made with the project; "" when the document has none
     name*: string
     created*: Time
     data*: seq[ProjectPath]        ## the data folders, the first listed when the project opens
