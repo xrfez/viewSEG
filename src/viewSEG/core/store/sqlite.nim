@@ -71,6 +71,7 @@ proc sqlite3_busy_timeout*(db: Sqlite3, ms: cint): cint
 proc sqlite3_db_config*(db: Sqlite3, op: cint): cint {.varargs.}
 proc sqlite3_changes64*(db: Sqlite3): int64
 proc sqlite3_last_insert_rowid*(db: Sqlite3): int64
+proc sqlite3_db_readonly*(db: Sqlite3, name: cstring): cint
 proc sqlite3_db_handle*(st: Stmt): Sqlite3
 proc sqlite3_prepare_v2*(db: Sqlite3, sql: cstring, n: cint, st: ptr Stmt,
   tail: ptr cstring): cint
@@ -86,6 +87,7 @@ proc sqlite3_bind_blob*(st: Stmt, i: cint, p: pointer, n: cint, d: pointer): cin
 proc sqlite3_bind_zeroblob*(st: Stmt, i: cint, n: cint): cint
 proc sqlite3_bind_null*(st: Stmt, i: cint): cint
 proc sqlite3_column_count*(st: Stmt): cint
+proc sqlite3_data_count*(st: Stmt): cint
 proc sqlite3_column_type*(st: Stmt, i: cint): cint
 proc sqlite3_column_bytes*(st: Stmt, i: cint): cint
 proc sqlite3_column_int64*(st: Stmt, i: cint): int64

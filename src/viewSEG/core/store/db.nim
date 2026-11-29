@@ -148,7 +148,15 @@ proc live(s: Statement): Stmt =
 
 proc index(i: int): cint =
   if i < 0 or i > 32766:
-    raise storeError(0, "no such parameter or column: " & $i)
+    raise storeError(0, "no such parameter: " & $i)
+  result = cint(i)
+
+proc column(s: Statement; i: int): cint =
+  ## The index `i` of a column of the current row; raises when there is no current
+  ## row (before `step`, after it returned false) or the row has no such column.
+  let h = s.live
+  if i < 0 or i >= int(sqlite3_data_count(h)):
+    raise storeError(0, "no row or no such column: " & $i)
   result = cint(i)
 
 proc bindInt*(s: Statement; i: int; v: int64) =
@@ -199,33 +207,54 @@ proc columnCount*(s: Statement): int =
   int(sqlite3_column_count(s.live))
 
 proc columnKind*(s: Statement; i: int): ColumnKind =
-  case sqlite3_column_type(s.live, index(i))
+  ## Reading a column of a statement with no current row, or past its last column,
+  ## raises `StoreError` (as every `column...` proc does).
+  case sqlite3_column_type(s.live, s.column(i))
   of SQLITE_INTEGER: ckInt
   of SQLITE_FLOAT: ckFloat
   of SQLITE_TEXT: ckText
   of SQLITE_BLOB: ckBlob
   else: ckNull
 
+proc columnIsNull*(s: Statement; i: int): bool =
+  sqlite3_column_type(s.live, s.column(i)) == SQLITE_NULL
+
 proc columnInt*(s: Statement; i: int): int64 =
-  sqlite3_column_int64(s.live, index(i))
+  ## Raises `StoreError` on NULL: a NULL is not a number, and 0 would hide it. Test
+  ## `columnIsNull` first where NULL is allowed.
+  let h = s.live
+  let c = s.column(i)
+  if sqlite3_column_type(h, c) == SQLITE_NULL:
+    raise storeError(0, "column " & $i & " is NULL, not an integer")
+  result = sqlite3_column_int64(h, c)
 
 proc columnFloat*(s: Statement; i: int): float64 =
-  sqlite3_column_double(s.live, index(i))
+  ## NaN and NULL are the same thing for a float column: SQLite stores a NaN as NULL,
+  ## so NULL reads back as NaN (never as 0.0).
+  let h = s.live
+  let c = s.column(i)
+  if sqlite3_column_type(h, c) == SQLITE_NULL:
+    result = NaN
+  else:
+    result = sqlite3_column_double(h, c)
 
 proc columnText*(s: Statement; i: int): string =
   ## The text of the column, copied (it may hold NUL bytes). NULL reads as "".
   let h = s.live
-  let p = sqlite3_column_text(h, index(i)) # first: the length is that of the text
-  let n = int(sqlite3_column_bytes(h, index(i)))
+  let c = s.column(i)
+  let p = sqlite3_column_text(h, c) # first: the length is that of the text
+  let n = int(sqlite3_column_bytes(h, c))
   result = newString(n)
   if n > 0 and p != nil:
     copyMem(addr result[0], p, n)
 
 proc columnBlob*(s: Statement; i: int): seq[byte] =
-  ## The bytes of the column, copied. NULL and an empty blob read as empty.
+  ## The bytes of the column, copied. NULL and an empty blob read as empty (use
+  ## `columnIsNull` to tell them apart).
   let h = s.live
-  let p = sqlite3_column_blob(h, index(i))
-  let n = int(sqlite3_column_bytes(h, index(i)))
+  let c = s.column(i)
+  let p = sqlite3_column_blob(h, c)
+  let n = int(sqlite3_column_bytes(h, c))
   result = newSeq[byte](n)
   if n > 0 and p != nil:
     copyMem(addr result[0], p, n)
@@ -236,8 +265,9 @@ template withColumnBlob*(s: Statement; i: int; name, body: untyped) =
   ## the statement steps, resets or is read as another type.
   block:
     let h = s.live
-    let p = sqlite3_column_blob(h, index(i))
-    let n = int(sqlite3_column_bytes(h, index(i)))
+    let c = s.column(i)
+    let p = sqlite3_column_blob(h, c)
+    let n = int(sqlite3_column_bytes(h, c))
     let view = cast[ptr UncheckedArray[byte]](p)
     template name(): untyped {.inject.} =
       toOpenArray(view, 0, n - 1)

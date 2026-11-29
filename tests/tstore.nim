@@ -16,7 +16,7 @@
 ## left at 0, "busy: the wait was not made"; with the empty case of `bindBlob`
 ## removed, the empty blob is read from nothing (an index error).
 
-import std/[atomics, os, strutils, times]
+import std/[atomics, math, os, strutils, times]
 import viewSEG/core/store/[db, sqlite]
 
 const
@@ -115,6 +115,8 @@ proc main*() =
       doAssert sel.columnText(2) == "grüße ✓"
       doAssert sel.step()
       doAssert sel.columnKind(1) == ckNull, "NaN is stored as NULL"
+      doAssert sel.columnIsNull(1)
+      doAssert isNaN(sel.columnFloat(1)), "null: a NULL float read back as a number"
       doAssert not sel.step()
       sel.reset()
       ins.reset()
@@ -128,6 +130,28 @@ proc main*() =
       doAssert nulls.step()
       doAssert nulls.columnKind(0) == ckNull and nulls.columnKind(1) == ckNull
       doAssert nulls.columnText(1) == "" and nulls.columnBlob(2).len == 0
+      doAssert nulls.columnIsNull(0)
+      doAssert raisesStore(proc () = discard nulls.columnInt(0)) != nil,
+        "null: a NULL integer read back as 0"
+      doAssert isNaN(nulls.columnFloat(0))
+
+    block no_row:
+      let d = open(dir / "norow.db", AppId, Steps)
+      let s = d.prepare("SELECT 42, 'x'")
+      doAssert raisesStore(proc () = discard s.columnInt(0)) != nil,
+        "no_row: read before the first step"
+      doAssert raisesStore(proc () = discard s.columnKind(0)) != nil
+      doAssert s.step()
+      doAssert s.columnInt(0) == 42 and s.columnText(1) == "x"
+      let past = raisesStore(proc () = discard s.columnInt(2))
+      doAssert past != nil and "no row or no such column: 2" in past.msg,
+        "no_row: a column past the last"
+      doAssert raisesStore(proc () = discard s.columnText(7)) != nil
+      doAssert raisesStore(proc () = discard s.columnBlob(2)) != nil
+      doAssert raisesStore(proc () = discard s.columnFloat(-1)) != nil
+      doAssert not s.step()
+      doAssert raisesStore(proc () = discard s.columnInt(0)) != nil,
+        "no_row: read after the last row"
 
     block bad_input:
       let d = open(dir / "bad.db", AppId, Steps)
