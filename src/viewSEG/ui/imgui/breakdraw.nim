@@ -23,7 +23,10 @@ const
 func mix(c: Rgba; a: float32): Rgba =
   Rgba(r: c.r, g: c.g, b: c.b, a: uint8(clamp(a, 0, 1) * 255))
 
-proc vec(v: Vec2): ImVec2_c {.inline.} = ImVec2_c(x: v.x, y: v.y)
+proc onTime(v: Vec2; time: ScreenAxis): ImVec2_c {.inline.} =
+  ## `v` for `AddLine`, which draws a line half a pixel late (it adds 0.5 to both ends): moved
+  ## half a pixel back along the time axis `time`, so a bar is centred on its time.
+  if time == saX: ImVec2_c(x: v.x - 0.5, y: v.y) else: ImVec2_c(x: v.x, y: v.y - 0.5)
 
 proc drawBreakMarks*(g: BreakGeometry; ink: PlotInk; d: DisplaySettings; marks: var Marks) =
   ## The marks of `g` in the current plot's clip rectangle: the halo under
@@ -32,6 +35,7 @@ proc drawBreakMarks*(g: BreakGeometry; ink: PlotInk; d: DisplaySettings; marks: 
   if g.marks.len == 0: return
   let size = d.breakSize
   let dl = igGetWindowDrawList()
+  let time = d.turn.along[axTime]
   let u = max(1'f32, igGetFontSize() / 15)
   ImPlot_PushPlotClipRect(0)
   let halo = mix(ink.background, 0.85)
@@ -50,9 +54,11 @@ proc drawBreakMarks*(g: BreakGeometry; ink: PlotInk; d: DisplaySettings; marks: 
         of bmModel: 1'f32
       if pass == 0:
         if mk.kind != bmLink:
-          ImDrawList_AddLine(dl, vec(mk.a), vec(mk.b), u32(halo), thick + 2.4 * u)
+          ImDrawList_AddLine(dl, mk.a.onTime(time), mk.b.onTime(time), u32(halo),
+            thick + 2.4 * u)
       else:
-        ImDrawList_AddLine(dl, vec(mk.a), vec(mk.b), u32(mix(colour, shade)), thick)
+        ImDrawList_AddLine(dl, mk.a.onTime(time), mk.b.onTime(time), u32(mix(colour, shade)),
+          thick)
         if not g.lines and drawn < MarkedBars:
           let (lo, hi) = (ImVec2_c(x: min(mk.a.x, mk.b.x) - 1, y: min(mk.a.y, mk.b.y) - 1),
             ImVec2_c(x: max(mk.a.x, mk.b.x) + 1, y: max(mk.a.y, mk.b.y) + 1))
