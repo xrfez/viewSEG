@@ -296,6 +296,60 @@ proc writeFilter(w: var NifWriter; e: FilterEntry) =
     w.close
   w.close
 
+proc writeListParts(w: var NifWriter; ed: EditLists) =
+  ## The killed, reversed, excluded and allReversed nodes.
+  for edit in [teKilled, teReversed, teExcluded]:
+    if ed.lists[edit].len > 0:
+      w.open $edit
+      w.add runsText(ed.lists[edit])
+      w.close
+  if ed.allReversed:
+    w.open "allReversed"
+    w.add true
+    w.close
+
+proc writeRichParts(w: var NifWriter; ed: EditLists) =
+  ## The filtered, shifted and auxMarks nodes.
+  if ed.filters.len > 0:
+    w.open "filtered"
+    for e in ed.filters: w.writeFilter e
+    w.close
+  if ed.shifts.len > 0:
+    w.open "shifted"
+    for e in ed.shifts:
+      w.open "trace"
+      w.add int64(e.trace + 1)
+      w.open "ms"
+      w.add e.ms
+      w.close
+      w.close
+    w.close
+  if ed.auxMarks.len > 0:
+    w.open "auxMarks"
+    for e in ed.auxMarks:
+      w.open "aux"
+      w.add int64(e.position)
+      w.open "marked"
+      w.add e.marked
+      w.close
+      if e.marked:
+        w.open "ms"
+        w.add e.ms
+        w.close
+      w.close
+    w.close
+
+proc editPartsText*(ed: EditLists): string =
+  ## The edit parts of `ed` as NIF text: one `editParts` node holding the same nodes
+  ## `memoryDocument` writes for them, in the same order. This is what the records
+  ## database keeps in a file's `edits.lists`.
+  var w = initNifWriter(breakDepth = 1)
+  w.open "editParts"
+  w.writeListParts ed
+  w.writeRichParts ed
+  w.close
+  w.finish
+
 proc memoryDocument*(r: FileRecord): string =
   ## `r` as the store's document (the module's documentation).
   var w = initNifWriter(breakDepth = 1)
@@ -338,15 +392,7 @@ proc memoryDocument*(r: FileRecord): string =
     w.open "unconfirmed"
     w.add true
     w.close
-  for edit in [teKilled, teReversed, teExcluded]:
-    if r.edits.lists[edit].len > 0:
-      w.open $edit
-      w.add runsText(r.edits.lists[edit])
-      w.close
-  if r.edits.allReversed:
-    w.open "allReversed"
-    w.add true
-    w.close
+  w.writeListParts r.edits
   if r.treat.isSet:
     w.open "treat"
     if r.treat.kind.isSome:
@@ -362,34 +408,7 @@ proc memoryDocument*(r: FileRecord): string =
       w.add subSortName(r.treat.subSort.get)
       w.close
     w.close
-  if r.edits.filters.len > 0:
-    w.open "filtered"
-    for e in r.edits.filters: w.writeFilter e
-    w.close
-  if r.edits.shifts.len > 0:
-    w.open "shifted"
-    for e in r.edits.shifts:
-      w.open "trace"
-      w.add int64(e.trace + 1)
-      w.open "ms"
-      w.add e.ms
-      w.close
-      w.close
-    w.close
-  if r.edits.auxMarks.len > 0:
-    w.open "auxMarks"
-    for e in r.edits.auxMarks:
-      w.open "aux"
-      w.add int64(e.position)
-      w.open "marked"
-      w.add e.marked
-      w.close
-      if e.marked:
-        w.open "ms"
-        w.add e.ms
-        w.close
-      w.close
-    w.close
+  w.writeRichParts r.edits
   for n in r.later: w.add n
   w.close
   w.finish
@@ -676,6 +695,21 @@ proc readEditsIn(n: NifNode; r: var FileRecord; problems: var seq[string]; upTo:
   for edit in TraceEdit:
     if runs[edit].len > 0: r.edits.lists[edit] = expandRuns(runs[edit], problems, $edit, MaxListTraces)
     outside += count(merge(beyond[edit]))
+
+proc readEditParts*(text: string; problems: var seq[string]; upTo = high(int);
+    outside: var int): EditLists =
+  ## The edits `editPartsText` wrote: the traces from `upTo` on are left out and
+  ## counted in `outside`; what cannot be used is a problem. Raises `NifError` when
+  ## `text` is not NIF or holds no `editParts` node.
+  var r = FileRecord()
+  var found = false
+  for n in parseNif(text, "editParts", MaxMemoryBytes):
+    if n.isTree("editParts") and not found:
+      found = true
+      readEditsIn(n, r, problems, upTo, outside)
+  if not found:
+    raise newException(NifError, "the edit parts hold no editParts node")
+  result = r.edits
 
 proc readMemory*(doc: openArray[NifNode]; name: string; problems: var seq[string];
     upTo: int; outside: var int): FileRecord =

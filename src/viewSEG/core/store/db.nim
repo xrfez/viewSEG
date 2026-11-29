@@ -227,6 +227,10 @@ proc changes*(db: Database): int64 =
   ## Rows the last insert, update or delete changed.
   sqlite3_changes64(db.handle)
 
+proc inTransaction*(db: Database): bool =
+  ## Whether a transaction is open on this connection.
+  sqlite3_get_autocommit(db.handle) == 0
+
 proc lastInsertRowId*(db: Database): int64 =
   sqlite3_last_insert_rowid(db.handle)
 
@@ -788,6 +792,12 @@ proc open*(path: string; appId: int32; migrations: openArray[string];
     raise storeError(e.code, "open " & path & ": " & e.msg)
 
 # ----------------------------------------------------------- care of a file ---
+
+proc dataVersion*(db: Database): int64 =
+  ## SQLite's `data_version`: it differs from the last value read on this connection
+  ## when another connection committed a change since (this connection's own commits
+  ## do not move it). Compare it for equality only.
+  db.queryInt("PRAGMA data_version")
 
 proc integrityCheck*(db: Database; limit = 100): seq[string] =
   ## The problems `PRAGMA integrity_check` finds, at most `limit`; empty when the

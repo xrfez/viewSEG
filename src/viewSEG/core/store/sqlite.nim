@@ -85,6 +85,7 @@ proc sqlite3_errstr*(code: cint): cstring
 proc sqlite3_busy_timeout*(db: Sqlite3; ms: cint): cint
 proc sqlite3_db_config*(db: Sqlite3; op: cint): cint {.varargs.}
 proc sqlite3_changes64*(db: Sqlite3): int64
+proc sqlite3_get_autocommit*(db: Sqlite3): cint
 proc sqlite3_last_insert_rowid*(db: Sqlite3): int64
 proc sqlite3_db_readonly*(db: Sqlite3; name: cstring): cint
 proc sqlite3_db_handle*(st: Stmt): Sqlite3

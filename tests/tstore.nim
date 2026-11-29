@@ -56,7 +56,8 @@
 ## the regular-file check of `precheck` taken out, "fifo: open waited on a FIFO";
 ## with the link of the file itself not resolved, "network: the folder a link leads
 ## to is not checked"; with the mount comparison `>`, "network: the automount hid nfs4"; with the count of
-## partly filled reads removed from the readers, "threads: no read overlapped".
+## partly filled reads removed from the readers, "threads: no read overlapped"; with
+## `dataVersion` reading `user_version`, "data_version: another connection's commit not seen".
 
 import std/[algorithm, atomics, math, os, strutils, times]
 import viewSEG/core/store/[db, sqlite]
@@ -383,6 +384,26 @@ proc main*() =
       block: # open again: nothing is applied twice
         let d = open(path, AppId, Steps)
         doAssert d.count("t") == 0
+
+    block data_version:
+      # moves for a connection when ANOTHER connection commits, not for its own commits
+      let path = dir / "dv.db"
+      let a = open(path, AppId, Steps)
+      let b = open(path, AppId, Steps)
+      let first = a.dataVersion
+      doAssert a.dataVersion == first, "data_version: moved with nothing written"
+      b.exec "INSERT INTO t(id, n) VALUES (1, 1)"
+      let second = a.dataVersion
+      doAssert second != first, "data_version: another connection's commit not seen"
+      a.exec "INSERT INTO t(id, n) VALUES (2, 2)"
+      doAssert a.dataVersion == second, "data_version: moved by its own commit"
+
+    block in_transaction:
+      let d = open(dir / "tx.db", AppId, Steps)
+      doAssert not d.inTransaction
+      d.transaction:
+        doAssert d.inTransaction, "inTransaction: false inside a transaction"
+      doAssert not d.inTransaction, "inTransaction: true after the commit"
 
     block migrate_from_older:
       let path = dir / "m1.db"
