@@ -5,13 +5,14 @@
 ## combination can be tested.
 ##
 ## The rules, in the order of their weight:
-## - nothing is overwritten or deleted when in doubt: a folder copy that cannot
-##   be used (unreadable, damaged, not this program's, another project's) is never
-##   written over or deleted: it is renamed aside in the project folder (the caller
-##   does it, to `FolderInfo.asidePath`) and the user is told, then the records go
-##   on as if the folder held none. A copy from a newer version is left as it is, and
-##   so is every folder copy of a project this program may not write. A working copy
-##   that cannot be used is not touched;
+## - nothing is overwritten or deleted when in doubt: a folder copy that was read and
+##   found bad (damaged, not this program's, another project's) is never written over or
+##   deleted: it is renamed aside in the project folder (the caller does it, to
+##   `FolderInfo.asidePath`) and the user is told, then the records go on as if the folder
+##   held none. A copy that merely failed to read may be fine a minute later: it is never
+##   renamed, taken or written over, and nothing is written back until it reads again. A
+##   copy from a newer version is left as it is, and so is every folder copy of a project
+##   this program may not write. A working copy that cannot be used is not touched;
 ## - a working copy with work the folder does not hold (ahead), found beside the
 ##   folder copy it was made from, is kept and written back (a crash before the
 ##   write-back);
@@ -74,6 +75,8 @@ type
     ooUseLocalWriteBack   ## the working copy is used and written into the folder at once
     ooReplaceWithFolder   ## the folder copy replaces the working copy (it held nothing unwritten)
     ooSetAsideTakeFolder  ## the working copy is set aside whole, then the folder copy takes its place
+    ooUseLocalHold        ## the working copy is used; nothing is written back until the folder
+                          ## copy reads again (the caller reads it again later)
     ooAsideFolderUseLocal ## the folder file is renamed aside; the working copy is used and
                           ## written back as usual
     ooReadOnlyLocal       ## read-only project: the working copy is opened read-only
@@ -124,12 +127,8 @@ func lineWords(l: LocalInfo): string =
   if l.changedAtText.len > 0: " at " & l.changedAtText else: ""
 
 func asideWords(f: FolderInfo; rest: string): string =
-  let why =
-    if f.kind == fkReadFailed:
-      "could not be read"
-    else:
-      "is damaged, is not one of this program's, or belongs to another project"
-  "The records file in the project folder " & why & ". It was renamed to " & f.asidePath &
+  "The records file in the project folder is damaged, is not one of this program's, or " &
+    "belongs to another project. It was renamed to " & f.asidePath &
     " and nothing was written over it. " & rest
 
 func newerWords(rest: string): string =
@@ -156,8 +155,9 @@ func decideWritable(l: LocalInfo; f: FolderInfo): OpenDecision =
     of fkReadable:
       return decision(ooTakeFolder, 2)
     of fkReadFailed:
-      return decision(ooAsideFolderNewEmpty, 3, svWarning,
-        f.asideWords("This computer held no records for the project, so new ones are started."))
+      return decision(ooSessionOnly, 3, svWarning,
+        "The records in the project folder could not be read, so nothing is remembered " &
+        "beyond this session until they can be. The file was not changed.")
     of fkUnusable:
       return decision(ooAsideFolderNewEmpty, 4, svWarning,
         f.asideWords("This computer held no records for the project, so new ones are started."))
@@ -176,8 +176,10 @@ func decideWritable(l: LocalInfo; f: FolderInfo): OpenDecision =
         "are kept, and a new copy is being written into the folder.")
     return decision(ooUseLocal, 6)
   of fkReadFailed:
-    return decision(ooAsideFolderUseLocal, 14, svWarning,
-      f.asideWords("The records on this computer are used and are written into the folder."))
+    return decision(ooUseLocalHold, 14, svWarning,
+      "The records in the project folder could not be read. Work goes on with this " &
+      "computer's records, and they are written into the folder once it can be read. The " &
+      "file was not changed.")
   of fkUnusable:
     return decision(ooAsideFolderUseLocal, 15, svWarning,
       f.asideWords("The records on this computer are used and are written into the folder."))

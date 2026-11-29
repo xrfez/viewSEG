@@ -3,7 +3,8 @@
 ## safety properties that must be true of all of them.
 ##
 ## - the writable table, rows 1 to 16, one test each (an unusable or unreadable folder copy
-##   is renamed aside under the name it carries, rows 3, 4, 14 and 15; a copy of a newer version
+##   is renamed aside under the name it carries, rows 4 and 15; one that failed to read is held,
+##   rows 3 and 14; a copy of a newer version
 ##   is left as it is); the read-only table, its three rows, and
 ##   the cases the tables do not name (a working copy that cannot be used, a folder copy that
 ##   is only the pending one in a read-only project), which take the outcome that touches
@@ -90,12 +91,13 @@ proc main*() =
     # 1 to 5: no working copy
     check(decideOpen(none(), ofKind(fkNone), true), ooNewEmpty, 1, svNone, "row 1")
     check(decideOpen(none(), readable(Other), true), ooTakeFolder, 2, svNone, "row 2")
-    check(decideOpen(none(), ofKind(fkReadFailed), true), ooAsideFolderNewEmpty, 3,
+    check(decideOpen(none(), ofKind(fkReadFailed), true), ooSessionOnly, 3,
         svWarning, "row 3")
     check(decideOpen(none(), ofKind(fkUnusable), true), ooAsideFolderNewEmpty, 4,
         svWarning, "row 4")
     decideOpen(none(), ofKind(fkUnusable), true).says(FolderAside, "row 4")
     decideOpen(none(), ofKind(fkReadFailed), true).says("could not be read", "row 3")
+    doAssert FolderAside notin decideOpen(none(), ofKind(fkReadFailed), true).words
     var otherProject = readable(Other)
     otherProject.projectId = "p2"
     check(decideOpen(none(), otherProject, true), ooAsideFolderNewEmpty, 4,
@@ -149,7 +151,7 @@ proc main*() =
       svWarning, "row 13, a lower generation", offer = true)
     # 14, 15, 16: a folder copy that cannot be used, with a working copy
     for l in [local(), local(ahead = true), local(base = false)]:
-      check(decideOpen(l, ofKind(fkReadFailed), true), ooAsideFolderUseLocal, 14,
+      check(decideOpen(l, ofKind(fkReadFailed), true), ooUseLocalHold, 14,
           svWarning, "row 14")
       check(decideOpen(l, ofKind(fkUnusable), true), ooAsideFolderUseLocal, 15,
           svWarning, "row 15")
@@ -232,16 +234,23 @@ proc main*() =
                         # when the copy is not from a newer version and the project's id
                         # is known; the words name the new name
                         if d.outcome in {ooAsideFolderNewEmpty, ooAsideFolderUseLocal}:
-                          doAssert writable and kind in {fkReadFailed, fkUnusable, fkReadable} and
+                          doAssert writable and kind in {fkUnusable, fkReadable} and
                             not (kind == fkReadable and (l.usable(f) or l.projectId.len == 0)),
                             "nothing is renamed but an unusable copy of a writable project: " & what
                           doAssert FolderAside in d.words, "the new name is said: " & what
                           doAssert presence != 1, "an unusable working copy is not touched: " & what
+                        # a copy that failed to read is never renamed, taken or written over
+                        if kind == fkReadFailed:
+                          doAssert d.outcome in {ooSessionOnly, ooUseLocalHold,
+                              ooReadOnlyLocal, ooReadOnlySession},
+                            "a read-failed copy is only held: " & what
+                          doAssert (d.outcome == ooUseLocalHold) == (writable and presence == 2),
+                            "held with a working copy: " & what
                         if kind == fkNewerSchema or kind == fkNone:
                           doAssert d.outcome notin {ooAsideFolderNewEmpty, ooAsideFolderUseLocal},
                             "a newer or absent copy is not renamed: " & what
                         if writable and presence != 1 and
-                            (kind in {fkReadFailed, fkUnusable} or
+                            (kind == fkUnusable or
                               (kind == fkReadable and l.projectId.len > 0 and not l.usable(f))):
                           doAssert d.outcome in {ooAsideFolderNewEmpty, ooAsideFolderUseLocal},
                             "an unusable copy is set aside: " & what
