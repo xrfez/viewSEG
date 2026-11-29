@@ -20,6 +20,9 @@ import chrome, style
 const
   noGainTip = "No gain: the samples as stored. Choose Fixed to scale them."
   gainTypes = [dgNone, dgFixed, dgNormalized, dgExponential, dgFloat, dgAgc]
+  labelCap = "Gain: normalized, around first break (-20/+40 ms)"
+    ## the longest the drop-down's label is drawn: a longer one (the fallbacks of the
+    ## first-break window) is cut, so the strip keeps its height; the tip has it whole
   dbKeysTip = "] or keypad * for more, [ or keypad / for less; with Shift, " &
     "12 dB a step"
 
@@ -289,16 +292,21 @@ func typed(box: GainBox): string =
     result.add c
 
 proc drawGainControls*(p: Panel; box: var GainBox; t: Theme; marks: var Marks;
-    cmds: var seq[Command]; notes: var seq[string]; edge: float32) =
+    cmds: var seq[Command]; notes: var seq[string]; edge: float32): float32 =
   ## The gain drop-down (a checkbox for letting viewSEG choose, then the six
   ## types, then the type's settings), then the gain amount: -, a box in dB, +.
-  ## When that amount would pass `edge`, it starts under the drop-down.
+  ## When that amount would pass `edge`, it starts under the drop-down. Returns
+  ## the width the controls need on one line, wrapped or not: the strip places the
+  ## group by it, so a long label moves the whole group to the next line instead of
+  ## stranding the amount under the drop-down (and making the strip a row taller).
   let caps = p.caps
   let d = p.layers[0].display
   let text = gainBarLabel(d, p.kind, p.around)
   let style = igGetStyle()
-  igSetNextItemWidth(round(igCalcTextSize(text.cstring, nil, false, -1).x +
-    igGetFrameHeight() + 3 * style.FramePadding.x))
+  let shownW = min(igCalcTextSize(text.cstring, nil, false, -1).x,
+    igCalcTextSize(labelCap, nil, false, -1).x)
+  let comboW = round(shownW + igGetFrameHeight() + 3 * style.FramePadding.x)
+  igSetNextItemWidth(comboW)
   if igBeginCombo("##gain", text.cstring, ImGui_ComboFlags_HeightLargest.cint):
     if caps.chooseGain:
       var choose = d.gain == dgAuto
@@ -341,11 +349,12 @@ proc drawGainControls*(p: Panel; box: var GainBox; t: Theme; marks: var Marks;
     settings(p, d, t, marks, cmds, notes)
     igEndCombo()
   marks.mark("plot.gain")
-  tip(if caps.chooseGain:
-        "Gain: how amplitudes are scaled for display. Let viewSEG choose, or pick a type; " &
-        "its settings are in this list."
-      else: "Gain: how amplitudes are scaled for display, none, fixed or normalized; " &
-        "the type's settings are in this list. The Aux window's gain is its own.")
+  let cut = if igCalcTextSize(text.cstring, nil, false, -1).x > shownW: text & "\n" else: ""
+  tip(cut & (if caps.chooseGain:
+    "Gain: how amplitudes are scaled for display. Let viewSEG choose, or pick a type; " &
+    "its settings are in this list."
+  else: "Gain: how amplitudes are scaled for display, none, fixed or normalized; " &
+        "the type's settings are in this list. The Aux window's gain is its own."))
   # the amount: the buttons repeat while held, 12 dB a step with Shift.
   # The unit is in the box ("+0.0 dB"); a bare number still applies. On a narrow
   # strip the amount starts under the drop-down instead of running past `edge`.
@@ -358,6 +367,7 @@ proc drawGainControls*(p: Panel; box: var GainBox; t: Theme; marks: var Marks;
   let moreW = igCalcTextSize("+".cstring, nil, false, -1).x + pad
   let dbW = round(igCalcTextSize("+000.0 dB".cstring, nil, false, -1).x + pad)
   let amountW = lessW + dbW + moreW + 4 # two 2px gaps, not ItemSpacing
+  result = comboW + 2 + amountW
   igBeginDisabled(none)
   if igGetItemRectMax().x + amountW <= edge: igSameLine(0, 2)
   igPushItemFlag(ImGui_ItemFlags_ButtonRepeat.cint, true)

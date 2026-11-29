@@ -1527,9 +1527,11 @@ proc drawControls(tp: var TracePanelUi; st: AppState; p: Panel; t: Theme; marks:
             if chosen.changed:
               res.commands.add Command(kind: ckDisplay, panel: p.id, display: chosen.display)
     of sgGain:
+      var needed = 0'f32
       tp.stripGroup(g, firstEdge, fullRight, 14, lift, started, onFirst):
-        drawGainControls(p, tp.gainBox, t, marks, res.commands, res.notes,
+        needed = drawGainControls(p, tp.gainBox, t, marks, res.commands, res.notes,
           if onFirst: firstEdge else: fullRight)
+      tp.stripWidths[g] = max(tp.stripWidths[g], needed)
     of sgFilters:
       tp.stripGroup(g, firstEdge, fullRight, 14, lift, started, onFirst):
         var named = st.ownLine(p)
