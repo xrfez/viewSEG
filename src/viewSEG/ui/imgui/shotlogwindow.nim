@@ -479,7 +479,7 @@ proc ensureOrder(ui: var ShotLogUi; st: AppState; i, n, rev: int) =
     var keys: seq[RowKey] = @[]
     for s in ui.sortCols:
       keys.add RowKey(col: s.col, kind: rowKindOf(map, s.col), descending: s.descending)
-    ui.sortBuild = newSortBuild(n, keys, map.decimalComma)
+    ui.sortBuild = newSortBuild(n, keys)
     ui.haveOrder = false
   if ui.sortBuild != nil and st.shotSortStep(i, ui.sortBuild, SortBatch):
     let rows = ui.sortBuild.order

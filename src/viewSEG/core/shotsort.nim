@@ -12,15 +12,18 @@
 ## A cell reads as a number when, without its leading and trailing spaces, it is an
 ## optional sign and then a digit or a point and the rest that float64 parsing takes whole
 ## (with a decimal comma, the comma as the point): `12`, `+5`, `-0`, `007`, `.5`, `9.50`,
-## `1e3`, `1E-2`. It does not widen to dates, hex (`0x10`) or a unit (`5 m`), and `inf`,
-## `infinity` and `-inf` are text. `nan` (any case) is a missing number: it sorts as an
+## `1e3`, `1E-2`. A point alone (`.`, `-.`, `.e5`) holds no digit and is text, as is a cell
+## with an underscore (`1_000`). It does not widen to dates, hex (`0x10`) or a unit (`5 m`). `inf`, `+inf`,
+## `-inf` and `infinity` (any case) are numbers: above every finite number and below it. `nan` (any case) is a missing number: it sorts as an
 ## empty cell, last. `-0` and `0` are equal.
 ##
-## The order of the numbers is that of their exact values, one order for the whole column:
-## a whole number (sign and digits only) is its own value, however long, and any other
-## cell is its float64 value. So `9007199254740993` is greater than `9007199254740992`
+## The order of the numbers is one order for the whole column: a whole number (sign and
+## digits only) sorts by its exact value, however long, and any other number by its
+## float64 value, so two such cells that differ only beyond float64's precision, or a
+## decimal above 1.8e308, sort by that rounded value. So `9007199254740993` is greater than `9007199254740992`
 ## and than `9007199254740992.5`, which float64 cannot tell apart from it, and a number
-## too large for float64 (`1e400`) is above every whole number, however long. Numbers
+## too large for float64 (`1e400`) is above every whole number, however long, and `inf`
+## ties with it (`-inf` with `-1e400`). Numbers
 ## of equal value tie, then the next key decides, then the file order, so the sort is
 ## stable and the order is total (transitive and antisymmetric).
 ##
@@ -46,7 +49,6 @@ type
   SortBuild* = ref object
     ## A sort under way.
     rows: int
-    comma: bool
     keys: seq[RowKey]
     at: int
     classes: seq[seq[CellClass]] ## per number or text key: what each cell reads as
@@ -75,9 +77,9 @@ func rowKindOf*(map: ShotLogMap; col: int): RowKind =
     if gps: rkText else: rkInstant
   else: rkText
 
-proc newSortBuild*(rows: int; keys: openArray[RowKey]; decimalComma = false): SortBuild =
+proc newSortBuild*(rows: int; keys: openArray[RowKey]): SortBuild =
   ## A sort of `rows` rows by `keys`, the first key first. No keys: the file order.
-  result = SortBuild(rows: rows, keys: @keys, comma: decimalComma)
+  result = SortBuild(rows: rows, keys: @keys)
   let k = keys.len
   result.classes = newSeq[seq[CellClass]](k)
   result.nums = newSeq[seq[float64]](k)
@@ -109,15 +111,29 @@ func isWhole(t: string): bool =
 
 proc readNumber(t: string; decimalComma: bool; v: var float64): bool =
   ## Whether `t` (already stripped, not empty) reads as a number, and its value in `v`.
-  ## The text must start (after a sign) with a digit or a point, so "inf" and "nan" do not.
+  ## "inf" and "infinity" (any case, with or without a sign) are the infinities; "nan" is
+  ## not a number here. Otherwise the text must start (after a sign) with a digit or a
+  ## point, its mantissa (before any e) must hold a digit, so "." is text, and it holds no `_`,
+  ## which float64 parsing takes as a digit separator.
   var i = 0
   if t[0] in {'+', '-'}: inc i
-  if i < t.len and t[i] in {'0' .. '9', '.'}:
-    if decimalComma and ',' in t:
-      let u = t.replace(',', '.')
-      result = parseutils.parseFloat(u, v) == u.len
-    else:
-      result = parseutils.parseFloat(t, v) == t.len
+  if i < t.len and t[i] in {'i', 'I'}:
+    let word = t.substr(i)
+    if cmpIgnoreCase(word, "inf") == 0 or cmpIgnoreCase(word, "infinity") == 0:
+      v = if t[0] == '-': -Inf else: Inf
+      result = true
+  elif i < t.len and (t[i] in {'0' .. '9', '.'} or (decimalComma and t[i] == ',')):
+    var digit = false
+    var j = i
+    while j < t.len and t[j] notin {'e', 'E'}:
+      if t[j] in {'0' .. '9'}: digit = true
+      inc j
+    if digit and '_' notin t:
+      if decimalComma and ',' in t:
+        let u = t.replace(',', '.')
+        result = parseutils.parseFloat(u, v) == u.len
+      else:
+        result = parseutils.parseFloat(t, v) == t.len
 
 func exactInt(t: string): string =
   ## A whole number `t` (already stripped, see `isWhole`) as its sign and its digits
@@ -169,8 +185,7 @@ proc cmpExactValues(b: SortBuild; i: int; x, y: int32): int =
       elif ex.len > 0: result = if fx > 0: -1 else: 1
       elif ey.len > 0: result = if fx > 0: 1 else: -1
     else:
-      result = cmpExact(if ex.len > 0: ex else: exactOfFloat(fx),
-        if ey.len > 0: ey else: exactOfFloat(fx))
+      result = cmpExact(ex, ey) # a finite cell of 2^53 or more has its exact string
 
 proc cmpRows*(b: SortBuild; x, y: int32): int =
   ## How rows `x` and `y` compare in a finished sort: by the keys in turn, then the file
@@ -216,9 +231,14 @@ proc readCell(b: SortBuild; i, r: int; text: string; map: ShotLogMap) =
     if readNumber(t, map.decimalComma, v):
       b.classes[i][r] = ccNumber
       b.nums[i][r] = v
-      if abs(v) >= ExactFrom and isWhole(t):
-        if b.exact[i].len == 0: b.exact[i] = newSeq[string](b.rows)
-        b.exact[i][r] = exactInt(t)
+      if abs(v) >= ExactFrom:
+        if isWhole(t):
+          if b.exact[i].len == 0: b.exact[i] = newSeq[string](b.rows)
+          b.exact[i][r] = exactInt(t)
+        elif abs(v) != Inf:
+          # computed once here, not at every tie: the float64's exact expansion
+          if b.exact[i].len == 0: b.exact[i] = newSeq[string](b.rows)
+          b.exact[i][r] = exactOfFloat(v)
     elif cmpIgnoreCase(t, "nan") == 0:
       b.classes[i][r] = ccEmpty # a missing number, like an empty cell
     else:

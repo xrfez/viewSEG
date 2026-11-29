@@ -105,11 +105,11 @@ proc main*() =
     let t = column(["100", "pear", "9", "", "Apple", "-2.5", "1e3", "n/a", "apple", " 7 ",
       "+5", "-0", "0x10", "2024-01-05", "inf", "NaN"])
     let up = sorted(t, [RowKey(col: 1, kind: rkText)])
-    # -2.5, -0, 5, 7, 9, 100, 1e3; then 0x10, 2024-01-05, Apple, apple, inf, n/a, pear;
+    # -2.5, -0, 5, 7, 9, 100, 1e3, inf; then 0x10, 2024-01-05, Apple, apple, n/a, pear;
     # then "" and NaN
-    doAssert up == @[5'i32, 11, 10, 9, 2, 0, 6, 12, 13, 4, 8, 14, 7, 1, 3, 15], $up
+    doAssert up == @[5'i32, 11, 10, 9, 2, 0, 6, 14, 12, 13, 4, 8, 7, 1, 3, 15], $up
     let down = sorted(t, [RowKey(col: 1, kind: rkNumber, descending: true)])
-    doAssert down == @[1'i32, 7, 14, 4, 8, 13, 12, 6, 0, 2, 9, 10, 11, 5, 3, 15], $down
+    doAssert down == @[1'i32, 7, 4, 8, 13, 12, 14, 6, 0, 2, 9, 10, 11, 5, 3, 15], $down
     # a second key breaks ties between values that are equal
     let two = "a,b\nx,2\ny,2.0\nz,02\nw,1\n"
     doAssert sorted(two, [RowKey(col: 1, kind: rkText),
@@ -196,7 +196,8 @@ proc main*() =
       ".5", "9007199254740992", "9007199254740993", "9007199254740992.5", "-9007199254740993",
       "12345678901234567890", "1400000000000000001", "1400000000000000002.5", "1e400",
       "-1e400", "inf", "NaN", "nan", "abc", "Abc", "n/a", "2024-01-05", "0x1F", "", "", "x1",
-      "1" & "0".repeat(60), "2" & "0".repeat(60)]
+      "1" & "0".repeat(60), "2" & "0".repeat(60), ".", "-.", ".e5", "1_000", "1_", "1_.5", "inf",
+          "+Inf", "-inf", "Infinity", "-INFINITY"]
     var rng = initRand(12345)
     for round in 0 ..< 2000:
       let n = rng.rand(3 .. 12)
@@ -225,6 +226,45 @@ proc main*() =
               if s.cmpRows(y, z) < 0: doAssert s.cmpRows(x, z) < 0, what
       let again = finished(table(s.order), keys)
       for r in 0 ..< n: doAssert again.order[r] == int32(r), "not idempotent: " & what
+
+  block notNumbers:
+    # a point without a digit and a `_` digit separator are text, after every number.
+    # (Seen to fail with the digit and underscore checks of `readNumber` removed.)
+    for cell in [".", "+.", "-.", ".e5", "+.e1", "1_000", "1_", "1__0", "1_.5", "_1"]:
+      let o = sorted(column([cell, "5", "-3"]), [RowKey(col: 1, kind: rkNumber)])
+      doAssert o == @[2'i32, 1, 0], cell & " " & $o
+    let o = sorted(column([".5", "1_000", "1000"]), [RowKey(col: 1, kind: rkNumber)])
+    doAssert o == @[0'i32, 2, 1], $o
+
+  block infinities:
+    # inf is a number: above every finite number and every whole number, however long;
+    # -inf below. It ties with 1e400 (-inf with -1e400), so the next key decides.
+    # (Seen to fail with inf read as text.)
+    let big = "1" & repeat('0', 400)
+    let o = sorted(column(["inf", "abc", big, "-INF", "5", "-" & big, "nan"]),
+      [RowKey(col: 1, kind: rkNumber)])
+    doAssert o == @[3'i32, 5, 4, 2, 0, 1, 6], $o
+    for spelling in ["inf", "+inf", "Infinity", "+INFINITY"]:
+      doAssert sorted(column(["5", spelling, big]), [RowKey(col: 1, kind: rkNumber)]) ==
+        @[0'i32, 2, 1], spelling
+    doAssert sorted(column(["-infinity", "-" & big]), [RowKey(col: 1, kind: rkNumber)]) ==
+      @[0'i32, 1]
+    let tie = "a,b,c\nx,1e400,2\nx,inf,1\nx,-1e400,2\nx,-inf,1\n"
+    doAssert sorted(tie, [RowKey(col: 1, kind: rkNumber), RowKey(col: 2, kind: rkNumber)]) ==
+      @[3'i32, 2, 1, 0]
+
+  block decimalCommaFirst:
+    # with a decimal comma `,5` and `-,5` are numbers like `.5`; without one they are
+    # text. (Seen to fail with the comma left out of readNumber's first character.)
+    var g = build("a\tb\nx\t7\nx\t,5\nx\t-,5\nx\tz\n")
+    doAssert g.log.len == 4
+    let key = [RowKey(col: 1, kind: rkNumber)]
+    for comma in [true, false]:
+      g.map.decimalComma = comma
+      let s = newSortBuild(g.log.len, key)
+      while not s.advance(g.log, g.view, g.map, 3): discard
+      let want = if comma: @[2'i32, 1, 0, 3] else: @[0'i32, 1, 2, 3]
+      doAssert s.order == want, $comma & " " & $s.order
 
   block noKeys:
     doAssert sorted(text, newSeq[RowKey]()) == @[0'i32, 1, 2, 3, 4]
