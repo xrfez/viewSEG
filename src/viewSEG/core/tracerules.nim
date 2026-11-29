@@ -72,6 +72,13 @@ type EffectiveCache* = object
 
 var effectivePasses* {.threadvar.}: int
   ## how many passes over a gather `effectiveEdits` has made on this thread (a test's hook)
+var ruleLookups* {.threadvar.}: int
+  ## how many traces' entries the lookups (`inForce`, `markOf`) have searched on this thread
+  ## (a test's hook: what the screen asks every frame searches none)
+
+template looked() =
+  {.cast(noSideEffect).}:
+    inc ruleLookups
 
 func finite(x: float64): bool {.inline.} =
   x == x and x != Inf and x != -Inf
@@ -167,6 +174,7 @@ func inForce*(rules: TraceRules; station: StationKey; component: int; kind: Rule
   ## line or point is not.
   let key = rounded(station)
   if not usable(key) or not finite(time): return none(TraceRule)
+  looked()
   var i = slot(rules, key, component, kind, low(float64))
   while i < rules.list.len and rules.list[i].station == key and
       rules.list[i].component == component and rules.list[i].kind == kind and
@@ -193,6 +201,7 @@ func ruleEntries(rules: TraceRules; keys: TraceKeys): array[RuleKind, Option[Tra
   let key = rounded(ruleStation(keys))
   if not usable(key) or not finite(keys.time): return
   let comp = int(keys.component)
+  looked()
   var i = slot(rules, key, comp, rkReversed, low(float64))
   while i < rules.list.len and rules.list[i].station == key and rules.list[i].component == comp:
     if rules.list[i].fromTime <= keys.time: result[rules.list[i].kind] = some(rules.list[i])
@@ -336,6 +345,17 @@ func markAt*(e: EffectiveEdits; trace: int): Option[RuleMark] =
     let mid = (lo + hi) shr 1
     if e.ruled[mid].trace == trace: return some(e.ruled[mid])
     elif e.ruled[mid].trace < trace: lo = mid + 1
+    else: hi = mid - 1
+
+func ownFilterAt*(e: EffectiveEdits; trace: int): tuple[has: bool; filter: OwnFilter] =
+  ## The own filter file trace `trace` runs (`e.own`'s entry), found by halving: none when
+  ## it has none.
+  var lo = 0
+  var hi = e.own.high
+  while lo <= hi:
+    let mid = (lo + hi) shr 1
+    if e.own[mid].trace == trace: return (true, e.own[mid].filter)
+    elif e.own[mid].trace < trace: lo = mid + 1
     else: hi = mid - 1
 
 type FoldedEdits* = object

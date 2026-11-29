@@ -14,7 +14,8 @@
 ## filter replacing the file's own, "the file's own filter wins"; with `traceRules` left out of
 ## `projectDocument`, "the document writes the rules"; with `utcWords` not bounded, an
 ## OverflowDefect at 1e300; with the reader taking any finite `fromTime`, "(fromTime) needs a
-## time" is not said for a rule or a move from 1e300.
+## time" is not said for a rule or a move from 1e300; with the hidden traces, the first breaks'
+## key or the reversal words searching the keys each frame, "a frame searched N traces".
 
 import std/[math, options, os, sequtils, strutils]
 import parseSEG
@@ -336,6 +337,45 @@ proc main*() =
       st.apply bad
       doAssert st.project.doc.traceRules.len == n and st.said("a component is a number")
       st.shutdown()
+
+  block theScreenSearchesNothing:
+    # with rules in force, killed traces hidden and the first breaks on, a frame's words and
+    # keys come from the effective edits the panel keeps: no trace's entries are searched
+    var st = initAppState()
+    var settings = st.settings
+    settings.hideKilled = true
+    st.apply Command(kind: ckSettings, settings: settings)
+    st.apply Command(kind: ckShowFile, panel: MainPanel, path: Land)
+    doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+    var d = st.panel(MainPanel).layers[0].display
+    d.firstBreaks = true
+    st.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
+    let lay = st.panel(MainPanel).layout
+    st.apply Command(kind: ckView, panel: MainPanel, view: fitAll(lay, 640, 2 * lay.samples))
+    st.apply ruleCmd(rkKilled, Second)
+    var turned = ruleCmd(rkReversed, Second)
+    turned.rulePoint = 102
+    st.apply turned
+    var filtered = ruleCmd(rkFilter, Second)
+    filtered.rulePoint = 103
+    filtered.ruleProcessing = Processing(band: pbHighCut, f3: 20, f4: 30)
+    st.apply filtered
+    st.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
+    doAssert st.settle(st.answered and 97 in st.tiles(0)[^1].traces)
+    discard st.drainInbox()
+    let p = st.panel(MainPanel)
+    doAssert "Trace 98: reversed from 2026-03-01 00:00:30 UTC on by a project rule" in
+      st.reverseLine(p), st.reverseLine(p)
+    doAssert st.ownLine(p) == "1 trace has its own filter", st.ownLine(p)
+    doAssert 96 notin p.shown, "the rule-killed trace is not hidden"
+    let looked = ruleLookups
+    for frame in 0 ..< 3:
+      discard st.drainInbox()
+      discard st.reverseLine(p)
+      discard st.ownLine(p)
+      discard st.gatherEdited(0)
+    doAssert ruleLookups == looked, "a frame searched " & $(ruleLookups - looked) & " traces"
+    st.shutdown()
 
   block noRulesNoPass:
     var st = initAppState()
