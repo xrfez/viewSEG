@@ -806,6 +806,16 @@ graph, and a graph does not call it reversed. A trace the file marks
 dead stays blank, reversed or not (it is never drawn); the display header and the status
 bar still say it is reversed.
 
+The menu rows **Reverse polarity**, **Kill** (or Restore), **Exclude from plot filters** and
+**Filter this trace...** are each a button and a submenu: a click on the row's name does the
+edit of the file as before, and the arrow opens **From this record on**, which keeps the same
+edit as a project rule for this receiver's component in every file recorded from this
+record's time on (for the filter, the trace's present own filter). It is ticked while such a
+rule is in force for the trace, and the row is then ticked too, its tooltip saying which rule
+holds it; a click on a ticked entry ends the rule from this record on. **Remove this rule**
+shows when a rule starts at this very record. A trace with no receiver station or no time
+cannot have a rule, and the entries say so.
+
 ## Filters
 
 The **Filters** button in the strip (a funnel icon, lit while filters are applied), after

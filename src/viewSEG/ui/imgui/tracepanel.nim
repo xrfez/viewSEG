@@ -98,7 +98,7 @@ import ../../view/[areabands, breakbars, displayheader, maplayers, plotink, stri
   vendorfieldmenu]
 from windows import awAux, beginClosable
 import auxmarkmenu, stationmovemenu, breakdraw, chrome, dpi, explainmenu, fittext, focus, fonts,
-    icons, menus, plotbars, plotfilters, plotgain, plotsort,
+    icons, menus, rulemenu, plotbars, plotfilters, plotgain, plotsort,
   shortcutkeys,
   plotviews, references, style,
   symbols
@@ -1936,41 +1936,45 @@ proc drawTraceMenu(tp: var TracePanelUi; st: AppState; k: int; marks: var Marks;
   igSeparator()
   let under = tp.menuUnder
   let caps = p.caps
-  let has = st.traceFileEdits(under) # (a project rule's edit is not undone from here)
-                                     # Ticked while the trace under the pointer is reversed: a click puts it back.
-  if igMenuItem_Bool("Reverse polarity", "R", teReversed in has, under >= 0):
+  # The file's own edits: what a click gives or takes away. A project rule's edit is not
+  # undone from the row; its submenu does that.
+  let has = st.traceFileEdits(under)
+  let keys = tp.menuKeys
+  let busy = tp.menuBusy
+  if st.ruleRow(under, keys, busy, rkReversed, "Reverse polarity", "R", "plot.menu.reverse",
+      "Reverse this trace's polarity (R). A tick means it is reversed; a click puts it back.",
+      teReversed in has, under >= 0, none(OwnFilter), marks, res.commands):
     res.commands.add editCommand(st, p, under, teReversed)
-  marks.mark("plot.menu.reverse")
-  tip("Reverse this trace's polarity (R). A tick means it is reversed; a click puts it back.")
-  if igMenuItem_Bool((if teKilled in has: "Restore" else: "Kill").cstring, "K", false,
-      under >= 0):
+  let killWord = if teKilled in has: "Restore" else: "Kill"
+  let killTip = if teKilled in has: "Restore this killed trace (K)"
+                else: "Kill this trace: leave it out of the plot and the processing (K)"
+  if st.ruleRow(under, keys, busy, rkKilled, killWord, "K", "plot.menu.kill", killTip, false,
+      under >= 0, none(OwnFilter), marks, res.commands):
     res.commands.add editCommand(st, p, under, teKilled)
-  marks.mark("plot.menu.kill")
-  tip(if teKilled in has: "Restore this killed trace (K)"
-      else: "Kill this trace: leave it out of the plot and the processing (K)")
   let targets = if under >= 0: st.selection.targets(under) else: @[]
   if caps.menuFilters:
     # Ticked while the trace under the pointer is excluded from the plot's filters.
-    if igMenuItem_Bool("Exclude from plot filters", "E", teExcluded in has, under >= 0):
+    if st.ruleRow(under, keys, busy, rkExcluded, "Exclude from plot filters", "E",
+        "plot.menu.exclude", "Never filter this trace with the plot's filters (E), the Aux " &
+        "traces too option included. A tick means it is excluded; a click puts it back. A " &
+        "filter of its own (Filter this trace...) still runs.", teExcluded in has,
+        under >= 0, none(OwnFilter), marks, res.commands):
       res.commands.add editCommand(st, p, under, teExcluded)
-    marks.mark("plot.menu.exclude")
-    tip("Never filter this trace with the plot's filters (E), the Aux traces too option " &
-      "included. A tick means it is excluded; a click puts it back. A filter of its own " &
-      "(Filter this trace...) still runs.")
   let filterMany = targets.len > 1
   let filterItem = if filterMany: "Filter " & $targets.len & " selected traces..."
                    else: "Filter this trace..."
   if caps.menuFilters:
-    if igMenuItem_Bool((IconFilter & "  " & filterItem).cstring, nil, false, under >= 0):
+    if st.ruleRow(under, keys, busy, rkFilter, IconFilter & "  " & filterItem, "",
+        "plot.menu.filter", "Give this trace its own frequency filter, after the plot's " &
+        "filters or instead of them", false, under >= 0, st.ownOnTrace(under), marks,
+        res.commands):
       tp.ownAsk = true
       tp.ownTraces = targets
       tp.ownPos = igGetIO_Nil().MousePos
       let start = st.startingFilter(targets)
       tp.ownDraft = start.filter
       tp.ownMixed = start.mixed
-    marks.mark("plot.menu.filter")
     marks.mark("plot.menu.filter.item " & filterItem)
-    tip("Give this trace its own frequency filter, after the plot's filters or instead of them")
   let seismic = if under >= 0: st.seismicIds(targets) else: @[]
   let onSeismic = under >= 0 and under in seismic
   if caps.menuFilters and onSeismic:
