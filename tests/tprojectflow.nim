@@ -19,7 +19,9 @@
 ##   remembered without a project is the program's own again;
 ## - a folder that holds a project.nif, listed as a folder (the Files
 ##   window, a drop, the command line), opens the project; a data folder
-##   never does.
+##   never does;
+## - two projects made by New project carry two different ids, each 32
+##   lower-case hexadecimal digits, and project.nif reads back with it.
 ##
 ## Seen to fail: with `followProject` not called after the drained inbox,
 ## "the file was not matched to the project's survey"; with the survey made
@@ -27,7 +29,7 @@
 ## on the map: 0" (the copies' new store, not their layers).
 import std/[atomics, os, sequtils, strutils, times]
 import parseSEG
-import viewSEG/core/[filesystem, state]
+import viewSEG/core/[filesystem, projectnif, state]
 import utils/[fixtures, waiting]
 
 var surveyOpens, originalOpens: Atomic[int]
@@ -201,6 +203,23 @@ proc main*() =
       doAssert data.settle(not data.fileList.scanning and data.fileList.entries.len == 1)
       doAssert not data.inProject and data.projectOpening.len == 0, "a data folder opened a project"
       data.shutdown()
+
+    block madeIds:
+      # Two projects made by New project: each id is 32 lower-case hex digits, and the two differ.
+      var ids: array[2, string]
+      for k, name in ["Job 8", "Job 9"]:
+        var st = start(config)
+        st.apply Command(kind: ckNewProject, projectPath: fx.dir / name, dataFolders: @[field],
+          takePresets: true)
+        doAssert st.settle(st.inProject and st.projectOpening.len == 0), "the project was not made"
+        st.flushFiles()
+        st.shutdown()
+        var problems: seq[string]
+        let back = readProject(readFile(fx.dir / name / "project.nif"), "project.nif", problems)
+        doAssert problems.len == 0, $problems
+        doAssert back.id.len == 32 and back.id.allCharsInSet({'0' .. '9', 'a' .. 'f'}), back.id
+        ids[k] = back.id
+      doAssert ids[0] != ids[1], "two made projects have the same id: " & ids[0]
   echo "tprojectflow: done"
 
 when isMainModule:

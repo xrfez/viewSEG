@@ -49,10 +49,12 @@
 ## `(outputTexts`; with an unknown child of a template dropped, `(kept` was not
 ## written back; with an encoding other than the two taken as EBCDIC, a template
 ## of `utf8` was kept; with the text choice not checked, "Nope" stayed chosen.
+## With the id left out of the writer, the document held no `(id`.
 
 import std/[options, os, strutils, times]
 import parseSEG
-import viewSEG/core/[jobs, join, nif, outputnames, outputtext, processing, project, projectnif, shotlog,
+import viewSEG/core/[jobs, join, nif, outputnames, outputtext, processing, project, projectjobs,
+  projectnif, shotlog,
   surveystore]
 import utils/[fixtures, waiting]
 
@@ -109,6 +111,32 @@ proc main*() =
     problems.setLen 0
     discard readProject(text.replace("(size 4812733)", "(size big)"), "project.nif", problems)
     doAssert problems.len == 1 and "line" in problems[0], $problems
+
+  block projectId:
+    let a = newProjectId()
+    doAssert a.len == 32 and a.allCharsInSet({'0' .. '9', 'a' .. 'f'}), a
+    doAssert newProjectId() != a, "two new projects have different ids"
+    var problems: seq[string]
+    let text = projectDocument(ProjectDoc(id: a, name: "p"))
+    doAssert "(id \"" & a & "\")" in text, text
+    doAssert text.find("(version") < text.find("(id"), "the id follows the version"
+    doAssert readProject(text, "project.nif", problems).id == a and problems.len == 0
+    doAssert readProject("(project (version 1) (name \"p\"))", "project.nif", problems).id == "" and
+      problems.len == 0
+    # A bad id in a hand-written file is read as "" with a problem, as a bad hash is.
+    for bad in [a & "0", a[0 .. 30], "ABCDEF0123456789ABCDEF0123456789", a[0 .. 30] & "g"]:
+      problems = @[]
+      let got = readProject("(project (version 1) (id \"" & bad & "\"))", "project.nif", problems)
+      doAssert got.id == "" and problems.len == 1, bad & ": " & $problems
+    # Two good ids: the first counts and the second is said. A malformed node is one problem.
+    problems = @[]
+    let twice = readProject("(project (version 1) (id \"" & a & "\") (id \"" & newProjectId() &
+      "\"))", "project.nif", problems)
+    doAssert twice.id == a and problems.len == 1, $problems
+    for odd in ["(id)", "(id 5)", "(id \"a\" \"b\")"]:
+      problems = @[]
+      let got = readProject("(project (version 1) " & odd & ")", "project.nif", problems)
+      doAssert got.id == "" and problems.len == 1, odd & ": " & $problems
 
   block shotLogs:
     # A log's map is kept with the project; the text itself is not in the document.

@@ -24,7 +24,7 @@
 ##
 ## What they find is posted as `mkProject` (`ProjectNews`).
 
-import std/[locks, monotimes, os, strutils, times]
+import std/[locks, monotimes, os, strutils, sysrand, times]
 from numbertext import toFloatGuarded
 import parseSEG
 import diskio, displaypresets, filesystem, identity, inbox, jobs, join, layouts,
@@ -115,6 +115,11 @@ proc isEmptyFolder(dir: string): bool =
     if k != pcFile or p.extractFilename.toLowerAscii notin IgnoredFolderFiles: return false
   true
 
+proc newProjectId*(): string =
+  ## A random id for a new project: 32 lower-case hexadecimal characters.
+  result = newStringOfCap(32)
+  for b in urandom(16): result.add toHex(int(b), 2).toLowerAscii
+
 proc makeProject(dir: string; np: NewProject): ProjectDoc =
   if fs.fileExists(documentOf(dir)):
     raise newException(IOError, "there is a project in " & dir & " already")
@@ -138,7 +143,7 @@ proc makeProject(dir: string; np: NewProject): ProjectDoc =
       if not fs.dirExists(folder):
         fs.createDir(folder)
         madeDirs.add folder
-    result = ProjectDoc(name: np.name, created: getTime())
+    result = ProjectDoc(id: newProjectId(), name: np.name, created: getTime())
     for d in np.data:
       if result.data.len < MaxProjectData: result.data.add placeOf(dir, d)
     if np.takePresets: (result.displayPresets, result.hasPresets) = (np.presets, true)

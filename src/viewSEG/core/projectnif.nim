@@ -583,6 +583,7 @@ proc writeProject(d: ProjectDoc; moves: StationMoves; rules: TraceRules): NifWri
   var w = initNifWriter(breakDepth = 2)
   w.open "project"
   w.value("version", int64(ProjectVersion))
+  if d.id.len > 0: w.value("id", d.id)
   w.value("name", d.name)
   if d.created != Time(): w.value("created", timeText(d.created))
   w.open "data"
@@ -1980,6 +1981,7 @@ proc readProject*(doc: openArray[NifNode]; name: string; problems: var seq[strin
   result = ProjectDoc(version: 0)
   var choiceNode = NifNode(kind: nkTree, tag: "outputPattern")
   var sawChoice = false
+  var sawId = false
   var sawUnderlays = false
   var textChoiceNode = NifNode(kind: nkTree, tag: "outputText")
   var sawTextChoice = false
@@ -2001,6 +2003,15 @@ proc readProject*(doc: openArray[NifNode]; name: string; problems: var seq[strin
         var v = 0'i64
         r.integer(c, v)
         result.version = int(clamp(v, 0, high(int32)))
+      of "id":
+        if sawId: r.problem(c, "(id) is given twice; the first counts.")
+        else:
+          sawId = true
+          if c.kids.len == 1 and c.kids[0].kind == nkString:
+            let s = c.kids[0].text
+            if s.len == 32 and s.allCharsInSet({'0' .. '9', 'a' .. 'f'}): result.id = s
+            else: r.problem(c, "(id) needs 32 lower-case hexadecimal digits")
+          else: r.problem(c, "(id) needs a string")
       of "name": r.text(c, result.name)
       of "created": r.time(c, result.created)
       of "data": r.folders(c, result)
