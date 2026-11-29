@@ -48,6 +48,7 @@ when HaveCoords:
   import std/[algorithm, math, os]
   import nimProjStatic
   {.push warning[UnusedImport]: off.}
+  import ./filesystem
   import ./store/db # not used here: it brings the SQLite the library runs on
   {.pop.}
 
@@ -105,7 +106,7 @@ when HaveCoords:
         dirs = folders
         gen = generation
     for d in dirs:
-      if dirExists(d):
+      if fs.dirExists(d):
         result.add d
 
   proc context(): var ProjContext =
