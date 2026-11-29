@@ -62,6 +62,8 @@ type
     trSamples
     trPhotometric
     trOrientation
+    trFillOrder
+    trEmpty
     trPredictor
     trOldLzw
     trBlockSize
@@ -75,6 +77,8 @@ type
       ## The sentence shown in the Layers row and in Messages.
     offset*: int64
       ## Where in the file the cause lies; 0 when it has no place.
+    reason*: string
+      ## The cause in a few words, for a note about one picture of the file.
 
   TiffSource* = object
     ## The bytes of a file. `read(off, n)` returns exactly `n` bytes at `off`, or fewer
@@ -116,7 +120,7 @@ type
     blockWidth*, blockHeight*: int
       ## A tile's sides, or the picture's width and the rows of a strip (cut to the height).
     blocksAcross*, blocksDown*: int
-    blockCount*: int
+    blockTotal: int
     compression*: int
     predictor*: int
     photometric*: Photometric
@@ -128,7 +132,7 @@ type
     noData*: string
       ## `GDAL_NODATA`'s text; empty when the tag is absent.
     subfileType*: uint32
-    tags*: seq[TiffEntry]
+    tagList: seq[TiffEntry]
     bigEndian: bool
     bigTiff: bool
     offsetsAt, countsAt: int
@@ -142,7 +146,7 @@ type
     name*: string
     bigEndian*: bool
     bigTiff*: bool
-    images*: seq[TiffImage]
+    pics: seq[TiffImage]
     notes*: seq[string]
       ## What was skipped, one sentence each (an overview that cannot be read).
 
@@ -150,6 +154,8 @@ type
     ## Where a block's stored bytes lie; checked to lie inside the file.
     offset*: int64
     count*: int64
+    sparse*: bool
+      ## Offset 0 and count 0: the block holds no data and is empty, not damaged.
 
   RefusedError = object of CatchableError
     refusal: TiffRefusal
@@ -178,13 +184,28 @@ const
   TagSampleFormat = 339
   TagGdalNoData = 42113
 
+func images*(tf: TiffFile): lent seq[TiffImage] {.inline.} =
+  ## The pictures: `images[0]` is the full picture, the rest its usable overviews.
+  tf.pics
+
+func blockCount*(img: TiffImage): int {.inline.} =
+  ## Blocks (strips or tiles) in the picture.
+  img.blockTotal
+
+func tags*(img: TiffImage): lent seq[TiffEntry] {.inline.} =
+  ## The entries of the picture's directory.
+  img.tagList
+
 # ------------------------------------------------------------------ refusals --
 
-proc refusal*(kind: TiffRefusalKind; text: string; offset = 0'i64): TiffRefusal =
-  TiffRefusal(kind: kind, text: text, offset: offset)
+proc refusal*(kind: TiffRefusalKind; text: string; offset = 0'i64;
+    reason = ""): TiffRefusal =
+  TiffRefusal(kind: kind, text: text, offset: offset,
+    reason: if reason.len > 0: reason else: text)
 
 proc limitRefusal(name, rule: string; offset: int64): TiffRefusal =
-  refusal(trLimit, name & " cannot be read: " & rule & " (byte " & $offset & ").", offset)
+  let place = if offset > 0: " (byte " & $offset & ")" else: ""
+  refusal(trLimit, name & " cannot be read: " & rule & place & ".", max(offset, 0), rule)
 
 proc refuse(r: TiffRefusal) {.noinline, noreturn.} =
   var e = newException(RefusedError, r.text)
@@ -194,7 +215,7 @@ proc refuse(r: TiffRefusal) {.noinline, noreturn.} =
 proc refuseLimit(name, rule: string; offset: int64) {.noinline, noreturn.} =
   refuse limitRefusal(name, rule, offset)
 
-proc refuseOldLzw*(name: string): TiffRefusal =
+proc oldLzwRefusal*(name: string): TiffRefusal =
   ## The refusal for LZW data in the old form (before TIFF 6), which the block's own
   ## first bytes show; the module that decodes calls it.
   refusal(trOldLzw, name & " uses the old form of LZW compression (before TIFF 6), " &
@@ -270,8 +291,17 @@ func isUintType(typ: uint16): bool =
 
 # ---------------------------------------------------------------- directories --
 
-proc readDirectory(tf: TiffFile; off: int64; entries: var seq[TiffEntry]): int64 =
-  ## The entries of the directory at `off`, and the offset of the next directory (0: none).
+func isUsedTag(tag: int): bool =
+  ## Tags this module reads itself. Any other tag is carried without its value being
+  ## checked until someone asks for it (`readTagUints` and the others).
+  tag in [TagNewSubfileType, TagWidth, TagHeight, TagBits, TagCompression, TagPhotometric,
+    TagFillOrder, TagStripOffsets, TagOrientation, TagSamples, TagRowsPerStrip,
+    TagStripCounts, TagPlanar, TagPredictor, TagColorMap, TagTileWidth, TagTileLength,
+    TagTileOffsets, TagTileCounts, TagExtraSamples, TagSampleFormat, TagGdalNoData]
+
+proc readDirectory(tf: TiffFile; off: int64; entries: var seq[TiffEntry]): uint64 =
+  ## The entries of the directory at `off`, and the offset of the next directory (0: none;
+  ## not checked).
   let countSize = if tf.bigTiff: 8 else: 2
   let entrySize = if tf.bigTiff: 20 else: 12
   let nextSize = if tf.bigTiff: 8 else: 4
@@ -294,34 +324,46 @@ proc readDirectory(tf: TiffFile; off: int64; entries: var seq[TiffEntry]): int64
     e.count = getUint(b, at + 4, cs, tf.bigEndian)
     let valueField = pos + 4 + int64(cs)
     let sz = typeSize(e.typ)
+    let strict = isUsedTag(int(e.tag))
     if sz == 0:
       e.valueOff = valueField
-    else:
-      if e.count > uint64(high(int64)) div uint64(sz):
+    elif e.count > uint64(high(int64)) div uint64(sz):
+      # No file holds this many values; a tag we do not use is not our concern.
+      if strict:
         refuseLimit(tf.name, "tag " & $e.tag & " claims more values than any file holds", pos)
+      e.valueOff = -1
+    else:
       let bytes = int64(e.count) * int64(sz)
       if bytes <= int64(cs):
         e.valueOff = valueField
       else:
         let at2 = getUint(b, at + 4 + cs, cs, tf.bigEndian)
         if at2 > uint64(tf.src.size) or bytes > tf.src.size - int64(at2):
-          refuseLimit(tf.name, "the value of tag " & $e.tag & " lies outside the file", pos)
-        e.valueOff = int64(at2)
+          if strict:
+            refuseLimit(tf.name, "the value of tag " & $e.tag & " lies outside the file", pos)
+          e.valueOff = -1
+        else:
+          e.valueOff = int64(at2)
+    var twice = false
     for prior in entries:
-      if prior.tag == e.tag:
+      if prior.tag == e.tag: twice = true
+    if twice:
+      if strict:
         refuseLimit(tf.name, "tag " & $e.tag & " appears twice in an image directory", pos)
-    entries.add e
-  let nxt = getUint(b, int(n) * entrySize, nextSize, tf.bigEndian)
-  if nxt > uint64(tf.src.size):
-    refuseLimit(tf.name, "the next image directory lies outside the file",
-      off + int64(countSize) + int64(int(n) * entrySize))
-  result = int64(nxt)
+    else:
+      entries.add e
+  result = getUint(b, int(n) * entrySize, nextSize, tf.bigEndian)
 
 func findTag*(entries: openArray[TiffEntry]; tag: int): int =
   ## The index of `tag`, or -1.
   for i, e in entries:
     if int(e.tag) == tag: return i
   -1
+
+func placeOf(entries: openArray[TiffEntry]; tag: int): int64 =
+  ## Where the value of `tag` lies, for a refusal; 0 when the tag is absent.
+  let k = entries.findTag(tag)
+  if k < 0: 0'i64 else: max(entries[k].valueOff, 0'i64)
 
 func tagName(tag: int): string =
   case tag
@@ -381,7 +423,7 @@ proc blockRowBytes*(img: TiffImage): int64 =
 proc blockRows*(img: TiffImage; index: int): int =
   ## The rows block `index` decodes to; a tile always has the tile's height, the last
   ## strip the rows that remain. 0 for an index outside the picture.
-  if index < 0 or index >= img.blockCount: return 0
+  if index < 0 or index >= img.blockTotal: return 0
   if img.tiled: return img.blockHeight
   let top = int64(index) * int64(img.blockHeight)
   int(min(int64(img.blockHeight), int64(img.height) - top))
@@ -401,33 +443,37 @@ proc checkLayout(tf: TiffFile; entries: seq[TiffEntry]; img: var TiffImage) =
   of 6, 7:
     refuse refusal(trCompression, name & " is compressed with JPEG (TIFF compression " &
       $img.compression & "), which viewSEG does not read yet. Save it with deflate, " &
-      "LZW or no compression.")
+      "LZW or no compression.", reason = "it is compressed with JPEG")
   else:
     refuse refusal(trCompression, name & " is compressed with " &
       compressionName(img.compression) & " (TIFF compression " & $img.compression &
-      "), which viewSEG does not read yet. Save it with deflate, LZW or no compression.")
+      "), which viewSEG does not read yet. Save it with deflate, LZW or no compression.",
+      reason = "it is compressed with " & compressionName(img.compression) &
+      " (TIFF compression " & $img.compression & ")")
   # Planar.
   let planar = scalarOr(tf, entries, TagPlanar, 1)
   if planar == 2:
     refuse refusal(trPlanar, name & " stores each colour in a plane of its own (planar " &
       "configuration 2), which viewSEG does not read yet. Save it with the colours " &
-      "interleaved.")
+      "interleaved.", reason = "its colours are in planes (planar configuration 2)")
   elif planar != 1:
     refuseLimit(name, "planar configuration " & $planar & " is not defined",
-      entries[entries.findTag(TagPlanar)].valueOff)
+      placeOf(entries, TagPlanar))
   # Samples.
   let spp = scalarOr(tf, entries, TagSamples, 1)
   if spp < 1 or spp > uint64(MaxSamples):
     refuseLimit(name, "samples per pixel is not between 1 and " & $MaxSamples,
-      entries[entries.findTag(TagSamples)].valueOff)
+      placeOf(entries, TagSamples))
   img.samplesPerPixel = int(spp)
   for f in listOf(tf, entries, TagSampleFormat, MaxSamples):
     if f == 3:
       refuse refusal(trSamples, name & " holds numbers, not colours (floating-point " &
-        "samples): an elevation model is not shown as a picture yet.")
+        "samples): an elevation model is not shown as a picture yet.",
+        reason = "it holds floating-point numbers, not colours")
     elif f != 1:
       refuse refusal(trSamples, name & " holds signed or untyped numbers, not colours: " &
-        "viewSEG shows pictures of unsigned samples.")
+        "viewSEG shows pictures of unsigned samples.",
+        reason = "it holds signed or untyped numbers, not colours")
   let bitsList = listOf(tf, entries, TagBits, MaxSamples)
   var bits = 1'u64
   if bitsList.len > 0:
@@ -435,35 +481,37 @@ proc checkLayout(tf: TiffFile; entries: seq[TiffEntry]; img: var TiffImage) =
     for b in bitsList:
       if b != bits:
         refuse refusal(trSamples, name & " holds samples of different sizes; viewSEG " &
-          "shows pictures of 8 bits a sample (or 1, 2 or 4 for grey and palette).")
-    if bitsList.len != img.samplesPerPixel:
+          "shows pictures of 8 bits a sample (or 1, 2 or 4 for grey and palette).",
+          reason = "its samples differ in size")
+    if bitsList.len != img.samplesPerPixel and bitsList.len != 1:
       refuseLimit(name, "BitsPerSample does not hold one value for each sample",
-        entries[entries.findTag(TagBits)].valueOff)
+        placeOf(entries, TagBits))
   # Photometric.
   let photo = scalarOr(tf, entries, TagPhotometric, -1)
   if photo > 3:
     let pn = if photo < 1000: photometricName(int(photo)) else: ""
     if pn.len > 0:
       refuse refusal(trPhotometric, name & " is in " & pn & " colour, which viewSEG " &
-        "does not show yet.")
+        "does not show yet.", reason = "it is in " & pn & " colour")
     refuse refusal(trPhotometric, name & " is in colour model " & $photo &
-      ", which viewSEG does not show yet.")
+      ", which viewSEG does not show yet.", reason = "it is in colour model " & $photo)
   img.photometric = Photometric(int(photo))
   let bitsOk =
     if img.photometric == pmRgb: bits == 8
     else: bits in [1'u64, 2, 4, 8]
   if not bitsOk:
     refuse refusal(trSamples, name & " holds " & $bits & "-bit samples; viewSEG shows " &
-      "pictures of 8 bits a sample (or 1, 2 or 4 for grey and palette).")
+      "pictures of 8 bits a sample (or 1, 2 or 4 for grey and palette).",
+      reason = "it holds " & $bits & "-bit samples")
   img.bitsPerSample = int(bits)
   let colours = if img.photometric == pmRgb: 3 else: 1
   if img.samplesPerPixel < colours:
     refuseLimit(name, "an RGB picture needs 3 samples a pixel",
-      entries[entries.findTag(TagSamples)].valueOff)
+      placeOf(entries, TagSamples))
   let extras = listOf(tf, entries, TagExtraSamples, MaxSamples)
   if extras.len > 0 and extras.len != img.samplesPerPixel - colours:
     refuseLimit(name, "ExtraSamples does not match the samples per pixel",
-      entries[entries.findTag(TagExtraSamples)].valueOff)
+      placeOf(entries, TagExtraSamples))
   img.alpha = akNone
   if extras.len > 0 and img.photometric != pmPalette:
     if extras[0] == 1: img.alpha = akAssociated
@@ -483,23 +531,26 @@ proc checkLayout(tf: TiffFile; entries: seq[TiffEntry]; img: var TiffImage) =
     if orient in 2'u64 .. 8'u64:
       let how = if orient in [3'u64, 6, 8]: "rotated" else: "mirrored"
       refuse refusal(trOrientation, name & " is stored " & how & " (TIFF orientation " &
-        $orient & "), which viewSEG does not read yet.")
+        $orient & "), which viewSEG does not read yet.",
+        reason = "it is stored " & how & " (TIFF orientation " & $orient & ")")
     refuseLimit(name, "orientation " & $orient & " is not defined",
-      entries[entries.findTag(TagOrientation)].valueOff)
+      placeOf(entries, TagOrientation))
   let fill = scalarOr(tf, entries, TagFillOrder, 1)
   if fill != 1:
-    refuse refusal(trSamples, name & " stores the bits of a byte in reverse order (TIFF " &
-      "fill order " & $fill & "), which viewSEG does not read.")
+    refuse refusal(trFillOrder, name & " stores the bits of a byte in reverse order (TIFF " &
+      "fill order " & $fill & "), which viewSEG does not read.",
+      reason = "it stores bits in reverse order (TIFF fill order " & $fill & ")")
   img.predictor = int(min(scalarOr(tf, entries, TagPredictor, 1), 1_000_000'u64))
   if img.predictor == 3:
     refuse refusal(trPredictor, name & " uses the floating-point predictor, which " &
-      "viewSEG does not read.")
+      "viewSEG does not read.", reason = "it uses the floating-point predictor")
   elif img.predictor != 1 and img.predictor != 2:
     refuseLimit(name, "predictor " & $img.predictor & " is not defined",
-      entries[entries.findTag(TagPredictor)].valueOff)
+      placeOf(entries, TagPredictor))
   elif img.predictor == 2 and img.bitsPerSample != 8:
     refuse refusal(trPredictor, name & " uses the horizontal predictor on " &
-      $img.bitsPerSample & "-bit samples, which viewSEG does not read.")
+      $img.bitsPerSample & "-bit samples, which viewSEG does not read.",
+      reason = "it uses the horizontal predictor on " & $img.bitsPerSample & "-bit samples")
   # GDAL_NODATA.
   e = entries.findTag(TagGdalNoData)
   if e >= 0 and entries[e].typ == 2:
@@ -518,10 +569,10 @@ proc checkBlocks(tf: TiffFile; entries: seq[TiffEntry]; img: var TiffImage) =
   let h = scalarOr(tf, entries, TagHeight, -1)
   if w < 1 or w > uint64(MaxSide):
     refuseLimit(name, "the width " & $w & " is not between 1 and " & $MaxSide,
-      entries[entries.findTag(TagWidth)].valueOff)
+      placeOf(entries, TagWidth))
   if h < 1 or h > uint64(MaxSide):
     refuseLimit(name, "the height " & $h & " is not between 1 and " & $MaxSide,
-      entries[entries.findTag(TagHeight)].valueOff)
+      placeOf(entries, TagHeight))
   img.width = int(w)
   img.height = int(h)
   img.tiled = entries.findTag(TagTileWidth) >= 0 or entries.findTag(TagTileLength) >= 0
@@ -532,7 +583,7 @@ proc checkBlocks(tf: TiffFile; entries: seq[TiffEntry]; img: var TiffImage) =
     for (side, tag) in [(tw, TagTileWidth), (tl, TagTileLength)]:
       if side < uint64(MinTileSide) or side > uint64(MaxTileSide) or side mod 16 != 0:
         refuseLimit(name, "a tile side of " & $side & " is not a multiple of 16 between " &
-          $MinTileSide & " and " & $MaxTileSide, entries[entries.findTag(tag)].valueOff)
+          $MinTileSide & " and " & $MaxTileSide, placeOf(entries, tag))
     img.blockWidth = int(tw)
     img.blockHeight = int(tl)
     img.blocksAcross = (img.width + img.blockWidth - 1) div img.blockWidth
@@ -542,7 +593,7 @@ proc checkBlocks(tf: TiffFile; entries: seq[TiffEntry]; img: var TiffImage) =
   else:
     let rps = scalarOr(tf, entries, TagRowsPerStrip, int64(img.height))
     if rps < 1:
-      refuseLimit(name, "RowsPerStrip is 0", entries[entries.findTag(TagRowsPerStrip)].valueOff)
+      refuseLimit(name, "RowsPerStrip is 0", placeOf(entries, TagRowsPerStrip))
     img.blockWidth = img.width
     img.blockHeight = int(min(rps, uint64(img.height)))
     img.blocksAcross = 1
@@ -552,11 +603,13 @@ proc checkBlocks(tf: TiffFile; entries: seq[TiffEntry]; img: var TiffImage) =
   let total = int64(img.blocksAcross) * int64(img.blocksDown)
   if total > MaxBlocks:
     refuseLimit(name, "the picture has " & $total & " blocks, more than " & $MaxBlocks,
-      entries[entries.findTag(TagWidth)].valueOff)
-  img.blockCount = int(total)
+      placeOf(entries, TagWidth))
+  img.blockTotal = int(total)
   img.offsetsAt = entries.findTag(offsetsTag)
   img.countsAt = entries.findTag(countsTag)
   for (k, tag) in [(img.offsetsAt, offsetsTag), (img.countsAt, countsTag)]:
+    # Without byte counts an uncompressed picture's are its sizes (`locate`).
+    if k < 0 and tag == countsTag and img.compression == 1: continue
     if k < 0: refuseLimit(name, tagName(tag) & " is missing", 0)
     let t = entries[k]
     if t.typ != 3 and t.typ != 4 and t.typ != 16:
@@ -564,12 +617,17 @@ proc checkBlocks(tf: TiffFile; entries: seq[TiffEntry]; img: var TiffImage) =
     if t.count != uint64(total):
       refuseLimit(name, tagName(tag) & " holds " & $t.count & " entries; the picture's " &
         "size gives " & $total, t.valueOff)
+  # A compressed block decodes to at most `MaxBlockBytes`; the first block is the largest.
+  if img.compression != 1 and decodedBytes(img, 0) > MaxBlockBytes:
+    refuse refusal(trBlockSize, name & " keeps " & $megabytes(decodedBytes(img, 0)) &
+      " MB in one compressed piece; viewSEG reads pictures in pieces of at most 64 MB. " &
+      "Save it tiled (or in strips).", reason = "its pieces are over 64 MB when decoded")
 
 proc parseImage(tf: TiffFile; entries: seq[TiffEntry]): TiffImage =
-  result = TiffImage(tags: entries, bigEndian: tf.bigEndian, bigTiff: tf.bigTiff)
+  result = TiffImage(tagList: entries, bigEndian: tf.bigEndian, bigTiff: tf.bigTiff)
   result.subfileType = uint32(scalarOr(tf, entries, TagNewSubfileType, 0) and 0xFFFF_FFFF'u64)
-  checkBlocks(tf, entries, result)
   checkLayout(tf, entries, result)
+  checkBlocks(tf, entries, result)
 
 # ----------------------------------------------------------------- opening --
 
@@ -579,6 +637,7 @@ proc sameKind(a, b: TiffImage): bool =
 
 proc openTiffRaises(src: TiffSource; name: string; tf: var TiffFile) =
   tf = TiffFile(src: src, name: name)
+  if src.size == 0: refuse refusal(trEmpty, name & " is empty.")
   let head = if src.size < 16: int(src.size) else: 16
   let b = if head > 0: src.read(0, head) else: @[]
   if b.len != head:
@@ -608,40 +667,52 @@ proc openTiffRaises(src: TiffSource; name: string; tf: var TiffFile) =
   var next = first
   var all: seq[seq[TiffEntry]]
   while next != 0:
-    if next > uint64(src.size):
-      refuseLimit(name, "an image directory lies outside the file", int64(min(next,
-        uint64(high(int64)))))
-    let off = int64(next)
+    # The first directory is read strictly. A failure in a later one ends the chain there,
+    # with one note: the pictures read so far are still the file's. A loop and too many
+    # directories refuse the file.
+    let off = int64(min(next, uint64(high(int64))))
     if off in seen:
       refuseLimit(name, "the image directories form a loop", off)
     if seen.len >= MaxIfds:
       refuseLimit(name, "the file holds more than " & $MaxIfds & " image directories", off)
     seen.add off
     var entries: seq[TiffEntry] = @[]
-    next = uint64(readDirectory(tf, off, entries))
-    all.add entries
+    try:
+      if next > uint64(src.size):
+        refuseLimit(name, "an image directory lies outside the file", off)
+      next = readDirectory(tf, off, entries)
+      all.add entries
+      if next > uint64(src.size):
+        refuseLimit(name, "the next image directory lies outside the file", off)
+    except RefusedError as e:
+      if all.len == 0 or (all.len == 1 and e.refusal.reason.startsWith("the next")):
+        raise
+      tf.notes.add "The image directories of " & name & " end at directory " & $all.len &
+        ": " & e.refusal.reason & "."
+      break
   # The main picture: its refusal is the file's.
-  tf.images.add parseImage(tf, all[0])
+  tf.pics.add parseImage(tf, all[0])
   var others: seq[TiffImage] = @[]
   for k in 1 ..< all.len:
-    let sf = scalarOr(tf, all[k], TagNewSubfileType, 0)
-    if (sf and 1) == 0 or (sf and 4) != 0: continue
     try:
+      let sf = scalarOr(tf, all[k], TagNewSubfileType, 0)
+      if (sf and 1) == 0 or (sf and 4) != 0: continue
       let img = parseImage(tf, all[k])
-      if not sameKind(img, tf.images[0]):
-        tf.notes.add name & ": an overview of " & $img.width & " x " & $img.height &
-          " pixels was left out: its samples differ from the full picture's."
-      elif img.width > tf.images[0].width or img.height > tf.images[0].height or
-          (img.width == tf.images[0].width and img.height == tf.images[0].height):
-        tf.notes.add name & ": a picture of " & $img.width & " x " & $img.height &
-          " pixels was left out: it is not smaller than the full picture."
+      let size = $img.width & " x " & $img.height
+      if not sameKind(img, tf.pics[0]):
+        tf.notes.add "An overview of " & name & " (" & size &
+          ") is not used: its samples differ from the full picture's."
+      elif img.width > tf.pics[0].width or img.height > tf.pics[0].height or
+          (img.width == tf.pics[0].width and img.height == tf.pics[0].height):
+        tf.notes.add "A picture of " & name & " (" & size &
+          ") is not used: it is not smaller than the full picture."
       else:
         others.add img
     except RefusedError as e:
-      tf.notes.add name & ": an overview was left out. " & e.refusal.text
+      tf.notes.add "An overview of " & name & " is not used: " & e.refusal.reason & "."
   others.sort(proc (a, b: TiffImage): int =
     cmp(int64(b.width) * int64(b.height), int64(a.width) * int64(a.height)))
-  tf.images.add others
+  tf.pics.add others
 
 proc openTiff*(src: TiffSource; name: string; tf: var TiffFile;
     why: var TiffRefusal): bool {.raises: [].} =
@@ -665,17 +736,23 @@ proc pageOf(tf: TiffFile; img: var TiffImage; which, page: int): int =
     if img.pages[i].which == which and img.pages[i].index == page:
       img.pages[i].stamp = img.clock
       return i
-  let e = img.tags[if which == 0: img.offsetsAt else: img.countsAt]
+  let e = img.tagList[if which == 0: img.offsetsAt else: img.countsAt]
   let first = page * PageEntries
   let n = int(min(uint64(PageEntries), e.count - uint64(first)))
   let p = Page(which: which, index: page, stamp: img.clock,
     vals: readValues(tf, e, first, n))
-  if img.pages.len < MaxPages:
+  # Each table keeps `MaxPages` pages of its own; the least recently used makes room.
+  var held, oldest = 0
+  var oldestStamp = high(int)
+  for i in 0 ..< img.pages.len:
+    if img.pages[i].which == which:
+      inc held
+      if img.pages[i].stamp < oldestStamp:
+        oldestStamp = img.pages[i].stamp
+        oldest = i
+  if held < MaxPages:
     img.pages.add p
     return img.pages.len - 1
-  var oldest = 0
-  for i in 1 ..< img.pages.len:
-    if img.pages[i].stamp < img.pages[oldest].stamp: oldest = i
   img.pages[oldest] = p
   oldest
 
@@ -684,23 +761,23 @@ proc tableValue(tf: TiffFile; img: var TiffImage; which, index: int): uint64 =
   img.pages[p].vals[index mod PageEntries]
 
 proc locate(tf: var TiffFile; level, index: int): BlockLocation =
-  if level < 0 or level >= tf.images.len or index < 0 or
-      index >= tf.images[level].blockCount:
+  if level < 0 or level >= tf.pics.len or index < 0 or
+      index >= tf.pics[level].blockTotal:
     refuseLimit(tf.name, "there is no block " & $index & " in picture " & $level, 0)
-  let off = tableValue(tf, tf.images[level], 0, index)
-  let cnt = tableValue(tf, tf.images[level], 1, index)
+  let off = tableValue(tf, tf.pics[level], 0, index)
+  # Without a table of byte counts (uncompressed pictures only) a block's count is its size.
+  let cnt =
+    if tf.pics[level].countsAt < 0: uint64(decodedBytes(tf.pics[level], index))
+    else: tableValue(tf, tf.pics[level], 1, index)
   let size = tf.src.size
   if off > uint64(size) or cnt > uint64(size) - off:
     refuseLimit(tf.name, "block " & $index & " lies outside the file",
       int64(min(off, uint64(high(int64)))))
-  result = BlockLocation(offset: int64(off), count: int64(cnt))
-  if tf.images[level].compression != 1:
-    let decoded = decodedBytes(tf.images[level], index)
-    if result.count > MaxBlockBytes or decoded > MaxBlockBytes:
-      refuse refusal(trBlockSize, tf.name & " keeps " &
-        $megabytes(max(result.count, decoded)) & " MB in one compressed piece; viewSEG " &
-        "reads pictures in pieces of at most 64 MB. Save it tiled (or in strips).",
-        result.offset)
+  result = BlockLocation(offset: int64(off), count: int64(cnt), sparse: off == 0 and cnt == 0)
+  if tf.pics[level].compression != 1 and result.count > MaxBlockBytes:
+    refuse refusal(trBlockSize, tf.name & " keeps " & $megabytes(result.count) &
+      " MB in one compressed piece; viewSEG reads pictures in pieces of at most 64 MB. " &
+      "Save it tiled (or in strips).", result.offset)
 
 proc blockLocation*(tf: var TiffFile; level, index: int; loc: var BlockLocation;
     why: var TiffRefusal): bool {.raises: [].} =
@@ -718,13 +795,13 @@ proc readBlock*(tf: var TiffFile; level, index: int; buf: var seq[byte];
     why: var TiffRefusal; first = 0'i64; count = -1'i64): bool {.raises: [].} =
   ## The stored bytes `first ..< first + count` of a block (`count` < 0: to its end),
   ## for an uncompressed strip the rows that are needed; a call returns at most
-  ## `MaxBlockBytes`.
+  ## `MaxBlockBytes`. A sparse block (`BlockLocation.sparse`) gives an empty `buf`.
   try:
     let loc = locate(tf, level, index)
-    let n = if count < 0: loc.count - first else: count
-    if first < 0 or first > loc.count or n < 0 or n > loc.count - first:
+    if first < 0 or first > loc.count or (count >= 0 and count > loc.count - first):
       refuseLimit(tf.name, "bytes of block " & $index & " were asked for past its end",
         loc.offset)
+    let n = if count < 0: loc.count - first else: count
     if n > MaxBlockBytes:
       refuse refusal(trBlockSize, tf.name & " keeps " & $megabytes(n) &
         " MB in one piece; viewSEG reads pictures in pieces of at most 64 MB. Save it " &
@@ -738,14 +815,14 @@ proc readBlock*(tf: var TiffFile; level, index: int; buf: var seq[byte];
 # ---------------------------------------------------------------- other tags --
 
 proc entryFor(tf: TiffFile; level, tag: int): TiffEntry =
-  if level < 0 or level >= tf.images.len:
+  if level < 0 or level >= tf.pics.len:
     refuseLimit(tf.name, "there is no picture " & $level, 0)
-  let k = tf.images[level].tags.findTag(tag)
+  let k = tf.pics[level].tagList.findTag(tag)
   if k < 0: refuseLimit(tf.name, tagName(tag) & " is missing", 0)
-  tf.images[level].tags[k]
+  tf.pics[level].tagList[k]
 
 proc readTagUints*(tf: TiffFile; level, tag: int; vals: var seq[uint64];
-    why: var TiffRefusal; maxCount = MaxTagValues): bool {.raises: [].} =
+    why: var TiffRefusal; maxCount: Natural = MaxTagValues): bool {.raises: [].} =
   ## The whole-number values of a tag of picture `level`, at most `maxCount` of them.
   try:
     let e = entryFor(tf, level, tag)
@@ -761,7 +838,7 @@ proc readTagUints*(tf: TiffFile; level, tag: int; vals: var seq[uint64];
     result = false
 
 proc readTagDoubles*(tf: TiffFile; level, tag: int; vals: var seq[float64];
-    why: var TiffRefusal; maxCount = MaxTagValues): bool {.raises: [].} =
+    why: var TiffRefusal; maxCount: Natural = MaxTagValues): bool {.raises: [].} =
   ## The DOUBLE values of a tag, at most `maxCount`; each must be finite.
   try:
     let e = entryFor(tf, level, tag)
@@ -785,7 +862,7 @@ proc readTagDoubles*(tf: TiffFile; level, tag: int; vals: var seq[float64];
     result = false
 
 proc readTagText*(tf: TiffFile; level, tag: int; text: var string;
-    why: var TiffRefusal; maxBytes = MaxTextBytes): bool {.raises: [].} =
+    why: var TiffRefusal; maxBytes: Natural = MaxTextBytes): bool {.raises: [].} =
   ## An ASCII tag, cut at its first NUL, of at most `maxBytes` bytes.
   try:
     let e = entryFor(tf, level, tag)

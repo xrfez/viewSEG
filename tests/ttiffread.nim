@@ -170,6 +170,8 @@ proc overviews() =
   doAssert tf.images.len == 2 and tf.images[1].width == 8
   doAssert tf.notes.len == 3, $tf.notes
   doAssert "LZMA" in tf.notes[1] and "f.tif" in tf.notes[0]
+  for n in tf.notes:
+    doAssert n.count("f.tif") == 1 and "Save it" notin n, n
   # A mask (bit 2) and a later picture that is not a reduced one are ignored, silently.
   var mask = picture(32, 24)
   mask.subfile = 5
@@ -232,10 +234,10 @@ proc refusals() =
   refused(mk(false, false, p)).say(trPredictor, "horizontal predictor on 4-bit")
   p = picture(8, 8)
   p.extra = @[intTag(266, 3, [2'u64], false)]
-  refused(mk(false, false, p)).say(trSamples, "fill order 2")
-  doAssert refuseOldLzw("f.tif").text == "f.tif uses the old form of LZW compression " &
+  refused(mk(false, false, p)).say(trFillOrder, "fill order 2")
+  doAssert oldLzwRefusal("f.tif").text == "f.tif uses the old form of LZW compression " &
     "(before TIFF 6), which viewSEG does not read."
-  doAssert refuseOldLzw("f.tif").kind == trOldLzw
+  doAssert oldLzwRefusal("f.tif").kind == trOldLzw
   # Not a TIFF.
   var tf: TiffFile
   var why: TiffRefusal
@@ -243,16 +245,24 @@ proc refusals() =
   doAssert why.kind == trNotTiff and why.text == "z.zip is not a TIFF file (it starts with " &
     "50 4B 03 04).", why.text
   doAssert not openTiff(memorySource(@[]), "e.tif", tf, why)
-  doAssert why.kind == trNotTiff and why.text == "e.tif is not a TIFF file (it starts with )."
+  doAssert why.kind == trEmpty and why.text == "e.tif is empty."
   doAssert not openTiff(memorySource(@[byte 0x49, 0x49, 0x2B, 0x01, 0, 0]), "v.tif", tf, why)
   doAssert why.kind == trNotTiff, "version 299"
   # Other layouts that are damaged: the rule and the byte.
   p = picture(8, 8, photometric = 3)
   var bad = refused(mk(false, false, p))
   bad.say(trLimit, "f.tif cannot be read: a palette picture needs a ColorMap of exactly 768")
-  doAssert "(byte " in bad.text and bad.text.endsWith(").")
+  doAssert "(byte" notin bad.text and bad.text.endsWith("values."), "a refusal with no place"
   p = picture(8, 8, bits = 4, photometric = 3)
   p.colorMap = @[1, 2, 3]
+  bad = refused(mk(false, false, p))
+  bad.say(trLimit, "ColorMap of exactly 48 values")
+  doAssert "(byte " in bad.text and bad.text.endsWith(")."), bad.text
+  # The type of the ColorMap must be SHORT.
+  var longs: seq[uint64]
+  for i in 0 ..< 48: longs.add uint64(i)
+  p = picture(8, 8, bits = 4, photometric = 3)
+  p.extra = @[intTag(320, 4, longs, false)]
   refused(mk(false, false, p)).say(trLimit, "ColorMap of exactly 48 values")
   p = picture(8, 8)
   p.drop = @[262]
@@ -558,13 +568,153 @@ proc lazyTables() =
     doAssert tf.blockLocation(0, pg * PageEntries, loc, why)
   let afterTwenty = c.reads.len
   doAssert afterTwenty == 40, $afterTwenty
+  for pg in 4 ..< 20:
+    doAssert tf.blockLocation(0, pg * PageEntries, loc, why)
+  doAssert c.reads.len == afterTwenty, "16 pages of each table are kept"
   doAssert tf.blockLocation(0, 19 * PageEntries, loc, why) and c.reads.len == afterTwenty,
     "the last page is held"
   doAssert tf.blockLocation(0, 0, loc, why) and c.reads.len > afterTwenty, "the first is not"
   # The same table with one entry past the end of the file is refused when asked for.
   doAssert not tf.blockLocation(0, int(N), loc, why)
 
+proc rgbWithoutSamples() =
+  ## An RGB picture with one BitsPerSample value and no SamplesPerPixel tag: a refusal,
+  ## once raised IndexDefect.
+  for big in [false, true]:
+    var p = picture(8, 8, photometric = 2)
+    p.drop = @[277]
+    refused(mk(big, false, p)).say(trLimit, "an RGB picture needs 3 samples a pixel")
+    # In an overview the main picture opens and the overview is left out with a note.
+    let tf = openOk(mk(big, true, picture(16, 16), p))
+    doAssert tf.images.len == 1 and tf.notes.len == 1, $tf.notes
+    doAssert "3 samples" in tf.notes[0], tf.notes[0]
+
+proc laterDirectories() =
+  ## A failure in a directory after the first never refuses the file.
+  proc three(big, be: bool): TiffMade =
+    mk(big, be, picture(64, 48), picture(32, 24), picture(16, 12))
+  for big in [false, true]:
+    for be in [false, true]:
+      var m = three(big, be)
+      m.setEntryValue(1, 273, uint64(m.data.len) + 9)
+      var tf = openOk(m)
+      doAssert tf.images.len == 1 and tf.notes.len == 1, "a value outside the file"
+      doAssert "end at directory 1" in tf.notes[0], tf.notes[0]
+      m = three(big, be)
+      patchUint(m.data, m.entryOf(1, 258), 259, 2, be)
+      tf = openOk(m)
+      doAssert tf.images.len == 1 and tf.notes.len == 1, "a tag twice"
+      m = three(big, be)
+      m.setEntryTotal(1, if big: 0xFFFFFFFFFFFFFFFF'u64 else: 2000'u64)
+      tf = openOk(m)
+      doAssert tf.images.len == 1 and tf.notes.len == 1, "too many entries"
+      m = three(big, be)
+      m.setNextIfd(1, uint64(m.data.len) + 4)
+      tf = openOk(m)
+      doAssert tf.images.len == 2 and tf.notes.len == 1, "a next pointer past the end"
+      m = three(big, be)
+      m.setEntryCount(1, 254, 2)
+      tf = openOk(m)
+      doAssert tf.images.len == 2 and tf.images[1].width == 16 and tf.notes.len == 1,
+        "NewSubfileType with two values: " & $tf.notes
+      # The first directory stays strict, its next pointer too.
+      m = three(big, be)
+      m.setNextIfd(0, uint64(m.data.len) + 4)
+      discard refused(m)
+      m = three(big, be)
+      m.setEntryValue(0, 273, uint64(m.data.len) + 9)
+      discard refused(m)
+
+proc decodedCap() =
+  ## A compressed strip of 100 000 x 1000 pixels is stored in a few bytes and decodes to
+  ## 95 MB: refused when the file is opened. Uncompressed, it is read as it is.
+  for big in [false, true]:
+    var m = mk(big, false, picture(16, 4))
+    m.setEntryLong(0, 256, 100_000)
+    m.setEntryLong(0, 257, 1000)
+    m.setEntryLong(0, 278, 1000)
+    discard openOk(m)
+    m.setEntryShort(0, 259, 5)
+    refused(m).say(trBlockSize, "f.tif keeps 96 MB in one compressed piece; viewSEG reads " &
+      "pictures in pieces of at most 64 MB. Save it tiled (or in strips).")
+
+proc lenient() =
+  for big in [false, true]:
+    for be in [false, true]:
+      # One BitsPerSample value for every sample.
+      var p = picture(4, 4, samples = 3, photometric = 2)
+      p.extra = @[intTag(258, 3, [8'u64], be)]
+      let tf = openOk(mk(big, be, p))
+      doAssert tf.images[0].bitsPerSample == 8 and tf.images[0].samplesPerPixel == 3
+      # No byte counts: an uncompressed picture's are its sizes.
+      for tiled in [false, true]:
+        p = if tiled: tiledPicture(40, 20) else: picture(30, 18)
+        p.drop = @[279, 325]
+        let m = mk(big, be, p)
+        var t = openOk(m)
+        blocksMatch(m, t, 0, 0)
+        var cut = m
+        let last = t.images[0].blockCount - 1
+        let w = if big: 8 else: 4
+        patchUint(cut.data, cut.valueOffset(0, if tiled: 324 else: 273) + last * w,
+          uint64(cut.data.len - 2), w, be)
+        t = openOk(cut)
+        var loc: BlockLocation
+        var why: TiffRefusal
+        doAssert not t.blockLocation(0, last, loc, why), "the last block is cut"
+        p.compression = 5
+        refused(mk(big, be, p)).say(trLimit, "is missing")
+      # A tag we do not use: its value outside the file, a huge count, a twin.
+      p = picture(8, 8)
+      p.extra = @[intTag(700, 3, [1'u64, 2, 3, 4, 5, 6, 7, 8], be),
+        intTag(701, 3, [1'u64, 2, 3, 4, 5, 6, 7, 8], be), intTag(702, 4, [1'u64], be)]
+      var m = mk(big, be, p)
+      m.setEntryValue(0, 700, 0xFFFFFFFF'u64)
+      m.setEntryCount(0, 702, 1'u64 shl (if big: 62 else: 31))
+      patchUint(m.data, m.entryOf(0, 701), 700, 2, be)
+      let t = openOk(m)
+      doAssert t.images[0].width == 8
+      var vals: seq[uint64]
+      var why: TiffRefusal
+      doAssert not t.readTagUints(0, 700, vals, why), "asked for, the value is refused"
+      doAssert why.kind == trLimit
+      doAssert not t.readTagUints(0, 702, vals, why)
+
+proc sparseBlocks() =
+  for big in [false, true]:
+    var m = mk(big, true, picture(16, 16))
+    let w = if big: 8 else: 4
+    patchUint(m.data, m.valueOffset(0, 273) + w, 0, w, true)
+    patchUint(m.data, m.valueOffset(0, 279) + w, 0, w, true)
+    var tf = openOk(m)
+    var loc: BlockLocation
+    var why: TiffRefusal
+    doAssert tf.blockLocation(0, 1, loc, why) and loc.sparse and loc.offset == 0 and loc.count == 0
+    doAssert tf.blockLocation(0, 0, loc, why) and not loc.sparse
+    var buf: seq[byte] = @[1'u8]
+    doAssert tf.readBlock(0, 1, buf, why) and buf.len == 0
+    # Offset 0 with a count is data at the start of the file, not a sparse block.
+    patchUint(m.data, m.valueOffset(0, 279) + w, 4, w, true)
+    tf = openOk(m)
+    doAssert tf.blockLocation(0, 1, loc, why) and not loc.sparse
+
+proc badRanges() =
+  var tf = openOk(mk(false, false, picture(16, 8)))
+  var buf: seq[byte]
+  var why: TiffRefusal
+  for (first, count) in [(-1'i64, -1'i64), (-1, 4), (low(int64), 5), (high(int64), 1),
+      (0, high(int64)), (5, high(int64)), (1, 64), (65, 0)]:
+    doAssert not tf.readBlock(0, 0, buf, why, first = first, count = count),
+      $first & " " & $count
+    doAssert why.kind == trLimit
+
 proc main*() =
+  rgbWithoutSamples()
+  laterDirectories()
+  decodedCap()
+  lenient()
+  sparseBlocks()
+  badRanges()
   layouts()
   kinds()
   overviews()
