@@ -36,14 +36,25 @@
 ##   - **Work follows content.** A block that is sparse, or unreadable (outside the file, or
 ##     an uncompressed one shorter than it should be), costs a look at the block table and
 ##     nothing else: it stays transparent and is counted in `damaged` when it is unreadable.
-##   - **Memory.** At most: the result (`MaxPreviewBytes`, 16 MiB); the sums of the output
-##     rows one block row touches, `(min(blockHeight, height) div factor + 2) * outputWidth
-##     * 16` bytes (at most 64 MiB, and a few hundred KiB for tiles of 512 rows at a factor
-##     of 30); the rows being converted, at most `BandBytes` (8 MiB) of RGBA and never
-##     fewer than one row (4 MiB at a million pixels); and one block: stored bytes and
-##     decoded bytes, each up to `MaxBlockBytes` (64 MiB) for a compressed level, or a band
-##     of at most 8 MiB for an uncompressed one. So about 270 MiB for the worst compressed
-##     level, a few tens for an ordinary one, whatever the file claims.
+##   - **A block that fails partway contributes nothing**, as `readPiece` shows it: a tile
+##     is added up on the side and merged only when it is whole; a strip, whose rows are
+##     passed on as they are read, is taken back (the rows it wrote are cleared and the
+##     box it shares with the strip before is put back as it was). It is counted in
+##     `damaged`.
+##   - **Memory.** At most: the result (`MaxPreviewBytes`, 16 MiB); the rows being
+##     converted, at most `BandBytes` (8 MiB) of RGBA and never fewer than one row (4 MiB at
+##     a million pixels); one block: stored bytes and decoded bytes, each up to
+##     `MaxBlockBytes` (64 MiB) for a compressed level, or a band of at most 8 MiB for an
+##     uncompressed one; and the sums, 16 bytes for each output pixel of the output rows
+##     a piece of work touches. For a picture stored in blocks as wide as itself (strips, or
+##     tiles as wide as the picture) a finished output row is written as soon as the rows
+##     of its boxes are read, so the sums hold `chunkRows div factor + 2` rows, at most
+##     8 MiB of source RGBA's worth of rows: some MiB. For a picture in tiles side by side
+##     they hold the output rows of one row of tiles, `(min(tileHeight, height) div factor
+##     + 2) * outputWidth * 16` bytes, and the tile in hand adds `(tileHeight div factor
+##     + 2) * (tileWidth div factor + 2) * 16`: each at most 64 MiB, a few hundred KiB for
+##     tiles of 512 at a factor of 30. So about 270 MiB for the worst compressed level, a
+##     few tens for an ordinary one, whatever the file claims.
 ##   - **The file that was opened.** Before and after reading, the file's size and time must
 ##     be the opened ones, and its structure (the number of levels, their sizes, the colour
 ##     kind) must match what `openUnderlay` saw; else `changed` is set. The blind spot: a
@@ -411,18 +422,21 @@ func sameStructure(info: UnderlayInfo; tf: TiffFile): bool =
   pics[0].photometric == info.photometric and pics[0].bitsPerSample == info.bits and
     pics[0].alpha == info.alpha
 
+proc emitRow(o: var seq[byte]; src: openArray[uint32]; at, orow, outW, factor, w, h: int) =
+  ## Writes output row `orow` from the sums at `src[at ...]` (`outW` pixels of four).
+  let ny = min((orow + 1) * factor, h) - orow * factor
+  for ocol in 0 ..< outW:
+    let n = uint32((min((ocol + 1) * factor, w) - ocol * factor) * ny)
+    for c in 0 ..< 4:
+      o[(orow * outW + ocol) * 4 + c] = byte((src[at + ocol * 4 + c] + n div 2) div n)
+
 proc flushRows(sums: var seq[uint32]; winTop, hi: var int; upTo, outW, factor, w, h: int;
     o: var seq[byte]) =
   ## Writes the output rows `winTop ..< upTo` (those the sums hold) to `o` and moves the
   ## rows from `upTo` on, which are not done, to the top of the sums.
   let rowLen = outW * 4
   for orow in winTop ..< min(upTo, hi):
-    let ny = min((orow + 1) * factor, h) - orow * factor
-    for ocol in 0 ..< outW:
-      let n = uint32((min((ocol + 1) * factor, w) - ocol * factor) * ny)
-      for c in 0 ..< 4:
-        o[(orow * outW + ocol) * 4 + c] = byte((sums[(orow - winTop) * rowLen + ocol * 4 + c] +
-          n div 2) div n)
+    emitRow(o, sums, (orow - winTop) * rowLen, orow, outW, factor, w, h)
   if upTo > winTop:
     let shift = upTo - winTop
     let keep = max(hi - upTo, 0)
@@ -431,6 +445,28 @@ proc flushRows(sums: var seq[uint32]; winTop, hi: var int; upTo, outW, factor, w
     for i in keep * rowLen ..< used: sums[i] = 0
     winTop = upTo
     hi = max(hi, upTo)
+
+proc addRows(dst: var seq[uint32]; rows: openArray[byte]; n, cols, ox, y0, factor, rowTop,
+    rowLen, colLeft: int) =
+  ## Adds `n` rows of `cols` RGBA pixels, whose first pixel is source pixel (`ox`, `y0`),
+  ## into the sums `dst` of boxes of `factor`: `dst` holds output rows from `rowTop`, each
+  ## `rowLen` numbers, from output column `colLeft`.
+  for k in 0 ..< n:
+    let at = ((y0 + k) div factor - rowTop) * rowLen
+    var oc = ox div factor
+    var rem = ox mod factor
+    var s = k * cols * 4
+    for x in 0 ..< cols:
+      let d = at + (oc - colLeft) * 4
+      dst[d] += uint32(rows[s])
+      dst[d + 1] += uint32(rows[s + 1])
+      dst[d + 2] += uint32(rows[s + 2])
+      dst[d + 3] += uint32(rows[s + 3])
+      s += 4
+      inc rem
+      if rem == factor:
+        rem = 0
+        inc oc
 
 proc previewFromSource(info: UnderlayInfo; src: TiffSource; cancelled: CancelCheck;
     progress: Progress): UnderlayPreview =
@@ -457,15 +493,25 @@ proc previewFromSource(info: UnderlayInfo; src: TiffSource; cancelled: CancelChe
     sourceWidth: w, sourceHeight: h, coveredWidth: outW * factor,
     coveredHeight: outH * factor)
   result.rgba = newSeq[byte](outW * outH * 4)
-  # The sums of the output rows one row of blocks touches, and one more for a box that
-  # a row of blocks shares with the next.
-  var sums = newSeq[uint32]((min(img.blockHeight, h) div factor + 2) * outW * 4)
+  let single = img.blocksAcross == 1
+  let rowBytes = int(blockRowBytes(img))
+  # Rows converted at a time: as many as 8 MiB of RGBA (and, uncompressed, of stored bytes)
+  # allow, never fewer than one.
+  let cols0 = min(img.blockWidth, w)
+  var maxChunk = max(1, min(min(img.blockHeight, h), BandBytes div (cols0 * 4)))
+  if img.compression == 1: maxChunk = max(1, min(maxChunk, BandBytes div max(rowBytes, 1)))
+  # The sums: for blocks as wide as the picture the output rows of the rows in hand (the
+  # finished ones are written at once); else those of one row of blocks. One more row holds
+  # a box that two reads share.
+  let sumRows = (if single: maxChunk else: min(img.blockHeight, h)) div factor + 2
+  var sums = newSeq[uint32](sumRows * outW * 4)
   var winTop = 0 # the output row the sums start at
   var hi = 0 # one past the last output row that holds anything
   var bufs = PieceBuffers()
   bufs.setCacheBudget(0)
   var rows: seq[byte] = @[]
-  let rowBytes = int(blockRowBytes(img))
+  var blk: seq[uint32] = @[] # the tile in hand, added up on the side (tiles side by side)
+  var carry = newSeq[uint32](if single: outW * 4 else: 0)
   let total = img.blockCount
   var blockRow = -1
   for index in 0 ..< total:
@@ -489,10 +535,20 @@ proc previewFromSource(info: UnderlayInfo; src: TiffSource; cancelled: CancelChe
     else:
       let cols = min(img.blockWidth, w - ox)
       let avail = min(blockRows(img, index), h - oy)
-      var chunk = max(1, min(avail, BandBytes div (cols * 4)))
-      if img.compression == 1:
-        chunk = max(1, min(chunk, BandBytes div max(rowBytes, 1)))
+      let top = oy div factor
+      let left = ox div factor
+      let footRows = (oy + avail - 1) div factor - top + 1
+      let footCols = (ox + cols - 1) div factor - left + 1
+      let chunk = max(1, min(maxChunk, avail))
       if rows.len < chunk * cols * 4: rows.setLen(chunk * cols * 4)
+      # What the strip shares with the one before, to put back if this one fails partway.
+      let savedHi = hi
+      let haveCarry = single and hi > winTop
+      if haveCarry:
+        for i in 0 ..< outW * 4: carry[i] = sums[i]
+      if not single:
+        if blk.len < footRows * footCols * 4: blk.setLen(footRows * footCols * 4)
+        for i in 0 ..< footRows * footCols * 4: blk[i] = 0
       var r = 0
       while r < avail:
         if cancelled.stopped:
@@ -503,27 +559,37 @@ proc previewFromSource(info: UnderlayInfo; src: TiffSource; cancelled: CancelChe
           return previewFailed(name & " cannot be read: " & got.note & ".")
         if got.damaged > 0:
           bad = got.note
+          if single and r > 0:
+            # nothing of this strip is kept: what was written is cleared, and the box it
+            # shared with the strip before is put back as it was
+            let rowLen = outW * 4
+            for orow in top ..< winTop:
+              for i in orow * rowLen ..< (orow + 1) * rowLen: result.rgba[i] = 0
+            for i in 0 ..< max(hi - winTop, 0) * rowLen: sums[i] = 0
+            if winTop > top:
+              if haveCarry: emitRow(result.rgba, carry, 0, top, outW, factor, w, h)
+              hi = max(savedHi, winTop)
+            elif haveCarry:
+              for i in 0 ..< rowLen: sums[i] = carry[i]
+              hi = savedHi
+            else:
+              hi = winTop
           r = avail
         else:
-          for k in 0 ..< n:
-            let yy = oy + r + k
-            let at = ((yy div factor) - winTop) * outW * 4
-            var oc = ox div factor
-            var rem = ox mod factor
-            var s = k * cols * 4
-            for x in 0 ..< cols:
-              let d = at + oc * 4
-              sums[d] += uint32(rows[s])
-              sums[d + 1] += uint32(rows[s + 1])
-              sums[d + 2] += uint32(rows[s + 2])
-              sums[d + 3] += uint32(rows[s + 3])
-              s += 4
-              inc rem
-              if rem == factor:
-                rem = 0
-                inc oc
-            hi = max(hi, yy div factor + 1)
+          if single:
+            addRows(sums, rows, n, cols, ox, oy + r, factor, winTop, outW * 4, 0)
+            hi = max(hi, (oy + r + n - 1) div factor + 1)
+            if (oy + r + n) div factor > winTop:
+              flushRows(sums, winTop, hi, (oy + r + n) div factor, outW, factor, w, h,
+                result.rgba)
+          else:
+            addRows(blk, rows, n, cols, ox, oy + r, factor, top, footCols * 4, left)
           r += n
+      if bad.len == 0 and not single:
+        for rr in 0 ..< footRows:
+          let at = (top + rr - winTop) * outW * 4 + left * 4
+          for cc in 0 ..< footCols * 4: sums[at + cc] += blk[rr * footCols * 4 + cc]
+        hi = max(hi, top + footRows)
     if bad.len > 0:
       inc result.damaged
       if result.note.len == 0: result.note = bad
