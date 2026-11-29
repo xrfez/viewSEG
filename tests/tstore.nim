@@ -5,7 +5,9 @@
 ## leaving the file as it was), a file made by a newer program, a foreign SQLite
 ## file and a file that is not SQLite refused without a byte changed (one whose first
 ## page lives only in its -wal too), a new file's id in its main file before its
-## first -wal, each point where its creation can stop, a writer and
+## first -wal, each point where its creation can stop, another program's file in
+## every journal mode, state and kind of side file refused with its folder as it
+## was (`foreign_matrix`), a writer and
 ## readers on connections of their own threads (readers never see half a
 ## transaction), the busy timeout, a FIFO refused without waiting for a writer, a
 ## backup that never overwrites, and the mount
@@ -29,7 +31,8 @@
 ## with `checkHeader` passing a missing main file at once, "... an empty or missing
 ## file beside its -wal opened"; with every -journal judged to hold pages, the file
 ## left by a crash in `claim` is refused ("own_crash_windows: mid id"), and with none,
-## "... an empty or missing file beside its -journal opened"; with
+## "... an empty or missing file beside its -journal opened"; with `checkHeader`
+## taking id 0 or ignoring side files, "foreign_matrix: opened ..."; with
 ## the id written after the write-ahead log is on, the header of a new file holds no
 ## id ("id_before_wal") and an older file of ours is refused as foreign
 ## (`migrate_from_older`); with the read-only check of `open` removed,
@@ -44,7 +47,7 @@
 ## to is not checked"; with the mount comparison `>`, "network: the automount hid nfs4"; with the count of
 ## partly filled reads removed from the readers, "threads: no read overlapped".
 
-import std/[atomics, math, os, strutils, times]
+import std/[algorithm, atomics, math, os, strutils, times]
 import viewSEG/core/store/[db, sqlite]
 
 when defined(posix):
@@ -78,6 +81,12 @@ proc rawOpen(path: string): Sqlite3 =
   result = nil
   doAssert sqlite3_open_v2(path.cstring, addr result,
     SQLITE_OPEN_READWRITE or SQLITE_OPEN_CREATE, nil) == SQLITE_OK
+
+proc folderSnapshot(dir: string): seq[string] =
+  ## Every name in `dir` with the bytes of each file, sorted.
+  for kind, f in walkDir(dir):
+    result.add f.extractFilename & ":" & (if kind == pcFile: readFile(f) else: $kind)
+  result.sort()
 
 proc headerId(path: string): int32 =
   ## The application id in the main file's header (bytes 68..71, big-endian).
@@ -513,6 +522,93 @@ proc main*() =
               "foreign_no_id: a file with no id was taken (wal " & $walMode & ", version " &
               $version & ")"
             doAssert snapshot(p) == before, "foreign_no_id: touched"
+
+    block foreign_matrix:
+      # another program's file in every journal mode, with or without an id, tables
+      # and a schema version, closed, held open by its writer, or copied part way
+      # through a transaction: refused, and its folder (every name and every byte)
+      # as it was. The main file has bytes and no id of ours in each
+      var walBytes, journalBytes = ""
+      var n = 0
+      for jm in ["DELETE", "TRUNCATE", "PERSIST", "MEMORY", "WAL", "OFF"]:
+        for id in [0, 7]:
+          for tables in [false, true]:
+            for version in [0, 1]:
+              for ending in ["closed", "held", "hot"]:
+                inc n
+                let label = jm & " id " & $id & " tables " & $tables & " version " &
+                  $version & " " & ending
+                let made = dir / ("mx" & $n)
+                createDir(made)
+                let h = rawOpen(made / "f.db")
+                h.rawExec "PRAGMA journal_mode=" & jm & ";"
+                if jm == "WAL":
+                  h.rawExec "PRAGMA wal_autocheckpoint=0;"
+                if id != 0:
+                  h.rawExec "PRAGMA application_id=" & $id & ";"
+                if version != 0:
+                  h.rawExec "PRAGMA user_version=" & $version & ";"
+                h.rawExec (if tables: "CREATE TABLE rec(a, b); INSERT INTO rec VALUES " &
+                  "(1, randomblob(3000)), (2, randomblob(3000));"
+                  else: "CREATE TABLE z(a); DROP TABLE z;")
+                var judged = made
+                if ending == "hot":
+                  h.rawExec "PRAGMA cache_size=2; BEGIN;" & (if tables:
+                    "UPDATE rec SET b = randomblob(3000); INSERT INTO rec SELECT a + 10, " &
+                      "randomblob(5000) FROM rec;"
+                    else: "CREATE TABLE new(a); INSERT INTO new VALUES (randomblob(9000)), " &
+                      "(randomblob(9000));")
+                  judged = dir / ("mx" & $n & "-copy")
+                  copyDir(made, judged)
+                  if jm == "WAL" and walBytes.len == 0:
+                    walBytes = rawBytes(judged / "f.db-wal")
+                  if jm == "DELETE" and tables and journalBytes.len == 0:
+                    journalBytes = rawBytes(judged / "f.db-journal")
+                if ending == "closed":
+                  doAssert sqlite3_close_v2(h) == SQLITE_OK
+                let p = judged / "f.db"
+                doAssert getFileSize(p) > 0 and headerId(p) != AppId, label
+                for m in [dmReadWrite, dmReadOnly]:
+                  let mode = m
+                  let before = folderSnapshot(judged)
+                  let e = raisesStore(proc () = discard open(p, AppId, Steps, mode))
+                  doAssert e != nil, "foreign_matrix: opened " & label & " " & $mode
+                  doAssert folderSnapshot(judged) == before,
+                    "foreign_matrix: touched " & label & " " & $mode
+                if ending != "closed":
+                  discard sqlite3_exec(h, "ROLLBACK", nil, nil, nil)
+                  doAssert sqlite3_close_v2(h) == SQLITE_OK
+      # a missing or empty main file beside each kind of side file: taken only when no
+      # side file holds data (a -wal with bytes, a -journal with pages to put back),
+      # else refused with its folder as it was
+      doAssert walBytes.len > 0 and journalBytes.len > 0
+      doAssert journalBytes[16 .. 19] != "\0\0\0\0", "the journal has no pages"
+      for missing in [false, true]:
+        for wal in ["", "empty", "bytes"]:
+          for journal in ["", "empty", "pages"]:
+            inc n
+            let label = (if missing: "missing" else: "empty") & " main, -wal " & wal &
+              ", -journal " & journal
+            let made = dir / ("mx" & $n)
+            createDir(made)
+            let p = made / "f.db"
+            if not missing:
+              writeFile(p, "")
+            if wal.len > 0:
+              writeFile(p & "-wal", if wal == "bytes": walBytes else: "")
+            if journal.len > 0:
+              writeFile(p & "-journal", if journal == "pages": journalBytes else: "")
+            let data = wal == "bytes" or journal == "pages"
+            for m in [dmReadOnly, dmReadWrite]:
+              let mode = m
+              let before = folderSnapshot(made)
+              let e = raisesStore(proc () = discard open(p, AppId, Steps, mode))
+              if data:
+                doAssert e != nil and folderSnapshot(made) == before,
+                  "foreign_matrix: " & label & " " & $mode & " was " &
+                  (if e == nil: "opened" else: "touched")
+              elif mode == dmReadWrite:
+                doAssert e == nil, "foreign_matrix: " & label & " refused: " & e.msg
 
     block id_before_wal:
       # a new file of ours has the id in its main file while its first -wal holds
