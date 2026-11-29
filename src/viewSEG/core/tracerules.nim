@@ -265,6 +265,19 @@ func killedIn*(rules: TraceRules; file: SeismicFile; e: FileEdits;
   if not rules.anyKill: return own
   sortedUnion(own, rules.ruleTraces(file, traces, rkKilled))
 
+func ruleCounts*(rules: TraceRules): array[RuleKind, int] =
+  ## How many receivers' components each kind of rule holds for at some time: those with an
+  ## entry of that kind that is `on`.
+  var i = 0
+  while i < rules.list.len:
+    let first = rules.list[i]
+    var on = false
+    while i < rules.list.len and rules.list[i].station == first.station and
+        rules.list[i].component == first.component and rules.list[i].kind == first.kind:
+      on = on or rules.list[i].on
+      inc i
+    if on: inc result[first.kind]
+
 func anyFilter*(rules: TraceRules): bool =
   ## Whether an entry gives an own filter (a read then keeps whole traces).
   for r in rules.list:
@@ -363,6 +376,9 @@ type FoldedEdits* = object
   edits*: FileEdits ## as shown: every effective edit of `effectiveEdits` is in it
   ruleKilled*, ruleReversed*: seq[int]
     ## the traces a rule kills or reverses that the file's own edits do not, ascending
+  ruleFiltered*, ruleExcluded*: seq[int]
+    ## the traces a rule gives its filter (the file gives them none) or excludes from the
+    ## plot's filters that the file's own edits do not, ascending
 
 proc foldedEdits*(rules: TraceRules; file: SeismicFile; e: FileEdits): FoldedEdits =
   ## `e` with the rules' edits made the file's own, on a copy (the history of the copy is
@@ -377,6 +393,9 @@ proc foldedEdits*(rules: TraceRules; file: SeismicFile; e: FileEdits): FoldedEdi
     if rkKilled in m.kinds and not e.has(teKilled, m.trace): result.ruleKilled.add m.trace
     if rkReversed in m.kinds and not e.has(teReversed, m.trace):
       result.ruleReversed.add m.trace
+    if rkFilter in m.kinds and not e.hasFilter(m.trace): result.ruleFiltered.add m.trace
+    if rkExcluded in m.kinds and not e.has(teExcluded, m.trace):
+      result.ruleExcluded.add m.trace
   discard result.edits.change(teReversed, eff.reversed, true, keep = false)
   discard result.edits.change(teKilled, eff.killed, true, keep = false)
   discard result.edits.change(teExcluded, eff.excluded, true, keep = false)

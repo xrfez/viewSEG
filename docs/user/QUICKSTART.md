@@ -666,6 +666,13 @@ header keys; the notes say so. A file the batch opens itself
 takes the project's survey join and station moves, for its own traces, as an open file
 does, and the notes say so; a file the survey does not cover is written with its own
 positions, and the notes say that.
+The project's trace rules (a receiver's component killed, reversed, filtered or excluded
+from a record on) are written as the plot shows them, matched on the stations the survey
+join gives even when the file's own positions are written. While rules the boxes write are
+kept, a line under the boxes says how many of each kind there are (for example "Project
+rules from an earlier record apply to the traces they hold for: 1 kill and 2 reversal
+rules; the summary counts the traces they change."); each file's notes count the traces
+killed, reversed, filtered or left out of the plot's filters by a project rule.
 Display-only gain is not written.
 A SEG-D file is sorted within each record. A file already open is written as it stands,
 including edits not yet saved. A signature file that is not open is decoded and

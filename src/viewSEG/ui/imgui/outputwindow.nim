@@ -994,6 +994,13 @@ proc drawOptions(ui: var OutputUi; st: AppState; t: Theme; marks: var Marks) =
     igPopTextWrapPos()
     igPopStyleColor(1)
     marks.mark("output.processing.says " & said)
+  let ruled = rulesSentence(st.project.doc.traceRules, ui.dropKilled, ui.reversals,
+    ui.ownFilters, ui.processingOn)
+  if ruled.len > 0:
+    igPushTextWrapPos(0)
+    igTextUnformatted(ruled.cstring, nil)
+    igPopTextWrapPos()
+    marks.mark("output.rules.says " & ruled)
 
 proc activityLine(ui: OutputUi; phase: string): string =
   ## The progress line: the current state, never the results summary.

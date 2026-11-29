@@ -611,6 +611,29 @@ func byRule(n: int): string =
   ## The tail of a summary sentence that says how many came from a project rule.
   if n > 0: ", " & $n & " of them by a project rule" else: ""
 
+func rulesSentence*(rules: TraceRules; dropKilled, reversals, ownFilters,
+    processing: bool): string =
+  ## The line said before a write when the project's rules change what is written: how many
+  ## rules of each kind the options write hold (a kill only when killed traces are left out,
+  ## a reversal when reversals are applied, a filter with the own filters, an exclusion with
+  ## the plot's filters), each for a receiver's component from its record on. The traces are
+  ## not counted here (that reads every trace's keys of every file chosen, open or not): the
+  ## summary counts those they changed. "" when none applies.
+  if rules.len == 0: return ""
+  let n = ruleCounts(rules)
+  var parts: seq[string] = @[]
+  var total = 0
+  for (kind, on, word) in [(rkKilled, dropKilled, "kill"), (rkReversed, reversals, "reversal"),
+      (rkFilter, ownFilters, "filter"), (rkExcluded, processing, "exclusion")]:
+    if on and n[kind] > 0:
+      parts.add $n[kind] & " " & word
+      total += n[kind]
+  if parts.len == 0: return ""
+  let listed = if parts.len == 1: parts[0]
+               else: parts[0 ..< ^1].join(", ") & " and " & parts[^1]
+  "Project rules from an earlier record apply to the traces they hold for: " & listed &
+    (if total == 1: " rule" else: " rules") & "; the summary counts the traces they change."
+
 func recordName(load: CorrelateLoad; at: int): string =
   ## The record as a sentence names it mid-way: "FFID 5", else "record 3".
   if load.record.len > 0: load.record else: "record " & $(at + 1)
@@ -656,7 +679,8 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
           if signature.isSignature: fkDat else: fileKind(file[].kind))
         if revisionWhy.len > 0: abort(sink, dest, part, false, revisionWhy, false)
       var edits = fileEdits
-      var ruleKilled, ruleReversed: seq[int] ## the traces only a project rule edits
+      var ruleKilled, ruleReversed, ruleFiltered, ruleExcluded: seq[int]
+        ## the traces only a project rule edits
       if opts.rules.len > 0 and file != nil and file[].isOpen:
         if not file[].hasKeys:
           if not file[].inMemory: fs.mappedRead(source, headers = true)
@@ -666,6 +690,8 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
         edits = folded.edits
         ruleKilled = folded.ruleKilled
         ruleReversed = folded.ruleReversed
+        ruleFiltered = folded.ruleFiltered
+        ruleExcluded = folded.ruleExcluded
       var correlating = false
       var listen = 0
       var recordSamples = 0
@@ -805,6 +831,8 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
       var dropped = 0
       var written = 0
       var ownFiltered, reversedCount, shiftedCount, ownIgnored = 0
+      var ruleFilteredCount, ruleExcludedCount = 0 ## of `ownFiltered`, and left out of the
+        ## plot's filters: by a rule
       var ruleDropped, ruleReversedCount = 0 ## of `dropped`, `reversedCount`: by a rule
       var records = 0
       var rec = int64(-1)
@@ -1134,10 +1162,15 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
                 inc reversedCount
                 if ruleReversed.binarySearch(t) >= 0: inc ruleReversedCount
               if shiftMs != 0.0 and traceKeys.isSeismic: inc shiftedCount
-              if opts.applyOwnFilters and own.spec.hasFilters: inc ownFiltered
+              if opts.applyOwnFilters and own.spec.hasFilters:
+                inc ownFiltered
+                if ruleFiltered.binarySearch(t) >= 0: inc ruleFilteredCount
               elif opts.applyProcessing and not opts.applyOwnFilters and
                   opts.processing.filtering and own.place == fpInstead:
                 inc ownIgnored
+              if opts.applyProcessing and opts.processing.filtering and
+                  own.place == fpInstead and ruleExcluded.binarySearch(t) >= 0:
+                inc ruleExcludedCount
             applyPreparedTrace(samples, file[].traceKeys(t), dtMs, reversed, shiftMs,
               opts.processing, opts.applyProcessing, own, opts.applyOwnFilters, plans)
           if like:
@@ -1309,8 +1342,11 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
             "it is written unfiltered." else: $ownIgnored & " traces have a filter of their " &
             "own that is not applied: they are written unfiltered.")
         if ownFiltered > 0:
-          lines.add($ownFiltered & (if ownFiltered == 1: " trace had its own filter applied."
-            else: " traces had their own filters applied."))
+          lines.add($ownFiltered & (if ownFiltered == 1: " trace had its own filter applied"
+            else: " traces had their own filters applied") & byRule(ruleFilteredCount) & ".")
+        if ruleExcludedCount > 0:
+          lines.add($ruleExcludedCount & (if ruleExcludedCount == 1: " trace was" else:
+            " traces were") & " left out of the plot's filters by a project rule.")
         if reversedCount > 0:
           lines.add($reversedCount & (if reversedCount == 1: " trace had its polarity reversed"
             else: " traces had their polarity reversed") & byRule(ruleReversedCount) & ".")

@@ -10,7 +10,8 @@
 ## own filter by rule. Each reader is compared with the same edit made as the file's own.
 ##
 ## Seen to fail: with `writeOutput` not folding the rules in, "a rule-killed trace was
-## written"; with the stored reference's flip read from the file's own edits, "the stored
+## written"; with the own-filter line not counting a rule's filters, the summary's
+## "5 of them by a project rule" was missing; with the stored reference's flip read from the file's own edits, "the stored
 ## reference is not the negated trace"; with its flip taken as the plot shows it (reverse-all
 ## counted), "the stored reference is not the negated trace" (and the plain one is negated);
 ## with the inspector's own filter read from the file's edits, "the rule's filter was not
@@ -52,11 +53,14 @@ proc ruleCmd(station: StationKey; kind: RuleKind; forget = false): Command =
     ruleIndex: station.index, ruleComponent: Comp, ruleKind: kind, ruleOn: true,
     ruleFrom: Second, ruleForget: forget, ruleProcessing: Band, rulePlace: fpAfter)
 
-proc written(src, dest: string; rules: TraceRules; own: FileEdits): OutputResult =
-  ## Writes `src` to `dest` dropping killed and applying reversals, under `rules`.
+proc written(src, dest: string; rules: TraceRules; own: FileEdits;
+    filters = false): OutputResult =
+  ## Writes `src` to `dest` dropping killed and applying reversals (with `filters`, the own
+  ## filters and the plot's `Band` too), under `rules`.
   var file = openSeismic(src, keys = true)
   let opts = OutputOptions(format: ofSegy, applyReversals: true, dropKilled: true,
-    rules: rules)
+    rules: rules, applyOwnFilters: filters, applyProcessing: filters,
+    processing: (if filters: Band else: Processing()))
   let jobs = initJobs()
   let sink = OutputSink()
   let id = jobs.submit(outputSpec(src, dest), outputWork(addr file, src, dest, opts, own,
@@ -105,6 +109,22 @@ proc main*() =
       doAssert at == b.len
       a.close()
       b.close()
+      # a rule's filter and exclusion are counted as the rules' too, and said before
+      var more = rules
+      doAssert more.put(rule(Filtered, rkFilter, filter = true)) and
+        more.put(rule(StationKey(line: 1001, point: 104, index: 1), rkExcluded))
+      let all = written(Land, fx.dir / "filtered.sgy", more, own, filters = true)
+      doAssert "5 traces had their own filters applied, 5 of them by a project rule." in
+        all.lines and "5 traces were left out of the plot's filters by a project rule." in
+        all.lines, $all.lines
+      doAssert rulesSentence(more, true, true, true, true) == "Project rules from an " &
+        "earlier record apply to the traces they hold for: 1 kill, 1 reversal, 1 filter and " &
+        "1 exclusion rules; the summary counts the traces they change."
+      doAssert rulesSentence(more, false, true, false, false) == "Project rules from an " &
+        "earlier record apply to the traces they hold for: 1 reversal rule; the summary " &
+        "counts the traces they change.", "a kill is said when killed traces are kept"
+      doAssert rulesSentence(more, false, false, false, false) == ""
+      doAssert rulesSentence(TraceRules(), true, true, true, true) == ""
     f.close()
 
   withFixtures fx:
