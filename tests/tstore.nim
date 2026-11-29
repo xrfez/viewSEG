@@ -14,7 +14,10 @@
 ##
 ## Seen to fail: with the rollback taken out of `transaction`, "rollback: the row
 ## of the failed transaction stayed"; with the newer-version check taken out of
-## `read`, "newer: the newer database was opened"; with the application id not
+## `read`, "newer: the newer database was opened"; with the negative-version check
+## taken out of `vet`, an index error (-1) from a version only in the -wal, and with
+## the header's version read unsigned, "negative_version: ... schema 4294967295";
+## with the application id not
 ## compared, "foreign: another program's file was opened"; with the busy timeout
 ## left at 0, "busy: the wait was not made"; with the empty case of `bindBlob`
 ## removed, the empty blob is read from nothing (an index error); with the NULL
@@ -340,6 +343,26 @@ proc main*() =
       doAssert "newer" in e.msg, e.msg
       doAssert raisesStore(proc () = discard open(path, AppId, Steps[0 .. 0], dmReadOnly)) != nil
       doAssert rawBytes(path) == before, "newer: the file was altered"
+
+    block negative_version:
+      # a file of ours with a negative user_version, in its main file and only in its
+      # -wal (copied while the writer is open): refused, never a step at index -1
+      let path = dir / "negative.db"
+      block:
+        discard open(path, AppId, Steps)
+      let h = rawOpen(path)
+      h.rawExec "PRAGMA wal_autocheckpoint=0; PRAGMA user_version=-1;"
+      let inWal = dir / "negative-wal.db"
+      copyFile(path, inWal)
+      copyFile(path & "-wal", inWal & "-wal")
+      doAssert sqlite3_close_v2(h) == SQLITE_OK # checkpoints: -1 in the main file
+      for p in [path, inWal]:
+        let target = p
+        for m in [dmReadWrite, dmReadOnly]:
+          let mode = m
+          let e = raisesStore(proc () = discard open(target, AppId, Steps, mode))
+          doAssert e != nil and "schema version -1" in e.msg,
+            "negative_version: " & (if e == nil: "opened" else: e.msg)
 
     block foreign:
       let path = dir / "other.db"

@@ -386,11 +386,15 @@ proc settle(db: Database; mode: DatabaseMode) =
   db.exec "PRAGMA trusted_schema=OFF"
 
 proc vet(id: int64; version: int; hasTables: bool; appId: int32; newest: int) =
-  ## Raises for a foreign file (another application id, or tables and none) and for
-  ## one made by a newer program; the one place that judges a file's identity.
+  ## Raises for a foreign file (another application id, or tables and none), for a
+  ## negative schema version (no step makes one) and for one made by a newer
+  ## program; the one place that judges a file's identity.
   if id == 0 and hasTables or id != 0 and id != int64(appId):
     raise storeError(0, "this is not a database of this program (application id " &
       $id & ")")
+  if version < 0:
+    raise storeError(0, "the schema version " & $version & " is not one this program " &
+      "writes; the file is left as it is")
   if version > newest:
     raise storeError(0, "this database was made by a newer version of the program " &
       "(schema " & $version & ", this one knows " & $newest & "); it is left as it is")
@@ -463,7 +467,7 @@ proc checkHeader(path: string; appId: int32; newest: int) =
     let hasTables = head[100] == 5 or head[100] == 13 and cells > 0
     id = int64(cast[int32](be32(68)))
     wal = head[18] == 2 or head[19] == 2
-    vet(id, int(be32(60)), hasTables, appId, newest)
+    vet(id, int(cast[int32](be32(60))), hasTables, appId, newest) # signed, as SQLite
   if id == 0:
     const NotOurs = "this is not a database of this program"
     if wal:
