@@ -52,7 +52,7 @@
 ## the correlate check finds `correlated\u0000` in a tool reply.
 
 import std/[base64, json, math, monotimes, os, sequtils, sets, strutils, tables, times]
-import viewSEG/core/[geometry, session, settingsnif, state]
+import viewSEG/core/[components, geometry, receivergather, session, settingsnif, state]
 import viewSEG/remote/[protocol, schema, tools]
 import utils/[fixtures, waiting]
 
@@ -199,7 +199,7 @@ proc main*() =
       doAssert k in Offered and $k in kinds and Docs.kinds.getOrDefault($k).len > 0, $k
     doAssert takes(ckMapView) == @["mapView", "mapRemember"], $takes(ckMapView)
     doAssert takes(ckMapLayer) == @["mapLayer", "shown"], $takes(ckMapLayer)
-    doAssert takes(ckSelectPoints) == @["points", "pointMode", "jump"], $takes(ckSelectPoints)
+    doAssert takes(ckSelectPoints) == @["points", "pointMode", "zoomMap", "jump"], $takes(ckSelectPoints)
     doAssert ckSelectShotRows in Offered and takes(ckSelectShotRows) ==
       @["shotLogId", "shotRows", "shotTraces"], $takes(ckSelectShotRows)
     doAssert takes(ckHoverPoints) == @["points"] and
@@ -239,6 +239,14 @@ proc main*() =
       var d = newCommand(ckSort)
       decodeFields(parseJson(text), d, problems)
       doAssert problems.len == 1 and want in problems[0], text & ": " & $problems
+    # an agent names the receiver gather's sensor by its kind; its format is not given
+    var g = newCommand(ckReceiverGather)
+    problems.setLen 0
+    decodeFields(parseJson("""{"gatherComponent":1,"gatherKind":"hydrophone"}"""), g, problems)
+    doAssert problems.len == 0 and g.gatherKind == ckHydrophone and
+      g.gatherFamily == sfNotGiven and g.gatherComponent == 1, $problems
+    doAssert s["properties"]["gatherKind"]["enum"] ==
+      %*["other", "hydrophone", "vertical", "inline", "crossline"]
     var k: CommandKind
     doAssert kindOf(parseJson("""{"kind":"Show File"}"""), k) == "" and k == ckShowFile
     doAssert "writes a file" in kindOf(parseJson("""{"kind":"export messages"}"""), k),

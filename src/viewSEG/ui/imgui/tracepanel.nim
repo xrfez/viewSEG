@@ -91,8 +91,9 @@
 
 import std/[algorithm, math, options, os, strutils, tables]
 import imguin/cimgui
-from parseSEG import TraceKeys
-import ../../core/[components, editmarks, explain, geometry, openchoice, state, wiggle]
+from parseSEG import TraceKeys, kind
+import ../../core/[components, editmarks, explain, geometry, openchoice, receivergather, state,
+  wiggle]
 import ../../gpu/[plotimage, textures]
 import ../../view/[areabands, breakbars, displayheader, maplayers, plotink, strip, theme, timeaxis,
   vendorfieldmenu]
@@ -1916,10 +1917,14 @@ func gatherRefusal(st: AppState; under: int; keys: Option[TraceKeys]): string =
 func receiverGatherCommand(st: AppState; under: int; keys: Option[TraceKeys]): Command =
   ## `ckReceiverGather` for the receiver station and component of trace `under`.
   result = Command(kind: ckReceiverGather)
-  if keys.isSome:
+  let i = if under >= 0: st.findTrace(under) else: -1
+  if keys.isSome and i >= 0:
+    let sensor = sensorOf(st.sessions[i].file.kind, keys.get)
     result.gatherLine = keys.get.rcvLine
     result.gatherPoint = keys.get.rcvPoint
-    result.gatherComponent = int(keys.get.component)
+    result.gatherComponent = sensor.component
+    result.gatherKind = sensor.kind
+    result.gatherFamily = sensor.family
 
 proc drawTraceMenu(tp: var TracePanelUi; st: AppState; k: int; marks: var Marks;
     res: var PanelOutput) =

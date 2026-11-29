@@ -8,6 +8,18 @@
 ## never names a station), and the trace's component. A file with several such traces gives
 ## all of them, in file order.
 ##
+## The component asked for is the asked trace's sensor (`sensorOf`): its format, the kind of
+## sensor it names, and its component number. Traces of different sensors are never taken as
+## one component (`sensorsMatch`): where both kinds are known (a SEG-D sensor type 1 to 4, a
+## SEG-Y code 11 to 14: hydrophone, vertical, inline, crossline) the kind alone decides, in
+## any format; otherwise the number must be the same, in the same format (a SEG-D group index
+## or a survey's ordinal means nothing elsewhere). A trace that states no component is taken
+## only for one that states none, or for any component. An ask that names no trace (an
+## agent's) names the kind of sensor, or asks for any component. The sentence counts the
+## traces taken by their kind whose number is not the one asked for. A file with traces at
+## the station that are not taken is named with why, from all of them, not counted as having
+## none.
+##
 ## Each file is read with its default reading, as the recorded fold reads it. The survey that
 ## places the traces is the one the recorded fold uses: the survey files loaded on the map, in
 ## a project and outside one (`GatherAsk.relations` and `stations`; the job lays them out as
@@ -46,7 +58,7 @@ import std/[algorithm, atomics, math, os, sets, strutils, times]
 import parseSEG
 import parseSEG/model/traceindex # (`mindex`: the keys of the new file are set below)
 import processSEG/core/rows
-import filejobs, filesystem, inbox, itempool, jobs, join, session, stationmoves, survey,
+import components, filejobs, filesystem, inbox, itempool, jobs, join, session, stationmoves, survey,
   surveyjobs, threads
 
 const
@@ -80,6 +92,7 @@ type
     ## What the job needs, copied on the UI thread.
     line*, point*: float64           ## the receiver station
     component*: int                  ## the component of its traces, or `AnyComponent`
+    sensor*: TraceSensor             ## the asked sensor (its `component` is `component`)
     files*: seq[GatherFile]          ## the listed seismic files, in the Files window's order
     relations*: ptr SurveyGeometry
       ## the relation records of the map's survey (nil: no survey), kept alive by the caller
@@ -93,12 +106,39 @@ type
 
   GatherTrace = object
     keys: TraceKeys
+    renamed: bool  ## taken by its kind of sensor, its component number not the asked one
+    byNumber: bool ## a SEG-D trace taken by its number alone, its sensor not stated
     samples: seq[float32]
+
+  SensorFamily* = enum
+    ## The format a trace's component number is in.
+    sfNotGiven = "not given" ## an ask that names no trace (an agent's): no format, no number
+    sfSegy = "SEG-Y"
+    sfSegd = "SEG-D"
+    sfOther = "other"        ## SEG-2, or another format with neither numbering
+
+  TraceSensor* = object
+    ## What a trace says its sensor is.
+    family*: SensorFamily
+    kind*: ComponentKind ## `ckOther`: not known
+    component*: int      ## its component number, in `family`'s numbering (0: none stated)
+
+  Unmatched = object
+    ## The traces at the station of one file that are not the sensor asked for.
+    kinds: set[ComponentKind] ## known kinds, the asked kind known too and another
+    numbers: set[uint8]       ## other numbers of the asked format, a kind not known
+    segd: bool                ## SEG-D, its kind not known, the asked kind known
+    askedSegd: bool           ## SEG-D, its kind known, the asked kind not
+    notStated: bool           ## its kind not known, the ask of no format
+    across: bool              ## its kind not known, of another format
+    askedAcross: bool         ## its kind known, the asked kind not, of another format
+    unstated: bool            ## no component and no kind stated
 
   GatherPart = object
     ## What reading one file came to. `skip`: why it gave nothing, "" when it gave traces.
-    ## `stopped`: the file was not opened, the gather being full.
-    skip: string
+    ## `stopped`: the file was not opened, the gather being full. `elsewhere`: why its traces
+    ## at the station are not the sensor asked for ("" when none is there).
+    skip, elsewhere: string
     stopped: bool
     killed: int
     traces: seq[GatherTrace]
@@ -124,6 +164,8 @@ type
     absent, unreadable: int ## files with no trace at the station, files that could not be read
     others: seq[string]     ## sentences of the files left out for another reason
     padded, cut, mismatched, notAdded, shifted, lostEnds, killed, twice: int
+    renamed: int            ## traces taken by their kind, numbered otherwise than the ask
+    byNumber: int           ## SEG-D traces taken by their number alone, no sensor stated
     capped: string
     maxTraces: int
     maxBytes: int64
@@ -145,6 +187,78 @@ func gatherTitle*(line, point: float64): string =
 func plural(n: int; word: string): string = $n & " " & word & (if n == 1: "" else: "s")
 
 func sameNumber(a, b: float64): bool {.inline.} = abs(a - b) < 0.005
+
+func sensorOf*(file: SeismicKind; k: TraceKeys): TraceSensor =
+  ## The sensor trace `k` of a file of format `file` names. Its family is the file's format,
+  ## never guessed from a code of 0 (a SEG-Y trace may state none). Its kind is known from a
+  ## SEG-D sensor type 1 to 4, or a SEG-Y identification code 11 to 14 that the file's
+  ## revision defines (status live); a group index, a survey's ordinal or an accelerometer
+  ## names no kind here.
+  result = TraceSensor(component: int(k.component))
+  result.family =
+    if file == skSegy: sfSegy
+    elif file == skSegd: sfSegd
+    else: sfOther
+  if result.family == sfSegd and k.sensorType in 1'u8 .. 4'u8:
+    result.kind = kindOf(k.sensorType)
+  elif result.family == sfSegy:
+    let base = int(k.traceCode) and 0x3FFF
+    if base in 11 .. 14 and k.status == tsLive: result.kind = kindOf(uint8(base))
+
+func sensorsMatch*(a, b: TraceSensor): bool =
+  ## Whether traces of sensors `a` and `b` are one component of a station; symmetric.
+  ##
+  ## - Both kinds known: the kind alone decides, in one file, one format or two. Different
+  ##   kinds never match, whatever their numbers say.
+  ## - Either kind not known: the same family and the same component number; never across
+  ##   families, and never with a sensor not given (`sfNotGiven`).
+  ## - SEG-D with exactly one kind known: never. Its number is a group index in Rev 3 and a
+  ##   sensor type before, so it says nothing against a known kind; with neither known, the
+  ##   number is all there is (the sentence says so).
+  ## - A trace that states no component (0, no kind) matches only another that states none,
+  ##   of its own family.
+  ##
+  ## "Any component" is no sensor: the caller takes every trace for it.
+  if a.kind != ckOther and b.kind != ckOther: a.kind == b.kind
+  else:
+    a.family == b.family and a.family != sfNotGiven and a.component == b.component and
+      (a.kind == b.kind or a.family != sfSegd and a.component != 0)
+
+func note(u: var Unmatched; s, asked: TraceSensor) =
+  ## Adds why a trace of sensor `s` at the station is not `asked` (`sensorsMatch` is false).
+  if s.kind != ckOther and asked.kind != ckOther: u.kinds.incl s.kind
+  elif s.kind == ckOther and s.component == 0: u.unstated = true
+  elif asked.family == sfNotGiven: u.notStated = true
+  elif s.family == sfSegd and asked.family == sfSegd and s.kind != asked.kind:
+    if s.kind == ckOther: u.segd = true else: u.askedSegd = true
+  elif s.family == asked.family: u.numbers.incl uint8(s.component)
+  elif s.kind == ckOther: u.across = true
+  else: u.askedAcross = true
+
+func wordList[T](xs: set[T]): string =
+  ## "a", "a and b", "a, b and c".
+  var n = 0
+  for x in xs:
+    inc n
+    if n > 1: result.add (if n == card(xs): " and " else: ", ")
+    result.add $x
+
+const SegdNumber = "a SEG-D component number alone, a group index in Rev 3 and a sensor " &
+  "type before, cannot be matched"
+
+func text(u: Unmatched; asked: TraceSensor): string =
+  ## Why a file's traces at the station are not taken, from all of them; "" when none is there.
+  if u.kinds != {}: "it has " & wordList(u.kinds) & ", not the " & $asked.kind & " asked for"
+  elif u.numbers != {}:
+    "it has component " & wordList(u.numbers) & ", not the one asked for"
+  elif u.segd: "its sensor is not stated, and " & SegdNumber
+  elif u.askedSegd: "the asked trace's sensor is not stated, and " & SegdNumber
+  elif u.across: "its sensor is not stated and cannot be matched across formats"
+  elif u.askedAcross:
+    "the asked trace's sensor is not stated and cannot be matched across formats"
+  elif u.notStated: "its sensor is not stated"
+  elif u.unstated: "its traces state no component"
+  else: ""
 
 proc openKeys(path, cacheDir: string; it: ItemContext): Session =
   ## The file at `path`, keys only, closed by the caller. A current index cache in `cacheDir`
@@ -187,6 +301,7 @@ proc readStation(it: ItemContext; a: ptr GatherItems; k: int): GatherPart {.nimc
         let n = file[].len
         var keys = newSeq[TraceKeys](min(n, KeysChunk))
         var at: seq[int] = @[]
+        var unmatched = Unmatched()
         var t = 0
         while t < n:
           let m = min(keys.len, n - t)
@@ -195,13 +310,19 @@ proc readStation(it: ItemContext; a: ptr GatherItems; k: int): GatherPart {.nimc
             if (t + j) mod CancelEvery == 0: it.checkCancelled()
             template key: untyped = keys[j]
             if key.status != tsAuxiliary and sameNumber(key.rcvLine, line) and
-                sameNumber(key.rcvPoint, point) and
-                (component == AnyComponent or int(key.component) == component):
-              if ask.files[k].kills.binarySearch(t + j) >= 0: inc result.killed
+                sameNumber(key.rcvPoint, point):
+              let own = sensorOf(file[].kind, key)
+              if component != AnyComponent and not sensorsMatch(own, ask.sensor):
+                unmatched.note(own, ask.sensor)
+              elif ask.files[k].kills.binarySearch(t + j) >= 0: inc result.killed
               else:
                 at.add t + j
-                result.traces.add GatherTrace(keys: key)
+                result.traces.add GatherTrace(keys: key,
+                  renamed: component != AnyComponent and own.component != component,
+                  byNumber: component != AnyComponent and own.family == sfSegd and
+                    own.kind == ckOther and own.component != 0)
           t += m
+        result.elsewhere = unmatched.text(ask.sensor)
         var bytes = 0'i64
         for i, trace in at:
           it.checkCancelled()
@@ -258,8 +379,12 @@ proc add(c: var Collected; path: string; part: sink GatherPart) =
     inc c.unreadable
     c.others.add path.extractFilename & " (" & part.skip & ")"
   else:
-    c.killed += part.killed
-    if part.traces.len == 0: inc c.absent
+    if part.traces.len > 0: c.killed += part.killed # a file with only killed ones is named
+    if part.traces.len == 0 and part.killed > 0:
+      c.others.add path.extractFilename & " (its traces at the station are killed)"
+    elif part.traces.len == 0 and part.elsewhere.len > 0:
+      c.others.add path.extractFilename & " (at the station " & part.elsewhere & ")"
+    elif part.traces.len == 0: inc c.absent
     elif c.capped.len > 0: inc c.notAdded
     else:
       var named = false
@@ -310,13 +435,17 @@ proc add(c: var Collected; path: string; part: sink GatherPart) =
             c.rows.add GatherRow(keys: t.keys, samples: move t.samples, file: file,
               order: c.rows.len)
             inc added
+            if t.renamed: inc c.renamed
+            if t.byNumber: inc c.byNumber
       if added > 0: c.paths.add path
 
 func sentence(c: Collected; ask: GatherAsk; kept, listed: int): string =
   ## What the gather came to, in plain words.
+  let kind = ask.sensor.kind
   let station = "receiver station " & stationText(ask.line, ask.point) &
     (if ask.component == AnyComponent: " (any component)"
-      else: " (component " & $ask.component & ")")
+      elif kind == ckOther: " (component " & $ask.component & ")"
+      else: " (component " & $ask.component & ", " & $kind & ")")
   if kept == 0:
     result = "No listed file holds " & station & "."
   else:
@@ -336,6 +465,15 @@ func sentence(c: Collected; ask: GatherAsk; kept, listed: int): string =
     if c.others.len > MaxNamed:
       result.add ", and " & plural(c.others.len - MaxNamed, "more file") & "."
     else: result.add "."
+  if c.renamed > 0:
+    let one = c.renamed == 1
+    result.add " " & plural(c.renamed, "trace") & (if one: " was" else: " were") &
+      " taken as the " & $kind & " asked for by the kind of sensor alone: " &
+      (if one: "its" else: "their") & " component number is not " & $ask.component & "."
+  if c.byNumber > 0:
+    result.add " " & plural(c.byNumber, "SEG-D trace") &
+      (if c.byNumber == 1: " was taken by number, its" else: " were taken by number, their") &
+      " sensor not stated."
   if c.padded > 0 or c.cut > 0:
     result.add " The gather has " & plural(c.length, "sample") & " per trace, as the first " &
       "file has:"
