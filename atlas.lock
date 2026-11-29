@@ -78,6 +78,12 @@
       "commit": "513c499d6a6c72686b56ffc4be284de4ad2e10cc",
       "version": ""
     },
+    "nimProjStatic": {
+      "dir": "$deps/nimProjStatic",
+      "url": "https://github.com/xrfez/nimProjStatic",
+      "commit": "d3857d3252890cdd22581595b68ccbf264a7908b",
+      "version": ""
+    },
     "sdl3_nim": {
       "dir": "$deps/sdl3",
       "url": "https://github.com/dinau/sdl3_nim",
@@ -110,6 +116,7 @@
     "--path:\"deps/basic2d\"",
     "--path:\"deps/clblast/src\"",
     "--path:\"deps/imguin/src\"",
+    "--path:\"deps/nimProjStatic/src\"",
     "--path:\"deps/nimblas\"",
     "--path:\"deps/nimcl\"",
     "--path:\"deps/nimcuda/src\"",
@@ -148,6 +155,7 @@
       "requires \"https://github.com/xrfez/parseSSVIB >= 0.1.0\"",
       "requires \"https://github.com/dinau/imguin >= 1.92.9.0\"",
       "requires \"https://github.com/dinau/sdl3_nim >= 3.4.18.0\"",
+      "requires \"https://github.com/xrfez/nimProjStatic >= 0.1.0\"",
       ""
     ]
   },

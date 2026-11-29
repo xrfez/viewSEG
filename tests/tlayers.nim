@@ -89,6 +89,10 @@ proc ssvibUsers(file, text: string): seq[string] =
   ## parseSSVIB: only `core/sigvib.nim` reads a `.vib` signature file.
   libraryUsers("parseSSVIB", "core/sigvib.nim", file, text)
 
+proc projUsers(file, text: string): seq[string] =
+  ## nimProjStatic: only `core/coords.nim` imports the coordinate library.
+  libraryUsers("nimProjStatic", "core/coords.nim", file, text)
+
 proc main*() =
 
   block layerRules:
@@ -131,6 +135,21 @@ proc main*() =
         problems.add ssvibUsers(file.relativePath(srcDir), readFile(file))
     doAssert problems.len == 0,
       "only core/sigvib.nim may import parseSSVIB:\n  " & problems.join("\n  ")
+
+  block projOnlyFromCoords:
+    var problems: seq[string]
+    for file in walkDirRec(srcDir):
+      if file.endsWith(".nim"):
+        problems.add projUsers(file.relativePath(srcDir), readFile(file))
+    doAssert problems.len == 0,
+      "only core/coords.nim may import nimProjStatic:\n  " & problems.join("\n  ")
+
+  block projCheckerCatchesViolations:
+    doAssert projUsers("view/x.nim", "import nimProjStatic\n").len == 1
+    doAssert projUsers("ui/imgui/x.nim", "import nimProjStatic/transform\n").len == 1
+    doAssert projUsers("core/surveycrs.nim", "import std/os, nimProjStatic/[crs, context]\n").len == 1
+    doAssert projUsers("core/coords.nim", "import nimProjStatic\nimport nimProjStatic/crs\n").len == 0
+    doAssert projUsers("view/x.nim", "import ../core/coords\n").len == 0
 
   block ssdatCheckerCatchesViolations:
     doAssert ssdatUsers("view/x.nim", "import parseSSDAT\n").len == 1
