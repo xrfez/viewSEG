@@ -820,6 +820,17 @@ time on. **Remove this rule** shows when a rule starts at this very record. A tr
 receiver station cannot have a rule, and one with no time cannot have one that starts at a
 time; the entries say so.
 
+**Project > Trace rules...** opens the **Trace rules** window (also ticked in View's window
+list), which lists every trace rule of the project in a table: the receiver's station (line,
+point, and index when above 1), its component, the edit (Reversed, Killed, Excluded or
+Filter with the filter's wording; "Ends reversed" and so on for an entry that ends the edit
+from its time on) and where it applies ("All records", or "From" the record's time in UTC
+"on"). A line above the table counts the rules; with none the window says "No trace rules in
+this project." A click on a header sorts by it (again: the other way; stations and
+components sort as numbers). **Remove** on a row takes that rule away, as **Remove this
+rule** in the menu does; there is no undo for a rule, put it back from the menu. The list
+follows every change of the rules, made from the menu, an agent or a project opened.
+
 ## Filters
 
 The **Filters** button in the strip (a funnel icon, lit while filters are applied), after

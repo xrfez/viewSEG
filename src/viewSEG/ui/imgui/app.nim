@@ -58,7 +58,7 @@ import aboutbox, agentshot, auxmarkmenu, chrome, clearshotlog, clearsurvey, dpi,
   outputwindow,
   qualitywindow, vibfolderwindow,
   plotwindows,
-  projectwindow,
+  projectwindow, ruleswindow,
   placement, references,
   recordlist, reopendialog, shell, shotlogwindow, spectrumwindow, style, tracepanel, windows,
   comparewindow
@@ -82,6 +82,7 @@ const
   outputTitle = IconLog & "  Output###output"
   joinTitle = IconSurvey & "  Import survey###join"
   shotLogTitle = IconTable & "  Shot log###shotlog"
+  rulesTitle = IconTable & "  Trace rules###rules"
   memoryTitle = IconMemory & "  File memory###memory"
   projectTitle = IconProject & "  Project###project"
   newProjectTitle = IconProject & "  New project###newproject"
@@ -125,6 +126,7 @@ type
     output: OutputUi                           ## the Output window
     join: JoinUi                               ## the "Import survey" window
     shotLog: ShotLogUi                         ## the "Shot log" window
+    rules: RulesUi                             ## the "Trace rules" window
     clearSurvey: ClearSurveyUi                 ## Clear survey's confirmation
     clearShotLog: ClearShotLogUi               ## Clear shot log's confirmation
     memory: MemoryUi                           ## the "File memory" window
@@ -1258,6 +1260,8 @@ proc onActions(ui: var Ui; actions: set[MenuAction]) =
       ui.windows.bringForward(awQuality)
     of maVibFolder:
       ui.windows.bringForward(awVibFolder)
+    of maTraceRules:
+      ui.windows.bringForward(awRules)
     of maOutput:
       ui.output.open($(ui.core.fileList.folder))
       ui.windows.bringForward(awOutput)
@@ -1798,6 +1802,11 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     if spsAsk.ask: ui.ask(dkExportShotSps, spsAsk.at)
   else:
     ui.shotLog.hidden()
+  if ui.windows.shows(awRules):
+    ui.windows.beforeDrawing(awRules)
+    var ruled = ui.rules.drawRules(rulesTitle, ui.core, ui.marks)
+    for c in ruled.mitems:
+      ui.core.apply move c
   var memory = ui.memory.drawMemory(memoryTitle, ui.core, ui.theme, ui.marks)
   for c in memory.commands.mitems:
     ui.core.apply move c

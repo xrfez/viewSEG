@@ -29,6 +29,7 @@ import ../../core/shortcuts as shortcutTable
 import ../../view/[missingwords, outputwords, qualitywords, shotlogwords, vibfolderwords,
   theme]
 from ../../view/cutwords import CutMenuTip
+from ../../view/ruleslist import RuleListTip
 import clearsurvey, icons, marks, plotviews, thememenu, windows
 
 type
@@ -72,7 +73,8 @@ type
     maMissingTraces = "Missing traces...",
     maTraceQuality = "Trace quality",
     maVibFolder = "Vibrator QC of a folder",
-    maOutput = "Output..."
+    maOutput = "Output...",
+    maTraceRules = "Trace rules..."
 
   MenuInput* = object
     ## What the menus show besides their fixed items.
@@ -179,7 +181,8 @@ const
     maShowMessages: 0,
     maShortcuts: ImGui_Key_F1.cint, maAbout: 0, maGenerateReference: 0,
     maReferenceArchive: 0, maCompare: 0, maFirstBreaks: 0, maTemplateOnly: 0,
-    maMissingTraces: 0, maTraceQuality: 0, maVibFolder: 0, maOutput: 0]
+    maMissingTraces: 0, maTraceQuality: 0, maVibFolder: 0, maOutput: 0,
+    maTraceRules: 0]
     ## ImGui shows Ctrl as Cmd on macOS and matches it there; 0 = none.
   menuIcons: array[MenuAction, string] = [maOpenFile: IconOpenFile,
     maOpenFiles: IconOpenFiles, maOpenFolder: IconOpenFolder, maClose: IconClose,
@@ -203,12 +206,13 @@ const
     maShortcuts: IconList, maAbout: IconInfo, maGenerateReference: IconVibrator,
     maReferenceArchive: IconReference, maCompare: IconPulse, maFirstBreaks: IconTarget,
     maTemplateOnly: IconTable, maMissingTraces: IconTable, maTraceQuality: IconTable,
-    maVibFolder: IconTable, maOutput: IconExport]
+    maVibFolder: IconTable, maOutput: IconExport,
+    maTraceRules: IconTable]
   windowIcons: array[AppWindow, string] = [awSeismic: IconPlot, awFiles: IconList,
     awRecords: IconRecords, awMap: IconMap, awHeaders: IconTable, awJobs: IconTasks,
     awMessages: IconLog, awSpectrum: IconPulse, awAux: IconPlot, awMissing: IconTable,
     awQuality: IconTable, awVibFolder: IconTable, awOutput: IconLog,
-    awShotLog: IconTable]
+    awShotLog: IconTable, awRules: IconTable]
 
 const
   FollowWords* = "Follow the latest file"
@@ -335,6 +339,8 @@ proc drawProjects(input: MenuInput; res: var MenuResult) =
   if marked != nil: marked[].mark("menu." & $maProject)
   tip(if input.projectName.len > 0: "The project " & input.projectName & ": its data " &
         "folders and its survey" else: "No project is open")
+  item(maTraceRules, res)
+  tip(RuleListTip)
   igBeginDisabled(input.projectName.len == 0)
   if igBeginMenu("Vendor map", true):
     if marked != nil: marked[].mark("menu.project.vendor")
