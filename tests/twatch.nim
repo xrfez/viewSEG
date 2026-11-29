@@ -208,7 +208,7 @@ proc main*() =
       doAssert st.settle(st.entry(path).status == fsWriting)
       doAssert st.entry(path).size == size + 1000 and not st.entry(path).isNew
       doAssert st.settle(st.steady(path))
-      removeFile(path)
+      removeWhenFree(path)
       doAssert st.settle(not st.listed(path))
       doAssert st.fileList.entries.len == 1
       st.shutdown()

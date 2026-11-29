@@ -634,6 +634,7 @@ proc main*() =
 
     block notConfigured:
       var st = started()
+      defer: st.shutdown() # (Windows cannot delete the project folder while its lock is held)
       doAssert not vibQcConfig(st).configured, "configured without a project"
       st.apply Command(kind: ckNewProject, projectPath: fx.dir / "job-a", projectName: "Job")
       doAssert st.settle(st.inProject)
@@ -646,6 +647,7 @@ proc main*() =
       ## What the user sets in the Vibrator signature window is the configuration the QC
       ## reads: no other button.
       var st = started()
+      defer: st.shutdown() # (Windows cannot delete the project folder while its lock is held)
       st.apply Command(kind: ckNewProject, projectPath: fx.dir / "job-b", projectName: "Job")
       doAssert st.settle(st.inProject)
       let w = st.openWindow(good)
@@ -679,6 +681,7 @@ proc main*() =
     block scaleInForce:
       ## The force scale is the one set now, not the one in the stored profile.
       var st = started()
+      defer: st.shutdown() # (Windows cannot delete the project folder while its lock is held)
       st.apply Command(kind: ckNewProject, projectPath: fx.dir / "job-c", projectName: "Job")
       doAssert st.settle(st.inProject)
       let w = st.openWindow(good)
@@ -695,6 +698,7 @@ proc main*() =
       ## The project's chosen reference is the one measured against; the profile's own is
       ## the fallback when none is chosen.
       var st = started()
+      defer: st.shutdown() # (Windows cannot delete the project folder while its lock is held)
       st.apply Command(kind: ckNewProject, projectPath: fx.dir / "job-d", projectName: "Job")
       doAssert st.settle(st.inProject)
       let w = st.openWindow(good)
@@ -740,6 +744,7 @@ proc main*() =
       ## window replaced the profile (the second window's limit change set the drive level
       ## to NaN), and when a new window opened with none typed.
       var st = started()
+      defer: st.shutdown() # (Windows cannot delete the project folder while its lock is held)
       st.apply Command(kind: ckNewProject, projectPath: fx.dir / "job-m", projectName: "Job")
       doAssert st.settle(st.inProject)
       let a = st.openWindow(good)
@@ -795,6 +800,7 @@ proc main*() =
       ## The first top frequency typed reaches the profile. Seen to fail when the
       ## profile before the change was read after the tops were stored (topHz NaN).
       var st = started()
+      defer: st.shutdown() # (Windows cannot delete the project folder while its lock is held)
       st.apply Command(kind: ckNewProject, projectPath: fx.dir / "job-t", projectName: "Job")
       doAssert st.settle(st.inProject)
       let w = st.openWindow(good)
@@ -815,6 +821,7 @@ proc main*() =
       ## Seen to fail when a missing reference left Run enabled and the rows said
       ## "no project reference is chosen".
       var st = started()
+      defer: st.shutdown() # (Windows cannot delete the project folder while its lock is held)
       st.apply Command(kind: ckNewProject, projectPath: fx.dir / "job-r", projectName: "Job")
       doAssert st.settle(st.inProject)
       let w = st.openWindow(good)
@@ -886,6 +893,7 @@ proc main*() =
       ## The sweep's row in a loaded shot log: its FFID and source line and point. With no
       ## log, or no row for the sweep, nothing: never a guess.
       var st = started()
+      defer: st.shutdown() # (Windows cannot delete the project folder while its lock is held)
       let files = @[listed(good), listed(lone)]
       var table = runJob(files, ask).table
       table.rows.withShots(st)
@@ -911,6 +919,7 @@ proc main*() =
       ## give nothing and the row says so. Seen to fail when the first log with any hit
       ## won (the earlier log's row without a time beat the later exact time).
       var st = started()
+      defer: st.shutdown() # (Windows cannot delete the project folder while its lock is held)
       let files = @[listed(good)]
       var table = runJob(files, ask).table
       let us = files[0].info.triggerNs div 1000

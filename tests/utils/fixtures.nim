@@ -154,7 +154,7 @@ proc newFixtures*(): Fixtures =
 when defined(windows):
   from std/winlean import nil
 
-  proc removeDirLinks(dir: string) =
+  proc removeDirLinks*(dir: string) =
     ## Removes the symbolic links to folders under `dir` (not what they point
     ## to): Windows' `DeleteFile`, which `removeDir` calls on them, refuses.
     for kind, path in walkDir(dir):
@@ -174,6 +174,19 @@ proc rewriteFile*(path, text: string) =
       writeFile(path, text)
       return
     except IOError:
+      if getMonoTime() > deadline: raise
+      sleep 20
+
+proc removeWhenFree*(path: string) =
+  ## `removeFile` of a file the program under test may hold open for a moment (its watch
+  ## reading the file just changed): Windows refuses to delete such a file until it is
+  ## closed, so it is tried again for up to ten seconds.
+  let deadline = getMonoTime() + initDuration(seconds = 10)
+  while true:
+    try:
+      removeFile(path)
+      return
+    except OSError:
       if getMonoTime() > deadline: raise
       sleep 20
 
