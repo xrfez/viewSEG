@@ -210,15 +210,52 @@ proc undoPredictor2*(buf: var openArray[byte], width, samples: int): CodecOutcom
   let rowBytes = width * samples
   if buf.len mod rowBytes != 0:
     return coMalformed
+  if buf.len == 0:
+    return coOk
+  # `buf.len` is a whole number of rows of `rowBytes` bytes, so every index below
+  # is inside `buf`; the raw pointer keeps a check off each element.
+  let p = cast[ptr UncheckedArray[byte]](addr buf[0])
   var r = 0
   while r < buf.len:
-    if samples == 1:
+    let e = r + rowBytes
+    case samples
+    of 1:
       var acc = 0'u8
-      for i in r ..< r + rowBytes:
-        acc += buf[i]
-        buf[i] = acc
+      for i in r ..< e:
+        acc += p[i]
+        p[i] = acc
+    of 3:
+      # the running sums of the channels stay in registers
+      var a = p[r]
+      var b = p[r + 1]
+      var c = p[r + 2]
+      var i = r + 3
+      while i < e:
+        a += p[i]
+        p[i] = a
+        b += p[i + 1]
+        p[i + 1] = b
+        c += p[i + 2]
+        p[i + 2] = c
+        i += 3
+    of 4:
+      var a = p[r]
+      var b = p[r + 1]
+      var c = p[r + 2]
+      var d = p[r + 3]
+      var i = r + 4
+      while i < e:
+        a += p[i]
+        p[i] = a
+        b += p[i + 1]
+        p[i + 1] = b
+        c += p[i + 2]
+        p[i + 2] = c
+        d += p[i + 3]
+        p[i + 3] = d
+        i += 4
     else:
-      for i in r + samples ..< r + rowBytes:
-        buf[i] += buf[i - samples]
-    r += rowBytes
+      for i in r + samples ..< e:
+        p[i] += p[i - samples]
+    r = e
   result = coOk
