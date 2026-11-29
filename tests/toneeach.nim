@@ -179,8 +179,8 @@ proc main*() =
     doAssert st.keepSettled(st.project.survey == srLoaded and st.project.doc.hasStore and
       not st.project.doc.hasImport), "not imported: " & st.project.surveyNote
     # (the O file made from the X records is the third file)
-    doAssert st.surveyFiles.len == 3 and "b.ops" in st.surveyFiles and
-      "b.x" in st.surveyFiles, $st.surveyFiles
+    doAssert st.keepSettled(st.surveyFiles.len == 3 and "b.ops" in st.surveyFiles and
+      "b.x" in st.surveyFiles), $st.surveyFiles
     doAssert st.said("a.x is not kept in the project"), "the left-out file is not said"
     st.flushFiles()
     doAssert "a.x" notin readFile(job / "project.nif"), "the project names the left-out file"
@@ -372,8 +372,9 @@ proc main*() =
       let reads0 = storeReads.load
       again.apply Command(kind: ckOpenProject, projectPath: job)
       doAssert again.keepSettled(again.inProject and again.project.survey == srLoaded and
-        again.surveyFiles.len == 1), $again.surveyFiles
-      doAssert again.surveyFiles == @["b.x"], $again.surveyFiles
+        again.surveyFiles.filterIt(not it.endsWith(".ops")).len == 1), $again.surveyFiles
+      doAssert "b.x" in again.surveyFiles and "a.x" notin again.surveyFiles,
+        $again.surveyFiles # (and the O file the project makes of its X file)
       doAssert again.said("is no longer used and will not be kept when the project is " &
         "next saved"), "not said"
       doAssert not again.said("It replaces a.x"), "the unused file was loaded"
@@ -387,7 +388,8 @@ proc main*() =
       again.apply Command(kind: ckVibProfile, origin: coWindow,
         vibProfile: VibQcProfile(harmonics: 7))
       doAssert again.keepSettled(again.project.survey == srLoaded and
-        again.project.doc.survey.len == 1), "the unused file stays: " &
+        again.project.doc.survey.filterIt(not it.copy.endsWith(".ops")).len == 1),
+        "the unused file stays: " &
             $again.project.doc.survey.len
       doAssert again.project.doc.store.relations == 2, "the store still holds a.x: " &
         $again.project.doc.store

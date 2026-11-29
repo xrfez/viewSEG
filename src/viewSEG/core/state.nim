@@ -413,8 +413,6 @@ type
     ckExportShotSps = "export SPS"
       ## write the shots of a loaded shot log, with its edits, as an SPS file of source points,
       ## on a job; an existing file is never replaced
-      ## write the receiver-domain (O) records of the imported survey's X records as an SPS file,
-      ## on a job; never one of the survey's own files or an open file
 
   Command* = object
     ## A user intent: the only way the UI changes the state.
@@ -1040,24 +1038,16 @@ type
       ## still does is undone (its end never records a join)
 
   AutoOPlan = object
-    ## An import of X records and no O records, ended: the O file made from them, and what
-    ## the import repeats once it is made.
-    held: Joining
-      ## the import itself, its project copies not made yet (they wait for the O file);
-      ## empty (no files) when it was kept already
-    files: seq[JoinFile]
-    session: SessionId
-    options: JoinOptions
-    units: JoinUnits
-    by: CommandOrigin
-    sources: seq[string] ## the X files' paths
-    names: seq[string] ## and their names
+    ## The O file to make from an import's X records (or a project's), and where.
+    sources: seq[string]                ## the X files' paths
+    names: seq[string]                  ## and their names
     geometries: seq[ref SurveyGeometry] ## their relations
-    staging: string ## the file made, in the project's folder; "" when it is kept in memory
-    why: string ## why no file is made
-    projectDir: string ## the project that was open
-    previous: string ## the O file of the survey this one replaces; "" for none
-    dropped: bool ## the session was cleared meanwhile
+    options: JoinOptions                ## the line names the made file is read with
+    staging: string                     ## the file made, in the project's folder; "" when none is made
+    why: string                         ## why none is made
+    projectDir: string                  ## the project that was open
+    previous: string                    ## the O file of the survey this one replaces; "" for none
+    dropped: bool                       ## the session was cleared meanwhile
 
   Joined* = object
     ## An open file joined with survey files: what it was joined with and how.
@@ -1427,7 +1417,10 @@ type
     autoPlan: AutoOPlan
       ## the import it follows: imported again with the O file once the job ends
     autoAwaits: string
-      ## the O file the second import is to bring in; "" when it waits for none
+      ## the made O file being loaded, to be kept in the project; "" when none
+    remakeO: bool
+      ## the project's X files were updated from their originals: the made O file is made
+      ## again once its survey is read
     recJob: JobId = NoJob
       ## the job that describes the shown file as a recording for the cut dialog
     recSink: RecordingSink
@@ -3401,9 +3394,8 @@ func surveyInEffect*(state: AppState): bool =
 
 func importing*(state: AppState): bool {.inline.} =
   ## Whether a survey import is under way: its match, or the loads of its
-  ## files onto the map, or the making of its O file.
-  state.joining.job != NoJob or state.joining.loads.len > 0 or state.joining.waits or
-    state.autoJob != NoJob
+  ## files onto the map.
+  state.joining.job != NoJob or state.joining.loads.len > 0 or state.joining.waits
 
 func indexCache*(state: AppState): lent string {.inline.} =
   ## The folder of parseSEG's index caches; "" for none.
@@ -7330,6 +7322,7 @@ proc reopen(state: var AppState; i: int; now: bool)
 proc showAgain(state: var AppState; path: string)
 proc showPath(state: var AppState; k: int; path: string; gather = 0; follow = false;
   by: CommandOrigin; asked = OpenChoice(); forced = false)
+func isMadePath*(state: AppState; path: string): bool
 proc startJoin(state: var AppState; i: int; cmd: Command; carried = false)
 proc dropKeys(state: var AppState; session: SessionId)
 
@@ -8035,7 +8028,8 @@ proc startJoin(state: var AppState; i: int; cmd: Command; carried = false) =
     if f.path.len > 0:
       var c = f
       c.path = canonical(f.path)
-      if c.path notin reads:
+      # the O file the program made is not one of the files chosen: it is made again
+      if c.path notin reads and not (cmd.joinFiles.len > 1 and state.isMadePath(c.path)):
         reads.add c.path
         files.add c
   if files.len == 0:
@@ -8208,7 +8202,6 @@ proc onTheMap(state: AppState; files: openArray[JoinFile]): string =
 proc keepImport(state: var AppState)
 proc planO(state: AppState; j: Joining): AutoOPlan
 proc makeO(state: var AppState; plan: AutoOPlan)
-proc sayAutoImport(state: var AppState; awaited: string; outcome: JoinOutcome)
 
 proc finishImport(state: var AppState) =
   ## The import ends once its match is over and its files are on the map:
@@ -8216,14 +8209,8 @@ proc finishImport(state: var AppState) =
   ## the log and kept for the dialog. The user's import while a project is
   ## open is kept in the project (`keepImport`).
   template j: untyped = state.joining
-  # the O file of an import of X records alone is made first: the project keeps the survey
-  # once, with it
-  var awaited = ""
-  if state.autoAwaits.len > 0 and j.files.anyIt(it.path == state.autoAwaits):
-    awaited = state.autoAwaits
-    state.autoAwaits = ""
-  var plan = if awaited.len > 0: AutoOPlan() else: state.planO(j)
-  if not j.auto and not (plan.sources.len > 0 and plan.staging.len > 0): state.keepImport()
+  let plan = state.planO(j)
+  if not j.auto: state.keepImport()
   var words = j.words
   if j.outcome != joCancelled and j.outcome != joFailed and not j.auto:
     words.insert(state.onTheMap(j.files), 0)
@@ -8267,14 +8254,10 @@ proc finishImport(state: var AppState) =
     of joMapOnly, joNone: discard
   state.joinReport = JoinReport(serial: state.joinReport.serial + 1, session: j.session,
     name: j.name, outcome: j.outcome, words: words, unmatched: unmatched, heldAtJoin: j.held)
-  let outcome = j.outcome
-  if plan.sources.len > 0:
-    plan.files = j.files
-    (plan.session, plan.options, plan.units, plan.by) = (j.session, j.options, j.units, j.by)
-    if plan.staging.len > 0: plan.held = state.joining
+  var made = plan
+  made.options = j.options
   state.joining = Joining()
-  if awaited.len > 0: state.sayAutoImport(awaited, outcome)
-  if plan.sources.len > 0: state.makeO(plan)
+  if made.sources.len > 0: state.makeO(made)
 
 proc endJoin(state: var AppState; outcome: JoinOutcome; error = "") =
   ## The match ends: the panels it paused read their file again, and what it
@@ -9184,11 +9167,38 @@ func holdsO(l: SurveyLayer): bool {.inline.} =
   ## Whether survey layer `l` holds O records (receiver-domain relations).
   l.origin == loSurveyFile and l.relationRuns > l.xRuns
 
+const
+  MadeFolder = "made" ## in the project's survey folder: the O files the program makes
+  MadeCopy = SurveyFolder & "/" & MadeFolder & "/"
+
+func madeIn(dir: string): string {.inline.} =
+  dir.partOf(SurveyFolder) / MadeFolder
+
+func isMadeCopy(c: SurveyCopy): bool {.inline.} =
+  ## Whether the survey copy `c` is an O file the program made: it was copied from the
+  ## project's own `survey/made` folder (an older project without such a mark names the
+  ## same place).
+  c.original.path.startsWith(MadeCopy)
+
+func isMadeO(state: AppState; l: SurveyLayer): bool =
+  ## Whether survey layer `l` is the O file the program made for the project: never one the
+  ## user chose.
+  if not l.holdsO or state.project.dir.len == 0: return false
+  if l.path.startsWith(state.project.dir.madeIn & DirSep): return true
+  for c in state.project.doc.survey:
+    if c.isMadeCopy and state.project.dir.partOf(c.copy) == l.path: return true
+
+func isMadePath*(state: AppState; path: string): bool =
+  ## Whether the survey file `path` is the O file the program made for the project's X file.
+  let i = state.survey.findFile(path)
+  i >= 0 and state.isMadeO(state.survey.layers[i])
+
 proc planO(state: AppState; j: Joining): AutoOPlan =
   ## The O file the import `j`, ending, is to make: it brought X records and none of the
-  ## files chosen holds O records (no source here when it did not). With a project the user
-  ## has open and may write to, it is made into the project's folder, the survey's one O
-  ## file replacing the one the survey has; else it is kept in memory and no file is written.
+  ## files chosen holds O records (an O file the program made is never one the user chose; no
+  ## source here when it did not). With a project the user has open and may write to it is
+  ## made into the project's folder, replacing the survey's O file; else none is made
+  ## (`why` says why).
   if j.auto or j.carried or j.outcome notin {joJoined, joNothing, joMapOnly} or
       state.autoJob != NoJob: return
   var chosenO = false
@@ -9196,7 +9206,8 @@ proc planO(state: AppState; j: Joining): AutoOPlan =
     let i = if f.kind == jkSps: state.survey.findFile(f.path) else: -1
     if i >= 0:
       template l: untyped = state.survey.layers[i]
-      if l.holdsO: chosenO = true
+      if l.holdsO:
+        if not state.isMadeO(l): chosenO = true
       elif l.xRuns > 0:
         result.sources.add f.path
         result.names.add f.path.extractFilename
@@ -9209,46 +9220,51 @@ proc planO(state: AppState; j: Joining): AutoOPlan =
   if name == first: name = result.sources[0].splitFile.name & ".o" & OFileExt
   let p = state.project
   if p.dir.len > 0 and not p.readOnly and keeps(j.by):
-    result.staging = p.dir.partOf(SurveyFolder) / "made" / name
+    result.staging = p.dir.madeIn / name
     result.projectDir = p.dir
   else:
     result.why = if p.dir.len == 0: "no project is open"
-                 elif p.readOnly: "the project is read-only"
-                 else: "an agent's import is not kept in the project"
+      elif p.readOnly: "the project is read-only"
+      else: "an agent's import writes no file"
   for i in 0 ..< state.survey.layers.len:
     template l: untyped = state.survey.layers[i]
     if l.holdsO and result.previous.len == 0 and not j.files.anyIt(it.path == l.path):
       result.previous = l.name
 
 proc makeO(state: var AppState; plan: AutoOPlan) =
-  ## Starts the job that makes the O file of `plan` (`autoOWork`); its end imports it with the
-  ## survey (`finishAutoO`).
-  state.autoSink = AutoOSink(sources: plan.sources,
-    targets: if plan.staging.len > 0: @[plan.staging] else: @[], why: plan.why)
+  ## Starts the job that makes the O file of `plan` (`autoOWork`); its end loads the file and
+  ## the project keeps it (`finishAutoO`). With no project to keep it in, none is made.
+  if plan.staging.len == 0:
+    let said = "No O file is made (" & plan.why & "): receiver gathers and the receiver-side " &
+      "reports take the receivers' shots from the X records."
+    state.oOutcome = said
+    state.oPath = ""
+    state.log.add(sevInfo, "O file", said)
+    return
+  state.autoSink = AutoOSink(sources: plan.sources, targets: @[plan.staging])
   state.autoPlan = plan
   state.oOutcome = ""
   state.oPath = ""
   state.log.add(sevInfo, "O file", "The import brought X records and no O records: making " &
-    "the O file from the X records of " & plan.names.join(", ") &
-    (if plan.staging.len > 0: " into the project." else: ", in memory (" & plan.why & ")."))
-  let exclusive = if plan.staging.len > 0: @[plan.projectDir.partOf(SurveyFolder)] else: @[]
-  state.autoJob = state.jobs.submit(autoOSpec(plan.names[0], exclusive),
-    autoOWork(plan.geometries, state.autoSink))
+    "the O file from the X records of " & plan.names.join(", ") & " into the project.")
+  var addresses: seq[ptr SurveyGeometry]
+  for g in plan.geometries: addresses.add addr g[]
+  state.autoJob = state.jobs.submit(autoOSpec(plan.names[0],
+    @[plan.projectDir.partOf(SurveyFolder)]), autoOWork(addresses, addr state.autoSink[]))
+  for g in plan.geometries: state.holdGeometry(state.autoJob, g)
+  state.holdRef(state.autoJob, state.autoSink)
 
-proc sayAutoImport(state: var AppState; awaited: string; outcome: JoinOutcome) =
-  ## The import that brought in the O file `awaited` ended: what became of it.
-  let name = awaited.extractFilename
-  let i = state.survey.findFile(awaited)
-  if i >= 0 and state.survey.layers[i].relationRuns > state.survey.layers[i].xRuns:
-    state.log.add(sevInfo, "O file", name & " is imported with the survey: it now has X " &
-      "records and O records" & (if state.project.dir.len > 0: ", and the project keeps it " &
-      "as its O file." else: "."))
-  else:
-    state.log.add(sevWarning, "O file", name & " is not imported" &
-      (if outcome in {joCancelled, joFailed}: ": the import did not finish" else: ": it holds " &
-        "no O records the survey could take") &
-      ". The survey stays as imported, with its X records only; the receivers' planned shots " &
-      "are made from them.")
+proc keepMadeO(state: var AppState; path: string) =
+  ## The made O file `path` is loaded: the project keeps it among its survey files, in place of
+  ## the O file it made before.
+  template p: untyped = state.project
+  if p.dir.len == 0 or p.readOnly or not path.startsWith(p.dir.madeIn & DirSep): return
+  var files: seq[JoinFile] = @[]
+  for c in p.doc.survey:
+    if not c.isMadeCopy and c.copy notin p.unused:
+      files.add JoinFile(path: p.dir.partOf(c.copy), kind: c.kind, role: c.role)
+  files.add JoinFile(path: path, kind: jkSps)
+  state.keepSurvey(files)
 
 proc keepImport(state: var AppState) =
   ## The import ending now, the user's, kept in the project open: its files
@@ -9708,12 +9724,46 @@ proc takeKept(state: var AppState; m: sink Msg) =
     ", " & formatSize(news.store.bytes, includeSpace = true) & ").")
   state.lookAgain()
   state.lookAtOriginals() # its originals, as copied now
-  if news.updated: state.restoreSurvey(layers = true)
+  if news.updated:
+    state.remakeO = true
+    state.restoreSurvey(layers = true)
   elif p.geometry.isNil or p.rebuilding: state.restoreSurvey(layers = layers)
   else: p.survey = srLoaded
   for s in state.sessions:
     if not s.gathered and state.joinedOf(s.id) < 0 and s.id notin p.queue:
       p.queue.add s.id
+
+proc ensureO(state: var AppState) =
+  ## A project whose survey is read has X records and no O file (a survey kept before, an
+  ## import cut short, a survey made from the project's survey files) or had its X file updated
+  ## from its original (`remakeO`: the O file made is made again, never older than its X): the
+  ## O file is made, as an import makes it.
+  template p: untyped = state.project
+  let force = state.remakeO
+  state.remakeO = false
+  if p.dir.len == 0 or p.readOnly or p.survey != srLoaded or state.autoJob != NoJob or
+      state.autoAwaits.len > 0 or state.importing or p.unused.len > 0:
+    return # (a project with files it is to drop at its next save is left as it is)
+  var plan = AutoOPlan(options: p.doc.options, projectDir: p.dir)
+  var hasO = false
+  for i in 0 ..< state.survey.layers.len:
+    template l: untyped = state.survey.layers[i]
+    if l.origin == loSurveyFile:
+      if l.holdsO:
+        if state.isMadeO(l):
+          plan.previous = l.name
+          hasO = hasO or not force
+        else: hasO = true
+      elif l.xRuns > 0:
+        plan.sources.add l.path
+        plan.names.add l.path.extractFilename
+        plan.geometries.add l.relations
+  if hasO or plan.sources.len == 0: return
+  var name = plan.sources[0].splitFile.name & OFileExt
+  if name == plan.sources[0].extractFilename:
+    name = plan.sources[0].splitFile.name & ".o" & OFileExt
+  plan.staging = p.dir.madeIn / name
+  state.makeO(plan)
 
 proc takeRestored(state: var AppState; m: sink Msg) =
   ## The project's survey made from `survey.bin`: every open file not
@@ -9762,6 +9812,7 @@ proc takeRestored(state: var AppState; m: sink Msg) =
   for s in state.sessions:
     if not s.gathered and (updated or state.joinedOf(s.id) < 0) and s.id notin p.queue:
       p.queue.add s.id
+  state.ensureO()
 
 proc takeProject(state: var AppState; m: sink Msg) =
   case m.news.kind
@@ -11228,24 +11279,19 @@ proc finishSps(state: var AppState; job: JobInfo) =
     state.spsOutcome = "The SPS export failed: " & why
     state.log.add(sevError, "export SPS", state.spsOutcome)
 
-proc keepWithoutO(state: var AppState; plan: AutoOPlan) =
-  ## The O file was not made: the import is kept in the project as it is, with the O file the
-  ## survey has (the project's previous one stays), as it would have been without one.
-  if plan.held.files.len == 0 or plan.dropped or state.project.dir != plan.projectDir: return
-  var held = plan.held
+proc dropMadeLayers(state: var AppState) =
+  ## The O file made before is taken off the map: its X file is not the survey's any more.
+  var ids: seq[SurveyLayerId] = @[]
   for i in 0 ..< state.survey.layers.len:
-    template l: untyped = state.survey.layers[i]
-    if l.holdsO and not held.files.anyIt(it.path == l.path):
-      held.files.add JoinFile(path: l.path, kind: jkSps)
-  state.joining = held
-  state.keepImport()
-  state.joining = Joining()
+    if state.isMadeO(state.survey.layers[i]): ids.add state.survey.layers[i].id
+  for id in ids: discard state.survey.remove(id)
+  if ids.len > 0: state.pruneDerived()
 
 proc finishAutoO(state: var AppState; job: JobInfo) =
-  ## The job that makes an import's O file ended: the Messages say what became of it. A file
-  ## made in the project is imported with the survey (the files chosen and it), which the
-  ## project then keeps; when it was not made, the survey stays as imported, with its X records
-  ## only, and the project keeps that.
+  ## The job that makes an import's O file ended: the Messages say what became of it. A file made
+  ## is loaded as one more survey file, and the project keeps it once it is (`keepMadeO`); when
+  ## it was not made, the survey stays as imported, with its X records only, and the project
+  ## keeps no O file.
   let sink = state.autoSink
   let plan = state.autoPlan
   state.autoJob = NoJob
@@ -11253,19 +11299,16 @@ proc finishAutoO(state: var AppState; job: JobInfo) =
   state.autoPlan = AutoOPlan()
   state.oPath = ""
   const Stays = " The survey stays as imported, with its X records only."
-  let kept = if plan.previous.len > 0 and plan.staging.len > 0:
-               " The project keeps its previous O file, " & plan.previous & "."
-             else: ""
   if sink.isNil or plan.dropped: return
   if job.state == jsCancelled:
-    state.oOutcome = "Making the O file was cancelled." & Stays & kept
+    state.oOutcome = "Making the O file was cancelled." & Stays
     state.log.add(sevWarning, "O file", state.oOutcome)
-    state.keepWithoutO(plan)
+    state.dropMadeLayers()
   elif job.state != jsDone:
     state.oOutcome = "The O file was not made: " & (if job.error.len > 0:
-      job.error.splitLines()[0] else: "it did not finish") & "." & Stays & kept
+      job.error.splitLines()[0] else: "it did not finish") & "." & Stays
     state.log.add(sevError, "O file", state.oOutcome)
-    state.keepWithoutO(plan)
+    state.dropMadeLayers()
   else:
     state.oOutcome = autoOSentences(sink, plan.names, plan.previous)
     case sink.kind
@@ -11275,37 +11318,19 @@ proc finishAutoO(state: var AppState; job: JobInfo) =
       var stillThere = true
       for p in plan.sources: stillThere = stillThere and state.survey.findFile(p) >= 0
       if not stillThere or state.project.dir != plan.projectDir:
-        state.log.add(sevWarning, "O file", sink.path.extractFilename & " is not imported: " &
+        state.log.add(sevWarning, "O file", sink.path.extractFilename & " is not loaded: " &
           "the survey or the project it was made for is not there any more.")
-      elif state.importing:
-        state.log.add(sevWarning, "O file", sink.path.extractFilename & " is not imported: " &
-          "another import is under way. Import the survey again to bring it in.")
-        state.keepWithoutO(plan)
       else:
-        # what the map holds: a file whose kind another file took is left out of both
-        var files: seq[JoinFile] = @[]
-        for f in plan.files:
-          if f.kind == jkCsv or state.survey.findFile(f.path) >= 0: files.add f
-          elif state.project.dir.len > 0 and keeps(plan.by):
-            state.log.add(sevWarning, "project", f.path.extractFilename & " is not kept in " &
-              "the project: it is not loaded" &
-              (if state.contentsListed(f.path) * state.survey.held != {}: ", another file " &
-                "holds its kind of record." else: "."))
-        files.add JoinFile(path: sink.path, kind: jkSps)
         state.autoAwaits = sink.path
-        state.startJoin(state.findSession(plan.session), Command(kind: ckJoin, origin: plan.by,
-          joinFile: plan.session, joinFiles: files, joinOptions: plan.options,
-          joinUnits: plan.units))
-    of aoKept:
-      state.log.add(sevInfo, "O file", state.oOutcome)
+        state.loadSurvey(sink.path, quiet = true, lines = plan.options)
     of aoMemory, aoNone:
-      state.oOutcome.add Stays & kept
+      state.oOutcome.add Stays
       state.log.add(sevWarning, "O file", state.oOutcome)
-      state.keepWithoutO(plan)
+      state.dropMadeLayers()
     of aoFailed:
-      state.oOutcome.add Stays & kept
+      state.oOutcome.add Stays
       state.log.add(sevError, "O file", state.oOutcome)
-      state.keepWithoutO(plan)
+      state.dropMadeLayers()
 
 proc releaseSurvey(state: AppState; job: JobInfo) =
   ## Lets go of the geometries `job` read (`holdGeometry`) and of what else it was given by
@@ -12059,6 +12084,15 @@ proc clearSurvey(state: var AppState; cmd: Command) =
   elif keptInProject and p.readOnly:
     state.ignore(cmd, "the project is open read-only (" & p.whyReadOnly & ")")
   else:
+    if state.autoJob != NoJob: # the O file being made is not wanted any more
+      state.autoPlan.dropped = true
+      discard state.jobs.cancel(state.autoJob)
+    if state.autoAwaits.len > 0: # its file is being loaded: not wanted either
+      for x in state.loading:
+        if x.path == state.autoAwaits:
+          discard state.jobs.cancel(x.job)
+          state.droppedLoads.add x.job
+    state.autoAwaits = ""
     # An import under way: cancelled, and what its job does after this is undone.
     if state.joining.job != NoJob:
       state.joining.cleared = true
@@ -15067,7 +15101,12 @@ proc drainInbox*(state: var AppState): bool =
     of mkKinds: state.takeKinds(move m)
     of mkVendorFields: state.takeVendorFields(move m)
     of mkPaired: state.takePaired(move m)
-    of mkSurvey: state.takeSurvey(move m.layer, m.job)
+    of mkSurvey:
+      let madePath = m.layer.path
+      state.takeSurvey(move m.layer, m.job)
+      if state.autoAwaits.len > 0 and madePath == state.autoAwaits:
+        state.autoAwaits = ""
+        state.keepMadeO(madePath)
     of mkChecked: state.takeChecked(move m)
     of mkJoining: state.takeJoinPlan(move m)
     of mkJoined: state.takeJoined(m)

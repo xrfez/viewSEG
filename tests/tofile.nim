@@ -73,7 +73,7 @@ proc runOFile(g: ref SurveyGeometry; source, dest: string):
   ## made or written is `sink.summary.error`.
   lane = initJobs()
   let sink = AutoOSink(sources: @[source], targets: @[dest])
-  let id = lane.submit(autoOSpec(dest.extractFilename, @[dest]), autoOWork(@[g], sink))
+  let id = lane.submit(autoOSpec(dest.extractFilename, @[dest]), autoOWork(@[addr g[]], addr sink[]))
   doAssert waitUntil(lane.state(id) in {jsDone, jsFailed, jsCancelled}),
     "the job did not finish: " & $lane.state(id)
   if sink.kind in {aoMemory, aoFailed} and sink.summary.error.len == 0:

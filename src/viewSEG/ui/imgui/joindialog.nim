@@ -275,7 +275,14 @@ proc drawJoin*(ui: var JoinUi; title: string; st: AppState; t: Theme;
     var loaded = 0
     for li in 0 ..< st.survey.layers.len:
       template l: untyped = st.survey.layers[li]
-      if l.origin == loSurveyFile:
+      if l.origin == loSurveyFile and st.isMadePath(l.path):
+        # the O file made from the X file: made again with each X file, never chosen
+        inc loaded
+        igTextUnformatted((l.name & "  (O, made from the X file)").cstring, nil)
+        marks.marked("join.survey " & l.name)
+        tip(l.path & "\nMade from the X file when none is chosen; it is made again when " &
+          "another X file is imported.")
+      elif l.origin == loSurveyFile:
         inc loaded
         igPushID_Int(cint(li))
         var on = l.path notin ui.unticked

@@ -290,7 +290,9 @@ proc originalsWork*(dir: string; doc: ProjectDoc; to: Poster): JobWork =
       for i, c in doc.survey:
         ctx.setPhase "looking at " & c.original.displayName
         if not ctx.progress(i, doc.survey.len): raise newException(JobCancelledError, "cancelled")
-        news.originals.add lookOriginal(c, dir, proc (done, total: int64): bool =
+        if c.original.path.startsWith("survey/made/"):
+          news.originals.add OriginalLook(state: osAsCopied) # made by the program: no original
+        else: news.originals.add lookOriginal(c, dir, proc (done, total: int64): bool =
           if not ctx.progress(done, total): raise newException(JobCancelledError, "cancelled")
           true)
     discard ctx.progress(doc.survey.len, doc.survey.len)
@@ -457,6 +459,23 @@ proc ownCopy*(dir, copy: string): tuple[path, why: string] =
       return ("", folder & " is a link")
   (dir.partOf(copy), "")
 
+proc sweepMade(dir: string; copies: openArray[SurveyCopy]) =
+  ## Removes what the O files the program makes leave in `survey/made`: a file no copy names as
+  ## its original, and a temporary file of a write cut short. Only names that program gives
+  ## them (`<name>.ops`, `<name>.ops.<job>.tmp`), only plain files, only in that folder.
+  let made = dir.partOf(SurveyFolder) / "made"
+  var named: seq[string] = @[]
+  for c in copies:
+    if c.original.path.startsWith("survey/made/"): named.add c.original.path.extractFilename
+  try:
+    if fs.dirExists(made):
+      for kind, path in fs.walkDir(made):
+        let name = path.extractFilename
+        if kind == pcFile and name notin named and (name.endsWith(".ops") or
+            (name.endsWith(".tmp") and ".ops." in name)): discard fs.tryRemoveFile(path)
+  except OSError:
+    discard
+
 proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy];
     to: Poster; resume: seq[ImportFile] = @[]; dataFolders: seq[string] = @[]): JobWork =
   ## The work of a job that copies survey files `files` into the project in
@@ -538,6 +557,7 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy
             let (old, why) = ownCopy(dir, c.copy)
             if old.len > 0: discard fs.tryRemoveFile(old)
             else: news.refused.add c.copy & " was not removed: " & why
+        sweepMade(dir, news.copies)
       except JobCancelledError:
         dropCopies(tmps)
         raise

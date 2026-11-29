@@ -1582,18 +1582,22 @@ changed**. The **Import survey** window goes in the order of the work:
   different units are named in a warning, and the first is taken.
   **The O file** is made for you. An X record says, for a shot record, which receiver
   stations recorded it; an O record says the same for a receiver: which source points it
-  recorded. A receiver gather is checked against that receiver-domain view. When an import
-  brings X records and none of the files you chose holds O records, the program makes the O
-  records from the X records on a job (Jobs lists it, and it can be cancelled), and imports
-  them with the survey, so the survey ends with both. There is one O file per survey: it is
-  made from the survey's X file, and importing another X file without an O file replaces
-  the O file that was made, or the one you had chosen, with one made from the new X file
-  (Messages says which). Choose an O file with the others and none is made.
-  With a project open, the O file is made into the project (a file named after the X file,
-  with `.ops`, in the project's survey folder) and kept among its survey files like the
-  others, so the project opened again has it and does not make it again; the X file's folder
-  never gets a file. Without a project (or when the project is read-only), the O records are
-  made in memory for this run and no file is written; Messages says so. The O records have
+  recorded. A receiver gather is checked against that receiver-domain view. With a project
+  open, when an import brings X records and none of the files you chose holds O records, the
+  program makes the O records from the X records on a job (Jobs lists it, and it can be
+  cancelled), loads the file as one more survey file and keeps it in the project with the
+  others, so the survey ends with both and the project opened again has it and does not make
+  it again. The O file is listed in this window as "O, made from the X file", without a box:
+  it is not one of the files you choose. There is one O file per survey, made from its X
+  file: importing another X file without an O file of your own makes it again and replaces
+  the made one (or the one you had chosen), and Messages says so; so does updating the X
+  file from its original in the Project window. Choose an O file with the others and none is
+  made. A project that has X records and no O file (an import cut short by a quit, or a
+  survey kept before) makes it when it is opened. The file is named after the X file, with
+  `.ops`, in the project's survey folder (`survey/made`); nothing is ever written beside the
+  X file or in a folder that is a link. Without a project, in a read-only project, and for an
+  agent's import, no O file is made and Messages says so in one line: receiver gathers and the
+  receiver-side reports take the receivers' shots from the X records. The O records have
   one gather per receiver station, its traces the source points that station recorded, in
   the X file's SPS revision and layout and with its H records. When the numbers do not fit the
   X file's SPS 1.0, the file is SPS 2.1. A receiver gather is never cut in two: a receiver
@@ -1602,7 +1606,8 @@ changed**. The **Import survey** window goes in the order of the work:
   records, receivers and source points were made and what O records cannot hold (a station's
   channels beyond its first component; stations of an X record whose channels an earlier X
   record of the same shot gives; none is left out unsaid). A cancel or a failure leaves the
-  survey as imported, with its X records only, and the project's previous O file as it was.
+  survey as imported, with its X records only, and the project with the new survey files and
+  no O file until it is opened again.
 - **Seismic file**: the file whose traces the survey is matched to, the one the plot
   shows (or another open file), the units its headers give its coordinates in, and its
   coordinate reference system as the file gives it (SEG-Y Rev 2 stanza, SEG-D Rev 3

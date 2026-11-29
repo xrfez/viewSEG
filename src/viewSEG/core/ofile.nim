@@ -120,7 +120,7 @@ proc xCounts(g: SurveyGeometry): tuple[stations, channels: int] =
       result.stations += run.stations
       result.channels += run.stations * run.components
 
-proc mergedX(gs: openArray[ref SurveyGeometry]): SurveyGeometry =
+proc mergedX[T: ref SurveyGeometry | ptr SurveyGeometry](gs: openArray[T]): SurveyGeometry =
   ## The X relations of every geometry of `gs` in one, as one file of all their X
   ## records gives them: each geometry's field records numbered on after the ones
   ## before (two files' records do not meet), each X record as its geometry holds
@@ -199,7 +199,8 @@ proc deriveOFile*(g: SurveyGeometry; head: SpsFile):
   let c = xCounts(g)
   oFileOf(g, head, c.stations, c.channels)
 
-proc deriveOFile*(gs: openArray[ref SurveyGeometry]; head: SpsFile):
+proc deriveOFile*[T: ref SurveyGeometry | ptr SurveyGeometry](gs: openArray[T];
+    head: SpsFile):
     tuple[file: SpsFile; summary: OFileSummary] =
   ## `deriveOFile` of the X relations of every geometry of `gs`, as of one file
   ## that holds all their X records, one geometry's after the other's.
@@ -255,7 +256,7 @@ proc renderOFile*(file: SpsFile; s: var OFileSummary): string =
     if first == sps21: break
   ""
 
-proc renderFromX(ctx: JobContext; gs: seq[ref SurveyGeometry]; first: string):
+proc renderFromX(ctx: JobContext; gs: seq[ptr SurveyGeometry]; first: string):
     tuple[text: string; s: OFileSummary] {.raises: [CatchableError].} =
   ## The text of the O file of the X relations `gs` (the file `first` gives the layout).
   ## `s.error` is set when there is none.
@@ -280,11 +281,11 @@ type
     aoMade = "made"
     aoReplaced = "replaced"
     aoCurrent = "already current"
-    aoKept = "kept in memory"
     aoMemory = "not written"
     aoFailed = "not made"
 
-  AutoOSink* = ref object
+  AutoOSink* = ref AutoOSinkObj
+  AutoOSinkObj* = object of RootObj
     ## What `autoOWork` is given and finds; read it once the job has ended.
     sources*: seq[string] ## the X files, in the order of the survey
     targets*: seq[string] ## where the file may go, the first choice first
@@ -304,15 +305,29 @@ proc autoOSpec*(name: string; exclusive: seq[string]): JobSpec =
   ## The job `autoOWork` runs as: background, needing the places it may write to itself.
   JobSpec(title: "Make the O file for " & name, lane: jlBackground, exclusive: exclusive)
 
-proc autoOWork*(gs: seq[ref SurveyGeometry]; sink: AutoOSink): JobWork =
+proc folderProblem(target: string): string =
+  ## Why `target` may not be written: a folder of its way inside the project (its parent and
+  ## that one's) is a link or not a folder, as `ownCopy` looks at the copies' folders; "".
+  for folder in [target.parentDir.parentDir, target.parentDir]:
+    var kind = pcDir
+    var there = true
+    try:
+      kind = fs.getFileInfo(folder, followSymlink = false).kind
+    except OSError:
+      there = false
+    if there and kind != pcDir:
+      return folder.extractFilename & " in the project is " &
+        (if kind in {pcLinkToDir, pcLinkToFile}: "a link" else: "not a folder")
+
+proc autoOWork*(gs: seq[ptr SurveyGeometry]; sink: ptr AutoOSinkObj): JobWork =
   ## Makes the O file of the X relations `gs` (of the files `sink.sources`) on a job thread
   ## and writes it to the first of `sink.targets` that can be written to, replacing a file
-  ## there (`aoReplaced`; `aoMade` when there was none). With no target it is only made
-  ## (`aoKept`, `sink.why` saying why no file is written). The old file is
-  ## replaced only by the whole new one, through a temporary file; a file that holds exactly
-  ## the new text is not written again (`aoCurrent`). When no target can be written to the
-  ## kind is `aoMemory`, and when no O file can be made `aoFailed`; `why` says. A cancel
-  ## leaves every file as it was.
+  ## there (`aoReplaced`; `aoMade` when there was none). The job is given the addresses of
+  ## the geometries and of the sink, so that it shares no `ref` with the UI thread: the caller
+  ## keeps both alive until the job has ended (`holdGeometry`, `holdRef`). A target in or
+  ## behind a link, or the same file as an X file, is not written. When no target can be
+  ## written to the kind is `aoMemory`, and when no O file can be made `aoFailed`; `why`
+  ## says. A cancel leaves every file as it was.
   result = proc (ctx: JobContext) {.gcsafe.} =
     {.cast(gcsafe).}:
       sink.kind = aoNone
@@ -323,12 +338,21 @@ proc autoOWork*(gs: seq[ref SurveyGeometry]; sink: AutoOSink): JobWork =
           sink.kind = aoFailed
           sink.why = made.s.error
         else:
-          sink.kind = if sink.targets.len == 0: aoKept else: aoMemory
+          sink.kind = aoMemory
           for target in sink.targets:
             if sink.kind == aoMemory:
               ctx.checkCancelled()
+              var why = folderProblem(target)
+              for x in sink.sources:
+                try:
+                  if why.len == 0 and fs.fileExists(target) and fs.sameFile(x, target):
+                    why = target.extractFilename & " is one of the X files"
+                except OSError:
+                  discard
               let existed = fs.fileExists(target)
-              if sameBytes(target, made.text):
+              if why.len > 0:
+                if sink.why.len == 0: sink.why = why
+              elif sameBytes(target, made.text):
                 sink.kind = aoCurrent
                 sink.path = target
               else:
@@ -375,14 +399,8 @@ func autoOSentences*(sink: AutoOSink; sources: openArray[string]; replaces = "")
       result.add " It replaces the O file " & replaces & " of the survey (there is one O " &
         "file per survey, made from its X file)."
   of aoMemory:
-    result = "The O file was not written: " & sink.why & ". The O records stay in memory for " &
-      "this run only: the receivers' planned shots are made from the X records."
-  of aoKept:
-    result = "Made the O records from the X records of " & x & ": " &
-      plural(s.records, "O record", "O records") & ", " &
-      plural(s.receivers, "receiver", "receivers") & ", " &
-      plural(s.sources, "source point", "source points") & ". They are kept in memory for " &
-      "this run, and no file is written (" & sink.why & "): the receiver gathers use them."
+    result = "The O file was not written: " & sink.why & ". No O file is made: the receivers' " &
+      "planned shots are made from the X records."
   of aoFailed:
     result = "The O file was not made: " & sink.why & "."
   of aoNone:

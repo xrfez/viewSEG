@@ -93,9 +93,9 @@ proc main*() =
         st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[
           JoinFile(path: s2, kind: jkSps), JoinFile(path: r2, kind: jkSps),
           JoinFile(path: survey.x, kind: jkSps)])
-        doAssert st.settle(st.project.survey == srLoaded and st.project.doc.hasStore),
+        doAssert st.settle(st.project.survey == srLoaded and st.project.doc.hasStore and
+          st.project.doc.survey.len == 4 and st.jobs.active.len == 0),
           $st.project.survey & " " & st.project.surveyNote
-        doAssert st.project.doc.survey.len == 4
         st.flushFiles()
         st.shutdown()
         var again = initAppState()
