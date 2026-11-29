@@ -339,7 +339,7 @@ proc keep(bufs: var PieceBuffers; level, index: int; data: var seq[byte]) =
   bufs.where[key(level, index)] = id
   pushNewest(bufs, id)
 
-proc sameFile(bufs: var PieceBuffers; tf: var TiffFile) =
+proc matchFingerprint(bufs: var PieceBuffers; tf: var TiffFile) =
   ## Empties the cache when `tf` is not the file it was used with.
   let img = addr tf.images[0]
   var loc = BlockLocation()
@@ -382,7 +382,7 @@ proc readPiece*(tf: var TiffFile; level, x0, y0, w, h: int; rgba: var openArray[
     return
   result.ok = true
   zeroMem(addr rgba[0], w * h * 4)
-  sameFile(bufs, tf)
+  matchFingerprint(bufs, tf)
   let p = makePlan(tf.images[level])
   if x0 >= p.width or y0 >= p.height or x0 <= -w or y0 <= -h: return
   let
