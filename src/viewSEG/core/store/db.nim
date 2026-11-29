@@ -426,9 +426,19 @@ proc checkHeader(path: string; appId: int32; newest: int) =
   ## whatever the header says), or, when the main file is empty, beside a `-wal` or
   ## `-journal` that holds bytes. An empty side file beside an empty main file holds
   ## nothing: SQLite deletes it and the database is created.
+  ##
+  ## Anything but a regular file (or a link to one) is refused before it is opened:
+  ## opening a FIFO waits for a writer forever.
+  var info = default(FileInfo)
+  try:
+    info = getFileInfo(path)
+  except OSError:
+    return # missing: SQLite creates it or reports it in its own words
+  if info.kind != pcFile or info.isSpecial: # a FIFO or a device is a special pcFile
+    raise storeError(StoreCantOpen, "not a regular file")
   var f: File
   if not system.open(f, path, fmRead):
-    return # missing or unreadable: SQLite reports it in its own words
+    return # unreadable: SQLite reports it in its own words
   var head: array[108, byte]
   var got = 0
   try:

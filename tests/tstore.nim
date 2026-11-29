@@ -7,7 +7,8 @@
 ## page lives only in its -wal too), a new file's id in its main file before its
 ## first -wal, each point where its creation can stop, a writer and
 ## readers on connections of their own threads (readers never see half a
-## transaction), the busy timeout, a backup that never overwrites, and the mount
+## transaction), the busy timeout, a FIFO refused without waiting for a writer, a
+## backup that never overwrites, and the mount
 ## table read for network file systems. That a `Database` or a `Statement` cannot be
 ## copied is `tests/reject/rstorecopy.nim` and `rstorestmtcopy.nim`.
 ##
@@ -27,14 +28,15 @@
 ## "write_protected: ..."; with foreign keys left on during migrations, the table
 ## rebuild fails, and with `foreign_key_check` removed "fk: a migration left a
 ## dangling row"; with `backupTo` removing its target unreserved, "backup: ..."; with
-## the mount comparison `>`, "network: the automount hid nfs4"; with the count of
+## the regular-file check of `checkHeader` taken out, "fifo: open waited on a FIFO";
+## with the mount comparison `>`, "network: the automount hid nfs4"; with the count of
 ## partly filled reads removed from the readers, "threads: no read overlapped".
 
 import std/[atomics, math, os, strutils, times]
 import viewSEG/core/store/[db, sqlite]
 
 when defined(posix):
-  from std/posix import geteuid
+  from std/posix import geteuid # and posix.mkfifo, posix.open: qualified
 
 const
   AppId = 0x56534547'i32
@@ -121,6 +123,20 @@ proc readerMain(a: ReaderArg) {.thread.} =
   except StoreError:
     discard a.bad[].fetchAdd(1)
     discard a.started[].fetchAdd(1)
+
+type FifoArg = object
+  path: string
+  mode: DatabaseMode
+  code: ptr Atomic[int] ## the code of the refusal, -1 when it opened
+  done: ptr Atomic[bool]
+
+proc fifoMain(a: FifoArg) {.thread.} =
+  try:
+    discard open(a.path, AppId, Steps, a.mode)
+    a.code[].store(-1)
+  except StoreError as e:
+    a.code[].store(e.code)
+  a.done[].store(true)
 
 proc leaveEarly(d: Database) =
   d.transaction:
@@ -534,6 +550,34 @@ proc main*() =
       doAssert raisesStore(proc () = discard open(dir / "absent.db", AppId, Steps,
         dmReadOnly)) != nil
       doAssert raisesStore(proc () = discard open("", AppId, Steps)) != nil
+
+    block fifo:
+      when defined(posix):
+        # a FIFO named like a database is refused at once, never opened (opening it
+        # waits for a writer forever)
+        let path = dir / "fifo.db"
+        doAssert posix.mkfifo(path.cstring, posix.Mode(0o600)) == 0
+        for m in [dmReadWrite, dmReadOnly]:
+          var code: Atomic[int]
+          var done: Atomic[bool]
+          var t: Thread[FifoArg]
+          createThread(t, fifoMain, FifoArg(path: path, mode: m, code: addr code,
+            done: addr done))
+          let start = epochTime()
+          while not done.load and epochTime() - start < 2.0:
+            sleep(5)
+          let waited = not done.load
+          if waited:
+            # unblock the reader with bytes that are not a database, so the test ends
+            var fd = -1.cint
+            while fd < 0:
+              fd = posix.open(path.cstring, posix.O_WRONLY or posix.O_NONBLOCK)
+            let junk = repeat('x', 200)
+            discard posix.write(fd, junk.cstring, junk.len)
+            discard posix.close(fd)
+          joinThread(t)
+          doAssert not waited, "fifo: open waited on a FIFO"
+          doAssert code.load == StoreCantOpen, "fifo: refused with code " & $code.load
 
     block write_protected:
       when defined(posix):
