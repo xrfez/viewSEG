@@ -388,6 +388,10 @@ proc commit(w: var Worker; i: int; groups: seq[seq[WriteOp]]; failed: var string
               result[g][o] = applyOp(conn, ch, groups[g][o])
             conn.exec "RELEASE request"
           except StoreError as e:
+            if not conn.inTransaction:
+              raise # SQLite rolled the whole transaction back (full disk, I/O error, a
+                    # RAISE(ROLLBACK)): the savepoint is gone, and `ROLLBACK TO` would
+                    # only replace the true words with "no such savepoint"
             conn.exec "ROLLBACK TO request"
             conn.exec "RELEASE request"
             if failed.len == 0:

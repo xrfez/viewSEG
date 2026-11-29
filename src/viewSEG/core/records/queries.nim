@@ -47,7 +47,10 @@ type
   TreatRow* = object
     ## What the user said to treat a content as; `none` is automatic.
     kind*, grouping*, sub*: Option[string]
-    changedAt*: int64
+    kindAt*, groupingAt*, subAt*: int64 ## when each part was last set or cleared
+    changedAt*: int64                   ## the newest of the three
+                        ## A row whose parts are all automatic is never read as a `TreatRow` (the user
+                                        ## chose nothing), but stays stored: it keeps the times of the clearing.
 
   ContentRow* = object
     ## One content with what is kept for it.
@@ -138,7 +141,7 @@ const
     "c.last_seen, c.last_opened, c.changed_seq, "
   EditsColumns = ", e.revision, e.changed_at, e.killed, e.reversed, e.excluded, " &
     "e.filtered, e.shifted, e.aux, e.all_reversed, e.lists, e.extra, " &
-    "t.kind, t.grouping, t.sub, t.changed_at"
+    "t.kind, t.grouping, t.sub, t.changed_at, t.kind_at, t.grouping_at, t.sub_at"
   ContentFrom = " FROM content c LEFT JOIN edits e ON e.content_id = c.id " &
     "LEFT JOIN treat t ON t.content_id = c.id "
   ContentByStampSql* = "SELECT " & ContentColumns &
@@ -190,9 +193,10 @@ proc contentAt(st: Statement): ContentRow =
     result.full = some(unbits(st.columnInt(3)))
   if not st.columnIsNull(10):
     result.edits = some(st.editsAt(10))
-  if not st.columnIsNull(24):
+  if not (st.columnIsNull(21) and st.columnIsNull(22) and st.columnIsNull(23)):
     result.treat = some(TreatRow(kind: st.optText(21), grouping: st.optText(22),
-      sub: st.optText(23), changedAt: st.columnInt(24)))
+      sub: st.optText(23), changedAt: st.columnInt(24), kindAt: st.columnInt(25),
+      groupingAt: st.columnInt(26), subAt: st.columnInt(27)))
 
 template reading(db: Database; body: untyped) =
   ## One snapshot for the reads of `body`.
@@ -355,7 +359,8 @@ proc counts*(db: Database): Counts =
     let st = db.prepare("SELECT count(*) FROM " & table)
     if st.step(): result = st.columnInt(0)
   Counts(contents: db.one("content"), withEdits: db.one("edits"),
-    withTreat: db.one("treat"), sightings: db.one("sighting"), apart: db.one("apart"))
+    withTreat: db.one("treat WHERE kind IS NOT NULL OR grouping IS NOT NULL OR " &
+      "sub IS NOT NULL"), sightings: db.one("sighting"), apart: db.one("apart"))
 
 proc compactionPlan*(db: Database; seenBefore: int64;
     keep: openArray[ContentId]): seq[ContentRow] =
@@ -366,7 +371,8 @@ proc compactionPlan*(db: Database; seenBefore: int64;
   for id in keep:
     spared.incl int64(id)
   let st = db.prepare("SELECT " & ContentColumns & "0" & EditsColumns & ContentFrom &
-    "WHERE c.last_seen < ?1 OR (e.revision IS NULL AND t.changed_at IS NULL) " &
+    "WHERE c.last_seen < ?1 OR (e.revision IS NULL AND (t.content_id IS NULL OR " &
+    "(t.kind IS NULL AND t.grouping IS NULL AND t.sub IS NULL))) " &
     "ORDER BY c.last_seen, c.id")
   st.bindInt(1, seenBefore)
   while st.step():
@@ -575,8 +581,9 @@ proc deleteEdits*(db: Database; ch: ChangeSeq; id: ContentId) =
 
 proc setTreatPart*(db: Database; ch: ChangeSeq; id: ContentId; part: TreatPart;
     value: Option[string]; now: int64): bool =
-  ## Sets one part of the treat row (none: automatic), making the row if need be.
-  ## A row whose parts are all automatic is removed; the content stays either way.
+  ## Sets one part of the treat row (none: automatic) and that part's time, making the
+  ## row if need be. The row is never removed: one whose parts are all automatic stays
+  ## as the record that the user cleared them (`setTreatPartIfOlder` reads the times).
   ## False when the content does not exist (removed meanwhile): nothing is written.
   need(db, ch)
   if not db.exists(id):
@@ -587,16 +594,12 @@ proc setTreatPart*(db: Database; ch: ChangeSeq; id: ContentId; part: TreatPart;
   make.bindInt(2, now)
   discard make.step()
   # the column name comes from a constant, never from the caller
-  let st = db.prepare("UPDATE treat SET " & TreatColumns[part] & " = ?2, changed_at = ?3 " &
-    "WHERE content_id = ?1")
+  let st = db.prepare("UPDATE treat SET " & TreatColumns[part] & " = ?2, " &
+    TreatColumns[part] & "_at = ?3, changed_at = max(changed_at, ?3) WHERE content_id = ?1")
   st.bindInt(1, int64(id))
   if value.isSome: st.bindText(2, value.get) else: st.bindNull(2)
   st.bindInt(3, now)
   discard st.step()
-  let empty = db.prepare("DELETE FROM treat WHERE content_id = ?1 AND kind IS NULL " &
-    "AND grouping IS NULL AND sub IS NULL")
-  empty.bindInt(1, int64(id))
-  discard empty.step()
   let up = db.prepare("UPDATE content SET changed_seq = ?2 WHERE id = ?1")
   up.bindInt(1, int64(id))
   up.bindInt(2, ch.n)
@@ -605,12 +608,13 @@ proc setTreatPart*(db: Database; ch: ChangeSeq; id: ContentId; part: TreatPart;
 
 proc setTreatPartIfOlder*(db: Database; ch: ChangeSeq; id: ContentId; part: TreatPart;
     value: Option[string]; now: int64): bool =
-  ## `setTreatPart`, but only when the content has no treat row or its row was
-  ## changed before `now`: a newer choice of the user is never overwritten by an
-  ## older one (a bulk write handed in before it). False when nothing was written
-  ## (the content is gone, or the stored row is as new or newer).
+  ## `setTreatPart`, but only when THAT PART was last set or cleared before `now` (no
+  ## row counts as time 0): a newer choice of the user, a clearing too, is never
+  ## overwritten by an older one (a bulk write handed in before it), and a change to
+  ## another part does not stop it. At an equal time the stored value stays. False
+  ## when nothing was written (the content is gone, or the stored time is `now` or later).
   need(db, ch)
-  let st = db.prepare("SELECT changed_at FROM treat WHERE content_id = ?1")
+  let st = db.prepare("SELECT " & TreatColumns[part] & "_at FROM treat WHERE content_id = ?1")
   st.bindInt(1, int64(id))
   if st.step() and st.columnInt(0) >= now:
     return false
@@ -618,16 +622,16 @@ proc setTreatPartIfOlder*(db: Database; ch: ChangeSeq; id: ContentId; part: Trea
 
 proc upsertSightingIfNewer*(db: Database; ch: ChangeSeq; id: ContentId; path, name: string;
     modified, now: int64): bool =
-  ## `upsertSighting`, but a sighting already stored with a later `seen_at` stays as it
-  ## is: the time never moves backwards. False when nothing was written (no such content,
-  ## or the stored sighting is newer).
+  ## `upsertSighting`, but a sighting already stored with a `seen_at` as late as `now`
+  ## or later stays as it is: only a strictly newer one replaces it. False when nothing
+  ## was written (no such content, or the stored sighting is as new or newer).
   need(db, ch)
   if not db.exists(id):
     return false
   let st = db.prepare("INSERT INTO sighting(path, content_id, name, modified, seen_at) " &
     "VALUES(?1, ?2, ?3, ?4, ?5) ON CONFLICT(path, content_id) DO UPDATE SET " &
     "name = excluded.name, modified = excluded.modified, seen_at = excluded.seen_at " &
-    "WHERE excluded.seen_at >= sighting.seen_at")
+    "WHERE excluded.seen_at > sighting.seen_at")
   st.bindText(1, path)
   st.bindInt(2, int64(id))
   st.bindText(3, name)
@@ -688,7 +692,8 @@ proc removeBare*(db: Database; ch: ChangeSeq; keep: openArray[ContentId]): int64
   var bare: seq[ContentId]
   let st = db.prepare("SELECT c.id FROM content c WHERE NOT EXISTS(SELECT 1 FROM " &
     "edits WHERE content_id = c.id) AND NOT EXISTS(SELECT 1 FROM treat " &
-    "WHERE content_id = c.id)")
+    "WHERE content_id = c.id AND (kind IS NOT NULL OR grouping IS NOT NULL OR " &
+    "sub IS NOT NULL))")
   while st.step():
     if st.columnInt(0) notin spared:
       bare.add ContentId(st.columnInt(0))

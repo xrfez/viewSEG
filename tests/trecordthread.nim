@@ -421,6 +421,16 @@ proc main*() =
       discard r.mail.answerTo(slow, final = true)
       doAssert other.contentCount == held + 1 + 2, "the middle one was rolled back alone"
       other.exec "DROP TRIGGER nosight"
+      # SQLite ends the whole transaction (a RAISE(ROLLBACK)): the true words come back,
+      # not "no such savepoint"
+      other.exec "CREATE TRIGGER hardstop BEFORE INSERT ON sighting BEGIN " &
+        "SELECT RAISE(ROLLBACK, 'the trigger ended the transaction'); END"
+      let hard = r.th.ask(writeRequest(st, @[contentAt(44), sightingOp(id, "/d/z", "z", Now,
+        Now)]), 30_000)
+      for res in hard.results:
+        doAssert "the trigger ended the transaction" in res.failed, res.failed
+      other.exec "DROP TRIGGER hardstop"
+      doAssert r.th.ask(writeRequest(st, @[contentAt(45)]), 30_000).results[0].failed.len == 0
 
     block asksAtTheDeadline:
       var r = newRig()
