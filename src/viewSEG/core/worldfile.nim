@@ -61,7 +61,7 @@ func isUsable*(t: Affine): bool =
 
 const
   MaxExponentChars = 8  ## Longest exponent text, without its sign.
-  MaxExponentDigits = 4 ## Most digits of an exponent, after its leading zeros.
+  MaxExponentDigits = 3 ## Most digits of an exponent, after its leading zeros.
 
 func parseNumber(s: string, value: var float64): bool =
   ## A plain decimal number: digits, a sign, a point and an exponent only (no comma, no
@@ -69,11 +69,15 @@ func parseNumber(s: string, value: var float64): bool =
   if s.len == 0 or s.len > 64:
     return false
   var digits = false
+  var inExp = false
   for ch in s:
     case ch
     of '0' .. '9':
-      digits = true
-    of '+', '-', '.', 'e', 'E':
+      if not inExp:
+        digits = true
+    of 'e', 'E':
+      inExp = true
+    of '+', '-', '.':
       discard
     else:
       return false
@@ -81,9 +85,11 @@ func parseNumber(s: string, value: var float64): bool =
     return false
   # The standard library's `parseFloat` overflows its exponent (a signed overflow) once it
   # has 19 digits, and reads such a text as another finite number. No value this reader
-  # accepts needs more than 4 significant exponent digits, so a longer exponent is refused
-  # before the call: at most 8 characters after the `e`, and at most 4 of them after the
-  # sign and the leading zeros.
+  # accepts needs more than three significant exponent digits (a positive exponent past 999
+  # reads as 0.0 for a mantissa that is a multiple of 2^64, before the library's infinity
+  # case), so a longer exponent is refused before the call: at most 8 characters after the
+  # `e`, and at most three of them after the sign and the leading zeros. Only digits before
+  # the `e` count as the mantissa's.
   let e = s.find({'e', 'E'})
   if e >= 0:
     var at = e + 1
