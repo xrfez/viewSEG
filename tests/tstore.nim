@@ -35,7 +35,8 @@
 ## already"; with its failure removing the name whatever file it names,
 ## "backup_swap: a file that took the reserved name was removed"; with
 ## the regular-file check of `checkHeader` taken out, "fifo: open waited on a FIFO";
-## with the mount comparison `>`, "network: the automount hid nfs4"; with the count of
+## with the link of the file itself not resolved, "network: the folder a link leads
+## to is not checked"; with the mount comparison `>`, "network: the automount hid nfs4"; with the count of
 ## partly filled reads removed from the readers, "threads: no read overlapped".
 
 import std/[atomics, math, os, strutils, times]
@@ -837,6 +838,18 @@ proc main*() =
       let over = "/dev/sda1 /data ext4 rw 0 0\n//srv/s /data cifs rw 0 0\n"
       doAssert mountKind(over, "/data/q") == "cifs", "network: cifs over ext4 not seen"
       doAssert networkFileSystem(dir) == "" # a local folder
+      # a link to the database is checked where the file really is too
+      doAssert checkedFolders(dir / "absent.db") == @[dir]
+      when defined(posix):
+        let far = dir / "far"
+        let near = dir / "near"
+        createDir(far)
+        createDir(near)
+        writeFile(far / "real.db", "")
+        createSymlink(far / "real.db", near / "link.db")
+        let folders = checkedFolders(near / "link.db")
+        doAssert folders.len == 2 and folders[0] == near and folders[1] == expandFilename(far),
+          "network: the folder a link leads to is not checked: " & $folders
   finally:
     removeDir(dir)
   echo "tstore: ok"

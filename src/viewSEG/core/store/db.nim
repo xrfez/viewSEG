@@ -372,6 +372,20 @@ proc networkFileSystem*(folder: string): string =
       if getDriveTypeW(newWideCString(path[0 .. 1] & "\\")) == 4: # DRIVE_REMOTE
         result = "network drive"
 
+proc checkedFolders*(path: string): seq[string] =
+  ## The folders `open` checks for a network file system: the folder `path` names,
+  ## and, when the file exists, the folder it really is in (a link in a local folder
+  ## may lead onto a network share). Windows does not resolve links here.
+  let folder = path.parentDir
+  result = @[if folder.len == 0: "." else: folder]
+  if fileExists(path): # follows links
+    try:
+      let real = expandFilename(path).parentDir
+      if real notin result:
+        result.add real
+    except OSError:
+      discard
+
 # ------------------------------------------------------------------- open ---
 
 proc settle(db: Database; mode: DatabaseMode) =
@@ -534,12 +548,11 @@ proc open*(path: string; appId: int32; migrations: openArray[string];
   doAssert appId != 0, "an application id of 0 names no program"
   if path.len == 0:
     raise storeError(0, "open: no file name")
-  let folder = path.parentDir
-  let local = if folder.len == 0: "." else: folder
-  let net = networkFileSystem(local)
-  if net.len > 0:
-    raise storeError(0, "open " & path & ": the folder is on a network file system (" &
-      net & "); the database needs a local disk")
+  for folder in checkedFolders(path):
+    let net = networkFileSystem(folder)
+    if net.len > 0:
+      raise storeError(0, "open " & path & ": the folder is on a network file system (" &
+        net & "); the database needs a local disk")
   try:
     checkHeader(path, appId, migrations.len) # before SQLite ever sees the file
   except StoreError as e:
