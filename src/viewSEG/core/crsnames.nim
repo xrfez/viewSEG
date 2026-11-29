@@ -27,16 +27,20 @@ type
       ## the file names two different datums (P1/90's H1400 and H1500);
       ## nothing is then proposed
 
+  CatalogUnit* = enum
+    ## The unit of a catalogued system's grid, as the coordinate library says.
+    cuOther ## not known, or another unit: never matches
+    cuMetres
+    cuFtUs
+    cuFt
+
   CatalogEntry* = object
-    ## One system of a list the caller holds: its EPSG code and its name.
+    ## One system of a list the caller holds: its EPSG code, its name and
+    ## its grid unit (filled by the caller from the coordinate library; the
+    ## name's suffix is not read for it).
     code*: int
     name*: string
-
-  CatalogUnit* = enum
-    ## The unit a catalogued name ends with.
-    cuMetres ## no suffix
-    cuFtUs   ## "(ftUS)"
-    cuFt     ## "(ft)"
+    unit*: CatalogUnit
 
 const DatumNames = [
   ("wgs84", 4326), ("worldgeodeticsystem1984", 4326),
@@ -46,6 +50,17 @@ const DatumNames = [
   ("etrs89", 4258), ("europeanterrestrialreferencesystem1989", 4258),
   ("gda94", 4283), ("geocentricdatumofaustralia1994", 4283),
   ("nad832011", 6318), ("nad83harn", 4152), ("nad83csrs", 4617)]
+
+# EPSG datum code to the geographic CRS code of the same nine systems. To be
+# checked against the coordinate library's catalog by a test once it is wired.
+const DatumCodes = [(6326, 4326), (6269, 4269), (6267, 4267), (6230, 4230), (6258, 4258),
+  (6283, 4283), (1116, 6318), (6152, 4152), (6140, 4617)]
+
+func datumCodeOfEpsg*(datum: int): int =
+  ## The EPSG geographic code of the datum with EPSG datum code `datum`
+  ## (6326 gives 4326); 0 for a datum the table does not hold.
+  for (d, code) in DatumCodes:
+    if d == datum: return code
 
 func plainName*(s: string): string =
   ## `s` as the table matches it: letters and digits only, in lower case
@@ -63,32 +78,36 @@ func datumCodeOf*(name: string): int =
   for (k, code) in DatumNames:
     if k == key: return code
 
-func ends(name: string; unit: CatalogUnit): bool =
-  let n = name.strip
-  case unit
-  of cuMetres: not (n.endsWith("(ftUS)") or n.endsWith("(ft)"))
-  of cuFtUs: n.endsWith("(ftUS)")
-  of cuFt: n.endsWith("(ft)")
+func words(s: string): seq[string] =
+  ## The runs of letters and digits of `s`, in lower case.
+  var w = ""
+  for c in s:
+    if c in {'a'..'z', 'A'..'Z', '0'..'9'}: w.add c.toLowerAscii
+    elif w.len > 0:
+      result.add w
+      w = ""
+  if w.len > 0: result.add w
 
 func proposeCrs*(datum: string; zoneWords: openArray[string]; unit: CatalogUnit;
     catalog: openArray[CatalogEntry]): int =
-  ## The code of the one entry of `catalog` whose name is the datum
-  ## (`datum` as written before " / ", so "NAD83" is not "NAD83(HARN)"),
-  ## contains every one of `zoneWords` (case ignored) and ends with the
-  ## unit's suffix ("(ftUS)", "(ft)", none for metres): "NAD83" with
-  ## "Texas", "South", "Central" and `cuFtUs` is "NAD83 / Texas South Central
-  ## (ftUS)". 0 when none or several match, or the datum or zone is empty.
+  ## The code of the one entry of `catalog` whose name is the datum (as
+  ## written before " / ", so "NAD83" is not "NAD83(HARN)"), whose words
+  ## after it (its "(ftUS)" or "(ft)" dropped) are exactly `zoneWords`, in
+  ## order ("UTM zone 4N" is not "UTM zone 14N", "Texas South" not "Texas
+  ## South Central"), and whose grid `unit` is `unit`. "NAD83" with "Texas",
+  ## "South", "Central" and `cuFtUs` is "NAD83 / Texas South Central (ftUS)".
+  ## 0 when none or several match, or the datum or zone is empty or `unit` is
+  ## `cuOther`.
   let want = plainName(datum)
-  if want.len == 0 or zoneWords.len == 0: return 0
-  var found = 0
+  var zone: seq[string]
+  for w in zoneWords: zone.add words(w)
+  if want.len == 0 or zone.len == 0 or unit == cuOther: return 0
   for e in catalog:
     let slash = e.name.find(" / ")
-    if slash > 0 and plainName(e.name[0 ..< slash]) == want and e.name.ends(unit):
-      let rest = e.name[slash + 3 .. ^1].toLowerAscii
-      var all = true
-      for w in zoneWords:
-        if w.len > 0 and w.toLowerAscii notin rest: all = false
-      if all:
-        if found != 0 and found != e.code: return 0
-        found = e.code
-  found
+    if e.unit == unit and slash > 0 and plainName(e.name[0 ..< slash]) == want:
+      var rest = e.name[slash + 3 .. ^1].strip
+      for suffix in ["(ftUS)", "(ft)"]:
+        if rest.endsWith(suffix): rest.setLen rest.len - suffix.len
+      if words(rest) == zone:
+        if result != 0 and result != e.code: return 0
+        result = e.code

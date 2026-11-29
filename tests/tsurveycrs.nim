@@ -2,23 +2,34 @@
 ## with header texts written here, and the datum table and the one-name pick
 ## (`crsnames`): nothing is applied, a name the table lacks proposes nothing.
 ##
-## Seen to fail: with H1400 and H1500 taken as the first that is given (the
-## two datums not compared), "two datums: ..." (a datum 4326 where there
-## should be none).
+## Seen to fail: with the unit read from the name's suffix, NAD27 with metres
+## gave 32040; with zone words matched as substrings, "UTM zone 4N" gave
+## 32614; with H1400 and H1500 taken as the first that is given (the two
+## datums not compared), "two datums: ..." (a datum 4326 where there should
+## be none).
 
 import std/[os, strutils]
 import viewSEG/core/[crsnames, join, surveycrs]
 
+func rec(id, datum: string; tail = ""): string =
+  ## A P1/90 header record: the name in its first 32 columns, the datum in 33-44.
+  (id & " Geodetic datum").alignLeft(32) & datum.alignLeft(12) & tail & "\n"
+
 const
-  P190 = "H0100 UKOOA P1/90\nH1400 Geodetic datum                WGS84\n" &
-    "H1500 Geodetic datum                WGS 84\n"
+  P190 = "H0100 UKOOA P1/90\n"
   Catalog = [
-    CatalogEntry(code: 2277, name: "NAD83 / Texas South Central (ftUS)"),
-    CatalogEntry(code: 2278, name: "NAD83 / Texas South Central (ftUS)"),
-    CatalogEntry(code: 32140, name: "NAD83 / Texas South Central"),
-    CatalogEntry(code: 2920, name: "NAD83(HARN) / Texas South Central (ftUS)"),
-    CatalogEntry(code: 32039, name: "NAD27 / Texas South Central"),
-    CatalogEntry(code: 32614, name: "WGS 84 / UTM zone 14N")]
+    CatalogEntry(code: 2277, name: "NAD83 / Texas South Central (ftUS)", unit: cuFtUs),
+    CatalogEntry(code: 2278, name: "NAD83 / Texas South Central (ftUS)", unit: cuFtUs),
+    CatalogEntry(code: 32140, name: "NAD83 / Texas South Central", unit: cuMetres),
+    CatalogEntry(code: 2920, name: "NAD83(HARN) / Texas South Central (ftUS)", unit: cuFtUs),
+    CatalogEntry(code: 32040, name: "NAD27 / Texas South Central", unit: cuFtUs),
+    CatalogEntry(code: 32138, name: "NAD83 / Texas South", unit: cuMetres),
+    CatalogEntry(code: 32139, name: "NAD83 / Texas Central", unit: cuMetres),
+    CatalogEntry(code: 32614, name: "WGS 84 / UTM zone 14N", unit: cuMetres),
+    CatalogEntry(code: 32604, name: "WGS 84 / UTM zone 4N", unit: cuMetres),
+    CatalogEntry(code: 32601, name: "WGS 84 / UTM zone 1N", unit: cuMetres),
+    CatalogEntry(code: 32609, name: "WGS 84 / UTM zone 9N", unit: cuMetres),
+    CatalogEntry(code: 9999, name: "NAD83 / Odd zone", unit: cuOther)]
 
 proc main*() =
   let root = currentSourcePath().parentDir.parentDir
@@ -39,17 +50,31 @@ proc main*() =
       doAssert datumCodeOf(name) == 0, name
 
   block propose:
-    doAssert proposeCrs("NAD83", ["Texas", "South", "Central"], cuFtUs, Catalog) == 0,
+    let tx = ["Texas", "South", "Central"]
+    doAssert proposeCrs("NAD83", tx, cuFtUs, Catalog) == 0,
       "two entries with the one name are no single answer"
     let one = Catalog[1 .. ^1]
-    doAssert proposeCrs("NAD83", ["Texas", "South", "Central"], cuFtUs, one) == 2278
+    doAssert proposeCrs("NAD83", tx, cuFtUs, one) == 2278
     doAssert proposeCrs("nad 83", ["texas", "south", "central"], cuFtUs, one) == 2278
-    doAssert proposeCrs("NAD83", ["Texas", "South", "Central"], cuMetres, one) == 32140
-    doAssert proposeCrs("NAD83", ["Texas", "South", "Central"], cuFt, one) == 0
-    doAssert proposeCrs("NAD83", ["Texas", "South"], cuFtUs, one) == 2278
+    doAssert proposeCrs("NAD83", tx, cuMetres, one) == 32140
+    doAssert proposeCrs("NAD83", tx, cuFt, one) == 0
+    doAssert proposeCrs("NAD83", tx, cuOther, one) == 0
+    # a name with no suffix is not metres: the unit is the entry's
+    doAssert proposeCrs("NAD27", tx, cuFtUs, one) == 32040
+    doAssert proposeCrs("NAD27", tx, cuMetres, one) == 0
+    doAssert proposeCrs("NAD83", ["Odd", "zone"], cuOther, one) == 0
+    doAssert proposeCrs("NAD83", ["Odd", "zone"], cuMetres, one) == 0
+    # whole words, in order
+    doAssert proposeCrs("NAD83", ["Texas", "South"], cuMetres, one) == 32138
+    doAssert proposeCrs("NAD83", ["Texas", "South"], cuFtUs, one) == 0
+    doAssert proposeCrs("NAD83", ["Texas", "Central"], cuMetres, one) == 32139
     doAssert proposeCrs("NAD83", ["Texas", "North"], cuFtUs, one) == 0
-    doAssert proposeCrs("NAD27", ["Texas", "South", "Central"], cuMetres, one) == 32039
+    doAssert proposeCrs("NAD83", ["Central", "South", "Texas"], cuFtUs, one) == 0
     doAssert proposeCrs("WGS 84", ["UTM", "zone", "14N"], cuMetres, one) == 32614
+    doAssert proposeCrs("WGS 84", ["UTM", "zone", "4N"], cuMetres, one) == 32604
+    doAssert proposeCrs("WGS 84", ["UTM", "zone", "1N"], cuMetres, one) == 32601
+    doAssert proposeCrs("WGS 84", ["UTM", "zone", "9N"], cuMetres, one) == 32609
+    doAssert proposeCrs("WGS 84", ["UTM", "zone", "N"], cuMetres, one) == 0
     doAssert proposeCrs("Tokyo", ["Texas"], cuMetres, one) == 0
     doAssert proposeCrs("", ["Texas"], cuMetres, one) == 0
     doAssert proposeCrs("NAD83", [], cuMetres, one) == 0
@@ -75,18 +100,39 @@ proc main*() =
     doAssert headCrsOf(head, jkSps).datumEpsg == 4326
 
   block p190_wgs84:
-    let h = headCrsOf("H0100 UKOOA P1/90\nH1500 Geodetic datum                WGS84\n", jkP1)
+    let h = headCrsOf(P190 & rec("H1500", "WGS84", " description tail"), jkP1)
     doAssert h.datumEpsg == 4326 and h.datum == "WGS84" and not h.datumsDisagree, $h
     doAssert h.said.len == 1 and h.said[0].startsWith("H1500"), $h.said
-    let both = headCrsOf(P190, jkP1)
+    let both = headCrsOf(P190 & rec("H1400", "WGS84") & rec("H1500", "WGS 84"), jkP1)
     doAssert both.datumEpsg == 4326 and not both.datumsDisagree, "WGS84 and WGS 84 are one"
+    let digits = headCrsOf(rec("H1400", "NAD83") & rec("H1500", "NAD 83"), jkP1)
+    doAssert digits.datumEpsg == 4269 and not digits.datumsDisagree, $digits
+    let alone = headCrsOf(rec("H1400", "NAD27", "  more text beyond column 44"), jkP1)
+    doAssert alone.datumEpsg == 4267, $alone
 
   block p190_two_datums:
-    let h = headCrsOf("H1400 Geodetic datum                WGS84\n" &
-      "H1500 Geodetic datum                NAD27\n", jkP1)
+    let h = headCrsOf(rec("H1400", "WGS84") & rec("H1500", "NAD27"), jkP1)
     doAssert h.datumsDisagree, $h
     doAssert h.datumEpsg == 0 and h.datum == "", "two datums: " & $h
     doAssert h.said.len == 2
+
+  block p190_blank_field:
+    let h = headCrsOf(rec("H1400", "WGS84") & rec("H1500", "", "text only here"), jkP1)
+    doAssert h.datumEpsg == 0 and h.datum == "" and not h.datumsDisagree, $h
+    doAssert "H1500 names no datum" in h.said, $h.said
+    let blank = headCrsOf(rec("H1400", ""), jkP1)
+    doAssert blank.datumEpsg == 0 and "H1400 names no datum" in blank.said, $blank
+
+  block sps_datums:
+    let two = headCrsOf("H12 Geodetic datum spheroid     NAD83;\n" &
+      "H12 Geodetic datum spheroid     NAD27;\n", jkSps)
+    doAssert two.datumsDisagree and two.datumEpsg == 0 and two.datum == "", $two
+    let same = headCrsOf("H12 Geodetic datum spheroid     NAD83;\n" &
+      "H12 Geodetic datum spheroid     NAD 83;\n", jkSps)
+    doAssert same.datumEpsg == 4269 and not same.datumsDisagree, $same
+    let late = headCrsOf("H12 Geodetic datum spheroid     NAD83;\nS1 100\n" &
+      "H12 Geodetic datum spheroid     NAD27;\nH19 Zone   late\n", jkSps)
+    doAssert late.datumEpsg == 4269 and not late.datumsDisagree and late.said.len == 1, $late
 
   block p111_code:
     let head = "HC,1,0,0,Reference Systems Summary,5,1,4,2\n" &
@@ -98,6 +144,25 @@ proc main*() =
     let h = headCrsOf(head, jkP1)
     doAssert h.epsg == 32631, $h
     doAssert h.datumEpsg == 4326 and h.said.len == 6, $h
+    # current names for the datum: the code the record gives
+    let ens = headCrsOf(head.replace("World Geodetic System 1984",
+      "World Geodetic System 1984 ensemble"), jkP1)
+    doAssert ens.datumEpsg == 4326, $ens
+    let harn = headCrsOf("HC,1,4,0,CRS,1,4152,2,geographic 2D,NAD83(HARN)\n" &
+      "HC,1,4,3,Base Geographic CRS,1,1,4152,NAD83(HARN)\n" &
+      "HC,1,4,4,Geodetic Datum,1,6152,NAD83 (High Accuracy Reference Network),1997:01:01\n",
+      jkP1)
+    doAssert harn.datumEpsg == 4152, $harn
+    doAssert datumCodeOfEpsg(6326) == 4326 and datumCodeOfEpsg(6269) == 4269 and
+      datumCodeOfEpsg(6267) == 4267 and datumCodeOfEpsg(6230) == 4230 and
+      datumCodeOfEpsg(6258) == 4258 and datumCodeOfEpsg(6283) == 4283 and
+      datumCodeOfEpsg(1116) == 6318 and datumCodeOfEpsg(6152) == 4152 and
+      datumCodeOfEpsg(6140) == 4617 and datumCodeOfEpsg(1234) == 0
+    when false:
+      # Skipped until the coordinate library's catalog is wired: each pair of
+      # `datumCodeOfEpsg` (datum code to geographic CRS code) is to be checked
+      # against the catalog (CRS 4326 uses datum 6326, and so on).
+      discard
 
   block seg_p1_1983:
     let head = "DATUM: NAD 27\nSPHEROID: Clarke 1866\nPROJECTION: UTM\nZONE: 14\n"

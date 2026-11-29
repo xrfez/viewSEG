@@ -19,13 +19,11 @@ import crsnames, join
 func quoted(line: string): string =
   line.strip
 
-func valueOf(line: string; idLen: int): string =
-  ## The text of a header record: from column 33 when the record reaches it
-  ## and has text before it only as the record's name, else after its name.
-  let from33 = if line.len > 32: line[32 .. ^1] else: ""
-  if from33.strip.len > 0: from33.strip(chars = Whitespace + {';'})
-  elif line.len > idLen: line[idLen .. ^1].strip(chars = Whitespace + {';'})
-  else: ""
+func datumField(line: string): string =
+  ## The datum name of a P1/90 H1400 or H1500 record: its columns 33 to 44
+  ## (12 characters), trimmed. The layout is taken from the SPS H12 copy of
+  ## it and was not checked against the P1/90 text.
+  if line.len > 32: line[32 ..< min(line.len, 44)].strip else: ""
 
 func setDatum(h: var HeadCrs; name: string) =
   h.datum = name
@@ -33,19 +31,27 @@ func setDatum(h: var HeadCrs; name: string) =
 
 proc fromSps(lines: openArray[string]; h: var HeadCrs) =
   var text = ""
+  var names: seq[string]
   for line in lines:
     if line.len > 0 and line[0] in {'S', 'R', 'X', 'O'}: break
-    if line.len > 0 and line[0] == 'H': text.add line & "\n"
+    if line.len > 0 and line[0] == 'H':
+      text.add line & "\n"
+      for id in ["H12", "H18", "H19"]:
+        if line.startsWith(id) and (line.len == id.len or line[id.len] notin Digits):
+          h.said.add quoted(line)
+      if line.startsWith("H12") and (line.len == 3 or line[3] notin Digits):
+        var n = ""
+        try: n = parseSps(line & "\n").crs.datum.name.strip(chars = Whitespace + {';'})
+        except CatchableError: discard
+        if n.len > 0: names.add n
   var c = CoordinateReference()
   try: c = parseSps(text).crs
   except CatchableError: discard # (header text never raises)
-  h.setDatum c.datum.name.strip(chars = Whitespace + {';'})
+  for n in names:
+    if plainName(n) != plainName(names[0]): h.datumsDisagree = true
+  if not h.datumsDisagree: h.setDatum c.datum.name.strip(chars = Whitespace + {';'})
   h.projection = c.projection.name
   h.zone = c.projection.zone
-  for line in lines:
-    for id in ["H12", "H18", "H19"]:
-      if line.startsWith(id) and (line.len == id.len or line[id.len] notin Digits):
-        h.said.add quoted(line)
 
 proc fromP111(lines: openArray[string]; h: var HeadCrs) =
   var text = ""
@@ -58,22 +64,30 @@ proc fromP111(lines: openArray[string]; h: var HeadCrs) =
   except CatchableError: discard # (a header that says nothing)
   h.epsg = c.epsg
   h.setDatum c.datum.name
+  let byCode = datumCodeOfEpsg(c.datum.epsg)
+  if byCode != 0: h.datumEpsg = byCode
   h.projection = c.projection.name
   h.zone = c.projection.zone
 
 proc fromP190(lines: openArray[string]; h: var HeadCrs) =
-  var d1, d2 = ""
+  ## H1400 and H1500 name the datum in their columns 33-44. Both naming the
+  ## same one, or one record alone naming one, propose it; two that differ set
+  ## `datumsDisagree`; one blank against one named, or a blank alone, name
+  ## nothing (`said` says which record).
+  var present: seq[(string, string)] # record id, datum field
   for line in lines:
-    if line.startsWith("H1400"):
-      d1 = valueOf(line, 5)
-      h.said.add quoted(line)
-    elif line.startsWith("H1500"):
-      d2 = valueOf(line, 5)
-      h.said.add quoted(line)
-  if d1.len > 0 and d2.len > 0 and plainName(d1) != plainName(d2):
-    h.datumsDisagree = true
-  elif d1.len > 0: h.setDatum d1
-  elif d2.len > 0: h.setDatum d2
+    for id in ["H1400", "H1500"]:
+      if line.startsWith(id):
+        present.add (id, datumField(line))
+        h.said.add quoted(line)
+  var named: seq[string]
+  for (id, d) in present:
+    if d.len > 0: named.add d
+    else: h.said.add id & " names no datum"
+  if named.len == present.len and named.len > 0:
+    if named.len == 2 and plainName(named[0]) != plainName(named[1]):
+      h.datumsDisagree = true
+    else: h.setDatum named[0]
 
 proc fromSegP1(lines: openArray[string]; h: var HeadCrs) =
   ## SEG P1 (1983): "KEY: value" lines, the informal convention of its
