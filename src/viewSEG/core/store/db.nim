@@ -415,54 +415,94 @@ proc vet(id: int64; version: int; hasTables: bool; appId: int32; newest: int) =
 
 proc read(db: Database; appId: int32; newest: int): int =
   ## The schema version of an existing file, after checking that it is ours:
-  ## raises for a foreign file and for one made by a newer program.
-  let id = db.queryInt("PRAGMA application_id")
-  let version = int(db.queryInt("PRAGMA user_version"))
-  let tables = db.queryInt("SELECT count(*) FROM sqlite_schema")
-  vet(id, version, tables > 0, appId, newest)
+  ## raises for a foreign file and for one made by a newer program. One statement,
+  ## so one snapshot: another connection that makes the file meanwhile is not seen
+  ## half way (its id not yet, its tables already).
+  let st = db.prepare("SELECT (SELECT application_id FROM pragma_application_id), " &
+    "(SELECT user_version FROM pragma_user_version), " &
+    "(SELECT count(*) FROM sqlite_schema)")
+  discard st.step() # a SELECT of values always gives its row
+  let version = int(st.columnInt(1))
+  vet(st.columnInt(0), version, st.columnInt(2) > 0, appId, newest)
   result = version
 
-proc sideFile(path: string): tuple[there, empty: bool] =
-  ## Whether the side file `path` exists, and whether it holds nothing (anything but
-  ## an empty regular file counts as holding something).
+proc journalHasPages(path: string): bool =
+  ## Whether the rollback journal `path` holds pages to put back: its header is the
+  ## journal magic, then (bytes 16..19) the page count of the database before the
+  ## transaction. One without the whole magic yet, or of a database that had no
+  ## pages, holds nothing to replay, and SQLite deletes it unread beside an empty
+  ## main file (`hasHotJournal`). One that cannot be read is judged to hold some.
+  const Magic = [0xd9'u8, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7]
+  var f: File
+  if not system.open(f, path, fmRead):
+    return true
+  var head: array[20, byte]
+  var got = 0
   try:
-    let info = getFileInfo(path)
-    result = (true, info.kind == pcFile and not info.isSpecial and info.size == 0)
+    got = f.readBuffer(addr head[0], head.len)
+  finally:
+    f.close()
+  result = got == head.len and head.toOpenArray(0, Magic.high) == Magic and
+    (head[16] or head[17] or head[18] or head[19]) != 0
+
+proc sideWithData(path: string): string =
+  ## The side file ("-wal" or "-journal") of the database `path` that holds data
+  ## SQLite would use or delete, "" when none does: anything but an empty regular
+  ## file holds data, except a `-journal` with no pages to put back.
+  result = ""
+  for ext in ["-wal", "-journal"]:
+    if result.len == 0:
+      try:
+        let info = getFileInfo(path & ext)
+        let regular = info.kind == pcFile and not info.isSpecial
+        if not regular or (info.size > 0 and (ext == "-wal" or journalHasPages(path & ext))):
+          result = ext
+      except OSError:
+        discard # not there
+
+proc readHeader(path: string; head: var array[108, byte]): int =
+  ## Reads the first bytes of `path` into `head`: how many, 0 when the file is
+  ## missing or empty, -1 when it cannot be read. Anything but a regular file (or a
+  ## link to one) is refused before it is opened: opening a FIFO waits for a writer
+  ## forever.
+  var info = default(FileInfo)
+  try:
+    info = getFileInfo(path)
   except OSError:
-    result = (false, true)
+    return 0
+  if info.kind != pcFile or info.isSpecial: # a FIFO is a special pcFile
+    raise storeError(StoreCantOpen, "not a regular file")
+  var f: File
+  if not system.open(f, path, fmRead):
+    return -1
+  try:
+    result = f.readBuffer(addr head[0], head.len)
+  finally:
+    f.close()
 
 proc checkHeader(path: string; appId: int32; newest: int) =
   ## Judges an existing file from its first bytes, read by us and never opened by
   ## SQLite: opening a foreign file would recover its hot journal or WAL, checkpoint
-  ## it and create its `-shm`, all changes to a file that is not ours. An empty or
-  ## missing file passes (it is created). The header's schema version can lag behind
-  ## a WAL that holds a newer one, so `open` checks again once SQLite has the file.
+  ## it and create its `-shm`, all changes to a file that is not ours. The header's
+  ## schema version can lag behind a WAL that holds a newer one, so `open` checks
+  ## again once SQLite has the file. An unreadable file passes: SQLite reports it.
   ##
   ## A file of ours carries the application id in its main file from its first
   ## committed write on (`claim`), so a main file with bytes and without our id is
-  ## never ours, whatever its tables, version or journal mode. Only a missing or empty
-  ## main file is taken, and only when no side file beside it holds data.
-  ##
-  ## Anything but a regular file (or a link to one) is refused before it is opened:
-  ## opening a FIFO waits for a writer forever.
-  var info = default(FileInfo)
-  var there = true
-  try:
-    info = getFileInfo(path)
-  except OSError:
-    there = false # missing: judged by its side files as an empty one is
-  if there and (info.kind != pcFile or info.isSpecial): # a FIFO is a special pcFile
-    raise storeError(StoreCantOpen, "not a regular file")
+  ## never ours, whatever its tables, version or journal mode. Only a missing or
+  ## empty main file is taken, and only when no side file beside it holds data
+  ## (`sideWithData`).
   var head: array[108, byte]
-  var got = 0
-  if there:
-    var f: File
-    if not system.open(f, path, fmRead):
-      return # unreadable: SQLite reports it in its own words
-    try:
-      got = f.readBuffer(addr head[0], head.len)
-    finally:
-      f.close()
+  var got = readHeader(path, head)
+  if got == 0:
+    let side = sideWithData(path)
+    if side.len > 0:
+      # another connection of ours may have made the file since it was read
+      got = readHeader(path, head)
+      if got == 0:
+        raise storeError(0, "this is not a database of this program, or one it " &
+          "never finished creating (the file is missing or empty and its " & side &
+          " file holds data); it is left as it is")
   if got > 0:
     const Magic = "SQLite format 3\0"
     var sqlite = got >= head.len
@@ -478,21 +518,13 @@ proc checkHeader(path: string; appId: int32; newest: int) =
       raise storeError(0, "this is not a database of this program (application id " &
         $id & "); it is left as it is")
     vet(id, int(cast[int32](be32(60))), false, appId, newest) # signed, as SQLite
-  else:
-    for ext in ["-wal", "-journal"]:
-      let side = sideFile(path & ext)
-      if side.there and not side.empty:
-        raise storeError(0, "this is not a database of this program, or one it " &
-          "never finished creating (the file is missing or empty and its " & ext &
-          " file holds data); it is left as it is")
 
 proc claim(db: Database; appId: int32; newest: int) =
   ## Writes the application id into a file that has none (a new or empty one), in a
   ## transaction of its own and in the rollback journal, before `settle` turns the
-  ## write-ahead log on: so a file of ours has the id in its main file before any
-  ## `-wal` exists, which is what `checkHeader` relies on. A crash part way leaves an
-  ## empty main file beside a `-journal`, which `checkHeader` refuses (it cannot be
-  ## told from another program's file).
+  ## write-ahead log on: so a file of ours has the id in its main file from its first
+  ## committed write, which is what `checkHeader` relies on. A crash part way leaves
+  ## an empty main file beside a `-journal` with no pages to put back, which opens.
   if db.queryInt("PRAGMA application_id") == 0:
     db.transaction:
       # again inside the lock: another connection may have claimed it meanwhile
@@ -521,12 +553,12 @@ proc open*(path: string; appId: int32; migrations: openArray[string];
   ## Only a missing or empty file is made ours: its application id is committed in
   ## the rollback journal, as its first write, before the write-ahead log is turned
   ## on, so a file of ours with bytes in it has the id in its main file. A file with
-  ## bytes and without our id is refused whatever it holds, and so is an empty one
-  ## beside a `-wal` or `-journal` that holds data. A crash while the id is written
-  ## leaves an empty file beside a `-journal`, which cannot be told from another
-  ## program's: it is refused too and holds nothing, so it is deleted (with its
-  ## `-journal`) by hand to start again. A crash at any later point opens and
-  ## recovers.
+  ## bytes and without our id is refused whatever it holds, and so is an empty or
+  ## missing one beside a `-wal` with bytes or a `-journal` with pages to put back
+  ## (SQLite would delete either). A crash while the id is
+  ## written leaves an empty file beside a `-journal` with no pages, which opens (and
+  ## so does a second program opening the file meanwhile); a crash at any later
+  ## point opens and recovers.
   ## Read-write sets the write-ahead log, `synchronous=NORMAL`, foreign keys, and
   ## waits up to `busyMs` for another connection's lock (a reader with no wait
   ## fails while a writer commits); a write-protected file raises `StoreReadonly`.

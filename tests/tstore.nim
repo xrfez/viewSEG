@@ -27,7 +27,9 @@
 ## id 0, "foreign_wal_first: ... was touched", and with `vet` also taking id 0 with
 ## a schema version, a file of version 1 opens with step 1 skipped ("foreign_no_id");
 ## with `checkHeader` passing a missing main file at once, "... an empty or missing
-## file beside its -wal opened"; with
+## file beside its -wal opened"; with every -journal judged to hold pages, the file
+## left by a crash in `claim` is refused ("own_crash_windows: mid id"), and with none,
+## "... an empty or missing file beside its -journal opened"; with
 ## the id written after the write-ahead log is on, the header of a new file holds no
 ## id ("id_before_wal") and an older file of ours is refused as foreign
 ## (`migrate_from_older`); with the read-only check of `open` removed,
@@ -472,14 +474,16 @@ proc main*() =
         discard sqlite3_close_v2(a)
       # an empty main file beside another program's -wal (SQLite would delete it) or
       # beside a -journal that holds bytes
-      let walBytes = rawBytes(dir / ("wfirsttrue" & $dmReadWrite & ".db-wal"))
+      # the -journal with pages to put back
+      let sideBytes = [rawBytes(dir / ("wfirsttrue" & $dmReadWrite & ".db-wal")),
+        rawBytes(dir / ("hot-journal" & $dmReadWrite & ".db-journal"))]
       # and a missing main file beside them, which a read-write open would create
       for missing in [false, true]:
         for side in ["-wal", "-journal"]:
           let p = dir / ("emptymain" & $missing & side & ".db")
           if not missing:
             writeFile(p, "")
-          writeFile(p & side, walBytes)
+          writeFile(p & side, sideBytes[ord(side == "-journal")])
           let before = snapshot(p)
           for m in [dmReadWrite, dmReadOnly]:
             let mode = m
@@ -529,8 +533,9 @@ proc main*() =
         let d = open(p, AppId, Steps)
         doAssert d.count("t") == 0 and headerId(p) == AppId
       # 2. in the transaction that writes the id: an empty main file and a -journal
-      # with bytes, which is refused (another program's file in its first transaction
-      # looks the same) and deleted by hand to start again
+      # with no pages to put back (SQLite deletes it unread): opened, read-only too,
+      # where the schema is then too old; the same journal cut short before its page
+      # count, or before the end of its magic, too
       let src = dir / "crash-src.db"
       let h = rawOpen(src)
       h.rawExec "BEGIN IMMEDIATE; PRAGMA application_id=" & $AppId & ";"
@@ -538,20 +543,17 @@ proc main*() =
       let journal = rawBytes(src & "-journal")
       h.rawExec "COMMIT"
       doAssert sqlite3_close_v2(h) == SQLITE_OK
-      let mid = dir / "crash-mid.db"
-      writeFile(mid, "")
-      writeFile(mid & "-journal", journal)
-      let before = snapshot(mid)
-      for m in [dmReadWrite, dmReadOnly]:
-        let mode = m
-        let e = raisesStore(proc () = discard open(mid, AppId, Steps, mode))
-        doAssert e != nil and "never finished" in e.msg, "own_crash_windows: mid id"
-        doAssert snapshot(mid) == before
-      removeFile(mid)
-      removeFile(mid & "-journal")
-      block:
+      doAssert journal.len >= 20 and journal[16 .. 19] == "\0\0\0\0"
+      for cut in [journal.len, 12, 5]:
+        let mid = dir / ("crash-mid" & $cut & ".db")
+        writeFile(mid, "")
+        writeFile(mid & "-journal", journal[0 ..< cut])
+        let e = raisesStore(proc () = discard open(mid, AppId, Steps, dmReadOnly))
+        doAssert e != nil and "older" in e.msg,
+          "own_crash_windows: mid id, read-only: " & (if e == nil: "opened" else: e.msg)
         let d = open(mid, AppId, Steps)
-        doAssert d.count("t") == 0
+        doAssert d.count("t") == 0 and headerId(mid) == AppId,
+          "own_crash_windows: mid id not created"
       # 3. the id written to the main file, its -journal not yet deleted: the journal
       # is rolled back (to nothing) and the file is created
       let late = dir / "crash-late.db"
