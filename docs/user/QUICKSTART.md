@@ -1512,7 +1512,8 @@ Move the pointer over a trace in the plot: its **source and receiver light up on
 up in the plot**, in the same colour; over a source, its whole record does. The record on
 show is always marked on the map: its receivers in a darker shade (the spread it was
 recorded on), its source larger and outlined. With the pointer on a trace, `M` selects its
-receiver on the map (the plot's right-click menu has it too). Try it on the land sample:
+receiver on the map and zooms the map to it, a few station spacings round it (the plot's
+right-click menu has it too). Try it on the land sample:
 
 ```
 bin/viewSEG samples/land/shots.sgy samples/land/land.?

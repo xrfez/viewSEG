@@ -7,18 +7,19 @@
 ## opens the dialog, hovering or clicking its arrow opens the submenu (the header position,
 ## a typed one, Remove), and it is ticked while the station has a move.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves stamove-menu.png and stamove-project.png there, and
-## tracemenu-move-open.png (the row with its submenu open).
+## tracemenu-move-open.png (the row with its submenu open) and tracemenu-map-zoom.png.
 ##
 ## Seen to fail: with the Project window's Remove button sending nothing, "Remove took the
 ## move away" did not happen; with the row's click doing nothing, "a click on the label opens
-## the dialog" did not happen; with the tick never drawn, "the row is ticked" did not happen.
+## the dialog" did not happen; with the tick never drawn, "the row is ticked" did not happen; with the command's
+## zoomMap ignored, "Select its receiver on the map zooms the map to it" did not happen.
 ##
 ## Needs a display: run under
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
 import std/[math, monotimes, options, os, strutils]
 import parseSEG
-import viewSEG/core/[geometry, state, stationmoves]
+import viewSEG/core/[geometry, mapview, spatial, state, stationmoves]
 import viewSEG/ui/imgui/app
 import utils/[farsurvey, fixtures, waiting]
 
@@ -178,6 +179,24 @@ proc main*() =
     step("the header move is made again", noop, proc (f: FrameInfo): bool =
       if f.core.project.doc.stationMoves.len == 1: return true
       f.pressItem("plot.menu.stamove.header")
+      false)
+    var wide = 0.0 # the map's scale before "Select its receiver on the map"
+    step("the map shows the whole survey", noop, proc (f: FrameInfo): bool =
+      wide = f.core.map.view.perPixel
+      wide > 0)
+    step("Select its receiver on the map zooms the map to it", noop,
+        proc (f: FrameInfo): bool =
+      let v = f.core.map.view
+      if f.core.selection.points.len > 0 and v.perPixel < wide / 2 and wait > 8:
+        let p = f.core.selection.points[0]
+        let layer = f.core.survey.layers[f.core.survey.find(p.layer)]
+        let at = layer.points[p.role].index
+        let shown = v.visible
+        doAssert shown.contains(at.x(p.point), at.y(p.point)),
+          "the station is not in the map's view"
+        f.shot "tracemenu-map-zoom.png"
+        return true
+      f.pressItem("plot.menu.station")
       false)
     step("Project > Project...", proc (f: FrameInfo) =
       f.click(f.markOf("menu.Project").centre), proc (f: FrameInfo): bool =

@@ -120,7 +120,8 @@ import analysis, analysisreader, closer, compare, comparejobs, components, corre
       shotfollowtarget, shotlayout, shotlog, shotsort,
   ofile, shotlogjobs, shotlogsps, shotselect, shotselectjobs, shotspsjobs,
   shots, spectra,
-  spectrumreader, spread, stationindex, stationmoves, survey, surveyjobs, threads, tiles, traceids,
+  spectrumreader, spread, stationindex, stationmoves, stationzoom, survey, surveyjobs, threads,
+      tiles, traceids,
       vendorfieldjobs,
   traceorder, treatas, vendorfieldlist, vendorjobs, vendormaps, vibprofile, watch, zoom
 
@@ -540,6 +541,9 @@ type
       shotPath*: string
         ## ckShowPoints: of the listed files that hold a source's shot, the
         ## one to show it from; "" the first (the latest, `ShotIndex.points`)
+      zoomMap*: bool
+        ## ckSelectPoints: the map also centres on the points and zooms to a few station
+        ## spacings round them (never farther out than it is)
       jump*: bool
         ## ckSelectPoints: the main panel also shows the record of the traces selected,
         ## as ckShowPoints does (a click on a source of a receiver gather)
@@ -14276,6 +14280,12 @@ proc applyCommand(state: var AppState; cmd: Command) =
     if cmd.pointMode == smRange and state.survey.find(anchor.layer) >= 0:
       state.selection.pointAnchor = anchor
     if cmd.jump and traces.len > 0 and shotLogId < 0: state.showPoints(cmd)
+    if cmd.zoomMap and cmd.points.len > 0 and state.map.view.isSet:
+      state.map.followed(state.survey)
+      let v = stationView(state.survey, cmd.points, state.map.view, state.map.limits)
+      if v != state.map.view:
+        state.map.setView(v, true)
+        inc state.map.jumps
   of ckSelectShotRows:
     if state.findShotLog(cmd.shotLogId) < 0:
       state.ignore(cmd, "no shot log has the id " & $cmd.shotLogId)
