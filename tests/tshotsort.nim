@@ -8,15 +8,14 @@
 ## blank first in a descending key; with the file order not the last tie-break,
 ## `stable` reversed equal rows; with a number compared as text, `numbers` put 10 before
 ## 9; with the layout's unknown columns dropped, `newColumn` lost the new column; with
-## "nan" not counted as missing, `nanIsMissing` left a numeric text column as text; with
-## whole numbers compared as float64, `longIntegers` found 17 digit values tied; with two
-## whole numbers compared by digits but each against a fraction as float64 in the same
-## key, `mixedKeyTies` sorted 1400000000000000001 before 1400000000000000003 though the
-## fraction 1400000000000000002.5 ties with both, and `totalOrder` found
-## 9007199254740993 < 9007199254740992.5 < 9007199254740992 but not the first before the
-## last.
+## "nan" read as text, `nanIsMissing` listed it before the empty cell; with whole numbers
+## compared as float64, `longIntegers` found 17 digit values tied; with a column that has
+## one cell of text sorted wholly as text, `mixedColumn` put 100 before 9; with the
+## exact digits compared whenever two cells are whole but float64 otherwise (an order
+## that is not transitive), `exactValues` and `totalOrder` and the 2000 random tables of
+## `randomTables` found x < y < z but not x < z.
 
-import std/[algorithm, monotimes, options, strutils, times]
+import std/[algorithm, monotimes, options, random, strutils, times]
 import viewSEG/core/[nif, shotlayout, shotlog, shotsort]
 
 proc build(text: string): tuple[log: ShotLog, view: ShotView, map: ShotLogMap] =
@@ -90,9 +89,9 @@ proc main*() =
     let h = "a,b\nx," & big & "3\ny," & big & "1\nz," & big & "2\n"
     doAssert sorted(h, [RowKey(col: 1, kind: rkText)]) == @[1'i32, 2, 0]
     doAssert sorted(h, [RowKey(col: 1, kind: rkNumber, descending: true)]) == @[0'i32, 2, 1]
-    # one cell of other text keeps the column sorting as text (deliberately)
+    # one cell of other text does not make the column text: the numbers come first
     let n = "a,b\nx,10\ny,9\nz,n/a\n"
-    doAssert sorted(n, [RowKey(col: 1, kind: rkText)]) == @[0'i32, 1, 2]
+    doAssert sorted(n, [RowKey(col: 1, kind: rkText)]) == @[1'i32, 0, 2]
 
   block nanIsMissing:
     # "nan" is a missing number: last like an empty cell, and a text column of numbers
@@ -101,29 +100,58 @@ proc main*() =
     doAssert sorted(t, [RowKey(col: 1, kind: rkText)]) == @[1'i32, 0, 2, 3]
     doAssert sorted(t, [RowKey(col: 1, kind: rkNumber)]) == @[1'i32, 0, 2, 3]
 
-  block mixedKeyTies:
-    # one cell with a fraction or an exponent makes the whole key compare as float64:
-    # values float64 cannot tell apart tie and keep their file order, whatever that is
-    let cases = [
-      (@["1400000000000000003", "1400000000000000002.5", "1400000000000000001"], false),
-      (@["-9007199254740993", "-9007199254740992.5", "-9007199254740992"], true),
-      (@["1" & repeat('0', 400), "2" & repeat('0', 400), "1e400", "inf"], false)]
-    for (cells, desc) in cases:
-      var p = newSeq[int](cells.len)
-      for i in 0 ..< p.len: p[i] = i
-      var expected = newSeq[int32](cells.len)
-      for i in 0 ..< expected.len: expected[i] = int32(i)
-      while true:
-        var shuffled: seq[string]
-        for i in p: shuffled.add cells[i]
+  block mixedColumn:
+    # numbers by value, then text without regard to case, then empty cells
+    let t = column(["100", "pear", "9", "", "Apple", "-2.5", "1e3", "n/a", "apple", " 7 ",
+      "+5", "-0", "0x10", "2024-01-05", "inf", "NaN"])
+    let up = sorted(t, [RowKey(col: 1, kind: rkText)])
+    # -2.5, -0, 5, 7, 9, 100, 1e3, inf; then 0x10, 2024-01-05, Apple, apple, n/a, pear;
+    # then "" and NaN
+    doAssert up == @[5'i32, 11, 10, 9, 2, 0, 6, 14, 12, 13, 4, 8, 7, 1, 3, 15], $up
+    let down = sorted(t, [RowKey(col: 1, kind: rkNumber, descending: true)])
+    doAssert down == @[1'i32, 7, 4, 8, 13, 12, 14, 6, 0, 2, 9, 10, 11, 5, 3, 15], $down
+    # a second key breaks ties between values that are equal
+    let two = "a,b\nx,2\ny,2.0\nz,02\nw,1\n"
+    doAssert sorted(two, [RowKey(col: 1, kind: rkText),
+      RowKey(col: 0, kind: rkText, descending: true)]) == @[3'i32, 2, 1, 0]
+
+  block exactValues:
+    # the order is that of the exact values: a whole number is its digits, any other
+    # cell its float64 value (9007199254740992.5 is 9007199254740992), "1e400" is above
+    # every whole number and a cell of text above both; each list is in ascending order
+    let one = "1" & repeat('0', 400)
+    let two = "2" & repeat('0', 400)
+    let lists = [
+      @["1400000000000000002.5", "1400000000000000001", "1400000000000000003"],
+      @["-9007199254740993", "-9007199254740991", "-3.5", "0", "9007199254740992",
+        "9007199254740993", "9007199254740995"],
+      @["-1e400", "-" & two, "-" & one, "-1e300", "5", "1e300", one, two, "1e400",
+        "abc", "bcd", ""]]
+    var rng = initRand(7)
+    for cells in lists:
+      # the list reversed, rotated and shuffled 200 ways
+      var tries = @[cells]
+      tries.add cells.reversed
+      for k in 1 ..< cells.len: tries.add cells[k .. ^1] & cells[0 ..< k]
+      for _ in 0 ..< 200:
+        var m = cells
+        rng.shuffle m
+        tries.add m
+      for shuffled in tries:
         for kind in [rkText, rkNumber]:
-          let o = sorted(column(shuffled), [RowKey(col: 1, kind: kind, descending: desc)])
-          doAssert o == expected, $shuffled & " " & $kind & ": " & $o
-        if not p.nextPermutation: break
-    # without the fraction the same whole numbers compare by their digits
-    let t = column(["1400000000000000003", "1400000000000000001"])
-    doAssert sorted(t, [RowKey(col: 1, kind: rkText)]) == @[1'i32, 0]
-    doAssert sorted(t, [RowKey(col: 1, kind: rkNumber)]) == @[1'i32, 0]
+          let o = sorted(column(shuffled), [RowKey(col: 1, kind: kind)])
+          var got: seq[string]
+          for r in o: got.add shuffled[r]
+          doAssert got == cells, $shuffled & " " & $kind & ": " & $got
+    # 1e300 as float64 is not 10^300 as a whole number: they do not tie, whichever comes first
+    let w = "1" & repeat('0', 300)
+    let a = sorted(column([w, "1e300"]), [RowKey(col: 1, kind: rkText)])
+    let b = sorted(column(["1e300", w]), [RowKey(col: 1, kind: rkText)])
+    doAssert a[0] == 1 - b[0], "1e300 and 10^300 tied: " & $a & $b
+    # equal values tie and keep the file order
+    let eq = column(["9007199254740992", "9007199254740992.0", "9.007199254740992e15"])
+    doAssert sorted(eq, [RowKey(col: 1, kind: rkText)]) == @[0'i32, 1, 2]
+    doAssert sorted(eq, [RowKey(col: 1, kind: rkText, descending: true)]) == @[0'i32, 1, 2]
 
   block totalOrder:
     # the comparison is a total order (antisymmetric, transitive, ties only a row with
@@ -160,6 +188,83 @@ proc main*() =
                       what & ": " & cells[x] & " < " & cells[y] & " < " & cells[z]
           for i in 1 ..< s.order.len:
             doAssert s.cmpRows(s.order[i - 1], s.order[i]) < 0, what
+
+  block randomTables:
+    # 2000 random tables of mixed cells: the comparison is antisymmetric and transitive
+    # over every triple of rows, and sorting a sorted table changes nothing
+    const pool = ["0", "-0", "7", "007", "+7", " 7 ", "-12", "12.5", "1e3", "1000", "-1e-2",
+      ".5", "9007199254740992", "9007199254740993", "9007199254740992.5", "-9007199254740993",
+      "12345678901234567890", "1400000000000000001", "1400000000000000002.5", "1e400",
+      "-1e400", "inf", "NaN", "nan", "abc", "Abc", "n/a", "2024-01-05", "0x1F", "", "", "x1",
+      "1" & "0".repeat(60), "2" & "0".repeat(60), ".", "-.", ".e5", "1_000", "1_", "1_.5", "inf",
+          "+Inf", "-inf", "Infinity", "-INFINITY"]
+    var rng = initRand(12345)
+    for round in 0 ..< 2000:
+      let n = rng.rand(3 .. 12)
+      # every other table draws from the cells that float64 cannot tell apart, and others
+      let cells = if round mod 2 == 0: @pool else: @pool[12 .. 18] & @["0", "abc", ""]
+      var rows: seq[array[2, string]]
+      for r in 0 ..< n: rows.add [rng.sample(cells), rng.sample(cells)]
+      var keys: seq[RowKey]
+      for c in 0 ..< rng.rand(1 .. 2):
+        keys.add RowKey(col: c, kind: rng.sample([rkNumber, rkText]),
+          descending: rng.rand(1) == 1)
+      proc table(order: openArray[int32]): string =
+        result = "a,b\n"
+        for r in order: result.add rows[r][0] & "," & rows[r][1] & "\n"
+      var identity = newSeq[int32](n)
+      for r in 0 ..< n: identity[r] = int32(r)
+      let s = finished(table(identity), keys)
+      let what = "round " & $round & " " & $rows & " " & $keys
+      for x in 0'i32 ..< int32(n):
+        for y in 0'i32 ..< int32(n):
+          let c = s.cmpRows(x, y)
+          doAssert c == -s.cmpRows(y, x), what
+          doAssert (c == 0) == (x == y), what
+          if c < 0:
+            for z in 0'i32 ..< int32(n):
+              if s.cmpRows(y, z) < 0: doAssert s.cmpRows(x, z) < 0, what
+      let again = finished(table(s.order), keys)
+      for r in 0 ..< n: doAssert again.order[r] == int32(r), "not idempotent: " & what
+
+  block notNumbers:
+    # a point without a digit and a `_` digit separator are text, after every number.
+    # (Seen to fail with the digit and underscore checks of `readNumber` removed.)
+    for cell in [".", "+.", "-.", ".e5", "+.e1", "1_000", "1_", "1__0", "1_.5", "_1"]:
+      let o = sorted(column([cell, "5", "-3"]), [RowKey(col: 1, kind: rkNumber)])
+      doAssert o == @[2'i32, 1, 0], cell & " " & $o
+    let o = sorted(column([".5", "1_000", "1000"]), [RowKey(col: 1, kind: rkNumber)])
+    doAssert o == @[0'i32, 2, 1], $o
+
+  block infinities:
+    # inf is a number: above every finite number and every whole number, however long;
+    # -inf below. It ties with 1e400 (-inf with -1e400), so the next key decides.
+    # (Seen to fail with inf read as text.)
+    let big = "1" & repeat('0', 400)
+    let o = sorted(column(["inf", "abc", big, "-INF", "5", "-" & big, "nan"]),
+      [RowKey(col: 1, kind: rkNumber)])
+    doAssert o == @[3'i32, 5, 4, 2, 0, 1, 6], $o
+    for spelling in ["inf", "+inf", "Infinity", "+INFINITY"]:
+      doAssert sorted(column(["5", spelling, big]), [RowKey(col: 1, kind: rkNumber)]) ==
+        @[0'i32, 2, 1], spelling
+    doAssert sorted(column(["-infinity", "-" & big]), [RowKey(col: 1, kind: rkNumber)]) ==
+      @[0'i32, 1]
+    let tie = "a,b,c\nx,1e400,2\nx,inf,1\nx,-1e400,2\nx,-inf,1\n"
+    doAssert sorted(tie, [RowKey(col: 1, kind: rkNumber), RowKey(col: 2, kind: rkNumber)]) ==
+      @[3'i32, 2, 1, 0]
+
+  block decimalCommaFirst:
+    # with a decimal comma `,5` and `-,5` are numbers like `.5`; without one they are
+    # text. (Seen to fail with the comma left out of readNumber's first character.)
+    var g = build("a\tb\nx\t7\nx\t,5\nx\t-,5\nx\tz\n")
+    doAssert g.log.len == 4
+    let key = [RowKey(col: 1, kind: rkNumber)]
+    for comma in [true, false]:
+      g.map.decimalComma = comma
+      let s = newSortBuild(g.log.len, key)
+      while not s.advance(g.log, g.view, g.map, 3): discard
+      let want = if comma: @[2'i32, 1, 0, 3] else: @[0'i32, 1, 2, 3]
+      doAssert s.order == want, $comma & " " & $s.order
 
   block noKeys:
     doAssert sorted(text, newSeq[RowKey]()) == @[0'i32, 1, 2, 3, 4]
