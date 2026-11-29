@@ -23,8 +23,10 @@
 ## removed, the empty blob is read from nothing (an index error); with the NULL
 ## cases of `columnFloat` and `columnInt` taken out, "null: ..."; with the
 ## current-row check of `column` taken out, "no_row: ..."; with `checkHeader` not
-## called, "foreign_hot: ..."; with the checks of a file without an id beside its
-## side files taken out of `checkHeader`, "foreign_wal_first: ... was touched"; with
+## called, "foreign_hot: ..."; with `checkHeader` taking a main file with bytes and
+## id 0, "foreign_wal_first: ... was touched", and with `vet` also taking id 0 with
+## a schema version, a file of version 1 opens with step 1 skipped ("foreign_no_id");
+## with
 ## the id written after the write-ahead log is on, the header of a new file holds no
 ## id ("id_before_wal") and an older file of ours is refused as foreign
 ## (`migrate_from_older`); with the read-only check of `open` removed,
@@ -481,31 +483,26 @@ proc main*() =
           doAssert e != nil, "foreign_wal_first: an empty file beside its " & side & " opened"
           doAssert snapshot(p) == before and not fileExists(p & "-shm"),
             "foreign_wal_first: an empty file's " & side & " was touched"
-      # a main file with a page, no id and no tables: beside any -wal (even an empty
-      # one: SQLite would use it) it is refused; in write-ahead-log mode without one,
-      # too; in the rollback journal and alone it is empty and is taken
+    block foreign_no_id:
+      # a main file with a page, no id and no tables is never ours (a file of ours
+      # with bytes has its id), whatever its journal mode and schema version: with
+      # version 1 it used to be taken and migrated from step 2, step 1 skipped
       for walMode in [false, true]:
-        let p = dir / ("noid" & $walMode & ".db")
-        block:
-          let h = rawOpen(p)
-          h.rawExec (if walMode: "PRAGMA journal_mode=WAL;" else: "") &
-            "CREATE TABLE x(a); DROP TABLE x;"
-          doAssert sqlite3_close_v2(h) == SQLITE_OK
-        doAssert not fileExists(p & "-wal") and headerId(p) == 0
-        if walMode:
-          let before = snapshot(p)
-          doAssert raisesStore(proc () = discard open(p, AppId, Steps)) != nil,
-            "foreign_wal_first: a write-ahead-log file without an id was taken"
-          doAssert snapshot(p) == before
-        else:
-          writeFile(p & "-wal", "")
-          let before = snapshot(p)
-          doAssert raisesStore(proc () = discard open(p, AppId, Steps)) != nil,
-            "foreign_wal_first: a file without an id beside an empty -wal was taken"
-          doAssert snapshot(p) == before
-          removeFile(p & "-wal")
-          let d = open(p, AppId, Steps)
-          doAssert d.count("t") == 0
+        for version in [0, 1]:
+          let p = dir / ("noid" & $walMode & $version & ".db")
+          block:
+            let h = rawOpen(p)
+            h.rawExec (if walMode: "PRAGMA journal_mode=WAL;" else: "") &
+              "CREATE TABLE x(a); DROP TABLE x; PRAGMA user_version=" & $version & ";"
+            doAssert sqlite3_close_v2(h) == SQLITE_OK
+          doAssert not fileExists(p & "-wal") and headerId(p) == 0
+          for m in [dmReadWrite, dmReadOnly]:
+            let mode = m
+            let before = snapshot(p)
+            doAssert raisesStore(proc () = discard open(p, AppId, Steps, mode)) != nil,
+              "foreign_no_id: a file with no id was taken (wal " & $walMode & ", version " &
+              $version & ")"
+            doAssert snapshot(p) == before, "foreign_no_id: touched"
 
     block id_before_wal:
       # a new file of ours has the id in its main file while its first -wal holds
