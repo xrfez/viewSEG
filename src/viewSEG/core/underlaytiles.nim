@@ -127,9 +127,10 @@ type
     ## surface differs, so use one throughout.)
     cols*, rows*: int
     stray*: float64
-      ## 0 when the bound above holds; otherwise the most, in pixels of the level drawn,
-      ## that a point of the drawn surface may lie from the mesh's (the cap of 129 lines a
-      ## side made the bound unreachable). 0 too when the placement gives no pixel size.
+      ## 0 when the bound above holds; otherwise an upper bound, in pixels of the level
+      ## drawn, of how far a point of the drawn surface may lie from the mesh's (the cap of
+      ## 129 lines a side made the bound unreachable, or the mesh bends more than even every
+      ## node can follow). 0 too when the placement gives no pixel size.
     x*, y*: seq[float64]
     u*, v*: seq[float32]
     lineX*, lineY*: seq[float64] ## level-0 pixel position of each column and row of points
@@ -927,6 +928,32 @@ func strideFor(k, tol: float64): int =
       while float64(result) * 2.0 <= q and result < MaxStride:
         result *= 2
 
+func countLines(lo, hi, step: float64, nodes, stride: int): int =
+  ## The lines `nodeLines` makes between `lo` and `hi`, edges included.
+  result = 2
+  var i = int(clamp(floor(lo / step), 0.0, float64(nodes))) + 1
+  i = ((i + stride - 1) div stride) * stride
+  while i < nodes and float64(i) * step < hi:
+    if float64(i) * step > lo:
+      inc result
+    i += stride
+
+func linesFit(g: Geom, alongX: bool, step: float64, nodes, stride: int): bool =
+  ## No piece of the level has more than `MaxLines` lines along this axis at this stride.
+  let rate = if alongX: g.rx else: g.ry
+  let size = if alongX: g.w else: g.h
+  let count = if alongX: g.cols else: g.rows
+  # a piece covers `span` nodes and holds at most ceil(span / stride) of them
+  result = ceil(float64(PieceSide) * rate / step / float64(stride)) <= float64(MaxLines - 2)
+  if not result:
+    result = true
+    for k in 0 ..< count:
+      let lo = float64(k * PieceSide) * rate
+      let hi = float64(min(k * PieceSide + PieceSide, size)) * rate
+      if countLines(lo, hi, step, nodes, stride) > MaxLines:
+        result = false
+        break
+
 proc nodeLines(lines: var seq[float64], lo, hi, step: float64, nodes, stride: int) =
   ## `lo`, then the mesh nodes (every `stride`-th) strictly between `lo` and `hi`, then
   ## `hi`.
@@ -982,17 +1009,18 @@ proc pieceVertices*(pm: var PieceMesh, p: Placement, idx: MeshIndex,
       let px = localPixelSize(p) * min(g.rx, g.ry) # a pixel of this level, in map units
       let bend = (idx.d2x + idx.d2y) / 8.0 + idx.dxy / 4.0
       var stride = strideFor(bend, 0.5 * px)
-      # no more than `MaxLines` lines a side: the most nodes a full piece crosses
-      let full = g.edge0(PieceSide, PieceSide)
-      let nodes = max(full.x / m.stepX, full.y / m.stepY)
+      # no more than `MaxLines` lines a side on any piece of the level, counted exactly
       var capStride = 1
-      while nodes / float64(capStride) > float64(MaxLines - 3) and capStride < MaxStride:
+      while capStride < MaxStride and not (linesFit(g, true, m.stepX, m.cols - 1, capStride) and
+          linesFit(g, false, m.stepY, m.rows - 1, capStride)):
         capStride *= 2
-      if capStride > stride:
-        stride = capStride
-        let strayMap = bend * float64(stride + 1) * float64(stride + 1)
-        if px.finiteNumber and px > 0.0 and strayMap > 0.5 * px:
-          pm.stray = strayMap / px
+      stride = max(stride, capStride)
+      # what the drawn triangles may lie from the mesh at this stride, in pixels of the
+      # level: along each axis a chord of `s` steps, and the twist of a cell of `s` steps
+      let sq = float64(stride) * float64(stride)
+      let strayMap = (idx.d2x + idx.d2y) * (sq - 1.0) / 8.0 + idx.dxy * sq / 4.0
+      if px.finiteNumber and px > 0.0 and strayMap > 0.5 * px:
+        pm.stray = strayMap / px
       nodeLines(pm.lineX, a.x, b.x, m.stepX, m.cols - 1, stride)
       nodeLines(pm.lineY, a.y, b.y, m.stepY, m.rows - 1, stride)
     pm.cols = pm.lineX.len

@@ -583,6 +583,8 @@ proc main*() =
               gy = a.y + (c.y - a.y) * ty + (d.y - c.y) * tx
             let m = p.meshAt(px, py)
             let err = hypot(gx - m.x, gy - m.y) / levelPx
+            if kind == 0 or kind == 3:
+              doAssert pm.stray == 0, $(kind, level, pm.stray)
             let allowed = if pm.stray == 0: 0.5 else: pm.stray
             doAssert err <= allowed * (1.0 + 1e-9), $(kind, level, err, pm.stray)
     doAssert thinned > 20, "gentle meshes are thinned: " & $thinned
@@ -604,6 +606,51 @@ proc main*() =
     doAssert pieceVertices(pm, p, idx, lv, PieceKey(level: 3, col: 0, row: 0))
     doAssert pm.cols <= 129 and pm.rows <= 129 and pm.cols > 50, $pm.cols
     doAssert pm.stray > 0.5, $pm.stray
+    # level 0: a mesh step of 4 pixels is 128 nodes across a piece, which is 129 lines with
+    # the edges: the cap allows that, and even every node cannot make the twist of the
+    # displaced node (60 pixels) go away, so `stray` reports at least what is drawn wrong
+    doAssert pieceVertices(pm, p, idx, lv, PieceKey(level: 0, col: 3, row: 3))
+    doAssert pm.cols == 129 and pm.rows == 129, $(pm.cols, pm.rows)
+    doAssert pm.stray > 0.5
+    var worst = 0.0
+    var rng = initRand(5)
+    for t in 0 ..< 4000:
+      # the cells around the displaced node (pixel 2000 is point 116 of the piece)
+      let i = rng.rand(110 .. 122)
+      let j = rng.rand(110 .. 122)
+      let tx = rng.rand(0.0 .. 1.0)
+      let ty = rng.rand(0.0 .. 1.0)
+      let px = pm.lineX[i] + (pm.lineX[i + 1] - pm.lineX[i]) * tx
+      let py = pm.lineY[j] + (pm.lineY[j + 1] - pm.lineY[j]) * ty
+      func at(pm: PieceMesh, i, j: int): tuple[x, y: float64] =
+        (pm.x[j * pm.cols + i], pm.y[j * pm.cols + i])
+
+      let a = pm.at(i, j)
+      let b = pm.at(i + 1, j)
+      let c = pm.at(i, j + 1)
+      let d = pm.at(i + 1, j + 1)
+      let (gx, gy) = if tx >= ty: (a.x + (b.x - a.x) * tx + (d.x - b.x) * ty,
+        a.y + (b.y - a.y) * tx + (d.y - b.y) * ty)
+        else: (a.x + (c.x - a.x) * ty + (d.x - c.x) * tx, a.y + (c.y - a.y) * ty + (d.y - c.y) * tx)
+      let m = p.meshAt(px, py)
+      worst = max(worst, hypot(gx - m.x, gy - m.y))
+    doAssert worst <= pm.stray * (1.0 + 1e-9), $(worst, pm.stray)
+
+  block small_bend_at_every_node_says_so:
+    # one node 3 pixels off on a 4-pixel mesh: even every node draws the triangles 0.75 pixel
+    # wrong at the node's cell, and `stray` says 0.75 (the gentle and twisted meshes say 0)
+    var m = Mesh(cols: 1025, rows: 1025, stepX: 4.0, stepY: 4.0)
+    for r in 0 ..< 1025:
+      for c in 0 ..< 1025:
+        m.x.add float64(c * 4)
+        m.y.add -float64(r * 4)
+    m.x[500 * 1025 + 500] += 3.0
+    let p = Placement(kind: pkMesh, mesh: m, pixelSize: 1)
+    var pm = PieceMesh()
+    let lv = pyramid(4096, 4096, 2)
+    doAssert pieceVertices(pm, p, buildMeshIndex(p), lv, PieceKey(level: 0, col: 3, row: 3))
+    doAssert abs(pm.stray - 0.75) < 1e-9, $pm.stray
+    doAssert pm.cols == 129
 
   block thin_lines_keep_the_overview_ratio:
     # a picture whose overviews shrink differently by axis: u divides by the shrink of x,
