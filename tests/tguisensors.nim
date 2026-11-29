@@ -156,6 +156,8 @@ proc main*() =
       result = f.pick.text(rfRawAmplitude)
       let note = result.find(" (peak of")
       if note >= 0: result.setLen note
+      let flat = result.find(" (flat band")
+      if flat >= 0: result.setLen flat
 
     var tries = 0
     proc closeWindow() =
@@ -246,6 +248,7 @@ proc main*() =
       let s = f.rawText
       doAssert s.endsWith("m/s") and not s.endsWith("in/s"), s
       doAssert s.split(' ')[^1] in ["m/s", "mm/s", "µm/s", "nm/s"], s
+      doAssert " (flat band)" in f.pick.text(rfRawAmplitude), f.pick.text(rfRawAmplitude)
       true
     step("the readout names a velocity", noop, named)
     shootUnder("sensors-readout.png")

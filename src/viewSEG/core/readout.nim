@@ -163,7 +163,8 @@ proc convertRaw*(p: var Pick; table: SensorTable; want: AmplitudeIn; imperial: b
     let (number, unit) = s.scaledParts(imperial)
     let sensor = s.unit != auVolt # volts name no sensor
     let fromFile = sensor and s.source == ssFile
-    p.rawText = significant(number) & " " & unit & (if fromFile: " (file)" else: "") & peak
+    let marks = if not sensor: "" elif fromFile: " (flat band, file)" else: " (flat band)"
+    p.rawText = significant(number) & " " & unit & marks & peak
     # the file's physical samples name the missing sensor only when no row is typed for it
     let missing = if table.get(s.component).isNone:
         "; none is typed for " & componentName(s.component) & " in Project > Sensors"
@@ -177,7 +178,9 @@ proc convertRaw*(p: var Pick; table: SensorTable; want: AmplitudeIn; imperial: b
         else: "with the sensitivity in the file's headers (" &
           significant(p.scale.sensitivity) & " V per " & sensitivityBase(p.scale.unit) & "); " &
           "none is typed for " & componentName(s.component) & " in Project > Sensors") &
-      "; flat band only."
+      (if sensor: "; flat band only: the value divides volts by one sensitivity, which is " &
+        "right above the sensor's natural frequency, and the sensor's response is not removed."
+      else: ".")
     let typed = table.get(s.component)
     if s.conflict and typed.isSome:
       let row = typed.get

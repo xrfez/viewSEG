@@ -1249,7 +1249,10 @@ sensor: m/s for a geophone, m/s² for an accelerometer, Pa for a hydrophone.
 - **Type the sensitivity as wired.** A data sheet's figure is usually the open-circuit
   sensitivity, and a damping shunt lowers it: use the figure for your shunt.
 - **Only the flat band is converted.** Below the sensor's natural frequency the true motion is
-  larger than the converted value shows: the response is not corrected.
+  larger than the converted value shows: the response is not corrected. Physical units divide
+  volts by the one sensitivity number, which is right in the sensor's flat band, above its
+  natural frequency. Every value in physical units is marked "(flat band)", for example
+  "1.23 µm/s (flat band)".
 - **Choose what is read.** Right-click the status bar, or use **Raw amplitude in** under
   Sensors: *Counts* (as before), *Volts*, or *Physical units*. Volts and physical units add the
   **raw** field to the status bar; the field after the plot's gain ("amp") is not converted.
@@ -1263,9 +1266,10 @@ sensor: m/s for a geophone, m/s² for an accelerometer, Pa for a hydrophone.
   auxiliary trace the file gives no descale for reads "<n> counts" (as recorded).
 - **Whose sensitivity.** The sensor you typed is used. When none is typed for a component but
   the file's own headers give a sensitivity, the number is converted with that one and the
-  readout ends with "(file)"; the tooltip says so, and that none is typed. When both exist and
-  differ (or the file says its samples are already physical), the tooltip gives both figures
-  and says which was used.
+  readout ends with "(flat band, file)"; the tooltip says so, and that none is typed. When both
+  exist, the typed sensor wins and the readout is not marked "file"; when they differ the
+  tooltip gives both figures. (When the file says its samples are already physical, its own
+  descale is used and the readout says "file".)
 - **Messages.** When a file is shown or the sensors change while *Physical units* is chosen,
   one line says how many of the traces shown convert with the typed sensor, how many with the
   file's own sensitivity, how many lack a descale in the file and how many lack a sensor.
