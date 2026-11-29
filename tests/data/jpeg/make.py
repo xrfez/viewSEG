@@ -72,7 +72,7 @@ def make_image(w, h, mode, seed=1, kind="mixed"):
     return im
 
 
-def save(name, data, stored_mode, note, colour, ncomp):
+def save(name, data, stored_mode, note, colour, ncomp, rgb=True):
     """Writes NAME.jpg and the expected files; stored_mode: 'L', 'draft', 'RGB', 'CMYK'."""
     path = os.path.join(HERE, name)
     with open(path + ".jpg", "wb") as f:
@@ -90,14 +90,14 @@ def save(name, data, stored_mode, note, colour, ncomp):
     elif stored_mode == "CMYK":
         im.load()
         assert im.mode == "CMYK", im.mode
-        stored = bytes(255 - c for c in im.tobytes())  # Pillow undoes the Adobe inversion
+        stored = bytes(255 - c for c in im.tobytes())  # Pillow always undoes the Adobe inversion
     else:
         im.load()
         stored = im.tobytes()
     if stored is not None:
         with open(path + ".stored", "wb") as f:
             f.write(stored)
-        if stored_mode != "L":
+        if stored_mode != "L" and rgb:
             full = Image.open(io.BytesIO(data))
             full.load()
             with open(path + ".rgb", "wb") as f:
@@ -136,7 +136,16 @@ def pillow_set():
             im = make_image(64, 48, "RGB", seed=q, kind="noise" if q == 30 else "mixed")
             save("ycc%s_64x48_q%d" % (nm, q), jpg(im, quality=q, subsampling=sub), "draft", "quality %d" % q, "ycbcr", 3)
     im = make_image(33, 17, "RGB", seed=5)
-    save("ycc411_33x17_q75", jpg(im, quality=75, subsampling="4:1:1"), "draft", "4:1:1", "ycbcr", 3)
+    # Pillow's "4:1:1" argument writes a 4:2:0 stream (2x2 luma, 1x1 chroma); a true 4x1
+    # stream is enc_h4_sampling_41x9 below
+    save("ycc420_33x17_q75_arg411", jpg(im, quality=75, subsampling="4:1:1"), "draft",
+         "Pillow's 4:1:1 argument (a 4:2:0 stream)", "ycbcr", 3)
+    # chroma only 1 to 5 samples wide: libjpeg replicates when it is 2 or fewer wide
+    for w in range(1, 6):
+        for sub, nm in [(1, "422"), (2, "420")]:
+            save("ycc%s_%dx19_q96" % (nm, w), jpg(make_image(w, 19, "RGB", seed=w + 40, kind="noise"),
+                                                  quality=96, subsampling=sub),
+                 "draft", "narrow chroma", "ycbcr", 3)
     save("ycc420_64x48_opt", jpg(make_image(64, 48, "RGB", 9, "bars"), quality=85, subsampling=2, optimize=True),
          "draft", "optimized tables, colour bars", "ycbcr", 3)
     save("ycc420_64x48_rst2", jpg(make_image(64, 48, "RGB", 11), quality=80, subsampling=2, restart_marker_blocks=2),
@@ -345,6 +354,10 @@ def encoder_set():
         n = len(comps)
         save(name, data, "L" if n == 1 else ("CMYK" if n == 4 else "draft"), "own encoder",
              "grey" if n == 1 else ("cmyk" if n == 4 else "ycbcr"), n)
+    # four components with a JFIF segment and no Adobe segment: CMYK, not inverted
+    four = [(1, 1, 1), (2, 1, 1), (3, 1, 1), (4, 1, 1)]
+    save("enc_cmyk_jfif_24x16", encode_jpeg(24, 16, four, [[0, 1, 2, 3]], seed=77, jfif=True, adobe=None),
+         "CMYK", "four components, JFIF, no Adobe", "cmyk", 4, rgb=False)
 
 
 if __name__ == "__main__":

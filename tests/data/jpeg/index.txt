@@ -22,7 +22,17 @@ ycc444_64x48_q95 64 48 3 ycbcr 1 quality 95
 ycc420_64x48_q95 64 48 3 ycbcr 1 quality 95
 ycc444_64x48_q100 64 48 3 ycbcr 1 quality 100
 ycc420_64x48_q100 64 48 3 ycbcr 1 quality 100
-ycc411_33x17_q75 33 17 3 ycbcr 1 4:1:1
+ycc420_33x17_q75_arg411 33 17 3 ycbcr 1 Pillow's 4:1:1 argument (a 4:2:0 stream)
+ycc422_1x19_q96 1 19 3 ycbcr 1 narrow chroma
+ycc420_1x19_q96 1 19 3 ycbcr 1 narrow chroma
+ycc422_2x19_q96 2 19 3 ycbcr 1 narrow chroma
+ycc420_2x19_q96 2 19 3 ycbcr 1 narrow chroma
+ycc422_3x19_q96 3 19 3 ycbcr 1 narrow chroma
+ycc420_3x19_q96 3 19 3 ycbcr 1 narrow chroma
+ycc422_4x19_q96 4 19 3 ycbcr 1 narrow chroma
+ycc420_4x19_q96 4 19 3 ycbcr 1 narrow chroma
+ycc422_5x19_q96 5 19 3 ycbcr 1 narrow chroma
+ycc420_5x19_q96 5 19 3 ycbcr 1 narrow chroma
 ycc420_64x48_opt 64 48 3 ycbcr 1 optimized tables, colour bars
 ycc420_64x48_rst2 64 48 3 ycbcr 1 restart every 2 MCUs
 ycc444_33x17_rstrow 33 17 3 ycbcr 1 restart every MCU row
@@ -44,3 +54,4 @@ enc_rst_fill_48x24 48 24 3 ycbcr 1 own encoder
 enc_nonint_rst_32x24 32 24 3 ycbcr 1 own encoder
 enc_grey_h2v2_20x20 20 20 1 grey 0 own encoder
 enc_four_comp_24x16 24 16 4 cmyk 1 own encoder
+enc_cmyk_jfif_24x16 24 16 4 cmyk 0 four components, JFIF, no Adobe
