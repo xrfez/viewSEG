@@ -7,7 +7,7 @@
 ## density, density), the plot's image is what the CPU reference draws; in the
 ## wiggle modes the dead trace's baseline column holds a line from top to bottom
 ## (none of the loud samples), in density mode it is the plot's background. Over
-## it, the status bar says "dead".
+## it, the status bar says "dead". A trace both dead and killed is blank (killed wins).
 ##
 ## Seen to fail: with `Tile.isBlank` in `traceInk` and in the GPU's wiggle marks
 ## (the dead trace left blank, as it was), "wiggle, none: 179 of 51552 pixels off
@@ -110,6 +110,22 @@ proc main*() =
       proc (f: FrameInfo): bool =
         result = f.pick.found and f.pick.position == Dead and quiet > 1
         if result: doAssert "dead" in editNote(f.pick), editNote(f.pick))
+
+    # a trace both dead and killed: killed wins, its band is blank
+    step("wiggle none, again", shows(dmWiggle, dgNone, perTrace), proc (f: FrameInfo): bool =
+      let d = f.panel.layers[0].display
+      result = d.mode == dmWiggle and d.gain == dgNone and f.settled)
+    proc killDead(f: FrameInfo) =
+      let trace = f.core.sessions[0].base + Dead
+      f.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, edited: @[trace],
+        on: true, origin: coAgent)
+    step("kill the dead trace", killDead, proc (f: FrameInfo): bool =
+      result = f.settled and f.core.traceEdits(f.core.sessions[0].base + Dead) == {teKilled}
+      if result:
+        let s = f.capture
+        doAssert s.ink(Dead) == 0, "dead and killed: the trace's column has " &
+          $s.ink(Dead) & " pixels of ink"
+        doAssert s.ink(Live) > s.h div 4, "the live trace's column is blank")
 
     proc onFrame(f: FrameInfo) =
       if f.index == 0: f.moveMouse(vec2(4, 4))

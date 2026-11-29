@@ -20,8 +20,8 @@
 ## quads of the other traces are collapsed in the vertex shader. A marked
 ## trace keeps its ink where it is a fill, or a line so close to the next
 ## pixel's that it is a band (`BandPx`); only a line that reads as a line takes
-## the mark's colour. A killed or dead trace is drawn like any other: its flat
-## line of zeros (its density is blank, `KilledMark`).
+## the mark's colour. A killed trace's quad is always collapsed: it is drawn
+## blank.
 ##
 ## Positions and times reach the shaders relative to the view's first
 ## position and earliest time, taken in float64 here: in float32, position
@@ -85,6 +85,7 @@ void main() {
   int m = int(texelFetch(marks, ivec2(row, 0), 0).r * 255.0 + 0.5);
   compKind = (m >> 3) & 7;
   bool selected = (m & 1) != 0;
+  bool killed = (m & 2) != 0;
   bool lit = (m & 4) != 0; // lit up from the map: drawn as the hovered trace
   marked = (row == hoverRow || lit) ? 2 : (selected ? 1 : 0);
   int corner = gl_VertexID;
@@ -92,7 +93,7 @@ void main() {
   tMs = (corner & 2) == 0 ? tSpan.x : tSpan.y;
   float x = firstPos + float(row) * stride + xOff;
   vec2 p = x * posNdc + tMs * timeNdc + ndcOrigin;
-  if (((markedOnly == 1 || tintPass == 1) && marked == 0)) p = vec2(-2.0, -2.0); // collapsed: nothing drawn
+  if (killed || ((markedOnly == 1 || tintPass == 1) && marked == 0)) p = vec2(-2.0, -2.0); // collapsed: nothing drawn
   gl_Position = vec4(p, 0.0, 1.0);
 }
 """

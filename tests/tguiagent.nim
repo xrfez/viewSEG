@@ -8,12 +8,12 @@
 ##   wiggles at gain None without fills, sorts by channel descending, selects
 ##   the trace at position 3, kills it (the selected traces), and takes
 ##   screenshots of the plot before and after: in the PNG, the killed
-##   trace is drawn as a flat line, one thin straight line down the centre
-##   of its band (within 0.4 of a trace spacing of its baseline), and the
-##   band held ink before; `state` says it is killed, `headers` gives its
+##   trace's band (within 0.4 of a trace spacing of its baseline) holds
+##   nothing but its own shade (the band is shaded while selected), and it
+##   held ink before; `state` says it is killed, `headers` gives its
 ##   channel; turned time across, `state` says so and shows the same view,
-##   and in the plot's PNG the killed trace's band is a row holding one
-##   thin straight line among inked ones; a command that writes a file
+##   and in the plot's PNG the killed trace's band is a row of its own
+##   shade among inked ones; a command that writes a file
 ##   is refused, and the whole window can be taken;
 ## - the agent names the fixture relative to the program's folder; it hides
 ##   the map's receivers (the Map window's picture changes) and halves the
@@ -511,53 +511,13 @@ proc main*() =
             inc result[1]
             if not close(pixels[y * w + x], shade): inc result[0]
 
-      proc flatLine(png: string; turned: bool): bool =
-        ## Whether position 3's band holds one thin straight line: on each
-        ## line of the band that has ink (a row, or a column when turned), the
-        ## ink spans at most 4 pixels, and the spans' centres are within 1
-        ## pixel of each other.
-        let (pixels, w, h) = decodedPng(decode(png))
-        let across = if turned: h else: w
-        let ppt = float(across) / (hi - lo)
-        let centre = (3.0 - lo) * ppt - 0.5
-        let first = int(ceil(centre - 0.4 * ppt))
-        let last = int(floor(centre + 0.4 * ppt))
-        let shade = if turned: shadeOf(pixels, w, 0 ..< w, first .. last)
-                    else: shadeOf(pixels, w, first .. last, 0 ..< h)
-        var seenAny = false
-        var mid0 = 0
-        for line in 0 ..< (if turned: w else: h):
-          var inkLo = -1
-          var inkHi = -1
-          for k in first .. last:
-            let at = if turned: k * w + line else: line * w + k
-            if not close(pixels[at], shade):
-              if inkLo < 0: inkLo = k
-              inkHi = k
-          if inkLo < 0: continue
-          if inkHi - inkLo > 4: return false
-          let mid = (inkLo + inkHi) div 2
-          if not seenAny:
-            seenAny = true
-            mid0 = mid
-          elif abs(mid - mid0) > 1: return false
-        result = seenAny
-
       let (was, seen) = inked(found["before"])
       let (now, _) = inked(found["after"])
-      let (_, afterW, afterH) = decodedPng(decode(found["after"]))
       echo "tguiagent: position 3's band: ", was, " of ", seen, " pixels inked before the kill, ",
         now, " after"
       doAssert seen > 1000 and was > 50, "the trace was blank before: " & $was
-      doAssert now > 0, "the killed trace's band is blank, not drawn as a flat line"
-      doAssert now <= 4 * afterH,
-        "the killed trace is not drawn as a flat line: " & $now & " pixels of ink in " &
-        $afterH & " rows"
-      doAssert flatLine(found["after"], false),
-        "the killed trace is not drawn as a flat line: its ink is not one thin straight line"
-      # turned: the same view, time across, the killed trace's band a row
-      # holding one thin straight line
-      let (_, turnW, _) = decodedPng(decode(found["turned shot"]))
+      doAssert now == 0, "the killed trace's band: " & $now & " pixels of ink"
+      # turned: the same view, time across, the killed trace's band a row of its shade
       let parts = found["turned"].split('|')
       doAssert parts[0] == "time across", found["turned"]
       let tv = parseJson(parts[1])
@@ -579,11 +539,8 @@ proc main*() =
       let (nextRow, _) = inkedRows(found["turned shot"], 4)
       echo "tguiagent: turned, position 3's row: ", killedRow, " of ", rowSeen,
         " pixels inked, position 4's: ", nextRow
-      doAssert rowSeen > 1000 and killedRow > 0 and killedRow <= 4 * turnW and nextRow > 50,
-        "turned: the killed trace is not drawn as a flat line: its row holds " & $killedRow &
-        " pixels of ink, the next one " & $nextRow
-      doAssert flatLine(found["turned shot"], true),
-        "turned: the killed trace is not drawn as a flat line: its ink is not one thin straight line"
+      doAssert rowSeen > 1000 and killedRow == 0 and nextRow > 50,
+        "turned: the killed trace's row " & $killedRow & ", the next one's " & $nextRow
       let killed = found["killed"].splitWhitespace
       doAssert parseJson(killed[0]) == %*[parseInt(killed[1])], found["killed"]
       doAssert parseFloat(found["channel"]) == float(Channels - 3), found["channel"]
