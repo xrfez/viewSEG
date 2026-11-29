@@ -72,7 +72,8 @@ type
     ## An archive being written. End it with `finish` or `abandon`.
     path, tmp: string
     f: File
-    live: bool
+    live: bool     ## the temporary file exists and is ours
+    fileOpen: bool ## `f` is open
     pos: int64
     done: int64
     chunk: int
@@ -105,6 +106,12 @@ const
   Full32 = 0xFFFFFFFF'u32
   DosDate = 0x0021 # 1980-01-01, so that an archive does not depend on the clock
   Utf8Flag = 0x0800
+  DeviceNames = ["con", "prn", "aux", "nul", "com0", "com1", "com2", "com3", "com4", "com5",
+    "com6", "com7", "com8", "com9", "lpt0", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6",
+    "lpt7", "lpt8", "lpt9", "com\xC2\xB9", "com\xC2\xB2", "com\xC2\xB3", "lpt\xC2\xB9",
+    "lpt\xC2\xB2", "lpt\xC2\xB3", "conin$", "conout$"]
+    ## names Windows keeps for devices, with any extension: refused on every
+    ## platform, as an archive made here may be restored there
 
 proc fail(msg: string) {.noinline, noreturn.} =
   raise newException(ArchiveError, msg)
@@ -147,7 +154,29 @@ proc nameProblem*(name: string): string =
     if part.len == 0: return "the name has an empty component (a '//' or a trailing '/')"
     if part.strip(chars = {'.', ' '}).len == 0:
       return "the name has a '.' or '..' component"
+    if part[^1] in {'.', ' '}: return "the name has a component that ends in a dot or a space"
+    var stem = part
+    let dot = part.find('.')
+    if dot >= 0: stem = part.substr(0, dot - 1)
+    stem = stem.strip(leading = false, chars = {'.', ' '}).toLowerAscii()
+    if stem in DeviceNames: return "the name has a component that is a Windows device name"
   ""
+
+proc shown(name: string): string =
+  ## `name` for an error message: at most 60 bytes (cut on a character
+  ## boundary), quoted, with quotes, backslashes, control characters and
+  ## (when the text is not UTF-8) high bytes escaped.
+  var cut = min(name.len, 60)
+  while cut > 0 and cut < name.len and (byte(name[cut]) and 0xC0) == 0x80: dec cut
+  let piece = name.substr(0, cut - 1)
+  let plain = validateUtf8(piece) < 0
+  result = "'"
+  for c in piece:
+    if c in {'\\', '\''}: result.add '\\'; result.add c
+    elif c < ' ' or c == '\x7f' or (c >= '\x80' and not plain): result.add "\\x" & toHex(int(c), 2)
+    else: result.add c
+  if cut < name.len: result.add "..."
+  result.add "'"
 
 # -------------------------------------------------------- little-endian --
 
@@ -183,10 +212,12 @@ proc clampChunk(n: int): int = min(max(n, MinChunk), MaxChunk)
 proc abandon*(w: ArchiveWriter) =
   ## Closes the archive and removes the temporary file. Does nothing when the
   ## writer is already finished or abandoned.
-  if w.live:
-    w.live = false
+  if w.fileOpen:
+    w.fileOpen = false
     try: w.f.close()
     except CatchableError: discard
+  if w.live:
+    w.live = false
     discard fs.tryRemoveFile(w.tmp)
 
 proc usable(w: ArchiveWriter) =
@@ -207,9 +238,9 @@ proc beginEntry(w: ArchiveWriter; name: string; size: int64): int64 =
   ## Checks the name, writes the local header with a CRC of 0, returns the
   ## header's offset.
   let why = nameProblem(name)
-  if why.len > 0: fail("entry '" & name & "': " & why)
+  if why.len > 0: fail("entry " & shown(name) & ": " & why)
   if w.written.len >= w.maxEntries: fail("more than " & $w.maxEntries & " entries")
-  if w.seen.containsOrIncl(name.toLower()): fail("entry '" & name & "': the name is used already")
+  if w.seen.containsOrIncl(name.toLower()): fail("entry " & shown(name) & ": the name is used already")
   result = w.pos
   let big = size >= w.zip64At
   var h: seq[byte] = @[]
@@ -310,12 +341,11 @@ proc create*(path, manifestName, manifestText: string; chunkSize = DefaultChunk;
   result = ArchiveWriter(path: path, tmp: path & "." & $getCurrentProcessId() & ".tmp",
     chunk: clampChunk(chunkSize), zip64At: max(zip64At, 1), maxEntries: maxEntries,
     progress: progress)
-  if not fs.createExclusive(result.tmp):
+  # created and opened in one step: a link put at the name is not followed
+  if not fs.createNew(result.f, result.tmp, readWrite = true):
     fail("the temporary file " & result.tmp & " exists already")
-  if not fs.open(result.f, result.tmp, fmWrite):
-    discard fs.tryRemoveFile(result.tmp)
-    raise newException(IOError, "cannot open " & result.tmp)
   result.live = true
+  result.fileOpen = true
   # the first entry is written below; any failure removes the temporary
   var ok = false
   try:
@@ -392,18 +422,18 @@ proc finish*(w: ArchiveWriter): bool =
     t.put32 (if big: Full32 else: uint32(cdOffset))
     t.put16 0
     w.emit t
-    w.f.flushFile()
-    syncToDisk(w.f)
-    w.f.close()
-    w.live = false
+    fs.syncChecked(w.f, w.tmp)
+    w.fileOpen = false # closed by the next call, whatever it says
+    fs.closeChecked(w.f, w.tmp)
     if fs.moveNoReplace(w.tmp, w.path):
       result = true
     else:
       discard fs.tryRemoveFile(w.tmp)
       result = false
+    w.live = false
     ok = true
   finally:
-    if not ok: w.abandon()
+    if not ok: w.abandon() # removes the temporary, whichever step failed
 
 # ---------------------------------------------------------------- reader --
 
@@ -469,17 +499,17 @@ proc parseEntries(a: Archive; f: File; cd: seq[byte]; count: int) =
     var nm = newString(nlen)
     for i in 0 ..< nlen: nm[i] = char(cd[pos + 46 + i])
     let why = nameProblem(nm)
-    if why.len > 0: fail("entry '" & nm.substr(0, 60) & "': " & why)
-    if diskStart != 0: fail("entry '" & nm & "' is on another disk")
-    if (flags and 0x2041) != 0: fail("entry '" & nm & "' is encrypted")
-    if meth != 0: fail("entry '" & nm & "' is compressed or encrypted (method " & $meth & ")")
+    if why.len > 0: fail("entry " & shown(nm) & ": " & why)
+    if diskStart != 0: fail("entry " & shown(nm) & " is on another disk")
+    if (flags and 0x2041) != 0: fail("entry " & shown(nm) & " is encrypted")
+    if meth != 0: fail("entry " & shown(nm) & " is compressed or encrypted (method " & $meth & ")")
     let host = made shr 8
     if host == 3:
       let kind = (eattr shr 16) and 0xF000'u32
       if kind != 0 and kind != 0x8000'u32:
-        fail("entry '" & nm & "' is a link, a device or a folder")
+        fail("entry " & shown(nm) & " is a link, a device or a folder")
     elif (eattr and 0x410'u32) != 0:
-      fail("entry '" & nm & "' is a folder or a link")
+      fail("entry " & shown(nm) & " is a folder or a link")
     var u0, c0, o0 = 0'u64
     let eAt = pos + 46 + nlen
     discard zip64Fields(cd.toOpenArray(eAt, eAt + elen - 1), false, false, false, u0, c0, o0)
@@ -490,33 +520,33 @@ proc parseEntries(a: Archive; f: File; cd: seq[byte]; count: int) =
       let eStart = pos + 46 + nlen
       if not zip64Fields(cd.toOpenArray(eStart, eStart + elen - 1), wantU, wantC, wantO,
           usize, csize, loff):
-        fail("entry '" & nm & "' has fields that need ZIP64, and no ZIP64 extra field")
-    if usize != csize: fail("entry '" & nm & "' is compressed or encrypted (sizes differ)")
-    let size = toOffset(usize, a.cdOffset, "the data of entry '" & nm & "'")
-    let offset = toOffset(loff, a.cdOffset, "the header of entry '" & nm & "'")
+        fail("entry " & shown(nm) & " has fields that need ZIP64, and no ZIP64 extra field")
+    if usize != csize: fail("entry " & shown(nm) & " is compressed or encrypted (sizes differ)")
+    let size = toOffset(usize, a.cdOffset, "the data of entry " & shown(nm))
+    let offset = toOffset(loff, a.cdOffset, "the header of entry " & shown(nm))
     if names.containsOrIncl(nm.toLower()):
-      fail("entry '" & nm & "': the name is used twice (case-insensitively too)")
+      fail("entry " & shown(nm) & ": the name is used twice (case-insensitively too)")
     # the local header must agree
     var lh = newSeq[byte](30)
-    if a.cdOffset - offset < 30: fail("the header of entry '" & nm & "' lies outside the file")
+    if a.cdOffset - offset < 30: fail("the header of entry " & shown(nm) & " lies outside the file")
     readExact(f, a.path, offset, lh, 30)
-    if u32(lh, 0) != SigLocal: fail("the local header of entry '" & nm & "' is missing")
+    if u32(lh, 0) != SigLocal: fail("the local header of entry " & shown(nm) & " is missing")
     let lflags = u16(lh, 6)
-    if u16(lh, 8) != 0: fail("the local header of entry '" & nm & "' says compressed")
-    if (lflags and 0x2041) != 0: fail("the local header of entry '" & nm & "' says encrypted")
+    if u16(lh, 8) != 0: fail("the local header of entry " & shown(nm) & " says compressed")
+    if (lflags and 0x2041) != 0: fail("the local header of entry " & shown(nm) & " says encrypted")
     let lnlen = u16(lh, 26)
     let lelen = u16(lh, 28)
-    if lnlen != nlen: fail("the local header of entry '" & nm & "' disagrees on the name")
+    if lnlen != nlen: fail("the local header of entry " & shown(nm) & " disagrees on the name")
     if a.cdOffset - offset - 30 < lnlen + lelen:
-      fail("the local header of entry '" & nm & "' runs past the central directory")
+      fail("the local header of entry " & shown(nm) & " runs past the central directory")
     var rest = newSeq[byte](lnlen + lelen)
     readExact(f, a.path, offset + 30, rest, rest.len)
     for i in 0 ..< nlen:
-      if rest[i] != byte(nm[i]): fail("the local header of entry '" & nm & "' disagrees on the name")
+      if rest[i] != byte(nm[i]): fail("the local header of entry " & shown(nm) & " disagrees on the name")
     var lu0, lc0, lo0 = 0'u64
     discard zip64Fields(rest.toOpenArray(lnlen, rest.len - 1), false, false, false, lu0, lc0, lo0)
     if (lflags and 8) == 0:
-      if u32(lh, 14) != crc: fail("the local header of entry '" & nm & "' disagrees on the CRC")
+      if u32(lh, 14) != crc: fail("the local header of entry " & shown(nm) & " disagrees on the CRC")
       var ls = uint64(u32(lh, 22))
       var lc = uint64(u32(lh, 18))
       let wc = u32(lh, 18) == Full32
@@ -524,12 +554,12 @@ proc parseEntries(a: Archive; f: File; cd: seq[byte]; count: int) =
       if wc or wu:
         var o64 = 0'u64
         if not zip64Fields(rest.toOpenArray(lnlen, rest.len - 1), wu, wc, false, ls, lc, o64):
-          fail("the local header of entry '" & nm & "' needs ZIP64 and has no extra field")
+          fail("the local header of entry " & shown(nm) & " needs ZIP64 and has no extra field")
       if ls != uint64(size) or lc != uint64(size):
-        fail("the local header of entry '" & nm & "' disagrees on the size")
+        fail("the local header of entry " & shown(nm) & " disagrees on the size")
     let dataStart = offset + 30 + lnlen + lelen
     if a.cdOffset - dataStart < size:
-      fail("the data of entry '" & nm & "' runs past the central directory")
+      fail("the data of entry " & shown(nm) & " runs past the central directory")
     a.items.add ArchiveEntry(name: nm, size: size, crc: crc, offset: offset, dataStart: dataStart)
     pos += 46 + nlen + elen + clen
   if pos != cd.len: fail("the central directory has bytes after its last entry")
@@ -540,7 +570,7 @@ proc parseEntries(a: Archive; f: File; cd: seq[byte]; count: int) =
   for k in 1 ..< order.len:
     let prev = a.items[order[k - 1]]
     if a.items[order[k]].offset < prev.dataStart + prev.size:
-      fail("entries '" & prev.name & "' and '" & a.items[order[k]].name & "' overlap")
+      fail("entries " & shown(prev.name) & " and " & shown(a.items[order[k]].name) & " overlap")
 
 proc open*(path: string; maxEntries = DefaultMaxEntries): Archive =
   ## Opens and checks the archive at `path`. Raises `ArchiveError` (the
@@ -630,19 +660,19 @@ proc stream(a: Archive; e: ArchiveEntry; chunkSize: int; progress: ArchiveProgre
   while left > 0:
     let want = int(min(int64(buf.len), left))
     let got = fs.readBuffer(f, a.path, addr buf[0], want)
-    if got <= 0: fail("entry '" & e.name & "' is truncated")
+    if got <= 0: fail("entry " & shown(e.name) & " is truncated")
     crc = crc32(buf.toOpenArray(0, got - 1), crc)
     consume(buf.toOpenArray(0, got - 1))
     left -= got
     pos += got
     if progress != nil and not progress(e.size - left):
       raise newException(ArchiveCancelled, "the extraction was cancelled")
-  if crc != e.crc: fail("entry '" & e.name & "' fails its CRC-32 check")
+  if crc != e.crc: fail("entry " & shown(e.name) & " fails its CRC-32 check")
 
 proc readText*(a: Archive; e: ArchiveEntry; limit: int): string =
   ## The data of `e` as a string. Raises `ArchiveError` before reading when
   ## the entry is larger than `limit` bytes, or when its CRC-32 fails.
-  if e.size > int64(max(limit, 0)): fail("entry '" & e.name & "' is larger than " & $limit & " bytes")
+  if e.size > int64(max(limit, 0)): fail("entry " & shown(e.name) & " is larger than " & $limit & " bytes")
   var text = newStringOfCap(int(e.size))
   a.stream(e, DefaultChunk, nil, proc (data: openArray[byte]) =
     for b in data: text.add char(b))
@@ -663,33 +693,54 @@ proc extract*(a: Archive; e: ArchiveEntry; toPath: string; chunkSize = DefaultCh
   except OSError: discard
   if exists: fail("'" & toPath & "' exists already")
   let part = toPath & "." & $getCurrentProcessId() & ".part"
-  if not fs.createExclusive(part): fail("'" & part & "' exists already")
   var ok = false
   var f: File
   var opened = false
   try:
-    if not fs.open(f, part, fmWrite): raise newException(IOError, "cannot open " & part)
+    # created and opened in one step: a link put at the name is not followed
+    if not fs.createNew(f, part): fail("'" & part & "' exists already")
     opened = true
     a.stream(e, chunkSize, progress, proc (data: openArray[byte]) =
       if data.len > 0 and fs.writeBuffer(f, part, unsafeAddr data[0], data.len) != data.len:
         raise newException(IOError, "cannot write to " & part))
-    f.flushFile()
-    f.close()
-    opened = false
+    fs.syncChecked(f, part)
+    opened = false # closed by the next call, whatever it says
+    fs.closeChecked(f, part)
     if not fs.moveNoReplace(part, toPath): fail("'" & toPath & "' exists already")
     ok = true
   finally:
     if opened: f.close()
     if not ok: discard fs.tryRemoveFile(part)
 
+proc isInside*(path, root: string): bool =
+  ## Whether `path` is `root` or lies under it (both resolved, absolute).
+  path == root or path.startsWith(if root.endsWith(DirSep): root else: root & DirSep)
+
+proc newExtractFolder*(parent, name: string): string =
+  ## Makes the folder `name` (one component) in the existing `parent`, for its
+  ## owner alone, and returns its path. Raises `ArchiveError` when anything
+  ## is at that path or the name is not a plain name. Make the folder
+  ## `extractUnder` is given this way.
+  let why = nameProblem(name)
+  if why.len > 0 or '/' in name: fail("the folder name " & shown(name) & " is not a plain name")
+  result = parent / name
+  if not fs.makeOwnerFolder(result): fail("'" & result & "' exists already")
+
 proc extractUnder*(a: Archive; e: ArchiveEntry; folder: string; chunkSize = DefaultChunk;
     progress: ArchiveProgress = nil): string =
-  ## Writes `e` to its own name inside the existing `folder`, making the
-  ## folders on the way, and returns the path. Follows no link inside
-  ## `folder` (a link where a folder or the file should be is refused), and
-  ## checks that the resolved folder is inside `folder`. Never overwrites.
+  ## Writes `e` to its own name inside `folder`, making the folders on the
+  ## way (for their owner alone), and returns the path. `folder` must be one
+  ## made by `newExtractFolder` for this restore: it is refused when it is a
+  ## link, belongs to another user, or its group or others can write in it
+  ## (POSIX; on Windows that is not checked), so that nobody else can swap
+  ## a folder inside it between the checks and the write. Follows no link
+  ## inside `folder` (a link where a folder or the file should be is
+  ## refused), and checks that the resolved folder is inside `folder`. Never
+  ## overwrites.
   let why = nameProblem(e.name)
-  if why.len > 0: fail("entry '" & e.name & "': " & why)
+  if why.len > 0: fail("entry " & shown(e.name) & ": " & why)
+  let bad = fs.privateFolderProblem(folder)
+  if bad.len > 0: fail("the folder '" & folder & "' is not safe to extract into: " & bad)
   let root = fs.expandFilename(folder)
   var cur = folder
   let parts = e.name.split('/')
@@ -701,10 +752,10 @@ proc extractUnder*(a: Archive; e: ArchiveEntry; folder: string; chunkSize = Defa
     except OSError: present = false
     if present:
       if info.kind != pcDir: fail("'" & cur & "' is a link or a file where a folder is needed")
-    else:
-      fs.createDir(cur)
+    elif not fs.makeOwnerFolder(cur):
+      fail("'" & cur & "' appeared while the folders were made")
   let parent = fs.expandFilename(cur)
-  if parent != root and not parent.startsWith(root & DirSep):
-    fail("entry '" & e.name & "' would be written outside '" & folder & "'")
+  if not isInside(parent, root):
+    fail("entry " & shown(e.name) & " would be written outside '" & folder & "'")
   result = cur / parts[parts.high]
   a.extract(e, result, chunkSize, progress)

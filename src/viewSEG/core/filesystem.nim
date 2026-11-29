@@ -691,3 +691,108 @@ proc moveNoReplace*(_: FileSystem; src, dst: string): bool {.raises: [OSError].}
     raiseOSError(osLastError())
   else:
     moveNoReplaceUsing(src, dst)
+
+# ------------------------------------- checked writes, files that are new --
+
+proc c_fflush(f: File): cint {.importc: "fflush", header: "<stdio.h>".}
+proc c_ferror(f: File): cint {.importc: "ferror", header: "<stdio.h>".}
+proc c_fclose(f: File): cint {.importc: "fclose", header: "<stdio.h>".}
+when not defined(windows):
+  let cNoFollow {.importc: "O_NOFOLLOW", header: "<fcntl.h>".}: cint
+else:
+  proc c_open_osfhandle(h: int; flags: cint): cint {.importc: "_open_osfhandle",
+    header: "<io.h>".}
+
+proc flushChecked*(_: FileSystem; f: File; path: string) {.raises: [IOError].} =
+  ## Pushes what was written to `f` (opened here from `path`) to the system,
+  ## and raises `IOError` when that fails or an earlier buffered write did
+  ## (a full disk, a size limit): `flushFile` says nothing of either.
+  try:
+    enter(foWrite, path)
+  except OSError as e:
+    raise newException(IOError, e.msg)
+  if c_fflush(f) != 0 or c_ferror(f) != 0:
+    raise newException(IOError, "the disk did not take " & path)
+
+proc syncChecked*(_: FileSystem; f: File; path: string) {.raises: [IOError].} =
+  ## `flushChecked`, then asks the OS to put the file on the disk (`fsync`,
+  ## `_commit` on Windows) and raises `IOError` when that fails.
+  fs.flushChecked(f, path)
+  when defined(windows):
+    let failed = c_commit(c_fileno(f)) != 0
+  else:
+    let failed = posix.fsync(getFileHandle(f)) != 0
+  if failed: raise newException(IOError, "the disk did not take " & path)
+
+proc closeChecked*(_: FileSystem; f: File; path: string) {.raises: [IOError].} =
+  ## Closes `f`, and raises `IOError` when the close reports an error (the
+  ## last buffered bytes did not reach the file). `f` is closed either way:
+  ## never close it again.
+  if c_fclose(f) != 0:
+    raise newException(IOError, "the disk did not take " & path)
+
+proc createNew*(_: FileSystem; f: var File; path: string; readWrite = false): bool {.
+    raises: [OSError, IOError].} =
+  ## Creates the new file `path` and opens it, in one step that follows no
+  ## link and replaces nothing: true with `f` open (for writing, and reading
+  ## too when `readWrite`), false when anything is at `path` (a link too: it
+  ## is not followed). Raises `OSError` for another failure. Nothing can
+  ## swap `path` between the creation and the open, as it can when a file is
+  ## created and then opened by name. (Windows: `CREATE_NEW` with the reparse
+  ## point opened, not followed; written for Windows, not run there.)
+  enter(foOpen, path)
+  when defined(windows):
+    let access = if readWrite: winlean.GENERIC_READ or winlean.GENERIC_WRITE
+      else: winlean.GENERIC_WRITE
+    # 0x00200000: FILE_FLAG_OPEN_REPARSE_POINT
+    let h = winlean.createFileW(newWideCString(path), access, 0, nil, winlean.CREATE_NEW,
+      winlean.FILE_ATTRIBUTE_NORMAL or 0x00200000'i32, 0)
+    if h == winlean.INVALID_HANDLE_VALUE:
+      if osLastError().int32 == 80: return false # ERROR_FILE_EXISTS
+      raiseOSError(osLastError())
+    let fd = c_open_osfhandle(cast[int](h), 0)
+    if fd < 0 or not system.open(f, FileHandle(fd), (if readWrite: fmReadWrite else: fmWrite)):
+      discard winlean.closeHandle(h)
+      raise newException(IOError, "cannot open " & path)
+    true
+  else:
+    let access = if readWrite: posix.O_RDWR else: posix.O_WRONLY
+    let fd = posix.open(cstring(path), access or posix.O_CREAT or posix.O_EXCL or
+      cNoFollow or posix.O_CLOEXEC, 0o666)
+    if fd < 0:
+      if posix.errno == posix.EEXIST: return false
+      raiseOSError(osLastError())
+    if not system.open(f, FileHandle(fd), (if readWrite: fmReadWrite else: fmWrite)):
+      discard posix.close(fd)
+      raise newException(IOError, "cannot open " & path)
+    true
+
+proc makeOwnerFolder*(_: FileSystem; path: string): bool {.raises: [OSError, IOError].} =
+  ## Makes the folder `path` (its parent must exist) for its owner alone
+  ## (mode 0700 on POSIX; on Windows the folder's inherited rights). False
+  ## when anything is at `path` already.
+  enter(foWrite, path)
+  when defined(windows):
+    if os.dirExists(path) or os.fileExists(path): return false
+    os.createDir(path)
+    true
+  else:
+    if posix.mkdir(cstring(path), 0o700) == 0: return true
+    if posix.errno == posix.EEXIST: return false
+    raiseOSError(osLastError())
+
+proc privateFolderProblem*(_: FileSystem; path: string): string {.raises: [OSError].} =
+  ## Why `path` is not a folder only its owner can change, or "" when it is:
+  ## a link, not a folder, owned by another user, or writable by its group or
+  ## by others. POSIX only: on Windows it answers "" and checks nothing.
+  enter(foStat, path)
+  when defined(windows):
+    ""
+  else:
+    var st: posix.Stat
+    if posix.lstat(cstring(path), st) != 0: raiseOSError(osLastError())
+    if posix.S_ISLNK(st.st_mode): "it is a link"
+    elif not posix.S_ISDIR(st.st_mode): "it is not a folder"
+    elif st.st_uid != posix.geteuid(): "it belongs to another user"
+    elif (uint32(st.st_mode) and 0o022'u32) != 0: "its group or others can write in it"
+    else: ""
