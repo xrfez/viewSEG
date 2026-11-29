@@ -237,8 +237,9 @@ they give their summaries and no rows. Naming `only` without the part it is for 
   offset's unit is the file's, or the survey's when a join replaced the offsets.
 
 Both tables also work on a receiver gather (the overlay on, as for any record) and every row
-then says where its trace came from: `sourceFile` (the shot file's name), `sourceTrace` (its trace
-number there) and `shotTime` (UTC seconds from the headers; any file's rows have this column),
+then says where its trace came from: `sourceFile` (the shot file's path as the program holds it,
+so two files of one name in different folders differ), `sourceTrace` (its 0-based index in that
+file; the shot files are not open, so it is not a survey-wide id) and `shotTime` (UTC seconds from the headers; any file's rows have this column),
 beside `srcLine` and `srcPoint`, the shot's source station, so a flagged row reads "this
 receiver is bad on shot A". The answer's `file` has `receiverGather` true and its note says the
 traces are picked as one record by offset, with shot statics not removed. In `geometry` the
@@ -257,7 +258,8 @@ this.
 and `faint` (a pick not compared with the model; only on a trace that has a pick). The picker
 leaves out a killed trace, one whose sample interval is not the record's and one whose samples
 could not be read: the job records which, and `why` says it (the summary's `skipped` counts
-them as `killed`, `otherInterval` and `unreadable`). A trace left out has no pick; every other
+them as `killed`, `otherInterval`, `unreadable` and `otherUnit`: a receiver gather's trace whose
+offset is in another unit than the gather's and could not be converted). A trace left out has no pick; every other
 trace is `picked` or, when the picker looked and found no break, `unpicked`, so `picked +
 unpicked + skippedTotal` is `traces`. An auxiliary trace is picked like any other. `only`
 `skipped` gives the traces left out.

@@ -1970,10 +1970,17 @@ under the pointer. Traces come in order of the shots' times.
 **First breaks of a gather.** The first-break overlay works on a gather: one receiver's traces
 are picked and judged as one record, as a shot record's are, because by reciprocity the first
 arrival moves out with the source-receiver offset the same way. The picker, the fitted model
-(fitted to this receiver's gather) and the rule are the shot record's; the traces beside a trace
-are the ones nearest in offset, whatever order the gather is shown in, and the offsets are the
-survey's positions where the shot files were joined to it, else their headers'. A trace of
-another sample interval than most is left out, as are killed traces. Each trace is from another
+(fitted to this receiver's gather) and the rule are the shot record's; where a shot record's
+neighbours are the receivers along its line, a gather's are the adjacent shots along each
+source line (a trace with no source station is beside the traces on its side of the receiver,
+by offset), whatever order the gather is shown in. The offsets are the survey's positions where
+the shot files were joined to it, else their headers', in the project's unit: a file whose
+header gives another known unit is converted when every unit is known, otherwise its traces
+are left out of the fit and Messages says so (units are never mixed). A trace of another
+sample interval and a killed trace were left out when the gather was made (Messages names
+them). The rule's statements are about the receiver: the picks lean toward a displaced
+receiver, and a constant shift is the receiver's own static or an error common to all shots.
+Each trace is from another
 shot: shot statics (each shot's time zero, hole depth and uphole) are not removed, so a
 receiver whose shots differ in those shows it in the picks. The picks are made when the overlay
 is on, on a job (the Jobs window; Cancel stops it), and belong to the gather shown: a gather made

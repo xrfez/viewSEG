@@ -596,9 +596,11 @@ offsets came from.
 
 **On a receiver gather.** A receiver gather (Receiver gather across files) is picked and
 judged as one record, as a shot record is: the same picker, the model fitted to the picks of
-this receiver's gather, and the same rule, with the traces beside a trace taken as the ones
-nearest in offset whatever order the gather is shown in; a trace of another sample interval
-than most, and a killed trace, is left out. Each trace is from another shot, so shot statics
+this receiver's gather, and the same rule, with the traces beside a trace taken as the
+adjacent shots along its source line (the reciprocal of a shot's receiver line) whatever order
+the gather is shown in; a trace of another sample interval and a killed trace were left out
+when the gather was made (Messages names them). The offsets are in one unit: traces whose
+files give another are converted, or left out of the fit with the reason, never mixed. Each trace is from another shot, so shot statics
 (time zero, hole depth, uphole) are not removed; the key's tooltip says so. A correlated view
 still has no first breaks, and the map's first-break filters say they are not for a receiver
 gather.

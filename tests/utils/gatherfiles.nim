@@ -66,3 +66,28 @@ proc gatherSession*(order: openArray[int]; late: openArray[(int, float64)] = [];
   for i, k in keys: opened.mindex.keys[i] = k
   result = newSession(key, opened, size)
   result.asGathered("receiver 100/105", paths, fileOf, traceOf)
+
+type PlacedShot* = tuple[keys: TraceKeys; atMs: float64]
+  ## A trace of a gather made to order: its keys and where its first break is.
+
+proc gatherSessionOf*(shots: openArray[PlacedShot]; unitOff: seq[int] = @[]): Session =
+  ## A gather of `shots` in the order given, each from a file of its own (`shotName` of its
+  ## index in `shots`, record `keys.record`), as the gather job builds one.
+  let key = freshGatherKey("receiver 100/105")
+  var w = openSeismicWriterBytes(SegyOutputOptions(traceSorting: 6), key)
+  var paths: seq[string] = @[]
+  var fileOf, traceOf: seq[int32] = @[]
+  for i, (k, at) in shots:
+    var samples = newSeq[float32](Samples)
+    samples.addRicker(Dt, at + 25, 30, 1.0)
+    samples.addNoise(0.03, int64(i + 1))
+    w.writeTrace(k, samples)
+    paths.add "/shots" / shotName(i)
+    fileOf.add int32(i)
+    traceOf.add int32(shotTrace(i))
+  var bytes = w.finishBytes()
+  let size = int64(bytes.len)
+  var opened = openSeismicBytes(move bytes, key, keys = true)
+  for i, shot in shots: opened.mindex.keys[i] = shot.keys
+  result = newSession(key, opened, size)
+  result.asGathered("receiver 100/105", paths, fileOf, traceOf, unitOff)

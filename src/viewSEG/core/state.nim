@@ -7823,6 +7823,8 @@ proc adoptDerived*(state: var AppState; s: sink Session) =
   state.choose(origin)
   if previous != NoSession: state.closeIfUnused(previous)
 
+func surveyLengthUnit(state: AppState): SurveyUnit
+
 proc takeGathered(state: var AppState; m: sink Msg) =
   ## A receiver gather job's answer: its sentence is said, and its session, when there is one,
   ## is shown in the main panel in place of what it showed. An answer of a job that is not
@@ -7886,7 +7888,7 @@ proc startReceiverGather(state: var AppState; cmd: Command) =
     moves: state.project.doc.stationMoves, rules: state.project.doc.traceRules,
     cacheDir: state.indexCache,
     surveyNotLoaded: state.inProject and state.project.doc.hasSurvey and
-      state.project.geometry.isNil)
+      state.project.geometry.isNil, projectUnit: state.surveyLengthUnit)
   for i in 0 ..< state.fileList.entries.len:
     if state.fileList.entries[i].kind in SeismicKinds - SignatureFileKinds:
       let kills = state.editsAt(state.fileList.entries[i].path).shown.lists[teKilled]
@@ -10546,7 +10548,7 @@ proc followRecordQc(state: var AppState) =
   let reversed = state.reversedOf(i, gatherTraces)
   let shifts = shiftsOfTraces(state.editsAt(s.path), gatherTraces)
   var work = NoiseWork(on: samples and filters * NoiseFilters != {},
-    gather: state.sessions[i].gathered)
+    gather: state.sessions[i].gathered, unitOff: state.sessions[i].gatherUnitOff)
   var share = 0
   if work.on:
     work.settings = state.settings.noise.bounded
@@ -10774,7 +10776,7 @@ proc followFirstBreaks(state: var AppState) =
       var b = FirstBreaks(key: key, state: bkComputing, first: traces.a)
       b.job = state.jobs.submit(JobSpec(title: "Find the first breaks of the record shown",
         lane: jlBackground, auto: true, reads: @[s.path]), firstBreaksWork(s.filePtr, s.path,
-        key, traces, state.inbox.poster, gather = s.gathered))
+        key, traces, state.inbox.poster, gather = s.gathered, unitOff = s.gatherUnitOff))
       state.breaks.add b
   # what each panel's overlay shows, made again only when its result or model changed
   var views: seq[BreakView]

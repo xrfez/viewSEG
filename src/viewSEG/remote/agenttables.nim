@@ -25,7 +25,7 @@
 ## - `revision` changes when any value of the table does, so pages read at different times can
 ##   be told apart.
 
-import std/[algorithm, hashes, json, math, os, strutils]
+import std/[algorithm, hashes, json, math, strutils]
 import parseSEG
 import ../core/[edits, firstbreaks, geometryqc, join, mapkinds, recordqc, session, state]
 
@@ -153,6 +153,8 @@ func skipWords(s: Skip): string =
   of srKilled: "killed: the picker left it out"
   of srInterval: "its sample interval differs from the record's: no pick is made"
   of srUnreadable: "its samples could not be read: no pick is made"
+  of srUnit: "its offset is in another unit than the gather's and could not be converted: " &
+    "no pick is made"
 
 func sourceCells(f: RecordFile; t: int; k: TraceKeys): array[3, JsonNode] =
   ## `sourceFile`, `sourceTrace` and `shotTime` of file trace `t`: the first two for a receiver
@@ -231,7 +233,8 @@ proc revisionOf(b: FirstBreaks; e: FileEdits; c: PickContext): int =
 func countSkips(skips: openArray[Skip]): JsonNode =
   var n: array[Skip, int]
   for s in skips: inc n[s]
-  %*{"killed": n[srKilled], "otherInterval": n[srInterval], "unreadable": n[srUnreadable]}
+  %*{"killed": n[srKilled], "otherInterval": n[srInterval], "unreadable": n[srUnreadable],
+    "otherUnit": n[srUnit]}
 
 func picksSummary(b: FirstBreaks; skips: openArray[Skip]): JsonNode =
   ## The program's own counts under the program's names (those of `state`'s
@@ -342,7 +345,7 @@ proc fileFacts(state: AppState; i, record: int): RecordFile =
     result.sources = newSeq[string](s.len)
     result.sourceTraces = newSeq[int](s.len)
     for t in 0 ..< s.len:
-      result.sources[t] = s.gatherSource(t).extractFilename
+      result.sources[t] = s.gatherSource(t)
       result.sourceTraces[t] = s.gatherSourceTrace(t)
 
 proc picksPart*(state: AppState; ask: TableAsk): JsonNode =

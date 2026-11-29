@@ -50,6 +50,12 @@
 ## what the join changed in their keys (`markJoined`), the file each came from and its trace
 ## number there (`gatherSourceTrace`).
 ##
+## The offsets of a gather are in one unit (`unitPlan`): the project's when it is a length, else
+## the one most traces' file headers give. A trace whose file gives another unit is converted when
+## every unit is known and the project's too, else left out of the first-break fit (`srUnit`),
+## and Messages says so; offsets that are the distance between the survey's positions are the
+## survey's and stay as they are. The gather's header says the unit.
+##
 ## Each trace keeps its own source and receiver keys (the file's keys as the join left them,
 ## not what a SEG-Y header can hold), so the record list, the headers window and the offsets
 ## show the shots. The files the traces came from are kept by the session (`gatherSource`).
@@ -58,7 +64,7 @@
 ## ends the job with no session. Nothing is written to disk, and no source file is opened for
 ## writing.
 
-import std/[algorithm, atomics, math, os, sets, strutils, times]
+import std/[algorithm, atomics, math, os, sequtils, sets, strutils, times]
 import parseSEG
 import parseSEG/model/traceindex # (`mindex`: the keys of the new file are set below)
 import processSEG/core/rows
@@ -107,12 +113,15 @@ type
     rules*: TraceRules ## the project's trace rules (plain data): a rule's kill leaves a trace out
     cacheDir*: string
     surveyNotLoaded*: bool ## the project has a survey that is not loaded (said in the result)
+    projectUnit*: SurveyUnit ## the unit of the project's survey, `suNotGiven` for none
     maxTraces, maxBytes, budget: int ## the limits, as `gatherWork` found them
 
   GatherTrace = object
     keys: TraceKeys
     groups: set[JoinGroup] ## what the join changed in the keys (`TraceIndex.joinedGroups`)
     trace: int32           ## its trace number in its file
+    unit: SurveyUnit       ## the unit its file's header gives its offsets (`suNotGiven`: none)
+    survey: bool           ## its offset is the distance between the survey's positions
     renamed: bool          ## taken by its kind of sensor, its component number not the asked one
     byNumber: bool         ## a SEG-D trace taken by its number alone, its sensor not stated
     samples: seq[float32]
@@ -159,6 +168,9 @@ type
     keys: TraceKeys
     groups: set[JoinGroup]
     trace: int32
+    unit: SurveyUnit
+    survey: bool
+    left: bool  ## its offset is in another unit that could not be converted (`settleUnits`)
     samples: seq[float32]
     file: int32 ## index in `Collected.paths`
     order: int  ## the place in file order
@@ -173,6 +185,9 @@ type
     absent, unreadable: int ## files with no trace at the station, files that could not be read
     others: seq[string]     ## sentences of the files left out for another reason
     padded, cut, mismatched, notAdded, shifted, lostEnds, killed, twice: int
+    unit: SurveyUnit        ## the unit of the gather's offsets, `suNotGiven` when not one
+    converted: int          ## traces whose offset was converted to `unit`
+    unitLeft: int           ## traces left out of the first-break fit for their offset's unit
     renamed: int            ## traces taken by their kind, numbered otherwise than the ask
     byNumber: int           ## SEG-D traces taken by their number alone, no sensor stated
     capped: string
@@ -329,6 +344,8 @@ proc readStation(it: ItemContext; a: ptr GatherItems; k: int): GatherPart {.nimc
                 at.add t + j
                 result.traces.add GatherTrace(keys: key,
                   groups: file[].index.joinedGroups(t + j), trace: int32(t + j),
+                  unit: offsetUnitOf(s.crs),
+                  survey: {jgSourceXy, jgReceiverXy} <= file[].index.joinedGroups(t + j),
                   renamed: component != AnyComponent and own.component != component,
                   byNumber: component != AnyComponent and own.family == sfSegd and
                     own.kind == ckOther and own.component != 0)
@@ -443,7 +460,8 @@ proc add(c: var Collected; path: string; part: sink GatherPart) =
               t.samples = t.samples.shiftedBy(int(whole), c.length)
             else: t.samples.setLen c.length
             t.keys.t0Ms = c.t0Ms
-            c.rows.add GatherRow(keys: t.keys, groups: t.groups, trace: t.trace,
+            c.rows.add GatherRow(keys: t.keys, groups: t.groups, trace: t.trace, unit: t.unit,
+              survey: t.survey,
               samples: move t.samples, file: file, order: c.rows.len)
             inc added
             if t.renamed: inc c.renamed
@@ -492,6 +510,15 @@ func sentence(c: Collected; ask: GatherAsk; kept, listed: int): string =
     if c.padded > 0 and c.cut > 0: result.add ","
     if c.cut > 0: result.add " " & plural(c.cut, "longer trace") & " cut"
     result.add "."
+  if c.converted > 0:
+    result.add " " & plural(c.converted, "trace") & "'s offset" &
+      (if c.converted == 1: " was" else: "s were") & " converted to " & $c.unit &
+      ", the project's unit."
+  if c.unitLeft > 0:
+    result.add " " & plural(c.unitLeft, "trace") & " (" &
+      (if c.unitLeft == 1: "its" else: "their") & " offset in another unit than " & $c.unit &
+      ", the gather's, and no unit to convert by) " & (if c.unitLeft == 1: "is" else: "are") &
+      " left out of the first-break fit."
   if c.shifted > 0:
     result.add " " & plural(c.shifted, "trace") & " start" & (if c.shifted == 1: "s" else: "") &
       " at another time and " & (if c.shifted == 1: "was" else: "were") &
@@ -505,6 +532,66 @@ func sentence(c: Collected; ask: GatherAsk; kept, listed: int): string =
   if ask.surveyNotLoaded:
     result.add " The project's survey is not loaded: stations come from the headers and the " &
       "survey files on the map."
+
+func metresOf(u: SurveyUnit): float64 =
+  ## What a unit of offset is in metres; 0 when the unit is not a length that is known.
+  case u
+  of suMetres: 1.0
+  of suFeet: 0.3048
+  of suUsFeet: 1200.0 / 3937.0
+  else: 0.0
+
+type UnitPlan* = object
+  ## What a gather does about its traces' offsets being in different units.
+  unit*: SurveyUnit ## the unit of the gather's offsets, `suNotGiven` when none is known
+  factor*: seq[float64]
+    ## per trace: what its offset is multiplied by; 1 for none, 0 for a trace left out of the
+    ## first-break fit (its unit differs and cannot be converted)
+
+func unitPlan*(units: openArray[SurveyUnit]; fromSurvey: openArray[bool];
+    project: SurveyUnit): UnitPlan =
+  ## The plan for traces whose file headers give `units` (`suNotGiven`: none) and whose offsets
+  ## are the survey's positions' distance where `fromSurvey` (in the project's unit `project`,
+  ## never changed). The gather's unit is the project's when it is a length, else the one most
+  ## traces of known unit have. A trace in another known unit is converted to it when every
+  ## trace is of a known unit and the project's is known; otherwise it is left out. A trace
+  ## whose file names no unit is taken as it is: it cannot be told apart. Units are never mixed.
+  result.factor = newSeq[float64](units.len)
+  for i in 0 ..< units.len: result.factor[i] = 1.0
+  var counts: array[SurveyUnit, int]
+  var allKnown = project.metresOf > 0
+  for i, u in units:
+    if not fromSurvey[i]:
+      if u.metresOf > 0: inc counts[u]
+      else: allKnown = false
+  result.unit = if project.metresOf > 0: project else: suNotGiven
+  if result.unit == suNotGiven:
+    var most = 0
+    for u in [suMetres, suFeet, suUsFeet]:
+      if counts[u] > most: (result.unit, most) = (u, counts[u])
+  for i, u in units:
+    if not fromSurvey[i] and u.metresOf > 0 and u != result.unit and result.unit.metresOf > 0:
+      result.factor[i] = if allKnown: u.metresOf / result.unit.metresOf else: 0.0
+
+proc settleUnits(c: var Collected; ask: GatherAsk) =
+  ## Converts, or marks as left out, the traces whose offsets are in another unit than the
+  ## gather's (`unitPlan`), and sets the gather's unit. Offsets from the survey's positions
+  ## stay as they are.
+  var units: seq[SurveyUnit] = @[]
+  var surveyed: seq[bool] = @[]
+  for r in c.rows:
+    units.add r.unit
+    surveyed.add r.survey
+  let plan = unitPlan(units, surveyed, ask.projectUnit)
+  c.unit = plan.unit
+  for i, f in plan.factor:
+    if f == 0.0:
+      c.rows[i].left = true
+      inc c.unitLeft
+    elif f != 1.0:
+      template o: untyped = c.rows[i].keys.offset
+      if not o.isNaN: o = o * f
+      inc c.converted
 
 func compareRows(a, b: GatherRow): int =
   ## Record time first (a trace with none last), then the source station, then file order.
@@ -520,7 +607,12 @@ proc buildSession(c: var Collected; ask: GatherAsk): Session =
   let title = gatherTitle(ask.line, ask.point)
   let key = freshGatherKey(title)
   c.rows.sort(compareRows)
-  var w = openSeismicWriterBytes(SegyOutputOptions(traceSorting: 6), key)
+  let system = case c.unit
+    of suMetres: 1'i16
+    of suFeet, suUsFeet: 2'i16
+    else: 0'i16
+  var w = openSeismicWriterBytes(SegyOutputOptions(traceSorting: 6, measurementSystem: system),
+    key)
   for r in c.rows:
     var k = r.keys
     k.intervalUs = c.intervalUs
@@ -540,7 +632,10 @@ proc buildSession(c: var Collected; ask: GatherAsk): Session =
   result = newSession(key, opened, size, getTime())
   var fileOf, traceOf = newSeq[int32](c.rows.len)
   for i, r in c.rows: (fileOf[i], traceOf[i]) = (r.file, r.trace)
-  result.asGathered(title, c.paths, fileOf, traceOf)
+  var left: seq[int] = @[]
+  for i, r in c.rows:
+    if r.left: left.add i
+  result.asGathered(title, c.paths, fileOf, traceOf, left)
 
 proc geometryOf(rel: ptr SurveyGeometry; stations: array[PointRole, GatherStations]):
     SurveyGeometry =
@@ -602,6 +697,7 @@ proc gatherWork*(ask: sink GatherAsk; to: Poster): JobWork =
       ItemOptions(cost: sizes, budget: int64(mine.budget)))
     if ran.taken < total: raise newException(JobCancelledError, "cancelled")
     let kept = c.rows.len
+    c.settleUnits(mine)
     let said = sentence(c, mine, kept, total)
     var made: Session = nil
     if kept > 0:

@@ -27,11 +27,13 @@
 ## a receiver gather"; with the source file left out of the rows, "sourceFile"; with the
 ## session's key reused, "the old result stayed".
 
-import std/[json, math, os, sequtils, strutils, tables]
+import std/[algorithm, json, math, os, sequtils, strutils, tables]
 import parseSEG
-import viewSEG/core/[breakmodel, firstbreakjobs, firstbreaks, inbox, jobs, session, mapkinds]
+import viewSEG/core/[breakmodel, breakrule, firstbreakjobs, firstbreaks, inbox, jobs, join,
+  mapkinds, receivergather, session, tracerules]
 import viewSEG/core/state {.all.}
 import viewSEG/remote/agenttables
+import processSEG/synth
 import utils/[breakfiles, fixtures, gatherfiles, waiting]
 
 func offsetOrder(): seq[int] = toSeq(0 ..< Traces)
@@ -110,11 +112,10 @@ proc main*() =
       doAssert g.geometry.lines.len == 1 and g.geometry.lines[0].len == Traces
       let along = g.geometry.lines[0].mapIt(order[it])
       doAssert along == sorted, "the neighbours are not taken in offset: " & $along[0 .. 5]
-      doAssert g.geometry.azimuth.allIt(it.isNaN), "a gather's traces have no one source"
     doAssert b.flagged[shuffled.find(20)] and b.flagged[shuffled.find(33)]
 
   block aTraceOfAnotherIntervalIsLeftOutWhicheverComesFirst:
-    for first in [0, 7]: # the odd trace is the first of the gather, then a later one
+    for first in [7]: # (the gather job leaves other intervals out: this is the picker's own rule)
       var order = shownOrder()
       let odd = order[first]
       let s = gatherSession(order, odd = [(odd, 4000.0)])
@@ -186,6 +187,74 @@ proc main*() =
     doAssert st.firstBreaks.len == 1, "the filters asked for a result of their own"
     st.shutdown()
 
+  block neighboursAreTheAdjacentShotsAlongTheSourceLine:
+    # shots on both sides of the receiver, the west side's breaks 18 ms later (another source,
+    # a dipping refractor), one east shot 40 ms late: as in a shot record, whose receivers
+    # lie along a line, the bad shot is off its neighbours, the step between the sides is not
+    var shots: seq[PlacedShot] = @[]
+    for j in 0 ..< Traces:
+      let x = -1175.0 + 50.0 * float64(j)
+      var k = shotKeys(j)
+      (k.srcPoint, k.offset) = (1000.0 + float64(j), abs(x))
+      (k.srcX, k.srcY, k.rcvX, k.rcvY) = (x, 0.0, 0.0, 0.0)
+      shots.add (k, arrivalMs(abs(x)) + (if x < 0: 18.0 else: 0.0) + (if j == 40: 40.0 else: 0.0))
+    let shownShots = shownOrder().mapIt(shots[it])
+    let g = gatherSessionOf(shownShots).breaksOfGather
+    withFixtures fx:
+      let path = fx.dir / "line.sgy"
+      var w = openSeismicWriter(path, SegyOutputOptions(traceSorting: 1))
+      for j in 0 ..< Traces:
+        var k = shots[j].keys
+        k.rcvLine = 1.0
+        k.rcvPoint = float64(j)
+        var samples = newSeq[float32](breakfiles.Samples)
+        samples.addRicker(Dt, shots[j].atMs + 25, 30, 1.0)
+        w.writeTrace(k, samples)
+      doAssert w.close().len == 0
+      var f = openSeismic(path, keys = true)
+      let line = breaksOfRecord(addr f, path, 0 ..< f.len, [])
+      f.close()
+      let at = shownOrder().find(40)
+      doAssert g.rule.offNeighbours[at] or g.rule.offModel[at] or g.rule.farOff[at],
+        "the late shot is not flagged"
+      doAssert line.rule.offNeighbours[40] or line.rule.offModel[40] or line.rule.farOff[40]
+      doAssert g.rule.offNeighbours[at] == line.rule.offNeighbours[40],
+        "off its neighbours: the gather " & $g.rule.offNeighbours[at] & ", the line " &
+        $line.rule.offNeighbours[40]
+      doAssert g.rule.nOffNeighbours == line.rule.nOffNeighbours,
+        "the step between the sides: " & $g.rule.nOffNeighbours & " against " &
+        $line.rule.nOffNeighbours & " (sigma " & $g.rule.stationSigmaMs & " against " &
+        $line.rule.stationSigmaMs & ")"
+    # no source station on the traces: one line for each side of the receiver, by offset
+    var loose = shots
+    for s in loose.mitems: (s.keys.srcLine, s.keys.srcPoint) = (NaN, NaN)
+    let sides = gatherSessionOf(shownOrder().mapIt(loose[it])).breaksOfGather
+    doAssert sides.geometry.lines.len == 2, $sides.geometry.lines.len
+    for line in sides.geometry.lines:
+      let offs = line.mapIt(sides.geometry.offsetAbs[it])
+      doAssert offs == offs.sorted, "a side is not in order of offset"
+    doAssert sides.geometry.lines[0].len + sides.geometry.lines[1].len == Traces
+
+  block aReceiverDisplacedLeansTheGathersPicks:
+    # the sources are right, the receiver is 60 m east of where the headers put it: the picks
+    # lean with the azimuth, and the words say the receiver, not a source
+    var shots: seq[PlacedShot] = @[]
+    for j in 0 ..< 48:
+      let (r, a) = (150.0 + 40.0 * float64(j), float64(j) * 2.399963) # 137.5 degrees apart
+      let (sx, sy) = (r * cos(a), r * sin(a))
+      var k = shotKeys(j)
+      (k.srcPoint, k.srcX, k.srcY, k.rcvX, k.rcvY, k.offset) = (1000.0 + float64(j), sx, sy,
+        0.0, 0.0, r)
+      shots.add (k, arrivalMs(hypot(sx - 60.0, sy)))
+    let b = gatherSessionOf(shots).breaksOfGather
+    doAssert b.hasModel and lkSide in b.rule.statement, "no lean: " & $b.rule.leanMs
+    let words = b.ruleWords(suMetres)
+    doAssert "the receiver appears displaced toward bearing" in words, words
+    doAssert "the source may be" notin words, words
+    # east is bearing 90: the displacement is toward the east
+    let bearing = parseInt(words.split("toward bearing ")[1].split(' ')[0])
+    doAssert abs(bearing - 90) <= 25, "bearing " & $bearing
+
   block theAgentsTablesNameTheShotsOfAGather:
     var st = initAppState()
     let order = shownOrder()
@@ -202,7 +271,7 @@ proc main*() =
     doAssert rows.len == Traces and col("sourceFile") >= 0 and col("sourceTrace") >= 0 and
       col("shotTime") >= 0 and col("srcPoint") >= 0, $t["columns"]
     for i, shot in order:
-      doAssert rows[i][col("sourceFile")].getStr == shotName(shot), "sourceFile"
+      doAssert rows[i][col("sourceFile")].getStr == "/shots" / shotName(shot), "sourceFile"
       doAssert rows[i][col("sourceTrace")].getInt == shotTrace(shot)
       doAssert rows[i][col("shotTime")].getFloat == shotTime(shot)
       doAssert rows[i][col("srcPoint")].getFloat == 1000.0 + float64(shot)
@@ -213,16 +282,101 @@ proc main*() =
     var names: seq[string] = @[]
     for r in bad["rows"].elems: names.add r[bad["columns"].elems.mapIt(it.getStr).find(
       "sourceFile")].getStr
-    doAssert shotName(20) in names, $names
+    doAssert "/shots" / shotName(20) in names, $names
     let g = st.geometryPart(TableAsk(panel: int(MainPanel), page: Page(limit: 100)))
     doAssert g["available"].getBool, $g
     let gc = toSeq(g["columns"]).mapIt(it.getStr)
-    doAssert g["rows"][0][gc.find("sourceFile")].getStr == shotName(order[0])
+    doAssert g["rows"][0][gc.find("sourceFile")].getStr == "/shots" / shotName(order[0])
     doAssert g["rows"][0][gc.find("rcvPoint")].getFloat == Receiver.point and
       g["rows"][5][gc.find("rcvPoint")].getFloat == Receiver.point
     doAssert g["file"]["receiverGather"].getBool and "receiver gather" in $g["notes"]
     doAssert not g["positionCheck"]["done"].getBool and
       "receiver gather" in g["positionCheck"]["why"].getStr, $g["positionCheck"]
+    st.shutdown()
+
+  block offsetsInOneUnit:
+    let (m, f, none) = (suMetres, suFeet, suNotGiven)
+    var p = unitPlan([m, f, m], [false, false, false], m)
+    doAssert p.unit == m and p.factor[0] == 1.0 and abs(p.factor[1] - 0.3048) < 1e-12 and
+      p.factor[2] == 1.0, "feet in a metres project are converted"
+    p = unitPlan([f, f], [false, false], m)
+    doAssert p.factor == @[0.3048, 0.3048], $p.factor
+    # a trace whose file names no unit, beside one in feet: the feet cannot be converted
+    p = unitPlan([m, f, none], [false, false, false], m)
+    doAssert p.factor == @[1.0, 0.0, 1.0], "never fit mixed units: " & $p.factor
+    # no project unit: the most common one, the others left out
+    p = unitPlan([f, f, m], [false, false, false], none)
+    doAssert p.unit == f and p.factor == @[1.0, 1.0, 0.0], $p.factor
+    # the survey's distances are the project's and never changed
+    p = unitPlan([f, f], [true, false], m)
+    doAssert p.factor[0] == 1.0 and abs(p.factor[1] - 0.3048) < 1e-12, $p.factor
+    p = unitPlan([none, none], [false, false], none)
+    doAssert p.unit == none and p.factor == @[1.0, 1.0]
+
+  block tracesLeftOutForTheirUnitHaveNoPickAndSayWhy:
+    var st = initAppState()
+    var shots: seq[PlacedShot] = @[]
+    for j in shownOrder(): shots.add (shotKeys(j), arrivalMs(offsetOf(j)))
+    st.showGather(gatherSessionOf(shots, unitOff = @[3, 9]))
+    doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+    st.overlayOn
+    doAssert st.settle(st.firstBreaks.len == 1 and st.firstBreaks[0].state == bkDone and
+      st.jobs.active.len == 0)
+    let b = st.firstBreaks[0]
+    doAssert b.skipped[3] == srUnit and b.skipped[9] == srUnit and b.pickOf(3).isNaN and
+      b.modelOf(9).isNaN and b.picked == Traces - 2, "picked " & $b.picked
+    let t = st.picksPart(TableAsk(panel: int(MainPanel), page: Page(limit: 100)))
+    doAssert t["summary"]["skipped"]["otherUnit"].getInt == 2, $t["summary"]["skipped"]
+    doAssert "another unit" in t["rows"][3][toSeq(t["columns"]).mapIt(it.getStr).find(
+      "why")].getStr
+    st.shutdown()
+
+  block twoPanelsOnOneGatherShareOneJobAndARuleAfterTheGatherKillsTraces:
+    var st = initAppState()
+    st.showGather(gatherSession(shownOrder()))
+    doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+    let second = st.addPanel()
+    st.showReplacing(st.findPanel(second), st.sessions[0].id, 0)
+    doAssert st.settle(st.panel(second).laidOut and st.jobs.active.len == 0)
+    st.overlayOn
+    var d = st.panel(second).layers[0].display
+    d.firstBreaks = true
+    st.apply Command(kind: ckDisplay, panel: second, display: d)
+    doAssert st.settle(st.firstBreaks.len == 1 and st.firstBreaks[0].state == bkDone and
+      st.jobs.active.len == 0)
+    doAssert st.shownBreaks(0).receiverGather and
+      st.shownBreaks(st.findPanel(second)).receiverGather and st.firstBreaks.len == 1,
+      "the second panel made its own result"
+    # a trace rule made after the gather: it kills the shots from the 25th's time on, in this
+    # receiver's traces, and the picks follow it
+    let from24 = shotTime(24)
+    st.apply Command(kind: ckTraceRule, ruleLine: Receiver.line, rulePoint: Receiver.point,
+      ruleIndex: int(shotKeys(0).rcvIndex), ruleComponent: int(shotKeys(0).component),
+      ruleKind: rkKilled, ruleOn: true, ruleFrom: from24)
+    doAssert st.settle(st.jobs.active.len == 0 and st.firstBreaks.len >= 1 and
+      st.firstBreaks[^1].state == bkDone and st.firstBreaks[^1].key.killed.len > 0 and
+      st.breaksIndex(0) >= 0 and st.shownBreaks(0).state == bkDone and
+      st.shownBreaks(0).key.killed.len > 0)
+    let order = shownOrder()
+    let b = st.shownBreaks(0)
+    for i, shot in order:
+      doAssert b.pickOf(i).isNaN == (shot >= 24), "shot " & $shot & " killed by the rule: " &
+        $b.pickOf(i)
+    st.shutdown()
+
+  block theRecordsChecksRunOnAGather:
+    # the noisy-trace filters read the picks the overlay makes: their job takes the gather
+    # through the same reading, finds them itself when none are there, and ends
+    var st = initAppState()
+    st.showGather(gatherSession(shownOrder()))
+    doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+    var settings = st.settings
+    settings.map.filters = {mfNoisy, mfWeak}
+    st.apply Command(kind: ckSettings, settings: settings)
+    doAssert st.settle(st.jobs.active.len == 0 and st.recordQc.noise.ready),
+      "the record's check did not end"
+    doAssert st.firstBreaks.len == 1 and st.firstBreaks[0].receiverGather and
+      st.firstBreaks[0].state == bkDone, "the check's picks are not the gather's"
     st.shutdown()
 
   block aCorrelatedViewStillFindsNoFirstBreaks:

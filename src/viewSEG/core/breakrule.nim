@@ -523,19 +523,27 @@ func earlyBearingDeg*(r: BreakRule): float64 =
 
 func statementWords*(r: BreakRule; receiverGather = false): string =
   ## The record's words about the source; "" when the rule finds nothing. In a receiver
-  ## gather every trace is another shot, so a constant is said of the receiver and the shots.
+  ## gather every trace is another shot and the sources are taken as placed right, so the
+  ## words are about the receiver: a lean of the picks is the receiver displaced, and a
+  ## constant is its own static or a time-zero or delay error common to all the shots.
   func ms(x: float64): string = $int(round(x)) & " ms"
   if lkSide in r.statement:
-    result = "the picks lean to one side of the source by " & ms(r.leanMs) &
-      " (earliest towards bearing " & $int(round(r.earlyBearingDeg)) &
-      " degrees, clockwise from north if x is east and y north): the source may be placed or " &
-      "named wrongly"
+    if receiverGather:
+      result = "the picks lean to one side by " & ms(r.leanMs) & ": the receiver appears " &
+        "displaced toward bearing " & $int(round((r.earlyBearingDeg + 180.0) mod 360.0)) &
+        " degrees, clockwise from north if x is east and y north (the sources are taken as " &
+        "placed right): it may be placed or named wrongly"
+    else:
+      result = "the picks lean to one side of the source by " & ms(r.leanMs) &
+        " (earliest towards bearing " & $int(round(r.earlyBearingDeg)) &
+        " degrees, clockwise from north if x is east and y north): the source may be placed " &
+        "or named wrongly"
   if lkConstant in r.statement:
     if result.len > 0: result.add "; "
     result.add "every pick is " & (if r.constantMs < 0: "early" else: "late") & " by " &
       ms(abs(r.constantMs))
     if lkSide in r.statement: discard
     elif receiverGather:
-      result.add ": the receiver may be placed or named wrongly, or the shots' time zeros " &
-        "differ"
+      result.add ": the receiver's own static, or a time-zero or delay error common to all " &
+        "the shots (shot time zeros that differ scatter the picks instead)"
     else: result.add ": the source may be placed or named wrongly"

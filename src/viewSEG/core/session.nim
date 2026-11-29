@@ -113,6 +113,8 @@ type
       ## a receiver gather: per trace, the index in `gatherPaths` of the file it was read from
     gatherTrace: seq[int32]
       ## a receiver gather: per trace, its trace number in that file
+    gatherLeft: seq[int]
+      ## a receiver gather: its traces left out of the first-break fit for their offset's unit
 
 proc `=destroy`(h: ViewHold)
 proc `=wasMoved`(h: var ViewHold)
@@ -299,7 +301,7 @@ proc freshGatherKey*(title: string): string =
   title & "\0gathered" & $(derivedKeys.fetchAdd(1, moRelaxed) + 1)
 
 proc asGathered*(s: Session; title: string; sources: seq[string]; fileOf: seq[int32];
-    traceOf: seq[int32] = @[]) =
+    traceOf: seq[int32] = @[]; unitOff: seq[int] = @[]) =
   ## Marks `s`, made by `newSession` under the path `freshGatherKey(title)`, as a receiver
   ## gather: read-only, titled `title`, with no file on disk behind it (its `origin` is its own
   ## key). `sources` are the files its traces were read from and `fileOf` holds, per trace, the
@@ -311,6 +313,7 @@ proc asGathered*(s: Session; title: string; sources: seq[string]; fileOf: seq[in
   s.gatherPaths = sources
   s.gatherFile = fileOf
   s.gatherTrace = traceOf
+  s.gatherLeft = unitOff
 
 proc markStoredHeaders(facts: var FileFacts) =
   ## Binary and general-header rows are the raw file's. `facts.rows` groups
@@ -438,6 +441,9 @@ func gatherSourceTrace*(s: Session; trace: int): int =
   ## The trace number in its source file of trace `trace` (the session's own index) of a
   ## receiver gather; -1 for another session, a trace outside it, or when it is not known.
   if s.gathered and trace in 0 ..< s.gatherTrace.len: int(s.gatherTrace[trace]) else: -1
+func gatherUnitOff*(s: Session): lent seq[int] {.inline.} = s.gatherLeft
+  ## The traces of a receiver gather left out of the first-break fit: their offset is in another
+  ## unit than the gather's and could not be converted (`core/receivergather`).
 func findsFirstBreaks*(s: Session): bool {.inline.} = not s.derived or s.gathered
   ## Whether the first-break overlay finds the first breaks in this session: a file on disk,
   ## or a receiver gather (its own traces, each from another shot). Not a correlated view.

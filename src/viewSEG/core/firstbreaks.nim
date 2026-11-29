@@ -32,7 +32,7 @@ const
   FirstPassWindowMs* = 20.0 ## the first pass's window: the picker's default
   GatherShotNote* = "A receiver gather's traces are each from another shot: shot statics " &
     "(each shot's time zero, hole depth and uphole) are not removed, and the traces beside " &
-    "a trace are those nearest in offset."
+    "a trace are the adjacent shots along its source line."
   GatherFilterWhy* = "not for a receiver gather: its traces are shots at different places, " &
     "which the map's filters do not mark (the first-break overlay on the plot flags them)"
 
@@ -52,6 +52,9 @@ type
     srKilled = "killed"                  ## the trace is killed
     srInterval = "other sample interval" ## its interval is not the record's
     srUnreadable = "unreadable"          ## its samples could not be decoded or read
+    srUnit = "offset in another unit"
+      ## a receiver gather's trace whose offset is in another unit than the rest's, which could
+      ## not be converted
 
   GuideState* = enum
     ## Whether the picks shown were guided by the model shown (`shownBreaks` in the state
