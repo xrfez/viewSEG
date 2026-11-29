@@ -329,7 +329,8 @@ proc main*() =
     doAssert r.want(1, fileOf(path), 0, 1, [key(0, 0)])
     until(hung() == 1)
     r.drop(1)
-    removeFile(path)
+    # Windows refuses to delete a file that is open; writing over it is allowed there
+    when not defined(windows): removeFile(path)
     discard save("ro.tif", 1100, 700)
     doAssert r.want(1, fileOf(path), 0, 2, [key(0, 0)])
     release(path)
