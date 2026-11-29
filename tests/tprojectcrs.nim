@@ -8,16 +8,19 @@
 ## - strings holding quotes, backslashes, newlines and non-ASCII, and a 4 KiB
 ##   WKT, read back whole;
 ## - a document with no system written as it always was;
+## - the files' systems as one node, each entry with its copy's name and identity: an
+##   entry whose copy is gone, or whose copy is another file under the same name, said
+##   and left out; the node kept as it was by a program that does not know it;
 ## - a node that cannot be used (no code and no wkt, an unknown origin, a
 ##   number where a string is needed) said and left out, the rest of the
 ##   document read;
 ## - a child this version does not know, in either node, written back; a
 ##   project's `crs` kept by a reader that does not know it.
 ##
-## Seen to fail: with the writer leaving out a survey file's system, "a file's
-## system came back"; with the reader taking a node that has neither code nor wkt,
-## "(crs (name "nothing"))" was not said; with `said` not written, "a file's
-## system came back".
+## Seen to fail: with the writer leaving out the files' systems, "a file's system
+## came back"; with the reader taking a node that has neither code nor wkt,
+## "(crs (name "nothing"))" was not said; with the identity not compared, "another
+## size" kept the system.
 
 import std/[options, strutils, times]
 import parseSEG
@@ -132,14 +135,31 @@ proc main*() =
       doAssert back.crs.isNone, "a node with nothing usable is left out: " & badCrs
       doAssert back.survey.len == 2 and back.name == "Land 2026" and back.notes.len == 1,
         "the rest is read: " & badCrs
-    # A survey file's: an unknown origin, none, no code or wkt, a number for what it said.
+    # A survey file's entry: an unknown origin, none, no code or wkt, a number for what it
+    # said, no identity, a copy that is not there, a copy of another identity.
+    var good = sample()
+    good.survey[0].crs = some(SourceCrs(def: CrsDef(code: "EPSG:4267"), origin: coUser))
+    let goodText = projectDocument(good)
+    doAssert "(of \"survey/files/a.sps\"" in goodText, goodText
+    let entry = "(crs (code \"EPSG:4267\") (from user))"
     for badCrs in ["(crs (code \"EPSG:4267\") (from nowhere))", "(crs (code \"EPSG:4267\"))",
         "(crs (from user))", "(crs (code \"EPSG:4267\") (from user) (said 5))"]:
-      problems.setLen 0
-      let back = load(plain.replace("(size 10)", badCrs & " (size 10)"), problems)
+      let back = load(goodText.replace(entry, badCrs), problems)
       doAssert problems.len >= 1 and "left out" in problems.join("\n"), badCrs
       doAssert back.survey.len == 2 and back.survey[0].crs.isNone and
         back.survey[0].size == 10, "the file is read without it: " & badCrs
+    for (what, text) in [("another name", goodText.replace("(of \"survey/files/a.sps\"",
+          "(of \"survey/files/c.sps\"")),
+        ("another size", goodText.replace("(of \"survey/files/a.sps\" (size 10)",
+          "(of \"survey/files/a.sps\" (size 11)")),
+        ("another hash", goodText.replace("(quick \"0000000000000001\") (crs",
+          "(quick \"0000000000000009\") (crs")),
+        ("no identity", goodText.replace("(of \"survey/files/a.sps\" (size 10)", "(of \"survey/files/a.sps\"")
+          )]:
+      let back = load(text, problems)
+      doAssert back.survey.len == 2 and back.survey[0].crs.isNone and back.survey[1].crs.isNone,
+        what
+      doAssert problems.len >= 1 and "left out" in problems.join("\n"), what
 
   block unknown_children:
     var d = sample()
@@ -148,17 +168,57 @@ proc main*() =
     var text = projectDocument(d)
     text = text.replace("(unit usFeet)", "(unit usFeet) (axisOrder \"enu\")")
     text = text.replace("(from header)", "(from header) (confidence 3 (why \"x\"))")
+    text = text.replace("(of \"survey/files/a.sps\"", "(of \"survey/files/a.sps\" (extra 1)")
+    text = text.replace("(surveycrs", "(surveycrs (other \"y\")")
     let back = load(text, problems)
     doAssert problems.len == 0, $problems
     doAssert back.crs == some(Texas) and back.crsLater.len == 1 and
       back.crsLater[0].tag == "axisOrder"
     doAssert back.survey[0].crsLater.len == 1 and back.survey[0].crsLater[0].tag == "confidence"
+    doAssert back.survey[0].crsOfLater.len == 1 and back.surveyCrsLater.len == 1
     let again = projectDocument(back)
     doAssert "(axisOrder \"enu\")" in again, "an unknown child of a crs is kept"
     doAssert "(confidence 3 (why \"x\"))" in again, "an unknown child of a file's crs is kept"
+    doAssert "(extra 1)" in again and "(other \"y\")" in again, "unknown children of of and surveycrs"
     let twice = load(again, problems)
     doAssert twice.crsLater == back.crsLater and
-      twice.survey[0].crsLater == back.survey[0].crsLater
+      twice.survey[0].crsLater == back.survey[0].crsLater and
+      twice.survey[0].crsOfLater == back.survey[0].crsOfLater and
+      twice.surveyCrsLater == back.surveyCrsLater
+
+  block older_program:
+    # A program that does not know `crs` and `surveycrs` keeps each as a child it does not
+    # know and writes it back with `add`: that text is the node's text in the new document,
+    # byte for byte, and a document written so reads the same.
+    var d = sample()
+    d.crs = some(Texas)
+    d.survey[0].crs = some(SourceCrs(def: CrsDef(code: "EPSG:4267"), origin: coHeader,
+      said: "H1500 NAD27"))
+    d.survey[1].crs = some(SourceCrs(def: Texas, origin: coAssumed))
+    let text = projectDocument(d)
+    var older = ""
+    var moved: seq[string] = @[]
+    for n in parseNif(text, "project.nif"):
+      if n.isTree("project"):
+        for k in n.kids:
+          if k.isTree("crs") or k.isTree("surveycrs"):
+            var w = initNifWriter(breakDepth = 2)
+            w.open "project"
+            w.add k
+            w.close
+            let one = w.finish
+            let body = one[one.find("(project") + len("(project") .. ^1].strip
+            let node = body[0 ..< body.len - 1].strip
+            doAssert node in text, "kept as it was written: " & node
+            moved.add node
+    doAssert moved.len == 2
+    older = text
+    for node in moved: older = older.replace(node, "")
+    older = older[0 ..< older.rfind(')')] & "\n " & moved.join("\n ") & ")\n"
+    let back = load(older, problems)
+    doAssert problems.len == 0, $problems
+    doAssert back.crs == d.crs and back.survey[0].crs == d.survey[0].crs and
+      back.survey[1].crs == d.survey[1].crs, "a document an older program wrote"
 
   echo "tprojectcrs: done"
 

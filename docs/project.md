@@ -142,6 +142,8 @@ Land 2026/                  the project folder: this is what is opened
    (receivers 96) (relations 6) (receiverRelations 0)))
  (crs (code "EPSG:2278") (name "NAD83 / Texas South Central (ftUS)") (unit usFeet)
   (epsg "v13.102") (wkt "PROJCRS[...]"))
+ (surveycrs (of "survey/files/land.s" (size 776) (quick "9a0c51f3e2d4b6a7")
+  (crs (code "EPSG:4267") (from header) (said "H1500 ..."))))
  (processing (dc none) (band bandPass) (f1 4.0) (f2 8.0) (f3 60.0) (f4 80.0) (aux false))
  (displayPresets (preset "Section" (mode density) ...))
  (outputPatterns (pattern "Line" (separator "_") (part "srcLine" (pad 5))
@@ -152,11 +154,16 @@ Land 2026/                  the project folder: this is what is opened
   `crs` is the project's coordinate reference system: its code, a snapshot of its definition
   (`wkt`, on one line), and for people its `name`, `unit` and the EPSG dataset version (`epsg`)
   the code was looked up in. A system with no code is `(crs (wkt "...") (name "...") (custom
-  true))`. A survey file's own system sits inside its `(file ...)`: `(crs (code "EPSG:4267")
-  (from header) (said "H1500 ..."))`, `from` being `header` (the file says it), `user` (chosen
-  by the user) or `assumed` (taken to be the project's). A `crs` with neither code nor wkt, a
-  value of the wrong kind, or a file's with no or an unknown `from` is said and left out; the
-  rest of the document is read. A child this version does not know is kept and written back.
+  true))`. The systems of the survey files are one node, `surveycrs`, beside it: an `of` for
+  each copy, giving its stored name and its identity (`size`, `quick`, and `full` when known) and
+  its `crs` with `from`, which is `header` (the file says it), `user` (chosen by the user) or
+  `assumed` (taken to be the project's), and `said`, what the header said. An `of` belongs to
+  the copy of that name with that identity: when the file was removed or replaced by another
+  under the same name, the entry is said and left out. Both nodes are at the top of the
+  document, so an older program keeps them and writes them back. A `crs` with neither code nor
+  wkt, a value of the wrong kind, or a file's with no or an unknown `from` is said and left
+  out; the rest of the document is read. A child this version does not know is kept and
+  written back.
   Absent means none, and a document with none is written as before.
 
   `relations` counts the survey's X records and `receiverRelations` its O records. A

@@ -72,6 +72,8 @@ type
       ## the system its coordinates are in, when known
     crsLater*: seq[NifNode]
       ## children of its `(crs)` this version does not know, written back
+    crsOfLater*: seq[NifNode]
+      ## children of its `(of)` in `(surveycrs)` this version does not know, written back
 
   ImportFile* = object
     ## A survey file of an import that is being copied into the project: its
@@ -146,6 +148,7 @@ type
     notes*: seq[string]            ## what the survey files' headers say of the datum and the units
     crs*: Option[CrsDef]           ## the project's coordinate reference system, when chosen
     crsLater*: seq[NifNode]        ## children of its `(crs)` this version does not know
+    surveyCrsLater*: seq[NifNode]  ## children of `(surveycrs)` this version does not know
     imported*: Time                ## when the survey was imported
     store*: StoreInfo
     displayPresets*: seq[DisplayPreset]
