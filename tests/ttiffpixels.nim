@@ -897,6 +897,28 @@ proc main*() =
       else:
         doAssert bytes == H * W * 3, $bytes
 
+  block a_piece_read_between_two_row_reads_does_not_leave_its_block_for_the_rows:
+    # `readRows` holds the block it decoded in the buffers' decode buffer; `readPiece` with
+    # no cache decodes into the same buffer and must let that go
+    let k = Kind(name: "rgb", photo: 2, bits: 8, spp: 3)
+    var tf = openMade(mk(false, false, makePicture(k, W, H, 8, 1, false)))
+    let img = tf.images[0]
+    let cols = W
+    var fresh: PieceBuffers
+    var want = newSeq[byte](2 * cols * 4)
+    doAssert readRows(tf, 0, 0, 1, 3, want, fresh).damaged == 0
+    var bufs: PieceBuffers
+    bufs.setCacheBudget(0)
+    var first = newSeq[byte](2 * cols * 4)
+    doAssert readRows(tf, 0, 0, 0, 2, first, bufs).damaged == 0
+    var buf: seq[byte]
+    # a piece in block 3 (rows 15 to 19 of the picture, strips of 5 rows)
+    doAssert piece(tf, 0, 0, 16, 10, 2, bufs, buf).damaged == 0
+    var again = newSeq[byte](2 * cols * 4)
+    doAssert readRows(tf, 0, 0, 1, 3, again, bufs).damaged == 0
+    doAssert again == want, "the rows came from another block's decode"
+    doAssert img.blockHeight == 5
+
   block piece_buffers_are_reused_across_calls_and_levels:
     let k = Kind(name: "pal", photo: 3, bits: 4, spp: 1)
     var tf = openMade(mk(false, false, makePicture(k, W, H, 8, 1, true)))
