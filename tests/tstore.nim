@@ -19,6 +19,9 @@
 import std/[atomics, math, os, strutils, times]
 import viewSEG/core/store/[db, sqlite]
 
+when defined(posix):
+  from std/posix import geteuid
+
 const
   AppId = 0x56534547'i32
   Steps = [
@@ -33,6 +36,20 @@ proc tempFolder(name: string): string =
 
 proc rawBytes(path: string): string =
   readFile(path)
+
+proc snapshot(path: string): string =
+  ## The main file and every side file SQLite may make or change, by name and bytes.
+  for ext in ["", "-wal", "-shm", "-journal"]:
+    if fileExists(path & ext):
+      result.add ext & ":" & readFile(path & ext) & "\n"
+
+proc rawExec(h: Sqlite3; sql: string) =
+  doAssert sqlite3_exec(h, sql.cstring, nil, nil, nil) == SQLITE_OK, sql
+
+proc rawOpen(path: string): Sqlite3 =
+  result = nil
+  doAssert sqlite3_open_v2(path.cstring, addr result,
+    SQLITE_OPEN_READWRITE or SQLITE_OPEN_CREATE, nil) == SQLITE_OK
 
 proc raisesStore(body: proc ()): ref StoreError =
   ## The `StoreError` that `body` raises, nil when it raises nothing.
@@ -280,6 +297,43 @@ proc main*() =
       doAssert raisesStore(proc () = discard open(plain, AppId, Steps)) != nil
       doAssert rawBytes(plain) == plainBefore
 
+    block foreign_hot_files:
+      # another program's file with a live WAL, and one with a hot rollback journal,
+      # copied while its writer is still open: refusing them must not recover,
+      # checkpoint or create anything beside them
+      let wsrc = dir / "wsrc.db"
+      let a = rawOpen(wsrc)
+      a.rawExec "PRAGMA application_id=7; CREATE TABLE x(a); INSERT INTO x VALUES (1),(2);"
+      a.rawExec "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;" &
+        "INSERT INTO x VALUES (3),(4),(5);"
+      let jsrc = dir / "jsrc.db"
+      let b = rawOpen(jsrc)
+      b.rawExec "PRAGMA application_id=7; PRAGMA cache_size=1; CREATE TABLE x(a);" &
+        "INSERT INTO x VALUES (zeroblob(100000));"
+      b.rawExec "BEGIN; UPDATE x SET a = zeroblob(200000);"
+      for (src, side) in [(wsrc, "-wal"), (jsrc, "-journal")]:
+        doAssert fileExists(src & side) and getFileSize(src & side) > 0, "no hot " & side
+        for m in [dmReadWrite, dmReadOnly]:
+          let mode = m
+          let p = dir / ("hot" & side & $mode & ".db")
+          copyFile(src, p)
+          copyFile(src & side, p & side)
+          let before = snapshot(p)
+          doAssert raisesStore(proc () = discard open(p, AppId, Steps, mode)) != nil
+          doAssert snapshot(p) == before,
+            "foreign_hot: a foreign file with a hot " & side & " was touched"
+          doAssert not fileExists(p & "-shm"), "foreign_hot: a -shm was made"
+      discard sqlite3_close_v2(a)
+      discard sqlite3_close_v2(b)
+
+    block zero_length:
+      let path = dir / "zero.db"
+      writeFile(path, "")
+      block:
+        let d = open(path, AppId, Steps)
+        doAssert d.count("t") == 0
+      doAssert getFileSize(path) > 0, "zero_length: the empty file was not made a database"
+
     block garbage:
       let path = dir / "garbage.db"
       writeFile(path, "this is a text file, not a database, and it is long enough " &
@@ -294,6 +348,61 @@ proc main*() =
       doAssert raisesStore(proc () = discard open(dir / "absent.db", AppId, Steps,
         dmReadOnly)) != nil
       doAssert raisesStore(proc () = discard open("", AppId, Steps)) != nil
+
+    block write_protected:
+      when defined(posix):
+        if geteuid() != 0: # root ignores the modes
+          let sub = dir / "wp"
+          createDir(sub)
+          let path = sub / "wp.db"
+          block:
+            let d = open(path, AppId, Steps)
+            doAssert d.count("t") == 0
+          doAssert not fileExists(path & "-wal") and not fileExists(path & "-shm")
+          let before = rawBytes(path)
+          # the folder cannot take side files: a read-only open says so
+          setFilePermissions(sub, {fpUserRead, fpUserExec})
+          try:
+            let e = raisesStore(proc () = discard open(path, AppId, Steps, dmReadOnly))
+            doAssert e != nil, "write_protected: opened"
+            doAssert e.code in [StoreCantOpen, StoreReadonly] and "write-protected" in e.msg and
+              "side files" in e.msg, e.msg
+          finally:
+            setFilePermissions(sub, {fpUserRead, fpUserWrite, fpUserExec})
+          doAssert rawBytes(path) == before
+          # the file cannot be written: a read-write open raises instead of going on
+          setFilePermissions(path, {fpUserRead})
+          try:
+            let e = raisesStore(proc () = discard open(path, AppId, Steps))
+            doAssert e != nil and e.code == StoreReadonly,
+              "write_protected: a read-only file was opened read-write"
+          finally:
+            setFilePermissions(path, {fpUserRead, fpUserWrite})
+
+    block foreign_keys_in_migrations:
+      let path = dir / "fk.db"
+      block:
+        let d = open(path, AppId, Steps)
+        d.exec "INSERT INTO t(id, n) VALUES (1, 1)"
+        d.exec "INSERT INTO u(id, t_id) VALUES (1, 1)"
+      # a table rebuild: dropping a parent that rows point to needs foreign keys off
+      let rebuild = @Steps & @["DROP TABLE t; CREATE TABLE t(id INTEGER PRIMARY KEY, " &
+        "n INTEGER NOT NULL, note TEXT) STRICT; INSERT INTO t(id, n) VALUES (1, 5);"]
+      block:
+        let d = open(path, AppId, rebuild)
+        let fk = d.prepare("PRAGMA foreign_keys")
+        doAssert fk.step() and fk.columnInt(0) == 1, "fk: not on after the migrations"
+        doAssert d.count("u") == 1 and d.count("t") == 1, "fk: the rebuild failed"
+      let up = dir / "fk2.db"
+      block:
+        discard open(up, AppId, Steps)
+      # a migration that leaves a row pointing nowhere is refused and rolled back
+      let broken = @Steps & @["INSERT INTO u(id, t_id) VALUES (9, 77);"]
+      let e = raisesStore(proc () = discard open(up, AppId, broken))
+      doAssert e != nil and e.code == StoreConstraint and "foreign key" in e.msg,
+        "fk: a migration left a dangling row"
+      let again = open(up, AppId, Steps)
+      doAssert again.count("u") == 0, "fk: the broken migration stayed"
 
     block threads:
       let path = dir / "threads.db"

@@ -11,6 +11,9 @@
 ## type in /proc/self/mounts; Windows: a UNC path or a remote drive). Where it
 ## cannot tell (macOS, unusual mounts) the rule stands, but nothing checks it.
 ##
+## A read-only open never changes the main file, but beside a WAL database it may
+## leave `-wal` and `-shm` side files, so it needs a folder that can take them.
+##
 ## Failures are one catchable `StoreError` that carries SQLite's result code and
 ## message; a corrupt, locked or foreign file never raises a Defect.
 
@@ -371,14 +374,25 @@ proc networkFileSystem*(folder: string): string =
 # ------------------------------------------------------------------- open ---
 
 proc settle(db: Database; mode: DatabaseMode) =
-  ## The settings every connection gets.
+  ## The settings every connection gets. Foreign keys stay off until `open` has run
+  ## the migrations (a `PRAGMA foreign_keys` inside a transaction has no effect).
   if mode == dmReadWrite:
     let rc = queryTexts(db, "PRAGMA journal_mode=WAL", 1)
     if rc.len == 0 or rc[0].toLowerAscii != "wal":
       raise storeError(0, "cannot use the write-ahead log on this file system")
     db.exec "PRAGMA synchronous=NORMAL"
-  db.exec "PRAGMA foreign_keys=ON"
+  db.exec "PRAGMA foreign_keys=OFF"
   db.exec "PRAGMA trusted_schema=OFF"
+
+proc vet(id: int64; version: int; hasTables: bool; appId: int32; newest: int) =
+  ## Raises for a foreign file (another application id, or tables and none) and for
+  ## one made by a newer program; the one place that judges a file's identity.
+  if id == 0 and hasTables or id != 0 and id != int64(appId):
+    raise storeError(0, "this is not a database of this program (application id " &
+      $id & ")")
+  if version > newest:
+    raise storeError(0, "this database was made by a newer version of the program " &
+      "(schema " & $version & ", this one knows " & $newest & "); it is left as it is")
 
 proc read(db: Database; appId: int32; newest: int): int =
   ## The schema version of an existing file, after checking that it is ours:
@@ -386,13 +400,39 @@ proc read(db: Database; appId: int32; newest: int): int =
   let id = db.queryInt("PRAGMA application_id")
   let version = int(db.queryInt("PRAGMA user_version"))
   let tables = db.queryInt("SELECT count(*) FROM sqlite_schema")
-  if id == 0 and tables > 0 or id != 0 and id != int64(appId):
-    raise storeError(0, "this is not a database of this program (application id " &
-      $id & ")")
-  if version > newest:
-    raise storeError(0, "this database was made by a newer version of the program " &
-      "(schema " & $version & ", this one knows " & $newest & "); it is left as it is")
+  vet(id, version, tables > 0, appId, newest)
   result = version
+
+proc checkHeader(path: string; appId: int32; newest: int) =
+  ## Judges an existing file from its first bytes, read by us and never opened by
+  ## SQLite: opening a foreign file would recover its hot journal or WAL, checkpoint
+  ## it and create its `-shm`, all changes to a file that is not ours. An empty or
+  ## missing file passes (it is created). The header's schema version can lag behind
+  ## a WAL that holds a newer one, so `open` checks again once SQLite has the file.
+  var f: File
+  if not system.open(f, path, fmRead):
+    return # missing or unreadable: SQLite reports it in its own words
+  var head: array[108, byte]
+  var got = 0
+  try:
+    got = f.readBuffer(addr head[0], head.len)
+  finally:
+    f.close()
+  if got == 0:
+    return
+  const Magic = "SQLite format 3\0"
+  var sqlite = got >= head.len
+  for i in 0 ..< Magic.len:
+    sqlite = sqlite and head[i] == byte(Magic[i])
+  if not sqlite:
+    raise storeError(StoreNotADatabase, "file is not a database")
+  proc be32(at: int): uint32 =
+    (uint32(head[at]) shl 24) or (uint32(head[at + 1]) shl 16) or
+      (uint32(head[at + 2]) shl 8) or uint32(head[at + 3])
+  # page 1 holds the schema table from byte 100: an interior page, or a leaf with cells
+  let cells = (int(head[103]) shl 8) or int(head[104])
+  let hasTables = head[100] == 5 or head[100] == 13 and cells > 0
+  vet(int64(cast[int32](be32(68))), int(be32(60)), hasTables, appId, newest)
 
 proc busyCint*(ms: int): cint =
   ## A busy wait in milliseconds as SQLite takes it: never negative, never wrapped.
@@ -406,10 +446,20 @@ proc open*(path: string; appId: int32; migrations: openArray[string];
   ## step n takes the schema from version n-1 to n, and the file's `user_version`
   ## says how many have been applied. All missing steps run in one transaction.
   ## A file whose version is newer than `migrations` holds is refused untouched.
+  ## A file that is not ours is refused from its first bytes, read by this module
+  ## and never opened by SQLite: a foreign file's hot journal or WAL is not
+  ## recovered, checkpointed or given a `-shm` (an empty or missing file is created).
   ## Read-write sets the write-ahead log, `synchronous=NORMAL`, foreign keys, and
   ## waits up to `busyMs` for another connection's lock (a reader with no wait
-  ## fails while a writer commits). Read-only never changes the file, so a file
-  ## that needs migrating is refused.
+  ## fails while a writer commits); a write-protected file raises `StoreReadonly`.
+  ## Migrations run with foreign keys OFF (a table rebuild needs it; the pragma has
+  ## no effect inside a transaction), then `PRAGMA foreign_key_check` runs before
+  ## the commit: rows that break a key roll the migrations back and raise
+  ## `StoreError`. Foreign keys are ON once `open` returns.
+  ## Read-only never changes the main file, so a file that needs migrating is
+  ## refused. It may still create `-wal` and `-shm` side files beside a WAL
+  ## database, so the folder must allow that (else `StoreError`, code `StoreCantOpen`
+  ## or `StoreReadonly`, says so): SQLite's immutable mode is not used.
   doAssert appId != 0, "an application id of 0 names no program"
   if path.len == 0:
     raise storeError(0, "open: no file name")
@@ -419,6 +469,10 @@ proc open*(path: string; appId: int32; migrations: openArray[string];
   if net.len > 0:
     raise storeError(0, "open " & path & ": the folder is on a network file system (" &
       net & "); the database needs a local disk")
+  try:
+    checkHeader(path, appId, migrations.len) # before SQLite ever sees the file
+  except StoreError as e:
+    raise storeError(e.code, "open " & path & ": " & e.msg)
   result = Database()
   let flags = (if mode == dmReadOnly: SQLITE_OPEN_READONLY
     else: SQLITE_OPEN_READWRITE or SQLITE_OPEN_CREATE) or SQLITE_OPEN_FULLMUTEX
@@ -429,6 +483,9 @@ proc open*(path: string; appId: int32; migrations: openArray[string];
     fail(h, rc, "open " & path)
   discard sqlite3_busy_timeout(h, busyCint(busyMs))
   discard sqlite3_db_config(h, SQLITE_DBCONFIG_DEFENSIVE, 1.cint, nil)
+  if mode == dmReadWrite and sqlite3_db_readonly(h, "main") == 1:
+    # SQLite opens a write-protected file read-only without a word
+    raise storeError(StoreReadonly, "open " & path & ": the file is write-protected")
   try:
     let version = result.read(appId, migrations.len)
     if mode == dmReadOnly:
@@ -449,7 +506,17 @@ proc open*(path: string; appId: int32; migrations: openArray[string];
           for n in now ..< migrations.len:
             result.exec migrations[n]
             result.exec "PRAGMA user_version=" & $(n + 1)
+          # before the commit, so a violation rolls the migrations back
+          let broken = result.prepare("PRAGMA foreign_key_check")
+          if broken.step():
+            raise storeError(StoreConstraint, "a migration left rows that break a " &
+              "foreign key (table " & broken.columnText(0) & ")")
+    result.exec "PRAGMA foreign_keys=ON"
   except StoreError as e:
+    # a WAL file read with no `-shm` to use and none to make fails in either way
+    if mode == dmReadOnly and e.code in [StoreCantOpen, StoreReadonly]:
+      raise storeError(e.code, "open " & path & ": the folder is write-protected " &
+        "and a read-only open needs to create its side files (-wal, -shm) there")
     raise storeError(e.code, "open " & path & ": " & e.msg)
 
 # ----------------------------------------------------------- care of a file ---
