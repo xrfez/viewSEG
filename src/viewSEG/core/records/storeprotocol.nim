@@ -1,0 +1,245 @@
+## What is said to the store thread (`storethread`) and what it says back: plain
+## values only. A request holds strings, integers and sequences of the value types
+## of `queries`; an answer holds the same. Nothing here is a `ref`, a `Database` or
+## a `Statement`, so a request is moved to the thread and an answer is moved to the
+## inbox (or to the job thread that asked) with nothing shared.
+##
+## This module sits below `inbox`, which carries the answers as messages, and below
+## `storethread`, which makes them.
+
+import std/options
+import ../store/db
+import ../treatas
+import ./queries
+
+type
+  StoreId* = distinct int32
+    ## One open database of the thread, named by the caller before it is open.
+
+  RequestId* = distinct uint64
+    ## One request, numbered in the order the thread took them. An answer carries the
+    ## id of its request, so a receiver can drop one it no longer waits for.
+
+  StoreKind* = enum
+    skUser    ## the program's own database (no project open)
+    skProject ## a project's database
+
+  StoreState* = enum
+    ssOpening     ## the thread is opening the file (it may wait on a busy one)
+    ssReady       ## open for reading and writing
+    ssReadOnly    ## open for reading only
+    ssUnavailable ## it could not be opened, with the reason in words
+    ssClosed      ## closed on request
+
+  StoreStatus* = object
+    ## What the thread says about one database: a message of its own.
+    store*: StoreId
+    path*: string
+    kind*: StoreKind
+    state*: StoreState
+    why*: string ## `ssUnavailable`: the reason, in words
+
+  StoreChange* = object
+    ## Another connection (another program, or a second window) changed contents.
+    store*: StoreId
+    changeSeq*: int64    ## the highest `changed_seq` read
+    ids*: seq[ContentId] ## the contents written since the last report
+    overflow*: bool      ## too many to list: `ids` is empty, and everything is read again
+
+  WriteKind* = enum
+    wkEdits           ## `writeEdits`: compare-and-set of a content's edits
+    wkTreat           ## `setTreatPart` (interactive writes only)
+    wkTreatIfOlder    ## `setTreatPartIfOlder`: a stored treat that is newer stays
+    wkSighting        ## `upsertSighting` (interactive writes only)
+    wkSightingIfNewer ## `upsertSightingIfNewer`: `seen_at` never moves backwards
+    wkContent         ## `upsertContent`, and `upsertSighting` too when `path` is not empty
+    wkFull            ## `setFull`
+    wkTouch           ## `touch`
+    wkPause           ## waits `ms` once the rest of its chunk is committed (pacing a bulk write; tests)
+
+  WriteOp* = object
+    ## One write. The fields a kind does not use stay at their defaults; build one
+    ## with the procs below.
+    kind*: WriteKind
+    id*: ContentId ## all but `wkContent`, `wkPause`
+    expected*: int64 ## `wkEdits`: the revision the caller read (0: no row)
+    row*: EditsRow ## `wkEdits`
+    part*: TreatPart ## `wkTreat`
+    value*: Option[string] ## `wkTreat`: none is automatic
+    path*, name*: string ## `wkSighting`, `wkContent`
+    modified*: int64 ## `wkSighting`, `wkContent`
+    now*: int64 ## the time to record, Unix nanoseconds
+    size*: int64 ## `wkContent`
+    quick*: uint64 ## `wkContent`
+    full*: Option[uint64] ## `wkContent`; `wkFull`: the hash to set
+    traces*: int ## `wkContent`
+    ids*: seq[ContentId] ## `wkTouch`
+    opened*: bool ## `wkTouch`
+    ms*: int ## `wkPause`
+
+  WriteResult* = object
+    ## What one write came to, in the order the writes were given.
+    failed*: string
+      ## empty when the write was made; else why not, in words: a `StoreError` rolled
+      ## back the whole batch it was in, and every write of that batch says so
+    edits*: EditsWrite ## `wkEdits`
+    done*: bool
+      ## the treat and sighting kinds: false when the content is gone, or, for the
+      ## guarded ones, the stored value was newer and stayed
+    id*: ContentId ## `wkContent`
+    full*: FullSet ## `wkFull`
+
+  RequestKind* = enum
+    rqOpen      ## open a database (interactive)
+    rqClose     ## close it (interactive)
+    rqLookup    ## `lookup` (interactive)
+    rqContents  ## `contentsById` (interactive); the answer is `rows`
+    rqWrite     ## writes, committed with every other write taken in the turn (interactive)
+    rqFence     ## answered when everything handed in before it is done (interactive)
+    rqBulkWrite ## chunks of writes, a transaction each (bulk)
+    rqPage      ## `listContents` (bulk); the answer is `rows`
+    rqPlan      ## `compactionPlan` (bulk); the answer is `rows`
+
+  Request* = object
+    ## Build one with the procs below; `send` and `ask` of `storethread` give it its id.
+    store*: StoreId
+    kind*: RequestKind
+    path*: string              ## `rqOpen`
+    storeKind*: StoreKind      ## `rqOpen`
+    mode*: DatabaseMode        ## `rqOpen`
+    items*: seq[LookupItem]    ## `rqLookup`
+    ids*: seq[ContentId]       ## `rqContents`; `rqPlan`: the contents to spare
+    ops*: seq[WriteOp]         ## `rqWrite`
+    chunks*: seq[seq[WriteOp]] ## `rqBulkWrite`
+    limit*, offset*: int       ## `rqPage`
+    seenBefore*: int64         ## `rqPlan`
+
+  AnswerKind* = enum
+    akOk          ## made: the payload fields are filled
+    akUnavailable ## the database is not open (or cannot take it), or the thread has stopped
+    akFailed      ## a read failed: `why` says how
+    akDropped     ## a bulk request the stop did not run (or ran only in part)
+    akTimeout     ## `ask` only: the deadline came first
+
+  Answer* = object
+    store*: StoreId
+    request*: RequestId
+    kind*: AnswerKind
+    why*: string
+    lookups*: seq[Lookup]      ## `rqLookup`
+    rows*: seq[ContentRow]     ## `rqContents`, `rqPage`, `rqPlan`
+    results*: seq[WriteResult] ## `rqWrite`; `rqBulkWrite`: the chunk `chunk`'s
+    chunk*: int
+      ## `rqBulkWrite`: the chunk `results` is of (from 0); the last answer of the request
+      ## has `final` set and `chunk` the number of chunks done
+    final*: bool ## `rqBulkWrite`: the request is over (done, or dropped)
+
+const
+  NoStore* = StoreId(0)
+  NoRequest* = RequestId(0)
+
+proc `==`*(a, b: StoreId): bool {.borrow.}
+proc `==`*(a, b: RequestId): bool {.borrow.}
+proc `$`*(a: StoreId): string {.borrow.}
+proc `$`*(a: RequestId): string {.borrow.}
+
+func isBulk*(k: RequestKind): bool =
+  ## Whether the thread runs a request of this kind only when no interactive one waits.
+  k in {rqBulkWrite, rqPage, rqPlan}
+
+# --------------------------------------------------------------- writes ---
+
+func editsOp*(id: ContentId; expected: int64; row: EditsRow): WriteOp =
+  WriteOp(kind: wkEdits, id: id, expected: expected, row: row)
+
+func treatOp*(id: ContentId; part: TreatPart; value: Option[string]; now: int64): WriteOp =
+  WriteOp(kind: wkTreat, id: id, part: part, value: value, now: now)
+
+func treatIfOlderOp*(id: ContentId; part: TreatPart; value: Option[string];
+    now: int64): WriteOp =
+  WriteOp(kind: wkTreatIfOlder, id: id, part: part, value: value, now: now)
+
+func sightingIfNewerOp*(id: ContentId; path, name: string; modified, now: int64): WriteOp =
+  WriteOp(kind: wkSightingIfNewer, id: id, path: path, name: name, modified: modified,
+    now: now)
+
+func sightingOp*(id: ContentId; path, name: string; modified, now: int64): WriteOp =
+  WriteOp(kind: wkSighting, id: id, path: path, name: name, modified: modified, now: now)
+
+func contentOp*(size: int64; quick: uint64; full: Option[uint64]; traces: int; now: int64;
+    path = ""; name = ""; modified = 0'i64): WriteOp =
+  ## A content to make or find; with a `path` it is also seen there.
+  WriteOp(kind: wkContent, size: size, quick: quick, full: full, traces: traces, now: now,
+    path: path, name: name, modified: modified)
+
+func fullOp*(id: ContentId; full: uint64): WriteOp =
+  WriteOp(kind: wkFull, id: id, full: some(full))
+
+func touchOp*(ids: seq[ContentId]; now: int64; opened = false): WriteOp =
+  WriteOp(kind: wkTouch, ids: ids, now: now, opened: opened)
+
+func pauseOp*(ms: int): WriteOp =
+  WriteOp(kind: wkPause, ms: ms)
+
+# ------------------------------------------------------------- requests ---
+
+func openRequest*(store: StoreId; path: string; kind: StoreKind;
+    mode = dmReadWrite): Request =
+  Request(store: store, kind: rqOpen, path: path, storeKind: kind, mode: mode)
+
+func closeRequest*(store: StoreId): Request =
+  Request(store: store, kind: rqClose)
+
+func lookupRequest*(store: StoreId; items: seq[LookupItem]): Request =
+  Request(store: store, kind: rqLookup, items: items)
+
+func contentsRequest*(store: StoreId; ids: seq[ContentId]): Request =
+  Request(store: store, kind: rqContents, ids: ids)
+
+func writeRequest*(store: StoreId; ops: seq[WriteOp]): Request =
+  Request(store: store, kind: rqWrite, ops: ops)
+
+func fenceRequest*(store: StoreId): Request =
+  Request(store: store, kind: rqFence)
+
+func guarded*(kind: WriteKind): bool =
+  ## Whether a bulk write may hold it: a newer value cannot lose to it.
+  kind notin {wkTreat, wkSighting}
+
+func bulkWriteRequest*(store: StoreId; chunks: seq[seq[WriteOp]]): Request =
+  ## Only guarded writes (`guarded`): any other is a `Defect`, the caller's mistake.
+  for chunk in chunks:
+    for op in chunk:
+      doAssert op.kind.guarded, "a bulk write holds only guarded writes (see `guarded`)"
+  Request(store: store, kind: rqBulkWrite, chunks: chunks)
+
+func whyInvalid*(req: Request): string =
+  ## Why the thread would refuse the request, in words; "" when it is whole. Checked
+  ## on the caller's thread, for requests built by hand.
+  func bad(op: WriteOp; bulk: bool): string =
+    if op.kind == wkFull and op.full.isNone:
+      "a wkFull write without a hash"
+    elif bulk and not op.kind.guarded:
+      "a bulk write holds only guarded writes, not " & $op.kind
+    else:
+      ""
+  case req.kind
+  of rqWrite:
+    for op in req.ops:
+      result = bad(op, false)
+      if result.len > 0:
+        return
+  of rqBulkWrite:
+    for chunk in req.chunks:
+      for op in chunk:
+        result = bad(op, true)
+        if result.len > 0:
+          return
+  else:
+    discard
+
+func pageRequest*(store: StoreId; limit, offset: int): Request =
+  Request(store: store, kind: rqPage, limit: limit, offset: offset)
+
+func planRequest*(store: StoreId; seenBefore: int64; keep: seq[ContentId]): Request =
+  Request(store: store, kind: rqPlan, seenBefore: seenBefore, ids: keep)

@@ -12,7 +12,7 @@
 ## lookup, "confirmed: another modification time was confirmed"; with `dropIfBare`
 ## never removing, "bare: the content stayed".
 
-import std/[monotimes, options, os, strutils, times]
+import std/[monotimes, options, os, sequtils, strutils, times]
 import viewSEG/core/store/db
 import viewSEG/core/[edits, filememory, treatas]
 import viewSEG/core/records/[queries, schema]
@@ -368,6 +368,74 @@ proc main*() =
         names.add s.path
       doAssert names == @["/d/a/1", "/d/a/2"], $names
       doAssert d.sightingsUnder("").len == 6
+
+    block guarded_and_changed:
+      let d = newDb(dir, "guarded.vsdb")
+      var id: ContentId
+      d.writing ch:
+        id = d.upsertContent(ch, 10, 1, none(uint64), 0, 100)
+        doAssert d.setTreatPartIfOlder(ch, id, tpKind, some("a"), 100), "no row: written"
+        doAssert not d.setTreatPartIfOlder(ch, id, tpKind, some("b"), 100), "same time: kept"
+        doAssert d.setTreatPartIfOlder(ch, id, tpKind, some("c"), 101), "newer: written"
+        doAssert not d.setTreatPartIfOlder(ch, id, tpKind, some("d"), 50), "older: kept"
+        doAssert not d.setTreatPartIfOlder(ch, ContentId(999), tpKind, some("d"), 500)
+        doAssert d.upsertSightingIfNewer(ch, id, "/p", "p", 7, 200)
+        doAssert not d.upsertSightingIfNewer(ch, id, "/p", "p", 3, 150), "older: kept"
+        doAssert d.upsertSightingIfNewer(ch, id, "/p", "q", 9, 250)
+      doAssert d.contentsById([id])[0].treat.get.kind == some("c")
+      let sighted = d.sightingsOf(id)[0]
+      doAssert sighted.seenAt == 250 and sighted.name == "q" and sighted.modified == 9
+      var made: seq[ContentId]
+      d.writing ch:
+        for i in 0..<5:
+          made.add d.upsertContent(ch, 20 + i, 2, none(uint64), 0, 100)
+      let some3 = d.changedIds(d.currentSeq - 1, 3)
+      doAssert some3.ids.len == 3 and some3.more and some3.currentSeq == d.currentSeq
+      let all = d.changedIds(d.currentSeq - 1, 5)
+      doAssert all.ids.len == 5 and not all.more and all.ids == made
+      let none = d.changedIds(d.currentSeq, 5)
+      doAssert none.ids.len == 0 and not none.more and none.currentSeq == d.currentSeq
+
+    block treat_times:
+      let d = newDb(dir, "treattimes.vsdb")
+      var id: ContentId
+      d.writing ch:
+        id = d.upsertContent(ch, 30, 3, none(uint64), 0, 100)
+        discard d.setTreatPart(ch, id, tpKind, some("mine"), 110)
+        discard d.setTreatPart(ch, id, tpKind, none(string), 120) # the user clears it
+      doAssert d.contentsById([id])[0].treat.isNone, "cleared: no choice is read"
+      d.writing ch:
+        doAssert not d.setTreatPartIfOlder(ch, id, tpKind, some("bulk"), 110),
+          "an older bulk value won over the user's clearing"
+        doAssert not d.setTreatPartIfOlder(ch, id, tpKind, some("bulk"), 120), "a tie: stored stays"
+        doAssert d.setTreatPartIfOlder(ch, id, tpKind, some("later"), 121)
+      doAssert d.contentsById([id])[0].treat.get.kind == some("later")
+      # one part changed by the user does not stop an older value of another part
+      var other: ContentId
+      d.writing ch:
+        other = d.upsertContent(ch, 31, 3, none(uint64), 0, 100)
+        discard d.setTreatPart(ch, other, tpGrouping, some("flag"), 210)
+        doAssert d.setTreatPartIfOlder(ch, other, tpKind, some("shot"), 200)
+      let row = d.contentsById([other])[0].treat.get
+      doAssert row.kind == some("shot") and row.grouping == some("flag") and
+        row.kindAt == 200 and row.groupingAt == 210 and row.changedAt == 210
+      # a cleared treat does not keep a content from being bare
+      var bare: ContentId
+      d.writing ch:
+        bare = d.upsertContent(ch, 32, 3, none(uint64), 0, 100)
+        discard d.setTreatPart(ch, bare, tpKind, some("x"), 5)
+        discard d.setTreatPart(ch, bare, tpKind, none(string), 6)
+      let withTreat = d.counts.withTreat
+      doAssert withTreat == 2, "the cleared row is not a treat: " & $withTreat
+      doAssert bare in d.compactionPlan(0, []).mapIt(it.id)
+      d.writing ch:
+        doAssert d.removeBare(ch, [id, other]) == 1
+      doAssert d.contentsById([bare]).len == 0
+      # equal times: the stored sighting stays
+      d.writing ch:
+        discard d.upsertSighting(ch, other, "/t", "first", 1, 500)
+        doAssert not d.upsertSightingIfNewer(ch, other, "/t", "second", 2, 500)
+      doAssert d.sightingsOf(other)[0].name == "first"
 
     block timing:
       let d = newDb(dir, "big.vsdb")

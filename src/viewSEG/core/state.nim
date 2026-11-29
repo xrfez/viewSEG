@@ -15524,6 +15524,9 @@ proc drainInbox*(state: var AppState): bool =
     of mkMemoryLooked: state.takeLooked(move m)
     of mkMemoryMerged: state.takeMerged(move m)
     of mkSaved: state.takeSaved(m)
+    of mkRecordsState, mkRecordsLookedUp, mkRecordsWritten, mkRecordsChanged, mkRecordsPage,
+        mkRecordsPlan, mkRecordsDone:
+      discard # the program starts no store thread yet, so none of these arrives
     of mkEditsList: state.takeEditsList(move m)
     of mkEditsRead: state.takeImported(move m)
     of mkLayout:
