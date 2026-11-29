@@ -273,29 +273,28 @@ proc replaceFile(w: var Writer; t: Task): bool {.discardable.} =
   defer: fs.unlock(lock)
   if t.merging and not w.mergeOthers(t, removing = false): return
   result = true
-  let tmp = t.path & "." & $getCurrentProcessId() & ".tmp"
+  var tmp = "" # the temporary file this call made, once it has
   try:
     fs.createDir(t.path.parentDir)
     var f: File
-    if not fs.open(f, tmp, fmWrite):
-      raise newException(IOError, "it cannot be created")
+    tmp = fs.createTemporary(f, t.path)
+    var opened = true
     try:
       f.write t.body
-      f.flushFile()
-      syncToDisk(f)
+      fs.syncChecked(f, tmp)
+      opened = false # closed by the next call, whatever it says
+      fs.closeChecked(f, tmp)
     finally:
-      f.close()
+      if opened: f.close()
     fs.moveFile(tmp, t.path)
+    tmp = "" # in place: no longer ours to remove
     if t.render: # what this thread wrote last, merged or not: never another program's
       w.written[t.path] = (stampOf(t.path), t.memory.edits, t.memory.treat)
     if t.done.len > 0: w.say(sevInfo, if t.fresh: t.done & t.path & "." else: t.done)
   except IOError, OSError:
     result = false
     let why = getCurrentExceptionMsg()
-    try:
-      fs.removeFile(tmp)
-    except OSError, IOError:
-      discard
+    if tmp.len > 0: discard fs.tryRemoveFile(tmp)
     var msg = "Could not save " & t.what & " in " & t.path & ": " & why
     if t.failNote.len > 0:
       msg.add " "
@@ -429,12 +428,16 @@ proc treatFor(w: var Writer; t: Task) =
 
 func isLeftover*(name: string): bool =
   ## Whether `name` is a temporary file a write of a document of the store
-  ## makes: `<document>.<process id>.tmp`.
+  ## makes: `<document>.<process id>.tmp`, or `<document>.<process id>.<n>.tmp`
+  ## when the first name was taken (`fs.createTemporary`).
   if not name.endsWith(".tmp"): return false
-  let stem = name[0 ..< name.len - 4]
-  let dot = stem.rfind('.')
-  dot > 0 and dot < stem.high and stem[dot + 1 .. ^1].allCharsInSet(Digits) and
-    isStoreName(stem[0 ..< dot])
+  var stem = name[0 ..< name.len - 4]
+  for round in 0 .. 1: # the number, then the process id
+    let dot = stem.rfind('.')
+    if dot <= 0 or dot == stem.high or not stem[dot + 1 .. ^1].allCharsInSet(Digits): return false
+    stem = stem[0 ..< dot]
+    if isStoreName(stem): return true
+  false
 
 proc sweepDir(w: var Writer; t: Task) =
   var removed = 0

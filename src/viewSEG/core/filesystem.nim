@@ -409,35 +409,59 @@ when defined(windows):
   proc c_commit(fd: cint): cint {.importc: "_commit", header: "<io.h>".}
   proc c_fileno(f: File): cint {.importc: "_fileno", header: "<stdio.h>".}
 
-proc syncToDisk*(f: File) =
-  ## Asks the OS to put what was written to `f` on the disk (`fsync` on POSIX,
-  ## `_commit` on Windows), so a rename that follows never puts a cut-short
-  ## file in place.
-  when defined(windows):
-    discard c_commit(c_fileno(f))
-  else:
-    discard posix.fsync(getFileHandle(f))
+proc notTaken(path: string): string =
+  ## "the disk did not take <path>: <what the system said>"; call it right after
+  ## the failing call, so that nothing has changed the error code.
+  let err = osLastError()
+  result = "the disk did not take " & path
+  if err.int32 != 0: result.add ": " & osErrorMsg(err)
+
+# defined further down, with the C calls they use
+proc syncChecked*(_: FileSystem; f: File; path: string) {.raises: [IOError], gcsafe.}
+proc closeChecked*(_: FileSystem; f: File; path: string) {.raises: [IOError], gcsafe.}
+proc createNew*(_: FileSystem; f: var File; path: string; readWrite = false): bool {.
+    raises: [OSError, IOError], gcsafe.}
+
+proc createTemporary*(_: FileSystem; f: var File; dest: string): string {.raises: [IOError].} =
+  ## Makes and opens (for writing) a new temporary file beside `dest`, named
+  ## `<dest>.<process id>.tmp`, or with `.1` to `.9` before `.tmp` when that name
+  ## is taken (a file a crash left, a link someone put there): a name already in
+  ## use is never opened, followed or replaced. Returns its name; raises
+  ## `IOError` when `dest` is a database file or no name is free.
+  refuse(dest)
+  let base = dest & "." & $getCurrentProcessId()
+  for n in 0 .. 9:
+    let name = base & (if n == 0: "" else: "." & $n) & ".tmp"
+    try:
+      if fs.createNew(f, name): return name
+    except OSError as e:
+      raise newException(IOError, "cannot write " & dest & ": " & e.msg)
+  raise newException(IOError, "cannot write " & dest & ": no free name for a temporary file")
 
 proc writeTextAtomic*(_: FileSystem; path, text: string) {.raises: [IOError, OSError, Exception].} =
-  ## `text` written to `path` through a temporary file beside it, flushed and
-  ## synced to the disk, then moved over `path`: a reader sees the old file or
-  ## the whole new one. A failure leaves no temporary file behind.
-  refuse(path)
-  let tmp = path & "." & $getCurrentProcessId() & ".tmp"
+  ## `text` written to `path` through a temporary file beside it (made new, see
+  ## `createTemporary`), flushed, synced to the disk and closed, then moved over
+  ## `path`: a reader sees the old file or the whole new one. When any of those
+  ## steps fails (a full disk, a reached quota, a drive that dropped) `path` is
+  ## left as it was, the temporary file this call made is removed, and `IOError`
+  ## reads "cannot write <path>: <cause>".
   var f: File
-  if not fs.open(f, tmp, fmWrite): raise newException(IOError, "cannot write " & tmp)
+  let tmp = fs.createTemporary(f, path)
+  var opened = true
   var done = false
   try:
     try:
       if text.len > 0 and fs.writeBuffer(f, tmp, unsafeAddr text[0], text.len) != text.len:
-        raise newException(IOError, "the disk did not take " & tmp)
-      flushFile(f)
-      syncToDisk(f)
-    finally:
-      close(f)
+        raise newException(IOError, notTaken(tmp))
+      fs.syncChecked(f, tmp)
+      opened = false # closed by the next call, whatever it says
+      fs.closeChecked(f, tmp)
+    except IOError as e:
+      raise newException(IOError, "cannot write " & path & ": " & e.msg)
     fs.moveFile(tmp, path)
-    done = true
+    done = true # (in place: nothing of ours left to remove)
   finally:
+    if opened: close(f)
     if not done: discard fs.tryRemoveFile(tmp)
 
 proc setLastModificationTime*(_: FileSystem; path: string; t: Time) {.raises: [OSError].} =
@@ -792,7 +816,7 @@ proc flushChecked*(_: FileSystem; f: File; path: string) {.raises: [IOError].} =
   except OSError as e:
     raise newException(IOError, e.msg)
   if c_fflush(f) != 0 or c_ferror(f) != 0:
-    raise newException(IOError, "the disk did not take " & path)
+    raise newException(IOError, notTaken(path)) # (errno is read first)
 
 proc syncChecked*(_: FileSystem; f: File; path: string) {.raises: [IOError].} =
   ## `flushChecked`, then asks the OS to put the file on the disk (`fsync`,
@@ -802,14 +826,14 @@ proc syncChecked*(_: FileSystem; f: File; path: string) {.raises: [IOError].} =
     let failed = c_commit(c_fileno(f)) != 0
   else:
     let failed = posix.fsync(getFileHandle(f)) != 0
-  if failed: raise newException(IOError, "the disk did not take " & path)
+  if failed: raise newException(IOError, notTaken(path))
 
 proc closeChecked*(_: FileSystem; f: File; path: string) {.raises: [IOError].} =
   ## Closes `f`, and raises `IOError` when the close reports an error (the
   ## last buffered bytes did not reach the file). `f` is closed either way:
   ## never close it again.
   if c_fclose(f) != 0:
-    raise newException(IOError, "the disk did not take " & path)
+    raise newException(IOError, notTaken(path))
 
 proc createNew*(_: FileSystem; f: var File; path: string; readWrite = false): bool {.
     raises: [OSError, IOError].} =

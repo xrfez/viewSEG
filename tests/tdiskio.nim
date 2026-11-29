@@ -10,7 +10,12 @@
 ## session log, one line each, the entries logged before `logTo` first,
 ## prunes the old session logs, and writes the last entries at shutdown.
 ##
-## Seen to fail: with `logTo` starting at the newest serial instead of the
+## A write whose flush fails (`syncFails`) leaves the old document and no
+## temporary file, is said, and the thread goes on.
+##
+## Seen to fail: with the results of the flush, the sync and the close thrown
+## away in the disk thread's write, `syncFails` found the old document replaced
+## (the hook was not even reached); with `logTo` starting at the newest serial instead of the
 ## first kept entry, `sessionLog` lost the entry logged before it; with
 ## `shutdown` not calling `persist`, `lastWords` found no session log at
 ## all; with `appendTo` trying a failed file again, `unwritable` got 4
@@ -47,6 +52,14 @@ proc warnings(box: Inbox): seq[string] =
   for m in mail:
     if m.kind == mkLog and m.entry.severity == sevWarning: result.add m.entry.text
 
+var syncArmed = false
+
+proc failFlushOnce(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+  {.cast(gcsafe).}:
+    if syncArmed and op == foWrite and path.endsWith(".tmp"):
+      syncArmed = false
+      raise newException(OSError, "drive gone (simulated)")
+
 proc main*() =
 
   let tmp = getTempDir() / ("viewseg_tdiskio_" & $getCurrentProcessId())
@@ -66,6 +79,61 @@ proc main*() =
     for kind, f in walkDir(tmp / "a"):
       doAssert not f.endsWith(".tmp"), "a temporary file was left: " & f
     doAssert box.warnings.len == 0
+
+  block syncFails:
+    # a temporary file the drive does not take (the flush before the sync fails): the old
+    # document stays whole, no temporary file is left, the failure is said, the thread goes on
+    let box = initInbox()
+    var d = newDiskIo(box.poster)
+    let path = tmp / "sync" / "doc.nif"
+    d.replace(path, "good\n", "the document")
+    d.flush()
+    syncArmed = true
+    setFsHook(failFlushOnce)
+    d.replace(path, "never lands\n", "the document")
+    d.flush()
+    setFsHook(nil)
+    doAssert not syncArmed, "the hook never fired"
+    doAssert readFile(path) == "good\n", "the old document was replaced"
+    for kind, f in walkDir(tmp / "sync"):
+      doAssert not f.endsWith(".tmp"), "a temporary file was left: " & f
+    let said = box.warnings
+    doAssert said.len == 1 and said[0].startsWith("Could not save the document in " & path &
+      ": ") and "drive gone" in said[0], $said
+    d.replace(path, "after\n", "the document")
+    d.flush()
+    doAssert readFile(path) == "after\n", "the thread did not go on"
+    d.stop()
+
+  block temporaryNameTaken:
+    # a link or a file someone else left at the temporary's name is neither followed, nor
+    # truncated, nor removed; the write goes through the next name
+    let box = initInbox()
+    var d = newDiskIo(box.poster)
+    createDir(tmp / "taken")
+    let path = tmp / "taken" / "doc.nif"
+    let name = path & "." & $getCurrentProcessId() & ".tmp"
+    writeFile(path, "good\n")
+    writeFile(tmp / "taken" / "other", "someone else's")
+    var linked = false
+    when not defined(windows):
+      createSymlink(tmp / "taken" / "victim", name)
+      writeFile(tmp / "taken" / "victim", "victim bytes")
+      linked = true
+    if not linked: writeFile(name, "someone else's")
+    d.replace(path, "after\n", "the document")
+    d.flush()
+    doAssert readFile(path) == "after\n" and not symlinkExists(path)
+    if linked:
+      doAssert readFile(tmp / "taken" / "victim") == "victim bytes", "a link was followed"
+      doAssert symlinkExists(name), "a link was removed"
+    else:
+      doAssert readFile(name) == "someone else's"
+    doAssert box.warnings.len == 0
+    d.stop()
+    let doc = docName(FileIdentity(size: 10, quick: 7), 1)
+    doAssert isLeftover(doc & ".123.tmp") and isLeftover(doc & ".123.4.tmp")
+    doAssert not isLeftover(doc & ".x.tmp") and not isLeftover("other.123.4.tmp")
 
   block moveTreatNeedsTheFirstWrite:
     # a choice moved from one document to another leaves the first only once the second holds
