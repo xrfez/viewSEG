@@ -3,7 +3,7 @@
 ## and a full table that is not reset, the KwKwK case, a code beyond the table,
 ## a stream with no ClearCode first, the old form refused, truncation at every
 ## byte, output too long and too short; PackBits literals, repeats, the -128
-## no-op, a run past the input or the output; predictor 2 on 1 to 4 samples and
+## no-op, a run past the input or the output; predictor 2 on 1 to 5 samples and
 ## a row one pixel wide.
 ##
 ## Seen to fail: with the early change taken out of `lzwDecode` (width
@@ -153,7 +153,7 @@ proc main*() =
     for n in [0, 1, 500, 999]:
       var dst = newSeq[byte](n)
       doAssert lzwDecode(s, dst, w) == coTooLong, $n
-      doAssert w <= n and dst[0 ..< w] == data[0 ..< w]
+      doAssert w == n and dst == data[0 ..< n]
     var big = newSeq[byte](1001)
     doAssert lzwDecode(s, big, w) == coTooShort and w == 1000
     var huge = newSeq[byte](100000)
@@ -161,7 +161,7 @@ proc main*() =
     # a bomb: many long strings into a small buffer stops at the buffer
     let zeros = newSeq[byte](1_000_000)
     var small = newSeq[byte](1000)
-    doAssert lzwDecode(lzwEncode(zeros), small, w) == coTooLong and w <= 1000
+    doAssert lzwDecode(lzwEncode(zeros), small, w) == coTooLong and w == 1000
     # after a full buffer only EndOfInformation or the end may follow
     var exact = newSeq[byte](3)
     doAssert lzwDecode(lzwPack([256, 1, 2, 3, 257]), exact, w) == coOk
@@ -219,11 +219,14 @@ proc main*() =
     var dst = newSeq[byte](20)
     # a literal of 5 with 3 bytes left
     doAssert packBitsDecode([byte 4, 1, 2, 3], dst, w) == coMalformed and w == 0
+    doAssert packBitsDecode([byte 3, 1, 2, 3], dst, w) == coMalformed and w == 0
     # a repeat with no byte to repeat
     doAssert packBitsDecode([byte 0, 1, 0xFE], dst, w) == coMalformed and w == 1
     # a run past the output
     var small = newSeq[byte](5)
-    doAssert packBitsDecode([byte 0xF0, 3], small, w) == coTooLong and w == 0
+    doAssert packBitsDecode([byte 0xF0, 3], small, w) == coTooLong and w == 5
+    doAssert small == @[byte 3, 3, 3, 3, 3]
+    doAssert packBitsDecode([byte 0xFB, 3], small, w) == coTooLong and w == 5
     doAssert packBitsDecode([byte 1, 1, 2, 0xFE, 3], small, w) == coOk
     doAssert packBitsDecode([byte 4, 1, 2, 3, 4, 5, 0, 9], small, w) == coTooLong and w == 5
     doAssert packBitsDecode([byte 3, 1, 2, 3, 4], small, w) == coTooShort and w == 4
@@ -232,10 +235,10 @@ proc main*() =
     for i in 0 ..< 8000:
       bomb.add [byte 0x81, 0]
     var ten = newSeq[byte](10)
-    doAssert packBitsDecode(bomb, ten, w) == coTooLong and w <= 10
+    doAssert packBitsDecode(bomb, ten, w) == coTooLong and w == 10
 
   block predictor_2:
-    for samples in 1 .. 4:
+    for samples in 1 .. 5:
       for width in [1, 2, 3, 17]:
         let rows = 3
         let orig = noise(rows * width * samples, uint32(samples * 31 + width))
@@ -263,7 +266,7 @@ proc main*() =
     var b = @[byte 1, 2, 3, 4, 5]
     doAssert undoPredictor2(b, 2, 2) == coMalformed
     doAssert undoPredictor2(b, 5, 0) == coMalformed
-    doAssert undoPredictor2(b, 1, 5) == coMalformed
+    doAssert undoPredictor2(b, 1, 17) == coMalformed
     doAssert undoPredictor2(b, 0, 1) == coMalformed
     doAssert undoPredictor2(b, high(int), 4) == coMalformed
     doAssert b == @[byte 1, 2, 3, 4, 5], "a refusal leaves the bytes alone"

@@ -28,6 +28,7 @@ const
   LzwEnd = 257
   LzwFirst = 258
   LzwTableSize = 4096
+  MaxPredictorSamples = 16
 
 proc lzwDecode*(src: openArray[byte], dst: var openArray[byte],
     written: var int): CodecOutcome =
@@ -35,7 +36,9 @@ proc lzwDecode*(src: openArray[byte], dst: var openArray[byte],
   ## put in `dst`, whatever the outcome. The stream must start with a
   ## ClearCode; it ends at EndOfInformation, or with the end of `src` once
   ## `dst` is full. Bytes after EndOfInformation are ignored. A data code
-  ## once `dst` is full gives `coTooLong`; a stream that ends with `dst` not
+  ## once `dst` is full gives `coTooLong`, with `dst` filled to its end by the
+  ## part of the last string that fits (`written == dst.len`: a caller may
+  ## accept such a padded last block); a stream that ends with `dst` not
   ## full gives `coTooShort`; a code beyond the table, or a first code that
   ## is not ClearCode, gives `coMalformed`.
   written = 0
@@ -91,15 +94,16 @@ proc lzwDecode*(src: openArray[byte], dst: var openArray[byte],
         inc next
         added = true
       let n = int(length[code])
-      if n > dst.len - pos:
-        written = pos
-        return coTooLong
       var c = code
       var j = pos + n - 1
       while j >= pos:
-        dst[j] = suffix[c]
+        if j < dst.len:
+          dst[j] = suffix[c]
         c = int(prefix[c])
         dec j
+      if n > dst.len - pos:
+        written = dst.len
+        return coTooLong
       if old >= 0 and not added and next < LzwTableSize:
         prefix[next] = uint16(old)
         suffix[next] = first[code]
@@ -119,7 +123,8 @@ proc packBitsDecode*(src: openArray[byte], dst: var openArray[byte],
   ## Decodes PackBits `src` into `dst`. A count n of 0..127 copies the next
   ## n + 1 bytes, -127..-1 repeats the next byte 1 - n times, -128 does
   ## nothing. A run that reads past `src` gives `coMalformed`; one that
-  ## writes past `dst` gives `coTooLong`; `src` ending with `dst` not full
+  ## writes past `dst` gives `coTooLong`, `dst` then filled to its end by the
+  ## part of the run that fits (`written == dst.len`); `src` ending with `dst` not full
   ## gives `coTooShort`. `written` is the count of bytes put in `dst`.
   written = 0
   var
@@ -134,26 +139,28 @@ proc packBitsDecode*(src: openArray[byte], dst: var openArray[byte],
       if count > src.len - ip:
         result = coMalformed
         break
-      if count > dst.len - pos:
-        result = coTooLong
-        break
-      for k in 0 ..< count:
+      let fit = min(count, dst.len - pos)
+      for k in 0 ..< fit:
         dst[pos + k] = src[ip + k]
       ip += count
-      pos += count
+      pos += fit
+      if fit < count:
+        result = coTooLong
+        break
     elif n != -128:
       let count = 1 - n
       if ip >= src.len:
         result = coMalformed
         break
-      if count > dst.len - pos:
-        result = coTooLong
-        break
       let v = src[ip]
       inc ip
-      for k in 0 ..< count:
+      let fit = min(count, dst.len - pos)
+      for k in 0 ..< fit:
         dst[pos + k] = v
-      pos += count
+      pos += fit
+      if fit < count:
+        result = coTooLong
+        break
   written = pos
   if result == coOk and pos != dst.len:
     result = coTooShort
@@ -162,16 +169,22 @@ proc undoPredictor2*(buf: var openArray[byte], width, samples: int): CodecOutcom
   ## Undoes horizontal differencing (TIFF predictor 2) in place on 8-bit
   ## samples, row by row: each sample, but the first pixel's, becomes the sum
   ## (modulo 256) of itself and the same channel of the pixel before.
-  ## `width` is the row's pixels, `samples` 1 to 4 per pixel; `buf` holds
-  ## whole rows. Anything else gives `coMalformed` and leaves `buf` alone.
-  if samples < 1 or samples > 4 or width < 1 or width > high(int) div samples:
+  ## `width` is the row's pixels, `samples` 1 to 16 per pixel; `buf` holds
+  ## whole rows. Anything else (`samples` outside 1 to 16 included) gives `coMalformed` and leaves `buf` alone.
+  if samples < 1 or samples > MaxPredictorSamples or width < 1 or width > high(int) div samples:
     return coMalformed
   let rowBytes = width * samples
   if buf.len mod rowBytes != 0:
     return coMalformed
   var r = 0
   while r < buf.len:
-    for i in r + samples ..< r + rowBytes:
-      buf[i] += buf[i - samples]
+    if samples == 1:
+      var acc = 0'u8
+      for i in r ..< r + rowBytes:
+        acc += buf[i]
+        buf[i] = acc
+    else:
+      for i in r + samples ..< r + rowBytes:
+        buf[i] += buf[i - samples]
     r += rowBytes
   result = coOk
