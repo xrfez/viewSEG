@@ -32,7 +32,9 @@
 ##   data shown when Fixed is chosen;
 ## - Normalized: each trace (`perTrace`, on the CPU) or the whole gather
 ##   (`perPanel`, by the scale alone) brought to the same level, its RMS,
-##   peak or clip percentile, which is drawn full black;
+##   peak or clip percentile, which is drawn full black; each trace can take its
+##   level over a window around its expected first break instead (`normAround`,
+##   `core/breaknorm`), which the reader does after the whole-trace scale;
 ## - Float: the clip percentile of the data in view, recomputed whenever the
 ##   view changes (`viewLevel`).
 ##
@@ -62,11 +64,18 @@ import parseSEG
 import processSEG/pipeline
 import processSEG/gain/[curves, gain]
 import processSEG/vibroseis/sweep
-import breakmodel, colourmaps, components, geometry, orientation, processing, session, viewport, zoom
+import breakmodel, breaknorm, colourmaps, components, geometry, orientation, processing, session,
+    viewport, zoom
 
-export breakmodel, pipeline.Pipeline, pipeline.len, sweep.SweepSpec, viewport, orientation,
-    processing,
+export breakmodel, breaknorm.AroundInfo, breaknorm.AroundMode, breaknorm.wholeCount,
+    breaknorm.effective, pipeline.Pipeline,
+    pipeline.len, sweep.SweepSpec, viewport, orientation, processing,
   GatherKind, NormScope, NormStat, ColourMap
+
+const
+  DefaultAroundBeforeMs* = 20.0 ## the window around the expected first break: time before it
+  DefaultAroundAfterMs* = 40.0  ## and after it
+  MaxAroundMs* = 20_000.0       ## each side of that window, at most
 
 type
   PanelId* = distinct int
@@ -186,6 +195,13 @@ type
       ## a wiggle's largest swing, in trace spacings (1 reaches the next
       ## trace's baseline): the reference amplitude swings this far, and
       ## nothing further
+    normAround*: bool
+      ## Normalized, each trace: the level is taken over a window around the expected first
+      ## break (`normBeforeMs`, `normAfterMs`) instead of the whole trace (`core/breaknorm`)
+    normBeforeMs*: float64 = DefaultAroundBeforeMs
+      ## that window's time before the expected first break
+    normAfterMs*: float64 = DefaultAroundAfterMs
+      ## and its time after it
     orientation*: Orientation = orTimeDown
       ## which way the plot is turned (`core/orientation`): the panel's
       ## layer 0 decides for the whole plot
@@ -330,6 +346,9 @@ type
     look*: set[LookField]
       ## the display settings a signature file's first look set on layer 0 and the
       ## user has not changed since: never remembered as the user's, put back on leaving
+    around*: AroundInfo
+      ## what the scope "each trace, around the first break" does for the record shown
+      ## (`core/breaknorm`), kept by the state; only read when the display asks for it
     requestGen*: uint64 ## bumped whenever the panel needs new data; tiles carry it
     sourceGen*: uint64 ## `requestGen` when layer 0's source last changed; layouts carry it
     layout*: PanelLayout ## layer 0's traces, from the reader; `traces` 0 until it says
@@ -665,6 +684,11 @@ func cpuGain(d: DisplaySettings; kind: GatherKind): DisplayGain =
   of dgNormalized: (if d.normScope == perTrace: dgNormalized else: dgNone)
   of dgAuto, dgNone, dgFixed, dgFloat: dgNone
 
+func normalizesAround*(d: DisplaySettings; kind: GatherKind): bool =
+  ## Whether `d` shows a gather of `kind` with each trace normalised on a window around its
+  ## expected first break (`core/breaknorm`), when a model is there to place it.
+  d.normAround and d.cpuGain(kind) == dgNormalized
+
 proc timeGainCurve*(d: DisplaySettings): GainCurve =
   ## The Exponential gain of `d` as processSEG's gain curve: `dbPerS` dB per
   ## second (`exponentialGain`) or the power of time (`powerGain`), rising
@@ -718,7 +742,9 @@ func sameProcessing*(a, b: DisplaySettings; kind: GatherKind): bool =
   if result:
     case g
     of dgAgc: result = a.agcWindowMs == b.agcWindowMs
-    of dgNormalized: result = a.normStat == b.normStat
+    of dgNormalized:
+      result = a.normStat == b.normStat and a.normAround == b.normAround and
+        (not a.normAround or (a.normBeforeMs == b.normBeforeMs and a.normAfterMs == b.normAfterMs))
     of dgExponential:
       result = a.timeGain == b.timeGain and a.untilMs == b.untilMs and
         (if a.timeGain == tgDbPerSecond: a.dbPerS == b.dbPerS else: a.power == b.power)
@@ -787,6 +813,8 @@ func bounded*(d: DisplaySettings): DisplaySettings =
   result.dbPerS = within(d.dbPerS, -MaxDbPerS, MaxDbPerS, defaults.dbPerS)
   result.power = within(d.power, -MaxPower, MaxPower, defaults.power)
   result.untilMs = within(d.untilMs, MinUntilMs, MaxUntilMs, defaults.untilMs)
+  result.normBeforeMs = within(d.normBeforeMs, 0.0, MaxAroundMs, defaults.normBeforeMs)
+  result.normAfterMs = within(d.normAfterMs, 0.0, MaxAroundMs, defaults.normAfterMs)
   result.clipPercentile = within(d.clipPercentile, MinClipPercentile, 100.0,
     defaults.clipPercentile)
   result.breakModel = d.breakModel.bounded

@@ -62,6 +62,9 @@ type
     filtered*: int
       ## the traces its reader passed to the filters (`ProcessPool.apply`):
       ## those of its request, or none without filters
+    windowed*, windowless*: int
+      ## rows given a window around the first break, and those of them whose level was zero
+      ## (scaled on the whole trace)
     raw*: seq[float32]
       ## when asked for (`ReaderRequest.raw`): the samples as the file has
       ## them, before polarity, edits, processing and gain, cut and
