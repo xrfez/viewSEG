@@ -92,7 +92,7 @@
 import std/[algorithm, math, options, os, strutils, tables]
 import imguin/cimgui
 from parseSEG import TraceKeys
-import ../../core/[components, editmarks, explain, geometry, openchoice, state, wiggle]
+import ../../core/[components, editmarks, explain, geometry, openchoice, receivergather, state, wiggle]
 import ../../gpu/[plotimage, textures]
 import ../../view/[areabands, breakbars, displayheader, maplayers, plotink, strip, theme, timeaxis,
   vendorfieldmenu]
@@ -1919,7 +1919,8 @@ func receiverGatherCommand(st: AppState; under: int; keys: Option[TraceKeys]): C
   if keys.isSome:
     result.gatherLine = keys.get.rcvLine
     result.gatherPoint = keys.get.rcvPoint
-    result.gatherComponent = int(componentOf(keys.get))
+    result.gatherComponent = int(keys.get.component)
+    result.gatherSensor = sensorOf(keys.get)
 
 proc drawTraceMenu(tp: var TracePanelUi; st: AppState; k: int; marks: var Marks;
     res: var PanelOutput) =

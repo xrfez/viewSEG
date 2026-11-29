@@ -27,32 +27,35 @@
 ##
 ## - SEG-Y and SEG-D files of the vibroseis sample listed together give the traces of both
 ##   formats at a station, asked from a trace of either (the SEG-Y code 12 and the SEG-D
-##   sensor type 2 are one sensor, and the sentence says so); a trace that states no component
-##   is taken when one is asked for, and a file at the station with another component is named.
+##   sensor type 2 are one sensor, and the sentence says so). Across formats only a known,
+##   equal kind of sensor pairs: a hydrophone asked takes no SEG-D vertical, a SEG-D Rev 3
+##   group index is never taken for a sensor, a trace that states no component is taken only
+##   for "any component", and each file at the station that is not taken is named with why.
 ##
 ## - A project survey being updated while one is loaded refuses the command with its own
 ##   sentence; a survey that failed to load gets the same note as one never loaded.
 ##
-## Seen to fail: with the sensor numbers of the two formats not tied, the SEG-Y trace's gather
+## Seen to fail: with a SEG-D group index 2 paired with a SEG-Y vertical, "sensorPairing" took the
+## inline trace in; with the sensor numbers of the two formats not tied, the SEG-Y trace's gather
 ## held 6 SEG-Y traces and no SEG-D one ("6 files have no trace at the station"); with the
-## project-survey update not told apart, "surveyUpdating" found the loading sentence; with the refusal on `projectSurveyLoading` back, a cancelled project survey load
-## refused the gather for good; with the window test taken out, "b-far.sgy" came as a trace of zeros; with the
-## refusal in `editTraces` taken out, "an edit is refused" failed on
-## the first edit; with the sort by record time left out, trace 0 was the first file's, not
-## the earliest shot's; with the listed files back in the job's reads, "stepAway" ended with
-## a cancelled gather; with the shift taken out, "a later start was not shifted"; with no
-## survey given, no trace was found; with the look for files listed twice taken out, 3
-## traces came, not 2; with the reopen refusal taken out, "a reopen was not refused"; with
-## the join queues' skip of a gather taken out, "a move changed the gather"; with every
-## interval accepted, the first file's interval set the gather's and the run overflowed;
-## with the stop flag not set, 150 files were touched; with the single-trace check taken out,
-## no file said "over the memory limit"; with the kills ignored, 5 traces came; with the
-## "closed" line taken out, none was said; with the exact component only, "any component"
+## project-survey update not told apart, "surveyUpdating" found the loading sentence; with the
+## refusal on `projectSurveyLoading` back, a cancelled project survey load refused the gather for
+## good; with the window test taken out, "b-far.sgy" came as a trace of zeros; with the refusal in
+## `editTraces` taken out, "an edit is refused" failed on the first edit; with the sort by record
+## time left out, trace 0 was the first file's, not the earliest shot's; with the listed files
+## back in the job's reads, "stepAway" ended with a cancelled gather; with the shift taken out, "a
+## later start was not shifted"; with no survey given, no trace was found; with the look for files
+## listed twice taken out, 3 traces came, not 2; with the reopen refusal taken out, "a reopen was
+## not refused"; with the join queues' skip of a gather taken out, "a move changed the gather";
+## with every interval accepted, the first file's interval set the gather's and the run
+## overflowed; with the stop flag not set, 150 files were touched; with the single-trace check
+## taken out, no file said "over the memory limit"; with the kills ignored, 5 traces came; with
+## the "closed" line taken out, none was said; with the exact component only, "any component"
 ## found none; with the loading check taken out, the gather ran with the survey loading.
 
 import std/[atomics, locks, os, sequtils, sets, strutils]
 import parseSEG
-import viewSEG/core/[edits, filesystem, jobs, receivergather, session, state, stationmoves]
+import viewSEG/core/[components, edits, filesystem, jobs, receivergather, session, state, stationmoves]
 import utils/[fixtures, waiting]
 
 const
@@ -96,7 +99,7 @@ proc countOpens(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
         touched.incl path
 
 proc shotFile(path: string; record: int64; time: float64; intervalUs = 2000.0;
-    samples = Samples; t0Ms = 0.0; rev1 = false) =
+    samples = Samples; t0Ms = 0.0; rev1 = false; code = 0) =
   ## A record of 30 channels; the sample `i` of channel `ch` is its own number.
   var opts = SegyOutputOptions(traceSorting: 1, measurementSystem: 1)
   if rev1: opts.revision = SegyRevision(major: 1, minor: 0)
@@ -108,24 +111,32 @@ proc shotFile(path: string; record: int64; time: float64; intervalUs = 2000.0;
     k.srcPoint = 1000.0 + float64(record) # the X record's source
     k.time = time
     k.t0Ms = t0Ms
+    k.traceCode = int16(code)
     (k.intervalUs, k.status) = (intervalUs, tsLive)
     var buf = newSeq[float32](samples)
     for i in 0 ..< samples: buf[i] = float32(int(record) * 1000 + ch * 10) + float32(i) * 0.37'f32
     w.writeTrace(k, buf)
   doAssert w.close().len == 0, "shot file was not written: " & path
 
+proc sensorsFile(path: string; record: float64; specs: openArray[(int, int)]) =
+  ## A SEG-D Rev 3 file at receiver 100/105 with one trace per `(group index, sensor type)`;
+  ## the sample `i` of a trace is its group index times 100 plus 9000 plus `i`.
+  var w = openSeismicWriter(path, SegdOutputOptions(sampleIntervalUs: 2000, numSamples: Samples))
+  for n, (group, sensor) in specs:
+    var k = initTraceKeys()
+    k.status = tsLive
+    (k.record, k.channel, k.component) = (record, float64(n + 1), uint8(group))
+    k.sensorType = uint8(sensor)
+    (k.rcvLine, k.rcvPoint, k.intervalUs, k.time) = (100.0, 105.0, 2000.0, Time0 + 600)
+    (k.srcLine, k.srcPoint) = (1.0, 1099.0)
+    var buf = newSeq[float32](Samples)
+    for i in 0 ..< Samples: buf[i] = 9000'f32 + float32(group * 100 + i)
+    w.writeTrace(k, buf)
+  doAssert w.close().len == 0, "sensors file was not written: " & path
+
 proc componentFile(path: string; component: int) =
   ## A SEG-D file of one trace: receiver 100/105, record 99, the given component.
-  var w = openSeismicWriter(path, SegdOutputOptions(sampleIntervalUs: 2000, numSamples: Samples))
-  var k = initTraceKeys()
-  k.status = tsLive
-  (k.record, k.channel, k.component) = (99.0, 1.0, uint8(component))
-  (k.rcvLine, k.rcvPoint, k.intervalUs, k.time) = (100.0, 105.0, 2000.0, Time0 + 600)
-  (k.srcLine, k.srcPoint) = (1.0, 1099.0)
-  var buf = newSeq[float32](Samples)
-  for i in 0 ..< Samples: buf[i] = 9000'f32 + float32(i)
-  w.writeTrace(k, buf)
-  doAssert w.close().len == 0, "component file was not written: " & path
+  sensorsFile(path, 99.0, [(component, 0)])
 
 proc zeroInterval(path: string) =
   ## Writes 0 into the file's sample interval fields (the writer refuses to), binary header
@@ -177,9 +188,22 @@ proc lastSaid(st: AppState): string =
     if t.startsWith("Gathered") or t.startsWith("No listed file") or "gather" in t:
       return t
 
-proc ask(st: var AppState; line = Station.line; point = Station.point; component = 0) =
+proc ask(st: var AppState; line = Station.line; point = Station.point; component = 0;
+    sensor = TraceSensor()) =
   st.apply Command(kind: ckReceiverGather, gatherLine: line, gatherPoint: point,
-    gatherComponent: component)
+    gatherComponent: component, gatherSensor: sensor)
+
+proc gatherOf(st: var AppState; dir, shown: string; component: int; sensor: TraceSensor): string =
+  ## Lists `dir`, shows `shown` and asks for station `Station`; the sentence the job says.
+  st.apply Command(kind: ckBrowse, paths: @[dir])
+  doAssert st.settle(not st.fileList.scanning and st.fileList.folder == dir)
+  st.apply Command(kind: ckShowFile, panel: MainPanel, path: shown)
+  doAssert st.settle(st.sessions.len == 1 and not st.sessions[0].gathered)
+  let said = st.sayings("receiver station 100/105")
+  st.ask(component = component, sensor = sensor)
+  doAssert st.settle(st.jobs.active.len == 0 and st.sayings("receiver station 100/105") > said),
+    "no sentence came"
+  result = st.lastSaid
 
 proc main*() =
   mainThread = getThreadId()
@@ -437,17 +461,57 @@ proc main*() =
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: d2 / "a.sgy")
       doAssert st.settle(st.sessions.len == 1 and not st.sessions[0].gathered)
       st.ask(component = 7)
-      doAssert st.settle(st.jobs.active.len == 0 and st.sessions.len == 1 and
-        st.sessions[0].gathered), st.lastSaid
-      # the files that state no component are taken and say so; the one that states another
-      # is named
-      doAssert st.sessions[0].len == 3 and d2 / "e-comp.sgd" notin st.sessions[0].gatherSources,
-        st.lastSaid
-      doAssert "3 traces state no component and were taken as component 7" in st.lastSaid and
-        "e-comp.sgd (at the station it has component 2, not the one asked for)" in st.lastSaid,
-        st.lastSaid
+      doAssert st.settle(st.jobs.active.len == 0 and
+        "No listed file holds receiver station 100/105 (component 7)" in st.lastSaid), st.lastSaid
+      doAssert "its traces state no component" in st.lastSaid, st.lastSaid
 
-      st.apply Command(kind: ckShowFile, panel: MainPanel, path: d2 / "a.sgy")
+    block sensorPairing:
+      # across formats only a known, equal kind of sensor pairs; a number never does
+      let d4 = fx.dir / "pairing"
+      createDir(d4)
+      let hydro = d4 / "a-hydro.sgy"
+      shotFile(hydro, 1, Time0 + 100, rev1 = true, code = 11)
+      sensorsFile(d4 / "b-vertical.sgd", 2.0, [(1, 2)])
+      var said = st.gatherOf(d4, hydro, 11, sensorOf(traceKeysOf(hydro, 4)))
+      doAssert "No listed file holds" notin said and "Gathered 1 trace of" in said, said
+      doAssert "b-vertical.sgd (at the station its sensor is numbered differently" in said,
+        "a SEG-D vertical was taken for a hydrophone: " & said
+      doAssert st.sessions[0].len == 1 and st.sessions[0].gatherSource(0) == hydro, said
+      # vertical 12 asked: group index 2 with sensor type 3 (inline) is not taken, group
+      # index 1 with sensor type 2 (vertical) is; a trace that states none is not, for -1 it is
+      let d5 = fx.dir / "pairing2"
+      createDir(d5)
+      let vert = d5 / "a-vert.sgy"
+      shotFile(vert, 1, Time0 + 100, rev1 = true, code = 12)
+      sensorsFile(d5 / "c-inline.sgd", 3.0, [(2, 3)])
+      sensorsFile(d5 / "d-vert.sgd", 4.0, [(1, 2)])
+      shotFile(d5 / "e-plain.sgy", 5, Time0 + 500)
+      let askedVertical = sensorOf(traceKeysOf(vert, 4))
+      doAssert askedVertical.kind == ckVertical and askedVertical.family == sfSegy
+      said = st.gatherOf(d5, vert, 12, askedVertical)
+      doAssert st.sessions[0].gathered and st.sessions[0].len == 2, said
+      doAssert st.sessions[0].gatherSource(0) == vert and
+        st.sessions[0].gatherSource(1) == d5 / "d-vert.sgd", said
+      doAssert "c-inline.sgd (at the station its sensor is numbered differently" in said, said
+      doAssert "e-plain.sgy (at the station its traces state no component)" in said, said
+      doAssert "1 trace of another format was taken as the same kind of sensor" in said, said
+      said = st.gatherOf(d5, vert, AnyComponent, askedVertical)
+      doAssert st.sessions[0].len == 4 and "any component" in said, said
+      # no sensor given (the remote tool leaves it out): the number alone, no pairing of kinds
+      said = st.gatherOf(d5, vert, 12, TraceSensor())
+      doAssert st.sessions[0].len == 1 and "of another format" notin said, said
+      said = st.gatherOf(d5, vert, 12, sensorOf(traceKeysOf(vert, 4)))
+      doAssert st.sessions[0].len == 2, said
+      # within a format the number is exact: of three components of one SEG-D station, one
+      let d6 = fx.dir / "pairing3"
+      createDir(d6)
+      let four = d6 / "a-multi.sgd"
+      sensorsFile(four, 6.0, [(1, 2), (2, 3), (3, 4)])
+      let inline = traceKeysOf(four, 1)
+      said = st.gatherOf(d6, four, int(inline.component), sensorOf(inline))
+      doAssert st.sessions[0].gathered and st.sessions[0].len == 1, said
+      doAssert gatherSamples(st.sessions[0], 0)[0] == 9200'f32, "another component came"
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: paths[0])
       doAssert st.settle(st.sessions.len == 1 and not st.sessions[0].gathered)
 
     block outsideWindow:
@@ -643,16 +707,16 @@ proc main*() =
         let keys = traceKeysOf(mixed / name, 2)
         mx.apply Command(kind: ckShowFile, panel: MainPanel, path: mixed / "ffid_101.sgy")
         doAssert mx.settle(mx.sessions.len == 1 and not mx.sessions[0].gathered)
-        mx.ask(line = keys.rcvLine, point = keys.rcvPoint, component = int(keys.component))
+        mx.ask(line = keys.rcvLine, point = keys.rcvPoint, component = int(keys.component),
+          sensor = sensorOf(keys))
         doAssert mx.settle(mx.jobs.active.len == 0 and mx.sessions.len == 1 and
           mx.sessions[0].gathered), mx.lastSaid
         let s = mx.sessions[0]
-        echo format, " trace (component ", keys.component, "): ", mx.lastSaid
         var sgy, sgd = 0
         for i in 0 ..< s.len:
           if s.gatherSource(i).endsWith(".sgy"): inc sgy
           else: inc sgd
-        doAssert "6 traces of another format number the same sensor differently" in mx.lastSaid,
+        doAssert "6 traces of another format were taken as the same kind of sensor" in mx.lastSaid,
           mx.lastSaid
         doAssert sgy == shotCount and sgd == shotCount,
           "asked from a " & format & " trace: " & $sgy & " SEG-Y and " & $sgd &

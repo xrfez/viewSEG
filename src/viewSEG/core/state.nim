@@ -759,7 +759,11 @@ type
       gatherPoint*: float64 ## ckReceiverGather: its point (its index never splits the station)
       gatherComponent*: int
         ## ckReceiverGather: the component of the traces taken (0: a trace with none given;
-        ## -1: every component at the station)
+        ## -1: every component at the station), matched by number within the asked trace's
+        ## own format
+      gatherSensor*: TraceSensor
+        ## ckReceiverGather: the asked trace's sensor (`sensorOf`), which pairs it with traces
+        ## of another format; left out, no trace of another format is paired
     of ckOwnPosition:
       ownTrace*: int
         ## ckOwnPosition: the survey-wide id of the trace whose own header position is read
@@ -7611,7 +7615,7 @@ proc startReceiverGather(state: var AppState; cmd: Command) =
             stations[r].xs.add p.index.x(k)
             stations[r].ys.add p.index.y(k)
   var ask = GatherAsk(line: cmd.gatherLine, point: cmd.gatherPoint,
-    component: cmd.gatherComponent,
+    component: cmd.gatherComponent, sensor: cmd.gatherSensor,
     relations: (if relations.isNil: nil else: addr relations[]), stations: stations,
     options: (if state.inProject: state.project.doc.options else: state.settings.join),
     moves: state.project.doc.stationMoves, cacheDir: state.indexCache,
