@@ -29,7 +29,7 @@
 import std/[importutils, options, os, sequtils, strutils, tables, times]
 import parseSEG
 import viewSEG/core/state {.all.}
-import viewSEG/core/[cutgather, edits, filelist, filememory, identity, jobs, nif,
+import viewSEG/core/[cutgather, edits, filelist, filememory, identity, jobs, nif, pathlist,
   recordingkind, shotlog, traceorder, treatas]
 import viewSEG/core/cutgatherjobs {.all.}
 import viewSEG/view/[filetable, recordingwords]

@@ -109,7 +109,7 @@ from cutfile import readProblem
 from processing import changesSamples, ownShownWords, reverseShownWords
 from editmarks import shiftNote
 from shotfollow import ShotQuery, ShotMatch
-import signatures, sweeppairs
+import pathlist, signatures, sweeppairs
 import analysis, analysisreader, breaknorm, closer, compare, comparejobs, components, correlatejobs,
   correlateread, cutgather, cutgatherjobs, diskio,
   edits, filejobs,
@@ -1634,7 +1634,7 @@ type
     compareGen: uint64
     comparePicGen: uint64 ## the picture ask in force; an older answer is dropped
     compareJobA, compareJobB, comparePicJob: JobId = NoJob
-    remembered: seq[Remembered]
+    remembered: PathList[Remembered]
       ## the files opened this run, by path, and where their edits are kept
     knownDocs: Table[string, FileRecord]
       ## the store's documents as this run last wrote or read them, by name
@@ -2056,9 +2056,7 @@ func editKeyOf*(state: AppState; path: string): string =
 
 func rememberedAt(state: AppState; path: string): int =
   let path = diskOf(path)
-  for i, r in state.remembered:
-    if r.path == path: return i
-  -1
+  state.remembered.find(path)
 
 func remembering*(state: AppState; path: string): tuple[known, confirmed, looking: bool;
     doc: string; identity: FileIdentity] =
@@ -6085,9 +6083,9 @@ proc identify(state: var AppState; s: Session) =
   # until its identity is known (the edits set aside stay with the file as
   # it was).
   let pending = r.pending
-  r = Remembered(path: s.path, size: s.size, opened: getTime(), hashJob: NoJob,
-    savedRev: state.editsAt(s.path).keptRevision, openModified: s.modified, pendingRev: -1,
-    pending: pending)
+  state.remembered.replaceAt i, Remembered(path: s.path, size: s.size, opened: getTime(),
+    hashJob: NoJob, savedRev: state.editsAt(s.path).keptRevision, openModified: s.modified,
+    pendingRev: -1, pending: pending)
   r.job = state.jobs.submit(JobSpec(title: "Look up what is remembered about " & s.name,
     lane: jlInteractive), identifyWork(s.path, state.store, state.inbox.poster))
   state.memoryWork.add r.job
@@ -8587,7 +8585,7 @@ proc forgetFileMemory(state: var AppState) =
   state.edits.clear()
   state.editKey.clear()
   inc state.editsMoved
-  state.remembered.setLen 0
+  state.remembered.clear()
   state.knownDocs.clear()
 
 const
