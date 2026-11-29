@@ -46,6 +46,11 @@
 ## differ); the guarded upsampling taken out (good MCUs next to cut ones differ);
 ## the check for a scanned component taken out (500 rescans were decoded, 0.8 s);
 ## the all-ones check of a Huffman table taken out; the output sample limit taken out.
+## Progressive, later: the restore of the half-read block made unconditional cannot be
+## seen to fail (a block inside an end-of-band run reads no bits, so it never fails: the
+## guard is defensive); with no restore, or no copy for refinement blocks inside a run, the
+## one-block cut test fails; the end-of-image requirement, the DC requirement, the flag and
+## the `maxScans` option each broken fail their tests.
 ## Progressive, the same way: the clearing of the coefficient store taken out (a cut
 ## stream depended on the old picture); the correction bits of the nonzero coefficients not
 ## counted as passed ("jsDamaged" on a valid stream); the restoring of the half-read block
@@ -1019,7 +1024,7 @@ proc main*() =
         doAssert r.written == 0, what
       else:
         let (r2, b2) = decode(upToScan(d, at), JpegOptions(), size)
-        doAssert r2.status == jsTruncated and b == b2, what & ": picture before the bad scan"
+        doAssert r2.status == jsOk and b == b2, what & ": picture before the bad scan"
     proc withTail(n: int; ss, se, ahal: byte): seq[byte] =
       var body = scanBody(d, n)
       body[^3] = ss
@@ -1077,20 +1082,36 @@ proc main*() =
     let (r, _) = decode(rep, JpegOptions(), 17 * 33 * 3)
     doAssert r.status == jsBadScan and r.written > 0, $r.status
     doAssert epochTime() - t0 < 0.5
-    doAssert MaxProgressiveScans == 100
+    doAssert MaxProgressiveScans == 500 and JpegOptions().maxScans == 500
     let many = readBytes(Dir / "enc_prog_many_scans_8x8.jpg")
     doAssert scanSpans(many).len == 128
+    # at the default the 128 scans are legal and complete
     let (rm, bm) = decode(many, JpegOptions(), 64)
-    doAssert rm.status == jsBadScan and rm.written == 64
-    let (r100, b100) = decode(upToScan(many, 100), JpegOptions(), 64)
-    doAssert r100.status == jsTruncated and b100 == bm
-    let (r101, b101) = decode(upToScan(many, 101), JpegOptions(), 64)
-    doAssert r101.status == jsBadScan and b101 == bm
-    let (r128, b128) = decode(upToScan(many, 128), JpegOptions(), 64)
-    doAssert r128.status == jsBadScan and b128 == bm
+    doAssert rm.ok and not rm.info.incomplete
+    # lowered to 100: scan 100 is accepted, 101 refused; the picture is that of 100 scans
+    let low = JpegOptions(maxScans: 100)
+    let (rl, bl) = decode(many, low, 64)
+    doAssert rl.status == jsBadScan and rl.written == 64
+    let (r100, b100) = decode(upToScan(many, 100), low, 64)
+    doAssert r100.ok and r100.info.incomplete and b100 == bl
+    let (r101, b101) = decode(upToScan(many, 101), low, 64)
+    doAssert r101.status == jsBadScan and b101 == bl
+    doAssert decode(many, JpegOptions(maxScans: 0), 64)[0].status == jsBadScan
+    # a legal stream of 896 scans (every bit of every coefficient apart): 500 at the default
+    let deep = readBytes(Dir / "enc_prog_deep_scans_8x8.jpg")
+    doAssert scanSpans(deep).len == 896
+    let t1 = epochTime()
+    let (rd, bd) = decode(deep, JpegOptions(), 64)
+    doAssert rd.status == jsBadScan and rd.written == 64 and epochTime() - t1 < 0.5
+    let (r500, b500) = decode(upToScan(deep, 500), JpegOptions(), 64)
+    doAssert r500.ok and r500.info.incomplete and b500 == bd
+    doAssert decode(upToScan(deep, 501), JpegOptions(), 64)[0].status == jsBadScan
+    # raised, the whole stream decodes, completely
+    let (rall, _) = decode(deep, JpegOptions(maxScans: 900), 64)
+    doAssert rall.ok and not rall.info.incomplete
 
   block progressive_picture_grows_scan_by_scan:
-    # cut after each scan: the picture is complete from the DC scan on (status truncated
+    # cut after each scan: the picture is complete from the DC scan on (ok, flagged incomplete
     # until the last scan) and the error against the final picture does not grow
     for name in ["progressive_64x48", "enc_prog_default_420_35x19", "enc_prog_deep3_444_24x16"]:
       let d = fixture(name)
@@ -1103,10 +1124,9 @@ proc main*() =
       var dcDone = 0
       for k in 1 .. n:
         let (r, b) = decode(upToScan(d, k), JpegOptions(), size)
-        if k < n:
-          doAssert r.status == jsTruncated, name
-        else:
-          doAssert r.ok and b == fb, name
+        doAssert r.ok and r.info.incomplete == (k < n), name
+        if k == n:
+          doAssert b == fb, name
         if r.mcus == r.mcusTotal:
           inc dcDone
           let e = meanDiff(b, fb)
@@ -1163,6 +1183,76 @@ proc main*() =
         doAssert b == before, "scan " & $n & " cut at " & $cut
         inc cuts
       doAssert cuts > 0 or n == 5 # DC refinement: a bit or none
+
+  block progressive_incomplete_scripts:
+    let d = fixture("enc_prog_default_420_35x19")
+    let sp = scanSpans(d)
+    let size = 35 * 19 * 3
+    # complete: ok, not flagged
+    let (rf, _) = decode(d, JpegOptions(), size)
+    doAssert rf.ok and not rf.info.incomplete
+    # whole scans then the end of image, the DC sent: ok, flagged
+    for k in 1 ..< sp.len:
+      let (r, _) = decode(upToScan(d, k), JpegOptions(), size)
+      doAssert r.ok and r.info.incomplete and r.mcus == r.mcusTotal, $k
+    # a script that never sends the high bands at all (DC scan then end)
+    doAssert decode(upToScan(d, 1), JpegOptions(), size)[0].ok
+    # cut inside a scan, with or without an end of image after it: truncated
+    for k in 1 ..< sp.len:
+      let mid = (sp[k].hdrEnd + sp[k].stop) div 2
+      doAssert decode(d[0 ..< mid], JpegOptions(), size)[0].status == jsTruncated, $k
+      doAssert decode(d[0 ..< mid] & @[0xFF'u8, 0xD9], JpegOptions(), size)[0].status ==
+        jsTruncated, $k
+    # whole scans but no end of image: truncated
+    for k in 1 ..< sp.len:
+      let (r, _) = decode(d[0 ..< sp[k - 1].stop], JpegOptions(), size)
+      doAssert r.status == jsTruncated and r.info.incomplete, $k
+    # the end of image after the DC scan of only some components: the rest has no DC
+    let nonint = fixture("enc_prog_nosa_420_35x19")
+    let sn = scanSpans(nonint)
+    doAssert sn[0].stop > 0
+    # scans of one component only (the DC scan comes first for all, so drop it)
+    var noDc = nonint[0 ..< sn[0].start]
+    noDc.add nonint[sn[0].stop ..< sn[^1].stop]
+    noDc.add [0xFF'u8, 0xD9]
+    let (rn, _) = decode(noDc, JpegOptions(), size)
+    doAssert rn.status == jsTruncated and rn.mcus == 0, $rn.status
+    # a peek never says incomplete
+    doAssert not peekJpeg(d).info.incomplete
+
+  block progressive_cut_blocks_are_whole:
+    # a grey picture cut at every byte of every scan: each 8x8 block is either as the scans
+    # before this one left it or as this scan leaves it, and the blocks that are finished
+    # come first (a block that the cut falls inside is not kept half done; a block inside an
+    # end-of-band run is not disturbed)
+    for name in ["enc_prog_bands_grey_96x40", "enc_prog_bands_rst_grey_96x40",
+        "enc_prog_grey_h2v2_20x20"]:
+      let d = fixture(name)
+      let pk = peekJpeg(d).info
+      let w = pk.width
+      let h = pk.height
+      let sp = scanSpans(d)
+      for n in 1 ..< sp.len:
+        let (ra, a) = decode(upToScan(d, n), JpegOptions(), w * h)
+        let (rb, b) = decode(upToScan(d, n + 1), JpegOptions(), w * h)
+        doAssert ra.ok and rb.ok
+        for cut in sp[n].hdrEnd ..< sp[n].stop:
+          let (r, p) = decode(d[0 ..< cut] & @[0xFF'u8, 0xD9], JpegOptions(), w * h)
+          doAssert r.status == jsTruncated or r.ok, $r.status
+          var seenOld = false
+          for by in 0 ..< (h + 7) div 8:
+            for bx in 0 ..< (w + 7) div 8:
+              var eqA = true
+              var eqB = true
+              for y in by * 8 ..< min(h, by * 8 + 8):
+                for x in bx * 8 ..< min(w, bx * 8 + 8):
+                  eqA = eqA and p[y * w + x] == a[y * w + x]
+                  eqB = eqB and p[y * w + x] == b[y * w + x]
+              doAssert eqA or eqB, name & ": scan " & $n & " cut " & $cut & " block " & $(bx, by)
+              if eqA and not eqB:
+                seenOld = true
+              elif eqB and not eqA:
+                doAssert not seenOld, name & ": scan " & $n & " cut " & $cut & " block " & $(bx, by)
 
   block progressive_restart_out_of_order:
     let d = fixture("enc_prog_rst_nosa_420_32x24")

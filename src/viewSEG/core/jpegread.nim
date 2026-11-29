@@ -37,19 +37,22 @@
 ## a refinement has Al = Ah - 1. Each coefficient of each component is sent once (Ah 0,
 ## which must not have been sent before) and then refined one bit at a time, each scan
 ## of a bit following the one of the bit above it; a scan that repeats, overlaps,
-## skips a bit or refines what was never sent is refused. Together with a limit of
-## `MaxProgressiveScans` (100) scans, this bounds the time: at most that many passes over
-## the picture, whatever the stream says (a scan sent 500 times is refused at its second
-## sending). The first scan of a component needs its quantisation table (it is the table
+## skips a bit or refines what was never sent is refused (a corrupt file may therefore
+## show less than a decoder that only warns would show). Together with a limit of
+## `JpegOptions.maxScans` scans (default `MaxProgressiveScans`, 500; a caller may lower
+## it), this bounds the time: the worst work is `maxScans` passes over the picture, whatever
+## the stream says (a scan sent 500 times is refused at its second sending). The first scan of a component needs its quantisation table (it is the table
 ## as first used that dequantises the whole component), and a scan needs the Huffman
 ## tables it uses at its own place in the stream (tables may be defined again between
 ## scans). A block whose DC has been decoded counts as good; the AC data refine it.
-## A stream that ends (or is cut, or damaged) before every coefficient is sent in full is
-## decoded as it stands, with status `jsTruncated` (or `jsDamaged`) and `mcus` counting
-## the MCUs with their DC; a block that the cut falls inside keeps what the scans before
-## gave it. Streams that stop after the DC scans of a script are therefore reported
-## `jsTruncated` too: a picture is `jsOk` when every coefficient reached its last bit.
-## Block smoothing of incomplete scans, which libjpeg offers, is not done.
+## A script need not send everything: when whole scans are followed by the end of image
+## and the DC of every component was sent, the status is `jsOk`, and `JpegInfo.incomplete`
+## says that the script ended before every coefficient reached its last bit (the picture
+## is then coarser; libjpeg's block smoothing of such pictures is not done). A stream that
+## ends inside a scan, or with no end of image after its last scan, or before the DC of a
+## component, or that is damaged, is decoded as it stands with status `jsTruncated` (or
+## `jsDamaged`) and `mcus` counting the MCUs with their DC; a block that the cut falls
+## inside keeps what the scans before gave it.
 ##
 ## Hostile input
 ## =============
@@ -150,6 +153,10 @@
 {.push raises: [].}
 
 const
+  MaxProgressiveScans* = 500
+    ## The default of `JpegOptions.maxScans`: the most scans a progressive stream may have
+    ## (libjpeg's default script has 10 for colour and 6 for grey, a script that splits
+    ## the bands and the bits finely a few hundred); the next one is refused with `jsBadScan`.
   FastBits = 9
   Zigzag = [0'u8, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48,
     41, 34, 27, 20, 13, 6, 7, 14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30,
@@ -212,16 +219,17 @@ type
 
   JpegOptions* = object
     ## What to decode into and the limits that guard it.
-    output*: JpegOutput = joStored   ## the layout of the output samples
-    colour*: JpegColour = jcDefault  ## the colour model, or `jcDefault` for the rule
-    maxWidth*: int = 65535           ## frames wider than this are refused (`jsTooLarge`)
-    maxHeight*: int = 65535          ## frames higher than this are refused
-    maxSamples*: int = 1 shl 26      ## largest `width * height * components` accepted, and
-                                     ## largest `width * height * output channels`
-    fill*: byte = 0                  ## the value of every colour sample of an MCU that could not be decoded
-    fillAlpha*: byte = 0             ## the alpha of such an MCU in `joRgba` (0: transparent)
-    inverted*: JpegInverted = jiAuto ## whether four-component samples are stored inverted
-    fancy*: bool = true              ## triangle upsampling where it applies; false: replication
+    output*: JpegOutput = joStored       ## the layout of the output samples
+    colour*: JpegColour = jcDefault      ## the colour model, or `jcDefault` for the rule
+    maxWidth*: int = 65535               ## frames wider than this are refused (`jsTooLarge`)
+    maxHeight*: int = 65535              ## frames higher than this are refused
+    maxSamples*: int = 1 shl 26          ## largest `width * height * components` accepted, and
+                                         ## largest `width * height * output channels`
+    fill*: byte = 0                      ## the value of every colour sample of an MCU that could not be decoded
+    fillAlpha*: byte = 0                 ## the alpha of such an MCU in `joRgba` (0: transparent)
+    inverted*: JpegInverted = jiAuto     ## whether four-component samples are stored inverted
+    fancy*: bool = true                  ## triangle upsampling where it applies; false: replication
+    maxScans*: int = MaxProgressiveScans ## most scans of a progressive stream (`jsBadScan` beyond)
 
   JpegInfo* = object
     ## What the headers say, without decoding the picture.
@@ -231,6 +239,8 @@ type
     hSamp*, vSamp*: array[4, int] ## sampling factors per component (first `components` used)
     ids*: array[4, int]           ## component identifiers as in the frame header
     progressive*: bool            ## the frame is progressive (SOF2)
+    incomplete*: bool             ## progressive, set by a decode: the script ended before every
+                                  ## coefficient reached its last bit (a coarser picture)
     jfif*: bool                   ## a JFIF segment was seen
     adobe*: bool                  ## an Adobe APP14 segment was seen
     adobeTransform*: int          ## its transform byte (0 when `adobe` is false)
@@ -271,7 +281,7 @@ type
     opts: JpegOptions
     pos: int
     sosA, sosB: int
-    hasFrame, eoi, started: bool
+    hasFrame, eoi, sawEoi, started: bool
     ri: int
     ncomp, hmax, vmax, mcusX, mcusY: int
     comps: array[4, Comp]
@@ -560,6 +570,7 @@ proc walk(d: var JpegDecoder; data: openArray[byte]): JpegStatus =
     let m = nextMarker(data, d.pos)
     if m < 0 or m == 0xD9:
       d.eoi = true
+      d.sawEoi = m == 0xD9
       stop = true
     elif m == 0x01 or (m >= 0xD0 and m <= 0xD7):
       discard
@@ -1193,10 +1204,6 @@ proc runScan(d: var JpegDecoder; data: openArray[byte]): JpegStatus =
 
 # ------------------------------------------------------------------ progressive scans
 
-const MaxProgressiveScans* = 100
-  ## The most scans a progressive stream may have (libjpeg's default script has 10 for
-  ## colour and 6 for grey); the next one is refused with `jsBadScan`.
-
 proc progressiveComplete(d: JpegDecoder): bool =
   ## Every coefficient of every component has been sent down to the last bit.
   result = d.hasFrame
@@ -1245,7 +1252,7 @@ proc runProgScan(d: var JpegDecoder; data: openArray[byte]): JpegStatus =
   let isDc = ss == 0
   # T.81 G.1.1.1.1: a DC scan has Se = 0 and may have several components; an AC scan
   # has one; the refinement of a bit follows the scan of the next higher bit
-  if d.scans >= MaxProgressiveScans or ss > 63 or se > 63 or ss > se or (isDc and se != 0) or
+  if d.scans >= d.opts.maxScans or ss > 63 or se > 63 or ss > se or (isDc and se != 0) or
       (not isDc and ns != 1) or ah > 13 or al > 13 or (ah != 0 and al != ah - 1):
     return jsBadScan
   for i in 0 ..< ns:
@@ -1274,6 +1281,7 @@ proc runProgScan(d: var JpegDecoder; data: openArray[byte]): JpegStatus =
   var pred: array[4, int64]
   var eobrun = 0
   var saved: array[64, int16]
+  var snapped = false
   var rst = 0
   var m = 0
   result = jsOk
@@ -1317,9 +1325,11 @@ proc runProgScan(d: var JpegDecoder; data: openArray[byte]): JpegStatus =
                 else:
                   decodeDcRefine(r, data, al, d.coefs[ci], base)
               else:
-                # a block that ends in damaged or missing data keeps what it held
-                for i in 0 ..< 64:
-                  saved[i] = d.coefs[ci][base + i]
+                # a block that ends in damaged or missing data keeps what it held; a first
+                # scan's block inside an end-of-band run is not touched, so it needs no copy
+                snapped = not (ah == 0 and eobrun > 0)
+                if snapped:
+                  copyMem(addr saved[0], addr d.coefs[ci][base], sizeof(saved))
                 if ah == 0:
                   good = decodeAcFirst(r, data, d.tabs.ac[acSel[0]], ss, se, al, eobrun,
                     d.coefs[ci], base)
@@ -1328,8 +1338,8 @@ proc runProgScan(d: var JpegDecoder; data: openArray[byte]): JpegStatus =
                     d.coefs[ci], base)
                 if not good or r.cnt < r.fake:
                   good = false
-                  for i in 0 ..< 64:
-                    d.coefs[ci][base + i] = saved[i]
+                  if snapped:
+                    copyMem(addr d.coefs[ci][base], addr saved[0], sizeof(saved))
         inc si
       if r.cnt < r.fake:
         result = if r.ended or r.code == 0xD9: jsTruncated else: jsDamaged
@@ -1919,6 +1929,7 @@ proc reset(d: var JpegDecoder; tables: JpegTables; opts: JpegOptions) =
   d.sosB = 0
   d.hasFrame = false
   d.eoi = false
+  d.sawEoi = false
   d.started = false
   d.ri = 0
   d.ncomp = 0
@@ -1965,8 +1976,16 @@ proc decodeImpl(d: var JpegDecoder; data: openArray[byte]; tables: JpegTables;
   if d.started:
     if d.info.progressive:
       finishProgressive(d)
+    if d.info.progressive:
+      d.info.incomplete = not progressiveComplete(d)
+      result.info.incomplete = d.info.incomplete
     if status == jsOk and not allDone(d):
-      status = jsTruncated
+      # whole scans and an end of image, with every DC sent: the script stopped there
+      var dcSent = true
+      for i in 0 ..< d.ncomp:
+        dcSent = dcSent and d.coefAl[i][0] >= 0
+      if not (d.info.progressive and d.sawEoi and dcSent):
+        status = jsTruncated
     result.mcus = emit(d, dst)
     result.written = outputSize(d.info, d.opts.output)
     if status == jsOk and result.mcus != result.mcusTotal:

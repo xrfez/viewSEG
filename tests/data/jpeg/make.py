@@ -660,6 +660,12 @@ def progressive_set():
     many += [([0], k, k, 0, 1) for k in range(1, 64)] + [([0], k, k, 1, 0) for k in range(1, 64)]
     with open(os.path.join(HERE, "enc_prog_many_scans_8x8.jpg"), "wb") as f:
         f.write(encode_prog(8, 8, [(1, 1, 1)], many, seed=5))
+    # a legal stream of 896 scans: every coefficient first sent 13 bits high, then refined bit by bit
+    deep = [([0], 0, 0, 0, 13)] + [([0], 0, 0, 14 - al, 13 - al) for al in range(1, 14)]
+    for k in range(1, 64):
+        deep += [([0], k, k, 0, 13)] + [([0], k, k, 14 - al, 13 - al) for al in range(1, 14)]
+    with open(os.path.join(HERE, "enc_prog_deep_scans_8x8.jpg"), "wb") as f:
+        f.write(encode_prog(8, 8, [(1, 1, 1)], deep, seed=5))
 
 
 def encoder_set():
