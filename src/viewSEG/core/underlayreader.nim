@@ -17,8 +17,15 @@
 ## takes the first key of the highest-ranked picture (lowest `rank`, then lowest number)
 ## not yet delivered for the newest list. A piece being read when the list changes is
 ## finished and delivered if its key is in the new list and not delivered for it yet,
-## under the new generation; else it is dropped. A piece delivered for an older list is
-## sent again if the new list holds its key (the caller asks only for pieces it lacks).
+## under the new generation; else it is dropped.
+##
+## **When a piece is sent again.** A key is read once for a picture's service (its epoch).
+## A new list keeps the keys as delivered when the previous list of the same epoch had
+## them delivered, or their reply still waits in the outbox: the caller that takes and
+## wants every frame is not sent what it already has. A key is read again after a `drop`,
+## in a new epoch (the file given another path, size or time), when it was not delivered
+## under the previous list (it left the list and came back), or when the caller names it
+## in `again` (it has lost the piece). A key twice in one list is read once.
 ##
 ## **Replies and back-pressure.** `take` moves the waiting replies out. At most `bound`
 ## pieces (default `DefaultWaiting`, 64: 64 MiB of 1 MiB pieces) wait in the outbox: the
@@ -29,8 +36,11 @@
 ## picture, and not counted.
 ##
 ## **A picture that changed or cannot be read.** The reader `stat`s the file when it first
-## serves a picture, and again before the first piece of each new list (a request round),
-## and again when a piece comes back damaged. A size or modification time other than the
+## serves a picture, again before the first piece of a new list once `recheck` (default
+## one second) has passed since the last look (a pan makes a list every frame), and again
+## when a piece comes back damaged or a piece of the picture is empty. A file replaced
+## by one of the same size and time is not noticed, and a change within `recheck` is
+## noticed by a damaged piece or at the next look. A size or modification time other than the
 ## one `want` gave (`PictureFile`) is one `rkChanged` reply; a file that is gone or cannot
 ## be opened or parsed is one `rkUnreadable` reply. Its handle is closed, and no more
 ## pieces are read for it until the caller drops it, or wants it with another path, size
@@ -47,16 +57,31 @@
 ## as `DiskIo` does), and closes its handles if the read ever returns. `stalled` says
 ## which picture the read in hand belongs to once it has run past a time, so the caller
 ## can say the drive does not answer. One stuck read holds every picture of this reader.
+## An abandoned reader's waiting pieces and wanted lists are dropped at once (a read that
+## returns later delivers nothing), and its object goes on a list of stragglers, which
+## keeps it reachable; `sweepStragglers` (also called by `stop` and `newUnderlayReader`)
+## joins and frees those whose thread has ended and whose handle is gone. Call it at the
+## quit, after the handles are destroyed. `=destroy` calls `stop`, so it may wait the
+## whole default deadline when a read is stuck: stop a reader with a short deadline
+## before destroying it in a session.
+##
+## **Memory, worst case.** The decoded-block cache is 64 MiB in all (`ReaderCacheTotal`),
+## shared evenly by the open pictures and re-split when one opens or closes. Pieces waiting
+## in the outbox: at most `bound`, 64 MiB at the default. The piece in hand: 1 MiB. Each
+## open picture also keeps one compressed and one decoded block buffer (usually under
+## 1 MiB, at most `MaxBlockBytes` each) and its offset pages; eight pictures hold over
+## 600 MiB only when their blocks are 64 MiB. A picture's list is 25 bytes a key.
 ##
 ## **Checked by a model.** `docs/models/underlayreader.nif`, a TLA-style model
 ## (tlanif) of the slot, the piece in hand, the bound, the epoch of a reopened picture, the
 ## sleep on the condition and stop with a read stuck, found no flaw; each guard (the epoch
 ## on delivery, the purge at drop, the bound, the signals of want, take and stop, the
 ## check-and-sleep in one lock region, closing at the end, keeping the memory of a stuck
-## thread) was shown load-bearing. It has an untimed wait and one picture with two keys;
-## the order of keys and the identity checks are covered by tests.
+## thread, the delivered flags kept only within an epoch) was shown load-bearing. It has an
+## untimed wait and one picture with two keys; the order of keys, the identity checks and
+## the rate limit are covered by tests.
 
-import std/[locks, monotimes, os, times]
+import std/[hashes, locks, monotimes, os, sets, times]
 import ./[filesystem, threads, tiffpixels, tiffread, underlays, underlaytiles]
 
 const
@@ -66,8 +91,10 @@ const
     ## The bytes of a whole piece.
   ReaderStopWait* = initDuration(milliseconds = 800)
     ## How long `stop` waits for the thread by default.
-  ReaderCacheBytes = 16 shl 20
-    ## The decoded blocks kept for each open picture.
+  ReaderCacheTotal* = 64 shl 20
+    ## The decoded blocks kept in all, shared by the open pictures.
+  IdentityEvery* = initDuration(seconds = 1)
+    ## The least time between two looks at a picture's file for the identity.
 
 type
   PictureFile* = object
@@ -88,8 +115,9 @@ type
     kind*: ReplyKind
     key*: PieceKey
     width*, height*: int
-      ## The piece's pixels (a piece at the edge is smaller than 512); 0 when the key lies
-      ## outside the picture.
+      ## The piece's pixels (a piece at the edge is smaller than 512). 0 when the key lies
+      ## outside the picture or names no picture: the reply is then an `rkPiece` with no
+      ## bytes and a note, and the caller treats it as nothing there.
     rgba*: seq[byte]
       ## `width * height * 4` bytes, premultiplied; moved to the caller by `take`.
     damaged*: int
@@ -116,8 +144,10 @@ type
     outbox: seq[PieceReply]
     pieces: int   ## the `rkPiece` replies in `outbox`
     bound: int
+    recheck: Duration
     serial: int
-    quit, started, ended, abandoned: bool
+    quit, started, ended, abandoned, orphan: bool
+      ## `orphan`: the handle of an abandoned reader is gone
     reading: bool ## the reader is in the read of the piece of `readId`
     readId: int
     readSince: MonoTime
@@ -131,6 +161,7 @@ type
   OpenPic = object
     ## A picture on the reader thread.
     id, epoch, checked: int
+    checkedAt: MonoTime
     f: File
     path: string
     tf: TiffFile
@@ -150,8 +181,11 @@ proc `=dup`*(src: UnderlayReader): UnderlayReader {.error.}
 func same(a, b: PictureFile): bool =
   a.path == b.path and a.size == b.size and a.modified == b.modified
 
-func same(a, b: PieceKey): bool =
+func `==`(a, b: PieceKey): bool =
   a.level == b.level and a.col == b.col and a.row == b.row
+
+func hash(k: PieceKey): Hash =
+  hash((k.level, k.col, k.row))
 
 func find(slots: openArray[Slot]; id: int): int =
   result = -1
@@ -222,11 +256,19 @@ proc closePic(o: var OpenPic) =
   o.tf = TiffFile()
   o.bufs.reset()
 
+proc resplit(opened: var seq[OpenPic]) =
+  ## Shares the decoded-block budget evenly among the open pictures.
+  if opened.len > 0:
+    let each = ReaderCacheTotal div opened.len
+    for i in 0 ..< opened.len:
+      opened[i].bufs.setCacheBudget(each)
+
 proc closeOpen(opened: var seq[OpenPic]; id: int) =
   for i in 0 ..< opened.len:
     if opened[i].id == id:
       closePic(opened[i])
       opened.delete i
+      resplit(opened)
       return
 
 proc lookAt(job: Job; why: var string): Outcome =
@@ -252,7 +294,8 @@ proc lookAt(job: Job; why: var string): Outcome =
 
 proc openPicture(job: Job; pic: var OpenPic; why: var string): Outcome =
   ## Opens the file and its structure on this thread.
-  pic = OpenPic(id: job.id, epoch: job.epoch, checked: job.ver, path: job.file.path)
+  pic = OpenPic(id: job.id, epoch: job.epoch, checked: job.ver, checkedAt: getMonoTime(),
+    path: job.file.path)
   result = lookAt(job, why)
   if result != oOk:
     return
@@ -268,8 +311,6 @@ proc openPicture(job: Job; pic: var OpenPic; why: var string): Outcome =
   if not openTiff(fileSource(pic.f, job.file.path, job.file.size), name, pic.tf, refusal):
     why = refusal.text
     result = oUnreadable
-  else:
-    pic.bufs.setCacheBudget(ReaderCacheBytes)
 
 proc deliver(d: ptr ReaderObj; job: Job; reply: sink PieceReply) =
   ## Hands the piece over when its slot is the one it was read for and its key is wanted
@@ -278,7 +319,7 @@ proc deliver(d: ptr ReaderObj; job: Job; reply: sink PieceReply) =
     let i = d.slots.find(job.id)
     if i >= 0 and d.slots[i].epoch == job.epoch:
       var k = d.slots[i].cursor
-      while k < d.slots[i].keys.len and not (d.slots[i].keys[k].same(job.key) and
+      while k < d.slots[i].keys.len and not (d.slots[i].keys[k] == job.key and
           not d.slots[i].done[k]):
         inc k
       if k < d.slots[i].keys.len:
@@ -338,14 +379,17 @@ proc serve(d: ptr ReaderObj; opened: var seq[OpenPic]; job: Job) =
     if outcome == oOk:
       opened.add move(pic)
       at = opened.high
+      resplit(opened)
     else:
       closePic(pic)
-  elif opened[at].checked != job.ver:
+  elif opened[at].checked != job.ver and
+      getMonoTime() - opened[at].checkedAt >= d.recheck:
     opened[at].checked = job.ver
+    opened[at].checkedAt = getMonoTime()
     outcome = lookAt(job, why)
   if outcome == oOk:
     var reply = readOne(opened[at], job)
-    if reply.damaged > 0 or reply.rgba.len == 0:
+    if reply.damaged > 0 or (reply.width > 0 and reply.rgba.len == 0):
       outcome = lookAt(job, why) # a block that cannot be read: has the file gone or changed?
     if outcome == oOk:
       d.deliver(job, reply)
@@ -398,22 +442,53 @@ proc run(d: ptr ReaderObj) {.thread.} =
 
 # --------------------------------------------------------------- the handle ---
 
-proc newUnderlayReader*(bound = DefaultWaiting): UnderlayReader =
+var
+  stragLock: Lock
+  stragglers: seq[ptr ReaderObj] = @[]
+    ## Abandoned readers: their thread was stuck in a read when `stop` gave up on it.
+initLock stragLock
+
+proc sweepStragglers*(): int {.discardable.} =
+  ## Joins and frees the abandoned readers whose thread has ended and whose handle is
+  ## destroyed; the number still left (a stuck read, or a handle still alive).
+  withLock stragLock:
+    var kept: seq[ptr ReaderObj] = @[]
+    for p in stragglers:
+      var gone = false
+      withLock p.lock:
+        gone = p.ended and p.orphan
+      if gone:
+        joinThread(p.thread)
+        deinitCond(p.wake)
+        deinitLock(p.lock)
+        `=destroy`(p[])
+        deallocShared(p)
+      else:
+        kept.add p
+    stragglers = kept
+    result = stragglers.len
+
+proc newUnderlayReader*(bound = DefaultWaiting; recheck = IdentityEvery): UnderlayReader =
   ## A reader with no thread yet: it starts with the first `want`. At most `bound` pieces
-  ## wait undelivered.
+  ## wait undelivered. The file of a picture is looked at again for its identity at most
+  ## every `recheck`.
+  discard sweepStragglers()
   let p = cast[ptr ReaderObj](allocShared0(sizeof(ReaderObj)))
   initLock p.lock
   initCond p.wake
   p.bound = max(bound, 1)
+  p.recheck = recheck
   UnderlayReader(p: p)
 
 proc want*(r: UnderlayReader; picture: int; file: PictureFile; rank, gen: int;
-    keys: openArray[PieceKey]): bool =
+    keys: openArray[PieceKey]; again: openArray[PieceKey] = []): bool =
   ## Sets the pieces wanted of `picture`, in priority order, replacing its list; `rank`
-  ## orders pictures (0 the top picture is read first). A picture whose `file` differs
-  ## from the last given is a reopened one: its failure is forgotten and its replies
-  ## removed. False when the reader is stopped or none, or `MaxUnderlays` pictures are
-  ## already served. Never waits for the reader.
+  ## orders pictures (0 the top picture is read first). A key already delivered for the
+  ## picture (see the module comment) is not read again unless it is in `again`, the
+  ## pieces the caller has lost. A picture whose `file` differs from the last given is a
+  ## reopened one: its failure is forgotten and its replies removed. False when the
+  ## reader is stopped or none, or `MaxUnderlays` pictures are already served. Never waits
+  ## for the reader.
   if r.p == nil:
     return false
   result = true
@@ -421,6 +496,7 @@ proc want*(r: UnderlayReader; picture: int; file: PictureFile; rank, gen: int;
     if r.p.quit or r.p.abandoned:
       return false
     var i = r.p.slots.find(picture)
+    var held = initHashSet[PieceKey]() # keys the caller has already been sent
     if i < 0:
       if r.p.slots.len >= MaxUnderlays:
         return false
@@ -435,15 +511,26 @@ proc want*(r: UnderlayReader; picture: int; file: PictureFile; rank, gen: int;
       r.p.slots[i].epoch = r.p.serial
       r.p.slots[i].file = file
       r.p.slots[i].failed = false
+    else:
+      for k in 0 ..< r.p.slots[i].keys.len:
+        if r.p.slots[i].done[k]:
+          held.incl r.p.slots[i].keys[k]
+      for j in 0 ..< r.p.outbox.len:
+        if r.p.outbox[j].picture == picture and r.p.outbox[j].kind == rkPiece:
+          held.incl r.p.outbox[j].key
+      for k in again:
+        held.excl k
     inc r.p.serial
     r.p.slots[i].ver = r.p.serial
     r.p.slots[i].rank = rank
     r.p.slots[i].gen = gen
     r.p.slots[i].cursor = 0
     r.p.slots[i].keys.setLen keys.len
+    r.p.slots[i].done = newSeq[bool](keys.len)
+    var seen = initHashSet[PieceKey]()
     for k in 0 ..< keys.len:
       r.p.slots[i].keys[k] = keys[k]
-    r.p.slots[i].done = newSeq[bool](keys.len)
+      r.p.slots[i].done[k] = seen.containsOrIncl(keys[k]) or keys[k] in held
     if not r.p.started:
       createThread(r.p.thread, run, r.p)
       r.p.started = true
@@ -466,7 +553,7 @@ proc take*(r: UnderlayReader; dest: var seq[PieceReply]; limit = high(int)): int
   if r.p == nil:
     return 0
   withLock r.p.lock:
-    let n = min(limit, r.p.outbox.len)
+    let n = max(0, min(limit, r.p.outbox.len))
     for i in 0 ..< n:
       if r.p.outbox[i].kind == rkPiece: dec r.p.pieces
       dest.add move(r.p.outbox[i])
@@ -522,13 +609,25 @@ proc stop*(r: UnderlayReader; deadline = getMonoTime() + ReaderStopWait): bool {
     joinThread(r.p.thread)
     r.p.started = false
   else:
-    r.p.abandoned = true
+    withLock r.p.lock: # a read that returns later finds nothing to deliver to
+      r.p.abandoned = true
+      r.p.outbox.setLen 0
+      r.p.pieces = 0
+      r.p.slots.setLen 0
+    withLock stragLock:
+      stragglers.add r.p
+  discard sweepStragglers()
   ended
 
 proc `=destroy`*(x: UnderlayReader) =
+  ## Stops the thread (waiting at most `ReaderStopWait`), and frees the shared object, or,
+  ## when a read holds the thread, leaves it to `sweepStragglers`.
   if x.p != nil:
     discard x.stop()
-    if not x.p.started and not x.p.abandoned: # else the thread still runs: it keeps the memory
+    if x.p.abandoned:
+      withLock x.p.lock:
+        x.p.orphan = true
+    elif not x.p.started:
       deinitCond(x.p.wake)
       deinitLock(x.p.lock)
       `=destroy`(x.p[])

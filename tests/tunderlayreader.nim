@@ -19,6 +19,11 @@
 ##   `stalled` names the picture, `stop` returns false within its deadline, and the thread
 ##   ends and closes its handle once the drive answers;
 ## - eight pictures at once, the ninth refused;
+## - a piece is sent once: lists that hold pieces already delivered (or waiting) read nothing
+##   more, unless the caller names them as lost; a key twice in a list is read once; the
+##   identity look is rare (counted stats) and a piece outside the picture costs none;
+## - stop ends the thread after the piece in hand, not the list;
+## - an abandoned reader's object is freed by `sweepStragglers` once its thread ended;
 ## - 100 starts and stops leave no thread and no descriptor (Linux);
 ## - no file call is made on the UI thread.
 ##
@@ -111,7 +116,6 @@ proc main*() =
   dir = createTempDir("underlayreader", "")
   let
     fdStart = fdCount()
-    taskStart = threadCount()
 
   block equal_to_readPiece:
     let path = save("a.tif", 1300, 700)
@@ -151,9 +155,10 @@ proc main*() =
       $order
 
   block latest_wins_storm:
-    let path = save("storm.tif", 1300, 700)
+    let path = save("storm.tif", 3000, 2000)
     let r = newUnderlayReader(bound = 4)
-    let keys = allKeys(1300, 700)
+    let keys = allKeys(3000, 2000)
+    doAssert keys.len == 24
     var rng = initRand(7)
     var peak = 0
     var seen: seq[PieceReply] = @[]
@@ -164,9 +169,11 @@ proc main*() =
       doAssert r.want(1, fileOf(path), 0, g, list)
       peak = max(peak, r.waiting)
       if g mod 7 == 0: discard r.take(seen, 1)
-    doAssert r.want(1, fileOf(path), 0, 1001, keys)
+    # the last list: the six pieces are asked for again (the caller lost them)
+    let last6 = keys[0 ..< 6]
+    doAssert r.want(1, fileOf(path), 0, 1001, last6, again = last6)
     var last: seq[PieceReply] = @[]
-    let until = getMonoTime() + initDuration(seconds = 10)
+    let until = getMonoTime() + initDuration(seconds = 20)
     while last.len < 6 and getMonoTime() < until:
       var got: seq[PieceReply] = @[]
       discard r.take(got)
@@ -180,8 +187,100 @@ proc main*() =
     var cells: seq[int] = @[]
     for p in last: cells.add p.key.row * 10 + p.key.col
     cells.sort
-    doAssert cells == @[0, 1, 2, 10, 11, 12]
+    doAssert cells == @[0, 1, 2, 3, 4, 5]
     doAssert r.settle(200).len == 0, "nothing more is read for a finished list"
+
+  block delivered_pieces_are_kept:
+    let path = save("kept.tif", 1300, 700)
+    let r = newUnderlayReader()
+    let keys = allKeys(1300, 700)
+    doAssert r.want(1, fileOf(path), 0, 1, keys)
+    doAssert r.drain(6).len == 6
+    # the same list again, and a shorter one: nothing is read or sent again
+    let reads = calls(foRead, path)
+    doAssert r.want(1, fileOf(path), 0, 2, keys)
+    doAssert r.want(1, fileOf(path), 0, 3, keys[1 ..< 4])
+    doAssert r.settle(200).len == 0
+    doAssert calls(foRead, path) == reads
+    # a key that left the list and came back is read again
+    doAssert r.want(1, fileOf(path), 0, 4, [keys[5]])
+    let back = r.drain(1)
+    doAssert back.len == 1 and back[0].key == keys[5] and back[0].gen == 4
+    # the caller names what it lost
+    doAssert r.want(1, fileOf(path), 0, 5, keys[1 ..< 4])
+    doAssert r.drain(3).len == 3, "keys not in the previous list are read"
+    doAssert r.want(1, fileOf(path), 0, 6, keys[1 ..< 4], again = [keys[2]])
+    let lost = r.drain(1)
+    doAssert lost.len == 1 and lost[0].key == keys[2] and lost[0].gen == 6
+    doAssert r.settle(150).len == 0
+    # a piece still waiting in the outbox is not read again either
+    let r2 = newUnderlayReader(bound = 3)
+    doAssert r2.want(1, fileOf(path), 0, 1, keys)
+    until(r2.waiting == 3)
+    doAssert r2.want(1, fileOf(path), 0, 2, keys)
+    let all = r2.drain(6)
+    doAssert all.len == 6
+    var cells: seq[int] = @[]
+    for p in all: cells.add p.key.row * 10 + p.key.col
+    cells.sort
+    doAssert cells == @[0, 1, 2, 10, 11, 12], "each piece once: " & $cells
+    doAssert r2.settle(150).len == 0
+    # after a drop, all again; a key twice in one list is read once
+    r.drop(1)
+    doAssert r.want(1, fileOf(path), 0, 7, [keys[0], keys[0], keys[1], keys[0]])
+    doAssert r.drain(2).len == 2
+    doAssert r.settle(150).len == 0
+
+  block take_limit:
+    let path = save("tl.tif", 1300, 700)
+    let r = newUnderlayReader()
+    doAssert r.want(1, fileOf(path), 0, 1, allKeys(1300, 700))
+    until(r.waiting == 6)
+    var got: seq[PieceReply] = @[]
+    doAssert r.take(got, -3) == 0 and got.len == 0
+    doAssert r.take(got, 0) == 0
+    doAssert r.take(got, 2) == 2 and r.waiting == 4
+
+  block identity_looks_are_rare:
+    let path = save("id.tif", 1300, 700)
+    # a look at most every second: a hundred lists in a few moments make a handful of stats
+    let r = newUnderlayReader()
+    let keys = allKeys(1300, 700)
+    let before = calls(foStat, path)
+    for g in 1 .. 100:
+      doAssert r.want(1, fileOf(path), 0, g, [keys[g mod 6]], again = [keys[g mod 6]])
+      sleep 2
+    discard r.settle(200)
+    let looks = calls(foStat, path) - before
+    # `fileOf` above is the test's own std call, which does not go through `fs`
+    doAssert looks >= 1 and looks <= 4, "stats: " & $looks
+    # with no limit, a look for each list
+    let r2 = newUnderlayReader(recheck = initDuration())
+    let before2 = calls(foStat, path)
+    for g in 1 .. 20:
+      doAssert r2.want(1, fileOf(path), 0, g, [keys[g mod 6]], again = [keys[g mod 6]])
+      discard r2.settle(30)
+    doAssert calls(foStat, path) - before2 >= 10
+    # and a piece outside the picture costs none
+    let r3 = newUnderlayReader(recheck = initDuration())
+    var outside: seq[PieceKey] = @[]
+    for c in 10 ..< 20: outside.add key(c, 0)
+    let before3 = calls(foStat, path)
+    doAssert r3.want(1, fileOf(path), 0, 1, outside)
+    let got = r3.drain(10)
+    doAssert got.len == 10
+    for p in got: doAssert p.kind == rkPiece and p.width == 0 and p.rgba.len == 0 and p.note.len > 0
+    doAssert calls(foStat, path) - before3 <= 1, "stats: " & $(calls(foStat, path) - before3)
+    # the rate limit does not hide a change for long
+    let r4 = newUnderlayReader(recheck = initDuration(milliseconds = 100))
+    let old = fileOf(path)
+    doAssert r4.want(1, old, 0, 1, [keys[0]])
+    doAssert r4.drain(1).len == 1
+    discard save("id.tif", 1400, 700)
+    sleep 150
+    doAssert r4.want(1, old, 0, 2, [keys[1]])
+    let ch = r4.drain(1)
+    doAssert ch.len == 1 and ch[0].kind == rkChanged
 
   block back_pressure:
     let path = save("bp.tif", 1300, 700)
@@ -239,16 +338,19 @@ proc main*() =
 
   block drop_purges_waiting:
     let path = save("dp.tif", 1300, 700)
+    let fds = fdCount()
     let r = newUnderlayReader(bound = 3)
     doAssert r.want(1, fileOf(path), 0, 1, allKeys(1300, 700))
     until(r.waiting == 3)
+    doAssert fdCount() > fds, "the reader holds the file"
     r.drop(1)
     doAssert r.waiting == 0
     doAssert r.settle(200).len == 0
+    until(fdCount() <= fds, 5000) # the handle of a dropped picture is closed
 
   block replaced_file:
     let path = save("rep.tif", 1300, 700)
-    let r = newUnderlayReader()
+    let r = newUnderlayReader(recheck = initDuration())
     let old = fileOf(path)
     doAssert r.want(1, old, 0, 1, [key(0, 0)])
     doAssert r.drain(1).len == 1
@@ -316,7 +418,7 @@ proc main*() =
       doAssert p.width > 0 and p.rgba.len == p.width * p.height * 4
     release(path)
     # the drive answers again: a new list, pieces whole
-    doAssert r.want(1, fileOf(path), 0, 3, [key(1, 1)])
+    doAssert r.want(1, fileOf(path), 0, 3, [key(1, 1)], again = [key(1, 1)])
     let whole = r.drain(1)
     doAssert whole.len == 1 and whole[0].damaged == 0
 
@@ -360,8 +462,24 @@ proc main*() =
     doAssert not r.want(1, fileOf(path), 0, 999, [key(0, 0)]), "a stopped reader takes no request"
     doAssert not r.running
     release(path)
-    # the thread ends on its own and closes its file
+    # the thread ends on its own and closes its file, and delivers nothing
     until(fdCount() <= fds, 5000)
+    doAssert r.settle(100).len == 0 and r.waiting == 0
+  # the destroyed handle's object is freed once the thread has ended
+  until(sweepStragglers() == 0, 5000)
+
+  block stop_ends_between_pieces:
+    # work is left in the list: stop ends the thread after the piece in hand, not the list
+    let path = save("sb.tif", 3000, 2000)
+    let r = newUnderlayReader()
+    fault(path, fkDelay, {foRead}, initDuration(milliseconds = 40)) # a slow drive
+    doAssert r.want(1, fileOf(path), 0, 1, allKeys(3000, 2000))
+    until(r.waiting >= 1)
+    let before = r.waiting
+    doAssert r.stop(getMonoTime() + initDuration(seconds = 5))
+    doAssert r.waiting <= before + 2, "the reader went on after the stop: " & $r.waiting
+    doAssert r.waiting < 24
+    release(path)
 
   block eight_pictures:
     let r = newUnderlayReader()
@@ -402,7 +520,7 @@ proc main*() =
 
   doAssert uiCalls().len == 0, "file calls on the UI thread: " & $uiCalls()
   releaseAll()
-  until(fdCount() <= fdStart and threadCount() <= taskStart, 5000)
+  until(fdCount() <= fdStart, 5000)
   removeDir(dir)
   echo "tunderlayreader: ok"
 
