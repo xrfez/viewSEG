@@ -6,7 +6,9 @@
 ##   whichever unit the sensitivity was typed in; µV/Pa and V/bar for a hydrophone; the
 ##   readout's unit follows the Units setting, never the unit the sensitivity was typed in;
 ## - never a guessed number: no descale in the file reads "volts unknown for this file", no
-##   sensor for the component reads its own words, a velocity figure on a hydrophone says so;
+##   sensor for the component reads its own words, a descale of zero, below zero, infinite or
+##   out of range says so rather than "no sensor", a file-stated descale of 1 V per count is
+##   marked as often a filler, a velocity figure on a hydrophone says so;
 ## - the file's own descale: a SEG-D channel set's (a descale multiplier of 1 is 1 mV per
 ##   count), a SEG-Y trace's weighting factor, read by `fileScalesInto`;
 ## - the project document: a row typed in V/(in/s) comes back with its value and unit
@@ -125,6 +127,51 @@ proc main*() =
       "no sensor for component Y: Project > Project... > Sensors", noSensor.problemText
     doAssert SensorTable().read(2, fileScale(1e-6), 1000).kind == skNoSensor
     doAssert SensorTable().read(2, initFileScale(), 1000).kind == skNoVolts
+
+  block descaleReasons:
+    # each way a descale is unusable says what is wrong with the descale, never "no sensor"
+    var t = SensorTable()
+    doAssert t.put(SensorRow(component: 2, value: 80, unit: suVPerMPerS))
+    let cases = [(NaN, dwAbsent), (0.0, dwZero), (-1e-6, dwNegative), (Inf, dwNotFinite),
+      (-Inf, dwNotFinite), (1e300, dwOutOfRange), (1e-300, dwOutOfRange)]
+    var texts: seq[string]
+    for (d, why) in cases:
+      for want in [aiPhysical, aiVolts]:
+        let r = t.read(2, fileScale(d), 1000, want)
+        doAssert r.kind == skNoVolts and r.why == why, $(d, want, r.kind, r.why)
+        doAssert "sensor" notin r.problemText, r.problemText
+        doAssert r.problemText.startsWith("volts unknown"), r.problemText
+        doAssert r.problemTip("field").len > 0 and "sensor" notin r.problemTip("field")
+      texts.add t.read(2, fileScale(d), 1000).problemText
+    doAssert deduplicate(texts).len == 5, "one text for each reason"
+    doAssert t.read(2, fileScale(0.0), 1000).problemText ==
+      "volts unknown: the file's descale is zero"
+    # a good descale and no sensor is the sensor's fault, and says so
+    let sensorGone = SensorTable().read(2, fileScale(1e-6), 1000)
+    doAssert sensorGone.kind == skNoSensor and "sensitivity" in sensorGone.problemTip("f")
+    # volts need no sensor: a good descale converts, a bad one is the descale's fault
+    doAssert SensorTable().read(2, fileScale(1e-6), 1000, aiVolts).kind == skValue
+    doAssert SensorTable().read(2, fileScale(0.0), 1000, aiVolts).why == dwZero
+
+  block filler:
+    # a file-stated descale of exactly 1 V/count is marked, converted all the same
+    var t = SensorTable()
+    doAssert t.put(SensorRow(component: 2, value: 80, unit: suVPerMPerS))
+    var p = noPick()
+    (p.inside, p.found, p.raw, p.hasScale) = (true, true, 1000'f32, true)
+    p.keys = keysOf(2)
+    p.scale = fileScale(1.0)
+    p.convertRaw(t, aiVolts, imperial = false)
+    doAssert p.rawText == "1000 V" and "as stated by the file; often a filler" in p.rawTip,
+      p.rawTip
+    p.convertRaw(t, aiPhysical, imperial = false)
+    doAssert "as stated by the file; often a filler" in p.rawTip, p.rawTip
+    p.scale = fileScale(0.298e-6)
+    p.convertRaw(t, aiVolts, imperial = false)
+    doAssert "filler" notin p.rawTip, p.rawTip
+    p.scale = fileScale(1.0000001)
+    p.convertRaw(t, aiVolts, imperial = false)
+    doAssert "filler" notin p.rawTip, p.rawTip
 
   block tableRules:
     var t = SensorTable()

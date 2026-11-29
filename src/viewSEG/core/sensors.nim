@@ -56,6 +56,14 @@ type
     skNotFitting ## the sensor's unit measures another quantity than the trace's sensor
     skKept       ## a dead or auxiliary trace the file gives no descale for: as recorded
 
+  DescaleWhy* = enum
+    ## Why a trace's counts-to-volts factor cannot be used (`skNoVolts`).
+    dwAbsent     ## the file's headers give none (or a not-a-number)
+    dwZero       ## the file's descale is zero
+    dwNegative   ## the file's descale is below zero
+    dwNotFinite  ## the file's descale is infinite
+    dwOutOfRange ## the factor made from it is too large or too small to use
+
   SensorSource* = enum
     ## Whose sensitivity a converted sample used.
     ssTyped ## the row typed in Project > Sensors (or none was needed: volts)
@@ -64,6 +72,7 @@ type
   Scaled* = object
     ## One sample in the unit asked for, or why it cannot be given.
     kind*: ScaledKind
+    why*: DescaleWhy      ## why there is no volts factor, when `skNoVolts`
     value*: float64       ## in SI (V, m/s, m/s², Pa) when `skValue`
     unit*: AmplitudeUnit
     component*: uint8
@@ -166,6 +175,14 @@ func calibrationOf*(t: SensorTable; target = ctPhysical): Calibration =
     result.rules.add CalibrationRule(match: RuleMatch(component: int(r.component)),
       sensitivity: sensitivity(r.value, r.unit))
 
+func descaleWhy*(descale: float64): DescaleWhy =
+  ## Why a file's `descale` (volts per count) is not one to use; `dwAbsent` for NaN.
+  if descale.isNaN: dwAbsent
+  elif descale == Inf or descale == -Inf: dwNotFinite
+  elif descale == 0: dwZero
+  elif descale < 0: dwNegative
+  else: dwOutOfRange
+
 proc scaleSample*(plan: CalibrationPlan; keys: TraceKeys; scale: FileScale; counts: float64;
     want: AmplitudeIn): Scaled =
   ## `counts`, a sample as the file has it, of the trace with `keys` and file scale
@@ -191,7 +208,14 @@ proc scaleSample*(plan: CalibrationPlan; keys: TraceKeys; scale: FileScale; coun
         source: if row[0].sensitivityFrom == fsFile: ssFile else: ssTyped,
         conflict: row[0].conflict)
     of csUnresolved:
-      result.kind = if row[0].descaleFrom == fsNone: skNoVolts else: skNoSensor
+      if row[0].descaleFrom == fsNone:
+        result.kind = skNoVolts
+        result.why = descaleWhy(scale.descale)
+      elif want == aiPhysical and row[0].sensitivityFrom == fsNone:
+        result.kind = skNoSensor
+      else: # a descale and, where one is needed, a sensitivity, but no usable product
+        result.kind = skNoVolts
+        result.why = dwOutOfRange
     of csKept: result.kind = skKept
   except ValueError:
     result.kind = skNoVolts
@@ -235,7 +259,22 @@ func scaledParts*(s: Scaled; imperial: bool): Prefixed =
   of auForce: prefixed(s.value, "N", [(1.0, "N")])
   of auRecorded: (s.value, "")
 
-func unknownVoltsText*(): string = "volts unknown for this file"
+func unknownVoltsText*(why = dwAbsent): string =
+  ## What the readout says when there is no usable counts-to-volts factor, and why.
+  case why
+  of dwAbsent: "volts unknown for this file"
+  of dwZero: "volts unknown: the file's descale is zero"
+  of dwNegative: "volts unknown: the file's descale is negative"
+  of dwNotFinite: "volts unknown: the file's descale is infinite"
+  of dwOutOfRange: "volts unknown: the file's descale gives a factor out of range"
+
+func descaleStatedText*(descale: float64): string =
+  ## A note for a file-stated descale of exactly 1 V per count, which converters often
+  ## write as a filler; "" for any other figure.
+  if descale == 1.0:
+    "The file states a descale of 1 V/count (as stated by the file; often a filler, not a " &
+      "calibration)."
+  else: ""
 
 func noSensorText*(component: uint8): string =
   ## What the readout says for a component with no sensor row.
@@ -246,7 +285,7 @@ func problemText*(s: Scaled): string =
   ## The words that stand for a number that cannot be given; "" for a number.
   case s.kind
   of skCounts, skValue, skKept: ""
-  of skNoVolts: unknownVoltsText()
+  of skNoVolts: unknownVoltsText(s.why)
   of skNoSensor: noSensorText(s.component)
   of skNotFitting: "the sensor's unit does not fit this trace's sensor"
 
@@ -255,10 +294,25 @@ func problemTip*(s: Scaled; field: string): string =
   case s.kind
   of skCounts, skValue, skKept: ""
   of skNoVolts:
-    "The file does not give this trace's counts-to-volts factor (" & field & "), and none " &
-      "is guessed."
+    case s.why
+    of dwAbsent:
+      "The file does not give this trace's counts-to-volts factor (" & field & "), and " &
+        "none is guessed."
+    of dwZero:
+      "The file's counts-to-volts factor (" & field & ") is zero, so it converts nothing, " &
+        "and none is guessed."
+    of dwNegative:
+      "The file's counts-to-volts factor (" & field & ") is below zero, which is not one " &
+        "to use, and none is guessed."
+    of dwNotFinite:
+      "The file's counts-to-volts factor (" & field & ") is infinite, which is not one to " &
+        "use, and none is guessed."
+    of dwOutOfRange:
+      "The file's counts-to-volts factor (" & field & ") gives a conversion too large or " &
+        "too small to use, and none is guessed."
   of skNoSensor:
-    "No sensor is entered for this component, so there is nothing to convert volts with."
+    "No sensor sensitivity is entered for this component, so there is nothing to convert " &
+      "volts with."
   of skNotFitting:
     "The sensitivity entered for this component measures another quantity than the " &
       "trace's sensor type (a velocity figure on a hydrophone, say)."

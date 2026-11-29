@@ -181,6 +181,8 @@ proc convertRaw*(p: var Pick; table: SensorTable; want: AmplitudeIn; imperial: b
       (if sensor: "; flat band only: the value divides volts by one sensitivity, which is " &
         "right above the sensor's natural frequency, and the sensor's response is not removed."
       else: ".")
+    if not p.scale.physical and p.scale.descale == 1.0:
+      p.rawTip.add " " & descaleStatedText(p.scale.descale)
     let typed = table.get(s.component)
     if s.conflict and typed.isSome:
       let row = typed.get
