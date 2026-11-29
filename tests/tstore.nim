@@ -994,7 +994,8 @@ proc main*() =
       let e1 = raisesStore(proc () = b1.exec "BEGIN IMMEDIATE")
       doAssert e1 != nil and e1.code == StoreBusy
       doAssert epochTime() - started >= 0.25, "busy: the wait was not made"
-      doAssert "another program is using the database (waited up to 0.3 s)" in e1.msg,
+      doAssert "another connection (another program, or another part of this one) is " &
+        "using the database (waited up to 0.3 s)" in e1.msg,
         "busy: not said in plain words: " & e1.msg
       # a reader meanwhile sees the data before the open transaction, without waiting
       let r = open(path, AppId, Steps, dmReadOnly, busyMs = 0)

@@ -83,7 +83,8 @@ proc inWords(db: Sqlite3; code: cint; sqliteWords: string): string =
   ## SQLite's words for the result `code`, after plain ones when the file was busy.
   if (code and 0xff) == SQLITE_BUSY and db != nil:
     let ms = cast[int](sqlite3_get_clientdata(db, BusyKey))
-    result = "another program is using the database (waited up to " &
+    result = "another connection (another program, or another part of this one) " &
+      "is using the database (waited up to " &
       formatFloat(ms / 1000, ffDecimal, 1) & " s): " & sqliteWords
   else:
     result = sqliteWords
