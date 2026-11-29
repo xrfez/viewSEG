@@ -40,7 +40,7 @@
 ## external header. The job still writes the copy; `fitsInMemory` is how a
 ## caller decides whether it fits.
 
-import std/[algorithm, cpuinfo, formatfloat, math, sets, strutils, tables]
+import std/[algorithm, cpuinfo, formatfloat, math, options, sets, strutils, tables]
 import parseSEG
 import parseSEG/model/traceindex
 import processSEG
@@ -570,12 +570,13 @@ proc intervalLine(trace: int; reference: bool; traceMs, recordMs: float64): stri
 proc alreadyCorrelated*(file: ptr SeismicFile): bool =
   ## Whether the file's own headers say the data are already correlated.
   ## SEG-Y: binary header byte 3249, or trace header byte 125 of the first
-  ## seismic trace, is 2. Another kind: that field when the headers have it,
-  ## otherwise nothing.
-  if file == nil: return false
-  let binary = file[].fileField("binary.correlated")
-  if binary.kind == fvInt and binary.intVal == CorrelatedYes: return true
-  if file[].kind != skSegy: return false
+  ## seismic trace, is 2. SEG-D and SEG-2 have no such header field: the answer
+  ## is "not known", which is false here, and nothing is read; so is a closed
+  ## file. Raises `SegTruncatedError` for a SEG-Y file found cut short.
+  if file == nil or not file[].isOpen or file[].kind != skSegy: return false
+  let binary = file[].findFileField("binary.correlated")
+  if binary.isSome and binary.get.kind == fvInt and binary.get.intVal == CorrelatedYes:
+    return true
   for t in 0 ..< file[].len:
     if file[].traceKeys(t).status != tsAuxiliary:
       let v = file[].traceField(t, "trace.correlated")
