@@ -692,8 +692,26 @@ proc main*() =
     doAssert m2.len < 200
 
   block rootFolder:
-    doAssert isInside("/a", "/") and isInside("/", "/") and isInside("/a/b", "/a")
-    doAssert isInside("/a", "/a") and not isInside("/ab", "/a") and not isInside("/", "/a")
+    when defined(windows):
+      doAssert isInside("C:\\a", "C:\\") and isInside("C:\\", "C:\\")
+      doAssert isInside("C:\\A\\b", "c:\\a") and isInside("C:/a/b", "C:\\a")
+      doAssert isInside("C:\\a", "C:\\a") and isInside("C:\\a\\", "C:\\a")
+      doAssert not isInside("C:\\ab", "C:\\a") and not isInside("C:\\", "C:\\a")
+      doAssert not isInside("D:\\a", "C:\\") and not isInside("D:\\a", "C:\\a")
+    else:
+      doAssert isInside("/a", "/") and isInside("/", "/") and isInside("/a/b", "/a")
+      doAssert isInside("/a", "/a") and not isInside("/ab", "/a") and not isInside("/", "/a")
+      doAssert not isInside("/A/b", "/a"), "case counts on POSIX"
+    # the Windows rules, tried on any system
+    doAssert isInsideAs("C:\\a", "C:\\", true) and isInsideAs("C:\\", "C:\\", true)
+    doAssert isInsideAs("C:\\A\\b", "c:\\a", true) and isInsideAs("C:/a/b", "C:\\a", true)
+    doAssert isInsideAs("C:\\a", "C:\\a", true) and isInsideAs("C:\\a\\", "C:\\a", true)
+    doAssert not isInsideAs("C:\\ab", "C:\\a", true) and not isInsideAs("C:\\", "C:\\a", true)
+    doAssert not isInsideAs("D:\\a", "C:\\", true) and not isInsideAs("D:\\a", "C:\\a", true)
+    doAssert isInsideAs("\\\\srv\\share\\x", "\\\\srv\\share", true)
+    doAssert not isInsideAs("\\\\srv\\share2\\x", "\\\\srv\\share", true)
+    doAssert not isInsideAs("\\\\other\\share\\x", "\\\\srv\\share", true)
+    doAssert isInsideAs("/a/b", "/a", false) and not isInsideAs("C:\\a\\b", "C:\\a", false)
 
   block partNotOurs:
     # a file that is already at the part name is not ours to remove

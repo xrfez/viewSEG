@@ -343,7 +343,8 @@ proc main*() =
 
     block plans:
       let d = newDb(dir, "plan.vsdb")
-      proc uses(sql, index: string) =
+      # a template: a closure over `d` would keep the file open for good
+      template uses(sql, index: string) =
         let p = d.plan(sql)
         doAssert index in p, "plan: " & sql & " ... no " & index & ": " & p
         doAssert "SCAN content" notin p and "SCAN sighting" notin p and
@@ -466,6 +467,11 @@ proc main*() =
         lookupMs div 1000, " us each)"
       doAssert insertMs < 60_000 and lookupMs < 5_000_000, "timing: far slower than measured"
   finally:
+    when defined(linux):
+      # a file still open here cannot be removed on Windows
+      for k in walkDir("/proc/self/fd"):
+        let t = try: expandSymlink(k.path) except OSError: ""
+        doAssert not t.startsWith(dir), "a database file is still open: " & t
     removeDir(dir)
   echo "trecorddb: ok"
 
