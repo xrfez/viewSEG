@@ -21,6 +21,10 @@
 ## the rest. Seen to fail with the Slice the folder button doing nothing ("the cut did not
 ## finish: Slice the folder").
 ##
+## The menu item is clicked once: the dialog opens over the item's place (the Project menu has
+## grown by a row), and a second click there lands on the dialog's shot log list, whose open
+## list then eats the next click. Seen to fail with the click repeated until the dialog shows.
+##
 ## Needs a display: run under
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
@@ -168,8 +172,14 @@ proc main*() =
     step("a log and no file", logOnly, proc (f: FrameInfo): bool =
       f.core.shotLogCount == 1 and f.core.jobs.active.len == 0 and
         f.core.shownFile(f.core.findPanel(MainPanel)) < 0)
+    var at = 0
+    var itemClickedAt = -1
     proc openItem(f: FrameInfo): bool =
-      if f.hasMark(ItemName) and not f.hasMark("cut"): f.click(f.markOf(ItemName).centre)
+      # one click for the step: the dialog opens over the item, and a second click would
+      # land on what the dialog has there (its shot log list)
+      if at != itemClickedAt and f.hasMark(ItemName) and not f.hasMark("cut"):
+        itemClickedAt = at
+        f.click(f.markOf(ItemName).centre)
       f.hasMark("cut")
     step("the item opens the dialog with no file shown", menuItem, openItem)
     step("the dialog says to choose a file", proc (f: FrameInfo) = discard,
@@ -420,7 +430,6 @@ proc main*() =
       doAssert not fileExists(fx.dir / "out" / "b_slice.sgy"), "a file without a shot was sliced"
       doAssert readFile(many / "a.sgy") == before, "the source changed"
       true)
-    var at = 0
     var started = false
     var failed = ""
     proc onFrame(f: FrameInfo) =

@@ -9,6 +9,10 @@
 ## Seen to fail: with the refusal left out of the dialog's problem, "the dialog
 ## gave no reason"; with Cut enabled on a refusal, "Cut started on a shot gather".
 ##
+## The menu item is clicked once: the dialog opens over the item's place (the Project menu has
+## grown by a row), and a second click there lands on the dialog's shot log list, whose open
+## list then eats the next click. Seen to fail with the click repeated until the dialog shows.
+##
 ## Needs a display: run under
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
@@ -111,8 +115,14 @@ proc main*() =
     step("a file and a log", showBoth, bothReady)
     step("Project", proc (f: FrameInfo) = f.click(f.markOf("menu.Project").centre),
       proc (f: FrameInfo): bool = f.hasMark(ItemName))
+    var at = 0
+    var itemClickedAt = -1
     proc openItem(f: FrameInfo): bool =
-      if f.hasMark(ItemName) and not f.hasMark("cut"): f.click(f.markOf(ItemName).centre)
+      # one click for the step: the dialog opens over the item, and a second click would
+      # land on what the dialog has there (its shot log list)
+      if at != itemClickedAt and f.hasMark(ItemName) and not f.hasMark("cut"):
+        itemClickedAt = at
+        f.click(f.markOf(ItemName).centre)
       f.hasMark("cut")
     step("the item opens the dialog", proc (f: FrameInfo) = discard, openItem)
     proc refused(f: FrameInfo): bool =
@@ -144,7 +154,6 @@ proc main*() =
       doAssert f.why.len > 0, "the dialog gave no reason"
       clicks >= 6
     step("Cut on a shot gather", picture, stillDim)
-    var at = 0
     var started = false
     var failed = ""
     proc onFrame(f: FrameInfo) =

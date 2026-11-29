@@ -84,6 +84,7 @@
 
 import std/[locks, monotimes, options, os, times]
 import ../[inbox, threads, timedwait]
+import ../filesystem
 import ../store/db
 import ./[queries, schema, storeprotocol]
 
@@ -251,7 +252,7 @@ proc whyNot(w: Worker; i: int; writing: bool): string =
 
 proc openOnce(s: var Slot; mode: DatabaseMode; code: var int): bool =
   try:
-    s.db = open(s.path, RecordsAppId, Migrations, mode)
+    s.db = db.open(s.path, RecordsAppId, Migrations, mode)
     result = true
   except StoreError as e:
     code = e.code
@@ -267,7 +268,7 @@ proc quitting(w: Worker): bool =
 proc openStore(w: var Worker; q: Queued) =
   var s = Slot(id: q.req.store, path: q.req.path, kind: q.req.storeKind, state: ssOpening)
   w.status(s)
-  let isNew = try: not fileExists(s.path) or getFileSize(s.path) == 0
+  let isNew = try: not fs.fileExists(s.path) or fs.getFileSize(s.path) == 0
     except OSError: true
   var tries = 0
   var opened = false
