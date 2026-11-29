@@ -50,7 +50,14 @@
 ## `makeContentAt` matching by size, ends and time at any path, "the twins are one row".
 
 import std/[importutils, monotimes, options, os, sequtils, strutils, tables, times]
-from std/posix import getuid
+when defined(posix):
+  from std/posix import getuid
+
+proc modeZeroIsReadable(): bool =
+  ## Whether a file of mode 000 can still be read here: by root, and on Windows, where the
+  ## mode does not keep a reader out.
+  when defined(posix): getuid() == 0
+  else: true
 import parseSEG
 import viewSEG/core/state {.all.}
 import viewSEG/core/[edits, filememory, identity, pathlist]
@@ -366,8 +373,8 @@ proc main*() =
       st.shutdown()
 
     block cannotBeReadThenRecovered:
-      if getuid() == 0:
-        echo "cannotBeReadThenRecovered: skipped (root reads a file of mode 000)"
+      if modeZeroIsReadable():
+        echo "cannotBeReadThenRecovered: skipped (a file of mode 000 is readable here)"
       else:
         let config = fresh()
         let b = dir / "unreadable.sgy"
@@ -655,8 +662,8 @@ proc main*() =
       doAssert st.said(Late, sevWarning) == 1, "the late warning was not said"
 
     block joinedCandidates:
-      if getuid() == 0:
-        echo "joinedCandidates: skipped (root reads a file of mode 000)"
+      if modeZeroIsReadable():
+        echo "joinedCandidates: skipped (a file of mode 000 is readable here)"
       else:
         # a file checked against two rows of one content keeps neither the row joined away
         let config = fresh()
