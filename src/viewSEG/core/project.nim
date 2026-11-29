@@ -22,7 +22,7 @@ import std/[options, os, strutils, times]
 import parseSEG
 import breakmodel, crsdef, displaypresets, edits, filesystem, join, nif, outputbinary, outputnames,
     outputtext, processing, shotlayout, shotlog,
-  sensors, stationmoves, tracerules, vendormaps, vibprofile
+  sensors, stationmoves, tracerules, underlays, vendormaps, vibprofile
 
 const
   ProjectFileName* = "project.nif"       ## the project document, in the project folder
@@ -149,6 +149,8 @@ type
     crs*: Option[CrsDef]           ## the project's coordinate reference system, when chosen
     crsLater*: seq[NifNode]        ## children of its `(crs)` this version does not know
     surveyCrsLater*: seq[NifNode]  ## children of `(surveycrs)` this version does not know
+    underlays*: seq[UnderlayEntry] ## the pictures under the map, the top one first
+    underlaysLater*: seq[NifNode]  ## children of `(underlays)` this version does not know
     imported*: Time                ## when the survey was imported
     store*: StoreInfo
     displayPresets*: seq[DisplayPreset]
