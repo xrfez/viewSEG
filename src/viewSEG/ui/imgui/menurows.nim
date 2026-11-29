@@ -46,7 +46,9 @@ proc splitMenu*(label, shortcut: string; ticked, enabled: bool): SplitRow =
   let space = igCalcTextSize(" ", nil, false, -1).x
   let padded = label & ' '.repeat(int(room / space) + 1)
   let dl = igGetWindowDrawList()
-  let parentHovered = igIsWindowHovered(ImGui_HoveredFlags_None.cint)
+  # An open submenu is a popup above this window: without `AllowWhenBlockedByPopup` the
+  # window then counts as not hovered, and a click on the row would do nothing.
+  let parentHovered = igIsWindowHovered(ImGui_HoveredFlags_AllowWhenBlockedByPopup.cint)
   let begun = igBeginMenu(padded.cstring, enabled)
   let lo = igGetItemRectMin()
   let hi = igGetItemRectMax()

@@ -57,9 +57,10 @@ proc main*() =
     proc noop(f: FrameInfo) = discard
     proc has(f: FrameInfo; e: TraceEdit): bool =
       under >= 0 and e in f.core.traceFileEdits(under)
+    var across = 0.2 # where on the row's width the click lands
     proc labelPoint(f: FrameInfo; row: string): Vec2 =
       let r = f.markOf(row)
-      vec2(r.pos.x + r.size.x * 0.2, r.pos.y + r.size.y / 2)
+      vec2(r.pos.x + r.size.x * across, r.pos.y + r.size.y / 2)
     proc openMenu(f: FrameInfo): bool =
       if f.hasMark("plot.menu.reverse"): return true
       if wait mod 12 == 2: f.click(f.markOf("plot.data").centre, 3)
@@ -93,7 +94,29 @@ proc main*() =
       for slow in [true, false]:
         for turn in [true, false]:
           oneClick(row, item, edit, slow, turn)
-    cases("plot.menu.kill", "plot.menu.kill.rule.all", teKilled)
+    for x in [0.2, 0.5, 0.8]:
+      let at = x
+      step("click at " & $at, proc (f: FrameInfo) = across = at,
+        proc (f: FrameInfo): bool = true)
+      cases("plot.menu.kill", "plot.menu.kill.rule.all", teKilled)
+    # The arrow's own box opens the submenu and does not act.
+    step("arrow menu opens", proc (f: FrameInfo) = across = 0.99, proc (f: FrameInfo): bool =
+      if not openMenu(f): return false
+      under = f.core.selection.hover
+      under >= 0)
+    step("arrow click opens the submenu, no edit", noop, proc (f: FrameInfo): bool =
+      if f.hasMark("plot.menu.kill.rule.all"):
+        doAssert not f.has(teKilled), "a click on the arrow did the edit"
+        return true
+      if wait mod 8 == 3: f.click(f.labelPoint("plot.menu.kill"))
+      false)
+    step("arrow menu closes", noop, proc (f: FrameInfo): bool =
+      if wait mod 6 == 0:
+        f.moveMouse(vec2(2, 2))
+        f.pressKey(skEscape, true)
+        f.pressKey(skEscape, false)
+      not f.hasMark("plot.menu.kill"))
+    step("label again", proc (f: FrameInfo) = across = 0.2, proc (f: FrameInfo): bool = true)
     cases("plot.menu.reverse", "plot.menu.reverse.rule.all", teReversed)
 
     var at = 0
