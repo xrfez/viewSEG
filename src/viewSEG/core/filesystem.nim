@@ -636,9 +636,14 @@ when not defined(windows):
   proc dropOurs(dst: string; ours: FileId; faults: set[MoveFault]) =
     ## Removes `dst` only while it is still the file this call made.
     if mfDstSwapped in faults:
-      discard posix.unlink(cstring(dst))
-      let fd = posix.open(cstring(dst), posix.O_WRONLY or posix.O_CREAT or posix.O_EXCL, 0o666)
-      if fd >= 0: discard posix.close(fd)
+      # the other file is made while ours still exists, then renamed over it: a file system
+      # may give a freed inode number to the next file made, which would pass for ours
+      let other = dst & ".swapped"
+      let fd = posix.open(cstring(other), posix.O_WRONLY or posix.O_CREAT or posix.O_EXCL, 0o666)
+      if fd >= 0:
+        discard posix.close(fd)
+        try: os.moveFile(other, dst)
+        except CatchableError: discard
     var now: FileId
     if idOfPath(dst, now) and now == ours: discard posix.unlink(cstring(dst))
 

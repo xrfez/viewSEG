@@ -4,9 +4,14 @@
 ##
 ## A picture's data is a pattern: byte `j` of block `i` is `(i * 7 + j) mod 251`, so a
 ## test can say what any block holds. The compression tag is only written (the bytes stay
-## uncompressed), which is enough for the structure reader.
+## uncompressed), which is enough for the structure reader, unless `encode` is set: then
+## the blocks are really compressed (LZW, deflate, PackBits, with predictor 2), and a
+## picture may carry its own decoded block bytes (`content`), blocks that hold nothing
+## (`sparse`) and stored bytes of the test's choosing (`overrides`).
 
 import std/algorithm
+from deflatewrite import zlibDynamic, zlibFixed, zlibStored
+from lzwwrite import lzwEncode, packBitsEncode
 
 type
   TagSpec* = object
@@ -37,6 +42,20 @@ type
       ## Replaces a tag of the writer's with the same number.
     drop*: seq[int]
       ## Tags left out.
+    predictor*: int
+      ## Written as tag 317 when above 1; with `encode` the writer applies it.
+    encode*: bool
+      ## Compress each block as `compression` says (1, 5, 8, 32946, 32773).
+    deflateKind*: int
+      ## Deflate blocks: 0 dynamic, 1 fixed, 2 stored; block `i` uses `(kind + i) mod 3`
+      ## when this is 3.
+    content*: seq[seq[byte]]
+      ## The decoded bytes of block `i`, when `i < content.len` and the entry is not empty
+      ## (rows padded to whole bytes, a tile's rows all present); else the pattern.
+    sparse*: seq[int]
+      ## Blocks written with offset 0 and count 0.
+    overrides*: seq[(int, seq[byte])]
+      ## Block `i`'s stored bytes, written as given whatever the content.
 
   TiffSpec* = object
     bigTiff*: bool
@@ -123,6 +142,38 @@ func blockByte*(index, j: int): byte =
   ## Byte `j` of block `index`.
   byte((index * 7 + j) mod 251)
 
+proc differenced(data: seq[byte]; width, samples: int): seq[byte] =
+  ## Predictor 2 forward: each sample but the first pixel's minus the one before it.
+  result = data
+  let row = width * samples
+  if row > 0:
+    for r in 0 ..< data.len div row:
+      for i in countdown(row - 1, samples):
+        result[r * row + i] = data[r * row + i] - data[r * row + i - samples]
+
+proc storedBytes(p: PictureSpec; index: int): seq[byte] =
+  ## What the writer stores for block `index`.
+  for (i, b) in p.overrides:
+    if i == index: return b
+  var raw: seq[byte]
+  if index < p.content.len and p.content[index].len > 0:
+    raw = p.content[index]
+  else:
+    for j in 0 ..< blockBytes(p, index): raw.add blockByte(index, j)
+  if not p.encode or p.compression == 1: return raw
+  if p.predictor == 2 and p.compression in [5, 8, 32946]:
+    let across = if p.tiled: p.tileWidth else: p.width
+    raw = differenced(raw, across, p.samples)
+  case p.compression
+  of 5: lzwEncode(raw)
+  of 8, 32946:
+    case (if p.deflateKind == 3: index mod 3 else: p.deflateKind)
+    of 1: zlibFixed(raw)
+    of 2: zlibStored(raw)
+    else: zlibDynamic(raw)
+  of 32773: packBitsEncode(raw)
+  else: raw
+
 proc build*(spec: TiffSpec): TiffMade =
   ## The bytes of the file and where its parts lie.
   let big = spec.bigEndian
@@ -148,12 +199,13 @@ proc build*(spec: TiffSpec): TiffMade =
     var blockAt, blockLen: seq[int]
     for i in 0 ..< across * down:
       if d.len mod 2 == 1: d.add 0
-      let n = blockBytes(p, i)
-      offs.add uint64(d.len)
+      let data = if i in p.sparse: @[] else: storedBytes(p, i)
+      let n = data.len
+      offs.add uint64(if i in p.sparse: 0 else: d.len)
       lens.add uint64(n)
       blockAt.add d.len
       blockLen.add n
-      for j in 0 ..< n: d.add blockByte(i, j)
+      d.add data
     result.blockAt.add blockAt
     result.blockLen.add blockLen
     # The tags.
@@ -180,6 +232,7 @@ proc build*(spec: TiffSpec): TiffMade =
       add intTag(278, 4, [uint64(p.rowsPerStrip)], big)
       add intTag(273, tableType, offs, big)
       add intTag(279, tableType, lens, big)
+    if p.predictor > 1: add intTag(317, 3, [uint64(p.predictor)], big)
     if p.colorMap.len > 0:
       var cm: seq[uint64]
       for v in p.colorMap: cm.add uint64(v)

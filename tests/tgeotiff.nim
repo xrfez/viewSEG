@@ -238,6 +238,49 @@ proc main*() =
     let mw = @[1.0, 0, 0, 10, 0, -1.0, 0, 20, 0, 0, 0, 0, 0, 0, 0, 1]
     doAssert georeference(nm, 1, 1, tags(matrix = mw), some(
         "1\n\n0\n0\n-1\n10.5\n19.5\n")).facts.notes.len == 0
+    # Exponents: the standard library's `parseFloat` overflows from 19 exponent digits and
+    # reads "5e18446744073709551616" as 5.0 (this block failed when the check was removed
+    # from `parseNumber`). Three significant digits and 8 characters are the limits.
+    for bad in ["5e18446744073709551616", "1e30244442444424442440",
+        "5e-18446744073709551615", "1e10000", "1e-10000", "1E+10000", "1e00010000", "1e1000",
+        "1e-1000",
+        "18446744073709551616e1000", "36893488147419103232e1000",
+        "1844674407370955161.6e1001", "-18446744073709551616e1000",
+        ".e1", "+.e5", "-.E3", ".", "-.",
+        "1e000000007", "5e-000000007", "1e9999", repeat("1", 65),
+        repeat("1", 40) & "e" & repeat("0", 40)]:
+      positionFromWorldFile(nm, "1\n0\n0\n-1\n" & bad & "\n6\n").refused "line 5"
+      positionFromWorldFile(nm, bad & "\n0\n0\n-1\n5\n6\n").refused "line 1"
+    let big = parseWorldFile("1\n0\n0\n-1\n1e308\n-1E-300\n")
+    doAssert big.ok and big.affine.c == 1e308 - 0.5 and big.affine.f == -1e-300 + 0.5
+    # the corner is the centre minus half a pixel: c = C - 0.5
+    for (t, v) in [("1e0007", 1e7), ("1e00007", 1e7), ("0.5", 0.5), ("-12.25", -12.25),
+        ("1e+0004", 1e4), ("1E0000", 1.0)]:
+      let o = parseWorldFile("1\n0\n0\n-1\n" & t & "\n6\n")
+      doAssert o.ok, t
+      doAssert o.affine.c + 0.5 == v, t
+    # the whole number may be 64 characters long, not 65
+    # legal numbers, as the correctly rounding literal reads them, bit for bit; the number
+    # stands on the second line (D), which is stored as it is
+    for (t, v) in [("1.7976931348623157e308", 1.7976931348623157e308), ("4.9e-324", 4.9e-324),
+        ("2.2e-308", 2.2e-308), ("1e-00000308", 1e-308), ("1e308", 1e308),
+        ("1e-300", 1e-300), ("1e300", 1e300), ("0.1", 0.1), ("0.2", 0.2), ("0.3", 0.3),
+        ("123456789.123456789", 123456789.123456789), ("1e22", 1e22), ("1e23", 1e23),
+        ("9007199254740993", 9007199254740993.0), ("2.5e-5", 2.5e-5), ("-0.75", -0.75),
+        ("+3.5", 3.5), ("1e+5", 1e5), ("1E5", 1e5), ("5e-1", 0.5), ("4.35", 4.35),
+        ("0.000001", 1e-6), ("100e-2", 1.0), ("0.3e1", 3.0),
+        ("12345.678e-3", 12.345678), ("1.0e0", 1.0), ("-2e2", -200.0), ("6.02214076e23",
+        6.02214076e23), ("1e0007", 1e7), ("1e-0000308", 1e-308)]:
+      let o = parseWorldFile("1\n" & t & "\n0\n-1\n0\n6\n")
+      doAssert o.ok, t
+      doAssert cast[uint64](o.affine.d) == cast[uint64](v), t
+    for (t, v) in [(".5e1", 5.0), ("5.e1", 50.0)]:
+      let o = parseWorldFile("1\n" & t & "\n0\n-1\n0\n6\n")
+      doAssert o.ok and o.affine.d == v, t
+    let m64 = "0." & repeat("0", 61) & "1"
+    doAssert m64.len == 64
+    doAssert parseWorldFile("1\n0\n0\n-1\n" & m64 & "\n6\n").ok
+    doAssert not parseWorldFile("1\n0\n0\n-1\n" & m64 & "0\n6\n").ok
     # the decimal comma stays refused, also after the sixth line's turn
     positionFromWorldFile(nm, "1\n0\n0\n-1\n5,5\n6\n").refused "line 5"
     # the sidecar names

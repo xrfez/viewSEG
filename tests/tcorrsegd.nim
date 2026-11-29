@@ -69,6 +69,8 @@ proc main*() =
       discard st.shutdown()
 
   block cut_segy_file:
+    when defined(windows):
+      break cut_segy_file # Windows refuses to cut a file that is mapped
     withFixtures fx:
       let cut = fx.dir / "cut.sgy"
       copyFile(SegyShot, cut)

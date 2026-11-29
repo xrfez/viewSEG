@@ -189,6 +189,10 @@ func images*(tf: TiffFile): lent seq[TiffImage] {.inline.} =
   ## The pictures: `images[0]` is the full picture, the rest its usable overviews.
   tf.pics
 
+func fileSize*(tf: TiffFile): int64 {.inline.} =
+  ## The size in bytes of the file the source reads.
+  tf.src.size
+
 func blockCount*(img: TiffImage): int {.inline.} =
   ## Blocks (strips or tiles) in the picture.
   img.blockTotal

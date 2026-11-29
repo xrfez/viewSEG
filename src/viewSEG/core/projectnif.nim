@@ -43,10 +43,18 @@
 ## `of` or `surveycrs`, is kept and written back. A `crs` or `surveycrs` given twice, or an
 ## `of` for a copy that has one, is said and skipped: the first counts. A WKT over
 ## `MaxWktBytes` is said and its `crs` left out; a file's `crs` repeats the WKT only when it has
-## no code. A document that would be larger than `MaxNifBytes` is refused by
-## `projectDocumentProblem`, so the program does not save what it could not open. Both nodes sit at the top of the document,
-## so an older program keeps them as children it does not know (`ProjectDoc.later`) and
-## writes them back. Absent means none.
+## no code. A document the reader would refuse (over `MaxNifBytes`, `MaxNifNodes` or
+## `MaxNifDepth`) is refused by `projectDocumentProblem`, so the program does not save what it
+## could not open. Both nodes sit at the top of the document, so an older program keeps them
+## as children it does not know (`ProjectDoc.later`) and writes them back. Absent means none.
+##
+## The pictures under the map are `(underlays (underlay (name "ortho") (file (path
+## "maps/ortho.tif") (absolute "/data/job/maps/ortho.tif")) (size 1) (modified 0 0) (quick
+## "...") (shown true) (opacity 0.8) (crs (code "EPSG:32614") (from user))))`, the top one
+## first, after `surveycrs`: a link to the file (`core/underlays`), its identity, and a system
+## only when the user chose it. A picture with no file, a second of one file, one past
+## `MaxUnderlays`, or a `crs` not `from user` is said and left out; an unknown child is
+## kept and written back. Absent means none.
 ##
 ## Reading is forgiving and says what it did: what is missing keeps its
 ## default, what cannot be used is said with its line, and what this
@@ -135,7 +143,8 @@
 ## all records. `(kind filter)` adds `(place after)` and a `(processing ...)` tree. Absent
 ## means none; an older program keeps the node as a child it does not know. A rule with no
 ## usable station, component, kind or time, one with both a time and `always`, and any past
-## `MaxTraceRules`, is said and left out.
+## `MaxTraceRules`, is said and left out; a move is kept whatever their number, up to the
+## document's own bounds (`MaxNifBytes`, `MaxNifNodes`).
 ##
 ## The sensors are `(sensors (sensor (component 2) (value 80.0) (unit vPerMPerS)))`: one
 ## per component, the sensitivity as typed and the unit it was typed in (`vPerMPerS`,
@@ -148,7 +157,8 @@ import std/[algorithm, math, options, sequtils, strutils, times, unicode]
 import parseSEG
 import analysis, breakmodel, crsdef, edits, identity, join, nif, outputbinary, outputnames,
     outputtext, processing, project, settings,
-  sensors, settingsnif, shotlog, stationindex, stationmoves, tracerules, vendormaps, vibprofile
+  sensors, settingsnif, shotlog, stationindex, stationmoves, tracerules, underlays, vendormaps,
+  vibprofile
 
 const
   KindNames: array[JoinFileKind, string] = ["sps", "p1", "csv"]
@@ -295,6 +305,28 @@ proc writeSourceCrs(w: var NifWriter; c: SourceCrs; later: openArray[NifNode]) =
     if c.said.len > 0: w.value("said", c.said)
     for n in later: w.add n
     w.close
+
+proc writeUnderlays(w: var NifWriter; d: ProjectDoc) =
+  ## `(underlays (underlay ...) ...)`, the top picture first. The system of a picture is
+  ## written only when the user chose it.
+  w.open "underlays"
+  for e in d.underlays:
+    w.open "underlay"
+    if e.name.len > 0: w.value("name", e.name)
+    w.open "file"
+    w.place ProjectPath(path: e.path, absolute: e.absolute)
+    w.close
+    if e.identified:
+      w.value("size", e.size)
+      w.modified e.modified
+      w.value("quick", hex(e.quick))
+    w.value("shown", e.shown)
+    w.value("opacity", clampOpacity(e.opacity))
+    if e.crs.isSome and e.crs.get.origin == coUser: w.writeSourceCrs(e.crs.get, e.crsLater)
+    for n in e.later: w.add n
+    w.close
+  for n in d.underlaysLater: w.add n
+  w.close
 
 proc writeSurveyCrs(w: var NifWriter; d: ProjectDoc) =
   ## `(surveycrs (of ...) ...)`: the survey files' systems, each with its copy's identity.
@@ -514,16 +546,40 @@ proc writeAuxMarks(w: var NifWriter; d: ProjectDoc) =
   for n in d.auxMarksLater: w.add n
   w.close
 
-func projectDocumentProblem*(text: string): string =
-  ## Why the document `text` must not be saved: "" when it can be. A document longer than
-  ## `MaxNifBytes` would be written and then could not be opened again.
+func limitWords(limit: NifLimit; bytes: int): string =
+  ## The sentence for a document over `limit` of the reader's: "" for none.
   result = ""
-  if text.len > MaxNifBytes:
+  case limit
+  of nlNone: discard
+  of nlBytes:
     result = "The project file would be larger than " & $(MaxNifBytes shr 20) &
-      " MB and could not be opened again: it is not saved (it is " & $text.len & " bytes)."
+      " MB and could not be opened again: it is not saved (it is " & $bytes & " bytes). " &
+      "Remove some station moves or trace rules."
+  of nlNodes:
+    result = "The project has grown too large to save: it would hold more than " &
+      $MaxNifNodes & " items and could not be opened again. Remove some station moves " &
+      "or trace rules."
+  of nlDepth:
+    result = "The project document is nested deeper than " & $MaxNifDepth &
+      " levels and could not be opened again, so it is not saved."
 
-proc projectDocument*(d: ProjectDoc): string =
-  ## `d` as the project document (the module's documentation).
+proc projectDocumentProblem*(text: string): string =
+  ## Why the document `text` must not be saved: "" when it can be. The test is the reader's
+  ## own walk (`nifProblem`), whatever wrote the text; `projectDocumentChecked` gives the same
+  ## answer for a document it writes, from the writer's counts.
+  result = ""
+  if text.len > MaxNifBytes: result = limitWords(nlBytes, text.len)
+  else:
+    let (why, nodes) = nifProblem(text, "the project")
+    if why.len > 0:
+      if nodes > MaxNifNodes: result = limitWords(nlNodes, text.len)
+      else:
+        result = "The project document could not be opened again, so it is not saved (" &
+          why & ")."
+
+proc writeProject(d: ProjectDoc; moves: StationMoves; rules: TraceRules): NifWriter =
+  ## The writer holding the project document of `d`, its station moves and trace rules being
+  ## `moves` and `rules`.
   var w = initNifWriter(breakDepth = 2)
   w.open "project"
   w.value("version", int64(ProjectVersion))
@@ -574,6 +630,7 @@ proc projectDocument*(d: ProjectDoc): string =
     w.close
   if d.crs.isSome: w.writeCrs(d.crs.get, d.crsLater)
   w.writeSurveyCrs d
+  if d.underlays.len > 0 or d.underlaysLater.len > 0: w.writeUnderlays d
   if d.hasImport:
     w.open "importing"
     for f in d.importing:
@@ -592,13 +649,13 @@ proc projectDocument*(d: ProjectDoc): string =
   for c in d.vibTops: w.value("vibTop", c)
   if d.hasVibProfile: w.writeVibProfile(d.vibProfile)
   if d.vibJobWeights.weightsSet: w.writeVibWeights(d.vibJobWeights)
-  if d.stationMoves.len > 0:
+  if moves.len > 0:
     w.open "stationMoves"
-    for m in d.stationMoves: w.writeMove m
+    for m in moves: w.writeMove m
     w.close
-  if d.traceRules.len > 0:
+  if rules.len > 0:
     w.open "traceRules"
-    for t in d.traceRules: w.writeRule t
+    for t in rules: w.writeRule t
     w.close
   if d.sensors.len > 0 or d.sensorsLater.len > 0: w.writeSensors d
   if d.lastFolder.len > 0: w.value("lastFolder", d.lastFolder)
@@ -625,7 +682,36 @@ proc projectDocument*(d: ProjectDoc): string =
   if d.lastShotMap.isSome: w.writeLastShotMap(d.lastShotMap.get)
   for n in d.later: w.add n
   w.close
-  w.finish
+  w
+
+proc projectDocument*(d: ProjectDoc): string =
+  ## `d` as the project document (the module's documentation).
+  writeProject(d, d.stationMoves, d.traceRules).finish
+
+proc projectDocumentChecked*(d: ProjectDoc): tuple[text, problem: string] =
+  ## `d` as the project document, and why it must not be saved ("" when it can be): the
+  ## writer's own counts (`exceeded`) say whether the reader would refuse it, with no second
+  ## walk over the text.
+  let w = writeProject(d, d.stationMoves, d.traceRules)
+  (w.finish, limitWords(w.exceeded, w.bytes))
+
+proc fitsDocument*(d: ProjectDoc; moves: StationMoves; rules: TraceRules): bool =
+  ## What the save would answer, exactly: whether the project document of `d`, with `moves`
+  ## and `rules` for its station moves and trace rules, can be saved. It writes the document
+  ## (the work the save does) and asks the writer's counts.
+  writeProject(d, moves, rules).exceeded == nlNone
+
+proc breaksDocument*(d: ProjectDoc; moves: StationMoves; rules: TraceRules): bool =
+  ## Whether putting `moves` and `rules` into `d` is to be refused at the click: the document
+  ## with them cannot be saved and the add is what makes it so, or the document did not save
+  ## already and this makes it larger (in bytes or in nodes). An add or a replacement that
+  ## leaves a document that does not save the same size or smaller is taken, so the user can
+  ## work back to a document that saves; removals are never asked.
+  let with = writeProject(d, moves, rules)
+  if with.exceeded == nlNone: return false
+  let now = writeProject(d, d.stationMoves, d.traceRules)
+  if now.exceeded == nlNone: return true
+  with.bytes > now.bytes or with.nodes > now.nodes
 
 # ----------------------------------------------------------------- reading --
 
@@ -710,7 +796,8 @@ proc crsWord(r: var Reading; n: NifNode; x: var string): bool =
   if result: x = n.kids[0].text
   else: r.problem(n, "(" & n.tag & ") needs a string")
 
-proc readCrs(r: var Reading; n: NifNode; perFile: bool; read: var CrsRead): bool =
+proc readCrs(r: var Reading; n: NifNode; perFile: bool; read: var CrsRead;
+    owner = "survey file"): bool =
   ## The children of the `(crs ...)` node `n` into `read`; false, and said, when it cannot
   ## be used: it is then left out.
   result = true
@@ -757,7 +844,8 @@ proc readCrs(r: var Reading; n: NifNode; perFile: bool; read: var CrsRead): bool
     r.problem(n, "(crs) has neither a code nor a wkt")
     result = false
   if result and perFile and not read.sawFrom:
-    r.problem(n, "(crs) of a survey file needs (from header), (from user) or (from assumed)")
+    r.problem(n, "(crs) of a " & owner &
+      " needs (from header), (from user) or (from assumed)")
     result = false
   if not result: r.problem(n, "this (crs) is left out")
 
@@ -963,7 +1051,7 @@ proc readMove(r: var Reading; n: NifNode; moves: var StationMoves) =
       r.problem(n, "a station's line or point cannot be stored; the move is left out")
     else:
       moves.add StationMove(station: StationKey(line: line, point: point, index: index),
-        fromTime: fromTime, x: x, y: y, elev: elev, note: cleanNote(note))
+        fromTime: fromTime, x: x, y: y, elev: elev, note: cleanNote(note)), high(int)
 
 proc readMoves(r: var Reading; n: NifNode; moves: var StationMoves) =
   for c in n.kids:
@@ -1038,12 +1126,97 @@ proc readRule(r: var Reading; n: NifNode; rules: var TraceRules) =
     rule.filter.spec = spec
     if place.len > 0 and not wordOf(place, rule.filter.place):
       r.problem(n, "\"" & place & "\" is not after or instead; after is used")
-  if not rules.put(rule): r.problem(n, "a trace rule is left out: it cannot be kept")
+  if not rules.put(rule, MaxTraceRules, MaxTraceRules):
+    r.problem(n, "a trace rule is left out: it cannot be kept")
 
 proc readRules(r: var Reading; n: NifNode; rules: var TraceRules) =
   for c in n.kids:
     if c.isTree("rule"): r.readRule(c, rules)
     else: r.problem(c, "(traceRules) holds rules")
+
+proc readUnderlay(r: var Reading; n: NifNode; d: var ProjectDoc) =
+  ## One `(underlay ...)`: left out, and said, when it names no file or is the same picture
+  ## as an earlier one; a child this version does not know is kept.
+  var
+    e = initUnderlayEntry("", "")
+    p = ProjectPath()
+    sawFile, sawCrs, sawSize, sawModified, sawQuick: bool
+    size = 0'i64
+    modified = Time()
+    quick = 0'u64
+  for k in n.kids:
+    if k.kind != nkTree: r.problem(k, "(underlay) holds trees")
+    else:
+      case k.tag
+      of "name": r.text(k, e.name)
+      of "file":
+        if sawFile: r.problem(k, "(file) is given twice; the first counts.")
+        else:
+          sawFile = true
+          for f in k.kids:
+            if f.kind != nkTree or not r.place(f, p): discard
+      of "size":
+        var v = 0'i64
+        let before = r.said
+        r.integer(k, v)
+        if r.said > before: discard
+        elif v < 0: r.problem(k, "(size) needs a count")
+        else:
+          size = v
+          sawSize = true
+      of "modified":
+        if k.kids.len == 2 and k.kids[0].kind == nkInt and k.kids[1].kind == nkInt and
+            k.kids[1].intVal in 0 ..< 1_000_000_000:
+          modified = initTime(k.kids[0].intVal, int(k.kids[1].intVal))
+          sawModified = true
+        else: r.problem(k, "(modified) needs seconds and nanoseconds")
+      of "quick":
+        var v = 0'u64
+        let before = r.said
+        r.hash(k, v)
+        if r.said == before:
+          quick = v
+          sawQuick = true
+      of "shown": r.flag(k, e.shown)
+      of "opacity":
+        var x = 0.0
+        if finiteNumber(k, x): e.opacity = clampOpacity(x)
+        else: r.problem(k, "(opacity) needs a number from 0 to 1")
+      of "crs":
+        var read: CrsRead
+        if r.readCrs(k, true, read, "picture"):
+          if read.origin != coUser:
+            r.problem(k, "only a system the user chose is kept; this (crs) is left out")
+          elif systemProblem(read.def).len > 0:
+            r.problem(k, systemProblem(read.def) & "; this (crs) is left out")
+          elif sawCrs: r.problem(k, "(crs) is given twice; the first counts.")
+          else:
+            sawCrs = true
+            e.crs = some(SourceCrs(def: read.def, origin: coUser, said: read.said))
+            e.crsLater = read.later
+      else: e.later.add k
+  e.path = p.path
+  e.absolute = p.absolute
+  if sawSize and sawModified and sawQuick:
+    e.identified = true
+    e.size = size
+    e.modified = modified
+    e.quick = quick
+  elif sawSize or sawModified or sawQuick:
+    r.problem(n, "a picture's identity needs (size), (modified) and (quick); it is left out")
+  let bad = e.entryProblem
+  if bad.len > 0: r.problem(n, bad & "; this picture is left out")
+  elif d.underlays.findPicture(e) >= 0:
+    r.problem(n, "a picture under the map is named twice; the first counts.")
+  elif d.underlays.len >= MaxUnderlays:
+    r.problem(n, "too many pictures under the map; this one is left out")
+  else: d.underlays.add e
+
+proc readUnderlays(r: var Reading; n: NifNode; d: var ProjectDoc) =
+  for c in n.kids:
+    if c.isTree("underlay"): r.readUnderlay(c, d)
+    elif c.kind == nkTree: d.underlaysLater.add c
+    else: r.problem(c, "(underlays) holds pictures")
 
 proc readSensor(r: var Reading; n: NifNode; d: var ProjectDoc) =
   ## One `(sensor ...)`: left out, and said, when its component, value or unit is not
@@ -1807,6 +1980,7 @@ proc readProject*(doc: openArray[NifNode]; name: string; problems: var seq[strin
   result = ProjectDoc(version: 0)
   var choiceNode = NifNode(kind: nkTree, tag: "outputPattern")
   var sawChoice = false
+  var sawUnderlays = false
   var textChoiceNode = NifNode(kind: nkTree, tag: "outputText")
   var sawTextChoice = false
   var binaryChoiceNode = NifNode(kind: nkTree, tag: "outputBinary")
@@ -1841,6 +2015,11 @@ proc readProject*(doc: openArray[NifNode]; name: string; problems: var seq[strin
       of "surveycrs":
         if r.crsNodes.len > 0: r.problem(c, "(surveycrs) is given twice; the first counts.")
         else: r.crsNodes.add c
+      of "underlays":
+        if sawUnderlays: r.problem(c, "(underlays) is given twice; the first counts.")
+        else:
+          sawUnderlays = true
+          r.readUnderlays(c, result)
       of "importing": r.importFiles(c, result)
       of "processing":
         result.processing = readProcessing(c, name, Processing(), r.problems)
@@ -1940,7 +2119,7 @@ proc readOwner*(text: string): Owner =
   ## What `owner.nif` says; empty fields for what it does not (it is a note).
   result = Owner()
   try:
-    for n in parseNif(text, OwnerName):
+    for n in parseNif(text, OwnerName, MaxNifBytes, 1000):
       if n.isTree("owner"):
         var r = Reading(name: OwnerName)
         for k in n.kids:

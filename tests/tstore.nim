@@ -77,6 +77,84 @@ proc tempFolder(name: string): string =
   removeDir(result)
   createDir(result)
 
+when defined(windows):
+  proc getFileType(h: int): uint32 {.importc: "GetFileType", stdcall, dynlib: "kernel32".}
+  proc getFinalPathNameByHandleW(h: int; buf: ptr uint16; len, flags: uint32): uint32 {.
+    importc: "GetFinalPathNameByHandleW", stdcall, dynlib: "kernel32".}
+
+proc openHandlesUnder(dir: string): string =
+  ## Windows: the handles of THIS process that name a file under `dir` (value and
+  ## path), found by asking every handle value a disk file could have. "" elsewhere or
+  ## when none is found.
+  result = ""
+  when defined(windows):
+    # the last component only: Windows may print `dir` in its 8.3 short form while the
+    # handle's path is the long one
+    let root = dir.lastPathPart.toLowerAscii
+    var buf = newSeq[uint16](1024)
+    for v in countup(4, 65536, 4):
+      if getFileType(v) == 1'u32: # FILE_TYPE_DISK: no pipe, so no wait on one
+        let n = getFinalPathNameByHandleW(v, addr buf[0], 1024, 0)
+        if n > 0 and n < 1024:
+          var path = ""
+          for i in 0 ..< int(n):
+            path.add (if buf[i] < 128: char(buf[i]) else: '?')
+          if root in path.toLowerAscii:
+            result.add "  handle " & $v & ": " & path & "\n"
+
+proc describeFolder(dir: string; depth = 0): string =
+  ## Every entry under `dir` with its kind and size, one per line, for a failure message.
+  result = ""
+  try:
+    for kind, f in walkDir(dir):
+      let pad = repeat("  ", depth + 1)
+      case kind
+      of pcFile:
+        result.add pad & "file " & f.extractFilename & ", " &
+          (try: $getFileSize(f) except OSError: "size unknown") & " bytes\n"
+      of pcDir:
+        result.add pad & "folder " & f.extractFilename & "\n" & describeFolder(f, depth + 1)
+      of pcLinkToFile:
+        result.add pad & "link to a file " & f.extractFilename & "\n"
+      of pcLinkToDir:
+        result.add pad & "link to a folder " & f.extractFilename & "\n"
+  except OSError as e:
+    result.add "  (cannot list " & dir & ": " & e.msg & ")\n"
+
+proc removeTree(dir: string) =
+  ## Removes `dir`. Windows may keep a file busy for a moment after SQLite closed it (a
+  ## scanner or indexer looking at it, or the system still releasing a mapped `-shm`), so
+  ## a refusal there is tried again for up to 15 s before it is raised. When it is
+  ## given up, the error says which path was refused (the OS error names it), what the
+  ## folder holds, and which handles of this process still name a file under it.
+  var tries = 0
+  while true:
+    try:
+      removeDir(dir)
+      break
+    except OSError as e:
+      inc tries
+      if not defined(windows) or tries >= 150:
+        let held = openHandlesUnder(dir)
+        raise newException(OSError, "cannot remove " & dir & " after " & $tries &
+          " tries: " & e.msg & "\nwhat is left in it:\n" & describeFolder(dir) &
+          "handles of this process on files under it:\n" &
+          (if held.len > 0: held else: "  none found\n"))
+      sleep(100)
+
+proc copyHot(source, dest: string) =
+  ## `copyDir` for a folder whose database a connection still has open. On Windows
+  ## SQLite holds byte-range locks on the `-shm`, so reading it fails there (this raised
+  ## in the first hot WAL case and, hidden by the failed removal in `main`'s `finally`,
+  ## left the case's connection open). The `-shm` is only an index of the `-wal` that
+  ## SQLite rebuilds when it opens the copy, so it is the one file left out on Windows.
+  createDir(dest)
+  for kind, f in walkDir(source):
+    doAssert kind == pcFile, f
+    if defined(windows) and f.endsWith("-shm"):
+      continue
+    copyFile(f, dest / f.extractFilename)
+
 proc rawBytes(path: string): string =
   readFile(path)
 
@@ -628,7 +706,7 @@ proc main*() =
                     else: "CREATE TABLE new(a); INSERT INTO new VALUES (randomblob(9000)), " &
                       "(randomblob(9000));")
                   judged = dir / ("mx" & $n & "-copy")
-                  copyDir(made, judged)
+                  copyHot(made, judged)
                   if jm == "WAL" and walBytes.len == 0:
                     walBytes = rawBytes(judged / "f.db-wal")
                   if jm == "DELETE" and tables and journalBytes.len == 0:
@@ -647,6 +725,14 @@ proc main*() =
                 if ending != "closed":
                   discard sqlite3_exec(h, "ROLLBACK", nil, nil, nil)
                   doAssert sqlite3_close_v2(h) == SQLITE_OK
+                when defined(windows):
+                  # on Windows a file that is still open cannot be removed: remove the
+                  # connection's folder now, so a handle left by one case is named at
+                  # that case (with its label), not once at the end of the whole test
+                  try:
+                    removeTree(made)
+                  except OSError as e:
+                    raise newException(OSError, "foreign_matrix: " & label & ": " & e.msg)
       # a missing or empty main file beside each kind of side file: taken only when no
       # side file holds data (a -wal with bytes, a -journal with pages to put back),
       # else refused with its folder as it was
@@ -1166,7 +1252,14 @@ proc main*() =
       for k in walkDir("/proc/self/fd"):
         let t = try: expandSymlink(k.path) except OSError: ""
         doAssert not t.startsWith(dir), "a database file is still open: " & t
-    removeDir(dir)
+    # a failed removal must not hide the failure that is already being raised
+    let pending = getCurrentException()
+    try:
+      removeTree(dir)
+    except OSError as e:
+      if pending != nil:
+        e.msg = "the test failed first with: " & pending.msg & "\n\nthen " & e.msg
+      raise
   echo "tstore: ok"
 
 when isMainModule:

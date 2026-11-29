@@ -24,9 +24,11 @@ import std/[strutils, unicode]
 const
   MaxNifBytes* = 4 shl 20 ## the largest document `parseNif` reads, in bytes
   MaxNifDepth* = 32       ## the deepest nesting it follows
-  MaxNifNodes* = 100_000  ## the most nodes (atoms and compound nodes) it builds
-  MaxNifWord* = 256       ## the longest tag or identifier
-  MaxNifNumber* = 64      ## the longest number, in characters
+  MaxNifNodes* = 1_000_000
+    ## the most nodes (atoms and compound nodes) it builds, unless the caller asks for fewer
+    ## (`nodes`); the size bound (`MaxNifBytes`) binds first for ordinary content
+  MaxNifWord* = 256 ## the longest tag or identifier
+  MaxNifNumber* = 64 ## the longest number, in characters
   WordedProblems* = 100
     ## problems a reader of these documents words (`readSettings`,
     ## `readLayout`); it counts the rest as empty lines, since a hostile
@@ -60,17 +62,29 @@ type
     of nkInt: intVal*: int64
     of nkFloat: floatVal*: float64
 
+  NifLimit* = enum
+    ## The first bound of the reader a document is over.
+    nlNone
+    nlBytes ## `MaxNifBytes`
+    nlNodes ## `MaxNifNodes`
+    nlDepth ## `MaxNifDepth`
+
   NifWriter* = object
     ## Builds a document: `open`, the atoms, `close`. Nodes up to
-    ## `breakDepth` deep start on a line of their own, indented.
+    ## `breakDepth` deep start on a line of their own, indented. It counts what the reader
+    ## counts (`nodes`, `deepest`, `bytes`), so `exceeded` answers whether the reader would
+    ## refuse the document without reading it.
     text*: string
     depth: int
     breakDepth: int
+    nodeCount: int
+    deepestOpen: int
 
   Parser = object
     s: string
-    pos, line, nodes: int
+    pos, line, nodes, maxNodes: int
     name: string
+    keep: bool ## build the tree; false: only walk it, counting and checking
 
 # ----------------------------------------------------------------- writing --
 
@@ -105,8 +119,33 @@ func nifFloat*(x: float64): string =
 func initNifWriter*(breakDepth = 2): NifWriter =
   ## A writer of a new document, with the NIF version directive and
   ## `(.vendor "viewSEG")` written.
-  result = NifWriter(breakDepth: breakDepth)
-  result.text.add "(.nif27)\n(.vendor \"viewSEG\")"
+  result = NifWriter(breakDepth: breakDepth, nodeCount: 3, deepestOpen: 1)
+  result.text.add "(.nif27)\n(.vendor \"viewSEG\")" # three nodes: both directives, the string
+
+func nodes*(w: NifWriter): int {.inline.} =
+  ## The nodes written so far, as the reader counts them (`MaxNifNodes`).
+  w.nodeCount
+
+func deepest*(w: NifWriter): int {.inline.} =
+  ## The deepest nesting written so far, as the reader counts it (`MaxNifDepth`).
+  w.deepestOpen
+
+func bytes*(w: NifWriter): int {.inline.} =
+  ## The size `finish` gives the document (`MaxNifBytes`).
+  w.text.len + 1
+
+func exceeded*(w: NifWriter; most = MaxNifBytes; nodes = MaxNifNodes): NifLimit =
+  ## A bound the reader (`parseNif` with `most` and `nodes`) would refuse the document for,
+  ## `nlNone` when it would read it: the size first, then the nesting, then the nodes.
+  if w.bytes > most: nlBytes
+  elif w.deepestOpen > MaxNifDepth: nlDepth
+  elif w.nodeCount > nodes: nlNodes
+  else: nlNone
+
+func opened(w: var NifWriter) {.inline.} =
+  inc w.nodeCount
+  inc w.depth
+  if w.depth > w.deepestOpen: w.deepestOpen = w.depth
 
 proc separate(w: var NifWriter) =
   if w.text.len > 0 and w.text[^1] notin {'(', '\n'}: w.text.add ' '
@@ -121,7 +160,7 @@ proc open*(w: var NifWriter; tag: string) =
     w.separate()
   w.text.add '('
   w.text.add tag
-  inc w.depth
+  w.opened
 
 proc close*(w: var NifWriter) =
   ## Ends the node opened last.
@@ -133,21 +172,25 @@ proc ident*(w: var NifWriter; s: string) =
   ## Writes the identifier `s` (`isNifIdent`).
   assert isNifIdent(s), "not a NIF identifier: " & s
   w.separate()
+  inc w.nodeCount
   w.text.add s
 
 proc add*(w: var NifWriter; s: string) =
   ## Writes the string `s`.
   w.separate()
+  inc w.nodeCount
   w.text.add nifString(s)
 
 proc add*(w: var NifWriter; i: int64) =
   ## Writes the integer `i`.
   w.separate()
+  inc w.nodeCount
   w.text.add $i
 
 proc add*(w: var NifWriter; x: float64) =
   ## Writes the finite float `x`.
   w.separate()
+  inc w.nodeCount
   w.text.add nifFloat(x)
 
 proc add*(w: var NifWriter; b: bool) =
@@ -161,17 +204,22 @@ proc add*(w: var NifWriter; n: NifNode) =
   of nkTree:
     if isNifIdent(n.tag): w.open n.tag
     else: # no tag, or a directive's: as it was read
+      assert n.tag.len == 0 or n.tag[0] == '.' and (n.tag.len == 1 or isNifIdent(n.tag[1 .. ^1])),
+        "a tree's tag is \"\", \".\", \".name\" or a name, as `parseNif` reads it: " & n.tag
       if w.depth <= w.breakDepth:
         w.text.add '\n'
         w.text.add repeat(' ', w.depth)
       else: w.separate()
       w.text.add '('
       w.text.add n.tag
-      inc w.depth
+      # `( a)`: a first child that is a word would read as the tag without the blank
+      if n.tag.len == 0 and n.kids.len > 0 and n.kids[0].kind == nkIdent: w.text.add ' '
+      w.opened
     for k in n.kids: w.add k
     w.close
   of nkIdent:
     w.separate()
+    inc w.nodeCount
     w.text.add n.text
   of nkString: w.add n.text
   of nkInt: w.add n.intVal
@@ -205,7 +253,7 @@ proc skipBlank(p: var Parser) =
 
 proc counted(p: var Parser) =
   inc p.nodes
-  if p.nodes > MaxNifNodes: p.fail("more than " & $MaxNifNodes & " nodes")
+  if p.nodes > p.maxNodes: p.fail("more than " & $p.maxNodes & " nodes")
 
 proc word(p: var Parser; what: string): string =
   ## An identifier or a tag's name at `pos` (possibly empty).
@@ -214,7 +262,7 @@ proc word(p: var Parser; what: string): string =
   while p.pos < p.s.len and p.s[p.pos] in NifIdentChars:
     inc p.pos
     if p.pos - start > MaxNifWord: p.fail(what & " longer than " & $MaxNifWord & " characters")
-  p.s.substr(start, p.pos - 1)
+  if p.keep: p.s.substr(start, p.pos - 1) else: "" # a walk that keeps nothing needs no copy
 
 func hexValue(c: char): int =
   case c
@@ -224,7 +272,8 @@ func hexValue(c: char): int =
   else: -1
 
 proc stringLit(p: var Parser): string =
-  ## After the opening `"`: the decoded string, up to its closing `"`.
+  ## After the opening `"`: the decoded string, up to its closing `"`. A walk that keeps
+  ## nothing (`keep` false) checks it the same way and returns "".
   result = ""
   while true:
     if p.pos >= p.s.len: p.fail("the document ends inside a string")
@@ -237,24 +286,24 @@ proc stringLit(p: var Parser): string =
       let e = p.s[p.pos]
       inc p.pos
       case e
-      of 'n': result.add '\n'
-      of 't': result.add '\t'
-      of 'r': result.add '\r'
-      of '|': result.add '\\' # the spelling of newer NIF writers
-      of '^': result.add '"'
+      of 'n': (if p.keep: result.add '\n')
+      of 't': (if p.keep: result.add '\t')
+      of 'r': (if p.keep: result.add '\r')
+      of '|': (if p.keep: result.add '\\') # the spelling of newer NIF writers
+      of '^': (if p.keep: result.add '"')
       else:
         let hi = hexValue(e)
         let lo = if p.pos < p.s.len: hexValue(p.s[p.pos]) else: -1
         if hi < 0 or lo < 0: p.fail("bad escape in a string: \\" & e)
         inc p.pos
-        result.add char(hi * 16 + lo)
+        if p.keep: result.add char(hi * 16 + lo)
     of '\n':
       inc p.line
-      result.add c
+      if p.keep: result.add c
     else:
       if ord(c) < 0x20 and c notin {'\t', '\r'}:
         p.fail("a control character (" & toHex(ord(c), 2) & ") in a string")
-      result.add c
+      if p.keep: result.add c
 
 proc number(p: var Parser): NifNode =
   let line = p.line
@@ -301,7 +350,8 @@ proc tree(p: var Parser; depth: int): NifNode =
     if p.s[p.pos] == ')':
       inc p.pos
       break
-    result.kids.add p.node(depth)
+    let kid = p.node(depth)
+    if p.keep: result.kids.add kid
 
 proc node(p: var Parser; depth: int): NifNode {.gcsafe.} =
   ## The node at `pos`, which is not blank.
@@ -327,22 +377,42 @@ proc node(p: var Parser; depth: int): NifNode {.gcsafe.} =
     p.fail("unexpected character " & escape($p.s[p.pos]) &
       " (line information and other NIF suffixes are not read here)")
 
-proc parseNif*(text: string; name: string; most = MaxNifBytes): seq[NifNode] =
-  ## The top-level nodes of the document `text`, directives first as
-  ## written; error messages call it `name`. Raises `NifError` for anything
-  ## that is not NIF within the bounds above (a document of at most `most`
-  ## bytes), whatever `text` holds.
-  if text.len > most:
-    var e = newException(NifError, name & " is larger than " & $(most shr 20) &
+proc run(p: var Parser; most: int): seq[NifNode] =
+  ## The one walk over a document, for `parseNif` (which keeps what it reads) and
+  ## `nifProblem` (which does not): so what one accepts the other accepts.
+  if p.s.len > most:
+    var e = newException(NifError, p.name & " is larger than " & $(most shr 20) &
       " MB, so it is not read")
     raise e
-  var p = Parser(s: text, line: 1, name: name)
   # A UTF-8 byte order mark, which some editors add.
   if p.s.startsWith("\xEF\xBB\xBF"): p.pos = 3
   while true:
     p.skipBlank()
     if p.pos >= p.s.len: break
-    result.add p.node(0)
+    let top = p.node(0)
+    if p.keep: result.add top
+
+proc parseNif*(text: string; name: string; most = MaxNifBytes; nodes = MaxNifNodes):
+    seq[NifNode] =
+  ## The top-level nodes of the document `text`, directives first as
+  ## written; error messages call it `name`. Raises `NifError` for anything
+  ## that is not NIF within the bounds above (a document of at most `most`
+  ## bytes and `nodes` nodes), whatever `text` holds.
+  var p = Parser(s: text, line: 1, name: name, keep: true, maxNodes: nodes)
+  p.run(most)
+
+proc nifProblem*(text: string; name: string; most = MaxNifBytes; nodes = MaxNifNodes):
+    tuple[problem: string; nodes: int] =
+  ## Why `parseNif(text, name, most, nodes)` would raise, as its message ("" when it would not),
+  ## and the nodes the walk counted (more than `nodes` when that bound is the
+  ## reason). It builds no tree: it is for a writer that must not save what could not be
+  ## read again, and cheap enough for the thread that draws.
+  var p = Parser(s: text, line: 1, name: name, maxNodes: nodes)
+  try:
+    discard p.run(most)
+    result = ("", p.nodes)
+  except NifError as e:
+    result = (e.msg, p.nodes)
 
 # --------------------------------------------------------------- the tree --
 

@@ -165,8 +165,34 @@ Land 2026/                  the project folder: this is what is opened
   written back. A `crs` or `surveycrs` given twice, or an `of` for a copy that has one, is
   said and skipped: the first counts. A WKT over 64 KiB is said and its `crs` left out, and a
   file's `crs` carries its WKT only when it has no code. The program does not save a project
-  document larger than 4 MB, which it could not open again; it says so instead.
+  document the reader would refuse: larger than 4 MB, of more than 1,000,000 nodes or nested
+  deeper than 32 levels. It says so instead and keeps the project marked as not saved. A
+  project keeps at most 10,000 station moves and 10,000 trace rules, 1,000 of them with a
+  filter; a move or a rule past that is refused with a message at once. A move or a rule that
+  would make the document too large to save (4 MB; a move takes 200 to 950 bytes, a rule
+  140 to 1,000) is refused at once too, with "The project is too large to hold more station
+  moves (or trace rules): remove some first." The answer is the one the save would give for
+  the document with the entry added, from the writer's own count of bytes, nodes and
+  nesting, so it is neither too early nor too late; the save asks the same count. A
+  document of 1,000,000 nodes takes 100 to 140 ms and 100 to 200 MB to read, which is the most a
+  project, a layout or a settings file costs; the file memory's lists are bound by their
+  own 64 MB limit, so the node limit is what binds there.
   Absent means none, and a document with none is written as before.
+
+  The pictures under the map are one node, `underlays`, after `surveycrs`, the top picture first:
+  `(underlays (underlay (name "ortho") (file (path "maps/ortho.tif") (absolute
+  "/data/job/maps/ortho.tif")) (size 123456789) (modified 1763200961 0) (quick
+  "9a0c51f3e2d4b6a7") (shown true) (opacity 0.8) (crs (code "EPSG:32614") (from user))))`. A
+  picture is linked, never copied: `path` is relative to the project folder where it can be
+  (it may start with `../`), and `absolute` is where it was last found. `size`, `modified` and `quick` are its
+  identity when it was added, so a change is noticed. `opacity` runs from 0 to 1 (a value
+  outside is held to it). `crs` is written only when the user chose the system; the file's own
+  is read again at every open, and a `crs` that is not `from user` is said and left out. At
+  most 8 pictures are kept: the rest, a picture with no file, one that is the same as an
+  earlier one (the same `path`, or the same `absolute`), a name over 256 bytes, a path over
+  4096 bytes, a `crs` with no usable code or definition, and a value of the wrong kind are said
+  and left out. A child this version does not know, of `underlays`, of an `underlay` or of its
+  `crs`, is kept and written back. Absent means no pictures.
 
   `relations` counts the survey's X records and `receiverRelations` its O records. A
   document with only `relations` (an earlier build's, where it counted both) is read with the

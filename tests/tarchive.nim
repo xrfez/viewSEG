@@ -535,6 +535,10 @@ proc main*() =
     except ArchiveError as e: raised = "link" in e.msg
     doAssert raised
     doAssert listing(outside).len == 0, "nothing written through the link"
+    when defined(windows):
+      # removeFile cannot delete a directory link there; the folder is empty, so this
+      # removes only the link
+      removeDir(dest / "sub")
     # a link in place of the file: not followed, not replaced
     createSymlink(outside / "victim", dest / "top.txt")
     raised = false
