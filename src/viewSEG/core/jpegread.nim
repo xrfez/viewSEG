@@ -8,8 +8,9 @@
 ##   sequential (SOF1, which may use four tables of each kind and 16-bit
 ##   quantisation tables).
 ## * 1, 3 or 4 components with sampling factors 1..4 in each direction (4:4:4,
-##   4:2:2, 4:2:0, 4:1:1 and unusual ones, also ratios that are not whole
-##   numbers); interleaved and non-interleaved scans, in any number of scans.
+##   4:2:2, 4:2:0, 4:1:1 and unusual ones; ratios that are not whole numbers
+##   are decoded by replication but were not compared with another decoder);
+##   interleaved and non-interleaved scans, in any number of scans.
 ## * DQT (8- and 16-bit entries), DHT, DRI and restart markers, fill bytes,
 ##   byte stuffing; APPn and COM segments are skipped. The JFIF segment and
 ##   the Adobe segment (its transform byte) are read for the colour model.
@@ -28,10 +29,29 @@
 ## =============
 ## Nothing here raises and nothing allocates by an unchecked number. The caller
 ## sets the largest width, height and sample count (`JpegOptions`); a frame
-## above them is refused before any allocation. Every index and size is tested
-## by an ordinary `if`, so a `-d:danger` build is as safe as a debug build; the
-## few loops that run with the compiler's checks off are marked and run over
-## arrays whose length was tested just before.
+## above them is refused before any allocation (a 140-byte stream that claims
+## 16384 x 16384 is refused by the default limits at its frame header). Every
+## index and size is tested by an ordinary `if`, so a `-d:danger` build is as
+## safe as a debug build, with these exceptions: the bit reader, the block
+## decoder, the inverse DCT and the row kernels (upsampling, colour
+## conversion, packing) run with the compiler's overflow and bounds checks off.
+## They are safe because of invariants stated at each of them (the lengths of
+## the rows are tested before the loop, the table indices are masked or tested,
+## the arithmetic is on 64-bit values below 2^50), and `-d:jpegChecked` turns
+## the checks back on in them, which is how the tests exercise the invariants.
+##
+## What to allocate: a decode holds one plane per component (the picture
+## rounded up to whole MCUs, about `width * height * components` bytes, at
+## most twice `maxSamples` by a check) and the caller's output buffer of
+## `outputSize` bytes. The default limit `maxSamples = 2^26` (64 Mi samples:
+## an 8192 x 8192 grey or a 4096 x 5461 RGB picture) therefore costs up to
+## about 192 MiB (planes of 2x `maxSamples` at most, and the output); the
+## limit applies to the frame's samples and to the output's samples, so a grey
+## picture decoded to RGBA counts four per pixel. A caller who wants larger
+## pictures raises `maxSamples` (and `maxWidth`, `maxHeight`, up to 65535)
+## knowing that cost. Repeated decodes (tiles) can use one `JpegDecoder`,
+## which keeps its planes and buffers and allocates only when a picture is
+## larger than the earlier ones.
 ##
 ## A damaged scan is not all lost: the MCUs decoded before the damage are
 ## kept, the rest of the picture is filled with `JpegOptions.fill`, and the
@@ -44,19 +64,24 @@
 ## `decodeJpeg` writes interleaved 8-bit samples, row after row, into a buffer
 ## the caller owns: the components as stored (`joStored`, chroma upsampled to
 ## full size, no colour conversion), grey, RGB, RGBA (alpha 255) or CMYK.
+## In a partly decoded picture the alpha of the filled MCUs is
+## `JpegOptions.fillAlpha` (0, transparent, by default).
 ##
 ## Colour: the caller may state the colour model (TIFF and PDF say it
 ## themselves) or leave `jcDefault`, which uses the rule of libjpeg and the
-## Adobe note: a JFIF segment means YCbCr; else an Adobe segment with transform
-## 0 means RGB (3 components) or CMYK (4), 1 means YCbCr, 2 means YCCK; with
-## no marker three components are YCbCr unless their ids are the letters
-## 'R', 'G', 'B' (then RGB), and four are CMYK.
+## Adobe note: with three components a JFIF segment means YCbCr; else an Adobe
+## segment with transform 0 means RGB, otherwise YCbCr; with no marker they are
+## YCbCr unless their ids are the letters 'R', 'G', 'B' (then RGB). With four
+## components (JFIF is ignored) no Adobe segment means CMYK, Adobe transform 0
+## CMYK and any other transform YCCK.
 ##
 ## CMYK from Adobe-marked files (Photoshop) is stored inverted: 255 means no
 ## ink. `JpegInfo.inverted` says so, `joStored` and `joCmyk` give the samples
 ## as stored (a caller who wants ink amounts computes `255 - v`), and the
 ## conversion to grey or RGB takes it into account. Without the Adobe segment
-## the samples are taken as ink amounts. The conversion is the simple
+## the samples are taken as ink amounts. A caller that knows better (a TIFF
+## never inverts, a PDF has its own rules) states it in `JpegOptions.inverted`;
+## `JpegInfo.inverted` always reports only what the markers say. The conversion is the simple
 ## `R = (1 - C)(1 - K)` (likewise G and B) and is approximate: it knows nothing
 ## of inks or profiles. YCCK is converted to CMYK as libjpeg does (the YCC part
 ## to RGB, then C, M, Y = 255 minus R, G, B, K unchanged).
@@ -121,22 +146,30 @@ type
     jcCmyk    ## four components, cyan magenta yellow black
     jcYcck    ## four components, YCbCr of the CMY part and black
 
+  JpegInverted* = enum
+    jiAuto ## inverted when the stream has an Adobe segment (four components)
+    jiYes  ## the four components are stored as 255 minus the ink
+    jiNo   ## the four components are ink amounts
+
   JpegOutput* = enum
     joStored ## the components as stored: 1, 3 or 4 samples per pixel
     joGrey   ## one sample per pixel
     joRgb    ## three samples per pixel
-    joRgba   ## four samples per pixel, the last 255
+    joRgba   ## four samples per pixel, the last 255 (`fillAlpha` in filled MCUs)
     joCmyk   ## four samples per pixel (CMYK or YCCK streams only), as stored
 
   JpegOptions* = object
     ## What to decode into and the limits that guard it.
-    output*: JpegOutput = joStored  ## the layout of the output samples
-    colour*: JpegColour = jcDefault ## the colour model, or `jcDefault` for the rule
-    maxWidth*: int = 65535          ## frames wider than this are refused (`jsTooLarge`)
-    maxHeight*: int = 65535         ## frames higher than this are refused
-    maxSamples*: int = 1 shl 28     ## largest `width * height * components` accepted
-    fill*: byte = 0                 ## the value of every output sample of an MCU that could not be decoded
-    fancy*: bool = true             ## triangle upsampling where it applies; false: replication
+    output*: JpegOutput = joStored   ## the layout of the output samples
+    colour*: JpegColour = jcDefault  ## the colour model, or `jcDefault` for the rule
+    maxWidth*: int = 65535           ## frames wider than this are refused (`jsTooLarge`)
+    maxHeight*: int = 65535          ## frames higher than this are refused
+    maxSamples*: int = 1 shl 26      ## largest `width * height * components` accepted, and
+                                     ## largest `width * height * output channels`
+    fill*: byte = 0                  ## the value of every colour sample of an MCU that could not be decoded
+    fillAlpha*: byte = 0             ## the alpha of such an MCU in `joRgba` (0: transparent)
+    inverted*: JpegInverted = jiAuto ## whether four-component samples are stored inverted
+    fancy*: bool = true              ## triangle upsampling where it applies; false: replication
 
   JpegInfo* = object
     ## What the headers say, without decoding the picture.
@@ -177,7 +210,10 @@ type
     stride, rows: int ## the plane, padded to whole MCUs
     scanned: bool
 
-  Dec = object
+  JpegDecoder* = object
+    ## Scratch memory for decoding many pictures one after the other (tiles of
+    ## a TIFF): the planes and row buffers are kept and grown as needed, so
+    ## decodes after the first of a size allocate nothing. Use one per thread.
     tabs: JpegTables
     info: JpegInfo
     opts: JpegOptions
@@ -191,6 +227,10 @@ type
     done: array[4, seq[bool]]
     model: JpegColour
     peeking: bool
+    inverted: bool
+    rows: array[4, seq[byte]]
+    xmaps: array[4, seq[int32]]
+    valid, rowValid: seq[bool]
 
   BitReader = object
     bits: uint64
@@ -202,6 +242,12 @@ type
 
 func be16(data: openArray[byte]; p: int): int {.inline.} =
   (int(data[p]) shl 8) or int(data[p + 1])
+
+func out8(v: int64): byte {.inline.} =
+  ## A level-shifted sample: `v + 128` limited to 0..255.
+  if v < -128: 0'u8
+  elif v > 127: 255'u8
+  else: byte(v + 128)
 
 func clamp255(v: int): byte {.inline.} =
   if v < 0: 0'u8
@@ -261,12 +307,13 @@ func outputSize*(info: JpegInfo; output: JpegOutput): int =
     result = 0
   else:
     let n = int64(info.width) * int64(info.height) * int64(ch)
-    result = if n > int64(high(int32)) * 64: 0 else: int(n)
+    result = if n > int64(high(int)): 0 else: int(n)
 
 # ------------------------------------------------------------------ Huffman tables
 
 proc buildHuff(h: var Huff; counts: array[16, int]; vals: openArray[byte]): bool =
-  ## Canonical codes from the lengths; false when over-subscribed.
+  ## Canonical codes from the lengths; false when over-subscribed or when a
+  ## length takes the all-ones code (T.81 C.2 reserves it).
   h = Huff()
   var code = 0
   var k = 0
@@ -275,7 +322,7 @@ proc buildHuff(h: var Huff; counts: array[16, int]; vals: openArray[byte]): bool
     h.valptr[l] = int32(k)
     h.mincode[l] = int32(code)
     if n > 0:
-      if code + n > (1 shl l) or k + n > vals.len:
+      if code + n >= (1 shl l) or k + n > vals.len:
         return false
       h.maxcode[l] = int32(code + n - 1)
       if l <= FastBits:
@@ -372,12 +419,12 @@ func defaultColour(info: JpegInfo): JpegColour =
     else:
       result = jcYCbCr
   else:
-    if info.jfif or not info.adobe:
+    if not info.adobe or info.adobeTransform == 0:
       result = jcCmyk
     else:
-      result = if info.adobeTransform == 2: jcYcck else: jcCmyk
+      result = jcYcck
 
-proc parseSof(d: var Dec; data: openArray[byte]; a, b, marker: int): JpegStatus =
+proc parseSof(d: var JpegDecoder; data: openArray[byte]; a, b, marker: int): JpegStatus =
   if d.hasFrame:
     return jsBadFrame
   if b - a < 6:
@@ -440,12 +487,12 @@ proc parseSof(d: var Dec; data: openArray[byte]; a, b, marker: int): JpegStatus 
   d.hasFrame = true
   result = jsOk
 
-proc finishInfo(d: var Dec) =
+proc finishInfo(d: var JpegDecoder) =
   d.info.inverted = d.info.components == 4 and d.info.adobe
   d.info.colour = defaultColour(d.info)
   d.info.restartInterval = d.ri
 
-proc walk(d: var Dec; data: openArray[byte]): JpegStatus =
+proc walk(d: var JpegDecoder; data: openArray[byte]): JpegStatus =
   ## Reads segments from `d.pos` up to a scan header (`d.sosA`..`d.sosB`), an end
   ## of image (`d.eoi`), or, when peeking, the frame header.
   result = jsOk
@@ -486,7 +533,7 @@ proc walk(d: var Dec; data: openArray[byte]): JpegStatus =
           else:
             d.ri = be16(data, a)
         of 0xE0:
-          if b - a >= 5 and data[a] == byte('J') and data[a + 1] == byte('F') and
+          if b - a >= 14 and data[a] == byte('J') and data[a + 1] == byte('F') and
               data[a + 2] == byte('I') and data[a + 3] == byte('F') and data[a + 4] == 0:
             d.info.jfif = true
         of 0xEE:
@@ -535,7 +582,8 @@ proc walk(d: var Dec; data: openArray[byte]): JpegStatus =
 # than 32 remain, a symbol takes at most 16 and a value at most 15 of them; every table
 # index is masked or tested (`idx < nvals`, `k <= 63`); the sums are of values below
 # 2^40. The tests run these procs with the checks on, in the debug build.
-{.push overflowChecks: off, boundChecks: off.}
+when not defined(jpegChecked):
+  {.push overflowChecks: off, boundChecks: off.}
 
 proc refill(r: var BitReader; data: openArray[byte]) =
   while r.cnt <= 56:
@@ -601,7 +649,9 @@ proc receiveExtend(r: var BitReader; n: int): int {.inline.} =
     r.cnt -= n
     result = if v < (1 shl (n - 1)): v - (1 shl n) + 1 else: v
 
-{.pop.}
+when not defined(jpegChecked):
+
+  {.pop.}
 
 type RestartStep = enum rsOk, rsEnded, rsBad
 
@@ -633,8 +683,8 @@ proc syncRestart(r: var BitReader; data: openArray[byte]; expect: int): RestartS
 
 # ------------------------------------------------------------------ inverse DCT
 
-func fix13(x: float): int {.compileTime.} =
-  int(x * 8192.0 + 0.5)
+func fix13(x: float): int64 {.compileTime.} =
+  int64(x * 8192.0 + 0.5)
 
 const
   Pass1 = 2
@@ -651,39 +701,50 @@ const
   F2562 = fix13(2.562915447)
   F3072 = fix13(3.072711026)
 
-proc idct(coef: var array[64, int32]; dst: var openArray[byte]; base, stride: int) =
+proc idct(coef: var array[64, int32]; dst: var openArray[byte]; base, stride: int;
+    dcOnly: bool) =
   ## The 8x8 inverse DCT of dequantised, natural-order coefficients into the
   ## plane at `base`, rows `stride` apart, with the +128 level shift and
-  ## clamping. The coefficients were clamped to +-2^16, so no sum can leave
-  ## 64 bits; the arithmetic is unchecked for speed. `coef` is zeroed.
+  ## clamping. The coefficients were clamped to +-2^16 and the arithmetic is on
+  ## 64-bit values (below 2^50), so nothing overflows; it runs unchecked for
+  ## speed. `dcOnly`: all other coefficients are zero. `coef` is zeroed.
   if base < 0 or base + 7 * stride + 8 > dst.len:
     return
-  var ws: array[64, int]
-  {.push overflowChecks: off, boundChecks: off.}
+  if dcOnly:
+    # the column and row shortcuts below give (dc + 4) shr 3 for every sample
+    let v = out8((int64(coef[0]) + 4) shr 3)
+    for r in 0 ..< 8:
+      for x in 0 ..< 8:
+        dst[base + r * stride + x] = v
+    coef[0] = 0
+    return
+  var ws: array[64, int64]
+  when not defined(jpegChecked):
+    {.push overflowChecks: off, boundChecks: off.}
   for c in 0 ..< 8:
     if coef[c + 8] == 0 and coef[c + 16] == 0 and coef[c + 24] == 0 and coef[c + 32] == 0 and
         coef[c + 40] == 0 and coef[c + 48] == 0 and coef[c + 56] == 0:
-      let dc = int(coef[c]) shl Pass1
+      let dc = int64(coef[c]) shl Pass1
       for r in 0 ..< 8:
         ws[c + 8 * r] = dc
     else:
-      var z2 = int(coef[c + 16])
-      var z3 = int(coef[c + 48])
+      var z2 = int64(coef[c + 16])
+      var z3 = int64(coef[c + 48])
       var z1 = (z2 + z3) * F0541
       var tmp2 = z1 - z3 * F1847
       var tmp3 = z1 + z2 * F0765
-      z2 = int(coef[c])
-      z3 = int(coef[c + 32])
+      z2 = int64(coef[c])
+      z3 = int64(coef[c + 32])
       var tmp0 = (z2 + z3) shl 13
       var tmp1 = (z2 - z3) shl 13
       let tmp10 = tmp0 + tmp3
       let tmp13 = tmp0 - tmp3
       let tmp11 = tmp1 + tmp2
       let tmp12 = tmp1 - tmp2
-      tmp0 = int(coef[c + 56])
-      tmp1 = int(coef[c + 40])
-      tmp2 = int(coef[c + 24])
-      tmp3 = int(coef[c + 8])
+      tmp0 = int64(coef[c + 56])
+      tmp1 = int64(coef[c + 40])
+      tmp2 = int64(coef[c + 24])
+      tmp3 = int64(coef[c + 8])
       z1 = tmp0 + tmp3
       z2 = tmp1 + tmp2
       z3 = tmp0 + tmp2
@@ -718,7 +779,7 @@ proc idct(coef: var array[64, int32]; dst: var openArray[byte]; base, stride: in
     const Rnd2 = 1 shl (Sh2 - 1)
     if ws[w + 1] == 0 and ws[w + 2] == 0 and ws[w + 3] == 0 and ws[w + 4] == 0 and
         ws[w + 5] == 0 and ws[w + 6] == 0 and ws[w + 7] == 0:
-      let v = clamp255(((ws[w] + (1 shl (Pass1 + 2))) shr (Pass1 + 3)) + 128)
+      let v = out8((ws[w] + (1 shl (Pass1 + 2))) shr (Pass1 + 3))
       for x in 0 ..< 8:
         dst[o + x] = v
     else:
@@ -754,24 +815,27 @@ proc idct(coef: var array[64, int32]; dst: var openArray[byte]; base, stride: in
       tmp1 += z2 + z4
       tmp2 += z2 + z3
       tmp3 += z1 + z4
-      dst[o] = clamp255(((tmp10 + tmp3 + Rnd2) shr Sh2) + 128)
-      dst[o + 7] = clamp255(((tmp10 - tmp3 + Rnd2) shr Sh2) + 128)
-      dst[o + 1] = clamp255(((tmp11 + tmp2 + Rnd2) shr Sh2) + 128)
-      dst[o + 6] = clamp255(((tmp11 - tmp2 + Rnd2) shr Sh2) + 128)
-      dst[o + 2] = clamp255(((tmp12 + tmp1 + Rnd2) shr Sh2) + 128)
-      dst[o + 5] = clamp255(((tmp12 - tmp1 + Rnd2) shr Sh2) + 128)
-      dst[o + 3] = clamp255(((tmp13 + tmp0 + Rnd2) shr Sh2) + 128)
-      dst[o + 4] = clamp255(((tmp13 - tmp0 + Rnd2) shr Sh2) + 128)
-  {.pop.}
+      dst[o] = out8((tmp10 + tmp3 + Rnd2) shr Sh2)
+      dst[o + 7] = out8((tmp10 - tmp3 + Rnd2) shr Sh2)
+      dst[o + 1] = out8((tmp11 + tmp2 + Rnd2) shr Sh2)
+      dst[o + 6] = out8((tmp11 - tmp2 + Rnd2) shr Sh2)
+      dst[o + 2] = out8((tmp12 + tmp1 + Rnd2) shr Sh2)
+      dst[o + 5] = out8((tmp12 - tmp1 + Rnd2) shr Sh2)
+      dst[o + 3] = out8((tmp13 + tmp0 + Rnd2) shr Sh2)
+      dst[o + 4] = out8((tmp13 - tmp0 + Rnd2) shr Sh2)
+  when not defined(jpegChecked):
+    {.pop.}
   for i in 0 ..< 64:
     coef[i] = 0
 
 # ------------------------------------------------------------------ one block
 
-{.push overflowChecks: off, boundChecks: off.}
+when not defined(jpegChecked):
+
+  {.push overflowChecks: off, boundChecks: off.}
 
 proc readCoefBlock(r: var BitReader; data: openArray[byte]; dcT, acT: Huff;
-    q: array[64, uint16]; pred: var int; coef: var array[64, int32]): int =
+    q: array[64, uint16]; pred: var int64; coef: var array[64, int32]): int =
   ## Decodes one block's coefficients, dequantised, into `coef` (natural order).
   ## Returns the zigzag index of the last coefficient set (0: the DC only), or
   ## -1 when the data is invalid.
@@ -780,9 +844,9 @@ proc readCoefBlock(r: var BitReader; data: openArray[byte]; dcT, acT: Huff;
     return -1
   if r.cnt < 32:
     refill(r, data)
-  pred += receiveExtend(r, t)
-  const Lim = 1 shl 16
-  coef[0] = int32(clamp(pred * int(q[0]), -Lim, Lim))
+  pred += int64(receiveExtend(r, t))
+  const Lim = 1'i64 shl 16
+  coef[0] = int32(clamp(pred * int64(q[0]), -Lim, Lim))
   result = 0
   var k = 1
   while k < 64:
@@ -803,15 +867,17 @@ proc readCoefBlock(r: var BitReader; data: openArray[byte]; dcT, acT: Huff;
       if r.cnt < 16:
         refill(r, data)
       let v = receiveExtend(r, s)
-      coef[int(Zigzag[k])] = int32(clamp(v * int(q[k]), -Lim, Lim))
+      coef[int(Zigzag[k])] = int32(clamp(int64(v) * int64(q[k]), -Lim, Lim))
       result = k
       inc k
 
-{.pop.}
+when not defined(jpegChecked):
+
+  {.pop.}
 
 # ------------------------------------------------------------------ the scan
 
-proc runScan(d: var Dec; data: openArray[byte]): JpegStatus =
+proc runScan(d: var JpegDecoder; data: openArray[byte]): JpegStatus =
   ## Parses the scan header at `d.sosA`..`d.sosB` and decodes the scan.
   let a = d.sosA
   let b = d.sosB
@@ -832,8 +898,8 @@ proc runScan(d: var Dec; data: openArray[byte]): JpegStatus =
     for j in 0 ..< i:
       if sc[j] == ci:
         ci = -1
-    if ci < 0:
-      return jsBadScan
+    if ci < 0 or d.comps[ci].scanned:
+      return jsBadScan # not in the frame, repeated here, or already scanned
     sc[i] = ci
     dcSel[i] = int(data[a + 2 + 2 * i]) shr 4
     acSel[i] = int(data[a + 2 + 2 * i]) and 15
@@ -855,7 +921,7 @@ proc runScan(d: var Dec; data: openArray[byte]): JpegStatus =
   let interleaved = ns > 1
   let total = if interleaved: d.mcusX * d.mcusY else: d.comps[sc[0]].bw * d.comps[sc[0]].bh
   var r = BitReader(pos: d.sosB)
-  var pred: array[4, int]
+  var pred: array[4, int64]
   var coef: array[64, int32]
   var rst = 0
   var m = 0
@@ -865,7 +931,7 @@ proc runScan(d: var Dec; data: openArray[byte]): JpegStatus =
       case syncRestart(r, data, rst)
       of rsOk:
         rst = (rst + 1) and 7
-        pred = [0, 0, 0, 0]
+        pred = [0'i64, 0, 0, 0]
       of rsEnded:
         result = jsTruncated
       of rsBad:
@@ -896,7 +962,7 @@ proc runScan(d: var Dec; data: openArray[byte]): JpegStatus =
                   coef[i] = 0
               else:
                 idct(coef, d.planes[ci], Y * 8 * d.comps[ci].stride + X * 8,
-                  d.comps[ci].stride)
+                  d.comps[ci].stride, k == 0)
         inc si
       if r.cnt < r.fake:
         result = if r.ended or r.code == 0xD9: jsTruncated else: jsDamaged
@@ -923,61 +989,137 @@ proc runScan(d: var Dec; data: openArray[byte]): JpegStatus =
 
 # ------------------------------------------------------------------ upsampling
 
-proc upsampleRow(c: Comp; plane: openArray[byte]; xmap: openArray[int32]; hmax, vmax, w, y: int;
+const
+  KindCopy = 0   ## the component is at full size
+  KindH2V1 = 1   ## triangle filter, 2:1 across
+  KindH2V2 = 2   ## triangle filter, 2:1 across and down
+  KindH1V2 = 3   ## triangle filter, 2:1 down
+  KindRepeat = 4 ## replication through a map
+
+proc upsampleRow(c: Comp; plane: openArray[byte]; xmap: openArray[int32]; vmax, w, y: int;
     kind: int; dst: var openArray[byte]) =
   ## Row `y` of the component at full size into `dst` (at least `w + 8` long).
-  ## `kind`: 0 copy, 1 triangle 2:1 across, 2 triangle 2:1 both ways, 3 triangle
-  ## 2:1 down, 4 replication by `xmap`.
-  if int64(c.stride) * int64(c.rows) > int64(plane.len) or dst.len < w + 8 or y < 0 or
-      c.cw < 1 or c.ch < 1 or c.cw > c.stride:
-    return
-  let cw = c.cw
+  ## Everything the loops index is tested here first; the loops then run
+  ## without the compiler's checks. The triangle kinds are for components at
+  ## least 3 samples wide (the caller chooses), as in libjpeg.
   let st = c.stride
+  let cw = c.cw
+  if st < 1 or c.rows < 1 or int64(st) * int64(c.rows) > int64(plane.len) or dst.len < w + 8 or
+      y < 0 or cw < 1 or c.ch < 1 or cw > st or c.ch > c.rows or w < 1:
+    return
   case kind
-  of 0:
-    let o = y * st
+  of KindCopy:
     if y < c.rows and w <= st:
+      let o = y * st
       for x in 0 ..< w:
         dst[x] = plane[o + x]
-  of 1:
-    let o = min(y, c.ch - 1) * st
-    if 2 * cw <= dst.len:
-      for x in 0 ..< cw:
-        let cur = int(plane[o + x])
-        let prev = if x > 0: int(plane[o + x - 1]) else: cur
-        let nxt = if x + 1 < cw: int(plane[o + x + 1]) else: cur
-        dst[2 * x] = byte((3 * cur + prev + 1) shr 2)
-        dst[2 * x + 1] = byte((3 * cur + nxt + 2) shr 2)
-  of 2:
-    let sy = min(y shr 1, c.ch - 1)
-    let ny = if (y and 1) == 0: max(sy - 1, 0) else: min(sy + 1, c.ch - 1)
-    let o0 = sy * st
-    let o1 = ny * st
-    if 2 * cw <= dst.len:
-      var last = 3 * int(plane[o0]) + int(plane[o1])
-      var cur = last
-      for x in 0 ..< cw:
-        let nxt = if x + 1 < cw: 3 * int(plane[o0 + x + 1]) + int(plane[o1 + x + 1]) else: cur
-        dst[2 * x] = byte((3 * cur + last + 8) shr 4)
-        dst[2 * x + 1] = byte((3 * cur + nxt + 7) shr 4)
+  of KindH2V1:
+    if cw >= 3 and 2 * cw <= dst.len:
+      let o = min(y, c.ch - 1) * st
+      when not defined(jpegChecked):
+        {.push overflowChecks: off, boundChecks: off.}
+      dst[0] = plane[o]
+      dst[1] = byte((3 * int(plane[o]) + int(plane[o + 1]) + 2) shr 2)
+      for x in 1 ..< cw - 1:
+        let cur = 3 * int(plane[o + x])
+        dst[2 * x] = byte((cur + int(plane[o + x - 1]) + 1) shr 2)
+        dst[2 * x + 1] = byte((cur + int(plane[o + x + 1]) + 2) shr 2)
+      let e = cw - 1
+      dst[2 * e] = byte((3 * int(plane[o + e]) + int(plane[o + e - 1]) + 1) shr 2)
+      dst[2 * e + 1] = plane[o + e]
+      when not defined(jpegChecked):
+        {.pop.}
+  of KindH2V2:
+    if cw >= 3 and 2 * cw <= dst.len:
+      let sy = min(y shr 1, c.ch - 1)
+      let ny = if (y and 1) == 0: max(sy - 1, 0) else: min(sy + 1, c.ch - 1)
+      let o0 = sy * st
+      let o1 = ny * st
+      when not defined(jpegChecked):
+        {.push overflowChecks: off, boundChecks: off.}
+      var last = 0
+      var cur = 3 * int(plane[o0]) + int(plane[o1])
+      var nxt = 3 * int(plane[o0 + 1]) + int(plane[o1 + 1])
+      dst[0] = byte((4 * cur + 8) shr 4)
+      dst[1] = byte((3 * cur + nxt + 7) shr 4)
+      for x in 1 ..< cw - 1:
         last = cur
         cur = nxt
-  of 3:
-    let sy = min(y shr 1, c.ch - 1)
-    let ny = if (y and 1) == 0: max(sy - 1, 0) else: min(sy + 1, c.ch - 1)
-    let bias = if (y and 1) == 0: 1 else: 2
-    let o0 = sy * st
-    let o1 = ny * st
-    for x in 0 ..< min(w, st):
-      dst[x] = byte((3 * int(plane[o0 + x]) + int(plane[o1 + x]) + bias) shr 2)
+        nxt = 3 * int(plane[o0 + x + 1]) + int(plane[o1 + x + 1])
+        dst[2 * x] = byte((3 * cur + last + 8) shr 4)
+        dst[2 * x + 1] = byte((3 * cur + nxt + 7) shr 4)
+      let e = cw - 1
+      dst[2 * e] = byte((3 * nxt + cur + 8) shr 4)
+      dst[2 * e + 1] = byte((4 * nxt + 7) shr 4)
+      when not defined(jpegChecked):
+        {.pop.}
+  of KindH1V2:
+    if w <= st:
+      let sy = min(y shr 1, c.ch - 1)
+      let ny = if (y and 1) == 0: max(sy - 1, 0) else: min(sy + 1, c.ch - 1)
+      let bias = if (y and 1) == 0: 1 else: 2
+      let o0 = sy * st
+      let o1 = ny * st
+      when not defined(jpegChecked):
+        {.push overflowChecks: off, boundChecks: off.}
+      for x in 0 ..< w:
+        dst[x] = byte((3 * int(plane[o0 + x]) + int(plane[o1 + x]) + bias) shr 2)
+      when not defined(jpegChecked):
+        {.pop.}
   else:
     let sy = min((y * c.v) div vmax, c.ch - 1)
-    let o = sy * st
     if xmap.len >= w:
+      let o = sy * st
       for x in 0 ..< w:
         let sx = int(xmap[x])
         if sx >= 0 and sx < st:
           dst[x] = plane[o + sx]
+
+proc upsampleGuarded(c: Comp; plane: openArray[byte]; done: openArray[bool]; y: int; kind: int;
+    dst: var openArray[byte]) =
+  ## The triangle kinds for a picture with MCUs that did not decode: a
+  ## neighbouring sample that lies in a block that was not decoded is replaced
+  ## by the sample itself, as at the edge of the picture, so the garbage of an
+  ## empty plane never reaches a good MCU. Plain checked code: damaged pictures
+  ## are rare.
+  let st = c.stride
+  let gw = st div 8
+  if st < 1 or c.rows < 1 or int64(st) * int64(c.rows) > int64(plane.len) or
+      dst.len < 2 * c.cw or y < 0 or c.cw < 1 or c.ch < 1 or c.cw > st or c.ch > c.rows or
+      done.len < gw * (c.rows div 8):
+    return
+  template ok(x, yy: int): bool =
+    x >= 0 and x < c.cw and yy >= 0 and yy < c.ch and done[(yy shr 3) * gw + (x shr 3)]
+  template at(x, yy: int): int =
+    int(plane[yy * st + x])
+  case kind
+  of KindH2V1:
+    let sy = min(y, c.ch - 1)
+    for x in 0 ..< c.cw:
+      let cur = at(x, sy)
+      let prev = if ok(x - 1, sy): at(x - 1, sy) else: cur
+      let nxt = if ok(x + 1, sy): at(x + 1, sy) else: cur
+      dst[2 * x] = byte((3 * cur + prev + 1) shr 2)
+      dst[2 * x + 1] = byte((3 * cur + nxt + 2) shr 2)
+  of KindH2V2:
+    let sy = min(y shr 1, c.ch - 1)
+    let ny = if (y and 1) == 0: max(sy - 1, 0) else: min(sy + 1, c.ch - 1)
+    template colsum(x: int): int =
+      3 * at(x, sy) + (if ok(x, ny): at(x, ny) else: at(x, sy))
+    for x in 0 ..< c.cw:
+      let cur = colsum(x)
+      let last = if ok(x - 1, sy): colsum(x - 1) else: cur
+      let nxt = if ok(x + 1, sy): colsum(x + 1) else: cur
+      dst[2 * x] = byte((3 * cur + last + 8) shr 4)
+      dst[2 * x + 1] = byte((3 * cur + nxt + 7) shr 4)
+  else:
+    let sy = min(y shr 1, c.ch - 1)
+    let ny = if (y and 1) == 0: max(sy - 1, 0) else: min(sy + 1, c.ch - 1)
+    let bias = if (y and 1) == 0: 1 else: 2
+    for x in 0 ..< min(c.cw, dst.len):
+      let a = at(x, sy)
+      let b = if ok(x, ny): at(x, ny) else: a
+      dst[x] = byte((3 * a + b + bias) shr 2)
 
 # ------------------------------------------------------------------ colour
 
@@ -1007,7 +1149,8 @@ proc yccToRgb(r0, r1, r2: var openArray[byte]; w: int; invert: bool) =
   ## YCbCr rows to RGB in place (`invert`: to 255 - RGB, the CMY of YCCK).
   if w > r0.len or w > r1.len or w > r2.len:
     return
-  {.push boundChecks: off.}
+  when not defined(jpegChecked):
+    {.push boundChecks: off.}
   for x in 0 ..< w:
     let y = int(r0[x])
     let cb = int(r1[x])
@@ -1022,7 +1165,28 @@ proc yccToRgb(r0, r1, r2: var openArray[byte]; w: int; invert: bool) =
     r0[x] = r
     r1[x] = g
     r2[x] = b
-  {.pop.}
+  when not defined(jpegChecked):
+    {.pop.}
+
+proc yccPackRgb(r0, r1, r2: openArray[byte]; w: int; dst: var openArray[byte]; o: int;
+    alpha: bool) =
+  ## YCbCr rows to interleaved RGB (or RGBA) in one pass.
+  let n = if alpha: 4 else: 3
+  if w < 0 or w > r0.len or w > r1.len or w > r2.len or o < 0 or o + w * n > dst.len:
+    return
+  when not defined(jpegChecked):
+    {.push boundChecks: off.}
+  for x in 0 ..< w:
+    let y = int(r0[x])
+    let cb = int(r1[x])
+    let cr = int(r2[x])
+    dst[o + n * x] = clamp255(y + int(CrR[cr]))
+    dst[o + n * x + 1] = clamp255(y + ((int(CbG[cb]) + int(CrG[cr])) shr 16))
+    dst[o + n * x + 2] = clamp255(y + int(CbB[cb]))
+    if alpha:
+      dst[o + n * x + 3] = 255
+  when not defined(jpegChecked):
+    {.pop.}
 
 proc cmykToRgb(r0, r1, r2, r3: var openArray[byte]; w: int; inverted: bool) =
   ## CMYK rows to RGB in place: `R = (1 - C)(1 - K)`, approximate. `inverted`:
@@ -1030,20 +1194,23 @@ proc cmykToRgb(r0, r1, r2, r3: var openArray[byte]; w: int; inverted: bool) =
   if w > r0.len or w > r1.len or w > r2.len or w > r3.len:
     return
   let flip = if inverted: 0 else: 255
-  {.push boundChecks: off.}
+  when not defined(jpegChecked):
+    {.push boundChecks: off.}
   for x in 0 ..< w:
     let k = abs(flip - int(r3[x]))
     r0[x] = byte(div255(abs(flip - int(r0[x])) * k))
     r1[x] = byte(div255(abs(flip - int(r1[x])) * k))
     r2[x] = byte(div255(abs(flip - int(r2[x])) * k))
-  {.pop.}
+  when not defined(jpegChecked):
+    {.pop.}
 
 # ------------------------------------------------------------------ output
 
 proc pack(rows: array[4, seq[byte]]; nin: int; model: JpegColour; output: JpegOutput;
     w: int; dst: var openArray[byte]; o: int) =
   ## Interleaves `w` pixels of the converted rows into `dst` at `o`.
-  let nout = case output
+  let nout =
+    case output
     of joGrey: 1
     of joRgb: 3
     else: 4
@@ -1053,7 +1220,8 @@ proc pack(rows: array[4, seq[byte]]; nin: int; model: JpegColour; output: JpegOu
   for i in 0 ..< nin:
     if rows[i].len < w:
       return
-  {.push boundChecks: off.}
+  when not defined(jpegChecked):
+    {.push boundChecks: off.}
   case output
   of joStored, joCmyk:
     case nin
@@ -1096,32 +1264,35 @@ proc pack(rows: array[4, seq[byte]]; nin: int; model: JpegColour; output: JpegOu
         dst[o + n * x + 2] = rows[2][x]
         if a:
           dst[o + n * x + 3] = 255
-  {.pop.}
+  when not defined(jpegChecked):
+    {.pop.}
 
-proc allDone(d: Dec): bool =
+proc allDone(d: JpegDecoder): bool =
   result = d.hasFrame
   for i in 0 ..< d.ncomp:
     for v in d.done[i]:
       if not v:
         return false
 
-proc emit(d: var Dec; dst: var openArray[byte]): int =
+proc emit(d: var JpegDecoder; dst: var openArray[byte]): int =
   ## Writes the whole picture into `dst`; returns the number of good MCUs.
   let w = d.info.width
   let h = d.info.height
   let n = d.ncomp
-  var chans = case d.opts.output
+  let chans =
+    case d.opts.output
     of joStored: n
     of joGrey: 1
     of joRgb: 3
     else: 4
   let rowBytes = w * chans
   # which MCUs decoded fully
-  var valid = newSeq[bool](d.mcusX * d.mcusY)
-  var rowValid = newSeq[bool](d.mcusY)
+  d.valid.setLen(d.mcusX * d.mcusY)
+  d.rowValid.setLen(d.mcusY)
   result = 0
+  var anyBad = false
   for my in 0 ..< d.mcusY:
-    rowValid[my] = true
+    d.rowValid[my] = true
     for mx in 0 ..< d.mcusX:
       var good = true
       for i in 0 ..< n:
@@ -1131,62 +1302,71 @@ proc emit(d: var Dec; dst: var openArray[byte]): int =
           for bx in 0 ..< c.h:
             if not d.done[i][(my * c.v + by) * gw + mx * c.h + bx]:
               good = false
-      valid[my * d.mcusX + mx] = good
+      d.valid[my * d.mcusX + mx] = good
       if good:
         inc result
       else:
-        rowValid[my] = false
-  var rows: array[4, seq[byte]]
+        d.rowValid[my] = false
+        anyBad = true
   var kinds: array[4, int]
-  var xmaps: array[4, seq[int32]]
   for i in 0 ..< n:
-    rows[i] = newSeq[byte](w + 8)
+    d.rows[i].setLen(w + 8)
     let c = d.comps[i]
     if c.h == d.hmax and c.v == d.vmax:
-      kinds[i] = 0
-    elif d.opts.fancy and d.hmax == 2 * c.h and d.vmax == c.v:
-      kinds[i] = 1
-    elif d.opts.fancy and d.hmax == 2 * c.h and d.vmax == 2 * c.v:
-      kinds[i] = 2
+      kinds[i] = KindCopy
+    elif d.opts.fancy and d.hmax == 2 * c.h and d.vmax == c.v and c.cw > 2:
+      kinds[i] = KindH2V1
+    elif d.opts.fancy and d.hmax == 2 * c.h and d.vmax == 2 * c.v and c.cw > 2:
+      kinds[i] = KindH2V2
     elif d.opts.fancy and d.hmax == c.h and d.vmax == 2 * c.v:
-      kinds[i] = 3
+      kinds[i] = KindH1V2
     else:
-      kinds[i] = 4
-      xmaps[i] = newSeq[int32](w)
+      kinds[i] = KindRepeat
+      d.xmaps[i].setLen(w)
       for x in 0 ..< w:
-        xmaps[i][x] = int32(min((x * c.h) div d.hmax, c.cw - 1))
+        d.xmaps[i][x] = int32(min((x * c.h) div d.hmax, c.cw - 1))
   let model = d.model
   let stored = d.opts.output == joStored
   let mcuW = 8 * d.hmax
   let mcuH = 8 * d.vmax
+  let rgbOut = d.opts.output == joRgb or d.opts.output == joRgba
   for y in 0 ..< h:
     for i in 0 ..< n:
-      upsampleRow(d.comps[i], d.planes[i], xmaps[i], d.hmax, d.vmax, w, y, kinds[i], rows[i])
+      if anyBad and kinds[i] >= KindH2V1 and kinds[i] <= KindH1V2:
+        upsampleGuarded(d.comps[i], d.planes[i], d.done[i], y, kinds[i], d.rows[i])
+      else:
+        upsampleRow(d.comps[i], d.planes[i], d.xmaps[i], d.vmax, w, y, kinds[i], d.rows[i])
     var cur = model
+    var packed = false
     if not stored:
       if model == jcYCbCr and d.opts.output == joGrey:
         cur = jcGrey # the luma is the grey picture
+      elif model == jcYCbCr and rgbOut:
+        yccPackRgb(d.rows[0], d.rows[1], d.rows[2], w, dst, y * rowBytes, d.opts.output == joRgba)
+        packed = true
       elif model == jcYCbCr:
-        yccToRgb(rows[0], rows[1], rows[2], w, false)
+        yccToRgb(d.rows[0], d.rows[1], d.rows[2], w, false)
         cur = jcRgb
       elif model == jcYcck:
-        yccToRgb(rows[0], rows[1], rows[2], w, true)
+        yccToRgb(d.rows[0], d.rows[1], d.rows[2], w, true)
         cur = jcCmyk
       if cur == jcCmyk and d.opts.output != joCmyk:
-        cmykToRgb(rows[0], rows[1], rows[2], rows[3], w, d.info.inverted)
+        cmykToRgb(d.rows[0], d.rows[1], d.rows[2], d.rows[3], w, d.inverted)
         cur = jcRgb
-    pack(rows, n, cur, d.opts.output, w, dst, y * rowBytes)
+    if not packed:
+      pack(d.rows, n, cur, d.opts.output, w, dst, y * rowBytes)
     let my = y div mcuH
-    if my < d.mcusY and not rowValid[my]:
+    if my < d.mcusY and not d.rowValid[my]:
       for mx in 0 ..< d.mcusX:
-        if not valid[my * d.mcusX + mx]:
+        if not d.valid[my * d.mcusX + mx]:
           let x0 = mx * mcuW
           let x1 = min(w, x0 + mcuW)
           let o = y * rowBytes
           if x0 < x1 and o + x1 * chans <= dst.len:
-            for j in x0 * chans ..< x1 * chans:
-              dst[o + j] = d.opts.fill
-  chans = 0
+            for x in x0 ..< x1:
+              for j in 0 ..< chans:
+                dst[o + x * chans + j] =
+                  if d.opts.output == joRgba and j == 3: d.opts.fillAlpha else: d.opts.fill
 
 # ------------------------------------------------------------------ public procs
 
@@ -1196,7 +1376,7 @@ proc peekJpeg*(data: openArray[byte]; opts: JpegOptions = JpegOptions()): JpegRe
   ## progressive, without decoding anything. Progressive streams are peeked
   ## successfully (status `jsOk`, `info.progressive`); the other unsupported
   ## kinds give their status. Only the limits of `opts` are used.
-  var d = Dec(opts: opts, peeking: true)
+  var d = JpegDecoder(opts: opts, peeking: true)
   if data.len < 2 or data[0] != 0xFF or data[1] != 0xD8:
     result.status = jsNotJpeg
   else:
@@ -1250,10 +1430,11 @@ proc readJpegTables*(data: openArray[byte]; tables: var JpegTables): JpegStatus 
       if result != jsOk:
         stop = true
 
-proc prepare(d: var Dec; dstLen: int): JpegStatus =
+proc prepare(d: var JpegDecoder; dstLen: int): JpegStatus =
   ## Colour, output and buffer checks, then the planes: before the first scan.
   d.model = if d.opts.colour == jcDefault: d.info.colour else: d.opts.colour
-  let need = case d.model
+  let need =
+    case d.model
     of jcGrey: 1
     of jcYCbCr, jcRgb: 3
     else: 4
@@ -1262,26 +1443,55 @@ proc prepare(d: var Dec; dstLen: int): JpegStatus =
   let size = outputSize(d.info, d.opts.output)
   if size == 0:
     return jsBadColour
+  if int64(size) > int64(d.opts.maxSamples):
+    return jsTooLarge # the output counts against the sample limit too
   if dstLen < size:
     return jsBufferSize
   var padded = 0'i64
   for i in 0 ..< d.ncomp:
     padded += int64(d.comps[i].stride) * int64(d.comps[i].rows)
-  if padded > int64(d.opts.maxSamples) * 2 + (1 shl 22):
+  if padded > int64(d.opts.maxSamples) * 2 + (1 shl 22) or padded > int64(high(int)) div 2:
     return jsTooLarge
+  d.inverted =
+    case d.opts.inverted
+    of jiAuto: d.info.inverted
+    of jiYes: true
+    of jiNo: false
   for i in 0 ..< d.ncomp:
     let c = d.comps[i]
-    d.planes[i] = newSeq[byte](c.stride * c.rows)
+    d.planes[i].setLen(c.stride * c.rows)
     let gw = c.stride div 8
-    d.done[i] = newSeq[bool](gw * (c.rows div 8))
+    d.done[i].setLen(gw * (c.rows div 8))
     for y in 0 ..< c.rows div 8:
       for x in 0 ..< gw:
         d.done[i][y * gw + x] = x >= c.bw or y >= c.bh
   result = jsOk
 
-proc decodeImpl(data: openArray[byte]; tables: JpegTables; dst: var openArray[byte];
-    opts: JpegOptions): JpegResult =
-  var d = Dec(tabs: tables, opts: opts)
+proc reset(d: var JpegDecoder; tables: JpegTables; opts: JpegOptions) =
+  ## A decoder ready for a new stream, keeping its memory.
+  d.tabs = tables
+  d.info = JpegInfo()
+  d.opts = opts
+  d.pos = 0
+  d.sosA = 0
+  d.sosB = 0
+  d.hasFrame = false
+  d.eoi = false
+  d.started = false
+  d.ri = 0
+  d.ncomp = 0
+  d.hmax = 1
+  d.vmax = 1
+  d.mcusX = 0
+  d.mcusY = 0
+  d.comps = default(array[4, Comp])
+  d.model = jcGrey
+  d.peeking = false
+  d.inverted = false
+
+proc decodeImpl(d: var JpegDecoder; data: openArray[byte]; tables: JpegTables;
+    dst: var openArray[byte]; opts: JpegOptions): JpegResult =
+  reset(d, tables, opts)
   if data.len < 2 or data[0] != 0xFF or data[1] != 0xD8:
     result.status = jsNotJpeg
     return
@@ -1319,20 +1529,37 @@ proc decodeImpl(data: openArray[byte]; tables: JpegTables; dst: var openArray[by
       status = jsDamaged
   result.status = status
 
-proc decodeJpeg*(data: openArray[byte]; tables: JpegTables; dst: var openArray[byte];
-    opts: JpegOptions = JpegOptions()): JpegResult =
+proc decodeJpeg*(dec: var JpegDecoder; data: openArray[byte]; tables: JpegTables;
+    dst: var openArray[byte]; opts: JpegOptions = JpegOptions()): JpegResult =
   ## Decodes the image stream `data`, using `tables` for any table the stream
   ## does not define itself, into `dst` as interleaved 8-bit samples in the
   ## layout `opts.output`, row by row, no padding. `dst` must hold at least
   ## `outputSize` bytes (`jsBufferSize` otherwise; nothing is written). A
   ## picture that decodes only in part still fills the whole picture area (see
   ## the module description); `result.written` is 0 when no picture was
-  ## started. The result's `info` is valid from the frame header on.
-  decodeImpl(data, tables, dst, opts)
+  ## started. The result's `info` is valid from the frame header on. `dec`
+  ## keeps its memory between calls, so decoding many pictures of one size
+  ## allocates only the first time.
+  decodeImpl(dec, data, tables, dst, opts)
+
+proc decodeJpeg*(dec: var JpegDecoder; data: openArray[byte]; dst: var openArray[byte];
+    opts: JpegOptions = JpegOptions()): JpegResult =
+  ## Decodes a whole JPEG file or stream that carries its own tables, with the
+  ## memory of `dec`; see the overload with `tables`.
+  let none = JpegTables()
+  decodeImpl(dec, data, none, dst, opts)
+
+proc decodeJpeg*(data: openArray[byte]; tables: JpegTables; dst: var openArray[byte];
+    opts: JpegOptions = JpegOptions()): JpegResult =
+  ## Decodes the image stream `data` against `tables` with a decoder of its
+  ## own (see the overload taking a `JpegDecoder` for repeated decodes).
+  var dec: JpegDecoder
+  decodeImpl(dec, data, tables, dst, opts)
 
 proc decodeJpeg*(data: openArray[byte]; dst: var openArray[byte];
     opts: JpegOptions = JpegOptions()): JpegResult =
   ## Decodes a whole JPEG file or stream that carries its own tables; see the
   ## overload with `tables`.
   let none = JpegTables()
-  decodeImpl(data, none, dst, opts)
+  var dec: JpegDecoder
+  decodeImpl(dec, data, none, dst, opts)

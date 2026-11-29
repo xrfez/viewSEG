@@ -1,7 +1,8 @@
-## The JPEG decoder (`core/jpegread`): 46 synthetic streams (tests/data/jpeg, made by
+## The JPEG decoder (`core/jpegread`): 57 synthetic streams (tests/data/jpeg, made by
 ## make.py with Pillow's libjpeg-turbo and a small encoder of its own) decode to
 ## the samples libjpeg gives, at the sample level: stored components, RGB, and
-## CMYK, YCCK, grey and RGBA outputs. Grey, YCbCr 4:4:4, 4:2:2, 4:2:0, 4:1:1,
+## CMYK, YCCK, grey and RGBA outputs. Grey, YCbCr 4:4:4, 4:2:2, 4:2:0, 4:1:1
+## (an unusual sampling is below),
 ## unusual sampling (2x1 and 1x2 chroma under 2x2 luma, 4x1, 1x4), non-interleaved
 ## and two-scan streams, restart intervals with fill bytes, 16-bit quantisation
 ## tables, RGB without colour transform, Adobe CMYK (stored inverted) and YCCK; sizes
@@ -23,7 +24,15 @@
 ## jsOk); the Adobe inversion left out of the CMYK to RGB conversion ("rgb differs
 ## by 208"); the check for reading past the data removed (a cut stream returned
 ## jsOk); the sample limit removed from the frame header (the 65535 x 65535 stream
-## was accepted); 2:1 chroma upsampling replaced by an empty row ("stored differs").
+## was accepted); 2:1 chroma upsampling replaced by an empty row ("stored differs");
+## the width test of the triangle filter taken out (the fixtures of width 1 to 4
+## differ); the guarded upsampling taken out (good MCUs next to cut ones differ);
+## the check for a scanned component taken out (500 rescans were decoded, 0.8 s);
+## the all-ones check of a Huffman table taken out; the output sample limit taken out.
+##
+## Run it also with `-d:jpegChecked`, which turns the compiler's overflow and bounds
+## checks back on in the procs that otherwise run without them, and with `-d:danger`
+## and `-d:release`: `nim c -r [-d:jpegChecked|-d:release|-d:danger] tests/tjpegread.nim`.
 
 import std/[os, strutils, times]
 import viewSEG/core/jpegread
@@ -638,6 +647,201 @@ proc main*() =
     let (r3, buf) = decode(d, JpegOptions(), 64 * 48 * 3 + 100)
     doAssert r3.ok and r3.written == 64 * 48 * 3
     doAssert buf.len == 64 * 48 * 3 + 100
+  block narrow_chroma:
+    # chroma 1 to 5 samples wide: libjpeg uses the triangle filter only above 2
+    # samples (the fixtures ycc42?_Nx19_q96 are those of width 1..5)
+    var n = 0
+    for f in fixtures():
+      if f.name.endsWith("x19_q96"):
+        inc n
+    doAssert n == 10
+
+  block caps_and_output:
+    # a stream of a few bytes that claims 16384 x 16384: refused at the frame header
+    # by the default limits, in far less than a millisecond of work
+    let claim = @[0xFF'u8, 0xD8, 0xFF, 0xC0, 0, 11, 8, 0x40, 0, 0x40, 0, 1, 1, 0x11, 0, 0xFF, 0xD9]
+    let t0 = epochTime()
+    for i in 0 ..< 1000:
+      doAssert peekJpeg(claim).status == jsTooLarge
+      var tiny: array[16, byte]
+      doAssert decodeJpeg(claim, tiny).status == jsTooLarge
+    doAssert epochTime() - t0 < 0.5
+    # the output counts against the limit too: grey 7 x 5 is 35 samples, as RGBA 140
+    let grey = fixture("grey_7x5_q75")
+    doAssert decode(grey, JpegOptions(maxSamples: 100), 35)[0].ok
+    for o in [joRgb, joRgba]:
+      let (r, _) = decode(grey, JpegOptions(maxSamples: 100, output: o), 7 * 5 * 4)
+      doAssert r.status == jsTooLarge and r.written == 0, $o
+    doAssert decode(grey, JpegOptions(maxSamples: 140, output: joRgba), 140)[0].ok
+    doAssert JpegOptions().maxSamples == 1 shl 26
+
+  block inverted_option:
+    let cm = fixture("cmyk_17x9_q50")
+    let bare = dropSegment(cm, 0xEE)
+    let want = JpegOptions(output: joRgb)
+    let (_, auto) = decodeFull(cm, want)
+    let (_, no) = decodeFull(cm, JpegOptions(output: joRgb, inverted: jiNo))
+    let (_, yes) = decodeFull(bare, JpegOptions(output: joRgb, inverted: jiYes))
+    let (_, bareAuto) = decodeFull(bare, want)
+    doAssert no == bareAuto and yes == auto and no != auto
+    doAssert peekJpeg(cm).info.inverted and not peekJpeg(bare).info.inverted
+    # the same on the grey output
+    doAssert decodeFull(cm, JpegOptions(output: joGrey, inverted: jiNo))[1] !=
+      decodeFull(cm, JpegOptions(output: joGrey))[1]
+
+  block four_components_rule:
+    let cm = fixture("cmyk_17x9_q50")
+    var ad = -1
+    for (m, s, e) in segments(cm):
+      if m == 0xEE:
+        ad = s + 4 + 11
+    for (t, c) in [(0, jcCmyk), (1, jcYcck), (2, jcYcck), (7, jcYcck)]:
+      doAssert peekJpeg(patched(cm, ad, byte(t))).info.colour == c, $t
+    # JFIF with four components and no Adobe segment is CMYK, not inverted
+    let j = peekJpeg(fixture("enc_cmyk_jfif_24x16")).info
+    doAssert j.jfif and not j.adobe and j.colour == jcCmyk and not j.inverted
+
+  block jfif_length:
+    # the JFIF segment needs 14 bytes after its length, as in libjpeg
+    let d = fixture("ycc444_7x5_q75")
+    doAssert peekJpeg(d).info.jfif
+    var short = @[0xFF'u8, 0xD8, 0xFF, 0xE0, 0, 11, byte('J'), byte('F'), byte('I'), byte('F'), 0,
+      1, 1, 0, 0]
+    for (m, s, e) in segments(d):
+      if m != 0xE0 and m != 0xD8:
+        short.add d[s ..< e]
+    short.add d[segments(d)[^1][2] ..< d.len]
+    doAssert not peekJpeg(short).info.jfif
+
+  block scanned_twice:
+    # a component scanned again: refused, and quickly (500 repeats of one scan)
+    let d = fixture("enc_420_nonint_35x19")
+    var sos: seq[int]
+    for i in 0 ..< d.len - 1:
+      if d[i] == 0xFF and d[i + 1] == 0xDA:
+        sos.add i
+    doAssert sos.len == 3
+    var rep = d[0 ..< sos[1]]
+    for i in 0 ..< 500:
+      rep.add d[sos[0] ..< sos[1]]
+    rep.add [0xFF'u8, 0xD9]
+    let t0 = epochTime()
+    let (r, _) = decodeFull(rep, JpegOptions())
+    doAssert r.status == jsBadScan and r.written > 0, $r.status
+    doAssert epochTime() - t0 < 0.5
+
+  block all_ones_code:
+    # a table whose longest code would be all ones is refused, as libjpeg does
+    proc dht(counts: openArray[int]): seq[byte] =
+      var n = 0
+      for c in counts:
+        n += c
+      result = @[0xFF'u8, 0xD8, 0xFF, 0xC4, 0, byte(2 + 1 + 16 + n), 0x00]
+      for i in 0 ..< 16:
+        result.add(if i < counts.len: byte(counts[i]) else: 0'u8)
+      for i in 0 ..< n:
+        result.add byte(i)
+      result.add [0xFF'u8, 0xD9]
+    var t = JpegTables()
+    doAssert readJpegTables(dht([2]), t) == jsBadTable # codes 0 and 1: 1 is all ones
+    doAssert readJpegTables(dht([1]), t) == jsOk
+    doAssert readJpegTables(dht([0, 3]), t) == jsOk # 00 01 10
+    doAssert readJpegTables(dht([0, 4]), t) == jsBadTable # 00 01 10 11
+    doAssert readJpegTables(dht([1, 1]), t) == jsOk # 0 10
+    doAssert readJpegTables(dht([1, 2]), t) == jsBadTable # 0 10 11
+    doAssert readJpegTables(dht([1, 0, 1]), t) == jsOk
+
+  block fringe_next_to_bad_mcus:
+    # 4:2:0 and 4:2:2 streams cut at many places: luma of every good MCU equals the
+    # full decode; so does chroma wherever the MCU's neighbours are good as well
+    # (the triangle filter looks one sample into the next MCU); next to a bad MCU the
+    # chroma is that of the picture edge, never that of an empty plane
+    for (name, mw, mh) in [("ycc420_64x48_q75", 16, 16), ("ycc422_64x48_q75", 16, 8),
+        ("ycc420_17x33_q75", 16, 16)]:
+      let d = fixture(name)
+      let pk = peekJpeg(d)
+      let w = pk.info.width
+      let h = pk.info.height
+      let mx = (w + mw - 1) div mw
+      let my = (h + mh - 1) div mh
+      let (full, fb) = decodeFull(d, JpegOptions())
+      doAssert full.ok
+      var worstFringe = 0
+      var cuts = 0
+      for cut in countup(sosAt(d) + 30, d.len - 3, 11):
+        let (r, buf) = decodeFull(d.toOpenArray(0, cut - 1), JpegOptions(fill: 0x55))
+        if r.mcus > 0 and r.mcus < r.mcusTotal:
+          inc cuts
+          for y in 0 ..< h:
+            for x in 0 ..< w:
+              let m = (y div mh) * mx + x div mw
+              if m < r.mcus:
+                var inner = true
+                for dy in -1 .. 1:
+                  for dx in -1 .. 1:
+                    let ny = y div mh + dy
+                    let nx = x div mw + dx
+                    if ny >= 0 and ny < my and nx >= 0 and nx < mx and ny * mx + nx >= r.mcus:
+                      inner = false
+                for c in 0 ..< 3:
+                  let i = (y * w + x) * 3 + c
+                  if c == 0 or inner:
+                    doAssert buf[i] == fb[i], name & ": good MCU differs at " & $(x, y, c, r.mcus, inner)
+                  else:
+                    worstFringe = max(worstFringe, abs(int(buf[i]) - int(fb[i])))
+      doAssert cuts > 5, name
+      doAssert worstFringe < 25, name & ": fringe " & $worstFringe
+
+  block fill_alpha:
+    let d = fixture("ycc444_64x48_q75")
+    let (full, fb) = decodeFull(d.toOpenArray(0, d.len div 2), JpegOptions(output: joRgba))
+    doAssert full.status == jsTruncated and full.mcus > 0 and full.mcus < 48
+    for (fa, label) in [(byte(0), "default"), (byte(77), "stated")]:
+      let (r, b) = decodeFull(d.toOpenArray(0, d.len div 2),
+        JpegOptions(output: joRgba, fill: 9, fillAlpha: fa))
+      var bad = 0
+      for m in r.mcus ..< 48:
+        let x = (m mod 8) * 8
+        let y = (m div 8) * 8
+        let i = (y * 64 + x) * 4
+        doAssert b[i] == 9 and b[i + 1] == 9 and b[i + 2] == 9 and b[i + 3] == fa, label
+        inc bad
+      doAssert bad > 0
+      doAssert b[3] == 255 or r.mcus == 0
+    doAssert fb.len == 64 * 48 * 4
+
+  block decoder_reuse:
+    # 100 tiles of one size through one JpegDecoder: the first allocates, the rest do not,
+    # and every result equals that of a fresh decoder
+    let names = ["ycc444_64x48_q75", "ycc420_64x48_q75", "ycc422_64x48_q75", "grey_64x48_q75",
+      "ycc420_64x48_rst2", "rgb_64x48_q95"]
+    var dec: JpegDecoder
+    var mem = newSeq[byte](64 * 48 * 4)
+    template allocs(): int =
+      cast[tuple[allocs, deallocs: int]](getAllocStats()).allocs
+    for nm in names:
+      let d = fixture(nm)
+      # warm: the largest output first
+      doAssert decodeJpeg(dec, d, mem, JpegOptions(output: joRgba)).ok
+    var tilesData: seq[seq[byte]]
+    for nm in names:
+      tilesData.add fixture(nm)
+    let before = allocs()
+    for i in 0 ..< 100:
+      let r = decodeJpeg(dec, tilesData[i mod names.len], mem, JpegOptions(output: joRgba))
+      doAssert r.ok
+    doAssert allocs() - before == 0, "allocations: " & $(allocs() - before)
+    for nm in names:
+      let d = fixture(nm)
+      var a = newSeq[byte](64 * 48 * 4)
+      var b = newSeq[byte](64 * 48 * 4)
+      doAssert decodeJpeg(dec, d, a, JpegOptions(output: joRgba)).ok
+      doAssert decodeJpeg(d, b, JpegOptions(output: joRgba)).ok
+      doAssert a == b, nm
+    # a decoder that failed once decodes the next picture
+    doAssert decodeJpeg(dec, [0xFF'u8, 0xD8], mem).status == jsNoFrame
+    doAssert decodeJpeg(dec, tilesData[0], mem).ok
+
   echo "tjpegread: ok"
 
 when isMainModule:
