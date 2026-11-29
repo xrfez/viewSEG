@@ -16,7 +16,14 @@
 ## centre is one uniform. So a map at coordinates of millions keeps its precision. Pass the
 ## SAME origin for every piece of one picture (a corner of it, say): then two neighbouring
 ## pieces compute their shared edge from the same numbers and meet exactly, and the
-## rasteriser leaves neither a gap nor a doubled pixel between them. Each grid cell is two
+## rasteriser leaves neither a gap nor a doubled pixel between them. The rule when the
+## origin changes (the placement or the map's system did): give EVERY resident piece and the
+## preview its mesh again with the new origin (`setMesh`, `setPreviewMesh`) before the next
+## frame, and new pieces the new origin. Pieces left on the old origin are still drawn in
+## the right place (each carries its own), but they meet pieces of the new origin with
+## float32 rounding differences, which can leave hairline cracks or doubled pixels.
+## The preview's texture is read no further than the centre of the last texel the picture
+## reaches, so a texel past the picture's extent never contributes to a drawn pixel. Each grid cell is two
 ## triangles, split along the diagonal from point (i, j) to point (i + 1, j + 1), as
 ## `PieceMesh` says. A grid has at most 65 536 points (the core gives at most 129 x 129).
 ## The vertex buffers are built when a piece or a mesh is given and kept; a frame uploads
@@ -34,6 +41,7 @@
 ## freed explicitly (`free`), never by a destructor. The GL state a call changes (program,
 ## vertex array, texture and unit, blend function, pixel unpacking) is restored.
 
+import std/tables
 import ../core/[mapview, spatial, underlaytiles]
 import gl, textures
 
@@ -46,6 +54,7 @@ const
 type
   UnderlayUniform = enum
     uuOffset = "offset", uuScale = "scale", uuUv = "uvScale", uuOpacity = "opacity",
+        uuUvMax = "uvMax",
     uuTexture = "tex"
 
   UnderlayDraw* = object
@@ -65,12 +74,18 @@ type
     indices: int
     origin: MapPoint
     uvX, uvY: float32 ## the share of the texture the picture's edges reach (1 for a piece)
+    maxU, maxV: float32
+      ## the last texture position drawn: the centre of the last texel the picture reaches
+      ## (1 for a piece), so no texel past the picture's edge is read by linear filtering
+
+  PieceId = tuple[picture, level, col, row: int]
 
   UnderlayGpu* = object
     ## The program and the resident textures.
     program: GLuint
     loc: array[UnderlayUniform, GLint]
     pieces: seq[GpuPiece]
+    index: Table[PieceId, int] ## where each piece is in `pieces`
     previews: seq[GpuPiece]
     version: int
     drawn: int
@@ -93,9 +108,10 @@ void main() {
 #version 330 core
 uniform sampler2D tex;
 uniform float opacity;
+uniform vec2 uvMax; // the last texture position that holds picture
 in vec2 uv;
 out vec4 colour;
-void main() { colour = texture(tex, uv) * opacity; } // premultiplied
+void main() { colour = texture(tex, min(uv, uvMax)) * opacity; } // premultiplied
 """
 
 proc initUnderlayGpu*(): (UnderlayGpu, string) =
@@ -137,10 +153,11 @@ func hasPiece*(g: UnderlayGpu; picture: int; key: PieceKey): bool =
 func pieceCount*(g: UnderlayGpu): int {.inline.} = g.pieces.len
   ## The pieces resident (previews not counted).
 
+func idOf(picture: int; key: PieceKey): PieceId {.inline.} =
+  (picture, key.level, key.col, key.row)
+
 func pieceAt(g: UnderlayGpu; picture: int; key: PieceKey): int =
-  result = -1
-  for i, p in g.pieces:
-    if p.picture == picture and p.key == key: return i
+  g.index.getOrDefault(idOf(picture, key), -1)
 
 func previewAt(g: UnderlayGpu; picture: int): int =
   result = -1
@@ -245,7 +262,7 @@ func texturesFit(width, height: int; rgba: openArray[byte]): bool =
     rgba.len == width * height * 4
 
 proc store(list: var seq[GpuPiece]; at: int; picture: int; key: PieceKey; width, height: int;
-    rgba: openArray[byte]; m: PieceMesh; origin: MapPoint; uvX, uvY: float32): bool =
+    rgba: openArray[byte]; m: PieceMesh; origin: MapPoint; uvX, uvY, maxU, maxV: float32): bool =
   ## Makes or replaces the entry `at` (-1: a new one) of `list`.
   result = texturesFit(width, height, rgba) and m.meshFits and
     origin.x.finite and origin.y.finite
@@ -253,6 +270,7 @@ proc store(list: var seq[GpuPiece]; at: int; picture: int; key: PieceKey; width,
     let saved = saveBuffers()
     var p = if at >= 0: move list[at] else: GpuPiece(picture: picture, key: key)
     (p.uvX, p.uvY) = (uvX, uvY)
+    (p.maxU, p.maxV) = (maxU, maxV)
     p.uploadTexture(width, height, rgba)
     p.buildGeometry(m, origin)
     if at >= 0: list[at] = move p
@@ -265,9 +283,17 @@ proc setPiece*(g: var UnderlayGpu; picture: int; key: PieceKey; width, height: i
   ## (at most `MaxTextureSide`) of premultiplied RGBA8, rows from the top, and its vertices
   ## relative to `origin`. False, with nothing changed, when the sizes disagree, the mesh is
   ## not a grid of at least 2 x 2 finite points, or `origin` is not finite.
-  result = g.pieces.store(g.pieceAt(picture, key), picture, key, width, height, rgba, mesh,
-    origin, 1, 1)
-  if result: inc g.version
+  let at = g.pieceAt(picture, key)
+  result = g.pieces.store(at, picture, key, width, height, rgba, mesh, origin, 1, 1, 1, 1)
+  if result:
+    if at < 0: g.index[idOf(picture, key)] = g.pieces.high
+    inc g.version
+
+func lastCentre(size, source, covered: int): float32 =
+  ## The texture position of the centre of the last of `size` texels that the picture
+  ## (`source` of `covered` pixels, along the same axis) reaches: texels past it are never
+  ## read, not even by the linear filter.
+  float32((float64(max(1, (size * source + covered - 1) div covered)) - 0.5) / float64(size))
 
 proc setPreview*(g: var UnderlayGpu; picture: int; width, height: int; rgba: openArray[byte];
     sourceWidth, sourceHeight, coveredWidth, coveredHeight: int; mesh: PieceMesh;
@@ -283,7 +309,8 @@ proc setPreview*(g: var UnderlayGpu; picture: int; width, height: int; rgba: ope
   result = sourceWidth > 0 and sourceHeight > 0 and coveredWidth >= sourceWidth and
     coveredHeight >= sourceHeight and g.previews.store(g.previewAt(picture), picture,
     PieceKey(), width, height, rgba, mesh, origin, float32(sourceWidth / coveredWidth),
-    float32(sourceHeight / coveredHeight))
+    float32(sourceHeight / coveredHeight), lastCentre(width, sourceWidth, coveredWidth),
+    lastCentre(height, sourceHeight, coveredHeight))
   if result: inc g.version
 
 proc rebuild(g: var GpuPiece; mesh: PieceMesh; origin: MapPoint): bool =
@@ -314,7 +341,13 @@ proc dropPiece*(g: var UnderlayGpu; picture: int; key: PieceKey) =
   let i = g.pieceAt(picture, key)
   if i >= 0:
     g.pieces[i].freePiece()
-    g.pieces.delete i
+    g.index.del idOf(picture, key)
+    let last = g.pieces.high
+    if i != last: # the last piece takes its place
+      g.pieces[i] = move g.pieces[last]
+      g.index[(g.pieces[i].picture, g.pieces[i].key.level, g.pieces[i].key.col,
+        g.pieces[i].key.row)] = i
+    g.pieces.setLen last
     inc g.version
 
 proc dropPreview*(g: var UnderlayGpu; picture: int) =
@@ -327,9 +360,13 @@ proc dropPreview*(g: var UnderlayGpu; picture: int) =
 proc removePicture*(g: var UnderlayGpu; picture: int) =
   ## Frees everything of the picture: every piece and the preview.
   var kept: seq[GpuPiece]
+  g.index.clear()
   for p in g.pieces.mitems:
-    if p.picture == picture: p.freePiece()
-    else: kept.add move p
+    if p.picture == picture:
+      p.freePiece()
+    else:
+      g.index[(p.picture, p.key.level, p.key.col, p.key.row)] = kept.len
+      kept.add move p
   g.pieces = move kept
   g.dropPreview(picture)
   inc g.version
@@ -338,6 +375,7 @@ proc drawOne(g: UnderlayGpu; p: GpuPiece; opacity: float32) =
   glBindTexture(GL_TEXTURE_2D, p.tex)
   glBindVertexArray(p.vao)
   glUniform2f(g.loc[uuUv], p.uvX, p.uvY)
+  glUniform2f(g.loc[uuUvMax], p.maxU, p.maxV)
   glUniform1f(g.loc[uuOpacity], opacity)
   glDrawElements(GL_TRIANGLES, GLsizei(p.indices), GL_UNSIGNED_SHORT, nil)
 

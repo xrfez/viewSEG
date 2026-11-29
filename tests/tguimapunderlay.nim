@@ -13,7 +13,8 @@
 ##   to (i + 1, j + 1);
 ## - a coarse stand-in piece lies under a fine one (given in either order), with no gap
 ##   at the fine piece's edge;
-## - a preview is mapped over the covered extent, not the picture's own;
+## - a preview is mapped over the covered extent, not the picture's own, and no texel past
+##   the source's extent (bright magenta here) tints a drawn pixel, the edge included;
 ## - at coordinates of 5 000 000 the picture does not jitter: eight views a pixel apart put
 ##   an edge exactly a pixel apart;
 ## - the points layer still draws over the pictures in its own colours, and a call to
@@ -267,18 +268,29 @@ proc standIn(r: var MapRenderer) =
   r.underlayGpu.removePicture(1)
 
 proc previewScene(r: var MapRenderer) =
-  # a preview of 4 x 1 pixels covers 4 source pixels of which the picture has 3
-  let cols = [Red, Green, Blue, Yellow]
+  # a preview of 4 x 2 pixels covers 4 x 2 source pixels of which the picture has 3 x 1: the
+  # texels past that (the whole fourth column and the second row) are bright magenta and
+  # must not tint any drawn pixel, not even at the picture's edge
+  let magenta = Rgba(r: 255, g: 0, b: 255, a: 255)
+  let cols = [Red, Green, Blue, magenta]
   var bytes: seq[byte]
   for c in cols: bytes.add [c.r, c.g, c.b, c.a]
-  expect r.underlayGpu.setPreview(1, 4, 1, bytes, 3, 1, 4, 1, quad(40, 40, 160, 160),
+  for i in 0 ..< 4: bytes.add [magenta.r, magenta.g, magenta.b, magenta.a]
+  expect r.underlayGpu.setPreview(1, 4, 2, bytes, 3, 1, 4, 2, quad(40, 40, 160, 160),
     mapPoint(40, 40)), "preview uploaded"
-  expect r.underlayGpu.previewBytes(1) == 16, "preview bytes"
+  expect r.underlayGpu.previewBytes(1) == 32, "preview bytes"
   let img = r.render(frame(0, 0, @[pic(1, @[], preview = true)]))
   shots.add ("preview", img)
   for (x, c) in [(60, Red), (100, Green), (140, Blue)]:
     expect img.at(x, 100).near(c, 6), "preview at " & $x & " is " & img.at(x, 100).show
-  expect r.underlayGpu.setPreview(1, 4, 1, bytes, 5, 1, 4, 1, quad(40, 40, 160, 160),
+  # the last real column keeps its true colour, to the picture's last pixel
+  for y in [40, 100, 159]:
+    expect img.at(159, y).near(Blue, 2), "preview's last column at row " & $y & " is " &
+      img.at(159, y).show
+    expect img.at(160, y).near(Bg, 0), "past the preview's picture is the background"
+  let tinted = img.count(40, 40, 160, 160, proc (c: Rgba): bool = c.r < 10 or c.b < 10)
+  expect tinted == 0, "preview: " & $tinted & " pixels tinted by the uncovered texels"
+  expect r.underlayGpu.setPreview(1, 4, 2, bytes, 5, 1, 4, 2, quad(40, 40, 160, 160),
     mapPoint(40, 40)) == false, "a source larger than the covered extent is refused"
   r.underlayGpu.removePicture(1)
   expect r.underlayGpu.previewBytes(1) == 0, "preview gone with its picture"
