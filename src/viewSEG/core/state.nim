@@ -3666,7 +3666,7 @@ func ruleEditsOf*(state: AppState; i, t: int): set[TraceEdit] =
   if state.project.doc.traceRules.len == 0 or i < 0: return
   let f = state.sessions[i].filePtr
   if f == nil or not f[].hasKeys or t notin 0 ..< f[].len or not isSeismic(f[].index, t): return
-  let m = state.project.doc.traceRules.markOf(f[].traceKeys(t))
+  let m = state.project.doc.traceRules.markOf(f[].index.keys[t]) # (the index's keys, in memory)
   if rkReversed in m.kinds: result.incl teReversed
   if rkKilled in m.kinds: result.incl teKilled
   if rkExcluded in m.kinds: result.incl teExcluded
@@ -12757,7 +12757,7 @@ proc traceRuleWords*(state: AppState; id: int): seq[string] =
   let t = id - s.base
   if s.filePtr != nil and s.filePtr[].hasKeys and t in 0 ..< s.filePtr[].len and
       isSeismic(s.filePtr[].index, t):
-    result = state.project.doc.traceRules.ruleWords(s.filePtr[].traceKeys(t), utcWords)
+    result = state.project.doc.traceRules.ruleWords(s.filePtr[].index.keys[t], utcWords)
 
 proc ownPositionState*(state: AppState; trace: int): tuple[kind: OwnPositionKind; why: string] =
   ## What is known of the receiver position the header of survey-wide trace `trace` gives,
