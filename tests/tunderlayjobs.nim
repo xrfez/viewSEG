@@ -197,6 +197,17 @@ proc referencePreview(data: seq[byte]): (int, int, seq[byte]) =
     y0 += side
   (outW, outH, o)
 
+proc failingAt(src: TiffSource; c: Counter; first, last: int64; nth: int): TiffSource =
+  ## `src`, except that its `nth` read of bytes between `first` and `last` (the blocks' data)
+  ## fails, as a drive that goes away partway does.
+  let inner = src.read
+  TiffSource(size: src.size, read: proc (off: int64; n: int): seq[byte] {.gcsafe, raises: [].} =
+    {.cast(gcsafe).}:
+      if off >= first and off < last:
+        c.reads.add (off, n)
+        if c.reads.len == nth: return @[]
+    inner(off, n))
+
 proc randomPicture(r: var Rand): PictureSpec =
   ## A picture of a random kind, size, layout and codec, with random bytes in its blocks,
   ## some of them sparse, cut short or garbage.
@@ -934,6 +945,78 @@ proc main*() =
       doAssert seen > 0, "the preview is not blank"
       doAssert peak < 24 shl 20, name & ": the preview held " & $peak & " bytes at its peak"
       removeFile(path)
+
+  block tall_strips_are_the_reference_too:
+    # strips of thousands of rows are read, added and written in bands of rows: the same
+    # bytes as the reference, also where a box lies across two strips
+    var one = picture(2050, 3000, 8, 3, 2)
+    one.rowsPerStrip = 3000
+    var two = picture(2050, 3001, 8, 1, 1)
+    two.rowsPerStrip = 1501
+    var packed = picture(2300, 2500, 8, 3, 2)
+    packed.rowsPerStrip = 700
+    packed.compression = 32773
+    packed.encode = true
+    for q in [one, two, packed]:
+      let m = build(TiffSpec(pictures: @[q]))
+      let pv = previewOfSource(infoOf(m.data, "tall.tif"), memorySource(m.data))
+      doAssert pv.ok, pv.problem
+      let (rw, rh, want) = referencePreview(m.data)
+      doAssert pv.width == rw and pv.height == rh
+      doAssert pv.rgba == want, $q.width & " x " & $q.height & ": other bytes than the reference"
+
+  block a_strip_one_whole_picture_high_holds_a_few_rows_of_sums:
+    # 6000 x 6000 grey in one strip: sums of every row of the picture would be 64 MB, on top
+    # of the 30 MB the result and the rows in hand take
+    var p = picture(6000, 6000, 8, 1, 1).placed
+    p.rowsPerStrip = 6000
+    let path = dir / "tall.tif"
+    writeData(path, build(TiffSpec(pictures: @[p])).data)
+    let info = openUnderlay(path)
+    doAssert info.ok, info.problem
+    let before = getOccupiedMem()
+    peakHeap = before
+    # the heap in use, looked at before each band of rows is read (the sums are all there)
+    let pv = previewUnderlay(info, proc (): bool {.gcsafe, raises: [].} =
+      {.cast(gcsafe).}:
+        peakHeap = max(peakHeap, getOccupiedMem())
+      false)
+    doAssert pv.ok and pv.damaged == 0 and pv.factor == 3, pv.problem
+    doAssert peakHeap - before < 48 shl 20, "the sums of the whole picture were held: " &
+      $(peakHeap - before)
+    var seen = 0
+    for i in 0 ..< pv.rgba.len: seen += int(pv.rgba[i])
+    doAssert seen > 0
+    removeFile(path)
+
+  block a_block_that_fails_partway_contributes_nothing:
+    # strips of 1701 rows read in bands of 806: the second read of the second strip fails
+    # (and, in another run, the second of the first); the preview is the one of a picture
+    # whose block is cut short, which `readPiece` shows wholly transparent
+    var strips = picture(2600, 3402, 8, 3, 2)
+    strips.rowsPerStrip = 1701
+    # tiles of 4096 x 1024 side by side, read in bands of 512 rows
+    var tiles = tiledPicture(8192, 2048, 4096, 8, 1, 1)
+    tiles.tileHeight = 1024
+    for (name, q, failing, nth) in [("second strip", strips, 1, 5), ("first strip", strips, 0, 2),
+        ("first band of the second strip", strips, 1, 4), ("second tile", tiles, 1, 4),
+        ("first tile", tiles, 0, 2)]:
+      let m = build(TiffSpec(pictures: @[q]))
+      var cut = q
+      cut.overrides = @[(failing, @[1'u8, 2, 3])]
+      let ref0 = build(TiffSpec(pictures: @[cut]))
+      let info = infoOf(m.data, "part.tif")
+      let c = Counter()
+      let src = failingAt(memorySource(m.data), c, int64(m.blockAt[0][0]),
+        int64(m.blockAt[0][^1] + m.blockLen[0][^1]), nth)
+      let pv = previewOfSource(info, src)
+      let want = previewOfSource(infoOf(ref0.data, "part.tif"), memorySource(ref0.data))
+      doAssert pv.ok and want.ok, name & ": " & pv.problem & want.problem
+      doAssert pv.damaged == 1 and want.damaged == 1, name & ": " & $pv.damaged
+      doAssert pv.rgba == want.rgba, name & ": the failed block left something behind"
+      var seen = 0
+      for b in pv.rgba: seen += int(b)
+      doAssert seen > 0, name & ": the other block is shown"
 
   block preview_covers_whole_boxes:
     let pv = previewUnderlay(openUnderlay(dir.save("cover.tif", flat(2051, 3).placed)))
