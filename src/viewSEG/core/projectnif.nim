@@ -143,8 +143,8 @@
 ## all records. `(kind filter)` adds `(place after)` and a `(processing ...)` tree. Absent
 ## means none; an older program keeps the node as a child it does not know. A rule with no
 ## usable station, component, kind or time, one with both a time and `always`, and any past
-## `MaxStoredRules`, is said and left out. The program keeps fewer (`MaxTraceRules`,
-## `MaxStationMoves`) so that what it saves can be read again; a document with more is read whole.
+## `MaxTraceRules`, is said and left out; a move is kept whatever their number, up to the
+## document's own bounds (`MaxNifBytes`, `MaxNifNodes`).
 ##
 ## The sensors are `(sensors (sensor (component 2) (value 80.0) (unit vPerMPerS)))`: one
 ## per component, the sensitivity as typed and the unit it was typed in (`vPerMPerS`,
@@ -674,6 +674,34 @@ proc projectDocument*(d: ProjectDoc): string =
 
 # ----------------------------------------------------------------- reading --
 
+const
+  MoveNodes* = 17
+  MoveBytes* = 400
+  RuleNodes* = 16
+  RuleBytes* = 130
+  FilterNodes* = 105
+  FilterBytes* = 730
+    ## The most a station move, a trace rule and a trace rule with a filter take of the
+    ## project document, measured (`tests/tprojectlimits.nim` checks them).
+  CheckedFrom = 500 ## fewer entries than this cannot make a document too large to save
+
+proc fitsDocument*(d: ProjectDoc; moves, rules, filters: int): bool =
+  ## Whether the project document would still be small enough to save (`projectDocumentProblem`)
+  ## with `moves` station moves, `rules` trace rules and `filters` of them with a filter, and
+  ## all else as `d` has it (its own moves and rules are not counted). An estimate from the
+  ## most each entry takes: it may refuse a document that would just have fitted, never the
+  ## other way; the save checks the text itself. For the add paths, so that the user is told
+  ## at the click.
+  if moves + rules < CheckedFrom: return true
+  var rest = d
+  rest.stationMoves = StationMoves()
+  rest.traceRules = TraceRules()
+  let text = projectDocument(rest)
+  let nodes = nifProblem(text, "the project").nodes
+  let plain = rules - filters
+  text.len + moves * MoveBytes + plain * RuleBytes + filters * FilterBytes <= MaxNifBytes and
+    nodes + moves * MoveNodes + plain * RuleNodes + filters * FilterNodes <= MaxNifNodes
+
 type Reading = object
   name: string
   problems: seq[string]
@@ -1085,7 +1113,8 @@ proc readRule(r: var Reading; n: NifNode; rules: var TraceRules) =
     rule.filter.spec = spec
     if place.len > 0 and not wordOf(place, rule.filter.place):
       r.problem(n, "\"" & place & "\" is not after or instead; after is used")
-  if not rules.put(rule, MaxStoredRules, MaxStoredRules): r.problem(n, "a trace rule is left out: it cannot be kept")
+  if not rules.put(rule, MaxTraceRules, MaxTraceRules):
+    r.problem(n, "a trace rule is left out: it cannot be kept")
 
 proc readRules(r: var Reading; n: NifNode; rules: var TraceRules) =
   for c in n.kids:
@@ -2077,7 +2106,7 @@ proc readOwner*(text: string): Owner =
   ## What `owner.nif` says; empty fields for what it does not (it is a note).
   result = Owner()
   try:
-    for n in parseNif(text, OwnerName):
+    for n in parseNif(text, OwnerName, MaxNifBytes, 1000):
       if n.isTree("owner"):
         var r = Reading(name: OwnerName)
         for k in n.kids:

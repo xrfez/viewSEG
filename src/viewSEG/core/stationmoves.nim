@@ -35,10 +35,12 @@ import stationindex
 
 const
   MaxMoveNote* = 256 ## bytes of a move's note
-  MaxStationMoves* = 800
-    ## moves a project keeps. A move is at most 17 nodes of the project document, whose
-    ## reader takes 100,000 nodes in all (`MaxNifNodes`): 800 moves are 13,600 of the 60,000
-    ## a project is held to (`tests/tprojectlimits.nim` measures it, with every other list full)
+  MaxStationMoves* = 10_000
+    ## moves a project keeps. In the project document a move is at most 17 nodes and 400
+    ## bytes (a 256-byte note, an elevation, a time); the document is held to 1,000,000 nodes
+    ## and 4 MB (`MaxNifNodes`, `MaxNifBytes`), so the size binds first: 10,000 moves with
+    ## the longest notes are 4 MB alone. `fitsDocument` (core/projectnif) refuses a move
+    ## that would make the document too large to save
 
 func cleanNote*(note: string): string =
   ## `note` cut to `MaxMoveNote` bytes at a character's edge (a character that ends exactly

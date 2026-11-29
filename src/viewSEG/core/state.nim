@@ -13437,9 +13437,15 @@ proc stationMove(state: var AppState; cmd: Command) =
     state.ignore(cmd, "at most " & $MaxStationMoves & " station moves are kept")
     return
   else:
+    let grows = moves.len
     moves.add StationMove(station: key, fromTime: whenFrom, x: cmd.moveX, y: cmd.moveY,
       elev: (if cmd.moveHasElev: some(cmd.moveElev) else: none(float64)),
       note: cleanNote(cmd.moveNote))
+    template held: untyped = state.project.doc.traceRules
+    if moves.len > grows and not state.project.doc.fitsDocument(moves.len, held.len,
+        held.filterCount):
+      state.ignore(cmd, "The project is too large to hold more station moves: remove some first.")
+      return
   let keptIn =
     if not state.inProject: "for this run only (no project is open)"
     elif state.project.readOnly: "for this run only (the project is read-only)"
@@ -13506,9 +13512,14 @@ proc traceRuleCommand(state: var AppState; cmd: Command) =
     let rule = TraceRule(station: key, component: cmd.ruleComponent, kind: cmd.ruleKind,
       filter: OwnFilter(spec: cmd.ruleProcessing, place: cmd.rulePlace), on: cmd.ruleOn,
       always: cmd.ruleAlways, fromTime: if cmd.ruleAlways: 0.0 else: cmd.ruleFrom)
+    let held = rules.len
     if not rules.put(rule):
       state.ignore(cmd, "at most " & $MaxTraceRules & " trace rules are kept, " &
         $MaxFilterRules & " of them with a filter")
+      return
+    if rules.len > held and not state.project.doc.fitsDocument(
+        state.project.doc.stationMoves.len, rules.len, rules.filterCount):
+      state.ignore(cmd, "The project is too large to hold more trace rules: remove some first.")
       return
   state.setTraceRules(rules)
   if cmd.ruleForget:

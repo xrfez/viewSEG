@@ -1,31 +1,36 @@
 ## What the project document may hold, so that what the program saves it can open again
-## (`projectDocumentProblem`, `nifProblem`, the caps on station moves and trace rules):
+## (`projectDocumentProblem`, `nifProblem`, `fitsDocument`, the caps on station moves and
+## trace rules):
 ##
 ## - a document holding the most the program lets a project keep of everything (moves, rules
 ##   of every kind, filter rules with eight notches, sensors, presets, vibrator roles, shot
 ##   logs, patterns, texts, binary sets, folders, survey files, pictures under the map) is
-##   saved without a word, is read back equal, and uses less than 60 % of the node budget
-##   of the reader and less than its size limit;
-## - a document filled past the caps (the lists filled directly) that the reader refuses is
-##   refused by `projectDocumentProblem` too, and one it accepts is not: over many sizes
-##   around the limit, for the node count, the nesting and the size;
-## - the caps: a station move or a rule past them is refused at the click, a replacement
-##   still fits, and a document that holds more than the caps is still read whole.
+##   read back equal and holds far fewer nodes than the reader takes; with the longest notes
+##   on every move it is over the size limit, and the save refuses it in a plain sentence;
+## - the measured bytes and nodes of a move and of a rule (what `fitsDocument` counts with);
+## - the reader and the writer agree, over many sizes around both limits (nodes, bytes) and
+##   the nesting: `(projectDocumentProblem(text).len == 0) == readerAccepts(text)`;
+## - the caps: a move or a rule past them is refused, a replacement still fits, and a document
+##   that holds more than the caps is still read whole;
+## - the click: an add that would make the document too large to save is refused at once with
+##   a sentence, by the command, and `fitsDocument` is never more hopeful than the save.
 ##
-## Seen to fail: with `projectDocumentProblem` not asking the reader's walk (the size test it
-## began with), "5890 moves" (saved, and the reader refuses it); with the filter-rule cap not
-## enforced, "a filter rule past the cap is refused".
+## Seen to fail: with `projectDocumentProblem` testing only the size, "the nodes limit";
+## with `MaxFilterRules` not enforced, "a filter rule past the cap is refused"; with
+## `MaxStationMoves` not enforced, "a move past the cap is refused"; with `MaxTraceRules` not
+## enforced, "a rule past the cap is refused"; with `fitsDocument` always true, "the click
+## refuses a move" and "never more hopeful"; with the command not asking `fitsDocument`,
+## "the click refuses a move".
 
-import std/[options, strutils]
+import std/[options, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[displaypresets, edits, join, nif, outputbinary, outputnames,
   outputtext, panels, processing, project, projectnif, sensors, shotlog, stationindex,
-  stationmoves, tracerules, underlays]
-
-const Budget = MaxNifNodes * 6 div 10 ## what a project is held to, of the reader's nodes
+  state, stationmoves, tracerules, underlays]
+import utils/fixtures
 
 proc nodeCount(text: string): int =
-  nifProblem(text, "x").nodes
+  nifProblem(text, "x", high(int)).nodes
 
 proc readerAccepts(text: string): bool =
   var problems: seq[string] = @[]
@@ -50,9 +55,9 @@ proc rule(i: int; kind: RuleKind; notches = 0): TraceRule =
       result.filter.spec.notches.add NotchFilter(hz: 50.0 + float64(k), widthHz: 2.0,
         harmonics: 3)
 
-proc fillMoves(d: var ProjectDoc; n: int) =
+proc fillMoves(d: var ProjectDoc; n: int; note = "n".repeat(MaxMoveNote)) =
   for i in 0 ..< n:
-    d.stationMoves.add(move(i, "n".repeat(MaxMoveNote), elev = true), high(int))
+    d.stationMoves.add(move(i, note, elev = true), high(int))
 
 proc fillRules(d: var ProjectDoc; plain, filters: int) =
   for i in 0 ..< plain:
@@ -106,24 +111,52 @@ proc fillRest(d: var ProjectDoc) =
     d.shotLogs.add s
 
 proc forced(moves, plain, filters: int): ProjectDoc =
-  ## A document with the lists filled past their caps.
+  ## A document with the lists filled past their caps, a move with the longest note.
   result = ProjectDoc(name: "Forced")
   result.fillMoves moves
   result.fillRules plain, filters
 
 proc main*() =
+  block measured:
+    # what `fitsDocument` counts with: the most one entry takes (the longest note, the
+    # largest numbers, the most notches)
+    let empty = ProjectDoc(name: "x")
+    let base = projectDocument(empty)
+    var a, b, c = ProjectDoc(name: "x")
+    for i in 0 ..< 200:
+      a.stationMoves.add(StationMove(station: StationKey(line: 12345678.99,
+        point: 12345678.99 - float64(i), index: 1), x: 12345678.25, y: 12345678.5,
+        fromTime: some(1.7e9 + 0.123), elev: some(12345.5), note: "n".repeat(MaxMoveNote)), 999)
+      var r = TraceRule(station: StationKey(line: 12345678.99,
+        point: 12345678.99 - float64(i), index: 1), component: 255, kind: rkKilled, on: true,
+        fromTime: 1.7e9 + 0.123)
+      doAssert b.traceRules.put(r, 999, 999)
+      r.kind = rkFilter
+      r.filter.spec.band = pbBandPass
+      r.filter.spec.dc = dcMean
+      for k in 0 ..< MaxNotches:
+        r.filter.spec.notches.add NotchFilter(hz: 1234.567 + float64(k), widthHz: 12.345,
+          harmonics: MaxHarmonics)
+      doAssert c.traceRules.put(r, 999, 999)
+    let nodes0 = nodeCount(base)
+    doAssert (projectDocument(a).len - base.len) div 200 <= MoveBytes, "bytes of a move"
+    doAssert (nodeCount(projectDocument(a)) - nodes0) div 200 <= MoveNodes
+    doAssert (projectDocument(b).len - base.len) div 200 <= RuleBytes
+    doAssert (nodeCount(projectDocument(b)) - nodes0) div 200 <= RuleNodes
+    doAssert (projectDocument(c).len - base.len) div 200 <= FilterBytes
+    doAssert (nodeCount(projectDocument(c)) - nodes0) div 200 <= FilterNodes
+
   block most_of_everything:
     var d = ProjectDoc(name: "Full")
-    d.fillMoves MaxStationMoves
+    d.fillMoves MaxStationMoves, "moved"
     d.fillRules MaxTraceRules - MaxFilterRules, MaxFilterRules
     d.fillRest
     doAssert d.stationMoves.len == MaxStationMoves and d.traceRules.len == MaxTraceRules
     let text = projectDocument(d)
     let nodes = nodeCount(text)
     echo "full document: ", nodes, " nodes, ", text.len, " bytes"
+    doAssert nodes < MaxNifNodes div 2, "the most of everything is " & $nodes & " nodes"
     doAssert projectDocumentProblem(text).len == 0, projectDocumentProblem(text)
-    doAssert nodes < Budget, "the most of everything is " & $nodes & " nodes"
-    doAssert text.len < MaxNifBytes * 6 div 10, $text.len
     var problems: seq[string] = @[]
     let back = readProject(text, "x", problems)
     doAssert problems.len == 0, $problems
@@ -134,6 +167,17 @@ proc main*() =
     doAssert back.sensors.len == d.sensors.len and back.vibRoles == d.vibRoles
     doAssert back.shotLogs.len == d.shotLogs.len and back.underlays.len == d.underlays.len
     doAssert projectDocument(back) == text, "what reads back writes the same"
+    # with the longest note on every move it is over 4 MB: refused, in a plain sentence
+    var long = d
+    long.stationMoves = StationMoves()
+    long.fillMoves MaxStationMoves
+    let longText = projectDocument(long)
+    let why = projectDocumentProblem(longText)
+    echo "with the longest notes: ", nodeCount(longText), " nodes, ", longText.len, " bytes"
+    doAssert "larger than 4 MB" in why and "could not be opened again" in why, why
+    doAssert not readerAccepts(longText) and nodeCount(longText) < MaxNifNodes
+    doAssert not long.fitsDocument(long.stationMoves.len, long.traceRules.len,
+      long.traceRules.filterCount), "the estimate says so too"
 
   block the_caps:
     var moves: StationMoves
@@ -153,41 +197,57 @@ proc main*() =
     doAssert rules.put(rule(0, rkFilter, 2)), "a filter rule is replaced"
     doAssert rules.put(rule(5000, rkKilled)), "other rules still fit"
     for i in 0 ..< MaxTraceRules - MaxFilterRules - 1:
-      doAssert rules.put(rule(6000 + i, rkKilled))
+      doAssert rules.put(rule(20000 + i, rkKilled))
     doAssert rules.len == MaxTraceRules
-    doAssert not rules.put(rule(9999, rkKilled)), "a rule past the cap is refused"
+    doAssert not rules.put(rule(39999, rkKilled)), "a rule past the cap is refused"
     # A document with more than the caps is read whole.
-    let big = forced(MaxStationMoves + 200, MaxTraceRules + 300, 150)
+    var big = ProjectDoc(name: "Big")
+    big.fillMoves MaxStationMoves + 200, "m"
+    big.fillRules 0, MaxFilterRules + 50
+    big.fillRules MaxTraceRules - MaxFilterRules - 100, 0
     let text = projectDocument(big)
-    var problems: seq[string] = @[]
-    let back = readProject(text, "x", problems)
-    doAssert back.stationMoves.len == big.stationMoves.len and
-      back.traceRules.len == big.traceRules.len and problems.len == 0, $problems
+    let readBack = block:
+      var problems: seq[string] = @[]
+      let back = readProject(text, "x", problems)
+      doAssert problems.len == 0, $problems
+      back
+    doAssert readBack.stationMoves.len == big.stationMoves.len and
+      readBack.traceRules.len == big.traceRules.len
 
   block writer_agrees_with_reader:
-    # The node budget: 17 nodes a move (with a note), so 100,000 is near 5,880 moves; a filter rule with eight notches is 105, near 950.
+    # bytes: a move with the longest note is about 400 bytes, so 4 MB is near 10,500 moves
     var refused, accepted = 0
-    for n in countup(5800, 5950, 15):
+    for n in countup(10000, 11600, 400):
       let text = projectDocument(forced(n, 0, 0))
       let why = projectDocumentProblem(text)
       doAssert (why.len == 0) == readerAccepts(text), $n & " moves: " & why
       if why.len > 0:
         inc refused
-        doAssert "grown too large" in why and "station moves" in why, why
+        doAssert "larger than 4 MB" in why, why
       else: inc accepted
-    doAssert refused > 0 and accepted > 0, "both sides of the limit were tried"
-    # rules, the same
+    doAssert refused > 0 and accepted > 0, "both sides of the size limit were tried"
+    # nodes: a document of numbers only, two bytes a node, so the nodes bind first
+    let empty = ProjectDoc(name: "x")
+    var bare = empty
+    bare.later.add NifNode(kind: nkTree, tag: "numbers")
+    let room = MaxNifNodes - nodeCount(projectDocument(bare))         # kids that still fit
     refused = 0
     accepted = 0
-    for n in countup(930, 975, 5):
-      let text = projectDocument(forced(0, 0, n))
+    for kids in [room - 1, room, room + 1]:
+      var d = empty
+      var tree = NifNode(kind: nkTree, tag: "numbers")
+      for i in 0 ..< kids: tree.kids.add NifNode(kind: nkInt, intVal: 1)
+      d.later.add tree
+      let text = projectDocument(d)
       let why = projectDocumentProblem(text)
-      doAssert (why.len == 0) == readerAccepts(text), $n & " filter rules: " & why
-      if why.len > 0: inc refused else: inc accepted
-    doAssert refused > 0 and accepted > 0, "both sides, for filter rules"
-    # a document 7,000 moves long, as the program could once save
-    let seven = projectDocument(forced(7000, 0, 0))
-    doAssert not readerAccepts(seven) and projectDocumentProblem(seven).len > 0
+      doAssert text.len < MaxNifBytes and (why.len == 0) == readerAccepts(text),
+        $kids & " nodes: " & why
+      doAssert (why.len == 0) == (kids <= room), $kids & ": " & why
+      if why.len > 0:
+        inc refused
+        doAssert "grown too large" in why and "items" in why, why
+      else: inc accepted
+    doAssert refused == 1 and accepted == 2, "the node limit is exact: " & $room
 
   block nesting:
     # an unknown child of the document nested past what the reader follows
@@ -216,6 +276,61 @@ proc main*() =
     d.later[0].kids[0].text = "y".repeat(MaxNifBytes)
     let over = projectDocument(d)
     doAssert projectDocumentProblem(over).len > 0 and not readerAccepts(over)
+
+  block never_more_hopeful:
+    # `fitsDocument` says yes only for a document that saves, with the longest notes
+    var d = ProjectDoc(name: "Rest")
+    d.fillRest
+    var yes, no = 0
+    for n in countup(8500, 10000, 250):
+      let text = projectDocument(forced(n, 0, 0))
+      let saves = projectDocumentProblem(text).len == 0
+      let says = d.fitsDocument(n, 0, 0)
+      doAssert not says or saves, $n & " moves: it says yes and the save refuses"
+      if says: inc yes else: inc no
+    doAssert yes > 0 and no > 0, "both answers were seen"
+    doAssert d.fitsDocument(100, 100, 10) and d.fitsDocument(0, 0, 0)
+
+  block the_click:
+    withFixtures fx:
+      var st = initAppState()
+      # a project that is nearly too large to save, with the longest notes
+      var moves: StationMoves
+      for i in 0 ..< 9700: moves.add(move(i, "n".repeat(MaxMoveNote)), high(int))
+      var rules: TraceRules
+      for i in 0 ..< 3000: doAssert rules.put(rule(i, rkKilled))
+      st.setStationMoves moves
+      st.setTraceRules rules
+      # it saves as it is; the estimate (the most each entry takes) says one more might not
+      doAssert projectDocumentProblem(projectDocument(st.project.doc)).len == 0
+      let before = st.project.doc.stationMoves.len
+      var cmd = Command(kind: ckStationMove, moveLine: 900, movePoint: 1, moveIndex: 1,
+        moveX: 1, moveY: 2, moveNote: "n".repeat(MaxMoveNote))
+      st.apply cmd
+      doAssert st.project.doc.stationMoves.len == before,
+        "the click refuses a move that would not save"
+      doAssert st.log.anyIt("too large to hold more station moves" in it.text)
+      let ruleCount = st.project.doc.traceRules.len
+      st.apply Command(kind: ckTraceRule, ruleLine: 900, rulePoint: 1, ruleIndex: 1,
+        ruleComponent: 2, ruleKind: rkKilled, ruleOn: true, ruleFrom: 1.7e9)
+      doAssert st.project.doc.traceRules.len == ruleCount,
+        "the click refuses a rule that would not save"
+      doAssert st.log.anyIt("too large to hold more trace rules" in it.text)
+      # a replacement is not an addition, and a small project takes both
+      cmd.moveLine = 1
+      cmd.movePoint = 3
+      cmd.moveHasFrom = true
+      cmd.moveFrom = 1.7e9 + 3
+      cmd.moveX = 777
+      st.apply cmd
+      doAssert st.project.doc.stationMoves.len == before and
+        st.project.doc.stationMoves.anyIt(it.x == 777), "a replacement is taken"
+      var small = initAppState()
+      small.apply cmd
+      doAssert small.project.doc.stationMoves.len == 1
+      small.shutdown()
+      st.shutdown()
+
   echo "tprojectlimits: done"
 
 when isMainModule:

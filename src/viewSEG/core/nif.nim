@@ -24,9 +24,11 @@ import std/[strutils, unicode]
 const
   MaxNifBytes* = 4 shl 20 ## the largest document `parseNif` reads, in bytes
   MaxNifDepth* = 32       ## the deepest nesting it follows
-  MaxNifNodes* = 100_000  ## the most nodes (atoms and compound nodes) it builds
-  MaxNifWord* = 256       ## the longest tag or identifier
-  MaxNifNumber* = 64      ## the longest number, in characters
+  MaxNifNodes* = 1_000_000
+    ## the most nodes (atoms and compound nodes) it builds, unless the caller asks for fewer
+    ## (`nodes`); the size bound (`MaxNifBytes`) binds first for ordinary content
+  MaxNifWord* = 256 ## the longest tag or identifier
+  MaxNifNumber* = 64 ## the longest number, in characters
   WordedProblems* = 100
     ## problems a reader of these documents words (`readSettings`,
     ## `readLayout`); it counts the rest as empty lines, since a hostile
@@ -69,7 +71,7 @@ type
 
   Parser = object
     s: string
-    pos, line, nodes: int
+    pos, line, nodes, maxNodes: int
     name: string
     keep: bool ## build the tree; false: only walk it, counting and checking
 
@@ -206,7 +208,7 @@ proc skipBlank(p: var Parser) =
 
 proc counted(p: var Parser) =
   inc p.nodes
-  if p.nodes > MaxNifNodes: p.fail("more than " & $MaxNifNodes & " nodes")
+  if p.nodes > p.maxNodes: p.fail("more than " & $p.maxNodes & " nodes")
 
 proc word(p: var Parser; what: string): string =
   ## An identifier or a tag's name at `pos` (possibly empty).
@@ -345,21 +347,22 @@ proc run(p: var Parser; most: int): seq[NifNode] =
     let top = p.node(0)
     if p.keep: result.add top
 
-proc parseNif*(text: string; name: string; most = MaxNifBytes): seq[NifNode] =
+proc parseNif*(text: string; name: string; most = MaxNifBytes; nodes = MaxNifNodes):
+    seq[NifNode] =
   ## The top-level nodes of the document `text`, directives first as
   ## written; error messages call it `name`. Raises `NifError` for anything
   ## that is not NIF within the bounds above (a document of at most `most`
-  ## bytes), whatever `text` holds.
-  var p = Parser(s: text, line: 1, name: name, keep: true)
+  ## bytes and `nodes` nodes), whatever `text` holds.
+  var p = Parser(s: text, line: 1, name: name, keep: true, maxNodes: nodes)
   p.run(most)
 
-proc nifProblem*(text: string; name: string; most = MaxNifBytes): tuple[problem: string;
-    nodes: int] =
-  ## Why `parseNif(text, name, most)` would raise, as its message ("" when it would not),
-  ## and the nodes the walk counted (more than `MaxNifNodes` when that bound is the
+proc nifProblem*(text: string; name: string; most = MaxNifBytes; nodes = MaxNifNodes):
+    tuple[problem: string; nodes: int] =
+  ## Why `parseNif(text, name, most, nodes)` would raise, as its message ("" when it would not),
+  ## and the nodes the walk counted (more than `nodes` when that bound is the
   ## reason). It builds no tree: it is for a writer that must not save what could not be
   ## read again, and cheap enough for the thread that draws.
-  var p = Parser(s: text, line: 1, name: name)
+  var p = Parser(s: text, line: 1, name: name, maxNodes: nodes)
   try:
     discard p.run(most)
     result = ("", p.nodes)

@@ -166,11 +166,13 @@ Land 2026/                  the project folder: this is what is opened
   written back. A `crs` or `surveycrs` given twice, or an `of` for a copy that has one, is
   said and skipped: the first counts. A WKT over 64 KiB is said and its `crs` left out, and a
   file's `crs` carries its WKT only when it has no code. The program does not save a project
-  document the reader would refuse: larger than 4 MB, of more than 100,000 nodes or nested
-  deeper than 32 levels. It says so instead and keeps the project marked as not saved. So that
-  what it saves can always be opened again, a project keeps at most 800 station moves and 1,000
-  trace rules, 100 of them with a filter; a move or a rule past that is refused with a message
-  at once. A document written with more is still read whole.
+  document the reader would refuse: larger than 4 MB, of more than 1,000,000 nodes or nested
+  deeper than 32 levels. It says so instead and keeps the project marked as not saved. A
+  project keeps at most 10,000 station moves and 10,000 trace rules, 1,000 of them with a
+  filter; a move or a rule past that is refused with a message at once. A move or a rule that
+  would make the document too large to save (4 MB; a move with the longest note takes about
+  400 bytes) is refused at once too, with "The project is too large to hold more station
+  moves (or trace rules): remove some first."
   Absent means none, and a document with none is written as before.
 
   The pictures under the map are one node, `underlays`, after `surveycrs`, the top picture first:
