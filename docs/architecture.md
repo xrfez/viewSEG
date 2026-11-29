@@ -189,7 +189,7 @@ How rule 3 maps onto parseSEG (0.11) and processSEG (0.4). The contracts come fr
 | Interactive jobs | `core/jobs`: a runner started by `initAppState`, with its own queue | Short work the user is waiting on: open and index, an open file's positions, survey files read, `ensureKeys`, survey joins, sorts across files, an opened file's quick identity and what is remembered about it (`identifyWork`), the File memory window's listing, a file's edits exported |
 | Background jobs | `core/jobs`: a second runner and queue | Long work: an opened file's hash of every byte (`fullHashWork`), whole-file columns, QC passes (an open file's records against the loaded relation file, `checkWork`), folder scans, the listed files' shots (`shotsWork`), the map's planned spreads (`spreadWork`), the record shown for the map's filters (`recordQcWork`), brute stack, conversions, exports and patches, queued workflows |
 | Disk | `core/diskio`, started by `AppState.logTo` | Writes the program's own files: appends the session log (making its lines from the log's entries), replaces settings and layouts atomically (a temporary file, flushed, then renamed), prunes old logs; lists the layouts; reads the documents the user imports and makes their NIF tree; failures come back as log messages |
-| Records store | `core/records/storethread`; the program does not start it yet | Owns every connection to a records database (`core/records/schema`): opens them (it may wait on a busy file), runs lookups and writes in request order with interactive requests before bulk chunks, commits the writes of one turn as one transaction (a savepoint for each request, edit writes in order with their own expected revision), answers through the inbox (`mkRecords*`) or to a job thread that `ask`ed with a deadline, and about once a second reads `data_version` to report what another connection changed. No `Database` or statement leaves it |
+| Records store | `core/records/storethread`: started by `rememberFilesIn`, stopped by `shutdown` (what it was handed is committed first) | Owns every connection to a records database (`core/records/schema`): opens them (it may wait on a busy file), runs lookups and writes in request order with interactive requests before bulk chunks, commits the writes of one turn as one transaction (a savepoint for each request, edit writes in order with their own expected revision), answers through the inbox (`mkRecords*`) or to a job thread that `ask`ed with a deadline, and about once a second reads `data_version` to report what another connection changed. No `Database` or statement leaves it |
 | Folder watch | `core/watch`, started by `AppState` when a listing or an open file needs it | Looks at the folder listed and at the open files about once a second (names, then `stat`; the first 4 KiB of a file not known to be seismic when it appears or changes), and posts what changed (`mkWatched`); never opens what is not a regular file |
 | Panel reader | `core/reader`, one per trace panel, started when the panel first shows a file | Owns that panel's `Prefetcher` and the samples it last read; applies the trace filter, sorts the traces in the layer's order (`core/sorting`), applies the file's edits, runs the layer's filters and the display pipeline on each chunk on its own `ProcessPool`, cuts the tile and posts it; once no view waits, works out the record's level asked for (`askLevel`) from the samples of the record's first request, which it keeps apart |
 | Agent server | `remote/server`, started only when agent control is turned on | Accepts MCP clients on the socket, reads and frames their messages, answers the handshake and the tool list itself, queues tool calls for the UI thread and writes the answers it is given; never reads or changes `AppState` |
@@ -355,9 +355,9 @@ from it, and reads nothing of a file shorter than it was opened. What remains (P
 only: Windows does not let a mapped file be cut): a file cut short by another program
 while a read of it is under way still ends the program; only reading the samples with
 `pread`, or a guard around decoding, in parseSEG, removes that. Edits made on a file are
-kept with its size and time; when the file is opened again changed, they are set aside
-as "Clear all edits" does, so Ctrl+Z brings them back; they stay remembered for the file
-as it was (its identity, below).
+bound to its content and stamp; when the file is opened again changed, they leave it
+(`detach`, "What is remembered about a file" below): they stay remembered for the content
+they were made on.
 
 **Network drives** (`core/filesystem`). A drive can answer slowly, stop answering for
 minutes, or go away while a file is open; the window must stay alive, say what it waits
@@ -1014,80 +1014,77 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   the lists as shown and as kept, and a step reaches what is kept when `keeps` says so.
   `tagentsession` lists every setting the settings file holds and the agent command that
   reaches each for the session, if any: a new setting fails it until it is decided on.
-- **What is remembered about a file** (`core/identity`, `core/filememory`,
-  `core/memoryjobs`; docs/plot-window.md, "Edits to traces"). A file's trace edits (the
-  user's kills, reversals and "reverse all"; later its flags, notes, the join used and
-  its filters) are kept by the file's **identity**, never in the file and never by its
-  path: its size and an XXH64 hash of its first and last 64 KiB (`quickIdentity`, which
-  covers the header blocks), read when it is opened by a job on the interactive lane
-  (`identifyWork`, a few ms; never on the UI thread: a drive that does not answer holds
-  the job, the plot opens as always and the edits come once it answers), and a hash of
-  every byte (`fullHash`) on the lane of hashes, which confirms it (and is not taken when
-  the file's size, ends or modification time moved before or after the read). **The store**
-  (`Store`) has one home at a time: `<config>/files/` (`rememberFilesIn`, which the
-  frontend calls with the settings' folder; tests that do not call it remember nothing),
-  a project's `files/` folder while a project is open (`project.md`), through the same procs. It holds one NIF document per
-  identity (`<size>-<quick>-<n>.nif`, `n` telling apart files whose ends agree): the
-  identity, the name and path last seen, when last opened, the file's modification time
-  then, the lists by trace number from 1 in runs, `allReversed`; a reader keeps what it
-  does not know (`FileRecord.later`) and writes it back, so later fields fit beside them;
-  a part it cannot read is said and the rest brought back (`damaged`: not written again
-  until the edits change, not even for the full hash; when its file was opened is
-  written beside it, `<document>.seen`, which the listing reads), and a document that cannot be read at all is never written
-  over (`Remembered.taken`). Documents and imported lists are read up to 64 MB
-  (`MaxMemoryBytes`). **At open**, the documents of the quick
-  identity are read with it (`recordsOf`); one whose size and modification time are the
-  file's (a file renamed or moved keeps them) is brought back at once
-  (`FileEdits.remembered`, no step of the history) and the full hash confirms it, or takes
-  it away again with a warning when the content differs (and writes the other file's
-  document back as it was brought: `Remembered.brought`); the others wait for the full
-  hash (`Remembered.waiting`). A file is hashed whole only when something is remembered
-  of its quick identity or the user edits it, so stepping through a folder reads no
-  more than its ends. **Writing**: the kept lists (`FileEdits.kept`) are handed to the
-  disk thread a second after they change (`SaveDelay`) and at the quit (`saveMemory`),
-  atomically (`replace` of the record: the document is made on the disk thread); a file
-  that keeps nothing has its document removed
-  (`DiskIo.remove`). Edits made before the identity is known are kept by the path
-  instead (`pendingName`: the path, size and modification time; `writePending`), turned,
-  when that file is next identified unchanged (`takePending`), into an unconfirmed
-  record of its identity (never applied by itself: offered with Apply/Forget) and the
-  pending document removed; a pending document this run wrote is
-  older than what it shows, and is not taken in. A pending document is written as a
-  document is below, so that an earlier run's, its drive silent then too, is merged in
-  and shown, never written over. **Two programs, one document**: a write of
-  a document (and the removal of one that keeps nothing) carries what the document held
-  and its stamp (size, modification time, file number) as this run read or wrote it
-  (`FileRecord.stamp`); the disk thread, finding the stamp moved, reads the other
-  program's document and writes `merged(base, ours, theirs)`, then posts it
-  (`mkMemoryMerged`): the UI takes the other's edits in as kept (`FileEdits.adopt`, no
-  step) and writes again if it changed meanwhile. From its look at the stamp to the
-  stamp it takes after the rename it holds a lock between programs on `files.lock`
-  beside the store (`fs.lockFile`, at most `StoreLockWait`): another program's rename
-  in between would lose one of the two changes. The thread keeps the stamp of every
-  document it wrote or removed, merged or not (`Writer.written`), so that its own
-  write is never taken for another program's. A document of another file, or one it
-  cannot read, is not written over (said). **One file under two paths** (a copy, a
-  hard or symbolic link, opened in one run): `edits` is keyed by `keyOf(path)`, the path
-  itself or, once two paths are known to hold the same bytes (`linkSame`: the same size,
-  ends and modification time at once, else equal full hashes), the first path's
-  (`editKey`); `link` merges their `FileEdits` (`merge`: the union, both histories) and
-  gives them one document; a path that changes on disk, is identified again or whose
-  hash tells it apart leaves the group with a copy (`unlink`). `AppState.knownDocs` holds what this run wrote, newer than the disk
-  until it is written. **The File memory window** reads every document on a job
-  (`listMemoryWork`: `memoryList`), then looks at where each file is, folder by folder
-  (`lookWork`: gone, its folder not reached, or "not answering" once a folder's look has
-  been silent `StallAfter`, the folders after it looked at by a new job) and removes those the
-  user confirms (`ckForgetFiles`, each said in the log). **A file's list** for processing
-  (`ckExportEdits`: CSV with each trace's record and channel from its keys, read on a job;
-  or the NIF document) and back (`ckImportEdits`, read and taken apart on a job,
+- **What is remembered about a file** (`core/identity`, `core/records`, `core/memoryjobs`,
+  `core/filememory`; docs/plot-window.md, "Edits to traces"). A file's trace edits (the
+  user's kills, reversals, exclusions, "reverse all", own filters, time shifts and auxiliary
+  marks) and what the user forces it to be treated as are kept by the file's **content**,
+  never in the file and never by its path, in **the records database**
+  `<config>/records/records.vsdb` (`core/records/schema`; `rememberFilesIn`, which the
+  frontend calls with the settings' folder: tests that do not call it remember nothing), the
+  one database for every file whether a project is open or not (`storeFor` names it). A
+  records database made by an earlier development build must be deleted: its schema changed
+  before any was shipped, and none is migrated. A content is a row (`content`: its size, the XXH64
+  hash of its first and last 64 KiB, `quickIdentity`, and of every byte, `fullHash`, once
+  taken), with where it was seen (`sighting`: the path, the name and the modification time to
+  the nanosecond), its edits (`edits`: the lists as NIF, `editPartsText`, the counts, and a
+  revision) and its treat parts (`treat`, a column and a time each). **Only the store thread
+  touches it** (`core/records/storethread`, the threads table): the UI thread hands it
+  requests and takes the answers from the inbox (`mkRecords*`, `takeRecords`); a job asks it
+  and waits up to `jobAskMs` (`ask` through a `StoreLink`, `RecordsAccess`); the file layer
+  refuses every `*.vsdb` name to anything else.
+  **At open** (`identify`) the file's stamp (size, quick hash, modification time) is read by a
+  job on the interactive lane and looked up (`identifyWork`: never on the UI thread; a drive
+  that does not answer holds the job, the plot opens as always). Where the file stands is
+  `RecordState`: being read and looked up; then **confirmed** when one content of its size
+  and ends has a sighting at its modification time (`confirmedOf`, no hash: a file renamed or
+  moved keeps its time, so it keeps its edits), its edits and treat applied in the same step
+  that lets it be edited (`confirm`; `FileEdits.remembered`, no step of the history); **new**
+  when no content has its size and ends (`becomeNew`; its content is made at its first kept
+  edit or choice, `makeContent`, and its full hash then taken to fill `full`); **checking**
+  when such contents exist and none is proven by the stamp: the hash of every byte decides on
+  the lane of hashes (confirmed as the one it equals, with a new sighting; else new, said
+  "holds other content", the contents with no hash offered). Until a file is decided its edits
+  are refused with words (`refusesEdits`, `checkingWords`: the panel's title says "edits being
+  checked", the Project window the reason) and nothing remembered is shown, so a remembered
+  record never arrives under an edit made meanwhile. **A file that changes** while open, or
+  between two opens in one run (its size or time moved), loses the edits made on its earlier
+  content before anything is shown or written (`detach`: parked by content, `parked`, and
+  given back with their history if the file is confirmed as that content again; said "was
+  rewritten"); edits of no content (a run that remembers nothing) are set aside as "Clear all
+  edits" does, so Ctrl+Z brings them back. **Writing** (`storeEdits`, once a frame from
+  `drainInbox`, and at the quit `storeAtQuit`): one write a content whose kept edits changed,
+  with the revision it expects (`Bound`); one in flight at a time per content, the next once
+  its answer came. A write another program got in before is `ewConflict`: what both kept is
+  kept (`merged(base, ours, theirs)`, `takeTheirs`), shown and written back, and said; a
+  content removed meanwhile is made again once by the file's stamp (`ewGone`). Another
+  program's write is also seen by the store thread's poll (`mkRecordsChanged`): the contents
+  bound here are read again and merged the same way. A database that cannot be opened is
+  `ssUnavailable` (said once): edits are then kept for the session only. **Offers**: a lookup
+  also gives the other contents with edits seen at the file's path (earlier outputs of its
+  name) and edit sets set apart there; they are said and listed in the Project window, and
+  applied only by the user (`ckImportEdits` with the offer's key: one step) or forgotten
+  (`ckForgetFiles`). **One file under two paths** (a copy, a hard or symbolic link, opened in
+  one run): `edits` is keyed by `keyOf(path)`, the path itself or, once two paths are known
+  to hold the same content (`linkSame`: bound to one content, the same full hash, or the same
+  size, ends and time while no content was made), the first path's (`editKey`); `link` merges
+  their `FileEdits` (`merge`: the union, both histories); a path that changes on disk leaves
+  the group with a copy (`unlink`). **The folder listing** reads what each listed file is
+  treated as with its kind, one lookup for a batch of files (`kindsWork`), never a walk of the
+  store. **The File memory window** reads the contents with edits or a choice on a job
+  (`listMemoryWork`: one page and their sightings, `memoryList`, each named by its key
+  `recordKey`), then looks at where each file is, folder by folder (`lookWork`: gone, its
+  folder not reached, or "not answering" once a folder's look has been silent `StallAfter`,
+  the folders after it looked at by a new job) and removes those the user confirms
+  (`ckForgetFiles`, each said in the log). **A file's list** for processing (`ckExportEdits`:
+  CSV with each trace's record and channel from its keys, read on a job; or a NIF document,
+  `memoryDocument`) and back (`ckImportEdits`, read and taken apart on a job,
   `importEditsWork`, one step).
 - **The project** (`project.md`; `core/project`, `core/projectnif`, `core/surveystore`,
   `core/projectjobs`, `ui/imgui/projectwindow`). An optional folder the user makes for
   one job, recognised by the `project.nif` in it wherever a folder is named (a listing
   that finds one opens the project instead, `Msg.listProject`). It holds the document
   (versioned; every path kept relative to the project folder and absolute; a missing data
-  folder re-pointed with `ckProjectFolder`), the store of file memory (`files/`, the
-  store's home while it is open), copies of the survey files imported (`survey/files/`,
+  folder re-pointed with `ckProjectFolder`), copies of the survey files imported (`survey/files/`,
   each with its original's path, size, time and quick hash) and the survey as imported
   (`survey/survey.bin`, what parseSEG read from the copies, hashed whole), the windows'
   arrangement (`layout.nif`), and `cache/`. Data folders are never written to. `AppState`
@@ -1103,15 +1100,13 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   as the settings are; `survey.bin` by its job, renamed only when whole. One program at a
   time writes a project: the first holds `.lock` (`fs.lockFile`) and names itself in
   `owner.nif`; a second opens it read-only (`ProjectState.readOnly`: nothing is written).
-  **Earlier outputs** (with a project or without): once an opened file is identified, a
-  job on the background lane (`earlierWork`) looks in the store for documents last seen
-  at its path that are not of its quick identity (`earlierOutputs`: each document's first
-  bytes give its path, only those read whole); those of the same quick identity whose
-  full hash disagrees are found when the hash comes (`takeHashed`). Each is said once
-  (`sayEarlier`), kept as it is, and listed with the file (`earlierOf`), for the Project
-  window's Apply (an import of its document, `ckImportEdits`, offered when its `traces`
-  match) and Forget. Edits brought back before the full hash are marked in the plot's
-  title (`editsChecking`).
+  **Earlier outputs** (with a project or without): the lookup of an opened file gives
+  the other contents with edits seen at its path and the edit sets set apart there; the
+  contents of its size and ends that no hash tells from it come when its hash does
+  (`takeHashed`). Each is said once (`sayEarlier`, `sayUnconfirmed`), kept as it is, and
+  listed with the file (`earlierOf`, each named by its key), for the Project window's Apply
+  (`ckImportEdits` with the key: `applyOffer`, offered when its `traces` match) and Forget.
+  While a file is not decided, the plot's title says so (`editsChecking`).
 - **Layouts** (`core/layouts`): the toolkit's own layout text (Dear ImGui's `.ini` form,
   which `core` never reads) in a NIF document. The frontend reports the arrangement when
   Dear ImGui says it changed (`ckLayout`; `io.IniFilename` is nil, so ImGui writes no file
@@ -1609,8 +1604,9 @@ type
     edits: Table[string, FileEdits] # core/edits, per file's path: the traces killed and
                              # reversed, all reversed, as shown and as kept, and the
                              # session's history of steps (undo, redo)
-    store: Store             # core/filememory: where what is remembered is kept
-    remembered: seq[Remembered] # per file opened: its identity and its document
+    records: StoreThread     # core/records/storethread: the records database's thread
+    remembered: PathList[Remembered] # per file opened: its stamp and where it stands
+    bound: Table[int64, Bound] # per content open files are bound to: its revision, the write in flight
     survey: Survey           # core/survey: the survey files loaded, the open files' positions
     joining: Joining         # the join under way: its jobs, plan, geometry, paused panels
     joins: seq[Joined]       # the open files joined with survey files, and how

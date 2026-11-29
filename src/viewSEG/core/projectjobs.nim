@@ -26,7 +26,7 @@
 
 import std/[locks, monotimes, os, strutils, times]
 import parseSEG
-import diskio, displaypresets, filememory, filesystem, identity, inbox, jobs, join, layouts,
+import diskio, displaypresets, filesystem, identity, inbox, jobs, join, layouts,
   ofile, persist, processing, project, projectnif, session, shotlogjobs, survey, surveystore,
   threads, vendormaps
 
@@ -34,9 +34,6 @@ type NewProject* = object
   ## What Project > New project makes.
   name*: string
   data*: seq[string] ## the data folders, absolute
-  bringFrom*: string
-    ## the program's own store of what is remembered: its documents of files
-    ## last seen in the data folders are copied in; "" for none
   presets*: seq[DisplayPreset]
   takePresets*: bool
   processing*: Processing
@@ -117,7 +114,7 @@ proc isEmptyFolder(dir: string): bool =
     if k != pcFile or p.extractFilename.toLowerAscii notin IgnoredFolderFiles: return false
   true
 
-proc makeProject(dir: string; np: NewProject; brought: var int): ProjectDoc =
+proc makeProject(dir: string; np: NewProject): ProjectDoc =
   if fs.fileExists(documentOf(dir)):
     raise newException(IOError, "there is a project in " & dir & " already")
   if fs.dirExists(dir) and not isEmptyFolder(dir):
@@ -134,7 +131,7 @@ proc makeProject(dir: string; np: NewProject; brought: var int): ProjectDoc =
     if not fs.dirExists(dir):
       fs.createDir(dir)
       madeDirs.add dir
-    for part in [ProjectStoreFolder, SurveyFolder, SurveyCopies, CacheFolder,
+    for part in [SurveyFolder, SurveyCopies, CacheFolder,
         VendorFolderName]:
       let folder = dir.partOf(part)
       if not fs.dirExists(folder):
@@ -150,20 +147,6 @@ proc makeProject(dir: string; np: NewProject; brought: var int): ProjectDoc =
     for (name, text) in VendorNotes:
       madeFiles.add dir.partOf(VendorFolderName) / name
       writeWhole(dir.partOf(VendorFolderName) / name, text)
-    if np.bringFrom.len > 0 and np.data.len > 0:
-      var problems: seq[string] = @[]
-      for r in listRecords(Store(home: np.bringFrom), problems, look = false):
-        var inData = false
-        for d in np.data:
-          if realPath(r.path).isInside(realPath(d)): inData = true
-        let dest = dir.partOf(ProjectStoreFolder) / r.doc
-        if inData and r.doc.len > 0 and not fs.fileExists(dest):
-          try:
-            madeFiles.add dest
-            fs.copyFile(np.bringFrom / r.doc, dest)
-            inc brought
-          except CatchableError:
-            discard
   except CatchableError:
     for i in countdown(madeFiles.high, 0): discard fs.tryRemoveFile(madeFiles[i])
     for i in countdown(madeDirs.high, 0): discard fs.tryRemoveDir(madeDirs[i])
@@ -226,7 +209,7 @@ proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
         if not make and writes != nil: writes.flush()
         ctx.setPhase(if make: "making the project" else: "reading the project")
         if make:
-          news.doc = makeProject(dir, np, news.brought)
+          news.doc = makeProject(dir, np)
         else:
           let doc = documentOf(dir)
           if not fs.fileExists(doc):

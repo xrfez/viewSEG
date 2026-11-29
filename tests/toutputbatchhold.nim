@@ -72,7 +72,7 @@ proc main*() =
     reached.store(false)
     setFsHook(holdOpen)
     let sink = BatchSink()
-    let id = st.jobs.submit(outputBatchSpec(ask), outputBatchWork(ask, Store(), @[], sink))
+    let id = st.jobs.submit(outputBatchSpec(ask), outputBatchWork(ask, RecordsAccess(), @[], sink))
     st.holdSurvey(id)
     doAssert waitUntil(reached.load), "the job did not reach its file"
     st.apply Command(kind: ckCloseProject)

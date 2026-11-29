@@ -43,10 +43,10 @@
 ## ended"; with `markImporting` not called, "the import is not in
 ## project.nif"; with the open not taking an import up, "the survey was not
 ## copied at the next open".
-import std/[monotimes, os, sequtils, strutils, times]
+import std/[monotimes, options, os, sequtils, strutils, times]
 import parseSEG
 import viewSEG/core/[identity, jobs, project, projectnif, state]
-import utils/[fixtures, steps, waiting]
+import utils/[fixtures, records, steps, waiting]
 
 template settle(st: var AppState; cond: untyped): bool =
   waitUntil((discard st.drainInbox(); st.persist(); cond) and
@@ -168,13 +168,14 @@ proc main*() =
       let data = field / "d.sgy"
       copyFile(fx.manyTracesSegy(200, 40), data)
       again.apply Command(kind: ckShowFile, panel: MainPanel, path: data)
-      doAssert again.settle(again.sessions.len >= 1 and again.remembering(data).known and
+      doAssert again.settle(again.sessions.len >= 1 and again.decided(data) and
         again.panel(MainPanel).laidOut)
       again.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled,
         edited: @[again.sessions[0].base + 3], on: true) # a record to confirm
       # (within StallAfter: past it the lane would give the hash a runner of its own)
       doAssert waitUntil((discard again.drainInbox(); again.persist();
-        again.remembering(data).confirmed), initDuration(seconds = 2)) and
+        rowAt(config, data).isSome and rowAt(config, data).get.full.isSome),
+        initDuration(seconds = 2)) and
         inStep("looking at survey.s").len == 1, "the hash waited for the original's look"
       releaseStep("looking at survey.s")
       doAssert again.settle(again.project.originals.allIt(it.state == osAsCopied)),

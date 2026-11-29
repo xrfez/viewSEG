@@ -67,7 +67,7 @@ proc main*() =
     l.lists[teKilled] = @[4]
     let id = FileIdentity(size: 99, quick: 7, full: 1, fullKnown: true)
     let rec = FileRecord(identity: id, name: "x.sgy", path: "/x.sgy", edits: l,
-      doc: docName(id, 1))
+      doc: "c1")
     let text = memoryDocument(rec)
     doAssert "(excluded \"3-4 10\")" in text, "the exclusion was not remembered: " & text
     var problems: seq[string]
@@ -79,7 +79,7 @@ proc main*() =
     var bad: seq[string]
     doAssert readEditsCsv(csv, "x.csv", bad) == l and bad.len == 0, $bad
     # the list read is not also kept as a later version's node (it came back after a removal);
-    # the store's merge reads documents through `readMemoryFile`, the same reader
+    # the records read documents through `readMemoryFile`, the same reader
     doAssert back.later.len == 0, "an excluded node is kept as a later version's"
     var cleared = back
     cleared.edits.lists[teExcluded] = @[]

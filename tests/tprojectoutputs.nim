@@ -1,40 +1,35 @@
 ## A file output again under the same name, in a project (the user: "It is
 ## common for files to be output then an issue discovered and re-output. we
 ## wouldnt want to save anything for files like that. the discriminator for
-## a file needs to be more than just its name."). What a project keeps for a
-## file is keyed by the file's content, never its name:
+## a file needs to be more than just its name."). What is remembered for a
+## file, in the program's own records database (`<config>/records/records.vsdb`, never in the
+## project's folder), is keyed by the file's content, never its name:
 ##
-## - the pair the quick identity cannot tell apart: the same size and the
-##   same first and last 64 KiB, one trace in the middle re-processed;
-##   - with the same modification time: the edits come back at once marked
-##     "being checked" (`editsChecking`), and are taken back with a message
-##     when the hash of every byte differs;
-##   - with another modification time: they wait for that hash, and are
-##     never applied;
-##   either way the earlier output's edits are said once ("is not the file
-##   your edits were made on ... are not applied"), kept, and listed with
-##   the file (`earlierOf`);
-## - "Apply them to this file" (an import of the earlier output's document,
-##   one step) puts them on, and Undo takes them off;
-## - a re-output with another number of traces: listed, its trace count kept
-##   so that applying it is not offered;
-## - a survey original touched (a new time, the same content) is as copied;
-##   one whose content changed, the same size and ends, is changed.
+## - the edits made with a project open are in the records database, and the project's folder
+##   has no folder of them;
+## - the same size, the same first and last 64 KiB and the same modification time, one trace in
+##   the middle re-processed: the stamp confirms it, the edits come back at once, no hash of
+##   every byte is taken (what the stamp says is trusted);
+## - the same size and ends, another modification time: the edits wait (refused, said "being
+##   checked", none shown) for the hash of every byte; it tells another content, the file is
+##   new, said ("holds other content": the edits stay that content's), and nothing is offered;
+##   its own edits, once made, are not said about again when its time moves;
+## - another size or other first bytes (the earlier output no hash needs to tell): its edits
+##   are said once ("is not the file your edits were made on ... are not applied"), kept, and
+##   listed with the file (`earlierOf`);
+## - "Apply them to this file" (the offer's key as `listPath`) puts them on as one step, and
+##   Undo takes them off; once applied they are not said or listed again at a later run;
+## - a re-output with another number of traces: listed, its trace count kept so that applying
+##   it is not offered;
+## - a survey original touched (a new time, the same content) is as copied; one whose content
+##   changed, the same size and ends, is changed.
 ##
-## Seen to fail: with `sayEarlier` not called for the documents that waited
-## for the hash, "the earlier output is not listed"; with the earlier
-## outputs looked up by name alone (no identity check in
-## `earlierOutputs`), "the file's own document listed as an earlier output";
-## with `lookOriginal` judging by the modification time, "a touched
-## original is offered as changed".
+## Seen to fail: with `lookOriginal` judging by the modification time, "a touched original is
+## offered as changed".
 
 import std/[os, strutils, times]
 import viewSEG/core/[filesystem, identity, project, projectjobs, state]
-import utils/[fixtures, steps, waiting]
-
-template settle(st: var AppState; cond: untyped): bool =
-  waitUntil((discard st.drainInbox(); st.persist(); cond) and
-    (discard st.drainInbox(); st.persist(); cond))
+import utils/[fixtures, records, steps, waiting]
 
 proc start(config: string): AppState =
   result = initAppState()
@@ -51,6 +46,14 @@ proc showFile(st: var AppState; path: string) =
     st.panel(MainPanel).laidOut), "not shown: " & path
 
 proc killed(st: AppState; trace: int): bool = st.editsOf(0).has(teKilled, trace)
+
+proc written(st: var AppState): bool =
+  ## Every edit handed to the records database and answered, and no hash under way.
+  st.settle(st.allWritten and st.jobs.active.len == 0)
+
+proc settled(st: var AppState; path: string): bool =
+  ## What is remembered of the open file at `path` is decided and nothing works on it.
+  st.settle(st.decided(path) and not st.remembering(path).looking)
 
 const Traces = 2000
 
@@ -79,14 +82,16 @@ proc main*() =
       st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
       doAssert st.settle(st.inProject)
       st.showFile(a)
-      doAssert st.settle(st.remembering(a).known)
+      doAssert st.settled(a)
       st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled,
         edited: @[st.sessions[0].base + 5, st.sessions[0].base + 6], on: true)
-      doAssert st.settle(st.remembering(a).confirmed)
-      st.flushFiles()
+      doAssert st.written
+      doAssert st.recordState(a) == rsConfirmed, $st.recordState(a)
+      doAssert editsAt(config, a).lists[teKilled] == @[5, 6], dumpRows(config)
+      doAssert not dirExists(job / "files"), "the project holds a folder of what is remembered"
       st.shutdown()
 
-    block sameTime: # the same size, ends and time: brought back, checked, taken back
+    block sameTime: # the same size, ends and time: the stamp confirms, no hash is taken
       writeFile(a, b)
       setLastModificationTime(a, t0)
       installSteps()
@@ -95,14 +100,13 @@ proc main*() =
       st.apply Command(kind: ckOpenProject, projectPath: job)
       doAssert st.settle(st.inProject)
       st.showFile(a)
-      doAssert st.settle(st.killed(5) and st.editsChecking(a)),
-        "the edits were not brought back marked as being checked"
-      doAssert st.said("being checked")
+      doAssert st.settled(a)
+      doAssert st.recordState(a) == rsConfirmed and st.killed(5) and st.killed(6),
+        "the edits did not come back at once"
+      doAssert not st.editsChecking(a)
+      doAssert inStep("reading every byte").len == 0, "a hash was taken"
       releaseStep("reading every byte")
-      doAssert st.settle(not st.killed(5) and not st.editsChecking(a)),
-        "the edits of the other contents stayed"
-      doAssert st.settle(st.earlierOf(a).len == 1), "the earlier output is not listed"
-      doAssert st.said("line7.sgy is not the file your edits were made on"), "not said"
+      doAssert st.earlierOf(a).len == 0
       st.shutdown()
 
     block otherTime: # the same size and ends, a new time: never applied
@@ -111,21 +115,17 @@ proc main*() =
       var st = start(config)
       st.apply Command(kind: ckOpenProject, projectPath: job)
       doAssert st.settle(st.inProject)
-      st.showFile(a)
-      doAssert st.settle(st.remembering(a).known)
-      doAssert not st.killed(5) and not st.editsChecking(a), "applied before the hash"
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: a)
+      doAssert st.settle(st.sessions.len >= 1 and st.sessions[^1].path == a and
+        st.recordState(a) == rsChecking and inStep("reading every byte").len == 1),
+        "not checked: " & $st.recordState(a)
+      doAssert st.editsChecking(a) and "being checked" in st.checkingWords(a)
+      doAssert not st.killed(5), "applied before the hash"
       releaseStep("reading every byte")
-      doAssert st.settle(st.earlierOf(a).len == 1 and st.remembering(a).confirmed),
-        "the earlier output is not listed"
-      doAssert not st.killed(5)
-      doAssert st.said("2 killed are not applied") or st.said("are not applied"), "not said"
-      let c = st.earlierOf(a)[0]
-      doAssert c.traces == Traces and c.path == a, $c.traces
-      # Apply them to this file: one step, which Undo takes back
-      st.apply Command(kind: ckImportEdits, panel: MainPanel, listPath: st.store.docPath(c.doc))
-      doAssert st.settle(st.killed(5) and st.killed(6)), "Apply did not apply them"
-      st.apply Command(kind: ckUndoEdit, panel: MainPanel)
-      doAssert st.settle(not st.killed(5)), "Undo did not take them back"
+      doAssert st.settle(st.recordState(a) == rsNew), $st.recordState(a)
+      doAssert not st.killed(5) and not st.editsChecking(a)
+      doAssert st.said("holds other content"), "not said"
+      doAssert st.earlierOf(a).len == 0, "an earlier output the hash told apart was offered"
       st.shutdown()
 
     block appliedThenReopened:
@@ -145,26 +145,30 @@ proc main*() =
       for c in st.earlierOf(a):
         if c.edits.lists[teKilled].len == 2: doc = c.doc
       doAssert doc.len > 0, "the earlier output with the two kills is not listed"
-      st.apply Command(kind: ckImportEdits, panel: MainPanel, listPath: st.store.docPath(doc))
+      st.apply Command(kind: ckImportEdits, panel: MainPanel, listPath: doc)
       doAssert st.settle(st.killed(5) and st.killed(6)), "Apply did not apply them"
-      doAssert st.settle(st.remembering(a).known and st.jobs.active.len == 0)
-      st.flushFiles()
+      # one step, which Undo takes back
+      st.apply Command(kind: ckUndoEdit, panel: MainPanel)
+      doAssert st.settle(not st.killed(5) and not st.killed(6)), "Undo did not take them back"
+      st.apply Command(kind: ckImportEdits, panel: MainPanel, listPath: doc)
+      doAssert st.settle(st.killed(5) and st.killed(6)), "Apply again did not apply them"
+      doAssert st.written
       st.shutdown()
       var again = start(config)
       again.apply Command(kind: ckOpenProject, projectPath: job)
       doAssert again.settle(again.inProject)
       again.showFile(a)
-      doAssert again.settle(again.killed(5) and again.remembering(a).known and
-        again.jobs.active.len == 0)
+      doAssert again.settled(a)
+      doAssert again.killed(5) and again.recordState(a) == rsConfirmed
       doAssert not again.said("not applied"), "the applied earlier output is said again"
       for c in again.earlierOf(a):
         doAssert c.edits.lists[teKilled].len != 2, "the applied earlier output is listed again"
       again.shutdown()
 
-    block appliedOtherTime:
-      # The same size and ends, other contents, the time moved (the earlier
-      # output waits for the hash): once applied, it is not said again when
-      # the time moves again.
+    block movedTime:
+      # The same size and ends, another content, the time moved: new, said once; its own edit
+      # is remembered by its content, so when the time moves again the hash tells it and
+      # nothing is said.
       let t1 = initTime(t0.toUnix + 100, 0)
       let t2 = initTime(t0.toUnix + 200, 0)
       writeFile(a, b)
@@ -173,23 +177,22 @@ proc main*() =
       st.apply Command(kind: ckOpenProject, projectPath: job)
       doAssert st.settle(st.inProject)
       st.showFile(a)
-      var doc = ""
-      doAssert st.settle(st.remembering(a).confirmed and st.earlierOf(a).len >= 1)
-      for c in st.earlierOf(a):
-        if c.edits.lists[teKilled].len == 2: doc = c.doc
-      doAssert doc.len > 0, "the earlier output is not listed"
-      st.apply Command(kind: ckImportEdits, panel: MainPanel, listPath: st.store.docPath(doc))
-      doAssert st.settle(st.killed(5) and st.killed(6))
-      st.flushFiles()
+      doAssert st.settle(st.recordState(a) == rsNew), $st.recordState(a)
+      doAssert st.said("holds other content")
+      doAssert not st.killed(5)
+      st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled,
+        edited: @[st.sessions[0].base + 9], on: true)
+      doAssert st.written
       st.shutdown()
       setLastModificationTime(a, t2)
       var again = start(config)
       again.apply Command(kind: ckOpenProject, projectPath: job)
       doAssert again.settle(again.inProject)
       again.showFile(a)
-      doAssert again.settle(again.remembering(a).confirmed and again.killed(5) and
+      doAssert again.settle(again.recordState(a) == rsConfirmed and again.killed(9) and
         again.jobs.active.len == 0)
-      doAssert not again.said("not applied"), "the applied earlier output is said again"
+      doAssert not again.killed(5)
+      doAssert not again.said("holds other content"), "its own content was said to be another"
       again.shutdown()
 
     block otherTraces: # output again with fewer traces: listed, not offered
@@ -198,6 +201,7 @@ proc main*() =
       st.apply Command(kind: ckOpenProject, projectPath: job)
       doAssert st.settle(st.inProject)
       st.showFile(a)
+      doAssert st.settled(a)
       doAssert st.settle(st.earlierOf(a).len >= 1), "the earlier output is not listed"
       for c in st.earlierOf(a):
         doAssert c.traces == Traces and st.sessions[0].len == Traces - 1
@@ -207,14 +211,14 @@ proc main*() =
       # edits of its own: theirs, and never listed as an earlier output's
       st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled,
         edited: @[st.sessions[0].base + 9], on: true)
-      doAssert st.settle(st.remembering(a).confirmed)
-      st.flushFiles()
+      doAssert st.written
+      doAssert st.recordState(a) == rsConfirmed
       st.shutdown()
       var again = start(config)
       again.apply Command(kind: ckOpenProject, projectPath: job)
       doAssert again.settle(again.inProject)
       again.showFile(a)
-      doAssert again.settle(again.killed(9) and again.remembering(a).confirmed and
+      doAssert again.settle(again.killed(9) and again.recordState(a) == rsConfirmed and
         again.jobs.active.len == 0)
       for c in again.earlierOf(a):
         doAssert not sameData(c.identity, again.remembering(a).identity),
@@ -230,7 +234,8 @@ proc main*() =
         original: ProjectPath(absolute: src), size: id.size, modified: t, quick: id.quick,
         full: fullHash(src))
       setLastModificationTime(src, t + initDuration(seconds = 30))
-      doAssert lookOriginal(copy, job).state == osAsCopied, "a touched original is offered as changed"
+      doAssert lookOriginal(copy, job).state == osAsCopied,
+        "a touched original is offered as changed"
       writeFile(src, b)
       doAssert lookOriginal(copy, job).state == osChanged, "a changed middle is not seen"
       # found changed by a read of every byte: not read again until its time moves

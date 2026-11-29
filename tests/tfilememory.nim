@@ -1,30 +1,22 @@
-## The store of what is remembered about files (`core/filememory`): a
-## document read back as written (identity, where and when the file was
-## seen, the lists, all reversed), trace numbers from 1 in runs, a damaged
-## or later document said and never raising anything else, the documents
-## of one quick identity found and the rest left (a part edited by hand
-## that cannot be read said, the rest brought back), a later version's
-## parts written back as they were, the listing with a file gone and one
-## whose folder is not there (not gone), and a file's list as CSV read back
-## (naming its file on every row), with one made by hand and one as a
-## spreadsheet saves it; a list naming far more traces than the file has
-## cut at its last before anything is expanded, and a list's total bounded.
+## What is remembered about files (`core/filememory`), as text: a file's list read back as
+## written (identity, where and when the file was seen, the lists, all reversed), trace numbers
+## from 1 in runs, a damaged or later list said and never raising anything else (a part edited
+## by hand that cannot be read said, the rest brought back), a later version's parts written
+## back as they were, a place told gone or not reached (a folder that is not there is not
+## gone), and a file's list as CSV read back (naming its file on every row), with one made by
+## hand and one as a spreadsheet saves it; a list naming far more traces than the file has cut
+## at its last before anything is expanded, and a list's total bounded.
 ##
-## Seen to fail: with `runsText` writing trace indices from 0, "the runs
-## are 2 6-9 119"; with `recordsOf` taking every document of the folder (by
-## neither its name nor its identity),
-## "another file's document was found"; with the problems of a document
-## read dropped in `recordsOf`, "a part not read was not said"; with
-## `later` not written, "a later version's part is dropped"; with a missing
-## folder taken as a file gone, "a file on a drive not connected counts as
-## gone"; with the byte order mark left on the header, "a byte order mark:
-## no line at its start names a trace column"; the old reader (cells split
-## at every `,`, `;` and tab, no quotes) took the spreadsheet's table as
-## having no trace column; with the runs expanded first and cut at the
-## file's last trace after, "the runs were expanded before the cut: 39 MB
-## more" (merged; as `readRuns` was, each run on its own, 320 MB).
+## Seen to fail: with `runsText` writing trace indices from 0, "the runs are 2 6-9 119"; with
+## `later` not written, "a later version's part is dropped"; with a missing folder taken as a
+## file gone, "a file on a drive not connected counts as gone"; with the byte order mark left
+## on the header, "a byte order mark: no line at its start names a trace column"; the old
+## reader (cells split at every `,`, `;` and tab, no quotes) took the spreadsheet's table as
+## having no trace column; with the runs expanded first and cut at the file's last trace
+## after, "the runs were expanded before the cut: 39 MB more" (merged; as `readRuns` was, each
+## run on its own, 320 MB).
 
-import std/[os, sequtils, strutils, times]
+import std/[os, strutils, times]
 import viewSEG/core/[edits, filememory, identity, nif]
 
 func lists(killed, reversed: openArray[int]; all = false): EditLists =
@@ -50,7 +42,7 @@ proc main*() =
       fullKnown: true)
     let rec = FileRecord(identity: id, name: "shot 12.sgd", path: dir / "shot 12.sgd",
       opened: initTime(1_763_200_961, 0), modified: initTime(1_763_100_000, 120_000_000),
-      edits: lists([2, 6, 7, 8, 119], [11], all = true), doc: docName(id, 1))
+      edits: lists([2, 6, 7, 8, 119], [11], all = true), doc: "c1")
     block document:
       let text = memoryDocument(rec)
       doAssert "(killed \"3 7-9 120\")" in text and "(reversed \"12\")" in text, text
@@ -85,60 +77,27 @@ proc main*() =
       doAssert "(processing (band lowCut) (corners 4.5 8 \"x\" (f bad)))" in again,
         "a later version's part is dropped: " & again
       doAssert memoryDocument(readMemory(parseNif(again, "x"), "x", problems)) == again
-    block names:
-      doAssert docName(id, 2) == "1e240-123456789abcdef0-2.nif"
-      doAssert docName(id, 1).isDocName and not "settings.nif".isDocName and
-        not "1e240-123-1.nif".isDocName
-      doAssert freeDocName(id, [docName(id, 1), docName(id, 3)]) == docName(id, 2)
-    block store:
-      let s = Store(home: dir / StoreFolder)
-      var taken: seq[string]
+    block hand:
+      # a list edited by hand with a part that is not a trace number: the rest is brought
+      # back, the part said, the list marked damaged
       var problems: seq[string]
-      doAssert s.recordsOf(id, taken, problems).len == 0, "a store not made yet holds nothing"
-      createDir(s.home)
-      writeFile(s.docPath(rec.doc), memoryDocument(rec))
-      var other = rec
-      other.identity.quick = 7
-      other.doc = docName(other.identity, 1)
-      other.path = dir / "gone.sgd"
-      writeFile(s.docPath(other.doc), memoryDocument(other))
-      writeFile(s.docPath(docName(id, 2)), "(fileMemory (version")
-      writeFile(s.home / "notes.txt", "a person's notes")
-      let found = s.recordsOf(id, taken, problems)
-      doAssert found.len == 1 and found[0].edits == rec.edits, "another file's document was found"
-      doAssert taken.len == 2 and problems.len == 1 and docName(id, 2) in problems[0], $problems
-      # a document edited by hand with a part that is not a trace number: the
-      # rest is brought back, the part said, the document marked damaged
-      var hand = memoryDocument(rec).replace("(killed \"3 7-9 120\")", "(killed \"3 7-9 x 120\")")
-      writeFile(s.docPath(rec.doc), hand)
-      problems.setLen 0
-      taken.setLen 0
-      let handFound = s.recordsOf(id, taken, problems)
-      doAssert handFound.len == 1 and handFound[0].edits.lists[teKilled] == @[2, 6, 7, 8, 119]
-      doAssert handFound[0].damaged and problems.len == 2 and
-        problems.anyIt("\"x\"" in it and rec.doc in it), "a part not read was not said: " & $problems
-      writeFile(s.docPath(rec.doc), memoryDocument(rec))
-      problems.setLen 0
-      writeFile(rec.path, newString(123_456))
-      let listed = s.listRecords(problems)
-      doAssert listed.len == 2 and problems.len == 1, $listed.len & " " & $problems
-      for r in listed:
-        doAssert r.gone == (r.doc == other.doc), r.doc
-        doAssert r.bytes > 0
-      writeFile(rec.path, "shorter")
-      doAssert s.listRecords(problems).allIt(it.gone), "a file of another size is not this one"
-      # a file in a folder that is not there (a network drive not connected)
-      # is not gone: "Remove the gone" must not take it
-      var away = rec
-      away.path = dir / "share not connected" / "shot 12.sgd"
-      away.doc = docName(id, 3)
-      writeFile(s.docPath(away.doc), memoryDocument(away))
-      let three = s.listRecords(problems)
-      doAssert three.len == 3
-      for r in three:
-        if r.doc == away.doc:
-          doAssert not r.gone and r.unreached, "a file on a drive not connected counts as gone"
-      removeFile(s.docPath(away.doc))
+      let text = memoryDocument(rec).replace("(killed \"3 7-9 120\")",
+        "(killed \"3 7-9 x 120\")")
+      let r = readMemory(parseNif(text, "x"), rec.doc, problems)
+      doAssert r.edits.lists[teKilled] == @[2, 6, 7, 8, 119]
+      doAssert r.damaged and problems.len == 1 and "\"x\"" in problems[0],
+        "a part not read was not said: " & $problems
+    block place:
+      # a file gone, one of another size, and one whose folder is not there
+      # (a drive not connected: not gone, "Remove the gone" must not take it)
+      let file = dir / "shot 12.sgd"
+      doAssert placeOf(file, 123_456) == (true, false), "no file in a folder that is there"
+      writeFile(file, newString(123_456))
+      doAssert placeOf(file, 123_456) == (false, false)
+      doAssert placeOf(file, 5) == (true, false), "a file of another size is not this one"
+      doAssert placeOf(dir / "share not connected" / "shot 12.sgd", 123_456) == (false, true),
+        "a file on a drive not connected counts as gone"
+      doAssert placeOf("", 1) == (true, false)
     block csv:
       let l = lists([2, 6], [6], all = true)
       doAssert csvRows(l) == @[2, 6, 6]

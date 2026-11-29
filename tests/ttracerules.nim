@@ -33,7 +33,7 @@ import std/[math, options, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[edits, processing, project, projectnif, state, stationindex, stationmoves,
   tracerules]
-import utils/[fixtures, waiting]
+import utils/[fixtures, records, waiting]
 
 const
   Land = currentSourcePath.parentDir.parentDir / "samples" / "land" / "shots.sgy"
@@ -536,7 +536,7 @@ proc main*() =
       proc show(st: var AppState; path: string) =
         st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
         doAssert st.settle(st.sessions.len >= 1 and st.sessions[^1].path == path and
-          st.panel(MainPanel).laidOut and st.remembering(path).known)
+          st.panel(MainPanel).laidOut and st.decided(path))
         st.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
         doAssert st.settle(st.panel(MainPanel).laidOut)
       proc kill(st: var AppState; trace: int) =

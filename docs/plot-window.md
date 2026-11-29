@@ -1922,48 +1922,42 @@ Seismic window shows; the plot's menu has the same items. "Clear all edits for t
 is a step too. The history is for the session: it is forgotten at the quit, the edits are
 not.
 
-**What is remembered about a file.** The edits are kept with the file's identity, not its
-name (`core/identity`, `core/filememory`): its size and a hash of its first and last
-64 KiB, read when it is opened (a few milliseconds, off the screen's thread), confirmed
-by a hash of every byte on a lane of its own, beside the background work (one changed while
-it is read is not confirmed). A file renamed or moved keeps its edits:
-opened again, under any name, it shows them at once (the size, the ends and the
-modification time match what is remembered), and Messages says so; a copy with one byte
-changed is another file and shows none (when even its time is the same, what came at
-once is taken away again when the hash tells them apart, with a warning). They are
-written beside the program's settings (`<config>/files/`, one small NIF document per
-file), a second after a change and at the quit, each whole or not at all (a temporary
-file renamed over it; one that a write cut short leaves is removed at the next start);
-the data file's bytes and modification time are never touched. A file whose drive does not answer opens as always; its edits
-come when its identity can be read, and edits you make before that are kept by the file's
-path, size and modification time (`pending-<hash of the path>.nif`) until it is: quit
-before, and the next run that opens the file unchanged does not apply them (the path says
-nothing of the content): they are kept as an unconfirmed record of the file's identity,
-said once and listed in the Project window to apply or to forget (a file changed since:
-Messages lists them and they are removed); a second run
-whose drive is silent too keeps the first run's beside its own. Two viewSEG at once with
-the same file open (two windows) lose none of each other's edits: before a write, the
-entry's time is compared with the one read or written last, and another's change is
-merged in (what either added or took away is kept), Messages says so, and the plot shows
-the other's edits too (each window shows the other's once it writes itself); the two
-never write the entry at the same moment. One file opened under two
+**What is remembered about a file.** The edits are kept with the file's content, not its
+name (`core/identity`, `core/records`): its size and a hash of its first and last 64 KiB,
+read with its modification time when it is opened (a few milliseconds, off the screen's
+thread), and, when needed, a hash of every byte on a lane of its own, beside the background
+work. They are kept in the program's records database, beside its settings
+(`<config>/records/records.vsdb`), for every file, whether a project is open or not; the data
+file's bytes and modification time are never touched. A file renamed or moved keeps its
+edits: opened again, under any name, it shows them as soon as it is looked up (its size, ends
+and modification time are those of a file remembered: no hash is needed), and Messages says
+so. Until what is remembered of a file is decided, the plot's title says "(edits being
+checked)" and an edit is refused with words (Messages): a file just opened is decided within
+a frame or two; a file of the size and ends of one remembered but another time (copied or
+touched since) is hashed whole first ("being checked n %"), and then shows what is remembered
+of it, or nothing when its content is another ("holds other content", said). A file whose
+drive does not answer opens as always; its edits wait until it can be read (a check that
+stopped, a hash that could not be taken or a lookup with no answer, goes on when the file
+is shown again; a lookup with no answer is asked again after 10 s by itself). A file opened
+again at the size and time it had is read again at its first and last bytes, so a rewrite
+that kept both is told too. Edits are
+written a frame after they are made, so a crash loses none but the last frame's. A file
+rewritten while it is open (another program wrote it, or a new output under the same name)
+loses the edits made on its earlier content, said ("was rewritten"): they stay remembered
+for that content, and come back with their history if the file is that content again (only
+touched); the earlier content's edits are offered in the Project window, to apply or to
+forget. Two viewSEG at once with the same file open lose none of each other's edits: each
+write says what it expects to find, and another's change is merged in (what either added
+or took away is kept), shown, and said in Messages, in both. One file opened under two
 paths in a run (a copy, a hard or a symbolic link) has one set of edits, those made under
-each path kept, and one entry: at once when the two paths' size, ends and modification
-time agree, otherwise once both are hashed whole; Messages says so. A file taken so at
-once whose hash then tells it apart (the same size, first and last 64 KiB and
-modification time, another content: rare) has its edits taken away, also those made
-under its own path meanwhile, which stay with the other. When a hash of every byte says
-that a file taken at once for one remembered was another, the remembered file's entry is
-put back as it was. An entry with parts that cannot be read (edited by hand) says so and
-brings back the rest, and is not written again until its edits change (so as not to drop
-those parts): when its file was opened is kept beside it (`<entry>.seen`), so that File
-memory never lists a file in use as not opened for months; a later version's parts are
-kept as they are. Edits an agent makes
-through agent control are shown for the session only (docs/agent-control.md), marked so in
-the row of edits.
+each path kept: at once when the two are one content remembered, or their size, ends and
+modification time agree, otherwise once both are hashed whole; Messages says so. When the
+records database cannot be opened, Messages says so once and edits are kept for the session
+only. Edits an agent makes through agent control are shown for the session only
+(docs/agent-control.md), marked so in the row of edits.
 
 **Edit > File memory...** lists what is remembered: the name a file was last seen under,
-when it was last opened, what is kept, the file's size and the entry's, and whether the
+when it was last opened, what is kept, the file's size, and whether the
 file is gone from where it was ("not found" when its folder is not there, as a network
 drive not connected: that is not counted as gone). The entries come at once; where each
 file is, is looked at afterwards, folder by folder ("looking..."), so that a drive that

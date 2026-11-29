@@ -14,7 +14,7 @@ import parseSEG
 import analysis, compare, crsrows, edits, filelist, filememory, firstbreaks, geometryqc, identity, join,
   jobs, layouts, log, mapkinds, nif, noisearea, panels, project, references, session, shotfiles,
   sigtypes, spectra, stationmoves, survey, tiles, vendorfieldlist, vendormaps
-import records/storeprotocol
+import records/[queries, storeprotocol]
 
 type
   MsgKind* = enum
@@ -49,14 +49,12 @@ type
     mkOwnPosition
       ## the receiver position one trace's own header gives, read from the file on disk
     mkIdentified
-      ## an opened file's quick identity and what is remembered about it (`core/memoryjobs`)
-    mkHashed         ## an opened file's identity with the hash of every byte
-    mkMemoryList     ## every file the store remembers, for the File memory window
+      ## an opened file's quick identity and what the records database holds of its stamp
+      ## (`core/memoryjobs`)
+    mkHashed ## an opened file's identity with the hash of every byte
+    mkMemoryList ## every file the records database remembers, for the File memory window
     mkMemoryLooked
       ## whether the files remembered in one folder are where they were seen
-    mkMemoryMerged
-      ## a document of what is remembered that another program (a second
-      ## viewSEG) changed since this run read or wrote it: written merged
     mkSaved
       ## whether the disk thread wrote a document the program keeps (the settings, the window
       ## layout, the project's file), and which revision of it
@@ -82,14 +80,14 @@ type
     mkSurveyHead ## what a survey file's headers say of its unit, for the import's window
     mkCrsCatalog ## the coordinate systems the library lists, or why it cannot
     mkProject ## what a project's job found (`core/projectjobs`)
-    mkEarlier ## what is remembered about earlier outputs of a file's name (`earlierOutputs`)
     mkReferences ## a reference archive read or changed (`core/references`)
     mkCompare ## a trace copied into a compare slot (`core/comparejobs`)
     mkComparePicture ## the compare window's picture, computed on a job
     mkVendor ## the vendor header maps a load read (`core/vendorjobs`)
     mkVendorFields ## the vendor fields an open file has (`core/vendorfieldjobs`)
     mkGathered ## a receiver gather's session, or why there is none (`core/receivergather`)
-    mkTreated ## which document of the store keeps what the user forced for a file (`treatWork`)
+    mkTreated ## which content of the records database keeps what the user forced for a file
+                ## (`treatWork`)
 
   UnreadCause* = enum
     ## Why a panel's file is not read now (`mkUnread`): to the user, a drive
@@ -322,26 +320,18 @@ type
       identPath*: string ## the file
       identity*: FileIdentity ## its quick identity
       identModified*: Time ## its modification time when it was read
-      candidates*: seq[FileRecord] ## the store's documents of that quick identity
-      taken*: seq[string] ## every document name of that quick identity
-      memoryProblems*: seq[string] ## documents that could not be read, in plain words
-      pending*: FileRecord
-        ## the file's pending document (`pendingName`): edits made while its
-        ## identity was not known; `pending.doc` "" for none
-      pendingFits*: bool
-        ## `pending` was made on the file as it is (its size and time): its
-        ## edits are the file's
+      identAnswer*: Answer
+        ## the records database's lookup of its stamp: `akTimeout` when it did not answer
+        ## in time (asked again), `akUnavailable` when there is none
     of mkHashed:
       hashedPath*: string ## the file
       hashed*: FileIdentity ## its identity, `fullKnown`
+      hashChanged*: bool
+        ## the file was not as it was identified, before or after the read (another size,
+        ## other ends or another time): `hashed` is not filled
     of mkMemoryList:
       records*: seq[FileRecord] ## every document of the store, the newest opened first
       listProblems*: seq[string] ## documents that could not be read
-    of mkMemoryMerged:
-      mergedDoc*: string ## the document's name in the store
-      mergedEdits*: EditLists ## what it holds now: both programs' edits
-      mergedSent*: EditLists ## what this run had asked to write
-      mergedRemoved*: bool ## this run had asked to remove it
     of mkRecordsState:
       recStatus*: StoreStatus
     of mkRecordsLookedUp, mkRecordsWritten, mkRecordsPage, mkRecordsPlan, mkRecordsDone:
@@ -389,18 +379,13 @@ type
       vendorFields*: VendorFieldList ## moved, never shared
     of mkTreated:
       treatPath*: string ## the file
-      treatDoc*: string ## the name of its document in the store (made when there is none)
+      treatContent*: ContentId ## its content in the records database (made when there was none)
       treatIdentity*: FileIdentity ## its identity: the hash of every byte too when it was needed
       treatModified*: Time ## its modification time then
       treatHash*: bool
-        ## several documents may be the file's, or the one it has knows the hash of every byte:
-        ## that hash is needed to tell (nothing else is filled)
+        ## contents of its size and ends are remembered, none proven its own by the stamp: the
+        ## hash of every byte is needed to tell (nothing else is filled)
       treatFailure*: string ## why the choice could not be kept for the file; "" when it could
-    of mkEarlier:
-      earlierPath*: string ## the file
-      earlierOf*: FileIdentity ## its identity, which none of them is
-      earlier*: seq[FileRecord] ## the documents of earlier outputs of its name
-      earlierProblems*: seq[string]
     of mkReferences:
       refNews*: ReferenceNews ## moved, never shared
     of mkCompare:

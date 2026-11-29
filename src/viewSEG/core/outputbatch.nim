@@ -35,12 +35,13 @@
 ## exclusive resource, because the leaf is not known before the open. No
 ## parts: the names are as before.
 
-import std/[math, options, os, sets, strutils, tables, times]
+import std/[math, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
 import parseSEG/model/traceindex
 import correlatejobs, edits, filejobs, filekinds, filememory, filesystem, identity, jobs,
   join, outputjobs, outputnames, outputnamevalues, references, session, signatures,
   sigtypes, stationmoves, surveyjobs, threads, tracerules, vendormaps
+import records/[queries, storeprotocol, storethread]
 
 const
   BatchScale = 1_000_000 ## one file's share of the job's progress
@@ -402,20 +403,16 @@ proc contentHash(ctx: JobContext; path: string; id: FileIdentity; modified: Time
   if not fileStill(path, id, modified):
     raise newException(IOError, "it changed while it was read")
 
-proc savedEdits(ctx: JobContext; store: Store; path: string; modified: Time;
+proc savedEdits(ctx: JobContext; access: RecordsAccess; path: string; modified: Time;
     lines: var seq[string]; doneFiles, count: int): FileEdits =
-  ## The edits a session would bring back once the hash of every byte is
-  ## known: a record whose stored hash equals this file's, or, when the
-  ## record has no such hash, the one whose modification time is `modified`.
-  ## A stored hash that differs is not applied. An unconfirmed record and a
-  ## pending one are not applied. Exactly one line says what was applied,
-  ## that none was found, or why edits were left out. A pending document is
-  ## not read. A store that cannot be read is a note, not a failure.
-  if store.isNowhere or path.len == 0:
+  ## The edits a session would bring back: those of the content the file's stamp (size,
+  ## first and last 64 KiB, modification time `modified`) confirms in the records database,
+  ## else of the one whose hash of every byte is the file's (taken here only when contents of
+  ## its size and ends are remembered). Edits set apart and those of a content no hash tells
+  ## are not applied. Exactly one line says what was applied, that none was found, or why
+  ## edits were left out. A database that cannot be read is a note, not a failure.
+  if access.isNone or path.len == 0:
     lines.add "no saved edits were found for this file"
-    return
-  if fs.fileExists(store.docPath(pendingName(path))):
-    lines.add "this file has edits that were not yet saved to its document: not applied"
     return
   var seen: Time
   var id: FileIdentity
@@ -427,24 +424,21 @@ proc savedEdits(ctx: JobContext; store: Store; path: string; modified: Time;
   if seen != modified:
     lines.add "The file changed while it was opened; saved edits were not applied."
     return
-  var taken: seq[string] = @[]
-  var problems: seq[string] = @[]
-  var records: seq[FileRecord] = @[]
-  try:
-    records = store.recordsOf(id, taken, problems)
-  except OSError as e:
-    lines.add "Saved edits were not read (" & e.msg & ")."
+  let found = access.link.ask(lookupRequest(access.store,
+    @[LookupItem(path: path, stamp: stampOf(id, seen))]), jobAskMs)
+  if found.kind != akOk or found.lookups.len != 1:
+    lines.add "Saved edits were not read (" & found.why & ")."
     return
-  for p in problems: lines.add p
-  var needHash = false
-  for c in records:
-    if not c.unconfirmed and c.identity.fullKnown: needHash = true
-  var hashed = false
-  var full: uint64
-  if needHash:
+  let l = found.lookups[0]
+  var hit = -1
+  let mine = confirmedOf(l)
+  for i, c in l.contents:
+    if mine.isSome and c.id == mine.get: hit = i
+  var hashMiss = false
+  if hit < 0 and l.contents.len > 0 and l.contents.anyIt(it.full.isSome and it.edits.isSome):
+    var full: uint64
     try:
       full = contentHash(ctx, path, id, modified, doneFiles, count)
-      hashed = true
     except IOError as e:
       if e.msg == "stopped" or ctx.cancelled:
         raise newException(JobCancelledError, "Cancelled.")
@@ -456,39 +450,25 @@ proc savedEdits(ctx: JobContext; store: Store; path: string; modified: Time;
     except OSError as e:
       lines.add "Saved edits were not read (" & e.msg & ")."
       return
-  var hashHit = -1
-  var timeHit = -1
-  var hashMiss = false
-  var other = false
-  var unconfirmed = false
-  for i, c in records:
-    if c.unconfirmed:
-      unconfirmed = true
-    elif hashed and c.identity.fullKnown and c.identity.full == full:
-      if hashHit < 0 or c.modified == modified: hashHit = i
-    elif c.modified == modified and not c.identity.fullKnown:
-      if timeHit < 0: timeHit = i
-    elif c.modified == modified and c.identity.fullKnown:
-      hashMiss = true
-    else:
-      other = true
+    for i, c in l.contents:
+      if c.full.isSome and c.full.get == full: hit = i
+    hashMiss = hit < 0
   var applied: EditLists
-  var matched = false
-  if hashHit >= 0:
-    applied = records[hashHit].edits
+  if hit >= 0 and l.contents[hit].edits.isSome:
+    var problems: seq[string] = @[]
+    var outside = 0
+    applied = l.contents[hit].edits.get.toEditLists(problems, high(int), outside)
+    for p in problems: lines.add p
+  if not applied.isEmpty:
     result.remembered(applied)
-    matched = true
-  elif timeHit >= 0:
-    applied = records[timeHit].edits
-    result.remembered(applied)
-    matched = true
-  if matched:
     lines.add "applied this file's saved edits: " & keptWords(applied)
+  elif hit >= 0:
+    lines.add "no saved edits were found for this file"
   elif hashMiss:
     lines.add "saved edits belong to a file with other content: not applied"
-  elif unconfirmed:
+  elif l.offers.anyIt(it.kind == okApart):
     lines.add "Saved edits were left unconfirmed, so they were not applied."
-  elif other:
+  elif l.contents.anyIt(it.edits.isSome):
     lines.add "Saved edits were not applied: none match this file's time."
   else:
     lines.add "no saved edits were found for this file"
@@ -636,7 +616,7 @@ proc joinForRules(ctx: JobContext; copy: ptr SeismicFile; source: string; ask: B
   {.cast(gcsafe).}:
     discard joinOwnFile(copy, pr.survey, pr.options, pr.moves, pr.tableOnly, progress)
 
-proc runBatch(ctx: JobContext; ask: BatchAsk; store: Store; openFiles: seq[OpenFile];
+proc runBatch(ctx: JobContext; ask: BatchAsk; access: RecordsAccess; openFiles: seq[OpenFile];
     sink: BatchSink) =
   if sink != nil: sink.result = BatchResult(items: @[])
   if ask.correlate.on and sink != nil:
@@ -719,7 +699,7 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; store: Store; openFiles: seq[OpenF
         else:
           s = openSession(item.source, progress)
         file = s.filePtr
-        edits = savedEdits(ctx, store, item.source, s.modified, itemLines, doneFiles, count)
+        edits = savedEdits(ctx, access, item.source, s.modified, itemLines, doneFiles, count)
         if s != nil: signature = s.signature
         var notes = joinedOwn(ctx, file, signature, writing)
         if writing.project.loading and writing.options.writeSessionPositions and
@@ -805,16 +785,15 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; store: Store; openFiles: seq[OpenF
     inc doneFiles
     discard ctx.progress(int64(doneFiles) * BatchScale, int64(count) * BatchScale)
 
-proc outputBatchWork*(ask: BatchAsk; store: Store; openFiles: seq[OpenFile];
+proc outputBatchWork*(ask: BatchAsk; access: RecordsAccess; openFiles: seq[OpenFile];
     sink: BatchSink): JobWork =
   ## Writes each of `ask.items` in order, on a job thread (`outputBatchSpec`).
   ## A file in `openFiles` whose path is that item's source is written as it
   ## stands, edits included, and is not closed here; every other file is
   ## opened and closed here (a signature file through `openSignature`, with
-  ## the default choice), and its saved edits are the store record a
-  ## session would bring back once the hash of every byte agrees (or, when
-  ## that hash was not stored, the same quick identity and modification
-  ## time). One file is open at a time. One file failing, including a
+  ## the default choice), and its saved edits are those a session would
+  ## bring back (`savedEdits`: the content its stamp or its hash of every byte
+  ## is, in the records database). One file is open at a time. One file failing, including a
   ## signature file that cannot be decoded, does
   ## not stop the batch. A cancel stops before the first file, between files
   ## and inside a file, and every file not written is listed as skipped. It
@@ -823,4 +802,4 @@ proc outputBatchWork*(ask: BatchAsk; store: Store; openFiles: seq[OpenFile];
   ## cancelled.
   result = proc (ctx: JobContext) {.gcsafe.} =
     {.cast(gcsafe).}:
-      runBatch(ctx, ask, store, openFiles, sink)
+      runBatch(ctx, ask, access, openFiles, sink)

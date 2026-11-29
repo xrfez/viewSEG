@@ -50,7 +50,7 @@ import viewSEG/core/[analysis, breakmodel, colourmaps, edits, geometry, nif, sta
   phasepicture,
   plotoptions, project, recordingkind, state, tracerules, treatas]
 import viewSEG/remote/[schema, tools]
-import utils/[fixtures, waiting]
+import utils/[fixtures, records, waiting]
 
 # Every setting the settings file holds, with the command an agent may give
 # that changes it for the session, or "" when none does (not even for the
@@ -186,10 +186,10 @@ proc appIn(dir: string): AppState =
   result.keepSettingsIn(dir, loadSettings(dir / SettingsFileName))
   result.rememberFilesIn(dir)
 
-proc remembered(dir: string): seq[string] =
-  ## The documents of what is remembered about files.
-  if dirExists(dir / StoreFolder):
-    for kind, p in walkDir(dir / StoreFolder): result.add p
+proc remembered(st: var AppState; dir: string): int =
+  ## How many contents the records database holds with edits, once every write was answered.
+  doAssert st.settle(st.allWritten), "a write of what is remembered did not finish"
+  rowsWithEdits(dir).len
 
 const Everything = DisplaySettings(orientation: orTimeAcross, mode: dmWiggleDensity,
   fills: {wfNegative}, colours: pcCustom,
@@ -473,7 +473,7 @@ proc main*() =
       doAssert st.editsOf(0).shiftOf(trace) == 0.0, "an absent shift did not clear"
       st.agent(%*{"kind": "list file memory"})
       st.flushFiles()
-      doAssert remembered(dir).len == 0, "the agent's edits are remembered: " & $remembered(dir)
+      doAssert st.remembered(dir) == 0, "the agent's edits are remembered: " & dumpRows(dir)
       st.agent(%*{"kind": "clear edits"})
       st.agent(%*{"kind": "clear selection"})
       st.agent(%*{"kind": "join geometry", "joinFiles": [{"path": sps.s, "kind": "SPS"},
@@ -664,7 +664,8 @@ proc main*() =
       doAssert readFile(dir / SettingsFileName) == saved, "the settings file changed"
       st.shutdown()
       doAssert readFile(dir / SettingsFileName) == saved, "the settings file changed at the end"
-      doAssert remembered(dir).len == 0, "the agent's edits are remembered after the quit"
+      doAssert rowsWithEdits(dir).len == 0, "the agent's edits are remembered after the quit: " &
+        dumpRows(dir)
       let again = appIn(dir)
       doAssert flat(again.settings) == before, "a restart did not read the settings from before"
 

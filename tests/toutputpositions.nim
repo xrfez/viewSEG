@@ -29,6 +29,7 @@ import std/[math, options, os, strutils, tempfiles]
 import parseSEG
 import parseSEG/model/traceindex
 import viewSEG/core/[edits, filememory, jobs, join, outputbatch, outputjobs, sigtypes, stationmoves]
+import viewSEG/core/records/storethread
 import utils/[fixtures, waiting]
 
 func near(a, b: float64; tol = 0.05): bool =
@@ -418,7 +419,7 @@ proc runBatchCases(fx: Fixtures; outDir: string) =
   proc runIt(ask: BatchAsk): BatchResult =
     let jobs = initJobs()
     let sink = BatchSink()
-    let id = jobs.submit(outputBatchSpec(ask), outputBatchWork(ask, Store(), @[], sink))
+    let id = jobs.submit(outputBatchSpec(ask), outputBatchWork(ask, RecordsAccess(), @[], sink))
     doAssert waitUntil(jobs.state(id) in {jsDone, jsFailed, jsCancelled}),
       "the batch did not finish"
     doAssert jobs.state(id) == jsDone, jobs.info(id).get.error & " / " & sink.result.reason
