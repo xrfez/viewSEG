@@ -1,4 +1,4 @@
-## The JPEG decoder (`core/jpegread`): 57 synthetic streams (tests/data/jpeg, made by
+## The JPEG decoder (`core/jpegread`): 111 synthetic streams (tests/data/jpeg, made by
 ## make.py with Pillow's libjpeg-turbo and a small encoder of its own) decode to
 ## the samples libjpeg gives, at the sample level: stored components, RGB, and
 ## CMYK, YCCK, grey and RGBA outputs. Grey, YCbCr 4:4:4, 4:2:2, 4:2:0, 4:1:1
@@ -18,6 +18,23 @@
 ## whose decoded MCUs equal the full decode and whose rest is the fill value.
 ## Every decode runs with a guard of bytes after the buffer, checked each time.
 ##
+## Progressive streams (55 of the fixtures: Pillow's libjpeg default script in many
+## samplings, sizes 1 to 5 wide and tall, restart intervals, grey, 4 components; and
+## streams of the encoder in make.py, which writes any scan script: libjpeg's default,
+## spectral selection only, DC first then one AC scan per component, successive
+## approximation in 2 and 3 bits, band-split scripts, flat pictures with long end-of-band
+## runs, tables defined per scan, chroma tables of their own, Huffman codes of 2 to 15
+## bits) decode to exactly what libjpeg gives. Also: every rule of the scan script broken
+## in one scan of a valid stream (refinement before first, overlapping bands, a bit
+## skipped, Ah/Al not following, Se below Ss, a DC scan with Se 5, an AC scan of two
+## components, a repeated scan) is refused with the picture of the earlier scans kept;
+## the scan limit (500 repeats, a legal stream of 128 scans); the picture after each scan;
+## cuts at 40 places of every progressive fixture, decoded fresh, after the same picture
+## and after another progressive picture (bit-identical); a one-block picture cut at every
+## byte of every scan (the half-read block is not kept); a restart marker out of order;
+## every byte of four streams changed; 100 tiles through one decoder without allocating;
+## the limits.
+##
 ## Seen to fail (each by breaking the decoder, running this file, restoring it): the
 ## +128 level shift of one IDCT output changed to +127 ("rgb differs by 3"); the
 ## restart check accepting any restart marker ("restart out of order" returned
@@ -29,12 +46,22 @@
 ## differ); the guarded upsampling taken out (good MCUs next to cut ones differ);
 ## the check for a scanned component taken out (500 rescans were decoded, 0.8 s);
 ## the all-ones check of a Huffman table taken out; the output sample limit taken out.
+## Progressive, the same way: the clearing of the coefficient store taken out (a cut
+## stream depended on the old picture); the correction bits of the nonzero coefficients not
+## counted as passed ("jsDamaged" on a valid stream); the restoring of the half-read block
+## taken out (the one-block cut kept part of the scan); the scan limit taken out (128 scans
+## decoded); the check that a first scan was not sent before, the check that a refinement
+## follows the bit above, the Se = 0 rule of DC scans, the one-component rule of AC scans,
+## the Al = Ah - 1 rule, the Ah and Al limit and the Se limit, each taken out (the refusal
+## of its case became jsDamaged or jsOk); the zero-run symbol made 15 long ("stored differs
+## by 26"); the extra bits of an end-of-band run left out; the quantisation table taken from
+## the wrong slot ("stored differs by 120").
 ##
 ## Run it also with `-d:jpegChecked`, which turns the compiler's overflow and bounds
 ## checks back on in the procs that otherwise run without them, and with `-d:danger`
 ## and `-d:release`: `nim c -r [-d:jpegChecked|-d:release|-d:danger] tests/tjpegread.nim`.
 
-import std/[os, strutils, times]
+import std/[os, strutils, times, sequtils]
 import viewSEG/core/jpegread
 
 const
@@ -154,12 +181,64 @@ proc sosAt(d: openArray[byte]): int =
       return s
   result = -1
 
+proc isProgressive(name: string): bool =
+  name.startsWith("progressive") or name.startsWith("enc_prog")
+
+type Scan = object
+  start, hdrEnd, stop: int ## the SOS marker, the first entropy-coded byte, the next marker
+
+proc scanSpans(d: openArray[byte]): seq[Scan] =
+  ## Every scan of a stream: from its SOS marker to the marker that follows its data.
+  var p = 2
+  while p + 4 <= d.len:
+    if d[p] != 0xFF:
+      break
+    let m = int(d[p + 1])
+    if m == 0xD9:
+      break
+    let e = p + 2 + be16(d, p + 2)
+    if m == 0xDA:
+      var q = e
+      while q + 1 < d.len and not (d[q] == 0xFF and d[q + 1] != 0 and
+          not (d[q + 1] >= 0xD0 and d[q + 1] <= 0xD7) and d[q + 1] != 0xFF):
+        inc q
+      result.add Scan(start: p, hdrEnd: e, stop: min(q, d.len))
+      p = q
+    else:
+      p = e
+
+proc replaceScanHeader(d: openArray[byte]; n: int; body: openArray[byte]): seq[byte] =
+  ## The stream with the header of scan `n` replaced by one with this body (from the
+  ## component count on).
+  let sp = scanSpans(d)
+  result = @d[0 ..< sp[n].start]
+  result.add [0xFF'u8, 0xDA, byte((body.len + 2) shr 8), byte((body.len + 2) and 255)]
+  result.add body
+  result.add d[sp[n].hdrEnd ..< d.len]
+
+proc scanBody(d: openArray[byte]; n: int): seq[byte] =
+  let sp = scanSpans(d)
+  @d[sp[n].start + 4 ..< sp[n].hdrEnd]
+
+proc upToScan(d: openArray[byte]; n: int): seq[byte] =
+  ## The stream with only its first `n` scans, closed by an end of image.
+  let sp = scanSpans(d)
+  result = @d[0 ..< (if n < sp.len: sp[n].start else: sp[^1].stop)]
+  result.add [0xFF'u8, 0xD9]
+
+proc meanDiff(a, b: openArray[byte]): float =
+  var t = 0
+  for i in 0 ..< a.len:
+    t += abs(int(a[i]) - int(b[i]))
+  result = t / a.len
+
 proc main*() =
   # ---------------------------------------------------------------- the fixtures
 
   var exact = 0
   var total = 0
   var worstRgb = 0
+  var progressiveCount = 0
 
   for f in fixtures():
     let data = fixture(f.name)
@@ -169,12 +248,10 @@ proc main*() =
       f.name
     doAssert pk.info.colour == colourOf(f.colour), f.name & ": colour " & $pk.info.colour
     doAssert pk.info.inverted == (f.comps == 4 and f.name.startsWith("cmyk") or
-      f.name.startsWith("ycck") or f.name.startsWith("enc_four")), f.name
-    doAssert pk.info.progressive == f.name.startsWith("progressive")
-    if f.name.startsWith("progressive"):
-      let (r, _) = decodeFull(data, JpegOptions())
-      doAssert r.status == jsProgressive and r.written == 0, f.name
-    else:
+      f.name.startsWith("ycck") or f.name.startsWith("enc_four") or
+      f.name.startsWith("progressive_cmyk") or f.name.startsWith("enc_prog_four")), f.name
+    doAssert pk.info.progressive == isProgressive(f.name)
+    block one_fixture:
       # the components as stored (YCCK as CMYK)
       let o = if f.colour == "ycck": joCmyk else: joStored
       let (r, buf) = decodeFull(data, JpegOptions(output: o))
@@ -183,6 +260,9 @@ proc main*() =
       let exp = readBytes(Dir / f.name & ".stored")
       let d = maxDiff(buf, exp)
       doAssert d <= 1, f.name & ": stored differs by " & $d
+      if isProgressive(f.name):
+        doAssert d == 0, f.name & ": progressive differs by " & $d
+        inc progressiveCount
       inc total
       if d == 0:
         inc exact
@@ -230,7 +310,8 @@ proc main*() =
 
   echo "fixtures decoded: ", total, ", identical to libjpeg: ", exact, ", worst RGB difference: ",
     worstRgb
-  doAssert total >= 40
+  echo "progressive fixtures: ", progressiveCount
+  doAssert total >= 40 and progressiveCount >= 50
 
   # ---------------------------------------------------------------- tables streams
 
@@ -305,7 +386,8 @@ proc main*() =
     doAssert status(base.toOpenArray(0, 1)) == jsNoFrame
     doAssert status([0xFF'u8, 0xD8, 0xFF, 0xD9]) == jsNoFrame
     # frame kinds (the SOF marker byte)
-    doAssert status(patched(base, sof + 1, 0xC2)) == jsProgressive
+    # a baseline scan header (Ss 0, Se 63) is not a progressive one
+    doAssert status(patched(base, sof + 1, 0xC2)) == jsBadScan
     for (m, s) in [(0xC3, jsLossless), (0xCB, jsLossless), (0xC9, jsArithmetic),
         (0xCA, jsArithmetic), (0xC5, jsHierarchical), (0xC6, jsHierarchical),
         (0xC7, jsHierarchical), (0xCD, jsHierarchical), (0xCE, jsHierarchical),
@@ -845,7 +927,7 @@ proc main*() =
     let noise = fixture("ycc444_64x48_q30")
     var cases = 0
     for f in fixtures():
-      if not f.name.startsWith("progressive"):
+      block per_fixture:
         let d = fixture(f.name)
         let o = JpegOptions(output: joStored, fill: 0x55)
         let size = f.w * f.h * f.comps
@@ -918,6 +1000,264 @@ proc main*() =
     var tiny: array[8, byte]
     let r = decodeJpeg(claim, tiny)
     doAssert r.status == jsTooLarge and r.info.width == 0x3000 and r.info.height == 0x4000
+
+
+  # ---------------------------------------------------------------- progressive
+
+  block progressive_scan_script_rules:
+    # Each rule of a progressive script, broken in one scan of a valid stream: the scan is
+    # refused (`jsBadScan`), what the scans before it gave is decoded as it would be
+    # without the rest, and nothing after it is read.
+    let d = fixture("enc_prog_default_444_17x33")
+    let sp = scanSpans(d)
+    doAssert sp.len == 10
+    let size = 17 * 33 * 3
+    proc refused(bad: seq[byte]; at: int; what: string) =
+      let (r, b) = decode(bad, JpegOptions(), size)
+      doAssert r.status == jsBadScan, what & ": " & $r.status
+      if at == 0:
+        doAssert r.written == 0, what
+      else:
+        let (r2, b2) = decode(upToScan(d, at), JpegOptions(), size)
+        doAssert r2.status == jsTruncated and b == b2, what & ": picture before the bad scan"
+    proc withTail(n: int; ss, se, ahal: byte): seq[byte] =
+      var body = scanBody(d, n)
+      body[^3] = ss
+      body[^2] = se
+      body[^1] = ahal
+      replaceScanHeader(d, n, body)
+    # scan 0: DC, all components, Al 1. scan 1: Y AC 1..5 Al 2. scan 5: Y 1..63 Ah 2 Al 1
+    refused(withTail(0, 0, 0, 0x10), 0, "refinement before the first scan")
+    refused(withTail(0, 0, 0, 0x21), 0, "Ah 2 after nothing")
+    refused(withTail(0, 0, 0, 0x0E), 0, "Al 14")
+    refused(withTail(0, 0, 0, 0xE0), 0, "Ah 14")
+    refused(withTail(0, 0, 5, 0x01), 0, "DC scan with Se 5")
+    refused(withTail(1, 1, 0, 0x02), 1, "Se below Ss")
+    refused(withTail(1, 1, 64, 0x02), 1, "Se 64")
+    refused(withTail(1, 64, 64, 0x02), 1, "Ss 64")
+    refused(withTail(4, 3, 63, 0x02), 4, "overlapping bands (3..5 sent in scan 1)")
+    refused(withTail(5, 1, 63, 0x20), 5, "Ah 2 with Al 0")
+    refused(withTail(5, 1, 63, 0x10), 5, "Ah 1 while the bit sent was 2")
+    refused(withTail(5, 1, 63, 0x32), 5, "Ah 3 with Al 2")
+    refused(withTail(5, 1, 63, 0x01), 5, "a refinement that is a first scan again")
+    # the same scan twice
+    var dup = d[0 ..< sp[1].stop]
+    dup.add d[sp[0].start ..< sp[1].stop]
+    dup.add d[sp[1].stop ..< d.len]
+    let (rd, _) = decode(dup, JpegOptions(), size)
+    doAssert rd.status == jsBadScan
+    # an AC scan of two components; a component that is not in the frame; a repeated one
+    var two = scanBody(d, 1)
+    two = @[2'u8, 1, 0x00, 2, 0x11] & two[^3 ..< two.len]
+    refused(replaceScanHeader(d, 1, two), 1, "an AC scan of two components")
+    refused(replaceScanHeader(d, 1, @[1'u8, 9, 0x00, 1, 5, 0x02]), 1, "unknown component")
+    refused(replaceScanHeader(d, 0, @[3'u8, 1, 0, 1, 0, 3, 0, 0, 0, 0x01]), 0, "repeated component")
+    # a scan header of the wrong length, and zero components
+    refused(replaceScanHeader(d, 1, @[1'u8, 1, 0, 1, 5]), 1, "short header")
+    refused(replaceScanHeader(d, 1, @[0'u8, 1, 5, 0x02]), 1, "no component")
+    # an AC scan before the DC scan decodes (the blocks are not decoded without their DC)
+    # a Huffman table that the scan needs and the stream never defined
+    let (tabs, img) = splitTables(d)
+    doAssert decode(img, JpegOptions(), size)[0].status == jsMissingTable
+    var t = JpegTables()
+    doAssert readJpegTables(tabs, t) == jsOk
+    let (rt, bt) = decode(img, JpegOptions(), size, t, true)
+    doAssert rt.ok, $rt.status
+    doAssert bt == decode(d, JpegOptions(), size)[1]
+
+  block progressive_scan_bounds:
+    # a scan sent again (500 times) and a legal script of 128 scans: both end at the rule
+    let d = fixture("enc_prog_default_444_17x33")
+    let sp = scanSpans(d)
+    var rep = d[0 ..< sp[1].stop]
+    for i in 0 ..< 500:
+      rep.add d[sp[1].start ..< sp[1].stop]
+    rep.add [0xFF'u8, 0xD9]
+    let t0 = epochTime()
+    let (r, _) = decode(rep, JpegOptions(), 17 * 33 * 3)
+    doAssert r.status == jsBadScan and r.written > 0, $r.status
+    doAssert epochTime() - t0 < 0.5
+    doAssert MaxProgressiveScans == 100
+    let many = readBytes(Dir / "enc_prog_many_scans_8x8.jpg")
+    doAssert scanSpans(many).len == 128
+    let (rm, bm) = decode(many, JpegOptions(), 64)
+    doAssert rm.status == jsBadScan and rm.written == 64
+    let (r100, b100) = decode(upToScan(many, 100), JpegOptions(), 64)
+    doAssert r100.status == jsTruncated and b100 == bm
+    let (r101, b101) = decode(upToScan(many, 101), JpegOptions(), 64)
+    doAssert r101.status == jsBadScan and b101 == bm
+    let (r128, b128) = decode(upToScan(many, 128), JpegOptions(), 64)
+    doAssert r128.status == jsBadScan and b128 == bm
+
+  block progressive_picture_grows_scan_by_scan:
+    # cut after each scan: the picture is complete from the DC scan on (status truncated
+    # until the last scan) and the error against the final picture does not grow
+    for name in ["progressive_64x48", "enc_prog_default_420_35x19", "enc_prog_deep3_444_24x16"]:
+      let d = fixture(name)
+      let pk = peekJpeg(d)
+      let size = outputSize(pk.info, joStored)
+      let (full, fb) = decode(d, JpegOptions(), size)
+      doAssert full.ok
+      let n = scanSpans(d).len
+      var last = 1.0e9
+      var dcDone = 0
+      for k in 1 .. n:
+        let (r, b) = decode(upToScan(d, k), JpegOptions(), size)
+        if k < n:
+          doAssert r.status == jsTruncated, name
+        else:
+          doAssert r.ok and b == fb, name
+        if r.mcus == r.mcusTotal:
+          inc dcDone
+          let e = meanDiff(b, fb)
+          doAssert e <= last + 0.5, name & ": scan " & $k & " is worse than the one before"
+          last = e
+      doAssert dcDone >= n - 1, name
+
+  block progressive_cut_streams:
+    # a progressive stream cut anywhere: the whole picture area is written; a fresh decoder, one
+    # that held a noisy progressive picture and one that held the same picture give the same bytes
+    var cases = 0
+    var dirtyNoise: JpegDecoder
+    var mem = newSeq[byte](64 * 48 * 3)
+    doAssert decodeJpeg(dirtyNoise, fixture("progressive_64x48"), mem).ok
+    for f in fixtures():
+      if isProgressive(f.name):
+        let d = fixture(f.name)
+        let o = JpegOptions(output: joStored, fill: 0x55)
+        let size = f.w * f.h * f.comps
+        var dirtySame: JpegDecoder
+        var tmp = newSeq[byte](size)
+        doAssert decodeJpeg(dirtySame, d, tmp, o).ok
+        let first = scanSpans(d)[0].start + 6
+        let last = d.len - 3
+        for k in 0 ..< 40:
+          let cut = first + (last - first) * k div 39
+          let (r0, b0) = decode(d.toOpenArray(0, cut - 1), o, size)
+          doAssert r0.status in {jsTruncated, jsDamaged, jsNoScan, jsMissingTable}, $r0.status
+          var b1 = newSeq[byte](size)
+          var b2 = newSeq[byte](size)
+          let r1 = decodeJpeg(dirtySame, d.toOpenArray(0, cut - 1), b1, o)
+          let r2 = decodeJpeg(dirtyNoise, d.toOpenArray(0, cut - 1), b2, o)
+          doAssert r0.status == r1.status and r0.status == r2.status and r0.mcus == r1.mcus and
+            r0.mcus == r2.mcus
+          doAssert b1 == b0, f.name & ": cut " & $cut & " depends on the old coefficients"
+          doAssert b2 == b0, f.name & ": cut " & $cut & " depends on another picture's coefficients"
+          inc cases
+    doAssert cases > 1500
+
+  block progressive_cut_block_keeps_earlier_scans:
+    # a one-block picture cut inside the data of any scan, at any byte: the block is as the
+    # scans before that one left it (the half-decoded block is not kept)
+    let d = fixture("enc_prog_grey_8x8")
+    let sp = scanSpans(d)
+    doAssert sp.len == 6
+    for n in 1 ..< sp.len:
+      let (_, before) = decode(upToScan(d, n), JpegOptions(), 64)
+      var cuts = 0
+      for cut in sp[n].hdrEnd ..< sp[n].stop:
+        var c = d[0 ..< cut]
+        c.add [0xFF'u8, 0xD9]
+        let (r, b) = decode(c, JpegOptions(), 64)
+        doAssert r.status == jsTruncated, $r.status
+        doAssert b == before, "scan " & $n & " cut at " & $cut
+        inc cuts
+      doAssert cuts > 0 or n == 5 # DC refinement: a bit or none
+
+  block progressive_restart_out_of_order:
+    let d = fixture("enc_prog_rst_nosa_420_32x24")
+    var p = scanSpans(d)[1].hdrEnd
+    var seen = false
+    while p + 1 < d.len and not seen:
+      if d[p] == 0xFF and d[p + 1] >= 0xD0 and d[p + 1] <= 0xD7:
+        seen = true
+      else:
+        inc p
+    doAssert seen
+    var bad = d
+    bad[p + 1] = 0xD0 + ((d[p + 1] - 0xD0 + 3) and 7)
+    let (r, _) = decode(bad, JpegOptions(), 32 * 24 * 3)
+    doAssert r.status == jsDamaged and r.written > 0, $r.status
+
+  block progressive_hostile_bytes:
+    # every byte of small progressive streams set to a few other values, and spliced: no
+    # exception, nothing written outside the buffer (`decode` checks the guard)
+    var rnd = Lcg(s: 77)
+    var decoded = 0
+    for (name, size) in [("progressive_grey_7x5", 35), ("enc_prog_420_5x7", 105),
+        ("enc_prog_bands_grey_96x40", 96 * 40), ("enc_prog_default_444_17x33", 17 * 33 * 3)]:
+      let d = fixture(name)
+      let step = max(1, d.len div 700)
+      for i in countup(0, d.len - 1, step):
+        for v in [0'u8, 0xFF, d[i] xor 0x55, byte(rnd.next() and 255)]:
+          var m = d
+          m[i] = v
+          discard decode(m, JpegOptions(), size)
+          inc decoded
+      for i in 0 ..< 150:
+        var m = d
+        let a = rnd.next() mod d.len
+        let b = rnd.next() mod d.len
+        for j in 0 ..< 8:
+          if a + j < m.len:
+            m[a + j] = d[(b + j) mod d.len]
+        discard decode(m, JpegOptions(), size)
+        inc decoded
+    doAssert decoded > 3000
+
+  block progressive_decoder_reuse:
+    # 100 progressive tiles through one decoder: no allocation after the first, the same bytes
+    # as a fresh decoder, also after a sequential picture and after a larger progressive one
+    let names = ["progressive_64x48", "progressive_420_64x48_rst2", "progressive_grey_64x48",
+      "progressive_grey_64x48_rst3", "ycc420_64x48_q75"]
+    var dec: JpegDecoder
+    var mem = newSeq[byte](64 * 48 * 4)
+    template allocs(): int =
+      cast[tuple[allocs, deallocs: int]](getAllocStats()).allocs
+    var data: seq[seq[byte]]
+    for nm in names:
+      data.add fixture(nm)
+      doAssert decodeJpeg(dec, data[^1], mem, JpegOptions(output: joRgba)).ok
+    let before = allocs()
+    for i in 0 ..< 100:
+      doAssert decodeJpeg(dec, data[i mod names.len], mem, JpegOptions(output: joRgba)).ok
+    doAssert allocs() - before == 0, "allocations: " & $(allocs() - before)
+    for (nm, dt) in zip(names, data):
+      var a = newSeq[byte](64 * 48 * 4)
+      var b = newSeq[byte](64 * 48 * 4)
+      doAssert decodeJpeg(dec, dt, a, JpegOptions(output: joRgba)).ok
+      doAssert decodeJpeg(dt, b, JpegOptions(output: joRgba)).ok
+      doAssert a == b, nm
+
+  block progressive_limits:
+    # the coefficient store is counted like the planes: a claim above the sample limit is
+    # refused at the frame header, and a claim within it allocates nothing unless the caller
+    # offers a buffer for the whole picture
+    var big = fixture("progressive_grey_64x48")
+    let sof = sofAt(big)
+    big[sof + 5] = 0x20 # 8192 x 8192 grey
+    big[sof + 6] = 0
+    big[sof + 7] = 0x20
+    big[sof + 8] = 0
+    doAssert peekJpeg(big).status == jsOk and peekJpeg(big).info.progressive
+    doAssert decode(big, JpegOptions(maxSamples: 1 shl 20), 100)[0].status == jsTooLarge
+    let m0 = getTotalMem()
+    doAssert decode(big, JpegOptions(), 100)[0].status == jsBufferSize
+    doAssert getTotalMem() - m0 < 1 shl 20
+    # 16384 x 16384: above the default limit
+    big[sof + 5] = 0x40
+    big[sof + 7] = 0x40
+    doAssert decode(big, JpegOptions(), 100)[0].status == jsTooLarge
+    # the same claim in a small stream, decoded into a buffer that fits: the work is the
+    # picture's (here 8192 x 8192 grey), not the stream's; it ends truncated
+    var claim = fixture("progressive_grey_64x48")
+    claim[sof + 5] = 0x04 # 1024 x 1024
+    claim[sof + 6] = 0
+    claim[sof + 7] = 0x04
+    claim[sof + 8] = 0
+    let t0 = epochTime()
+    let (rc, _) = decode(claim, JpegOptions(), 1024 * 1024)
+    doAssert rc.status in {jsTruncated, jsDamaged} and epochTime() - t0 < 1.0, $rc.status
 
   echo "tjpegread: ok"
 

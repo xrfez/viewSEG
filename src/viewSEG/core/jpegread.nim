@@ -7,6 +7,11 @@
 ## * Sequential Huffman coding, 8-bit samples: baseline (SOF0) and extended
 ##   sequential (SOF1, which may use four tables of each kind and 16-bit
 ##   quantisation tables).
+## * Progressive Huffman coding (SOF2), 8-bit: any scan script that the standard
+##   allows (T.81 Annex G): DC and AC scans, spectral selection, successive
+##   approximation (first and refinement scans, with end-of-band runs and the
+##   correction bits), interleaved DC scans, restart intervals. The coefficients
+##   of the whole picture are kept until the last scan, then transformed once.
 ## * 1, 3 or 4 components with sampling factors 1..4 in each direction (4:4:4,
 ##   4:2:2, 4:2:0, 4:1:1 and unusual ones; ratios that are not whole numbers
 ##   are decoded by replication but were not compared with another decoder);
@@ -20,10 +25,31 @@
 ##
 ## What is refused, each with its own status
 ## =========================================
-## progressive (`jsProgressive`; it can still be peeked at), arithmetic coding,
-## lossless, hierarchical (differential) frames, precision other than 8 bits
+## arithmetic coding, lossless, hierarchical (differential) frames, precision other than 8 bits
 ## (12-bit), a frame height of zero that a DNL marker would define, and any
 ## component count other than 1, 3 or 4.
+##
+## Progressive scan scripts
+## ========================
+## A scan header that the standard forbids is refused with `jsBadScan`, and what the
+## scans before it gave is the picture: a DC scan (Ss 0) has Se 0 and may have several
+## components, an AC scan has exactly one; Ss <= Se <= 63; Ah and Al are at most 13 and
+## a refinement has Al = Ah - 1. Each coefficient of each component is sent once (Ah 0,
+## which must not have been sent before) and then refined one bit at a time, each scan
+## of a bit following the one of the bit above it; a scan that repeats, overlaps,
+## skips a bit or refines what was never sent is refused. Together with a limit of
+## `MaxProgressiveScans` (100) scans, this bounds the time: at most that many passes over
+## the picture, whatever the stream says (a scan sent 500 times is refused at its second
+## sending). The first scan of a component needs its quantisation table (it is the table
+## as first used that dequantises the whole component), and a scan needs the Huffman
+## tables it uses at its own place in the stream (tables may be defined again between
+## scans). A block whose DC has been decoded counts as good; the AC data refine it.
+## A stream that ends (or is cut, or damaged) before every coefficient is sent in full is
+## decoded as it stands, with status `jsTruncated` (or `jsDamaged`) and `mcus` counting
+## the MCUs with their DC; a block that the cut falls inside keeps what the scans before
+## gave it. Streams that stop after the DC scans of a script are therefore reported
+## `jsTruncated` too: a picture is `jsOk` when every coefficient reached its last bit.
+## Block smoothing of incomplete scans, which libjpeg offers, is not done.
 ##
 ## Hostile input
 ## =============
@@ -33,11 +59,11 @@
 ## 16384 x 16384 is refused by the default limits at its frame header). Every
 ## index and size is tested by an ordinary `if`, so a `-d:danger` build is as
 ## safe as a debug build, with these exceptions: the bit reader, the block
-## decoder, the inverse DCT and the row kernels (upsampling, colour
+## decoders (sequential and progressive), the inverse DCT and the row kernels (upsampling, colour
 ## conversion, packing) run with the compiler's overflow and bounds checks off.
 ## They are safe because of invariants stated at each of them (the lengths of
 ## the rows are tested before the loop, the table indices are masked or tested,
-## the arithmetic is on 64-bit values below 2^50), and `-d:jpegChecked` turns
+## the arithmetic is on 64-bit values below 2^56), and `-d:jpegChecked` turns
 ## the checks back on in them, which is how the tests exercise the invariants.
 ## The indexing of the per-block `done` flags, the per-MCU validity flags and
 ## the planes by block coordinates (in the scan and in the output stage) is
@@ -48,27 +74,37 @@
 ## What to allocate: a decode holds one plane per component (the picture
 ## rounded up to whole MCUs, about `width * height * components` bytes, at
 ## most twice `maxSamples` by a check) and the caller's output buffer of
-## `outputSize` bytes. The default limit `maxSamples = 2^26` (64 Mi samples:
+## `outputSize` bytes. A progressive decode also holds the coefficient store: 16 bits
+## for every sample of those planes, so twice their bytes (about `2 * width * height *
+## components` bytes, at most four times `maxSamples` by the same check: 256 MiB more
+## at the default limit, for the largest picture, whose output buffer the caller has
+## to offer first: nothing is allocated before `outputSize` bytes are given). The store is
+## cleared at the start of every progressive decode, so a decode never sees an
+## earlier picture's coefficients. The default limit `maxSamples = 2^26` (64 Mi samples:
 ## an 8192 x 8192 grey or a 4096 x 5461 RGB picture) therefore costs up to
 ## about 192 MiB (planes of 2x `maxSamples` at most, and the output); the
 ## limit applies to the frame's samples and to the output's samples, so a grey
 ## picture decoded to RGBA counts four per pixel. A caller who wants larger
 ## pictures raises `maxSamples` (and `maxWidth`, `maxHeight`, up to 65535)
 ## knowing that cost. Repeated decodes (tiles) can use one `JpegDecoder`,
-## which keeps its planes and buffers and allocates only when a picture is
-## larger than the earlier ones; assigning `JpegDecoder()` to it, or dropping
+## which keeps its planes, coefficient store and buffers and allocates only when a
+## picture is larger than the earlier ones; assigning `JpegDecoder()` to it, or dropping
 ## it, frees them. Keep one decoder per thread and per open file (it holds no
 ## reference to the data it decoded, but it is not safe to share).
 ##
 ## Speed depends on the picture: noisy pictures (many coefficients) decode
 ## slowest. In a release build on one core, 2048 x 2048 pictures took about
 ## 57 to 63 megapixels per second when noisy and 100 to 123 when smooth.
+## Progressive streams cost more: in one measurement a noisy 4:2:0 colour picture of
+## 2048 x 2048 took about 30 megapixels per second as a progressive stream (1.6 MB)
+## against 50 as a sequential one (1.7 MB), because the coefficients are passed over
+## several times.
 ##
 ## A damaged scan is not all lost: the MCUs decoded before the damage are
-## kept, the rest of the picture is filled with `JpegOptions.fill`, and the
-## status says what went wrong (`jsDamaged` or `jsTruncated`) with the count
-## of MCUs that are good in `JpegResult.mcus`. The buffer is then fully written
-## and valid as a picture. The contract for such a picture: a good MCU never
+## kept (for a progressive stream, see the scan scripts above), the rest of the
+## picture is filled with `JpegOptions.fill`, and the status says what went wrong
+## (`jsDamaged` or `jsTruncated`) with the count of MCUs that are good in
+## `JpegResult.mcus`. The buffer is then fully written and valid as a picture. The contract for such a picture: a good MCU never
 ## depends on data that was not decoded (its output is bit-identical whatever
 ## the decoder's memory held before: zeros or another picture); components
 ## at full size are exact in good MCUs; chroma is exact except for the samples
@@ -139,10 +175,10 @@ type
     jsBadFrame     ## the frame header is invalid (a zero width, duplicate ids, ...)
     jsBadTable     ## a DQT or DHT segment is invalid (over-subscribed codes, a bad length)
     jsMissingTable ## a scan names a quantisation or Huffman table that was never defined
-    jsBadScan      ## a scan header names a missing or repeated component, or too many blocks
+    jsBadScan      ## a scan header names a missing or repeated component or too many blocks, or
+                   ## (progressive) breaks the scan script rules or is beyond the scan limit
     jsNoScan       ## the stream ends before any scan
     jsNoFrame      ## the stream ends, or a scan starts, before a frame header
-    jsProgressive  ## progressive coding (SOF2): not supported
     jsArithmetic   ## arithmetic coding: not supported
     jsLossless     ## lossless coding: not supported
     jsHierarchical ## a hierarchical or differential frame: not supported
@@ -194,7 +230,7 @@ type
     precision*: int               ## bits per sample (8)
     hSamp*, vSamp*: array[4, int] ## sampling factors per component (first `components` used)
     ids*: array[4, int]           ## component identifiers as in the frame header
-    progressive*: bool            ## the frame is progressive (decoding refuses it)
+    progressive*: bool            ## the frame is progressive (SOF2)
     jfif*: bool                   ## a JFIF segment was seen
     adobe*: bool                  ## an Adobe APP14 segment was seen
     adobeTransform*: int          ## its transform byte (0 when `adobe` is false)
@@ -247,6 +283,11 @@ type
     rows: array[4, seq[byte]]
     xmaps: array[4, seq[int32]]
     valid, rowValid: seq[bool]
+    coefs: array[4, seq[int16]] ## progressive: quantised coefficients, zigzag order
+    coefAl: array[4, array[64, int8]] ## progressive: point transform reached, -1 none yet
+    pquant: array[4, array[64, uint16]] ## progressive: quantisation tables as first used
+    pquantSet: array[4, bool]
+    scans: int ## progressive: scans accepted so far
 
   BitReader = object
     bits: uint64
@@ -288,7 +329,6 @@ func describe*(s: JpegStatus): string =
   of jsBadScan: "a scan header is not valid"
   of jsNoScan: "the stream has no image data"
   of jsNoFrame: "the stream has no frame header"
-  of jsProgressive: "progressive JPEG is not supported"
   of jsArithmetic: "arithmetic coding is not supported"
   of jsLossless: "lossless JPEG is not supported"
   of jsHierarchical: "hierarchical JPEG is not supported"
@@ -561,15 +601,9 @@ proc walk(d: var JpegDecoder; data: openArray[byte]): JpegStatus =
               data[a + 4] == byte('e'):
             d.info.adobe = true
             d.info.adobeTransform = int(data[a + 11])
-        of 0xC0, 0xC1:
+        of 0xC0, 0xC1, 0xC2:
           result = parseSof(d, data, a, b, m)
           if result == jsOk and d.peeking:
-            stop = true
-        of 0xC2:
-          result = parseSof(d, data, a, b, m)
-          if result == jsOk and not d.peeking:
-            result = jsProgressive
-          if result == jsOk:
             stop = true
         of 0xC9, 0xCA, 0xCC:
           result = jsArithmetic
@@ -667,6 +701,21 @@ proc receiveExtend(r: var BitReader; n: int): int {.inline.} =
     let v = int((r.bits shr (r.cnt - n)) and ((1'u64 shl n) - 1))
     r.cnt -= n
     result = if v < (1 shl (n - 1)): v - (1 shl n) + 1 else: v
+
+proc getBit(r: var BitReader; data: openArray[byte]): int {.inline.} =
+  ## The next bit (zero bits past the end of the data, counted in `fake`).
+  if r.cnt < 1:
+    refill(r, data)
+  r.cnt -= 1
+  result = int((r.bits shr r.cnt) and 1)
+
+proc getBits(r: var BitReader; n: int): int {.inline.} =
+  ## `n` (0..15) bits as an unsigned value; the caller has made sure they are there.
+  if n == 0:
+    result = 0
+  else:
+    result = int((r.bits shr (r.cnt - n)) and ((1'u64 shl n) - 1))
+    r.cnt -= n
 
 when not defined(jpegChecked):
 
@@ -894,6 +943,142 @@ when not defined(jpegChecked):
 
   {.pop.}
 
+# ------------------------------------------------------------------ progressive blocks
+
+# The progressive block decoders run without the compiler's checks, like `readCoefBlock`.
+# Their caller has tested `base >= 0` and `base + 64 <= store.len`, every index is
+# `base + k` with `k` in `ss..se` (`ss <= se <= 63`, tested in the scan header) or
+# `base`, the shifts are by `al <= 13` of 64-bit values below 2^42 (a sum of at most
+# 2^26 differences of 2^15), and the bit reader holds
+# at least 32 bits after a `decodeHuff` or a refill, which is more than a symbol's value
+# bits (15), an end-of-band run's bits (14) or one correction bit need.
+when not defined(jpegChecked):
+  {.push overflowChecks: off, boundChecks: off.}
+
+func sat16(v: int64): int16 {.inline.} =
+  ## A coefficient limited to +-32767 (hostile data cannot wrap it).
+  int16(clamp(v, -32767'i64, 32767'i64))
+
+proc decodeDcFirst(r: var BitReader; data: openArray[byte]; dcT: Huff; al: int;
+    pred: var int64; store: var openArray[int16]; base: int): bool =
+  ## The first scan of a DC coefficient: the difference, shifted left by `al`.
+  let t = decodeHuff(r, dcT, data)
+  if t < 0 or t > 15:
+    return false
+  if r.cnt < 32:
+    refill(r, data)
+  pred += int64(receiveExtend(r, t))
+  store[base] = sat16(pred shl al)
+  result = true
+
+proc decodeDcRefine(r: var BitReader; data: openArray[byte]; al: int;
+    store: var openArray[int16]; base: int) =
+  ## A DC refinement scan: one more bit of the coefficient.
+  if getBit(r, data) != 0:
+    store[base] = sat16(int64(store[base]) or (1'i64 shl al))
+
+proc decodeAcFirst(r: var BitReader; data: openArray[byte]; acT: Huff; ss, se, al: int;
+    eobrun: var int; store: var openArray[int16]; base: int): bool =
+  ## The first scan of the band `ss..se` for one block (T.81 G.1.2.2): run/size
+  ## symbols, a zero run (0xF0) or an end of band run, of which `eobrun` counts
+  ## the blocks still to be skipped.
+  result = true
+  if eobrun > 0:
+    dec eobrun
+  else:
+    var k = ss
+    while k <= se and result:
+      let rs = decodeHuff(r, acT, data)
+      if rs < 0:
+        result = false
+      else:
+        let s = rs and 15
+        let run = rs shr 4
+        if s != 0:
+          k += run
+          if k > se:
+            result = false
+          else:
+            if r.cnt < 16:
+              refill(r, data)
+            let v = receiveExtend(r, s)
+            store[base + k] = sat16(int64(v) shl al)
+            inc k
+        elif run == 15:
+          k += 16
+        else:
+          if r.cnt < 16:
+            refill(r, data)
+          eobrun = (1 shl run) + getBits(r, run) - 1
+          k = se + 1
+
+proc refineCoef(r: var BitReader; data: openArray[byte]; store: var openArray[int16];
+    pos, p1: int) {.inline.} =
+  ## The correction bit of a coefficient that is already nonzero.
+  if getBit(r, data) != 0:
+    let v = int(store[pos])
+    if (v and p1) == 0:
+      store[pos] = sat16(int64(if v >= 0: v + p1 else: v - p1))
+
+proc decodeAcRefine(r: var BitReader; data: openArray[byte]; acT: Huff; ss, se, al: int;
+    eobrun: var int; store: var openArray[int16]; base: int): bool =
+  ## A refinement scan of the band `ss..se` for one block (T.81 G.1.2.3). Each
+  ## symbol says how many zero coefficients to pass (the nonzero ones in between
+  ## take a correction bit each) before a coefficient that becomes +-1 at this
+  ## bit; the end of band run gives every remaining nonzero coefficient its bit.
+  result = true
+  let p1 = 1 shl al
+  var k = ss
+  if eobrun == 0:
+    var inBand = true
+    while k <= se and inBand and result:
+      let rs = decodeHuff(r, acT, data)
+      if rs < 0:
+        result = false
+      else:
+        var run = rs shr 4
+        let s = rs and 15
+        var newVal = 0
+        if s != 0:
+          if s != 1:
+            result = false
+          else:
+            newVal = if getBit(r, data) != 0: p1 else: -p1
+        elif run != 15:
+          if r.cnt < 16:
+            refill(r, data)
+          eobrun = (1 shl run) + getBits(r, run)
+          inBand = false
+        if result and inBand:
+          var found = false
+          while k <= se and not found:
+            let pos = base + k
+            if store[pos] != 0:
+              refineCoef(r, data, store, pos, p1)
+              inc k
+            elif run == 0:
+              found = true
+            else:
+              dec run
+              inc k
+          if s != 0:
+            if found:
+              store[base + k] = int16(newVal)
+            else:
+              result = false
+          inc k
+  if result and eobrun > 0:
+    while k <= se:
+      let pos = base + k
+      if store[pos] != 0:
+        refineCoef(r, data, store, pos, p1)
+      inc k
+    dec eobrun
+
+when not defined(jpegChecked):
+
+  {.pop.}
+
 # ------------------------------------------------------------------ the scan
 
 proc runScan(d: var JpegDecoder; data: openArray[byte]): JpegStatus =
@@ -1005,6 +1190,192 @@ proc runScan(d: var JpegDecoder; data: openArray[byte]): JpegStatus =
               d.done[ci][Y * gridW + X] = true
     inc m
   d.pos = min(r.pos, data.len)
+
+# ------------------------------------------------------------------ progressive scans
+
+const MaxProgressiveScans* = 100
+  ## The most scans a progressive stream may have (libjpeg's default script has 10 for
+  ## colour and 6 for grey); the next one is refused with `jsBadScan`.
+
+proc progressiveComplete(d: JpegDecoder): bool =
+  ## Every coefficient of every component has been sent down to the last bit.
+  result = d.hasFrame
+  for i in 0 ..< d.ncomp:
+    for k in 0 ..< 64:
+      if d.coefAl[i][k] != 0:
+        return false
+
+proc runProgScan(d: var JpegDecoder; data: openArray[byte]): JpegStatus =
+  ## Parses the scan header at `d.sosA`..`d.sosB`, checks it against the rules of a
+  ## progressive scan script and against what the earlier scans sent, and decodes
+  ## the scan into the coefficient store.
+  let a = d.sosA
+  let b = d.sosB
+  if b - a < 1:
+    return jsBadScan
+  let ns = int(data[a])
+  if ns < 1 or ns > d.ncomp or b - a != 1 + 2 * ns + 3:
+    return jsBadScan
+  var sc: array[4, int]
+  var dcSel, acSel: array[4, int]
+  var blocks = 0
+  for i in 0 ..< ns:
+    let id = int(data[a + 1 + 2 * i])
+    var ci = -1
+    for j in 0 ..< d.ncomp:
+      if d.comps[j].id == id:
+        ci = j
+    for j in 0 ..< i:
+      if sc[j] == ci:
+        ci = -1
+    if ci < 0:
+      return jsBadScan # not in the frame, or repeated in this scan
+    sc[i] = ci
+    dcSel[i] = int(data[a + 2 + 2 * i]) shr 4
+    acSel[i] = int(data[a + 2 + 2 * i]) and 15
+    if dcSel[i] > 3 or acSel[i] > 3:
+      return jsBadScan
+    blocks += d.comps[ci].h * d.comps[ci].v
+  if ns > 1 and blocks > 10:
+    return jsBadScan
+  let ss = int(data[a + 1 + 2 * ns])
+  let se = int(data[a + 2 + 2 * ns])
+  let ah = int(data[a + 3 + 2 * ns]) shr 4
+  let al = int(data[a + 3 + 2 * ns]) and 15
+  let isDc = ss == 0
+  # T.81 G.1.1.1.1: a DC scan has Se = 0 and may have several components; an AC scan
+  # has one; the refinement of a bit follows the scan of the next higher bit
+  if d.scans >= MaxProgressiveScans or ss > 63 or se > 63 or ss > se or (isDc and se != 0) or
+      (not isDc and ns != 1) or ah > 13 or al > 13 or (ah != 0 and al != ah - 1):
+    return jsBadScan
+  for i in 0 ..< ns:
+    for k in ss .. se:
+      let have = int(d.coefAl[sc[i]][k])
+      if (ah == 0 and have != -1) or (ah != 0 and have != ah):
+        return jsBadScan # sent before, or refined before it was sent, or a bit skipped
+  for i in 0 ..< ns:
+    let c = d.comps[sc[i]]
+    if (not d.pquantSet[sc[i]] and not d.tabs.hasQuant[c.tq]) or
+        (isDc and ah == 0 and not d.tabs.dc[dcSel[i]].valid) or
+        (not isDc and not d.tabs.ac[acSel[i]].valid):
+      return jsMissingTable
+  for i in 0 ..< ns:
+    let ci = sc[i]
+    if not d.pquantSet[ci]:
+      d.pquantSet[ci] = true
+      d.pquant[ci] = d.tabs.quant[d.comps[ci].tq]
+    for k in ss .. se:
+      d.coefAl[ci][k] = int8(al)
+  inc d.scans
+  d.started = true
+  let interleaved = ns > 1
+  let total = if interleaved: d.mcusX * d.mcusY else: d.comps[sc[0]].bw * d.comps[sc[0]].bh
+  var r = BitReader(pos: d.sosB)
+  var pred: array[4, int64]
+  var eobrun = 0
+  var saved: array[64, int16]
+  var rst = 0
+  var m = 0
+  result = jsOk
+  while m < total and result == jsOk:
+    if d.ri > 0 and m > 0 and m mod d.ri == 0:
+      case syncRestart(r, data, rst)
+      of rsOk:
+        rst = (rst + 1) and 7
+        pred = [0'i64, 0, 0, 0]
+        eobrun = 0
+      of rsEnded:
+        result = jsTruncated
+      of rsBad:
+        result = jsDamaged
+    if result == jsOk:
+      var good = true
+      var si = 0
+      while si < ns and good:
+        let ci = sc[si]
+        let hh = if interleaved: d.comps[ci].h else: 1
+        let vv = if interleaved: d.comps[ci].v else: 1
+        let gridW = d.comps[ci].stride div 8
+        for by in 0 ..< vv:
+          for bx in 0 ..< hh:
+            if good:
+              var X, Y: int
+              if interleaved:
+                X = (m mod d.mcusX) * hh + bx
+                Y = (m div d.mcusX) * vv + by
+              else:
+                X = m mod d.comps[ci].bw
+                Y = m div d.comps[ci].bw
+              let base = (Y * gridW + X) * 64
+              if X >= gridW or Y * 8 >= d.comps[ci].rows or base < 0 or
+                  base + 64 > d.coefs[ci].len:
+                good = false
+              elif isDc:
+                if ah == 0:
+                  good = decodeDcFirst(r, data, d.tabs.dc[dcSel[si]], al, pred[si],
+                    d.coefs[ci], base)
+                else:
+                  decodeDcRefine(r, data, al, d.coefs[ci], base)
+              else:
+                # a block that ends in damaged or missing data keeps what it held
+                for i in 0 ..< 64:
+                  saved[i] = d.coefs[ci][base + i]
+                if ah == 0:
+                  good = decodeAcFirst(r, data, d.tabs.ac[acSel[0]], ss, se, al, eobrun,
+                    d.coefs[ci], base)
+                else:
+                  good = decodeAcRefine(r, data, d.tabs.ac[acSel[0]], ss, se, al, eobrun,
+                    d.coefs[ci], base)
+                if not good or r.cnt < r.fake:
+                  good = false
+                  for i in 0 ..< 64:
+                    d.coefs[ci][base + i] = saved[i]
+        inc si
+      if r.cnt < r.fake:
+        result = if r.ended or r.code == 0xD9: jsTruncated else: jsDamaged
+      elif not good:
+        result = jsDamaged
+      elif isDc and ah == 0:
+        # a block counts once its DC is known
+        for si2 in 0 ..< ns:
+          let ci = sc[si2]
+          let hh = if interleaved: d.comps[ci].h else: 1
+          let vv = if interleaved: d.comps[ci].v else: 1
+          let gridW = d.comps[ci].stride div 8
+          for by in 0 ..< vv:
+            for bx in 0 ..< hh:
+              var X, Y: int
+              if interleaved:
+                X = (m mod d.mcusX) * hh + bx
+                Y = (m div d.mcusX) * vv + by
+              else:
+                X = m mod d.comps[ci].bw
+                Y = m div d.comps[ci].bw
+              d.done[ci][Y * gridW + X] = true
+    inc m
+  d.pos = min(r.pos, data.len)
+
+proc finishProgressive(d: var JpegDecoder) =
+  ## The inverse transform of every block whose DC is known, from the coefficient
+  ## store and the quantisation tables as the component's first scan used them.
+  const Lim = 1'i64 shl 16
+  var coef: array[64, int32]
+  for ci in 0 ..< d.ncomp:
+    let c = d.comps[ci]
+    let gw = c.stride div 8
+    if d.pquantSet[ci] and gw * (c.rows div 8) <= d.done[ci].len:
+      for by in 0 ..< min(c.bh, c.rows div 8):
+        for bx in 0 ..< min(c.bw, gw):
+          let base = (by * gw + bx) * 64
+          if d.done[ci][by * gw + bx] and base + 64 <= d.coefs[ci].len:
+            var acZero = true
+            for k in 0 ..< 64:
+              let v = int64(d.coefs[ci][base + k])
+              if v != 0:
+                coef[int(Zigzag[k])] = int32(clamp(v * int64(d.pquant[ci][k]), -Lim, Lim))
+                if k > 0:
+                  acZero = false
+            idct(coef, d.planes[ci], by * 8 * c.stride + bx * 8, c.stride, acZero)
 
 # ------------------------------------------------------------------ upsampling
 
@@ -1302,6 +1673,8 @@ proc pack(rows: array[4, seq[byte]]; nin: int; model: JpegColour; output: JpegOu
     {.pop.}
 
 proc allDone(d: JpegDecoder): bool =
+  if d.info.progressive:
+    return progressiveComplete(d)
   result = d.hasFrame
   for i in 0 ..< d.ncomp:
     for v in d.done[i]:
@@ -1522,6 +1895,18 @@ proc prepare(d: var JpegDecoder; dstLen: int): JpegStatus =
     for y in 0 ..< c.rows div 8:
       for x in 0 ..< gw:
         d.done[i][y * gw + x] = x >= c.bw or y >= c.bh
+  if d.info.progressive:
+    # the coefficient store: 16 bits per padded sample of every component (twice
+    # the planes' bytes), zeroed so that nothing of an earlier picture is in it
+    for i in 0 ..< d.ncomp:
+      let n = d.comps[i].stride * d.comps[i].rows
+      d.coefs[i].setLen(n)
+      for j in 0 ..< n:
+        d.coefs[i][j] = 0
+      for k in 0 ..< 64:
+        d.coefAl[i][k] = -1
+      d.pquantSet[i] = false
+    d.scans = 0
   result = jsOk
 
 proc reset(d: var JpegDecoder; tables: JpegTables; opts: JpegOptions) =
@@ -1571,13 +1956,15 @@ proc decodeImpl(d: var JpegDecoder; data: openArray[byte]; tables: JpegTables;
         status = prepare(d, dst.len)
         prepared = true
       if status == jsOk:
-        status = runScan(d, data)
+        status = if d.info.progressive: runProgScan(d, data) else: runScan(d, data)
       if status != jsOk or allDone(d):
         running = false
   result.info = d.info
   if d.hasFrame:
     result.mcusTotal = d.mcusX * d.mcusY
   if d.started:
+    if d.info.progressive:
+      finishProgressive(d)
     if status == jsOk and not allDone(d):
       status = jsTruncated
     result.mcus = emit(d, dst)
