@@ -6,20 +6,10 @@
 
 import std/[math, options, strutils]
 import parseSEG/common/diagnostics
-import ./join
-export join.SurveyUnit
+import ./[crsdef, surveyunit]
+export crsdef, surveyunit
 
 type
-  CrsDef* = object
-    ## A coordinate system as the project keeps it: the authority code is its
-    ## identity, the WKT a snapshot; a system with no code is `custom`.
-    code*: string ## such as "EPSG:2278"; "" for a custom system
-    wkt*: string
-    name*: string
-    custom*: bool
-    unit*: SurveyUnit
-    epsgVersion*: string ## the EPSG dataset version it was chosen under
-
   CrsLabel* = object
     ## A system as people read it.
     id*: string       ## "EPSG:2278"; "" when it has none or is custom
@@ -27,18 +17,6 @@ type
     unit*: SurveyUnit ## the unit of its first axis
     unitName*: string ## the library's name of that unit, kept where `unit` is not given
     geographic*: bool ## longitude and latitude in angles
-
-  CrsOrigin* = enum
-    ## Where a survey file's system comes from.
-    coHeader = "header"
-    coUser = "user"
-    coAssumed = "assumed"
-
-  SourceCrs* = object
-    ## The system a survey file's coordinates are in, and why it is believed.
-    def*: CrsDef
-    origin*: CrsOrigin
-    said*: string ## the header text it comes from
 
   MissingGrid* = object
     ## A grid file that is not in the grid folders.

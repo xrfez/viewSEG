@@ -153,8 +153,6 @@ import analysis, breakmodel, crsdef, edits, identity, join, nif, outputbinary, o
 const
   KindNames: array[JoinFileKind, string] = ["sps", "p1", "csv"]
   RoleNames: array[CsvRole, string] = ["column", "sources", "receivers"]
-  UnitNames: array[SurveyUnit, string] = ["notGiven", "metres", "feet", "usFeet", "degrees",
-    "arcSeconds", "dms"]
   DelimNames: array[Delimiter, string] = ["comma", "tab", "semicolon", "spaces"]
   ClockNames: array[TimeClock, string] = ["UTC", "GPS"]
   LengthNames: array[shotlog.LengthUnit, string] = ["metres", "feet"]
@@ -553,8 +551,8 @@ proc projectDocument*(d: ProjectDoc): string =
       w.close
     w.writeJoinOptions(d.options)
     w.open "units"
-    w.choice("survey", UnitNames[d.units.survey])
-    w.choice("file", UnitNames[d.units.file])
+    w.choice("survey", SurveyUnitWords[d.units.survey])
+    w.choice("file", SurveyUnitWords[d.units.file])
     w.value("surveyFromHeaders", d.units.surveyFromHeaders)
     w.value("fileFromHeaders", d.units.fileFromHeaders)
     w.close
@@ -886,8 +884,8 @@ proc importFiles(r: var Reading; n: NifNode; d: var ProjectDoc) =
 
 proc units(r: var Reading; n: NifNode; u: var JoinUnits) =
   for k in n.kids:
-    if k.isTree("survey"): r.choice(k, UnitNames, u.survey)
-    elif k.isTree("file"): r.choice(k, UnitNames, u.file)
+    if k.isTree("survey"): r.choice(k, SurveyUnitWords, u.survey)
+    elif k.isTree("file"): r.choice(k, SurveyUnitWords, u.file)
     elif k.isTree("surveyFromHeaders"): r.flag(k, u.surveyFromHeaders)
     elif k.isTree("fileFromHeaders"): r.flag(k, u.fileFromHeaders)
 
