@@ -276,9 +276,10 @@ func editNote*(p: Pick): string =
              else: traceIdText(int(p.keys.traceCode), p.keys.status != tsUnknown)
   for (edit, word) in [(teKilled, "killed"), (teReversed, "polarity reversed"),
       (teExcluded, "excluded from the plot's filters")]:
-    if edit in p.edits: result.add (if result.len > 0: ", " else: "") & word
+    if edit in p.edits and word notin p.ruleNote: result.add (if result.len > 0: ", " else: "") & word
   if p.filterNote.len > 0: result.add (if result.len > 0: ", " else: "") & p.filterNote
   if p.shiftNote.len > 0: result.add (if result.len > 0: ", " else: "") & p.shiftNote
+  if p.ruleNote.len > 0: result.add (if result.len > 0: ", " else: "") & p.ruleNote
 
 func cleaned*(fields: openArray[ReadoutField]): seq[ReadoutField] =
   ## `fields` in their order, each once.

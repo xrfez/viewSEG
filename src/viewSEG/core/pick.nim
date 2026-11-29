@@ -40,6 +40,7 @@ type
     edits*: set[TraceEdit] ## the trace's edits, as drawn: killed, reversed
     filterNote*: string ## its own filter, in words; "" for none
     shiftNote*: string ## its time shift, in words; "" for none
+    ruleNote*: string ## what a project rule holds for it, in words; "" for none
     joined*: set[JoinGroup] ## the groups of its keys a geometry join gave
     breaks*: string
       ## the first-break overlay's model time, pick time and their difference for

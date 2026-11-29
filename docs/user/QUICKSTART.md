@@ -989,7 +989,9 @@ every trace 180 degrees out of phase; the item is ticked while it is on, and cho
 again goes back. It reverses the data itself, before the gain, so the status bar's
 amplitude is the reversed one too, and every graph of the file follows it (a spectrum, a
 spectrogram, an envelope, a correlation, a vibrator signature, an f-k). A trace reversed
-on its own as well is as recorded, and a graph does not call it reversed. It is a file
+on its own as well is as recorded, and a graph does not call it reversed. A trace the
+project reverses from a record on (a project rule) combines with it in the same way, and the
+plot and the status bar say that a project rule reversed it. It is a file
 edit, remembered and undoable: every record of the file is reversed, it comes back with
 the file, and another file is shown as you left it.
 

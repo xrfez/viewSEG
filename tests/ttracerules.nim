@@ -9,7 +9,7 @@
 ## forgotten, refused when it does not fit), and the status words.
 ##
 ## Seen to fail: with the lookup taking `fromTime < time`, "the time itself is in"; with
-## `ruledEdits` not folding the kills in, "record 2's trace 97 is not blank"; with a rule's
+## `effectiveEdits` not folding the kills in, "record 2's trace 97 is not blank"; with a rule's
 ## filter replacing the file's own, "the file's own filter wins"; with `traceRules` left out of
 ## `projectDocument`, "the document writes the rules".
 
@@ -139,10 +139,10 @@ proc main*() =
     doAssert rules.put(rule(rkReversed, Second))
     doAssert rules.put(rule(rkExcluded, Second))
     let e = FileEdits()
-    let first = rules.ruledEdits(f, e, 0 .. 95)
+    let first = rules.effectiveEdits(f, e, 0 .. 95)
     doAssert first.killed.len == 0 and first.reversed.len == 0 and first.own.len == 0,
       "record 1 is before the rule"
-    let second = rules.ruledEdits(f, e, 96 .. 191)
+    let second = rules.effectiveEdits(f, e, 96 .. 191)
     doAssert second.killed == @[96] and second.reversed == @[96] and second.excluded == @[96]
     doAssert second.own.len == 1 and second.own[0].trace == 96 and
       second.own[0].filter.place == fpInstead, "excluded runs its filter instead"
@@ -157,11 +157,11 @@ proc main*() =
       fromTime: Second)
     rf.filter.spec.band = pbHighCut
     doAssert withFilter.put(rf)
-    let both = withFilter.ruledEdits(f, own, 96 .. 191)
+    let both = withFilter.effectiveEdits(f, own, 96 .. 191)
     doAssert both.killed == @[96, 97], "the file's kill stays beside the rule's"
     doAssert both.own.len == 1 and both.own[0].filter.spec.band == pbLowCut,
       "the file's own filter wins"
-    let alone = withFilter.ruledEdits(f, FileEdits(), 96 .. 191)
+    let alone = withFilter.effectiveEdits(f, FileEdits(), 96 .. 191)
     doAssert alone.own[0].filter.spec.band == pbHighCut and alone.own[0].filter.place ==
       fpInstead, "a rule's filter on a trace the file has none on (excluded: instead)"
     doAssert rules.ruleWords(f.traceKeys(96), proc (t: float64): string = "T").len == 3
@@ -209,12 +209,52 @@ proc main*() =
       doAssert st.settle(st.answered)
       t = st.tiles(0)[^1]
       doAssert t.rowOf(96).blank and t.rowOf(97).blank and not t.rowOf(98).blank
-      # a reversed rule on another component's station is not touched; ours reverses
       st.apply ruleCmd(rkKilled, Second, forget = true)
+      doAssert st.settle(st.answered)
+      let plain96 = st.tiles(0)[^1].rowOf(96)
+      let plain98 = st.tiles(0)[^1].rowOf(98)
+      doAssert not plain96.blank
+      func negated(v: seq[float32]): seq[float32] = v.mapIt(-it)
+      # another component of the same station is not touched by a reversed rule
+      var other = ruleCmd(rkReversed, Second)
+      other.ruleComponent = Comp + 1
+      st.apply other
+      doAssert st.settle(st.answered)
+      doAssert st.tiles(0)[^1].rowOf(96) == plain96, "another component was reversed"
       st.apply ruleCmd(rkReversed, Second)
       doAssert st.settle(st.answered)
       t = st.tiles(0)[^1]
-      doAssert not t.rowOf(96).blank
+      doAssert t.rowOf(96) == plain96.negated, "ours is not the negated row"
+      doAssert t.rowOf(98) == plain98, "a neighbour changed"
+      doAssert st.traceEdits(base + 96) == {teReversed} and
+        st.traceFileEdits(base + 96) == {} and st.gatherEdited(0)
+      doAssert "reversed from 2026-03-01 00:00:30 UTC on by a project rule" in
+        st.reverseLine(st.panel(MainPanel)), st.reverseLine(st.panel(MainPanel))
+      # the file's own reversal as well: reversed once, not twice
+      st.apply Command(kind: ckEdit, panel: MainPanel, edit: teReversed, edited: @[base + 96],
+        on: true)
+      doAssert st.settle(st.answered)
+      doAssert st.tiles(0)[^1].rowOf(96) == plain96.negated, "reversed by both is not once"
+      st.apply Command(kind: ckEdit, panel: MainPanel, edit: teReversed, edited: @[base + 96],
+        on: false)
+      doAssert st.settle(st.answered)
+      # a rule-excluded trace is left alone by the plot's filters, the others are filtered
+      st.apply ruleCmd(rkReversed, Second, forget = true)
+      doAssert st.settle(st.answered)
+      let passes = effectivePasses
+      st.apply Command(kind: ckProcessing, panel: MainPanel, processing: Processing(
+        band: pbBandPass, f1: 10, f2: 12, f3: 40, f4: 60))
+      doAssert st.settle(st.answered)
+      doAssert st.tiles(0)[^1].rowOf(98) != plain98, "the plot's filter changed nothing"
+      # (a new read of the same gather with nothing else changed: the same effective edits)
+      doAssert effectivePasses == passes, "a new read of the same gather made a pass"
+      st.apply ruleCmd(rkExcluded, Second)
+      doAssert st.settle(st.answered)
+      t = st.tiles(0)[^1]
+      doAssert t.rowOf(96) == plain96, "a rule-excluded trace was filtered"
+      doAssert t.rowOf(98) != plain98
+      doAssert st.traceEdits(base + 96) == {teExcluded}
+      st.apply ruleCmd(rkExcluded, Second, forget = true)
       # forgetting something that is not there is said
       st.apply ruleCmd(rkExcluded, Second, forget = true)
       doAssert st.said("no excluded rule of component 12 of receiver 1001/101")
@@ -224,6 +264,20 @@ proc main*() =
       st.apply bad
       doAssert st.project.doc.traceRules.len == n and st.said("a component is a number")
       st.shutdown()
+
+  block noRulesNoPass:
+    var st = initAppState()
+    st.apply Command(kind: ckShowFile, panel: MainPanel, path: Land)
+    doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+    let lay = st.panel(MainPanel).layout
+    st.apply Command(kind: ckView, panel: MainPanel, view: fitAll(lay, 640, 2 * lay.samples))
+    doAssert st.settle(st.answered)
+    let passes = effectivePasses
+    st.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
+    doAssert st.settle(st.answered and st.tiles(0)[^1].traces.len > 0 and
+      96 in st.tiles(0)[^1].traces)
+    doAssert effectivePasses == passes, "a project with no rules made a pass"
+    st.shutdown()
 
 when isMainModule:
   main()

@@ -92,7 +92,7 @@
 import std/[algorithm, math, options, os, strutils, tables]
 import imguin/cimgui
 from parseSEG import TraceKeys
-import ../../core/[components, editmarks, explain, geometry, openchoice, state, wiggle]
+import ../../core/[components, editmarks, explain, geometry, openchoice, state, tracerules, wiggle]
 import ../../gpu/[plotimage, textures]
 import ../../view/[areabands, breakbars, displayheader, maplayers, plotink, strip, theme, timeaxis,
   vendorfieldmenu]
@@ -1886,7 +1886,7 @@ func editCommand(st: AppState; p: Panel; under: int; edit: TraceEdit): Command =
   ## trace `under` (survey-wide; the selection when `under` is in it): given
   ## when `under` lacks it, taken away when `under` has it.
   Command(kind: ckEdit, panel: p.id, edit: edit, edited: st.selection.targets(under),
-    on: edit notin st.traceEdits(under))
+    on: edit notin st.traceFileEdits(under))
 
 func fftCommand(st: AppState; p: Panel; under: int): Command =
   ## An FFT window of what a trace operation acts on with the pointer over
@@ -1936,8 +1936,8 @@ proc drawTraceMenu(tp: var TracePanelUi; st: AppState; k: int; marks: var Marks;
   igSeparator()
   let under = tp.menuUnder
   let caps = p.caps
-  let has = st.traceEdits(under)
-  # Ticked while the trace under the pointer is reversed: a click puts it back.
+  let has = st.traceFileEdits(under) # (a project rule's edit is not undone from here)
+                                     # Ticked while the trace under the pointer is reversed: a click puts it back.
   if igMenuItem_Bool("Reverse polarity", "R", teReversed in has, under >= 0):
     res.commands.add editCommand(st, p, under, teReversed)
   marks.mark("plot.menu.reverse")
@@ -2180,7 +2180,8 @@ func holds(t: Tile; position: int): bool {.inline.} =
 proc drawEditRow(tp: var TracePanelUi; e: FileEdits; tiles: openArray[Tile]; view: Viewport;
     layout: PanelLayout; m: Turn; bands: HeaderBands; plotPos, plotSize: ImVec2_c; t: Theme;
     marks: var Marks; filePath, slotAPath, slotBPath: string; slotATrace, slotBTrace: int;
-    slotAOn, slotBOn: bool) =
+    slotAOn, slotBOn: bool; ruled: EffectiveEdits; ruleWords: proc (
+        t: float64): string {.nimcall.}) =
   ## The display header's band of edits, its last (a row under its other
   ## rows; a column next to the plot when time is across): over each edited
   ## trace in view, as the file's edits `e` are now, "K" (killed, in the
@@ -2223,6 +2224,15 @@ proc drawEditRow(tp: var TracePanelUi; e: FileEdits; tiles: openArray[Tile]; vie
         if tiles[j].holds(pos): newer = true
       let trace = tiles[k].traces[row]
       let has = if pos in vis and not newer: e.editsOf(trace) else: {}
+      var ruleSet: set[TraceEdit] # edits a project rule holds (not the file's: never "session")
+      var ruleNote = ""
+      if pos in vis and not newer:
+        let rm = ruled.markAt(trace)
+        if rm.isSome:
+          if rkReversed in rm.get.kinds: ruleSet.incl teReversed
+          if rkKilled in rm.get.kinds: ruleSet.incl teKilled
+          if rkExcluded in rm.get.kinds: ruleSet.incl teExcluded
+          ruleNote = rm.get.markWords(ruleWords).join("; ")
       let kept = if pos in vis and not newer: e.keptOf(trace) else: {}
       let (shownF, shownFilter) = if pos in vis and not newer: e.ownOf(trace)
                                   else: (false, OwnFilter())
@@ -2234,7 +2244,7 @@ proc drawEditRow(tp: var TracePanelUi; e: FileEdits; tiles: openArray[Tile]; vie
       if pos in vis and not newer and filePath.len > 0:
         if slotAOn and filePath == slotAPath and trace + 1 == slotATrace: badge.add "A"
         if slotBOn and filePath == slotBPath and trace + 1 == slotBTrace: badge.add "B"
-      if has != {} or kept != {} or shownF or keptF or shownShift != 0.0 or
+      if has != {} or ruleSet != {} or kept != {} or shownF or keptF or shownShift != 0.0 or
           keptMs != 0.0 or badge.len > 0:
         func letters(s: set[TraceEdit]; filtered, shifted: bool): string =
           (if teKilled in s: "K" else: "") & (if teReversed in s: "R" else: "") &
@@ -2245,11 +2255,11 @@ proc drawEditRow(tp: var TracePanelUi; e: FileEdits; tiles: openArray[Tile]; vie
         let hiddenShift = keptMs != 0.0 and shownShift == 0.0
         let starred = editStar(has, kept, shownF, keptF, shownFilter, keptFilter,
           shownShift, keptMs)
-        var text = letters(has, shownF, shownShift != 0.0)
+        var text = letters(has + ruleSet, shownF, shownShift != 0.0)
         if starred: text.add "*"
         if hidden != {} or (keptF and not shownF) or hiddenShift:
           text.add "(" & letters(hidden, keptF and not shownF, hiddenShift) & ")"
-        var colour = u32(t.roles[editColour(has, shownF, shownShift != 0.0)])
+        var colour = u32(t.roles[editColour(has + ruleSet, shownF, shownShift != 0.0)])
         if text.len == 0 and badge.len > 0:
           colour = u32(if 'A' in badge: t.roles[rlAccent] else: t.series[1])
         if badge.len > 0: text.add badge
@@ -2277,8 +2287,8 @@ proc drawEditRow(tp: var TracePanelUi; e: FileEdits; tiles: openArray[Tile]; vie
           lo: lo.along(ta) - pad, hi: hi.along(ta) + pad,
           cross0: if asBar: bs else: lo.along(bands.axis) - pad,
           cross1: if asBar: bs + bz else: hi.along(bands.axis) + pad,
-          edits: has, hasFilter: shownF, outline: asBar, filterNote: note,
-          shiftNote: shifted)
+          edits: has + ruleSet, hasFilter: shownF, outline: asBar, filterNote: note,
+          shiftNote: shifted, ruleNote: ruleNote)
         drawn.add (text, colour, lo, hi, asBar, has == {} or session == has,
           session != {} or (shownF and not keptF) or starred, hidden != {} or hiddenShift,
           shownF or keptF, shownShift != 0.0 or keptMs != 0.0)
@@ -2901,7 +2911,7 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
       let path = if source >= 0: st.sessions[source].path else: ""
       drawEditRow(tp, st.editsOf(k), tiles, view, p.layout, turn, bands, pos, size, t, marks,
         path, st.compareA.path, st.compareB.path, st.compareA.trace, st.compareB.trace,
-        st.compareA.filled, st.compareB.filled)
+        st.compareA.filled, st.compareB.filled, st.cachedEffective(k), utcWords)
     ImPlot_EndPlot()
     marks.markRect("plot.explain", pos, ImVec2_c(x: pos.x + size.x, y: pos.y + size.y))
     explainShow("plot.explain", marks, st.explainSeismic(k))

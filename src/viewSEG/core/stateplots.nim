@@ -476,7 +476,7 @@ proc askPlot(state: var AppState; w: int): bool =
     pw.shifts = shiftsOfTraces(edits, traces)
     pw.reversed = reversedOf(edits, traces)
     pw.allReversed = edits.allReversed
-    pw.ownKey = ownKeyOf(edits, traces)
+    pw.ownKey = ownKeyOf(edits, traces, state.rulesRevision)
   a.own = pw.own
   a.shifts = pw.shifts
   a.reversed = pw.reversed
@@ -486,7 +486,7 @@ proc askPlot(state: var AppState; w: int): bool =
   pw.asked = state.plotGen
   pw.waiting = true
   pw.killed = killed
-  pw.editsSeen = edits.revision
+  pw.editsSeen = state.editsStamp(edits)
   inc pw.asks
   inc pw.revision
   state.analysisReaderFor(s.path).ask a
@@ -1415,7 +1415,8 @@ proc followFilters(state: var AppState; w, k: int) =
   let e = state.editsAt(s.path)
   var killed = state.killedOf(i, e, fileTraces)
   killed.sort()
-  let ownMoved = e.revision != pw.editsSeen and ownKeyOf(e, fileTraces) != pw.ownKey
+  let ownMoved = state.editsStamp(e) != pw.editsSeen and
+    ownKeyOf(e, fileTraces, state.rulesRevision) != pw.ownKey
   let now = LiveKey(session: s.id, traces: fileTraces, processing: pr, killed: killed)
   let was = LiveKey(session: s.id, traces: fileTraces, processing: pw.processing,
     killed: pw.killed)
@@ -1424,8 +1425,8 @@ proc followFilters(state: var AppState; w, k: int) =
     pw.processing = pr
     if state.askPlot(w): pw.filters = filtersText(pr)
     else: pw.processing = kept
-  elif e.revision != pw.editsSeen:
-    pw.editsSeen = e.revision
+  elif state.editsStamp(e) != pw.editsSeen:
+    pw.editsSeen = state.editsStamp(e)
 
 proc repick(state: var AppState; w, k, i: int): bool =
   ## Chooses window `plots[w]`'s traces again from the plot (the selection,
@@ -1603,7 +1604,7 @@ proc followSpectrumFilters(state: var AppState; w, k: int) =
     killed = state.killedOf(i, state.editsAt(s.path), fileTraces)
     killed.sort()
     if revision != sw.editsSeen:
-      ownMoved = ownKeyOf(state.editsAt(s.path), fileTraces) != sw.ownKey
+      ownMoved = ownKeyOf(state.editsAt(s.path), fileTraces, state.rulesRevision) != sw.ownKey
   else:
     killed = sw.killed
   var timeMoved = false

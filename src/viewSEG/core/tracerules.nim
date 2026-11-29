@@ -24,7 +24,7 @@
 import std/[algorithm, math, options]
 import parseSEG
 import parseSEG/model/traceindex
-import edits, stationindex
+import edits, processing, stationindex
 
 const MaxTraceRules* = 10_000 ## entries a project keeps
 
@@ -49,11 +49,28 @@ type
     ## The project's rules, sorted by station, component, kind, then time.
     list: seq[TraceRule]
 
-  RuledEdits* = object
-    ## The lists a record's read request carries, with the rules folded in. Every list is
-    ## ascending by file trace index.
+  RuleMark* = object
+    ## A trace some rule holds an edit for, and since when (UTC POSIX seconds, per kind).
+    trace*: int
+    kinds*: set[RuleKind]
+    since*: array[RuleKind, float64]
+
+  EffectiveEdits* = object
+    ## What a read of a gather carries: the file's own edits with the rules' folded in. The
+    ## one answer to "what are these traces' effective edits"; the plot's request, the words
+    ## and the numbers read it. Every list is ascending by file trace index.
     reversed*, killed*, excluded*: seq[int]
     own*: seq[FilterEntry] ## as `plotFiltersIn` gives them
+    ruled*: seq[RuleMark] ## the traces a rule edits, with the kinds and the start times
+
+type EffectiveCache* = object
+  ## The `EffectiveEdits` last made for a panel and what they were made from.
+  valid*: bool
+  key*: array[7, int]
+  data*: EffectiveEdits
+
+var effectivePasses* {.threadvar.}: int
+  ## how many passes over a gather `effectiveEdits` has made on this thread (a test's hook)
 
 func finite(x: float64): bool {.inline.} =
   x == x and x != Inf and x != -Inf
@@ -169,20 +186,42 @@ func holdsFor*(rules: TraceRules; keys: TraceKeys; kind: RuleKind): bool =
   ## `holds` for the trace whose keys are `keys` (its receiver, component and time).
   rules.holds(ruleStation(keys), int(keys.component), kind, keys.time)
 
-proc ruleWords*(rules: TraceRules; keys: TraceKeys; utc: proc (t: float64): string {.nimcall.}):
-    seq[string] =
-  ## One sentence per edit a rule holds for the trace, for the status bar and the headers:
-  ## "killed from <time> on by a project rule", "polarity reversed from ...", "excluded from
-  ## the plot's filters from ...", "own filter from ...". `utc` writes a time in words.
+func ruleEntries(rules: TraceRules; keys: TraceKeys): array[RuleKind, Option[TraceRule]] =
+  ## The entry in force of each kind for the trace with `keys`, in one walk of the entries of
+  ## its station and component.
+  let key = rounded(ruleStation(keys))
+  if not usable(key) or not finite(keys.time): return
+  let comp = int(keys.component)
+  var i = slot(rules, key, comp, rkReversed, low(float64))
+  while i < rules.list.len and rules.list[i].station == key and rules.list[i].component == comp:
+    if rules.list[i].fromTime <= keys.time: result[rules.list[i].kind] = some(rules.list[i])
+    inc i
+
+func markOf*(rules: TraceRules; keys: TraceKeys): RuleMark =
+  ## The kinds a rule holds for the trace with `keys` (`trace` is left 0) and since when.
+  let en = rules.ruleEntries(keys)
   for kind in RuleKind:
-    let r = rules.inForce(ruleStation(keys), int(keys.component), kind, keys.time)
-    if r.isSome and r.get.on:
+    if en[kind].isSome and en[kind].get.on:
+      result.kinds.incl kind
+      result.since[kind] = en[kind].get.fromTime
+
+proc markWords*(m: RuleMark; utc: proc (t: float64): string {.nimcall.}): seq[string] =
+  ## One sentence per edit the rule mark `m` holds, for the status bar and the headers:
+  ## "killed from <time> on by a project rule", "polarity reversed from ...", "excluded from
+  ## the plot's filters from ...", "filtered by its own filter from ...". `utc` writes a time.
+  for kind in RuleKind:
+    if kind in m.kinds:
       let what = case kind
         of rkReversed: "polarity reversed"
         of rkKilled: "killed"
         of rkExcluded: "excluded from the plot's filters"
         of rkFilter: "filtered by its own filter"
-      result.add what & " from " & utc(r.get.fromTime) & " on by a project rule"
+      result.add what & " from " & utc(m.since[kind]) & " on by a project rule"
+
+proc ruleWords*(rules: TraceRules; keys: TraceKeys; utc: proc (t: float64): string {.nimcall.}):
+    seq[string] =
+  ## `markWords` of the rules that hold for the trace with `keys`.
+  rules.markOf(keys).markWords(utc)
 
 func sortedUnion*(a, b: openArray[int]): seq[int] =
   ## The values of `a` and `b` (both ascending), ascending, each once.
@@ -216,38 +255,84 @@ func killedIn*(rules: TraceRules; file: SeismicFile; e: FileEdits;
   if not rules.anyKill: return own
   sortedUnion(own, rules.ruleTraces(file, traces, rkKilled))
 
-func ruledEdits*(rules: TraceRules; file: SeismicFile; e: FileEdits;
-    traces: Slice[int]): RuledEdits =
-  ## What a read of `traces` carries: the file's own edits (`e`) with the rules' folded in,
-  ## OR for the three flags. Own filters are those `plotFiltersIn` gives; a rule's filter
-  ## is added on a trace the file keeps no filter on, and a trace a rule excludes runs its
-  ## filter instead of the plot's.
+func anyFilter*(rules: TraceRules): bool =
+  ## Whether an entry gives an own filter (a read then keeps whole traces).
+  for r in rules.list:
+    if r.kind == rkFilter and r.on: return true
+
+type FilterPatch = object
+  trace: int
+  setSpec, instead: bool
+  filter: OwnFilter
+
+proc effectiveEdits*(rules: TraceRules; file: SeismicFile; e: FileEdits;
+    traces: Slice[int]): EffectiveEdits =
+  ## The file's own edits (`e`) of `traces` with the rules' folded in: for the three flags
+  ## the file's OR the rule's (a trace reversed by both is reversed once; reverse-all of the
+  ## file then combines with it exactly as with a per-trace reversal of the file, both ways
+  ## being as recorded, so a rule's reversal is never silent and never doubled). Own filters
+  ## are those `plotFiltersIn` gives; a rule's filter is added on a trace the file keeps no
+  ## filter on (the file's own wins), and a trace a rule excludes runs its filter instead of
+  ## the plot's. With no entries, or a file without keys, nothing is walked. Otherwise one
+  ## pass over `traces`, and the lists are merged, not inserted into.
   result.reversed = e.listIn(teReversed, traces)
   result.killed = e.listIn(teKilled, traces)
   result.excluded = e.listIn(teExcluded, traces)
   result.own = e.plotFiltersIn(traces)
   if rules.len == 0 or not file.hasKeys: return
-  result.reversed = sortedUnion(result.reversed, rules.ruleTraces(file, traces, rkReversed))
-  result.killed = sortedUnion(result.killed, rules.ruleTraces(file, traces, rkKilled))
-  let ruleExcl = rules.ruleTraces(file, traces, rkExcluded)
-  result.excluded = sortedUnion(result.excluded, ruleExcl)
-  var filtered: seq[FilterEntry]
+  inc effectivePasses
+  var rr, rk, rx: seq[int]
+  var patches: seq[FilterPatch]
   for t in max(traces.a, 0) .. min(traces.b, file.len - 1):
     if isSeismic(file.index, t):
-      let k = file.traceKeys(t)
-      let r = rules.inForce(ruleStation(k), int(k.component), rkFilter, k.time)
-      if r.isSome and r.get.on and not e.hasFilter(t):
-        filtered.add FilterEntry(trace: t, filter: r.get.filter)
-  if filtered.len == 0 and ruleExcl.len == 0: return
-  var byTrace: seq[FilterEntry] = result.own
-  for f in filtered:
-    let at = byTrace.lowerBound(f, proc (a, b: FilterEntry): int = cmp(a.trace, b.trace))
-    if at < byTrace.len and byTrace[at].trace == f.trace:
-      byTrace[at].filter.spec = f.filter.spec # an excluded-only entry: runs instead
-    else: byTrace.insert(f, at)
-  for t in ruleExcl:
-    let probe = FilterEntry(trace: t)
-    let at = byTrace.lowerBound(probe, proc (a, b: FilterEntry): int = cmp(a.trace, b.trace))
-    if at < byTrace.len and byTrace[at].trace == t: byTrace[at].filter.place = fpInstead
-    else: byTrace.insert(FilterEntry(trace: t, filter: OwnFilter(place: fpInstead)), at)
-  result.own = byTrace
+      let keys = file.traceKeys(t)
+      var mark = rules.markOf(keys)
+      if mark.kinds != {}:
+        mark.trace = t
+        result.ruled.add mark
+        if rkReversed in mark.kinds: rr.add t
+        if rkKilled in mark.kinds: rk.add t
+        if rkExcluded in mark.kinds: rx.add t
+        let setSpec = rkFilter in mark.kinds and not e.hasFilter(t)
+        if setSpec or rkExcluded in mark.kinds:
+          var p = FilterPatch(trace: t, setSpec: setSpec, instead: rkExcluded in mark.kinds)
+          if setSpec:
+            p.filter = rules.inForce(ruleStation(keys), int(keys.component), rkFilter,
+              keys.time).get.filter
+          patches.add p
+  result.reversed = sortedUnion(result.reversed, rr)
+  result.killed = sortedUnion(result.killed, rk)
+  result.excluded = sortedUnion(result.excluded, rx)
+  if patches.len == 0: return
+  var merged = newSeqOfCap[FilterEntry](result.own.len + patches.len)
+  var i = 0
+  var j = 0
+  while i < result.own.len or j < patches.len:
+    if j >= patches.len or (i < result.own.len and result.own[i].trace < patches[j].trace):
+      merged.add result.own[i]
+      inc i
+    else:
+      let p = patches[j]
+      var entry = FilterEntry(trace: p.trace)
+      var existed = false
+      if i < result.own.len and result.own[i].trace == p.trace:
+        entry = result.own[i]
+        existed = true
+        inc i
+      if p.setSpec: # (an entry that existed is an exclusion's: it has no filter yet)
+        entry.filter.spec = p.filter.spec
+        if not existed: entry.filter.place = p.filter.place
+      if p.instead: entry.filter.place = fpInstead
+      merged.add entry
+      inc j
+  result.own = merged
+
+func markAt*(e: EffectiveEdits; trace: int): Option[RuleMark] =
+  ## The rule mark of file trace `trace`, when a rule edits it.
+  var lo = 0
+  var hi = e.ruled.high
+  while lo <= hi:
+    let mid = (lo + hi) shr 1
+    if e.ruled[mid].trace == trace: return some(e.ruled[mid])
+    elif e.ruled[mid].trace < trace: lo = mid + 1
+    else: hi = mid - 1
