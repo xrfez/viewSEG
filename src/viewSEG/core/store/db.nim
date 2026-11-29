@@ -14,10 +14,15 @@
 ## A read-only open never changes the main file, but beside a WAL database it may
 ## leave `-wal` and `-shm` side files, so it needs a folder that can take them.
 ##
+## Closing any descriptor of a file drops every POSIX lock the process holds on it,
+## SQLite's too: nothing else may open and close a database file while a connection
+## of this process is open on it. `open` reads the header only of a file this process
+## does not have open.
+##
 ## Failures are one catchable `StoreError` that carries SQLite's result code and
 ## message; a corrupt, locked or foreign file never raises a Defect.
 
-import std/[os, strutils]
+import std/[locks, os, strutils]
 import ./sqlite
 
 type
@@ -35,9 +40,13 @@ type
     ckText
     ckBlob
 
+  FileIdentity = tuple[device: DeviceId; file: FileId]
+
   Database* = object
     ## An open connection. Closed when it goes out of scope; cannot be copied.
     h: Sqlite3
+    id: FileIdentity ## of its main file, in `openFiles` when `held`
+    held: bool
 
   Statement* = object
     ## A prepared statement of one `Database`, finalised when it goes out of scope.
@@ -71,14 +80,67 @@ proc toCint(n: int; what: string): cint =
     raise storeError(0, what & ": " & $n & " bytes is more than SQLite takes")
   result = cint(n)
 
+# ------------------------------------------------ files open in this process ---
+
+const MaxOpenFiles = 256
+
+var
+  openLock: Lock
+  openFiles: array[MaxOpenFiles, tuple[id: FileIdentity; count: int]]
+    ## The main files of this process's connections (a count of 0 is a free slot),
+    ## under `openLock`. Closing any descriptor of a file drops every POSIX lock the
+    ## process holds on it, SQLite's too, so `open` reads the header of none of these.
+
+initLock(openLock)
+
+proc identityOf(path: string; id: var FileIdentity): bool =
+  ## The device and number of the file `path` leads to; false when there is none.
+  try:
+    id = getFileInfo(path).id
+    result = true
+  except OSError:
+    result = false
+
+proc isOpenHere(id: FileIdentity): bool =
+  ## Under `openLock`.
+  for e in openFiles:
+    if e.count > 0 and e.id == id:
+      return true
+  result = false
+
+proc remember(id: FileIdentity) =
+  ## Counts one more connection to the file `id`, under `openLock`.
+  var free = -1
+  for i, e in openFiles:
+    if e.count > 0 and e.id == id:
+      inc openFiles[i].count
+      return
+    if e.count == 0 and free < 0:
+      free = i
+  if free < 0:
+    raise storeError(0, "more than " & $MaxOpenFiles & " database files are open at once")
+  openFiles[free] = (id, 1)
+
+proc forget(id: FileIdentity) =
+  ## Counts one connection to the file `id` less.
+  withLock openLock:
+    var i = 0
+    while i < openFiles.len and not (openFiles[i].count > 0 and openFiles[i].id == id):
+      inc i
+    if i < openFiles.len:
+      dec openFiles[i].count
+
 # -------------------------------------------------------------- database ---
 
 proc `=destroy`*(x: Database) =
   if x.h != nil:
     discard sqlite3_close_v2(x.h) # a zombie until its statements are finalised
+  if x.held:
+    forget(x.id)
 
 proc `=wasMoved`*(x: var Database) =
   x.h = nil
+  x.held = false
 
 proc `=copy`*(dest: var Database; src: Database) {.error.}
 
@@ -108,6 +170,9 @@ proc close*(db: var Database) =
   if db.h != nil:
     discard sqlite3_close_v2(db.h)
     db.h = nil
+  if db.held:
+    forget(db.id)
+    db.held = false
 
 proc exec*(db: Database; sql: string) =
   ## Runs the statements of `sql` (no parameters, no rows wanted).
@@ -578,16 +643,27 @@ proc open*(path: string; appId: int32; migrations: openArray[string];
     if net.len > 0:
       raise storeError(0, "open " & path & ": the folder is on a network file system (" &
         net & "); the database needs a local disk")
-  try:
-    checkHeader(path, appId, migrations.len) # before SQLite ever sees the file
-  except StoreError as e:
-    raise storeError(e.code, "open " & path & ": " & e.msg)
   result = Database()
   let flags = (if mode == dmReadOnly: SQLITE_OPEN_READONLY
     else: SQLITE_OPEN_READWRITE or SQLITE_OPEN_CREATE) or SQLITE_OPEN_FULLMUTEX
   var h: Sqlite3 = nil
-  let rc = sqlite3_open_v2(path.cstring, addr h, flags, nil)
-  result.h = h # closed by the destructor if anything below raises
+  var rc = SQLITE_OK
+  withLock openLock:
+    # a file open here was judged when it was opened, and reading its header would
+    # drop the locks of its connections; one that is not is judged before SQLite
+    # sees it, and is counted before a statement takes a lock on it
+    var id: FileIdentity
+    if not (identityOf(path, id) and isOpenHere(id)):
+      try:
+        checkHeader(path, appId, migrations.len)
+      except StoreError as e:
+        raise storeError(e.code, "open " & path & ": " & e.msg)
+    rc = sqlite3_open_v2(path.cstring, addr h, flags, nil)
+    result.h = h # closed by the destructor if anything below raises
+    if rc == SQLITE_OK and identityOf(path, id):
+      remember(id)
+      result.id = id
+      result.held = true
   if rc != SQLITE_OK:
     fail(h, rc, "open " & path)
   discard sqlite3_busy_timeout(h, busyCint(busyMs))

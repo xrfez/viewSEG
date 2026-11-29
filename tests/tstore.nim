@@ -32,7 +32,9 @@
 ## file beside its -wal opened"; with every -journal judged to hold pages, the file
 ## left by a crash in `claim` is refused ("own_crash_windows: mid id"), and with none,
 ## "... an empty or missing file beside its -journal opened"; with `checkHeader`
-## taking id 0 or ignoring side files, "foreign_matrix: opened ..."; with
+## taking id 0 or ignoring side files, "foreign_matrix: opened ..."; with `open`
+## reading the header of a file this process has open, "locks_kept: a second open
+## dropped the locks"; with
 ## the id written after the write-ahead log is on, the header of a new file holds no
 ## id ("id_before_wal") and an older file of ours is refused as foreign
 ## (`migrate_from_older`); with the read-only check of `open` removed,
@@ -182,6 +184,21 @@ proc swapMain(a: SwapArg) {.thread.} =
     a.ready[].store(true)
   GC_fullCollect() # as in fifoMain
   a.done[].store(true)
+
+when defined(posix):
+  proc lockedHere(path: string): bool =
+    ## Whether this process holds a lock on the lock bytes of the database `path`
+    ## (from 1 GiB on): asked by a child, as POSIX tells only another process.
+    let pid = posix.fork()
+    if pid == 0:
+      let fd = posix.open(path.cstring, posix.O_RDWR)
+      var fl = posix.Tflock(l_type: cshort(posix.F_WRLCK), l_whence: cshort(posix.SEEK_SET),
+        l_start: posix.Off(0x4000_0000), l_len: posix.Off(512))
+      let rc = posix.fcntl(fd, posix.F_GETLK, addr fl)
+      posix.exitnow(if rc == 0 and fl.l_type != cshort(posix.F_UNLCK): 0 else: 1)
+    var status: cint = 0
+    doAssert posix.waitpid(pid, status, 0) == pid
+    result = posix.WIFEXITED(status) and posix.WEXITSTATUS(status) == 0
 
 proc leaveEarly(d: Database) =
   d.transaction:
@@ -819,6 +836,22 @@ proc main*() =
           doAssert late.count("t") == 300, "readers see what was committed"
           sawPartly = partly.load > 0
       doAssert sawPartly, "threads: no read overlapped the writer, nothing was tested"
+
+    block locks_kept:
+      when defined(posix):
+        # a second connection of this process to an open file keeps the first one's
+        # locks: reading the header would close a descriptor of the file and drop
+        # them, and another process could then take the file from under it
+        let path = dir / "locks.db"
+        let first = open(path, AppId, Steps)
+        first.exec "INSERT INTO t(id, n) VALUES (1, 1)"
+        doAssert lockedHere(path), "locks_kept: the first connection holds no lock"
+        block:
+          let second = open(path, AppId, Steps, dmReadOnly)
+          doAssert second.count("t") == 1
+          doAssert lockedHere(path), "locks_kept: a second open dropped the locks"
+        doAssert lockedHere(path), "locks_kept: closing the second dropped the locks"
+        doAssert first.count("t") == 1
 
     block busy_clamp:
       # a wait that does not fit a C int is clamped, not wrapped to 0 or a negative
