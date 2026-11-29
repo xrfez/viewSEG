@@ -6,15 +6,23 @@
 ## file and a file that is not SQLite refused without a byte changed, a writer and
 ## readers on connections of their own threads (readers never see half a
 ## transaction), the busy timeout, a backup that never overwrites, and the mount
-## table read for network file systems. That a `Database` cannot be copied is
-## `tests/reject/rstorecopy.nim`.
+## table read for network file systems. That a `Database` or a `Statement` cannot be
+## copied is `tests/reject/rstorecopy.nim` and `rstorestmtcopy.nim`.
 ##
 ## Seen to fail: with the rollback taken out of `transaction`, "rollback: the row
 ## of the failed transaction stayed"; with the newer-version check taken out of
 ## `read`, "newer: the newer database was opened"; with the application id not
 ## compared, "foreign: another program's file was opened"; with the busy timeout
 ## left at 0, "busy: the wait was not made"; with the empty case of `bindBlob`
-## removed, the empty blob is read from nothing (an index error).
+## removed, the empty blob is read from nothing (an index error); with the NULL
+## cases of `columnFloat` and `columnInt` taken out, "null: ..."; with the
+## current-row check of `column` taken out, "no_row: ..."; with `checkHeader` not
+## called, "foreign_hot: ..."; with the read-only check of `open` removed,
+## "write_protected: ..."; with foreign keys left on during migrations, the table
+## rebuild fails, and with `foreign_key_check` removed "fk: a migration left a
+## dangling row"; with `backupTo` removing its target unreserved, "backup: ..."; with
+## the mount comparison `>`, "network: the automount hid nfs4"; with the count of
+## partly filled reads removed from the readers, "threads: no read overlapped".
 
 import std/[atomics, math, os, strutils, times]
 import viewSEG/core/store/[db, sqlite]
@@ -69,25 +77,42 @@ proc count(d: Database; table: string): int =
 type
   ReaderArg = object
     path: string
-    ok: ptr Atomic[int]
+    reads: ptr Atomic[int]
     bad: ptr Atomic[int]
+    partly: ptr Atomic[int] ## reads that saw a table partly filled
+    started: ptr Atomic[int]
+    done: ptr Atomic[bool]
+
+const Batches = 30 # of 10 rows each
 
 proc readerMain(a: ReaderArg) {.thread.} =
-  ## Reads the row count over and over on a connection of its own.
+  ## Reads the row count over and over, on a connection of its own, until the
+  ## writer is done.
   try:
     let d = open(a.path, AppId, Steps, dmReadOnly)
+    discard a.started[].fetchAdd(1)
     var last = 0
-    for _ in 1 .. 300:
+    var finished = false
+    while not finished:
+      finished = a.done[].load # one more read after the writer's last commit
       let st = d.prepare("SELECT count(*) FROM t")
       if st.step():
         let n = int(st.columnInt(0))
         # whole batches only (10 rows a transaction), and never fewer than before
         if n mod 10 != 0 or n < last:
           discard a.bad[].fetchAdd(1)
+        if n > 0 and n < 10 * Batches:
+          discard a.partly[].fetchAdd(1)
         last = n
-      discard a.ok[].fetchAdd(1)
+      discard a.reads[].fetchAdd(1)
   except StoreError:
     discard a.bad[].fetchAdd(1)
+    discard a.started[].fetchAdd(1)
+
+proc leaveEarly(d: Database) =
+  d.transaction:
+    d.exec "INSERT INTO t(id, n) VALUES (10, 10)"
+    return
 
 proc main*() =
   let dir = tempFolder("main")
@@ -220,6 +245,17 @@ proc main*() =
       d.transaction: # the connection is usable and in no transaction
         d.exec "INSERT INTO t(id, n) VALUES (4, 4)"
       doAssert d.count("t") == 2
+      # leaving the body by return or break rolls back, as the doc says
+      d.leaveEarly()
+      doAssert d.count("t") == 2, "rollback: a return committed"
+      for _ in 1 .. 1:
+        d.transaction:
+          d.exec "INSERT INTO t(id, n) VALUES (11, 11)"
+          break
+      doAssert d.count("t") == 2, "rollback: a break committed"
+      d.transaction:
+        d.exec "INSERT INTO t(id, n) VALUES (12, 12)"
+      doAssert d.count("t") == 3
 
     block migrate_from_nothing:
       let path = dir / "m0.db"
@@ -405,26 +441,38 @@ proc main*() =
       doAssert again.count("u") == 0, "fk: the broken migration stayed"
 
     block threads:
-      let path = dir / "threads.db"
-      let w = open(path, AppId, Steps)
-      var ok, bad: Atomic[int]
-      var readers: array[4, Thread[ReaderArg]]
-      for r in readers.mitems:
-        createThread(r, readerMain, ReaderArg(path: path, ok: addr ok, bad: addr bad))
-      let ins = w.prepare("INSERT INTO t(id, n) VALUES (?1, 0)")
-      var id = 0
-      for _ in 1 .. 30: # batches of 10 rows
-        w.transaction:
-          for _ in 1 .. 10:
-            inc id
-            ins.reset()
-            ins.bindInt(1, id)
-            doAssert not ins.step()
-      joinThreads(readers)
-      doAssert bad.load == 0, "threads: a reader failed or saw half a transaction"
-      doAssert ok.load == 4 * 300
-      let late = open(path, AppId, Steps, dmReadOnly)
-      doAssert late.count("t") == 300, "readers see what was committed"
+      # the readers must overlap the writer: count the reads that saw the table
+      # partly filled and require some (a few tries, so a fast machine is not flaky)
+      var sawPartly = false
+      for attempt in 1 .. 5:
+        if not sawPartly:
+          let path = dir / ("threads" & $attempt & ".db")
+          let w = open(path, AppId, Steps)
+          var reads, bad, partly, started: Atomic[int]
+          var done: Atomic[bool]
+          var readers: array[4, Thread[ReaderArg]]
+          for r in readers.mitems:
+            createThread(r, readerMain, ReaderArg(path: path, reads: addr reads,
+              bad: addr bad, partly: addr partly, started: addr started, done: addr done))
+          while started.load < 4: # every reader is open before the writer starts
+            sleep(1)
+          let ins = w.prepare("INSERT INTO t(id, n) VALUES (?1, 0)")
+          var id = 0
+          for _ in 1 .. Batches:
+            w.transaction:
+              for _ in 1 .. 10:
+                inc id
+                ins.reset()
+                ins.bindInt(1, id)
+                doAssert not ins.step()
+          done.store(true)
+          joinThreads(readers)
+          doAssert bad.load == 0, "threads: a reader failed or saw half a transaction"
+          doAssert reads.load >= 4
+          let late = open(path, AppId, Steps, dmReadOnly)
+          doAssert late.count("t") == 300, "readers see what was committed"
+          sawPartly = partly.load > 0
+      doAssert sawPartly, "threads: no read overlapped the writer, nothing was tested"
 
     block busy_clamp:
       # a wait that does not fit a C int is clamped, not wrapped to 0 or a negative

@@ -311,7 +311,8 @@ proc rollbackQuietly*(db: Database) =
 template transaction*(db: Database; body: untyped) =
   ## `BEGIN IMMEDIATE`, `body`, `COMMIT`: the write lock is taken first, so a
   ## writer waits (the busy timeout) instead of failing half way. Any exception
-  ## rolls back and goes on. `db` is named three times: pass a name. No nesting.
+  ## rolls back and goes on, and so does leaving `body` by `return` or `break`: only
+  ## reaching its end commits. `db` is named three times: pass a name. No nesting.
   db.exec "BEGIN IMMEDIATE"
   var transactionDone = false
   try:
