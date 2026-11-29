@@ -468,6 +468,8 @@ proc main*() =
     doAssert not second.isDead(0), "the spare marked a live trace dead"
 
   block cutShortOnAView:
+    when defined(windows):
+      break cutShortOnAView # Windows refuses to cut a file that is mapped
     let cutPath = dir / "cut.sgy"
     writeRaw(cutPath, sweep)
     var cutFile = openSeismic(cutPath, keys = true)

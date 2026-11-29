@@ -411,6 +411,8 @@ proc main*() =
       doAssert fileExists(job / "survey" / "files" / "b.x")
       again.shutdown()
 
+  when defined(windows):
+    removeDirLinks(dir & "-project") # (Windows' removeDir refuses a link to a folder)
   removeDir(dir)
   removeDir(dir & "-project")
   echo "toneeach: ok"

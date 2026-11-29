@@ -711,11 +711,15 @@ proc main*() =
     let z = zeros(32)
     let p = dir / "relative.sgd"
     seismicFile(p, 1, @[(line: 5.0, point: 5.0, component: 1'u8, status: tsLive, samples: z)])
-    let rel = relativePath(p, getCurrentDir())
-    doAssert not rel.isAbsolute
+    # (relative to the file's own folder: on Windows another drive has no relative path)
+    let rel = p.extractFilename
     var forced = initTable[string, RecordingKind]()
     forced[p.normalizedPath] = rkReceiverSliced
-    let r = run(@[rel], none, forced = forced).sink.result
+    let here = getCurrentDir()
+    setCurrentDir(p.parentDir)
+    let r =
+      try: run(@[rel], none, forced = forced).sink.result
+      finally: setCurrentDir(here)
     doAssert r.sides.receivers == 1 and r.notChecked.len == 0, $r.sides
 
   block a_receiver_gather_is_counted_at_its_sources:
