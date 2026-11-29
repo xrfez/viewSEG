@@ -170,9 +170,14 @@ Land 2026/                  the project folder: this is what is opened
   deeper than 32 levels. It says so instead and keeps the project marked as not saved. A
   project keeps at most 10,000 station moves and 10,000 trace rules, 1,000 of them with a
   filter; a move or a rule past that is refused with a message at once. A move or a rule that
-  would make the document too large to save (4 MB; a move with the longest note takes about
-  400 bytes) is refused at once too, with "The project is too large to hold more station
-  moves (or trace rules): remove some first."
+  would make the document too large to save (4 MB; a move takes 200 to 950 bytes, a rule
+  140 to 1,000) is refused at once too, with "The project is too large to hold more station
+  moves (or trace rules): remove some first." The answer is the one the save would give for
+  the document with the entry added, from the writer's own count of bytes, nodes and
+  nesting, so it is neither too early nor too late; the save asks the same count. A
+  document of 1,000,000 nodes takes 100 to 140 ms and 100 to 200 MB to read, which is the most a
+  project, a layout or a settings file costs; the file memory's lists are bound by their
+  own 64 MB limit, so the node limit is what binds there.
   Absent means none, and a document with none is written as before.
 
   The pictures under the map are one node, `underlays`, after `surveycrs`, the top picture first:

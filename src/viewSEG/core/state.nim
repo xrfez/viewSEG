@@ -2030,8 +2030,7 @@ proc saveProject(state: var AppState; first = false; again = false) =
   ## read-only is never written.
   template p: untyped = state.project
   if p.dir.len > 0 and not p.readOnly and (p.docRev != p.savedRev or again):
-    let text = projectDocument(p.doc)
-    let why = projectDocumentProblem(text)
+    let (text, why) = projectDocumentChecked(p.doc)
     if why.len > 0:
       if p.refusedRev != p.docRev: state.log.add(sevError, "project", why)
       p.refusedRev = p.docRev
@@ -13437,13 +13436,10 @@ proc stationMove(state: var AppState; cmd: Command) =
     state.ignore(cmd, "at most " & $MaxStationMoves & " station moves are kept")
     return
   else:
-    let grows = moves.len
     moves.add StationMove(station: key, fromTime: whenFrom, x: cmd.moveX, y: cmd.moveY,
       elev: (if cmd.moveHasElev: some(cmd.moveElev) else: none(float64)),
       note: cleanNote(cmd.moveNote))
-    template held: untyped = state.project.doc.traceRules
-    if moves.len > grows and not state.project.doc.fitsDocument(moves.len, held.len,
-        held.filterCount):
+    if state.project.doc.breaksDocument(moves, state.project.doc.traceRules):
       state.ignore(cmd, "The project is too large to hold more station moves: remove some first.")
       return
   let keptIn =
@@ -13512,13 +13508,11 @@ proc traceRuleCommand(state: var AppState; cmd: Command) =
     let rule = TraceRule(station: key, component: cmd.ruleComponent, kind: cmd.ruleKind,
       filter: OwnFilter(spec: cmd.ruleProcessing, place: cmd.rulePlace), on: cmd.ruleOn,
       always: cmd.ruleAlways, fromTime: if cmd.ruleAlways: 0.0 else: cmd.ruleFrom)
-    let held = rules.len
     if not rules.put(rule):
       state.ignore(cmd, "at most " & $MaxTraceRules & " trace rules are kept, " &
         $MaxFilterRules & " of them with a filter")
       return
-    if rules.len > held and not state.project.doc.fitsDocument(
-        state.project.doc.stationMoves.len, rules.len, rules.filterCount):
+    if state.project.doc.breaksDocument(state.project.doc.stationMoves, rules):
       state.ignore(cmd, "The project is too large to hold more trace rules: remove some first.")
       return
   state.setTraceRules(rules)

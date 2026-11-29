@@ -62,12 +62,23 @@ type
     of nkInt: intVal*: int64
     of nkFloat: floatVal*: float64
 
+  NifLimit* = enum
+    ## The first bound of the reader a document is over.
+    nlNone
+    nlBytes ## `MaxNifBytes`
+    nlNodes ## `MaxNifNodes`
+    nlDepth ## `MaxNifDepth`
+
   NifWriter* = object
     ## Builds a document: `open`, the atoms, `close`. Nodes up to
-    ## `breakDepth` deep start on a line of their own, indented.
+    ## `breakDepth` deep start on a line of their own, indented. It counts what the reader
+    ## counts (`nodes`, `deepest`, `bytes`), so `exceeded` answers whether the reader would
+    ## refuse the document without reading it.
     text*: string
     depth: int
     breakDepth: int
+    nodeCount: int
+    deepestOpen: int
 
   Parser = object
     s: string
@@ -108,8 +119,33 @@ func nifFloat*(x: float64): string =
 func initNifWriter*(breakDepth = 2): NifWriter =
   ## A writer of a new document, with the NIF version directive and
   ## `(.vendor "viewSEG")` written.
-  result = NifWriter(breakDepth: breakDepth)
-  result.text.add "(.nif27)\n(.vendor \"viewSEG\")"
+  result = NifWriter(breakDepth: breakDepth, nodeCount: 3, deepestOpen: 1)
+  result.text.add "(.nif27)\n(.vendor \"viewSEG\")" # three nodes: both directives, the string
+
+func nodes*(w: NifWriter): int {.inline.} =
+  ## The nodes written so far, as the reader counts them (`MaxNifNodes`).
+  w.nodeCount
+
+func deepest*(w: NifWriter): int {.inline.} =
+  ## The deepest nesting written so far, as the reader counts it (`MaxNifDepth`).
+  w.deepestOpen
+
+func bytes*(w: NifWriter): int {.inline.} =
+  ## The size `finish` gives the document (`MaxNifBytes`).
+  w.text.len + 1
+
+func exceeded*(w: NifWriter; most = MaxNifBytes; nodes = MaxNifNodes): NifLimit =
+  ## A bound the reader (`parseNif` with `most` and `nodes`) would refuse the document for,
+  ## `nlNone` when it would read it: the size first, then the nesting, then the nodes.
+  if w.bytes > most: nlBytes
+  elif w.deepestOpen > MaxNifDepth: nlDepth
+  elif w.nodeCount > nodes: nlNodes
+  else: nlNone
+
+func opened(w: var NifWriter) {.inline.} =
+  inc w.nodeCount
+  inc w.depth
+  if w.depth > w.deepestOpen: w.deepestOpen = w.depth
 
 proc separate(w: var NifWriter) =
   if w.text.len > 0 and w.text[^1] notin {'(', '\n'}: w.text.add ' '
@@ -124,7 +160,7 @@ proc open*(w: var NifWriter; tag: string) =
     w.separate()
   w.text.add '('
   w.text.add tag
-  inc w.depth
+  w.opened
 
 proc close*(w: var NifWriter) =
   ## Ends the node opened last.
@@ -136,21 +172,25 @@ proc ident*(w: var NifWriter; s: string) =
   ## Writes the identifier `s` (`isNifIdent`).
   assert isNifIdent(s), "not a NIF identifier: " & s
   w.separate()
+  inc w.nodeCount
   w.text.add s
 
 proc add*(w: var NifWriter; s: string) =
   ## Writes the string `s`.
   w.separate()
+  inc w.nodeCount
   w.text.add nifString(s)
 
 proc add*(w: var NifWriter; i: int64) =
   ## Writes the integer `i`.
   w.separate()
+  inc w.nodeCount
   w.text.add $i
 
 proc add*(w: var NifWriter; x: float64) =
   ## Writes the finite float `x`.
   w.separate()
+  inc w.nodeCount
   w.text.add nifFloat(x)
 
 proc add*(w: var NifWriter; b: bool) =
@@ -170,11 +210,12 @@ proc add*(w: var NifWriter; n: NifNode) =
       else: w.separate()
       w.text.add '('
       w.text.add n.tag
-      inc w.depth
+      w.opened
     for k in n.kids: w.add k
     w.close
   of nkIdent:
     w.separate()
+    inc w.nodeCount
     w.text.add n.text
   of nkString: w.add n.text
   of nkInt: w.add n.intVal

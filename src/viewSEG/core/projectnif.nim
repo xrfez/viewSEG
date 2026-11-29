@@ -546,28 +546,40 @@ proc writeAuxMarks(w: var NifWriter; d: ProjectDoc) =
   for n in d.auxMarksLater: w.add n
   w.close
 
+func limitWords(limit: NifLimit; bytes: int): string =
+  ## The sentence for a document over `limit` of the reader's: "" for none.
+  result = ""
+  case limit
+  of nlNone: discard
+  of nlBytes:
+    result = "The project file would be larger than " & $(MaxNifBytes shr 20) &
+      " MB and could not be opened again: it is not saved (it is " & $bytes & " bytes). " &
+      "Remove some station moves or trace rules."
+  of nlNodes:
+    result = "The project has grown too large to save: it would hold more than " &
+      $MaxNifNodes & " items and could not be opened again. Remove some station moves " &
+      "or trace rules."
+  of nlDepth:
+    result = "The project document is nested deeper than " & $MaxNifDepth &
+      " levels and could not be opened again, so it is not saved."
+
 proc projectDocumentProblem*(text: string): string =
   ## Why the document `text` must not be saved: "" when it can be. The test is the reader's
-  ## own (`nifProblem`): a document it would refuse for its size, its nesting or its number of
-  ## nodes would be written and then could not be opened again.
+  ## own walk (`nifProblem`), whatever wrote the text; `projectDocumentChecked` gives the same
+  ## answer for a document it writes, from the writer's counts.
   result = ""
-  if text.len > MaxNifBytes:
-    result = "The project file would be larger than " & $(MaxNifBytes shr 20) &
-      " MB and could not be opened again: it is not saved (it is " & $text.len & " bytes). " &
-      "Remove some station moves or trace rules."
+  if text.len > MaxNifBytes: result = limitWords(nlBytes, text.len)
   else:
     let (why, nodes) = nifProblem(text, "the project")
     if why.len > 0:
-      if nodes > MaxNifNodes:
-        result = "The project has grown too large to save: it would hold more than " &
-          $MaxNifNodes & " items and could not be opened again. Remove some station moves " &
-          "or trace rules."
+      if nodes > MaxNifNodes: result = limitWords(nlNodes, text.len)
       else:
         result = "The project document could not be opened again, so it is not saved (" &
           why & ")."
 
-proc projectDocument*(d: ProjectDoc): string =
-  ## `d` as the project document (the module's documentation).
+proc writeProject(d: ProjectDoc; moves: StationMoves; rules: TraceRules): NifWriter =
+  ## The writer holding the project document of `d`, its station moves and trace rules being
+  ## `moves` and `rules`.
   var w = initNifWriter(breakDepth = 2)
   w.open "project"
   w.value("version", int64(ProjectVersion))
@@ -637,13 +649,13 @@ proc projectDocument*(d: ProjectDoc): string =
   for c in d.vibTops: w.value("vibTop", c)
   if d.hasVibProfile: w.writeVibProfile(d.vibProfile)
   if d.vibJobWeights.weightsSet: w.writeVibWeights(d.vibJobWeights)
-  if d.stationMoves.len > 0:
+  if moves.len > 0:
     w.open "stationMoves"
-    for m in d.stationMoves: w.writeMove m
+    for m in moves: w.writeMove m
     w.close
-  if d.traceRules.len > 0:
+  if rules.len > 0:
     w.open "traceRules"
-    for t in d.traceRules: w.writeRule t
+    for t in rules: w.writeRule t
     w.close
   if d.sensors.len > 0 or d.sensorsLater.len > 0: w.writeSensors d
   if d.lastFolder.len > 0: w.value("lastFolder", d.lastFolder)
@@ -670,37 +682,33 @@ proc projectDocument*(d: ProjectDoc): string =
   if d.lastShotMap.isSome: w.writeLastShotMap(d.lastShotMap.get)
   for n in d.later: w.add n
   w.close
-  w.finish
+  w
+
+proc projectDocument*(d: ProjectDoc): string =
+  ## `d` as the project document (the module's documentation).
+  writeProject(d, d.stationMoves, d.traceRules).finish
+
+proc projectDocumentChecked*(d: ProjectDoc): tuple[text, problem: string] =
+  ## `d` as the project document, and why it must not be saved ("" when it can be): the
+  ## writer's own counts (`exceeded`) say whether the reader would refuse it, with no second
+  ## walk over the text.
+  let w = writeProject(d, d.stationMoves, d.traceRules)
+  (w.finish, limitWords(w.exceeded, w.bytes))
+
+proc fitsDocument*(d: ProjectDoc; moves: StationMoves; rules: TraceRules): bool =
+  ## What the save would answer, exactly: whether the project document of `d`, with `moves`
+  ## and `rules` for its station moves and trace rules, can be saved. It writes the document
+  ## (the work the save does) and asks the writer's counts.
+  writeProject(d, moves, rules).exceeded == nlNone
+
+proc breaksDocument*(d: ProjectDoc; moves: StationMoves; rules: TraceRules): bool =
+  ## Whether putting `moves` and `rules` into `d` makes a document that saved no longer save:
+  ## the answer the commands that add a move or a rule ask, so the user is told at the click.
+  ## A document that did not save already is not made worse by this: the user must remove
+  ## something, and may replace or remove whatever helps.
+  not d.fitsDocument(moves, rules) and d.fitsDocument(d.stationMoves, d.traceRules)
 
 # ----------------------------------------------------------------- reading --
-
-const
-  MoveNodes* = 17
-  MoveBytes* = 400
-  RuleNodes* = 16
-  RuleBytes* = 130
-  FilterNodes* = 105
-  FilterBytes* = 730
-    ## The most a station move, a trace rule and a trace rule with a filter take of the
-    ## project document, measured (`tests/tprojectlimits.nim` checks them).
-  CheckedFrom = 500 ## fewer entries than this cannot make a document too large to save
-
-proc fitsDocument*(d: ProjectDoc; moves, rules, filters: int): bool =
-  ## Whether the project document would still be small enough to save (`projectDocumentProblem`)
-  ## with `moves` station moves, `rules` trace rules and `filters` of them with a filter, and
-  ## all else as `d` has it (its own moves and rules are not counted). An estimate from the
-  ## most each entry takes: it may refuse a document that would just have fitted, never the
-  ## other way; the save checks the text itself. For the add paths, so that the user is told
-  ## at the click.
-  if moves + rules < CheckedFrom: return true
-  var rest = d
-  rest.stationMoves = StationMoves()
-  rest.traceRules = TraceRules()
-  let text = projectDocument(rest)
-  let nodes = nifProblem(text, "the project").nodes
-  let plain = rules - filters
-  text.len + moves * MoveBytes + plain * RuleBytes + filters * FilterBytes <= MaxNifBytes and
-    nodes + moves * MoveNodes + plain * RuleNodes + filters * FilterNodes <= MaxNifNodes
 
 type Reading = object
   name: string

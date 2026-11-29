@@ -35,11 +35,10 @@ import edits, processing, stationindex
 const
   MaxTraceRules* = 10_000 ## entries a project keeps
   MaxFilterRules* = 1_000 ## of them, rules that carry a filter
-  # In the project document a rule is at most 16 nodes and 130 bytes, a rule with a filter at
-  # most 105 nodes and 730 bytes (eight notches): 9,000 * 16 + 1,000 * 105 = 249,000 nodes and
-  # 9,000 * 130 + 1,000 * 730 = 1.9 MB at the most, of the 1,000,000 nodes and 4 MB the
-  # reader takes. With 10,000 station moves (`MaxStationMoves`) and every other list full the
-  # document may pass 4 MB, which `fitsDocument` (core/projectnif) refuses at the add.
+  # In the project document a rule takes 16 nodes and about 140 bytes, a rule with a filter
+  # up to 105 nodes and 1,000 bytes. The document is held to 1,000,000 nodes and 4 MB, so with
+  # every list at its cap the size may bind first: `breaksDocument` (core/projectnif) refuses,
+  # exactly, a rule that would make the document too large to save.
 
 type
   RuleKind* = enum
