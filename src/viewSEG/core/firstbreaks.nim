@@ -379,21 +379,23 @@ func statusWords*(b: FirstBreaks): string =
 
 func ms(x: float64): string = formatFloat(x, ffDecimal, 1) & " ms"
 
-func displayShiftMs*(e: FileEdits; trace: int; dtMs: float64): float64 =
+func displayShiftMs*(e: FileEdits; trace: int; dtMs: float64; ruleKilled = false): float64 =
   ## The display-time move to add to a file-time pick so it sits where the plot draws the
   ## shifted samples. The stored pick stays file time. The move is `snappedShiftMs` (the
   ## milliseconds `applyStoredShift` applies: positive later, whole samples). 0 when the
-  ## trace is killed (the reader does not shift a failed row) or it has no shift.
-  if e.has(teKilled, trace): return 0.0
+  ## trace is killed (the reader does not shift a failed row; `ruleKilled`: a project rule
+  ## kills it) or it has no shift.
+  if ruleKilled or e.has(teKilled, trace): return 0.0
   snappedShiftMs(e.shiftOf(trace), dtMs)
 
-func readoutText*(b: FirstBreaks; trace: int; edits = FileEdits()): string =
+func readoutText*(b: FirstBreaks; trace: int; edits = FileEdits(); ruleKilled = false): string =
   ## The overlay's words for file trace `trace`, for the status bar. The model time is
   ## file time (`modelOf`). The pick time is display time: file time (`pickOf`) plus the
   ## edit shift the plot applies (`displayShiftMs`), so it matches the pick bar on the
   ## drawn trace. The difference is that display pick less the file-time model. "" when
   ## the record has no result for it, or the trace has neither time.
-  let (p, m) = (b.pickOf(trace) + displayShiftMs(edits, trace, b.dtMs), b.modelOf(trace))
+  let shift = displayShiftMs(edits, trace, b.dtMs, ruleKilled)
+  let (p, m) = (b.pickOf(trace) + shift, b.modelOf(trace))
   if not (known(p) or known(m)): return ""
   result = "first break: "
   if known(m): result.add "model " & ms(m) else: result.add "no model"

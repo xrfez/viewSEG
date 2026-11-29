@@ -338,9 +338,11 @@ proc drawTraceTable*(ui: var TableUi; st: AppState; fonts: Fonts; t: Theme; mark
         igTableSetBgColor(ImGui_TableBgTarget_RowBg1.cint, pointedBg, -1)
         if row < 400: marks.mark("table.pointed " & $row)
       discard igTableNextColumn()
-      let (hasF, filt) = if trace >= 0: st.ownAt(ses.path, trace) else: (false, OwnFilter())
-      let killed = trace >= 0 and st.hasEditAt(ses.path, trace, teKilled)
-      let reversed = trace >= 0 and st.hasEditAt(ses.path, trace, teReversed)
+      let (hasF, filt) = if trace >= 0: st.shownOwnAt(ses.path, trace) else: (false, OwnFilter())
+      # (the file's own edits and a project rule's)
+      let rowEdits = if id >= 0: st.traceEdits(id) else: {}
+      let killed = teKilled in rowEdits
+      let reversed = teReversed in rowEdits
       var number = if trace >= 0: $(trace + 1) else: ""
       if killed: number.add " K"
       if reversed: number.add " R"

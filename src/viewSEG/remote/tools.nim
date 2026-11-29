@@ -25,7 +25,7 @@
 import std/[algorithm, base64, json, math, monotimes, os, sets, strutils, tables, times]
 import parseSEG
 import ../core/[explain, firstbreaks, geometry, join, log, optiondocs, properties, shortcuts,
-  state, traceorder, treatas, units, versions]
+  state, traceorder, tracerules, treatas, units, versions]
 import protocol, schema
 
 const
@@ -528,9 +528,25 @@ proc panelJson(state: AppState; k: int; fe: Frontend; limit: int): JsonNode =
   if i >= 0:
     let e = state.editsOf(k)
     let all = 0 ..< state.sessions[i].len
-    result["killed"] = clipped(e.listIn(teKilled, all), limit)
-    result["reversedTraces"] = clipped(e.listIn(teReversed, all), limit)
-    result["excludedTraces"] = clipped(e.listIn(teExcluded, all), limit)
+    # the effective lists: the file's own, with the traces of the gather shown that a project
+    # rule edits (`ruleEdits` says which, and since when)
+    let eff = state.cachedEffective(k)
+    result["killed"] = clipped(sortedUnion(e.listIn(teKilled, all), eff.killed), limit)
+    result["reversedTraces"] = clipped(sortedUnion(e.listIn(teReversed, all), eff.reversed),
+      limit)
+    result["excludedTraces"] = clipped(sortedUnion(e.listIn(teExcluded, all), eff.excluded),
+      limit)
+    var ruled = newJArray()
+    for m in eff.ruled:
+      if ruled.len >= limit: break
+      var kinds = newJObject()
+      for kind in RuleKind:
+        if kind in m.kinds:
+          kinds[$kind] =
+            if kind in m.everywhere: %*{"always": true, "sinceWords": "in all records"}
+            else: %*{"since": m.since[kind], "sinceWords": utcWords(m.since[kind])}
+      ruled.add %*{"trace": m.trace, "kinds": kinds}
+    result["ruleEdits"] = ruled
     var own = newJArray()
     for f in e.filtersIn(all):
       if own.len >= limit: break

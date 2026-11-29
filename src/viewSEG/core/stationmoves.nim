@@ -142,10 +142,13 @@ proc add*(moves: var StationMoves; move: StationMove) =
   ## same `fromTime` replaces the move already there. Line and point are
   ## stored as `stationKey` rounds them. A station whose line or point is
   ## not a finite number, whose x or y is not, or whose elevation is given
-  ## and not finite, is not added. A `fromTime` that is not finite is stored
-  ## as none.
+  ## and not finite, is not added; nor is one whose `fromTime` is a number
+  ## further than `MaxKeptTime` from 1970. A `fromTime` that is not finite is
+  ## stored as none.
   let key = stationKey(move.station.line, move.station.point, move.station.index)
   if not finite(key.line) or not finite(key.point): return
+  if move.fromTime.isSome and finite(move.fromTime.get) and not keptTime(move.fromTime.get):
+    return
   if not finite(move.x) or not finite(move.y): return
   if move.elev.isSome and not finite(move.elev.get): return
   var stored = move

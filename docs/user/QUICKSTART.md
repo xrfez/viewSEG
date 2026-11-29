@@ -667,6 +667,13 @@ header keys; the notes say so. A file the batch opens itself
 takes the project's survey join and station moves, for its own traces, as an open file
 does, and the notes say so; a file the survey does not cover is written with its own
 positions, and the notes say that.
+The project's trace rules (a receiver's component killed, reversed, filtered or excluded
+from a record on or in all records) are written as the plot shows them, matched on the stations the survey
+join gives even when the file's own positions are written. While rules the boxes write are
+kept, a line under the boxes says how many of each kind there are (for example "Project
+rules apply to the files written: 1 kill and 2 reversal
+rules; the summary counts the traces they change."); each file's notes count the traces
+killed, reversed, filtered or left out of the plot's filters by a project rule.
 Display-only gain is not written.
 A SEG-D file is sorted within each record. A file already open is written as it stands,
 including edits not yet saved. A signature file that is not open is decoded and
@@ -990,7 +997,9 @@ every trace 180 degrees out of phase; the item is ticked while it is on, and cho
 again goes back. It reverses the data itself, before the gain, so the status bar's
 amplitude is the reversed one too, and every graph of the file follows it (a spectrum, a
 spectrogram, an envelope, a correlation, a vibrator signature, an f-k). A trace reversed
-on its own as well is as recorded, and a graph does not call it reversed. It is a file
+on its own as well is as recorded, and a graph does not call it reversed. A trace the
+project reverses from a record on (a project rule) combines with it in the same way, and the
+plot and the status bar say that a project rule reversed it. It is a file
 edit, remembered and undoable: every record of the file is reversed, it comes back with
 the file, and another file is shown as you left it.
 

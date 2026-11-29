@@ -158,7 +158,7 @@ type
     boxes: seq[tuple[name: string; corners: array[4, Vec2]]]
       ## the template boxes drawn last frame, ImGui's coordinates (for tests)
     marksFor: tuple[shots, survey: int; on: bool; hidden: seq[MapLayerKey];
-      groups: set[MapGroup]; filters: set[MapFilter]; qc, breaks, spreads, edits: int;
+      groups: set[MapGroup]; filters: set[MapFilter]; qc, breaks, spreads, edits, rules: int;
       gather: GatherRef]
       ## what the marked points were found from
     hits: array[MapFilter, FilterHits]
@@ -1392,7 +1392,8 @@ proc followMarks(mu: var MapUi; st: AppState) =
   let edits = if k >= 0: st.editsOf(k).revision else: 0
   let now = (st.shots.revision, st.survey.revision, on, st.map.hidden,
     st.settings.map.hiddenGroups, st.settings.map.filters, st.recordQc.revision,
-    st.breakFilterRevision, st.spreads.revision, edits, st.selection.activeGather)
+    st.breakFilterRevision, st.spreads.revision, edits, st.rulesRevision,
+    st.selection.activeGather)
   if now == mu.marksFor and mu.marksRev > 0: return
   mu.marksFor = now
   mu.marked.setLen 1

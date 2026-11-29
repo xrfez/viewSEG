@@ -93,13 +93,13 @@ import std/[algorithm, math, options, os, strutils, tables]
 import imguin/cimgui
 from parseSEG import TraceKeys, kind
 import ../../core/[components, editmarks, explain, geometry, openchoice, receivergather, state,
-  wiggle]
+  tracerules, wiggle]
 import ../../gpu/[plotimage, textures]
 import ../../view/[areabands, breakbars, displayheader, maplayers, plotink, strip, theme, timeaxis,
   vendorfieldmenu]
 from windows import awAux, beginClosable
 import auxmarkmenu, stationmovemenu, breakdraw, chrome, dpi, explainmenu, fittext, focus, fonts,
-    icons, menus, plotbars, plotfilters, plotgain, plotsort,
+    icons, menus, rulemenu, plotbars, plotfilters, plotgain, plotsort,
   shortcutkeys,
   plotviews, references, style,
   symbols
@@ -1887,7 +1887,7 @@ func editCommand(st: AppState; p: Panel; under: int; edit: TraceEdit): Command =
   ## trace `under` (survey-wide; the selection when `under` is in it): given
   ## when `under` lacks it, taken away when `under` has it.
   Command(kind: ckEdit, panel: p.id, edit: edit, edited: st.selection.targets(under),
-    on: edit notin st.traceEdits(under))
+    on: edit notin st.traceFileEdits(under))
 
 func fftCommand(st: AppState; p: Panel; under: int): Command =
   ## An FFT window of what a trace operation acts on with the pointer over
@@ -1941,41 +1941,45 @@ proc drawTraceMenu(tp: var TracePanelUi; st: AppState; k: int; marks: var Marks;
   igSeparator()
   let under = tp.menuUnder
   let caps = p.caps
-  let has = st.traceEdits(under)
-  # Ticked while the trace under the pointer is reversed: a click puts it back.
-  if igMenuItem_Bool("Reverse polarity", "R", teReversed in has, under >= 0):
+  # The file's own edits: what a click gives or takes away. A project rule's edit is not
+  # undone from the row; its submenu does that.
+  let has = st.traceFileEdits(under)
+  let keys = tp.menuKeys
+  let busy = tp.menuBusy
+  if st.ruleRow(under, keys, busy, rkReversed, "Reverse polarity", "R", "plot.menu.reverse",
+      "Reverse this trace's polarity (R). A tick means it is reversed; a click puts it back.",
+      teReversed in has, under >= 0, none(OwnFilter), marks, res.commands):
     res.commands.add editCommand(st, p, under, teReversed)
-  marks.mark("plot.menu.reverse")
-  tip("Reverse this trace's polarity (R). A tick means it is reversed; a click puts it back.")
-  if igMenuItem_Bool((if teKilled in has: "Restore" else: "Kill").cstring, "K", false,
-      under >= 0):
+  let killWord = if teKilled in has: "Restore" else: "Kill"
+  let killTip = if teKilled in has: "Restore this killed trace (K)"
+                else: "Kill this trace: leave it out of the plot and the processing (K)"
+  if st.ruleRow(under, keys, busy, rkKilled, killWord, "K", "plot.menu.kill", killTip, false,
+      under >= 0, none(OwnFilter), marks, res.commands):
     res.commands.add editCommand(st, p, under, teKilled)
-  marks.mark("plot.menu.kill")
-  tip(if teKilled in has: "Restore this killed trace (K)"
-      else: "Kill this trace: leave it out of the plot and the processing (K)")
   let targets = if under >= 0: st.selection.targets(under) else: @[]
   if caps.menuFilters:
     # Ticked while the trace under the pointer is excluded from the plot's filters.
-    if igMenuItem_Bool("Exclude from plot filters", "E", teExcluded in has, under >= 0):
+    if st.ruleRow(under, keys, busy, rkExcluded, "Exclude from plot filters", "E",
+        "plot.menu.exclude", "Never filter this trace with the plot's filters (E), the Aux " &
+        "traces too option included. A tick means it is excluded; a click puts it back. A " &
+        "filter of its own (Filter this trace...) still runs.", teExcluded in has,
+        under >= 0, none(OwnFilter), marks, res.commands):
       res.commands.add editCommand(st, p, under, teExcluded)
-    marks.mark("plot.menu.exclude")
-    tip("Never filter this trace with the plot's filters (E), the Aux traces too option " &
-      "included. A tick means it is excluded; a click puts it back. A filter of its own " &
-      "(Filter this trace...) still runs.")
   let filterMany = targets.len > 1
   let filterItem = if filterMany: "Filter " & $targets.len & " selected traces..."
                    else: "Filter this trace..."
   if caps.menuFilters:
-    if igMenuItem_Bool((IconFilter & "  " & filterItem).cstring, nil, false, under >= 0):
+    if st.ruleRow(under, keys, busy, rkFilter, IconFilter & "  " & filterItem, "",
+        "plot.menu.filter", "Give this trace its own frequency filter, after the plot's " &
+        "filters or instead of them", false, under >= 0, st.ownOnTrace(under), marks,
+        res.commands):
       tp.ownAsk = true
       tp.ownTraces = targets
       tp.ownPos = igGetIO_Nil().MousePos
       let start = st.startingFilter(targets)
       tp.ownDraft = start.filter
       tp.ownMixed = start.mixed
-    marks.mark("plot.menu.filter")
     marks.mark("plot.menu.filter.item " & filterItem)
-    tip("Give this trace its own frequency filter, after the plot's filters or instead of them")
   let seismic = if under >= 0: st.seismicIds(targets) else: @[]
   let onSeismic = under >= 0 and under in seismic
   if caps.menuFilters and onSeismic:
@@ -2185,7 +2189,8 @@ func holds(t: Tile; position: int): bool {.inline.} =
 proc drawEditRow(tp: var TracePanelUi; e: FileEdits; tiles: openArray[Tile]; view: Viewport;
     layout: PanelLayout; m: Turn; bands: HeaderBands; plotPos, plotSize: ImVec2_c; t: Theme;
     marks: var Marks; filePath, slotAPath, slotBPath: string; slotATrace, slotBTrace: int;
-    slotAOn, slotBOn: bool) =
+    slotAOn, slotBOn: bool; ruled: EffectiveEdits; ruleWords: proc (
+        t: float64): string {.nimcall.}) =
   ## The display header's band of edits, its last (a row under its other
   ## rows; a column next to the plot when time is across): over each edited
   ## trace in view, as the file's edits `e` are now, "K" (killed, in the
@@ -2228,6 +2233,17 @@ proc drawEditRow(tp: var TracePanelUi; e: FileEdits; tiles: openArray[Tile]; vie
         if tiles[j].holds(pos): newer = true
       let trace = tiles[k].traces[row]
       let has = if pos in vis and not newer: e.editsOf(trace) else: {}
+      var ruleSet: set[TraceEdit] # edits a project rule holds (not the file's: never "session")
+      var ruleNote = ""
+      var ruleFilter = false # a project rule gives it a filter of its own
+      if pos in vis and not newer:
+        let rm = ruled.markAt(trace)
+        if rm.isSome:
+          ruleFilter = rkFilter in rm.get.kinds
+          if rkReversed in rm.get.kinds: ruleSet.incl teReversed
+          if rkKilled in rm.get.kinds: ruleSet.incl teKilled
+          if rkExcluded in rm.get.kinds: ruleSet.incl teExcluded
+          ruleNote = rm.get.markWords(ruleWords).join("; ")
       let kept = if pos in vis and not newer: e.keptOf(trace) else: {}
       let (shownF, shownFilter) = if pos in vis and not newer: e.ownOf(trace)
                                   else: (false, OwnFilter())
@@ -2239,7 +2255,8 @@ proc drawEditRow(tp: var TracePanelUi; e: FileEdits; tiles: openArray[Tile]; vie
       if pos in vis and not newer and filePath.len > 0:
         if slotAOn and filePath == slotAPath and trace + 1 == slotATrace: badge.add "A"
         if slotBOn and filePath == slotBPath and trace + 1 == slotBTrace: badge.add "B"
-      if has != {} or kept != {} or shownF or keptF or shownShift != 0.0 or
+      if has != {} or ruleSet != {} or ruleFilter or kept != {} or shownF or keptF or
+          shownShift != 0.0 or
           keptMs != 0.0 or badge.len > 0:
         func letters(s: set[TraceEdit]; filtered, shifted: bool): string =
           (if teKilled in s: "K" else: "") & (if teReversed in s: "R" else: "") &
@@ -2250,11 +2267,11 @@ proc drawEditRow(tp: var TracePanelUi; e: FileEdits; tiles: openArray[Tile]; vie
         let hiddenShift = keptMs != 0.0 and shownShift == 0.0
         let starred = editStar(has, kept, shownF, keptF, shownFilter, keptFilter,
           shownShift, keptMs)
-        var text = letters(has, shownF, shownShift != 0.0)
+        var text = letters(has + ruleSet, shownF or ruleFilter, shownShift != 0.0)
         if starred: text.add "*"
         if hidden != {} or (keptF and not shownF) or hiddenShift:
           text.add "(" & letters(hidden, keptF and not shownF, hiddenShift) & ")"
-        var colour = u32(t.roles[editColour(has, shownF, shownShift != 0.0)])
+        var colour = u32(t.roles[editColour(has + ruleSet, shownF, shownShift != 0.0)])
         if text.len == 0 and badge.len > 0:
           colour = u32(if 'A' in badge: t.roles[rlAccent] else: t.series[1])
         if badge.len > 0: text.add badge
@@ -2282,8 +2299,8 @@ proc drawEditRow(tp: var TracePanelUi; e: FileEdits; tiles: openArray[Tile]; vie
           lo: lo.along(ta) - pad, hi: hi.along(ta) + pad,
           cross0: if asBar: bs else: lo.along(bands.axis) - pad,
           cross1: if asBar: bs + bz else: hi.along(bands.axis) + pad,
-          edits: has, hasFilter: shownF, outline: asBar, filterNote: note,
-          shiftNote: shifted)
+          edits: has + ruleSet, hasFilter: shownF, outline: asBar, filterNote: note,
+          shiftNote: shifted, ruleNote: ruleNote)
         drawn.add (text, colour, lo, hi, asBar, has == {} or session == has,
           session != {} or (shownF and not keptF) or starred, hidden != {} or hiddenShift,
           shownF or keptF, shownShift != 0.0 or keptMs != 0.0)
@@ -2372,10 +2389,19 @@ proc openMarkMenu(tp: var TracePanelUi; st: AppState; k, base: int; hit: MarkHit
   selected.setLen n
   for t in wanted:
     let (has, _) = st.ownAt(path, t)
-    rows.add TraceEditView(trace: t, edits: st.traceEdits(base + t), hasFilter: has,
+    # the file's own edits only: a project rule's is ended from the trace's menu, so no
+    # removal is offered for it here
+    rows.add TraceEditView(trace: t, edits: st.traceFileEdits(base + t), hasFilter: has,
       hasShift: st.editsOf(k).hasShift(t))
   let entries = markEntries(hit, rows, selected)
-  if entries.len == 0: return
+  var ruleLines: seq[string]
+  let ruled = st.cachedEffective(k)
+  for t in hit.traces:
+    let m = ruled.markAt(t)
+    if m.isSome:
+      for line in m.get.markWords(utcWords):
+        if line notin ruleLines and ruleLines.len < 4: ruleLines.add line
+  if entries.len == 0 and ruleLines.len == 0: return
   tp.markAsk = true
   tp.markMouse = mouse
   tp.markTitle = markTitle(hit)
@@ -2384,6 +2410,9 @@ proc openMarkMenu(tp: var TracePanelUi; st: AppState; k, base: int; hit: MarkHit
     var ids = newSeq[int](e.traces.len)
     for k, t in e.traces: ids[k] = base + t
     tp.markChoices.add MarkChoice(text: entryText(e, hit.shared), item: e.item, traces: ids)
+  for line in ruleLines: # a note, not an action: no traces, so the row is greyed out
+    tp.markChoices.add MarkChoice(text: line.capitalizeAscii,
+      item: miRemoveAll, traces: @[])
 
 proc drawMarkMenu(tp: var TracePanelUi; st: AppState; k: int; marks: var Marks;
     res: var PanelOutput) =
@@ -2900,13 +2929,14 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
       if layer.display.firstBreaks and bi >= 0 and not derived:
         let g = breakGeometry(st.shownBreaks(k), p.shown, p.layout, view, turn,
           Rect(pos: vec2(pos.x, pos.y), size: vec2(size.x, size.y)), layer.display.breakSize,
-          max(1'f32, igGetFontSize() / 15), layer.display.breakShowWeak, st.editsOf(k))
+          max(1'f32, igGetFontSize() / 15), layer.display.breakShowWeak, st.editsOf(k),
+          st.cachedEffective(k).killed)
         drawBreakMarks(g, ink, layer.display, marks)
     if edited:
       let path = if source >= 0: st.sessions[source].path else: ""
       drawEditRow(tp, st.editsOf(k), tiles, view, p.layout, turn, bands, pos, size, t, marks,
         path, st.compareA.path, st.compareB.path, st.compareA.trace, st.compareB.trace,
-        st.compareA.filled, st.compareB.filled)
+        st.compareA.filled, st.compareB.filled, st.cachedEffective(k), utcWords)
     ImPlot_EndPlot()
     marks.markRect("plot.explain", pos, ImVec2_c(x: pos.x + size.x, y: pos.y + size.y))
     explainShow("plot.explain", marks, st.explainSeismic(k))
@@ -2993,7 +3023,8 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
       if layer.display.firstBreaks and res.pick.found and res.pick.trace >= 0:
         let bi = st.breaksIndex(k)
         if bi >= 0:
-          res.pick.breaks = st.shownBreaks(k).readoutText(res.pick.trace, st.editsOf(k))
+          res.pick.breaks = st.shownBreaks(k).readoutText(res.pick.trace, st.editsOf(k),
+            st.cachedEffective(k).killed.binarySearch(res.pick.trace) >= 0)
       if st.settings.cursorLine and res.pick.inside:
         tp.drawCursorLine(mouse, pos, size, turn, res.pick.at.tMs, p.layout.dtMs, ink, t, marks)
         if res.pick.found and res.pick.position >= 0:

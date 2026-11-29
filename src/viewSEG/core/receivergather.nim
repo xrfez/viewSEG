@@ -59,7 +59,7 @@ import parseSEG
 import parseSEG/model/traceindex # (`mindex`: the keys of the new file are set below)
 import processSEG/core/rows
 import components, filejobs, filesystem, inbox, itempool, jobs, join, session, stationmoves, survey,
-  surveyjobs, threads
+  surveyjobs, threads, tracerules
 
 const
   KeysChunk = 65_536 ## traces whose keys are read at a time
@@ -100,6 +100,7 @@ type
     stations*: array[PointRole, GatherStations]
     options*: JoinOptions
     moves*: StationMoves
+    rules*: TraceRules ## the project's trace rules (plain data): a rule's kill leaves a trace out
     cacheDir*: string
     surveyNotLoaded*: bool ## the project has a survey that is not loaded (said in the result)
     maxTraces, maxBytes, budget: int ## the limits, as `gatherWork` found them
@@ -314,7 +315,8 @@ proc readStation(it: ItemContext; a: ptr GatherItems; k: int): GatherPart {.nimc
               let own = sensorOf(file[].kind, key)
               if component != AnyComponent and not sensorsMatch(own, ask.sensor):
                 unmatched.note(own, ask.sensor)
-              elif ask.files[k].kills.binarySearch(t + j) >= 0: inc result.killed
+              elif ask.files[k].kills.binarySearch(t + j) >= 0 or
+                  ask.rules.holdsFor(key, rkKilled): inc result.killed
               else:
                 at.add t + j
                 result.traces.add GatherTrace(keys: key,

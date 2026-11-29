@@ -45,7 +45,7 @@ import parseSEG
 import parseSEG/model/traceindex
 import processSEG
 import cutfile, correlateview, edits, filesystem, jobs, processing, references, session, threads,
-  traceids
+  traceids, tracerules
 
 const
   BlockTraces = 64
@@ -813,11 +813,11 @@ proc loadSweep*(file: ptr SeismicFile; path: string; load: CorrelateLoad):
   (turnedOver(cut, load.pilot), dt)
 
 proc pilotInSpan*(file: ptr SeismicFile; span: Slice[int]; record: string; rule: PilotRule;
-    e: FileEdits): tuple[trace: int; problem: string] =
+    e: FileEdits; rules = TraceRules()): tuple[trace: int; problem: string] =
   ## The trace of `file` that `rule` takes from the record whose traces are `span`
   ## (named `record`): its index in the file, else a `problem` saying what the record
-  ## lacks, or that the trace is killed (`e`) or marked dead. Reads the keys already
-  ## held, never the file.
+  ## lacks, or that the trace is killed (`e`, or a project rule in `rules`) or marked dead.
+  ## Reads the keys already held, never the file.
   result.trace = -1
   var isAux = newSeq[bool](max(0, span.b - span.a + 1))
   for k in 0 ..< isAux.len:
@@ -829,16 +829,19 @@ proc pilotInSpan*(file: ptr SeismicFile; span: Slice[int]; record: string; rule:
     return
   let t = span.a + at
   let who = recordSentence(record) & "'s " & pilotWords(rule.aux, rule.trace)
-  if e.has(teKilled, t): result.problem = who & " is killed."
+  if e.has(teKilled, t) or rules.ruleHolds(file[], t, rkKilled):
+    result.problem = who & " is killed."
   elif t in 0 ..< file[].index.keys.len and file[].index.keys[t].status == tsDead:
     result.problem = who & " is marked dead."
   else: result.trace = t
 
 proc recordPilots*(file: ptr SeismicFile; rule: PilotRule; e: FileEdits;
-    reversals = true; shifts = true): seq[tuple[span: Slice[int]; load: CorrelateLoad]] =
+    reversals = true; shifts = true; rules = TraceRules()): seq[tuple[span: Slice[int];
+        load: CorrelateLoad]] =
   ## For each record of `file` (the gathers of a session of it), the span of its
   ## traces and the load of the pilot `rule` takes from it, the Correlate button's
-  ## way: the trace's own reversal and time shift in `e`, then the cut and the rule's
+  ## way: the trace's own reversal (the file's, or a project rule's in `rules`) and time shift
+  ## in `e`, then the cut and the rule's
   ## phase. Raises ValueError with the sentence naming the record when a record has
   ## no such pilot. The trace's reversal is taken only when `reversals` is set and its
   ## time shift only when `shifts` is (Output's options; the button takes both). The
@@ -850,10 +853,11 @@ proc recordPilots*(file: ptr SeismicFile; rule: PilotRule; e: FileEdits;
       if g >= rows.len: ""
       elif abs(rows[g].record) < 1e15: "FFID " & $int64(rows[g].record)
       else: "record " & $(g + 1)
-    let picked = pilotInSpan(file, gather.traces, name, rule, e)
+    let picked = pilotInSpan(file, gather.traces, name, rule, e, rules)
     if picked.trace < 0: raise newException(ValueError, picked.problem)
     result.add (gather.traces, CorrelateLoad(pilotTrace: picked.trace, pilot: rule,
-      flip: reversals and e.has(teReversed, picked.trace),
+      flip: reversals and (e.has(teReversed, picked.trace) or
+        rules.ruleHolds(file[], picked.trace, rkReversed)),
       shiftMs: if shifts: e.shiftOf(picked.trace) else: 0.0, record: name))
 
 proc effectiveMark(position: int; fileMarks, projectMarks: openArray[AuxMarkEntry]):

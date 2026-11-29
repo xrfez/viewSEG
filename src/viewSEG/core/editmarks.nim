@@ -29,6 +29,7 @@ type
     outline*: bool
     filterNote*: string ## the filter in words, when `hasFilter`
     shiftNote*: string ## the shift in words, when the trace is shifted
+    ruleNote*: string ## what a project rule holds for it, in words
 
   MarkHit* = object
     ## The traces a position in the edits row is about. Empty: not a mark.
@@ -191,6 +192,7 @@ func markTip*(hit: MarkHit; marks: openArray[EditMark]): string =
           filtered = true
           if m.filterNote.len > 0 and m.filterNote notin notes: notes.add m.filterNote
         if m.shiftNote.len > 0 and m.shiftNote notin notes: notes.add m.shiftNote
+        if m.ruleNote.len > 0 and m.ruleNote notin notes: notes.add m.ruleNote
   var parts: seq[string]
   if hit.shared: parts.add $hit.traces.len & " traces here"
   if teKilled in edits: parts.add "Killed"

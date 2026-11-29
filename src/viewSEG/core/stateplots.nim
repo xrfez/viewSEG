@@ -154,7 +154,7 @@ proc pilotFollowKey(state: AppState; w: int): string =
   let g = s.gatherOf(pw.traces[0] - s.base)
   if pw.params.fileReference: rule = fileReferenceRule(s, g)
   if rule.trace < 1: return "none|" & NoFileReference
-  let (rt, _, problem) = s.pilotOfRecord(g, rule, e)
+  let (rt, _, problem) = s.pilotOfRecord(g, rule, e, state.project.doc.traceRules)
   if rt < 0: return "none|" & problem
   $rt & "|" & pilotKeyOf(e, rt)
 
@@ -218,12 +218,12 @@ proc chosenReferenceFor(state: var AppState; w: int; s: Session; dtMs: float64;
     if records.len > 1:
       return ("These traces come from " & $records.len &
         " records; a record's reference trace needs traces of one record.", FileReferenceName)
-    let (rt, record, problem) = s.pilotOfRecord(g, rule, edits)
+    let (rt, record, problem) = s.pilotOfRecord(g, rule, edits, state.project.doc.traceRules)
     if problem.len > 0: return (problem, FileReferenceName)
     a.pilotTrace = rt
     a.pilotRule = rule
     a.pilotRecord = record
-    a.pilotReversed = edits.has(teReversed, rt)
+    a.pilotReversed = state.reversedOwnOrRule(s, rt)
     a.pilotShiftMs = edits.shiftOf(rt)
     a.archiveName = FileReferenceName
     pw.reference = FileReferenceName
@@ -244,12 +244,13 @@ proc chosenReferenceFor(state: var AppState; w: int; s: Session; dtMs: float64;
     if records.len > 1:
       return ("These traces come from " & $records.len &
         " records; a record's pilot needs traces of one record.", e.name)
-    let (rt, record, problem) = s.pilotOfRecord(s.gatherOf(local), rule, edits)
+    let (rt, record, problem) = s.pilotOfRecord(s.gatherOf(local), rule, edits,
+      state.project.doc.traceRules)
     if problem.len > 0: return (problem, e.name)
     a.pilotTrace = rt
     a.pilotRule = rule
     a.pilotRecord = record
-    a.pilotReversed = edits.has(teReversed, rt)
+    a.pilotReversed = state.reversedOwnOrRule(s, rt)
     a.pilotShiftMs = edits.shiftOf(rt)
     a.archiveName = e.name
   else:
@@ -413,7 +414,7 @@ proc askPlot(state: var AppState; w: int): bool =
   # the offsets' unit: the import's when joined, else the header's measurement system
   a.offsetUnit = if imported: state.joins[joined].units.file else: offsetUnitOf(s.crs)
   let edits = state.editsAt(s.path)
-  var killed = if pw.frozen: pw.killed else: killedOf(edits, traces)
+  var killed = if pw.frozen: pw.killed else: state.killedOf(i, edits, traces)
   if pw.view in {avCorrelation, avEnvelope}:
     # the chosen reference only: none, gone, or another interval is said (a
     # correlation then draws nothing, no auxiliary trace, no first trace; an
@@ -472,11 +473,11 @@ proc askPlot(state: var AppState; w: int): bool =
   killed.sort()
   a.killed = killed
   if not pw.frozen:
-    pw.own = ownOfTraces(edits, traces)
+    pw.own = state.ownOfTraces(i, traces)
     pw.shifts = shiftsOfTraces(edits, traces)
-    pw.reversed = reversedOf(edits, traces)
+    pw.reversed = state.reversedOf(i, traces)
     pw.allReversed = edits.allReversed
-    pw.ownKey = ownKeyOf(edits, traces)
+    pw.ownKey = ownKeyOf(edits, traces, state.rulesRevision)
   a.own = pw.own
   a.shifts = pw.shifts
   a.reversed = pw.reversed
@@ -486,7 +487,7 @@ proc askPlot(state: var AppState; w: int): bool =
   pw.asked = state.plotGen
   pw.waiting = true
   pw.killed = killed
-  pw.editsSeen = edits.revision
+  pw.editsSeen = state.editsStamp(edits)
   inc pw.asks
   inc pw.revision
   state.analysisReaderFor(s.path).ask a
@@ -1413,9 +1414,10 @@ proc followFilters(state: var AppState; w, k: int) =
   for t in pw.traces:
     if t in s: fileTraces.add t - s.base
   let e = state.editsAt(s.path)
-  var killed = killedOf(e, fileTraces)
+  var killed = state.killedOf(i, e, fileTraces)
   killed.sort()
-  let ownMoved = e.revision != pw.editsSeen and ownKeyOf(e, fileTraces) != pw.ownKey
+  let ownMoved = state.editsStamp(e) != pw.editsSeen and
+    ownKeyOf(e, fileTraces, state.rulesRevision) != pw.ownKey
   let now = LiveKey(session: s.id, traces: fileTraces, processing: pr, killed: killed)
   let was = LiveKey(session: s.id, traces: fileTraces, processing: pw.processing,
     killed: pw.killed)
@@ -1424,8 +1426,8 @@ proc followFilters(state: var AppState; w, k: int) =
     pw.processing = pr
     if state.askPlot(w): pw.filters = filtersText(pr)
     else: pw.processing = kept
-  elif e.revision != pw.editsSeen:
-    pw.editsSeen = e.revision
+  elif state.editsStamp(e) != pw.editsSeen:
+    pw.editsSeen = state.editsStamp(e)
 
 proc repick(state: var AppState; w, k, i: int): bool =
   ## Chooses window `plots[w]`'s traces again from the plot (the selection,
@@ -1600,10 +1602,10 @@ proc followSpectrumFilters(state: var AppState; w, k: int) =
     let s = state.sessions[i]
     for t in sw.traces:
       if t in s: fileTraces.add t - s.base
-    killed = killedOf(state.editsAt(s.path), fileTraces)
+    killed = state.killedOf(i, state.editsAt(s.path), fileTraces)
     killed.sort()
     if revision != sw.editsSeen:
-      ownMoved = ownKeyOf(state.editsAt(s.path), fileTraces) != sw.ownKey
+      ownMoved = ownKeyOf(state.editsAt(s.path), fileTraces, state.rulesRevision) != sw.ownKey
   else:
     killed = sw.killed
   var timeMoved = false

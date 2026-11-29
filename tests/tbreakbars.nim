@@ -222,6 +222,13 @@ proc main*() =
     doAssert abs(markY(later, bmPick, 7) - markY(today, bmPick, 7)) < 0.5, "a reversal moved"
     doAssert abs(markY(later, bmPick, 8) - markY(today, bmPick, 8)) < 0.5,
       "a killed trace moved"
+    # a trace a project rule kills (its list is `killed`) is not moved either
+    let ruled = breakGeometry(b, shown, layout, view, TimeDown, plot, edits = e, killed = @[9])
+    doAssert abs(markY(ruled, bmPick, 9) - markY(today, bmPick, 9)) < 0.5,
+      "a rule-killed trace moved"
+    doAssert abs(markY(later, bmPick, 9) - markY(today, bmPick, 9)) > 0.5, "the shift is no test"
+    doAssert displayShiftMs(e, 9, 2.0, ruleKilled = true) == 0.0 and
+      displayShiftMs(e, 9, 2.0) != 0.0, "the readout's shift ignores a rule's kill"
     let far = float32((80.0 + 8.0) * 400 / 2000)
     doAssert abs(markY(later, bmPick, 4) - far) < 0.5, "the far-off marker did not move"
     doAssert b.pickOf(4) == 80.0 and b.pickMs[4] == 200.0, "the stored far-off pick changed"

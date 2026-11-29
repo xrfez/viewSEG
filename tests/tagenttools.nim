@@ -643,6 +643,36 @@ proc main*() =
           derived = true
           doAssert f["path"].getStr == raw and f["origin"].getStr == raw
       doAssert derived, "no derived session was described"
+  block ruleEditsInTheListsOfTheState:
+    # the lists of killed, reversed and excluded traces are the effective ones, and
+    # `ruleEdits` names what a project rule gives and since when
+    var st = initAppState()
+    let fe = Frontend()
+    var applied = false
+    let land = currentSourcePath.parentDir.parentDir / "samples" / "land" / "shots.sgy"
+    st.rememberFilesIn(getTempDir() / ("viewseg-agent-rules-" & $getCurrentProcessId()))
+    doAssert not st.runCommand(fe, $(%*{"kind": "show file", "path": land}), applied).isError
+    doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+    for (kind, comp) in [("killed", 12), ("reversed", 12)]:
+      doAssert not st.runCommand(fe, $(%*{"kind": "trace rule", "ruleLine": 1001,
+        "rulePoint": 101, "ruleIndex": 1, "ruleComponent": comp, "ruleKind": kind,
+        "ruleOn": true, "ruleFrom": 1772323230}), applied).isError
+    doAssert not st.runCommand(fe, $(%*{"kind": "go to gather", "gather": 1}), applied).isError
+    doAssert st.settle(st.panel(MainPanel).laidOut)
+    discard st.drainInbox()
+    var p = st.stateReport(fe, """{"parts":["panels"]}""").body["panels"][0]
+    doAssert p["killed"] == %*[96], "the killed list is not the effective one: " & $p["killed"]
+    doAssert p["reversedTraces"] == %*[96]
+    doAssert p["ruleEdits"].len == 1 and p["ruleEdits"][0]["trace"].getInt == 96 and
+      p["ruleEdits"][0]["kinds"]["killed"]["since"].getFloat == 1772323230.0 and
+      "UTC" in p["ruleEdits"][0]["kinds"]["reversed"]["sinceWords"].getStr, $p["ruleEdits"]
+    doAssert not st.runCommand(fe, $(%*{"kind": "go to gather", "gather": 0}), applied).isError
+    doAssert st.settle(st.panel(MainPanel).laidOut)
+    discard st.drainInbox()
+    p = st.stateReport(fe, """{"parts":["panels"]}""").body["panels"][0]
+    doAssert p["killed"].len == 0 and p["ruleEdits"].len == 0, "the first record has no rule"
+    st.shutdown()
+
     echo "tagenttools: ok"
 
 when isMainModule:

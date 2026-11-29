@@ -1528,10 +1528,12 @@ proc drawAux(ui: var Ui) =
     if ui.pick.found and ui.pick.trace >= 0:
       let shown = ui.core.shownFile(ui.core.findPanel(MainPanel))
       if shown >= 0:
-        let (has, f) = ui.core.ownAt(ui.core.sessions[shown].path, ui.pick.trace)
+        let (has, f) = ui.core.shownOwnAt(ui.core.sessions[shown].path, ui.pick.trace)
         if has: ui.pick.filterNote = filterWords(f)
         let ms = ui.core.shownShift(ui.core.sessions[shown].base + ui.pick.trace)
         if ms != 0.0: ui.pick.shiftNote = shiftWords(ms)
+        ui.pick.ruleNote = ui.core.traceRuleWords(ui.core.sessions[shown].base +
+          ui.pick.trace).join("; ")
   for n in aux.notes:
     ui.say(n, mlWarning)
   for c in aux.commands.mitems:
@@ -1670,10 +1672,12 @@ proc drawUi(ui: var Ui): set[MenuAction] =
   if ui.pick.found and ui.pick.trace >= 0:
     let shown = ui.core.shownFile(ui.core.findPanel(MainPanel))
     if shown >= 0:
-      let (has, f) = ui.core.ownAt(ui.core.sessions[shown].path, ui.pick.trace)
+      let (has, f) = ui.core.shownOwnAt(ui.core.sessions[shown].path, ui.pick.trace)
       if has: ui.pick.filterNote = filterWords(f)
       let ms = ui.core.shownShift(ui.core.sessions[shown].base + ui.pick.trace)
       if ms != 0.0: ui.pick.shiftNote = shiftWords(ms)
+      ui.pick.ruleNote = ui.core.traceRuleWords(ui.core.sessions[shown].base +
+        ui.pick.trace).join("; ")
   for n in plot.notes:
     ui.say(n, mlWarning)
   for c in plot.commands.mitems:

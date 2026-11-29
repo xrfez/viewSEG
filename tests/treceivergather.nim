@@ -42,7 +42,8 @@
 ## - A project survey being updated while one is loaded refuses the command with its own
 ##   sentence; a survey that failed to load gets the same note as one never loaded.
 ##
-## Seen to fail: with the family taken from a code that is not 0, the survey ordinal's ask was
+## Seen to fail: with a rule's kill not read in the job, "ruleKilled" found 4 traces, not 2;
+## with the family taken from a code that is not 0, the survey ordinal's ask was
 ## of no format and took the SEG-D trace numbered 2; with the number deciding within a format
 ## before the kinds, the Rev 3 inline of group index 2 was taken for the Rev 2 vertical (and
 ## the pairs check failed); with the refusal of a number alone taken out, the ask ran; with
@@ -74,7 +75,7 @@
 import std/[atomics, locks, os, sequtils, sets, strutils]
 import parseSEG
 import viewSEG/core/[components, edits, filesystem, jobs, receivergather, session, state,
-  stationmoves]
+  stationmoves, tracerules]
 import utils/[fixtures, waiting]
 
 const
@@ -768,6 +769,30 @@ proc main*() =
         "killed trace" notin st.lastSaid, st.lastSaid
       doAssert "a-shot1.sgy (its traces at the station are killed)" in st.lastSaid and
         "1 file has no trace at the station" in st.lastSaid, st.lastSaid
+
+    block ruleKilled:
+      # a project rule's kill (from a time on) leaves the trace out as the file's own does,
+      # with no file open in a panel: the gather is of the files the Files window lists
+      st.ask()
+      doAssert st.settle(st.jobs.active.len == 0 and st.sessions.len == 1 and
+        st.sessions[0].gathered), st.lastSaid
+      let keys = st.sessions[0].filePtr[].traceKeys(0)
+      doAssert st.sessions[0].len == 4 # (a's trace is killed by the file's own edit above)
+      st.apply Command(kind: ckTraceRule, ruleLine: keys.rcvLine, rulePoint: keys.rcvPoint,
+        ruleIndex: keys.rcvIndex, ruleComponent: int(keys.component), ruleKind: rkKilled,
+        ruleOn: true, ruleFrom: Time0 + 250)
+        # (the files at +400 and +500 are later; +300's is killed twice, counted once)
+      st.ask()
+      doAssert st.settle(st.jobs.active.len == 0 and st.sessions.len == 1 and
+        st.sessions[0].gathered and st.sessions[0].len == 2), st.lastSaid & " " &
+        $st.sessions[0].len
+      # (each file whose trace at the station the rule kills is named, as a's own kill is)
+      doAssert st.log.anyIt("f-long.sgy (its traces at the station are killed)" in it.text and
+        "g-short.sgy (its traces at the station are killed)" in it.text and
+        "a-shot1.sgy (its traces at the station are killed)" in it.text), $st.log.mapIt(it.text)
+      st.apply Command(kind: ckTraceRule, ruleLine: keys.rcvLine, rulePoint: keys.rcvPoint,
+        ruleIndex: keys.rcvIndex, ruleComponent: int(keys.component), ruleKind: rkKilled,
+        ruleOn: true, ruleFrom: Time0 + 250, ruleForget: true)
 
     block noProject:
       # the map's survey files place the traces with no project open; a survey still being

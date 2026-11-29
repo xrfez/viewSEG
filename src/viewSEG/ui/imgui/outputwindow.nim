@@ -654,7 +654,8 @@ proc submitRun(ui: var OutputUi; st: AppState) =
   var opts = OutputOptions(format: ui.format, revision: ui.revisionFor(
       revisionChoices(ui.format, ui.sourceKinds)), applyReversals: ui.reversals,
     applyShifts: ui.shifts, dropKilled: ui.dropKilled, applyOwnFilters: ui.ownFilters,
-    applyProcessing: ui.processingOn, writeSessionPositions: not ui.keepOwn)
+    applyProcessing: ui.processingOn, writeSessionPositions: not ui.keepOwn,
+    rules: st.project.doc.traceRules)
   if st.inProject and ui.format == ofSegy:
     opts.headerText = chosenText(st.project.doc.outputTexts, st.project.doc.outputText)
     opts.headerBinary = chosenBinary(st.project.doc.outputBinaries, st.project.doc.outputBinary)
@@ -983,9 +984,10 @@ proc drawOptions(ui: var OutputUi; st: AppState; t: Theme; marks: var Marks) =
   marks.mark(if sweep.why.len > 0: "output.correlate.disabled" else: "output.correlate")
   if corr: flagMark(marks, "output.correlate.on")
   igEndTable()
+  var plot = Processing()
+  if ui.processingOn and pk >= 0 and st.panels[pk].layers.len > 0:
+    plot = st.panels[pk].layers[0].processing
   if ui.processingOn:
-    var plot = Processing()
-    if pk >= 0 and st.panels[pk].layers.len > 0: plot = st.panels[pk].layers[0].processing
     let said = processingSentence(plot)
     igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlWarning]))
     igPushTextWrapPos(0)
@@ -993,6 +995,13 @@ proc drawOptions(ui: var OutputUi; st: AppState; t: Theme; marks: var Marks) =
     igPopTextWrapPos()
     igPopStyleColor(1)
     marks.mark("output.processing.says " & said)
+  let ruled = rulesSentence(st.project.doc.traceRules, ui.dropKilled, ui.reversals,
+    ui.ownFilters, exclusionsWritten(ui.processingOn, plot))
+  if ruled.len > 0:
+    igPushTextWrapPos(0)
+    igTextUnformatted(ruled.cstring, nil)
+    igPopTextWrapPos()
+    marks.mark("output.rules.says " & ruled)
 
 proc activityLine(ui: OutputUi; phase: string): string =
   ## The progress line: the current state, never the results summary.
@@ -1265,7 +1274,7 @@ proc vendorPreview(ui: var OutputUi; st: AppState): bool =
   if fields.len > 0 and i >= 0 and st.sessions[i].filePtr != nil:
     let path = $(st.sessions[i].path)
     key = vendorPreviewKey(path, int(st.sessions[i].id), ui.dropKilled,
-      st.editsAt(path).revision, fields, vendorStamp())
+      st.editsAt(path).revision + (st.rulesRevision shl 32), fields, vendorStamp())
   case ui.vendor.vendorPreviewStep(st.jobs, key)
   of vsUse: return true
   of vsSample: return false
@@ -1273,7 +1282,8 @@ proc vendorPreview(ui: var OutputUi; st: AppState): bool =
     let path = $(st.sessions[i].path)
     ui.vendor.started st.jobs.submit(vendorPreviewSpec(extractFilename(path), path),
       vendorPreviewWork(st.sessions[i].filePtr, st.sessions[i].signature, st.editsAt(path),
-      ui.dropKilled, fields, currentVendors(), key, ui.vendor.sink))
+      ui.dropKilled, fields, currentVendors(), key, ui.vendor.sink,
+      st.project.doc.traceRules))
     return false
 
 proc drawEditor(ui: var OutputUi; st: AppState; marks: var Marks; outp: var OutputOutput) =

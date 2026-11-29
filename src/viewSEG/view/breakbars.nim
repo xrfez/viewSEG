@@ -21,7 +21,7 @@
 ## - A pick not compared with the model (`faintOf`: low confidence, or no break found) is
 ##   `faint`.
 
-import std/math
+import std/[algorithm, math]
 import ../core/[edits, firstbreaks, geometry, orientation, panels, viewport]
 
 const
@@ -100,7 +100,7 @@ func screenOf*(view: Viewport; m: Turn; plot: Rect; axis: Axis; value: float64):
 
 func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
     view: Viewport; m: Turn; plot: Rect; size = bzMedium; ui = 1'f32;
-    showWeak = true; edits = FileEdits()): BreakGeometry =
+    showWeak = true; edits = FileEdits(); killed: seq[int] = @[]): BreakGeometry =
   ## The marks of the traces of `layout` in `view`, in `plot` (pixels),
   ## turned as `m` says, bars of `size` (`barWidth`; `ui`: the interface
   ## scale). `shown[position]` is the file trace at each position. Without
@@ -109,7 +109,8 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
   ## (header alignment, `shiftOf`). The pick, including a far-off first-pass
   ## marker (`pickOf`), is then moved by the trace's edit shift
   ## (`displayShiftMs`): display time, the same move the plot applies to the
-  ## samples. The model is not moved by an edit. A killed trace is not moved.
+  ## samples. The model is not moved by an edit. A killed trace is not moved
+  ## (`killed`: the traces a project rule kills too, ascending).
   ## A reversal changes no time.
   result = BreakGeometry()
   if b.state != bkDone or shown.len == 0 or layout.traces <= 0: return
@@ -125,7 +126,8 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
   result.lines = perPos < LineBelow
   func times(trace: int): (float64, float64) =
     let sh = b.shiftOf(trace)
-    (b.modelOf(trace) + sh, b.pickOf(trace) + sh + displayShiftMs(edits, trace, layout.dtMs))
+    (b.modelOf(trace) + sh, b.pickOf(trace) + sh + displayShiftMs(edits, trace, layout.dtMs,
+      killed.binarySearch(trace) >= 0))
   if not result.lines:
     let half = barWidth(size, perPos, ui) / 2
     for p in vis.a .. min(vis.b, shown.high):

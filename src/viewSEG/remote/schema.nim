@@ -57,7 +57,7 @@ const
     ckCopyReference,
     ckViewReference, ckCloseRefView, ckSetCompare, ckClearCompare, ckSwapCompare,
     ckCompareDisplay, ckCompareWindow, ckSubfolders, ckCorrelate, ckTreatAs,
-    ckFileAuxMark, ckProjectAuxMark, ckStationMove, ckSensor, ckOwnPosition, ckReceiverGather}
+    ckFileAuxMark, ckProjectAuxMark, ckStationMove, ckTraceRule, ckSensor, ckOwnPosition, ckReceiverGather}
     ## what the `command` tool carries out: named one by one, so that a kind
     ## added to `Command` (an export, editing headers in place) is refused
     ## until it is put here, or among those refused, on purpose. The survey
@@ -85,6 +85,9 @@ const
     ## trace edits and survey imports are not written into it, but a station move
     ## (`ckStationMove`) IS: it is kept in the project open (for the run only with none, or a
     ## read-only one), and takes effect on the map, the checks and the written positions;
+    ## so is a trace rule (`ckTraceRule`: a receiver's component reversed, killed, excluded or
+    ## filtered from a record on), which takes effect on the plots and what leaves killed
+    ## traces out;
     ## a sensor (`ckSensor`) is kept in the same way and only changes the readout;
     ## `ckOwnPosition` only reads. A receiver gather (`ckReceiverGather`) is made in memory
     ## from the listed files, read-only, and writes nothing. A file opened

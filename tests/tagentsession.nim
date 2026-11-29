@@ -48,7 +48,7 @@ import parseSEG
 import viewSEG/core/[analysis, breakmodel, colourmaps, edits, geometry, nif, stationmoves,
   outputtext,
   phasepicture,
-  plotoptions, project, recordingkind, state, treatas]
+  plotoptions, project, recordingkind, state, tracerules, treatas]
 import viewSEG/remote/[schema, tools]
 import utils/[fixtures, waiting]
 
@@ -632,6 +632,16 @@ proc main*() =
       # (no seismic file is listed here: ignored, in words)
       st.agent(%*{"kind": "receiver gather", "gatherLine": 100, "gatherPoint": 105,
         "gatherComponent": 1, "gatherKind": "hydrophone"})
+      st.agent(%*{"kind": "trace rule", "ruleLine": 1001, "rulePoint": 101, "ruleIndex": 1,
+        "ruleComponent": 12, "ruleKind": "killed", "ruleOn": true, "ruleFrom": 1772323230})
+      st.agent(%*{"kind": "trace rule", "ruleLine": 1001, "rulePoint": 101, "ruleIndex": 1,
+        "ruleComponent": 12, "ruleKind": "filter", "ruleOn": true, "ruleFrom": 1772323230,
+        "ruleProcessing": {"band": "band-pass", "f1": 5, "f2": 10, "f3": 50, "f4": 70},
+        "rulePlace": "instead"})
+      doAssert st.project.doc.traceRules.len == 2 and st.project.doc.traceRules.holds(
+        StationKey(line: 1001, point: 101, index: 1), 12, rkFilter, 1772323230.0)
+      doAssert st.project.doc.traceRules.inForce(StationKey(line: 1001, point: 101, index: 1), 12,
+        rkFilter, 1772323230.0).get.filter.place == fpInstead
       doAssert given == Offered, "not given: " & $(Offered - given)
       let session = flat(st.settings)
       let kept = flat(st.keptSettings)
