@@ -16,7 +16,10 @@
 ## raised at 512 entries, not 511), the round trips of 256 bytes up gave
 ## "coTooLong" or wrong bytes; with the PackBits repeat count `1 - n`
 ## written `2 - n`, "packbits runs" failed; with the predictor loop
-## starting at `r + samples + 1`, "predictor 2" failed.
+## starting at `r + samples + 1`, "predictor 2" failed. The differential test failed with the
+## PackBits literal copy one byte short at the end of the buffer, with the LZW copy of a short
+## string writing all eight bytes instead of the string's own, and with the last byte of a
+## KwKwK string taken from the wrong place.
 
 import std/[assertions, monotimes, os, parseutils, times]
 import utils/lzwwrite
