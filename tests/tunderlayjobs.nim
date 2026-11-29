@@ -41,8 +41,8 @@
 ## pixel limit removed; the block cache switched off (each_block_read_and_decoded_once); the
 ## library's refusal of a `.prj` ignored (system_from_keys_and_prj).
 
-import std/[atomics, monotimes, options, os, posix, strutils, tempfiles, times]
-import viewSEG/core/[coords, crsdef, geotiff, tiffread, underlayjobs, underlayplace]
+import std/[atomics, monotimes, options, os, posix, random, strutils, tempfiles, times]
+import viewSEG/core/[coords, crsdef, geotiff, tiffpixels, tiffread, underlayjobs, underlayplace]
 import utils/[faultyfs, tiffwrite]
 
 const
@@ -141,6 +141,118 @@ var
 
 template noLeak(label: string) =
   doAssert fdCount() == baseFds, "a file was left open by " & label
+
+proc infoOf(data: seq[byte]; name: string): UnderlayInfo =
+  ## What `openUnderlay` would have made of the file in `data`, for the pictures' own sake.
+  var tf = TiffFile()
+  var why = TiffRefusal()
+  doAssert openTiff(memorySource(data), name, tf, why), why.text
+  result = UnderlayInfo(ok: true, name: name, width: tf.images[0].width,
+    height: tf.images[0].height, photometric: tf.images[0].photometric,
+    bits: tf.images[0].bitsPerSample, alpha: tf.images[0].alpha)
+  for pic in tf.images: result.levels.add LevelSize(width: pic.width, height: pic.height)
+
+proc referenceBox(piece: openArray[byte]; pw, ph, x0, y0, factor, outW, outH: int;
+    o: var seq[byte]) =
+  ## The box average of the preview as it was first written: kept to be compared with.
+  for oy in y0 div factor ..< min(outH, (y0 + ph + factor - 1) div factor):
+    for ox in x0 div factor ..< min(outW, (x0 + pw + factor - 1) div factor):
+      let bx0 = ox * factor - x0
+      let by0 = oy * factor - y0
+      let bx1 = min(bx0 + factor, pw)
+      let by1 = min(by0 + factor, ph)
+      let n = (bx1 - bx0) * (by1 - by0)
+      for c in 0 ..< 4:
+        var sum = 0
+        for y in by0 ..< by1:
+          for x in bx0 ..< bx1:
+            sum += int(piece[4 * (y * pw + x) + c])
+        o[4 * (oy * outW + ox) + c] = byte((sum + n div 2) div n)
+
+proc referencePreview(data: seq[byte]): (int, int, seq[byte]) =
+  ## The preview as it was first written: the coarsest level in pieces of whole boxes
+  ## through `readPiece`, each box averaged. Slow and plain.
+  var tf = TiffFile()
+  var why = TiffRefusal()
+  doAssert openTiff(memorySource(data), "ref", tf, why), why.text
+  let level = tf.images.len - 1
+  let w = tf.images[level].width
+  let h = tf.images[level].height
+  let factor = (max(w, h) + PreviewSide - 1) div PreviewSide
+  let outW = (w + factor - 1) div factor
+  let outH = (h + factor - 1) div factor
+  let side = (MaxPieceSide div factor) * factor
+  var o = newSeq[byte](outW * outH * 4)
+  var bufs = PieceBuffers()
+  var piece = newSeq[byte](side * side * 4)
+  var y0 = 0
+  while y0 < h:
+    var x0 = 0
+    while x0 < w:
+      let pw = min(side, w - x0)
+      let ph = min(side, h - y0)
+      doAssert readPiece(tf, level, x0, y0, pw, ph, piece, bufs).ok
+      referenceBox(piece, pw, ph, x0, y0, factor, outW, outH, o)
+      x0 += side
+    y0 += side
+  (outW, outH, o)
+
+proc randomPicture(r: var Rand): PictureSpec =
+  ## A picture of a random kind, size, layout and codec, with random bytes in its blocks,
+  ## some of them sparse, cut short or garbage.
+  let w = 2049 + r.rand(2200)
+  let h = 1 + r.rand(23)
+  var bits = 8
+  var spp = 1
+  var photo = r.rand(1)
+  var extras: seq[int] = @[]
+  case r.rand(5)
+  of 0: bits = [1, 2, 4, 8][r.rand(3)]
+  of 1:
+    bits = [1, 2, 4, 8][r.rand(3)]
+    photo = 3
+  of 2: (spp = 3; photo = 2)
+  of 3: (spp = 4; photo = 2; extras = @[1 + r.rand(1)])
+  of 4: (spp = 2; extras = @[1 + r.rand(1)])
+  else: (spp = 3; photo = 2)
+  let tiled = r.rand(1) == 1
+  result = if tiled: tiledPicture(w, h, 16 * (1 + r.rand(7)), bits, spp, photo)
+    else: picture(w, h, bits, spp, photo)
+  result.rowsPerStrip = 1 + r.rand(8)
+  result.extraSamples = extras
+  result.compression = [1, 5, 8, 32946, 32773][r.rand(4)]
+  result.encode = true
+  result.deflateKind = 3
+  if bits == 8 and result.compression in [5, 8, 32946] and r.rand(1) == 1:
+    result.predictor = 2
+  if photo == 3:
+    for _ in 0 ..< 3 shl bits: result.colorMap.add r.rand(65535)
+  if bits == 8 and r.rand(3) == 0:
+    result.extra.add textTag(42113, $r.rand(255))
+  var total = 0
+  let (across, down) = if tiled: ((w + result.tileWidth - 1) div result.tileWidth,
+      (h + result.tileHeight - 1) div result.tileHeight)
+    else: (1, (h + result.rowsPerStrip - 1) div result.rowsPerStrip)
+  total = across * down
+  for i in 0 ..< total:
+    var data = newSeq[byte](blockBytes(result, i))
+    for b in data.mitems: b = byte(r.rand(255))
+    result.content.add data
+  for i in 0 ..< total:
+    case r.rand(30)
+    of 0: result.sparse.add i
+    of 1:
+      var junk = newSeq[byte](1 + r.rand(40))
+      for b in junk.mitems: b = byte(r.rand(255))
+      result.overrides.add (i, junk)
+    else: discard
+
+var peakHeap {.global.} = 0
+
+proc writeData(path: string; data: seq[byte]) =
+  var f = open(path, fmWrite)
+  discard f.writeBuffer(addr data[0], data.len)
+  f.close()
 
 proc main*() =
   faultyfs.install()
@@ -254,6 +366,13 @@ proc main*() =
         doAssert "nonsense_marker" notin n and "GEOGCS" notin n, n
         doAssert n.len < 400, n
       doAssert said, $o.notes
+      # a definition with no bracket is not quoted either, nor a long one cut at a bracket
+      let blob = repeat("QZ", 150)
+      writeFile(dir / "odd.prj", blob)
+      let o2 = openUnderlay(odd)
+      doAssert o2.ok and o2.crs.isNone
+      for n in o2.notes:
+        doAssert "QZQZQZQZ" notin n and n.len < 400, n
     # none stated
     let none = dir.save("s.tif", flat(8, 6).placed)
     let c = openUnderlay(none)
@@ -415,7 +534,8 @@ proc main*() =
       {.cast(gcsafe).}:
         log.add (done, total))
     doAssert pv.ok, pv.problem
-    doAssert log.len == 5 and log[^1] == (5'i64, 5'i64) and log[0] == (1'i64, 5'i64), $log
+    # one report for each block: two strips of four rows and three
+    doAssert log.len == 2 and log[^1] == (2'i64, 2'i64) and log[0] == (1'i64, 2'i64), $log
   noLeak "preview_progress"
 
   block replaced_file:
@@ -461,7 +581,7 @@ proc main*() =
     let info = openUnderlay(dir.save("cp.tif", flat(2050, 7).placed))
     var total = 0
     doAssert previewUnderlay(info, cancelAfter(high(int), total)).ok
-    doAssert total == 5, "one ask before each piece: " & $total
+    doAssert total == 4, "one ask before each block and each band of rows: " & $total
     for k in 0 ..< total:
       var seen = 0
       let pv = previewUnderlay(info, cancelAfter(k, seen))
@@ -512,6 +632,10 @@ proc main*() =
         # another system: a mesh
         pl = placeUnderlay(info, CrsDef(code: "EPSG:32615"))
         doAssert pl.kind == pkMesh and pl.withinBound and pl.mesh.cols >= 2
+        # a system the library cannot read: its reason, and never the system quoted
+        pl = placeUnderlay(info, utm, some(CrsDef(code: repeat("QZ", 150))))
+        doAssert pl.kind == pkRefused and "QZQZQZQZ" notin pl.problem and
+          pl.problem.len < 500, pl.problem
         # the map stops it
         seen = 0
         pl = placeUnderlay(info, CrsDef(code: "EPSG:32615"), cancelled = cancelAfter(0, seen))
@@ -638,14 +762,31 @@ proc main*() =
       pv.problem
   noLeak "file_grows_during_the_preview"
 
+  block file_cut_short_while_the_preview_opens_it:
+    # a refused or failed preview of a file that is no longer the one opened is `changed`
+    let path = dir.save("cut2.tif", flat(2050, 6).placed)
+    let info = openUnderlay(path)
+    doAssert info.ok
+    var target {.global.} = ""
+    target = path
+    setFsHook(proc (op: FsOp; p: string) {.nimcall, gcsafe, raises: [OSError].} =
+      {.cast(gcsafe).}:
+        if op == foOpen and p == target:
+          try: writeFile(p, "short")
+          except IOError: discard)
+    let pv = previewUnderlay(info)
+    setFsHook(nil)
+    faultyfs.install()
+    doAssert not pv.ok and pv.changed and "changed while its small copy" in pv.problem,
+      pv.problem
+
   block each_block_read_and_decoded_once:
     # 2600 x 1100 RGB, a preview in boxes of 2: pieces of 512, five columns and three bands
     proc run(name: string; p: PictureSpec; wantReads: bool) =
       var q = p.placed
       let m = build(TiffSpec(pictures: @[q]))
       let c = Counter()
-      var info = UnderlayInfo(ok: true, name: name, width: q.width, height: q.height,
-        levels: @[LevelSize(width: q.width, height: q.height)], photometric: pmRgb, bits: 8)
+      let info = infoOf(m.data, name)
       let pv = previewOfSource(info, counted(memorySource(m.data), c))
       doAssert pv.ok, name & ": " & pv.problem
       doAssert pv.width == (q.width + 1) div 2
@@ -660,7 +801,13 @@ proc main*() =
             if off == int64(at): inc perBlock[i]
       var stored = 0
       for n in m.blockLen[0]: stored += n
-      doAssert bytes * 10 <= stored * 11, name & ": " & $bytes & " bytes read of " & $stored
+      doAssert bytes * 100 <= stored * 105, name & ": " & $bytes & " bytes read of " & $stored
+      # about one read for each block, and one more for each 8 MiB band of an uncompressed one
+      var calls = 0
+      for (off, n) in c.reads:
+        if off >= int64(first) and off < int64(last): inc calls
+      doAssert calls <= perBlock.len + stored div (4 shl 20) + 1,
+        name & ": " & $calls & " reads for " & $perBlock.len & " blocks"
       doAssert bytes >= stored div 2, name & ": the picture was read"
       if wantReads:
         for i, n in perBlock:
@@ -690,6 +837,18 @@ proc main*() =
     run("deflate, tiles of 256", f, true)
     var g = tiledPicture(2600, 1100, 256, 8, 3, 2)
     run("uncompressed, tiles of 256", g, false)
+    var h = picture(2600, 1100, 1, 1, 0)
+    h.rowsPerStrip = 64
+    run("uncompressed 1-bit, strips of 64", h, false)
+    var i = picture(2600, 1100, 8, 3, 2)
+    i.rowsPerStrip = 50
+    i.compression = 32773
+    i.encode = true
+    run("PackBits, strips of 50", i, true)
+    var j = tiledPicture(2600, 1100, 128, 8, 3, 2)
+    j.compression = 5
+    j.encode = true
+    run("LZW, tiles of 128", j, true)
   noLeak "each_block_read_and_decoded_once"
 
   block absurd_claims_answer_at_once:
@@ -719,14 +878,62 @@ proc main*() =
     (pv, secs) = claim("short.tif", shorts)
     doAssert pv.ok and pv.damaged > 0 and "shorter" in pv.note and secs < 1.0,
       $secs & " " & pv.problem
-    # compressed rows a million pixels wide cannot be held a band at a time
+    # rows a million pixels wide: nothing about the width refuses the picture
     var wide = picture(1048576, 1000, 8, 3, 2)
     wide.rowsPerStrip = 1
     wide.compression = 8
     for i in 0 ..< 1000: wide.sparse.add i
     (pv, secs) = claim("wide.tif", wide)
-    doAssert not pv.ok and "too wide" in pv.problem and secs < 1.0, pv.problem
+    doAssert pv.ok and pv.damaged == 0 and secs < 1.0, $secs & " " & pv.problem
   noLeak "absurd_claims_answer_at_once"
+
+  block preview_equals_the_piece_by_piece_reference:
+    # Random pictures of every kind, codec and layout, the boxes cut by the picture's edge,
+    # damaged and sparse blocks among them: the streaming preview is the bytes the first
+    # version (pieces and an average of each box) made.
+    var r = initRand(20261129)
+    for trial in 0 ..< 80:
+      let p = randomPicture(r)
+      let m = build(TiffSpec(pictures: @[p], bigTiff: trial mod 5 == 0,
+        bigEndian: trial mod 3 == 0))
+      let pv = previewOfSource(infoOf(m.data, "r.tif"), memorySource(m.data))
+      doAssert pv.ok, "trial " & $trial & ": " & pv.problem
+      let (rw, rh, want) = referencePreview(m.data)
+      doAssert pv.width == rw and pv.height == rh, "trial " & $trial
+      for i in 0 ..< want.len:
+        if pv.rgba[i] != want[i]:
+          doAssert false, "trial " & $trial & " (" & $p.width & " x " & $p.height & ", bits " &
+            $p.bits & ", samples " & $p.samples & ", compression " & $p.compression &
+            ", tiled " & $p.tiled & ") byte " & $i & ": " & $pv.rgba[i] & " wanted " & $want[i]
+
+  block wide_tiles_make_a_preview_in_bounded_memory:
+    # Rows of tiles a hundred thousand pixels wide (one row of tiles, the file on disk): the
+    # sums of one row of tiles and the rows in hand are all the preview keeps.
+    for (name, w, tile, spp) in [("t60000x512.tif", 60000, 512, 3),
+        ("t100000x256.tif", 100000, 256, 3), ("t40000x1024a.tif", 40000, 1024, 4)]:
+      var p = tiledPicture(w, tile, tile, 8, spp, 2).placed
+      if spp == 4: p.extraSamples = @[2]
+      let path = dir / name
+      writeData(path, build(TiffSpec(pictures: @[p])).data)
+      let info = openUnderlay(path)
+      doAssert info.ok, info.problem
+      let before = getOccupiedMem()
+      peakHeap = before
+      # the heap in use, looked at as each block is done (its rows and bytes still held)
+      let pv = previewUnderlay(info, nil, proc (done, total: int64) {.gcsafe, raises: [].} =
+        {.cast(gcsafe).}:
+          peakHeap = max(peakHeap, getOccupiedMem()))
+      let peak = peakHeap - before
+      doAssert pv.ok and pv.damaged == 0, name & ": " & pv.problem
+      doAssert pv.factor == (w + PreviewSide - 1) div PreviewSide
+      doAssert pv.width == (w + pv.factor - 1) div pv.factor
+      doAssert pv.height == (tile + pv.factor - 1) div pv.factor
+      doAssert pv.sourceWidth == w and pv.coveredHeight == pv.height * pv.factor
+      var seen = 0
+      for i in 0 ..< pv.rgba.len: seen += int(pv.rgba[i])
+      doAssert seen > 0, "the preview is not blank"
+      doAssert peak < 24 shl 20, name & ": the preview held " & $peak & " bytes at its peak"
+      removeFile(path)
 
   block preview_covers_whole_boxes:
     let pv = previewUnderlay(openUnderlay(dir.save("cover.tif", flat(2051, 3).placed)))

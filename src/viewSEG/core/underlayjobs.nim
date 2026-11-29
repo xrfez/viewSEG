@@ -24,20 +24,26 @@
 ##   whole boxes: the last box is partial), so a drawer must map it to the picture with
 ##   `sourceWidth` / `coveredWidth`, never stretch it over the picture's own size.
 ##   A picture with no overviews is read at full size this way.
-##   - **Each block once.** The level is walked band by band. An uncompressed block's
-##     pieces read only the bytes of their own pixels, so each stored byte is read about
-##     once; a compressed block is decoded once and kept for the pieces of its band (the
-##     cache is `PreviewCacheBytes` at most; a band is made as tall as that allows). A level
-##     whose block rows are so wide that even the smallest band cannot be held is refused
-##     ("its pieces are too wide"), as is a level of more than `MaxPreviewPixels` pixels.
+##   - **Each block once, in file order.** The preview is a streaming box accumulator, not
+##     a walk over pieces: the blocks of the level are read one after another (strips from
+##     the top, tiles row of tiles by row of tiles, left to right), each exactly once, and
+##     its rows are added, as premultiplied RGBA, into sums for the output rows they fall in.
+##     An output row is written when the last block that touches it is done. An uncompressed
+##     block is read in bands of at most `BandBytes` of whole rows, and a compressed one is
+##     read and decoded once; no block is cached. Nothing about a picture's width refuses it
+##     (a level of more than `MaxPreviewPixels` pixels is, as the walk is too long).
 ##     The picture can still be shown through its pieces.
-##   - **Work follows content.** A piece whose blocks are all sparse, or all unreadable (a
-##     block outside the file, an uncompressed block shorter than it should be), costs a
-##     look at the blocks and nothing else: it stays transparent.
-##   - **Memory.** At most: the cache (`PreviewCacheBytes`), the stored bytes and the
-##     decoded bytes of one block (each up to `MaxBlockBytes` for a compressed level; for an
-##     uncompressed one a row's range), one piece (1 MiB) and the result
-##     (`MaxPreviewBytes`): about 270 MiB in the worst case, however the file claims.
+##   - **Work follows content.** A block that is sparse, or unreadable (outside the file, or
+##     an uncompressed one shorter than it should be), costs a look at the block table and
+##     nothing else: it stays transparent and is counted in `damaged` when it is unreadable.
+##   - **Memory.** At most: the result (`MaxPreviewBytes`, 16 MiB); the sums of the output
+##     rows one block row touches, `(min(blockHeight, height) div factor + 2) * outputWidth
+##     * 16` bytes (at most 64 MiB, and a few hundred KiB for tiles of 512 rows at a factor
+##     of 30); the rows being converted, at most `BandBytes` (8 MiB) of RGBA and never
+##     fewer than one row (4 MiB at a million pixels); and one block: stored bytes and
+##     decoded bytes, each up to `MaxBlockBytes` (64 MiB) for a compressed level, or a band
+##     of at most 8 MiB for an uncompressed one. So about 270 MiB for the worst compressed
+##     level, a few tens for an ordinary one, whatever the file claims.
 ##   - **The file that was opened.** Before and after reading, the file's size and time must
 ##     be the opened ones, and its structure (the number of levels, their sizes, the colour
 ##     kind) must match what `openUnderlay` saw; else `changed` is set. The blind spot: a
@@ -60,8 +66,6 @@ const
     ## A picture with no overviews whose longer side is above this gets a preview.
   MaxPreviewBytes* = PreviewSide * PreviewSide * 4
     ## The most a preview holds.
-  PreviewCacheBytes* = 128 shl 20
-    ## The decoded bytes of compressed blocks a preview keeps, at most.
   MaxPreviewPixels* = 1'i64 shl 32
     ## A level with more pixels than this is not read whole for a preview.
   MaxDegreePixel = 0.1
@@ -238,20 +242,40 @@ proc geoTagsOf(tf: TiffFile; tags: var GeoTags): string =
     if not readTagText(tf, 0, 34737, tags.keyAscii, why, MaxGeoAscii):
       result = why.text
 
+func reasonOf(msg: string): string =
+  ## The reason in the coordinate library's message "cannot read CRS '<definition>':
+  ## <reason>": the text after the last "': ", its first line, cut at a bracket (where a
+  ## definition would start) and at 200 characters. "" when the message has no reason of
+  ## that form: the definition is never quoted.
+  let at = msg.rfind("': ")
+  if at >= 0:
+    result = msg[at + 3 .. ^1].splitLines()[0]
+    let cut = result.find('[')
+    if cut >= 0: result = result[0 ..< cut]
+    result = result.strip(chars = {' ', ':', ',', '"', '.'})
+    if result.len > 200: result = result[0 ..< 200]
+
+func withoutDefinition(msg: string): string =
+  ## `msg` with the definition the library quotes ("cannot read CRS '<definition>': ...")
+  ## left out, and cut at 400 characters.
+  const Marker = "cannot read CRS '"
+  let a = msg.find(Marker)
+  if a >= 0:
+    let reason = reasonOf(msg)
+    result = msg[0 ..< a] & "cannot read CRS" & (if reason.len > 0: ": " & reason else: "")
+  else:
+    result = msg
+  if result.len > 400: result = result[0 ..< 400]
+
 when HaveCoords:
   proc systemProblem(def: CrsDef): string =
-    ## Why the coordinate library will not take the system `def` ("" when it will), in
-    ## its words but without the definition's text: the first line, cut at the first
-    ## bracket (where a definition starts) and at 200 characters.
+    ## Why the coordinate library will not take the system `def` ("" when it will): the
+    ## library's reason, never the definition.
     try:
       discard crsFacts(def)
     except CatchableError as e:
-      var msg = e.msg.splitLines()[0]
-      let cut = msg.find('[')
-      if cut >= 0: msg = msg[0 ..< cut]
-      msg = msg.strip(chars = {' ', ':', ',', '"', '.'})
-      if msg.len > 200: msg = msg[0 ..< 200]
-      result = (if msg.len > 0: msg else: "the coordinate library cannot read it") & "."
+      let reason = reasonOf(e.msg)
+      result = (if reason.len > 0: reason else: "the coordinate library cannot read it") & "."
 
 proc fillImage(info: var UnderlayInfo; tf: TiffFile) =
   let img = tf.images[0]
@@ -377,25 +401,6 @@ proc openUnderlay*(path: string; cancelled: CancelCheck = nil): UnderlayInfo {.r
 proc previewFailed(why: string; changed = false): UnderlayPreview =
   UnderlayPreview(problem: why, changed: changed)
 
-proc boxFilter(piece: openArray[byte]; pw, ph, x0, y0, factor: int; outW, outH: int;
-    o: var seq[byte]) =
-  ## Averages the piece `pw` x `ph`, whose top left is source pixel (`x0`, `y0`), in boxes of
-  ## `factor` x `factor` into `o` (`outW` x `outH`). The piece starts on a box edge, and
-  ## a box cut by the piece's far edge is the picture's edge: it is averaged as it is.
-  for oy in y0 div factor ..< min(outH, (y0 + ph + factor - 1) div factor):
-    for ox in x0 div factor ..< min(outW, (x0 + pw + factor - 1) div factor):
-      let bx0 = ox * factor - x0
-      let by0 = oy * factor - y0
-      let bx1 = min(bx0 + factor, pw)
-      let by1 = min(by0 + factor, ph)
-      let n = (bx1 - bx0) * (by1 - by0)
-      for c in 0 ..< 4:
-        var sum = 0
-        for y in by0 ..< by1:
-          for x in bx0 ..< bx1:
-            sum += int(piece[4 * (y * pw + x) + c])
-        o[4 * (oy * outW + ox) + c] = byte((sum + n div 2) div n)
-
 func sameStructure(info: UnderlayInfo; tf: TiffFile): bool =
   ## Whether the file's pictures are those `info` was made from.
   let pics = tf.images
@@ -406,20 +411,26 @@ func sameStructure(info: UnderlayInfo; tf: TiffFile): bool =
   pics[0].photometric == info.photometric and pics[0].bitsPerSample == info.bits and
     pics[0].alpha == info.alpha
 
-func bandRows(img: TiffImage; side, factor: int): int =
-  ## How many rows of pieces a band holds: `side` for an uncompressed level, and for a
-  ## compressed one the most, in whole boxes, whose blocks the preview's cache can hold at
-  ## once (the block rows the band touches, whole). 0 when not even `factor` rows fit.
-  if img.compression == 1:
-    return side
-  let rowBlocks = int64(img.blocksAcross) * (decodedBytes(img, 0) + EntryOverhead)
-  var rows = side
-  while rows >= factor:
-    let touched = int64((rows + img.blockHeight - 1) div img.blockHeight + 1)
-    if touched * rowBlocks <= PreviewCacheBytes:
-      return rows
-    rows -= factor
-  0
+proc flushRows(sums: var seq[uint32]; winTop, hi: var int; upTo, outW, factor, w, h: int;
+    o: var seq[byte]) =
+  ## Writes the output rows `winTop ..< upTo` (those the sums hold) to `o` and moves the
+  ## rows from `upTo` on, which are not done, to the top of the sums.
+  let rowLen = outW * 4
+  for orow in winTop ..< min(upTo, hi):
+    let ny = min((orow + 1) * factor, h) - orow * factor
+    for ocol in 0 ..< outW:
+      let n = uint32((min((ocol + 1) * factor, w) - ocol * factor) * ny)
+      for c in 0 ..< 4:
+        o[(orow * outW + ocol) * 4 + c] = byte((sums[(orow - winTop) * rowLen + ocol * 4 + c] +
+          n div 2) div n)
+  if upTo > winTop:
+    let shift = upTo - winTop
+    let keep = max(hi - upTo, 0)
+    for i in 0 ..< keep * rowLen: sums[i] = sums[shift * rowLen + i]
+    let used = max(hi - winTop, 0) * rowLen
+    for i in keep * rowLen ..< used: sums[i] = 0
+    winTop = upTo
+    hi = max(hi, upTo)
 
 proc previewFromSource(info: UnderlayInfo; src: TiffSource; cancelled: CancelCheck;
     progress: Progress): UnderlayPreview =
@@ -442,67 +453,82 @@ proc previewFromSource(info: UnderlayInfo; src: TiffSource; cancelled: CancelChe
   let factor = (max(w, h) + PreviewSide - 1) div PreviewSide
   let outW = (w + factor - 1) div factor
   let outH = (h + factor - 1) div factor
-  # Pieces are whole boxes, as large as one piece may be.
-  let side = (MaxPieceSide div factor) * factor
-  let rows = bandRows(img, side, factor)
-  if rows == 0:
-    return previewFailed(name & " is stored in pieces too wide for a small copy to be " &
-      "made from them in bounded memory: it is drawn from its pieces.")
   result = UnderlayPreview(level: level, width: outW, height: outH, factor: factor,
     sourceWidth: w, sourceHeight: h, coveredWidth: outW * factor,
     coveredHeight: outH * factor)
   result.rgba = newSeq[byte](outW * outH * 4)
+  # The sums of the output rows one row of blocks touches, and one more for a box that
+  # a row of blocks shares with the next.
+  var sums = newSeq[uint32]((min(img.blockHeight, h) div factor + 2) * outW * 4)
+  var winTop = 0 # the output row the sums start at
+  var hi = 0 # one past the last output row that holds anything
   var bufs = PieceBuffers()
-  bufs.setCacheBudget(if img.compression == 1: 0 else: PreviewCacheBytes)
-  var piece = newSeq[byte](side * rows * 4)
-  let total = int64((w + side - 1) div side) * int64((h + rows - 1) div rows)
-  var done = 0'i64
-  var y0 = 0
-  while y0 < h:
-    var x0 = 0
-    while x0 < w:
-      if cancelled.stopped:
-        return UnderlayPreview(cancelled: true)
-      let pw = min(side, w - x0)
-      let ph = min(rows, h - y0)
-      # The blocks the piece touches: sparse ones and unreadable ones cost nothing more.
-      var live = 0
-      var blocks = 0
-      var bad = 0
-      var badNote = ""
-      for by in y0 div img.blockHeight .. (y0 + ph - 1) div img.blockHeight:
-        for bx in x0 div img.blockWidth .. (x0 + pw - 1) div img.blockWidth:
-          let index = by * img.blocksAcross + bx
-          var loc = BlockLocation()
-          var refused = TiffRefusal()
-          inc blocks
-          if not blockLocation(tf, level, index, loc, refused):
-            inc bad
-            if badNote.len == 0: badNote = "block " & $index & ": " & refused.reason
-          elif loc.sparse:
-            discard
-          elif img.compression == 1 and loc.count < decodedBytes(img, index):
-            inc bad
-            if badNote.len == 0:
-              badNote = "block " & $index & ": the data is shorter than it should be"
-          else:
-            inc live
-      if live == 0:
-        result.damaged += bad
-        if result.note.len == 0: result.note = badNote
-      else:
-        let got = readPiece(tf, level, x0, y0, pw, ph, piece, bufs)
+  bufs.setCacheBudget(0)
+  var rows: seq[byte] = @[]
+  let rowBytes = int(blockRowBytes(img))
+  let total = img.blockCount
+  var blockRow = -1
+  for index in 0 ..< total:
+    if cancelled.stopped:
+      return UnderlayPreview(cancelled: true)
+    let ox = (index mod img.blocksAcross) * img.blockWidth
+    let oy = (index div img.blocksAcross) * img.blockHeight
+    if index div img.blocksAcross != blockRow:
+      blockRow = index div img.blocksAcross
+      if oy div factor > winTop:
+        flushRows(sums, winTop, hi, oy div factor, outW, factor, w, h, result.rgba)
+    var loc = BlockLocation()
+    var refused = TiffRefusal()
+    var bad = ""
+    if not blockLocation(tf, level, index, loc, refused):
+      bad = "block " & $index & ": " & refused.reason
+    elif loc.sparse:
+      discard
+    elif img.compression == 1 and loc.count < decodedBytes(img, index):
+      bad = "block " & $index & ": the data is shorter than it should be"
+    else:
+      let cols = min(img.blockWidth, w - ox)
+      let avail = min(blockRows(img, index), h - oy)
+      var chunk = max(1, min(avail, BandBytes div (cols * 4)))
+      if img.compression == 1:
+        chunk = max(1, min(chunk, BandBytes div max(rowBytes, 1)))
+      if rows.len < chunk * cols * 4: rows.setLen(chunk * cols * 4)
+      var r = 0
+      while r < avail:
+        if cancelled.stopped:
+          return UnderlayPreview(cancelled: true)
+        let n = min(chunk, avail - r)
+        let got = readRows(tf, level, index, r, r + n, rows, bufs)
         if not got.ok:
           return previewFailed(name & " cannot be read: " & got.note & ".")
         if got.damaged > 0:
-          result.damaged += got.damaged
-          if result.note.len == 0: result.note = got.note
-        if got.damaged < blocks:
-          boxFilter(piece, pw, ph, x0, y0, factor, outW, outH, result.rgba)
-      inc done
-      if progress != nil: progress(done, total)
-      x0 += side
-    y0 += rows
+          bad = got.note
+          r = avail
+        else:
+          for k in 0 ..< n:
+            let yy = oy + r + k
+            let at = ((yy div factor) - winTop) * outW * 4
+            var oc = ox div factor
+            var rem = ox mod factor
+            var s = k * cols * 4
+            for x in 0 ..< cols:
+              let d = at + oc * 4
+              sums[d] += uint32(rows[s])
+              sums[d + 1] += uint32(rows[s + 1])
+              sums[d + 2] += uint32(rows[s + 2])
+              sums[d + 3] += uint32(rows[s + 3])
+              s += 4
+              inc rem
+              if rem == factor:
+                rem = 0
+                inc oc
+            hi = max(hi, yy div factor + 1)
+          r += n
+    if bad.len > 0:
+      inc result.damaged
+      if result.note.len == 0: result.note = bad
+    if progress != nil: progress(int64(index + 1), int64(total))
+  flushRows(sums, winTop, hi, outH, outW, factor, w, h, result.rgba)
   result.ok = true
 
 proc makePreview(info: UnderlayInfo; cancelled: CancelCheck; progress: Progress):
@@ -524,7 +550,7 @@ proc makePreview(info: UnderlayInfo; cancelled: CancelCheck; progress: Progress)
     result = previewFromSource(info, fileSource(f, info.path, st.size), cancelled, progress)
   finally:
     close(f)
-  if result.ok:
+  if not result.cancelled:
     let after = statOf(info.path, name)
     if after.problem.len > 0 or not info.sameIdentity(after.size, after.modified):
       result = previewFailed(name & " changed while its small copy was being made.",
@@ -595,5 +621,7 @@ proc placeUnderlay*(info: UnderlayInfo; map: CrsDef; chosen = none(CrsDef);
     result = placePicture(info.name, info.width, info.height, info.affine, src, map,
       lim, cancelled)
   except CatchableError as e:
-    result = Placement(kind: pkRefused,
-      problem: info.name & " cannot be placed in the map's system: " & e.whyText)
+    result = Placement(kind: pkRefused, problem: info.name &
+      " cannot be placed in the map's system: " & withoutDefinition(e.whyText))
+  if result.kind == pkRefused:
+    result.problem = withoutDefinition(result.problem)
