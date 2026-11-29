@@ -15,16 +15,24 @@
 ## - the budget choice: the order of dropping, a wanted piece never dropped, only as many
 ##   as needed, saturating sums, negative sizes.
 ##
+## Also: the oracle block (every piece tested by separating axes, order by distance), a
+## north-up mesh against the direct placement (same set, same nearest few), the thinning
+## bound on curved meshes at every level, no allocation with presized buffers, a full view
+## of a 2^20 picture, the index that must fit, clamped byte sizes.
+##
 ## Seen to fail (one at a time): with `LevelSlack` 0 the 1:1 noise case; with the
-## `levelFor` limit test `<` instead of `<=` the exact-boundary case; with the strict
-## overlap made non-strict and `lastIndex` made inclusive together (each alone is covered by
-## the other) the edge-touch case; with the heap's `before` reversed the
-## "nearest first" and bound cases; with the ring flag always false the ring case; with the
-## clamp of the last piece index removed the clipped picture case; with the vertex stride
-## ignored (every mesh node a line) the line count case; with the `lastUsed` comparison
-## reversed the order case; with the `wanted` guard dropped, the dropping of a wanted piece.
+## `levelFor` limit test `<` instead of `<=` the exact-boundary case; with the last-piece
+## rule of a mesh cell or of a direct row made inclusive the one-piece edge cases; with
+## the heap's `before` reversed in `offer`, or the streams' order, the nearest-first cases;
+## with the ring flag always false the ring case; with `u` divided by the other axis's
+## shrink the uneven overviews case; with the thinning stride allowed to double once more
+## the half-pixel bound case; with a mesh of no bend given a stride of 1 the corners-only
+## case; with sizes unclamped the budget case; with the `lastUsed` comparison reversed the
+## order case; with the `wanted` guard dropped the dropping of a wanted piece; with a
+## closure inside `pieceQuad` the allocation case. The strict row test of `rowRange` and
+## the row range taken from the view's box cover for each other: each alone survives.
 
-import std/[math, random]
+import std/[algorithm, math, random, sequtils]
 import viewSEG/core/[underlayplace, underlaytiles]
 
 func pyramid(w, h, n: int): seq[LevelSize] =
@@ -67,6 +75,17 @@ proc meshOf(w, h: int, nx, ny: int, f: proc (x, y: float64): tuple[x, y: float64
 
 proc warp(x, y: float64): tuple[x, y: float64] =
   (1000.0 + x + 40.0 * sin(y / 700.0), 9000.0 - y + 30.0 * cos(x / 500.0))
+
+proc wantedAt(found: var seq[WantedPiece], sc: var WantedScratch, p: Placement,
+    levels: openArray[LevelSize], level: int, v: Bounds, maxCount: int, ring = false): int =
+  wanted(found, sc, p, buildMeshIndex(p), levels, level, v, maxCount, ring)
+
+proc vertsAt(pm: var PieceMesh, p: Placement, levels: openArray[LevelSize],
+    key: PieceKey): bool =
+  pieceVertices(pm, p, buildMeshIndex(p), levels, key)
+
+proc allocs(): int =
+  cast[tuple[allocs, deallocs: int]](getAllocStats()).allocs
 
 var found: seq[WantedPiece] = @[]
 var scratch = WantedScratch()
@@ -118,34 +137,34 @@ proc main*() =
   block wanted_direct:
     let lv = pyramid(4096, 4096, 4)
     let p = northUp(1000, 5000, 1) # map x = 1000 + col, y = 5000 - row
-    var total = wanted(found, scratch, p, lv, 0, view(1600, 4300, 2500, 4900), 100)
+    var total = wantedAt(found, scratch, p, lv, 0, view(1600, 4300, 2500, 4900), 100)
     doAssert total == 4 and found.len == 4
     var ks = found.keys
     doAssert (0, 1, 0) in ks and (0, 2, 0) in ks and (0, 1, 1) in ks and (0, 2, 1) in ks
     for i in 1 ..< found.len:
       doAssert not found[i].ring and found[i - 1].dist <= found[i].dist, "nearest first"
     # a view exactly one piece: touching neighbours are not wanted
-    total = wanted(found, scratch, p, lv, 0, view(1512, 5000 - 1024, 2024, 5000 - 512), 100)
+    total = wantedAt(found, scratch, p, lv, 0, view(1512, 5000 - 1024, 2024, 5000 - 512), 100)
     doAssert total == 1 and found.keys == @[(0, 1, 1)], $found.keys
     # a bound smaller than the set keeps the nearest and says how many there are
-    total = wanted(found, scratch, p, lv, 0, view(1600, 4300, 2500, 4900), 3)
+    total = wantedAt(found, scratch, p, lv, 0, view(1600, 4300, 2500, 4900), 3)
     doAssert total == 4 and found.len == 3
     let near3 = found.keys
-    discard wanted(found, scratch, p, lv, 0, view(1600, 4300, 2500, 4900), 100)
+    discard wantedAt(found, scratch, p, lv, 0, view(1600, 4300, 2500, 4900), 100)
     doAssert near3 == found.keys[0 .. 2], "the bound keeps the nearest, in order"
     # a coarser level: level 2 is 1024 square, shrinking 4
-    total = wanted(found, scratch, p, lv, 2, view(1000, 5000 - 4096, 5096, 5000), 100)
+    total = wantedAt(found, scratch, p, lv, 2, view(1000, 5000 - 4096, 5096, 5000), 100)
     doAssert total == 4 and found.len == 4 and found.keys[0][0] == 2
     # the whole picture at level 3 (512 square) is one piece
-    total = wanted(found, scratch, p, lv, 3, view(-1e6, -1e6, 1e6, 1e6), 100)
+    total = wantedAt(found, scratch, p, lv, 3, view(-1e6, -1e6, 1e6, 1e6), 100)
     doAssert total == 1 and found.keys == @[(3, 0, 0)]
 
   block wanted_clipped_picture:
     let lv = @[LevelSize(width: 1000, height: 700)] # 2 x 2 pieces, the last clipped
     let p = northUp(0, 700, 1)
-    let total = wanted(found, scratch, p, lv, 0, view(-50, -50, 5000, 5000), 100)
+    let total = wantedAt(found, scratch, p, lv, 0, view(-50, -50, 5000, 5000), 100)
     doAssert total == 4 and found.len == 4
-    doAssert wanted(found, scratch, p, lv, 0, view(990, 0, 999.5, 5), 100) == 1
+    doAssert wantedAt(found, scratch, p, lv, 0, view(990, 0, 999.5, 5), 100) == 1
     doAssert found.keys == @[(0, 1, 1)]
 
   block wanted_ring:
@@ -153,71 +172,72 @@ proc main*() =
     let p = northUp(0, 4096, 1)
     # one piece in the middle: col 3, row 3 -> map x 1536..2048, y 1536..2048 (y = 4096 - row)
     let v = view(1600, 1600, 1900, 1900)
-    var total = wanted(found, scratch, p, lv, 0, v, 100)
+    var total = wantedAt(found, scratch, p, lv, 0, v, 100)
     doAssert total == 1 and found.len == 1
-    total = wanted(found, scratch, p, lv, 0, v, 100, ring = true)
+    total = wantedAt(found, scratch, p, lv, 0, v, 100, ring = true)
     doAssert total == 1 and found.len == 9, $found.len
     doAssert not found[0].ring
     for i in 1 .. 8:
       doAssert found[i].ring
     # the bound applies to the view first
-    total = wanted(found, scratch, p, lv, 0, v, 5, ring = true)
+    total = wantedAt(found, scratch, p, lv, 0, v, 5, ring = true)
     doAssert total == 1 and found.len == 5 and not found[0].ring and found[1].ring
     # a ring at the picture edge stays inside the picture
-    total = wanted(found, scratch, p, lv, 0, view(0, 4000, 10, 4090), 100, ring = true)
+    total = wantedAt(found, scratch, p, lv, 0, view(0, 4000, 10, 4090), 100, ring = true)
     doAssert found.len == 4, $found.keys
     # a ring does not pass ring pieces ahead of view pieces even when they are nearer
-    discard wanted(found, scratch, p, lv, 0, view(0, 0, 4096, 4096), 100, ring = true)
+    discard wantedAt(found, scratch, p, lv, 0, view(0, 0, 4096, 4096), 100, ring = true)
     doAssert found.len == 64
 
   block wanted_empty_cases:
     let lv = pyramid(4096, 4096, 3)
     let p = northUp(0, 4096, 1)
     let ok = view(100, 100, 900, 900)
-    doAssert wanted(found, scratch, p, lv, 0, ok, 10) > 0
+    doAssert wantedAt(found, scratch, p, lv, 0, ok, 10) > 0
     template none(call: untyped) =
       doAssert call == 0 and found.len == 0
-    none wanted(found, scratch, p, lv, 0, ok, 0)
-    none wanted(found, scratch, p, lv, 0, ok, -3)
-    none wanted(found, scratch, p, lv, 3, ok, 10)
-    none wanted(found, scratch, p, lv, -1, ok, 10)
-    none wanted(found, scratch, p, [], 0, ok, 10)
-    none wanted(found, scratch, p, [LevelSize(width: 0, height: 10)], 0, ok, 10)
-    none wanted(found, scratch, p, lv, 0, view(900, 100, 100, 900), 10) # west > east
-    none wanted(found, scratch, p, lv, 0, view(100, 900, 900, 100), 10)
-    none wanted(found, scratch, p, lv, 0, view(NaN, 0, 10, 10), 10)
-    none wanted(found, scratch, p, lv, 0, view(0, 0, NaN, 10), 10)
-    none wanted(found, scratch, p, lv, 0, view(0, -Inf, 10, 10), 10)
-    none wanted(found, scratch, p, lv, 0, view(0, 0, 10, Inf), 10)
-    none wanted(found, scratch, p, lv, 0, view(-1e301, 0, 1e301, 10), 10)
-    none wanted(found, scratch, p, lv, 0, view(10000, 100, 11000, 900), 10) # outside
-    none wanted(found, scratch, p, lv, 0, view(100, 5000, 900, 6000), 10)
-    none wanted(found, scratch, p, lv, 0, view(-900, 100, -100, 900), 10)
-    none wanted(found, scratch, Placement(kind: pkRefused), lv, 0, ok, 10)
-    none wanted(found, scratch, Placement(kind: pkCancelled), lv, 0, ok, 10)
-    none wanted(found, scratch, direct(0, 0, 0, 0, 0, 0), lv, 0, ok, 10)
-    none wanted(found, scratch, direct(NaN, 0, 0, 0, 1, 0), lv, 0, ok, 10)
-    none wanted(found, scratch, direct(1e-200, 0, 0, 0, 1e-200, 0), lv, 0, ok, 10)
-    none wanted(found, scratch, Placement(kind: pkMesh), lv, 0, ok, 10)
+    none wantedAt(found, scratch, p, lv, 0, ok, 0)
+    none wantedAt(found, scratch, p, lv, 0, ok, -3)
+    none wantedAt(found, scratch, p, lv, 3, ok, 10)
+    none wantedAt(found, scratch, p, lv, -1, ok, 10)
+    none wantedAt(found, scratch, p, [], 0, ok, 10)
+    none wantedAt(found, scratch, p, [LevelSize(width: 0, height: 10)], 0, ok, 10)
+    none wantedAt(found, scratch, p, lv, 0, view(900, 100, 100, 900), 10) # west > east
+    none wantedAt(found, scratch, p, lv, 0, view(100, 900, 900, 100), 10)
+    none wantedAt(found, scratch, p, lv, 0, view(NaN, 0, 10, 10), 10)
+    none wantedAt(found, scratch, p, lv, 0, view(0, 0, NaN, 10), 10)
+    none wantedAt(found, scratch, p, lv, 0, view(0, -Inf, 10, 10), 10)
+    none wantedAt(found, scratch, p, lv, 0, view(0, 0, 10, Inf), 10)
+    none wantedAt(found, scratch, p, lv, 0, view(-1e301, 0, 1e301, 10), 10)
+    none wantedAt(found, scratch, p, lv, 0, view(10000, 100, 11000, 900), 10) # outside
+    none wantedAt(found, scratch, p, lv, 0, view(100, 5000, 900, 6000), 10)
+    none wantedAt(found, scratch, p, lv, 0, view(-900, 100, -100, 900), 10)
+    none wantedAt(found, scratch, Placement(kind: pkRefused), lv, 0, ok, 10)
+    none wantedAt(found, scratch, Placement(kind: pkCancelled), lv, 0, ok, 10)
+    none wantedAt(found, scratch, direct(0, 0, 0, 0, 0, 0), lv, 0, ok, 10)
+    none wantedAt(found, scratch, direct(NaN, 0, 0, 0, 1, 0), lv, 0, ok, 10)
+    none wantedAt(found, scratch, direct(1e-200, 0, 0, 0, 1e-200, 0), lv, 0, ok, 10)
+    none wantedAt(found, scratch, Placement(kind: pkMesh), lv, 0, ok, 10)
     var bad = meshOf(4096, 4096, 3, 3, warp)
     bad.mesh.x.setLen(4)
-    none wanted(found, scratch, bad, lv, 0, ok, 10)
+    none wantedAt(found, scratch, bad, lv, 0, ok, 10)
     # NaN in a node: its cells are never reached, nothing raises
     var holey = meshOf(4096, 4096, 5, 5, warp)
     holey.mesh.x[12] = NaN
-    discard wanted(found, scratch, holey, lv, 0, view(0, 0, 1e6, 1e6), 1000)
+    discard wantedAt(found, scratch, holey, lv, 0, view(0, 0, 1e6, 1e6), 1000)
     # a huge but finite view and a picture 1 pixel wide
-    doAssert wanted(found, scratch, p, lv, 0, view(-1e299, -1e299, 1e299, 1e299), 1000) == 64
-    doAssert wanted(found, scratch, northUp(0, 1, 1), [LevelSize(width: 1, height: 1)], 0,
+    doAssert wantedAt(found, scratch, p, lv, 0, view(-1e299, -1e299, 1e299, 1e299), 1000) == 64
+    doAssert wantedAt(found, scratch, northUp(0, 1, 1), [LevelSize(width: 1, height: 1)], 0,
       view(0.2, 0.2, 0.4, 0.4), 4) == 1
     # a view with no area still finds the piece it lies in
-    doAssert wanted(found, scratch, p, lv, 0, view(300, 300, 300, 300), 4) == 1
+    doAssert wantedAt(found, scratch, p, lv, 0, view(300, 300, 300, 300), 4) == 1
 
   block wanted_big_picture_bounded:
     # a picture at the reader's limit: 2048 x 2048 pieces; a view of exactly all of it, bound 128
     let lv = pyramid(1_048_576, 1_048_576, 1)
     let p = northUp(0, 1_048_576, 1)
-    let total = wanted(found, scratch, p, lv, 0, view(0, 0, 1_048_576, 1_048_576), MaxWantedPieces)
+    let total = wantedAt(found, scratch, p, lv, 0, view(0, 0, 1_048_576, 1_048_576),
+      MaxWantedPieces)
     doAssert total == 2048 * 2048 and found.len == MaxWantedPieces
     for i in 1 ..< found.len:
       doAssert found[i - 1].dist <= found[i].dist
@@ -242,7 +262,7 @@ proc main*() =
       let hh = rng.rand(0.5 .. 3000.0)
       let v = view(c.x - hw, c.y - hh, c.x + hw, c.y + hh)
       let limit = rng.rand(1 .. 300)
-      let total = wanted(found, scratch, p, lv, level, v, limit)
+      let total = wantedAt(found, scratch, p, lv, level, v, limit)
       doAssert found.len == min(total, limit) and found.len <= limit, "count bound"
       var seen: seq[(int, int)] = @[]
       for f in found:
@@ -251,7 +271,7 @@ proc main*() =
         doAssert f.key.col >= 0 and f.key.col * 512 < lv[level].width
         doAssert f.key.row >= 0 and f.key.row * 512 < lv[level].height
       # sample points of the view that lie in the picture
-      let big = wanted(found, scratch, p, lv, level, v, 1_000_000)
+      let big = wantedAt(found, scratch, p, lv, level, v, 1_000_000)
       doAssert big == found.len
       for k in 0 ..< 200:
         let m = (x: rng.rand(v.west .. v.east), y: rng.rand(v.south .. v.north))
@@ -286,7 +306,7 @@ proc main*() =
       let hw = rng.rand(10.0 .. 4000.0)
       let hh = rng.rand(10.0 .. 4000.0)
       let v = view(c.x - hw, c.y - hh, c.x + hw, c.y + hh)
-      let total = wanted(found, scratch, p, lv, level, v, 1_000_000)
+      let total = wantedAt(found, scratch, p, lv, level, v, 1_000_000)
       doAssert total == found.len
       var seen: seq[(int, int)] = @[]
       for f in found:
@@ -300,46 +320,46 @@ proc main*() =
           let col = int(px * float64(lv[level].width) / float64(w)) div 512
           let row = int(py * float64(lv[level].height) / float64(h)) div 512
           doAssert (col, row) in seen, "a mesh point in the view is in a wanted piece"
-      let limited = wanted(found, scratch, p, lv, level, v, 3)
+      let limited = wantedAt(found, scratch, p, lv, level, v, 3)
       doAssert limited == total and found.len == min(3, total)
 
   block vertices_direct:
     let lv = pyramid(1000, 700, 2)
     let p = northUp(100, 900, 2) # x = 100 + 2 col, y = 900 - 2 row
     var pm = PieceMesh()
-    doAssert pieceVertices(pm, p, lv, PieceKey(level: 0, col: 0, row: 0))
+    doAssert vertsAt(pm, p, lv, PieceKey(level: 0, col: 0, row: 0))
     doAssert pm.cols == 2 and pm.rows == 2 and pm.x.len == 4
     doAssert pm.x == @[100.0, 1124.0, 100.0, 1124.0], $pm.x
     doAssert pm.y == @[900.0, 900.0, -124.0, -124.0], $pm.y
     doAssert pm.u == @[0.0'f32, 1.0] and pm.v == @[0.0'f32, 1.0]
     # the clipped piece at column 1 (pixels 512 .. 999) and row 1 (512 .. 699)
-    doAssert pieceVertices(pm, p, lv, PieceKey(level: 0, col: 1, row: 1))
+    doAssert vertsAt(pm, p, lv, PieceKey(level: 0, col: 1, row: 1))
     doAssert pm.x == @[1124.0, 2100.0, 1124.0, 2100.0], $pm.x
     doAssert pm.y == @[-124.0, -124.0, -500.0, -500.0], $pm.y
     doAssert pm.u == @[0.0'f32, 1.0]
     # level 1 is 500 x 350, one piece, covering the whole picture
-    doAssert pieceVertices(pm, p, lv, PieceKey(level: 1, col: 0, row: 0))
+    doAssert vertsAt(pm, p, lv, PieceKey(level: 1, col: 0, row: 0))
     doAssert pm.x == @[100.0, 2100.0, 100.0, 2100.0] and pm.y[2] == -500.0
     # a rotated placement
-    doAssert pieceVertices(pm, direct(0, -1, 5, 1, 0, 7), lv, PieceKey(level: 0, col: 0, row: 0))
+    doAssert vertsAt(pm, direct(0, -1, 5, 1, 0, 7), lv, PieceKey(level: 0, col: 0, row: 0))
     doAssert pm.x[1] == 5.0 - 0.0 and pm.y[1] == 7.0 + 512.0
 
   block vertices_refusals:
     let lv = pyramid(1000, 700, 2)
     let p = northUp(0, 0, 1)
     var pm = PieceMesh()
-    doAssert pieceVertices(pm, p, lv, PieceKey(level: 0, col: 0, row: 0))
+    doAssert vertsAt(pm, p, lv, PieceKey(level: 0, col: 0, row: 0))
     for k in [PieceKey(level: 0, col: 2, row: 0), PieceKey(level: 0, col: 0, row: 2),
         PieceKey(level: 0, col: -1, row: 0), PieceKey(level: 2, col: 0, row: 0),
         PieceKey(level: -1, col: 0, row: 0)]:
-      doAssert not pieceVertices(pm, p, lv, k)
+      doAssert not vertsAt(pm, p, lv, k)
       doAssert pm.cols == 0 and pm.x.len == 0 and pm.u.len == 0 and pm.lineX.len == 0
-    doAssert not pieceVertices(pm, Placement(kind: pkRefused), lv, PieceKey())
-    doAssert not pieceVertices(pm, p, [], PieceKey())
-    doAssert not pieceVertices(pm, direct(Inf, 0, 0, 0, 1, 0), lv, PieceKey())
+    doAssert not vertsAt(pm, Placement(kind: pkRefused), lv, PieceKey())
+    doAssert not vertsAt(pm, p, [], PieceKey())
+    doAssert not vertsAt(pm, direct(Inf, 0, 0, 0, 1, 0), lv, PieceKey())
     var holey = meshOf(1000, 700, 4, 4, warp)
     holey.mesh.x[5] = NaN
-    doAssert not pieceVertices(pm, holey, lv, PieceKey())
+    doAssert not vertsAt(pm, holey, lv, PieceKey())
     doAssert pm.x.len == 0
 
   block vertices_mesh:
@@ -348,35 +368,31 @@ proc main*() =
     let lv = pyramid(w, h, 4)
     let p = meshOf(w, h, 257, 188, warp) # a node every 16 pixels
     var pm = PieceMesh()
-    doAssert pieceVertices(pm, p, lv, PieceKey(level: 0, col: 2, row: 1))
-    doAssert pm.cols == 33, $pm.cols # 31 nodes between 2 edges
-    doAssert pm.rows in 33 .. 34, $pm.rows # a step of 16.04 rows
-    doAssert pm.u[0] == 0.0'f32 and pm.u[32] == 1.0'f32 and pm.v[pm.rows - 1] == 1.0'f32
+    doAssert vertsAt(pm, p, lv, PieceKey(level: 0, col: 2, row: 1))
+    doAssert pm.u[0] == 0.0'f32 and pm.u[pm.cols - 1] == 1.0'f32
+    doAssert pm.v[pm.rows - 1] == 1.0'f32
     for i in 1 ..< pm.cols:
       doAssert pm.u[i] > pm.u[i - 1] and pm.lineX[i] > pm.lineX[i - 1]
     # each point is the mesh's value there
     for j in 0 ..< pm.rows:
       for i in 0 ..< pm.cols:
         let m = p.meshAt(pm.lineX[i], pm.lineY[j])
-        doAssert bits(pm.x[j * pm.cols + i]) == bits(m.x) and bits(pm.y[j * pm.cols + i]) == bits(m.y)
-    # a coarse level has about as many lines (thinned), never more than 34 a side
-    for level in 0 .. 3:
-      let g = (lv[level].width + 511) div 512
-      let gr = (lv[level].height + 511) div 512
-      for row in 0 ..< gr:
-        for col in 0 ..< g:
-          doAssert pieceVertices(pm, p, lv, PieceKey(level: level, col: col, row: row))
-          doAssert pm.cols <= 34 and pm.rows <= 34 and pm.cols >= 2 and pm.rows >= 2,
-            $(level, col, row, pm.cols, pm.rows)
-          doAssert pm.x.len == pm.cols * pm.rows and pm.u.len == pm.cols
+        doAssert bits(pm.x[j * pm.cols + i]) == bits(m.x)
+        doAssert bits(pm.y[j * pm.cols + i]) == bits(m.y)
+    # a strongly bent mesh keeps every node (33 columns across 512 pixels at step 16)
+    let bent = meshOf(4096, 3072, 257, 193, proc (x, y: float64): tuple[x, y: float64] =
+      (x + 0.003 * y * y, -y + 0.003 * x * x))
+    doAssert vertsAt(pm, bent, lv, PieceKey(level: 0, col: 2, row: 1))
+    doAssert pm.cols == 33 and pm.rows == 33, $(pm.cols, pm.rows)
     # a mesh made of the affine's own values gives the direct vertices
     let q = northUp(1000, 9000, 0.5)
     let exact = meshOf(w, h, 17, 13, proc (x, y: float64): tuple[x, y: float64] =
       (1000.0 + 0.5 * x, 9000.0 - 0.5 * y))
     var a = PieceMesh()
     var b = PieceMesh()
-    doAssert pieceVertices(a, exact, lv, PieceKey(level: 1, col: 1, row: 0))
-    doAssert pieceVertices(b, q, lv, PieceKey(level: 1, col: 1, row: 0))
+    doAssert vertsAt(a, exact, lv, PieceKey(level: 1, col: 1, row: 0))
+    doAssert vertsAt(b, q, lv, PieceKey(level: 1, col: 1, row: 0))
+    doAssert a.cols == 2 and a.rows == 2, "a mesh with no bend keeps only the piece's corners"
     doAssert a.x[0] == b.x[0] and a.y[0] == b.y[0]
     doAssert abs(a.x[a.cols - 1] - b.x[1]) < 1e-9 and abs(a.y[^1] - b.y[3]) < 1e-9
 
@@ -393,9 +409,9 @@ proc main*() =
         var b = PieceMesh()
         for row in 0 ..< gr:
           for col in 0 ..< g:
-            doAssert pieceVertices(a, p, lv, PieceKey(level: level, col: col, row: row))
+            doAssert vertsAt(a, p, lv, PieceKey(level: level, col: col, row: row))
             if col + 1 < g:
-              doAssert pieceVertices(b, p, lv, PieceKey(level: level, col: col + 1, row: row))
+              doAssert vertsAt(b, p, lv, PieceKey(level: level, col: col + 1, row: row))
               doAssert a.rows == b.rows
               for j in 0 ..< a.rows:
                 let ia = j * a.cols + a.cols - 1
@@ -403,7 +419,7 @@ proc main*() =
                 doAssert bits(a.x[ia]) == bits(b.x[ib]) and bits(a.y[ia]) == bits(b.y[ib]),
                   "right edge of a piece = left edge of the next"
             if row + 1 < gr:
-              doAssert pieceVertices(b, p, lv, PieceKey(level: level, col: col, row: row + 1))
+              doAssert vertsAt(b, p, lv, PieceKey(level: level, col: col, row: row + 1))
               doAssert a.cols == b.cols
               for i in 0 ..< a.cols:
                 let ia = (a.rows - 1) * a.cols + i
@@ -467,6 +483,289 @@ proc main*() =
       doAssert left <= budget or left == wantedBytes, "fits, or only wanted pieces remain"
       if drops.len > 0:
         doAssert left + drops[^1].bytes > budget, "takes no more than needed"
+
+  block thinning_stays_within_half_a_pixel:
+    # curved meshes at every level: a point of the drawn grid (bilinear between its lines)
+    # is within half a pixel of the level drawn of the mesh's own value, and the lines
+    # are fewer than every node where the mesh is gentle
+    let w = 4097
+    let h = 3000
+    let lv = pyramid(w, h, 8)
+    var fewest = high(int)
+    for bendIn in [2.0e-6, 1.0e-4, 3.0e-3]:
+      let bend = bendIn + 0.0
+      let p = meshOf(w, h, 129, 95, proc (x, y: float64): tuple[x, y: float64] =
+        (2000.0 + 0.5 * x + bend * y * y, 9000.0 - 0.5 * y + bend * x * x))
+      let idx = buildMeshIndex(p)
+      var pm = PieceMesh()
+      var rng = initRand(11)
+      for level in 0 ..< lv.len:
+        var g = (rx: float64(w) / float64(lv[level].width),
+          ry: float64(h) / float64(lv[level].height))
+        let tol = 0.5 * p.pixelSize * min(g.rx, g.ry)
+        for k in 0 ..< 12:
+          let col = rng.rand(0 ..< (lv[level].width + 511) div 512)
+          let row = rng.rand(0 ..< (lv[level].height + 511) div 512)
+          doAssert pieceVertices(pm, p, idx, lv, PieceKey(level: level, col: col, row: row))
+          fewest = min(fewest, pm.cols)
+          let x0 = pm.lineX[0]
+          let x1 = pm.lineX[pm.cols - 1]
+          let y0 = pm.lineY[0]
+          let y1 = pm.lineY[pm.rows - 1]
+          for t in 0 ..< 200:
+            let px = x0 + (x1 - x0) * rng.rand(0.0 .. 1.0)
+            let py = y0 + (y1 - y0) * rng.rand(0.0 .. 1.0)
+            var i = 0
+            while i < pm.cols - 2 and pm.lineX[i + 1] < px:
+              inc i
+            var j = 0
+            while j < pm.rows - 2 and pm.lineY[j + 1] < py:
+              inc j
+            let tx = (px - pm.lineX[i]) / (pm.lineX[i + 1] - pm.lineX[i])
+            let ty = (py - pm.lineY[j]) / (pm.lineY[j + 1] - pm.lineY[j])
+            func at(pm: PieceMesh, i, j: int): tuple[x, y: float64] =
+              (pm.x[j * pm.cols + i], pm.y[j * pm.cols + i])
+
+            let a = pm.at(i, j)
+            let b = pm.at(i + 1, j)
+            let c = pm.at(i, j + 1)
+            let d = pm.at(i + 1, j + 1)
+            let gx = (a.x * (1 - tx) + b.x * tx) * (1 - ty) + (c.x * (1 - tx) + d.x * tx) * ty
+            let gy = (a.y * (1 - tx) + b.y * tx) * (1 - ty) + (c.y * (1 - tx) + d.y * tx) * ty
+            let m = p.meshAt(px, py)
+            doAssert hypot(gx - m.x, gy - m.y) <= tol,
+              $(bend, level, col, row, hypot(gx - m.x, gy - m.y), tol)
+    doAssert fewest < 12, "a gentle mesh at a coarse level is thinned: " & $fewest
+
+  block thin_lines_keep_the_overview_ratio:
+    # a picture whose overviews shrink differently by axis: u divides by the shrink of x,
+    # v by the shrink of y
+    let lv = @[LevelSize(width: 4000, height: 2000), LevelSize(width: 1000, height: 1000)]
+    let p = meshOf(4000, 2000, 41, 21, proc (x, y: float64): tuple[x, y: float64] =
+      (x + 0.001 * y * y, -y + 0.001 * x * x))
+    var pm = PieceMesh()
+    doAssert vertsAt(pm, p, lv, PieceKey(level: 1, col: 1, row: 1))
+    doAssert pm.cols > 2 and pm.rows > 2
+    for i in 0 ..< pm.cols:
+      let expect = (pm.lineX[i] * 1000.0 / 4000.0 - 512.0) / 488.0
+      doAssert abs(float64(pm.u[i]) - expect) < 1e-6, $(i, pm.u[i], expect)
+    for j in 0 ..< pm.rows:
+      let expect = (pm.lineY[j] * 1000.0 / 2000.0 - 512.0) / 488.0
+      doAssert abs(float64(pm.v[j]) - expect) < 1e-6
+
+  block mesh_edges_and_rotation:
+    # a mesh view inside piece (0, 0) near its right edge: one piece, not two
+    var m = Mesh(cols: 129, rows: 129, stepX: 16, stepY: 16)
+    for r in 0 ..< 129:
+      for c in 0 ..< 129:
+        m.x.add float64(c * 16)
+        m.y.add -float64(r * 16)
+    let mp = Placement(kind: pkMesh, mesh: m, pixelSize: 1)
+    let total = wantedAt(found, scratch, mp, [LevelSize(width: 2048, height: 2048)], 0,
+      view(500, -300, 505, -200), 100)
+    doAssert total == 1 and found.keys == @[(0, 0, 0)], $found.keys
+    # a picture turned 45 degrees: a view inside piece (3, 3) with the ring: one in view
+    let s = sqrt(0.5)
+    let rp = direct(s, s, 0, s, -s, 0)
+    let c = rp.affine.apply(1792, 1792)
+    let n = wantedAt(found, scratch, rp, [LevelSize(width: 4096, height: 4096)], 0,
+      view(c.x - 20, c.y - 20, c.x + 20, c.y + 20), 100, ring = true)
+    var inView = 0
+    for f in found:
+      if not f.ring:
+        inc inView
+    doAssert n == 1 and inView == 1 and found.len > 1, $(n, inView, found.len)
+
+  block wanted_equals_oracle:
+    # the sets and the order against a brute-force test of every piece: the parallelogram
+    # against the view by separating axes, the distance from the full square's centre
+    var rng = initRand(4242)
+    for iter in 0 ..< 200:
+      let w = rng.rand(1 .. 5000)
+      let h = rng.rand(1 .. 5000)
+      let lv = pyramid(w, h, 3)
+      let level = rng.rand(0 .. 2)
+      let rot = if iter mod 3 == 0: 0.0 else: rng.rand(-3.0 .. 3.0)
+      let sc = rng.rand(0.2 .. 5.0)
+      let p = direct(cos(rot) * sc, sin(rot) * sc, rng.rand(-900.0 .. 900.0), sin(rot) * sc,
+        -cos(rot) * sc, rng.rand(-900.0 .. 900.0))
+      let mid = p.affine.apply(rng.rand(0.0 .. float64(w)), rng.rand(0.0 .. float64(h)))
+      let hw = rng.rand(1.0 .. 2500.0)
+      let hh = rng.rand(1.0 .. 2500.0)
+      let v = view(mid.x - hw, mid.y - hh, mid.x + hw, mid.y + hh)
+      let g = (rx: float64(w) / float64(lv[level].width),
+        ry: float64(h) / float64(lv[level].height))
+      var expect: seq[tuple[d: float64, col, row: int]] = @[]
+      for row in 0 ..< (lv[level].height + 511) div 512:
+        for col in 0 ..< (lv[level].width + 511) div 512:
+          let x0 = float64(col * 512) * g.rx
+          let x1 = float64(min(col * 512 + 512, lv[level].width)) * g.rx
+          let y0 = float64(row * 512) * g.ry
+          let y1 = float64(min(row * 512 + 512, lv[level].height)) * g.ry
+          let q = [p.affine.apply(x0, y0), p.affine.apply(x1, y0), p.affine.apply(x0, y1),
+            p.affine.apply(x1, y1)]
+          # separating axes: the view's two, the parallelogram's two
+          var sep = false
+          var lox = Inf
+          var hix = -Inf
+          var loy = Inf
+          var hiy = -Inf
+          for pt in q:
+            lox = min(lox, pt.x)
+            hix = max(hix, pt.x)
+            loy = min(loy, pt.y)
+            hiy = max(hiy, pt.y)
+          sep = hix <= v.west or lox >= v.east or hiy <= v.south or loy >= v.north
+          for k in 1 .. 2:
+            let nx = -(q[k].y - q[0].y)
+            let ny = q[k].x - q[0].x
+            var qlo = Inf
+            var qhi = -Inf
+            for pt in q:
+              qlo = min(qlo, pt.x * nx + pt.y * ny)
+              qhi = max(qhi, pt.x * nx + pt.y * ny)
+            var rlo = Inf
+            var rhi = -Inf
+            for pt in [(v.west, v.south), (v.east, v.south), (v.west, v.north),
+                (v.east, v.north)]:
+              rlo = min(rlo, pt[0] * nx + pt[1] * ny)
+              rhi = max(rhi, pt[0] * nx + pt[1] * ny)
+            sep = sep or qhi <= rlo or qlo >= rhi
+          if not sep:
+            let cen = p.affine.apply(float64(col * 512 + 256) * g.rx,
+              float64(row * 512 + 256) * g.ry)
+            expect.add (hypot(cen.x - (v.west + v.east) / 2, cen.y - (v.south + v.north) / 2),
+              col, row)
+      expect.sort(proc (a, b: tuple[d: float64, col, row: int]): int = cmp(a.d, b.d))
+      let limit = rng.rand(1 .. 40)
+      let total = wantedAt(found, scratch, p, lv, level, v, limit)
+      doAssert total == expect.len, $(iter, total, expect.len)
+      doAssert found.len == min(limit, expect.len)
+      for i in 0 ..< found.len:
+        doAssert abs(found[i].dist - expect[i].d) <= 1e-9 * (1.0 + expect[i].d),
+          "nearest first: " & $(iter, i, found[i].dist, expect[i].d)
+      # with no bound the same set
+      discard wantedAt(found, scratch, p, lv, level, v, 1_000_000)
+      var got: seq[(int, int)] = @[]
+      for f in found:
+        got.add (f.key.col, f.key.row)
+      var want: seq[(int, int)] = @[]
+      for e in expect:
+        want.add (e.col, e.row)
+      got.sort()
+      want.sort()
+      doAssert got == want, $iter
+
+  block mesh_equals_direct_when_aligned:
+    # a north-up mesh made of the affine's values with cells of 64 pixels, so a cell is
+    # inside a piece: the mesh's pieces in view are exactly the direct placement's
+    var rng = initRand(99)
+    for iter in 0 ..< 100:
+      let w = 4096 * rng.rand(1 .. 3) # every piece full: no clipped square to differ on
+      let h = 4096 * rng.rand(1 .. 3)
+      let lv = pyramid(w, h, 4)
+      let level = rng.rand(0 .. 3)
+      let mp = meshOf(w, h, w div 64 + 1, h div 64 + 1,
+        proc (x, y: float64): tuple[x, y: float64] =
+        (1000.0 + x, 9000.0 - y))
+      let dp = northUp(1000, 9000, 1)
+      let cx = rng.rand(0.0 .. float64(w))
+      let cy = rng.rand(0.0 .. float64(h))
+      let hw = rng.rand(1.0 .. 3000.0)
+      let hh = rng.rand(1.0 .. 3000.0)
+      let v = view(1000 + cx - hw, 9000 - cy - hh, 1000 + cx + hw, 9000 - cy + hh)
+      let tm = wantedAt(found, scratch, mp, lv, level, v, 1_000_000)
+      var a = found.keys
+      let td = wantedAt(found, scratch, dp, lv, level, v, 1_000_000)
+      var b = found.keys
+      a.sort()
+      b.sort()
+      doAssert a == b and tm == td, $(iter, tm, td)
+      # and the nearest few, in the same order
+      let k = rng.rand(1 .. 12)
+      discard wantedAt(found, scratch, mp, lv, level, v, k)
+      let nearMesh = found.mapIt(it.dist)
+      discard wantedAt(found, scratch, dp, lv, level, v, k)
+      let nearDirect = found.mapIt(it.dist)
+      doAssert nearMesh.len == nearDirect.len
+      for i in 0 ..< nearMesh.len:
+        doAssert abs(nearMesh[i] - nearDirect[i]) < 1e-6, $(iter, i, nearMesh, nearDirect)
+
+  block no_allocation_with_presized_buffers:
+    let lv = pyramid(8192, 8192, 4)
+    let dp = northUp(0, 8192, 1)
+    let rp = direct(0.7, 0.7, 0, 0.7, -0.7, 0)
+    let mp = meshOf(8192, 8192, 65, 65, warp)
+    let idx = buildMeshIndex(mp)
+    let v = view(1000, 6000, 5000, 9000)
+    var f = newSeqOfCap[WantedPiece](256)
+    var sc = WantedScratch()
+    var pm = PieceMesh()
+    var kept: seq[KeptPiece] = @[]
+    for i in 0 ..< 60:
+      kept.add KeptPiece(id: i, bytes: 100, lastUsed: i.int64, levelGap: i mod 3)
+    var drops = newSeqOfCap[KeptPiece](100)
+    for pl in [dp, rp, mp]:
+      let pidx = if pl.kind == pkMesh: idx else: MeshIndex()
+      for rep in 0 ..< 3: # the first calls size the scratch
+        discard wanted(f, sc, pl, pidx, lv, 0, v, 100, ring = true)
+        discard pieceVertices(pm, pl, pidx, lv, PieceKey(level: 0, col: 2, row: 2))
+        chooseDrops(kept, 1000, drops)
+      let before = allocs()
+      for rep in 0 ..< 10:
+        discard wanted(f, sc, pl, pidx, lv, 0, v, 100, ring = true)
+        discard pieceVertices(pm, pl, pidx, lv, PieceKey(level: 0, col: 2, row: 2))
+        chooseDrops(kept, 1000, drops)
+      doAssert allocs() == before, "allocations: " & $(allocs() - before)
+
+  block budget_clamps_sizes:
+    var drops: seq[KeptPiece] = @[]
+    let huge = high(int64)
+    chooseDrops([KeptPiece(id: 1, bytes: huge, lastUsed: 0), KeptPiece(id: 2, bytes: huge,
+      lastUsed: 1), KeptPiece(id: 3, bytes: 5, lastUsed: 2)], 5, drops)
+    doAssert drops.len == 2 and drops[0].id == 1 and drops[1].id == 2, $drops
+    chooseDrops([KeptPiece(id: 1, bytes: huge, lastUsed: 0), KeptPiece(id: 2, bytes: 7,
+      lastUsed: 1)], (1'i64 shl 40) + 7, drops)
+    doAssert drops.len == 0, "a piece counts as at most 2^40"
+    chooseDrops([KeptPiece(id: 1, bytes: huge, lastUsed: 0), KeptPiece(id: 2, bytes: 7,
+      lastUsed: 1)], 1'i64 shl 40, drops)
+    doAssert drops.len == 1 and drops[0].id == 1
+
+  block big_views_are_cheap:
+    # the bound on work, not on time: a full view of a picture at the reader's limit,
+    # straight and turned, and a big mesh
+    let lv = pyramid(1_048_576, 1_048_576, 1)
+    let rp = direct(0.7, 0.7, 0, 0.7, -0.7, 0)
+    let n = wantedAt(found, scratch, rp, lv, 0, view(-1e7, -1e7, 1e7, 1e7), MaxWantedPieces)
+    doAssert n == 2048 * 2048 and found.len == MaxWantedPieces
+    for i in 1 ..< found.len:
+      doAssert found[i - 1].dist <= found[i].dist
+    # a mesh over it: millions of pieces in view, a bounded and ordered answer near the
+    # middle; the count is still exact
+    let big = meshOf(1_048_576, 1_048_576, 129, 129, proc (x, y: float64): tuple[x, y: float64] =
+      (x, 1_048_576.0 - y))
+    let nm = wantedAt(found, scratch, big, lv, 0, view(524288 - 1e7, 524288 - 1e7, 524288 + 1e7,
+        524288 + 1e7),
+      MaxWantedPieces)
+    doAssert nm == 2048 * 2048 and found.len == MaxWantedPieces
+    for i in 1 ..< found.len:
+      doAssert found[i - 1].dist <= found[i].dist
+    # only the 91 x 91 pieces around the middle of the nearest block are ranked
+    doAssert abs(found[0].key.col - 1024) <= 256 + 46 and abs(found[0].key.row - 1024) <= 256 + 46
+
+  block index_must_fit_the_mesh:
+    let lv = pyramid(2048, 2048, 1)
+    let a = meshOf(2048, 2048, 17, 17, warp)
+    let b = meshOf(2048, 2048, 9, 9, warp)
+    let v = view(0, 0, 1e5, 1e5)
+    doAssert wanted(found, scratch, a, buildMeshIndex(a), lv, 0, v, 10) > 0
+    doAssert wanted(found, scratch, a, buildMeshIndex(b), lv, 0, v, 10) == 0
+    doAssert found.len == 0
+    doAssert wanted(found, scratch, a, MeshIndex(), lv, 0, v, 10) == 0
+    var pm = PieceMesh()
+    doAssert not pieceVertices(pm, a, buildMeshIndex(b), lv, PieceKey())
+    doAssert not pieceVertices(pm, a, MeshIndex(), lv, PieceKey())
+
 
   echo "tunderlaytiles: ok"
 

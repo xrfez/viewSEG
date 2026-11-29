@@ -14,11 +14,28 @@
 ## `core/underlayplace`; a level whose size is `width` x `height` shows level-0 position
 ## `x` at its own `x * width / width0`.
 ##
+## For whoever draws the pieces:
+## - A piece's texture is its own `w` x `h` pixels (the last piece of a row or column is
+##   smaller than 512; it is never padded). `PieceMesh.u` and `v` run from 0 at the
+##   texture's outer edge to 1 at its opposite outer edge, so an edge piece's coordinates
+##   are already divided by its real size. Linear filtering at a piece's border reads past
+##   the texture: the drawer needs a one-texel gutter or clamping to the edge texel.
+## - Pieces of different levels do not share edge vertices (their grids differ), so a piece
+##   of a coarser level that stands in for a missing finer one must be drawn UNDER the finer
+##   ones (painter's order, coarse first), never beside them: side by side the two meet in
+##   slivers and cracks. Pieces of one level share their edges exactly (see `PieceMesh`).
+##
+## Cost of a call. `wanted` for a direct placement takes time proportional to `maxCount`
+## plus the number of piece rows the view crosses (at most 2048), however many pieces are in
+## the view. For a mesh placement it takes time proportional to the mesh's 32 x 32 cell
+## blocks, plus the cells of the blocks only partly in the view, plus a word per 64 pieces
+## of the box around the view, plus `maxCount` times the log of itself; see `wanted`.
+##
 ## Integer arithmetic is on `int` (64 bits) with every size at most `MaxLevelSide`, so no
 ## product of two sizes or piece counts can overflow; floats are clamped before they become
 ## integers.
 
-import std/[algorithm, bitops, math]
+import std/[bitops, math]
 import ./underlayplace
 
 const
@@ -26,14 +43,17 @@ const
     ## Pixels along a side of a full piece (the same as `core/tiffpixels.MaxPieceSide`).
   MaxWantedPieces* = 128
     ## A sensible `maxCount` for `wanted`: a 4K screen needs about 70 pieces of one picture.
-  MaxLevelSide* = 1 shl 24
-    ## Sizes beyond this are taken as not a picture (the reader's limit is 2^20).
+  MaxLevelSide* = 1 shl 20
+    ## Sizes beyond this are taken as not a picture (the reader's limit).
+  MaxKeptBytes* = 1'i64 shl 40
+    ## `chooseDrops` counts no piece as larger than this.
+  BlockCells = 32
+  MeshSelectCap = 8192
+  MeshWindow = 45
   LevelSlack = 1.0 / 16.0
     ## A level may be this much (6 %) coarser than a screen pixel and still be chosen, so
     ## that a zoom of exactly 1:1 does not flip levels on rounding noise.
-  MaxLinesPerPiece = 32
-    ## The most mesh-node lines `pieceVertices` puts inside a piece along one axis (before
-    ## thinning to a power-of-two stride).
+  MaxStride = 1 shl 20
   MaxCoordinate = 1.0e300
 
 type
@@ -52,20 +72,47 @@ type
     ring*: bool
       ## Outside the view, within one piece of it (only asked for with `ring`): lower
       ## priority than every piece in the view.
-    dist*: float64 ## from the centre of the piece to the centre of the view, map units
+    dist*: float64
+      ## From the centre of the piece's full 512-pixel square to the centre of the view, in
+      ## map units. (A last piece smaller than 512 keeps its full square's centre, which
+      ## may lie past the picture: a mesh placement takes it at the picture's edge.)
+
+  Stream = object
+    ## The pieces of one row segment, outwards from the one nearest the view's centre.
+    row, a, b, l, r: int
+    ld, rd, bd: float64
+    bcol: int
+    bleft, alive: bool
 
   WantedScratch* = object
-    ## Memory `wanted` reuses between calls (mesh placements only).
+    ## Memory `wanted` reuses between calls.
     inView, inRing: seq[uint64]
+    streams: seq[Stream]
+    heap: seq[int32]
+    vLo, vHi, wLo, wHi: seq[int]
+
+  MeshIndex* = object
+    ## What `wanted` and `pieceVertices` need to know about one mesh placement, built once
+    ## by `buildMeshIndex`: the box around each block of 32 x 32 cells, and how much the mesh
+    ## bends (the largest second difference of its nodes along each axis, in map units).
+    ## An index only fits the placement it was built from; one that does not fit makes
+    ## `wanted` and `pieceVertices` give nothing.
+    usable: bool
+    cols, rows, blocksX, blocksY: int
+    x0, x1, y0, y1: seq[float64]
+    clean: seq[bool]
+    d2x, d2y: float64
 
   PieceMesh* = object
     ## The vertices of one piece as a grid of `cols` x `rows` points, row by row from the
     ## top: point (i, j) is at index `j * cols + i`, lies at map position (`x`, `y`) and
     ## shows the piece's picture at (`u[i]`, `v[j]`), each from 0 (the piece's left or top
     ## edge) to 1 (its right or bottom edge). A direct placement has 2 x 2 points; a mesh
-    ## placement has a line at every mesh node the piece crosses (thinned the same way for
-    ## every piece of a level), so two pieces side by side have identical points, bit for
-    ## bit, along their shared edge.
+    ## placement has a line at every mesh node the piece crosses, thinned by a stride that
+    ## depends only on the level (so two pieces side by side have identical points, bit for
+    ## bit, along their shared edge). The thinning never lets a point of the grid's surface
+    ## stray from the mesh's own bilinear value by more than half a pixel of the level
+    ## drawn, as far as the mesh's second differences measure it (`pieceVertices`).
     cols*, rows*: int
     x*, y*: seq[float64]
     u*, v*: seq[float32]
@@ -75,7 +122,7 @@ type
     ## A piece resident in memory, as `chooseDrops` sees it.
     id*: int         ## the caller's name for it, passed back
     levelGap*: int   ## how many levels it is from the one now drawn (the sign is ignored)
-    bytes*: int64
+    bytes*: int64    ## counted as 0 to `MaxKeptBytes`
     lastUsed*: int64 ## a counter the caller raises when the piece is drawn; larger is newer
     wanted*: bool    ## the current frame needs it: never dropped
 
@@ -84,6 +131,9 @@ type
     rx, ry: float64 ## level-0 pixels per pixel of this level
     w, h: int       ## this level's size
     cols, rows: int ## pieces in the grid
+
+  Pt = tuple[x, y: float64]
+  Quad = array[4, Pt]
 
 func validSize(l: LevelSize): bool =
   l.width >= 1 and l.height >= 1 and l.width <= MaxLevelSide and l.height <= MaxLevelSide
@@ -126,6 +176,10 @@ func levelFor*(levels: openArray[LevelSize], pixelSize, mapPerPixel: float64): i
   ## the choice from flipping on rounding noise at an exact 1:1 zoom. Gives 0 for no levels,
   ## a level 0 of no size or a size or scale that is not a positive finite number. Levels
   ## of no size are never chosen.
+  ##
+  ## There is no memory here. A caller that wants hysteresis keeps its previous level while
+  ## the scale has moved by less than that 6 % since it last changed level, and calls this
+  ## only when it has moved by more.
   result = 0
   if levels.len > 0 and validSize(levels[0]) and pixelSize.finiteNumber and pixelSize > 0.0 and
       mapPerPixel.finiteNumber and mapPerPixel > 0.0:
@@ -177,10 +231,29 @@ func before(a, b: WantedPiece): bool =
   else:
     a.key.col < b.key.col
 
-func cmpWanted(a, b: WantedPiece): int =
-  if before(a, b): -1
-  elif before(b, a): 1
-  else: 0
+proc siftDown[T](a: var seq[T], start, n: int, less: proc (x, y: T): bool {.nimcall.}) =
+  ## Restores the heap whose root `start` is the latest by `less`, among the first `n`.
+  var i = start
+  while true:
+    let l = 2 * i + 1
+    let r = l + 1
+    var m = i
+    if l < n and less(a[m], a[l]):
+      m = l
+    if r < n and less(a[m], a[r]):
+      m = r
+    if m == i:
+      break
+    swap(a[m], a[i])
+    i = m
+
+proc heapSort[T](a: var seq[T], less: proc (x, y: T): bool {.nimcall.}) =
+  ## Sorts `a` in place, soonest first by `less`; allocates nothing.
+  for i in countdown(a.len div 2 - 1, 0):
+    siftDown(a, i, a.len, less)
+  for e in countdown(a.len - 1, 1):
+    swap(a[0], a[e])
+    siftDown(a, 0, e, less)
 
 proc offer(found: var seq[WantedPiece], maxCount: int, w: WantedPiece) =
   ## Keeps the `maxCount` soonest pieces offered in `found`, a heap whose root is the latest
@@ -193,57 +266,10 @@ proc offer(found: var seq[WantedPiece], maxCount: int, w: WantedPiece) =
       i = (i - 1) div 2
   elif before(w, found[0]):
     found[0] = w
-    var i = 0
-    while true:
-      let l = 2 * i + 1
-      let r = l + 1
-      var m = i
-      if l < found.len and before(found[m], found[l]):
-        m = l
-      if r < found.len and before(found[m], found[r]):
-        m = r
-      if m == i:
-        break
-      swap(found[m], found[i])
-      i = m
+    siftDown(found, 0, found.len, before)
 
 func rectHits(lo, hi, rlo, rhi: float64, strict: bool): bool =
   if strict: hi > rlo and lo < rhi else: hi >= rlo and lo <= rhi
-
-func quadHits(q: array[4, tuple[x, y: float64]], v: Bounds, strict: bool): bool =
-  ## Whether the parallelogram `q` (corners in the order top left, top right, bottom left,
-  ## bottom right) and the rectangle `v` overlap: with `strict`, in an area, else touching
-  ## counts. The separating axes are the rectangle's two and the parallelogram's two.
-  var lox = q[0].x
-  var hix = q[0].x
-  var loy = q[0].y
-  var hiy = q[0].y
-  for p in q:
-    lox = min(lox, p.x)
-    hix = max(hix, p.x)
-    loy = min(loy, p.y)
-    hiy = max(hiy, p.y)
-  result = rectHits(lox, hix, v.west, v.east, strict) and
-    rectHits(loy, hiy, v.south, v.north, strict)
-  if result and (q[1].y != q[0].y or q[2].y != q[0].y):
-    let rc = [(v.west, v.south), (v.east, v.south), (v.west, v.north), (v.east, v.north)]
-    for k in 1 .. 2:
-      let nx = -(q[k].y - q[0].y)
-      let ny = q[k].x - q[0].x
-      if result and (nx != 0.0 or ny != 0.0):
-        var qlo = Inf
-        var qhi = -Inf
-        var rlo = Inf
-        var rhi = -Inf
-        for p in q:
-          let d = p.x * nx + p.y * ny
-          qlo = min(qlo, d)
-          qhi = max(qhi, d)
-        for p in rc:
-          let d = p[0] * nx + p[1] * ny
-          rlo = min(rlo, d)
-          rhi = max(rhi, d)
-        result = rectHits(qlo, qhi, rlo, rhi, strict)
 
 func levelPixelRect(g: Geom, col, row: int): tuple[x0, y0, x1, y1: int] =
   ## The pixels of the piece, in its own level.
@@ -256,154 +282,460 @@ func edge0(g: Geom, px, py: int): tuple[x, y: float64] =
   ## that a shared edge is bit for bit the same.
   (float64(px) * g.rx, float64(py) * g.ry)
 
-proc wantedDirect(found: var seq[WantedPiece], total: var int, p: Placement, g: Geom,
-    level: int, view, wide: Bounds, ring: bool, maxCount: int) =
+func centre0(g: Geom, col, row: int): tuple[x, y: float64] =
+  ## The centre of the piece's full square, in level-0 pixels.
+  (float64(col * PieceSide + PieceSide div 2) * g.rx,
+    float64(row * PieceSide + PieceSide div 2) * g.ry)
+
+# ---- direct placements
+
+func pieceAt(t: Affine, g: Geom, x, y: float64): Pt =
+  ## The map position (`x`, `y`) in the level's piece units, by the inverse of the affine.
+  let det = t.determinant
+  let dx = x - t.c
+  let dy = y - t.f
+  ((t.e * dx - t.b * dy) / det / g.rx / float64(PieceSide),
+    (t.a * dy - t.d * dx) / det / g.ry / float64(PieceSide))
+
+func pieceQuad(t: Affine, g: Geom, r: Bounds): Quad =
+  ## The map rectangle `r` in the level's piece units, corners in order.
+  [pieceAt(t, g, r.west, r.south), pieceAt(t, g, r.east, r.south),
+    pieceAt(t, g, r.east, r.north), pieceAt(t, g, r.west, r.north)]
+
+func clipHalf(src: openArray[Pt], n: int, dst: var array[8, Pt], y: float64,
+    above: bool): int =
+  ## Sutherland-Hodgman against the half-plane `y' >= y` (`above`) or `y' <= y`.
+  result = 0
+  for i in 0 ..< n:
+    let p = src[i]
+    let q = src[(i + 1) mod n]
+    let pin = if above: p.y >= y else: p.y <= y
+    let qin = if above: q.y >= y else: q.y <= y
+    if pin:
+      dst[result] = p
+      inc result
+    if pin != qin:
+      dst[result] = (p.x + (y - p.y) * (q.x - p.x) / (q.y - p.y), y)
+      inc result
+
+func rowRange(q: Quad, qylo, qyhi: float64, row: int, w, h: float64, cols: int,
+    strict: bool, c0, c1: var int): bool =
+  ## The columns of piece row `row` that the quad `q` (the view in piece units) overlaps,
+  ## `c0 .. c1`; false if none. The picture is `w` x `h` pieces. With `strict` an overlap
+  ## is an area; otherwise touching counts.
+  result = false
+  let ylo = float64(row)
+  let yhi = min(float64(row + 1), h)
+  if (if strict: qyhi > ylo and qylo < yhi else: qyhi >= ylo and qylo <= yhi):
+    var a, b: array[8, Pt]
+    var n = clipHalf(q, 4, a, ylo, true)
+    if n > 0:
+      n = clipHalf(a, n, b, yhi, false)
+    if n > 0:
+      var xs = b[0].x
+      var xe = b[0].x
+      for i in 1 ..< n:
+        xs = min(xs, b[i].x)
+        xe = max(xe, b[i].x)
+      xs = max(xs, 0.0)
+      xe = min(xe, w)
+      if (if strict: xe > xs else: xe >= xs):
+        c0 = pieceIndex(xs, cols)
+        c1 = max(c0, if strict: lastIndex(xe, cols) else: pieceIndex(xe, cols))
+        result = true
+
+proc streamBest(s: var Stream) =
+  ## Sets the stream's best candidate: the nearer of its next piece to the left and to the
+  ## right.
+  let lOk = s.l >= s.a
+  let rOk = s.r <= s.b
+  s.alive = lOk or rOk
+  if lOk and (not rOk or s.ld < s.rd or (s.ld == s.rd and s.l < s.r)):
+    s.bd = s.ld
+    s.bcol = s.l
+    s.bleft = true
+  elif rOk:
+    s.bd = s.rd
+    s.bcol = s.r
+    s.bleft = false
+
+func streamBefore(a, b: Stream): bool =
+  ## `a`'s best candidate comes before `b`'s.
+  if a.bd != b.bd: a.bd < b.bd
+  elif a.row != b.row: a.row < b.row
+  else: a.bcol < b.bcol
+
+proc heapDown(sc: var WantedScratch, start, n: int) =
+  var i = start
+  while true:
+    let l = 2 * i + 1
+    let r = l + 1
+    var m = i
+    if l < n and streamBefore(sc.streams[sc.heap[l]], sc.streams[sc.heap[m]]):
+      m = l
+    if r < n and streamBefore(sc.streams[sc.heap[r]], sc.streams[sc.heap[m]]):
+      m = r
+    if m == i:
+      break
+    swap(sc.heap[m], sc.heap[i])
+    i = m
+
+type DirectCtx = object
+  t: Affine
+  g: Geom
+  cx, cy: float64
+
+func pieceDist(c: DirectCtx, col, row: int): float64 =
+  let p = c.g.centre0(col, row)
+  let m = c.t.apply(p.x, p.y)
+  hypot(m.x - c.cx, m.y - c.cy)
+
+proc addStream(sc: var WantedScratch, c: DirectCtx, row, a, b: int) =
+  ## A segment `a .. b` of piece row `row`, if it has pieces.
+  if a <= b:
+    # distance from the view's centre along the row is a convex quadratic in the column,
+    # least at `cstar`; the pieces to its left and to its right are each in order
+    let p0 = c.g.centre0(0, row)
+    let m0 = c.t.apply(p0.x, p0.y)
+    let ux = c.t.a * float64(PieceSide) * c.g.rx
+    let uy = c.t.d * float64(PieceSide) * c.g.rx
+    let cstar = -((m0.x - c.cx) * ux + (m0.y - c.cy) * uy) / (ux * ux + uy * uy)
+    let s0 = if cstar.finiteNumber: int(clamp(floor(cstar), float64(a - 1), float64(b)))
+      else: (a + b) div 2
+    var s = Stream(row: row, a: a, b: b, l: s0, r: s0 + 1)
+    if s.l >= a:
+      s.ld = c.pieceDist(s.l, row)
+    if s.r <= b:
+      s.rd = c.pieceDist(s.r, row)
+    streamBest(s)
+    if s.alive:
+      sc.streams.add s
+
+proc emitStreams(found: var seq[WantedPiece], sc: var WantedScratch, c: DirectCtx,
+    level: int, ring: bool, maxCount: int) =
+  ## Appends to `found`, nearest first, the pieces of the streams in `sc.streams` until it
+  ## holds `maxCount`, then empties the streams.
+  let n0 = sc.streams.len
+  sc.heap.setLen(n0)
+  for i in 0 ..< n0:
+    sc.heap[i] = int32(i)
+  for i in countdown(n0 div 2 - 1, 0):
+    sc.heapDown(i, n0)
+  var n = n0
+  while n > 0 and found.len < maxCount:
+    let si = sc.heap[0]
+    let s = sc.streams[si]
+    found.add WantedPiece(key: PieceKey(level: level, col: s.bcol, row: s.row), ring: ring,
+      dist: s.bd)
+    if s.bleft:
+      dec sc.streams[si].l
+      if sc.streams[si].l >= s.a:
+        sc.streams[si].ld = c.pieceDist(sc.streams[si].l, s.row)
+    else:
+      inc sc.streams[si].r
+      if sc.streams[si].r <= s.b:
+        sc.streams[si].rd = c.pieceDist(sc.streams[si].r, s.row)
+    streamBest(sc.streams[si])
+    if not sc.streams[si].alive:
+      sc.heap[0] = sc.heap[n - 1]
+      dec n
+    sc.heapDown(0, n)
+  sc.streams.setLen(0)
+
+proc quadExtent(q: Quad, ylo, yhi: var float64): bool =
+  ylo = q[0].y
+  yhi = q[0].y
+  result = true
+  for p in q:
+    ylo = min(ylo, p.y)
+    yhi = max(yhi, p.y)
+    result = result and p.x.finiteNumber and p.y.finiteNumber
+
+proc wantedDirect(found: var seq[WantedPiece], sc: var WantedScratch, total: var int,
+    p: Placement, g: Geom, level: int, view, wide: Bounds, ring: bool, maxCount: int) =
   let t = p.affine
   if t.isUsable:
-    let det = t.determinant
-    var lox = Inf
-    var hix = -Inf
-    var loy = Inf
-    var hiy = -Inf
-    for c in [(wide.west, wide.south), (wide.east, wide.south), (wide.west, wide.north),
-        (wide.east, wide.north)]:
-      let dx = c[0] - t.c
-      let dy = c[1] - t.f
-      let px = (t.e * dx - t.b * dy) / det / g.rx / float64(PieceSide)
-      let py = (t.a * dy - t.d * dx) / det / g.ry / float64(PieceSide)
-      lox = min(lox, px)
-      hix = max(hix, px)
-      loy = min(loy, py)
-      hiy = max(hiy, py)
-    if lox.finiteNumber and hix.finiteNumber and loy.finiteNumber and hiy.finiteNumber and
-        hix >= 0.0 and hiy >= 0.0 and lox <= float64(g.cols) and loy <= float64(g.rows):
-      let c0 = pieceIndex(lox, g.cols)
-      let c1 = max(c0, lastIndex(hix, g.cols))
-      let r0 = pieceIndex(loy, g.rows)
-      let r1 = max(r0, lastIndex(hiy, g.rows))
-      let strictView = view.east > view.west and view.north > view.south
-      let strictWide = wide.east > wide.west and wide.north > wide.south
-      let cx = view.west + (view.east - view.west) / 2.0
-      let cy = view.south + (view.north - view.south) / 2.0
-      for row in r0 .. r1:
-        for col in c0 .. c1:
-          let r = g.levelPixelRect(col, row)
-          let a = g.edge0(r.x0, r.y0)
-          let b = g.edge0(r.x1, r.y1)
-          let q = [t.apply(a.x, a.y), t.apply(b.x, a.y), t.apply(a.x, b.y),
-            t.apply(b.x, b.y)]
-          let inView = quadHits(q, view, strictView)
-          if inView or (ring and quadHits(q, wide, strictWide)):
-            let m = t.apply((a.x + b.x) / 2.0, (a.y + b.y) / 2.0)
-            let d = hypot(m.x - cx, m.y - cy)
-            if d.finiteNumber:
-              if inView:
-                inc total
-              found.offer(maxCount, WantedPiece(key: PieceKey(level: level, col: col,
-                row: row), ring: not inView, dist: d))
+    let qv = pieceQuad(t, g, view)
+    let qw = if ring: pieceQuad(t, g, wide) else: qv
+    var vylo, vyhi, wylo, wyhi: float64
+    let w = float64(g.w) / float64(PieceSide)
+    let h = float64(g.h) / float64(PieceSide)
+    if quadExtent(qv, vylo, vyhi) and quadExtent(qw, wylo, wyhi) and wyhi > 0.0 and
+        wylo < h:
+      let strictV = view.east > view.west and view.north > view.south
+      let strictW = wide.east > wide.west and wide.north > wide.south
+      let rA = pieceIndex(wylo, g.rows)
+      let rB = max(rA, lastIndex(wyhi, g.rows))
+      let n = rB - rA + 1
+      sc.vLo.setLen(n)
+      sc.vHi.setLen(n)
+      sc.wLo.setLen(n)
+      sc.wHi.setLen(n)
+      let c = DirectCtx(t: t, g: g, cx: view.west + (view.east - view.west) / 2.0,
+        cy: view.south + (view.north - view.south) / 2.0)
+      sc.streams.setLen(0)
+      for k in 0 ..< n:
+        let row = rA + k
+        var c0, c1: int
+        if rowRange(qv, vylo, vyhi, row, w, h, g.cols, strictV, c0, c1):
+          sc.vLo[k] = c0
+          sc.vHi[k] = c1
+          total += c1 - c0 + 1
+          sc.addStream(c, row, c0, c1)
+        else:
+          sc.vLo[k] = 0
+          sc.vHi[k] = -1
+      emitStreams(found, sc, c, level, false, maxCount)
+      if ring and found.len < maxCount:
+        for k in 0 ..< n:
+          let row = rA + k
+          var c0, c1: int
+          if rowRange(qw, wylo, wyhi, row, w, h, g.cols, strictW, c0, c1):
+            if sc.vLo[k] > sc.vHi[k]:
+              sc.addStream(c, row, c0, c1)
+            else:
+              sc.addStream(c, row, c0, sc.vLo[k] - 1)
+              sc.addStream(c, row, sc.vHi[k] + 1, c1)
+        emitStreams(found, sc, c, level, true, maxCount)
+
+# ---- mesh placements
 
 func meshUsable(m: Mesh): bool =
   m.cols >= 2 and m.rows >= 2 and m.cols <= MaxMeshNodes and m.rows <= MaxMeshNodes and
     m.x.len == m.cols * m.rows and m.y.len == m.x.len and m.stepX > 0.0 and
     m.stepX.finiteNumber and m.stepY > 0.0 and m.stepY.finiteNumber
 
-proc wantedMesh(found: var seq[WantedPiece], scratch: var WantedScratch, total: var int,
-    p: Placement, g: Geom, level: int, w0, h0: float64, view, wide: Bounds, ring: bool,
-    maxCount: int) =
+proc buildMeshIndex*(p: Placement): MeshIndex =
+  ## The index of a mesh placement for `wanted` and `pieceVertices`; an index that fits
+  ## nothing for any other placement. Allocates the index and reads every node once
+  ## (about 0.1 s for 4097 x 4097 nodes); build it when the placement is made, not per frame.
+  result = MeshIndex()
+  if p.kind == pkMesh and p.mesh.meshUsable:
+    let m = p.mesh
+    let bx = (m.cols - 1 + BlockCells - 1) div BlockCells
+    let by = (m.rows - 1 + BlockCells - 1) div BlockCells
+    result.usable = true
+    result.cols = m.cols
+    result.rows = m.rows
+    result.blocksX = bx
+    result.blocksY = by
+    result.x0 = newSeq[float64](bx * by)
+    result.x1 = newSeq[float64](bx * by)
+    result.y0 = newSeq[float64](bx * by)
+    result.y1 = newSeq[float64](bx * by)
+    result.clean = newSeq[bool](bx * by)
+    for jb in 0 ..< by:
+      for ib in 0 ..< bx:
+        var x0 = Inf
+        var x1 = -Inf
+        var y0 = Inf
+        var y1 = -Inf
+        var clean = true
+        for r in jb * BlockCells .. min(jb * BlockCells + BlockCells, m.rows - 1):
+          for c in ib * BlockCells .. min(ib * BlockCells + BlockCells, m.cols - 1):
+            let i = r * m.cols + c
+            if m.x[i].finiteNumber and m.y[i].finiteNumber:
+              x0 = min(x0, m.x[i])
+              x1 = max(x1, m.x[i])
+              y0 = min(y0, m.y[i])
+              y1 = max(y1, m.y[i])
+            else:
+              clean = false
+        let k = jb * bx + ib
+        result.x0[k] = x0
+        result.x1[k] = x1
+        result.y0[k] = y0
+        result.y1[k] = y1
+        result.clean[k] = clean
+    for r in 0 ..< m.rows:
+      for c in 0 ..< m.cols:
+        let i = r * m.cols + c
+        if c > 0 and c < m.cols - 1:
+          let d = hypot(m.x[i - 1] - 2.0 * m.x[i] + m.x[i + 1],
+            m.y[i - 1] - 2.0 * m.y[i] + m.y[i + 1])
+          if d.finiteNumber:
+            result.d2x = max(result.d2x, d)
+        if r > 0 and r < m.rows - 1:
+          let d = hypot(m.x[i - m.cols] - 2.0 * m.x[i] + m.x[i + m.cols],
+            m.y[i - m.cols] - 2.0 * m.y[i] + m.y[i + m.cols])
+          if d.finiteNumber:
+            result.d2y = max(result.d2y, d)
+
+func fits(idx: MeshIndex, m: Mesh): bool =
+  idx.usable and m.meshUsable and idx.cols == m.cols and idx.rows == m.rows
+
+proc setBits(bits: var seq[uint64], start, n: int) =
+  ## Sets the bits `start ..< start + n`.
+  var i = start
+  let e = start + n
+  while i < e:
+    let w = i shr 6
+    let lo = i and 63
+    let cnt = min(64 - lo, e - i)
+    let mask = if cnt == 64: not 0'u64 else: ((1'u64 shl cnt) - 1) shl lo
+    bits[w] = bits[w] or mask
+    i += cnt
+
+type PieceRange = object
+  c0, c1, r0, r1: int
+
+func piecesOfRect(g: Geom, w0, h0, xa, xb, ya, yb: float64, pr: var PieceRange): bool =
+  ## The pieces holding the level-0 pixel rectangle; false when it is outside the picture.
+  result = false
+  if xa < w0 and ya < h0:
+    let c0 = pieceIndex(xa / g.rx / float64(PieceSide), g.cols)
+    let r0 = pieceIndex(ya / g.ry / float64(PieceSide), g.rows)
+    pr = PieceRange(c0: c0, r0: r0,
+      c1: max(c0, lastIndex(min(xb, w0) / g.rx / float64(PieceSide), g.cols)),
+      r1: max(r0, lastIndex(min(yb, h0) / g.ry / float64(PieceSide), g.rows)))
+    result = true
+
+proc wantedMesh(found: var seq[WantedPiece], sc: var WantedScratch, total: var int,
+    p: Placement, idx: MeshIndex, g: Geom, level: int, w0, h0: float64, view, wide: Bounds,
+    ring: bool, maxCount: int) =
   let m = p.mesh
-  if m.meshUsable:
-    let strictView = view.east > view.west and view.north > view.south
-    let strictWide = wide.east > wide.west and wide.north > wide.south
+  if idx.fits(m):
+    let strictV = view.east > view.west and view.north > view.south
+    let strictW = wide.east > wide.west and wide.north > wide.south
     let cx = view.west + (view.east - view.west) / 2.0
     let cy = view.south + (view.north - view.south) / 2.0
     var cmin = high(int)
     var cmax = -1
     var rmin = high(int)
     var rmax = -1
-    # Each mesh cell that may touch the view (its four nodes' box does) names the pieces
-    # its picture area lies in. A cell's mapped area is inside the box of its nodes, so the
-    # set holds every piece the view needs and a few more at a bent edge.
-    template eachCell(body: untyped) =
-      for r in 0 ..< m.rows - 1:
-        for c in 0 ..< m.cols - 1:
-          let i = r * m.cols + c
-          let j = i + m.cols
-          let bx0 = min(min(m.x[i], m.x[i + 1]), min(m.x[j], m.x[j + 1]))
-          let bx1 = max(max(m.x[i], m.x[i + 1]), max(m.x[j], m.x[j + 1]))
-          let by0 = min(min(m.y[i], m.y[i + 1]), min(m.y[j], m.y[j + 1]))
-          let by1 = max(max(m.y[i], m.y[i + 1]), max(m.y[j], m.y[j + 1]))
-          if rectHits(bx0, bx1, wide.west, wide.east, strictWide) and
-              rectHits(by0, by1, wide.south, wide.north, strictWide):
-            let inView {.inject.} = rectHits(bx0, bx1, view.west, view.east, strictView) and
-              rectHits(by0, by1, view.south, view.north, strictView)
-            let xa = float64(c) * m.stepX
-            let xb = min(float64(c + 1) * m.stepX, w0)
-            let ya = float64(r) * m.stepY
-            let yb = min(float64(r + 1) * m.stepY, h0)
-            if xa < w0 and ya < h0:
-              let pc0 {.inject.} = pieceIndex(xa / g.rx / float64(PieceSide), g.cols)
-              let pc1 {.inject.} = max(pc0, lastIndex(xb / g.rx / float64(PieceSide), g.cols))
-              let pr0 {.inject.} = pieceIndex(ya / g.ry / float64(PieceSide), g.rows)
-              let pr1 {.inject.} = max(pr0, lastIndex(yb / g.ry / float64(PieceSide), g.rows))
-              body
-
-    eachCell:
-      cmin = min(cmin, pc0)
-      cmax = max(cmax, pc1)
-      rmin = min(rmin, pr0)
-      rmax = max(rmax, pr1)
+    var pr = PieceRange()
+    # Pass 1: the box of pieces under the blocks that meet the view.
+    for jb in 0 ..< idx.blocksY:
+      for ib in 0 ..< idx.blocksX:
+        let k = jb * idx.blocksX + ib
+        if rectHits(idx.x0[k], idx.x1[k], wide.west, wide.east, strictW) and
+            rectHits(idx.y0[k], idx.y1[k], wide.south, wide.north, strictW) and
+            piecesOfRect(g, w0, h0, float64(ib * BlockCells) * m.stepX,
+              float64((ib + 1) * BlockCells) * m.stepX, float64(jb * BlockCells) * m.stepY,
+              float64((jb + 1) * BlockCells) * m.stepY, pr):
+          cmin = min(cmin, pr.c0)
+          cmax = max(cmax, pr.c1)
+          rmin = min(rmin, pr.r0)
+          rmax = max(rmax, pr.r1)
     if cmax >= 0:
       let bw = cmax - cmin + 1
       let words = (bw * (rmax - rmin + 1) + 63) div 64
-      scratch.inView.setLen(words)
-      scratch.inRing.setLen(words)
+      sc.inView.setLen(words)
+      sc.inRing.setLen(words)
       for k in 0 ..< words:
-        scratch.inView[k] = 0
-        scratch.inRing[k] = 0
-      eachCell:
-        for pr in pr0 .. pr1:
-          for pc in pc0 .. pc1:
-            let k = (pr - rmin) * bw + (pc - cmin)
-            scratch.inRing[k shr 6] = scratch.inRing[k shr 6] or (1'u64 shl (k and 63))
-            if inView:
-              scratch.inView[k shr 6] = scratch.inView[k shr 6] or (1'u64 shl (k and 63))
-      for wi in 0 ..< words:
-        var word = scratch.inRing[wi]
-        while word != 0:
-          let bit = countTrailingZeroBits(word)
-          word = word and (word - 1)
-          let k = wi * 64 + bit
-          let col = cmin + k mod bw
-          let row = rmin + k div bw
-          let isView = (scratch.inView[k shr 6] and (1'u64 shl (k and 63))) != 0
-          if isView or ring:
-            let r = g.levelPixelRect(col, row)
-            let a = g.edge0(r.x0, r.y0)
-            let b = g.edge0(r.x1, r.y1)
-            let c = p.meshAt((a.x + b.x) / 2.0, (a.y + b.y) / 2.0)
-            let d = hypot(c.x - cx, c.y - cy)
-            if d.finiteNumber:
-              if isView:
-                inc total
-              found.offer(maxCount, WantedPiece(key: PieceKey(level: level, col: col,
-                row: row), ring: not isView, dist: d))
+        sc.inView[k] = 0
+        sc.inRing[k] = 0
+      template fill(bits: var seq[uint64], q: PieceRange) =
+        for r in q.r0 .. q.r1:
+          setBits(bits, (r - rmin) * bw + (q.c0 - cmin), q.c1 - q.c0 + 1)
+
+      var anchorD = Inf
+      var anchor = PieceRange()
+      # Pass 2: the pieces under each cell that meets the view, a block at a time; a block
+      # whose box lies inside the view needs no look at its cells.
+      for jb in 0 ..< idx.blocksY:
+        for ib in 0 ..< idx.blocksX:
+          let k = jb * idx.blocksX + ib
+          let bx0 = idx.x0[k]
+          let bx1 = idx.x1[k]
+          let by0 = idx.y0[k]
+          let by1 = idx.y1[k]
+          if rectHits(bx0, bx1, wide.west, wide.east, strictW) and
+              rectHits(by0, by1, wide.south, wide.north, strictW) and
+              piecesOfRect(g, w0, h0, float64(ib * BlockCells) * m.stepX,
+                float64((ib + 1) * BlockCells) * m.stepX, float64(jb * BlockCells) * m.stepY,
+                float64((jb + 1) * BlockCells) * m.stepY, pr):
+            let d = hypot((bx0 + bx1) / 2.0 - cx, (by0 + by1) / 2.0 - cy)
+            if d < anchorD:
+              anchorD = d
+              anchor = pr
+            if idx.clean[k] and bx0 >= view.west and bx1 <= view.east and by0 >= view.south and
+                by1 <= view.north:
+              sc.inView.fill(pr)
+              sc.inRing.fill(pr)
+            else:
+              for r in jb * BlockCells ..< min((jb + 1) * BlockCells, m.rows - 1):
+                for c in ib * BlockCells ..< min((ib + 1) * BlockCells, m.cols - 1):
+                  let i = r * m.cols + c
+                  let j = i + m.cols
+                  let cx0 = min(min(m.x[i], m.x[i + 1]), min(m.x[j], m.x[j + 1]))
+                  let cx1 = max(max(m.x[i], m.x[i + 1]), max(m.x[j], m.x[j + 1]))
+                  let cy0 = min(min(m.y[i], m.y[i + 1]), min(m.y[j], m.y[j + 1]))
+                  let cy1 = max(max(m.y[i], m.y[i + 1]), max(m.y[j], m.y[j + 1]))
+                  var q = PieceRange()
+                  if rectHits(cx0, cx1, wide.west, wide.east, strictW) and
+                      rectHits(cy0, cy1, wide.south, wide.north, strictW) and
+                      piecesOfRect(g, w0, h0, float64(c) * m.stepX, float64(c + 1) * m.stepX,
+                        float64(r) * m.stepY, float64(r + 1) * m.stepY, q):
+                    sc.inRing.fill(q)
+                    if rectHits(cx0, cx1, view.west, view.east, strictV) and
+                        rectHits(cy0, cy1, view.south, view.north, strictV):
+                      sc.inView.fill(q)
+      for k in 0 ..< words:
+        total += countSetBits(sc.inView[k])
+      var candidates = 0
+      for k in 0 ..< words:
+        candidates += countSetBits(sc.inRing[k])
+      # The nearest `maxCount` of the candidates; of a very large set (a view far larger
+      # than a screen) only those in a window of 91 x 91 pieces around the piece under the
+      # block nearest the view's centre are ranked.
+      let ac = (anchor.c0 + anchor.c1) div 2
+      let ar = (anchor.r0 + anchor.r1) div 2
+      let windowed = candidates > MeshSelectCap
+      template consider(tc, tr: int, isView: bool) =
+        if isView or ring:
+          let cen = g.centre0(tc, tr)
+          let pos = p.meshAt(cen.x, cen.y)
+          let d = hypot(pos.x - cx, pos.y - cy)
+          if d.finiteNumber:
+            found.offer(maxCount, WantedPiece(key: PieceKey(level: level, col: tc, row: tr),
+              ring: not isView, dist: d))
+
+      if windowed:
+        for row in max(rmin, ar - MeshWindow) .. min(rmax, ar + MeshWindow):
+          for col in max(cmin, ac - MeshWindow) .. min(cmax, ac + MeshWindow):
+            let k = (row - rmin) * bw + (col - cmin)
+            if (sc.inRing[k shr 6] and (1'u64 shl (k and 63))) != 0:
+              consider(col, row, (sc.inView[k shr 6] and (1'u64 shl (k and 63))) != 0)
+      else:
+        for wi in 0 ..< words:
+          var word = sc.inRing[wi]
+          while word != 0:
+            let k = wi * 64 + countTrailingZeroBits(word)
+            word = word and (word - 1)
+            consider(cmin + k mod bw, rmin + k div bw,
+              (sc.inView[k shr 6] and (1'u64 shl (k and 63))) != 0)
+      found.heapSort(before)
 
 proc wanted*(found: var seq[WantedPiece], scratch: var WantedScratch, p: Placement,
-    levels: openArray[LevelSize], level: int, view: Bounds, maxCount: int,
+    idx: MeshIndex, levels: openArray[LevelSize], level: int, view: Bounds, maxCount: int,
     ring = false): int =
   ## Fills `found` with the pieces of `level` that the map rectangle `view` (in the
   ## placement's coordinates) overlaps, nearest the view's centre first, at most
   ## `maxCount` of them (the nearest ones when more are needed); with `ring`, the pieces
   ## within one piece's width outside the view follow them, flagged `ring`, as far as the
   ## count allows. Returns how many pieces lie in the view, whether or not `found` holds
-  ## them all.
+  ## them all. `idx` is `buildMeshIndex(p)` for a mesh placement and is ignored for a direct
+  ## one (pass `MeshIndex()`).
   ##
   ## A direct placement gives exactly the pieces whose parallelogram overlaps the view in
-  ## an area (touching an edge or corner does not count, unless the view has no area). A
-  ## mesh placement gives every such piece and possibly a few more where a mesh cell is
-  ## bent; its work is proportional to the mesh's cells. Empty for no levels, a `level` out
-  ## of range, a refused placement, or a view that is empty (west > east or south > north),
-  ## has a NaN or infinite edge or reaches past 1e300.
+  ## an area (touching an edge or corner does not count, unless the view has no area), and
+  ## the count in the view is exact. Its cost is proportional to `maxCount` and the number
+  ## of piece rows the view crosses (at most 2048), not to the pieces in view: each row's
+  ## columns come from clipping the view against the row, and the nearest pieces are taken
+  ## by merging the rows outwards from the one nearest the centre.
+  ##
+  ## A mesh placement gives every such piece and possibly a few more where a mesh cell is
+  ## bent (the count includes those). Its cost is proportional to the number of mesh blocks
+  ## (at most 16 641), plus the cells of the blocks that cross the view's edge, plus the
+  ## words of the bitmap of the pieces' box, plus the candidates ranked times their log.
+  ## At most 8192 candidates are ranked: with more, those within 45 pieces of the middle
+  ## of the nearest block are, so a view of many thousands of pieces gets the nearest ones
+  ## only approximately (the count is still exact).
+  ##
+  ## Empty for no levels, a `level` out of range, a refused placement, an index that does
+  ## not fit the mesh, or a view that is empty (west > east or south > north), has a NaN or
+  ## infinite edge or reaches past 1e300.
   ##
   ## Allocates only when `found` or `scratch` must grow; reuse both between calls.
   found.setLen(0)
@@ -418,16 +750,16 @@ proc wanted*(found: var seq[WantedPiece], scratch: var WantedScratch, p: Placeme
         pad = 0.0
     let wide = Bounds(west: view.west - pad, south: view.south - pad, east: view.east + pad,
       north: view.north + pad)
-    let w0 = float64(levels[0].width)
-    let h0 = float64(levels[0].height)
     case p.kind
     of pkDirect:
-      wantedDirect(found, result, p, g, level, view, wide, ring, maxCount)
+      wantedDirect(found, scratch, result, p, g, level, view, wide, ring, maxCount)
     of pkMesh:
-      wantedMesh(found, scratch, result, p, g, level, w0, h0, view, wide, ring, maxCount)
+      wantedMesh(found, scratch, result, p, idx, g, level, float64(levels[0].width),
+        float64(levels[0].height), view, wide, ring, maxCount)
     else:
       discard
-    found.sort(cmpWanted)
+
+# ---- vertices
 
 proc clearVertices(pm: var PieceMesh) =
   pm.cols = 0
@@ -439,14 +771,23 @@ proc clearVertices(pm: var PieceMesh) =
   pm.lineX.setLen(0)
   pm.lineY.setLen(0)
 
-proc nodeLines(lines: var seq[float64], lo, hi, step: float64, nodes: int, full: float64) =
-  ## `lo`, then the mesh nodes (every `stride`-th, the stride a power of two chosen from
-  ## the span of a whole piece `full`) strictly between `lo` and `hi`, then `hi`.
+func strideFor(d2, tol: float64): int =
+  ## The largest power of two `s` with `d2 * (s + 1)^2 / 8 <= tol`: dropping all but every
+  ## `s`-th line of a piecewise linear curve whose second differences are at most `d2`
+  ## moves it at most so far (a chord across `s + 1` steps). 1 when `tol` is not positive.
+  result = 1
+  if tol.finiteNumber and tol > 0.0:
+    if not (d2 > 0.0):
+      result = MaxStride
+    elif d2.finiteNumber:
+      let q = sqrt(8.0 * tol / d2) - 1.0
+      while float64(result) * 2.0 <= q and result < MaxStride:
+        result *= 2
+
+proc nodeLines(lines: var seq[float64], lo, hi, step: float64, nodes, stride: int) =
+  ## `lo`, then the mesh nodes (every `stride`-th) strictly between `lo` and `hi`, then
+  ## `hi`.
   lines.add lo
-  let perPiece = full / step
-  var stride = 1
-  while float64(stride) * float64(MaxLinesPerPiece) < perPiece and stride < (1 shl 20):
-    stride *= 2
   var i = int(clamp(floor(lo / step), 0.0, float64(nodes))) + 1
   i = ((i + stride - 1) div stride) * stride
   while i < nodes and float64(i) * step < hi:
@@ -456,18 +797,29 @@ proc nodeLines(lines: var seq[float64], lo, hi, step: float64, nodes: int, full:
     i += stride
   lines.add hi
 
-proc pieceVertices*(pm: var PieceMesh, p: Placement, levels: openArray[LevelSize],
-    key: PieceKey): bool =
+proc pieceVertices*(pm: var PieceMesh, p: Placement, idx: MeshIndex,
+    levels: openArray[LevelSize], key: PieceKey): bool =
   ## Fills `pm` with the vertices of one piece (see `PieceMesh`). A direct placement gives
-  ## its four corners from the affine; a mesh placement gives a grid with a line at the
-  ## mesh nodes the piece crosses, each point from `meshAt`. Returns false, with `pm` empty,
-  ## for a key that is not a piece of the picture, a placement that is not drawn, or a
-  ## position that is not a finite number. Allocates only when `pm`'s arrays must grow.
+  ## its four corners from the affine (`idx` is ignored: pass `MeshIndex()`); a mesh
+  ## placement gives a grid with a line at the mesh nodes the piece crosses, each point from
+  ## `meshAt`, and `idx` must be `buildMeshIndex(p)`.
+  ##
+  ## Thinning. Every piece of a level keeps the same nodes: every `s`-th by column and by
+  ## row, `s` a power of two chosen from the level, the mesh's bending (`idx`) and the
+  ## placement's `pixelSize`, so that the straight lines between kept lines stay within half
+  ## a pixel of the level drawn (a quarter in each axis) of the mesh's own surface. The
+  ## bound is the mesh's largest second difference times (s + 1)^2 / 8 per axis; a mesh
+  ## with no `pixelSize` keeps every node. A strongly bent mesh at a coarse level can
+  ## therefore give a few hundred lines to a piece.
+  ##
+  ## Returns false, with `pm` empty, for a key that is not a piece of the picture, a
+  ## placement that is not drawn, an index that does not fit, or a position that is not a
+  ## finite number. Allocates only when `pm`'s arrays must grow.
   result = false
   pm.clearVertices
   var g: Geom
   if geomOf(levels, key.level, g) and key.col >= 0 and key.col < g.cols and key.row >= 0 and
-      key.row < g.rows and (p.kind == pkDirect or (p.kind == pkMesh and p.mesh.meshUsable)):
+      key.row < g.rows and (p.kind == pkDirect or (p.kind == pkMesh and idx.fits(p.mesh))):
     let r = g.levelPixelRect(key.col, key.row)
     let a = g.edge0(r.x0, r.y0)
     let b = g.edge0(r.x1, r.y1)
@@ -478,9 +830,9 @@ proc pieceVertices*(pm: var PieceMesh, p: Placement, levels: openArray[LevelSize
       pm.lineY.add b.y
     else:
       let m = p.mesh
-      let full = g.edge0(PieceSide, PieceSide)
-      nodeLines(pm.lineX, a.x, b.x, m.stepX, m.cols - 1, full.x)
-      nodeLines(pm.lineY, a.y, b.y, m.stepY, m.rows - 1, full.y)
+      let tol = 0.25 * localPixelSize(p) * min(g.rx, g.ry)
+      nodeLines(pm.lineX, a.x, b.x, m.stepX, m.cols - 1, strideFor(idx.d2x, tol))
+      nodeLines(pm.lineY, a.y, b.y, m.stepY, m.rows - 1, strideFor(idx.d2y, tol))
     pm.cols = pm.lineX.len
     pm.rows = pm.lineY.len
     let wpx = float64(r.x1 - r.x0)
@@ -506,16 +858,18 @@ proc pieceVertices*(pm: var PieceMesh, p: Placement, levels: openArray[LevelSize
     else:
       pm.clearVertices
 
-func dropsFirst(a, b: KeptPiece): int =
-  ## Order of letting go: the frame does not need it (those only are ever dropped), the
-  ## furthest from the level drawn, the oldest, the largest, then the lowest id.
-  result = cmp(abs(b.levelGap), abs(a.levelGap))
-  if result == 0:
-    result = cmp(a.lastUsed, b.lastUsed)
-  if result == 0:
-    result = cmp(b.bytes, a.bytes)
-  if result == 0:
-    result = cmp(a.id, b.id)
+# ---- budget
+
+func dropsFirst(a, b: KeptPiece): bool =
+  ## `a` is let go before `b`: the furthest from the level drawn, the oldest, the largest,
+  ## then the lowest id.
+  if abs(a.levelGap) != abs(b.levelGap): abs(a.levelGap) > abs(b.levelGap)
+  elif a.lastUsed != b.lastUsed: a.lastUsed < b.lastUsed
+  elif a.bytes != b.bytes: a.bytes > b.bytes
+  else: a.id < b.id
+
+func counted(k: KeptPiece): int64 =
+  clamp(k.bytes, 0'i64, MaxKeptBytes)
 
 proc chooseDrops*(kept: openArray[KeptPiece], budget: int64, drops: var seq[KeptPiece]) =
   ## Sets `drops` to the pieces to let go of, in the order to let them go, so that what
@@ -523,22 +877,21 @@ proc chooseDrops*(kept: openArray[KeptPiece], budget: int64, drops: var seq[Kept
   ## not `wanted` are ever chosen, those furthest in level from the one drawn first, then
   ## the least recently used, so if the wanted pieces alone are over the budget, all
   ## the others go and the rest stays. Takes no more than needed: none when `kept` is within
-  ## the budget. A negative size counts as 0; sums stop at the largest `int64`.
-  ## Allocates only when `drops` must grow.
+  ## the budget. A piece counts as 0 to `MaxKeptBytes` (2^40) bytes, so no sum can overflow.
+  ## Allocates only when `drops` must grow; sorts in place.
   drops.setLen(0)
   var total = 0'i64
   for k in kept:
-    let b = max(k.bytes, 0'i64)
-    total = if total > high(int64) - b: high(int64) else: total + b
+    total += k.counted
   let limit = max(budget, 0'i64)
   if total > limit:
     for k in kept:
       if not k.wanted:
         drops.add k
-    drops.sort(dropsFirst)
+    drops.heapSort(dropsFirst)
     var left = total
     var n = 0
     while n < drops.len and left > limit:
-      left -= max(drops[n].bytes, 0'i64)
+      left -= drops[n].counted
       inc n
     drops.setLen(n)
