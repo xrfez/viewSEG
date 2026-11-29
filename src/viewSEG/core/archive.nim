@@ -714,9 +714,26 @@ proc extract*(a: Archive; e: ArchiveEntry; toPath: string; chunkSize = DefaultCh
     if opened: f.close()
     if made and not ok: discard fs.tryRemoveFile(part)
 
+proc isInsideAs*(path, root: string; windows: bool): bool =
+  ## `isInside` for the rules of one system, so both can be tested anywhere. On
+  ## Windows both separators are the same, letters compare without regard to
+  ## case (ASCII only: another letter that differs in case only counts as
+  ## outside, the safe way round), and a drive root (`C:\`) or a UNC share root
+  ## (`\\srv\share`) is a folder like any other. On POSIX only `/` separates
+  ## and case counts. Both paths are taken as resolved and absolute: `..` is not
+  ## looked at.
+  if windows:
+    let p = path.replace('/', '\\').toLowerAscii
+    let r = root.replace('/', '\\').toLowerAscii
+    result = p == r or p.startsWith(if r.endsWith('\\'): r else: r & '\\')
+  else:
+    result = path == root or path.startsWith(if root.endsWith('/'): root else: root & '/')
+
 proc isInside*(path, root: string): bool =
-  ## Whether `path` is `root` or lies under it (both resolved, absolute).
-  path == root or path.startsWith(if root.endsWith(DirSep): root else: root & DirSep)
+  ## Whether `path` is `root` or lies under it (both resolved, absolute), by the
+  ## rules of this system (see `isInsideAs`): extraction refuses a path for which
+  ## this is false.
+  isInsideAs(path, root, defined(windows))
 
 proc newExtractFolder*(parent, name: string): string =
   ## Makes the folder `name` (one component) in the existing `parent`, for its

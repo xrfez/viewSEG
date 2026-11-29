@@ -9,7 +9,7 @@
 ## A SEG-Y copy cut short (3400 bytes) also raised `SegTruncatedError` from
 ## `alreadyCorrelated`, uncaught by `startCorrelate`.
 
-import std/[os, posix, sequtils, strutils, times]
+import std/[os, sequtils, strutils, times]
 import parseSEG
 import viewSEG/core/[correlatejobs, session]
 import viewSEG/core/state {.all.}
@@ -81,7 +81,10 @@ proc main*() =
       doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
       doAssert st.settle(st.referencesLoaded), "the archive was not read"
       discard st.chooseStored(fx.dir / "archive", st.sessions[0].base, "cutref")
-      doAssert truncate(cut.cstring, Off(3400)) == 0
+      # cut short through std: POSIX `truncate` does not exist under MinGW
+      let whole = readFile(cut)
+      doAssert whole.len > 3400
+      writeFile(cut, whole[0 ..< 3400])
       st.apply Command(kind: ckCorrelate, panel: MainPanel, correlate: true)
       doAssert st.settle(st.jobs.active.len == 0)
       doAssert not st.sessions.anyIt(it.derived), "a correlated view was made"

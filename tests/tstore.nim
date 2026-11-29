@@ -59,7 +59,7 @@
 ## partly filled reads removed from the readers, "threads: no read overlapped"; with
 ## `dataVersion` reading `user_version`, "data_version: another connection's commit not seen".
 
-import std/[algorithm, atomics, math, os, strutils, times]
+import std/[algorithm, atomics, macros, math, os, strutils, times]
 import viewSEG/core/store/[db, sqlite]
 
 when defined(posix):
@@ -107,13 +107,22 @@ proc headerId(path: string): int32 =
   result = cast[int32]((uint32(s[68]) shl 24) or (uint32(s[69]) shl 16) or
     (uint32(s[70]) shl 8) or uint32(s[71]))
 
-proc raisesStore(body: proc ()): ref StoreError =
-  ## The `StoreError` that `body` raises, nil when it raises nothing.
-  result = nil
-  try:
-    body()
-  except StoreError as e:
-    result = e
+macro raisesStore(call: untyped): ref StoreError =
+  ## The `StoreError` that the body of the `proc () = ...` it is given raises, nil
+  ## when it raises nothing. The body runs where it stands, not in a closure: a
+  ## closure keeps what it uses in an environment that is never freed, so a
+  ## `Database` used in one would stay open to the end of the program (on Windows
+  ## the file then cannot be removed).
+  call.expectKind nnkLambda
+  let body = call.body
+  result = quote do:
+    block:
+      var found: ref StoreError = nil
+      try:
+        `body`
+      except StoreError:
+        found = (ref StoreError)(getCurrentException())
+      found
 
 proc count(d: Database; table: string): int =
   let st = d.prepare("SELECT count(*) FROM " & table)
@@ -235,7 +244,8 @@ proc main*() =
         "CREATE TABLE v(k INTEGER PRIMARY KEY, i INTEGER, f REAL, s TEXT, b BLOB) STRICT;"])
       let ins = d.prepare("INSERT INTO v(k, i, f, s, b) VALUES (?1, ?2, ?3, ?4, ?5)")
       var k = 0
-      proc put(i: int64; f: float64; s: string; b: openArray[byte]) =
+      # a template: a closure over `ins` would keep it, and the file, open for good
+      template put(i: int64; f: float64; s: string; b: openArray[byte]) =
         inc k
         ins.reset()
         ins.bindInt(1, k)
@@ -1151,6 +1161,11 @@ proc main*() =
         doAssert folders.len == 2 and folders[0] == near and folders[1] == expandFilename(far),
           "network: the folder a link leads to is not checked: " & $folders
   finally:
+    when defined(linux):
+      # a file still open here cannot be removed on Windows
+      for k in walkDir("/proc/self/fd"):
+        let t = try: expandSymlink(k.path) except OSError: ""
+        doAssert not t.startsWith(dir), "a database file is still open: " & t
     removeDir(dir)
   echo "tstore: ok"
 
