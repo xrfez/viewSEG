@@ -208,8 +208,13 @@ when HaveCoords:
     let t = affineAt(10.0, 50.0, 0.001, 0.001)
     let p = placePicture("a.tif", 4000, 4000, t, def("EPSG:4267"), def("EPSG:26914"))
     doAssert p.kind == pkMesh, p.problem
-    doAssert p.report.ballpark > 100 and p.report.ballparkStations.len <= 8, "ballpark labels " &
-        $p.report.ballpark
+    doAssert p.report.ballpark > 100 and p.report.ballparkStations.len in 1 .. 8,
+      "ballpark labels " & $p.report.ballparkStations.len
+    doAssert p.report.ballparkStations[0].startsWith("pixel column"), $p.report.ballparkStations
+    var said = ""
+    for (_, text) in coordWords(p.report, "a.tif"):
+      said.add text & "\n"
+    doAssert "stations pixel column" in said and "stations ." notin said, said
 
   proc areaOfUse() =
     let inside = placePicture("a.tif", 100, 100, affineAt(-99.0, 28.0, 0.01, 0.01),
@@ -253,9 +258,74 @@ when HaveCoords:
     let w = placePicture("e.tif", 100, 100, affineAt(-186.0, 30.0, 0.01, 0.01),
       def("EPSG:4326"), def("EPSG:32601"))
     doAssert w.kind == pkMesh and "east" in w.notes[0], w.problem
+    # written 0..360, a picture at 350 to 351 lies at -10 to -9: Greenwich, not the antimeridian
+    let g = placePicture("e.tif", 100, 100, affineAt(350.0, 10.0, 0.01, 0.01),
+      def("EPSG:4326"), def("EPSG:32630"))
+    doAssert g.kind == pkMesh and g.notes.len == 1, g.problem
+    let g2 = placePicture("e.tif", 100, 100, affineAt(359.5, 10.0, 0.01, 0.01),
+      def("EPSG:4326"), def("EPSG:32630"))
+    doAssert g2.kind == pkMesh, g2.problem
     let across = placePicture("e.tif", 100, 100, affineAt(179.5, 30.0, 0.01, 0.01),
       def("EPSG:4326"), def("EPSG:32601"))
     doAssert across.kind == pkRefused and "antimeridian" in across.problem
+
+  proc guards() =
+    let ll = def("EPSG:4326")
+    # an azimuthal equal-area map centred on 0, 0 with a picture reaching its far side: the
+    # cells turn over with no change of size that the size test would see (orientation only)
+    let laea = CrsDef(wkt: "+proj=laea +lat_0=0 +lon_0=0 +datum=WGS84 +type=crs", custom: true)
+    let a = placePicture("g.tif", 300, 300, affineAt(150.0, 0.0, 28.0 / 300, 28.0 / 300), ll,
+      laea)
+    doAssert a.kind == pkRefused and "folds or tears" in a.problem, "orientation only"
+    # a stereographic map centred on 0, 0 with a picture near its antipode: the pixels grow
+    # over 100 times without turning over (size ratio only)
+    let ster = CrsDef(wkt: "+proj=stere +lat_0=0 +lon_0=0 +datum=WGS84 +type=crs", custom: true)
+    let b = placePicture("g.tif", 300, 300, affineAt(150.0, 0.0, 28.0 / 300, 28.0 / 300), ll,
+      ster)
+    doAssert b.kind == pkRefused and "folds or tears" in b.problem, "size ratio only"
+    # and the same stereographic map for a picture well away from the antipode is drawn
+    let c = placePicture("g.tif", 300, 300, affineAt(0.0, 10.0, 10.0 / 300, 10.0 / 300), ll,
+      ster)
+    doAssert c.kind == pkMesh, c.problem
+
+  proc localPixelError() =
+    # Web Mercator metres over latitudes 0 to 80 into UTM 14N: the pixel is 1 / cos(lat)
+    # times larger at the top, so the error in a cell's own pixel differs from the error in
+    # the centre pixel
+    let t = affineAt(-11.12e6, 15.5e6, 5000, 5000)
+    let p = placePicture("m.tif", 40, 3100, t, def("EPSG:3857"), def("EPSG:32614"))
+    doAssert p.kind == pkMesh, p.problem
+    let m = p.mesh
+    # dense truth: the check points again, each error over the exact larger side of its own
+    # pixel (a step of one pixel from the exact transform)
+    var at: seq[tuple[x, y: float64]] = @[]
+    var want: seq[tuple[x, y: float64]] = @[]
+    for r in 0 ..< m.rows:
+      for c in 0 ..< m.cols:
+        for (fc, fr) in [(0.5, 0.0), (0.5, 0.5), (0.0, 0.5)]:
+          if (fc > 0.0 or c < m.cols - 1) and (fr > 0.0 or r < m.rows - 1):
+            let col = (float64(c) + fc) * m.stepX
+            let row = (float64(r) + fr) * m.stepY
+            if col <= 40 and row <= 3100:
+              at.add t.apply(col, row)
+              at.add t.apply(col + 1, row)
+              at.add t.apply(col, row + 1)
+              let v = m.meshAt(col, row)
+              want.add v
+    let ex = exact("EPSG:3857", "EPSG:32614", at)
+    var truth = 0.0
+    var viaCentre = 0.0
+    for k in 0 ..< want.len:
+      let o = ex[3 * k]
+      let local = max(hypot(ex[3 * k + 1].x - o.x, ex[3 * k + 1].y - o.y),
+        hypot(ex[3 * k + 2].x - o.x, ex[3 * k + 2].y - o.y))
+      let d = hypot(want[k].x - o.x, want[k].y - o.y)
+      truth = max(truth, d / local)
+      viaCentre = max(viaCentre, d / p.pixelSize)
+    doAssert abs(p.errorPixels / truth - 1.0) < 0.03, "local pixel: " & $p.errorPixels &
+      " against dense truth " & $truth
+    doAssert viaCentre < 0.95 * p.errorPixels, "centre pixel gives " & $viaCentre &
+      ", local " & $p.errorPixels
 
   proc edgeMidpoints() =
     # A transform between zones is close to conformal: on square cells the error of the
@@ -283,10 +353,14 @@ when HaveCoords:
       "check points " & $p.checkPoints
 
   proc extremes() =
+    # a picture one pixel tall, across the cut of the projection (opposite its meridian)
+    let sliver = placePicture("p.tif", 1000, 1, affineAt(80.7, 0.0005, 0.001, 0.001),
+      def("EPSG:4326"), def("EPSG:32614"))
+    doAssert sliver.kind == pkRefused and "folds or tears" in sliver.problem, "sliver"
     let one = placePicture("p.tif", 1, 1, affineAt(-100.0, 30.0, 0.001, 0.001),
       def("EPSG:4326"), def("EPSG:32614"))
-    doAssert one.kind == pkMesh and one.mesh.cols == 2 and one.mesh.rows == 2, one.problem
-    doAssert one.withinBound and one.mesh.x.len == 4
+    doAssert one.kind == pkMesh and one.mesh.cols == 3 and one.mesh.rows == 3, one.problem
+    doAssert one.withinBound and one.mesh.x.len == 9
     let t = affineAt(300_000, 3_000_000, 5, 5)
     let thin = placePicture("p.tif", 100_000, 2, t, def("EPSG:32614"), def("EPSG:32615"))
     doAssert thin.kind == pkMesh and thin.mesh.rows == 3, thin.problem
@@ -316,6 +390,8 @@ proc all() =
     cancelling()
     beyondOneEighty()
     edgeMidpoints()
+    guards()
+    localPixelError()
     extremes()
   else:
     noLibrary()

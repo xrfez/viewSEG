@@ -137,9 +137,10 @@ func at(col, row: float64): string =
 
 func cellsFor(size: float64, step, maxNodes: int): int =
   ## Cells along a side of `size` pixels at nominal `step`: at least `MinCells`, or one
-  ## per pixel for a shorter picture, and at most `maxNodes - 1`.
+  ## per pixel for a shorter picture, never fewer than 2 (so a cut across a picture one
+  ## pixel wide is seen), and at most `maxNodes - 1`.
   let fine = int(min(ceil(size / float64(step)), float64(maxNodes - 1)))
-  min(max(fine, min(MinCells, int(ceil(size)))), maxNodes - 1)
+  min(max(2, max(fine, min(MinCells, int(ceil(size))))), maxNodes - 1)
 
 func systemName(l: CrsLabel, d: CrsDef, other: string): string =
   if l.name.len > 0 and l.name != "unknown": l.name
@@ -189,7 +190,25 @@ when HaveCoords:
     Built = enum
       bOk, bFailed, bCancelled
 
-  const NoLabel = proc (i: int): string = ""
+  type Labels = ref object
+    ## The first few failed or ballpark points are named; the rest only counted.
+    left: int
+
+  proc newLabels(): Labels =
+    Labels(left: 8)
+
+  func named(stations: seq[string]): seq[string] =
+    ## The stations that have a name.
+    for s in stations:
+      if s.len > 0:
+        result.add s
+
+  proc label(l: Labels, col, row: float64): string =
+    if l.left > 0:
+      dec l.left
+      at(col, row)
+    else:
+      ""
 
   func cellArea(m: Mesh, i: int): float64 =
     ## The signed area of the cell whose top-left node is `i` (shoelace, from its corner).
@@ -241,7 +260,7 @@ when HaveCoords:
     result.centre = result.sizes[(nr div 2) * nc + nc div 2]
 
   proc buildMesh(p: var Placer, t: Affine, width, height: float64, cols, rows: int,
-      mesh: var Mesh, at: var string, cancelled: CancelCheck): Built =
+      mesh: var Mesh, at: var string, labels: Labels, cancelled: CancelCheck): Built =
     ## Transforms the nodes of a `cols` x `rows` mesh into `mesh`, a row at a time.
     mesh = Mesh(cols: cols, rows: rows, stepX: width / float64(cols - 1),
       stepY: height / float64(rows - 1))
@@ -260,15 +279,17 @@ when HaveCoords:
             mesh.x[r * cols + c] = q.x
             mesh.y[r * cols + c] = q.y
           let a = r * cols
+          let ms = addr mesh
           p.place(mesh.x.toOpenArray(a, a + cols - 1), mesh.y.toOpenArray(a, a + cols - 1),
-            NoLabel)
+            proc (i: int): string =
+            labels.label(float64(i) * ms[].stepX, float64(r) * ms[].stepY))
           for c in 0 ..< cols:
             let i = a + c
             if result == bOk and not (mesh.x[i].finiteNumber and mesh.y[i].finiteNumber):
               result = bFailed
               at = at(float64(c) * mesh.stepX, float64(r) * mesh.stepY)
 
-  proc check(p: var Placer, t: Affine, mesh: Mesh, shape: Shape,
+  proc check(p: var Placer, t: Affine, mesh: Mesh, shape: Shape, labels: Labels,
       cancelled: CancelCheck): Grid =
     ## The largest distance between the exact transform and the mesh's bilinear value at
     ## every cell centre and every cell edge midpoint: in target units, and in pixels of
@@ -323,7 +344,7 @@ when HaveCoords:
               point(float64(c) * mesh.stepX, (float64(r) + 0.5) * mesh.stepY,
                 0.5 * (mesh.x[i] + mesh.x[j]), 0.5 * (mesh.y[i] + mesh.y[j]),
                 min(sizeAt(r, c - 1), sizeAt(r, c)))
-          p.place(xs, ys, NoLabel)
+          p.place(xs, ys, proc (k: int): string = labels.label(pxs[k], pys[k]))
           result.points += xs.len
           for k in 0 ..< xs.len:
             let d = hypot(xs[k] - ex[k], ys[k] - ey[k])
@@ -338,6 +359,7 @@ when HaveCoords:
       lim: PlaceLimits, cancelled: CancelCheck): Placement =
     var p = newPlacer(src, dst)
     var rep = p.finish()
+    let labels = newLabels()
     let w = float64(width)
     let h = float64(height)
     if rep.sameSystem:
@@ -349,10 +371,10 @@ when HaveCoords:
     var notes: seq[string] = @[]
     if rep.source.geographic:
       var b = cornerBounds(t, w, h)
-      if b.west >= 180.0 and b.east <= 360.0:
+      if b.west >= 180.0 and b.east <= 540.0:
         t.c -= 360.0
         notes.add name & " lies beyond longitude 180; it is placed 360 degrees to the west."
-      elif b.east <= -180.0 and b.west >= -360.0:
+      elif b.east <= -180.0 and b.west >= -540.0:
         t.c += 360.0
         notes.add name & " lies beyond longitude -180; it is placed 360 degrees to the east."
       b = cornerBounds(t, w, h)
@@ -369,7 +391,7 @@ when HaveCoords:
     # the centre of the picture, and whether the operation's area of use holds it
     var cx = [t.apply(w / 2, h / 2).x]
     var cy = [t.apply(w / 2, h / 2).y]
-    p.place(cx, cy, NoLabel)
+    p.place(cx, cy, proc (i: int): string = labels.label(w / 2, h / 2))
     if not (cx[0].finiteNumber and cy[0].finiteNumber):
       return refused(cannot & " (at the centre of the picture): it is not drawn.")
     let outside = p.finish().outsideArea > 0
@@ -387,7 +409,7 @@ when HaveCoords:
         prevRows = rows
         var mesh: Mesh
         var failedAt = ""
-        case p.buildMesh(t, w, h, cols, rows, mesh, failedAt, cancelled)
+        case p.buildMesh(t, w, h, cols, rows, mesh, failedAt, labels, cancelled)
         of bCancelled:
           return Placement(kind: pkCancelled)
         of bFailed:
@@ -398,7 +420,7 @@ when HaveCoords:
         if shape.folds:
           return refused(name & " cannot be drawn on a flat map in " & target &
             ": its shape folds or tears there.")
-        let g = p.check(t, mesh, shape, cancelled)
+        let g = p.check(t, mesh, shape, labels, cancelled)
         if g.cancelled:
           return Placement(kind: pkCancelled)
         if g.failedAt.len > 0:
@@ -414,11 +436,11 @@ when HaveCoords:
           break
       step = step div 2
     found.report = p.finish()
+    # the placer holds one label per point; only the first few were named
+    found.report.failedStations = found.report.failedStations.named
+    found.report.ballparkStations = found.report.ballparkStations.named
     if found.report.failed > 0:
       return refused(cannot & ": it is not drawn.")
-    # one label per point is kept by the placer; the picture's report needs none of them
-    found.report.failedStations.setLen 0
-    found.report.ballparkStations.setLen 0
     found.notes = notes
     found.bounds = Bounds(west: Inf, south: Inf, east: -Inf, north: -Inf)
     for i in 0 ..< found.mesh.x.len:
@@ -476,6 +498,8 @@ proc placePicture*(name: string, width, height: int, affine: Affine, src, dst: C
     try:
       result = placeThrough(name, width, height, affine, src, dst, lim, cancelled)
     except CatchableError as e:
+      # coords.nim gives the library's message and no kind or flag for this, so the text
+      # is matched
       if "axes are not east, north" in e.msg:
         result = refused(name & " is in a system whose axes are not east and north, which " &
           "viewSEG cannot draw.")
