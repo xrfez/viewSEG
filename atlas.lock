@@ -81,7 +81,7 @@
     "nimProjStatic": {
       "dir": "$deps/nimProjStatic",
       "url": "https://github.com/xrfez/nimProjStatic",
-      "commit": "d3857d3252890cdd22581595b68ccbf264a7908b",
+      "commit": "e36d2651aabb0b6e6c9a360153058d4a44cb7a15",
       "version": ""
     },
     "sdl3_nim": {
