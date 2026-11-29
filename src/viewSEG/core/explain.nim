@@ -77,6 +77,7 @@ type
     panel*: string = "Seismic"
     mode*: DisplayMode = dmWiggle
     gain*: string ## "AGC 500 ms"
+    gainNote*: string ## what the gain says more of itself (normalised around the first break)
     timeDown*: bool = true
     fills*: set[WiggleFill] = {wfPositive}
     colourMap*: ColourMap = cmGrey
@@ -202,7 +203,8 @@ func seismic(f: ExplainFacts): string =
     of dmDensity: "One column of colour per trace: the colour is the amplitude, in the " &
       $f.colourMap & " colour map, from its most negative end to its most positive."
   let gain = if f.gain.len > 0: "Display gain: " & f.gain & ". It sets which amplitude is " &
-               "drawn at full strength; the file is never changed."
+               "drawn at full strength; the file is never changed." &
+               (if f.gainNote.len > 0: " " & f.gainNote else: "")
              else: "The display gain sets which amplitude is drawn at full strength; the " &
                "file is never changed."
   join4(part("Shows", picture, across),
@@ -833,7 +835,10 @@ func seismicFacts*(st: AppState; k: int): ExplainFacts =
   result.fills = d.fills
   result.colourMap = d.colourMap
   result.timeDown = d.orientation == orTimeDown
-  result.gain = gainSetting(d, if d.gain == dgAuto: d.effectiveGain(p.kind) else: d.gain)
+  let shownGain = if d.gain == dgAuto: d.effectiveGain(p.kind) else: d.gain
+  result.gain = gainSetting(d, shownGain, p.around)
+  if shownGain == dgNormalized and d.normScope == perTrace and d.normAround:
+    result.gainNote = d.aroundWords(p.around)
   result.order = if l.order.len > 0: describe(l.order) else: ""
   result.allReversed = l.reversed
   if l.processing.hasFilters and not l.processing.raw: result.filters = describe(l.processing)

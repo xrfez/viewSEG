@@ -8,6 +8,7 @@
 ## "auto AGC"; with stacked data's "now:" line saying "now: none" and not
 ## "stacked data".
 
+import std/[math, strutils]
 import viewSEG/core/[gainlabel, panels]
 
 proc shot(window = 200.0; gain = dgAuto): DisplaySettings =
@@ -44,6 +45,29 @@ proc main*() =
     e.dbPerS = 6
     e.untilMs = 2000
     doAssert gainBarLabel(e, gkShot) == "Gain: exponential, 6 dB/s to 2000 ms"
+
+  block aroundTheFirstBreak:
+    # the scope's label says its window, and says in words when it falls back to each trace
+    var a = shot(gain = dgNormalized)
+    a.normAround = true
+    let on = AroundInfo(mode: amOn, traces: 60, whole: 1, interpolated: 3)
+    doAssert gainBarLabel(a, gkShot, on) == "Gain: normalized, around first break (-20/+100 ms)"
+    doAssert gainBarLabel(a, gkShot, AroundInfo(mode: amWaiting)) ==
+      "Gain: normalized, each trace (the first-break model is being made)"
+    doAssert gainBarLabel(a, gkShot, AroundInfo(mode: amNoModel)) ==
+      "Gain: normalized, each trace (no first-break model for this record)"
+    a.normBeforeMs = 5.5
+    a.normAfterMs = 250
+    doAssert gainBarLabel(a, gkShot, on) == "Gain: normalized, around first break (-5.5/+250 ms)"
+    a.normScope = perPanel
+    doAssert gainBarLabel(a, gkShot, on) == "Gain: normalized, record"
+    a.normScope = perTrace
+    let words = aroundWords(a, on)
+    doAssert "5.5 ms before to 250 ms after" in words and
+      "scaled on the whole trace: 1 of 60 here" in words, words
+    doAssert not (shot(gain = dgNormalized).normAround), "off by default"
+    doAssert bounded(DisplaySettings(normBeforeMs: -4, normAfterMs: NaN)).normBeforeMs == 0 and
+      bounded(DisplaySettings(normAfterMs: NaN)).normAfterMs == DefaultAroundAfterMs
 
   echo "tgainlabel: ok"
 

@@ -71,7 +71,8 @@ func clipSource(p: Panel; d: DisplaySettings): string =
   of dgFloat: "of the data in view"
   of dgNormalized:
     if d.normStat != normPercentile: ""
-    elif d.normScope == perTrace: "of each trace"
+    elif d.normScope == perTrace:
+      (if d.normAround: "of each trace's window" else: "of each trace")
     else: "of the record"
   of dgFixed: "of the record, for From this record"
   else: "of the record"
@@ -119,8 +120,13 @@ proc drawClip(p: Panel; d: DisplaySettings; marks: var Marks; cmds: var seq[Comm
       tip("Taken over " & over & " of the record, as a plot of all of it reads them: a " &
         "trace louder than its neighbours between them is not counted")
 
-proc settings(p: Panel; d: DisplaySettings; marks: var Marks; cmds: var seq[Command];
-    notes: var seq[string]) =
+proc dimText(text: string; t: Theme) =
+  igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
+  igTextUnformatted(text.cstring, nil)
+  igPopStyleColor(1)
+
+proc settings(p: Panel; d: DisplaySettings; t: Theme; marks: var Marks;
+    cmds: var seq[Command]; notes: var seq[string]) =
   ## The settings of the type in use, under the list of types; each control
   ## is marked "plot.gain <what>" for tests.
   let w = round(igCalcTextSize("000000.00", nil, false, -1).x + 2 * igGetStyle().FramePadding.x)
@@ -163,12 +169,53 @@ proc settings(p: Panel; d: DisplaySettings; marks: var Marks; cmds: var seq[Comm
     tip("Takes the " & pct & " of |x| of the record shown")
     igTextUnformatted("Kept for every record and file until changed.", nil)
   of dgNormalized:
+    let around = d.normScope == perTrace and d.normAround
     for (scope, text) in [(perTrace, "Each trace"), (perPanel, "The whole record")]:
-      if igRadioButton_Bool(text.cstring, d.normScope == scope) and d.normScope != scope:
+      let on = d.normScope == scope and not (scope == perTrace and around)
+      if igRadioButton_Bool(text.cstring, on) and not on:
         nd.normScope = scope
+        nd.normAround = false
         p.send(nd, cmds)
       marks.mark("plot.gain " & $scope)
       if scope == perTrace: igSameLine(0, -1)
+    if igRadioButton_Bool("Each trace, around the first break", around) and not around:
+      nd.normScope = perTrace
+      nd.normAround = true
+      p.send(nd, cmds)
+    marks.mark("plot.gain around")
+    tip(aroundWords(d, if around: p.around else: AroundInfo()) &
+      "\nThe level is taken over that window, not the whole trace, so a weak first arrival " &
+      "stays visible when stronger energy follows. It needs the record's first-break model " &
+      "(made when this is chosen), not the picks or the overlay.")
+    if around:
+      igTextUnformatted("Window from", nil)
+      igSameLine(0, -1)
+      if numberBox("##aroundbefore", d.normBeforeMs, "%.0f", w, typed):
+        if typed >= 0 and typed <= MaxAroundMs:
+          nd.normBeforeMs = typed
+          p.send(nd, cmds)
+        else: notes.add "The window needs 0 to " & significant(MaxAroundMs) & " ms, not " &
+          significant(typed) & "."
+      marks.mark("plot.gain around before")
+      igSameLine(0, -1)
+      igTextUnformatted("ms before to", nil)
+      igSameLine(0, -1)
+      if numberBox("##aroundafter", d.normAfterMs, "%.0f", w, typed):
+        if typed >= 0 and typed <= MaxAroundMs:
+          nd.normAfterMs = typed
+          p.send(nd, cmds)
+        else: notes.add "The window needs 0 to " & significant(MaxAroundMs) & " ms, not " &
+          significant(typed) & "."
+      marks.mark("plot.gain around after")
+      igSameLine(0, -1)
+      igTextUnformatted("ms after the expected first break", nil)
+      let say = case p.around.mode
+        of amOn: $p.around.whole & " of " & $p.around.traces &
+          " traces have no expected time here: scaled on the whole trace"
+        of amWaiting: "The first-break model is being made: each trace meanwhile"
+        of amNoModel: "No first-break model for this record: each trace"
+      dimText(say, t)
+      marks.mark("plot.gain around state")
     igTextUnformatted("to its", nil)
     for (stat, text) in [(normRms, "RMS"), (normMax, "peak"), (normPercentile, pct)]:
       igSameLine(0, -1)
@@ -239,11 +286,6 @@ func typed(box: GainBox): string =
     if c == '\0': break
     result.add c
 
-proc dimText(text: string; t: Theme) =
-  igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
-  igTextUnformatted(text.cstring, nil)
-  igPopStyleColor(1)
-
 proc drawGainControls*(p: Panel; box: var GainBox; t: Theme; marks: var Marks;
     cmds: var seq[Command]; notes: var seq[string]; edge: float32) =
   ## The gain drop-down (a checkbox for letting viewSEG choose, then the six
@@ -251,7 +293,7 @@ proc drawGainControls*(p: Panel; box: var GainBox; t: Theme; marks: var Marks;
   ## When that amount would pass `edge`, it starts under the drop-down.
   let caps = p.caps
   let d = p.layers[0].display
-  let text = gainBarLabel(d, p.kind)
+  let text = gainBarLabel(d, p.kind, p.around)
   let style = igGetStyle()
   igSetNextItemWidth(round(igCalcTextSize(text.cstring, nil, false, -1).x +
     igGetFrameHeight() + 3 * style.FramePadding.x))
@@ -294,7 +336,7 @@ proc drawGainControls*(p: Panel; box: var GainBox; t: Theme; marks: var Marks;
           nd.gain = gt
           p.send(nd, cmds)
     igSeparatorText("Settings")
-    settings(p, d, marks, cmds, notes)
+    settings(p, d, t, marks, cmds, notes)
     igEndCombo()
   marks.mark("plot.gain")
   tip(if caps.chooseGain:

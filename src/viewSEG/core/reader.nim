@@ -73,7 +73,10 @@
 ##   reaches them when it sets each trace's own size (Normalized for each trace,
 ##   AGC: `flowReachesAux`), so a trace of 60 000 and one of 1 are drawn alike;
 ##   the other types are a scale of the record or a curve in time, and leave
-##   them as they are.
+##   them as they are. With the scope "each trace, around the first break"
+##   (`ReaderRequest.around`, `core/breaknorm`), each row the request gives a window
+##   to is scaled again after that, so the level over its window is 1; the request's
+##   windows come from the model, so they change only with it.
 ## - **A drive that does not answer.** The reader *beats* (`fs.now`) as it
 ##   takes each chunk; one that is busy and has not beaten for a while is
 ##   stuck in the file system (`silentFor`), where no note reaches it. The
@@ -92,9 +95,9 @@ import processSEG/filescales
 from processSEG/core/units import FileScale
 import processSEG/core/[basic, pool, rows, types, workspace]
 import processSEG/gain/stats
-import channelsets, components, correlateread, cutfile, edits, filesystem, inbox, jobs, log, panels,
-  processing, readout, segmentclock, session, sorting, threads, tiles, vendorlines, vendormaps,
-  viewport, wiggle
+import breaknorm, channelsets, components, correlateread, cutfile, edits, filesystem, inbox, jobs,
+  log, panels, processing, readout, segmentclock, session, sorting, threads, tiles, vendorlines,
+  vendormaps, viewport, wiggle
 
 const
   ChunkTraces = 64    ## traces per prefetch chunk
@@ -141,6 +144,9 @@ type
     excluded*: seq[int]
       ## the gather's traces the plot's filters never touch, ascending (the readers get
       ## them as own filters that run instead: `own`; this is for the tile's marks)
+    around*: AroundSpec
+      ## the traces whose level the display takes over a window around their expected
+      ## first break (`core/breaknorm`), after `flow` has scaled them whole; empty for none
     killed*: seq[int] ## the gather's traces killed, ascending
     own*: seq[FilterEntry]
       ## the gather's traces that carry a filter of their own, ascending
@@ -675,6 +681,9 @@ type Preparing = object
   shiftMs: seq[float64]      ## their shifts, in milliseconds
   processing: bool
   plan: PipelinePlan[float32]
+  around: AroundSpec         ## the windows the display scales rows on (`scaleToWindow`)
+  aroundMs: seq[float64]     ## per row of the request: its window's centre; NaN for none
+  t0Ms, dtMs: float64        ## the plot's time axis, sample 0 and the interval
   firstSample: int           ## the trace sample of column 0
   notNumbers: int            ## rows that held a sample that is not a number
 
@@ -805,6 +814,22 @@ proc applyPreparedTrace*(samples: var openArray[float32]; keys: TraceKeys; dtMs:
     filterPlan, plot.aux, ownAt, ownKeys, ownPlans, ownReady, 0, passed, nil, "", noted)
   if noted.len > 0: raise newException(ValueError, noted[0])
 
+proc scaleRowsToWindows(pr: Preparing; b: RowBlock[float32]; rows: TraceRows; first: int;
+    passed: openArray[int]) =
+  ## Rows `first ..< first + b.len` of the request, scaled whole by the display gain, scaled
+  ## again so that the level over the window around their expected first break is 1; a row
+  ## with no window, or none that can be made, keeps the whole trace's scale. Rows in
+  ## `passed` and auxiliary rows the gain does not reach are left alone.
+  var ws = initWorkspace()
+  for k in 0 ..< b.len:
+    let ms = pr.aroundMs[first + k]
+    if not ms.isNaN and passed.binarySearch(k) < 0 and (rows.keysAt(k).isSeismic or pr.flowAux):
+      let win = windowSpan(ms, pr.around.beforeMs, pr.around.afterMs, pr.t0Ms, pr.dtMs,
+        pr.firstSample, b.cols)
+      if win.a <= win.b:
+        discard b.rowPtr(k).toOpenArray(0, b.cols - 1).scaleToWindow(win, pr.around.stat,
+          pr.around.percentile, ws)
+
 proc prepare(rd: var Reader; pr: var Preparing; b: RowBlock[float32]; rows: TraceRows;
     first: int; failedRows: openArray[int]) =
   ## Readies rows `first ..< first + b.len` of a request, decoded into `b`
@@ -844,6 +869,7 @@ proc prepare(rd: var Reader; pr: var Preparing; b: RowBlock[float32]; rows: Trac
         rd.poolOf.apply(pr.plan, b, initChunkMeta(rows.auxLiveRows(keys, lengths),
           rd.layout.dtMs, pr.firstSample, passed))
       else: rd.poolOf.apply(pr.plan, b, meta)
+      if pr.aroundMs.len > 0: pr.scaleRowsToWindows(b, rows, first, passed)
   except ValueError as e:
     rd.note(sevError, "The display processing stopped on " & rd.name & ": " & e.msg)
     pr.processing = false
@@ -1171,6 +1197,12 @@ proc make(rd: var Reader; req: ReaderRequest; level: bool; tile: var Tile;
       if ms != 0.0:
         pr.shiftRows.add row
         pr.shiftMs.add ms
+  if req.around.entries.len > 0 and pr.processing:
+    # the display gain scales each row whole; these rows are then scaled on their windows
+    pr.around = req.around
+    (pr.t0Ms, pr.dtMs) = (rd.layout.t0Ms, rd.layout.dtMs)
+    pr.aroundMs = newSeq[float64](q.count)
+    for row, t in list: pr.aroundMs[row] = req.around.entries.centreOf(t)
 
   template cutRaw(b: RowBlock[float32]; first: int) =
     ## Rows `first ..< first + b.len` of the tile's raw samples, from `b` as

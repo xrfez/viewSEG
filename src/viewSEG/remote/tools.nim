@@ -24,7 +24,7 @@
 
 import std/[algorithm, base64, json, math, monotimes, os, sets, strutils, tables, times]
 import parseSEG
-import ../core/[explain, firstbreaks, geometry, join, log, optiondocs, properties,
+import ../core/[explain, firstbreaks, gainlabel, geometry, join, log, optiondocs, properties,
   reportdocs, rulewords, shortcuts, state, traceorder, tracerules, treatas, units, versions]
 import protocol, schema
 
@@ -509,6 +509,10 @@ proc panelJson(state: AppState; k: int; fe: Frontend; limit: int): JsonNode =
           result["record"] = toJson(state.sessions[i].records[g])
     result["display"] = toJson(layer.display)
     result["gainDbApplied"] = %layer.display.appliedGainDb(p.kind)
+    if layer.display.normalizesAround(p.kind):
+      result["normAround"] = %*{"mode": $p.around.mode, "traces": p.around.traces,
+        "wholeTrace": p.around.whole, "interpolated": p.around.interpolated,
+        "label": gainBarLabel(layer.display, p.kind, p.around)}
     if layer.display.firstBreaks:
       if state.breaksIndex(k) >= 0:
         result["firstBreaks"] = breaksJson(state.shownBreaks(k), state.breakOffsetUnit(k),

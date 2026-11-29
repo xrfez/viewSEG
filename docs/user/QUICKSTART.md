@@ -1024,7 +1024,17 @@ compare), **Normalized** (every trace, or the record, to the same level), **Expo
 (more gain later in the record: dB per second, or a power of time, rising until the time
 in its "until" box, 2 000 ms at first, and held after it, so the deep part of the record
 is not blown out; it applies to seismic traces only: a pilot or other auxiliary trace is left
-as recorded), **Float** (the scale follows what is in view) and **AGC**. The bar
+as recorded), **Float** (the scale follows what is in view) and **AGC**. Under
+**Normalized**, **Each trace, around the first break** takes each trace's level over a
+window around the time the first-break model expects its first arrival (20 ms before to
+100 ms after, in two boxes) instead of over the whole trace, so a weak first arrival
+stays visible when stronger energy follows later on the trace. It uses the model, not the
+picks, so a trace with no pick is scaled like its neighbours, and it needs no overlay
+on: choosing it makes the record's first-break model. A trace with no expected time of its
+own takes the time between its nearest modelled neighbours, within 5 traces on each side;
+one with none near is scaled on the whole trace, and the list says how many of the record's traces
+that is. With no model for the record at all the display is **Each trace**, and the bar says
+so in words. The bar
 says **Gain: AGC 500 ms** when you chose it, and **Gain: auto (AGC 500 ms)** or
 **Gain: auto (none)** when viewSEG chose. At the bottom of the list, **Full scale at the
 ... th percentile** sets which amplitude is drawn at full scale (the colour map's ends:
