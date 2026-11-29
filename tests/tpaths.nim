@@ -124,6 +124,18 @@ proc main*() =
     doAssert c.vendorMapDirs == @["/repo/bin/vendormaps", "/repo/vendormaps", "/x"],
       $c.vendorMapDirs
 
+  block gridDirsInOrder:
+    let c = context(ofLinux, "/r/bin", {"HOME": "/h", "PARSESEG_VENDOR_PATH": "/x"},
+      dirs = ["/r/bin/grids", "/h/.config/viewSEG/grids", "/x"])
+    # user's own, then beside the program: only the ones there; no variable is read
+    doAssert c.gridDirs == @["/h/.config/viewSEG/grids", "/r/bin/grids"], $c.gridDirs
+    doAssert c.gridCandidates == @[("/h/.config/viewSEG/grids", true), ("/r/bin/grids", true),
+      ("/r/grids", false)], $c.gridCandidates
+    let d = context(ofLinux, "/repo/bin", {"HOME": "/h"}, dirs = ["/repo/grids"])
+    doAssert d.gridDirs == @["/repo/grids"], $d.gridDirs
+    let w = context(ofWindows, r"E:\v", {"USERPROFILE": r"C:\u"}, dirs = [r"E:\v\grids"])
+    doAssert w.gridDirs == @[r"E:\v\grids"], $w.gridDirs
+
   block agentSocket:
     # next to the program when its folder is writable (a build, a portable folder)
     let built = context(ofLinux, "/home/u/viewSEG/bin", {"HOME": "/home/u",

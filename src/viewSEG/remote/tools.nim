@@ -1140,7 +1140,7 @@ proc projectJson(state: AppState; limit: int): JsonNode =
       "restoreMs": p.restoreMs},
     "displayPresets": (if p.doc.hasPresets: p.doc.displayPresets.len else: -1),
     "filters": p.doc.hasProcessing, "opening": state.projectOpening,
-    "earlierOutputs": earlier, "traceRules": kept}
+    "earlierOutputs": earlier, "traceRules": kept, "gridFolders": state.gridFolders}
 
 proc vendorMapsJson(state: AppState): JsonNode =
   ## The `vendorMaps` part: the folders maps are loaded from, in order of
