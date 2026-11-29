@@ -113,6 +113,17 @@ func parseWorldFile*(text: string): WorldFileOutcome =
   result.ok = true
   result.affine = t
 
+func wktTextProblem*(wkt: string): string =
+  ## Why `wkt` cannot be taken from a picture's sidecar or tag: "" when it can. It is what
+  ## `wktProblem` says, and a control character (below 0x20 but a tab, CR or LF; a zero
+  ## byte too) is refused as well.
+  result = wktProblem(wkt)
+  if result.len > 0:
+    return
+  for ch in wkt:
+    if ch < ' ' and ch notin {'\t', '\r', '\n'}:
+      return "its definition holds a control character (code " & $ord(ch) & ")"
+
 func parsePrj*(text: string): PrjOutcome =
   ## The WKT of a `.prj` file, if it can be kept in a project (`wktProblem`). Whether the
   ## coordinate library understands it is for the library to say.
@@ -121,11 +132,7 @@ func parsePrj*(text: string): PrjOutcome =
   if wkt.len == 0:
     result.problem = "its .prj file is empty"
     return
-  for ch in wkt:
-    if ch == '\0':
-      result.problem = "its .prj file holds a zero byte, so it is not text"
-      return
-  let why = wktProblem(wkt)
+  let why = wktTextProblem(wkt)
   if why.len > 0:
     result.problem = "its .prj file cannot be kept: " & why
     return

@@ -45,8 +45,3 @@ func wktProblem*(wkt: string): string =
   if wkt.len > MaxWktBytes:
     result = "its definition is " & $wkt.len & " bytes; a project keeps at most " &
       $MaxWktBytes
-    return
-  for ch in wkt:
-    if ch < ' ' and ch notin {'\t', '\r', '\n'}:
-      result = "its definition holds a control character (code " & $ord(ch) & ")"
-      return

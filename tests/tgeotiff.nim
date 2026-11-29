@@ -335,7 +335,7 @@ proc main*() =
     doAssert g.ok and g.facts.crs.isNone and "control character" in g.facts.notes[0]
     g = georeference(nm, 1, 1, tags(matrix = mat), prjText = some("PROJCS[\"a\x01b\"]"))
     doAssert g.ok and g.facts.crs.isNone and "control character" in g.facts.notes[0]
-    doAssert wktProblem("a\tb\r\n").len == 0 and wktProblem("a\0b").len > 0
+    doAssert wktTextProblem("a\tb\r\n").len == 0 and wktTextProblem("a\0b").len > 0
     # a long text is cut before a UTF-8 character, never inside it
     let wide = "é".repeat(60) # 120 bytes
     g = georeference(nm, 1, 1, tags(matrix = mat, ascii = wide & "|", dir = keyDir([

@@ -402,7 +402,7 @@ func crsFromKeys*(name: string, keys: GeoKeys, prjText = none(string)): CrsOutco
       result.said = cit.said80
     if cit.startsWith(EsriPrefix):
       let wkt = cit[EsriPrefix.len .. ^1].strip
-      let why = if wkt.len == 0: "it is empty" else: wktProblem(wkt)
+      let why = if wkt.len == 0: "it is empty" else: wktTextProblem(wkt)
       if why.len > 0:
         result.notes.add name & "'s coordinate system citation cannot be used: " & why &
           "."
