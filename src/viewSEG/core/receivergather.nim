@@ -8,14 +8,17 @@
 ## never names a station), and the trace's component. A file with several such traces gives
 ## all of them, in file order.
 ##
-## The component asked for is the trace's own number, matched exactly against traces of its
-## own format (SEG-D sensor type, SEG-Y identification code, or neither). Across formats a
-## number means nothing (a SEG-D group index is an ordinal), so a trace of another format is
-## taken only when its own sensor is known (SEG-D sensor type 1 to 4, SEG-Y code 11 to 14:
-## hydrophone, vertical, inline, crossline) and is the kind of the asked trace's sensor; the
-## sentence counts those. A trace that states no component is taken only when none is asked
-## for, or for any component. A file with traces at the station that are not taken is named
-## with why, not counted as having none.
+## The component asked for is the asked trace's sensor (`sensorOf`): its format, the kind of
+## sensor it names, and its component number. Traces of different sensors are never taken as
+## one component (`sensorsMatch`): where both kinds are known (a SEG-D sensor type 1 to 4, a
+## SEG-Y code 11 to 14: hydrophone, vertical, inline, crossline) the kind alone decides, in
+## any format; otherwise the number must be the same, in the same format (a SEG-D group index
+## or a survey's ordinal means nothing elsewhere). A trace that states no component is taken
+## only for one that states none, or for any component. An ask that names no trace (an
+## agent's) names the kind of sensor, or asks for any component. The sentence counts the
+## traces taken by their kind whose number is not the one asked for. A file with traces at
+## the station that are not taken is named with why, from all of them, not counted as having
+## none.
 ##
 ## Each file is read with its default reading, as the recorded fold reads it. The survey that
 ## places the traces is the one the recorded fold uses: the survey files loaded on the map, in
@@ -89,7 +92,7 @@ type
     ## What the job needs, copied on the UI thread.
     line*, point*: float64           ## the receiver station
     component*: int                  ## the component of its traces, or `AnyComponent`
-    sensor*: TraceSensor             ## the asked trace's sensor, for traces of another format
+    sensor*: TraceSensor             ## the asked sensor (its `component` is `component`)
     files*: seq[GatherFile]          ## the listed seismic files, in the Files window's order
     relations*: ptr SurveyGeometry
       ## the relation records of the map's survey (nil: no survey), kept alive by the caller
@@ -103,28 +106,34 @@ type
 
   GatherTrace = object
     keys: TraceKeys
-    renamed: bool ## taken as the asked sensor of another format
+    renamed: bool ## taken by its kind of sensor, its component number not the asked one
     samples: seq[float32]
 
   SensorFamily* = enum
-    sfOther ## neither a SEG-D sensor type nor a SEG-Y identification code
-    sfSegy  ## the trace has a SEG-Y identification code
-    sfSegd  ## the trace has a SEG-D sensor type
+    ## The format a trace's component number is in.
+    sfNotGiven = "not given" ## an ask that names no trace (an agent's): no format, no number
+    sfSegy = "SEG-Y"
+    sfSegd = "SEG-D"
+    sfOther = "other"        ## SEG-2, or another format with neither numbering
 
   TraceSensor* = object
-    ## What a trace says its sensor is, apart from its component number.
+    ## What a trace says its sensor is.
     family*: SensorFamily
     kind*: ComponentKind ## `ckOther`: not known
+    component*: int      ## its component number, in `family`'s numbering (0: none stated)
 
-  ComponentMatch = enum
-    cmNo      ## another component
-    cmSame    ## the component asked for
-    cmRenamed ## the same kind of sensor, in the other format's numbering
+  Unmatched = object
+    ## The traces at the station of one file that are not the sensor asked for.
+    kinds: set[ComponentKind] ## known kinds, the asked kind known too and another
+    numbers: set[uint8]       ## other numbers of the asked format, a kind not known
+    across: bool              ## its kind not known, of another format
+    askedAcross: bool         ## its kind known, the asked kind not, of another format
+    unstated: bool            ## no component and no kind stated
 
   GatherPart = object
     ## What reading one file came to. `skip`: why it gave nothing, "" when it gave traces.
-    ## `stopped`: the file was not opened, the gather being full. `elsewhere`: the first
-    ## component of a trace at the station that is not the one asked for ("" when none).
+    ## `stopped`: the file was not opened, the gather being full. `elsewhere`: why its traces
+    ## at the station are not the sensor asked for ("" when none is there).
     skip, elsewhere: string
     stopped: bool
     killed: int
@@ -151,7 +160,7 @@ type
     absent, unreadable: int ## files with no trace at the station, files that could not be read
     others: seq[string]     ## sentences of the files left out for another reason
     padded, cut, mismatched, notAdded, shifted, lostEnds, killed, twice: int
-    renamed: int            ## traces taken as the asked sensor of another format
+    renamed: int            ## traces taken by their kind, numbered otherwise than the ask
     capped: string
     maxTraces: int
     maxBytes: int64
@@ -174,40 +183,65 @@ func plural(n: int; word: string): string = $n & " " & word & (if n == 1: "" els
 
 func sameNumber(a, b: float64): bool {.inline.} = abs(a - b) < 0.005
 
-func sensorOf*(k: TraceKeys): TraceSensor =
-  ## The sensor the trace names: a SEG-D sensor type (1 to 4 name a kind), else a SEG-Y
-  ## identification code (11 to 14, where the revision gives it a live status). Anything
-  ## else is no kind: a group index or a survey ordinal is no sensor.
-  if k.sensorType != 0:
-    result.family = sfSegd
-    if k.sensorType in 1'u8 .. 4'u8: result.kind = kindOf(k.sensorType)
-  elif k.traceCode != 0:
-    result.family = sfSegy
+func sensorOf*(file: SeismicKind; k: TraceKeys): TraceSensor =
+  ## The sensor trace `k` of a file of format `file` names. Its family is the file's format,
+  ## never guessed from a code of 0 (a SEG-Y trace may state none). Its kind is known from a
+  ## SEG-D sensor type 1 to 4, or a SEG-Y identification code 11 to 14 that the file's
+  ## revision defines (status live); a group index, a survey's ordinal or an accelerometer
+  ## names no kind here.
+  result = TraceSensor(component: int(k.component))
+  result.family =
+    if file == skSegy: sfSegy
+    elif file == skSegd: sfSegd
+    else: sfOther
+  if result.family == sfSegd and k.sensorType in 1'u8 .. 4'u8:
+    result.kind = kindOf(k.sensorType)
+  elif result.family == sfSegy:
     let base = int(k.traceCode) and 0x3FFF
     if base in 11 .. 14 and k.status == tsLive: result.kind = kindOf(uint8(base))
 
-func sameFormat(own, asked: TraceSensor): bool {.inline.} =
-  ## An ask that gives no sensor (`sfOther`) compares numbers with every trace, as it always
-  ## did; it never pairs a sensor across formats.
-  asked.family == sfOther or own.family == asked.family
+func sensorsMatch*(a, b: TraceSensor): bool =
+  ## Whether traces of sensors `a` and `b` are one component of a station; symmetric.
+  ##
+  ## - Both kinds known: the kind alone decides, in one file, one format or two. Different
+  ##   kinds never match, whatever their numbers say.
+  ## - Either kind not known: the same family and the same component number; never across
+  ##   families, and never with a sensor not given (`sfNotGiven`).
+  ## - A trace that states no component (0, no kind) matches only another that states none,
+  ##   of its own family.
+  ##
+  ## "Any component" is no sensor: the caller takes every trace for it.
+  if a.kind != ckOther and b.kind != ckOther: a.kind == b.kind
+  else:
+    a.family == b.family and a.family != sfNotGiven and a.component == b.component and
+      (a.component != 0 or a.kind == b.kind)
 
-func matchComponent(k: TraceKeys; want: int; asked: TraceSensor): ComponentMatch =
-  ## Whether trace `k` is the component `want` (not `AnyComponent`). Of the asked trace's own
-  ## format the number must be the same; of another format only a known, equal kind of sensor
-  ## matches (an ask with no sensor given compares the number alone). Traces that state none match only an ask for none.
-  let have = int(k.component)
-  let own = sensorOf(k)
-  if have == want and (have == 0 or sameFormat(own, asked)): cmSame
-  elif have != 0 and not sameFormat(own, asked) and asked.kind != ckOther and
-      own.kind == asked.kind: cmRenamed
-  else: cmNo
+func note(u: var Unmatched; s, asked: TraceSensor) =
+  ## Adds why a trace of sensor `s` at the station is not `asked` (`sensorsMatch` is false).
+  if s.kind != ckOther and asked.kind != ckOther: u.kinds.incl s.kind
+  elif s.kind == ckOther and s.component == 0: u.unstated = true
+  elif s.family == asked.family: u.numbers.incl uint8(s.component)
+  elif s.kind == ckOther: u.across = true
+  else: u.askedAcross = true
 
-func elsewhereText(k: TraceKeys; asked: TraceSensor): string =
-  ## Why trace `k` at the station is not the component asked for.
-  if k.component == 0: "its traces state no component"
-  elif not sameFormat(sensorOf(k), asked):
-    "its sensor is numbered differently and cannot be matched"
-  else: "it has component " & $k.component & ", not the one asked for"
+func wordList[T](xs: set[T]): string =
+  ## "a", "a and b", "a, b and c".
+  var n = 0
+  for x in xs:
+    inc n
+    if n > 1: result.add (if n == card(xs): " and " else: ", ")
+    result.add $x
+
+func text(u: Unmatched; asked: TraceSensor): string =
+  ## Why a file's traces at the station are not taken, from all of them; "" when none is there.
+  if u.kinds != {}: "it has " & wordList(u.kinds) & ", not the " & $asked.kind & " asked for"
+  elif u.numbers != {}:
+    "it has component " & wordList(u.numbers) & ", not the one asked for"
+  elif u.across: "its sensor is not stated and cannot be matched across formats"
+  elif u.askedAcross:
+    "the asked trace's sensor is not stated and cannot be matched across formats"
+  elif u.unstated: "its traces state no component"
+  else: ""
 
 proc openKeys(path, cacheDir: string; it: ItemContext): Session =
   ## The file at `path`, keys only, closed by the caller. A current index cache in `cacheDir`
@@ -250,6 +284,7 @@ proc readStation(it: ItemContext; a: ptr GatherItems; k: int): GatherPart {.nimc
         let n = file[].len
         var keys = newSeq[TraceKeys](min(n, KeysChunk))
         var at: seq[int] = @[]
+        var unmatched = Unmatched()
         var t = 0
         while t < n:
           let m = min(keys.len, n - t)
@@ -259,16 +294,16 @@ proc readStation(it: ItemContext; a: ptr GatherItems; k: int): GatherPart {.nimc
             template key: untyped = keys[j]
             if key.status != tsAuxiliary and sameNumber(key.rcvLine, line) and
                 sameNumber(key.rcvPoint, point):
-              let match = if component == AnyComponent: cmSame
-                else: matchComponent(key, component, ask.sensor)
-              if match == cmNo:
-                if result.elsewhere.len == 0:
-                  result.elsewhere = elsewhereText(key, ask.sensor)
+              let own = sensorOf(file[].kind, key)
+              if component != AnyComponent and not sensorsMatch(own, ask.sensor):
+                unmatched.note(own, ask.sensor)
               elif ask.files[k].kills.binarySearch(t + j) >= 0: inc result.killed
               else:
                 at.add t + j
-                result.traces.add GatherTrace(keys: key, renamed: match == cmRenamed)
+                result.traces.add GatherTrace(keys: key,
+                  renamed: component != AnyComponent and own.component != component)
           t += m
+        result.elsewhere = unmatched.text(ask.sensor)
         var bytes = 0'i64
         for i, trace in at:
           it.checkCancelled()
@@ -326,7 +361,9 @@ proc add(c: var Collected; path: string; part: sink GatherPart) =
     c.others.add path.extractFilename & " (" & part.skip & ")"
   else:
     c.killed += part.killed
-    if part.traces.len == 0 and part.elsewhere.len > 0 and part.killed == 0:
+    if part.traces.len == 0 and part.killed > 0:
+      c.others.add path.extractFilename & " (its traces at the station are killed)"
+    elif part.traces.len == 0 and part.elsewhere.len > 0:
       c.others.add path.extractFilename & " (at the station " & part.elsewhere & ")"
     elif part.traces.len == 0: inc c.absent
     elif c.capped.len > 0: inc c.notAdded
@@ -384,9 +421,11 @@ proc add(c: var Collected; path: string; part: sink GatherPart) =
 
 func sentence(c: Collected; ask: GatherAsk; kept, listed: int): string =
   ## What the gather came to, in plain words.
+  let kind = ask.sensor.kind
   let station = "receiver station " & stationText(ask.line, ask.point) &
     (if ask.component == AnyComponent: " (any component)"
-      else: " (component " & $ask.component & ")")
+      elif kind == ckOther: " (component " & $ask.component & ")"
+      else: " (component " & $ask.component & ", " & $kind & ")")
   if kept == 0:
     result = "No listed file holds " & station & "."
   else:
@@ -407,9 +446,10 @@ func sentence(c: Collected; ask: GatherAsk; kept, listed: int): string =
       result.add ", and " & plural(c.others.len - MaxNamed, "more file") & "."
     else: result.add "."
   if c.renamed > 0:
-    result.add " " & plural(c.renamed, "trace") & " of another format " &
-      (if c.renamed == 1: "was" else: "were") & " taken as the same kind of sensor as the asked " &
-      "trace (component " & $ask.component & "), the formats numbering it differently."
+    let one = c.renamed == 1
+    result.add " " & plural(c.renamed, "trace") & (if one: " was" else: " were") &
+      " taken as the " & $kind & " asked for by the kind of sensor alone: " &
+      (if one: "its" else: "their") & " component number is not " & $ask.component & "."
   if c.padded > 0 or c.cut > 0:
     result.add " The gather has " & plural(c.length, "sample") & " per trace, as the first " &
       "file has:"

@@ -1930,6 +1930,14 @@ it under **Map** (it asks for that trace's receiver and component), or right-cli
 on the map (every component at that station). It is dim, with a tooltip saying why, when the
 trace has no receiver station or the window already shows a gather.
 
+Traces of different sensors are never gathered as one component. Where the headers name the
+kind of sensor (a SEG-D sensor type, a SEG-Y trace identification code: hydrophone,
+vertical, inline or crossline), the kind decides, in SEG-Y, SEG-D or both, whatever the
+component numbers; Messages says how many traces were taken by their kind under another
+number. Where they do not, a trace is taken only when it has the same component number in the
+same format (a SEG-D group index or a survey's ordinal means nothing in another format). A
+file left out for this is named with the components it does have.
+
 The gather is made in memory by a job in the Jobs window (Cancel stops it) and is temporary
 and read-only: no file is written, its traces cannot be killed, reversed, filtered or moved,
 and every edit is refused with a sentence in Messages (show a file itself to edit it). The

@@ -622,8 +622,16 @@ proc main*() =
       st.agent(%*{"kind": "close project"})
       st.agent(%*{"kind": "reload vendor maps"})
       st.agent(%*{"kind": "open pair"}) # (the panel shows no signature file: ignored, in words)
+      # a component number alone names no sensor: refused, in words
+      let serial = st.log.nextSerial
       st.agent(%*{"kind": "receiver gather", "gatherLine": 100, "gatherPoint": 105,
-        "gatherComponent": 0}) # (no seismic file is listed here: ignored, in words)
+        "gatherComponent": 1})
+      var noSensor = false
+      for e in st.log.since(serial): noSensor = noSensor or GatherNoSensor in e.text
+      doAssert noSensor, "a component number alone was not refused"
+      # (no seismic file is listed here: ignored, in words)
+      st.agent(%*{"kind": "receiver gather", "gatherLine": 100, "gatherPoint": 105,
+        "gatherComponent": 1, "gatherKind": "hydrophone"})
       doAssert given == Offered, "not given: " & $(Offered - given)
       let session = flat(st.settings)
       let kept = flat(st.keptSettings)

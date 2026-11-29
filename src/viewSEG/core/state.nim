@@ -758,12 +758,17 @@ type
       gatherLine*: float64 ## ckReceiverGather: the receiver station's line
       gatherPoint*: float64 ## ckReceiverGather: its point (its index never splits the station)
       gatherComponent*: int
-        ## ckReceiverGather: the component of the traces taken (0: a trace with none given;
-        ## -1: every component at the station), matched by number within the asked trace's
-        ## own format
-      gatherSensor*: TraceSensor
-        ## ckReceiverGather: the asked trace's sensor (`sensorOf`), which pairs it with traces
-        ## of another format; left out, no trace of another format is paired
+        ## ckReceiverGather: the component number of the asked trace (0: it states none; -1:
+        ## every component at the station). Traces of a known kind of sensor are taken by
+        ## their kind alone (`gatherKind`); others by this number, in the asked trace's format
+      gatherKind*: ComponentKind
+        ## ckReceiverGather: the kind of sensor asked for: "hydrophone", "vertical", "inline"
+        ## or "crossline" ("other", the default: not known). Traces of another known kind are
+        ## never taken. An ask that names no trace (`gatherFamily` not given) needs it, or -1
+      gatherFamily*: SensorFamily
+        ## ckReceiverGather: the format of the asked trace's file, "SEG-Y", "SEG-D" or "other"
+        ## (the trace menu gives it); "not given" (the default) for an ask that names no
+        ## trace: then only traces of the kind `gatherKind` names are taken
     of ckOwnPosition:
       ownTrace*: int
         ## ckOwnPosition: the survey-wide id of the trace whose own header position is read
@@ -2702,6 +2707,9 @@ const
   GatherNoReopen* = "a receiver gather is made in memory: it is no file, so it has no " &
     "options to reopen it with"
   GatherRunning* = "a receiver gather is already being collected"
+  GatherNoSensor* = "a component number names no sensor without the trace it is from: name " &
+    "the sensor in gatherKind (hydrophone, vertical, inline or crossline), or ask for any " &
+    "component (-1)"
   GatherSurveyLoading* = "the survey is still loading: ask for the receiver gather again " &
     "when it is on the map"
   GatherSurveyUpdating* = "the survey is being copied into the project: ask for the " &
@@ -7591,6 +7599,10 @@ proc startReceiverGather(state: var AppState; cmd: Command) =
   if cmd.gatherComponent notin AnyComponent .. 255:
     state.ignore(cmd, "a component is a number from 0 to 255, or -1 for any")
     return
+  if cmd.gatherComponent != AnyComponent and cmd.gatherFamily == sfNotGiven and
+      cmd.gatherKind == ckOther:
+    state.ignore(cmd, GatherNoSensor)
+    return
   if state.project.survey == srKeeping and not state.project.geometry.isNil:
     # a first import, a new project made with the map's survey, or "Update survey" on one
     # already loaded: the survey is being copied in
@@ -7615,7 +7627,8 @@ proc startReceiverGather(state: var AppState; cmd: Command) =
             stations[r].xs.add p.index.x(k)
             stations[r].ys.add p.index.y(k)
   var ask = GatherAsk(line: cmd.gatherLine, point: cmd.gatherPoint,
-    component: cmd.gatherComponent, sensor: cmd.gatherSensor,
+    component: cmd.gatherComponent, sensor: TraceSensor(family: cmd.gatherFamily,
+      kind: cmd.gatherKind, component: cmd.gatherComponent),
     relations: (if relations.isNil: nil else: addr relations[]), stations: stations,
     options: (if state.inProject: state.project.doc.options else: state.settings.join),
     moves: state.project.doc.stationMoves, cacheDir: state.indexCache,
