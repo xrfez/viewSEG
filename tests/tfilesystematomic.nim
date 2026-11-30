@@ -90,14 +90,17 @@ proc failStep(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
     of "folder": hit = op == foWrite and path == dstName.parentDir
     of "stuck": hit = op == foWrite and path == dstName
     of "swap":
-      # the first write on the destination: another file is put in its place
+      # the first write on the destination fails; the removal of the partial copy is the
+      # second write named for it, and just before it another file is put in its place
+      # (the copy's own handle is closed by then: Windows does not let a file that is
+      # open be replaced)
       if op == foWrite and path == dstName:
         inc stepWrites
-        if stepWrites == 1:
+        if stepWrites == 2:
           try:
             writeFile(dstName & ".swapped", "someone else's")
             moveFile(dstName & ".swapped", dstName)
-          except IOError:
+          except IOError, OSError:
             discard
         hit = stepWrites == 1
     of "makeDir":

@@ -479,7 +479,11 @@ proc writeTextAtomic*(_: FileSystem; path, text: string) {.raises: [IOError, OSE
 const ClosedSideSuffixes = ["-wal", "-journal"]
 
 when defined(windows):
-  type FileId = int # (Windows judges a name alone: no identity is kept)
+  type FileId = tuple[volume, index: int64]
+    ## The volume serial number and the file index (`GetFileInformationByHandle`).
+
+  proc idOfInfo(info: FileInfo): FileId =
+    (int64(info.id.device), int64(info.id.file))
 else:
   type FileId = tuple[dev: posix.Dev; ino: posix.Ino]
 
@@ -495,8 +499,11 @@ else:
 proc idOfOpen(f: File; id: var FileId): bool =
   ## The identity of the file the open `f` holds; false when that cannot be had.
   when defined(windows):
-    id = 0
-    true
+    try:
+      id = idOfInfo(os.getFileInfo(f))
+      true
+    except OSError:
+      false
   else:
     var st: posix.Stat
     result = posix.fstat(getFileHandle(f), st) == 0
@@ -626,7 +633,11 @@ proc removeOurs(path: string; ours: FileId): bool {.raises: [].} =
   except OSError:
     return false
   when defined(windows):
-    discard ours
+    try:
+      # (the name is looked at, never followed: a link put there is not our file)
+      if idOfInfo(os.getFileInfo(path, followSymlink = false)) != ours: return true
+    except OSError as e:
+      return e.errorCode in [2'i32, 3] # not found: nothing of ours stays; else unknown
     for attempt in 1 .. 5:
       if os.tryRemoveFile(path): return true
       if attempt == 5 or osLastError().int32 notin [5'i32, 32, 33]: return false
