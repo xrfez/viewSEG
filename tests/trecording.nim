@@ -19,7 +19,10 @@
 ## 1000 came from the earlier row. With continuous accepted while the receiver changes,
 ## "ordered", "mixed", "skipsFirst", "pairsFirst" and "runFirst" read rkReceiverContinuous;
 ## with the no-step reason left unset, two components of one station at starts 0 and 2000
-## omit "The traces do not follow one another in time."
+## omit "The traces do not follow one another in time." With the one-step follow left out of
+## the kind, gaps of exactly two steps ("twoSteps1000", "allGaps") read rkReceiverContinuous
+## instead of rkReceiverSliced with swWideGaps, and the refusal omitted "No trace follows the
+## one before it".
 
 import std/[assertions, math, os, strutils]
 import parseSEG
@@ -297,18 +300,52 @@ proc main*() =
       "continuous one. Trace 2 is 1 s long; the others are 2 s.", cutRefusal(f)
     doAssert "overlap" notin cutRefusal(f)
 
-  block an_evenly_stepped_file_with_no_abutting_pair_is_continuous:
-    # every other trace missing: on the step, and no trace follows directly on another
+  block every_gap_of_two_steps_is_a_time_sliced_receiver_gather:
+    # one receiver, every start exactly two steps after the one before: on the step, and no
+    # trace starts one step after the one before it. 950 is 0.95 of the trace length, so the
+    # step is a little shorter than the trace; two of those is still not one step.
+    let why = "This file is a time-sliced receiver gather, not a continuous one. No trace " &
+      "follows the one before it: every gap is two or more trace lengths, so this is a " &
+      "time-sliced receiver gather."
     for step in [999, 950, 1000]:
       var specs: seq[Spec]
       for k in [0, 2, 4, 6]: specs.add spec(0, k * step)
-      let f = factsOf(dir, "every" & $step, specs)
-      doAssert f.kind == rkReceiverContinuous and f.skips == 3 and f.irregular == 0, $f
-      doAssert f.missingSegments == 3 and f.slicedWhy == swNone, $f
-      doAssert cutRefusal(f) == "", cutRefusal(f)
+      let f = factsOf(dir, "twoSteps" & $step, specs)
+      doAssert f.kind == rkReceiverSliced and f.slicedWhy == swWideGaps, $f
+      doAssert f.skips == 3 and f.irregular == 0 and f.missingSegments == 3, $f
+      doAssert cutRefusal(f) == why, cutRefusal(f)
+      # one boundary of one step at the end is enough: the file is continuous
       specs.add spec(0, 7 * step)
-      let one = factsOf(dir, "everyOne" & $step, specs)
-      doAssert one.kind == rkReceiverContinuous and one.skips == 3, $one
+      let one = factsOf(dir, "twoStepsOne" & $step, specs)
+      doAssert one.kind == rkReceiverContinuous and one.slicedWhy == swNone and one.skips == 3,
+        $one
+      doAssert cutRefusal(one) == "", cutRefusal(one)
+
+  block one_follow_then_gaps_is_continuous:
+    # the first boundary is one step; the rest are two. One follow among the starts is enough.
+    var specs: seq[Spec]
+    for k in [0, 1, 3, 5, 7]: specs.add spec(0, k * 1000)
+    let f = factsOf(dir, "oneFollow", specs)
+    doAssert f.kind == rkReceiverContinuous and f.slicedWhy == swNone, $f
+    doAssert f.skips == 3 and f.irregular == 0 and cutRefusal(f) == "", $f
+
+  block slight_overlap_throughout_is_continuous:
+    # step 0.95 of the trace length at every boundary: touching is not required
+    var specs: seq[Spec]
+    for i in 0 ..< 5: specs.add spec(0, i * 950)
+    let f = factsOf(dir, "overlap95", specs)
+    doAssert f.kind == rkReceiverContinuous and f.slicedWhy == swNone and f.irregular == 0, $f
+    doAssert cutRefusal(f) == "", cutRefusal(f)
+
+  block a_single_trace_has_no_boundary_to_follow:
+    # one trace per receiver has no start after another, so the follow is not asked. One live
+    # trace is a continuous receiver gather of one segment; two stations of one trace each are
+    # a shot gather, the receiver changing from trace to trace.
+    let one = factsOf(dir, "singleRcv", [spec(0, 0)])
+    doAssert one.kind == rkReceiverContinuous and one.boundaries == 0 and one.slicedWhy == swNone,
+      $one
+    let two = factsOf(dir, "twoRcv", [spec(0, 0), spec(1, 0)])
+    doAssert two.kind == rkShotGather and two.slicedWhy == swNone, $two
 
   block two_components_of_one_station_a_whole_step_apart_have_no_step:
     # one station, two components, starts 0 and 2000 samples: each has one segment, a whole
@@ -454,21 +491,23 @@ proc main*() =
     for i in 0 ..< 12: early.add spec(0, i * 1000 + (if i == 4: 150 else: 0))
     doAssert factsOf(dir, "early", early).kind == rkReceiverSliced
 
-  block an_evenly_stepped_file_is_continuous_from_the_first_starts:
-    # every gap two trace lengths: on the step, with no trace following on another, from the
-    # first starts and over the whole file
+  block the_kind_needs_a_follow_among_the_first_starts_the_slice_does_not:
+    # the first KindStarts starts are two steps apart; later traces follow one another. The
+    # kind looks only at the first starts. The slice reads every start and still only refuses
+    # a start off the step: a file of nothing but two-step gaps stays continuous there.
     var specs: seq[Spec]
     for i in 0 ..< KindStarts: specs.add spec(0, i * 2000)
     for i in 0 ..< 4: specs.add spec(0, (2 * KindStarts + i) * 1000)
     let late = factsOf(dir, "lateFollow", specs)
-    doAssert late.kind == rkReceiverContinuous and late.slicedWhy == swNone, $late
+    doAssert late.kind == rkReceiverSliced and late.slicedWhy == swWideGaps, $late
     let sliced = factsOf(dir, "lateFollow", specs, starts = AllStarts)
     doAssert sliced.kind == rkReceiverContinuous and cutRefusal(sliced) == "", $sliced
     var gaps: seq[Spec]
     for i in 0 ..< KindStarts + 4: gaps.add spec(0, i * 2000)
-    for starts in [KindStarts, AllStarts]:
-      let f = factsOf(dir, "allGaps", gaps, starts = starts)
-      doAssert f.kind == rkReceiverContinuous and f.slicedWhy == swNone, $f
+    let few = factsOf(dir, "allGaps", gaps)
+    doAssert few.kind == rkReceiverSliced and few.slicedWhy == swWideGaps, $few
+    let all = factsOf(dir, "allGaps", gaps, starts = AllStarts)
+    doAssert all.kind == rkReceiverContinuous and all.slicedWhy == swNone, $all
 
   block an_on_step_file_is_a_shot_gather_when_the_receiver_changes:
     # ten stations in time order, on the step, including gaps and pairs: a shot gather in

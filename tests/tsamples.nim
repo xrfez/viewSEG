@@ -12,8 +12,9 @@
 ## the rotated horizontals.
 ##
 ## The two survey sets (`samples/vibroseis/`, `samples/impulsive/`) are checked as
-## one acquisition: the files exist and open, their kinds (the impulsive receiver gathers are
-## on the step, so continuous; the vibrator ones are not), the shot log
+## one acquisition: the files exist and open, their kinds (the receiver gathers are time
+## sliced: the impulsive ones step by two trace lengths, the vibrator ones leave the step),
+## the shot log
 ## (no problems, every row a shot gather by FFID, time and source), the survey
 ## (every trace joined, the missing-traces count), the cut (slicing `continuous/` with
 ## the shot log reproduces `receiver-gathers/` sample for sample and agrees with the shot
@@ -32,7 +33,8 @@
 ## and 22 (the channel check names 21); the cut started 2 ms after each shot (the
 ## reproduction check stops at the first receiver, "10_1001"); the reference shortened by
 ## its first two samples (the correlation and the pilot disagree); the noisy trace's noise
-## at 2.0 instead of 5.0 (its rms was 3.2 times the loudest other trace, not 4).
+## at 2.0 instead of 5.0 (its rms was 3.2 times the loudest other trace, not 4). With the
+## one-step follow left out of the kind, the impulsive receiver gathers read continuous.
 
 import std/[assertions, algorithm, math, options, os, sequtils, strutils, tables]
 import parseSEG
@@ -251,8 +253,7 @@ proc checkSet(ss: SetSpec; scratch: string) =
     for n in names:
       doAssert kindOfFile(dir / "continuous" / (n & ".sgd")) == rkReceiverContinuous,
         "continuous " & n
-      doAssert kindOfFile(dir / "receiver-gathers" / (n & ".sgd")) ==
-        (if ss.vibrator: rkReceiverSliced else: rkReceiverContinuous),
+      doAssert kindOfFile(dir / "receiver-gathers" / (n & ".sgd")) == rkReceiverSliced,
         "receiver gather " & n
     for shot in 0 ..< SetShots:
       for ext in [".sgd", ".sgy"]:

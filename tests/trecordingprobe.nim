@@ -10,7 +10,9 @@
 ## the channel number always part of a receiver, "rising.sgd: (ready: true, ... kind:
 ## rkReceiverSliced" (six receivers of one segment); with it never part, "uncoded" reads one
 ## receiver ("components: 1"); with a trace required to follow on another, the samples' shot
-## records and "wholeShots" and "sliced" read rkReceiverSliced; with coordinates within 2 units
+## records and "wholeShots" read rkReceiverSliced and "sliced" reads rkReceiverContinuous; with
+## the one-step follow left out, "obn/obn_receiver.sgd" and "impulsive/receiver-gathers" read
+## rkReceiverContinuous; with coordinates within 2 units
 ## taken as one point, "jitter" reads one station ("stations: 1"); with continuous accepted
 ## while the receiver changes from trace to trace, "land/shots.sgd: rkReceiverContinuous",
 ## "wholeShots", "fewFollow", "thirds" and "jitter" read rkReceiverContinuous.
@@ -189,7 +191,7 @@ proc main*() =
         ("land/shots.sgd", poKnown, rkShotGather, stationInRecords),
         ("land/shots.sgy", poKnown, rkShotGather, stationInRecords),
         ("obn/obn.sgd", poKnown, rkShotGather, flagStationInRecords),
-        ("obn/obn_receiver.sgd", poKnown, rkReceiverContinuous, flagStation),
+        ("obn/obn_receiver.sgd", poKnown, rkReceiverSliced, flagStation),
         ("vib/field/signature_13trace_a.sgy", poKnown, rkShotGather, notKnown),
         ("vib/field/signature_13trace_b.sgy", poKnown, rkShotGather, notKnown),
         ("vib/field/signature_4trace_a.sgy", poNone, rkShotGather, notKnown),
@@ -208,7 +210,7 @@ proc main*() =
       ("vibroseis/receiver-gathers", rkReceiverSliced, byTime),
       ("impulsive/continuous", rkReceiverContinuous, byTime),
       ("impulsive/shots", rkShotGather, byStation),
-      ("impulsive/receiver-gathers", rkReceiverContinuous, byTime)]
+      ("impulsive/receiver-gathers", rkReceiverSliced, byTime)]
     let root = currentSourcePath().parentDir.parentDir / "samples"
     var listed: seq[string] = @[]
     for path in walkDirRec(root, relative = true):
@@ -281,17 +283,19 @@ proc main*() =
     starts.add 16000
     same(dir, "thirdsRun", shots(3, starts), rkShotGather)
 
-  block a_receiver_with_whole_step_gaps_is_continuous:
-    # one station, a 2 s trace every 20 s: on the step, with gaps
+  block a_receiver_with_only_wide_gaps_is_time_sliced:
+    # one station, a 2 s trace every 20 s: on the step, every gap ten steps, so no trace
+    # starts one step after the one before it. One follow at the end keeps it continuous.
     var specs: seq[Spec] = @[]
     for i in 0 ..< 6: specs.add spec(0, i * 10000)
-    same(dir, "sliced", specs, rkReceiverContinuous)
+    same(dir, "sliced", specs, rkReceiverSliced)
     let f = whole(dir / "sliced.sgd", VendorRegistry())
-    doAssert f.slicedWhy == swNone and f.skips == 5 and f.missingSegments == 45, $f
-    doAssert cutRefusal(f) == "", cutRefusal(f)
+    doAssert f.slicedWhy == swWideGaps and f.skips == 5 and f.missingSegments == 45, $f
+    doAssert cutRefusal(f).len > 0, cutRefusal(f)
     specs.add spec(0, 51000)
     same(dir, "slicedOne", specs, rkReceiverContinuous)
     let one = whole(dir / "slicedOne.sgd", VendorRegistry())
+    doAssert one.kind == rkReceiverContinuous and one.slicedWhy == swNone, $one
     doAssert one.skips == 5 and one.missingSegments == 45, $one
 
   block not_seismic_unreadable_or_empty:

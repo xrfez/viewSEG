@@ -27,11 +27,12 @@
 ## times do. `receiverChanges` asks that of the order of the file: when the receiver changes
 ## between most consecutive segments of one component, the receivers repeat from record to
 ## record: `rkShotGather`. Continuous is accepted only when that is false. Only then does
-## the step question decide the kind: on the step, `rkReceiverContinuous`; off it, time
-## sliced. Consecutive traces of one receiver point that share one start time are one
-## segment (its components, coded or not). A receiver is its line and station (point). A
-## file that gives neither is placed by `placeWithoutStation`: coordinates that are exactly
-## equal are one receiver, else the channel. Nothing is merged by distance.
+## the step question decide the kind: on the step, and with at least one trace that starts
+## one step after the one before it, `rkReceiverContinuous`; off the step, or with every gap
+## two or more steps, time sliced. Consecutive traces of one receiver point that share one
+## start time are one segment (its components, coded or not). A receiver is its line and
+## station (point). A file that gives neither is placed by `placeWithoutStation`: coordinates
+## that are exactly equal are one receiver, else the channel. Nothing is merged by distance.
 ##
 ## The continuous test: each trace starts a whole number of steps after the one before it,
 ## and there is no variance. All times are compared in samples. Per sub-receiver, in time
@@ -44,12 +45,15 @@
 ## system pads with zeros). The segments cover the step when each is at least the step long
 ## (within one sample) and repeats no more than `EndRepeatShare` of its length beyond the
 ## step (a little data at the ends: traces may overlap where one ends and the next begins).
-## A receiver gather is continuous when every boundary of every sub-receiver is on the step
-## and every segment covers it. A whole-step gap is still continuous: nothing has to follow
-## directly on the one before it. Otherwise it is time sliced, and `slicedWhy` names the
-## first trace off the rule with the numbers measured for it. A receiver with one segment
-## has no step to keep. When every trace of the file carries one start time the reason is
-## `swSameStart`.
+## A receiver gather is continuous when every boundary of every sub-receiver is on the step,
+## every segment covers it, and at least one boundary among the starts looked at is exactly
+## one step: a trace starts one step after the one before it (touching, or overlapping a
+## little when the step is shorter than the trace). One such boundary is enough. A file
+## where every gap is two or more steps is time sliced (`swWideGaps`), however regular the
+## gaps. A whole-step gap is still on the step. Otherwise it is time sliced, and `slicedWhy`
+## names the first trace off the rule with the numbers measured for it. A receiver with one
+## segment has no step to keep. When every trace of the file carries one start time the
+## reason is `swSameStart`.
 ##
 ## Where two segments of one receiver overlap, the slice gives the overlapped samples to the
 ## later segment, by start time; the earlier one supplies the time up to the later one's
@@ -60,7 +64,8 @@
 ## `KindStarts` distinct start times of each sub-receiver (traces that share a start are the
 ## components of one segment: the step is compared with the next trace of a different
 ## start). The cut places every segment, so its job asks for `AllStarts`: a trace off the
-## step anywhere refuses the cut with a sentence.
+## step anywhere refuses the cut with a sentence. That check does not also require a
+## one-step follow: the follow is part of the kind, decided from the first `KindStarts`.
 
 import std/[algorithm, math, sequtils, tables]
 import parseSEG
@@ -99,6 +104,8 @@ type
                 ## `segmentSeconds` (the trace length of the others)
     swNoStep    ## the traces of a station start at different times but no step can be measured
     swSameStart ## every trace carries the same start time
+    swWideGaps  ## every gap among the starts looked at is two or more steps: no trace starts
+                ## one step after the one before it
 
   RecordingPlan* = object
     ## The segments of a file as the cut plans them.
@@ -242,13 +249,14 @@ func stepOf(diffs: seq[int]; len: int): int =
         best = run
         result = quotients[x]
 
-proc tally(segs: seq[Seg]; i, j: int; dtS: float64; starts: int; r: var RecordingFacts) =
+proc tally(segs: seq[Seg]; i, j: int; dtS: float64; starts: int; r: var RecordingFacts;
+    follows: var int) =
   ## Counts the boundaries of the receiver `segs[i ..< j]` (in time order) against its step
   ## and checks the segments cover it, for its first `starts` distinct start times: traces
   ## that share a start are the components of one segment, only the first of them is used.
   ## The first trace that breaks the rule names the reason, unless one is named. A whole
-  ## number of steps, including a gap, is on the step: a trace does not have to follow
-  ## directly on the one before it.
+  ## number of steps, including a gap, is on the step. `follows` counts boundaries of exactly
+  ## one step.
   var used: seq[Seg] = @[]
   var x = i
   while x < j and used.len < starts:
@@ -273,7 +281,8 @@ proc tally(segs: seq[Seg]; i, j: int; dtS: float64; starts: int; r: var Recordin
     let k = max(1, (2 * d + step) div (2 * step))
     let off = d - k * step
     if abs(off) <= 1:
-      if k > 1:
+      if k == 1: inc follows
+      elif k > 1:
         inc r.skips
         r.missingSegments += k - 1
     else:
@@ -334,7 +343,8 @@ proc receiverChanges(meta: ChunkMeta; at: seq[StationPlace]; segs: seq[Seg]; dtS
 proc describeRecording*(plan: RecordingPlan; starts = KindStarts): RecordingFacts =
   ## The facts and the verdict of `plan`, the steps checked over the first `starts` distinct
   ## start times of each receiver (`AllStarts`: every one). Continuous only when the receiver
-  ## does not change from trace to trace; a change is a shot gather.
+  ## does not change from trace to trace and, unless every start is checked, at least one
+  ## trace starts one step after the one before it; a change is a shot gather.
   let meta = plan.meta
   let dtS = meta.dtMs / 1000
   result = RecordingFacts(dtMs: meta.dtMs, firstTime: Inf, lastTime: -Inf,
@@ -361,7 +371,8 @@ proc describeRecording*(plan: RecordingPlan; starts = KindStarts): RecordingFact
     if result == 0: result = cmp(a.row, b.row)
   result.segments = segs.len
   result.componentCodes = coded.card
-  # per receiver with a station: how many segments it has
+  var follows = 0 # boundaries of exactly one step, among the starts looked at
+                  # per receiver with a station: how many segments it has
   var placed: seq[tuple[st: Place; segs: int]]
   var i = 0
   while i < segs.len:
@@ -373,7 +384,7 @@ proc describeRecording*(plan: RecordingPlan; starts = KindStarts): RecordingFact
     for x in i ..< j:
       result.firstTime = min(result.firstTime, segs[x].start)
       result.lastTime = max(result.lastTime, segs[x].finish)
-    if j - i > 1: tally(segs, i, j, dtS, starts, result)
+    if j - i > 1: tally(segs, i, j, dtS, starts, result, follows)
     i = j
   result.ready = true
   placed.sort do (a, b: tuple[st: Place; segs: int]) -> int:
@@ -407,7 +418,7 @@ proc describeRecording*(plan: RecordingPlan; starts = KindStarts): RecordingFact
         run.sort do (a, b: Seg) -> int:
           result = cmp(a.start, b.start)
           if result == 0: result = cmp(a.row, b.row)
-        tally(run, 0, run.len, dtS, starts, result)
+        tally(run, 0, run.len, dtS, starts, result, follows)
         if result.slicedWhy == swNone: result.slicedWhy = swNoStep
     else:
       result.kind = rkShotGather
@@ -415,14 +426,19 @@ proc describeRecording*(plan: RecordingPlan; starts = KindStarts): RecordingFact
   else:
     # the step is measured first (`tally` named the first trace off it; traces that all
     # start together are named first). A whole-step gap is on the step, and traces may
-    # overlap at the ends. Continuous is accepted only when the receiver does not change.
+    # overlap at the ends. Continuous needs one boundary of exactly one step among the
+    # starts looked at, and is accepted only when the receiver does not change. The slice
+    # (`AllStarts`) only refuses a start off the step.
     if segs.len > 1 and segs.allIt(it.start == segs[0].start): result.slicedWhy = swSameStart
     if receiverChanges(meta, plan.places, segs, dtS):
       result.kind = rkShotGather
-    elif result.slicedWhy == swNone:
-      result.kind = rkReceiverContinuous
-    else:
+    elif result.slicedWhy != swNone:
       result.kind = rkReceiverSliced
+    elif starts != AllStarts and follows == 0 and result.boundaries > 0:
+      result.slicedWhy = swWideGaps
+      result.kind = rkReceiverSliced
+    else:
+      result.kind = rkReceiverContinuous
   result.order = traceOrder(inFile, dtS, result.kind == rkShotGather)
 
 func isContinuousGather*(f: RecordingFacts): bool =

@@ -28,7 +28,7 @@ components of the same type and never re-sorting anything:
    station and is continuous when each component type appears once; when two traces of one
    component share the start time it is not continuous, because the start times could not be
    read; otherwise (the
-   points differ, or no trace carries a line and point) it is a shot gather ("This file is a
+    points differ) it is a shot gather ("This file is a
    shot gather (the receiver changes from trace to trace), not a continuous receiver
    gather."). A file with exactly one live trace is a receiver gather of one segment and is
    continuous. Anything else is a shot gather when, in the order of the file, the receiver
@@ -52,14 +52,19 @@ components of the same type and never re-sorting anything:
    Every start must then be the previous start plus k steps, k a whole number, to within one
    sample, and every trace must cover the step: not shorter than it, and at most a tenth of
    its length longer (a little repeated data at the ends, so traces may overlap where one
-   ends and the next begins). A whole-step gap is still continuous: nothing has to follow
-   directly on the one before it. If every rule holds, it is a continuous receiver gather.
-   If not, it is a **time-sliced receiver gather**, and the sentence says why: the first
-   trace that breaks the rule, with the numbers measured for it (how long after the one
-   before it it starts and the trace length, or how long it is and how long the others are),
-   or every trace of a component carries the same start time, so the start times could not be
-   read (a recorder that keeps each trace's start time in its own trace header extension
-   needs a vendor header map that names that field).
+    ends and the next begins). A gap of more than one step is still on the step. Continuous
+    also needs at least one trace, among the first 8 distinct starts, that starts exactly one
+    step after the one before it: touching, or overlapping a little when the step is shorter
+    than the trace. One such pair is enough. If every gap is two or more steps, it is a
+    time-sliced receiver gather, however regular the gaps: "No trace follows the one before
+    it: every gap is two or more trace lengths, so this is a time-sliced receiver gather."
+    If every rule holds, it is a continuous receiver gather.
+    If not, it is a **time-sliced receiver gather**, and the sentence says why: the first
+    trace that breaks the rule, with the numbers measured for it (how long after the one
+    before it it starts and the trace length, or how long it is and how long the others are),
+    or no trace follows the one before it, or every trace of a component carries the same
+    start time, so the start times could not be read (a recorder that keeps each trace's start
+    time in its own trace header extension needs a vendor header map that names that field).
 
 The receiver change is asked in the order of the file, before a file is called continuous. When
 the receiver point changes between most consecutive segments of one component, the file is a
@@ -74,12 +79,15 @@ Trace 11 starts 2.666 s after the one before it; the traces are 2 s long, so it 
 number of trace lengths later."
 
 The kind is asked of any file you open, so the window decides it from the first 8 distinct start
-times of each receiver. The slice itself places every segment and checks every start: a trace off
-the step anywhere later in the file refuses the slice with the sentence above.
+times of each receiver, and needs one of those starts to follow the one before it by one step.
+The slice itself places every segment and checks every start: a trace off the step anywhere later
+in the file refuses the slice with the sentence above. A file of nothing but wide gaps is still
+sliced when every start is on the step.
 
 If the recorder was off for a while, the next trace starts after more than one step (k greater
-than 1): the box pads with zeros, so a long silence is still a whole number of steps. The missing
-segments count as continuous, the times are written as zeros, and the window and Messages say
+than 1): the box pads with zeros, so a long silence is still a whole number of steps. When some
+trace among the first starts follows the one before it by one step, the file stays continuous,
+the missing times are written as zeros, and the window and Messages say
 "The recorder did not record for 67 segments (in 1 place); those times are written as zeros."
 
 Where two segments of one receiver cover the same time, the later one, by start time, supplies

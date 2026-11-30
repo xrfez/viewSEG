@@ -647,6 +647,9 @@ func cutRefusal*(f: RecordingFacts): string =
     of swOffStep: result.add " " & offStepWords(f)
     of swNoStep:
       result.add " The traces do not follow one another in time."
+    of swWideGaps:
+      result.add " No trace follows the one before it: every gap is two or more trace " &
+        "lengths, so this is a time-sliced receiver gather."
     of swSameStart:
       result.add " Every trace of a component carries the same start time, so the start " &
         "times could not be read. A recorder that keeps each trace's start time in its own " &
