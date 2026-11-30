@@ -127,6 +127,35 @@ func recordStartsInside*(plan: SlicePlan; shot: int; firstUs, lastUs, shotUs: in
   let at = alignedStartUs(shotUs, startMs, dtMs, firstUs)
   at >= firstUs and at < lastUs
 
+func shotsHeld*(plan: SlicePlan; shots: CutShots; firstUs, lastUs: int64;
+    startMs, dtMs: float64): tuple[held: CutShots, outside: int] =
+  ## The shots of `shots` whose record starts inside the recording `plan` was made from, and how
+  ## many timed shots do not. The test is `recordStartsInside`. None outside: `shots` itself. The
+  ## kept shots keep the count of rows without a time, and are numbered as the slice numbers the
+  ## shots it writes.
+  if shots.shots.len == 0: return (shots, 0)
+  var keep = newSeq[bool](shots.shots.len)
+  var outside = 0
+  for i, s in shots.shots:
+    keep[i] = recordStartsInside(plan, i, firstUs, lastUs, s.timeUs, startMs, dtMs)
+    if not keep[i]: inc outside
+  if outside == 0: return (shots, 0)
+  var held = CutShots(dropped: shots.dropped, increasing: true)
+  var prevFile = NaN
+  for i, s in shots.shots:
+    if not keep[i]: continue
+    if held.shots.len > 0:
+      if held.shots[^1].timeUs == s.timeUs: inc held.duplicateTimes
+      if s.id.isNaN or prevFile.isNaN or not (s.id > prevFile): held.increasing = false
+    elif s.id.isNaN: held.increasing = false
+    prevFile = s.id
+    held.shots.add s
+    held.rows.add shots.rows[i]
+    let bad = i < shots.pointIndexBad.len and shots.pointIndexBad[i]
+    held.pointIndexBad.add bad
+    if bad: inc held.pointIndexOutOfRange
+  (held, outside)
+
 proc outsideShotWords*(s: SliceShot): string =
   ## A shot by its file number, else its time, as a folder slice names one.
   if not s.id.isNaN and s.id == round(s.id): "file " & $int(s.id)

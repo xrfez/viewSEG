@@ -16,9 +16,10 @@
 ## of at most 480"); every shot walking every overlap
 ## (`bookkeeping_cost_follows_the_shot`: "took 20359 ms").
 
-import std/[assertions, math, monotimes, options, times]
+import std/[assertions, math, monotimes, options, strutils, times]
 import parseSEG, processSEG
 import viewSEG/core/[cutgather, shotlog]
+import viewSEG/view/cutwords
 
 func shotAt(us: int64, file = -1'i64): Shot =
   result = Shot(timeUtcUs: some(us), sourceLine: NaN, shotPoint: NaN, x: NaN, y: NaN,
@@ -492,6 +493,26 @@ proc main*() =
       discard cutOne(plan, s, buf, fetch, dst, report, ws)
       discard settleShot(plan, buf, fetch, report, touched, s)
     doAssert buf.heldSamples == 0, "held " & $buf.heldSamples & " after the last shot"
+
+  block summary_names_shots_left_out:
+    # The line counts the shots a slice writes, and says how many timed shots start outside.
+    # Seen to fail with the line counting every timed shot and no outside clause: "2 shots, 2
+    # components" where one is left out, and no sentence when none start inside.
+    let opts = initCutOptions(1000.0)
+    let someHeld = CutShots(shots: @[initSliceShot(1.0, 1.0), initSliceShot(2.0, 2.0)],
+      dropped: 1, increasing: true)
+    let some = summaryWords(someHeld, 2, 500, opts, 0, 1)
+    doAssert some.startsWith("2 shots (1 row has no time and is left out) " &
+      "(1 shot starts outside the file and is left out), 2 components, about "), some
+    let none = summaryWords(someHeld, 2, 500, opts)
+    doAssert none.startsWith("2 shots (1 row has no time and is left out), 2 components, "), none
+    doAssert "outside the file" notin none, none
+    let all = noShotInsideWords()
+    doAssert all == "The start of no shot's record is inside this recording.", all
+    let many = summaryWords(CutShots(shots: @[initSliceShot(1.0, 1.0)], increasing: true),
+      1, 500, opts, 0, 2)
+    doAssert "(2 shots start outside the file and are left out)" in many, many
+    doAssert many.startsWith("1 shot "), many
 
   echo "tcutgather ok"
 

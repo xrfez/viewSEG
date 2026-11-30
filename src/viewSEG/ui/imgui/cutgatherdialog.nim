@@ -1,7 +1,9 @@
 ## Project > Slice by shot log: the recording the Seismic window shows, sliced at
 ## the times of a loaded shot log into one record per shot and written to a new
 ## file. A floating window. It posts the command that starts the cut; it reads
-## no file, and what it sums up comes from the session and the log.
+## no file. A job counts the shots whose record starts inside the recording, once,
+## when the log, the record length or the alignment changes; the window does not
+## count them itself. What it sums up comes from that count and the session.
 ##
 ## The window also slices every recording of a folder in one run (`cutfolderjobs`):
 ## a job checks the folder when it is chosen (and again when the log, the length, the
@@ -12,9 +14,8 @@ import std/[math, options, os, tables]
 import imguin/cimgui
 from parseSEG import skSegd
 import processSEG/continuous/slice
-import ../../core/[cutcorrelate, cutfolderjobs, cutgather, destwatch, geometry, jobs, outputbinary,
-  outputtext,
-  panels, recordingkind, shotlog, state, treatas]
+import ../../core/[cutcorrelate, cutfolderjobs, cutgather, cutgatherjobs, destwatch, geometry, jobs,
+  outputbinary, outputtext, panels, recordingkind, shotlog, state, treatas]
 import ../../view/[cutfolderwords, cutwords, recordingwords, theme]
 import chosensweep, marks, style
 
@@ -49,6 +50,13 @@ type
     left: seq[FolderFlight]    ## jobs given up whose work has not come back yet
     lengthActive: bool         ## the record length is being typed: no check meanwhile
     haveRan: bool
+    heldFlight: HeldFlight     ## the count of shots a slice of the shown file would write
+    heldKey: string            ## what that count, in flight or taken, was made for
+    counted: HeldCount         ## the last count that came back
+    countWhy: string           ## why that count cannot be used; "" when it can
+    haveCount: bool
+    cache: HeldCache           ## the shown file's streams, so a later count does not read it again
+    heldLeft: seq[HeldFlight]  ## counts given up whose work has not come back yet
 
   CutDraw* = object
     commands*: seq[Command]
@@ -296,10 +304,13 @@ proc stopCheck(ui: var CutUi; st: AppState) =
   ui.left.retire(ui.check, st.jobs)
 
 proc keepForStragglers*(ui: CutUi; jobs: Jobs) =
-  ## At the quit: what the work of a folder job left running uses stays to the end of the
-  ## process.
+  ## At the quit: what the work of a folder job or a shot count left running uses stays to the
+  ## end of the process.
   keepForStragglers([ui.check, ui.run], jobs)
   keepForStragglers(ui.left, jobs)
+  keepForStragglers([ui.heldFlight], jobs)
+  keepForStragglers(ui.heldLeft, jobs)
+  if ui.cache != nil: GC_ref(ui.cache)
 
 proc endedHow(st: AppState; job: JobId; state: var JobState; error: var string) =
   ## How `job` ended; failed when it is gone.
@@ -341,6 +352,64 @@ proc pollFolder(ui: var CutUi; st: AppState) =
       elif state == jsCancelled: ui.ran.reason = "The run was cancelled."
       ui.haveRan = true
     ui.checkKey = "" # the folder is looked at again: its slices are there now
+
+proc stopHeld(ui: var CutUi; st: AppState) =
+  ## Gives the count in flight up; what its work reads stays until it is back.
+  ui.heldLeft.retire(ui.heldFlight, st.jobs)
+
+proc pollHeld(ui: var CutUi; st: AppState) =
+  ## Takes the count once it is over. A job listed as over whose work still runs is given up:
+  ## what it filled is not read, and what it uses stays until it is back.
+  ui.heldLeft.dropOver(st.jobs)
+  if ui.heldFlight.job == NoJob or not ui.heldFlight.ended(st.jobs): return
+  var state = jsQueued
+  var error = ""
+  st.endedHow(ui.heldFlight.job, state, error)
+  if not ui.heldFlight.over(st.jobs):
+    if st.jobs.info(ui.heldFlight.job).isNone and not st.jobs.workingOn(ui.heldFlight.job):
+      ui.heldFlight = HeldFlight()
+      ui.haveCount = false
+      ui.countWhy = "The count was cancelled."
+    return
+  let got = ui.heldFlight.take()
+  if got.cache != nil: ui.cache = got.cache
+  ui.counted = got
+  ui.counted.cache = nil
+  if state == jsFailed and ui.counted.reason.len == 0: ui.counted.reason = error
+  elif state == jsCancelled: ui.counted.reason = "The count was cancelled."
+  ui.countWhy = ui.counted.reason
+  ui.haveCount = state == jsDone and ui.countWhy.len == 0
+
+proc considerHeld(ui: var CutUi; st: AppState; opts: CutOptions; facts: RecordingFacts;
+    shown: int; canCount: bool): string =
+  ## Starts the count when what it depends on changed, and returns the key wanted now ("" when
+  ## none should run, or while the record length is being typed). Reads no file. While the length
+  ## is being typed a count already running is left alone.
+  ui.pollHeld(st)
+  if ui.lengthActive: return ""
+  if not canCount or shown < 0:
+    ui.stopHeld(st)
+    ui.heldKey = ""
+    ui.haveCount = false
+    ui.countWhy = ""
+    ui.counted = HeldCount()
+    return ""
+  let s = st.sessions[shown]
+  let treat = if facts.forced: $ord(facts.kind) else: "auto"
+  let span = s.diskPath & '\0' & $s.keysRevision & '\0' & $st.vendorGen & '\0' & treat
+  let want = span & '\0' & $ui.shotsKey & '\0' & $opts.recordMs & '\0' & $opts.startMs & '\0' &
+    $ord(opts.align)
+  if want == ui.heldKey: return want
+  ui.stopHeld(st)
+  ui.heldKey = want
+  ui.haveCount = false
+  ui.countWhy = ""
+  ui.counted = HeldCount()
+  if ui.cache != nil and ui.cache.key != span: ui.cache = nil
+  var jobOpts = opts
+  if facts.forced: jobOpts.treatKind = some(facts.kind)
+  ui.heldFlight = st.jobs.startHeldCount(s.filePtr, s.diskPath, ui.shots, jobOpts, ui.cache, span)
+  want
 
 proc considerFolder(ui: var CutUi; st: AppState; opts: CutOptions) =
   ## Starts the check of the chosen folder when what it depends on changed. Nothing is
@@ -436,6 +505,7 @@ proc drawCut*(ui: var CutUi; st: AppState; t: Theme; marks: var Marks): CutDraw 
   ## The window, while it is open. Cut posts the command when the options can
   ## be used; the outcome of the last cut is under the buttons.
   ui.left.dropOver(st.jobs) # also while the window is closed
+  ui.heldLeft.dropOver(st.jobs)
   if not ui.shown: return
   if ui.bringUp:
     igSetWindowFocus_Str(CutWindowTitle.cstring)
@@ -507,6 +577,20 @@ proc drawCut*(ui: var CutUi; st: AppState; t: Theme; marks: var Marks): CutDraw 
       problem = "The shot log has no shot with a time."
     if problem.len == 0 and ui.correlated:
       problem = ui.whyNotCorrelated(st, dtMs) # never an uncorrelated file while the tick is on
+    let canCount = why.len == 0 and problem.len == 0 and shown >= 0 and facts.ready and
+      ui.haveShots and ui.shots.shots.len > 0 and not st.recordingBusy
+    let want = ui.considerHeld(st, opts, facts, shown, canCount)
+    if problem.len == 0 and canCount and (ui.lengthActive or want.len > 0):
+      let ready = not ui.lengthActive and ui.haveCount and ui.heldKey == want and
+        ui.heldFlight.job == NoJob
+      if not ready:
+        if not ui.lengthActive and ui.heldKey == want and ui.countWhy.len > 0 and
+            ui.heldFlight.job == NoJob:
+          problem = ui.countWhy
+        else:
+          problem = CountingShots
+      elif ui.counted.held.shots.len == 0:
+        problem = noShotInsideWords()
     if problem.len > 0:
       coloured(problem, t.roles[rlWarning], wide)
       marks.mark("cut.why " & problem)
@@ -542,11 +626,12 @@ proc drawCut*(ui: var CutUi; st: AppState; t: Theme; marks: var Marks): CutDraw 
       marks.mark("cut.exists")
     igSeparator()
     var summary = ""
-    if shown >= 0 and ui.haveShots and facts.ready and problem.len == 0:
+    if shown >= 0 and ui.haveCount and ui.heldKey == want and
+        ui.counted.held.shots.len > 0 and facts.ready and problem.len == 0:
       var samples = int(round(opts.recordMs / facts.dtMs))
       if corr: samples = listenSamples(chosenSweep(st).samples, opts.recordMs, facts.dtMs)
-      summary = summaryWords(ui.shots, facts.components, samples, opts,
-        if corr: 0'i64 else: facts.carryHeaderBytes)
+      summary = summaryWords(ui.counted.held, facts.components, samples, opts,
+        if corr: 0'i64 else: facts.carryHeaderBytes, ui.counted.outside)
     if summary.len > 0:
       wrapped(summary, wide)
       marks.mark("cut.summary " & summary)
@@ -554,7 +639,7 @@ proc drawCut*(ui: var CutUi; st: AppState; t: Theme; marks: var Marks): CutDraw 
         let skipped = skipWords(facts.skips, facts.missingSegments)
         wrapped(skipped, wide)
         marks.mark("cut.skips " & skipped)
-      let numbering = numberingWords(ui.shots)
+      let numbering = numberingWords(ui.counted.held)
       if numbering.len > 0:
         wrapped(numbering, wide)
         marks.mark("cut.numbering")

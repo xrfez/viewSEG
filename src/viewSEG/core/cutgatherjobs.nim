@@ -36,6 +36,11 @@
 ## Progress is in bytes: the writer reports none, so the bytes of a shot are
 ## counted from the size estimate as the shot is written, and the result has
 ## the file's size at the end.
+##
+## A count of the shots a slice would write (`startHeldCount`) reads the open
+## file once and keeps its streams, so a later count of the same file, for
+## another log, length or alignment, does not read it again. The window holds
+## the cache and never copies the streams.
 
 import std/[math, options, os, random, sequtils, strutils, times]
 import parseSEG
@@ -1118,3 +1123,169 @@ proc cutGatherWork*(file: ptr SeismicFile; source, dest: string; shots: CutShots
   result = proc (ctx: JobContext) {.gcsafe.} =
     {.cast(gcsafe).}:
       cutGather(ctx, file, source, dest, shots, opts, sink, openPaths)
+
+type
+  SliceSpan = ref object
+    ## What a count needs of one recording, and nothing of the open file.
+    streams: SliceStreams
+    firstUs, lastUs: int64
+    dtMs: float64
+
+  HeldCache* = ref object
+    ## Streams of one recording, kept so a later count does not read the file again.
+    key*: string
+    span: SliceSpan
+
+  HeldCount* = object
+    ## What a count of the shots a slice would write found. `reason` is why it could not;
+    ## empty when the count stands, including when `held` is empty (every timed shot starts
+    ## outside). `cache` is set when this count read the file.
+    held*: CutShots
+    outside*: int
+    reason*: string
+    cache*: HeldCache
+
+  HeldFlight* = object
+    ## A count in flight. The UI thread's; its work runs on a job thread.
+    job*: JobId = NoJob
+    output: ref HeldCount
+    lent: HeldCache
+
+proc readSpan(ctx: JobContext; file: ptr SeismicFile; source: string;
+    opts: CutOptions): tuple[span: SliceSpan; reason: string] =
+  ## The streams a count needs, built the way the slice builds them. A cancel is not caught.
+  if file == nil or not file[].isOpen:
+    return (nil, "The source file is not open.")
+  if file[].len == 0:
+    return (nil, "The file has no traces.")
+  let dtMs = file[].sampleIntervalUs(0) / 1000
+  let wrong = checkOptions(opts, dtMs)
+  if wrong.len > 0: return (nil, wrong)
+  ctx.setPhase "reading"
+  ctx.checkCancelled()
+  var recording = planRecording(file, source, dtMs, currentVendors(),
+    proc () {.gcsafe.} = ctx.checkCancelled())
+  if file[].cutShort: return (nil, cutWhy(file[]))
+  let auto = describeRecording(recording, AllStarts)
+  var facts = auto
+  if opts.treatKind.isSome:
+    facts.kind = opts.treatKind.get
+    facts.forced = true
+    if facts.kind == rkReceiverContinuous: facts.slicedWhy = swNone
+  let endToEnd = facts.forced and facts.kind == rkReceiverContinuous and
+    auto.kind != rkReceiverContinuous and auto.slicedWhy == swSameStart
+  if endToEnd and firstStartMissing(recording):
+    return (nil, "The first trace of " & source.extractFilename &
+      " has no start time, so its traces cannot be placed in time: load a vendor header " &
+      "map that reads the start time.")
+  let refusal = cutRefusal(facts)
+  if refusal.len > 0: return (nil, refusal)
+  let times = if endToEnd: endToEndTimes(recording) else: recording.times
+  let streams =
+    if endToEnd: initSliceStreams(recording.meta, times, recording.receivers)
+    else: recording.streams
+  var spanFacts = facts
+  if endToEnd:
+    var placed = recording
+    placed.times = times
+    spanFacts = describeRecording(placed, AllStarts)
+  result.span = SliceSpan(streams: streams, dtMs: dtMs,
+    firstUs: int64(round(spanFacts.firstTime * 1e6)),
+    lastUs: int64(round(spanFacts.lastTime * 1e6)))
+
+proc countFrom(span: SliceSpan; shots: CutShots; opts: CutOptions): HeldCount =
+  ## Which of `shots` a slice of `span` would write. Does not read a file.
+  let wrong = checkOptions(opts, span.dtMs)
+  if wrong.len > 0:
+    result.reason = wrong
+    return
+  let window = SliceWindow(startMs: opts.startMs, lengthMs: opts.recordMs)
+  let probe = planSlices(span.streams, shots.shots, window, soShotRecords, opts.align)
+  if probe.receiverCount == 0 or probe.len == 0:
+    result.reason = "The recording has no live trace to slice."
+    return
+  let kept = shotsHeld(probe, shots, span.firstUs, span.lastUs, opts.startMs, span.dtMs)
+  result.held = kept.held
+  result.outside = kept.outside
+
+proc countHeldWork(file: ptr SeismicFile; source: string; shots: CutShots; opts: CutOptions;
+    cache: HeldCache; cacheKey: string; into: ptr HeldCount): JobWork =
+  result = proc (ctx: JobContext) {.gcsafe.} =
+    {.cast(gcsafe).}:
+      var made: HeldCache = nil
+      var counted = HeldCount()
+      try:
+        ctx.checkCancelled()
+        var span: SliceSpan = nil
+        if cache != nil and cache.span != nil and cache.key == cacheKey:
+          span = cache.span
+        else:
+          let read = readSpan(ctx, file, source, opts)
+          span = read.span
+          counted.reason = read.reason
+          if span != nil: made = HeldCache(key: cacheKey, span: span)
+        if counted.reason.len == 0 and span != nil:
+          ctx.setPhase "counting"
+          ctx.checkCancelled()
+          counted = countFrom(span, shots, opts)
+          counted.cache = made
+        elif counted.reason.len == 0:
+          counted.reason = "The recording could not be read."
+      except JobCancelledError:
+        raise
+      except SegCancelledError:
+        raise newException(JobCancelledError, "cancelled")
+      except CatchableError as e:
+        counted.reason = if e.msg.len > 0: firstLine(e.msg) else: $e.name
+        counted.cache = made
+      into[] = counted
+
+proc countHeldSpec(source: string; readFile: bool): JobSpec =
+  JobSpec(title: "Count shots in " & extractFilename(source), lane: jlBackground,
+    reads: if readFile: @[source] else: @[], auto: true)
+
+proc startHeldCount*(jobs: Jobs; file: ptr SeismicFile; source: string; shots: CutShots;
+    opts: CutOptions; cache: HeldCache; cacheKey: string): HeldFlight =
+  ## Submits the count of the shots of `shots` whose record starts inside `source`. `cache` is
+  ## reused when its key is `cacheKey`, and then the file is not read. Keep the flight until it
+  ## is `over`, then `take` it, or `retire` it to give the job up.
+  let reuse = cache != nil and cache.span != nil and cache.key == cacheKey
+  result = HeldFlight(output: new HeldCount, lent: if reuse: cache else: nil)
+  result.job = jobs.submit(countHeldSpec(source, not reuse),
+    countHeldWork(if reuse: nil else: file, source, shots, opts,
+      if reuse: cache else: nil, cacheKey, addr result.output[]))
+
+proc ended*(f: HeldFlight; jobs: Jobs): bool =
+  ## Whether the job is listed as over (or is gone). Its work may still run (`over` tells).
+  if f.job == NoJob: return true
+  let info = jobs.info(f.job)
+  info.isNone or info.get.state notin {jsQueued, jsRunning}
+
+proc over*(f: HeldFlight; jobs: Jobs): bool =
+  ## Whether the job's work is back: over, and no thread runs it. Only then may the result be read.
+  f.ended(jobs) and not jobs.workingOn(f.job)
+
+proc take*(f: var HeldFlight): HeldCount =
+  ## What the job made, once it is `over`. The flight names no job after.
+  if f.output != nil: result = move f.output[]
+  f = HeldFlight()
+
+proc retire*(left: var seq[HeldFlight]; f: var HeldFlight; jobs: Jobs) =
+  ## Gives the job of `f` up: it is cancelled, and what its work uses stays in `left` until the
+  ## work is back (`dropOver`). The flight names no job after.
+  if f.job != NoJob:
+    discard jobs.cancel(f.job)
+    left.add move f
+  f = HeldFlight()
+
+proc dropOver*(left: var seq[HeldFlight]; jobs: Jobs) =
+  ## Lets go of the flights whose work is back.
+  if left.len > 0: left.keepItIf(not it.over(jobs))
+
+proc keepForStragglers*(flights: openArray[HeldFlight]; jobs: Jobs) =
+  ## At the quit: what the work of a count left running uses stays to the end of the process,
+  ## instead of being released under it.
+  for f in flights:
+    if f.job != NoJob and not f.over(jobs):
+      if f.output != nil: GC_ref(f.output)
+      if f.lent != nil: GC_ref(f.lent)

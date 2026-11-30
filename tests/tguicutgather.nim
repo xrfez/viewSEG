@@ -11,7 +11,10 @@
 ## With the menu item still dim for a missing file, "the dialog opened with no file shown" never
 ## comes. With the menu item always enabled, "the dialog opened with no
 ## file and no log". With the summary counting the row without a time, "the
-## summary names the wrong shots". With the length sentence not marked, "the cut
+## summary names the wrong shots". With the summary counting every timed shot, including two
+## whose record starts outside the recording, that same check (it said "5 shots" and did not
+## say they are left out; the traces written were not that count). With the length sentence
+## not marked, "the cut
 ## did not finish: a length that is not whole samples". With Cut left enabled on
 ## a bad length, "Cut started a job on a bad length". With the open button not
 ## drawn after a cut, "the cut did not finish: Cut".
@@ -91,9 +94,10 @@ proc makeRecording(path: string; offsetS = 0) =
   discard w.close()
 
 proc writeLog(path: string): ShotLogMap =
-  ## Three timed shots and one row without a time.
+  ## Three timed shots inside the recording, two that start outside it, and one row without a time.
   var text = ""
-  for (file, offsetUs) in [(101, 1_000_000'i64), (102, 2_000_000), (103, 4_000_000)]:
+  for (file, offsetUs) in [(100, -60_000_000'i64), (101, 1_000_000'i64), (102, 2_000_000),
+      (103, 4_000_000), (105, 100_000_000'i64)]:
     text.add $file & "," & $(BaseUs + offsetUs) & "\n"
   text.add "104,\n"
   writeFile(path, text)
@@ -145,6 +149,7 @@ proc main*() =
     var wait = 0
     var since = getMonoTime()
     var clicks = 0
+    var shownShots = 0
     proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
       steps.add Step(name: name, act: act, done: done)
     proc menuItem(f: FrameInfo) =
@@ -190,8 +195,15 @@ proc main*() =
       proc (f: FrameInfo): bool =
       f.core.shownFile(f.core.findPanel(MainPanel)) >= 0 and f.core.jobs.active.len == 0 and
         not f.hasMark("cut.needSource"))
-    step("Close the dialog", proc (f: FrameInfo) = f.click(f.markOf("cut.close").centre),
-      proc (f: FrameInfo): bool = not f.hasMark("cut"))
+    var closeClicked = false
+    step("Close the dialog", proc (f: FrameInfo) = discard,
+      proc (f: FrameInfo): bool =
+      if why(f).startsWith("Counting"): return false
+      if not closeClicked and f.hasMark("cut.close"):
+        closeClicked = true
+        f.click(f.markOf("cut.close").centre)
+        return false
+      not f.hasMark("cut"))
     step("the item opens the dialog", menuItem, openItem)
     proc summed(f: FrameInfo): bool =
       let s = f.summary
@@ -199,8 +211,12 @@ proc main*() =
       doAssert f.hasMark("cut.format SEG-D Rev 3.on"), "the Format entry is not SEG-D Rev 3"
       doAssert f.hasMark("cut.order"), "the Trace order entry is not drawn"
       doAssert f.core.settings.cutGather.recordMs == 10_000.0, "the default length is not 10000"
-      doAssert s.startsWith("3 shots (1 row has no time and is left out), 2 components, " &
-        "about "), "the summary names the wrong shots: " & s
+      doAssert s.startsWith("3 shots (1 row has no time and is left out) " &
+        "(2 shots start outside the file and are left out), 2 components, about "),
+        "the summary names the wrong shots: " & s
+      let sp = s.find(' ')
+      doAssert sp > 0, s
+      shownShots = parseInt(s[0 ..< sp])
       true
     step("the summary", proc (f: FrameInfo) = discard, summed)
     proc clickLength(f: FrameInfo) =
@@ -222,10 +238,14 @@ proc main*() =
         "Cut started a job on a bad length"
       clicks >= 6
     step("Cut on a bad length", clickCut, stillDim)
+    proc leaveLength(f: FrameInfo) =
+      let names = f.markNames("cut.folder ")
+      if names.len > 0: f.click(f.markOf(names[0]).centre)
     proc goodLength(f: FrameInfo): bool =
       inc clicks
       if clicks == 4: f.typeText("1000")
-      clicks > 8 and f.why.len == 0 and f.summary.len > 0
+      if clicks == 8: leaveLength(f)
+      clicks > 14 and f.why.len == 0 and f.summary.len > 0
     step("a good length", clickLength, goodLength)
     proc remembered(f: FrameInfo): bool =
       f.core.settings.cutGather.recordMs == 1000.0
@@ -304,7 +324,8 @@ proc main*() =
     step("the length restored", clickLength, proc (f: FrameInfo): bool =
       inc clicks
       if clicks == 4: f.typeText("1000")
-      clicks > 8 and f.why.len == 0 and f.summary.len > 0)
+      if clicks == 8: leaveLength(f)
+      clicks > 14 and f.why.len == 0 and f.summary.len > 0)
     step("the tick, usable again", proc (f: FrameInfo) = f.click(f.markOf("cut.correlate").centre),
       proc (f: FrameInfo): bool =
       f.core.settings.cutGather.correlated and f.hasMark("cut.correlate.on"))
@@ -314,8 +335,9 @@ proc main*() =
       proc (f: FrameInfo): bool =
       var sliced = openSeismic(dest, keys = true)
       defer: sliced.close()
-      doAssert sliced.len == 6 and int(sliced.traceEntry(0).numSamples) == 484,
-        $sliced.len & " traces of " & $sliced.traceEntry(0).numSamples & " samples"
+      doAssert sliced.len == shownShots * 2 and int(sliced.traceEntry(0).numSamples) == 484,
+        $sliced.len & " traces of " & $sliced.traceEntry(0).numSamples &
+        " samples; the summary said " & $shownShots & " shots"
       true)
     # The file now exists: the window says so and Cut stays dim (the check
     # looked at the disk again because the cut finished).

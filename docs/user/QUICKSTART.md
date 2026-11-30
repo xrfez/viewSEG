@@ -1959,8 +1959,10 @@ length in milliseconds (a record begins at the shot's time; the length must be a
 number of samples, and the window says when it is not), how a start between two samples is dealt
 with (**Nearest sample**, **Linear**, **Cubic**, **Sinc**: Sinc is the most exact and the
 slowest), the format (SEG-D or SEG-Y), a folder and a file name (the recording's name with
-`_slice`). Under them it sums up what will be written: the shots, how many rows of the log have
-no time and are left out, the components and about how much disk. **Slice** starts a job in the
+`_slice`). Under them it sums up what will be written: the shots whose record starts inside the
+recording, how many rows of the log have no time and are left out, how many timed shots start
+outside the file and are left out, the components and about how much disk those shots will take.
+**Slice** stays dim while that count is being made, and when no shot starts inside. It starts a job in the
 Jobs window ("n of m shots"; Cancel stops it and removes the partial file), and Messages
 reports what it found: gaps in the recording, overlaps between its segments that differ, and
 how the records are numbered (by the log's file numbers when they rise in time order, else 1

@@ -144,13 +144,19 @@ opening keeps what you typed. From the top:
   stays dim; nothing is overwritten.
 
 Under the fields, one line sums up what will be written once the options are right: the
-number of shots, how many rows of the log have no time and are left out, the number of
-components, and about how much disk the file will take ("5 shots (2 rows have no time and are
-left out), 3 components, about 1.2 MB to write."). The size is an estimate, in decimal units.
-A second line says how the records will be numbered when it is not by the log's file numbers.
+number of shots whose record starts inside the recording (the ones the slice writes), how many
+rows of the log have no time and are left out, how many timed shots start outside the file
+and are left out, the number of components, and about how much disk those shots will take
+("5 shots (2 rows have no time and are left out) (3 shots start outside the file and are
+left out), 3 components, about 1.2 MB to write."). The size is an estimate, in decimal units,
+for the shots that will be written. The count is made in the background when the shot log,
+the record length or the alignment changes, and again when the recording's headers are read
+again; the window does not recompute it every frame. A second line says how the records will
+be numbered when it is not by the log's file numbers.
 
 **Slice** starts the job. It is dim, and its tooltip says why, while the folder or the name is
-missing, the options are wrong, or the headers of the recording are still being read.
+missing, the options are wrong, the headers of the recording are still being read, the count
+is being made, or no shot's record starts inside the recording.
 The Jobs window shows the job ("n of m shots"); Cancel stops it and removes what was written.
 While it runs, the window says so. When it ends, the window gives the outcome, and
 **Open the sliced file** shows the new file in the Seismic window and lists its folder.
@@ -206,7 +212,9 @@ choose the folder again.
 
 - **One record per shot whose start lies inside the recording**, in the time order of the
   shots, however the log is ordered. Shots with the same time are all kept, and Messages
-  counts them. A shot whose record starts outside the recording is not written.
+  counts them. A shot whose record starts outside the recording is not written. The window's
+  summary counts only the shots that will be written, and says how many timed shots start
+  outside and are left out.
 - **The components as channels.** Each record holds one trace per component of the
   recording, numbered 1 to the number of components, and the shot's own values (its line,
   point, position and file number, where the log has them) in the headers.

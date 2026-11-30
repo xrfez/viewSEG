@@ -35,6 +35,7 @@ const
   NameHasFolder* = "The name is a file name: choose the folder with the button."
   HeadersNotRead* = "The recording's headers are still being read."
   RecordingBeingRead* = "The recording is being read to see whether the slice can use it."
+  CountingShots* = "Counting the shots whose record starts inside the recording..."
   OpenCut* = "Open the sliced file"
   ChooseFolderTip* = "Choose a folder: every recording in it is sliced in one run, each to a " &
     "file of its own in the destination folder"
@@ -113,8 +114,10 @@ func plural(n: int; one, many: string): string =
   $n & " " & (if n == 1: one else: many)
 
 func summaryWords*(shots: CutShots; components, samples: int; opts: CutOptions;
-    carryHeaderBytes: int64 = 0): string =
-  ## "N shots (M rows have no time and are left out), C components, about X GB to write."
+    carryHeaderBytes: int64 = 0; outside = 0): string =
+  ## "N shots (M rows have no time and are left out) (K shots start outside the file and are
+  ## left out), C components, about X GB to write." `shots` are the ones a slice would write;
+  ## `outside` is how many timed shots start outside the file and are left out.
   var anyStation, anySourceXY = false
   for s in shots.shots:
     if not (s.srcLine.isNaN or s.srcPoint.isNaN): anyStation = true
@@ -129,8 +132,16 @@ func summaryWords*(shots: CutShots; components, samples: int; opts: CutOptions;
   if shots.dropped > 0:
     result.add " (" & plural(shots.dropped, "row has", "rows have") &
       " no time and " & (if shots.dropped == 1: "is" else: "are") & " left out)"
+  if outside > 0:
+    result.add " (" & plural(outside, "shot starts", "shots start") &
+      " outside the file and " & (if outside == 1: "is" else: "are") & " left out)"
   result.add ", " & plural(components, "component", "components") & ", about " &
     sizeWords(bytes) & " to write."
+
+func noShotInsideWords*(): string =
+  ## The sentence when no timed shot's record starts inside the recording.
+  if NoShotHeld.len == 0: return ""
+  NoShotHeld[0].toUpperAscii & NoShotHeld[1 .. ^1] & "."
 
 func numberingWords*(shots: CutShots): string =
   ## What the records are numbered by, when it is not the log's file numbers.
