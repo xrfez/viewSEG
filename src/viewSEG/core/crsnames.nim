@@ -49,6 +49,8 @@ const DatumNames = [
   ("ed50", 4230), ("europeandatum1950", 4230),
   ("etrs89", 4258), ("europeanterrestrialreferencesystem1989", 4258),
   ("gda94", 4283), ("geocentricdatumofaustralia1994", 4283),
+  ("wgs1984", 4326), ("dwgs1984", 4326), ("nad1983", 4269), ("dnorthamerican1983", 4269),
+  ("nad1927", 4267), ("dnorthamerican1927", 4267),
   ("nad832011", 6318), ("nad83harn", 4152), ("nad83csrs", 4617)]
 
 # EPSG datum code to the geographic CRS code of the same nine systems. To be

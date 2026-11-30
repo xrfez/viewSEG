@@ -111,7 +111,7 @@ from editmarks import shiftNote
 from shotfollow import ShotQuery, ShotMatch
 import pathlist, signatures, sweeppairs
 import analysis, analysisreader, breaknorm, closer, compare, comparejobs, components, correlatejobs,
-  crsdef, crsjobs, crsrows,
+  coordreport, crsdef, crsjobs, crsrows,
   correlateread, cutgather, cutgatherjobs, diskio,
   edits, filejobs,
   filelist, filememory, filesystem, firstbreakjobs, firstbreaks, identity, inbox, inspector, jobs,
@@ -122,7 +122,8 @@ import analysis, analysisreader, breaknorm, closer, compare, comparejobs, compon
       shotfollowtarget, shotlayout, shotlog, shotsort,
   ofile, shotlogjobs, shotlogsps, shotselect, shotselectjobs, shotspsjobs,
   shots, spectra,
-  spectrumreader, spread, stationindex, stationmoves, stationzoom, survey, surveyjobs, threads,
+  spectrumreader, spread, stationindex, stationmoves, stationzoom, survey, surveycrs, surveyjobs,
+      threads,
       tiles, traceids, tracerules,
       vendorfieldjobs,
   traceorder, treatas, vendorfieldlist, vendorjobs, vendormaps, vibprofile, watch, zoom
@@ -7614,6 +7615,35 @@ func importRefusal(state: AppState; path: string): string =
   if kinds == {}:
     return "A survey import is under way: wait for it or cancel it, then load " & name & "."
 
+proc placeOf(state: AppState; path: string): FilePlace =
+  ## What a job needs to place survey file `path`: the map's system as the target, and the
+  ## system the user chose for the file (`ckChooseCrs`) as its source. With no choice the
+  ## job takes what the file's headers state, and else the target's (`readSurveyFile`).
+  result = FilePlace(name: path.extractFilename, target: state.mapCrs)
+  var chosen = CrsDef()
+  if state.crsChoices.chosenFor(path, chosen):
+    result.source = some(SourceCrs(def: chosen, origin: coUser))
+
+func placedAs(l: SurveyLayer; place: FilePlace): bool =
+  ## Whether `l` was placed into the target of `place`, from the system chosen in it; with no
+  ## choice, from what its headers state or the target's (a relation file has no points to
+  ## place).
+  let target = if place.target.isSome: normalCode(place.target.get.code) else: ""
+  let chosen = if place.source.isSome: normalCode(place.source.get.def.code) else: ""
+  if l.kind == fkSpsRelation: return true
+  result = l.placed.target.id == target
+  if result:
+    result =
+      if chosen.len > 0: not l.placed.sourceFromHeader and l.placed.source.id == chosen
+      else: l.placed.sourceFromHeader or l.placed.assumed or l.placed.source.id.len == 0
+
+func layerUnit(l: SurveyLayer): SurveyUnit =
+  ## The unit of a survey file's coordinates as they are on the map: the target's when they
+  ## were placed into it, else the file's own (`gridUnit`).
+  if not l.placed.noTarget and l.placed.placedUnit != suNotGiven: l.placed.placedUnit
+  elif l.gridUnit.known: unitOf(l.gridUnit)
+  else: suNotGiven
+
 proc loadSurvey(state: var AppState; path: string; quiet = false;
     lines = state.settings.join) =
   ## Loads survey file `path` (canonical) on a job, its text line names made
@@ -7630,11 +7660,11 @@ proc loadSurvey(state: var AppState; path: string; quiet = false;
     state.log.add(sevWarning, name, refusal)
   elif i >= 0 and e >= 0 and state.files.entries[e].size == state.survey.layers[i].size and
       state.files.entries[e].modified == state.survey.layers[i].modified and
-      state.survey.layers[i].readAs(lines):
+      state.survey.layers[i].readAs(lines) and state.survey.layers[i].placedAs(state.placeOf(path)):
     if not quiet: state.log.add(sevInfo, name, name & " is loaded already, as it is now.")
   else:
     let job = state.jobs.submit(JobSpec(title: "Load " & name, lane: jlInteractive,
-      reads: @[path]), surveyWork(path, state.inbox.poster, lines))
+      reads: @[path]), surveyWork(path, state.inbox.poster, lines, state.placeOf(path)))
     inc state.loadSerial
     state.loading.add Loading(job: job, path: path, order: state.loadSerial)
 
@@ -7752,6 +7782,7 @@ proc takeSurvey(state: var AppState; layer: sink SurveyLayer; job: JobId) =
       state.loaded(job, NoSurveyLayer)
       return
     let again = state.survey.findFile(path) >= 0
+    let placedWords = coordWords(layer.placed, name, mapLoad = true)
     var text = "Loaded " & name & " (" & $layer.kind & ")" & (if again: " again" else: "") &
       ": " & layer.summary & "." & (if problems.len > 0: " " & problems.join("; ") & "." else: "")
     var lost = 0
@@ -7778,6 +7809,7 @@ proc takeSurvey(state: var AppState; layer: sink SurveyLayer; job: JobId) =
     if ours and replaced.len > 0: j.replaced.add (id, move replaced)
     state.pruneDerived() # (an O file loaded: the survey's derivation serves no more)
     state.log.add(if lost > 0 or orphaned: sevWarning else: sevInfo, name, text)
+    for (severity, words) in placedWords: state.log.add(severity, name, words)
     if state.checkLayer >= 0 and state.checkKey != wasKey:
       for s in state.sessions: # against the relation file now loaded
         if state.joining.job != NoJob and state.joining.session == s.id:
@@ -8105,7 +8137,8 @@ proc openHeld(state: var AppState; path: string) =
   let job = state.jobs.submit(JobSpec(title: "Open " & path.extractFilename,
     lane: jlInteractive, reads: @[path]), openFileWork(path, state.inbox.poster,
     indexCacheFile(state.indexCache, path), lines = state.settings.join,
-    choice = state.openChoiceOf(path), pair = state.pairArgOf(path)))
+    choice = state.openChoiceOf(path), pair = state.pairArgOf(path),
+    place = state.placeOf(path)))
   state.opening.add Pending(job: job, path: path, panel: NoPanel, hold: true,
     by: state.openedBy.getOrDefault(path))
 
@@ -10800,8 +10833,8 @@ func unitSources*(state: AppState): seq[tuple[what: string; unit: SurveyUnit]] =
         else: "an import"), j.units.survey)
   for i in 0 ..< state.survey.layers.len:
     template l: untyped = state.survey.layers[i]
-    if l.origin == loSurveyFile and l.gridUnit.known and unitOf(l.gridUnit) != suNotGiven:
-      result.add (l.name, unitOf(l.gridUnit))
+    if l.origin == loSurveyFile and l.layerUnit != suNotGiven:
+      result.add (l.name, l.layerUnit)
   for s in state.sessions:
     if s.noSeismic: continue # auxiliary traces have no place on the map
     let j = state.joinedOf(s.id)
@@ -11224,9 +11257,8 @@ func surveyLengthUnit(state: AppState): SurveyUnit =
   for j in state.joins:
     if result == suNotGiven and j.units.survey.lengthUnitKnown: result = j.units.survey
   for l in state.survey.layers:
-    if result == suNotGiven and l.origin == loSurveyFile and l.gridUnit.known and
-        unitOf(l.gridUnit).lengthUnitKnown:
-      result = unitOf(l.gridUnit)
+    if result == suNotGiven and l.origin == loSurveyFile and l.layerUnit.lengthUnitKnown:
+      result = l.layerUnit
 
 func breakOffsetUnit*(state: AppState; k: int; shown: FirstBreaks): SurveyUnit =
   ## The unit of the offsets the first-break model of the record panel `panels[k]` shows
@@ -12490,7 +12522,7 @@ proc showPath(state: var AppState; k: int; path: string; gather = 0; follow = fa
         lane: jlInteractive, reads: @[path]), openFileWork(path, state.inbox.poster,
         indexCacheFile(state.indexCache, path), whole = follow, lines = state.settings.join,
         choice = if forced: asked else: state.openChoiceOf(path),
-        pair = state.pairArgOf(path)))
+        pair = state.pairArgOf(path), place = state.placeOf(path)))
       state.opening.add Pending(job: job, path: path, panel: panel, gather: gather,
         follow: follow, by: by)
 
@@ -12829,7 +12861,8 @@ proc reopenWith(state: var AppState; path: string; choice: OpenChoice; by: Comma
   if keeps(by): state.openedBy[path] = by
   let job = state.jobs.submit(JobSpec(title: "Open " & name, lane: jlInteractive,
     reads: @[path]), openFileWork(path, state.inbox.poster, indexCacheFile(state.indexCache, path),
-    whole = false, lines = state.settings.join, choice = choice, pair = state.pairArgOf(path)))
+    whole = false, lines = state.settings.join, choice = choice, pair = state.pairArgOf(path),
+    place = state.placeOf(path)))
   state.opening.add Pending(job: job, path: path, panel: if panel == NoPanel: MainPanel
     else: panel, gather: gather, by: by, reopened: true, tried: choice, replacesOpen: true)
 
@@ -15056,7 +15089,8 @@ proc applyCommand(state: var AppState; cmd: Command) =
         let job = state.jobs.submit(JobSpec(title: "Open " & name, lane: jlInteractive,
           reads: @[path]), openFileWork(path, state.inbox.poster,
           indexCacheFile(state.indexCache, path), lines = state.settings.join,
-          choice = state.openChoiceOf(path), pair = state.pairArgOf(path)))
+          choice = state.openChoiceOf(path), pair = state.pairArgOf(path),
+          place = state.placeOf(path)))
         state.opening.add Pending(job: job, path: path, by: cmd.origin)
   of ckBrowse:
     var paths: seq[string]

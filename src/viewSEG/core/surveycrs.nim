@@ -169,6 +169,10 @@ type
     latLon*: bool              ## the file gives latitude and longitude only
     name*: string              ## the file's name, for messages
     headUnit*: HeadUnit        ## what the file's headers say of the unit, for the conflict note
+    headDatum*: string
+      ## the datum the headers name when they state no system (as written); "" for none: said
+      ## in the report when the file is taken to be in the target's system
+    headDatumEpsg*: int ## the EPSG geographic code of `headDatum` from the table; 0 when it has none
 
   PlaceMode = enum
     pmNone   ## no target: points are counted and left as they are
@@ -221,8 +225,7 @@ proc refuseAngles(fp: FilePlace; src: Option[SourceCrs]) =
   ## geographic system of its own. Raises `CoordError` with the refusal in words.
   if src.isNone:
     raise newException(CoordError, fp.name & " gives latitude and longitude, and its " &
-      "headers name no datum: choose the system they are in (Import survey window, " &
-      "Coordinates) before importing it.")
+      "headers name no datum: choose the file's coordinate system before importing it.")
   let def = src.get.def
   if not crsFacts(def).geographic:
     let which = case src.get.origin
@@ -231,6 +234,44 @@ proc refuseAngles(fp: FilePlace; src: Option[SourceCrs]) =
       of coAssumed: "the system it is taken to be in"
     raise newException(CoordError, fp.name & " gives latitude and longitude, but " & which &
       ", " & named(def) & ", is not a geographic one: choose its datum.")
+
+func baseGeographicCode*(wkt: string): int =
+  ## The EPSG code of the geographic system a WKT2 text is based on (`BASEGEOGCRS`), or is
+  ## itself (`GEOGCRS`, `GEODCRS`); 0 when the text names none.
+  result = 0
+  var at = wkt.find("BASEGEOGCRS[")
+  if at < 0:
+    for key in ["GEOGCRS[", "GEODCRS["]:
+      if wkt.startsWith(key): at = 0
+  if at >= 0:
+    var depth = 0
+    var quoted = false
+    var i = at
+    while i < wkt.len:
+      let c = wkt[i]
+      if quoted:
+        if c == '"': quoted = false
+      elif c == '"': quoted = true
+      elif c == '[': inc depth
+      elif c == ']':
+        dec depth
+        if depth <= 0: break
+      elif depth == 1 and wkt.continuesWith("ID[\"EPSG\",", i):
+        var j = i + 10
+        var n = 0
+        while j < wkt.len and wkt[j] in Digits and n <= 100_000_000:
+          n = n * 10 + ord(wkt[j]) - ord('0')
+          inc j
+        if n in 1 .. 100_000_000: result = n
+      inc i
+
+proc targetDatumIsSame(target: CrsDef; headEpsg: int): bool =
+  ## Whether the datum the headers name is the target's (their geographic codes).
+  var wkt = target.wkt
+  if wkt.len == 0:
+    try: wkt = crsWkt(target)
+    except CoordError: discard
+  headEpsg != 0 and headEpsg == baseGeographicCode(wkt)
 
 proc newPlacing*(fp: FilePlace): Placing =
   ## Raises `CoordError` when the library cannot make the transform (or the build has
@@ -253,6 +294,9 @@ proc newPlacing*(fp: FilePlace): Placing =
     src = SourceCrs(def: fp.target.get, origin: coAssumed)
     assumed = true
   result.report.assumed = assumed
+  if assumed and fp.headDatum.len > 0:
+    result.report.headerDatum = fp.headDatum
+    result.report.datumSame = targetDatumIsSame(fp.target.get, fp.headDatumEpsg)
   result.report.sourceFromHeader = src.origin == coHeader
   if fp.target.isNone:
     result.mode = pmNone

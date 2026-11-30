@@ -30,12 +30,27 @@
 ## found no receiver; with a P1 line name read as a number only
 ## (`parseFloat`, as before), `textLineNames` found @[nan, nan, nan], not 4960.
 ##
+## Placing into the map's system (`placedSurveys`, with the coordinate library): a SEG P1
+## file of latitude and longitude loaded with a system set is placed within 1 mm of what
+## `core/coords` gives for the same angles (two points of known grid values among them);
+## a file with no datum is refused in words that say to choose its system; with no system
+## set, or the same one, the points stay as the file gives them and the layer says so; the
+## system chosen for the file wins over its header's; points with no angles or with
+## impossible ones are counted and left off the map, none at (0, 0).
+## Not seen to fail is the build with no library (`-d:noCoords`): it only has to compile.
+##
+## Seen to fail (placing): with the header's datum put before the user's choice, "choice
+## wins" found the header's system; with the target left out of the file's place, "placed"
+## found the points as the file gives them; with the refusal taken out, "no datum" found a
+## layer.
+##
 ## Runs alone: it measures the time the land survey takes to load, and
 ## bounds the frame that takes in an opened file (20 ms).
 
-import std/[monotimes, os, strutils, times]
+import std/[algorithm, math, monotimes, options, os, strutils, times]
 import parseSEG
-import viewSEG/core/[filejobs, state, surveyjobs]
+import viewSEG/core/[coords, coordreport, crsdef, filejobs, surveyjobs]
+import viewSEG/core/state {.all.}
 import viewSEG/view/filetable
 import privatefiles
 import utils/[fixtures, owntime, waiting]
@@ -76,7 +91,368 @@ func bytesOf(s: string): seq[byte] =
   result = newSeq[byte](s.len)
   for i, c in s: result[i] = byte(c)
 
+when HaveCoords:
+  type Angles = tuple[lon, lat: float]
+
+  proc writeAngles(path: string; header: seq[string]; points: openArray[Angles]) =
+    ## A SEG P1 file of latitude and longitude only (no grid coordinates), line "1".
+    var lf = PLogicalFile(format: pfP1, header: header)
+    for i, a in points:
+      var r = initP1Record()
+      (r.lineName, r.pointName, r.point) = ("1", $(i + 1), float(i + 1))
+      (r.longitude, r.latitude) = a
+      lf.records.add r
+    let log = writeP1(P1File(files: @[lf]), path)
+    doAssert log.len == 0, $log
+
+  func datumLine(datum: string): string =
+    alignLeft("H1500", 32) & datum
+
+  proc onWorker(body: proc () {.nimcall.}) =
+    var th: Thread[proc () {.nimcall.}]
+    createThread(th, proc (b: proc () {.nimcall.}) {.thread.} =
+      {.cast(gcsafe).}:
+        b(), body)
+    joinThread(th)
+
+  proc setSystem(st: var AppState; code: string) =
+    st.apply Command(kind: ckProjectCrs, crsCode: code)
+    doAssert st.settle(st.mapCrs.isSome and st.mapCrs.get.code == code), st.log.lastLines
+
+  proc xys(l: SurveyLayer): seq[(float, float)] =
+    ## The points of the layer's sources, by x.
+    for i in 0 ..< l.points[prSource].index.len:
+      result.add (l.points[prSource].index.x(i), l.points[prSource].index.y(i))
+    result.sort
+
+  var Expected: seq[(float, float)] ## what the worker computed independently
+
+  const
+    Origin: Angles = (-99.0, 27.0 + 50.0 / 60.0) ## Texas South Central (NAD27)'s origin
+    Other: Angles = (-96.0, 28.5)
+
+  proc placedSurveys() =
+    withFixtures fx:
+      let nad27 = fx.dir / "nad27.p1"
+      writeAngles(nad27, @["H SEG P1 test", datumLine("NAD27")],
+        [Origin, Other, (NaN, NaN), (-98.0, 95.0)])
+      let bare = fx.dir / "bare.p1"
+      writeAngles(bare, @["H SEG P1 test"], [Origin])
+      let nad83 = fx.dir / "nad83.p1"
+      writeAngles(nad83, @["H SEG P1 test", datumLine("NAD83")], [Origin, Other])
+
+      block placed:
+        var st = initAppState()
+        st.setSystem "EPSG:32040"
+        st.load nad27
+        doAssert st.settle(st.survey.findFile(nad27) >= 0 and st.idle()), st.log.lastLines
+        let l = st.fileLayer(nad27)
+        # values computed independently through core/coords, from the angles as read
+        onWorker proc () {.nimcall.} =
+          var p = newPlacer(CrsDef(code: "EPSG:4267"), CrsDef(code: "EPSG:32040"))
+          var xs = @[Origin.lon, Other.lon]
+          var ys = @[Origin.lat, Other.lat]
+          p.place(xs, ys, proc (i: int): string = $i)
+          discard p.finish()
+          {.cast(gcsafe).}:
+            Expected = @[(xs[0], ys[0]), (xs[1], ys[1])]
+        var expected = Expected
+        expected.sort
+        let got = l.xys
+        doAssert got.len == 2, $got
+        for i in 0 ..< 2:
+          doAssert abs(got[i][0] - expected[i][0]) < 1e-3 and
+            abs(got[i][1] - expected[i][1]) < 1e-3, $got & " against " & $expected
+        # and the known values: the origin is the false easting and northing (US feet), and
+        # a second point is as the projection's published grid has it
+        doAssert abs(got[0][0] - 2_000_000.0) < 0.01 and abs(got[0][1]) < 0.01, $got
+        doAssert abs(got[1][0] - 2_963_503.91) < 0.05 and abs(got[1][1] - 254_759.80) < 0.05, $got
+        # a latitude of 95 degrees cannot be placed: counted, said by station, left off the
+        # map, not at (0, 0); a record with no angles is counted too
+        doAssert l.counts[prSource].given == 3 and l.counts[prSource].placed == 2 and
+          l.counts[prSource].missing == 1 and l.counts[prSource].zero == 0,
+          $l.counts[prSource]
+        doAssert l.placed.points == 3 and l.placed.withoutCoordinates == 1 and
+          l.placed.failed == 1, $l.placed
+        doAssert l.placed.sourceFromHeader and l.placed.source.id == "EPSG:4267" and
+          l.placed.target.id == "EPSG:32040", $l.placed
+        doAssert st.log.has("coordinates transformed from") and st.log.said("EPSG:4267") and
+          st.log.said("EPSG:32040"), st.log.lastLines
+        doAssert st.log.said("left off the map"), st.log.lastLines
+        st.shutdown()
+
+      block noDatum:
+        var st = initAppState()
+        st.setSystem "EPSG:32040"
+        st.load bare
+        doAssert st.settle(st.idle()), st.log.lastLines
+        doAssert st.survey.findFile(bare) < 0, "a layer was made for a file with no datum"
+        doAssert st.log.said("headers name no datum") and
+          st.log.said("choose the file's coordinate system"), st.log.lastLines
+        # with no system to place into, the same file loads and is drawn in degrees
+        var plain = initAppState()
+        plain.load bare
+        doAssert plain.settle(plain.survey.findFile(bare) >= 0 and plain.idle()),
+          plain.log.lastLines
+        doAssert plain.fileLayer(bare).placed.noTarget
+        doAssert plain.fileLayer(bare).xys == @[(Origin.lon, Origin.lat)]
+        plain.shutdown()
+        # the choice of the file's system is what lets it load
+        st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: bare, code: "EPSG:4267",
+          byHand: true))
+        var chosen = CrsDef()
+        doAssert st.settle(st.crsChoices.chosenFor(bare, chosen)), st.log.lastLines
+        st.load bare
+        doAssert st.settle(st.survey.findFile(bare) >= 0 and st.idle()), st.log.lastLines
+        doAssert st.fileLayer(bare).placed.source.id == "EPSG:4267" and
+          not st.fileLayer(bare).placed.sourceFromHeader
+        st.shutdown()
+
+      block throughOpen:
+        # ckOpen places a survey file as loading it does, and refuses a no-datum file alike
+        var st = initAppState()
+        st.setSystem "EPSG:32040"
+        st.apply Command(kind: ckOpen, paths: @[nad27])
+        doAssert st.settle(st.survey.findFile(nad27) >= 0 and st.idle()), st.log.lastLines
+        let got = st.fileLayer(nad27).xys
+        doAssert got.len == 2, $got
+        doAssert abs(got[0][0] - 2_000_000.0) < 0.01 and abs(got[0][1]) < 0.01, $got
+        doAssert abs(got[1][0] - 2_963_503.91) < 0.05 and abs(got[1][1] - 254_759.80) < 0.05,
+          $got
+        doAssert st.fileLayer(nad27).placed.target.id == "EPSG:32040"
+        doAssert not st.log.said("has no coordinate system") and
+          not st.log.said("no coordinate system"), st.log.lastLines
+        st.apply Command(kind: ckOpen, paths: @[bare])
+        doAssert st.settle(st.idle()), st.log.lastLines
+        doAssert st.survey.findFile(bare) < 0
+        doAssert st.log.said("headers name no datum: choose the file's coordinate system"),
+          st.log.lastLines
+        st.shutdown()
+
+      block staleChoice:
+        # a file that is LISTED is "loaded already" unless it was placed as it would be now
+        let dir = fx.dir / "listed"
+        createDir(dir)
+        let listed = dir / "nad83.p1"
+        writeAngles(listed, @["H SEG P1 test", datumLine("NAD83")], [Origin])
+        var st = initAppState()
+        st.setSystem "EPSG:32040"
+        st.apply Command(kind: ckBrowse, paths: @[dir])
+        doAssert st.settle(not st.fileList.scanning and st.fileList.entries.len == 1)
+        st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: listed,
+          code: "EPSG:4267", byHand: true))
+        var chosen = CrsDef()
+        doAssert st.settle(st.crsChoices.chosenFor(listed, chosen)), st.log.lastLines
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: listed)
+        doAssert st.settle(st.survey.findFile(listed) >= 0 and st.idle()), st.log.lastLines
+        doAssert st.fileLayer(listed).placed.source.id == "EPSG:4267"
+        st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: listed, byHand: false))
+        doAssert st.settle(not st.crsChoices.chosenFor(listed, chosen)), st.log.lastLines
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: listed)
+        doAssert st.settle(st.fileLayer(listed).placed.sourceFromHeader and st.idle()),
+          st.log.lastLines
+        doAssert st.fileLayer(listed).placed.source.id == "EPSG:4269"
+        doAssert not st.log.said("nad83.p1 is loaded already"), st.log.lastLines
+        st.shutdown()
+
+      block showUnlisted:
+        # a file shown by an absolute path that the file list does not hold is placed too
+        var st = initAppState()
+        st.setSystem "EPSG:32040"
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: nad27)
+        doAssert st.settle(st.survey.findFile(nad27) >= 0 and st.idle()), st.log.lastLines
+        let got = st.fileLayer(nad27).xys
+        doAssert st.fileLayer(nad27).placed.target.id == "EPSG:32040" and got.len == 2 and
+          abs(got[0][0] - 2_000_000.0) < 0.01, $got
+        st.shutdown()
+
+      block noProjectSystem:
+        var st = initAppState()
+        st.load nad27
+        doAssert st.settle(st.survey.findFile(nad27) >= 0 and st.idle()), st.log.lastLines
+        let l = st.fileLayer(nad27)
+        doAssert l.placed.noTarget and not l.placed.sameSystem, $l.placed
+        let got = l.xys
+        # as the file gives them, in degrees (the impossible latitude too: nothing judges it)
+        doAssert got.len == 3 and abs(got[0][0] - Origin.lon) < 1e-6 and
+          abs(got[0][1] - Origin.lat) < 1e-6, $got
+        doAssert abs(got[2][0] - Other.lon) < 1e-6 and abs(got[2][1] - Other.lat) < 1e-6, $got
+        st.shutdown()
+
+      block sameSystem:
+        var st = initAppState()
+        st.setSystem "EPSG:4267"
+        st.load nad27
+        doAssert st.settle(st.survey.findFile(nad27) >= 0 and st.idle()), st.log.lastLines
+        let l = st.fileLayer(nad27)
+        doAssert l.placed.sameSystem and not l.placed.noTarget, $l.placed
+        let got = l.xys
+        doAssert got.len == 3 and abs(got[0][0] - Origin.lon) < 1e-6 and
+          abs(got[0][1] - Origin.lat) < 1e-6, $got
+        doAssert st.log.said("no transform"), st.log.lastLines
+        st.shutdown()
+
+      block choiceWins:
+        var st = initAppState()
+        st.setSystem "EPSG:32040"
+        st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: nad83, code: "EPSG:4267",
+          byHand: true))
+        var chosen = CrsDef()
+        doAssert st.settle(st.crsChoices.chosenFor(nad83, chosen)), st.log.lastLines
+        st.load nad83
+        doAssert st.settle(st.survey.findFile(nad83) >= 0 and st.idle()), st.log.lastLines
+        let l = st.fileLayer(nad83)
+        doAssert l.placed.source.id == "EPSG:4267" and not l.placed.sourceFromHeader, $l.placed
+        let got = l.xys
+        doAssert abs(got[0][0] - 2_000_000.0) < 0.01 and abs(got[0][1]) < 0.01, $got
+        # taken back, the header's NAD83 decides, and the same file loaded again is placed anew
+        st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: nad83, byHand: false))
+        doAssert st.settle(not st.crsChoices.chosenFor(nad83, chosen)), st.log.lastLines
+        st.load nad83
+        doAssert st.settle(st.fileLayer(nad83).placed.sourceFromHeader and st.idle()),
+          st.log.lastLines
+        doAssert st.fileLayer(nad83).placed.source.id == "EPSG:4269", $st.fileLayer(nad83).placed
+        st.shutdown()
+
+when HaveCoords:
+  proc writeSpsFile(path: string; headers: openArray[(string, string, string)];
+      points: openArray[(float, float)]) =
+    ## An SPS receiver file: `headers` are (code, description, data), the points line 1.
+    var f = SpsFile()
+    for (code, description, data) in headers:
+      f.headers.add SpsHeader(code: code, description: description, data: data)
+    for k, (x, y) in points:
+      f.points.add SpsPoint(kind: pkReceiver, line: 1, point: 101 + float(k), index: 1,
+        code: "G1", easting: x, northing: y, elevation: 0, dayOfYear: -1, hour: -1,
+        minute: -1, second: -1)
+    let log = writeSps(f, path)
+    doAssert log.len == 0, $log
+
+  proc receivers(l: SurveyLayer): seq[(float, float)] =
+    for i in 0 ..< l.points[prReceiver].index.len:
+      result.add (l.points[prReceiver].index.x(i), l.points[prReceiver].index.y(i))
+    result.sort
+
+  proc placedUnits() =
+    withFixtures fx:
+      # the points of a feet file placed into metres are in metres: the map's unit is metres
+      let feet = fx.dir / "feet.r"
+      writeSpsFile(feet, [("00", "SPS format version num.", "SPS 2.1;"),
+        ("20", "Description of grid units", "US survey feet;"),
+        ("201", "Factor to metres", "0.3048006096;")],
+        [(1_968_500.0, 13_123_333.333), (1_969_500.0, 13_123_333.333)])
+      var st = initAppState()
+      st.setSystem "EPSG:32614"
+      st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: feet, code: "EPSG:2278",
+        byHand: true))
+      var chosen = CrsDef()
+      doAssert st.settle(st.crsChoices.chosenFor(feet, chosen)), st.log.lastLines
+      st.load feet
+      doAssert st.settle(st.survey.findFile(feet) >= 0 and st.idle()), st.log.lastLines
+      let got = st.fileLayer(feet).receivers
+      doAssert got.len == 2 and abs(got[0][0] - 500_000.0) < 10 and
+        abs(got[1][0] - got[0][0] - 304.6) < 0.3, $got
+      doAssert st.fileLayer(feet).layerUnit == suMetres
+      doAssert st.surveyLengthUnit == suMetres, $st.surveyLengthUnit
+      doAssert st.unitSources[^1] == ("feet.r", suMetres), $st.unitSources
+      doAssert st.unitsDisagree == "", st.unitsDisagree
+      doAssert not st.log.said("disagree") and not st.log.said("headers say"),
+        st.log.lastLines
+      st.shutdown()
+      # a file of degrees placed into a projected system is in metres too
+      let deg = fx.dir / "deg.r"
+      writeSpsFile(deg, [("00", "SPS format version num.", "SPS 2.1;"),
+        ("12", "Geodetic datum spheroid", "WGS 84;"),
+        ("20", "Description of grid units", "degrees;")],
+        [(-99.0, 27.5), (-98.99, 27.5)])
+      var sd = initAppState()
+      sd.setSystem "EPSG:32614"
+      sd.load deg
+      doAssert sd.settle(sd.survey.findFile(deg) >= 0 and sd.idle()), sd.log.lastLines
+      let gd = sd.fileLayer(deg).receivers
+      doAssert gd.len == 2 and abs(gd[0][0] - 500_000.0) < 1.0, $gd
+      doAssert sd.fileLayer(deg).layerUnit == suMetres and sd.surveyLengthUnit == suMetres
+      doAssert sd.unitsDisagree == "", sd.unitsDisagree
+      sd.shutdown()
+
+  proc namedDatum() =
+    withFixtures fx:
+      proc spsNamed(name, datum: string): string =
+        result = fx.dir / name
+        writeSpsFile(result, [("00", "SPS format version num.", "SPS 2.1;"),
+          ("12", "Geodetic datum spheroid", datum & ";"),
+          ("20", "Description of grid units", "metres;")],
+          [(500_000.0, 3_000_000.0), (500_100.0, 3_000_000.0)])
+      # NAD27 named, the project in WGS 84 / UTM 14N: said as a warning, nothing converted
+      let nad27 = spsNamed("nad27.r", "NAD27")
+      var st = initAppState()
+      st.setSystem "EPSG:32614"
+      st.load nad27
+      doAssert st.settle(st.survey.findFile(nad27) >= 0 and st.idle()), st.log.lastLines
+      doAssert st.fileLayer(nad27).receivers == @[(500_000.0, 3_000_000.0),
+        (500_100.0, 3_000_000.0)]
+      var warned = false
+      for e in st.log:
+        if e.severity == sevWarning and "nad27.r's headers name NAD27" in e.text and
+            "WGS 84 / UTM zone 14N" in e.text and "not converted" in e.text and
+            "choose the file's coordinate system" in e.text: warned = true
+      doAssert warned, st.log.lastLines
+      doAssert not st.log.said("name no coordinate system"), st.log.lastLines
+      st.shutdown()
+      # a spelling with the year in full is the same datum: said, not warned
+      let long = spsNamed("long.r", "WGS 1984")
+      var wgs = initAppState()
+      wgs.setSystem "EPSG:32614"
+      wgs.load long
+      doAssert wgs.settle(wgs.survey.findFile(long) >= 0 and wgs.idle()), wgs.log.lastLines
+      doAssert wgs.log.said("headers name WGS 1984, the datum of")
+      for e in wgs.log:
+        doAssert e.severity != sevWarning or "not converted" notin e.text, wgs.log.lastLines
+      # and a file of angles whose header says it is not refused for naming no datum
+      let angles = fx.dir / "wgs1984.p1"
+      writeAngles(angles, @["H SEG P1 test", datumLine("WGS 1984")], [Origin])
+      wgs.load angles
+      doAssert wgs.settle(wgs.survey.findFile(angles) >= 0 and wgs.idle()), wgs.log.lastLines
+      doAssert wgs.fileLayer(angles).placed.source.id == "EPSG:4326"
+      wgs.shutdown()
+      # the same datum as the project's: no warning
+      let nad83 = spsNamed("nad83.r", "NAD83")
+      var same = initAppState()
+      same.setSystem "EPSG:26914"
+      same.load nad83
+      doAssert same.settle(same.survey.findFile(nad83) >= 0 and same.idle()),
+        same.log.lastLines
+      doAssert same.fileLayer(nad83).placed.datumSame, $same.fileLayer(nad83).placed
+      doAssert same.log.said("headers name NAD83, the datum of")
+      for e in same.log:
+        doAssert e.severity != sevWarning or "not converted" notin e.text, same.log.lastLines
+      same.shutdown()
+
+proc mapLoadWords() =
+  # a map load never speaks of an import
+  var r = CoordReport(failure: "the library failed", source: CrsLabel(id: "EPSG:4267"),
+    target: CrsLabel(id: "EPSG:2278"))
+  for (_, text) in coordWords(r, "a.sps", mapLoad = true):
+    doAssert "import" notin text.toLowerAscii and "not loaded" in text, text
+  doAssert "not imported" in coordWords(r, "a.sps")[0][1]
+  r = CoordReport(points: 30, failed: 30, operations: @["an operation"],
+    source: CrsLabel(id: "EPSG:4267"), target: CrsLabel(id: "EPSG:2278"),
+    better: @[BetterWay(grids: @[MissingGrid(name: "g.tif", url: "https://example.org/g.tif")])],
+    betterLeftOut: 2)
+  for i in 1 .. 30: r.failedStations.add "L/" & $i
+  let words = coordWords(r, "a.sps", mapLoad = true)
+  doAssert words.len >= 3
+  for (_, text) in words:
+    doAssert "import" notin text.toLowerAscii, text
+  doAssert "the Messages list names them" in words[^1][1] or
+    "the Messages list names them" in words[^2][1], $words
+
 proc main*() =
+  mapLoadWords()
+  when HaveCoords:
+    placedUnits()
+    namedDatum()
+    placedSurveys()
 
   block kindsOfHeads:
     withFixtures fx:

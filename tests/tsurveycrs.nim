@@ -40,6 +40,14 @@ proc main*() =
       doAssert datumCodeOf(name) == 4269, name
     for name in ["NAD27", "NAD 27", "N.A.D. 27", "North American Datum 1927"]:
       doAssert datumCodeOf(name) == 4267, name
+    for name in ["WGS 1984", "WGS_1984", "D_WGS_1984"]:
+      doAssert datumCodeOf(name) == 4326, name
+    for name in ["NAD 1983", "NAD_1983", "D_North_American_1983"]:
+      doAssert datumCodeOf(name) == 4269, name
+    for name in ["NAD 1927", "D_North_American_1927"]:
+      doAssert datumCodeOf(name) == 4267, name
+    doAssert baseGeographicCode("PROJCRS[\"x\",BASEGEOGCRS[\"y\",ID[\"EPSG\",4269]]]") == 4269
+    doAssert baseGeographicCode("BASEGEOGCRS[\"y\",ID[\"EPSG\",12345678901234567890123456]]") == 0
     doAssert datumCodeOf("ED50") == 4230 and datumCodeOf("ED 50") == 4230
     doAssert datumCodeOf("ETRS89") == 4258 and datumCodeOf("ETRS-89") == 4258
     doAssert datumCodeOf("GDA94") == 4283 and datumCodeOf("GDA 94") == 4283
