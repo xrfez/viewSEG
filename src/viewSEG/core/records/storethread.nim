@@ -94,7 +94,7 @@ import std/[locks, monotimes, options, os, times]
 import ../[inbox, threads, timedwait]
 import ../filesystem
 import ../store/db
-import ./[queries, schema, storeprotocol]
+import ./[queries, schema, storeprotocol, travelopen]
 
 const
   StoreStopWait* = initDuration(seconds = 5)
@@ -152,8 +152,10 @@ type
     state: StoreState
     why: string
     db: Database
-    lastSeq: int64     ## the highest change number this thread knows of
-    lastVersion: int64 ## `data_version` as last read
+    travel: TravelStatus ## a project's records: how they were opened
+    view: string         ## a read-only view file made at the open, removed at the close
+    lastSeq: int64       ## the highest change number this thread knows of
+    lastVersion: int64   ## `data_version` as last read
 
   Turn = enum
     tuInteractive, tuBulk, tuPoll, tuStop
@@ -253,7 +255,7 @@ proc await(w: ptr Waiter; deadline: MonoTime; late: sink Answer): Answer =
 
 proc status(w: Worker; s: Slot) =
   w.d.poster.post Msg(kind: mkRecordsState, recStatus: StoreStatus(store: s.id,
-    path: s.path, kind: s.kind, state: s.state, why: s.why))
+    path: s.path, kind: s.kind, state: s.state, why: s.why, travel: s.travel))
 
 proc answerFor(q: Queued; kind = akOk; why = ""): Answer =
   Answer(store: q.req.store, request: q.id, kind: kind, why: why)
@@ -311,7 +313,48 @@ proc quitting(w: Worker): bool =
   withLock w.d.lock:
     result = w.d.quit
 
+proc dropView(s: var Slot) =
+  ## Closes the connection and removes the read-only view file made for it, if any.
+  if s.view.len > 0:
+    if s.db.isOpen:
+      s.db.close()
+    for side in ["", "-wal", "-shm", "-journal"]:
+      try:
+        fs.removeClosedDb(s.view & side)
+      except CatchableError:
+        discard # a copy of the folder's: the next open of this project makes its own
+    s.view = ""
+
+proc openProjectStore(w: var Worker; q: Queued) =
+  ## A project's records, opened by the decision table (`travelopen`).
+  var s = Slot(id: q.req.store, path: q.req.path, kind: q.req.storeKind, state: ssOpening)
+  w.status(s)
+  var opened = openProject(q.req.travel.get, storeBusyMs)
+  s.path = opened.path
+  s.state = opened.state
+  s.why = opened.why
+  s.travel = opened.travel
+  s.view = opened.view
+  s.db = move opened.db
+  if s.state in {ssReady, ssReadOnly}:
+    try:
+      s.lastVersion = s.db.dataVersion
+      s.lastSeq = s.db.currentSeq
+    except CatchableError as e:
+      s.db.close()
+      s.state = ssUnavailable
+      s.why = e.msg
+  w.status(s)
+  let at = w.find(s.id)
+  if at >= 0:
+    dropView(w.slots[at]) # (the older open's view goes with it)
+    w.slots.delete at
+  w.slots.add move(s)
+
 proc openStore(w: var Worker; q: Queued) =
+  if q.req.travel.isSome:
+    w.openProjectStore(q)
+    return
   var s = Slot(id: q.req.store, path: q.req.path, kind: q.req.storeKind, state: ssOpening)
   w.status(s)
   let isNew = try: not fs.fileExists(s.path) or fs.getFileSize(s.path) == 0
@@ -348,6 +391,7 @@ proc openStore(w: var Worker; q: Queued) =
   w.status(s)
   let at = w.find(s.id)
   if at >= 0:
+    dropView(w.slots[at]) # (the older open's view goes with it)
     w.slots.delete at # the id was used twice: the newer open replaces the older
   w.slots.add move(s)
 
@@ -358,6 +402,7 @@ proc closeStore(w: var Worker; q: var Queued) =
   else:
     let closed = Slot(id: w.slots[i].id, path: w.slots[i].path, kind: w.slots[i].kind,
       state: ssClosed)
+    dropView(w.slots[i])
     w.slots.delete i # closes the connection: no statement is alive on it
     w.status(closed)
     w.d.reply(q, q.answerFor())
@@ -662,6 +707,8 @@ proc run(d: ptr StoreObj) {.thread.} =
     of tuPoll: discard
     if getMonoTime() >= w.nextPoll and turn != tuStop:
       w.poll()
+  for s in w.slots.mitems:
+    dropView(s)
   reset w.slots # the connections close here, before the thread says it has ended
   clearCycleRoots()
   withLock d.lock:
@@ -777,6 +824,19 @@ proc openStore*(x: StoreThread; path: string; kind: StoreKind; mode = dmReadWrit
     inc x.p.nextStore
     result = StoreId(x.p.nextStore)
     if push(x.p, openRequest(result, path, kind, mode), nil) == NoRequest:
+      result = NoStore
+
+proc openProject*(x: StoreThread; spec: TravelSpec): StoreId =
+  ## Starts opening a project's records by the decision table (`travelopen`) and names the
+  ## database at once, as `openStore` does. The state, with how the records were opened
+  ## (`StoreStatus.travel`), comes through the inbox; a project whose records live for the
+  ## session only is `ssUnavailable` with the words in `why`. `NoStore` once stopped.
+  if x.p == nil:
+    return NoStore
+  withLock x.p.lock:
+    inc x.p.nextStore
+    result = StoreId(x.p.nextStore)
+    if push(x.p, openProjectRequest(result, spec), nil) == NoRequest:
       result = NoStore
 
 proc closeStore*(x: StoreThread; store: StoreId): RequestId =

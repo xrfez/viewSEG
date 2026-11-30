@@ -10,11 +10,13 @@
 ## - linkSameKey: a folder reached by a link, already resolved by the caller, is one key;
 ## - distinctKeys: 100000 random folders and ids never share a key;
 ## - hostileIds: any id text gives a key and names that are safe on Linux and Windows;
-## - names: the file names and the working folder.
+## - names: the file names and the working folder;
+## - civilTimes: the aside name made from seconds agrees with the one made from a `DateTime`.
 ##
 ## Seen to fail: with the offset basis of the hash changed by one, `fixedValues` fails; with
 ## the lower-casing taken out of `canonicalFolder`, `windowsFolders` fails; with the hostile
-## id used as it is, `hostileIds` names the id.
+## id used as it is, `hostileIds` names the id; with the month taken from the day count off
+## by one in the March rule, `civilTimes` names the second.
 
 import std/[algorithm, os, random, strutils, times]
 import viewSEG/core/records/travelnames
@@ -147,6 +149,23 @@ proc main*() =
         viewName(0), asideName(at)]:
       doAssert safeName(name)
       doAssert name.endsWith(".vsdb")
+
+  block civilTimes:
+    # the calendar by arithmetic agrees with the standard library's, across leap days, the
+    # century rules and the ends of days
+    var r = initRand(7)
+    var stamps = @[0'i64, 1, 86_399, 86_400, 951_782_400, 951_868_799, 4_107_542_400,
+      1_763_200_961, 253_402_300_799, 68_256_000, 1_709_164_800]
+    for _ in 0 ..< 20000:
+      stamps.add r.rand(0'i64 .. 253_402_300_799'i64)
+    for t in stamps:
+      let c = civilTime(t)
+      let d = fromUnix(t).utc
+      doAssert c == (year: d.year, month: ord(d.month), day: d.monthday, hour: d.hour,
+        minute: d.minute, second: d.second), $t
+      doAssert asideNameAt(t) == asideName(d), $t
+    doAssert civilTime(-1) == (year: 1969, month: 12, day: 31, hour: 23, minute: 59,
+      second: 59)
 
 when isMainModule:
   main()

@@ -27,12 +27,54 @@
 ## with the poll keeping its last change number when no content changed, "an own write
 ## was reported as foreign".
 ##
+## A project's records opened through the thread (`openProject`, by the decision tables of
+## `traveldecide`), with real files in temporary folders: every row of the writable table and
+## of the read-only table (the outcome, which files exist afterwards, the working copy's meta
+## and content, the words, the status the write-back will read); a project with no id and
+## one with no key folder touch nothing; a read-only project makes nothing and removes only
+## its own fetched copy, and its view is gone at the close; an older-version folder copy is
+## held, not renamed; a working copy with unreadable meta (or another project's) is set aside
+## whole; stale fetched copies and snapshots go and set-aside files stay; a failed write
+## (the file-system hook, one or two in a row) at every step of the new, take, set-aside and
+## unreadable-meta paths leaves the old state, the new one, or the one between with the
+## records whole and set aside.
+##
+## A run that dies (a child process ended at each file-system call of an open) leaves the
+## records whole and in a state the next open understands, for a take, rows 11 and 13 and an
+## unreadable working copy: the next open's row is the take's own or "in step with the folder's
+## copy", every set-aside file is named in its words with `offerImport` set (unless the dead
+## run had told of it), and the open after says nothing more. Also: a fetched copy of another
+## run is swept only when old; a read-only open with no key folder makes nothing; a leftover
+## journal or write-ahead log with no working copy is told in plain words; a store replaced by
+## a newer open drops its view; a working copy that cannot be opened after the take names the
+## aside.
+##
+## Seen to fail for travel (the code edited, the test run, the edit undone): without the
+## project id written into the working meta, "carries the project's id"; with set-aside files
+## swept as stale, "the aside is named"; a read-only open sweeping the key folder, the view
+## row; a failed set-aside ignored, "st.state == ssReady or kind == cBad" (the fetched copy
+## taken over the working copy); an unreadable meta not noticed, row 2 after the aside; the
+## words of the rename said before it is made, "no word of a rename"; the pending copy not
+## confirmed, the base after row 10; the view not removed at the close, "the view is
+## removed"; no guard for a missing key folder, "an id with no key folder"; the taken copy's
+## id not made the base, row 2's base; no note in the aside, "says when and why"; the hold
+## mapped to a normal write-back, row 14; with the working meta written after the rename
+## instead of before it, the dying runs' next open ("third:"); with the announcement of
+## asides left out, "the aside is announced"; with the age test of fetched copies left out,
+## the stale files; with the put-back left out, "put back when the take fails"; with the
+## leftover words left out, "A leftover"; with the key-folder guard left out, "There are no
+## records to show"; with the view not dropped on replacement, "the replaced open's view is
+## gone"; with the aside not named when the reopen fails, the reopen block. The suffix test
+## of the sweep is not covered: the file system refuses other names itself.
+##
 ## Runs alone: it times things (a poll within 2 s, deadlines of tens of milliseconds).
 
-import std/[atomics, monotimes, options, os, strutils, times]
+import std/[algorithm, atomics, monotimes, options, os, strutils, times]
 import viewSEG/core/[inbox, treatas]
 import viewSEG/core/store/db
-import viewSEG/core/records/[queries, schema, storeprotocol, storethread]
+import viewSEG/core/[filesystem]
+import viewSEG/core/records/[queries, schema, storeprotocol, storethread, traveldecide,
+  travelnames, travelopen, travelstore]
 import utils/waiting
 
 const Now = 1_763_200_961_123_456_789'i64
@@ -120,6 +162,826 @@ proc askOnStoreThread(th: ptr StoreThread) {.thread.} =
     discard th[].ask(lookupRequest(StoreId(1), @[]), 100)
   except AssertionDefect:
     refused.store 1
+
+
+# ----------------------------------------------------- a project's records ---
+
+const
+  Pid = "0123456789abcdef0123456789abcdef"
+  Other = "fedcba9876543210fedcba9876543210"
+  BaseCopy = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  Stamp = "4096 1763200961"
+
+type
+  Fx = object
+    ## One scenario's folders: the project folder, the key folder of the working copies and
+    ## a scratch folder for making copies.
+    root, key, folder, scratch: string
+
+  FCopy = object
+    ## A copy made for the project folder.
+    copyId: string
+    generation: int64
+
+var fxCount = 0
+
+proc scenario(dir, name: string): Fx =
+  inc fxCount
+  result.root = dir / (name & $fxCount)
+  result.key = result.root / "key"
+  result.folder = result.root / "project"
+  result.scratch = result.root / "scratch"
+  createDir(result.folder)
+  createDir(result.scratch)
+
+proc work(fx: Fx): string =
+  fx.key / WorkingName
+
+proc folderFile(fx: Fx): string =
+  fx.folder / FolderCopyName
+
+proc names(dir: string): seq[string] =
+  ## The file names in `dir`, sorted; none when it is not there. The `-wal` and `-shm` files a
+  ## read-only look at a database makes are left out.
+  if dirExists(dir):
+    for k, p in walkDir(dir):
+      let n = p.extractFilename
+      if not (n.endsWith("-wal") or n.endsWith("-shm")):
+        result.add n
+    result.sort
+
+proc asides(fx: Fx): seq[string] =
+  for n in fx.key.names:
+    if n.startsWith("aside-"): result.add n
+
+proc scalarText(path, sql: string): string =
+  var c = open(path, RecordsAppId, Migrations, dmReadOnly)
+  try:
+    let st = c.prepare(sql)
+    result = if st.step(): st.columnText(0) else: ""
+  finally:
+    c.close()
+
+proc contents(path: string): string =
+  ## The sizes of the contents a database holds, sorted and joined; "none" for no file.
+  if fileExists(path):
+    scalarText(path, "SELECT coalesce(group_concat(size), '') FROM " &
+      "(SELECT size FROM content ORDER BY size)")
+  else:
+    "none"
+
+proc metaOf(path: string): TravelMeta =
+  var c = open(path, RecordsAppId, Migrations, dmReadOnly)
+  try:
+    result = c.readTravelMeta
+  finally:
+    c.close()
+
+proc seqOf(path: string): int64 =
+  var c = open(path, RecordsAppId, Migrations, dmReadOnly)
+  try:
+    result = c.currentSeq
+  finally:
+    c.close()
+
+proc makeLocal(fx: Fx; tag: int; changeSeq, writtenSeq: int64; baseCopy = ""; baseGen = 0'i64;
+    pendingCopy = ""; pendingSeq = 0'i64; id = Pid) =
+  ## The working copy: one content of size `tag`, the counts and the base as given.
+  createDir(fx.key)
+  var c = open(fx.work, RecordsAppId, Migrations)
+  try:
+    c.exec "INSERT INTO content(size, quick, first_seen, last_seen, changed_seq) VALUES(" &
+      $tag & ", 1, 1, 1, " & $changeSeq & ")"
+    c.exec "UPDATE meta SET int = " & $changeSeq & " WHERE key = 'changeSeq'"
+    c.writeTravelMeta(TravelMeta(projectId: id, baseCopyId: baseCopy, baseGeneration: baseGen,
+      baseStamp: "old", writtenSeq: writtenSeq, pendingCopyId: pendingCopy,
+      pendingSeq: pendingSeq, projectFolder: "/old", projectName: "old"))
+  finally:
+    c.close()
+
+proc makeFolder(fx: Fx; tag: int; baseGen = 0'i64): FCopy =
+  ## A copy in the project folder holding one content of size `tag`, generation baseGen + 1.
+  let w = fx.scratch / "w.vsdb"
+  let o = fx.scratch / "o.vsdb"
+  removeFile w
+  removeFile o
+  var c = open(w, RecordsAppId, Migrations)
+  try:
+    c.exec "INSERT INTO content(size, quick, first_seen, last_seen, changed_seq) VALUES(" &
+      $tag & ", 1, 1, 1, 3)"
+    c.exec "UPDATE meta SET int = 3 WHERE key = 'changeSeq'"
+    c.writeTravelMeta(TravelMeta(projectId: Pid, baseGeneration: baseGen))
+    let m = c.makeFolderCopy(o, TravelMeta(projectId: Pid, baseGeneration: baseGen,
+      writtenBy: "host user"))
+    result = FCopy(copyId: m.copyId, generation: m.generation)
+  finally:
+    c.close()
+  removeFile fx.folderFile
+  moveFile(o, fx.folderFile)
+
+proc patchVersion(path: string; version: int) =
+  ## Puts `version` in the file's schema version field (a header edit by hand).
+  var f: File
+  doAssert open(f, path, fmReadWriteExisting)
+  f.setFilePos(60)
+  f.write "\0\0\0" & char(version)
+  f.close()
+
+proc garbage(fx: Fx) =
+  writeFile(fx.folderFile, "this is not a database at all, nor a copy of one\n")
+
+proc tweakLocal(fx: Fx; sql: string) =
+  var c = open(fx.work, RecordsAppId, Migrations)
+  try:
+    c.exec sql
+  finally:
+    c.close()
+
+proc spec(fx: Fx; fetch: bool; writable = true; id = Pid; fetchError = ""): TravelSpec =
+  ## The request for the scenario; `fetch` copies the project folder's file into the key
+  ## folder as the open job would.
+  var incoming = ""
+  if fetch:
+    createDir(fx.key)
+    incoming = fx.key / incomingName(getCurrentProcessId())
+    copyFile(fx.folderFile, incoming)
+  TravelSpec(keyFolder: fx.key, incoming: incoming, incomingStamp: Stamp, projectId: id,
+    folder: fx.folder, name: "proj", writable: writable, fetchError: fetchError)
+
+proc runOpen(r: var Rig; sp: TravelSpec): StoreStatus =
+  ## Opens the project, takes the state it settles on, and closes it again.
+  let id = r.th.openProject(sp)
+  result = r.mail.stateOf(id, {ssReady, ssReadOnly, ssUnavailable})
+  discard r.th.closeStore(id)
+  discard r.mail.stateOf(id, {ssClosed})
+
+proc folderBytes(fx: Fx): string =
+  if fileExists(fx.folderFile): readFile(fx.folderFile) else: ""
+
+proc said(st: StoreStatus; part: string): bool =
+  part in st.travel.words
+
+var failLo, failHi, failSeen: Atomic[int]
+var failPrefix: string
+
+proc failHook(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+  ## Fails the writes (calls of kind `foWrite`) numbered `failLo`..`failHi` under `failPrefix`.
+  {.cast(gcsafe).}:
+    if op == foWrite and path.startsWith(failPrefix):
+      let n = failSeen.fetchAdd(1) + 1
+      if n >= failLo.load and n <= failHi.load:
+        raise newException(OSError, "injected failure of write " & $n & " at " & path)
+
+proc corruptHook(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+  ## When the folder of `failPrefix` is synced and a working copy stands there, the working
+  ## copy is replaced by junk: the moment after a rename has put it in place.
+  {.cast(gcsafe).}:
+    if op == foWrite and path == failPrefix and fileExists(failPrefix / WorkingName):
+      try:
+        writeFile(failPrefix / WorkingName, "junk, not a database")
+      except IOError:
+        discard
+
+proc travelBlocks(dir: string) =
+  var r = newRig()
+
+  block row1NothingAnywhere:
+    let fx = scenario(dir, "r1")
+    let st = r.runOpen(fx.spec(false))
+    doAssert st.state == ssReady and st.travel.row == 1 and st.travel.outcome == ooNewEmpty
+    doAssert st.travel.words == "" and st.travel.severity == svNone
+    doAssert st.travel.writeBack == wbNormal
+    doAssert fx.key.names == @[WorkingName], $fx.key.names
+    doAssert contents(fx.work) == ""
+    let m = fx.work.metaOf
+    doAssert m.projectId == Pid and m.projectFolder == fx.folder and m.projectName == "proj" and
+      m.lastOpenedAt > 0, "the working copy carries the project's id"
+    doAssert m.baseCopyId == "" and fx.folder.names.len == 0
+
+  block row2FolderBecomesWorking:
+    let fx = scenario(dir, "r2")
+    let f = fx.makeFolder(7)
+    let before = fx.folderBytes
+    let st = r.runOpen(fx.spec(true))
+    doAssert st.state == ssReady and st.travel.row == 2 and st.travel.outcome == ooTakeFolder
+    doAssert st.travel.words == "" and st.travel.writeBack == wbNormal
+    doAssert fx.key.names == @[WorkingName], "the fetched copy was taken: " & $fx.key.names
+    doAssert contents(fx.work) == "7"
+    let m = fx.work.metaOf
+    doAssert m.baseCopyId == f.copyId and m.baseGeneration == f.generation and
+      m.baseStamp == Stamp and m.projectId == Pid and m.writtenSeq == fx.work.seqOf and
+      m.pendingCopyId == "" and m.copyId == "", "the base is the copy taken"
+    doAssert fx.folderBytes == before, "the project folder's file is as it was"
+
+  block row3FetchFailed:
+    let fx = scenario(dir, "r3")
+    let st = r.runOpen(fx.spec(false, fetchError = "the share went away"))
+    doAssert st.state == ssUnavailable and st.travel.row == 3 and
+      st.travel.outcome == ooSessionOnly and st.travel.severity == svWarning
+    doAssert st.said("share went away") and st.travel.writeBack == wbNever
+    doAssert fx.key.names.len == 0, "nothing was made: " & $fx.key.names
+
+  block row4FolderDamaged:
+    let fx = scenario(dir, "r4")
+    fx.garbage
+    let before = fx.folderBytes
+    let st = r.runOpen(fx.spec(true))
+    doAssert st.state == ssReady and st.travel.row == 4 and
+      st.travel.outcome == ooAsideFolderNewEmpty and st.travel.writeBack == wbBlocked
+    doAssert st.travel.folderAside.startsWith(fx.folder / "damaged-") and
+      st.travel.folderAside.endsWith(".vsdb")
+    doAssert "renamed to " & st.travel.folderAside in st.travel.afterWords
+    doAssert "renamed" notin st.travel.words and st.said("not changed"),
+      "no word of a rename that was not made"
+    doAssert fx.folder.names == @[FolderCopyName] and fx.folderBytes == before,
+      "the project folder is as it was"
+    doAssert fx.key.names == @[WorkingName] and contents(fx.work) == ""
+
+  block row5FolderNewer:
+    let fx = scenario(dir, "r5")
+    discard fx.makeFolder(7)
+    patchVersion(fx.folderFile, 2)
+    let st = r.runOpen(fx.spec(true))
+    doAssert st.state == ssUnavailable and st.travel.row == 5 and
+      st.travel.outcome == ooSessionOnly and st.said("newer version")
+    doAssert fx.key.names.len == 0, "the fetched copy is gone and nothing was made"
+
+  block row6AndRow7NoFolderFile:
+    let fx = scenario(dir, "r6")
+    fx.makeLocal(5, 2, 2)
+    let st = r.runOpen(fx.spec(false))
+    doAssert st.travel.row == 6 and st.travel.outcome == ooUseLocal and st.travel.words == ""
+    doAssert st.travel.writeBack == wbNormal and not st.travel.expectAbsent
+    # it had a base: the folder's file was removed
+    let fy = scenario(dir, "r6b")
+    fy.makeLocal(5, 2, 2, baseCopy = BaseCopy, baseGen = 3)
+    let sy = r.runOpen(fy.spec(false))
+    doAssert sy.travel.row == 6 and sy.travel.outcome == ooUseLocalWriteBack and
+      sy.travel.severity == svWarning and sy.travel.expectAbsent and
+      sy.travel.writeBack == wbAtOnce, "written back at once, expecting no file"
+    doAssert fy.work.metaOf.baseCopyId == BaseCopy and contents(fy.work) == "5"
+    let fz = scenario(dir, "r7")
+    fz.makeLocal(5, 4, 2)
+    let sz = r.runOpen(fz.spec(false))
+    doAssert sz.travel.row == 7 and sz.travel.outcome == ooUseLocalWriteBack and
+      sz.travel.severity == svInfo and sz.travel.expectAbsent
+    doAssert contents(fz.work) == "5" and fz.work.metaOf.writtenSeq == 2
+
+  block row8And9FolderIsBase:
+    let fx = scenario(dir, "r8")
+    let f = fx.makeFolder(7)
+    fx.makeLocal(5, 3, 3, baseCopy = f.copyId, baseGen = f.generation)
+    let st = r.runOpen(fx.spec(true))
+    doAssert st.travel.row == 8 and st.travel.outcome == ooUseLocal and st.travel.words == ""
+    doAssert contents(fx.work) == "5", "the working copy is used, the folder's not taken"
+    doAssert fx.key.names == @[WorkingName], "the fetched copy is gone: " & $fx.key.names
+    doAssert fx.work.metaOf.baseStamp == Stamp and fx.work.metaOf.baseCopyId == f.copyId
+    let fy = scenario(dir, "r9")
+    let g = fy.makeFolder(7)
+    fy.makeLocal(5, 6, 3, baseCopy = g.copyId, baseGen = g.generation)
+    let sy = r.runOpen(fy.spec(true))
+    doAssert sy.travel.row == 9 and sy.travel.outcome == ooUseLocalWriteBack and
+      sy.travel.severity == svInfo and not sy.travel.expectAbsent
+    doAssert contents(fy.work) == "5" and fy.asides.len == 0
+
+  block row10FolderIsPending:
+    let fx = scenario(dir, "r10")
+    let f = fx.makeFolder(7)
+    fx.makeLocal(5, 3, 1, baseCopy = BaseCopy, baseGen = 1, pendingCopy = f.copyId,
+      pendingSeq = 3)
+    let st = r.runOpen(fx.spec(true))
+    doAssert st.travel.row == 8 and st.travel.confirmPending and
+      st.travel.outcome == ooUseLocal
+    var m = fx.work.metaOf
+    doAssert m.baseCopyId == f.copyId and m.baseGeneration == f.generation and
+      m.writtenSeq == 3 and m.pendingCopyId == "" and m.pendingSeq == 0 and
+      m.baseStamp == Stamp, "the pending copy is the base now"
+    doAssert contents(fx.work) == "5" and fx.asides.len == 0, "nothing set aside"
+    let fy = scenario(dir, "r10b")
+    let g = fy.makeFolder(7)
+    fy.makeLocal(5, 5, 1, baseCopy = BaseCopy, baseGen = 1, pendingCopy = g.copyId,
+      pendingSeq = 3)
+    let sy = r.runOpen(fy.spec(true))
+    doAssert sy.travel.row == 9 and sy.travel.confirmPending and
+      sy.travel.writeBack == wbAtOnce
+    m = fy.work.metaOf
+    doAssert m.baseCopyId == g.copyId and m.writtenSeq == 3 and fy.work.seqOf == 5,
+      "work after the pending copy stays ahead"
+
+  block rows11To13OtherLine:
+    # row 11: in step, the folder's copy is of another line and newer
+    let fx = scenario(dir, "r11")
+    let f = fx.makeFolder(7, baseGen = 4)
+    fx.makeLocal(5, 3, 3, baseCopy = BaseCopy, baseGen = 1)
+    let st = r.runOpen(fx.spec(true))
+    doAssert st.travel.row == 11 and st.travel.outcome == ooSetAsideTakeFolder and
+      st.travel.offerImport and st.travel.severity == svWarning
+    doAssert fx.asides.len == 1 and st.travel.asidePath == fx.key / fx.asides[0],
+      "the aside is named in the status: " & $fx.asides
+    doAssert st.said(st.travel.asidePath)
+    doAssert fx.key.names == @[fx.asides[0], WorkingName], "the fetched copy is gone"
+    doAssert contents(fx.work) == "7" and contents(st.travel.asidePath) == "5",
+      "the folder's records are in use and the working records are kept whole"
+    let m = fx.work.metaOf
+    doAssert m.baseCopyId == f.copyId and m.baseGeneration == 5 and m.baseStamp == Stamp
+    let note = block:
+      var c = open(st.travel.asidePath, RecordsAppId, Migrations, dmReadOnly)
+      defer: c.close()
+      c.readAsideNote
+    doAssert note.at > 0 and note.why.len > 0, "the aside says when and why"
+    doAssert st.travel.asidePath.metaOf.projectId == Pid
+    # row 12: an older generation (a restore)
+    let fy = scenario(dir, "r12")
+    discard fy.makeFolder(7, baseGen = 1)
+    fy.makeLocal(5, 3, 3, baseCopy = BaseCopy, baseGen = 6)
+    let sy = r.runOpen(fy.spec(true))
+    doAssert sy.travel.row == 12 and sy.travel.outcome == ooSetAsideTakeFolder
+    doAssert contents(fy.work) == "7" and contents(sy.travel.asidePath) == "5"
+    # row 13: the working copy was ahead: offered for import
+    let fz = scenario(dir, "r13")
+    discard fz.makeFolder(7, baseGen = 1)
+    fz.makeLocal(5, 6, 3, baseCopy = BaseCopy, baseGen = 1)
+    let sz = r.runOpen(fz.spec(true))
+    doAssert sz.travel.row == 13 and sz.travel.offerImport and
+      sz.travel.outcome == ooSetAsideTakeFolder
+    doAssert contents(fz.work) == "7" and contents(sz.travel.asidePath) == "5"
+
+  block row14FolderUnreadable:
+    let fx = scenario(dir, "r14")
+    fx.makeLocal(5, 3, 3, baseCopy = BaseCopy, baseGen = 1)
+    let st = r.runOpen(fx.spec(false, fetchError = "timed out"))
+    doAssert st.state == ssReady and st.travel.row == 14 and
+      st.travel.outcome == ooUseLocalHold and st.travel.writeBack == wbHeld
+    doAssert st.said("timed out") and contents(fx.work) == "5"
+    doAssert fx.work.metaOf.projectId == Pid and fx.work.metaOf.baseCopyId == BaseCopy
+
+  block row15FolderDamagedLocalUsed:
+    let fx = scenario(dir, "r15")
+    fx.garbage
+    fx.makeLocal(5, 3, 3, baseCopy = BaseCopy, baseGen = 1)
+    let before = fx.folderBytes
+    let st = r.runOpen(fx.spec(true))
+    doAssert st.state == ssReady and st.travel.row == 15 and
+      st.travel.outcome == ooAsideFolderUseLocal and st.travel.expectAbsent and
+      st.travel.writeBack == wbBlocked and st.travel.folderAside.len > 0
+    doAssert contents(fx.work) == "5" and fx.folderBytes == before and
+      fx.folder.names == @[FolderCopyName]
+    doAssert "renamed" notin st.travel.words and "renamed" in st.travel.afterWords
+
+  block row16FolderNewerLocalUntouched:
+    let fx = scenario(dir, "r16")
+    discard fx.makeFolder(7)
+    patchVersion(fx.folderFile, 2)
+    fx.makeLocal(5, 6, 3, baseCopy = BaseCopy, baseGen = 1)
+    let st = r.runOpen(fx.spec(true))
+    doAssert st.state == ssUnavailable and st.travel.row == 16 and
+      st.travel.outcome == ooSessionOnly
+    doAssert contents(fx.work) == "5" and fx.work.seqOf == 6 and
+      fx.work.metaOf.writtenSeq == 3 and fx.work.metaOf.projectFolder == "/old",
+      "the working copy is as it was, meta too"
+    doAssert fx.key.names == @[WorkingName]
+
+  block row17CountsWentBackwards:
+    let fx = scenario(dir, "r17")
+    let f = fx.makeFolder(7)
+    fx.makeLocal(5, 3, 5, baseCopy = f.copyId, baseGen = f.generation)
+    let st = r.runOpen(fx.spec(true))
+    doAssert st.travel.row == 17 and st.travel.outcome == ooSetAsideTakeFolder
+    doAssert contents(fx.work) == "7" and contents(st.travel.asidePath) == "5"
+
+  block readOnlyTable:
+    # L present, F none: the working copy, read-only
+    let fx = scenario(dir, "ro1")
+    fx.makeLocal(5, 3, 3, baseCopy = BaseCopy, baseGen = 1)
+    let metaBefore = fx.work.metaOf
+    let id = r.th.openProject(fx.spec(false, writable = false))
+    var st = r.mail.stateOf(id, {ssReady, ssReadOnly, ssUnavailable})
+    doAssert st.state == ssReadOnly and st.travel.outcome == ooReadOnlyLocal and
+      st.travel.row == 1 and st.travel.writeBack == wbNever
+    let w = r.th.ask(writeRequest(id, @[contentAt(1)]), 30_000)
+    doAssert w.kind == akUnavailable, "no write"
+    discard r.th.closeStore(id)
+    discard r.mail.stateOf(id, {ssClosed})
+    doAssert fx.work.metaOf == metaBefore and contents(fx.work) == "5"
+    doAssert fx.asides.len == 0 and fx.key.names == @[WorkingName]
+    # L present, F = base: the same
+    let fy = scenario(dir, "ro2")
+    let f = fy.makeFolder(7)
+    fy.makeLocal(5, 3, 3, baseCopy = f.copyId, baseGen = f.generation)
+    st = r.runOpen(fy.spec(true, writable = false))
+    doAssert st.state == ssReadOnly and st.travel.outcome == ooReadOnlyLocal
+    doAssert fy.key.names == @[WorkingName], "only its own fetched copy was removed"
+    # no L, F readable: a view of the folder's copy, gone at the close
+    let fz = scenario(dir, "ro3")
+    discard fz.makeFolder(7)
+    let folderBefore = fz.folderBytes
+    let vid = r.th.openProject(fz.spec(true, writable = false))
+    st = r.mail.stateOf(vid, {ssReady, ssReadOnly, ssUnavailable})
+    let view = fz.key / viewName(getCurrentProcessId())
+    doAssert st.state == ssReadOnly and st.travel.outcome == ooReadOnlyView and
+      st.travel.row == 2 and st.path == view, st.path
+    doAssert fz.key.names == @[view.extractFilename], $fz.key.names
+    doAssert contents(view) == "7"
+    discard r.th.closeStore(vid)
+    discard r.mail.stateOf(vid, {ssClosed})
+    doAssert fz.key.names.len == 0, "the view is removed at the close: " & $fz.key.names
+    doAssert fz.folderBytes == folderBefore and fz.folder.names == @[FolderCopyName]
+    # L present, F of another line: the view too, L as it was
+    let fw = scenario(dir, "ro4")
+    discard fw.makeFolder(7, baseGen = 4)
+    fw.makeLocal(5, 6, 3, baseCopy = BaseCopy, baseGen = 1)
+    let wm = fw.work.metaOf
+    let wid = r.th.openProject(fw.spec(true, writable = false))
+    st = r.mail.stateOf(wid, {ssReady, ssReadOnly, ssUnavailable})
+    doAssert st.travel.outcome == ooReadOnlyView
+    discard r.th.closeStore(wid)
+    discard r.mail.stateOf(wid, {ssClosed})
+    doAssert fw.work.metaOf == wm and contents(fw.work) == "5" and fw.asides.len == 0
+    doAssert fw.key.names == @[WorkingName]
+    # nothing at all, or a copy that cannot be read: no records
+    let fv = scenario(dir, "ro5")
+    st = r.runOpen(fv.spec(false, writable = false))
+    doAssert st.state == ssUnavailable and st.travel.outcome == ooReadOnlySession
+    doAssert fv.key.names.len == 0, "nothing was made in a read-only project"
+    let fu = scenario(dir, "ro6")
+    fu.garbage
+    st = r.runOpen(fu.spec(true, writable = false))
+    doAssert st.travel.outcome == ooReadOnlySession and fu.key.names.len == 0 and
+      fu.folder.names == @[FolderCopyName]
+
+  block noIdTouchesNothing:
+    let fx = scenario(dir, "noid")
+    fx.makeLocal(5, 3, 3, baseCopy = BaseCopy, baseGen = 1)
+    discard fx.makeFolder(7)
+    let keyBefore = fx.key.names
+    let folderBefore = fx.folderBytes
+    var sp = fx.spec(true, id = "")
+    var st = r.runOpen(sp)
+    doAssert st.state == ssUnavailable and st.travel.outcome == ooSessionOnly and
+      st.said("no id yet")
+    doAssert fx.work.metaOf.baseCopyId == BaseCopy and contents(fx.work) == "5" and
+      fx.folderBytes == folderBefore and fx.asides.len == 0
+    # no key folder either: nothing is made anywhere
+    let fy = scenario(dir, "noid2")
+    let rootBefore = fy.root.names
+    sp = fy.spec(false, id = "")
+    sp.keyFolder = ""
+    st = r.runOpen(sp)
+    doAssert st.state == ssUnavailable and st.travel.outcome == ooSessionOnly
+    doAssert fy.root.names == rootBefore and not dirExists(fy.key)
+    # an id with no key folder is session only too
+    sp.projectId = Pid
+    st = r.runOpen(sp)
+    doAssert st.state == ssUnavailable and st.travel.outcome == ooSessionOnly
+
+  block olderCopyIsHeld:
+    let fx = scenario(dir, "old")
+    discard fx.makeFolder(7)
+    patchVersion(fx.folderFile, 0)
+    fx.makeLocal(5, 3, 3, baseCopy = BaseCopy, baseGen = 1)
+    let before = fx.folderBytes
+    let st = r.runOpen(fx.spec(true))
+    doAssert st.travel.row == 14 and st.travel.outcome == ooUseLocalHold and
+      st.travel.writeBack == wbHeld and st.said("older version"), st.travel.words
+    doAssert fx.folderBytes == before and fx.folder.names == @[FolderCopyName],
+      "the older copy is not renamed"
+    doAssert contents(fx.work) == "5" and fx.asides.len == 0
+    let fy = scenario(dir, "old2")
+    discard fy.makeFolder(7)
+    patchVersion(fy.folderFile, 0)
+    let sy = r.runOpen(fy.spec(true))
+    doAssert sy.travel.row == 3 and sy.state == ssUnavailable and sy.said("older version")
+    doAssert fy.key.names.len == 0
+
+  block unreadableWorkingMetaIsSetAside:
+    let fx = scenario(dir, "bad")
+    let f = fx.makeFolder(7)
+    fx.makeLocal(5, 3, 3, baseCopy = BaseCopy, baseGen = 1)
+    fx.tweakLocal "UPDATE meta SET text = 'zz' WHERE key = 'baseCopyId'"
+    let st = r.runOpen(fx.spec(true))
+    doAssert st.state == ssReady and st.travel.row == 2 and st.travel.outcome == ooTakeFolder
+    doAssert st.said("unreadable") and st.travel.severity == svWarning
+    doAssert fx.asides.len == 1 and contents(fx.key / fx.asides[0]) == "5",
+      "the working copy is kept whole"
+    doAssert contents(fx.work) == "7" and fx.work.metaOf.baseCopyId == f.copyId
+    # no folder file: a new empty working copy, the old one kept
+    let fy = scenario(dir, "bad2")
+    fy.makeLocal(5, 3, 3, baseCopy = BaseCopy, baseGen = 1)
+    fy.tweakLocal "UPDATE meta SET text = 'zz' WHERE key = 'pendingCopyId'"
+    let sy = r.runOpen(fy.spec(false))
+    doAssert sy.travel.row == 1 and sy.said("kept at ") and fy.asides.len == 1
+    doAssert contents(fy.work) == "" and contents(fy.key / fy.asides[0]) == "5"
+    # another project's working copy is treated alike
+    let fz = scenario(dir, "other")
+    fz.makeLocal(5, 3, 3, id = Other)
+    let sz = r.runOpen(fz.spec(false))
+    doAssert sz.travel.row == 1 and fz.asides.len == 1 and
+      contents(fz.key / fz.asides[0]) == "5" and fz.work.metaOf.projectId == Pid
+
+  block staleTemporaryFilesGo:
+    let fx = scenario(dir, "stale")
+    fx.makeLocal(5, 3, 3)
+    let own = incomingName(getCurrentProcessId())
+    for n in ["incoming-1.vsdb", "incoming-2.vsdb", "incoming-2.vsdb-wal", own,
+        "outgoing-1-2.vsdb", "outgoing-9-1.vsdb-journal", "incoming-readme.txt",
+        "outgoing-notes", "view-4.vsdb", "notes.txt"]:
+      writeFile(fx.key / n, "x")
+    # another run's fetched copy, a while old, goes; a fresh one (it may be fetching now)
+    # stays; this run's own goes whatever its age
+    let old = getTime() - initDuration(minutes = 11)
+    for n in ["incoming-2.vsdb", "incoming-2.vsdb-wal"]:
+      setLastModificationTime(fx.key / n, old)
+    discard fx.makeFolder(7)
+    writeFile(fx.key / "aside-20200101-000000.vsdb", "keep")
+    let st = r.runOpen(fx.spec(false))
+    doAssert st.state == ssReady
+    doAssert fx.key.names == @["aside-20200101-000000.vsdb", "incoming-1.vsdb",
+      "incoming-readme.txt", "notes.txt", "outgoing-notes", WorkingName, "view-4.vsdb"],
+      $fx.key.names
+    # a read-only open leaves another run's files alone
+    let fy = scenario(dir, "stale2")
+    fy.makeLocal(5, 3, 3)
+    writeFile(fy.key / "outgoing-1-2.vsdb", "x")
+    discard r.runOpen(fy.spec(false, writable = false))
+    doAssert fy.key.names == @["outgoing-1-2.vsdb", WorkingName]
+
+  block readOnlyWithoutKeyFolder:
+    # nothing to keep a view in: no records, and the fetched copy is not touched
+    let fx = scenario(dir, "rokey")
+    discard fx.makeFolder(7)
+    var sp = fx.spec(true, writable = false)
+    let kept = sp.incoming
+    sp.keyFolder = ""
+    let st = r.runOpen(sp)
+    doAssert st.state == ssUnavailable and st.travel.outcome == ooReadOnlySession and
+      st.travel.row == 3 and st.said("There are no records to show")
+    doAssert fileExists(kept) and fx.key.names == @[kept.extractFilename]
+    doAssert not fileExists("view-" & $getCurrentProcessId() & ".vsdb")
+
+  block aFetchedCopyOutsideTheKeyFolderIsNotWrittenTo:
+    let fx = scenario(dir, "outside")
+    discard fx.makeFolder(7)
+    let before = fx.folderBytes
+    var sp = fx.spec(false)
+    sp.incoming = fx.folderFile # (the project folder's own file, not a local copy)
+    let st = r.runOpen(sp)
+    doAssert st.state == ssUnavailable and st.said("not in this project's local folder"),
+      st.travel.words
+    doAssert fx.folderBytes == before and fx.folder.names == @[FolderCopyName],
+      "the file is as it was and nothing lies beside it: " & $fx.folder.names
+    doAssert not fileExists(fx.work), "nothing was taken"
+
+  block leftoverJournalIsSaidPlainly:
+    for side in ["-journal", "-wal"]:
+      for withFolder in [false, true]:
+        let fx = scenario(dir, "left" & side)
+        createDir(fx.key)
+        # (a journal that holds pages to put back, or a write-ahead log with bytes)
+        writeFile(fx.work & side, if side == "-wal": "leftovers of a crashed run" else:
+          "\xd9\xd5\x05\xf9\x20\xa1\x63\xd7" & "\0\0\0\0\0\0\0\0" & "\0\0\0\5" &
+          "\0".repeat(512))
+        if withFolder:
+          discard fx.makeFolder(7)
+        let st = r.runOpen(fx.spec(withFolder))
+        doAssert st.state == ssUnavailable and st.travel.outcome == ooSessionOnly, $st.travel
+        doAssert st.said("A leftover") and st.said(WorkingName & side) and
+          st.said("move it out of " & fx.key & " and open the project again") and
+          st.said("kept for this session only") and st.why == st.travel.words, st.travel.words
+        doAssert st.travel.words.count("session only") == 1, st.travel.words
+        doAssert fileExists(fx.work & side) and not fileExists(fx.work),
+          "the leftover is not touched and nothing is made beside it"
+
+  block aStoreReplacedByANewerOpenDropsItsView:
+    let fx = scenario(dir, "view1")
+    discard fx.makeFolder(7)
+    let fy = scenario(dir, "view2")
+    discard fy.makeFolder(7)
+    let first = fx.key / viewName(getCurrentProcessId())
+    discard r.th.send(openProjectRequest(StoreId(7777), fx.spec(true, writable = false)))
+    discard r.mail.stateOf(StoreId(7777), {ssReadOnly})
+    doAssert fileExists(first)
+    r.mail.pump()
+    let n = r.mail.all.len
+    discard r.th.send(openProjectRequest(StoreId(7777), fy.spec(true, writable = false)))
+    doAssert r.mail.indexOf(proc (x: Msg): bool =
+      x.kind == mkRecordsState and x.recStatus.store == StoreId(7777) and
+        x.recStatus.state == ssReadOnly, n) >= 0
+    doAssert not fileExists(first), "the replaced open's view is gone"
+    doAssert fileExists(fy.key / viewName(getCurrentProcessId()))
+    discard r.th.closeStore(StoreId(7777))
+    discard r.mail.stateOf(StoreId(7777), {ssClosed})
+    doAssert fy.key.names.len == 0
+
+  block aFailedReopenAfterTheTakeNamesTheAside:
+    # the working copy cannot be opened after the folder's records took its place: the
+    # records of this computer, set aside, are named in the words and the reason
+    let fx = scenario(dir, "reopen")
+    discard fx.makeFolder(7, baseGen = 4)
+    fx.makeLocal(5, 3, 3, baseCopy = BaseCopy, baseGen = 1)
+    failPrefix = fx.key
+    setFsHook(corruptHook)
+    let st = r.runOpen(fx.spec(true))
+    setFsHook(nil)
+    doAssert st.state == ssUnavailable and fx.asides.len == 1, $st.travel
+    let aside = fx.key / fx.asides[0]
+    doAssert st.travel.asidePath == aside and
+      st.why.endsWith(" The records of this computer are kept at " & aside & "."), st.why
+    doAssert st.travel.words == st.why and contents(aside) == "5"
+
+  block failuresLeaveOldOrNew:
+    # a failed write at each step of each path: the work is whole in the old state or the
+    # new one, whichever the status says
+    type Case = enum cNew, cTake, cAside, cBad
+    var restored = false ## a failed take was undone by putting the working copy back
+    var seen: array[Case, set[0 .. 2]] ## old, new, between: which states each path reached
+    for kind in Case:
+      for pair in [false, true]:
+        var lo = 1
+        var ran = true
+        while ran:
+          let fx = scenario(dir, "f" & $kind & $pair & "_")
+          var folderTag = 0
+          case kind
+          of cNew: discard
+          of cTake:
+            discard fx.makeFolder(7)
+          of cAside:
+            discard fx.makeFolder(7, baseGen = 4)
+            fx.makeLocal(5, 3, 3, baseCopy = BaseCopy, baseGen = 1)
+          of cBad:
+            discard fx.makeFolder(7)
+            fx.makeLocal(5, 3, 3, baseCopy = BaseCopy, baseGen = 1)
+            fx.tweakLocal "UPDATE meta SET text = 'zz' WHERE key = 'baseCopyId'"
+          folderTag = if kind == cNew: 0 else: 7
+          let sp = fx.spec(kind != cNew)
+          failPrefix = fx.key
+          failSeen.store 0
+          failLo.store lo
+          failHi.store(if pair: lo + 1 else: lo)
+          setFsHook(failHook)
+          let st = r.runOpen(sp)
+          setFsHook(nil)
+          ran = failSeen.load >= lo
+          let L = contents(fx.work)
+          var held = ""
+          for a in fx.asides:
+            held.add contents(fx.key / a) & ";"
+          let why = $kind & " fail " & $lo & (if pair: "+1" else: "") & ": " & L & " | " &
+            held & " | " & $fx.key.names & " | " & st.travel.words
+          case kind
+          of cNew:
+            doAssert L in ["none", ""] and held == "", why
+          of cTake:
+            # old: no working copy, the fetched copy waits; new: the folder's records
+            doAssert (L == "none" and fileExists(sp.incoming)) or L == "7", why
+          of cAside, cBad:
+            # the working records (5) are never lost. New: the folder's records are the
+            # working copy and the old ones are aside. Old: nothing moved. Between (the
+            # aside is made, the folder's records could not be taken, and the working
+            # copy could not be put back): no working copy, the old records aside, the
+            # fetched copy waiting, and the status says the records are session only
+            doAssert (L == "7" and held == "5;") or (L == "5" and held == "") or
+              (L == "none" and held == "5;" and st.state == ssUnavailable and
+              fileExists(sp.incoming)), why
+            if L == "5":
+              doAssert st.state == ssReady or kind == cBad, why
+            if st.travel.outcome == ooUseLocalHold:
+              doAssert st.travel.writeBack == wbHeld, why
+            if kind == cAside and not pair and L == "5" and
+                st.said("cannot take the project folder's records"):
+              restored = true
+            seen[kind].incl(if L == "5": 0 elif L == "7": 1 else: 2)
+          if st.travel.asidePath.len > 0:
+            doAssert fileExists(st.travel.asidePath) or fileExists(fx.work), why
+          inc lo
+          doAssert lo < 40, "the failure loop does not end"
+    doAssert restored, "the working copy is put back when the take fails"
+    doAssert seen[cAside] == {0, 1, 2} and seen[cBad] == {0, 1, 2},
+      "every state was reached: " & $seen
+  doAssert r.th.stop()
+
+
+# ------------------------------------------------------------- a run that dies ---
+
+when defined(posix):
+  from std/posix import nil
+
+  var crashAt, crashSeen: int
+  var crashPrefix: string
+
+  proc crashHook(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+    ## Ends the process, as a crash does, at the `crashAt`th call under `crashPrefix`.
+    {.cast(gcsafe).}:
+      if path.startsWith(crashPrefix):
+        inc crashSeen
+        if crashSeen == crashAt:
+          posix.exitnow(77)
+
+  proc dyingOpen(sp: TravelSpec; k: int): bool =
+    ## Opens the project in a child process that dies at the `k`th file-system call; true
+    ## when it did (false: the open ran to its end).
+    crashAt = k
+    crashSeen = 0
+    crashPrefix = sp.keyFolder
+    let child = posix.fork()
+    if child == 0:
+      setFsHook(crashHook)
+      var o = openProject(sp, 2000)
+      if o.db.isOpen:
+        o.db.close()
+      posix.exitnow(0)
+    var status: cint
+    discard posix.waitpid(child, status, 0)
+    result = posix.WEXITSTATUS(status) == 77
+
+  type CrashCase = enum ccTake, ccRow11, ccRow13, ccBadWithFolder, ccBadAlone
+
+  proc told(path: string): bool =
+    ## Whether the user was told of the set-aside file (a file that cannot be read: no).
+    try:
+      var c = open(path, RecordsAppId, Migrations, dmReadOnly)
+      try:
+        result = c.readAsideNote.told
+      finally:
+        c.close()
+    except CatchableError:
+      result = false
+
+  proc crashBlocks(dir: string) =
+    ## A run that dies at each file-system call of an open: the next open finds the
+    ## records whole, in a state the table knows (never a diverged one it did not make),
+    ## names every aside the user was not told of, and the open after says nothing more.
+    for kind in CrashCase:
+      var k = 1
+      var crashed = true
+      while crashed:
+        let fx = scenario(dir, "crash" & $kind)
+        case kind
+        of ccTake: discard fx.makeFolder(7)
+        of ccRow11:
+          discard fx.makeFolder(7, baseGen = 4)
+          fx.makeLocal(5, 3, 3, baseCopy = BaseCopy, baseGen = 1)
+        of ccRow13:
+          discard fx.makeFolder(7, baseGen = 1)
+          fx.makeLocal(5, 6, 3, baseCopy = BaseCopy, baseGen = 1)
+        of ccBadWithFolder, ccBadAlone:
+          if kind == ccBadWithFolder:
+            discard fx.makeFolder(7)
+          fx.makeLocal(5, 3, 3, baseCopy = BaseCopy, baseGen = 1)
+          fx.tweakLocal "UPDATE meta SET text = 'zz' WHERE key = 'baseCopyId'"
+        let hasFolder = kind != ccBadAlone
+        crashed = dyingOpen(fx.spec(hasFolder), k)
+        let why = $kind & " dying at call " & $k & ": "
+        # (a new run has another process id: the dead run's fetched copy is an old file)
+        let oldFiles = getTime() - initDuration(minutes = 11)
+        for n in fx.key.names:
+          if n.startsWith("incoming-"):
+            setLastModificationTime(fx.key / n, oldFiles)
+        let heldBefore = fx.work.contents == "5" or (fx.asides.len == 1 and
+          contents(fx.key / fx.asides[0]) == "5")
+        doAssert heldBefore or kind == ccTake, why & "the working records are whole " &
+          $fx.key.names
+        var toldBefore: seq[string]
+        for a in fx.asides:
+          if told(fx.key / a): toldBefore.add a
+        proc again(n: int): TravelOpen =
+          var sp = fx.spec(false)
+          if hasFolder:
+            sp.incoming = fx.key / incomingName(n)
+            copyFile(fx.folderFile, sp.incoming)
+          result = openProject(sp, 2000)
+        var second = again(900_001 + k)
+        let w = second.travel.words
+        let rows = case kind
+          of ccTake: {2, 8}
+          of ccRow11: {11, 2, 8}
+          of ccRow13: {13, 2, 8}
+          of ccBadWithFolder: {2, 8}
+          of ccBadAlone: {1, 6}
+        doAssert second.state == ssReady and second.travel.row in rows,
+          why & "row " & $second.travel.row & " " & w
+        if second.db.isOpen:
+          second.db.close()
+        for a in fx.asides:
+          if a notin toldBefore:
+            doAssert (fx.key / a) in w and second.travel.offerImport,
+              why & "the aside is announced: " & w
+        doAssert kind == ccTake or fx.asides.len == 1, why & $fx.key.names
+        doAssert kind != ccTake or fx.asides.len == 0, why & $fx.key.names
+        doAssert fx.work.contents == (if hasFolder: "7" else: ""), why & "the folder's records"
+        if kind != ccTake:
+          doAssert contents(fx.key / fx.asides[0]) == "5", why & "the working records are kept"
+        if kind in {ccRow11, ccRow13, ccBadWithFolder, ccTake} and not crashed:
+          doAssert second.travel.row == 8 and second.travel.words == "", why & w
+        # the open after that has nothing more to say about any aside
+        var third = again(910_001 + k)
+        doAssert third.state == ssReady and third.travel.row in {1, 6, 8} and
+          third.travel.words == "" and not third.travel.offerImport and
+          third.travel.severity == svNone, why & "third: " & third.travel.words
+        third.db.close()
+        inc k
+        doAssert k < 300, "the crash loop does not end"
+      doAssert k > 8, $kind & ": the open has more than a few calls to die at"
 
 proc main*() =
   let dir = tempFolder("main")
@@ -589,6 +1451,9 @@ proc main*() =
       doAssert r.th.ask(lookupRequest(again, @[stampOf(1)]), 30_000).lookups[0].contents.len == 1
       doAssert r.th.stop()
       doAssert not isStoreFile(path)
+    when defined(posix):
+      crashBlocks(dir)
+    travelBlocks(dir)
   finally:
     removeDir(dir)
   echo "trecordthread: ok"

@@ -1060,3 +1060,44 @@ proc aheadOf*(db: Database): bool =
   ## is above `writtenSeq` (0 when never recorded), or the `writtenSeq` row is unreadable.
   let m = db.readTravelMeta
   tmWrittenSeq in m.unreadable or db.currentSeq > m.writtenSeq
+
+type AsideNote* = object
+  ## Why and when a working database was set aside; both zero for one that was not.
+  at*: int64   ## Unix nanoseconds
+  why*: string ## in words, at most 4096 bytes without control characters
+  told*: bool  ## the user was told of this file (`markAsideTold`)
+
+proc writeAsideNote*(db: Database; note: AsideNote) =
+  ## Records `note` in the `meta` rows `asideAt` and `asideWhy`, without bumping `changeSeq`
+  ## (inside the caller's transaction when one is open, else in one of its own). The words are
+  ## cut to what a meta word may hold and lose their control characters.
+  var why = ""
+  for c in note.why:
+    if why.len < MetaTextMax and c >= ' ' and c != '\x7f':
+      why.add c
+  proc both(db: Database) =
+    db.setMeta("asideAt", max(note.at, 0), "", true)
+    db.setMeta("asideWhy", 0, why, false)
+  if db.inTransaction:
+    db.both
+  else:
+    db.transaction:
+      db.both
+
+proc readAsideNote*(db: Database): AsideNote =
+  ## The note `writeAsideNote` made; zeros when there is none or a row cannot be read.
+  let st = db.prepare("SELECT key, int, text FROM meta WHERE key IN " &
+    "('asideAt', 'asideWhy', 'asideTold')")
+  while st.step():
+    if st.columnText(0) == "asideTold":
+      result.told = st.columnKind(1) == ckInt and st.columnInt(1) == 1
+    elif st.columnText(0) == "asideAt" and st.columnKind(1) == ckInt:
+      result.at = max(st.columnInt(1), 0)
+    elif st.columnText(0) == "asideWhy" and st.columnKind(2) == ckText:
+      result.why = st.columnText(2)
+
+proc markAsideTold*(db: Database) =
+  ## Records that the user was told of this set-aside database (the `asideTold` row), in one
+  ## transaction that bumps no `changeSeq`.
+  db.transaction:
+    db.setMeta("asideTold", 1, "", true)

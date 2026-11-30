@@ -211,8 +211,12 @@ proc quickCheck(c: Database): bool =
   result = st.step() and st.columnText(0) == "ok"
 
 proc timeWords(ns: int64): string =
-  if ns <= 0: ""
-  else: fromUnix(ns div 1_000_000_000).utc.format("yyyy-MM-dd HH:mm") & " UTC"
+  if ns <= 0:
+    ""
+  else:
+    let c = civilTime(ns div 1_000_000_000) # (no time zone object: see `civilTime`)
+    intToStr(c.year, 4) & "-" & intToStr(c.month, 2) & "-" & intToStr(c.day, 2) & " " &
+      intToStr(c.hour, 2) & ":" & intToStr(c.minute, 2) & " UTC"
 
 proc reading(kind: FolderKind; problem: CopyProblem; words: string): CopyReading =
   CopyReading(info: FolderInfo(kind: kind), problem: problem, words: words)

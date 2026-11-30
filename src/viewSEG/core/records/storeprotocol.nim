@@ -7,10 +7,10 @@
 ## This module sits below `inbox`, which carries the answers as messages, and below
 ## `storethread`, which makes them.
 
-import std/options
+import std/[options, os]
 import ../store/db
 import ../[edits, treatas]
-import ./queries
+import ./[queries, traveldecide, travelnames]
 
 type
   StoreId* = distinct int32
@@ -31,13 +31,57 @@ type
     ssUnavailable ## it could not be opened, with the reason in words
     ssClosed      ## closed on request
 
+  TravelSpec* = object
+    ## What the thread needs to open a project's records by the decision of
+    ## `traveldecide`: the working copy and the copy fetched from the project folder both
+    ## lie on local disks (in the key folder), and nothing here is opened in the project
+    ## folder itself.
+    keyFolder*: string ## the project's folder of working copies (`travelnames.localDir`);
+                         ## "" when the project has no key: its records live for the session
+    incoming*: string ## the local path the folder copy was fetched to; "" when none was
+    incomingStamp*: string ## that copy's size and modification time in the project folder,
+                             ## as text (kept as the base's stamp when the copy is used)
+    fetchError*: string ## "" or why the fetch failed: the folder copy then counts as
+                          ## unreadable, whatever `incoming` holds
+    projectId*: string ## the project's own id; "" for a project made before ids
+    folder*: string ## the project folder (canonical): for the orphan list and the words
+    name*: string ## the project's name, for the orphan list
+    writable*: bool ## this program holds the project's lock and may write it
+
+  WriteBack* = enum
+    ## What the later write-back is to do with the project, as the open decided.
+    wbNever   ## nothing is written back (read-only, or this run only)
+    wbNormal  ## written back when the records were worked on
+    wbAtOnce  ## written back now: the working copy holds work the folder does not
+    wbHeld    ## nothing until the folder copy reads again
+    wbBlocked ## nothing while the unusable file is in the project folder
+
+  TravelStatus* = object
+    ## How a project's records were opened. Everything the write-back needs to know of
+    ## the decision is here; `decided` is false for a database opened by path alone.
+    decided*: bool
+    outcome*: OpenOutcome
+    row*: int ## the decision's row (0: the open's own, not from the table)
+    severity*: Severity
+    words*: string ## what to say now, "" for nothing
+    afterWords*: string ## said only once the file in the project folder was renamed
+                          ## (`folderAside`), which this thread does not do
+    writeBack*: WriteBack
+    confirmPending*: bool ## the pending copy was written: the base is now that copy
+    expectAbsent*: bool ## the first write-back expects no file at its target
+    offerImport*: bool ## `asidePath` holds work the folder does not
+    asidePath*: string ## where the working copy was set aside, "" when it was not
+    folderAside*: string ## the name the unusable file in the project folder is to take
+                           ## ("" for none); the file itself is as it was
+
   StoreStatus* = object
     ## What the thread says about one database: a message of its own.
     store*: StoreId
     path*: string
     kind*: StoreKind
     state*: StoreState
-    why*: string ## `ssUnavailable`: the reason, in words
+    why*: string          ## `ssUnavailable`: the reason, in words
+    travel*: TravelStatus ## a project opened by `openProject`
 
   StoreChange* = object
     ## Another connection (another program, or a second window) changed contents.
@@ -120,15 +164,17 @@ type
     ## Build one with the procs below; `send` and `ask` of `storethread` give it its id.
     store*: StoreId
     kind*: RequestKind
-    path*: string              ## `rqOpen`
-    storeKind*: StoreKind      ## `rqOpen`
-    mode*: DatabaseMode        ## `rqOpen`
-    items*: seq[LookupItem]    ## `rqLookup`
-    ids*: seq[ContentId]       ## `rqContents`, `rqSightings`; `rqPlan`: the contents to spare
-    ops*: seq[WriteOp]         ## `rqWrite`
-    chunks*: seq[seq[WriteOp]] ## `rqBulkWrite`
-    limit*, offset*: int       ## `rqPage`
-    seenBefore*: int64         ## `rqPlan`
+    path*: string               ## `rqOpen`
+    storeKind*: StoreKind       ## `rqOpen`
+    mode*: DatabaseMode         ## `rqOpen`
+    travel*: Option[TravelSpec] ## `rqOpen`: a project's records (`path` and `mode` are
+                                ## then made from it)
+    items*: seq[LookupItem]     ## `rqLookup`
+    ids*: seq[ContentId]        ## `rqContents`, `rqSightings`; `rqPlan`: the contents to spare
+    ops*: seq[WriteOp]          ## `rqWrite`
+    chunks*: seq[seq[WriteOp]]  ## `rqBulkWrite`
+    limit*, offset*: int        ## `rqPage`
+    seenBefore*: int64          ## `rqPlan`
 
   AnswerKind* = enum
     akOk          ## made: the payload fields are filled
@@ -235,6 +281,12 @@ func removeApartOp*(apart: int64): WriteOp =
 func openRequest*(store: StoreId; path: string; kind: StoreKind;
     mode = dmReadWrite): Request =
   Request(store: store, kind: rqOpen, path: path, storeKind: kind, mode: mode)
+
+func openProjectRequest*(store: StoreId; spec: TravelSpec): Request =
+  ## Opens a project's records as `traveldecide` says; `path` is the working copy's.
+  Request(store: store, kind: rqOpen, path: spec.keyFolder / WorkingName,
+    storeKind: skProject, mode: if spec.writable: dmReadWrite else: dmReadOnly,
+    travel: some(spec))
 
 func closeRequest*(store: StoreId): Request =
   Request(store: store, kind: rqClose)
