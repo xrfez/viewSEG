@@ -222,7 +222,7 @@ proc copyStamp*(path: string): string {.raises: [OSError].} =
     let t = info.lastWriteTime
     result = $info.size & ":" & $t.toUnix & "." & $t.nanosecond
   except OSError as e:
-    if not e.isAbsent: raise
+    if not (e.isAbsent or e.isNoFolder): raise
     let folder = if path.parentDir.len > 0: path.parentDir else: "."
     if not fs.dirExists(folder):
       raise newException(OSError, "the folder " & folder & " is not there")
