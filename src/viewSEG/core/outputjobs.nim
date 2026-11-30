@@ -9,9 +9,10 @@
 ## An existing destination is refused, never overwritten, and the destination
 ## name is never created here. A signature file written as SEG-D with no
 ## option that changes traces has its bytes in hand before the part file:
-## those bytes plus 5% over the drive's free space refuse the write, and no
-## part file is created. A rewrite has no size computed before it starts, so
-## that figure is unknown and is not refused for space. The writer is
+## those bytes are exact, and they refuse the write when they exceed the
+## folder's free space. No part file is created. A rewrite has no size
+## computed before it starts, so that figure is unknown and is not refused
+## for space. The writer is
 ## otherwise given a part file in that folder (`<name>.part-<random>`,
 ## created exclusively so it is ours). When
 ## the writer finishes, `fs.moveNoReplace` moves the part onto the

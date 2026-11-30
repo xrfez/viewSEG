@@ -25,9 +25,11 @@
 ## the samples no later shot reads.
 ##
 ## An existing destination is refused before any work. So is a slice whose
-## already computed size, plus 5%, is more than the drive has free: nothing
-## is created, not even a part file, and the result is the free-space
-## sentence. The writer is otherwise given a part file beside the destination
+## smallest allowed size does not fit in the folder: an exact figure when
+## those bytes exceed what is free, a carried figure (within 5% either way)
+## when even its low end does. Nothing is created, not even a part file, and
+## the result names the folder. The writer is otherwise given a part file
+## beside the destination
 ## (`<name>.part-<random>`, created exclusively so it is ours);
 ## `fs.moveNoReplace` moves it onto the destination at the end. A cancel or a
 ## failure removes only the part file (and the writer's own temporary file).
@@ -60,6 +62,8 @@ const
   NamedMax* = 5   ## how many overlaps and timing issues the result names
   DetailEvery = initDuration(milliseconds = 100)
   CountBatch = 64 ## shots planned between cancel checks
+  CarryEitherWay = 20
+    ## A carried slice's counted bytes are within 5% either way of what is written.
 
 type
   CutResult* = object
@@ -803,10 +807,16 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
       except IOError as e:
         abort(sink, dest, part, false, e.msg, false)
       # The figure already computed above (`estimateBytes`, or the carried
-      # headers' own bytes). 5% over it covers a carry path that writes a
-      # little more than it counted. This is that figure, not a second one.
-      let est = WriteEstimate(bytes: expected, folder: writeFolder(dest), files: 1,
-        figure: fgExact)
+      # headers' own bytes). A carried slice is within 5% either way; the
+      # keys path is the bytes that will be written. The kind is on the
+      # figure, so this check cannot add a margin to an exact one.
+      let est =
+        if candidate:
+          WriteEstimate(bytes: expected, folder: writeFolder(dest), files: 1,
+            figure: fgAbout, eitherWay: CarryEitherWay)
+        else:
+          WriteEstimate(bytes: expected, folder: writeFolder(dest), files: 1,
+            figure: fgExact)
       let spaceWhy = overSpace(est.folder, est)
       if spaceWhy.len > 0: abort(sink, dest, part, false, spaceWhy, false)
       part = claimPart(dest)

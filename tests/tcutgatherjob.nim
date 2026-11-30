@@ -191,9 +191,10 @@ proc main*() =
     let dest = outDir / "cut-full.sgd"
     let got = runCut(jobs, srcSame, same.path, dest, shots, opts)
     doAssert got.st == jsFailed, $got.st & " / " & got.res.reason
-    doAssert got.res.reason.startsWith("Not done: it needs about "), got.res.reason
-    doAssert got.res.reason.endsWith(" and the drive has " & sizeWords(1) & " free."),
-      got.res.reason
+    doAssert got.res.reason.startsWith("Not done: it needs "), got.res.reason
+    doAssert "about" notin got.res.reason, got.res.reason
+    doAssert got.res.reason.endsWith(" and the folder " & outDir & " has " &
+      sizeWords(1) & " free."), got.res.reason
     doAssert not fileExists(dest), "a full drive left the destination"
     doAssert partFiles(outDir).len == 0, "a full drive left a part file: " &
       partFiles(outDir).join(", ")

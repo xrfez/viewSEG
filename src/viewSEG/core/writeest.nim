@@ -1,17 +1,22 @@
 ## A write's size, said before anything is created, and the free-space refusal.
 ##
 ## `WriteEstimate` is the figure: bytes, the folder, the file count, and whether
-## the figure is exact, an upper bound or unknown. `overSpace` refuses when the
-## figure plus 5% is more than the drive has free. An unknown figure is not
-## refused, and a free space that could not be read (below 0) is not a refusal.
+## the figure is exact, about (a known error either way), an upper bound or
+## unknown. A write is refused only when even the smallest size its figure
+## allows does not fit. Exact: when the bytes exceed what is free, and the
+## sentence says "needs", not "about". About: when the low end (the bytes minus
+## the error) exceeds what is free. An upper bound and an unknown figure are
+## never refused. Free space that is not known (below 0, or 0, which a share
+## may report while it can still be written) is not a refusal. The sentence
+## names the folder.
 ##
 ## The number comes from `driveFree`, set once by the program from
 ## `platform/diskspace` (`ui/imgui/app` `run`) before any job. Nil means the
 ## check is off. `core` does not import `platform`. A job asks, on its own
 ## thread; the UI thread does not.
 ##
-## `sizeWords` is the one formatter ("1.5 GB"). The refusal sentence already
-## says "about", so this does not.
+## `sizeWords` is the one formatter ("1.5 GB"). It does not say "about": the
+## refusal sentence does, and only for an about figure.
 
 import std/[math, options, os, strutils]
 
@@ -19,17 +24,23 @@ export options
 
 type
   Figure* = enum
-    ## Whether a write's size is known.
-    fgExact   ## the bytes that will be written
-    fgUpper   ## no more than this
+    ## How sure a write's size is. The kind is what a refusal may use: an exact
+    ## figure has no error a caller could apply.
+    fgExact ## the bytes that will be written
+    fgAbout ## within `eitherWay` either way
+    fgUpper ## no more than this; the real size may be smaller
     fgUnknown ## not known; said as unknown, and not a reason to refuse
 
   WriteEstimate* = object
     ## What a write would take, before anything is created.
-    bytes*: int64 ## the figure; below 0 when unknown
+    bytes*: int64     ## the figure; below 0 when unknown
     folder*: string
     files*: int
-    figure*: Figure
+    case figure*: Figure
+    of fgExact, fgUpper, fgUnknown:
+      discard
+    of fgAbout:
+      eitherWay*: int ## `bytes div eitherWay` is the error either way; 20 is 5%
 
   WriteFacts* = object
     ## A size a caller already holds. None means the command does not carry it.
@@ -43,9 +54,6 @@ type
   DriveFree* = proc (folder: string): int64 {.nimcall, gcsafe, raises: [].}
     ## Free bytes a caller may use on the drive `folder` is on. Below 0 when
     ## it cannot be read. Must not be called on the UI thread.
-
-const SpaceSlack* = 20
-  ## The figure is compared as bytes + bytes div SpaceSlack (5% over).
 
 var drive: DriveFree = nil
 
@@ -69,9 +77,10 @@ func sizeWords*(bytes: int64): string =
   else: formatFloat(max(b / 1e3, 0.1), ffDecimal, 1) & " kB"
 
 func figureWords*(figure: Figure): string =
-  ## How a figure is said: "exact", "an upper bound" or "unknown".
+  ## How a figure is said: "exact", "about", "an upper bound" or "unknown".
   case figure
   of fgExact: "exact"
+  of fgAbout: "about"
   of fgUpper: "an upper bound"
   of fgUnknown: "unknown"
 
@@ -81,24 +90,39 @@ func estimateWords*(est: WriteEstimate): string =
   else: sizeWords(est.bytes) & " (" & figureWords(est.figure) & ")"
 
 func overFree*(est: WriteEstimate; free: int64): bool =
-  ## Whether `est` plus 5% is more than `free`. Unknown, a missing figure and
-  ## a free space that could not be read are not over.
-  if est.figure == fgUnknown or est.bytes < 0 or free < 0: return false
-  est.bytes + est.bytes div SpaceSlack > free
+  ## Whether even the smallest size `est` allows exceeds `free`. An upper
+  ## bound may be smaller, and an unknown figure is not known, so neither is
+  ## over. A missing figure is not over. Free space that is not known (below
+  ## 0, or 0) is not over.
+  if free <= 0 or est.bytes < 0: return false
+  case est.figure
+  of fgExact: est.bytes > free
+  of fgAbout:
+    assert est.eitherWay > 0
+    let low = est.bytes - est.bytes div est.eitherWay
+    low > free
+  of fgUpper, fgUnknown: false
 
 func overSpaceSentence*(est: WriteEstimate; free: int64): string =
-  ## The refusal, with the sizes in `sizeWords`. `free` is bytes, not words.
-  "Not done: it needs about " & sizeWords(est.bytes) & " and the drive has " &
-    sizeWords(free) & " free."
+  ## The refusal, with the sizes in `sizeWords`. An exact figure says "needs";
+  ## an about figure says "needs about". The folder is named. `free` is bytes.
+  let verb = if est.figure == fgAbout: "needs about " else: "needs "
+  let where = if est.folder.len > 0: est.folder else: "."
+  "Not done: it " & verb & sizeWords(est.bytes) & " and the folder " & where &
+    " has " & sizeWords(free) & " free."
 
 proc overSpace*(folder: string; est: WriteEstimate): string =
-  ## The refusal when `est` plus 5% exceeds the free space of `folder`. ""
-  ## when it does not, or when the figure or the free space is not known.
-  ## Asks the drive only when the figure is known. Not for the UI thread.
-  if est.figure == fgUnknown or est.bytes < 0: return ""
+  ## The refusal when even the smallest size `est` allows exceeds the free
+  ## space of `folder`. "" when it does not, or when the figure or the free
+  ## space is not known, or when the figure is only an upper bound. Asks the
+  ## drive only when a refusal is possible. Not for the UI thread. The
+  ## sentence names `folder`.
+  if est.figure in {fgUnknown, fgUpper} or est.bytes < 0: return ""
   let free = driveFree(folder)
   if not overFree(est, free): return ""
-  overSpaceSentence(est, free)
+  var said = est
+  said.folder = folder
+  overSpaceSentence(said, free)
 
 func writeFolder*(path: string): string =
   ## The folder a destination file is written in. "." when `path` names none.

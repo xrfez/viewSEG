@@ -104,7 +104,7 @@ func standardWords*(s: CutStandard; sourceSegd = false): string =
   else: FormatSegd
 
 func sizeWords*(bytes: int64): string =
-  ## Decimal units, one place. The refusal sentence already says "about".
+  ## Decimal units, one place.
   writeest.sizeWords(bytes)
 
 func plural(n: int; one, many: string): string =

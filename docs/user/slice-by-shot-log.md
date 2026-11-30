@@ -386,9 +386,13 @@ traces for correlation are not applied here: a slice has only the recording's co
 
 ## The file, and what is never replaced
 
-A slice whose size, plus a little over, is more than the drive has free is not started.
-Nothing is written, not even a part file, and Messages says "Not done: it needs about <size>
-and the drive has <free> free." The size is the one the window already shows.
+A slice is not started only when even the smallest size it may take needs more than the
+folder has free. A size worked out from the options is that size. A SEG-D slice that keeps
+the recording's headers is known to within 5% either way, and is not started only when even
+the low end of that range exceeds what is free. Nothing is written, not even a part file,
+and Messages names the folder: "Not done: it needs <size> and the folder <folder> has
+<free> free." A size known only to within 5% says "needs about". The size is the one the
+window already shows.
 
 The file is first written next to its destination as `<name>.part-` and twelve letters or
 digits. When the slice is whole, it is renamed to the name you gave. A cancelled or failed slice
