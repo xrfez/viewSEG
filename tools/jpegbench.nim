@@ -5,12 +5,14 @@
 ##
 ## It builds its pictures in memory (a sawtooth gradient with five bits of noise) and
 ## encodes them with the test encoder `tests/utils/jpegwrite`: baseline 4:4:4, 4:2:0 and
-## grey, and a progressive 4:2:0 stream with successive approximation. Each measurement is
+## grey, and a progressive 4:2:0 stream with successive approximation, and smoother 4:2:0 ones. Each measurement is
 ## the best of `--runs` (default 7) decodes and prints one line:
 ##
 ##   <name> <value> MP/s best-of-<N>
 ##
-## The names are stable (`base444`, `base420`, `grey`, `prog420`). The build mode is
+## The names are stable (`base444`, `base420`, `grey`, `prog420`; `smooth420` and
+## `smoothprog420` are the same pictures with one bit of noise instead of five, a sparser
+## stream). The build mode is
 ## printed first: compare runs of the same build only. Every decode must give `jsOk`.
 
 import std/[monotimes, os, strutils, times]
@@ -27,13 +29,13 @@ proc noise(): int =
   rng = rng xor (rng shl 17)
   int(rng shr 59)
 
-proc makePicture(size, spp: int): seq[byte] =
+proc makePicture(size, spp, noiseBits: int): seq[byte] =
   result = newSeq[byte](size * size * spp)
   var at = 0
   for y in 0 ..< size:
     for x in 0 ..< size:
       for c in 0 ..< spp:
-        result[at] = byte(((x + 2 * y) shr 4) + 40 * c + noise() and 255)
+        result[at] = byte(((x + 2 * y) shr 4) + 40 * c + (noise() shr (5 - noiseBits)) and 255)
         inc at
 
 proc measure(name: string; spec: JpegSpec; pic: seq[byte]; runs: int) =
@@ -64,8 +66,9 @@ proc main() =
     elif a.startsWith "--only:": only = a[7 .. ^1]
     else: quit "usage: jpegbench [--runs:N] [--size:N] [--only:TEXT]"
   echo "jpegbench: ", BuildMode, ", pictures ", size, " x ", size
-  let rgb = makePicture(size, 3)
-  let grey = makePicture(size, 1)
+  let rgb = makePicture(size, 3, 5)
+  let grey = makePicture(size, 1, 5)
+  let smooth = makePicture(size, 3, 1)
   let s444 = JpegSpec(width: size, height: size, comps: 3, h: [1, 1, 1], v: [1, 1, 1],
     quality: 85)
   var s420 = s444
@@ -75,8 +78,10 @@ proc main() =
   prog.script = skProgressive
   var g = s444
   g.comps = 1
-  for (name, spec) in [("base444", s444), ("base420", s420), ("grey", g), ("prog420", prog)]:
+  for (name, spec) in [("base444", s444), ("base420", s420), ("grey", g), ("prog420", prog),
+      ("smooth420", s420), ("smoothprog420", prog)]:
     if only.len == 0 or name.contains only:
-      measure(name, spec, (if spec.comps == 1: grey else: rgb), runs)
+      let pic = if spec.comps == 1: grey elif name.startsWith "smooth": smooth else: rgb
+      measure(name, spec, pic, runs)
 
 main()
