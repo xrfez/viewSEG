@@ -111,7 +111,7 @@ from editmarks import shiftNote
 from shotfollow import ShotQuery, ShotMatch
 import pathlist, signatures, sweeppairs
 import analysis, analysisreader, breaknorm, closer, compare, comparejobs, components, correlatejobs,
-  crsdef, crsjobs, crsrows,
+  coordreport, crsdef, crsjobs, crsrows,
   correlateread, cutgather, cutgatherjobs, diskio,
   edits, filejobs,
   filelist, filememory, filesystem, firstbreakjobs, firstbreaks, identity, inbox, inspector, jobs,
@@ -122,7 +122,8 @@ import analysis, analysisreader, breaknorm, closer, compare, comparejobs, compon
       shotfollowtarget, shotlayout, shotlog, shotsort,
   ofile, shotlogjobs, shotlogsps, shotselect, shotselectjobs, shotspsjobs,
   shots, spectra,
-  spectrumreader, spread, stationindex, stationmoves, stationzoom, survey, surveyjobs, threads,
+  spectrumreader, spread, stationindex, stationmoves, stationzoom, survey, surveycrs, surveyjobs,
+      threads,
       tiles, traceids, tracerules,
       vendorfieldjobs,
   traceorder, treatas, vendorfieldlist, vendorjobs, vendormaps, vibprofile, watch, zoom
@@ -7614,6 +7615,23 @@ func importRefusal(state: AppState; path: string): string =
   if kinds == {}:
     return "A survey import is under way: wait for it or cancel it, then load " & name & "."
 
+proc placeOf(state: AppState; path: string): FilePlace =
+  ## What a job needs to place survey file `path`: the map's system as the target, and the
+  ## system the user chose for the file (`ckChooseCrs`) as its source. With no choice the
+  ## job takes what the file's headers state, and else the target's (`readSurveyFile`).
+  result = FilePlace(name: path.extractFilename, target: state.mapCrs)
+  var chosen = CrsDef()
+  if state.crsChoices.chosenFor(path, chosen):
+    result.source = some(SourceCrs(def: chosen, origin: coUser))
+
+func placedAs(l: SurveyLayer; place: FilePlace): bool =
+  ## Whether `l` was placed into the target of `place`, from the system chosen in it (a
+  ## relation file has no points to place).
+  let target = if place.target.isSome: normalCode(place.target.get.code) else: ""
+  let chosen = if place.source.isSome: normalCode(place.source.get.def.code) else: ""
+  l.kind == fkSpsRelation or (l.placed.target.id == target and
+    (chosen.len == 0 or l.placed.source.id == chosen))
+
 proc loadSurvey(state: var AppState; path: string; quiet = false;
     lines = state.settings.join) =
   ## Loads survey file `path` (canonical) on a job, its text line names made
@@ -7630,11 +7648,11 @@ proc loadSurvey(state: var AppState; path: string; quiet = false;
     state.log.add(sevWarning, name, refusal)
   elif i >= 0 and e >= 0 and state.files.entries[e].size == state.survey.layers[i].size and
       state.files.entries[e].modified == state.survey.layers[i].modified and
-      state.survey.layers[i].readAs(lines):
+      state.survey.layers[i].readAs(lines) and state.survey.layers[i].placedAs(state.placeOf(path)):
     if not quiet: state.log.add(sevInfo, name, name & " is loaded already, as it is now.")
   else:
     let job = state.jobs.submit(JobSpec(title: "Load " & name, lane: jlInteractive,
-      reads: @[path]), surveyWork(path, state.inbox.poster, lines))
+      reads: @[path]), surveyWork(path, state.inbox.poster, lines, state.placeOf(path)))
     inc state.loadSerial
     state.loading.add Loading(job: job, path: path, order: state.loadSerial)
 
@@ -7752,6 +7770,7 @@ proc takeSurvey(state: var AppState; layer: sink SurveyLayer; job: JobId) =
       state.loaded(job, NoSurveyLayer)
       return
     let again = state.survey.findFile(path) >= 0
+    let placedWords = coordWords(layer.placed, name)
     var text = "Loaded " & name & " (" & $layer.kind & ")" & (if again: " again" else: "") &
       ": " & layer.summary & "." & (if problems.len > 0: " " & problems.join("; ") & "." else: "")
     var lost = 0
@@ -7778,6 +7797,7 @@ proc takeSurvey(state: var AppState; layer: sink SurveyLayer; job: JobId) =
     if ours and replaced.len > 0: j.replaced.add (id, move replaced)
     state.pruneDerived() # (an O file loaded: the survey's derivation serves no more)
     state.log.add(if lost > 0 or orphaned: sevWarning else: sevInfo, name, text)
+    for (severity, words) in placedWords: state.log.add(severity, name, words)
     if state.checkLayer >= 0 and state.checkKey != wasKey:
       for s in state.sessions: # against the relation file now loaded
         if state.joining.job != NoJob and state.joining.session == s.id:

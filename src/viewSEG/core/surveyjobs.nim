@@ -36,6 +36,7 @@ import parseSEG
 import processSEG/qc/record
 import filejobs, filekinds, filesystem, inbox, jobs, join, log, mapkinds, relationcheck, session,
   signatures, stationmoves, survey, surveycrs, threads
+import coordreport, coords
 
 const
   SurveyChunk* = 4 * 1024 * 1024 ## bytes of an SPS file parsed at a time
@@ -336,14 +337,65 @@ proc builderFor(path: string; kind: FileKind; info: FileInfo;
   initSurveyFileBuilder(path, kind, info.size, info.lastWriteTime, lines.lineNaming,
     lines.trailingDigits)
 
+proc startOfFile(path: string): tuple[text: string; whole: bool] =
+  ## The first `HeadBytes` of the file at `path` (fewer for a smaller file), and whether
+  ## that is all of it.
+  var f: File
+  let info = checkedOpen(path, f)
+  var head = newString(int(min(info.size, HeadBytes)))
+  var got = 0
+  try:
+    if head.len > 0: got = fs.readBuffer(f, path, addr head[0], head.len)
+  finally:
+    close(f)
+  head.setLen got
+  (head, got >= info.size)
+
+func anglesOnly(file: P1File): bool =
+  ## Whether the records give latitude and longitude and no record gives grid coordinates.
+  result = false
+  for lf in file.files:
+    if lf.format == pfP1:
+      for r in lf.records:
+        if not (r.easting.isNaN or r.northing.isNaN): return false
+        if not (r.longitude.isNaN or r.latitude.isNaN): result = true
+
+proc resolvedPlace(path: string; kind: JoinFileKind; fp: FilePlace;
+    anglesInRecords: bool): FilePlace =
+  ## `fp` with what the file's own first bytes add to it: the unit its headers say, whether
+  ## it gives angles (SPS: its headers; P1: `anglesInRecords`), and, when `fp` names no
+  ## source, the system its headers state: an EPSG code stated as such, or, for a file of
+  ## angles, the geographic system of the datum they name. A choice in `fp` is never
+  ## replaced. Raises `CoordError` for a file of angles that no choice and no header gives
+  ## a datum.
+  result = fp
+  let (head, whole) = startOfFile(path)
+  result.headUnit = headUnitOf(head, kind, whole)
+  result.latLon = fp.latLon or anglesInRecords or
+    (kind == jkSps and latLonOf(head, kind, whole))
+  if result.source.isNone:
+    let hc = headCrsOf(head, kind, whole)
+    let code = if hc.epsg != 0: hc.epsg elif result.latLon: hc.datumEpsg else: 0
+    if code != 0:
+      result.source = some(SourceCrs(def: CrsDef(code: "EPSG:" & $code), origin: coHeader,
+        said: hc.said.join("; ")))
+  if result.latLon and result.source.isNone:
+    raise newException(CoordError, fp.name & " gives latitude and longitude, and its " &
+      "headers name no datum: choose the system they are in (Import survey window, " &
+      "Coordinates) before loading it.")
+
 proc readSpsLayer(path: string; kind: FileKind; ctx: JobContext; p: var Problems;
-    lines: JoinOptions): SurveyLayer =
+    lines: JoinOptions; place: FilePlace): SurveyLayer =
   var f: File
   let info = checkedOpen(path, f)
   var b = builderFor(path, kind, info, lines)
   var first = true
+  let relations = kind == fkSpsRelation # (no points: nothing to place)
+  var placing = if relations: Placing() else: newPlacing(
+    resolvedPlace(path, jkSps, place, false))
   try:
     eachSpsPart(path, f, info.size, ctx, p, proc (part: var SpsFile) =
+      if not relations: placing.place(part)
       if first:
         first = false
         if part.relations.len * 2 > part.order.len: # an X file: room for its records
@@ -356,6 +408,7 @@ proc readSpsLayer(path: string; kind: FileKind; ctx: JobContext; p: var Problems
     close(f)
   p.take(b.relationsLog)
   result = b.finish()
+  if not relations: result.placed = placing.finish()
 
 proc readWhole(path: string; ctx: JobContext; what: string): (FileInfo, string) =
   ## The text of the file at `path`, read whole up to `MaxP1Bytes` (a SEG P1
@@ -404,20 +457,36 @@ proc p1Layer(path: string; kind: FileKind; info: FileInfo; file: P1File;
   result = b.finish()
 
 proc readP1Layer(path: string; kind: FileKind; ctx: JobContext; p: var Problems;
-    lines: JoinOptions): SurveyLayer =
+    lines: JoinOptions; place: FilePlace): SurveyLayer =
   let (info, text) = readWhole(path, ctx, "SEG P1 files")
-  let file = parseP1(text, path)
+  var file = parseP1(text, path)
   p.take(file.log, 0)
-  p1Layer(path, kind, info, file, lines)
+  let fp = resolvedPlace(path, jkP1, place, file.anglesOnly)
+  var placing = newPlacing(fp)
+  placing.place(file)
+  if fp.latLon and fp.target.isNone: # drawn as the file gives them: degrees
+    for lf in file.files.mitems:
+      for r in lf.records.mitems:
+        r.easting = r.longitude
+        r.northing = r.latitude
+  result = p1Layer(path, kind, info, file, lines)
+  result.placed = placing.finish()
 
 proc readSurveyFile*(path: string; ctx: JobContext; to: Poster;
-    lines = JoinOptions()): SurveyLayer =
+    lines = JoinOptions(); place = FilePlace()): SurveyLayer =
   ## The layer of survey file `path` (SPS or SEG P1, told from its first
   ## bytes), read on a job, its text line names made numbers with `lines`'
   ## line names and trailing digits (as the import's join makes them); its
   ## problems are posted to the log as they come. Raises `IOError` for a
   ## file that is not a survey file or cannot be read, `JobCancelledError`
   ## at a cancel. Worker-only.
+  ##
+  ## The points are placed into `place.target` (none: left as the file gives them). The
+  ## file's system is `place.source` (a choice of the user's); when that is none, the
+  ## system its headers state (`resolvedPlace`), else the target's is taken. A file of
+  ## latitude and longitude with no datum from either is refused with `CoordError`, in
+  ## words that say what to choose. `SurveyLayer.placed` says what was done. The file is
+  ## never written.
   assertWorkerThread()
   var info: FileInfo
   try: info = fs.getFileInfo(path)
@@ -430,15 +499,19 @@ proc readSurveyFile*(path: string; ctx: JobContext; to: Poster;
   var p = Problems(to: to, job: ctx.id, name: path.extractFilename)
   ctx.setPhase "reading the survey file"
   {.cast(gcsafe).}:
-    result = if kind == fkP1: readP1Layer(path, kind, ctx, p, lines)
-             else: readSpsLayer(path, kind, ctx, p, lines)
+    var fp = place
+    if fp.name.len == 0: fp.name = path.extractFilename
+    result = if kind == fkP1: readP1Layer(path, kind, ctx, p, lines, fp)
+             else: readSpsLayer(path, kind, ctx, p, lines, fp)
   p.finish()
 
-proc surveyWork*(path: string; to: Poster; lines = JoinOptions()): JobWork =
+proc surveyWork*(path: string; to: Poster; lines = JoinOptions();
+    place = FilePlace()): JobWork =
   ## The work of a job that loads survey file `path` (`readSurveyFile`, its
-  ## line names as `lines` says) and posts its layer (`mkSurvey`).
+  ## line names as `lines` says, its points placed as `place` says) and posts its
+  ## layer (`mkSurvey`).
   result = proc (ctx: JobContext) {.gcsafe.} =
-    var layer = readSurveyFile(path, ctx, to, lines)
+    var layer = readSurveyFile(path, ctx, to, lines, place)
     ctx.setPhase "preparing the map"
     layer.withLevels()
     discard ctx.progress(1, 1)
@@ -477,7 +550,7 @@ proc surveyHeadWork*(file: JoinFile; to: Poster): JobWork =
 
 proc openFileWork*(path: string; to: Poster; cache = "";
     cacheBudget = DefaultIndexCacheBudget; whole = false; lines = JoinOptions();
-    choice = OpenChoice(); pair = SignaturePair()): JobWork =
+    choice = OpenChoice(); pair = SignaturePair(); place = FilePlace()): JobWork =
   ## The work of a job that opens what the user named: a survey file is
   ## loaded into the survey (`mkSurvey`, its line names as `lines` says), a
   ## vibrator controller's signature file decoded in memory (`signatures`:
@@ -486,7 +559,7 @@ proc openFileWork*(path: string; to: Poster; cache = "";
   ## that has words of its own (empty, a `.vib` of another kind) is refused
   ## in them.
   let open = openWork(path, to, cache, cacheBudget, whole, choice)
-  let load = surveyWork(path, to, lines)
+  let load = surveyWork(path, to, lines, place)
   let signature = openSignatureWork(path, to, choice.signature, pair)
   result = proc (ctx: JobContext) {.gcsafe.} =
     let kind = sniff(path)

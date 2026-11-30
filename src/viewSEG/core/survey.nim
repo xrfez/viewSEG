@@ -43,7 +43,7 @@
 
 import std/[algorithm, intsets, math, options, os, strutils, tables, times]
 import parseSEG
-import filekinds, maplod, session, spatial, stationindex
+import coordreport, filekinds, maplod, session, spatial, stationindex
 
 export maplod, spatial
 
@@ -137,6 +137,10 @@ type
     xRecords*, oRecords*: int
       ## of those, the field records the X records describe, and the gathers the O records do
     gridUnit*: GridUnit ## survey files: the unit the SPS header gives
+    placed*: CoordReport
+      ## survey files: what placing the points into the map's system did (the systems, how
+      ## the source was decided, points that could not be placed); empty for a layer that
+      ## was not placed
     bounds*: Bounds ## of every point
     levels*: array[PointRole, PointLevels]
       ## each role's points for the map, coarser and coarser (`withLevels`)
