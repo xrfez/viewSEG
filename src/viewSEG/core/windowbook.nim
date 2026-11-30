@@ -1,6 +1,6 @@
 ## The window book: job settings of the windows, kept in `layout.nif`
 ## beside the arrangement (docs/project.md). One object, one mutator.
-## The Files window's sort order is the first setting.
+## The Files window's sort order, filter text and two drop-downs are the settings so far.
 
 import std/options
 import nif
@@ -49,6 +49,9 @@ type
     ## The Files window's settings.
     order*: Option[FilesOrder] ## `none`: nothing was chosen, the table's own default stands
     filter*: string            ## the filter box's text, at most `FilterBytes` bytes; empty: none
+    controller*: Option[int64]
+      ## the Controller drop-down: only this serial's sweeps; `none`: all
+    vibrator*: Option[int]     ## the Vibrator drop-down: only this vibrator ID's sweeps; `none`: all
 
   WindowBook* = object
     ## Every window's settings. Missing from a layout: the defaults, unsaid.
@@ -59,6 +62,8 @@ type
     ## given: the book keeps its own. The Files window's sort order and filter.
     order*: Option[FilesOrder]
     filter*: Option[string] ## the Files window's filter text (cut at `FilterBytes`)
+    controller*: Option[int64] ## the Files window's controller serial; given below 0: all
+    vibrator*: Option[int] ## the Files window's vibrator ID; given below 0: all
 
 func cutFilter*(text: string): string =
   ## `text` cut to `FilterBytes` bytes, not through a UTF-8 character.
@@ -75,6 +80,8 @@ func given*(book: WindowBook; id: WindowId; asked: WindowPatch): WindowPatch =
   of widFiles:
     if asked.order.isSome: result.order = some(book.files.order.get(FilesOrder()))
     if asked.filter.isSome: result.filter = some(book.files.filter)
+    if asked.controller.isSome: result.controller = some(book.files.controller.get(-1'i64))
+    if asked.vibrator.isSome: result.vibrator = some(book.files.vibrator.get(-1))
 
 proc apply*(book: var WindowBook; id: WindowId; patch: WindowPatch) =
   ## The one way a window book changes: the settings `patch` gives, of `id`,
@@ -83,11 +90,16 @@ proc apply*(book: var WindowBook; id: WindowId; patch: WindowPatch) =
   of widFiles:
     if patch.order.isSome: book.files.order = patch.order
     if patch.filter.isSome: book.files.filter = cutFilter(patch.filter.get)
+    if patch.controller.isSome:
+      book.files.controller = if patch.controller.get < 0: none(int64) else: patch.controller
+    if patch.vibrator.isSome:
+      book.files.vibrator = if patch.vibrator.get < 0: none(int) else: patch.vibrator
 
 proc writeWindows*(w: var NifWriter; book: WindowBook) =
-  ## `(windows (files (order column) (filter "text")))`, or `(order column
-  ## down)` when descending. The order is written only when one was chosen
-  ## (Name upwards too); the filter only when it is not empty.
+  ## `(windows (files (order column) (filter "text") (controller 4321)
+  ## (vibrator 12)))`, or `(order column down)` when descending. The order is
+  ## written only when one was chosen (Name upwards too); the filter only when
+  ## it is not empty; a drop-down only when it names one (not "all").
   w.open("windows")
   w.open("files")
   if book.files.order.isSome:
@@ -99,6 +111,14 @@ proc writeWindows*(w: var NifWriter; book: WindowBook) =
   if book.files.filter.len > 0:
     w.open("filter")
     w.add cutFilter(book.files.filter)
+    w.close()
+  if book.files.controller.isSome:
+    w.open("controller")
+    w.add book.files.controller.get
+    w.close()
+  if book.files.vibrator.isSome:
+    w.open("vibrator")
+    w.add int64(book.files.vibrator.get)
     w.close()
   w.close()
   w.close()
@@ -158,9 +178,20 @@ proc readFilter(n: NifNode; name: string; problems: var seq[string]): string =
     say(problems, name & " line " & $n.line & ": the filter is over " & $FilterBytes &
       " characters; it was cut.")
 
+proc readChoice(n: NifNode; name: string; problems: var seq[string]): Option[int64] =
+  ## `(controller 4321)` or `(vibrator 12)`: one whole number, 0 or more. Anything else
+  ## is said and left out: "all" stands.
+  if n.kids.len != 1 or n.kids[0].kind != nkInt or n.kids[0].intVal < 0:
+    say(problems, name & " line " & $n.line & ": (" & n.tag &
+      ") is not one number of 0 or more; skipped.")
+    return
+  result = some(n.kids[0].intVal)
+
 proc readFiles(n: NifNode; name: string; problems: var seq[string]): FilesWindow =
   var orderSet = false
   var filterSet = false
+  var controllerSet = false
+  var vibratorSet = false
   for c in n.kids:
     if c.isTree("order"):
       if orderSet:
@@ -176,6 +207,21 @@ proc readFiles(n: NifNode; name: string; problems: var seq[string]): FilesWindow
       else:
         result.filter = readFilter(c, name, problems)
         filterSet = true
+    elif c.isTree("controller"):
+      if controllerSet:
+        say(problems, name & " line " & $c.line &
+          ": (controller) is already set; the later one is skipped.")
+      else:
+        result.controller = readChoice(c, name, problems)
+        controllerSet = true
+    elif c.isTree("vibrator"):
+      if vibratorSet:
+        say(problems, name & " line " & $c.line &
+          ": (vibrator) is already set; the later one is skipped.")
+      else:
+        let choice = readChoice(c, name, problems)
+        if choice.isSome: result.vibrator = some(int(choice.get))
+        vibratorSet = true
     else:
       say(problems, name & " line " & $c.line & ": " & describe(c) &
         " in (files) is not known; skipped.")

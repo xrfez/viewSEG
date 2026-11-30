@@ -51,8 +51,6 @@ type
     nextOf: string                                      ## the chosen file the next one was found for
     nextRev: int                                        ## the list's revision then
     toldNext: string                                    ## the next file `core` was told to prepare; "" for none
-    controller: int64 = -1 ## the Controller drop-down: only this serial's sweeps; -1 for all
-    vibrator: int = -1                                  ## the Vibrator drop-down: only this vibrator's; -1 for all
     seen: tuple[entriesRev, pairsRev: int; gen: uint64] ## what `values` were made for
     controllers: seq[int64]                             ## the serials in the listing, sorted
     vibrators: seq[int]                                 ## the vibrator IDs in the listing, sorted
@@ -98,8 +96,9 @@ proc takeFilter(ui: var FileListUi; book: string) =
       if book.len > 0: copyMem(addr ui.filter[0], addr book[0], book.len)
 
 func sweepFilter(ui: FileListUi; st: AppState): SweepFilter =
-  SweepFilter(hide: not st.settings.files.listSignatureFiles, controller: ui.controller,
-    vibrator: ui.vibrator)
+  SweepFilter(hide: not st.settings.files.listSignatureFiles,
+    controller: st.windows.files.controller.get(-1'i64),
+    vibrator: st.windows.files.vibrator.get(-1))
 
 proc refreshValues(ui: var FileListUi; f: FileList) =
   ## The listing's controllers, vibrators and counts, made again when its entries or pairs
@@ -234,32 +233,45 @@ proc drawFolderRow(ui: var FileListUi; f: FileList; recent: openArray[string]; t
   focused(marks)
   tip(why)
 
-proc drawSweepFilters(ui: var FileListUi; t: Theme; marks: var Marks) =
+func chooseCommand(patch: WindowPatch): Command =
+  ## A drop-down choice, for the window book.
+  Command(kind: ckWindows, window: widFiles, windowPatch: patch)
+
+proc drawSweepFilters(ui: var FileListUi; st: AppState; t: Theme; marks: var Marks;
+    commands: var seq[Command]) =
   ## The Controller and Vibrator drop-downs: the values seen in the listing; they combine with the
-  ## name filter. A `.vib` with no known controller passes only "All".
+  ## name filter. A `.vib` with no known controller passes only "All". The choices are the
+  ## window book's (kept in the layout): a click posts them. A choice the listing has no value
+  ## for stays, shown by its number, until another is chosen.
   let w = max(5 * igGetFontSize(), (igGetContentRegionAvail().x - igGetStyle().ItemSpacing.x) / 2)
   igSetNextItemWidth(w)
-  let cLabel = if ui.controller < 0: "All controllers" else: intToStr(int(ui.controller), 4)
+  let book = st.windows.files
+  let (ctl, vib) = (book.controller.get(-1'i64), book.vibrator.get(-1))
+  let cLabel = if ctl < 0: "All controllers" else: intToStr(int(ctl), 4)
   if igBeginCombo("##filectl", cLabel.cstring, 0):
-    if igSelectable_Bool("All controllers", ui.controller < 0, 0, ImVec2_c(x: 0, y: 0)):
-      ui.controller = -1
+    if igSelectable_Bool("All controllers", ctl < 0, 0, ImVec2_c(x: 0, y: 0)):
+      commands.add chooseCommand(WindowPatch(controller: some(-1'i64)))
+    marks.mark("files.controller all")
     for c in ui.controllers:
-      if igSelectable_Bool(intToStr(int(c), 4).cstring, c == ui.controller, 0,
+      if igSelectable_Bool(intToStr(int(c), 4).cstring, c == ctl, 0,
           ImVec2_c(x: 0, y: 0)):
-        ui.controller = c
+        commands.add chooseCommand(WindowPatch(controller: some(c)))
+      marks.mark("files.controller " & $c)
     igEndCombo()
   marks.mark("files.controller")
   tip("Show only this controller's sweeps. A .vib takes its controller from the .dat of its " &
     "sweep, else from the number of the folder two levels above it.")
   igSameLine(0, -1)
   igSetNextItemWidth(w)
-  let vLabel = if ui.vibrator < 0: "All vibrators" else: $ui.vibrator
+  let vLabel = if vib < 0: "All vibrators" else: $vib
   if igBeginCombo("##filevib", vLabel.cstring, 0):
-    if igSelectable_Bool("All vibrators", ui.vibrator < 0, 0, ImVec2_c(x: 0, y: 0)):
-      ui.vibrator = -1
+    if igSelectable_Bool("All vibrators", vib < 0, 0, ImVec2_c(x: 0, y: 0)):
+      commands.add chooseCommand(WindowPatch(vibrator: some(-1)))
+    marks.mark("files.vibrator all")
     for v in ui.vibrators:
-      if igSelectable_Bool(($v).cstring, v == ui.vibrator, 0, ImVec2_c(x: 0, y: 0)):
-        ui.vibrator = v
+      if igSelectable_Bool(($v).cstring, v == vib, 0, ImVec2_c(x: 0, y: 0)):
+        commands.add chooseCommand(WindowPatch(vibrator: some(v)))
+      marks.mark("files.vibrator " & $v)
     igEndCombo()
   marks.mark("files.vibrator")
   tip("Show only this vibrator's sweeps (the vibrator ID in the .dat's QC record; a .vib " &
@@ -793,7 +805,7 @@ proc drawFileList*(ui: var FileListUi; title: string; st: AppState; t: Theme;
         "follow them like seismic files. Off: they stay in the scan, counted, and are left out " &
         "of the table, the arrow keys and Follow the latest; an explicit open always works.")
     if ui.signatures > 0 and st.settings.files.listSignatureFiles:
-      ui.drawSweepFilters(t, marks)
+      ui.drawSweepFilters(st, t, marks, result.commands)
     ui.drawRows(st, f, t, marks, result)
     footer(f, ui.table.rows.len, ui.signatures, st.settings.files.listSignatureFiles, t, marks,
       result)
