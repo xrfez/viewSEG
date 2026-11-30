@@ -481,6 +481,7 @@ kind, its class and whether it is offered today.
 | `slice by shot log` | write | no |
 | `export SPS` | write | no |
 | `underlay` | change | yes |
+| `agent level` | never | no |
 
 <!-- command-table:end -->
 
