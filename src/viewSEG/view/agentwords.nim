@@ -8,8 +8,9 @@ const
     ## the Settings section's heading
   AgentIntro* = "What an agent may do through agent control. Each level includes the ones " &
     "above it."
-  StillRefused* = "Writing a file is still refused at every level; the asking step is not " &
-    "built yet. Changing what a save keeps follows the level."
+  StillRefused* = "Writing a file outside the project is still refused at every level; the " &
+    "asking step is not built yet. Changing what the project keeps, its shot-log copy " &
+    "included, follows the level."
     ## true until the step that asks before each write exists; drop the first sentence there
   ChipTip* = "The level agent control runs at. Click to change it in Settings."
 

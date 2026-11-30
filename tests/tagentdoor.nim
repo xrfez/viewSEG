@@ -11,8 +11,10 @@
 ## Seen to fail: with `doorWords` returning "" for a non-write, a subfolders at
 ## look was applied. With `openProject` submitting the job for an agent below
 ## keep, the log did not say the open needs keep. With remove, clear, remap,
-## cell edit, undo and redo of a shot log classed keep and not in `FileRefusal`,
-## each was applied at keep and at write and the stored copy changed. With an
+## cell edit, undo and redo of a shot log classed write and named in `FileRefusal`,
+## each was refused at keep and at write and the stored copy stayed as it was.
+## At change and look each is refused with the level sentence and an import of a
+## shot log is refused at every level. With an
 ## ignored project folder falling through to the save, the project file was
 ## rewritten (ignoredKeepWritesNothing); with the shot layout write unguarded,
 ## the same layout again rewrote it (sameShotLayoutWritesNothing).
@@ -220,39 +222,81 @@ proc main*() =
       doAssert st.references.entries.len == held, "a refused delete removed the reference"
       st.shutdown()
 
-  block shotLogCopyIsAWrite:
+  block shotLogCopyIsWhatTheProjectKeeps:
     const ShotSample = currentSourcePath().parentDir.parentDir / "samples" / "land" / "shotlog.csv"
+    proc stored(job: string): AppState =
+      result = appIn(job & ".config")
+      result.apply Command(kind: ckNewProject, projectPath: job)
+      doAssert result.settle(result.inProject), result.log[result.log.len - 1].text
+      result.apply Command(kind: ckImportShotLog, logPath: ShotSample)
+      doAssert result.settle(result.shotLogCount == 1 and result.shotLogStored(0).len > 0 and
+        result.jobs.active.len == 0), "the shot log was not stored"
+    let edit = %*{"kind": "edit shot log cell", "logIndex": 0, "logRow": 0, "logCol": 0,
+      "logCell": "A"}
+    let asks = [
+      %*{"kind": "remove shot log", "logIndex": 0},
+      %*{"kind": "clear shot log"},
+      %*{"kind": "remap shot log", "logIndex": 0},
+      edit,
+      %*{"kind": "undo shot log edit", "logIndex": 0},
+      %*{"kind": "redo shot log edit", "logIndex": 0}]
     withFixtures fx:
-      let job = fx.dir / "shot"
-      var st = appIn(fx.dir / "config")
-      st.apply Command(kind: ckNewProject, projectPath: job)
-      doAssert st.settle(st.inProject), st.log[st.log.len - 1].text
-      st.apply Command(kind: ckImportShotLog, logPath: ShotSample)
-      doAssert st.settle(st.shotLogCount == 1 and st.shotLogStored(0).len > 0 and
-        st.jobs.active.len == 0), "the shot log was not stored"
-      st.apply Command(kind: ckEditShotCell, logIndex: 0, logRow: 0, logCol: 0, logCell: "A")
-      doAssert st.settle(st.shotCell(0, 0, 0) == "A" and st.jobs.active.len == 0)
-      st.apply Command(kind: ckEditShotCell, logIndex: 0, logRow: 0, logCol: 0, logCell: "B")
-      doAssert st.settle(st.shotCell(0, 0, 0) == "B" and st.jobs.active.len == 0)
-      st.apply Command(kind: ckUndoShotEdit, logIndex: 0)
-      doAssert st.settle(st.shotCell(0, 0, 0) == "A" and st.jobs.active.len == 0)
+      # at keep and at write each is admitted, and the copy changes as the command says
+      for level in [alKeep, alWrite]:
+        let job = fx.dir / ("kept" & $level)
+        var st = stored(job)
+        st.agentLevel = level
+        let copy = job.partOf(st.shotLogStored(0).shotLogCopy)
+        st.flushFiles()
+        let first = readFile(copy)
+        st.admitted(fe, edit)
+        doAssert st.settle(st.shotCell(0, 0, 0) == "A" and st.jobs.active.len == 0)
+        st.flushFiles()
+        let edited = readFile(copy)
+        doAssert edited != first, "the cell edit did not change the copy at " & $level
+        st.admitted(fe, asks[4])
+        doAssert st.settle(st.shotCell(0, 0, 0) != "A" and st.jobs.active.len == 0)
+        st.flushFiles()
+        doAssert readFile(copy) == first, "the undo did not restore the copy at " & $level
+        st.admitted(fe, asks[5])
+        doAssert st.settle(st.shotCell(0, 0, 0) == "A" and st.jobs.active.len == 0)
+        st.flushFiles()
+        doAssert readFile(copy) == edited, "the redo did not restore the edit at " & $level
+        st.admitted(fe, asks[2])
+        doAssert st.settle(st.jobs.active.len == 0)
+        st.admitted(fe, asks[0])
+        doAssert st.settle(st.shotLogCount == 0 and st.jobs.active.len == 0)
+        st.flushFiles()
+        doAssert not fileExists(copy), "the remove left the copy at " & $level
+        st.shutdown()
+      block clearAtKeep:
+        let job = fx.dir / "cleared"
+        var st = stored(job)
+        let copy = job.partOf(st.shotLogStored(0).shotLogCopy)
+        st.admitted(fe, asks[1])
+        doAssert st.settle(st.shotLogCount == 0 and st.jobs.active.len == 0)
+        st.flushFiles()
+        doAssert not fileExists(copy), "the clear left the copy"
+        st.shutdown()
+      # below keep each is refused with the level sentence and the copy is untouched
+      let job = fx.dir / "held"
+      var st = stored(job)
       st.flushFiles()
       let copy = job.partOf(st.shotLogStored(0).shotLogCopy)
       let held = (readFile(copy), getLastModificationTime(copy))
-      let asks = [
-        %*{"kind": "remove shot log", "logIndex": 0},
-        %*{"kind": "clear shot log"},
-        %*{"kind": "remap shot log", "logIndex": 0},
-        %*{"kind": "edit shot log cell", "logIndex": 0, "logRow": 0, "logCol": 0,
-          "logCell": "NO"},
-        %*{"kind": "undo shot log edit", "logIndex": 0},
-        %*{"kind": "redo shot log edit", "logIndex": 0}]
-      for level in [alKeep, alWrite]:
+      for level in [alChange, alLook]:
         st.agentLevel = level
         for ask in asks:
-          st.refused(fe, ask, ["writes a file", "asking step"])
+          st.refused(fe, ask, ["needs keep", "this run is at " & agentLevelWord(level),
+            "Settings > Agent"])
           doAssert (readFile(copy), getLastModificationTime(copy)) == held,
             $ask & " changed the copy at " & $level
+      # an import copies a file the agent names into the project: a write at every level
+      for level in AgentLevel:
+        st.agentLevel = level
+        st.refused(fe, %*{"kind": "import shot log", "logPath": ShotSample},
+          ["writes a file", "asking step"])
+        doAssert st.shotLogCount == 1, "an import was applied at " & $level
       st.shutdown()
 
   block sameShotLayoutWritesNothing:

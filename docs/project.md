@@ -522,7 +522,8 @@ each opened file queued to be matched (`followProject`).
   the session unless the level admits a keep. It may open and close
   projects. Its trace edits, presets, filters and survey imports are not written
   into a project. `project folder` and `project crs` are offered at keep and change only
-  the project document. `update survey`, which writes the survey the project keeps, stays
+  the project document, and its stored shot-log copy may be removed, cleared, remapped
+  or edited at keep. `update survey`, which writes the survey the project keeps, stays
   the user's alone until a write can ask.
 
 ## Decisions

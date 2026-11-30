@@ -580,6 +580,13 @@ proc main*() =
       st.agent(%*{"kind": "vibrator profile", "vibProfile": {"harmonics": 7}})
       st.agent(%*{"kind": "vibrator weights", "vibWeights": {"holdDownKg": 1000}})
       st.agent(%*{"kind": "shot log layout", "slogIndex": 0})
+      st.agent(%*{"kind": "remove shot log", "logIndex": 0})
+      st.agent(%*{"kind": "clear shot log"})
+      st.agent(%*{"kind": "remap shot log", "logIndex": 0})
+      st.agent(%*{"kind": "edit shot log cell", "logIndex": 0, "logRow": 0, "logCol": 0,
+        "logCell": "x"})
+      st.agent(%*{"kind": "undo shot log edit", "logIndex": 0})
+      st.agent(%*{"kind": "redo shot log edit", "logIndex": 0})
       st.agent(%*{"kind": "close project"})
       st.agent(%*{"kind": "open project", "projectPath": fx.dir / "the agent's job"})
       doAssert st.inProject and st.settings.lastProject == fx.dir / "the agent's job"

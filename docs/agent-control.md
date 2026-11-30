@@ -362,8 +362,8 @@ agent is told, for a kind that needs a higher level:
 
 (with the kind's name, the level it needs and this run's level). A change that holds for this
 run only, because the level is below what it would keep, is answered with `"kept": false`.
-Every file write stays refused at every level, because the step that asks before a write is
-not built; so are the preferences and the windows' arrangement (the settings, importing
+At keep an agent may change what the project keeps, its stored shot-log copy included;
+writing any other file is refused at every level until the asking step exists. So are the preferences and the windows' arrangement (the settings, importing
 settings, loading a layout, the level itself). A project's data folder, coordinate system and
 vibrator profile, and the other kinds of class keep, follow the level.
 The table says, for each kind, its class and whether it is offered today.
@@ -487,13 +487,13 @@ The table says, for each kind, its class and whether it is offered today.
 | `own position` | look | yes |
 | `receiver gather` | change | yes |
 | `import shot log` | write | no |
-| `remove shot log` | write | no |
-| `clear shot log` | write | no |
-| `remap shot log` | write | no |
-| `edit shot log cell` | write | no |
-| `undo shot log edit` | write | no |
+| `remove shot log` | keep | yes |
+| `clear shot log` | keep | yes |
+| `remap shot log` | keep | yes |
+| `edit shot log cell` | keep | yes |
+| `undo shot log edit` | keep | yes |
 | `shot log layout` | keep | yes |
-| `redo shot log edit` | write | no |
+| `redo shot log edit` | keep | yes |
 | `add leap second` | never | no |
 | `remove leap second` | never | no |
 | `reload leap seconds` | never | no |
