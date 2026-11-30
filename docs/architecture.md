@@ -1851,7 +1851,8 @@ over a **Unix-domain socket**.
   A relative path in a command is read against the program's own folder, which an agent
   elsewhere (a container) can name, unlike the program's absolute paths.
   The door admits by the live level. **Refused at every level:** whatever writes a file
-  (the exports, a new project, a reference stored or removed, saving or importing a layout, a
+  (the exports, a new project, a reference stored or removed, a project's shot-log copy
+  removed, cleared, remapped or edited, saving or importing a layout, a
   settings reset, which keeps a backup), because the step that asks before a write is not
   built, and the user's preferences and window
   arrangement (`ckSettings`, `ckImportSettings`, `ckLayout`, `ckLoadLayout`); exporting

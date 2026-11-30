@@ -6,11 +6,11 @@
 ## stays in `FileRefusal` until a write can ask. A keep that only changes the
 ## project document or the settings through a save is offered.
 ##
-## Moved out of the file set into offered: remove, clear and remap shot log,
-## edit a cell, undo and redo that edit. Moved out of the preference set into
-## offered: project folder, project crs, vibrator profile, vibrator weights,
-## shot log layout. Moved into the file set: new project, store, generate,
-## pilot, delete, rename and copy reference, and update survey.
+## Moved out of the preference set into offered: project folder, project crs,
+## vibrator profile, vibrator weights, shot log layout. Moved into the file
+## set: new project, store, generate, pilot, delete, rename and copy reference,
+## update survey, and remove, clear, remap, cell edit, undo and redo of a
+## shot log (each writes or deletes the project's stored copy).
 ##
 ## Seen to fail: with `ckSort` classed `nNever` and named in `FileRefusal`,
 ## `(k in WasOffered) == (k in Offered)` failed for sort. With the write
@@ -34,8 +34,7 @@ const
     ckDisplayPreset, ckNamePattern, ckOutputText, ckOutputBinary, ckTheme, ckOpenPlot,
     ckPlotDisplay, ckPlotCursor, ckClosePlot, ckOpenProject, ckCloseProject,
     ckProjectFolder, ckProjectCrs, ckVibProfile, ckVibWeights, ckShotLayout,
-    ckRemoveShotLog, ckClearShotLog, ckRemapShotLog, ckEditShotCell, ckUndoShotEdit,
-    ckRedoShotEdit, ckReopen, ckListReferences, ckReloadVendors, ckVendorMap,
+    ckReopen, ckListReferences, ckReloadVendors, ckVendorMap,
     ckPilotPreview, ckSelectReference, ckViewReference, ckCloseRefView, ckSetCompare,
     ckClearCompare, ckSwapCompare, ckCompareDisplay, ckCompareWindow, ckSubfolders, ckCorrelate,
     ckTreatAs, ckFileAuxMark, ckProjectAuxMark, ckStationMove, ckTraceRule, ckSensor,
@@ -43,7 +42,8 @@ const
   WasWrites = {ckExportSettings, ckExportLayout, ckExportLog, ckSaveLayout, ckImportLayout,
     ckResetSettings, ckExportEdits, ckImportEdits, ckForgetFiles, ckNewProject, ckUpdateSurvey,
     ckStoreReference, ckGenerateReference, ckPilotReference, ckDeleteReference,
-    ckRenameReference, ckCopyReference, ckImportShotLog, ckAddLeap, ckRemoveLeap,
+    ckRenameReference, ckCopyReference, ckImportShotLog, ckRemoveShotLog, ckClearShotLog,
+    ckRemapShotLog, ckEditShotCell, ckUndoShotEdit, ckRedoShotEdit, ckAddLeap, ckRemoveLeap,
     ckReloadLeaps, ckResetLeaps, ckCutGather, ckExportShotSps}
   WasPreferences = {ckSettings, ckRememberPlace, ckImportSettings, ckLayout, ckLoadLayout,
     ckAgentLevel}
@@ -105,12 +105,12 @@ proc main*() =
         ckHoverPoints, ckSpectrumCursor, ckPlotCursor}
       Keeps = {ckNamePattern, ckOutputText, ckOutputBinary, ckProjectAuxMark, ckStationMove,
         ckTraceRule, ckSensor, ckOpenProject, ckCloseProject, ckProjectFolder, ckProjectCrs,
-        ckVibProfile, ckVibWeights, ckShotLayout, ckRemoveShotLog, ckClearShotLog,
-        ckRemapShotLog, ckEditShotCell, ckUndoShotEdit, ckRedoShotEdit, ckWindows}
+        ckVibProfile, ckVibWeights, ckShotLayout, ckWindows}
       Writes = {ckNewProject, ckStoreReference, ckGenerateReference, ckPilotReference,
         ckDeleteReference, ckRenameReference, ckCopyReference, ckUpdateSurvey, ckExportSettings,
         ckExportLayout, ckExportLog, ckExportEdits, ckExportShotSps, ckCutGather,
-        ckImportShotLog}
+        ckImportShotLog, ckRemoveShotLog, ckClearShotLog, ckRemapShotLog, ckEditShotCell,
+        ckUndoShotEdit, ckRedoShotEdit}
       Nevers = {ckSettings, ckImportSettings, ckResetSettings, ckRememberPlace, ckLayout,
         ckLoadLayout, ckSaveLayout, ckImportLayout, ckImportEdits, ckForgetFiles, ckAddLeap,
         ckRemoveLeap, ckReloadLeaps, ckResetLeaps, ckAgentLevel}
@@ -125,7 +125,7 @@ proc main*() =
       doAssert NeedOf[k] == want, $k & " is " & $NeedOf[k]
       inc counts[NeedOf[k]]
     doAssert Looks * Keeps == {} and Looks * Writes == {} and Keeps * Writes == {}
-    doAssert counts[nLook] == 9 and counts[nKeep] == 21 and counts[nWrite] == 15 and
+    doAssert counts[nLook] == 9 and counts[nKeep] == 15 and counts[nWrite] == 21 and
       counts[nNever] == 15 and counts[nChange] == 71, $counts
     doAssert ckUnderlay notin Nevers and NeedOf[ckUnderlay] == nChange, "D246"
 

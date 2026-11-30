@@ -449,10 +449,13 @@ proc branchFields(body: NimNode): seq[NimNode] =
     for f in body: result.add branchFields(f)
   else: discard
 
-macro commandCodec(offered: static[set[CommandKind]]): untyped =
+macro commandCodec(offered, decoded: static[set[CommandKind]]): untyped =
   ## Makes `newCommand`, `decodeFields` and `variantFields` from `Command`'s
-  ## definition: a branch none of whose kinds is in `offered` decodes
-  ## nothing, and its fields' types are never looked at.
+  ## definition. `decodeFields` decodes a branch that meets `decoded`: the door
+  ## refuses a write before it is called, and a test reads a refused write's
+  ## fields through it. A branch outside `decoded` decodes nothing, and its
+  ## fields' types are never looked at. `variantFields` names only the kinds
+  ## in `offered`, so a refused kind's fields stay out of the tool schema.
   let def = bindSym("Command").getImpl
   var recCase: NimNode = nil
   for n in def[2][2]:
@@ -479,8 +482,8 @@ macro commandCodec(offered: static[set[CommandKind]]): untyped =
       newCases.add nnkOfBranch.newTree(ident(names[^1]), nnkObjConstr.newTree(
         ident"Command", nnkExprColonExpr.newTree(ident"kind", ident(names[^1]))))
     # A fresh node at each use: a NimNode belongs to one place in the tree.
-    proc taken(): NimNode =
-      result = nnkInfix.newTree(ident"*", nnkCurly.newTree(), newLit(offered))
+    proc taken(kinds: set[CommandKind]): NimNode =
+      result = nnkInfix.newTree(ident"*", nnkCurly.newTree(), newLit(kinds))
       for n in names: result[1].add ident(n)
     let first = ident(names[0])
     var keyCase = nnkCaseStmt.newTree(key)
@@ -490,7 +493,7 @@ macro commandCodec(offered: static[set[CommandKind]]): untyped =
         let field = ident(name)
         keyCase.add nnkOfBranch.newTree(newLit(name), quote do:
           decode(`v`, `c`.`field`, `name`, `problems`))
-        let (t1, t2) = (taken(), taken())
+        let (t1, t2) = (taken(offered), taken(offered))
         fieldsBody.add quote do:
           when `t1` != {}:
             result.add CommandField(name: `name`, kinds: `t2`,
@@ -499,7 +502,7 @@ macro commandCodec(offered: static[set[CommandKind]]): untyped =
     let branchBody = if keyCase.len > 1: keyCase else: unknown()
     var decodeBranch = nnkOfBranch.newTree()
     for n in names: decodeBranch.add ident(n)
-    let (t3, other) = (taken(), unknown())
+    let (t3, other) = (taken(decoded), unknown())
     decodeBranch.add quote do:
       when `t3` != {}: `branchBody`
       else: `other`
@@ -522,7 +525,7 @@ macro commandCodec(offered: static[set[CommandKind]]): untyped =
       ## The fields of the variant's branches of the kinds offered.
       `fieldsBody`
 
-commandCodec(Offered)
+commandCodec(Offered, Offered + FileRefusal)
 
 proc commandFields*(): seq[CommandField] =
   ## The fields of the kinds offered, in `Command`'s order, each with the

@@ -468,13 +468,13 @@ The table says, for each kind, its class and whether it is offered today.
 | `own position` | look | yes |
 | `receiver gather` | change | yes |
 | `import shot log` | write | no |
-| `remove shot log` | keep | yes |
-| `clear shot log` | keep | yes |
-| `remap shot log` | keep | yes |
-| `edit shot log cell` | keep | yes |
-| `undo shot log edit` | keep | yes |
+| `remove shot log` | write | no |
+| `clear shot log` | write | no |
+| `remap shot log` | write | no |
+| `edit shot log cell` | write | no |
+| `undo shot log edit` | write | no |
 | `shot log layout` | keep | yes |
-| `redo shot log edit` | keep | yes |
+| `redo shot log edit` | write | no |
 | `add leap second` | never | no |
 | `remove leap second` | never | no |
 | `reload leap seconds` | never | no |

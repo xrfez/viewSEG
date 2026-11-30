@@ -144,13 +144,13 @@ const NeedOf*: array[CommandKind, Need] = [
     ckOwnPosition: nLook,
     ckReceiverGather: nChange,
     ckImportShotLog: nWrite,
-    ckRemoveShotLog: nKeep,
-    ckClearShotLog: nKeep,
-    ckRemapShotLog: nKeep,
-    ckEditShotCell: nKeep,
-    ckUndoShotEdit: nKeep,
+    ckRemoveShotLog: nWrite,
+    ckClearShotLog: nWrite,
+    ckRemapShotLog: nWrite,
+    ckEditShotCell: nWrite,
+    ckUndoShotEdit: nWrite,
     ckShotLayout: nKeep,
-    ckRedoShotEdit: nKeep,
+    ckRedoShotEdit: nWrite,
     ckAddLeap: nNever,
     ckRemoveLeap: nNever,
     ckReloadLeaps: nNever,
@@ -176,11 +176,13 @@ const
   FileRefusal* = {ckExportSettings, ckResetSettings, ckSaveLayout, ckExportLayout, ckImportLayout,
       ckExportLog, ckExportEdits, ckImportEdits, ckForgetFiles, ckNewProject, ckUpdateSurvey,
       ckStoreReference, ckGenerateReference, ckPilotReference, ckDeleteReference,
-      ckRenameReference, ckCopyReference, ckImportShotLog, ckAddLeap, ckRemoveLeap,
+      ckRenameReference, ckCopyReference, ckImportShotLog, ckRemoveShotLog, ckClearShotLog,
+      ckRemapShotLog, ckEditShotCell, ckUndoShotEdit, ckRedoShotEdit, ckAddLeap, ckRemoveLeap,
       ckReloadLeaps, ckResetLeaps, ckCutGather, ckExportShotSps}
     ## The kinds the door refuses as writing a file, at every level: the step
-    ## that asks before a write is not built. A project's own shot-log copy is
-    ## a keep and is not named here.
+    ## that asks before a write is not built. A project's stored shot-log copy
+    ## is one of them: removing, clearing, remapping or editing it, and undoing
+    ## or redoing that edit, writes or deletes `shotlogs/<name>`.
   PreferenceRefusal* = {ckSettings, ckImportSettings, ckRememberPlace, ckLayout, ckLoadLayout,
       ckAgentLevel}
     ## The kinds the door refuses as the user's preferences, the windows'

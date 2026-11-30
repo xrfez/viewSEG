@@ -10,7 +10,9 @@
 ##
 ## Seen to fail: with `doorWords` returning "" for a non-write, a subfolders at
 ## look was applied. With `openProject` submitting the job for an agent below
-## keep, the log did not say the open needs keep.
+## keep, the log did not say the open needs keep. With remove, clear, remap,
+## cell edit, undo and redo of a shot log classed keep and not in `FileRefusal`,
+## each was applied at keep and at write and the stored copy changed.
 
 import std/[json, os, strutils]
 import viewSEG/core/[agentlevels, project, references, state]
@@ -173,6 +175,41 @@ proc main*() =
       st.refused(fe, %*{"kind": "delete reference", "refId": id},
         ["\"delete reference\"", "writes a file", "asking step"])
       doAssert st.references.entries.len == held, "a refused delete removed the reference"
+      st.shutdown()
+
+  block shotLogCopyIsAWrite:
+    const ShotSample = currentSourcePath().parentDir.parentDir / "samples" / "land" / "shotlog.csv"
+    withFixtures fx:
+      let job = fx.dir / "shot"
+      var st = appIn(fx.dir / "config")
+      st.apply Command(kind: ckNewProject, projectPath: job)
+      doAssert st.settle(st.inProject), st.log[st.log.len - 1].text
+      st.apply Command(kind: ckImportShotLog, logPath: ShotSample)
+      doAssert st.settle(st.shotLogCount == 1 and st.shotLogStored(0).len > 0 and
+        st.jobs.active.len == 0), "the shot log was not stored"
+      st.apply Command(kind: ckEditShotCell, logIndex: 0, logRow: 0, logCol: 0, logCell: "A")
+      doAssert st.settle(st.shotCell(0, 0, 0) == "A" and st.jobs.active.len == 0)
+      st.apply Command(kind: ckEditShotCell, logIndex: 0, logRow: 0, logCol: 0, logCell: "B")
+      doAssert st.settle(st.shotCell(0, 0, 0) == "B" and st.jobs.active.len == 0)
+      st.apply Command(kind: ckUndoShotEdit, logIndex: 0)
+      doAssert st.settle(st.shotCell(0, 0, 0) == "A" and st.jobs.active.len == 0)
+      st.flushFiles()
+      let copy = job.partOf(st.shotLogStored(0).shotLogCopy)
+      let held = (readFile(copy), getLastModificationTime(copy))
+      let asks = [
+        %*{"kind": "remove shot log", "logIndex": 0},
+        %*{"kind": "clear shot log"},
+        %*{"kind": "remap shot log", "logIndex": 0},
+        %*{"kind": "edit shot log cell", "logIndex": 0, "logRow": 0, "logCol": 0,
+          "logCell": "NO"},
+        %*{"kind": "undo shot log edit", "logIndex": 0},
+        %*{"kind": "redo shot log edit", "logIndex": 0}]
+      for level in [alKeep, alWrite]:
+        st.agentLevel = level
+        for ask in asks:
+          st.refused(fe, ask, ["writes a file", "asking step"])
+          doAssert (readFile(copy), getLastModificationTime(copy)) == held,
+            $ask & " changed the copy at " & $level
       st.shutdown()
 
   echo "tagentdoor: done"
