@@ -36,6 +36,16 @@
 ## gave up after 800 ms". With no helper for the tasks left first while the
 ## thread is held (`rescue`), `heldBeforeTheQuit` found "the settings were
 ## not written behind a write held before the quit".
+##
+## Placing a records copy (`placeDb`), seen to fail: with the stamp check left out, "MOVED"
+## was "written" for a stamp that differed, for a file where none was expected and for one
+## that was gone; with the outgoing copy not removed, `placeDb` found it left; with the
+## folder sync's failure not told, `synced` was true; with the stamp's time dropped, a
+## replacement of the same size was written over; with a missing folder taken for a missing
+## file, "folder gone" was moved, not failed; with the stamp's second look left out, a
+## stat that failed once gave an unknown stamp; with the copy that is the target removed, the
+## file was gone after `placeDb(same, same)`; with `except Exception` narrower, the thread
+## died on a failed place.
 
 import std/[monotimes, options, os, sequtils, strutils, times]
 import viewSEG/core/[diskio, inbox, layouts, log, nif, persist, state]
@@ -52,9 +62,18 @@ proc warnings(box: Inbox): seq[string] =
 var syncArmed = false
 var placeFault = "" ## "tmp": the temporary copy cannot be written; "folder": the folder sync fails
 var placeFolder = ""
+var placeTarget = ""
+var statLeft = 0 ## the stats of `placeTarget` still to fail (armed by the rename onto it)
+var statArm = 0 ## how many to fail once the target is renamed over
 
 proc failPlace(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
   {.cast(gcsafe).}:
+    if op == foWrite and path == placeTarget and statArm > 0:
+      statLeft = statArm
+      statArm = 0
+    if op == foStat and path == placeTarget and statLeft > 0:
+      dec statLeft
+      raise newException(OSError, "drive gone (simulated)")
     if op == foWrite and ((placeFault == "tmp" and path.endsWith(".tmp")) or
         (placeFault == "folder" and path == placeFolder)):
       if placeFault == "tmp": placeFault = "" # the first write only: its clean-up goes through
@@ -537,7 +556,106 @@ proc main*() =
     m = box.placedMsg
     doAssert m.placedAs == plFailed and m.placedError.len > 0 and m.placedRequest == 49
     doAssert readFile(target) == "eighth"
+
+    # the stat after the place fails once: tried again, the stamp is known
+    let target2 = dir / "records2.vsdb"
+    var out9 = offer("out9.vsdb", "ninth")
+    d.placeDb(out9, target2, "key-h", 50)
+    d.flush()
+    m = box.placedMsg
+    let stamp9 = m.placedStamp
+    doAssert m.placedAs == plWritten and m.placedStampKnown and stamp9.len > 0
+    var out10 = offer("out10.vsdb", "tenth!")
+    placeTarget = target2
+    statArm = 1
+    setFsHook(failPlace)
+    d.placeDb(out10, target2, "key-h", 51, stamp9)
+    d.flush()
+    setFsHook(nil)
+    m = box.placedMsg
+    doAssert m.placedAs == plWritten and m.placedStampKnown and m.placedError == "",
+      "the retry of the stamp: " & m.placedError
+    doAssert m.placedStamp == copyStamp(target2) and not fileExists(out10)
+
+    # ... fails twice: in place, the stamp unknown (not failed, not moved)
+    var out11 = offer("out11.vsdb", "eleventh")
+    statArm = 2
+    setFsHook(failPlace)
+    d.placeDb(out11, target2, "key-h", 52, m.placedStamp)
+    d.flush()
+    setFsHook(nil)
+    placeTarget = ""
+    m = box.placedMsg
+    doAssert m.placedAs == plWritten and not m.placedStampKnown and m.placedStamp == "" and
+      "drive gone" in m.placedError, m.placedError
+    doAssert readFile(target2) == "eleventh" and not fileExists(out11)
+
+    # the project folder is not there: failed, never moved, nothing written, copy removed
+    let gone = dir / "unmounted"
+    createDir(gone)
+    writeFile(gone / "records.vsdb", "x")
+    let goneStamp = copyStamp(gone / "records.vsdb")
+    removeDir(gone)
+    for expected in [goneStamp, ""]:
+      var o = offer("outgone.vsdb", "twelfth")
+      d.placeDb(o, gone / "records.vsdb", "key-i", 53, expected)
+      d.flush()
+      m = box.placedMsg
+      doAssert m.placedAs == plFailed and m.placedError.len > 0, "folder gone, expecting '" &
+        expected & "': " & $m.placedAs
+      doAssert not dirExists(gone), "the folder was made"
+      doAssert not fileExists(o), "the outgoing copy was left"
+
+    # a replacement of the same size with another modification time is another file
+    let swapped = dir / "swapped.vsdb"
+    writeFile(swapped, "aaaa")
+    let was = copyStamp(swapped)
+    writeFile(swapped, "bbbb")
+    setLastModificationTime(swapped, getTime() + initDuration(seconds = 100))
+    var o13 = offer("out13.vsdb", "thirteenth")
+    d.placeDb(o13, swapped, "key-k", 57, was)
+    d.flush()
+    m = box.placedMsg
+    doAssert m.placedAs == plMoved and readFile(swapped) == "bbbb", "same size, other time"
+
+    # a stamp is made for a time far in the future and far in the past
+    let far = dir / "far.vsdb"
+    writeFile(far, "far")
+    setLastModificationTime(far, parse("2300-01-02 03:04:05", "yyyy-MM-dd HH:mm:ss", utc()).toTime)
+    doAssert copyStamp(far).startsWith("3:10"), copyStamp(far)
+    setLastModificationTime(far, parse("1700-01-02 03:04:05", "yyyy-MM-dd HH:mm:ss", utc()).toTime)
+    doAssert copyStamp(far).startsWith("3:-"), copyStamp(far)
+
+    # the copy and the target are one file (the same name; two names of it): failed, and
+    # the file is not removed
+    let same = dir / "same.vsdb"
+    writeFile(same, "same bytes")
+    let sameStamp = copyStamp(same)
+    d.placeDb(same, same, "key-j", 54, sameStamp)
+    d.flush()
+    m = box.placedMsg
+    doAssert m.placedAs == plFailed and readFile(same) == "same bytes", "the same name"
+    when not defined(windows):
+      let via = dir / "via.vsdb"
+      createSymlink(same, via)
+      d.placeDb(via, same, "key-j", 55, sameStamp)
+      d.flush()
+      m = box.placedMsg
+      doAssert m.placedAs == plFailed and readFile(same) == "same bytes" and
+        symlinkExists(via), "two names"
+      d.placeDb(same, via, "key-j", 56, sameStamp)
+      d.flush()
+      m = box.placedMsg
+      doAssert m.placedAs == plFailed and readFile(same) == "same bytes", "two names, reversed"
+
+    # after the stop nothing is done and nothing is posted
     d.stop()
+    var o14 = offer("out14.vsdb", "fourteenth")
+    d.placeDb(o14, dir / "late.vsdb", "key-l", 58)
+    d.flush()
+    var late: seq[Msg]
+    box.drainInto(late)
+    doAssert late.len == 0 and not fileExists(dir / "late.vsdb") and fileExists(o14)
 
   removeDir(tmp)
 

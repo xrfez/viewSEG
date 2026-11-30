@@ -199,20 +199,33 @@ proc replaceReporting(w: var Writer; t: Task) =
       outcomeRev: t.revision, outcomeSerial: t.serial, outcomeOk: ok)
 
 proc isAbsent(e: ref OSError): bool =
-  ## Whether `e` says that the file or its folder is not there.
-  when defined(windows): e.errorCode in [2'i32, 3]
+  ## Whether `e` says that the file is not there (Windows: error 2 only; error 3 is a
+  ## folder that is not there). The folder is looked at apart (`copyStamp`).
+  when defined(windows): e.errorCode == 2'i32
   else: e.errorCode == posix.ENOENT
 
 proc copyStamp*(path: string): string {.raises: [OSError].} =
   ## The identity of the file at `path` as a text, its size and its modification time
-  ## (nanoseconds since 1970): what a copy of a records database is known by after it was
-  ## written. "" when no file is there; raises `OSError` when it cannot be looked at.
+  ## (seconds and nanoseconds since 1970): what a copy of a records database is known by
+  ## after it was written. "" when no file is there and the folder it would be in is;
+  ## raises `OSError` when it cannot be looked at, also when its folder is not there (a
+  ## share that is not mounted is not a file that is gone).
   try:
     let info = fs.getFileInfo(path)
     let t = info.lastWriteTime
-    result = $info.size & ":" & $(t.toUnix * 1_000_000_000 + t.nanosecond)
+    result = $info.size & ":" & $t.toUnix & "." & $t.nanosecond
   except OSError as e:
     if not e.isAbsent: raise
+    let folder = if path.parentDir.len > 0: path.parentDir else: "."
+    if not fs.dirExists(folder):
+      raise newException(OSError, "the folder " & folder & " is not there")
+
+proc sameCopy(a, b: string): bool =
+  ## Whether `a` and `b` are one file (the same name, or two names of it).
+  result = a.normalizedPath == b.normalizedPath
+  if not result and fs.fileExists(a) and fs.fileExists(b):
+    try: result = fs.sameFile(a, b)
+    except OSError: result = false
 
 proc placeFor(w: var Writer; t: Task) =
   ## Puts the copy `t.source` in `t.path`'s place when the file there has the stamp
@@ -221,28 +234,42 @@ proc placeFor(w: var Writer; t: Task) =
   var msg = Msg(job: NoJob, kind: mkRecordsPlaced, placedKey: t.key,
     placedRequest: t.request)
   var placed = false # the target is another file now
+  var same = false
   try:
+    same = sameCopy(t.source, t.path)
+    if same:
+      raise newException(IOError, "the copy and " & t.path & " are one file")
     if copyStamp(t.path) != t.expect:
       msg.placedAs = plMoved
     else:
       let outcome = fs.placeClosedDb(t.source, t.path)
       placed = true
-      msg.placedStamp = copyStamp(t.path)
-      if msg.placedStamp.len == 0:
-        raise newException(IOError, t.path & " is not there")
       msg.placedSynced = outcome == poSynced
       msg.placedAs = plWritten
+      var tries = 0
+      while tries < 2 and not msg.placedStampKnown:
+        inc tries
+        try:
+          msg.placedStamp = copyStamp(t.path)
+          if msg.placedStamp.len == 0:
+            raise newException(OSError, t.path & " is not there")
+          msg.placedStampKnown = true
+        except OSError as e:
+          msg.placedError = "placed, but cannot be looked at afterwards: " & e.msg
+      if msg.placedStampKnown: msg.placedError = ""
   except Exception as e: # the thread must go on whatever a call raised
-    msg.placedAs = plFailed
-    msg.placedSynced = false
-    msg.placedStamp = ""
-    msg.placedError = if e.msg.len > 0: e.msg else: "it cannot be placed"
     if placed:
-      msg.placedError = "placed, but cannot be looked at afterwards: " & msg.placedError
-  try:
-    fs.removeClosedDb(t.source)
-  except Exception as e:
-    w.warn("Could not remove the copy of the records " & t.source & ": " & e.msg)
+      msg.placedError = "placed, but not looked at afterwards: " & e.msg
+    else:
+      msg.placedAs = plFailed
+      msg.placedSynced = false
+      msg.placedStamp = ""
+      msg.placedError = if e.msg.len > 0: e.msg else: "it cannot be placed"
+  if not same: # (a copy that is the target itself is never removed)
+    try:
+      fs.removeClosedDb(t.source)
+    except Exception as e:
+      w.warn("Could not remove the copy of the records " & t.source & ": " & e.msg)
   w.d.poster.post msg
 
 proc closeLog(w: var Writer) =
@@ -620,6 +647,10 @@ proc placeDb*(x: DiskIo; source, target, key: string; request: int; expect = "")
   ## with the new stamp (and whether the folder's entry is synced), `plMoved` when the
   ## file there is not as expected (nothing is written), or `plFailed` with the reason
   ## (the file there is as it was). Both names are database file names (`.vsdb`).
+  ## A copy that is the target itself (one file) is `plFailed` and is not removed. A
+  ## folder of the target that is not there is `plFailed` too, not `plMoved`. Once the
+  ## thread has been asked to stop, nothing is done and nothing is posted (the copy stays,
+  ## for the next open to clear), so a caller never waits for an answer after the quit.
   if x.p != nil:
     x.leave Task(kind: tkPlace, path: target, source: source, expect: expect, key: key,
       request: request)

@@ -351,7 +351,11 @@ type
       placedAs*: PlacedAs
       placedSynced*: bool ## written: the folder's entry is on the disk too
       placedStamp*: string ## written: the stamp of the file now in the folder
-      placedError*: string ## failed: the reason, in the system's words
+      placedStampKnown*: bool
+        ## written: false when the file is in place but could not be looked at afterwards
+        ## (`placedStamp` is "", `placedError` says why): the receiver must not write back
+        ## again in this run and must not say another computer changed the file
+      placedError*: string ## failed, or written with an unknown stamp: the reason
     of mkRecordsChanged:
       recChange*: StoreChange
     of mkMemoryLooked:
