@@ -152,8 +152,8 @@ type
     ## How a write-back's place ended (`rqPlaced`). A mirror of the disk thread's
     ## outcome, so this module does not depend on the inbox.
     paWritten ## the copy is in the project folder
-    paMoved   ## the file there was not the one this computer last wrote; nothing was written
-    paFailed  ## the copy could not be placed; the file there is as it was
+    paMoved ## the file there was not the one this computer last wrote; nothing was written
+    paFailed ## the copy could not be placed; the file there is as it was
 
   RequestKind* = enum
     rqOpen      ## open a database (interactive)

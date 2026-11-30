@@ -1031,7 +1031,16 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   touches it** (`core/records/storethread`, the threads table): the UI thread hands it
   requests and takes the answers from the inbox (`mkRecords*`, `takeRecords`); a job asks it
   and waits up to `jobAskMs` (`ask` through a `StoreLink`, `RecordsAccess`); the file layer
-  refuses every `*.vsdb` name to anything else.
+   refuses every `*.vsdb` name to anything else. A project's working copy is written back
+   on that thread when a close, a bulk write or a snapshot request asks, or a short while
+   after the last commit of the user's own work (an edit, a treat, a make, a join or a
+   remove; a touch, a sighting, a content or a hash waits): a snapshot is handed to the
+   disk thread, which places it as `records.vsdb` in the project folder only while the file
+   there is still the one this computer last wrote, and only when `project.nif` is in that
+   folder. The counters move when the place is reported, not before. Nothing further is
+   written back in that run when the folder's file was changed by another computer (the
+   status says working on one project from two computers at once is not supported) or when
+   the file landed but its stamp could not be read.
   **At open** (`identify`) the file's stamp (size, quick hash, modification time) is read by a
   job on the interactive lane and looked up (`identifyWork`: never on the UI thread; a drive
   that does not answer holds the job, the plot opens as always). Where the file stands is

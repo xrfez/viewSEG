@@ -1096,7 +1096,12 @@ proc writeBackBlocks(dir: string) =
   ## with a crash between the snapshot and the handing over losing the edit,
   ## `crashAfterSnapshotBeforeHandOver`; with a placed copy whose answer was lost not
   ## confirmed, `crashAfterHandOverBeforeAnswer`; with a torn place taking the folder's
-  ## old copy, `crashInsidePlace`.
+  ## old copy, `crashInsidePlace`. With the open's at-once write not made due,
+  ## `atOnceWritesWhenAbsent`; with a content write moving the idle time,
+  ## `notDueOnTouchesAlone`; with an edit pulling a failed place forward of its back-off,
+  ## `editDoesNotPullAFailureForward`; with a held open still placing, `heldNeverWrites`;
+  ## with a missing disk thread left unsaid, `noDiskSaysSo`; with the poll starting a
+  ## snapshot while a request waited, `aWaitingRequestIsNotBehindASnapshot`.
   travelIdleMs = 60_000
   travelBackoffMs = [30_000, 60_000, 120_000, 300_000]
   travelSkipPlace = false
@@ -1231,10 +1236,14 @@ proc writeBackBlocks(dir: string) =
     travelIdleMs = 80
     discard w.th.ask(writeRequest(st, @[
       touchOp(@[cid], Now, true), sightingOp(cid, "/d/f.sgy", "f.sgy", Now, Now),
-      fullOp(cid, 9'u64)]), 30_000)
-    sleep 2500
-    flush(addr w.hold.d)
-    doAssert w.placedCount == 0, "a touch, a sighting and a hash do not make a write-back due"
+      fullOp(cid, 9'u64), contentAt(3)]), 30_000)
+    let late = getMonoTime() + initDuration(milliseconds = 2500)
+    while getMonoTime() < late:
+      flush(addr w.hold.d)
+      w.mail.pump()
+      sleep 20
+    doAssert w.placedCount == 0,
+      "a touch, a sighting, a hash and a content do not make a write-back due"
     travelIdleMs = 60_000
 
   block noSecondOutstanding:
@@ -1287,6 +1296,128 @@ proc writeBackBlocks(dir: string) =
     let m = fx.work.metaOf
     doAssert m.pendingCopyId == "" and m.writtenSeq == seq, $m.writtenSeq
     travelBackoffMs[0] = 30_000
+
+  block editDoesNotPullAFailureForward:
+    var w = newWb()
+    let fx = scenario(dir, "wbeditfail")
+    discard fx.inStep()
+    let st = w.openUp(fx.stamped(true))
+    let made = w.th.ask(writeRequest(st, @[contentAt(8)]), 30_000)
+    doAssert made.kind == akOk and made.results[0].failed.len == 0, made.why
+    let cid = made.results[0].id
+    armPath = fx.folderFile
+    travelBackoffMs[0] = 4_000
+    travelIdleMs = 40
+    setFsHook(failPlaceHook)
+    let id = w.th.send(snapshotRequest(st))
+    doAssert w.mail.answerTo(id).placing
+    flush(addr w.hold.d)
+    setFsHook(nil)
+    let failed = w.waitPlaced(st)
+    doAssert failed.placedAs == plFailed, failed.placedError
+    discard w.th.ask(fenceRequest(st), 30_000)
+    let edited = w.th.ask(writeRequest(st, @[editsOp(cid, 0, editsRow(1))]), 30_000)
+    doAssert edited.kind == akOk and edited.results[0].failed.len == 0, edited.why
+    let early = getMonoTime() + initDuration(milliseconds = 1800)
+    while getMonoTime() < early:
+      flush(addr w.hold.d)
+      w.mail.pump()
+      sleep 20
+    doAssert w.placedCount == 1,
+      "an edit does not bring a failed place forward of its back-off"
+    let late = getMonoTime() + initDuration(seconds = 6)
+    var again = false
+    while getMonoTime() < late and not again:
+      flush(addr w.hold.d)
+      w.mail.pump()
+      again = w.placedCount >= 2
+      if not again: sleep 20
+    doAssert again, "the failed place is still tried on its back-off"
+    travelBackoffMs[0] = 30_000
+    travelIdleMs = 60_000
+
+  block atOnceWritesWhenAbsent:
+    var w = newWb()
+    let fx = scenario(dir, "wbatonce")
+    fx.makeLocal(5, 2, 2, baseCopy = BaseCopy, baseGen = 3)
+    fx.projectFile()
+    let st = w.openUp(fx.stamped(false))
+    let opened = w.mail.stateOf(st, {ssReady})
+    doAssert opened.travel.writeBack == wbAtOnce and opened.travel.expectAbsent, $opened.travel.row
+    let late = getMonoTime() + initDuration(seconds = 5)
+    var seen = false
+    while getMonoTime() < late and not seen:
+      flush(addr w.hold.d)
+      w.mail.pump()
+      seen = w.placedCount > 0
+      if not seen: sleep 20
+    doAssert seen, "a folder file that is gone is written back at the open, not after the idle time"
+    let placed = w.waitPlaced(st)
+    doAssert placed.placedAs == plWritten, $placed.placedAs & " " & placed.placedError
+    discard w.th.ask(fenceRequest(st), 30_000)
+    doAssert "5" == contents(fx.folderFile), contents(fx.folderFile)
+    doAssert fx.work.metaOf.pendingCopyId == "" and fx.work.metaOf.writtenSeq == 2
+
+  block heldNeverWrites:
+    var w = newWb()
+    let fx = scenario(dir, "wbheld")
+    fx.makeLocal(5, 4, 2, baseCopy = BaseCopy, baseGen = 1)
+    fx.projectFile()
+    let st = w.openUp(fx.stamped(false, fetchError = "timed out"))
+    doAssert w.mail.stateOf(st, {ssReady}).travel.writeBack == wbHeld
+    let id = w.th.send(closeRequest(st, writeBack = true))
+    let ans = w.mail.answerTo(id)
+    doAssert not ans.placing and "could not be read" in ans.why, ans.why
+    flush(addr w.hold.d)
+    doAssert w.placedCount == 0 and not fileExists(fx.folderFile)
+
+  block noDiskSaysSo:
+    var r = newRig()
+    let fx = scenario(dir, "wbnil")
+    discard fx.inStep()
+    let before = fx.folderBytes
+    let st = r.th.openProject(fx.stamped(true))
+    discard r.mail.stateOf(st, {ssReady})
+    let id = r.th.send(closeRequest(st, writeBack = true))
+    let ans = r.mail.answerTo(id)
+    doAssert not ans.placing and "no disk thread" in ans.why, ans.why
+    doAssert r.mail.stateOf(st, {ssClosed}).state == ssClosed
+    doAssert fx.folderBytes == before
+
+  block aWaitingRequestIsNotBehindASnapshot:
+    var w = newWb()
+    let fx = scenario(dir, "wbgate")
+    discard fx.inStep()
+    let st = w.openUp(fx.stamped(true))
+    let made = w.th.ask(writeRequest(st, @[contentAt(4)]), 30_000)
+    doAssert made.kind == akOk and made.results[0].failed.len == 0, made.why
+    travelIdleMs = 0
+    travelGateWriteBack = true
+    travelGateEntered.store(0)
+    travelGateGo.store(0)
+    let edited = w.th.ask(writeRequest(st, @[editsOp(made.results[0].id, 0, editsRow(1))]),
+      30_000)
+    doAssert edited.kind == akOk and edited.results[0].failed.len == 0, edited.why
+    let gateLate = getMonoTime() + initDuration(seconds = 3)
+    while travelGateEntered.load == 0 and getMonoTime() < gateLate:
+      sleep 20
+    doAssert travelGateEntered.load == 1, "the due write-back reached the poll"
+    let look = w.th.send(lookupRequest(st, @[]))
+    travelGateGo.store(1)
+    let ans = w.mail.answerTo(look)
+    doAssert ans.kind == akOk, ans.why
+    flush(addr w.hold.d)
+    doAssert w.placedCount == 0, "a waiting request is not sat behind a snapshot"
+    travelGateWriteBack = false
+    let late = getMonoTime() + initDuration(seconds = 3)
+    var seen = false
+    while getMonoTime() < late and not seen:
+      flush(addr w.hold.d)
+      w.mail.pump()
+      seen = w.placedCount > 0
+      if not seen: sleep 20
+    doAssert seen, "the write-back still happens once the request has been taken"
+    travelIdleMs = 60_000
 
   block blockedNeverWrites:
     var w = newWb()

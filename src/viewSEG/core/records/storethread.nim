@@ -101,7 +101,7 @@
 ## **Known limits.** `open` runs on this thread and may wait up to 30 s on a file
 ## another program holds: every other database's requests wait meanwhile.
 
-import std/[locks, monotimes, options, os, times]
+import std/[atomics, locks, monotimes, options, os, times]
 import ../[inbox, threads, timedwait]
 import ../diskio
 import ../filesystem
@@ -131,6 +131,12 @@ var travelBackoffMs* = [30_000, 60_000, 120_000, 300_000]
 var travelSkipPlace* = false
   ## Tests: after a snapshot, do not hand it over and do not undo it (a crash between the
   ## snapshot and the handing over).
+
+var travelGateWriteBack* = false
+  ## Tests: a due write-back waits in the poll until `travelGateGo` is set, after setting
+  ## `travelGateEntered`, so a request can be queued before the snapshot starts.
+var travelGateEntered*: Atomic[int]
+var travelGateGo*: Atomic[int]
 
 const
   ProjectFile = "project.nif"
@@ -166,10 +172,10 @@ type
     nextStore: int32
     nextRequest: uint64
     busy: bool
-    current: string ## `busy`: what the thread is doing
+    current: string  ## `busy`: what the thread is doing
     poster: Poster
     thread: Thread[ptr StoreObj]
-    links: int      ## the `StoreThread` and every `StoreLink`; changed atomically
+    links: int       ## the `StoreThread` and every `StoreLink`; changed atomically
     disk: ptr DiskIo ## not owned; nil means nothing is written back
 
   StoreThread* = object
@@ -190,24 +196,24 @@ type
     state: StoreState
     why: string
     db: Database
-    travel: TravelStatus ## a project's records: how they were opened
-    view: string         ## a read-only view file made at the open, removed at the close
-    lastSeq: int64       ## the highest change number this thread knows of
-    lastVersion: int64   ## `data_version` as last read
-    projectFolder: string ## the project folder a write-back places into; "" for none
-    keyFolder: string    ## the working copies' folder, where a snapshot is made
-    due: bool            ## a write-back is owed once `dueAt` has passed
+    travel: TravelStatus   ## a project's records: how they were opened
+    view: string           ## a read-only view file made at the open, removed at the close
+    lastSeq: int64         ## the highest change number this thread knows of
+    lastVersion: int64     ## `data_version` as last read
+    projectFolder: string  ## the project folder a write-back places into; "" for none
+    keyFolder: string      ## the working copies' folder, where a snapshot is made
+    due: bool              ## a write-back is owed once `dueAt` has passed
     dueAt: MonoTime
     outstandingKey: string ## the copy id handed over and not yet reported; "" for none
     outstandingN: int
     outstandingGen: int64
-    outgoing: string     ## the snapshot's path, while one is outstanding or left by a crash
-    diverged: bool       ## the folder's file was not the one this computer last wrote
-    stampLost: bool      ## a place landed but its stamp could not be recorded
-    failures: int        ## failed places since the last one that landed
-    failureSaid: bool    ## the failure has been said once this run
-    placedOnce: bool     ## a place has landed since the open
-    closing: bool        ## the close was answered; the connection waits for the place
+    outgoing: string       ## the snapshot's path, while one is outstanding or left by a crash
+    diverged: bool         ## the folder's file was not the one this computer last wrote
+    stampLost: bool        ## a place landed but its stamp could not be recorded
+    failures: int          ## failed places since the last one that landed
+    failureSaid: bool      ## the failure has been said once this run
+    placedOnce: bool       ## a place has landed since the open
+    closing: bool          ## the close was answered; the connection waits for the place
 
   Turn = enum
     tuInteractive, tuBulk, tuPoll, tuStop
@@ -510,12 +516,14 @@ proc owed(s: Slot): bool =
 
 proc noteUserWork(s: var Slot) =
   ## A commit that held the user's work: the idle time starts now, unless the open's
-  ## write is already due and has not landed.
+  ## write is already due and has not landed, or a failed place still owns the timer.
   if s.travel.writeBack notin {wbNormal, wbAtOnce}: return
   if s.diverged or s.stampLost or s.closing: return
   if s.travel.writeBack == wbAtOnce and not s.placedOnce and s.due and
       s.dueAt <= getMonoTime():
     return
+  if s.failures > 0 and s.due:
+    return # a failed place keeps its back-off; an edit does not bring it forward
   s.due = true
   s.dueAt = getMonoTime() + initDuration(milliseconds = travelIdleMs)
 
@@ -704,6 +712,13 @@ proc maybeWriteBack(w: var Worker; s: var Slot) =
   if w.quitting() or s.closing or w.d.disk == nil: return
   if s.outstandingKey.len > 0 or not s.due: return
   if getMonoTime() < s.dueAt: return
+  if travelGateWriteBack:
+    travelGateEntered.store(1)
+    while travelGateGo.load == 0 and not w.quitting():
+      sleep 5
+  withLock w.d.lock:
+    if w.d.inter.len > 0:
+      return # an interactive request is waiting: the poll does not start a snapshot
   discard w.handOver(s)
 
 proc closeStore(w: var Worker; q: var Queued) =
