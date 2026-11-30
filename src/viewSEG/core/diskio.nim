@@ -24,6 +24,9 @@
 ## - **Prune** keeps the newest files of a folder whose names match.
 ## - **Remove** deletes one of the program's own files, and takes the place of
 ##   a replace of it waiting to be written.
+## - **Place** puts a closed copy of a records database in a project folder, when the
+##   file there is still the one the caller last wrote (`copyStamp`), and posts how it
+##   ended (`mkRecordsPlaced`); the copy handed over is removed in every case.
 ## - **Read** reads a whole file up to a size, and posts it (or why it could
 ##   not be read) for the UI thread, with its NIF tree (`parseNif`) or why
 ##   it is not NIF, so the UI thread only takes in a tree.
@@ -52,7 +55,7 @@ when not defined(windows):
 
 type
   TaskKind = enum
-    tkAppend, tkReplace, tkPrune, tkRead, tkList, tkRemove
+    tkAppend, tkReplace, tkPrune, tkRead, tkList, tkRemove, tkPlace
 
   Task = object
     kind: TaskKind
@@ -66,6 +69,10 @@ type
     spare: string          ## a prune: a file never removed
     done: string           ## a replace: what to say once it is written ("" for nothing)
     fresh: bool            ## a replace: under a name no file has (`-2`, `-3` ... before the extension)
+    source: string         ## a place: the closed copy handed over (`path` is its target)
+    expect: string         ## a place: the stamp the target must have; "" for no file there
+    key: string            ## a place: what the request named, told back
+    request: int           ## a place: the request's number, told back
     purpose: ReadPurpose   ## a read: what for
     limit: int             ## a read: the largest file read, in bytes
     dirs: seq[string]      ## a list of the layouts: the folders of the presets
@@ -190,6 +197,53 @@ proc replaceReporting(w: var Writer; t: Task) =
     if ok: w.lastWarn[t.report] = ""
     w.d.poster.post Msg(job: NoJob, kind: mkSaved, outcomeDoc: t.report,
       outcomeRev: t.revision, outcomeSerial: t.serial, outcomeOk: ok)
+
+proc isAbsent(e: ref OSError): bool =
+  ## Whether `e` says that the file or its folder is not there.
+  when defined(windows): e.errorCode in [2'i32, 3]
+  else: e.errorCode == posix.ENOENT
+
+proc copyStamp*(path: string): string {.raises: [OSError].} =
+  ## The identity of the file at `path` as a text, its size and its modification time
+  ## (nanoseconds since 1970): what a copy of a records database is known by after it was
+  ## written. "" when no file is there; raises `OSError` when it cannot be looked at.
+  try:
+    let info = fs.getFileInfo(path)
+    let t = info.lastWriteTime
+    result = $info.size & ":" & $(t.toUnix * 1_000_000_000 + t.nanosecond)
+  except OSError as e:
+    if not e.isAbsent: raise
+
+proc placeFor(w: var Writer; t: Task) =
+  ## Puts the copy `t.source` in `t.path`'s place when the file there has the stamp
+  ## `t.expect`, then removes the copy; says how it went. Nothing escapes: every failure
+  ## is an outcome.
+  var msg = Msg(job: NoJob, kind: mkRecordsPlaced, placedKey: t.key,
+    placedRequest: t.request)
+  var placed = false # the target is another file now
+  try:
+    if copyStamp(t.path) != t.expect:
+      msg.placedAs = plMoved
+    else:
+      let outcome = fs.placeClosedDb(t.source, t.path)
+      placed = true
+      msg.placedStamp = copyStamp(t.path)
+      if msg.placedStamp.len == 0:
+        raise newException(IOError, t.path & " is not there")
+      msg.placedSynced = outcome == poSynced
+      msg.placedAs = plWritten
+  except Exception as e: # the thread must go on whatever a call raised
+    msg.placedAs = plFailed
+    msg.placedSynced = false
+    msg.placedStamp = ""
+    msg.placedError = if e.msg.len > 0: e.msg else: "it cannot be placed"
+    if placed:
+      msg.placedError = "placed, but cannot be looked at afterwards: " & msg.placedError
+  try:
+    fs.removeClosedDb(t.source)
+  except Exception as e:
+    w.warn("Could not remove the copy of the records " & t.source & ": " & e.msg)
+  w.d.poster.post msg
 
 proc closeLog(w: var Writer) =
   if w.log != nil:
@@ -331,6 +385,7 @@ proc run(d: ptr DiskObj) {.thread.} =
     of tkPrune: w.pruneDir(t)
     of tkRead: w.readFor(t)
     of tkRemove: w.removeFor(t)
+    of tkPlace: w.placeFor(t)
     of tkList:
       w.d.poster.post Msg(job: NoJob, kind: mkRead, purpose: rpLayouts, readPath: t.path,
         layouts: listLayouts(t.path, t.dirs))
@@ -496,7 +551,7 @@ proc leave(x: DiskIo; t: sink Task) =
         if t.text.len == 0:
           last.entries.add t.entries
           return
-    of tkPrune, tkRead, tkList: discard
+    of tkPrune, tkRead, tkList, tkPlace: discard
     if t.first:
       var at = 0
       while at < x.p.tasks.len and x.p.tasks[at].first: inc at
@@ -556,6 +611,22 @@ proc listLayouts*(x: DiskIo; configDir: string; presetDirs: seq[string]) =
   ## (`rpLayouts`).
   if x.p != nil:
     x.leave Task(kind: tkList, path: configDir, dirs: presetDirs)
+
+proc placeDb*(x: DiskIo; source, target, key: string; request: int; expect = "") =
+  ## Puts the closed records database copy `source` in the place of `target` in a
+  ## project folder (`placeClosedDb`), soon, when the file there has the stamp `expect`
+  ## (`copyStamp`: "" when none is expected); the copy `source` is removed in every case.
+  ## Posts an `mkRecordsPlaced` message carrying `key` and `request` back: `plWritten`
+  ## with the new stamp (and whether the folder's entry is synced), `plMoved` when the
+  ## file there is not as expected (nothing is written), or `plFailed` with the reason
+  ## (the file there is as it was). Both names are database file names (`.vsdb`).
+  if x.p != nil:
+    x.leave Task(kind: tkPlace, path: target, source: source, expect: expect, key: key,
+      request: request)
+
+proc placeDb*(x: ptr DiskIo; source, target, key: string; request: int; expect = "") {.gcsafe.} =
+  ## `placeDb` of the disk thread `x` points at, for a job. The pointer is not owned.
+  if x != nil: x[].placeDb(source, target, key, request, expect)
 
 proc flush*(x: DiskIo) =
   ## Waits until everything left so far is done.

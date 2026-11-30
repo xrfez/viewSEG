@@ -50,6 +50,30 @@ proc warnings(box: Inbox): seq[string] =
     if m.kind == mkLog and m.entry.severity == sevWarning: result.add m.entry.text
 
 var syncArmed = false
+var placeFault = "" ## "tmp": the temporary copy cannot be written; "folder": the folder sync fails
+var placeFolder = ""
+
+proc failPlace(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+  {.cast(gcsafe).}:
+    if op == foWrite and ((placeFault == "tmp" and path.endsWith(".tmp")) or
+        (placeFault == "folder" and path == placeFolder)):
+      if placeFault == "tmp": placeFault = "" # the first write only: its clean-up goes through
+      raise newException(OSError, "drive gone (simulated)")
+
+proc placedMsg(box: Inbox): Msg =
+  ## The one `mkRecordsPlaced` message posted.
+  var mail: seq[Msg]
+  box.drainInto(mail)
+  var n = 0
+  for m in mail:
+    if m.kind == mkRecordsPlaced:
+      result = m
+      inc n
+  doAssert n == 1, "messages placed: " & $n
+
+proc leftTemporaries(dir: string): seq[string] =
+  for kind, f in walkDir(dir):
+    if f.endsWith(".tmp"): result.add f
 
 proc failFlushOnce(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
   {.cast(gcsafe).}:
@@ -405,6 +429,115 @@ proc main*() =
       offset: 3200)
     doAssert fileLine(e).endsWith(
       "[a.sgy] short  (/d/a.sgy, record 2, trace 71, GH1.formatCode, byte 3200)\n"), fileLine(e)
+
+  block placeDb:
+    # a closed copy put in a project folder: written over the stamp expected, written where
+    # no file is expected, moved (nothing written, the copy removed) when the file is not
+    # as expected, failed (the folder's file as it was, nothing of ours left)
+    setFsHook(nil) # (the file-system faults of the blocks before are over)
+    let box = initInbox()
+    var d = newDiskIo(box.poster)
+    let dir = tmp / "place"
+    createDir(dir)
+    let target = dir / "records.vsdb"
+    proc offer(name, bytes: string): string =
+      result = dir / name
+      writeFile(result, bytes)
+
+    # no file expected, none there: written; the request is told back
+    var out1 = offer("out1.vsdb", "first copy")
+    d.placeDb(out1, target, "key-a", 41)
+    d.flush()
+    var m = box.placedMsg
+    doAssert m.placedAs == plWritten and m.placedSynced and m.placedError == "", $m.placedAs
+    doAssert m.placedKey == "key-a" and m.placedRequest == 41, "the request was not echoed"
+    doAssert readFile(target) == "first copy"
+    doAssert m.placedStamp == copyStamp(target) and m.placedStamp.startsWith("10:"),
+      m.placedStamp
+    doAssert not fileExists(out1), "the outgoing copy was left"
+    doAssert leftTemporaries(dir).len == 0
+
+    # the stamp of the copy last written expected: written over it
+    let stamp1 = m.placedStamp
+    var out2 = offer("out2.vsdb", "second copy!")
+    d.placeDb(out2, target, "key-a", 42, stamp1)
+    d.flush()
+    m = box.placedMsg
+    doAssert m.placedAs == plWritten and m.placedRequest == 42
+    doAssert readFile(target) == "second copy!" and not fileExists(out2)
+    doAssert m.placedStamp == copyStamp(target) and m.placedStamp != stamp1
+    let stamp2 = m.placedStamp
+
+    # another stamp than the file's: moved, nothing written, the copy removed
+    var out3 = offer("out3.vsdb", "third copy")
+    d.placeDb(out3, target, "key-b", 43, stamp1)
+    d.flush()
+    m = box.placedMsg
+    doAssert m.placedAs == plMoved and m.placedKey == "key-b" and m.placedRequest == 43
+    doAssert m.placedStamp == "" and m.placedError == ""
+    doAssert readFile(target) == "second copy!", "a moved target was written"
+    doAssert not fileExists(out3), "the outgoing copy of a moved write was left"
+
+    # a file where none is expected: moved
+    var out4 = offer("out4.vsdb", "fourth")
+    d.placeDb(out4, target, "key-c", 44)
+    d.flush()
+    m = box.placedMsg
+    doAssert m.placedAs == plMoved and readFile(target) == "second copy!" and not fileExists(out4)
+
+    # no file where one is expected: moved, and nothing is made
+    var out5 = offer("out5.vsdb", "fifth")
+    d.placeDb(out5, dir / "gone.vsdb", "key-d", 45, stamp2)
+    d.flush()
+    m = box.placedMsg
+    doAssert m.placedAs == plMoved and not fileExists(dir / "gone.vsdb") and not fileExists(out5)
+    doAssert leftTemporaries(dir).len == 0
+
+    # the temporary copy cannot be written: failed, the target as it was, no temporary file,
+    # the copy removed, the reason told; the thread goes on
+    var out6 = offer("out6.vsdb", "sixth")
+    placeFault = "tmp"
+    setFsHook(failPlace)
+    d.placeDb(out6, target, "key-e", 46, stamp2)
+    d.flush()
+    setFsHook(nil)
+    placeFault = ""
+    m = box.placedMsg
+    doAssert m.placedAs == plFailed and "drive gone" in m.placedError, m.placedError
+    doAssert m.placedStamp == "" and not m.placedSynced and m.placedRequest == 46
+    doAssert readFile(target) == "second copy!" and copyStamp(target) == stamp2,
+      "the target changed"
+    doAssert leftTemporaries(dir).len == 0, "a temporary file was left"
+    doAssert not fileExists(out6), "the outgoing copy of a failed write was left"
+    var out7 = offer("out7.vsdb", "seventh!")
+    d.placeDb(out7, target, "key-e", 47, stamp2)
+    d.flush()
+    m = box.placedMsg
+    doAssert m.placedAs == plWritten and readFile(target) == "seventh!",
+      "the thread did not go on"
+
+    # the folder's entry cannot be synced: still written, said by `synced`
+    var out8 = offer("out8.vsdb", "eighth")
+    placeFault = "folder"
+    placeFolder = dir
+    setFsHook(failPlace)
+    d.placeDb(out8, target, "key-f", 48, m.placedStamp)
+    d.flush()
+    setFsHook(nil)
+    placeFault = ""
+    m = box.placedMsg
+    doAssert m.placedAs == plWritten and not m.placedSynced and m.placedError == ""
+    doAssert readFile(target) == "eighth" and m.placedStamp == copyStamp(target)
+    doAssert not fileExists(out8)
+
+    # a copy that is not a database file name: failed, never raised out of the thread
+    writeFile(dir / "plain.txt", "x")
+    d.placeDb(dir / "plain.txt", target, "key-g", 49, m.placedStamp)
+    d.flush()
+    m = box.placedMsg
+    doAssert m.placedAs == plFailed and m.placedError.len > 0 and m.placedRequest == 49
+    doAssert readFile(target) == "eighth"
+    d.stop()
 
   removeDir(tmp)
 
