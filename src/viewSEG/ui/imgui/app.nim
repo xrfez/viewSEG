@@ -1690,7 +1690,7 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     ui.core.apply move c
   ui.drawAux()
   # Once, whichever panel the pick came from (the Aux window's replaces the plot's).
-  ui.pick.convertRaw(ui.core.project.doc.sensors, ui.core.settings.amplitudeIn,
+  ui.pick.convertRaw(ui.core.sensors, ui.core.settings.amplitudeIn,
     ui.core.settings.units == usImperial)
   var files = FileListOutput()
   if ui.windows.shows(awFiles):

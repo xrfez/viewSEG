@@ -73,11 +73,11 @@ func vibQcConfig*(st: AppState): VibQcConfig =
   ## The configuration in force. The project's chosen reference is used; the
   ## profile's stored one only when none is chosen; either with the top the project keeps
   ## for it now. The force scale is the one set now. Not configured without an open project that holds a profile.
-  if not (st.inProject and st.project.doc.hasVibProfile):
+  if not st.hasVibProfileInEffect:
     if st.inProject and st.project.readOnly: result.unsetWhy = ReadOnlyProject
     return
   result.configured = true
-  result.profile = st.project.doc.vibProfile
+  result.profile = st.vibProfileInEffect
   let chosen = st.chosenReference
   if chosen.len > 0: result.profile.referenceId = chosen
   if result.profile.referenceId.len > 0:
@@ -94,7 +94,7 @@ func vibQcConfig*(st: AppState): VibQcConfig =
   (result.ask.segyLimits, result.ask.segyQcWindowMs, result.ask.segyHarmonics) = (
     st.settings.plotOptions.vibrator.qc, st.settings.plotOptions.vibrator.qcWindowMs,
     st.settings.plotOptions.vibrator.harmonics)
-  result.weights = st.project.doc.vibJobWeights
+  result.weights = st.vibWeightsInEffect
   let found = referenceChoice(st.referencesLoaded, st.references, st.referencesHome,
     result.profile.referenceId)
   result.reference = found.reference

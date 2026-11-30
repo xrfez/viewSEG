@@ -124,12 +124,12 @@ proc coloured(text: string; colour: Rgba; width: float32) =
 
 proc chosenText(st: AppState): Option[OutputText] =
   ## The project's chosen text header template; none outside a project or with none chosen.
-  if st.inProject: chosenText(st.project.doc.outputTexts, st.project.doc.outputText)
+  if st.inProject: chosenText(st.outputTextsInEffect, st.outputTextInEffect)
   else: none(OutputText)
 
 proc chosenBinary(st: AppState): Option[OutputBinary] =
   ## The project's chosen binary header set; none outside a project or with none chosen.
-  if st.inProject: chosenBinary(st.project.doc.outputBinaries, st.project.doc.outputBinary)
+  if st.inProject: chosenBinary(st.outputBinariesInEffect, st.outputBinaryInEffect)
   else: none(OutputBinary)
 
 proc whyNotCorrelated(ui: CutUi; st: AppState; dtMs: float64): string =

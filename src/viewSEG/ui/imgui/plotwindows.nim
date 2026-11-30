@@ -816,7 +816,7 @@ proc drawJobWeightsGroup(st: AppState; name: string; box: float32; t: Theme;
     "signal.", t)
   marks.mark(name & ".job weights note")
   if not can: igBeginDisabled(true)
-  let now = if can: st.project.doc.vibJobWeights else: VibJobWeights()
+  let now = if can: st.vibWeightsInEffect else: VibJobWeights()
   var next = now
   var changed = false
   template one(label, id: string; field: untyped) =

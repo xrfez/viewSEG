@@ -622,9 +622,9 @@ proc chosenPattern(st: AppState): OutputPattern =
   ## names nothing: the batch then keeps today's names.
   result = OutputPattern()
   if not st.inProject: return
-  let want = strip(st.project.doc.outputPattern)
+  let want = strip(st.outputPatternInEffect)
   if want.len == 0: return
-  for p in st.project.doc.outputPatterns:
+  for p in st.outputPatternsInEffect:
     if cmpRunesIgnoreCase(p.name, want) == 0: return p
 
 func chosenLabel(st: AppState): string =
@@ -657,8 +657,8 @@ proc submitRun(ui: var OutputUi; st: AppState) =
     applyProcessing: ui.processingOn, writeSessionPositions: not ui.keepOwn,
     rules: st.traceRules)
   if st.inProject and ui.format == ofSegy:
-    opts.headerText = chosenText(st.project.doc.outputTexts, st.project.doc.outputText)
-    opts.headerBinary = chosenBinary(st.project.doc.outputBinaries, st.project.doc.outputBinary)
+    opts.headerText = chosenText(st.outputTextsInEffect, st.outputTextInEffect)
+    opts.headerBinary = chosenBinary(st.outputBinariesInEffect, st.outputBinaryInEffect)
   let pk = st.findPanel(MainPanel)
   if pk >= 0 and st.panels[pk].layers.len > 0:
     if ui.processingOn: opts.processing = st.panels[pk].layers[0].processing
@@ -1372,7 +1372,7 @@ proc drawEditor(ui: var OutputUi; st: AppState; marks: var Marks; outp: var Outp
 proc drawNames(ui: var OutputUi; st: AppState; marks: var Marks; outp: var OutputOutput) =
   igSeparator()
   igTextUnformatted(FileNamesLabel.cstring, nil)
-  let chosen = if st.inProject: st.project.doc.outputPattern else: ""
+  let chosen = if st.inProject: st.outputPatternInEffect else: ""
   let shown = if chosen.len == 0: AsSourceFile else: chosen
   igSetNextItemWidth(-1)
   let open = igBeginCombo("##output.names", shown.cstring, 0)
@@ -1382,7 +1382,7 @@ proc drawNames(ui: var OutputUi; st: AppState; marks: var Marks; outp: var Outpu
   else:
     marks.mark("output.names.open")
     if st.inProject:
-      for p in st.project.doc.outputPatterns:
+      for p in st.outputPatternsInEffect:
         if igSelectable_Bool((p.name & "##pat").cstring, p.name == chosen, 0,
             ImVec2_c(x: 0, y: 0)):
           outp.commands.add Command(kind: ckNamePattern, patternAction: npaChoose,
@@ -1447,7 +1447,7 @@ func textWhy(st: AppState): string =
   else: ""
 
 proc chosenTextOf(st: AppState): Option[OutputText] =
-  if st.inProject: chosenText(st.project.doc.outputTexts, st.project.doc.outputText)
+  if st.inProject: chosenText(st.outputTextsInEffect, st.outputTextInEffect)
   else: none(OutputText)
 
 proc closeText(ui: var OutputUi) =
@@ -1490,7 +1490,7 @@ proc drawTextRow(ui: var OutputUi; st: AppState; marks: var Marks; outp: var Out
   else:
     marks.mark("output.text.open")
     if st.inProject:
-      for tp in st.project.doc.outputTexts:
+      for tp in st.outputTextsInEffect:
         if igSelectable_Bool((tp.name & "##txt").cstring, chosen.isSome and
             tp.name == chosen.get.name, 0, ImVec2_c(x: 0, y: 0)):
           outp.commands.add Command(kind: ckOutputText, textAction: otaChoose,
@@ -1682,7 +1682,7 @@ proc drawTextEditor(ui: var OutputUi; st: AppState; fonts: Fonts; t: Theme;
     let names = block:
       var n: seq[string] = @[]
       if st.inProject:
-        for tp in st.project.doc.outputTexts: n.add tp.name
+        for tp in st.outputTextsInEffect: n.add tp.name
       n
     let taken = matchingName(names, ui.textEdit.name)
     let saveWhy = if why.len > 0: why else: problem
@@ -1736,7 +1736,7 @@ func binaryWhy(st: AppState): string =
   else: ""
 
 proc chosenBinaryOf(st: AppState): Option[OutputBinary] =
-  if st.inProject: chosenBinary(st.project.doc.outputBinaries, st.project.doc.outputBinary)
+  if st.inProject: chosenBinary(st.outputBinariesInEffect, st.outputBinaryInEffect)
   else: none(OutputBinary)
 
 proc loadBinary(ui: var OutputUi; e: BinaryEdit) =
@@ -1771,7 +1771,7 @@ proc drawBinaryRow(ui: var OutputUi; st: AppState; marks: var Marks; outp: var O
   else:
     marks.mark("output.binary.open")
     if st.inProject:
-      for b in st.project.doc.outputBinaries:
+      for b in st.outputBinariesInEffect:
         if igSelectable_Bool((b.name & "##bin").cstring, chosen.isSome and
             b.name == chosen.get.name, 0, ImVec2_c(x: 0, y: 0)):
           outp.commands.add Command(kind: ckOutputBinary, binaryAction: obaChoose,
@@ -1940,7 +1940,7 @@ proc drawBinaryEditor(ui: var OutputUi; st: AppState; t: Theme; marks: var Marks
     let names = block:
       var n: seq[string] = @[]
       if st.inProject:
-        for b in st.project.doc.outputBinaries: n.add b.name
+        for b in st.outputBinariesInEffect: n.add b.name
       n
     let taken = matchingSet(names, ui.binEdit.name)
     let saveWhy = if why.len > 0: why else: problem

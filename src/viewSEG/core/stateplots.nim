@@ -324,9 +324,9 @@ func hundredConflictNote*(state: AppState; w: AnalysisWindow): string =
   ## What a signature window says when its project kept different 100 % forces for vibrators
   ## (an older version did): there is none until one is set from a sweep, and the force is not
   ## judged. "" otherwise, or when the file gives its own.
-  if state.inProject and state.project.doc.hasVibProfile and
+  if state.hasVibProfileInEffect and
       w.params.forceHundredPct.isNaN and w.result.hundredWords.len == 0:
-    result = state.project.doc.vibProfile.hundredConflict
+    result = state.vibProfileInEffect.hundredConflict
 
 proc vibProfileOf*(state: AppState; w: AnalysisWindow): VibQcProfile =
   ## Vibrator window `w`'s settings as a profile: the limits, window, harmonics, set, the
@@ -1019,11 +1019,11 @@ proc openPlot(state: var AppState; cmd: Command) =
       # empty), unless the command gives one other than the built-in 100
       w.params.targetPct = NaN
     w.params.forceHundredSet = w.params.accelSet
-    if s.isSignature and state.inProject and state.project.doc.hasVibProfile and
+    if s.isSignature and state.hasVibProfileInEffect and
         cmd.plotParams == AnalysisParams():
-      # a window opened on a file starts from the project's vibrator QC profile, so two
+      # a window opened on a file starts from the vibrator QC profile in effect, so two
       # windows agree and one cannot wipe what the other set
-      let p = state.project.doc.vibProfile
+      let p = state.vibProfileInEffect
       w.params.qc = p.limits
       (w.params.qcWindowMs, w.params.harmonics) = (p.qcWindowMs, p.harmonics)
       if s.signature.kind == sgVib: w.params.accelSet = p.accelSet
@@ -1034,11 +1034,11 @@ proc openPlot(state: var AppState; cmd: Command) =
     else: # the command names the places: that is a choice made on this file
       w.params.roles.source = rsHand
       w.params.roles.handFile = s.name
-    if not s.isSignature and state.inProject and state.project.doc.hasVibProfile and
+    if not s.isSignature and state.hasVibProfileInEffect and
         cmd.plotParams == AnalysisParams() and state.vibConverter(w):
       # a converter's file: the weights of its made ground force and that signal's 100 % force
-      # are the project's one set, so a window opens with them when the profile holds them
-      let p = state.project.doc.vibProfile
+      # are the profile in effect, so a window opens with them when the profile holds them
+      let p = state.vibProfileInEffect
       if not (p.madeReactionKg.isNaN or p.madeBaseplateKg.isNaN):
         (w.params.reactionMassKg, w.params.baseplateMassKg) = (p.madeReactionKg,
           p.madeBaseplateKg)
@@ -1061,10 +1061,20 @@ proc openPlot(state: var AppState; cmd: Command) =
 proc keepVibProfile(state: var AppState; had, now: VibQcProfile) =
   ## Writes into the project's vibrator QC profile the settings that differ between
   ## `had` and `now` (one window's before and after a change); with no profile yet,
-  ## `now` is the profile. The change is said in Messages once it has settled.
+  ## `now` is the profile. The same difference is applied to a session overlay,
+  ## when one is on, and is not copied from it into the document. The change is
+  ## said in Messages once it has settled.
+  if state.vibProfileOverlay.on:
+    let over = state.vibProfileOverlay.value
+    var overNext = merged(over, had, now)
+    overNext.later = over.later
+    state.vibProfileOverlay.value = overNext
   let hasOne = state.project.doc.hasVibProfile
   let stored = state.project.doc.vibProfile
   let next = if hasOne: merged(stored, had, now) else: now
+  if state.vibProfileOverlay.on and hasOne and
+      state.vibProfileOverlay.value == next:
+    state.vibProfileOverlay.on = false
   if hasOne and next == stored: return
   if state.profileNoteAt == MonoTime(): state.profileNoteBase = stored
   state.profileNoteAt = getMonoTime()
@@ -1077,18 +1087,17 @@ proc keepVibProfile(state: var AppState; had, now: VibQcProfile) =
 func oneHundred(state: AppState): VibHundred =
   ## The one 100 % force windows on signature files take: the project's profile's, else (no
   ## project) the run's; none in a project without a profile.
-  if state.inProject:
-    if state.project.doc.hasVibProfile: state.project.doc.vibProfile.hundredOf
-    else: VibHundred()
+  if state.hasVibProfileInEffect: state.vibProfileInEffect.hundredOf
+  elif state.inProject: VibHundred()
   else: state.sessionHundreds.hundredOf
 
 proc reseedHundreds(state: var AppState; but: int) =
   ## Every open Vibrator window on a signature file but `plots[but]` takes the one 100 % force
   ## again, frozen ones too (freezing keeps the sweep shown, not the project's settings), and
   ## the ones it changes are measured again.
-  if state.inProject and not state.project.doc.hasVibProfile: return
+  if state.inProject and not state.hasVibProfileInEffect: return
   let fromProject = state.inProject
-  let source = if fromProject: state.project.doc.vibProfile else: state.sessionHundreds
+  let source = if state.hasVibProfileInEffect: state.vibProfileInEffect else: state.sessionHundreds
   for w in 0 ..< state.plots.len:
     if w != but and state.plots[w].view == avVibrator:
       let i = state.vibWindowFile(w)
@@ -1522,16 +1531,16 @@ proc repick(state: var AppState; w, k, i: int): bool =
       pw.params.forceHundredPct = if s.isSignature: NaN else: kind.forceHundredPct
       pw.params.forceHundredUnit = ""
       pw.params.targetPct = if s.isSignature: NaN else: kind.targetPct
-      if s.isSignature and state.inProject and state.project.doc.hasVibProfile:
-        pw.params.seedHundred(state.project.doc.vibProfile)
-        pw.params.targetPct = state.project.doc.vibProfile.targetPct
+      if s.isSignature and state.hasVibProfileInEffect:
+        pw.params.seedHundred(state.vibProfileInEffect)
+        pw.params.targetPct = state.vibProfileInEffect.targetPct
       elif s.isSignature and not state.inProject:
         pw.params.seedHundred(state.sessionHundreds, fromProject = false)
     elif s.isSignature and oldAt >= 0:
       # another sweep, of any vibrator: the one 100 % force of the project's profile, else of
       # this run, whatever vibrator it was set on (it may have been set since the window opened)
-      if state.inProject and state.project.doc.hasVibProfile:
-        pw.params.seedHundred(state.project.doc.vibProfile)
+      if state.hasVibProfileInEffect:
+        pw.params.seedHundred(state.vibProfileInEffect)
       elif not state.inProject:
         pw.params.seedHundred(state.sessionHundreds, fromProject = false)
   pw.first = seed[0]

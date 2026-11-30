@@ -113,7 +113,7 @@ from cutfile import readProblem
 from processing import changesSamples, ownShownWords, reverseShownWords
 from editmarks import shiftNote
 from shotfollow import ShotQuery, ShotMatch
-import pathlist, signatures, sweeppairs
+import pathlist, signatures, sweeppairs, nif
 import agentlevels, analysis, analysisreader, breaknorm, closer, compare, comparejobs, components,
   correlatejobs,
   coordreport, crsdef, crsjobs, crsrows,
@@ -1364,6 +1364,8 @@ type
     stored: string          ## the copy's file name under shotlogs/; "" when not stored
     map: ShotLogMap
     layout: ShotLayout      ## how the grid shows it; kept by column name
+    layoutKept: ShotLayout  ## what a save writes, when `layoutSplit`
+    layoutSplit: bool       ## the layout in effect is not what a save writes
     log: ShotLog
     view: ShotView
     revision: int           ## bumps when a job assigns a new view
@@ -1420,6 +1422,15 @@ type
     ## a save still writes the document.
     on: bool
     value: T
+
+  CatalogHold[T] = object
+    ## A named list in effect, with the label chosen and the nodes a save
+    ## writes back. Not a field of the document.
+    items: seq[T]
+    itemLater: seq[seq[NifNode]]
+    restLater: seq[NifNode]
+    chosen: string
+    has: bool
 
   KeptFit* = enum
     ## What one application of an edit did to one copy.
@@ -1847,6 +1858,20 @@ type
       ## trace rules in effect when `on`; the document's otherwise
     subfolderOverlay: Overlay[bool]
       ## the subfolders choice in effect when `on` and a project is open
+    patternOverlay: Overlay[CatalogHold[OutputPattern]]
+      ## name patterns in effect when `on`; the document's otherwise
+    textOverlay: Overlay[CatalogHold[OutputText]]
+      ## text header templates in effect when `on`; the document's otherwise
+    binaryOverlay: Overlay[CatalogHold[OutputBinary]]
+      ## binary header sets in effect when `on`; the document's otherwise
+    auxOverlay: Overlay[seq[AuxMarkEntry]]
+      ## the auxiliary-mark sequence in effect when `on`
+    sensorOverlay: Overlay[SensorTable]
+      ## the sensor table in effect when `on`
+    vibProfileOverlay: Overlay[VibQcProfile]
+      ## the vibrator QC profile in effect when `on`
+    vibWeightsOverlay: Overlay[VibJobWeights]
+      ## the vibrator weights in effect when `on`
     deleteBy: Table[string, CommandOrigin]
       ## who asked to delete each reference, until the job reports
     notKept: bool
@@ -2074,14 +2099,36 @@ proc queueOpenMoves(state: var AppState)
 func stationMoves*(state: AppState): StationMoves
 func traceRules*(state: AppState): TraceRules
 
-proc dropHeld(state: var AppState; follow = true) =
+proc dropHeld(state: var AppState; follow = true; roles = false) =
   ## Drops every session overlay. With `follow`, open files take the document
-  ## again. A quit passes false: it must not start a job.
+  ## again. A quit passes false: it must not start a job. With `roles`, plot
+  ## roles in effect go back to what a save writes: the document's while a
+  ## project is open, the settings' otherwise. A level drop asks for that.
+  ## Closing a project does not: a choice remembered for the session stays.
+  ## That restore is not itself a settings write.
+  if roles:
+    if state.project.dir.len > 0: state.vibLayouts = state.project.doc.vibRoles
+    else:
+      state.vibLayouts = state.kept.vibRoles
+      state.settings.vibRoles = state.kept.vibRoles
+  for loaded in state.shotLogs:
+    if loaded.layoutSplit:
+      loaded.layout = loaded.layoutKept
+      loaded.layoutSplit = false
+      loaded.undo.setLen 0
+      loaded.redo.setLen 0
   let moves = state.moveOverlay.on
   let rules = state.ruleOverlay.on
   state.moveOverlay.on = false
   state.ruleOverlay.on = false
   state.subfolderOverlay.on = false
+  state.patternOverlay.on = false
+  state.textOverlay.on = false
+  state.binaryOverlay.on = false
+  state.auxOverlay.on = false
+  state.sensorOverlay.on = false
+  state.vibProfileOverlay.on = false
+  state.vibWeightsOverlay.on = false
   state.keptUndo.setLen 0
   state.keptRedo.setLen 0
   if not follow: return
@@ -2095,7 +2142,7 @@ proc useLiveAgentLevel*(state: var AppState; level: AgentLevel) =
   ## The level for this run, from the command line. What a save writes is
   ## left as it is. Below change, a session overlay is dropped.
   assertUiThread()
-  if level < alChange: state.dropHeld()
+  if level < alChange: state.dropHeld(roles = true)
   state.agentLevel = level
 
 proc saveNamed(state: var AppState; name, imgui: string) =
@@ -3729,6 +3776,57 @@ func traceRules*(state: AppState): TraceRules =
   if state.ruleOverlay.on: state.ruleOverlay.value
   else: state.project.doc.traceRules
 
+func sensors*(state: AppState): SensorTable =
+  ## The sensors in effect: the session overlay when one is set, else the document.
+  if state.sensorOverlay.on: state.sensorOverlay.value
+  else: state.project.doc.sensors
+
+func outputPatternsInEffect*(state: AppState): seq[OutputPattern] =
+  ## The name patterns in effect. A copy: a conditional `lent` would borrow a temporary.
+  if state.patternOverlay.on: state.patternOverlay.value.items
+  else: state.project.doc.outputPatterns
+
+func outputPatternInEffect*(state: AppState): string =
+  ## The name pattern chosen, in effect.
+  if state.patternOverlay.on: state.patternOverlay.value.chosen
+  else: state.project.doc.outputPattern
+
+func outputTextsInEffect*(state: AppState): seq[OutputText] =
+  ## The text header templates in effect. A copy.
+  if state.textOverlay.on: state.textOverlay.value.items
+  else: state.project.doc.outputTexts
+
+func outputTextInEffect*(state: AppState): string =
+  ## The text header template chosen, in effect.
+  if state.textOverlay.on: state.textOverlay.value.chosen
+  else: state.project.doc.outputText
+
+func outputBinariesInEffect*(state: AppState): seq[OutputBinary] =
+  ## The binary header sets in effect. A copy.
+  if state.binaryOverlay.on: state.binaryOverlay.value.items
+  else: state.project.doc.outputBinaries
+
+func outputBinaryInEffect*(state: AppState): string =
+  ## The binary header set chosen, in effect.
+  if state.binaryOverlay.on: state.binaryOverlay.value.chosen
+  else: state.project.doc.outputBinary
+
+func hasVibProfileInEffect*(state: AppState): bool =
+  ## Whether a vibrator QC profile is in effect: a session overlay, or the document's.
+  state.vibProfileOverlay.on or (state.inProject and state.project.doc.hasVibProfile)
+
+func vibProfileInEffect*(state: AppState): VibQcProfile =
+  ## The vibrator QC profile in effect. A copy.
+  if state.vibProfileOverlay.on: state.vibProfileOverlay.value
+  elif state.inProject: state.project.doc.vibProfile
+  else: VibQcProfile()
+
+func vibWeightsInEffect*(state: AppState): VibJobWeights =
+  ## The vibrator weights in effect. A copy.
+  if state.vibWeightsOverlay.on: state.vibWeightsOverlay.value
+  elif state.inProject: state.project.doc.vibJobWeights
+  else: VibJobWeights()
+
 proc takeNotKept*(state: var AppState): bool =
   ## Whether the command just applied was a keep or a write that was not
   ## copied into what a save writes. Clears the mark.
@@ -4314,6 +4412,26 @@ proc treatPendingOf*(state: AppState; path: string): set[TreatPart] =
 
 proc ignore(state: var AppState; cmd: Command; why: string) =
   state.log.add(sevWarning, "commands", "Ignored \"" & $cmd.kind & "\": " & why & ".")
+
+func needsKeepWords(level: AgentLevel): string =
+  ## What an agent below keep is told. `admit` cannot be called here: that
+  ## module imports this one.
+  "It needs keep; this run is at " & agentLevelWord(level) &
+    ". The user raises it in Settings > Agent"
+
+proc refuseBelowKeep(state: var AppState; cmd: Command): bool =
+  ## True when an agent below keep is ignored. A window, and an agent at keep
+  ## or write, proceeds. The command is not applied.
+  if cmd.origin == coWindow or state.agentLevel >= alKeep: return false
+  state.ignore(cmd, needsKeepWords(state.agentLevel))
+  true
+
+proc refuseLook(state: var AppState; cmd: Command): bool =
+  ## True when an agent at look is ignored. A window, and an agent at change
+  ## or above, proceeds.
+  if cmd.origin == coWindow or state.agentLevel >= alChange: return false
+  state.ignore(cmd, needsKeepWords(state.agentLevel))
+  true
 
 proc logProblems(state: var AppState; source: string; problems: openArray[string]) =
   ## Logs `problems` as warnings, the first `MaxProblemLines` one by one and
@@ -8248,9 +8366,11 @@ type
     notes: seq[string]
 
 func projectAuxMarks*(state: AppState): seq[AuxMarkEntry] =
-  ## The auxiliary positions marked for correlation in the project open; none when no
+  ## The auxiliary positions marked for correlation, in effect; none when no
   ## project is open.
-  if state.inProject: state.project.doc.auxMarks else: @[]
+  if state.auxOverlay.on: state.auxOverlay.value
+  elif state.inProject: state.project.doc.auxMarks
+  else: @[]
 
 func marksKey(marked: openArray[AuxMark]): string =
   ## The marks a correlation was made with, as text: a change of a mark is a change of the key.
@@ -9457,6 +9577,7 @@ proc removeShotLogCmd(state: var AppState; cmd: Command) =
   if cmd.logIndex < 0 or cmd.logIndex >= state.shotLogs.len:
     state.ignore(cmd, "no such shot log")
     return
+  if state.refuseBelowKeep(cmd): return
   let loaded = state.shotLogs[cmd.logIndex]
   let stored = loaded.stored
   let id = loaded.id
@@ -9501,6 +9622,7 @@ proc clearShotLogCmd(state: var AppState; cmd: Command) =
   elif stored.len > 0 and state.readOnlyProject:
     state.ignore(cmd, "the project is open read-only (" & state.project.whyReadOnly &
       "), and it keeps the shot log")
+  elif state.refuseBelowKeep(cmd): discard
   else:
     state.dropShotLogs()
     if stored.len > 0:
@@ -9524,6 +9646,7 @@ proc remapShotLogCmd(state: var AppState; cmd: Command) =
   if loaded.log == nil:
     state.ignore(cmd, "the shot log is not loaded")
     return
+  if state.refuseBelowKeep(cmd): return
   let fault = mapFault(cmd.logMap)
   if fault.len > 0:
     state.ignore(cmd, fault.strip(leading = false, chars = {'.'}))
@@ -9549,12 +9672,23 @@ proc shotLayoutCmd(state: var AppState; cmd: Command) =
   if loaded.log == nil:
     state.ignore(cmd, "the shot log is not loaded")
     return
+  if state.refuseLook(cmd): return
   var layout = cmd.slogLayout
   # the widths readLayout accepts: 0 to 1000 font sizes (NaN fails the test: 0)
   for c in layout.columns.mitems:
     if not (c.width >= 0 and c.width < 1000): c.width = 0
   if layout.columns.len > MaxLayoutColumns: layout.columns.setLen MaxLayoutColumns
   if layout.sort.len > MaxLayoutSort: layout.sort.setLen MaxLayoutSort
+  let storing = cmd.origin == coWindow or state.agentLevel >= alKeep
+  if not storing:
+    if not loaded.layoutSplit:
+      loaded.layoutKept = loaded.layout
+      loaded.layoutSplit = true
+    loaded.layout = layout
+    state.notKept = true
+    state.log.add(sevInfo, "shot log", "The grid layout is for this run only.")
+    return
+  if loaded.layoutSplit: loaded.layoutSplit = false
   loaded.layout = layout
   let key = headerKey(state.shotLogKeys(cmd.slogIndex))
   state.change(cmd.origin, s): s.shotLayouts.remember(key, layout)
@@ -9594,6 +9728,7 @@ proc shotLogReady(state: var AppState; cmd: Command): bool =
 
 proc editShotCellCmd(state: var AppState; cmd: Command) =
   if not state.shotLogReady(cmd): return
+  if state.refuseBelowKeep(cmd): return
   let loaded = state.shotLogs[cmd.logIndex]
   let before = loaded.log.cell(cmd.logRow, cmd.logCol)
   if not loaded.log.setCell(cmd.logRow, cmd.logCol, cmd.logCell):
@@ -9604,6 +9739,7 @@ proc editShotCellCmd(state: var AppState; cmd: Command) =
 
 proc undoShotEditCmd(state: var AppState; cmd: Command) =
   if not state.shotLogReady(cmd): return
+  if state.refuseBelowKeep(cmd): return
   let loaded = state.shotLogs[cmd.logIndex]
   if loaded.undo.len == 0: return
   let step = loaded.undo[^1]
@@ -9617,6 +9753,7 @@ proc undoShotEditCmd(state: var AppState; cmd: Command) =
 
 proc redoShotEditCmd(state: var AppState; cmd: Command) =
   if not state.shotLogReady(cmd): return
+  if state.refuseBelowKeep(cmd): return
   let loaded = state.shotLogs[cmd.logIndex]
   if loaded.redo.len == 0: return
   let step = loaded.redo[^1]
@@ -10254,13 +10391,29 @@ proc takeVendor(state: var AppState; m: sink Msg) =
 
 proc storeVibProfile(state: var AppState; origin: CommandOrigin; p: VibQcProfile) =
   ## Keeps `p` in the project's document when the user asked and the project
-  ## can be written. `profileNoted` is set when the document accepts it,
-  ## including when the stored profile is already `p`.
+  ## can be written. An agent at change holds it for this run only. An agent
+  ## at keep or write does not store it, as before. `profileNoted` is set when
+  ## the profile in effect accepts it, including when it is already `p`.
   if not state.inProject:
     state.log.add(sevWarning, "vibrator QC",
       "No project is open: the vibrator QC profile was not stored.")
     return
-  if not keeps(origin):
+  if origin != coWindow and state.agentLevel >= alKeep:
+    state.log.add(sevWarning, "vibrator QC",
+      "This change is for this run only: the vibrator QC profile was not stored.")
+    return
+  if origin != coWindow and state.agentLevel < alChange:
+    state.log.add(sevWarning, "vibrator QC",
+      "This change is for this run only: the vibrator QC profile was not stored.")
+    return
+  if origin != coWindow:
+    if not state.vibProfileOverlay.on:
+      state.vibProfileOverlay = Overlay[VibQcProfile](on: true,
+        value: state.project.doc.vibProfile)
+    state.vibProfileOverlay.on = true
+    state.vibProfileOverlay.value = p
+    state.notKept = true
+    state.profileNoted = true
     state.log.add(sevWarning, "vibrator QC",
       "This change is for this run only: the vibrator QC profile was not stored.")
     return
@@ -10268,21 +10421,35 @@ proc storeVibProfile(state: var AppState; origin: CommandOrigin; p: VibQcProfile
     state.log.add(sevWarning, "vibrator QC",
       "The project is read-only: the vibrator QC profile was not stored.")
     return
+  if state.vibProfileOverlay.on: state.vibProfileOverlay.value = p
   if not state.project.doc.hasVibProfile or state.project.doc.vibProfile != p:
     state.project.doc.vibProfile = p
     state.project.doc.hasVibProfile = true
     state.projectChanged()
+  if state.vibProfileOverlay.on and state.vibProfileOverlay.value == state.project.doc.vibProfile:
+    state.vibProfileOverlay.on = false
   state.profileNoted = true
 
 proc storeVibWeights(state: var AppState; origin: CommandOrigin; w: VibJobWeights) =
   ## Keeps `w` in the project's document when the user asked and the project
-  ## can be written. A NaN weight is not set. The core compares these with a
-  ## file's header and never applies them.
+  ## can be written. An agent at change holds the weights for this run only.
+  ## An agent at keep or write does not store them, as before. A NaN weight
+  ## is not set. The core compares these with a file's header and never applies them.
   if not state.inProject:
     state.log.add(sevWarning, "vibrator QC",
       "No project is open: the vibrator QC weights were not stored.")
     return
-  if not keeps(origin):
+  if origin != coWindow and state.agentLevel != alChange:
+    state.log.add(sevWarning, "vibrator QC",
+      "This change is for this run only: the vibrator QC weights were not stored.")
+    return
+  if origin != coWindow:
+    if not state.vibWeightsOverlay.on:
+      state.vibWeightsOverlay = Overlay[VibJobWeights](on: true,
+        value: state.project.doc.vibJobWeights)
+    state.vibWeightsOverlay.on = true
+    state.vibWeightsOverlay.value = w
+    state.notKept = true
     state.log.add(sevWarning, "vibrator QC",
       "This change is for this run only: the vibrator QC weights were not stored.")
     return
@@ -10290,9 +10457,13 @@ proc storeVibWeights(state: var AppState; origin: CommandOrigin; w: VibJobWeight
     state.log.add(sevWarning, "vibrator QC",
       "The project is read-only: the vibrator QC weights were not stored.")
     return
+  if state.vibWeightsOverlay.on: state.vibWeightsOverlay.value = w
   if state.project.doc.vibJobWeights != w:
     state.project.doc.vibJobWeights = w
     state.projectChanged()
+  if state.vibWeightsOverlay.on and state.vibWeightsOverlay.value ==
+      state.project.doc.vibJobWeights:
+    state.vibWeightsOverlay.on = false
 
 proc setVendorChoice(state: var AppState; origin: CommandOrigin; c: VendorChoice) =
   ## The project's rule for the vendor maps: kept in its document when the user
@@ -10822,10 +10993,10 @@ proc noteScales(state: var AppState) =
       break
   if at < 0: return
   var key = state.sessions[shown].path & "|"
-  for r in state.project.doc.sensors: key.add $r.component & ":" & $r.value & $r.unit & ";"
+  for r in state.sensors: key.add $r.component & ":" & $r.value & $r.unit & ";"
   if key == state.scalesNoted: return
   state.scalesNoted = key
-  let plan = initCalibrationPlan(state.project.doc.sensors.calibrationOf)
+  let plan = initCalibrationPlan(state.sensors.calibrationOf)
   var typed, fromFile, volts, noVolts, noSensor, other, conflicts = 0
   for i, keys in state.tiles[k][at].keys:
     let r = scaleSample(plan, keys, state.tiles[k][at].scales[i], 1.0, aiPhysical)
@@ -10922,6 +11093,7 @@ proc projectFolder(state: var AppState; cmd: Command) =
   if p.dir.len == 0:
     state.ignore(cmd, "no project is open")
     return
+  if state.refuseBelowKeep(cmd): return
   if p.readOnly:
     state.ignore(cmd, "the project is open read-only (" & p.whyReadOnly & ")")
     return
@@ -11114,6 +11286,7 @@ proc projectCrs(state: var AppState; cmd: Command) =
   template p: untyped = state.project
   if state.inProject and p.readOnly:
     state.log.add(sevWarning, "project", ReadOnlyCrs)
+  elif state.refuseBelowKeep(cmd): discard
   elif cmd.crsCode.strip.len > 0:
     let why = crsCodeProblem(cmd.crsCode)
     if why.len > 0: state.refuseCrs(cmd.crsCode, why)
@@ -13732,9 +13905,110 @@ func findPattern(patterns: openArray[OutputPattern]; name: string): int =
     if cmpRunesIgnoreCase(p.name, want) == 0: return i
   -1
 
+proc patternHoldOf(doc: ProjectDoc): CatalogHold[OutputPattern] =
+  result.items = doc.outputPatterns
+  result.itemLater = doc.outputPatternLater
+  result.restLater = doc.outputPatternsLater
+  result.chosen = doc.outputPattern
+  result.has = doc.hasOutputPatterns
+
+proc textHoldOf(doc: ProjectDoc): CatalogHold[OutputText] =
+  result.items = doc.outputTexts
+  result.itemLater = doc.outputTextLater
+  result.restLater = doc.outputTextsLater
+  result.chosen = doc.outputText
+  result.has = doc.hasOutputTexts
+
+proc binaryHoldOf(doc: ProjectDoc): CatalogHold[OutputBinary] =
+  result.items = doc.outputBinaries
+  result.itemLater = doc.outputBinaryLater
+  result.restLater = doc.outputBinariesLater
+  result.chosen = doc.outputBinary
+  result.has = doc.hasOutputBinaries
+
+proc writePatternHold(doc: var ProjectDoc; hold: CatalogHold[OutputPattern]) =
+  doc.outputPatterns = hold.items
+  doc.outputPatternLater = hold.itemLater
+  doc.outputPatternsLater = hold.restLater
+  doc.outputPattern = hold.chosen
+  doc.hasOutputPatterns = hold.has
+
+proc writeTextHold(doc: var ProjectDoc; hold: CatalogHold[OutputText]) =
+  doc.outputTexts = hold.items
+  doc.outputTextLater = hold.itemLater
+  doc.outputTextsLater = hold.restLater
+  doc.outputText = hold.chosen
+  doc.hasOutputTexts = hold.has
+
+proc writeBinaryHold(doc: var ProjectDoc; hold: CatalogHold[OutputBinary]) =
+  doc.outputBinaries = hold.items
+  doc.outputBinaryLater = hold.itemLater
+  doc.outputBinariesLater = hold.restLater
+  doc.outputBinary = hold.chosen
+  doc.hasOutputBinaries = hold.has
+
+proc catalogHold(doc: ProjectDoc; kind: typedesc[OutputPattern]): CatalogHold[OutputPattern] =
+  patternHoldOf(doc)
+
+proc catalogHold(doc: ProjectDoc; kind: typedesc[OutputText]): CatalogHold[OutputText] =
+  textHoldOf(doc)
+
+proc catalogHold(doc: ProjectDoc; kind: typedesc[OutputBinary]): CatalogHold[OutputBinary] =
+  binaryHoldOf(doc)
+
+proc writeCatalog(doc: var ProjectDoc; hold: CatalogHold[OutputPattern]) =
+  writePatternHold(doc, hold)
+
+proc writeCatalog(doc: var ProjectDoc; hold: CatalogHold[OutputText]) =
+  writeTextHold(doc, hold)
+
+proc writeCatalog(doc: var ProjectDoc; hold: CatalogHold[OutputBinary]) =
+  writeBinaryHold(doc, hold)
+
+proc applyCatalog[T](state: var AppState; origin: CommandOrigin;
+    overlay: var Overlay[CatalogHold[T]];
+    edit: proc(hold: var CatalogHold[T]): KeptFit): EditKept =
+  ## The edit on the catalog in effect, and again on the document when
+  ## `stores`. The document is never a copy of the overlay. An entry that is
+  ## only in effect is left unwritten.
+  let storing = stores(origin, knKeep, state.agentLevel)
+  if not storing and not overlay.on:
+    overlay = Overlay[CatalogHold[T]](on: true, value: catalogHold(state.project.doc, T))
+  if overlay.on:
+    var kept = catalogHold(state.project.doc, T)
+    result = state.applyEdit(origin, knKeep, overlay.value, kept, true, edit)
+    if result.stored: writeCatalog(state.project.doc, kept)
+    if storing and not result.agentEntry and overlay.value == kept: overlay.on = false
+  else:
+    var kept = catalogHold(state.project.doc, T)
+    result = state.applyEdit(origin, knKeep, kept, kept, false, edit)
+    if result.stored: writeCatalog(state.project.doc, kept)
+  if result.fit == kfSame: state.notKept = false
+  elif result.stored and state.project.dir.len > 0 and not state.project.readOnly:
+    state.projectChanged()
+
+proc noteCatalog(state: var AppState; origin: CommandOrigin; what: string; outcome: EditKept) =
+  if outcome.fit == kfSame: return
+  if outcome.agentEntry:
+    state.log.add(sevInfo, "commands", AgentEntryWords & ".")
+  elif origin != coWindow and not stores(origin, knKeep, state.agentLevel):
+    state.log.add(sevInfo, "commands", "The " & what & " is for this run only.")
+
+proc livePatterns(state: AppState): CatalogHold[OutputPattern] =
+  if state.patternOverlay.on: state.patternOverlay.value
+  else: patternHoldOf(state.project.doc)
+
+proc liveTexts(state: AppState): CatalogHold[OutputText] =
+  if state.textOverlay.on: state.textOverlay.value
+  else: textHoldOf(state.project.doc)
+
+proc liveBinaries(state: AppState): CatalogHold[OutputBinary] =
+  if state.binaryOverlay.on: state.binaryOverlay.value
+  else: binaryHoldOf(state.project.doc)
+
 proc namePattern(state: var AppState; cmd: Command) =
-  ## Save, delete or choose a file-name pattern in the project open. Kept
-  ## whoever asks: the project is the only copy. What cannot be done is said,
+  ## Save, delete or choose a file-name pattern. At keep it is written; at
+  ## change it is in effect for this run only. What cannot be done is said,
   ## and the project is not marked changed.
   if not state.inProject:
     state.log.add(sevWarning, "commands", NeedProjectPatterns)
@@ -13742,8 +14016,10 @@ proc namePattern(state: var AppState; cmd: Command) =
   if state.project.readOnly:
     state.log.add(sevWarning, "commands", ReadOnlyPatterns)
     return
+  if state.refuseLook(cmd): return
   template say(sentence: string) =
     state.log.add(sevWarning, "commands", sentence)
+  let live = state.livePatterns
   case cmd.patternAction
   of npaSave:
     var p = cmd.namePattern
@@ -13752,52 +14028,68 @@ proc namePattern(state: var AppState; cmd: Command) =
     if why.len > 0:
       say(why)
       return
-    let i = findPattern(state.project.doc.outputPatterns, p.name)
-    if i < 0 and state.project.doc.outputPatterns.len >= MaxOutputPatterns:
+    let inLive = findPattern(live.items, p.name) >= 0
+    if not inLive and live.items.len >= MaxOutputPatterns:
       say(namePatternCap())
       return
-    if i >= 0:
-      let was = state.project.doc.outputPatterns[i].name
-      state.project.doc.outputPatterns[i] = p
-      if cmpRunesIgnoreCase(state.project.doc.outputPattern, was) == 0:
-        state.project.doc.outputPattern = p.name
-    else:
-      state.project.doc.outputPatterns.add p
-      state.project.doc.outputPatternLater.setLen(state.project.doc.outputPatterns.len)
-    state.project.doc.hasOutputPatterns = true
-    state.projectChanged()
+    let outcome = state.applyCatalog(cmd.origin, state.patternOverlay,
+      proc(hold: var CatalogHold[OutputPattern]): KeptFit =
+      let i = findPattern(hold.items, p.name)
+      if inLive and i < 0: return kfAbsent
+      if i >= 0:
+        let was = hold.items[i].name
+        hold.items[i] = p
+        if cmpRunesIgnoreCase(hold.chosen, was) == 0: hold.chosen = p.name
+      else:
+        hold.items.add p
+        hold.itemLater.setLen(hold.items.len)
+      hold.has = true
+      kfApplied)
+    state.noteCatalog(cmd.origin, "name pattern", outcome)
   of npaDelete:
     let label = strip(cmd.namePattern.name)
     if label.len == 0:
       say(patternProblem(cmd.namePattern))
       return
-    let i = findPattern(state.project.doc.outputPatterns, label)
-    if i < 0:
+    let inLive = findPattern(live.items, label) >= 0
+    if not inLive:
       say(noNamePattern(label))
       return
-    let was = state.project.doc.outputPatterns[i].name
-    state.project.doc.outputPatterns.delete(i)
-    if i < state.project.doc.outputPatternLater.len:
-      state.project.doc.outputPatternLater.delete(i)
-    if cmpRunesIgnoreCase(state.project.doc.outputPattern, was) == 0:
-      state.project.doc.outputPattern = ""
-    state.project.doc.hasOutputPatterns = true
-    state.projectChanged()
+    let outcome = state.applyCatalog(cmd.origin, state.patternOverlay,
+      proc(hold: var CatalogHold[OutputPattern]): KeptFit =
+      let i = findPattern(hold.items, label)
+      if i < 0: return kfAbsent
+      let was = hold.items[i].name
+      hold.items.delete(i)
+      if i < hold.itemLater.len: hold.itemLater.delete(i)
+      if cmpRunesIgnoreCase(hold.chosen, was) == 0: hold.chosen = ""
+      hold.has = true
+      kfApplied)
+    state.noteCatalog(cmd.origin, "name pattern", outcome)
   of npaChoose:
     let label = strip(cmd.namePattern.name)
     if label.len == 0:
-      if state.project.doc.outputPattern.len > 0:
-        state.project.doc.outputPattern = ""
-        state.projectChanged()
+      if live.chosen.len == 0: return
+      let outcome = state.applyCatalog(cmd.origin, state.patternOverlay,
+        proc(hold: var CatalogHold[OutputPattern]): KeptFit =
+        if hold.chosen.len == 0: return kfSame
+        hold.chosen = ""
+        kfApplied)
+      state.noteCatalog(cmd.origin, "name pattern", outcome)
       return
-    let i = findPattern(state.project.doc.outputPatterns, label)
-    if i < 0:
+    let inLive = findPattern(live.items, label) >= 0
+    if not inLive:
       say(noNamePattern(label))
       return
-    let stored = state.project.doc.outputPatterns[i].name
-    if state.project.doc.outputPattern != stored:
-      state.project.doc.outputPattern = stored
-      state.projectChanged()
+    let outcome = state.applyCatalog(cmd.origin, state.patternOverlay,
+      proc(hold: var CatalogHold[OutputPattern]): KeptFit =
+      let i = findPattern(hold.items, label)
+      if i < 0: return kfAbsent
+      let stored = hold.items[i].name
+      if hold.chosen == stored: return kfSame
+      hold.chosen = stored
+      kfApplied)
+    state.noteCatalog(cmd.origin, "name pattern", outcome)
 
 const
   NeedProjectTexts* = "Open or make a project to keep text header templates."
@@ -13821,17 +14113,18 @@ func findText(texts: openArray[OutputText]; name: string): int =
   -1
 
 proc outputText(state: var AppState; cmd: Command) =
-  ## Save, delete or choose a text header template in the project open, as
-  ## `namePattern` does for a name pattern: the project is the only copy;
-  ## what cannot be done is said and the project is not marked changed.
+  ## Save, delete or choose a text header template, as `namePattern` does.
+  ## At change it is in effect for this run only.
   if not state.inProject:
     state.log.add(sevWarning, "commands", NeedProjectTexts)
     return
   if state.project.readOnly:
     state.log.add(sevWarning, "commands", ReadOnlyPatterns)
     return
+  if state.refuseLook(cmd): return
   template say(sentence: string) =
     state.log.add(sevWarning, "commands", sentence)
+  let live = state.liveTexts
   case cmd.textAction
   of otaSave:
     var t = cmd.textTemplate
@@ -13840,52 +14133,66 @@ proc outputText(state: var AppState; cmd: Command) =
     if why.len > 0:
       say(why)
       return
-    let i = findText(state.project.doc.outputTexts, t.name)
-    if i < 0 and state.project.doc.outputTexts.len >= MaxOutputTexts:
+    let inLive = findText(live.items, t.name) >= 0
+    if not inLive and live.items.len >= MaxOutputTexts:
       say(outputTextCap())
       return
-    if i >= 0:
-      let was = state.project.doc.outputTexts[i].name
-      state.project.doc.outputTexts[i] = t
-      if cmpRunesIgnoreCase(state.project.doc.outputText, was) == 0:
-        state.project.doc.outputText = t.name
-    else:
-      state.project.doc.outputTexts.add t
-      state.project.doc.outputTextLater.setLen(state.project.doc.outputTexts.len)
-    state.project.doc.hasOutputTexts = true
-    state.projectChanged()
+    let outcome = state.applyCatalog(cmd.origin, state.textOverlay,
+      proc(hold: var CatalogHold[OutputText]): KeptFit =
+      let i = findText(hold.items, t.name)
+      if inLive and i < 0: return kfAbsent
+      if i >= 0:
+        let was = hold.items[i].name
+        hold.items[i] = t
+        if cmpRunesIgnoreCase(hold.chosen, was) == 0: hold.chosen = t.name
+      else:
+        hold.items.add t
+        hold.itemLater.setLen(hold.items.len)
+      hold.has = true
+      kfApplied)
+    state.noteCatalog(cmd.origin, "text header template", outcome)
   of otaDelete:
     let label = strip(cmd.textTemplate.name)
     if label.len == 0:
       say(textProblem(cmd.textTemplate))
       return
-    let i = findText(state.project.doc.outputTexts, label)
-    if i < 0:
+    if findText(live.items, label) < 0:
       say(noOutputText(label))
       return
-    let was = state.project.doc.outputTexts[i].name
-    state.project.doc.outputTexts.delete(i)
-    if i < state.project.doc.outputTextLater.len:
-      state.project.doc.outputTextLater.delete(i)
-    if cmpRunesIgnoreCase(state.project.doc.outputText, was) == 0:
-      state.project.doc.outputText = ""
-    state.project.doc.hasOutputTexts = true
-    state.projectChanged()
+    let outcome = state.applyCatalog(cmd.origin, state.textOverlay,
+      proc(hold: var CatalogHold[OutputText]): KeptFit =
+      let i = findText(hold.items, label)
+      if i < 0: return kfAbsent
+      let was = hold.items[i].name
+      hold.items.delete(i)
+      if i < hold.itemLater.len: hold.itemLater.delete(i)
+      if cmpRunesIgnoreCase(hold.chosen, was) == 0: hold.chosen = ""
+      hold.has = true
+      kfApplied)
+    state.noteCatalog(cmd.origin, "text header template", outcome)
   of otaChoose:
     let label = strip(cmd.textTemplate.name)
     if label.len == 0:
-      if state.project.doc.outputText.len > 0:
-        state.project.doc.outputText = ""
-        state.projectChanged()
+      if live.chosen.len == 0: return
+      let outcome = state.applyCatalog(cmd.origin, state.textOverlay,
+        proc(hold: var CatalogHold[OutputText]): KeptFit =
+        if hold.chosen.len == 0: return kfSame
+        hold.chosen = ""
+        kfApplied)
+      state.noteCatalog(cmd.origin, "text header template", outcome)
       return
-    let i = findText(state.project.doc.outputTexts, label)
-    if i < 0:
+    if findText(live.items, label) < 0:
       say(noOutputText(label))
       return
-    let stored = state.project.doc.outputTexts[i].name
-    if state.project.doc.outputText != stored:
-      state.project.doc.outputText = stored
-      state.projectChanged()
+    let outcome = state.applyCatalog(cmd.origin, state.textOverlay,
+      proc(hold: var CatalogHold[OutputText]): KeptFit =
+      let i = findText(hold.items, label)
+      if i < 0: return kfAbsent
+      let stored = hold.items[i].name
+      if hold.chosen == stored: return kfSame
+      hold.chosen = stored
+      kfApplied)
+    state.noteCatalog(cmd.origin, "text header template", outcome)
 
 const
   NeedProjectAuxMarks* = "Open or make a project to keep auxiliary marks in it."
@@ -13951,23 +14258,41 @@ proc projectAuxMark(state: var AppState; cmd: Command) =
   if cmd.auxMarked == amMarked and not shiftStorable(cmd.auxShiftMs):
     state.ignore(cmd, shiftRefusal(cmd.auxShiftMs))
     return
-  var marks = state.project.doc.auxMarks
-  var at = -1
-  for i, m in marks:
-    if m.position == cmd.auxPosition: at = i
-  let want = AuxMarkEntry(position: cmd.auxPosition, marked: true, ms: cmd.auxShiftMs)
-  if cmd.auxMarked == amMarked:
-    if at < 0:
-      marks.add want
-      marks.sort(proc (a, b: AuxMarkEntry): int = cmp(a.position, b.position))
-    elif marks[at] != want: marks[at] = want
-    else: return
-  elif at >= 0: marks.delete(at)
-  else: return
-  state.project.doc.auxMarks = marks
-  state.projectChanged()
+  if state.refuseLook(cmd): return
+  let live = state.projectAuxMarks
+  var inLive = false
+  for m in live:
+    if m.position == cmd.auxPosition: inLive = true
+  let outcome = state.editOverlay(cmd.origin, knKeep, state.auxOverlay,
+    state.project.doc.auxMarks, proc(marks: var seq[AuxMarkEntry]): KeptFit =
+    var at = -1
+    for i, m in marks:
+      if m.position == cmd.auxPosition: at = i
+    if inLive and at < 0: return kfAbsent
+    let want = AuxMarkEntry(position: cmd.auxPosition, marked: true, ms: cmd.auxShiftMs)
+    if cmd.auxMarked == amMarked:
+      if at < 0:
+        marks.add want
+        marks.sort(proc (a, b: AuxMarkEntry): int = cmp(a.position, b.position))
+        return kfApplied
+      elif marks[at] != want:
+        marks[at] = want
+        return kfApplied
+      else: return kfSame
+    elif at >= 0:
+      marks.delete(at)
+      return kfApplied
+    kfSame)
+  if outcome.fit == kfSame:
+    state.notKept = false
+    return
+  if outcome.stored and not state.project.readOnly: state.projectChanged()
+  let where =
+    if outcome.agentEntry: AgentEntryWords
+    elif not stores(cmd.origin, knKeep, state.agentLevel): "for this run only"
+    else: "in every file of the project"
   state.log.add(sevInfo, "project", auxMarkWords(cmd.auxPosition, cmd.auxMarked,
-    cmd.auxShiftMs) & " in every file of the project.")
+    cmd.auxShiftMs) & " " & where & ".")
   for s in state.sessions:
     if not s.derived: state.askCorrelateAgain(s.diskPath)
 
@@ -14117,11 +14442,23 @@ const
   MaxStationNumber = 1e8 ## a line or point a move may name (SPS: F10.2)
   MaxMovePosition = 1e9  ## the largest x, y or elevation of a move, in the survey's units
 
-proc setSensors*(state: var AppState; table: SensorTable) =
-  ## Replaces the project's sensors. A project with a folder records the change; without
-  ## one the table is kept for this run. Reads no file.
+proc setSensors*(state: var AppState; table: SensorTable; origin = coWindow) =
+  ## Replaces the sensors in effect. A window writes the document. An agent below
+  ## keep holds the table for this run only. Reads no file.
   assertUiThread()
+  if origin != coWindow and state.agentLevel < alChange: return
+  if not stores(origin, knKeep, state.agentLevel):
+    if not state.sensorOverlay.on:
+      state.sensorOverlay = Overlay[SensorTable](on: true, value: state.project.doc.sensors)
+    state.sensorOverlay.on = true
+    state.sensorOverlay.value = table
+    state.notKept = true
+    inc state.project.revision
+    return
   state.project.doc.sensors = table
+  if state.sensorOverlay.on:
+    state.sensorOverlay.value = table
+    state.sensorOverlay.on = false
   inc state.project.revision
   if state.project.dir.len > 0 and not state.project.readOnly: state.projectChanged()
   elif state.project.dir.len > 0:
@@ -14140,19 +14477,14 @@ proc sensorCommand(state: var AppState; cmd: Command) =
   if cmd.sensorComponent notin 1 .. 255:
     state.ignore(cmd, "a component is a number from 1 to 255")
     return
+  if state.refuseLook(cmd): return
   let component = uint8(cmd.sensorComponent)
-  var table = state.project.doc.sensors
-  let keptIn =
-    if not state.inProject: "for this run only (no project is open)"
-    elif state.project.readOnly: "for this run only (the project is read-only)"
-    else: "in the project"
+  var table = state.sensors
+  let inLive = table.find(component) >= 0
   if cmd.sensorForget:
-    if not table.remove(component):
+    if not inLive:
       state.ignore(cmd, "no sensor of " & componentName(component) & " is kept")
       return
-    state.setSensors(table)
-    state.log.add(sevInfo, "project", "The sensor of " & componentName(component) &
-      " is removed " & keptIn & ".")
   else:
     let unit = sensorUnitOf(cmd.sensorUnit)
     if unit.isNone:
@@ -14165,12 +14497,46 @@ proc sensorCommand(state: var AppState; cmd: Command) =
       state.ignore(cmd, "a sensitivity is a finite number above 0 whose value in SI is " &
         "between " & $MinSensitivity & " and " & $MaxSensitivity & " volts per unit")
       return
-    if not table.put(row):
+    if not inLive and not table.put(row):
       state.ignore(cmd, "at most " & $MaxSensors & " sensors are kept")
       return
-    state.setSensors(table)
+  let outcome = state.editOverlay(cmd.origin, knKeep, state.sensorOverlay,
+    state.project.doc.sensors, proc(held: var SensorTable): KeptFit =
+    if cmd.sensorForget:
+      if inLive and held.find(component) < 0: return kfAbsent
+      if not held.remove(component): return kfSame
+      return kfApplied
+    let unit = sensorUnitOf(cmd.sensorUnit)
+    let old = held.get(component)
+    if inLive and old.isNone: return kfAbsent
+    var row = SensorRow(component: component, value: cmd.sensorValue, unit: unit.get)
+    if old.isSome: row.later = old.get.later
+    if old.isSome and old.get.value == row.value and old.get.unit == row.unit: return kfSame
+    if not held.put(row): return kfAbsent
+    kfApplied)
+  if outcome.fit == kfSame:
+    state.notKept = false
+    return
+  if outcome.fit == kfApplied: inc state.project.revision
+  if outcome.stored and state.project.dir.len > 0 and not state.project.readOnly:
+    state.projectChanged()
+  elif outcome.stored and state.project.dir.len > 0:
+    state.log.add(sevWarning, "project", "The project is read-only: the sensors are for " &
+      "this run only.")
+  let keptIn =
+    if outcome.agentEntry: AgentEntryWords
+    elif not stores(cmd.origin, knKeep, state.agentLevel): "for this run only"
+    elif not state.inProject: "for this run only (no project is open)"
+    elif state.project.readOnly: "for this run only (the project is read-only)"
+    else: "in the project"
+  if cmd.sensorForget:
+    state.log.add(sevInfo, "project", "The sensor of " & componentName(component) &
+      " is removed " & keptIn & ".")
+  else:
+    let unit = sensorUnitOf(cmd.sensorUnit).get
+    let old = table.get(component)
     state.log.add(sevInfo, "project", "The sensor of " & componentName(component) & " is " &
-      significant(row.value, 6) & " " & $row.unit & ", " & keptIn & ", as wired (a shunt " &
+      significant(cmd.sensorValue, 6) & " " & $unit & ", " & keptIn & ", as wired (a shunt " &
       "lowers a data sheet's open-circuit figure); only the flat band is converted." &
       (if old.isSome: " It replaces " & significant(old.get.value, 6) & " " & $old.get.unit &
         "." else: ""))
@@ -14444,17 +14810,18 @@ func findBinary(sets: openArray[OutputBinary]; name: string): int =
   -1
 
 proc outputBinary(state: var AppState; cmd: Command) =
-  ## Save, delete or choose a binary header set in the project open, as
-  ## `outputText` does for a text header template: the project is the only
-  ## copy; what cannot be done is said and the project is not marked changed.
+  ## Save, delete or choose a binary header set, as `outputText` does.
+  ## At change it is in effect for this run only.
   if not state.inProject:
     state.log.add(sevWarning, "commands", NeedProjectBinaries)
     return
   if state.project.readOnly:
     state.log.add(sevWarning, "commands", ReadOnlyPatterns)
     return
+  if state.refuseLook(cmd): return
   template say(sentence: string) =
     state.log.add(sevWarning, "commands", sentence)
+  let live = state.liveBinaries
   case cmd.binaryAction
   of obaSave:
     var b = cmd.binarySet
@@ -14463,52 +14830,66 @@ proc outputBinary(state: var AppState; cmd: Command) =
     if why.len > 0:
       say(why)
       return
-    let i = findBinary(state.project.doc.outputBinaries, b.name)
-    if i < 0 and state.project.doc.outputBinaries.len >= MaxOutputBinaries:
+    let inLive = findBinary(live.items, b.name) >= 0
+    if not inLive and live.items.len >= MaxOutputBinaries:
       say(outputBinaryCap())
       return
-    if i >= 0:
-      let was = state.project.doc.outputBinaries[i].name
-      state.project.doc.outputBinaries[i] = b
-      if cmpRunesIgnoreCase(state.project.doc.outputBinary, was) == 0:
-        state.project.doc.outputBinary = b.name
-    else:
-      state.project.doc.outputBinaries.add b
-      state.project.doc.outputBinaryLater.setLen(state.project.doc.outputBinaries.len)
-    state.project.doc.hasOutputBinaries = true
-    state.projectChanged()
+    let outcome = state.applyCatalog(cmd.origin, state.binaryOverlay,
+      proc(hold: var CatalogHold[OutputBinary]): KeptFit =
+      let i = findBinary(hold.items, b.name)
+      if inLive and i < 0: return kfAbsent
+      if i >= 0:
+        let was = hold.items[i].name
+        hold.items[i] = b
+        if cmpRunesIgnoreCase(hold.chosen, was) == 0: hold.chosen = b.name
+      else:
+        hold.items.add b
+        hold.itemLater.setLen(hold.items.len)
+      hold.has = true
+      kfApplied)
+    state.noteCatalog(cmd.origin, "binary header set", outcome)
   of obaDelete:
     let label = strip(cmd.binarySet.name)
     if label.len == 0:
       say(binaryProblem(cmd.binarySet))
       return
-    let i = findBinary(state.project.doc.outputBinaries, label)
-    if i < 0:
+    if findBinary(live.items, label) < 0:
       say(noOutputBinary(label))
       return
-    let was = state.project.doc.outputBinaries[i].name
-    state.project.doc.outputBinaries.delete(i)
-    if i < state.project.doc.outputBinaryLater.len:
-      state.project.doc.outputBinaryLater.delete(i)
-    if cmpRunesIgnoreCase(state.project.doc.outputBinary, was) == 0:
-      state.project.doc.outputBinary = ""
-    state.project.doc.hasOutputBinaries = true
-    state.projectChanged()
+    let outcome = state.applyCatalog(cmd.origin, state.binaryOverlay,
+      proc(hold: var CatalogHold[OutputBinary]): KeptFit =
+      let i = findBinary(hold.items, label)
+      if i < 0: return kfAbsent
+      let was = hold.items[i].name
+      hold.items.delete(i)
+      if i < hold.itemLater.len: hold.itemLater.delete(i)
+      if cmpRunesIgnoreCase(hold.chosen, was) == 0: hold.chosen = ""
+      hold.has = true
+      kfApplied)
+    state.noteCatalog(cmd.origin, "binary header set", outcome)
   of obaChoose:
     let label = strip(cmd.binarySet.name)
     if label.len == 0:
-      if state.project.doc.outputBinary.len > 0:
-        state.project.doc.outputBinary = ""
-        state.projectChanged()
+      if live.chosen.len == 0: return
+      let outcome = state.applyCatalog(cmd.origin, state.binaryOverlay,
+        proc(hold: var CatalogHold[OutputBinary]): KeptFit =
+        if hold.chosen.len == 0: return kfSame
+        hold.chosen = ""
+        kfApplied)
+      state.noteCatalog(cmd.origin, "binary header set", outcome)
       return
-    let i = findBinary(state.project.doc.outputBinaries, label)
-    if i < 0:
+    if findBinary(live.items, label) < 0:
       say(noOutputBinary(label))
       return
-    let stored = state.project.doc.outputBinaries[i].name
-    if state.project.doc.outputBinary != stored:
-      state.project.doc.outputBinary = stored
-      state.projectChanged()
+    let outcome = state.applyCatalog(cmd.origin, state.binaryOverlay,
+      proc(hold: var CatalogHold[OutputBinary]): KeptFit =
+      let i = findBinary(hold.items, label)
+      if i < 0: return kfAbsent
+      let stored = hold.items[i].name
+      if hold.chosen == stored: return kfSame
+      hold.chosen = stored
+      kfApplied)
+    state.noteCatalog(cmd.origin, "binary header set", outcome)
 
 proc displayPreset(state: var AppState; cmd: Command) =
   ## A named display preset (`core/displaypresets`) applied to a panel, or
@@ -16358,7 +16739,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
     if not keeps(cmd.origin):
       state.ignore(cmd, "The user does this in the window.")
     else:
-      if cmd.agentLevel < alChange: state.dropHeld()
+      if cmd.agentLevel < alChange: state.dropHeld(roles = true)
       state.agentLevel = cmd.agentLevel
       state.change(cmd.origin, s): s.agent.level = cmd.agentLevel
 

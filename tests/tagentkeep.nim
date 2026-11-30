@@ -7,6 +7,19 @@
 ## reference does not clear the kept choice; a window's does. Closing the project, or
 ## dropping below change, drops what was in effect only.
 ##
+## A name pattern, a text or binary header, a project's auxiliary mark and a
+## sensor follow that: at change they are in effect, the project and settings
+## files are unchanged, and the tool answer says it was not kept. At keep they
+## are written. A window edit afterwards does not write the agent's entry. At
+## look they are refused. A shot-log layout at change is in effect only and is
+## not written into the settings. Removing, clearing or remapping a shot log,
+## editing a cell, and undoing or redoing that edit, and a project folder or
+## coordinate system, are refused below keep: each changes what the project is,
+## and an overlay would disagree with files then read from disk. A vibrator QC
+## profile or its weights at change are in effect and not stored; at keep they
+## are still not stored, and the answer does not say it was not kept. Dropping
+## below change puts plot roles back and drops these overlays.
+##
 ## A window command is an edit of what is in effect, applied again to what a save
 ## writes. It does not copy the list in effect. An agent's move or rule below keep
 ## stays out of the file when the user adds another; forgetting one the user kept
@@ -18,11 +31,14 @@
 ## written" (the document held it and needed a save). With a window command writing
 ## the list in effect into the document, "the file held the agent's move" (102 was
 ## saved, and 101 was gone after the agent's forget). With the saved role list
-## assigned from the list in effect, "the file held the agent's role".
+## assigned from the list in effect, "the file held the agent's role". With an
+## agent's vibrator profile at change refused instead of held, `hasVibProfileInEffect`
+## (the profile was not in effect).
 
 import std/[json, os, sequtils, strutils]
-import viewSEG/core/[agentlevels, analysis, inbox, persist, references, state,
-  stationmoves, tracerules]
+import viewSEG/core/[agentlevels, analysis, edits, inbox, outputnames, outputtext,
+  persist, project, references, shotlayout, state, stationmoves, tracerules,
+  vibprofile]
 import viewSEG/remote/tools
 import utils/[fixtures, vibfiles, waiting]
 
@@ -68,6 +84,21 @@ proc ruleCmd(line: float64; origin = coWindow; forget = false): Command =
 proc savedFile(st: var AppState; dir: string): string =
   st.flushFiles()
   readFile(dir / "project.nif")
+
+proc settingsText(st: var AppState; dir: string): string =
+  st.flushFiles()
+  let path = dir / SettingsFileName
+  if fileExists(path): readFile(path) else: ""
+
+proc patternOf(name: string): OutputPattern =
+  OutputPattern(name: name, separator: nsDot, parts: @[
+    NamePart(kind: npSrcLine), NamePart(kind: npStem)])
+
+proc gridLayout(): ShotLayout =
+  ShotLayout(columns: @[ShotColumnLayout(name: "shot point", width: 12.5),
+    ShotColumnLayout(name: "sequence", hidden: true)])
+
+const ShotSample = currentSourcePath().parentDir.parentDir / "samples" / "land" / "shotlog.csv"
 
 proc liveLines(st: AppState): seq[float64] =
   for m in st.stationMoves: result.add m.station.line
@@ -369,5 +400,250 @@ proc main*() =
       doAssert st.said("Undone in what is in effect only")
       st.shutdown()
 
-  when isMainModule:
-    main()
+    block catalogAtChangeIsLiveOnly:
+      var st = appIn(cfg / "catalog")
+      st.openJob(fx.dir / "catalog")
+      doAssert st.settle(st.jobs.active.len == 0)
+      let project = st.savedFile(fx.dir / "catalog")
+      let settings = st.settingsText(cfg / "catalog")
+      st.agentLevel = alChange
+      let text = st.agent(fe, %*{
+        "kind": "output text", "textAction": "save", "textTemplate":
+        {"name": "Agent", "encoding": "ascii", "lines": ["C 1 {stem}", "C 2"]}})
+      doAssert st.outputTextsInEffect.len == 1 and st.project.doc.outputTexts.len == 0,
+        "an agent's text at change was written"
+      doAssert text.hasKey("kept") and not text["kept"].getBool, $text
+      doAssert st.said("for this run only")
+      let binary = st.agent(fe, %*{
+        "kind": "output binary", "binaryAction": "save", "binarySet":
+        {"name": "Agent", "entries": [{"field": "jobId", "value": "7"}]}})
+      doAssert st.outputBinariesInEffect.len == 1 and st.project.doc.outputBinaries.len == 0
+      doAssert binary.hasKey("kept") and not binary["kept"].getBool, $binary
+      let sensor = st.agent(fe, %*{
+        "kind": "sensor", "sensorComponent": 2, "sensorValue": 2.032,
+        "sensorUnit": "V/(in/s)"})
+      doAssert st.sensors.len == 1 and st.project.doc.sensors.len == 0,
+        "an agent's sensor at change was written"
+      doAssert sensor.hasKey("kept") and not sensor["kept"].getBool, $sensor
+      let mark = st.agent(fe, %*{
+        "kind": "project aux mark", "auxPosition": 2, "auxMarked": "yes",
+        "auxShiftMs": 40.0})
+      doAssert st.projectAuxMarks.len == 1 and st.project.doc.auxMarks.len == 0
+      doAssert mark.hasKey("kept") and not mark["kept"].getBool, $mark
+      st.apply Command(kind: ckNamePattern, origin: coAgent, patternAction: npaSave,
+        namePattern: patternOf("Only"))
+      doAssert st.outputPatternsInEffect.len == 1 and st.project.doc.outputPatterns.len == 0,
+        "an agent's pattern at change was written"
+      doAssert st.takeNotKept
+      doAssert not st.needsSave(sdProject), "a change dirtied the document"
+      doAssert st.savedFile(fx.dir / "catalog") == project, "the project file changed"
+      doAssert st.settingsText(cfg / "catalog") == settings, "the settings file changed"
+      st.apply Command(kind: ckOutputText, textAction: otaSave,
+        textTemplate: OutputText(name: "Kept", lines: @["C 1 {stem}"]))
+      st.apply Command(kind: ckNamePattern, patternAction: npaDelete,
+        namePattern: OutputPattern(name: "Only"))
+      let file = st.savedFile(fx.dir / "catalog")
+      doAssert "Kept" in file, "the window's text was not saved"
+      doAssert "Only" notin file, "the file held the agent's pattern"
+      doAssert "Agent" notin file, "the file held the agent's text"
+      doAssert st.outputTextsInEffect.len == 2 and st.project.doc.outputTexts.len == 1
+      doAssert st.outputPatternsInEffect.len == 0
+      doAssert st.said("the entry is the agent's for this session")
+      st.apply Command(kind: ckCloseProject)
+      doAssert st.settle(not st.inProject)
+      doAssert st.outputTextsInEffect.len == 0 and st.sensors.len == 0 and
+        st.projectAuxMarks.len == 0, "closing the project left the overlay"
+      st.shutdown()
+
+    block catalogAtKeepIsWritten:
+      var st = appIn(cfg / "catalog-keep")
+      st.agentLevel = alKeep
+      st.openJob(fx.dir / "catalog-keep")
+      let text = st.agent(fe, %*{
+        "kind": "output text", "textAction": "save", "textTemplate":
+        {"name": "Agent", "encoding": "ascii", "lines": ["C 1 {stem}"]}})
+      doAssert st.project.doc.outputTexts.len == 1, "a keep did not write the text"
+      doAssert not text.hasKey("kept"), $text
+      doAssert st.needsSave(sdProject)
+      st.apply Command(kind: ckNamePattern, origin: coAgent, patternAction: npaSave,
+        namePattern: patternOf("Kept"))
+      doAssert st.project.doc.outputPatterns.len == 1
+      doAssert not st.takeNotKept
+      st.shutdown()
+
+    block catalogAtLookIsRefused:
+      var st = appIn(cfg / "catalog-look")
+      st.openJob(fx.dir / "catalog-look")
+      st.agentLevel = alLook
+      let sensor = st.agent(fe, %*{
+        "kind": "sensor", "sensorComponent": 2, "sensorValue": 2.032,
+        "sensorUnit": "V/(in/s)"})
+      doAssert sensor["ignored"].getBool, $sensor
+      doAssert st.said("needs keep"), "a look was not refused"
+      doAssert st.sensors.len == 0 and st.project.doc.sensors.len == 0
+      doAssert not st.takeNotKept
+      st.apply Command(kind: ckNamePattern, origin: coAgent, patternAction: npaSave,
+        namePattern: patternOf("No"))
+      doAssert st.outputPatternsInEffect.len == 0 and st.said("needs keep")
+      st.shutdown()
+
+    block windowSensorDoesNotSaveTheAgentsRow:
+      var st = appIn(cfg / "sensor-row")
+      st.openJob(fx.dir / "sensor-row")
+      st.agentLevel = alChange
+      discard st.agent(fe, %*{
+        "kind": "sensor", "sensorComponent": 2, "sensorValue": 2.032,
+        "sensorUnit": "V/(in/s)"})
+      st.apply Command(kind: ckSensor, sensorComponent: 1, sensorValue: 1.5,
+        sensorUnit: "V/(m/s)")
+      doAssert st.sensors.len == 2 and st.project.doc.sensors.len == 1
+      doAssert st.project.doc.sensors[0].component == 1
+      doAssert "2.032" notin st.savedFile(fx.dir / "sensor-row"),
+        "the file held the agent's sensor"
+      st.shutdown()
+
+    block vibAtChangeIsLiveOnly:
+      var st = appIn(cfg / "vib")
+      st.openJob(fx.dir / "vib")
+      doAssert st.settle(st.jobs.active.len == 0)
+      let project = st.savedFile(fx.dir / "vib")
+      st.agentLevel = alChange
+      st.apply Command(kind: ckVibProfile, origin: coAgent,
+        vibProfile: VibQcProfile(harmonics: 7))
+      doAssert st.hasVibProfileInEffect and st.vibProfileInEffect.harmonics == 7
+      doAssert not st.project.doc.hasVibProfile, "an agent's profile at change was stored"
+      doAssert st.takeNotKept
+      doAssert st.said("not stored")
+      st.apply Command(kind: ckVibWeights, origin: coAgent,
+        vibWeights: VibJobWeights(holdDownKg: 1000))
+      doAssert st.vibWeightsInEffect.holdDownKg == 1000
+      doAssert st.project.doc.vibJobWeights.holdDownKg != 1000
+      doAssert st.takeNotKept
+      doAssert not st.needsSave(sdProject)
+      doAssert st.savedFile(fx.dir / "vib") == project, "the project file changed"
+      st.shutdown()
+
+    block vibAtKeepIsStillNotStored:
+      var st = appIn(cfg / "vib-keep")
+      st.openJob(fx.dir / "vib-keep")
+      st.agentLevel = alKeep
+      st.apply Command(kind: ckVibProfile, origin: coAgent,
+        vibProfile: VibQcProfile(harmonics: 7))
+      doAssert not st.hasVibProfileInEffect, "a keep stored the agent's profile"
+      doAssert not st.project.doc.hasVibProfile
+      doAssert not st.takeNotKept, "a keep set kept false for a profile"
+      doAssert st.said("not stored")
+      st.apply Command(kind: ckVibWeights, origin: coAgent,
+        vibWeights: VibJobWeights(holdDownKg: 1000))
+      doAssert st.vibWeightsInEffect.holdDownKg != 1000
+      doAssert not st.takeNotKept
+      st.agentLevel = alLook
+      st.apply Command(kind: ckVibProfile, origin: coAgent,
+        vibProfile: VibQcProfile(harmonics: 9))
+      doAssert not st.hasVibProfileInEffect and not st.takeNotKept
+      st.apply Command(kind: ckVibProfile, vibProfile: VibQcProfile(harmonics: 7))
+      doAssert st.project.doc.hasVibProfile and st.vibProfileInEffect.harmonics == 7,
+        "a window's profile was not stored"
+      st.shutdown()
+
+    block folderAndCrsNeedKeep:
+      var st = appIn(cfg / "folder")
+      st.openJob(fx.dir / "folder")
+      doAssert st.settle(st.jobs.active.len == 0)
+      let data = fx.dir / "extra-data"
+      createDir(data)
+      let folders = st.project.doc.data.len
+      st.agentLevel = alChange
+      st.apply Command(kind: ckProjectFolder, origin: coAgent, folderAction: faAdd,
+        folderPath: data)
+      doAssert st.project.doc.data.len == folders, "a folder at change was written"
+      doAssert st.said("needs keep")
+      doAssert not st.needsSave(sdProject)
+      st.apply Command(kind: ckProjectCrs, origin: coAgent, crsCode: "EPSG:4326")
+      doAssert st.jobs.active.len == 0, "a coordinate system at change started a job"
+      doAssert st.mapCrs.isNone
+      doAssert st.said("needs keep")
+      st.agentLevel = alKeep
+      st.apply Command(kind: ckProjectFolder, origin: coAgent, folderAction: faAdd,
+        folderPath: data)
+      doAssert st.project.doc.data.len == folders + 1, "a keep did not add the folder"
+      doAssert st.needsSave(sdProject)
+      doAssert not st.takeNotKept
+      st.shutdown()
+
+    block shotLogBelowKeep:
+      var st = appIn(cfg / "shot")
+      st.openJob(fx.dir / "shot")
+      st.apply Command(kind: ckImportShotLog, logPath: ShotSample)
+      doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
+        "the shot log was not read"
+      doAssert st.settle(st.project.doc.shotLogs.len == 1)
+      let project = st.savedFile(fx.dir / "shot")
+      let settings = st.settingsText(cfg / "shot")
+      let cell = st.shotCell(0, 0, 0)
+      st.agentLevel = alChange
+      st.apply Command(kind: ckShotLayout, origin: coAgent, slogIndex: 0,
+        slogLayout: gridLayout())
+      doAssert st.shotLayout(0) == gridLayout(), "the layout is not in effect"
+      doAssert st.project.doc.shotLogs[0].layout.isDefault, "an agent's layout was written"
+      doAssert st.settings.shotLayouts.len == 0, "an agent's layout reached the settings"
+      doAssert st.takeNotKept
+      doAssert st.said("for this run only")
+      doAssert st.savedFile(fx.dir / "shot") == project, "the project file changed"
+      doAssert st.settingsText(cfg / "shot") == settings, "the settings file changed"
+      let windowLayout = ShotLayout(columns: @[
+        ShotColumnLayout(name: "sequence", width: 4.0)])
+      st.apply Command(kind: ckShotLayout, slogIndex: 0, slogLayout: windowLayout)
+      doAssert st.shotLayout(0) == windowLayout
+      doAssert st.project.doc.shotLogs[0].layout == windowLayout,
+        "the window's layout was not written"
+      doAssert st.project.doc.shotLogs[0].layout.columns[0].width == 4,
+        "the file held the agent's layout"
+      st.apply Command(kind: ckEditShotCell, origin: coAgent, logIndex: 0, logRow: 0,
+        logCol: 0, logCell: "NO")
+      doAssert st.shotCell(0, 0, 0) == cell, "a cell edit below keep was applied"
+      st.apply Command(kind: ckUndoShotEdit, origin: coAgent, logIndex: 0)
+      st.apply Command(kind: ckRedoShotEdit, origin: coAgent, logIndex: 0)
+      st.apply Command(kind: ckRemapShotLog, origin: coAgent, logIndex: 0)
+      doAssert st.jobs.active.len == 0, "a remap below keep started a job"
+      st.apply Command(kind: ckRemoveShotLog, origin: coAgent, logIndex: 0)
+      st.apply Command(kind: ckClearShotLog, origin: coAgent)
+      doAssert st.shotLogCount == 1, "a shot log below keep was removed"
+      doAssert st.said("needs keep")
+      st.agentLevel = alKeep
+      st.apply Command(kind: ckEditShotCell, origin: coAgent, logIndex: 0, logRow: 0,
+        logCol: 0, logCell: "KEPT")
+      doAssert st.settle(st.shotCell(0, 0, 0) == "KEPT" and st.jobs.active.len == 0),
+        "a keep did not edit the cell"
+      doAssert not st.takeNotKept
+      st.shutdown()
+
+    block dropClearsTheNewOverlays:
+      var st = appIn(cfg / "drop-new")
+      st.openJob(fx.dir / "drop-new")
+      st.apply Command(kind: ckImportShotLog, logPath: ShotSample)
+      doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
+      let four = st.openVib(fx.vibFourSegy())
+      st.swapRoles(four)
+      st.agentLevel = alChange
+      let other = st.openVib(fx.vibOtherFourSegy())
+      st.swapRoles(other, coAgent)
+      doAssert hasLayout(st.vibRoleChoices, OtherLayout)
+      st.apply Command(kind: ckShotLayout, origin: coAgent, slogIndex: 0,
+        slogLayout: gridLayout())
+      st.apply Command(kind: ckNamePattern, origin: coAgent, patternAction: npaSave,
+        namePattern: patternOf("Only"))
+      st.apply Command(kind: ckVibProfile, origin: coAgent,
+        vibProfile: VibQcProfile(harmonics: 7))
+      st.apply Command(kind: ckAgentLevel, agentLevel: alLook)
+      doAssert st.agentLevel == alLook
+      doAssert not hasLayout(st.vibRoleChoices, OtherLayout), $st.vibRoleChoices
+      doAssert hasLayout(st.vibRoleChoices, FourLayout), $st.vibRoleChoices
+      doAssert st.shotLayout(0).isDefault, "dropping below change left the layout"
+      doAssert st.outputPatternsInEffect.len == 0
+      doAssert not st.hasVibProfileInEffect
+      doAssert not fileHasLayout(st.savedFile(fx.dir / "drop-new"), OtherLayout)
+      st.shutdown()
+
+when isMainModule:
+  main()

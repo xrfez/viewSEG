@@ -287,7 +287,7 @@ proc presentComponents(st: AppState): seq[uint8] =
   if k >= 0:
     for c in st.panels[k].componentCodes:
       if c > 0 and c notin result: result.add c
-  for r in st.project.doc.sensors:
+  for r in st.sensors:
     if r.component notin result: result.add r.component
   result.sort
 
@@ -323,7 +323,7 @@ proc drawSensors(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     t.dim("Open a seismic file to list its components here.")
   for c in comps:
     igPushID_Int(cint(c))
-    let have = st.project.doc.sensors.get(c)
+    let have = st.sensors.get(c)
     let units = unitsFor(kindOf(c), imperial)
     var unit = units[0]
     if have.isSome: unit = have.get.unit
