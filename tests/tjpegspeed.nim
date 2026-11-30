@@ -14,7 +14,7 @@
 ## through `readJpegTables` and the abbreviated form.
 ##
 ## `-d:jpegSpeedCount:N` sets the number of streams (default 1500, a few seconds);
-## `-d:jpegSpeedSeed:N` the generator's seed. A run of 200000 streams takes a few minutes.
+## `-d:jpegSpeedSeed:N` the generator's seed. 50000 streams take about ten seconds in a `-d:danger` build.
 ##
 ## Seen to fail: one IDCT output made 1 higher ("bytes differ"); the restart check left out
 ## of the new decoder ("status differs").
