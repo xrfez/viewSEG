@@ -119,6 +119,9 @@ jobs:
           done
           exit $status
 
+      - name: Build the HTML documentation
+        run: nim docs
+
       # The GUI tests open windows: tests/tester.nim starts an Xvfb server (Mesa
       # llvmpipe) for each test it runs, several at a time.
       - name: Run test suite (headless)
