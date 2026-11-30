@@ -119,7 +119,6 @@ import ./[queries, schema, storeprotocol, travelnames, travelopen, travelstore]
 const
   StoreStopWait* = initDuration(seconds = 5)
     ## how long `stop` waits for the thread by default
-  PollEvery = initDuration(seconds = 1)
   MaxChanged = 10_000 ## more contents than this in one report: `overflow`, no list
   OpenRetries = 5
   OpenRetryMs = 200
@@ -127,6 +126,13 @@ const
 var storeBusyMs* = 30_000
   ## how long a connection waits for another program's write lock before a write fails
   ## (`db.open`'s `busyMs`); set before a thread opens a database (a test shortens it)
+
+var pollEveryMs* = 1_000
+  ## how often the thread looks for another program's writes and a due write-back;
+  ## a test shortens it so a "nothing happened" wait is past a poll, not a second
+
+proc pollEvery(): Duration =
+  initDuration(milliseconds = pollEveryMs)
 
 var travelIdleMs* = 30_000
   ## how long after the last commit that held the user's work a write-back becomes due;
@@ -150,6 +156,11 @@ var travelFailAhead* = false
   ## write-back stays due.
 var travelFailConfirm* = false
   ## Tests: the confirmation's meta write raises, so the real error is kept.
+var pauseGate* = false
+  ## Tests: a `pauseOp` waits until `pauseRelease` reaches its hit, so the test can queue
+  ## work while the chunk is in hand, instead of sleeping a fixed time.
+var pauseHits*: Atomic[int]
+var pauseRelease*: Atomic[int]
 
 const
   ProjectFile = "project.nif"
@@ -241,11 +252,12 @@ type
     d: ptr StoreObj
     slots: seq[Slot]
     nextPoll: MonoTime
-    active: Queued    ## the bulk request in hand, when `hasActive`
+    active: Queued       ## the bulk request in hand, when `hasActive`
     hasActive: bool
-    cursor: int       ## its next chunk
-    failedWhy: string ## the first chunk of the request in hand that failed
-    nextPlace: int    ## the next write-back's number
+    cursor: int          ## its next chunk
+    failedWhy: string    ## the first chunk of the request in hand that failed
+    nextPlace: int       ## the next write-back's number
+    closed: seq[StoreId] ## a close removed this id; a later write still says it is closing
 
 proc release(p: ptr StoreObj) =
   ## Drops one count of the shared object; the last one frees it.
@@ -365,10 +377,13 @@ proc find(w: Worker; id: StoreId): int =
     if w.slots[i].id == id:
       return i
 
-proc whyNot(w: Worker; i: int; writing: bool): string =
+proc whyNot(w: Worker; id: StoreId; i: int; writing: bool): string =
   ## Why the database of slot `i` (-1: none) cannot take the request; "" when it can.
+  ## A write to an id whose close has already removed the slot is still the closing
+  ## refusal: the slot going and the write being taken are not one order.
   if i < 0:
-    "there is no such database"
+    if writing and id in w.closed: ClosingWrite
+    else: "there is no such database"
   elif w.slots[i].state == ssUnavailable:
     w.slots[i].why
   elif writing and w.slots[i].state == ssReadOnly:
@@ -430,11 +445,11 @@ proc openProjectStore(w: var Worker; q: Queued) =
   if s.travel.writeBack == wbAtOnce and s.state == ssReady:
     s.due = true
     s.dueAt = getMonoTime()
-  w.status(s)
   let at = w.find(s.id)
   if at >= 0:
-    dropView(w.slots[at]) # (the older open's view goes with it)
+    dropView(w.slots[at]) # (the older open's view goes with it, before the new state is said)
     w.slots.delete at
+  w.status(s)
   w.slots.add move(s)
 
 proc openStore(w: var Worker; q: Queued) =
@@ -474,11 +489,11 @@ proc openStore(w: var Worker; q: Queued) =
       s.why = e.msg
   else:
     s.state = ssUnavailable
-  w.status(s)
   let at = w.find(s.id)
   if at >= 0:
-    dropView(w.slots[at]) # (the older open's view goes with it)
+    dropView(w.slots[at]) # (the older open's view goes with it, before the new state is said)
     w.slots.delete at # the id was used twice: the newer open replaces the older
+  w.status(s)
   w.slots.add move(s)
 
 # -------------------------------------------------------------- write-back ---
@@ -647,8 +662,10 @@ proc handOver(w: var Worker; s: var Slot): Handed =
   Handed(placing: true, key: made.copyId, n: n)
 
 proc finishClose(w: var Worker; i: int) =
-  let closed = Slot(id: w.slots[i].id, path: w.slots[i].path, kind: w.slots[i].kind,
-    state: ssClosed)
+  let id = w.slots[i].id
+  if id notin w.closed:
+    w.closed.add id
+  let closed = Slot(id: id, path: w.slots[i].path, kind: w.slots[i].kind, state: ssClosed)
   dropView(w.slots[i])
   w.slots.delete i
   w.status(closed)
@@ -878,7 +895,7 @@ proc answerHeldCloses(w: var Worker) =
 proc readFor(w: Worker; q: var Queued) =
   ## A lookup, contents by id, page or plan.
   let i = w.find(q.req.store)
-  let why = w.whyNot(i, false)
+  let why = w.whyNot(q.req.store, i, false)
   if why.len > 0:
     w.d.reply(q, q.answerFor(akUnavailable, why))
   else:
@@ -1001,7 +1018,12 @@ proc commit(w: var Worker; i: int; groups: seq[seq[WriteOp]]; failed: var string
       for o in 0..<groups[g].len:
         result[g][o] = WriteResult(failed: e.msg)
   if pause > 0:
-    sleep pause # after the transaction: the write lock is not held while waiting
+    if pauseGate:
+      let n = pauseHits.fetchAdd(1) + 1
+      while pauseRelease.load < n and not w.quitting():
+        sleep 5
+    else:
+      sleep pause # after the transaction: the write lock is not held while waiting
 
 proc writesTurn(w: var Worker; batch: var seq[Queued]; first, last: int) =
   ## The run of writes `first..<last` of a turn: one transaction a database.
@@ -1015,7 +1037,7 @@ proc writesTurn(w: var Worker; batch: var seq[Queued]; first, last: int) =
       if batch[k].req.store == sid:
         members.add k
     let i = w.find(sid)
-    let why = w.whyNot(i, true)
+    let why = w.whyNot(sid, i, true)
     if why.len > 0:
       for k in members:
         w.d.reply(batch[k], batch[k].answerFor(akUnavailable, why))
@@ -1039,7 +1061,7 @@ proc chunkTurn(w: var Worker) =
   of rqBulkWrite:
     if w.cursor < q.req.chunks.len:
       let i = w.find(q.req.store)
-      let why = w.whyNot(i, true)
+      let why = w.whyNot(q.req.store, i, true)
       if why.len > 0:
         var ans = q.answerFor(akUnavailable, why)
         ans.final = true
@@ -1145,7 +1167,7 @@ proc dropBulk(w: var Worker; rest: var seq[Queued]) =
 # ----------------------------------------------------------------- polling ---
 
 proc poll(w: var Worker) =
-  w.nextPoll = getMonoTime() + PollEvery
+  w.nextPoll = getMonoTime() + pollEvery()
   for s in w.slots.mitems:
     if s.state in {ssReady, ssReadOnly}:
       try:
@@ -1168,7 +1190,7 @@ proc poll(w: var Worker) =
 proc run(d: ptr StoreObj) {.thread.} =
   markStoreThread()
   markWorkerThread()
-  var w = Worker(d: d, nextPoll: getMonoTime() + PollEvery)
+  var w = Worker(d: d, nextPoll: getMonoTime() + pollEvery())
   var batch: seq[Queued]
   var rest: seq[Queued]
   var turn = tuPoll

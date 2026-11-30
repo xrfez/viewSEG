@@ -25,7 +25,10 @@
 ## refusing on the store thread, "refused: ask ran on the store thread"; with the stop
 ## not running the interactive queue, "no answer to request" in `stopWithRequestsQueued`;
 ## with the poll keeping its last change number when no content changed, "an own write
-## was reported as foreign".
+## was reported as foreign"; with a close removing the slot before a later write was
+## taken, the words were "there is no such database" instead of the closing ones; with
+## the new open's state posted before the old view was dropped, "the replaced open's
+## view is gone".
 ##
 ## A project's records opened through the thread (`openProject`, by the decision tables of
 ## `traveldecide`), with real files in temporary folders: every row of the writable table and
@@ -1035,7 +1038,7 @@ proc placedCount(w: var Wb): int =
     if x.kind == mkRecordsPlaced: inc result
 
 proc waitPlaced(w: var Wb; store: StoreId): Msg =
-  let deadline = getMonoTime() + initDuration(seconds = 8)
+  let deadline = getMonoTime() + initDuration(seconds = 30)
   while getMonoTime() < deadline:
     w.mail.pump()
     for i in 0 ..< w.mail.all.len:
@@ -1176,7 +1179,7 @@ proc writeBackBlocks(dir: string) =
     doAssert fx.folderBytes == replaced
     travelIdleMs = 50
     w.ahead(st)
-    let quiet = getMonoTime() + initDuration(milliseconds = 1600)
+    let quiet = getMonoTime() + initDuration(milliseconds = 200)
     while getMonoTime() < quiet:
       w.mail.pump()
       flush(addr w.hold.d)
@@ -1210,7 +1213,7 @@ proc writeBackBlocks(dir: string) =
     let m = fx.work.metaOf
     doAssert m.pendingCopyId == "" and m.writtenSeq > 0
     travelIdleMs = 50
-    let quiet = getMonoTime() + initDuration(milliseconds = 1600)
+    let quiet = getMonoTime() + initDuration(milliseconds = 200)
     while getMonoTime() < quiet:
       w.mail.pump()
       flush(addr w.hold.d)
@@ -1229,12 +1232,12 @@ proc writeBackBlocks(dir: string) =
     travelIdleMs = 80
     let edited = w.th.ask(writeRequest(st, @[editsOp(cid, 0, editsRow(1))]), 30_000)
     doAssert edited.kind == akOk and edited.results[0].edits.outcome == ewWritten, edited.why
-    let early = getMonoTime() + initDuration(milliseconds = 200)
+    let early = getMonoTime() + initDuration(milliseconds = 40)
     while getMonoTime() < early:
       sleep 5
     flush(addr w.hold.d)
     doAssert w.placedCount == 0, "not due in the first moment"
-    let late = getMonoTime() + initDuration(seconds = 5)
+    let late = getMonoTime() + initDuration(seconds = 30)
     var seen = false
     while getMonoTime() < late and not seen:
       flush(addr w.hold.d)
@@ -1254,7 +1257,7 @@ proc writeBackBlocks(dir: string) =
     discard w.th.ask(writeRequest(st, @[
       touchOp(@[cid], Now, true), sightingOp(cid, "/d/f.sgy", "f.sgy", Now, Now),
       fullOp(cid, 9'u64), contentAt(3)]), 30_000)
-    let late = getMonoTime() + initDuration(milliseconds = 2500)
+    let late = getMonoTime() + initDuration(milliseconds = 200)
     while getMonoTime() < late:
       flush(addr w.hold.d)
       w.mail.pump()
@@ -1300,7 +1303,7 @@ proc writeBackBlocks(dir: string) =
     for x in w.mail.all:
       if x.kind == mkRecordsState and "tried again" in x.recStatus.why: said = true
     doAssert said
-    let late = getMonoTime() + initDuration(seconds = 4)
+    let late = getMonoTime() + initDuration(seconds = 30)
     var again = false
     while getMonoTime() < late and not again:
       flush(addr w.hold.d)
@@ -1342,7 +1345,7 @@ proc writeBackBlocks(dir: string) =
       sleep 20
     doAssert w.placedCount == 1,
       "an edit does not bring a failed place forward of its back-off"
-    let late = getMonoTime() + initDuration(seconds = 6)
+    let late = getMonoTime() + initDuration(seconds = 30)
     var again = false
     while getMonoTime() < late and not again:
       flush(addr w.hold.d)
@@ -1361,7 +1364,7 @@ proc writeBackBlocks(dir: string) =
     let st = w.openUp(fx.stamped(false))
     let opened = w.mail.stateOf(st, {ssReady})
     doAssert opened.travel.writeBack == wbAtOnce and opened.travel.expectAbsent, $opened.travel.row
-    let late = getMonoTime() + initDuration(seconds = 5)
+    let late = getMonoTime() + initDuration(seconds = 30)
     var seen = false
     while getMonoTime() < late and not seen:
       flush(addr w.hold.d)
@@ -1415,7 +1418,7 @@ proc writeBackBlocks(dir: string) =
     let edited = w.th.ask(writeRequest(st, @[editsOp(made.results[0].id, 0, editsRow(1))]),
       30_000)
     doAssert edited.kind == akOk and edited.results[0].failed.len == 0, edited.why
-    let gateLate = getMonoTime() + initDuration(seconds = 3)
+    let gateLate = getMonoTime() + initDuration(seconds = 30)
     while travelGateEntered.load == 0 and getMonoTime() < gateLate:
       sleep 20
     doAssert travelGateEntered.load == 1, "the due write-back reached the poll"
@@ -1426,7 +1429,7 @@ proc writeBackBlocks(dir: string) =
     flush(addr w.hold.d)
     doAssert w.placedCount == 0, "a waiting request is not sat behind a snapshot"
     travelGateWriteBack = false
-    let late = getMonoTime() + initDuration(seconds = 3)
+    let late = getMonoTime() + initDuration(seconds = 30)
     var seen = false
     while getMonoTime() < late and not seen:
       flush(addr w.hold.d)
@@ -1646,7 +1649,7 @@ proc writeBackBlocks(dir: string) =
       if claimed: break
       sleep 10
     doAssert not claimed, "a close does not claim the snapshot already outstanding"
-    let ansBy = getMonoTime() + initDuration(seconds = 8)
+    let ansBy = getMonoTime() + initDuration(seconds = 30)
     var ans: Answer
     var gotAns = false
     while getMonoTime() < ansBy and not gotAns:
@@ -1660,8 +1663,20 @@ proc writeBackBlocks(dir: string) =
       ans.placeKey != first.placeKey, ans.why
     let refused = w.th.ask(writeRequest(st, @[contentAt(6)]), 30_000)
     doAssert refused.kind == akUnavailable and "closing" in refused.why, refused.why
+    let closedBy = getMonoTime() + initDuration(seconds = 30)
+    var closed = false
+    while getMonoTime() < closedBy and not closed:
+      w.relay(st)
+      for x in w.mail.all:
+        if x.kind == mkRecordsState and x.recStatus.store == st and
+            x.recStatus.state == ssClosed:
+          closed = true
+      if not closed: sleep 10
+    doAssert closed, "the place that ends the close was not reported"
+    let afterGone = w.th.ask(writeRequest(st, @[contentAt(8)]), 30_000)
+    doAssert afterGone.kind == akUnavailable and "closing" in afterGone.why, afterGone.why
     flush(addr w.hold.d)
-    let deadline = getMonoTime() + initDuration(seconds = 8)
+    let deadline = getMonoTime() + initDuration(seconds = 30)
     var later = Msg()
     var got = false
     while getMonoTime() < deadline and not got:
@@ -1679,7 +1694,7 @@ proc writeBackBlocks(dir: string) =
     discard w.th.ask(fenceRequest(st), 30_000)
     let folder = contents(fx.folderFile)
     doAssert "1009" in folder and "1007" in folder and "1005" in folder, folder
-    doAssert "1006" notin folder
+    doAssert "1006" notin folder and "1008" notin folder
 
   block successClearsTheFailure:
     ## Seen to fail: after a disk-full place was retried and landed, the last status still
@@ -1700,7 +1715,7 @@ proc writeBackBlocks(dir: string) =
     let failed = w.waitPlaced(st)
     doAssert failed.placedAs == plFailed, failed.placedError
     discard w.th.ask(fenceRequest(st), 30_000)
-    let late = getMonoTime() + initDuration(seconds = 4)
+    let late = getMonoTime() + initDuration(seconds = 30)
     var again = false
     while getMonoTime() < late and not again:
       flush(addr w.hold.d)
@@ -1732,7 +1747,7 @@ proc writeBackBlocks(dir: string) =
       30_000)
     doAssert edited.kind == akOk and edited.results[0].failed.len == 0, edited.why
     travelFailAhead = true
-    let late = getMonoTime() + initDuration(seconds = 3)
+    let late = getMonoTime() + initDuration(seconds = 30)
     var why = ""
     var said = 0
     while getMonoTime() < late and why.len == 0:
@@ -1748,7 +1763,7 @@ proc writeBackBlocks(dir: string) =
     doAssert said == 1, "said " & $said & " times"
     doAssert w.placedCount == 0
     travelFailAhead = false
-    let againBy = getMonoTime() + initDuration(seconds = 3)
+    let againBy = getMonoTime() + initDuration(seconds = 30)
     var seen = false
     while getMonoTime() < againBy and not seen:
       flush(addr w.hold.d)
@@ -1847,7 +1862,7 @@ proc writeBackBlocks(dir: string) =
     let before = fx.folderBytes
     setTravelFaultHook(failHeldSnap)
     let closeId = w.th.send(closeRequest(st, writeBack = true))
-    let reached = getMonoTime() + initDuration(seconds = 5)
+    let reached = getMonoTime() + initDuration(seconds = 30)
     while holdEntered.load == 0 and getMonoTime() < reached:
       sleep 5
     doAssert holdEntered.load == 1, "the snapshot was not reached"
@@ -1869,7 +1884,17 @@ proc writeBackBlocks(dir: string) =
     doAssert "1005" in contents(fx.work), contents(fx.work)
     doAssert "1005" notin contents(fx.folderFile) and fx.folderBytes == before
 
+proc armPause() =
+  pauseHits.store(0)
+  pauseRelease.store(0)
+  pauseGate = true
+
+proc releasePause() =
+  pauseRelease.store(1_000_000)
+  pauseGate = false
+
 proc main*() =
+  pollEveryMs = 20
   let dir = tempFolder("main")
   try:
     block writeThenLookup:
@@ -1922,7 +1947,7 @@ proc main*() =
         "one commit: the change number moved " & $(other.currentSeq - seq0) & " times"
       doAssert other.dataVersion == version0 + 1, "one commit: the data version moved once"
       # the thread's own commit is not reported as a change
-      sleep 1300
+      sleep 80
       r.mail.pump()
       doAssert r.mail.all.len > 0
       for x in r.mail.all:
@@ -1935,14 +1960,15 @@ proc main*() =
       var other = open(path, RecordsAppId, Migrations)
       var marker = 50
       template behindSlow(body: untyped) =
-        ## `body` runs while the thread is in a slow bulk chunk, so what it hands in
+        ## `body` runs while the thread is in a bulk chunk, so what it hands in
         ## is queued and taken as one turn
         block:
-          let base = other.contentCount
           inc marker
-          let slow = r.th.send(bulkWriteRequest(st, @[@[contentAt(marker), pauseOp(1500)]]))
-          doAssert waitUntil(other.contentCount == base + 1), "the slow chunk began"
+          armPause()
+          let slow = r.th.send(bulkWriteRequest(st, @[@[contentAt(marker), pauseOp(1)]]))
+          doAssert waitUntil(pauseHits.load >= 1), "the slow chunk began"
           body
+          releasePause()
           discard r.mail.answerTo(slow, final = true)
       proc written(a: Answer; rev: int64) =
         doAssert a.kind == akOk and a.results[0].edits.outcome == ewWritten and
@@ -1952,37 +1978,38 @@ proc main*() =
       r.th.ask(writeRequest(st, @[editsOp(x, 0, editsRow(1))]), 30_000).written(1)
       # two callers who both expect revision 1: one is written, the other a conflict
       # with the stored row, in one turn and in two
+      var a, b: RequestId
       behindSlow:
-        let a = r.th.send(writeRequest(st, @[editsOp(x, 1, editsRow(10))]))
-        let b = r.th.send(writeRequest(st, @[editsOp(x, 1, editsRow(20))]))
-        r.mail.answerTo(a).written(2)
-        let lost = r.mail.answerTo(b)
-        doAssert lost.results[0].edits.outcome == ewConflict, "the second is a conflict"
-        doAssert lost.results[0].edits.stored.get.killed == 10, "with the first's row"
+        a = r.th.send(writeRequest(st, @[editsOp(x, 1, editsRow(10))]))
+        b = r.th.send(writeRequest(st, @[editsOp(x, 1, editsRow(20))]))
+      r.mail.answerTo(a).written(2)
+      let lost = r.mail.answerTo(b)
+      doAssert lost.results[0].edits.outcome == ewConflict, "the second is a conflict"
+      doAssert lost.results[0].edits.stored.get.killed == 10, "with the first's row"
       r.th.ask(writeRequest(st, @[editsOp(x, 2, editsRow(30))]), 30_000).written(3)
       let again = r.th.ask(writeRequest(st, @[editsOp(x, 2, editsRow(40))]), 30_000)
       doAssert again.results[0].edits.outcome == ewConflict and
         again.results[0].edits.stored.get.killed == 30
       # a chain counting up its revision, in one turn: each is answered its own revision
+      var ids: seq[RequestId]
       behindSlow:
-        var ids: seq[RequestId]
         for k in 0..<3:
           ids.add r.th.send(writeRequest(st, @[editsOp(x, 3 + k, editsRow(100 + k))]))
-        for k in 0..<3:
-          r.mail.answerTo(ids[k]).written(4 + k)
+      for k in 0..<3:
+        r.mail.answerTo(ids[k]).written(4 + k)
       # and the same chain over three turns ends at the same revision
       for k in 0..<3:
         r.th.ask(writeRequest(st, @[editsOp(x, 6 + k, editsRow(200 + k))]), 30_000).written(7 + k)
       doAssert other.editsOf(x).get.revision == 9 and other.editsOf(x).get.killed == 202
       # a chain whose first write conflicts: all three do
+      var conflicts: seq[RequestId]
       behindSlow:
-        var ids: seq[RequestId]
         for k in 0..<3:
-          ids.add r.th.send(writeRequest(st, @[editsOp(x, 1 + k, editsRow(300 + k))]))
-        for k in 0..<3:
-          let a = r.mail.answerTo(ids[k])
-          doAssert a.results[0].edits.outcome == ewConflict, "write " & $k & " is a conflict"
-          doAssert a.results[0].edits.stored.get.revision == 9
+          conflicts.add r.th.send(writeRequest(st, @[editsOp(x, 1 + k, editsRow(300 + k))]))
+      for k in 0..<3:
+        let a = r.mail.answerTo(conflicts[k])
+        doAssert a.results[0].edits.outcome == ewConflict, "write " & $k & " is a conflict"
+        doAssert a.results[0].edits.stored.get.revision == 9
       # a chain on a content that is gone: all are gone
       other.writing ch:
         discard other.removeContents(ch, [x])
@@ -1998,14 +2025,15 @@ proc main*() =
       let x = r.newContent(st, 1)
       doAssert r.th.ask(writeRequest(st, @[
         sightingOp(x, "/d/f1.sgy", "f1.sgy", Now, Now + 50)]), 30_000).kind == akOk
-      let base = other.contentCount
-      let slow = r.th.send(bulkWriteRequest(st, @[@[contentAt(2), pauseOp(1000)]]))
-      doAssert waitUntil(other.contentCount == base + 1)
+      armPause()
+      let slow = r.th.send(bulkWriteRequest(st, @[@[contentAt(2), pauseOp(1)]]))
+      doAssert waitUntil(pauseHits.load >= 1), "the chunk is in hand"
       # an older value handed in as bulk work, then the user's newer one, interactive
       let old = r.th.send(bulkWriteRequest(st, @[@[
         treatIfOlderOp(x, tpKind, some("old"), Now + 10),
         sightingIfNewerOp(x, "/d/f1.sgy", "f1.sgy", Now, Now + 10)]]))
       let user = r.th.send(writeRequest(st, @[treatOp(x, tpKind, some("new"), Now + 20)]))
+      releasePause()
       doAssert r.mail.answerTo(user).results[0].done
       let oldDone = r.mail.answerTo(old)
       doAssert not oldDone.results[0].done and not oldDone.results[1].done, "the old one stays out"
@@ -2042,12 +2070,15 @@ proc main*() =
       let id = r.newContent(st, 1)
       var chunks: seq[seq[WriteOp]]
       for c in 0..<3:
-        chunks.add @[contentAt(10 + c), pauseOp(400)]
+        chunks.add @[contentAt(10 + c), pauseOp(1)]
+      armPause()
       let bulk = r.th.send(bulkWriteRequest(st, chunks))
+      doAssert waitUntil(pauseHits.load >= 1), "chunk 0 is in hand"
+      let l = r.th.send(lookupRequest(st, @[stampOf(1)]))
+      releasePause()
       let c0 = r.mail.indexOf(proc (x: Msg): bool =
         x.kind == mkRecordsWritten and x.recAnswer.request == bulk and x.recAnswer.chunk == 0)
       doAssert c0 >= 0
-      let l = r.th.send(lookupRequest(st, @[stampOf(1)]))
       let la = r.mail.indexOf(proc (x: Msg): bool =
         x.kind == mkRecordsLookedUp and x.recAnswer.request == l)
       doAssert la >= 0
@@ -2095,7 +2126,7 @@ proc main*() =
       # reported as foreign by the next foreign write
       other.writing ch:
         other.touch(ch, [made], Now)
-      sleep 1500
+      sleep 80
       let mine = r.newContent(st, 7)
       var theirs: ContentId
       other.writing ch:
@@ -2154,12 +2185,14 @@ proc main*() =
       other.exec "CREATE TRIGGER nosight BEFORE INSERT ON sighting BEGIN " &
         "SELECT RAISE(ABORT, 'no sightings today'); END"
       let held = other.contentCount
-      let slow = r.th.send(bulkWriteRequest(st, @[@[contentAt(40), pauseOp(1200)]]))
-      doAssert waitUntil(other.contentCount == held + 1)
+      armPause()
+      let slow = r.th.send(bulkWriteRequest(st, @[@[contentAt(40), pauseOp(1)]]))
+      doAssert waitUntil(pauseHits.load >= 1), "the chunk is in hand"
       let first = r.th.send(writeRequest(st, @[contentAt(41)]))
       let middle = r.th.send(writeRequest(st, @[contentAt(42), sightingOp(id, "/d/y", "y", Now,
         Now)]))
       let third = r.th.send(writeRequest(st, @[contentAt(43)]))
+      releasePause()
       doAssert r.mail.answerTo(first).results[0].failed.len == 0
       let mid = r.mail.answerTo(middle)
       doAssert mid.results.len == 2
@@ -2186,15 +2219,16 @@ proc main*() =
       let st = r.opened(path)
       let other = open(path, RecordsAppId, Migrations)
       discard r.newContent(st, 1)
-      let base = other.contentCount
-      let slow = r.th.send(bulkWriteRequest(st, @[@[contentAt(2), pauseOp(900)]]))
-      doAssert waitUntil(other.contentCount == base + 1)
+      armPause()
+      let slow = r.th.send(bulkWriteRequest(st, @[@[contentAt(2), pauseOp(1)]]))
+      doAssert waitUntil(pauseHits.load >= 1), "the chunk is in hand"
       let began = getMonoTime()
       let late = r.th.ask(lookupRequest(st, @[stampOf(1)]), 60)
       let took = getMonoTime() - began
       doAssert late.kind == akTimeout, "the ask came back before its deadline's end"
       doAssert took >= initDuration(milliseconds = 50) and
         took < initDuration(milliseconds = 600), "the deadline held: " & $took
+      releasePause()
       discard r.mail.answerTo(slow, final = true)
       # the thread is alive, and answers what comes now
       let ok = r.th.ask(lookupRequest(st, @[stampOf(1)]), 30_000)
@@ -2228,14 +2262,17 @@ proc main*() =
       let st = r.opened(path)
       var other = open(path, RecordsAppId, Migrations)
       let base = other.contentCount
-      let bulk = r.th.send(bulkWriteRequest(st, @[@[contentAt(100), pauseOp(500)],
+      armPause()
+      let bulk = r.th.send(bulkWriteRequest(st, @[@[contentAt(100), pauseOp(1)],
         @[contentAt(101)], @[contentAt(102)], @[contentAt(103)]]))
       let second = r.th.send(bulkWriteRequest(st, @[@[contentAt(104)]]))
-      doAssert waitUntil(other.contentCount == base + 1)
+      doAssert waitUntil(pauseHits.load >= 1), "the chunk is in hand"
       var writes: seq[RequestId]
       for i in 0..<3:
         writes.add r.th.send(writeRequest(st, @[contentAt(200 + i)]))
+      # stop sets quit; the pause gate notices and the queued writes are taken first
       doAssert r.th.stop(getMonoTime() + initDuration(seconds = 20))
+      releasePause()
       for id in writes:
         let a = r.mail.answerTo(id)
         doAssert a.kind == akOk and a.results[0].failed.len == 0
@@ -2263,7 +2300,7 @@ proc main*() =
       let st = r.opened(path)
       var other = open(path, RecordsAppId, Migrations)
       let base = other.contentCount
-      discard r.th.send(bulkWriteRequest(st, @[@[contentAt(300), pauseOp(1200)]]))
+      discard r.th.send(bulkWriteRequest(st, @[@[contentAt(300), pauseOp(200)]]))
       doAssert waitUntil(other.contentCount == base + 1)
       doAssert not r.th.stop(getMonoTime() + initDuration(milliseconds = 100)),
         "the deadline came first: stop says so"

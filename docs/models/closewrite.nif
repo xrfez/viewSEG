@@ -1,0 +1,48 @@
+(stmts#Hypothesis: a write that arrives after a close's snapshot is handed is answered
+ "there is no such database" once the place is reported and the slot is deleted, instead
+ of the closing words.
+ Source: src/viewSEG/core/records/storethread.nim finishClose (slot deleted, status posted)
+ and whyNot (i < 0 yields "there is no such database"; closing yields ClosingWrite only
+ while the slot still exists). The test's relay can forward that place before the write.
+ Variables: slot 0 open, 1 closing (snapshot handed), 2 gone; queued 0 none, 1 waiting,
+ 2 answered; words 0 none, 1 closing words, 2 no such database; closed remembered.
+ Switches: Fix (true = remember the closed id); Mut 1 = answer from the slot alone;
+ Witness (true = the gone-slot write is reachable).
+ Expected: base passes; Witness=(true) fails; Fix=(false) fails; Mut=1 fails.#
+  (variables :slot.0. :queued.0. :words.0. :closed.0.)
+  (assign Fix.0. (true))
+  (assign Mut.0. 0)
+  (assign Witness.0. (false))
+
+  (def :Init.0.
+    (and (prime slot.0. 1) (prime queued.0. 0) (prime words.0. 0)
+      (prime closed.0. (false))))
+
+  (def :QueueWhileClosing.0.#a write taken after the close answered, slot still there#
+    (and (eq slot.0. 1) (eq queued.0. 0) (prime queued.0. 1)))
+
+  (def :Finish.0.#finishClose: the place is in, the slot goes. Fix remembers the id.#
+    (and (eq slot.0. 1)
+      (prime slot.0. 2)
+      (prime closed.0. (if (or (not Fix.0.) (eq Mut.0. 1)) (false) (true)))))
+
+  (def :LateWrite.0.#a write queued only after the slot is gone#
+    (and (eq slot.0. 2) (eq queued.0. 0) (prime queued.0. 1)))
+
+  (def :Answer.0.#whyNot: closing words while the slot is closing, or if it was closed.#
+    (and (eq queued.0. 1) (eq words.0. 0) (prime queued.0. 2)
+      (prime words.0.
+        (if (eq Mut.0. 1)
+          (if (eq slot.0. 1) 1 2)
+          (if (or (eq slot.0. 1) (and (eq slot.0. 2) closed.0.)) 1 2)))))
+
+  (def :Next.0. (or QueueWhileClosing.0. Finish.0. LateWrite.0. Answer.0.))
+
+  (def :Safe.0.#a write after the close was asked is never "there is no such database"#
+    (not (eq words.0. 2)))
+
+  (def :Reached.0.#the write is answered after the slot is gone#
+    (and (eq slot.0. 2) (eq words.0. 1)))
+
+  (spec (always-stutter Init.0. Next.0. (tuple slot.0. queued.0. words.0. closed.0.)))
+  (check (if Witness.0. (not Reached.0.) Safe.0.)))
