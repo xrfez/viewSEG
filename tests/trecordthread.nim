@@ -39,6 +39,16 @@
 ## unreadable-meta paths leaves the old state, the new one, or the one between with the
 ## records whole and set aside.
 ##
+## A run that dies (a child process ended at each file-system call of an open) leaves the
+## records whole and in a state the next open understands, for a take, rows 11 and 13 and an
+## unreadable working copy: the next open's row is the take's own or "in step with the folder's
+## copy", every set-aside file is named in its words with `offerImport` set (unless the dead
+## run had told of it), and the open after says nothing more. Also: a fetched copy of another
+## run is swept only when old; a read-only open with no key folder makes nothing; a leftover
+## journal or write-ahead log with no working copy is told in plain words; a store replaced by
+## a newer open drops its view; a working copy that cannot be opened after the take names the
+## aside.
+##
 ## Seen to fail for travel (the code edited, the test run, the edit undone): without the
 ## project id written into the working meta, "carries the project's id"; with set-aside files
 ## swept as stale, "the aside is named"; a read-only open sweeping the key folder, the view
@@ -48,7 +58,14 @@
 ## confirmed, the base after row 10; the view not removed at the close, "the view is
 ## removed"; no guard for a missing key folder, "an id with no key folder"; the taken copy's
 ## id not made the base, row 2's base; no note in the aside, "says when and why"; the hold
-## mapped to a normal write-back, row 14.
+## mapped to a normal write-back, row 14; with the working meta written after the rename
+## instead of before it, the dying runs' next open ("third:"); with the announcement of
+## asides left out, "the aside is announced"; with the age test of fetched copies left out,
+## the stale files; with the put-back left out, "put back when the take fails"; with the
+## leftover words left out, "A leftover"; with the key-folder guard left out, "There are no
+## records to show"; with the view not dropped on replacement, "the replaced open's view is
+## gone"; with the aside not named when the reopen fails, the reopen block. The suffix test
+## of the sweep is not covered: the file system refuses other names itself.
 ##
 ## Runs alone: it times things (a poll within 2 s, deadlines of tens of milliseconds).
 
@@ -57,7 +74,7 @@ import viewSEG/core/[inbox, treatas]
 import viewSEG/core/store/db
 import viewSEG/core/[filesystem]
 import viewSEG/core/records/[queries, schema, storeprotocol, storethread, traveldecide,
-  travelnames, travelstore]
+  travelnames, travelopen, travelstore]
 import utils/waiting
 
 const Now = 1_763_200_961_123_456_789'i64
@@ -315,6 +332,16 @@ proc failHook(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
       if n >= failLo.load and n <= failHi.load:
         raise newException(OSError, "injected failure of write " & $n & " at " & path)
 
+proc corruptHook(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+  ## When the folder of `failPrefix` is synced and a working copy stands there, the working
+  ## copy is replaced by junk: the moment after a rename has put it in place.
+  {.cast(gcsafe).}:
+    if op == foWrite and path == failPrefix and fileExists(failPrefix / WorkingName):
+      try:
+        writeFile(failPrefix / WorkingName, "junk, not a database")
+      except IOError:
+        discard
+
 proc travelBlocks(dir: string) =
   var r = newRig()
 
@@ -448,7 +475,7 @@ proc travelBlocks(dir: string) =
     fx.makeLocal(5, 3, 3, baseCopy = BaseCopy, baseGen = 1)
     let st = r.runOpen(fx.spec(true))
     doAssert st.travel.row == 11 and st.travel.outcome == ooSetAsideTakeFolder and
-      not st.travel.offerImport and st.travel.severity == svWarning
+      st.travel.offerImport and st.travel.severity == svWarning
     doAssert fx.asides.len == 1 and st.travel.asidePath == fx.key / fx.asides[0],
       "the aside is named in the status: " & $fx.asides
     doAssert st.said(st.travel.asidePath)
@@ -654,15 +681,23 @@ proc travelBlocks(dir: string) =
   block staleTemporaryFilesGo:
     let fx = scenario(dir, "stale")
     fx.makeLocal(5, 3, 3)
-    for n in ["incoming-1.vsdb", "outgoing-1-2.vsdb", "outgoing-9-1.vsdb-journal",
-        "view-4.vsdb", "notes.txt"]:
+    let own = incomingName(getCurrentProcessId())
+    for n in ["incoming-1.vsdb", "incoming-2.vsdb", "incoming-2.vsdb-wal", own,
+        "outgoing-1-2.vsdb", "outgoing-9-1.vsdb-journal", "incoming-readme.txt",
+        "outgoing-notes", "view-4.vsdb", "notes.txt"]:
       writeFile(fx.key / n, "x")
+    # another run's fetched copy, a while old, goes; a fresh one (it may be fetching now)
+    # stays; this run's own goes whatever its age
+    let old = getTime() - initDuration(minutes = 11)
+    for n in ["incoming-2.vsdb", "incoming-2.vsdb-wal"]:
+      setLastModificationTime(fx.key / n, old)
     discard fx.makeFolder(7)
     writeFile(fx.key / "aside-20200101-000000.vsdb", "keep")
     let st = r.runOpen(fx.spec(false))
     doAssert st.state == ssReady
-    doAssert fx.key.names == @["aside-20200101-000000.vsdb", "notes.txt", WorkingName,
-      "view-4.vsdb"], $fx.key.names
+    doAssert fx.key.names == @["aside-20200101-000000.vsdb", "incoming-1.vsdb",
+      "incoming-readme.txt", "notes.txt", "outgoing-notes", WorkingName, "view-4.vsdb"],
+      $fx.key.names
     # a read-only open leaves another run's files alone
     let fy = scenario(dir, "stale2")
     fy.makeLocal(5, 3, 3)
@@ -670,10 +705,81 @@ proc travelBlocks(dir: string) =
     discard r.runOpen(fy.spec(false, writable = false))
     doAssert fy.key.names == @["outgoing-1-2.vsdb", WorkingName]
 
+  block readOnlyWithoutKeyFolder:
+    # nothing to keep a view in: no records, and the fetched copy is not touched
+    let fx = scenario(dir, "rokey")
+    discard fx.makeFolder(7)
+    var sp = fx.spec(true, writable = false)
+    let kept = sp.incoming
+    sp.keyFolder = ""
+    let st = r.runOpen(sp)
+    doAssert st.state == ssUnavailable and st.travel.outcome == ooReadOnlySession and
+      st.travel.row == 3 and st.said("There are no records to show")
+    doAssert fileExists(kept) and fx.key.names == @[kept.extractFilename]
+    doAssert not fileExists("view-" & $getCurrentProcessId() & ".vsdb")
+
+  block leftoverJournalIsSaidPlainly:
+    for side in ["-journal", "-wal"]:
+      for withFolder in [false, true]:
+        let fx = scenario(dir, "left" & side)
+        createDir(fx.key)
+        # (a journal that holds pages to put back, or a write-ahead log with bytes)
+        writeFile(fx.work & side, if side == "-wal": "leftovers of a crashed run" else:
+          "\xd9\xd5\x05\xf9\x20\xa1\x63\xd7" & "\0\0\0\0\0\0\0\0" & "\0\0\0\5" &
+          "\0".repeat(512))
+        if withFolder:
+          discard fx.makeFolder(7)
+        let st = r.runOpen(fx.spec(withFolder))
+        doAssert st.state == ssUnavailable and st.travel.outcome == ooSessionOnly, $st.travel
+        doAssert st.said("A leftover") and st.said(WorkingName & side) and
+          st.said("move it out of " & fx.key & " and open the project again") and
+          st.said("kept for this session only") and st.why == st.travel.words, st.travel.words
+        doAssert st.travel.words.count("session only") == 1, st.travel.words
+        doAssert fileExists(fx.work & side) and not fileExists(fx.work),
+          "the leftover is not touched and nothing is made beside it"
+
+  block aStoreReplacedByANewerOpenDropsItsView:
+    let fx = scenario(dir, "view1")
+    discard fx.makeFolder(7)
+    let fy = scenario(dir, "view2")
+    discard fy.makeFolder(7)
+    let first = fx.key / viewName(getCurrentProcessId())
+    discard r.th.send(openProjectRequest(StoreId(7777), fx.spec(true, writable = false)))
+    discard r.mail.stateOf(StoreId(7777), {ssReadOnly})
+    doAssert fileExists(first)
+    r.mail.pump()
+    let n = r.mail.all.len
+    discard r.th.send(openProjectRequest(StoreId(7777), fy.spec(true, writable = false)))
+    doAssert r.mail.indexOf(proc (x: Msg): bool =
+      x.kind == mkRecordsState and x.recStatus.store == StoreId(7777) and
+        x.recStatus.state == ssReadOnly, n) >= 0
+    doAssert not fileExists(first), "the replaced open's view is gone"
+    doAssert fileExists(fy.key / viewName(getCurrentProcessId()))
+    discard r.th.closeStore(StoreId(7777))
+    discard r.mail.stateOf(StoreId(7777), {ssClosed})
+    doAssert fy.key.names.len == 0
+
+  block aFailedReopenAfterTheTakeNamesTheAside:
+    # the working copy cannot be opened after the folder's records took its place: the
+    # records of this computer, set aside, are named in the words and the reason
+    let fx = scenario(dir, "reopen")
+    discard fx.makeFolder(7, baseGen = 4)
+    fx.makeLocal(5, 3, 3, baseCopy = BaseCopy, baseGen = 1)
+    failPrefix = fx.key
+    setFsHook(corruptHook)
+    let st = r.runOpen(fx.spec(true))
+    setFsHook(nil)
+    doAssert st.state == ssUnavailable and fx.asides.len == 1, $st.travel
+    let aside = fx.key / fx.asides[0]
+    doAssert st.travel.asidePath == aside and
+      st.why.endsWith(" The records of this computer are kept at " & aside & "."), st.why
+    doAssert st.travel.words == st.why and contents(aside) == "5"
+
   block failuresLeaveOldOrNew:
     # a failed write at each step of each path: the work is whole in the old state or the
     # new one, whichever the status says
     type Case = enum cNew, cTake, cAside, cBad
+    var restored = false ## a failed take was undone by putting the working copy back
     var seen: array[Case, set[0 .. 2]] ## old, new, between: which states each path reached
     for kind in Case:
       for pair in [false, true]:
@@ -726,14 +832,143 @@ proc travelBlocks(dir: string) =
               fileExists(sp.incoming)), why
             if L == "5":
               doAssert st.state == ssReady or kind == cBad, why
+            if st.travel.outcome == ooUseLocalHold:
+              doAssert st.travel.writeBack == wbHeld, why
+            if kind == cAside and not pair and L == "5" and
+                st.said("cannot take the project folder's records"):
+              restored = true
             seen[kind].incl(if L == "5": 0 elif L == "7": 1 else: 2)
           if st.travel.asidePath.len > 0:
             doAssert fileExists(st.travel.asidePath) or fileExists(fx.work), why
           inc lo
           doAssert lo < 40, "the failure loop does not end"
+    doAssert restored, "the working copy is put back when the take fails"
     doAssert seen[cAside] == {0, 1, 2} and seen[cBad] == {0, 1, 2},
       "every state was reached: " & $seen
   doAssert r.th.stop()
+
+
+# ------------------------------------------------------------- a run that dies ---
+
+when defined(posix):
+  from std/posix import nil
+
+  var crashAt, crashSeen: int
+  var crashPrefix: string
+
+  proc crashHook(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+    ## Ends the process, as a crash does, at the `crashAt`th call under `crashPrefix`.
+    {.cast(gcsafe).}:
+      if path.startsWith(crashPrefix):
+        inc crashSeen
+        if crashSeen == crashAt:
+          posix.exitnow(77)
+
+  proc dyingOpen(sp: TravelSpec; k: int): bool =
+    ## Opens the project in a child process that dies at the `k`th file-system call; true
+    ## when it did (false: the open ran to its end).
+    crashAt = k
+    crashSeen = 0
+    crashPrefix = sp.keyFolder
+    let child = posix.fork()
+    if child == 0:
+      setFsHook(crashHook)
+      var o = openProject(sp, 2000)
+      if o.db.isOpen:
+        o.db.close()
+      posix.exitnow(0)
+    var status: cint
+    discard posix.waitpid(child, status, 0)
+    result = posix.WEXITSTATUS(status) == 77
+
+  type CrashCase = enum ccTake, ccRow11, ccRow13, ccBadWithFolder, ccBadAlone
+
+  proc told(path: string): bool =
+    ## Whether the user was told of the set-aside file (a file that cannot be read: no).
+    try:
+      var c = open(path, RecordsAppId, Migrations, dmReadOnly)
+      try:
+        result = c.readAsideNote.told
+      finally:
+        c.close()
+    except CatchableError:
+      result = false
+
+  proc crashBlocks(dir: string) =
+    ## A run that dies at each file-system call of an open: the next open finds the
+    ## records whole, in a state the table knows (never a diverged one it did not make),
+    ## names every aside the user was not told of, and the open after says nothing more.
+    for kind in CrashCase:
+      var k = 1
+      var crashed = true
+      while crashed:
+        let fx = scenario(dir, "crash" & $kind)
+        case kind
+        of ccTake: discard fx.makeFolder(7)
+        of ccRow11:
+          discard fx.makeFolder(7, baseGen = 4)
+          fx.makeLocal(5, 3, 3, baseCopy = BaseCopy, baseGen = 1)
+        of ccRow13:
+          discard fx.makeFolder(7, baseGen = 1)
+          fx.makeLocal(5, 6, 3, baseCopy = BaseCopy, baseGen = 1)
+        of ccBadWithFolder, ccBadAlone:
+          if kind == ccBadWithFolder:
+            discard fx.makeFolder(7)
+          fx.makeLocal(5, 3, 3, baseCopy = BaseCopy, baseGen = 1)
+          fx.tweakLocal "UPDATE meta SET text = 'zz' WHERE key = 'baseCopyId'"
+        let hasFolder = kind != ccBadAlone
+        crashed = dyingOpen(fx.spec(hasFolder), k)
+        let why = $kind & " dying at call " & $k & ": "
+        # (a new run has another process id: the dead run's fetched copy is an old file)
+        let oldFiles = getTime() - initDuration(minutes = 11)
+        for n in fx.key.names:
+          if n.startsWith("incoming-"):
+            setLastModificationTime(fx.key / n, oldFiles)
+        let heldBefore = fx.work.contents == "5" or (fx.asides.len == 1 and
+          contents(fx.key / fx.asides[0]) == "5")
+        doAssert heldBefore or kind == ccTake, why & "the working records are whole " &
+          $fx.key.names
+        var toldBefore: seq[string]
+        for a in fx.asides:
+          if told(fx.key / a): toldBefore.add a
+        proc again(n: int): TravelOpen =
+          var sp = fx.spec(false)
+          if hasFolder:
+            sp.incoming = fx.key / incomingName(n)
+            copyFile(fx.folderFile, sp.incoming)
+          result = openProject(sp, 2000)
+        var second = again(900_001 + k)
+        let w = second.travel.words
+        let rows = case kind
+          of ccTake: {2, 8}
+          of ccRow11: {11, 2, 8}
+          of ccRow13: {13, 2, 8}
+          of ccBadWithFolder: {2, 8}
+          of ccBadAlone: {1, 6}
+        doAssert second.state == ssReady and second.travel.row in rows,
+          why & "row " & $second.travel.row & " " & w
+        if second.db.isOpen:
+          second.db.close()
+        for a in fx.asides:
+          if a notin toldBefore:
+            doAssert (fx.key / a) in w and second.travel.offerImport,
+              why & "the aside is announced: " & w
+        doAssert kind == ccTake or fx.asides.len == 1, why & $fx.key.names
+        doAssert kind != ccTake or fx.asides.len == 0, why & $fx.key.names
+        doAssert fx.work.contents == (if hasFolder: "7" else: ""), why & "the folder's records"
+        if kind != ccTake:
+          doAssert contents(fx.key / fx.asides[0]) == "5", why & "the working records are kept"
+        if kind in {ccRow11, ccRow13, ccBadWithFolder, ccTake} and not crashed:
+          doAssert second.travel.row == 8 and second.travel.words == "", why & w
+        # the open after that has nothing more to say about any aside
+        var third = again(910_001 + k)
+        doAssert third.state == ssReady and third.travel.row in {1, 6, 8} and
+          third.travel.words == "" and not third.travel.offerImport and
+          third.travel.severity == svNone, why & "third: " & third.travel.words
+        third.db.close()
+        inc k
+        doAssert k < 300, "the crash loop does not end"
+      doAssert k > 8, $kind & ": the open has more than a few calls to die at"
 
 proc main*() =
   let dir = tempFolder("main")
@@ -1203,6 +1438,8 @@ proc main*() =
       doAssert r.th.ask(lookupRequest(again, @[stampOf(1)]), 30_000).lookups[0].contents.len == 1
       doAssert r.th.stop()
       doAssert not isStoreFile(path)
+    when defined(posix):
+      crashBlocks(dir)
     travelBlocks(dir)
   finally:
     removeDir(dir)

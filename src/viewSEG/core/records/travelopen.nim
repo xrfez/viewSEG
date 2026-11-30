@@ -25,7 +25,7 @@
 ## here: the status carries the name it is to take (`TravelStatus.folderAside`) and the words
 ## to say once that was done (`afterWords`); until then the write-back is blocked.
 
-import std/[os, strutils, times]
+import std/[algorithm, os, strutils, times]
 import ../filesystem
 import ../store/db
 import ./[queries, schema, storeprotocol, traveldecide, travelnames, travelstore]
@@ -59,6 +59,9 @@ type
 const
   StaleKinds = ["incoming-", "outgoing-"]
   Sides = ["", "-wal", "-shm", "-journal"]
+  StaleIncoming = initDuration(minutes = 10)
+    ## A fetched copy of another run is swept only when it is this old: a program that is
+    ## fetching right now (its copy is made into the view in a moment) is left alone.
 
 proc nowNs(): int64 =
   let t = getTime()
@@ -191,12 +194,23 @@ proc setAside(spec: TravelSpec; p: var Prep; aside: string; why: string): string
     discard # the file is kept either way; the note is a help, not the record
   ""
 
-proc take(spec: TravelSpec): string =
-  ## The fetched copy becomes the working copy (a rename that never replaces); "" when done.
-  try:
-    discard fs.setAsideClosedDb(spec.incoming, workingPath(spec))
-  except CatchableError as e:
-    result = "cannot take the project folder's records: " & e.msg
+proc leftoverWords(spec: TravelSpec): string =
+  ## What to tell when a `-wal` or `-journal` file with content lies beside a working copy
+  ## that is not there: nothing can be made or put in that place until it is moved away.
+  ## "" when there is no such file.
+  let work = workingPath(spec)
+  for side in ["-journal", "-wal"]:
+    let path = work & side
+    var inTheWay = false
+    try:
+      inTheWay = fs.fileExists(path) and fs.getFileSize(path) > 0
+    except OSError:
+      inTheWay = true
+    if inTheWay:
+      return "A leftover " & (if side == "-wal": "write-ahead log" else: "journal") &
+        " file (" & path.extractFilename & ") is in the way of this project's records; " &
+        "move it out of " & spec.keyFolder & " and open the project again. Records are " &
+        "kept for this session only."
 
 proc putBack(spec: TravelSpec; aside: string): bool =
   ## Undoes a set-aside after a failed take.
@@ -241,10 +255,28 @@ proc stamp(c: Database; spec: TravelSpec; d: OpenDecision; f: FolderInfo; taken:
   c.transaction: # not `writing`: a meta write is not an edit
     c.writeTravelMeta(m)
 
+proc take(spec: TravelSpec; busyMs: int; d: OpenDecision; f: FolderInfo): string =
+  ## The fetched copy becomes the working copy, with one commit point: its working meta
+  ## (the base is itself) is written into the fetched copy, which is closed cleanly, and
+  ## then it is renamed into the working copy's place (a rename that never replaces). Before
+  ## the rename the working copy is as it was, and the fetched copy is only a file to sweep;
+  ## after it the working copy is based on the project folder's copy. "" when done.
+  try:
+    var c = db.open(spec.incoming, RecordsAppId, Migrations, dmReadWrite, busyMs)
+    try:
+      c.stamp(spec, d, f, true)
+    finally:
+      c.close()
+    discard fs.setAsideClosedDb(spec.incoming, workingPath(spec))
+  except CatchableError as e:
+    let left = leftoverWords(spec)
+    result = if left.len > 0: left else: "cannot take the project folder's records: " & e.msg
+
 proc removeStale(keyFolder: string) =
   ## Removes the fetched copies and snapshots (and their side files) a run left in the key
-  ## folder. Only the program that holds the project's lock calls this. Nothing else is
-  ## touched: not the working copy, not a set-aside file, not a read-only view.
+  ## folder. Only the program that holds the project's lock calls this. Fetched copies of
+  ## other runs go only when older than `StaleIncoming`. Nothing else is touched: not the
+  ## working copy, not a set-aside file, not a read-only view.
   var names: seq[string] = @[]
   try:
     for kind, name in fs.walkDir(keyFolder, relative = true):
@@ -254,10 +286,17 @@ proc removeStale(keyFolder: string) =
             names.add name
   except OSError:
     return
+  let own = incomingName(getCurrentProcessId())
   for name in names:
     var stale = false
     for side in Sides:
       stale = stale or name.endsWith(".vsdb" & side)
+    if stale and name.startsWith("incoming-") and not name.startsWith(own):
+      # another run's: only when it has lain there a while (that run may be fetching now)
+      try:
+        stale = getTime() - fs.getLastModificationTime(keyFolder / name) > StaleIncoming
+      except OSError:
+        stale = false
     if stale:
       try:
         fs.removeClosedDb(keyFolder / name)
@@ -277,17 +316,23 @@ proc removeOwn(path: string) =
 
 proc finish(r: var TravelOpen; spec: TravelSpec; busyMs: int; d: OpenDecision; f: FolderInfo;
     taken: bool; identityOnly = false) =
-  ## Opens the working copy (when it is not open) and writes its meta.
+  ## Opens the working copy (when it is not open) and writes its meta. `taken`: the copy was
+  ## taken from the project folder and carries its meta already.
   try:
     if not r.db.isOpen:
       r.db = reopen(spec, busyMs, dmReadWrite)
-    r.db.stamp(spec, d, f, taken, identityOnly)
+    if not taken: # (a taken copy carries its meta since before it was renamed)
+      r.db.stamp(spec, d, f, false, identityOnly)
     r.state = ssReady
   except CatchableError as e:
     if r.db.isOpen:
       r.db.close()
     r.state = ssUnavailable
-    r.why = "the records of this project could not be opened: " & e.msg
+    let left = leftoverWords(spec)
+    r.why = if left.len > 0: left
+      else: "the records of this project could not be opened: " & e.msg
+    if r.travel.asidePath.len > 0:
+      r.why.add " The records of this computer are kept at " & r.travel.asidePath & "."
     r.travel.outcome = ooSessionOnly
     r.travel.writeBack = wbNever
     r.travel.severity = svWarning
@@ -340,8 +385,10 @@ proc openWritable(r: var TravelOpen; spec: TravelSpec; busyMs: int) =
   r.path = workingPath(spec)
   r.travel = statusOf(d, writeBackOf(d.outcome))
   r.travel.words = lead & d.words
-  if lead.len > 0 and r.travel.severity == svNone:
-    r.travel.severity = svWarning
+  if lead.len > 0:
+    r.travel.asidePath = asideL
+    if r.travel.severity == svNone:
+      r.travel.severity = svWarning
   if d.outcome in {ooAsideFolderNewEmpty, ooAsideFolderUseLocal}:
     # the file in the project folder is left alone (it is not ours to touch from here)
     r.travel.folderAside = p.folder.asidePath
@@ -368,9 +415,10 @@ proc openWritable(r: var TravelOpen; spec: TravelSpec; busyMs: int) =
       return
     r.finish(spec, busyMs, d, p.folder, false)
   of ooTakeFolder:
-    let failed = take(spec)
+    let failed = take(spec, busyMs, d, p.folder)
     if failed.len > 0:
-      sessionOnly(r, failed & ". Records made now are kept for this session only.")
+      sessionOnly(r, failed & (if not failed.endsWith("only."):
+        ". Records made now are kept for this session only." else: ""))
       return
     r.finish(spec, busyMs, d, p.folder, true)
   of ooSetAsideTakeFolder:
@@ -379,7 +427,7 @@ proc openWritable(r: var TravelOpen; spec: TravelSpec; busyMs: int) =
       r.heldAsIs(spec, p, busyMs, d, failed)
     else:
       r.travel.asidePath = asideL
-      let notTaken = take(spec)
+      let notTaken = take(spec, busyMs, d, p.folder)
       if notTaken.len == 0:
         r.finish(spec, busyMs, d, p.folder, true)
       elif putBack(spec, asideL):
@@ -396,11 +444,19 @@ proc openWritable(r: var TravelOpen; spec: TravelSpec; busyMs: int) =
   of ooReadOnlyLocal, ooReadOnlyView, ooReadOnlySession:
     doAssert false, "a writable project has no read-only outcome"
   if spec.keyFolder.len > 0:
+    removeOwn(spec.incoming)
     removeStale(spec.keyFolder)
 
 # ------------------------------------------------------------------- read-only ---
 
 proc openReadOnly(r: var TravelOpen; spec: TravelSpec; busyMs: int) =
+  if spec.keyFolder.len == 0:
+    # no folder to keep a view in: no records, whatever was fetched
+    let d = decideOpen(LocalInfo(projectId: spec.projectId), FolderInfo(kind: fkNone), false)
+    r.travel = statusOf(d, wbNever)
+    r.state = ssUnavailable
+    r.why = d.words
+    return
   var p = readLocal(spec, busyMs)
   readFolder(spec, p)
   var d: OpenDecision
@@ -437,6 +493,60 @@ proc openReadOnly(r: var TravelOpen; spec: TravelSpec; busyMs: int) =
   if r.state != ssReadOnly or r.view.len == 0:
     removeOwn(spec.incoming) # the fetched copy was not made into the view
 
+func utcWords(unix: int64): string =
+  let c = civilTime(unix)
+  intToStr(c.year, 4) & "-" & intToStr(c.month, 2) & "-" & intToStr(c.day, 2) & " " &
+    intToStr(c.hour, 2) & ":" & intToStr(c.minute, 2) & " UTC"
+
+proc announceAsides(r: var TravelOpen; keyFolder: string) =
+  ## Names every set-aside file of the key folder the user was not yet told of, in the words
+  ## of this open (with `offerImport` set), and marks it told. The open that made one
+  ## announces it here as well as any left by an earlier run (a crash between the rename and
+  ## the note leaves a file with no note: it is announced from its name and time). A file
+  ## whose mark cannot be written is announced again at the next open.
+  var found: seq[string] = @[]
+  try:
+    for kind, name in fs.walkDir(keyFolder, relative = true):
+      if kind == pcFile and name.startsWith("aside-") and name.endsWith(".vsdb"):
+        found.add name
+  except OSError:
+    return
+  found.sort()
+  for name in found:
+    let path = keyFolder / name
+    var note = AsideNote()
+    var a: Database
+    var marked = false
+    try:
+      a = db.open(path, RecordsAppId, Migrations, dmReadWrite, 5000)
+      note = a.readAsideNote
+      marked = note.told
+    except CatchableError:
+      discard # announced from its name
+    if not marked:
+      var at = if note.at > 0: note.at div 1_000_000_000 else: 0'i64
+      if at == 0:
+        try:
+          at = fs.getLastModificationTime(path).toUnix
+        except OSError:
+          discard
+      if path notin r.travel.words:
+        let sentence = "Records of this computer" &
+          (if at > 0: " from " & utcWords(at) else: "") & " are kept at " & path & "."
+        r.travel.words = (if r.travel.words.len > 0: r.travel.words & " " else: "") & sentence
+      r.travel.offerImport = true
+      if r.travel.severity == svNone:
+        r.travel.severity = svWarning
+      if r.state == ssUnavailable:
+        r.why = r.travel.words
+      if a.isOpen:
+        try:
+          a.markAsideTold()
+        except CatchableError:
+          discard # told again next time
+    if a.isOpen:
+      a.close()
+
 proc openProject*(spec: TravelSpec; busyMs: int): TravelOpen =
   ## Opens the records of a project as the decision table says (see `traveldecide`) and
   ## gives the connection and what to tell. Never raises: a failure is a state of its own
@@ -451,3 +561,5 @@ proc openProject*(spec: TravelSpec; busyMs: int): TravelOpen =
     if result.db.isOpen:
       result.db.close()
     sessionOnly(result, "The records of this project could not be opened: " & e.msg)
+  if spec.writable and spec.keyFolder.len > 0 and fs.dirExists(spec.keyFolder):
+    announceAsides(result, spec.keyFolder)

@@ -313,6 +313,18 @@ proc quitting(w: Worker): bool =
   withLock w.d.lock:
     result = w.d.quit
 
+proc dropView(s: var Slot) =
+  ## Closes the connection and removes the read-only view file made for it, if any.
+  if s.view.len > 0:
+    if s.db.isOpen:
+      s.db.close()
+    for side in ["", "-wal", "-shm", "-journal"]:
+      try:
+        fs.removeClosedDb(s.view & side)
+      except CatchableError:
+        discard # a copy of the folder's: the next open of this project makes its own
+    s.view = ""
+
 proc openProjectStore(w: var Worker; q: Queued) =
   ## A project's records, opened by the decision table (`travelopen`).
   var s = Slot(id: q.req.store, path: q.req.path, kind: q.req.storeKind, state: ssOpening)
@@ -335,6 +347,7 @@ proc openProjectStore(w: var Worker; q: Queued) =
   w.status(s)
   let at = w.find(s.id)
   if at >= 0:
+    dropView(w.slots[at]) # (the older open's view goes with it)
     w.slots.delete at
   w.slots.add move(s)
 
@@ -378,20 +391,9 @@ proc openStore(w: var Worker; q: Queued) =
   w.status(s)
   let at = w.find(s.id)
   if at >= 0:
+    dropView(w.slots[at]) # (the older open's view goes with it)
     w.slots.delete at # the id was used twice: the newer open replaces the older
   w.slots.add move(s)
-
-proc dropView(s: var Slot) =
-  ## Closes the connection and removes the read-only view file made for it, if any.
-  if s.view.len > 0:
-    if s.db.isOpen:
-      s.db.close()
-    for side in ["", "-wal", "-shm", "-journal"]:
-      try:
-        fs.removeClosedDb(s.view & side)
-      except CatchableError:
-        discard # a copy of the folder's: the next open of this project makes its own
-    s.view = ""
 
 proc closeStore(w: var Worker; q: var Queued) =
   let i = w.find(q.req.store)
