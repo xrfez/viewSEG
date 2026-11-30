@@ -73,6 +73,8 @@ type
       ## the contents a compaction would remove
     mkRecordsDone
       ## a fence reached, or a bulk write over (done or dropped)
+    mkRecordsPlaced
+      ## a copy of a records database put in a project folder by the disk thread, or why not
     mkEditsList ## a file's list of edits, as the text of the file it is exported to
     mkEditsRead ## a file's list of edits the user imports, read
     mkSpectrum ## a spectrum window's spectrum, from the spectrum reader
@@ -95,6 +97,12 @@ type
     ucFailed = "failed" ## its drive went away or fails (an I/O error)
     ucCutShort = "cut short" ## it is shorter than when it was opened
     ucStopped = "stopped" ## the user stopped waiting for its drive
+
+  PlacedAs* = enum
+    ## How the placing of a records database copy in a project folder ended (`mkRecordsPlaced`).
+    plWritten ## the copy is in place: `placedStamp` is its stamp
+    plMoved   ## the file in the folder was not as expected: nothing was written
+    plFailed  ## the copy could not be placed: the folder's file is as it was
 
   SavedDoc* = enum
     ## The documents whose save the disk thread reports (`mkSaved`).
@@ -337,6 +345,17 @@ type
     of mkRecordsLookedUp, mkRecordsWritten, mkRecordsPage, mkRecordsPlan, mkRecordsDone:
       recAnswer*: Answer
         ## carries its store and its request's id: a receiver drops one it no longer waits for
+    of mkRecordsPlaced:
+      placedKey*: string ## what the request named, to match the answer to it
+      placedRequest*: int ## the request's number, as given
+      placedAs*: PlacedAs
+      placedSynced*: bool ## written: the folder's entry is on the disk too
+      placedStamp*: string ## written: the stamp of the file now in the folder
+      placedStampKnown*: bool
+        ## written: false when the file is in place but could not be looked at afterwards
+        ## (`placedStamp` is "", `placedError` says why): the receiver must not write back
+        ## again in this run and must not say another computer changed the file
+      placedError*: string ## failed, or written with an unknown stamp: the reason
     of mkRecordsChanged:
       recChange*: StoreChange
     of mkMemoryLooked:

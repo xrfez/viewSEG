@@ -15803,6 +15803,7 @@ proc drainInbox*(state: var AppState): bool =
     of mkMemoryList: state.takeMemoryList(move m)
     of mkMemoryLooked: state.takeLooked(move m)
     of mkSaved: state.takeSaved(m)
+    of mkRecordsPlaced: discard
     of mkRecordsState, mkRecordsLookedUp, mkRecordsWritten, mkRecordsChanged, mkRecordsPage,
         mkRecordsPlan, mkRecordsDone:
       state.takeRecords(move m)
