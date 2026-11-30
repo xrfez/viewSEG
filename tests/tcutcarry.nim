@@ -20,6 +20,7 @@ import parseSEG/segd/[reader, writer, headers, samples, rev3]
 import parseSEG/io/diskio
 import viewSEG/core/[cutcarry, cutfile, cutgather, cutgatherjobs, jobs, segmentclock, shotlog,
   vendormaps]
+from viewSEG/core/writeest import setDriveFree
 import viewSEG/view/cutwords
 import utils/waiting
 
@@ -43,6 +44,12 @@ const
     "    (field tag (at 1) (enc u16))))\n"
 
 var base = BaseUs ## the instant of the recording's first sample
+var scriptedFree: int64
+
+proc scripted(folder: string): int64 {.nimcall, gcsafe, raises: [].} =
+  discard folder
+  {.cast(gcsafe).}:
+    result = scriptedFree
 
 func gpsOf(utcUs: int64): int64 =
   utcUs - GpsEpochUs + Leap * 1_000_000
@@ -937,6 +944,75 @@ proc checkFallback(dir: string; jobs: Jobs) =
   defer: g.close()
   doAssert g.index.segdRecords[0].revision.major == 3
 
+proc makeMultiplexed(path: string) =
+  ## Three multiplexed SEG-D records of one channel, 500 scans of 2 ms each (a second), one after the other:
+  ## a recording of one receiver in segments, as the cut reads it.
+  const scans = 500
+  const bytesPerScan = 8 + 4
+  func bcd6(n: int): array[3, byte] =
+    var v = n
+    for i in countdown(2, 0):
+      result[i] = byte((v mod 10) or ((v div 10 mod 10) shl 4))
+      v = v div 100
+  var data: seq[byte] = @[]
+  for seg in 0 .. 2:
+    let g = SegdGeneralHeader1(fileNumber: 12 + seg, formatCode: 58, year: 26, julianDay: 60,
+      hour: 0, minute: 0, second: seg, manufacturerCode: 9, baseScanInterval16: 32,
+      unused20: bcd6(bytesPerScan), recordType: 8, recordLength: 1, scanTypesPerRecord: 1,
+      channelSetsPerScanType: 1, skewBlocks: 1)
+    data.add @(g.encoded)
+    let d = SegdChannelSetDescriptor(scanTypeNumber: 1, channelSetNumber: 1, startTime: 0,
+      endTime: uint16(scans), channelCount: 1, channelType: 1, gainControl: 3)
+    data.add @(d.encoded)
+    for i in 0 ..< 32: data.add 0
+    for scan in 0 ..< scans:
+      let t = uint32(scan * 2 * 256)
+      data.add [0xFF'u8, 0xFF, 0xFF, 0x41, byte(t shr 16), byte((t shr 8) and 0xFF),
+        byte(t and 0xFF), 0]
+      data.add [0x3F'u8, 0x80, 0, 0]
+  writeFile(path, cast[string](data))
+
+proc checkMultiplexedSpace(dir: string; jobs: Jobs) =
+  ## A multiplexed SEG-D source is never carried (the writer takes no multiplexed template),
+  ## so the space check is made on the exact size of the headers built from keys, not on the
+  ## larger carried figure: a drive with room for that file is not refused, and one without
+  ## is refused before any part file. Seen failing with the multiplexed source left a carry
+  ## candidate (the check made on the carried figure, which is smaller here): a drive one
+  ## byte short of the file written was not refused ("done").
+  let path = dir / "rec" / "mux.sgd"
+  makeMultiplexed(path)
+  var text = $(BaseUs + 1_002_000) & ",1,1\n"
+  var m = initShotLogMap()
+  m.hasHeader = false
+  m.roles = @[crTime, crSourceLine, crShotPoint]
+  m.dateTimePattern = EpochMicros
+  let shots = shotsInTime(shots(parseShotLog(text, m), m).rows)
+  var src = openSeismic(path, keys = true, opts = OpenOptions(demuxDir: dir / "rec"))
+  defer: src.close()
+  doAssert src.demuxPath.len > 0, "the source was not demultiplexed"
+  let opts = initCutOptions(8.0, 0.0)
+  let first = runCut(jobs, src, path, dir / "out" / "mux-first.sgd", shots, opts)
+  doAssert first.st == jsDone, first.error & first.res.reason
+  doAssert not first.res.carried and first.res.expectedBytes > 0
+  let said = first.res.lines.join("|")
+  doAssert "not carried from the source: the recording holds multiplexed SEG-D" in said, said
+  let need = first.res.expectedBytes
+  defer: setDriveFree(nil)
+  scriptedFree = need
+  setDriveFree(scripted)
+  let fits = runCut(jobs, src, path, dir / "out" / "mux-fits.sgd", shots, opts)
+  doAssert fits.st == jsDone, fits.error & fits.res.reason
+  doAssert fileExists(dir / "out" / "mux-fits.sgd")
+  scriptedFree = need - 1
+  let over = runCut(jobs, src, path, dir / "out" / "mux-over.sgd", shots, opts)
+  doAssert over.st == jsFailed, $over.st
+  doAssert over.res.reason.startsWith("Not done: it needs " & sizeWords(need) & " "),
+    over.res.reason
+  doAssert "about" notin over.res.reason, over.res.reason
+  doAssert not fileExists(dir / "out" / "mux-over.sgd")
+  for kind, f in walkDir(dir / "out"):
+    doAssert ".part-" notin f, "a refused write left " & f
+
 proc checkOrder(dir: string; jobs: Jobs) =
   ## A gap in one component only: its trace comes from a later segment, so the source order
   ## puts it last, and the trace numbers still follow the components in every record.
@@ -997,6 +1073,7 @@ proc main*() =
   checkTriggerOtherMap(dir, jobs)
   checkOrder(dir, jobs)
   checkFallback(dir, jobs)
+  checkMultiplexedSpace(dir, jobs)
   checkTimestampKeys(dir, jobs)
   when not defined(windows): # Windows refuses to cut a file that is mapped
     checkCutBeforeJob(dir, jobs, load.registry)

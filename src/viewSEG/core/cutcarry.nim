@@ -139,9 +139,11 @@ proc carryShot*(file: SeismicFile; plan: SlicePlan; rows: CarryRows; shot: int):
 proc carryRefusal*(file: SeismicFile; plan: SlicePlan; rows: CarryRows): string =
   ## "" when the cut can carry the source's headers: a SEG-D source whose
   ## slices all come from one record (a subset is made of the traces of one)
-  ## that is not in Rev 3 extended recording mode, and every receiver has a
-  ## segment to take its headers from. Else the reason, as a clause.
+  ## that is not multiplexed (the writer takes no multiplexed template) nor in
+  ## Rev 3 extended recording mode, and every receiver has a segment to take its
+  ## headers from. Else the reason, as a clause.
   if file.kind != skSegd: return "the recording is not SEG-D"
+  if file.demuxPath.len > 0: return "the recording holds multiplexed SEG-D"
   if plan.len == 0: return "no trace is read"
   for r in rows.fallback:
     if r < 0: return "a component has no trace that any shot reads"
@@ -156,8 +158,8 @@ proc carryRefusal*(file: SeismicFile; plan: SlicePlan; rows: CarryRows): string 
 proc openCarry*(part: string; file: SeismicFile; plan: SlicePlan; rows: CarryRows;
     reg: VendorRegistry; w: var SeismicWriter): string =
   ## "", with `w` opened like `file`, when the cut has no `carryRefusal` and the
-  ## writer accepts the source as a template (it refuses multiplexed data);
-  ## else the reason, and `w` is left alone: the cut builds its headers from
+  ## writer accepts the source as a template (its one other refusal, an output that
+  ## is the input file, is the writer's to say); else the reason, and `w` is left alone: the cut builds its headers from
   ## keys. The samples are written as IEEE float32, as the keys path does,
   ## whatever the source's sample format.
   result = carryRefusal(file, plan, rows)
