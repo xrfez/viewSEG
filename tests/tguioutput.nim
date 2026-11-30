@@ -220,6 +220,9 @@ proc main*() =
       proc kill(f: FrameInfo): bool =
         let i = f.core.shownFile(f.core.findPanel(MainPanel))
         if i < 0: return false
+        # the program refuses edits while it identifies the file (its first and last bytes,
+        # what is remembered of it), which takes from a few to some hundred milliseconds
+        if f.core.checkingWords($(f.core.sessions[i].path)).len > 0: return false
         f.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled,
           edited: @[f.core.sessions[i].base], on: true)
         true
