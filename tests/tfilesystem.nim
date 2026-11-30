@@ -24,6 +24,10 @@ import std/[monotimes, os, sequtils, strutils, times]
 import viewSEG/core/[filejobs, filekinds, threads]
 import utils/[faultyfs, waiting]
 
+when defined(windows):
+  proc getShortPathNameW(long, short: WideCString; size: int32): int32 {.
+    importc: "GetShortPathNameW", dynlib: "kernel32", stdcall.}
+
 const
   FsCalls = ["fileExists", "dirExists", "getFileInfo", "getFileSize",
     "getLastModificationTime", "setLastModificationTime", "walkDir", "walkFiles", "walkDirRec",
@@ -268,6 +272,22 @@ proc main*() =
       for c in calls.splitWhitespace:
         doAssert file & " " & c in used, "PastTheSeam lists " & c & " in " & file &
           ", which no longer calls it"
+
+  when defined(windows):
+    block oneFolderManySpellings:
+      # a folder reached by its 8.3 short name or in other letter case is the folder the
+      # seam names by its long name (a project's key is made from that text)
+      let long = "viewSEG-tfilesystem-a-long-folder-name-" & $getCurrentProcessId()
+      let target = dir / long
+      createDir(target)
+      let want = fs.expandFilename(target)
+      doAssert fs.expandFilename(target.toUpperAscii).toLowerAscii == want.toLowerAscii
+      var buf = newWideCString(1024)
+      let got = getShortPathNameW(newWideCString(target), buf, 1024)
+      doAssert got > 0 and got < 1024
+      let short = $buf
+      doAssert fs.expandFilename(short) == want, short & " is not " & want
+      removeDir(target)
 
   removeDir(dir)
   echo "tfilesystem: ok"
