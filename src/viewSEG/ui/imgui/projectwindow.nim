@@ -7,11 +7,11 @@
 ## comes forward by itself when an original changed, since the change is
 ## never taken unasked.
 
-import std/[algorithm, os, strutils, times]
+import std/[algorithm, os, options, strutils, times]
 import imguin/cimgui
-import ../../core/[components, join, sensors, state, stationmoves]
+import ../../core/[components, crsdef, join, sensors, state, stationmoves]
 import ../../view/theme
-import chrome, clearsurvey, focus, icons, stationmovemenu, style
+import chrome, clearsurvey, crschooser, focus, icons, stationmovemenu, style
 
 type
   ProjectAsk* = enum
@@ -39,12 +39,14 @@ type
       ## units offered it (0 until the user chooses)
     focus: FocusClicks ## the New project window's
     focusProject: FocusClicks ## the Project window's
+    crs: CrsChooser ## the coordinate-system chooser (its search text and pick only)
 
   ProjectOutput* = object
     commands*: seq[Command]
     ask*: ProjectAsk   ## a folder dialog to show
     askAt*: string     ## where it starts
     clearSurvey*: bool ## Clear survey was clicked: ask for its confirmation
+    needCatalog*: bool ## the chooser wants the list of coordinate systems: ask the state for it
 
 proc open*(ui: var ProjectUi) =
   ## Shows the Project window, in front.
@@ -362,6 +364,45 @@ proc drawSensors(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
       tip("Take this sensor away: this component's raw amplitude then has no sensor to convert with")
     igPopID()
 
+proc drawCrs(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
+    res: var ProjectOutput) =
+  ## The coordinate system: the project's (the run's with no project open), with Change and
+  ## Clear. Every change is a command; a read-only project shows it dimmed and says why.
+  igSeparatorText("Coordinate system")
+  marks.mark("project.crs")
+  let readOnly = st.inProject and st.project.readOnly
+  let crs = st.mapCrs
+  if not st.inProject:
+    t.dim("No project is open: the system chosen holds for this run only.")
+  if readOnly:
+    igTextColored(vec4(t.roles[rlWarning]), "%s",
+      "The project is read-only: its coordinate system is not changed.")
+  igBeginDisabled(readOnly)
+  if crs.isSome:
+    let c = crs.get
+    let unit = unitWords(c.unit)
+    igTextWrapped("%s", ((if c.name.len > 0: c.name else: "custom system") & ", " &
+      (if c.code.len > 0: c.code else: "no code") & (if unit.len > 0: ", " &
+          unit else: "")).cstring)
+    marks.mark("project.crs.text")
+  else:
+    igTextWrapped("%s", "Not set: survey coordinates are drawn as the files give them, and a " &
+      "survey in another system cannot be transformed. Choose the system the data are in.")
+    marks.mark("project.crs.text")
+  if button((if crs.isSome: "Change..." else: "Choose...") & "##crs", "project.crs.change",
+      "Choose the system from the list of systems the coordinate library holds", not readOnly,
+      marks):
+    ui.crs.open()
+  if crs.isSome:
+    igSameLine(0, -1)
+    if button("Clear##crs", "project.crs.clear", "Take the system away: survey coordinates " &
+        "are drawn as the files give them", not readOnly, marks):
+      res.commands.add Command(kind: ckProjectCrs, crsCode: "")
+  igEndDisabled()
+  let code = ui.crs.drawCrsChooser(st, t, marks, res.needCatalog)
+  if code.len > 0:
+    res.commands.add Command(kind: ckProjectCrs, crsCode: code)
+
 proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks: var Marks;
     res: var ProjectOutput) =
   let p = st.project
@@ -376,6 +417,7 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
       igTextDisabled((if opening.len > 0: "Opening " & opening & "..." else:
         "No project is open. Project > New project... makes one; Project > Open project... opens " &
         "one.").cstring)
+      ui.drawCrs(st, t, marks, res)
       ui.drawMoves(st, t, marks, res)
       ui.drawSensors(st, t, marks, res)
     else:
@@ -454,6 +496,7 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
             (if p.readOnly: "Not offered: the project is open read-only (" & p.whyReadOnly & ")"
             else: ClearSurveyHelp), not p.readOnly, marks) and ui.focusProject.acts:
           res.clearSurvey = true
+      ui.drawCrs(st, t, marks, res)
       ui.drawMoves(st, t, marks, res)
       ui.drawSensors(st, t, marks, res)
       igSeparator()
