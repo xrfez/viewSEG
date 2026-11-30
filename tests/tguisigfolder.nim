@@ -171,11 +171,14 @@ proc main*() =
           if wait == 1: (at = vec2(row.pos.x + 12, row.pos.y - 12); f.moveMouse(at))
           if wait == 3: f.pressMouse(at, true)
           if wait == 5: f.pressMouse(at, false)
-          if wait > 30:
-            if f.core.windows.files.order == some(FilesOrder()): next()
+          if wait > 5 and f.core.windows.files.order.isSome:
+            if f.core.windows.files.order == some(FilesOrder()):
+              f.flush()
+              next()
             else: (failed = "the Name click was not kept: " & $f.core.windows.files.order; f.stop())
-        of 2: # let the layout reach its file before the program stops
-          if wait > 60: f.stop()
+        of 2: # the layout is in its file before the program stops
+          if "(ordername)" in readFile(config / LayoutFileName).multiReplace((" ", ""), ("\n", "")):
+            f.stop()
         else: discard
         if overdue(wait, 1200, since): (failed = "stage " & $stage & " did not happen"; f.stop())
       proc opts(h: FrameHook): RunOptions =
