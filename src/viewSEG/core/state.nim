@@ -10727,7 +10727,11 @@ proc chooseCrs(state: var AppState; cmd: Command) =
         "\" was not chosen for " & c.path.extractFilename & ": " & why & ".")
     else:
       inc state.crsSerial
-      if state.crsFileAsks.len > 8 * MaxCrsChoices: state.crsFileAsks.clear()
+      if state.crsFileAsks.len > 8 * MaxCrsChoices:
+        state.log.add(sevWarning, "project", $state.crsFileAsks.len & " coordinate system " &
+          "look-ups for survey files were still waiting and are dropped (at most " &
+          $(8 * MaxCrsChoices) & " wait at once): choose again for any file that shows no system.")
+        state.crsFileAsks.clear()
       state.crsFileAsks[c.path] = state.crsSerial
       discard state.jobs.submit(JobSpec(title: "Look up " & c.code.strip, lane: jlInteractive),
         crsCheckWork(c.code, cfFile, c.path, state.crsSerial, state.inbox.poster))

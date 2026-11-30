@@ -47,5 +47,4 @@ proc crsCheckWork*(code: string; target: CrsFor; key: string; ask: int; to: Post
       if why.len == 0: why = "the library did not know it"
     discard ctx.progress(1, 1)
     to.post Msg(job: ctx.id, kind: mkCrsChecked, crsFor: target, crsKey: key, crsAsk: ask,
-      crsDef: def,
-      crsProblem: why)
+      crsDef: def, crsProblem: why)

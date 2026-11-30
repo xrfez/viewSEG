@@ -48,7 +48,7 @@
 ## the reader taking a node that has neither code nor wkt, "(crs (name "nothing"))" was not
 ## said; with the identity not compared, "another size" kept the system.
 
-import std/[importutils, options, os, strutils, times]
+import std/[importutils, options, os, strutils, times, unicode]
 import parseSEG
 import viewSEG/core/[coords, crsdef, crsrows, join, nif, project, projectnif]
 import viewSEG/core/state {.all.}
@@ -363,15 +363,22 @@ proc main*() =
     doAssert crsCodeProblem("EPSG:" & repeat('9', MaxCrsCodeBytes - 5)) == ""
     doAssert shownCode("EPSG:" & repeat('9', 2_000_000)).len == MaxCrsCodeBytes + 3
     doAssert shownCode("A\x01B") == "A?B"
-    doAssert crsKindProblem("EPSG:2278", "PROJCRS[\"x\"]") == ""
-    doAssert crsKindProblem("EPSG:4326", "GEOGCRS[\"x\",AXIS[\"a\"],AXIS[\"b\"]]") == ""
+    # three-byte characters across the cut: no half character is left
+    let wide = shownCode("EPSG:" & repeat("\xE2\x82\xAC", 30))
+    doAssert wide == "EPSG:" & repeat('?', MaxCrsCodeBytes - 5) & "..." and
+      validateUtf8(wide) == -1, wide
+    const Axes = "AXIS[\"a\"],AXIS[\"b\"]"
+    doAssert crsKindProblem("EPSG:2278", "PROJCRS[\"x\"," & Axes & "]") == ""
+    doAssert crsKindProblem("EPSG:4326", "GEOGCRS[\"x\"," & Axes & "]") == ""
+    doAssert "three-dimensional projected" in
+      crsKindProblem("EPSG:9895", "PROJCRS[\"x\"," & Axes & ",AXIS[\"c\"]]")
     for (wkt, words) in [("VERTCRS[\"x\"]", "vertical"), ("GEODCRS[\"x\"]", "geocentric"),
         ("COMPOUNDCRS[\"x\"]", "compound"), ("ENGCRS[\"x\"]", "engineering"),
         ("GEOGCRS[\"x\",AXIS[\"a\"],AXIS[\"b\"],AXIS[\"c\"]]", "three-dimensional")]:
       let why = crsKindProblem("EPSG:1", wkt)
       doAssert words in why and "the project needs a projected or a latitude/longitude system" in
         why, why
-    doAssert "another body" in crsKindProblem("IAU_2015:30100", "PROJCRS[\"x\"]")
+    doAssert "another body" in crsKindProblem("IAU_2015:30100", "PROJCRS[\"x\"," & Axes & "]")
     doAssert wktProblem(repeat('x', MaxWktBytes + 1)).len > 0 and wktProblem("PROJCRS[]") == "",
       "the WKT's length cap"
 
@@ -382,6 +389,7 @@ proc main*() =
 
   when HaveCoords:
     privateAccess(ProjectState)
+    privateAccess(AppState)
     withFixtures fx:
       let config = fx.dir / "config"
       let readOnlyWords = "The project is read-only: its coordinate system is not changed."
@@ -415,17 +423,28 @@ proc main*() =
         var st = start(config)
         for (code, words) in [("EPSG:5703", "vertical system"), ("EPSG:4978", "geocentric system"),
             ("EPSG:7406", "compound system"), ("EPSG:4979", "three-dimensional"),
-            ("IAU_2015:30100", "another body"), ("EPSG:4267+5702", "single system")]:
+            ("EPSG:9895", "three-dimensional projected"), ("IAU_2015:30100", "another body"),
+            ("EPSG:4267+5702", "single system")]:
           st.setNow(code, words)
           doAssert st.mapCrs.isNone, "vertical system accepted: " & code
           doAssert st.said("the project needs a projected or a latitude/longitude system") or
             "single" in words
         st.setNow("EPSG:2278", "is now NAD83")
         st.setNow("EPSG:32140", "(EPSG:32140), in metres")
+        st.setNow("EPSG:2169", "(EPSG:2169), in metres") # 2D, as EPSG:9895 is not
         st.setNow("EPSG:4326", "(EPSG:4326), in degrees")
         doAssert st.mapCrs.get.code == "EPSG:4326" and st.mapCrs.get.unit == "degrees"
         doAssert st.unitSources[0] == ("the coordinate system chosen for this run", suDegrees)
         doAssert st.unitsDisagree == "", "a geographic system disagrees with nothing"
+        discard st.shutdown()
+
+      block many_file_asks:
+        var st = start(config)
+        for i in 0 .. 8 * MaxCrsChoices + 1:
+          st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(
+            path: fx.dir / ("w" & $i & ".p1"), code: "EPSG:4267", byHand: true))
+        doAssert st.said("257 coordinate system look-ups for survey files were still waiting"),
+          "the dropped file asks were not said"
         discard st.shutdown()
 
       block huge_code:
@@ -478,12 +497,17 @@ proc main*() =
         doAssert pr.project.doc.crs.isNone and "(crs" notin readFile(documentOf(job)),
           "a late answer came after the clear"
         discard pr.shutdown()
-        # An answer to an ask made with no project, taken in after one opened.
+        # An answer to an ask made with no project, taken in after one opened (it can only
+        # come so late by being handed in after the open is taken in: it is built here).
         var run = start(config)
         run.apply Command(kind: ckProjectCrs, crsCode: "EPSG:2278")
-        doAssert run.idle
+        let asked = run.crsSerial
+        doAssert run.idle and run.settle(run.mapCrs.isSome)
         run.newProject(fx.dir / "Opened")
-        doAssert run.settle(true) and run.project.doc.crs.isNone and run.mapCrs.isNone,
+        run.takeCrs(Msg(kind: mkCrsChecked, crsFor: cfProject, crsAsk: asked,
+          crsDef: CrsDef(code: "EPSG:2278", name: "NAD83 / Texas South Central (ftUS)",
+          unit: "usFeet")))
+        doAssert run.project.doc.crs.isNone and run.mapCrs.isNone and run.runCrs.isNone,
           "an answer reached the project opened later"
         discard run.shutdown()
         pr = start(config)
@@ -575,6 +599,10 @@ proc main*() =
         st.setNow("EPSG:2278", "is now NAD83")
         st.flushFiles()
         doAssert "(later" in readFile(documentOf(job)), "the unknown child was lost"
+        st.apply Command(kind: ckProjectCrs, crsCode: "")
+        st.flushFiles()
+        doAssert "(later" notin readFile(documentOf(job)) and st.project.doc.crsLater.len == 0,
+          "taking the system away leaves its unknown children"
         discard st.shutdown()
 
       block read_only_project:

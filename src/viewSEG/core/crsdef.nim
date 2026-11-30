@@ -95,10 +95,11 @@ proc forget*(c: var ImportCrs; path: string) =
       break
 
 func shownCode*(code: string): string =
-  ## `code` as words may show it: at most `MaxCrsCodeBytes` bytes, a control character a "?".
+  ## `code` as words may show it: at most `MaxCrsCodeBytes` bytes, a control character or a
+  ## byte of a multi-byte character a "?" (so that a cut never leaves half a character).
   result = code[0 ..< min(code.len, MaxCrsCodeBytes)]
   for c in result.mitems:
-    if c < ' ' or c == '\x7f': c = '?'
+    if c < ' ' or c >= '\x7f': c = '?'
   if code.len > MaxCrsCodeBytes: result.add "..."
 
 func crsCodeProblem*(code: string): string =
@@ -125,7 +126,8 @@ func crsKindProblem*(code, wkt: string): string =
   ## Why the system with this `code` and WKT2 is not one a project can be in: only a projected
   ## system or a two-dimensional latitude/longitude one, of the Earth, is. "" when it is.
   ## The library's binding gives no body, so a system of any authority other than EPSG, ESRI
-  ## and OGC is taken to be of another body; the kind is read from the WKT's keyword.
+  ## and OGC is taken to be of another body; the kind is read from the WKT's keyword and its
+  ## axes.
   result = ""
   let auth = code[0 ..< max(code.find(':'), 0)]
   let head = wkt[0 ..< max(wkt.find('['), 0)]
@@ -134,7 +136,9 @@ func crsKindProblem*(code, wkt: string): string =
       "body than the Earth (only EPSG, ESRI and OGC are taken)" & Needs
   else:
     case head
-    of "PROJCRS", "PROJECTEDCRS": discard
+    of "PROJCRS", "PROJECTEDCRS":
+      if wkt.count("AXIS[") != 2:
+        result = "it is a three-dimensional projected system" & Needs
     of "GEOGCRS", "GEOGRAPHICCRS":
       if wkt.count("AXIS[") != 2:
         result = "it is a three-dimensional latitude/longitude system" & Needs
