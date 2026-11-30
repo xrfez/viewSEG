@@ -508,10 +508,19 @@ each opened file queued to be matched (`followProject`).
   database),
   `takePresets`), `open project` (`projectPath`:
   the folder or its project.nif), `close project`. `wait` covers the project's jobs.
+- **The project's coordinate system** (`project crs`, a code such as `EPSG:2278`, or "" to take
+  it away) is looked up by the library on a job and written into the project's document. It
+  is a projected system or a two-dimensional latitude/longitude one, of the Earth: a vertical,
+  geocentric, compound, three-dimensional or engineering system, or one of an authority other
+  than EPSG, ESRI and OGC, is refused with words. A read-only project is for viewing: it is
+  not changed ("The project is read-only: its coordinate system is not changed."). With no
+  project open the choice is for this run only and is dropped when a project opens. Only the
+  latest ask is taken in: an answer that comes after a clear, or after the project closed, is
+  dropped. Setting the system the project has already changes nothing.
 - **What an agent's commands keep:** as for everything else, an agent's changes are for
   the session. It may make (a new folder only), open and close projects; its trace edits,
-  presets, filters and survey imports are not written into a project, and `project folder`
-  and `update survey`, which write into the project, are the user's alone.
+  presets, filters and survey imports are not written into a project, `project folder`,
+  `project crs` and `update survey`, which write into the project, are the user's alone.
 
 ## Decisions
 
