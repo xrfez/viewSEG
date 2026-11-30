@@ -33,7 +33,8 @@
 ## saved, and 101 was gone after the agent's forget). With the saved role list
 ## assigned from the list in effect, "the file held the agent's role". With an
 ## agent's vibrator profile at change refused instead of held, `hasVibProfileInEffect`
-## (the profile was not in effect).
+## (the profile was not in effect). With `applyEdit` not marking an edit that is absent from
+## what a save writes, "a save of an overlay-only pattern at keep was not marked".
 
 import std/[json, os, sequtils, strutils]
 import viewSEG/core/[agentlevels, analysis, edits, inbox, outputnames, outputtext,
@@ -453,6 +454,32 @@ proc main*() =
       doAssert st.settle(not st.inProject)
       doAssert st.outputTextsInEffect.len == 0 and st.sensors.len == 0 and
         st.projectAuxMarks.len == 0, "closing the project left the overlay"
+      st.shutdown()
+
+    block overlayOnlyPatternSavedAtKeepIsNotKept:
+      var st = appIn(cfg / "pattern-overlay")
+      st.openJob(fx.dir / "pattern-overlay")
+      let pattern = %*{"kind": "name pattern", "patternAction": "save", "namePattern": {
+        "name": "Only", "separator": ".", "parts": [{"kind": "npSrcLine"}, {"kind": "npStem"}]}}
+      st.agentLevel = alChange
+      st.apply Command(kind: ckNamePattern, origin: coAgent, patternAction: npaSave,
+        namePattern: patternOf("Only"))
+      doAssert st.takeNotKept
+      st.agentLevel = alKeep
+      doAssert st.outputPatternsInEffect.len == 1 and st.project.doc.outputPatterns.len == 0
+      st.apply Command(kind: ckNamePattern, origin: coAgent, patternAction: npaSave,
+        namePattern: patternOf("Only"))
+      doAssert st.takeNotKept, "a save of an overlay-only pattern at keep was not marked"
+      doAssert st.said("the entry is the agent's for this session")
+      doAssert "Only" notin st.savedFile(fx.dir / "pattern-overlay")
+      st.agentLevel = alChange
+      st.apply Command(kind: ckNamePattern, origin: coAgent, patternAction: npaSave,
+        namePattern: patternOf("Only"))
+      discard st.takeNotKept
+      st.agentLevel = alKeep
+      let answer = st.agent(fe, pattern)
+      doAssert answer.hasKey("kept") and not answer["kept"].getBool, $answer
+      doAssert "Only" notin st.savedFile(fx.dir / "pattern-overlay")
       st.shutdown()
 
     block catalogAtKeepIsWritten:

@@ -4540,6 +4540,8 @@ proc applyEdit*[T](state: var AppState; origin: CommandOrigin; need: KeepNeed;
     return EditKept(fit: onLive, stored: false, agentEntry: false)
   let onKept = edit(kept)
   if onKept == kfAbsent:
+    if origin != coWindow and need != knChange:
+      state.notKept = true
     EditKept(fit: kfAbsent, stored: false, agentEntry: true)
   elif onKept == kfApplied:
     EditKept(fit: kfApplied, stored: true, agentEntry: false)
