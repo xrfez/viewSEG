@@ -55,6 +55,12 @@ var stepWrites = 0
 var copying = false
 var dstName = ""
 
+var seenWrites: seq[string]
+
+proc recordWrites(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+  {.cast(gcsafe).}:
+    if op == foWrite: seenWrites.add path
+
 proc isOpen(path: string): bool {.nimcall, gcsafe, raises: [].} =
   {.cast(gcsafe).}:
     path == openPath
@@ -74,6 +80,28 @@ proc failStep(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
         hit = stepWrites == (if stepFails == "copy": 1 else: 2)
     of "rename": hit = op == foWrite and path == dstName
     of "folder": hit = op == foWrite and path == dstName.parentDir
+    of "stuck": hit = op == foWrite and path == dstName
+    of "swap":
+      # the first write on the destination: another file is put in its place
+      if op == foWrite and path == dstName:
+        inc stepWrites
+        if stepWrites == 1:
+          try:
+            writeFile(dstName & ".swapped", "someone else's")
+            moveFile(dstName & ".swapped", dstName)
+          except IOError:
+            discard
+        hit = stepWrites == 1
+    of "makeDir":
+      # the destination becomes a folder with content between the check and the move
+      if op == foWrite and path == dstName:
+        try:
+          createDir(dstName)
+          writeFile(dstName / "inside", "x")
+        except IOError:
+          discard
+    of "statDest": hit = op == foStat and path == dstName
+    of "statLog": hit = op == foRead and path == dstName & "-wal"
     else: discard
     if hit: raise newException(OSError, "drive gone (simulated)")
 
@@ -213,10 +241,10 @@ proc main*() =
     doAssert readFile(dst) == readFile(src)
     refusedClosed "copy over an existing file": fs.copyClosedDb(src, dst)
     writeFile(dst, "old db")
-    fs.placeClosedDb(src, dst)
+    doAssert fs.placeClosedDb(src, dst) == poSynced
     doAssert readFile(dst) == readFile(src) and readFile(src).len > 200000
     removeFile(dst)
-    fs.placeClosedDb(src, dst) # a destination that is not there
+    doAssert fs.placeClosedDb(src, dst) == poSynced # a destination that is not there
     doAssert readFile(dst) == readFile(src)
     fs.removeClosedDb(dst)
     doAssert not fileExists(dst)
@@ -235,14 +263,14 @@ proc main*() =
       refusedClosed name & " removed": fs.removeClosedDb(p)
       refusedClosed name & " copied from": fs.copyClosedDb(p, dir / "n.vsdb")
       refusedClosed name & " copied to": fs.copyClosedDb(src, p)
-      refusedClosed name & " placed from": fs.placeClosedDb(p, dst)
-      refusedClosed name & " placed over": fs.placeClosedDb(src, p)
+      refusedClosed name & " placed from": discard fs.placeClosedDb(p, dst)
+      refusedClosed name & " placed over": discard fs.placeClosedDb(src, p)
       doAssert readFile(p) == "plain " & name, "a file of another name changed"
       removeFile(p)
     # a side file is no copy source or destination
     writeFile(dst & "-wal", "")
     refusedClosed "wal copied": fs.copyClosedDb(dst & "-wal", dir / "n.vsdb")
-    refusedClosed "wal placed": fs.placeClosedDb(src, dst & "-wal")
+    refusedClosed "wal placed": discard fs.placeClosedDb(src, dst & "-wal")
     removeFile(dst & "-wal")
     doAssert not fileExists(dir / "n.vsdb") and not fileExists(dst)
     # a seismic file under a database name through a link or a second name
@@ -250,11 +278,11 @@ proc main*() =
       createSymlink(seis, dir / "link.vsdb")
       refusedClosed "link removed": fs.removeClosedDb(dir / "link.vsdb")
       refusedClosed "link copied": fs.copyClosedDb(dir / "link.vsdb", dst)
-      refusedClosed "link placed over": fs.placeClosedDb(src, dir / "link.vsdb")
+      refusedClosed "link placed over": discard fs.placeClosedDb(src, dir / "link.vsdb")
       removeFile(dir / "link.vsdb")
       createHardlink(seis, dir / "hard.vsdb")
       refusedClosed "hard link removed": fs.removeClosedDb(dir / "hard.vsdb")
-      refusedClosed "hard link placed over": fs.placeClosedDb(src, dir / "hard.vsdb")
+      refusedClosed "hard link placed over": discard fs.placeClosedDb(src, dir / "hard.vsdb")
       removeFile(dir / "hard.vsdb")
     createDir(dir / "folder.vsdb")
     refusedClosed "folder removed": fs.removeClosedDb(dir / "folder.vsdb")
@@ -265,10 +293,10 @@ proc main*() =
     openPath = dst
     setStoreCheck(isOpen)
     refusedClosed "open removed": fs.removeClosedDb(dst)
-    refusedClosed "open placed over": fs.placeClosedDb(src, dst)
+    refusedClosed "open placed over": discard fs.placeClosedDb(src, dst)
     refusedClosed "open copied from": fs.copyClosedDb(dst, dir / "n.vsdb")
     openPath = src
-    refusedClosed "open placed from": fs.placeClosedDb(src, dst)
+    refusedClosed "open placed from": discard fs.placeClosedDb(src, dst)
     refusedClosed "open copied over": fs.copyClosedDb(dst, src)
     setStoreCheck(nil)
     doAssert readFile(dst) == "old open db" and not fileExists(dir / "n.vsdb")
@@ -276,14 +304,14 @@ proc main*() =
     for ext in ["-wal", "-journal"]:
       writeFile(src & ext, "unmerged")
       refusedClosed ext & " beside the source": fs.copyClosedDb(src, dir / "n.vsdb")
-      refusedClosed ext & " beside the source": fs.placeClosedDb(src, dst)
+      refusedClosed ext & " beside the source": discard fs.placeClosedDb(src, dst)
       removeFile(src & ext)
       writeFile(dst & ext, "unmerged")
-      refusedClosed ext & " beside the destination": fs.placeClosedDb(src, dst)
+      refusedClosed ext & " beside the destination": discard fs.placeClosedDb(src, dst)
       fs.removeClosedDb(dst & ext) # the side file alone may go
       doAssert not fileExists(dst & ext)
     writeFile(src & "-wal", "") # an empty log is not unfinished work
-    fs.placeClosedDb(src, dst)
+    doAssert fs.placeClosedDb(src, dst) == poSynced
     doAssert readFile(dst) == readFile(src)
     removeFile(src & "-wal")
     # a step that fails: the destination is as it was, nothing is left behind
@@ -298,7 +326,7 @@ proc main*() =
       setFsHook(failStep)
       var raised = false
       try:
-        fs.placeClosedDb(src, dst)
+        discard fs.placeClosedDb(src, dst)
       except IOError, OSError:
         raised = true
       setFsHook(nil)
@@ -324,40 +352,37 @@ proc main*() =
         step & ": a partial copy was left: " & $leftovers(dir)
     # a source that is not there: nothing made
     refusedClosed "absent source": fs.copyClosedDb(dir / "none.vsdb", dst)
-    refusedClosed "absent source placed": fs.placeClosedDb(dir / "none.vsdb", dst)
+    refusedClosed "absent source placed": discard fs.placeClosedDb(dir / "none.vsdb", dst)
     doAssert not fileExists(dst)
-    # the folder sync after the rename fails: reported, the new file is in place
+    # the folder sync after the rename fails: no error, the new file is in place
     writeFile(dst, "old db")
     stepFails = "folder"
     copying = false
     setFsHook(failStep)
-    var raised = false
-    try:
-      fs.placeClosedDb(src, dst)
-    except IOError:
-      raised = true
+    let placedOutcome = fs.placeClosedDb(src, dst)
     setFsHook(nil)
-    doAssert raised, "the folder sync failure was not reported"
+    doAssert placedOutcome == poNotSynced, "the folder sync failure was not reported"
     doAssert readFile(dst) == readFile(src), "the new file is in place"
     doAssert not fileExists(dst & "." & $getCurrentProcessId() & ".tmp")
     removeFile(dst)
     # set aside: renamed in its folder, never over a file
     writeFile(src, "small db bytes")
-    fs.setAsideClosedDb(src, dir / "aside.vsdb")
+    doAssert fs.setAsideClosedDb(src, dir / "aside.vsdb") == poSynced
     doAssert not fileExists(src) and readFile(dir / "aside.vsdb") == "small db bytes"
     writeFile(src, "other bytes")
-    refusedClosed "aside over a file": fs.setAsideClosedDb(src, dir / "aside.vsdb")
+    refusedClosed "aside over a file": discard fs.setAsideClosedDb(src, dir / "aside.vsdb")
     doAssert readFile(src) == "other bytes" and readFile(dir / "aside.vsdb") == "small db bytes"
-    refusedClosed "aside a seismic name": fs.setAsideClosedDb(seis, dir / "n.vsdb")
-    refusedClosed "aside to a seismic name": fs.setAsideClosedDb(src, dir / "n.sgy")
+    refusedClosed "aside a seismic name": discard fs.setAsideClosedDb(seis, dir / "n.vsdb")
+    refusedClosed "aside to a seismic name": discard fs.setAsideClosedDb(src, dir / "n.sgy")
     createDir(dir / "sub")
-    refusedClosed "aside to another folder": fs.setAsideClosedDb(src, dir / "sub" / "n.vsdb")
+    refusedClosed "aside to another folder":
+      discard fs.setAsideClosedDb(src, dir / "sub" / "n.vsdb")
     openPath = src
     setStoreCheck(isOpen)
-    refusedClosed "aside of an open one": fs.setAsideClosedDb(src, dir / "n.vsdb")
+    refusedClosed "aside of an open one": discard fs.setAsideClosedDb(src, dir / "n.vsdb")
     setStoreCheck(nil)
     writeFile(src & "-wal", "unmerged")
-    refusedClosed "aside with a log": fs.setAsideClosedDb(src, dir / "n.vsdb")
+    refusedClosed "aside with a log": discard fs.setAsideClosedDb(src, dir / "n.vsdb")
     removeFile(src & "-wal")
     doAssert readFile(src) == "other bytes" and not fileExists(dir / "n.vsdb")
     # the rename fails (write named for the aside name): the source stays
@@ -366,15 +391,175 @@ proc main*() =
     setFsHook(failStep)
     var asideRaised = false
     try:
-      fs.setAsideClosedDb(src, dir / "n.vsdb")
+      discard fs.setAsideClosedDb(src, dir / "n.vsdb")
     except OSError, IOError:
       asideRaised = true
     setFsHook(nil)
     doAssert asideRaised and readFile(src) == "other bytes" and not fileExists(dir / "n.vsdb"),
       "a failed set-aside moved or lost the file"
+    # the folder sync fails after the move: in place, not synced, no error
+    stepFails = "folder"
+    dstName = dir / "n2.vsdb"
+    setFsHook(failStep)
+    let asideOutcome = fs.setAsideClosedDb(src, dstName)
+    setFsHook(nil)
+    doAssert asideOutcome == poNotSynced, "the failed folder sync of a set-aside was not reported"
+    doAssert not fileExists(src) and readFile(dstName) == "other bytes"
+    removeFile(dstName)
+    writeFile(src, "other bytes")
+    # the aside name becomes a folder after the check: nothing replaced, the source stays
+    stepFails = "makeDir"
+    dstName = dir / "n3.vsdb"
+    setFsHook(failStep)
+    var raceMsg = ""
+    try:
+      discard fs.setAsideClosedDb(src, dstName)
+    except IOError as e:
+      raceMsg = e.msg
+    setFsHook(nil)
+    doAssert raceMsg.contains("exists already") and readFile(src) == "other bytes" and
+      readFile(dstName / "inside") == "x",
+      "a set-aside replaced what appeared at its name: " & raceMsg
+    removeDir(dstName)
     removeFile(src)
     removeFile(dir / "aside.vsdb")
     removeDir(dir / "sub")
+
+    # the main name in capitals is a main name
+    writeFile(src, "NEW DB BYTES " & 'z'.repeat(2000))
+    writeFile(dir / "X.VSDB", "old")
+    doAssert fs.placeClosedDb(src, dir / "X.VSDB") == poSynced
+    doAssert readFile(dir / "X.VSDB") == readFile(src)
+    fs.copyClosedDb(dir / "X.VSDB", dir / "x2.vsdb")
+    doAssert readFile(dir / "x2.vsdb") == readFile(src)
+    fs.removeClosedDb(dir / "x2.vsdb")
+    fs.removeClosedDb(dir / "X.VSDB")
+    # a copy is refused for a log with content beside the destination
+    writeFile(dst & "-wal", "unmerged")
+    refusedClosed "wal beside the copy's destination": fs.copyClosedDb(src, dst)
+    doAssert not fileExists(dst), "a copy was made beside a log"
+    removeFile(dst & "-wal")
+    # a pipe under a database name is no plain file: refused, never opened
+    when not defined(windows):
+      let pipe = dir / "pipe.vsdb"
+      doAssert mkfifo(cstring(pipe), Mode(0o600)) == 0
+      refusedClosed "pipe removed": fs.removeClosedDb(pipe)
+      refusedClosed "pipe copied from": fs.copyClosedDb(pipe, dst)
+      refusedClosed "pipe placed from": discard fs.placeClosedDb(pipe, dst)
+      refusedClosed "pipe placed over": discard fs.placeClosedDb(src, pipe)
+      refusedClosed "pipe set aside": discard fs.setAsideClosedDb(pipe, dir / "n4.vsdb")
+      removeFile(pipe)
+      doAssert mkfifo(cstring(src & "-wal"), Mode(0o600)) == 0
+      refusedClosed "pipe as a log": fs.copyClosedDb(src, dst)
+      removeFile(src & "-wal")
+      doAssert not fileExists(dst)
+    # a name the system cannot look at is no absent name: refused
+    for step in ["statDest", "statLog"]:
+      stepFails = step
+      dstName = dst
+      setFsHook(failStep)
+      var said = ""
+      try:
+        discard fs.placeClosedDb(src, dst)
+      except IOError as e:
+        said = e.msg
+      setFsHook(nil)
+      doAssert said.contains("cannot look at"), step & ": placed: " & said
+      doAssert not fileExists(dst)
+    when not defined(windows):
+      if geteuid() != 0:
+        # a folder that cannot be searched: the real error, not "not found"
+        createDir(dir / "locked")
+        writeFile(dir / "locked" / "k.vsdb", "x")
+        setFilePermissions(dir / "locked", {})
+        var said = ""
+        try:
+          fs.removeClosedDb(dir / "locked" / "k.vsdb")
+        except IOError as e:
+          said = e.msg
+        finally:
+          setFilePermissions(dir / "locked", {fpUserExec, fpUserRead, fpUserWrite})
+        doAssert said.contains("cannot look at"), "an unreadable name was taken for absent: " & said
+        removeDir(dir / "locked")
+      # a folder that is a file in the way is "not found", not a refusal
+      var said = ""
+      try:
+        fs.copyClosedDb(src, seis / "x.vsdb")
+      except IOError as e:
+        said = e.msg
+      doAssert said.len > 0 and not said.contains("cannot look at"), said
+    # the move itself fails (the destination became a folder with content): IOError
+    removeFile(dst)
+    stepFails = "makeDir"
+    dstName = dst
+    let hadBefore = leftovers(dir)
+    setFsHook(failStep)
+    var moveMsg = ""
+    try:
+      discard fs.placeClosedDb(src, dst)
+    except IOError as e:
+      moveMsg = e.msg
+    setFsHook(nil)
+    doAssert moveMsg.startsWith("cannot place " & dst & ": "), moveMsg
+    doAssert readFile(dst / "inside") == "x" and
+      leftovers(dir) == hadBefore & @[dst.extractFilename], $leftovers(dir)
+    removeDir(dst)
+    # no free name for the temporary file: "cannot place"
+    let tmpBase = dst & "." & $getCurrentProcessId()
+    for n in 0 .. 9: writeFile(tmpBase & (if n == 0: "" else: "." & $n) & ".tmp", "x")
+    var tmpMsg = ""
+    try:
+      discard fs.placeClosedDb(src, dst)
+    except IOError as e:
+      tmpMsg = e.msg
+    doAssert tmpMsg.startsWith("cannot place " & dst), tmpMsg
+    for n in 0 .. 9: removeFile(tmpBase & (if n == 0: "" else: "." & $n) & ".tmp")
+    # a copy that fails is removed only while the name is still its own file
+    stepFails = "swap"
+    stepWrites = 0
+    dstName = dst
+    copying = true
+    setFsHook(failStep)
+    var swapMsg = ""
+    try:
+      fs.copyClosedDb(src, dst)
+    except IOError as e:
+      swapMsg = e.msg
+    setFsHook(nil)
+    doAssert swapMsg.len > 0 and not swapMsg.contains("may remain"), swapMsg
+    doAssert fileExists(dst) and readFile(dst) == "someone else's",
+      "another file at the name was removed with the partial copy"
+    removeFile(dst)
+    # and a partial copy that cannot be removed is named
+    stepFails = "stuck"
+    setFsHook(failStep)
+    var stuckMsg = ""
+    try:
+      fs.copyClosedDb(src, dst)
+    except IOError as e:
+      stuckMsg = e.msg
+    setFsHook(nil)
+    doAssert stuckMsg.endsWith("a partial copy may remain at " & dst), stuckMsg
+    removeFile(dst)
+    # a name with no folder part syncs the current folder, "." for the hook
+    let here = getCurrentDir()
+    setCurrentDir(dir)
+    try:
+      writeFile("rel.vsdb", "NEW")
+      setFsHook(recordWrites)
+      seenWrites.setLen(0)
+      doAssert fs.placeClosedDb("rel.vsdb", "rel2.vsdb") == poSynced
+      doAssert "." in seenWrites, "the folder sync of a bare name skipped the hook: " & $seenWrites
+      seenWrites.setLen(0)
+      doAssert fs.setAsideClosedDb("rel2.vsdb", "rel3.vsdb") == poSynced
+      setFsHook(nil)
+      doAssert "." in seenWrites, "the set-aside's folder sync skipped the hook: " & $seenWrites
+    finally:
+      setFsHook(nil)
+      setCurrentDir(here)
+    removeFile(dir / "rel.vsdb")
+    removeFile(dir / "rel3.vsdb")
+    removeFile(src)
     removeFile(seis)
   removeDir(dir)
   echo "tfilesystematomic: ok"
