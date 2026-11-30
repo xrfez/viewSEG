@@ -57,7 +57,8 @@ const
     ("core/store/db.nim", "expandFilename fileExists getFileInfo readBuffer readFile " &
       "symlinkExists tryRemoveFile open",
       "the database layer looks at its own files by stat; it opens the header of a lone " &
-      "journal and reserves a backup name itself, which `fs` would refuse")]
+      "journal and of a main database file (a copy not open here) and reserves a backup " &
+      "name itself, which `fs` would refuse")]
     ## every call past the seam the program makes, and why it may: each on
     ## the program's own folders, or on a thread of its own
   UiThread = ["core/state.nim", "remote/", "view/", "ui/"]
