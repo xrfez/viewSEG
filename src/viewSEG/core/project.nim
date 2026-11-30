@@ -8,7 +8,7 @@
 ## ```
 ## <project>/
 ##   project.nif          the project document (`core/projectnif`)
-##   layout.nif           the windows as they were arranged in the project
+##   layout.nif           the windows' arrangement and the Files window's sort order
 ##   files/               what is remembered about each data file (`core/filememory`)
 ##   survey/files/        copies of the survey files imported
 ##   survey/survey.bin    the survey as imported (`core/surveystore`)
@@ -22,7 +22,7 @@ import std/[options, os, strutils, times]
 import parseSEG
 import breakmodel, crsdef, displaypresets, edits, filesystem, join, nif, outputbinary, outputnames,
     outputtext, processing, shotlayout, shotlog,
-  sensors, stationmoves, tracerules, underlays, vendormaps, vibprofile
+  sensors, stationmoves, tracerules, underlays, vendormaps, vibprofile, windowbook
 
 const
   ProjectFileName* = "project.nif"       ## the project document, in the project folder
@@ -310,6 +310,8 @@ type
       lock*: FileLock               ## taken: this program writes the project
       owner*: Owner                 ## who holds the lock, when it was not taken
       layout*: string               ## the project's window arrangement; "" for none
+      windows*: WindowBook         ## its window book; the default when the file has none
+      layoutFound*: bool           ## a layout file was read
       created*: bool                ## made by New project
       storeThere*: bool             ## `survey.bin` is there, of the size the document says
       fetch*: FetchState            ## the project folder's records copy

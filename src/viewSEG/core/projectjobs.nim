@@ -357,7 +357,11 @@ proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
         let layout = dir / ProjectLayoutName
         if fs.fileExists(layout):
           let l = loadLayoutFile(layout)
-          if l.found: news.layout = l.layout.imgui
+          if l.found:
+            news.layout = l.layout.imgui
+            news.windows = l.layout.windows
+            news.layoutFound = true
+          for n in l.notes: news.problems.add n.text
         ctx.setPhase "looking at its folders"
         looks(news.doc, dir, news.folders, news.originals)
         let store = dir.partOf(SurveyStoreName)

@@ -1,5 +1,4 @@
-## The agent-level check (`core/agentlevel`), with no change to what an agent
-## can do.
+## The agent-level check (`core/agentlevel`). `ckWindows` is offered, at keep.
 ##
 ## Every command kind is classed in `NeedOf` (a kind added to `Command` without
 ## a class does not compile). The door refuses the two sets `FileRefusal` and
@@ -31,7 +30,7 @@ const
     ckRenameReference, ckCopyReference, ckViewReference, ckCloseRefView, ckSetCompare,
     ckClearCompare, ckSwapCompare, ckCompareDisplay, ckCompareWindow, ckSubfolders, ckCorrelate,
     ckTreatAs, ckFileAuxMark, ckProjectAuxMark, ckStationMove, ckTraceRule, ckSensor,
-    ckOwnPosition, ckReceiverGather, ckUnderlay}
+    ckOwnPosition, ckReceiverGather, ckUnderlay, ckWindows}
   WasWrites = {ckExportSettings, ckExportLayout, ckExportLog, ckSaveLayout, ckImportLayout,
     ckResetSettings,
     ckExportEdits, ckImportEdits, ckForgetFiles, ckImportShotLog, ckRemoveShotLog,
@@ -99,7 +98,7 @@ proc main*() =
       Keeps = {ckNamePattern, ckOutputText, ckOutputBinary, ckProjectAuxMark, ckStationMove,
         ckTraceRule, ckSensor, ckOpenProject, ckCloseProject, ckProjectFolder, ckProjectCrs,
         ckVibProfile, ckVibWeights, ckShotLayout, ckRemoveShotLog, ckClearShotLog,
-        ckRemapShotLog, ckEditShotCell, ckUndoShotEdit, ckRedoShotEdit}
+        ckRemapShotLog, ckEditShotCell, ckUndoShotEdit, ckRedoShotEdit, ckWindows}
       Writes = {ckNewProject, ckStoreReference, ckGenerateReference, ckPilotReference,
         ckDeleteReference, ckRenameReference, ckCopyReference, ckUpdateSurvey, ckExportSettings,
         ckExportLayout, ckExportLog, ckExportEdits, ckExportShotSps, ckCutGather,
@@ -118,7 +117,7 @@ proc main*() =
       doAssert NeedOf[k] == want, $k & " is " & $NeedOf[k]
       inc counts[NeedOf[k]]
     doAssert Looks * Keeps == {} and Looks * Writes == {} and Keeps * Writes == {}
-    doAssert counts[nLook] == 9 and counts[nKeep] == 20 and counts[nWrite] == 15 and
+    doAssert counts[nLook] == 9 and counts[nKeep] == 21 and counts[nWrite] == 15 and
       counts[nNever] == 15 and counts[nChange] == 71, $counts
     doAssert ckUnderlay notin Nevers and NeedOf[ckUnderlay] == nChange, "D246"
 

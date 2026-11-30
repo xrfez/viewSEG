@@ -1102,8 +1102,9 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   (versioned; every path kept relative to the project folder and absolute; a missing data
   folder re-pointed with `ckProjectFolder`), copies of the survey files imported (`survey/files/`,
   each with its original's path, size, time and quick hash) and the survey as imported
-  (`survey/survey.bin`, what parseSEG read from the copies, hashed whole), the windows'
-  arrangement (`layout.nif`), and `cache/`. Data folders are never written to. `AppState`
+   (`survey/survey.bin`, what parseSEG read from the copies, hashed whole), the windows'
+   arrangement and the Files window's sort order (`layout.nif`), and `cache/`. Data folders
+   are never written to. `AppState`
   keeps the project open (`project`): its jobs (`openProjectWork` on the interactive lane;
   `keepSurveyWork`, `updateSurveyWork` and `restoreWork` on the background lane, posting
   `mkProject`), the geometry made from `survey.bin`, and a queue of the files opened,
@@ -1111,7 +1112,8 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   survey file read (`followProject`, after every command and drained inbox). The user's
   import with a project open is kept in it when it ends (`keepImport`). While a project is
   open the display presets and the plot's filters a window changes go to the project,
-  not the settings, and `saveArrangement` writes the project's `layout.nif`; closing it
+   not the settings, and `saveArrangement` writes the project's `layout.nif` (the
+   arrangement and the Files window's sort order); closing it
   (`leaveProject`) brings back the user's own. The document is written by the disk thread
   as the settings are; `survey.bin` by its job, renamed only when whole. One program at a
   time writes a project: the first holds `.lock` (`fs.lockFile`) and names itself in
@@ -1859,8 +1861,11 @@ over a **Unix-domain socket**.
   agent's (`origin: coAgent`), and `core` changes nothing saved for it (`keeps`, under
   "Settings" above): what a panel's display, display header and sort become is what new
   plots start with until the program quits, and an open adds to the recent files of the
-  session, but neither reaches `settings.nif`; nothing reaches `layout.nif`. Messages and
-  the session log still list each command. `core` brings a display's numbers within the
+   session, but neither reaches `settings.nif`. An agent's Files window sort reaches
+   `layout.nif` when agent control is at keep or write; at look or change it is for the
+   session only. The windows' arrangement never reaches `layout.nif` from an agent.
+   Messages and the session log still list each command. `core` brings a display's
+   numbers within the
   ranges the controls and the settings file take (`bounded`: a NaN or an infinity, which
   the settings file has no literal for, ended the program) and takes a header field or
   sort key given twice once.

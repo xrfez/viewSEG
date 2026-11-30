@@ -160,6 +160,7 @@ const NeedOf*: array[CommandKind, Need] = [
     ckCutGather: nWrite,
     ckExportShotSps: nWrite,
     ckUnderlay: nChange,
+    ckWindows: nKeep,
     ckAgentLevel: nNever,
 ]
   ## The floor of every command kind. A kind that is not named does not compile.

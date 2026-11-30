@@ -2408,7 +2408,9 @@ proc run*(opts = RunOptions()): int =
   for n in leapNotes: ui.core.report(n.severity, "leap seconds", n.text)
   ui.placed = place.moved # its place now is saved after the first frame
   for (severity, text) in last.notes: ui.core.report(severity, "layouts", text)
-  if last.found: ui.arrange(last.layout.imgui)
+  if last.found:
+    ui.arrange(last.layout.imgui)
+    ui.core.takeWindows(last.layout.windows)
   ui.setTheme()
   when defined(windows):
     ui.say(framesNote(windowsVersionNow()))

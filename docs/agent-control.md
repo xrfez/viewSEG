@@ -481,6 +481,7 @@ kind, its class and whether it is offered today.
 | `slice by shot log` | write | no |
 | `export SPS` | write | no |
 | `underlay` | change | yes |
+| `window settings` | keep | yes |
 | `agent level` | never | no |
 
 <!-- command-table:end -->
@@ -498,9 +499,12 @@ Turn agent control on for agents you would let do what you can do in the windows
   acts exactly as if you had done it: the display, gain, filters, display header, sort and display presets
   it sets are what a new plot starts with until you quit, the theme it picks is the program's
   until then, and the files and folders it opens are
-  in File > Open recent until then. Nothing of it is saved: not the defaults for new plots, not the
-  recent files and folders, nothing in `settings.nif` or `layout.nif`. What you change by
-  hand is saved as always, also while an agent is connected, and only your change: if an
+   in File > Open recent until then. Nothing of it is saved in `settings.nif`: not the
+   defaults for new plots, not the recent files and folders. A Files window sort an agent
+   sets is kept in `layout.nif` when agent control is at keep or write; at look or change
+   it lasts the session only. The windows' arrangement is never an agent's to change.
+   What you change by hand is saved as always, also while an agent is connected, and
+   only your change: if an
   agent set the gain and you then pick another display mode, the mode is saved and the
   gain stays as you last set it. When viewSEG starts again, everything is as you last left
   it by hand, whatever agents did. An export of the settings writes yours. Messages and
@@ -532,7 +536,9 @@ Turn agent control on for agents you would let do what you can do in the windows
   whole (units, readout fields, calibration), importing settings, loading a layout,
   and what the Window and View menus do (resetting the windows, bringing them onto a screen,
   showing and hiding them). Those are not commands at all: the windows are arranged by the
-  window itself, which saves what it arranges as yours, so they stay with you.
+  window itself, which saves what it arranges as yours, so they stay with you. The Files
+  window's sort order is a job setting, not one of these: at keep or write an agent may
+  set it, and it is kept in `layout.nif`.
 - **Reach anything but this viewSEG.** The socket is a file only you can use (mode 0600);
   on Linux and macOS a client must run as your user, and `--mcp-stdio` and `--mcp-call`
   talk only to a viewSEG of your user. Nothing listens on the network. Every program that

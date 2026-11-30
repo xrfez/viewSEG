@@ -14,7 +14,8 @@
 ##
 ## The arrangement itself is the GUI toolkit's own text (Dear ImGui's layout
 ## text, in its `.ini` form), carried as a string: `core` stores it and
-## never reads it. Three places hold layouts:
+## never reads it. `(windows (files (order ...)))` beside it is the Files
+## window's sort order (`core/windowbook`). Three places hold layouts:
 ##
 ## - `<config>/layout.nif`: the arrangement when the program last closed,
 ##   restored at start (`loadLayoutFile`, which moves a damaged file aside as
@@ -23,7 +24,7 @@
 ## - `<assets>/layouts/*.nif`: presets that ship with the program.
 
 import std/[algorithm, os, strutils]
-import filesystem, log, nif, persist
+import filesystem, log, nif, persist, windowbook
 
 export nif
 
@@ -39,6 +40,7 @@ type
     ## An arrangement of the windows.
     name*: string  ## what the user called it; "" for none
     imgui*: string ## the toolkit's own layout text
+    windows*: WindowBook ## the Files window's sort order; the default when the file has none
 
   SavedLayout* = object
     ## A layout that can be loaded.
@@ -66,6 +68,7 @@ func layoutDocument*(l: Layout): string =
   w.open("imgui")
   w.add l.imgui
   w.close()
+  writeWindows(w, l.windows)
   w.close()
   w.finish
 
@@ -94,6 +97,8 @@ proc readLayout*(doc: openArray[NifNode]; name: string; problems: var seq[string
       elif one and c.tag == "imgui" and c.kids[0].kind == nkString:
         result.imgui = c.kids[0].text
         imgui = true
+      elif c.isTree("windows"):
+        result.windows = readWindows(c, name, problems)
       else:
         problem(name & " line " & $c.line & ": " & describe(c) & " in (layout) is " &
           "not known or not usable; skipped.")

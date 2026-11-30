@@ -23,6 +23,7 @@
 ## the warning colour), and one that ends before its last trace as
 ## incomplete. "Follow the latest", at the foot, shows each new file once it
 ## is whole; off, the plot stays on the file the user chose.
+## The sort order is the window book's (`ckWindows`), not this window's own.
 
 import std/[algorithm, options, os, strutils, tables, times]
 import imguin/cimgui
@@ -38,7 +39,8 @@ type
     ## The window's own state between frames.
     filter: array[128, char]
     table: FileTable
-    order: FileOrder
+    sortTable: string ## the table id the book was last pushed into
+    sortSynced: bool ## that table has been given the book's order once
     chosen: string ## the chosen file last frame: a new one is scrolled into view
     follow: bool
     focus: FocusClicks ## a click on a row acts only in a window that had the focus
@@ -289,6 +291,98 @@ proc treatMenu(e: FileEntry; commands: var seq[Command]; marks: var Marks) =
       if marks.item(words, e.treat.subSort == some(v)): commands.say("", "", subSortName(v))
     igEndMenu()
 
+func filesColumn(c: FileColumn): FilesColumn =
+  ## `c` as the window book names it.
+  case c
+  of fcName: fscName
+  of fcType: fscType
+  of fcSize: fscSize
+  of fcModified: fscModified
+  of fcFolder: fscFolder
+  of fcTrigger: fscTrigger
+  of fcController: fscController
+  of fcVibrator: fscVibrator
+  of fcLine: fscLine
+  of fcStation: fscStation
+  of fcShot: fscShot
+  of fcSweepId: fscSweep
+  of fcLength: fscLength
+  of fcState: fscState
+  of fcPair: fscPair
+  of fcForce: fscForce
+  of fcThd: fscThd
+  of fcLimits: fscLimits
+  of fcKind: fscKind
+  of fcOrder: fscTraces
+
+func fileColumn(c: FilesColumn): FileColumn =
+  ## The table column `c` names.
+  case c
+  of fscName: fcName
+  of fscType: fcType
+  of fscSize: fcSize
+  of fscModified: fcModified
+  of fscFolder: fcFolder
+  of fscTrigger: fcTrigger
+  of fscController: fcController
+  of fscVibrator: fcVibrator
+  of fscLine: fcLine
+  of fscStation: fcStation
+  of fscShot: fcShot
+  of fscSweep: fcSweepId
+  of fscLength: fcLength
+  of fscState: fcState
+  of fscPair: fcPair
+  of fscForce: fcForce
+  of fscThd: fcThd
+  of fscLimits: fcLimits
+  of fscKind: fcKind
+  of fscTraces: fcOrder
+
+func specsOrder(specs: ptr ImGuiTableSortSpecs): FileOrder =
+  if specs.SpecsCount <= 0: return
+  let s = specs.Specs[]
+  FileOrder(column: FileColumn(clamp(int(s.ColumnUserID), 0, ord(FileColumn.high))),
+    descending: s.SortDirection == ImGui_SortDirection_Descending)
+
+func specsDiverge(specs: ptr ImGuiTableSortSpecs; order: FileOrder): bool =
+  specs.SpecsCount <= 0 or specsOrder(specs) != order
+
+proc syncSort(ui: var FileListUi; st: AppState; id: string; colAt: array[FileColumn, int];
+    specs: ptr ImGuiTableSortSpecs; commands: var seq[Command]): FileOrder =
+  ## The order the rows follow this frame. A click posts `ckWindows`; until
+  ## that lands, and when the book's column is not in the table, the rows
+  ## follow what was asked. The book is pushed into the table once, not
+  ## every frame (a repeat marks the layout dirty).
+  let book = st.windows.files.order
+  let bookCol = fileColumn(book.column)
+  result = FileOrder(column: bookCol, descending: book.descending)
+  let at = colAt[bookCol]
+  if ui.sortTable != id:
+    ui.sortTable = id
+    ui.sortSynced = false
+  if at < 0 and (book.column != fscName or book.descending):
+    commands.add Command(kind: ckWindows, window: widFiles, windowPatch: WindowPatch())
+    return FileOrder()
+  if specs == nil: return
+  let dir = if book.descending: ImGui_SortDirection_Descending else: ImGui_SortDirection_Ascending
+  if not ui.sortSynced:
+    ui.sortSynced = true
+    if specsDiverge(specs, result):
+      igTableSetColumnSortDirection(cint(at), dir, false)
+      specs.SpecsDirty = false
+    return
+  if specs.SpecsDirty and specs.SpecsCount > 0:
+    let asked = specsOrder(specs)
+    if asked != result:
+      commands.add Command(kind: ckWindows, window: widFiles, windowPatch: WindowPatch(
+        order: FilesOrder(column: filesColumn(asked.column), descending: asked.descending)))
+      result = asked
+    specs.SpecsDirty = false
+  elif specsDiverge(specs, result):
+    igTableSetColumnSortDirection(cint(at), dir, false)
+    specs.SpecsDirty = false
+
 proc drawRows(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: var Marks;
     res: var FileListOutput) =
   ## The table, sorted as its headers say, with only the rows in view drawn.
@@ -343,21 +437,37 @@ proc drawRows(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: va
   if not igBeginTable(id.cstring, cint(heads.len), tableFlags, ImVec2_c(x: 0, y: -footer), inner):
     return
   igTableSetupScrollFreeze(0, 1)
-  igTableSetupColumn("Name", (if only: 0 else: ImGui_TableColumnFlags_DefaultSort.cint) or
-    (if sweeps: ImGui_TableColumnFlags_WidthFixed.cint else: ImGui_TableColumnFlags_WidthStretch.cint) or
-    ImGui_TableColumnFlags_NoHide.cint, (if sweeps: 11 * em else: 2'f32), 0)
-  if tree: igTableSetupColumn("Folder", ImGui_TableColumnFlags_WidthStretch.cint, 1, 4)
+  var colAt: array[FileColumn, int]
+  var nextCol = 0
+  for c in FileColumn: colAt[c] = -1
+  template place(col: FileColumn; body: untyped) =
+    colAt[col] = nextCol
+    inc nextCol
+    body
+  place fcName:
+    igTableSetupColumn("Name", (if only: 0 else: ImGui_TableColumnFlags_DefaultSort.cint) or
+      (if sweeps: ImGui_TableColumnFlags_WidthFixed.cint
+       else: ImGui_TableColumnFlags_WidthStretch.cint) or
+      ImGui_TableColumnFlags_NoHide.cint, (if sweeps: 11 * em else: 2'f32), 0)
+  if tree:
+    place fcFolder:
+      igTableSetupColumn("Folder", ImGui_TableColumnFlags_WidthStretch.cint, 1, 4)
   # With a signature file's columns the name says what a Type column would, and the size and the
   # time of the file are for the column chooser: the room goes to the sweep.
   let hide = if sweeps: ImGui_TableColumnFlags_DefaultHide.cint else: 0.cint
-  igTableSetupColumn("Type", hide, 0, 1)
+  place fcType:
+    igTableSetupColumn("Type", hide, 0, 1)
   # (the room the longest word of the column needs, and the sort arrow's)
-  igTableSetupColumn("Kind", hide or ImGui_TableColumnFlags_WidthFixed.cint, kindWidth,
-    uint32(ord(fcKind)))
-  igTableSetupColumn("Order", hide or ImGui_TableColumnFlags_WidthFixed.cint, orderWidth,
-    uint32(ord(fcOrder)))
-  igTableSetupColumn("Size", ImGui_TableColumnFlags_PreferSortDescending.cint or hide, 0, 2)
-  igTableSetupColumn("Modified", ImGui_TableColumnFlags_PreferSortDescending.cint or hide, 0, 3)
+  place fcKind:
+    igTableSetupColumn("Kind", hide or ImGui_TableColumnFlags_WidthFixed.cint, kindWidth,
+      uint32(ord(fcKind)))
+  place fcOrder:
+    igTableSetupColumn("Order", hide or ImGui_TableColumnFlags_WidthFixed.cint, orderWidth,
+      uint32(ord(fcOrder)))
+  place fcSize:
+    igTableSetupColumn("Size", ImGui_TableColumnFlags_PreferSortDescending.cint or hide, 0, 2)
+  place fcModified:
+    igTableSetupColumn("Modified", ImGui_TableColumnFlags_PreferSortDescending.cint or hide, 0, 3)
   if sweeps:
     for c in SweepColumns:
       # the first three are shown, the rest hidden until the column chooser shows them
@@ -372,7 +482,8 @@ proc drawRows(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: va
       else: width = 5.5 * em
       if c notin {fcTrigger, fcController, fcVibrator}:
         flags = flags or ImGui_TableColumnFlags_DefaultHide.cint
-      igTableSetupColumn(($c).cstring, flags, width, uint32(ord(c)))
+      place c:
+        igTableSetupColumn(($c).cstring, flags, width, uint32(ord(c)))
   igPushItemFlag(ImGui_ItemFlags_NoTabStop.cint, true) # the list is one stop of Tab
   igTableNextRow(ImGui_TableRowFlags_Headers.cint, 0)
   for c, name in heads:
@@ -380,16 +491,8 @@ proc drawRows(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: va
       igTableHeader(name.cstring)
       tip("Click to sort by " & name)
   igPopItemFlag()
-  let specs = igTableGetSortSpecs()
-  if specs != nil and specs.SpecsCount > 0:
-    let s = specs.Specs[]
-    ui.order = FileOrder(column: FileColumn(clamp(int(s.ColumnUserID), 0, ord(FileColumn.high))),
-      descending: s.SortDirection == ImGui_SortDirection_Descending)
-    specs.SpecsDirty = false
-  elif ui.order.column == fcFolder and not tree or ui.order.column in SweepColumns and
-      not sweeps:
-    ui.order = FileOrder() # the Folder column went with the subfolders, the sweep ones with the tick
-  ui.table.update(f, ui.filterText, ui.order, ui.sweepFilter(st))
+  let order = ui.syncSort(st, id, colAt, igTableGetSortSpecs(), res.commands)
+  ui.table.update(f, ui.filterText, order, ui.sweepFilter(st))
   let chosenRow = ui.table.chosenRow(f, f.chosen)
   let today = getTime()
   ui.keys.beforeRows()

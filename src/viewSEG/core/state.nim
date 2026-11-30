@@ -132,13 +132,13 @@ import agentlevels, analysis, analysisreader, breaknorm, closer, compare, compar
       tiles, traceids, tracerules,
       vendorfieldjobs,
   traceorder, treatas, underlays, underlaystate, underlaywork, vendorfieldlist, vendorjobs,
-  vendormaps, vibprofile, watch, zoom
+  vendormaps, vibprofile, watch, windowbook, zoom
 import records/[queries, schema, storeprotocol, storethread]
 
 export agentlevels, analysis, compare, edits, filelist, filememory, firstbreaks, identity, inbox,
     jobs, join,
     shotfollowtarget, shotselect,
-    layouts, log,
+    layouts, log, windowbook,
   mapstate, panels, persist, pick, project, outputnames, recordqc, references, selection, session,
     settings,
   shots, spectra, spread, survey, threads, tiles, traceids, underlays, underlaystate,
@@ -436,6 +436,8 @@ type
       ## move it up or down, choose or clear its coordinate system. An underlay is named by the
       ## absolute path it was added with. An agent's underlay is for the session: it is not
       ## written into the project
+    ckWindows = "window settings"
+      ## the Files window's sort order, kept in the layout
     ckAgentLevel = "agent level"
       ## set how far agent control may go: look, change, keep or write. Only a window
       ## gives it; an agent cannot raise or lower the level
@@ -905,6 +907,11 @@ type
       binarySet*: OutputBinary
         ## ckOutputBinary: the set to save; for delete and choose, `name` is
         ## the name (empty chooses no binary header value)
+    of ckWindows:
+      window*: WindowId
+        ## ckWindows: which window
+      windowPatch*: WindowPatch
+        ## ckWindows: the settings that window keeps
     of ckAgentLevel:
       agentLevel*: AgentLevel
         ## the level agent control runs at from now on
@@ -1150,6 +1157,7 @@ type
     refusedRev: int                 ## the revision whose document was too large to save, said once
     changedAt: MonoTime
     userArrangement: string         ## the user's own window arrangement, back when the project closes
+    userWindows: WindowBook         ## the user's window book, back when the project closes
     userPresets: seq[DisplayPreset] ## the presets in effect before it opened, back when it closes
     userProcessing: Processing      ## the plot's filters in effect before it opened, back when it closes
     userBreakModel: BreakModel      ## the first-break model in effect before it opened, back when it closes
@@ -1904,6 +1912,9 @@ type
     importsBy: seq[CommandOrigin]
       ## who asked for each settings import being read, oldest first
     arrangement: string ## how the windows are arranged now (the toolkit's text)
+    windows: WindowBook ## the window book in effect
+    keptWindows: WindowBook ## the window book a save writes
+    windowsRev: int ## bumped when the book in effect changes
     layoutRev, layoutSaved: int
     layoutAt: MonoTime ## when the arrangement last changed
     persistAt: MonoTime ## the `now` of the last `persist`: the clock the retries follow
@@ -2148,7 +2159,8 @@ proc useLiveAgentLevel*(state: var AppState; level: AgentLevel) =
 proc saveNamed(state: var AppState; name, imgui: string) =
   ## Keeps `imgui` as the user's layout `name`, replacing one of that name.
   let path = layoutPath(state.configDir, name)
-  state.diskIo.replace(path, layoutDocument(Layout(name: name, imgui: imgui)),
+  state.diskIo.replace(path, layoutDocument(Layout(name: name, imgui: imgui,
+    windows: state.keptWindows)),
     "the layout \"" & name & "\"", done = "Layout \"" & name & "\" saved in " & path & ".")
   state.layoutList = state.layoutList.added(SavedLayout(name: name, path: path))
   state.savedLayouts.add SavedLayout(name: name, path: path)
@@ -2182,6 +2194,27 @@ func loadedLayout*(state: AppState): lent Layout {.inline.} =
 func layoutLoads*(state: AppState): int {.inline.} =
   ## Bumped each time a layout is loaded.
   state.loads
+
+func windows*(state: AppState): WindowBook {.inline.} =
+  ## The window book in effect: the Files window's sort order.
+  state.windows
+
+func keptWindows*(state: AppState): WindowBook {.inline.} =
+  ## The window book a save writes.
+  state.keptWindows
+
+func windowsRevision*(state: AppState): int {.inline.} =
+  ## Bumped when the window book in effect changes.
+  state.windowsRev
+
+proc takeWindows*(state: var AppState; book: WindowBook) =
+  ## Makes `book` the window book in effect and the one a save writes,
+  ## without marking a save. A start and a project open use it.
+  assertUiThread()
+  if state.windows != book or state.keptWindows != book:
+    state.windows = book
+    state.keptWindows = book
+    inc state.windowsRev
 
 func arrangement*(state: AppState): lent string {.inline.} =
   ## How the windows are arranged, as the frontend last said (`ckLayout`).
@@ -2229,17 +2262,20 @@ proc saveSettings(state: var AppState; first = false) =
 proc saveArrangement(state: var AppState; first = false) =
   ## Hands the window layout to the disk thread; `first`: before what waits
   ## there. While a project is open, it is the project's (in its folder).
-  if state.arrangement.len > 0:
+  ## A book that is not the default is written even when the arrangement is
+  ## still empty, so a sort order is not lost. A read-only project is not written.
+  let book = state.keptWindows
+  if state.arrangement.len > 0 or book != WindowBook():
+    let doc = layoutDocument(Layout(imgui: state.arrangement, windows: book))
     if state.project.dir.len > 0:
       if not state.project.readOnly:
-        state.diskIo.replace(state.project.dir / ProjectLayoutName,
-          layoutDocument(Layout(imgui: state.arrangement)), "the project's window layout",
-          first = first, report = sdLayout, revision = state.layoutRev,
+        state.diskIo.replace(state.project.dir / ProjectLayoutName, doc,
+          "the project's window layout", first = first, report = sdLayout,
+          revision = state.layoutRev,
           serial = state.handing(sdLayout, "the project's window layout"))
     elif state.configDir.len > 0:
-      state.disk.replace(state.configDir / LayoutFileName,
-        layoutDocument(Layout(imgui: state.arrangement)), "the window layout", first = first,
-        report = sdLayout, revision = state.layoutRev,
+      state.disk.replace(state.configDir / LayoutFileName, doc, "the window layout",
+        first = first, report = sdLayout, revision = state.layoutRev,
         serial = state.handing(sdLayout, "the window layout"))
   state.layoutSaved = state.layoutRev
 
@@ -10016,10 +10052,16 @@ proc leaveProject(state: var AppState; restoreUser: bool) =
   if p.doc.hasBreakModel: s.plot.display.breakModel = p.userBreakModel
   state.takeSettings(s)
   if restoreUser and p.userArrangement.len > 0:
-    state.loaded = Layout(imgui: p.userArrangement)
+    state.loaded = Layout(imgui: p.userArrangement, windows: p.userWindows)
     inc state.loads
     state.arrangement = p.userArrangement
     state.layoutSaved = state.layoutRev # the user's own, as saved
+  if restoreUser:
+    if state.windows != p.userWindows or state.keptWindows != p.userWindows:
+      state.windows = p.userWindows
+      state.keptWindows = p.userWindows
+      inc state.windowsRev
+    state.layoutSaved = state.layoutRev
   let (job, jobDir, jobBy) = (p.job, p.jobDir, p.jobBy)
   state.project = ProjectState(job: job, jobDir: jobDir, jobBy: jobBy, surveyJob: NoJob,
     lookJob: NoJob, originalsJob: NoJob, revision: p.revision + 1)
@@ -10521,6 +10563,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
     return
   let wasIn = p.dir.len > 0
   let userArrangement = if wasIn: p.userArrangement else: state.arrangement
+  let userWindows = if wasIn: p.userWindows else: state.windows
   let userPresets = if wasIn and p.doc.hasPresets: p.userPresets else: state.settings.displayPresets
   let userProcessing = if wasIn and p.doc.hasProcessing: p.userProcessing
                        else: state.settings.plot.processing
@@ -10544,7 +10587,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
     else: (0, 0)
   p = ProjectState(dir: dir, doc: move news.doc, lock: news.lock, owner: news.owner,
     folders: move news.folders, originals: move news.originals, by: by,
-    userArrangement: userArrangement, userPresets: userPresets,
+    userArrangement: userArrangement, userWindows: userWindows, userPresets: userPresets,
     userProcessing: userProcessing, userBreakModel: userBreakModel, surveyJob: NoJob,
     lookJob: NoJob, originalsJob: NoJob, job: NoJob, revision: p.revision + 1)
   state.dropHeld()
@@ -10585,14 +10628,19 @@ proc takeOpened(state: var AppState; m: sink Msg) =
   if p.doc.hasProcessing: s.plot.processing = p.doc.processing
   if p.doc.hasBreakModel: s.plot.display.breakModel = p.doc.breakModel
   state.takeSettings(s)
-  if news.layout.len > 0:
-    state.loaded = Layout(imgui: news.layout)
-    inc state.loads
-    state.arrangement = news.layout
+  if news.layoutFound:
+    if news.layout.len > 0:
+      state.loaded = Layout(imgui: news.layout, windows: news.windows)
+      inc state.loads
+      state.arrangement = news.layout
+    state.takeWindows(news.windows)
     state.layoutSaved = state.layoutRev
   elif not p.readOnly and state.arrangement.len > 0:
+    state.takeWindows(WindowBook())
     inc state.layoutRev # the windows as they are, the project's own from now on
     state.layoutAt = getMonoTime()
+  else:
+    state.takeWindows(WindowBook())
   state.logProblems("project", news.problems)
   if p.doc.hasVibProfile and p.doc.vibProfile.hundredConflict.len > 0:
     state.log.add(sevWarning, "project", p.doc.vibProfile.hundredConflict)
@@ -16189,7 +16237,8 @@ proc applyCommand(state: var AppState; cmd: Command) =
     elif state.arrangement.len == 0: state.ignore(cmd, "the window layout is not known yet")
     else:
       state.diskIo.replace(cmd.docPath, layoutDocument(Layout(
-        name: cmd.docPath.splitFile.name, imgui: state.arrangement)), "the exported layout",
+        name: cmd.docPath.splitFile.name, imgui: state.arrangement,
+        windows: state.keptWindows)), "the exported layout",
         done = "Layout exported to " & cmd.docPath & ".")
   of ckResetSettings:
     let file = state.settingsFile
@@ -16737,6 +16786,24 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckCutGather: state.cutGatherCmd(cmd)
   of ckExportShotSps: state.exportShotSpsCmd(cmd)
   of ckUnderlay: state.underlayCommand(cmd)
+  of ckWindows:
+    var trial = state.windows
+    trial.apply(cmd.window, cmd.windowPatch)
+    if trial != state.windows:
+      let storing = stores(cmd.origin, knKeep, state.agentLevel)
+      state.windows.apply(cmd.window, cmd.windowPatch)
+      inc state.windowsRev
+      if storing:
+        let keptBefore = state.keptWindows
+        state.keptWindows.apply(cmd.window, cmd.windowPatch)
+        if state.keptWindows != keptBefore:
+          inc state.layoutRev
+          state.layoutAt = getMonoTime()
+      elif cmd.origin != coWindow:
+        state.notKept = true
+      if state.project.dir.len > 0 and state.project.readOnly:
+        state.log.add(sevInfo, "layouts", "The Files window's sort order is kept for " &
+          "this session: the project is read-only.")
   of ckAgentLevel:
     if not keeps(cmd.origin):
       state.ignore(cmd, "The user does this in the window.")
@@ -16767,6 +16834,11 @@ proc takeLayout(state: var AppState; m: Msg) =
   if layoutNameProblem(l.name).len > 0: l.name = "Imported"
   state.loaded = l
   inc state.loads
+  let bookBefore = state.keptWindows
+  state.takeWindows(l.windows)
+  if state.keptWindows != bookBefore:
+    inc state.layoutRev
+    state.layoutAt = getMonoTime()
   state.log.add(sevInfo, "layouts", "Layout \"" & l.name & "\" loaded.")
   if m.purpose == rpImportLayout and state.configDir.len > 0:
     var name = l.name
