@@ -528,6 +528,17 @@ proc lookAt(path: string): Looked {.raises: [OSError].} =
     elif posix.errno notin [posix.ENOENT, posix.ENOTDIR]:
       raiseOSError(osLastError())
 
+proc isPlainFile*(_: FileSystem; path: string): bool {.raises: [].} =
+  ## Whether a regular file with one name lies at `path`, looked at without following a
+  ## link: false for a link, a folder, a pipe, a socket, a device, a file with another
+  ## name (a hard link), a name that is not there and one that cannot be looked at.
+  try:
+    enter(foStat, path)
+    let at = lookAt(path)
+    result = at.there and at.plain
+  except OSError:
+    result = false
+
 proc closedProblem(path: string; main: bool): string {.raises: [].} =
   ## Why `path` is not a closed database file this module may copy, place over or
   ## remove, or "" when it is. A file is accepted only when:
