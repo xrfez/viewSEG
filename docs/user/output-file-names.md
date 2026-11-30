@@ -127,4 +127,8 @@ A name for one file is refused (that file fails, the rest go on) when:
   naming the file it clashes with.
 
 A file that already exists in the destination folder is never replaced: that file fails with
-"The destination already exists."
+"The destination already exists." A signature file written as SEG-D, with no option that
+changes traces, is refused before anything is written when those bytes, plus a little over,
+are more than the drive has free: "Not done: it needs about <size> and the drive has <free>
+free." An output that rewrites traces has no size computed before it starts, so it is not
+refused for free space.

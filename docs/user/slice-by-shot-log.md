@@ -386,6 +386,10 @@ traces for correlation are not applied here: a slice has only the recording's co
 
 ## The file, and what is never replaced
 
+A slice whose size, plus a little over, is more than the drive has free is not started.
+Nothing is written, not even a part file, and Messages says "Not done: it needs about <size>
+and the drive has <free> free." The size is the one the window already shows.
+
 The file is first written next to its destination as `<name>.part-` and twelve letters or
 digits. When the slice is whole, it is renamed to the name you gave. A cancelled or failed slice
 removes the part file, and says whether that worked. A file that already exists is never

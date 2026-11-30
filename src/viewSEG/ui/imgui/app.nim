@@ -42,10 +42,11 @@ import asserts # before imguin: Nim keys its cache of imguin's C++ objects on th
 import sdl3_nim
 import imguin/[cimgui, impl_sdl3, impl_opengl]
 import imguin/glad/gl
-import ../../core/[filesystem, geometry, leapfile, ofile, pickstrip, readout, screens, state, watchdog]
+import ../../core/[filesystem, geometry, leapfile, ofile, pickstrip, readout, screens, state,
+  watchdog, writeest]
 from ../../core/vibfolderqc import FolderRow
 from ../../core/editmarks import shiftWords
-import ../../platform/[paths, trayguard, trayhost]
+import ../../platform/[diskspace, paths, trayguard, trayhost]
 import ../../remote/control
 import curveplot as curveplotui
 import ../../view/[breakbars, breakpaint, jobstatus, missingwords, outputwords, plotink,
@@ -2325,6 +2326,10 @@ proc run*(opts = RunOptions()): int =
   ## Opens the main window and runs the event loop until the window closes, the
   ## user quits, or `opts.maxFrames` frames are drawn. Returns the process exit
   ## code: 1 when a `StartupStep` fails, after reporting it (`onFailure`).
+  ## Free space of a write is read on the job, from the number this sets; the
+  ## UI thread does not ask the drive.
+  setDriveFree(proc (folder: string): int64 {.nimcall, gcsafe, raises: [].} =
+    freeSpace(folder))
   template tried(step: StartupStep; call: untyped): bool =
     step notin opts.simulate and call
   when defined(linux):

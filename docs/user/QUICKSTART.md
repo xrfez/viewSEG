@@ -676,7 +676,11 @@ rules; the summary counts the traces they change."); each file's notes count the
 killed, reversed, filtered or left out of the plot's filters by a project rule.
 Display-only gain is not written.
 A SEG-D file is sorted within each record. A file already open is written as it stands,
-including edits not yet saved. A signature file that is not open is decoded and
+including edits not yet saved. A signature file written as SEG-D, with no option that
+changes traces, is not started when those bytes need more than the drive has free: Messages
+says how much it needs and how much is free, and no part file is created. An output that
+rewrites traces has no size computed before it starts, so it is not refused for free space.
+A signature file that is not open is decoded and
 written the same way; one that cannot be decoded is a failed row, and the rest
 are still written. Two signature files whose names differ only by `.dat` and
 `.vib` keep that extension in the output name, so they are not written as one
@@ -1970,7 +1974,9 @@ slowest), the format (SEG-D or SEG-Y), a folder and a file name (the recording's
 `_slice`). Under them it sums up what will be written: the shots whose record starts inside the
 recording, how many rows of the log have no time and are left out, how many timed shots start
 outside the file and are left out, the components and about how much disk those shots will take.
-**Slice** stays dim while that count is being made, and when no shot starts inside. It starts a job in the
+**Slice** stays dim while that count is being made, and when no shot starts inside. A slice that
+needs more than the drive has free is not started: nothing is written, and Messages says how
+much it needs and how much is free. It starts a job in the
 Jobs window ("n of m shots"; Cancel stops it and removes the partial file), and Messages
 reports what it found: gaps in the recording, overlaps between its segments that differ, and
 how the records are numbered (by the log's file numbers when they rise in time order, else 1

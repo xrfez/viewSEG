@@ -24,14 +24,16 @@
 ## recording segments that can be compared is compared and the buffer drops
 ## the samples no later shot reads.
 ##
-## An existing destination is refused before any work. The writer is given a
-## part file beside the destination (`<name>.part-<random>`, created
-## exclusively so it is ours); `fs.moveNoReplace` moves it onto the
-## destination at the end. A cancel or a failure removes only the part file
-## (and the writer's own temporary file). A read that fails leaves its piece
-## as zeros, and the result counts the samples and the shots affected; a
-## source cut short while it is open fails the job, since the output would
-## look complete.
+## An existing destination is refused before any work. So is a slice whose
+## already computed size, plus 5%, is more than the drive has free: nothing
+## is created, not even a part file, and the result is the free-space
+## sentence. The writer is otherwise given a part file beside the destination
+## (`<name>.part-<random>`, created exclusively so it is ours);
+## `fs.moveNoReplace` moves it onto the destination at the end. A cancel or a
+## failure removes only the part file (and the writer's own temporary file).
+## A read that fails leaves its piece as zeros, and the result counts the
+## samples and the shots affected; a source cut short while it is open fails
+## the job, since the output would look complete.
 ##
 ## Progress is in bytes: the writer reports none, so the bytes of a shot are
 ## counted from the size estimate as the shot is written, and the result has
@@ -52,7 +54,7 @@ import processSEG/continuous/slice
 import processSEG/core/[rows, workspace]
 import cutcarry, cutcorrelate, cutfile, cutfills, cutgather, cutheaders, cutpipe,
     correlatejobs, filesystem, jobs, outputbinary, outputjobs, outputtext, recordingkind,
-    references, segmentclock, shotlog, threads, vendormaps
+    references, segmentclock, shotlog, threads, vendormaps, writeest
 
 const
   NamedMax* = 5   ## how many overlaps and timing issues the result names
@@ -800,6 +802,13 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
         fs.refuseDbFile(dest)
       except IOError as e:
         abort(sink, dest, part, false, e.msg, false)
+      # The figure already computed above (`estimateBytes`, or the carried
+      # headers' own bytes). 5% over it covers a carry path that writes a
+      # little more than it counted. This is that figure, not a second one.
+      let est = WriteEstimate(bytes: expected, folder: writeFolder(dest), files: 1,
+        figure: fgExact)
+      let spaceWhy = overSpace(est.folder, est)
+      if spaceWhy.len > 0: abort(sink, dest, part, false, spaceWhy, false)
       part = claimPart(dest)
       if part.len == 0:
         abort(sink, dest, part, false, "The destination's folder has no free name.", false)

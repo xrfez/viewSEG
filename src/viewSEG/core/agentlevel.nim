@@ -14,10 +14,19 @@
 ## every level, with their two sentences. The two sets are not the classes:
 ## they shrink as the levels open the kinds. The level itself is `AgentLevel`
 ## in `agentlevels`, re-exported here.
+##
+## `estimateWrite` is the size a write would take, from what the command and
+## any figure already held already say. A command alone does not hold a file's
+## size: that figure is unknown. A size read from a file is `sizedWrite` in
+## `writeestimate` (a copy through `fs`, a stored reference as samples times 4,
+## a slice through `estimateBytes`). The door still refuses every write before
+## an estimate is made.
 
-import agentlevels, state
+import agentlevels, state, writeest
 
 export agentlevels
+export Figure, WriteEstimate, WriteFacts, figureWords, estimateWords, sizeWords,
+  overFree, overSpaceSentence, referenceBytes
 
 type
   Need* = enum
@@ -239,6 +248,46 @@ func doorWords*(kind: CommandKind; level: AgentLevel; need: Need): string =
   if need == nNever: return "\"" & $kind & "\": " & why
   "\"" & $kind & "\" needs " & needWord(need) & "; this run is at " &
     agentLevelWord(level) & ". The user raises it in Settings > Agent."
+
+func placeOf(cmd: Command): tuple[folder: string; files: int] =
+  ## The folder and file count a command names. "" and 0 when it does not.
+  case cmd.kind
+  of ckCutGather:
+    (writeFolder(cmd.cutDest), if cmd.cutDest.len == 0: 0 else: 1)
+  of ckExportShotSps:
+    (writeFolder(cmd.spsDest), if cmd.spsDest.len == 0: 0 else: 1)
+  of ckExportSettings, ckExportLayout, ckExportLog:
+    (writeFolder(cmd.docPath), if cmd.docPath.len == 0: 0 else: 1)
+  of ckExportEdits:
+    (writeFolder(cmd.listPath), if cmd.listPath.len == 0: 0 else: 1)
+  of ckNewProject:
+    (writeFolder(cmd.projectPath), if cmd.projectPath.len == 0: 0 else: 1)
+  of ckReopen:
+    if cmd.openChoice.demuxDir.len > 0: (cmd.openChoice.demuxDir, 1) else: ("", 0)
+  else:
+    ("", 0)
+
+func estimateWrite*(cmd: Command; facts = WriteFacts()): WriteEstimate =
+  ## The size `cmd` would write, from the command and from `facts` when a job
+  ## already holds the figure. Unknown when neither holds a size. Does not
+  ## read a file and does not ask the drive.
+  let place = placeOf(cmd)
+  result.folder = if facts.folder.len > 0: facts.folder else: place.folder
+  result.files = if facts.files.isSome: facts.files.get else: place.files
+  if facts.copyBytes.isSome:
+    result.bytes = facts.copyBytes.get
+    result.figure = if result.bytes < 0: fgUnknown else: fgExact
+  elif facts.samples.isSome:
+    result.bytes = referenceBytes(facts.samples.get)
+    result.figure = if result.bytes < 0: fgUnknown else: fgExact
+  elif facts.sliceBytes.isSome:
+    result.bytes = facts.sliceBytes.get
+    result.figure = if result.bytes < 0: fgUnknown
+                    elif facts.sliceUpper: fgUpper
+                    else: fgExact
+  else:
+    result.bytes = -1
+    result.figure = fgUnknown
 
 func needOf*(cmd: Command): Need =
   ## The need of `cmd`. `NeedOf[cmd.kind]` is the floor. A branch may only raise

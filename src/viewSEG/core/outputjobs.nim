@@ -7,8 +7,13 @@
 ## both stay one writer.
 ##
 ## An existing destination is refused, never overwritten, and the destination
-## name is never created here. The writer is given a part file in that
-## folder (`<name>.part-<random>`, created exclusively so it is ours). When
+## name is never created here. A signature file written as SEG-D with no
+## option that changes traces has its bytes in hand before the part file:
+## those bytes plus 5% over the drive's free space refuse the write, and no
+## part file is created. A rewrite has no size computed before it starts, so
+## that figure is unknown and is not refused for space. The writer is
+## otherwise given a part file in that folder (`<name>.part-<random>`,
+## created exclusively so it is ours). When
 ## the writer finishes, `fs.moveNoReplace` moves the part onto the
 ## destination, and fails without touching it when that name exists by then.
 ## A cancel or a failure drops the writer and removes only the part file
@@ -60,7 +65,7 @@ import processSEG
 import correlatejobs, edits, filekinds, filesystem, jobs, outputnames, outputnamevalues,
     outputrevision,
   outputbinary, outputtext, panels, plancache, processing, reader, references, session, signatures, sorting,
-  tracerules, vendorlines, vendormaps
+  tracerules, vendorlines, vendormaps, writeest
 
 export outputrevision
 
@@ -837,6 +842,26 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
         corrDtMs = ready.dtMs
         shape = ready
         correlating = true
+      # A signature written as SEG-D with nothing that changes traces is the
+      # bytes `signatureSegdBytes` already produces. Those bytes are the
+      # figure, read before the part file. A rewrite has no such figure
+      # (`summaryWords` and `estimateBytes` are the slice's), so it is unknown
+      # and is not refused for space.
+      var carried: seq[byte] = @[]
+      var haveCarried = false
+      let copying = signature.isSignature and opts.format == ofSegd and
+        not changesTraces(opts) and file != nil and file[].isOpen
+      if copying:
+        if stopAsked(ctx): abort(sink, dest, part, false, "Cancelled.", true)
+        carried = signatureSegdBytes(source, signature)
+        haveCarried = true
+      var est = WriteEstimate(folder: writeFolder(dest), files: 1, bytes: -1,
+        figure: fgUnknown)
+      if haveCarried:
+        est.bytes = int64(carried.len)
+        est.figure = fgExact
+      let spaceWhy = overSpace(est.folder, est)
+      if spaceWhy.len > 0: abort(sink, dest, part, false, spaceWhy, false)
       try:
         fs.refuseDbFile(dest)
       except IOError as e:
@@ -856,8 +881,9 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
         # `index.joined` is set only when a join changed the keys, the same
         # fact a finished join keeps once positions were filled in.
         if file[].index.joined: lines.add SurveyJoinedNotWritten
-        if stopAsked(ctx): abort(sink, dest, part, claimed, "Cancelled.", true)
-        let carried = signatureSegdBytes(source, signature)
+        if not haveCarried:
+          if stopAsked(ctx): abort(sink, dest, part, claimed, "Cancelled.", true)
+          carried = signatureSegdBytes(source, signature)
         if stopAsked(ctx): abort(sink, dest, part, claimed, "Cancelled.", true)
         ctx.setPhase "writing the signature file"
         writePart(part, carried)

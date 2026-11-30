@@ -4,7 +4,7 @@
 ## `core/cutgather` (the slice job says them too), exported here.
 
 import std/[math, strutils]
-import ../core/[cutgather, shotlog]
+import ../core/[cutgather, shotlog, writeest]
 export cutRefusal, standardExt, defaultName
 import processSEG/continuous/slice
 
@@ -104,11 +104,8 @@ func standardWords*(s: CutStandard; sourceSegd = false): string =
   else: FormatSegd
 
 func sizeWords*(bytes: int64): string =
-  ## "about 1.5 GB" style, decimal units.
-  let b = float64(bytes)
-  if b >= 1e9: formatFloat(b / 1e9, ffDecimal, 1) & " GB"
-  elif b >= 1e6: formatFloat(b / 1e6, ffDecimal, 1) & " MB"
-  else: formatFloat(max(b / 1e3, 0.1), ffDecimal, 1) & " kB"
+  ## Decimal units, one place. The refusal sentence already says "about".
+  writeest.sizeWords(bytes)
 
 func plural(n: int; one, many: string): string =
   $n & " " & (if n == 1: one else: many)
