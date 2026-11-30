@@ -10,12 +10,13 @@
 ## tabs, toggles and columns, the Shot log window's follow tick, the Slice by shot log window's record length, whether
 ## killed traces are hidden, how the spectrum windows show their spectra, the
 ## named display presets, the
-## colours of a multi-component record, and whether a plot shows a physical
-## value in metric or imperial units.
+## colours of a multi-component record, the level agent control runs at, and
+## whether a plot shows a physical value in metric or imperial units.
 ## Every field has a default.
 ##
 ## Changed only through `Command`s (`core/state`): `ckSettings` for the
-## whole object, and the plot window's own commands (display, sort, display
+## whole object, `ckAgentLevel` for the level agent control runs at, and the
+## plot window's own commands (display, sort, display
 ## header, trace filter), which the new plot window defaults follow. Saved as NIF
 ## (`core/settingsnif`) by `AppState`, which keeps two: those in effect for
 ## the session, and those the user left by hand, which are saved (an
@@ -23,12 +24,12 @@
 ## change from one to the other).
 
 import std/[math, sequtils]
-import components, displaypresets, geometry, itempool, join, log, mapkinds, noisearea,
+import agentlevels, components, displaypresets, geometry, itempool, join, log, mapkinds, noisearea,
   outputrevision, panels, pickerplaces, plotoptions, readout, scales, sensors, shotlayout, spectra,
       tracetable, units
 
-export displaypresets, join, mapkinds, noisearea, pickerplaces, plotoptions, readout, scales,
-    sensors, shotlayout, spectra, units
+export agentlevels, displaypresets, join, mapkinds, noisearea, pickerplaces, plotoptions, readout,
+    scales, sensors, shotlayout, spectra, units
 
 const
   DefaultRecordMs* = 10_000.0 ## the Slice by shot log window's record length to begin with
@@ -236,6 +237,12 @@ type
     live*: SpectrumDisplay = SpectrumDisplay(time: stVisible)
       ## the live panel's (the visible time by default: it follows the view)
 
+  AgentSettings* = object
+    ## How far agent control may go. Saved in the settings file, never in a
+    ## project: a project must not raise it.
+    level*: AgentLevel = alKeep
+      ## look, change, keep or write; keep when a file does not say
+
   ForceScale* = object
     ## The user's force scale for a vibrator signature file: display and the verdict only,
     ## the samples stay raw counts. Never shipped: a local setting.
@@ -303,6 +310,8 @@ type
     componentColours*: array[4, Rgba] = DefaultComponentColours
       ## hydrophone, vertical, inline, crossline: the Seismic window's
       ## component buttons and, on a multi-component record, its traces
+    agent*: AgentSettings
+      ## how far agent control may go; not stored in a project
 
 func withAmplitudeIn*(s: Settings; a: AmplitudeIn): Settings =
   ## `s` with the amplitude read in `a`; in volts or physical units the raw amplitude is shown

@@ -39,7 +39,7 @@ const
     ckRemoveLeap, ckReloadLeaps, ckResetLeaps, ckCutGather, ckExportShotSps}
   WasPreferences = {ckSettings, ckRememberPlace, ckImportSettings, ckLayout, ckLoadLayout,
     ckProjectFolder,
-    ckProjectCrs, ckUpdateSurvey, ckVibProfile, ckVibWeights, ckShotLayout}
+    ckProjectCrs, ckUpdateSurvey, ckVibProfile, ckVibWeights, ckShotLayout, ckAgentLevel}
 
 func fileSentence(k: CommandKind): string =
   "\"" & $k & "\" writes a file, which an agent may not do; the user can, from the windows"
@@ -106,7 +106,7 @@ proc main*() =
         ckImportShotLog}
       Nevers = {ckSettings, ckImportSettings, ckResetSettings, ckRememberPlace, ckLayout,
         ckLoadLayout, ckSaveLayout, ckImportLayout, ckImportEdits, ckForgetFiles, ckAddLeap,
-        ckRemoveLeap, ckReloadLeaps, ckResetLeaps}
+        ckRemoveLeap, ckReloadLeaps, ckResetLeaps, ckAgentLevel}
     var counts: array[Need, int]
     for k in CommandKind:
       let want =
@@ -119,7 +119,7 @@ proc main*() =
       inc counts[NeedOf[k]]
     doAssert Looks * Keeps == {} and Looks * Writes == {} and Keeps * Writes == {}
     doAssert counts[nLook] == 9 and counts[nKeep] == 20 and counts[nWrite] == 15 and
-      counts[nNever] == 14 and counts[nChange] == 71, $counts
+      counts[nNever] == 15 and counts[nChange] == 71, $counts
     doAssert ckUnderlay notin Nevers and NeedOf[ckUnderlay] == nChange, "D246"
 
   block varyingKinds:

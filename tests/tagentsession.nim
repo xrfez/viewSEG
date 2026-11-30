@@ -66,7 +66,8 @@ import utils/[fixtures, records, waiting]
 # at the quit (`lastProject`) is the agent's for the session, and its
 # `close project` takes it back.
 const Reached = {
-  "theme": "theme", "pickerPlaces": "", "units": "", "amplitudeIn": "", "noise.choice": "",
+  "theme": "theme", "agent.level": "", "pickerPlaces": "", "units": "", "amplitudeIn": "",
+  "noise.choice": "",
   "noise.edgeMs": "",
   "noise.radius": "",
   "noise.steps": "", "noise.allLines": "", "noise.templateOnly": "", "window.x": "", "window.y": "",

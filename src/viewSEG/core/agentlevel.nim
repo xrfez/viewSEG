@@ -14,17 +14,14 @@
 ## kinds the door still refuses, with their two sentences, though their class
 ## is a keep or a write. The door admits at `alWrite`, the highest level, so
 ## it refuses by those two sets and by a never. The two sets are not the
-## classes: they shrink as the levels open the kinds.
+## classes: they shrink as the levels open the kinds. The level itself is
+## `AgentLevel` in `agentlevels`, re-exported here.
 
-import state
+import agentlevels, state
+
+export agentlevels
 
 type
-  AgentLevel* = enum
-    ## What an agent may do. Each level includes every need below it.
-    alLook   ## a look
-    alChange ## also a change of what is shown
-    alKeep   ## also a change of what a save keeps
-    alWrite  ## also a write of a user-visible file
   Need* = enum
     ## What a command needs before `admit` allows it. `nNever` is never allowed.
     nLook   ## a look
@@ -163,6 +160,7 @@ const NeedOf*: array[CommandKind, Need] = [
     ckCutGather: nWrite,
     ckExportShotSps: nWrite,
     ckUnderlay: nChange,
+    ckAgentLevel: nNever,
 ]
   ## The floor of every command kind. A kind that is not named does not compile.
   ## A housekeeping write (the index cache, a records touch, a project's lock and
@@ -171,8 +169,9 @@ const NeedOf*: array[CommandKind, Need] = [
   ## `ckClearSurvey` is a write when the project keeps the survey and a change
   ## otherwise: that is not in its fields, so its floor is the change and the
   ## write that deletes the kept survey is admitted again with the need then known.
-  ## `ckUnderlay` is a change: the underlay an agent adds lasts the session; the
-  ## keep of a session underlay has no form yet.
+## `ckUnderlay` is a change: the underlay an agent adds lasts the session; the
+## keep of a session underlay has no form yet. `ckAgentLevel` is never: only a
+## window sets how far agent control may go.
 
 const
   FileRefusal* = {ckExportSettings, ckResetSettings, ckSaveLayout, ckExportLayout, ckImportLayout,
@@ -182,16 +181,10 @@ const
     ## The kinds the door refuses as writing a file or the project's shot log,
     ## whatever their class.
   PreferenceRefusal* = {ckSettings, ckImportSettings, ckRememberPlace, ckLayout, ckLoadLayout,
-      ckProjectFolder, ckProjectCrs, ckUpdateSurvey, ckVibProfile, ckVibWeights, ckShotLayout}
-    ## The kinds the door refuses as a preference, a project's data setting or a
-    ## survey's update, whatever their class.
-
-func levelWord(level: AgentLevel): string =
-  case level
-  of alLook: "look"
-  of alChange: "change"
-  of alKeep: "keep"
-  of alWrite: "write"
+      ckProjectFolder, ckProjectCrs, ckUpdateSurvey, ckVibProfile, ckVibWeights, ckShotLayout,
+      ckAgentLevel}
+    ## The kinds the door refuses as a preference, a project's data setting, a
+    ## survey's update or the agent level, whatever their class.
 
 func needWord(need: Need): string =
   case need
@@ -209,7 +202,7 @@ func admit*(level: AgentLevel; need: Need): string =
   elif ord(need) <= ord(level):
     ""
   else:
-    "It needs " & needWord(need) & "; this run is at " & levelWord(level) &
+    "It needs " & needWord(need) & "; this run is at " & agentLevelWord(level) &
       ". The user raises it in Settings > Agent."
 
 func needOf*(cmd: Command): Need =

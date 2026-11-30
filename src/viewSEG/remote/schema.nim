@@ -34,9 +34,9 @@ const
     ## beside the settings; a slice by shot log writes a new file; an SPS export of a
     ## shot log does)
   Preferences* = PreferenceRefusal
-    ## refused: the user's preferences and the windows' arrangement; a
-    ## project's data folders, its coordinate system and its survey's update, which
-    ## are written into the project
+    ## refused: the user's preferences and the windows' arrangement, the level
+    ## agent control runs at, and a project's data folders, its coordinate
+    ## system and its survey's update, which are written into the project
   Offered* = kindsOffered()
     ## what the `command` tool carries out: every kind the two refused sets do not name.
     ## A kind added to `Command` does not compile until it is named in

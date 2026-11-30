@@ -1806,6 +1806,10 @@ over a **Unix-domain socket**.
 - **Off by default.** No thread and no socket until `--mcp` or Tools > Agent control turns
   it on, for that run only (it is not a setting); turned off, its clients are disconnected
   and the socket removed.
+- **The level.** Agent control runs at `AppState.agentLevel`. The settings file holds
+  `Settings.agent.level` (default keep); a project does not. `--mcp-level=look|change|keep|write`
+  sets the live level for one run and does not write the settings file. Only a window sets
+  the saved level (`ckAgentLevel`); an agent cannot.
 - **Local only.** The socket's mode is 0600 (its owner only), in a folder made 0700 when
   the program makes it; the client's user id must be the program's (`SO_PEERCRED` on
   Linux, `getpeereid` elsewhere), and the bridge and `--mcp-call` take only a server of
@@ -1857,7 +1861,8 @@ objects as their fields. The decoder is made the same way, so a new field, or a 
 command once it is put in `Offered`, needs no glue, and a field of a type those procs do
 not know fails the build. Every kind is classed in `NeedOf` (`core/agentlevel`): a kind added to
 `Command` (an export, editing headers in place) does not compile until it is classed there, on
-purpose. What the door refuses is not the class: it is the two sets `FileRefusal` and
+purpose. The level itself is `AgentLevel` in `core/agentlevels`, so the settings and the state
+can hold it. What the door refuses is not the class: it is the two sets `FileRefusal` and
 `PreferenceRefusal` beside the table, and `Offered` is every kind outside both.
 An object given in part changes only the fields given: a panel's display, display header,
 view and trace filter are first taken from the panel, so `{"kind": "display", "panel": 1,

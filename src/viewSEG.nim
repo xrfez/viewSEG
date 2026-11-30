@@ -12,6 +12,10 @@
 ## MCP client can operate the program through a socket, `--mcp=<socket>` or
 ## the one `--paths` names.
 ##
+## `--mcp-level=look|change|keep|write` sets how far agent control may go for
+## this run. It does not change the settings file. A word that is not one of
+## those is refused at start.
+##
 ## `--reset-windows` starts with the windows as at a first start, for when
 ## they are arranged so that the menus cannot be reached: the default layout
 ## (every window shown and docked in the main window) and the main window on
@@ -28,8 +32,8 @@
 ## - `--mcp-call[=<socket>] <tool> [<arguments>] [--png=<file>]`: one tool
 ##   call, its answer printed (an image written to `--png`'s file).
 
-import std/[os, strutils]
-import viewSEG/core/[coords, vendormaps, versions]
+import std/[options, os, strutils]
+import viewSEG/core/[agentlevels, coords, vendormaps, versions]
 import viewSEG/platform/[paths, winres] # winres: Windows manifest, icon, version, subsystem
 import viewSEG/remote/client
 
@@ -37,7 +41,7 @@ const frontend {.strdefine.} = "imgui"
 
 const
   Usage = "usage: viewSEG [--version] [--paths | --where] [--coords-check] [--help] " &
-    "[--reset-windows] [--mcp[=<socket>]] [--] [file ...]\n" &
+    "[--reset-windows] [--mcp[=<socket>]] [--mcp-level=<level>] [--] [file ...]\n" &
     "       viewSEG --mcp-stdio[=<socket>]\n" &
     "       viewSEG --mcp-call[=<socket>] <tool> [<arguments as JSON>] [--png=<file>]"
   Help* = """
@@ -53,6 +57,9 @@ Options:
   --mcp[=<socket>]    Turn agent control on for this run: an MCP client can
                       operate viewSEG through the socket (--paths names the
                       default one).
+  --mcp-level=<level> The level agent control runs at for this run: look,
+                      change, keep or write. It does not change the settings
+                      file. Without it, the saved level is used.
   --version, -v       Print the versions of viewSEG, parseSEG and processSEG.
   --paths, --where    Print the folders in use (settings, logs, cache, assets).
   --coords-check      Check the coordinate library: its versions, the grid folders and
@@ -86,6 +93,8 @@ type
     files*: seq[string]       ## seismic files to open, as given
     error*: string
     agent*: bool              ## caRun: agent control on (`--mcp`)
+    agentLevel*: Option[AgentLevel]
+      ## caRun: the level for this run (`--mcp-level`); none uses the settings
     resetWindows*: bool       ## caRun: the windows as at a first start (`--reset-windows`)
     socket*: string           ## agent control's socket, as given; "" for the default
     tool*, arguments*: string ## caMcpCall: the tool and its arguments (JSON text)
@@ -110,13 +119,19 @@ func parseMcpCall(args: openArray[string]; socket: string): CommandLine =
   if result.tool.len == 0:
     result = CommandLine(action: caError, error: "--mcp-call needs a tool to call")
 
+func levelFlagError(word: string): string =
+  ## Why `--mcp-level` was refused, naming the four words.
+  result = "--mcp-level needs one of " & AgentLevelWords
+  if word.len > 0: result.add ", not " & word
+
 func parseCommandLine*(args: openArray[string]): CommandLine =
   ## Reads the program's arguments: options first wins (`--version`,
   ## `--paths`, `--coords-check`, `--help`, `--mcp-stdio`, `--mcp-call` and what follows
   ## it);
-  ## `--mcp` turns agent control on and `--reset-windows` starts with the
-  ## windows as at a first start; anything else not starting with `-` names
-  ## a file; after `--` every argument names a file.
+  ## `--mcp` turns agent control on, `--mcp-level` sets the level for this
+  ## run and `--reset-windows` starts with the windows as at a first start;
+  ## anything else not starting with `-` names a file; after `--` every
+  ## argument names a file.
   result = CommandLine(action: caRun)
   var options = true
   for i, arg in args:
@@ -137,7 +152,15 @@ func parseCommandLine*(args: openArray[string]): CommandLine =
       of "--paths", "--where": return CommandLine(action: caPaths)
       of "--coords-check": return CommandLine(action: caCoordsCheck)
       of "--help", "-h": return CommandLine(action: caHelp)
-      else: return CommandLine(action: caError, error: "unknown argument " & arg)
+      else:
+        if arg.startsWith("--mcp-level="):
+          let word = arg.substr("--mcp-level=".len)
+          let level = parseAgentLevel(word)
+          if level.isNone: return CommandLine(action: caError, error: levelFlagError(word))
+          result.agentLevel = level
+        elif arg == "--mcp-level":
+          return CommandLine(action: caError, error: levelFlagError(""))
+        else: return CommandLine(action: caError, error: "unknown argument " & arg)
     elif arg.len > 0:
       result.files.add arg
   if result.agent and result.socket.len == 0 and "--mcp=" in args:
@@ -213,4 +236,4 @@ when isMainModule:
       version: ViewSEGVersion & " (parseSEG " & ParseSEGVersion & ", processSEG " &
         ProcessSEGVersion & ")",
       agent: cmd.agent, agentSocket: if cmd.socket.len > 0: absolutePath(cmd.socket) else: "",
-      resetWindows: cmd.resetWindows, tray: true))
+      agentLevel: cmd.agentLevel, resetWindows: cmd.resetWindows, tray: true))

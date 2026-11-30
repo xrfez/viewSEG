@@ -1384,7 +1384,9 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
       shortcuts.add %*{"group": $row.group, "keys": row.keys, "what": row.what,
         "mouse": row.gesture == gsMouse}
     r["program"] = %*{"folder": getAppDir(), "workingFolder": working,
-      "theme": state.settings.theme, "themes": state.themeNames, "versions": versions,
+      "theme": state.settings.theme,
+      "agentLevel": agentLevelWord(state.agentLevel),
+      "themes": state.themeNames, "versions": versions,
       "author": ProgramAuthor, "email": AuthorEmail, "copyright": CopyrightLine,
       "shortcuts": shortcuts}
   if "map" in wanted: r["map"] = state.mapJson(limit)

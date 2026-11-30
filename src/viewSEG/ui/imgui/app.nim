@@ -289,6 +289,9 @@ type
       ## on and off in any case
     agentSocket*: string
       ## the socket agent control listens on; "" for `paths.agentSocket()`
+    agentLevel*: Option[AgentLevel]
+      ## the level for this run (`--mcp-level`); none uses the settings. It
+      ## does not change what a save writes
     dialogs*: DialogHook
       ## answers the file dialogs in place of the system's; nil shows them
     resetWindows*: bool
@@ -2306,6 +2309,7 @@ proc initUi(window: ptr SDL_Window; opts: RunOptions; loaded: LoadedSettings;
                                  else: defaultVendorFolders(ctx, configDir))
     result.core.setGridFolders(defaultGridFolders(ctx, configDir))
     result.keepsLayouts = true
+  if opts.agentLevel.isSome: result.core.useLiveAgentLevel(opts.agentLevel.get)
   result.appliedTheme = result.core.settings.theme
   var names: seq[string] = @[]
   for f in result.themes: names.add f.name

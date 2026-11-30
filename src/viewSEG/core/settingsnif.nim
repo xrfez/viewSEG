@@ -71,7 +71,8 @@
 ##   (preset "Section" (mode density) (colourMap viridis) (gain none) ...))
 ##  (tray (icon true) (minimize false))
 ##  (componentColours (hydrophone "#2e6bb0") (vertical "#1e8a45") (inline "#b0860b")
-##   (crossline "#0e8a86")))
+##   (crossline "#0e8a86"))
+##  (agent (level keep)))
 ## ```
 ##
 ## Reading is forgiving where it can be and says what it did: a setting that
@@ -86,8 +87,8 @@
 ## making old files unreadable.
 
 import std/[math, strutils]
-import analysis, breakmodel, foldsplit, geometry, itempool, join, log, nif, noisearea,
-    outputrevision, panels,
+import agentlevels, analysis, breakmodel, foldsplit, geometry, itempool, join, log, nif,
+    noisearea, outputrevision, panels,
   plotoptions, readout, scales, settings, tracetable, units
 
 export nif
@@ -165,7 +166,7 @@ func persistedNames*(): seq[seq[string]] =
     @StatNames, @LengthNames, @FieldNames, @ReadoutNames, @SeverityNames, @HeadersTabNames,
     @TraceTabNames, @HeaderColumnNames, @SpectrumScaleNames, @SpectrumTimeNames,
     @PhasePictureNames, @PhaseAgainstNames, @PhaseShowNames, @TableScopeNames, @UnitNames,
-    @OutputRevisionNames, @UntoldKindNames]
+    @OutputRevisionNames, @UntoldKindNames, @AgentLevelNames]
 
 # ----------------------------------------------------------------- writing --
 
@@ -585,6 +586,9 @@ proc settingsDocument*(s: Settings): string =
   w.open("componentColours")
   const colourNames = ["hydrophone", "vertical", "inline", "crossline"]
   for i, c in s.componentColours: w.value(colourNames[i], colourText(c))
+  w.close()
+  w.open("agent")
+  w.choice("level", AgentLevelNames[s.agent.level])
   w.close()
   w.close()
   w.finish
@@ -1373,6 +1377,10 @@ proc readSettings*(doc: openArray[NifNode]; name: string; base: Settings;
             if k.isTree(name): i = n
           if i >= 0: r.colour(k, result.componentColours[i])
           else: r.unknown(k, "componentColours")
+      of "agent":
+        for k in c.kids:
+          if k.isTree("level"): r.choice(k, AgentLevelNames, result.agent.level)
+          else: r.unknown(k, "agent")
       else: r.unknown(c, "settings")
   if version == 0:
     r.problem(doc[root], "(settings) gives no (version); read as version " &

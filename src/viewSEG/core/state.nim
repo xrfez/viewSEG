@@ -110,7 +110,8 @@ from processing import changesSamples, ownShownWords, reverseShownWords
 from editmarks import shiftNote
 from shotfollow import ShotQuery, ShotMatch
 import pathlist, signatures, sweeppairs
-import analysis, analysisreader, breaknorm, closer, compare, comparejobs, components, correlatejobs,
+import agentlevels, analysis, analysisreader, breaknorm, closer, compare, comparejobs, components,
+  correlatejobs,
   coordreport, crsdef, crsjobs, crsrows,
   correlateread, cutgather, cutgatherjobs, diskio,
   edits, filejobs,
@@ -130,7 +131,8 @@ import analysis, analysisreader, breaknorm, closer, compare, comparejobs, compon
   vendormaps, vibprofile, watch, zoom
 import records/[queries, schema, storeprotocol, storethread]
 
-export analysis, compare, edits, filelist, filememory, firstbreaks, identity, inbox, jobs, join,
+export agentlevels, analysis, compare, edits, filelist, filememory, firstbreaks, identity, inbox,
+    jobs, join,
     shotfollowtarget, shotselect,
     layouts, log,
   mapstate, panels, persist, pick, project, outputnames, recordqc, references, selection, session,
@@ -430,6 +432,9 @@ type
       ## move it up or down, choose or clear its coordinate system. An underlay is named by the
       ## absolute path it was added with. An agent's underlay is for the session: it is not
       ## written into the project
+    ckAgentLevel = "agent level"
+      ## set how far agent control may go: look, change, keep or write. Only a window
+      ## gives it; an agent cannot raise or lower the level
 
   Command* = object
     ## A user intent: the only way the UI changes the state.
@@ -896,6 +901,9 @@ type
       binarySet*: OutputBinary
         ## ckOutputBinary: the set to save; for delete and choose, `name` is
         ## the name (empty chooses no binary header value)
+    of ckAgentLevel:
+      agentLevel*: AgentLevel
+        ## the level agent control runs at from now on
 
   CommandOrigin* = enum
     ## Where a command came from: what decides whether its changes are
@@ -1784,6 +1792,9 @@ type
     mail: seq[Msg]
     indexCache: string ## the index cache folder; "" for none
     settings: Settings
+    agentLevel*: AgentLevel = alKeep
+      ## the level agent control runs at now. A save writes `kept.agent.level`,
+      ## not this, unless a window set both
     nextFile, nextPanel, nextBase: int
     tiles: seq[seq[Tile]] ## per panel, as `panels`: the newest last
     nextTile: uint64
@@ -1988,6 +1999,7 @@ proc keepSettingsIn*(state: var AppState; dir: string; loaded: LoadedSettings) =
   state.settings = cleaned(loaded.settings)[0]
   state.jobs.setItemThreads(state.settings.itemThreads)
   state.kept = state.settings
+  state.agentLevel = state.settings.agent.level
   if state.project.dir.len == 0: state.vibLayouts = state.settings.vibRoles
   state.defaults = cleaned(loaded.defaults)[0]
   state.configDir = dir
@@ -1997,6 +2009,12 @@ proc keepSettingsIn*(state: var AppState; dir: string; loaded: LoadedSettings) =
   state.savedRev = if loaded.rewrite: state.keptRev - 1 else: state.keptRev
   state.changedAt = getMonoTime()
   discard state.diskIo
+
+proc useLiveAgentLevel*(state: var AppState; level: AgentLevel) =
+  ## The level for this run, from the command line. What a save writes is
+  ## left as it is.
+  assertUiThread()
+  state.agentLevel = level
 
 proc saveNamed(state: var AppState; name, imgui: string) =
   ## Keeps `imgui` as the user's layout `name`, replacing one of that name.
@@ -15991,6 +16009,12 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckCutGather: state.cutGatherCmd(cmd)
   of ckExportShotSps: state.exportShotSpsCmd(cmd)
   of ckUnderlay: state.underlayCommand(cmd)
+  of ckAgentLevel:
+    if not keeps(cmd.origin):
+      state.ignore(cmd, "The user does this in the window.")
+    else:
+      state.agentLevel = cmd.agentLevel
+      state.change(cmd.origin, s): s.agent.level = cmd.agentLevel
 
 proc takeLayout(state: var AppState; m: Msg) =
   ## A layout the disk thread read: shown, and with `rpImportLayout` kept

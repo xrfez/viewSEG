@@ -8,11 +8,12 @@
 ## "-odd.sgy" as an unknown argument; with `--mcp-call`'s arguments read as
 ## files, `agentOptions` saw "unknown argument --png=shot.png"; before
 ## `--reset-windows` was known, `resetWindows` saw "unknown argument
-## --reset-windows".
+## --reset-windows"; with `--mcp-level` read as an unknown argument,
+## `mcpLevel` found the run was an error.
 
-import std/strutils
+import std/[options, strutils]
 import viewSEG
-import viewSEG/core/coords
+import viewSEG/core/[agentlevels, coords]
 import viewSEG/platform/paths
 
 proc main*() =
@@ -67,6 +68,25 @@ proc main*() =
     doAssert parseCommandLine(["--mcp-call", "wait"]).arguments == ""
     for bad in [@["--mcp-call"], @["--mcp-call", "a", "{}", "c"], @["--mcp-call", "a", "--x"]]:
       doAssert parseCommandLine(bad).action == caError, $bad
+
+  block mcpLevel:
+    let c = parseCommandLine(["--mcp-level=change", "a.sgy"])
+    doAssert c.action == caRun and c.agentLevel.isSome and c.agentLevel.get == alChange
+    doAssert c.files == @["a.sgy"], $c
+    doAssert parseCommandLine(["a.sgy"]).agentLevel.isNone
+    doAssert parseCommandLine(["--mcp-level=look"]).agentLevel.get == alLook
+    doAssert parseCommandLine(["--mcp-level=keep"]).agentLevel.get == alKeep
+    doAssert parseCommandLine(["--mcp-level=write"]).agentLevel.get == alWrite
+    let bare = parseCommandLine(["--mcp-level"])
+    doAssert bare.action == caError and "look" in bare.error and "write" in bare.error, bare.error
+    let empty = parseCommandLine(["--mcp-level="])
+    doAssert empty.action == caError and "look" in empty.error and "write" in empty.error
+    let bad = parseCommandLine(["--mcp-level=fly"])
+    doAssert bad.action == caError and "fly" in bad.error and "look" in bad.error and
+      "write" in bad.error and "unknown argument" notin bad.error, bad.error
+    let after = parseCommandLine(["--", "--mcp-level=look"])
+    doAssert after.agentLevel.isNone and after.files == @["--mcp-level=look"], $after
+    doAssert "--mcp-level" in Help and "does not change the settings" in Help, Help
 
   block resetWindows:
     let c = parseCommandLine(["--reset-windows", "a.sgy"])
