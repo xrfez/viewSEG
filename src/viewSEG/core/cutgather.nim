@@ -10,7 +10,7 @@
 ## caller supplies (so no file is touched here); `cutOne` builds one output
 ## trace from it with the library's piecewise calls.
 
-import std/[algorithm, math, options, sets, strutils, tables]
+import std/[algorithm, math, options, sets, strutils, tables, times]
 import parseSEG
 import processSEG/continuous/slice
 import processSEG/core/workspace
@@ -64,8 +64,9 @@ type
       ## Timed shots with a point index the writer cannot hold (not 0..255).
 
 const
-  MaxRecordNumber* = 0xFF_FFFF    ## The writer's largest record number.
+  MaxRecordNumber* = 0xFF_FFFF                                           ## The writer's largest record number.
   MaxEndUs = float64(high(int32)) ## The writer's limit on a window end, µs.
+  NoShotHeld* = "the start of no shot's record is inside this recording" ## none start inside
 
 func initCutOptions*(recordMs: float64, startMs = 0.0, align = saNearest,
     standard = csSegdRev3): CutOptions =
@@ -82,6 +83,49 @@ func defaultName*(source: string; s: CutStandard): string =
   let dot = stem.rfind('.')
   if dot > 0: stem.setLen dot
   (if stem.len == 0: "slice" else: stem & "_slice") & standardExt(s)
+
+func recordStartsInside*(plan: SlicePlan; shot: int; firstUs, lastUs, shotUs: int64;
+    startMs, dtMs: float64): bool =
+  ## Whether shot `shot`'s record starts inside the recording `plan` was made from.
+  ## The alignment places the start: a first sample on data the file holds is inside,
+  ## and so is a start that falls in the span (a gap between segments included). A start
+  ## before the span, or one the alignment places on the sample after it, is not.
+  if plan.receiverCount == 0 or shot < 0 or shot >= plan.shotCount: return false
+  var covered = false
+  var frac = 0.0
+  var have = false
+  for t in 0 ..< plan.len:
+    if plan.shotOf(t) != shot: continue
+    if not have:
+      frac = plan.fraction(t)
+      have = true
+    if not covered:
+      for pc in plan.pieces(t):
+        if pc.dst <= 0 and 0 < pc.dst + pc.count:
+          if pc.row >= 0: covered = true
+          break
+  if covered: return true
+  if not have: return false
+  let at = shotUs + int64(round(startMs * 1000.0)) - int64(round(frac * dtMs * 1000.0))
+  at >= firstUs and at < lastUs
+
+proc outsideShotWords*(s: SliceShot): string =
+  ## A shot by its file number, else its time, as a folder slice names one.
+  if not s.id.isNaN and s.id == round(s.id): "file " & $int(s.id)
+  elif s.timeUsKnown:
+    fromUnix(s.timeUs div 1_000_000).utc.format("yyyy-MM-dd HH:mm:ss") & " UTC"
+  else: "a row"
+
+func outsideShotsLine*(n: int; named: openArray[string]): string =
+  ## Shots a recording does not hold, in the words a folder slice uses for a shot no
+  ## file takes. "" when `n` is 0.
+  if n <= 0: return ""
+  func plural(k: int; one, many: string): string =
+    $k & " " & (if k == 1: one else: many)
+  result = plural(n, "shot is", "shots are") &
+    " not written (its record does not start inside a recording): " & named.join(", ")
+  if n > named.len: result.add ", ..."
+  result.add "."
 
 func sliceShotOf*(shot: Shot): SliceShot =
   ## The planner's shot for a log row. The time is UTC, so it goes through

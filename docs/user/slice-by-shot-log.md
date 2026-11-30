@@ -204,8 +204,9 @@ choose the folder again.
 
 ## What the file holds
 
-- **One record per shot**, in the time order of the shots, however the log is ordered. Shots
-  with the same time are all kept, and Messages counts them.
+- **One record per shot whose start lies inside the recording**, in the time order of the
+  shots, however the log is ordered. Shots with the same time are all kept, and Messages
+  counts them. A shot whose record starts outside the recording is not written.
 - **The components as channels.** Each record holds one trace per component of the
   recording, numbered 1 to the number of components, and the shot's own values (its line,
   point, position and file number, where the log has them) in the headers.
@@ -310,6 +311,13 @@ is being read and **Slice** is dim.
 
 Messages reports what the slice found, after the file is written.
 
+- **A shot that starts outside the recording.** A start before the first sample, or one the
+  alignment places on the sample after the last (with **Nearest sample**, a start in the last
+  half sample), is not written. Messages counts those shots and names the first few ("2 shots
+  are not written (its record does not start inside a recording): file 11, file 13."). A window
+  that starts inside and runs past the end is still written, zero-padded, with the missing
+  samples counted as gaps. When no shot starts inside, the slice writes no file and ends with
+  "the start of no shot's record is inside this recording."
 - **Segments that overlap.** Where two segments of one component cover the same time, the
   data are written once. The later segment, by start time, wins. When both are read, their
   overlapping samples are compared; Messages says how many overlaps it compared, how many

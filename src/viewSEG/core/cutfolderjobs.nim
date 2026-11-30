@@ -40,10 +40,11 @@ import processSEG/continuous/slice
 import cutcorrelate, cutfile, cutgather, cutgatherjobs, filejobs, filelist, filesystem, jobs,
   outputjobs, recordingkind, session, shotlog, threads, treatas, vendormaps
 
+export cutgather.NoShotHeld
+
 const
   NotRecording* = "not a SEG-Y, SEG-D or SEG-2 file" ## why a file that is not seismic is skipped
   SignatureFile* = "a signature file is not a recording that can be sliced"
-  NoShotHeld* = "the start of no shot's record is inside this recording"
   InsideSource* = "The destination is inside the folder being sliced."
   NamedMax* = 5                                      ## how many unplaced shots the result names
   Unit = 1000'i64 ## the job's progress is this many units for each step of a file
@@ -214,16 +215,6 @@ proc inspect(ctx: JobContext; path, cacheDir: string; forced: Option[RecordingKi
     s = nil
     clearCycleRoots()
 
-func startCovered(plan: SlicePlan; shot: int): bool =
-  ## Whether the plan puts a sample of some receiver at column 0 of shot `shot`'s record:
-  ## the window starts where the file has data, after the alignment has placed the start.
-  let rc = plan.receiverCount
-  for r in 0 ..< rc:
-    for pc in plan.pieces(shot * rc + r):
-      if pc.dst <= 0 and 0 < pc.dst + pc.count:
-        if pc.row >= 0: return true
-        break
-
 proc place(plan: FolderPlan; facts: openArray[ptr FolderFacts]; files: var seq[FolderFile];
     held: var seq[seq[Shot]]; res: var FolderResult) =
   ## Gives each file the shots whose window start it holds; counts the shots none takes.
@@ -235,7 +226,6 @@ proc place(plan: FolderPlan; facts: openArray[ptr FolderFacts]; files: var seq[F
   let cut = shotsInTime(timed)
   var taken = newSeq[bool](cut.shots.len)
   let window = SliceWindow(startMs: plan.opts.startMs, lengthMs: plan.opts.recordMs)
-  let startOffsetUs = int64(round(plan.opts.startMs * 1000))
   # With the tick on, each file is judged as the slice judges it: the sweep is read once.
   var sweep: seq[float32] = @[]
   var sweepDtMs = 0.0
@@ -255,12 +245,8 @@ proc place(plan: FolderPlan; facts: openArray[ptr FolderFacts]; files: var seq[F
       let sp = planSlices(f.streams, cut.shots, window, soShotRecords, plan.opts.align)
       if sp.receiverCount == 0: continue
       for k in 0 ..< cut.shots.len:
-        # the start on the file's grid, as the plan placed it: a start in the last half sample
-        # is the sample after the span with the nearest-sample alignment, and no file's
-        let at = timed[cut.rows[k]].timeUtcUs.get + startOffsetUs -
-          int64(round(sp.fraction(k * sp.receiverCount) * f.dtMs * 1000))
-        # a start in a gap between segments of the file is inside it, too
-        if sp.startCovered(k) or (at >= f.firstUs and at < f.lastUs):
+        let shotUs = timed[cut.rows[k]].timeUtcUs.get
+        if recordStartsInside(sp, k, f.firstUs, f.lastUs, shotUs, plan.opts.startMs, f.dtMs):
           held[i].add timed[cut.rows[k]]
           taken[k] = true
     except ValueError as e:

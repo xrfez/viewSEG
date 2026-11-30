@@ -4,7 +4,9 @@
 ## time, through the sliding buffer of `cutgather` (a sample is decoded once,
 ## however many shot windows cover it).
 ##
-## The output has one record per shot. The record holds the recording's
+## The output has one record per shot whose start lies inside the recording. A shot
+## whose start is outside is counted and named, not written; when every shot is
+## outside, nothing is written. The record holds the recording's
 ## components (the receivers of the plan) as its traces, channel 1 to the
 ## number of components. The record number is the shot's file number when
 ## every shot has a usable one that increases in time order, else 1 to N in
@@ -58,6 +60,9 @@ type
     removed*: bool ## the partial file of ours was removed
     shotsWritten*: int
     shotsDropped*: int ## rows of the log without a time
+    shotsOutside*: int
+      ## shots whose record does not start inside the recording (not written)
+    outsideNamed*: seq[string] ## the first few of those, by file number or time
     duplicateTimes*: int ## shots with the time of the shot before them (kept)
     recordsFromFileNumbers*: bool
       ## true: the record numbers are the shots' file numbers; false: 1 to N
@@ -355,6 +360,8 @@ func cutLines(res: CutResult; opts: CutOptions): seq[string] =
   if res.shotsDropped > 0:
     result.add plural(res.shotsDropped, "row of the shot log has", "rows of the shot log have") &
       " no time and " & (if res.shotsDropped == 1: "was" else: "were") & " left out."
+  if res.shotsOutside > 0:
+    result.add outsideShotsLine(res.shotsOutside, res.outsideNamed)
   if res.duplicateTimes > 0:
     result.add plural(res.duplicateTimes, "shot has", "shots have") &
       " the time of the shot before it (kept)."
@@ -668,13 +675,49 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
       let refusal = cutRefusal(facts)
       if refusal.len > 0: abort(sink, dest, part, false, refusal, false)
       let window = SliceWindow(startMs: opts.startMs, lengthMs: opts.recordMs)
-      let plan = planSlices(streams, shots.shots, window, soShotRecords, opts.align)
-      let comps = plan.receiverCount
-      if plan.len == 0:
+      let span =
+        if endToEnd:
+          var placed = recording
+          placed.times = endToEndTimes(recording)
+          describeRecording(placed, AllStarts)
+        else: facts
+      let firstUs = int64(round(span.firstTime * 1e6))
+      let lastUs = int64(round(span.lastTime * 1e6))
+      let probe = planSlices(streams, shots.shots, window, soShotRecords, opts.align)
+      if probe.receiverCount == 0 or probe.len == 0:
         abort(sink, dest, part, false, "The recording has no live trace to slice.", false)
-      let numbered = recordNumbers(shots)
+      var held = shots
+      var outside = 0
+      var outsideNamed: seq[string] = @[]
+      if shots.shots.len > 0:
+        var keep = newSeq[bool](shots.shots.len)
+        for i, s in shots.shots:
+          keep[i] = recordStartsInside(probe, i, firstUs, lastUs, s.timeUs, opts.startMs, dtMs)
+          if not keep[i]:
+            inc outside
+            if outsideNamed.len < NamedMax: outsideNamed.add outsideShotWords(s)
+        if outside == shots.shots.len:
+          abort(sink, dest, part, false, NoShotHeld, false)
+        if outside > 0:
+          held = CutShots(dropped: shots.dropped, increasing: true,
+            pointIndexOutOfRange: shots.pointIndexOutOfRange)
+          var prevFile = NaN
+          for i, s in shots.shots:
+            if not keep[i]: continue
+            if held.shots.len > 0:
+              if held.shots[^1].timeUs == s.timeUs: inc held.duplicateTimes
+              if s.id.isNaN or prevFile.isNaN or not (s.id > prevFile): held.increasing = false
+            elif s.id.isNaN: held.increasing = false
+            prevFile = s.id
+            held.shots.add s
+            held.rows.add shots.rows[i]
+      let plan =
+        if outside == 0: probe
+        else: planSlices(streams, held.shots, window, soShotRecords, opts.align)
+      let comps = plan.receiverCount
+      let numbered = recordNumbers(held)
       var anyStation, anySourceXY, anyReceiverXY, anySourceKey = false
-      for s in shots.shots:
+      for s in held.shots:
         if not s.srcLine.isNaN or s.srcIndex != 0: anySourceKey = true
         if not (s.srcLine.isNaN or s.srcPoint.isNaN): anyStation = true
         if not (s.srcX.isNaN or s.srcY.isNaN): anySourceXY = true
@@ -688,7 +731,7 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
       # What the output says about itself (keys path only): text cards in SEG-Y's textual
       # header, which has them anyway; a SEG-D external header, which adds to each record.
       let provenance = sliceProvenance(source.extractFilename, opts.logName,
-        shots.shots.len, opts.startMs, if opts.standard == csSegy: teEbcdic else: teAscii,
+        held.shots.len, opts.startMs, if opts.standard == csSegy: teEbcdic else: teAscii,
         opts.sweepName, listen)
       let external = if opts.standard == csSegdRev3: externalHeaderOf(provenance) else: @[]
       # The project's text template and binary set, for a SEG-Y output (SEG-D has no use of
@@ -706,12 +749,12 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
         textName = t.name
         var rcvKeys: seq[TraceKeys] = @[]
         for r in 0 ..< comps: rcvKeys.add plan.receiverKeys(r)
-        let values = sliceTextValues(dest, numbered.numbers, shots.shots, rcvKeys, nowUs())
+        let values = sliceTextValues(dest, numbered.numbers, held.shots, rcvKeys, nowUs())
         let why = renderProblem(t, values)
         if why.len > 0: headerNotes.add textNotUsed(textName, why)
         else:
           cardsProvenance = sliceProvenance(source.extractFilename, opts.logName,
-            shots.shots.len, opts.startMs, t.encoding, opts.sweepName, listen)
+            held.shots.len, opts.startMs, t.encoding, opts.sweepName, listen)
           noted = withNotes(cardsOf(t, values), cardsProvenance)
           cards = noted.cards
           cardsEncoding = t.encoding
@@ -725,17 +768,18 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
           binUsable = true
           binOver = made.overrides
           binNotes = made.notes
-      let keysBytes = estimateBytes(opts, shots.shots.len, comps, outSamples, anyStation,
-        anySourceXY, anyReceiverXY) + int64(shots.shots.len) * int64(external.len)
-      var expected = if candidate: carryBytes(file[], plan, rows, shots.shots.len)
+      let keysBytes = estimateBytes(opts, held.shots.len, comps, outSamples, anyStation,
+        anySourceXY, anyReceiverXY) + int64(held.shots.len) * int64(external.len)
+      var expected = if candidate: carryBytes(file[], plan, rows, held.shots.len)
         else: keysBytes
-      var res = CutResult(path: dest, shotsDropped: shots.dropped,
-        duplicateTimes: shots.duplicateTimes,
+      var res = CutResult(path: dest, shotsDropped: held.dropped,
+        shotsOutside: outside, outsideNamed: outsideNamed,
+        duplicateTimes: held.duplicateTimes,
         segmentsFromHeaders: clock.fromHeaders and not endToEnd, endToEnd: endToEnd,
         segmentsWithoutTime: clock.leftOut,
         skips: facts.skips, missingSegments: facts.missingSegments,
         recordsFromFileNumbers: numbered.fromFileNumber,
-        pointIndexOutOfRange: shots.pointIndexOutOfRange, components: comps,
+        pointIndexOutOfRange: held.pointIndexOutOfRange, components: comps,
         samples: outSamples, expectedBytes: expected,
         correlatedWith: (if correlating: opts.sweepName else: ""), sweepSamples: sweep.len,
         sourceKeysDropped: opts.standard == csSegy and anySourceKey)
@@ -846,7 +890,7 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
       var startCount = StartCount()
       var startsNoted = false
       var lastDetail = fs.now() - DetailEvery
-      let total = shots.shots.len
+      let total = held.shots.len
       let perShot = expected div total
       let samples = outSamples
       # The ring holds at most `ring` records, so the memory the hand-over takes is at most
@@ -859,7 +903,7 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
           @[headerOverride("trace.correlated", CorrelatedYes)]
         else: @[]
       var cutter = CutterJob(pipe: pipe, file: file, source: source, plan: unsafeAddr plan,
-        shots: unsafeAddr shots, opts: unsafeAddr opts, numbers: unsafeAddr numbered.numbers,
+        shots: unsafeAddr held, opts: unsafeAddr opts, numbers: unsafeAddr numbered.numbers,
         rows: unsafeAddr rows, written: addr written, vendors: unsafeAddr vendors,
         report: addr sliceReport, carry: carry, startField: clock.fromHeaders,
         sweep: (if correlating: addr sweep else: nil), sweepDtMs: sweepDtMs, dtMs: dtMs,

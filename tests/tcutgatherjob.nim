@@ -668,12 +668,39 @@ proc main*() =
     doAssert jobs.info(id).get.state == jsFailed
     doAssert partFiles(outDir).len == 0
 
+  block a_shot_that_starts_outside_the_file_is_not_written:
+    # One shot inside, one before the first sample, one past the end. Before the
+    # fix the two outside shots were written as all-zero records (shotsWritten 3,
+    # every sample of those records 0). One record is written; the other two are
+    # counted and named. A log whose every shot starts outside writes no file.
+    let offs = [-5_000_000'i64, Offsets[0], 40_000_000]
+    let sh = shotsInTime(logOf([11, 12, 13], offs).rows)
+    let dest = outDir / "cut-outside.sgd"
+    let got = runCut(jobs, srcSame, same.path, dest, sh, opts)
+    doAssert got.st == jsDone, got.error & " / " & got.res.reason
+    doAssert got.res.ok and got.res.shotsWritten == 1, $got.res.shotsWritten
+    doAssert got.res.lines.anyIt(
+      "2 shots are not written (its record does not start inside a recording): " &
+      "file 11, file 13." in it), $got.res.lines
+    var f = openSeismic(dest, keys = true)
+    defer: f.close()
+    doAssert f.len == 2
+    doAssert samplesOf(f, 0).anyIt(it != 0), "the shot inside the file came out as zeros"
+    let none = outDir / "cut-none.sgd"
+    let empty = shotsInTime(logOf([21, 22], [-5_000_000'i64, 40_000_000]).rows)
+    let refused = runCut(jobs, srcSame, same.path, none, empty, opts)
+    doAssert refused.st == jsFailed, $refused.st & " / " & refused.res.reason
+    doAssert "the start of no shot's record is inside this recording" in refused.res.reason,
+      refused.res.reason
+    doAssert not fileExists(none), "a file was written though no shot starts inside it"
+    doAssert partFiles(outDir).len == 0
+
   block windows_past_both_ends_of_the_recording:
-    # One shot's window starts before the first sample, another ends after the
-    # last (a file whose traces differ in length is not continuous: refused). Every sample is
-    # compared with a model built one sample at a time: what the recording lacks
-    # is 0. Fails when the fetch copies a different span than it was asked for
-    # (a sample off, the part the source lacks not 0).
+    # One shot's window starts before the first sample (not written), another
+    # starts inside and ends after the last (written, zero-padded). Every sample
+    # of a written record is compared with a model built one sample at a time:
+    # what the recording lacks is 0. Fails when the fetch copies a different span
+    # than it was asked for (a sample off, the part the source lacks not 0).
     const Lens = [3000, 3000, 3000]
     let path = dir / "rec" / "short.sgy"
     var data: seq[float32] = @[]
@@ -703,15 +730,17 @@ proc main*() =
     let dest = outDir / "cut-short.sgd"
     let got = runCut(jobs, src, path, dest, sh, opts)
     doAssert got.st == jsDone, got.error & " / " & got.res.reason
-    doAssert got.res.ok and got.res.shotsWritten == 3, $got.res
+    # the window that starts before the file is not written; the one that starts
+    # inside and runs past the end still is, zero-padded
+    doAssert got.res.ok and got.res.shotsWritten == 2, $got.res
+    doAssert got.res.lines.anyIt("file 301" in it and "not written" in it), $got.res.lines
     var f = openSeismic(dest, keys = true)
     defer: f.close()
-    doAssert f.len == 3
-    for s in 0 ..< 3:
-      # floor division: the first window starts before sample 0
+    doAssert f.len == 2
+    for n, s in [1, 2]:
       let k0 = int(floorDiv(BaseUs + offs[s] + int64(StartMs * 1000) - BaseUs + DtUs div 2,
         DtUs))
-      let samples = samplesOf(f, s)
+      let samples = samplesOf(f, n)
       doAssert samples.len == Window
       for j in 0 ..< Window:
         let k = k0 + j
