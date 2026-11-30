@@ -44,7 +44,10 @@
 ## replacement of the same size was written over; with a missing folder taken for a missing
 ## file, "folder gone" was moved, not failed; with the stamp's second look left out, a
 ## stat that failed once gave an unknown stamp; with the copy that is the target removed, the
-## file was gone after `placeDb(same, same)`; with `except Exception` narrower, the thread
+## file was gone after `placeDb(same, same)`; with a copy that cannot be looked at taken for
+## another file, `placeDb` through a linked folder removed the project's own file; with `beside`
+## ignored, an unmounted share's empty folder was written into; with the stamp's nanoseconds
+## dropped, a replacement in the same second was written over; with `except Exception` narrower, the thread
 ## died on a failed place.
 
 import std/[monotimes, options, os, sequtils, strutils, times]
@@ -64,6 +67,7 @@ var placeFault = "" ## "tmp": the temporary copy cannot be written; "folder": th
 var placeFolder = ""
 var placeTarget = ""
 var statLeft = 0 ## the stats of `placeTarget` still to fail (armed by the rename onto it)
+var statSource = "" ## the next stat of this path fails, once
 var statArm = 0 ## how many to fail once the target is renamed over
 
 proc failPlace(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
@@ -71,6 +75,9 @@ proc failPlace(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
     if op == foWrite and path == placeTarget and statArm > 0:
       statLeft = statArm
       statArm = 0
+    if op == foStat and statSource.len > 0 and path == statSource:
+      statSource = ""
+      raise newException(OSError, "drive gone (simulated)")
     if op == foStat and path == placeTarget and statLeft > 0:
       dec statLeft
       raise newException(OSError, "drive gone (simulated)")
@@ -647,6 +654,76 @@ proc main*() =
       d.flush()
       m = box.placedMsg
       doAssert m.placedAs == plFailed and readFile(same) == "same bytes", "two names, reversed"
+
+    # a copy that cannot be looked at is never removed, whatever its name: it may be the
+    # target by another path (a linked folder); with a stale and with the right stamp
+    when not defined(windows):
+      let proj = dir / "proj"
+      let keyDir = dir / "key"
+      createDir(proj)
+      createDir(keyDir)
+      createSymlink(proj, keyDir / "linked")
+      let viaLink = keyDir / "linked" / "records.vsdb"
+      writeFile(proj / "records.vsdb", "project copy")
+      let right = copyStamp(proj / "records.vsdb")
+      for expected in ["1:1.1", right]:
+        statSource = viaLink
+        setFsHook(failPlace)
+        d.placeDb(viaLink, proj / "records.vsdb", "key-m", 60, expected)
+        d.flush()
+        setFsHook(nil)
+        m = box.placedMsg
+        doAssert m.placedAs == plFailed and "cannot be looked at" in m.placedError,
+          m.placedError
+        doAssert readFile(proj / "records.vsdb") == "project copy",
+          "the target was removed (expecting '" & expected & "')"
+      # (the same name written two ways is told by the names, before any stat)
+      createDir(proj / "a")
+      writeFile(proj / "a" / "records.vsdb", "in a")
+      statSource = proj / "a" / ".." / "a" / "records.vsdb"
+      setFsHook(failPlace)
+      d.placeDb(proj / "a" / ".." / "a" / "records.vsdb", proj / "a" / "records.vsdb", "key-n",
+        61, "")
+      d.flush()
+      setFsHook(nil)
+      statSource = ""
+      m = box.placedMsg
+      doAssert m.placedAs == plFailed and readFile(proj / "a" / "records.vsdb") == "in a",
+        "one name two ways"
+
+    # `beside`: the project's own file must be there, or nothing is written
+    let share = dir / "share"
+    createDir(share)
+    var o15 = offer("out15.vsdb", "fifteenth")
+    d.placeDb(o15, share / "records.vsdb", "key-o", 62, "", beside = share / "project.nif")
+    d.flush()
+    m = box.placedMsg
+    doAssert m.placedAs == plFailed and "project folder is not there" in m.placedError
+    doAssert not fileExists(share / "records.vsdb") and not fileExists(o15)
+    writeFile(share / "project.nif", "p")
+    var o16 = offer("out16.vsdb", "sixteenth")
+    d.placeDb(o16, share / "records.vsdb", "key-o", 63, "", beside = share / "project.nif")
+    d.flush()
+    m = box.placedMsg
+    doAssert m.placedAs == plWritten and readFile(share / "records.vsdb") == "sixteenth"
+
+    # the same second, another nanosecond: another file (skipped where the time is kept
+    # to the second only)
+    let ns = dir / "ns.vsdb"
+    let base = parse("2001-02-03 04:05:06", "yyyy-MM-dd HH:mm:ss", utc()).toTime
+    writeFile(ns, "aaaa")
+    setLastModificationTime(ns, base + initDuration(milliseconds = 100))
+    if getLastModificationTime(ns).nanosecond != 100_000_000:
+      echo "tdiskio: this file system keeps no nanoseconds: the same-second check is skipped"
+    else:
+      let before = copyStamp(ns)
+      writeFile(ns, "bbbb")
+      setLastModificationTime(ns, base + initDuration(milliseconds = 200))
+      var o17 = offer("out17.vsdb", "seventeenth")
+      d.placeDb(o17, ns, "key-p", 64, before)
+      d.flush()
+      m = box.placedMsg
+      doAssert m.placedAs == plMoved and readFile(ns) == "bbbb", "same second, other nanosecond"
 
     # after the stop nothing is done and nothing is posted
     d.stop()
