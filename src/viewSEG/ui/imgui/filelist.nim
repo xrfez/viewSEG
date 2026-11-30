@@ -370,6 +370,8 @@ proc syncSort(ui: var FileListUi; st: AppState; id: string; colAt: array[FileCol
   ## first spec of a table is ImGui's default, not a click, and is dropped.
   ## The book is pushed into the table once, not every frame (a repeat marks
   ## the layout dirty).
+  ## A book that says nothing (the default order) leaves the table's own default
+  ## (Trigger, in a folder of signature files only) in force; only a click is posted.
   let book = st.windows.files.order
   let bookCol = fileColumn(book.column)
   result = FileOrder(column: bookCol, descending: book.descending)
@@ -394,6 +396,20 @@ proc syncSort(ui: var FileListUi; st: AppState; id: string; colAt: array[FileCol
     return
   if specs == nil: return
   let dir = if book.descending: ImGui_SortDirection_Descending else: ImGui_SortDirection_Ascending
+  if book == FilesOrder():
+    # nothing said: the table's own default stands (a folder of signature files only starts
+    # on Trigger) and is not pushed or posted; only the user's click is
+    let first = not ui.sortSynced
+    ui.sortSynced = true
+    if specs.SpecsCount > 0:
+      if specs.SpecsDirty and not first:
+        let asked = specsOrder(specs)
+        commands.add Command(kind: ckWindows, window: widFiles, windowPatch: WindowPatch(
+          order: some(FilesOrder(column: filesColumn(asked.column),
+          descending: asked.descending))))
+      result = specsOrder(specs)
+    specs.SpecsDirty = false
+    return
   if not ui.sortSynced:
     ui.sortSynced = true
     if specsDiverge(specs, result):
