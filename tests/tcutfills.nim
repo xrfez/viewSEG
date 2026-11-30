@@ -13,6 +13,8 @@
 ## the external header not passed ("external header of record 0"); the SEG-Y source's fields
 ## not read ("gain constant of trace 0: 0 vs 24"); and, for a source with no such facts, the
 ## bytes after the text header differ from the code before the change (`NoFactsHash`).
+## Seen failing: a start three days before the file still written as a dead trace
+## ("gap.len == 4"); a start in a gap between segments counted outside ("shotsWritten 1").
 
 import std/[assertions, os, strutils, hashes]
 import parseSEG
@@ -52,11 +54,12 @@ func shotUs(i: int): int64 =
   sampleUs(FirstSamples[i]) - int64(StartMs * 1000) + 123 * int64(i)
 
 proc makeSegd(path: string; facts: bool; zeroSlope = false; rev1 = false;
-    unsetSlope = false) =
+    unsetSlope = false; holeAfter = -1; holeSteps = 0) =
   ## Rev 2.1, two records (segments 0 to 2, then 3 to 5), one channel set each. With
   ## `facts`: record one has a 3 Hz low-cut of 18 dB/octave, an alias filter of 200 Hz,
   ## 72 dB/octave, a notch at 50.0 Hz and fixed gain; record two 5 Hz, 12, 300 Hz, 96,
-  ## 60.0 Hz, a second notch and binary gain. The sensors are types 2 and 3.
+  ## 60.0 Hz, a second notch and binary gain. The sensors are types 2 and 3. Segments
+  ## after `holeAfter` start `holeSteps` lengths later (a whole gap; -1: none).
   let fmt = sd8058
   var r = SegdRecord(layout: slRev2, format: some(fmt),
     revision: SegdRevision(major: (if rev1: 1 else: 2), minor: (if rev1: 0 else: 1)))
@@ -110,7 +113,9 @@ proc makeSegd(path: string; facts: bool; zeroSlope = false; rev1 = false;
           receiverPointIndex: 1, samplesPerTrace: uint32(SegLen),
           sensorType: (if facts: uint8(2 + c) else: 0'u8))
         t.extensions = newSeq[byte](64)
-        let start = gpsOf(sampleUs(seg * SegLen))
+        let extra =
+          if holeAfter >= 0 and seg > holeAfter: int64(holeSteps) * int64(SegLen) * DtUs else: 0'i64
+        let start = gpsOf(sampleUs(seg * SegLen) + extra)
         for i in 0 .. 7: t.extensions[i] = byte((start shr (8 * (7 - i))) and 255)
         var v = newSeq[float64](SegLen)
         for j in 0 ..< SegLen: v[j] = float64(value(c, seg * SegLen + j))
@@ -327,9 +332,23 @@ proc check(dir: string; jobs: Jobs) =
   doAssert "slope of a filter is not stated" notin linesOf(ud), linesOf(ud)
   doAssert "filter slope not stated" notin linesOf(ud), linesOf(ud)
 
-  # --- a trace no segment reaches is dead and says nothing of the recording
-  let gapAt = shotsAt([BaseUs - 3 * 86_400_000_000'i64, shotUs(0)])
-  discard cut(jobs, sgd, dir / "out" / "g.sgy", csSegy, at = gapAt)
+  # --- a start before the file is not written; one in a gap is dead and says nothing
+  let beforeAt = shotsAt([BaseUs - 3 * 86_400_000_000'i64, shotUs(0)])
+  let before = cut(jobs, sgd, dir / "out" / "early.sgy", csSegy, at = beforeAt)
+  doAssert before.res.shotsWritten == 1 and before.res.shotsOutside == 1 and
+    before.res.shotsRefused == 0, $before.res
+  doAssert "file 101" in linesOf(before) and "not written" in linesOf(before), linesOf(before)
+  var earlyF = openSeismic(dir / "out" / "early.sgy", keys = true)
+  defer: earlyF.close()
+  doAssert earlyF.len == 2 and earlyF.traceKeys(0).status == tsLive
+
+  let holed = dir / "rec" / "hole.sgd"
+  makeSegd(holed, facts = true, holeAfter = 0, holeSteps = 2)
+  # window [+120 ms, +180 ms) sits in the hole [+80 ms, +240 ms); the live shot is later
+  let gapAt = shotsAt([BaseUs + 140_000, BaseUs + 280_000])
+  let gapCut = cut(jobs, holed, dir / "out" / "g.sgy", csSegy, at = gapAt)
+  doAssert gapCut.res.shotsWritten == 2 and gapCut.res.shotsOutside == 0 and
+    gapCut.res.shotsRefused == 0, $gapCut.res
   var gap = openSeismic(dir / "out" / "g.sgy", keys = true)
   defer: gap.close()
   doAssert gap.len == 4 and gap.traceKeys(0).status == tsDead

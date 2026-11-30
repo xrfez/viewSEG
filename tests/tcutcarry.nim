@@ -50,17 +50,23 @@ func gpsOf(utcUs: int64): int64 =
 proc sampleUs(k: int): int64 =
   base + int64(k) * DtUs
 
+func holeUs(seg, holeAfter, holeSteps: int): int64 =
+  ## How far segment `seg` is shifted when a whole gap follows `holeAfter` (-1: none).
+  if holeAfter >= 0 and seg > holeAfter: int64(holeSteps) * int64(SegLen) * DtUs else: 0
+
 func value(comp, k: int): float32 =
   float32(1000 * comp + k)
 
 proc makeRecording(path: string; comps: int; fmt = sd8058;
-    missing: seq[(int, int)] = @[]; split = 0; trigger = false; csUs = 0'i64; source = 9) =
+    missing: seq[(int, int)] = @[]; split = 0; trigger = false; csUs = 0'i64; source = 9;
+    holeAfter = -1; holeSteps = 0) =
   ## Rev 2.1, one record (two with `split`: the segments from it on are the second): an
   ## extended header, a source header, one channel set with filter and gain fields set, a
   ## trace per segment and component (segment by segment), each with two vendor blocks.
   ## With `trigger`, bytes 9-16 of the second vendor block repeat the first's start time.
   ## The channel set starts `csUs` (a multiple of 2 ms) after the record's time. The source
-  ## header names line and point `source`; -1: the record has no source header.
+  ## header names line and point `source`; -1: the record has no source header. Segments
+  ## after `holeAfter` start `holeSteps` lengths later (a whole gap; -1: none).
   var r = SegdRecord(layout: slRev2, format: some(fmt),
     revision: SegdRevision(major: 2, minor: 1))
   r.gh1 = SegdGeneralHeader1(fileNumber: 5, formatCode: ord(fmt), year: 26,
@@ -98,7 +104,7 @@ proc makeRecording(path: string; comps: int; fmt = sd8058;
       receiverPointIndex: 1, samplesPerTrace: uint32(SegLen), sensorType: uint8(2 + c))
     t.extensions = newSeq[byte](64)
     for i in 0 ..< 64: t.extensions[i] = byte(31 * list.len + 3 * i + 1)
-    let start = gpsOf(sampleUs(seg * SegLen))
+    let start = gpsOf(sampleUs(seg * SegLen) + holeUs(seg, holeAfter, holeSteps))
     for i in 0 .. 7: t.extensions[i] = byte((start shr (8 * (7 - i))) and 255)
     if trigger:
       for i in 0 .. 7: t.extensions[40 + i] = t.extensions[i]
@@ -123,8 +129,9 @@ proc makeRecording(path: string; comps: int; fmt = sd8058;
   finally:
     sink.close()
 
-proc makeSegy(path: string; comps: int) =
+proc makeSegy(path: string; comps: int; holeAfter = -1; holeSteps = 0) =
   ## The same recording as SEG-Y (always cut from keys): the reference for the samples.
+  ## The same `holeAfter` and `holeSteps` as `makeRecording`.
   var w = openSeismicWriter(path, SegyOutputOptions(traceSorting: 1, measurementSystem: 1))
   for seg in 0 ..< Segments:
     for c in 0 ..< comps:
@@ -137,8 +144,8 @@ proc makeSegy(path: string; comps: int) =
       k.component = uint8(c + 1)
       k.intervalUs = 2000
       k.t0Ms = 0
-      k.time = float64(sampleUs(seg * SegLen) div 1_000_000) +
-        float64(sampleUs(seg * SegLen) mod 1_000_000) / 1e6
+      let startUs = sampleUs(seg * SegLen) + holeUs(seg, holeAfter, holeSteps)
+      k.time = float64(startUs div 1_000_000) + float64(startUs mod 1_000_000) / 1e6
       k.rcvLine = 2000
       k.rcvPoint = 100
       w.writeTrace(k, samples)
@@ -297,77 +304,115 @@ proc check(dir: string; jobs: Jobs; comps: int; reg: VendorRegistry) =
   defer: y.close()
   doAssert y.kind == skSegy and y.len == 3 * comps
 
-proc gapShots(): CutShots =
-  ## Time order: a shot of 1949 (a year the writer cannot hold), a shot three days before
-  ## the recording (no segment reaches it), the three good shots, a shot of 2060.
+proc namedShots(pairs: openArray[(int, int64)]): CutShots =
+  ## File number and time, epoch microseconds, no header.
   var text = ""
-  var us = @[-631_152_000_000_000'i64 - 864_000_000_000'i64, BaseUs - 3 * 86_400_000_000'i64]
-  for i in 0 ..< 3: us.add shotUs(i)
-  us.add 2_840_140_800_000_000'i64
-  for i, u in us: text.add $(200 + i) & "," & $u & "\n"
+  for (f, u) in pairs: text.add $f & "," & $u & "\n"
   var m = initShotLogMap()
   m.hasHeader = false
   m.roles = @[crFileNumber, crTime]
   m.dateTimePattern = EpochMicros
   shotsInTime(shots(parseShotLog(text, m), m).rows)
 
+proc gapShots(): CutShots =
+  ## Time order: a shot of 1949 (before the file), a shot three days before the recording
+  ## (before its first sample), the three good shots, a shot of 2060 (past the end).
+  var us = @[-631_152_000_000_000'i64 - 864_000_000_000'i64, BaseUs - 3 * 86_400_000_000'i64]
+  for i in 0 ..< 3: us.add shotUs(i)
+  us.add 2_840_140_800_000_000'i64
+  var pairs: seq[(int, int64)] = @[]
+  for i, u in us: pairs.add (200 + i, u)
+  namedShots(pairs)
+
 proc checkGapsAndRefusals(dir: string; jobs: Jobs) =
-  ## A shot in a gap is a dead trace, as the keys path writes it; a shot the writer refuses
-  ## is named with the library's message, the shots around it are written and the file is
-  ## valid. Seen failing: the gap trace left live ("trace edit of trace 0 is 0").
+  ## A shot whose start is before the file or past its end is not written and is named, not
+  ## refused: the years the writer cannot hold lie outside this recording. A shot whose start
+  ## lies in a gap between segments is written, and a trace no segment reaches is dead, as the
+  ## keys path writes it. Seen failing: the outside shots still written or refused
+  ## ("shotsWritten 4, shotsRefused 2"). Seen failing with a start in a gap counted outside:
+  ## the dead trace is missing ("shotsWritten 1").
   let comps = 3
   let path = dir / "rec" / "gaps.sgd"
-  let sgy = dir / "rec" / "gaps.sgy"
   makeRecording(path, comps)
-  makeSegy(sgy, comps)
   var src = openSeismic(path, keys = true)
-  var ref0 = openSeismic(sgy, keys = true)
-  defer:
-    src.close()
-    ref0.close()
+  defer: src.close()
   let opts = initCutOptions(LengthMs, StartMs)
   let all = gapShots()
   doAssert all.shots.len == 6, "the log kept " & $all.shots.len & " shots"
   let dest = dir / "out" / "gaps.sgd"
   let got = runCut(jobs, src, path, dest, all, opts)
   doAssert got.st == jsDone, got.error & " / " & got.res.reason
-  doAssert got.res.carried and got.res.shotsWritten == 4 and got.res.shotsRefused == 2,
-    $got.res
+  doAssert got.res.carried and got.res.shotsWritten == 3 and got.res.shotsOutside == 3 and
+    got.res.shotsRefused == 0, $got.res
+  doAssert got.res.outsideNamed == @["file 200", "file 201", "file 205"], $got.res.outsideNamed
   let said = got.res.lines.join("|")
-  doAssert "2 shots were refused" in said and "record 200" in said and "record 205" in said and
-    "1950-2049" in said, said
+  doAssert "3 shots are not written" in said and "file 200" in said and "file 201" in said and
+    "file 205" in said and "not written (its record does not start inside a recording)" in said,
+    said
+  doAssert "refused" notin said, said
   var g = openSeismic(dest, keys = true)
   defer: g.close()
-  doAssert g.len == 4 * comps and g.index.segdRecords.len == 4, "records " &
+  doAssert g.len == 3 * comps and g.index.segdRecords.len == 3, "records " &
     $g.index.segdRecords.len
-  for s in 0 ..< 4:
-    doAssert g.index.segdRecords[s].gh1.fileNumber == 201 + s
-  # the same gap shot through the keys path
-  let two = block:
-    var text = $201 & "," & $(BaseUs - 3 * 86_400_000_000'i64) & "\n"
-    var m = initShotLogMap()
-    m.hasHeader = false
-    m.roles = @[crFileNumber, crTime]
-    m.dateTimePattern = EpochMicros
-    shotsInTime(shots(parseShotLog(text, m), m).rows)
-  let viaKeys = runCut(jobs, ref0, sgy, dir / "out" / "gapkeys.sgd", two, opts)
-  doAssert viaKeys.st == jsDone and not viaKeys.res.carried, viaKeys.error & viaKeys.res.reason
-  var k = openSeismic(dir / "out" / "gapkeys.sgd", keys = true)
-  defer: k.close()
-  for c in 0 ..< comps:
-    let dead = g.traceField(c, "trace.traceEdit").intVal
-    doAssert dead == 1 and dead == k.traceField(c, "trace.traceEdit").intVal,
-      "trace edit of gap trace " & $c & " is " & $dead
-    doAssert g.traceKeys(c).status == tsDead
-    for v in samplesOf(g, c): doAssert v == 0'f32
-  # the good shots follow, live, and the one before the refused 2060 shot is whole
-  for s in 1 ..< 4:
+  for s in 0 ..< 3:
+    doAssert g.index.segdRecords[s].gh1.fileNumber == 202 + s
     for c in 0 ..< comps:
       let o = s * comps + c
       doAssert g.traceField(o, "trace.traceEdit").intVal == 0, "trace " & $o & " is dead"
-      let got = samplesOf(g, o)
+      let samples = samplesOf(g, o)
       for j in 0 ..< Window:
-        doAssert got[j] == value(c, FirstSamples[s - 1] + j), "sample " & $j & " of trace " & $o
+        doAssert samples[j] == value(c, FirstSamples[s] + j), "sample " & $j & " of trace " & $o
+
+  # the same shot, before the file, is not written on the keys path either
+  let sgy = dir / "rec" / "gaps.sgy"
+  makeSegy(sgy, comps)
+  var ref0 = openSeismic(sgy, keys = true)
+  defer: ref0.close()
+  let early = namedShots([(201, BaseUs - 3 * 86_400_000_000'i64)])
+  let outside = runCut(jobs, ref0, sgy, dir / "out" / "gapkeys.sgd", early, opts)
+  doAssert outside.st == jsFailed and not fileExists(dir / "out" / "gapkeys.sgd"),
+    outside.error & outside.res.reason
+  doAssert outside.res.reason == NoShotHeld & ".", outside.res.reason
+
+  # a start in the gap between segment 0 and segment 1: inside, and every trace is dead
+  let hole = dir / "rec" / "hole.sgd"
+  let holeY = dir / "rec" / "hole.sgy"
+  makeRecording(hole, comps, holeAfter = 0, holeSteps = 2)
+  makeSegy(holeY, comps, holeAfter = 0, holeSteps = 2)
+  var holeSrc = openSeismic(hole, keys = true)
+  var holeRef = openSeismic(holeY, keys = true)
+  defer:
+    holeSrc.close()
+    holeRef.close()
+  let gapUs = BaseUs + 140_000 # window [+120 ms, +180 ms), the hole is [+80 ms, +240 ms)
+  let liveUs = BaseUs + 280_000 # window starts 10 samples into the shifted segment 1
+  let gapCut = runCut(jobs, holeSrc, hole, dir / "out" / "hole.sgd",
+    namedShots([(210, gapUs), (211, liveUs)]), opts)
+  doAssert gapCut.st == jsDone and gapCut.res.carried, gapCut.error & gapCut.res.reason
+  doAssert gapCut.res.shotsWritten == 2 and gapCut.res.shotsOutside == 0 and
+    gapCut.res.shotsRefused == 0, $gapCut.res
+  var hg = openSeismic(dir / "out" / "hole.sgd", keys = true)
+  defer: hg.close()
+  doAssert hg.index.segdRecords.len == 2
+  doAssert hg.index.segdRecords[0].gh1.fileNumber == 210
+  doAssert hg.index.segdRecords[1].gh1.fileNumber == 211
+  let viaKeys = runCut(jobs, holeRef, holeY, dir / "out" / "holekeys.sgd",
+    namedShots([(210, gapUs)]), opts)
+  doAssert viaKeys.st == jsDone and not viaKeys.res.carried, viaKeys.error & viaKeys.res.reason
+  var k = openSeismic(dir / "out" / "holekeys.sgd", keys = true)
+  defer: k.close()
+  for c in 0 ..< comps:
+    let dead = hg.traceField(c, "trace.traceEdit").intVal
+    doAssert dead == 1 and dead == k.traceField(c, "trace.traceEdit").intVal,
+      "trace edit of gap trace " & $c & " is " & $dead
+    doAssert hg.traceKeys(c).status == tsDead
+    for v in samplesOf(hg, c): doAssert v == 0'f32
+  for c in 0 ..< comps:
+    let o = comps + c
+    doAssert hg.traceField(o, "trace.traceEdit").intVal == 0, "trace " & $o & " is dead"
+    let samples = samplesOf(hg, o)
+    for j in 0 ..< Window:
+      doAssert samples[j] == value(c, SegLen + 10 + j), "sample " & $j & " of trace " & $o
 
 proc checkSourceFormat(dir: string; jobs: Jobs) =
   ## A source in 24-bit integers: the output's samples are 32-bit floats, and it says so.
