@@ -423,13 +423,15 @@ proc drawToolbar*(t: Theme; marks: var Marks; input: MenuInput;
       result.actions.incl maClose
     groupDivider(t, size)
     if iconButton(IconUndo, "Undo", shortcutName(maUndo), size, t, marks,
-        tipText = (if input.undo.len > 0: "Undo " & input.undo else: menuLabel(maUndo)),
-        enabled = input.undo.len > 0):
+        tipText = (if input.editsWait.len > 0: input.editsWait
+      elif input.undo.len > 0: "Undo " & input.undo else: menuLabel(maUndo)),
+        enabled = input.undo.len > 0 and input.editsWait.len == 0, markName = "tool.Undo"):
       result.actions.incl maUndo
     igSameLine(0, ButtonGap)
     if iconButton(IconRedo, "Redo", redoShortcut(), size, t, marks,
-        tipText = (if input.redo.len > 0: "Redo " & input.redo else: menuLabel(maRedo)),
-        enabled = input.redo.len > 0):
+        tipText = (if input.editsWait.len > 0: input.editsWait
+      elif input.redo.len > 0: "Redo " & input.redo else: menuLabel(maRedo)),
+        enabled = input.redo.len > 0 and input.editsWait.len == 0, markName = "tool.Redo"):
       result.actions.incl maRedo
     groupDivider(t, size)
     for i, e in PlotEntries:

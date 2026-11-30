@@ -29,7 +29,7 @@
 import std/[algorithm, options, os, strutils, tables, times]
 import imguin/cimgui
 import ../../core/[geometry, recordingkind, state, traceorder, treatas]
-import ../../view/[filetable, recordingwords, theme]
+import ../../view/[editwait, filetable, recordingwords, theme]
 import chrome, focus, icons, listkeys, menus, style
 from windows import awFiles, beginClosable
 
@@ -275,25 +275,35 @@ proc cellText(text: string; pending: bool; dim: Rgba) =
     igPopStyleColor(1)
   else: igTextUnformatted(text.cstring, nil)
 
-proc treatMenu(e: FileEntry; commands: var seq[Command]; marks: var Marks) =
+proc tipDisabled(text: string) =
+  ## A tooltip on the last item, which shows on a disabled item too.
+  if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
+      ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
+    igTextUnformatted(text.cstring, nil)
+    igEndTooltip()
+
+proc treatMenu(e: FileEntry; wait: string; commands: var seq[Command]; marks: var Marks) =
   ## The menu of a seismic file's row: what to treat it as (its kind of recording, the grouping
   ## and the sort of its traces), remembered for the file. A tick shows what the user forced;
-  ## "Automatic" gives it back to what is told from the file.
+  ## "Automatic" gives it back to what is told from the file. Both are off, with `wait` (why)
+  ## in their tooltip, while the file is checked (`editsWaitTip`).
   proc say(commands: var seq[Command]; kind, grouping, sub: string) =
     commands.add Command(kind: ckTreatAs, treatPath: e.path, treatKind: kind,
       treatGrouping: grouping, treatSubSort: sub)
   proc item(marks: var Marks; words: string; ticked: bool): bool =
     result = igMenuItem_Bool(words.cstring, nil, ticked, true)
     marks.mark("files.menu.item " & words)
-  let kinds = igBeginMenu("Treat as", true)
+  let kinds = igBeginMenu("Treat as", wait.len == 0)
   marks.mark("files.menu.treat")
+  if wait.len > 0: tipDisabled(wait)
   if kinds:
     if marks.item("Automatic", e.treat.kind.isNone): commands.say("automatic", "", "")
     for k in RecordingKind:
       if marks.item(kindTitle(k), e.treat.kind == some(k)): commands.say(kindName(k), "", "")
     igEndMenu()
-  let order = igBeginMenu("Trace order", true)
+  let order = igBeginMenu("Trace order", wait.len == 0)
   marks.mark("files.menu.order")
+  if wait.len > 0: tipDisabled(wait)
   if order:
     if marks.item("Automatic", not e.treat.orderSet): commands.say("", "automatic", "automatic")
     igSeparatorText("Grouping")
@@ -565,7 +575,7 @@ proc drawRows(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: va
       if e.kind.isSeismic and igBeginPopupContextItem("##filemenu",
           ImGui_PopupFlags_MouseButtonRight.cint):
         marks.mark("files.menu " & e.name)
-        treatMenu(e, res.commands, marks)
+        treatMenu(e, st.editsWaitTip(e.path), res.commands, marks)
         igEndPopup()
       ui.keys.afterRow()
       igPopID()

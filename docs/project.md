@@ -351,8 +351,9 @@ second.
   and the modification time are those of a file remembered, its edits are shown at once.
   When only the size and the ends are (a file copied or touched since), the file is hashed
   whole first: meanwhile the plot's title says "(edits being checked)", nothing remembered
-  is shown and an edit is refused with words, so no edit is ever made on a base that is not
-  yet known. Then the edits come (the content is the one remembered), or none do (another
+  is shown and the edit controls (kill, reverse, undo, redo, clear, own filter, time shift,
+  aux marks, import, Treat as) are off, with the reason on hover, so no edit is ever made on a
+  base that is not yet known (a command that still arrives is refused with words). Then the edits come (the content is the one remembered), or none do (another
   content: Messages says so). A rewrite that keeps the size, both 64 KiB ends and sets the
   modification time back is the one case this does not see.
 - **A file rewritten while open loses the earlier content's edits.** Opened again after

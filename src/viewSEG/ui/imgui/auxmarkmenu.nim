@@ -7,6 +7,7 @@ import std/[math, sequtils, strutils]
 from ../../core/numbertext import parseFloatGuarded
 import imguin/cimgui
 import ../../core/[edits, state]
+import ../../view/editwait
 import marks
 
 const
@@ -104,15 +105,17 @@ proc drawAuxGroup*(ui: var AuxMarkUi; st: AppState; under, position: int; mouse:
     igTextDisabled("%s", line.cstring)
     marks.mark("plot.menu.aux.state " & line)
     let fileOn = now.byFile and now.marked
-    if igMenuItem_Bool("In this file", nil, fileOn, true):
+    let wait = st.editsWaitTip(path) # the file's edits wait for its check
+    if igMenuItem_Bool("In this file", nil, fileOn, wait.len == 0):
       if fileOn:
         cmds.add fileCommand(path, position,
           if inProject.marked: amNotMarked else: amForget, 0.0)
       else:
         cmds.add fileCommand(path, position, amMarked, if now.marked: now.ms else: 0.0)
     marks.mark("plot.menu.aux.file")
-    tip("Correlate this auxiliary trace in this file. It is kept with the file's edits and " &
-      "Undo takes it back.")
+    tip(if wait.len > 0: wait
+        else: "Correlate this auxiliary trace in this file. It is kept with the file's " &
+          "edits and Undo takes it back.")
     let writable = st.inProject and not st.project.readOnly
     if igMenuItem_Bool("In the project (every file)", nil, inProject.marked, writable):
       if inProject.marked: cmds.add projectCommand(position, amForget, 0.0)
@@ -122,11 +125,13 @@ proc drawAuxGroup*(ui: var AuxMarkUi; st: AppState; under, position: int; mouse:
         elif st.project.readOnly: "The project is open read-only."
         else: "Correlate this auxiliary position in every file of the project. A file's own " &
           "mark wins over it.")
-    if igMenuItem_Bool("Shift...", nil, false, now.marked):
+    let shiftWait = if now.byFile: wait else: ""
+    if igMenuItem_Bool("Shift...", nil, false, now.marked and shiftWait.len == 0):
       fill(ui.text, shiftText(now.ms))
       (ui.position, ui.file, ui.pos, ui.ask) = (position, path, mouse, true)
     marks.mark("plot.menu.aux.shift")
-    tip(if now.marked: ShiftTip
+    tip(if shiftWait.len > 0: shiftWait
+        elif now.marked: ShiftTip
         else: "Mark this trace for correlation first. " & ShiftTip)
     igEndMenu()
 

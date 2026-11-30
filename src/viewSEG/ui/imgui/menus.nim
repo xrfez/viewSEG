@@ -102,6 +102,9 @@ type
       ## killed"); "" when there is none
     edited*: bool ## the file shown has edits (Edit > Clear all edits)
     editedName*: string ## its name; "" when no file is shown
+    editsWait*: string
+      ## why the file shown cannot be edited yet (`editsWaitTip`); "" when it can: the Edit
+      ## menu's edit items and their keys are off meanwhile
     memoryShown*: bool ## the File memory window is open
     trayIcon*: bool ## Window > Icon in the tray is checked
     trayMinimize*: bool ## Window > Minimize to the tray is checked
@@ -263,8 +266,8 @@ proc label(a: MenuAction): string =
 
 var marked: ptr Marks ## the frame's marks while the menu is drawn (`drawMainMenu`)
 
-proc item(a: MenuAction; res: var MenuResult) =
-  if igMenuItem_Bool(label(a).cstring, shortcutName(a).cstring, false, true):
+proc item(a: MenuAction; res: var MenuResult; enabled = true) =
+  if igMenuItem_Bool(label(a).cstring, shortcutName(a).cstring, false, enabled):
     res.actions.incl a
   if marked != nil: marked[].mark("menu." & $a)
 
@@ -433,19 +436,21 @@ proc drawEditMenu(input: MenuInput; res: var MenuResult) =
   let on = input.editedName.len > 0
   let undo = if input.undo.len > 0: "Undo " & input.undo else: "Undo"
   if igMenuItem_Bool((menuIcons[maUndo] & "  " & undo).cstring, shortcutName(maUndo).cstring,
-      false, input.undo.len > 0):
+      false, input.undo.len > 0 and input.editsWait.len == 0):
     res.actions.incl maUndo
   if marked != nil: marked[].mark("menu." & $maUndo)
-  tip(if input.undo.len > 0: "Take back the last change to the edits of " &
+  tip(if input.editsWait.len > 0: input.editsWait
+      elif input.undo.len > 0: "Take back the last change to the edits of " &
         input.editedName & ": " & input.undo
       elif on: "Nothing to undo in this session for " & input.editedName
       else: "No file is shown")
   let redo = if input.redo.len > 0: "Redo " & input.redo else: "Redo"
   if igMenuItem_Bool((menuIcons[maRedo] & "  " & redo).cstring,
-      redoShortcut().cstring, false, input.redo.len > 0):
+      redoShortcut().cstring, false, input.redo.len > 0 and input.editsWait.len == 0):
     res.actions.incl maRedo
   if marked != nil: marked[].mark("menu." & $maRedo)
-  tip(if input.redo.len > 0: "Make the change undone last again: " & input.redo
+  tip(if input.editsWait.len > 0: input.editsWait
+      elif input.redo.len > 0: "Make the change undone last again: " & input.redo
       else: "Nothing undone to make again")
   igSeparator()
   if igMenuItem_Bool((menuIcons[maSelectAll] & "  " & $maSelectAll).cstring,
@@ -455,17 +460,21 @@ proc drawEditMenu(input: MenuInput; res: var MenuResult) =
   tip("Select every trace the Seismic window shows (as its Seismic / Aux switches and the " &
     "hidden killed traces leave them)")
   igSeparator()
-  item(maImportEdits, res)
-  tip("Kill and reverse traces of the file shown as a list says (a CSV table with a " &
-    "\"trace\" column, or a list exported here); one step, which Edit > Undo takes back")
+  item(maImportEdits, res, input.editsWait.len == 0)
+  tip(if input.editsWait.len > 0: input.editsWait
+      else: "Kill and reverse traces of the file shown as a list says (a CSV table with a " &
+        "\"trace\" column, or a list exported here); one step, which Edit > Undo takes back")
   item(maExportEdits, res)
   tip("Write the killed and reversed traces of the file shown to a file, to hand to " &
     "processing: a CSV table (trace, record, channel, edit) or viewSEG's own (.nif), " &
     "which Import trace edits reads again here or on another computer")
-  if igMenuItem_Bool(label(maClearEdits).cstring, nil, false, input.edited):
+  if igMenuItem_Bool(label(maClearEdits).cstring, nil, false,
+      input.edited and input.editsWait.len == 0):
     res.actions.incl maClearEdits
   if marked != nil: marked[].mark("menu." & $maClearEdits)
-  tip(if input.edited: "Take away every kill, polarity reversal and trace filter of " & input.editedName &
+  tip(if input.editsWait.len > 0: input.editsWait
+      elif input.edited: "Take away every kill, polarity reversal and trace filter of " &
+          input.editedName &
         ", so its traces are shown as the file holds them (Undo brings them back). The " &
         "file itself is never changed"
       else: "No edits to clear")
@@ -620,12 +629,15 @@ proc drawMainMenu*(input: MenuInput; marks: var Marks): MenuResult =
   marked = addr marks
   let typing = igGetIO_Nil().WantTextInput # a text field keeps its own Ctrl+Z
   let shotKeys = input.shotLogFocused and not typing
+  let waits = input.editsWait.len > 0 # the file's edits wait: their keys do nothing
   for a in MenuAction:
     if shortcuts[a] != 0 and not (typing and a in {maUndo, maRedo, maSelectAll}) and
         not (shotKeys and a in {maUndo, maRedo}) and
+        not (waits and a in {maUndo, maRedo, maClearEdits}) and
         igShortcut_Nil(shortcuts[a], ImGui_InputFlags_RouteGlobal.cint):
       result.actions.incl a
-  if not typing and not shotKeys and igShortcut_Nil(ImGui_Mod_Ctrl.cint or ImGui_Key_Y.cint,
+  if not typing and not shotKeys and not waits and igShortcut_Nil(
+      ImGui_Mod_Ctrl.cint or ImGui_Key_Y.cint,
       ImGui_InputFlags_RouteGlobal.cint):
     result.actions.incl maRedo
   igPushStyleVar_Float(ImGui_StyleVar_WindowBorderSize.cint, 0) # one block with the toolbar

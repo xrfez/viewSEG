@@ -96,8 +96,8 @@ from parseSEG import TraceKeys, kind
 import ../../core/[components, editmarks, explain, geometry, openchoice, receivergather, state,
   tracerules, wiggle]
 import ../../gpu/[plotimage, textures]
-import ../../view/[areabands, breakbars, displayheader, maplayers, plotink, strip, theme, timeaxis,
-  vendorfieldmenu]
+import ../../view/[areabands, breakbars, displayheader, editwait, maplayers, plotink, strip,
+  theme, timeaxis, vendorfieldmenu]
 from windows import awAux, beginClosable
 import auxmarkmenu, stationmovemenu, breakdraw, chrome, dpi, explainmenu, fittext, focus, fonts,
     icons, menus, rulemenu, plotbars, plotfilters, plotgain, plotsort,
@@ -1885,6 +1885,12 @@ func startingFilter(st: AppState; ids: openArray[int]): tuple[filter: OwnFilter;
     elif cur != result.filter:
       return (OwnFilter(), true)
 
+proc editsWait(st: AppState; k: int): string =
+  ## Why the edits of the file panel `k` shows cannot be changed yet (`editsWaitTip`); "" when
+  ## they can, or no file is shown.
+  let i = st.shownFile(k)
+  if i >= 0: st.editsWaitTip(st.sessions[i].path) else: ""
+
 func editCommand(st: AppState; p: Panel; under: int; edit: TraceEdit): Command =
   ## Edit `edit` of what a trace operation acts on with the pointer over
   ## trace `under` (survey-wide; the selection when `under` is in it): given
@@ -1949,33 +1955,37 @@ proc drawTraceMenu(tp: var TracePanelUi; st: AppState; k: int; marks: var Marks;
   let has = st.traceFileEdits(under)
   let keys = tp.menuKeys
   let busy = tp.menuBusy
+  let wait = st.editsWait(k) # the file's edits wait for its check: the edit rows are off
+  let editable = wait.len == 0
   if st.ruleRow(under, keys, busy, rkReversed, "Reverse polarity", "R", "plot.menu.reverse",
-      "Reverse this trace's polarity (R). A tick means it is reversed; a click puts it back.",
-      teReversed in has, under >= 0, none(OwnFilter), marks, res.commands):
+      (if editable: "Reverse this trace's polarity (R). A tick means it is reversed; a click " &
+        "puts it back." else: wait),
+      teReversed in has, under >= 0 and editable, none(OwnFilter), marks, res.commands):
     res.commands.add editCommand(st, p, under, teReversed)
   let killWord = if teKilled in has: "Restore" else: "Kill"
   let killTip = if teKilled in has: "Restore this killed trace (K)"
                 else: "Kill this trace: leave it out of the plot and the processing (K)"
-  if st.ruleRow(under, keys, busy, rkKilled, killWord, "K", "plot.menu.kill", killTip, false,
-      under >= 0, none(OwnFilter), marks, res.commands):
+  if st.ruleRow(under, keys, busy, rkKilled, killWord, "K", "plot.menu.kill",
+      (if editable: killTip else: wait), false, under >= 0 and editable, none(OwnFilter), marks,
+      res.commands):
     res.commands.add editCommand(st, p, under, teKilled)
   let targets = if under >= 0: st.selection.targets(under) else: @[]
   if caps.menuFilters:
     # Ticked while the trace under the pointer is excluded from the plot's filters.
     if st.ruleRow(under, keys, busy, rkExcluded, "Exclude from plot filters", "E",
-        "plot.menu.exclude", "Never filter this trace with the plot's filters (E), the Aux " &
-        "traces too option included. A tick means it is excluded; a click puts it back. A " &
-        "filter of its own (Filter this trace...) still runs.", teExcluded in has,
-        under >= 0, none(OwnFilter), marks, res.commands):
+        "plot.menu.exclude", (if editable: "Never filter this trace with the plot's filters " &
+        "(E), the Aux traces too option included. A tick means it is excluded; a click puts " &
+        "it back. A filter of its own (Filter this trace...) still runs." else: wait),
+        teExcluded in has, under >= 0 and editable, none(OwnFilter), marks, res.commands):
       res.commands.add editCommand(st, p, under, teExcluded)
   let filterMany = targets.len > 1
   let filterItem = if filterMany: "Filter " & $targets.len & " selected traces..."
                    else: "Filter this trace..."
   if caps.menuFilters:
     if st.ruleRow(under, keys, busy, rkFilter, IconFilter & "  " & filterItem, "",
-        "plot.menu.filter", "Give this trace its own frequency filter, after the plot's " &
-        "filters or instead of them", false, under >= 0, st.ownOnTrace(under), marks,
-        res.commands):
+        "plot.menu.filter", (if editable: "Give this trace its own frequency filter, after " &
+        "the plot's filters or instead of them" else: wait), false, under >= 0 and editable,
+        st.ownOnTrace(under), marks, res.commands):
       tp.ownAsk = true
       tp.ownTraces = targets
       tp.ownPos = igGetIO_Nil().MousePos
@@ -1989,22 +1999,23 @@ proc drawTraceMenu(tp: var TracePanelUi; st: AppState; k: int; marks: var Marks;
     let shiftMany = seismic.len > 1
     let shiftItem = if shiftMany: "Time shift of " & $seismic.len & " selected traces..."
                     else: "Time shift..."
-    if igMenuItem_Bool((IconShift & "  " & shiftItem).cstring, nil, false, true):
+    if igMenuItem_Bool((IconShift & "  " & shiftItem).cstring, nil, false, editable):
       tp.askShift(st, seismic, igGetIO_Nil().MousePos)
     marks.mark("plot.menu.shift")
     marks.mark("plot.menu.shift.item " & shiftItem)
-    tip("Move these traces in time, in milliseconds, positive later. Snapped to a whole sample.")
+    tipAlways(if editable: "Move these traces in time, in milliseconds, positive later. " &
+      "Snapped to a whole sample." else: wait)
     var anyShift = false
     for id in seismic:
       if st.shownShift(id) != 0.0: anyShift = true
     if anyShift:
       let removeItem = if shiftMany: "Remove the time shifts of " & $seismic.len & " traces"
                        else: "Remove the time shift"
-      if igMenuItem_Bool((IconShift & "  " & removeItem).cstring, nil, false, true):
+      if igMenuItem_Bool((IconShift & "  " & removeItem).cstring, nil, false, editable):
         res.commands.add Command(kind: ckTimeShift, panel: p.id, edited: seismic, on: false)
       marks.mark("plot.menu.removeshift")
       marks.mark("plot.menu.removeshift.item " & removeItem)
-      tip("Take the time shift away")
+      tipAlways(if editable: "Take the time shift away" else: wait)
   var anyFilter = false
   for id in targets:
     let file = st.findTrace(id)
@@ -2013,11 +2024,12 @@ proc drawTraceMenu(tp: var TracePanelUi; st: AppState; k: int; marks: var Marks;
   if anyFilter and caps.menuFilters:
     let removeItem = if filterMany: "Remove the filters of " & $targets.len & " traces"
                      else: "Remove the trace's filter"
-    if igMenuItem_Bool((IconFilter & "  " & removeItem).cstring, nil, false, true):
+    if igMenuItem_Bool((IconFilter & "  " & removeItem).cstring, nil, false, editable):
       res.commands.add Command(kind: ckOwnFilter, panel: p.id, edited: targets, on: false)
     marks.mark("plot.menu.removefilter")
     marks.mark("plot.menu.removefilter.item " & removeItem)
-    tip("Take this trace's own filter away (the plot's filters stay)")
+    tipAlways(if editable: "Take this trace's own filter away (the plot's filters stay)"
+      else: wait)
   menuHeading(marks, "Analyse", "plot.menu.heading.analyse")
   let newPlot = igBeginMenu((IconPulse & "  New plot").cstring, under >= 0)
   marks.mark("plot.menu.newplot")
@@ -2106,31 +2118,34 @@ proc drawTraceMenu(tp: var TracePanelUi; st: AppState; k: int; marks: var Marks;
     else: tipAlways(NoReferenceChosen)
     # An operation on the samples (processSEG's polarityOp), not a colour.
     let reversed = p.layers[0].reversed
-    if igMenuItem_Bool("Reverse polarity of all traces", nil, reversed, true):
+    if igMenuItem_Bool("Reverse polarity of all traces", nil, reversed, editable):
       res.commands.add Command(kind: ckReverseAll, panel: p.id, reverse: not reversed)
     marks.mark("plot.menu.reverse all")
-    tip("Reverse the polarity of every trace in the plot")
+    tipAlways(if editable: "Reverse the polarity of every trace in the plot" else: wait)
     if igMenuItem_Bool((IconClearAll & "  Clear all edits for this file").cstring, nil, false,
-        not e.isEmpty):
+        not e.isEmpty and editable):
       res.commands.add Command(kind: ckClearEdits, panel: p.id)
     marks.mark("plot.menu.clear")
-    tipAlways("Kills, polarity reversals, a trace's own filter and its time shift are remembered " &
+    tipAlways(if not editable: wait else:
+      "Kills, polarity reversals, a trace's own filter and its time shift are remembered " &
       "beside the file, never written into it;\nclearing them shows the traces as the file " &
       "has them (Ctrl+Z brings them back).")
   igSeparator()
   # What it was, cut to a steady width; the whole text is in the tooltip.
   let wide = igGetFontSize() * 14
   let undo = if e.canUndo: shortenEnd("Undo " & e.undoText, wide) else: "Undo"
-  if igMenuItem_Bool((IconUndo & "  " & undo).cstring, "Ctrl+Z", false, e.canUndo):
+  if igMenuItem_Bool((IconUndo & "  " & undo).cstring, "Ctrl+Z", false,
+      e.canUndo and editable):
     res.commands.add Command(kind: ckUndoEdit, panel: p.id)
   marks.mark("plot.menu.undo")
-  tip((if e.canUndo: "Undo " & e.undoText & "\n" else: "") &
+  tipAlways(if not editable: wait else: (if e.canUndo: "Undo " & e.undoText & "\n" else: "") &
     "Take back the last edit of this file (Ctrl+Z)")
   let redo = if e.canRedo: shortenEnd("Redo " & e.redoText, wide) else: "Redo"
-  if igMenuItem_Bool((IconRedo & "  " & redo).cstring, "Ctrl+Shift+Z", false, e.canRedo):
+  if igMenuItem_Bool((IconRedo & "  " & redo).cstring, "Ctrl+Shift+Z", false,
+      e.canRedo and editable):
     res.commands.add Command(kind: ckRedoEdit, panel: p.id)
   marks.mark("plot.menu.redo")
-  tip((if e.canRedo: "Redo " & e.redoText & "\n" else: "") &
+  tipAlways(if not editable: wait else: (if e.canRedo: "Redo " & e.redoText & "\n" else: "") &
     "Make the last undone edit again (Ctrl+Shift+Z)")
   explainEntry("plot.explain", marks)
   igEndPopup()
@@ -2153,12 +2168,13 @@ proc editKeys(st: AppState; k, under: int; res: var PanelOutput) =
   if igGetIO_Nil().WantTextInput: return
   template p: untyped = st.panels[k]
   let over = under >= 0
+  let editable = st.editsWait(k).len == 0 # the keys do nothing while the file's edits wait
   if over:
-    if plotPressed("plot.reverse", over):
+    if plotPressed("plot.reverse", over) and editable:
       res.commands.add editCommand(st, p, under, teReversed)
-    if plotPressed("plot.kill", over):
+    if plotPressed("plot.kill", over) and editable:
       res.commands.add editCommand(st, p, under, teKilled)
-    if p.caps.menuFilters and plotPressed("plot.exclude", over):
+    if p.caps.menuFilters and plotPressed("plot.exclude", over) and editable:
       res.commands.add editCommand(st, p, under, teExcluded)
     if p.caps.menuMap and plotPressed("plot.station", over):
       let c = stationCommand(st, k, under)
@@ -2427,8 +2443,9 @@ proc drawMarkMenu(tp: var TracePanelUi; st: AppState; k: int; marks: var Marks;
     igTextDisabled("%s", tp.markTitle.cstring)
     marks.mark("plot.editmenu.title")
   template p: untyped = st.panels[k]
+  let wait = st.editsWait(k)
   for choice in tp.markChoices:
-    if igMenuItem_Bool(choice.text.cstring, nil, false, choice.traces.len > 0):
+    if igMenuItem_Bool(choice.text.cstring, nil, false, choice.traces.len > 0 and wait.len == 0):
       case choice.item
       of miRemoveKill, miRemoveKillSelected:
         res.commands.add Command(kind: ckEdit, panel: p.id, edit: teKilled,
@@ -2459,6 +2476,7 @@ proc drawMarkMenu(tp: var TracePanelUi; st: AppState; k: int; marks: var Marks;
       of miEditShift:
         tp.askShift(st, choice.traces, tp.markMouse)
     marks.mark("plot.editmenu.item " & choice.text)
+    if wait.len > 0: tipAlways(wait)
   igEndPopup()
 
 proc drawHeaderMenu(p: Panel; st: AppState; marks: var Marks; res: var PanelOutput) =
@@ -3189,7 +3207,7 @@ proc drawTracePanel*(tp: var TracePanelUi; id: string; st: AppState; panel: Pane
   let title = IconPlot & "  " & name & (if opened.isDefault: "" else: "  \u00b7  " &
     choiceMark(opened)) & (if hidden.len > 0: "  \u00b7  " & hidden else: "") &
     (if note.len > 0: "  \u00b7  " & note else: "") & corr &
-    (if checking: "  (edits being checked)" else: "") & "###" & id
+    (if checking: "  " & EditsCheckingMark else: "") & "###" & id
   # Arrow keys pan the plot, so they do not move ImGui's keyboard focus here;
   # the wheel zooms, so it does not scroll the window.
   const windowFlags = ImGui_WindowFlags_NoNavInputs.cint or

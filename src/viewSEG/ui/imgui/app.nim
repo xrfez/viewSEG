@@ -49,7 +49,7 @@ from ../../core/editmarks import shiftWords
 import ../../platform/[diskspace, paths, trayguard, trayhost]
 import ../../remote/control
 import curveplot as curveplotui
-import ../../view/[breakbars, breakpaint, jobstatus, missingwords, outputwords, plotink,
+import ../../view/[breakbars, breakpaint, editwait, jobstatus, missingwords, outputwords, plotink,
   qualitywords, vibfolderwords]
 import aboutbox, agentshot, auxmarkmenu, chrome, clearshotlog, clearsurvey, dpi, filelist, fonts,
     frames,
@@ -1551,7 +1551,9 @@ proc drawUi(ui: var Ui): set[MenuAction] =
   template e: untyped = ui.core.editsOf(ui.core.findPanel(MainPanel))
   let menuInput = MenuInput(undo: e.undoText, redo: e.redoText,
     edited: not e.isEmpty, editedName: (if shownAt >= 0: ui.core.sessions[shownAt].name
-    else: ""), memoryShown: ui.memory.shown, themes: ui.themes, theme: ui.selected,
+    else: ""),
+    editsWait: (if shownAt >= 0: ui.core.editsWaitTip(ui.core.sessions[shownAt].path) else: ""),
+        memoryShown: ui.memory.shown, themes: ui.themes, theme: ui.selected,
     follows: DefaultThemeNames[resolveTheme(ui.choice, ui.system)],
     recent: ui.core.settings.recentFiles, recentFolders: ui.core.settings.recentFolders,
     canClose: shownAt >= 0, canReopen: shownAt >= 0 and not ui.core.sessions[shownAt].gathered,
