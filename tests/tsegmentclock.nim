@@ -416,14 +416,16 @@ proc main*() =
       doAssert facts.unevenChannels == 0, $facts
 
     block records_keep_the_order_of_the_file:
-      # at stations 102 then 101, a geophone Z (sensor 2), a hydrophone (1), a geophone X (3):
-      # every record is 102 Z, 102 H, 102 X, 101 Z, 101 H, 101 X, also after a dropout
+      # station 102 for every recorded segment, then station 101, each a geophone Z (sensor
+      # 2), a hydrophone (1) and a geophone X (3). Station by station, so the receiver does
+      # not change from trace to trace. Every record is still 102 Z, 102 H, 102 X, 101 Z,
+      # 101 H, 101 X, also after a dropout.
       var raw: seq[int64]
       var sensors: seq[uint8]
       var points: seq[int32]
       let present = [0, 1, 3, 4] # segment 2 was not recorded
-      for seg in present:
-        for point in [102'i32, 101]:
+      for point in [102'i32, 101]:
+        for seg in present:
           for sensor in [2'u8, 1, 3]:
             raw.add gpsOf(segStart(seg))
             sensors.add sensor
@@ -433,8 +435,10 @@ proc main*() =
       var g = openSeismic(path, keys = true)
       defer: g.close()
       let clock = segmentClock(g, gps)
+      let perStation = present.len * 3
       for row in 0 ..< raw.len:
-        doAssert clock.receivers[row] == row mod 6, "row " & $row & ": " & $clock.receivers
+        doAssert clock.receivers[row] == (row div perStation) * 3 + row mod 3,
+          "row " & $row & ": " & $clock.receivers
       publishVendors(gps)
       defer: publishVendors(VendorRegistry())
       let dest = fx.dir / "out" / "order.sgd"
@@ -449,7 +453,7 @@ proc main*() =
       let segmentIndex = [0, 2, 3] # the position of the shot's segment among those recorded
       for shot in 0 ..< 3:
         for t in 0 ..< 6:
-          let source = segmentIndex[shot] * 6 + t
+          let source = (t div 3) * perStation + segmentIndex[shot] * 3 + t mod 3
           let v = samplesOf(o, shot * 6 + t)
           doAssert v[0] == float32(source * 40), "shot " & $shot & " trace " & $t & ": " & $v[0]
 

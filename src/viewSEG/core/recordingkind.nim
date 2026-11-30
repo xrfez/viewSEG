@@ -23,16 +23,15 @@
 ## 2. Only for a receiver gather: is it continuous? Yes: `rkReceiverContinuous`.
 ##    No: `rkReceiverSliced`, and `slicedWhy` says why.
 ##
-## A file with stations of one segment and others of several goes through the
-## second question as it stands. A receiver gather that is not continuous is told apart
-## from a shot gather by the order of the file (`receiverChanges`): when the receiver changes
+## A file whose receiver changes from trace to trace is a shot gather, whatever its start
+## times do. `receiverChanges` asks that of the order of the file: when the receiver changes
 ## between most consecutive segments of one component, the receivers repeat from record to
-## record (several shots, uneven in time): a shot gather; when they stay, the segments of a
-## receiver follow each other: time sliced. Consecutive traces of one receiver point that
-## share one start time are one segment (its components, coded or not). A receiver is its
-## line and station (point). A file that gives neither is placed by `placeWithoutStation`:
-## coordinates that are exactly equal are one receiver, else the channel. Nothing is merged
-## by distance.
+## record: `rkShotGather`. Continuous is accepted only when that is false. Only then does
+## the step question decide the kind: on the step, `rkReceiverContinuous`; off it, time
+## sliced. Consecutive traces of one receiver point that share one start time are one
+## segment (its components, coded or not). A receiver is its line and station (point). A
+## file that gives neither is placed by `placeWithoutStation`: coordinates that are exactly
+## equal are one receiver, else the channel. Nothing is merged by distance.
 ##
 ## The continuous test: each trace starts a whole number of steps after the one before it,
 ## and there is no variance. All times are compared in samples. Per sub-receiver, in time
@@ -51,9 +50,6 @@
 ## first trace off the rule with the numbers measured for it. A receiver with one segment
 ## has no step to keep. When every trace of the file carries one start time the reason is
 ## `swSameStart`.
-##
-## A file the continuous test passes stays continuous even when the receiver changes from
-## trace to trace. The change is asked only of a file the test fails: that is a shot gather.
 ##
 ## Where two segments of one receiver overlap, the slice gives the overlapped samples to the
 ## later segment, by start time; the earlier one supplies the time up to the later one's
@@ -138,7 +134,8 @@ type
     kind*: RecordingKind
     slicedWhy*: SlicedWhy
       ## for `rkReceiverSliced`, and for a `rkShotGather` told by the order of the file: why
-      ## the continuous test failed (`swNone` for a shot gather of one segment per receiver)
+      ## the continuous test failed (`swNone` when that test passed, and for a shot gather of
+      ## one segment per receiver)
     order*: TraceOrder ## how the traces of the file are written (`traceOrder`)
     carryHeaderBytes*: int64
       ## a SEG-D file's cut record keeps its source's headers: their bytes per record
@@ -336,7 +333,8 @@ proc receiverChanges(meta: ChunkMeta; at: seq[StationPlace]; segs: seq[Seg]; dtS
 
 proc describeRecording*(plan: RecordingPlan; starts = KindStarts): RecordingFacts =
   ## The facts and the verdict of `plan`, the steps checked over the first `starts` distinct
-  ## start times of each receiver (`AllStarts`: every one).
+  ## start times of each receiver (`AllStarts`: every one). Continuous only when the receiver
+  ## does not change from trace to trace; a change is a shot gather.
   let meta = plan.meta
   let dtS = meta.dtMs / 1000
   result = RecordingFacts(dtMs: meta.dtMs, firstTime: Inf, lastTime: -Inf,
@@ -415,17 +413,16 @@ proc describeRecording*(plan: RecordingPlan; starts = KindStarts): RecordingFact
       result.kind = rkShotGather
       result.slicedWhy = swNone
   else:
-    # question 2: is the receiver gather continuous? `tally` named the first trace off
-    # the step; traces that all start together are named first. A whole-step gap is
-    # continuous, and traces may overlap at the ends.
+    # the step is measured first (`tally` named the first trace off it; traces that all
+    # start together are named first). A whole-step gap is on the step, and traces may
+    # overlap at the ends. Continuous is accepted only when the receiver does not change.
     if segs.len > 1 and segs.allIt(it.start == segs[0].start): result.slicedWhy = swSameStart
-    result.kind = if result.slicedWhy == swNone: rkReceiverContinuous else: rkReceiverSliced
-    # not continuous: the receiver changing from trace to trace, in the order of the file, is
-    # a shot gather (the receivers repeat from record to record); staying put, a receiver's
-    # own segments. `slicedWhy` keeps what the continuous test measured. A file the test
-    # passes stays continuous even when the receiver changes.
-    if result.kind == rkReceiverSliced:
-      if receiverChanges(meta, plan.places, segs, dtS): result.kind = rkShotGather
+    if receiverChanges(meta, plan.places, segs, dtS):
+      result.kind = rkShotGather
+    elif result.slicedWhy == swNone:
+      result.kind = rkReceiverContinuous
+    else:
+      result.kind = rkReceiverSliced
   result.order = traceOrder(inFile, dtS, result.kind == rkShotGather)
 
 func isContinuousGather*(f: RecordingFacts): bool =

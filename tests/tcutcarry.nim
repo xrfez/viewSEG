@@ -138,7 +138,9 @@ proc makeRecording(path: string; comps: int; fmt = sd8058;
 
 proc makeSegy(path: string; comps: int; holeAfter = -1; holeSteps = 0) =
   ## The same recording as SEG-Y (always cut from keys): the reference for the samples.
-  ## The same `holeAfter` and `holeSteps` as `makeRecording`.
+  ## The same `holeAfter` and `holeSteps` as `makeRecording`. SEG-Y keeps no line or station,
+  ## so each component has its own trace code: an uncoded channel that changes reads as a
+  ## shot gather.
   var w = openSeismicWriter(path, SegyOutputOptions(traceSorting: 1, measurementSystem: 1))
   for seg in 0 ..< Segments:
     for c in 0 ..< comps:
@@ -149,6 +151,7 @@ proc makeSegy(path: string; comps: int; holeAfter = -1; holeSteps = 0) =
       k.record = float64(seg + 1)
       k.channel = float64(c + 11)
       k.component = uint8(c + 1)
+      k.traceCode = [12'i16, 14, 13][c]
       k.intervalUs = 2000
       k.t0Ms = 0
       let startUs = sampleUs(seg * SegLen) + holeUs(seg, holeAfter, holeSteps)

@@ -11,8 +11,9 @@
 ## rkReceiverSliced" (six receivers of one segment); with it never part, "uncoded" reads one
 ## receiver ("components: 1"); with a trace required to follow on another, the samples' shot
 ## records and "wholeShots" and "sliced" read rkReceiverSliced; with coordinates within 2 units
-## taken as one point, "jitter" reads one station ("stations: 1"); with a file on the step
-## called a shot gather because few traces follow on, "fewFollow" and "thirds" read rkShotGather.
+## taken as one point, "jitter" reads one station ("stations: 1"); with continuous accepted
+## while the receiver changes from trace to trace, "land/shots.sgd: rkReceiverContinuous",
+## "wholeShots", "fewFollow", "thirds" and "jitter" read rkReceiverContinuous.
 
 import std/[algorithm, assertions, os, sequtils, sets, strutils, times]
 import parseSEG
@@ -112,15 +113,14 @@ proc main*() =
     for i in 0 ..< 6: one.add spec(0, i * 1000)
     let path = writeSegySpecs(dir, "jitter", one, jitter = 1)
     let f = whole(path, VendorRegistry())
-    doAssert f.kind == rkReceiverContinuous and f.components == 2 and f.stations == 2, $f
+    doAssert f.kind == rkShotGather and f.components == 2 and f.stations == 2, $f
     doAssert kindOfFile(path, VendorRegistry()).kind == f.kind
     let same = whole(writeSegySpecs(dir, "exact", one, channelPerTrace = true), VendorRegistry())
     doAssert same.kind == rkReceiverContinuous and same.components == 1 and same.stations == 1,
       $same
     let two = whole(writeSegySpecs(dir, "jitter2", shots(2, [0, 1000, 2000, 3000]),
       jitter = 1), VendorRegistry())
-    doAssert two.kind == rkReceiverContinuous and two.components == 2 and two.stations == 2,
-      $two
+    doAssert two.kind == rkShotGather and two.components == 2 and two.stations == 2, $two
     let close = whole(writeSegySpecs(dir, "close", shots(2, [0, 1000, 2000, 3000]),
       spacing = 3), VendorRegistry())
     doAssert close.components == 2 and close.stations == 2, $close
@@ -180,12 +180,15 @@ proc main*() =
       byStation = TraceOrder(grouping: tgNone, subSort: tsByStation)
       byTime = TraceOrder(grouping: tgNone, subSort: tsByTime)
       flagStation = TraceOrder(grouping: tgByFlag, subSort: tsByStation)
-      flagTime = TraceOrder(grouping: tgByFlag, subSort: tsByTime)
       notKnown = TraceOrder(grouping: tgNotKnown, subSort: tsNotKnown)
+      stationInRecords = TraceOrder(grouping: tgNone, subSort: tsByStation,
+        sortInRecords: true, groupInRecords: true)
+      flagStationInRecords = TraceOrder(grouping: tgByFlag, subSort: tsByStation,
+        sortInRecords: true, groupInRecords: true)
       wants: seq[Want] = @[
-        ("land/shots.sgd", poKnown, rkReceiverContinuous, byTime),
-        ("land/shots.sgy", poKnown, rkReceiverContinuous, byTime),
-        ("obn/obn.sgd", poKnown, rkReceiverContinuous, flagTime),
+        ("land/shots.sgd", poKnown, rkShotGather, stationInRecords),
+        ("land/shots.sgy", poKnown, rkShotGather, stationInRecords),
+        ("obn/obn.sgd", poKnown, rkShotGather, flagStationInRecords),
         ("obn/obn_receiver.sgd", poKnown, rkReceiverContinuous, flagStation),
         ("vib/field/signature_13trace_a.sgy", poKnown, rkShotGather, notKnown),
         ("vib/field/signature_13trace_b.sgy", poKnown, rkShotGather, notKnown),
@@ -242,40 +245,41 @@ proc main*() =
         # four nodes of four components, eight shots each: one receiver per node and component
         doAssert receivers == 16, $facts
 
-  block shot_records_a_whole_number_of_trace_lengths_apart_are_continuous:
+  block shot_records_on_the_step_are_a_shot_gather:
     # six shots 15 trace lengths apart, ten stations each: every boundary is on the step,
-    # and the receiver changes from trace to trace; still continuous
+    # and the receiver changes from trace to trace: a shot gather
     let specs = block:
       var s: seq[Spec] = @[]
       for shot in 0 ..< 6:
         for r in 0 ..< 10: s.add spec(r, shot * 15000)
       s
-    same(dir, "wholeShots", specs, rkReceiverContinuous)
+    same(dir, "wholeShots", specs, rkShotGather)
     for path in [writeSpecs(dir, "wholeShots", specs), writeSegySpecs(dir, "wholeShotsy", specs)]:
       let f = whole(path, VendorRegistry())
-      doAssert f.kind == rkReceiverContinuous and f.components == 10, $f
+      doAssert f.kind == rkShotGather and f.components == 10, $f
       doAssert f.skips == 50 and f.irregular == 0 and f.slicedWhy == swNone, $f
-      doAssert cutRefusal(f) == "", cutRefusal(f)
+      doAssert cutRefusal(f).startsWith("This file is a shot gather"), cutRefusal(f)
 
-  block shot_records_with_a_gap_stay_continuous:
-    # ten stations, shots at 0, 15, 30, 31 and 46 record lengths: on the step, gaps and one
-    # pair that follows on; the receiver changes at every trace
+  block shot_records_with_a_gap_are_a_shot_gather:
+    # ten stations, shots at 0, 15, 30, 31 and 46 record lengths: on the step, and the
+    # receiver changes at every trace: a shot gather. One station recorded so stays continuous.
     let starts = [0, 15000, 30000, 31000, 46000]
     let f = whole(writeSpecs(dir, "fewFollow", shots(10, starts)), VendorRegistry())
-    doAssert f.kind == rkReceiverContinuous and f.skips == 30 and f.slicedWhy == swNone, $f
-    doAssert cutRefusal(f) == "", cutRefusal(f)
-    same(dir, "fewFollow", shots(10, starts), rkReceiverContinuous)
+    doAssert f.kind == rkShotGather and f.skips == 30 and f.slicedWhy == swNone, $f
+    doAssert cutRefusal(f).startsWith("This file is a shot gather"), cutRefusal(f)
+    same(dir, "fewFollow", shots(10, starts), rkShotGather)
     same(dir, "fewFollow1", shots(1, starts), rkReceiverContinuous)
 
-  block a_recorder_off_every_third_trace_stays_continuous:
-    # three stations in time order at k = 0, 1, 3, 4, ... 15 trace lengths: on the step
+  block a_recorder_off_every_third_trace_is_a_shot_gather:
+    # three stations in time order at k = 0, 1, 3, 4, ... 15 trace lengths: on the step,
+    # and the receiver changes from trace to trace
     var starts: seq[int] = @[]
     for k in [0, 1, 3, 4, 6, 7, 9, 10, 12, 13, 15]: starts.add k * 1000
     let f = whole(writeSpecs(dir, "thirds", shots(3, starts)), VendorRegistry())
-    doAssert f.kind == rkReceiverContinuous and f.slicedWhy == swNone and f.skips == 9, $f
-    doAssert cutRefusal(f) == "", cutRefusal(f)
+    doAssert f.kind == rkShotGather and f.slicedWhy == swNone and f.skips == 9, $f
+    doAssert cutRefusal(f).startsWith("This file is a shot gather"), cutRefusal(f)
     starts.add 16000
-    same(dir, "thirdsRun", shots(3, starts), rkReceiverContinuous)
+    same(dir, "thirdsRun", shots(3, starts), rkShotGather)
 
   block a_receiver_with_whole_step_gaps_is_continuous:
     # one station, a 2 s trace every 20 s: on the step, with gaps

@@ -50,7 +50,9 @@ func ramp(comp, k: int): float32 =
 
 proc makeRecording(path: string; differ: bool; xy = false; z = false): Recording =
   ## The continuous file. With `differ`, the later trace of each component
-  ## disagrees with the earlier one over the 50 overlapping samples.
+  ## disagrees with the earlier one over the 50 overlapping samples. Each component has its
+  ## own trace code: SEG-Y keeps no line or station, and an uncoded channel that changes
+  ## reads as a shot gather.
   result.path = path
   var w = openSeismicWriter(path, SegyOutputOptions(traceSorting: 1, measurementSystem: 1))
   for seg in 0 .. 3:
@@ -64,6 +66,7 @@ proc makeRecording(path: string; differ: bool; xy = false; z = false): Recording
       k.status = tsLive
       k.record = float64(seg + 1)
       k.channel = float64(comp + 11)
+      k.traceCode = [12'i16, 14][comp]
       k.intervalUs = 2000
       k.t0Ms = 0
       k.time = float64(BaseUs div 1_000_000) + float64(Starts[seg]) * 0.002

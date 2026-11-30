@@ -25,7 +25,8 @@ proc said(st: AppState; text: string): bool =
 
 proc makeRecording(path: string) =
   ## Two components, two source traces each of 3000 samples at 2 ms, the
-  ## second following the first.
+  ## second following the first. Each component has its own trace code: SEG-Y keeps no line
+  ## or station, and an uncoded channel that changes reads as a shot gather.
   var w = openSeismicWriter(path, SegyOutputOptions(traceSorting: 1, measurementSystem: 1))
   for seg in 0 .. 1:
     for comp in 0 .. 1:
@@ -35,6 +36,7 @@ proc makeRecording(path: string) =
       k.status = tsLive
       k.record = float64(seg + 1)
       k.channel = float64(comp + 11)
+      k.traceCode = [12'i16, 14][comp]
       k.intervalUs = 2000
       k.t0Ms = 0
       k.time = float64(BaseUs div 1_000_000) + float64(seg * SegLen) * 0.002

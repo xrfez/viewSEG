@@ -31,7 +31,10 @@ components of the same type and never re-sorting anything:
    points differ, or no trace carries a line and point) it is a shot gather ("This file is a
    shot gather (the receiver changes from trace to trace), not a continuous receiver
    gather."). A file with exactly one live trace is a receiver gather of one segment and is
-   continuous. Anything else is a receiver gather.
+   continuous. Anything else is a shot gather when, in the order of the file, the receiver
+   point changes between most consecutive segments of one component, even when every start
+   is a whole number of steps after the one before. Only a file whose receiver does not
+   change is a receiver gather.
 2. **Is the receiver gather continuous?** Each trace starts a whole number of steps after the
    one before it, with no variance. One receiver is one component at one point: its line and
    station. A file that gives neither uses coordinates that are exactly equal as one point,
@@ -50,28 +53,25 @@ components of the same type and never re-sorting anything:
    sample, and every trace must cover the step: not shorter than it, and at most a tenth of
    its length longer (a little repeated data at the ends, so traces may overlap where one
    ends and the next begins). A whole-step gap is still continuous: nothing has to follow
-   directly on the one before it. If every rule holds, it is a continuous receiver gather,
-   even when the receiver changes from trace to trace. If not, it is a **time-sliced receiver
-   gather**, and the sentence says why: the first trace that breaks the rule, with the
-   numbers measured for it (how long after the one before it it starts and the trace length,
-   or how long it is and how long the others are), or every trace of a component carries the
-   same start time, so the start times could not be read (a recorder that keeps each trace's
-   start time in its own trace header extension needs a vendor header map that names that
-   field).
+   directly on the one before it. If every rule holds, it is a continuous receiver gather.
+   If not, it is a **time-sliced receiver gather**, and the sentence says why: the first
+   trace that breaks the rule, with the numbers measured for it (how long after the one
+   before it it starts and the trace length, or how long it is and how long the others are),
+   or every trace of a component carries the same start time, so the start times could not be
+   read (a recorder that keeps each trace's start time in its own trace header extension
+   needs a vendor header map that names that field).
 
-A receiver gather that is not continuous is a **shot gather** when, in the order of the file, the
-receiver point changes between most consecutive segments of one component: the receivers repeat
-from record to record, as shots at uneven times do. Consecutive traces of one point that share a
-start time are one segment, whatever their component codes (the channels of one station are never
-compared with each other). A receiver point is its line and station, else coordinates that are
-exactly equal, else its channel number: a file with neither of the first two whose single
-receiver changes its channel number from trace to trace reads as a shot gather. Otherwise it is
-time sliced. The sentence of such a shot gather also says the first trace off the step, as
-measured: "This file is a shot gather (the receiver changes from trace to trace), not a
-continuous receiver gather. Trace 11 starts 2.666 s after the one before it; the traces are 2 s
-long, so it is not a whole number of trace lengths later." A file that passes the continuous
-test stays continuous: shot records a whole number of trace lengths apart are a continuous
-receiver gather, and the slice accepts them.
+The receiver change is asked in the order of the file, before a file is called continuous. When
+the receiver point changes between most consecutive segments of one component, the file is a
+shot gather: the receivers repeat from record to record. Consecutive traces of one point that
+share a start time are one segment, whatever their component codes (the channels of one station
+are never compared with each other). A receiver point is its line and station, else coordinates
+that are exactly equal, else its channel number: a file with neither of the first two whose
+single receiver changes its channel number from trace to trace reads as a shot gather. A shot
+gather whose starts leave the step also says the first trace off it, as measured: "This file is
+a shot gather (the receiver changes from trace to trace), not a continuous receiver gather.
+Trace 11 starts 2.666 s after the one before it; the traces are 2 s long, so it is not a whole
+number of trace lengths later."
 
 The kind is asked of any file you open, so the window decides it from the first 8 distinct start
 times of each receiver. The slice itself places every segment and checks every start: a trace off

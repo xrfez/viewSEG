@@ -69,6 +69,8 @@ proc series(comp: int; sweep: seq[float32]): seq[float32] =
     if not covered(k): result[k] = 0
 
 proc makeRecording(path: string; sweep: seq[float32]; segd = false; offsetSamples = 0) =
+  ## SEG-Y keeps no line or station, so each component has its own trace code: an uncoded
+  ## channel that changes reads as a shot gather. SEG-D keeps the line and the station.
   let data = (0 ..< Comps).toSeq.mapIt(series(it, sweep))
   var segy = SegyOutputOptions(traceSorting: 1, measurementSystem: 1)
   var w =
@@ -82,6 +84,7 @@ proc makeRecording(path: string; sweep: seq[float32]; segd = false; offsetSample
       k.record = float64(seg + 1)
       k.channel = float64(comp + 11)
       k.component = uint8(comp + 1)
+      if not segd: k.traceCode = [12'i16, 14, 13][comp]
       k.intervalUs = 2000
       k.t0Ms = 0
       k.time = float64(BaseUs div 1_000_000) + float64(Starts[seg] + offsetSamples) * 0.002

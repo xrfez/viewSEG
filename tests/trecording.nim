@@ -15,9 +15,11 @@
 ## channel: "coordinates: rkShotGather"; the measured reason dropped from a shot gather told by
 ## the order of the file (`slicedWhy` reset): the uneven shots and "offonce" refused with the
 ## kind alone; a trace required to follow directly on another: "every999" and "allGaps" read
-## rkReceiverSliced; an on-step file called a shot gather because few traces follow on:
-## "pairsFirst: rkShotGather"; the later trace not given the overlap: the piece at sample
-## 1000 came from the earlier row.
+## rkReceiverSliced; the later trace not given the overlap: the piece at sample
+## 1000 came from the earlier row. With continuous accepted while the receiver changes,
+## "ordered", "mixed", "skipsFirst", "pairsFirst" and "runFirst" read rkReceiverContinuous;
+## with the no-step reason left unset, two components of one station at starts 0 and 2000
+## omit "The traces do not follow one another in time."
 
 import std/[assertions, math, os, strutils]
 import parseSEG
@@ -308,6 +310,14 @@ proc main*() =
       let one = factsOf(dir, "everyOne" & $step, specs)
       doAssert one.kind == rkReceiverContinuous and one.skips == 3, $one
 
+  block two_components_of_one_station_a_whole_step_apart_have_no_step:
+    # one station, two components, starts 0 and 2000 samples: each has one segment, a whole
+    # number of trace lengths apart, so no step of one receiver can be measured
+    let f = factsOf(dir, "nostep", [spec(0, 0, 0), spec(0, 2000, 1)])
+    doAssert f.kind == rkReceiverSliced and f.slicedWhy == swNoStep, $f
+    doAssert cutRefusal(f) == "This file is a time-sliced receiver gather, not a " &
+      "continuous one. The traces do not follow one another in time.", cutRefusal(f)
+
   block two_components_of_a_station_at_different_single_starts:
     let f = factsOf(dir, "twoStarts", [spec(0, 0, 0), spec(0, 1300, 1)])
     doAssert f.kind == rkReceiverSliced and f.slicedWhy == swOffStep and f.offTrace == 2, $f
@@ -368,10 +378,11 @@ proc main*() =
     let f = factsOf(dir, "one", [spec(0, 0)])
     doAssert f.kind == rkReceiverContinuous and f.boundaries == 0, $f
 
-  block stations_of_one_and_of_several_segments_fall_through:
-    # not a shot gather (one station has two segments); continuous by the test
+  block stations_of_one_and_of_several_segments_are_a_shot_gather:
+    # the receiver changes from trace to trace, so a shot gather even though one station
+    # is on the step
     let f = factsOf(dir, "mixed", [spec(0, 0), spec(0, 1000), spec(1, 0), spec(2, 0)])
-    doAssert f.kind == rkReceiverContinuous and f.stations == 3, $f
+    doAssert f.kind == rkShotGather and f.stations == 3 and f.slicedWhy == swNone, $f
 
   block same_start_time_for_many_traces:
     # twelve traces of one station and component, all starting together
@@ -459,9 +470,9 @@ proc main*() =
       let f = factsOf(dir, "allGaps", gaps, starts = starts)
       doAssert f.kind == rkReceiverContinuous and f.slicedWhy == swNone, $f
 
-  block an_on_step_file_stays_continuous_when_the_receiver_changes:
-    # ten stations in time order, on the step, including gaps and pairs: continuous in the
-    # window and in the slice, whether or not a trace follows directly on another
+  block an_on_step_file_is_a_shot_gather_when_the_receiver_changes:
+    # ten stations in time order, on the step, including gaps and pairs: a shot gather in
+    # the window and in the slice, whether or not a trace follows directly on another
     var skipsFirst, pairsFirst, runFirst: seq[int] = @[]
     for i in 0 ..< KindStarts: skipsFirst.add i * 2000
     for i in 0 ..< 26: skipsFirst.add (2 * KindStarts - 1 + i) * 1000
@@ -469,9 +480,9 @@ proc main*() =
     for i in 0 ..< 20: pairsFirst.add (12 + 2 * i) * 1000
     for i in 0 ..< KindStarts: runFirst.add i * 1000
     for i in 0 ..< 8: runFirst.add (KindStarts + 1 + 2 * i) * 1000
-    for (name, firsts, want) in [("skipsFirst", skipsFirst, rkReceiverContinuous),
-        ("pairsFirst", pairsFirst, rkReceiverContinuous),
-        ("runFirst", runFirst, rkReceiverContinuous)]:
+    for (name, firsts, want) in [("skipsFirst", skipsFirst, rkShotGather),
+        ("pairsFirst", pairsFirst, rkShotGather),
+        ("runFirst", runFirst, rkShotGather)]:
       let window = factsOf(dir, name, shots(10, firsts))
       let slice = factsOf(dir, name, shots(10, firsts), starts = AllStarts)
       doAssert window.kind == want and slice.kind == want, name & ": " & $window.kind &
@@ -531,11 +542,11 @@ proc main*() =
     for f in [factsOf(dir, "irr2", specs), segyFacts(dir, "irr2y", specs)]:
       doAssert f.kind == rkReceiverSliced, $f
 
-  block continuous_stations_stay_continuous_in_any_file_order:
+  block stations_on_the_step_in_time_order_are_a_shot_gather:
     # every station on the step, the file ordered by time: the receiver changes at every trace
     let specs = shots(5, [0, 1000, 2000, 3000])
     for f in [factsOf(dir, "ordered", specs), segyFacts(dir, "orderedy", specs)]:
-      doAssert f.kind == rkReceiverContinuous, $f
+      doAssert f.kind == rkShotGather, $f
 
   block uncoded_channels_of_a_station_are_one_segment:
     for rev2 in [false, true]:
