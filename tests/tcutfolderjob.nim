@@ -32,7 +32,7 @@ const
 func ramp(comp, k: int): float32 =
   float32(100_000 * comp + k)
 
-proc makeRecording(path: string; offsetS: int; point = 7; every = 1) =
+proc makeRecording(path: string; offsetS: int; point = 7; every = 1; late = 0) =
   ## Two components, two adjacent source traces each of 3000 samples at 2 ms, from
   ## `offsetS` seconds after BaseUs.
   var w = openSeismicWriter(path, SegyOutputOptions(traceSorting: 1, measurementSystem: 1))
@@ -46,7 +46,8 @@ proc makeRecording(path: string; offsetS: int; point = 7; every = 1) =
       k.channel = float64(comp + 11)
       k.intervalUs = 2000
       k.t0Ms = 0
-      k.time = float64(BaseUs div 1_000_000 + offsetS) + float64(seg * every * SegLen) * 0.002
+      k.time = float64(BaseUs div 1_000_000 + offsetS) + float64(seg * every * SegLen) * 0.002 +
+        float64(seg * late)
       k.rcvLine = 1
       k.rcvPoint = float64(point)
       w.writeTrace(k, samples)
@@ -282,7 +283,7 @@ proc main*() =
     let g = dir / "treat"
     createDir(g / "in")
     createDir(g / "out")
-    makeRecording(g / "in" / "gaps.sgy", 0, 7, 2) # no trace follows directly on another
+    makeRecording(g / "in" / "gaps.sgy", 0, 7, 2, 1) # a second off the step: not continuous
     makeRecording(g / "in" / "whole.sgy", 0, 8)
     let v = logOf([1], [2_000_000'i64])
     var p = FolderPlan(folder: g / "in", destFolder: g / "out", rows: v.rows,

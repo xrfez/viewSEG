@@ -621,18 +621,6 @@ func offStepWords(f: RecordingFacts): string =
       "the traces are " & secs(f.segmentSeconds) & " long, so it is not a whole number of " &
       "trace lengths later."
 
-func noFollowWords(f: RecordingFacts): string =
-  ## The sentence for a file of which no trace follows directly on another (`swNoFollow`).
-  "No trace follows directly on the one before it: each of a receiver's traces starts " &
-    secs(f.nearestSeconds) & " or more after the last; the traces are " &
-    secs(f.segmentSeconds) & " long, as in records sliced at shot times."
-
-func fewFollowWords(f: RecordingFacts): string =
-  ## The sentence for shot records that the continuous test passes (`swFewFollow`).
-  "Its receivers' traces mostly start " & secs(f.skipSeconds) & " or more apart (the " &
-    "traces are " & secs(f.segmentSeconds) & " long), and no three follow on one another, " &
-    "as in shot records."
-
 func cutRefusal*(f: RecordingFacts): string =
   ## Why the cut refuses a file: for one that is not a continuous receiver gather what
   ## the file is, then the reason, in sentences; for a continuous one whose like-typed
@@ -651,16 +639,12 @@ func cutRefusal*(f: RecordingFacts): string =
       "continuous receiver gather."
     case f.slicedWhy
     of swOffStep: result.add " " & offStepWords(f)
-    of swNoFollow: result.add " " & noFollowWords(f)
-    of swFewFollow: result.add " " & fewFollowWords(f)
     else: discard
     result.add forced
   of rkReceiverSliced:
     result = "This file is a time-sliced receiver gather, not a continuous one." & forced
     case f.slicedWhy
     of swOffStep: result.add " " & offStepWords(f)
-    of swNoFollow: result.add " " & noFollowWords(f)
-    of swFewFollow: result.add " " & fewFollowWords(f)
     of swNoStep:
       result.add " The traces do not follow one another in time."
     of swSameStart:

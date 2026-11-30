@@ -32,68 +32,59 @@ components of the same type and never re-sorting anything:
    shot gather (the receiver changes from trace to trace), not a continuous receiver
    gather."). A file with exactly one live trace is a receiver gather of one segment and is
    continuous. Anything else is a receiver gather.
-2. **Is the receiver gather continuous?** Each trace starts a whole number of trace lengths
-   after the one before it, with no variance. For one receiver (one component at one point:
-   its line and point, else its group coordinates, which within 2 survey units of each other
-   are one point, as a node's position written a little differently from record to record)
-   the traces are taken in time order and those sharing one start time count as one segment
-   (they are its components). The channel
-   number tells receivers apart only where two traces of one component at one point start
-   together (uncoded components of one station); otherwise it is left out, so a receiver whose
-   channel number changes from record to record, or rises from trace to trace, is still one.
+2. **Is the receiver gather continuous?** Each trace starts a whole number of steps after the
+   one before it, with no variance. One receiver is one component at one point: its line and
+   station. A file that gives neither uses coordinates that are exactly equal as one point,
+   and a file that gives no coordinates uses the channel number. Nothing within a distance is
+   taken as the same point. The traces are taken in time order and those sharing one start
+   time count as one segment (they are its components). The channel number also tells
+   receivers apart where two traces of one component at one point start together (uncoded
+   components of one station). A receiver whose channel number changes from record to record,
+   or rises from trace to trace, is still one when the file gives a line and station, or the
+   same coordinates.
    The step is the commonest difference between consecutive start times from 0.9 to 1 times
    the trace length; when none lies there, the commonest difference divided by a whole number
    from 2 to 8 that lies there (every other trace was not recorded); when still none, the step
    is the trace length.
    Every start must then be the previous start plus k steps, k a whole number, to within one
-   sample, and every trace must cover the step: not shorter than it, and at
-   most a tenth of its length longer (a little repeated data at the ends). A continuous
-   recording also needs traces that follow on each other: somewhere in the file a trace must
-   start just one step after the one before it (k = 1). When every gap is two steps or more,
-   nothing follows on anything, as in records sliced at shot times, and the file is not
-   continuous however whole its gaps: "No trace follows directly on the one before it: each of
-   a receiver's traces starts 30 s or more after the last; the traces are 2 s long, as in
-   records sliced at shot times." If every rule holds, it is a continuous receiver gather. If
-   not, it is a **time-sliced receiver gather**, and the sentence says why: the first trace
-   that breaks the rule, with the numbers measured for it (how long after the one before it it
-   starts and the trace length, or how long it is and how long the others are), that no trace
-   follows on another, or every trace of a component carries the same start time, so the start
-   times could not be read (a recorder that keeps each trace's start time in its own trace
-   header extension needs a vendor header map that names that field).
+   sample, and every trace must cover the step: not shorter than it, and at most a tenth of
+   its length longer (a little repeated data at the ends, so traces may overlap where one
+   ends and the next begins). A whole-step gap is still continuous: nothing has to follow
+   directly on the one before it. If every rule holds, it is a continuous receiver gather,
+   even when the receiver changes from trace to trace. If not, it is a **time-sliced receiver
+   gather**, and the sentence says why: the first trace that breaks the rule, with the
+   numbers measured for it (how long after the one before it it starts and the trace length,
+   or how long it is and how long the others are), or every trace of a component carries the
+   same start time, so the start times could not be read (a recorder that keeps each trace's
+   start time in its own trace header extension needs a vendor header map that names that
+   field).
 
 A receiver gather that is not continuous is a **shot gather** when, in the order of the file, the
 receiver point changes between most consecutive segments of one component: the receivers repeat
 from record to record, as shots at uneven times do. Consecutive traces of one point that share a
 start time are one segment, whatever their component codes (the channels of one station are never
-compared with each other). A receiver point is its line and point, else its group coordinates,
-else its channel number: a file with neither of the first two whose single receiver changes its
-channel number from trace to trace reads as a shot gather. Otherwise it is time sliced. The
-sentence of such a shot gather also says the first trace off the step, as measured: "This file is
-a shot gather (the receiver changes from trace to trace), not a continuous receiver gather. Trace
-11 starts 2.666 s after the one before it; the traces are 2 s long, so it is not a whole number
-of trace lengths later." Shot records a whole number of trace lengths apart, none following on
-another, are a shot gather the same way, and their sentence says so ("No trace follows directly
-on the one before it: ..."). A file that passes the test above is a shot gather too when its
-receiver changes between most consecutive segments and no more of its traces follow directly on
-the one before than skip, and no receiver has three traces following one another: shot records,
-a few of them one record length apart ("Its receivers' traces mostly start 30 s or more apart (the
-traces are 2 s long), and no three follow on one another, as in shot records."). Three in a row
-is a recording that ran, so a recorder off every other trace after a run stays continuous; one off
-every third trace from the start has no three in a row and cannot be told from shots so laid out.
-A single receiver, or one whose traces mostly follow on each other, keeps the answer of the test.
+compared with each other). A receiver point is its line and station, else coordinates that are
+exactly equal, else its channel number: a file with neither of the first two whose single
+receiver changes its channel number from trace to trace reads as a shot gather. Otherwise it is
+time sliced. The sentence of such a shot gather also says the first trace off the step, as
+measured: "This file is a shot gather (the receiver changes from trace to trace), not a
+continuous receiver gather. Trace 11 starts 2.666 s after the one before it; the traces are 2 s
+long, so it is not a whole number of trace lengths later." A file that passes the continuous
+test stays continuous: shot records a whole number of trace lengths apart are a continuous
+receiver gather, and the slice accepts them.
 
 The kind is asked of any file you open, so the window decides it from the first 8 distinct start
 times of each receiver. The slice itself places every segment and checks every start: a trace off
-the step anywhere later in the file refuses the slice with the sentence above. Only the rule that
-some trace must follow on another looks further: when none of the first 8 does, the window looks
-through the rest of the file for one before it says so, and whether most traces follow on or
-skip is counted over the whole file.
+the step anywhere later in the file refuses the slice with the sentence above.
 
 If the recorder was off for a while, the next trace starts after more than one step (k greater
-than 1): the box pads with zeros, so a long silence is still a whole number of steps. As long as
-some trace in the file follows directly on another (one pair is enough), the missing
+than 1): the box pads with zeros, so a long silence is still a whole number of steps. The missing
 segments count as continuous, the times are written as zeros, and the window and Messages say
 "The recorder did not record for 67 segments (in 1 place); those times are written as zeros."
+
+Where two segments of one receiver cover the same time, the later one, by start time, supplies
+the overlapped samples, and the earlier one supplies the time up to the later one's start. Each
+sample is written once. See **Segments that overlap**.
 
 When the start times are read from the trace headers, the traces of one component type at a
 station that share a start time are its channels, told apart by their order. If one channel
@@ -331,7 +322,9 @@ Messages reports what the slice found, after the file is written.
   samples counted as gaps. When no shot starts inside, the slice writes no file and ends with
   "the start of no shot's record is inside this recording."
 - **Segments that overlap.** Where two segments of one component cover the same time, the
-  data are written once. The later segment, by start time, wins. When both are read, their
+  data are written once. The later segment, by start time, supplies the overlapped samples;
+  the earlier one supplies the time up to the later one's start. The same file always slices
+  the same way. The samples are not blended. When both are read, their
   overlapping samples are compared; Messages says how many overlaps it compared, how many
   match and how many differ, and names the segments of those that differ ("source traces 3
   and 4"). A difference means the two segments disagree about the same moment, which points to a

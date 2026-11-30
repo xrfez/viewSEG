@@ -11,7 +11,7 @@
 ## by their start times.
 ##
 ## A receiver is a station and a component (`stationPlaces`: the receiver line and point,
-## else the group coordinates, those within `SameSpot` of each other one point, else the
+## else `placeWithoutStation`: coordinates that are exactly equal are one point, else the
 ## channel alone). From the keys (`receiverIds`), the
 ## channel number also tells apart the traces of one station and component that share a
 ## start time, and only those. When the times come from the headers, a trace without a
@@ -74,58 +74,36 @@ type Place = tuple[how: int8; a, b: float64; index: int16; channel: float64; com
   ## a station (`StationPlace`), then what tells its receivers apart
 
 const
-  SameSpot* = 2.0
-    ## group coordinates (survey units) this near each other are one receiver point: a node
-    ## whose position is written a little differently from record to record stays one. Two
-    ## real nodes must never merge, and dense spreads lay them 5 m apart and closer, so the
-    ## distance is kept well under that: a metre or so of jitter, not a neighbour
   FarCoordinate = 1e15 ## beyond this a group coordinate is no position
 
 func isCoordinate(v: float64): bool =
   v.classify in {fcNormal, fcZero, fcNegZero, fcSubnormal} and abs(v) < FarCoordinate
 
-func stationPlace*(k: TraceKeys): StationPlace =
-  ## Where the trace `k` was recorded: its receiver line and point (`how` 0; the receiver index is left out), else its group
-  ## coordinates when they are not both zero (1), else its channel alone (2; -1 when it has
-  ## none). The coordinates are as written: `stationPlaces` takes near ones as one point.
-  if not (k.rcvLine.isNaN or k.rcvPoint.isNaN):
-    # a station is its line and point: the index the headers give does not make another one
-    let s = stationKey(k.rcvLine, k.rcvPoint, 0)
-    (0'i8, s.line, s.point, 0'i16)
-  elif k.rcvX.isCoordinate and k.rcvY.isCoordinate and (k.rcvX != 0 or k.rcvY != 0):
+func placeWithoutStation(k: TraceKeys): StationPlace =
+  ## A file that gives no line and station. Coordinates that are exactly equal are one
+  ## receiver; a file that gives none is told apart by its channel. No distance merges two
+  ## points. The one place that rule lives.
+  if k.rcvX.isCoordinate and k.rcvY.isCoordinate and (k.rcvX != 0 or k.rcvY != 0):
     (1'i8, k.rcvX, k.rcvY, 0'i16)
   else:
     (2'i8, (if k.channel.isNaN: -1.0 else: k.channel), 0.0, 0'i16)
 
+func stationPlace*(k: TraceKeys): StationPlace =
+  ## Where the trace `k` was recorded: its receiver line and point (`how` 0; the receiver
+  ## index is left out), else `placeWithoutStation`.
+  if not (k.rcvLine.isNaN or k.rcvPoint.isNaN):
+    # a station is its line and point: the index the headers give does not make another one
+    let s = stationKey(k.rcvLine, k.rcvPoint, 0)
+    (0'i8, s.line, s.point, 0'i16)
+  else:
+    placeWithoutStation(k)
+
 proc stationPlaces*(f: SeismicFile): seq[StationPlace] =
-  ## Per trace of `f`: its `stationPlace`, group coordinates within `SameSpot` of a point met
-  ## earlier in the file named as that point. The one place both the kind and the segment
-  ## clock take a receiver point from. Needs the keys of `f`.
+  ## Per trace of `f`: its `stationPlace`. The one place both the kind and the segment clock
+  ## take a receiver point from. Needs the keys of `f`.
   result = newSeq[StationPlace](f.len)
-  func cell(v: float64): int64 = int64(floor(v / SameSpot))
-  var points: seq[tuple[x, y: float64]] = @[]
-  # coordinates as written: their point
-  var exact = initTable[tuple[x, y: float64], int]()
-  var byCell = initTable[(int64, int64), seq[int]]()
   for i in 0 ..< f.len:
     result[i] = stationPlace(f.traceKeys(i))
-    if result[i].how == 1:
-      let p = (x: result[i].a, y: result[i].b)
-      var near = exact.getOrDefault(p, -1)
-      if near < 0:
-        let (cx, cy) = (cell(p.x), cell(p.y))
-        near = high(int)
-        for dx in -1'i64 .. 1'i64:
-          for dy in -1'i64 .. 1'i64:
-            for q in byCell.getOrDefault((cx + dx, cy + dy)):
-              if q < near and hypot(points[q].x - p.x, points[q].y - p.y) <= SameSpot: near = q
-        if near == high(int):
-          near = points.len
-          points.add p
-          byCell.mgetOrPut((cx, cy), @[]).add near
-        exact[p] = near
-      result[i].a = points[near].x
-      result[i].b = points[near].y
 
 func placeOf(st: StationPlace; k: TraceKeys; channel: float64; sub: int): Place =
   (st.how, st.a, st.b, st.index, channel, k.component, sub)

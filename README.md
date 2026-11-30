@@ -49,7 +49,8 @@ the verdict says which.
 
 **Spectra and analysis.** Amplitude spectra of any window of traces, live as you move,
 plus correlation of uncorrelated vibroseis records and slicing of continuous recordings by
-shot log.
+shot log. A continuous recording is one whose traces start a whole number of steps apart,
+and may overlap at the ends; the same receiver is its line and station.
 
 ![Spectrum and spectrogram of a trace carrying 60 Hz noise](docs/images/spectrum.png)
 

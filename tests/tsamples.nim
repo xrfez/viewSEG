@@ -12,7 +12,8 @@
 ## the rotated horizontals.
 ##
 ## The two survey sets (`samples/vibroseis/`, `samples/impulsive/`) are checked as
-## one acquisition: the files exist and open, the three recording kinds, the shot log
+## one acquisition: the files exist and open, their kinds (the impulsive receiver gathers are
+## on the step, so continuous; the vibrator ones are not), the shot log
 ## (no problems, every row a shot gather by FFID, time and source), the survey
 ## (every trace joined, the missing-traces count), the cut (slicing `continuous/` with
 ## the shot log reproduces `receiver-gathers/` sample for sample and agrees with the shot
@@ -250,7 +251,8 @@ proc checkSet(ss: SetSpec; scratch: string) =
     for n in names:
       doAssert kindOfFile(dir / "continuous" / (n & ".sgd")) == rkReceiverContinuous,
         "continuous " & n
-      doAssert kindOfFile(dir / "receiver-gathers" / (n & ".sgd")) == rkReceiverSliced,
+      doAssert kindOfFile(dir / "receiver-gathers" / (n & ".sgd")) ==
+        (if ss.vibrator: rkReceiverSliced else: rkReceiverContinuous),
         "receiver gather " & n
     for shot in 0 ..< SetShots:
       for ext in [".sgd", ".sgy"]:

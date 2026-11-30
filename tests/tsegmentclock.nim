@@ -166,8 +166,7 @@ proc main*() =
       # what the dialog shows: one component, one recording, not six receivers
       let with = describeRecording(planRecording(addr f, good, 2.0, gps))
       doAssert with.ready and with.kind == rkReceiverContinuous, $with
-      doAssert with.components == 1 and with.segments == Segments and with.boundaries == 5 and
-        with.abutting == 5, $with
+      doAssert with.components == 1 and with.segments == Segments and with.boundaries == 5, $with
       doAssert abs(with.lastTime - with.firstTime - 6 * 40 * 0.002) < 1e-6, $with
       let without = describeRecording(planRecording(addr f, good, 2.0, VendorRegistry()))
       doAssert without.components == Segments and without.segments == Segments, $without
@@ -414,7 +413,7 @@ proc main*() =
       defer: g.close()
       let facts = describeRecording(planRecording(addr g, path, 2.0, gps))
       doAssert facts.kind == rkReceiverContinuous and facts.components == 3, $facts
-      doAssert facts.abutting == 9 and facts.unevenChannels == 0, $facts
+      doAssert facts.unevenChannels == 0, $facts
 
     block records_keep_the_order_of_the_file:
       # at stations 102 then 101, a geophone Z (sensor 2), a hydrophone (1), a geophone X (3):

@@ -14,14 +14,15 @@
 ## other): "uncoded shots, Rev 3: rkReceiverSliced"; the group coordinates not asked before the
 ## channel: "coordinates: rkShotGather"; the measured reason dropped from a shot gather told by
 ## the order of the file (`slicedWhy` reset): the uneven shots and "offonce" refused with the
-## kind alone; the rest of a receiver's starts not looked through for one that follows on
-## another: "lateFollow" read rkReceiverSliced; the no-follow sentence in steps: "starts 2
-## trace lengths or more"; the follow-on count over the first starts only: "skipsFirst:
-## rkShotGather" and "pairsFirst: rkReceiverContinuous"; with no run of three asked, "runFirst:
-## rkShotGather".
+## kind alone; a trace required to follow directly on another: "every999" and "allGaps" read
+## rkReceiverSliced; an on-step file called a shot gather because few traces follow on:
+## "pairsFirst: rkShotGather"; the later trace not given the overlap: the piece at sample
+## 1000 came from the earlier row.
 
 import std/[assertions, math, os, strutils]
 import parseSEG
+import processSEG
+import processSEG/continuous/slice
 import viewSEG/core/[cutgather, recordingkind, vendormaps]
 import viewSEG/view/recordingwords
 
@@ -178,11 +179,6 @@ proc placedByCoordinates(dir, name: string; starts: openArray[int]): RecordingFa
   finally:
     f.close()
 
-func secsOf(samples: int): string =
-  ## `samples` of 2 ms as the sentences say them.
-  formatFloat(float64(samples) * DtMs / 1000, ffDecimal, 3).strip(leading = false,
-    chars = {'0'}).strip(leading = false, chars = {'.'}) & " s"
-
 proc shots(stations: int; starts: openArray[int]): seq[Spec] =
   ## A shot after shot, every station each time, in file order.
   for first in starts:
@@ -197,7 +193,7 @@ proc main*() =
       spec(1, 0), spec(1, 1000), spec(1, 2000)])
     doAssert f.ready and f.kind == rkReceiverContinuous, $f
     doAssert f.components == 2 and f.stations == 2 and f.segments == 6, $f
-    doAssert f.boundaries == 4 and f.abutting == 4 and f.irregular == 0, $f
+    doAssert f.boundaries == 4 and f.irregular == 0, $f
     doAssert abs(f.firstTime - BaseS) < 1e-6 and abs(f.lastTime - (BaseS + 6.0)) < 1e-6, $f
     doAssert f.isContinuousGather and cutRefusal(f) == ""
     doAssert kindWords(f.kind) == "continuous receiver gather"
@@ -205,7 +201,7 @@ proc main*() =
   block one_late_start_is_not_continuous:
     # no variance: a start 150 samples (0.3 s) late makes the file time sliced
     let f = factsOf(dir, "gap", [spec(0, 0), spec(0, 1000), spec(0, 2150), spec(0, 3150)])
-    doAssert f.kind == rkReceiverSliced and f.irregular == 1 and f.abutting == 2, $f
+    doAssert f.kind == rkReceiverSliced and f.irregular == 1, $f
     doAssert f.slicedWhy == swOffStep and f.offTrace == 3, $f
     doAssert cutRefusal(f) == "This file is a time-sliced receiver gather, not a " &
       "continuous one. Trace 3 starts 2.3 s after the one before it; the traces are 2 s " &
@@ -216,7 +212,7 @@ proc main*() =
     let f = factsOf(dir, "hour", [spec(0, 0), spec(0, 30000), spec(0, 60000),
       spec(0, 2_100_000)], n = 30000)
     doAssert f.kind == rkReceiverContinuous and f.skips == 1 and f.missingSegments == 67, $f
-    doAssert f.abutting == 2 and f.irregular == 0, $f
+    doAssert f.irregular == 0, $f
     doAssert skipWords(f.skips, f.missingSegments) == "The recorder did not record for " &
       "67 segments (in 1 place); those times are written as zeros."
 
@@ -224,7 +220,7 @@ proc main*() =
     let f = factsOf(dir, "skips", [spec(0, 0), spec(0, 4000), spec(0, 5000),
       spec(0, 6000), spec(0, 47000), spec(0, 48000)])
     doAssert f.kind == rkReceiverContinuous and f.skips == 2 and f.missingSegments == 43, $f
-    doAssert f.irregular == 0 and f.abutting == 3, $f
+    doAssert f.irregular == 0, $f
     doAssert skipWords(f.skips, f.missingSegments) == "The recorder did not record for " &
       "43 segments (in 2 places); those times are written as zeros."
 
@@ -233,19 +229,19 @@ proc main*() =
     var specs: seq[Spec]
     for i in 0 ..< 5: specs.add spec(0, i * 30000)
     let f = factsOf(dir, "repeat", specs, n = 30010)
-    doAssert f.kind == rkReceiverContinuous and f.abutting == 4 and f.uncovered == 0, $f
+    doAssert f.kind == rkReceiverContinuous and f.uncovered == 0, $f
 
   block continuous_repeating_five_percent:
     var specs: seq[Spec]
     for i in 0 ..< 5: specs.add spec(0, i * 950)
     let f = factsOf(dir, "five", specs)
-    doAssert f.kind == rkReceiverContinuous and f.abutting == 4, $f
+    doAssert f.kind == rkReceiverContinuous, $f
 
   block sliced_overlapping_thirty_percent:
     var specs: seq[Spec]
     for i in 0 ..< 5: specs.add spec(0, i * 700)
     let f = factsOf(dir, "thirty", specs)
-    doAssert f.kind == rkReceiverSliced and f.irregular == 4 and f.abutting == 0, $f
+    doAssert f.kind == rkReceiverSliced and f.irregular == 4, $f
     doAssert f.slicedWhy == swOffStep and f.offTrace == 2, $f
     doAssert cutRefusal(f) == "This file is a time-sliced receiver gather, not a " &
       "continuous one. Trace 2 starts 1.4 s after the one before it; the traces are 2 s " &
@@ -257,7 +253,7 @@ proc main*() =
     var specs: seq[Spec]
     for i in 0 ..< 6: specs.add spec(0, i * 250)
     let f = factsOf(dir, "dense", specs, n = 15000)
-    doAssert f.kind == rkReceiverSliced and f.irregular == 5 and f.abutting == 0, $f
+    doAssert f.kind == rkReceiverSliced and f.irregular == 5, $f
     doAssert f.slicedWhy == swOffStep, $f
     doAssert cutRefusal(f).endsWith("Trace 2 starts 0.5 s after the one before it; the " &
       "traces are 30 s long, so it is not a whole number of trace lengths later."),
@@ -267,7 +263,7 @@ proc main*() =
     var specs: seq[Spec]
     for i in 0 ..< 5: specs.add spec(0, i * 5000)
     let f = factsOf(dir, "dead", specs, n = 3000)
-    doAssert f.kind == rkReceiverSliced and f.abutting == 0 and f.irregular == 4, $f
+    doAssert f.kind == rkReceiverSliced and f.irregular == 4, $f
     doAssert f.slicedWhy == swOffStep and f.offTrace == 2, $f
     doAssert cutRefusal(f) == "This file is a time-sliced receiver gather, not a " &
       "continuous one. Trace 2 starts 10 s after the one before it; the traces are 6 s " &
@@ -279,7 +275,7 @@ proc main*() =
     for i in 0 ..< 5: traces.add (i * 1000, (if i == 2: 800 else: 1000))
     let f = lengthsOf(dir, "short", traces)
     doAssert f.kind == rkReceiverSliced and f.slicedWhy == swOffStep and f.uncovered == 1, $f
-    doAssert f.abutting == 4 and f.offTrace == 3, $f
+    doAssert f.offTrace == 3, $f
     doAssert cutRefusal(f) == "This file is a time-sliced receiver gather, not a " &
       "continuous one. Trace 3 is 1.6 s long; the others are 2 s.", cutRefusal(f)
 
@@ -299,23 +295,18 @@ proc main*() =
       "continuous one. Trace 2 is 1 s long; the others are 2 s.", cutRefusal(f)
     doAssert "overlap" notin cutRefusal(f)
 
-  block a_step_of_999_or_950_with_every_other_trace_missing_is_measured_but_not_continuous:
-    # the step is found (every boundary two steps), but no trace follows on another
+  block an_evenly_stepped_file_with_no_abutting_pair_is_continuous:
+    # every other trace missing: on the step, and no trace follows directly on another
     for step in [999, 950, 1000]:
       var specs: seq[Spec]
       for k in [0, 2, 4, 6]: specs.add spec(0, k * step)
       let f = factsOf(dir, "every" & $step, specs)
-      doAssert f.kind == rkReceiverSliced and f.skips == 3 and f.irregular == 0, $f
-      doAssert f.missingSegments == 3 and f.abutting == 0, $f
-      doAssert f.slicedWhy == swNoFollow, $f
-      # said in seconds: two steps of 950 samples are 3.8 s, not two trace lengths
-      doAssert cutRefusal(f).endsWith("No trace follows directly on the one before it: each " &
-        "of a receiver's traces starts " & secsOf(2 * step) & " or more after the last; the " &
-        "traces are 2 s long, as in records sliced at shot times."), cutRefusal(f)
-      # one trace that follows on the one before it makes it continuous
+      doAssert f.kind == rkReceiverContinuous and f.skips == 3 and f.irregular == 0, $f
+      doAssert f.missingSegments == 3 and f.slicedWhy == swNone, $f
+      doAssert cutRefusal(f) == "", cutRefusal(f)
       specs.add spec(0, 7 * step)
       let one = factsOf(dir, "everyOne" & $step, specs)
-      doAssert one.kind == rkReceiverContinuous and one.abutting == 1 and one.skips == 3, $one
+      doAssert one.kind == rkReceiverContinuous and one.skips == 3, $one
 
   block two_components_of_a_station_at_different_single_starts:
     let f = factsOf(dir, "twoStarts", [spec(0, 0, 0), spec(0, 1300, 1)])
@@ -329,21 +320,21 @@ proc main*() =
     var traces: seq[tuple[first, n: int]]
     for i in 0 ..< 5: traces.add (i * 1000, (if i == 2: 999 else: 1000))
     let f = lengthsOf(dir, "oneShort", traces)
-    doAssert f.kind == rkReceiverContinuous and f.abutting == 4 and f.uncovered == 0, $f
+    doAssert f.kind == rkReceiverContinuous and f.uncovered == 0, $f
 
   block dropouts_at_most_boundaries_are_still_continuous:
     # starts at 0, 1, 3, 5, 7 and 9 trace lengths: the step is one length
     var specs: seq[Spec]
     for k in [0, 1, 3, 5, 7, 9]: specs.add spec(0, k * 1000)
     let f = factsOf(dir, "dropouts", specs)
-    doAssert f.kind == rkReceiverContinuous and f.abutting == 1 and f.skips == 4, $f
+    doAssert f.kind == rkReceiverContinuous and f.skips == 4, $f
     doAssert f.missingSegments == 4 and f.irregular == 0, $f
 
   block two_of_five_starts_half_a_length_off:
     var specs: seq[Spec]
     for first in [0, 1000, 2500, 3500, 5000, 6000]: specs.add spec(0, first)
     let f = factsOf(dir, "half", specs)
-    doAssert f.kind == rkReceiverSliced and f.irregular == 2 and f.abutting == 3, $f
+    doAssert f.kind == rkReceiverSliced and f.irregular == 2, $f
     doAssert f.slicedWhy == swOffStep and f.offTrace == 3, $f
     doAssert abs(f.offSeconds - 3.0) < 1e-9, $f
     doAssert cutRefusal(f).startsWith("This file is a time-sliced receiver gather, not a " &
@@ -452,28 +443,25 @@ proc main*() =
     for i in 0 ..< 12: early.add spec(0, i * 1000 + (if i == 4: 150 else: 0))
     doAssert factsOf(dir, "early", early).kind == rkReceiverSliced
 
-  block a_trace_that_follows_on_another_after_the_first_few_starts_is_seen:
-    # every gap two trace lengths for the first KindStarts starts, then traces that follow on
-    # each other: the kind looks on for one and says continuous, as the slice does
+  block an_evenly_stepped_file_is_continuous_from_the_first_starts:
+    # every gap two trace lengths: on the step, with no trace following on another, from the
+    # first starts and over the whole file
     var specs: seq[Spec]
     for i in 0 ..< KindStarts: specs.add spec(0, i * 2000)
     for i in 0 ..< 4: specs.add spec(0, (2 * KindStarts + i) * 1000)
     let late = factsOf(dir, "lateFollow", specs)
-    doAssert late.kind == rkReceiverContinuous and late.abutting == 0, $late
+    doAssert late.kind == rkReceiverContinuous and late.slicedWhy == swNone, $late
     let sliced = factsOf(dir, "lateFollow", specs, starts = AllStarts)
     doAssert sliced.kind == rkReceiverContinuous and cutRefusal(sliced) == "", $sliced
-    # two lengths apart to the end: time sliced, whatever is looked at
     var gaps: seq[Spec]
     for i in 0 ..< KindStarts + 4: gaps.add spec(0, i * 2000)
     for starts in [KindStarts, AllStarts]:
       let f = factsOf(dir, "allGaps", gaps, starts = starts)
-      doAssert f.kind == rkReceiverSliced and f.slicedWhy == swNoFollow, $f
+      doAssert f.kind == rkReceiverContinuous and f.slicedWhy == swNone, $f
 
-  block whether_traces_mostly_follow_on_is_counted_over_every_start:
-    # ten stations in time order. Skips for the first KindStarts starts, then traces that
-    # follow on: continuous, in the window as in the slice. Pairs that follow on (more than
-    # the skips among the first starts), then skips: a shot gather in both. A run of
-    # KindStarts traces, then every other one missing: continuous (three follow on)
+  block an_on_step_file_stays_continuous_when_the_receiver_changes:
+    # ten stations in time order, on the step, including gaps and pairs: continuous in the
+    # window and in the slice, whether or not a trace follows directly on another
     var skipsFirst, pairsFirst, runFirst: seq[int] = @[]
     for i in 0 ..< KindStarts: skipsFirst.add i * 2000
     for i in 0 ..< 26: skipsFirst.add (2 * KindStarts - 1 + i) * 1000
@@ -482,7 +470,8 @@ proc main*() =
     for i in 0 ..< KindStarts: runFirst.add i * 1000
     for i in 0 ..< 8: runFirst.add (KindStarts + 1 + 2 * i) * 1000
     for (name, firsts, want) in [("skipsFirst", skipsFirst, rkReceiverContinuous),
-        ("pairsFirst", pairsFirst, rkShotGather), ("runFirst", runFirst, rkReceiverContinuous)]:
+        ("pairsFirst", pairsFirst, rkReceiverContinuous),
+        ("runFirst", runFirst, rkReceiverContinuous)]:
       let window = factsOf(dir, name, shots(10, firsts))
       let slice = factsOf(dir, name, shots(10, firsts), starts = AllStarts)
       doAssert window.kind == want and slice.kind == want, name & ": " & $window.kind &
@@ -493,7 +482,7 @@ proc main*() =
     # the same receiver twice at each start: the step is compared with the next DIFFERENT start
     let f = factsOf(dir, "pairs", [spec(0, 0), spec(0, 0), spec(0, 1000), spec(0, 1000),
       spec(0, 2000), spec(0, 2000)])
-    doAssert f.kind == rkReceiverContinuous and f.abutting == 2 and f.irregular == 0, $f
+    doAssert f.kind == rkReceiverContinuous and f.irregular == 0, $f
     doAssert f.boundaries == 2 and f.segments == 6, $f
 
   block facts_that_are_not_ready_are_not_a_shot_gather:
@@ -553,6 +542,35 @@ proc main*() =
       let f = uncodedShots(dir, "uncoded" & $rev2, rev2)
       doAssert f.ready and f.kind == rkShotGather,
         "uncoded shots, Rev " & (if rev2: "2.1" else: "3") & ": " & $f.kind
+
+  block overlap_at_the_ends_is_continuous_and_slices_deterministically:
+    # 1100-sample traces every 1000 samples: each overlaps the next by 100 samples, at the
+    # end of one and the start of the next. Continuous, and the later trace supplies the
+    # overlap; the earlier one stops at the later one's start.
+    let specs = [spec(0, 0), spec(0, 1000), spec(0, 2000)]
+    let path = writeSpecs(dir, "overlap", specs, 1100)
+    var f = openSeismic(path)
+    try:
+      let rec = planRecording(addr f, path, DtMs, VendorRegistry())
+      let facts = describeRecording(rec)
+      doAssert facts.kind == rkReceiverContinuous and facts.uncovered == 0, $facts
+      doAssert rec.streams.overlaps.len == 2, $rec.streams.overlaps.len
+      doAssert rec.streams.overlaps[0].earlier == 0 and rec.streams.overlaps[0].later == 1
+      doAssert rec.streams.overlaps[0].first == 1000 and rec.streams.overlaps[0].samples == 100
+      doAssert rec.streams.overlaps[1].earlier == 1 and rec.streams.overlaps[1].later == 2
+      doAssert rec.streams.overlaps[1].first == 1000 and rec.streams.overlaps[1].samples == 100
+      let shot = initSliceShot(BaseS, 1.0)
+      let window = SliceWindow(startMs: 0.0, lengthMs: 6200.0)
+      let plan = planSlices(rec.streams, [shot], window, soShotRecords, saNearest)
+      doAssert plan.overlaps.len == 2
+      doAssert plan.overlaps[0].earlier == 0 and plan.overlaps[0].later == 1 and
+        plan.overlaps[0].first == 1000 and plan.overlaps[0].samples == 100
+      var got: seq[tuple[row, dst, count: int]] = @[]
+      for pc in plan.pieces(0):
+        if pc.row >= 0: got.add (pc.row, pc.dst, pc.count)
+      doAssert got == @[(0, 0, 1000), (1, 1000, 1000), (2, 2000, 1100)], $got
+    finally:
+      f.close()
 
   block a_receiver_is_placed_by_its_coordinates_before_its_channel:
     var starts: seq[int] = @[]
