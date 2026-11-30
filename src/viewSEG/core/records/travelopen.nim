@@ -261,6 +261,10 @@ proc take(spec: TravelSpec; busyMs: int; d: OpenDecision; f: FolderInfo): string
   ## then it is renamed into the working copy's place (a rename that never replaces). Before
   ## the rename the working copy is as it was, and the fetched copy is only a file to sweep;
   ## after it the working copy is based on the project folder's copy. "" when done.
+  if spec.incoming.parentDir != spec.keyFolder:
+    # never write into a file that is not this project's local copy (nothing is opened)
+    return "cannot take the folder's records: the fetched copy is not in this project's " &
+      "local folder"
   try:
     var c = db.open(spec.incoming, RecordsAppId, Migrations, dmReadWrite, busyMs)
     try:

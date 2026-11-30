@@ -718,6 +718,19 @@ proc travelBlocks(dir: string) =
     doAssert fileExists(kept) and fx.key.names == @[kept.extractFilename]
     doAssert not fileExists("view-" & $getCurrentProcessId() & ".vsdb")
 
+  block aFetchedCopyOutsideTheKeyFolderIsNotWrittenTo:
+    let fx = scenario(dir, "outside")
+    discard fx.makeFolder(7)
+    let before = fx.folderBytes
+    var sp = fx.spec(false)
+    sp.incoming = fx.folderFile # (the project folder's own file, not a local copy)
+    let st = r.runOpen(sp)
+    doAssert st.state == ssUnavailable and st.said("not in this project's local folder"),
+      st.travel.words
+    doAssert fx.folderBytes == before and fx.folder.names == @[FolderCopyName],
+      "the file is as it was and nothing lies beside it: " & $fx.folder.names
+    doAssert not fileExists(fx.work), "nothing was taken"
+
   block leftoverJournalIsSaidPlainly:
     for side in ["-journal", "-wal"]:
       for withFolder in [false, true]:
