@@ -17,7 +17,7 @@
 ## digits and `-` only, whatever the id or the folder text was, so it is a safe name on Linux
 ## and on Windows (no reserved character, no device name, at most 49 characters).
 
-import std/[os, strutils, times]
+import std/[math, os, strutils, times]
 import schema
 
 const
@@ -130,6 +130,35 @@ func outgoingName*(pid, n: Natural): string =
 func viewName*(pid: Natural): string =
   ## The view of the folder copy a read-only program (process `pid`) opens.
   "view-" & $pid & ".vsdb"
+
+type Civil* = tuple[year, month, day, hour, minute, second: int]
+  ## A time of day on the calendar, in UTC.
+
+func civilTime*(unix: int64): Civil =
+  ## The calendar date and the time of day of `unix` seconds since 1970, in UTC, worked out
+  ## by arithmetic alone: no time zone object is made (the standard library keeps one for
+  ## each thread that asks for a zone, and a thread that ends leaves it behind).
+  let days = floorDiv(unix, 86_400'i64)
+  let secs = int(unix - days * 86_400)
+  let z = days + 719_468
+  let era = floorDiv(z, 146_097'i64)
+  let doe = z - era * 146_097
+  let yoe = (doe - doe div 1460 + doe div 36_524 - doe div 146_096) div 365
+  let doy = doe - (365 * yoe + yoe div 4 - yoe div 100)
+  let mp = (5 * doy + 2) div 153
+  let month = int(if mp < 10: mp + 3 else: mp - 9)
+  result = (year: int(yoe + era * 400) + (if month <= 2: 1 else: 0), month: month,
+    day: int(doy - (153 * mp + 2) div 5 + 1), hour: secs div 3600, minute: secs mod 3600 div 60,
+    second: secs mod 60)
+
+func asideNameAt*(unix: int64): string =
+  ## `asideName` of the UTC time `unix` (seconds since 1970).
+  func two(n: int): string =
+    intToStr(n, 2)
+
+  let c = civilTime(unix)
+  "aside-" & intToStr(c.year, 4) & two(c.month) & two(c.day) & "-" & two(c.hour) &
+    two(c.minute) & two(c.second) & ".vsdb"
 
 func asideName*(at: DateTime): string =
   ## The name a working database is set aside by, from the time (`yyyymmdd-HHMMSS`, as the
