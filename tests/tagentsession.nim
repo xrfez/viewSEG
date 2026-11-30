@@ -45,7 +45,8 @@
 
 import std/[json, math, options, os, sequtils, strutils, tables]
 import parseSEG
-import viewSEG/core/[analysis, breakmodel, colourmaps, edits, geometry, nif, stationmoves,
+import viewSEG/core/[analysis, breakmodel, colourmaps, coords, crsdef, edits, geometry, nif,
+  stationmoves,
   outputtext,
   phasepicture,
   plotoptions, project, recordingkind, state, tracerules, treatas]
@@ -487,7 +488,12 @@ proc main*() =
       doAssert st.unitChoices.chosenFor([sps.r, sps.s], chosen) and chosen == suMetres
       st.agent(%*{"kind": "choose crs", "crsChoice": {"path": sps.s, "code": "EPSG:4267",
         "byHand": true}})
+      var system = CrsDef()
+      when HaveCoords:
+        doAssert st.settle(st.crsChoices.chosenFor(sps.s, system)) and system.code == "EPSG:4267",
+          "the agent's choice of a system was not kept"
       st.agent(%*{"kind": "choose crs", "crsChoice": {"path": sps.s, "byHand": false}})
+      doAssert not st.crsChoices.chosenFor(sps.s, system), "the choice was not taken back"
       st.agent(%*{"kind": "load survey", "paths": [sps.s, sps.r, sps.x]})
       doAssert st.survey.layers.len >= 3, $st.survey.layers.len
       var layer = NoSurveyLayer

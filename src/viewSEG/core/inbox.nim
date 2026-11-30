@@ -12,9 +12,8 @@
 import std/[locks, times]
 import parseSEG
 import analysis, compare, crsdef, crsrows, edits, filelist, filememory, firstbreaks, geometryqc,
-    identity, join,
-  jobs, layouts, log, mapkinds, nif, noisearea, panels, project, references, session, shotfiles,
-  sigtypes, spectra, stationmoves, survey, tiles, vendorfieldlist, vendormaps
+  identity, join, jobs, layouts, log, mapkinds, nif, noisearea, panels, project, references,
+  session, shotfiles, sigtypes, spectra, stationmoves, survey, tiles, vendorfieldlist, vendormaps
 import records/[queries, storeprotocol]
 
 type
@@ -374,7 +373,8 @@ type
       catalogRetry*: bool ## a later try may succeed (the build has the library)
     of mkCrsChecked:
       crsFor*: CrsFor ## what the system is for
-      crsKey*: string ## the project's folder (a project's system) or the survey file's path
+      crsKey*: string ## the survey file's path (a file's system)
+      crsAsk*: int ## the number of the ask it answers (the state drops one that is not the latest)
       crsDef*: CrsDef ## the system as the library knows it, with its WKT snapshot
       crsProblem*: string ## why it cannot be used; "" when it can
     of mkProject:

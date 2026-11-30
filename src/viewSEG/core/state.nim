@@ -301,7 +301,8 @@ type
       ## add or remove a data folder of the project open, or say where a missing one is now
     ckProjectCrs = "project crs"
       ## the project's coordinate system, by its code, or taken away (a code of ""): kept in the
-      ## project, or for this run only when none is open or it is read-only
+      ## project; for this run only when none is open; a read-only project is not changed. A
+      ## projected or latitude/longitude system of the Earth only
     ckClearSurvey = "clear survey"
       ## take the imported survey away: the open files' traces have their own
       ## coordinates again, the map its survey files out, the project (if open)
@@ -1522,9 +1523,14 @@ type
       ## the coordinate systems the library lists, read once (`needCrsCatalog`)
     catalogJob: JobId = NoJob
     runCrs: Option[CrsDef]
-      ## the coordinate system for this run: chosen with no project open, or with one that is
-      ## read-only (`runCrsIn` names which); never kept
-    runCrsIn: string
+      ## the coordinate system for this run: chosen with no project open, never kept, dropped
+      ## when a project opens
+    crsSerial: int
+      ## the number of the last look-up asked for or voided (`ckProjectCrs`, `ckChooseCrs`)
+    crsProjectAsk: int
+      ## the look-up whose answer the project's (or the run's) system takes; another is stale
+    crsFileAsks: Table[string, int]
+      ## per survey file, the look-up whose answer its choice takes
     crsChoices: ImportCrs
       ## the systems the user chose by hand for survey files in the import's window
     unitChoices: ImportUnits
@@ -3534,11 +3540,10 @@ func crsChoices*(state: AppState): lent ImportCrs {.inline.} =
   state.crsChoices
 
 func mapCrs*(state: AppState): Option[CrsDef] =
-  ## The coordinate system the map is in: the one chosen for this run (when it was chosen with
-  ## this project open, or none), else the project's; none when neither is set.
-  if state.runCrs.isSome and state.runCrsIn == state.project.dir: state.runCrs
-  elif state.project.dir.len > 0: state.project.doc.crs
-  else: none(CrsDef)
+  ## The coordinate system the map is in: the project's when a project is open (none when it
+  ## names none), else the one chosen for this run; none when neither is set.
+  if state.project.dir.len > 0: state.project.doc.crs
+  else: state.runCrs
 
 func heads*(state: AppState): lent seq[SurveyHead] {.inline.} =
   ## What survey files' headers say of their unit (`ckSurveyUnits`); `done`
@@ -9558,6 +9563,13 @@ proc releaseLock(state: var AppState) =
       cancellable: false), unlockWork(stageRelease(state.project.dir, state.project.lock)))
     state.project.lock = FileLock()
 
+proc voidCrsAsks(state: var AppState) =
+  ## The run's system dropped and every look-up of the project's system still to be answered
+  ## made stale (a project opens or closes, or the system is taken away).
+  state.runCrs = none(CrsDef)
+  inc state.crsSerial
+  state.crsProjectAsk = state.crsSerial
+
 proc leaveProject(state: var AppState; restoreUser: bool) =
   ## Writes what the project open has pending (its document, its files'
   ## edits, its window arrangement), closes its files and survey, lets its
@@ -9570,6 +9582,7 @@ proc leaveProject(state: var AppState; restoreUser: bool) =
   if p.surveyJob != NoJob and p.survey == srKeeping and p.doc.hasImport:
     state.log.add(sevWarning, "project", "The survey was still being copied into the project " &
       p.doc.name & ": the copy stops here, and is taken up when the project is next opened.")
+  state.voidCrsAsks()
   state.clearSession()
   state.forgetFileMemory()
   state.resetDerived()
@@ -10084,6 +10097,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
     userArrangement: userArrangement, userPresets: userPresets,
     userProcessing: userProcessing, userBreakModel: userBreakModel, surveyJob: NoJob,
     lookJob: NoJob, originalsJob: NoJob, job: NoJob, revision: p.revision + 1)
+  state.voidCrsAsks()
   state.forgetSaves()
   inc state.rulesRevision # (the project's rules are another list now)
   p.readOnly = not p.lock.locked or p.doc.version > ProjectVersion
@@ -10662,68 +10676,100 @@ proc projectFolder(state: var AppState; cmd: Command) =
   state.projectChanged()
   state.lookAgain()
 
+const ReadOnlyCrs = "The project is read-only: its coordinate system is not changed."
+
+proc refuseCrs(state: var AppState; code, why: string) =
+  state.log.add(sevWarning, "project", "The coordinate system \"" & code.shownCode &
+    "\" was not set: " & why & ".")
+
 proc projectCrs(state: var AppState; cmd: Command) =
-  ## `ckProjectCrs`: the project's coordinate system set from a code (looked up on a job:
-  ## `crsCheckWork`, taken in by `takeCrs`), or taken away.
+  ## `ckProjectCrs`: the project's coordinate system (the run's, with no project open) set
+  ## from a code (looked up on a job: `crsCheckWork`, taken in by `takeCrs`), or taken away.
+  ## A read-only project is for viewing: nothing is changed. Taking the system away makes a
+  ## look-up still to be answered stale, whether or not a system is set.
   template p: untyped = state.project
-  if cmd.crsCode.strip.len > 0:
-    discard state.jobs.submit(JobSpec(title: "Look up " & cmd.crsCode.strip,
-      lane: jlInteractive), crsCheckWork(cmd.crsCode, cfProject, p.dir, state.inbox.poster))
-  elif state.mapCrs.isNone:
-    state.ignore(cmd, "no coordinate system is set")
+  if state.inProject and p.readOnly:
+    state.log.add(sevWarning, "project", ReadOnlyCrs)
+  elif cmd.crsCode.strip.len > 0:
+    let why = crsCodeProblem(cmd.crsCode)
+    if why.len > 0: state.refuseCrs(cmd.crsCode, why)
+    else:
+      inc state.crsSerial
+      state.crsProjectAsk = state.crsSerial
+      discard state.jobs.submit(JobSpec(title: "Look up " & cmd.crsCode.strip,
+        lane: jlInteractive), crsCheckWork(cmd.crsCode, cfProject, "", state.crsSerial,
+        state.inbox.poster))
   else:
-    let kept = state.inProject and not p.readOnly
-    if kept:
-      p.doc.crs = none(CrsDef)
-      p.doc.crsLater = @[]
-      state.projectChanged()
-    state.runCrs = none(CrsDef)
-    state.log.add(sevInfo, "project", (if state.inProject: "The project's coordinate system" else:
-      "The coordinate system for this run") & " is taken away" & (if kept or not state.inProject:
-      "." else: " for this run only (the project is read-only, and still names it)."))
+    let was = state.mapCrs.isSome
+    state.voidCrsAsks()
+    if not was: state.ignore(cmd, "no coordinate system is set")
+    else:
+      if state.inProject:
+        p.doc.crs = none(CrsDef)
+        p.doc.crsLater = @[]
+        state.projectChanged()
+      state.log.add(sevInfo, "project", (if state.inProject: "The project's coordinate system"
+        else: "The coordinate system for this run") & " is taken away.")
 
 proc chooseCrs(state: var AppState; cmd: Command) =
-  ## `ckChooseCrs`: a survey file's system chosen from a code (looked up on a job), or taken back.
+  ## `ckChooseCrs`: a survey file's system chosen from a code (looked up on a job), or taken
+  ## back (an answer still to come is stale).
   let c = cmd.crsChoice
   if c.path.len == 0: state.ignore(cmd, "it names no survey file")
-  elif not c.byHand: state.crsChoices.forget(c.path)
+  elif not c.byHand:
+    state.crsChoices.forget(c.path)
+    state.crsFileAsks.del(c.path)
   elif c.code.strip.len == 0: state.ignore(cmd, "it names no system")
   else:
-    discard state.jobs.submit(JobSpec(title: "Look up " & c.code.strip, lane: jlInteractive),
-      crsCheckWork(c.code, cfFile, c.path, state.inbox.poster))
+    let why = crsCodeProblem(c.code)
+    if why.len > 0:
+      state.log.add(sevWarning, "project", "The coordinate system \"" & c.code.shownCode &
+        "\" was not chosen for " & c.path.extractFilename & ": " & why & ".")
+    else:
+      inc state.crsSerial
+      if state.crsFileAsks.len > 8 * MaxCrsChoices: state.crsFileAsks.clear()
+      state.crsFileAsks[c.path] = state.crsSerial
+      discard state.jobs.submit(JobSpec(title: "Look up " & c.code.strip, lane: jlInteractive),
+        crsCheckWork(c.code, cfFile, c.path, state.crsSerial, state.inbox.poster))
 
 proc takeCrs(state: var AppState; m: Msg) =
-  ## A system the job looked up: set as the project's (kept in a project that is writable,
-  ## else for this run only, said so) or kept as a survey file's; or why it was not.
+  ## A system the job looked up: set as the project's (kept in the project; the run's with no
+  ## project open) or kept as a survey file's; or why it was not. An answer that is not the
+  ## latest ask for its target is dropped.
   template p: untyped = state.project
   let words = m.crsDef.name & " (" & m.crsDef.code & ")"
   case m.crsFor
   of cfFile:
+    if state.crsFileAsks.getOrDefault(m.crsKey) != m.crsAsk: return
+    state.crsFileAsks.del(m.crsKey)
     if m.crsProblem.len > 0:
-      state.log.add(sevWarning, "project", "The coordinate system \"" & m.crsDef.code &
+      state.log.add(sevWarning, "project", "The coordinate system \"" & m.crsDef.code.shownCode &
         "\" was not chosen for " & m.crsKey.extractFilename & ": " & m.crsProblem & ".")
-    else: state.crsChoices.choose(m.crsKey, m.crsDef)
-  of cfProject:
-    if m.crsKey != p.dir: return # another project is open now
-    if m.crsProblem.len > 0:
-      state.log.add(sevWarning, "project", "The coordinate system \"" & m.crsDef.code &
-        "\" was not set: " & m.crsProblem & ".")
-      return
-    let kept = state.inProject and not p.readOnly
-    if kept:
-      p.doc.crs = some(m.crsDef)
-      p.doc.crsLater = @[]
-      state.runCrs = none(CrsDef)
-      state.projectChanged()
     else:
-      state.runCrs = some(m.crsDef)
-      state.runCrsIn = p.dir
+      let dropped = state.crsChoices.choose(m.crsKey, m.crsDef)
+      if dropped.len > 0:
+        state.log.add(sevInfo, "project", "The coordinate system chosen for " &
+          dropped.extractFilename & " is forgotten: at most " & $MaxCrsChoices &
+          " survey files keep one.")
+  of cfProject:
+    if m.crsAsk != state.crsProjectAsk: return
+    if m.crsProblem.len > 0:
+      state.refuseCrs(m.crsDef.code, m.crsProblem)
+      return
+    let was = state.mapCrs
+    if was.isSome and was.get.code == m.crsDef.code and was.get.wkt == m.crsDef.wkt:
+      state.log.add(sevInfo, "project", words & " is " & (if state.inProject: "the project's" else:
+        "the run's") & " coordinate system already.")
+      return
+    if state.inProject:
+      p.doc.crs = some(m.crsDef)
+      state.projectChanged()
+    else: state.runCrs = some(m.crsDef)
     let unit = unitOfWord(m.crsDef.unit)
-    state.log.add(sevInfo, "project", (if state.inProject: "The project's coordinate system" else:
-      "The coordinate system for this run") & " is now " & words &
+    state.log.add(sevInfo, "project", (if state.inProject: "The project's coordinate system"
+      else: "The coordinate system for this run") & " is now " & words &
       (if unit != suNotGiven: ", in " & $unit else: "") &
-      (if kept: "." elif state.inProject: " for this run only (the project is read-only)." else:
-      " (no project is open: for this run only)."))
+      (if state.inProject: "." else: " (no project is open: for this run only)."))
 
 # ------------------------------------------------------- the map's work --
 # What the map shows besides the survey's layers, each made on a job that
