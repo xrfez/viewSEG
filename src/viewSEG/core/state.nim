@@ -8125,7 +8125,8 @@ proc openHeld(state: var AppState; path: string) =
   let job = state.jobs.submit(JobSpec(title: "Open " & path.extractFilename,
     lane: jlInteractive, reads: @[path]), openFileWork(path, state.inbox.poster,
     indexCacheFile(state.indexCache, path), lines = state.settings.join,
-    choice = state.openChoiceOf(path), pair = state.pairArgOf(path)))
+    choice = state.openChoiceOf(path), pair = state.pairArgOf(path),
+    place = state.placeOf(path)))
   state.opening.add Pending(job: job, path: path, panel: NoPanel, hold: true,
     by: state.openedBy.getOrDefault(path))
 
@@ -12510,7 +12511,8 @@ proc showPath(state: var AppState; k: int; path: string; gather = 0; follow = fa
         lane: jlInteractive, reads: @[path]), openFileWork(path, state.inbox.poster,
         indexCacheFile(state.indexCache, path), whole = follow, lines = state.settings.join,
         choice = if forced: asked else: state.openChoiceOf(path),
-        pair = state.pairArgOf(path)))
+        pair = state.pairArgOf(path),
+    place = state.placeOf(path)))
       state.opening.add Pending(job: job, path: path, panel: panel, gather: gather,
         follow: follow, by: by)
 
@@ -12849,7 +12851,8 @@ proc reopenWith(state: var AppState; path: string; choice: OpenChoice; by: Comma
   if keeps(by): state.openedBy[path] = by
   let job = state.jobs.submit(JobSpec(title: "Open " & name, lane: jlInteractive,
     reads: @[path]), openFileWork(path, state.inbox.poster, indexCacheFile(state.indexCache, path),
-    whole = false, lines = state.settings.join, choice = choice, pair = state.pairArgOf(path)))
+    whole = false, lines = state.settings.join, choice = choice, pair = state.pairArgOf(path),
+    place = state.placeOf(path)))
   state.opening.add Pending(job: job, path: path, panel: if panel == NoPanel: MainPanel
     else: panel, gather: gather, by: by, reopened: true, tried: choice, replacesOpen: true)
 
@@ -15076,7 +15079,8 @@ proc applyCommand(state: var AppState; cmd: Command) =
         let job = state.jobs.submit(JobSpec(title: "Open " & name, lane: jlInteractive,
           reads: @[path]), openFileWork(path, state.inbox.poster,
           indexCacheFile(state.indexCache, path), lines = state.settings.join,
-          choice = state.openChoiceOf(path), pair = state.pairArgOf(path)))
+          choice = state.openChoiceOf(path), pair = state.pairArgOf(path),
+          place = state.placeOf(path)))
         state.opening.add Pending(job: job, path: path, by: cmd.origin)
   of ckBrowse:
     var paths: seq[string]

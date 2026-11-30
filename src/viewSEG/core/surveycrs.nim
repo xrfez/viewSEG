@@ -221,8 +221,7 @@ proc refuseAngles(fp: FilePlace; src: Option[SourceCrs]) =
   ## geographic system of its own. Raises `CoordError` with the refusal in words.
   if src.isNone:
     raise newException(CoordError, fp.name & " gives latitude and longitude, and its " &
-      "headers name no datum: choose the system they are in (Import survey window, " &
-      "Coordinates) before importing it.")
+      "headers name no datum: choose the file's coordinate system before importing it.")
   let def = src.get.def
   if not crsFacts(def).geographic:
     let which = case src.get.origin

@@ -207,8 +207,7 @@ proc angles() =
   let none = refuses(FilePlace(source: none(SourceCrs), target: tgt("EPSG:2278"),
     latLon: true, name: "land.p1"))
   doAssert none == "land.p1 gives latitude and longitude, and its headers name no datum: " &
-    "choose the system they are in (Import survey window, Coordinates) before importing " &
-    "it.", none
+    "choose the file's coordinate system before importing it.", none
   let custom = refuses(FilePlace(source: none(SourceCrs),
     target: some(CrsDef(wkt: crsWkt(CrsDef(code: "EPSG:2278")), custom: true)),
     latLon: true, name: "a.sps"))

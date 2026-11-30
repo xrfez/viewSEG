@@ -187,7 +187,7 @@ when HaveCoords:
         doAssert st.settle(st.idle()), st.log.lastLines
         doAssert st.survey.findFile(bare) < 0, "a layer was made for a file with no datum"
         doAssert st.log.said("headers name no datum") and
-          st.log.said("choose the system they are in"), st.log.lastLines
+          st.log.said("choose the file's coordinate system"), st.log.lastLines
         # the choice of the file's system is what lets it load
         st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: bare, code: "EPSG:4267",
           byHand: true))
@@ -197,6 +197,27 @@ when HaveCoords:
         doAssert st.settle(st.survey.findFile(bare) >= 0 and st.idle()), st.log.lastLines
         doAssert st.fileLayer(bare).placed.source.id == "EPSG:4267" and
           not st.fileLayer(bare).placed.sourceFromHeader
+        st.shutdown()
+
+      block throughOpen:
+        # ckOpen places a survey file as loading it does, and refuses a no-datum file alike
+        var st = initAppState()
+        st.setSystem "EPSG:32040"
+        st.apply Command(kind: ckOpen, paths: @[nad27])
+        doAssert st.settle(st.survey.findFile(nad27) >= 0 and st.idle()), st.log.lastLines
+        let got = st.fileLayer(nad27).xys
+        doAssert got.len == 2, $got
+        doAssert abs(got[0][0] - 2_000_000.0) < 0.01 and abs(got[0][1]) < 0.01, $got
+        doAssert abs(got[1][0] - 2_963_503.91) < 0.05 and abs(got[1][1] - 254_759.80) < 0.05,
+          $got
+        doAssert st.fileLayer(nad27).placed.target.id == "EPSG:32040"
+        doAssert not st.log.said("has no coordinate system") and
+          not st.log.said("no coordinate system"), st.log.lastLines
+        st.apply Command(kind: ckOpen, paths: @[bare])
+        doAssert st.settle(st.idle()), st.log.lastLines
+        doAssert st.survey.findFile(bare) < 0
+        doAssert st.log.said("headers name no datum: choose the file's coordinate system"),
+          st.log.lastLines
         st.shutdown()
 
       block noProjectSystem:

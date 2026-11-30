@@ -381,8 +381,7 @@ proc resolvedPlace(path: string; kind: JoinFileKind; fp: FilePlace;
         said: hc.said.join("; ")))
   if result.latLon and result.source.isNone:
     raise newException(CoordError, fp.name & " gives latitude and longitude, and its " &
-      "headers name no datum: choose the system they are in (Import survey window, " &
-      "Coordinates) before loading it.")
+      "headers name no datum: choose the file's coordinate system before loading it.")
 
 proc readSpsLayer(path: string; kind: FileKind; ctx: JobContext; p: var Problems;
     lines: JoinOptions; place: FilePlace): SurveyLayer =
