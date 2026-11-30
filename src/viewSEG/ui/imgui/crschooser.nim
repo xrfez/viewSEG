@@ -1,0 +1,184 @@
+## The coordinate-system chooser: a modal popup with one search box (a code, or words
+## of the name, the area or the unit), the filters, the list of systems the library
+## has (`state.crsCatalog`, read once on a job), the picked system's details and an
+## OK that gives its code. It keeps only its search text, its filters and the picked
+## code; the project's system is never held here: the caller sends the code as
+## `ckProjectCrs`.
+##
+## The search (`view/crslist`) is pure and runs again only when the text, the filters or
+## the list change, never on every frame.
+
+import std/strutils
+import imguin/cimgui
+import ../../core/[crsrows, state]
+import ../../view/[crslist, theme]
+import marks, style
+
+const
+  PopupId = "Choose the coordinate system###crs.chooser"
+  QueryBytes = 128
+
+type
+  CrsChooser* = object
+    ## The chooser's own state between frames.
+    asked: bool       ## open it next frame
+    query: array[QueryBytes, char]
+    filters: CrsFilters
+    picked: string    ## the code of the picked row; "" for none
+    matches: seq[int] ## the rows the search gave, as indices into the list
+    seenQuery: string
+    seenFilters: CrsFilters
+    seenRows: int
+    seenStatus: CatalogStatus
+    searched: bool
+
+proc open*(c: var CrsChooser) =
+  ## Opens the chooser, with an empty search and nothing picked.
+  c.asked = true
+  c.query[0] = '\0'
+  c.picked = ""
+  c.filters = CrsFilters()
+  c.searched = false
+
+func unitWords*(word: string): string =
+  ## A project file's unit word ("usFeet") in words; "" when none is given.
+  case word
+  of "metres": "metres"
+  of "feet": "international feet"
+  of "usFeet": "US survey feet"
+  of "degrees": "degrees"
+  else: word
+
+func catalogUnitWords(r: CrsRow): string =
+  case r.unit
+  of cuMetres: "metres"
+  of cuFtUs: "US survey feet"
+  of cuFt: "international feet"
+  of cuOther: (if r.unitName.len > 0: r.unitName else: "")
+
+func shortUnit(r: CrsRow): string =
+  case r.unit
+  of cuMetres: "m"
+  of cuFtUs: "ftUS"
+  of cuFt: "ft"
+  of cuOther: (if r.kind == rkGeographic: "deg" else: r.unitName)
+
+proc refresh(c: var CrsChooser; cat: CrsCatalog) =
+  let query = ($cast[cstring](addr c.query[0]))
+  if not c.searched or query != c.seenQuery or c.filters != c.seenFilters or
+      cat.rows.len != c.seenRows or cat.status != c.seenStatus:
+    c.matches = if cat.status == catReady: searchCrs(cat.rows, query, c.filters) else: @[]
+    c.seenQuery = query
+    c.seenFilters = c.filters
+    c.seenRows = cat.rows.len
+    c.seenStatus = cat.status
+    c.searched = true
+    if c.picked.len > 0:
+      var found = false
+      for i in c.matches:
+        if cat.rows[i].code == c.picked: found = true
+      if not found: c.picked = ""
+
+proc details(r: CrsRow; t: Theme) =
+  igTextWrapped("%s", (r.name & " (" & r.code & ")").cstring)
+  let unit = r.catalogUnitWords
+  igTextWrapped("%s", ("Unit: " & (if unit.len > 0: unit else: "not given") &
+    (if r.projectionMethod.len > 0: ". Projection: " & r.projectionMethod else: "") &
+    (if r.deprecated: ". Deprecated" else: "")).cstring)
+  if r.areaName.len > 0:
+    igTextWrapped("%s", ("Area: " & r.areaName).cstring)
+
+proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
+    marks: var Marks; needCatalog: var bool): string =
+  ## Draws the chooser while it is open. The result is the code of the system the user
+  ## accepted with OK this frame, else "". `needCatalog` is set while the list is wanted
+  ## and not yet asked for (the caller asks the state for it).
+  result = ""
+  if c.asked:
+    igOpenPopup_Str(PopupId.cstring, 0)
+    c.asked = false
+  let vp = igGetMainViewport()
+  igSetNextWindowPos(ImVec2_c(x: vp.WorkPos.x + vp.WorkSize.x / 2, y: vp.WorkPos.y +
+    vp.WorkSize.y / 2), ImGui_Cond_Appearing.cint, ImVec2_c(x: 0.5, y: 0.5))
+  igSetNextWindowSize(ImVec2_c(x: min(igGetFontSize() * 52, vp.WorkSize.x - 40),
+    y: min(igGetFontSize() * 36, vp.WorkSize.y - 40)), ImGui_Cond_Appearing.cint)
+  if not igBeginPopupModal(PopupId.cstring, nil, 0): return
+  marks.markWindow("crs.chooser")
+  let cat = st.crsCatalog
+  if cat.status in {catIdle} or (cat.status == catUnavailable and cat.retry):
+    needCatalog = true
+  igSetNextItemWidth(-1)
+  if igIsWindowAppearing(): igSetKeyboardFocusHere(0)
+  discard igInputTextWithHint("##crsquery", "a code (2278, EPSG:2278) or words of the name, " &
+    "the area or the unit", cast[cstring](addr c.query[0]), csize_t(c.query.len), 0, nil, nil)
+  marks.mark("crs.query")
+  discard igCheckbox("Projected", addr c.filters.projected)
+  marks.mark("crs.projected")
+  igSameLine(0, -1)
+  discard igCheckbox("Geographic", addr c.filters.geographic)
+  marks.mark("crs.geographic")
+  igSameLine(0, -1)
+  discard igCheckbox("Include deprecated", addr c.filters.deprecated)
+  marks.mark("crs.deprecated")
+  c.refresh(cat)
+  case cat.status
+  of catIdle, catLoading:
+    igTextDisabled("Reading the list of coordinate systems...")
+  of catUnavailable:
+    igTextColored(vec4(t.roles[rlWarning]), "%s", ("The list of coordinate systems is not " &
+      "available: " & cat.reason).cstring)
+  of catReady:
+    let shown = c.matches.len
+    igTextDisabled((if shown == 0: "No system matches." elif shown >= MaxCrsMatches:
+      "The first " & $MaxCrsMatches & " matches: type more to narrow them." else:
+      $shown & " matches.").cstring)
+    let footer = igGetFontSize() * 11
+    if igBeginTable("##crslist", 4, ImGui_TableFlags_ScrollY.cint or ImGui_TableFlags_RowBg.cint or
+        ImGui_TableFlags_Resizable.cint or ImGui_TableFlags_BordersInnerV.cint,
+        ImVec2_c(x: 0, y: -footer), 0):
+      igTableSetupScrollFreeze(0, 1)
+      igTableSetupColumn("Code", ImGui_TableColumnFlags_WidthFixed.cint, igGetFontSize() * 7, 0)
+      igTableSetupColumn("Name", ImGui_TableColumnFlags_WidthStretch.cint, 3, 0)
+      igTableSetupColumn("Unit", ImGui_TableColumnFlags_WidthFixed.cint, igGetFontSize() * 4, 0)
+      igTableSetupColumn("Area", ImGui_TableColumnFlags_WidthStretch.cint, 2, 0)
+      igTableHeadersRow()
+      for k, i in c.matches:
+        let r = cat.rows[i]
+        igPushID_Int(cint(k))
+        discard igTableNextColumn()
+        if igSelectable_Bool(r.code.cstring, r.code == c.picked,
+            ImGui_SelectableFlags_SpanAllColumns.cint or
+            ImGui_SelectableFlags_AllowDoubleClick.cint, ImVec2_c(x: 0, y: 0)):
+          c.picked = r.code
+          if igIsMouseDoubleClicked_Nil(0):
+            result = r.code
+            igCloseCurrentPopup()
+        if k == 0: marks.mark("crs.row.first")
+        discard igTableNextColumn()
+        igTextUnformatted(r.name.cstring, nil)
+        discard igTableNextColumn()
+        igTextUnformatted(r.shortUnit.cstring, nil)
+        discard igTableNextColumn()
+        igTextUnformatted(r.areaName.cstring, nil)
+        igPopID()
+      igEndTable()
+  var pick = -1
+  if c.picked.len > 0:
+    for i, r in cat.rows:
+      if r.code == c.picked: pick = i
+  if igBeginChild_Str("##crsdetails", ImVec2_c(x: 0, y: igGetFontSize() * 6), 0, 0):
+    if pick >= 0: cat.rows[pick].details(t)
+    else: igTextDisabled("Pick a system to see its unit, area and projection.")
+  igEndChild()
+  igSeparator()
+  igBeginDisabled(c.picked.len == 0)
+  if igButton("OK", ImVec2_c(x: igGetFontSize() * 6, y: 0)):
+    result = c.picked
+    igCloseCurrentPopup()
+  igEndDisabled()
+  marks.mark("crs.ok")
+  igSameLine(0, -1)
+  if igButton("Cancel", ImVec2_c(x: igGetFontSize() * 6, y: 0)):
+    igCloseCurrentPopup()
+  marks.mark("crs.cancel")
+  igEndPopup()

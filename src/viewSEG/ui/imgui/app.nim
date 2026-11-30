@@ -1821,6 +1821,7 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     ui.marks)
   for c in project.commands.mitems:
     ui.core.apply move c
+  if project.needCatalog: ui.core.needCrsCatalog()
   case project.ask
   of paNone: discard
   of paPlace: ui.ask(dkProjectPlace, project.askAt, explicit = true)
