@@ -5,11 +5,11 @@
 ##   project open too (for this run);
 ## - Choose... opens the chooser, which asks for the list of systems (read on a job) and
 ##   shows it; typing "texas south central" narrows it to rows; the first row is picked and
-##   OK sets the project's system through `ckProjectCrs` (the section then names it); the
-##   chooser holds no system of its own;
+##   OK (or a double-click on the row) sets the project's system through `ckProjectCrs`
+##   (the section then names it); the chooser holds no system of its own;
 ## - Clear takes the system away (the section says "Not set" again);
-## - a read-only project shows the section dimmed with one line saying why, its buttons do
-##   nothing when clicked, and a system sent anyway is refused in words and not set.
+## - a read-only project shows the section dimmed (the buttons' tooltip says why), its buttons
+##   do nothing when clicked, and a system sent anyway is refused in words and not set.
 ##
 ## Screenshots go to the folder named by VIEWSEG_SCREENSHOTS when it is set.
 ##
@@ -132,7 +132,7 @@ proc main*() =
     var firstCode = ""
     step("the first row is picked", noop, proc (f: FrameInfo): bool =
       let r = f.markOf("crs.row.first")
-      if wait mod 6 == 3: f.click(r.centre)
+      if wait == 3: f.click(r.centre) # once: a second click soon after would be a double-click
       f.markOf("crs.ok").size.x > 0 and wait > 10)
     step("OK is clicked", noop, proc (f: FrameInfo): bool =
       if wait == 3: shot("3-chooser", f)
@@ -152,6 +152,15 @@ proc main*() =
     step("Clear takes the system away", noop, proc (f: FrameInfo): bool =
       f.core.project.doc.crs.isNone and f.markOf("project.crs.clear").size.x == 0)
 
+    press("project.crs.change", proc (f: FrameInfo): bool = f.markOf("crs.query").size.x > 0)
+    proc typeAgain(f: FrameInfo) = f.typeText("texas south central")
+    step("type the search again", typeAgain, proc (f: FrameInfo): bool =
+      f.markOf("crs.row.first").size.x > 0)
+    step("a double-click on a row accepts it", noop, proc (f: FrameInfo): bool =
+      if wait mod 8 == 3 or wait mod 8 == 4: f.click(f.markOf("crs.row.first").centre)
+      let c = f.core.mapCrs
+      c.isSome and "Texas South Central" in c.get.name and f.markOf("crs.query").size.x == 0)
+    press("project.crs.clear", proc (f: FrameInfo): bool = f.core.mapCrs.isNone)
     proc closeJob(f: FrameInfo) = f.apply Command(kind: ckCloseProject)
     step("the project is closed", closeJob, proc (f: FrameInfo): bool = not f.core.inProject)
     step("with no project open the section is there", noop, proc (f: FrameInfo): bool =

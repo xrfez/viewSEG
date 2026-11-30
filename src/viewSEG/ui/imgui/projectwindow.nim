@@ -374,9 +374,6 @@ proc drawCrs(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
   let crs = st.mapCrs
   if not st.inProject:
     t.dim("No project is open: the system chosen holds for this run only.")
-  if readOnly:
-    igTextColored(vec4(t.roles[rlWarning]), "%s",
-      "The project is read-only: its coordinate system is not changed.")
   igBeginDisabled(readOnly)
   if crs.isSome:
     let c = crs.get
@@ -389,14 +386,15 @@ proc drawCrs(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     igTextWrapped("%s", "Not set: survey coordinates are drawn as the files give them, and a " &
       "survey in another system cannot be transformed. Choose the system the data are in.")
     marks.mark("project.crs.text")
+  let why = "The project is read-only: its coordinate system is not changed."
   if button((if crs.isSome: "Change..." else: "Choose...") & "##crs", "project.crs.change",
-      "Choose the system from the list of systems the coordinate library holds", not readOnly,
-      marks):
+      (if readOnly: why else: "Choose the system from the list of systems the coordinate " &
+        "library holds"), not readOnly, marks):
     ui.crs.open()
   if crs.isSome:
     igSameLine(0, -1)
-    if button("Clear##crs", "project.crs.clear", "Take the system away: survey coordinates " &
-        "are drawn as the files give them", not readOnly, marks):
+    if button("Clear##crs", "project.crs.clear", (if readOnly: why else: "Take the system " &
+        "away: survey coordinates are drawn as the files give them"), not readOnly, marks):
       res.commands.add Command(kind: ckProjectCrs, crsCode: "")
   igEndDisabled()
   let code = ui.crs.drawCrsChooser(st, t, marks, res.needCatalog)

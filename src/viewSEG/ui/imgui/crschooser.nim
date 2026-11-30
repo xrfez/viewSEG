@@ -147,8 +147,12 @@ proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
         igPushID_Int(cint(k))
         discard igTableNextColumn()
         if igSelectable_Bool(r.code.cstring, r.code == c.picked,
-            ImGui_SelectableFlags_SpanAllColumns.cint, ImVec2_c(x: 0, y: 0)):
+            ImGui_SelectableFlags_SpanAllColumns.cint or
+            ImGui_SelectableFlags_AllowDoubleClick.cint, ImVec2_c(x: 0, y: 0)):
           c.picked = r.code
+          if igIsMouseDoubleClicked_Nil(0):
+            result = r.code
+            igCloseCurrentPopup()
         if k == 0: marks.mark("crs.row.first")
         discard igTableNextColumn()
         igTextUnformatted(r.name.cstring, nil)
