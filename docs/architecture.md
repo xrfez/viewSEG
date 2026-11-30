@@ -1040,7 +1040,10 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
    folder. The counters move when the place is reported, not before. A close that arrives
    while a write-back is outstanding waits for that place, then hands a new snapshot if the
    working copy is still ahead, and the answer names that later snapshot. A write accepted
-   after the close was asked is in that snapshot; a write after it is handed is refused.
+   after the close was asked is in that snapshot. When the snapshot fails, the close
+   answers with that error, once, and does not claim placing; a write queued while the
+   snapshot was made is kept in the local database, which the failed copy left open.
+   A write after the snapshot is handed is refused.
    Nothing further is written back in that run when the folder's file was changed by
    another computer (the
    status says working on one project from two computers at once is not supported) or when

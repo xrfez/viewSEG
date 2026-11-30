@@ -1066,6 +1066,14 @@ proc holdSnap(stage: TravelStage) {.nimcall, gcsafe, raises: [CatchableError].} 
     while holdGo.load == 0:
       sleep 5
 
+proc failHeldSnap(stage: TravelStage) {.nimcall, gcsafe, raises: [CatchableError].} =
+  ## Holds at the snapshot, then raises, so a write can be queued before the failure.
+  if stage == tsSnapshotted:
+    holdEntered.store(1)
+    while holdGo.load == 0:
+      sleep 5
+    raise newException(OSError, "the disk is full")
+
 proc armStampHook(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
   {.cast(gcsafe).}:
     if op == foWrite and path == armPath:
@@ -1101,7 +1109,8 @@ proc writeBackBlocks(dir: string) =
   ## `notDueOnTouchesAlone`; with an edit pulling a failed place forward of its back-off,
   ## `editDoesNotPullAFailureForward`; with a held open still placing, `heldNeverWrites`;
   ## with a missing disk thread left unsaid, `noDiskSaysSo`; with the poll starting a
-  ## snapshot while a request waited, `aWaitingRequestIsNotBehindASnapshot`.
+  ## snapshot while a request waited, `aWaitingRequestIsNotBehindASnapshot`; with a failed
+  ## snapshot dropping a write queued during it, `closeSnapshotFailsKeepsTheQueuedWrite`.
   travelIdleMs = 60_000
   travelBackoffMs = [30_000, 60_000, 120_000, 300_000]
   travelSkipPlace = false
@@ -1818,6 +1827,47 @@ proc writeBackBlocks(dir: string) =
     doAssert placed.placedAs == plFailed, $placed.placedAs & " " & placed.placedError
     doAssert "the project folder is not there" in placed.placedError, placed.placedError
     doAssert fx.folderBytes == before
+
+  block closeSnapshotFailsKeepsTheQueuedWrite:
+    ## A close whose snapshot raises before the copy is handed over does not drop a
+    ## write queued during the backup. The close answers placing false with that error,
+    ## once; the write is kept in the local database, which the failed copy left open.
+    ## Seen to fail: with the wait only when outstandingKey was set, the write was
+    ## akUnavailable "there is no such database" and 1005 was not in the local database.
+    holdEntered.store(0)
+    holdGo.store(0)
+    defer:
+      holdGo.store(1)
+      setTravelFaultHook(nil)
+    var w = newWb()
+    let fx = scenario(dir, "wbfailq")
+    discard fx.inStep()
+    let st = w.openUp(fx.stamped(true))
+    w.ahead(st)
+    let before = fx.folderBytes
+    setTravelFaultHook(failHeldSnap)
+    let closeId = w.th.send(closeRequest(st, writeBack = true))
+    let reached = getMonoTime() + initDuration(seconds = 5)
+    while holdEntered.load == 0 and getMonoTime() < reached:
+      sleep 5
+    doAssert holdEntered.load == 1, "the snapshot was not reached"
+    let writeId = w.th.send(writeRequest(st, @[contentAt(5)]))
+    holdGo.store(1)
+    let ans = w.mail.answerTo(closeId)
+    doAssert not ans.placing and "the disk is full" in ans.why, ans.why
+    let written = w.mail.answerTo(writeId)
+    doAssert written.kind == akOk and written.results.len == 1 and
+      written.results[0].failed.len == 0, written.why
+    doAssert w.mail.stateOf(st, {ssClosed}).state == ssClosed
+    discard w.th.ask(fenceRequest(st), 30_000)
+    var said = 0
+    for x in w.mail.all:
+      if x.isAnswer and "the disk is full" in x.recAnswer.why: inc said
+      elif x.kind == mkRecordsState and "the disk is full" in x.recStatus.why: inc said
+    doAssert said == 1, "said " & $said & " times"
+    doAssert w.th.stop()
+    doAssert "1005" in contents(fx.work), contents(fx.work)
+    doAssert "1005" notin contents(fx.folderFile) and fx.folderBytes == before
 
 proc main*() =
   let dir = tempFolder("main")

@@ -79,7 +79,11 @@
 ## place is outstanding at a time. A close that arrives while one is outstanding waits
 ## for that place, then hands a new snapshot if the working copy is still ahead, and
 ## the answer names that later snapshot. A write accepted after the close was asked is
-## in it; a write after that snapshot was handed is not kept. It happens when a close
+## in it, or refused with the closing words if it arrived after that snapshot was handed.
+## When the snapshot fails, the close answers with the error, once, and does not claim
+## placing; a write queued while the snapshot was made is kept in the local database,
+## which the failed copy left open, or refused with the closing words if that database
+## can no longer take a write. It happens when a close
 ## or a bulk write asks,
 ## on a snapshot request, at once after an open that says so, and a short while
 ## after the last commit that held the user's work. A quit during the snapshot,
@@ -159,6 +163,7 @@ const
   StampLostWhy = "The records were written into the project folder, but the folder could " &
     "not be looked at afterwards. Nothing more is written back in this run."
   NoDiskWhy = "There is no disk thread, so nothing is written back."
+  ClosingWrite = "the database is closing, so this write is not kept"
 
 type
   Waiter = object
@@ -227,6 +232,7 @@ type
     closeHeld: bool        ## a close is waiting to be answered for a snapshot taken after it
     waitedPlace: bool      ## that close arrived while a snapshot was already outstanding
     closeQ: Queued         ## the close, while `closeHeld`
+    closeFail: string      ## a snapshot for this close failed; said once, on the answer
 
   Turn = enum
     tuInteractive, tuBulk, tuPoll, tuStop
@@ -368,7 +374,7 @@ proc whyNot(w: Worker; i: int; writing: bool): string =
   elif writing and w.slots[i].state == ssReadOnly:
     "the database is open read-only"
   elif writing and w.slots[i].closing:
-    "the database is closing, so this write is not kept"
+    ClosingWrite
   else:
     ""
 
@@ -789,20 +795,59 @@ proc writesWaiting(w: Worker; id: StoreId): bool =
       if q.req.store == id and q.req.kind == rqBulkWrite:
         return true
 
+proc refuseFrom(w: var Worker; src: var seq[Queued]; id: StoreId) =
+  var kept = newSeqOfCap[Queued](src.len)
+  for i in 0..<src.len:
+    if src[i].req.store == id and src[i].req.kind in {rqWrite, rqBulkWrite}:
+      var ans = src[i].answerFor(akUnavailable, ClosingWrite)
+      if src[i].req.kind == rqBulkWrite: ans.final = true
+      w.d.reply(src[i], ans)
+    else:
+      kept.add move src[i]
+  src = move kept
+
+proc refuseQueuedWrites(w: var Worker; id: StoreId) =
+  ## The slot is about to go. A write still queued for it is refused, not dropped.
+  if w.hasActive and w.active.req.store == id and w.active.req.kind == rqBulkWrite:
+    var ans = w.active.answerFor(akUnavailable, ClosingWrite)
+    ans.final = true
+    ans.chunk = w.cursor
+    w.d.reply(w.active, ans)
+    w.hasActive = false
+  withLock w.d.lock:
+    w.refuseFrom(w.d.inter, id)
+    w.refuseFrom(w.d.bulk, id)
+
+proc keepFailedWrite(w: var Worker; i: int; why: string): bool =
+  ## A failed snapshot must not drop a write queued while it was made. True: the close
+  ## stays held so the local database can take the write. False: nothing is waiting, or
+  ## the write was refused because that database can no longer take one.
+  if not w.writesWaiting(w.slots[i].id): return false
+  if w.slots[i].state == ssReady and w.slots[i].db.isOpen:
+    if w.slots[i].closeFail.len == 0: w.slots[i].closeFail = why
+    return true
+  w.refuseQueuedWrites(w.slots[i].id)
+  false
+
 proc answerHeldClose(w: var Worker; i: int) =
   ## Answers a held close from a snapshot taken after the close, never from an older one.
   if not w.slots[i].closeHeld: return
   if w.slots[i].outstandingKey.len > 0 or w.writesWaiting(w.slots[i].id): return
   var handed = Handed()
-  let want = w.slots[i].closeQ.req.writeBack or w.slots[i].waitedPlace or
-    (w.slots[i].due and w.slots[i].dueAt <= getMonoTime())
-  if want:
-    if w.d.disk == nil:
-      if w.slots[i].closeQ.req.writeBack: handed.why = NoDiskWhy
-    else:
-      handed = w.handOver(w.slots[i])
-      if w.slots[i].outstandingKey.len > 0 and w.writesWaiting(w.slots[i].id):
-        return # that snapshot missed a write queued while it was made; wait, then another
+  if w.slots[i].closeFail.len > 0:
+    handed.why = w.slots[i].closeFail # said once; the snapshot is not tried again
+  else:
+    let want = w.slots[i].closeQ.req.writeBack or w.slots[i].waitedPlace or
+      (w.slots[i].due and w.slots[i].dueAt <= getMonoTime())
+    if want:
+      if w.d.disk == nil:
+        if w.slots[i].closeQ.req.writeBack: handed.why = NoDiskWhy
+      else:
+        handed = w.handOver(w.slots[i])
+        if w.slots[i].outstandingKey.len > 0 and w.writesWaiting(w.slots[i].id):
+          return # that snapshot missed a write queued while it was made; wait, then another
+  if not handed.placing and handed.why.len > 0 and w.keepFailedWrite(i, handed.why):
+    return
   var ans = w.slots[i].closeQ.answerFor()
   fillPlacing(ans, handed)
   var q = move w.slots[i].closeQ
@@ -812,6 +857,12 @@ proc answerHeldClose(w: var Worker; i: int) =
     w.slots[i].closing = true
     w.d.reply(q, ans) # the connection stays until the place is reported
   else:
+    if handed.why.len > 0 and w.keepFailedWrite(i, handed.why):
+      w.slots[i].closeHeld = true
+      w.slots[i].closeQ = move q
+      return
+    if w.writesWaiting(w.slots[i].id):
+      w.refuseQueuedWrites(w.slots[i].id)
     w.d.reply(q, ans)
     w.finishClose(i)
 
