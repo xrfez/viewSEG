@@ -33,7 +33,7 @@ const
   ToolNames* = ["command", "state", "headers", "screenshot", "wait"]
   StateParts* = ["program", "fileList", "files", "panels", "selection", "map", "jobs",
     "messages", "survey", "headers", "memory", "spectra", "displayPresets", "plots", "project",
-    "properties", "compare", "vendorMaps", "quality", "missing", "picks", "geometry"]
+    "properties", "compare", "vendorMaps", "quality", "missing", "picks", "geometry", "agent"]
   ShotTargets* = ["window", "plot", "seismic", "aux", "aux plot", "map", "files", "records",
     "headers", "messages",
     "jobs", "toolbar", "statusbar", "spectrum", "fft", "compare"]
@@ -116,6 +116,36 @@ func refusalSentence*(): string =
     "preferences or the windows' arrangement, at every level. What a save keeps follows " &
     "the level. Every other kind is offered."
 
+func classSentence(level: AgentLevel; need: Need): string =
+  ## One class of the `agent` part: how many kinds, and whether `level` allows them.
+  let n = offeredCount(need)
+  let kinds = $n & (if n == 1: " kind" else: " kinds")
+  if need == nWrite:
+    $classCount(need) & " kinds write a file: refused at every level, the asking step is " &
+      "not built yet."
+  elif ord(need) <= ord(level): kinds & ": allowed."
+  else: kinds & ": need " & needWord(need) & "; this run is at " & agentLevelWord(level) & "."
+
+proc agentJson*(state: AppState): JsonNode =
+  ## The `agent` part of `state`: the level this run is at, the saved level when it
+  ## differs (the run was started with `--mcp-level`), a sentence for each class, and how
+  ## many kinds are offered now, need a higher level (by the level) or are refused at every
+  ## level. All counts come from `NeedOf` and the two refused sets. `asks` is always empty
+  ## until the program asks the user before an agent's write.
+  let level = state.agentLevel
+  var classes = newJObject()
+  var offered = 0
+  var higher = newJObject()
+  for need in nLook .. nWrite:
+    classes[needWord(need)] = %classSentence(level, need)
+    if need != nWrite:
+      if ord(need) <= ord(level): offered += offeredCount(need)
+      else: higher[needWord(need)] = %offeredCount(need)
+  result = %*{"level": agentLevelWord(level), "classes": classes, "offeredNow": offered,
+    "needHigherLevel": higher, "refusedAtEveryLevel": refusedCount(), "asks": []}
+  if state.settings.agent.level != level:
+    result["savedLevel"] = %agentLevelWord(state.settings.agent.level)
+
 proc toolList*(): string =
   ## The JSON text `tools/list` answers with.
   var shotEnum = newJArray()
@@ -179,7 +209,9 @@ proc toolList*(): string =
         "with the model's time, the residual and the flags, and the stations, positions and " &
         "offsets with the header position's distance from the survey's; each with a " &
         "`summary`, and a sentence in place of rows when there are none to give. All parts " &
-        "unless some are named; the tables give their rows only when named.",
+        "unless some are named; the tables give their rows only when named. `agent` is the " &
+        "level this run is at (and the saved one when it differs), what each class of " &
+        "command may do at it, and `asks`.",
      "inputSchema": {"type": "object", "properties": {
        "parts": {"type": "array", "items": {"type": "string", "enum": parts},
          "description": "the parts to give; all when not given"},
@@ -1400,6 +1432,7 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
       "themes": state.themeNames, "versions": versions,
       "author": ProgramAuthor, "email": AuthorEmail, "copyright": CopyrightLine,
       "shortcuts": shortcuts}
+  if "agent" in wanted: r["agent"] = state.agentJson()
   if "map" in wanted: r["map"] = state.mapJson(limit)
   if "quality" in wanted: r["quality"] = optionsJson(state.qualityDocs)
   if "missing" in wanted: r["missing"] = optionsJson(state.missingDocs)

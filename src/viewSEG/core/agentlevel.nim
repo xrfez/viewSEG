@@ -190,7 +190,23 @@ const
     ## coordinate system, its vibrator profile and a shot-log layout follow
     ## the level and are not named here.
 
-func needWord(need: Need): string =
+func classCount*(need: Need): int =
+  ## How many command kinds have the class `need`.
+  for k in CommandKind:
+    if NeedOf[k] == need: inc result
+
+func offeredCount*(need: Need): int =
+  ## How many kinds of the class `need` the door offers: those neither refused
+  ## set names.
+  for k in CommandKind:
+    if NeedOf[k] == need and k notin FileRefusal and k notin PreferenceRefusal: inc result
+
+func refusedCount*(): int =
+  ## How many kinds the door refuses at every level.
+  card(FileRefusal + PreferenceRefusal)
+
+func needWord*(need: Need): string =
+  ## The level word of `need`: "look", "change", "keep", "write" or "never".
   case need
   of nLook: "look"
   of nChange: "change"
