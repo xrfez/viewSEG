@@ -243,6 +243,11 @@ task testRelease, "Run the test suite in -d:release and -d:danger builds":
   selfExec tester & " -d:release"
   selfExec tester & " -d:danger"
 
+task checked, "Run the JPEG decoder's tests with its unchecked procs compiled with checks":
+  ## -d:jpegChecked turns the overflow and bounds checks back on in the decoder's kernels,
+  ## which are otherwise built without them: the test of their stated invariants.
+  selfExec tester & " -d:jpegChecked tjpegread tjpegspeed tjpegidct"
+
 task asan, "Run the test suite under AddressSanitizer (-d:useMalloc)":
   ## tests/config.nims turns -d:addressSanitizer into the ASan switches.
   selfExec tester & " -d:addressSanitizer"

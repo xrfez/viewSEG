@@ -66,7 +66,8 @@
 ## conversion, packing) run with the compiler's overflow and bounds checks off.
 ## They are safe because of invariants stated at each of them (the lengths of
 ## the rows are tested before the loop, the table indices are masked or tested,
-## the arithmetic is on 64-bit values below 2^56), and `-d:jpegChecked` turns
+## the arithmetic is on 64-bit values, or on 32-bit ones within the limit proved at
+## `FastIdctLimit`), and `-d:jpegChecked` turns
 ## the checks back on in them, which is how the tests exercise the invariants.
 ## The indexing of the per-block `done` flags, the per-MCU validity flags and
 ## the planes by block coordinates (in the scan and in the output stage) is
@@ -658,7 +659,8 @@ proc walk(d: var JpegDecoder; data: openArray[byte]): JpegStatus =
 # checks. `refill` leaves at least 57 bits, `readCoefBlock` asks for one when fewer
 # than 32 remain, a symbol takes at most 16 and a value at most 15 of them; every table
 # index is masked or tested (`idx < nvals`, `k <= 63`); the sums are of values below
-# 2^40. The tests run these procs with the checks on, in the debug build.
+# 2^40. `-d:jpegChecked` builds them with the checks on (the tests are run that way too,
+# see the `checked` task).
 when not defined(jpegChecked):
   {.push overflowChecks: off, boundChecks: off.}
 
@@ -909,29 +911,10 @@ proc idctFast(coef: var array[64, int32]; dst: var openArray[byte]; base, stride
   when not defined(jpegChecked):
     {.pop.}
 
-proc idct(coef: var array[64, int32]; dst: var openArray[byte]; base, stride: int;
-    dcOnly: bool) =
-  ## The 8x8 inverse DCT of dequantised, natural-order coefficients into the
-  ## plane at `base`, rows `stride` apart, with the +128 level shift and
-  ## clamping. The coefficients were clamped to +-2^16 and the arithmetic is on
-  ## 64-bit values (below 2^50), so nothing overflows; it runs unchecked for
-  ## speed. `dcOnly`: all other coefficients are zero. `coef` is zeroed.
-  if base < 0 or base + 7 * stride + 8 > dst.len:
-    return
-  if dcOnly:
-    # the column and row shortcuts below give (dc + 4) shr 3 for every sample
-    let v = out8((int64(coef[0]) + 4) shr 3)
-    for r in 0 ..< 8:
-      for x in 0 ..< 8:
-        dst[base + r * stride + x] = v
-    coef[0] = 0
-    return
-  var peak = 0'i32
-  for i in 0 ..< 64:
-    peak = max(peak, abs(coef[i]))
-  if peak <= FastIdctLimit:
-    idctFast(coef, dst, base, stride)
-    return
+proc idctWide(coef: var array[64, int32]; dst: var openArray[byte]; base, stride: int) =
+  ## The transform of `idct` on 64-bit values, for any coefficients clamped to +-2^16 (the
+  ## arithmetic stays below 2^50, so nothing overflows); the caller has tested `base` and
+  ## `stride`. It runs unchecked for speed. `coef` is zeroed.
   var ws: array[64, int64]
   when not defined(jpegChecked):
     {.push overflowChecks: off, boundChecks: off.}
@@ -1041,6 +1024,35 @@ proc idct(coef: var array[64, int32]; dst: var openArray[byte]; base, stride: in
     {.pop.}
   for i in 0 ..< 64:
     coef[i] = 0
+
+func fastIdctOk(coef: array[64, int32]): bool =
+  ## Whether every coefficient is within `FastIdctLimit`, so that `idctFast` is exact.
+  var peak = 0'i32
+  for i in 0 ..< 64:
+    peak = max(peak, abs(coef[i]))
+  result = peak <= FastIdctLimit
+
+proc idct(coef: var array[64, int32]; dst: var openArray[byte]; base, stride: int;
+    dcOnly: bool) =
+  ## The 8x8 inverse DCT of dequantised, natural-order coefficients into the
+  ## plane at `base`, rows `stride` apart, with the +128 level shift and
+  ## clamping. The coefficients were clamped to +-2^16. Within `FastIdctLimit` the 32-bit
+  ## lanes of `idctFast` are used (see the proof above it), beyond it the 64-bit code of
+  ## `idctWide`; both give the same bytes. `dcOnly`: all other coefficients are zero.
+  ## `coef` is zeroed.
+  if base < 0 or base + 7 * stride + 8 > dst.len:
+    return
+  if dcOnly:
+    # the column and row shortcuts of `idctWide` give (dc + 4) shr 3 for every sample
+    let v = out8((int64(coef[0]) + 4) shr 3)
+    for r in 0 ..< 8:
+      for x in 0 ..< 8:
+        dst[base + r * stride + x] = v
+    coef[0] = 0
+  elif fastIdctOk(coef):
+    idctFast(coef, dst, base, stride)
+  else:
+    idctWide(coef, dst, base, stride)
 
 # ------------------------------------------------------------------ one block
 
