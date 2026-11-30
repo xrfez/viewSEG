@@ -7,7 +7,17 @@
 ## plus (12, -12), toggles descending, posts the window command, and the
 ## order is still descending after a restart.
 ##
-## Seen to fail: with a missing column posting a default window command,
+## With the book's column missing, a click on a header that is shown (Name)
+## is the user's: the book becomes name (descending on the next click), the
+## rows follow, and ImGui's first spec is still not taken for a click. A
+## listing that has the column again shows the book's order (Folder, once the
+## subfolders are included).
+##
+## Seen to fail: with a click dropped while the column is missing (the early
+## return before the spec's dirty flag), "a click with the book's column
+## missing did not sort downwards: trigger down"; with the book not pushed
+## into the table once its column returns, "the returned column's order was
+## not shown"; with a missing column posting a default window command,
 ## "a missing column changed the book to name"; with the Name header's click
 ## not posting that command, "a Name header click did not sort downwards: name".
 ##
@@ -73,6 +83,126 @@ proc main*() =
       doAssert failed.len == 0, failed
       let text = squeezed(readFile(config / LayoutFileName))
       doAssert "(ordertriggerdown)" in text, text
+
+    block clickWhileMissing:
+      let config = fx.dir / "missing click"
+      createDir(config)
+      let pair = fx.dir / "pair"
+      createDir(pair)
+      copyFile(fx.surveySegy(), pair / "shot.sgy")
+      copyFile(fx.surveySegy(), pair / "zeta.sgy")
+      var seeded = WindowBook()
+      seeded.apply(widFiles, WindowPatch(order: FilesOrder(column: fscTrigger,
+        descending: true)))
+      writeFile(config / LayoutFileName, layoutDocument(Layout(
+        imgui: "[Window][Files]\n", windows: seeded)))
+      var stage = 0
+      var wait = 0
+      var since = getMonoTime()
+      var at = vec2(0, 0)
+      var failed = ""
+      proc onFrame(f: FrameInfo) =
+        inc wait
+        if f.index == 0: f.keepInMainWindow
+        if overdue(f.index, 3000, since):
+          failed = "stopped before the click sorted the rows, stage " & $stage
+          f.stop()
+          return
+        case stage
+        of 0:
+          if not f.core.fileList.scanning and f.markOf("files.row shot.sgy").size.x > 0 and
+              f.markOf("files.row zeta.sgy").size.x > 0:
+            let row = f.markOf("files.row shot.sgy")
+            at = vec2(row.pos.x + 12, row.pos.y - 12)
+            f.moveMouse(at)
+            stage = 1
+            wait = 0
+        of 1:
+          # nothing posted by itself, the rows by name
+          if wait > 4:
+            let order = f.core.windows.files.order
+            if order.column != fscTrigger or not order.descending:
+              failed = "a missing column changed the book to " & $order.column
+              f.stop()
+            else:
+              stage = 2
+              wait = 0
+        of 2, 3:
+          if wait == 3: f.pressMouse(at, true)
+          if wait == 5: f.pressMouse(at, false)
+          if wait > 8:
+            let order = f.core.windows.files.order
+            if order.column == fscName and order.descending:
+              stage = 4
+              wait = 0
+            elif stage == 2:
+              stage = 3
+              wait = 0
+              since = getMonoTime()
+            else:
+              failed = "a click with the book's column missing did not sort downwards: " &
+                $order.column & (if order.descending: " down" else: "")
+              f.stop()
+        of 4:
+          if wait > 3:
+            if f.markOf("files.row zeta.sgy").pos.y >= f.markOf("files.row shot.sgy").pos.y:
+              failed = "the rows did not follow the descending name"
+            f.stop()
+        else: discard
+      let code = run(RunOptions(persist: true, configDir: some(config),
+        openPaths: @[pair], windowSize: (1600, 1000), indexCacheDir: some(cache),
+        theme: forceDark, userThemeDir: some(themes), onFrame: onFrame))
+      doAssert code == 0, "run() exit code " & $code
+      doAssert failed.len == 0, failed
+
+    block columnReturns:
+      let config = fx.dir / "returns"
+      createDir(config)
+      let top = fx.dir / "returning"
+      createDir(top / "sub")
+      copyFile(fx.surveySegy(), top / "shot.sgy")
+      copyFile(fx.surveySegy(), top / "sub" / "zeta.sgy")
+      var seeded = WindowBook()
+      seeded.apply(widFiles, WindowPatch(order: FilesOrder(column: fscFolder,
+        descending: true)))
+      writeFile(config / LayoutFileName, layoutDocument(Layout(
+        imgui: "[Window][Files]\n", windows: seeded)))
+      var stage = 0
+      var wait = 0
+      var since = getMonoTime()
+      var failed = ""
+      proc onFrame(f: FrameInfo) =
+        inc wait
+        if f.index == 0: f.keepInMainWindow
+        if overdue(f.index, 3000, since):
+          failed = "stopped before the Folder column returned, stage " & $stage
+          f.stop()
+          return
+        case stage
+        of 0:
+          if not f.core.fileList.scanning and f.markOf("files.row shot.sgy").size.x > 0:
+            stage = 1
+            wait = 0
+        of 1:
+          if wait > 4:
+            f.apply Command(kind: ckSubfolders, subfolders: true)
+            stage = 2
+            wait = 0
+        of 2:
+          if f.core.fileList.recursive and not f.core.fileList.scanning and
+              f.markOf("files.row zeta.sgy").size.x > 0 and wait > 4:
+            let order = f.core.windows.files.order
+            if order.column != fscFolder or not order.descending:
+              failed = "the book changed to " & $order.column
+            elif f.markOf("files.row zeta.sgy").pos.y >= f.markOf("files.row shot.sgy").pos.y:
+              failed = "the returned column's order was not shown"
+            f.stop()
+        else: discard
+      let code = run(RunOptions(persist: true, configDir: some(config),
+        openPaths: @[top], windowSize: (1600, 1000), indexCacheDir: some(cache),
+        theme: forceDark, userThemeDir: some(themes), onFrame: onFrame))
+      doAssert code == 0, "run() exit code " & $code
+      doAssert failed.len == 0, failed
 
     block nameHeader:
       let config = fx.dir / "click"

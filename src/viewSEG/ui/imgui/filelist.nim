@@ -42,6 +42,7 @@ type
     table: FileTable
     sortTable: string                                   ## the table id the book was last pushed into
     sortSynced: bool                                    ## that table has been given the book's order once
+    sortSwallowed: bool ## that table's first spec went unread (book's column missing)
     chosen: string ## the chosen file last frame: a new one is scrolled into view
     follow: bool
     focus: FocusClicks ## a click on a row acts only in a window that had the focus
@@ -353,7 +354,9 @@ proc syncSort(ui: var FileListUi; st: AppState; id: string; colAt: array[FileCol
     specs: ptr ImGuiTableSortSpecs; commands: var seq[Command]): FileOrder =
   ## The order the rows follow this frame. A click posts `ckWindows`; until
   ## that lands, the rows follow what was asked. When the book's column is
-  ## not in the table, this frame sorts by name and the book is left alone.
+  ## not in the table, this frame sorts by name and the book is left alone,
+  ## until the user clicks a header that is shown: that click is posted. The
+  ## first spec of a table is ImGui's default, not a click, and is dropped.
   ## The book is pushed into the table once, not every frame (a repeat marks
   ## the layout dirty).
   let book = st.windows.files.order
@@ -363,8 +366,20 @@ proc syncSort(ui: var FileListUi; st: AppState; id: string; colAt: array[FileCol
   if ui.sortTable != id:
     ui.sortTable = id
     ui.sortSynced = false
+    ui.sortSwallowed = false
   if at < 0:
-    return FileOrder()
+    result = FileOrder()
+    if specs != nil:
+      if not ui.sortSwallowed:
+        ui.sortSwallowed = true
+        specs.SpecsDirty = false
+      elif specs.SpecsDirty and specs.SpecsCount > 0:
+        let asked = specsOrder(specs)
+        commands.add Command(kind: ckWindows, window: widFiles, windowPatch: WindowPatch(
+          order: FilesOrder(column: filesColumn(asked.column), descending: asked.descending)))
+        result = asked
+        specs.SpecsDirty = false
+    return
   if specs == nil: return
   let dir = if book.descending: ImGui_SortDirection_Descending else: ImGui_SortDirection_Ascending
   if not ui.sortSynced:
