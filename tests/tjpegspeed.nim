@@ -6,7 +6,8 @@
 ## The streams: every fixture of `tests/data/jpeg` (all scan kinds, samplings, restart
 ## intervals, four components, 16-bit tables), pictures of the test encoder
 ## (`tests/utils/jpegwrite`: baseline and progressive scripts, many samplings and sizes,
-## restart intervals), and each of them cut, byte-changed (headers and entropy data), with
+## restart intervals; noise, gradients and black and white checkerboards at the highest
+## quality, whose coefficients reach the limit of the fast transform), and each of them cut, byte-changed (headers and entropy data), with
 ## bytes inserted or deleted, spliced with another stream, or filled with marker bytes. The
 ## output kind, colour model, fill values, `fancy` and the limits vary per decode. A decoder
 ## of each kind is kept between decodes (a fresh one every eighth time), and some streams go
@@ -48,7 +49,8 @@ proc poolOf(r: var Lcg): seq[seq[byte]] =
   for (w, h) in [(1, 1), (7, 5), (17, 33), (64, 48), (131, 69), (203, 18)]:
     for comps in [1, 3]:
       pic = newSeq[byte](w * h * comps)
-      let kind = r.next 3
+      let kind = r.next 5
+      let period = [1, 2, 4, 8][r.next 4]
       for y in 0 ..< h:
         for x in 0 ..< w:
           for c in 0 ..< comps:
@@ -56,7 +58,8 @@ proc poolOf(r: var Lcg): seq[seq[byte]] =
             pic[(y * w + x) * comps + c] = byte(
               if kind == 0: smooth
               elif kind == 1: (smooth + r.next 40) and 255
-              else: r.next 256)
+              elif kind == 2: r.next 256
+              else: ((x div period + y div period) and 1) * (if kind == 3: 255 else: 200))
       for (hs, vs) in [([1, 1, 1], [1, 1, 1]), ([2, 1, 1], [2, 1, 1]), ([2, 1, 1], [1, 1, 1]),
           ([1, 1, 1], [2, 1, 1]), ([4, 1, 1], [1, 1, 1]), ([2, 1, 1], [2, 2, 2]),
           ([4, 2, 1], [2, 1, 1])]:
@@ -64,7 +67,7 @@ proc poolOf(r: var Lcg): seq[seq[byte]] =
           for script in ScriptKind:
             let rst = [0, 0, 1, 3, 7][r.next 5]
             result.add encodeJpeg(JpegSpec(width: w, height: h, comps: comps, h: hs, v: vs,
-              script: script, restart: rst, quality: 30 + r.next 70), pic)
+              script: script, restart: rst, quality: [30 + r.next 70, 100, 100, 95][r.next 4]), pic)
 
 proc scanStart(d: openArray[byte]): int =
   ## Where the first scan's data begins (the length of the headers), or 0.
