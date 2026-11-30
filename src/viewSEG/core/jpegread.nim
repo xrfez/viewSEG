@@ -150,6 +150,8 @@
 ## ratio; `JpegOptions.fancy = false` replicates everywhere. YCbCr to RGB uses
 ## the JFIF equations in 16-bit fixed point.
 
+import std/endians
+
 {.push raises: [].}
 
 const
@@ -650,6 +652,19 @@ when not defined(jpegChecked):
   {.push overflowChecks: off, boundChecks: off.}
 
 proc refill(r: var BitReader; data: openArray[byte]) =
+  ## Adds whole bytes until at least 57 bits are held. Fast part: when the next 8 bytes
+  ## hold no 0xFF (no marker, no stuffed zero), up to 7 of them are taken at once (they
+  ## are the bytes the loop below would take one at a time; it only runs on a partial
+  ## fill, or near a 0xFF or the end of the data).
+  if not r.stop and r.cnt <= 56 and r.pos + 8 <= data.len:
+    var w: uint64
+    copyMem(addr w, addr data[r.pos], 8)
+    bigEndian64(addr w, addr w)
+    if (((not w) - 0x0101010101010101'u64) and w and 0x8080808080808080'u64) == 0:
+      let n = min((64 - r.cnt) shr 3, 7)
+      r.bits = (r.bits shl (8 * n)) or (w shr (64 - 8 * n))
+      r.cnt += 8 * n
+      r.pos += n
   while r.cnt <= 56:
     var b = 0
     if not r.stop:
