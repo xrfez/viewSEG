@@ -13,57 +13,41 @@
 ##   the kinds offered. Their descriptions are the doc comments of `Command`
 ##   and `CommandKind` in `core/state`, read from its source at compile time,
 ##   so a new field, or a new command once it is in `Offered`, needs no glue
-##   here.
+##   here. `Offered`, `WritesAFile` and `Preferences` are derived from `NeedOf`
+##   (`core/agentlevel`): offered is every kind that is not a never, and the two
+##   refused sets partition a never.
 
 import std/[json, macros, math, sequtils, strutils, tables, typetraits]
-import ../core/state
+import ../core/[agentlevel, state]
+
+func kindsOffered(): set[CommandKind] =
+  ## The kinds `NeedOf` does not class as never: what the door offers.
+  result = {}
+  for k in CommandKind:
+    if NeedOf[k] != nNever: result.incl k
+
+func refusedAs(marked: set[CommandKind]): set[CommandKind] =
+  ## The kinds `NeedOf` classes as never that `marked` also names.
+  result = {}
+  for k in CommandKind:
+    if NeedOf[k] == nNever and k in marked: result.incl k
 
 const
-  WritesAFile* = {ckExportSettings, ckExportLayout, ckExportLog, ckSaveLayout,
-    ckImportLayout, ckResetSettings, ckExportEdits, ckImportEdits, ckForgetFiles,
-    ckImportShotLog, ckRemoveShotLog, ckClearShotLog, ckRemapShotLog, ckEditShotCell,
-    ckUndoShotEdit, ckRedoShotEdit,
-    ckAddLeap, ckRemoveLeap, ckReloadLeaps, ckResetLeaps, ckCutGather,
-    ckExportShotSps}
+  WritesAFile* = refusedAs(FileRefusal)
     ## refused: each writes a file (a reset keeps a backup of the settings;
     ## edits imported are remembered with the file; forgetting files removes
     ## what is remembered about them; a shot log is copied into the project
     ## and its copy rewritten or removed; a leap-second change is written
     ## beside the settings; a slice by shot log writes a new file; an SPS export of a
     ## shot log does)
-  Preferences* = {ckSettings, ckRememberPlace, ckImportSettings, ckLayout, ckLoadLayout,
-    ckProjectFolder, ckProjectCrs, ckUpdateSurvey, ckVibProfile, ckVibWeights, ckShotLayout}
+  Preferences* = refusedAs(PreferenceRefusal)
     ## refused: the user's preferences and the windows' arrangement; a
     ## project's data folders, its coordinate system and its survey's update, which
     ## are written into the project
-  Offered* = {ckOpen, ckBrowse, ckShowFile, ckShowTrace, ckClose, ckCancelJob, ckReorderJob,
-    ckRemoveJob, ckGather, ckView, ckDisplay, ckHeader, ckSort, ckFilter, ckProcessing,
-    ckReverseAll, ckBack,
-    ckEdit, ckOwnFilter, ckTimeShift, ckUndoEdit, ckRedoEdit, ckClearEdits, ckFileMemory,
-    ckHover, ckSelect,
-    ckClearSelection, ckLoadSurvey, ckUnloadSurvey, ckMapView, ckMapBack, ckMapLayer,
-    ckSelectPoints, ckHoverPoints, ckSelectShotRows,
-    ckShowPoints, ckJoin, ckClearSurvey, ckSelectUnmatched, ckSurveyUnits, ckChooseUnit,
-    ckChooseCrs,
-    ckRetry, ckStopReading,
-    ckPrepare, ckOpenPair, ckInspect, ckSpectrum, ckSpectrumDisplay, ckCloseSpectrum,
-    ckSpectrumPanel, ckAuxWindow,
-    ckSpectrumCursor, ckStepTrace, ckDisplayPreset, ckNamePattern, ckOutputText,
-    ckOutputBinary, ckTheme,
-    ckOpenPlot, ckPlotDisplay,
-    ckPlotCursor, ckClosePlot, ckNewProject, ckOpenProject,
-    ckCloseProject, ckReopen, ckListReferences, ckReloadVendors, ckVendorMap, ckStoreReference,
-    ckGenerateReference,
-    ckPilotReference, ckPilotPreview, ckSelectReference, ckDeleteReference, ckRenameReference,
-    ckCopyReference,
-    ckViewReference, ckCloseRefView, ckSetCompare, ckClearCompare, ckSwapCompare,
-    ckCompareDisplay, ckCompareWindow, ckSubfolders, ckCorrelate, ckTreatAs,
-    ckFileAuxMark, ckProjectAuxMark, ckStationMove, ckTraceRule, ckSensor, ckOwnPosition,
-    ckReceiverGather,
-    ckUnderlay}
-    ## what the `command` tool carries out: named one by one, so that a kind
-    ## added to `Command` (an export, editing headers in place) is refused
-    ## until it is put here, or among those refused, on purpose. The survey
+  Offered* = kindsOffered()
+    ## what the `command` tool carries out: every kind not classed as never.
+    ## A kind added to `Command` does not compile until it is named in
+    ## `NeedOf`; one classed as never is refused here. The survey
     ## import is a user's in a window (Project > Import survey) and writes nothing:
     ## it changes the keys the program holds of an open file, in memory, as
     ## loading a survey file or killing a trace changes what it holds. What
@@ -103,6 +87,10 @@ const
     ## previewed, selected, renamed, deleted, copied into the project) is the program's own archive
     ## or the project's `references` folder, never a seismic file; selecting
     ## one is for the session when an agent asks, as a setting is
+
+static:
+  for k in CommandKind:
+    doAssert ord(k in Offered) + ord(k in WritesAFile) + ord(k in Preferences) == 1, $k
 
 # ------------------------------------------------------------ to JSON --
 

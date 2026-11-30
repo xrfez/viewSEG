@@ -24,9 +24,9 @@
 
 import std/[algorithm, base64, json, math, monotimes, os, sets, strutils, tables, times]
 import parseSEG
-import ../core/[explain, firstbreaks, gainlabel, geometry, join, log, optiondocs, pickstrip,
-  properties,
-  reportdocs, rulewords, shortcuts, state, traceorder, tracerules, treatas, units, versions]
+import ../core/[agentlevel, explain, firstbreaks, gainlabel, geometry, join, log, optiondocs,
+  pickstrip, properties, reportdocs, rulewords, shortcuts, state, traceorder, tracerules,
+  treatas, units, versions]
 import protocol, schema, agenttables
 
 const
@@ -384,6 +384,7 @@ proc runCommand*(state: var AppState; fe: Frontend; arguments: string;
   if why.len > 0: return refused([why])
   var kind: CommandKind
   why = kindOf(n, kind)
+  if why.len == 0: why = admit(alChange, needOf(newCommand(kind)))
   if why.len > 0: return refused([why])
   var problems: seq[string]
   var first = newCommand(kind)

@@ -1,0 +1,221 @@
+## What an agent may do, and what each command needs.
+##
+## Four levels, each including the ones below it. A need is what a command asks
+## for. `admit` returns "" when the level includes the need, and a sentence
+## otherwise. `nNever` is never included.
+##
+## `NeedOf` names every command kind, so a kind added to `Command` does not
+## compile until it is classed. What the door offers is a change; what it
+## refuses (a file write, or a preference) is a never. `needOf` is that floor
+## for one command: a branch may only raise it, never lower it.
+##
+## `FileRefusal` and `PreferenceRefusal` are the two sentences the door still
+## gives for a never. Together they are exactly the never kinds, so the sets
+## the door publishes cannot drift from `NeedOf`.
+
+import state
+
+type
+  AgentLevel* = enum
+    ## What an agent may do. Each level includes every need below it.
+    alLook   ## a look
+    alChange ## also a change of what is shown
+    alKeep   ## also a change of what a save keeps
+    alWrite  ## also a write of a user-visible file
+  Need* = enum
+    ## What a command needs before `admit` allows it. `nNever` is never allowed.
+    nLook   ## a look
+    nChange ## a change of what is shown
+    nKeep   ## a change of what a save keeps
+    nWrite  ## a write of a user-visible file
+    nNever  ## never admitted
+
+const NeedOf*: array[CommandKind, Need] = [
+    ckOpen: nChange,
+    ckBrowse: nChange,
+    ckShowFile: nChange,
+    ckShowTrace: nChange,
+    ckClose: nChange,
+    ckCancelJob: nChange,
+    ckReorderJob: nChange,
+    ckRemoveJob: nChange,
+    ckGather: nChange,
+    ckView: nChange,
+    ckDisplay: nChange,
+    ckHeader: nChange,
+    ckSort: nChange,
+    ckFilter: nChange,
+    ckProcessing: nChange,
+    ckReverseAll: nChange,
+    ckBack: nChange,
+    ckSettings: nNever,
+    ckExportSettings: nNever,
+    ckImportSettings: nNever,
+    ckResetSettings: nNever,
+    ckRememberPlace: nNever,
+    ckLayout: nNever,
+    ckSaveLayout: nNever,
+    ckLoadLayout: nNever,
+    ckExportLayout: nNever,
+    ckImportLayout: nNever,
+    ckExportLog: nNever,
+    ckEdit: nChange,
+    ckOwnFilter: nChange,
+    ckTimeShift: nChange,
+    ckUndoEdit: nChange,
+    ckRedoEdit: nChange,
+    ckClearEdits: nChange,
+    ckExportEdits: nNever,
+    ckImportEdits: nNever,
+    ckFileMemory: nChange,
+    ckForgetFiles: nNever,
+    ckHover: nChange,
+    ckSelect: nChange,
+    ckClearSelection: nChange,
+    ckLoadSurvey: nChange,
+    ckUnloadSurvey: nChange,
+    ckMapView: nChange,
+    ckMapBack: nChange,
+    ckMapLayer: nChange,
+    ckSelectPoints: nChange,
+    ckHoverPoints: nChange,
+    ckShowPoints: nChange,
+    ckSelectShotRows: nChange,
+    ckJoin: nChange,
+    ckSelectUnmatched: nChange,
+    ckSurveyUnits: nChange,
+    ckChooseUnit: nChange,
+    ckChooseCrs: nChange,
+    ckRetry: nChange,
+    ckStopReading: nChange,
+    ckPrepare: nChange,
+    ckOpenPair: nChange,
+    ckInspect: nChange,
+    ckSpectrum: nChange,
+    ckSpectrumDisplay: nChange,
+    ckCloseSpectrum: nChange,
+    ckSpectrumPanel: nChange,
+    ckAuxWindow: nChange,
+    ckSpectrumCursor: nChange,
+    ckStepTrace: nChange,
+    ckOpenPlot: nChange,
+    ckPlotDisplay: nChange,
+    ckPlotCursor: nChange,
+    ckClosePlot: nChange,
+    ckDisplayPreset: nChange,
+    ckNamePattern: nChange,
+    ckOutputText: nChange,
+    ckOutputBinary: nChange,
+    ckTheme: nChange,
+    ckNewProject: nChange,
+    ckOpenProject: nChange,
+    ckCloseProject: nChange,
+    ckProjectFolder: nNever,
+    ckProjectCrs: nNever,
+    ckClearSurvey: nChange,
+    ckUpdateSurvey: nNever,
+    ckReopen: nChange,
+    ckVendorMap: nChange,
+    ckReloadVendors: nChange,
+    ckListReferences: nChange,
+    ckStoreReference: nChange,
+    ckGenerateReference: nChange,
+    ckPilotReference: nChange,
+    ckPilotPreview: nChange,
+    ckSelectReference: nChange,
+    ckDeleteReference: nChange,
+    ckRenameReference: nChange,
+    ckCopyReference: nChange,
+    ckViewReference: nChange,
+    ckCloseRefView: nChange,
+    ckSetCompare: nChange,
+    ckClearCompare: nChange,
+    ckSwapCompare: nChange,
+    ckCompareDisplay: nChange,
+    ckCompareWindow: nChange,
+    ckCorrelate: nChange,
+    ckTreatAs: nChange,
+    ckFileAuxMark: nChange,
+    ckProjectAuxMark: nChange,
+    ckSubfolders: nChange,
+    ckVibProfile: nNever,
+    ckVibWeights: nNever,
+    ckStationMove: nChange,
+    ckTraceRule: nChange,
+    ckSensor: nChange,
+    ckOwnPosition: nChange,
+    ckReceiverGather: nChange,
+    ckImportShotLog: nNever,
+    ckRemoveShotLog: nNever,
+    ckClearShotLog: nNever,
+    ckRemapShotLog: nNever,
+    ckEditShotCell: nNever,
+    ckUndoShotEdit: nNever,
+    ckShotLayout: nNever,
+    ckRedoShotEdit: nNever,
+    ckAddLeap: nNever,
+    ckRemoveLeap: nNever,
+    ckReloadLeaps: nNever,
+    ckResetLeaps: nNever,
+    ckCutGather: nNever,
+    ckExportShotSps: nNever,
+    ckUnderlay: nChange,
+]
+  ## The floor of every command kind. A kind that is not named does not compile.
+
+const
+  FileRefusal* = {ckExportSettings, ckResetSettings, ckSaveLayout, ckExportLayout, ckImportLayout,
+      ckExportLog, ckExportEdits, ckImportEdits, ckForgetFiles, ckImportShotLog, ckRemoveShotLog,
+      ckClearShotLog, ckRemapShotLog, ckEditShotCell, ckUndoShotEdit, ckRedoShotEdit, ckAddLeap,
+      ckRemoveLeap, ckReloadLeaps, ckResetLeaps, ckCutGather, ckExportShotSps}
+    ## The kinds the door refuses as writing a file. Each is `nNever` in `NeedOf`.
+  PreferenceRefusal* = {ckSettings, ckImportSettings, ckRememberPlace, ckLayout, ckLoadLayout,
+      ckProjectFolder, ckProjectCrs, ckUpdateSurvey, ckVibProfile, ckVibWeights, ckShotLayout}
+    ## The kinds the door refuses as a preference. Each is `nNever` in `NeedOf`.
+
+func levelWord(level: AgentLevel): string =
+  case level
+  of alLook: "look"
+  of alChange: "change"
+  of alKeep: "keep"
+  of alWrite: "write"
+
+func needWord(need: Need): string =
+  case need
+  of nLook: "look"
+  of nChange: "change"
+  of nKeep: "keep"
+  of nWrite: "write"
+  of nNever: "never"
+
+func admit*(level: AgentLevel; need: Need): string =
+  ## "" when `level` includes `need`. Otherwise the sentence an agent is told.
+  ## A level includes every need below it. `nNever` is never included.
+  if need == nNever:
+    "The user does this in the window."
+  elif ord(need) <= ord(level):
+    ""
+  else:
+    "It needs " & needWord(need) & "; this run is at " & levelWord(level) &
+      ". The user raises it in Settings > Agent."
+
+func needOf*(cmd: Command): Need =
+  ## The need of `cmd`. `NeedOf[cmd.kind]` is the floor. A branch may only raise
+  ## that floor, never lower it; what is not named keeps the floor.
+  NeedOf[cmd.kind]
+
+static:
+  doAssert ord(nLook) == ord(alLook)
+  doAssert ord(nChange) == ord(alChange)
+  doAssert ord(nKeep) == ord(alKeep)
+  doAssert ord(nWrite) == ord(alWrite)
+  doAssert ord(nNever) > ord(alWrite)
+  doAssert FileRefusal * PreferenceRefusal == {}
+  var never: set[CommandKind] = {}
+  var change: set[CommandKind] = {}
+  for k in CommandKind:
+    doAssert NeedOf[k] in {nChange, nNever}, $k
+    if NeedOf[k] == nNever: never.incl k
+    else: change.incl k
+  doAssert never == FileRefusal + PreferenceRefusal
+  doAssert change * never == {}
