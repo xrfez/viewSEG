@@ -345,7 +345,8 @@ proc main*() =
     let r = newUnderlayReader(bound = 3)
     doAssert r.want(1, fileOf(path), 0, 1, allKeys(1300, 700))
     until(r.waiting == 3)
-    doAssert fdCount() > fds, "the reader holds the file"
+    when defined(linux): # (open files are counted on Linux only)
+      doAssert fdCount() > fds, "the reader holds the file"
     r.drop(1)
     doAssert r.waiting == 0
     doAssert r.settle(200).len == 0

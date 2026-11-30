@@ -24,7 +24,7 @@
 ## into place unreported) exited 1; with the temporary opened by name, not made
 ## new, `plantedLink` found the victim file overwritten.
 
-import std/[os, strutils]
+import std/[algorithm, os, strutils]
 when not defined(windows):
   import std/posix
   let rlimitFsize {.importc: "RLIMIT_FSIZE", header: "<sys/resource.h>".}: cint
@@ -122,8 +122,10 @@ template refusedClosed(label: string; body: untyped) =
   doAssert said.len > 0, label & ": not refused"
 
 proc leftovers(dir: string): seq[string] =
+  ## The names in `dir`, sorted: a folder's own order differs between file systems.
   for kind, p in walkDir(dir):
     result.add p.extractFilename
+  result.sort()
 
 proc main*() =
   let dir = getTempDir() / ("vs-atomic-" & $getCurrentProcessId())
@@ -511,7 +513,7 @@ proc main*() =
     setFsHook(nil)
     doAssert moveMsg.startsWith("cannot place " & dst & ": "), moveMsg
     doAssert readFile(dst / "inside") == "x" and
-      leftovers(dir) == hadBefore & @[dst.extractFilename], $leftovers(dir)
+      leftovers(dir) == sorted(hadBefore & @[dst.extractFilename]), $leftovers(dir)
     removeDir(dst)
     # no free name for the temporary file: "cannot place"
     let tmpBase = dst & "." & $getCurrentProcessId()
