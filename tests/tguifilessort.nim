@@ -1,0 +1,150 @@
+## The Files window's sort in the running frontend, headless.
+##
+## A saved order whose column the table does not show (Trigger, in a listing
+## of seismic files) sorts that frame by name and leaves the book: after the
+## table has drawn, the book is still Trigger downwards and `layout.nif`
+## still holds it. A click on the Name header, at the point a row's top-left
+## plus (12, -12), toggles descending, posts the window command, and the
+## order is still descending after a restart.
+##
+## Seen to fail: with a missing column posting a default window command,
+## "a missing column changed the book to name"; with the Name header's click
+## not posting that command, "a Name header click did not sort downwards: name".
+##
+## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
+
+import std/[monotimes, options, os, strutils]
+import viewSEG/core/[geometry, layouts, state]
+import viewSEG/ui/imgui/app
+import viewSEG/view/theme
+import utils/[fixtures, waiting]
+
+func squeezed(s: string): string =
+  for c in s:
+    if c notin {' ', '\n', '\r', '\t'}: result.add c
+
+proc main*() =
+  withFixtures fx:
+    let shots = fx.dir / "line"
+    createDir(shots)
+    copyFile(fx.surveySegy(), shots / "shot.sgy")
+    let cache = fx.dir / "cache"
+    let themes = fx.dir / "no-user-themes"
+
+    block missingColumn:
+      let config = fx.dir / "trigger"
+      createDir(config)
+      # the book's column is not in a seismic listing
+      var seeded = WindowBook()
+      seeded.apply(widFiles, WindowPatch(order: FilesOrder(column: fscTrigger,
+        descending: true)))
+      writeFile(config / LayoutFileName, layoutDocument(Layout(
+        imgui: "[Window][Files]\n", windows: seeded)))
+      var stage = 0
+      var wait = 0
+      var since = getMonoTime()
+      var failed = ""
+      proc onFrame(f: FrameInfo) =
+        inc wait
+        if f.index == 0: f.keepInMainWindow
+        if overdue(f.index, 3000, since):
+          failed = "stopped before the table left the Trigger sort"
+          f.stop()
+          return
+        case stage
+        of 0:
+          if not f.core.fileList.scanning and f.markOf("files.row shot.sgy").size.x > 0:
+            stage = 1
+            wait = 0
+        of 1:
+          if wait > 4:
+            let order = f.core.windows.files.order
+            if order.column != fscTrigger or not order.descending:
+              failed = "a missing column changed the book to " & $order.column &
+                (if order.descending: " down" else: "")
+            else:
+              f.flush()
+            f.stop()
+        else: discard
+      let code = run(RunOptions(persist: true, configDir: some(config),
+        openPaths: @[shots], windowSize: (1600, 1000), indexCacheDir: some(cache),
+        theme: forceDark, userThemeDir: some(themes), onFrame: onFrame))
+      doAssert code == 0, "run() exit code " & $code
+      doAssert failed.len == 0, failed
+      let text = squeezed(readFile(config / LayoutFileName))
+      doAssert "(ordertriggerdown)" in text, text
+
+    block nameHeader:
+      let config = fx.dir / "click"
+      createDir(config)
+      var stage = 0
+      var wait = 0
+      var since = getMonoTime()
+      var at = vec2(0, 0)
+      var failed = ""
+      proc onFrame(f: FrameInfo) =
+        inc wait
+        if f.index == 0: f.keepInMainWindow
+        if overdue(f.index, 3000, since):
+          failed = "stopped before the Name header sorted downwards, stage " & $stage
+          f.stop()
+          return
+        case stage
+        of 0:
+          if not f.core.fileList.scanning and f.markOf("files.row shot.sgy").size.x > 0:
+            let row = f.markOf("files.row shot.sgy")
+            at = vec2(row.pos.x + 12, row.pos.y - 12)
+            f.moveMouse(at)
+            stage = 1
+            wait = 0
+            since = getMonoTime()
+        of 1, 2:
+          if wait == 3: f.pressMouse(at, true)
+          if wait == 5: f.pressMouse(at, false)
+          if wait > 8:
+            let order = f.core.windows.files.order
+            if order.column == fscName and order.descending:
+              f.flush()
+              stage = 3
+            elif stage == 1:
+              stage = 2
+              wait = 0
+              since = getMonoTime()
+            else:
+              failed = "a Name header click did not sort downwards: " & $order.column &
+                (if order.descending: " down" else: "")
+              f.stop()
+        of 3: f.stop()
+        else: discard
+      let code = run(RunOptions(persist: true, configDir: some(config),
+        openPaths: @[shots], windowSize: (1600, 1000), indexCacheDir: some(cache),
+        theme: forceDark, userThemeDir: some(themes), onFrame: onFrame))
+      doAssert code == 0, "run() exit code " & $code
+      doAssert failed.len == 0, failed
+      let saved = squeezed(readFile(config / LayoutFileName))
+      doAssert "(ordernamedown)" in saved, saved
+
+      var again = ""
+      proc onRestart(f: FrameInfo) =
+        inc wait
+        if overdue(f.index, 3000, since):
+          again = "the restart did not show the saved sort"
+          f.stop()
+          return
+        if not f.core.fileList.scanning and f.markOf("files.row shot.sgy").size.x > 0 and
+            wait > 4:
+          let order = f.core.windows.files.order
+          if order.column != fscName or not order.descending:
+            again = "the saved sort did not survive a restart: " & $order.column &
+              (if order.descending: " down" else: "")
+          f.stop()
+      wait = 0
+      since = getMonoTime()
+      let code2 = run(RunOptions(persist: true, configDir: some(config),
+        openPaths: @[shots], windowSize: (1600, 1000), indexCacheDir: some(cache),
+        theme: forceDark, userThemeDir: some(themes), onFrame: onRestart))
+      doAssert code2 == 0, "restart exit code " & $code2
+      doAssert again.len == 0, again
+    echo "tguifilessort: a missing column left the book; a Name click survived a restart"
+
+when isMainModule: main()

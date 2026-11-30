@@ -24,6 +24,7 @@
 ## incomplete. "Follow the latest", at the foot, shows each new file once it
 ## is whole; off, the plot stays on the file the user chose.
 ## The sort order is the window book's (`ckWindows`), not this window's own.
+## A column the table does not show sorts that frame by name and leaves the book.
 
 import std/[algorithm, options, os, strutils, tables, times]
 import imguin/cimgui
@@ -39,8 +40,8 @@ type
     ## The window's own state between frames.
     filter: array[128, char]
     table: FileTable
-    sortTable: string ## the table id the book was last pushed into
-    sortSynced: bool ## that table has been given the book's order once
+    sortTable: string                                   ## the table id the book was last pushed into
+    sortSynced: bool                                    ## that table has been given the book's order once
     chosen: string ## the chosen file last frame: a new one is scrolled into view
     follow: bool
     focus: FocusClicks ## a click on a row acts only in a window that had the focus
@@ -351,9 +352,10 @@ func specsDiverge(specs: ptr ImGuiTableSortSpecs; order: FileOrder): bool =
 proc syncSort(ui: var FileListUi; st: AppState; id: string; colAt: array[FileColumn, int];
     specs: ptr ImGuiTableSortSpecs; commands: var seq[Command]): FileOrder =
   ## The order the rows follow this frame. A click posts `ckWindows`; until
-  ## that lands, and when the book's column is not in the table, the rows
-  ## follow what was asked. The book is pushed into the table once, not
-  ## every frame (a repeat marks the layout dirty).
+  ## that lands, the rows follow what was asked. When the book's column is
+  ## not in the table, this frame sorts by name and the book is left alone.
+  ## The book is pushed into the table once, not every frame (a repeat marks
+  ## the layout dirty).
   let book = st.windows.files.order
   let bookCol = fileColumn(book.column)
   result = FileOrder(column: bookCol, descending: book.descending)
@@ -361,8 +363,7 @@ proc syncSort(ui: var FileListUi; st: AppState; id: string; colAt: array[FileCol
   if ui.sortTable != id:
     ui.sortTable = id
     ui.sortSynced = false
-  if at < 0 and (book.column != fscName or book.descending):
-    commands.add Command(kind: ckWindows, window: widFiles, windowPatch: WindowPatch())
+  if at < 0:
     return FileOrder()
   if specs == nil: return
   let dir = if book.descending: ImGui_SortDirection_Descending else: ImGui_SortDirection_Ascending
@@ -447,7 +448,7 @@ proc drawRows(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: va
   place fcName:
     igTableSetupColumn("Name", (if only: 0 else: ImGui_TableColumnFlags_DefaultSort.cint) or
       (if sweeps: ImGui_TableColumnFlags_WidthFixed.cint
-       else: ImGui_TableColumnFlags_WidthStretch.cint) or
+        else: ImGui_TableColumnFlags_WidthStretch.cint) or
       ImGui_TableColumnFlags_NoHide.cint, (if sweeps: 11 * em else: 2'f32), 0)
   if tree:
     place fcFolder:

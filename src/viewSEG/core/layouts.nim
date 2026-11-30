@@ -38,8 +38,8 @@ const
 type
   Layout* = object
     ## An arrangement of the windows.
-    name*: string  ## what the user called it; "" for none
-    imgui*: string ## the toolkit's own layout text
+    name*: string        ## what the user called it; "" for none
+    imgui*: string       ## the toolkit's own layout text
     windows*: WindowBook ## the Files window's sort order; the default when the file has none
 
   SavedLayout* = object

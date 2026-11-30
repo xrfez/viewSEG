@@ -310,8 +310,8 @@ type
       lock*: FileLock               ## taken: this program writes the project
       owner*: Owner                 ## who holds the lock, when it was not taken
       layout*: string               ## the project's window arrangement; "" for none
-      windows*: WindowBook         ## its window book; the default when the file has none
-      layoutFound*: bool           ## a layout file was read
+      windows*: WindowBook          ## its window book; the default when the file has none
+      layoutFound*: bool            ## a layout file was read
       created*: bool                ## made by New project
       storeThere*: bool             ## `survey.bin` is there, of the size the document says
       fetch*: FetchState            ## the project folder's records copy

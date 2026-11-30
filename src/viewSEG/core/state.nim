@@ -1157,7 +1157,8 @@ type
     refusedRev: int                 ## the revision whose document was too large to save, said once
     changedAt: MonoTime
     userArrangement: string         ## the user's own window arrangement, back when the project closes
-    userWindows: WindowBook         ## the user's window book, back when the project closes
+    userWindows: WindowBook         ## the user's live window book, back when the project closes
+    userKeptWindows: WindowBook     ## the book a save writes, back when the project closes
     userPresets: seq[DisplayPreset] ## the presets in effect before it opened, back when it closes
     userProcessing: Processing      ## the plot's filters in effect before it opened, back when it closes
     userBreakModel: BreakModel      ## the first-break model in effect before it opened, back when it closes
@@ -10057,9 +10058,9 @@ proc leaveProject(state: var AppState; restoreUser: bool) =
     state.arrangement = p.userArrangement
     state.layoutSaved = state.layoutRev # the user's own, as saved
   if restoreUser:
-    if state.windows != p.userWindows or state.keptWindows != p.userWindows:
+    if state.windows != p.userWindows or state.keptWindows != p.userKeptWindows:
       state.windows = p.userWindows
-      state.keptWindows = p.userWindows
+      state.keptWindows = p.userKeptWindows
       inc state.windowsRev
     state.layoutSaved = state.layoutRev
   let (job, jobDir, jobBy) = (p.job, p.jobDir, p.jobBy)
@@ -10564,6 +10565,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
   let wasIn = p.dir.len > 0
   let userArrangement = if wasIn: p.userArrangement else: state.arrangement
   let userWindows = if wasIn: p.userWindows else: state.windows
+  let userKeptWindows = if wasIn: p.userKeptWindows else: state.keptWindows
   let userPresets = if wasIn and p.doc.hasPresets: p.userPresets else: state.settings.displayPresets
   let userProcessing = if wasIn and p.doc.hasProcessing: p.userProcessing
                        else: state.settings.plot.processing
@@ -10587,7 +10589,8 @@ proc takeOpened(state: var AppState; m: sink Msg) =
     else: (0, 0)
   p = ProjectState(dir: dir, doc: move news.doc, lock: news.lock, owner: news.owner,
     folders: move news.folders, originals: move news.originals, by: by,
-    userArrangement: userArrangement, userWindows: userWindows, userPresets: userPresets,
+    userArrangement: userArrangement, userWindows: userWindows,
+    userKeptWindows: userKeptWindows, userPresets: userPresets,
     userProcessing: userProcessing, userBreakModel: userBreakModel, surveyJob: NoJob,
     lookJob: NoJob, originalsJob: NoJob, job: NoJob, revision: p.revision + 1)
   state.dropHeld()
@@ -16802,8 +16805,8 @@ proc applyCommand(state: var AppState; cmd: Command) =
       elif cmd.origin != coWindow:
         state.notKept = true
       if state.project.dir.len > 0 and state.project.readOnly:
-        state.log.add(sevInfo, "layouts", "The Files window's sort order is kept for " &
-          "this session: the project is read-only.")
+        state.log.add(sevInfo, "layouts", "Window settings are kept for this " &
+          "session: the project is read-only.")
   of ckAgentLevel:
     if not keeps(cmd.origin):
       state.ignore(cmd, "The user does this in the window.")

@@ -657,6 +657,10 @@ proc main*() =
         StationKey(line: 1001, point: 101, index: 1), 12, rkFilter, 1772323230.0)
       doAssert st.project.doc.traceRules.inForce(StationKey(line: 1001, point: 101, index: 1), 12,
         rkFilter, 1772323230.0).get.filter.place == fpInstead
+      st.agent(%*{"kind": "window settings", "window": "files", "windowPatch": {"order":
+        {"column": "size", "descending": true}}})
+      doAssert st.windows.files.order.column == fscSize and st.windows.files.order.descending,
+        "window settings did not change the Files sort"
       doAssert given == Offered, "not given: " & $(Offered - given)
       let session = flat(st.settings)
       let kept = flat(st.keptSettings)
@@ -772,9 +776,11 @@ proc main*() =
       st.apply Command(kind: ckSettings, settings: s)
       doAssert st.keptSettings.recentFiles.len == 0 and st.keptSettings.recentFolders.len == 0
       # the windows' arrangement: an agent's is not saved, the user's is
+      # (a Files sort kept earlier may already have written the layout file)
       st.apply Command(origin: coAgent, kind: ckLayout, arrangement: "[Window][Agent]")
       st.flushFiles()
-      doAssert not fileExists(dir / LayoutFileName), "an agent's arrangement was saved"
+      if fileExists(dir / LayoutFileName):
+        doAssert "Agent" notin readFile(dir / LayoutFileName), "an agent's arrangement was saved"
       st.apply Command(kind: ckLayout, arrangement: "[Window][Mine]")
       st.flushFiles()
       let layout = readFile(dir / LayoutFileName)

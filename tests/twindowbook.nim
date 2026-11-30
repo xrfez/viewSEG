@@ -9,11 +9,14 @@
 ## not the user's sort; closing brings the user's back and does not rewrite
 ## the user's file. The start path is `loadLayoutFile` then `takeWindows`.
 ##
-## No window is drawn here: the Files window's click is not covered.
+## No window is drawn here: the Files window's click is `tests/tguifilessort.nim`.
 ##
 ## Seen to fail: with `layoutDocument` not writing `(windows ...)`, a saved
 ## layout had no window book; with the cap not applied, a 70 KiB node was
-## kept; with an agent's look writing `keptWindows`, the user's file changed.
+## kept; with an agent's look writing `keptWindows`, the user's file changed;
+## with a project close copying the live book into the kept one, "the kept
+## book became a copy of the live one" and the user's file held
+## `(ordermodified)`.
 
 import std/[os, sequtils, strutils]
 import viewSEG/core/[layouts, project, state]
@@ -150,6 +153,33 @@ proc main*() =
     doAssert settle(again, again.inProject), "the project did not reopen"
     doAssert again.windows == book(fscModified), "the project's sort did not come back"
     again.shutdown()
+
+  block agentSortSurvivesClose:
+    let cfg = tmp / "kept"
+    let field = tmp / "field3"
+    let job = tmp / "Kept"
+    createDir(field)
+    var st = start(cfg)
+    setOrder(st, fscSize, true)
+    st.flushFiles()
+    let userFile = readFile(cfg / LayoutFileName)
+    doAssert "(ordersizedown)" in squeezed(userFile), userFile
+    st.agentLevel = alChange
+    setOrder(st, fscModified, origin = coAgent)
+    doAssert st.windows == book(fscModified)
+    doAssert st.keptWindows == book(fscSize, true), "change wrote what a save keeps"
+    st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
+    doAssert settle(st, st.inProject), "the project did not open"
+    st.apply Command(kind: ckCloseProject)
+    doAssert settle(st, not st.inProject), "the project did not close"
+    doAssert st.windows == book(fscModified), "the live book was not restored as itself"
+    doAssert st.keptWindows == book(fscSize, true), "the kept book became a copy of the live one"
+    st.apply Command(kind: ckLayout, arrangement: "[Window][moved]\n")
+    st.flushFiles()
+    let after = squeezed(readFile(cfg / LayoutFileName))
+    doAssert "(ordersizedown)" in after, after
+    doAssert "ordermodified" notin after, after
+    st.shutdown()
 
   block readOnly:
     let cfg = tmp / "first"
