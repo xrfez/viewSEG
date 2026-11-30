@@ -821,6 +821,24 @@ proc open*(path: string; appId: int32; migrations: openArray[string];
         "and a read-only open needs to create its side files (-wal, -shm) there")
     raise storeError(e.code, "open " & path & ": " & e.msg)
 
+# ------------------------------------------------------- a file's first bytes ---
+
+const HeaderLen* = 100 ## the bytes of a database file's header
+
+proc readHeader*(path: string; head: var array[HeaderLen, byte]): int =
+  ## Reads up to `HeaderLen` bytes from the start of the file `path` with a descriptor of
+  ## its own, and gives how many it got; raises `IOError` when it cannot be opened or read.
+  ## For a file that no connection of ours has open (a copy fetched from elsewhere): it is
+  ## how a caller learns, before SQLite sees the file, that it must not be opened at all
+  ## (SQLite writes side files beside a file in the write-ahead mode, even to read it).
+  var f: File
+  if not system.open(f, path, fmRead):
+    raise newException(IOError, "cannot open " & path)
+  try:
+    result = f.readBuffer(addr head[0], head.len)
+  finally:
+    f.close()
+
 # ----------------------------------------------------------- care of a file ---
 
 proc dataVersion*(db: Database): int64 =
