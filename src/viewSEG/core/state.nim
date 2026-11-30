@@ -126,7 +126,8 @@ import analysis, analysisreader, breaknorm, closer, compare, comparejobs, compon
       threads,
       tiles, traceids, tracerules,
       vendorfieldjobs,
-  traceorder, treatas, vendorfieldlist, vendorjobs, vendormaps, vibprofile, watch, zoom
+  traceorder, treatas, underlays, underlaystate, underlaywork, vendorfieldlist, vendorjobs,
+  vendormaps, vibprofile, watch, zoom
 import records/[queries, schema, storeprotocol, storethread]
 
 export analysis, compare, edits, filelist, filememory, firstbreaks, identity, inbox, jobs, join,
@@ -134,7 +135,8 @@ export analysis, compare, edits, filelist, filememory, firstbreaks, identity, in
     layouts, log,
   mapstate, panels, persist, pick, project, outputnames, recordqc, references, selection, session,
     settings,
-  shots, spectra, spread, survey, threads, tiles, traceids, vendorfieldlist, vendormaps, zoom
+  shots, spectra, spread, survey, threads, tiles, traceids, underlays, underlaystate,
+  vendorfieldlist, vendormaps, zoom
 export CutOptions, CutOrder, CutStandard, initCutOptions
 export InspectPart, ChosenBy, Chosen, Inspection, MaxInspected, MaxInspectedValues, MaxTableRows
 export tracetable
@@ -423,6 +425,11 @@ type
     ckExportShotSps = "export SPS"
       ## write the shots of a loaded shot log, with its edits, as an SPS file of source points,
       ## on a job; an existing file is never replaced
+    ckUnderlay = "underlay"
+      ## a picture under the map (a GeoTIFF): add, remove, show or hide, set its opacity, move
+      ## it up or down, choose or clear its coordinate system. A picture is named by the
+      ## absolute path it was added with. An agent's picture is for the session: it is not
+      ## written into the project
 
   Command* = object
     ## A user intent: the only way the UI changes the state.
@@ -850,6 +857,18 @@ type
       cutOptions*: CutOptions
         ## the record's length and start, the alignment, the format, the order of its traces
       cutDest*: string ## the file to write: a new name, in a folder that exists
+    of ckUnderlay:
+      underlayDo*: UnderlayActionKind
+        ## ckUnderlay: what to do: add, remove, show, opacity, moveUp, moveDown, system or
+        ## clearSystem
+      underlayFile*: string
+        ## ckUnderlay: the picture: for add, the absolute path of its file; for the others, the
+        ## absolute path it was added with
+      underlayCode*: string
+        ## ckUnderlay, add and system: the coordinate system's code ("EPSG:32614") the
+        ## picture is in; "" for add takes the system the file states
+      underlayShown*: bool ## ckUnderlay, show: whether the picture is shown
+      underlayOpacity*: float64 ## ckUnderlay, opacity: 0 (clear) to 1 (solid)
     of ckExportShotSps:
       spsLog*: int ## the loaded shot log to write (its index)
       spsOptions*: ShotSpsOptions ## the revision, defaults, point code and time
@@ -1532,6 +1551,9 @@ type
       ## the look-up whose answer the project's (or the run's) system takes; another is stale
     crsFileAsks: Table[string, int]
       ## per survey file, the look-up whose answer its choice takes
+    underlays: seq[UnderlayRow]
+      ## the pictures under the map, the top one first (`ckUnderlay`)
+    underlayNext: int ## the number the next picture gets
     crsChoices: ImportCrs
       ## the systems the user chose by hand for survey files in the import's window
     unitChoices: ImportUnits
@@ -3550,6 +3572,16 @@ func heads*(state: AppState): lent seq[SurveyHead] {.inline.} =
   ## What survey files' headers say of their unit (`ckSurveyUnits`); `done`
   ## false while a file's job runs.
   state.heads
+
+func underlays*(state: AppState): lent seq[UnderlayRow] {.inline.} =
+  ## The pictures under the map, the top one first, with how each opened.
+  state.underlays
+
+func keptUnderlays*(state: AppState): seq[UnderlayEntry] =
+  ## What a project keeps of the pictures: the user's own, as they were last set in a window;
+  ## an agent's pictures, which are for the session, are left out.
+  for r in state.underlays:
+    if not r.sessionOnly: result.add r.kept
 
 func joinReport*(state: AppState): lent JoinReport {.inline.} =
   ## How the last join ended (its `serial` goes up with each).
@@ -10715,6 +10747,110 @@ proc refuseCrs(state: var AppState; code, why: string) =
   state.log.add(sevWarning, "project", "The coordinate system \"" & code.shownCode &
     "\" was not set: " & why & ".")
 
+# --------------------------------------------------- pictures under the map --
+
+proc startUnderlay(state: var AppState; i: int) =
+  ## Starts the job that opens row `i`, in the map's system; an open still under way for it
+  ## is stopped (its answer would be stale).
+  template r: untyped = state.underlays[i]
+  if r.job != NoJob: discard state.jobs.cancel(r.job)
+  let chosen = if r.entry.crs.isSome: some(r.entry.crs.get.def) else: none(CrsDef)
+  r.status = usOpening
+  r.sentence = ""
+  r.job = state.jobs.submit(JobSpec(title: "Read " & r.entry.key.extractFilename,
+    lane: jlInteractive, reads: @[r.entry.key]), underlayOpenWork(r.id, r.entry.key,
+    state.mapCrs.get(CrsDef()), chosen, state.inbox.poster))
+
+proc reopenUnderlays(state: var AppState) =
+  ## The map's system changed: every picture is placed again.
+  for i in 0 ..< state.underlays.len: state.startUnderlay(i)
+
+proc agentMayChange(a: UnderlayActionKind): bool =
+  ## What an agent may do to a picture the user added: show or hide it, set its opacity.
+  a in {uaShow, uaOpacity}
+
+proc underlayCommand(state: var AppState; cmd: Command) =
+  ## `ckUnderlay`: the list of pictures changed by `apply` (which says in a sentence why it
+  ## cannot), then the pictures that need it opened on a job. An agent's change is for the
+  ## session: its picture is not kept (`sessionOnly`), and its show or opacity on the user's
+  ## picture leaves what is kept as it was. An agent may not remove, move or choose the system
+  ## of a picture the user added.
+  let fromAgent = not cmd.origin.keeps
+  let key = cmd.underlayFile
+  let at = state.underlays.find(key)
+  var a = UnderlayAction(kind: cmd.underlayDo)
+  var why = ""
+  case cmd.underlayDo
+  of uaAdd:
+    if key.len == 0 or not key.isAbsolute: why = "a picture is named by its absolute path"
+    else: a.entry = initUnderlayEntry("", key)
+    if why.len == 0 and cmd.underlayCode.strip.len > 0:
+      why = crsCodeProblem(cmd.underlayCode)
+      if why.len == 0:
+        a.entry.crs = some(SourceCrs(def: CrsDef(code: normalCode(cmd.underlayCode)),
+          origin: coUser))
+  of uaRemove, uaMoveUp, uaMoveDown, uaClearSystem: a.file = key
+  of uaShow:
+    a.showFile = key
+    a.shown = cmd.underlayShown
+  of uaOpacity:
+    a.opacityFile = key
+    a.opacity = cmd.underlayOpacity
+  of uaSystem:
+    a.systemFile = key
+    why = crsCodeProblem(cmd.underlayCode)
+    if why.len == 0: a.def = CrsDef(code: normalCode(cmd.underlayCode))
+  if why.len == 0 and fromAgent and at >= 0 and not state.underlays[at].sessionOnly and
+      not cmd.underlayDo.agentMayChange:
+    why = key & " was added by the user: an agent can only show or hide it and set its opacity"
+  if why.len == 0:
+    var list: seq[UnderlayEntry] = @[]
+    for r in state.underlays: list.add r.entry
+    why = list.apply(a)
+    if why.len == 0:
+      for r in state.underlays: # a picture taken away stops its open
+        if r.job != NoJob and list.find(r.entry.key) < 0: discard state.jobs.cancel(r.job)
+      var rows: seq[UnderlayRow] = @[]
+      for e in list:
+        let old = state.underlays.find(e.key)
+        if old >= 0:
+          var r = move state.underlays[old]
+          r.entry = e
+          if not fromAgent: r.kept = e
+          rows.add move(r)
+        else:
+          inc state.underlayNext
+          rows.add UnderlayRow(id: state.underlayNext, entry: e, kept: e,
+            sessionOnly: fromAgent)
+      state.underlays = move rows
+      if cmd.underlayDo in {uaAdd, uaSystem, uaClearSystem}:
+        state.startUnderlay(state.underlays.find(if cmd.underlayDo == uaAdd: a.entry.key else: key))
+  if why.len > 0: state.ignore(cmd, why)
+
+proc takeUnderlay(state: var AppState; m: Msg) =
+  ## What the open job of a picture found. An answer from an open that was replaced, or for a
+  ## picture taken away, is dropped.
+  let id = if m.kind == mkUnderlayOpened: m.underlayId else: m.failedId
+  var i = -1
+  for k, r in state.underlays:
+    if r.id == id: i = k
+  if i >= 0 and state.underlays[i].job == m.job:
+    template r: untyped = state.underlays[i]
+    r.job = NoJob
+    if m.kind == mkUnderlayFailed:
+      r.info = m.failedInfo
+      r.status = if m.underlayMissing: usMissing else: usRefused
+      r.sentence = m.failedInfo.problem
+    else:
+      r.info = m.underlayInfo
+      r.placement = m.underlayPlace
+      if m.underlayPlace.kind == pkRefused:
+        r.status = usRefused
+        r.sentence = m.underlayPlace.problem
+      else:
+        r.status = usShown
+        r.sentence = ""
+
 proc projectCrs(state: var AppState; cmd: Command) =
   ## `ckProjectCrs`: the project's coordinate system (the run's, with no project open) set
   ## from a code (looked up on a job: `crsCheckWork`, taken in by `takeCrs`), or taken away.
@@ -10743,6 +10879,7 @@ proc projectCrs(state: var AppState; cmd: Command) =
         state.projectChanged()
       state.log.add(sevInfo, "project", (if state.inProject: "The project's coordinate system"
         else: "The coordinate system for this run") & " is taken away.")
+      state.reopenUnderlays()
 
 proc chooseCrs(state: var AppState; cmd: Command) =
   ## `ckChooseCrs`: a survey file's system chosen from a code (looked up on a job), or taken
@@ -10807,6 +10944,7 @@ proc takeCrs(state: var AppState; m: Msg) =
       else: "The coordinate system for this run") & " is now " & words &
       (if unit != suNotGiven: ", in " & $unit else: "") &
       (if state.inProject: "." else: " (no project is open: for this run only)."))
+    state.reopenUnderlays()
 
 # ------------------------------------------------------- the map's work --
 # What the map shows besides the survey's layers, each made on a job that
@@ -15828,6 +15966,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
     state.adoptLeap(shipped, resetSentence(shipped.checkedTo))
   of ckCutGather: state.cutGatherCmd(cmd)
   of ckExportShotSps: state.exportShotSpsCmd(cmd)
+  of ckUnderlay: state.underlayCommand(cmd)
 
 proc takeLayout(state: var AppState; m: Msg) =
   ## A layout the disk thread read: shown, and with `rpImportLayout` kept
@@ -15971,6 +16110,7 @@ proc drainInbox*(state: var AppState): bool =
         else:
           state.catalog = CrsCatalog(status: catReady, rows: move m.catalogRows)
     of mkCrsChecked: state.takeCrs(m)
+    of mkUnderlayOpened, mkUnderlayFailed: state.takeUnderlay(m)
     of mkProject: state.takeProject(move m)
     of mkVendor: state.takeVendor(move m)
     of mkTreated: state.takeTreated(move m)

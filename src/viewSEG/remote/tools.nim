@@ -755,6 +755,16 @@ proc mapJson(state: AppState; limit: int): JsonNode =
           "group": $l.groupOf, "mapLayer": toJson(key), "points": l.points[role].len,
           "shown": m.shown(key), "drawn": m.drawn(hiddenGroups, l, role)}
   result["layers"] = layers
+  var underlays = newJArray()
+  for r in state.underlays:
+    underlays.add %*{"path": r.entry.key, "name": if r.entry.name.len > 0: r.entry.name
+      else: r.entry.key.extractFilename, "shown": r.entry.shown, "opacity": r.entry.opacity,
+      "status": $r.status, "sentence": r.sentence, "sessionOnly": r.sessionOnly,
+      "system": (if r.entry.crs.isSome: r.entry.crs.get.def.code else: ""),
+      "systemFrom": (if r.entry.crs.isSome: $r.entry.crs.get.origin else: ""),
+      "placement": (if r.status == usShown: $r.placement.kind else: ""),
+      "width": r.info.width, "height": r.info.height, "levels": r.info.levels.len}
+  result["underlays"] = underlays
   var options = newJArray()
   for o in state.filterDocs & state.layerDocs: options.add optionJson(o)
   result["options"] = options

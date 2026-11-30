@@ -58,7 +58,9 @@ const
     ckCopyReference,
     ckViewReference, ckCloseRefView, ckSetCompare, ckClearCompare, ckSwapCompare,
     ckCompareDisplay, ckCompareWindow, ckSubfolders, ckCorrelate, ckTreatAs,
-    ckFileAuxMark, ckProjectAuxMark, ckStationMove, ckTraceRule, ckSensor, ckOwnPosition, ckReceiverGather}
+    ckFileAuxMark, ckProjectAuxMark, ckStationMove, ckTraceRule, ckSensor, ckOwnPosition,
+    ckReceiverGather,
+    ckUnderlay}
     ## what the `command` tool carries out: named one by one, so that a kind
     ## added to `Command` (an export, editing headers in place) is refused
     ## until it is put here, or among those refused, on purpose. The survey
@@ -92,7 +94,9 @@ const
     ## traces out;
     ## a sensor (`ckSensor`) is kept in the same way and only changes the readout;
     ## `ckOwnPosition` only reads. A receiver gather (`ckReceiverGather`) is made in memory
-    ## from the listed files, read-only, and writes nothing. A file opened
+    ## from the listed files, read-only, and writes nothing. An underlay (`ckUnderlay`) an
+    ## agent adds is for the session: it is not written into the project, and an agent changes
+    ## only the show and the opacity of one the user added. A file opened
     ## again with other options (`ckReopen`) is read as before, read-only, for
     ## the session; a folder for a demultiplexed copy, which would be written
     ## there, is refused. A reference (listed, stored, generated, a pilot rule stored or

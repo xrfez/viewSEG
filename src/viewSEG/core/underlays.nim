@@ -33,7 +33,14 @@ type
     later*: seq[NifNode] ## children of its `(underlay)` this version does not know
 
   UnderlayActionKind* = enum
-    uaAdd, uaRemove, uaShow, uaOpacity, uaMoveUp, uaMoveDown, uaSystem, uaClearSystem
+    uaAdd = "add"
+    uaRemove = "remove"
+    uaShow = "show"
+    uaOpacity = "opacity"
+    uaMoveUp = "moveUp"
+    uaMoveDown = "moveDown"
+    uaSystem = "system"
+    uaClearSystem = "clearSystem"
 
   UnderlayAction* = object
     ## A change to the list. All but `uaAdd` name the picture by `file`: its absolute path

@@ -13,7 +13,8 @@ import std/[locks, times]
 import parseSEG
 import analysis, compare, crsdef, crsrows, edits, filelist, filememory, firstbreaks, geometryqc,
   identity, join, jobs, layouts, log, mapkinds, nif, noisearea, panels, project, references,
-  session, shotfiles, sigtypes, spectra, stationmoves, survey, tiles, vendorfieldlist, vendormaps
+  session, shotfiles, sigtypes, spectra, stationmoves, survey, tiles, underlayjobs, underlayplace,
+  vendorfieldlist, vendormaps
 import records/[queries, storeprotocol]
 
 type
@@ -80,6 +81,8 @@ type
     mkSpectrum ## a spectrum window's spectrum, from the spectrum reader
     mkAnalysis ## an analysis window's numbers, from the analysis reader (New plot)
     mkSurveyHead ## what a survey file's headers say of its unit, for the import's window
+    mkUnderlayOpened ## a picture under the map opened and placed (`core/underlaywork`)
+    mkUnderlayFailed ## a picture under the map that cannot be used, and why
     mkCrsCatalog ## the coordinate systems the library lists, or why it cannot
     mkCrsChecked ## a coordinate system the library looked up, to be set, or why it cannot be
     mkProject ## what a project's job found (`core/projectjobs`)
@@ -386,6 +389,14 @@ type
       analysis*: AnalysisResult ## moved, never shared
     of mkSurveyHead:
       surveyHead*: SurveyHead
+    of mkUnderlayOpened:
+      underlayId*: int ## the picture's number in the state
+      underlayInfo*: UnderlayInfo ## what the file is
+      underlayPlace*: Placement ## where it lies in the map's system
+    of mkUnderlayFailed:
+      failedId*: int ## the picture's number in the state
+      failedInfo*: UnderlayInfo ## what was learnt before it failed; `problem` says why
+      underlayMissing*: bool ## the file is not there
     of mkCrsCatalog:
       catalogRows*: seq[CrsRow] ## moved, never shared
       catalogProblem*: string ## why there are none; "" when they were read
