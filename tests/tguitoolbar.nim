@@ -10,7 +10,9 @@
 ##
 ## Seen to fail: with the Redo button drawn before Undo, "the toolbar reads
 ## @[..., "Redo", "Undo", ...]"; with Undo sending nothing, "Undo did not
-## take the edit back"; with Close file sending nothing, "Close file did not happen".
+## take the edit back"; with Close file sending nothing, "Close file did not happen";
+## with the kill sent while the file is still being checked, the edit is ignored
+## once ("its edits wait") and "a trace killed did not happen".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -53,6 +55,9 @@ proc run(fx: Fixtures; choice: ThemeChoice; file: string) =
     steps.add Step(name: name, act: act, done: done)
   proc noop(f: FrameInfo) = discard
   proc edits(f: FrameInfo): FileEdits = f.core.editsOf(f.core.findPanel(MainPanel))
+  proc editsReady(f: FrameInfo): bool =
+    let i = f.core.shownFile(f.core.findPanel(MainPanel))
+    result = i >= 0 and not f.core.editsChecking(f.core.sessions[i].path)
   proc buttons(f: FrameInfo): seq[string] =
     for n in f.markNames("tool."):
       let name = n["tool.".len .. ^1]
@@ -71,7 +76,9 @@ proc run(fx: Fixtures; choice: ThemeChoice; file: string) =
     doAssert f.edits.undoText.len == 0 and f.edits.redoText.len == 0
     f.click(f.markOf("tool.Undo").centre), proc (f: FrameInfo): bool =
     f.edits.undoText.len == 0 and f.edits.redoText.len == 0)
+  step("the file checked", noop, editsReady)
   step("a trace killed", proc (f: FrameInfo) =
+    doAssert f.editsReady, "killed a trace while its edits wait"
     f.apply(Command(kind: ckEdit, panel: MainPanel, edit: teKilled, edited: @[0], on: true)),
     proc (f: FrameInfo): bool = f.edits.undoText.len > 0 and wait > 4)
   step("Undo", proc (f: FrameInfo) = f.click(f.markOf("tool.Undo").centre),
