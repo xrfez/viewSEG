@@ -31,7 +31,9 @@
 ## as the base (rows 8 and 9); that is safe only because the write-back compares the stamp of
 ## the file it is about to replace. A working copy whose `changeSeq` is below its `writtenSeq`
 ## is inconsistent bookkeeping and counts as ahead: it is set aside where the folder copy
-## differs, and written back where the folder copy is its base.
+## differs. Where the folder copy is its own base or pending copy, a count that went backwards
+## (below `writtenSeq`, or below `pendingSeq` for the pending copy) is never written back: the
+## working copy is set aside and the folder copy taken (row 17).
 ##
 ## The inputs are classes of what was read, not files: `LocalInfo` holds the
 ## meta of the working copy, `FolderInfo` how the folder copy read and its meta.
@@ -99,9 +101,12 @@ type
     outcome*: OpenOutcome
     row*: int             ## the row of its table (writable table, or read-only table)
     confirmPending*: bool ## the pending copy was written: confirm it first (base = it)
-    offerImport*: bool    ## the set-aside copy is offered for import
+    offerImport*: bool    ## marks a set-aside copy that holds work not in the project, for the
+                          ## caller to record; no import is offered yet
     expectAbsent*: bool   ## the write-back must expect NO file at its target: the folder copy
-                          ## is absent or was renamed aside (otherwise it expects the base's)
+                          ## is absent or was renamed aside (otherwise it expects the base's).
+                          ## It holds until the first write-back is confirmed, across retries,
+                          ## and is dropped then
     severity*: Severity
     words*: string        ## what to say; "" exactly when `severity` is `svNone`
 
@@ -219,6 +224,13 @@ func decideWritable(l: LocalInfo; f: FolderInfo): OpenDecision {.raises: [ValueE
         l.pendingCopyId
     if isBase or isPending:
       # row 10: a pending copy was placed and its answer was lost; then row 8 or 9
+      let backwards =
+        if isPending: l.changeSeq < l.pendingSeq else: l.changeSeq < l.writtenSeq
+      if backwards:
+        # known-wrong bookkeeping: never written over the folder copy; set aside, folder taken
+        return decision(ooSetAsideTakeFolder, 17, svWarning,
+          "The records on this computer did not match their own bookkeeping and are kept at " &
+          l.localAside & ". The project folder's records are in use.")
       let stillAhead = if isPending: l.changeSeq != l.pendingSeq else: l.ahead
       if stillAhead:
         return decision(ooUseLocalWriteBack, 9, svInfo,
@@ -233,14 +245,14 @@ func decideWritable(l: LocalInfo; f: FolderInfo): OpenDecision {.raises: [ValueE
         l.localAside & ".", offerImport = true)
     let written = f.writtenPhrase
     if f.generation > l.baseGeneration:
-      return decision(ooSetAsideTakeFolder, 11, svInfo,
-        "Newer records were taken from the project folder" &
+      return decision(ooSetAsideTakeFolder, 11, svWarning,
+        "The project folder's records were taken" &
         (if written.len > 0: ", " & written else: "") &
         ". The records on this computer were set aside at " & l.localAside & ".")
     return decision(ooSetAsideTakeFolder, 12, svWarning,
       "The records file in the project folder is older than the one this computer last " &
       "wrote, or was replaced by another copy of the project. The folder's records were " &
-      "taken, and this computer's records since the restore are kept at " & l.localAside & ".")
+      "taken, and this computer's records are kept at " & l.localAside & ".")
 
 func decideReadOnly(l: LocalInfo; f: FolderInfo): OpenDecision =
   ## A project this program may not write: no write-back, no setting aside, no

@@ -34,7 +34,8 @@
 ## with row 7's words "were written", "row 7"; with the pending match needing a base, "row 10
 ## then 8, no base"; with an aside saying "it was then overwritten", "no false words"; with row 13
 ## only where the generation is within 100 of the base's, "row 13, generation 1005"; with row
-## 13's words promising an import, "row 13 promises no import".
+## 13's words promising an import, "row 13 promises no import"; with backwards counts treated
+## as plain ahead on the base row, "changeSeq below writtenSeq, the base".
 
 import std/[sets, strutils]
 import viewSEG/core/records/traveldecide
@@ -167,10 +168,12 @@ proc main*() =
     # 11, 12, 13: another line: this computer's records are always set aside first
     for gen in [6'i64, 7, 1005]:
       let r11 = decideOpen(local(), readable(Other, gen), true)
-      check(r11, ooSetAsideTakeFolder, 11, svInfo, "row 11, generation " & $gen)
+      check(r11, ooSetAsideTakeFolder, 11, svWarning, "row 11, generation " & $gen)
       r11.says("host user", "row 11")
       r11.says("09:00", "row 11")
       r11.says(Aside, "row 11")
+      r11.says("The project folder's records were taken", "row 11")
+      doAssert "Newer records" notin r11.words
     var unstamped = readable(Other, 6)
     unstamped.writtenBy = ""
     unstamped.writtenAtText = ""
@@ -182,7 +185,8 @@ proc main*() =
     check(r12, ooSetAsideTakeFolder, 12, svWarning, "row 12, generation at the base's")
     r12.says(Aside, "row 12")
     r12.says("this computer's records", "row 12")
-    r12.says("since the restore", "row 12")
+    r12.says("this computer's records are kept at", "row 12")
+    doAssert "since the restore" notin r12.words
     doAssert "earlier records" notin r12.words
     check(decideOpen(local(), readable(Other, 2), true), ooSetAsideTakeFolder,
         12, svWarning,
@@ -201,7 +205,7 @@ proc main*() =
       changeSeq: 2, writtenSeq: 2, baseCopyId: "c2", baseGeneration: 2, asidePath: Aside),
       FolderInfo(kind: fkReadable, projectId: Pid, copyId: "c4", generation: 3,
         asidePath: FolderAside), true)
-    check(afterB, ooSetAsideTakeFolder, 11, svInfo, "the history")
+    check(afterB, ooSetAsideTakeFolder, 11, svWarning, "the history")
     var aside = 0
     if afterB.outcome == ooSetAsideTakeFolder:
       aside = aEdits
@@ -212,19 +216,22 @@ proc main*() =
     doAssert decideOpen(local(), ofKind(fkUnusable), true).expectAbsent
     doAssert not decideOpen(none(), ofKind(fkUnusable), true).expectAbsent
     doAssert not decideOpen(local(), ofKind(fkReadFailed), true).expectAbsent
-    # bookkeeping that went backwards counts as ahead
+    # bookkeeping that went backwards counts as ahead, except over its own base or pending copy
     var backwards = local()
     backwards.changeSeq = 8
     check(decideOpen(backwards, readable(Other, 1005), true), ooSetAsideTakeFolder, 13,
       svWarning, "changeSeq below writtenSeq, another line", offer = true)
-    check(decideOpen(backwards, readable(Base, 5), true), ooUseLocalWriteBack, 9, svInfo,
-      "changeSeq below writtenSeq, the base")
+    let r17 = decideOpen(backwards, readable(Base, 5), true)
+    check(r17, ooSetAsideTakeFolder, 17, svWarning, "changeSeq below writtenSeq, the base")
+    r17.says(Aside, "row 17")
+    r17.says("did not match their own bookkeeping", "row 17")
+    r17.says("folder's records are in use", "row 17")
     check(decideOpen(backwards, ofKind(fkNone), true), ooUseLocalWriteBack, 7, svInfo,
       "changeSeq below writtenSeq, no folder copy")
     var pendBack = local(pending = true)
     pendBack.changeSeq = 9 # below the pending copy's count
-    check(decideOpen(pendBack, readable(Pending, 6), true), ooUseLocalWriteBack, 9, svInfo,
-      "changeSeq below pendingSeq", confirm = true)
+    check(decideOpen(pendBack, readable(Pending, 6), true), ooSetAsideTakeFolder, 17,
+      svWarning, "changeSeq below pendingSeq")
     # a path that is needed and empty is a misuse
     var noAside = local()
     noAside.asidePath = ""
