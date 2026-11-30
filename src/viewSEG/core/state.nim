@@ -14357,11 +14357,6 @@ proc projectAuxMark(state: var AppState; cmd: Command) =
   for s in state.sessions:
     if not s.derived: state.askCorrelateAgain(s.diskPath)
 
-const
-  MinHeaderMoveMetres* = 1.0
-    ## a trace's own header position is offered as a station move when it is farther than
-    ## this from the position in force
-
 func stationMoveUnit*(state: AppState): SurveyUnit =
   ## The unit the station moves are written in: the project's survey's when it is a length;
   ## not given otherwise.
@@ -14375,10 +14370,11 @@ func moveDistanceWords*(state: AppState; d: float64): string =
   else: formatFloat(d, ffDecimal, 1) & " units"
 
 func headerMoveOffered*(state: AppState; d: float64): bool =
-  ## Whether a header position `d` survey units from the one in force is far enough
-  ## (`MinHeaderMoveMetres`) to be offered as a station move.
+  ## Whether a header position `d` survey units from the one in force is offered as a station
+  ## move: any move above zero, of any size. A position equal to the one in force has nothing
+  ## to record.
   let m = state.stationMoveUnit.metresPerUnit
-  d == d and d * (if m == m: m else: 1.0) > MinHeaderMoveMetres
+  d == d and d * (if m == m: m else: 1.0) > 0
 
 func stationWords*(k: StationKey): string =
   ## "12/1007", or "12/1007 index 2" for a station with an index above 1.

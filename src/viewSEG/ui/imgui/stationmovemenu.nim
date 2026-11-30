@@ -1,5 +1,5 @@
 ## The plot menu's choices for a receiver station that clearly moved: put it at the position
-## the trace's own headers give (offered when that is more than a metre from the position in
+## the trace's own headers give (offered when that differs from the position in
 ## force), put it at a position typed in a small dialog (from this trace's time on, or for
 ## every trace), and take its moves away. A click sends `ckStationMove`; the header position
 ## is read off the UI thread by `ckOwnPosition`, sent when the menu opens. A move is kept in
@@ -127,7 +127,7 @@ proc drawStationMoveGroup*(ui: var StationMoveUi; st: AppState; under: int;
         elif units.len > 0: "Not offered: " & units & "."
         elif own.isNone: ownPositionTip(ownState.kind, ownState.why, word)
         else: "This trace's header agrees with the position in force for " & word &
-          " (within 1 m).")
+          " (the same position).")
     if igMenuItem_Bool(TypedItem, nil, byTyped, true): askDialog()
     marks.mark("plot.menu.stamove.dialog")
     tip("Say where " & word & " sits: every trace of it, or from this trace's time on")

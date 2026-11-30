@@ -9,7 +9,8 @@
 ## read"; with a not-read header posted as a NaN position, the "was not read" tip said "no
 ## position";  with `askOwnPosition` not remembering a "no position" answer, the second ask of
 ## a (0, 0) header started a second read; with `movesAppliedTo` listing every index's move, the
-## "any index" move was returned for a station with a move of its own.
+## "any index" move was returned for a station with a move of its own; with `headerMoveOffered`
+## still refusing moves under 1 m, "a move of half a metre is not offered".
 
 import std/[math, options, os, sequtils, strutils, unicode]
 import parseSEG
@@ -181,6 +182,13 @@ proc main*() =
     st.apply moveCmd(101, 5, 5, fromTime = some(1.7e9))
     st.apply moveCmd(101, 6, 6)
     doAssert st.said("A move of this station from a time on is kept")
+    st.shutdown()
+
+  block headerMoveAnySize:
+    # a header position half a metre off is offered; the same position is not
+    var st = initAppState()
+    doAssert st.headerMoveOffered(0.5), "a move of half a metre is not offered"
+    doAssert not st.headerMoveOffered(0), "a move of nothing is offered"
     st.shutdown()
 
   block carriedIntoNewProject:

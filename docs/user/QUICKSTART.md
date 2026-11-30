@@ -1222,10 +1222,10 @@ from a time on.
     choices. The row carries a tick while the station has a move, and the choice that made
     it is ticked inside.
   - *To the position in this trace's headers* is offered when the position
-    the trace's own header gives (read from the file on disk, not the survey's) is more than
-    1 m from the position in force; the item ends with the distance, for example "41.8 m
-    from the survey's position". When the two agree, or the header gives no position, the
-    item is dim and its tooltip says why.
+    the trace's own header gives (read from the file on disk, not the survey's) differs from
+    the position in force, by any distance; the item ends with the distance, for example
+    "41.8 m from the survey's position". When the two agree, or the header gives no position,
+    the item is dim and its tooltip says why.
     It is dim, with the reason in its tooltip, when the file's positions are in another unit
     than the survey's (type the position instead). An elevation of exactly 0 in the header
     counts as not given. It holds for every trace of the station: a move of the station from
