@@ -269,7 +269,11 @@ task fmt, "Format codebase via nimpretty":
         exec "nimpretty --indent:2 --maxLineLen:100 " & quoteShell(f)
 
 task docs, "Generate HTML documentation":
-  ## Emits HTML documentation into htmldocs directory.
+  ## Emits HTML documentation of the project's own modules into htmldocs directory.
+  ## `--project` follows the imports but documents only modules of this package, not
+  ## those under deps/. No module may import `arraymancer/tensor`: under `nim doc` it
+  ## pulls in the CUDA and OpenCL back ends, which cannot be built here (`import parseSEG`
+  ## gives the CPU tensor API).
   selfExec "doc --project --outdir:htmldocs src/viewSEG.nim"
 
 # ------------------------------------------------------------ dependencies --

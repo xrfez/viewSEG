@@ -28,7 +28,6 @@
 ## dropped silently. A cancel stops the count and leaves nothing.
 
 import std/[algorithm, hashes, math, os, sets, times]
-import arraymancer/tensor
 import parseSEG
 import processSEG/qc/fold
 import processSEG/stack/binning

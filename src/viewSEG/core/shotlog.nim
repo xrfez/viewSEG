@@ -1413,8 +1413,8 @@ proc detectWith(cells: openArray[string]; epochLike: bool): string =
 proc detectTimePattern*(cells: openArray[string]): string =
   ## The pattern of the form of the non-blank cells of one column, or ""
   ## when the cells do not decide one. The form is decided from the cells'
-  ## shapes: a cell of that form whose value is not a time (30 February, hour
-  ## 25) is a problem on its row in `shots`, not a reason to refuse the
+  ## shapes: a cell of that form whose value is not a time (30 February, hour 25)
+  ## is a problem on its row in `shots`, not a reason to refuse the
   ## form. Plain numbers are never proposed: seconds or microseconds may be
   ## on the GPS clock or since 1970, and the number cannot tell (`timePattern`
   ## proposes them under a header that says UTC). Proposed: a date and a

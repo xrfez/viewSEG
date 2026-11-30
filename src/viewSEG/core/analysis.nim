@@ -425,8 +425,8 @@ func isConverterLayout*(codes: openArray[int16]): bool =
 func withCodeRoles*(roles: VibRoles; codes: openArray[int16]; file: string): VibRoles =
   ## `roles` for a window whose traces have the trace identification `codes`
   ## (in the window's order) and are of `file`. A choice made by hand on this
-  ## same file stays. Else, when the traces carry the vibrator reference code
-  ## (21) and at least one of the ground force (20), reaction mass (18) and
+  ## same file stays. Else, when the traces carry the vibrator reference code (21)
+  ## and at least one of the ground force (20), reaction mass (18) and
   ## baseplate (19) codes, each role is the first trace with its code (-1: none
   ## has it), and `source` says so. Otherwise `roles` stand as they were.
   result = roles

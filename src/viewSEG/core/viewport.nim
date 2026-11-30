@@ -285,8 +285,8 @@ func decodeSpan*(r: ReadRequest; traceSamples: int): Slice[int] =
 func decimatePeakInto*(src: openArray[float32]; n: int; dst: var openArray[float32]) =
   ## Each `n` samples of `src` into one of `dst`: the sample of largest
   ## magnitude, with its sign (peaks and troughs stay visible when zoomed
-  ## out). The last bin may be short. Samples that are not finite count as
-  ## 0. `dst` takes `ceil(src.len / n)` values; extra ones are set to 0.
+  ## out). The last bin may be short. Samples that are not finite count as 0.
+  ## `dst` takes `ceil(src.len / n)` values; extra ones are set to 0.
   ## Raises `ValueError` for `n < 1`.
   if n < 1: raise newException(ValueError, "decimation must be at least 1, got " & $n)
   var k = 0

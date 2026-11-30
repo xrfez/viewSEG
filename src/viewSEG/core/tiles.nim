@@ -216,7 +216,7 @@ proc valuesInView*(t: Tile; view: Viewport; most: int; dst: var seq[float32]) =
     row += thin
 
 proc levelOf*(values: openArray[float32]; percentile: float64; ws: var Workspace): Level =
-  ## The RMS, the peak and the `percentile` of |x| of the finite `values`
+  ## The RMS, the peak and the `percentile` of `|x|` of the finite `values`
   ## (processSEG's `traceStats` and `percentileAbs` on them); NaN when there
   ## are none. `ws` grows to what it needs.
   var finite = newSeqOfCap[float32](values.len)

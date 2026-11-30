@@ -81,7 +81,7 @@ func meanOfPhase*(deg: openArray[float64]; mode: PhaseShow): float64 =
     result = if n == 0: NaN else: sum / float64(n)
 
 func meanText*(deg: openArray[float64]; mode: PhaseShow): string =
-  ## "mean 12.3°", "mean |phase| 12.3°"; "" when there is none.
+  ## "mean 12.3°", "mean \|phase\| 12.3°"; "" when there is none.
   let m = meanOfPhase(deg, mode)
   if m.isNaN: return ""
   (if mode == psAbsolute: "mean |phase| " else: "mean ") & formatFloat(m, ffDecimal, 1) & "°"

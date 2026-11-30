@@ -1,5 +1,5 @@
-## A named set of values for the SEG-Y binary file header (bytes 3201 to
-## 3600) of a file the Output window writes: each entry names one field and
+## A named set of values for the SEG-Y binary file header (bytes 3201 to 3600)
+## of a file the Output window writes: each entry names one field and
 ## gives its value as the person typed it (a number). The library's SEG-Y
 ## writers take such values as `binary.<field>` overrides and write them
 ## exactly; nothing else of the header changes.

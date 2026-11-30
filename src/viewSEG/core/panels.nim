@@ -24,7 +24,7 @@
 ## the scale, so it never reads or processes anything again. The reference
 ## (`reference`) is:
 ##
-## - None, AGC, Exponential, Automatic: the clip percentile of |x| of the
+## - None, AGC, Exponential, Automatic: the clip percentile of `|x|` of the
 ##   gather's first tile after a change of gather or processing, so the
 ##   brightness holds while panning;
 ## - Fixed: one amplitude kept with the display settings (`fixedClip`), so
@@ -163,7 +163,7 @@ type
 
   Level* = object
     ## Amplitude statistics of the live traces of some data (processSEG's
-    ## `panelStats`): RMS, largest |x|, and the clip percentile of |x|, of the
+    ## `panelStats`): RMS, largest `|x|`, and the clip percentile of `|x|`, of the
     ## samples as read (before the display gain; the auxiliary traces when
     ## there is no seismic one). The types that scale by the record or the
     ## view use them; Normalized for each trace does not (`reference` is 1).

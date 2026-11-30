@@ -16,7 +16,7 @@
 ## - `SQLITE_OMIT_SHARED_CACHE`: the shared cache is deprecated and not wanted.
 ## - `SQLITE_OMIT_DEPRECATED`: only the supported interfaces are compiled in.
 ## - `SQLITE_DQS=0`: "double quotes" are identifiers only, never a string by accident.
-## - `SQLITE_ENABLE_RTREE`: the R*Tree index, for station coordinates.
+## - `SQLITE_ENABLE_RTREE`: the `R*Tree` index, for station coordinates.
 ## - `SQLITE_LIKE_DOESNT_MATCH_BLOBS`: LIKE and GLOB on a blob are not matches.
 ## - `SQLITE_USE_ALLOCA`: small scratch memory on the stack.
 ## - WAL is part of the library (no option); `-O2` is SQLite's own advice and is

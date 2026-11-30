@@ -82,8 +82,8 @@ func drawnPhase*(wrapped: openArray[float64]; shown: openArray[bool];
     hz: openArray[float64]; picture: PhasePicture): tuple[ys, signed: seq[float64];
     delayMs: float64] =
   ## The phase to draw, and the signed wrapped value at each bin (NaN where
-  ## `shown` is not), for `picture`. Magnitude is the absolute value, 0 to
-  ## 180. Signed is within 180 either side of the drawn bins' circular mean
+  ## `shown` is not), for `picture`. Magnitude is the absolute value, 0 to 180.
+  ## Signed is within 180 either side of the drawn bins' circular mean
   ## (`phaseshow`), with the gaps. Unwrapped has no
   ## jumps along frequency. Delay removed is that line minus its best
   ## straight line over the drawn bins (phase = a + b·f); `delayMs` is the

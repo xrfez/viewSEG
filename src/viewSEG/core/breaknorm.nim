@@ -1,7 +1,7 @@
 ## Normalising each trace on a window around its expected first break, so that a weak
 ## first arrival stays visible when stronger energy follows later on the trace.
 ##
-## The statistic (RMS, peak or a percentile of |x|, as the display's `normStat` says) is
+## The statistic (RMS, peak or a percentile of `|x|`, as the display's `normStat` says) is
 ## taken over `[centre - before, centre + after]` instead of the whole trace, and the trace
 ## is scaled so that statistic is 1, as the plain "each trace" normalisation does for the
 ## whole trace. The window's centre is the *model's* expected first-break time, never the

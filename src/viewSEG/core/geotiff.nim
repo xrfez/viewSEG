@@ -7,6 +7,7 @@
 ## 1. the model transformation tag (16 numbers, last row 0 0 0 1);
 ## 2. the pixel scale (3) with the first of the tiepoints (6 numbers each);
 ## 3. a world file, only when the picture has neither tag.
+##
 ## A raster type of "pixel is point" moves the tags' position half a pixel back, to the
 ## corner. A world file is always taken as the centre of the first pixel.
 ##
@@ -14,6 +15,7 @@
 ## 1. the EPSG code the GeoKeys give (a projected or a geographic one);
 ## 2. the WKT of an "ESRI PE String = " citation (a custom system);
 ## 3. the `.prj` text, only when the GeoKeys state nothing.
+##
 ## Else nothing is stated. A code of 0 or 32767 (user-defined), or past 32766, is "not
 ## stated by code". The code is labelled EPSG only when a key gives it.
 

@@ -1,8 +1,8 @@
 ## Density colour maps: the colours a density plot draws its amplitudes in.
 ##
-## A map is a `Lut` of 256 colours, from the most negative amplitude (entry
-## 0) through zero (entry 128, `lutIndex` of 0) to the most positive (entry
-## 255). The GPU takes it as a 1-D lookup texture (`gpu/plotimage`), and
+## A map is a `Lut` of 256 colours, from the most negative amplitude (entry 0)
+## through zero (entry 128, `lutIndex` of 0) to the most positive (entry 255).
+## The GPU takes it as a 1-D lookup texture (`gpu/plotimage`), and
 ## `core/tiles`' `densityColour` looks it up the same way on the CPU, which
 ## is what the pixel tests compare the GPU with.
 ##
