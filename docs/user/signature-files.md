@@ -64,7 +64,10 @@ Trigger, Controller and Vibrator are shown; the others are in the column chooser
 header). A folder of signature files alone starts sorted by Trigger, so a sweep's `.vib` (which
 began 0.2 to 1.5 s before its trigger) lies just before its `.dat`. The Controller and Vibrator
 drop-downs above the table show one controller's or one vibrator's sweeps; they combine with the
-name filter. **Signature files** (a tick beside Include subfolders, on by default, kept in the
+name filter. A choice kept in the layout stays in its drop-down, showing the number and All,
+even when the folder has no signature file or Signature files is off; the program does not
+clear it. When that choice hides rows, the status line names it ("12 seismic files, 0 shown:
+only controller 4711 (choose All controllers to show the rest)"). **Signature files** (a tick beside Include subfolders, on by default, kept in the
 settings) turns the signature rows away: they are left out of the table, the arrow keys and
 Follow the latest, and the status line counts them ("11 signature files not listed (Signature
 files is off)"); the folder is not scanned again. An explicit open always works.

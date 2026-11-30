@@ -8,7 +8,8 @@
 ## ```
 ## <project>/
 ##   project.nif          the project document (`core/projectnif`)
-##   layout.nif           the windows' arrangement and the Files window's sort order
+##   layout.nif           the windows' arrangement and the Files window's sort, filter,
+##                        controller and vibrator
 ##   files/               what is remembered about each data file (`core/filememory`)
 ##   survey/files/        copies of the survey files imported
 ##   survey/survey.bin    the survey as imported (`core/surveystore`)

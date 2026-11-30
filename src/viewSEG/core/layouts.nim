@@ -15,7 +15,8 @@
 ## The arrangement itself is the GUI toolkit's own text (Dear ImGui's layout
 ## text, in its `.ini` form), carried as a string: `core` stores it and
 ## never reads it. `(windows (files (order ...)))` beside it is the Files
-## window's sort order (`core/windowbook`). Three places hold layouts:
+## window's sort order, filter, controller and vibrator (`core/windowbook`).
+## Three places hold layouts:
 ##
 ## - `<config>/layout.nif`: the arrangement when the program last closed,
 ##   restored at start (`loadLayoutFile`, which moves a damaged file aside as
@@ -38,9 +39,11 @@ const
 type
   Layout* = object
     ## An arrangement of the windows.
-    name*: string        ## what the user called it; "" for none
-    imgui*: string       ## the toolkit's own layout text
-    windows*: WindowBook ## the Files window's sort order; the default when the file has none
+    name*: string  ## what the user called it; "" for none
+    imgui*: string ## the toolkit's own layout text
+    windows*: WindowBook
+      ## the Files window's sort order, filter, controller and vibrator; the default when
+      ## the file has none
 
   SavedLayout* = object
     ## A layout that can be loaded.

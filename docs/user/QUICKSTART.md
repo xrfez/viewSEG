@@ -123,7 +123,9 @@ A vibrator controller's `.dat` and `.vib` signature files are listed with the se
 columns for the sweep (trigger, controller, vibrator and more), drop-downs for one controller or
 vibrator, and a **Signature files** tick beside Include subfolders. Page Down in the Seismic
 window steps from one sweep to the next, and **Open the .vib of this sweep** (and the `.dat`)
-shows the other file of a sweep in the same window: see `signature-files.md`.
+shows the other file of a sweep in the same window: see `signature-files.md`. A controller or
+vibrator choice kept in the layout stays in its drop-down, with All, even when the folder has
+no signature file; the program does not clear it.
 
 The **Files** window, at the left, lists the seismic files (SEG-Y, SEG-D, SEG-2) and the
 survey files (SPS S, R and X, P1) of a folder with their type, size and date; other files

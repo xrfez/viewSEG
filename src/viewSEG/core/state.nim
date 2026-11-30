@@ -437,8 +437,8 @@ type
       ## absolute path it was added with. An agent's underlay is for the session: it is not
       ## written into the project
     ckWindows = "window settings"
-      ## the windows' job settings (the Files window's sort order and filter text), kept
-      ## in the layout
+      ## the windows' job settings (the Files window's sort order, filter text, controller
+      ## and vibrator), kept in the layout
     ckAgentLevel = "agent level"
       ## set how far agent control may go: look, change, keep or write. Only a window
       ## gives it; an agent cannot raise or lower the level

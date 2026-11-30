@@ -16,12 +16,20 @@
 ## Seen to fail: before the change the choices lived only in the window's own object, so no
 ## book field existed to restore (the test did not build against it); with the writer leaving
 ## out `(controller ...)`, "the controller did not round-trip"; with the "All vibrators" item
-## posting no command, "the click on All did not reach the book".
+## posting no command, "the click on All did not reach the book". With the drop-downs drawn
+## only when the listing had a signature file and the tick was on, a seismic-only folder
+## failed "the controller drop-down was not drawn" (and the same for the vibrator). With the
+## sentence leaving the filter unnamed, the words were "12 seismic files, 0 shown".
+##
+## A folder of seismic files only, with a layout holding a controller or a vibrator: the
+## sentence names it, and that drop-down is on screen so a click on All reaches the book and
+## the rows come back. The program does not clear the choice.
 
 import std/[json, monotimes, options, os, strutils, tables]
 import viewSEG/core/[filelist, geometry, layouts, project, state, windowbook]
 import viewSEG/remote/tools
 import viewSEG/ui/imgui/app
+import viewSEG/view/filetable
 import utils/[fixtures, sigfiles, waiting]
 import parseSSDAT
 import parseSSVIB
@@ -290,12 +298,136 @@ proc windowBlocks(tmp: string) =
         theme: forceDark, userThemeDir: some(themes), onFrame: onFrame))
       doAssert code == 0 and failed.len == 0, failed & " (exit code " & $code & ")"
 
+proc sentenceBlocks() =
+  ## The footer sentence, with no window: the example, a vibrator, both, and no choice.
+  doAssert choiceShownWords(12, 0, 0, 0, true, 4711'i64, -1) ==
+    "12 seismic files, 0 shown: only controller 4711 (choose All controllers to show the rest)"
+  doAssert choiceShownWords(12, 0, 0, 0, true, -1'i64, 12) ==
+    "12 seismic files, 0 shown: only vibrator 12 (choose All vibrators to show the rest)"
+  doAssert choiceShownWords(3, 2, 1, 1, true, 4711'i64, 7) ==
+    "3 seismic files, 2 signature files, 1 survey file, 1 shown: only controller 4711 and " &
+    "vibrator 7 (choose All controllers and All vibrators to show the rest)"
+  doAssert "only" notin choiceShownWords(4, 0, 0, 4, true, -1'i64, -1)
+  doAssert choiceShownWords(0, 11, 0, 0, false, 4711'i64, -1) ==
+    "11 signature files hidden (tick off), 0 shown: only controller 4711 " &
+    "(choose All controllers to show the rest)"
+
+proc seismicOnly() =
+  ## A folder of seismic files only. A stored choice stays, its drop-down is drawn, and All
+  ## brings the rows back. Progress is the book and the rows, not a count of frames.
+  withFixtures fx:
+    let src = fx.oneTraceSegy()
+    let folder = fx.dir / "seismic-only"
+    createDir(folder)
+    var shots: seq[string] = @[]
+    for name in ["shot-a.sgy", "shot-b.sgy", "shot-c.sgy"]:
+      let p = folder / name
+      copyFile(src, p)
+      shots.add p
+    let cache = fx.dir / "seis-cache"
+    let themes = fx.dir / "no-user-themes-seis"
+    let rowOf = proc (p: string): string = "files.row " & p.extractFilename
+
+    proc runChoice(controller: bool) =
+      let which = if controller: "controller" else: "vibrator"
+      let config = fx.dir / ("seis-" & which)
+      createDir(config)
+      var seeded = WindowBook()
+      if controller: seeded.apply(widFiles, WindowPatch(controller: some(4711'i64)))
+      else: seeded.apply(widFiles, WindowPatch(vibrator: some(12)))
+      writeFile(config / LayoutFileName, layoutDocument(Layout(
+        imgui: "[Window][Files]\n", windows: seeded)))
+      let combo = "files." & which
+      let allItem = combo & " all"
+      let other = "files." & (if controller: "vibrator" else: "controller")
+      var
+        stage = 0
+        aimed = false
+        since = getMonoTime()
+        at: Vec2
+        failed = ""
+      proc held(f: FrameInfo): bool =
+        if controller: f.core.windows.files.controller == some(4711'i64)
+        else: f.core.windows.files.vibrator == some(12)
+      proc cleared(f: FrameInfo): bool =
+        if controller: f.core.windows.files.controller.isNone
+        else: f.core.windows.files.vibrator.isNone
+      proc onFrame(f: FrameInfo) =
+        if f.index == 0: f.keepInMainWindow
+        if overdue(f.index, 3000, since):
+          failed = which & " stopped at stage " & $stage
+          f.stop()
+          return
+        case stage
+        of 0:
+          if f.core.fileList.scanning or f.core.fileList.entries.len != shots.len: return
+          if not held(f):
+            failed = "the saved " & which & " was not restored"
+          elif not f.has(combo):
+            failed = "the " & which & " drop-down was not drawn"
+          elif f.has(other):
+            failed = "the other drop-down was drawn with no choice and no signature file"
+          elif f.has(rowOf(shots[0])) or f.has(rowOf(shots[1])):
+            failed = "a seismic file passed the saved " & which
+          if failed.len > 0: f.stop()
+          else:
+            stage = 1
+            aimed = false
+        of 1: # open the drop-down; a click is retried until All is on screen
+          if f.has(allItem):
+            stage = 2
+            aimed = false
+          elif f.markOf(combo).size.x <= 0:
+            failed = "the " & which & " drop-down went away"
+            f.stop()
+          elif not aimed:
+            at = f.markOf(combo).centre
+            f.moveMouse(at)
+            aimed = true
+          else:
+            f.pressMouse(at, true)
+            f.pressMouse(at, false)
+            aimed = false
+        of 2: # choose All; progress is the book, then the rows
+          if cleared(f):
+            stage = 3
+          elif not f.has(allItem):
+            stage = 1
+            aimed = false
+          elif not aimed:
+            at = f.markOf(allItem).centre
+            f.moveMouse(at)
+            aimed = true
+          else:
+            f.pressMouse(at, true)
+            f.pressMouse(at, false)
+            aimed = false
+        of 3:
+          if cleared(f) and f.has(rowOf(shots[0])) and f.has(rowOf(shots[1])) and
+              f.has(rowOf(shots[2])):
+            stage = 4
+            f.stop()
+        else: f.stop()
+      let code = run(RunOptions(persist: true, configDir: some(config),
+        openPaths: @[shots[0]], windowSize: (1500, 900), indexCacheDir: some(cache),
+        theme: forceDark, userThemeDir: some(themes), onFrame: onFrame))
+      doAssert code == 0 and failed.len == 0, failed & " (exit code " & $code & ")"
+      doAssert stage == 4, which & " stopped at stage " & $stage
+      let node = if controller: "(controller" else: "(vibrator"
+      doAssert node notin squeezed(readFile(config / LayoutFileName)),
+        "All " & which & "s was not kept"
+
+    runChoice(true)
+    runChoice(false)
+
 proc main*() =
   let tmp = getTempDir() / ("viewseg_tfilesdrop_" & $getCurrentProcessId())
   removeDir(tmp)
   createDir(tmp)
+  sentenceBlocks()
   coreBlocks(tmp)
   windowBlocks(tmp)
+  seismicOnly()
   removeDir(tmp)
   echo "tfilesdrop: the controller and vibrator choices are kept in the layout"
 

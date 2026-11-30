@@ -521,14 +521,14 @@ Turn agent control on for agents you would let do what you can do in the windows
   it sets are what a new plot starts with until you quit, the theme it picks is the program's
   until then, and the files and folders it opens are
    in File > Open recent until then. Nothing of it is saved in `settings.nif`: not the
-   defaults for new plots, not the recent files and folders. A Files window sort or filter
-   an agent sets is kept in `layout.nif` when agent control is at keep or write; at look or
-   change it lasts the session only. The windows' arrangement is never an agent's to change.
+   defaults for new plots, not the recent files and folders. A Files window sort, filter,
+   controller or vibrator an agent sets is kept in `layout.nif` when agent control is at
+   keep or write; at look or change it lasts the session only. The windows' arrangement is never an agent's to change.
    What you change by hand is saved as always, also while an agent is connected, and
    only your change: if an
   agent set the gain and you then pick another display mode, the mode is saved and the
   gain stays as you last set it. When viewSEG starts again, everything is as you last left
-  it by hand, whatever agents did, except a Files window sort an agent kept at keep or
+  it by hand, whatever agents did, except a Files window sort, filter, controller or vibrator an agent kept at keep or
   write. An export of the settings writes yours. Messages and
   the session log still list every command an agent gave. Opening a file writes its index
   cache, as when you open it. Numbers no control would take are brought within the

@@ -418,6 +418,37 @@ func fileCountWords*(seismic, signatures, surveys: int; listed: bool): string =
   if surveys > 0: parts.add plural(surveys, "survey file", "survey files")
   parts.join(", ")
 
+func choiceShownWords*(seismic, signatures, surveys, shown: int; listed: bool;
+    controller: int64; vibrator: int): string =
+  ## The footer's sentence when a controller or vibrator choice hides rows. A number below 0
+  ## is all and is not named.
+  ##
+  ## "12 seismic files, 0 shown: only controller 4711 (choose All controllers to show the rest)".
+  var named: seq[string] = @[]
+  var clear: seq[string] = @[]
+  if controller >= 0:
+    named.add "controller " & $controller
+    clear.add "All controllers"
+  if vibrator >= 0:
+    named.add "vibrator " & $vibrator
+    clear.add "All vibrators"
+  result = fileCountWords(seismic, signatures, surveys, listed) & ", " & $shown & " shown"
+  if named.len > 0:
+    result.add ": only " & named.join(" and ") & " (choose " & clear.join(" and ") &
+      " to show the rest)"
+
+func choiceHidesRows*(list: FileList; words: openArray[string]; sweep: SweepFilter): bool =
+  ## Whether the controller or vibrator choice leaves out a row the name filter and the
+  ## Signature files tick would show. A number below 0 is all.
+  result = false
+  if sweep.controller < 0 and sweep.vibrator < 0: return
+  var open = sweep
+  open.controller = -1
+  open.vibrator = -1
+  for e in list.entries:
+    if e.matches(words) and passes(list, e, open) and not passes(list, e, sweep):
+      return true
+
 func dayOf*(ns: int64): int64 =
   ## The UTC day (since 1970) of `ns`.
   floorDiv(ns, 86_400_000_000_000'i64)

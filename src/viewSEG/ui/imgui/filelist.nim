@@ -241,41 +241,48 @@ proc drawSweepFilters(ui: var FileListUi; st: AppState; t: Theme; marks: var Mar
     commands: var seq[Command]) =
   ## The Controller and Vibrator drop-downs: the values seen in the listing; they combine with the
   ## name filter. A `.vib` with no known controller passes only "All". The choices are the
-  ## window book's (kept in the layout): a click posts them. A choice the listing has no value
-  ## for stays, shown by its number, until another is chosen.
-  let w = max(5 * igGetFontSize(), (igGetContentRegionAvail().x - igGetStyle().ItemSpacing.x) / 2)
-  igSetNextItemWidth(w)
+  ## window book's (kept in the layout): a click posts them. A choice in force is drawn whatever
+  ## the listing holds and whatever the Signature files tick says, shown by its number, with
+  ## "All", until the user chooses another. The program does not clear it.
   let book = st.windows.files
   let (ctl, vib) = (book.controller.get(-1'i64), book.vibrator.get(-1))
-  let cLabel = if ctl < 0: "All controllers" else: intToStr(int(ctl), 4)
-  if igBeginCombo("##filectl", cLabel.cstring, 0):
-    if igSelectable_Bool("All controllers", ctl < 0, 0, ImVec2_c(x: 0, y: 0)):
-      commands.add chooseCommand(WindowPatch(controller: some(-1'i64)))
-    marks.mark("files.controller all")
-    for c in ui.controllers:
-      if igSelectable_Bool(intToStr(int(c), 4).cstring, c == ctl, 0,
-          ImVec2_c(x: 0, y: 0)):
-        commands.add chooseCommand(WindowPatch(controller: some(c)))
-      marks.mark("files.controller " & $c)
-    igEndCombo()
-  marks.mark("files.controller")
-  tip("Show only this controller's sweeps. A .vib takes its controller from the .dat of its " &
-    "sweep, else from the number of the folder two levels above it.")
-  igSameLine(0, -1)
-  igSetNextItemWidth(w)
-  let vLabel = if vib < 0: "All vibrators" else: $vib
-  if igBeginCombo("##filevib", vLabel.cstring, 0):
-    if igSelectable_Bool("All vibrators", vib < 0, 0, ImVec2_c(x: 0, y: 0)):
-      commands.add chooseCommand(WindowPatch(vibrator: some(-1)))
-    marks.mark("files.vibrator all")
-    for v in ui.vibrators:
-      if igSelectable_Bool(($v).cstring, v == vib, 0, ImVec2_c(x: 0, y: 0)):
-        commands.add chooseCommand(WindowPatch(vibrator: some(v)))
-      marks.mark("files.vibrator " & $v)
-    igEndCombo()
-  marks.mark("files.vibrator")
-  tip("Show only this vibrator's sweeps (the vibrator ID in the .dat's QC record; a .vib " &
-    "takes it from the .dat of its sweep)")
+  let listed = ui.signatures > 0 and st.settings.files.listSignatureFiles
+  let showCtl = listed or ctl >= 0
+  let showVib = listed or vib >= 0
+  if not showCtl and not showVib: return
+  let w = max(5 * igGetFontSize(), (igGetContentRegionAvail().x - igGetStyle().ItemSpacing.x) / 2)
+  if showCtl:
+    igSetNextItemWidth(w)
+    let cLabel = if ctl < 0: "All controllers" else: intToStr(int(ctl), 4)
+    if igBeginCombo("##filectl", cLabel.cstring, 0):
+      if igSelectable_Bool("All controllers", ctl < 0, 0, ImVec2_c(x: 0, y: 0)):
+        commands.add chooseCommand(WindowPatch(controller: some(-1'i64)))
+      marks.mark("files.controller all")
+      for c in ui.controllers:
+        if igSelectable_Bool(intToStr(int(c), 4).cstring, c == ctl, 0,
+            ImVec2_c(x: 0, y: 0)):
+          commands.add chooseCommand(WindowPatch(controller: some(c)))
+        marks.mark("files.controller " & $c)
+      igEndCombo()
+    marks.mark("files.controller")
+    tip("Show only this controller's sweeps. A .vib takes its controller from the .dat of its " &
+      "sweep, else from the number of the folder two levels above it.")
+  if showVib:
+    if showCtl: igSameLine(0, -1)
+    igSetNextItemWidth(w)
+    let vLabel = if vib < 0: "All vibrators" else: $vib
+    if igBeginCombo("##filevib", vLabel.cstring, 0):
+      if igSelectable_Bool("All vibrators", vib < 0, 0, ImVec2_c(x: 0, y: 0)):
+        commands.add chooseCommand(WindowPatch(vibrator: some(-1)))
+      marks.mark("files.vibrator all")
+      for v in ui.vibrators:
+        if igSelectable_Bool(($v).cstring, v == vib, 0, ImVec2_c(x: 0, y: 0)):
+          commands.add chooseCommand(WindowPatch(vibrator: some(v)))
+        marks.mark("files.vibrator " & $v)
+      igEndCombo()
+    marks.mark("files.vibrator")
+    tip("Show only this vibrator's sweeps (the vibrator ID in the .dat's QC record; a .vib " &
+      "takes it from the .dat of its sweep)")
 
 proc cellText(text: string; pending: bool; dim: Rgba) =
   ## A cell's words; the mark of a choice no job uses yet is drawn dimmed after them.
@@ -460,9 +467,12 @@ proc drawRows(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: va
     ImGui_TableFlags_Sortable.cint or ImGui_TableFlags_Resizable.cint or
     ImGui_TableFlags_Hideable.cint or ImGui_TableFlags_BordersInnerV.cint or
     ImGui_TableFlags_SizingFixedFit.cint
-  # one line under the table, two while it has a button (Cancel, "Include subfolders")
-  let lines = if (f.scanning and f.job != NoJob) or f.subfoldersNote.len > 0 or
-      ui.signatures > 0: 2 else: 1
+  # one line under the table, two while it has a button (Cancel, "Include subfolders") or
+  # signature files, three while a choice hides rows (that sentence wraps)
+  let button = (f.scanning and f.job != NoJob) or f.subfoldersNote.len > 0
+  let hides = choiceHidesRows(f, filterWords(ui.filterText), ui.sweepFilter(st))
+  var lines = if button or ui.signatures > 0: 2 else: 1
+  if hides: lines = max(lines, 3)
   let footer = igGetTextLineHeightWithSpacing() * lines.float32 + igGetStyle().ItemSpacing.y
   let tree = f.recursive # the Folder column is there while subfolders are included
                          # A signature file's columns are there while the listing holds one and the tick is on. A
@@ -675,10 +685,11 @@ proc drawRows(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: va
   igEndTable()
   marks.mark("files.table")
 
-proc footer(f: FileList; shown, signatures: int; listed: bool; t: Theme; marks: var Marks;
-    res: var FileListOutput) =
+proc footer(f: FileList; shown, signatures: int; listed: bool; words: openArray[string];
+    sweep: SweepFilter; t: Theme; marks: var Marks; res: var FileListOutput) =
   ## What the list holds, or how far the listing is, under the table: how
-  ## many files are seismic and survey files, and new and being written.
+  ## many files are seismic and survey files, and new and being written. When a controller
+  ## or vibrator choice hides rows, the sentence names it.
   var text = ""
   var colour = t.roles[rlTextDim]
   if f.error.len > 0:
@@ -695,11 +706,15 @@ proc footer(f: FileList; shown, signatures: int; listed: bool; t: Theme; marks: 
       if e.kind.isSurvey: inc surveys
     let hidden = if listed: 0 else: signatures # (left out of the table: still in the scan)
     let seismic = f.entries.len - surveys - signatures
+    let hides = choiceHidesRows(f, words, sweep)
     text = f.subfoldersNote
-    if text.len == 0: text = fileCountWords(seismic, signatures, surveys, listed)
+    if hides:
+      text = choiceShownWords(seismic, signatures, surveys, shown, listed, sweep.controller,
+        sweep.vibrator)
+    elif text.len == 0: text = fileCountWords(seismic, signatures, surveys, listed)
     elif surveys == 1: text.add ", 1 survey file"
     elif surveys > 1: text.add ", " & $surveys & " survey files"
-    if shown < f.entries.len - hidden: text.add ", " & $shown & " shown"
+    if not hides and shown < f.entries.len - hidden: text.add ", " & $shown & " shown"
     var fresh, writing = 0
     for e in f.entries:
       if e.isNew: inc fresh
@@ -804,11 +819,10 @@ proc drawFileList*(ui: var FileListUi; title: string; st: AppState; t: Theme;
       tip("List a vibrator controller's .dat and .vib signature files, step through them and " &
         "follow them like seismic files. Off: they stay in the scan, counted, and are left out " &
         "of the table, the arrow keys and Follow the latest; an explicit open always works.")
-    if ui.signatures > 0 and st.settings.files.listSignatureFiles:
-      ui.drawSweepFilters(st, t, marks, result.commands)
+    ui.drawSweepFilters(st, t, marks, result.commands)
     ui.drawRows(st, f, t, marks, result)
-    footer(f, ui.table.rows.len, ui.signatures, st.settings.files.listSignatureFiles, t, marks,
-      result)
+    footer(f, ui.table.rows.len, ui.signatures, st.settings.files.listSignatureFiles,
+      filterWords(ui.filterText), ui.sweepFilter(st), t, marks, result)
     marks.mark("files.footer")
     let wait = st.listingWait()
     if wait.kind != wkNone:
