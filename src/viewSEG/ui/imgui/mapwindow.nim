@@ -589,8 +589,9 @@ const
     "window lists (its subfolders' files when it includes them), over the same bins as the " &
     "pre-plot fold. Each trace is counted once, at the midpoint of its source and receiver " &
     "(the map's survey and the station moves applied in memory; the files are not changed); " &
-    "traces that are not live, that you killed, that have no positions or that fall outside " &
-    "the grid are left out and counted. A file reached twice through a link is counted once, " &
+    "traces that are not live, that have no positions or that fall outside the grid are left " &
+    "out and counted; killed traces (yours or a trace rule's) are counted like any other, and " &
+    "their number is told. A file reached twice through a link is counted once, " &
     "but copies of one recording in the folder (a converted copy beside its original) are " &
     "counted twice. Files are read with the default options, also one opened with Reopen " &
     "with options. One fold layer is drawn at a time: ticking one unticks the others."

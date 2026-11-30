@@ -116,8 +116,8 @@ func totalsBase(r: FoldResult; unit: string): string =
   ## The totals line without the restriction's words.
   if r.kind != fkPreplot:
     result = "Counted " & plural(r.files, "file") & ", " & plural(r.traces, "trace") & ": " &
-      $r.binned & " in the bins; left out " & $r.notLive & " not live, " & $r.killed &
-      " killed, " & $r.noCoordinates & " without coordinates and " & $r.outside &
+      $r.binned & " in the bins (of which " & $r.killed & " killed); left out " & $r.notLive &
+      " not live, " & $r.noCoordinates & " without coordinates and " & $r.outside &
       " outside the grid."
     if r.unplaced > 0:
       result.add " " & plural(r.unplaced, "file") & " give no source or receiver positions " &

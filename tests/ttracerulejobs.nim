@@ -3,14 +3,15 @@
 ## the rules matched on the stations the survey's X records give, as the plot shows them).
 ## A rule's kill is found in the job, from the keys of the file it opens, so the answer is
 ## the same whether or not the file is open in a panel; a rule-killed trace is counted as
-## killed, exactly as one the file's own edits kill.
+## killed, exactly as one the file's own edits kill, and it is counted in its bin all the same.
 ## (The Missing traces scan looks at no edit, a file's or a rule's.)
 ##
 ## The station 1001/101 is killed from the second record on (`Second`): five of the 575 traces
 ## of the sample's shots file. For the scans, two one-trace files of one station, the second
 ## recorded later than the rule's start.
 ##
-## Seen to fail: with the job's rule kills not added (`ActualInputs.rules` ignored),
+## Seen to fail: with the rule's kills left out of the bins again, "a rule's killed traces are
+## counted in their bins" failed; with the job's rule kills not added (`ActualInputs.rules` ignored),
 ## "the rule's kills were not counted" found 0 killed; with the rule kills found only for the
 ## files open in a panel (the earlier way), "the key follows what is open" failed; with the
 ## rules left out of `QualityJoin`, "the file tab did not count the rule's kill" found 0;
@@ -119,7 +120,8 @@ proc main*() =
     let ruled = st.counted(rules, @[])
     doAssert plain.killed == 0, "a count with no rule killed a trace"
     doAssert ruled.killed == 5, "the rule's kills were not counted: " & $ruled.killed
-    doAssert ruled.traces == plain.traces and ruled.binned == plain.binned - 5
+    doAssert ruled.traces == plain.traces and ruled.binned == plain.binned and
+      ruled.counts == plain.counts, "a rule's killed traces are counted in their bins"
     # exactly what the file's own kills of those traces give
     let own = st.counted(TraceRules(), @[96, 192, 288, 384, 480])
     doAssert own.killed == ruled.killed and own.binned == ruled.binned and

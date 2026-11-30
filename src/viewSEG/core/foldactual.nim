@@ -10,10 +10,11 @@
 ## used (`ActualInputs.otherSurvey`). `countActual` is the job's part: it opens each file for
 ## its keys (the index cache is read when it is current), joins that survey and the moves to
 ## them in memory only (`joinOwnFile`: a file is never written), and counts its live traces
-## that are not killed into the bin their midpoint falls in. Each trace goes the way the
-## library's `addFold` takes it: a trace that is not live (dead, auxiliary) is left out, then
-## one the user killed, then one with no midpoint and no source and receiver coordinates,
-## then one outside the grid; the rest is counted once in its bin.
+## into the bin their midpoint falls in, a killed trace (the file's own kill or a trace rule's)
+## as any other: the fold is what was recorded. Each trace goes the way the library's `addFold`
+## takes it: a trace that is not live (dead, auxiliary) is left out, then one with no midpoint
+## and no source and receiver coordinates, then one outside the grid; the rest is counted once
+## in its bin. `killed` says how many of the `binned` traces are killed; it leaves none out.
 ##
 ## The files are read several at a time on the item pool. An item's result is plain data (its
 ## own tallies and the bins it fills, as a sparse list in bin order); the job's thread adds
@@ -75,6 +76,7 @@ type
     ## What reading one file came to. `skip`: the file could not be read, or has no keys.
     skip*: string
     traces*, notLive*, killed*, noCoordinates*, outside*, binned*: int
+      ## `killed`: of `binned`, the traces that are killed (they are counted in their bins)
     noSource*: int             ## of `noCoordinates`: a receiver position and no source
     unplaced*: bool
       ## the file has live traces and none has a position: the survey did not place them
@@ -92,6 +94,7 @@ type
     ## What the count came to over all the files.
     files*: int              ## files read
     traces*, notLive*, killed*, noCoordinates*, outside*, binned*: int
+      ## `killed`: of `binned`, those killed (counted in their bins, as `ActualPart`)
     noSource*: int           ## of `noCoordinates`: a receiver position and no source
     noClass*, noSector*: int ## with a restriction: of `binned`, the traces in none (`ActualPart`)
     unplaced*: int           ## files read that gave no position
@@ -198,7 +201,6 @@ proc readActual(it: ItemContext; a: ptr ActualItems; k: int): ActualPart {.nimca
             if at mod CancelEvery == 0: it.checkCancelled()
             while nextKill < kills.len and kills[nextKill] < at: inc nextKill
             if keys[j].status notin {tsLive, tsUnknown}: inc result.notLive
-            elif nextKill < kills.len and kills[nextKill] == at: inc result.killed
             else:
               let bin = a.grid.binOfTrace(keys[j])
               if bin <= -2:
@@ -207,6 +209,7 @@ proc readActual(it: ItemContext; a: ptr ActualItems; k: int): ActualPart {.nimca
               elif bin < 0: inc result.outside
               else:
                 inc result.binned
+                if nextKill < kills.len and kills[nextKill] == at: inc result.killed
                 bins.add int32(bin)
                 if split.offsetClasses > 0:
                   let cls = split.offsetClassOf(keys[j])

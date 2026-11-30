@@ -135,8 +135,8 @@ type
       ## actual and difference only: the pre-plot count of each bin, `counts` is then the
       ## recorded count or planned less recorded
     files*, traces*, notLive*, killed*, unplaced*, duplicates*: int
-      ## actual and difference only: files read, traces in them, left out as not live and as
-      ## killed, and files that gave no position
+      ## actual and difference only: files read, traces in them, left out as not live, the
+      ## binned ones that are killed (counted all the same), and files that gave no position
     skipped*: seq[tuple[path, why: string]] ## files that could not be read
     split*: FoldSplit
       ## the restriction the counts are of (its `pick`: -1 for every class); none: unrestricted

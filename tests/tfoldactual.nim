@@ -6,7 +6,8 @@
 ##   (the difference is 0), with the survey joined to keys that carry no coordinates and with
 ##   coordinates in the headers; the counts equal the library's `addFold` on the same files.
 ## - With one shot file out of the folder the difference is exactly that shot's contribution;
-##   a killed trace lowers exactly its bin; a trace that is not live is counted as left out.
+##   a killed trace is counted in its bin like any other (and counted as killed); a trace that
+##   is not live is counted as left out.
 ## - The count is the same on 1, 2, 4 and 8 item threads.
 ## - The difference's colours: short of the plan red, more than planned blue, as planned a light
 ##   grey (not the map's white), the smallest difference told from the grey.
@@ -31,8 +32,9 @@
 ##   outside a project; in a project whose stored survey is the map's nothing is said, and
 ##   with another survey loaded on the map the totals say the map's placed the traces.
 ##
-## Seen to fail: with the kill test in the item turned off "a killed trace" found 0 killed
-## and 576 binned; with the not-live test turned off the dead trace was counted in a bin;
+## Seen to fail: with a kill leaving its trace out of the bins again (the earlier rule) "a
+## killed trace is counted in its bin" found 575 binned; with the kill count left out it found
+## 0 killed; with the not-live test turned off the dead trace was counted in a bin;
 ## with the kills left out of the key "a kill gives another key" failed; with the item for
 ## file `i` reading file `i xor 1` the single-file counts raised an index error; with the
 ## project's survey alone joined (none outside a project), "the map's survey places the files"
@@ -255,14 +257,11 @@ proc main*() =
       var kills = initTable[string, seq[int]]()
       kills[files[2]] = @[10]
       let k = st.count(inputsOf(files, kills))
-      doAssert k.result.killed == 1 and k.result.traces == 576 and k.result.binned == 575
-      var changed: seq[int] = @[]
-      for b in 0 ..< all.result.counts.len:
-        if all.result.counts[b] != k.result.counts[b]:
-          changed.add b
-          doAssert all.result.counts[b] - k.result.counts[b] == 1, "a kill lowers its bin by one"
-      doAssert changed.len == 1, "a killed trace lowers exactly its bin"
-      doAssert k.other.counts[changed[0]] == 1, "the difference shows it as short by one"
+      doAssert k.result.killed == 1 and k.result.traces == 576 and k.result.binned == 576,
+        "a killed trace is counted in its bin"
+      doAssert all.result.killed == 0
+      doAssert k.result.counts == all.result.counts, "a kill changes no bin"
+      doAssert k.other.counts == all.other.counts, "the difference does not see the kill"
       # a dead trace is not live: left out, not counted in a bin
       let deadFile = fx.dir / "dead.sgy"
       shotFile(deadFile, 1, coordinates = false, dead = 7)
