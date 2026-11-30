@@ -18,13 +18,30 @@
 ## "an agent's picture was kept"; with an agent's opacity written to `kept`, "the project's
 ## opacity changed"; with the agent's remove allowed, "an agent removed the user's picture";
 ## with a stale answer taken, "a removed picture came back"; with the ninth accepted, "a
-## ninth picture".
+## ninth picture". With `onFinished` ending an underlay row only for `jsCancelled`, a running
+## open that returned cleanly stayed `usOpening` with its dead job ("the row keeps a dead job"),
+## and one that ended done or failed with nothing posted stayed opening
+## ("the open ended without a result").
 
 import std/[atomics, json, options, os, strutils, tempfiles]
 import viewSEG/core/[coords, crsdef, inbox, jobs, underlayjobs, underlayplace]
 import viewSEG/core/state {.all.}
 import viewSEG/remote/[protocol, schema, tools]
 import utils/[tiffwrite, waiting]
+
+var
+  holdRead: Gate
+  readHeld: Gate
+
+proc holdUnderlayRead(id: JobId; phase: string; back: bool) {.nimcall, gcsafe, raises: [].} =
+  ## Holds the underlay open at "reading its tags", so a cancel is asked while it runs.
+  discard id
+  if phase != "reading its tags" or back: return
+  readHeld.open()
+  var n = 0
+  while not holdRead.isOpen and n < 120000:
+    sleep 1
+    inc n
 
 const
   Utm14 = [uint64 1, 1, 0, 3, 1024, 0, 1, 1, 1025, 0, 1, 1, 3072, 0, 1, 32614]
@@ -271,6 +288,87 @@ proc main*() =
     release.store true
     s.apply Command(kind: ckCancelJob, job: holder)
     doAssert s.settle(s.jobs.active.len == 0)
+    discard s.shutdown()
+
+  block cancelled_running_open_is_refused:
+    # the open is held in its read, so the cancel is asked while it runs; a clean return
+    # must still refuse the row. A second add while the refused row remains is the duplicate
+    # refusal: the retry removes it, then the same file opens again.
+    var s = initAppState()
+    s.rememberFilesIn(dir / "config-run")
+    let f = save(dir, "run.tif")
+    holdRead.close()
+    readHeld.close()
+    setJobHook(holdUnderlayRead)
+    var id = NoJob
+    var rowId = 0
+    try:
+      s.add f
+      doAssert waitUntil(readHeld.isOpen), "the open never reached reading"
+      id = s.row(f).job
+      let info = s.jobs.info(id)
+      doAssert info.isSome and info.get.state == jsRunning, "the open is not running"
+      rowId = s.row(f).id
+      s.apply Command(kind: ckCancelJob, job: id)
+      holdRead.open()
+      doAssert s.settle(s.jobs.active.len == 0), "job did not end"
+      doAssert s.row(f).status == usRefused and s.row(f).job == NoJob and
+        s.row(f).sentence == "the open was cancelled",
+        "the row keeps a dead job: " & $s.row(f).status & " job " & $s.row(f).job &
+        " [" & s.row(f).sentence & "]"
+      s.mailbox.post Msg(job: id, kind: mkUnderlayOpened, underlayId: rowId,
+        underlayInfo: UnderlayInfo(ok: true, width: 99),
+        underlayPlace: Placement(kind: pkDirect))
+      discard s.drainInbox()
+      doAssert s.row(f).status == usRefused and s.row(f).info.width == 0 and
+        s.row(f).job == NoJob, "a late opened message was taken"
+    finally:
+      holdRead.open()
+      setJobHook(nil)
+    s.apply Command(kind: ckUnderlay, underlayDo: uaRemove, underlayFile: f)
+    s.add f
+    doAssert s.row(f).status == usOpening and s.row(f).id != rowId
+    doAssert s.settle(s.row(f).status == usShown), "the same file did not open again: " &
+      s.row(f).sentence
+    discard s.shutdown()
+
+  block open_that_ended_with_nothing_is_refused:
+    # the read is held, so nothing has been posted; ending the job done, and failed, with
+    # no cancel must refuse the row. The real answer that follows is dropped.
+    var s = initAppState()
+    s.rememberFilesIn(dir / "config-empty")
+    let f = save(dir, "empty.tif")
+    let g = save(dir, "failed.tif")
+    holdRead.close()
+    readHeld.close()
+    setJobHook(holdUnderlayRead)
+    try:
+      s.add f
+      doAssert waitUntil(readHeld.isOpen), "the open never reached reading"
+      let id = s.row(f).job
+      s.onFinished(JobInfo(id: id, state: jsDone))
+      doAssert s.row(f).status == usRefused and s.row(f).job == NoJob and
+        s.row(f).sentence == "the open ended without a result",
+        "the open ended without a result: " & $s.row(f).status & " job " & $s.row(f).job &
+        " [" & s.row(f).sentence & "]"
+      s.add g
+      doAssert s.row(g).status == usOpening, "the second open did not wait"
+      let failed = s.row(g).job
+      s.onFinished(JobInfo(id: failed, state: jsFailed, error: "the read failed"))
+      doAssert s.row(g).status == usRefused and s.row(g).job == NoJob and
+        s.row(g).sentence == "the open ended without a result",
+        "a failed open with nothing posted stayed opening: " & $s.row(g).status &
+        " [" & s.row(g).sentence & "]"
+      holdRead.open()
+      setJobHook(nil)
+      doAssert s.settle(s.jobs.active.len == 0), "the held opens did not end"
+      doAssert s.row(f).info.width == 0 and s.row(g).info.width == 0 and
+        s.row(f).sentence == "the open ended without a result" and
+        s.row(g).sentence == "the open ended without a result",
+        "a late answer after an empty end was taken"
+    finally:
+      holdRead.open()
+      setJobHook(nil)
     discard s.shutdown()
 
   block late_answer_after_readd:

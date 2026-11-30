@@ -179,7 +179,7 @@ Land 2026/                  the project folder: this is what is opened
   own 64 MB limit, so the node limit is what binds there.
   Absent means none, and a document with none is written as before.
 
-  The pictures under the map are one node, `underlays`, after `surveycrs`, the top picture first:
+  The underlays under the map are one node, `underlays`, after `surveycrs`, the top underlay first:
   `(underlays (underlay (name "ortho") (file (path "maps/ortho.tif") (absolute
   "/data/job/maps/ortho.tif")) (size 123456789) (modified 1763200961 0) (quick
   "9a0c51f3e2d4b6a7") (shown true) (opacity 0.8) (crs (code "EPSG:32614") (from user))))`. A

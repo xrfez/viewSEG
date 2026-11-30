@@ -10859,14 +10859,17 @@ proc takeUnderlay(state: var AppState; m: Msg) =
         r.status = usShown
         r.sentence = ""
 
-proc underlayJobEnded(state: var AppState; id: JobId) =
-  ## A job ended without an answer (cancelled, or taken off the list while it waited): the
-  ## underlay it was opening is refused, in words, so it does not stay "opening".
+proc underlayJobEnded(state: var AppState; id: JobId; cancelled = true) =
+  ## A job ended without an answer (cancelled, failed, or done with nothing posted, or taken
+  ## off the list while it waited): the underlay it was opening is refused, in words, so it
+  ## does not stay "opening". `cancelled` (a cancel, or a queued job taken off the list) says
+  ## "the open was cancelled"; otherwise the open ended without a result.
   for r in state.underlays.mitems:
     if r.job == id and r.status == usOpening:
       r.job = NoJob
       r.status = usRefused
-      r.sentence = "the open was cancelled"
+      r.sentence = if cancelled: "the open was cancelled"
+                   else: "the open ended without a result"
 
 proc projectCrs(state: var AppState; cmd: Command) =
   ## `ckProjectCrs`: the project's coordinate system (the run's, with no project open) set
@@ -12373,7 +12376,9 @@ proc needCrsCatalog*(state: var AppState) =
 
 proc onFinished(state: var AppState; job: JobInfo) =
   ## Says how a job ended, and lets go of what the state kept for it.
-  if job.state == jsCancelled: state.underlayJobEnded(job.id)
+  # Messages were taken already. An underlay open that posted nothing is still opening
+  # on this job: refuse it. A clean return after a cancel keeps `cancelRequested`.
+  state.underlayJobEnded(job.id, job.state == jsCancelled or job.cancelRequested)
   if job.id == state.cutJob:
     state.finishCut(job)
     return
