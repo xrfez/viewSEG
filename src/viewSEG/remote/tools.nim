@@ -107,6 +107,14 @@ type
 
 # ---------------------------------------------------------- the list --
 
+func refusalSentence*(): string =
+  ## What the `command` tool says is refused today, counted from the two refused
+  ## sets of `core/agentlevel`; every other kind is offered.
+  "Refused today: the " & $card(FileRefusal) & " kinds that write a file or the project's " &
+    "shot log, and the " & $card(PreferenceRefusal) & " that change the user's preferences, " &
+    "window layout or a project's data settings (the answer names the kind and says " &
+    "which). Every other kind is offered."
+
 proc toolList*(): string =
   ## The JSON text `tools/list` answers with.
   var shotEnum = newJArray()
@@ -139,8 +147,8 @@ proc toolList*(): string =
        "run on another machine than you, with other paths. Trace ids are survey-wide: " &
        "`state` gives each file's firstTrace and each panel's positions (the trace " &
        "index in its file at each position, in the order shown). Returns at once with " &
-       "what the program said; what reads data finishes later: call `wait`. Refused: " &
-       "whatever writes a file, and the user's preferences and window layout.",
+       "what the program said; what reads data finishes later: call `wait`. " &
+       refusalSentence(),
      "inputSchema": commandSchema()},
     {"name": "state",
      "description": "What viewSEG holds now: its own folder and working folder " &
@@ -375,8 +383,10 @@ proc runCommand*(state: var AppState; fe: Frontend; arguments: string;
     applied: var bool): string =
   ## The `command` tool: decodes the command, fills what is not given from
   ## the state, and applies it as a window's command is (a view through the
-  ## frontend, which owns the plot's view, when it has one), as agent
-  ## control's: it changes what is shown, and nothing that is saved.
+  ## frontend, which owns the plot's view, when it has one). The door admits a
+  ## command by its class (`core/agentlevel`) at the highest level, so an offered
+  ## command may change what a save keeps or lead to a write (a project, a
+  ## reference); it turns back the two refused sets and a never.
   ## `applied` is set when it was. The answer says what the program logged
   ## meanwhile.
   var n: JsonNode
