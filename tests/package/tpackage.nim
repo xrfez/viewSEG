@@ -7,7 +7,9 @@
 ## `nim packageTest` packages, then runs this. `-d:packageTargets=linux` (or
 ## windows) checks one OS, like `nim package`.
 
-import std/[algorithm, assertions, os, osproc, sequtils, streams, strtabs, strutils, tempfiles]
+import std/[algorithm, assertions, os, osproc, sequtils, streams, strtabs,
+    strutils, tempfiles]
+import ./coordrelease
 
 const packageTargets {.strdefine.} = "linux,windows"
 
@@ -21,6 +23,8 @@ proc nimbleVersion(): string =
     if result.len == 0 and line.startsWith("version"):
       result = line.split('=', 1)[1].strip.strip(chars = {'"'})
 
+checkCoordRelease(root)
+
 let version = nimbleVersion()
 
 proc releaseName(os: string): string = "viewSEG-" & version & "-" & os & "-x64"
@@ -29,17 +33,23 @@ proc exeName(os: string): string =
   if os == "windows": "viewSEG.exe" else: "viewSEG"
 
 proc expectedTop(os: string): seq[string] =
-  sorted(@[exeName(os), "vendormaps", "config", "assets", "logs", "licences", "docs"])
+  sorted(@[exeName(os), "vendormaps", "config", "assets", "logs", "licences",
+      "docs", "grids"])
 
 proc expectedFiles(os: string): seq[string] =
   ## Files every release must hold (relative to its folder).
   result = @[exeName(os), "vendormaps/README.md", "vendormaps/WRITING-A-MAP.md",
       "vendormaps/mfr09-rev2.nif", "vendormaps/mfr50-rev3.nif",
       "vendormaps/parseSSDAT-segy-1.nif", "vendormaps/parseSSDAT-segd-1.nif",
-      "vendormaps/parseSSVIB-segy-1.nif", "vendormaps/parseSSVIB-segd-1.nif", "config/README.md",
-    "config/vendormaps/README.md", "logs/README.md", "docs/README.md", "docs/QUICKSTART.md",
+      "vendormaps/parseSSVIB-segy-1.nif", "vendormaps/parseSSVIB-segd-1.nif",
+          "config/README.md",
+    "config/vendormaps/README.md", "logs/README.md", "docs/README.md",
+        "docs/QUICKSTART.md",
     "docs/BUILD.txt", "licences/README.md", "licences/viewSEG-LICENSE.txt",
-    "licences/SDL3-LICENSE.txt", "licences/DearImGui-LICENSE.txt",
+    "licences/nimProjStatic-LICENSE.txt",
+        "licences/nimProjStatic-THIRD-PARTY.md",
+    "grids/README.md", "licences/SDL3-LICENSE.txt",
+        "licences/DearImGui-LICENSE.txt",
     "licences/ImPlot-LICENSE.txt", "licences/cimgui-LICENSE.txt",
     "licences/imguin-LICENSE.txt", "licences/sdl3_nim-LICENSE.txt",
     "licences/parseSEG-LICENSE.txt", "licences/SQLite-LICENSE.txt"]
@@ -85,11 +95,12 @@ for os in targets:
     doAssert sorted(top) == expectedTop(os), $sorted(top)
     for f in expectedFiles(os):
       doAssert fileExists(dir / f), "missing " & f
-    for d in ["vendormaps", "config", "assets", "logs", "licences", "docs"]:
+    for d in ["vendormaps", "config", "assets", "logs", "licences", "docs", "grids"]:
       doAssert dirExists(dir / d), "missing folder " & d
 
   block archiveEntriesMatch:
-    let archive = dist / releaseName(os) & (if os == "windows": ".zip" else: ".tar.gz")
+    let archive = dist / releaseName(os) & (if os ==
+        "windows": ".zip" else: ".tar.gz")
     doAssert fileExists(archive), archive & " missing"
     let entries = archiveEntries(archive)
     doAssert topOf(entries, releaseName(os)) == expectedTop(os),
@@ -122,12 +133,14 @@ if "linux" in targets:
     result["XDG_CACHE_HOME"] = home / "xdg-cache"
 
   proc viewSEG(args: varargs[string]): string =
-    let p = startProcess(pkg / "viewSEG", workingDir = tmp, args = args, env = env(),
+    let p = startProcess(pkg / "viewSEG", workingDir = tmp, args = args,
+        env = env(),
       options = {poStdErrToStdOut})
     result = p.outputStream.readAll()
     let code = p.waitForExit()
     p.close()
-    doAssert code == 0, "viewSEG " & args.join(" ") & " exited with " & $code & ":\n" & result
+    doAssert code == 0, "viewSEG " & args.join(" ") & " exited with " & $code &
+        ":\n" & result
 
   proc paths(): seq[(string, string)] =
     ## `viewSEG --paths` as (name, path) pairs, in order.
@@ -159,7 +172,8 @@ if "linux" in targets:
     doAssert ps.values("assets") == @[pkg / "assets"]
     # the folders beside the program, then the development one beside its folder
     # (listed though it is not there)
-    doAssert ps.values("vendormaps") == @[pkg / "config" / "vendormaps", pkg / "vendormaps",
+    doAssert ps.values("vendormaps") == @[pkg / "config" / "vendormaps", pkg /
+      "vendormaps",
       pkg.parentDir / "vendormaps" & " (not there yet)"]
 
   block perUser:
@@ -170,7 +184,8 @@ if "linux" in targets:
     doAssert ps.values("config") == @[home / "xdg-config" / "viewSEG"]
     doAssert ps.values("logs") == @[home / "xdg-state" / "viewSEG" / "logs"]
     doAssert ps.values("cache") == @[home / "xdg-cache" / "viewSEG"]
-    doAssert ps.values("vendormaps") == @[home / "xdg-config" / "viewSEG" / "vendormaps" &
+    doAssert ps.values("vendormaps") == @[home / "xdg-config" / "viewSEG" /
+      "vendormaps" &
       " (not there yet)", pkg / "vendormaps", pkg.parentDir / "vendormaps" & " (not there yet)"]
     # --paths only reports: nothing was created in the home directory.
     doAssert toSeq(walkDir(home)).len == 0, $toSeq(walkDir(home))

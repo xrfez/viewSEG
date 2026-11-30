@@ -3,7 +3,8 @@
 ## at compile time (parseSEG's own `PackageVersion`; processSEG's nimble
 ## file, found beside one of its modules), with the compiler's version and
 ## the build's mode. The toolkit's versions (Dear ImGui, SDL, OpenGL) are the
-## frontend's to add (`aboutLines`'s `extra`).
+## frontend's to add (`aboutLines`'s `extra`). When the coordinate library is
+## compiled in, the lines also name PROJ and acknowledge the EPSG dataset.
 
 import std/[macros, os, strutils]
 import parseSEG
@@ -47,14 +48,33 @@ const
     ## parseSEG's own `PackageVersion`, from its nimble file
   ProcessSEGVersion* = nimbleVersionIn(sourceDirOf(Pipeline), "processSEG")
     ## processSEG's version, from its nimble file
-  BuildMode* = when defined(danger): "danger" elif defined(release): "release" else: "debug"
+  BuildMode* = when defined(danger): "danger" elif defined(
+      release): "release" else: "debug"
     ## how the program was compiled
+  CoordsCompiledIn* = not defined(noCoords) and
+    ((defined(linux) and not defined(zigcc)) or (defined(windows) and defined(zigcc)))
+    ## Whether this build compiles in the coordinate library. The same condition as
+    ## `HaveCoords` in core/coords.nim: `-d:noCoords`, a Linux build made with zig, and a
+    ## Windows build not made with zig have none, and then the EPSG acknowledgement is absent.
+  ProjAboutVersion* = "9.9.0"
+    ## The PROJ release compiled into the coordinate library.
+  EpsgAboutVersion* =
+    "v13.102, owned by IOGP, used under its Terms of Use (see licences/)"
+    ## The EPSG dataset version, and the ownership acknowledgement the terms require.
+  EpsgAcknowledgement* =
+    "The EPSG Geodetic Parameter Dataset embedded in viewSEG is owned by IOGP " &
+    "(International Association of Oil and Gas Producers) and used under its Terms of Use " &
+    "(see licences/)."
+    ## The acknowledgement shown with the EPSG line when the library is compiled in.
 
 func aboutLines*(extra: openArray[AboutLine] = []): seq[AboutLine] =
-  ## viewSEG, the libraries, `extra` (the frontend's toolkit), the
-  ## compiler and the build, in that order.
+  ## viewSEG, the libraries, the coordinate library when this build has it,
+  ## `extra` (the frontend's toolkit), the compiler and the build, in that order.
   result = @[("viewSEG", ViewSEGVersion), ("parseSEG", ParseSEGVersion),
     ("processSEG", ProcessSEGVersion)]
+  when CoordsCompiledIn:
+    result.add ("PROJ", ProjAboutVersion)
+    result.add ("EPSG Dataset", EpsgAboutVersion & " " & EpsgAcknowledgement)
   result.add extra
   result.add ("Nim", NimVersion)
   result.add ("Build", BuildMode & ", " & hostOS & " " & hostCPU)
