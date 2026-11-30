@@ -363,7 +363,8 @@ agent is told, for a kind that needs a higher level:
 (with the kind's name, the level it needs and this run's level). A change that holds for this
 run only, because the level is below what it would keep, is answered with `"kept": false`.
 At keep an agent may change what the project keeps, its stored shot-log copy included;
-writing any other file is refused at every level until the asking step exists. So are the preferences and the windows' arrangement (the settings, importing
+writing a file outside the project, or bringing one in from outside (importing a shot log,
+updating the survey), is refused at every level until the asking step exists. So are the preferences and the windows' arrangement (the settings, importing
 settings, loading a layout, the level itself). A project's data folder, coordinate system and
 vibrator profile, and the other kinds of class keep, follow the level.
 The table says, for each kind, its class and whether it is offered today.

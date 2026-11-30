@@ -9615,6 +9615,17 @@ proc importShotLogCmd(state: var AppState; cmd: Command) =
   state.shotWork.add ShotLogWork(job: job, kind: sjImport, id: -1, sink: sink,
     name: name, source: path, map: cmd.logMap)
 
+func storedRemovedLine(files: seq[string]): string =
+  ## What Messages says after the project's own stored shot-log copies were removed: each
+  ## file's name inside the project (`files` are the plain names under `shotlogs/`), that it was the project's own copy, and that the file
+  ## it was first imported from was not opened or changed.
+  "The project's own cop" & (if files.len == 1: "y " else: "ies ") & files.mapIt("shotlogs/" &
+      it).join(", ") &
+    (if files.len == 1: " was" else: " were") & " removed. The file" &
+    (if files.len == 1: " it was" else: "s they were") &
+    " first imported from " & (if files.len == 1: "was" else: "were") &
+    " not opened or changed."
+
 proc removeShotLogCmd(state: var AppState; cmd: Command) =
   if cmd.logIndex < 0 or cmd.logIndex >= state.shotLogs.len:
     state.ignore(cmd, "no such shot log")
@@ -9643,12 +9654,14 @@ proc removeShotLogCmd(state: var AppState; cmd: Command) =
   state.project.doc.shotLogs = left
   state.projectChanged()
   state.submitShotDelete(stored)
+  state.log.add(sevInfo, "shot log", storedRemovedLine(@[stored]))
 
 proc clearShotLogCmd(state: var AppState; cmd: Command) =
   ## `ckClearShotLog`: every shot log is taken away wherever it is held: the loaded ones
   ## (rows, map layer, follow and shot-trace selection), a read or a save under way (cancelled,
   ## nothing of it applied later), and a writable project's copies (the document and, on a job,
-  ## the files). The files the logs were read from are never opened or removed.
+  ## the files). A log's stored copy in the project is deleted with it, and Messages names
+  ## each; the files the logs were first imported from are never opened or changed.
   let held = state.shotLogs.len
   var reading = false
   for w in state.shotWork:
@@ -9675,7 +9688,8 @@ proc clearShotLogCmd(state: var AppState; cmd: Command) =
     state.log.add(sevInfo, "shot log", "The shot log" & (if held == 1: " was" else: "s were") &
       " cleared" & (if held > 1: " (" & $held & " logs)" else: "") &
       (if stored.len > 0: "; the project " & state.project.doc.name & " keeps none now" else: "") &
-      ". The files they were read from are not touched.")
+      ". " & (if stored.len > 0: storedRemovedLine(stored)
+        else: "The files they were read from are not touched."))
 
 proc remapShotLogCmd(state: var AppState; cmd: Command) =
   if cmd.logIndex < 0 or cmd.logIndex >= state.shotLogs.len:

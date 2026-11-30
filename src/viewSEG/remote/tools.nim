@@ -111,11 +111,11 @@ func refusalSentence*(): string =
   ## What the `command` tool says is refused today, counted from the two refused
   ## sets of `core/agentlevel`. A file write stays refused; what a save keeps
   ## follows the level. Every other kind is offered.
-  "Refused today: the " & $card(FileRefusal) & " kinds that write a file outside the " &
-    "project's own (the asking step is not built yet), and the " & $card(PreferenceRefusal) &
-    " that change the user's preferences or the windows' arrangement, at every level. What " &
-    "a save keeps, the project's shot-log copy included, follows the level. Every other " &
-    "kind is offered."
+  "Refused today: the " & $card(FileRefusal) & " kinds that write a file outside the project " &
+    "or bring one in from outside (an import of a shot log, an update of the survey), and the " &
+    $card(PreferenceRefusal) & " that change the user's preferences or the windows' " &
+    "arrangement, at every level; the asking step is not built yet. What the project " &
+    "already keeps follows the level. Every other kind is offered."
 
 func classSentence(level: AgentLevel; need: Need): string =
   ## One class of the `agent` part: how many kinds, and whether `level` allows them.

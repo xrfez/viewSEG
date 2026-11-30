@@ -14,7 +14,9 @@
 ## cell edit, undo and redo of a shot log classed write and named in `FileRefusal`,
 ## each was refused at keep and at write and the stored copy stayed as it was.
 ## At change and look each is refused with the level sentence and an import of a
-## shot log is refused at every level. With an
+## shot log is refused at every level. With the removal's and the clear's Messages
+## line taken out, or the clear's old "not touched" line back, the answer did not
+## name the deleted shotlogs/ file (storedCopyRemovalIsSaid). With an
 ## ignored project folder falling through to the save, the project file was
 ## rewritten (ignoredKeepWritesNothing); with the shot layout write unguarded,
 ## the same layout again rewrote it (sameShotLayoutWritesNothing).
@@ -298,6 +300,34 @@ proc main*() =
           ["writes a file", "asking step"])
         doAssert st.shotLogCount == 1, "an import was applied at " & $level
       st.shutdown()
+
+  block storedCopyRemovalIsSaid:
+    const ShotSample = currentSourcePath().parentDir.parentDir / "samples" / "land" / "shotlog.csv"
+    withFixtures fx:
+      for ask in [%*{"kind": "clear shot log"}, %*{"kind": "remove shot log", "logIndex": 0}]:
+        let job = fx.dir / ("said " & ask["kind"].getStr)
+        var st = appIn(job & ".config")
+        st.apply Command(kind: ckNewProject, projectPath: job)
+        doAssert st.settle(st.inProject)
+        st.apply Command(kind: ckImportShotLog, logPath: ShotSample)
+        doAssert st.settle(st.shotLogCount == 1 and st.shotLogStored(0).len > 0 and
+          st.jobs.active.len == 0), "the shot log was not stored"
+        let copy = job.partOf(st.shotLogStored(0).shotLogCopy)
+        st.flushFiles()
+        # the log is now read from the project's own copy
+        st.apply Command(kind: ckCloseProject)
+        doAssert st.settle(not st.inProject)
+        st.apply Command(kind: ckOpenProject, projectPath: job)
+        doAssert st.settle(st.inProject and st.shotLogCount == 1 and st.jobs.active.len == 0)
+        let (applied, text) = st.give(fe, ask)
+        doAssert applied, text
+        doAssert st.settle(not fileExists(copy) and st.jobs.active.len == 0)
+        doAssert "shotlogs/" & copy.extractFilename in text, $ask & ": " & text
+        doAssert "project's own copy" in text, text
+        doAssert "not opened or changed" in text, text
+        doAssert "not touched" notin text, text
+        doAssert fileExists(ShotSample), "the imported file was touched"
+        st.shutdown()
 
   block sameShotLayoutWritesNothing:
     const ShotSample = currentSourcePath().parentDir.parentDir / "samples" / "land" / "shotlog.csv"
