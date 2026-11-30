@@ -22,7 +22,9 @@
 ## sentence leaving the filter unnamed, the words were "12 seismic files, 0 shown". With the
 ## sentence naming only the controller and saying to choose All, a name filter that also hid
 ## rows was left out: the words were "12 seismic files, 0 shown: only controller 4711 (choose
-## All controllers to show the rest)".
+## All controllers to show the rest)". With the tick clause before the filters, the words were
+## "11 signature files hidden (tick off), 0 shown: controller 4711". With the window waiting
+## on the layout file again only for frames, the saved layout could still hold the choice.
 ##
 ## A folder of seismic files only, with a layout holding a controller or a vibrator: the
 ## sentence names it, and that drop-down is on screen so a click on All reaches the book and
@@ -256,15 +258,20 @@ proc windowBlocks(tmp: string) =
               failed = "the click on All did not reach the book"
               f.stop()
             elif f.core.windows.files.vibrator.isNone and f.has(rowOf(dats[0])):
+              f.flush()
               inc stage
               wait = 0
+        of 3: # the layout is in its file before the program stops
+          if "(vibrator" notin squeezed(readFile(config / LayoutFileName)):
+            inc stage
+            f.stop()
         else:
           f.stop()
       let code = run(RunOptions(persist: true, configDir: some(config),
         openPaths: @[dats[1]], windowSize: (1500, 900), indexCacheDir: some(cache),
         theme: forceDark, userThemeDir: some(themes), onFrame: onFrame))
       doAssert code == 0 and failed.len == 0, failed & " (exit code " & $code & ")"
-      doAssert stage == 3, "stopped at stage " & $stage
+      doAssert stage == 4, "stopped at stage " & $stage
       doAssert "(vibrator" notin squeezed(readFile(config / LayoutFileName)),
         "All was not kept"
 
@@ -346,7 +353,12 @@ proc sentenceBlocks() =
     "1 seismic file, 1 signature file, 1 survey file, 0 shown: name \"shot-a\""
   let tick = shown(HidingFilters(controller: true), seismic = 0, sigs = 11, listed = false,
     name = "")
-  doAssert tick == "11 signature files hidden (tick off), 0 shown: controller 4711"
+  doAssert tick == "0 seismic files, 0 shown: controller 4711, 11 signature files hidden (tick off)"
+  let tickLast = shown(HidingFilters(name: true, controller: true, vibrator: true), seismic = 3,
+    sigs = 2, listed = false)
+  doAssert tickLast.endsWith(
+    "name \"shot-a\", controller 4711, vibrator 3, 2 signature files hidden (tick off)")
+  doAssert tickLast.find("name") < tickLast.find("tick off")
   doAssert "signature files off" notin tick and "choose" notin tick and "only" notin tick
 
   let long = 'b'.repeat(21)
@@ -410,6 +422,7 @@ proc seismicOnly() =
 
     proc runChoice(controller: bool) =
       let which = if controller: "controller" else: "vibrator"
+      let node = if controller: "(controller" else: "(vibrator"
       let config = fx.dir / ("seis-" & which)
       createDir(config)
       var seeded = WindowBook()
@@ -485,15 +498,18 @@ proc seismicOnly() =
         of 3:
           if cleared(f) and f.has(rowOf(shots[0])) and f.has(rowOf(shots[1])) and
               f.has(rowOf(shots[2])):
+            f.flush()
             stage = 4
+        of 4: # the layout is in its file before the program stops
+          if node notin squeezed(readFile(config / LayoutFileName)):
+            stage = 5
             f.stop()
         else: f.stop()
       let code = run(RunOptions(persist: true, configDir: some(config),
         openPaths: @[shots[0]], windowSize: (1500, 900), indexCacheDir: some(cache),
         theme: forceDark, userThemeDir: some(themes), onFrame: onFrame))
       doAssert code == 0 and failed.len == 0, failed & " (exit code " & $code & ")"
-      doAssert stage == 4, which & " stopped at stage " & $stage
-      let node = if controller: "(controller" else: "(vibrator"
+      doAssert stage == 5, which & " stopped at stage " & $stage
       doAssert node notin squeezed(readFile(config / LayoutFileName)),
         "All " & which & "s was not kept"
 

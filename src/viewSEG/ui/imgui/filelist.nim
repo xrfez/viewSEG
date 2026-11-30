@@ -458,6 +458,50 @@ proc syncSort(ui: var FileListUi; st: AppState; id: string; colAt: array[FileCol
     igTableSetColumnSortDirection(cint(at), dir, false)
     specs.SpecsDirty = false
 
+proc footerText(f: FileList; shown, signatures: int; listed: bool; nameFilter: string;
+    sweep: SweepFilter; t: Theme; colour: var Rgba): string =
+  ## What the list holds, or how far the listing is, under the table: how
+  ## many files are seismic and survey files, and new and being written. When a filter
+  ## hides rows, the sentence names each one. `colour` is the text's colour.
+  var text = ""
+  colour = t.roles[rlTextDim]
+  if f.error.len > 0:
+    text = "Listing stopped: " & f.error
+    colour = t.roles[rlWarning]
+  elif f.scanning:
+    text = "Listing... " & $f.entries.len & " seismic files so far"
+    if f.recursive and f.looked > 0: text.add " (" & $f.looked & " files looked at)"
+  elif f.title.len == 0:
+    text = menuLabel(maOpenFolder) & " to list its seismic files."
+  else:
+    var surveys = 0
+    for e in f.entries:
+      if e.kind.isSurvey: inc surveys
+    let hidden = if listed: 0 else: signatures # (left out of the table: still in the scan)
+    let seismic = f.entries.len - surveys - signatures
+    let hiding = filtersHiding(f, nameFilter, sweep)
+    let hides = hiding.name or hiding.controller or hiding.vibrator
+    text = f.subfoldersNote
+    if hides:
+      text = filtersShownWords(seismic, signatures, surveys, shown, listed, nameFilter, hiding,
+        sweep.controller, sweep.vibrator)
+    elif text.len == 0: text = fileCountWords(seismic, signatures, surveys, listed)
+    elif surveys == 1: text.add ", 1 survey file"
+    elif surveys > 1: text.add ", " & $surveys & " survey files"
+    if not hides and shown < f.entries.len - hidden: text.add ", " & $shown & " shown"
+    var fresh, writing = 0
+    for e in f.entries:
+      if e.isNew: inc fresh
+      if e.status == fsWriting: inc writing
+    if fresh > 0: text.add ", " & $fresh & " new"
+    if writing > 0: text.add ", " & $writing & " being written"
+    if f.others > 0: text.add "; " & $f.others & " other files not listed"
+    if f.unreadable > 0: text.add "; " & $f.unreadable & " could not be read"
+    if f.capped:
+      text.add "; stopped at " & $MaxTreeFiles & " files: the list is not complete"
+      colour = t.roles[rlWarning]
+  text
+
 proc drawRows(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: var Marks;
     res: var FileListOutput) =
   ## The table, sorted as its headers say, with only the rows in view drawn.
@@ -468,13 +512,19 @@ proc drawRows(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: va
     ImGui_TableFlags_Hideable.cint or ImGui_TableFlags_BordersInnerV.cint or
     ImGui_TableFlags_SizingFixedFit.cint
   # one line under the table, two while it has a button (Cancel, "Include subfolders") or
-  # signature files, FooterFilterLines while a filter hides rows (that sentence wraps; a
-  # name cut to 20 characters needs the 4th line)
+  # signature files; while a filter hides rows the lines its wrapped sentence takes (and the
+  # button's), at most FooterFilterLines
   let button = (f.scanning and f.job != NoJob) or f.subfoldersNote.len > 0
   let hiding = filtersHiding(f, ui.filterText, ui.sweepFilter(st))
   let hides = hiding.name or hiding.controller or hiding.vibrator
   var lines = if button or ui.signatures > 0: 2 else: 1
-  if hides: lines = max(lines, FooterFilterLines)
+  if hides:
+    var colour: Rgba
+    let text = footerText(f, ui.table.rows.len, ui.signatures,
+      st.settings.files.listSignatureFiles, ui.filterText, ui.sweepFilter(st), t, colour)
+    let wrapped = igCalcTextSize(text.cstring, nil, false, igGetContentRegionAvail().x)
+    let needed = int(wrapped.y / igGetTextLineHeight() + 0.5) + (if button: 1 else: 0)
+    lines = max(lines, min(needed, FooterFilterLines))
   let footer = igGetTextLineHeightWithSpacing() * lines.float32 + igGetStyle().ItemSpacing.y
   let tree = f.recursive # the Folder column is there while subfolders are included
                          # A signature file's columns are there while the listing holds one and the tick is on. A
@@ -689,46 +739,10 @@ proc drawRows(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: va
 
 proc footer(f: FileList; shown, signatures: int; listed: bool; nameFilter: string;
     sweep: SweepFilter; t: Theme; marks: var Marks; res: var FileListOutput) =
-  ## What the list holds, or how far the listing is, under the table: how
-  ## many files are seismic and survey files, and new and being written. When a filter
-  ## hides rows, the sentence names each one.
-  var text = ""
+  ## The sentence of `footerText` under the table, with Cancel or "Include subfolders" when
+  ## the listing has one.
   var colour = t.roles[rlTextDim]
-  if f.error.len > 0:
-    text = "Listing stopped: " & f.error
-    colour = t.roles[rlWarning]
-  elif f.scanning:
-    text = "Listing... " & $f.entries.len & " seismic files so far"
-    if f.recursive and f.looked > 0: text.add " (" & $f.looked & " files looked at)"
-  elif f.title.len == 0:
-    text = menuLabel(maOpenFolder) & " to list its seismic files."
-  else:
-    var surveys = 0
-    for e in f.entries:
-      if e.kind.isSurvey: inc surveys
-    let hidden = if listed: 0 else: signatures # (left out of the table: still in the scan)
-    let seismic = f.entries.len - surveys - signatures
-    let hiding = filtersHiding(f, nameFilter, sweep)
-    let hides = hiding.name or hiding.controller or hiding.vibrator
-    text = f.subfoldersNote
-    if hides:
-      text = filtersShownWords(seismic, signatures, surveys, shown, listed, nameFilter, hiding,
-        sweep.controller, sweep.vibrator)
-    elif text.len == 0: text = fileCountWords(seismic, signatures, surveys, listed)
-    elif surveys == 1: text.add ", 1 survey file"
-    elif surveys > 1: text.add ", " & $surveys & " survey files"
-    if not hides and shown < f.entries.len - hidden: text.add ", " & $shown & " shown"
-    var fresh, writing = 0
-    for e in f.entries:
-      if e.isNew: inc fresh
-      if e.status == fsWriting: inc writing
-    if fresh > 0: text.add ", " & $fresh & " new"
-    if writing > 0: text.add ", " & $writing & " being written"
-    if f.others > 0: text.add "; " & $f.others & " other files not listed"
-    if f.unreadable > 0: text.add "; " & $f.unreadable & " could not be read"
-    if f.capped:
-      text.add "; stopped at " & $MaxTreeFiles & " files: the list is not complete"
-      colour = t.roles[rlWarning]
+  let text = footerText(f, shown, signatures, listed, nameFilter, sweep, t, colour)
   igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(colour))
   igTextWrapped("%s", text.cstring)
   marks.mark("files.footer.text " & text)

@@ -465,15 +465,21 @@ func filtersShownWords*(seismic, signatures, surveys, shown: int; listed: bool;
     nameFilter: string; hiding: HidingFilters; controller: int64; vibrator: int): string =
   ## The footer's sentence when a filter hides rows. It names each one that does, in order.
   ## A name longer than 20 characters is cut to 20, ending in "...". The Signature files tick
-  ## keeps the words `fileCountWords` already gives it. A number below 0 is all and is not named.
+  ## keeps the words `fileCountWords` gives it, and they come last, after the filters, so that
+  ## a sentence too long for its lines loses them and never a filter. A number below 0 is all
+  ## and is not named.
   ##
   ## "12 seismic files, 0 shown: name \"shot-a\", controller 4711, vibrator 3".
-  result = fileCountWords(seismic, signatures, surveys, listed) & ", " & $shown & " shown"
+  let tickOff = not listed and signatures > 0
+  result = fileCountWords(seismic, (if tickOff: 0 else: signatures), surveys, listed) & ", " &
+    $shown & " shown"
   var parts: seq[string] = @[]
   if hiding.name: parts.add "name \"" & cutFooterName(nameFilter) & "\""
   if hiding.controller and controller >= 0: parts.add "controller " & $controller
   if hiding.vibrator and vibrator >= 0: parts.add "vibrator " & $vibrator
   if parts.len > 0: result.add ": " & parts.join(", ")
+  if tickOff: result.add ", " & plural(signatures, "signature file", "signature files") &
+    " hidden (tick off)"
 
 func dayOf*(ns: int64): int64 =
   ## The UTC day (since 1970) of `ns`.
