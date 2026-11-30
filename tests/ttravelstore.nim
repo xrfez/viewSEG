@@ -195,8 +195,11 @@ proc main*() =
 
     block damaged_copies:
       let good = readFile(fetched / "incoming-1.vsdb")
+      var noise = newString(8192) # (a string of its own: not a seq cast, which shares its memory)
+      for i, b in urandom(8192):
+        noise[i] = char(b)
       let cases = [("truncated copy", good[0 ..< good.len div 2]),
-        ("header only", good[0 ..< 100]), ("random bytes", cast[string](urandom(8192))),
+        ("header only", good[0 ..< 100]), ("random bytes", noise),
         ("a text file", "records of the survey\n".repeat(50)), ("empty", ""),
         ("short", "SQLite format 3\0")]
       for (name, content) in cases:

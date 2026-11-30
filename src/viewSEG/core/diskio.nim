@@ -205,6 +205,12 @@ proc isAbsent(e: ref OSError): bool =
   when defined(windows): e.errorCode == 2'i32
   else: e.errorCode == posix.ENOENT
 
+proc isNoFolder(e: ref OSError): bool =
+  ## Whether `e` says that a folder on the way is not there (Windows error 3; elsewhere a
+  ## part of the path that is no folder).
+  when defined(windows): e.errorCode == 3'i32
+  else: e.errorCode == posix.ENOTDIR
+
 proc copyStamp*(path: string): string {.raises: [OSError].} =
   ## The identity of the file at `path` as a text, its size and its modification time
   ## (seconds and nanoseconds since 1970): what a copy of a records database is known by
@@ -216,7 +222,7 @@ proc copyStamp*(path: string): string {.raises: [OSError].} =
     let t = info.lastWriteTime
     result = $info.size & ":" & $t.toUnix & "." & $t.nanosecond
   except OSError as e:
-    if not e.isAbsent: raise
+    if not (e.isAbsent or e.isNoFolder): raise
     let folder = if path.parentDir.len > 0: path.parentDir else: "."
     if not fs.dirExists(folder):
       raise newException(OSError, "the folder " & folder & " is not there")
@@ -230,7 +236,8 @@ proc sameCopy(a, b: string): bool {.raises: [IOError].} =
     try:
       discard fs.getFileInfo(b)
     except OSError as e:
-      if e.isAbsent: return false
+      # (not there, or its folder is not: it is no file of ours; Windows says 3 for that)
+      if e.isAbsent or e.isNoFolder: return false
       raise
     result = fs.sameFile(a, b)
   except OSError as e:
