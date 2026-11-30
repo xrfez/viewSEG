@@ -9,10 +9,12 @@
 ## the list change, never on every frame.
 
 import std/strutils
+import sdl3_nim
 import imguin/cimgui
-import ../../core/[crsrows, state]
-import ../../view/[crslist, theme]
+import ../../core/[crsrows, gridfolders, state]
+import ../../view/[crslist, gridwords, theme]
 import marks, style
+from outputwindow import fileUrl
 
 const
   PopupId = "Choose the coordinate system###crs.chooser"
@@ -21,16 +23,19 @@ const
 type
   CrsChooser* = object
     ## The chooser's own state between frames.
-    asked: bool       ## open it next frame
+    asked: bool               ## open it next frame
     query: array[QueryBytes, char]
     filters: CrsFilters
-    picked: string    ## the code of the picked row; "" for none
-    matches: seq[int] ## the rows the search gave, as indices into the list
+    picked: string            ## the code of the picked row; "" for none
+    matches: seq[int]         ## the rows the search gave, as indices into the list
     seenQuery: string
     seenFilters: CrsFilters
     seenRows: int
     seenStatus: CatalogStatus
     searched: bool
+    grids: seq[GridFolderRow] ## the grid folders and their file counts, read on opening
+    gridsRead: bool
+    missing: seq[MissingGrid] ## grids the project's survey lacks (none reaches here yet)
 
 proc open*(c: var CrsChooser) =
   ## Opens the chooser, with an empty search and nothing picked.
@@ -39,6 +44,7 @@ proc open*(c: var CrsChooser) =
   c.picked = ""
   c.filters = CrsFilters()
   c.searched = false
+  c.gridsRead = false
 
 func unitWords*(word: string): string =
   ## A project file's unit word ("usFeet") in words; "" when none is given.
@@ -78,6 +84,28 @@ proc refresh(c: var CrsChooser; cat: CrsCatalog) =
       for i in c.matches:
         if cat.rows[i].code == c.picked: found = true
       if not found: c.picked = ""
+
+proc readGrids(c: var CrsChooser; st: AppState) =
+  ## Lists the grid folders and counts their files: when the chooser opens and after the
+  ## button, never every frame.
+  c.grids = gridRowsFor(st.gridFolders, st.inProject)
+  for r in c.grids.mitems:
+    if r.path.len > 0: r.files = countGridFiles(r.path)
+  c.gridsRead = true
+
+proc drawGrids(c: var CrsChooser; st: AppState; t: Theme; marks: var Marks) =
+  if not c.gridsRead: c.readGrids(st)
+  igTextWrapped("%s", c.grids.gridLineWords.cstring)
+  marks.mark("crs.grids")
+  if st.inProject and c.grids.len > 0 and c.grids[0].path.len > 0:
+    if igButton((OpenProjectGridsLabel & "##crsgrids").cstring, ImVec2_c(x: 0, y: 0)):
+      if makeGridFolder(c.grids[0].path):
+        discard SDL_OpenURL(fileUrl(c.grids[0].path).cstring)
+      c.readGrids(st)
+    marks.mark("crs.grids.open")
+  let missing = c.missing.missingGridWords
+  if missing.len > 0:
+    igTextColored(vec4(t.roles[rlWarning]), "%s", missing.cstring)
 
 proc details(r: CrsRow; t: Theme) =
   igTextWrapped("%s", (r.name & " (" & r.code & ")").cstring)
@@ -132,7 +160,7 @@ proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
     igTextDisabled((if shown == 0: "No system matches." elif shown >= MaxCrsMatches:
       "The first " & $MaxCrsMatches & " matches: type more to narrow them." else:
       $shown & " matches.").cstring)
-    let footer = igGetFontSize() * 11
+    let footer = igGetFontSize() * 15
     if igBeginTable("##crslist", 4, ImGui_TableFlags_ScrollY.cint or ImGui_TableFlags_RowBg.cint or
         ImGui_TableFlags_Resizable.cint or ImGui_TableFlags_BordersInnerV.cint,
         ImVec2_c(x: 0, y: -footer), 0):
@@ -170,6 +198,7 @@ proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
     if pick >= 0: cat.rows[pick].details(t)
     else: igTextDisabled("Pick a system to see its unit, area and projection.")
   igEndChild()
+  c.drawGrids(st, t, marks)
   igSeparator()
   igBeginDisabled(c.picked.len == 0)
   if igButton("OK", ImVec2_c(x: igGetFontSize() * 6, y: 0)):

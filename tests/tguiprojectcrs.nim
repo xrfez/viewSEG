@@ -7,6 +7,7 @@
 ##   shows it; typing "texas south central" narrows it to rows; the first row is picked and
 ##   OK (or a double-click on the row) sets the project's system through `ckProjectCrs`
 ##   (the section then names it); the chooser holds no system of its own;
+## - the chooser draws the grids line (`crs.grids`), the folders and their file counts;
 ## - Clear takes the system away (the section says "Not set" again);
 ## - a read-only project shows the section dimmed (the buttons' tooltip says why), its buttons
 ##   do nothing when clicked, and a system sent anyway is refused in words and not set.
@@ -125,7 +126,8 @@ proc main*() =
       true)
     press("project.crs.change", proc (f: FrameInfo): bool = f.markOf("crs.query").size.x > 0)
     step("the list is asked for and read", noop, proc (f: FrameInfo): bool =
-      f.core.crsCatalog.status == catReady)
+      f.core.crsCatalog.status == catReady and f.markOf("crs.grids").size.x > 0 and
+        wait > 3) # the grids line is drawn
     proc typeQuery(f: FrameInfo) = f.typeText("texas south central")
     step("type a search", typeQuery, proc (f: FrameInfo): bool =
       f.markOf("crs.row.first").size.x > 0)

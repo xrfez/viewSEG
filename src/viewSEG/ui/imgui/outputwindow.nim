@@ -703,7 +703,8 @@ proc triCheck(label: string; state: int): bool =
   result = igCheckbox(label.cstring, addr on)
   if mixed: igPopItemFlag()
 
-proc fileUrl(path: string): string =
+proc fileUrl*(path: string): string =
+  ## The `file://` address of `path`, for the system to open.
   result = "file://"
   let body = if path.startsWith("/"): path else: "/" & path
   for c in body:
