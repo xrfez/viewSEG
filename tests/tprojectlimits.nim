@@ -466,7 +466,7 @@ proc main*() =
       doAssert projectDocumentProblem(projectDocument(ProjectDoc(name: "",
         stationMoves: moves))).len > 0, "the setup is over the limit"
       var st = initAppState()
-      st.setStationMoves moves
+      st.setStationMoves(moves, coWindow)
       proc commandFor(i: int; note: string; forget = false): Command =
         Command(kind: ckStationMove, moveLine: float64(1 + i div 1000),
           movePoint: float64(i mod 1000), moveIndex: 1, moveHasFrom: true,
@@ -532,7 +532,7 @@ proc main*() =
       var refused, taken = 0
       for j in max(0, fits - 3) .. min(MaxMoveNote, fits + 3):
         var st = initAppState()
-        st.setStationMoves moves
+        st.setStationMoves(moves, coWindow)
         st.apply Command(kind: ckStationMove, moveLine: 900, movePoint: 1, moveIndex: 1,
           moveX: 1, moveY: 2, moveNote: quotes[0 ..< j])
         let grew = st.project.doc.stationMoves.len == moves.len + 1
@@ -546,7 +546,7 @@ proc main*() =
       doAssert refused > 0 and taken > 0, "both answers: " & $around
       # a rule too
       var st = initAppState()
-      st.setStationMoves moves
+      st.setStationMoves(moves, coWindow)
       var rules: TraceRules
       st.apply Command(kind: ckTraceRule, ruleLine: 900, rulePoint: 1, ruleIndex: 1,
         ruleComponent: 2, ruleKind: rkKilled, ruleOn: true, ruleFrom: 1.7e9)

@@ -433,7 +433,7 @@ proc main*() =
       # a station move and a survey update leave the gather's keys as they were
       var moves = StationMoves()
       moves.add StationMove(station: stationKey(100, 105, 1), x: 1.0, y: 2.0)
-      st.setStationMoves(moves)
+      st.setStationMoves(moves, coWindow)
       for _ in 1 .. 3:
         doAssert st.settle(st.jobs.active.len == 0)
         sleep 100
@@ -441,7 +441,7 @@ proc main*() =
       doAssert not keyTouched.load, "the gather's key reached the file system"
       doAssert st.sayings("Matched Receiver gather") == 0
       setFsHook(nil)
-      st.setStationMoves(StationMoves())
+      st.setStationMoves(StationMoves(), coWindow)
       doAssert st.settle(st.jobs.active.len == 0)
 
     block replacedSaid:

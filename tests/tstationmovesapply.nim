@@ -122,7 +122,7 @@ proc main*() =
       let rev = st.sessions[0].keysRevision
       var moves = StationMoves()
       moves.add moveAt(RcvLine, FirstRcvPoint, 0, none(float64), 7000, OriginY)
-      st.setStationMoves(moves)
+      st.setStationMoves(moves, coWindow)
       doAssert st.settle(near(st.keysOf(1).rcvX, 7000)), "a move wins over the survey"
       doAssert near(st.keysOf(2).rcvX, rcvX(2)), "another station keeps the survey"
       doAssert st.sessions[0].keysRevision == rev + 1
@@ -130,10 +130,10 @@ proc main*() =
       doAssert near(st.keysOf(1).rcvX, 7000), "a later join still leaves the move in place"
       doAssert near(st.keysOf(2).rcvX, rcvX(2))
       let moved = st.sessions[0].keysRevision
-      st.setStationMoves(moves)
+      st.setStationMoves(moves, coWindow)
       doAssert st.settle(st.jobs.active.len == 0 and st.sessions[0].keysRevision == moved),
         "the same list does not bump the revision"
-      st.setStationMoves(StationMoves())
+      st.setStationMoves(StationMoves(), coWindow)
       doAssert st.settle(near(st.keysOf(1).rcvX, surveyX)), "removing the move restores the survey"
       doAssert st.sessions[0].keysRevision == moved + 1
 
@@ -145,18 +145,18 @@ proc main*() =
       let rev = st.sessions[0].keysRevision
       var moves = StationMoves()
       moves.add moveAt(RcvLine + 1, FirstRcvPoint, 0, none(float64), 7000, OriginY)
-      st.setStationMoves(moves)
+      st.setStationMoves(moves, coWindow)
       doAssert st.settle(near(st.keysOf(13).rcvX, 7000)), "a file with no survey takes the move"
       doAssert st.sessions[0].keysRevision == rev + 1
       var absent = StationMoves()
       absent.add moveAt(9, 9, 0, none(float64), 1, 1)
-      st.setStationMoves(absent)
+      st.setStationMoves(absent, coWindow)
       doAssert st.settle(near(st.keysOf(13).rcvX, 0) and st.sessions[0].keysRevision == rev + 2),
         "taking the move out restores the header"
       # The line above expects a restore (the previous move is gone) and a bump.
       # A second apply of a station the file does not have, with no bases left, does not bump.
       let held = st.sessions[0].keysRevision
-      st.setStationMoves(absent)
+      st.setStationMoves(absent, coWindow)
       doAssert st.settle(st.jobs.active.len == 0 and st.sessions[0].keysRevision == held and
         near(st.keysOf(13).rcvX, 0))
 
@@ -177,7 +177,7 @@ proc main*() =
         st.inspection.answer.table.rowTraces.len > 0), "the Headers window did not answer"
       var moves = StationMoves()
       moves.add moveAt(RcvLine + 1, FirstRcvPoint, 0, none(float64), 7000, OriginY)
-      st.setStationMoves(moves)
+      st.setStationMoves(moves, coWindow)
       doAssert st.settle(not st.inspection.waiting and st.inspection.answer.traces.len == 1 and
         st.inspection.answer.traces[0].id == id and
         near(st.inspection.answer.traces[0].keys.rcvX, 7000)),
@@ -217,7 +217,7 @@ proc main*() =
       st.jobs.active.len == 0), "the made O file was not kept: " & $st.project.doc.survey.len
     var moves = StationMoves()
     moves.add moveAt(RcvLine + 1, FirstRcvPoint, 0, none(float64), 7000, OriginY)
-    st.setStationMoves(moves)
+    st.setStationMoves(moves, coWindow)
     doAssert st.settle(near(st.keysOf(13).rcvX, 7000)), "the move was not applied"
     st.flushFiles()
     st.shutdown()
@@ -247,7 +247,7 @@ proc main*() =
         "a file opened after the survey failed kept the header position"
       var again = StationMoves()
       again.add moveAt(RcvLine + 1, FirstRcvPoint, 0, none(float64), 7100, OriginY)
-      st.setStationMoves(again)
+      st.setStationMoves(again, coWindow)
       doAssert st.settle(near(st.keysOf(13).rcvX, 7100)),
         "a move set after the survey failed was not applied"
       st.shutdown()

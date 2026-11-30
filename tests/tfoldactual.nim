@@ -391,10 +391,10 @@ proc main*() =
       # a station move, and the join options outside a project, move the stamp and the key
       var moves = StationMoves()
       moves.add StationMove(station: stationKey(1001, 101, 1), x: 1.0, y: 2.0)
-      st.setStationMoves(moves)
+      st.setStationMoves(moves, coWindow)
       doAssert actualStamp(st) != stamp and actualInputs(st).key != first.key,
         "a station move moves the stamp"
-      st.setStationMoves(StationMoves())
+      st.setStationMoves(StationMoves(), coWindow)
       let unmoved = actualStamp(st)
       var s = st.settings
       s.join.trailingDigits = not s.join.trailingDigits
