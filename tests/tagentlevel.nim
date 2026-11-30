@@ -132,7 +132,7 @@ proc main*() =
 
   block admitAtEveryLevel:
     for level in AgentLevel:
-      for need in nLook .. nWrite:
+      for need in nLook..nWrite:
         doAssert (admit(level, need) == "") == (ord(need) <= ord(level)), $level & $need
       doAssert admit(level, nNever).len > 0
 
