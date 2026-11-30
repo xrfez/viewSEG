@@ -148,6 +148,13 @@ type
     join*: JoinOutcome ## `wkJoin`
     why*: string ## `wkJoin`: what could not be read, when it was not done
 
+  PlaceAs* = enum
+    ## How a write-back's place ended (`rqPlaced`). A mirror of the disk thread's
+    ## outcome, so this module does not depend on the inbox.
+    paWritten ## the copy is in the project folder
+    paMoved   ## the file there was not the one this computer last wrote; nothing was written
+    paFailed  ## the copy could not be placed; the file there is as it was
+
   RequestKind* = enum
     rqOpen      ## open a database (interactive)
     rqClose     ## close it (interactive)
@@ -156,6 +163,8 @@ type
     rqSightings ## `sightingsOf` each of `ids` (interactive); the answer is `sightings`
     rqWrite     ## writes, committed with every other write taken in the turn (interactive)
     rqFence     ## answered when everything handed in before it is done (interactive)
+    rqSnapshot  ## hand a snapshot to the disk thread now, when one is owed (interactive)
+    rqPlaced    ## the disk thread's report of a write-back (interactive)
     rqBulkWrite ## chunks of writes, a transaction each (bulk)
     rqPage      ## `listContents` (bulk); the answer is `rows`
     rqPlan      ## `compactionPlan` (bulk); the answer is `rows`
@@ -175,6 +184,13 @@ type
     chunks*: seq[seq[WriteOp]]  ## `rqBulkWrite`
     limit*, offset*: int        ## `rqPage`
     seenBefore*: int64          ## `rqPlan`
+    writeBack*: bool            ## `rqClose`, `rqBulkWrite`: hand a snapshot over before answering
+    placeKey*: string           ## `rqPlaced`: the copy id the place was asked with
+    placeRequest*: int          ## `rqPlaced`: the place's number
+    placeAs*: PlaceAs           ## `rqPlaced`
+    placeStamp*: string         ## `rqPlaced`: the file's stamp, when known
+    placeStampKnown*: bool      ## `rqPlaced`: false when the file could not be looked at
+    placeWords*: string         ## `rqPlaced`: why a place failed, or why a stamp is unknown
 
   AnswerKind* = enum
     akOk          ## made: the payload fields are filled
@@ -196,6 +212,9 @@ type
       ## `rqBulkWrite`: the chunk `results` is of (from 0); the last answer of the request
       ## has `final` set and `chunk` the number of chunks done
     final*: bool ## `rqBulkWrite`: the request is over (done, or dropped)
+    placing*: bool ## a snapshot was handed to the disk thread
+    placeKey*: string ## that snapshot's copy id, so the place can be waited for
+    placeRequest*: int ## that place's number
 
 const
   NoStore* = StoreId(0)
@@ -288,8 +307,16 @@ func openProjectRequest*(store: StoreId; spec: TravelSpec): Request =
     storeKind: skProject, mode: if spec.writable: dmReadWrite else: dmReadOnly,
     travel: some(spec))
 
-func closeRequest*(store: StoreId): Request =
-  Request(store: store, kind: rqClose)
+func closeRequest*(store: StoreId; writeBack = false): Request =
+  ## Closes the database. With `writeBack`, when the working records are ahead and a
+  ## write-back is allowed, a snapshot is handed to the disk thread first and the answer
+  ## carries `placing`, `placeKey` and `placeRequest`, so the caller can wait for that
+  ## place before it lets the project's lock go. A write-back already due is handed over
+  ## the same way even when `writeBack` is false, so a close does not drop it. The answer
+  ## comes once the snapshot is handed over, not once the folder has the file. The
+  ## connection stays until that place is reported (the counters move then) and is closed
+  ## at once when nothing was handed over.
+  Request(store: store, kind: rqClose, writeBack: writeBack)
 
 func lookupRequest*(store: StoreId; items: seq[LookupItem]): Request =
   Request(store: store, kind: rqLookup, items: items)
@@ -310,12 +337,26 @@ func guarded*(kind: WriteKind): bool =
   ## Whether a bulk write may hold it: a newer value cannot lose to it.
   kind notin {wkTreat, wkSighting, wkRemove, wkRemoveApart, wkJoin, wkMake}
 
-func bulkWriteRequest*(store: StoreId; chunks: seq[seq[WriteOp]]): Request =
+func bulkWriteRequest*(store: StoreId; chunks: seq[seq[WriteOp]]; writeBack = false): Request =
   ## Only guarded writes (`guarded`): any other is a `Defect`, the caller's mistake.
+  ## With `writeBack`, a snapshot is handed over after the last chunk when one is owed;
+  ## the final answer then carries `placing`, as a close's does.
   for chunk in chunks:
     for op in chunk:
       doAssert op.kind.guarded, "a bulk write holds only guarded writes (see `guarded`)"
-  Request(store: store, kind: rqBulkWrite, chunks: chunks)
+  Request(store: store, kind: rqBulkWrite, chunks: chunks, writeBack: writeBack)
+
+func snapshotRequest*(store: StoreId): Request =
+  ## Asks for a snapshot now, when one is owed. The answer carries `placing` once the
+  ## snapshot is handed to the disk thread, or `placing` false and `why` when it is not.
+  Request(store: store, kind: rqSnapshot)
+
+func placedRequest*(store: StoreId; key: string; request: int; outcome: PlaceAs;
+    stamp: string; stampKnown: bool; words = ""): Request =
+  ## The disk thread's report of a write-back. `key` is the copy id the place was asked
+  ## with; a report whose key is not the one outstanding is ignored.
+  Request(store: store, kind: rqPlaced, placeKey: key, placeRequest: request,
+    placeAs: outcome, placeStamp: stamp, placeStampKnown: stampKnown, placeWords: words)
 
 func whyInvalid*(req: Request): string =
   ## Why the thread would refuse the request, in words; "" when it is whole. Checked
@@ -339,7 +380,8 @@ func whyInvalid*(req: Request): string =
         result = bad(op, true)
         if result.len > 0:
           return
-  else:
+  of rqOpen, rqClose, rqLookup, rqContents, rqSightings, rqFence, rqSnapshot, rqPlaced,
+      rqPage, rqPlan:
     discard
 
 func pageRequest*(store: StoreId; limit, offset: int): Request =

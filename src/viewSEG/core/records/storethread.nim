@@ -70,6 +70,17 @@
 ## `MaxChanged` of them) and posts `mkRecordsChanged` with those ids, then takes the
 ## database's current change number as known. Its own commits do not move its
 ## `data_version`, and a change number that follows its own is taken as its own.
+## The same poll writes a project's records back when one is due.
+##
+## **Write-back.** A snapshot of the working database (`makeFolderCopy`) is handed
+## to the disk thread (`placeDb`), which puts it in the project folder only when the
+## file there is still the one this computer last wrote. The counters move only when
+## that place is reported (`rqPlaced`) and the copy id is the one outstanding. One
+## place is outstanding at a time. It happens when a close or a bulk write asks,
+## on a snapshot request, at once after an open that says so, and a short while
+## after the last commit that held the user's work. A quit during the snapshot,
+## before it is handed over, removes the snapshot and puts the pending rows back;
+## it does not wait for a place already handed over.
 ##
 ## **Stop.** `stop(deadline)` refuses further requests, then: interactive requests
 ## still queued are run, and their writes committed; a bulk request is dropped at
@@ -92,9 +103,10 @@
 
 import std/[locks, monotimes, options, os, times]
 import ../[inbox, threads, timedwait]
+import ../diskio
 import ../filesystem
 import ../store/db
-import ./[queries, schema, storeprotocol, travelopen]
+import ./[queries, schema, storeprotocol, travelnames, travelopen, travelstore]
 
 const
   StoreStopWait* = initDuration(seconds = 5)
@@ -107,6 +119,31 @@ const
 var storeBusyMs* = 30_000
   ## how long a connection waits for another program's write lock before a write fails
   ## (`db.open`'s `busyMs`); set before a thread opens a database (a test shortens it)
+
+var travelIdleMs* = 30_000
+  ## how long after the last commit that held the user's work a write-back becomes due;
+  ## a test shortens it
+
+var travelBackoffMs* = [30_000, 60_000, 120_000, 300_000]
+  ## how long after a failed place the next try waits, then the next, and so on (the last
+  ## is kept); a test shortens them
+
+var travelSkipPlace* = false
+  ## Tests: after a snapshot, do not hand it over and do not undo it (a crash between the
+  ## snapshot and the handing over).
+
+const
+  ProjectFile = "project.nif"
+    ## the file a project folder has when it is really there (an empty mount is not)
+  UserWork = {wkEdits, wkTreat, wkTreatIfOlder, wkMake, wkJoin, wkRemove, wkRemoveApart}
+    ## commits of these move the idle time; a touch, a sighting, a content or a hash does not
+  DivergenceWhy = "The folder's records.vsdb was changed by another computer or replaced " &
+    "since this one read it. This computer's records are kept here and set aside and " &
+    "offered for import when the project is next opened. Working on one project from two " &
+    "computers at once is not supported."
+  StampLostWhy = "The records were written into the project folder, but the folder could " &
+    "not be looked at afterwards. Nothing more is written back in this run."
+  NoDiskWhy = "There is no disk thread, so nothing is written back."
 
 type
   Waiter = object
@@ -133,6 +170,7 @@ type
     poster: Poster
     thread: Thread[ptr StoreObj]
     links: int      ## the `StoreThread` and every `StoreLink`; changed atomically
+    disk: ptr DiskIo ## not owned; nil means nothing is written back
 
   StoreThread* = object
     ## The store thread. Move-only; destroying it stops the thread. A default
@@ -156,6 +194,20 @@ type
     view: string         ## a read-only view file made at the open, removed at the close
     lastSeq: int64       ## the highest change number this thread knows of
     lastVersion: int64   ## `data_version` as last read
+    projectFolder: string ## the project folder a write-back places into; "" for none
+    keyFolder: string    ## the working copies' folder, where a snapshot is made
+    due: bool            ## a write-back is owed once `dueAt` has passed
+    dueAt: MonoTime
+    outstandingKey: string ## the copy id handed over and not yet reported; "" for none
+    outstandingN: int
+    outstandingGen: int64
+    outgoing: string     ## the snapshot's path, while one is outstanding or left by a crash
+    diverged: bool       ## the folder's file was not the one this computer last wrote
+    stampLost: bool      ## a place landed but its stamp could not be recorded
+    failures: int        ## failed places since the last one that landed
+    failureSaid: bool    ## the failure has been said once this run
+    placedOnce: bool     ## a place has landed since the open
+    closing: bool        ## the close was answered; the connection waits for the place
 
   Turn = enum
     tuInteractive, tuBulk, tuPoll, tuStop
@@ -168,6 +220,7 @@ type
     hasActive: bool
     cursor: int       ## its next chunk
     failedWhy: string ## the first chunk of the request in hand that failed
+    nextPlace: int    ## the next write-back's number
 
 proc release(p: ptr StoreObj) =
   ## Drops one count of the shared object; the last one frees it.
@@ -269,7 +322,7 @@ proc message(k: RequestKind; final: bool; ans: sink Answer): Msg =
     else: Msg(kind: mkRecordsWritten, recAnswer: ans)
   of rqContents, rqSightings, rqPage: Msg(kind: mkRecordsPage, recAnswer: ans)
   of rqPlan: Msg(kind: mkRecordsPlan, recAnswer: ans)
-  of rqFence, rqOpen, rqClose: Msg(kind: mkRecordsDone, recAnswer: ans)
+  of rqFence, rqOpen, rqClose, rqSnapshot, rqPlaced: Msg(kind: mkRecordsDone, recAnswer: ans)
 
 proc reply(d: ptr StoreObj; q: var Queued; ans: sink Answer) =
   ## Gives the answer to the asker, or posts it. A request with a waiter has one answer.
@@ -328,6 +381,9 @@ proc dropView(s: var Slot) =
 proc openProjectStore(w: var Worker; q: Queued) =
   ## A project's records, opened by the decision table (`travelopen`).
   var s = Slot(id: q.req.store, path: q.req.path, kind: q.req.storeKind, state: ssOpening)
+  if q.req.travel.isSome:
+    s.projectFolder = q.req.travel.get.folder
+    s.keyFolder = q.req.travel.get.keyFolder
   w.status(s)
   var opened = openProject(q.req.travel.get, storeBusyMs)
   s.path = opened.path
@@ -344,6 +400,9 @@ proc openProjectStore(w: var Worker; q: Queued) =
       s.db.close()
       s.state = ssUnavailable
       s.why = e.msg
+  if s.travel.writeBack == wbAtOnce and s.state == ssReady:
+    s.due = true
+    s.dueAt = getMonoTime()
   w.status(s)
   let at = w.find(s.id)
   if at >= 0:
@@ -395,17 +454,286 @@ proc openStore(w: var Worker; q: Queued) =
     w.slots.delete at # the id was used twice: the newer open replaces the older
   w.slots.add move(s)
 
+# -------------------------------------------------------------- write-back ---
+
+type Handed = object
+  placing: bool
+  key: string
+  n: int
+  why: string
+
+proc asideWanted(s: Slot): string =
+  ## The name an unusable file in the project folder is to take, when the open asked for
+  ## that. The records thread does not rename it.
+  if s.travel.writeBack == wbBlocked: s.travel.folderAside else: ""
+
+proc blockedWhy(s: Slot): string =
+  result = "The records file in the project folder is unusable, so nothing is written back."
+  let aside = asideWanted(s)
+  if aside.len > 0:
+    result.add " It is to be set aside as " & aside & "."
+
+proc cannotWriteBack(s: Slot): string =
+  ## Why a write-back must not be attempted; "" when it may (it may still not be owed).
+  if s.outstandingKey.len > 0:
+    "A write-back is already being written into the project folder."
+  elif s.state == ssReadOnly:
+    "The database is open read-only, so nothing is written back."
+  elif s.travel.writeBack == wbNever:
+    "Nothing is written back for this database."
+  elif s.travel.writeBack == wbBlocked:
+    blockedWhy(s)
+  elif s.travel.writeBack == wbHeld:
+    "The records in the project folder could not be read, so nothing is written back."
+  elif s.diverged:
+    DivergenceWhy
+  elif s.stampLost:
+    StampLostWhy
+  elif s.state != ssReady or not s.travel.decided:
+    "Nothing is written back for this database."
+  elif s.projectFolder.len == 0 or s.keyFolder.len == 0:
+    "There is no project folder, so nothing is written back."
+  else:
+    ""
+
+proc owed(s: Slot): bool =
+  ## Whether a snapshot is owed now: the records are ahead, the open's first copy has not
+  ## landed, or a failed place is still owed.
+  if s.state != ssReady or not s.db.isOpen: return false
+  if s.travel.writeBack notin {wbNormal, wbAtOnce}: return false
+  if s.diverged or s.stampLost or s.outstandingKey.len > 0: return false
+  try:
+    if s.db.aheadOf: return true
+  except CatchableError:
+    return false
+  (s.travel.writeBack == wbAtOnce and not s.placedOnce) or s.failures > 0
+
+proc noteUserWork(s: var Slot) =
+  ## A commit that held the user's work: the idle time starts now, unless the open's
+  ## write is already due and has not landed.
+  if s.travel.writeBack notin {wbNormal, wbAtOnce}: return
+  if s.diverged or s.stampLost or s.closing: return
+  if s.travel.writeBack == wbAtOnce and not s.placedOnce and s.due and
+      s.dueAt <= getMonoTime():
+    return
+  s.due = true
+  s.dueAt = getMonoTime() + initDuration(milliseconds = travelIdleMs)
+
+proc landedUserWork(groups: seq[seq[WriteOp]]; results: seq[seq[WriteResult]]): bool =
+  for g in 0 ..< min(groups.len, results.len):
+    for o in 0 ..< min(groups[g].len, results[g].len):
+      if groups[g][o].kind in UserWork and results[g][o].failed.len == 0:
+        return true
+
+proc removeCopy(path: string) =
+  if path.len == 0: return
+  for side in ["", "-wal", "-shm", "-journal"]:
+    try:
+      fs.removeClosedDb(path & side)
+    except CatchableError:
+      discard
+
+proc restorePending(db: Database; prior: TravelMeta) =
+  ## Puts the pending rows back as they were before a snapshot that was not handed over.
+  if not db.isOpen: return
+  db.transaction:
+    var m = db.readTravelMeta
+    m.pendingCopyId = prior.pendingCopyId
+    m.pendingSeq = prior.pendingSeq
+    db.writeTravelMeta(m)
+
+proc sayWhy(w: Worker; s: var Slot; why: string) =
+  s.why = why
+  w.status(s)
+
+proc backoffOf(failures: int): int =
+  if travelBackoffMs.len == 0: return travelIdleMs
+  let i = min(max(failures, 1), travelBackoffMs.len) - 1
+  travelBackoffMs[i]
+
+proc fillPlacing(ans: var Answer; h: Handed) =
+  ans.placing = h.placing
+  ans.placeKey = h.key
+  ans.placeRequest = h.n
+  if ans.why.len == 0 and h.why.len > 0:
+    ans.why = h.why
+
+proc handOver(w: var Worker; s: var Slot): Handed =
+  ## Steps of a write-back: refuse, read the meta, snapshot, abandon on a quit, hand over.
+  let refused = cannotWriteBack(s)
+  if refused.len > 0:
+    if s.travel.writeBack notin {wbNormal, wbAtOnce} or s.diverged or s.stampLost or
+        s.state != ssReady or s.outstandingKey.len > 0:
+      if s.outstandingKey.len == 0: s.due = false
+    return Handed(why: refused)
+  if w.d.disk == nil:
+    return Handed(why: NoDiskWhy)
+  if not owed(s):
+    s.due = false
+    return
+  var stored: TravelMeta
+  try:
+    stored = s.db.readTravelMeta
+  except CatchableError as e:
+    return Handed(why: e.msg)
+  if stored.unreadable != {}:
+    return Handed(why: "Rows of the working records cannot be read, so nothing is written back.")
+  if not isProjectId(stored.projectId):
+    return Handed(why: "The working records have no project id, so nothing is written back.")
+  inc w.nextPlace
+  let n = w.nextPlace
+  let path = s.keyFolder / outgoingName(Natural(getCurrentProcessId()), Natural(n))
+  var made: TravelMeta
+  try:
+    var asked = stored
+    asked.writtenBy = "this computer"
+    asked.writtenAt = 0
+    made = s.db.makeFolderCopy(path, asked)
+  except CatchableError as e:
+    return Handed(why: e.msg)
+  if w.quitting():
+    removeCopy(path)
+    try: restorePending(s.db, stored)
+    except CatchableError: discard
+    return Handed(why: "The write-back was stopped before it was handed over.")
+  if travelSkipPlace:
+    s.outgoing = path
+    return Handed(why: "The snapshot was left unhanded.")
+  let expect = if s.travel.expectAbsent: "" else: stored.baseStamp
+  w.d.disk.placeDb(path, s.projectFolder / FolderCopyName, made.copyId, n, expect,
+    s.projectFolder / ProjectFile)
+  s.outstandingKey = made.copyId
+  s.outstandingN = n
+  s.outstandingGen = made.generation
+  s.outgoing = path
+  s.due = false
+  Handed(placing: true, key: made.copyId, n: n)
+
+proc finishClose(w: var Worker; i: int) =
+  let closed = Slot(id: w.slots[i].id, path: w.slots[i].path, kind: w.slots[i].kind,
+    state: ssClosed)
+  dropView(w.slots[i])
+  w.slots.delete i
+  w.status(closed)
+
+proc confirmPlaced(w: var Worker; i: int; q: Queued) =
+  ## Moves the counters once the outstanding copy is the one reported written.
+  var s = addr w.slots[i]
+  let known = q.req.placeStampKnown
+  var lost = false
+  try:
+    s.db.transaction:
+      var m = s.db.readTravelMeta
+      if s.outstandingKey.len == 0 or m.pendingCopyId != s.outstandingKey:
+        raise newException(StoreError, "the pending copy is not the one just written")
+      m.baseCopyId = s.outstandingKey
+      m.baseGeneration = s.outstandingGen
+      if known and q.req.placeStamp.len > 0:
+        m.baseStamp = q.req.placeStamp
+      m.writtenSeq = m.pendingSeq
+      m.pendingCopyId = ""
+      m.pendingSeq = 0
+      s.db.writeTravelMeta(m)
+  except CatchableError:
+    lost = true
+  s.outstandingKey = ""
+  s.outstandingN = 0
+  s.outgoing = ""
+  s.placedOnce = true
+  s.failures = 0
+  s.failureSaid = false
+  s.travel.expectAbsent = false
+  if not known or lost:
+    s.stampLost = true
+    s.due = false
+    w.sayWhy(s[], StampLostWhy)
+  elif s.closing:
+    discard
+  else:
+    var ahead = false
+    try: ahead = s.db.aheadOf
+    except CatchableError: ahead = false
+    if ahead and s.travel.writeBack in {wbNormal, wbAtOnce}:
+      s.due = true
+      s.dueAt = getMonoTime() + initDuration(milliseconds = travelIdleMs)
+
+proc placedTurn(w: var Worker; q: var Queued) =
+  let i = w.find(q.req.store)
+  if i < 0:
+    w.d.reply(q, q.answerFor(akUnavailable, "there is no such database"))
+    return
+  let key = q.req.placeKey
+  if key.len == 0 or key != w.slots[i].outstandingKey or
+      q.req.placeRequest != w.slots[i].outstandingN:
+    w.d.reply(q, q.answerFor()) # a late or empty report: the counters stay
+    return
+  var why = ""
+  case q.req.placeAs
+  of paWritten:
+    w.confirmPlaced(i, q)
+    if w.slots[i].stampLost: why = StampLostWhy
+  of paMoved:
+    w.slots[i].diverged = true
+    w.slots[i].due = false
+    w.slots[i].outstandingKey = ""
+    w.slots[i].outgoing = ""
+    why = DivergenceWhy
+    w.sayWhy(w.slots[i], why)
+  of paFailed:
+    w.slots[i].outstandingKey = ""
+    w.slots[i].outgoing = ""
+    inc w.slots[i].failures
+    if not w.slots[i].closing:
+      w.slots[i].due = true
+      w.slots[i].dueAt = getMonoTime() + initDuration(milliseconds = backoffOf(w.slots[i].failures))
+      if not w.slots[i].failureSaid:
+        w.slots[i].failureSaid = true
+        why = "The records could not be written into the project folder"
+        if q.req.placeWords.len > 0: why.add ": " & q.req.placeWords
+        why.add ". It will be tried again."
+        w.sayWhy(w.slots[i], why)
+    elif q.req.placeWords.len > 0:
+      why = q.req.placeWords
+  var ans = q.answerFor()
+  ans.why = why
+  w.d.reply(q, ans)
+  if w.slots[i].closing:
+    w.finishClose(i)
+
+proc maybeWriteBack(w: var Worker; s: var Slot) =
+  if w.quitting() or s.closing or w.d.disk == nil: return
+  if s.outstandingKey.len > 0 or not s.due: return
+  if getMonoTime() < s.dueAt: return
+  discard w.handOver(s)
+
 proc closeStore(w: var Worker; q: var Queued) =
   let i = w.find(q.req.store)
   if i < 0:
     w.d.reply(q, q.answerFor(akUnavailable, "there is no such database"))
+    return
+  var handed = Handed()
+  if w.slots[i].outstandingKey.len > 0:
+    w.slots[i].closing = true
+    var ans = q.answerFor()
+    ans.placing = true
+    ans.placeKey = w.slots[i].outstandingKey
+    ans.placeRequest = w.slots[i].outstandingN
+    w.d.reply(q, ans)
+    return
+  let dueNow = w.slots[i].due and w.slots[i].dueAt <= getMonoTime()
+  if q.req.writeBack or dueNow:
+    if w.d.disk == nil:
+      if q.req.writeBack: handed.why = NoDiskWhy
+    else:
+      handed = w.handOver(w.slots[i])
+  var ans = q.answerFor()
+  fillPlacing(ans, handed)
+  if handed.placing:
+    w.slots[i].closing = true
+    w.d.reply(q, ans) # the connection stays until the place is reported
   else:
-    let closed = Slot(id: w.slots[i].id, path: w.slots[i].path, kind: w.slots[i].kind,
-      state: ssClosed)
-    dropView(w.slots[i])
-    w.slots.delete i # closes the connection: no statement is alive on it
-    w.status(closed)
-    w.d.reply(q, q.answerFor())
+    w.d.reply(q, ans)
+    w.finishClose(i)
 
 # ---------------------------------------------------------------- reading ---
 
@@ -559,6 +887,8 @@ proc writesTurn(w: var Worker; batch: var seq[Queued]; first, last: int) =
         groups.add move(batch[k].req.ops)
       var failed = ""
       var results = w.commit(i, groups, failed)
+      if landedUserWork(groups, results):
+        noteUserWork(w.slots[i])
       for n in 0..<members.len:
         var ans = batch[members[n]].answerFor()
         ans.results = move results[n]
@@ -582,16 +912,29 @@ proc chunkTurn(w: var Worker) =
         var ans = q.answerFor()
         ans.chunk = w.cursor
         var failed = ""
+        var user = false
+        for op in q.req.chunks[w.cursor]:
+          if op.kind in UserWork: user = true
         var results = w.commit(i, @[move(q.req.chunks[w.cursor])], failed)
+        if user and failed.len == 0:
+          noteUserWork(w.slots[i])
         ans.results = move results[0]
         if failed.len > 0 and w.failedWhy.len == 0:
           w.failedWhy = failed
         inc w.cursor
         w.d.reply(q, ans)
     if w.hasActive and w.cursor >= q.req.chunks.len:
+      var handed = Handed()
+      if q.req.writeBack:
+        let i = w.find(q.req.store)
+        if i >= 0 and w.d.disk != nil:
+          handed = w.handOver(w.slots[i])
+        elif i >= 0 and w.d.disk == nil:
+          handed.why = NoDiskWhy
       var fin = q.answerFor(if w.failedWhy.len > 0: akFailed else: akOk, w.failedWhy)
       fin.final = true
       fin.chunk = w.cursor
+      fillPlacing(fin, handed)
       w.d.reply(q, fin)
       w.hasActive = false
   of rqPage, rqPlan:
@@ -619,6 +962,22 @@ proc interactiveTurn(w: var Worker; batch: var seq[Queued]) =
       inc i
     of rqClose:
       w.closeStore(batch[i])
+      inc i
+    of rqSnapshot:
+      let at = w.find(batch[i].req.store)
+      var handed = Handed()
+      if at < 0:
+        handed.why = "there is no such database"
+      elif w.d.disk == nil:
+        handed.why = NoDiskWhy
+      else:
+        handed = w.handOver(w.slots[at])
+      var ans = batch[i].answerFor(if at < 0: akUnavailable else: akOk)
+      fillPlacing(ans, handed)
+      w.d.reply(batch[i], ans)
+      inc i
+    of rqPlaced:
+      w.placedTurn(batch[i])
       inc i
     of rqFence:
       w.d.reply(batch[i], batch[i].answerFor())
@@ -660,6 +1019,8 @@ proc poll(w: var Worker) =
               overflow: found.more))
       except CatchableError:
         discard # a read that fails now is tried again at the next poll
+  for s in w.slots.mitems:
+    w.maybeWriteBack(s)
 
 # -------------------------------------------------------------------- loop ---
 
@@ -747,13 +1108,16 @@ proc `=wasMoved`*(x: var StoreThread) =
 proc `=copy`*(dest: var StoreThread; src: StoreThread) {.error.}
 proc `=dup`*(src: StoreThread): StoreThread {.error.}
 
-proc newStoreThread*(poster: sink Poster): StoreThread =
-  ## Starts the thread; it reports through `poster`.
+proc newStoreThread*(poster: sink Poster; disk: ptr DiskIo = nil): StoreThread =
+  ## Starts the thread; it reports through `poster`. `disk`, when not nil, is the disk
+  ## thread a write-back hands a snapshot to; it is not owned. Nil means nothing is
+  ## written back, and a close that asks says so.
   let p = cast[ptr StoreObj](allocShared0(sizeof(StoreObj)))
   initLock p.lock
   initCond p.changed
   initCond p.over
   p.poster = poster
+  p.disk = disk
   p.links = 1
   result = StoreThread(p: p)
   createThread(p.thread, run, p)
