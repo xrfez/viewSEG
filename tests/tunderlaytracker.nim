@@ -263,6 +263,29 @@ proc main*() =
     f.onceEach
     doAssert t.close()
 
+  block ring_pan_reads_nothing_twice:
+    # pans of 4096 x 3072 under a 1600 x 900 view with the ring, at several heights: no piece
+    # is uploaded twice (the ring is whole, so a piece never leaves the list while resident)
+    let path = save("rp.tif", 4096, 3072, 1)
+    let levels = pyramid(4096, 3072, 1)
+    var found: seq[WantedPiece] = @[]
+    var scratch = WantedScratch()
+    for south in [300.0, 520.0, 700.0, 900.0, 1130.0]:
+      var t = newUnderlayTracker()
+      var f = Fake()
+      t.setPicture(1, infoOf(path, 4096, 3072, 1), northUp(3072))
+      var x = 800.0
+      while x < 3300.0:
+        let v = view(x - 800, south, x + 800, south + 900)
+        t.settle(f, v, 1.0, t0)
+        discard wanted(found, scratch, northUp(3072), MeshIndex(), levels, 0, v, 100000, true)
+        doAssert t.wantedKeys(1).len == found.len, "the ring was cut: " & $t.wantedKeys(1).len &
+          " of " & $found.len
+        x += 131.0
+      f.onceEach
+      doAssert f.count(ukPiece) > 20
+      doAssert t.close()
+
   block no_want_when_unchanged:
     let path = save("nw.tif", 3072, 2048)
     var t = newUnderlayTracker()
@@ -604,6 +627,41 @@ proc main*() =
     for c in f.log:
       if c.kind == ukPiece:
         doAssert c.mesh.x[0] > 4000.0, "the result of the replaced placement was used"
+    doAssert t.close()
+
+  block removed_picture_build_never_matches:
+    # a slow build, the picture removed and given again with the same id and another mesh: the
+    # new build ends first, then the old one, whose index must not replace the new picture's
+    let path = save("rb.tif", 3072, 2048)
+    var t = newUnderlayTracker()
+    t.ring = false
+    var f = Fake()
+    let base = threadCount()
+    holdBuilds.store(true)
+    let first = buildTickets.load() + 1
+    t.setPicture(1, infoOf(path, 3072, 2048), warped(3072, 2048))
+    t.removePicture(1)
+    var shifted = warped(3072, 2048)
+    for x in shifted.mesh.x.mitems:
+      x += 5000.0
+    t.setPicture(1, infoOf(path, 3072, 2048), shifted)
+    let a = view(5522, 522, 6526, 1526)
+    onlyBuild.store(first + 1)
+    holdBuilds.store(false)
+    t.settle(f, a, 1.0, t0)
+    doAssert t.isReady(1) and t.residentCount(1) >= 4
+    onlyBuild.store(0) # the old build may end now
+    for i in 0 ..< 400:
+      t.step(f, a, 1.0, t0)
+      if threadCount() == base + 1: break # the reader's thread is the one left
+      sleep Step
+    when defined(linux):
+      doAssert threadCount() == base + 1, "the old build did not end"
+    t.step(f, a, 1.0, t0)
+    doAssert t.wantedKeys(1).len >= 4, "the removed picture's index replaced the new one"
+    for c in f.log:
+      if c.kind == ukPiece:
+        doAssert c.mesh.x[0] > 4000.0
     doAssert t.close()
 
   block close_with_a_build_running:

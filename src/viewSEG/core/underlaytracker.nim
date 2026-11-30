@@ -45,7 +45,8 @@
 ## view have not all arrived, its coarser pieces count as wanted too, so there is no hole
 ## while zooming in. What is wanted is kept to the budget by `update`, which shares it by
 ## need, the top picture first, and steps the bottom pictures to coarser levels; it never
-## asks for nothing of a picture that has something in view.
+## asks for nothing of a picture that has something in view, so the budget may be passed by
+## one piece for each picture in view.
 ##
 ## **Origin.** Vertices go to the GPU relative to an origin (`setOrigin`). When it changes,
 ## every resident piece's mesh and the preview's are given again (`ukPieceMesh`,
@@ -126,7 +127,8 @@ type
     mkStalled     ## "the drive does not answer": a read has lasted `stallAfter`
     mkPreview     ## the small copy could not be made
     mkAnswers     ## the drive that did not answer (`mkStalled`) answers again
-    mkRefused     ## the reader serves too many pictures: this one gets no pieces
+    mkRefused     ## the reader serves too many pictures: this one gets no pieces; the caller
+                  ## clears the sentence when pieces arrive
     mkBuildFailed ## the placement's index could not be started: the picture stays on its preview
     mkPreviewLost ## the preview was lost on the GPU: give it again with `setPreview`
 
@@ -158,7 +160,7 @@ type
     file: PictureFile
     levels: seq[LevelSize]
     placement: Placement
-    placeSerial: int
+    placeSerial: int             ## tracker-wide serial: a removed picture's build never matches
     idx: MeshIndex
     idxReady: bool
     meshDirty: bool              ## the resident meshes are to be given again (origin or placement)
@@ -189,6 +191,7 @@ type
     placement: Placement
     idx: MeshIndex
     done: Atomic[bool]
+    ticket: int
     thread: Thread[ptr BuildTask]
 
   Build = object
@@ -218,6 +221,7 @@ type
     replies: seq[PieceReply]
     stalledSent: int
     wants: int
+    serial: int
     closed: bool
 
 proc `=destroy`(s: var Service)
@@ -293,13 +297,19 @@ var
     ## Builds still running when their tracker was closed.
 initLock buildLock
 
-var holdBuilds*: Atomic[bool]
-  ## For tests only: while true, a build thread waits before it builds, so a test can
-  ## hold a build running and release it.
+var
+  holdBuilds*: Atomic[bool]
+    ## For tests only: while true, a build thread waits before it builds, so a test can
+    ## hold a build running and release it.
+  onlyBuild*: Atomic[int]
+    ## For tests only: when not 0, only the build with this ticket runs (the others wait).
+  buildTickets*: Atomic[int]
+    ## For tests only: the tickets given so far, one to each build started, from 1.
 
 proc buildMain(t: ptr BuildTask) {.thread, nimcall.} =
   {.cast(gcsafe).}:
-    while holdBuilds.load(moAcquire):
+    while holdBuilds.load(moAcquire) or
+        (onlyBuild.load(moAcquire) != 0 and onlyBuild.load(moAcquire) != t.ticket):
       sleep 1
   try:
     t.idx = buildMeshIndex(t.placement)
@@ -331,6 +341,7 @@ proc startBuild(t: var UnderlayTracker; i: int) =
   template p: untyped = t.pics[i]
   p.needBuild = false
   let task = createShared(BuildTask)
+  task.ticket = buildTickets.fetchAdd(1) + 1
   task.placement = Placement(kind: pkMesh, mesh: p.placement.mesh,
     pixelSize: p.placement.pixelSize, affine: p.placement.affine, step: p.placement.step)
   var started = true
@@ -423,7 +434,8 @@ proc setPicture*(t: var UnderlayTracker; id: int; info: UnderlayInfo;
   if p.levels.len == 0 and info.width > 0 and info.height > 0:
     p.levels.add LevelSize(width: info.width, height: info.height)
   p.placement = if info.ok: placement else: Placement(kind: pkRefused)
-  inc p.placeSerial
+  inc t.serial
+  p.placeSerial = t.serial
   p.idx = MeshIndex()
   p.idxReady = p.placement.kind != pkMesh
   p.meshDirty = true
@@ -582,13 +594,13 @@ proc chooseLevel(t: var UnderlayTracker; i: int; view: Bounds; mapPerPixel: floa
 proc fillPicture(t: var UnderlayTracker; i: int; view: Bounds; now: MonoTime;
     leftover: var int) =
   ## The pieces of one picture at its level: the share it was given, and, with `ring`, the
-  ## pieces around the view from what the pictures left over (at most half the view's
-  ## again, and 8).
+  ## pieces around the view from what the pictures left over (at most the view's own
+  ## count and 8 more, which holds the one-piece ring).
   template p: untyped = t.pics[i]
   t.found.setLen 0
   p.clearWanted()
   if p.take > 0:
-    let ring = if t.ring: min(leftover, p.need div 2 + 8) else: 0
+    let ring = if t.ring: min(leftover, p.need + 8) else: 0
     discard wanted(t.found, t.scratch, p.placement, p.idx, p.levels, p.level, view,
       p.take + ring, t.ring)
     leftover = max(0, leftover - max(0, t.found.len - p.take))
