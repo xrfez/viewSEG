@@ -54,6 +54,7 @@ var stepFails = ""
 var stepWrites = 0
 var copying = false
 var dstName = ""
+var srcName = ""
 
 var seenWrites: seq[string]
 
@@ -73,7 +74,14 @@ proc failStep(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
   {.cast(gcsafe).}:
     var hit = false
     case stepFails
-    of "read": hit = op == foRead
+    of "read": hit = op == foRead and path == srcName
+    of "unwritable":
+      # the folder loses its write permission while the source is read
+      hit = op == foRead and path == srcName
+      if hit:
+        {.cast(gcsafe).}:
+          try: setFilePermissions(dstName.parentDir, {fpUserRead, fpUserExec})
+          except OSError, IOError: discard
     of "copy", "sync":
       if op == foWrite and (if copying: path == dstName else: path.endsWith(".tmp")):
         inc stepWrites
@@ -101,7 +109,7 @@ proc failStep(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
         except IOError:
           discard
     of "statDest": hit = op == foStat and path == dstName
-    of "statLog": hit = op == foRead and path == dstName & "-wal"
+    of "statLog": hit = op == foStat and path == dstName & "-wal"
     else: discard
     if hit: raise newException(OSError, "drive gone (simulated)")
 
@@ -317,6 +325,7 @@ proc main*() =
     # a step that fails: the destination is as it was, nothing is left behind
     writeFile(src, "small db bytes")
     dstName = dst
+    srcName = src
     copying = false
     for step in ["read", "copy", "sync", "rename"]:
       writeFile(dst, "old db")
@@ -514,6 +523,22 @@ proc main*() =
       tmpMsg = e.msg
     doAssert tmpMsg.startsWith("cannot place " & dst), tmpMsg
     for n in 0 .. 9: removeFile(tmpBase & (if n == 0: "" else: "." & $n) & ".tmp")
+    # a partial copy that cannot be unlinked (no write permission in its folder) is named
+    when not defined(windows):
+      if geteuid() != 0:
+        stepFails = "unwritable"
+        dstName = dst
+        setFsHook(failStep)
+        var unlinkMsg = ""
+        try:
+          fs.copyClosedDb(src, dst)
+        except IOError as e:
+          unlinkMsg = e.msg
+        finally:
+          setFsHook(nil)
+          setFilePermissions(dir, {fpUserRead, fpUserWrite, fpUserExec})
+        doAssert unlinkMsg.endsWith("a partial copy may remain at " & dst), unlinkMsg
+        removeFile(dst)
     # a copy that fails is removed only while the name is still its own file
     stepFails = "swap"
     stepWrites = 0

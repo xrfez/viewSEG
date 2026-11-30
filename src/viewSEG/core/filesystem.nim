@@ -556,7 +556,7 @@ proc closedProblem(path: string; main: bool): string {.raises: [].} =
     for ext in ClosedSideSuffixes:
       let side = path & ext
       try:
-        enter(foRead, side)
+        enter(foStat, side)
         let at = lookAt(side)
         if at.there and (at.size > 0 or not at.plain):
           return path & " has a " & ext[1 .. ^1] & " beside it: it is not closed cleanly"
