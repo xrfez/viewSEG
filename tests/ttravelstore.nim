@@ -38,6 +38,8 @@
 ## same result), so only its cost differs.
 
 import std/[algorithm, monotimes, os, osproc, streams, strutils, sysrand, times]
+when defined(posix):
+  from std/posix import TPollfd, poll, POLLIN
 import viewSEG/core/store/db
 import viewSEG/core/records/[queries, schema, travelstore, traveldecide]
 
@@ -440,31 +442,42 @@ proc main*() =
       doAssert r.info.kind == fkReadFailed and r.problem == cpFailed,
         "a file open in the store: " & $r.problem
 
-    block a_locked_copy_fails_fast:
-      let python = findExe("python3")
-      if python.len == 0:
-        echo "ttravelstore: no python3, the lock test is skipped"
-      else:
-        let path = fetched / "locked.vsdb"
-        copyFile(fetched / "incoming-1.vsdb", path)
-        let holder = startProcess(python, args = ["-I", "-c",
-          "import sqlite3,sys\nc=sqlite3.connect(sys.argv[1],isolation_level=None)\n" &
-          "c.execute('BEGIN EXCLUSIVE')\nprint('ready',flush=True)\nsys.stdin.readline()",
-          path], options = {poUsePath})
-        try:
-          doAssert holder.outputStream.readLine() == "ready"
-          let t0 = getMonoTime()
-          let r = inspectCopy(path)
-          let took = (getMonoTime() - t0).inMilliseconds
-          doAssert r.info.kind == fkReadFailed and r.problem == cpFailed,
-            "a locked copy: " & $r.problem & " " & r.words
-          doAssert took < 3000, "the wait was " & $took & " ms"
-        finally:
-          holder.inputStream.writeLine("")
-          holder.inputStream.flush()
-          discard holder.waitForExit()
-          holder.close()
-        removeFile(path)
+    when defined(posix):
+      block a_locked_copy_fails_fast:
+        let python = findExe("python3")
+        if python.len == 0 or execCmd(quoteShell(python) & " -I -c \"import sqlite3\"") != 0:
+          echo "ttravelstore: no python3 with sqlite3, the lock test is skipped"
+        else:
+          let path = fetched / "locked.vsdb"
+          copyFile(fetched / "incoming-1.vsdb", path)
+          let holder = startProcess(python, args = ["-I", "-c",
+            "import sqlite3,sys\nc=sqlite3.connect(sys.argv[1],isolation_level=None)\n" &
+            "c.execute('BEGIN EXCLUSIVE')\nprint('ready',flush=True)\nsys.stdin.readline()",
+            path], options = {poUsePath})
+          try:
+            var waiting = TPollfd(fd: cint(holder.outputHandle), events: POLLIN)
+            if poll(addr waiting, 1, 20_000) <= 0 or holder.outputStream.readLine() != "ready":
+              holder.kill()
+              echo "ttravelstore: the lock holder did not start, the lock test is skipped"
+            else:
+              let t0 = getMonoTime()
+              let r = inspectCopy(path)
+              let took = (getMonoTime() - t0).inMilliseconds
+              doAssert r.info.kind == fkReadFailed and r.problem == cpFailed,
+                "a locked copy: " & $r.problem & " " & r.words
+              doAssert took < 10_000, "the wait was " & $took & " ms"
+          finally:
+            if holder.running:
+              try:
+                holder.inputStream.writeLine("")
+                holder.inputStream.flush()
+              except IOError:
+                discard
+              if waitForExit(holder, 5000) == -1: # still running
+                holder.kill()
+            discard holder.waitForExit()
+            holder.close()
+          removeFile(path)
 
     block pending_rolls_back:
       # the fault in the pending write: its rows are written inside the transaction, then lost

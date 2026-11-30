@@ -144,6 +144,9 @@ proc makeFolderCopy*(db: Database; outgoing: string; meta: TravelMeta): TravelMe
   ## `baseGeneration` (the copy's generation is that plus one), `writtenAt` (Unix
   ## nanoseconds; 0 takes the time now) and `writtenBy`. The thread that makes the copy is
   ## the database's only writer, so no commit falls between the read and the snapshot.
+  ## The working database must already carry its `projectId` row (whoever opens the
+  ## project writes it before the first write-back): `projectId` and `baseGeneration` are
+  ## compared with the database's own rows, and a difference is refused.
   ##
   ## The snapshot (`backupTo`: a refusal to overwrite, a consistent copy while others read)
   ## then gets a fresh random `copyId`, `sourceSeq` = the snapshot's own `changeSeq`, the
@@ -168,8 +171,9 @@ proc makeFolderCopy*(db: Database; outgoing: string; meta: TravelMeta): TravelMe
     raise newException(StoreError, "folder copy: rows of the working database's meta " &
       "cannot be read")
   if stored.projectId != meta.projectId or stored.baseGeneration != meta.baseGeneration:
-    raise newException(StoreError, "folder copy: the project id or base generation given " &
-      "is not the working database's own")
+    raise newException(StoreError, "folder copy: the project id " & meta.projectId &
+      " and base generation " & $meta.baseGeneration & " given are not the working " &
+      "database's own (" & stored.projectId & ", " & $stored.baseGeneration & ")")
   var asked = meta
   if asked.writtenAt == 0:
     asked.writtenAt = nowNs()
