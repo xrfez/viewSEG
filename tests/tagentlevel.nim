@@ -53,9 +53,7 @@ proc main*() =
     doAssert WasOffered * WasPreferences == {}
     doAssert WasWrites * WasPreferences == {}
     for k in CommandKind:
-      doAssert NeedOf[k] in {nChange, nNever}, $k
-      doAssert (k in Offered) == (NeedOf[k] == nChange), $k
-      doAssert (k in WritesAFile or k in Preferences) == (NeedOf[k] == nNever), $k
+      doAssert NeedOf[k] != nNever or k notin Offered, $k
       doAssert ord(k in Offered) + ord(k in WritesAFile) + ord(k in Preferences) == 1, $k
       doAssert needOf(newCommand(k)) == NeedOf[k], $k
       doAssert (k in WasOffered) == (k in Offered), $k
@@ -88,9 +86,55 @@ proc main*() =
     doAssert never == "The user does this in the window.", never
     doAssert admit(alLook, nNever) == never
     for k in Offered:
-      doAssert admit(alChange, NeedOf[k]) == "", $k
-    for k in WritesAFile + Preferences:
-      doAssert admit(alWrite, NeedOf[k]) == never, $k
+      doAssert admit(alWrite, NeedOf[k]) == "", $k
+    for k in CommandKind:
+      if NeedOf[k] == nNever: doAssert admit(alWrite, NeedOf[k]) == never, $k
+
+  block classesAreTheDesignsTable:
+    # a literal copy of the design's table; a kind named twice or missing fails
+    const
+      Looks = {ckInspect, ckSurveyUnits, ckFileMemory, ckListReferences, ckOwnPosition, ckHover,
+        ckHoverPoints, ckSpectrumCursor, ckPlotCursor}
+      Keeps = {ckNamePattern, ckOutputText, ckOutputBinary, ckProjectAuxMark, ckStationMove,
+        ckTraceRule, ckSensor, ckOpenProject, ckCloseProject, ckProjectFolder, ckProjectCrs,
+        ckVibProfile, ckVibWeights, ckShotLayout, ckRemoveShotLog, ckClearShotLog,
+        ckRemapShotLog, ckEditShotCell, ckUndoShotEdit, ckRedoShotEdit}
+      Writes = {ckNewProject, ckStoreReference, ckGenerateReference, ckPilotReference,
+        ckDeleteReference, ckRenameReference, ckCopyReference, ckUpdateSurvey, ckExportSettings,
+        ckExportLayout, ckExportLog, ckExportEdits, ckExportShotSps, ckCutGather,
+        ckImportShotLog}
+      Nevers = {ckSettings, ckImportSettings, ckResetSettings, ckRememberPlace, ckLayout,
+        ckLoadLayout, ckSaveLayout, ckImportLayout, ckImportEdits, ckForgetFiles, ckAddLeap,
+        ckRemoveLeap, ckReloadLeaps, ckResetLeaps}
+    var counts: array[Need, int]
+    for k in CommandKind:
+      let want =
+        if k in Looks: nLook
+        elif k in Keeps: nKeep
+        elif k in Writes: nWrite
+        elif k in Nevers: nNever
+        else: nChange
+      doAssert NeedOf[k] == want, $k & " is " & $NeedOf[k]
+      inc counts[NeedOf[k]]
+    doAssert Looks * Keeps == {} and Looks * Writes == {} and Keeps * Writes == {}
+    doAssert counts[nLook] == 9 and counts[nKeep] == 20 and counts[nWrite] == 15 and
+      counts[nNever] == 14 and counts[nChange] == 71, $counts
+    doAssert ckUnderlay notin Nevers and NeedOf[ckUnderlay] == nChange, "D246"
+
+  block varyingKinds:
+    var c = newCommand(ckReopen)
+    doAssert needOf(c) == nChange
+    c.openChoice.demuxDir = "/some/folder"
+    doAssert needOf(c) == nWrite
+    doAssert needOf(newCommand(ckClearSurvey)) == nChange, "the floor; raised when known"
+    for k in CommandKind:
+      if k != ckReopen: doAssert needOf(newCommand(k)) == NeedOf[k], $k
+
+  block admitAtEveryLevel:
+    for level in AgentLevel:
+      for need in nLook .. nWrite:
+        doAssert (admit(level, need) == "") == (ord(need) <= ord(level)), $level & $need
+      doAssert admit(level, nNever).len > 0
 
   block messagesUnchanged:
     var k: CommandKind

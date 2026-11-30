@@ -13,41 +13,34 @@
 ##   the kinds offered. Their descriptions are the doc comments of `Command`
 ##   and `CommandKind` in `core/state`, read from its source at compile time,
 ##   so a new field, or a new command once it is in `Offered`, needs no glue
-##   here. `Offered`, `WritesAFile` and `Preferences` are derived from `NeedOf`
-##   (`core/agentlevel`): offered is every kind that is not a never, and the two
-##   refused sets partition a never.
+##   here. `Offered`, `WritesAFile` and `Preferences` are taken from the
+##   two refused sets of `core/agentlevel`: offered is every kind they do not name.
 
 import std/[json, macros, math, sequtils, strutils, tables, typetraits]
 import ../core/[agentlevel, state]
 
 func kindsOffered(): set[CommandKind] =
-  ## The kinds `NeedOf` does not class as never: what the door offers.
+  ## Every kind the door does not refuse today: not a file write, not a preference.
   result = {}
   for k in CommandKind:
-    if NeedOf[k] != nNever: result.incl k
-
-func refusedAs(marked: set[CommandKind]): set[CommandKind] =
-  ## The kinds `NeedOf` classes as never that `marked` also names.
-  result = {}
-  for k in CommandKind:
-    if NeedOf[k] == nNever and k in marked: result.incl k
+    if k notin FileRefusal and k notin PreferenceRefusal: result.incl k
 
 const
-  WritesAFile* = refusedAs(FileRefusal)
+  WritesAFile* = FileRefusal
     ## refused: each writes a file (a reset keeps a backup of the settings;
     ## edits imported are remembered with the file; forgetting files removes
     ## what is remembered about them; a shot log is copied into the project
     ## and its copy rewritten or removed; a leap-second change is written
     ## beside the settings; a slice by shot log writes a new file; an SPS export of a
     ## shot log does)
-  Preferences* = refusedAs(PreferenceRefusal)
+  Preferences* = PreferenceRefusal
     ## refused: the user's preferences and the windows' arrangement; a
     ## project's data folders, its coordinate system and its survey's update, which
     ## are written into the project
   Offered* = kindsOffered()
-    ## what the `command` tool carries out: every kind not classed as never.
+    ## what the `command` tool carries out: every kind the two refused sets do not name.
     ## A kind added to `Command` does not compile until it is named in
-    ## `NeedOf`; one classed as never is refused here. The survey
+    ## `NeedOf`; one a never is refused here. The survey
     ## import is a user's in a window (Project > Import survey) and writes nothing:
     ## it changes the keys the program holds of an open file, in memory, as
     ## loading a survey file or killing a trace changes what it holds. What

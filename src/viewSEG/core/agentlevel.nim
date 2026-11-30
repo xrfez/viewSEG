@@ -4,14 +4,17 @@
 ## for. `admit` returns "" when the level includes the need, and a sentence
 ## otherwise. `nNever` is never included.
 ##
-## `NeedOf` names every command kind, so a kind added to `Command` does not
-## compile until it is classed. The door admits at `alWrite`, the highest
-## level; what it refuses (a file write, or a preference) is a never. `needOf` is that floor
-## for one command: a branch may only raise it, never lower it.
+## `NeedOf` names every command kind with its class, so a kind added to `Command`
+## does not compile until it is classed. `needOf` is that floor for one command: a
+## branch may only raise it, never lower it (a reopen with a demux folder
+## writes a file).
 ##
-## `FileRefusal` and `PreferenceRefusal` are the two sentences the door still
-## gives for a never. Together they are exactly the never kinds, so the sets
-## the door publishes cannot drift from `NeedOf`.
+## The class says what a command needs; what the door offers an agent is a
+## separate fact, kept beside it: `FileRefusal` and `PreferenceRefusal` name the
+## kinds the door still refuses, with their two sentences, though their class
+## is a keep or a write. The door admits at `alWrite`, the highest level, so
+## it refuses by those two sets and by a never. The two sets are not the
+## classes: they shrink as the levels open the kinds.
 
 import state
 
@@ -49,27 +52,27 @@ const NeedOf*: array[CommandKind, Need] = [
     ckReverseAll: nChange,
     ckBack: nChange,
     ckSettings: nNever,
-    ckExportSettings: nNever,
+    ckExportSettings: nWrite,
     ckImportSettings: nNever,
     ckResetSettings: nNever,
     ckRememberPlace: nNever,
     ckLayout: nNever,
     ckSaveLayout: nNever,
     ckLoadLayout: nNever,
-    ckExportLayout: nNever,
+    ckExportLayout: nWrite,
     ckImportLayout: nNever,
-    ckExportLog: nNever,
+    ckExportLog: nWrite,
     ckEdit: nChange,
     ckOwnFilter: nChange,
     ckTimeShift: nChange,
     ckUndoEdit: nChange,
     ckRedoEdit: nChange,
     ckClearEdits: nChange,
-    ckExportEdits: nNever,
+    ckExportEdits: nWrite,
     ckImportEdits: nNever,
-    ckFileMemory: nChange,
+    ckFileMemory: nLook,
     ckForgetFiles: nNever,
-    ckHover: nChange,
+    ckHover: nLook,
     ckSelect: nChange,
     ckClearSelection: nChange,
     ckLoadSurvey: nChange,
@@ -78,54 +81,54 @@ const NeedOf*: array[CommandKind, Need] = [
     ckMapBack: nChange,
     ckMapLayer: nChange,
     ckSelectPoints: nChange,
-    ckHoverPoints: nChange,
+    ckHoverPoints: nLook,
     ckShowPoints: nChange,
     ckSelectShotRows: nChange,
     ckJoin: nChange,
     ckSelectUnmatched: nChange,
-    ckSurveyUnits: nChange,
+    ckSurveyUnits: nLook,
     ckChooseUnit: nChange,
     ckChooseCrs: nChange,
     ckRetry: nChange,
     ckStopReading: nChange,
     ckPrepare: nChange,
     ckOpenPair: nChange,
-    ckInspect: nChange,
+    ckInspect: nLook,
     ckSpectrum: nChange,
     ckSpectrumDisplay: nChange,
     ckCloseSpectrum: nChange,
     ckSpectrumPanel: nChange,
     ckAuxWindow: nChange,
-    ckSpectrumCursor: nChange,
+    ckSpectrumCursor: nLook,
     ckStepTrace: nChange,
     ckOpenPlot: nChange,
     ckPlotDisplay: nChange,
-    ckPlotCursor: nChange,
+    ckPlotCursor: nLook,
     ckClosePlot: nChange,
     ckDisplayPreset: nChange,
-    ckNamePattern: nChange,
-    ckOutputText: nChange,
-    ckOutputBinary: nChange,
+    ckNamePattern: nKeep,
+    ckOutputText: nKeep,
+    ckOutputBinary: nKeep,
     ckTheme: nChange,
-    ckNewProject: nChange,
-    ckOpenProject: nChange,
-    ckCloseProject: nChange,
-    ckProjectFolder: nNever,
-    ckProjectCrs: nNever,
+    ckNewProject: nWrite,
+    ckOpenProject: nKeep,
+    ckCloseProject: nKeep,
+    ckProjectFolder: nKeep,
+    ckProjectCrs: nKeep,
     ckClearSurvey: nChange,
-    ckUpdateSurvey: nNever,
+    ckUpdateSurvey: nWrite,
     ckReopen: nChange,
     ckVendorMap: nChange,
     ckReloadVendors: nChange,
-    ckListReferences: nChange,
-    ckStoreReference: nChange,
-    ckGenerateReference: nChange,
-    ckPilotReference: nChange,
+    ckListReferences: nLook,
+    ckStoreReference: nWrite,
+    ckGenerateReference: nWrite,
+    ckPilotReference: nWrite,
     ckPilotPreview: nChange,
     ckSelectReference: nChange,
-    ckDeleteReference: nChange,
-    ckRenameReference: nChange,
-    ckCopyReference: nChange,
+    ckDeleteReference: nWrite,
+    ckRenameReference: nWrite,
+    ckCopyReference: nWrite,
     ckViewReference: nChange,
     ckCloseRefView: nChange,
     ckSetCompare: nChange,
@@ -136,42 +139,52 @@ const NeedOf*: array[CommandKind, Need] = [
     ckCorrelate: nChange,
     ckTreatAs: nChange,
     ckFileAuxMark: nChange,
-    ckProjectAuxMark: nChange,
+    ckProjectAuxMark: nKeep,
     ckSubfolders: nChange,
-    ckVibProfile: nNever,
-    ckVibWeights: nNever,
-    ckStationMove: nChange,
-    ckTraceRule: nChange,
-    ckSensor: nChange,
-    ckOwnPosition: nChange,
+    ckVibProfile: nKeep,
+    ckVibWeights: nKeep,
+    ckStationMove: nKeep,
+    ckTraceRule: nKeep,
+    ckSensor: nKeep,
+    ckOwnPosition: nLook,
     ckReceiverGather: nChange,
-    ckImportShotLog: nNever,
-    ckRemoveShotLog: nNever,
-    ckClearShotLog: nNever,
-    ckRemapShotLog: nNever,
-    ckEditShotCell: nNever,
-    ckUndoShotEdit: nNever,
-    ckShotLayout: nNever,
-    ckRedoShotEdit: nNever,
+    ckImportShotLog: nWrite,
+    ckRemoveShotLog: nKeep,
+    ckClearShotLog: nKeep,
+    ckRemapShotLog: nKeep,
+    ckEditShotCell: nKeep,
+    ckUndoShotEdit: nKeep,
+    ckShotLayout: nKeep,
+    ckRedoShotEdit: nKeep,
     ckAddLeap: nNever,
     ckRemoveLeap: nNever,
     ckReloadLeaps: nNever,
     ckResetLeaps: nNever,
-    ckCutGather: nNever,
-    ckExportShotSps: nNever,
+    ckCutGather: nWrite,
+    ckExportShotSps: nWrite,
     ckUnderlay: nChange,
 ]
   ## The floor of every command kind. A kind that is not named does not compile.
+  ## A housekeeping write (the index cache, a records touch, a project's lock and
+  ## owner note, the program's own temp files) is not a class: it rides with the
+  ## purpose of the command. A read, however large, is not a write.
+  ## `ckClearSurvey` is a write when the project keeps the survey and a change
+  ## otherwise: that is not in its fields, so its floor is the change and the
+  ## write that deletes the kept survey is admitted again with the need then known.
+  ## `ckUnderlay` is a change: the underlay an agent adds lasts the session; the
+  ## keep of a session underlay has no form yet.
 
 const
   FileRefusal* = {ckExportSettings, ckResetSettings, ckSaveLayout, ckExportLayout, ckImportLayout,
       ckExportLog, ckExportEdits, ckImportEdits, ckForgetFiles, ckImportShotLog, ckRemoveShotLog,
       ckClearShotLog, ckRemapShotLog, ckEditShotCell, ckUndoShotEdit, ckRedoShotEdit, ckAddLeap,
       ckRemoveLeap, ckReloadLeaps, ckResetLeaps, ckCutGather, ckExportShotSps}
-    ## The kinds the door refuses as writing a file. Each is `nNever` in `NeedOf`.
+    ## The kinds the door refuses as writing a file or the project's shot log,
+    ## whatever their class.
   PreferenceRefusal* = {ckSettings, ckImportSettings, ckRememberPlace, ckLayout, ckLoadLayout,
       ckProjectFolder, ckProjectCrs, ckUpdateSurvey, ckVibProfile, ckVibWeights, ckShotLayout}
-    ## The kinds the door refuses as a preference. Each is `nNever` in `NeedOf`.
+    ## The kinds the door refuses as a preference, a project's data setting or a
+    ## survey's update, whatever their class.
 
 func levelWord(level: AgentLevel): string =
   case level
@@ -201,8 +214,13 @@ func admit*(level: AgentLevel; need: Need): string =
 
 func needOf*(cmd: Command): Need =
   ## The need of `cmd`. `NeedOf[cmd.kind]` is the floor. A branch may only raise
-  ## that floor, never lower it; what is not named keeps the floor.
-  NeedOf[cmd.kind]
+  ## that floor, never lower it; what is not named keeps the floor. Raised:
+  ## `ckReopen` with a demux folder writes a file.
+  result = NeedOf[cmd.kind]
+  case cmd.kind
+  of ckReopen:
+    if cmd.openChoice.demuxDir.len > 0: result = max(result, nWrite)
+  else: discard
 
 static:
   doAssert ord(nLook) == ord(alLook)
@@ -211,11 +229,6 @@ static:
   doAssert ord(nWrite) == ord(alWrite)
   doAssert ord(nNever) > ord(alWrite)
   doAssert FileRefusal * PreferenceRefusal == {}
-  var never: set[CommandKind] = {}
-  var change: set[CommandKind] = {}
   for k in CommandKind:
-    doAssert NeedOf[k] in {nChange, nNever}, $k
-    if NeedOf[k] == nNever: never.incl k
-    else: change.incl k
-  doAssert never == FileRefusal + PreferenceRefusal
-  doAssert change * never == {}
+    # a never is never offered
+    doAssert NeedOf[k] != nNever or k in FileRefusal + PreferenceRefusal, $k
