@@ -3,7 +3,9 @@
 ## file. A floating window. It posts the command that starts the cut; it reads
 ## no file. A job counts the shots whose record starts inside the recording, once,
 ## when the log, the record length or the alignment changes; the window does not
-## count them itself. What it sums up comes from that count and the session.
+## count them itself. Closing the window cancels a count still being made. A count
+## that has already finished is kept, even when its job is no longer listed.
+## What it sums up comes from that count and the session.
 ##
 ## The window also slices every recording of a folder in one run (`cutfolderjobs`):
 ## a job checks the folder when it is chosen (and again when the log, the length, the
@@ -359,26 +361,56 @@ proc stopHeld(ui: var CutUi; st: AppState) =
 
 proc pollHeld(ui: var CutUi; st: AppState) =
   ## Takes the count once it is over. A job listed as over whose work still runs is given up:
-  ## what it filled is not read, and what it uses stays until it is back.
+  ## what it filled is not read, and what it uses stays until it is back. A count that finished
+  ## is used even when its job record is gone; only one that failed or was cancelled is said
+  ## to have failed.
   ui.heldLeft.dropOver(st.jobs)
   if ui.heldFlight.job == NoJob or not ui.heldFlight.ended(st.jobs): return
+  let job = ui.heldFlight.job
   var state = jsQueued
   var error = ""
-  st.endedHow(ui.heldFlight.job, state, error)
+  st.endedHow(job, state, error)
   if not ui.heldFlight.over(st.jobs):
-    if st.jobs.info(ui.heldFlight.job).isNone and not st.jobs.workingOn(ui.heldFlight.job):
+    # The runner can return between these looks. A result that is back is taken, not dropped.
+    let dropped = st.jobs.info(job).isNone and not st.jobs.workingOn(job) and
+      not ui.heldFlight.over(st.jobs)
+    if dropped:
       ui.heldFlight = HeldFlight()
       ui.haveCount = false
       ui.countWhy = "The count was cancelled."
-    return
+      return
+    if not ui.heldFlight.over(st.jobs): return
   let got = ui.heldFlight.take()
   if got.cache != nil: ui.cache = got.cache
   ui.counted = got
   ui.counted.cache = nil
-  if state == jsFailed and ui.counted.reason.len == 0: ui.counted.reason = error
-  elif state == jsCancelled: ui.counted.reason = "The count was cancelled."
-  ui.countWhy = ui.counted.reason
-  ui.haveCount = state == jsDone and ui.countWhy.len == 0
+  if st.jobs.info(job).isSome:
+    if state == jsFailed and ui.counted.reason.len == 0: ui.counted.reason = error
+    elif state == jsCancelled: ui.counted.reason = "The count was cancelled."
+    ui.countWhy = ui.counted.reason
+    ui.haveCount = state == jsDone and ui.countWhy.len == 0
+  elif ui.counted.reason.len > 0:
+    ui.countWhy = ui.counted.reason
+    ui.haveCount = false
+  elif ui.counted.held.shots.len > 0 or ui.counted.outside > 0:
+    ui.countWhy = ""
+    ui.haveCount = true
+  else:
+    ui.counted.reason = "The count was cancelled."
+    ui.countWhy = ui.counted.reason
+    ui.haveCount = false
+
+proc closeCut(ui: var CutUi; st: AppState) =
+  ## Closing gives a count still running up, so a large log does not keep the background
+  ## lane. A count already back is taken first, so the close does not cancel it.
+  ui.pollHeld(st)
+  if ui.heldFlight.job != NoJob:
+    ui.stopHeld(st)
+    ui.heldKey = ""
+    ui.haveCount = false
+    ui.countWhy = ""
+    ui.counted = HeldCount()
+  ui.shown = false
 
 proc considerHeld(ui: var CutUi; st: AppState; opts: CutOptions; facts: RecordingFacts;
     shown: int; canCount: bool): string =
@@ -661,7 +693,7 @@ proc drawCut*(ui: var CutUi; st: AppState; t: Theme; marks: var Marks): CutDraw 
         elif problem.len > 0: problem
         else: "Slice the recording and write the file; the Jobs window shows its progress")
     igSameLine(0, -1)
-    if igButton("Close##cut".cstring, ImVec2_c(x: 0, y: 0)): ui.shown = false
+    if igButton("Close##cut".cstring, ImVec2_c(x: 0, y: 0)): ui.closeCut(st)
     marks.mark("cut.close")
     if st.cutRunning:
       wrapped("Slicing: the Jobs window shows how far it has come.", wide)
@@ -679,4 +711,4 @@ proc drawCut*(ui: var CutUi; st: AppState; t: Theme; marks: var Marks): CutDraw 
     ui.considerFolder(st, folderOpts)
     ui.drawFolder(st, t, marks, wide, folderOpts)
   igEnd()
-  if not open: ui.shown = false
+  if not open: ui.closeCut(st)

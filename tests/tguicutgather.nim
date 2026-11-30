@@ -28,10 +28,15 @@
 ## grown by a row), and a second click there lands on the dialog's shot log list, whose open
 ## list then eats the next click. Seen to fail with the click repeated until the dialog shows.
 ##
+## Closing while the count runs cancels it (seen to fail: the job ends done, "the count was
+## not cancelled"). A finished count is shown again after its job is cleared from the list
+## (seen to fail: "the count was shown failed: the job is gone"), including when the list is
+## cleared in the moment the count comes back, before the window has taken it.
+##
 ## Needs a display: run under
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
-import std/[monotimes, options, os, strutils]
+import std/[atomics, monotimes, options, os, strutils]
 import parseSEG
 import viewSEG/core/[cutfolderjobs, geometry, outputbinary, outputtext, references, shotlog,
   state, threads]
@@ -50,6 +55,29 @@ type
     name: string
     act: proc (f: FrameInfo)
     done: proc (f: FrameInfo): bool
+
+var
+  reviewMode: Atomic[int]
+  reviewGate: Gate
+  reviewWaiting: Atomic[bool]
+  reviewCount: Atomic[int]
+
+proc reviewHook(id: JobId; phase: string; back: bool) {.nimcall, gcsafe, raises: [].} =
+  ## Holds a shot count: mode 1 at its first "counting", mode 2 once its work is back
+  ## and before the runner lists it done.
+  if not back and phase == "counting": reviewCount.store(int(id))
+  let mode = reviewMode.load
+  if mode == 1 and not back and phase == "counting":
+    reviewMode.store(0)
+    reviewWaiting.store(true)
+    let deadline = getMonoTime() + Patience
+    while not reviewGate.isOpen and getMonoTime() < deadline: sleep 1
+    reviewWaiting.store(false)
+  elif mode == 2 and back and reviewCount.load == int(id):
+    reviewWaiting.store(true)
+    let deadline = getMonoTime() + Patience
+    while not reviewGate.isOpen and getMonoTime() < deadline: sleep 1
+    reviewWaiting.store(false)
 
 func centre(r: Rect): Vec2 = vec2(r.pos.x + r.size.x / 2, r.pos.y + r.size.y / 2)
 
@@ -135,6 +163,144 @@ proc main*() =
     let pilotId = storePilotRule(archive, PilotRule(name: "a pilot", aux: true, trace: 1,
       startMs: 0.0, spanMs: 32.0))
     install()
+    block closing_and_a_count_whose_job_is_gone:
+      proc summaryOf(f: FrameInfo): string =
+        let names = f.markNames("cut.summary ")
+        if names.len > 0: names[0]["cut.summary ".len .. ^1] else: ""
+      proc whyOf(f: FrameInfo): string =
+        let names = f.markNames("cut.why ")
+        if names.len > 0: names[0]["cut.why ".len .. ^1] else: ""
+      proc countInfo(f: FrameInfo): Option[JobInfo] =
+        for info in f.core.jobs.list:
+          if info.spec.title.startsWith("Count shots"): return some(info)
+      proc openCut(f: FrameInfo): bool =
+        if f.hasMark("cut"): return true
+        if f.hasMark(ItemName): f.click(f.markOf(ItemName).centre)
+        elif f.hasMark("menu.Project"): f.click(f.markOf("menu.Project").centre)
+        false
+      proc play(name: string; steps: seq[Step]; config: string) =
+        # A previous run left this thread marked as the UI thread. The next
+        # run reads its settings before it marks the UI thread again.
+        markWorkerThread()
+        createDir(config)
+        var at = 0
+        var started = false
+        var wait = 0
+        var since = getMonoTime()
+        var failed = ""
+        proc onFrame(f: FrameInfo) =
+          if at >= steps.len or failed.len > 0:
+            f.stop()
+            return
+          if not started:
+            steps[at].act(f)
+            started = true
+            (wait, since) = (0, getMonoTime())
+          else:
+            inc wait
+            if wait >= 3 and steps[at].done(f):
+              inc at
+              started = false
+            elif overdue(wait, 400, since):
+              failed = steps[at].name & " [" & whyOf(f) & " | " & summaryOf(f) & "]"
+              f.stop()
+        var o = RunOptions(windowSize: (1920, 1080), theme: forceDark, persist: true,
+          configDir: some(config), logDir: some(fx.dir / "logs"),
+          indexCacheDir: some(fx.dir / "cache"), userThemeDir: some(fx.dir / "no-user-themes"),
+          assetDirs: some(@[currentSourcePath().parentDir.parentDir / "assets"]),
+          dialogs: proc (kind: DialogKind; location: string): seq[string] =
+          if kind == dkCutDest: @[fx.dir / "out"]
+          elif kind == dkOpenFile: @[rec]
+          else: @[],
+          onFrame: onFrame)
+        let code = run(o)
+        doAssert code == 0, name & ": run() exit code " & $code
+        doAssert failed.len == 0, name & " did not finish: " & failed
+        doAssert at == steps.len, name & " stopped early"
+      proc arm(mode: int) =
+        reviewMode.store(mode)
+        reviewCount.store(-1)
+        reviewWaiting.store(false)
+        reviewGate.close()
+        setJobHook(reviewHook)
+      proc addLog(steps: var seq[Step]) =
+        proc importLog(f: FrameInfo) =
+          f.apply Command(kind: ckImportShotLog, logPath: logPath, logMap: map, logMapped: true)
+        proc logged(f: FrameInfo): bool = f.core.shotLogCount == 1
+        proc chooseFile(f: FrameInfo) =
+          if f.hasMark("cut.chooseFile"): f.click(f.markOf("cut.chooseFile").centre)
+        proc counting(f: FrameInfo): bool =
+          whyOf(f).startsWith("Counting") or reviewWaiting.load
+        steps.add Step(name: "a log", act: importLog, done: logged)
+        steps.add Step(name: "the dialog", act: proc (f: FrameInfo) = discard, done: openCut)
+        steps.add Step(name: "Choose file", act: chooseFile, done: counting)
+      block closing_cancels_the_count:
+        arm(1)
+        defer:
+          reviewGate.open()
+          reviewMode.store(0)
+          setJobHook(nil)
+        var steps: seq[Step]
+        addLog(steps)
+        proc closedDone(f: FrameInfo): bool =
+          # The click is taken on the next frame. The count stays held until the
+          # dialog has closed, so the cancel is asked for before the count runs on.
+          if f.hasMark("cut"):
+            if f.hasMark("cut.close"): f.click(f.markOf("cut.close").centre)
+            return false
+          if not reviewGate.isOpen: reviewGate.open()
+          let job = countInfo(f)
+          if job.isNone or job.get.state in {jsQueued, jsRunning}: return false
+          doAssert job.get.state == jsCancelled, "the count was not cancelled: " & $job.get.state
+          true
+        steps.add Step(name: "Close while counting", act: proc (f: FrameInfo) = discard,
+          done: closedDone)
+        play("closing cancels the count", steps, fx.dir / "config-cancel")
+      # Closing drops the recording facts, so a close then a reopen starts a new count and
+      # does not show "the job is gone". The failure is a finished count removed while the
+      # dialog stays open: the facts are still ready and the held key still matches.
+      block a_count_taken_after_its_job_was_cleared:
+        arm(2)
+        defer:
+          reviewGate.open()
+          reviewMode.store(0)
+          setJobHook(nil)
+        var steps: seq[Step]
+        addLog(steps)
+        var removed = false
+        proc dropFinished(f: FrameInfo): bool =
+          if removed: return true
+          if not reviewWaiting.load: return false
+          reviewGate.open()
+          let deadline = getMonoTime() + Patience
+          while getMonoTime() < deadline:
+            var id = NoJob
+            var running = false
+            for info in f.core.jobs.list:
+              if info.spec.title.startsWith("Count shots"):
+                id = info.id
+                if info.state in {jsQueued, jsRunning}: running = true
+            if id != NoJob and not running:
+              f.apply Command(kind: ckRemoveJob, job: id)
+              removed = true
+              return false
+            sleep 1
+          doAssert false, "the count did not finish"
+          false
+        proc usedCount(f: FrameInfo): bool =
+          let w = whyOf(f)
+          if "the job is gone" in w:
+            doAssert false, "the count was shown failed: " & w
+          let s = summaryOf(f)
+          if s.len == 0: return false
+          doAssert s.startsWith("3 shots"), "the summary names the wrong shots: " & s
+          w.len == 0
+        steps.add Step(name: "the finished count is dropped from the list",
+          act: proc (f: FrameInfo) = discard, done: dropFinished)
+        steps.add Step(name: "the summary uses that count",
+          act: proc (f: FrameInfo) = discard, done: usedCount)
+        play("a count taken after its job was cleared", steps, fx.dir / "config-held")
+    markWorkerThread()
     let hook = proc (kind: DialogKind; location: string): seq[string] =
       if kind == dkCutDest: @[fx.dir / "out"]
       elif kind == dkCutSourceFolder: @[many]

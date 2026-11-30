@@ -111,8 +111,10 @@ before any file is written.
 
 ## The window
 
-The **Slice by shot log** window floats; close it with **Close** or its own close button. A later
-opening keeps what you typed. From the top:
+The **Slice by shot log** window floats; close it with **Close** or its own close button. Closing
+cancels a count of the shots that is still being made. A count that has already finished is kept
+and shown again, even when the Jobs list no longer has it. A later opening keeps what you typed.
+From the top:
 
 - **Source:** the recording that is sliced, the file the Seismic window shows.
 - **Shot log:** the log to slice by, from the logs loaded. It starts as the one the Shot log

@@ -40,7 +40,9 @@
 ## A count of the shots a slice would write (`startHeldCount`) reads the open
 ## file once and keeps its streams, so a later count of the same file, for
 ## another log, length or alignment, does not read it again. The window holds
-## the cache and never copies the streams.
+## the cache and never copies the streams. Closing the window cancels a count
+## still running. While it plans, the count checks for a cancel between batches
+## of shots, so a large log does not run the plan to the end after one.
 
 import std/[math, options, os, random, sequtils, strutils, times]
 import parseSEG
@@ -53,8 +55,9 @@ import cutcarry, cutcorrelate, cutfile, cutfills, cutgather, cutheaders, cutpipe
     references, segmentclock, shotlog, threads, vendormaps
 
 const
-  NamedMax* = 5 ## how many overlaps and timing issues the result names
+  NamedMax* = 5   ## how many overlaps and timing issues the result names
   DetailEvery = initDuration(milliseconds = 100)
+  CountBatch = 64 ## shots planned between cancel checks
 
 type
   CutResult* = object
@@ -1193,18 +1196,42 @@ proc readSpan(ctx: JobContext; file: ptr SeismicFile; source: string;
     firstUs: int64(round(spanFacts.firstTime * 1e6)),
     lastUs: int64(round(spanFacts.lastTime * 1e6)))
 
-proc countFrom(span: SliceSpan; shots: CutShots; opts: CutOptions): HeldCount =
-  ## Which of `shots` a slice of `span` would write. Does not read a file.
+proc countFrom(ctx: JobContext; span: SliceSpan; shots: CutShots; opts: CutOptions): HeldCount =
+  ## Which of `shots` a slice of `span` would write. Does not read a file. A cancel is
+  ## checked between batches of shots, so a large log stops planning once one was asked for.
   let wrong = checkOptions(opts, span.dtMs)
   if wrong.len > 0:
     result.reason = wrong
     return
   let window = SliceWindow(startMs: opts.startMs, lengthMs: opts.recordMs)
-  let probe = planSlices(span.streams, shots.shots, window, soShotRecords, opts.align)
-  if probe.receiverCount == 0 or probe.len == 0:
-    result.reason = "The recording has no live trace to slice."
+  if shots.shots.len == 0:
+    let probe = planSlices(span.streams, shots.shots, window, soShotRecords, opts.align)
+    if probe.receiverCount == 0 or probe.len == 0:
+      result.reason = "The recording has no live trace to slice."
+      return
+    let kept = shotsHeld(probe, shots, span.firstUs, span.lastUs, opts.startMs, span.dtMs)
+    result.held = kept.held
+    result.outside = kept.outside
     return
-  let kept = shotsHeld(probe, shots, span.firstUs, span.lastUs, opts.startMs, span.dtMs)
+  var keep = newSeq[bool](shots.shots.len)
+  var i = 0
+  var saw = false
+  while i < shots.shots.len:
+    ctx.setPhase "counting"
+    ctx.checkCancelled()
+    let j = min(i + CountBatch, shots.shots.len)
+    let probe = planSlices(span.streams, shots.shots.toOpenArray(i, j - 1), window,
+      soShotRecords, opts.align)
+    if not saw:
+      if probe.receiverCount == 0 or probe.len == 0:
+        result.reason = "The recording has no live trace to slice."
+        return
+      saw = true
+    for k in 0 ..< j - i:
+      keep[i + k] = recordStartsInside(probe, k, span.firstUs, span.lastUs,
+        shots.shots[i + k].timeUs, opts.startMs, span.dtMs)
+    i = j
+  let kept = shotsKept(shots, keep)
   result.held = kept.held
   result.outside = kept.outside
 
@@ -1227,7 +1254,7 @@ proc countHeldWork(file: ptr SeismicFile; source: string; shots: CutShots; opts:
         if counted.reason.len == 0 and span != nil:
           ctx.setPhase "counting"
           ctx.checkCancelled()
-          counted = countFrom(span, shots, opts)
+          counted = countFrom(ctx, span, shots, opts)
           counted.cache = made
         elif counted.reason.len == 0:
           counted.reason = "The recording could not be read."

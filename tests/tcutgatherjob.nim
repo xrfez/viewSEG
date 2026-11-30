@@ -19,8 +19,11 @@
 ## the end written as an all-zero record ("shotsWritten 2"); a dropped shot's
 ## point index counted as written as 0 ("pointIndexOutOfRange 2"); the written
 ## records numbered 1 and 2 although their file numbers rise ("record 1.0").
+## A count that plans every shot before it looks for a cancel finishes done
+## when one is asked for after the first batch ("the count finished before a
+## later batch checked for a cancel").
 
-import std/[assertions, atomics, math, os, sequtils, strutils, times]
+import std/[assertions, atomics, math, monotimes, os, sequtils, strutils, times]
 import parseSEG
 import parseSEG/model/traceindex
 import processSEG
@@ -146,6 +149,19 @@ proc samplesOf(f: SeismicFile; trace: int): seq[float32] =
 proc partFiles(dir: string): seq[string] =
   for kind, path in walkDir(dir):
     if ".part-" in path: result.add path
+
+var
+  countPhases: Atomic[int]
+  countHold: Atomic[bool]
+  countGate: Gate
+
+proc countHook(id: JobId; phase: string; back: bool) {.nimcall, gcsafe, raises: [].} =
+  ## Holds the shot count at its third "counting", after the first batch of the plan.
+  discard id
+  if back or phase != "counting" or not countHold.load: return
+  if countPhases.fetchAdd(1) + 1 < 3: return
+  let deadline = getMonoTime() + Patience
+  while not countGate.isOpen and getMonoTime() < deadline: sleep 1
 
 proc main*() =
   let dir = getTempDir() / ("viewseg-cutjob-" & $getCurrentProcessId())
@@ -809,6 +825,55 @@ proc main*() =
     doAssert f.len == 4
     doAssert f.traceKeys(0).record == 10.0, $f.traceKeys(0).record
     doAssert f.traceKeys(2).record == 20.0, $f.traceKeys(2).record
+
+  block a_count_of_shots_inside_the_file:
+    # 70 shots a second in, 4 ms apart: each record starts inside. A count that
+    # planned them in batches still keeps every one.
+    var files = newSeq[int](70)
+    var offs = newSeq[int64](70)
+    for i in 0 ..< 70:
+      files[i] = i + 1
+      offs[i] = 1_000_000 + int64(i) * 4_000
+    let sh = shotsInTime(logOf(files, offs).rows)
+    var flight = jobs.startHeldCount(addr srcSame, same.path, sh, opts, nil, "")
+    doAssert waitUntil(flight.over(jobs)), "the count did not finish"
+    let got = flight.take()
+    doAssert got.reason.len == 0, got.reason
+    doAssert got.held.shots.len == 70, $got.held.shots.len
+    doAssert got.outside == 0, $got.outside
+
+  block a_cancel_between_batches_of_the_plan:
+    # 130 shots: the count names "counting" once before the plan, then again
+    # before each batch of 64. The third time is after the first batch was
+    # planned. Before the check, the only "counting" is the one before the
+    # plan, and the job finishes done.
+    var files = newSeq[int](130)
+    var offs = newSeq[int64](130)
+    for i in 0 ..< 130:
+      files[i] = i + 1
+      offs[i] = 1_000_000 + int64(i) * 4_000
+    let sh = shotsInTime(logOf(files, offs).rows)
+    countPhases.store(0)
+    countHold.store(true)
+    countGate.close()
+    setJobHook(countHook)
+    defer:
+      countGate.open()
+      countHold.store(false)
+      setJobHook(nil)
+    let flight = jobs.startHeldCount(addr srcSame, same.path, sh, opts, nil, "")
+    let id = flight.job
+    let planned = waitUntil(countPhases.load >= 3 or
+      jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
+    doAssert planned and countPhases.load >= 3,
+      "the count finished before a later batch checked for a cancel: " &
+      $jobs.info(id).get.state
+    doAssert jobs.cancel(id)
+    countGate.open()
+    doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled}),
+      "the count did not finish"
+    doAssert jobs.info(id).get.state == jsCancelled, "the count was not cancelled: " &
+      $jobs.info(id).get.state
 
   echo "tcutgatherjob ok"
 
