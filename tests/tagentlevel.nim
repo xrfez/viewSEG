@@ -79,6 +79,7 @@ proc main*() =
     doAssert admit(alLook, nLook) == ""
     doAssert admit(alKeep, nKeep) == ""
     doAssert admit(alWrite, nWrite) == ""
+    doAssert admit(alWrite, nKeep) == "", "the door's level admits every class but never"
     doAssert admit(alChange, nKeep).len > 0
     doAssert admit(alKeep, nWrite).len > 0
     let low = admit(alLook, nChange)

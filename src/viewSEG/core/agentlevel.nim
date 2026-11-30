@@ -5,8 +5,8 @@
 ## otherwise. `nNever` is never included.
 ##
 ## `NeedOf` names every command kind, so a kind added to `Command` does not
-## compile until it is classed. What the door offers is a change; what it
-## refuses (a file write, or a preference) is a never. `needOf` is that floor
+## compile until it is classed. The door admits at `alWrite`, the highest
+## level; what it refuses (a file write, or a preference) is a never. `needOf` is that floor
 ## for one command: a branch may only raise it, never lower it.
 ##
 ## `FileRefusal` and `PreferenceRefusal` are the two sentences the door still

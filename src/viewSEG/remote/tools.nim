@@ -384,7 +384,8 @@ proc runCommand*(state: var AppState; fe: Frontend; arguments: string;
   if why.len > 0: return refused([why])
   var kind: CommandKind
   why = kindOf(n, kind)
-  if why.len == 0: why = admit(alChange, needOf(newCommand(kind)))
+  # the door itself refuses nothing yet beyond `nNever`: the live level arrives with the setting
+  if why.len == 0: why = admit(alWrite, needOf(newCommand(kind)))
   if why.len > 0: return refused([why])
   var problems: seq[string]
   var first = newCommand(kind)
