@@ -1864,9 +1864,9 @@ over a **Unix-domain socket**.
   agent's (`origin: coAgent`), and `core` changes nothing saved for it (`keeps`, under
   "Settings" above): what a panel's display, display header and sort become is what new
   plots start with until the program quits, and an open adds to the recent files of the
-   session, but neither reaches `settings.nif`. An agent's Files window sort reaches
-   `layout.nif` when agent control is at keep or write; at look or change it is for the
-   session only. The windows' arrangement never reaches `layout.nif` from an agent.
+   session, but neither reaches `settings.nif`. An agent's Files window sort or filter
+   reaches `layout.nif` when agent control is at keep or write; at look or change it is for
+   the session only. The windows' arrangement never reaches `layout.nif` from an agent.
    Messages and the session log still list each command. `core` brings a display's
    numbers within the
   ranges the controls and the settings file take (`bounded`: a NaN or an infinity, which

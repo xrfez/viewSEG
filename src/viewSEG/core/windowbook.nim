@@ -67,6 +67,15 @@ func cutFilter*(text: string): string =
   while n > 0 and (ord(text[n]) and 0xC0) == 0x80: dec n
   text[0 ..< n]
 
+func given*(book: WindowBook; id: WindowId; asked: WindowPatch): WindowPatch =
+  ## The patch holding `book`'s own value of every setting `asked` gives, and
+  ## none of the others. A command object given in part is decoded onto it, so
+  ## that only the fields given change.
+  case id
+  of widFiles:
+    if asked.order.isSome: result.order = some(book.files.order)
+    if asked.filter.isSome: result.filter = some(book.files.filter)
+
 proc apply*(book: var WindowBook; id: WindowId; patch: WindowPatch) =
   ## The one way a window book changes: the settings `patch` gives, of `id`,
   ## replace the book's; those it does not give stay.

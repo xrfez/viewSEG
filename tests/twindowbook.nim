@@ -16,12 +16,13 @@
 ## kept; with an agent's look writing `keptWindows`, the user's file changed;
 ## with a project close copying the live book into the kept one, "the kept
 ## book became a copy of the live one" and the user's file held
-## `(ordermodified)`; with a patch of the filter writing the whole Files window,
+## `(ordermodified)`; with an agent's partial order decoded onto the default order, "a partial order reset the column"; with a patch of the filter writing the whole Files window,
 ## "a filter patch changed the order"; with the cut at 128 bytes dropped, "a long
 ## filter was not cut"; with the filter not written, "the filter did not round-trip".
 
-import std/[options, os, sequtils, strutils]
+import std/[json, options, os, sequtils, strutils]
 import viewSEG/core/[layouts, project, state]
+import viewSEG/remote/tools
 import utils/waiting
 
 func squeezed(s: string): string =
@@ -229,6 +230,37 @@ proc main*() =
     doAssert settle(st, not st.inProject), "the project did not close"
     doAssert st.windows.files.filter == "mine", "the user's filter did not come back"
     doAssert "(filter\"mine\")" in squeezed(readFile(cfg / LayoutFileName))
+    st.shutdown()
+
+  block agentPartialPatch:
+    # an object given in part changes only the fields given
+    let cfg = tmp / "partial"
+    var st = start(cfg)
+    st.agentLevel = alKeep
+    let fe = Frontend()
+    proc agent(st: var AppState; patch: JsonNode) =
+      var applied = false
+      let command = %*{"kind": "window settings", "window": "files", "windowPatch": patch}
+      let answer = st.runCommand(fe, $command, applied)
+      doAssert applied, $command & ": " & answer
+    setOrder(st, fscSize, true)
+    agent(st, %*{"order": {"descending": false}})
+    doAssert st.windows == book(fscSize), "a partial order reset the column: " & $st.windows
+    doAssert st.keptWindows == book(fscSize), $st.keptWindows
+    agent(st, %*{"order": {"column": "modified"}})
+    doAssert st.windows == book(fscModified), "a partial order reset the direction"
+    setOrder(st, fscModified, true)
+    agent(st, %*{"order": {"column": "size"}})
+    doAssert st.windows == book(fscSize, true), "a column alone dropped the direction"
+    agent(st, %*{"filter": "abc"})
+    doAssert st.windows.files.order == FilesOrder(column: fscSize, descending: true),
+      "a filter alone changed the order"
+    agent(st, %*{"order": {"column": "type", "descending": false}})
+    doAssert st.windows.files.order == FilesOrder(column: fscType) and
+      st.windows.files.filter == "abc"
+    st.flushFiles()
+    let saved = squeezed(readFile(cfg / LayoutFileName))
+    doAssert "(ordertype)(filter\"abc\")" in saved, saved
     st.shutdown()
 
   block projectOpenClose:

@@ -344,6 +344,10 @@ proc prefill(state: AppState; given: Command; c: var Command) =
   of ckCompareDisplay: c.compareShow = state.compareOptions
   of ckCompareWindow: c.compareOpen = true
   of ckSubfolders: c.subfolders = true
+  of ckWindows:
+    # a setting given in part changes only the fields given
+    c.window = given.window
+    c.windowPatch = state.windows.given(given.window, given.windowPatch)
   of ckCorrelate:
     c.correlate = true
     if given.panel == NoPanel: c.panel = MainPanel
