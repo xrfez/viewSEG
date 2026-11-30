@@ -71,6 +71,12 @@ type
     archiveGone*: string ## selected, but not usable: said, and nothing is drawn
     archiveStartMs*: float64 = 0.0
       ## the stored reference's own first sample time (an archive window's From)
+    archiveFromMs*: float64 = NaN
+      ## that window's From; NaN: no stored range (a generated sweep)
+    archiveToMs*: float64 = NaN
+      ## its To, a concrete time; NaN: no stored range
+    archiveWhere*: string
+      ## the file and trace the stored reference came from
     topHz*: float64 = NaN
       ## a vibrator signature's typed top frequency for its reference (Hz); NaN: none typed
     exactTopHz*: float64 = NaN
@@ -709,10 +715,16 @@ proc serve(p: ptr ReaderObj; a: AnalysisAsk; viewOf: var ref CorrelateView;
                                   (if a.vibWhy.len > 0: " (" & a.vibWhy & ")" else: "")
                               else: ""
                 let n = (answer.leftOut, answer.atOtherInterval)
+                let pilotName = if recorded >= 0 and recorded < names.len: names[recorded]
+                                 else: "the recorded pilot"
                 answer = vibratorOf(rows, names, at, dtMs, a.params, recorded,
                   a.topHz, a.exactTopHz, a.forceNote, a.sig, a.converterOrder,
                   PlanAsk(stored: archiveSamples.len > 0, shiftMs: (if alignment.kind ==
-                    "aligned": alignment.shiftMs else: NaN), storedRow: asStored))
+                    "aligned": alignment.shiftMs else: NaN), storedRow: asStored,
+                    fromMs: a.archiveFromMs, toMs: a.archiveToMs,
+                    planDtMs: if a.archiveIntervalUs > 0: a.archiveIntervalUs / 1000 else: dtMs,
+                    planWhere: if a.archiveWhere.len > 0: a.archiveWhere else: a.archiveName,
+                    pilotWhere: a.path.extractFilename & ", " & pilotName))
                 (answer.leftOut, answer.atOtherInterval) = n
                 if answer.problem.len == 0:
                   answer.against = against

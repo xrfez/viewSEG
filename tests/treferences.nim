@@ -52,6 +52,17 @@ proc main*() =
     doAssert clampedTo(5000, 11_999, 1) == (5000.0, false)
     doAssert clampedTo(11_999, 11_999, 1) == (11_999.0, false)
     doAssert clampedTo(-1, 11_999, 1) == (-1.0, false)
+    # a file reference's From and To are where the samples were taken, not a cut of another
+    # record. Seen to fail: storedSpan returned (0.0, 999.0) for a file reference.
+    let filed = ReferenceEntry(samples: 1000, intervalUs: 1000, name: "pilot",
+      origin: ReferenceOrigin(generated: false, fileName: "a.sgy", trace: 2,
+        fromMs: 0, toMs: 999))
+    let span = storedSpan(filed)
+    doAssert span.fromMs.isNaN and span.toMs.isNaN, $span
+    doAssert span.where == "a.sgy, trace 2", span.where
+    let missing = ReferenceEntry(samples: 1000, intervalUs: 1000,
+      origin: ReferenceOrigin(generated: false, fileName: "b.sgy", fromMs: 0, toMs: NaN))
+    doAssert storedSpan(missing).toMs.isNaN
 
   block store_list_rename_delete:
     let dir = tempDir()

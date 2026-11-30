@@ -287,11 +287,10 @@ proc main*() =
       st.shutdown()
 
   block lessThanHalfTheSweep:
-    # files cut at 4 s and at 6 s of the plan's 10 s sweep: under half of it is no pass (not
-    # judged, and counted so), from half up a pass on the part recorded, its share in the
-    # verdict's cell
-    # Seen to fail: with no floor, the 4 s file read "pass (part recorded)" and counted as a
-    # pass.
+    # files of 4 001 and 6 001 samples against a plan of 10 001: each ends before the plan, so
+    # each fails the same sweep, said in words. The old "not judged: only 39 %" was the
+    # coverage rule, which this count difference now fails before.
+    # Seen to fail: the 4 s file still read "not judged: only 39 % of the reference sweep".
     withFixtures fx:
       let dir = fx.dir / "config"
       createDir(dir)
@@ -317,15 +316,12 @@ proc main*() =
       let t = st.run(files)
       st.parity(files, t)
       let four = rowOf(t, cut4)
-      doAssert four.verdict == qvNotJudged and four.sentence.startsWith("not judged: only 39 % " &
-        "of the reference sweep is in this file's traces"), four.sentence
+      doAssert four.verdict == qvFail and "4 001 samples" in four.sentence and
+        "ends before it" in four.sentence, four.sentence
       doAssert four.measures.len == 6, $four.measures.len
       let six = rowOf(t, cut6)
-      doAssert six.verdict == qvPass and six.partial, six.sentence
-      let cell = rowCells(six)[headers().find(ColVerdict)]
-      doAssert cell.startsWith("pass (59 % recorded"), cell
-      doAssert t.totals.passed == 1 and t.totals.notJudged == 1 and t.totals.partial == 1,
-        summaryLine(t.totals)
+      doAssert six.verdict == qvFail and "6 001 samples" in six.sentence, six.sentence
+      doAssert t.totals.failed == 2 and t.totals.passed == 0, summaryLine(t.totals)
       st.shutdown()
 
   block aPilotStoppedEarly:
@@ -358,9 +354,11 @@ proc main*() =
       let t = st.run(files)
       st.parity(files, t)
       let row = rowOf(t, stopped)
-      const said = "✗ FAIL: the recorded pilot is not the project's reference sweep: the " &
-        "project reference sweeps 8-80 Hz in 10.0 s; the recorded pilot sweeps 8-44 Hz in 5.0 s"
-      doAssert row.verdict == qvFail and row.sentence.startsWith(said), row.sentence
+      const said = "the project reference sweeps 8-80 Hz in 10.0 s; the recorded pilot " &
+        "sweeps 8-44 Hz in 5.0 s"
+      doAssert row.verdict == qvFail and row.sentence.startsWith("✗ FAIL: the recorded pilot " &
+        "is not the project's reference sweep") and said in row.sentence and
+        "difference is" in row.sentence, row.sentence
       doAssert row.plan.len == 2 and row.plan[0].status == qsPass, $row.plan
       # its phase passes where the sweeps overlap: no tick in the plan cell
       doAssert "° ✗ other sweep" in resultsCsv(t), resultsCsv(t)

@@ -280,23 +280,20 @@ share one value (same unit, same curve).
 - **Against the plan, or against its own pilot.** The vibrator window asks whether the vibrator
   did what it should, not only what its pilot said. With a stored reference chosen (the plan),
   the file's recorded pilot is measured against it after the same alignment and judged with the
-  same two phase limits as the ground force; a pilot that is not the plan fails the file, the
-  verdict opening with "the recorded pilot is not the project's reference sweep (average
-  phase N°)" and, when the two sweeps differ, both in numbers ("the project reference sweeps
-  8-80 Hz in 12.0 s; the recorded pilot sweeps 8-80 Hz in 10.0 s"). Two sweeps are the same
-  when each end frequency agrees within 0.5 Hz or 1 % of the band, whichever is more, and the
-  length within 50 ms or 1 % of it: noise on a recorded pilot, or a taper of another length,
-  moves its ends by a few tens of ms. Phase is judged only where the two sweeps overlap, so a
-  pilot that follows the plan in phase but is another sweep (it stops early, or sweeps on past
-  the plan's end, at the plan's rate) still fails the file: the verdict opens with "the recorded
-  pilot is not the project's reference sweep: the project reference sweeps 8-80 Hz in 10.0 s;
-  the recorded pilot sweeps 8-44 Hz in 5.0 s", and the limits table has a failed row for it
-  ("recorded pilot to the plan: the same sweep"). An end the traces do not hold is not compared:
-  traces that stop while the sweep still runs pass on the part recorded (below). A difference
-  within those tolerances, or read only outside the traces (a start taken on through a taper
-  to before the record's first sample), is never in the verdict; the two sweeps as read are
-  then only in the note ("sweeps read as ..."). The same sweep failing in phase with the two
-  starting together is said as "the same sweep, in step, but the phase differs". A recorded
+  same two phase limits as the ground force. The recorded pilot must also be that stored
+  reference: the same number of samples and the same sample rate, each count and rate named
+  with its file and line. A generated sweep and a file reference have no time range that cuts
+  the record: the plan's own length is taken from its start (where it was aligned), so a listen
+  time after the sweep is no difference, and a pilot that ends before the plan fails.
+  They must also be nearly the same signal: the RMS of their difference at most 1 % of the
+  signal (Same sweep ≤, in the limits; you can change it). A taper of another length, a phase
+  that is not the plan's, or an end frequency 1 Hz off is over that, and the limits table shows
+  the measured difference against the limit. A lag other than zero fails too. Rounding to the
+  file's sample format does not. A pilot that is not the plan fails the file, the verdict
+  opening with "the recorded pilot is not the project's reference sweep" and naming how the two
+  differ; the limits table has a failed row for it ("recorded pilot to the plan: the same
+  sweep"). Traces that stop while the sweep still runs pass on the part recorded (below) only
+  when the pilot itself is the plan. A recorded
   pilot that is the plan's sweep with its sign reversed (average phase
   to the plan within the average phase limit of 180°) is said as such, "the recorded pilot is
   the project's reference sweep with opposite polarity (average phase N°)", N near 180°: a

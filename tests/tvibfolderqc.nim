@@ -17,7 +17,7 @@
 
 import std/[math, options, strutils]
 import viewSEG/core/[shotfollow, shotlog, sigtypes, sweepinfo, units, vibfolderqc,
-  vibjudge]
+  vibjudge, vibprofile]
 import viewSEG/view/vibfolderwords
 
 const TriggerNs = 981_173_106_789_000_000'i64 ## 2001-02-03 04:05:06.789 UTC
@@ -269,6 +269,11 @@ proc main*() =
       SweepInfo(kind: sgVib, controller: 2222, serialFrom: sfFolder, triggerNs: 1_000_000_000),
       datInfo, "/y/b.dat")
     doAssert agree.controller == 2222 and agree.warnings.len == 0, $agree.warnings
+
+  block same_sweep_limit_is_named:
+    ## Seen to fail: the same-sweep suffix removed from profileLines, so only the six limits.
+    let lines = profileLines(VibQcProfile())
+    doAssert lines.len >= 2 and "same sweep 1%" in lines[1], lines[1]
 
   echo "tvibfolderqc: ok"
 

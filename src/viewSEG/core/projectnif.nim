@@ -365,6 +365,7 @@ proc writeVibProfile(w: var NifWriter; p: VibQcProfile) =
   w.writeLimit("peakDistortionPct", p.limits.peakDistortionPct)
   w.writeLimit("avgForcePct", p.limits.avgForcePct)
   w.writeLimit("peakForcePct", p.limits.peakForcePct)
+  w.writeLimit("sweepMatchPct", p.limits.sweepMatchPct)
   w.close
   if finite(p.forceScale.datCountsPerLbf) or finite(p.forceScale.vibAccMvPerCount):
     w.open "forceScale"
@@ -1319,7 +1320,8 @@ proc accel(r: var Reading; n: NifNode; x: var AccelSet): bool =
   r.problem(n, "(" & n.tag & ") needs A or B")
 
 proc limits(r: var Reading; n: NifNode; p: var VibQcProfile) =
-  ## A limit written is on; one left out is off. A field not known is kept.
+  ## A limit written is on; one left out is off. `sweepMatchPct` left out stays at its default,
+  ## so an older document keeps that check. A field not known is kept.
   p.limits = QcLimits(avgPhaseDeg: NaN, peakPhaseDeg: NaN, avgDistortionPct: NaN,
     peakDistortionPct: NaN, avgForcePct: NaN, peakForcePct: NaN)
   for l in n.kids:
@@ -1332,6 +1334,7 @@ proc limits(r: var Reading; n: NifNode; p: var VibQcProfile) =
       of "peakDistortionPct": r.number(l, NumberRange, p.limits.peakDistortionPct)
       of "avgForcePct": r.number(l, NumberRange, p.limits.avgForcePct)
       of "peakForcePct": r.number(l, NumberRange, p.limits.peakForcePct)
+      of "sweepMatchPct": r.number(l, NumberRange, p.limits.sweepMatchPct)
       else: p.later.add l
 
 proc forceScale(r: var Reading; n: NifNode; p: var VibQcProfile) =

@@ -65,8 +65,10 @@ func referenceChoice*(loaded: bool; index: ReferenceIndex; home, id: string): tu
         result.reference = FolderReference(name: e.name, recorded: true)
       elif not (e.file.len == 0 or home.len == 0):
         result.state = rfStored
+        let span = storedSpan(e)
         result.reference = FolderReference(path: home / e.file, name: e.name,
-          startMs: e.timeStart, exactTopHz: generatedTopHz(e))
+          startMs: e.timeStart, toMs: span.toMs, where: span.where,
+          exactTopHz: generatedTopHz(e))
       return
 
 func vibQcConfig*(st: AppState): VibQcConfig =

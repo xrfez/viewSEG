@@ -33,6 +33,11 @@
 import std/[math, strutils]
 import processSEG/vibroseis/vibqc
 
+const SweepMatchPct* = 1.0
+  ## The recorded pilot matches the stored reference when the RMS of their difference is at
+  ## most this percent of the signal. Rounding to int16 is about 0.001 %; a taper twice as
+  ## long, a 10° phase offset, or an end 1 Hz off are all larger.
+
 type
   QcLimit* = enum
     qlAvgPhase = "average phase"
@@ -61,6 +66,9 @@ type
     peakDistortionPct*: float64 = 60
     avgForcePct*: float64 = 90 ## at least
     peakForcePct*: float64 = 120 ## at most
+    sweepMatchPct*: float64 = SweepMatchPct
+      ## the recorded pilot against the stored reference: the RMS of their difference, % of the
+      ## signal, at most this (`SweepMatchPct` when not a number). Not one of the six rows
 
   QcRow* = object
     ## One limit against what was measured.
@@ -103,13 +111,16 @@ type
       ## how the two sweeps differ, in words with numbers ("the project reference sweeps
       ## 8-80 Hz in 12.0 s; the recorded pilot sweeps 8-80 Hz in 10.0 s"), or why they could
       ## not be compared ("sweeps not compared: ..."); "" when they are the same sweep
-    sameSweep*: bool ## start, end and length agree within the tolerances
+    sameSweep*: bool
+      ## the recorded pilot is the stored reference: the same count and rate, and the
+      ## difference within `sweepMatchPct`
     sweepFails*: bool
-      ## both sweeps were read and differ beyond the tolerances: the pilot is not the plan,
-      ## whatever its phase where the two overlap (a pilot that stops early, or sweeps on past
-      ## the plan's end); a row of its own in the limits table
+      ## the recorded pilot is not that reference (count, rate, or the difference over the
+      ## limit): a row of its own in the limits table
     sweepAs*: tuple[plan, pilot: string]
-      ## the two sweeps as read ("8-80 Hz in 10.0 s"), for that row
+      ## that row: the limit and what was measured ("≤ 1 %", "9.1 %"), or the two counts
+    sweepMeasured*: float64 = NaN
+    sweepBound*: float64 = NaN
     opposite*: bool
       ## the recorded pilot is the plan's sweep with opposite polarity: its average phase to it
       ## lies within the average phase limit of 180°. A finding, said; nothing is reversed
@@ -401,5 +412,6 @@ func allRows*(r: QcReport): seq[QcRow] =
   ## fail, is its own.
   result = r.rows & r.plan.rows
   if r.plan.sweepFails:
-    result.add QcRow(limit: qlAvgPhase, measured: NaN, bound: NaN, atMs: NaN, status: qsFail)
+    result.add QcRow(limit: qlAvgPhase, measured: r.plan.sweepMeasured,
+      bound: r.plan.sweepBound, atMs: NaN, status: qsFail)
   result.add r.plan.fileRows

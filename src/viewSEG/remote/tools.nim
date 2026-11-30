@@ -986,7 +986,11 @@ proc plotJson(w: AnalysisWindow; fe: Frontend; units: UnitSystem; limit: int): J
     result["plan"] = %*{"compared": q.plan.compared, "verdict": $q.plan.verdict,
       "limits": planRows, "shiftMs": toJson(q.plan.shiftMs), "sameSweep": q.plan.sameSweep,
       "sweepFails": q.plan.sweepFails,
-      "sweep": q.plan.sweep, "ownPilot": q.ownPilot,
+      "sweep": q.plan.sweep, "sweepMeasured": toJson(q.plan.sweepMeasured),
+      "sweepBound": toJson(q.plan.sweepBound),
+      "sweepMeasuredText": q.plan.sweepAs.pilot, "sweepBoundText": q.plan.sweepAs.plan,
+      "opposite": q.plan.opposite,
+      "ownPilot": q.ownPilot,
       "recordedPct": toJson(q.recordedPct), "notJudged": q.lengthWords}
     result["windowStats"] = %*{"windowMs": toJson(s.windowMs),
         "windows": s.windows,

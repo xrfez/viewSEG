@@ -29,7 +29,7 @@ import parseSEG
 import processSEG/core/[rows, types, units, workspace]
 import processSEG/fft/hilbert
 import processSEG/vibroseis/[sweeptrack, vibqc]
-import analysis, signalend, sweepedge, vibalign, vibjudge
+import analysis, compare, references, signalend, sweepedge, vibjudge
 
 export VibRole, VibSignal
 
@@ -93,6 +93,16 @@ type
       ## the stored reference's samples as stored, before that move: the plan's sweep is read
       ## off them, as a move that cuts its start or end would misstate it; empty: off the
       ## reference row
+    fromMs*: float64 = NaN
+      ## a range that cuts the recorded pilot; NaN: none (a generated sweep, a file reference)
+    toMs*: float64 = NaN
+      ## its end, a concrete time; NaN: no range. A file reference does not set these
+    planDtMs*: float64 = NaN
+      ## the stored reference's sample interval; NaN: the record's
+    planWhere*: string
+      ## the stored reference's file and trace, for the count and rate words
+    pilotWhere*: string
+      ## the recorded pilot's file and trace
 
   SweepShape* = object
     ## A reference's sweep as its own track reads it: the frequencies at the sweep's first
@@ -386,6 +396,178 @@ func sweepFails*(plan, pilot: SweepShape; traceEndMs: float64): bool =
   let (lengthOff, startOff, endOff) = offs(plan, pilot)
   (startOff and startRead) or (endOff and endRead) or (lengthOff and startRead and endRead)
 
+type
+  PilotPlan* = object
+    ## The stored reference and the recorded pilot, as samples, for `pilotMatchesPlan`.
+    plan*, pilot*: seq[float32]
+    planDtMs*, pilotDtMs*: float64
+    fromMs*: float64 = NaN
+      ## a stored window's From; NaN: no stored range
+    toMs*: float64 = NaN
+      ## its To, a concrete time; NaN: no stored range
+    shiftMs*: float64 = NaN
+      ## where the plan's start lies in the recorded pilot, after alignment; NaN: together
+    limitPct*: float64 = SweepMatchPct
+      ## the difference, % of the signal; NaN: `SweepMatchPct`
+    planWhere*, pilotWhere*: string
+
+  PilotPlanResult* = object
+    ## What `pilotMatchesPlan` found. `same` is false when the count, the rate, the lag or
+    ## the difference fails; the row shows `measuredText` against `boundText`.
+    same*, opposite*: bool
+    words*: string
+    measured*, bound*: float64 = NaN
+    measuredText*, boundText*: string
+
+func whoOf(where, fallback: string): string =
+  if where.len > 0: where else: fallback
+
+func groupedCount(n: int): string =
+  insertSep($n, ' ')
+
+func rateSaid(dtMs: float64): string =
+  if dtMs > 0 and dtMs < Inf: plain(dtMs, 3) & " ms" else: "no sample interval"
+
+func missed(words, measured, bound: string; measuredN, boundN: float64): PilotPlanResult =
+  PilotPlanResult(words: words, measuredText: measured, boundText: bound, measured: measuredN,
+    bound: boundN)
+
+proc sweepCountOf(plan: openArray[float32]; dtMs: float64): int =
+  ## How many samples of `plan` are its sweep, tapers included, not a quiet listen tail.
+  if plan.len == 0 or not (dtMs > 0): return plan.len
+  let shape = ownShape(plan, dtMs)
+  if shape.why.len > 0 or shape.lastCut or shape.lastMs.isNaN: return plan.len
+  var peak = 0.0'f32
+  for v in plan:
+    let a = abs(v)
+    if a > peak: peak = a
+  var taperEnd = 0
+  if peak > 0:
+    let floor = peak * 0.01'f32
+    for i in countdown(plan.len - 1, 0):
+      if abs(plan[i]) > floor:
+        taperEnd = i
+        break
+  let half = clamp(int(round(shape.lastMs / dtMs)), 0, plan.len - 1)
+  min(plan.len, max(half, taperEnd) + 1)
+
+func rmsOf(ys: openArray[float64]): float64 =
+  var (s, n) = (0.0, 0)
+  for y in ys:
+    if not y.isNaN:
+      s += y * y
+      inc n
+  if n == 0: NaN else: sqrt(s / float64(n))
+
+func phaseMeanOf(ys: openArray[float64]): float64 =
+  var (s, n) = (0.0, 0)
+  for y in ys:
+    if not y.isNaN:
+      s += abs(y)
+      inc n
+  if n == 0: NaN else: s / float64(n)
+
+proc pilotMatchesPlan*(ask: PilotPlan): PilotPlanResult =
+  ## Whether the recorded pilot is the stored reference: the same sample count and sample
+  ## rate, and, only then, nearly the same signal (`pictureOf`). The difference is the RMS of
+  ## that difference divided by the RMS of the reference, in percent, at most `ask.limitPct`
+  ## (`SweepMatchPct` when that is not a number). A lag other than zero fails. A count or a
+  ## rate that differs is said with both files; a pilot that ends before the plan is a
+  ## difference, not "not compared".
+  let planWhere = whoOf(ask.planWhere, "the stored reference")
+  let pilotWhere = whoOf(ask.pilotWhere, "the recorded pilot")
+  let limit = if ask.limitPct.isNaN: SweepMatchPct else: ask.limitPct
+  if ask.plan.len == 0:
+    return missed("the stored reference has no sample (" & planWhere & ")", "0 samples", "–",
+      0, NaN)
+  let (planDt, pilotDt) = (ask.planDtMs, ask.pilotDtMs)
+  if not (planDt > 0 and pilotDt > 0 and abs(planDt - pilotDt) <= 1e-9 * max(planDt, pilotDt)):
+    return missed("the stored reference is sampled every " & rateSaid(planDt) & " (" &
+      planWhere & "); the recorded pilot every " & rateSaid(pilotDt) & " (" & pilotWhere & ")",
+      rateSaid(pilotDt), rateSaid(planDt), pilotDt, planDt)
+  let ranged = ask.fromMs == ask.fromMs and ask.toMs == ask.toMs and ask.toMs >= 0
+  var planSeries: seq[float32]
+  var pilotSeries: seq[float32]
+  if ranged:
+    pilotSeries = cutSamples(ask.pilot, pilotDt * 1000, ask.fromMs, ask.toMs)
+    planSeries = ask.plan
+    if pilotSeries.len != planSeries.len:
+      return missed("the stored reference has " & groupedCount(planSeries.len) &
+        " samples (" & planWhere & "); the recorded pilot cut to the same range has " &
+        groupedCount(pilotSeries.len) & " samples (" & pilotWhere & ")",
+        groupedCount(pilotSeries.len) & " samples",
+        groupedCount(planSeries.len) & " samples",
+        float64(pilotSeries.len), float64(planSeries.len))
+  else:
+    let count = sweepCountOf(ask.plan, planDt)
+    let shift = if ask.shiftMs.isNaN: 0.0 else: ask.shiftMs
+    let start = int(round(shift / planDt))
+    let got = if start < 0: 0 else: max(0, ask.pilot.len - start)
+    if start < 0 or got < count:
+      let why = if start < 0:
+          "the stored reference's sweep starts " & groupedCount(-start) &
+            " samples before the recorded pilot (" & pilotWhere & "); the plan is " &
+            groupedCount(count) & " samples from its start (" & planWhere & ")"
+        else:
+          "the stored reference is " & groupedCount(count) & " samples from its start (" &
+            planWhere & "); the recorded pilot ends before it, with " & groupedCount(got) &
+            " samples (" & pilotWhere & ")"
+      return missed(why, groupedCount(got) & " samples", groupedCount(count) & " samples",
+        float64(got), float64(count))
+    planSeries = newSeq[float32](count)
+    pilotSeries = newSeq[float32](count)
+    for i in 0 ..< count:
+      planSeries[i] = ask.plan[i]
+      pilotSeries[i] = ask.pilot[start + i]
+  if planSeries.len == 0:
+    return missed("the stored reference has no sample in the range (" & planWhere & ")",
+      "0 samples", "–", 0, NaN)
+  var pic: ComparePicture
+  try:
+    pic = pictureOf(
+      CompareSlot(filled: true, dtMs: planDt, t0Ms: 0, samples: planSeries, trace: 1),
+      CompareSlot(filled: true, dtMs: pilotDt, t0Ms: 0, samples: pilotSeries, trace: 1),
+      CompareOptions(difference: true))
+  except CatchableError as e:
+    return missed("sweeps not compared: " & e.msg, "–", "≤ " & plain(limit, 1) & " %", NaN,
+      limit)
+  if pic.difference.ys.len == 0 or not pic.table.available:
+    let why = if pic.refusal.len > 0: pic.refusal
+              elif pic.table.whyNot.len > 0: pic.table.whyNot
+              else: "the difference could not be read"
+    return missed("sweeps not compared: " & why, "–", "≤ " & plain(limit, 1) & " %", NaN, limit)
+  let sig = rmsOf(pic.signalA.ys)
+  let diff = rmsOf(pic.difference.ys)
+  let share = if sig > 0: 100 * diff / sig elif diff == 0: 0.0 else: Inf
+  let lag = pic.table.shiftMs
+  let lagOff = abs(lag) > 1e-3
+  let over = share > limit
+  let reversed = pic.table.polarity == "reversed" and pic.table.peak <= -0.99
+  if not (over or lagOff or reversed):
+    return PilotPlanResult(same: true, measured: share, bound: limit)
+  var parts: seq[string] = @[]
+  if reversed: parts.add "opposite polarity"
+  if over or not lagOff:
+    parts.add "the difference is " & plain(share, 1) & " % of the signal (limit " &
+      plain(limit, 1) & " %)"
+  if pic.table.available:
+    parts.add "the correlation peaks at " & plain(pic.table.peak, 3) & " at " &
+      plain(lag, 1) & " ms"
+  let phase = phaseMeanOf(pic.phase.ys)
+  # a mean past half a turn is the phase wandering, not a single offset: not said
+  if phase == phase and phase <= 180:
+    parts.add "the phase differs by " & plain(phase, 0) & "° across the band"
+  result.opposite = reversed
+  result.words = parts.join("; ")
+  result.measured = if lagOff and not over: lag else: share
+  result.bound = if lagOff and not over: 0.0 else: limit
+  if lagOff and not over:
+    result.measuredText = plain(lag, 1) & " ms"
+    result.boundText = "0 ms"
+  else:
+    result.measuredText = plain(share, 1) & " %"
+    result.boundText = "≤ " & plain(limit, 1) & " %"
+
 func unusable(r: TopReading; chordHz, nyquistHz: float64): string =
   ## Why a reading is not made the band's edge ("" when it is): the median of the estimates that fit stands in.
   if r.hz >= nyquistHz: "it lies at or above half the sampling rate"
@@ -508,7 +690,7 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
   ## controller's QC): the ground force's polarity is then reported, never changed, and the
   ## Automatic polarity is not honoured.
   ## `plan` says whether the reference is the project's stored one: the recorded pilot is
-  ## then judged against it too (`judgePlan`, its sweep compared, `sweepDifference`), else the
+  ## then judged against it too (`judgePlan`, its samples compared, `pilotMatchesPlan`), else the
   ## verdict says it is judged against the file's own pilot (`withBasis`). The verdict says
   ## what of the reference sweep lies past the traces' end, and passes only on the part recorded.
   result = AnalysisResult(view: avVibrator, dtMs: dtMs)
@@ -762,14 +944,13 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
   result.judged = $judged
   let stepMs = if xs.len > 1: xs[1] - xs[0] else: TrackParams().stepMs
   let e0 = u.reference.extent
-  var pilotFails = false
-  var readAs = "" # the two sweeps as read, for the note, when the pilot passes against the plan
+  var phaseFails = false
   if withRecorded:
     # what the vibrator was told to do (its recorded pilot) against what it should do (the
     # plan), with the ground force's phase limits, after the same alignment
     result.qc.plan = judgePlan(statsOf(results[1].tracks[vsGroundForce]).summary,
       p.qcWindowMs, p.qc, plan.shiftMs)
-    pilotFails = result.qc.plan.verdict == qvFail
+    phaseFails = result.qc.plan.verdict == qvFail
     if pilotOwn.len > 0 and judged in pilotOwn[0].signals:
       # the judged ground force against the file's own reference: shown beside the judged one
       # (what the vibrator did against what it was told), never judged
@@ -785,41 +966,30 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
       rows[recorded], dtMs)
       else: SweepShape(why: "it was not tracked")
     let d = sweepDifference(planShape, pilotShape)
-    (result.qc.plan.sameSweep, result.qc.plan.sweep) = (d.same, d.words)
-    # the traces' end: the shortest of the pilot and the force traces
-    var shortest = rows[recorded].len
-    for role in [vsGroundForce, vsMass, vsBaseplate]:
-      if at[role] >= 0: shortest = min(shortest, counts[at[role]])
-    if sweepFails(planShape, pilotShape, float64(shortest - 1) * dtMs):
-      # phase is judged only where the two sweeps overlap: a pilot that stops early, or sweeps
-      # on past the plan's end, at the plan's rate passes it there, and is still not the plan
+    let match = pilotMatchesPlan(PilotPlan(
+      plan: if plan.storedRow.len > 0: plan.storedRow else: rows[at[vsReference]],
+      pilot: rows[recorded],
+      planDtMs: if plan.planDtMs > 0: plan.planDtMs else: dtMs,
+      pilotDtMs: dtMs, fromMs: plan.fromMs, toMs: plan.toMs, shiftMs: plan.shiftMs,
+      limitPct: p.qc.sweepMatchPct, planWhere: plan.planWhere, pilotWhere: plan.pilotWhere))
+    if not match.same:
+      var words = match.words
+      if d.words.len > 0 and not d.words.startsWith("sweeps not compared"):
+        words.add "; " & d.words
+      result.qc.plan.sweep = words
+      result.qc.plan.sameSweep = false
       (result.qc.plan.sweepFails, result.qc.plan.verdict) = (true, qvFail)
-      result.qc.plan.sweepAs = (d.planIs, d.pilotIs)
-    elif not pilotFails and d.readAs.len > 0:
-      # the pilot follows the plan in phase, and the difference read off the two sweeps' ends
-      # lies outside the traces (an end they do not hold, a start taken on to before them): no
-      # finding of the verdict's, only a note
-      result.qc.plan.sweep = ""
-      readAs = d.readAs
+      result.qc.plan.sweepAs = (match.boundText, match.measuredText)
+      (result.qc.plan.sweepMeasured, result.qc.plan.sweepBound) = (match.measured, match.bound)
+    else:
+      result.qc.plan.sameSweep = true
     let avgPhase = result.qc.plan.rows[ord(qlAvgPhase)].measured
     # the plan's sweep negated (as a pilot wired the other way reads): a finding, said as it
-    # is; the pilot is not reversed, and the file fails
-    result.qc.plan.opposite = pilotFails and not (avgPhase.isNaN or p.qc.avgPhaseDeg.isNaN) and
+    # is; the pilot is not reversed, and the file fails. The existing sentence stays: the
+    # sweep words are cleared, and the row still shows the measured difference
+    result.qc.plan.opposite = phaseFails and not (avgPhase.isNaN or p.qc.avgPhaseDeg.isNaN) and
       180 - avgPhase <= p.qc.avgPhaseDeg
-    if result.qc.plan.opposite and d.same:
-      result.qc.plan.sweep = ""
-    elif d.same and pilotFails:
-      # the same sweep failing in phase: out of step when their starts lie further apart than
-      # two sweeps' ends are read to (the length's tolerance); closer, a gap the reading of the
-      # ends explains, the start is not blamed
-      let gap = pilotShape.firstMs - planShape.firstMs
-      let together = max([SweepTimeSteps * stepMs, SweepLengthShare * planShape.lengthMs,
-        SweepLengthFloorMs])
-      result.qc.plan.sweep = "the two are the same sweep (" & shapeWords(planShape, 1, 1) &
-        (if abs(gap) <= together: "), in step, but the phase differs"
-        else: ") but not in step: the recorded pilot's sweep starts " & gapText(abs(gap)) &
-          " " & (if gap > 0: "after" else: "before") & " the stored reference's (alignment " &
-          "looks no further than " & seconds(MaxAlignShiftMs) & " either way)")
+    if result.qc.plan.opposite: result.qc.plan.sweep = ""
     var past: seq[string] = @[]
     # the gaps are the sweeps' as read (-20 dB, as `sweepFails` trusts), not the tracker's
     # extent, which reads noise in a listen time or before a lead-in as sweep
@@ -945,7 +1115,7 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
   if details:
     for s in others & @[vsMass, vsBaseplate]:
       if s in u.signals: phase.curves.add phaseCurve(nameOf(s), u.tracks[s].phaseDeg, p.phaseShow)
-  if withRecorded and (details or pilotFails):
+  if withRecorded and (details or phaseFails):
     # (a recorded pilot that is not the plan is drawn whatever Details says)
     phase.curves.add phaseCurve(RecordedRef, results[1].tracks[vsGroundForce].phaseDeg,
       p.phaseShow)
@@ -1195,7 +1365,6 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
     words.add "; the fundamental is measured only below 80 % of Nyquist (to " &
       number(u.tracks[vsReference].lastFundamentalMs, 0) & " ms of the reference)"
   for s in said: words.add "; " & s
-  if readAs.len > 0: words.add "; " & readAs
   result.note = words
   # a trace that cannot be matched to the whole of the reference: shorter than it, or its
   # signal stopped early (the force's fundamental, measured by the tracker, ends at about

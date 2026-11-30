@@ -533,6 +533,15 @@ func timeStart*(e: ReferenceEntry): float64 =
   elif e.origin.fromMs == e.origin.fromMs: e.origin.fromMs
   else: 0.0
 
+func storedSpan*(e: ReferenceEntry): tuple[fromMs, toMs: float64; where: string] =
+  ## The file and trace a stored reference came from. Both times are NaN. A generated
+  ## sweep, a pilot rule and a file reference have no time range that cuts the record
+  ## under QC: the recorded pilot is the plan's own length from its start. A stored
+  ## window's From and To say where those samples were taken, not a cut of another record.
+  let where = if e.origin.fileName.len > 0: e.origin.fileName & ", trace " & $e.origin.trace
+              else: e.name
+  (NaN, NaN, where)
+
 proc amplitudeOf*(samples: openArray[float32]; dtMs: float64): tuple[hz, amp: seq[float64]]
     {.gcsafe.} =
   ## The amplitude spectrum of `samples`, from processSEG. Empty when there

@@ -223,6 +223,15 @@ proc main*() =
     doAssert refused.jobWeights.holdDownKg.isNaN
     doAssert refused.jobWeights.baseplateMassKg == 1800
 
+  block same_sweep_limit_is_said:
+    ## Seen to fail: the same-sweep lines removed from changeWords, so 1 % to 2 % was @[].
+    var a = VibQcProfile()
+    var b = a
+    b.limits.sweepMatchPct = 2
+    doAssert changeWords(a, b) == @["same sweep limit 2 %"], $changeWords(a, b)
+    b.limits.sweepMatchPct = NaN
+    doAssert changeWords(a, b) == @["same sweep limit the default, 1 %"], $changeWords(a, b)
+
   echo "tvibprofile: done"
 
 when isMainModule:

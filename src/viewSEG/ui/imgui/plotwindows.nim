@@ -877,7 +877,7 @@ proc drawVibratorSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow
   ## A vibrator signature's controls: one strip under the verdict (Roles, Limits..., Details,
   ## the settings wheel and Freeze at the right). Roles opens the roles
   ## table (the one place to reverse a polarity), the wheel the settings, in headed groups for
-  ## the file shown, Limits... the six limits of the verdict and the window they are judged in.
+  ## the file shown, Limits... the limits of the verdict and the window they are judged in.
   ## What is set here is kept as the project's vibrator QC profile as it is set.
   let planeAt = st.findPlot(w.id)
   let forceNote = st.vibForceNote(planeAt)
@@ -900,7 +900,7 @@ proc drawVibratorSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow
   igSameLine(0, 2)
   let limitsAt = ImVec2_c(x: igGetCursorScreenPos().x, y: strip.top + size)
   if iconButton(IconRuler, "Limits...", "", size, t, marks,
-      selected = igIsPopupOpen_Str("##limits", 0), tipText = "Limits...: the six limits of " &
+      selected = igIsPopupOpen_Str("##limits", 0), tipText = "Limits...: the limits of " &
       "the verdict, and the length of the windows they are judged in",
       markName = name & ".limits"):
     igOpenPopup_Str("##limits", 0)
@@ -941,7 +941,8 @@ proc drawVibratorSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow
   if igBeginPopup("##limits", 0):
     ui.limitsSize = igGetWindowSize()
     igTextUnformatted("The verdict's limits (judged on the flat part of the sweep)", nil)
-    template qcLimit(text, id: string; field: untyped; unit, what: string) =
+    template qcLimit(text, id: string; field: untyped; unit, what: string;
+        empty = "Empty: that limit is off") =
       igAlignTextToFramePadding()
       igTextUnformatted(cstring(text), nil)
       marks.mark(name & ".qc limit " & text)
@@ -949,7 +950,7 @@ proc drawVibratorSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow
       if limitBox(id, p.qc.field, box, typed) and
           not (typed.isNaN and p.qc.field.isNaN) and typed != p.qc.field:
         (p.qc.field, changed) = (typed, true)
-      tip(what & ". Empty: that limit is off")
+      tip(what & ". " & empty)
       igSameLine(0, -1)
       igTextUnformatted(cstring(unit), nil)
     qcLimit("Average phase ≤", "##qcavgphase", avgPhaseDeg, "°",
@@ -964,6 +965,10 @@ proc drawVibratorSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow
       "The smallest average of the windows' mean force, % of the target force")
     qcLimit("Peak force ≤", "##qcpeakforce", peakForcePct, "% of 100 %",
       "The largest peak of a window, % of the 100 % force")
+    qcLimit("Same sweep ≤", "##qcsweep", sweepMatchPct, "%",
+      "The recorded pilot against the stored reference: the RMS of their difference, % of " &
+      "the signal. A taper, a phase or an end frequency that is not the plan's is over 1",
+      "Empty: the default, 1 %")
     igSeparator()
     igAlignTextToFramePadding()
     igTextUnformatted("QC window", nil)

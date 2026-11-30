@@ -1299,7 +1299,9 @@ right of that line's first row. A change works it out again.
     in the stored unit, over Target force / 100): for a sweep where the vibrator held its
     target. It is a hand change, kept like a typed value (per signal judged), also after a
     restart.
-  - **Limits...** opens the six pass or fail limits (always applied) and the **QC window**
+  - **Limits...** opens the six pass or fail limits (always applied), **Same sweep ≤** (the
+    recorded pilot against the stored reference, RMS of the difference as a percent of the
+    signal, 1 by default; empty keeps that default) and the **QC window**
     (500 ms): the sweep is cut into pieces of that length and each limit is checked on the
     average inside a piece; average = mean of all pieces, peak = the worst piece.
     **Details** adds, under the verdict's table, each signal's statistics (mean and

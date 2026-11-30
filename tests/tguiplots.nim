@@ -259,7 +259,7 @@ proc main*() =
       result = f.markOf("new plot 2.qc limit Average phase ≤").size.x > 0
       if result:
         for label in ["Average phase ≤", "Peak phase ≤", "Average distortion ≤",
-            "Peak distortion ≤", "Average force ≥", "Peak force ≤"]:
+            "Peak distortion ≤", "Average force ≥", "Peak force ≤", "Same sweep ≤"]:
           doAssert f.markOf("new plot 2.qc limit " & label).size.x > 0, "no label " & label
         doAssert f.markOf("new plot 2.qc window").size.x > 0, "no window length"
         doAssert f.markOf("new plot 2.limit Phase ±").size.x == 0, "a point limit is offered")

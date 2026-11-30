@@ -1,7 +1,7 @@
 ## A vibrator QC profile: the settings one Vibrator window is using, kept so a
 ## QC run can apply them to other files. One profile per project (the job).
 ##
-## It holds the six limits and the statistics window, the harmonics, the
+## It holds the six limits, the same-sweep limit and the statistics window, the harmonics, the
 ## accelerometer set, the force scale, the project's one 100 % force with the unit it
 ## was given in and, for pound-counts, the accelerometer set it was given on, where it
 ## came from (typed, or set on a sweep: its file and its vibrator), a drive level when the
@@ -139,7 +139,8 @@ func sameLimits(a, b: QcLimits): bool =
     sameFloat(a.avgDistortionPct, b.avgDistortionPct) and
     sameFloat(a.peakDistortionPct, b.peakDistortionPct) and
     sameFloat(a.avgForcePct, b.avgForcePct) and
-    sameFloat(a.peakForcePct, b.peakForcePct)
+    sameFloat(a.peakForcePct, b.peakForcePct) and
+    sameFloat(a.sweepMatchPct, b.sweepMatchPct)
 
 func sameHundred*(a, b: VibHundred): bool =
   ## Whether `a` and `b` are the same value, given in the same way (a NaN equal to a NaN).
@@ -254,6 +255,7 @@ func merged*(stored, had, now: VibQcProfile): VibQcProfile =
     now.limits.peakDistortionPct)
   takeFloat(result.limits.avgForcePct, had.limits.avgForcePct, now.limits.avgForcePct)
   takeFloat(result.limits.peakForcePct, had.limits.peakForcePct, now.limits.peakForcePct)
+  takeFloat(result.limits.sweepMatchPct, had.limits.sweepMatchPct, now.limits.sweepMatchPct)
   takeFloat(result.qcWindowMs, had.qcWindowMs, now.qcWindowMs)
   take(harmonics)
   take(accelSet)
@@ -299,6 +301,9 @@ func changeWords*(a, b: VibQcProfile): seq[string] =
     result)
   limitBit("average force", a.limits.avgForcePct, b.limits.avgForcePct, " %", result)
   limitBit("peak force", a.limits.peakForcePct, b.limits.peakForcePct, " %", result)
+  if not sameFloat(a.limits.sweepMatchPct, b.limits.sweepMatchPct):
+    let y = b.limits.sweepMatchPct
+    result.add "same sweep limit " & (if y.isNaN: "the default, 1 %" else: sensible(y) & " %")
   if not sameFloat(a.qcWindowMs, b.qcWindowMs):
     result.add "statistics window " & sensible(b.qcWindowMs) & " ms"
   if a.harmonics != b.harmonics: result.add "harmonics " & $b.harmonics

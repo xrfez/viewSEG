@@ -796,7 +796,9 @@ proc againstThePlan() =
     doAssert r.qc.verdict == qvFail and r.qc.plan.verdict == qvFail, r.qc.line
     doAssert r.qc.line.startsWith("✗ FAIL: the recorded pilot is not the project's " &
       "reference sweep (average phase "), r.qc.line
-    doAssert r.qc.plan.sweep == "the project reference sweeps 8-80 Hz in 12.0 s; the " &
+    doAssert r.qc.plan.sweep == "the stored reference is 12 001 samples from its start " &
+      "(the stored reference); the recorded pilot ends before it, with 10 001 samples " &
+      "(the recorded pilot); the project reference sweeps 8-80 Hz in 12.0 s; the " &
       "recorded pilot sweeps 8-80 Hz in 10.0 s", r.qc.plan.sweep
     doAssert r.qc.plan.sweep in r.qc.line, r.qc.line
     # the ground force, which followed the file's 10 s pilot, fails against the plan
@@ -822,28 +824,34 @@ proc againstThePlan() =
     let table = tableOf(r.qc)
     doAssert table.len == 1 + 6 + 3 + 2 and allRows(r.qc).len == table.len - 1, $table.len
     doAssert table[7][1] == PlanRowPrefix & "average phase" and table[7][0] == "✗", $table[7]
-    doAssert table[9] == @["✗", PlanRowPrefix & SameSweepLimit, "8-80 Hz in 10.0 s",
-      "8-80 Hz in 12.0 s", ""], $table[9]
+    doAssert table[9] == @["✗", PlanRowPrefix & SameSweepLimit, "10 001 samples",
+      "12 001 samples", ""], $table[9]
     doAssert table[10][1] == FileRowPrefix & "average phase" and table[10][0] == "✓",
       $table[10]
   block another_end_frequency:
+    # was: a pass when the ends agreed within 0.5 Hz; an end 20 Hz off now fails the
+    # sample compare, and the old frequency sentence is kept after the difference
     let r = againstPlan(planSweep(), planSweep(f1 = 60).referenceOf.sweepRow)
     doAssert r.qc.plan.verdict == qvFail and r.qc.verdict == qvFail, r.qc.line
-    doAssert r.qc.plan.sweep == "the project reference sweeps 8-60 Hz in 10.0 s; the " &
-      "recorded pilot sweeps 8-80 Hz in 10.0 s", r.qc.plan.sweep
+    doAssert r.qc.plan.sweep == "the difference is 140.1 % of the signal (limit 1 %); " &
+      "the correlation peaks at -0.084 at -253 ms; the project reference sweeps " &
+      "8-60 Hz in 10.0 s; the recorded pilot sweeps 8-80 Hz in 10.0 s", r.qc.plan.sweep
+    doAssert tableOf(r.qc)[^3] == @["✗", PlanRowPrefix & SameSweepLimit, "140.1 %",
+      "≤ 1 %", ""], $tableOf(r.qc)[^3]
   block another_start_within_the_alignment_range:
     # the file's sweep begins 500 ms into its record: aligned, passed, the shift kept
     let r = againstPlan(planSweep(delayMs = 500), planSweep().referenceOf.sweepRow)
     doAssert r.qc.verdict == qvPass and r.qc.plan.verdict == qvPass, r.qc.line
     doAssert near(r.qc.plan.shiftMs, 500, 1) and r.qc.plan.sameSweep, $r.qc.plan.shiftMs
   block another_start_beyond_the_alignment_range:
-    # 2 600 ms: past the 2 s alignment looks through (it takes a peak at its edge, 1 995 ms),
-    # the same sweep out of step: failed, and said
+    # 2 600 ms: past the 2 s alignment looks through (it takes a peak at its edge, 1 995 ms).
+    # Was "the same sweep but not in step" and "alignment looks no further than 2.0 s";
+    # the samples at that shift are not the plan, so the difference fails it
     let r = againstPlan(planSweep(delayMs = 2600), planSweep().referenceOf.sweepRow)
     doAssert r.qc.plan.verdict == qvFail and r.qc.verdict == qvFail, r.qc.line
-    doAssert r.qc.plan.sweep.startsWith("the two are the same sweep (8-80 Hz in 10.0 s) but " &
-      "not in step: the recorded pilot's sweep starts "), r.qc.plan.sweep
-    doAssert "alignment looks no further than 2.0 s either way" in r.qc.line, r.qc.line
+    doAssert r.qc.plan.sweep == "the difference is 139.8 % of the signal (limit 1 %); " &
+      "the correlation peaks at 0.972 at 605 ms", r.qc.plan.sweep
+    doAssert "alignment looks no further than 2.0 s either way" notin r.qc.line, r.qc.line
   block traces_shorter_than_the_sweep_pass_on_the_part_recorded:
     # the force traces end at 8 s of a 10 s sweep (the pilot and the plan the whole sweep)
     var file = planSweep()
@@ -868,9 +876,18 @@ proc againstThePlan() =
       r.qc.line
     doAssert r.qc.line.startsWith("✗ FAIL: the recorded pilot is the project's reference " &
       "sweep with opposite polarity (average phase " & "180°); ground force "), r.qc.line
+    doAssert r.qc.plan.sweep == "", r.qc.plan.sweep
     doAssert "not in step" notin r.qc.line and "is not the project's" notin r.qc.line,
       r.qc.line
     doAssert r.qc.plan.rows[ord(qlAvgPhase)].measured > 170, $r.qc.plan.rows[0].measured
+    # the limits row still shows the measured difference against the limit.
+    # Seen to fail: clearing sweepAs on opposite polarity left (plan: "", pilot: "").
+    doAssert r.qc.plan.sweepFails and r.qc.plan.sweepAs.pilot.len > 0 and
+      r.qc.plan.sweepAs.plan.startsWith("≤"), $r.qc.plan.sweepAs
+    var sweepRow: seq[string] = @[]
+    for row in tableOf(r.qc):
+      if SameSweepLimit in row[1]: sweepRow = row
+    doAssert sweepRow.len == 5 and sweepRow[0] == "✗" and "%" in sweepRow[2], $sweepRow
   block a_short_gap_is_said_in_ms:
     # the traces end 30 ms before the reference sweep: more than one tracked step (10 ms), so
     # part recorded, said in ms ("0.0 s" before)
@@ -951,9 +968,11 @@ proc sweepTolerances() =
       "reference's sweep cannot be read"), d.words
 
 proc sameSweepReadsTheSame() =
-  ## The same planned sweep read off a recorded pilot with noise on it, or with another taper,
-  ## is the same sweep: no sentence that they differ; a sweep 2 s longer, 2 Hz higher at its
-  ## end or 1 Hz higher at its start still differs.
+  ## Noise under the difference limit is still the plan; noise over it, another taper, or a
+  ## linear fade-in is not. A sweep 2 s longer, 2 Hz higher at its end or 1 Hz higher at its
+  ## start still differs, now by its sample count as well as the old frequency sentence.
+  ## Was: 1 %, 5 % and 20 % noise, and tapers of 0.25 s, 0.5 s and none, all passed; a linear
+  ## fade-in passed in phase and put "sweeps read as" in the note only.
   ## Seen to fail: with the ends read at -40 dB (in the noise), the fit through every tracked
   ## point and one step's frequency (0.07 Hz) the tolerance, 1 % noise on the pilot read
   ## "the recorded pilot sweeps 7.8-80.1 Hz in 10.0 s", 20 % "15.7-81 Hz", and a 0.5 s taper
@@ -962,34 +981,51 @@ proc sameSweepReadsTheSame() =
   ## sweeps ..."; with the plan's sweep read off the stored samples as moved to the pilot,
   ## "the plan is read as stored" read "8.4-80 Hz in 9.9 s", a 2 Hz higher end "7.9-82 Hz".
   let base = planSweep().referenceOf.sweepRow
-  for (share, seed) in [(0.01, 7'i64), (0.05, 8'i64), (0.2, 9'i64)]:
-    let r = againstPlan(planSweep(), base, pilot = noisy(base, share, seed))
-    doAssert r.qc.plan.verdict == qvPass and r.qc.verdict == qvPass, r.qc.line
-    doAssert r.qc.plan.sameSweep and r.qc.plan.sweep == "", $share & ": " & r.qc.plan.sweep
-    doAssert "sweeps" notin r.qc.line and "sweeps read as" notin r.note, r.qc.line
-  for taper in [0.25, 0.5, 0.0001]:
-    let r = againstPlan(planSweep(taperS = taper), base)
-    doAssert r.qc.plan.verdict == qvPass and r.qc.verdict == qvPass, r.qc.line
-    doAssert r.qc.plan.sameSweep and r.qc.plan.sweep == "", $taper & ": " & r.qc.plan.sweep
-    doAssert "sweeps" notin r.qc.line and "sweeps read as" notin r.note, r.qc.line
-  block a_pass_in_phase_keeps_a_reading_in_the_note:
-    # a pilot faded in linearly over 2 s (no cos² taper): its ends read 0.4 s apart from the
-    # plan's, but it follows the plan in phase. No word in the verdict, a reading in the note
+  block noise_under_the_limit_passes:
+    let r = againstPlan(planSweep(), base, pilot = noisy(base, 0.01, 7))
+    doAssert r.qc.plan.verdict == qvPass and r.qc.plan.sameSweep and r.qc.plan.sweep == "",
+      r.qc.plan.sweep
+  block noise_over_the_limit_fails:
+    let five = againstPlan(planSweep(), base, pilot = noisy(base, 0.05, 8))
+    doAssert five.qc.plan.sweep == "the difference is 4.1 % of the signal (limit 1 %); " &
+      "the correlation peaks at 0.999 at 0 ms", five.qc.plan.sweep
+    let twenty = againstPlan(planSweep(), base, pilot = noisy(base, 0.2, 9))
+    doAssert twenty.qc.plan.sweep == "the difference is 16.4 % of the signal (limit 1 %); " &
+      "the correlation peaks at 0.987 at 0 ms", twenty.qc.plan.sweep
+  block another_taper_fails:
+    let quarter = againstPlan(planSweep(taperS = 0.25), base)
+    doAssert quarter.qc.plan.sweep == "the difference is 8.6 % of the signal (limit 1 %); " &
+      "the correlation peaks at 0.996 at 0 ms; the phase differs by 7° across the band",
+      quarter.qc.plan.sweep
+    let half = againstPlan(planSweep(taperS = 0.5), base)
+    doAssert half.qc.plan.sweep == "the difference is 16 % of the signal (limit 1 %); " &
+      "the correlation peaks at 0.987 at 0 ms; the phase differs by 9° across the band",
+      half.qc.plan.sweep
+    let none = againstPlan(planSweep(taperS = 0.0001), base)
+    doAssert none.qc.plan.sweep == "the difference is 8.7 % of the signal (limit 1 %); " &
+      "the correlation peaks at 0.996 at 0 ms", none.qc.plan.sweep
+  block a_linear_fade_in_fails:
+    # was a pass in phase, the ends only in the note ("sweeps read as")
     var pilot = base
     for i in 0 ..< 2000: pilot[i] *= float32(i / 2000)
     let r = againstPlan(planSweep(), base, pilot = pilot)
-    doAssert r.qc.plan.verdict == qvPass and r.qc.verdict == qvPass, r.qc.line
-    doAssert not r.qc.plan.sameSweep and r.qc.plan.sweep == "", r.qc.plan.sweep
-    doAssert "sweeps" notin r.qc.line and "differ" notin r.note, r.qc.line
-    doAssert "; sweeps read as 8-80 Hz in 10.0 s (the project reference) and " in r.note, r.note
+    doAssert r.qc.plan.verdict == qvFail and r.qc.plan.sweep == "the difference is 24.8 % " &
+      "of the signal (limit 1 %); the correlation peaks at 0.969 at 0 ms; the phase " &
+      "differs by 2° across the band; the project reference sweeps 8-80 Hz in 10.0 s; " &
+      "the recorded pilot sweeps 5.5-80 Hz in 10.4 s", r.qc.plan.sweep
+    doAssert "sweeps read as" notin r.note, r.note
   block longer:
     let r = againstPlan(planSweep(), planSweep(seconds = 12).referenceOf.sweepRow)
-    doAssert not r.qc.plan.sameSweep and r.qc.plan.sweep == "the project reference sweeps " &
-      "8-80 Hz in 12.0 s; the recorded pilot sweeps 8-80 Hz in 10.0 s", r.qc.plan.sweep
+    doAssert r.qc.plan.sweep == "the stored reference is 12 001 samples from its start " &
+      "(the stored reference); the recorded pilot ends before it, with 10 001 samples " &
+      "(the recorded pilot); the project reference sweeps 8-80 Hz in 12.0 s; the " &
+      "recorded pilot sweeps 8-80 Hz in 10.0 s", r.qc.plan.sweep
   block higher_end:
     let r = againstPlan(planSweep(), planSweep(f1 = 82).referenceOf.sweepRow)
     doAssert r.qc.plan.verdict == qvFail and not r.qc.plan.sameSweep, r.qc.line
-    doAssert r.qc.plan.sweep == "the project reference sweeps 8-82 Hz in 10.0 s; the " &
+    doAssert r.qc.plan.sweep == "the stored reference is 10 000 samples from its start " &
+      "(the stored reference); the recorded pilot ends before it, with 9 947 samples " &
+      "(the recorded pilot); the project reference sweeps 8-82 Hz in 10.0 s; the " &
       "recorded pilot sweeps 8-80 Hz in 10.0 s", r.qc.plan.sweep
     doAssert r.qc.plan.sweep in r.qc.line, r.qc.line
   block the_plan_is_read_as_stored_not_as_moved:
@@ -997,61 +1033,82 @@ proc sameSweepReadsTheSame() =
     # it, which cuts its first 64 ms; the plan is still 8-80 Hz in 10 s
     let r = againstPlan(planSweep(seconds = 11, f1 = 88), base)
     doAssert r.qc.plan.shiftMs < -50, $r.qc.plan.shiftMs
-    doAssert r.qc.plan.sweep == "the project reference sweeps 8-80 Hz in 10.0 s; the " &
-      "recorded pilot sweeps 8-88 Hz in 11.0 s", r.qc.plan.sweep
+    doAssert r.qc.plan.sweep == "the stored reference's sweep starts 64 samples before " &
+      "the recorded pilot (the recorded pilot); the plan is 10 001 samples from its " &
+      "start (the stored reference); the project reference sweeps 8-80 Hz in 10.0 s; " &
+      "the recorded pilot sweeps 8-88 Hz in 11.0 s", r.qc.plan.sweep
   block higher_start:
     let r = againstPlan(planSweep(), planSweep(f0 = 9).referenceOf.sweepRow)
     doAssert r.qc.plan.verdict == qvFail and not r.qc.plan.sameSweep, r.qc.line
-    doAssert r.qc.plan.sweep == "the project reference sweeps 9-80 Hz in 10.0 s; the " &
+    doAssert r.qc.plan.sweep == "the stored reference is 10 001 samples from its start " &
+      "(the stored reference); the recorded pilot ends before it, with 9 903 samples " &
+      "(the recorded pilot); the project reference sweeps 9-80 Hz in 10.0 s; the " &
       "recorded pilot sweeps 8-80 Hz in 10.0 s", r.qc.plan.sweep
 
 proc anotherSweepFailsWhateverItsPhase() =
-  ## A recorded pilot at the plan's rate passes it in phase where the two overlap; when it
-  ## stops early, or sweeps on past the plan's end, it is still not the plan: the file fails,
-  ## the two sweeps first in the verdict, a row of its own in the limits table. Traces that
-  ## end while the same sweep runs are no other sweep: a pass on the part recorded.
-  ## Seen to fail: with a difference read off the sweeps' ends left to the note whenever the
-  ## pilot passed in phase, all five pilots below read "✓ PASS: 6 of 6 limits met" or failed
-  ## on the force alone ("✗ FAIL: average force 49.5 % < 90 %"); with the pilot's end read at
-  ## the traces' end compared too, traces cut at 8 s read "the recorded pilot sweeps 8-65.6 Hz
-  ## in 8.0 s" and failed; with the start blamed for any gap, a pilot 170° off read "starts
-  ## 16 ms before the stored reference's".
+  ## A recorded pilot that stops early, or sweeps on past the plan's end, is not the plan
+  ## even where its phase passes: the file fails, the difference first, the old frequency
+  ## sentence after it, a row of its own in the limits table. A pilot cut to 8 s of a 10 s
+  ## plan fails the count (was a pass on the part recorded). A sweep 170° off fails the
+  ## difference; it is not opposite polarity (the correlation peak is not -1).
+  ## Was: the frequency sentence alone opened the verdict, and the 8 s cut passed.
   let base = planSweep().referenceOf.sweepRow
-  for (file, pilotIs) in [(planSweep(seconds = 5, f1 = 44, tailS = 5.001), "8-44 Hz in 5.0 s"),
-      (planSweep(seconds = 9, f1 = 72.8, tailS = 1.001), "8-72.8 Hz in 9.0 s"),
-      (planSweep(seconds = 11, f1 = 87.2), "8-87.2 Hz in 11.0 s"),
-      (planSweep(seconds = 20, f1 = 152), "8-152 Hz in 20.0 s"),
-      (planSweep(seconds = 8, f1 = 65.6, tailS = 2.001), "8-65.6 Hz in 8.0 s")]:
+  for (file, measured, sweep) in [
+      (planSweep(seconds = 5, f1 = 44, tailS = 5.001), "71 %",
+        "the difference is 71 % of the signal (limit 1 %); the correlation peaks at " &
+        "0.704 at 0 ms; the project reference sweeps 8-80 Hz in 10.0 s; the recorded " &
+        "pilot sweeps 8-44 Hz in 5.0 s"),
+      (planSweep(seconds = 9, f1 = 72.8, tailS = 1.001), "31.4 %",
+        "the difference is 31.4 % of the signal (limit 1 %); the correlation peaks at " &
+        "0.949 at 0 ms; the phase differs by 163° across the band; the project reference " &
+        "sweeps 8-80 Hz in 10.0 s; the recorded pilot sweeps 8-72.8 Hz in 9.0 s"),
+      (planSweep(seconds = 11, f1 = 87.2), "6.2 %",
+        "the difference is 6.2 % of the signal (limit 1 %); the correlation peaks at " &
+        "0.998 at 0 ms; the phase differs by 0° across the band; the project reference " &
+        "sweeps 8-80 Hz in 10.0 s; the recorded pilot sweeps 8-87.2 Hz in 11.0 s"),
+      (planSweep(seconds = 20, f1 = 152), "6.2 %",
+        "the difference is 6.2 % of the signal (limit 1 %); the correlation peaks at " &
+        "0.998 at 0 ms; the phase differs by 0° across the band; the project reference " &
+        "sweeps 8-80 Hz in 10.0 s; the recorded pilot sweeps 8-152 Hz in 20.0 s"),
+      (planSweep(seconds = 8, f1 = 65.6, tailS = 2.001), "44.7 %",
+        "the difference is 44.7 % of the signal (limit 1 %); the correlation peaks at " &
+        "0.894 at 0 ms; the project reference sweeps 8-80 Hz in 10.0 s; the recorded " &
+        "pilot sweeps 8-65.6 Hz in 8.0 s")]:
     let r = againstPlan(file, base)
     doAssert r.qc.verdict == qvFail and r.qc.plan.verdict == qvFail and
       r.qc.plan.sweepFails, r.qc.line
-    # its phase where the two overlap passes: not said
     doAssert r.qc.plan.rows[ord(qlAvgPhase)].status == qsPass, $r.qc.plan.rows
-    doAssert r.qc.line.startsWith("✗ FAIL: the recorded pilot is not the project's reference " &
-      "sweep: the project reference sweeps 8-80 Hz in 10.0 s; the recorded pilot sweeps " &
-      pilotIs & "; ground force "), r.qc.line
+    doAssert r.qc.plan.sweep == sweep, r.qc.plan.sweep
+    doAssert r.qc.line.startsWith("✗ FAIL: the recorded pilot is not the project's " &
+      "reference sweep: " & sweep), r.qc.line
     let table = tableOf(r.qc)
-    doAssert table[9] == @["✗", PlanRowPrefix & SameSweepLimit, pilotIs, "8-80 Hz in 10.0 s",
-      ""], $table[9]
+    doAssert table[9] == @["✗", PlanRowPrefix & SameSweepLimit, measured, "≤ 1 %", ""],
+      $table[9]
     doAssert allRows(r.qc).len == table.len - 1 and allRows(r.qc)[8].status == qsFail
   block traces_cut_while_the_sweep_runs:
-    # every trace of the record, the pilot too, ends at 8 s of the plan's 10 s sweep
+    # was a pass on the part recorded (11 rows); the pilot is 8 000 samples of a 10 001
+    # sample plan, so the count fails and the table gains the sweep row
     var file = planSweep()
     file.cutAtS = 8
     var pilot = file.referenceOf
     pilot.cutAtS = 8
     let r = againstPlan(file, base, pilot = pilot.sweepRow)
-    doAssert r.qc.verdict == qvPass and not r.qc.plan.sweepFails, r.qc.line
-    doAssert r.qc.line.startsWith("✓ pass on the part recorded (79 % of the reference " &
-      "sweep): "), r.qc.line
-    doAssert tableOf(r.qc).len == 1 + 6 + 2 + 2
-  block the_same_sweep_out_of_phase_is_in_step:
+    doAssert r.qc.verdict == qvFail and r.qc.plan.sweepFails, r.qc.line
+    doAssert r.qc.plan.sweep == "the stored reference is 10 001 samples from its start " &
+      "(the stored reference); the recorded pilot ends before it, with 8 000 samples " &
+      "(the recorded pilot); the project reference sweeps 8-80 Hz in 10.0 s; the " &
+      "recorded pilot sweeps 8-65.6 Hz in 8.0 s", r.qc.plan.sweep
+    doAssert tableOf(r.qc).len == 1 + 6 + 3 + 2, $tableOf(r.qc).len
+  block the_same_sweep_out_of_phase:
+    # 170° is not a clean inversion (correlation peak -0.987, not -1): the difference
+    # fails. Was "the same sweep, in step, but the phase differs", and sweepFails was false
     let pilot = SynthSweep(f0: 8, f1: 80, seconds: 10, tailS: 0.001, amp: 1,
       phaseDeg: 170).sweepRow
     let r = againstPlan(planSweep(), base, pilot = pilot)
-    doAssert r.qc.verdict == qvFail and not r.qc.plan.sweepFails, r.qc.line
-    doAssert r.qc.plan.sweep == "the two are the same sweep (8-80 Hz in 10.0 s), in step, " &
-      "but the phase differs", r.qc.plan.sweep
+    doAssert r.qc.verdict == qvFail and r.qc.plan.sweepFails and not r.qc.plan.opposite,
+      r.qc.line
+    doAssert r.qc.plan.sweep == "the difference is 199.2 % of the signal (limit 1 %); " &
+      "the correlation peaks at -0.987 at 1 ms", r.qc.plan.sweep
 
 proc noiseOutsideTheSweepIsNoSweep() =
   ## Noise in the pilot's listen time, or before a lead-in, is no sweep: the verdict of a file
@@ -1123,7 +1180,79 @@ proc aPassNeedsHalfTheSweep() =
     doAssert six.qc.verdict == qvPass and six.qc.line.startsWith("✓ pass on the part " &
       "recorded (59 % of the reference sweep)"), six.qc.line
 
+func askOf(plan, pilot: seq[float32]; planDt = 1.0; pilotDt = 1.0; fromMs = NaN;
+    toMs = NaN; limit = SweepMatchPct): PilotPlan =
+  PilotPlan(plan: plan, pilot: pilot, planDtMs: planDt, pilotDtMs: pilotDt,
+    fromMs: fromMs, toMs: toMs, limitPct: limit,
+    planWhere: "plan.sgy, trace 1", pilotWhere: "rec.sgy, trace 2")
+
+proc pilotMatchIsExact() =
+  ## The recorded pilot is the stored reference only when the count, the rate and the
+  ## samples agree. Rounding to int16 passes; a phase, a taper, an end frequency, a sample
+  ## or a rate that is not the plan's fails.
+  let plan = SynthSweep(f0: 8, f1: 80, seconds: 10, tailS: 0.001, taperS: 0.1,
+    amp: 1).sweepRow
+  block the_same_samples_pass:
+    let r = pilotMatchesPlan(askOf(plan, plan))
+    doAssert r.same and r.words == "", r.words
+  block int16_rounding_passes:
+    var q = plan
+    for i, v in q:
+      q[i] = float32(int16(round(float64(v) * 32767))) / 32767'f32
+    let r = pilotMatchesPlan(askOf(plan, q))
+    doAssert r.same and r.measured < 0.01, $r.measured
+  block a_phase_of_10_degrees_fails:
+    let pilot = SynthSweep(f0: 8, f1: 80, seconds: 10, tailS: 0.001, taperS: 0.1,
+      amp: 1, phaseDeg: 10).sweepRow
+    let r = pilotMatchesPlan(askOf(plan, pilot))
+    doAssert not r.same and r.measured > 10 and "difference" in r.words, r.words
+  block twice_the_taper_fails:
+    let pilot = SynthSweep(f0: 8, f1: 80, seconds: 10, tailS: 0.001, taperS: 0.2,
+      amp: 1).sweepRow
+    let r = pilotMatchesPlan(askOf(plan, pilot))
+    doAssert not r.same and r.measured > 1, $r.measured
+  block an_end_1_hz_off_fails:
+    let pilot = SynthSweep(f0: 8, f1: 81, seconds: 10, tailS: 0.001, taperS: 0.1,
+      amp: 1).sweepRow
+    let r = pilotMatchesPlan(askOf(plan, pilot))
+    doAssert not r.same, r.words
+  block one_sample_short_either_way:
+    let toMs = float64(plan.len - 1)
+    let short = plan[0 .. plan.len - 2]
+    let shortPilot = pilotMatchesPlan(askOf(plan, short, 1.0, 1.0, 0, toMs))
+    doAssert shortPilot.words == "the stored reference has 10 001 samples " &
+      "(plan.sgy, trace 1); the recorded pilot cut to the same range has 10 000 " &
+      "samples (rec.sgy, trace 2)", shortPilot.words
+    let shortPlan = pilotMatchesPlan(askOf(short, plan, 1.0, 1.0, 0, toMs))
+    doAssert shortPlan.words == "the stored reference has 10 000 samples " &
+      "(plan.sgy, trace 1); the recorded pilot cut to the same range has 10 001 " &
+      "samples (rec.sgy, trace 2)", shortPlan.words
+  block a_16_s_sweep_150_ms_short_fails:
+    let long = SynthSweep(f0: 8, f1: 80, seconds: 16, tailS: 0.001, taperS: 0.1,
+      amp: 1).sweepRow
+    let short = SynthSweep(f0: 8, f1: 80, seconds: 15.85, tailS: 0.001, taperS: 0.1,
+      amp: 1).sweepRow
+    let r = pilotMatchesPlan(askOf(long, short))
+    doAssert not r.same and "ends before it" in r.words, r.words
+  block a_different_rate_is_said:
+    let r = pilotMatchesPlan(askOf(plan, plan, 1.0, 2.0))
+    doAssert not r.same and r.words == "the stored reference is sampled every 1 ms " &
+      "(plan.sgy, trace 1); the recorded pilot every 2 ms (rec.sgy, trace 2)", r.words
+  block opposite_polarity_fails_and_the_row_shows_it:
+    var pilot = plan
+    for v in pilot.mitems: v = -v
+    let r = pilotMatchesPlan(askOf(plan, pilot))
+    doAssert not r.same and r.opposite and r.measured > 100, r.words
+    doAssert "opposite polarity" in r.words and r.measuredText.len > 0 and
+      r.boundText.startsWith("≤"), r.words & " | " & r.measuredText & " / " & r.boundText
+  block a_missing_limit_is_the_default:
+    let pilot = SynthSweep(f0: 8, f1: 80, seconds: 10, tailS: 0.001, taperS: 0.1,
+      amp: 1, phaseDeg: 10).sweepRow
+    let r = pilotMatchesPlan(askOf(plan, pilot, 1.0, 1.0, NaN, NaN, NaN))
+    doAssert not r.same and "limit 1 %" in r.words, r.words
+
 proc main*() =
+  pilotMatchIsExact()
   againstThePlan()
   anotherSweepFailsWhateverItsPhase()
   aPassNeedsHalfTheSweep()

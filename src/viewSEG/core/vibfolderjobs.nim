@@ -49,6 +49,8 @@ type
     dtMs: float64
     name: string
     startMs: float64
+    toMs: float64
+    where: string
     recorded: bool
     exactTopHz: float64 ## a generated reference's end frequency; NaN: not generated
 
@@ -323,6 +325,8 @@ proc controllersOf(rows: seq[ControllerRow]): seq[FolderController] =
 
 proc loadReference(reference: FolderReference): tuple[held: HeldRef; problem: string] =
   result.held.startMs = reference.startMs
+  result.held.toMs = reference.toMs
+  result.held.where = reference.where
   result.held.name = reference.name
   result.held.recorded = reference.recorded
   result.held.exactTopHz = reference.exactTopHz
@@ -480,7 +484,10 @@ proc judgeFile(ctx: ItemContext; item: FolderListed; pairPath: string; pairInfo:
   let exactTopHz = if held.samples.len > 0: held.exactTopHz else: NaN
   var answer = vibratorOf(rows, names, at, dtMs, params, recorded, topHz, exactTopHz, note, sig,
     converterOrder = facts.kind == sgNone and isConverterLayout(codes),
-    plan = PlanAsk(stored: held.samples.len > 0, shiftMs: shiftMs, storedRow: held.samples))
+    plan = PlanAsk(stored: held.samples.len > 0, shiftMs: shiftMs, storedRow: held.samples,
+      fromMs: held.startMs, toMs: held.toMs, planDtMs: held.dtMs, planWhere: held.where,
+      pilotWhere: path.extractFilename & ", " &
+        (if recorded >= 0 and recorded < names.len: names[recorded] else: "the recorded pilot")))
   if answer.problem.len == 0:
     if held.samples.len > 0:
       let label = if held.name.len > 0: held.name else: "reference"
