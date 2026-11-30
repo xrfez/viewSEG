@@ -281,15 +281,18 @@ share one value (same unit, same curve).
   did what it should, not only what its pilot said. With a stored reference chosen (the plan),
   the file's recorded pilot is measured against it after the same alignment and judged with the
   same two phase limits as the ground force. The recorded pilot must also be that stored
-  reference: the same number of samples and the same sample rate, each count and rate named
-  with its file and line. A generated sweep and a file reference have no time range that cuts
-  the record: the plan's own length is taken from its start (where it was aligned), so a listen
-  time after the sweep is no difference, and a pilot that ends before the plan fails.
-  They must also be nearly the same signal: the RMS of their difference at most 1 % of the
-  signal (Same sweep ≤, in the limits; you can change it). A taper of another length, a phase
-  that is not the plan's, or an end frequency 1 Hz off is over that, and the limits table shows
-  the measured difference against the limit. A lag other than zero fails too. Rounding to the
-  file's sample format does not. A pilot that is not the plan fails the file, the verdict
+  reference: cut to the reference's own times (its start through its last sample), the same
+  number of samples in that range and the same sample rate, each count and rate named with its
+  file and line. A generated sweep and a file reference are cut the same way, by their own
+  length. A listen time stored with the reference is part of that length, so a pilot that ends
+  before it fails. They must also be nearly the same signal: amplitudes are matched first, so a
+  louder or quieter pilot of the same sweep passes, and the RMS of what remains is at most 1 %
+  of the signal (Same sweep ≤, in the limits; you can change it; a value not above zero is
+  refused and the default, 1 %, stays). A taper of another length, a phase that is not the
+  plan's, or an end frequency 1 Hz off is over that, and the limits table shows the measured
+  difference against the limit. A lag other than zero fails too. Opposite polarity is named and
+  fails; nothing is reversed to make them match. Rounding to the file's sample format does not.
+  A pilot that is not the plan fails the file, the verdict
   opening with "the recorded pilot is not the project's reference sweep" and naming how the two
   differ; the limits table has a failed row for it ("recorded pilot to the plan: the same
   sweep"). Traces that stop while the sweep still runs pass on the part recorded (below) only

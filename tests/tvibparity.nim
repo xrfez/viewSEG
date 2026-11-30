@@ -209,10 +209,10 @@ proc planDat(dir, name: string; n: int; seconds: float64; number: int;
 proc main*() =
   block againstThePlan:
     # the vibrator QC judges against the plan (the project's stored reference), in the window
-    # and the folder alike: a 10 s file against a 12 s plan fails on its pilot, against the
-    # same sweep with a longer listen time passes; with a pilot rule, both say it was judged
-    # against the file's own pilot, and the folder counts it so; with the project reference
-    # switched off, the window says it too
+    # and the folder alike: a 10 s file against a 12 s plan fails on its pilot, and against
+    # the same sweep stored with 2 s of listen time fails the count (the reference's length);
+    # with a pilot rule, both say it was judged against the file's own pilot, and the folder
+    # counts it so; with the project reference switched off, the window says it too
     # Seen to fail: with the recorded pilot's rows left out of the folder's row, "plan rows:
     # window 2, folder 0".
     withFixtures fx:
@@ -256,10 +256,11 @@ proc main*() =
       st.storePlan(plan10, "plan 10 s, listen 2 s")
       t = st.run(files)
       st.parity(files, t)
-      let pass = rowOf(t, file10)
-      doAssert pass.verdict == qvPass and pass.plan[0].status == qsPass, pass.sentence
-      doAssert not pass.partial and "part recorded" notin pass.sentence and
-        OwnPilotWords notin pass.sentence, pass.sentence
+      let listen = rowOf(t, file10)
+      doAssert listen.verdict == qvFail and "ends before it" in listen.sentence and
+        "12 001" in listen.sentence and "10 001" in listen.sentence, listen.sentence
+      doAssert not listen.partial and "part recorded" notin listen.sentence and
+        OwnPilotWords notin listen.sentence, listen.sentence
       # a pilot rule: the file's own pilot is the reference, said and counted
       let before = st.references.entries.len
       st.apply Command(kind: ckPilotReference, refPilot: PilotRule(name: "pilot rule",

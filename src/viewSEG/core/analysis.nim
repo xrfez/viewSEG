@@ -643,6 +643,9 @@ const
   NumberRange* = SettingRange(lo: -MaxLimit, hi: MaxLimit,
     words: "from -1000000000 to 1000000000")
     ## a limit: any value in its range
+  SweepMatchRange* = SettingRange(lo: 0, loOpen: true, hi: MaxLimit,
+    words: "above 0 and at most 1000000000 %")
+    ## the same-sweep difference, percent of the signal: above zero, or it is not a limit
 
 func allows*(r: SettingRange; v: float64): bool =
   ## Whether `v` is a finite value within `r`; NaN (a setting that may be
@@ -681,7 +684,10 @@ func settingProblem*(p: AnalysisParams; view: AnalysisView; signature = false): 
     check("harmonics", float64(p.harmonics), HarmonicRange)
     check("qcWindowMs", p.qcWindowMs, WindowMsRange)
     for name, v in fieldPairs(p.qc):
-      check("qc." & name, v, NumberRange, none = true)
+      if name == "sweepMatchPct":
+        check("qc." & name, v, SweepMatchRange, none = true)
+      else:
+        check("qc." & name, v, NumberRange, none = true)
     check("forceHundredPct", p.forceHundredPct, ForceHundredRange, none = true)
     check("forceHundredWeighted", p.forceHundredWeighted, ForceHundredRange, none = true)
     check("targetPct", p.targetPct, TargetPctRange, none = signature)

@@ -534,13 +534,17 @@ func timeStart*(e: ReferenceEntry): float64 =
   else: 0.0
 
 func storedSpan*(e: ReferenceEntry): tuple[fromMs, toMs: float64; where: string] =
-  ## The file and trace a stored reference came from. Both times are NaN. A generated
-  ## sweep, a pilot rule and a file reference have no time range that cuts the record
-  ## under QC: the recorded pilot is the plan's own length from its start. A stored
-  ## window's From and To say where those samples were taken, not a cut of another record.
+  ## The file and trace a stored reference came from, and the time of its own first and
+  ## last samples. A pilot rule, no samples, or no sample interval has no range (both times
+  ## NaN). The times are the reference's own length, not a cut of another record: the first
+  ## sample sits at `timeStart`, and the last is that plus `(samples - 1) × dt`.
   let where = if e.origin.fileName.len > 0: e.origin.fileName & ", trace " & $e.origin.trace
               else: e.name
-  (NaN, NaN, where)
+  if e.isPilot or e.samples <= 0 or not (e.intervalUs > 0 and e.intervalUs < Inf):
+    return (NaN, NaN, where)
+  let start = timeStart(e)
+  let dt = e.intervalUs / 1000.0
+  (start, start + float64(e.samples - 1) * dt, where)
 
 proc amplitudeOf*(samples: openArray[float32]; dtMs: float64): tuple[hz, amp: seq[float64]]
     {.gcsafe.} =

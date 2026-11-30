@@ -1334,7 +1334,7 @@ proc limits(r: var Reading; n: NifNode; p: var VibQcProfile) =
       of "peakDistortionPct": r.number(l, NumberRange, p.limits.peakDistortionPct)
       of "avgForcePct": r.number(l, NumberRange, p.limits.avgForcePct)
       of "peakForcePct": r.number(l, NumberRange, p.limits.peakForcePct)
-      of "sweepMatchPct": r.number(l, NumberRange, p.limits.sweepMatchPct)
+      of "sweepMatchPct": r.number(l, SweepMatchRange, p.limits.sweepMatchPct)
       else: p.later.add l
 
 proc forceScale(r: var Reading; n: NifNode; p: var VibQcProfile) =

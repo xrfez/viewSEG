@@ -223,6 +223,26 @@ proc main*() =
     doAssert refused.jobWeights.holdDownKg.isNaN
     doAssert refused.jobWeights.baseplateMassKg == 1800
 
+  block a_sweep_limit_not_above_zero_is_refused:
+    ## Seen to fail: (sweepMatchPct -1) was stored and used, and the reader said nothing.
+    var d = ProjectDoc(name: "limits")
+    d.hasVibProfile = true
+    d.vibProfile.limits.sweepMatchPct = 2
+    let text = projectDocument(d)
+    doAssert "(sweepMatchPct 2.0)" in text, text
+    var problems: seq[string]
+    for bad in ["-1.0", "0", "0.0", "nope"]:
+      problems.setLen(0)
+      let injected = text.replace("(sweepMatchPct 2.0)", "(sweepMatchPct " & bad & ")")
+      let back = readProject(injected, "project.nif", problems)
+      doAssert problems.len > 0, bad & " " & $problems
+      doAssert "sweepMatchPct" in problems[0], $problems
+      doAssert back.vibProfile.limits.sweepMatchPct == QcLimits().sweepMatchPct,
+        $back.vibProfile.limits.sweepMatchPct
+    problems.setLen(0)
+    let kept = readProject(text, "project.nif", problems)
+    doAssert problems.len == 0 and kept.vibProfile.limits.sweepMatchPct == 2, $problems
+
   block same_sweep_limit_is_said:
     ## Seen to fail: the same-sweep lines removed from changeWords, so 1 % to 2 % was @[].
     var a = VibQcProfile()

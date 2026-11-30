@@ -1300,8 +1300,9 @@ right of that line's first row. A change works it out again.
     target. It is a hand change, kept like a typed value (per signal judged), also after a
     restart.
   - **Limits...** opens the six pass or fail limits (always applied), **Same sweep ≤** (the
-    recorded pilot against the stored reference, RMS of the difference as a percent of the
-    signal, 1 by default; empty keeps that default) and the **QC window**
+    recorded pilot against the stored reference, amplitudes matched, then the RMS of what
+    remains as a percent of the signal, 1 by default; empty keeps that default; a value not
+    above zero is refused) and the **QC window**
     (500 ms): the sweep is cut into pieces of that length and each limit is checked on the
     average inside a piece; average = mean of all pieces, peak = the worst piece.
     **Details** adds, under the verdict's table, each signal's statistics (mean and

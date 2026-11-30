@@ -1112,7 +1112,8 @@ proc plotOptions(r: var Reading; n: NifNode; o: var PlotOptions) =
             for name, x in fieldPairs(o.vibrator.qc):
               if l.isTree(name):
                 known = true
-                r.ranged(l, NumberRange, x)
+                if name == "sweepMatchPct": r.ranged(l, SweepMatchRange, x)
+                else: r.ranged(l, NumberRange, x)
             if not known: r.unknown(l, "qc")
         elif c.isTree("tops"):
           var got: seq[TopFrequency] = @[]

@@ -94,9 +94,9 @@ type
       ## off them, as a move that cuts its start or end would misstate it; empty: off the
       ## reference row
     fromMs*: float64 = NaN
-      ## a range that cuts the recorded pilot; NaN: none (a generated sweep, a file reference)
+      ## the reference's start, ms; NaN: its own samples from time 0
     toMs*: float64 = NaN
-      ## its end, a concrete time; NaN: no range. A file reference does not set these
+      ## the time of its last sample; NaN: its own length
     planDtMs*: float64 = NaN
       ## the stored reference's sample interval; NaN: the record's
     planWhere*: string
@@ -402,9 +402,9 @@ type
     plan*, pilot*: seq[float32]
     planDtMs*, pilotDtMs*: float64
     fromMs*: float64 = NaN
-      ## a stored window's From; NaN: no stored range
+      ## the reference's start, ms; NaN: its own samples from time 0
     toMs*: float64 = NaN
-      ## its To, a concrete time; NaN: no stored range
+      ## the time of its last sample; NaN: its own length
     shiftMs*: float64 = NaN
       ## where the plan's start lies in the recorded pilot, after alignment; NaN: together
     limitPct*: float64 = SweepMatchPct
@@ -432,25 +432,6 @@ func missed(words, measured, bound: string; measuredN, boundN: float64): PilotPl
   PilotPlanResult(words: words, measuredText: measured, boundText: bound, measured: measuredN,
     bound: boundN)
 
-proc sweepCountOf(plan: openArray[float32]; dtMs: float64): int =
-  ## How many samples of `plan` are its sweep, tapers included, not a quiet listen tail.
-  if plan.len == 0 or not (dtMs > 0): return plan.len
-  let shape = ownShape(plan, dtMs)
-  if shape.why.len > 0 or shape.lastCut or shape.lastMs.isNaN: return plan.len
-  var peak = 0.0'f32
-  for v in plan:
-    let a = abs(v)
-    if a > peak: peak = a
-  var taperEnd = 0
-  if peak > 0:
-    let floor = peak * 0.01'f32
-    for i in countdown(plan.len - 1, 0):
-      if abs(plan[i]) > floor:
-        taperEnd = i
-        break
-  let half = clamp(int(round(shape.lastMs / dtMs)), 0, plan.len - 1)
-  min(plan.len, max(half, taperEnd) + 1)
-
 func rmsOf(ys: openArray[float64]): float64 =
   var (s, n) = (0.0, 0)
   for y in ys:
@@ -467,84 +448,71 @@ func phaseMeanOf(ys: openArray[float64]): float64 =
       inc n
   if n == 0: NaN else: s / float64(n)
 
-proc pilotMatchesPlan*(ask: PilotPlan): PilotPlanResult =
-  ## Whether the recorded pilot is the stored reference: the same sample count and sample
-  ## rate, and, only then, nearly the same signal (`pictureOf`). The difference is the RMS of
-  ## that difference divided by the RMS of the reference, in percent, at most `ask.limitPct`
-  ## (`SweepMatchPct` when that is not a number). A lag other than zero fails. A count or a
-  ## rate that differs is said with both files; a pilot that ends before the plan is a
-  ## difference, not "not compared".
-  let planWhere = whoOf(ask.planWhere, "the stored reference")
-  let pilotWhere = whoOf(ask.pilotWhere, "the recorded pilot")
-  let limit = if ask.limitPct.isNaN: SweepMatchPct else: ask.limitPct
-  if ask.plan.len == 0:
-    return missed("the stored reference has no sample (" & planWhere & ")", "0 samples", "–",
-      0, NaN)
-  let (planDt, pilotDt) = (ask.planDtMs, ask.pilotDtMs)
-  if not (planDt > 0 and pilotDt > 0 and abs(planDt - pilotDt) <= 1e-9 * max(planDt, pilotDt)):
-    return missed("the stored reference is sampled every " & rateSaid(planDt) & " (" &
-      planWhere & "); the recorded pilot every " & rateSaid(pilotDt) & " (" & pilotWhere & ")",
-      rateSaid(pilotDt), rateSaid(planDt), pilotDt, planDt)
-  let ranged = ask.fromMs == ask.fromMs and ask.toMs == ask.toMs and ask.toMs >= 0
-  var planSeries: seq[float32]
-  var pilotSeries: seq[float32]
-  if ranged:
-    pilotSeries = cutSamples(ask.pilot, pilotDt * 1000, ask.fromMs, ask.toMs)
-    planSeries = ask.plan
-    if pilotSeries.len != planSeries.len:
-      return missed("the stored reference has " & groupedCount(planSeries.len) &
-        " samples (" & planWhere & "); the recorded pilot cut to the same range has " &
-        groupedCount(pilotSeries.len) & " samples (" & pilotWhere & ")",
-        groupedCount(pilotSeries.len) & " samples",
-        groupedCount(planSeries.len) & " samples",
-        float64(pilotSeries.len), float64(planSeries.len))
-  else:
-    let count = sweepCountOf(ask.plan, planDt)
-    let shift = if ask.shiftMs.isNaN: 0.0 else: ask.shiftMs
-    let start = int(round(shift / planDt))
-    let got = if start < 0: 0 else: max(0, ask.pilot.len - start)
-    if start < 0 or got < count:
-      let why = if start < 0:
-          "the stored reference's sweep starts " & groupedCount(-start) &
-            " samples before the recorded pilot (" & pilotWhere & "); the plan is " &
-            groupedCount(count) & " samples from its start (" & planWhere & ")"
-        else:
-          "the stored reference is " & groupedCount(count) & " samples from its start (" &
-            planWhere & "); the recorded pilot ends before it, with " & groupedCount(got) &
-            " samples (" & pilotWhere & ")"
-      return missed(why, groupedCount(got) & " samples", groupedCount(count) & " samples",
-        float64(got), float64(count))
-    planSeries = newSeq[float32](count)
-    pilotSeries = newSeq[float32](count)
-    for i in 0 ..< count:
-      planSeries[i] = ask.plan[i]
-      pilotSeries[i] = ask.pilot[start + i]
-  if planSeries.len == 0:
-    return missed("the stored reference has no sample in the range (" & planWhere & ")",
-      "0 samples", "–", 0, NaN)
+func spanOf(ask: PilotPlan): tuple[fromMs, toMs: float64] =
+  ## The reference's time range: the one passed, else its own samples from time 0.
+  if ask.fromMs == ask.fromMs and ask.toMs == ask.toMs and ask.toMs >= 0:
+    return (ask.fromMs, ask.toMs)
+  let dt = ask.planDtMs
+  if ask.plan.len == 0 or not (dt > 0 and dt < Inf): return (0.0, -1.0)
+  (0.0, float64(ask.plan.len - 1) * dt)
+
+type
+  SweepAlign = object
+    ## What `alignedSweep` compared: the samples, the delay the correlation found (`NaN`
+    ## when the two were not compared), and the row's result.
+    plan, pilot: seq[float32]
+    delayMs: float64
+    found: PilotPlanResult
+
+proc countMiss(need, got: int; planWhere, pilotWhere: string): PilotPlanResult =
+  let why = if got < need:
+      "the stored reference has " & groupedCount(need) & " samples (" & planWhere &
+        "); the recorded pilot ends before it, with " & groupedCount(got) &
+        " samples in that range (" & pilotWhere & ")"
+    else:
+      "the stored reference has " & groupedCount(need) & " samples (" & planWhere &
+        "); the recorded pilot cut to the same range has " & groupedCount(got) &
+        " samples (" & pilotWhere & ")"
+  missed(why, groupedCount(got) & " samples", groupedCount(need) & " samples",
+    float64(got), float64(need))
+
+proc sweepRow(plan, pilot: openArray[float32]; planDt, pilotDt, limit: float64):
+    tuple[found: PilotPlanResult; delayMs: float64] =
+  ## The difference, polarity and lag of these samples. A lag other than zero fails here:
+  ## the one place that decision is made. Amplitudes are matched; polarity is not flipped.
+  result.delayMs = NaN
   var pic: ComparePicture
   try:
     pic = pictureOf(
-      CompareSlot(filled: true, dtMs: planDt, t0Ms: 0, samples: planSeries, trace: 1),
-      CompareSlot(filled: true, dtMs: pilotDt, t0Ms: 0, samples: pilotSeries, trace: 1),
-      CompareOptions(difference: true))
+      CompareSlot(filled: true, dtMs: planDt, t0Ms: 0, samples: @plan, trace: 1),
+      CompareSlot(filled: true, dtMs: pilotDt, t0Ms: 0, samples: @pilot, trace: 1),
+      CompareOptions(difference: true, matchRms: true))
   except CatchableError as e:
-    return missed("sweeps not compared: " & e.msg, "–", "≤ " & plain(limit, 1) & " %", NaN,
-      limit)
+    result.found = missed("sweeps not compared: " & e.msg, "–", "≤ " & plain(limit, 1) & " %",
+      NaN, limit)
+    return
   if pic.difference.ys.len == 0 or not pic.table.available:
     let why = if pic.refusal.len > 0: pic.refusal
               elif pic.table.whyNot.len > 0: pic.table.whyNot
               else: "the difference could not be read"
-    return missed("sweeps not compared: " & why, "–", "≤ " & plain(limit, 1) & " %", NaN, limit)
+    result.found = missed("sweeps not compared: " & why, "–", "≤ " & plain(limit, 1) & " %",
+      NaN, limit)
+    return
+  if "no RMS" in pic.alignNote:
+    result.found = missed("sweeps not compared: one side has no amplitude", "–",
+      "≤ " & plain(limit, 1) & " %", NaN, limit)
+    return
+  result.delayMs = pic.table.shiftMs
   let sig = rmsOf(pic.signalA.ys)
   let diff = rmsOf(pic.difference.ys)
   let share = if sig > 0: 100 * diff / sig elif diff == 0: 0.0 else: Inf
-  let lag = pic.table.shiftMs
+  let lag = result.delayMs
   let lagOff = abs(lag) > 1e-3
   let over = share > limit
   let reversed = pic.table.polarity == "reversed" and pic.table.peak <= -0.99
   if not (over or lagOff or reversed):
-    return PilotPlanResult(same: true, measured: share, bound: limit)
+    result.found = PilotPlanResult(same: true, measured: share, bound: limit)
+    return
   var parts: seq[string] = @[]
   if reversed: parts.add "opposite polarity"
   if over or not lagOff:
@@ -557,16 +525,78 @@ proc pilotMatchesPlan*(ask: PilotPlan): PilotPlanResult =
   # a mean past half a turn is the phase wandering, not a single offset: not said
   if phase == phase and phase <= 180:
     parts.add "the phase differs by " & plain(phase, 0) & "° across the band"
-  result.opposite = reversed
-  result.words = parts.join("; ")
-  result.measured = if lagOff and not over: lag else: share
-  result.bound = if lagOff and not over: 0.0 else: limit
+  result.found.opposite = reversed
+  result.found.words = parts.join("; ")
+  result.found.measured = if lagOff and not over: lag else: share
+  result.found.bound = if lagOff and not over: 0.0 else: limit
   if lagOff and not over:
-    result.measuredText = plain(lag, 1) & " ms"
-    result.boundText = "0 ms"
+    result.found.measuredText = plain(lag, 1) & " ms"
+    result.found.boundText = "0 ms"
   else:
-    result.measuredText = plain(share, 1) & " %"
-    result.boundText = "≤ " & plain(limit, 1) & " %"
+    result.found.measuredText = plain(share, 1) & " %"
+    result.found.boundText = "≤ " & plain(limit, 1) & " %"
+
+proc alignedSweep(ask: PilotPlan; limit: float64; planWhere, pilotWhere: string): SweepAlign =
+  ## The samples the same-sweep check compares, and the delay it found. The recorded pilot
+  ## is cut to the reference's time range (`spanOf`); that count is the one shown. A
+  ## whole-sample alignment shift is used only when the shifted overlap is the same sweep
+  ## (a delay of the plan, not a different one). Otherwise the range is compared unshifted,
+  ## so a shift cannot invent a short count. The lag of the samples compared fails in
+  ## `sweepRow`: the one place that decision is made.
+  let (fromMs, toMs) = spanOf(ask)
+  result.plan = ask.plan
+  result.delayMs = NaN
+  if toMs < 0: result.pilot = newSeq[float32]()
+  else: result.pilot = cutSamples(ask.pilot, ask.pilotDtMs * 1000, fromMs, toMs)
+  let (need, got) = (result.plan.len, result.pilot.len)
+  if got != need:
+    result.found = countMiss(need, got, planWhere, pilotWhere)
+    return
+  if need == 0:
+    result.found = missed("the stored reference has no sample in the range (" & planWhere & ")",
+      "0 samples", "–", 0, NaN)
+    return
+  let dt = ask.planDtMs
+  let start = if ask.shiftMs.isNaN or not (dt > 0): 0 else: int(round(ask.shiftMs / dt))
+  if start > 0 and start < ask.pilot.len:
+    let n = min(ask.plan.len, ask.pilot.len - start)
+    if n > 0:
+      var movedPlan = newSeq[float32](n)
+      var movedPilot = newSeq[float32](n)
+      for i in 0 ..< n:
+        movedPlan[i] = ask.plan[i]
+        movedPilot[i] = ask.pilot[start + i]
+      let trial = sweepRow(movedPlan, movedPilot, ask.planDtMs, ask.pilotDtMs, limit)
+      if trial.found.same:
+        result.plan = movedPlan
+        result.pilot = movedPilot
+        result.delayMs = trial.delayMs
+        result.found = trial.found
+        return
+  let row = sweepRow(result.plan, result.pilot, ask.planDtMs, ask.pilotDtMs, limit)
+  result.delayMs = row.delayMs
+  result.found = row.found
+
+proc pilotMatchesPlan*(ask: PilotPlan): PilotPlanResult =
+  ## Whether the recorded pilot is the stored reference: cut to the reference's time range,
+  ## the same sample count and sample rate, and, only then, nearly the same signal
+  ## (`pictureOf`, amplitudes matched, polarity not flipped). The difference is the RMS of
+  ## what remains divided by the RMS of the reference, in percent, at most `ask.limitPct`
+  ## (`SweepMatchPct` when that is not above zero). A lag other than zero fails. A count or
+  ## a rate that differs is said with both files; a pilot that ends before the plan is a
+  ## difference, not "not compared". The samples and the delay are `alignedSweep`'s.
+  let planWhere = whoOf(ask.planWhere, "the stored reference")
+  let pilotWhere = whoOf(ask.pilotWhere, "the recorded pilot")
+  let limit = if ask.limitPct > 0 and ask.limitPct < Inf: ask.limitPct else: SweepMatchPct
+  if ask.plan.len == 0:
+    return missed("the stored reference has no sample (" & planWhere & ")", "0 samples", "–",
+      0, NaN)
+  let (planDt, pilotDt) = (ask.planDtMs, ask.pilotDtMs)
+  if not (planDt > 0 and pilotDt > 0 and abs(planDt - pilotDt) <= 1e-9 * max(planDt, pilotDt)):
+    return missed("the stored reference is sampled every " & rateSaid(planDt) & " (" &
+      planWhere & "); the recorded pilot every " & rateSaid(pilotDt) & " (" & pilotWhere & ")",
+      rateSaid(pilotDt), rateSaid(planDt), pilotDt, planDt)
+  alignedSweep(ask, limit, planWhere, pilotWhere).found
 
 func unusable(r: TopReading; chordHz, nyquistHz: float64): string =
   ## Why a reading is not made the band's edge ("" when it is): the median of the estimates that fit stands in.

@@ -965,10 +965,21 @@ proc drawVibratorSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow
       "The smallest average of the windows' mean force, % of the target force")
     qcLimit("Peak force ≤", "##qcpeakforce", peakForcePct, "% of 100 %",
       "The largest peak of a window, % of the 100 % force")
-    qcLimit("Same sweep ≤", "##qcsweep", sweepMatchPct, "%",
-      "The recorded pilot against the stored reference: the RMS of their difference, % of " &
-      "the signal. A taper, a phase or an end frequency that is not the plan's is over 1",
-      "Empty: the default, 1 %")
+    igAlignTextToFramePadding()
+    igTextUnformatted("Same sweep ≤", nil)
+    marks.mark(name & ".qc limit Same sweep ≤")
+    igSameLine(0, -1)
+    if limitBox("##qcsweep", p.qc.sweepMatchPct, box, typed):
+      if SweepMatchRange.allows(typed):
+        if typed != p.qc.sweepMatchPct: (p.qc.sweepMatchPct, changed) = (typed, true)
+      elif not typed.isNaN:
+        res.notes.add "Same sweep must be " & SweepMatchRange.words & ", not " &
+          sensible(typed) & "."
+    tip("The recorded pilot against the stored reference: amplitudes matched, then the RMS " &
+      "of what remains, % of the signal. A taper, a phase or an end frequency that is not " &
+      "the plan's is over 1. Empty keeps the default, 1 %; a value not above zero is refused.")
+    igSameLine(0, -1)
+    igTextUnformatted("%", nil)
     igSeparator()
     igAlignTextToFramePadding()
     igTextUnformatted("QC window", nil)

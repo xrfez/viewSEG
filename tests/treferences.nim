@@ -52,17 +52,23 @@ proc main*() =
     doAssert clampedTo(5000, 11_999, 1) == (5000.0, false)
     doAssert clampedTo(11_999, 11_999, 1) == (11_999.0, false)
     doAssert clampedTo(-1, 11_999, 1) == (-1.0, false)
-    # a file reference's From and To are where the samples were taken, not a cut of another
-    # record. Seen to fail: storedSpan returned (0.0, 999.0) for a file reference.
+    # the range is the reference's own length, not its origin's To and not NaN.
+    # Seen to fail: storedSpan returned (NaN, NaN), so the recorded pilot was never cut.
     let filed = ReferenceEntry(samples: 1000, intervalUs: 1000, name: "pilot",
       origin: ReferenceOrigin(generated: false, fileName: "a.sgy", trace: 2,
         fromMs: 0, toMs: 999))
     let span = storedSpan(filed)
-    doAssert span.fromMs.isNaN and span.toMs.isNaN, $span
+    doAssert span.fromMs == 0 and span.toMs == 999, $span
     doAssert span.where == "a.sgy, trace 2", span.where
     let missing = ReferenceEntry(samples: 1000, intervalUs: 1000,
       origin: ReferenceOrigin(generated: false, fileName: "b.sgy", fromMs: 0, toMs: NaN))
-    doAssert storedSpan(missing).toMs.isNaN
+    doAssert storedSpan(missing).fromMs == 0 and storedSpan(missing).toMs == 999
+    let shifted = ReferenceEntry(samples: 1000, intervalUs: 1000,
+      origin: ReferenceOrigin(generated: false, fileName: "c.sgy", fromMs: 500, toMs: 2000))
+    doAssert storedSpan(shifted).fromMs == 500 and storedSpan(shifted).toMs == 1499
+    let rule = ReferenceEntry(samples: 0, intervalUs: 1000, name: "each record",
+      origin: ReferenceOrigin(generated: false, pilot: true, fileName: ""))
+    doAssert storedSpan(rule).fromMs.isNaN and storedSpan(rule).toMs.isNaN
 
   block store_list_rename_delete:
     let dir = tempDir()
