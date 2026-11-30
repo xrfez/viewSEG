@@ -34,8 +34,23 @@ type
 
 const
   Arch = "x64"
-  TopLevel* = ["vendormaps", "config", "assets", "logs", "licences", "docs"]
-    ## the folders of every release, beside the executable
+  TopLevel* = ["vendormaps", "config", "assets", "logs", "licences", "docs", "grids"]
+    ## the folders of every release, beside the executable. `grids` holds
+    ## `grids/README.md` (no grid data file is shipped).
+  EpsgAboutLine* =
+    "EPSG Dataset v13.102, owned by IOGP, used under its Terms of Use (see licences/)"
+    ## The short acknowledgement Help > About also shows.
+  EpsgAcknowledgement* =
+    "The EPSG Geodetic Parameter Dataset embedded in viewSEG is owned by IOGP " &
+    "(International Association of Oil and Gas Producers) and used under its Terms of Use " &
+    "(see licences/)."
+    ## The ownership acknowledgement, the same words as Help > About.
+  EpsgTermsPointer* =
+    "The EPSG Geodetic Parameter Dataset embedded in viewSEG is owned by IOGP " &
+    "(International Association of Oil and Gas Producers) and used under its Terms of Use, " &
+    "which are passed on to you in nimProjStatic-THIRD-PARTY.md (section 'EPSG Geodetic " &
+    "Parameter Dataset'); see https://epsg.org/terms-of-use.html."
+    ## Points at the verbatim terms copied into the licences text and into THIRD-PARTY.md.
 
 proc fail(msg: string) {.noreturn.} =
   quit "package: error: " & msg, QuitFailure
@@ -117,38 +132,54 @@ proc licences(p: Packager): seq[Licence] =
       required: required, windowsOnly: windowsOnly)
   result = @[
     row("viewSEG", "MIT", p.root / "LICENSE", "viewSEG-LICENSE.txt"),
-    row("parseSEG", "MIT", p.root / "deps/parseSEG/LICENSE", "parseSEG-LICENSE.txt"),
-    row("processSEG", "MIT", p.root / "deps/processSEG/LICENSE", "processSEG-LICENSE.txt",
+    row("parseSEG", "MIT", p.root / "deps/parseSEG/LICENSE",
+        "parseSEG-LICENSE.txt"),
+    row("processSEG", "MIT", p.root / "deps/processSEG/LICENSE",
+      "processSEG-LICENSE.txt",
       required = false),
     row("SDL 3", "zlib", p.root / "deps/sdl3/src/sdl3_nim/private/SDL3/LICENSE.txt",
       "SDL3-LICENSE.txt"),
     row("sdl3_nim (SDL 3 bindings)", "MIT", p.root / "deps/sdl3/LICENSE",
       "sdl3_nim-LICENSE.txt"),
-    row("Dear ImGui", "MIT", imgui / "cimgui/imgui/LICENSE.txt", "DearImGui-LICENSE.txt"),
+    row("Dear ImGui", "MIT", imgui / "cimgui/imgui/LICENSE.txt",
+        "DearImGui-LICENSE.txt"),
     row("cimgui", "MIT", imgui / "cimgui/LICENSE", "cimgui-LICENSE.txt"),
-    row("ImPlot", "MIT", imgui / "cimplot/implot/LICENSE", "ImPlot-LICENSE.txt"),
+    row("ImPlot", "MIT", imgui / "cimplot/implot/LICENSE",
+        "ImPlot-LICENSE.txt"),
     row("cimplot", "MIT", imgui / "cimplot/LICENSE", "cimplot-LICENSE.txt"),
     row("imguin (Dear ImGui bindings)", "MIT", p.root / "deps/imguin/LICENSE",
       "imguin-LICENSE.txt"),
-    row("glad OpenGL loader (generated, in imguin)", "public domain / Apache-2.0", "",
+    row("glad OpenGL loader (generated, in imguin)",
+      "public domain / Apache-2.0", "",
       "glad-LICENSE.txt", required = false),
     row("SQLite", "public domain", p.root / "third_party/sqlite3/LICENSE",
       "SQLite-LICENSE.txt"),
+    row("nimProjStatic", "MIT", p.root / "deps/nimProjStatic/LICENSE",
+      "nimProjStatic-LICENSE.txt"),
+    row("PROJ 9.9.0, EPSG Geodetic Parameter Dataset v13.102 (IOGP), libtiff 4.7.1, " &
+      "zlib 1.3.1 (inside nimProjStatic)",
+      "MIT / EPSG Terms of Use / libtiff / zlib",
+      p.root / "deps/nimProjStatic/THIRD-PARTY.md",
+      "nimProjStatic-THIRD-PARTY.md"),
     row("Arraymancer (laser CPU detection)", "Apache-2.0",
       p.root / "deps/arraymancer/LICENSE", "Arraymancer-LICENSE.txt"),
     row("Nim runtime and standard library", "MIT", nimHome / "copying.txt",
       "Nim-LICENSE.txt", required = false),
     row("LLVM libc++ (static, from zig)", "Apache-2.0 WITH LLVM-exception",
-      (if zig.len > 0: zig / "libcxx/LICENSE.TXT" else: ""), "libcxx-LICENSE.txt",
+      (if zig.len > 0: zig / "libcxx/LICENSE.TXT" else: ""),
+          "libcxx-LICENSE.txt",
       required = false, windowsOnly = true),
     row("LLVM libc++abi (static, from zig)", "Apache-2.0 WITH LLVM-exception",
-      (if zig.len > 0: zig / "libcxxabi/LICENSE.TXT" else: ""), "libcxxabi-LICENSE.txt",
+      (if zig.len > 0: zig / "libcxxabi/LICENSE.TXT" else: ""),
+          "libcxxabi-LICENSE.txt",
       required = false, windowsOnly = true),
     row("LLVM libunwind (static, from zig)", "Apache-2.0 WITH LLVM-exception",
-      (if zig.len > 0: zig / "libunwind/LICENSE.TXT" else: ""), "libunwind-LICENSE.txt",
+      (if zig.len > 0: zig / "libunwind/LICENSE.TXT" else: ""),
+          "libunwind-LICENSE.txt",
       required = false, windowsOnly = true),
     row("mingw-w64 runtime (static, from zig)", "ZPL-2.1 and others",
-      (if zig.len > 0: zig / "libc/mingw/COPYING" else: ""), "mingw-w64-COPYING.txt",
+      (if zig.len > 0: zig / "libc/mingw/COPYING" else: ""),
+          "mingw-w64-COPYING.txt",
       required = false, windowsOnly = true)]
 
 proc checkBinary(t: Target) =
@@ -190,6 +221,29 @@ proc writeVendormaps(p: Packager; dir: string) =
   copyFile(ownMaps / "README.md", dest / "README.md")
   copyFile(ownMaps / "WRITING-A-MAP.md", dest / "WRITING-A-MAP.md")
 
+func epsgTermsParagraph(thirdParty: string): string =
+  ## The EPSG Terms of Use prose quoted in nimProjStatic's THIRD-PARTY.md, without
+  ## the quote marks: the same words as the terms passed on to a recipient.
+  let text = thirdParty.replace("\r\n", "\n")
+  let start = text.find("> In this document the following definitions of terms apply:")
+  if start < 0: return ""
+  var lines: seq[string] = @[]
+  for line in text[start .. ^1].splitLines:
+    if line.startsWith("> "):
+      lines.add line[2 .. ^1]
+    elif line.strip == ">":
+      lines.add ""
+    elif lines.len > 0:
+      break
+  lines.join("\n").strip
+
+proc writeGrids*(root, dir: string) =
+  ## The release's `grids/` folder: its README only. No grid data file is shipped.
+  let src = root / "grids" / "README.md"
+  requireFile(src, "grids/README.md")
+  createDir(dir / "grids")
+  copyFile(src, dir / "grids" / "README.md")
+
 proc writeLicences(p: Packager; t: Target; dir: string) =
   let dest = dir / "licences"
   createDir(dest)
@@ -203,8 +257,10 @@ proc writeLicences(p: Packager; t: Target; dir: string) =
     elif l.required:
       fail "licence of " & l.component & " not found: " & l.source
     else:
-      missing.add "- " & l.component & " (" & l.licence & "): no licence file found" &
-        (if l.source.len > 0: " at `" & l.source.relativePath(p.root) & "`" else: "") & "."
+      missing.add "- " & l.component & " (" & l.licence &
+          "): no licence file found" &
+        (if l.source.len > 0: " at `" & l.source.relativePath(p.root) &
+            "`" else: "") & "."
   var extra: seq[string]
   let repoLicences = p.root / "licences"
   if dirExists(repoLicences):
@@ -220,14 +276,30 @@ proc writeLicences(p: Packager; t: Target; dir: string) =
     " build includes the software below, each under its own licence.\n\n" &
     "| Component | Licence | File |\n|---|---|---|\n" & table.join("\n") & "\n"
   if extra.len > 0:
-    text.add "\nBundled assets (fonts, icons) and their licences:\n\n" & extra.join("\n") & "\n"
+    text.add "\nBundled assets (fonts, icons) and their licences:\n\n" &
+        extra.join("\n") & "\n"
   if missing.len > 0:
     text.add "\nNot found when this release was built (licence as the project declares " &
       "it):\n\n" & missing.join("\n") & "\n"
   if t.os == "linux":
     text.add "\nThe Linux build also uses the system's C and C++ runtime libraries (glibc, " &
       "libstdc++, libgcc) and its OpenGL driver; they are not part of this release.\n"
+  let thirdParty = p.root / "deps/nimProjStatic/THIRD-PARTY.md"
+  let terms = epsgTermsParagraph(if fileExists(thirdParty): readFile(
+      thirdParty) else: "")
+  if terms.len == 0:
+    fail "EPSG terms not found in " & thirdParty
+  text.add "\n" & EpsgAcknowledgement & "\n\n" & EpsgAboutLine & "\n\n" &
+      EpsgTermsPointer &
+    "\n\n" & terms & "\n"
   writeFile(dest / "README.md", text)
+
+proc writeLicencesTo*(root, dest: string; os = "linux") =
+  ## Writes `dest/licences/` as a release of `os` would, from the repository `root`.
+  var p = Packager(root: root.absolutePath, nimExe: findExe("nim"))
+  if p.nimExe.len == 0:
+    p.nimExe = "nim"
+  p.writeLicences(Target(os: os), dest)
 
 proc writeDocs(p: Packager; dir: string) =
   let dest = dir / "docs"
@@ -264,10 +336,12 @@ proc archive(p: Packager; t: Target; name: string): string =
     if findExe("cmake").len == 0:
       fail "cmake is needed to write the .zip (it also builds SDL for Windows)"
     result = p.outDir / name & ".zip"
-    cmd = "cmake -E tar cf " & quoteShell(result) & " --format=zip " & quoteShell(name)
+    cmd = "cmake -E tar cf " & quoteShell(result) & " --format=zip " &
+        quoteShell(name)
   else:
     result = p.outDir / name & ".tar.gz"
-    cmd = "tar --sort=name --owner=0 --group=0 --numeric-owner -czf " & quoteShell(result) &
+    cmd = "tar --sort=name --owner=0 --group=0 --numeric-owner -czf " &
+        quoteShell(result) &
       " " & quoteShell(name)
   removeFile(result)
   let (output, code) = execCmdEx(cmd, options = {poUsePath, poStdErrToStdOut},
@@ -297,6 +371,7 @@ proc package(p: Packager; t: Target): string =
   writeFolder(dir / "logs", "# logs\n\nIn portable mode (see `config/README.md`) viewSEG " &
     "writes one log file per session here. Old files are removed automatically.\n")
   p.writeLicences(t, dir)
+  writeGrids(p.root, dir)
   p.writeDocs(dir)
   result = p.archive(t, name)
 
@@ -310,8 +385,10 @@ proc main() =
       of "root": p.root = val
       of "out": p.outDir = val
       of "nim": p.nimExe = val
-      of "linux": targets.add Target(os: "linux", binary: val, exeName: "viewSEG")
-      of "windows": targets.add Target(os: "windows", binary: val, exeName: "viewSEG.exe")
+      of "linux": targets.add Target(os: "linux", binary: val,
+          exeName: "viewSEG")
+      of "windows": targets.add Target(os: "windows", binary: val,
+          exeName: "viewSEG.exe")
       else: fail "unknown option --" & key
     else:
       fail "unexpected argument " & key

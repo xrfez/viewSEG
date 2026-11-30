@@ -1,7 +1,9 @@
 ## Help > About viewSEG: what the program is, its version and the versions
 ## of what it is built on (parseSEG, processSEG, Dear ImGui, SDL, the OpenGL
 ## driver it draws with, the compiler), for a bug report; Copy puts them on
-## the clipboard. A modal popup: Escape or Close closes it.
+## the clipboard. When the coordinate library is compiled in, the box also
+## acknowledges that the EPSG dataset is owned by IOGP and used under its
+## Terms of Use. A modal popup: Escape or Close closes it.
 
 import imguin/cimgui
 import imguin/glad/gl
@@ -43,7 +45,8 @@ proc drawAbout*(ui: var AboutUi; t: Theme; marks: var Marks) =
     igOpenPopup_Str(PopupId, 0)
     ui.ask = false
   centreModal(PopupId)
-  if not igBeginPopupModal(PopupId, nil, ImGui_WindowFlags_AlwaysAutoResize.cint): return
+  if not igBeginPopupModal(PopupId, nil,
+      ImGui_WindowFlags_AlwaysAutoResize.cint): return
   marks.markWindow("about")
   igTextUnformatted(("viewSEG " & ViewSEGVersion).cstring, nil)
   igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
@@ -60,6 +63,13 @@ proc drawAbout*(ui: var AboutUi; t: Theme; marks: var Marks) =
   igSpacing()
   igTextUnformatted("Released under the MIT License.", nil)
   marks.mark("about.licence")
+  when CoordsCompiledIn:
+    igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
+    igPushTextWrapPos(igGetCursorPos().x + igGetFontSize() * 36)
+    igTextUnformatted(EpsgAcknowledgement.cstring, nil)
+    igPopTextWrapPos()
+    igPopStyleColor(1)
+    marks.mark("about.epsg")
   igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
   igPushTextWrapPos(igGetCursorPos().x + igGetFontSize() * 36)
   igTextUnformatted(LicenseDisclaimer.cstring, nil)
@@ -72,7 +82,8 @@ proc drawAbout*(ui: var AboutUi; t: Theme; marks: var Marks) =
     igTreePop()
   marks.mark("about.fulllicence")
   igSpacing()
-  const flags = ImGui_TableFlags_RowBg.cint or ImGui_TableFlags_BordersInnerV.cint or
+  const flags = ImGui_TableFlags_RowBg.cint or
+      ImGui_TableFlags_BordersInnerV.cint or
     ImGui_TableFlags_SizingFixedFit.cint
   if igBeginTable("##versions", 2, flags, ImVec2_c(x: 0, y: 0), 0):
     for l in ui.lines:
@@ -82,18 +93,22 @@ proc drawAbout*(ui: var AboutUi; t: Theme; marks: var Marks) =
       igTextUnformatted(l.name.cstring, nil)
       igPopStyleColor(1)
       discard igTableNextColumn()
+      igPushTextWrapPos(igGetCursorPos().x + igGetFontSize() * 36)
       igTextUnformatted(l.version.cstring, nil)
+      igPopTextWrapPos()
       marks.mark("about " & l.name)
     igEndTable()
   igSpacing()
   if igButton("Copy", ImVec2_c(x: 0, y: 0)):
-    igSetClipboardText((CopyrightLine & '\n' & AuthorEmail & '\n' & aboutText(ui.lines)).cstring)
+    igSetClipboardText((CopyrightLine & '\n' & AuthorEmail & '\n' & aboutText(
+        ui.lines)).cstring)
   marks.mark("about.copy")
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
     igTextUnformatted("Copy the version lines to the clipboard", nil)
     igEndTooltip()
   igSameLine(0, -1)
-  if igButton("Close", ImVec2_c(x: 0, y: 0)) or igIsKeyPressed_Bool(ImGui_Key_Escape, false):
+  if igButton("Close", ImVec2_c(x: 0, y: 0)) or igIsKeyPressed_Bool(
+      ImGui_Key_Escape, false):
     igCloseCurrentPopup()
   marks.mark("about.close")
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
