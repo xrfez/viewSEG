@@ -76,7 +76,11 @@
 ## to the disk thread (`placeDb`), which puts it in the project folder only when the
 ## file there is still the one this computer last wrote. The counters move only when
 ## that place is reported (`rqPlaced`) and the copy id is the one outstanding. One
-## place is outstanding at a time. It happens when a close or a bulk write asks,
+## place is outstanding at a time. A close that arrives while one is outstanding waits
+## for that place, then hands a new snapshot if the working copy is still ahead, and
+## the answer names that later snapshot. A write accepted after the close was asked is
+## in it; a write after that snapshot was handed is not kept. It happens when a close
+## or a bulk write asks,
 ## on a snapshot request, at once after an open that says so, and a short while
 ## after the last commit that held the user's work. A quit during the snapshot,
 ## before it is handed over, removes the snapshot and puts the pending rows back;
@@ -137,6 +141,11 @@ var travelGateWriteBack* = false
   ## `travelGateEntered`, so a request can be queued before the snapshot starts.
 var travelGateEntered*: Atomic[int]
 var travelGateGo*: Atomic[int]
+var travelFailAhead* = false
+  ## Tests: reading whether a write-back is owed raises, so the error is said and the
+  ## write-back stays due.
+var travelFailConfirm* = false
+  ## Tests: the confirmation's meta write raises, so the real error is kept.
 
 const
   ProjectFile = "project.nif"
@@ -213,7 +222,11 @@ type
     failures: int          ## failed places since the last one that landed
     failureSaid: bool      ## the failure has been said once this run
     placedOnce: bool       ## a place has landed since the open
+    confirmFailed: bool    ## a place landed but the counters could not be written
     closing: bool          ## the close was answered; the connection waits for the place
+    closeHeld: bool        ## a close is waiting to be answered for a snapshot taken after it
+    waitedPlace: bool      ## that close arrived while a snapshot was already outstanding
+    closeQ: Queued         ## the close, while `closeHeld`
 
   Turn = enum
     tuInteractive, tuBulk, tuPoll, tuStop
@@ -354,6 +367,8 @@ proc whyNot(w: Worker; i: int; writing: bool): string =
     w.slots[i].why
   elif writing and w.slots[i].state == ssReadOnly:
     "the database is open read-only"
+  elif writing and w.slots[i].closing:
+    "the database is closing, so this write is not kept"
   else:
     ""
 
@@ -474,10 +489,11 @@ proc asideWanted(s: Slot): string =
   if s.travel.writeBack == wbBlocked: s.travel.folderAside else: ""
 
 proc blockedWhy(s: Slot): string =
-  result = "The records file in the project folder is unusable, so nothing is written back."
-  let aside = asideWanted(s)
-  if aside.len > 0:
-    result.add " It is to be set aside as " & aside & "."
+  ## The file cannot be used and is left as it is. This thread does not rename it.
+  ## `asideWanted` is the name a later step would use; it is not said to the user.
+  discard asideWanted(s)
+  "The records file in the project folder cannot be used and is left as it is, so nothing " &
+    "is written back. The records stay on this computer until that file is moved away or replaced."
 
 proc cannotWriteBack(s: Slot): string =
   ## Why a write-back must not be attempted; "" when it may (it may still not be owed).
@@ -493,6 +509,9 @@ proc cannotWriteBack(s: Slot): string =
     "The records in the project folder could not be read, so nothing is written back."
   elif s.diverged:
     DivergenceWhy
+  elif s.confirmFailed:
+    if s.why.len > 0: s.why
+    else: "The records could not be confirmed in the working copy, so nothing more is written back."
   elif s.stampLost:
     StampLostWhy
   elif s.state != ssReady or not s.travel.decided:
@@ -507,11 +526,10 @@ proc owed(s: Slot): bool =
   ## landed, or a failed place is still owed.
   if s.state != ssReady or not s.db.isOpen: return false
   if s.travel.writeBack notin {wbNormal, wbAtOnce}: return false
-  if s.diverged or s.stampLost or s.outstandingKey.len > 0: return false
-  try:
-    if s.db.aheadOf: return true
-  except CatchableError:
-    return false
+  if s.diverged or s.stampLost or s.confirmFailed or s.outstandingKey.len > 0: return false
+  if travelFailAhead:
+    raise newException(StoreError, "the records could not be read")
+  if s.db.aheadOf: return true
   (s.travel.writeBack == wbAtOnce and not s.placedOnce) or s.failures > 0
 
 proc noteUserWork(s: var Slot) =
@@ -576,7 +594,12 @@ proc handOver(w: var Worker; s: var Slot): Handed =
     return Handed(why: refused)
   if w.d.disk == nil:
     return Handed(why: NoDiskWhy)
-  if not owed(s):
+  var isOwed = false
+  try:
+    isOwed = owed(s)
+  except CatchableError as e:
+    return Handed(why: e.msg) # the error is said; the write-back stays due
+  if not isOwed:
     s.due = false
     return
   var stored: TravelMeta
@@ -628,9 +651,11 @@ proc confirmPlaced(w: var Worker; i: int; q: Queued) =
   ## Moves the counters once the outstanding copy is the one reported written.
   var s = addr w.slots[i]
   let known = q.req.placeStampKnown
-  var lost = false
+  var lostWhy = ""
   try:
     s.db.transaction:
+      if travelFailConfirm:
+        raise newException(StoreError, "the meta could not be written")
       var m = s.db.readTravelMeta
       if s.outstandingKey.len == 0 or m.pendingCopyId != s.outstandingKey:
         raise newException(StoreError, "the pending copy is not the one just written")
@@ -642,22 +667,33 @@ proc confirmPlaced(w: var Worker; i: int; q: Queued) =
       m.pendingCopyId = ""
       m.pendingSeq = 0
       s.db.writeTravelMeta(m)
-  except CatchableError:
-    lost = true
+  except CatchableError as e:
+    lostWhy = e.msg
   s.outstandingKey = ""
   s.outstandingN = 0
   s.outgoing = ""
   s.placedOnce = true
-  s.failures = 0
-  s.failureSaid = false
   s.travel.expectAbsent = false
-  if not known or lost:
+  if not known:
+    s.failures = 0
+    s.failureSaid = false
     s.stampLost = true
     s.due = false
     w.sayWhy(s[], StampLostWhy)
+  elif lostWhy.len > 0:
+    s.confirmFailed = true
+    s.due = false
+    w.sayWhy(s[], lostWhy)
   elif s.closing:
-    discard
+    s.failures = 0
+    s.failureSaid = false
+    s.why = ""
+    w.status(s[])
   else:
+    s.failures = 0
+    s.failureSaid = false
+    s.why = ""
+    w.status(s[])
     var ahead = false
     try: ahead = s.db.aheadOf
     except CatchableError: ahead = false
@@ -680,6 +716,7 @@ proc placedTurn(w: var Worker; q: var Queued) =
   of paWritten:
     w.confirmPlaced(i, q)
     if w.slots[i].stampLost: why = StampLostWhy
+    elif w.slots[i].confirmFailed: why = w.slots[i].why
   of paMoved:
     w.slots[i].diverged = true
     w.slots[i].due = false
@@ -709,7 +746,7 @@ proc placedTurn(w: var Worker; q: var Queued) =
     w.finishClose(i)
 
 proc maybeWriteBack(w: var Worker; s: var Slot) =
-  if w.quitting() or s.closing or w.d.disk == nil: return
+  if w.quitting() or s.closing or s.closeHeld or w.d.disk == nil: return
   if s.outstandingKey.len > 0 or not s.due: return
   if getMonoTime() < s.dueAt: return
   if travelGateWriteBack:
@@ -719,36 +756,71 @@ proc maybeWriteBack(w: var Worker; s: var Slot) =
   withLock w.d.lock:
     if w.d.inter.len > 0:
       return # an interactive request is waiting: the poll does not start a snapshot
-  discard w.handOver(s)
+  let handed = w.handOver(s)
+  if handed.why.len > 0 and not s.failureSaid:
+    s.failureSaid = true
+    w.sayWhy(s, handed.why)
 
 proc closeStore(w: var Worker; q: var Queued) =
+  ## Holds the close. It is answered once a snapshot taken after it has been handed,
+  ## or at once when nothing is to be written back. A snapshot already outstanding is
+  ## not the one the answer names.
   let i = w.find(q.req.store)
   if i < 0:
     w.d.reply(q, q.answerFor(akUnavailable, "there is no such database"))
     return
-  var handed = Handed()
-  if w.slots[i].outstandingKey.len > 0:
-    w.slots[i].closing = true
-    var ans = q.answerFor()
-    ans.placing = true
-    ans.placeKey = w.slots[i].outstandingKey
-    ans.placeRequest = w.slots[i].outstandingN
-    w.d.reply(q, ans)
+  if w.slots[i].closing or w.slots[i].closeHeld:
+    w.d.reply(q, q.answerFor(akUnavailable, "the database is closing"))
     return
-  let dueNow = w.slots[i].due and w.slots[i].dueAt <= getMonoTime()
-  if q.req.writeBack or dueNow:
+  w.slots[i].waitedPlace = w.slots[i].outstandingKey.len > 0
+  w.slots[i].closeHeld = true
+  w.slots[i].closeQ = move q
+
+proc writesWaiting(w: Worker; id: StoreId): bool =
+  ## A write for `id` is queued, or a bulk write of it still has a chunk to run.
+  if w.hasActive and w.active.req.store == id and w.active.req.kind == rqBulkWrite and
+      w.cursor < w.active.req.chunks.len:
+    return true
+  withLock w.d.lock:
+    for q in w.d.inter:
+      if q.req.store == id and q.req.kind in {rqWrite, rqBulkWrite}:
+        return true
+    for q in w.d.bulk:
+      if q.req.store == id and q.req.kind == rqBulkWrite:
+        return true
+
+proc answerHeldClose(w: var Worker; i: int) =
+  ## Answers a held close from a snapshot taken after the close, never from an older one.
+  if not w.slots[i].closeHeld: return
+  if w.slots[i].outstandingKey.len > 0 or w.writesWaiting(w.slots[i].id): return
+  var handed = Handed()
+  let want = w.slots[i].closeQ.req.writeBack or w.slots[i].waitedPlace or
+    (w.slots[i].due and w.slots[i].dueAt <= getMonoTime())
+  if want:
     if w.d.disk == nil:
-      if q.req.writeBack: handed.why = NoDiskWhy
+      if w.slots[i].closeQ.req.writeBack: handed.why = NoDiskWhy
     else:
       handed = w.handOver(w.slots[i])
-  var ans = q.answerFor()
+      if w.slots[i].outstandingKey.len > 0 and w.writesWaiting(w.slots[i].id):
+        return # that snapshot missed a write queued while it was made; wait, then another
+  var ans = w.slots[i].closeQ.answerFor()
   fillPlacing(ans, handed)
+  var q = move w.slots[i].closeQ
+  w.slots[i].closeHeld = false
+  w.slots[i].waitedPlace = false
   if handed.placing:
     w.slots[i].closing = true
     w.d.reply(q, ans) # the connection stays until the place is reported
   else:
     w.d.reply(q, ans)
     w.finishClose(i)
+
+proc answerHeldCloses(w: var Worker) =
+  var i = w.slots.len - 1
+  while i >= 0:
+    if i < w.slots.len and w.slots[i].closeHeld:
+      w.answerHeldClose(i)
+    dec i
 
 # ---------------------------------------------------------------- reading ---
 
@@ -942,7 +1014,8 @@ proc chunkTurn(w: var Worker) =
       var handed = Handed()
       if q.req.writeBack:
         let i = w.find(q.req.store)
-        if i >= 0 and w.d.disk != nil:
+        if i >= 0 and w.d.disk != nil and not w.slots[i].closeHeld and
+            not w.slots[i].closing:
           handed = w.handOver(w.slots[i])
         elif i >= 0 and w.d.disk == nil:
           handed.why = NoDiskWhy
@@ -983,6 +1056,8 @@ proc interactiveTurn(w: var Worker; batch: var seq[Queued]) =
       var handed = Handed()
       if at < 0:
         handed.why = "there is no such database"
+      elif w.slots[at].closing or w.slots[at].closeHeld:
+        handed.why = "The database is closing, so nothing more is written back."
       elif w.d.disk == nil:
         handed.why = NoDiskWhy
       else:
@@ -1081,6 +1156,8 @@ proc run(d: ptr StoreObj) {.thread.} =
     of tuBulk: w.chunkTurn()
     of tuStop: w.dropBulk(rest)
     of tuPoll: discard
+    if turn != tuStop:
+      w.answerHeldCloses()
     if getMonoTime() >= w.nextPoll and turn != tuStop:
       w.poll()
   for s in w.slots.mitems:

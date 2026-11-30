@@ -1105,6 +1105,8 @@ proc writeBackBlocks(dir: string) =
   travelIdleMs = 60_000
   travelBackoffMs = [30_000, 60_000, 120_000, 300_000]
   travelSkipPlace = false
+  travelFailAhead = false
+  travelFailConfirm = false
 
   block closeWritesBack:
     var w = newWb()
@@ -1165,9 +1167,12 @@ proc writeBackBlocks(dir: string) =
     doAssert fx.folderBytes == replaced
     travelIdleMs = 50
     w.ahead(st)
-    sleep 2500
-    flush(addr w.hold.d)
-    doAssert w.placedCount == 1, "nothing more is written once the folder has diverged"
+    let quiet = getMonoTime() + initDuration(milliseconds = 1600)
+    while getMonoTime() < quiet:
+      w.mail.pump()
+      flush(addr w.hold.d)
+      doAssert w.placedCount == 1, "nothing more is written once the folder has diverged"
+      sleep 20
     travelIdleMs = 60_000
 
   block stampUnknownStops:
@@ -1196,9 +1201,12 @@ proc writeBackBlocks(dir: string) =
     let m = fx.work.metaOf
     doAssert m.pendingCopyId == "" and m.writtenSeq > 0
     travelIdleMs = 50
-    sleep 2500
-    flush(addr w.hold.d)
-    doAssert w.placedCount == 1, "nothing more is written when the stamp was not known"
+    let quiet = getMonoTime() + initDuration(milliseconds = 1600)
+    while getMonoTime() < quiet:
+      w.mail.pump()
+      flush(addr w.hold.d)
+      doAssert w.placedCount == 1, "nothing more is written when the stamp was not known"
+      sleep 20
     travelIdleMs = 60_000
 
   block dueAfterIdleOnUserWork:
@@ -1431,8 +1439,9 @@ proc writeBackBlocks(dir: string) =
     doAssert opened.travel.writeBack == wbBlocked and opened.travel.folderAside.len > 0
     let id = w.th.send(closeRequest(st, writeBack = true))
     let ans = w.mail.answerTo(id)
-    doAssert not ans.placing and opened.travel.folderAside in ans.why, ans.why
-    doAssert "unusable" in ans.why
+    doAssert not ans.placing and "cannot be used" in ans.why and "left as it is" in ans.why, ans.why
+    doAssert "moved away or replaced" in ans.why and "set aside" notin ans.why
+    doAssert opened.travel.folderAside notin ans.why
     flush(addr w.hold.d)
     doAssert fx.folderBytes == before and w.placedCount == 0
 
@@ -1597,6 +1606,218 @@ proc writeBackBlocks(dir: string) =
     doAssert placed.placedAs == plWritten, placed.placedError
     discard w.th.ask(fenceRequest(st), 30_000)
     doAssert "1004" in contents(fx.folderFile)
+
+  block closeDuringOutstandingWritesTheLastEdit:
+    ## A close while a snapshot is outstanding waits for that place, then hands a new one
+    ## if a later edit is ahead, and names that later snapshot. A write accepted after the
+    ## close was asked is in it; a write after it was handed is refused.
+    ## Seen to fail: the close answered placing for the older key (the same 32-byte id)
+    ## before that place was released, the folder copy was "3,1009", and the write after
+    ## the answer was akOk.
+    var w = newWb()
+    let fx = scenario(dir, "wbhold")
+    discard fx.inStep()
+    let st = w.openUp(fx.stamped(true))
+    w.ahead(st)
+    let snap = w.th.send(snapshotRequest(st))
+    let first = w.mail.answerTo(snap)
+    doAssert first.placing and first.placeKey.len == 32, first.why
+    let second = w.th.ask(writeRequest(st, @[contentAt(7)]), 30_000)
+    doAssert second.kind == akOk and second.results[0].failed.len == 0, second.why
+    let closeId = w.th.send(closeRequest(st, writeBack = true))
+    let after = w.th.ask(writeRequest(st, @[contentAt(5)]), 30_000)
+    doAssert after.kind == akOk and after.results[0].failed.len == 0, after.why
+    let early = getMonoTime() + initDuration(milliseconds = 400)
+    var claimed = false
+    while getMonoTime() < early:
+      w.mail.pump()
+      for x in w.mail.all:
+        if x.isAnswer and x.recAnswer.request == closeId:
+          claimed = true
+      if claimed: break
+      sleep 10
+    doAssert not claimed, "a close does not claim the snapshot already outstanding"
+    let ansBy = getMonoTime() + initDuration(seconds = 8)
+    var ans: Answer
+    var gotAns = false
+    while getMonoTime() < ansBy and not gotAns:
+      w.relay(st)
+      for x in w.mail.all:
+        if x.isAnswer and x.recAnswer.request == closeId:
+          ans = x.recAnswer
+          gotAns = true
+      if not gotAns: sleep 10
+    doAssert gotAns and ans.placing and ans.placeKey.len == 32 and
+      ans.placeKey != first.placeKey, ans.why
+    let refused = w.th.ask(writeRequest(st, @[contentAt(6)]), 30_000)
+    doAssert refused.kind == akUnavailable and "closing" in refused.why, refused.why
+    flush(addr w.hold.d)
+    let deadline = getMonoTime() + initDuration(seconds = 8)
+    var later = Msg()
+    var got = false
+    while getMonoTime() < deadline and not got:
+      w.mail.pump()
+      var n = 0
+      for x in w.mail.all:
+        if x.kind == mkRecordsPlaced:
+          inc n
+          if n >= 2:
+            later = x
+            got = true
+      if not got: sleep 10
+    doAssert got and later.kind == mkRecordsPlaced and later.placedKey == ans.placeKey
+    w.relay(st)
+    discard w.th.ask(fenceRequest(st), 30_000)
+    let folder = contents(fx.folderFile)
+    doAssert "1009" in folder and "1007" in folder and "1005" in folder, folder
+    doAssert "1006" notin folder
+
+  block successClearsTheFailure:
+    ## Seen to fail: after a disk-full place was retried and landed, the last status still
+    ## said it would be tried again.
+    var w = newWb()
+    let fx = scenario(dir, "wbclear")
+    discard fx.inStep()
+    let st = w.openUp(fx.stamped(true))
+    w.ahead(st)
+    armPath = fx.folderFile
+    travelBackoffMs[0] = 80
+    setFsHook(failPlaceHook)
+    let id = w.th.send(snapshotRequest(st))
+    let handed = w.mail.answerTo(id)
+    doAssert handed.placing, handed.why
+    flush(addr w.hold.d)
+    setFsHook(nil)
+    let failed = w.waitPlaced(st)
+    doAssert failed.placedAs == plFailed, failed.placedError
+    discard w.th.ask(fenceRequest(st), 30_000)
+    let late = getMonoTime() + initDuration(seconds = 4)
+    var again = false
+    while getMonoTime() < late and not again:
+      flush(addr w.hold.d)
+      w.mail.pump()
+      again = w.placedCount >= 2
+      if not again: sleep 20
+    doAssert again, "the place is tried again"
+    w.relay(st)
+    discard w.th.ask(fenceRequest(st), 30_000)
+    w.mail.pump()
+    var why = "unset"
+    for x in w.mail.all:
+      if x.kind == mkRecordsState and x.recStatus.store == st:
+        why = x.recStatus.why
+    doAssert why == "", "the last status why is [" & why & "]"
+    travelBackoffMs[0] = 30_000
+
+  block aheadErrorIsSaidAndRetried:
+    ## Seen to fail: a write-back that could not read the records said nothing (why empty,
+    ## said 0 times) and was not tried again.
+    var w = newWb()
+    let fx = scenario(dir, "wbahead")
+    discard fx.inStep()
+    let st = w.openUp(fx.stamped(true))
+    travelIdleMs = 40
+    let made = w.th.ask(writeRequest(st, @[contentAt(2)]), 30_000)
+    doAssert made.kind == akOk and made.results[0].failed.len == 0, made.why
+    let edited = w.th.ask(writeRequest(st, @[editsOp(made.results[0].id, 0, editsRow(1))]),
+      30_000)
+    doAssert edited.kind == akOk and edited.results[0].failed.len == 0, edited.why
+    travelFailAhead = true
+    let late = getMonoTime() + initDuration(seconds = 3)
+    var why = ""
+    var said = 0
+    while getMonoTime() < late and why.len == 0:
+      w.mail.pump()
+      said = 0
+      for x in w.mail.all:
+        if x.kind == mkRecordsState and x.recStatus.store == st and
+            "could not be read" in x.recStatus.why:
+          why = x.recStatus.why
+          inc said
+      if why.len == 0: sleep 20
+    doAssert "could not be read" in why, why
+    doAssert said == 1, "said " & $said & " times"
+    doAssert w.placedCount == 0
+    travelFailAhead = false
+    let againBy = getMonoTime() + initDuration(seconds = 3)
+    var seen = false
+    while getMonoTime() < againBy and not seen:
+      flush(addr w.hold.d)
+      w.mail.pump()
+      seen = w.placedCount > 0
+      if not seen: sleep 20
+    doAssert seen, "an error does not clear the write-back that is due"
+    travelIdleMs = 60_000
+    travelFailAhead = false
+
+  block closeSaysTheReadError:
+    ## A close whose write-back cannot read the records says that and does not claim placing.
+    ## Seen to fail: the close's why was empty and the store closed as if nothing was owed.
+    var w = newWb()
+    let fx = scenario(dir, "wbcloseerr")
+    discard fx.inStep()
+    let st = w.openUp(fx.stamped(true))
+    w.ahead(st)
+    let before = fx.folderBytes
+    travelFailAhead = true
+    let id = w.th.send(closeRequest(st, writeBack = true))
+    let ans = w.mail.answerTo(id)
+    doAssert not ans.placing and "could not be read" in ans.why, ans.why
+    doAssert w.mail.stateOf(st, {ssClosed}).state == ssClosed
+    flush(addr w.hold.d)
+    doAssert fx.folderBytes == before and w.placedCount == 0
+    travelFailAhead = false
+
+  block confirmKeepsTheRealError:
+    ## Seen to fail: a meta write that failed was said as the folder not being looked at,
+    ## and the retry said the same.
+    var w = newWb()
+    let fx = scenario(dir, "wbconfirm")
+    discard fx.inStep()
+    let st = w.openUp(fx.stamped(true))
+    w.ahead(st)
+    travelFailConfirm = true
+    let id = w.th.send(snapshotRequest(st))
+    let handed = w.mail.answerTo(id)
+    doAssert handed.placing, handed.why
+    flush(addr w.hold.d)
+    let placed = w.waitPlaced(st)
+    doAssert placed.placedAs == plWritten, placed.placedError
+    discard w.th.ask(fenceRequest(st), 30_000)
+    w.mail.pump()
+    var why = ""
+    for x in w.mail.all:
+      if x.kind == mkRecordsState and x.recStatus.store == st and x.recStatus.why.len > 0:
+        why = x.recStatus.why
+    doAssert "the meta could not be written" in why, why
+    doAssert "looked at" notin why and "another computer" notin why, why
+    travelFailConfirm = false
+    let again = w.th.ask(snapshotRequest(st), 30_000)
+    doAssert not again.placing and "the meta could not be written" in again.why, again.why
+    doAssert "another computer" notin again.why
+    flush(addr w.hold.d)
+    doAssert w.placedCount == 1
+    travelFailConfirm = false
+
+  block missingProjectFileIsNotWritten:
+    ## A missing project file fails the place; the folder copy is not written.
+    ## Seen to fail: with the project file not passed as beside, the place was plWritten
+    ## and the folder bytes changed.
+    var w = newWb()
+    let fx = scenario(dir, "wbnif")
+    discard fx.inStep()
+    let st = w.openUp(fx.stamped(true))
+    w.ahead(st)
+    removeFile(fx.folder / "project.nif")
+    let before = fx.folderBytes
+    let id = w.th.send(snapshotRequest(st))
+    let handed = w.mail.answerTo(id)
+    doAssert handed.placing, handed.why
+    flush(addr w.hold.d)
+    let placed = w.waitPlaced(st)
+    doAssert placed.placedAs == plFailed, $placed.placedAs & " " & placed.placedError
+    doAssert "the project folder is not there" in placed.placedError, placed.placedError
+    doAssert fx.folderBytes == before
 
 proc main*() =
   let dir = tempFolder("main")

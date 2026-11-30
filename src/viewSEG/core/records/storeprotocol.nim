@@ -312,10 +312,14 @@ func closeRequest*(store: StoreId; writeBack = false): Request =
   ## write-back is allowed, a snapshot is handed to the disk thread first and the answer
   ## carries `placing`, `placeKey` and `placeRequest`, so the caller can wait for that
   ## place before it lets the project's lock go. A write-back already due is handed over
-  ## the same way even when `writeBack` is false, so a close does not drop it. The answer
-  ## comes once the snapshot is handed over, not once the folder has the file. The
-  ## connection stays until that place is reported (the counters move then) and is closed
-  ## at once when nothing was handed over.
+  ## the same way even when `writeBack` is false, so a close does not drop it. When a
+  ## snapshot is already outstanding, the close waits for that place and, if the working
+  ## copy is still ahead, hands a new snapshot; the answer names that later one, never
+  ## the one that was already outstanding. A write accepted after the close was asked is
+  ## in the snapshot the answer names; a write after that snapshot is handed is refused.
+  ## The answer comes once that snapshot is handed over, not once the folder has the
+  ## file. The connection stays until that place is reported (the counters move then)
+  ## and is closed at once when nothing was handed over.
   Request(store: store, kind: rqClose, writeBack: writeBack)
 
 func lookupRequest*(store: StoreId; items: seq[LookupItem]): Request =
