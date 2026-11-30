@@ -41,8 +41,11 @@ import ./underlayplace
 const
   PieceSide* = 512
     ## Pixels along a side of a full piece (the same as `core/tiffpixels.MaxPieceSide`).
-  MaxWantedPieces* = 128
-    ## A sensible `maxCount` for `wanted`: a 4K screen needs about 70 pieces of one picture.
+  MaxWantedPieces* = 256
+    ## A sensible `maxCount` for `wanted`. A 3840 x 2160 view of one picture needs most at the
+    ## coarse end of a level (the level a little under twice as fine as a screen pixel): over
+    ## a zoom sweep of 1 % steps and five offsets of the view, 135 pieces in the view and
+    ## 187 with the ring of one piece around it; 256 covers that with room.
   MaxLevelSide* = 1 shl 20
     ## Sizes beyond this are taken as not a picture (the reader's limit).
   MaxKeptBytes* = 1'i64 shl 40
