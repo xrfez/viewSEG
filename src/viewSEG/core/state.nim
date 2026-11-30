@@ -7625,12 +7625,24 @@ proc placeOf(state: AppState; path: string): FilePlace =
     result.source = some(SourceCrs(def: chosen, origin: coUser))
 
 func placedAs(l: SurveyLayer; place: FilePlace): bool =
-  ## Whether `l` was placed into the target of `place`, from the system chosen in it (a
-  ## relation file has no points to place).
+  ## Whether `l` was placed into the target of `place`, from the system chosen in it; with no
+  ## choice, from what its headers state or the target's (a relation file has no points to
+  ## place).
   let target = if place.target.isSome: normalCode(place.target.get.code) else: ""
   let chosen = if place.source.isSome: normalCode(place.source.get.def.code) else: ""
-  l.kind == fkSpsRelation or (l.placed.target.id == target and
-    (chosen.len == 0 or l.placed.source.id == chosen))
+  if l.kind == fkSpsRelation: return true
+  result = l.placed.target.id == target
+  if result:
+    result =
+      if chosen.len > 0: not l.placed.sourceFromHeader and l.placed.source.id == chosen
+      else: l.placed.sourceFromHeader or l.placed.assumed or l.placed.source.id.len == 0
+
+func layerUnit(l: SurveyLayer): SurveyUnit =
+  ## The unit of a survey file's coordinates as they are on the map: the target's when they
+  ## were placed into it, else the file's own (`gridUnit`).
+  if not l.placed.noTarget and l.placed.placedUnit != suNotGiven: l.placed.placedUnit
+  elif l.gridUnit.known: unitOf(l.gridUnit)
+  else: suNotGiven
 
 proc loadSurvey(state: var AppState; path: string; quiet = false;
     lines = state.settings.join) =
@@ -7770,7 +7782,7 @@ proc takeSurvey(state: var AppState; layer: sink SurveyLayer; job: JobId) =
       state.loaded(job, NoSurveyLayer)
       return
     let again = state.survey.findFile(path) >= 0
-    let placedWords = coordWords(layer.placed, name)
+    let placedWords = coordWords(layer.placed, name, mapLoad = true)
     var text = "Loaded " & name & " (" & $layer.kind & ")" & (if again: " again" else: "") &
       ": " & layer.summary & "." & (if problems.len > 0: " " & problems.join("; ") & "." else: "")
     var lost = 0
@@ -10821,8 +10833,8 @@ func unitSources*(state: AppState): seq[tuple[what: string; unit: SurveyUnit]] =
         else: "an import"), j.units.survey)
   for i in 0 ..< state.survey.layers.len:
     template l: untyped = state.survey.layers[i]
-    if l.origin == loSurveyFile and l.gridUnit.known and unitOf(l.gridUnit) != suNotGiven:
-      result.add (l.name, unitOf(l.gridUnit))
+    if l.origin == loSurveyFile and l.layerUnit != suNotGiven:
+      result.add (l.name, l.layerUnit)
   for s in state.sessions:
     if s.noSeismic: continue # auxiliary traces have no place on the map
     let j = state.joinedOf(s.id)
@@ -11245,9 +11257,8 @@ func surveyLengthUnit(state: AppState): SurveyUnit =
   for j in state.joins:
     if result == suNotGiven and j.units.survey.lengthUnitKnown: result = j.units.survey
   for l in state.survey.layers:
-    if result == suNotGiven and l.origin == loSurveyFile and l.gridUnit.known and
-        unitOf(l.gridUnit).lengthUnitKnown:
-      result = unitOf(l.gridUnit)
+    if result == suNotGiven and l.origin == loSurveyFile and l.layerUnit.lengthUnitKnown:
+      result = l.layerUnit
 
 func breakOffsetUnit*(state: AppState; k: int; shown: FirstBreaks): SurveyUnit =
   ## The unit of the offsets the first-break model of the record panel `panels[k]` shows
@@ -12511,8 +12522,7 @@ proc showPath(state: var AppState; k: int; path: string; gather = 0; follow = fa
         lane: jlInteractive, reads: @[path]), openFileWork(path, state.inbox.poster,
         indexCacheFile(state.indexCache, path), whole = follow, lines = state.settings.join,
         choice = if forced: asked else: state.openChoiceOf(path),
-        pair = state.pairArgOf(path),
-    place = state.placeOf(path)))
+        pair = state.pairArgOf(path), place = state.placeOf(path)))
       state.opening.add Pending(job: job, path: path, panel: panel, gather: gather,
         follow: follow, by: by)
 

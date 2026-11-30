@@ -366,8 +366,8 @@ proc resolvedPlace(path: string; kind: JoinFileKind; fp: FilePlace;
   ## it gives angles (SPS: its headers; P1: `anglesInRecords`), and, when `fp` names no
   ## source, the system its headers state: an EPSG code stated as such, or, for a file of
   ## angles, the geographic system of the datum they name. A choice in `fp` is never
-  ## replaced. Raises `CoordError` for a file of angles that no choice and no header gives
-  ## a datum.
+  ## replaced. A file of angles that no choice and no header gives a datum is refused with
+  ## `CoordError` when there is a target to place it into; with none it is drawn as it is.
   result = fp
   let (head, whole) = startOfFile(path)
   result.headUnit = headUnitOf(head, kind, whole)
@@ -379,7 +379,9 @@ proc resolvedPlace(path: string; kind: JoinFileKind; fp: FilePlace;
     if code != 0:
       result.source = some(SourceCrs(def: CrsDef(code: "EPSG:" & $code), origin: coHeader,
         said: hc.said.join("; ")))
-  if result.latLon and result.source.isNone:
+    else:
+      (result.headDatum, result.headDatumEpsg) = (hc.datum, hc.datumEpsg)
+  if result.latLon and result.source.isNone and result.target.isSome:
     raise newException(CoordError, fp.name & " gives latitude and longitude, and its " &
       "headers name no datum: choose the file's coordinate system before loading it.")
 
@@ -484,7 +486,7 @@ proc readSurveyFile*(path: string; ctx: JobContext; to: Poster;
   ## file's system is `place.source` (a choice of the user's); when that is none, the
   ## system its headers state (`resolvedPlace`), else the target's is taken. A file of
   ## latitude and longitude with no datum from either is refused with `CoordError`, in
-  ## words that say what to choose. `SurveyLayer.placed` says what was done. The file is
+  ## words that say what to choose, when there is a target; with none it is drawn as it is. `SurveyLayer.placed` says what was done. The file is
   ## never written.
   assertWorkerThread()
   var info: FileInfo

@@ -55,6 +55,11 @@ type
     failure*: string ## why the transform could not be made, when it could not
     noTarget*: bool ## there was no system to place into: the points are as the file gives them
     assumed*: bool ## the file names no system: taken to be in the target's
+    headerDatum*: string
+      ## the datum the file's headers name when they state no system (as written); "" when
+      ## they name none
+    datumSame*: bool
+      ## `headerDatum` is the datum of the target system (compared by its geographic code)
     unitConflict*: string
       ## what the file's headers say of its unit ("\"feet\" (H20)") when that is another
       ## unit than the source system's; "" when they agree or say nothing
@@ -102,12 +107,14 @@ func targetText(r: CoordReport; fileName: string): string =
   else:
     "the project's system, " & labelText(r.target, fileName)
 
-func stationsText(stations: seq[string]): string =
+func stationsText(stations: seq[string]; mapLoad = false): string =
   ## "station 2001/101" or "stations a, b, c and 40 more (...)": at most 10 named.
   result = if stations.len == 1: "station " else: "stations "
   result.add stations[0 ..< min(stations.len, 10)].join(", ")
   if stations.len > 10:
-    result.add " and " & $(stations.len - 10) & " more (the Import survey report lists them all)"
+    result.add " and " & $(stations.len - 10) & " more (" &
+      (if mapLoad: "the Messages list names them" else: "the Import survey report lists them all") &
+      ")"
 
 func accuracyPhrase(r: CoordReport; several: bool): string =
   ## "stated accuracy 0.15 m", or with several operations "worst stated accuracy 16 m
@@ -134,24 +141,24 @@ func transformedText(r: CoordReport; fileName: string): string =
       accuracyPhrase(r, true)
   result.add ": " & countText(r.points) & (if r.points == 1: " point." else: " points.")
 
-func countsText(r: CoordReport; fileName: string): string =
+func countsText(r: CoordReport; fileName: string; mapLoad = false): string =
   result = fileName & ": of " & countText(r.points) &
     (if r.points == 1: " point, " else: " points, ")
   var parts: seq[string]
   if r.ballpark > 0:
     parts.add countText(r.ballpark) & " went through a ballpark operation (datum " &
       "differences ignored: errors of up to hundreds of metres): " &
-      stationsText(r.ballparkStations) & "."
+      stationsText(r.ballparkStations, mapLoad) & "."
   if r.outsideArea > 0:
     parts.add countText(r.outsideArea) & (if r.outsideArea == 1: " lies" else: " lie") &
       " outside the stated area of use of the operation used."
   if r.failed > 0:
     parts.add countText(r.failed) & " could not be transformed and " &
       (if r.failed == 1: "is" else: "are") & " left off the map: " &
-      stationsText(r.failedStations) & "."
+      stationsText(r.failedStations, mapLoad) & "."
   result.add parts.join(" ")
 
-func wayText(r: CoordReport; w: BetterWay; fileName: string): string =
+func wayText(r: CoordReport; w: BetterWay; fileName: string; mapLoad = false): string =
   let many = w.grids.len > 1
   var names: seq[string]
   var noUrl: seq[string]
@@ -181,7 +188,8 @@ func wayText(r: CoordReport; w: BetterWay; fileName: string): string =
       (if many: "the addresses above" else: w.grids[0].url) & " and put " & it & " in "
     else: " Put " & it & " in ")
   result.add "<project>/grids (this project) or <program folder>/grids (every project), " &
-    "then import the survey again. viewSEG downloads nothing."
+    (if mapLoad: "then load the file again. " else: "then import the survey again. ") &
+    "viewSEG downloads nothing."
 
 func unitConflictWords(r: CoordReport; fileName: string): seq[(Severity, string)] =
   if r.unitConflict.len > 0:
@@ -190,14 +198,18 @@ func unitConflictWords(r: CoordReport; fileName: string): seq[(Severity, string)
         else: ", but the system chosen for it, ") & sourceText(r, fileName) & ", is in " &
       $r.source.unit & ": the system's unit is used.")
 
-func coordWords*(report: CoordReport; fileName: string): seq[(Severity, string)] =
+func coordWords*(report: CoordReport; fileName: string;
+    mapLoad = false): seq[(Severity, string)] =
   ## The Messages lines for one file's report: the failure alone, or "same
   ## system" alone, or the transform, the counts of points that were not clean,
-  ## and a line for each better way that needs missing grid files.
+  ## and a line for each better way that needs missing grid files. `mapLoad`: the file
+  ## was loaded for the map only, not imported: the words say "loaded" and do not name
+  ## the Import survey window or its report.
   if report.failure.len > 0:
     return @[(sevError, fileName & ": cannot transform from " &
       sourceText(report, fileName) & " to " & targetText(report, fileName) &
-      ": " & report.failure & ". The survey was not imported.")]
+      ": " & report.failure & ". " &
+      (if mapLoad: "The file was not loaded." else: "The survey was not imported."))]
   if report.noTarget:
     if report.source.id.len > 0 or report.source.name.len > 0:
       result.add (sevInfo, fileName & " is in " & sourceText(report, fileName) &
@@ -208,7 +220,16 @@ func coordWords*(report: CoordReport; fileName: string): seq[(Severity, string)]
     result.add unitConflictWords(report, fileName)
     return
   if report.sameSystem:
-    if report.assumed:
+    if report.assumed and report.headerDatum.len > 0:
+      if report.datumSame:
+        result.add (sevInfo, fileName & "'s headers name " & report.headerDatum &
+          ", the datum of " & labelText(report.target, fileName) & ": taken to be in it.")
+      else:
+        result.add (sevWarning, fileName & "'s headers name " & report.headerDatum &
+          "; the project is in " & labelText(report.target, fileName) & ". The coordinates " &
+          "are drawn as they are, not converted: choose the file's coordinate system to " &
+          "convert them.")
+    elif report.assumed:
       result.add (sevInfo, fileName & "'s headers name no coordinate system: taken to " &
         "be in " & labelText(report.target, fileName) & ".")
     else:
@@ -219,11 +240,13 @@ func coordWords*(report: CoordReport; fileName: string): seq[(Severity, string)]
   if report.operations.len > 0:
     result.add (sevInfo, transformedText(report, fileName))
   if report.ballpark > 0 or report.outsideArea > 0 or report.failed > 0:
-    result.add (sevWarning, countsText(report, fileName))
+    result.add (sevWarning, countsText(report, fileName, mapLoad))
   result.add unitConflictWords(report, fileName)
   for w in report.better:
-    result.add (sevWarning, wayText(report, w, fileName))
+    result.add (sevWarning, wayText(report, w, fileName, mapLoad))
   if report.betterLeftOut > 0:
     result.add (sevWarning, countText(report.betterLeftOut) &
       (if report.betterLeftOut == 1: " more way needs" else: " more ways need") &
-      " other grids (the Import survey report lists them)")
+      " other grids (" &
+      (if mapLoad: "the Messages list names them" else: "the Import survey report lists them") &
+      ")")
