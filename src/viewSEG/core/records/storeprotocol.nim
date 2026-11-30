@@ -317,6 +317,8 @@ func closeRequest*(store: StoreId; writeBack = false): Request =
   ## copy is still ahead, hands a new snapshot; the answer names that later one, never
   ## the one that was already outstanding. A write accepted after the close was asked is
   ## in the snapshot the answer names; a write after that snapshot is handed is refused.
+  ## When the snapshot fails, the answer carries the error and no `placing`: a write
+  ## queued meanwhile is then only in the local database, not in any folder copy.
   ## The answer comes once that snapshot is handed over, not once the folder has the
   ## file. The connection stays until that place is reported (the counters move then)
   ## and is closed at once when nothing was handed over.
