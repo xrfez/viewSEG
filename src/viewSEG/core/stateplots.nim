@@ -703,27 +703,53 @@ proc codeRoles*(state: AppState; w: int): VibRoles =
 
 proc projectChanged(state: var AppState)
 
-proc persistVibLayouts(state: var AppState; origin: CommandOrigin) =
-  ## `vibLayouts` in effect, and kept in the project when one is open, else in the
-  ## settings, only when `stores` says so (a window's: a change is never kept).
-  let kept = state.vibLayouts
-  state.commitKept(origin, knChange):
-    if not state.inProject:
-      var live = state.settings
-      live.vibRoles = kept
-      state.takeSettings(live)
-  do:
-    if state.inProject:
-      if not state.project.readOnly:
-        state.project.doc.vibRoles = kept
-        state.projectChanged()
-      else:
-        state.log.add(sevWarning, "vibrator signature", "The project is read-only: the roles " &
-          "chosen are remembered for this run only.")
-    else:
-      var saved = state.kept
-      saved.vibRoles = kept
-      state.keepSettings(saved)
+func holdsChoice(choices: seq[string]; layout: string): bool =
+  var places: array[4, int]
+  choices.choiceFor(layout, places)
+
+proc editRoleLists(state: var AppState; origin: CommandOrigin;
+    edit: proc(value: var seq[string]): KeptFit): EditKept =
+  ## Applies `edit` to the roles in effect, and again to what a save writes
+  ## when `stores`. The saved list is never a copy of the one in effect.
+  let live0 = state.vibLayouts
+  let inProject = state.inProject
+  let kept0 = if inProject: state.project.doc.vibRoles else: state.kept.vibRoles
+  if inProject and state.project.readOnly and stores(origin, knChange, state.agentLevel):
+    let fit = edit(state.vibLayouts)
+    result = EditKept(fit: fit, stored: false, agentEntry: false)
+    if fit != kfSame:
+      state.log.add(sevWarning, "vibrator signature", "The project is read-only: the roles " &
+        "chosen are remembered for this run only.")
+  elif inProject:
+    result = state.applyEdit(origin, knChange, state.vibLayouts, state.project.doc.vibRoles,
+      true, edit)
+    if result.stored: state.projectChanged()
+  else:
+    var live = state.settings
+    var saved = state.kept
+    result = state.applyEdit(origin, knChange, live.vibRoles, saved.vibRoles, true, edit)
+    state.vibLayouts = live.vibRoles
+    state.takeSettings(live)
+    if result.stored: state.keepSettings(saved)
+  if result.agentEntry:
+    state.log.add(sevInfo, "vibrator signature", AgentEntryWords & ".")
+  if origin == coWindow and result.fit != kfSame:
+    let kept1 = if inProject: state.project.doc.vibRoles else: state.kept.vibRoles
+    state.pushKept(KeptStep(kind: kuRoles, agentEntry: result.agentEntry,
+      touchedKept: result.stored, roleLive0: live0, roleLive1: state.vibLayouts,
+      roleKept0: kept0, roleKept1: kept1, roleInProject: inProject))
+
+proc chooseLayout(state: var AppState; origin: CommandOrigin; key: string;
+    places: array[4, int]; polarity: ChosenPolarity) =
+  ## Remembers the choice for `key`. An edit of a choice that is only in effect
+  ## is not written.
+  let inLive = holdsChoice(state.vibLayouts, key)
+  discard state.editRoleLists(origin, proc(value: var seq[string]): KeptFit =
+    if inLive and not holdsChoice(value, key): return kfAbsent
+    let next = value.withChoice(key, places, polarity)
+    if next == value: return kfSame
+    value = next
+    kfApplied)
 
 proc rememberRoles(state: var AppState; w: int; roles: VibRoles; origin: CommandOrigin) =
   ## The roles of window `plots[w]`, chosen by hand, are remembered for the layout of its
@@ -739,10 +765,8 @@ proc rememberRoles(state: var AppState; w: int; roles: VibRoles; origin: Command
     places[n] = if p in 0 ..< state.plots[w].traces.len:
                   state.plots[w].traces[p] - s.base - first
                 else: -1
-  state.vibLayouts = state.vibLayouts.withChoice(layoutKey(s.recordCodes(g), s.gathers[
-      g].traces.len), places, ChosenPolarity(gf: roles.groundForcePolarity,
-        mb: roles.massPolarity, judge: roles.judge))
-  state.persistVibLayouts(origin)
+  state.chooseLayout(origin, layoutKey(s.recordCodes(g), s.gathers[g].traces.len), places,
+    ChosenPolarity(gf: roles.groundForcePolarity, mb: roles.massPolarity, judge: roles.judge))
 
 proc rememberSigPolarity(state: var AppState; w: int; polarity: Polarity; judge: JudgeOn;
     origin: CommandOrigin) =
@@ -763,9 +787,8 @@ proc rememberSigPolarity(state: var AppState; w: int; polarity: Polarity; judge:
     of VibReactionMassCode: (if places[2] < 0: places[2] = t - record.a)
     of VibBaseplateCode: (if places[3] < 0: places[3] = t - record.a)
     else: discard
-  state.vibLayouts = state.vibLayouts.withChoice(layoutKey(s.recordCodes(g), record.len),
-    places, ChosenPolarity(gf: polarity, judge: judge))
-  state.persistVibLayouts(origin)
+  state.chooseLayout(origin, layoutKey(s.recordCodes(g), record.len), places,
+    ChosenPolarity(gf: polarity, judge: judge))
 
 proc forgetRoles(state: var AppState; w: int; origin: CommandOrigin) =
   ## The choice remembered for window `plots[w]`'s layout goes ("Roles from the codes").
@@ -774,9 +797,14 @@ proc forgetRoles(state: var AppState; w: int; origin: CommandOrigin) =
   let s = state.sessions[i]
   let g = s.gatherOf(state.plots[w].traces[0] - s.base)
   if g notin 0 ..< s.gathers.len: return
-  let before = state.vibLayouts.len
-  state.vibLayouts = state.vibLayouts.withoutChoice(layoutKey(s.recordCodes(g), s.gathers[g].traces.len))
-  if state.vibLayouts.len != before: state.persistVibLayouts(origin)
+  let key = layoutKey(s.recordCodes(g), s.gathers[g].traces.len)
+  if not holdsChoice(state.vibLayouts, key): return
+  discard state.editRoleLists(origin, proc(value: var seq[string]): KeptFit =
+    if not holdsChoice(value, key): return kfAbsent
+    let next = value.withoutChoice(key)
+    if next == value: return kfSame
+    value = next
+    kfApplied)
 
 proc codeWordsOf(state: AppState; w: AnalysisWindow; n: int): string =
   ## The identification code in words of window `w`'s trace number `n` ("vibrator

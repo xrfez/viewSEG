@@ -1240,7 +1240,8 @@ from a time on.
   the station and open the arrow of *Move this station* and choose *Remove the move of this station*. The survey's (or the header's)
   position holds again.
 
-A move is kept in the project. With no project open, or a read-only one, it holds for this
+A move is kept in the project. Changing or removing one does not replace the other moves a
+save writes. With no project open, or a read-only one, it holds for this
 run only, and the Messages say so; a project made next keeps the moves made before it. The open files take a move at once, and what follows it is
 the map, the template box, the missing-trace checks and the Output window's positions (unless
 "Keep the file's own positions" is ticked). A move wins over a survey's position. It never
@@ -2061,7 +2062,8 @@ with the codes they are taken from the codes again, and the Messages say so.
 The codes are not always right (two converters put the mass and the baseplate the other
 way round): a line above the roles table says who is who, **Swap mass and baseplate** fixes it
 in one click, and **Roles from the codes** goes back. Your choice is remembered for files of
-the same layout (the same trace count and code sequence), in the project when one is open,
+the same layout (the same trace count and code sequence), and changing one layout does not
+replace the others a save writes, in the project when one is open,
 else in your settings, so the next file of that kind needs no click. Every trace of such a
 record can be picked for a role; a code outside the standard is shown as "code 30 (not in the
 standard)", nothing more.

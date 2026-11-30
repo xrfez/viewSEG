@@ -97,7 +97,11 @@
 ## `ckUndoEdit` reverts a file's last one and `ckClearEdits` takes every
 ## edit away (and is undone the same way); header edits are a patch, undone
 ## by removing an entry; views have "back". None of these needs a general
-## history of commands.
+## history of commands. A window's edit of the station moves, the trace rules
+## or the plot roles is the exception (`undoKeptEdit`): it is undone in what
+## is in effect and in what a save writes. Undoing one that changed only an
+## entry an agent added for this run puts that entry back in what is in effect
+## and does not write it.
 
 import std/[algorithm, hashes, math, monotimes, options, os, sequtils, sets, strutils, tables, times]
 from std/unicode import runeSubStr, cmpRunesIgnoreCase
@@ -1417,6 +1421,42 @@ type
     on: bool
     value: T
 
+  KeptFit* = enum
+    ## What one application of an edit did to one copy.
+    kfSame    ## the copy already was so
+    kfApplied ## the copy changed
+    kfAbsent  ## the entry the edit names is not in this copy
+
+  EditKept* = object
+    ## What applying an edit to the copy in effect, and again to the copy a
+    ## save writes, did. The second is never a copy of the first.
+    fit*: KeptFit
+    stored*: bool
+      ## the copy a save writes changed
+    agentEntry*: bool
+      ## that copy was not edited: the entry is only in effect
+
+  KeptUndoKind = enum
+    kuMoves, kuRules, kuRoles
+
+  KeptStep = object
+    ## One window edit of a list a save can write, so undo puts both copies back.
+    agentEntry: bool
+    touchedKept: bool
+    case kind: KeptUndoKind
+    of kuMoves:
+      moveLive0, moveLive1: StationMoves
+      moveKept0, moveKept1: StationMoves
+      moveOn0, moveOn1: bool
+    of kuRules:
+      ruleLive0, ruleLive1: TraceRules
+      ruleKept0, ruleKept1: TraceRules
+      ruleOn0, ruleOn1: bool
+    of kuRoles:
+      roleLive0, roleLive1: seq[string]
+      roleKept0, roleKept1: seq[string]
+      roleInProject: bool
+
   AppState* = object
     ## Everything the views show. Move-only.
     log: MessageLog
@@ -1811,6 +1851,8 @@ type
       ## who asked to delete each reference, until the job reports
     notKept: bool
       ## the command just applied was a keep or a write not copied into a save
+    keptUndo, keptRedo: seq[KeptStep]
+      ## window edits of the overlaid lists, newest last; dropped with the overlays
     nextFile, nextPanel, nextBase: int
     tiles: seq[seq[Tile]] ## per panel, as `panels`: the newest last
     nextTile: uint64
@@ -2040,6 +2082,8 @@ proc dropHeld(state: var AppState; follow = true) =
   state.moveOverlay.on = false
   state.ruleOverlay.on = false
   state.subfolderOverlay.on = false
+  state.keptUndo.setLen 0
+  state.keptRedo.setLen 0
   if not follow: return
   if rules:
     inc state.rulesRevision
@@ -4335,11 +4379,11 @@ proc keepSettings(state: var AppState; s: sink Settings) =
     inc state.keptRev
     state.changedAt = getMonoTime()
 
-func stores(origin: CommandOrigin; need: KeepNeed; level: AgentLevel): bool {.inline.} =
+func stores*(origin: CommandOrigin; need: KeepNeed; level: AgentLevel): bool {.inline.} =
   ## Whether a command from `origin` writes what a save keeps, at `level`.
   ## A window always does. An agent does only when `admitsKept` says so, so a
   ## change never is, and a keep is only from keep up. The level does not
-  ## constrain the window.
+  ## constrain the window. The one test a module outside this file calls.
   origin == coWindow or admitsKept(level, need)
 
 template commitKept(state: var AppState; origin: CommandOrigin; need: KeepNeed;
@@ -4353,6 +4397,58 @@ template commitKept(state: var AppState; origin: CommandOrigin; need: KeepNeed;
     saved
   elif origin != coWindow and need != knChange:
     state.notKept = true
+
+const
+  KeptUndoCap = 32
+  AgentEntryWords = "not kept, because the entry is the agent's for this session"
+    ## said when an edit cannot apply to what a save writes
+
+proc applyEdit*[T](state: var AppState; origin: CommandOrigin; need: KeepNeed;
+    live: var T; kept: var T; split: bool;
+    edit: proc(value: var T): KeptFit): EditKept =
+  ## Applies `edit` to `live`, and again to `kept` when `stores` and `split`.
+  ## `kept` is never assigned from `live`. When `split` is false the two are
+  ## the same storage and `edit` runs once. A later site passes its own `edit`.
+  let storing = stores(origin, need, state.agentLevel)
+  if not split:
+    let fit = edit(live)
+    if not storing and origin != coWindow and need != knChange:
+      state.notKept = true
+    return EditKept(fit: fit, stored: storing and fit == kfApplied, agentEntry: false)
+  let onLive = edit(live)
+  if not storing:
+    if origin != coWindow and need != knChange:
+      state.notKept = true
+    return EditKept(fit: onLive, stored: false, agentEntry: false)
+  let onKept = edit(kept)
+  if onKept == kfAbsent:
+    EditKept(fit: kfAbsent, stored: false, agentEntry: true)
+  elif onKept == kfApplied:
+    EditKept(fit: kfApplied, stored: true, agentEntry: false)
+  else:
+    EditKept(fit: onLive, stored: false, agentEntry: false)
+
+proc editOverlay*[T](state: var AppState; origin: CommandOrigin; need: KeepNeed;
+    overlay: var Overlay[T]; document: var T;
+    edit: proc(value: var T): KeptFit): EditKept =
+  ## The edit on an overlay beside `document`. Below keep, only the overlay
+  ## changes. When the origin keeps, `edit` runs on the document too, and an
+  ## entry that is not there is left unwritten.
+  let storing = stores(origin, need, state.agentLevel)
+  if not storing and not overlay.on:
+    overlay = Overlay[T](on: true, value: document)
+  if overlay.on:
+    result = state.applyEdit(origin, need, overlay.value, document, true, edit)
+    if storing and not result.agentEntry and overlay.value == document:
+      overlay.on = false
+  else:
+    result = state.applyEdit(origin, need, document, document, false, edit)
+
+proc pushKept(state: var AppState; step: KeptStep) =
+  ## Remembers a window edit so undo can put both copies back.
+  state.keptRedo.setLen 0
+  state.keptUndo.add step
+  if state.keptUndo.len > KeptUndoCap: state.keptUndo.delete 0
 
 template change(state: var AppState; by: CommandOrigin; s, edit: untyped) =
   ## Changes the settings by `edit`, made on `s`: those in effect, and,
@@ -6299,20 +6395,39 @@ proc editsChanged(state: var AppState; path: string; step = EditStep(kind: skCha
         state.resample(j, relevel = relevel)
   if any or step.auxOn.len > 0 or step.auxOff.len > 0: state.askCorrelateAgain(path)
 
-proc setTraceRules*(state: var AppState; rules: TraceRules; origin: CommandOrigin) =
-  ## Replaces the trace rules in effect and has every panel read its record again.
-  ## What a save writes changes only when `stores`. Never reads a file on this thread.
-  assertUiThread()
-  state.commitKept(origin, knKeep):
-    state.ruleOverlay = Overlay[TraceRules](on: true, value: rules)
-  do:
-    state.project.doc.traceRules = rules
-    state.ruleOverlay.on = false
-    if state.project.dir.len > 0 and not state.project.readOnly: state.projectChanged()
+proc followRules(state: var AppState; docChanged: bool) =
+  if docChanged and state.project.dir.len > 0 and not state.project.readOnly:
+    state.projectChanged()
   inc state.rulesRevision
   inc state.project.revision
   for j in 0 ..< state.panels.len:
     if state.shownTraces(j)[0] >= 0: state.resample(j, relevel = true)
+
+proc applyRuleEdit(state: var AppState; origin: CommandOrigin;
+    edit: proc(value: var TraceRules): KeptFit): EditKept =
+  ## Applies `edit` to the rules in effect, and again to the document when
+  ## `stores`. The document is never assigned the list in effect.
+  let live0 = state.traceRules
+  let kept0 = state.project.doc.traceRules
+  let on0 = state.ruleOverlay.on
+  result = state.editOverlay(origin, knKeep, state.ruleOverlay, state.project.doc.traceRules,
+    edit)
+  if result.fit != kfSame: state.followRules(result.stored)
+  if origin == coWindow and result.fit != kfSame:
+    state.pushKept(KeptStep(kind: kuRules, agentEntry: result.agentEntry,
+      touchedKept: result.stored, ruleLive0: live0, ruleLive1: state.traceRules,
+      ruleKept0: kept0, ruleKept1: state.project.doc.traceRules, ruleOn0: on0,
+      ruleOn1: state.ruleOverlay.on))
+
+proc setTraceRules*(state: var AppState; rules: TraceRules; origin: CommandOrigin) =
+  ## Replaces the trace rules with `rules` (the list the caller means to keep,
+  ## not a copy of what is in effect) and has every panel read its record again.
+  ## What a save writes changes only when `stores`. Never reads a file on this thread.
+  assertUiThread()
+  discard state.applyRuleEdit(origin, proc(value: var TraceRules): KeptFit =
+    if value == rules: return kfSame
+    value = rules
+    kfApplied)
 
 proc detach(state: var AppState; i: int; since: Time) =
   ## `remembered[i]`'s file is not the content its edits were made on any more (rewritten, or
@@ -10649,21 +10764,40 @@ proc queueOpenMoves(state: var AppState) =
     else:
       state.enqueueMoves(s.id)
 
-proc setStationMoves*(state: var AppState; moves: StationMoves; origin: CommandOrigin) =
-  ## Replaces the station moves in effect and has every open file take them.
-  ## What a save writes changes only when `stores`. Never reads a file on this thread.
-  assertUiThread()
-  state.commitKept(origin, knKeep):
-    state.moveOverlay = Overlay[StationMoves](on: true, value: moves)
-  do:
-    state.project.doc.stationMoves = moves
-    state.moveOverlay.on = false
-    if state.project.dir.len > 0 and not state.project.readOnly: state.projectChanged()
-    elif state.project.dir.len > 0:
-      state.log.add(sevWarning, "project", "The project is read-only: the station moves are for " &
-        "this run only.")
+proc followMoves(state: var AppState; docChanged: bool) =
+  if docChanged and state.project.dir.len > 0 and not state.project.readOnly:
+    state.projectChanged()
+  elif docChanged and state.project.dir.len > 0 and state.project.readOnly:
+    state.log.add(sevWarning, "project", "The project is read-only: the station moves are for " &
+      "this run only.")
   inc state.project.revision
   state.queueOpenMoves()
+
+proc applyMoveEdit(state: var AppState; origin: CommandOrigin;
+    edit: proc(value: var StationMoves): KeptFit): EditKept =
+  ## Applies `edit` to the moves in effect, and again to the document when
+  ## `stores`. The document is never assigned the list in effect.
+  let live0 = state.stationMoves
+  let kept0 = state.project.doc.stationMoves
+  let on0 = state.moveOverlay.on
+  result = state.editOverlay(origin, knKeep, state.moveOverlay, state.project.doc.stationMoves,
+    edit)
+  if result.fit != kfSame: state.followMoves(result.stored)
+  if origin == coWindow and result.fit != kfSame:
+    state.pushKept(KeptStep(kind: kuMoves, agentEntry: result.agentEntry,
+      touchedKept: result.stored, moveLive0: live0, moveLive1: state.stationMoves,
+      moveKept0: kept0, moveKept1: state.project.doc.stationMoves, moveOn0: on0,
+      moveOn1: state.moveOverlay.on))
+
+proc setStationMoves*(state: var AppState; moves: StationMoves; origin: CommandOrigin) =
+  ## Replaces the station moves with `moves` (the list the caller means to keep,
+  ## not a copy of what is in effect) and has every open file take them.
+  ## What a save writes changes only when `stores`. Never reads a file on this thread.
+  assertUiThread()
+  discard state.applyMoveEdit(origin, proc(value: var StationMoves): KeptFit =
+    if value == moves: return kfSame
+    value = moves
+    kfApplied)
 
 proc noteScales(state: var AppState) =
   ## While the amplitude is read in physical units: one Messages line for the shown record,
@@ -14041,6 +14175,80 @@ proc sensorCommand(state: var AppState; cmd: Command) =
       (if old.isSome: " It replaces " & significant(old.get.value, 6) & " " & $old.get.unit &
         "." else: ""))
 
+proc restoreKept(state: var AppState; step: KeptStep; back: bool) =
+  case step.kind
+  of kuMoves:
+    let live = if back: step.moveLive0 else: step.moveLive1
+    let kept = if back: step.moveKept0 else: step.moveKept1
+    let on = if back: step.moveOn0 else: step.moveOn1
+    let docWas = state.project.doc.stationMoves
+    state.moveOverlay = Overlay[StationMoves](on: on, value: live)
+    state.project.doc.stationMoves = kept
+    state.followMoves(kept != docWas)
+  of kuRules:
+    let live = if back: step.ruleLive0 else: step.ruleLive1
+    let kept = if back: step.ruleKept0 else: step.ruleKept1
+    let on = if back: step.ruleOn0 else: step.ruleOn1
+    let docWas = state.project.doc.traceRules
+    state.ruleOverlay = Overlay[TraceRules](on: on, value: live)
+    state.project.doc.traceRules = kept
+    state.followRules(kept != docWas)
+  of kuRoles:
+    let live = if back: step.roleLive0 else: step.roleLive1
+    let kept = if back: step.roleKept0 else: step.roleKept1
+    state.vibLayouts = live
+    if step.roleInProject:
+      if step.touchedKept:
+        let was = state.project.doc.vibRoles
+        state.project.doc.vibRoles = kept
+        if was != kept and state.project.dir.len > 0 and not state.project.readOnly:
+          state.projectChanged()
+    else:
+      var shown = state.settings
+      shown.vibRoles = live
+      state.takeSettings(shown)
+      if step.touchedKept:
+        var saved = state.kept
+        saved.vibRoles = kept
+        state.keepSettings(saved)
+
+proc undoKeptEdit*(state: var AppState): bool =
+  ## Undoes the last window edit of the station moves, the trace rules or the
+  ## plot roles, in what is in effect and in what a save writes. An entry an
+  ## agent added for this run, which that edit changed only in what is in
+  ## effect, is put back there and is not written: a save never held it.
+  if state.keptUndo.len == 0: return false
+  let step = state.keptUndo.pop
+  state.keptRedo.add step
+  state.restoreKept(step, back = true)
+  if step.agentEntry:
+    state.log.add(sevInfo, "project", "Undone in what is in effect only: the entry is the " &
+      "agent's for this session, and a save does not write it.")
+  else:
+    state.log.add(sevInfo, "project", "Undone in what is in effect and in what a save writes.")
+  true
+
+proc redoKeptEdit*(state: var AppState): bool =
+  ## Applies again the window edit `undoKeptEdit` put back, in both copies.
+  ## An agent's overlay entry that the undone edit did not write stays unwritten.
+  if state.keptRedo.len == 0: return false
+  let step = state.keptRedo.pop
+  state.keptUndo.add step
+  state.restoreKept(step, back = false)
+  if step.agentEntry:
+    state.log.add(sevInfo, "project", "Done again in what is in effect only: the entry is the " &
+      "agent's for this session, and a save does not write it.")
+  else:
+    state.log.add(sevInfo, "project", "Done again in what is in effect and in what a save writes.")
+  true
+
+func keptWhere(state: AppState; origin: CommandOrigin; outcome: EditKept): string =
+  if outcome.agentEntry: AgentEntryWords
+  elif not stores(origin, knKeep, state.agentLevel): "for this run only"
+  elif not state.inProject: "for this run only (no project is open)"
+  elif state.project.readOnly: "for this run only (the project is read-only)"
+  else: "in the project"
+
 proc stationMove(state: var AppState; cmd: Command) =
   ## `ckStationMove`: a receiver station sits at another position (from a time on), or its
   ## move is taken away. Kept in the project, or for this run when none is open or it is
@@ -14071,32 +14279,48 @@ proc stationMove(state: var AppState; cmd: Command) =
       return
   let key = stationKey(cmd.moveLine, cmd.movePoint, int16(cmd.moveIndex))
   let whenFrom = if cmd.moveHasFrom: some(cmd.moveFrom) else: none(float64)
-  var moves = state.stationMoves
+  func holds(moves: StationMoves): bool =
+    for m in moves:
+      if m.station == key and m.fromTime == whenFrom: return true
+  let present = holds(state.stationMoves)
   let station = "receiver " & stationWords(key)
   let fromWords = if cmd.moveHasFrom: " from " & utcWords(cmd.moveFrom) & " on" else: ""
-  if cmd.moveForget:
-    if not moves.remove(key, whenFrom):
-      state.ignore(cmd, "no move of " & station & fromWords & " is kept")
-      return
-  elif not moves.fits(key, whenFrom):
+  let forgetting = cmd.moveForget
+  if forgetting and not present:
+    state.ignore(cmd, "no move of " & station & fromWords & " is kept")
+    return
+  if not forgetting and not state.stationMoves.fits(key, whenFrom):
     state.ignore(cmd, "at most " & $MaxStationMoves & " station moves are kept")
     return
-  else:
-    moves.add StationMove(station: key, fromTime: whenFrom, x: cmd.moveX, y: cmd.moveY,
-      elev: (if cmd.moveHasElev: some(cmd.moveElev) else: none(float64)),
-      note: cleanNote(cmd.moveNote))
-    if state.project.doc.breaksDocument(moves, state.traceRules):
+  let move = StationMove(station: key, fromTime: whenFrom, x: cmd.moveX, y: cmd.moveY,
+    elev: (if cmd.moveHasElev: some(cmd.moveElev) else: none(float64)),
+    note: cleanNote(cmd.moveNote))
+  if not forgetting:
+    var trial = state.stationMoves
+    trial.add move
+    if state.project.doc.breaksDocument(trial, state.traceRules):
       state.ignore(cmd, "The project is too large to hold more station moves: remove some first.")
       return
-  let stored = stores(cmd.origin, knKeep, state.agentLevel)
-  let keptIn =
-    if not stored: "for this run only"
-    elif not state.inProject: "for this run only (no project is open)"
-    elif state.project.readOnly: "for this run only (the project is read-only)"
-    else: "in the project"
-  let dated = not cmd.moveForget and not cmd.moveHasFrom and
-    moves.anyIt(it.station == key and it.fromTime.isSome)
-  state.setStationMoves(moves, cmd.origin)
+    if not present and stores(cmd.origin, knKeep, state.agentLevel):
+      if not state.project.doc.stationMoves.fits(key, whenFrom):
+        state.ignore(cmd, "at most " & $MaxStationMoves & " station moves are kept")
+        return
+      var trialKept = state.project.doc.stationMoves
+      trialKept.add move
+      if state.project.doc.breaksDocument(trialKept, state.traceRules):
+        state.ignore(cmd, "The project is too large to hold more station moves: remove some first.")
+        return
+  let dated = not forgetting and not cmd.moveHasFrom and
+    state.stationMoves.anyIt(it.station == key and it.fromTime.isSome)
+  let outcome = state.applyMoveEdit(cmd.origin, proc(value: var StationMoves): KeptFit =
+    if forgetting or present:
+      if not holds(value): return kfAbsent
+      if forgetting: discard value.remove(key, whenFrom)
+      else: value.add move
+      return kfApplied
+    value.add move
+    kfApplied)
+  let keptIn = state.keptWhere(cmd.origin, outcome)
   if cmd.moveForget:
     state.log.add(sevInfo, "project", "The move of " & station & fromWords & " is removed " &
       keptIn & ": its position comes from the survey or the headers again.")
@@ -14138,34 +14362,55 @@ proc traceRuleCommand(state: var AppState; cmd: Command) =
       state.ignore(cmd, KeptTimeWords)
       return
   let key = stationKey(cmd.ruleLine, cmd.rulePoint, int16(cmd.ruleIndex))
-  var rules = state.traceRules
   let who = "component " & $cmd.ruleComponent & " of receiver " & stationWords(key)
   let fromWords =
     if cmd.ruleAlways: " in all records"
     else: " from " & utcWords(cmd.ruleFrom) & " on"
-  let stored = stores(cmd.origin, knKeep, state.agentLevel)
-  let keptIn =
-    if not stored: "for this run only"
-    elif not state.inProject: "for this run only (no project is open)"
-    elif state.project.readOnly: "for this run only (the project is read-only)"
-    else: "in the project"
-  if cmd.ruleForget:
-    if not rules.forget(key, cmd.ruleComponent, cmd.ruleKind, cmd.ruleFrom,
-        cmd.ruleAlways):
-      state.ignore(cmd, "no " & $cmd.ruleKind & " rule of " & who & fromWords & " is kept")
-      return
-  else:
-    let rule = TraceRule(station: key, component: cmd.ruleComponent, kind: cmd.ruleKind,
-      filter: OwnFilter(spec: cmd.ruleProcessing, place: cmd.rulePlace), on: cmd.ruleOn,
-      always: cmd.ruleAlways, fromTime: if cmd.ruleAlways: 0.0 else: cmd.ruleFrom)
-    if not rules.put(rule):
+  let forgetting = cmd.ruleForget
+  let component = cmd.ruleComponent
+  let kind = cmd.ruleKind
+  let always = cmd.ruleAlways
+  let fromTime = cmd.ruleFrom
+  func holds(rules: TraceRules): bool =
+    for r in rules:
+      if r.station == key and r.component == component and r.kind == kind and
+          r.always == always and (always or r.fromTime == fromTime): return true
+  let present = holds(state.traceRules)
+  if forgetting and not present:
+    state.ignore(cmd, "no " & $kind & " rule of " & who & fromWords & " is kept")
+    return
+  let rule = TraceRule(station: key, component: component, kind: kind,
+    filter: OwnFilter(spec: cmd.ruleProcessing, place: cmd.rulePlace), on: cmd.ruleOn,
+    always: always, fromTime: if always: 0.0 else: fromTime)
+  if not forgetting:
+    var trial = state.traceRules
+    if not trial.put(rule):
       state.ignore(cmd, "at most " & $MaxTraceRules & " trace rules are kept, " &
         $MaxFilterRules & " of them with a filter")
       return
-    if state.project.doc.breaksDocument(state.stationMoves, rules):
+    if state.project.doc.breaksDocument(state.stationMoves, trial):
       state.ignore(cmd, "The project is too large to hold more trace rules: remove some first.")
       return
-  state.setTraceRules(rules, cmd.origin)
+    if not present and stores(cmd.origin, knKeep, state.agentLevel):
+      var trialKept = state.project.doc.traceRules
+      if not trialKept.put(rule):
+        state.ignore(cmd, "at most " & $MaxTraceRules & " trace rules are kept, " &
+          $MaxFilterRules & " of them with a filter")
+        return
+      if state.project.doc.breaksDocument(state.project.doc.stationMoves, trialKept):
+        state.ignore(cmd, "The project is too large to hold more trace rules: remove some first.")
+        return
+  let outcome = state.applyRuleEdit(cmd.origin, proc(value: var TraceRules): KeptFit =
+    if forgetting or present:
+      if not holds(value): return kfAbsent
+      if forgetting:
+        discard value.forget(key, component, kind, fromTime, always)
+      elif not value.put(rule):
+        return kfAbsent
+      return kfApplied
+    if not value.put(rule): return kfAbsent
+    kfApplied)
+  let keptIn = state.keptWhere(cmd.origin, outcome)
   if cmd.ruleForget:
     state.log.add(sevInfo, "project", "The " & $cmd.ruleKind & " rule of " & who & fromWords &
       " is removed " & keptIn & ".")
