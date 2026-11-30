@@ -219,7 +219,8 @@ choose the folder again.
   in time order. Otherwise the records are numbered 1 to the number of shots, and Messages and
   the window say so.
 - **SEG-Y** has no place for the source line or the point index, and Messages says once that
-  they are left out. A point index outside 0 to 255 is written as 0, and counted.
+  they are left out. A point index outside 0 to 255 is written as 0, and Messages counts
+  the shots that were written that way.
 - **The samples** are written as 32-bit floats.
 - **Filters, gain and sensor, and a note about the slice.** An output whose headers are built from
   the options (SEG-Y, or SEG-D from a SEG-Y recording or one the writer cannot copy) takes from
@@ -311,9 +312,10 @@ is being read and **Slice** is dim.
 
 Messages reports what the slice found, after the file is written.
 
-- **A shot that starts outside the recording.** A start before the first sample, or one the
-  alignment places on the sample after the last (with **Nearest sample**, a start in the last
-  half sample), is not written. Messages counts those shots and names the first few ("2 shots
+- **A shot that starts outside the recording.** A start the alignment places on the first
+  sample is written. A start before that, or one the alignment places on the sample after the
+  last (with **Nearest sample**, a start in the last half sample), is not written. Messages
+  counts those shots and names the first few ("2 shots
   are not written (its record does not start inside a recording): file 11, file 13."). A window
   that starts inside and runs past the end is still written, zero-padded, with the missing
   samples counted as gaps. When no shot starts inside, the slice writes no file and ends with

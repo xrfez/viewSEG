@@ -15,7 +15,10 @@
 ## follows record 105"); the part file not removed on a cancel; the existing
 ## destination not refused first ("The file appeared while writing"); every row
 ## dropped after each shot ("read 122100 for a union of 8000"); a record's
-## headers counted short (written 50544, estimated 50160).
+## headers counted short (written 50544, estimated 50160); a start 10 µs before
+## the end written as an all-zero record ("shotsWritten 2"); a dropped shot's
+## point index counted as written as 0 ("pointIndexOutOfRange 2"); the written
+## records numbered 1 and 2 although their file numbers rise ("record 1.0").
 
 import std/[assertions, atomics, math, os, sequtils, strutils, times]
 import parseSEG
@@ -749,6 +752,63 @@ proc main*() =
           "shot " & $s & " sample " & $j & ": " & $samples[j] & " vs " & $want
     doAssert BaseUs + offs[0] + int64(StartMs * 1000) < BaseUs
     doAssert firstSample(BaseUs + offs[2]) + Window > data.len
+
+  block a_start_within_the_alignment_tolerance_of_the_end_is_not_written:
+    # 10 µs before the exclusive end (2 ms samples: inside the 0.01-sample
+    # tolerance). Nearest alignment places that start on the sample after the
+    # last. Before the fix the stored fraction was 0, the span check kept the
+    # shot, and an all-zero record was written (shotsWritten 2).
+    const EndOff = int64(14800) * DtUs # last segment starts at 11800, 3000 samples
+    let zero = initCutOptions(LengthMs, 0.0)
+    let sh = shotsInTime(logOf([11, 12], [2_000_000'i64, EndOff - 10]).rows)
+    let dest = outDir / "cut-tail.sgd"
+    let got = runCut(jobs, srcSame, same.path, dest, sh, zero)
+    doAssert got.st == jsDone, got.error & " / " & got.res.reason
+    doAssert got.res.shotsWritten == 1, $got.res.shotsWritten
+    doAssert got.res.lines.anyIt("file 12" in it and "not written" in it), $got.res.lines
+    var f = openSeismic(dest, keys = true)
+    defer: f.close()
+    doAssert f.len == 2
+    doAssert f.traceKeys(0).record == 11.0
+    doAssert samplesOf(f, 0).anyIt(it != 0), "the shot inside the file came out as zeros"
+
+  block a_dropped_shot_is_not_counted_as_written_with_a_bad_point_index:
+    # The shot past the end has a point index the writer cannot hold, and so
+    # does one that is written. Before the fix the dropped shot was counted
+    # too ("pointIndexOutOfRange 2") and said to have been written as 0.
+    var m = initShotLogMap()
+    m.hasHeader = false
+    m.roles = @[crFileNumber, crPointIndex, crTime]
+    m.dateTimePattern = EpochMicros
+    var raw = ""
+    raw.add "11,3," & $(BaseUs + 2_000_000) & "\n"
+    raw.add "12,300," & $(BaseUs + 40_000_000) & "\n"
+    raw.add "13,400," & $(BaseUs + 4_000_000) & "\n"
+    let sh = shotsInTime(shots(parseShotLog(raw, m), m).rows)
+    let got = runCut(jobs, srcSame, same.path, outDir / "pi-out.sgd", sh, opts)
+    doAssert got.st == jsDone, got.error
+    doAssert got.res.shotsWritten == 2 and got.res.shotsOutside == 1, $got.res
+    doAssert got.res.pointIndexOutOfRange == 1, $got.res.pointIndexOutOfRange
+    doAssert got.res.lines.anyIt("1 shot has a point index the file cannot hold (written as 0)." in
+      it), $got.res.lines
+
+  block record_numbers_of_the_shots_that_are_written:
+    # The middle row of the log starts past the end and is not written. In time
+    # order the written file numbers are 10 then 20, which rise, so those records
+    # keep the file numbers. Before a numbering taken from the whole log (10, 20,
+    # 15 does not rise), the written records were 1 and 2 ("record 1.0").
+    let sh = shotsInTime(logOf([20, 15, 10], [4_000_000'i64, 40_000_000, 2_000_000]).rows)
+    let dest = outDir / "cut-renum.sgd"
+    let got = runCut(jobs, srcSame, same.path, dest, sh, opts)
+    doAssert got.st == jsDone, got.error & " / " & got.res.reason
+    doAssert got.res.shotsWritten == 2 and got.res.shotsOutside == 1, $got.res
+    doAssert got.res.recordsFromFileNumbers, $got.res.lines
+    doAssert got.res.lines.anyIt("numbered by the shots' file numbers" in it), $got.res.lines
+    var f = openSeismic(dest, keys = true)
+    defer: f.close()
+    doAssert f.len == 4
+    doAssert f.traceKeys(0).record == 10.0, $f.traceKeys(0).record
+    doAssert f.traceKeys(2).record == 20.0, $f.traceKeys(2).record
 
   echo "tcutgatherjob ok"
 

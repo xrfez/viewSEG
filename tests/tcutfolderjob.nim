@@ -15,7 +15,8 @@
 ## shots are given out ("shots of one.sgy 4"); the shots no file takes not counted
 ## (`r.unplaced == 1`); the name clash not looked for; the facts kept as one reference in the
 ## result (`holdsRef`); a flight let go once its job was listed cancelled, its work still
-## running (`over` as `ended`); the kept facts copied, not shared.
+## running (`over` as `ended`); the kept facts copied, not shared; a start 10 µs before a
+## file's end given to that file ("shots of a.sgy 1").
 
 import std/[algorithm, assertions, atomics, monotimes, os, sequtils, strutils, tables, times]
 import parseSEG
@@ -404,6 +405,30 @@ proc main*() =
     let one = run(jobs, FolderPlan(folder: m / "in", destFolder: m / "out", rows: v.rows,
       opts: initCutOptions(1000.0), cacheDir: dir / "cache"))
     doAssert one.res.unplaced == 1 and fileOf(one.res, "a.sgy").shots == 0
+
+  block a_start_within_the_alignment_tolerance_of_the_end_belongs_to_the_next_file:
+    # 10 µs before 12 s is within 0.01 sample of the boundary. Nearest alignment
+    # places it on the sample at 12 s: the first sample of b, and the sample after
+    # the last of a. Before the fix a kept it (the stored fraction was 0) and the
+    # two paths disagreed ("shots of a.sgy 1").
+    let n = dir / "tail"
+    createDir(n / "in")
+    createDir(n / "out")
+    makeRecording(n / "in" / "a.sgy", 0)
+    makeRecording(n / "in" / "b.sgy", 12)
+    let v = logOf([1], [11_999_990'i64])
+    let got = run(jobs, FolderPlan(folder: n / "in", destFolder: n / "out", rows: v.rows,
+      opts: initCutOptions(1000.0), cacheDir: dir / "cache", write: true))
+    doAssert fileOf(got.res, "a.sgy").shots == 0 and fileOf(got.res, "b.sgy").shots == 1,
+      $(fileOf(got.res, "a.sgy").shots, fileOf(got.res, "b.sgy").shots)
+    doAssert not fileExists(n / "out" / "a_slice.sgd") and fileExists(n / "out" / "b_slice.sgd")
+    let m = dir / "tail1"
+    createDir(m / "in")
+    makeRecording(m / "in" / "a.sgy", 0)
+    let one = run(jobs, FolderPlan(folder: m / "in", destFolder: m / "out", rows: v.rows,
+      opts: initCutOptions(1000.0), cacheDir: dir / "cache"))
+    doAssert one.res.unplaced == 1 and fileOf(one.res, "a.sgy").shots == 0,
+      $(one.res.unplaced, fileOf(one.res, "a.sgy").shots)
 
   block the_gaps_of_a_slice_are_in_its_outcome:
     # the second shot's record runs 250 samples past the end of the file

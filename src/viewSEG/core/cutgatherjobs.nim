@@ -17,7 +17,7 @@
 ## and channel above. Its time is the instant of its first sample, recorded as
 ## such, so the SEG-D header's time zero is the shot instant to the
 ## microsecond. A point index that does not fit the writer is written as 0
-## and counted.
+## and counted; a shot that is not written is not in that count.
 ##
 ## The plan is made once for the run. One thread does everything: the job's
 ## own. Shots are cut in time order; after each shot every overlap between
@@ -67,7 +67,7 @@ type
     recordsFromFileNumbers*: bool
       ## true: the record numbers are the shots' file numbers; false: 1 to N
     pointIndexOutOfRange*: int
-      ## shots whose point index does not fit the writer (written as 0)
+      ## written shots whose point index does not fit the writer (written as 0)
     fills*: FillNotes
       ## the filter, gain and sensor facts of the recording that the keys-built output took
       ## or has no place for
@@ -699,8 +699,7 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
         if outside == shots.shots.len:
           abort(sink, dest, part, false, NoShotHeld, false)
         if outside > 0:
-          held = CutShots(dropped: shots.dropped, increasing: true,
-            pointIndexOutOfRange: shots.pointIndexOutOfRange)
+          held = CutShots(dropped: shots.dropped, increasing: true)
           var prevFile = NaN
           for i, s in shots.shots:
             if not keep[i]: continue
@@ -711,6 +710,9 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
             prevFile = s.id
             held.shots.add s
             held.rows.add shots.rows[i]
+            let bad = i < shots.pointIndexBad.len and shots.pointIndexBad[i]
+            held.pointIndexBad.add bad
+            if bad: inc held.pointIndexOutOfRange
       let plan =
         if outside == 0: probe
         else: planSlices(streams, held.shots, window, soShotRecords, opts.align)

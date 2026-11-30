@@ -60,8 +60,10 @@ type
     dropped*: int        ## Rows without a time.
     duplicateTimes*: int ## Shots with the time of the shot before them (kept).
     increasing*: bool    ## The file numbers strictly increase in time order.
+    pointIndexBad*: seq[bool]
+      ## Parallel to `shots`: the log's point index is set and outside 0..255.
     pointIndexOutOfRange*: int
-      ## Timed shots with a point index the writer cannot hold (not 0..255).
+      ## How many of `pointIndexBad` are set.
 
 const
   MaxRecordNumber* = 0xFF_FFFF                                           ## The writer's largest record number.
@@ -84,29 +86,45 @@ func defaultName*(source: string; s: CutStandard): string =
   if dot > 0: stem.setLen dot
   (if stem.len == 0: "slice" else: stem & "_slice") & standardExt(s)
 
+func floorDivPos(a, b: int64): int64 =
+  ## `b > 0`. Toward -inf: Nim `div` truncates toward zero.
+  var q = a div b
+  if a mod b < 0: dec q
+  q
+
+func alignedStartUs(shotUs: int64; startMs, dtMs: float64; originUs: int64): int64 =
+  ## The time of the sample nearest the window start, on the grid of `originUs`.
+  ## Ties take the even sample, as the planner's nearest alignment does. The plan's
+  ## stored fraction is 0 within its tolerance, so it is not used here.
+  let startUs = shotUs + int64(round(startMs * 1000.0))
+  let dtUs = int64(round(dtMs * 1000.0))
+  if dtUs <= 0: return startUs
+  let delta = startUs - originUs
+  let q = floorDivPos(delta, dtUs)
+  let rem = delta - q * dtUs
+  let k =
+    if rem * 2 < dtUs: q
+    elif rem * 2 > dtUs: q + 1
+    elif (q and 1) == 0: q
+    else: q + 1
+  originUs + k * dtUs
+
 func recordStartsInside*(plan: SlicePlan; shot: int; firstUs, lastUs, shotUs: int64;
     startMs, dtMs: float64): bool =
   ## Whether shot `shot`'s record starts inside the recording `plan` was made from.
   ## The alignment places the start: a first sample on data the file holds is inside,
-  ## and so is a start that falls in the span (a gap between segments included). A start
-  ## before the span, or one the alignment places on the sample after it, is not.
+  ## and so is a start the alignment places on a sample of the span (a gap between
+  ## segments included). A start before that sample, or one the alignment places on
+  ## the sample after the span, is not. A plan in shot records keeps one shot's traces
+  ## together (`shot * receiverCount + r`); the walk stops once one holds the first sample.
   if plan.receiverCount == 0 or shot < 0 or shot >= plan.shotCount: return false
-  var covered = false
-  var frac = 0.0
-  var have = false
-  for t in 0 ..< plan.len:
-    if plan.shotOf(t) != shot: continue
-    if not have:
-      frac = plan.fraction(t)
-      have = true
-    if not covered:
-      for pc in plan.pieces(t):
-        if pc.dst <= 0 and 0 < pc.dst + pc.count:
-          if pc.row >= 0: covered = true
-          break
-  if covered: return true
-  if not have: return false
-  let at = shotUs + int64(round(startMs * 1000.0)) - int64(round(frac * dtMs * 1000.0))
+  let n = plan.receiverCount
+  let byShot = order(plan) == soShotRecords
+  for r in 0 ..< n:
+    let t = if byShot: shot * n + r else: r * plan.shotCount + shot
+    for pc in plan.pieces(t):
+      if pc.dst <= 0 and 0 < pc.dst + pc.count and pc.row >= 0: return true
+  let at = alignedStartUs(shotUs, startMs, dtMs, firstUs)
   at >= firstUs and at < lastUs
 
 proc outsideShotWords*(s: SliceShot): string =
@@ -160,8 +178,8 @@ func shotsInTime*(rows: openArray[Shot]): CutShots =
   var prevFile = NaN
   for n, i in order:
     let s = sliceShotOf(rows[i])
-    if rows[i].pointIndex.isSome and rows[i].pointIndex.get notin 0'i64 .. 255'i64:
-      inc result.pointIndexOutOfRange
+    let bad = rows[i].pointIndex.isSome and rows[i].pointIndex.get notin 0'i64 .. 255'i64
+    if bad: inc result.pointIndexOutOfRange
     if n > 0:
       if rows[order[n - 1]].timeUtcUs.get == rows[i].timeUtcUs.get:
         inc result.duplicateTimes
@@ -172,6 +190,7 @@ func shotsInTime*(rows: openArray[Shot]): CutShots =
     prevFile = s.id
     result.shots.add s
     result.rows.add i
+    result.pointIndexBad.add bad
 
 func recordNumbers*(shots: CutShots): tuple[numbers: seq[int], fromFileNumber: bool] =
   ## The record number of each shot: its file number when all are whole
