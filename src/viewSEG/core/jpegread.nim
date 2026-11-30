@@ -1511,10 +1511,28 @@ proc runProgScan(d: var JpegDecoder; data: openArray[byte]): JpegStatus =
     inc m
   d.pos = min(r.pos, data.len)
 
+when not defined(jpegChecked):
+  {.push boundChecks: off, overflowChecks: off.}
+
+proc dequantBlock(store: openArray[int16]; q: array[64, uint16];
+    coef: var array[64, int32]): bool =
+  ## The 64 coefficients of a block (zigzag order, `store.len == 64`) dequantised into `coef`
+  ## (natural order, limited to +-2^16); true when every AC coefficient is zero. The
+  ## products are below 2^31 (a 16-bit value times a 16-bit one).
+  const Lim = 1'i32 shl 16
+  var any = 0'i16
+  for k in 0 ..< 64:
+    coef[int(Zigzag[k])] = min(max(int32(store[k]) * int32(q[k]), -Lim), Lim)
+  for k in 1 ..< 64:
+    any = any or store[k]
+  result = any == 0
+
+when not defined(jpegChecked):
+  {.pop.}
+
 proc finishProgressive(d: var JpegDecoder) =
   ## The inverse transform of every block whose DC is known, from the coefficient
   ## store and the quantisation tables as the component's first scan used them.
-  const Lim = 1'i64 shl 16
   var coef: array[64, int32]
   for ci in 0 ..< d.ncomp:
     let c = d.comps[ci]
@@ -1524,13 +1542,8 @@ proc finishProgressive(d: var JpegDecoder) =
         for bx in 0 ..< min(c.bw, gw):
           let base = (by * gw + bx) * 64
           if d.done[ci][by * gw + bx] and base + 64 <= d.coefs[ci].len:
-            var acZero = true
-            for k in 0 ..< 64:
-              let v = int64(d.coefs[ci][base + k])
-              if v != 0:
-                coef[int(Zigzag[k])] = int32(clamp(v * int64(d.pquant[ci][k]), -Lim, Lim))
-                if k > 0:
-                  acZero = false
+            let acZero = dequantBlock(d.coefs[ci].toOpenArray(base, base + 63), d.pquant[ci],
+              coef)
             idct(coef, d.planes[ci], by * 8 * c.stride + bx * 8, c.stride, acZero)
 
 # ------------------------------------------------------------------ upsampling
@@ -2055,8 +2068,8 @@ proc prepare(d: var JpegDecoder; dstLen: int): JpegStatus =
     for i in 0 ..< d.ncomp:
       let n = d.comps[i].stride * d.comps[i].rows
       d.coefs[i].setLen(n)
-      for j in 0 ..< n:
-        d.coefs[i][j] = 0
+      if n > 0:
+        zeroMem(addr d.coefs[i][0], n * sizeof(int16))
       for k in 0 ..< 64:
         d.coefAl[i][k] = -1
       d.pquantSet[i] = false
