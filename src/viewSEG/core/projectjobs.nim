@@ -219,12 +219,13 @@ func isRecordsTemp(name: string): bool =
 
 proc sweepRecordsTemps(dir: string; removed: var seq[string]) =
   ## Removes the temporary copies of the records database in `dir` that a program left
-  ## (plain files of that name only; a link, a folder or any other name stays). Named in
+  ## (regular files with one name only: a link, a folder, a pipe, a hard link or any other name stays). Named in
   ## `removed` when gone; a file that stays or a folder that cannot be listed is left.
   try:
     for kind, path in fs.walkDir(dir):
       let name = path.extractFilename
-      if kind == pcFile and isRecordsTemp(name) and fs.tryRemoveFile(path):
+      if kind == pcFile and isRecordsTemp(name) and fs.isPlainFile(path) and
+          fs.tryRemoveFile(path):
         removed.add name
   except CatchableError:
     discard
@@ -313,7 +314,8 @@ proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
   ## Given a `records` link and the `configDir`, it also fetches the project folder's
   ## records copy (`fetchCopy`) after the records thread and the disk thread have done
   ## what was handed them before, and removes the stale temporary copies of it when this
-  ## program holds the lock of a project it may write. Without them nothing of that is done.
+  ## program holds the lock of a project it may write (and `writes` is given: its flush is
+  ## what orders the removal after this program's own disk thread). Without them nothing of that is done.
   result = proc (ctx: JobContext) {.gcsafe.} =
     var news = ProjectNews(dir: dir, kind: pnOpened, created: make)
     let fetching = not records.isNone and configDir.len > 0
@@ -346,7 +348,7 @@ proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
           except CatchableError:
             discard # a note only
           sweepShotLogTemps(dir, news.doc.shotLogs)
-          if fetching and news.doc.version <= ProjectVersion:
+          if fetching and writes != nil and news.doc.version <= ProjectVersion:
             sweepRecordsTemps(dir, news.tempsRemoved)
         else:
           try: news.owner = readOwner(fs.readFile(dir / OwnerName))

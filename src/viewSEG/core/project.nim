@@ -314,25 +314,27 @@ type
       storeThere*: bool             ## `survey.bin` is there, of the size the document says
       fetch*: FetchState            ## the project folder's records copy
       fetchWhy*: string             ## ftNoId, ftFailed: in words; "" otherwise
-      fetchPath*: string            ## ftFetched: the fetched file, in the key folder
-      fetchStamp*: string           ## ftFetched: the stamp of the folder's copy as fetched
-      key*: string                  ## the project's key; "" without an id or a fetch
-      otherKeys*: seq[string]       ## other keys of the same id (at most `MaxOtherKeys`)
-      tempsRemoved*: seq[string]    ## stale temporary copies this program removed from the folder
+      fetchPath*: string
+        ## ftFetched: the fetched file, in the key folder; to be used only when `fetch` is
+        ## `ftFetched` and the open did not fail (`failure`): a caller removes it when the open failed
+      fetchStamp*: string ## ftFetched: the stamp of the folder's copy as fetched
+      key*: string ## the project's key; "" without an id or a fetch
+      otherKeys*: seq[string] ## other keys of the same id (at most `MaxOtherKeys`)
+      tempsRemoved*: seq[string] ## stale temporary copies this program removed from the folder
     of pnSurvey:
       geometry*: ref SurveyGeometry ## moved, never shared; nil when it failed
       survey*: JoinSurvey
-      layers*: int                  ## the layers posted before it
+      layers*: int ## the layers posted before it
       unused*: seq[string]
         ## the copies of the files it left out (another of their kind is later in the store)
-      restoreMs*: float64           ## how long the restore took
+      restoreMs*: float64 ## how long the restore took
       surveyFailure*: string
     of pnKept:
       copies*: seq[SurveyCopy]
       store*: StoreInfo
       keptFailure*: string
-      updated*: bool                ## the copies were updated from their originals
-      refused*: seq[string]         ## copies no longer in the document that were not removed, and why
+      updated*: bool ## the copies were updated from their originals
+      refused*: seq[string] ## copies no longer in the document that were not removed, and why
     of pnImporting:
       identities*: seq[ImportFile]
     of pnLooked, pnOriginals:

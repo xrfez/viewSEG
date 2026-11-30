@@ -41,6 +41,8 @@
 ## "removed with the lock another program's"; with every `.tmp` name removed, "a file that is
 ## not a temporary copy was removed"; with the other keys' listing unbounded, "listed 20".
 import std/[algorithm, atomics, os, sequtils, strutils, times]
+when not defined(windows):
+  from std/posix import mkfifo
 import parseSEG
 import viewSEG/core/[diskio, filesystem, inbox, jobs, project, projectjobs, projectnif, state]
 import viewSEG/core/records/[storeprotocol, storethread, travelnames]
@@ -83,8 +85,9 @@ proc tree(dir: string): seq[string] =
   for p in walkDirRec(dir, yieldFilter = {pcFile, pcDir, pcLinkToFile, pcLinkToDir}):
     let rel = p.relativePath(dir)
     if rel.split(DirSep)[0] notin IgnoredHere:
-      result.add rel & ":" & (if symlinkExists(p): "link" else:
-        $getFileSize(p) & ":" & $getLastModificationTime(p).toUnixFloat)
+      let info = getFileInfo(p, followSymlink = false) # (a pipe is never opened)
+      result.add rel & ":" & $info.kind & ":" & $info.size & ":" &
+        $info.lastWriteTime.toUnixFloat
   result.sort
 
 proc filesIn(dir: string): seq[string] =
@@ -95,13 +98,16 @@ proc makeProjectFolder(dir, id: string) =
   createDir(dir)
   writeFile(dir / "project.nif", projectDocument(ProjectDoc(id: id, name: "fetch test")))
 
-proc opened(dir: string; link: StoreLink; config: string): ProjectNews =
+var disk: DiskIo ## the disk thread the open jobs of `fetchTests` flush
+
+proc opened(dir: string; link: StoreLink; config: string; writes = true): ProjectNews =
   ## The open job, run on the job system and its news; its lock let go again.
   var box = initInbox()
   var jobs = initJobs()
   try:
     let id = jobs.submit(JobSpec(title: "Open", lane: jlInteractive),
-      openProjectWork(dir, box.poster, false, NewProject(), nil, link, config))
+      openProjectWork(dir, box.poster, false, NewProject(), (if writes: addr disk else: nil), link,
+        config))
     doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed}), "the open did not end"
     var msgs: seq[Msg]
     box.drainInto(msgs)
@@ -137,6 +143,7 @@ proc fetchTests(root: string) =
   createDir(root)
   var box = initInbox()
   var th = newStoreThread(box.poster)
+  disk = newDiskIo(box.poster)
   let link = th.link
   let me = getCurrentProcessId()
   let bytes = "folder copy\n".repeat(20_000) # more than one read of the copy
@@ -225,19 +232,20 @@ proc fetchTests(root: string) =
       doAssert filesIn(config).len == 0, "a fetch was made beside a journal: " & $filesIn(config)
       doAssert tree(dir) == before, "the folder was touched"
 
-    block missingFolder:
-      # the folder goes once the open holds its lock (the hook moves it when the open lists it)
-      fresh("p10", "55555555555555555555555555555555")
-      writeFile(dir / "records.vsdb", bytes)
-      vanish = dir
-      setFsHook(vanishHook)
-      let news = opened(dir, link, config)
-      setFsHook(nil)
-      vanish = ""
-      doAssert dirExists(dir & ".away"), "the hook did not move the folder"
-      doAssert news.fetch == ftFailed and "not there" in news.fetchWhy,
-        $news.fetch & news.fetchWhy
-      doAssert not dirExists(config), "a folder was made for a project folder that is gone"
+    when not defined(windows): # (a folder holding an open lock is not renamed there)
+      block missingFolder:
+        # the folder goes once the open holds its lock (the hook moves it when the open lists it)
+        fresh("p10", "55555555555555555555555555555555")
+        writeFile(dir / "records.vsdb", bytes)
+        vanish = dir
+        setFsHook(vanishHook)
+        let news = opened(dir, link, config)
+        setFsHook(nil)
+        vanish = ""
+        doAssert dirExists(dir & ".away"), "the hook did not move the folder"
+        doAssert news.fetch == ftFailed and "not there" in news.fetchWhy,
+          $news.fetch & news.fetchWhy
+        doAssert not dirExists(config), "a folder was made for a project folder that is gone"
 
     block temporaries:
       let id = "66666666666666666666666666666666"
@@ -245,12 +253,19 @@ proc fetchTests(root: string) =
       writeFile(dir / "records.vsdb", bytes)
       let stale = @["records.vsdb.123.tmp", "records.vsdb.456.2.tmp"]
       let keep = @["records.vsdb.tmp", "records.vsdb.abc.tmp", "records.vsdb.123.tmp.bak",
-        "records.vsdb.1.2.3.tmp", "records.vsdb.12.10.tmp", "notes.tmp", "project.nif.9.tmp"]
+        "records.vsdb.1.2.3.tmp", "records.vsdb.12.10.tmp", "records.vsdb.12.0.tmp", "notes.tmp", "project.nif.9.tmp"]
       for f in stale & keep: writeFile(dir / f, "x")
       createDir(dir / "records.vsdb.77.tmp")
       writeFile(dir / "records.vsdb.77.tmp" / "inner.tmp", "x")
       writeFile(dir / "target.dat", "x")
-      createSymlink(dir / "target.dat", dir / "records.vsdb.88.tmp")
+      var posixKeep: seq[string] = @[]
+      when not defined(windows):
+        createSymlink(dir / "target.dat", dir / "records.vsdb.88.tmp")
+        doAssert mkfifo(cstring(dir / "records.vsdb.55.tmp"), 0o600) == 0, "no pipe made"
+        writeFile(dir / "field.sgy", "seismic")
+        createHardlink(dir / "field.sgy", dir / "records.vsdb.66.tmp")
+        posixKeep = @["records.vsdb.88.tmp", "records.vsdb.55.tmp", "records.vsdb.66.tmp",
+          "field.sgy"]
       let before = tree(dir)
       # a project another program holds: read and left alone, the copy still fetched
       var other = fs.lockFile(dir / LockName, initDuration())
@@ -260,13 +275,17 @@ proc fetchTests(root: string) =
       doAssert held.fetch == ftFetched, $held.fetch & held.fetchWhy
       doAssert held.tempsRemoved.len == 0 and tree(dir) == before,
         "removed with the lock another program's"
+      # no disk thread given: its flush is what orders the removal, so nothing is removed
+      let bare = opened(dir, link, config, writes = false)
+      doAssert bare.tempsRemoved.len == 0 and tree(dir) == before,
+        "removed with no disk thread given"
       # ours
       let mine = opened(dir, link, config)
       doAssert mine.tempsRemoved.sorted == stale, $mine.tempsRemoved
       let left = tree(dir).mapIt(it.split(':')[0])
       for f in stale: doAssert f notin left, f
-      for f in keep & @["records.vsdb.77.tmp", "records.vsdb.88.tmp", "target.dat",
-          "records.vsdb", "records.vsdb.77.tmp/inner.tmp"]:
+      for f in keep & posixKeep & @["records.vsdb.77.tmp", "target.dat", "records.vsdb",
+          "records.vsdb.77.tmp/inner.tmp"]:
         doAssert f in left, "a file that is not a temporary copy was removed: " & f
       doAssert readFile(dir / "records.vsdb") == bytes
       # a project of a later version is read only: nothing removed even with the lock
@@ -298,6 +317,20 @@ proc fetchTests(root: string) =
       doAssert many.otherKeys.len == MaxOtherKeys, "listed " & $many.otherKeys.len
       doAssert key notin many.otherKeys
 
+    block fenceNotAnswered:
+      # the records thread has stopped: it cannot confirm that what was handed it is done
+      var gone = newStoreThread(box.poster)
+      let dead = gone.link
+      gone.stop()
+      fresh("p11", "abababababababababababababababab")
+      writeFile(dir / "records.vsdb", bytes)
+      let before = tree(dir)
+      let news = opened(dir, dead, config)
+      doAssert news.fetch == ftFailed and "records thread" in news.fetchWhy,
+        $news.fetch & news.fetchWhy
+      doAssert news.fetchPath == "" and not dirExists(config), "something was made unfenced"
+      doAssert tree(dir) == before
+
     block withoutLink:
       fresh("p9", "99999999999999999999999999999999")
       writeFile(dir / "records.vsdb", bytes)
@@ -310,6 +343,8 @@ proc fetchTests(root: string) =
   finally:
     setFsHook(nil)
     th.stop()
+    disk.stop()
+    removeDir(root)
 
 proc main*() =
 
