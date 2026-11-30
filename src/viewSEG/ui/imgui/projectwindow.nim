@@ -253,7 +253,7 @@ proc drawMoves(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
   ## The station moves: one row each with Remove, or how to make one.
   igSeparatorText("Station moves")
   marks.mark("project.moves")
-  let moves = st.project.doc.stationMoves
+  let moves = st.stationMoves
   if moves.len == 0:
     t.dim("No receiver station is moved. Right-click a trace in the Seismic window and choose " &
       "a move under Map.")

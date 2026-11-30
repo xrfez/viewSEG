@@ -29,7 +29,7 @@ proc tip(text: string) =
 proc drawRules*(ui: var RulesUi; title: string; st: AppState;
     marks: var Marks): seq[Command] =
   ## The window titled `title`. A Remove is a command.
-  let rules = st.project.doc.traceRules
+  let rules = st.traceRules
   let built = (st.rulesRevision, rules.len, ui.descending, ui.sortBy)
   if built != ui.built:
     ui.built = built

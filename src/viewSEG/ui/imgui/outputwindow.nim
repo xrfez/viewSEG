@@ -609,7 +609,7 @@ proc projectJoin(st: AppState): BatchProject =
   ## The project's survey join and station moves, for the files the batch
   ## opens itself (an open file holds them in its keys already).
   if not st.inProject: return
-  result.moves = st.project.doc.stationMoves
+  result.moves = st.stationMoves
   result.survey = st.projectSurvey
   if not result.survey.isNil:
     result.options = st.project.doc.options
@@ -655,7 +655,7 @@ proc submitRun(ui: var OutputUi; st: AppState) =
       revisionChoices(ui.format, ui.sourceKinds)), applyReversals: ui.reversals,
     applyShifts: ui.shifts, dropKilled: ui.dropKilled, applyOwnFilters: ui.ownFilters,
     applyProcessing: ui.processingOn, writeSessionPositions: not ui.keepOwn,
-    rules: st.project.doc.traceRules)
+    rules: st.traceRules)
   if st.inProject and ui.format == ofSegy:
     opts.headerText = chosenText(st.project.doc.outputTexts, st.project.doc.outputText)
     opts.headerBinary = chosenBinary(st.project.doc.outputBinaries, st.project.doc.outputBinary)
@@ -996,7 +996,7 @@ proc drawOptions(ui: var OutputUi; st: AppState; t: Theme; marks: var Marks) =
     igPopTextWrapPos()
     igPopStyleColor(1)
     marks.mark("output.processing.says " & said)
-  let ruled = rulesSentence(st.project.doc.traceRules, ui.dropKilled, ui.reversals,
+  let ruled = rulesSentence(st.traceRules, ui.dropKilled, ui.reversals,
     ui.ownFilters, exclusionsWritten(ui.processingOn, plot))
   if ruled.len > 0:
     igPushTextWrapPos(0)
@@ -1284,7 +1284,7 @@ proc vendorPreview(ui: var OutputUi; st: AppState): bool =
     ui.vendor.started st.jobs.submit(vendorPreviewSpec(extractFilename(path), path),
       vendorPreviewWork(st.sessions[i].filePtr, st.sessions[i].signature, st.editsAt(path),
       ui.dropKilled, fields, currentVendors(), key, ui.vendor.sink,
-      st.project.doc.traceRules))
+      st.traceRules))
     return false
 
 proc drawEditor(ui: var OutputUi; st: AppState; marks: var Marks; outp: var OutputOutput) =

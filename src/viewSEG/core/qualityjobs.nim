@@ -873,7 +873,7 @@ proc qualityJoin*(st: AppState): JoinedSurvey =
   if kept of JoinedSurvey and JoinedSurvey(kept).key == key: return JoinedSurvey(kept)
   var (relations, stations) = surveyStations(st.survey)
   result = newJoinedSurvey(relations, move stations, st.joinOptions,
-    st.project.doc.stationMoves, key)
+    st.stationMoves, key)
   st.keepJoin(result)
 
 proc relationsKey(st: AppState; domain: RelationDomain): string =
@@ -900,4 +900,4 @@ proc qualityInputsKey*(st: AppState): string =
   ## one now is stale.
   $st.settings.noise & "|" & $st.settings.join.traceMatch & "|x " &
     st.relationsKey(rdSource) & "|o " & st.relationsKey(rdReceiver) & "|" & st.qualityJoinKey &
-    killRulesId(st.project.doc.traceRules) # (a rule that kills leaves traces out)
+    killRulesId(st.traceRules) # (a rule that kills leaves traces out)

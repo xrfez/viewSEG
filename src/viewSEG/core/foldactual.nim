@@ -401,9 +401,9 @@ proc actualInputs*(st: AppState): ref ActualInputs =
   ## moves. The key names them all; the survey is named by the fold's own key.
   result = new ActualInputs
   result.cacheDir = st.indexCache
-  result.moves = st.project.doc.stationMoves
+  result.moves = st.stationMoves
   result.options = st.joinOptions
-  result.rules = st.project.doc.traceRules
+  result.rules = st.traceRules
   let rulesId = killRulesId(result.rules)
   result.otherSurvey = st.otherSurvey
   var key = "files:" & $st.fileList.recursive & ";"

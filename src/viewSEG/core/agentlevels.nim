@@ -30,3 +30,19 @@ func parseAgentLevel*(word: string): Option[AgentLevel] =
   ## The level `word` names; `none` when it names none of them.
   for level in AgentLevel:
     if word == AgentLevelNames[level]: return some(level)
+
+type
+  KeepNeed* = enum
+    ## What copying a value into a save would be. A change is never copied
+    ## for an agent. A keep needs keep. A write needs write.
+    knChange
+    knKeep
+    knWrite
+
+func admitsKept*(level: AgentLevel; need: KeepNeed): bool =
+  ## Whether an agent at `level` may copy a value of `need` into what a save
+  ## writes. A window is not asked: the level does not constrain it.
+  case need
+  of knChange: false
+  of knKeep: level >= alKeep
+  of knWrite: level >= alWrite

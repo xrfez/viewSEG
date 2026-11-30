@@ -444,6 +444,7 @@ proc runCommand*(state: var AppState; fe: Frontend; arguments: string;
     if e.source == "commands" and e.severity >= sevWarning: ignored = true
   var done = %*{"command": $kind, "ignored": ignored, "messages": said}
   if kind == ckCorrelate: done["sentence"] = %correlateSentence(state)
+  if state.takeNotKept: done["kept"] = %false
   textResult($done, isError = ignored)
 
 # --------------------------------------------------------------- state --
@@ -1156,7 +1157,7 @@ proc projectJson(state: AppState; limit: int): JsonNode =
       earlier.add %*{"key": c.doc, "kept": keptWords(c.edits), "traces": c.traces,
         "opened": $c.opened, "unconfirmed": c.unconfirmed}
   var kept = newJArray() # the trace rules, as the Trace rules window lists them
-  for r in p.doc.traceRules:
+  for r in state.traceRules:
     kept.add %*{"line": r.station.line, "point": r.station.point, "index": int(r.station.index),
       "station": stationWords(r.station), "component": r.component, "kind": $r.kind,
       "on": r.on, "always": r.always, "from": (if r.always: newJNull() else: %r.fromTime),

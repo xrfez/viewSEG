@@ -1411,6 +1411,12 @@ type
     warned: bool ## a failure was seen since the last success: the recovery is said
     name: string ## the document in words, as the last save named it
 
+  Overlay[T] = object
+    ## A value in effect beside the document. When `on`, reads use `value`;
+    ## a save still writes the document.
+    on: bool
+    value: T
+
   AppState* = object
     ## Everything the views show. Move-only.
     log: MessageLog
@@ -1795,6 +1801,16 @@ type
     agentLevel*: AgentLevel = alKeep
       ## the level agent control runs at now. A save writes `kept.agent.level`,
       ## not this, unless a window set both
+    moveOverlay: Overlay[StationMoves]
+      ## station moves in effect when `on`; the document's otherwise
+    ruleOverlay: Overlay[TraceRules]
+      ## trace rules in effect when `on`; the document's otherwise
+    subfolderOverlay: Overlay[bool]
+      ## the subfolders choice in effect when `on` and a project is open
+    deleteBy: Table[string, CommandOrigin]
+      ## who asked to delete each reference, until the job reports
+    notKept: bool
+      ## the command just applied was a keep or a write not copied into a save
     nextFile, nextPanel, nextBase: int
     tiles: seq[seq[Tile]] ## per panel, as `panels`: the newest last
     nextTile: uint64
@@ -2010,10 +2026,32 @@ proc keepSettingsIn*(state: var AppState; dir: string; loaded: LoadedSettings) =
   state.changedAt = getMonoTime()
   discard state.diskIo
 
+func shownTraces(state: AppState; panelIndex: int): (int, Slice[int])
+proc resample(state: var AppState; k: int; relevel = false; readAhead = true)
+proc queueOpenMoves(state: var AppState)
+func stationMoves*(state: AppState): StationMoves
+func traceRules*(state: AppState): TraceRules
+
+proc dropHeld(state: var AppState; follow = true) =
+  ## Drops every session overlay. With `follow`, open files take the document
+  ## again. A quit passes false: it must not start a job.
+  let moves = state.moveOverlay.on
+  let rules = state.ruleOverlay.on
+  state.moveOverlay.on = false
+  state.ruleOverlay.on = false
+  state.subfolderOverlay.on = false
+  if not follow: return
+  if rules:
+    inc state.rulesRevision
+    for j in 0 ..< state.panels.len:
+      if state.shownTraces(j)[0] >= 0: state.resample(j, relevel = true)
+  if moves: state.queueOpenMoves()
+
 proc useLiveAgentLevel*(state: var AppState; level: AgentLevel) =
   ## The level for this run, from the command line. What a save writes is
-  ## left as it is.
+  ## left as it is. Below change, a session overlay is dropped.
   assertUiThread()
+  if level < alChange: state.dropHeld()
   state.agentLevel = level
 
 proc saveNamed(state: var AppState; name, imgui: string) =
@@ -2690,6 +2728,7 @@ proc shutdown*(state: var AppState; wait = QuitWait; diskLimit = DiskQuitLimit;
   ## given, is called about every 16 ms while the disk thread is waited for
   ## (the frontend draws). Destroying the state does this too.
   assertUiThread()
+  state.dropHeld(follow = false)
   state.analysisReader.askStop()
   state.spectrumReader.askStop()
   state.inspector.askStop()
@@ -3400,7 +3439,7 @@ func geometryAskOf(state: AppState; i: int; filters: set[MapFilter];
     survey: (if stations.isNil: nil else: addr stations[]),
     projectSurvey: joined < 0 and not stations.isNil,
     tolerance: positionTolerance(state.settings.map.positionTolerance, unit), own: position)
-  if position: result.moves = state.project.doc.stationMoves
+  if position: result.moves = state.stationMoves
 
 func ownHeadersAt(state: AppState; session: SessionId; traces: Slice[int]): int =
   ## Where the own header positions of record `traces` of open file `session` are kept in
@@ -3633,6 +3672,24 @@ func settings*(state: AppState): lent Settings {.inline.} =
   ## The settings in effect (`core/settings`): the user's, with what agents
   ## changed this session.
   state.settings
+
+func stationMoves*(state: AppState): StationMoves =
+  ## The station moves in effect: the session overlay when one is set, else
+  ## the document. A copy: a conditional `lent` would borrow a temporary.
+  if state.moveOverlay.on: state.moveOverlay.value
+  else: state.project.doc.stationMoves
+
+func traceRules*(state: AppState): TraceRules =
+  ## The trace rules in effect: the session overlay when one is set, else
+  ## the document. A copy: a conditional `lent` would borrow a temporary.
+  if state.ruleOverlay.on: state.ruleOverlay.value
+  else: state.project.doc.traceRules
+
+proc takeNotKept*(state: var AppState): bool =
+  ## Whether the command just applied was a keep or a write that was not
+  ## copied into what a save writes. Clears the mark.
+  result = state.notKept
+  state.notKept = false
 
 func keptSettings*(state: AppState): lent Settings {.inline.} =
   ## The settings as the user left them by hand: what is saved, and what
@@ -3880,10 +3937,10 @@ proc utcWords*(t: float64): string {.raises: [].} =
 func ruleEditsOf*(state: AppState; i, t: int): set[TraceEdit] =
   ## The edits a project rule holds for trace `t` of `sessions[i]` (none for an auxiliary
   ## trace, a file that is not open, or no rules).
-  if state.project.doc.traceRules.len == 0 or i < 0: return
+  if state.traceRules.len == 0 or i < 0: return
   let f = state.sessions[i].filePtr
   if f == nil or not f[].hasKeys or t notin 0 ..< f[].len or not isSeismic(f[].index, t): return
-  let m = state.project.doc.traceRules.markOf(f[].index.keys[t]) # (the index's keys, in memory)
+  let m = state.traceRules.markOf(f[].index.keys[t]) # (the index's keys, in memory)
   if rkReversed in m.kinds: result.incl teReversed
   if rkKilled in m.kinds: result.incl teKilled
   if rkExcluded in m.kinds: result.incl teExcluded
@@ -3939,10 +3996,10 @@ proc shownOwnAt*(state: AppState; path: string; trace: int):
   ## the trace's own filter instead of the plot's). The file's own when no rule edits the
   ## trace or the file is not open.
   result = state.ownAt(path, trace)
-  if state.project.doc.traceRules.len == 0 or trace < 0: return
+  if state.traceRules.len == 0 or trace < 0: return
   for s in state.sessions:
     if s.path == path and s.filePtr != nil:
-      let eff = state.project.doc.traceRules.effectiveEdits(s.filePtr[], state.editsAt(path),
+      let eff = state.traceRules.effectiveEdits(s.filePtr[], state.editsAt(path),
         trace .. trace)
       if eff.ruled.len > 0:
         result = (false, OwnFilter())
@@ -4058,7 +4115,7 @@ proc keepEffectiveOf(state: var AppState; k, i: int; traces: Slice[int]) =
     return
   let s = state.sessions[i]
   state.effective[id] = EffectiveCache(valid: true, key: key,
-    data: state.project.doc.traceRules.effectiveEdits(s.filePtr[], state.editsAt(s.path), traces))
+    data: state.traceRules.effectiveEdits(s.filePtr[], state.editsAt(s.path), traces))
 
 proc effectiveFor(state: var AppState; k, i: int; traces: Slice[int]): EffectiveEdits =
   ## A copy of the effective edits of that gather (`keepEffectiveOf`), for a read's request.
@@ -4089,7 +4146,7 @@ proc keepEffective(state: var AppState) =
   ## not on hand yet, so the header strip and the marks' menu say a rule's edit on the first
   ## frame, not after the first read has been asked for. Without rules nothing is kept (a
   ## panel is never taken away, so there is at most one entry a panel).
-  if state.project.doc.traceRules.len == 0:
+  if state.traceRules.len == 0:
     if state.effective.len > 0: state.effective.clear()
     return
   for k in 0 ..< state.panels.len:
@@ -4184,7 +4241,6 @@ func plural(n: int; word: string): string =
 
 proc enqueueMoves(state: var AppState; id: SessionId)
 proc dropMoveBases(state: var AppState; id: SessionId)
-proc queueOpenMoves(state: var AppState)
 
 func surveyMatchable(state: AppState): bool =
   ## Whether a file can still be matched to the project's survey. Station
@@ -4279,6 +4335,25 @@ proc keepSettings(state: var AppState; s: sink Settings) =
     inc state.keptRev
     state.changedAt = getMonoTime()
 
+func stores(origin: CommandOrigin; need: KeepNeed; level: AgentLevel): bool {.inline.} =
+  ## Whether a command from `origin` writes what a save keeps, at `level`.
+  ## A window always does. An agent does only when `admitsKept` says so, so a
+  ## change never is, and a keep is only from keep up. The level does not
+  ## constrain the window.
+  origin == coWindow or admitsKept(level, need)
+
+template commitKept(state: var AppState; origin: CommandOrigin; need: KeepNeed;
+    effect, saved: untyped) =
+  ## Edits what is in effect (`effect`). Edits what a save writes (`saved`)
+  ## only when `stores`. A keep or a write an agent may not store is marked,
+  ## so the command's result can say it was not kept. A picture kept later
+  ## uses the same two blocks.
+  effect
+  if stores(origin, need, state.agentLevel):
+    saved
+  elif origin != coWindow and need != knChange:
+    state.notKept = true
+
 template change(state: var AppState; by: CommandOrigin; s, edit: untyped) =
   ## Changes the settings by `edit`, made on `s`: those in effect, and,
   ## when `keeps(by)`, those kept for the next run the same way. Every
@@ -4323,13 +4398,13 @@ func killedInTraces(state: AppState; i: int; traces: Slice[int]): seq[int] =
   ## out asks.
   let s = state.sessions[i]
   if s.filePtr == nil: state.editsAt(s.path).listIn(teKilled, traces)
-  else: state.project.doc.traceRules.killedIn(s.filePtr[], state.editsAt(s.path), traces)
+  else: state.traceRules.killedIn(s.filePtr[], state.editsAt(s.path), traces)
 
 func shownKilled(state: AppState; k, i: int; traces: Slice[int]): seq[int] =
   ## `killedInTraces` of `traces` of `sessions[i]`, taken from the effective edits `panels[k]`
   ## keeps when it shows that gather and they are on hand (no walk of the keys every frame);
   ## else, or with no panel (`k` -1), made.
-  if k >= 0 and state.project.doc.traceRules.len > 0 and state.shownTraces(k) == (i, traces) and
+  if k >= 0 and state.traceRules.len > 0 and state.shownTraces(k) == (i, traces) and
       state.effectiveOnHand(k):
     return state.cachedEffective(k).killed
   state.killedInTraces(i, traces)
@@ -4338,13 +4413,13 @@ func traceKilled(state: AppState; i, t: int): bool =
   ## Whether trace `t` of `sessions[i]` is killed by the file's own edit or by a rule.
   let s = state.sessions[i]
   state.editsAt(s.path).has(teKilled, t) or
-    (s.filePtr != nil and state.project.doc.traceRules.ruleHolds(s.filePtr[], t, rkKilled))
+    (s.filePtr != nil and state.traceRules.ruleHolds(s.filePtr[], t, rkKilled))
 
 func reversedOwnOrRule*(state: AppState; s: Session; t: int): bool =
   ## Whether trace `t` of `s` is reversed by the file's own edit or by a project rule (not
   ## counting reverse-all): the pilot's own reversal a correlation applies.
   state.editsAt(s.path).has(teReversed, t) or
-    (s.filePtr != nil and state.project.doc.traceRules.ruleHolds(s.filePtr[], t, rkReversed))
+    (s.filePtr != nil and state.traceRules.ruleHolds(s.filePtr[], t, rkReversed))
 
 func traceReversed(state: AppState; s: Session; t: int): bool =
   ## Whether trace `t` of `s` is reversed as the plot shows it: `reversedOwnOrRule`
@@ -4721,7 +4796,7 @@ proc requestView(state: var AppState; k: int; readAhead = true) =
     shifts = e.shiftsIn(traces)
   let ownHz = (i >= 0 and state.keyOf(state.sessions[i].path) in state.edits and
     state.edits[state.keyOf(state.sessions[i].path)].ownNeedsWhole(traces)) or
-    state.project.doc.traceRules.anyFilter # (whole traces whatever a rule reaches)
+    state.traceRules.anyFilter # (whole traces whatever a rule reaches)
   let shiftExtra = if i < 0 or state.keyOf(state.sessions[i].path) notin state.edits: 0
                    else: state.edits[state.keyOf(state.sessions[i].path)].shiftMargin(
                      traces, p.layout.dtMs)
@@ -4771,7 +4846,7 @@ proc requestView(state: var AppState; k: int; readAhead = true) =
   # its first tile stands in meanwhile. The reader keeps those samples.
   let first = p.basis.isEmpty
   if first: p.basis = if req.wholeRecord(p.layout): req else: p.recordRequest(margin)
-  if i >= 0 and state.project.doc.traceRules.len > 0 and state.sessions[i].filePtr != nil:
+  if i >= 0 and state.traceRules.len > 0 and state.sessions[i].filePtr != nil:
     # the file's own edits with the project's rules (`tracerules`), made once for the gather
     let ruled = state.effectiveFor(k, i, traces)
     (reversed, killed, excluded, own) = (ruled.reversed, ruled.killed, ruled.excluded, ruled.own)
@@ -5359,7 +5434,7 @@ proc followInspect(state: var AppState) =
         let local = t - s.base
         let listed =
           if s.filePtr != nil:
-            state.project.doc.traceRules.effectiveEdits(s.filePtr[], e, local .. local).own
+            state.traceRules.effectiveEdits(s.filePtr[], e, local .. local).own
           else: e.plotFiltersIn(local .. local)
         want.hasOwn.add listed.len > 0
         want.own.add(if listed.len > 0: listed[0].filter else: OwnFilter())
@@ -5588,7 +5663,7 @@ proc effectiveOfTraces(state: AppState; i: int; traces: openArray[int]): Effecti
   if s.filePtr == nil:
     return EffectiveEdits(reversed: state.editsAt(s.path).listIn(teReversed, span),
       own: state.editsAt(s.path).plotFiltersIn(span))
-  state.project.doc.traceRules.effectiveEdits(s.filePtr[], state.editsAt(s.path), span)
+  state.traceRules.effectiveEdits(s.filePtr[], state.editsAt(s.path), span)
 
 proc reversedOf(state: AppState; i: int; traces: openArray[int]): seq[int] =
   ## Those of `traces` effectively reversed (the file's own reversal or a project rule's,
@@ -6224,15 +6299,18 @@ proc editsChanged(state: var AppState; path: string; step = EditStep(kind: skCha
         state.resample(j, relevel = relevel)
   if any or step.auxOn.len > 0 or step.auxOff.len > 0: state.askCorrelateAgain(path)
 
-proc setTraceRules*(state: var AppState; rules: TraceRules) =
-  ## Replaces the project's trace rules and has every panel read its record again. A
-  ## project with a folder records the change; without one, or read-only, the list is kept
-  ## for this run (the command says which, in one line). Never reads a file on this thread.
+proc setTraceRules*(state: var AppState; rules: TraceRules; origin: CommandOrigin) =
+  ## Replaces the trace rules in effect and has every panel read its record again.
+  ## What a save writes changes only when `stores`. Never reads a file on this thread.
   assertUiThread()
-  state.project.doc.traceRules = rules
+  state.commitKept(origin, knKeep):
+    state.ruleOverlay = Overlay[TraceRules](on: true, value: rules)
+  do:
+    state.project.doc.traceRules = rules
+    state.ruleOverlay.on = false
+    if state.project.dir.len > 0 and not state.project.readOnly: state.projectChanged()
   inc state.rulesRevision
   inc state.project.revision
-  if state.project.dir.len > 0 and not state.project.readOnly: state.projectChanged()
   for j in 0 ..< state.panels.len:
     if state.shownTraces(j)[0] >= 0: state.resample(j, relevel = true)
 
@@ -8094,7 +8172,7 @@ proc planReferenceOf(state: AppState; i: int): RefPlan =
     let rule = entry.pilotRuleOf
     let edits = state.editsAt(s.path)
     let picked = s.pilotOfRecord(gather, rule, edits,
-      state.project.doc.traceRules)
+      state.traceRules)
     if picked.trace < 0:
       result.why = if picked.problem.len > 0: picked.problem else: "the record has no pilot"
       return
@@ -8320,7 +8398,7 @@ proc adopt(state: var AppState; s: sink Session; job: JobId) =
     state.followLeap()
   if state.surveyMatchable:
     state.project.queue.add id # matched to the project's survey (`followProject`)
-  elif not s.isSignature and not s.noSeismic and state.project.doc.stationMoves.len > 0:
+  elif not s.isSignature and not s.noSeismic and state.stationMoves.len > 0:
     state.enqueueMoves(id)
   if not state.sessions[^1].isSignature: # (a signature file has no place on the map)
     state.readPositions(state.sessions[^1])
@@ -8438,7 +8516,7 @@ proc startReceiverGather(state: var AppState; cmd: Command) =
       kind: cmd.gatherKind, component: cmd.gatherComponent),
     relations: (if relations.isNil: nil else: addr relations[]), stations: stations,
     options: (if state.inProject: state.project.doc.options else: state.settings.join),
-    moves: state.project.doc.stationMoves, rules: state.project.doc.traceRules,
+    moves: state.stationMoves, rules: state.traceRules,
     cacheDir: state.indexCache,
     surveyNotLoaded: state.inProject and state.project.doc.hasSurvey and
       state.project.geometry.isNil, projectUnit: state.surveyLengthUnit)
@@ -8961,7 +9039,7 @@ proc takeJoinPlan(state: var AppState; m: sink Msg) =
   # filling stations the headers lack still counts as a key change, so
   # `changes` alone would keep a join that matched nothing.
   let noTrace = j.carried and j.plan.matched == 0
-  let moves = state.project.doc.stationMoves
+  let moves = state.stationMoves
   let bases = state.moveBasesOf(j.session)
   let needMoves = moves.len > 0 or bases.len > 0
   if noTrace:
@@ -9691,6 +9769,7 @@ proc leaveProject(state: var AppState; restoreUser: bool) =
   let (job, jobDir, jobBy) = (p.job, p.jobDir, p.jobBy)
   state.project = ProjectState(job: job, jobDir: jobDir, jobBy: jobBy, surveyJob: NoJob,
     lookJob: NoJob, originalsJob: NoJob, revision: p.revision + 1)
+  state.dropHeld(follow = false)
   state.forgetSaves()
   inc state.rulesRevision # (none now)
 
@@ -10180,6 +10259,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
     userArrangement: userArrangement, userPresets: userPresets,
     userProcessing: userProcessing, userBreakModel: userBreakModel, surveyJob: NoJob,
     lookJob: NoJob, originalsJob: NoJob, job: NoJob, revision: p.revision + 1)
+  state.dropHeld()
   state.voidCrsAsks()
   state.forgetSaves()
   inc state.rulesRevision # (the project's rules are another list now)
@@ -10552,7 +10632,7 @@ proc queueOpenMoves(state: var AppState) =
   ## and the moves win after it; a file with no survey, or one whose survey
   ## failed to be restored, gets a job of its own. A file whose join is
   ## still reading is left: that join reads the list when it applies.
-  let moves = state.project.doc.stationMoves
+  let moves = state.stationMoves
   let matchable = state.surveyMatchable
   for s in state.sessions:
     if s.isSignature or s.noSeismic or s.gathered: continue # (a gather is no file)
@@ -10569,17 +10649,20 @@ proc queueOpenMoves(state: var AppState) =
     else:
       state.enqueueMoves(s.id)
 
-proc setStationMoves*(state: var AppState; moves: StationMoves) =
-  ## Replaces the project's station moves and has every open file take them.
-  ## A project with a folder records the change; without one the list is kept
-  ## for this run. Never reads a file on this thread.
+proc setStationMoves*(state: var AppState; moves: StationMoves; origin: CommandOrigin) =
+  ## Replaces the station moves in effect and has every open file take them.
+  ## What a save writes changes only when `stores`. Never reads a file on this thread.
   assertUiThread()
-  state.project.doc.stationMoves = moves
+  state.commitKept(origin, knKeep):
+    state.moveOverlay = Overlay[StationMoves](on: true, value: moves)
+  do:
+    state.project.doc.stationMoves = moves
+    state.moveOverlay.on = false
+    if state.project.dir.len > 0 and not state.project.readOnly: state.projectChanged()
+    elif state.project.dir.len > 0:
+      state.log.add(sevWarning, "project", "The project is read-only: the station moves are for " &
+        "this run only.")
   inc state.project.revision
-  if state.project.dir.len > 0 and not state.project.readOnly: state.projectChanged()
-  elif state.project.dir.len > 0:
-    state.log.add(sevWarning, "project", "The project is read-only: the station moves are for " &
-      "this run only.")
   state.queueOpenMoves()
 
 proc noteScales(state: var AppState) =
@@ -10645,7 +10728,7 @@ proc followMoves(state: var AppState) =
     if state.surveyMatchable:
       if id notin state.project.queue: state.project.queue.add id
       continue
-    let moves = state.project.doc.stationMoves
+    let moves = state.stationMoves
     let bases = state.moveBasesOf(id)
     if moves.len == 0 and bases.len == 0: continue
     state.pauseMoveReaders(s.path)
@@ -11705,8 +11788,8 @@ func filterHits*(state: AppState): array[MapFilter, FilterHits] =
         var have: seq[int] = @[]
         if state.keyOf(s.path) in state.edits:
           have = state.edits[state.keyOf(s.path)].listIn(edit, traces)
-        if state.project.doc.traceRules.len > 0 and s.filePtr != nil: # (the rules' too)
-          have = sortedUnion(have, state.project.doc.traceRules.ruleTraces(s.filePtr[], traces,
+        if state.traceRules.len > 0 and s.filePtr != nil: # (the rules' too)
+          have = sortedUnion(have, state.traceRules.ruleTraces(s.filePtr[], traces,
             if edit == teKilled: rkKilled else: rkReversed))
         for t in have: result[f].traces.add s.base + t
         result[f].count = result[f].traces.len
@@ -12735,8 +12818,10 @@ proc showListedShot(state: var AppState; cmd: Command): bool =
 
 func includesSubfolders*(state: AppState): bool =
   ## Whether the file list lists the subfolders' files too: the open project's
-  ## choice, else the settings'.
-  if state.project.dir.len > 0: state.project.doc.includeSubfolders
+  ## choice (the session overlay when one is set), else the settings'.
+  if state.project.dir.len > 0:
+    if state.subfolderOverlay.on: state.subfolderOverlay.value
+    else: state.project.doc.includeSubfolders
   else: state.settings.files.subfolders
 
 proc startListing(state: var AppState; paths: seq[string]; title, folder: string;
@@ -13475,6 +13560,7 @@ proc apply*(state: var AppState; cmd: Command) =
   ## Carries out `cmd`. Anything slow it starts runs as a job; `drainInbox`
   ## takes in the result.
   assertUiThread()
+  state.notKept = false
   state.applyCommand(cmd)
   state.map.followed(state.survey) # a layer went (a file closed, a survey file unloaded)
   state.relink()
@@ -13787,12 +13873,12 @@ proc traceRuleWords*(state: AppState; id: int): seq[string] =
   ## file is not open or the trace is auxiliary. For the status bar and the Headers window,
   ## beside what the file's own edits say.
   let i = state.findTrace(id)
-  if i < 0 or state.project.doc.traceRules.len == 0: return
+  if i < 0 or state.traceRules.len == 0: return
   let s = state.sessions[i]
   let t = id - s.base
   if s.filePtr != nil and s.filePtr[].hasKeys and t in 0 ..< s.filePtr[].len and
       isSeismic(s.filePtr[].index, t):
-    result = state.project.doc.traceRules.ruleWords(s.filePtr[].index.keys[t], utcWords)
+    result = state.traceRules.ruleWords(s.filePtr[].index.keys[t], utcWords)
 
 proc ownPositionState*(state: AppState; trace: int): tuple[kind: OwnPositionKind; why: string] =
   ## What is known of the receiver position the header of survey-wide trace `trace` gives,
@@ -13887,7 +13973,7 @@ func movesAppliedTo*(state: AppState; key: StationKey): seq[StationMove] =
   ## as `movedPosition` takes them; not a move that serves another index.
   for indexTry in stationIndexTries(key.index):
     let at = stationKey(key.line, key.point, indexTry)
-    for m in state.project.doc.stationMoves:
+    for m in state.stationMoves:
       if m.station == at: result.add m
     if result.len > 0: return
 
@@ -13985,7 +14071,7 @@ proc stationMove(state: var AppState; cmd: Command) =
       return
   let key = stationKey(cmd.moveLine, cmd.movePoint, int16(cmd.moveIndex))
   let whenFrom = if cmd.moveHasFrom: some(cmd.moveFrom) else: none(float64)
-  var moves = state.project.doc.stationMoves
+  var moves = state.stationMoves
   let station = "receiver " & stationWords(key)
   let fromWords = if cmd.moveHasFrom: " from " & utcWords(cmd.moveFrom) & " on" else: ""
   if cmd.moveForget:
@@ -13999,16 +14085,18 @@ proc stationMove(state: var AppState; cmd: Command) =
     moves.add StationMove(station: key, fromTime: whenFrom, x: cmd.moveX, y: cmd.moveY,
       elev: (if cmd.moveHasElev: some(cmd.moveElev) else: none(float64)),
       note: cleanNote(cmd.moveNote))
-    if state.project.doc.breaksDocument(moves, state.project.doc.traceRules):
+    if state.project.doc.breaksDocument(moves, state.traceRules):
       state.ignore(cmd, "The project is too large to hold more station moves: remove some first.")
       return
+  let stored = stores(cmd.origin, knKeep, state.agentLevel)
   let keptIn =
-    if not state.inProject: "for this run only (no project is open)"
+    if not stored: "for this run only"
+    elif not state.inProject: "for this run only (no project is open)"
     elif state.project.readOnly: "for this run only (the project is read-only)"
     else: "in the project"
   let dated = not cmd.moveForget and not cmd.moveHasFrom and
     moves.anyIt(it.station == key and it.fromTime.isSome)
-  state.setStationMoves(moves)
+  state.setStationMoves(moves, cmd.origin)
   if cmd.moveForget:
     state.log.add(sevInfo, "project", "The move of " & station & fromWords & " is removed " &
       keptIn & ": its position comes from the survey or the headers again.")
@@ -14050,13 +14138,15 @@ proc traceRuleCommand(state: var AppState; cmd: Command) =
       state.ignore(cmd, KeptTimeWords)
       return
   let key = stationKey(cmd.ruleLine, cmd.rulePoint, int16(cmd.ruleIndex))
-  var rules = state.project.doc.traceRules
+  var rules = state.traceRules
   let who = "component " & $cmd.ruleComponent & " of receiver " & stationWords(key)
   let fromWords =
     if cmd.ruleAlways: " in all records"
     else: " from " & utcWords(cmd.ruleFrom) & " on"
+  let stored = stores(cmd.origin, knKeep, state.agentLevel)
   let keptIn =
-    if not state.inProject: "for this run only (no project is open)"
+    if not stored: "for this run only"
+    elif not state.inProject: "for this run only (no project is open)"
     elif state.project.readOnly: "for this run only (the project is read-only)"
     else: "in the project"
   if cmd.ruleForget:
@@ -14072,10 +14162,10 @@ proc traceRuleCommand(state: var AppState; cmd: Command) =
       state.ignore(cmd, "at most " & $MaxTraceRules & " trace rules are kept, " &
         $MaxFilterRules & " of them with a filter")
       return
-    if state.project.doc.breaksDocument(state.project.doc.stationMoves, rules):
+    if state.project.doc.breaksDocument(state.stationMoves, rules):
       state.ignore(cmd, "The project is too large to hold more trace rules: remove some first.")
       return
-  state.setTraceRules(rules)
+  state.setTraceRules(rules, cmd.origin)
   if cmd.ruleForget:
     state.log.add(sevInfo, "project", "The " & $cmd.ruleKind & " rule of " & who & fromWords &
       " is removed " & keptIn & ".")
@@ -14314,20 +14404,28 @@ proc refsWritable(state: AppState): string =
   else: ""
 
 proc keepChoice(state: var AppState; origin: CommandOrigin; id: string) =
-  ## The plots use reference `id` ("" : none). Kept in the
-  ## project when one is open, else in the settings, and only when the user
-  ## asked (`keeps`).
-  state.chosenRef = id
-  inc state.refsRev
-  if state.inProject:
-    if keeps(origin) and not state.project.readOnly:
-      state.project.doc.referenceId = id
-      state.projectChanged()
-    elif keeps(origin) and state.project.readOnly:
-      state.log.add(sevWarning, "references", "The project is read-only: this choice is " &
-        "for this run only.")
-  else:
-    state.change(origin, s): s.referenceId = id
+  ## The plots use reference `id` ("" : none). What a save writes changes
+  ## only when `stores`: a change, so only a window's choice is kept. With no
+  ## project, the settings in effect still change.
+  state.commitKept(origin, knChange):
+    state.chosenRef = id
+    inc state.refsRev
+    if not state.inProject:
+      var live = state.settings
+      live.referenceId = id
+      state.takeSettings(live)
+  do:
+    if state.inProject:
+      if not state.project.readOnly:
+        state.project.doc.referenceId = id
+        state.projectChanged()
+      else:
+        state.log.add(sevWarning, "references", "The project is read-only: this choice is " &
+          "for this run only.")
+    else:
+      var saved = state.kept
+      saved.referenceId = id
+      state.keepSettings(saved)
 
 proc shownDtMs(state: AppState): float64 =
   ## The sample interval of the file the Seismic window shows, in ms; 0 when
@@ -14380,7 +14478,7 @@ proc storeReference(state: var AppState; cmd: Command) =
     state.ignore(cmd, "the phase of a recorded trace is 0 or 180 degrees")
     return
   if edits.has(teKilled, local) or (s.filePtr != nil and
-      state.project.doc.traceRules.ruleHolds(s.filePtr[], local, rkKilled)):
+      state.traceRules.ruleHolds(s.filePtr[], local, rkKilled)):
     state.ignore(cmd, "the trace is killed")
     return
   if local in 0 ..< s.filePtr[].index.keys.len and s.filePtr[].index.keys[local].status == tsDead:
@@ -14461,7 +14559,7 @@ proc pilotPreviewAsk(state: var AppState; cmd: Command) =
   let s = state.sessions[i]
   let edits = state.editsAt(s.path)
   let (trace, record, problem) = s.pilotOfRecord(g, rule, edits,
-    state.project.doc.traceRules)
+    state.traceRules)
   let flip = trace >= 0 and state.reversedOwnOrRule(s, trace)
   let key = pilotKey(rule, s.path, record, trace, flip, "",
     if trace >= 0: pilotKeyOf(edits, trace) else: "")
@@ -14526,6 +14624,7 @@ proc deleteReference(state: var AppState; cmd: Command) =
   if cmd.refId.len == 0:
     state.ignore(cmd, "no reference was named")
     return
+  state.deleteBy[cmd.refId] = cmd.origin
   discard state.jobs.submit(JobSpec(title: "Delete a reference", lane: jlInteractive),
     deleteWork(state.refsHome, cmd.refId, state.inbox.poster))
 
@@ -14588,7 +14687,7 @@ proc refreshPilotViews(state: var AppState) =
         let s = state.sessions[si]
         let edits = state.editsAt(s.path)
         let (trace, record, problem) = s.pilotOfRecord(g, w.pilot, edits,
-          state.project.doc.traceRules)
+          state.traceRules)
         w.record = record
         w.noFile = false
         if problem.len > 0:
@@ -14621,7 +14720,7 @@ proc viewReference(state: var AppState; cmd: Command) =
     let s = state.sessions[si]
     let edits = state.editsAt(s.path)
     let (trace, record, problem) = s.pilotOfRecord(g, rule, edits,
-      state.project.doc.traceRules)
+      state.traceRules)
     w.record = record
     if problem.len > 0:
       w.note = problem
@@ -14666,21 +14765,15 @@ proc copyReference(state: var AppState; cmd: Command) =
     lane: jlInteractive), copyWork(state.mainRefsHome, state.refsHome, cmd.refId,
     state.inbox.poster))
 
-proc clearGoneChoice(state: var AppState; name: string) =
-  ## The chosen reference was deleted: the choice goes back to none. An open
-  ## correlation that is not frozen says the name and draws nothing. The log
-  ## says to choose one in References: a correlation does not use the file's
-  ## pilot. A vibrator signature does, and its note says so.
+proc clearGoneChoice(state: var AppState; name: string; by: CommandOrigin) =
+  ## The chosen reference was deleted by `by`: the choice goes back to none.
+  ## What a save writes follows `by`, not the window. An open correlation that
+  ## is not frozen says the name and draws nothing. The log says to choose one
+  ## in References: a correlation does not use the file's pilot. A vibrator
+  ## signature does, and its note says so.
   if state.chosenRef.len == 0: return
   let sentence = referenceGone(name)
-  state.chosenRef = ""
-  inc state.refsRev
-  if state.inProject:
-    if not state.project.readOnly:
-      state.project.doc.referenceId = ""
-      state.projectChanged()
-  else:
-    state.change(coWindow, s): s.referenceId = ""
+  state.keepChoice(by, "")
   state.log.add(sevInfo, "references", sentence & " " & NoReferenceChosen)
   for w in 0 ..< state.plots.len:
     if state.plots[w].view == avCorrelation and not state.plots[w].frozen:
@@ -14755,10 +14848,13 @@ proc takeReferences(state: var AppState; m: sink Msg) =
         w.gone = true
         w.name = n.name
         w.note = "The reference \"" & n.name & "\" was deleted."
+    let by = state.deleteBy.getOrDefault(n.id, coWindow)
+    state.deleteBy.del(n.id)
     if state.chosenRef == n.id:
-      state.clearGoneChoice(n.name)
+      state.clearGoneChoice(n.name, by)
       clearedChoice = true
   if n.act == raFailed or (n.act == raListed and n.failure.len > 0):
+    if n.id.len > 0: state.deleteBy.del(n.id)
     if n.failure.len > 0:
       state.log.add(sevWarning, "references", n.failure & ".")
   elif n.act == raStored:
@@ -14905,8 +15001,12 @@ proc setSubfolders(state: var AppState; cmd: Command) =
   ## the choice changed.
   if cmd.subfolders == state.includesSubfolders: return
   if state.project.dir.len > 0:
-    state.project.doc.includeSubfolders = cmd.subfolders
-    if keeps(cmd.origin) and not state.project.readOnly: state.projectChanged()
+    state.commitKept(cmd.origin, knChange):
+      state.subfolderOverlay = Overlay[bool](on: true, value: cmd.subfolders)
+    do:
+      state.project.doc.includeSubfolders = cmd.subfolders
+      state.subfolderOverlay.on = false
+      if not state.project.readOnly: state.projectChanged()
   else:
     state.change(cmd.origin, x): x.files.subfolders = cmd.subfolders
   template f: untyped = state.files
@@ -16013,6 +16113,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
     if not keeps(cmd.origin):
       state.ignore(cmd, "The user does this in the window.")
     else:
+      if cmd.agentLevel < alChange: state.dropHeld()
       state.agentLevel = cmd.agentLevel
       state.change(cmd.origin, s): s.agent.level = cmd.agentLevel
 

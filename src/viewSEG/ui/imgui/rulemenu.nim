@@ -69,7 +69,7 @@ proc drawChoices(st: AppState; keys: Option[TraceKeys]; busy: bool; kind: RuleKi
   let why = ruleRefusal(keys, busy)
   let ok = why.len == 0
   let station = if ok: stationOf(keys.get) else: StationKey()
-  let rules = st.project.doc.traceRules
+  let rules = st.traceRules
   let base = if ok: rules.alwaysOf(station, int(keys.get.component), kind)
     else: none(TraceRule)
   let allHeld = base.isSome and base.get.on
@@ -138,7 +138,7 @@ proc ruleRow*(st: AppState; under: int; keys: Option[TraceKeys]; busy: bool; kin
   ## edit. Ticked when `ticked` (the file's edit) or a rule holds the edit for this trace;
   ## its tooltip then says which rule. `own`: the trace's own filter (the filter kind).
   let ruled = if keys.isSome and busy.not:
-      st.project.doc.traceRules.markOf(keys.get)
+      st.traceRules.markOf(keys.get)
     else: RuleMark()
   let held = kind in ruled.kinds
   let row = splitMenu(label, shortcut, ticked or held, enabled)

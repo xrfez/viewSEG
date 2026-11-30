@@ -154,7 +154,7 @@ proc pilotFollowKey(state: AppState; w: int): string =
   let g = s.gatherOf(pw.traces[0] - s.base)
   if pw.params.fileReference: rule = fileReferenceRule(s, g)
   if rule.trace < 1: return "none|" & NoFileReference
-  let (rt, _, problem) = s.pilotOfRecord(g, rule, e, state.project.doc.traceRules)
+  let (rt, _, problem) = s.pilotOfRecord(g, rule, e, state.traceRules)
   if rt < 0: return "none|" & problem
   $rt & "|" & pilotKeyOf(e, rt)
 
@@ -218,7 +218,7 @@ proc chosenReferenceFor(state: var AppState; w: int; s: Session; dtMs: float64;
     if records.len > 1:
       return ("These traces come from " & $records.len &
         " records; a record's reference trace needs traces of one record.", FileReferenceName)
-    let (rt, record, problem) = s.pilotOfRecord(g, rule, edits, state.project.doc.traceRules)
+    let (rt, record, problem) = s.pilotOfRecord(g, rule, edits, state.traceRules)
     if problem.len > 0: return (problem, FileReferenceName)
     a.pilotTrace = rt
     a.pilotRule = rule
@@ -245,7 +245,7 @@ proc chosenReferenceFor(state: var AppState; w: int; s: Session; dtMs: float64;
       return ("These traces come from " & $records.len &
         " records; a record's pilot needs traces of one record.", e.name)
     let (rt, record, problem) = s.pilotOfRecord(s.gatherOf(local), rule, edits,
-      state.project.doc.traceRules)
+      state.traceRules)
     if problem.len > 0: return (problem, e.name)
     a.pilotTrace = rt
     a.pilotRule = rule
@@ -704,18 +704,26 @@ proc codeRoles*(state: AppState; w: int): VibRoles =
 proc projectChanged(state: var AppState)
 
 proc persistVibLayouts(state: var AppState; origin: CommandOrigin) =
-  ## `vibLayouts` kept in the project when one is open, else in the settings, when the
-  ## user made the change (`keeps`).
-  if state.inProject:
-    if keeps(origin) and not state.project.readOnly:
-      state.project.doc.vibRoles = state.vibLayouts
-      state.projectChanged()
-    elif keeps(origin) and state.project.readOnly:
-      state.log.add(sevWarning, "vibrator signature", "The project is read-only: the roles " &
-        "chosen are remembered for this run only.")
-  else:
-    let kept = state.vibLayouts
-    state.change(origin, st): st.vibRoles = kept
+  ## `vibLayouts` in effect, and kept in the project when one is open, else in the
+  ## settings, only when `stores` says so (a window's: a change is never kept).
+  let kept = state.vibLayouts
+  state.commitKept(origin, knChange):
+    if not state.inProject:
+      var live = state.settings
+      live.vibRoles = kept
+      state.takeSettings(live)
+  do:
+    if state.inProject:
+      if not state.project.readOnly:
+        state.project.doc.vibRoles = kept
+        state.projectChanged()
+      else:
+        state.log.add(sevWarning, "vibrator signature", "The project is read-only: the roles " &
+          "chosen are remembered for this run only.")
+    else:
+      var saved = state.kept
+      saved.vibRoles = kept
+      state.keepSettings(saved)
 
 proc rememberRoles(state: var AppState; w: int; roles: VibRoles; origin: CommandOrigin) =
   ## The roles of window `plots[w]`, chosen by hand, are remembered for the layout of its

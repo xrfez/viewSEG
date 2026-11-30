@@ -295,7 +295,7 @@ proc submitFile(ui: var QualityUi; st: AppState; key, path: string) =
     fileScan(path, st.indexCache, st.editsSnapshot, ui.file.sink, st.settings.noise,
       st.forcedKinds, relations = x.addrOf, receivers = o.addrOf,
       traceMatch = st.settings.join.traceMatch, join = QualityJoin(survey: addr joined[],
-        rules: st.project.doc.traceRules)))
+        rules: st.traceRules)))
   # the job reads them, and fills the sink, in place: the state keeps them until its work is
   # back
   for g in [x, o]: st.holdGeometry(ui.file.job, g)
@@ -315,7 +315,7 @@ proc submitFolder(ui: var QualityUi; st: AppState; key: string) =
       ui.folder.sink, ui.folder.note, st.settings.noise, st.forcedKinds,
       st.settings.quality.untold, relations = x.addrOf, receivers = o.addrOf,
       traceMatch = st.settings.join.traceMatch, join = QualityJoin(survey: addr joined[],
-        rules: st.project.doc.traceRules)))
+        rules: st.traceRules)))
   for g in [x, o]: st.holdGeometry(ui.folder.job, g)
   for pin in [RootRef(ui.folder.sink), ui.folder.note, joined]: st.holdRef(ui.folder.job, pin)
 
