@@ -468,11 +468,13 @@ proc drawRows(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: va
     ImGui_TableFlags_Hideable.cint or ImGui_TableFlags_BordersInnerV.cint or
     ImGui_TableFlags_SizingFixedFit.cint
   # one line under the table, two while it has a button (Cancel, "Include subfolders") or
-  # signature files, three while a choice hides rows (that sentence wraps)
+  # signature files, FooterFilterLines while a filter hides rows (that sentence wraps; a
+  # name cut to 20 characters needs the 4th line)
   let button = (f.scanning and f.job != NoJob) or f.subfoldersNote.len > 0
-  let hides = choiceHidesRows(f, filterWords(ui.filterText), ui.sweepFilter(st))
+  let hiding = filtersHiding(f, ui.filterText, ui.sweepFilter(st))
+  let hides = hiding.name or hiding.controller or hiding.vibrator
   var lines = if button or ui.signatures > 0: 2 else: 1
-  if hides: lines = max(lines, 3)
+  if hides: lines = max(lines, FooterFilterLines)
   let footer = igGetTextLineHeightWithSpacing() * lines.float32 + igGetStyle().ItemSpacing.y
   let tree = f.recursive # the Folder column is there while subfolders are included
                          # A signature file's columns are there while the listing holds one and the tick is on. A
@@ -685,11 +687,11 @@ proc drawRows(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: va
   igEndTable()
   marks.mark("files.table")
 
-proc footer(f: FileList; shown, signatures: int; listed: bool; words: openArray[string];
+proc footer(f: FileList; shown, signatures: int; listed: bool; nameFilter: string;
     sweep: SweepFilter; t: Theme; marks: var Marks; res: var FileListOutput) =
   ## What the list holds, or how far the listing is, under the table: how
-  ## many files are seismic and survey files, and new and being written. When a controller
-  ## or vibrator choice hides rows, the sentence names it.
+  ## many files are seismic and survey files, and new and being written. When a filter
+  ## hides rows, the sentence names each one.
   var text = ""
   var colour = t.roles[rlTextDim]
   if f.error.len > 0:
@@ -706,11 +708,12 @@ proc footer(f: FileList; shown, signatures: int; listed: bool; words: openArray[
       if e.kind.isSurvey: inc surveys
     let hidden = if listed: 0 else: signatures # (left out of the table: still in the scan)
     let seismic = f.entries.len - surveys - signatures
-    let hides = choiceHidesRows(f, words, sweep)
+    let hiding = filtersHiding(f, nameFilter, sweep)
+    let hides = hiding.name or hiding.controller or hiding.vibrator
     text = f.subfoldersNote
     if hides:
-      text = choiceShownWords(seismic, signatures, surveys, shown, listed, sweep.controller,
-        sweep.vibrator)
+      text = filtersShownWords(seismic, signatures, surveys, shown, listed, nameFilter, hiding,
+        sweep.controller, sweep.vibrator)
     elif text.len == 0: text = fileCountWords(seismic, signatures, surveys, listed)
     elif surveys == 1: text.add ", 1 survey file"
     elif surveys > 1: text.add ", " & $surveys & " survey files"
@@ -728,6 +731,7 @@ proc footer(f: FileList; shown, signatures: int; listed: bool; words: openArray[
       colour = t.roles[rlWarning]
   igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(colour))
   igTextWrapped("%s", text.cstring)
+  marks.mark("files.footer.text " & text)
   igPopStyleColor(1)
   if f.scanning and f.job != NoJob:
     if igSmallButton("Cancel##filescan"):
@@ -822,7 +826,7 @@ proc drawFileList*(ui: var FileListUi; title: string; st: AppState; t: Theme;
     ui.drawSweepFilters(st, t, marks, result.commands)
     ui.drawRows(st, f, t, marks, result)
     footer(f, ui.table.rows.len, ui.signatures, st.settings.files.listSignatureFiles,
-      filterWords(ui.filterText), ui.sweepFilter(st), t, marks, result)
+      ui.filterText, ui.sweepFilter(st), t, marks, result)
     marks.mark("files.footer")
     let wait = st.listingWait()
     if wait.kind != wkNone:

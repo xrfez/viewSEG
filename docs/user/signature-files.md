@@ -66,9 +66,10 @@ began 0.2 to 1.5 s before its trigger) lies just before its `.dat`. The Controll
 drop-downs above the table show one controller's or one vibrator's sweeps; they combine with the
 name filter. A choice kept in the layout stays in its drop-down, showing the number and All,
 even when the folder has no signature file or Signature files is off; the program does not
-clear it. When that choice hides rows, the status line names it ("12 seismic files, 0 shown:
-only controller 4711 (choose All controllers to show the rest)"). **Signature files** (a tick beside Include subfolders, on by default, kept in the
-settings) turns the signature rows away: they are left out of the table, the arrow keys and
+clear it. When a name filter, a controller or a vibrator hides rows, the status line names
+each one ("12 seismic files, 0 shown: name "shot-a", controller 4711, vibrator 3"). **Signature
+files** (a tick beside Include subfolders, on by default, kept in the settings) turns the
+signature rows away: they are left out of the table, the arrow keys and
 Follow the latest, and the status line counts them ("11 signature files not listed (Signature
 files is off)"); the folder is not scanned again. An explicit open always works.
 

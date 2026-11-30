@@ -19,14 +19,18 @@
 ## posting no command, "the click on All did not reach the book". With the drop-downs drawn
 ## only when the listing had a signature file and the tick was on, a seismic-only folder
 ## failed "the controller drop-down was not drawn" (and the same for the vibrator). With the
-## sentence leaving the filter unnamed, the words were "12 seismic files, 0 shown".
+## sentence leaving the filter unnamed, the words were "12 seismic files, 0 shown". With the
+## sentence naming only the controller and saying to choose All, a name filter that also hid
+## rows was left out: the words were "12 seismic files, 0 shown: only controller 4711 (choose
+## All controllers to show the rest)".
 ##
 ## A folder of seismic files only, with a layout holding a controller or a vibrator: the
 ## sentence names it, and that drop-down is on screen so a click on All reaches the book and
-## the rows come back. The program does not clear the choice.
+## the rows come back. The program does not clear the choice. A name filter and a controller
+## both in force are both named in the footer.
 
 import std/[json, monotimes, options, os, strutils, tables]
-import viewSEG/core/[filelist, geometry, layouts, project, state, windowbook]
+import viewSEG/core/[filelist, geometry, layouts, project, sigtypes, state, windowbook]
 import viewSEG/remote/tools
 import viewSEG/ui/imgui/app
 import viewSEG/view/filetable
@@ -298,19 +302,95 @@ proc windowBlocks(tmp: string) =
         theme: forceDark, userThemeDir: some(themes), onFrame: onFrame))
       doAssert code == 0 and failed.len == 0, failed & " (exit code " & $code & ")"
 
+func wrapLines(s: string; width: int): int =
+  ## How many lines `s` takes when wrapped on spaces at `width` characters, as the footer does.
+  var col = 0
+  result = 1
+  for w in s.split(' '):
+    if col == 0: col = w.len
+    elif col + 1 + w.len <= width: col += 1 + w.len
+    else:
+      inc result
+      col = w.len
+
 proc sentenceBlocks() =
-  ## The footer sentence, with no window: the example, a vibrator, both, and no choice.
-  doAssert choiceShownWords(12, 0, 0, 0, true, 4711'i64, -1) ==
-    "12 seismic files, 0 shown: only controller 4711 (choose All controllers to show the rest)"
-  doAssert choiceShownWords(12, 0, 0, 0, true, -1'i64, 12) ==
-    "12 seismic files, 0 shown: only vibrator 12 (choose All vibrators to show the rest)"
-  doAssert choiceShownWords(3, 2, 1, 1, true, 4711'i64, 7) ==
-    "3 seismic files, 2 signature files, 1 survey file, 1 shown: only controller 4711 and " &
-    "vibrator 7 (choose All controllers and All vibrators to show the rest)"
-  doAssert "only" notin choiceShownWords(4, 0, 0, 4, true, -1'i64, -1)
-  doAssert choiceShownWords(0, 11, 0, 0, false, 4711'i64, -1) ==
-    "11 signature files hidden (tick off), 0 shown: only controller 4711 " &
-    "(choose All controllers to show the rest)"
+  ## The footer sentence, with no window: every combination of the three filters, the tick's
+  ## own words kept, a long name cut to 20 characters, and the worst case fitting the reserved
+  ## lines.
+  proc shown(hiding: HidingFilters; name = "shot-a"; shownN = 0; seismic = 12; sigs = 0;
+      surveys = 0; listed = true; ctl = 4711'i64; vib = 3): string =
+    filtersShownWords(seismic, sigs, surveys, shownN, listed, name, hiding, ctl, vib)
+
+  let none = shown(HidingFilters(), shownN = 12)
+  doAssert none == "12 seismic files, 12 shown"
+  doAssert ':' notin none
+  doAssert "only" notin none and "choose" notin none
+
+  doAssert shown(HidingFilters(name: true), shownN = 3) ==
+    "12 seismic files, 3 shown: name \"shot-a\""
+  doAssert shown(HidingFilters(controller: true)) ==
+    "12 seismic files, 0 shown: controller 4711"
+  doAssert shown(HidingFilters(vibrator: true), ctl = -1) ==
+    "12 seismic files, 0 shown: vibrator 3"
+  doAssert shown(HidingFilters(name: true, controller: true)) ==
+    "12 seismic files, 0 shown: name \"shot-a\", controller 4711"
+  doAssert shown(HidingFilters(name: true, vibrator: true), ctl = -1) ==
+    "12 seismic files, 0 shown: name \"shot-a\", vibrator 3"
+  doAssert shown(HidingFilters(controller: true, vibrator: true)) ==
+    "12 seismic files, 0 shown: controller 4711, vibrator 3"
+  doAssert shown(HidingFilters(name: true, controller: true, vibrator: true)) ==
+    "12 seismic files, 0 shown: name \"shot-a\", controller 4711, vibrator 3"
+
+  let singular = shown(HidingFilters(name: true), seismic = 1, sigs = 1, surveys = 1)
+  doAssert singular ==
+    "1 seismic file, 1 signature file, 1 survey file, 0 shown: name \"shot-a\""
+  let tick = shown(HidingFilters(controller: true), seismic = 0, sigs = 11, listed = false,
+    name = "")
+  doAssert tick == "11 signature files hidden (tick off), 0 shown: controller 4711"
+  doAssert "signature files off" notin tick and "choose" notin tick and "only" notin tick
+
+  let long = 'b'.repeat(21)
+  doAssert shown(HidingFilters(name: true), name = 'b'.repeat(20)).endsWith(
+    "name \"" & 'b'.repeat(20) & "\"")
+  doAssert shown(HidingFilters(name: true), name = long).endsWith(
+    "name \"" & 'b'.repeat(17) & "...\"")
+  let umlaut = "ä".repeat(11)
+  doAssert "name \"" & umlaut & "\"" in shown(HidingFilters(name: true), name = umlaut,
+    seismic = 1)
+
+  let five = shown(HidingFilters(name: true, controller: true, vibrator: true),
+    seismic = 99999, ctl = 99999, vib = 99999)
+  doAssert wrapLines(five, 29) <= 3
+  let worst = shown(HidingFilters(name: true, controller: true, vibrator: true),
+    name = 'a'.repeat(40), seismic = 99999, ctl = 99999, vib = 99999)
+  doAssert worst.endsWith("name \"" & 'a'.repeat(17) & "...\", controller 99999, vibrator 99999")
+  doAssert wrapLines(worst, 29) == 4
+  doAssert wrapLines(worst, 29) <= FooterFilterLines
+
+proc hidingBlocks() =
+  ## A filter is named when it, on its own, hides a row. One that matches every row is not,
+  ## even while it is in force; the tick hiding a signature file is not a controller hide.
+  var list = FileList()
+  list.entries = @[
+    FileEntry(name: "shot-a.sgy", kind: fkSegy),
+    FileEntry(name: "shot-b.sgy", kind: fkSegy),
+    FileEntry(name: "other.sgy", kind: fkSegy),
+  ]
+  let open = filtersHiding(list, "", SweepFilter())
+  doAssert not open.name and not open.controller and not open.vibrator
+  let nameOnly = filtersHiding(list, "shot-a", SweepFilter())
+  doAssert nameOnly.name and not nameOnly.controller and not nameOnly.vibrator
+  let both = filtersHiding(list, "shot-a", SweepFilter(controller: 4711))
+  doAssert both.name and both.controller and not both.vibrator
+  let matchesAll = filtersHiding(list, "sgy", SweepFilter(controller: 4711))
+  doAssert not matchesAll.name and matchesAll.controller
+  let matchesNone = filtersHiding(list, "zzz", SweepFilter(controller: 4711, vibrator: 3))
+  doAssert matchesNone.name and matchesNone.controller and matchesNone.vibrator
+  var sigs = FileList()
+  sigs.entries = @[FileEntry(name: "a.dat", kind: fkDat,
+    sweep: SweepInfo(controller: 4711, serialFrom: sfFile, vibrator: 3))]
+  let tickOnly = filtersHiding(sigs, "", SweepFilter(hide: true, controller: 4711))
+  doAssert not tickOnly.controller and not tickOnly.name
 
 proc seismicOnly() =
   ## A folder of seismic files only. A stored choice stays, its drop-down is drawn, and All
@@ -420,14 +500,64 @@ proc seismicOnly() =
     runChoice(true)
     runChoice(false)
 
+proc footerNamesBoth() =
+  ## A name filter and a controller both hide rows: the footer names both, and does not say
+  ## that choosing All shows the rest. Read back from the text mark, not only the pure func.
+  withFixtures fx:
+    let src = fx.oneTraceSegy()
+    let folder = fx.dir / "footer-both"
+    createDir(folder)
+    var shots: seq[string] = @[]
+    for name in ["shot-a.sgy", "shot-b.sgy", "shot-c.sgy"]:
+      let p = folder / name
+      copyFile(src, p)
+      shots.add p
+    let cache = fx.dir / "footer-cache"
+    let themes = fx.dir / "no-user-themes-footer"
+    let config = fx.dir / "footer-cfg"
+    createDir(config)
+    var seeded = WindowBook()
+    seeded.apply(widFiles, WindowPatch(filter: some("shot-a"), controller: some(4711'i64)))
+    writeFile(config / LayoutFileName, layoutDocument(Layout(
+      imgui: "[Window][Files]\n", windows: seeded)))
+    let want = "3 seismic files, 0 shown: name \"shot-a\", controller 4711"
+    var
+      since = getMonoTime()
+      failed = "the listing did not settle"
+    proc onFrame(f: FrameInfo) =
+      if f.index == 0: f.keepInMainWindow
+      if overdue(f.index, 3000, since):
+        f.stop()
+        return
+      if f.core.fileList.scanning or f.core.fileList.entries.len != shots.len: return
+      if f.core.windows.files.filter != "shot-a":
+        failed = "the saved filter was not restored"
+      elif f.core.windows.files.controller != some(4711'i64):
+        failed = "the saved controller was not restored"
+      else:
+        let names = f.markNames("files.footer.text ")
+        if names.len == 0: failed = "the footer text was not marked"
+        elif names[0] != "files.footer.text " & want:
+          failed = "the footer said " & names[0]
+        elif "choose" in names[0] or "only " in names[0]:
+          failed = "the footer still explains what to do"
+        else: failed = ""
+      f.stop()
+    let code = run(RunOptions(persist: true, configDir: some(config),
+      openPaths: @[shots[0]], windowSize: (1500, 900), indexCacheDir: some(cache),
+      theme: forceDark, userThemeDir: some(themes), onFrame: onFrame))
+    doAssert code == 0 and failed.len == 0, failed & " (exit code " & $code & ")"
+
 proc main*() =
   let tmp = getTempDir() / ("viewseg_tfilesdrop_" & $getCurrentProcessId())
   removeDir(tmp)
   createDir(tmp)
   sentenceBlocks()
+  hidingBlocks()
   coreBlocks(tmp)
   windowBlocks(tmp)
   seismicOnly()
+  footerNamesBoth()
   removeDir(tmp)
   echo "tfilesdrop: the controller and vibrator choices are kept in the layout"
 

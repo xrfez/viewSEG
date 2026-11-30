@@ -6,7 +6,7 @@
 ## (`FileList.changes`): a scan's batch, or a file that appears, grows or
 ## goes while the folder is watched, is merged into the rows there are.
 
-import std/[algorithm, math, options, os, strutils, tables, times]
+import std/[algorithm, math, options, os, strutils, tables, times, unicode]
 import ../core/[filelist, recordingkind, sigtypes, treatas]
 import ./recordingwords
 
@@ -406,6 +406,16 @@ func sweepCell*(list: FileList; e: FileEntry; column: FileColumn; timeOnly = fal
 func plural(n: int; one, many: string): string =
   $n & " " & (if n == 1: one else: many)
 
+type
+  HidingFilters* = object
+    ## Which Files filters are in force and each hide at least one row. Named in this order.
+    name*, controller*, vibrator*: bool
+
+const FooterFilterLines* = 4
+  ## Lines reserved under the Files table while a filter hides rows. Three filters and
+  ## 5-digit numbers fit in 3 lines of the default dock (about 29 characters); a name cut
+  ## to 20 characters needs this 4th.
+
 func fileCountWords*(seismic, signatures, surveys: int; listed: bool): string =
   ## What the list holds, under the table: "11 signature files", "3 seismic files, 8 signature
   ## files", with the survey files; with the tick off the signature files are said not to be
@@ -418,36 +428,52 @@ func fileCountWords*(seismic, signatures, surveys: int; listed: bool): string =
   if surveys > 0: parts.add plural(surveys, "survey file", "survey files")
   parts.join(", ")
 
-func choiceShownWords*(seismic, signatures, surveys, shown: int; listed: bool;
-    controller: int64; vibrator: int): string =
-  ## The footer's sentence when a controller or vibrator choice hides rows. A number below 0
-  ## is all and is not named.
-  ##
-  ## "12 seismic files, 0 shown: only controller 4711 (choose All controllers to show the rest)".
-  var named: seq[string] = @[]
-  var clear: seq[string] = @[]
-  if controller >= 0:
-    named.add "controller " & $controller
-    clear.add "All controllers"
-  if vibrator >= 0:
-    named.add "vibrator " & $vibrator
-    clear.add "All vibrators"
-  result = fileCountWords(seismic, signatures, surveys, listed) & ", " & $shown & " shown"
-  if named.len > 0:
-    result.add ": only " & named.join(" and ") & " (choose " & clear.join(" and ") &
-      " to show the rest)"
+func cutFooterName(name: string): string =
+  ## `name` with surrounding space removed, at most 20 characters, ending in "..." when cut.
+  const most = 20
+  let s = name.strip
+  if s.runeLen <= most: s
+  else: s.runeSubStr(0, most - 3) & "..."
 
-func choiceHidesRows*(list: FileList; words: openArray[string]; sweep: SweepFilter): bool =
-  ## Whether the controller or vibrator choice leaves out a row the name filter and the
-  ## Signature files tick would show. A number below 0 is all.
-  result = false
-  if sweep.controller < 0 and sweep.vibrator < 0: return
-  var open = sweep
-  open.controller = -1
-  open.vibrator = -1
+func filtersHiding*(list: FileList; nameFilter: string; sweep: SweepFilter): HidingFilters =
+  ## Which filters are in force and each hide at least one row the Signature files tick would
+  ## show. Each is judged on its own: another filter hiding the same row does not drop it. A
+  ## number below 0 is all. An empty name filter is not in force.
+  let nameOn = nameFilter.strip.len > 0
+  let ctlOn = sweep.controller >= 0
+  let vibOn = sweep.vibrator >= 0
+  if not nameOn and not ctlOn and not vibOn: return
+  var base = sweep
+  base.controller = -1
+  base.vibrator = -1
+  var onlyCtl = base
+  onlyCtl.controller = sweep.controller
+  var onlyVib = base
+  onlyVib.vibrator = sweep.vibrator
   for e in list.entries:
-    if e.matches(words) and passes(list, e, open) and not passes(list, e, sweep):
-      return true
+    if passes(list, e, base):
+      if nameOn and not result.name and not e.matches(nameFilter): result.name = true
+      if ctlOn and not result.controller and not passes(list, e, onlyCtl):
+        result.controller = true
+      if vibOn and not result.vibrator and not passes(list, e, onlyVib):
+        result.vibrator = true
+      if (not nameOn or result.name) and (not ctlOn or result.controller) and
+          (not vibOn or result.vibrator):
+        return
+
+func filtersShownWords*(seismic, signatures, surveys, shown: int; listed: bool;
+    nameFilter: string; hiding: HidingFilters; controller: int64; vibrator: int): string =
+  ## The footer's sentence when a filter hides rows. It names each one that does, in order.
+  ## A name longer than 20 characters is cut to 20, ending in "...". The Signature files tick
+  ## keeps the words `fileCountWords` already gives it. A number below 0 is all and is not named.
+  ##
+  ## "12 seismic files, 0 shown: name \"shot-a\", controller 4711, vibrator 3".
+  result = fileCountWords(seismic, signatures, surveys, listed) & ", " & $shown & " shown"
+  var parts: seq[string] = @[]
+  if hiding.name: parts.add "name \"" & cutFooterName(nameFilter) & "\""
+  if hiding.controller and controller >= 0: parts.add "controller " & $controller
+  if hiding.vibrator and vibrator >= 0: parts.add "vibrator " & $vibrator
+  if parts.len > 0: result.add ": " & parts.join(", ")
 
 func dayOf*(ns: int64): int64 =
   ## The UTC day (since 1970) of `ns`.
