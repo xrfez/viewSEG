@@ -540,6 +540,35 @@ proc main*() =
       doAssert r.unreadable == {tmProjectId, tmCopyId, tmProjectName, tmWrittenBy,
         tmGeneration, tmSourceSeq, tmWrittenAt, tmBaseGeneration, tmBaseStamp},
         "unreadable: " & $r.unreadable
+      # a write of a read that had unreadable rows is refused, and writes nothing
+      var rm = r
+      rm.lastOpenedAt = 5
+      var refused = ""
+      try:
+        d.writeTravelMeta rm
+      except StoreError as e:
+        refused = e.msg
+      doAssert refused.startsWith("the meta read had unreadable rows"), "refuse: " & refused
+      doAssert d.readTravelMeta == r, "refuse: the refused write changed rows"
+      rm.unreadable = {}
+      d.writeTravelMeta rm
+      doAssert d.readTravelMeta.lastOpenedAt == 5 and d.readTravelMeta.unreadable == {},
+        "refuse: a cleared set was not written"
+      # a row holding both a number and a text is unreadable
+      let e = newDb(dir, "both.vsdb")
+      e.writeTravelMeta m
+      e.exec "UPDATE meta SET text = 'junk' WHERE key = 'generation'"
+      e.exec "UPDATE meta SET int = 7 WHERE key = 'projectName'"
+      let both = e.readTravelMeta
+      doAssert both.unreadable == {tmGeneration, tmProjectName}, "both: " & $both.unreadable
+      doAssert both.generation == 0 and both.projectName == "" and both.copyId == b
+      # an unreadable writtenSeq counts as ahead, even with no edits
+      let f = newDb(dir, "seq.vsdb")
+      f.writeTravelMeta m
+      f.exec "UPDATE meta SET int = NULL WHERE key = 'writtenSeq'"
+      f.exec "UPDATE meta SET int = 0 WHERE key = 'changeSeq'"
+      doAssert f.currentSeq == 0 and f.readTravelMeta.unreadable == {tmWrittenSeq}
+      doAssert f.aheadOf, "ahead: an unreadable writtenSeq"
       doAssert d.integrityCheck().len == 0
 
     block timing:

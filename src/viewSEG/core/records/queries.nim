@@ -17,7 +17,7 @@
 ## schema says. Failures are `StoreError`. A compare-and-set that loses is not a
 ## failure: `writeEdits` says so in its result.
 
-import std/[math, options, sets, times]
+import std/[math, options, sets, strutils, times]
 import ../store/db
 import ../[edits, filememory, identity, nif, recordingkind, traceorder, treatas]
 
@@ -948,7 +948,7 @@ proc readTravelMeta*(db: Database): TravelMeta =
   ## The travel rows of `meta`. It never raises and a bad row never changes the other
   ## fields. A row that is absent reads as that field's zero value: "not recorded".
   ## A row that is present but unreadable (a number where text belongs or the reverse,
-  ## NULL, a negative number, an id that is not 32 lowercase hex digits, a text over
+  ## a row holding both a number and a text, NULL, a negative number, an id that is not 32 lowercase hex digits, a text over
   ## 4096 bytes or with a control character, a project folder or name over 65536
   ## bytes) also reads as zero and is named in `unreadable`. A caller treats a working
   ## database with any unreadable row as one to set aside, and a folder copy with one
@@ -960,13 +960,13 @@ proc readTravelMeta*(db: Database): TravelMeta =
     let num = if isInt: st.columnInt(1) else: -1'i64
     let txt = if isText: st.columnText(2) else: ""
     template number(key: TravelKey; field: untyped) =
-      if num >= 0: result.field = num else: result.unreadable.incl key
+      if num >= 0 and not isText: result.field = num else: result.unreadable.incl key
     template ident(key: TravelKey; field: untyped) =
-      if isText and txt.okId: result.field = txt else: result.unreadable.incl key
+      if isText and not isInt and txt.okId: result.field = txt else: result.unreadable.incl key
     template word(key: TravelKey; field: untyped) =
-      if isText and txt.isMetaWord: result.field = txt else: result.unreadable.incl key
+      if isText and not isInt and txt.isMetaWord: result.field = txt else: result.unreadable.incl key
     template label(key: TravelKey; field: untyped) =
-      if isText and txt.okLabel: result.field = txt else: result.unreadable.incl key
+      if isText and not isInt and txt.okLabel: result.field = txt else: result.unreadable.incl key
     case st.columnText(0)
     of "projectId": ident(tmProjectId, projectId)
     of "copyId": ident(tmCopyId, copyId)
@@ -1002,10 +1002,20 @@ proc writeTravelMeta*(db: Database; m: TravelMeta) =
   ## `projectFolder` or `projectName` over 65536 bytes (any other text is stored as
   ## given), or a negative number.
   ##
+  ## A read with unreadable rows is refused: a read-modify-write must not turn a
+  ## damaged row into a clean zero (`m.unreadable` must be empty; a caller that means to
+  ## overwrite clears the set itself).
+  ##
   ## A caller that wraps it in its own transaction uses `transaction`, never `writing`:
   ## `writing` bumps `changeSeq`, so the copy would read as ahead for ever. The
   ## `StoreError` must propagate out of that transaction: catching it inside and
   ## committing keeps a part of the rows.
+  if m.unreadable != {}:
+    var names: seq[string]
+    for k in m.unreadable:
+      names.add $k
+    raise newException(StoreError,
+      "the meta read had unreadable rows: " & names.join(", "))
   for (name, id) in {"projectId": m.projectId, "copyId": m.copyId,
       "baseCopyId": m.baseCopyId, "pendingCopyId": m.pendingCopyId}:
     if not id.okId:
@@ -1047,5 +1057,6 @@ proc writeTravelMeta*(db: Database; m: TravelMeta) =
 
 proc aheadOf*(db: Database): bool =
   ## Whether edits were written since the last copy was recorded: `changeSeq`
-  ## is above `writtenSeq` (0 when never recorded).
-  db.currentSeq > db.readTravelMeta.writtenSeq
+  ## is above `writtenSeq` (0 when never recorded), or the `writtenSeq` row is unreadable.
+  let m = db.readTravelMeta
+  tmWrittenSeq in m.unreadable or db.currentSeq > m.writtenSeq
