@@ -16,11 +16,11 @@ type
 
   JpegSpec* = object
     width*, height*: int
-    comps*: int ## 1 (grey) or 3 (RGB converted to YCbCr)
+    comps*: int           ## 1 (grey) or 3 (RGB converted to YCbCr)
     h*, v*: array[3, int] ## sampling factors; the largest must be a multiple of each
     script*: ScriptKind
-    restart*: int ## MCUs between restart markers, 0: none
-    quality*: int ## 1..100 (the libjpeg scale on the standard tables)
+    restart*: int         ## MCUs between restart markers, 0: none
+    quality*: int         ## 1..100 (the libjpeg scale on the standard tables)
 
   HTab = object
     bits: array[17, int]
@@ -36,7 +36,7 @@ type
     spec: JpegSpec
     hmax, vmax, mcusX, mcusY: int
     gridW, gridH, bw, bh: array[3, int]
-    coefs: array[3, seq[int16]] ## zigzag order, block after block, the padded grid
+    coefs: array[3, seq[int16]]     ## zigzag order, block after block, the padded grid
     quant: array[2, array[64, int]] ## natural order
     buf: seq[byte]
     acc: uint64

@@ -1530,68 +1530,36 @@ proc upsampleGuarded(c: Comp; plane: openArray[byte]; done: openArray[bool]; y: 
 
 # ------------------------------------------------------------------ colour
 
-const
-  CrR = block:
-    var t: array[256, int32]
-    for i in 0 .. 255:
-      t[i] = int32((91881 * (i - 128) + 32768) shr 16)
-    t
-  CbB = block:
-    var t: array[256, int32]
-    for i in 0 .. 255:
-      t[i] = int32((116130 * (i - 128) + 32768) shr 16)
-    t
-  CrG = block:
-    var t: array[256, int32]
-    for i in 0 .. 255:
-      t[i] = int32(-46802 * (i - 128))
-    t
-  CbG = block:
-    var t: array[256, int32]
-    for i in 0 .. 255:
-      t[i] = int32(-22554 * (i - 128) + 32768)
-    t
+template sat8(v: int32): int32 =
+  ## `v` limited to 0..255 (min and max, which the vectoriser turns into packed ones).
+  min(max(v, 0'i32), 255'i32)
 
 proc yccToRgb(r0, r1, r2: var openArray[byte]; w: int; invert: bool) =
   ## YCbCr rows to RGB in place (`invert`: to 255 - RGB, the CMY of YCCK).
+  ## The arithmetic is the JFIF equations in 16-bit fixed point on 32-bit values
+  ## (the products are below 2^24, so nothing overflows), written as one loop over
+  ## the row for the compiler's vectoriser. The rounding is that of libjpeg's tables
+  ## (`(k * c + 32768) shr 16`, the green terms added before the shift).
   if w > r0.len or w > r1.len or w > r2.len:
     return
   when not defined(jpegChecked):
-    {.push boundChecks: off.}
-  for x in 0 ..< w:
-    let y = int(r0[x])
-    let cb = int(r1[x])
-    let cr = int(r2[x])
-    var r = clamp255(y + int(CrR[cr]))
-    var g = clamp255(y + ((int(CbG[cb]) + int(CrG[cr])) shr 16))
-    var b = clamp255(y + int(CbB[cb]))
-    if invert:
-      r = 255 - r
-      g = 255 - g
-      b = 255 - b
-    r0[x] = r
-    r1[x] = g
-    r2[x] = b
-  when not defined(jpegChecked):
-    {.pop.}
-
-proc yccPackRgb(r0, r1, r2: openArray[byte]; w: int; dst: var openArray[byte]; o: int;
-    alpha: bool) =
-  ## YCbCr rows to interleaved RGB (or RGBA) in one pass.
-  let n = if alpha: 4 else: 3
-  if w < 0 or w > r0.len or w > r1.len or w > r2.len or o < 0 or o + w * n > dst.len:
-    return
-  when not defined(jpegChecked):
-    {.push boundChecks: off.}
-  for x in 0 ..< w:
-    let y = int(r0[x])
-    let cb = int(r1[x])
-    let cr = int(r2[x])
-    dst[o + n * x] = clamp255(y + int(CrR[cr]))
-    dst[o + n * x + 1] = clamp255(y + ((int(CbG[cb]) + int(CrG[cr])) shr 16))
-    dst[o + n * x + 2] = clamp255(y + int(CbB[cb]))
-    if alpha:
-      dst[o + n * x + 3] = 255
+    {.push boundChecks: off, overflowChecks: off.}
+  if invert:
+    for x in 0 ..< w:
+      let y = int32(r0[x])
+      let cb = int32(r1[x]) - 128
+      let cr = int32(r2[x]) - 128
+      r0[x] = byte(255 - sat8(y + ((91881'i32 * cr + 32768) shr 16)))
+      r1[x] = byte(255 - sat8(y + ((-22554'i32 * cb + 32768 - 46802'i32 * cr) shr 16)))
+      r2[x] = byte(255 - sat8(y + ((116130'i32 * cb + 32768) shr 16)))
+  else:
+    for x in 0 ..< w:
+      let y = int32(r0[x])
+      let cb = int32(r1[x]) - 128
+      let cr = int32(r2[x]) - 128
+      r0[x] = byte(sat8(y + ((91881'i32 * cr + 32768) shr 16)))
+      r1[x] = byte(sat8(y + ((-22554'i32 * cb + 32768 - 46802'i32 * cr) shr 16)))
+      r2[x] = byte(sat8(y + ((116130'i32 * cb + 32768) shr 16)))
   when not defined(jpegChecked):
     {.pop.}
 
@@ -1612,6 +1580,45 @@ proc cmykToRgb(r0, r1, r2, r3: var openArray[byte]; w: int; inverted: bool) =
     {.pop.}
 
 # ------------------------------------------------------------------ output
+
+# The row interleavers. Each is its own proc over `openArray` rows and a `var openArray`
+# output, with the checks off (the caller `pack` has tested every length): a loop that
+# indexes the decoder's `seq` rows directly reloads their data pointers after every store
+# and stays scalar, one over `openArray` parameters gets packed shuffles.
+when not defined(jpegChecked):
+  {.push boundChecks: off, overflowChecks: off.}
+
+proc copyRow(r0: openArray[byte]; dst: var openArray[byte]; o, w: int) =
+  for x in 0 ..< w:
+    dst[o + x] = r0[x]
+
+proc lumaRow(r0, r1, r2: openArray[byte]; dst: var openArray[byte]; o, w: int) =
+  for x in 0 ..< w:
+    dst[o + x] = byte((77'i32 * int32(r0[x]) + 150'i32 * int32(r1[x]) +
+      29'i32 * int32(r2[x]) + 128) shr 8)
+
+proc interleave3(r0, r1, r2: openArray[byte]; dst: var openArray[byte]; o, w: int) =
+  for x in 0 ..< w:
+    dst[o + 3 * x] = r0[x]
+    dst[o + 3 * x + 1] = r1[x]
+    dst[o + 3 * x + 2] = r2[x]
+
+proc interleave4(r0, r1, r2, r3: openArray[byte]; dst: var openArray[byte]; o, w: int) =
+  for x in 0 ..< w:
+    dst[o + 4 * x] = r0[x]
+    dst[o + 4 * x + 1] = r1[x]
+    dst[o + 4 * x + 2] = r2[x]
+    dst[o + 4 * x + 3] = r3[x]
+
+proc interleaveOpaque(r0, r1, r2: openArray[byte]; dst: var openArray[byte]; o, w: int) =
+  for x in 0 ..< w:
+    dst[o + 4 * x] = r0[x]
+    dst[o + 4 * x + 1] = r1[x]
+    dst[o + 4 * x + 2] = r2[x]
+    dst[o + 4 * x + 3] = 255
+
+when not defined(jpegChecked):
+  {.pop.}
 
 proc pack(rows: array[4, seq[byte]]; nin: int; model: JpegColour; output: JpegOutput;
     w: int; dst: var openArray[byte]; o: int) =
@@ -1635,52 +1642,26 @@ proc pack(rows: array[4, seq[byte]]; nin: int; model: JpegColour; output: JpegOu
   for i in 0 ..< nin:
     if rows[i].len < w:
       return
-  when not defined(jpegChecked):
-    {.push boundChecks: off.}
   case output
   of joStored, joCmyk:
     case nin
     of 1:
-      for x in 0 ..< w:
-        dst[o + x] = rows[0][x]
+      copyRow(rows[0], dst, o, w)
     of 3:
-      for x in 0 ..< w:
-        dst[o + 3 * x] = rows[0][x]
-        dst[o + 3 * x + 1] = rows[1][x]
-        dst[o + 3 * x + 2] = rows[2][x]
+      interleave3(rows[0], rows[1], rows[2], dst, o, w)
     else:
-      for x in 0 ..< w:
-        dst[o + 4 * x] = rows[0][x]
-        dst[o + 4 * x + 1] = rows[1][x]
-        dst[o + 4 * x + 2] = rows[2][x]
-        dst[o + 4 * x + 3] = rows[3][x]
+      interleave4(rows[0], rows[1], rows[2], rows[3], dst, o, w)
   of joGrey:
     if model == jcGrey:
-      for x in 0 ..< w:
-        dst[o + x] = rows[0][x]
+      copyRow(rows[0], dst, o, w)
     else:
-      for x in 0 ..< w:
-        dst[o + x] = byte((77 * int(rows[0][x]) + 150 * int(rows[1][x]) +
-          29 * int(rows[2][x]) + 128) shr 8)
+      lumaRow(rows[0], rows[1], rows[2], dst, o, w)
   of joRgb, joRgba:
-    let a = output == joRgba
-    let n = if a: 4 else: 3
-    if model == jcGrey:
-      for x in 0 ..< w:
-        dst[o + n * x] = rows[0][x]
-        dst[o + n * x + 1] = rows[0][x]
-        dst[o + n * x + 2] = rows[0][x]
-        if a:
-          dst[o + n * x + 3] = 255
+    let g = if model == jcGrey: 0 else: 1 # grey: the one row three times
+    if output == joRgba:
+      interleaveOpaque(rows[0], rows[g], rows[2 * g], dst, o, w)
     else:
-      for x in 0 ..< w:
-        dst[o + n * x] = rows[0][x]
-        dst[o + n * x + 1] = rows[1][x]
-        dst[o + n * x + 2] = rows[2][x]
-        if a:
-          dst[o + n * x + 3] = 255
-  when not defined(jpegChecked):
-    {.pop.}
+      interleave3(rows[0], rows[g], rows[2 * g], dst, o, w)
 
 proc allDone(d: JpegDecoder): bool =
   if d.info.progressive:
@@ -1746,7 +1727,6 @@ proc emit(d: var JpegDecoder; dst: var openArray[byte]): int =
   let stored = d.opts.output == joStored
   let mcuW = 8 * d.hmax
   let mcuH = 8 * d.vmax
-  let rgbOut = d.opts.output == joRgb or d.opts.output == joRgba
   for y in 0 ..< h:
     for i in 0 ..< n:
       var wrote = false
@@ -1759,13 +1739,9 @@ proc emit(d: var JpegDecoder; dst: var openArray[byte]): int =
         for j in 0 ..< d.rows[i].len:
           d.rows[i][j] = 0 # never a stale row
     var cur = model
-    var packed = false
     if not stored:
       if model == jcYCbCr and d.opts.output == joGrey:
         cur = jcGrey # the luma is the grey picture
-      elif model == jcYCbCr and rgbOut:
-        yccPackRgb(d.rows[0], d.rows[1], d.rows[2], w, dst, y * rowBytes, d.opts.output == joRgba)
-        packed = true
       elif model == jcYCbCr:
         yccToRgb(d.rows[0], d.rows[1], d.rows[2], w, false)
         cur = jcRgb
@@ -1775,8 +1751,7 @@ proc emit(d: var JpegDecoder; dst: var openArray[byte]): int =
       if cur == jcCmyk and d.opts.output != joCmyk:
         cmykToRgb(d.rows[0], d.rows[1], d.rows[2], d.rows[3], w, d.inverted)
         cur = jcRgb
-    if not packed:
-      pack(d.rows, n, cur, d.opts.output, w, dst, y * rowBytes)
+    pack(d.rows, n, cur, d.opts.output, w, dst, y * rowBytes)
     let my = y div mcuH
     if my < d.mcusY and not d.rowValid[my]:
       for mx in 0 ..< d.mcusX:
