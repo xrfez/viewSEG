@@ -45,3 +45,46 @@ func wktProblem*(wkt: string): string =
   if wkt.len > MaxWktBytes:
     result = "its definition is " & $wkt.len & " bytes; a project keeps at most " &
       $MaxWktBytes
+
+const MaxCrsChoices* = 32 ## survey files whose system the user chose by hand, kept at once
+
+type
+  CrsFor* = enum
+    ## What a system that was looked up is to become.
+    cfProject ## the project's system (or the run's, when no project is writable)
+    cfFile    ## a survey file's, chosen by hand
+
+  CrsChoice* = object
+    ## A system the user chose for a survey file, or took back.
+    path*: string ## the survey file
+    code*: string ## the system's code ("EPSG:4267"); not read when `byHand` is false
+    byHand*: bool ## true: `code` is the user's; false: back to what the headers say
+
+  ImportCrs* = object
+    ## The systems the user chose by hand for survey files, kept while the program
+    ## runs, the oldest dropped past `MaxCrsChoices`.
+    files*: seq[tuple[path: string; def: CrsDef]]
+
+func chosenFor*(c: ImportCrs; path: string; def: var CrsDef): bool =
+  ## Whether the user chose a system for the survey file `path`; it is put in `def`.
+  for f in c.files:
+    if f.path == path:
+      def = f.def
+      return true
+
+proc choose*(c: var ImportCrs; path: string; def: CrsDef) =
+  ## Keeps `def` as the system of `path`, in place of an earlier choice.
+  for i in 0 ..< c.files.len:
+    if c.files[i].path == path:
+      c.files.delete(i)
+      break
+  c.files.add (path, def)
+  if c.files.len > MaxCrsChoices:
+    c.files.delete(0)
+
+proc forget*(c: var ImportCrs; path: string) =
+  ## Takes the choice for `path` back: its headers say again.
+  for i in 0 ..< c.files.len:
+    if c.files[i].path == path:
+      c.files.delete(i)
+      break

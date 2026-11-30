@@ -485,6 +485,9 @@ proc main*() =
         "byHand": true}})
       var chosen = suNotGiven
       doAssert st.unitChoices.chosenFor([sps.r, sps.s], chosen) and chosen == suMetres
+      st.agent(%*{"kind": "choose crs", "crsChoice": {"path": sps.s, "code": "EPSG:4267",
+        "byHand": true}})
+      st.agent(%*{"kind": "choose crs", "crsChoice": {"path": sps.s, "byHand": false}})
       st.agent(%*{"kind": "load survey", "paths": [sps.s, sps.r, sps.x]})
       doAssert st.survey.layers.len >= 3, $st.survey.layers.len
       var layer = NoSurveyLayer

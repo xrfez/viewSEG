@@ -11,7 +11,8 @@
 
 import std/[locks, times]
 import parseSEG
-import analysis, compare, crsrows, edits, filelist, filememory, firstbreaks, geometryqc, identity, join,
+import analysis, compare, crsdef, crsrows, edits, filelist, filememory, firstbreaks, geometryqc,
+    identity, join,
   jobs, layouts, log, mapkinds, nif, noisearea, panels, project, references, session, shotfiles,
   sigtypes, spectra, stationmoves, survey, tiles, vendorfieldlist, vendormaps
 import records/[queries, storeprotocol]
@@ -79,6 +80,7 @@ type
     mkAnalysis ## an analysis window's numbers, from the analysis reader (New plot)
     mkSurveyHead ## what a survey file's headers say of its unit, for the import's window
     mkCrsCatalog ## the coordinate systems the library lists, or why it cannot
+    mkCrsChecked ## a coordinate system the library looked up, to be set, or why it cannot be
     mkProject ## what a project's job found (`core/projectjobs`)
     mkReferences ## a reference archive read or changed (`core/references`)
     mkCompare ## a trace copied into a compare slot (`core/comparejobs`)
@@ -370,6 +372,11 @@ type
       catalogRows*: seq[CrsRow] ## moved, never shared
       catalogProblem*: string ## why there are none; "" when they were read
       catalogRetry*: bool ## a later try may succeed (the build has the library)
+    of mkCrsChecked:
+      crsFor*: CrsFor ## what the system is for
+      crsKey*: string ## the project's folder (a project's system) or the survey file's path
+      crsDef*: CrsDef ## the system as the library knows it, with its WKT snapshot
+      crsProblem*: string ## why it cannot be used; "" when it can
     of mkProject:
       news*: ProjectNews ## moved, never shared
     of mkVendor:

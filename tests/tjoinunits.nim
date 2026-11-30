@@ -17,6 +17,8 @@
 ##   comment or its first row's x or y column ("x (m)", which the table is
 ##   then read with; not an elevation's unit); P1's H2000 with or without
 ##   a factor, and OGP P1/11's projection parameters' unit;
+## - the unit of the coordinate system chosen for the run (`ckProjectCrs`) first among the
+##   map's unit sources, and the map's unit, the files' after it;
 ## - the survey's unit as its files say it, and the files that disagree
 ##   named;
 ## - the seismic file's unit: the survey's where its headers say nothing, or
@@ -37,7 +39,8 @@
 ##   reads), never from a guess made before; after an import the units it
 ##   was made with label the file.
 ##
-## Seen to fail: with a hand choice kept for every survey (keyed by no
+## Seen to fail: with the unit sources leaving out the chosen system, "the system's unit is
+## not the map's first"; with a hand choice kept for every survey (keyed by no
 ## file), "another survey shows the first one's hand choice"; with the
 ## import's units taken as sent (not worked out
 ## from the files it read), "the import's units, read by it: (survey: not
@@ -58,7 +61,7 @@
 
 import std/[monotimes, os, strutils, times]
 import parseSEG
-import viewSEG/core/[session, state]
+import viewSEG/core/[coords, session, state]
 import viewSEG/view/maplayers
 import utils/[faultyfs, fixtures, waiting]
 
@@ -339,6 +342,20 @@ proc main*() =
       st.apply Command(kind: ckLoadSurvey, paths: @[ms])
       doAssert st.settle(st.survey.findFile(ms) >= 0)
       doAssert st.unitsDisagree.len > 0
+      when HaveCoords:
+        # The coordinate system chosen for the run comes first among the sources, and its
+        # unit is the map's, whatever the files say after it.
+        let others = st.unitSources
+        st.apply Command(kind: ckProjectCrs, crsCode: "EPSG:32140")
+        doAssert st.settle(st.mapCrs.isSome)
+        let sources = st.unitSources
+        doAssert sources.len == others.len + 1 and sources[1 .. ^1] == others,
+          "the sources after the system's are those of the files: " & $sources
+        doAssert sources[0] == ("the coordinate system chosen for this run", suMetres),
+          "the system's unit is not the map's first: " & $sources[0]
+        doAssert st.unitsOf == "m", st.unitsOf
+        st.apply Command(kind: ckProjectCrs, crsCode: "")
+        doAssert st.mapCrs.isNone and st.unitSources == others, "the system was not taken away"
 
   block theFirstBreakKeyTakesTheSurveysUnitWhereTheFileNamesNone:
     # The first-break overlay's velocity label (nothing is converted): a file whose binary

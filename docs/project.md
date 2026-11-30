@@ -510,8 +510,8 @@ each opened file queued to be matched (`followProject`).
   the folder or its project.nif), `close project`. `wait` covers the project's jobs.
 - **What an agent's commands keep:** as for everything else, an agent's changes are for
   the session. It may make (a new folder only), open and close projects; its trace edits,
-  presets, filters and survey imports are not written into a project, and `project folder`
-  and `update survey`, which write into the project, are the user's alone.
+  presets, filters and survey imports are not written into a project, `project folder`,
+  `project crs` and `update survey`, which write into the project, are the user's alone.
 
 ## Decisions
 

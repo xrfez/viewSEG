@@ -17,14 +17,46 @@
 ## - a child this version does not know, in either node, written back; a
 ##   project's `crs` kept by a reader that does not know it.
 ##
-## Seen to fail: with the writer leaving out the files' systems, "a file's system
+## The commands that set the system (`ckProjectCrs`, `ckChooseCrs`), where the library is
+## built in: by code and by a row of the catalog, with the name, unit, dataset version and
+## WKT snapshot the library gives; kept in the project's file when it is writable, for
+## this run only (and said so) with no project or a read-only one; a code the library
+## does not know refused in its words and nothing set; taken away; a survey file's system
+## chosen by hand and taken back; the unit of the system first among the map's unit
+## sources; what an agent may ask (`ckProjectCrs` is refused, `ckChooseCrs` is not).
+##
+## Seen to fail: with the project's document not marked changed, "the project's file has
+## no system"; with the read-only case writing into the project, "a read-only project was
+## changed"; with a bad code set anyway, "a bad code set a system"; with the clear leaving the
+## document's system, the line after "set again" failed (`doc.crs.isNone`); with the choice not
+## kept, "not chosen"; and, from before: with the writer leaving out the files' systems, "a file's system
 ## came back"; with the reader taking a node that has neither code nor wkt,
 ## "(crs (name "nothing"))" was not said; with the identity not compared, "another
 ## size" kept the system.
 
-import std/[options, strutils, times]
+import std/[options, os, strutils, times]
 import parseSEG
-import viewSEG/core/[crsdef, join, nif, project, projectnif]
+import viewSEG/core/[coords, crsdef, crsrows, join, nif, project, projectnif]
+import viewSEG/core/state {.all.}
+import viewSEG/remote/schema
+import utils/[fixtures, waiting]
+
+template settle(st: var AppState; cond: untyped): bool =
+  waitUntil((discard st.drainInbox(); st.persist(); cond) and
+    (discard st.drainInbox(); st.persist(); cond))
+
+proc said(st: AppState; words: string): bool =
+  for e in st.log:
+    if words in e.text: return true
+
+proc start(config: string): AppState =
+  result = initAppState()
+  result.rememberFilesIn(config)
+
+proc setNow(st: var AppState; code, words: string) =
+  ## Gives `ckProjectCrs` and waits for the answer: a line of the log with `words`.
+  st.apply Command(kind: ckProjectCrs, crsCode: code)
+  doAssert st.settle(st.said(words)), "no answer for " & code & ": " & words
 
 const Before = """
 (.nif27)
@@ -289,6 +321,120 @@ proc main*() =
       c.crsOfLater = @[NifNode(kind: nkTree, tag: "y")]
       c.forgetStatedCrs
       doAssert c.crs.isNone and c.crsLater.len == 0 and c.crsOfLater.len == 0, $origin
+
+  block choices_kept:
+    var c = ImportCrs()
+    var d = CrsDef()
+    c.choose("/d/a.s", CrsDef(code: "EPSG:4267"))
+    c.choose("/d/b.s", CrsDef(code: "EPSG:4326"))
+    c.choose("/d/a.s", CrsDef(code: "EPSG:4269"))
+    doAssert c.files.len == 2 and c.chosenFor("/d/a.s", d) and d.code == "EPSG:4269"
+    c.forget("/d/a.s")
+    doAssert not c.chosenFor("/d/a.s", d) and c.chosenFor("/d/b.s", d)
+    for i in 0 .. MaxCrsChoices:
+      c.choose("/d/" & $i, CrsDef(code: "EPSG:4326"))
+    doAssert c.files.len == MaxCrsChoices and not c.chosenFor("/d/b.s", d), "bounded"
+
+  block agent_may_ask:
+    doAssert ckProjectCrs in Preferences and ckProjectCrs notin Offered,
+      "an agent cannot change what the project keeps"
+    doAssert ckChooseCrs in Offered and ckChooseCrs notin Preferences
+
+  when HaveCoords:
+    withFixtures fx:
+      let config = fx.dir / "config"
+      block no_project_runs_only:
+        var st = start(config)
+        st.setNow("epsg:2278", "is now NAD83")
+        let crs = st.mapCrs
+        doAssert crs.isSome and crs.get.code == "EPSG:2278", "the code is as the library has it"
+        doAssert crs.get.name == "NAD83 / Texas South Central (ftUS)" and crs.get.unit == "usFeet"
+        doAssert crs.get.epsgVersion.len > 0 and crs.get.wkt.startsWith("PROJCRS"), $crs
+        doAssert st.said("for this run only") and st.said("NAD83 / Texas South Central")
+        doAssert st.unitSources[0] == ("the coordinate system chosen for this run", suUsFeet)
+        st.setNow("EPSG:99999999", "was not set")
+        doAssert st.mapCrs.get.code == "EPSG:2278", "a bad code set a system"
+        doAssert st.said("was not set"), "the refusal has no words"
+        st.apply Command(kind: ckProjectCrs, crsCode: "")
+        doAssert st.mapCrs.isNone and st.unitSources.len == 0
+        st.apply Command(kind: ckProjectCrs, crsCode: "")
+        doAssert st.said("Ignored \"project crs\""), "nothing to take away is said"
+        discard st.shutdown()
+
+      block in_a_project:
+        let job = fx.dir / "Job"
+        var st = start(config)
+        st.apply Command(kind: ckNewProject, projectPath: job)
+        doAssert st.settle(st.inProject)
+        st.flushFiles()
+        doAssert "(crs" notin readFile(documentOf(job))
+        st.setNow("banana", "was not set")
+        doAssert st.mapCrs.isNone and st.project.doc.crs.isNone, "a bad code set a system"
+        doAssert st.said("was not set")
+        # by a row of the list the chooser shows
+        st.needCrsCatalog()
+        doAssert st.settle(st.crsCatalog.status != catLoading)
+        doAssert st.crsCatalog.status == catReady, st.crsCatalog.reason
+        var code = ""
+        for r in st.crsCatalog.rows:
+          if r.number == 32140: code = r.code
+        doAssert code == "EPSG:32140"
+        st.setNow(code, "is now NAD83")
+        doAssert st.project.doc.crs.get.code == "EPSG:32140"
+        doAssert st.said("The project's coordinate system is now NAD83 / Texas South Central")
+        doAssert st.unitSources[0] == ("the project's coordinate system", suMetres),
+          "the system's unit is not the map's first"
+        st.flushFiles()
+        var problems: seq[string]
+        let back = load(readFile(documentOf(job)), problems)
+        doAssert problems.len == 0 and back.crs.isSome, "the project's file has no system"
+        doAssert back.crs.get.code == "EPSG:32140" and back.crs.get.unit == "metres" and
+          back.crs.get.wkt == st.project.doc.crs.get.wkt
+        st.setNow("EPSG:2278", "NAD83 / Texas South Central (ftUS) (EPSG:2278)")
+        doAssert st.project.doc.crs.get.code == "EPSG:2278", "set again"
+        st.apply Command(kind: ckProjectCrs, crsCode: "")
+        doAssert st.project.doc.crs.isNone and st.mapCrs.isNone
+        st.flushFiles()
+        doAssert "(crs" notin readFile(documentOf(job)), "the file still has the system"
+        discard st.shutdown()
+
+      block read_only_project:
+        let job = fx.dir / "Kept"
+        var owner = start(config)
+        owner.apply Command(kind: ckNewProject, projectPath: job)
+        doAssert owner.settle(owner.inProject and not owner.project.readOnly)
+        var st = start(config)
+        st.apply Command(kind: ckOpenProject, projectPath: job)
+        doAssert st.settle(st.inProject and st.project.readOnly), "not read-only"
+        st.setNow("EPSG:2278", "is now NAD83")
+        doAssert st.project.doc.crs.isNone, "a read-only project was changed"
+        doAssert st.mapCrs.get.code == "EPSG:2278" and st.said("the project is read-only")
+        owner.flushFiles()
+        doAssert "(crs" notin readFile(documentOf(job))
+        st.apply Command(kind: ckCloseProject)
+        doAssert st.settle(not st.inProject)
+        doAssert st.mapCrs.isNone, "the run's system outlived its project"
+        discard st.shutdown()
+        discard owner.shutdown()
+
+      block chosen_by_hand:
+        var st = start(config)
+        let file = fx.dir / "land.p1"
+        var d = CrsDef()
+        let lines = st.log.nextSerial
+        st.apply Command(kind: ckChooseCrs, origin: coAgent, crsChoice: CrsChoice(path: file,
+          code: "epsg:4267", byHand: true))
+        doAssert st.settle(st.crsChoices.chosenFor(file, d)), "not chosen"
+        doAssert d.code == "EPSG:4267" and d.name == "NAD27", d.name
+        st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: file, code: "nonsense",
+          byHand: true))
+        doAssert st.settle(st.log.nextSerial > lines + 0 and st.said("was not chosen for land.p1"))
+        doAssert st.crsChoices.chosenFor(file, d) and d.code == "EPSG:4267", "a bad code replaced it"
+        st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: file, byHand: false))
+        doAssert not st.crsChoices.chosenFor(file, d), "not taken back"
+        st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(byHand: true, code: "EPSG:4267"))
+        doAssert st.said("names no survey file")
+        discard st.shutdown()
 
   echo "tprojectcrs: done"
 

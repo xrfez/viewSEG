@@ -32,10 +32,10 @@ const
     ## beside the settings; a slice by shot log writes a new file; an SPS export of a
     ## shot log does)
   Preferences* = {ckSettings, ckRememberPlace, ckImportSettings, ckLayout, ckLoadLayout,
-    ckProjectFolder, ckUpdateSurvey, ckVibProfile, ckVibWeights, ckShotLayout}
+    ckProjectFolder, ckProjectCrs, ckUpdateSurvey, ckVibProfile, ckVibWeights, ckShotLayout}
     ## refused: the user's preferences and the windows' arrangement; a
-    ## project's data folders and its survey's update, which are written
-    ## into the project
+    ## project's data folders, its coordinate system and its survey's update, which
+    ## are written into the project
   Offered* = {ckOpen, ckBrowse, ckShowFile, ckShowTrace, ckClose, ckCancelJob, ckReorderJob,
     ckRemoveJob, ckGather, ckView, ckDisplay, ckHeader, ckSort, ckFilter, ckProcessing,
     ckReverseAll, ckBack,
@@ -44,6 +44,7 @@ const
     ckClearSelection, ckLoadSurvey, ckUnloadSurvey, ckMapView, ckMapBack, ckMapLayer,
     ckSelectPoints, ckHoverPoints, ckSelectShotRows,
     ckShowPoints, ckJoin, ckClearSurvey, ckSelectUnmatched, ckSurveyUnits, ckChooseUnit,
+    ckChooseCrs,
     ckRetry, ckStopReading,
     ckPrepare, ckOpenPair, ckInspect, ckSpectrum, ckSpectrumDisplay, ckCloseSpectrum,
     ckSpectrumPanel, ckAuxWindow,
@@ -69,7 +70,8 @@ const
     ## does reading what survey files' headers say of their unit
     ## (`ckSurveyUnits`), the first bytes of each, for the import's window;
     ## a unit chosen for the import (`ckChooseUnit`) is a label for the
-    ## session, as the window's choice is.
+    ## session, as the window's choice is; so is a survey file's coordinate system
+    ## (`ckChooseCrs`).
     ## An agent's edits (kill, reverse, undo, redo, clear) are shown for the
     ## session only, never remembered with the file; listing what is
     ## remembered (`ckFileMemory`) only reads. The spectrum windows (an FFT window opened, shown

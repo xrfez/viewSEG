@@ -414,6 +414,7 @@ proc runCommand*(state: var AppState; fe: Frontend; arguments: string;
   of ckChooseUnit:
     for p in c.unitChoice.survey.mitems: p = fromProgram(p)
     if c.unitChoice.file.len > 0: c.unitChoice.file = fromProgram(c.unitChoice.file)
+  of ckChooseCrs: c.crsChoice.path = fromProgram(c.crsChoice.path)
   else: discard
   c.origin = coAgent # what it changes is for the session only: core decides (`keeps`)
   let before = state.log.nextSerial
