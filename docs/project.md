@@ -518,8 +518,8 @@ each opened file queued to be matched (`followProject`).
   latest ask is taken in: an answer that comes after a clear, or after the project closed, is
   dropped. Setting the system the project has already changes nothing.
 - **What an agent's commands keep:** as for everything else, an agent's changes are for
-  the session unless the level admits a keep. It may make (a new folder only), open and
-  close projects. Its trace edits, presets, filters and survey imports are not written
+  the session unless the level admits a keep. It may open and close
+  projects. Its trace edits, presets, filters and survey imports are not written
   into a project. `project folder` and `project crs` are offered at keep and change only
   the project document. `update survey`, which writes the survey the project keeps, stays
   the user's alone until a write can ask.

@@ -9732,9 +9732,12 @@ proc shotLayoutCmd(state: var AppState; cmd: Command) =
   let key = headerKey(state.shotLogKeys(cmd.slogIndex))
   state.change(cmd.origin, s): s.shotLayouts.remember(key, layout)
   if loaded.stored.len > 0 and state.inProject and not state.readOnlyProject:
+    var differs = false
     for s in state.project.doc.shotLogs.mitems:
-      if s.file == loaded.stored: s.layout = layout
-    state.projectChanged()
+      if s.file == loaded.stored and s.layout != layout:
+        s.layout = layout
+        differs = true
+    if differs: state.projectChanged()
 
 proc finishShotCell(state: var AppState; index: int) =
   let loaded = state.shotLogs[index]
@@ -11154,27 +11157,31 @@ proc projectFolder(state: var AppState; cmd: Command) =
   let path = if cmd.folderPath.len > 0: canonical(cmd.folderPath) else: ""
   case cmd.folderAction
   of faAdd:
-    if path.len == 0: state.ignore(cmd, "no folder was named")
+    var why = ""
+    if path.len == 0: why = "no folder was named"
     elif p.dir.isInside(path) or path.isInside(p.dir):
-      state.ignore(cmd, "a project's data folder cannot hold the project, nor be inside it")
+      why = "a project's data folder cannot hold the project, nor be inside it"
     elif p.folders.anyIt(it.path == path) or p.doc.data.anyIt(it.absolute == path):
-      state.ignore(cmd, path & " is a data folder of the project already")
+      why = path & " is a data folder of the project already"
     elif p.doc.data.len >= MaxProjectData:
-      state.ignore(cmd, "a project has at most " & $MaxProjectData & " data folders")
-    else:
-      p.doc.data.add placeOf(p.dir, path)
-      state.log.add(sevInfo, "project", path & " is a data folder of the project " & p.doc.name &
-        " now.")
+      why = "a project has at most " & $MaxProjectData & " data folders"
+    if why.len > 0:
+      state.ignore(cmd, why)
+      return
+    p.doc.data.add placeOf(p.dir, path)
+    state.log.add(sevInfo, "project", path & " is a data folder of the project " & p.doc.name &
+      " now.")
   of faRemove:
     var at = -1
     for i, d in p.doc.data:
       if d.absolute == path or (i < p.folders.len and p.folders[i].path == path): at = i
-    if at < 0: state.ignore(cmd, path & " is not a data folder of the project")
-    else:
-      p.doc.data.delete(at)
-      if at < p.folders.len: p.folders.delete(at)
-      state.log.add(sevInfo, "project", path & " is no longer a data folder of the project " &
-        p.doc.name & " (nothing in it was changed).")
+    if at < 0:
+      state.ignore(cmd, path & " is not a data folder of the project")
+      return
+    p.doc.data.delete(at)
+    if at < p.folders.len: p.folders.delete(at)
+    state.log.add(sevInfo, "project", path & " is no longer a data folder of the project " &
+      p.doc.name & " (nothing in it was changed).")
   of faLocate:
     var at = -1
     for i, d in p.doc.data:

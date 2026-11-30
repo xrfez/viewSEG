@@ -12,9 +12,12 @@
 ## look was applied. With `openProject` submitting the job for an agent below
 ## keep, the log did not say the open needs keep. With remove, clear, remap,
 ## cell edit, undo and redo of a shot log classed keep and not in `FileRefusal`,
-## each was applied at keep and at write and the stored copy changed.
+## each was applied at keep and at write and the stored copy changed. With an
+## ignored project folder falling through to the save, the project file was
+## rewritten (ignoredKeepWritesNothing); with the shot layout write unguarded,
+## the same layout again rewrote it (sameShotLayoutWritesNothing).
 
-import std/[json, os, strutils]
+import std/[json, os, strutils, times]
 import viewSEG/core/[agentlevels, project, references, state]
 import viewSEG/remote/tools
 import utils/[fixtures, waiting]
@@ -145,6 +148,46 @@ proc main*() =
       doAssert st.project.doc.hasSurvey, "a write-level clear dropped the survey"
       st.shutdown()
 
+  block ignoredKeepWritesNothing:
+    withFixtures fx:
+      let field = fx.dir / "field"
+      createDir(field)
+      let record = field / "stations.sgd"
+      moveFile(fx.stationsSegd(), record)
+      let survey = fx.surveySps()
+      let job = fx.dir / "ignored"
+      var st = appIn(fx.dir / "config")
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: record)
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+      st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
+      doAssert st.settle(st.inProject)
+      st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id,
+        joinFiles: sps(survey.s, survey.r, survey.x), joinUnits: JoinUnits(survey: suMetres))
+      doAssert st.settle(st.project.doc.hasSurvey and not st.importing), "the survey was not kept"
+      st.flushFiles()
+      let stray = job / "survey" / "files" / "stray.sps"
+      copyFile(survey.s, stray)
+      let store = job / SurveyStoreName
+      let nif = job / ProjectFileName
+      let held = (readFile(store), getLastModificationTime(store), readFile(nif),
+        getLastModificationTime(nif))
+      st.agentLevel = alKeep
+      let asks = [
+        %*{"kind": "project folder", "folderAction": "add", "folderPath": ""},
+        %*{"kind": "project folder", "folderAction": "remove",
+          "folderPath": fx.dir / "nowhere"},
+        %*{"kind": "project folder", "folderAction": "add", "folderPath": job / "inside"}]
+      for ask in asks:
+        let (applied, text) = st.give(fe, ask)
+        doAssert applied, $ask & ": " & text
+        st.flushFiles()
+        doAssert fileExists(stray), $ask & " deleted the unused survey copy"
+        doAssert readFile(store) == held[0] and getLastModificationTime(store) == held[1],
+          $ask & " rewrote the survey store"
+        doAssert readFile(nif) == held[2] and getLastModificationTime(nif) == held[3],
+          $ask & " rewrote the project file"
+      st.shutdown()
+
   block demuxIsAWrite:
     withFixtures fx:
       let path = fx.surveySegy()
@@ -210,6 +253,28 @@ proc main*() =
           st.refused(fe, ask, ["writes a file", "asking step"])
           doAssert (readFile(copy), getLastModificationTime(copy)) == held,
             $ask & " changed the copy at " & $level
+      st.shutdown()
+
+  block sameShotLayoutWritesNothing:
+    const ShotSample = currentSourcePath().parentDir.parentDir / "samples" / "land" / "shotlog.csv"
+    withFixtures fx:
+      let job = fx.dir / "layout"
+      var st = appIn(fx.dir / "config")
+      st.apply Command(kind: ckNewProject, projectPath: job)
+      doAssert st.settle(st.inProject), st.log[st.log.len - 1].text
+      st.apply Command(kind: ckImportShotLog, logPath: ShotSample)
+      doAssert st.settle(st.shotLogCount == 1 and st.shotLogStored(0).len > 0 and
+        st.jobs.active.len == 0), "the shot log was not stored"
+      st.agentLevel = alKeep
+      let layout = ShotLayout(columns: @[ShotColumnLayout(name: "sequence", width: 4.0)])
+      st.apply Command(kind: ckShotLayout, origin: coAgent, slogIndex: 0, slogLayout: layout)
+      doAssert st.saved(job).len > 0
+      let nif = job / ProjectFileName
+      let held = (readFile(nif), getLastModificationTime(nif))
+      st.apply Command(kind: ckShotLayout, origin: coAgent, slogIndex: 0, slogLayout: layout)
+      st.flushFiles()
+      doAssert (readFile(nif), getLastModificationTime(nif)) == held,
+        "the same layout again rewrote the project file"
       st.shutdown()
 
   echo "tagentdoor: done"
