@@ -2,7 +2,13 @@
 
 A grid file is a shift model a coordinate transformation uses when a formula is not
 enough on its own, for example to move positions from one geodetic datum to another.
-viewSEG does not download grid files. This folder ships none.
+viewSEG does not download grid files. This folder ships one: `us_noaa_conus.tif`, the
+NAD27 to NAD83 shift for the conterminous United States, so that transformation uses
+it out of the box.
+
+Grids for Canada and Alaska are not shipped. For the basic NAD27 to NAD83 shift there,
+fetch `ca_nrc_ntv2_0.tif` (Canada) and `us_noaa_alaska.tif` (Alaska) from the PROJ-data
+project, <https://cdn.proj.org/>, and put them where the next section says.
 
 ## Where to put a grid file
 
@@ -21,6 +27,7 @@ library are at <https://cdn.proj.org>.
 
 ## Licences of the files in this folder
 
-No grid file is shipped here, so there is none to list. A file you add keeps the
-licence its publisher gave it. That licence is not viewSEG's MIT licence. Read it
-before you copy the file into a grids folder.
+`us_noaa_conus.tif` is public domain: its source is NOAA's National Geodetic Survey, and
+it is distributed by the PROJ-data project. A file you add keeps the licence its
+publisher gave it. That licence is not viewSEG's MIT licence. Read it before you copy the
+file into a grids folder.

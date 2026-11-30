@@ -1,10 +1,12 @@
 ## Checks the release carries the coordinate library's licences, the EPSG terms
-## word for word, the ownership acknowledgement, and `grids/README.md`.
+## word for word, the ownership acknowledgement, `grids/README.md` and the shipped
+## grid `grids/us_noaa_conus.tif`.
 ##
 ## Seen to fail: with the EPSG paragraph left out of `writeLicences` (the
 ## `text.add` of `terms` removed), "licences text lacks the EPSG terms"; with
 ## `EpsgAcknowledgement` not added to the About lines, "About lines lack the
-## acknowledgement"; with `"grids"` taken out of `TopLevel`, "package list lacks grids".
+## acknowledgement"; with `"grids"` taken out of `TopLevel`, "package list lacks grids"; with `writeGrids`
+## copying the README only, "package lacks the conus grid".
 
 import std/[os, strutils, tempfiles]
 import ../../tools/package as releasetool
@@ -55,6 +57,9 @@ proc checkCoordRelease*(root: string) =
 
   releasetool.writeGrids(root, tmp)
   doAssert fileExists(tmp / "grids" / "README.md"), "package lacks grids/README.md"
+  doAssert fileExists(tmp / "grids" / releasetool.ConusGrid), "package lacks the conus grid"
+  doAssert readFile(root / "grids" / releasetool.ConusGrid) ==
+    readFile(tmp / "grids" / releasetool.ConusGrid), "packaged grid differs from the tree's"
   doAssert "grids" in releasetool.TopLevel, "package list lacks grids"
   let readme = readFile(root / "grids" / "README.md")
   doAssert "does not download" in readme

@@ -237,12 +237,16 @@ func epsgTermsParagraph(thirdParty: string): string =
       break
   lines.join("\n").strip
 
+const ConusGrid* = "us_noaa_conus.tif"
+
 proc writeGrids*(root, dir: string) =
-  ## The release's `grids/` folder: its README only. No grid data file is shipped.
-  let src = root / "grids" / "README.md"
-  requireFile(src, "grids/README.md")
+  ## The release's `grids/` folder: its README and the one grid file that ships,
+  ## `us_noaa_conus.tif` (NAD27 to NAD83, conterminous US).
   createDir(dir / "grids")
-  copyFile(src, dir / "grids" / "README.md")
+  for name in ["README.md", ConusGrid]:
+    let src = root / "grids" / name
+    requireFile(src, "grids/" & name)
+    copyFile(src, dir / "grids" / name)
 
 proc writeLicences(p: Packager; t: Target; dir: string) =
   let dest = dir / "licences"

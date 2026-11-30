@@ -11,7 +11,8 @@
 ## and after. With the hook that frees the context removed (the thread's context
 ## left to leak) the same test fails (860 MB over 200 threads, bound 1 MB); with
 ## the hook it grows by 0 bytes and 0 handles. Making a failed point +Inf instead
-## of NaN also fails it.
+## of NaN also fails it. With `grids/us_noaa_conus.tif` moved away, the shipped-grid
+## test fails (the transformation still lists the grid as missing: `with.report.better.len == 0`).
 
 import std/[math, options, os, atomics, strutils]
 import parseSEG/common/diagnostics
@@ -169,6 +170,19 @@ proc grids() =
   doAssert near(d, 7.17, 0.05), $d
   echo "grid shift ftUS: ", d
   setGridFolders(@[])
+
+proc shippedGrid() =
+  # the program's own grids folder holds the conterminous-US grid: 39 N, 98 W NAD27 -> NAD83
+  setGridFolders(@[])
+  let without = run("EPSG:4267", "EPSG:4269", [-98.0], [39.0])
+  setGridFolders(@["grids"])
+  let with = run("EPSG:4267", "EPSG:4269", [-98.0], [39.0])
+  setGridFolders(@[])
+  doAssert with.report.better.len == 0, $with.report.better
+  # degrees to metres at 39 N: about 111 km per degree north, 86 km per degree east
+  let d = hypot((with.x[0] - without.x[0]) * 86_500.0, (with.y[0] - without.y[0]) * 111_000.0)
+  doAssert d > 1.0, "the shipped grid did not move the point: " & $d & " m"
+  echo "shipped grid shift m: ", d
 
 proc perPoint() =
   # NAD27 -> NAD83 / UTM 14N: 50N 10E is far from every area of use and gets a
@@ -379,6 +393,7 @@ proc main*() =
   onWorker(units)
   onWorker(sameSystem)
   onWorker(grids)
+  onWorker(shippedGrid)
   onWorker(perPoint)
   onWorker(outsideArea)
   onWorker(grids2)
