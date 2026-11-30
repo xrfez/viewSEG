@@ -337,7 +337,7 @@ proc builderFor(path: string; kind: FileKind; info: FileInfo;
   initSurveyFileBuilder(path, kind, info.size, info.lastWriteTime, lines.lineNaming,
     lines.trailingDigits)
 
-proc startOfFile(path: string): tuple[text: string; whole: bool] =
+proc startOfFile*(path: string): tuple[text: string; whole: bool] =
   ## The first `HeadBytes` of the file at `path` (fewer for a smaller file), and whether
   ## that is all of it.
   var f: File
@@ -391,6 +391,29 @@ proc keepHeadCrs(l: var SurveyLayer; fp: FilePlace) =
   l.headCrs = fp.headCrs
   l.headUnit = fp.headUnit.unit
   l.headLatLon = fp.latLon
+
+proc keepHeadOf*(l: var SurveyLayer; path: string; kind: JoinFileKind; angles = false) =
+  ## Keeps on layer `l` what the first bytes of the file at `path` say of its system and
+  ## unit (as `keepHeadCrs` does for a file read to be placed); `angles`: its records give
+  ## latitude and longitude. For job threads. A file that cannot be read keeps nothing.
+  try:
+    let (head, whole) = startOfFile(path)
+    l.headCrs = headCrsOf(head, kind, whole)
+    l.headUnit = headUnitOf(head, kind, whole).unit
+    l.headLatLon = angles or (kind == jkSps and latLonOf(head, kind, whole))
+  except CatchableError:
+    discard
+
+proc keepHeadOf*(l: var SurveyLayer; headers: openArray[SpsHeader]) =
+  ## Keeps on SPS layer `l` what the H records `headers` (as a store kept them) say of its
+  ## system and unit, with no file read (a project's layers are made from its store).
+  var text = ""
+  for h in headers:
+    text.add (if h.raw.len > 0: h.raw
+      else: "H" & alignLeft(h.code, 3) & alignLeft(h.description, 28) & h.data) & "\n"
+  l.headCrs = headCrsOf(text, jkSps, whole = true)
+  l.headUnit = headUnitOf(text, jkSps, whole = true).unit
+  l.headLatLon = latLonOf(text, jkSps, whole = true)
 
 proc readSpsLayer(path: string; kind: FileKind; ctx: JobContext; p: var Problems;
     lines: JoinOptions; place: FilePlace): SurveyLayer =
@@ -901,6 +924,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
             if wantLayer:
               p.sayJoin(b.relationsLog, 0)
               var layer = b.finish()
+              layer.keepHeadOf(jf.path, jkSps)
               if share and layer.relationRuns > 0:
                 sources.add (i, nil, layer.relations, kept.len)
                 kept.add move layer
@@ -928,7 +952,9 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
           g[].addP1(pf)
           if wantLayer:
             ctx.setPhase "preparing the map: " & name
-            postLayer(p1Layer(jf.path, sniffed, info, pf, opts), ctx, to)
+            var layer = p1Layer(jf.path, sniffed, info, pf, opts)
+            layer.keepHeadOf(jf.path, jkP1, pf.anglesOnly)
+            postLayer(move layer, ctx, to)
         of jkCsv:
           let (_, text) = readWhole(jf.path, ctx, "CSV tables")
           heads.add SurveyHead(file: jf, done: true,

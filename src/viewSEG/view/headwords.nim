@@ -41,7 +41,7 @@ func headRow*(f: HeadFile; rows: openArray[CrsRow];
   if number == 0 and not h.datumsDisagree:
     if h.datum.len > 0 and h.zone.len > 0:
       number = proposeCrs(h.datum, h.zone.splitWhitespace, f.unit.catalogUnitOf, entries)
-    elif h.datum.len > 0 and f.latLon:
+    if number == 0 and h.datum.len > 0 and f.latLon:
       number = h.datumEpsg
   let name = rows.nameOf(number)
   var says: seq[string]

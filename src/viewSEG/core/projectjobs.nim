@@ -28,8 +28,8 @@ import std/[locks, monotimes, os, strutils, sysrand, times]
 from numbertext import toFloatGuarded
 import parseSEG
 import diskio, displaypresets, filesystem, identity, inbox, jobs, join, layouts,
-  ofile, persist, processing, project, projectnif, session, shotlogjobs, survey, surveystore,
-  threads, vendormaps
+  ofile, persist, processing, project, projectnif, session, shotlogjobs, survey, surveyjobs,
+  surveystore, threads, vendormaps
 import records/[schema, storeprotocol, storethread, travelnames]
 
 type NewProject* = object
@@ -765,6 +765,8 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; to: Poster): JobWo
         var names: seq[string] = @[]
         var b: SurveyFileBuilder
         var building = false
+        var spsHeaders: seq[SpsHeader] = @[] # the H records of the file being built
+        var seenHeaders = false
         # one file of each kind: of two the store holds the later is used, the earlier is
         # neither on the map nor in the geometry (a project saved when more were allowed)
         # (the kinds come from the store's file headers: its record blocks are passed over,
@@ -795,9 +797,14 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; to: Poster): JobWo
             b = initSurveyFileBuilder(dir.partOf(f.copy), f.fileKind, f.size, f.modified,
               naming, opts.trailingDigits)
             building = true
+            spsHeaders = @[]
+            seenHeaders = false
         proc onSps(f: StoredFile; part: SpsFile) =
           if skipping: return
           if building:
+            if not seenHeaders:
+              seenHeaders = true
+              spsHeaders = part.headers
             for q in part.points:
               b.addPoint(roleOf(q.kind), b.lineOf(q.lineName, q.line), q.point,
                 pointIndex(q.index), q.easting, q.northing, q.elevation)
@@ -822,6 +829,7 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; to: Poster): JobWo
           if skipping: return
           if building:
             var l = b.finish()
+            l.keepHeadOf(spsHeaders)
             l.withLevels()
             built.add l
             building = false

@@ -3,7 +3,8 @@
 ## system, a file that states nothing gets no row, no files give no rows.
 ##
 ## Seen to fail: with the unit left out of the lookup (every unit `cuOther`), `resolved` found
-## no system.
+## no system; with a file of angles that names a zone resolving nothing not falling back to
+## the datum's geographic code, `angles_with_a_zone` failed.
 
 import std/strutils
 import viewSEG/core/[crsnames, crsrows, surveyunit]
@@ -13,7 +14,8 @@ const Rows = [
   CrsRow(code: "EPSG:2278", number: 2278, kind: rkProjected, unit: cuFtUs,
     name: "NAD83 / Texas South Central (ftUS)"),
   CrsRow(code: "EPSG:32614", number: 32614, kind: rkProjected, unit: cuMetres,
-    name: "WGS 84 / UTM zone 14N")]
+    name: "WGS 84 / UTM zone 14N"),
+  CrsRow(code: "EPSG:4269", number: 4269, kind: rkGeographic, unit: cuOther, name: "NAD83")]
 
 proc main*() =
   block resolved:
@@ -40,6 +42,12 @@ proc main*() =
       r[0].text.endsWith("That names no system the program knows."), $r
     let g = headRows([HeadFile(name: "x.p1", crs: HeadCrs(epsg: 99999))], Rows)
     doAssert g.len == 1 and g[0].code == "", $g
+
+  block angles_with_a_zone:
+    let f = HeadFile(name: "deg.s", unit: suDegrees, latLon: true, crs: HeadCrs(datum: "NAD83",
+      datumEpsg: 4269, zone: "Texas South Central"))
+    let r = headRows([f], Rows)
+    doAssert r.len == 1 and r[0].code == "EPSG:4269", $r
 
   block says_nothing:
     doAssert headRows([HeadFile(name: "plain.s")], Rows).len == 0
