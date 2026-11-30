@@ -1,24 +1,27 @@
 ## A keep writes what a save keeps only when the level admits it, without a window.
 ##
-## At change, an agent's station move and trace rule are in effect and the document
-## stays clean: the log says "for this run only" and the tool answer says it was not
-## kept. At keep, the same move is in the document and the project needs a save.
+## At change, the door refuses a keep: it needs keep. Applied as an agent command,
+## a station move and a trace rule are in effect and the document stays clean: the
+## log says "for this run only". At keep, the same move given through the door is
+## in the document and the project needs a save.
 ## Subfolders at change are listed and not written. An agent's deletion of the chosen
-## reference does not clear the kept choice; a window's does. Closing the project, or
+## reference is refused at the door, so the kept choice stays; a window's delete clears
+## it. Closing the project, or
 ## dropping below change, drops what was in effect only.
 ##
 ## A name pattern, a text or binary header, a project's auxiliary mark and a
-## sensor follow that: at change they are in effect, the project and settings
-## files are unchanged, and the tool answer says it was not kept. At keep they
-## are written. A window edit afterwards does not write the agent's entry. At
+## sensor follow that: at change the door refuses them, and applied as an agent
+## command they are in effect, the project and settings files unchanged. At keep
+## they are written. A window edit afterwards does not write the agent's entry. At
 ## look they are refused. A shot-log layout at change is in effect only and is
 ## not written into the settings. Removing, clearing or remapping a shot log,
 ## editing a cell, and undoing or redoing that edit, and a project folder or
 ## coordinate system, are refused below keep: each changes what the project is,
 ## and an overlay would disagree with files then read from disk. A vibrator QC
 ## profile or its weights at change are in effect and not stored; at keep they
-## are still not stored, and the answer does not say it was not kept. Dropping
-## below change puts plot roles back and drops these overlays.
+## are stored in the project document, as a window's are. Dropping below change
+## puts plot roles back and drops these overlays. An agent's deletion of a
+## reference is refused at the door, so the kept choice stays.
 ##
 ## A window command is an edit of what is in effect, applied again to what a save
 ## writes. It does not copy the list in effect. An agent's move or rule below keep
@@ -40,7 +43,7 @@ import std/[json, os, sequtils, strutils]
 import viewSEG/core/[agentlevels, analysis, edits, inbox, outputnames, outputtext,
   persist, project, references, shotlayout, state, stationmoves, tracerules,
   vibprofile]
-import viewSEG/remote/tools
+import viewSEG/remote/[schema, tools]
 import utils/[fixtures, vibfiles, waiting]
 
 proc appIn(dir: string): AppState =
@@ -63,6 +66,24 @@ proc agent(st: var AppState; fe: Frontend; command: JsonNode): JsonNode =
   doAssert applied, $command & ": " & raw
   doAssert st.settle(busy(st, fe).len == 0), $command & ": " & $busy(st, fe)
   answerOf(raw)
+
+proc agentCmd(command: JsonNode): Command =
+  ## The same command, as an agent would give it, for a direct `apply`. The door
+  ## refuses a keep below keep; the handler still holds it for the session.
+  var kind: CommandKind
+  let why = kindOf(command, kind)
+  doAssert why.len == 0, why
+  result = newCommand(kind)
+  result.origin = coAgent
+  var problems: seq[string]
+  decodeFields(command, result, problems)
+  doAssert problems.len == 0, $problems
+
+proc doorRefusesKeep(st: var AppState; fe: Frontend; command: JsonNode) =
+  var applied = false
+  let raw = st.runCommand(fe, $command, applied)
+  doAssert not applied, $command & ": " & raw
+  doAssert "needs keep" in raw, $command & ": " & raw
 
 proc openJob(st: var AppState; path: string) =
   st.apply Command(kind: ckNewProject, projectPath: path)
@@ -149,19 +170,22 @@ proc main*() =
       var st = appIn(cfg)
       st.openJob(fx.dir / "change")
       st.agentLevel = alChange
-      let answer = st.agent(fe, moved())
+      st.doorRefusesKeep(fe, moved())
+      st.apply agentCmd(moved())
       doAssert st.stationMoves.len == 1, "the move is not in effect"
       doAssert st.project.doc.stationMoves.len == 0, "an agent's move at change was written"
       doAssert not st.needsSave(sdProject), "a move that was not kept needs a save"
       doAssert st.said("for this run only"), "the log did not say it is for this run only"
-      doAssert answer.hasKey("kept") and not answer["kept"].getBool, $answer
-      let rules = st.agent(fe, %*{
+      doAssert st.takeNotKept
+      let rule = %*{
         "kind": "trace rule", "ruleLine": 1001, "rulePoint": 101, "ruleIndex": 1,
-        "ruleComponent": 12, "ruleKind": "killed", "ruleOn": true, "ruleFrom": 1772323230})
+        "ruleComponent": 12, "ruleKind": "killed", "ruleOn": true, "ruleFrom": 1772323230}
+      st.doorRefusesKeep(fe, rule)
+      st.apply agentCmd(rule)
       doAssert st.traceRules.len == 1 and st.project.doc.traceRules.len == 0,
         "an agent's rule at change was written"
       doAssert not st.needsSave(sdProject)
-      doAssert rules.hasKey("kept") and not rules["kept"].getBool, $rules
+      doAssert st.takeNotKept
       discard st.agent(fe, %*{"kind": "subfolders", "subfolders": true})
       doAssert st.includesSubfolders and not st.project.doc.includeSubfolders,
         "subfolders at change were written"
@@ -198,7 +222,8 @@ proc main*() =
       var st = appIn(cfg / "drop")
       st.openJob(fx.dir / "drop")
       st.agentLevel = alChange
-      discard st.agent(fe, moved())
+      st.doorRefusesKeep(fe, moved())
+      st.apply agentCmd(moved())
       doAssert st.stationMoves.len == 1 and st.project.doc.stationMoves.len == 0
       st.apply Command(kind: ckAgentLevel, agentLevel: alLook)
       doAssert st.agentLevel == alLook
@@ -220,9 +245,12 @@ proc main*() =
       st.apply Command(kind: ckSelectReference, refId: id)
       doAssert st.keptSettings.referenceId == id, "the window's choice was not kept"
       st.agentLevel = alChange
-      discard st.agent(fe, %*{"kind": "delete reference", "refId": id})
-      doAssert st.chosenReference.len == 0, "the deletion did not clear the live choice"
-      doAssert st.keptSettings.referenceId == id, "an agent's delete cleared the kept choice"
+      var applied = false
+      let raw = st.runCommand(fe, $ %*{"kind": "delete reference", "refId": id}, applied)
+      doAssert not applied, raw
+      doAssert "writes a file" in raw and "asking step" in raw, raw
+      doAssert st.chosenReference == id, "a refused delete cleared the live choice"
+      doAssert st.keptSettings.referenceId == id, "a refused delete cleared the kept choice"
       made.name = "window"
       st.apply Command(kind: ckGenerateReference, refGenerate: made)
       doAssert st.settle(st.references.entries.anyIt(it.name == "window")),
@@ -408,29 +436,37 @@ proc main*() =
       let project = st.savedFile(fx.dir / "catalog")
       let settings = st.settingsText(cfg / "catalog")
       st.agentLevel = alChange
-      let text = st.agent(fe, %*{
+      let text = %*{
         "kind": "output text", "textAction": "save", "textTemplate":
-        {"name": "Agent", "encoding": "ascii", "lines": ["C 1 {stem}", "C 2"]}})
+        {"name": "Agent", "encoding": "ascii", "lines": ["C 1 {stem}", "C 2"]}}
+      st.doorRefusesKeep(fe, text)
+      st.apply agentCmd(text)
       doAssert st.outputTextsInEffect.len == 1 and st.project.doc.outputTexts.len == 0,
         "an agent's text at change was written"
-      doAssert text.hasKey("kept") and not text["kept"].getBool, $text
+      doAssert st.takeNotKept
       doAssert st.said("for this run only")
-      let binary = st.agent(fe, %*{
+      let binary = %*{
         "kind": "output binary", "binaryAction": "save", "binarySet":
-        {"name": "Agent", "entries": [{"field": "jobId", "value": "7"}]}})
+        {"name": "Agent", "entries": [{"field": "jobId", "value": "7"}]}}
+      st.doorRefusesKeep(fe, binary)
+      st.apply agentCmd(binary)
       doAssert st.outputBinariesInEffect.len == 1 and st.project.doc.outputBinaries.len == 0
-      doAssert binary.hasKey("kept") and not binary["kept"].getBool, $binary
-      let sensor = st.agent(fe, %*{
+      doAssert st.takeNotKept
+      let sensor = %*{
         "kind": "sensor", "sensorComponent": 2, "sensorValue": 2.032,
-        "sensorUnit": "V/(in/s)"})
+        "sensorUnit": "V/(in/s)"}
+      st.doorRefusesKeep(fe, sensor)
+      st.apply agentCmd(sensor)
       doAssert st.sensors.len == 1 and st.project.doc.sensors.len == 0,
         "an agent's sensor at change was written"
-      doAssert sensor.hasKey("kept") and not sensor["kept"].getBool, $sensor
-      let mark = st.agent(fe, %*{
+      doAssert st.takeNotKept
+      let mark = %*{
         "kind": "project aux mark", "auxPosition": 2, "auxMarked": "yes",
-        "auxShiftMs": 40.0})
+        "auxShiftMs": 40.0}
+      st.doorRefusesKeep(fe, mark)
+      st.apply agentCmd(mark)
       doAssert st.projectAuxMarks.len == 1 and st.project.doc.auxMarks.len == 0
-      doAssert mark.hasKey("kept") and not mark["kept"].getBool, $mark
+      doAssert st.takeNotKept
       st.apply Command(kind: ckNamePattern, origin: coAgent, patternAction: npaSave,
         namePattern: patternOf("Only"))
       doAssert st.outputPatternsInEffect.len == 1 and st.project.doc.outputPatterns.len == 0,
@@ -502,10 +538,11 @@ proc main*() =
       var st = appIn(cfg / "catalog-look")
       st.openJob(fx.dir / "catalog-look")
       st.agentLevel = alLook
-      let sensor = st.agent(fe, %*{
+      let sensor = %*{
         "kind": "sensor", "sensorComponent": 2, "sensorValue": 2.032,
-        "sensorUnit": "V/(in/s)"})
-      doAssert sensor["ignored"].getBool, $sensor
+        "sensorUnit": "V/(in/s)"}
+      st.doorRefusesKeep(fe, sensor)
+      st.apply agentCmd(sensor)
       doAssert st.said("needs keep"), "a look was not refused"
       doAssert st.sensors.len == 0 and st.project.doc.sensors.len == 0
       doAssert not st.takeNotKept
@@ -518,9 +555,11 @@ proc main*() =
       var st = appIn(cfg / "sensor-row")
       st.openJob(fx.dir / "sensor-row")
       st.agentLevel = alChange
-      discard st.agent(fe, %*{
+      let sensor = %*{
         "kind": "sensor", "sensorComponent": 2, "sensorValue": 2.032,
-        "sensorUnit": "V/(in/s)"})
+        "sensorUnit": "V/(in/s)"}
+      st.doorRefusesKeep(fe, sensor)
+      st.apply agentCmd(sensor)
       st.apply Command(kind: ckSensor, sensorComponent: 1, sensorValue: 1.5,
         sensorUnit: "V/(m/s)")
       doAssert st.sensors.len == 2 and st.project.doc.sensors.len == 1
@@ -550,24 +589,31 @@ proc main*() =
       doAssert st.savedFile(fx.dir / "vib") == project, "the project file changed"
       st.shutdown()
 
-    block vibAtKeepIsStillNotStored:
+    block vibAtKeepIsStored:
       var st = appIn(cfg / "vib-keep")
       st.openJob(fx.dir / "vib-keep")
       st.agentLevel = alKeep
       st.apply Command(kind: ckVibProfile, origin: coAgent,
         vibProfile: VibQcProfile(harmonics: 7))
-      doAssert not st.hasVibProfileInEffect, "a keep stored the agent's profile"
-      doAssert not st.project.doc.hasVibProfile
+      doAssert st.hasVibProfileInEffect and st.vibProfileInEffect.harmonics == 7
+      doAssert st.project.doc.hasVibProfile and st.project.doc.vibProfile.harmonics == 7,
+        "a keep did not store the profile"
       doAssert not st.takeNotKept, "a keep set kept false for a profile"
-      doAssert st.said("not stored")
+      doAssert "harmonics 7" in st.savedFile(fx.dir / "vib-keep") or
+        "(harmonics 7)" in st.savedFile(fx.dir / "vib-keep"),
+        "the project file did not hold the profile"
       st.apply Command(kind: ckVibWeights, origin: coAgent,
         vibWeights: VibJobWeights(holdDownKg: 1000))
-      doAssert st.vibWeightsInEffect.holdDownKg != 1000
+      doAssert st.project.doc.vibJobWeights.holdDownKg == 1000,
+        "a keep did not store the weights"
       doAssert not st.takeNotKept
       st.agentLevel = alLook
       st.apply Command(kind: ckVibProfile, origin: coAgent,
         vibProfile: VibQcProfile(harmonics: 9))
-      doAssert not st.hasVibProfileInEffect and not st.takeNotKept
+      doAssert st.hasVibProfileInEffect and st.vibProfileInEffect.harmonics == 7,
+        "a look took the profile, or dropped the one stored"
+      doAssert st.project.doc.vibProfile.harmonics == 7
+      doAssert not st.takeNotKept
       st.apply Command(kind: ckVibProfile, vibProfile: VibQcProfile(harmonics: 7))
       doAssert st.project.doc.hasVibProfile and st.vibProfileInEffect.harmonics == 7,
         "a window's profile was not stored"

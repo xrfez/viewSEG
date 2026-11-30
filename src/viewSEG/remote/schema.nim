@@ -4,7 +4,8 @@
 ## - `toJson`, `schemaOf` and `decode` are generic over a field's type:
 ##   booleans, integers (the `distinct` ids too), numbers (NaN as `null`),
 ##   strings, enums by their names, sets and seqs as arrays, objects as their
-##   fields. A type they do not know fails the build.
+##   fields. A field of unknown document children (`seq[NifNode]`) is left out:
+##   an agent does not set those. A type they do not know fails the build.
 ## - `decode` overlays: an object given in part changes only the fields given;
 ##   a seq or a set given is the whole of it. Every problem is said with
 ##   where it was (`display.mode: ...`); nothing raises.
@@ -17,7 +18,7 @@
 ##   two refused sets of `core/agentlevel`: offered is every kind they do not name.
 
 import std/[json, macros, math, sequtils, strutils, tables, typetraits]
-import ../core/[agentlevel, state]
+import ../core/[agentlevel, nif, state]
 
 func kindsOffered(): set[CommandKind] =
   ## Every kind the door does not refuse today: not a file write, not a preference.
@@ -34,9 +35,8 @@ const
     ## beside the settings; a slice by shot log writes a new file; an SPS export of a
     ## shot log does)
   Preferences* = PreferenceRefusal
-    ## refused: the user's preferences and the windows' arrangement, the level
-    ## agent control runs at, and a project's data folders, its coordinate
-    ## system and its survey's update, which are written into the project
+    ## refused: the user's preferences and the windows' arrangement, and the
+    ## level agent control runs at
   Offered* = kindsOffered()
     ## what the `command` tool carries out: every kind the two refused sets do not name.
     ## A kind added to `Command` does not compile until it is named in
@@ -60,10 +60,10 @@ const
     ## theme it picks (`ckTheme`: the theme it draws in, not the user's
     ## preferences as a whole). A file-name pattern (`ckNamePattern`), a text
     ## header template (`ckOutputText`) and a binary header set (`ckOutputBinary`)
-    ## are kept in the project open, which must be writable. An agent may make, open
-    ## and close a project (`ckNewProject` writes a new folder only, never
-    ## data); its
-    ## trace edits and survey imports are not written into it, but a station move
+    ## are kept in the project open, which must be writable. An agent may open
+      ## and close a project. Making one writes a new folder and is refused until
+      ## the step that asks before a write exists. An agent's
+      ## trace edits and survey imports are not written into the project open, but a station move
     ## (`ckStationMove`) IS: it is kept in the project open (for the run only with none, or a
     ## read-only one), and takes effect on the map, the checks and the written positions;
     ## so is a trace rule (`ckTraceRule`: a receiver's component reversed, killed, excluded or
@@ -78,8 +78,9 @@ const
     ## the session; a folder for a demultiplexed copy, which would be written
     ## there, is refused. A reference (listed, stored, generated, a pilot rule stored or
     ## previewed, selected, renamed, deleted, copied into the project) is the program's own archive
-    ## or the project's `references` folder, never a seismic file; selecting
-    ## one is for the session when an agent asks, as a setting is
+    ## or the project's `references` folder, never a seismic file. Storing, generating, storing a
+    ## pilot rule, renaming, deleting or copying one writes a file and is refused until the step
+    ## that asks exists. Selecting one is for the session when an agent asks, as a setting is
 
 static:
   for k in CommandKind:
@@ -122,7 +123,9 @@ proc toJson*[T](x: T): JsonNode =
     for e in x: result.add toJson(e)
   elif T is object or T is tuple:
     result = newJObject()
-    for name, f in fieldPairs(x): result[name] = toJson(f)
+    for name, f in fieldPairs(x):
+      when typeof(f) is seq[NifNode]: discard # unknown document children, not set by an agent
+      else: result[name] = toJson(f)
   else:
     {.error: "no JSON form for " & $T.}
 
@@ -173,7 +176,9 @@ proc schemaOf*[T](t: typedesc[T]): JsonNode =
   elif T is object or T is tuple:
     result = %*{"type": "object", "properties": {}, "additionalProperties": false}
     var x = default(T)
-    for name, f in fieldPairs(x): result["properties"][name] = schemaOf(typeof(f))
+    for name, f in fieldPairs(x):
+      when typeof(f) is seq[NifNode]: discard
+      else: result["properties"][name] = schemaOf(typeof(f))
   else:
     {.error: "no JSON Schema for " & $T.}
 
@@ -313,8 +318,10 @@ proc decode*[T](n: JsonNode; x: var T; path: string; problems: var seq[string]) 
         var found = false
         for name, f in fieldPairs(x):
           if name == key:
-            found = true
-            decode(v, f, path & "." & name, problems)
+            when typeof(f) is seq[NifNode]: discard
+            else:
+              found = true
+              decode(v, f, path & "." & name, problems)
         if not found:
           when T is AnalysisParams:
             # A window saved before the correlation's own reference went: the
@@ -543,8 +550,7 @@ proc kindOf*(n: JsonNode; kind: var CommandKind): string =
     if cmpIgnoreCase($v, k.str) == 0:
       kind = v
       if v in WritesAFile:
-        return "\"" & $v & "\" writes a file, which an agent may not do; the user can, " &
-          "from the windows"
+        return writeRefused(v)
       if v in Preferences:
         return "\"" & $v & "\" changes the user's preferences or the windows' " &
           "arrangement, which an agent may not do"

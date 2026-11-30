@@ -74,7 +74,7 @@ const Reached = {
   "window.width": "",
   "window.height": "",
   "window.maximized": "", "recentFiles": "open", "recentFolders": "browse",
-  "recentProjects": "new project", "lastProject": "", "reopenProject": "",
+  "recentProjects": "open project", "lastProject": "", "reopenProject": "",
   "shotLayouts": "",
   "plot.display.visible": "", "plot.display.orientation": "display",
   "plot.display.mode": "display", "plot.display.fills": "display",
@@ -287,6 +287,16 @@ proc main*() =
     copyFile(fx.longSpreadSegy(), other)
     let sps = fx.surveySps()
     let dir = fx.dir / "config"
+    # Making a project writes a folder, which the door refuses. A window makes it
+    # in another settings folder, so the agent's kept settings do not see it.
+    block theProject:
+      var maker = appIn(fx.dir / "maker")
+      maker.apply Command(kind: ckNewProject, projectPath: fx.dir / "the agent's job",
+        dataFolders: @[agentDir])
+      doAssert maker.settle(maker.inProject), maker.log[maker.log.len - 1].text
+      maker.apply Command(kind: ckCloseProject)
+      doAssert maker.settle(not maker.inProject)
+      maker.shutdown()
     let fe = Frontend()
     let fixtures = (readFile(mine), getLastModificationTime(mine))
     var given: set[CommandKind] ## the kinds of command the agent gave
@@ -345,9 +355,12 @@ proc main*() =
       let t = st.firstTrace + 3
       st.agent(%*{"kind": "hover", "trace": t})
       st.agent(%*{"kind": "list references"})
-      st.agent(%*{"kind": "store reference", "refStore": {"name": "agent pilot",
-        "trace": st.firstTrace, "fromMs": 0, "toMs": -1}})
-      doAssert st.references.entries.len >= 1, "the reference was not stored"
+      # storing a reference writes a file, so the door refuses it and its fields
+      # are not in the command codec. A window stores one so the later select
+      # and correlate have an id. Not counted in `given`.
+      st.apply Command(kind: ckStoreReference, refStore: StoredReference(
+        name: "agent pilot", trace: st.firstTrace, fromMs: 0, toMs: -1))
+      doAssert st.settle(st.references.entries.len >= 1), "the reference was not stored"
       let rid = st.references.entries[0].id
       st.agent(%*{"kind": "select reference", "refId": rid})
       # The stored sweep is the whole record, so the job cannot finish. The
@@ -370,20 +383,8 @@ proc main*() =
       doAssert not st.compareOpen
       st.agent(%*{"kind": "clear compare", "compareSlot": "both"})
       doAssert not st.compareA.filled and not st.compareB.filled
-      st.agent(%*{"kind": "generate reference", "refGenerate": {"name": "agent sweep",
-        "law": "linear", "f1Hz": 8, "f2Hz": 40, "durationMs": 1000, "dtMs": 2, "amplitude": 1}})
-      st.agent(%*{"kind": "pilot reference", "refPilot": {"name": "agent record pilot",
-        "aux": false, "trace": 1, "startMs": 0, "spanMs": 100}})
       st.agent(%*{"kind": "pilot preview", "refPilot": {"aux": true, "trace": 1,
         "startMs": 0, "spanMs": 100}})
-      var sweep = ""
-      for e in st.references.entries:
-        if e.name == "agent sweep": sweep = e.id
-      doAssert sweep.len > 0, "the generated reference was not stored"
-      st.agent(%*{"kind": "rename reference", "refId": rid, "refNewName": "agent pilot renamed"})
-      # Delete a reference that is not the choice: deleting the choice clears
-      # it, so this select would no longer be visible at the end.
-      st.agent(%*{"kind": "delete reference", "refId": sweep})
       st.agent(%*{"kind": "select", "traces": [t]})
       st.agent(%*{"kind": "headers shown", "inspect": ["trace headers", "trace samples"]})
       doAssert st.inspection.answer.traces.len == 1, "the Headers window's reader read nothing"
@@ -572,16 +573,23 @@ proc main*() =
       doAssert not st.treatOf(third).isSet
       doAssert not st.treated["forced"]["recording"].getBool, $st.treated
       st.agent(%*{"kind": "clear survey"}) # in memory only (ignored here: none is imported)
-      st.agent(%*{"kind": "new project", "projectPath": fx.dir / "the agent's job",
-        "dataFolders": [agentDir]})
-      doAssert st.inProject and st.settings.lastProject == fx.dir / "the agent's job"
-      if st.mainReferences.entries.len > 0:
-        st.agent(%*{"kind": "copy reference", "refId": st.mainReferences.entries[0].id})
-      else:
-        st.agent(%*{"kind": "copy reference", "refId": "none"})
+      # keep-class kinds the door offers. No shot log is loaded and no project is
+      # open, so each is ignored and changes no setting. Counted in `given`.
+      st.agent(%*{"kind": "project folder", "folderAction": "add", "folderPath": agentDir})
+      st.agent(%*{"kind": "project crs"})
+      st.agent(%*{"kind": "vibrator profile", "vibProfile": {"harmonics": 7}})
+      st.agent(%*{"kind": "vibrator weights", "vibWeights": {"holdDownKg": 1000}})
+      st.agent(%*{"kind": "shot log layout", "slogIndex": 0})
+      st.agent(%*{"kind": "remove shot log", "logIndex": 0})
+      st.agent(%*{"kind": "clear shot log"})
+      st.agent(%*{"kind": "remap shot log", "logIndex": 0})
+      st.agent(%*{"kind": "edit shot log cell", "logIndex": 0, "logRow": 0, "logCol": 0,
+        "logCell": "x"})
+      st.agent(%*{"kind": "undo shot log edit", "logIndex": 0})
+      st.agent(%*{"kind": "redo shot log edit", "logIndex": 0})
       st.agent(%*{"kind": "close project"})
       st.agent(%*{"kind": "open project", "projectPath": fx.dir / "the agent's job"})
-      doAssert st.inProject
+      doAssert st.inProject and st.settings.lastProject == fx.dir / "the agent's job"
       st.agent(%*{"kind": "project aux mark", "auxPosition": 2, "auxMarked": "yes",
         "auxShiftMs": 40.0})
       doAssert st.project.doc.auxMarks == @[AuxMarkEntry(position: 2, marked: true, ms: 40.0)]

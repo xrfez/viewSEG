@@ -10082,6 +10082,11 @@ proc openProject(state: var AppState; dir: string; by: CommandOrigin; make = fal
   if not make and p.dir == dir:
     state.log.add(sevInfo, "project", "The project " & p.doc.name & " is open already.")
     return
+  # a browse or show of a project folder reaches here after the door admitted the
+  # listing. Opening the project is a keep: below keep, no job, so no lock file.
+  if not make and by != coWindow and state.agentLevel < alKeep:
+    state.ignore(Command(kind: ckOpenProject, origin: by), needsKeepWords(state.agentLevel))
+    return
   p.job = state.jobs.submit(JobSpec(title: (if make: "Make the project " else:
     "Open the project ") & dir.untitled, lane: jlInteractive),
     openProjectWork(dir, state.inbox.poster, make, np, addr state.disk))
@@ -10435,23 +10440,19 @@ proc takeVendor(state: var AppState; m: sink Msg) =
   state.vendor.lastSaid = signature
 
 proc storeVibProfile(state: var AppState; origin: CommandOrigin; p: VibQcProfile) =
-  ## Keeps `p` in the project's document when the user asked and the project
-  ## can be written. An agent at change holds it for this run only. An agent
-  ## at keep or write does not store it, as before. `profileNoted` is set when
-  ## the profile in effect accepts it, including when it is already `p`.
+  ## Keeps `p` in the project's document when the origin may store a keep and
+  ## the project can be written. An agent at change holds it for this run only.
+  ## An agent below change does not take it. `profileNoted` is set when the
+  ## profile in effect accepts it, including when it is already `p`.
   if not state.inProject:
     state.log.add(sevWarning, "vibrator QC",
       "No project is open: the vibrator QC profile was not stored.")
-    return
-  if origin != coWindow and state.agentLevel >= alKeep:
-    state.log.add(sevWarning, "vibrator QC",
-      "This change is for this run only: the vibrator QC profile was not stored.")
     return
   if origin != coWindow and state.agentLevel < alChange:
     state.log.add(sevWarning, "vibrator QC",
       "This change is for this run only: the vibrator QC profile was not stored.")
     return
-  if origin != coWindow:
+  if origin != coWindow and not stores(origin, knKeep, state.agentLevel):
     if not state.vibProfileOverlay.on:
       state.vibProfileOverlay = Overlay[VibQcProfile](on: true,
         value: state.project.doc.vibProfile)
@@ -10476,19 +10477,19 @@ proc storeVibProfile(state: var AppState; origin: CommandOrigin; p: VibQcProfile
   state.profileNoted = true
 
 proc storeVibWeights(state: var AppState; origin: CommandOrigin; w: VibJobWeights) =
-  ## Keeps `w` in the project's document when the user asked and the project
-  ## can be written. An agent at change holds the weights for this run only.
-  ## An agent at keep or write does not store them, as before. A NaN weight
-  ## is not set. The core compares these with a file's header and never applies them.
+  ## Keeps `w` in the project's document when the origin may store a keep and
+  ## the project can be written. An agent at change holds the weights for this
+  ## run only. An agent below change does not take them. A NaN weight is not
+  ## set. The core compares these with a file's header and never applies them.
   if not state.inProject:
     state.log.add(sevWarning, "vibrator QC",
       "No project is open: the vibrator QC weights were not stored.")
     return
-  if origin != coWindow and state.agentLevel != alChange:
+  if origin != coWindow and state.agentLevel < alChange:
     state.log.add(sevWarning, "vibrator QC",
       "This change is for this run only: the vibrator QC weights were not stored.")
     return
-  if origin != coWindow:
+  if origin != coWindow and not stores(origin, knKeep, state.agentLevel):
     if not state.vibWeightsOverlay.on:
       state.vibWeightsOverlay = Overlay[VibJobWeights](on: true,
         value: state.project.doc.vibJobWeights)
@@ -13519,8 +13520,7 @@ proc clearSurvey(state: var AppState; cmd: Command) =
   let keptInProject = state.inProject and (p.doc.hasSurvey or p.doc.hasImport)
   if not state.surveyInEffect: state.ignore(cmd, "no survey is imported")
   elif keptInProject and cmd.origin == coAgent:
-    state.ignore(cmd, "agent control writes nothing into a project, and the survey is kept in " &
-      "this one")
+    state.ignore(cmd, AskingNotBuilt)
   elif keptInProject and p.readOnly:
     state.ignore(cmd, "the project is open read-only (" & p.whyReadOnly & ")")
   else:
@@ -16341,8 +16341,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
     elif state.sessions.anyIt(it.gathered and it.path == cmd.reopenPath):
       state.ignore(cmd, GatherNoReopen)
     elif cmd.origin == coAgent and cmd.openChoice.demuxDir.len > 0:
-      state.ignore(cmd, "agent control writes no file, and a demultiplexed copy is one: " &
-        "its folder is the user's to choose")
+      state.ignore(cmd, AskingNotBuilt)
     else:
       let path = canonical(cmd.reopenPath)
       let kind = state.signatureKindOfPath(path)

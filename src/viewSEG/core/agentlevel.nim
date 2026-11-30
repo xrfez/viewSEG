@@ -9,13 +9,11 @@
 ## branch may only raise it, never lower it (a reopen with a demux folder
 ## writes a file).
 ##
-## The class says what a command needs; what the door offers an agent is a
-## separate fact, kept beside it: `FileRefusal` and `PreferenceRefusal` name the
-## kinds the door still refuses, with their two sentences, though their class
-## is a keep or a write. The door admits at `alWrite`, the highest level, so
-## it refuses by those two sets and by a never. The two sets are not the
-## classes: they shrink as the levels open the kinds. The level itself is
-## `AgentLevel` in `agentlevels`, re-exported here.
+## The class says what a command needs. The door admits by the live level.
+## `FileRefusal` and `PreferenceRefusal` name the kinds it still refuses at
+## every level, with their two sentences. The two sets are not the classes:
+## they shrink as the levels open the kinds. The level itself is `AgentLevel`
+## in `agentlevels`, re-exported here.
 
 import agentlevels, state
 
@@ -176,16 +174,19 @@ const NeedOf*: array[CommandKind, Need] = [
 
 const
   FileRefusal* = {ckExportSettings, ckResetSettings, ckSaveLayout, ckExportLayout, ckImportLayout,
-      ckExportLog, ckExportEdits, ckImportEdits, ckForgetFiles, ckImportShotLog, ckRemoveShotLog,
-      ckClearShotLog, ckRemapShotLog, ckEditShotCell, ckUndoShotEdit, ckRedoShotEdit, ckAddLeap,
-      ckRemoveLeap, ckReloadLeaps, ckResetLeaps, ckCutGather, ckExportShotSps}
-    ## The kinds the door refuses as writing a file or the project's shot log,
-    ## whatever their class.
+      ckExportLog, ckExportEdits, ckImportEdits, ckForgetFiles, ckNewProject, ckUpdateSurvey,
+      ckStoreReference, ckGenerateReference, ckPilotReference, ckDeleteReference,
+      ckRenameReference, ckCopyReference, ckImportShotLog, ckAddLeap, ckRemoveLeap,
+      ckReloadLeaps, ckResetLeaps, ckCutGather, ckExportShotSps}
+    ## The kinds the door refuses as writing a file, at every level: the step
+    ## that asks before a write is not built. A project's own shot-log copy is
+    ## a keep and is not named here.
   PreferenceRefusal* = {ckSettings, ckImportSettings, ckRememberPlace, ckLayout, ckLoadLayout,
-      ckProjectFolder, ckProjectCrs, ckUpdateSurvey, ckVibProfile, ckVibWeights, ckShotLayout,
       ckAgentLevel}
-    ## The kinds the door refuses as a preference, a project's data setting, a
-    ## survey's update or the agent level, whatever their class.
+    ## The kinds the door refuses as the user's preferences, the windows'
+    ## arrangement or the level, at every level. A project's data folder, its
+    ## coordinate system, its vibrator profile and a shot-log layout follow
+    ## the level and are not named here.
 
 func needWord(need: Need): string =
   case need
@@ -206,6 +207,21 @@ func admit*(level: AgentLevel; need: Need): string =
     "It needs " & needWord(need) & "; this run is at " & agentLevelWord(level) &
       ". The user raises it in Settings > Agent."
 
+func writeRefused*(kind: CommandKind): string =
+  ## What an agent is told for a write. The step that asks before a write is
+  ## not built, so a write is refused at every level.
+  "\"" & $kind & "\" " & AskingNotBuilt & "; the user can, from the windows"
+
+func doorWords*(kind: CommandKind; level: AgentLevel; need: Need): string =
+  ## What the door tells an agent for `kind` at `level`. "" when `level`
+  ## includes `need`. A write is refused even when the level includes it.
+  if need == nWrite: return writeRefused(kind)
+  let why = admit(level, need)
+  if why.len == 0: return ""
+  if need == nNever: return "\"" & $kind & "\": " & why
+  "\"" & $kind & "\" needs " & needWord(need) & "; this run is at " &
+    agentLevelWord(level) & ". The user raises it in Settings > Agent."
+
 func needOf*(cmd: Command): Need =
   ## The need of `cmd`. `NeedOf[cmd.kind]` is the floor. A branch may only raise
   ## that floor, never lower it; what is not named keeps the floor. Raised:
@@ -224,5 +240,6 @@ static:
   doAssert ord(nNever) > ord(alWrite)
   doAssert FileRefusal * PreferenceRefusal == {}
   for k in CommandKind:
-    # a never is never offered
+    # a never is never offered; a write stays refused until a write can ask
     doAssert NeedOf[k] != nNever or k in FileRefusal + PreferenceRefusal, $k
+    doAssert NeedOf[k] != nWrite or k in FileRefusal, $k

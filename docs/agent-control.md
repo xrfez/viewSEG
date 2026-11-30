@@ -159,20 +159,20 @@ schema (in the tool list) gives every field and value; the most used:
 | `plot display` | `plot` (the window's id), `plotParams`, `plotFrozen` | An analysis window's settings, and whether it keeps what it shows. The options of its kind are what a new window of that kind opens with (for the session, as an agent's changes are; `open plot` with no `plotParams`, or the built-in ones, takes them) |
 | `plot cursor` | `plot`, `plotCursor` (`held`, `x`, `y`: an image's column and row) | Where its cursor is held, as its keys hold it; `held` false lets it go |
 | `close plot` | `plot` | Closes it, dropping its work |
-| `new project` | `projectPath` (the project's folder, made), `projectName` ("" for the folder's), `dataFolders` (none: the folder the file list lists), `useSurvey`, `bringMemory` (accepted; it brings nothing: every file's records are in the program's own database), `takePresets` | Makes a project as Project > New project does, and opens it; the files open stay open. It writes a new folder only, never into a data folder; what the agent then does in it is for the session (docs/project.md) |
+| `new project` | `projectPath` (the project's folder, made), `projectName` ("" for the folder's), `dataFolders` (none: the folder the file list lists), `useSurvey`, `bringMemory` (accepted; it brings nothing: every file's records are in the program's own database), `takePresets` | Makes a project as Project > New project does, and opens it; the files open stay open. It writes a new folder only, never into a data folder. Refused to an agent: it writes a folder, and the asking step is not built yet (docs/project.md) |
 | `open project` | `projectPath` (a project's folder, or its `project.nif`) | Opens a project as Project > Open project does: the files open and the survey on the map are closed, the project's opened, its survey made from what it keeps (no survey file read) and every file opened matched to it; `wait`, then `state`'s `project` |
 | `close project` | (none) | Closes the project open, as Project > Close project does: its files and survey are closed, the user's windows, presets and filters come back |
 | `vendor map` | `vendorMap` (a loaded map's name, `automatic` or `none`) | Sets the project's vendor map rule, as Project > Vendor map does: only that map is offered to decoding for the project's files (and only decodes those it matches), every map loaded (`automatic`), or none. A project must be open. For the session only: an agent's choice is not saved in the project. `state`'s `vendorMaps.choice` says the rule in force |
 | `reload vendor maps` | (none) | Reads the vendor header maps again from every folder (Tools > Reload vendor maps): the project's, the user's settings folder, beside the program, the environment's; a map dropped in while the program runs is picked up and files open show the new decode. Reads the folders only. `wait`, then `state`'s `vendorMaps` and `messages` |
 | `list references` | (none) | Reads the reference archive in force (the project's when one is open, otherwise the main archive) and, with a project open, the main archive too |
-| `store reference` | `refStore` (`name`, `trace` a survey-wide id, `fromMs`, `toMs`; `toMs` below 0 keeps the trace's end; `phaseDeg`: 0, or 180 to turn the stored window over) | Stores that trace as recorded, turned over when the trace is reversed on its own (no filter, no reverse-all, no gain), cut to the window, as a named reference; a killed or dead trace is refused. A name already used is refused |
-| `generate reference` | `refGenerate` (`name`, `law`: `linear`, `exponential`, `dB/octave`, `dB/Hz`, `f1Hz`, `f2Hz`, `durationMs`, `dtMs` (0: the file on show), `taperStartMs`, `taperEndMs`, `taperShape` (`tpLinear`, `tpCosine`, `tpCos2`, `tpHamming`, `tpBlackman`, `tpBlackmanHarris`, `tpKaiser`, `tpGaussian`, `tpPower`; left out: `tpCos2`), `taperParam` (Kaiser beta, Gaussian sigma or the power exponent; left out or null: that shape's default), `phaseDeg` (degrees; left out: 0; 180 reverses the polarity; there is no separate polarity), `amplitude` (0 means 1), `boostDb`, `filter`: the recording filter, left out: none, see below) | Makes a sweep and stores it. `name` empty: one made from the parameters. A shape, parameter or phase processSEG refuses is refused, and nothing is stored |
-| `pilot reference` | `refPilot` (`name`, `aux`: true for auxiliary trace N of the record, false for trace N of it; `trace` N from 1; `startMs`; `spanMs`, more than 0; `phaseDeg`: 0, or 180 to turn the cut over, left out: 0) | Stores a rule, not samples: when this reference is the chosen one, each record uses its own trace by the rule, cut to the window (the Generate dialog's "A trace of the record"). `name` empty: one made from the rule. A record with no such trace says so in the correlation window |
+| `store reference` | `refStore` (`name`, `trace` a survey-wide id, `fromMs`, `toMs`; `toMs` below 0 keeps the trace's end; `phaseDeg`: 0, or 180 to turn the stored window over) | Stores that trace as recorded, turned over when the trace is reversed on its own (no filter, no reverse-all, no gain), cut to the window, as a named reference; a killed or dead trace is refused. A name already used is refused. Refused to an agent: it writes a file, and the asking step is not built yet |
+| `generate reference` | `refGenerate` (`name`, `law`: `linear`, `exponential`, `dB/octave`, `dB/Hz`, `f1Hz`, `f2Hz`, `durationMs`, `dtMs` (0: the file on show), `taperStartMs`, `taperEndMs`, `taperShape` (`tpLinear`, `tpCosine`, `tpCos2`, `tpHamming`, `tpBlackman`, `tpBlackmanHarris`, `tpKaiser`, `tpGaussian`, `tpPower`; left out: `tpCos2`), `taperParam` (Kaiser beta, Gaussian sigma or the power exponent; left out or null: that shape's default), `phaseDeg` (degrees; left out: 0; 180 reverses the polarity; there is no separate polarity), `amplitude` (0 means 1), `boostDb`, `filter`: the recording filter, left out: none, see below) | Makes a sweep and stores it. `name` empty: one made from the parameters. A shape, parameter or phase processSEG refuses is refused, and nothing is stored. Refused to an agent: it writes a file, and the asking step is not built yet |
+| `pilot reference` | `refPilot` (`name`, `aux`: true for auxiliary trace N of the record, false for trace N of it; `trace` N from 1; `startMs`; `spanMs`, more than 0; `phaseDeg`: 0, or 180 to turn the cut over, left out: 0) | Stores a rule, not samples: when this reference is the chosen one, each record uses its own trace by the rule, cut to the window (the Generate dialog's "A trace of the record"). `name` empty: one made from the rule. A record with no such trace says so in the correlation window. Refused to an agent: it writes a file, and the asking step is not built yet |
 | `pilot preview` | `refPilot` (as `pilot reference`) | Reads, off the UI thread, the pilot the rule takes from the record on show, for the Generate dialog's preview; nothing is stored, and what it reads is shown only in the Generate dialog |
 | `select reference` | `refId` ("" : none) | The reference a cross-correlation uses, and a vibrator signature uses instead of the file's pilot. With none chosen a correlation says so and does not draw. Kept in the project when the user has one open, otherwise in the settings; an agent's choice is for the session |
-| `rename reference` | `refId`, `refNewName` | Renames a reference. A name already used is refused |
-| `delete reference` | `refId` | Removes a reference from the archive in force |
-| `copy reference` | `refId` | Copies a reference of the main archive into the project open |
+| `rename reference` | `refId`, `refNewName` | Renames a reference. A name already used is refused. Refused to an agent: it writes a file, and the asking step is not built yet |
+| `delete reference` | `refId` | Removes a reference from the archive in force. Refused to an agent: it writes a file, and the asking step is not built yet |
+| `copy reference` | `refId` | Copies a reference of the main archive into the project open. Refused to an agent: it writes a file, and the asking step is not built yet |
 | `view reference` | `refId` | Opens that reference in its own window: samples against time, and its amplitude spectrum. The file under QC stays open |
 | `close reference view` | `refWindow` | Closes that window |
 | `set compare` | `compareSlot` (`A` or `B`), `compareTrace` (a survey-wide id) or `compareRef` (a reference id; `compareTrace` -1) | Copies that trace, or that stored reference, into the slot. The copy does not follow the plot, the selection or the file. Filling the second slot opens the window. `wait`, then `state`'s `compare` lists both slots and the table (peak, shift in ms, polarity) |
@@ -344,9 +344,10 @@ each including the ones below it: **look** (read only), **change** (change what 
 the session), **keep** (change what a save keeps) and **write** (write a file you can see).
 A kind that only you do in a window has the class **never**. The default level is **keep**.
 
-Today the door does not yet ask: it still refuses every file write and every preference,
-whatever the level, because the step that asks you is not built. The table says, for each
-kind, its class and whether it is offered today.
+The door admits by the level this run is at. A command above that level is refused, naming
+the kind, the level it needs and this run's level. File writes stay refused at every level,
+because the step that asks before a write is not built. What a save keeps follows the level.
+The table says, for each kind, its class and whether it is offered today.
 
 <!-- command-table:begin (generated by `nim agentpage`; do not edit) -->
 
@@ -428,25 +429,25 @@ kind, its class and whether it is offered today.
 | `output text` | keep | yes |
 | `output binary` | keep | yes |
 | `theme` | change | yes |
-| `new project` | write | yes |
+| `new project` | write | no |
 | `open project` | keep | yes |
 | `close project` | keep | yes |
-| `project folder` | keep | no |
-| `project crs` | keep | no |
+| `project folder` | keep | yes |
+| `project crs` | keep | yes |
 | `clear survey` | change | yes |
 | `update survey` | write | no |
 | `reopen` | change | yes |
 | `vendor map` | change | yes |
 | `reload vendor maps` | change | yes |
 | `list references` | look | yes |
-| `store reference` | write | yes |
-| `generate reference` | write | yes |
-| `pilot reference` | write | yes |
+| `store reference` | write | no |
+| `generate reference` | write | no |
+| `pilot reference` | write | no |
 | `pilot preview` | change | yes |
 | `select reference` | change | yes |
-| `delete reference` | write | yes |
-| `rename reference` | write | yes |
-| `copy reference` | write | yes |
+| `delete reference` | write | no |
+| `rename reference` | write | no |
+| `copy reference` | write | no |
 | `view reference` | change | yes |
 | `close reference view` | change | yes |
 | `set compare` | change | yes |
@@ -459,21 +460,21 @@ kind, its class and whether it is offered today.
 | `file aux mark` | change | yes |
 | `project aux mark` | keep | yes |
 | `subfolders` | change | yes |
-| `vibrator profile` | keep | no |
-| `vibrator weights` | keep | no |
+| `vibrator profile` | keep | yes |
+| `vibrator weights` | keep | yes |
 | `station move` | keep | yes |
 | `trace rule` | keep | yes |
 | `sensor` | keep | yes |
 | `own position` | look | yes |
 | `receiver gather` | change | yes |
 | `import shot log` | write | no |
-| `remove shot log` | keep | no |
-| `clear shot log` | keep | no |
-| `remap shot log` | keep | no |
-| `edit shot log cell` | keep | no |
-| `undo shot log edit` | keep | no |
-| `shot log layout` | keep | no |
-| `redo shot log edit` | keep | no |
+| `remove shot log` | keep | yes |
+| `clear shot log` | keep | yes |
+| `remap shot log` | keep | yes |
+| `edit shot log cell` | keep | yes |
+| `undo shot log edit` | keep | yes |
+| `shot log layout` | keep | yes |
+| `redo shot log edit` | keep | yes |
 | `add leap second` | never | no |
 | `remove leap second` | never | no |
 | `reload leap seconds` | never | no |
@@ -530,9 +531,11 @@ Turn agent control on for agents you would let do what you can do in the windows
 
 - **Write a file of yours.** Exporting the settings, a layout, the messages or a file's
   trace edits, importing trace edits, removing entries of File memory, saving or
-  importing a layout and resetting the settings (which keeps a backup) are refused. Killing
-  and reversing traces never changes the file: the edits are kept beside it, as when you
-  make them. A loaded file is never changed.
+  importing a layout, resetting the settings (which keeps a backup), making a project and
+  storing or removing a reference are refused: the step that asks before a write is not
+  built. Killing and reversing traces never changes the file: the edits are kept beside it,
+  as when you make them. A loaded file is never changed. A change of what a save keeps
+  follows the level this run is at.
 - **Change the rest of your preferences** or the windows' arrangement: the settings as a
   whole (units, readout fields, calibration), importing settings, loading a layout,
   and what the Window and View menus do (resetting the windows, bringing them onto a screen,

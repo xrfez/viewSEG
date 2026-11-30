@@ -72,7 +72,7 @@
 
 import std/[os, strutils, times]
 import parseSEG
-import viewSEG/core/filejobs
+import viewSEG/core/[agentlevels, filejobs]
 import viewSEG/core/state {.all.}
 import viewSEG/core/watch
 import viewSEG/view/headerviews
@@ -265,7 +265,7 @@ proc main*() =
       var st = initAppState()
       st.showIt(path)
       st.reopen(path, OpenChoice(demuxDir: fx.dir), coAgent)
-      doAssert st.log.has("Ignored \"reopen\": agent control writes no file")
+      doAssert st.log.has("Ignored \"reopen\": " & AskingNotBuilt)
       doAssert st.opens(path.extractFilename) == 1
       st.reopen("", OpenChoice())
       doAssert st.log.has("Ignored \"reopen\": no file was named")

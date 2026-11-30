@@ -109,11 +109,12 @@ type
 
 func refusalSentence*(): string =
   ## What the `command` tool says is refused today, counted from the two refused
-  ## sets of `core/agentlevel`; every other kind is offered.
-  "Refused today: the " & $card(FileRefusal) & " kinds that write a file or the project's " &
-    "shot log, and the " & $card(PreferenceRefusal) & " that change the user's preferences, " &
-    "window layout or a project's data settings (the answer names the kind and says " &
-    "which). Every other kind is offered."
+  ## sets of `core/agentlevel`. A file write stays refused; what a save keeps
+  ## follows the level. Every other kind is offered.
+  "Refused today: the " & $card(FileRefusal) & " kinds that write a file (the asking step " &
+    "is not built yet), and the " & $card(PreferenceRefusal) & " that change the user's " &
+    "preferences or the windows' arrangement, at every level. What a save keeps follows " &
+    "the level. Every other kind is offered."
 
 proc toolList*(): string =
   ## The JSON text `tools/list` answers with.
@@ -383,10 +384,10 @@ proc runCommand*(state: var AppState; fe: Frontend; arguments: string;
     applied: var bool): string =
   ## The `command` tool: decodes the command, fills what is not given from
   ## the state, and applies it as a window's command is (a view through the
-  ## frontend, which owns the plot's view, when it has one). The door admits a
-  ## command by its class (`core/agentlevel`) at the highest level, so an offered
-  ## command may change what a save keeps or lead to a write (a project, a
-  ## reference); it turns back the two refused sets and a never.
+  ## frontend, which owns the plot's view, when it has one). The door admits by
+  ## the live level (`core/agentlevel`): a command above it is refused, naming
+  ## the kind, the level it needs and this run's level. A write is refused at
+  ## every level, because the step that asks before a write is not built.
   ## `applied` is set when it was. The answer says what the program logged
   ## meanwhile.
   var n: JsonNode
@@ -394,8 +395,6 @@ proc runCommand*(state: var AppState; fe: Frontend; arguments: string;
   if why.len > 0: return refused([why])
   var kind: CommandKind
   why = kindOf(n, kind)
-  # the door itself refuses nothing yet beyond `nNever`: the live level arrives with the setting
-  if why.len == 0: why = admit(alWrite, needOf(newCommand(kind)))
   if why.len > 0: return refused([why])
   var problems: seq[string]
   var first = newCommand(kind)
@@ -428,6 +427,13 @@ proc runCommand*(state: var AppState; fe: Frontend; arguments: string;
     if c.unitChoice.file.len > 0: c.unitChoice.file = fromProgram(c.unitChoice.file)
   of ckChooseCrs: c.crsChoice.path = fromProgram(c.crsChoice.path)
   else: discard
+  var need = needOf(c)
+  # a kept survey is not in the command's fields: clearing it deletes the project's copy
+  if kind == ckClearSurvey and state.inProject and
+      (state.project.doc.hasSurvey or state.project.doc.hasImport):
+    need = nWrite
+  why = doorWords(kind, state.agentLevel, need)
+  if why.len > 0: return refused([why])
   c.origin = coAgent # what it changes is for the session only: core decides (`keeps`)
   let before = state.log.nextSerial
   if kind == ckView and fe.showView != nil and fe.showView(c.panel, c.view):

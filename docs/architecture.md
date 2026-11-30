@@ -1850,8 +1850,10 @@ over a **Unix-domain socket**.
   the map's view, layers, points selected and hovered (what a user does in a window).
   A relative path in a command is read against the program's own folder, which an agent
   elsewhere (a container) can name, unlike the program's absolute paths.
-  **Refused:** whatever writes a file (the exports, saving or importing a layout, a
-  settings reset, which keeps a backup) and the user's preferences and window
+  The door admits by the live level. **Refused at every level:** whatever writes a file
+  (the exports, a new project, a reference stored or removed, saving or importing a layout, a
+  settings reset, which keeps a backup), because the step that asks before a write is not
+  built, and the user's preferences and window
   arrangement (`ckSettings`, `ckImportSettings`, `ckLayout`, `ckLoadLayout`); exporting
   and importing a file's edits and forgetting files (`ckExportEdits`, `ckImportEdits`,
   `ckForgetFiles`: the store is the user's). Trace edits are the lists beside the file
@@ -1883,8 +1885,10 @@ command once it is put in `Offered`, needs no glue, and a field of a type those 
 not know fails the build. Every kind is classed in `NeedOf` (`core/agentlevel`): a kind added to
 `Command` (an export, editing headers in place) does not compile until it is classed there, on
 purpose. The level itself is `AgentLevel` in `core/agentlevels`, so the settings and the state
-can hold it. What the door refuses is not the class: it is the two sets `FileRefusal` and
-`PreferenceRefusal` beside the table, and `Offered` is every kind outside both.
+  can hold it. The door admits by the live level. What it still refuses at every level is
+  the two sets `FileRefusal` and `PreferenceRefusal` beside the table, and `Offered` is every
+  kind outside both. A keep follows the level; a write stays in `FileRefusal` until a write
+  can ask.
 An object given in part changes only the fields given: a panel's display, display header,
 view and trace filter are first taken from the panel, so `{"kind": "display", "panel": 1,
 "display": {"mode": "density"}}` changes the mode alone. An unknown field, a wrong type or

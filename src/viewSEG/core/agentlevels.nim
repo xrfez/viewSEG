@@ -39,6 +39,10 @@ type
     knKeep
     knWrite
 
+const AskingNotBuilt* =
+  "writes a file, which an agent may not do yet: the asking step is not built"
+  ## said until the step that asks before a write exists
+
 func admitsKept*(level: AgentLevel; need: KeepNeed): bool =
   ## Whether an agent at `level` may copy a value of `need` into what a save
   ## writes. A window is not asked: the level does not constrain it.

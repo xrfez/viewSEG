@@ -29,7 +29,7 @@
 ## closes or another opens, a survey file's choice taken back); the same system twice no
 ## change; a survey file's system chosen by hand and taken back, the 33rd choice naming the
 ## one dropped; the unit of the system first among the map's unit sources; what an agent may
-## ask (`ckProjectCrs` is refused, `ckChooseCrs` is not), a 2 MB code included.
+## ask (`ckProjectCrs` is offered, at keep, `ckChooseCrs` is offered), a 2 MB code included.
 ##
 ## Seen to fail: with the project's document not marked changed, "the project's file has
 ## no system"; with a read-only project written, "a clear in a read-only project" and "a
@@ -383,8 +383,8 @@ proc main*() =
       "the WKT's length cap"
 
   block agent_may_ask:
-    doAssert ckProjectCrs in Preferences and ckProjectCrs notin Offered,
-      "an agent cannot change what the project keeps"
+    doAssert ckProjectCrs in Offered and ckProjectCrs notin Preferences,
+      "an agent at keep can set the project's coordinate system"
     doAssert ckChooseCrs in Offered and ckChooseCrs notin Preferences
 
   when HaveCoords:

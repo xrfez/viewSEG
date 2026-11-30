@@ -2,12 +2,20 @@
 ##
 ## Every command kind is classed in `NeedOf` (a kind added to `Command` without
 ## a class does not compile). The door refuses the two sets `FileRefusal` and
-## `PreferenceRefusal`, whatever the class, and offers every other kind: the
-## three sets equal a copy of the sets the door had.
-## The sentences the door gives are the ones it gave before the check.
+## `PreferenceRefusal` at every level, and offers every other kind. A write
+## stays in `FileRefusal` until a write can ask. A keep that only changes the
+## project document or the settings through a save is offered.
+##
+## Moved out of the file set into offered: remove, clear and remap shot log,
+## edit a cell, undo and redo that edit. Moved out of the preference set into
+## offered: project folder, project crs, vibrator profile, vibrator weights,
+## shot log layout. Moved into the file set: new project, store, generate,
+## pilot, delete, rename and copy reference, and update survey.
 ##
 ## Seen to fail: with `ckSort` classed `nNever` and named in `FileRefusal`,
-## `(k in WasOffered) == (k in Offered)` failed for sort.
+## `(k in WasOffered) == (k in Offered)` failed for sort. With the write
+## sentence still saying "may not do" and not the asking step, `fileSentence`
+## failed for export messages.
 
 import std/[json, strutils]
 import viewSEG/core/[agentlevel, state]
@@ -24,24 +32,24 @@ const
     ckStopReading, ckPrepare, ckOpenPair, ckInspect, ckSpectrum, ckSpectrumDisplay,
     ckCloseSpectrum, ckSpectrumPanel, ckAuxWindow, ckSpectrumCursor, ckStepTrace,
     ckDisplayPreset, ckNamePattern, ckOutputText, ckOutputBinary, ckTheme, ckOpenPlot,
-    ckPlotDisplay, ckPlotCursor, ckClosePlot, ckNewProject, ckOpenProject, ckCloseProject,
-    ckReopen, ckListReferences, ckReloadVendors, ckVendorMap, ckStoreReference,
-    ckGenerateReference, ckPilotReference, ckPilotPreview, ckSelectReference, ckDeleteReference,
-    ckRenameReference, ckCopyReference, ckViewReference, ckCloseRefView, ckSetCompare,
+    ckPlotDisplay, ckPlotCursor, ckClosePlot, ckOpenProject, ckCloseProject,
+    ckProjectFolder, ckProjectCrs, ckVibProfile, ckVibWeights, ckShotLayout,
+    ckRemoveShotLog, ckClearShotLog, ckRemapShotLog, ckEditShotCell, ckUndoShotEdit,
+    ckRedoShotEdit, ckReopen, ckListReferences, ckReloadVendors, ckVendorMap,
+    ckPilotPreview, ckSelectReference, ckViewReference, ckCloseRefView, ckSetCompare,
     ckClearCompare, ckSwapCompare, ckCompareDisplay, ckCompareWindow, ckSubfolders, ckCorrelate,
     ckTreatAs, ckFileAuxMark, ckProjectAuxMark, ckStationMove, ckTraceRule, ckSensor,
     ckOwnPosition, ckReceiverGather, ckUnderlay, ckWindows}
   WasWrites = {ckExportSettings, ckExportLayout, ckExportLog, ckSaveLayout, ckImportLayout,
-    ckResetSettings,
-    ckExportEdits, ckImportEdits, ckForgetFiles, ckImportShotLog, ckRemoveShotLog,
-    ckClearShotLog, ckRemapShotLog, ckEditShotCell, ckUndoShotEdit, ckRedoShotEdit, ckAddLeap,
-    ckRemoveLeap, ckReloadLeaps, ckResetLeaps, ckCutGather, ckExportShotSps}
+    ckResetSettings, ckExportEdits, ckImportEdits, ckForgetFiles, ckNewProject, ckUpdateSurvey,
+    ckStoreReference, ckGenerateReference, ckPilotReference, ckDeleteReference,
+    ckRenameReference, ckCopyReference, ckImportShotLog, ckAddLeap, ckRemoveLeap,
+    ckReloadLeaps, ckResetLeaps, ckCutGather, ckExportShotSps}
   WasPreferences = {ckSettings, ckRememberPlace, ckImportSettings, ckLayout, ckLoadLayout,
-    ckProjectFolder,
-    ckProjectCrs, ckUpdateSurvey, ckVibProfile, ckVibWeights, ckShotLayout, ckAgentLevel}
+    ckAgentLevel}
 
 func fileSentence(k: CommandKind): string =
-  "\"" & $k & "\" writes a file, which an agent may not do; the user can, from the windows"
+  writeRefused(k)
 
 func prefSentence(k: CommandKind): string =
   "\"" & $k & "\" changes the user's preferences or the windows' arrangement, " &
