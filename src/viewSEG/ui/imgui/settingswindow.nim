@@ -4,20 +4,26 @@
 
 import std/math
 import imguin/cimgui
-import ../../core/[firstbreaks, itempool, noisearea, state, units]
-import ../../view/theme
+import ../../core/[agentlevels, firstbreaks, itempool, noisearea, state, units]
+import ../../view/[agentwords, theme]
 import icons, marks, style
 
 type
   SettingsUi* = object
     shown*: bool
     placed: bool
+    toAgent: bool ## scroll to the Agent section when next drawn
 
 const Title = IconSettings & "  Settings###settings"
 
 proc open*(ui: var SettingsUi) =
   ## Shows the window.
   ui.shown = true
+
+proc openAtAgent*(ui: var SettingsUi) =
+  ## Shows the window, scrolled to the Agent section.
+  ui.shown = true
+  ui.toAgent = true
 
 proc tip(text: string) =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
@@ -157,6 +163,31 @@ proc drawThreads(s: var Settings; marks: var Marks): bool =
     "time. The result is the same whatever the number. A report already running keeps the " &
     "number it started with.")
 
+proc drawAgent(ui: var SettingsUi; st: AppState; marks: var Marks; t: Theme): seq[Command] =
+  ## The Agent section: one radio per level; picking one is a `ckAgentLevel`.
+  igTextUnformatted(AgentSection.cstring, nil)
+  marks.mark("settings.agent")
+  if ui.toAgent:
+    igSetScrollHereY(0)
+    ui.toAgent = false
+  igTextWrapped(AgentIntro.cstring)
+  for level in AgentLevel:
+    if igRadioButton_Bool(levelLabel(level).cstring, st.agentLevel == level) and
+        st.agentLevel != level:
+      result.add Command(kind: ckAgentLevel, agentLevel: level)
+    marks.mark("settings.agent " & agentLevelWord(level))
+    igSameLine(0, -1)
+    igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
+    igTextUnformatted(levelLine(level).cstring, nil)
+    igPopStyleColor(1)
+  let started = startedAtLine(st.agentLevel, st.settings.agent.level)
+  if started.len > 0:
+    igTextWrapped(started.cstring)
+    marks.mark("settings.agent started")
+  igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
+  igTextWrapped(StillRefused.cstring)
+  igPopStyleColor(1)
+
 proc drawSettingsWindow*(ui: var SettingsUi; st: AppState; t: Theme; marks: var Marks):
     seq[Command] =
   ## The window, when it is open. A change of Units is a `ckSettings`.
@@ -199,5 +230,7 @@ proc drawSettingsWindow*(ui: var SettingsUi; st: AppState; t: Theme; marks: var 
     if drawNoiseSettings(st, noise, marks, t):
       s.noise = noise
       result.add Command(kind: ckSettings, settings: s)
+    igSeparator()
+    result.add ui.drawAgent(st, marks, t)
   igEnd()
   if not open: ui.shown = false

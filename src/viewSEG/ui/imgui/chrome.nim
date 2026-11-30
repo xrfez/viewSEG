@@ -15,8 +15,8 @@
 
 import std/[math, os, strutils, unicode]
 import imguin/cimgui
-import ../../core/[geometry, jobs, pick, readout, sensors]
-import ../../view/[jobstatus, theme]
+import ../../core/[agentlevels, geometry, jobs, pick, readout, sensors]
+import ../../view/[agentwords, jobstatus, theme]
 import fonts, icons, marks, menus, plotviews, style, symbols
 
 export marks
@@ -33,6 +33,7 @@ type
     socket*: string     ## where they connect
     lastCall*: string   ## what an agent asked last, in words ("state"); "" for nothing yet
     lingering*: bool    ## none connected, its last call a few seconds ago
+    level*: AgentLevel  ## the live level, shown as a chip
 
   ChromeInfo* = object
     ## Facts the status bar shows.
@@ -44,6 +45,7 @@ type
     ## What the status bar asks for.
     cancel*: JobId = NoJob     ## the job to cancel, or `NoJob`
     showJobs*: bool            ## the job field was clicked: bring the Jobs window forward
+    openAgent*: bool           ## the agent level chip was clicked: Settings, at Agent
     chose*: bool               ## the user changed the readout's fields
     fields*: seq[ReadoutField] ## ... to these, in this order
     choseAmplitude*: bool      ## the user chose what the raw amplitude is read in
@@ -636,7 +638,7 @@ func signColour*(a: AgentSign; t: Theme): Rgba =
   elif a.lingering: mix(t.roles[rlWarning], t.roles[rlTextDim], 0.5)
   else: t.roles[rlTextDim]
 
-proc agentField(a: AgentSign; t: Theme; marks: var Marks) =
+proc agentField(a: AgentSign; t: Theme; marks: var Marks; res: var StatusOutput) =
   ## The sign that agent control is on (`signText`, `signColour`).
   igSameLine(0, -1)
   igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(a.signColour(t)))
@@ -651,6 +653,15 @@ proc agentField(a: AgentSign; t: Theme; marks: var Marks) =
     if a.names.len > 0:
       igTextUnformatted(("Connected: " & a.names.join(", ")).cstring, nil)
     igTextDisabled("Every call an agent makes is in Messages. Tools > Agent control turns it off.")
+    igEndTooltip()
+  igSameLine(0, 8)
+  igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
+  igTextUnformatted(levelChip(a.level).cstring, nil)
+  igPopStyleColor(1)
+  marks.mark("status.agent level")
+  if igIsItemClicked(0): res.openAgent = true
+  if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
+    igTextUnformatted(ChipTip.cstring, nil)
     igEndTooltip()
   igSameLine(0, 16)
 
@@ -678,7 +689,7 @@ proc drawStatusBar*(fonts: Fonts; t: Theme; info: ChromeInfo; job: JobStatus;
     if job.shown:
       jobField(job, t, marks, result)
     if info.agent.on:
-      agentField(info.agent, t, marks)
+      agentField(info.agent, t, marks, result)
     if mapCursor.len > 0:
       igTextUnformatted(mapCursor.cstring, nil)
       marks.mark("status.map")
