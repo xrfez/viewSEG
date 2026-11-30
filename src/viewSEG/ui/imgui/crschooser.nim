@@ -8,11 +8,11 @@
 ## The search (`view/crslist`) is pure and runs again only when the text, the filters or
 ## the list change, never on every frame.
 
-import std/strutils
+import std/[os, strutils]
 import sdl3_nim
 import imguin/cimgui
-import ../../core/[crsrows, gridfolders, state]
-import ../../view/[crslist, gridwords, theme]
+import ../../core/[crsrows, gridfolders, state, survey]
+import ../../view/[crslist, gridwords, headwords, theme]
 import marks, style
 from outputwindow import fileUrl
 
@@ -35,6 +35,10 @@ type
     searched: bool
     grids: seq[GridFolderRow] ## the grid folders and their file counts, read on opening
     gridsRead: bool
+    proposals: seq[HeadRow]   ## what the survey files' headers say, by file (made on opening
+                              ## and when the survey or the list changes, never every frame)
+    seenSurvey: int           ## the survey's revision the proposals were made from
+    seenCatalog: int          ## the list's length the proposals were made from
     missing: seq[MissingGrid] ## grids the project's survey lacks (none reaches here yet)
 
 proc open*(c: var CrsChooser) =
@@ -45,6 +49,7 @@ proc open*(c: var CrsChooser) =
   c.filters = CrsFilters()
   c.searched = false
   c.gridsRead = false
+  c.seenSurvey = -1
 
 func unitWords*(word: string): string =
   ## A project file's unit word ("usFeet") in words; "" when none is given.
@@ -92,6 +97,35 @@ proc readGrids(c: var CrsChooser; st: AppState) =
   for r in c.grids.mitems:
     if r.path.len > 0: r.files = countGridFiles(r.path)
   c.gridsRead = true
+
+proc readProposals(c: var CrsChooser; st: AppState) =
+  ## Makes the rows from the files' headers (kept on their layers) when the survey or the
+  ## list changed, never every frame and never from disk.
+  let cat = st.crsCatalog
+  if st.survey.revision != c.seenSurvey or cat.rows.len != c.seenCatalog:
+    var files: seq[HeadFile]
+    for l in st.survey.layers:
+      if l.kind.isSurvey and l.path.len > 0:
+        files.add HeadFile(name: l.path.extractFilename, crs: l.headCrs, unit: l.headUnit,
+          latLon: l.headLatLon)
+    c.proposals = headRows(files, cat.rows)
+    c.seenSurvey = st.survey.revision
+    c.seenCatalog = cat.rows.len
+
+proc drawProposals(c: CrsChooser; marks: var Marks): string =
+  ## The rows from the files' headers; the code of the one whose Use was pressed, else "".
+  result = ""
+  if c.proposals.len > 0:
+    igSeparator()
+    igTextDisabled("From the files' headers")
+    for k, r in c.proposals:
+      igPushID_Int(cint(k))
+      if r.code.len > 0:
+        if igButton("Use", ImVec2_c(x: 0, y: 0)): result = r.code
+        marks.mark("crs.head." & $k)
+        igSameLine(0, -1)
+      igTextWrapped("%s", r.text.cstring)
+      igPopID()
 
 proc drawGrids(c: var CrsChooser; st: AppState; t: Theme; marks: var Marks) =
   if not c.gridsRead: c.readGrids(st)
@@ -149,6 +183,7 @@ proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
   discard igCheckbox("Include deprecated", addr c.filters.deprecated)
   marks.mark("crs.deprecated")
   c.refresh(cat)
+  c.readProposals(st)
   case cat.status
   of catIdle, catLoading:
     igTextDisabled("Reading the list of coordinate systems...")
@@ -160,7 +195,8 @@ proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
     igTextDisabled((if shown == 0: "No system matches." elif shown >= MaxCrsMatches:
       "The first " & $MaxCrsMatches & " matches: type more to narrow them." else:
       $shown & " matches.").cstring)
-    let footer = igGetFontSize() * 15
+    let footer = igGetFontSize() *
+      (15 + (if c.proposals.len > 0: 2 + 2 * c.proposals.len.float32 else: 0))
     if igBeginTable("##crslist", 4, ImGui_TableFlags_ScrollY.cint or ImGui_TableFlags_RowBg.cint or
         ImGui_TableFlags_Resizable.cint or ImGui_TableFlags_BordersInnerV.cint,
         ImVec2_c(x: 0, y: -footer), 0):
@@ -198,6 +234,10 @@ proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
     if pick >= 0: cat.rows[pick].details(t)
     else: igTextDisabled("Pick a system to see its unit, area and projection.")
   igEndChild()
+  let proposed = c.drawProposals(marks)
+  if proposed.len > 0:
+    result = proposed
+    igCloseCurrentPopup()
   c.drawGrids(st, t, marks)
   igSeparator()
   igBeginDisabled(c.picked.len == 0)

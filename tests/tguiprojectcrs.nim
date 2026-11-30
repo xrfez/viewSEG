@@ -12,12 +12,16 @@
 ## - a read-only project shows the section dimmed (the buttons' tooltip says why), its buttons
 ##   do nothing when clicked, and a system sent anyway is refused in words and not set.
 ##
+## - a survey file whose headers state a system gets a row in the chooser (`crs.head.0`); the
+##   system is not set before Use, and Use sets it through `ckProjectCrs`.
+##
 ## Screenshots go to the folder named by VIEWSEG_SCREENSHOTS when it is set.
 ##
 ## Seen to fail: with the section's Clear sending nothing, "Clear takes the system away" did
 ## not happen; with the buttons not disabled for a read-only project, "the chooser stayed
 ## shut in a read-only project" failed; with the chooser's OK sending the code of the first
 ## row instead of the picked one, "the picked system is the project's" failed.
+## With the proposal row's Use sending nothing, "Use sets the project's system" failed.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -153,6 +157,25 @@ proc main*() =
     press("project.crs.clear", proc (f: FrameInfo): bool = f.core.mapCrs.isNone)
     step("Clear takes the system away", noop, proc (f: FrameInfo): bool =
       f.core.project.doc.crs.isNone and f.markOf("project.crs.clear").size.x == 0)
+
+    # A survey file whose headers state a system: the chooser proposes it, and Use sets it.
+    let landSps = currentSourcePath().parentDir.parentDir / "samples" / "land" / "land.s"
+    proc loadLand(f: FrameInfo) = f.apply Command(kind: ckLoadSurvey, paths: @[landSps])
+    step("a survey file is loaded", loadLand, proc (f: FrameInfo): bool =
+      f.core.survey.findFile(canonical(landSps)) >= 0)
+    press("project.crs.change", proc (f: FrameInfo): bool = f.markOf("crs.query").size.x > 0)
+    step("the proposal row is drawn", noop, proc (f: FrameInfo): bool =
+      doAssert f.core.mapCrs.isNone, "the system was set before Use"
+      if f.markOf("crs.head.0").size.x > 0 and wait > 5:
+        shot("5-proposal", f)
+        true
+      else: false)
+    step("Use sets the project's system", noop, proc (f: FrameInfo): bool =
+      if wait mod 6 == 3 and f.markOf("crs.head.0").size.x > 0:
+        f.click(f.markOf("crs.head.0").centre)
+      let c = f.core.mapCrs
+      c.isSome and c.get.code == "EPSG:2278" and f.markOf("crs.query").size.x == 0)
+    press("project.crs.clear", proc (f: FrameInfo): bool = f.core.mapCrs.isNone)
 
     press("project.crs.change", proc (f: FrameInfo): bool = f.markOf("crs.query").size.x > 0)
     proc typeAgain(f: FrameInfo) = f.typeText("texas south central")

@@ -43,7 +43,7 @@
 
 import std/[algorithm, intsets, math, options, os, strutils, tables, times]
 import parseSEG
-import coordreport, filekinds, maplod, session, spatial, stationindex
+import coordreport, crsnames, filekinds, maplod, session, spatial, stationindex
 
 export maplod, spatial
 
@@ -141,6 +141,11 @@ type
       ## survey files: what placing the points into the map's system did (the systems, how
       ## the source was decided, points that could not be placed); empty for a layer that
       ## was not placed
+    headCrs*: HeadCrs
+      ## survey files: what the file's headers say of their system (a proposal, set when the
+      ## file was read; never applied)
+    headUnit*: SurveyUnit ## survey files: the unit its headers say
+    headLatLon*: bool ## survey files: its coordinates are angles (headers or records)
     bounds*: Bounds ## of every point
     levels*: array[PointRole, PointLevels]
       ## each role's points for the map, coarser and coarser (`withLevels`)

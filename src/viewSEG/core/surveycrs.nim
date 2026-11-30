@@ -173,6 +173,7 @@ type
       ## the datum the headers name when they state no system (as written); "" for none: said
       ## in the report when the file is taken to be in the target's system
     headDatumEpsg*: int ## the EPSG geographic code of `headDatum` from the table; 0 when it has none
+    headCrs*: HeadCrs ## what the headers say of their system, kept on the layer as a proposal
 
   PlaceMode = enum
     pmNone   ## no target: points are counted and left as they are

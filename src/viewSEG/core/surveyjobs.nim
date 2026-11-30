@@ -373,8 +373,9 @@ proc resolvedPlace(path: string; kind: JoinFileKind; fp: FilePlace;
   result.headUnit = headUnitOf(head, kind, whole)
   result.latLon = fp.latLon or anglesInRecords or
     (kind == jkSps and latLonOf(head, kind, whole))
+  let hc = headCrsOf(head, kind, whole)
+  result.headCrs = hc
   if result.source.isNone:
-    let hc = headCrsOf(head, kind, whole)
     let code = if hc.epsg != 0: hc.epsg elif result.latLon: hc.datumEpsg else: 0
     if code != 0:
       result.source = some(SourceCrs(def: CrsDef(code: "EPSG:" & $code), origin: coHeader,
@@ -385,6 +386,12 @@ proc resolvedPlace(path: string; kind: JoinFileKind; fp: FilePlace;
     raise newException(CoordError, fp.name & " gives latitude and longitude, and its " &
       "headers name no datum: choose the file's coordinate system before loading it.")
 
+proc keepHeadCrs(l: var SurveyLayer; fp: FilePlace) =
+  ## Keeps on the layer what the file's headers said, for the chooser's proposals.
+  l.headCrs = fp.headCrs
+  l.headUnit = fp.headUnit.unit
+  l.headLatLon = fp.latLon
+
 proc readSpsLayer(path: string; kind: FileKind; ctx: JobContext; p: var Problems;
     lines: JoinOptions; place: FilePlace): SurveyLayer =
   var f: File
@@ -392,8 +399,8 @@ proc readSpsLayer(path: string; kind: FileKind; ctx: JobContext; p: var Problems
   var b = builderFor(path, kind, info, lines)
   var first = true
   let relations = kind == fkSpsRelation # (no points: nothing to place)
-  var placing = if relations: Placing() else: newPlacing(
-    resolvedPlace(path, jkSps, place, false))
+  let fp = if relations: place else: resolvedPlace(path, jkSps, place, false)
+  var placing = if relations: Placing() else: newPlacing(fp)
   try:
     eachSpsPart(path, f, info.size, ctx, p, proc (part: var SpsFile) =
       if not relations: placing.place(part)
@@ -409,7 +416,9 @@ proc readSpsLayer(path: string; kind: FileKind; ctx: JobContext; p: var Problems
     close(f)
   p.take(b.relationsLog)
   result = b.finish()
-  if not relations: result.placed = placing.finish()
+  if not relations:
+    result.placed = placing.finish()
+    result.keepHeadCrs fp
 
 proc readWhole(path: string; ctx: JobContext; what: string): (FileInfo, string) =
   ## The text of the file at `path`, read whole up to `MaxP1Bytes` (a SEG P1
@@ -472,6 +481,7 @@ proc readP1Layer(path: string; kind: FileKind; ctx: JobContext; p: var Problems;
         r.northing = r.latitude
   result = p1Layer(path, kind, info, file, lines)
   result.placed = placing.finish()
+  result.keepHeadCrs fp
 
 proc readSurveyFile*(path: string; ctx: JobContext; to: Poster;
     lines = JoinOptions(); place = FilePlace()): SurveyLayer =
