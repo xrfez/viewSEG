@@ -72,6 +72,17 @@ proc main*() =
     doAssert win("C:\\Data") == win("c:/DATA/")
     doAssert projectKey(Id, win("C:\\Data")) == projectKey(Id, win("c:/data/"))
 
+  block windowsSpellingsOfOneFolder:
+    # every spelling Windows lets one folder be reached by (short names and mapped drives
+    # need the disk or the network, and are not here) gives one text, so one key
+    const Spellings = ["C:\\Users\\Run\\Proj", "c:\\users\\run\\proj\\", "C:/Users/Run/Proj",
+      "c:/USERS//run/./proj/", "\\\\?\\C:\\Users\\Run\\Proj", "\\\\?\\c:/Users/Run/Proj/",
+      "C:\\Users\\Other\\..\\Run\\Proj"]
+    for p in Spellings:
+      doAssert canonicalFolder(p, windows = true) == "c:\\users\\run\\proj", p
+    doAssert canonicalFolder("\\\\?\\UNC\\Srv\\Share\\P", windows = true) ==
+      canonicalFolder("//SRV/share/p/", windows = true)
+
   block linuxFolders:
     template lin(p: string): string =
       canonicalFolder(p, windows = false)

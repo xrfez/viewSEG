@@ -159,7 +159,7 @@ proc fetchTests(root: string) =
       fresh("p1", id)
       writeFile(dir / "records.vsdb", bytes)
       let before = tree(dir)
-      let key = projectKey(id, canonicalFolder(expandFilename(dir)))
+      let key = projectKey(id, canonicalFolder(fs.expandFilename(dir)))
       let keyDir = localDir(config, key)
       createDir(keyDir)
       writeFile(keyDir / incomingName(me), "an earlier fetch of this process")
@@ -303,7 +303,7 @@ proc fetchTests(root: string) =
       let id = "77777777777777777777777777777777"
       fresh("p8", id)
       writeFile(dir / "records.vsdb", bytes)
-      let key = projectKey(id, canonicalFolder(expandFilename(dir)))
+      let key = projectKey(id, canonicalFolder(fs.expandFilename(dir)))
       let projects = config / "records" / "projects"
       createDir(projects / key)
       for k in ["a", "b"]: createDir(projects / (id & "-" & k.repeat(16)))

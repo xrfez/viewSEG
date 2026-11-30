@@ -224,6 +224,21 @@ when defined(windows):
   proc finalPathNameByHandle(h: winlean.Handle; buf: WideCString; size: int32;
     flags: int32): int32 {.importc: "GetFinalPathNameByHandleW", dynlib: "kernel32", stdcall.}
 
+  proc getLongPathNameW(short: WideCString; long: WideCString; size: int32): int32 {.
+    importc: "GetLongPathNameW", dynlib: "kernel32", stdcall.}
+
+  proc longPath(path: string): string =
+    ## `path` with its 8.3 short names written out; "" when Windows cannot say (the path is
+    ## not there, the drive does not answer).
+    let wide = newWideCString(path)
+    var buf = newWideCString(1024)
+    var got = getLongPathNameW(wide, buf, 1024)
+    if got > 1024:
+      buf = newWideCString(got)
+      got = getLongPathNameW(wide, buf, got)
+    if got > 0:
+      result = $buf
+
   proc finalPath(path: string): string =
     ## The path `path` leads to with its links resolved, as Windows gives it
     ## (the file's own letter case); "" when it cannot be had.
@@ -248,13 +263,20 @@ when defined(windows):
 proc expandFilename*(_: FileSystem; path: string): string {.raises: [OSError].} =
   ## `os.expandFilename`: the full path, with its links resolved (on Windows
   ## `os.expandFilename` leaves links alone, so `GetFinalPathNameByHandle`
-  ## does it, when it can).
+  ## does it, when it can; failing that `GetLongPathName` writes out 8.3 short names such as
+  ## `RUNNER~1`). A drive letter mapped to a network share is not resolved to its UNC path
+  ## here: that would ask the network.
   enter(foStat, path)
   when defined(windows):
     result = os.expandFilename(path)
     let final = finalPath(result)
     if final.len > 0:
       result = final
+    else:
+      # no handle to the folder (a right it denies): at least the short names are written out
+      let long = longPath(result)
+      if long.len > 0:
+        result = long
   else:
     result = os.expandFilename(path)
 
