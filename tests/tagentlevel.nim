@@ -2,8 +2,9 @@
 ## can do.
 ##
 ## Every command kind is classed in `NeedOf` (a kind added to `Command` without
-## a class does not compile). The door's offered and refused sets are derived
-## from that classification, and they equal a copy of the sets the door had.
+## a class does not compile). The door refuses the two sets `FileRefusal` and
+## `PreferenceRefusal`, whatever the class, and offers every other kind: the
+## three sets equal a copy of the sets the door had.
 ## The sentences the door gives are the ones it gave before the check.
 ##
 ## Seen to fail: with `ckSort` classed `nNever` and named in `FileRefusal`,

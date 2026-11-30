@@ -1855,9 +1855,10 @@ kinds that take it. A field's schema comes from its type through generic procs: 
 (the ids too), numbers, booleans, strings, enums by their names, sets and seqs as arrays,
 objects as their fields. The decoder is made the same way, so a new field, or a new
 command once it is put in `Offered`, needs no glue, and a field of a type those procs do
-not know fails the build. Every kind is classed in `NeedOf` (`core/agentlevel`), and `Offered` and
-the refused sets are derived from it: a kind added to `Command` (an export, editing headers in
-place) does not compile until it is classed there, on purpose.
+not know fails the build. Every kind is classed in `NeedOf` (`core/agentlevel`): a kind added to
+`Command` (an export, editing headers in place) does not compile until it is classed there, on
+purpose. What the door refuses is not the class: it is the two sets `FileRefusal` and
+`PreferenceRefusal` beside the table, and `Offered` is every kind outside both.
 An object given in part changes only the fields given: a panel's display, display header,
 view and trace filter are first taken from the panel, so `{"kind": "display", "panel": 1,
 "display": {"mode": "density"}}` changes the mode alone. An unknown field, a wrong type or
