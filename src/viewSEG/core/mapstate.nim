@@ -16,11 +16,15 @@
 ## whole survey shows the whole new one; another view stays where it is,
 ## kept within the new bounds (`followed`).
 
+import std/tables
 import mapkinds, mapview, survey
 
 export mapkinds, mapview
 
-const MaxMapBack* = 50 ## views kept for back
+const
+  MaxMapBack* = 50          ## views kept for back
+  MinLayerScale* = 0.25'f32 ## the smallest size scale of a layer's items
+  MaxLayerScale* = 8'f32    ## the largest
 
 type
   MapLayerKind* = enum
@@ -40,6 +44,8 @@ type
     back*: seq[MapView]  ## the views before the last gestures, for back
     jumps*: int          ## bumped when `core` sets the view itself (back, a new survey)
     hidden*: seq[MapLayerKey]
+    scales*: Table[MapLayerKey, float32]
+      ## the size scale of a layer's items, 1 (automatic) where absent; kept like `hidden`
     surveyRevision*: int ## the survey's revision the view last followed
     limits*: MapLimits   ## the limits the view was kept within then
     revision*: int       ## bumped on every change
@@ -57,6 +63,14 @@ func shown*(m: MapState; key: MapLayerKey): bool =
   ## Whether the layer `key` names is shown by its own toggle (its group's
   ## may still hide it: `drawn`).
   key notin m.hidden
+
+func scaleOf*(m: MapState; key: MapLayerKey): float32 =
+  ## The size scale of the items of layer `key`: 1 is the automatic size.
+  m.scales.getOrDefault(key, 1'f32)
+
+func validScale*(x: float32): bool =
+  ## Whether `x` is a size scale a layer can have.
+  x >= MinLayerScale and x <= MaxLayerScale
 
 func groupOf*(l: SurveyLayer): MapGroup {.inline.} =
   ## The group of the Layers list survey layer `l` is in: a survey file's
@@ -76,6 +90,13 @@ proc show*(m: var MapState; key: MapLayerKey; on: bool) =
   if on and at >= 0: m.hidden.delete(at)
   elif not on and at < 0: m.hidden.add key
   inc m.revision
+
+proc setScale*(m: var MapState; key: MapLayerKey; scale: float32) =
+  ## Sets the size scale of layer `key`'s items; 1 is the automatic size.
+  ## A scale `validScale` refuses is not taken.
+  if validScale(scale):
+    if scale == 1'f32: m.scales.del key else: m.scales[key] = scale
+    inc m.revision
 
 proc setView*(m: var MapState; v: MapView; remember: bool) =
   ## The view the frontend shows now; with `remember` (a gesture starts),

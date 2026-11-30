@@ -84,7 +84,8 @@ const
     " the Layers list."
   LayerChange = "command \"" & $ckMapLayer & "\": mapLayer (the layer's \"mapLayer\" in" &
     " state's map layers; the highlight's is {\"kind\": \"highlight\"}), shown (true or false," &
-    " true when left out)"
+    " true when left out), mapScale (the size of the layer's items" &
+    " from 0.25 to 8, 1 the automatic size; left out, the size stays)"
 
 func slug(s: string): string =
   ## A word for an id: lower case, spaces as dashes.
@@ -192,7 +193,8 @@ func layerDocs*(st: AppState): seq[OptionDoc] =
                   joined),
               l.points[r].len), explain: layerTip(key.kind, r),
             value: (if not own: "off" elif st.map.drawn(st.settings.map.hiddenGroups, l, r): "on"
-            else: "on, hidden with its group"),
+            else: "on, hidden with its group") & (if st.map.scaleOf(key) != 1: ", size x" &
+              $st.map.scaleOf(key) else: ""),
             available: true, change: LayerChange)
   let on = st.map.shown(HighlightKey)
   result.add OptionDoc(id: "map.layer.highlight",

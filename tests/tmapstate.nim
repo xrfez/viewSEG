@@ -16,7 +16,7 @@
 ## selected; with `Survey.bounds` starting from a zeroed result, "the
 ## survey's bounds" were not empty with nothing loaded (and held (0, 0)).
 
-import std/[math, strutils]
+import std/[math, strutils, tables]
 import viewSEG/core/state
 import viewSEG/view/[maplayers, theme]
 import utils/[fixtures, waiting]
@@ -106,6 +106,23 @@ proc main*() =
     doAssert fitMap(mapLimits(survey.bounds), 400, 300) ==
       fitMap(plain.limits, 400, 300), "Fit of the survey is as before"
     doAssert fitMap(widened.limits, 400, 300) != fitMap(plain.limits, 400, 300)
+
+  block layerScale:
+    # Seen to fail: with `setScale` taking any number, 9 and NaN were kept;
+    # with `show` left out of the command, a tick given with the scale was lost.
+    let key = MapLayerKey(kind: mlSurveyFile, path: "a.sps", role: prSource)
+    var st = initAppState()
+    doAssert st.map.scaleOf(key) == 1 and st.map.scales.len == 0
+    st.apply Command(kind: ckMapLayer, mapLayer: key, shown: true, mapScale: 2)
+    doAssert st.map.scaleOf(key) == 2
+    st.apply Command(kind: ckMapLayer, mapLayer: key, shown: false)
+    doAssert st.map.scaleOf(key) == 2 and not st.map.shown(key), "a tick alone keeps the scale"
+    for bad in [9'f32, 0.1, -1, NaN, Inf]:
+      st.apply Command(kind: ckMapLayer, mapLayer: key, shown: true, mapScale: bad)
+      doAssert st.map.scaleOf(key) == 2 and not st.map.shown(key), "taken: " & $bad
+    st.apply Command(kind: ckMapLayer, mapLayer: key, shown: true, mapScale: 1)
+    doAssert st.map.scales.len == 0, "1 is the automatic size: no entry"
+    doAssert scaled(4, 2) == 8 and scaled(5, 1) == 5
 
   block layersHide:
     withFixtures fx:

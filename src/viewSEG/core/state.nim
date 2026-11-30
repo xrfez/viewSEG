@@ -560,6 +560,8 @@ type
     of ckMapLayer:
       mapLayer*: MapLayerKey ## the layer: its kind, file and role
       shown*: bool ## drawn, or hidden
+      mapScale*: float32
+        ## the size scale of the layer's items, 0.25 to 8 (1: automatic size); 0 leaves it
     of ckSelectPoints, ckHoverPoints, ckShowPoints:
       points*: seq[PointRef]
         ## ckSelectPoints: the points; ckHoverPoints: those under the
@@ -16552,7 +16554,12 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckMapBack:
     discard state.map.goBack()
   of ckMapLayer:
-    state.map.show(cmd.mapLayer, cmd.shown)
+    if cmd.mapScale != 0 and not validScale(cmd.mapScale):
+      state.ignore(cmd, "a layer's size scale is from " & $MinLayerScale & " to " &
+        $MaxLayerScale)
+    else:
+      state.map.show(cmd.mapLayer, cmd.shown)
+      if cmd.mapScale != 0: state.map.setScale(cmd.mapLayer, cmd.mapScale)
   of ckSelectPoints:
     # A range: the points along the line from the one clicked last.
     let anchor = state.selection.pointAnchor

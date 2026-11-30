@@ -84,8 +84,7 @@ const
     ## with room inside for its filter's symbol
   Glyphs: array[FlagShape, GlyphKind] = [gkSquare, gkCircle, gkDiamond, gkTriangle]
   MarkStroke = 2.5'f32
-  DiamondMin = 5'f32 ## the smallest diamond of a shot log's shot, pixels at 100 %
-                       ## their outlines' width
+    ## their outlines' width
   MarkHalo = 1.5'f32
     ## the halo on each side of it
   hoveredSize = 12'f32
@@ -433,6 +432,13 @@ proc glyphIcon(c, background: Rgba; shape: FlagShape; symbol: FlagSymbol; id: st
   of syDash: ImDrawList_AddLine(dl, p(-0.7 * k, 0.7 * k), p(0.7 * k, -0.7 * k), col, ws)
   of syBackslash: ImDrawList_AddLine(dl, p(-0.7 * k, -0.7 * k), p(0.7 * k, 0.7 * k), col, ws)
 
+const scaleTip = "Size of this layer's items: drag, or double-click to type; right-click " &
+  "for automatic"
+
+proc scaleWidth(): float32 =
+  ## The width of a layer row's size control.
+  round(igCalcTextSize("x8.00", nil, false, -1).x + 2 * igGetStyle().FramePadding.x)
+
 proc layerRow(l: MapLayerView; i: int; marks: var Marks; res: var MapOutput) =
   ## One layer of the popover: its colour, its own toggle and its points.
   igPushID_Int(cint(i))
@@ -442,9 +448,23 @@ proc layerRow(l: MapLayerView; i: int; marks: var Marks; res: var MapOutput) =
   var on = l.own
   if igCheckbox(layerLabel(l.name, l.points).cstring, addr on):
     res.commands.add Command(kind: ckMapLayer, mapLayer: l.key, shown: on)
-  marks.mark("map.layer " & (if l.key.kind == mlHighlight: "highlight"
-    else: l.file & " " & roleWord(l.role)))
+  let suffix = if l.key.kind == mlHighlight: "highlight" else: l.file & " " & roleWord(l.role)
+  marks.mark("map.layer " & suffix)
   tip(layerTip(l.key.kind, l.role))
+  if l.key.kind != mlHighlight:
+    # Right-aligned in every row: the names differ in length.
+    igSameLine(0, -1)
+    let width = scaleWidth()
+    igSetCursorPosX(igGetCursorPosX() + max(0'f32, igGetContentRegionAvail().x - width))
+    igSetNextItemWidth(width)
+    var scale = cfloat(l.scale)
+    if igDragFloat("##size", addr scale, 0.02, MinLayerScale, MaxLayerScale, "x%.3g",
+        ImGui_SliderFlags_AlwaysClamp.cint) and scale != l.scale:
+      res.commands.add Command(kind: ckMapLayer, mapLayer: l.key, shown: on, mapScale: scale)
+    elif igIsItemClicked(1) and l.scale != 1:
+      res.commands.add Command(kind: ckMapLayer, mapLayer: l.key, shown: on, mapScale: 1)
+    marks.mark("map.layer size " & suffix)
+    tip(scaleTip)
   igPopID()
 
 const groupTips: array[MapGroup, string] = [
@@ -1053,7 +1073,7 @@ proc layersWidth(layers: openArray[MapLayerView]; words: openArray[string]): flo
     "Pre-plot fold: max fold 99999", "Bin along the receiver lines:  natural  US survey ft"]
   for l in layers: lines.add l.name & "  (" & $l.points & ")"
   max(widest(lines), min(widest(words), NoiseWrapEm * igGetFontSize())) +
-    igGetStyle().IndentSpacing
+    igGetStyle().IndentSpacing + scaleWidth() + igGetStyle().ItemSpacing.x
 
 proc drawStrip(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; marks: var Marks;
     res: var MapOutput; ask: var MapAskKind; t: Theme) =
@@ -1906,6 +1926,7 @@ proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink:
     let size = ImPlot_GetPlotSize()
     let fb = igGetIO_Nil().DisplayFramebufferScale
     let (columns, rows) = (int(round(size.x * fb.x)), int(round(size.y * fb.y)))
+    var pick = pickRadius # grows with the items the layers draw
     var view = next
     (view.columns, view.rows) = (columns, rows)
     marks.markRect("map.data", pos, ImVec2_c(x: pos.x + size.x, y: pos.y + size.y))
@@ -1929,15 +1950,25 @@ proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink:
       # the spread darkens what is there and covers nothing else.
       let pixel = view.perPixel * float64(s) # survey units a pixel at 100 %
       var receivers = MinMarker
+      var biggest = 0'f32 # the largest item drawn, for what marks one
       for l in layers:
-        if l.shown and l.key.kind != mlHighlight and l.role == prReceiver:
-          receivers = max(receivers, markerSize(l.spacing, pixel))
+        if l.shown and l.key.kind != mlHighlight:
+          biggest = max(biggest, itemSize(l, pixel))
+          if l.role == prReceiver:
+            receivers = max(receivers, markerSize(l.spacing, pixel).scaled(l.scale))
       frame.active[prReceiver].size = (receivers + activeReceiverRoom) * s
+      # A highlight is never smaller than what it marks: the fixed size, or
+      # the largest item drawn and the margin it has over a disc at its largest.
+      frame.active[prSource].size =
+        max(activeSourceSize, biggest + activeSourceSize - MaxMarker) * s
+      frame.selected.size = max(selectedSize, biggest + selectedSize - MaxMarker) * s
+      frame.hovered.size = max(hoveredSize, biggest + hoveredSize - MaxMarker) * s
+      pick = max(pickRadius, biggest / 2 + 2)
       # A source with a file in the folder: ringed, a little outside its disc.
       var sources = MinMarker
       for l in layers:
         if l.shown and l.key.kind == mlSurveyFile and l.role == prSource:
-          sources = max(sources, markerSize(l.spacing, pixel))
+          sources = max(sources, markerSize(l.spacing, pixel).scaled(l.scale))
       frame.marks = @[MapStyle(colour: ink.outline, edge: ink.outline,
         size: (sources + shotRing) * s, edgeWidth: 1.5 * s, shape: skRing)]
       # A point a filter marks: its glyph (`FilterMarks`) in its kind's colour,
@@ -1949,15 +1980,15 @@ proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink:
       frame.marked = mu.marksRev
       for l in layers:
         if l.shown and l.key.kind != mlHighlight:
-          let disc = markerSize(l.spacing, pixel)
-          let ring = ringSize(l.spacing, pixel)
+          let disc = markerSize(l.spacing, pixel).scaled(l.scale)
+          let ring = ringSize(l.spacing, pixel).scaled(l.scale)
           frame.draws.add MapDraw(layer: l.layer, role: l.role, style:
-            if l.shape == msRing and ring >= MaxMarker:
+            if l.shape == msRing and ring >= MaxMarker * l.scale:
               MapStyle(colour: l.colour, edge: l.colour, size: ring * s,
                 edgeWidth: ringWidth * s, shape: skRing)
             elif l.shape == msRing: MapStyle(colour: l.colour, size: ring * s)
             elif l.shape == msDiamond:
-              MapStyle(colour: l.colour, size: max(disc, DiamondMin) * s, shape: skDiamond)
+              MapStyle(colour: l.colour, size: itemSize(l, pixel) * s, shape: skDiamond)
             else: MapStyle(colour: l.colour, size: disc * s))
       frame.fold = mu.foldFrame(st, frame.area, (limits.X.Max - limits.X.Min) / float64(columns))
       let tex = mu.renderer.render(frame, st.survey)
@@ -2007,7 +2038,7 @@ proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink:
       let at = view.mapAt(plot, v2(m))
       if foldShown: foldBin = mu.fold.shown[].binAt(at.x, at.y)
       res.cursor = coordinatesText(at, view.perPixel, units)
-      under = st.pointsAt(at, float64(pickRadius) * view.width / float64(max(size.x, 1)))
+      under = st.pointsAt(at, float64(pick) * view.width / float64(max(size.x, 1)))
       # survey units of half a pixel at 100 %
       let perMark = view.perPixel * float64(fb.x) / 2
       near = mu.nearFound.markedHere(mu.markSpots, at, proc (f: MapFilter): float64 =

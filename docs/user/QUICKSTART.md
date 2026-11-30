@@ -1355,6 +1355,12 @@ in another unit instead, converted exactly (1 ft = 0.3048 m, 1 ftUS = 1200/3937 
 - **Recorded**: what the seismic files say of themselves: each open file's own sources and
   receivers, as its trace headers give them, or as a join made them ("(joined)"), as rings.
 
+Each layer's row has a size control at its right end (**x1** is the automatic size, which
+follows the spacing of the points and the zoom): drag it, or double-click it to type a number
+from 0.25 to 8, and right-click it for the automatic size again. The size is kept for the
+session, like the layer's tick. A selected or hovered point is never drawn smaller than the
+items it marks.
+
 A shot log whose columns include an X and a Y adds **Shot log** to the list: its shots, as
 diamonds, on their own tick (on when the log is loaded). See [Import a shot log](#import-a-shot-log).
 

@@ -198,7 +198,7 @@ proc main*() =
     for k in [ckMapView, ckMapBack, ckMapLayer, ckSelectPoints, ckHoverPoints, ckShowPoints]:
       doAssert k in Offered and $k in kinds and Docs.kinds.getOrDefault($k).len > 0, $k
     doAssert takes(ckMapView) == @["mapView", "mapRemember"], $takes(ckMapView)
-    doAssert takes(ckMapLayer) == @["mapLayer", "shown"], $takes(ckMapLayer)
+    doAssert takes(ckMapLayer) == @["mapLayer", "shown", "mapScale"], $takes(ckMapLayer)
     doAssert takes(ckSelectPoints) == @["points", "pointMode", "zoomMap", "jump"], $takes(ckSelectPoints)
     doAssert ckSelectShotRows in Offered and takes(ckSelectShotRows) ==
       @["shotLogId", "shotRows", "shotTraces"], $takes(ckSelectShotRows)

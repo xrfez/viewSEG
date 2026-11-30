@@ -65,6 +65,7 @@ type
     shown*: bool          ## drawn: its own toggle on and its group shown
     own*: bool            ## its own toggle (the Layers list's tick, also while its group is hidden)
     spacing*: float64     ## how far apart its points typically are (`core/maplod`)
+    scale*: float32       ## the size scale of its items (1: automatic), from the layer's row
 
   MapHighlight* = object
     ## The points the map highlights.
@@ -79,6 +80,7 @@ type
 const
   MaxHighlighted* = 200_000 ## selected points drawn at most
   MinMarker* = 2'f32        ## the smallest disc, pixels at 100 %: points crowded on the screen
+  DiamondMin* = 5'f32       ## the smallest diamond of a shot log's shot, pixels at 100 %
   MaxMarker* = 5'f32        ## the largest disc: points far apart on the screen
   RingRoom* = 4'f32         ## how much wider than its disc an open file's ring is
   InfoRecords = 6           ## records named one by one in a point's information
@@ -126,7 +128,7 @@ func mapLayers*(st: AppState; ink: MapInk): seq[MapLayerView] =
           result.add MapLayerView(key: key, layer: l.id, role: r, group: l.groupOf,
             file: l.name, points: l.points[r].len,
             colour: (if origin == loShotLog: ink.shotLog else: ink.roles[r]),
-            shown: st.layerShown(l, r), own: st.map.shown(key),
+            shown: st.layerShown(l, r), own: st.map.shown(key), scale: st.map.scaleOf(key),
             spacing: l.levels[r].spacing, shape: (case origin
             of loTraces: msRing
             of loSurveyFile: msDisc
@@ -134,7 +136,7 @@ func mapLayers*(st: AppState; ink: MapInk): seq[MapLayerView] =
             name: layerName(key.kind, r, l.name, joined))
   result.add MapLayerView(key: HighlightKey, name: layerName(mlHighlight, prSource, "", false),
     colour: ink.hover, shape: msDisc,
-    shown: st.map.shown(HighlightKey), own: st.map.shown(HighlightKey))
+    shown: st.map.shown(HighlightKey), own: st.map.shown(HighlightKey), scale: 1)
 
 func markerSize*(spacing, pixel: float64): float32 =
   ## The diameter, in pixels at 100 %, of a survey file's point whose
@@ -145,12 +147,26 @@ func markerSize*(spacing, pixel: float64): float32 =
   if not (spacing > 0 and pixel > 0): return MaxMarker
   clamp(float32(spacing / pixel * 0.9), MinMarker, MaxMarker)
 
+func scaled*(size, scale: float32): float32 {.inline.} =
+  ## `size`, a marker's automatic diameter, times the layer's size `scale`
+  ## (after the clamp of `markerSize`, so the scale can go past `MaxMarker`).
+  size * scale
+
 func ringSize*(spacing, pixel: float64): float32 =
   ## The diameter of an open file's ring round a point: its disc's and
   ## `RingRoom` more; below `MaxMarker` it is drawn as a disc (a ring that
   ## small is a blot).
   markerSize(spacing, pixel) + RingRoom * (markerSize(spacing, pixel) - MinMarker) /
     (MaxMarker - MinMarker)
+
+func itemSize*(l: MapLayerView; pixel: float64): float32 =
+  ## The diameter, pixels at 100 %, of the items layer `l` draws on a map
+  ## where a pixel at 100 % is `pixel` survey units: the automatic size of
+  ## its shape times its size scale.
+  case l.shape
+  of msRing: ringSize(l.spacing, pixel).scaled(l.scale)
+  of msDiamond: max(markerSize(l.spacing, pixel), DiamondMin).scaled(l.scale)
+  of msDisc: markerSize(l.spacing, pixel).scaled(l.scale)
 
 func highlightOf*(st: AppState): MapHighlight =
   ## The points of the trace under the pointer in the plot (`hoverAt`, as
