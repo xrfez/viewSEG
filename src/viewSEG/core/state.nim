@@ -10861,9 +10861,9 @@ proc takeUnderlay(state: var AppState; m: Msg) =
 
 proc underlayJobEnded(state: var AppState; id: JobId) =
   ## A job ended without an answer (cancelled, or taken off the list while it waited): the
-  ## picture it was opening is refused, in words, so it does not stay "opening".
+  ## underlay it was opening is refused, in words, so it does not stay "opening".
   for r in state.underlays.mitems:
-    if false and r.job == id and r.status == usOpening:
+    if r.job == id and r.status == usOpening:
       r.job = NoJob
       r.status = usRefused
       r.sentence = "the open was cancelled"
