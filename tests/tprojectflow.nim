@@ -282,7 +282,7 @@ proc fetchTests(root: string) =
       # ours
       let mine = opened(dir, link, config)
       doAssert mine.tempsRemoved.sorted == stale, $mine.tempsRemoved
-      let left = tree(dir).mapIt(it.split(':')[0])
+      let left = tree(dir).mapIt(it.split(':')[0].replace(DirSep, '/')) # names as written below
       for f in stale: doAssert f notin left, f
       for f in keep & posixKeep & @["records.vsdb.77.tmp", "target.dat", "records.vsdb",
           "records.vsdb.77.tmp/inner.tmp"]:

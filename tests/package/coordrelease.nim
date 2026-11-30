@@ -8,7 +8,7 @@
 
 import std/[os, strutils, tempfiles]
 import ../../tools/package as releasetool
-import viewSEG/core/versions
+import ../../src/viewSEG/core/versions
 
 proc quotedTerms(thirdParty: string): string =
   ## The EPSG prose quoted in THIRD-PARTY.md, without the quote marks.
