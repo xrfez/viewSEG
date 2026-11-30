@@ -168,7 +168,11 @@ type
   Huff = object
     valid: bool
     fast: array[1 shl FastBits, uint16] ## length shl 8 or symbol; 0: longer than FastBits
-    maxcode: array[17, int32]           ## last code of each length, -1 when none
+    fastAc: array[1 shl FastBits, int32]
+      ## for an AC table: the code and its value bits together when they fit in FastBits,
+      ## as `value shl 8 or run shl 4 or bits taken` (the value already extended, never 0);
+      ## 0: the general path
+    maxcode: array[17, int32] ## last code of each length, -1 when none
     mincode: array[17, int32]
     valptr: array[17, int32]
     vals: array[256, uint8]
@@ -399,6 +403,13 @@ proc buildHuff(h: var Huff; counts: array[16, int]; vals: openArray[byte]): bool
           let e = uint16((l shl 8) or int(vals[k + i]))
           for j in 0 ..< (1 shl (FastBits - l)):
             h.fast[first + j] = e
+          let sym = int(vals[k + i])
+          let sz = sym and 15
+          if sz > 0 and l + sz <= FastBits:
+            for j in 0 ..< (1 shl (FastBits - l)):
+              let mag = (j shr (FastBits - l - sz)) and ((1 shl sz) - 1)
+              let v = if mag < (1 shl (sz - 1)): mag - (1 shl sz) + 1 else: mag
+              h.fastAc[first + j] = int32((v shl 8) or ((sym shr 4) shl 4) or (l + sz))
     else:
       h.maxcode[l] = -1
     k += n
@@ -944,26 +955,37 @@ proc readCoefBlock(r: var BitReader; data: openArray[byte]; dcT, acT: Huff;
   result = 0
   var k = 1
   while k < 64:
-    let rs = decodeHuff(r, acT, data)
-    if rs < 0:
-      return -1
-    let s = rs and 15
-    let run = rs shr 4
-    if s == 0:
-      if run == 15:
-        k += 16
-      else:
-        k = 64
-    else:
-      k += run
-      if k > 63:
-        return -1
-      if r.cnt < 16:
-        refill(r, data)
-      let v = receiveExtend(r, s)
-      coef[int(Zigzag[k])] = int32(clamp(int64(v) * int64(q[k]), -Lim, Lim))
+    if r.cnt < 32:
+      refill(r, data)
+    let fa = int(acT.fastAc[int((r.bits shr (r.cnt - FastBits)) and ((1'u64 shl FastBits) - 1))])
+    if fa != 0 and k + ((fa shr 4) and 15) <= 63:
+      # the code and its value bits are in the lookahead; same coefficient as below
+      k += (fa shr 4) and 15
+      r.cnt -= fa and 15
+      coef[int(Zigzag[k])] = int32(clamp(int64(fa shr 8) * int64(q[k]), -Lim, Lim))
       result = k
       inc k
+    else:
+      let rs = decodeHuff(r, acT, data)
+      if rs < 0:
+        return -1
+      let s = rs and 15
+      let run = rs shr 4
+      if s == 0:
+        if run == 15:
+          k += 16
+        else:
+          k = 64
+      else:
+        k += run
+        if k > 63:
+          return -1
+        if r.cnt < 16:
+          refill(r, data)
+        let v = receiveExtend(r, s)
+        coef[int(Zigzag[k])] = int32(clamp(int64(v) * int64(q[k]), -Lim, Lim))
+        result = k
+        inc k
 
 when not defined(jpegChecked):
 
