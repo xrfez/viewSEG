@@ -366,7 +366,7 @@ when HaveCoords:
       return Placement(kind: pkDirect, affine: affine, bounds: cornerBounds(affine, w, h),
         report: rep)
     let target = systemName(rep.target, dst, "the map's system")
-    let source = systemName(rep.source, src, "the picture's system")
+    let source = systemName(rep.source, src, "the underlay's system")
     var t = affine
     var notes: seq[string] = @[]
     if rep.source.geographic:
@@ -393,7 +393,7 @@ when HaveCoords:
     var cy = [t.apply(w / 2, h / 2).y]
     p.place(cx, cy, proc (i: int): string = labels.label(w / 2, h / 2))
     if not (cx[0].finiteNumber and cy[0].finiteNumber):
-      return refused(cannot & " (at the centre of the picture): it is not drawn.")
+      return refused(cannot & " (at the centre of the underlay): it is not drawn.")
     let outside = p.finish().outsideArea > 0
     var found = Placement(kind: pkMesh, outsideAreaOfUse: outside)
     if outside:

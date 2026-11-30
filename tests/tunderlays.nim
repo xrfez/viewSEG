@@ -20,8 +20,8 @@
 ## with a stale answer taken, "a removed picture came back"; with the ninth accepted, "a
 ## ninth picture".
 
-import std/[json, options, os, strutils, tempfiles]
-import viewSEG/core/[coords, crsdef, underlayplace]
+import std/[atomics, json, options, os, strutils, tempfiles]
+import viewSEG/core/[coords, crsdef, inbox, jobs, underlayjobs, underlayplace]
 import viewSEG/core/state {.all.}
 import viewSEG/remote/[protocol, schema, tools]
 import utils/[tiffwrite, waiting]
@@ -116,7 +116,7 @@ proc main*() =
     doAssert st.underlays.len == MaxUnderlays
     st.add save(dir, "p8.tif")
     doAssert st.underlays.len == MaxUnderlays, "a ninth picture"
-    doAssert st.said("at most 8 pictures"), "the limit is not said"
+    doAssert st.said("at most 8 underlays"), "the limit is not said"
     doAssert st.settle(st.underlays[^1].status == usShown)
     for i in 2 .. 7:
       st.apply Command(kind: ckUnderlay, underlayDo: uaRemove,
@@ -145,7 +145,7 @@ proc main*() =
       underlayCode: "nonsense")
     doAssert st.row(a).entry.crs.isNone, "a bad code chosen"
     st.apply Command(kind: ckUnderlay, underlayDo: uaRemove, underlayFile: dir / "nothing.tif")
-    doAssert st.said("no picture"), "removing what is not there is not said"
+    doAssert st.said("no underlay"), "removing what is not there is not said"
 
   block stale_answer:
     let c = save(dir, "c.tif")
@@ -206,6 +206,155 @@ proc main*() =
           u["placement"].getStr == "pkDirect" and u["name"].getStr == "e.tif", $u
     doAssert found, "the state tool does not list the picture"
     doAssert report["map"]["underlays"].len == st.underlays.len
+
+  block user_change_leaves_agents_out_of_kept:
+    # a window's change is made to what the project keeps, never copied from the session
+    var s = initAppState()
+    s.rememberFilesIn(dir / "config-kept")
+    let a2 = save(dir, "ka.tif")
+    let b2 = save(dir, "kb.tif")
+    s.add a2
+    s.add b2
+    doAssert s.settle(s.row(a2).status == usShown and s.row(b2).status == usShown)
+    s.apply Command(kind: ckUnderlay, origin: coAgent, underlayDo: uaShow, underlayFile: a2,
+      underlayShown: false)
+    s.apply Command(kind: ckUnderlay, origin: coAgent, underlayDo: uaOpacity,
+      underlayFile: a2, underlayOpacity: 0.2)
+    s.apply Command(kind: ckUnderlay, underlayDo: uaOpacity, underlayFile: b2,
+      underlayOpacity: 0.5)
+    doAssert s.row(a2).kept.shown and s.row(a2).kept.opacity == 1.0,
+      "an agent's change reached what the project keeps"
+    doAssert s.row(b2).kept.opacity == 0.5 and s.row(b2).entry.opacity == 0.5
+    doAssert not s.row(a2).entry.shown and s.row(a2).entry.opacity == 0.2,
+      "the session lost the agent's change"
+    s.apply Command(kind: ckUnderlay, underlayDo: uaMoveDown, underlayFile: a2)
+    doAssert s.paths == @["kb.tif", "ka.tif"]
+    doAssert s.row(a2).kept.shown and s.row(a2).kept.opacity == 1.0,
+      "a move reached the agent's change into what the project keeps"
+    when HaveCoords:
+      s.apply Command(kind: ckUnderlay, underlayDo: uaSystem, underlayFile: a2,
+        underlayCode: "EPSG:32614")
+      doAssert s.row(a2).kept.crs.isSome, "the chosen system is not kept"
+      doAssert s.row(a2).kept.shown and s.row(a2).kept.opacity == 1.0,
+        "a system choice reached the agent's change into what the project keeps"
+      doAssert not s.row(a2).entry.shown and s.row(a2).entry.opacity == 0.2
+    # an agent's picture the user then edits stays for the session: out of the project
+    let g = save(dir, "kg.tif")
+    s.add g, coAgent
+    s.apply Command(kind: ckUnderlay, underlayDo: uaOpacity, underlayFile: g,
+      underlayOpacity: 0.3)
+    doAssert s.row(g).entry.opacity == 0.3 and s.row(g).sessionOnly
+    for e in s.keptUnderlays:
+      doAssert e.key != g, "an agent's underlay the user edited was kept"
+    discard s.shutdown()
+
+  block cancelled_open_is_refused:
+    # the lane is held, so the open waits queued; a cancelled or removed job leaves no row
+    # opening with a dead job
+    var s = initAppState()
+    s.rememberFilesIn(dir / "config-cancel")
+    var release: Atomic[bool]
+    let holder = s.jobs.submit(JobSpec(title: "Holds the lane", lane: jlInteractive),
+      proc (ctx: JobContext) {.gcsafe.} =
+      while not release.load: sleep 5)
+    for remove in [false, true]:
+      let f = save(dir, "w" & $remove & ".tif")
+      s.add f
+      doAssert s.row(f).status == usOpening
+      let job = s.row(f).job
+      doAssert job != NoJob
+      s.apply(if remove: Command(kind: ckRemoveJob, job: job)
+              else: Command(kind: ckCancelJob, job: job))
+      doAssert s.settle(s.row(f).job == NoJob), "the row keeps a dead job, removed: " & $remove
+      doAssert s.row(f).status == usRefused and s.row(f).sentence == "the open was cancelled",
+        $s.row(f).status & ": " & s.row(f).sentence
+    release.store true
+    s.apply Command(kind: ckCancelJob, job: holder)
+    doAssert s.settle(s.jobs.active.len == 0)
+    discard s.shutdown()
+
+  block late_answer_after_readd:
+    var s = initAppState()
+    s.rememberFilesIn(dir / "config-late")
+    var release: Atomic[bool]
+    discard s.jobs.submit(JobSpec(title: "Holds the lane", lane: jlInteractive),
+      proc (ctx: JobContext) {.gcsafe.} =
+      while not release.load: sleep 5)
+    let f = save(dir, "late.tif")
+    s.add f
+    let oldId = s.row(f).id
+    let oldJob = s.row(f).job
+    s.apply Command(kind: ckUnderlay, underlayDo: uaRemove, underlayFile: f)
+    s.add f
+    doAssert s.row(f).id != oldId
+    var late = UnderlayInfo(ok: true, width: 99)
+    s.mailbox.post Msg(job: oldJob, kind: mkUnderlayOpened, underlayId: oldId,
+      underlayInfo: late, underlayPlace: Placement(kind: pkDirect))
+    discard s.drainInbox()
+    doAssert s.row(f).status == usOpening and s.row(f).info.width == 0,
+      "a late answer of the removed row was taken"
+    release.store true
+    doAssert s.settle(s.row(f).status == usShown and s.row(f).info.width == 16)
+    discard s.shutdown()
+
+  block refusals_say_underlay:
+    var s = initAppState()
+    s.rememberFilesIn(dir / "config-words")
+    let f = save(dir, "words1.tif")
+    s.add f
+    doAssert s.settle(s.row(f).status == usShown)
+    let before = s.paths
+    let seen = s.log.len
+    s.add ""
+    s.add "relative.tif"
+    s.apply Command(kind: ckUnderlay, underlayDo: uaOpacity, underlayFile: f,
+      underlayOpacity: NaN)
+    s.apply Command(kind: ckUnderlay, underlayDo: uaRemove, underlayFile: dir / "no.tif")
+    s.apply Command(kind: ckUnderlay, underlayDo: uaMoveUp, underlayFile: f)
+    var refusals = 0
+    for i in seen ..< s.log.len:
+      inc refusals
+      doAssert "picture" notin s.log[i].text.toLowerAscii, s.log[i].text
+    doAssert refusals >= 5, "the refusals were not all said"
+    doAssert s.paths == before and s.row(f).entry.opacity == 1.0,
+      "a refused change changed the list"
+    let gone = dir / "nowhere.tif"
+    s.add gone
+    doAssert s.settle(s.row(gone).status == usMissing)
+    doAssert "picture" notin s.row(gone).sentence.toLowerAscii
+    let text = dir / "words2.tif"
+    writeFile(text, "not an underlay")
+    s.add text
+    doAssert s.settle(s.row(text).status == usRefused)
+    doAssert "picture" notin s.row(text).sentence.toLowerAscii, s.row(text).sentence
+    discard s.shutdown()
+
+  when HaveCoords:
+    block project_system_reopens_each_once:
+      var s = initAppState()
+      s.rememberFilesIn(dir / "config-reopen")
+      var names: seq[string] = @[]
+      for i in 1 .. 5:
+        let f = save(dir, "r" & $i & ".tif")
+        s.add f
+        names.add f
+      s.apply Command(kind: ckUnderlay, underlayDo: uaShow, underlayFile: names[2],
+        underlayShown: false)
+      s.apply Command(kind: ckUnderlay, underlayDo: uaOpacity, underlayFile: names[3],
+        underlayOpacity: 0.3)
+      proc reads(s: AppState): int =
+        for j in s.jobs.list:
+          if j.spec.title.startsWith("Read r"): inc result
+      doAssert s.settle(s.underlays.len == 5 and s.jobs.active.len == 0)
+      doAssert s.reads == 5
+      let order = s.paths
+      s.apply Command(kind: ckProjectCrs, crsCode: "EPSG:32140")
+      doAssert s.settle(s.reads == 10 and s.jobs.active.len == 0), $s.reads
+      s.apply Command(kind: ckProjectCrs)
+      doAssert s.settle(s.reads == 15 and s.jobs.active.len == 0), $s.reads
+      doAssert s.paths == order and not s.row(names[2]).entry.shown and
+        s.row(names[3]).entry.opacity == 0.3
+      discard s.shutdown()
 
   when HaveCoords:
     block map_system_places_again:

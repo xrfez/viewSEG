@@ -115,15 +115,15 @@ proc systemProblem*(def: CrsDef): string =
 proc entryProblem*(e: UnderlayEntry): string =
   ## Why `e` cannot be kept: "" when it can.
   result = ""
-  if e.key.len == 0: result = "a picture needs a file"
+  if e.key.len == 0: result = "an underlay needs a file"
   elif e.name.len > MaxUnderlayName:
-    result = "a picture's name is at most " & $MaxUnderlayName & " bytes"
+    result = "an underlay's name is at most " & $MaxUnderlayName & " bytes"
   elif e.path.len > MaxUnderlayPath or e.absolute.len > MaxUnderlayPath:
-    result = "a picture's path is at most " & $MaxUnderlayPath & " bytes"
+    result = "an underlay's path is at most " & $MaxUnderlayPath & " bytes"
   elif e.crs.isSome and e.crs.get.origin == coUser:
     result = systemProblem(e.crs.get.def)
 
-proc missing(key: string): string = "no picture " & key & " is under the map"
+proc missing(key: string): string = "no underlay " & key & " is under the map"
 
 proc apply*(list: var seq[UnderlayEntry]; a: UnderlayAction): string =
   ## Makes the change `a` to `list`. Returns "" when done, else the sentence saying why
@@ -139,7 +139,7 @@ proc apply*(list: var seq[UnderlayEntry]; a: UnderlayAction): string =
     if result.len > 0: discard
     elif list.findPicture(e) >= 0: result = e.key & " is under the map already"
     elif list.len >= MaxUnderlays:
-      result = "at most " & $MaxUnderlays & " pictures go under the map"
+      result = "at most " & $MaxUnderlays & " underlays go under the map"
     else: list.add e
   of uaRemove:
     let i = list.find(a.file)
@@ -157,12 +157,12 @@ proc apply*(list: var seq[UnderlayEntry]; a: UnderlayAction): string =
   of uaMoveUp:
     let i = list.find(a.file)
     if i < 0: result = missing(a.file)
-    elif i == 0: result = a.file & " is the top picture already"
+    elif i == 0: result = a.file & " is the top underlay already"
     else: swap(list[i], list[i - 1])
   of uaMoveDown:
     let i = list.find(a.file)
     if i < 0: result = missing(a.file)
-    elif i == list.high: result = a.file & " is the bottom picture already"
+    elif i == list.high: result = a.file & " is the bottom underlay already"
     else: swap(list[i], list[i + 1])
   of uaSystem:
     let i = list.find(a.systemFile)

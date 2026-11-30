@@ -426,9 +426,9 @@ type
       ## write the shots of a loaded shot log, with its edits, as an SPS file of source points,
       ## on a job; an existing file is never replaced
     ckUnderlay = "underlay"
-      ## a picture under the map (a GeoTIFF): add, remove, show or hide, set its opacity, move
-      ## it up or down, choose or clear its coordinate system. A picture is named by the
-      ## absolute path it was added with. An agent's picture is for the session: it is not
+      ## an underlay under the map (a GeoTIFF): add, remove, show or hide, set its opacity,
+      ## move it up or down, choose or clear its coordinate system. An underlay is named by the
+      ## absolute path it was added with. An agent's underlay is for the session: it is not
       ## written into the project
 
   Command* = object
@@ -862,12 +862,12 @@ type
         ## ckUnderlay: what to do: add, remove, show, opacity, moveUp, moveDown, system or
         ## clearSystem
       underlayFile*: string
-        ## ckUnderlay: the picture: for add, the absolute path of its file; for the others, the
+        ## ckUnderlay: the underlay: for add, the absolute path of its file; for the others, the
         ## absolute path it was added with
       underlayCode*: string
         ## ckUnderlay, add and system: the coordinate system's code ("EPSG:32614") the
-        ## picture is in; "" for add takes the system the file states
-      underlayShown*: bool ## ckUnderlay, show: whether the picture is shown
+        ## underlay is in; "" for add takes the system the file states
+      underlayShown*: bool ## ckUnderlay, show: whether the underlay is shown
       underlayOpacity*: float64 ## ckUnderlay, opacity: 0 (clear) to 1 (solid)
     of ckExportShotSps:
       spsLog*: int ## the loaded shot log to write (its index)
@@ -10782,7 +10782,7 @@ proc underlayCommand(state: var AppState; cmd: Command) =
   var why = ""
   case cmd.underlayDo
   of uaAdd:
-    if key.len == 0 or not key.isAbsolute: why = "a picture is named by its absolute path"
+    if key.len == 0 or not key.isAbsolute: why = "an underlay is named by its absolute path"
     else: a.entry = initUnderlayEntry("", key)
     if why.len == 0 and cmd.underlayCode.strip.len > 0:
       why = crsCodeProblem(cmd.underlayCode)
@@ -10806,8 +10806,14 @@ proc underlayCommand(state: var AppState; cmd: Command) =
   if why.len == 0:
     var list: seq[UnderlayEntry] = @[]
     for r in state.underlays: list.add r.entry
+    # the user's change is made to what the project keeps as well, never copied from the
+    # session's entries (an agent's show or opacity stays out of it)
+    var keptList: seq[UnderlayEntry] = @[]
+    for r in state.underlays:
+      if not r.sessionOnly: keptList.add r.kept
     why = list.apply(a)
     if why.len == 0:
+      if not fromAgent: discard keptList.apply(a)
       for r in state.underlays: # a picture taken away stops its open
         if r.job != NoJob and list.find(r.entry.key) < 0: discard state.jobs.cancel(r.job)
       var rows: seq[UnderlayRow] = @[]
@@ -10816,7 +10822,9 @@ proc underlayCommand(state: var AppState; cmd: Command) =
         if old >= 0:
           var r = move state.underlays[old]
           r.entry = e
-          if not fromAgent: r.kept = e
+          if not fromAgent and not r.sessionOnly:
+            let k = keptList.find(r.kept.key)
+            if k >= 0: r.kept = keptList[k]
           rows.add move(r)
         else:
           inc state.underlayNext
@@ -10850,6 +10858,15 @@ proc takeUnderlay(state: var AppState; m: Msg) =
       else:
         r.status = usShown
         r.sentence = ""
+
+proc underlayJobEnded(state: var AppState; id: JobId) =
+  ## A job ended without an answer (cancelled, or taken off the list while it waited): the
+  ## picture it was opening is refused, in words, so it does not stay "opening".
+  for r in state.underlays.mitems:
+    if false and r.job == id and r.status == usOpening:
+      r.job = NoJob
+      r.status = usRefused
+      r.sentence = "the open was cancelled"
 
 proc projectCrs(state: var AppState; cmd: Command) =
   ## `ckProjectCrs`: the project's coordinate system (the run's, with no project open) set
@@ -12356,6 +12373,7 @@ proc needCrsCatalog*(state: var AppState) =
 
 proc onFinished(state: var AppState; job: JobInfo) =
   ## Says how a job ended, and lets go of what the state kept for it.
+  if job.state == jsCancelled: state.underlayJobEnded(job.id)
   if job.id == state.cutJob:
     state.finishCut(job)
     return
@@ -15303,6 +15321,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
       # A queued job never runs now, so it never finishes either: an open
       # left waiting would refuse every later open of its file.
       if job.get.state == jsQueued:
+        state.underlayJobEnded(cmd.job)
         for i, p in state.opening:
           if p.job == cmd.job:
             state.endOpening(i, jsCancelled)

@@ -168,7 +168,7 @@ proc statOf(path, name: string): Stat =
   try:
     let info = fs.getFileInfo(path)
     if info.kind in {pcDir, pcLinkToDir}:
-      result.problem = name & " is a folder, not a picture file."
+      result.problem = name & " is a folder, not an underlay file."
     elif not fs.isRegularFile(path):
       # a pipe or a device would hold the job at its first read
       result.problem = name & " is not an ordinary file."
@@ -485,7 +485,7 @@ proc previewFromSource(info: UnderlayInfo; src: TiffSource; cancelled: CancelChe
   let h = img.height
   if int64(w) * int64(h) > MaxPreviewPixels:
     return previewFailed(name & " is too large for a small copy (" & $w & " x " & $h &
-      " pixels and no smaller picture inside it): it is drawn from its pieces.")
+      " pixels and no smaller overview inside it): it is drawn from its pieces.")
   let factor = (max(w, h) + PreviewSide - 1) div PreviewSide
   let outW = (w + factor - 1) div factor
   let outH = (h + factor - 1) div factor

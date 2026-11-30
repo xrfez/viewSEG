@@ -352,7 +352,7 @@ proc startBuild(t: var UnderlayTracker; i: int) =
     `=destroy`(task[])
     freeShared(task)
     t.pending.add message(p.id, mkBuildFailed,
-      "the picture's placement could not be prepared: " & e.msg)
+      "the underlay's placement could not be prepared: " & e.msg)
   if started:
     p.building = true
     t.svc.builds.add Build(task: task, picture: p.id, serial: p.placeSerial)
@@ -544,7 +544,7 @@ proc sendList(t: var UnderlayTracker; i: int) =
     elif not t.closed and not p.refusedSaid:
       p.refusedSaid = true
       t.pending.add message(p.id, mkRefused,
-        "too many pictures are being read: this one is not drawn")
+        "too many underlays are being read: this one is not drawn")
 
 proc clearWanted(p: var Pic) =
   p.wantedSet.clear()

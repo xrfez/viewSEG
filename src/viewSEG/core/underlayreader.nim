@@ -300,7 +300,7 @@ proc lookAt(file: PictureFile; why: var string): Outcome =
   try:
     let info = fs.getFileInfo(file.path)
     if info.kind in {pcDir, pcLinkToDir}:
-      why = name & " is a folder, not a picture file."
+      why = name & " is a folder, not an underlay file."
       result = oUnreadable
     elif info.size != file.size or info.lastWriteTime != file.modified:
       why = name & " has changed since it was opened."
@@ -365,14 +365,14 @@ proc readOne(pic: var OpenPic; job: Job): PieceReply =
   result = PieceReply(picture: job.id, gen: job.gen, kind: rkPiece, key: job.key)
   let level = job.key.level
   if level < 0 or level >= pic.tf.images.len:
-    result.note = "there is no picture " & $level
+    result.note = "there is no level " & $level
     return
   let img = pic.tf.images[level]
   let
     x0 = job.key.col * MaxPieceSide
     y0 = job.key.row * MaxPieceSide
   if job.key.col < 0 or job.key.row < 0 or x0 >= img.width or y0 >= img.height:
-    result.note = "the piece lies outside the picture"
+    result.note = "the piece lies outside the underlay"
     return
   let
     w = min(MaxPieceSide, img.width - x0)

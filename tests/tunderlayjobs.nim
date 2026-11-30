@@ -423,7 +423,7 @@ proc main*() =
     doAssert not t.ok and "is not a TIFF file" in t.problem, t.problem
     let missing = openUnderlay(dir / "nothing.tif")
     doAssert not missing.ok and missing.problem == "nothing.tif is not found."
-    doAssert openUnderlay(dir).problem.endsWith("is a folder, not a picture file.")
+    doAssert openUnderlay(dir).problem.endsWith("is a folder, not an underlay file.")
     writeFile(dir / "empty.tif", "")
     let e = openUnderlay(dir / "empty.tif")
     doAssert not e.ok and e.problem.len > 0 and "empty.tif" in e.problem, e.problem
