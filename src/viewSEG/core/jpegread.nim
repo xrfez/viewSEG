@@ -66,7 +66,8 @@
 ## conversion, packing) run with the compiler's overflow and bounds checks off.
 ## They are safe because of invariants stated at each of them (the lengths of
 ## the rows are tested before the loop, the table indices are masked or tested,
-## the arithmetic is on 64-bit values below 2^56), and `-d:jpegChecked` turns
+## the arithmetic is on 64-bit values, or on 32-bit ones within the limit proved at
+## `FastIdctLimit`), and `-d:jpegChecked` turns
 ## the checks back on in them, which is how the tests exercise the invariants.
 ## The indexing of the per-block `done` flags, the per-MCU validity flags and
 ## the planes by block coordinates (in the scan and in the output stage) is
@@ -150,6 +151,8 @@
 ## ratio; `JpegOptions.fancy = false` replicates everywhere. YCbCr to RGB uses
 ## the JFIF equations in 16-bit fixed point.
 
+import std/endians
+
 {.push raises: [].}
 
 const
@@ -166,7 +169,11 @@ type
   Huff = object
     valid: bool
     fast: array[1 shl FastBits, uint16] ## length shl 8 or symbol; 0: longer than FastBits
-    maxcode: array[17, int32]           ## last code of each length, -1 when none
+    fastAc: array[1 shl FastBits, int32]
+      ## for an AC table: the code and its value bits together when they fit in FastBits,
+      ## as `value shl 8 or run shl 4 or bits taken` (the value already extended, never 0);
+      ## 0: the general path
+    maxcode: array[17, int32] ## last code of each length, -1 when none
     mincode: array[17, int32]
     valptr: array[17, int32]
     vals: array[256, uint8]
@@ -397,6 +404,13 @@ proc buildHuff(h: var Huff; counts: array[16, int]; vals: openArray[byte]): bool
           let e = uint16((l shl 8) or int(vals[k + i]))
           for j in 0 ..< (1 shl (FastBits - l)):
             h.fast[first + j] = e
+          let sym = int(vals[k + i])
+          let sz = sym and 15
+          if sz > 0 and l + sz <= FastBits:
+            for j in 0 ..< (1 shl (FastBits - l)):
+              let mag = (j shr (FastBits - l - sz)) and ((1 shl sz) - 1)
+              let v = if mag < (1 shl (sz - 1)): mag - (1 shl sz) + 1 else: mag
+              h.fastAc[first + j] = int32((v shl 8) or ((sym shr 4) shl 4) or (l + sz))
     else:
       h.maxcode[l] = -1
     k += n
@@ -645,11 +659,25 @@ proc walk(d: var JpegDecoder; data: openArray[byte]): JpegStatus =
 # checks. `refill` leaves at least 57 bits, `readCoefBlock` asks for one when fewer
 # than 32 remain, a symbol takes at most 16 and a value at most 15 of them; every table
 # index is masked or tested (`idx < nvals`, `k <= 63`); the sums are of values below
-# 2^40. The tests run these procs with the checks on, in the debug build.
+# 2^40. `-d:jpegChecked` builds them with the checks on (the tests are run that way too,
+# see the `checked` task).
 when not defined(jpegChecked):
   {.push overflowChecks: off, boundChecks: off.}
 
 proc refill(r: var BitReader; data: openArray[byte]) =
+  ## Adds whole bytes until at least 57 bits are held. Fast part: when the next 8 bytes
+  ## hold no 0xFF (no marker, no stuffed zero), up to 7 of them are taken at once (they
+  ## are the bytes the loop below would take one at a time; it only runs on a partial
+  ## fill, or near a 0xFF or the end of the data).
+  if not r.stop and r.cnt <= 56 and r.pos + 8 <= data.len:
+    var w: uint64
+    copyMem(addr w, addr data[r.pos], 8)
+    bigEndian64(addr w, addr w)
+    if (((not w) - 0x0101010101010101'u64) and w and 0x8080808080808080'u64) == 0:
+      let n = min((64 - r.cnt) shr 3, 7)
+      r.bits = (r.bits shl (8 * n)) or (w shr (64 - 8 * n))
+      r.cnt += 8 * n
+      r.pos += n
   while r.cnt <= 56:
     var b = 0
     if not r.stop:
@@ -780,23 +808,113 @@ const
   F2562 = fix13(2.562915447)
   F3072 = fix13(3.072711026)
 
-proc idct(coef: var array[64, int32]; dst: var openArray[byte]; base, stride: int;
-    dcOnly: bool) =
-  ## The 8x8 inverse DCT of dequantised, natural-order coefficients into the
-  ## plane at `base`, rows `stride` apart, with the +128 level shift and
-  ## clamping. The coefficients were clamped to +-2^16 and the arithmetic is on
-  ## 64-bit values (below 2^50), so nothing overflows; it runs unchecked for
-  ## speed. `dcOnly`: all other coefficients are zero. `coef` is zeroed.
-  if base < 0 or base + 7 * stride + 8 > dst.len:
-    return
-  if dcOnly:
-    # the column and row shortcuts below give (dc + 4) shr 3 for every sample
-    let v = out8((int64(coef[0]) + 4) shr 3)
-    for r in 0 ..< 8:
-      for x in 0 ..< 8:
-        dst[base + r * stride + x] = v
-    coef[0] = 0
-    return
+# The fast transform. The two passes of the transform below on 32-bit lanes: `V8` holds
+# one value for each of 8 columns (or rows), every statement is a loop over its 8 lanes,
+# and the compiler turns each loop into one vector operation. The result is that of the
+# 64-bit code below, bit for bit, as long as no intermediate leaves 32 bits. Every
+# intermediate is a sum of the 8 inputs times constants whose absolute values add up to at
+# most 61214 (the sum of the absolute weights of each of them, found by following the
+# weights through the steps), so with inputs of at most `FastIdctLimit` = 1173 the first
+# pass stays below 2^27 and its results (at most (61214 * 1173 + 1024) shr 11 = 35061 in
+# absolute value) are the inputs of the second, whose intermediates stay below
+# 35061 * 61214 + 2^17 < 2^31. A block with a larger coefficient (damaged data, or the
+# extremes of a very coarse table) takes the 64-bit code. Built with the checks on, the
+# adds and multiplies here are checked, which is the test of this argument.
+const FastIdctLimit = 1173'i32
+
+type V8 = array[8, int32]
+
+when not defined(jpegChecked):
+  {.push boundChecks: off, overflowChecks: off.}
+
+template lane(r: var V8; e: untyped) =
+  ## Sets every lane `c` of `r` to `e`.
+  for c {.inject.} in 0 ..< 8:
+    r[c] = e
+
+proc core8(i: array[8, V8]; o: var array[8, V8]; sh: static int) {.inline.} =
+  const
+    A0298 = int32(F0298)
+    A0390 = int32(F0390)
+    A0541 = int32(F0541)
+    A0765 = int32(F0765)
+    A0899 = int32(F0899)
+    A1175 = int32(F1175)
+    A1501 = int32(F1501)
+    A1847 = int32(F1847)
+    A1961 = int32(F1961)
+    A2053 = int32(F2053)
+    A2562 = int32(F2562)
+    A3072 = int32(F3072)
+    Rnd = 1'i32 shl (sh - 1)
+  var z1, z2, z3, z4, z5, tmp0, tmp1, tmp2, tmp3, t10, t11, t12, t13: V8
+  lane(z1, (i[2][c] + i[6][c]) * A0541)
+  lane(tmp2, z1[c] - i[6][c] * A1847)
+  lane(tmp3, z1[c] + i[2][c] * A0765)
+  lane(tmp0, (i[0][c] + i[4][c]) shl 13)
+  lane(tmp1, (i[0][c] - i[4][c]) shl 13)
+  lane(t10, tmp0[c] + tmp3[c])
+  lane(t13, tmp0[c] - tmp3[c])
+  lane(t11, tmp1[c] + tmp2[c])
+  lane(t12, tmp1[c] - tmp2[c])
+  lane(z1, i[7][c] + i[1][c])
+  lane(z2, i[5][c] + i[3][c])
+  lane(z3, i[7][c] + i[3][c])
+  lane(z4, i[5][c] + i[1][c])
+  lane(z5, (z3[c] + z4[c]) * A1175)
+  lane(tmp0, i[7][c] * A0298)
+  lane(tmp1, i[5][c] * A2053)
+  lane(tmp2, i[3][c] * A3072)
+  lane(tmp3, i[1][c] * A1501)
+  lane(z1, z1[c] * -A0899)
+  lane(z2, z2[c] * -A2562)
+  lane(z3, z3[c] * -A1961 + z5[c])
+  lane(z4, z4[c] * -A0390 + z5[c])
+  lane(tmp0, tmp0[c] + z1[c] + z3[c])
+  lane(tmp1, tmp1[c] + z2[c] + z4[c])
+  lane(tmp2, tmp2[c] + z2[c] + z3[c])
+  lane(tmp3, tmp3[c] + z1[c] + z4[c])
+  lane(o[0], (t10[c] + tmp3[c] + Rnd) shr sh)
+  lane(o[7], (t10[c] - tmp3[c] + Rnd) shr sh)
+  lane(o[1], (t11[c] + tmp2[c] + Rnd) shr sh)
+  lane(o[6], (t11[c] - tmp2[c] + Rnd) shr sh)
+  lane(o[2], (t12[c] + tmp1[c] + Rnd) shr sh)
+  lane(o[5], (t12[c] - tmp1[c] + Rnd) shr sh)
+  lane(o[3], (t13[c] + tmp0[c] + Rnd) shr sh)
+  lane(o[4], (t13[c] - tmp0[c] + Rnd) shr sh)
+
+when not defined(jpegChecked):
+  {.pop.}
+
+proc idctFast(coef: var array[64, int32]; dst: var openArray[byte]; base, stride: int) =
+  ## The transform of `idct` for coefficients of at most `FastIdctLimit` (the caller tests it
+  ## and `base + 7 * stride + 8 <= dst.len`); `coef` is zeroed.
+  when not defined(jpegChecked):
+    {.push boundChecks: off, overflowChecks: off.}
+  var a, b: array[8, V8]
+  for k in 0 ..< 8:
+    for c in 0 ..< 8:
+      a[k][c] = coef[k * 8 + c]
+  core8(a, b, 11)
+  # `b[r][c]` is row `r`, column `c`; the second pass has the 8 rows as its lanes
+  for r in 0 ..< 8:
+    for c in 0 ..< 8:
+      a[c][r] = b[r][c]
+  core8(a, b, 18)
+  for r in 0 ..< 8:
+    var row: array[8, byte]
+    for x in 0 ..< 8:
+      row[x] = byte(min(max(b[x][r] + 128, 0), 255))
+    copyMem(addr dst[base + r * stride], addr row, 8)
+  for i in 0 ..< 64:
+    coef[i] = 0
+  when not defined(jpegChecked):
+    {.pop.}
+
+proc idctWide(coef: var array[64, int32]; dst: var openArray[byte]; base, stride: int) =
+  ## The transform of `idct` on 64-bit values, for any coefficients clamped to +-2^16 (the
+  ## arithmetic stays below 2^50, so nothing overflows); the caller has tested `base` and
+  ## `stride`. It runs unchecked for speed. `coef` is zeroed.
   var ws: array[64, int64]
   when not defined(jpegChecked):
     {.push overflowChecks: off, boundChecks: off.}
@@ -907,6 +1025,35 @@ proc idct(coef: var array[64, int32]; dst: var openArray[byte]; base, stride: in
   for i in 0 ..< 64:
     coef[i] = 0
 
+func fastIdctOk(coef: array[64, int32]): bool =
+  ## Whether every coefficient is within `FastIdctLimit`, so that `idctFast` is exact.
+  var peak = 0'i32
+  for i in 0 ..< 64:
+    peak = max(peak, abs(coef[i]))
+  result = peak <= FastIdctLimit
+
+proc idct(coef: var array[64, int32]; dst: var openArray[byte]; base, stride: int;
+    dcOnly: bool) =
+  ## The 8x8 inverse DCT of dequantised, natural-order coefficients into the
+  ## plane at `base`, rows `stride` apart, with the +128 level shift and
+  ## clamping. The coefficients were clamped to +-2^16. Within `FastIdctLimit` the 32-bit
+  ## lanes of `idctFast` are used (see the proof above it), beyond it the 64-bit code of
+  ## `idctWide`; both give the same bytes. `dcOnly`: all other coefficients are zero.
+  ## `coef` is zeroed.
+  if base < 0 or base + 7 * stride + 8 > dst.len:
+    return
+  if dcOnly:
+    # the column and row shortcuts of `idctWide` give (dc + 4) shr 3 for every sample
+    let v = out8((int64(coef[0]) + 4) shr 3)
+    for r in 0 ..< 8:
+      for x in 0 ..< 8:
+        dst[base + r * stride + x] = v
+    coef[0] = 0
+  elif fastIdctOk(coef):
+    idctFast(coef, dst, base, stride)
+  else:
+    idctWide(coef, dst, base, stride)
+
 # ------------------------------------------------------------------ one block
 
 when not defined(jpegChecked):
@@ -929,26 +1076,37 @@ proc readCoefBlock(r: var BitReader; data: openArray[byte]; dcT, acT: Huff;
   result = 0
   var k = 1
   while k < 64:
-    let rs = decodeHuff(r, acT, data)
-    if rs < 0:
-      return -1
-    let s = rs and 15
-    let run = rs shr 4
-    if s == 0:
-      if run == 15:
-        k += 16
-      else:
-        k = 64
-    else:
-      k += run
-      if k > 63:
-        return -1
-      if r.cnt < 16:
-        refill(r, data)
-      let v = receiveExtend(r, s)
-      coef[int(Zigzag[k])] = int32(clamp(int64(v) * int64(q[k]), -Lim, Lim))
+    if r.cnt < 32:
+      refill(r, data)
+    let fa = int(acT.fastAc[int((r.bits shr (r.cnt - FastBits)) and ((1'u64 shl FastBits) - 1))])
+    if fa != 0 and k + ((fa shr 4) and 15) <= 63:
+      # the code and its value bits are in the lookahead; same coefficient as below
+      k += (fa shr 4) and 15
+      r.cnt -= fa and 15
+      coef[int(Zigzag[k])] = int32(clamp(int64(fa shr 8) * int64(q[k]), -Lim, Lim))
       result = k
       inc k
+    else:
+      let rs = decodeHuff(r, acT, data)
+      if rs < 0:
+        return -1
+      let s = rs and 15
+      let run = rs shr 4
+      if s == 0:
+        if run == 15:
+          k += 16
+        else:
+          k = 64
+      else:
+        k += run
+        if k > 63:
+          return -1
+        if r.cnt < 16:
+          refill(r, data)
+        let v = receiveExtend(r, s)
+        coef[int(Zigzag[k])] = int32(clamp(int64(v) * int64(q[k]), -Lim, Lim))
+        result = k
+        inc k
 
 when not defined(jpegChecked):
 
@@ -1365,10 +1523,28 @@ proc runProgScan(d: var JpegDecoder; data: openArray[byte]): JpegStatus =
     inc m
   d.pos = min(r.pos, data.len)
 
+when not defined(jpegChecked):
+  {.push boundChecks: off, overflowChecks: off.}
+
+proc dequantBlock(store: openArray[int16]; q: array[64, uint16];
+    coef: var array[64, int32]): bool =
+  ## The 64 coefficients of a block (zigzag order, `store.len == 64`) dequantised into `coef`
+  ## (natural order, limited to +-2^16); true when every AC coefficient is zero. The
+  ## products are below 2^31 (a 16-bit value times a 16-bit one).
+  const Lim = 1'i32 shl 16
+  var any = 0'i16
+  for k in 0 ..< 64:
+    coef[int(Zigzag[k])] = min(max(int32(store[k]) * int32(q[k]), -Lim), Lim)
+  for k in 1 ..< 64:
+    any = any or store[k]
+  result = any == 0
+
+when not defined(jpegChecked):
+  {.pop.}
+
 proc finishProgressive(d: var JpegDecoder) =
   ## The inverse transform of every block whose DC is known, from the coefficient
   ## store and the quantisation tables as the component's first scan used them.
-  const Lim = 1'i64 shl 16
   var coef: array[64, int32]
   for ci in 0 ..< d.ncomp:
     let c = d.comps[ci]
@@ -1378,13 +1554,8 @@ proc finishProgressive(d: var JpegDecoder) =
         for bx in 0 ..< min(c.bw, gw):
           let base = (by * gw + bx) * 64
           if d.done[ci][by * gw + bx] and base + 64 <= d.coefs[ci].len:
-            var acZero = true
-            for k in 0 ..< 64:
-              let v = int64(d.coefs[ci][base + k])
-              if v != 0:
-                coef[int(Zigzag[k])] = int32(clamp(v * int64(d.pquant[ci][k]), -Lim, Lim))
-                if k > 0:
-                  acZero = false
+            let acZero = dequantBlock(d.coefs[ci].toOpenArray(base, base + 63), d.pquant[ci],
+              coef)
             idct(coef, d.planes[ci], by * 8 * c.stride + bx * 8, c.stride, acZero)
 
 # ------------------------------------------------------------------ upsampling
@@ -1395,6 +1566,36 @@ const
   KindH2V2 = 2   ## triangle filter, 2:1 across and down
   KindH1V2 = 3   ## triangle filter, 2:1 down
   KindRepeat = 4 ## replication through a map
+
+# The middle of the triangle filters, as kernels over `openArray` rows (see the interleavers
+# below: a loop that indexes the decoder's `seq` rows stays scalar). 16-bit arithmetic
+# (the sums are at most 4088) gives 16 lanes of a 256-bit vector. The ends of a row are
+# the callers'.
+when not defined(jpegChecked):
+  {.push boundChecks: off, overflowChecks: off.}
+
+proc h2v1Mid(s: openArray[byte]; dst: var openArray[byte]; cw: int) =
+  ## Output samples 2 to `2 * cw - 3` of a row of `cw` samples (`cw >= 3`).
+  for x in 1 ..< cw - 1:
+    let cur = 3'u16 * uint16(s[x])
+    dst[2 * x] = byte((cur + uint16(s[x - 1]) + 1) shr 2)
+    dst[2 * x + 1] = byte((cur + uint16(s[x + 1]) + 2) shr 2)
+
+proc h2v2Mid(s0, s1: openArray[byte]; dst: var openArray[byte]; cw: int) =
+  ## The same for the filter over two rows, `s0` the near one, weights 3 and 1.
+  for x in 1 ..< cw - 1:
+    let last = 3'u16 * uint16(s0[x - 1]) + uint16(s1[x - 1])
+    let cur = 3'u16 * uint16(s0[x]) + uint16(s1[x])
+    let nxt = 3'u16 * uint16(s0[x + 1]) + uint16(s1[x + 1])
+    dst[2 * x] = byte((3'u16 * cur + last + 8) shr 4)
+    dst[2 * x + 1] = byte((3'u16 * cur + nxt + 7) shr 4)
+
+proc h1v2Row(s0, s1: openArray[byte]; dst: var openArray[byte]; w: int; bias: uint16) =
+  for x in 0 ..< w:
+    dst[x] = byte((3'u16 * uint16(s0[x]) + uint16(s1[x]) + bias) shr 2)
+
+when not defined(jpegChecked):
+  {.pop.}
 
 proc upsampleRow(c: Comp; plane: openArray[byte]; xmap: openArray[int32]; vmax, w, y: int;
     kind: int; dst: var openArray[byte]): bool =
@@ -1423,10 +1624,7 @@ proc upsampleRow(c: Comp; plane: openArray[byte]; xmap: openArray[int32]; vmax, 
         {.push overflowChecks: off, boundChecks: off.}
       dst[0] = plane[o]
       dst[1] = byte((3 * int(plane[o]) + int(plane[o + 1]) + 2) shr 2)
-      for x in 1 ..< cw - 1:
-        let cur = 3 * int(plane[o + x])
-        dst[2 * x] = byte((cur + int(plane[o + x - 1]) + 1) shr 2)
-        dst[2 * x + 1] = byte((cur + int(plane[o + x + 1]) + 2) shr 2)
+      h2v1Mid(plane.toOpenArray(o, o + cw - 1), dst, cw)
       let e = cw - 1
       dst[2 * e] = byte((3 * int(plane[o + e]) + int(plane[o + e - 1]) + 1) shr 2)
       dst[2 * e + 1] = plane[o + e]
@@ -1441,20 +1639,16 @@ proc upsampleRow(c: Comp; plane: openArray[byte]; xmap: openArray[int32]; vmax, 
       let o1 = ny * st
       when not defined(jpegChecked):
         {.push overflowChecks: off, boundChecks: off.}
-      var last = 0
-      var cur = 3 * int(plane[o0]) + int(plane[o1])
-      var nxt = 3 * int(plane[o0 + 1]) + int(plane[o1 + 1])
+      let cur = 3 * int(plane[o0]) + int(plane[o1])
+      let nxt = 3 * int(plane[o0 + 1]) + int(plane[o1 + 1])
       dst[0] = byte((4 * cur + 8) shr 4)
       dst[1] = byte((3 * cur + nxt + 7) shr 4)
-      for x in 1 ..< cw - 1:
-        last = cur
-        cur = nxt
-        nxt = 3 * int(plane[o0 + x + 1]) + int(plane[o1 + x + 1])
-        dst[2 * x] = byte((3 * cur + last + 8) shr 4)
-        dst[2 * x + 1] = byte((3 * cur + nxt + 7) shr 4)
+      h2v2Mid(plane.toOpenArray(o0, o0 + cw - 1), plane.toOpenArray(o1, o1 + cw - 1), dst, cw)
       let e = cw - 1
-      dst[2 * e] = byte((3 * nxt + cur + 8) shr 4)
-      dst[2 * e + 1] = byte((4 * nxt + 7) shr 4)
+      let pe = 3 * int(plane[o0 + e]) + int(plane[o1 + e])
+      let pp = 3 * int(plane[o0 + e - 1]) + int(plane[o1 + e - 1])
+      dst[2 * e] = byte((3 * pe + pp + 8) shr 4)
+      dst[2 * e + 1] = byte((4 * pe + 7) shr 4)
       when not defined(jpegChecked):
         {.pop.}
   of KindH1V2:
@@ -1467,8 +1661,8 @@ proc upsampleRow(c: Comp; plane: openArray[byte]; xmap: openArray[int32]; vmax, 
       let o1 = ny * st
       when not defined(jpegChecked):
         {.push overflowChecks: off, boundChecks: off.}
-      for x in 0 ..< w:
-        dst[x] = byte((3 * int(plane[o0 + x]) + int(plane[o1 + x]) + bias) shr 2)
+      h1v2Row(plane.toOpenArray(o0, o0 + w - 1), plane.toOpenArray(o1, o1 + w - 1), dst, w,
+        uint16(bias))
       when not defined(jpegChecked):
         {.pop.}
   else:
@@ -1530,68 +1724,36 @@ proc upsampleGuarded(c: Comp; plane: openArray[byte]; done: openArray[bool]; y: 
 
 # ------------------------------------------------------------------ colour
 
-const
-  CrR = block:
-    var t: array[256, int32]
-    for i in 0 .. 255:
-      t[i] = int32((91881 * (i - 128) + 32768) shr 16)
-    t
-  CbB = block:
-    var t: array[256, int32]
-    for i in 0 .. 255:
-      t[i] = int32((116130 * (i - 128) + 32768) shr 16)
-    t
-  CrG = block:
-    var t: array[256, int32]
-    for i in 0 .. 255:
-      t[i] = int32(-46802 * (i - 128))
-    t
-  CbG = block:
-    var t: array[256, int32]
-    for i in 0 .. 255:
-      t[i] = int32(-22554 * (i - 128) + 32768)
-    t
+template sat8(v: int32): int32 =
+  ## `v` limited to 0..255 (min and max, which the vectoriser turns into packed ones).
+  min(max(v, 0'i32), 255'i32)
 
 proc yccToRgb(r0, r1, r2: var openArray[byte]; w: int; invert: bool) =
   ## YCbCr rows to RGB in place (`invert`: to 255 - RGB, the CMY of YCCK).
+  ## The arithmetic is the JFIF equations in 16-bit fixed point on 32-bit values
+  ## (the products are below 2^24, so nothing overflows), written as one loop over
+  ## the row for the compiler's vectoriser. The rounding is that of libjpeg's tables
+  ## (`(k * c + 32768) shr 16`, the green terms added before the shift).
   if w > r0.len or w > r1.len or w > r2.len:
     return
   when not defined(jpegChecked):
-    {.push boundChecks: off.}
-  for x in 0 ..< w:
-    let y = int(r0[x])
-    let cb = int(r1[x])
-    let cr = int(r2[x])
-    var r = clamp255(y + int(CrR[cr]))
-    var g = clamp255(y + ((int(CbG[cb]) + int(CrG[cr])) shr 16))
-    var b = clamp255(y + int(CbB[cb]))
-    if invert:
-      r = 255 - r
-      g = 255 - g
-      b = 255 - b
-    r0[x] = r
-    r1[x] = g
-    r2[x] = b
-  when not defined(jpegChecked):
-    {.pop.}
-
-proc yccPackRgb(r0, r1, r2: openArray[byte]; w: int; dst: var openArray[byte]; o: int;
-    alpha: bool) =
-  ## YCbCr rows to interleaved RGB (or RGBA) in one pass.
-  let n = if alpha: 4 else: 3
-  if w < 0 or w > r0.len or w > r1.len or w > r2.len or o < 0 or o + w * n > dst.len:
-    return
-  when not defined(jpegChecked):
-    {.push boundChecks: off.}
-  for x in 0 ..< w:
-    let y = int(r0[x])
-    let cb = int(r1[x])
-    let cr = int(r2[x])
-    dst[o + n * x] = clamp255(y + int(CrR[cr]))
-    dst[o + n * x + 1] = clamp255(y + ((int(CbG[cb]) + int(CrG[cr])) shr 16))
-    dst[o + n * x + 2] = clamp255(y + int(CbB[cb]))
-    if alpha:
-      dst[o + n * x + 3] = 255
+    {.push boundChecks: off, overflowChecks: off.}
+  if invert:
+    for x in 0 ..< w:
+      let y = int32(r0[x])
+      let cb = int32(r1[x]) - 128
+      let cr = int32(r2[x]) - 128
+      r0[x] = byte(255 - sat8(y + ((91881'i32 * cr + 32768) shr 16)))
+      r1[x] = byte(255 - sat8(y + ((-22554'i32 * cb + 32768 - 46802'i32 * cr) shr 16)))
+      r2[x] = byte(255 - sat8(y + ((116130'i32 * cb + 32768) shr 16)))
+  else:
+    for x in 0 ..< w:
+      let y = int32(r0[x])
+      let cb = int32(r1[x]) - 128
+      let cr = int32(r2[x]) - 128
+      r0[x] = byte(sat8(y + ((91881'i32 * cr + 32768) shr 16)))
+      r1[x] = byte(sat8(y + ((-22554'i32 * cb + 32768 - 46802'i32 * cr) shr 16)))
+      r2[x] = byte(sat8(y + ((116130'i32 * cb + 32768) shr 16)))
   when not defined(jpegChecked):
     {.pop.}
 
@@ -1612,6 +1774,45 @@ proc cmykToRgb(r0, r1, r2, r3: var openArray[byte]; w: int; inverted: bool) =
     {.pop.}
 
 # ------------------------------------------------------------------ output
+
+# The row interleavers. Each is its own proc over `openArray` rows and a `var openArray`
+# output, with the checks off (the caller `pack` has tested every length): a loop that
+# indexes the decoder's `seq` rows directly reloads their data pointers after every store
+# and stays scalar, one over `openArray` parameters gets packed shuffles.
+when not defined(jpegChecked):
+  {.push boundChecks: off, overflowChecks: off.}
+
+proc copyRow(r0: openArray[byte]; dst: var openArray[byte]; o, w: int) =
+  for x in 0 ..< w:
+    dst[o + x] = r0[x]
+
+proc lumaRow(r0, r1, r2: openArray[byte]; dst: var openArray[byte]; o, w: int) =
+  for x in 0 ..< w:
+    dst[o + x] = byte((77'i32 * int32(r0[x]) + 150'i32 * int32(r1[x]) +
+      29'i32 * int32(r2[x]) + 128) shr 8)
+
+proc interleave3(r0, r1, r2: openArray[byte]; dst: var openArray[byte]; o, w: int) =
+  for x in 0 ..< w:
+    dst[o + 3 * x] = r0[x]
+    dst[o + 3 * x + 1] = r1[x]
+    dst[o + 3 * x + 2] = r2[x]
+
+proc interleave4(r0, r1, r2, r3: openArray[byte]; dst: var openArray[byte]; o, w: int) =
+  for x in 0 ..< w:
+    dst[o + 4 * x] = r0[x]
+    dst[o + 4 * x + 1] = r1[x]
+    dst[o + 4 * x + 2] = r2[x]
+    dst[o + 4 * x + 3] = r3[x]
+
+proc interleaveOpaque(r0, r1, r2: openArray[byte]; dst: var openArray[byte]; o, w: int) =
+  for x in 0 ..< w:
+    dst[o + 4 * x] = r0[x]
+    dst[o + 4 * x + 1] = r1[x]
+    dst[o + 4 * x + 2] = r2[x]
+    dst[o + 4 * x + 3] = 255
+
+when not defined(jpegChecked):
+  {.pop.}
 
 proc pack(rows: array[4, seq[byte]]; nin: int; model: JpegColour; output: JpegOutput;
     w: int; dst: var openArray[byte]; o: int) =
@@ -1635,52 +1836,26 @@ proc pack(rows: array[4, seq[byte]]; nin: int; model: JpegColour; output: JpegOu
   for i in 0 ..< nin:
     if rows[i].len < w:
       return
-  when not defined(jpegChecked):
-    {.push boundChecks: off.}
   case output
   of joStored, joCmyk:
     case nin
     of 1:
-      for x in 0 ..< w:
-        dst[o + x] = rows[0][x]
+      copyRow(rows[0], dst, o, w)
     of 3:
-      for x in 0 ..< w:
-        dst[o + 3 * x] = rows[0][x]
-        dst[o + 3 * x + 1] = rows[1][x]
-        dst[o + 3 * x + 2] = rows[2][x]
+      interleave3(rows[0], rows[1], rows[2], dst, o, w)
     else:
-      for x in 0 ..< w:
-        dst[o + 4 * x] = rows[0][x]
-        dst[o + 4 * x + 1] = rows[1][x]
-        dst[o + 4 * x + 2] = rows[2][x]
-        dst[o + 4 * x + 3] = rows[3][x]
+      interleave4(rows[0], rows[1], rows[2], rows[3], dst, o, w)
   of joGrey:
     if model == jcGrey:
-      for x in 0 ..< w:
-        dst[o + x] = rows[0][x]
+      copyRow(rows[0], dst, o, w)
     else:
-      for x in 0 ..< w:
-        dst[o + x] = byte((77 * int(rows[0][x]) + 150 * int(rows[1][x]) +
-          29 * int(rows[2][x]) + 128) shr 8)
+      lumaRow(rows[0], rows[1], rows[2], dst, o, w)
   of joRgb, joRgba:
-    let a = output == joRgba
-    let n = if a: 4 else: 3
-    if model == jcGrey:
-      for x in 0 ..< w:
-        dst[o + n * x] = rows[0][x]
-        dst[o + n * x + 1] = rows[0][x]
-        dst[o + n * x + 2] = rows[0][x]
-        if a:
-          dst[o + n * x + 3] = 255
+    let g = if model == jcGrey: 0 else: 1 # grey: the one row three times
+    if output == joRgba:
+      interleaveOpaque(rows[0], rows[g], rows[2 * g], dst, o, w)
     else:
-      for x in 0 ..< w:
-        dst[o + n * x] = rows[0][x]
-        dst[o + n * x + 1] = rows[1][x]
-        dst[o + n * x + 2] = rows[2][x]
-        if a:
-          dst[o + n * x + 3] = 255
-  when not defined(jpegChecked):
-    {.pop.}
+      interleave3(rows[0], rows[g], rows[2 * g], dst, o, w)
 
 proc allDone(d: JpegDecoder): bool =
   if d.info.progressive:
@@ -1746,7 +1921,6 @@ proc emit(d: var JpegDecoder; dst: var openArray[byte]): int =
   let stored = d.opts.output == joStored
   let mcuW = 8 * d.hmax
   let mcuH = 8 * d.vmax
-  let rgbOut = d.opts.output == joRgb or d.opts.output == joRgba
   for y in 0 ..< h:
     for i in 0 ..< n:
       var wrote = false
@@ -1759,13 +1933,9 @@ proc emit(d: var JpegDecoder; dst: var openArray[byte]): int =
         for j in 0 ..< d.rows[i].len:
           d.rows[i][j] = 0 # never a stale row
     var cur = model
-    var packed = false
     if not stored:
       if model == jcYCbCr and d.opts.output == joGrey:
         cur = jcGrey # the luma is the grey picture
-      elif model == jcYCbCr and rgbOut:
-        yccPackRgb(d.rows[0], d.rows[1], d.rows[2], w, dst, y * rowBytes, d.opts.output == joRgba)
-        packed = true
       elif model == jcYCbCr:
         yccToRgb(d.rows[0], d.rows[1], d.rows[2], w, false)
         cur = jcRgb
@@ -1775,8 +1945,7 @@ proc emit(d: var JpegDecoder; dst: var openArray[byte]): int =
       if cur == jcCmyk and d.opts.output != joCmyk:
         cmykToRgb(d.rows[0], d.rows[1], d.rows[2], d.rows[3], w, d.inverted)
         cur = jcRgb
-    if not packed:
-      pack(d.rows, n, cur, d.opts.output, w, dst, y * rowBytes)
+    pack(d.rows, n, cur, d.opts.output, w, dst, y * rowBytes)
     let my = y div mcuH
     if my < d.mcusY and not d.rowValid[my]:
       for mx in 0 ..< d.mcusX:
@@ -1911,8 +2080,8 @@ proc prepare(d: var JpegDecoder; dstLen: int): JpegStatus =
     for i in 0 ..< d.ncomp:
       let n = d.comps[i].stride * d.comps[i].rows
       d.coefs[i].setLen(n)
-      for j in 0 ..< n:
-        d.coefs[i][j] = 0
+      if n > 0:
+        zeroMem(addr d.coefs[i][0], n * sizeof(int16))
       for k in 0 ..< 64:
         d.coefAl[i][k] = -1
       d.pquantSet[i] = false
