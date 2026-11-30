@@ -289,6 +289,14 @@ type
     pnLooked    ## its data folders looked at again
     pnOriginals ## its survey originals looked at (a job of their own: they may be large and far)
 
+  FetchState* = enum
+    ## What the open did about the project folder's records copy.
+    ftNotAsked ## not asked (no link to the records thread, or no configuration folder)
+    ftNoId     ## the project has no id: nothing fetched, nothing made
+    ftNoCopy   ## no copy is there: not a failure
+    ftFetched  ## the copy was fetched into the key folder, whole and unchanged meanwhile
+    ftFailed   ## it could not be fetched: no fetched file is left, `fetchWhy` says why
+
   ProjectNews* = object
     ## A project's job's result, for the UI thread.
     dir*: string                    ## the project folder
@@ -304,6 +312,13 @@ type
       layout*: string               ## the project's window arrangement; "" for none
       created*: bool                ## made by New project
       storeThere*: bool             ## `survey.bin` is there, of the size the document says
+      fetch*: FetchState            ## the project folder's records copy
+      fetchWhy*: string             ## ftNoId, ftFailed: in words; "" otherwise
+      fetchPath*: string            ## ftFetched: the fetched file, in the key folder
+      fetchStamp*: string           ## ftFetched: the stamp of the folder's copy as fetched
+      key*: string                  ## the project's key; "" without an id or a fetch
+      otherKeys*: seq[string]       ## other keys of the same id (at most `MaxOtherKeys`)
+      tempsRemoved*: seq[string]    ## stale temporary copies this program removed from the folder
     of pnSurvey:
       geometry*: ref SurveyGeometry ## moved, never shared; nil when it failed
       survey*: JoinSurvey
