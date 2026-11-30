@@ -23,9 +23,21 @@
 ## "not ours"; with `quick_check` left out, "garbled page 3"; with the write-ahead header test
 ## left out, "write-ahead mode" (a side file appeared); with an unreadable row accepted,
 ## "damaged meta"; with a newer schema read as damaged, "newer"; with the project id not
-## compared, "another project".
+## compared, "another project";
+## with the overflow guard removed, "overflowing generation"; with a copy of generation
+## high(int64) accepted, "no next one"; with an older schema classed as damaged, "older";
+## with the side-file look before reading removed, "a -wal beside the copy"; with the
+## read-only open's wait at its 30 s default, "the wait was"; with the caller's project id
+## and base generation not compared to the database's, "refusals wrote" (or the wrong
+## copy made); with the header read of an open store file allowed, "a file open in the
+## store"; with the original exception not kept as parent, "the cause is the parent"; with
+## the clean-up leaving side files, "a side file stays"; with a link followed, "a link is
+## read"; with writtenAt 0 kept, "writtenAt 0 was not replaced"; with the side-file check
+## after the stamp removed, "a side file stays (-wal)". Not killed: the early check of
+## unreadable rows in the working database (the pending write refuses them later, with the
+## same result), so only its cost differs.
 
-import std/[algorithm, os, strutils, sysrand]
+import std/[algorithm, monotimes, os, osproc, streams, strutils, sysrand, times]
 import viewSEG/core/store/db
 import viewSEG/core/records/[queries, schema, travelstore, traveldecide]
 
@@ -91,6 +103,17 @@ proc failAt(stage: TravelStage): TravelFaultHook =
   of tsPending:
     result = proc (s: TravelStage) {.nimcall, gcsafe, raises: [CatchableError].} =
       if s == tsPending: raise Fail(msg: "fault")
+
+var
+  plantAt {.threadvar.}: string   ## the file the planting hook makes
+  plantRaises {.threadvar.}: bool ## whether it then fails the call
+
+proc plant(stage: TravelStage) {.nimcall, gcsafe, raises: [CatchableError].} =
+  ## At `tsStamped`: a stray file beside the outgoing copy, and perhaps a failure.
+  if stage == tsStamped:
+    writeFile(plantAt, "stray")
+    if plantRaises:
+      raise Fail(msg: "fault")
 
 proc main*() =
   let dir = tempFolder("main")
@@ -293,6 +316,155 @@ proc main*() =
         doAssert refusedToo and not fileExists(bad), "refused: " & bad
       doAssert work.readTravelMeta == kept, "working rows as they were"
       doAssert names(dir) == start
+
+    block overflow_and_database_meta:
+      let start = names(dir)
+      let kept = work.readTravelMeta
+      var big = Asked
+      big.baseGeneration = high(int64)
+      work.writeTravelMeta(TravelMeta(projectId: Pid, baseCopyId: BaseCopy,
+        baseGeneration: high(int64)))
+      doAssertRaises StoreError:
+        discard work.makeFolderCopy(dir / "big.vsdb", big)
+      doAssert names(dir) == start, "an overflowing generation left a file"
+      work.writeTravelMeta(kept)
+      # the caller's meta must be the database's own
+      var wrongId = Asked
+      wrongId.projectId = Other
+      var wrongGen = Asked
+      wrongGen.baseGeneration = 4
+      for m in [wrongId, wrongGen]:
+        doAssertRaises StoreError:
+          discard work.makeFolderCopy(dir / "wrong.vsdb", m)
+      work.exec "UPDATE meta SET int = -1 WHERE key = 'writtenSeq'"
+      doAssertRaises StoreError:
+        discard work.makeFolderCopy(dir / "wrong.vsdb", Asked)
+      work.exec "UPDATE meta SET int = 5, text = NULL WHERE key = 'writtenSeq'"
+      doAssert names(dir) == start and work.readTravelMeta == kept, "refusals wrote"
+      # the cause is kept
+      setTravelFaultHook(failAt(tsStamped))
+      try:
+        discard work.makeFolderCopy(dir / "cause.vsdb", Asked)
+        doAssert false
+      except StoreError as e:
+        doAssert e.parent != nil and e.parent of Fail, "the cause is the parent"
+      setTravelFaultHook(nil)
+
+    block leftovers_are_cleaned:
+      let start = names(dir)
+      let kept = work.readTravelMeta
+      for (suffix, raises) in [("-journal", true), ("-wal", false), ("-shm", false)]:
+        plantAt = dir / "plant.vsdb" & suffix
+        plantRaises = raises
+        setTravelFaultHook(plant)
+        doAssertRaises StoreError:
+          discard work.makeFolderCopy(dir / "plant.vsdb", Asked)
+        setTravelFaultHook(nil)
+        doAssert names(dir) == start, "a side file stays (" & suffix & ")"
+        doAssert work.readTravelMeta == kept, "pending rows after a side file"
+
+    block written_at_is_now:
+      let out5 = dir / "outgoing-1-5.vsdb"
+      var asked = Asked
+      asked.writtenAt = 0
+      let t0 = getTime()
+      discard work.makeFolderCopy(out5, asked)
+      let t1 = getTime()
+      let at = readMeta(out5).writtenAt
+      doAssert at >= t0.toUnix * 1_000_000_000'i64 and
+        at <= (t1.toUnix + 1) * 1_000_000_000'i64, "writtenAt 0 was not replaced"
+      removeFile(out5)
+
+    block high_generation_copy:
+      let path = fetched / "high.vsdb"
+      copyFile(fetched / "incoming-1.vsdb", path)
+      tweak(path, "UPDATE meta SET int = 9223372036854775807 WHERE key = 'generation'")
+      let r = inspectCopy(path)
+      doAssert r.info.kind == fkUnusable and r.problem == cpDamaged,
+        "a generation with no next one: " & $r.problem
+      removeFile(path)
+
+    block older_copy_is_held:
+      let path = fetched / "older.vsdb"
+      copyFile(fetched / "incoming-1.vsdb", path)
+      tweak(path, "PRAGMA user_version = 0")
+      let listing = names(fetched)
+      let bytes = readFile(path)
+      let r = inspectCopy(path)
+      doAssert r.info.kind == fkReadFailed and r.problem == cpOlder, "older: " & r.words
+      doAssert "older version" in r.words
+      doAssert names(fetched) == listing and readFile(path) == bytes
+      removeFile(path)
+
+    block real_wal_beside_a_copy:
+      # a write-ahead database with a change not yet checkpointed: its -wal is real
+      let live = tempFolder("live")
+      try:
+        let w = workingDb(live)
+        w.exec "INSERT INTO content(size, quick, first_seen, last_seen, changed_seq) " &
+          "VALUES(30, 3, 1, 1, 8)"
+        doAssert getFileSize(live / "records.vsdb-wal") > 0
+        let path = fetched / "walbeside.vsdb"
+        copyFile(fetched / "incoming-1.vsdb", path)
+        copyFile(live / "records.vsdb-wal", path & "-wal")
+        let listing = names(fetched)
+        let bytes = readFile(path)
+        let walBytes = readFile(path & "-wal")
+        let r = inspectCopy(path)
+        doAssert r.info.kind == fkReadFailed and r.problem == cpFailed,
+          "a -wal beside the copy: " & $r.problem & " " & r.words
+        doAssert names(fetched) == listing and not fileExists(path & "-shm"), "-shm made"
+        doAssert readFile(path) == bytes and readFile(path & "-wal") == walBytes
+        removeFile(path)
+        removeFile(path & "-wal")
+      finally:
+        removeDir(live)
+
+    block a_link_is_not_followed:
+      let target = fetched / "target.vsdb"
+      copyFile(fetched / "incoming-1.vsdb", target)
+      let link = fetched / "link.vsdb"
+      createSymlink(target, link)
+      let bytes = readFile(target)
+      let r = inspectCopy(link)
+      doAssert r.info.kind == fkReadFailed and r.problem == cpFailed, "a link is read"
+      doAssert readFile(target) == bytes
+      removeFile(link)
+      removeFile(target)
+
+    block a_file_open_here_is_refused:
+      var head: array[HeaderLen, byte]
+      doAssertRaises IOError:
+        discard readHeader(dir / "records.vsdb", head)
+      let r = inspectCopy(dir / "records.vsdb")
+      doAssert r.info.kind == fkReadFailed and r.problem == cpFailed,
+        "a file open in the store: " & $r.problem
+
+    block a_locked_copy_fails_fast:
+      let python = findExe("python3")
+      if python.len == 0:
+        echo "ttravelstore: no python3, the lock test is skipped"
+      else:
+        let path = fetched / "locked.vsdb"
+        copyFile(fetched / "incoming-1.vsdb", path)
+        let holder = startProcess(python, args = ["-I", "-c",
+          "import sqlite3,sys\nc=sqlite3.connect(sys.argv[1],isolation_level=None)\n" &
+          "c.execute('BEGIN EXCLUSIVE')\nprint('ready',flush=True)\nsys.stdin.readline()",
+          path], options = {poUsePath})
+        try:
+          doAssert holder.outputStream.readLine() == "ready"
+          let t0 = getMonoTime()
+          let r = inspectCopy(path)
+          let took = (getMonoTime() - t0).inMilliseconds
+          doAssert r.info.kind == fkReadFailed and r.problem == cpFailed,
+            "a locked copy: " & $r.problem & " " & r.words
+          doAssert took < 3000, "the wait was " & $took & " ms"
+        finally:
+          holder.inputStream.writeLine("")
+          holder.inputStream.flush()
+          discard holder.waitForExit()
+          holder.close()
+        removeFile(path)
 
     block pending_rolls_back:
       # the fault in the pending write: its rows are written inside the transaction, then lost

@@ -827,10 +827,14 @@ const HeaderLen* = 100 ## the bytes of a database file's header
 
 proc readHeader*(path: string; head: var array[HeaderLen, byte]): int =
   ## Reads up to `HeaderLen` bytes from the start of the file `path` with a descriptor of
-  ## its own, and gives how many it got; raises `IOError` when it cannot be opened or read.
+  ## its own, and gives how many it got; raises `IOError` when it cannot be opened or read, and for a
+  ## file of a database this process has open (`isStoreFile`).
   ## For a file that no connection of ours has open (a copy fetched from elsewhere): it is
   ## how a caller learns, before SQLite sees the file, that it must not be opened at all
   ## (SQLite writes side files beside a file in the write-ahead mode, even to read it).
+  if isStoreFile(path):
+    raise newException(IOError, path & " is open in the store: closing a second " &
+      "descriptor of it would drop SQLite's locks")
   var f: File
   if not system.open(f, path, fmRead):
     raise newException(IOError, "cannot open " & path)

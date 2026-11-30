@@ -38,6 +38,7 @@ type
     cpNotOurs      ## a database of another shape or application, or no copy meta
     cpOtherProject ## the meta names another project
     cpNewer        ## written by a newer version of the program
+    cpOlder        ## written by an older version: ours and good, left as it is
     cpFailed       ## the read failed: the file may be fine
 
   CopyReading* = object
@@ -159,8 +160,16 @@ proc makeFolderCopy*(db: Database; outgoing: string; meta: TravelMeta): TravelMe
   if not isProjectId(meta.projectId):
     raise newException(StoreError,
       "folder copy: the project id must be 32 lower-case hex characters")
-  if meta.baseGeneration < 0:
-    raise newException(StoreError, "folder copy: the base generation is negative")
+  if meta.baseGeneration < 0 or meta.baseGeneration >= high(int64):
+    raise newException(StoreError,
+      "folder copy: the base generation " & $meta.baseGeneration & " has no next one")
+  let stored = db.readTravelMeta
+  if stored.unreadable != {}:
+    raise newException(StoreError, "folder copy: rows of the working database's meta " &
+      "cannot be read")
+  if stored.projectId != meta.projectId or stored.baseGeneration != meta.baseGeneration:
+    raise newException(StoreError, "folder copy: the project id or base generation given " &
+      "is not the working database's own")
   var asked = meta
   if asked.writtenAt == 0:
     asked.writtenAt = nowNs()
@@ -184,6 +193,7 @@ proc makeFolderCopy*(db: Database; outgoing: string; meta: TravelMeta): TravelMe
     let code = if e of StoreError: ((ref StoreError)(e)).code else: 0
     var failure = newException(StoreError, "folder copy " & outgoing & ": " & e.msg & stayed)
     failure.code = code
+    failure.parent = e
     raise failure
 
 # ------------------------------------------------------------- reading one ---
@@ -210,7 +220,8 @@ proc inspectCopy*(path: string; projectId = ""): CopyReading =
   ## opened at all (SQLite would write beside it), and no side file appears.
   ##
   ## Not good: `fkNone` for nothing at the path; `fkReadFailed` where the file may be fine
-  ## (cannot be read, not a plain file, a side file beside it, locked, or no local disk);
+  ## (cannot be read, not a plain file or a link, a side file beside it, a file this process
+  ## has open, locked for more than a second, no local disk, or written by an older version);
   ## `fkNewerSchema` from a newer version; `fkUnusable` for a file that is not a database,
   ## fails `quick_check`, has unreadable meta rows or none of a copy's, is another
   ## application's, or (when `projectId` is not "") names another project. `asidePath` is
@@ -244,14 +255,17 @@ proc inspectCopy*(path: string; projectId = ""): CopyReading =
     return reading(fkUnusable, cpNotOurs, "the database is not this program's")
   if version > Migrations.len:
     return reading(fkNewerSchema, cpNewer, "made by a newer version (schema " & $version & ")")
-  if version < Migrations.len:
+  if version < 0:
     return reading(fkUnusable, cpDamaged, "the schema version " & $version & " is not one " &
       "this program writes")
+  if version < Migrations.len:
+    return reading(fkReadFailed, cpOlder, "written by an older version of the program " &
+      "(schema " & $version & "); it is left as it is")
   if head[18] == 2 or head[19] == 2:
     return reading(fkUnusable, cpNotOurs, "the database uses the write-ahead log, as a " &
       "folder copy never does")
   try:
-    var c = db.open(path, RecordsAppId, Migrations, dmReadOnly)
+    var c = db.open(path, RecordsAppId, Migrations, dmReadOnly, busyMs = 1000)
     try:
       if not c.quickCheck:
         return reading(fkUnusable, cpDamaged, "the database fails its check")
@@ -260,6 +274,8 @@ proc inspectCopy*(path: string; projectId = ""): CopyReading =
         return reading(fkUnusable, cpDamaged, "rows of the meta cannot be read")
       if m.copyId.len == 0 or m.projectId.len == 0 or m.generation < 1:
         return reading(fkUnusable, cpNotOurs, "the database holds no copy meta")
+      if m.generation == high(int64):
+        return reading(fkUnusable, cpDamaged, "the copy's generation has no next one")
       if projectId.len > 0 and m.projectId != projectId:
         result = reading(fkUnusable, cpOtherProject, "the copy belongs to another project")
       else:
