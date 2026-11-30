@@ -259,10 +259,10 @@ func baseGeographicCode*(wkt: string): int =
       elif depth == 1 and wkt.continuesWith("ID[\"EPSG\",", i):
         var j = i + 10
         var n = 0
-        while j < wkt.len and wkt[j] in Digits:
+        while j < wkt.len and wkt[j] in Digits and n <= 100_000_000:
           n = n * 10 + ord(wkt[j]) - ord('0')
           inc j
-        if n > 0: result = n
+        if n in 1 .. 100_000_000: result = n
       inc i
 
 proc targetDatumIsSame(target: CrsDef; headEpsg: int): bool =

@@ -399,6 +399,22 @@ when HaveCoords:
       doAssert warned, st.log.lastLines
       doAssert not st.log.said("name no coordinate system"), st.log.lastLines
       st.shutdown()
+      # a spelling with the year in full is the same datum: said, not warned
+      let long = spsNamed("long.r", "WGS 1984")
+      var wgs = initAppState()
+      wgs.setSystem "EPSG:32614"
+      wgs.load long
+      doAssert wgs.settle(wgs.survey.findFile(long) >= 0 and wgs.idle()), wgs.log.lastLines
+      doAssert wgs.log.said("headers name WGS 1984, the datum of")
+      for e in wgs.log:
+        doAssert e.severity != sevWarning or "not converted" notin e.text, wgs.log.lastLines
+      # and a file of angles whose header says it is not refused for naming no datum
+      let angles = fx.dir / "wgs1984.p1"
+      writeAngles(angles, @["H SEG P1 test", datumLine("WGS 1984")], [Origin])
+      wgs.load angles
+      doAssert wgs.settle(wgs.survey.findFile(angles) >= 0 and wgs.idle()), wgs.log.lastLines
+      doAssert wgs.fileLayer(angles).placed.source.id == "EPSG:4326"
+      wgs.shutdown()
       # the same datum as the project's: no warning
       let nad83 = spsNamed("nad83.r", "NAD83")
       var same = initAppState()
