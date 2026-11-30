@@ -47,8 +47,8 @@ type
 
   FilesWindow* = object
     ## The Files window's settings.
-    order*: FilesOrder
-    filter*: string ## the filter box's text, at most `FilterBytes` bytes; empty: none
+    order*: Option[FilesOrder] ## `none`: nothing was chosen, the table's own default stands
+    filter*: string            ## the filter box's text, at most `FilterBytes` bytes; empty: none
 
   WindowBook* = object
     ## Every window's settings. Missing from a layout: the defaults, unsaid.
@@ -73,7 +73,7 @@ func given*(book: WindowBook; id: WindowId; asked: WindowPatch): WindowPatch =
   ## that only the fields given change.
   case id
   of widFiles:
-    if asked.order.isSome: result.order = some(book.files.order)
+    if asked.order.isSome: result.order = some(book.files.order.get(FilesOrder()))
     if asked.filter.isSome: result.filter = some(book.files.filter)
 
 proc apply*(book: var WindowBook; id: WindowId; patch: WindowPatch) =
@@ -81,19 +81,21 @@ proc apply*(book: var WindowBook; id: WindowId; patch: WindowPatch) =
   ## replace the book's; those it does not give stay.
   case id
   of widFiles:
-    if patch.order.isSome: book.files.order = patch.order.get
+    if patch.order.isSome: book.files.order = patch.order
     if patch.filter.isSome: book.files.filter = cutFilter(patch.filter.get)
 
 proc writeWindows*(w: var NifWriter; book: WindowBook) =
   ## `(windows (files (order column) (filter "text")))`, or `(order column
-  ## down)` when descending. The order is written even as the default, so a
-  ## round trip compares equal; the filter only when it is not empty.
+  ## down)` when descending. The order is written only when one was chosen
+  ## (Name upwards too); the filter only when it is not empty.
   w.open("windows")
   w.open("files")
-  w.open("order")
-  w.ident($book.files.order.column)
-  if book.files.order.descending: w.ident("down")
-  w.close()
+  if book.files.order.isSome:
+    let order = book.files.order.get
+    w.open("order")
+    w.ident($order.column)
+    if order.descending: w.ident("down")
+    w.close()
   if book.files.filter.len > 0:
     w.open("filter")
     w.add cutFilter(book.files.filter)
@@ -116,12 +118,13 @@ func filesColumn(word: string): Option[FilesColumn] =
   for c in FilesColumn:
     if $c == word: return some(c)
 
-proc readOrder(n: NifNode; name: string; problems: var seq[string]): FilesOrder =
+proc readOrder(n: NifNode; name: string; problems: var seq[string]): Option[FilesOrder] =
   ## `(order name)` or `(order name down)`. An unknown word is said once
-  ## and ignored: no column yet, and the default stands; a column already
+  ## and ignored: no column yet, and nothing is chosen; a column already
   ## read is kept.
+  var order = FilesOrder()
   if n.kids.len == 0:
-    say(problems, name & " line " & $n.line & ": (order) names no column; the default stands.")
+    say(problems, name & " line " & $n.line & ": (order) names no column; nothing is chosen.")
     return
   var have = false
   var said = false
@@ -129,20 +132,20 @@ proc readOrder(n: NifNode; name: string; problems: var seq[string]): FilesOrder 
     if not have and k.kind == nkIdent and k.text != "down":
       let col = filesColumn(k.text)
       if col.isSome:
-        result.column = col.get
+        order.column = col.get
         have = true
       elif not said:
         say(problems, name & " line " & $k.line & ": " & describe(k) &
           " is not a Files column; the default sort stands.")
         said = true
-        return FilesOrder()
+        return none(FilesOrder)
     elif have and k.kind == nkIdent and k.text == "down":
-      result.descending = true
+      order.descending = true
     elif not said:
       say(problems, name & " line " & $k.line & ": " & describe(k) &
         " in (order) is not a column or down; skipped.")
       said = true
-  if not have: result = FilesOrder()
+  if have: result = some(order)
 
 proc readFilter(n: NifNode; name: string; problems: var seq[string]): string =
   ## `(filter "text")`. Over `FilterBytes` it is cut, said once; not one

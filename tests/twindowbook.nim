@@ -9,6 +9,10 @@
 ## not the user's sort; closing brings the user's back and does not rewrite
 ## the user's file. The start path is `loadLayoutFile` then `takeWindows`.
 ##
+## Nothing chosen is its own state (`order` is `none`): Name upwards chosen is kept and written,
+## and differs from nothing chosen. Seen to fail: with the writer leaving out an order equal to the default,
+## `chosenIsNotNothing` found the chosen Name upwards gone after a round trip.
+##
 ## No window is drawn here: the Files window's click is `tests/tguifilessort.nim`.
 ##
 ## Seen to fail: with `layoutDocument` not writing `(windows ...)`, a saved
@@ -68,17 +72,43 @@ proc main*() =
   block patchesAreIndependent:
     var b = book(fscSize, true)
     b.apply(widFiles, WindowPatch(filter: some("abc")))
-    doAssert b.files.order == FilesOrder(column: fscSize, descending: true),
+    doAssert b.files.order == some(FilesOrder(column: fscSize, descending: true)),
       "a filter patch changed the order"
     doAssert b.files.filter == "abc"
     b.apply(widFiles, WindowPatch(order: some(FilesOrder(column: fscType))))
     doAssert b.files.filter == "abc", "an order patch changed the filter"
-    doAssert b.files.order.column == fscType and not b.files.order.descending
+    doAssert b.files.order.get.column == fscType and not b.files.order.get.descending
     b.apply(widFiles, WindowPatch())
-    doAssert b.files.filter == "abc" and b.files.order.column == fscType,
+    doAssert b.files.filter == "abc" and b.files.order.get.column == fscType,
       "an empty patch changed the book"
     b.apply(widFiles, WindowPatch(filter: some("")))
-    doAssert b.files.filter == "" and b.files.order.column == fscType
+    doAssert b.files.filter == "" and b.files.order.get.column == fscType
+
+  block chosenIsNotNothing:
+    var chosen = WindowBook()
+    chosen.apply(widFiles, WindowPatch(order: some(FilesOrder())))
+    doAssert chosen != WindowBook(), "Name upwards chosen reads as nothing chosen"
+    doAssert chosen.files.order == some(FilesOrder())
+    var l = Layout(name: "N", imgui: "[Window][x]\n", windows: chosen)
+    var problems: seq[string]
+    let back = readLayout(layoutDocument(l), "x.nif", problems)
+    doAssert problems.len == 0, $problems
+    doAssert back.windows == chosen and back.windows.files.order.isSome,
+      "Name upwards chosen did not round-trip as chosen"
+    doAssert "(ordername)" in squeezed(layoutDocument(l)), "the chosen Name was not written"
+    l.windows = WindowBook()
+    doAssert "(order" notin squeezed(layoutDocument(l)), "nothing chosen wrote an order"
+    let said = "(.nif27)\n(.vendor \"viewSEG\")\n(layout (version 1) (imgui \"x\")\n" &
+      "(windows (files (filter \"a\"))))"
+    problems.setLen 0
+    doAssert readLayout(said, "said.nif", problems).windows.files.order.isNone
+    doAssert problems.len == 0, "a file without an order was said: " & $problems
+    # an agent's partial order on nothing chosen starts from the default
+    var b = WindowBook()
+    let given = b.given(widFiles, WindowPatch(order: some(FilesOrder())))
+    doAssert given.order == some(FilesOrder()), "the prefill is not the default order"
+    b.apply(widFiles, WindowPatch(order: some(FilesOrder(column: fscSize))))
+    doAssert b.files.order == some(FilesOrder(column: fscSize))
 
   block filterCut:
     var b = WindowBook()
@@ -111,7 +141,7 @@ proc main*() =
     doAssert "(windows(files(order" in text, text
     doAssert "(ordersizedown)" in text, text
     let plain = squeezed(layoutDocument(Layout(imgui: "x")))
-    doAssert "(ordername)" in plain and "down" notin plain, plain
+    doAssert "(order" notin plain and "down" notin plain, plain
 
   block unknownLeftOut:
     var problems: seq[string]
@@ -168,17 +198,19 @@ proc main*() =
   block agentLevels:
     let cfg = tmp / "agent"
     var st = start(cfg)
-    let rev = st.windowsRevision
-    st.apply Command(kind: ckWindows, window: widFiles,
-      windowPatch: WindowPatch(order: some(FilesOrder(column: fscName))))
-    doAssert st.windowsRevision == rev, "an unchanged order bumped the revision"
     st.agentLevel = alLook
+    let rev = st.windowsRevision
+    setOrder(st, fscName, origin = coAgent)
+    doAssert st.windowsRevision != rev, "choosing Name upwards changed nothing"
+    let chosen = st.windowsRevision
+    setOrder(st, fscName, origin = coAgent)
+    doAssert st.windowsRevision == chosen, "an unchanged order bumped the revision"
     setOrder(st, fscSize, true, coAgent)
     doAssert st.windows == book(fscSize, true)
     doAssert st.keptWindows == WindowBook(), "look wrote what a save keeps"
     st.agentLevel = alChange
     setOrder(st, fscModified, origin = coAgent)
-    doAssert st.windows.files.order.column == fscModified
+    doAssert st.windows.files.order.get.column == fscModified
     doAssert st.keptWindows == WindowBook(), "change wrote what a save keeps"
     st.agentLevel = alKeep
     setOrder(st, fscSize, true, coAgent)
@@ -253,10 +285,10 @@ proc main*() =
     agent(st, %*{"order": {"column": "size"}})
     doAssert st.windows == book(fscSize, true), "a column alone dropped the direction"
     agent(st, %*{"filter": "abc"})
-    doAssert st.windows.files.order == FilesOrder(column: fscSize, descending: true),
+    doAssert st.windows.files.order == some(FilesOrder(column: fscSize, descending: true)),
       "a filter alone changed the order"
     agent(st, %*{"order": {"column": "type", "descending": false}})
-    doAssert st.windows.files.order == FilesOrder(column: fscType) and
+    doAssert st.windows.files.order == some(FilesOrder(column: fscType)) and
       st.windows.files.filter == "abc"
     st.flushFiles()
     let saved = squeezed(readFile(cfg / LayoutFileName))
@@ -277,7 +309,7 @@ proc main*() =
     doAssert settle(st, st.inProject), "the project did not open"
     doAssert st.windows == WindowBook(), "the user's sort was shown in the project"
     setOrder(st, fscModified)
-    doAssert st.windows.files.order.column == fscModified
+    doAssert st.windows.files.order.get.column == fscModified
     st.flushFiles()
     doAssert "(ordermodified)" in squeezed(readFile(job / ProjectLayoutName))
     st.apply Command(kind: ckCloseProject)

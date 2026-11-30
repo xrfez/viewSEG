@@ -12,10 +12,18 @@
 ## `handleKeys`), `pageDown` never moved; with the pair offer's command not sent,
 ## `partner` never showed the partner.
 ##
+## Nothing chosen: a user who has not chosen a sort sees the table's own default (Trigger) and
+## nothing is posted; a click on the Name header (Name upwards, which equals the default
+## `FilesOrder`) is kept, shown after a restart (the lone .dat, named first, above every .vib),
+## and Page Down then follows it (the next .dat, not the .vib of the same sweep).
+##
+## Also seen to fail: with a chosen Name upwards read as "nothing chosen" again, "the chosen Name
+## order did not come back" after the restart.
+##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
 import std/[monotimes, options, os, strutils, tables]
-import viewSEG/core/[filelist, geometry, state]
+import viewSEG/core/[filelist, geometry, state, windowbook]
 import viewSEG/ui/imgui/app
 import utils/[fixtures, sigfiles, waiting]
 import parseSSDAT
@@ -128,6 +136,94 @@ proc main*() =
       onFrame: onFrame))
     doAssert code == 0 and failed.len == 0, failed & " (exit code " & $code & ")"
     doAssert stage == 7, "stopped at stage " & $stage
+    block nameChosen:
+      let config = fx.dir / "name chosen"
+      createDir(config)
+      let nameOf = proc (p: string): string = "files.row " & p.extractFilename
+      var
+        stage = 0
+        wait = 0
+        since = getMonoTime()
+        at: Vec2
+        failed = ""
+      let lastDat = lone
+      proc nameFrame(f: FrameInfo) =
+        inc wait
+        if f.index == 0: f.moveMouse(vec2(4, 4))
+        proc next() =
+          inc stage
+          (wait, since) = (0, getMonoTime())
+        let ready = f.laidOut and f.shownPath == first and not f.core.fileList.scanning and
+          f.core.fileList.entries.len == 11 and f.has(nameOf(lastDat)) and wait > 20
+        case stage
+        of 0: # nothing chosen: the table's own default (Trigger), nothing posted
+          if ready:
+            if f.core.windows.files.order.isSome:
+              failed = "the book chose an order by itself"
+              f.stop()
+            elif f.markOf(nameOf(lastDat)).pos.y <= f.markOf(nameOf(vibs[0])).pos.y:
+              failed = "the table did not start on its own default"
+              f.stop()
+            else: next()
+        of 1: # a click on the Name header
+          let row = (if f.markOf(nameOf(dats[0])).pos.y < f.markOf(nameOf(vibs[0])).pos.y:
+            f.markOf(nameOf(dats[0])) else: f.markOf(nameOf(vibs[0])))
+          if wait == 1: (at = vec2(row.pos.x + 12, row.pos.y - 12); f.moveMouse(at))
+          if wait == 3: f.pressMouse(at, true)
+          if wait == 5: f.pressMouse(at, false)
+          if wait > 30:
+            if f.core.windows.files.order == some(FilesOrder()): next()
+            else: (failed = "the Name click was not kept: " & $f.core.windows.files.order; f.stop())
+        of 2: # let the layout reach its file before the program stops
+          if wait > 60: f.stop()
+        else: discard
+        if overdue(wait, 1200, since): (failed = "stage " & $stage & " did not happen"; f.stop())
+      proc opts(h: FrameHook): RunOptions =
+        RunOptions(persist: true, configDir: some(config), openPaths: @[first],
+          windowSize: (1500, 900), theme: forceDark,
+          userThemeDir: some(fx.dir / "no-user-themes"), indexCacheDir: some(fx.dir / "cache"),
+          onFrame: h)
+      doAssert run(opts(nameFrame)) == 0 and failed.len == 0, failed
+      doAssert stage == 2, "the first run stopped at stage " & $stage
+      # a restart: the choice is shown, and Page Down follows it
+      stage = 0
+      wait = 0
+      since = getMonoTime()
+      proc again(f: FrameInfo) =
+        inc wait
+        if f.index == 0: f.moveMouse(vec2(4, 4))
+        proc next() =
+          inc stage
+          (wait, since) = (0, getMonoTime())
+        let ready = f.laidOut and f.shownPath == first and not f.core.fileList.scanning and
+          f.core.fileList.entries.len == 11 and f.has(nameOf(lastDat)) and wait > 20
+        case stage
+        of 0:
+          if ready:
+            if f.core.windows.files.order != some(FilesOrder()):
+              failed = "the chosen Name order did not come back"
+              f.stop()
+            elif f.markOf(nameOf(lastDat)).pos.y >= f.markOf(nameOf(vibs[0])).pos.y:
+              failed = "the chosen Name order was not shown after a restart"
+              f.stop()
+            else: next()
+        of 1: # into the plot, then Page Down: the next .dat by name
+          if wait == 1: (at = f.markOf("plot.data").centre; f.moveMouse(at))
+          if wait == 3: f.pressMouse(at, true)
+          if wait == 5: f.pressMouse(at, false)
+          if wait > 8: next()
+        of 2:
+          if wait == 2: f.pressKey(skPageDown, true)
+          if wait == 3: f.pressKey(skPageDown, false)
+          if wait > 8 and f.shownPath != first and f.laidOut:
+            if f.shownPath != dats[2]:
+              failed = "Page Down did not follow the Name order: " & f.shownPath
+            f.stop()
+            next()
+        else: discard
+        if overdue(wait, 1200, since): (failed = "stage " & $stage & " did not happen"; f.stop())
+      doAssert run(opts(again)) == 0 and failed.len == 0, failed
+
   echo "tguisigfolder: ok"
 
 when isMainModule:

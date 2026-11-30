@@ -380,9 +380,11 @@ proc syncSort(ui: var FileListUi; st: AppState; id: string; colAt: array[FileCol
   ## first spec of a table is ImGui's default, not a click, and is dropped.
   ## The book is pushed into the table once, not every frame (a repeat marks
   ## the layout dirty).
-  ## A book that says nothing (the default order) leaves the table's own default
-  ## (Trigger, in a folder of signature files only) in force; only a click is posted.
-  let book = st.windows.files.order
+  ## A book with no order chosen leaves the table's own default (Trigger, in a folder
+  ## of signature files only) in force; only a click is posted, and it is kept even
+  ## when it is Name upwards.
+  let chosen = st.windows.files.order.isSome
+  let book = st.windows.files.order.get(FilesOrder())
   let bookCol = fileColumn(book.column)
   result = FileOrder(column: bookCol, descending: book.descending)
   let at = colAt[bookCol]
@@ -406,8 +408,8 @@ proc syncSort(ui: var FileListUi; st: AppState; id: string; colAt: array[FileCol
     return
   if specs == nil: return
   let dir = if book.descending: ImGui_SortDirection_Descending else: ImGui_SortDirection_Ascending
-  if book == FilesOrder():
-    # nothing said: the table's own default stands (a folder of signature files only starts
+  if not chosen:
+    # nothing chosen: the table's own default stands (a folder of signature files only starts
     # on Trigger) and is not pushed or posted; only the user's click is
     let first = not ui.sortSynced
     ui.sortSynced = true

@@ -73,7 +73,7 @@ proc main*() =
             wait = 0
         of 1:
           if wait > 4:
-            let order = f.core.windows.files.order
+            let order = f.core.windows.files.order.get(FilesOrder())
             if order.column != fscTrigger or not order.descending:
               failed = "a missing column changed the book to " & $order.column &
                 (if order.descending: " down" else: "")
@@ -125,7 +125,7 @@ proc main*() =
         of 1:
           # nothing posted by itself, the rows by name
           if wait > 4:
-            let order = f.core.windows.files.order
+            let order = f.core.windows.files.order.get(FilesOrder())
             if order.column != fscTrigger or not order.descending:
               failed = "a missing column changed the book to " & $order.column
               f.stop()
@@ -136,7 +136,7 @@ proc main*() =
           if wait == 3: f.pressMouse(at, true)
           if wait == 5: f.pressMouse(at, false)
           if wait > 8:
-            let order = f.core.windows.files.order
+            let order = f.core.windows.files.order.get(FilesOrder())
             if order.column == fscName and order.descending:
               stage = 4
               wait = 0
@@ -196,7 +196,7 @@ proc main*() =
         of 2:
           if f.core.fileList.recursive and not f.core.fileList.scanning and
               f.markOf("files.row zeta.sgy").size.x > 0 and wait > 4:
-            let order = f.core.windows.files.order
+            let order = f.core.windows.files.order.get(FilesOrder())
             if order.column != fscFolder or not order.descending:
               failed = "the book changed to " & $order.column
             elif f.markOf("files.row zeta.sgy").pos.y >= f.markOf("files.row shot.sgy").pos.y:
@@ -237,7 +237,7 @@ proc main*() =
           if wait == 3: f.pressMouse(at, true)
           if wait == 5: f.pressMouse(at, false)
           if wait > 8:
-            let order = f.core.windows.files.order
+            let order = f.core.windows.files.order.get(FilesOrder())
             if order.column == fscName and order.descending:
               f.flush()
               stage = 3
@@ -268,7 +268,7 @@ proc main*() =
           return
         if not f.core.fileList.scanning and f.markOf("files.row shot.sgy").size.x > 0 and
             wait > 4:
-          let order = f.core.windows.files.order
+          let order = f.core.windows.files.order.get(FilesOrder())
           if order.column != fscName or not order.descending:
             again = "the saved sort did not survive a restart: " & $order.column &
               (if order.descending: " down" else: "")
