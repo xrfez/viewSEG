@@ -17,6 +17,8 @@
 ## up when the held reopen fails, "the correlated view stayed after the
 ## reopen failed". With a reversal, an own filter or a time shift made
 ## while correlated, "the edit is not on the raw trace".
+## With an edit or an import sent while the file is still being checked, it is ignored once
+## ("its edits wait"): "the reversal was not taken", "the import was not held".
 
 import std/[os, sequtils, strutils, times]
 import parseSEG
@@ -38,7 +40,8 @@ proc importWhileCorrelated(raw, list: string) =
   st.apply Command(kind: ckSettings, settings: settings)
   st.rememberFilesIn(raw.parentDir / "import-config")
   st.apply Command(kind: ckShowFile, panel: MainPanel, path: raw)
-  doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+  doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and
+    not st.editsChecking(raw)), "the file was not shown and checked"
   doAssert st.settle(st.referencesLoaded), "the archive was not read"
   let trace = st.sessions[0].base
   st.apply Command(kind: ckStoreReference, refStore: StoredReference(name: "import",
@@ -209,7 +212,8 @@ proc correlated(st: var AppState; raw: string) =
   st.apply Command(kind: ckSettings, settings: settings)
   st.rememberFilesIn(raw.parentDir / "edit-config")
   st.apply Command(kind: ckShowFile, panel: MainPanel, path: raw)
-  doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+  doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and
+    not st.editsChecking(raw)), "the file was not shown and checked"
   doAssert st.settle(st.referencesLoaded), "the archive was not read"
   let trace = st.sessions[0].base
   st.apply Command(kind: ckStoreReference, refStore: StoredReference(name: "edits",

@@ -92,7 +92,8 @@ proc main*() =
       case stage
       of 0: # open, store a sweep, choose it, ask to correlate
         if wait == 1 and shots.len > 0: f.keepInMainWindow
-        if wait > 10 and f.mainPanel.laidOut and plot.size.x > 0 and f.core.referencesLoaded:
+        if wait > 10 and f.mainPanel.laidOut and plot.size.x > 0 and f.core.referencesLoaded and
+            f.core.sessions.len > 0 and not f.core.editsChecking(f.core.sessions[0].path):
           f.apply Command(kind: ckStoreReference, refStore: StoredReference(
             name: "sweep", trace: f.core.sessions[0].base, fromMs: 0,
             toMs: float64(SweepLen - 1) * DtMs))

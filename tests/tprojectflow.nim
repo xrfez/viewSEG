@@ -40,6 +40,8 @@
 ## after a failure, "a failed fetch left"; with the removal also for a lock not ours,
 ## "removed with the lock another program's"; with every `.tmp` name removed, "a file that is
 ## not a temporary copy was removed"; with the other keys' listing unbounded, "listed 20".
+## With the kill sent while the shown file is still being checked, it is ignored once ("its edits
+## wait") and "the kill is not back".
 import std/[algorithm, atomics, os, sequtils, strutils, times]
 when not defined(windows):
   from std/posix import mkfifo
@@ -70,6 +72,7 @@ proc showFile(st: var AppState; path: string) =
   st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
   doAssert st.settle(st.sessions.len >= 1 and st.sessions[^1].path == path and
     st.panel(MainPanel).laidOut), "not shown: " & path
+  doAssert st.settle(not st.editsChecking(path)), "stayed being checked: " & path
 
 proc surveyLayers(st: AppState): int =
   for l in st.survey.layers:
@@ -368,6 +371,7 @@ proc main*() =
       doAssert st.project.doc.data[0].path == "../field", $st.project.doc.data
       doAssert not st.project.readOnly, st.project.whyReadOnly
       doAssert st.sessions.len == 1, "New project keeps the files open"
+      doAssert st.settle(not st.editsChecking(record)), "the file stayed being checked"
       st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled,
         edited: @[st.sessions[0].base + 3], on: true)
       let before = st.joinReport.serial

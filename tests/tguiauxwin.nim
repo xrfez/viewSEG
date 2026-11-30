@@ -31,6 +31,8 @@
 ## aux.menu.station"; with `ckAuxWindow` not opening the window, "the Aux entry did not
 ## happen"; with the empty Aux window still saying the record has no auxiliary traces when
 ## every one is killed and hidden, "kill both, hide killed" found that sentence.
+## With the kill sent while the file is still being checked, it is ignored once ("its edits
+## wait") and "Kill did not happen".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -153,6 +155,8 @@ proc main*() =
         pointAt = r.centre
         f.moveMouse(pointAt), after(3))
       step("click " & mark, proc (f: FrameInfo) = f.click(pointAt), after(3))
+    func editsReady(f: FrameInfo): bool =
+      f.core.sessions.len > 0 and not f.core.editsChecking(f.core.sessions[0].path)
     func mainAnswered(f: FrameInfo): bool =
       let k = f.core.findPanel(MainPanel)
       let p = f.core.panels[k]
@@ -212,7 +216,7 @@ proc main*() =
       jobsBefore = f.newestJob
     # ------------------------------------------------------------------ closed --
     step("the record, Aux closed", noop, proc (f: FrameInfo): bool =
-      result = f.mainAnswered and f.main.layout.traces == 3
+      result = f.mainAnswered and f.main.layout.traces == 3 and f.editsReady
       if result:
         doAssert f.core.auxIndex < 0 and not f.core.auxOpen, "a panel for a closed window"
         doAssert f.markOf("aux.data").size.x == 0 and not f.windowPlace("aux").shown

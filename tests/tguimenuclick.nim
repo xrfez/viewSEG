@@ -5,7 +5,9 @@
 ## menu. Uses `samples/land/shots.sgy`.
 ##
 ## Seen to fail: with `splitMenu` ignoring a click while its submenu is open (`not begun`
-## added to its `click`), "open plot.menu.kill true click did the edit did not happen".
+## added to its `click`), "open plot.menu.kill true click did the edit did not happen"; with
+## the first click sent while the file is still being checked, the edit is ignored once ("its
+## edits wait") and the same step times out.
 ##
 ## Needs a display: run under
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
@@ -57,6 +59,9 @@ proc main*() =
     proc noop(f: FrameInfo) = discard
     proc has(f: FrameInfo; e: TraceEdit): bool =
       under >= 0 and e in f.core.traceFileEdits(under)
+    proc editsReady(f: FrameInfo): bool =
+      let i = f.core.shownFile(f.core.findPanel(MainPanel))
+      result = i >= 0 and not f.core.editsChecking(f.core.sessions[i].path)
     var across = 0.2 # where on the row's width the click lands
     proc labelPoint(f: FrameInfo; row: string): Vec2 =
       let r = f.markOf(row)
@@ -68,7 +73,8 @@ proc main*() =
 
     step("the file is shown", proc (f: FrameInfo) = f.keepInMainWindow(),
       proc (f: FrameInfo): bool =
-      f.core.panels[f.core.findPanel(MainPanel)].laidOut and f.hasMark("plot.data"))
+      f.core.panels[f.core.findPanel(MainPanel)].laidOut and f.hasMark("plot.data") and
+        f.editsReady)
 
     proc oneClick(row, item: string; edit: TraceEdit; slow, turn: bool) =
       ## Opens the menu, rests on `row` until `item` shows when `slow`, clicks the row's

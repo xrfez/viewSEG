@@ -28,7 +28,11 @@
 ## Seen to fail (second set): with the File job not marked `auto`, "stepping through files is
 ## quiet" found "one.sgd is done." in the log; with the signature check left out, "a signature
 ## file starts no job" found its job; with the job started before the window is known to be
-## on screen, "a hidden window starts no job" found the job.
+## on screen, "a hidden window starts no job" found the job; with the kill sent while the file
+## is still being checked, the edit is ignored once ("its edits wait") and "a killed trace counts
+## as present and the window says so" did not happen; the same with the kind set while the file
+## is being checked ("its choice waits"): "set as a receiver gather in the Files window" did
+## not happen.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -348,6 +352,10 @@ proc main*() =
           $f.markNames("missing.row ")
     step("the File tab follows the file shown", fileTab, followsFile)
 
+    proc editsReady(f: FrameInfo): bool =
+      let i = f.core.shownFile(f.core.findPanel(MainPanel))
+      result = i >= 0 and not f.core.editsChecking(f.core.sessions[i].path)
+    step("the file checked", noop, editsReady)
     proc killOne(f: FrameInfo) =
       doAssert not f.has("missing.message " & KilledNote), "the note without a killed trace"
       let shown = f.core.shownFile(f.core.findPanel(MainPanel))
@@ -367,7 +375,7 @@ proc main*() =
     proc showSlice(f: FrameInfo) =
       f.apply Command(kind: ckShowFile, panel: MainPanel, path: slicePath, listFolder: false)
     proc sliceNotTold(f: FrameInfo): bool =
-      result = f.notChecked
+      result = f.notChecked and f.editsReady
       if result:
         doAssert not f.has("missing.counts 1 receiver") and
           f.markNames("missing.row ").len == 0, "figures for a file whose kind is not told"

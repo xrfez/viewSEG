@@ -13,6 +13,8 @@
 ## frozen window following the choice, "a frozen correlation asked again"; with
 ## the follow key holding the pilot's own filter under an archive reference,
 ## "the pilot's own filter asked again for an archive reference".
+## With the reversal sent while the file is still being checked, it is ignored once ("its edits
+## wait") and "the reversal was not taken".
 
 import std/[math, os, strutils]
 import parseSEG
@@ -66,13 +68,15 @@ proc main*() =
     st.rememberFilesIn(dir)
     doAssert st.settle(st.referencesLoaded), "the archive was not read"
     st.apply Command(kind: ckShowFile, panel: MainPanel, path: vib)
-    doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+    doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and
+      not st.editsChecking(vib)), "not shown and checked"
     let s = st.sessions[0]
     let id = s.base + pilot
     # filters on: a store that used the plot's samples would not match the file
     st.apply Command(kind: ckProcessing, panel: MainPanel, processing: Processing(aux: true,
       dc: dcTrend, band: pbBandPass, f1: 8, f2: 12, f3: 40, f4: 60))
     st.apply Command(kind: ckReverseAll, panel: MainPanel, reverse: true)
+    doAssert st.editsOf(0).allReversed, "the reversal was not taken"
     let dt = st.sessions[0].filePtr.indexedSpan(pilot).intervalUs
     doAssert dt > 0, "the pilot has no sample interval"
     st.apply Command(kind: ckStoreReference, refStore: StoredReference(name: "the pilot",

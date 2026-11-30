@@ -13,7 +13,9 @@
 ## ("the reference sweep is as long as the record"). A project saved before
 ## the next file clears the chosen reference, so the next file stays raw.
 ## A press and a release in one frame never lands. A point taken while a
-## tooltip is the window under the pointer misses the button.
+## tooltip is the window under the pointer misses the button. With the reference mark sent
+## while the file is still being checked, it is ignored once ("its edits wait") and "a-raw.sgy
+## reference peak" is not the sweep's.
 ##
 ## Needs a display: run under the tester (it gives each test its own).
 
@@ -273,7 +275,7 @@ proc main*() =
       let i = f.shown
       i >= 0 and f.core.sessions[i].name == "a-raw.sgy" and not f.core.sessions[i].derived and
         f.laid and f.samplesOf == Record and f.markOf("plot.data").size.x > 0 and
-        f.core.referencesLoaded
+        f.core.referencesLoaded and not f.core.editsChecking(f.core.sessions[i].path)
     step("a-raw opens", openA, openADone)
 
     proc showOffTip(f: FrameInfo) {.closure.} =
