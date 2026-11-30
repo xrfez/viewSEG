@@ -23,7 +23,7 @@
 ## the folder"; with the finished kinds job not removed, "the Jobs window keeps every kinds
 ## job".
 
-import std/[importutils, options, os, sequtils, times]
+import std/[importutils, options, os, sequtils, strutils, times]
 import parseSEG
 import parseSEG/model/traceindex
 import viewSEG/core/state {.all.}
@@ -72,7 +72,10 @@ proc main*() =
     let cont = writeSpecs(dir, "a", [spec(0, 0), spec(0, 1000), spec(0, 2000)])
     let sliced = writeSpecs(dir, "b", [spec(0, 0), spec(0, 1000), spec(0, 2150), spec(0, 3150)])
     let shot = writeSpecs(dir, "c", [spec(0, 0), spec(1, 0), spec(2, 0)])
-    var st = initAppState()
+    # (the folder watch looks once at a listing or an open file, then not again: the blocks post
+    # what the watch would report themselves, and a late report must not meet a session whose
+    # time a block has set)
+    var st = initAppState(watchEvery = initDuration(hours = 1))
 
     block listedFilesGetTheirKinds:
       st.apply Command(kind: ckBrowse, paths: @[dir])
@@ -184,7 +187,8 @@ proc main*() =
       st.readAgain()
       st.sessions[k].modified = opened
       doAssert st.kindOf(sliced) == some(rkShotGather),
-        "a session of another time of the file gave the row its kind"
+        "a session of another time of the file gave the row its kind: " &
+        $st.kindOf(sliced) & "; log: " & strutils.join(st.log.mapIt(it.text), " | ")
       # a join changed the keys the facts are made from
       st.sessions[k].filePtr[].mindex.joined = true
       st.readAgain()
