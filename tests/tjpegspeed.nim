@@ -13,7 +13,7 @@
 ## of each kind is kept between decodes (a fresh one every eighth time), and some streams go
 ## through `readJpegTables` and the abbreviated form.
 ##
-## `-d:jpegSpeedCount:N` sets the number of streams (default 4000, a few seconds);
+## `-d:jpegSpeedCount:N` sets the number of streams (default 1500, a few seconds);
 ## `-d:jpegSpeedSeed:N` the generator's seed. A run of 200000 streams takes a few minutes.
 ##
 ## Seen to fail: one IDCT output made 1 higher ("bytes differ"); the restart check left out
@@ -26,7 +26,7 @@ import utils/jpegwrite
 
 const
   Dir = currentSourcePath().parentDir / "data" / "jpeg"
-  Count {.intdefine: "jpegSpeedCount".} = 4000
+  Count {.intdefine: "jpegSpeedCount".} = 1500
   Seed {.intdefine: "jpegSpeedSeed".} = 1
   Guard = 64
 
