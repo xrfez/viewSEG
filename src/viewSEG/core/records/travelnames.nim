@@ -25,7 +25,6 @@ const
   FolderCopyName* = RecordsFile ## the project folder's copy of the records database
   WorkingName* = RecordsFile    ## the working database's name inside its folder
   IdLen* = 32                   ## characters of a project id
-  HashLen* = 16                 ## hex characters of the folder hash
   Fnv64Offset = 0xcbf29ce484222325'u64
   Fnv64Prime = 0x100000001b3'u64
   HexDigits = "0123456789abcdef"
