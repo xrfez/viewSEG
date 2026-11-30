@@ -8,6 +8,8 @@ import nif
 const
   WindowsBytes* = 64 * 1024
     ## a `(windows)` node larger than this is skipped; the arrangement still loads
+  FilterBytes* = 128
+    ## the longest filter text a window keeps; a longer one is cut
 
 type
   WindowId* = enum
@@ -46,29 +48,47 @@ type
   FilesWindow* = object
     ## The Files window's settings.
     order*: FilesOrder
+    filter*: string ## the filter box's text, at most `FilterBytes` bytes; empty: none
 
   WindowBook* = object
     ## Every window's settings. Missing from a layout: the defaults, unsaid.
     files*: FilesWindow
 
   WindowPatch* = object
-    ## The settings a `ckWindows` command sets. The Files window's sort order.
-    order*: FilesOrder
+    ## The settings a `ckWindows` command sets. A field that is `none` is not
+    ## given: the book keeps its own. The Files window's sort order and filter.
+    order*: Option[FilesOrder]
+    filter*: Option[string] ## the Files window's filter text (cut at `FilterBytes`)
+
+func cutFilter*(text: string): string =
+  ## `text` cut to `FilterBytes` bytes, not through a UTF-8 character.
+  if text.len <= FilterBytes: return text
+  var n = FilterBytes
+  while n > 0 and (ord(text[n]) and 0xC0) == 0x80: dec n
+  text[0 ..< n]
 
 proc apply*(book: var WindowBook; id: WindowId; patch: WindowPatch) =
-  ## The one way a window book changes: `id`'s settings become `patch`'s.
+  ## The one way a window book changes: the settings `patch` gives, of `id`,
+  ## replace the book's; those it does not give stay.
   case id
-  of widFiles: book.files.order = patch.order
+  of widFiles:
+    if patch.order.isSome: book.files.order = patch.order.get
+    if patch.filter.isSome: book.files.filter = cutFilter(patch.filter.get)
 
 proc writeWindows*(w: var NifWriter; book: WindowBook) =
-  ## `(windows (files (order column)))`, or `(order column down)` when
-  ## descending. The default is written too, so a round trip compares equal.
+  ## `(windows (files (order column) (filter "text")))`, or `(order column
+  ## down)` when descending. The order is written even as the default, so a
+  ## round trip compares equal; the filter only when it is not empty.
   w.open("windows")
   w.open("files")
   w.open("order")
   w.ident($book.files.order.column)
   if book.files.order.descending: w.ident("down")
   w.close()
+  if book.files.filter.len > 0:
+    w.open("filter")
+    w.add cutFilter(book.files.filter)
+    w.close()
   w.close()
   w.close()
 
@@ -115,8 +135,20 @@ proc readOrder(n: NifNode; name: string; problems: var seq[string]): FilesOrder 
       said = true
   if not have: result = FilesOrder()
 
+proc readFilter(n: NifNode; name: string; problems: var seq[string]): string =
+  ## `(filter "text")`. Over `FilterBytes` it is cut, said once; not one
+  ## string it is said and left empty.
+  if n.kids.len != 1 or n.kids[0].kind != nkString:
+    say(problems, name & " line " & $n.line & ": (filter) is not one string; skipped.")
+    return
+  result = cutFilter(n.kids[0].text)
+  if result.len < n.kids[0].text.len:
+    say(problems, name & " line " & $n.line & ": the filter is over " & $FilterBytes &
+      " characters; it was cut.")
+
 proc readFiles(n: NifNode; name: string; problems: var seq[string]): FilesWindow =
   var orderSet = false
+  var filterSet = false
   for c in n.kids:
     if c.isTree("order"):
       if orderSet:
@@ -125,6 +157,13 @@ proc readFiles(n: NifNode; name: string; problems: var seq[string]): FilesWindow
       else:
         result.order = readOrder(c, name, problems)
         orderSet = true
+    elif c.isTree("filter"):
+      if filterSet:
+        say(problems, name & " line " & $c.line &
+          ": (filter) is already set; the later one is skipped.")
+      else:
+        result.filter = readFilter(c, name, problems)
+        filterSet = true
     else:
       say(problems, name & " line " & $c.line & ": " & describe(c) &
         " in (files) is not known; skipped.")

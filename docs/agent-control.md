@@ -541,8 +541,8 @@ Turn agent control on for agents you would let do what you can do in the windows
   and what the Window and View menus do (resetting the windows, bringing them onto a screen,
   showing and hiding them). Those are not commands at all: the windows are arranged by the
   window itself, which saves what it arranges as yours, so they stay with you. The Files
-  window's sort order is a job setting, not one of these: at keep or write an agent may
-  set it, and it is kept in `layout.nif`.
+  window's sort order and filter text are job settings, not among these: at keep or write
+  an agent may set them, and it is kept in `layout.nif`.
 - **Reach anything but this viewSEG.** The socket is a file only you can use (mode 0600);
   on Linux and macOS a client must run as your user, and `--mcp-stdio` and `--mcp-call`
   talk only to a viewSEG of your user. Nothing listens on the network. Every program that

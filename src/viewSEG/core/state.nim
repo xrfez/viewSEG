@@ -437,7 +437,8 @@ type
       ## absolute path it was added with. An agent's underlay is for the session: it is not
       ## written into the project
     ckWindows = "window settings"
-      ## the Files window's sort order, kept in the layout
+      ## the windows' job settings (the Files window's sort order and filter text), kept
+      ## in the layout
     ckAgentLevel = "agent level"
       ## set how far agent control may go: look, change, keep or write. Only a window
       ## gives it; an agent cannot raise or lower the level
@@ -2197,7 +2198,7 @@ func layoutLoads*(state: AppState): int {.inline.} =
   state.loads
 
 func windows*(state: AppState): WindowBook {.inline.} =
-  ## The window book in effect: the Files window's sort order.
+  ## The window book in effect: the windows' job settings.
   state.windows
 
 func keptWindows*(state: AppState): WindowBook {.inline.} =
@@ -2264,7 +2265,7 @@ proc saveArrangement(state: var AppState; first = false) =
   ## Hands the window layout to the disk thread; `first`: before what waits
   ## there. While a project is open, it is the project's (in its folder).
   ## A book that is not the default is written even when the arrangement is
-  ## still empty, so a sort order is not lost. A read-only project is not written.
+  ## still empty, so a window setting is not lost. A read-only project is not written.
   let book = state.keptWindows
   if state.arrangement.len > 0 or book != WindowBook():
     let doc = layoutDocument(Layout(imgui: state.arrangement, windows: book))

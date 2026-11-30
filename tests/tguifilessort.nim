@@ -13,7 +13,12 @@
 ## listing that has the column again shows the book's order (Folder, once the
 ## subfolders are included).
 ##
-## Seen to fail: with a click dropped while the column is missing (the early
+## Typing in the filter box changes the book and the rows (and is kept, also across a
+## restart); with the user doing nothing, no setting is posted.
+##
+## Seen to fail: with the filter box's edit not posting the command, "typing did not reach
+## the book"; with the buffer not taken from the book, "the saved filter did not survive a
+## restart"; with a click dropped while the column is missing (the early
 ## return before the spec's dirty flag), "a click with the book's column
 ## missing did not sort downwards: trigger down"; with the book not pushed
 ## into the table once its column returns, "the returned column's order was
@@ -46,8 +51,8 @@ proc main*() =
       createDir(config)
       # the book's column is not in a seismic listing
       var seeded = WindowBook()
-      seeded.apply(widFiles, WindowPatch(order: FilesOrder(column: fscTrigger,
-        descending: true)))
+      seeded.apply(widFiles, WindowPatch(order: some(FilesOrder(column: fscTrigger,
+        descending: true))))
       writeFile(config / LayoutFileName, layoutDocument(Layout(
         imgui: "[Window][Files]\n", windows: seeded)))
       var stage = 0
@@ -92,8 +97,8 @@ proc main*() =
       copyFile(fx.surveySegy(), pair / "shot.sgy")
       copyFile(fx.surveySegy(), pair / "zeta.sgy")
       var seeded = WindowBook()
-      seeded.apply(widFiles, WindowPatch(order: FilesOrder(column: fscTrigger,
-        descending: true)))
+      seeded.apply(widFiles, WindowPatch(order: some(FilesOrder(column: fscTrigger,
+        descending: true))))
       writeFile(config / LayoutFileName, layoutDocument(Layout(
         imgui: "[Window][Files]\n", windows: seeded)))
       var stage = 0
@@ -163,8 +168,8 @@ proc main*() =
       copyFile(fx.surveySegy(), top / "shot.sgy")
       copyFile(fx.surveySegy(), top / "sub" / "zeta.sgy")
       var seeded = WindowBook()
-      seeded.apply(widFiles, WindowPatch(order: FilesOrder(column: fscFolder,
-        descending: true)))
+      seeded.apply(widFiles, WindowPatch(order: some(FilesOrder(column: fscFolder,
+        descending: true))))
       writeFile(config / LayoutFileName, layoutDocument(Layout(
         imgui: "[Window][Files]\n", windows: seeded)))
       var stage = 0
@@ -275,6 +280,90 @@ proc main*() =
         theme: forceDark, userThemeDir: some(themes), onFrame: onRestart))
       doAssert code2 == 0, "restart exit code " & $code2
       doAssert again.len == 0, again
-    echo "tguifilessort: a missing column left the book; a Name click survived a restart"
+    block typedFilter:
+      let config = fx.dir / "typed"
+      createDir(config)
+      let pair = fx.dir / "typed pair"
+      createDir(pair)
+      copyFile(fx.surveySegy(), pair / "shot.sgy")
+      copyFile(fx.surveySegy(), pair / "zeta.sgy")
+      var stage = 0
+      var wait = 0
+      var since = getMonoTime()
+      var at = vec2(0, 0)
+      var failed = ""
+      var rev = 0
+      proc onFrame(f: FrameInfo) =
+        inc wait
+        if f.index == 0: f.keepInMainWindow
+        if overdue(f.index, 3000, since):
+          failed = "stopped before the typed filter reached the book, stage " & $stage
+          f.stop()
+          return
+        case stage
+        of 0:
+          if not f.core.fileList.scanning and f.markOf("files.row shot.sgy").size.x > 0 and
+              f.markOf("files.row zeta.sgy").size.x > 0:
+            rev = f.core.windowsRevision
+            let box = f.markOf("files.filter")
+            at = vec2(box.pos.x + box.size.x / 2, box.pos.y + box.size.y / 2)
+            f.moveMouse(at)
+            stage = 1
+            wait = 0
+        of 1:
+          # the user did nothing: nothing was posted
+          if wait > 6:
+            if f.core.windowsRevision != rev or f.core.windows.files.filter.len > 0 or
+                f.core.keptWindows != WindowBook():
+              failed = "the window posted a setting on its own"
+              f.stop()
+            else:
+              stage = 2
+              wait = 0
+        of 2:
+          if wait == 3: f.pressMouse(at, true)
+          if wait == 5: f.pressMouse(at, false)
+          if wait == 7: f.typeText("zet")
+          if wait > 14:
+            if f.core.windows.files.filter != "zet":
+              failed = "typing did not reach the book: \"" & f.core.windows.files.filter & "\""
+            elif f.markOf("files.row zeta.sgy").size.x == 0 or
+                f.markOf("files.row shot.sgy").size.x > 0:
+              failed = "the rows did not follow the typed filter"
+            elif f.core.keptWindows.files.filter != "zet":
+              failed = "the typed filter was not kept"
+            else:
+              f.flush()
+              stage = 3
+            if failed.len > 0: f.stop()
+        of 3: f.stop()
+        else: discard
+      let code = run(RunOptions(persist: true, configDir: some(config),
+        openPaths: @[pair], windowSize: (1600, 1000), indexCacheDir: some(cache),
+        theme: forceDark, userThemeDir: some(themes), onFrame: onFrame))
+      doAssert code == 0, "run() exit code " & $code
+      doAssert failed.len == 0, failed
+      doAssert "(filter\"zet\")" in squeezed(readFile(config / LayoutFileName))
+
+      var again = ""
+      proc onRestart(f: FrameInfo) =
+        inc wait
+        if overdue(f.index, 3000, since):
+          again = "the restart did not show the saved filter"
+          f.stop()
+          return
+        if not f.core.fileList.scanning and f.markOf("files.row zeta.sgy").size.x > 0 and
+            wait > 4:
+          if f.markOf("files.row shot.sgy").size.x > 0 or f.core.windows.files.filter != "zet":
+            again = "the saved filter did not survive a restart"
+          f.stop()
+      wait = 0
+      since = getMonoTime()
+      let code2 = run(RunOptions(persist: true, configDir: some(config),
+        openPaths: @[pair], windowSize: (1600, 1000), indexCacheDir: some(cache),
+        theme: forceDark, userThemeDir: some(themes), onFrame: onRestart))
+      doAssert code2 == 0, "restart exit code " & $code2
+      doAssert again.len == 0, again
+    echo "tguifilessort: a missing column left the book; a Name click and a typed filter survived a restart"
 
 when isMainModule: main()

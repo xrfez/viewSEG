@@ -4,8 +4,9 @@
 ## - `toJson`, `schemaOf` and `decode` are generic over a field's type:
 ##   booleans, integers (the `distinct` ids too), numbers (NaN as `null`),
 ##   strings, enums by their names, sets and seqs as arrays, objects as their
-##   fields. A field of unknown document children (`seq[NifNode]`) is left out:
-##   an agent does not set those. A type they do not know fails the build.
+##   fields, an `Option` as its value or, when not given, `null`. A field of
+##   unknown document children (`seq[NifNode]`) is left out: an agent does not
+##   set those. A type they do not know fails the build.
 ## - `decode` overlays: an object given in part changes only the fields given;
 ##   a seq or a set given is the whole of it. Every problem is said with
 ##   where it was (`display.mode: ...`); nothing raises.
@@ -17,7 +18,7 @@
 ##   here. `Offered`, `WritesAFile` and `Preferences` are taken from the
 ##   two refused sets of `core/agentlevel`: offered is every kind they do not name.
 
-import std/[json, macros, math, sequtils, strutils, tables, typetraits]
+import std/[json, macros, math, options, sequtils, strutils, tables, typetraits]
 import ../core/[agentlevel, nif, state]
 
 func kindsOffered(): set[CommandKind] =
@@ -91,6 +92,7 @@ static:
 proc toJson*(x: SortKey): JsonNode
 proc toJson*[E](x: seq[E]): JsonNode
 proc toJson*[E](x: set[E]): JsonNode
+proc toJson*[E](x: Option[E]): JsonNode
 proc toJson*[T](x: T): JsonNode
 
 proc toJson*(x: HeaderRef): JsonNode =
@@ -108,6 +110,9 @@ proc toJson*[E](x: seq[E]): JsonNode =
 proc toJson*[E](x: set[E]): JsonNode =
   result = newJArray()
   for e in x: result.add toJson(e)
+
+proc toJson*[E](x: Option[E]): JsonNode =
+  if x.isSome: toJson(x.get) else: newJNull()
 
 proc toJson*[T](x: T): JsonNode =
   ## `x` as JSON: see the module's documentation.
@@ -133,6 +138,7 @@ proc toJson*[T](x: T): JsonNode =
 
 proc schemaOf*[E](t: typedesc[seq[E]]): JsonNode
 proc schemaOf*[E](t: typedesc[set[E]]): JsonNode
+proc schemaOf*[E](t: typedesc[Option[E]]): JsonNode
 proc schemaOf*[T](t: typedesc[T]): JsonNode
 
 proc schemaOf*(t: typedesc[HeaderField]): JsonNode =
@@ -158,6 +164,10 @@ proc schemaOf*[E](t: typedesc[seq[E]]): JsonNode =
 
 proc schemaOf*[E](t: typedesc[set[E]]): JsonNode =
   %*{"type": "array", "items": schemaOf(E), "uniqueItems": true}
+
+proc schemaOf*[E](t: typedesc[Option[E]]): JsonNode =
+  ## An optional setting: absent, it is not given.
+  schemaOf(E)
 
 proc schemaOf*[T](t: typedesc[T]): JsonNode =
   ## The JSON Schema of `T`'s JSON form.
@@ -199,6 +209,7 @@ proc decode*(n: JsonNode; x: var seq[SortKey]; path: string; problems: var seq[s
 proc decode*(n: JsonNode; x: var HeaderField; path: string; problems: var seq[string])
 proc decode*[E](n: JsonNode; x: var seq[E]; path: string; problems: var seq[string])
 proc decode*[E](n: JsonNode; x: var set[E]; path: string; problems: var seq[string])
+proc decode*[E](n: JsonNode; x: var Option[E]; path: string; problems: var seq[string])
 proc decode*[T](n: JsonNode; x: var T; path: string; problems: var seq[string])
 
 proc decode*(n: JsonNode; x: var HeaderRef; path: string; problems: var seq[string]) =
@@ -269,6 +280,16 @@ proc decode*[E](n: JsonNode; x: var set[E]; path: string; problems: var seq[stri
       decode(e, v, path & "[" & $i & "]", problems)
       s.incl v
     x = s
+
+proc decode*[E](n: JsonNode; x: var Option[E]; path: string; problems: var seq[string]) =
+  ## An optional setting: `null` is not given; else the value overlays what was given
+  ## before, or the default.
+  if n.kind == JNull:
+    x = none(E)
+  else:
+    var v = if x.isSome: x.get else: default(E)
+    decode(n, v, path, problems)
+    x = some(v)
 
 proc decode*[T](n: JsonNode; x: var T; path: string; problems: var seq[string]) =
   ## Overlays JSON `n` on `x`: see the module's documentation. Each problem

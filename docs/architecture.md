@@ -1103,7 +1103,7 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   folder re-pointed with `ckProjectFolder`), copies of the survey files imported (`survey/files/`,
   each with its original's path, size, time and quick hash) and the survey as imported
    (`survey/survey.bin`, what parseSEG read from the copies, hashed whole), the windows'
-   arrangement and the Files window's sort order (`layout.nif`), and `cache/`. Data folders
+   arrangement and the windows' job settings (`layout.nif`), and `cache/`. Data folders
    are never written to. `AppState`
   keeps the project open (`project`): its jobs (`openProjectWork` on the interactive lane;
   `keepSurveyWork`, `updateSurveyWork` and `restoreWork` on the background lane, posting
@@ -1113,7 +1113,7 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   import with a project open is kept in it when it ends (`keepImport`). While a project is
   open the display presets and the plot's filters a window changes go to the project,
    not the settings, and `saveArrangement` writes the project's `layout.nif` (the
-   arrangement and the Files window's sort order); closing it
+   arrangement and the windows' job settings); closing it
   (`leaveProject`) brings back the user's own. The document is written by the disk thread
   as the settings are; `survey.bin` by its job, renamed only when whole. One program at a
   time writes a project: the first holds `.lock` (`fs.lockFile`) and names itself in

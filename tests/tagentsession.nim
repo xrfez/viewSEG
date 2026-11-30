@@ -662,6 +662,10 @@ proc main*() =
         {"column": "size", "descending": true}}})
       doAssert st.windows.files.order.column == fscSize and st.windows.files.order.descending,
         "window settings did not change the Files sort"
+      st.agent(%*{"kind": "window settings", "window": "files",
+        "windowPatch": {"filter": "shot"}})
+      doAssert st.windows.files.filter == "shot" and st.windows.files.order.column == fscSize,
+        "a filter-only window setting changed the sort or was not taken"
       doAssert given == Offered, "not given: " & $(Offered - given)
       let session = flat(st.settings)
       let kept = flat(st.keptSettings)

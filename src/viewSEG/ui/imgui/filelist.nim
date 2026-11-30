@@ -38,7 +38,8 @@ const NameChars = 16 ## the Name column is never narrower than this many charact
 type
   FileListUi* = object
     ## The window's own state between frames.
-    filter: array[128, char]
+    filter: array[FilterBytes + 1, char]                ## the input's buffer; the book's text is the truth
+    filterBook: string ## the book's text as last seen; a different one is the book changing
     table: FileTable
     sortTable: string                                   ## the table id the book was last pushed into
     sortSynced: bool                                    ## that table has been given the book's order once
@@ -85,6 +86,16 @@ proc tip(text: string; dim = Rgba()) =
     igEndTooltip()
 
 func filterText(ui: FileListUi): string = $cast[cstring](addr ui.filter[0])
+
+proc takeFilter(ui: var FileListUi; book: string) =
+  ## Puts `book` into the input's buffer when the book's text changed since the last frame
+  ## (a project opened or closed, an agent's command) and the buffer does not hold it
+  ## already, as after the user's own edit. While the user types, the buffer leads.
+  if book != ui.filterBook:
+    ui.filterBook = book
+    if ui.filterText != book:
+      zeroMem(addr ui.filter[0], ui.filter.len)
+      if book.len > 0: copyMem(addr ui.filter[0], addr book[0], book.len)
 
 func sweepFilter(ui: FileListUi; st: AppState): SweepFilter =
   SweepFilter(hide: not st.settings.files.listSignatureFiles, controller: ui.controller,
@@ -376,7 +387,8 @@ proc syncSort(ui: var FileListUi; st: AppState; id: string; colAt: array[FileCol
       elif specs.SpecsDirty and specs.SpecsCount > 0:
         let asked = specsOrder(specs)
         commands.add Command(kind: ckWindows, window: widFiles, windowPatch: WindowPatch(
-          order: FilesOrder(column: filesColumn(asked.column), descending: asked.descending)))
+          order: some(
+          FilesOrder(column: filesColumn(asked.column), descending: asked.descending))))
         result = asked
         specs.SpecsDirty = false
     return
@@ -391,8 +403,8 @@ proc syncSort(ui: var FileListUi; st: AppState; id: string; colAt: array[FileCol
   if specs.SpecsDirty and specs.SpecsCount > 0:
     let asked = specsOrder(specs)
     if asked != result:
-      commands.add Command(kind: ckWindows, window: widFiles, windowPatch: WindowPatch(
-        order: FilesOrder(column: filesColumn(asked.column), descending: asked.descending)))
+      commands.add Command(kind: ckWindows, window: widFiles, windowPatch: WindowPatch(order: some(
+        FilesOrder(column: filesColumn(asked.column), descending: asked.descending))))
       result = asked
     specs.SpecsDirty = false
   elif specsDiverge(specs, result):
@@ -697,6 +709,7 @@ proc drawFileList*(ui: var FileListUi; title: string; st: AppState; t: Theme;
   ## the commands and actions it asks for.
   # Tab moves between the controls (Dear ImGui's navigation); the arrow keys
   # step through the files (`listkeys`).
+  ui.takeFilter(st.windows.files.filter)
   if beginClosable(awFiles, title.cstring):
     ui.focus.watch()
     marks.markWindow("files")
@@ -712,8 +725,14 @@ proc drawFileList*(ui: var FileListUi; title: string; st: AppState; t: Theme;
     let w = igCalcTextSize(label.cstring, nil, false, -1).x + 2 * style.FramePadding.x
     igSetNextItemWidth(max(4 * igGetFontSize(), igGetContentRegionAvail().x - w -
       style.ItemSpacing.x))
-    discard igInputTextWithHint("##filter", (IconFilter & "  Filter by name").cstring,
-      cast[cstring](addr ui.filter[0]), csize_t(ui.filter.len), 0, nil, nil)
+    if igInputTextWithHint("##filter", (IconFilter & "  Filter by name").cstring,
+        cast[cstring](addr ui.filter[0]), csize_t(ui.filter.len), 0, nil, nil):
+      # the user's edit, and only that, goes to the book; until it lands the rows follow
+      # the buffer
+      let typed = ui.filterText
+      if typed != st.windows.files.filter:
+        result.commands.add Command(kind: ckWindows, window: widFiles,
+          windowPatch: WindowPatch(filter: some(typed)))
     marks.mark("files.filter")
     focused(marks)
     tip("Show only the files whose names (or, with the subfolders included, whose " &

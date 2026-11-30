@@ -1,4 +1,4 @@
-## The window book: the Files window's sort order, kept in `layout.nif`.
+## The window book: the Files window's sort order and filter text, kept in `layout.nif`.
 ##
 ## A layout round-trips with its book. A child this version does not know is
 ## said and left out of the rewrite. A `(windows)` node over 64 KiB is
@@ -16,9 +16,11 @@
 ## kept; with an agent's look writing `keptWindows`, the user's file changed;
 ## with a project close copying the live book into the kept one, "the kept
 ## book became a copy of the live one" and the user's file held
-## `(ordermodified)`.
+## `(ordermodified)`; with a patch of the filter writing the whole Files window,
+## "a filter patch changed the order"; with the cut at 128 bytes dropped, "a long
+## filter was not cut"; with the filter not written, "the filter did not round-trip".
 
-import std/[os, sequtils, strutils]
+import std/[options, os, sequtils, strutils]
 import viewSEG/core/[layouts, project, state]
 import utils/waiting
 
@@ -32,13 +34,72 @@ proc start(dir: string): AppState =
   result.keepLayoutsIn(dir, [])
 
 proc book(column: FilesColumn; descending = false): WindowBook =
-  result.apply(widFiles, WindowPatch(order: FilesOrder(column: column, descending: descending)))
+  result.apply(widFiles, WindowPatch(
+    order: some(FilesOrder(column: column, descending: descending))))
 
 proc setOrder(st: var AppState; column: FilesColumn; descending = false; origin = coWindow) =
   st.apply Command(kind: ckWindows, origin: origin, window: widFiles,
-    windowPatch: WindowPatch(order: FilesOrder(column: column, descending: descending)))
+    windowPatch: WindowPatch(order: some(FilesOrder(column: column, descending: descending))))
+
+proc setFilter(st: var AppState; text: string; origin = coWindow) =
+  st.apply Command(kind: ckWindows, origin: origin, window: widFiles,
+    windowPatch: WindowPatch(filter: some(text)))
 
 proc main*() =
+  block filterRoundTrip:
+    var l = Layout(name: "F", imgui: "[Window][x]\n", windows: book(fscSize, true))
+    l.windows.apply(widFiles, WindowPatch(filter: some("shot \"1\" ö")))
+    var problems: seq[string]
+    let back = readLayout(layoutDocument(l), "x.nif", problems)
+    doAssert problems.len == 0, $problems
+    doAssert back == l, "the filter did not round-trip"
+    doAssert back.windows.files.filter == "shot \"1\" ö"
+    let text = squeezed(layoutDocument(l))
+    doAssert "(ordersizedown)(filter" in text, text
+    doAssert "(filter" notin squeezed(layoutDocument(Layout(imgui: "x"))),
+      "an empty filter was written"
+    let none = "(.nif27)\n(.vendor \"viewSEG\")\n(layout (version 1) (imgui \"x\")\n" &
+      "(windows (files (order size))))"
+    problems.setLen 0
+    doAssert readLayout(none, "none.nif", problems).windows == book(fscSize)
+    doAssert problems.len == 0, "a file without a filter was said: " & $problems
+
+  block patchesAreIndependent:
+    var b = book(fscSize, true)
+    b.apply(widFiles, WindowPatch(filter: some("abc")))
+    doAssert b.files.order == FilesOrder(column: fscSize, descending: true),
+      "a filter patch changed the order"
+    doAssert b.files.filter == "abc"
+    b.apply(widFiles, WindowPatch(order: some(FilesOrder(column: fscType))))
+    doAssert b.files.filter == "abc", "an order patch changed the filter"
+    doAssert b.files.order.column == fscType and not b.files.order.descending
+    b.apply(widFiles, WindowPatch())
+    doAssert b.files.filter == "abc" and b.files.order.column == fscType,
+      "an empty patch changed the book"
+    b.apply(widFiles, WindowPatch(filter: some("")))
+    doAssert b.files.filter == "" and b.files.order.column == fscType
+
+  block filterCut:
+    var b = WindowBook()
+    b.apply(widFiles, WindowPatch(filter: some(repeat('a', 200))))
+    doAssert b.files.filter.len == FilterBytes, "a long filter was not cut"
+    # two-byte characters: never cut through one
+    b.apply(widFiles, WindowPatch(filter: some(repeat("ö", 100))))
+    doAssert b.files.filter.len == FilterBytes and b.files.filter == repeat("ö", 64)
+    b.apply(widFiles, WindowPatch(filter: some("a" & repeat("ö", 100))))
+    doAssert b.files.filter == "a" & repeat("ö", 63), "cut through a character"
+    var problems: seq[string]
+    let long = "(.nif27)\n(.vendor \"viewSEG\")\n(layout (version 1) (imgui \"x\")\n" &
+      "(windows (files (filter \"" & repeat('b', 300) & "\"))))"
+    let back = readLayout(long, "long.nif", problems)
+    doAssert back.windows.files.filter == repeat('b', FilterBytes)
+    doAssert problems.len == 1 and "cut" in problems[0], $problems
+    problems.setLen 0
+    let odd = "(.nif27)\n(.vendor \"viewSEG\")\n(layout (version 1) (imgui \"x\")\n" &
+      "(windows (files (filter 5))))"
+    doAssert readLayout(odd, "odd.nif", problems).windows == WindowBook()
+    doAssert problems.len == 1 and "(filter)" in problems[0], $problems
+
   block roundTrip:
     let l = Layout(name: "Wide", imgui: "[Window][x]\n", windows: book(fscSize, true))
     var problems: seq[string]
@@ -108,7 +169,7 @@ proc main*() =
     var st = start(cfg)
     let rev = st.windowsRevision
     st.apply Command(kind: ckWindows, window: widFiles,
-      windowPatch: WindowPatch(order: FilesOrder(column: fscName)))
+      windowPatch: WindowPatch(order: some(FilesOrder(column: fscName))))
     doAssert st.windowsRevision == rev, "an unchanged order bumped the revision"
     st.agentLevel = alLook
     setOrder(st, fscSize, true, coAgent)
@@ -124,6 +185,50 @@ proc main*() =
     st.flushFiles()
     let text = readFile(cfg / LayoutFileName)
     doAssert "(ordersizedown)" in squeezed(text), text
+    st.shutdown()
+
+  block filterLevels:
+    let cfg = tmp / "filter"
+    var st = start(cfg)
+    let rev = st.windowsRevision
+    setFilter(st, "")
+    doAssert st.windowsRevision == rev, "an unchanged filter bumped the revision"
+    st.agentLevel = alChange
+    setFilter(st, "agent", coAgent)
+    doAssert st.windows.files.filter == "agent"
+    doAssert st.keptWindows == WindowBook(), "change wrote what a save keeps"
+    st.agentLevel = alKeep
+    setFilter(st, "user")
+    doAssert st.keptWindows.files.filter == "user"
+    st.agentLevel = alChange
+    setFilter(st, "agent again", coAgent)
+    st.flushFiles()
+    let saved = squeezed(readFile(cfg / LayoutFileName))
+    doAssert "(filter\"user\")" in saved and "agent" notin saved, saved
+    st.agentLevel = alKeep
+    setFilter(st, "kept", coAgent)
+    st.flushFiles()
+    doAssert "(filter\"kept\")" in squeezed(readFile(cfg / LayoutFileName))
+    st.shutdown()
+
+  block filterProject:
+    let cfg = tmp / "fuser"
+    let field = tmp / "ffield"
+    let job = tmp / "FJob"
+    createDir(field)
+    var st = start(cfg)
+    setFilter(st, "mine")
+    st.flushFiles()
+    st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
+    doAssert settle(st, st.inProject), "the project did not open"
+    doAssert st.windows.files.filter == "", "the user's filter was shown in the project"
+    setFilter(st, "theirs")
+    st.flushFiles()
+    doAssert "(filter\"theirs\")" in squeezed(readFile(job / ProjectLayoutName))
+    st.apply Command(kind: ckCloseProject)
+    doAssert settle(st, not st.inProject), "the project did not close"
+    doAssert st.windows.files.filter == "mine", "the user's filter did not come back"
+    doAssert "(filter\"mine\")" in squeezed(readFile(cfg / LayoutFileName))
     st.shutdown()
 
   block projectOpenClose:
