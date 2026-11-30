@@ -1542,6 +1542,36 @@ const
   KindH1V2 = 3   ## triangle filter, 2:1 down
   KindRepeat = 4 ## replication through a map
 
+# The middle of the triangle filters, as kernels over `openArray` rows (see the interleavers
+# below: a loop that indexes the decoder's `seq` rows stays scalar). 16-bit arithmetic
+# (the sums are at most 4088) gives 16 lanes of a 256-bit vector. The ends of a row are
+# the callers'.
+when not defined(jpegChecked):
+  {.push boundChecks: off, overflowChecks: off.}
+
+proc h2v1Mid(s: openArray[byte]; dst: var openArray[byte]; cw: int) =
+  ## Output samples 2 to `2 * cw - 3` of a row of `cw` samples (`cw >= 3`).
+  for x in 1 ..< cw - 1:
+    let cur = 3'u16 * uint16(s[x])
+    dst[2 * x] = byte((cur + uint16(s[x - 1]) + 1) shr 2)
+    dst[2 * x + 1] = byte((cur + uint16(s[x + 1]) + 2) shr 2)
+
+proc h2v2Mid(s0, s1: openArray[byte]; dst: var openArray[byte]; cw: int) =
+  ## The same for the filter over two rows, `s0` the near one, weights 3 and 1.
+  for x in 1 ..< cw - 1:
+    let last = 3'u16 * uint16(s0[x - 1]) + uint16(s1[x - 1])
+    let cur = 3'u16 * uint16(s0[x]) + uint16(s1[x])
+    let nxt = 3'u16 * uint16(s0[x + 1]) + uint16(s1[x + 1])
+    dst[2 * x] = byte((3'u16 * cur + last + 8) shr 4)
+    dst[2 * x + 1] = byte((3'u16 * cur + nxt + 7) shr 4)
+
+proc h1v2Row(s0, s1: openArray[byte]; dst: var openArray[byte]; w: int; bias: uint16) =
+  for x in 0 ..< w:
+    dst[x] = byte((3'u16 * uint16(s0[x]) + uint16(s1[x]) + bias) shr 2)
+
+when not defined(jpegChecked):
+  {.pop.}
+
 proc upsampleRow(c: Comp; plane: openArray[byte]; xmap: openArray[int32]; vmax, w, y: int;
     kind: int; dst: var openArray[byte]): bool =
   ## Row `y` of the component at full size into `dst` (at least `w + 8` long);
@@ -1569,10 +1599,7 @@ proc upsampleRow(c: Comp; plane: openArray[byte]; xmap: openArray[int32]; vmax, 
         {.push overflowChecks: off, boundChecks: off.}
       dst[0] = plane[o]
       dst[1] = byte((3 * int(plane[o]) + int(plane[o + 1]) + 2) shr 2)
-      for x in 1 ..< cw - 1:
-        let cur = 3 * int(plane[o + x])
-        dst[2 * x] = byte((cur + int(plane[o + x - 1]) + 1) shr 2)
-        dst[2 * x + 1] = byte((cur + int(plane[o + x + 1]) + 2) shr 2)
+      h2v1Mid(plane.toOpenArray(o, o + cw - 1), dst, cw)
       let e = cw - 1
       dst[2 * e] = byte((3 * int(plane[o + e]) + int(plane[o + e - 1]) + 1) shr 2)
       dst[2 * e + 1] = plane[o + e]
@@ -1587,20 +1614,16 @@ proc upsampleRow(c: Comp; plane: openArray[byte]; xmap: openArray[int32]; vmax, 
       let o1 = ny * st
       when not defined(jpegChecked):
         {.push overflowChecks: off, boundChecks: off.}
-      var last = 0
-      var cur = 3 * int(plane[o0]) + int(plane[o1])
-      var nxt = 3 * int(plane[o0 + 1]) + int(plane[o1 + 1])
+      let cur = 3 * int(plane[o0]) + int(plane[o1])
+      let nxt = 3 * int(plane[o0 + 1]) + int(plane[o1 + 1])
       dst[0] = byte((4 * cur + 8) shr 4)
       dst[1] = byte((3 * cur + nxt + 7) shr 4)
-      for x in 1 ..< cw - 1:
-        last = cur
-        cur = nxt
-        nxt = 3 * int(plane[o0 + x + 1]) + int(plane[o1 + x + 1])
-        dst[2 * x] = byte((3 * cur + last + 8) shr 4)
-        dst[2 * x + 1] = byte((3 * cur + nxt + 7) shr 4)
+      h2v2Mid(plane.toOpenArray(o0, o0 + cw - 1), plane.toOpenArray(o1, o1 + cw - 1), dst, cw)
       let e = cw - 1
-      dst[2 * e] = byte((3 * nxt + cur + 8) shr 4)
-      dst[2 * e + 1] = byte((4 * nxt + 7) shr 4)
+      let pe = 3 * int(plane[o0 + e]) + int(plane[o1 + e])
+      let pp = 3 * int(plane[o0 + e - 1]) + int(plane[o1 + e - 1])
+      dst[2 * e] = byte((3 * pe + pp + 8) shr 4)
+      dst[2 * e + 1] = byte((4 * pe + 7) shr 4)
       when not defined(jpegChecked):
         {.pop.}
   of KindH1V2:
@@ -1613,8 +1636,8 @@ proc upsampleRow(c: Comp; plane: openArray[byte]; xmap: openArray[int32]; vmax, 
       let o1 = ny * st
       when not defined(jpegChecked):
         {.push overflowChecks: off, boundChecks: off.}
-      for x in 0 ..< w:
-        dst[x] = byte((3 * int(plane[o0 + x]) + int(plane[o1 + x]) + bias) shr 2)
+      h1v2Row(plane.toOpenArray(o0, o0 + w - 1), plane.toOpenArray(o1, o1 + w - 1), dst, w,
+        uint16(bias))
       when not defined(jpegChecked):
         {.pop.}
   else:
