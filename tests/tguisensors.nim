@@ -105,6 +105,21 @@ proc main*() =
       f.moveMouse(at)
       f.pressMouse(at, true)
       f.pressMouse(at, false)
+    proc clickInWindow(f: FrameInfo; mark: string) =
+      ## Clicks `mark` in the Project window the way a user does: when it lies below or above
+      ## the part the window shows (the sections above Sensors fill the default height), the
+      ## wheel scrolls the window towards it and the click waits for the next try.
+      let w = f.markOf("project")
+      let r = f.markOf(mark)
+      doAssert w.size.x > 0 and r.size.x > 0, mark & " is not shown"
+      let c = r.centre
+      let top = w.pos.y + 40
+      let bottom = w.pos.y + w.size.y - 8
+      if c.y > bottom or c.y < top:
+        f.moveMouse(w.centre) # the wheel turns what is under the pointer
+        f.scrollWheel(w.centre, if c.y > bottom: -2 else: 2)
+      else:
+        f.click(c)
     proc clickMark(mark: string; then: proc (f: FrameInfo): bool) =
       var looks = 0
       proc done(f: FrameInfo): bool =
@@ -112,9 +127,7 @@ proc main*() =
         inc looks
         result = then(f)
         if not result and looks mod 6 == 1:
-          let r = f.markOf(mark)
-          doAssert r.size.x > 0, mark & " is not shown"
-          f.click(r.centre)
+          f.clickInWindow(mark)
       step("click " & mark, noop, done)
     proc shoot(name: string) =
       var frames = 0
@@ -194,10 +207,7 @@ proc main*() =
       # a click can be lost on a frame that was slow: it is made again until the box has the keys
       inc looks
       if not f.typing and looks mod 6 == 1:
-        let at = f.markOf("project.sensor.value.2").centre
-        f.moveMouse(at)
-        f.pressMouse(at, true)
-        f.pressMouse(at, false)
+        f.clickInWindow("project.sensor.value.2")
       f.typing
     step("click the vertical sensitivity", noop, focused)
     proc typedIn(f: FrameInfo): bool =
@@ -273,7 +283,7 @@ proc main*() =
     proc removed(f: FrameInfo): bool =
       inc tries
       if f.core.project.doc.sensors.len > 0 and tries mod 6 == 1:
-        f.click(f.markOf("project.sensor.remove.2").centre)
+        f.clickInWindow("project.sensor.remove.2")
       f.core.project.doc.sensors.len == 0
     step("Remove the vertical sensor", noop, removed)
     closeWindow()
