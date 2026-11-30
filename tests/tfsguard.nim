@@ -9,6 +9,14 @@
 ## and afterwards the database's lock is still held (checked from a child process,
 ## as POSIX tells only another process).
 ##
+## The calls made for closed databases (`copyClosedDb`, `placeClosedDb`, `removeClosedDb`)
+## refuse the open database too, as a source, a destination and a removal (its
+## `-wal` beside it as well), leave it and its lock as they were, and work on a
+## closed one.
+##
+## Seen to fail (closed databases): with the store's check left out of `closedProblem`,
+## "open: placed over".
+##
 ## Seen to fail: with `refuse` taken out of `fs.open`, "names open: not refused"; with the
 ## store not setting the file system's check, "link open: not refused"; with `hasDbName`
 ## comparing case-sensitively, "capitals open: not refused"; with the listing not
@@ -50,6 +58,15 @@ when defined(posix):
     var status: cint = 0
     doAssert posix.waitpid(pid, status, 0) == pid
     result = posix.WIFEXITED(status) and posix.WEXITSTATUS(status) == 0
+
+template refusedOpen(label: string; body: untyped) =
+  ## `body` raises the refusal of a database that is open.
+  var said = ""
+  try:
+    body
+  except IOError as e:
+    said = e.msg
+  doAssert " is open" in said, label & ": not refused (" & said & ")"
 
 template refused(label: string; body: untyped) =
   ## `body` raises the database refusal.
@@ -109,6 +126,35 @@ proc main*() =
       f.close()
       fs.copyFile(other, dir / "copy.txt")
       doAssert hasDbName("a/B.VsDb-Shm") and not hasDbName("a.vsdbx") and not hasDbName("vsdb")
+
+
+    block closedCalls:
+      var spare = open(dir / "spare.vsdb", AppId, Steps)
+      spare.close()
+      let before = readFile(dir / "spare.vsdb")
+      refusedOpen "closed copy from open": fs.copyClosedDb(main, dir / "c1.vsdb")
+      refusedOpen "closed copy over open": fs.copyClosedDb(dir / "spare.vsdb", main)
+      refusedOpen "closed place from open": discard fs.placeClosedDb(main, dir / "c1.vsdb")
+      refusedOpen "closed place over open": discard fs.placeClosedDb(dir / "spare.vsdb", main)
+      refusedOpen "closed remove open": fs.removeClosedDb(main)
+      for ext in ["-wal", "-shm", "-journal"]:
+        refusedOpen "closed remove open " & ext: fs.removeClosedDb(main & ext)
+      refusedOpen "closed set aside open": discard fs.setAsideClosedDb(main, dir / "c1.vsdb")
+      doAssert not fileExists(dir / "c1.vsdb"), "a refused call made a file"
+      doAssert fileExists(main) and fileExists(main & "-wal")
+      when defined(posix):
+        doAssert lockedHere(main), "the open database lost its lock"
+      # a closed database: copied, placed, removed
+      fs.copyClosedDb(dir / "spare.vsdb", dir / "c2.vsdb")
+      doAssert fs.placeClosedDb(dir / "spare.vsdb", dir / "c3.vsdb") == poSynced
+      doAssert readFile(dir / "c2.vsdb") == before and readFile(dir / "c3.vsdb") == before
+      fs.removeClosedDb(dir / "c2.vsdb")
+      doAssert fs.setAsideClosedDb(dir / "c3.vsdb", dir / "c4.vsdb") == poSynced
+      doAssert not fileExists(dir / "c3.vsdb") and readFile(dir / "c4.vsdb") == before
+      fs.removeClosedDb(dir / "c4.vsdb")
+      doAssert not fileExists(dir / "c2.vsdb") and not fileExists(dir / "c4.vsdb")
+      # and what the store has open still reads through the database
+      d.exec "INSERT INTO t(id, n) VALUES (2, 2)"
 
     when defined(posix):
       block link:
