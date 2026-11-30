@@ -634,6 +634,8 @@ proc main*() =
       st.agent(%*{"kind": "close project"})
       st.agent(%*{"kind": "reload vendor maps"})
       st.agent(%*{"kind": "open pair"}) # (the panel shows no signature file: ignored, in words)
+      # an underlay an agent adds is for the session (a file that is not there: refused, in words)
+      st.agent(%*{"kind": "underlay", "underlayDo": "add", "underlayFile": dir / "none.tif"})
       # a component number alone names no sensor: refused, in words
       let serial = st.log.nextSerial
       st.agent(%*{"kind": "receiver gather", "gatherLine": 100, "gatherPoint": 105,
