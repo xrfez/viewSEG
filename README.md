@@ -12,7 +12,7 @@ it where the survey says it is, and did the vibrator do what it should have done
 ## Why use it
 
 - **It is built for the field, not the processing centre.** One small program, no
-  licence server, no database, no installer. Unzip it on a laptop and open a file.
+  licence server, no database server, no installer. Unzip it on a laptop and open a file.
 - **It is fast.** Records open as you step through them, including from a folder that is
   still being written or a slow network drive. Large files are read in the background and
   the window never waits for them.
@@ -32,7 +32,9 @@ decoded with the vendor's own field names, and two traces compared sample by sam
 **Put them on the map.** Load the survey (SPS or SEG P1) and the plot and the map are
 linked: click a trace to see its station, click a station to see its traces. The map
 shows planned and recorded fold, missing shots and receivers, stations that have moved, and
-first breaks that disagree with their neighbours.
+first breaks that disagree with their neighbours. Aerial pictures and scanned maps (GeoTIFF
+files) can go under the survey as underlays, up to eight, and the map places surveys and
+underlays in the coordinate system you choose. See [the map](docs/plot-window.md#underlays).
 
 ![The Trace quality report beside the map, with the recorded fold](docs/images/mapqc.png)
 
@@ -43,15 +45,25 @@ sort, a summary you can read at a glance, and a CSV for the daily report.
 **Vibrator QC.** Phase, force, frequency and distortion for every sweep, judged against
 the sweep the project planned and not only against the reference the vibrator recorded. A
 vibrator that sweeps the wrong band, stops early or runs with reversed polarity fails, and
-  the verdict says which. A measured delay is said only between the same sweep. A start
-  later or earlier than Delay ≤ (default 0, which accepts none) fails, and the verdict
-  leads with it.
+the verdict says which. A measured delay is said only between the same sweep. A start
+later or earlier than Delay ≤ (default 0, which accepts none) fails, and the verdict
+leads with it.
 
 ![Vibrator QC of one sweep](docs/images/vibrator.png)
 
+**Keep a job in a project.** A project is one folder that holds the survey, imported once,
+and the job's filters, display presets, window arrangement and window settings (sort orders,
+filters, output and slice choices), so the whole job can be copied or handed over. It also
+keeps the underlays and the project's coordinate system. That system is locked while a survey
+is imported, and a seismic file whose headers state another system is warned about once.
+The records of each file (kills, reversals) live in a database file on your computer, and
+**Project > Database** writes a backup copy into the project folder or brings it back on
+another machine. A project is optional. See [projects](docs/project.md).
+
 **Spectra and analysis.** Amplitude spectra of any window of traces, live as you move,
-plus correlation of uncorrelated vibroseis records and slicing of continuous recordings by
-shot log. A continuous recording is one whose receiver does not change from trace to trace,
+plus correlation of uncorrelated vibroseis records, slicing of continuous recordings by
+shot log, and a receiver gathered across every file in a folder, with first breaks picked on
+it. A continuous recording is one whose receiver does not change from trace to trace,
 whose traces start a whole number of steps apart, and of which at least one trace starts one
 step after the one before it, wherever in the file that trace sits; traces may overlap at the
 ends. A file whose every gap is two or more trace lengths is a time-sliced receiver gather,
@@ -82,7 +94,6 @@ To build it yourself, see [docs/building.md](docs/building.md).
 
 viewSEG is released often. Next in line:
 
-- Receiver gathers collected across a folder of shot files.
 - Trace attributes on the map, with histograms.
 - Signal-to-noise measurement.
 - Rotation of node components.
@@ -92,7 +103,8 @@ viewSEG is released often. Next in line:
 
 - [Quick start and user guide](docs/user/QUICKSTART.md)
 - [Agent control](docs/agent-control.md): let an AI assistant operate the running program
-  while you watch. Off by default, local only, and it cannot write a file.
+  while you watch. Off by default and local only. You choose its level (look, change, keep
+  or write), and a file it wants to write is yours to allow or refuse first.
 - [Architecture](docs/architecture.md) and [building](docs/building.md)
 - File reading is [parseSEG](https://github.com/xrfez/parseSEG); filters, gains and
   spectra are [processSEG](https://github.com/xrfez/processSEG).
