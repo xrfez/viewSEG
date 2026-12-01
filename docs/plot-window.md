@@ -1171,7 +1171,7 @@ right of that line's first row. A change works it out again.
     measures against that trace instead; with no reference chosen the trace is used as
     well. The window says which in one sentence under the settings ("Measured against the
     project's reference ..." or "Measured against the recorded reference, trace N"; "Measured against the aux
-    reference, trace 1" on a seismic record); the
+    reference, trace N" on a seismic record); the
     choice is kept with the plot's options and put back by Reset options.
   - **This record's recorded reference (the aux reference on a seismic record).** Ref's
     list offers it when a trace of the window has the vibrator reference code (21): that
@@ -1291,7 +1291,7 @@ right of that line's first row. A change works it out again.
     project's
     reference is aligned to it by cross-correlation and the note says the shift
     found ("the project's reference aligned to the recorded reference: +115 ms"; on a seismic
-    record, "the project's reference aligned to the aux reference: 0 ms"). With no
+    record, "the project's reference aligned to the aux reference: +115 ms"). With no
     recorded reference (no aux reference on a seismic record), the project's reference's own start time (its From) is honoured and
     the note says the two are taken to share the record's first sample. Against a
     reference nothing is filtered: the raw trace is measured against the raw reference
