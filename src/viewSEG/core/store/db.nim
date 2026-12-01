@@ -38,7 +38,7 @@ type
     code*: int ## SQLite's primary result code, or 0 when the failure is ours
 
   DatabaseMode* = enum
-    dmReadWrite ## opens the file, creating it and bringing its schema up to date
+    dmReadWrite ## opens the file, creating it; an existing older file is refused
     dmReadOnly  ## opens an existing file; refuses one that needs a newer schema
 
   ColumnKind* = enum
@@ -717,12 +717,14 @@ proc busyCint*(ms: int): cint =
 
 proc open*(path: string; appId: int32; migrations: openArray[string];
     mode = dmReadWrite; busyMs = 30_000): Database =
-  ## Opens (read-write: creates) the database file `path` and brings it up to date.
+  ## Opens (read-write: creates) the database file `path`.
   ## `appId` (not 0) names the program's files: a SQLite file with another id or a
   ## file that is not SQLite is refused. `migrations` are SQL scripts in order:
-  ## step n takes the schema from version n-1 to n, and the file's `user_version`
-  ## says how many have been applied. All missing steps run in one transaction.
-  ## A file whose version is newer than `migrations` holds is refused untouched.
+  ## step n takes a new file from version n-1 to n, and the file's `user_version`
+  ## says how many have been applied. They run only for a new file (version 0 and
+  ## no tables), in one transaction. An existing file whose version is older is
+  ## refused untouched: it is not converted in place. A file whose version is newer
+  ## than `migrations` holds is refused untouched.
   ## A file that is not ours is refused from its size and first bytes, read through
   ## SQLite's handle before any statement runs: a foreign file's hot journal or WAL
   ## is not recovered, checkpointed or given a `-shm` (an empty or missing file is
@@ -742,11 +744,11 @@ proc open*(path: string; appId: int32; migrations: openArray[string];
   ## fails while a writer commits); a write-protected file raises `StoreReadonly`.
   ## The 30 s default is long because the first commit of a new file was seen to
   ## take 18 s on a busy disk; `open` therefore never runs on the UI thread.
-  ## Migrations run with foreign keys OFF (a table rebuild needs it; the pragma has
-  ## no effect inside a transaction), then `PRAGMA foreign_key_check` runs before
-  ## the commit: rows that break a key roll the migrations back and raise
+  ## A new file's steps run with foreign keys OFF (a table rebuild needs it; the
+  ## pragma has no effect inside a transaction), then `PRAGMA foreign_key_check`
+  ## runs before the commit: rows that break a key roll the steps back and raise
   ## `StoreError`. Foreign keys are ON once `open` returns.
-  ## Read-only never changes the main file, so a file that needs migrating is
+  ## Read-only never changes the main file, so a file that needs a newer schema is
   ## refused. It may still create `-wal` and `-shm` side files beside a WAL
   ## database, so the folder must allow that (else `StoreError`, code `StoreCantOpen`
   ## or `StoreReadonly`, says so): SQLite's immutable mode is not used.
@@ -797,11 +799,20 @@ proc open*(path: string; appId: int32; migrations: openArray[string];
           $version & ", needs " & $migrations.len & ") and is open read-only")
       result.settle(mode, busyMs)
     else:
+      # an existing older file is never converted in place. Only a new file
+      # (version 0, no tables) gets its schema created. The refusal is before any write.
+      let tables = result.queryInt(
+        "SELECT count(*) FROM sqlite_schema WHERE type = 'table'")
+      if version < migrations.len and (version > 0 or tables > 0):
+        raise storeError(0, "this database is older than the program (schema " &
+          $version & ", needs " & $migrations.len & "); it is left as it is")
       result.claim(appId, migrations.len) # before the write-ahead log
       result.settle(mode, busyMs)
       # no write lock unless there is something to write: an up-to-date file opens
       # while another connection is writing
       if version < migrations.len:
+        doAssert version == 0 and tables == 0,
+          "open does not convert an older file in place"
         result.transaction:
           # again inside the lock: another process may have migrated meanwhile
           let now = result.read(appId, migrations.len)

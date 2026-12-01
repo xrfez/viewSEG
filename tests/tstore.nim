@@ -1,8 +1,8 @@
 ## The database layer (`core/store/db`): every column type read back as written
 ## (empty text and blob, NUL bytes, the extremes, infinity; NaN becomes NULL, which
 ## SQLite has no NaN to keep), a transaction that raises leaving nothing behind,
-## the schema brought up from nothing and from an older version (a failing step
-## leaving the file as it was), a file made by a newer program, a foreign SQLite
+## the schema brought up from nothing, an older file refused and left as it was
+## (not converted in place), a file made by a newer program, a foreign SQLite
 ## file and a file that is not SQLite refused without a byte changed (one whose first
 ## page lives only in its -wal too), a new file's id in its main file before its
 ## first -wal, each point where its creation can stop, another program's file in
@@ -43,11 +43,12 @@
 ## reading the header through a descriptor of its own, "locks_kept: a second open
 ## dropped the locks" and "... opening a zombie's file dropped its locks"; with
 ## the id written after the write-ahead log is on, the header of a new file holds no
-## id ("id_before_wal") and an older file of ours is refused as foreign
-## (`migrate_from_older`); with the read-only check of `open` removed,
-## "write_protected: ..."; with foreign keys left on during migrations, the table
-## rebuild fails, and with `foreign_key_check` removed "fk: a migration left a
-## dangling row"; with `backupTo` removing its target unreserved, "backup: ..."; with
+## id ("id_before_wal"); with the older-file refusal taken out of `open`,
+## "migrate_from_older: an older file was converted in place"; with the read-only
+## check of `open` removed, "write_protected: ..."; with foreign keys left on during
+## a new file's steps, the table rebuild fails, and with `foreign_key_check` removed
+## "fk: a migration left a dangling row";
+## with `backupTo` removing its target unreserved, "backup: ..."; with
 ## the refusal of `backupTo` back to one message of code 0, "backup: ... exists
 ## already"; with its failure removing the name whatever file it names,
 ## "backup_swap: a file that took the reserved name was removed", and with the copy
@@ -504,26 +505,29 @@ proc main*() =
       block:
         let d = open(path, AppId, Steps[0 .. 0])
         d.exec "INSERT INTO t(id, n) VALUES (1, 10)"
-      block:
-        let d = open(path, AppId, Steps)
-        let st = d.prepare("SELECT n, note FROM t")
-        doAssert st.step() and st.columnInt(0) == 10 and st.columnKind(1) == ckNull
-        let v = d.prepare("PRAGMA user_version")
-        doAssert v.step() and v.columnInt(0) == 2
+      let before = rawBytes(path)
+      let e = raisesStore(proc () = discard open(path, AppId, Steps))
+      doAssert e != nil and "older" in e.msg and "left as it is" in e.msg,
+        (if e == nil: "migrate_from_older: an older file was converted in place" else: e.msg)
+      doAssert rawBytes(path) == before,
+        "migrate_from_older: an older file was converted in place"
       # a read-only open of a file that needs a step is refused, and changes nothing
       block:
         let p2 = dir / "m2.db"
         block:
           discard open(p2, AppId, Steps[0 .. 0])
-        let before = rawBytes(p2)
+        let before2 = rawBytes(p2)
         doAssert raisesStore(proc () = discard open(p2, AppId, Steps, dmReadOnly)) != nil
-        doAssert rawBytes(p2) == before
-      # a failing step leaves the file at its old version, with the steps before it
+        doAssert rawBytes(p2) == before2
+      # an existing file is refused before a later step runs, so a bad step changes nothing
       block:
         let p3 = dir / "m3.db"
         discard open(p3, AppId, Steps[0 .. 0])
+        let before3 = rawBytes(p3)
         let bad = [Steps[0], "CREATE TABLE ok_then_fail(x); NOT SQL AT ALL;"]
         doAssert raisesStore(proc () = discard open(p3, AppId, bad)) != nil
+        doAssert rawBytes(p3) == before3,
+          "migrate_from_older: an older file was converted in place"
         let d = open(p3, AppId, Steps[0 .. 0])
         let tables = d.prepare("SELECT count(*) FROM sqlite_schema WHERE name = 'ok_then_fail'")
         doAssert tables.step() and tables.columnInt(0) == 0, "a failed step stayed"
@@ -974,27 +978,34 @@ proc main*() =
             setFilePermissions(path, {fpUserRead, fpUserWrite})
 
     block foreign_keys_in_migrations:
+      # an existing file is not rebuilt in place
       let path = dir / "fk.db"
       block:
         let d = open(path, AppId, Steps)
         d.exec "INSERT INTO t(id, n) VALUES (1, 1)"
         d.exec "INSERT INTO u(id, t_id) VALUES (1, 1)"
-      # a table rebuild: dropping a parent that rows point to needs foreign keys off
-      let rebuild = @Steps & @["DROP TABLE t; CREATE TABLE t(id INTEGER PRIMARY KEY, " &
-        "n INTEGER NOT NULL, note TEXT) STRICT; INSERT INTO t(id, n) VALUES (1, 5);"]
+      let before = rawBytes(path)
+      let refused = raisesStore(proc () = discard open(path, AppId, @Steps &
+        @["DROP TABLE t; CREATE TABLE t(id INTEGER PRIMARY KEY, n INTEGER NOT NULL);"]))
+      doAssert refused != nil and "older" in refused.msg and "left as it is" in refused.msg,
+        (if refused == nil: "fk: an older file was converted in place" else: refused.msg)
+      doAssert rawBytes(path) == before, "fk: an older file was converted in place"
+      # a new file's steps still rebuild a table, which needs foreign keys off
+      let rebuild = @[Steps[0], Steps[1],
+        "INSERT INTO t(id, n) VALUES (1, 1); INSERT INTO u(id, t_id) VALUES (1, 1);",
+        "DROP TABLE t; CREATE TABLE t(id INTEGER PRIMARY KEY, n INTEGER NOT NULL, " &
+          "note TEXT) STRICT; INSERT INTO t(id, n) VALUES (1, 5);"]
       block:
-        let d = open(path, AppId, rebuild)
+        let d = open(dir / "fk-new.db", AppId, rebuild)
         let fk = d.prepare("PRAGMA foreign_keys")
         doAssert fk.step() and fk.columnInt(0) == 1, "fk: not on after the migrations"
         doAssert d.count("u") == 1 and d.count("t") == 1, "fk: the rebuild failed"
+      # a new file whose steps leave a row pointing nowhere is refused and rolled back
       let up = dir / "fk2.db"
-      block:
-        discard open(up, AppId, Steps)
-      # a migration that leaves a row pointing nowhere is refused and rolled back
       let broken = @Steps & @["INSERT INTO u(id, t_id) VALUES (9, 77);"]
       let e = raisesStore(proc () = discard open(up, AppId, broken))
       doAssert e != nil and e.code == StoreConstraint and "foreign key" in e.msg,
-        "fk: a migration left a dangling row"
+        "fk: a migration left a dangling row: " & (if e == nil: "opened" else: e.msg)
       let again = open(up, AppId, Steps)
       doAssert again.count("u") == 0, "fk: the broken migration stayed"
 

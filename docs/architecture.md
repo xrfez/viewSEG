@@ -1028,8 +1028,9 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   quits, or after a job. A project's records start empty. Records made with the project open
   in an earlier version are in the program's own database and are not shown in the project;
   they are shown with no project open. Edits made with no project are not brought into a new
-  project. A records database made by an earlier development build must be
-  deleted: its schema changed before any was shipped, and none is migrated. A content is a
+  project. A records database written by an older version, the user's or a project's, is
+  renamed aside beside itself and a new empty one starts; it is not converted in place. A
+  read-only project's own database is not renamed. A content is a
   row (`content`: its size, the XXH64
   hash of its first and last 64 KiB, `quickIdentity`, and of every byte, `fullHash`, once
   taken), with where it was seen (`sighting`: the path, the name and the modification time to

@@ -1,10 +1,15 @@
 ## A project's records database from an older schema is renamed aside beside the working
 ## file (under the configuration folder, not in the project folder) and a new empty one
 ## starts. The log says so once. A newer database is not renamed. A read-only project
-## renames nothing. A failed rename leaves the old file.
+## renames nothing of its own database. The user's own database is set aside the same
+## way: with no project, and when a read-only project falls back to it. A failed rename
+## leaves the old file.
 ##
 ## Seen to fail: with the open still migrating an older file in place, the reopen said
-## "table meta already exists" and did not set the file aside.
+## "table meta already exists" and did not set the file aside. With `retireOlder`
+## skipping the user's database, opening that file one version older (no project, and
+## again under a read-only project) said "table meta already exists" and did not set
+## it aside.
 
 import std/[algorithm, os, sequtils, strutils]
 import viewSEG/core/state {.all.}
@@ -186,6 +191,96 @@ proc main*() =
       doAssert readFile(db) == oldBytes, "a failed rename changed the old file"
       doAssert not fileExists(aside), "a failed rename left a set-aside file"
       doAssert noVsdb(job)
+      fault(aside, fkNone)
+      bad.shutdown()
+
+    block userNoProject:
+      let home = fx.dir / "userconfig"
+      var st = start(home)
+      doAssert st.settle(st.recordsReady), "the user's database did not open"
+      st.showFile(a)
+      st.kill 3
+      doAssert st.written
+      st.shutdown()
+      let db = recordsFileIn(home)
+      lowerSchema(db)
+      let oldBytes = readFile(db)
+      var again = start(home)
+      doAssert again.settle(again.recordsReady and
+        again.timesSaid("The old file is now at") == 1), again.saidText
+      let aside = db.parentDir / "records-old-schema-0.vsdb"
+      doAssert fileExists(aside), "the user's old file was not set aside"
+      doAssert readFile(aside) == oldBytes, "the set-aside file's bytes changed"
+      doAssert readFile(db) != oldBytes, "the working file is still the old one"
+      doAssert aside in again.saidText
+      doAssert "read again as files are opened" in again.saidText
+      doAssert again.recordsFile == db, again.recordsFile
+      again.showFile(a)
+      again.kill 4
+      doAssert again.written
+      doAssert again.editsOf(0).has(teKilled, 4), "a record was not stored"
+      again.shutdown()
+      doAssert editsIn(db, a).lists[teKilled] == @[4], "a record was not read back"
+      var third = start(home)
+      doAssert third.settle(third.recordsReady)
+      doAssert third.timesSaid("The old file is now at") == 0, third.saidText
+      doAssert asideNames(db.parentDir) == @["records-old-schema-0.vsdb"],
+        "opening again renamed: " & $asideNames(db.parentDir)
+      third.shutdown()
+
+    block userUnderReadOnly:
+      let home = fx.dir / "roconfig"
+      let job = fx.dir / "UserRo"
+      var st = start(home)
+      doAssert st.settle(st.recordsReady)
+      st.showFile(a)
+      st.kill 6
+      doAssert st.written
+      st.newProject(job, field)
+      let proj = projectDb(home, job)
+      st.shutdown()
+      let projBytes = readFile(proj)
+      let db = recordsFileIn(home)
+      lowerSchema(db)
+      let oldBytes = readFile(db)
+      fault(job / LockName, fkFail, {foOpen})
+      var ro = start(home)
+      ro.openProject(job)
+      doAssert ro.settle(ro.inProject and ro.project.readOnly and ro.recordsReady and
+        ro.timesSaid("The old file is now at") == 1), ro.saidText
+      doAssert ro.recordsFile == db, ro.recordsFile
+      let aside = db.parentDir / "records-old-schema-0.vsdb"
+      doAssert fileExists(aside), "the user's old file was not set aside"
+      doAssert readFile(aside) == oldBytes, "the set-aside file's bytes changed"
+      doAssert readFile(db) != oldBytes, "the working file is still the old one"
+      doAssert aside in ro.saidText
+      doAssert readFile(proj) == projBytes, "a read-only open changed the project's database"
+      doAssert asideNames(proj.parentDir).len == 0, "a read-only open renamed the project's " &
+        "database: " & $asideNames(proj.parentDir)
+      ro.showFile(a)
+      ro.kill 7
+      doAssert ro.written
+      doAssert ro.editsOf(0).has(teKilled, 7), "a record was not stored"
+      fault(job / LockName, fkNone)
+      ro.shutdown()
+      doAssert editsIn(db, a).lists[teKilled] == @[7], "a record was not read back"
+
+    block userFailedRename:
+      let home = fx.dir / "failuser"
+      var st = start(home)
+      doAssert st.settle(st.recordsReady)
+      st.shutdown()
+      let db = recordsFileIn(home)
+      lowerSchema(db)
+      let oldBytes = readFile(db)
+      let aside = db.parentDir / "records-old-schema-0.vsdb"
+      fault(aside, fkFail)
+      var bad = start(home)
+      doAssert bad.settle(bad.timesSaid("not used") >= 1 and
+        bad.timesSaid("Input/output error") >= 1), bad.saidText
+      doAssert not bad.recordsReady, "a failed set-aside opened the old database"
+      doAssert readFile(db) == oldBytes, "a failed rename changed the old file"
+      doAssert not fileExists(aside), "a failed rename left a set-aside file"
       fault(aside, fkNone)
       bad.shutdown()
 

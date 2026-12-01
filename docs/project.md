@@ -14,11 +14,12 @@ With no project, that is `<config>/records/records.vsdb`. A writable project wit
 uses its own, `<config>/records/projects/<id>-<folder hash>/records.vsdb`. A project's
 records start empty. Records made with the project open in an earlier version are in the
 program's own database and are not shown in the project; they are shown with no project
-open. Edits made with no project are not brought into a new project. A writable project's
-database written by an older version is renamed beside that file (under the configuration
-folder, not in the project folder) and a new empty one starts; a newer one is left unopened;
-a read-only project renames nothing. A project with no id,
-and one open read-only, keep the user's database. Opening, closing, quitting and jobs do
+open. Edits made with no project are not brought into a new project. A database written by
+an older version, the project's or the user's, is renamed beside that file (under the
+configuration folder, not in the project folder) and a new empty one starts; a newer one is
+left unopened. A read-only project's own database is not renamed. A project with no id, and
+one open read-only, keep the user's database, and that file is set aside when it is older.
+Opening, closing, quitting and jobs do
 not write a records file in the project folder. Project > Database > Backup, when the user
 asks, writes a copy there as `records.vsdb`. A cancel before that copy is in place leaves
 the earlier one. Nothing else writes that copy. Project > Database > Import, when the user
@@ -86,12 +87,12 @@ renamed beside it as `records-old-schema-<version>.vsdb` (a free name such as
 `records-old-schema-<version>-2.vsdb` when that exists; its `-wal`, `-shm` and `-journal`
 go with it) and a new empty database starts. The log says once that it was an older
 version, where the old file is, and that records are read again as files are opened. A
-database from a newer version is not renamed and not opened. A read-only project renames
-nothing; the user is told the older database is not used in that session. A rename that
-cannot be made leaves the old file and says why it is not used. With no project, or a
-project with no id, or one open read-only, it is the user's database
-(`<config>/records/records.vsdb`). A project
-made by an earlier version may have a `files/` folder, which is not read. Opening,
+database from a newer version is not renamed and not opened. A read-only project's own
+database is not renamed; the user is told that older database is not used while the project
+is read-only. A rename that cannot be made leaves the old file and says why it is not used.
+With no project, or a project with no id, or one open read-only, it is the user's database
+(`<config>/records/records.vsdb`), renamed aside beside itself the same way when it is older.
+A project made by an earlier version may have a `files/` folder, which is not read. Opening,
 closing, quitting and jobs do not write a records file in the project folder. Project >
 Database > Backup, when the user asks, writes a copy there as `records.vsdb`. A cancel
 before that copy is in place leaves the earlier one. Nothing else writes that copy.

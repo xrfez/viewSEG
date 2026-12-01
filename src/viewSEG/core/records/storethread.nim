@@ -47,9 +47,10 @@
 ## the store's id, so a receiver drops one it no longer waits for. A database
 ## that could not be opened is `ssUnavailable` with the reason, and every request
 ## for it is answered `akUnavailable` at once, never queued behind it. Open runs on
-## this thread (it may wait up to 30 s on a busy file). A writable project's
-## database from an older schema is renamed aside before that open, and a new
-## empty one starts; a newer one is left for `db.open` to refuse. A `StoreBusy` while
+## this thread (it may wait up to 30 s on a busy file). A writable database from
+## an older schema, the user's or a project's, is renamed aside before that open,
+## and a new empty one starts; a newer one is left for `db.open` to refuse. A
+## read-only open is not renamed. A `StoreBusy` while
 ## creating a new file (two programs making it at once) is tried again a few times.
 ##
 ## **Links.** A `StoreLink` (`link`) is a copyable handle a job's closure carries to
@@ -343,12 +344,12 @@ proc freeOldName(dir: string; version: int): string =
     if not taken: return path
 
 proc retireOlder(w: var Worker; s: var Slot; mode: DatabaseMode): bool =
-  ## True when the open should go on. A writable project's database from an older
-  ## schema is renamed aside first (a new empty one then starts). A failure leaves
-  ## the file, marks the slot unavailable, and says so. Read-only and the user's
-  ## own database are not renamed here. A newer database is left for `openOnce`.
+  ## True when the open should go on. A writable database from an older schema,
+  ## the user's or a project's, is renamed aside first (a new empty one then
+  ## starts). A failure leaves the file, marks the slot unavailable, and says so.
+  ## A read-only open is not renamed. A newer database is left for `openOnce`.
   result = true
-  if s.kind != skProject or mode != dmReadWrite: return
+  if mode != dmReadWrite: return
   let looked = schemaVersion(s.path, RecordsAppId, Migrations.len, storeBusyMs)
   if looked.look == slNotOlder: return
   if looked.look == slUnread:
