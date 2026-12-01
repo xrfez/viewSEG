@@ -14,7 +14,8 @@
 ## - with the coordinate library, a map system set after the picture was opened places it
 ##   again, through a mesh.
 ##
-## Seen to fail: with the agent's picture kept (`sessionOnly` ignored by `keptUnderlays`),
+## Seen to fail: with `mapFacts` leaving `underlays` unfilled, "drawn over 1 underlay" not
+## found in the map's explain text (block map_explain_names_underlays); with the agent's picture kept (`sessionOnly` ignored by `keptUnderlays`),
 ## "an agent's picture was kept"; with an agent's opacity written to `kept`, "the project's
 ## opacity changed"; with the agent's remove allowed, "an agent removed the user's picture";
 ## with a stale answer taken, "a removed picture came back"; with the ninth accepted, "a
@@ -24,7 +25,7 @@
 ## ("the open ended without a result").
 
 import std/[atomics, json, options, os, strutils, tempfiles]
-import viewSEG/core/[coords, crsdef, inbox, jobs, underlayjobs, underlayplace]
+import viewSEG/core/[coords, crsdef, explain, inbox, jobs, underlayjobs, underlayplace]
 import viewSEG/core/state {.all.}
 import viewSEG/remote/[protocol, schema, tools]
 import utils/[tiffwrite, waiting]
@@ -104,6 +105,18 @@ proc main*() =
     doAssert st.row(a).info.width == 16 and st.row(a).entry.shown and
       st.row(a).entry.opacity == 1.0
     doAssert st.keptUnderlays.len == 1 and not st.row(a).sessionOnly
+
+  block map_explain_names_underlays:
+    let drawn = explain(pkMap, st.mapFacts("m", "m"))
+    doAssert "drawn over 1 underlay" in drawn and "a.tif, placed" in drawn and
+      "An underlay is placed where its file says" in drawn, drawn
+    st.apply Command(kind: ckUnderlay, underlayDo: uaShow, underlayFile: a,
+      underlayShown: false)
+    let hidden = explain(pkMap, st.mapFacts("m", "m"))
+    doAssert "a.tif" notin hidden and "underlay" notin hidden and "with no basemap" in hidden,
+      hidden
+    st.apply Command(kind: ckUnderlay, underlayDo: uaShow, underlayFile: a,
+      underlayShown: true)
 
   block refusals:
     st.add a

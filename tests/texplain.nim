@@ -13,7 +13,10 @@
 ## - the agents' `state` carries the same words, `explain`, for the plot
 ##   windows and the spectrum windows.
 ##
-## Seen to fail: with the vibrator's force pane named as the force from M and
+## Seen to fail: with the underlays left out of `mapText`, "drawn over 1 underlay" not found in
+## the map's text (block map_underlays); with the assumed system's sentence dropped, "A system
+## taken to be the map's" not found; with a hidden underlay still listed, the text is not
+## the same as with none; with the vibrator's force pane named as the force from M and
 ## B, "pane 1 of the vibrator signature is Vibrator signature: force from M and
 ## B, not Vibrator signature: force"; with the filters left out of
 ## `filterClause`, "the filters are not named"; with `plotJson` not adding
@@ -22,9 +25,10 @@
 ## file that draws a plot and no `explainMenu(`, "... draws a plot and no
 ## Explain".
 
-import std/[json, os, sets, strutils]
+import std/[json, options, os, sets, strutils]
 import parseSEG
-import viewSEG/core/[analysis, explain, phasepicture, state, units, vibanalysis]
+import viewSEG/core/[analysis, coordreport, crsdef, explain, phasepicture, state, underlayjobs,
+  underlayplace, underlays, underlaystate, units, vibanalysis]
 import viewSEG/remote/tools
 import ../tools/plotspage
 import utils/[fixtures, waiting]
@@ -172,6 +176,39 @@ proc main*() =
       marks: @["clipped", "noisy"], hiddenGroups: @["Preplot"]))
     doAssert "Coordinates are in ftUS" in map and "ruler read in m" in map and
       "Marked now: clipped, noisy" in map and "Hidden: Preplot" in map, map
+    block map_underlays:
+      proc drawn(file: string; shown, assumed: bool; ops: seq[string]): UnderlayRow =
+        result = UnderlayRow(id: 1, entry: initUnderlayEntry("maps" / file, "/job/maps" / file),
+          status: usShown)
+        result.entry.shown = shown
+        result.info = UnderlayInfo(name: file, ok: true)
+        result.placement = Placement(kind: pkDirect, report: CoordReport(
+          source: CrsLabel(id: "EPSG:32614", name: "WGS 84 / UTM zone 14N"),
+          assumed: assumed, sameSystem: assumed or ops.len == 0, operations: ops,
+          worstAccuracy: some(2.0)))
+      let none = explain(pkMap, ExplainFacts(live: true, coordinates: "m"))
+      doAssert "with no basemap" in none and "underlay" notin none, none
+      var tags = drawn("ortho.tif", true, false, @["Helmert"])
+      var facts = ExplainFacts(live: true, coordinates: "m")
+      if tags.isDrawn: facts.underlays.add tags.underlayWords
+      let one = explain(pkMap, facts)
+      doAssert "drawn over 1 underlay" in one and "no basemap" notin one and
+        "ortho.tif, placed by its GeoTIFF tags in WGS 84 / UTM zone 14N (EPSG:32614), " &
+        "transformed into the project's system by Helmert, stated accuracy 2 m." in one and
+        "An underlay is placed where its file says; viewSEG does not check that it is " &
+        "right." in one and "taken to be the map's" notin one, one
+      let guess = drawn("plain.tif", true, true, @[])
+      doAssert guess.underlayWords == "plain.tif, placed taking it to be in the map's " &
+        "system (the file states none).", guess.underlayWords
+      facts.underlays.add guess.underlayWords
+      facts.underlayAssumed = true
+      let two = explain(pkMap, facts)
+      doAssert "drawn over 2 underlays" in two and "A system taken to be the map's (no " &
+        "system in the file) may be wrong." in two, two
+      # a hidden underlay is not drawn: nothing is added
+      tags.entry.shown = false
+      doAssert not tags.isDrawn
+      doAssert explain(pkMap, ExplainFacts(live: true, coordinates: "m")) == none
     doAssert "\"Receiver point\"" in explain(pkHeaderGraph, ExplainFacts(live: true,
       column: "Receiver point", scope: "the record shown"))
     # a sweep, a stored reference, a pair of traces

@@ -19,9 +19,10 @@
 ## shows; the guard test walks the enums so that a new plot or a new view
 ## cannot be added without its words.
 
-import std/[math, strutils]
-import analysis, compare, gainlabel, mapkinds, orientation, panels, phasepicture, processing,
-  readout, references, settings, spectra, state, units
+import std/[math, os, options, strutils]
+import analysis, compare, coordreport, gainlabel, mapkinds, orientation, panels, phasepicture,
+    processing,
+  readout, references, settings, spectra, state, underlays, underlaystate, units
 
 export phasepicture
 
@@ -118,6 +119,10 @@ type
     coordinates*, lengths*: string
     marks*: seq[string]
     hiddenGroups*: seq[string]
+    underlays*: seq[string]
+      ## the map's underlays that are drawn, one sentence each (`underlayWords`); none: no
+      ## underlay is drawn
+    underlayAssumed*: bool ## a drawn underlay states no system and none was chosen
     subject*: string ## a sweep, a pilot, a reference, a pair of traces
     options*: string ## what is set on it, in words
     note*: string
@@ -562,20 +567,26 @@ func headerGraphText(f: ExplainFacts): string =
 func mapText(f: ExplainFacts): string =
   let hidden = if f.hiddenGroups.len > 0: "Hidden: " & f.hiddenGroups.join(", ") & "." else: ""
   join4(part("Shows", "Sources and receivers at their survey coordinates, north up, at equal " &
-      "scale, with no basemap" & (if f.coordinates.len > 0: ". Coordinates are in " &
+      "scale, " & (if f.underlays.len == 0: "with no basemap" else: "drawn over " &
+      $f.underlays.len & (if f.underlays.len == 1: " underlay" else: " underlays")) &
+      (if f.coordinates.len > 0: ". Coordinates are in " &
       f.coordinates else: "") & ". Discs are the surveyed positions (Preplot), rings the " &
       "positions the seismic files carry (Recorded)."),
     part("Computed from", "The survey files you loaded and the open files' own positions.",
       "The record on show is marked on top, its source larger and outlined.",
       (if f.lengths.len > 0: "The scale bar and the ruler read in " & f.lengths & "." else: ""),
-      hidden,
+      hidden, f.underlays.join(" "),
       (if f.marks.len > 0: "Marked now: " & f.marks.join(", ") & "." else:
         "No QC filter is marking stations.")),
     part("Reading it", "Receivers should lie in regular lines and sources between or beside " &
       "them. A station off its line, a gap in a line, or two stations on one place suggests a " &
       "positioning problem in the files."),
     part("Careful", "Positions come from headers or files and are taken as given, with no " &
-      "check against the real world. Points merge when zoomed out."))
+      "check against the real world. Points merge when zoomed out.",
+      (if f.underlays.len > 0: "An underlay is placed where its file says; viewSEG does not " &
+        "check that it is right." else: ""),
+      (if f.underlayAssumed: "A system taken to be the map's (no system in the file) may " &
+        "be wrong." else: "")))
 
 func generateSignalText(f: ExplainFacts): string =
   join4(part("Shows", "Amplitude up, against time in ms across: the sample values of the " &
@@ -843,6 +854,19 @@ func seismicFacts*(st: AppState; k: int): ExplainFacts =
   result.allReversed = l.reversed
   if l.processing.hasFilters and not l.processing.raw: result.filters = describe(l.processing)
 
+func underlayWords*(r: UnderlayRow): string =
+  ## One sentence of the map's "Computed from" for a drawn underlay: its file, how it was
+  ## placed and, when it was transformed, by which operation (the words of the Layers row).
+  let f = if r.info.name.len > 0: r.info.name else: extractFilename(r.entry.path)
+  let rep = r.placement.report
+  result = f & ", placed " & (
+    if r.entry.crs.isSome: "in " & rep.sourceText(f) & ", a system chosen for it"
+    elif rep.assumed: "taking it to be in the map's system (the file states none)"
+    else: "by its GeoTIFF tags in " & rep.sourceText(f))
+  if not rep.sameSystem and not rep.assumed and rep.operations.len > 0:
+    result.add ", transformed into the project's system by " & rep.operationWords
+  result.add "."
+
 func mapFacts*(st: AppState; coordinates, lengths: string): ExplainFacts =
   ## The map's settings: the units of its coordinates and of its scale bar come
   ## from the caller (`view/maplayers`).
@@ -852,6 +876,10 @@ func mapFacts*(st: AppState; coordinates, lengths: string): ExplainFacts =
     if f in st.settings.map.filters: result.marks.add $f
   for g in MapGroup:
     if g in st.settings.map.hiddenGroups: result.hiddenGroups.add $g
+  for r in st.underlays:
+    if r.isDrawn:
+      result.underlays.add r.underlayWords
+      if r.placement.report.assumed and r.entry.crs.isNone: result.underlayAssumed = true
 
 func graphFacts*(column, scope: string): ExplainFacts =
   ## The header graph's settings: the column graphed and the rows' scope.

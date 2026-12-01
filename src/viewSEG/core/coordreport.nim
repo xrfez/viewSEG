@@ -97,7 +97,8 @@ func labelText(l: CrsLabel; fileName: string; fromHeader = false): string =
   else:
     "custom"
 
-func sourceText(r: CoordReport; fileName: string): string =
+func sourceText*(r: CoordReport; fileName: string): string =
+  ## The source system as people read it: "name (EPSG:code)", or "custom ...".
   labelText(r.source, fileName, r.sourceFromHeader)
 
 func targetText(r: CoordReport; fileName: string): string =
@@ -131,14 +132,18 @@ func accuracyPhrase(r: CoordReport; several: bool): string =
   else:
     result.add "unknown"
 
+func operationWords*(r: CoordReport): string =
+  ## "<operation>, stated accuracy 2 m", or with several operations "3 operations (a; b;
+  ## c), worst stated accuracy 16 m": how a transform was made. "" when none was run.
+  if r.operations.len == 1:
+    result = r.operations[0] & ", " & accuracyPhrase(r, false)
+  elif r.operations.len > 1:
+    result = $r.operations.len & " operations (" & r.operations.join("; ") & "), " &
+      accuracyPhrase(r, true)
+
 func transformedText(r: CoordReport; fileName: string): string =
   result = fileName & ": coordinates transformed from " & sourceText(r, fileName) &
-    " to " & targetText(r, fileName) & ", by "
-  if r.operations.len == 1:
-    result.add r.operations[0] & ", " & accuracyPhrase(r, false)
-  else:
-    result.add $r.operations.len & " operations (" & r.operations.join("; ") & "), " &
-      accuracyPhrase(r, true)
+    " to " & targetText(r, fileName) & ", by " & operationWords(r)
   result.add ": " & countText(r.points) & (if r.points == 1: " point." else: " points.")
 
 func countsText(r: CoordReport; fileName: string; mapLoad = false): string =
