@@ -8,6 +8,8 @@
 ##   shift: positive when the recorded trace comes after the stored one starts. A peak
 ##   that is not clear, or that lies at an end of the lags, gives no shift (the two are
 ##   taken to start together). It looks no further than `MaxAlignShiftMs` either way.
+##   `found` is that peak. Callers shift only when `delayMeasured` says so: a peak inside
+##   the search at least `NoClearMatch`. A ratio-clear sidelobe is `found` and is not a delay.
 ## - Without a recorded reference there is nothing to align to: `startedAt` places the
 ##   stored window at its own `timeStart` (`placedWhole`), which the archive keeps.
 ##   A recorded one is placed by `placedSinc`.
@@ -32,6 +34,19 @@ type
     match*: float64   ## the envelope's peak, 1 for identical shapes; NaN: none
     words*: string    ## "stored reference aligned to the recorded reference: +115 ms"
 
+func searchRangeMs*(dtMs: float64; n: int): float64 =
+  ## The lead-in or lag looked through, either way, for traces of `n` samples at `dtMs`.
+  ## No further than `MaxAlignShiftMs`. A trace too short to have a lag, or a sample
+  ## interval that is not a length, is that full search.
+  if not (dtMs > 0 and dtMs < Inf) or n < 2: return MaxAlignShiftMs
+  clamp(MaxAlignShiftMs, dtMs, float64(n - 1) * dtMs)
+
+func delayMeasured*(al: Alignment): bool =
+  ## Whether `al` is a delay, not only a peak. `found` is a ratio-clear sidelobe as well
+  ## as a real lead-in: a delay is a peak inside the search (`not pastRange`) of at least
+  ## `NoClearMatch`. A match that is not a number is not one.
+  al.found and not al.pastRange and al.match >= NoClearMatch
+
 func shiftWords*(shiftMs: float64): string =
   ## "+115 ms", "-17 ms", "0 ms": the shift to a whole millisecond (the signs shown).
   let w = int64(round(shiftMs))
@@ -49,7 +64,7 @@ proc alignStored*(recorded, stored: openArray[float32];
   if recorded.len < 8 or stored.len < 8 or not (dtMs > 0 and dtMs < Inf):
     return
   try:
-    let lag = clamp(MaxAlignShiftMs, dtMs, float64(n - 1) * dtMs)
+    let lag = searchRangeMs(dtMs, n)
     let cp = initCrossCorrelationPlan(float32, lag, dtMs, n)
     var ws = initWorkspace()
     ws.reserve(cp.workspaceSize)

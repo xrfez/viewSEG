@@ -539,12 +539,7 @@ proc overlapDiff(plan, pilot: openArray[float32]; dt: float64):
   result.reversed = pic.table.polarity == "reversed" and pic.table.peak <= -0.99
   result.phase = phaseMeanOf(pic.phase.ys)
 
-func searchMs(dt: float64; n: int): float64 =
-  ## The lead-in or lag `alignStored` looks through, either way, for traces of `n` samples.
-  if not (dt > 0 and dt < Inf) or n < 2: return MaxAlignShiftMs
-  clamp(MaxAlignShiftMs, dt, float64(n - 1) * dt)
-
-func noClearMatchWords(rangeMs: float64): string =
+func noClearMatchWords*(rangeMs: float64): string =
   ## A delay is said only when it was measured. A match under `NoClearMatch`, or a peak at
   ## an end of the lags, is not one: the row names neither a sidelobe nor a guessed delay.
   "there is no clear match between the recorded reference and the project's reference " &
@@ -564,9 +559,8 @@ proc linedByDelay(plan, pilot: openArray[float32]; dt, limit, delayLimit: float6
     none.delayFails = true
     return none
   let al = alignStored(pilot, plan, dt)
-  let measured = al.found and not al.pastRange and al.match >= NoClearMatch
-  if not measured:
-    var none = missed(noClearMatchWords(searchMs(dt, max(plan.len, pilot.len))),
+  if not delayMeasured(al):
+    var none = missed(noClearMatchWords(searchRangeMs(dt, max(plan.len, pilot.len))),
       "–", "–", NaN, NaN)
     none.delayFails = true
     return none
@@ -1045,9 +1039,10 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
     result.hundredWords = sig.hundredWords
   if sig.given and not typedHundred and not hundredFromFile and result.hundredProblem.len == 0:
     result.hundredHint = sig.hundredHint
-  result.qc = judge(stats.summary, p.qcWindowMs, p.qc, hundredFor, p.targetPct,
-    (if both: (if judged == vsWeightedSum: "GF from M and B" else: "GF as recorded")
-      else: ""))
+  let judgedOn = if both:
+      (if judged == vsWeightedSum: "GF from M and B" else: "GF as recorded")
+    else: ""
+  result.qc = judge(stats.summary, p.qcWindowMs, p.qc, hundredFor, p.targetPct, judgedOn)
   result.judged = $judged
   let stepMs = if xs.len > 1: xs[1] - xs[0] else: TrackParams().stepMs
   let e0 = u.reference.extent
@@ -1142,6 +1137,12 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
           words & "; " & result.qc.lengthWords
         else: words
   result.qc.ownPilot = not (plan.stored or withRecorded)
+  # a sidelobe is not a delay: the reference was not shifted, so force and phase against
+  # it were not judged. Distortion stays. The plan's fail is the missing lineup.
+  if result.qc.plan.delayFails and result.qc.plan.shiftMs.isNaN:
+    phaseFails = false
+    result.qc.plan.opposite = false
+    result.qc.notLinedUp(judgedOn)
   result.qc.withBasis()
   if sig.given and sig.ctl.valid and sig.ctl.forceAvgPct >= 0:
     result.controllerAvgForcePct = float64(sig.ctl.forceAvgPct)

@@ -246,6 +246,8 @@ func rowOf(l: QcLimit; measured, bound, atMs: float64; why: string): QcRow =
 func percent(x, hundred: float64): float64 {.inline.} =
   if hundred.isNaN or not (hundred > 0): NaN else: 100 * x / hundred
 
+func finishLine(q: var QcReport; on: string)
+
 func judge*(s: WindowSummary; windowMs: float64; limits: QcLimits;
     hundredPct: float64; targetPct = 100.0; on = ""): QcReport =
   ## The report of the window statistics `s` (of windows of `windowMs`) against
@@ -285,36 +287,61 @@ func judge*(s: WindowSummary; windowMs: float64; limits: QcLimits;
     rowOf(qlPeakForce, st.peakForcePct, limits.peakForcePct, st.peakForceAtMs, noScale)]
   result.rows[ord(qlAvgForce)].ofHundred = percent(s.meanForce, hundred)
   result.rows[ord(qlAvgForce)].target = target
+  result.finishLine(on)
+
+func finishLine(q: var QcReport; on: string) =
+  ## The ground-force line from the rows as they stand. `on` names the signal judged
+  ## when there is a choice; "" names none. A row marked not judged after `judge` is
+  ## left out of the count, so a later withholding rebuilds the line.
   let onWords = if on.len > 0: " on " & on else: ""
+  let noScale = q.forceNote
   var failed, passed = 0
   var worst = 0.0
-  for i, r in result.rows:
+  q.worst = -1
+  for i, r in q.rows:
     case r.status
     of qsFail:
       inc failed
-      if result.worst < 0 or r.excess > worst: (result.worst, worst) = (i, r.excess)
+      if q.worst < 0 or r.excess > worst: (q.worst, worst) = (i, r.excess)
     of qsPass: inc passed
     of qsNotJudged: discard
-  if s.windows == 0:
-    result.line = "NOT JUDGED: no window of the sweep's flat part has a measurement"
+  if q.stats.windows == 0:
+    q.line = "NOT JUDGED: no window of the sweep's flat part has a measurement"
   elif failed > 0:
-    result.verdict = qvFail
-    let w = result.rows[result.worst]
+    q.verdict = qvFail
+    let w = q.rows[q.worst]
     let cmp = if w.limit.isLowerBound: " < " else: " > "
     let at = w.atText
-    result.line = "✗ FAIL" & onWords & ": " & $w.limit & " " & w.measuredText & cmp &
+    q.line = "✗ FAIL" & onWords & ": " & $w.limit & " " & w.measuredText & cmp &
       plain(w.bound) & w.limit.unitOf & (if at.len > 0: " " & at else: "") &
       (if failed > 1: " (and " & $(failed - 1) & " more)" else: "")
   elif passed > 0:
-    result.verdict = qvPass
-    result.line = "✓ PASS" & onWords & ": " & $passed & " of " & $result.rows.len &
+    q.verdict = qvPass
+    q.line = "✓ PASS" & onWords & ": " & $passed & " of " & $q.rows.len &
         " limits met" &
-      (if passed < result.rows.len: " (" & $(result.rows.len - passed) &
+      (if passed < q.rows.len: " (" & $(q.rows.len - passed) &
           " not judged" &
-       (if noScale.len > 0 and hundred.isNaN: ": " & noScale else: "") & ")" else: "")
+       (if noScale.len > 0 and q.hundredPct.isNaN: ": " & noScale else: "") & ")" else: "")
   else:
-    result.line = "NOT JUDGED: no limit could be judged" &
+    q.verdict = qvNotJudged
+    q.line = "NOT JUDGED: no limit could be judged" &
       (if noScale.len > 0: " (" & noScale & ")" else: "")
+
+const NotLinedUp* = "not judged: the recorded reference could not be lined up with " &
+  "the project's reference"
+
+func notLinedUp*(q: var QcReport; on = "") =
+  ## Force and phase were not judged: the recorded reference could not be lined up
+  ## with the project's reference. Distortion stays judged. The plan's verdict is left
+  ## as the comparison set it. The ground-force line is rebuilt before `withBasis`.
+  for i in [ord(qlAvgPhase), ord(qlPeakPhase), ord(qlAvgForce), ord(qlPeakForce)]:
+    if i < q.rows.len:
+      q.rows[i].status = qsNotJudged
+      q.rows[i].why = NotLinedUp
+  for i in 0 ..< min(q.plan.rows.len, 2):
+    q.plan.rows[i].status = qsNotJudged
+    q.plan.rows[i].why = NotLinedUp
+  q.finishLine(on)
 
 const
   OwnPilotWords* = "judged against the file's own pilot: this shows the vibrator followed " &

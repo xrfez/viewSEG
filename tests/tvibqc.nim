@@ -32,11 +32,14 @@
 ## Peak values read a little higher or lower with processSEG 0.8.0's 16-tap peak
 ## interpolator; the tolerances below (1 %) are its error, not the old 8-tap one.
 
-import std/[math, random, strutils]
-import viewSEG/core/[analysis, vibalign, vibanalysis, vibjudge]
+import std/[math, os, random, strutils]
+import viewSEG/core/[analysis, jobs, plotoptions, project, sweepinfo, threads, vibalign,
+  vibanalysis, vibfolderjobs, vibfolderqc, vibjudge, vibprofile]
+import viewSEG/core/signatures except QcLimit
 import processSEG/core/shift
 import processSEG/vibroseis/vibqc
-import utils/vibsynth
+import parseSSDAT/types
+import utils/[sigfiles, vibsynth, waiting]
 
 const
   Hundred = 1000.0 ## the 100 % force, in the traces' own unit
@@ -719,12 +722,13 @@ proc againstPlan(file: SynthSweep; stored: seq[float32]; p = AnalysisParams();
   ## reference), that pilot judged against them.
   let recorded = if pilot.len > 0: pilot else: file.referenceOf.sweepRow
   let al = alignStored(recorded, stored, file.dtMs)
-  let placed = if al.found: placedSinc(stored, al.shiftMs, file.dtMs) else: stored
+  let lined = delayMeasured(al)
+  let placed = if lined: placedSinc(stored, al.shiftMs, file.dtMs) else: stored
   var q = p
   if q.forceHundredPct.isNaN: q.forceHundredPct = Hundred
   result = vibratorOf(@[recorded, file.sweepRow, placed], @["R", "GF", "stored"],
     [vsReference: 2, vsGroundForce: 1, vsMass: -1, vsBaseplate: -1], file.dtMs, q, 0, 80.0,
-    plan = PlanAsk(stored: true, shiftMs: (if al.found: al.shiftMs else: NaN),
+    plan = PlanAsk(stored: true, shiftMs: (if lined: al.shiftMs else: NaN),
       storedRow: stored))
   doAssert result.problem == "", result.problem
 
@@ -1413,9 +1417,133 @@ proc theDelayIsSaid() =
       r.qc.line, r.qc.line
     doAssert "is not the project's reference sweep" notin r.qc.line, r.qc.line
 
+const NotLinedUp = "not judged: the recorded reference could not be lined up with " &
+  "the project's reference"
+
+proc phaseOrForce(row: QcRow): bool =
+  row.limit in {qlAvgPhase, qlPeakPhase, qlAvgForce, qlPeakForce}
+
+proc unmeasuredLead(line: string) =
+  doAssert line.startsWith("✗ FAIL: there is no clear match"), line
+  doAssert "average phase" notin line and "peak phase" notin line, line
+  doAssert "average force" notin line and "peak force" notin line, line
+  doAssert "1995" notin line and "aligned" notin line, line
+
+proc countsOf(ys: seq[float32]): seq[int32] =
+  result = newSeq[int32](ys.len)
+  for i, y in ys: result[i] = int32(round(y))
+
+proc listedDat(path: string): FolderListed =
+  var head: seq[byte] = @[]
+  let size = readHead(path, head)
+  FolderListed(path: path, info: readSweepInfo(path, signatureKindOf(head), size))
+
+proc folderRow(path: string; reference: string): FolderRow =
+  let files = @[listedDat(path)]
+  let ask = VibQcAsk(options: VibratorOptions(forceHundredPct: 1000, qcWindowMs: 500,
+    targetPct: 100), forceHundredUnit: "counts", topHz: 80)
+  let jobs = initJobs()
+  let sink = FolderQcSink()
+  let id = jobs.submit(folderQcSpec(files), folderQcWork(ask, VibJobWeights(), files, sink,
+    reference = FolderReference(path: reference, name: "plan", exactTopHz: 80)))
+  doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
+  doAssert jobs.info(id).get.state == jsDone, jobs.info(id).get.error
+  doAssert sink.result.rows.len == 1, $sink.result.rows.len
+  sink.result.rows[0]
+
+proc theDelayGatesTheJudgment() =
+  ## A lead-in past the search is not a measured delay. The reference is not shifted,
+  ## force and phase are not judged, and the verdict leads with the no-clear-match
+  ## reason. 1990 ms, inside the search, still lines up and judges.
+  ## Seen to fail: shifting on alignStored.found alone judged 2100, 2600 and 3000 ms
+  ## on a sidelobe (phase and force numbers, "aligned ... +1995 ms") in the window
+  ## and in the folder.
+  let stored = planSweep().referenceOf.sweepRow
+  for ms in [2100.0, 2600.0, 3000.0]:
+    let r = againstPlan(planSweep(delayMs = ms), stored)
+    unmeasuredLead(r.qc.line)
+    doAssert "no clear match" in r.qc.plan.sweep, $ms & " " & r.qc.plan.sweep
+    for row in r.qc.rows:
+      if row.phaseOrForce:
+        doAssert row.status == qsNotJudged and row.why == NotLinedUp,
+          $ms & " " & $row.limit & " " & $row.status & " " & row.why
+    for row in r.qc.plan.rows:
+      doAssert row.status == qsNotJudged and row.why == NotLinedUp,
+        $ms & " " & row.why
+  block still_lines_up_at_1990:
+    let r = againstPlan(planSweep(delayMs = 1990), stored)
+    doAssert "no clear match" notin r.qc.line, r.qc.line
+    doAssert "1990 ms later" in r.qc.line, r.qc.line
+    for row in r.qc.rows:
+      if row.phaseOrForce:
+        doAssert row.status == qsPass, $row.limit & " " & $row.status & " " & row.why
+        doAssert row.why != NotLinedUp, row.why
+  block the_folder_says_the_same:
+    let dir = getTempDir() / "viewseg-delay-gate"
+    createDir(dir)
+    defer:
+      if dirExists(dir):
+        for kind, path in walkDir(dir):
+          if kind != pcDir: removeFile(path)
+        removeDir(dir)
+    let refPath = dir / "plan.sgy"
+    writeVibSegy(refPath, [stored], 1.0, [21'i16])
+    proc datAt(ms: float64): string =
+      let gf = planSweep(delayMs = ms).sweepRow
+      var pilot = planSweep(delayMs = ms)
+      pilot.amp = 1000
+      pilot.phaseDeg = 0
+      pilot.h2 = 0
+      var half, rest = newSeq[int32](gf.len)
+      let recorded = countsOf(pilot.sweepRow)
+      for i, y in gf:
+        let c = int32(round(y))
+        half[i] = c div 2
+        rest[i] = c - half[i]
+      var data: array[DatChannel, seq[int32]]
+      data[dcReference] = recorded
+      data[dcMass] = half
+      data[dcBaseplate] = rest
+      datFile(dir, $int(ms) & ".dat", SynthDat(samples: gf.len, data: data))
+    for ms in [2100.0, 2600.0, 3000.0]:
+      let row = folderRow(datAt(ms), refPath)
+      doAssert row.outcome == foJudged, $ms & " " & row.problem
+      unmeasuredLead(row.sentence)
+      for m in row.measures:
+        if m.limit in {qlAvgPhase, qlPeakPhase, qlAvgForce, qlPeakForce}:
+          doAssert m.status == qsNotJudged and m.why == NotLinedUp,
+            $ms & " " & $m.limit & " " & m.why
+      for m in row.plan:
+        doAssert m.status == qsNotJudged and m.why == NotLinedUp, $ms & " " & m.why
+      doAssert row.forceWhy.len == 0, $ms & " " & row.forceWhy
+      doAssert "1995" notin row.warnings.join(" ") and "aligned" notin row.warnings.join(" "),
+        $ms & " " & $row.warnings
+    block folder_1990_still_judges:
+      let row = folderRow(datAt(1990), refPath)
+      doAssert row.outcome == foJudged, row.problem
+      doAssert "no clear match" notin row.sentence, row.sentence
+      doAssert "1990 ms later" in row.sentence, row.sentence
+      for m in row.measures:
+        if m.limit in {qlAvgPhase, qlPeakPhase, qlAvgForce, qlPeakForce}:
+          doAssert m.status == qsPass, $m.limit & " " & $m.status & " " & m.why
+  block the_same_sweep_box_keeps_the_previous_value:
+    let root = currentSourcePath().parentDir.parentDir
+    let tip = readFile(root / "src" / "viewSEG" / "ui" / "imgui" / "plotwindows.nim")
+    doAssert "Empty keeps the previous value" in tip
+    doAssert "Empty keeps the default, 1 %" notin tip
+    let doc = readFile(root / "docs" / "user" / "signature-files.md")
+    doAssert "default, 1 %, stays" notin doc
+    doAssert "previous value stays" in doc
+    doAssert "force and phase are not judged" in doc
+    let page = readFile(root / "docs" / "agent-control.md")
+    doAssert "`sweepDelaySamples`" in page
+    doAssert "`delayFails`" in page and "`delay`" in page
+    doAssert "no clear match" in page
+
 proc main*() =
   pilotMatchIsExact()
   theDelayIsSaid()
+  theDelayGatesTheJudgment()
   againstThePlan()
   anotherSweepFailsWhateverItsPhase()
   aPassNeedsHalfTheSweep()

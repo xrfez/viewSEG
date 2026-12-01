@@ -348,7 +348,7 @@ func forceWhyNot(facts: SignatureFacts; ask: VibQcAsk; params: AnalysisParams;
   var notJudged = false
   for m in measures:
     if m.limit in {qlAvgForce, qlPeakForce} and m.status == qsNotJudged and
-        not m.bound.isNaN:
+        not m.bound.isNaN and m.why != NotLinedUp:
       notJudged = true
   if not notJudged: return
   result = "the force limits are not judged: "
@@ -460,8 +460,12 @@ proc judgeFile(ctx: ItemContext; item: FolderListed; pairPath: string; pairInfo:
     var stored = held.samples
     if roles.reference >= 0 and roles.reference < rows.len:
       let al = alignStored(rows[roles.reference], held.samples, dtMs)
-      aligned = al.words
-      if al.found: (stored, shiftMs) = (placedSinc(held.samples, al.shiftMs, dtMs), al.shiftMs)
+      if delayMeasured(al):
+        aligned = al.words
+        (stored, shiftMs) = (placedSinc(held.samples, al.shiftMs, dtMs), al.shiftMs)
+      else:
+        aligned = noClearMatchWords(searchRangeMs(dtMs,
+          max(rows[roles.reference].len, held.samples.len)))
       recorded = roles.reference
     else:
       stored = startedAt(held.samples, held.startMs, dtMs)

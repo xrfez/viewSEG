@@ -1004,9 +1004,12 @@ proc plotJson(w: AnalysisWindow; fe: Frontend; units: UnitSystem; limit: int): J
         "why": row.why}
     # the recorded pilot against the project's reference (the plan), and what the verdict
     # was judged against
+    let delay = if not q.plan.compared: newJNull()
+      elif q.plan.delayFails and q.plan.shiftMs.isNaN: %"no clear match"
+      else: toJson(q.plan.shiftMs)
     result["plan"] = %*{"compared": q.plan.compared, "verdict": $q.plan.verdict,
       "limits": planRows, "shiftMs": toJson(q.plan.shiftMs), "sameSweep": q.plan.sameSweep,
-      "sweepFails": q.plan.sweepFails,
+      "sweepFails": q.plan.sweepFails, "delayFails": q.plan.delayFails, "delay": delay,
       "sweep": q.plan.sweep, "sweepMeasured": toJson(q.plan.sweepMeasured),
       "sweepBound": toJson(q.plan.sweepBound),
       "sweepMeasuredText": q.plan.sweepAs.pilot, "sweepBoundText": q.plan.sweepAs.plan,

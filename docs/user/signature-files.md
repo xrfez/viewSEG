@@ -287,22 +287,25 @@ share one value (same unit, same curve).
   length. A listen time stored with the reference is part of that length, so a pilot that ends
   before it fails. They must also be nearly the same signal: amplitudes are matched first, so a
   louder or quieter pilot of the same sweep passes, and the RMS of what remains is at most 1 %
-  of the signal (Same sweep ≤, in the limits; you can change it; a value not above zero is
-  refused and the default, 1 %, stays). A taper of another length, a phase that is not the
+  of the signal (Same sweep ≤, in the limits; you can change it; empty keeps the previous
+  value, and a value not above zero is refused and the previous value stays). A taper of
+  another length, a phase that is not the
   plan's, or an end frequency 1 Hz off is over that, and the limits table shows the measured
   difference against the limit. Before that difference, the recorded reference is lined up
   with the project's reference by the delay the program measures, fractions of a sample
   included, and the row says that delay only when it was measured and is not zero. A match
-  that is not clear, or a peak at the edge of the search, is not a measured delay: the row
-  says there is no clear match within the search range (and gives that range) and fails for
-  that reason. The delay fails only above its own limit (Delay ≤, in samples, beside Same
+  that is not clear, or a peak at the edge of the search, is not a measured delay: the
+  reference is not shifted, force and phase are not judged, and the row says there is no
+  clear match within the search range (and gives that range) and fails for that reason.
+  The delay fails only above its own limit (Delay ≤, in samples, beside Same
   sweep ≤; the default is 0.5; a value not above zero, or empty, is refused and the previous
   value stays). Samples shifted in at an end are left out of the comparison, and the row says
   how many. Opposite polarity is named and fails, and the row still says the measured delay;
   nothing is reversed to make them match. Rounding to the file's sample format does not.
-  A pilot that is not the plan fails the file, the verdict
-  opening with "the recorded pilot is not the project's reference sweep" and naming how the two
-  differ; the limits table has a failed row for it ("recorded pilot to the plan: the same
+  A pilot that is not the plan fails the file. When the delay was not measured the verdict
+  opens with the no-clear-match reason; otherwise it opens with "the recorded pilot is not
+  the project's reference sweep" and names how the two differ. The limits table has a failed
+  row for it ("recorded pilot to the plan: the same
   sweep"). Traces that stop while the sweep still runs pass on the part recorded (below) only
   when the pilot itself is the plan. A recorded
   pilot that is the plan's sweep with its sign reversed (average phase

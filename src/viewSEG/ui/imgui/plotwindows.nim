@@ -977,7 +977,8 @@ proc drawVibratorSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow
           sensible(typed) & "."
     tip("The recorded pilot against the stored reference: amplitudes matched, then the RMS " &
       "of what remains, % of the signal. A taper, a phase or an end frequency that is not " &
-      "the plan's is over 1. Empty keeps the default, 1 %; a value not above zero is refused.")
+      "the plan's is over 1. Empty keeps the previous value; a value not above zero is " &
+      "refused and the previous value stays.")
     igSameLine(0, -1)
     igTextUnformatted("%", nil)
     igAlignTextToFramePadding()
