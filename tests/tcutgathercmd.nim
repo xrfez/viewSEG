@@ -6,7 +6,9 @@
 ## Seen to fail: with the command doing nothing, "the cut wrote no file". With
 ## the refusal not naming what is missing, "the refusal does not say what is
 ## missing". With the result's sentences not logged, "the result is not in the
-## log". With the outcome line not kept, "the outcome line was not kept".
+## log". With the outcome line not kept, "the outcome line was not kept". With a
+## wide-gap file read as continuous, the command wrote it ("the cut wrote no file"
+## was the passing line, and the file existed).
 
 import std/[os, sequtils, sets, strutils]
 import parseSEG
@@ -195,6 +197,27 @@ proc main*() =
       doAssert st.cutOutcome.startsWith("The slice failed: " & words), st.cutOutcome
       doAssert not fileExists(dest) and st.cutWritten.len == 0
       discard st.shutdown()
+
+  block a_wide_gap_receiver_gather_is_refused:
+    # one receiver, a 4 s trace every 8 s: on the step, no trace follows the one before
+    let wide = dir / "in" / "wide.sgd"
+    makeGather(wide, [(0, 0), (0, 4000), (0, 8000)])
+    var st = start(dir)
+    st.apply Command(kind: ckShowFile, panel: MainPanel, path: wide)
+    doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut),
+      "the file was not shown"
+    st.apply Command(kind: ckImportShotLog, logPath: logPath, logMap: map, logMapped: true)
+    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
+      "the log was not read"
+    let dest = dir / "out" / "wide_slice.sgd"
+    st.apply Command(kind: ckCutGather, cutLog: 0, cutOptions: opts, cutDest: dest)
+    doAssert st.settle(not st.cutRunning and st.cutOutcome.len > 0), "the cut did not end: " &
+      st.cutOutcome
+    let why = "No trace follows the one before it: every gap is two or more trace lengths, " &
+      "so this is a time-sliced receiver gather."
+    doAssert why in st.cutOutcome, st.cutOutcome
+    doAssert not fileExists(dest) and st.cutWritten.len == 0
+    discard st.shutdown()
 
   block facts_of_a_continuous_recording:
     var st = start(dir)

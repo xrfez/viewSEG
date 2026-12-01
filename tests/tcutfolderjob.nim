@@ -16,7 +16,8 @@
 ## (`r.unplaced == 1`); the name clash not looked for; the facts kept as one reference in the
 ## result (`holdsRef`); a flight let go once its job was listed cancelled, its work still
 ## running (`over` as `ended`); the kept facts copied, not shared; a start 10 µs before a
-## file's end given to that file ("shots of a.sgy 1").
+## file's end given to that file ("shots of a.sgy 1"). With a wide-gap file read as
+## continuous, the folder slice wrote it.
 
 import std/[algorithm, assertions, atomics, monotimes, os, sequtils, strutils, tables, times]
 import parseSEG
@@ -458,6 +459,34 @@ proc main*() =
     p.vendorGen = 1
     doAssert fileOf(run(jobs, p, first.known).res, "k.sgy").sliceable,
       "facts of other maps were kept"
+
+  block a_wide_gap_file_is_not_sliced:
+    # one receiver, a 2 s trace every 4 s: the folder slice refuses it in the window's words
+    let g = dir / "wide"
+    createDir(g / "in")
+    createDir(g / "out")
+    let path = g / "in" / "wide.sgd"
+    var w = openSeismicWriter(path, SegdOutputOptions(sampleIntervalUs: 2000, numSamples: 1000))
+    for i in 0 ..< 4:
+      var k = initTraceKeys()
+      k.status = tsLive
+      k.record = float64(i + 1)
+      k.channel = 1
+      k.intervalUs = 2000
+      k.t0Ms = 0
+      k.time = float64(BaseUs div 1_000_000) + float64(i * 2000) * 0.002
+      k.rcvLine = 1
+      k.rcvPoint = 7
+      w.writeTrace(k, newSeq[float32](1000))
+    discard w.close()
+    let v = logOf([1], [500_000'i64])
+    let got = run(jobs, FolderPlan(folder: g / "in", destFolder: g / "out", rows: v.rows,
+      opts: initCutOptions(1000.0), cacheDir: dir / "cache", write: true))
+    let skip = fileOf(got.res, "wide.sgd").skip
+    doAssert not fileOf(got.res, "wide.sgd").sliceable, skip
+    doAssert "No trace follows the one before it: every gap is two or more trace lengths, " &
+      "so this is a time-sliced receiver gather." in skip, skip
+    doAssert not fileExists(g / "out" / "wide_slice.sgd")
 
   block a_folder_that_cannot_be_listed_fails:
     var bad = plan

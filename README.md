@@ -51,9 +51,9 @@ the verdict says which.
 plus correlation of uncorrelated vibroseis records and slicing of continuous recordings by
 shot log. A continuous recording is one whose receiver does not change from trace to trace,
 whose traces start a whole number of steps apart, and of which at least one trace starts one
-step after the one before it; traces may overlap at the ends. A file whose every gap is two
-or more trace lengths is a time-sliced receiver gather. The same receiver is its line and
-station.
+step after the one before it, wherever in the file that trace sits; traces may overlap at the
+ends. A file whose every gap is two or more trace lengths is a time-sliced receiver gather,
+and the slice refuses it. The same receiver is its line and station.
 
 ![Spectrum and spectrogram of a trace carrying 60 Hz noise](docs/images/spectrum.png)
 

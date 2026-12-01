@@ -53,9 +53,9 @@ components of the same type and never re-sorting anything:
    sample, and every trace must cover the step: not shorter than it, and at most a tenth of
    its length longer (a little repeated data at the ends, so traces may overlap where one
     ends and the next begins). A gap of more than one step is still on the step. Continuous
-    also needs at least one trace, among the first 8 distinct starts, that starts exactly one
-    step after the one before it: touching, or overlapping a little when the step is shorter
-    than the trace. One such pair is enough. If every gap is two or more steps, it is a
+    also needs at least one trace that starts exactly one step after the one before it:
+    touching, or overlapping a little when the step is shorter than the trace. One such pair
+    is enough, wherever in the file it sits. If every gap is two or more steps, it is a
     time-sliced receiver gather, however regular the gaps: "No trace follows the one before
     it: every gap is two or more trace lengths, so this is a time-sliced receiver gather."
     If every rule holds, it is a continuous receiver gather.
@@ -78,15 +78,17 @@ a shot gather (the receiver changes from trace to trace), not a continuous recei
 Trace 11 starts 2.666 s after the one before it; the traces are 2 s long, so it is not a whole
 number of trace lengths later."
 
-The kind is asked of any file you open, so the window decides it from the first 8 distinct start
-times of each receiver, and needs one of those starts to follow the one before it by one step.
-The slice itself places every segment and checks every start: a trace off the step anywhere later
-in the file refuses the slice with the sentence above. A file of nothing but wide gaps is still
-sliced when every start is on the step.
+The kind is asked of any file you open, so the window measures the step from the first 8 distinct
+start times of each receiver. Continuous needs a trace that starts one step after the one before
+it, and that is a property of the file: the window and the slice name the same kind. The window
+may answer continuous as soon as it sees such a trace. When those starts hold no one-step follow,
+it scans on until one is found or the starts end. The slice places every segment and checks every
+start: a trace off the step anywhere later in the file refuses the slice, and a file of nothing
+but wide gaps is refused the same way, with the sentence above.
 
 If the recorder was off for a while, the next trace starts after more than one step (k greater
 than 1): the box pads with zeros, so a long silence is still a whole number of steps. When some
-trace among the first starts follows the one before it by one step, the file stays continuous,
+trace follows the one before it by one step, the file stays continuous,
 the missing times are written as zeros, and the window and Messages say
 "The recorder did not record for 67 segments (in 1 place); those times are written as zeros."
 
@@ -105,8 +107,8 @@ trace, and within a station its components by theirs. Nothing is sorted by stati
 component code.
 
 The window reads the file and refuses the other kinds in a sentence above the buttons (the
-tooltip of the dim **Slice** says the same), and the command and the job refuse them the same way
-before any file is written.
+tooltip of the dim **Slice** says the same). The command, the job and a slice of a folder refuse
+them the same way, in those words, before any file is written.
 
 ## The window
 

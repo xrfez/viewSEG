@@ -21,7 +21,8 @@
 ## records numbered 1 and 2 although their file numbers rise ("record 1.0").
 ## A count that plans every shot before it looks for a cancel finishes done
 ## when one is asked for after the first batch ("the count finished before a
-## later batch checked for a cancel").
+## later batch checked for a cancel"). With a wide-gap file read as continuous,
+## the job wrote it ("tcutgatherjob ok" and the file existed).
 
 import std/[assertions, atomics, math, monotimes, os, sequtils, strutils, times]
 import parseSEG
@@ -893,6 +894,34 @@ proc main*() =
       "the count did not finish"
     doAssert jobs.info(id).get.state == jsCancelled, "the count was not cancelled: " &
       $jobs.info(id).get.state
+
+  block a_wide_gap_receiver_gather_is_refused:
+    # one receiver, a 2 s trace every 4 s: on the step, and no trace follows the one before
+    let path = dir / "rec" / "wide.sgd"
+    var w = openSeismicWriter(path, SegdOutputOptions(sampleIntervalUs: 2000, numSamples: 1000))
+    for i in 0 ..< 4:
+      var k = initTraceKeys()
+      k.status = tsLive
+      k.record = float64(i + 1)
+      k.channel = 1
+      k.intervalUs = 2000
+      k.t0Ms = 0
+      k.time = float64(BaseUs div 1_000_000) + float64(i * 2000) * 0.002
+      k.rcvLine = 1
+      k.rcvPoint = 7
+      var samples = newSeq[float32](1000)
+      for j in 0 ..< 1000: samples[j] = float32(i * 1000 + j)
+      w.writeTrace(k, samples)
+    discard w.close()
+    var src = openSeismic(path, keys = true)
+    defer: src.close()
+    let one = shotsInTime(logOf([201], [500_000'i64]).rows)
+    let dest = outDir / "cut-wide.sgd"
+    let got = runCut(jobs, src, path, dest, one, opts)
+    let why = "No trace follows the one before it: every gap is two or more trace lengths, " &
+      "so this is a time-sliced receiver gather."
+    doAssert got.st == jsFailed and why in got.res.reason, got.res.reason & " / " & got.error
+    doAssert not fileExists(dest)
 
   echo "tcutgatherjob ok"
 

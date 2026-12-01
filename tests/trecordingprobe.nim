@@ -12,7 +12,9 @@
 ## receiver ("components: 1"); with a trace required to follow on another, the samples' shot
 ## records and "wholeShots" read rkReceiverSliced and "sliced" reads rkReceiverContinuous; with
 ## the one-step follow left out, "obn/obn_receiver.sgd" and "impulsive/receiver-gathers" read
-## rkReceiverContinuous; with coordinates within 2 units
+## rkReceiverContinuous; with the follow required only of the first starts, a wide-gap sample
+## read rkReceiverSliced from the window and rkReceiverContinuous from every start; with
+## coordinates within 2 units
 ## taken as one point, "jitter" reads one station ("stations: 1"); with continuous accepted
 ## while the receiver changes from trace to trace, "land/shots.sgd: rkReceiverContinuous",
 ## "wholeShots", "fewFollow", "thirds" and "jitter" read rkReceiverContinuous.
@@ -246,6 +248,27 @@ proc main*() =
       if w.name == "obn/obn_receiver.sgd":
         # four nodes of four components, eight shots each: one receiver per node and component
         doAssert receivers == 16, $facts
+
+  block the_window_and_every_start_name_one_kind:
+    # Every sample file: the kind from the first starts equals the kind from every start.
+    let root = currentSourcePath().parentDir.parentDir / "samples"
+    var checked = 0
+    for path in walkDirRec(root):
+      if path.splitFile.ext notin [".sgy", ".sgd"]: continue
+      var f = openSeismic(path, keys = true)
+      try:
+        let dtMs = seismicDtMs(addr f)
+        if f.len == 0 or dtMs <= 0: continue
+        let plan = planRecording(addr f, path, dtMs, VendorRegistry())
+        let window = describeRecording(plan, KindStarts)
+        let all = describeRecording(plan, AllStarts)
+        if not window.ready and not all.ready: continue
+        doAssert window.kind == all.kind, path.extractFilename & ": window " & $window.kind &
+          ", every start " & $all.kind
+        inc checked
+      finally:
+        f.close()
+    doAssert checked > 100, "too few sample files were compared: " & $checked
 
   block shot_records_on_the_step_are_a_shot_gather:
     # six shots 15 trace lengths apart, ten stations each: every boundary is on the step,

@@ -22,7 +22,8 @@
 ## omit "The traces do not follow one another in time." With the one-step follow left out of
 ## the kind, gaps of exactly two steps ("twoSteps1000", "allGaps") read rkReceiverContinuous
 ## instead of rkReceiverSliced with swWideGaps, and the refusal omitted "No trace follows the
-## one before it".
+## one before it". With the follow required only of the first starts, "lateFollow" read
+## rkReceiverSliced and "allGaps" with every start read rkReceiverContinuous.
 
 import std/[assertions, math, os, strutils]
 import parseSEG
@@ -491,23 +492,29 @@ proc main*() =
     for i in 0 ..< 12: early.add spec(0, i * 1000 + (if i == 4: 150 else: 0))
     doAssert factsOf(dir, "early", early).kind == rkReceiverSliced
 
-  block the_kind_needs_a_follow_among_the_first_starts_the_slice_does_not:
-    # the first KindStarts starts are two steps apart; later traces follow one another. The
-    # kind looks only at the first starts. The slice reads every start and still only refuses
-    # a start off the step: a file of nothing but two-step gaps stays continuous there.
-    var specs: seq[Spec]
-    for i in 0 ..< KindStarts: specs.add spec(0, i * 2000)
-    for i in 0 ..< 4: specs.add spec(0, (2 * KindStarts + i) * 1000)
-    let late = factsOf(dir, "lateFollow", specs)
-    doAssert late.kind == rkReceiverSliced and late.slicedWhy == swWideGaps, $late
-    let sliced = factsOf(dir, "lateFollow", specs, starts = AllStarts)
-    doAssert sliced.kind == rkReceiverContinuous and cutRefusal(sliced) == "", $sliced
+  block a_follow_after_seven_wide_gaps_is_continuous:
+    # Seven gaps of two steps, then one trace one step after the one before it: continuous,
+    # from the first starts and from every start. A file with no such trace is time sliced
+    # on both, and the slice refuses it in the same words as the window.
+    let why = "This file is a time-sliced receiver gather, not a continuous one. No trace " &
+      "follows the one before it: every gap is two or more trace lengths, so this is a " &
+      "time-sliced receiver gather."
+    var late: seq[Spec]
+    for i in 0 ..< KindStarts: late.add spec(0, i * 2000)
+    late.add spec(0, (KindStarts - 1) * 2000 + 1000)
+    let window = factsOf(dir, "lateFollow", late)
+    let slice = factsOf(dir, "lateFollow", late, starts = AllStarts)
+    doAssert window.kind == rkReceiverContinuous and window.slicedWhy == swNone, $window
+    doAssert slice.kind == rkReceiverContinuous and slice.slicedWhy == swNone, $slice
+    doAssert cutRefusal(window) == "" and cutRefusal(slice) == "", cutRefusal(slice)
     var gaps: seq[Spec]
     for i in 0 ..< KindStarts + 4: gaps.add spec(0, i * 2000)
     let few = factsOf(dir, "allGaps", gaps)
-    doAssert few.kind == rkReceiverSliced and few.slicedWhy == swWideGaps, $few
     let all = factsOf(dir, "allGaps", gaps, starts = AllStarts)
-    doAssert all.kind == rkReceiverContinuous and all.slicedWhy == swNone, $all
+    doAssert few.kind == rkReceiverSliced and few.slicedWhy == swWideGaps, $few
+    doAssert all.kind == rkReceiverSliced and all.slicedWhy == swWideGaps, $all
+    doAssert few.kind == all.kind
+    doAssert cutRefusal(few) == why and cutRefusal(all) == why, cutRefusal(all)
 
   block an_on_step_file_is_a_shot_gather_when_the_receiver_changes:
     # ten stations in time order, on the step, including gaps and pairs: a shot gather in
