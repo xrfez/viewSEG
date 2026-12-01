@@ -7,10 +7,10 @@
 ## This module sits below `inbox`, which carries the answers as messages, and below
 ## `storethread`, which makes them.
 
-import std/[options, os]
+import std/options
 import ../store/db
 import ../[edits, treatas]
-import ./[queries, traveldecide, travelnames]
+import ./queries
 
 type
   StoreId* = distinct int32
@@ -31,57 +31,13 @@ type
     ssUnavailable ## it could not be opened, with the reason in words
     ssClosed      ## closed on request
 
-  TravelSpec* = object
-    ## What the thread needs to open a project's records by the decision of
-    ## `traveldecide`: the working copy and the copy fetched from the project folder both
-    ## lie on local disks (in the key folder), and nothing here is opened in the project
-    ## folder itself.
-    keyFolder*: string ## the project's folder of working copies (`travelnames.localDir`);
-                         ## "" when the project has no key: its records live for the session
-    incoming*: string ## the local path the folder copy was fetched to; "" when none was
-    incomingStamp*: string ## that copy's size and modification time in the project folder,
-                             ## as text (kept as the base's stamp when the copy is used)
-    fetchError*: string ## "" or why the fetch failed: the folder copy then counts as
-                          ## unreadable, whatever `incoming` holds
-    projectId*: string ## the project's own id; "" for a project made before ids
-    folder*: string ## the project folder (canonical): for the orphan list and the words
-    name*: string ## the project's name, for the orphan list
-    writable*: bool ## this program holds the project's lock and may write it
-
-  WriteBack* = enum
-    ## What the later write-back is to do with the project, as the open decided.
-    wbNever   ## nothing is written back (read-only, or this run only)
-    wbNormal  ## written back when the records were worked on
-    wbAtOnce  ## written back now: the working copy holds work the folder does not
-    wbHeld    ## nothing until the folder copy reads again
-    wbBlocked ## nothing while the unusable file is in the project folder
-
-  TravelStatus* = object
-    ## How a project's records were opened. Everything the write-back needs to know of
-    ## the decision is here; `decided` is false for a database opened by path alone.
-    decided*: bool
-    outcome*: OpenOutcome
-    row*: int ## the decision's row (0: the open's own, not from the table)
-    severity*: Severity
-    words*: string ## what to say now, "" for nothing
-    afterWords*: string ## said only once the file in the project folder was renamed
-                          ## (`folderAside`), which this thread does not do
-    writeBack*: WriteBack
-    confirmPending*: bool ## the pending copy was written: the base is now that copy
-    expectAbsent*: bool ## the first write-back expects no file at its target
-    offerImport*: bool ## `asidePath` holds work the folder does not
-    asidePath*: string ## where the working copy was set aside, "" when it was not
-    folderAside*: string ## the name the unusable file in the project folder is to take
-                           ## ("" for none); the file itself is as it was
-
   StoreStatus* = object
     ## What the thread says about one database: a message of its own.
     store*: StoreId
     path*: string
     kind*: StoreKind
     state*: StoreState
-    why*: string          ## `ssUnavailable`: the reason, in words
-    travel*: TravelStatus ## a project opened by `openProject`
+    why*: string ## `ssUnavailable`: the reason, in words
 
   StoreChange* = object
     ## Another connection (another program, or a second window) changed contents.
@@ -148,13 +104,6 @@ type
     join*: JoinOutcome ## `wkJoin`
     why*: string ## `wkJoin`: what could not be read, when it was not done
 
-  PlaceAs* = enum
-    ## How a write-back's place ended (`rqPlaced`). A mirror of the disk thread's
-    ## outcome, so this module does not depend on the inbox.
-    paWritten ## the copy is in the project folder
-    paMoved ## the file there was not the one this computer last wrote; nothing was written
-    paFailed ## the copy could not be placed; the file there is as it was
-
   RequestKind* = enum
     rqOpen      ## open a database (interactive)
     rqClose     ## close it (interactive)
@@ -163,8 +112,6 @@ type
     rqSightings ## `sightingsOf` each of `ids` (interactive); the answer is `sightings`
     rqWrite     ## writes, committed with every other write taken in the turn (interactive)
     rqFence     ## answered when everything handed in before it is done (interactive)
-    rqSnapshot  ## hand a snapshot to the disk thread now, when one is owed (interactive)
-    rqPlaced    ## the disk thread's report of a write-back (interactive)
     rqBackup    ## `VACUUM INTO` `path` (interactive): a copy for the project folder, after queued writes
     rqInspect   ## read a fetched copy at `path` (interactive); the answer's `inspectProblem`
     rqBulkWrite ## chunks of writes, a transaction each (bulk)
@@ -175,28 +122,18 @@ type
     ## Build one with the procs below; `send` and `ask` of `storethread` give it its id.
     store*: StoreId
     kind*: RequestKind
-    path*: string               ## `rqOpen`
-    storeKind*: StoreKind       ## `rqOpen`
-    mode*: DatabaseMode         ## `rqOpen`
-    travel*: Option[TravelSpec] ## `rqOpen`: a project's records (`path` and `mode` are
-                                ## then made from it)
-    items*: seq[LookupItem]     ## `rqLookup`
-    ids*: seq[ContentId]        ## `rqContents`, `rqSightings`; `rqPlan`: the contents to spare
-    ops*: seq[WriteOp]          ## `rqWrite`
-    chunks*: seq[seq[WriteOp]]  ## `rqBulkWrite`
-    limit*, offset*: int        ## `rqPage`
-    seenBefore*: int64          ## `rqPlan`
-    writeBack*: bool            ## `rqClose`, `rqBulkWrite`: hand a snapshot over before answering
-    placeKey*: string           ## `rqPlaced`: the copy id the place was asked with
-    placeRequest*: int          ## `rqPlaced`: the place's number
-    placeAs*: PlaceAs           ## `rqPlaced`
-    placeStamp*: string         ## `rqPlaced`: the file's stamp, when known
-    placeStampKnown*: bool      ## `rqPlaced`: false when the file could not be looked at
-    placeWords*: string         ## `rqPlaced`: why a place failed, or why a stamp is unknown
-    projectId*: string          ## `rqBackup`, `rqInspect`: the project the copy must belong to
-    bareClose*: bool            ## `rqClose`: do not hand a write-back; the caller replaces the file
-    truncateWal*: bool          ## `rqClose`: checkpoint TRUNCATE before the connection goes
-    dropClose*: bool            ## `rqClose`: give up a close still held; the connection stays
+    path*: string              ## `rqOpen`
+    storeKind*: StoreKind      ## `rqOpen`
+    mode*: DatabaseMode        ## `rqOpen`
+    items*: seq[LookupItem]    ## `rqLookup`
+    ids*: seq[ContentId]       ## `rqContents`, `rqSightings`; `rqPlan`: the contents to spare
+    ops*: seq[WriteOp]         ## `rqWrite`
+    chunks*: seq[seq[WriteOp]] ## `rqBulkWrite`
+    limit*, offset*: int       ## `rqPage`
+    seenBefore*: int64         ## `rqPlan`
+    projectId*: string         ## `rqBackup`, `rqInspect`: the project the copy must belong to
+    truncateWal*: bool         ## `rqClose`: checkpoint TRUNCATE before the connection goes
+    dropClose*: bool           ## `rqClose`: give up a close still held; the connection stays
 
   AnswerKind* = enum
     akOk          ## made: the payload fields are filled
@@ -218,9 +155,6 @@ type
       ## `rqBulkWrite`: the chunk `results` is of (from 0); the last answer of the request
       ## has `final` set and `chunk` the number of chunks done
     final*: bool ## `rqBulkWrite`: the request is over (done, or dropped)
-    placing*: bool ## a snapshot was handed to the disk thread
-    placeKey*: string ## that snapshot's copy id, so the place can be waited for
-    placeRequest*: int ## that place's number
     inspectProblem*: int8 ## `rqInspect`: `CopyProblem` ordinal; 0 is a good copy
 
 const
@@ -308,38 +242,15 @@ func openRequest*(store: StoreId; path: string; kind: StoreKind;
     mode = dmReadWrite): Request =
   Request(store: store, kind: rqOpen, path: path, storeKind: kind, mode: mode)
 
-func openProjectRequest*(store: StoreId; spec: TravelSpec): Request =
-  ## Opens a project's records as `traveldecide` says; `path` is the working copy's.
-  Request(store: store, kind: rqOpen, path: spec.keyFolder / WorkingName,
-    storeKind: skProject, mode: if spec.writable: dmReadWrite else: dmReadOnly,
-    travel: some(spec))
-
-func closeRequest*(store: StoreId; writeBack = false; bare = false;
-    truncate = false): Request =
-  ## Closes the database. With `writeBack`, when the working records are ahead and a
-  ## write-back is allowed, a snapshot is handed to the disk thread first and the answer
-  ## carries `placing`, `placeKey` and `placeRequest`, so the caller can wait for that
-  ## place before it lets the project's lock go. A write-back already due is handed over
-  ## the same way even when `writeBack` is false, so a close does not drop it. When a
-  ## snapshot is already outstanding, the close waits for that place and, if the working
-  ## copy is still ahead, hands a new snapshot; the answer names that later one, never
-  ## the one that was already outstanding. A write accepted after the close was asked is
-  ## in the snapshot the answer names; a write after that snapshot is handed is refused
-  ## with the closing words, including one taken after the place is reported and the
-  ## connection has gone.
-  ## When the snapshot fails, the answer carries the error and no `placing`: a write
-  ## queued meanwhile is then only in the local database, not in any folder copy.
-  ## The answer comes once that snapshot is handed over, not once the folder has the
-  ## file. The connection stays until that place is reported (the counters move then)
-  ## and is closed at once when nothing was handed over.
-  ## `bare` closes without handing a write-back, even one already due. Import uses it:
-  ## the local file is about to be replaced, and nothing may be written into the project
-  ## folder. A write-back already handed over is still waited for; none is started.
+func closeRequest*(store: StoreId; truncate = false): Request =
+  ## Closes the database once the writes handed in before it are done; the answer comes
+  ## when the connection is gone, so the caller may replace the file at once. A write
+  ## accepted after the close was asked is made first; one refused with the closing
+  ## words came after the connection went. Nothing is written to the project folder.
   ## `truncate` runs `wal_checkpoint(TRUNCATE)` as the connection goes: only Import, whose
   ## place of a closed database needs an empty `-wal`. Every other close leaves that to
   ## sqlite.
-  Request(store: store, kind: rqClose, writeBack: writeBack, bareClose: bare,
-    truncateWal: truncate)
+  Request(store: store, kind: rqClose, truncateWal: truncate)
 
 func dropCloseRequest*(store: StoreId): Request =
   ## Gives up a close still held for `store`. The connection stays. `akUnavailable` when
@@ -376,26 +287,12 @@ func guarded*(kind: WriteKind): bool =
   ## Whether a bulk write may hold it: a newer value cannot lose to it.
   kind notin {wkTreat, wkSighting, wkRemove, wkRemoveApart, wkJoin, wkMake}
 
-func bulkWriteRequest*(store: StoreId; chunks: seq[seq[WriteOp]]; writeBack = false): Request =
+func bulkWriteRequest*(store: StoreId; chunks: seq[seq[WriteOp]]): Request =
   ## Only guarded writes (`guarded`): any other is a `Defect`, the caller's mistake.
-  ## With `writeBack`, a snapshot is handed over after the last chunk when one is owed;
-  ## the final answer then carries `placing`, as a close's does.
   for chunk in chunks:
     for op in chunk:
       doAssert op.kind.guarded, "a bulk write holds only guarded writes (see `guarded`)"
-  Request(store: store, kind: rqBulkWrite, chunks: chunks, writeBack: writeBack)
-
-func snapshotRequest*(store: StoreId): Request =
-  ## Asks for a snapshot now, when one is owed. The answer carries `placing` once the
-  ## snapshot is handed to the disk thread, or `placing` false and `why` when it is not.
-  Request(store: store, kind: rqSnapshot)
-
-func placedRequest*(store: StoreId; key: string; request: int; outcome: PlaceAs;
-    stamp: string; stampKnown: bool; words = ""): Request =
-  ## The disk thread's report of a write-back. `key` is the copy id the place was asked
-  ## with; a report whose key is not the one outstanding is ignored.
-  Request(store: store, kind: rqPlaced, placeKey: key, placeRequest: request,
-    placeAs: outcome, placeStamp: stamp, placeStampKnown: stampKnown, placeWords: words)
+  Request(store: store, kind: rqBulkWrite, chunks: chunks)
 
 func whyInvalid*(req: Request): string =
   ## Why the thread would refuse the request, in words; "" when it is whole. Checked
@@ -419,8 +316,8 @@ func whyInvalid*(req: Request): string =
         result = bad(op, true)
         if result.len > 0:
           return
-  of rqOpen, rqClose, rqLookup, rqContents, rqSightings, rqFence, rqSnapshot, rqPlaced,
-      rqBackup, rqInspect, rqPage, rqPlan:
+  of rqOpen, rqClose, rqLookup, rqContents, rqSightings, rqFence, rqBackup, rqInspect,
+      rqPage, rqPlan:
     discard
 
 func pageRequest*(store: StoreId; limit, offset: int): Request =

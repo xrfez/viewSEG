@@ -24,11 +24,10 @@
 ## - **Prune** keeps the newest files of a folder whose names match.
 ## - **Remove** deletes one of the program's own files, and takes the place of
 ##   a replace of it waiting to be written.
-## - **Place** puts a closed copy of a records database in a project folder, when the
-##   file there is still the one the caller last wrote (`copyStamp`), and posts how it
-##   ended (`mkRecordsPlaced`); the copy handed over is removed in every case. A job
-##   may wait for that place (`placeDbWait`) instead of a posted message, and be
-##   stopped before the rename: the earlier file then stays.
+## - **Place** puts a closed copy of a records database in place of a file, when the file
+##   there is still the one the caller last saw (`copyStamp`); the copy handed over is
+##   removed in every case. A job waits for that place (`placeDbWait`), and may be stopped
+##   before the rename: the earlier file then stays.
 ## - **Read** reads a whole file up to a size, and posts it (or why it could
 ##   not be read) for the UI thread, with its NIF tree (`parseNif`) or why
 ##   it is not NIF, so the UI thread only takes in a tree.
@@ -89,9 +88,7 @@ type
     source: string         ## a place: the closed copy handed over (`path` is its target)
     beside: string         ## a place: a file of the project folder that must be there; "" for none
     expect: string         ## a place: the stamp the target must have; "" for no file there
-    key: string            ## a place: what the request named, told back
-    request: int           ## a place: the request's number, told back
-    reply: ptr PlaceReply  ## a place the job waits for; nil posts `mkRecordsPlaced`
+    reply: ptr PlaceReply  ## a place: where the job waiting for it is told how it ended
     stop: JobContext       ## a waiting place: asked to stop before the rename; none when it names no job
     purpose: ReadPurpose   ## a read: what for
     limit: int             ## a read: the largest file read, in bytes
@@ -277,8 +274,8 @@ proc placeFor(w: var Writer; t: Task) =
   ## Puts the copy `t.source` in `t.path`'s place when the file there has the stamp
   ## `t.expect`, then removes the copy; says how it went. Nothing escapes: every failure
   ## is an outcome.
-  var msg = Msg(job: NoJob, kind: mkRecordsPlaced, placedKey: t.key,
-    placedRequest: t.request)
+  var outcome = plFailed
+  var error = ""
   var placed = false # the target is another file now
   var keep = true # the copy is removed only once it is known to be another file
   try:
@@ -291,41 +288,37 @@ proc placeFor(w: var Writer; t: Task) =
       except OSError:
         raise newException(IOError, "the project folder is not there")
     if copyStamp(t.path) != t.expect:
-      msg.placedAs = plMoved
+      outcome = plMoved
     else:
       let job = t.stop
       proc halt(): bool {.gcsafe, raises: [].} =
         stopAsked(job)
-      let outcome = fs.placeClosedDb(t.source, t.path, halt)
+      discard fs.placeClosedDb(t.source, t.path, halt)
       placed = true
-      msg.placedSynced = outcome == poSynced
-      msg.placedAs = plWritten
+      outcome = plWritten
+      var known = false
       var tries = 0
-      while tries < 2 and not msg.placedStampKnown:
+      while tries < 2 and not known:
         inc tries
         try:
-          msg.placedStamp = copyStamp(t.path)
-          if msg.placedStamp.len == 0:
+          if copyStamp(t.path).len == 0:
             raise newException(OSError, t.path & " is not there")
-          msg.placedStampKnown = true
+          known = true
         except OSError as e:
-          msg.placedError = "placed, but cannot be looked at afterwards: " & e.msg
-      if msg.placedStampKnown: msg.placedError = ""
+          error = "placed, but cannot be looked at afterwards: " & e.msg
+      if known: error = ""
   except Exception as e: # the thread must go on whatever a call raised
     if placed:
-      msg.placedError = "placed, but not looked at afterwards: " & e.msg
+      error = "placed, but not looked at afterwards: " & e.msg
     else:
-      msg.placedAs = plFailed
-      msg.placedSynced = false
-      msg.placedStamp = ""
-      msg.placedError = if e.msg.len > 0: e.msg else: "it cannot be placed"
+      outcome = plFailed
+      error = if e.msg.len > 0: e.msg else: "it cannot be placed"
   if not keep: # (a copy that may be the target itself is never removed)
     try:
       fs.removeClosedDb(t.source)
     except Exception as e:
       w.warn("Could not remove the copy of the records " & t.source & ": " & e.msg)
-  if t.reply != nil: fillReply(t.reply, msg.placedAs, msg.placedError)
-  else: w.d.poster.post msg
+  fillReply(t.reply, outcome, error)
 
 proc closeLog(w: var Writer) =
   if w.log != nil:
@@ -731,31 +724,6 @@ proc listLayouts*(x: DiskIo; configDir: string; presetDirs: seq[string]) =
   if x.p != nil:
     x.leave Task(kind: tkList, path: configDir, dirs: presetDirs)
 
-proc placeDb*(x: DiskIo; source, target, key: string; request: int; expect = "";
-    beside = "") =
-  ## Puts the closed records database copy `source` in the place of `target` in a
-  ## project folder (`placeClosedDb`), soon, when the file there has the stamp `expect`
-  ## (`copyStamp`: "" when none is expected); the copy `source` is removed in every case.
-  ## Posts an `mkRecordsPlaced` message carrying `key` and `request` back: `plWritten`
-  ## with the new stamp (and whether the folder's entry is synced), `plMoved` when the
-  ## file there is not as expected (nothing is written), or `plFailed` with the reason
-  ## (the file there is as it was). Both names are database file names (`.vsdb`).
-  ## A copy that is the target itself (one file), or that cannot be looked at to tell, is
-  ## `plFailed` and is not removed. With `beside` (a file of the project folder), the
-  ## project folder not having it is `plFailed` ("the project folder is not there": an
-  ## unmounted share leaves an empty folder behind). A
-  ## folder of the target that is not there is `plFailed` too, not `plMoved`. Once the
-  ## thread has been asked to stop, nothing is done and nothing is posted (the copy stays,
-  ## for the next open to clear), so a caller never waits for an answer after the quit.
-  if x.p != nil:
-    x.leave Task(kind: tkPlace, path: target, source: source, expect: expect, key: key,
-      request: request, beside: beside)
-
-proc placeDb*(x: ptr DiskIo; source, target, key: string; request: int; expect = "";
-    beside = "") {.gcsafe.} =
-  ## `placeDb` of the disk thread `x` points at, for a job. The pointer is not owned.
-  if x != nil: x[].placeDb(source, target, key, request, expect, beside)
-
 proc freeReply(r: ptr PlaceReply) =
   deinitCond(r.cond)
   deinitLock(r.lock)
@@ -764,9 +732,15 @@ proc freeReply(r: ptr PlaceReply) =
 
 proc placeDbWait*(x: DiskIo; source, target, expect, beside: string;
     stop = JobContext()): PlaceWait =
-  ## Puts the closed copy `source` in the place of `target`, as `placeDb` does, and waits
-  ## for that place. `queued` false: the thread had stopped and did not take the copy
-  ## (the caller still owns it). No message is posted. The pointer in the task is not owned
+  ## Puts the closed records database copy `source` in the place of `target` (`placeClosedDb`),
+  ## when the file there has the stamp `expect` (`copyStamp`: "" when none is expected), and
+  ## waits for that place; `source` is removed in every case. `plWritten` when it is in
+  ## place, `plMoved` when the file there is not as expected (nothing is written), `plFailed`
+  ## with the reason (the file there is as it was). A copy that is the target itself, or that
+  ## cannot be looked at to tell, is `plFailed` and is not removed. With `beside` (a file of
+  ## the project folder), the project folder not having it is `plFailed`: an unmounted share
+  ## leaves an empty folder behind. `queued` false: the thread had stopped and did not take the copy
+  ## (the caller still owns it). The pointer in the task is not owned
   ## by the thread: this frees it after the place, or at once when the task was not queued.
   ## `stop`, when it names a job, is asked inside the place, as the last thing before the
   ## rename: asked to stop, the file there stays and the temporary file is removed

@@ -6,10 +6,8 @@
 ## The working copies sit under `<config>/records/projects/<key>/`:
 ##
 ## - `records.vsdb`: the working database;
-## - `incoming-<pid>.vsdb`: the folder copy fetched at an open;
-## - `outgoing-<pid>-<n>.vsdb`: a snapshot on its way to the folder;
-## - `view-<pid>.vsdb`: a read-only program's view of the folder copy;
-## - `aside-<yyyymmdd-HHMMSS>.vsdb`: a working database set aside.
+## - `outgoing-<pid>-<n>.vsdb`: a snapshot on its way to the folder (Backup), or the
+##   folder's copy fetched for Import.
 ##
 ## The key is `<project id>-<folder hash>`: the 32 hex characters of the project's id and 16 of
 ## a fixed 64-bit FNV-1a of the canonical folder (`std/hashes` is not used: its values may
@@ -17,7 +15,7 @@
 ## digits and `-` only, whatever the id or the folder text was, so it is a safe name on Linux
 ## and on Windows (no reserved character, no device name, at most 49 characters).
 
-import std/[math, os, strutils, times]
+import std/[os, strutils]
 import schema
 
 const
@@ -118,52 +116,6 @@ func localDir*(configDir, key: string): string =
   ## The folder of a project's working copies, in the configuration folder.
   configDir / RecordsFolder / ProjectsFolder / key
 
-func incomingName*(pid: Natural): string =
-  ## The folder copy fetched at an open by the program with process id `pid`.
-  "incoming-" & $pid & ".vsdb"
-
 func outgoingName*(pid, n: Natural): string =
   ## The `n`th snapshot on its way to the folder, made by process `pid`.
   "outgoing-" & $pid & "-" & $n & ".vsdb"
-
-func viewName*(pid: Natural): string =
-  ## The view of the folder copy a read-only program (process `pid`) opens.
-  "view-" & $pid & ".vsdb"
-
-type Civil* = tuple[year, month, day, hour, minute, second: int]
-  ## A time of day on the calendar, in UTC.
-
-func civilTime*(unix: int64): Civil =
-  ## The calendar date and the time of day of `unix` seconds since 1970, in UTC, worked out
-  ## by arithmetic alone: no time zone object is made (the standard library keeps one for
-  ## each thread that asks for a zone, and a thread that ends leaves it behind).
-  let days = floorDiv(unix, 86_400'i64)
-  let secs = int(unix - days * 86_400)
-  let z = days + 719_468
-  let era = floorDiv(z, 146_097'i64)
-  let doe = z - era * 146_097
-  let yoe = (doe - doe div 1460 + doe div 36_524 - doe div 146_096) div 365
-  let doy = doe - (365 * yoe + yoe div 4 - yoe div 100)
-  let mp = (5 * doy + 2) div 153
-  let month = int(if mp < 10: mp + 3 else: mp - 9)
-  result = (year: int(yoe + era * 400) + (if month <= 2: 1 else: 0), month: month,
-    day: int(doy - (153 * mp + 2) div 5 + 1), hour: secs div 3600, minute: secs mod 3600 div 60,
-    second: secs mod 60)
-
-func asideNameAt*(unix: int64): string =
-  ## `asideName` of the UTC time `unix` (seconds since 1970).
-  func two(n: int): string =
-    intToStr(n, 2)
-
-  let c = civilTime(unix)
-  "aside-" & intToStr(c.year, 4) & two(c.month) & two(c.day) & "-" & two(c.hour) &
-    two(c.minute) & two(c.second) & ".vsdb"
-
-func asideName*(at: DateTime): string =
-  ## The name a working database is set aside by, from the time (`yyyymmdd-HHMMSS`, as the
-  ## fields of `at` say, no time zone applied).
-  func two(n: int): string =
-    intToStr(n, 2)
-
-  "aside-" & intToStr(at.year, 4) & two(ord(at.month)) & two(at.monthday) & "-" &
-    two(at.hour) & two(at.minute) & two(at.second) & ".vsdb"

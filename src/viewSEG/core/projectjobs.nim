@@ -34,7 +34,7 @@ import parseSEG
 import diskio, displaypresets, filesystem, identity, inbox, jobs, join, layouts, log,
   ofile, persist, processing, project, projectnif, session, shotlogjobs, survey, surveyjobs,
   surveystore, threads, vendormaps
-import records/[schema, storeprotocol, storethread, travelnames, travelstore]
+import records/[storeprotocol, storethread, travelnames, travelstore]
 from writeest import sizeWords
 
 type NewProject* = object
@@ -206,10 +206,6 @@ proc letGo(id: int; dir: string) =
         else: kept.add r
       releasing = kept
   for l in mine.mitems: fs.unlock(l)
-
-const
-  MaxOtherKeys* = 16   ## the other keys of one id the open lists
-  MaxKeysLooked = 4096 ## the entries of the records' projects folder it reads for them
 
 func isRecordsTemp(name: string): bool =
   ## Whether `name` is a temporary copy of the records database as the file system makes
@@ -496,7 +492,7 @@ proc importDatabaseWork*(folder, recordsPath, projectId: string; access: Records
           idle("The import was stopped.")
           return
         let closed = access.link.ask(
-          closeRequest(access.store, bare = true, truncate = true), importCloseAskMs)
+          closeRequest(access.store, truncate = true), importCloseAskMs)
         if closed.kind == akTimeout:
           let dropped = access.link.ask(dropCloseRequest(access.store), jobAskMs)
           let words = "The records database was not replaced: the close did not answer " &
@@ -511,7 +507,7 @@ proc importDatabaseWork*(folder, recordsPath, projectId: string; access: Records
         if closed.kind == akUnavailable or closedWords(closed.why):
           idle("The project closed meanwhile.")
           return
-        if closed.kind != akOk or closed.placing:
+        if closed.kind != akOk:
           idle("The records database was not replaced: " & ended(closed.why))
           return
         if ctx.cancelled:
@@ -549,99 +545,18 @@ proc importDatabaseWork*(folder, recordsPath, projectId: string; access: Records
         if not told:
           idle("The records database was not replaced.")
 
-proc otherKeysOf(configDir, id, key: string): seq[string] =
-  ## The keys of the same project id other than `key` under the configuration folder's
-  ## projects folder, by their folder names alone: no file is opened. At most
-  ## `MaxOtherKeys` are listed and `MaxKeysLooked` entries read, in the order the folder
-  ## lists them.
-  result = @[]
-  if not isProjectId(id): return
-  let prefix = id & "-"
-  var looked = 0
-  try:
-    for kind, path in fs.walkDir(configDir / RecordsFolder / ProjectsFolder):
-      inc looked
-      let name = path.extractFilename
-      if kind == pcDir and name != key and name.startsWith(prefix):
-        result.add name
-      if looked >= MaxKeysLooked or result.len >= MaxOtherKeys: break
-  except CatchableError:
-    discard # no folder, or one that cannot be listed: none listed
-
-proc fenceRecords(records: StoreLink): string =
-  ## Waits until the records thread has run what was handed to it before: a close of the
-  ## project's store ahead of this open has made its snapshot and handed it to the disk
-  ## thread. "" when it has; else why not (nothing may be fetched then).
-  let ans = records.ask(fenceRequest(NoStore), jobAskMs)
-  if ans.kind != akOk: result = "the records thread did not confirm its earlier work: " & ans.why
-
-proc failedFetch(news: var ProjectNews; why: string) =
-  news.fetch = ftFailed
-  news.fetchWhy = why
-
-proc fetchCopy(news: var ProjectNews; dir, configDir, fenceWhy: string) =
-  ## Copies the records database in the project folder `dir` (its folder copy) into
-  ## `incoming-<process id>.vsdb` of the project's key folder, and says what came of it in
-  ## `news`. The folder copy is only read: its stamp is taken before and after, and a
-  ## change in between (it was being written) is a failed fetch. A failed fetch leaves no
-  ## fetched file. Never opens a database and never raises.
-  let id = news.doc.id
-  if id.len == 0:
-    news.fetch = ftNoId
-    news.fetchWhy = "the project has no id: its records copy is not fetched"
-    return
-  news.key = projectKey(id, canonicalFolder(realPath(dir)))
-  news.otherKeys = otherKeysOf(configDir, id, news.key)
-  if fenceWhy.len > 0:
-    news.failedFetch fenceWhy
-    return
-  let source = dir / FolderCopyName
-  var dest = ""
-  var made = false
-  try:
-    if not fs.dirExists(dir): raise newException(IOError, "the project folder is not there")
-    let before = copyStamp(source)
-    if before.len == 0:
-      news.fetch = ftNoCopy
-      return
-    let keyDir = localDir(configDir, news.key)
-    fs.createDir(keyDir)
-    dest = keyDir / incomingName(getCurrentProcessId())
-    fs.removeClosedDb(dest) # this process's own earlier fetch, not decided or left by a crash
-    fs.copyClosedDb(source, dest)
-    made = true
-    if copyStamp(source) != before:
-      raise newException(IOError, "the copy in the project folder changed while it was read")
-    news.fetch = ftFetched
-    news.fetchPath = dest
-    news.fetchStamp = before
-  except CatchableError as e:
-    var why = "the records copy in the project folder was not fetched: " & e.msg.splitLines()[0]
-    if made:
-      try: fs.removeClosedDb(dest)
-      except CatchableError: why.add "; the fetched file may remain at " & dest
-    news.failedFetch why
-
 proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
-    writes: ptr DiskIo = nil; records = StoreLink(); configDir = ""): JobWork =
+    writes: ptr DiskIo = nil): JobWork =
   ## The work of a job that opens (with `make`, first makes) the project in
   ## folder `dir` and posts what it found (`pnOpened`). A close queues the
   ## project document and does not wait: every field of that document (the
   ## reference choice, the presets, the processing, the survey) is written
   ## before this job reads it, or a fast reopen would load the one from before.
-  ##
-  ## Given a `records` link and the `configDir`, it also fetches the project folder's
-  ## records copy (`fetchCopy`) after the records thread and the disk thread have done
-  ## what was handed them before, and removes the stale temporary copies of it when this
-  ## program holds the lock of a project it may write (and `writes` is given: its flush is
-  ## what orders the removal after this program's own disk thread). Without them nothing of that is done.
+  ## With `writes` given, it first waits for the disk thread's earlier work (`flush`).
   result = proc (ctx: JobContext) {.gcsafe.} =
     var news = ProjectNews(dir: dir, kind: pnOpened, created: make)
-    let fetching = not records.isNone and configDir.len > 0
     {.cast(gcsafe).}:
       try:
-        var fenceWhy = ""
-        if not make and fetching: fenceWhy = fenceRecords(records)
         if not make and writes != nil: writes.flush()
         ctx.setPhase(if make: "making the project" else: "reading the project")
         if make:
@@ -667,12 +582,9 @@ proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
           except CatchableError:
             discard # a note only
           sweepShotLogTemps(dir, news.doc.shotLogs)
-          if fetching and writes != nil and news.doc.version <= ProjectVersion:
-            sweepRecordsTemps(dir, news.tempsRemoved)
         else:
           try: news.owner = readOwner(fs.readFile(dir / OwnerName))
           except CatchableError: discard
-        if fetching: fetchCopy(news, dir, configDir, fenceWhy)
         let layout = dir / ProjectLayoutName
         if fs.fileExists(layout):
           let l = loadLayoutFile(layout)
