@@ -8633,7 +8633,9 @@ proc takeSurvey(state: var AppState; layer: sink SurveyLayer; job: JobId) =
     if ours and replaced.len > 0: j.replaced.add (id, move replaced)
     state.pruneDerived() # (an O file loaded: the survey's derivation serves no more)
     state.log.add(if lost > 0 or orphaned: sevWarning else: sevInfo, name, text)
-    for (severity, words) in placedWords: state.log.add(severity, name, words)
+    # An import's own read logs its placing lines once, when the import ends.
+    if job == NoJob or job != state.joining.job:
+      for (severity, words) in placedWords: state.log.add(severity, name, words)
     if state.checkLayer >= 0 and state.checkKey != wasKey:
       for s in state.sessions: # against the relation file now loaded
         if state.joining.job != NoJob and state.joining.session == s.id:
@@ -9377,15 +9379,31 @@ proc notify(state: var AppState; severity: Severity; text: string) =
 
 proc finishImport(state: var AppState)
 
+func knownDatumless(state: AppState; path: string): bool =
+  ## Whether survey file `path` is already known to give latitude and longitude and to name
+  ## no datum, with a project system set and no system chosen for it. A file not yet read is
+  ## not known here: the UI thread does not read it.
+  if state.mapCrs.isNone or state.placeOf(path).source.isSome: return false
+  let i = state.survey.findFile(path)
+  if i < 0: return false
+  template l: untyped = state.survey.layers[i]
+  l.origin == loSurveyFile and l.headLatLon and l.headCrs.epsg == 0 and
+    l.headCrs.datumEpsg == 0 and l.headCrs.datum.len == 0
+
 proc startJoin(state: var AppState; i: int; cmd: Command; carried = false) =
   ## `ckJoin`, the survey import. With an open file `sessions[i]`, the files
   ## are read once, on a job (`joinReadWork`), while the plot goes on reading
-  ## the file: those not on the map yet (or read with other line names) are
-  ## put on it from what that read reads, a relation file on it as it is now
-  ## is not read again (its records are used where they are), and what
-  ## matching them to its traces does is worked out. With none (`i` -1),
-  ## the survey is put on the map only: its SPS and P1 files not on it yet
-  ## are loaded, as File > Open loads them (`loadSurvey`).
+  ## the file: those not on the map yet, read with other line names, or not
+  ## placed into the project's system as it is now, are put on it from what
+  ## that read reads, each placed as a map load places them. A file already
+  ## known to give latitude and longitude and to name no datum is refused
+  ## first, in the map load's words, and the job is not started; one not yet
+  ## read is refused by that job, in the same words, before a point is added.
+  ## A relation file on the map as it is now is not read again (its records
+  ## are used where they are), and what matching them to its traces does is
+  ## worked out. With none (`i` -1), the survey is put on the map only: its
+  ## SPS and P1 files not on it yet are loaded, as File > Open loads them
+  ## (`loadSurvey`).
   var files: seq[JoinFile]
   var reads = if i >= 0: @[state.sessions[i].path] else: @[]
   for f in cmd.joinFiles:
@@ -9424,11 +9442,15 @@ proc startJoin(state: var AppState; i: int; cmd: Command; carried = false) =
   var layers = newSeq[bool](files.len) # made by the import's read (a file open)
   var reuse = newSeq[ptr SurveyGeometry](files.len)
   var reused: seq[ref SurveyGeometry]
+  var places = newSeq[FilePlace](files.len)
   for k, f in files:
-    # Not on the map yet, or read with other line names than the import's.
+    # Not on the map yet, read with other line names, or not placed as it would be now.
+    let place = state.placeOf(f.path)
+    places[k] = place
     let l = state.survey.findFile(f.path)
-    if f.kind != jkCsv and (l < 0 or not state.survey.layers[l].readAs(cmd.joinOptions)) and
-        not state.surveyLoading(f.path):
+    let asNow = l >= 0 and state.survey.layers[l].readAs(cmd.joinOptions) and
+      state.survey.layers[l].placedAs(place)
+    if f.kind != jkCsv and not asNow and not state.surveyLoading(f.path):
       if i >= 0:
         layers[k] = true # its layer is made from what the join reads
         inc state.loadSerial
@@ -9458,10 +9480,19 @@ proc startJoin(state: var AppState; i: int; cmd: Command; carried = false) =
       "seismic file is open, so it is put on the map only.")
     if loads.len == 0: state.finishImport()
   else:
+    for f in files:
+      if f.kind != jkCsv and state.knownDatumless(f.path):
+        let name = f.path.extractFilename
+        let sentence = noDatumWords(name)
+        let s = state.sessions[i]
+        state.log.add(sevError, name, "Cannot load " & f.path & ": " & sentence & ".")
+        state.joinReport = JoinReport(serial: state.joinReport.serial + 1, session: s.id,
+          name: s.name, outcome: joFailed, words: @[sentence])
+        return
     let s = state.sessions[i]
     let job = state.jobs.submit(JobSpec(title: "Import the survey for " & s.name,
       lane: jlInteractive, reads: reads), joinReadWork(s.filePtr, s.id, files, cmd.joinOptions,
-      state.inbox.poster, layers, reuse))
+      state.inbox.poster, layers, reuse, places))
     state.joining = Joining(job: job, step: jpReading, session: s.id, path: s.path,
       name: s.name, files: files, options: cmd.joinOptions, units: cmd.joinUnits, loads: loads,
       orders: orders, reused: reused, by: cmd.origin, carried: carried)
@@ -9621,6 +9652,12 @@ proc finishImport(state: var AppState) =
       state.log.add(sevWarning, j.name, j.name & " dropped the survey join: " & why)
       words.setLen 0
     of joMapOnly, joNone: discard
+  # Placing lines, once a file, after the summary so it does not say them twice.
+  if j.outcome in {joJoined, joNothing} and not j.carried:
+    for c in j.survey.coords:
+      for (severity, text) in coordWords(c.report, c.name):
+        state.log.add(severity, c.name, text)
+        words.add text
   state.joinReport = JoinReport(serial: state.joinReport.serial + 1, session: j.session,
     name: j.name, outcome: j.outcome, words: words, unmatched: unmatched, heldAtJoin: j.held)
   var made = plan
@@ -9771,6 +9808,15 @@ proc takeJoinPlan(state: var AppState; m: sink Msg) =
   j.survey = move m.joinSurvey
   # The units not chosen: what the headers say, as the import read them.
   j.units = j.units.resolved(j.survey.heads, headerUnitOf(state.sessions[i].crs))
+  # Placed into a project system: the survey's unit is that system's, when it is a length.
+  var placed = suNotGiven
+  for c in j.survey.coords:
+    if not c.report.noTarget and c.report.placedUnit in {suMetres, suFeet, suUsFeet}:
+      placed = c.report.placedUnit
+      break
+  if placed in {suMetres, suFeet, suUsFeet} and j.units.survey != placed:
+    j.units.survey = placed
+    j.units.surveyFromHeaders = false
   # A carried rematch that matches no seismic trace is dropped, not applied:
   # filling stations the headers lack still counts as a key change, so
   # `changes` alone would keep a join that matched nothing.

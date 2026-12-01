@@ -348,9 +348,13 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
 
 The survey files can be large (an R file of 200 000 stations, an S file of two million,
 relation files of tens of millions of records), and reading them is the slow part of an
-import. When the user imports a survey with a project open, the import runs as always;
-then, on the background lane, its files are copied into `survey/files/` and read once
-more into `survey.bin` (`core/surveystore`). Every later use reads `survey.bin`, never the
+import. When the user imports a survey with a project open, the import runs as always.
+While a seismic file is open, each survey file is placed into the project's coordinate
+system as a file loaded on the map is, before its points are matched, so the map, the
+match and a later reopen agree; a latitude and longitude file whose headers name no
+datum is refused in the map load's words unless the user chose its system. Then, on
+the background lane, its files are copied into `survey/files/` and read once more into
+`survey.bin` (`core/surveystore`). Every later use reads `survey.bin`, never the
 text. A reopened survey is placed into the project's coordinate system as a file loaded
 on the map is, from a system the user chose for that file (kept with its copy) or, when they
 chose none, from what the file says; a file that cannot be placed is refused in those words

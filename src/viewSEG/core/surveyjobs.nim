@@ -351,6 +351,16 @@ proc startOfFile*(path: string): tuple[text: string; whole: bool] =
   head.setLen got
   (head, got >= info.size)
 
+func noDatumWords*(name: string): string =
+  ## The map load's refusal of a latitude and longitude file that names no datum.
+  name & " gives latitude and longitude, and its headers name no datum: choose the " &
+    "file's coordinate system before loading it."
+
+func placeAt(places: openArray[FilePlace]; i: int; name: string): FilePlace =
+  ## The place for file `i`, named `name`; a missing one draws the file as it is.
+  if i < places.len: result = places[i]
+  result.name = name
+
 func anglesOnly*(file: P1File): bool =
   ## Whether the records give latitude and longitude and no record gives grid coordinates.
   result = false
@@ -376,8 +386,7 @@ proc applyHead(fp: FilePlace; kind: JoinFileKind; head: string; whole,
     else:
       (result.headDatum, result.headDatumEpsg) = (hc.datum, hc.datumEpsg)
   if result.latLon and result.source.isNone and result.target.isSome:
-    raise newException(CoordError, fp.name & " gives latitude and longitude, and its " &
-      "headers name no datum: choose the file's coordinate system before loading it.")
+    raise newException(CoordError, noDatumWords(fp.name))
 
 proc resolvedPlace(path: string; kind: JoinFileKind; fp: FilePlace;
     anglesInRecords: bool): FilePlace =
@@ -827,7 +836,7 @@ proc postLayer(layer: sink SurveyLayer; ctx: JobContext; to: Poster) =
 
 proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFile];
     opts: JoinOptions; to: Poster; layers: seq[bool] = @[];
-    reuse: seq[ptr SurveyGeometry] = @[]): JobWork =
+    reuse: seq[ptr SurveyGeometry] = @[]; places: seq[FilePlace] = @[]): JobWork =
   ## The work of the first job of a join: reads `files` (SPS with parseSEG's
   ## `addSps` a chunk at a time, SEG P1 with `addP1`, CSV tables with
   ## `addCsv`) into one geometry with `opts`' line names, trailing digits and
@@ -836,6 +845,13 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
   ## both (`mkJoining`). It reads the file's keys only: submitted with the
   ## file in `reads`, while readers go on reading it. Progress and a cancel
   ## between chunks.
+  ##
+  ## Each point file is placed into `places` (one `FilePlace` a file, as a map
+  ## load's; a shorter list draws the rest as stored) before its points are added,
+  ## through the same seam (`resolvedPlace`, `newPlacing`, `place`, `finish`). A
+  ## latitude and longitude file that names no datum is refused then, in the map
+  ## load's words, before a point is added or a trace matched. A relation file has
+  ## no points and is not placed. CSV tables are not transformed.
   ##
   ## **Each survey file is read once.** The file whose `layers` entry is
   ## true has its map layer made from the same records and posted
@@ -866,6 +882,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
     var rel: ref SurveyGeometry = nil # the join's relation records, when kept apart
     var relHeld: ptr SurveyGeometry = nil
     var reusedAt = -1
+    var reports: seq[tuple[name: string; report: CoordReport]] = @[]
     {.cast(gcsafe).}:
       g[] = initSurveyGeometry()
       g.trailingDigits = opts.trailingDigits
@@ -907,6 +924,10 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
             readHead(jf.path).noteHeaders(jf.path, jf.role, heads, notes)
             sources.add (i, reuse[i], nil, -1)
           else:
+            var fp = placeAt(places, i, name)
+            let relations = sniffed == fkSpsRelation
+            if not relations: fp = resolvedPlace(jf.path, jkSps, fp, false)
+            var placing = if relations: Placing() else: newPlacing(fp)
             var f: File
             let info = checkedOpen(jf.path, f)
             let domain = relationDomainOf(jf.path)
@@ -915,6 +936,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
             var first = true
             try:
               eachSpsPart(jf.path, f, info.size, ctx, p, proc (part: var SpsFile) =
+                if not relations: placing.place(part)
                 if first:
                   first = false
                   part.noteHeaders(jf.path, jf.role, heads, notes)
@@ -942,10 +964,17 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
                       own[].relationsOnly(part, domain))
             finally:
               close(f)
+            var report = CoordReport()
+            if not relations:
+              report = placing.finish()
+              reports.add (name, report)
             if wantLayer:
               p.sayJoin(b.relationsLog, 0)
               var layer = b.finish()
-              layer.keepHeadOf(jf.path, jkSps)
+              if relations: layer.keepHeadOf(jf.path, jkSps)
+              else:
+                layer.placed = report
+                layer.keepHeadCrs fp
               if share and layer.relationRuns > 0:
                 sources.add (i, nil, layer.relations, kept.len)
                 kept.add move layer
@@ -960,8 +989,17 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
           let (info, text) = readWhole(jf.path, ctx, "SEG P1 files")
           heads.add SurveyHead(file: JoinFile(path: jf.path, kind: jkP1), done: true,
             head: headUnitOf(text.headOf, jkP1, whole = text.len <= HeadBytes))
-          let pf = parseP1(text, jf.path)
+          var pf = parseP1(text, jf.path)
           p.take(pf.log, 0)
+          var fp = placeAt(places, i, name)
+          fp = resolvedPlace(jf.path, jkP1, fp, pf.anglesOnly)
+          var placing = newPlacing(fp)
+          placing.place(pf)
+          if fp.latLon and fp.target.isNone: # drawn as the file gives them: degrees
+            for lf in pf.files.mitems:
+              for r in lf.records.mitems:
+                r.easting = r.longitude
+                r.northing = r.latitude
           for lf in pf.files:
             for r in lf.records:
               let numeric = p1Number(r.lineName)
@@ -971,10 +1009,13 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
                 if unresolved.len < 5 and r.lineName.strip notin unresolved:
                   unresolved.add r.lineName.strip
           g[].addP1(pf)
+          let report = placing.finish()
+          reports.add (name, report)
           if wantLayer:
             ctx.setPhase "preparing the map: " & name
             var layer = p1Layer(jf.path, sniffed, info, pf, opts)
-            layer.keepHeadOf(jf.path, jkP1, pf.anglesOnly)
+            layer.placed = report
+            layer.keepHeadCrs fp
             postLayer(move layer, ctx, to)
         of jkCsv:
           let (_, text) = readWhole(jf.path, ctx, "CSV tables")
@@ -1021,6 +1062,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
       (unresolved, unresolvedRecords, notes)
     (survey.csvRows, survey.csvSkipped) = (rows, skipped)
     survey.heads = move heads
+    survey.coords = move reports
     # The layers that hold the join's relations go with it, the last thing
     # this job does with them (the UI thread shares them from here on).
     for k in 0 ..< kept.len:

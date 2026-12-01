@@ -41,7 +41,7 @@ import std/[algorithm, math, os, strutils, tables]
 from numbertext import toFloatGuarded
 import parseSEG
 import processSEG/qc/record
-import crsnames, session, stationindex, surveyunit, survey
+import coordreport, crsnames, session, stationindex, surveyunit, survey
 
 export TraceMatch, surveyunit
 
@@ -152,6 +152,9 @@ type
       ## rows of CSV tables that could not be used
     heads*: seq[SurveyHead]
       ## what each file's headers say of its unit, as the join read them
+    coords*: seq[tuple[name: string; report: CoordReport]]
+      ## one a point file this read placed, in the order read; a relation file and a CSV
+      ## table have none
 
   JoinPlan* = object
     ## What a join does to a file's traces, worked out on copies of their keys.
