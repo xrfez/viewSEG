@@ -36,7 +36,8 @@
 ## the change works. An answer that comes after the survey is in is not applied (said once).
 ##
 ## Seen to fail: with the lock not checked, "the locked system changed"; with the answer not
-## checked, "a late answer changed the locked system"; with the project's document not marked changed, "the project's file has
+## checked, "a late answer changed the locked system"; with a file's answer taken
+## after that file was loaded, "the late answer was stored"; with the project's document not marked changed, "the project's file has
 ## no system"; with a read-only project written, "a clear in a read-only project" and "a
 ## read-only project was changed"; with a bad code set anyway, "a bad code set a system";
 ## with the clear leaving the document's system, `doc.crs.isNone` after "set again"; with
@@ -684,6 +685,28 @@ proc main*() =
         st.flushFiles()
         doAssert st.project.docRev == rev and readFile(documentOf(job)) == before,
           "the late answer changed the project"
+        discard st.shutdown()
+
+      block file_answer_late:
+        let job = fx.dir / "FileLate"
+        var st = start(config)
+        st.newProject(job)
+        let file = fx.dir / "late.p1"
+        st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: file, code: "EPSG:4326",
+          byHand: true))
+        # The look-up is in flight. The file is loaded before its answer is taken.
+        st.project.doc.survey = @[SurveyCopy(kind: jkP1, copy: "survey/files/late.p1",
+          original: ProjectPath(absolute: file))]
+        doAssert st.settle(st.said("cannot be changed while that survey file is loaded")),
+          "the late answer was not refused"
+        doAssert st.settle(st.idle)
+        var picked = CrsDef()
+        doAssert not st.crsChoices.chosenFor(file, picked), "the late answer was stored"
+        doAssert st.project.doc.survey[0].crs.isNone, "the late answer was kept on the copy"
+        var told = 0
+        for e in st.log:
+          if "cannot be changed while that survey file is loaded" in e.text: inc told
+        doAssert told == 1, "the sentence was logged " & $told & " times"
         discard st.shutdown()
 
       block chosen_by_hand:

@@ -8366,8 +8366,9 @@ func importRefusal(state: AppState; path: string): string =
 
 proc placeOf(state: AppState; path: string): FilePlace =
   ## What a job needs to place survey file `path`: the map's system as the target, and the
-  ## system the user chose for the file (`ckChooseCrs`) as its source. With no choice the
-  ## job takes what the file's headers state, and else the target's (`readSurveyFile`).
+  ## system the user chose for the file this run (`ckChooseCrs`) as its source. With no
+  ## choice the job takes what the file's headers state, and else the target's
+  ## (`readSurveyFile`). A file the project keeps is placed with `placeOfSurvey`.
   result = FilePlace(name: path.extractFilename, target: state.mapCrs)
   var chosen = CrsDef()
   if state.crsChoices.chosenFor(path, chosen):
@@ -9413,7 +9414,7 @@ func knownDatumless(state: AppState; path: string): bool =
   ## Whether survey file `path` is already known to give latitude and longitude and to name
   ## no datum, with a project system set and no system chosen for it. A file not yet read is
   ## not known here: the UI thread does not read it.
-  if state.mapCrs.isNone or state.placeOf(path).source.isSome: return false
+  if state.mapCrs.isNone or state.placeOfSurvey(path).source.isSome: return false
   let i = state.survey.findFile(path)
   if i < 0: return false
   template l: untyped = state.survey.layers[i]
@@ -9475,7 +9476,7 @@ proc startJoin(state: var AppState; i: int; cmd: Command; carried = false) =
   var places = newSeq[FilePlace](files.len)
   for k, f in files:
     # Not on the map yet, read with other line names, or not placed as it would be now.
-    let place = state.placeOf(f.path)
+    let place = state.placeOfSurvey(f.path)
     places[k] = place
     let l = state.survey.findFile(f.path)
     let asNow = l >= 0 and state.survey.layers[l].readAs(cmd.joinOptions) and
@@ -12343,7 +12344,8 @@ proc chooseCrs(state: var AppState; cmd: Command) =
 proc takeCrs(state: var AppState; m: Msg) =
   ## A system the job looked up: set as the project's (kept in the project; the run's with no
   ## project open) or kept as a survey file's; or why it was not. An answer that is not the
-  ## latest ask for its target is dropped.
+  ## latest ask for its target is dropped. One that arrives after that survey file is loaded
+  ## is refused and stores nothing, as a change asked then is.
   template p: untyped = state.project
   let words = m.crsDef.name & " (" & m.crsDef.code & ")"
   case m.crsFor
@@ -12354,6 +12356,9 @@ proc takeCrs(state: var AppState; m: Msg) =
     if m.crsProblem.len > 0:
       state.log.add(sevWarning, "project", "The coordinate system \"" & m.crsDef.code.shownCode &
         "\" was not chosen for " & m.crsKey.extractFilename & ": " & m.crsProblem & ".")
+    elif state.surveyLoaded(m.crsKey):
+      # the file was loaded while the look-up ran: the same refusal as a change asked now
+      state.log.add(sevWarning, "project", fileCrsLockedWords(m.crsKey.extractFilename))
     else:
       let dropped = state.crsChoices.choose(m.crsKey, m.crsDef)
       state.crsChoiceStores[m.crsKey] = asked.store
@@ -14109,7 +14114,7 @@ proc showPath(state: var AppState; k: int; path: string; gather = 0; follow = fa
         lane: jlInteractive, reads: @[path]), openFileWork(path, state.inbox.poster,
         indexCacheFile(state.indexCache, path), whole = follow, lines = state.settings.join,
         choice = if forced: asked else: state.openChoiceOf(path),
-        pair = state.pairArgOf(path), place = state.placeOf(path)))
+        pair = state.pairArgOf(path), place = state.placeOfSurvey(path)))
       state.opening.add Pending(job: job, path: path, panel: panel, gather: gather,
         follow: follow, by: by)
 
@@ -17108,7 +17113,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
           reads: @[path]), openFileWork(path, state.inbox.poster,
           indexCacheFile(state.indexCache, path), lines = state.settings.join,
           choice = state.openChoiceOf(path), pair = state.pairArgOf(path),
-          place = state.placeOf(path)))
+          place = state.placeOfSurvey(path)))
         state.opening.add Pending(job: job, path: path, by: cmd.origin)
   of ckBrowse:
     var paths: seq[string]

@@ -221,8 +221,15 @@ proc main*() =
         st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[
           JoinFile(path: bare, kind: jkP1)])
         doAssert st.settle(st.kept(1)), "the unplaceable file was not kept: " & st.story
-        st.setNow("EPSG:2278", "is now NAD83")
         st.shutdown()
+        # A command to set the system is refused once a survey is kept. The code is
+        # written into the document as a save writes it, and the reopen is the check.
+        let nif = job / "project.nif"
+        var text = readFile(nif)
+        let at = text.rfind(')')
+        doAssert at > 0, "the project document has no end"
+        text = text[0 ..< at] & "(crs (code \"EPSG:2278\"))\n" & text[at .. ^1]
+        writeFile(nif, text)
         st = start(config)
         st.apply Command(kind: ckOpenProject, projectPath: job / "project.nif")
         doAssert st.settle(st.inProject and st.project.survey == srLoaded and

@@ -15,8 +15,16 @@
 ##
 ## Not on Windows: nimProjStatic is built for Windows only with zig.
 ##
+## - After that file is closed and the project reopened, an import with shots.sgy
+##   open, of the original and of the project's copy, and File > Open of either,
+##   place it as the restore did, bit for bit. The choice kept on the copy is
+##   used; the one made this run is gone.
+##
 ## Seen to fail: before the import placed a P1 file, land.p1 with shots.sgy open
 ## had no station 2001.0/101.0 (the angles were not written as easting and northing).
+## After a close and reopen, import with shots.sgy open and File > Open refused the
+## datum-less file ("choose the file's coordinate system"); its stations were not
+## the restore's.
 
 import std/[math, os, sequtils, strutils]
 import parseSEG
@@ -70,6 +78,25 @@ proc withoutDatum(src, dst: string) =
   for line in readFile(src).splitLines:
     if not line.startsWith("H1500"): lines.add line
   writeFile(dst, lines.join("\n") & "\n")
+
+proc keptCopy(st: AppState; original: string): string =
+  ## The project's copy of `original`; "" when it keeps none.
+  let asked = canonical(original)
+  for c in st.project.doc.survey:
+    if c.original.absolute == original or c.original.absolute == asked:
+      return st.project.dir.partOf(c.copy)
+
+proc stationGap(got, want: seq[tuple[line, point, x, y: float]]): string =
+  ## "" when `got` is `want`, station for station, bit for bit; else what differs.
+  if got.len != want.len: return "count " & $got.len & " and " & $want.len
+  for s in want:
+    var hit = false
+    for t in got:
+      if t.line == s.line and t.point == s.point and t.x == s.x and t.y == s.y:
+        hit = true
+        break
+    if not hit:
+      return "station " & $s.line & "/" & $s.point & " is not " & $s.x & ", " & $s.y
 
 proc openSeismic(st: var AppState; path: string) =
   st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
@@ -313,7 +340,79 @@ proc main*() =
           doAssert again[i].x == s.x and again[i].y == s.y, "no system disagreed with the map load"
         st.shutdown()
 
-    echo "timportplace: placed, identical, refused, chosen, no system"
+      block kept_after_reopen:
+        # The choice is on the copy. This run has none: import and File > Open must
+        # still place the file as the restore did.
+        let bare = fx.dir / "kept-nodatum.p1"
+        withoutDatum(p1, bare)
+        let job = fx.dir / "kept"
+        var st = start(config)
+        st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
+        doAssert st.settle(st.inProject and st.projectOpening.len == 0), st.story
+        st.setNow("EPSG:2278", "is now NAD83")
+        st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: bare, code: "EPSG:4326",
+          byHand: true))
+        var picked = CrsDef()
+        doAssert st.settle(st.crsChoices.chosenFor(bare, picked)), "the choice was not kept: " &
+          st.story
+        st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[
+          JoinFile(path: bare, kind: jkP1)])
+        doAssert st.settle(st.kept(1)), "the chosen file was not kept: " & st.story
+        st.shutdown()
+        st = openAgain(config, job)
+        let name = bare.extractFilename
+        let at = st.layerNamed(name)
+        doAssert at >= 0, "the restore placed nothing: " & st.story
+        let want = st.survey.layers[at].stationsOf(prSource)
+        doAssert want.len == sources.len, "restore placed " & $want.len
+        let copy = st.keptCopy(bare)
+        doAssert copy.len > 0 and fileExists(copy), "no copy of the chosen file"
+        st.shutdown()
+
+        proc placed(st: AppState; how: string) =
+          doAssert not st.said("choose the file's coordinate system"), how & " was refused: " &
+            st.story
+          doAssert not st.said("headers name no datum"), how & " was refused: " & st.story
+          let i = st.layerNamed(name)
+          doAssert i >= 0, how & " left no layer: " & st.story
+          let gap = stationGap(st.survey.layers[i].stationsOf(prSource), want)
+          doAssert gap.len == 0, how & " disagreed with the restore: " & gap
+
+        st = openAgain(config, job)
+        st.openSeismic(sgy)
+        st.importFor(@[JoinFile(path: bare, kind: jkP1)])
+        doAssert st.joinReport.outcome != joFailed, "import of the original failed: " & st.story
+        doAssert st.settle(st.jobs.active.len == 0 and not st.importing), st.story
+        placed(st, "import of the original")
+        st.shutdown()
+
+        st = openAgain(config, job)
+        st.openSeismic(sgy)
+        st.importFor(@[JoinFile(path: copy, kind: jkP1)])
+        doAssert st.joinReport.outcome != joFailed, "import of the copy failed: " & st.story
+        doAssert st.settle(st.jobs.active.len == 0 and not st.importing), st.story
+        placed(st, "import of the copy")
+        st.shutdown()
+
+        st = openAgain(config, job)
+        st.apply Command(kind: ckOpen, paths: @[bare])
+        doAssert st.settle(st.jobs.active.len == 0), st.story
+        placed(st, "Open of the original")
+        st.shutdown()
+
+        st = openAgain(config, job)
+        st.apply Command(kind: ckOpen, paths: @[copy])
+        doAssert st.settle(st.jobs.active.len == 0), st.story
+        placed(st, "Open of the copy")
+        st.shutdown()
+
+        st = openAgain(config, job)
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: copy)
+        doAssert st.settle(st.jobs.active.len == 0), st.story
+        placed(st, "Open of an unlisted copy")
+        st.shutdown()
+
+    echo "timportplace: placed, identical, refused, chosen, no system, kept after reopen"
 
 when isMainModule:
   main()

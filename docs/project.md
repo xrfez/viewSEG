@@ -350,7 +350,8 @@ The survey files can be large (an R file of 200 000 stations, an S file of two m
 relation files of tens of millions of records), and reading them is the slow part of an
 import. When the user imports a survey with a project open, the import runs as always.
 While a seismic file is open, each survey file is placed into the project's coordinate
-system as a file loaded on the map is, before its points are matched, so the map, the
+system as a file loaded on the map is (a file the project keeps, from the choice kept
+on its copy), before its points are matched, so the map, the
 match and a later reopen agree; a latitude and longitude file whose headers name no
 datum is refused in the map load's words unless the user chose its system. Then, on
 the background lane, its files are copied into `survey/files/` and read once more into
@@ -358,8 +359,9 @@ the background lane, its files are copied into `survey/files/` and read once mor
 text. A reopened survey is placed into the project's coordinate system as a file loaded
 on the map is, from a system the user chose for that file (kept with its copy) or, when they
 chose none, from what the file says. Once that survey file is loaded, a change or a clearing
-of the system chosen for it is refused and changes nothing: remove that survey file and load
-it again to choose another system. A file that cannot be placed is refused in those words
+of the system chosen for it is refused and changes nothing, as is an answer that arrives
+after the file is loaded: remove that survey file and load it again to choose another
+system. File > Open of a survey file the project keeps is placed the same way. A file that cannot be placed is refused in those words
 and left out, and the project still opens. With no project system, a latitude/longitude file
 is drawn at its degree values, as a map-only load of that file is.
 
