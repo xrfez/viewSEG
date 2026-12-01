@@ -178,6 +178,7 @@ proc main*() =
     doAssert "after lining up" notin zero["verdictLine"].getStr, zero["verdictLine"].getStr
     let half = openLate(SynthSweep(f0: 8, f1: 80, seconds: 10, tailS: 0.001, amp: 1000,
       delayMs: 0.5), "half.sgy")
+    doAssert half["plan"]["shiftMs"].kind == JFloat, $half["plan"]
     doAssert half["verdictLine"].getStr.startsWith("✗ FAIL: the sweep started 0.5 ms late"),
       half["verdictLine"].getStr
     doAssert "after lining up by 0.5 ms" in half["verdictLine"].getStr, half["verdictLine"].getStr
@@ -190,6 +191,8 @@ proc main*() =
       "ms later" notin other["verdictLine"].getStr, other["verdictLine"].getStr
     doAssert other["alignment"]["shiftMs"].kind == JNull, $other["alignment"]
     doAssert other["alignment"]["match"].kind == JNull, $other["alignment"]
+    doAssert other["plan"]["shiftMs"].kind == JNull, $other["plan"]
+    doAssert other["plan"]["delay"].kind == JNull, $other["plan"]
     doAssert "aligned to the recorded reference" notin other["alignment"]["words"].getStr,
       $other["alignment"]
     let inside = SynthSweep(f0: 8, f1: 80, seconds: 10, tailS: 0.001, amp: 1000,
