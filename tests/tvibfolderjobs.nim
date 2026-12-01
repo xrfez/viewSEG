@@ -17,7 +17,8 @@
 ## `settingsReachQc` finds "the window's settings were not kept". With the profile's
 ## reference used instead of the chosen one, `chosenReferenceWins` names the stored id.
 ## With the stored force scale used, `scaleInForce` finds NaN. With `withShots` left out,
-## `shotLogMatch` finds no FFID.
+## `shotLogMatch` finds no FFID. With the late record's row still naming
+## "(no project reference is chosen)", `lateAgainstProject` names it.
 
 import std/[math, monotimes, options, os, strutils, times]
 import parseSEG
@@ -27,7 +28,7 @@ import viewSEG/core/[analysis, jobs, persist, project, references, session, sett
   signatures, sigjudge, sigtypes, state, sweepinfo, threads, units, vibanalysis, vibfolderconf,
   vibfolderjobs, vibfolderqc, vibjudge, vibprofile]
 import viewSEG/view/vibfolderwords
-import utils/[chosenref, fixtures, sigfiles, waiting]
+import utils/[chosenref, fixtures, sigfiles, vibsynth, waiting]
 
 const Samples = 6000
 
@@ -415,6 +416,29 @@ proc main*() =
     for w in row.warnings:
       if "follows set A (probable)" in w: said = true
     doAssert said, $row.outcome & " " & $row.warnings
+
+  block lateAgainstProject:
+    ## A record whose sweep starts beyond the search range after the project's
+    ## reference has no clear match: its row names no other reference. Seen to
+    ## fail when the row said "(no project reference is chosen)" for it.
+    markWorkerThread()
+    let sweep = SynthSweep(f0: 8, f1: 80, seconds: 10, tailS: 0.001, amp: 1000)
+    let refPath = dir / "late-ref.sgy"
+    writeReferenceFile(refPath, "sweep-late", 1000.0, sweep.referenceOf.sweepRow,
+      ReferenceOrigin())
+    let late = SynthSweep(f0: 8, f1: 80, seconds: 10, tailS: 0.001, amp: 1000,
+      delayMs: 2050)
+    let latePath = dir / "late2050.sgy"
+    let trace = late.sweepRow
+    writeVibSegy(latePath, [trace, trace, trace, trace], 1.0, [21'i16, 19, 18, 20])
+    let got = runJob(@[FolderListed(path: latePath, converted: true)], ask,
+      reference = FolderReference(path: refPath, name: "sweep-late"))
+    doAssert got.st == jsDone, got.error
+    let row = rowOf(got.table, latePath)
+    doAssert row.outcome == foJudged, $row.outcome & " " & row.problem
+    for w in row.warnings:
+      doAssert "no project reference is chosen" notin w, $row.warnings
+      doAssert not w.startsWith("Measured against"), $row.warnings
 
   block archiveCited:
     ## A held archive reference is named on the row. Seen to fail when the

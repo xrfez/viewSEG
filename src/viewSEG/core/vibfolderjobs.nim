@@ -498,7 +498,7 @@ proc judgeFile(ctx: ItemContext; item: FolderListed; pairPath: string; pairInfo:
     if held.samples.len > 0 and not missed:
       let label = if held.name.len > 0: held.name else: "reference"
       answer.against = "Measured against the project reference " & label
-    elif at[vsReference] >= 0 and at[vsReference] < names.len:
+    elif not missed and at[vsReference] >= 0 and at[vsReference] < names.len:
       # the window's sentence when no project reference is chosen
       let why = if held.recorded:
           "the project reference " & held.name & " is a trace of the record"

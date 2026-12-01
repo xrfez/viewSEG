@@ -10,6 +10,8 @@
 ## Seen to fail: with the part's `offeredNow` counting every class, the count at
 ## look was wrong; with `savedLevel` always given, the same-level check failed;
 ## with the page's "Settings > Agent" sentence edited, the page check failed.
+## With the unaligned report's match number kept, the late sweeps' `alignment.match`
+## is a number, not null.
 
 import std/[json, os, strutils]
 import viewSEG/core/[agentlevel, agentlevels, state]
@@ -162,6 +164,9 @@ proc main*() =
       doAssert win["verdictLine"].getStr == "✗ FAIL: " & sentence, name & " " &
         win["verdictLine"].getStr
       doAssert win["plan"]["delay"].getStr == "no clear match", name
+      # the stored reference's place is unaligned, with no match number (null)
+      doAssert win["alignment"]["kind"].getStr == "unaligned", $win["alignment"]
+      doAssert win["alignment"]["match"].kind == JNull, $win["alignment"]
       doAssert win["qcLimits"].len == 0, name
       doAssert not win.hasKey("windowStats"), name
     let zero = openLate(SynthSweep(f0: 8, f1: 80, seconds: 10, tailS: 0.001, amp: 1000),

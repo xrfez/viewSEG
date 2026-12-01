@@ -700,7 +700,7 @@ proc serve(p: ptr ReaderObj; a: AnalysisAsk; viewOf: var ref CorrelateView;
                       stored = placedSinc(archiveSamples, al.shiftMs, dtMs)
                     else:
                       placedAt = AlignReport(kind: "unaligned", shiftMs: NaN,
-                        match: al.match, words: noClearMatchWords(searchRangeMs(dtMs,
+                        match: NaN, words: noClearMatchWords(searchRangeMs(dtMs,
                           max(rows[recorded].len, archiveSamples.len))))
                   else:
                     stored = startedAt(archiveSamples, a.archiveStartMs, dtMs)
