@@ -67,6 +67,39 @@ proc main*() =
         doAssert "backup" notin e.text.toLowerAscii, e.text
       st.shutdown()
 
+    block lateAnswerAfterClose:
+      # A look at job's copy is in flight when the project closes. Its answer arrives after
+      # the close: it must be dropped, and the next project must not show job's date.
+      let jobB = fx.dir / "JobB"
+      block makeJobB:
+        var other = start(config)
+        other.apply Command(kind: ckNewProject, projectPath: jobB, dataFolders: @[field])
+        doAssert other.settle(other.inProject and other.projectOpening.len == 0 and
+          other.recordsReady)
+        other.apply Command(kind: ckCloseProject)
+        other.shutdown()
+      var st = start(config)
+      st.openProject(job)
+      doAssert st.settle(st.databaseBackupLine.dated), st.databaseBackupLine
+      st.askFolderCopy()
+      var late = -1
+      for name, value in st.fieldPairs: # the serial is not exported
+        when name == "folderCopySerial": late = value
+      doAssert late > 0, "the look's serial was not read"
+      st.apply Command(kind: ckCloseProject)
+      doAssert st.databaseBackupLine == "", st.databaseBackupLine
+      st.takeFolderCopy($late & "\tyes\t10\t946684800\tno\t0\t0")
+      doAssert st.databaseBackupLine == "", st.databaseBackupLine
+      doAssert st.folderCopyWhy == "checking",
+        "the closed project's answer was kept: " & st.folderCopyWhy
+      st.apply Command(kind: ckOpenProject, projectPath: jobB)
+      # B's look is asked as the project opens: its answer comes in a later drain.
+      doAssert st.settle(st.inProject), "the project did not open"
+      doAssert not st.databaseBackupLine.dated, st.databaseBackupLine
+      doAssert st.settle(st.databaseBackupLine == "Database backup: none"),
+        st.databaseBackupLine
+      st.shutdown()
+
     doAssert uiCalls().len == 0, "the window's thread called the file system: " & $uiCalls()
 
   echo "tdbline: done"

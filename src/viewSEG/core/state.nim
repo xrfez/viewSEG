@@ -2673,7 +2673,9 @@ proc refreshFolderCopy*(state: var AppState) =
   state.askFolderCopy()
 
 proc takeFolderCopy(state: var AppState; text: string) =
-  ## The disk thread's look at the folder copy and the local file. An older look is dropped.
+  ## The disk thread's look at the folder copy and the local file. An older look is dropped,
+  ## and so is any look once no project is open.
+  if state.project.dir.len == 0: return # inProject, which is defined further down
   let p = text.split('\t')
   if p.len < 7: return
   var serial = 0
@@ -10489,6 +10491,7 @@ proc leaveProject(state: var AppState; restoreUser: bool; switchRecords = true) 
   state.forgetSaves()
   inc state.rulesRevision # (none now)
   state.importReopenOnClose = false
+  inc state.folderCopySerial # a look still on its way for the closed project is dropped
   state.folderCopyState = ""
   state.folderCopyPending = false
   state.folderCopyAt = ""
