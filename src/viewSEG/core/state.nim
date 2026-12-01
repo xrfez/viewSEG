@@ -334,11 +334,11 @@ type
       ## store a trace (as recorded, reversed when the trace is), cut to a time window, as a named reference
     ckGenerateReference = "generate reference"
       ## make a sweep with processSEG and store it as a named reference
-    ckPilotReference = "record reference"
+    ckPilotReference = "reference from record"
       ## store a rule as a named reference: a trace of the record (an auxiliary
       ## one, or a numbered one) and a window of it, taken from each record
       ## when the reference is the chosen one
-    ckPilotPreview = "record reference preview"
+    ckPilotPreview = "reference from record preview"
       ## ask for the trace a rule would take from the record on show (the
       ## Generate dialog's preview); read off the UI thread
     ckSelectReference = "select reference"
@@ -740,7 +740,7 @@ type
         ## samples, used when `shiftTyped` is true (else linear phase uses
         ## (taps - 1) / 2, and a minimum-phase filter none). Nothing is read from a file's headers
     of ckPilotReference, ckPilotPreview:
-      refRecord*: PilotRule
+      refFromRecord*: PilotRule
         ## ckPilotReference, ckPilotPreview: `aux` true: auxiliary trace `trace`
         ## of the record, else trace `trace` of the record (from 1); the window
         ## from `startMs` for `spanMs`; `phaseDeg` 0 (left out) or 180 (turned
@@ -15513,9 +15513,9 @@ func pilotShownKey*(state: AppState): string =
   if i < 0: "" else: state.sessions[i].path & "#" & $g
 
 proc pilotPreviewAsk(state: var AppState; cmd: Command) =
-  ## The pilot `cmd.refRecord` would take from the record on show, read off the
+  ## The pilot `cmd.refFromRecord` would take from the record on show, read off the
   ## UI thread; what the dialog keeps until the new one is ready.
-  let rule = cmd.refRecord
+  let rule = cmd.refFromRecord
   let (i, g) = state.shownRecord
   template shown: untyped = state.pilotShown
   proc say(state: var AppState; problem, record: string; key: string) =
@@ -15554,7 +15554,7 @@ proc pilotReference(state: var AppState; cmd: Command) =
   if why.len > 0:
     state.ignore(cmd, why)
     return
-  var rule = cmd.refRecord
+  var rule = cmd.refFromRecord
   let bad = pilotProblem(rule)
   if bad.len > 0:
     state.ignore(cmd, bad)

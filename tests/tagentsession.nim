@@ -384,7 +384,8 @@ proc main*() =
       doAssert not st.compareOpen
       st.agent(%*{"kind": "clear compare", "compareSlot": "both"})
       doAssert not st.compareA.filled and not st.compareB.filled
-      st.agent(%*{"kind": "record reference preview", "refRecord": {"aux": true, "trace": 1,
+      st.agent(%*{"kind": "reference from record preview", "refFromRecord": {"aux": true,
+        "trace": 1,
         "startMs": 0, "spanMs": 100}})
       st.agent(%*{"kind": "select", "traces": [t]})
       st.agent(%*{"kind": "headers shown", "inspect": ["trace headers", "trace samples"]})
@@ -595,7 +596,7 @@ proc main*() =
       # with a project open the project keeps both, and its references: no ask
       st.agent(%*{"kind": "store reference"})
       st.agent(%*{"kind": "generate reference"})
-      st.agent(%*{"kind": "record reference"})
+      st.agent(%*{"kind": "reference from record"})
       st.agent(%*{"kind": "delete reference"})
       st.agent(%*{"kind": "rename reference"})
       st.agent(%*{"kind": "copy reference"})

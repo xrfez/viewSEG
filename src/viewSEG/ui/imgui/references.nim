@@ -472,7 +472,7 @@ proc followPilot(ui: var ReferencesUi; st: AppState; rule: PilotRule;
   let wait = if ui.pilotAsked.len == 0: 0 else: 4
   if ui.pilotStable >= wait and ui.pilotAsked != key:
     ui.pilotAsked = key
-    output.commands.add Command(kind: ckPilotPreview, refRecord: rule)
+    output.commands.add Command(kind: ckPilotPreview, refFromRecord: rule)
   let shown = st.pilotPreview
   if shown.gen != ui.pilotGen:
     ui.pilotGen = shown.gen
@@ -694,7 +694,7 @@ proc drawGenerate(ui: var ReferencesUi; st: AppState; t: Theme; marks: var Marks
     else:
       var made = rule
       if made.name.strip.len == 0: made.name = defaultPilotName(made)
-      result.commands.add Command(kind: ckPilotReference, refRecord: made)
+      result.commands.add Command(kind: ckPilotReference, refFromRecord: made)
     igCloseCurrentPopup()
   igEndDisabled()
   marks.mark("generate.ok")

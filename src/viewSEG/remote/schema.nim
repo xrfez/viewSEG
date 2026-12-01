@@ -76,10 +76,10 @@ const
     ## only the show and the opacity of one the user added. A file opened
     ## again with other options (`ckReopen`) is read as before, read-only, for
     ## the session; a folder for a demultiplexed copy, which would be written
-    ## there, is refused. A reference (listed, stored, generated, a record reference stored or
+    ## there, is refused. A reference (listed, stored, generated, a reference from a record stored or
     ## previewed, selected, renamed, deleted, copied into the project) is the project's
     ## `references` folder when one is open, otherwise the program's own archive, never a
-    ## seismic file. Storing, generating, storing a record reference, renaming, deleting or copying
+    ## seismic file. Storing, generating, storing a reference from a record, renaming, deleting or copying
     ## one is what an open project keeps and follows the level; with no project it is asked
     ## at write. Selecting one is for the session when an agent asks, as a setting is
 

@@ -282,7 +282,7 @@ proc main*() =
         OwnPilotWords notin listen.sentence, listen.sentence
       # a pilot rule: the file's own pilot is the reference, said and counted
       let before = st.references.entries.len
-      st.apply Command(kind: ckPilotReference, refRecord: PilotRule(name: "trace rule",
+      st.apply Command(kind: ckPilotReference, refFromRecord: PilotRule(name: "trace rule",
         aux: true, trace: 1, startMs: 0, spanMs: 10000))
       doAssert st.settle(st.references.entries.len > before)
       for e in st.references.entries:

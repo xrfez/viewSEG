@@ -195,7 +195,7 @@ const
       ckGenerateReference, ckPilotReference, ckDeleteReference, ckRenameReference,
       ckCopyReference}
     ## Keep when a project is open. With no project the door raises these to
-    ## write. Store, generate, a record reference, delete and rename then write the
+    ## write. Store, generate, a reference from a record, delete and rename then write the
     ## program's own archive. A copy is asked and then ignored.
   PreferenceRefusal* = {ckSettings, ckImportSettings, ckRememberPlace, ckLayout, ckLoadLayout,
       ckAgentLevel}
