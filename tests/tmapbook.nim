@@ -1,0 +1,316 @@
+## A map layer's size scale and show tick, kept in the window book (`layout.nif`,
+## `(windows (map (layer ...)))`), with an open project only. A layer is named by the
+## project-relative path, the role and the kind. Only a departure from untouched (scale 1,
+## shown) is written. An entry whose layer is not loaded is kept. Group ticks, pan, zoom,
+## filters, the ruler and underlay rows are not in the book.
+##
+## Seen to fail: with the gate in the `ckWindows` command left at the Output window and the
+## Slice dialog, a session with no project kept the map choices ("no project: the book would
+## keep them"); with the scale check left out of the command, "the refusal was not in words";
+## with an outside path taken by the book, "a layer outside the project was written"; with a
+## save that left a default book unwritten, `"(map" notin squeezed(readFile(jobA /
+## ProjectLayoutName))` and the file still held the layer.
+
+import std/[json, math, options, os, strutils]
+import viewSEG/core/[layouts, project, state]
+import viewSEG/remote/tools
+import utils/waiting
+
+func squeezed(s: string): string =
+  for c in s:
+    if c notin {' ', '\n', '\r', '\t'}: result.add c
+
+proc start(dir: string): AppState =
+  createDir(dir)
+  result = initAppState()
+  result.keepLayoutsIn(dir, [])
+
+proc layer(file: string; role: MapBookRole; kind: MapBookKind; scale = 1'f32;
+    shown = true): MapLayerPatch =
+  result = MapLayerPatch(file: file, role: role, kind: kind)
+  if scale != 1: result.scale = some(scale)
+  if not shown: result.shown = some(false)
+
+proc mapBook(layers: varargs[MapLayerPatch]): WindowBook =
+  result.apply(widMap, WindowPatch(map: MapPatch(layers: @layers)))
+
+proc setMap(st: var AppState; layers: seq[MapLayerPatch]; origin = coWindow) =
+  st.apply Command(kind: ckWindows, origin: origin, window: widMap,
+    windowPatch: WindowPatch(map: MapPatch(layers: layers)))
+
+const
+  Src = "survey/files/a.rps"
+  Rcv = "survey/files/b.rps"
+
+proc main*() =
+  block untouched:
+    let plain = squeezed(layoutDocument(Layout(imgui: "x")))
+    doAssert "(map" notin plain, "an untouched book wrote a map node: " & plain
+    doAssert not compiles(WindowBook().hiddenGroups) and not compiles(WindowBook().view) and
+      not compiles(WindowBook().ruler) and not compiles(WindowBook().underlays) and
+      not compiles(MapLayerEntry().scale) and not compiles(MapLayerEntry().hidden) and
+      not compiles(mbkHighlight), "a choice the book must not keep is in it"
+    doAssert mapBook().mapLayers.len == 0
+    doAssert mapBook(layer(Src, mbrSource, mbkSurvey)).mapLayers.len == 0,
+      "an untouched layer was stored"
+
+  block roundTrip:
+    let kept = mapBook(layer(Src, mbrSource, mbkSurvey, 2, false),
+      layer(Rcv, mbrReceiver, mbkTraces, 0.5))
+    let l = Layout(name: "M", imgui: "[Window][x]\n", windows: kept)
+    var problems: seq[string]
+    let back = readLayout(layoutDocument(l), "x.nif", problems)
+    doAssert problems.len == 0, $problems
+    doAssert back == l, "the map choices did not round-trip"
+    doAssert back.windows.mapLayers.len == 2
+    doAssert back.windows.mapLayers[0].file == Src and
+      back.windows.mapLayers[0].role == mbrSource and
+      back.windows.mapLayers[0].kind == mbkSurvey and
+      back.windows.mapLayers[0].scaleOf == 2 and not back.windows.mapLayers[0].shown
+    doAssert back.windows.mapLayers[1].file == Rcv and
+      back.windows.mapLayers[1].kind == mbkTraces and
+      back.windows.mapLayers[1].scaleOf == 0.5 and back.windows.mapLayers[1].shown
+    let text = squeezed(layoutDocument(l))
+    doAssert "(map(layer(file(path\"" & Src & "\"))(rolesource)(kindsurvey)(scale2.0)" &
+      "(shownoff))(layer(file(path\"" & Rcv & "\"))(rolereceiver)(kindtraces)(scale0.5)))" in
+      text, text
+    doAssert "absolute" notin text and "hiddenGroups" notin text
+    # choosing the untouched state again removes the entry, and only that entry
+    var b = kept
+    b.apply(widMap, WindowPatch(map: MapPatch(layers: @[
+      MapLayerPatch(file: Src, role: mbrSource, kind: mbkSurvey, scale: some(1'f32),
+        shown: some(true))])))
+    doAssert b.mapLayers.len == 1 and b.mapLayers[0].file == Rcv, "back to untouched stayed"
+    doAssert "(kindsurvey)" notin squeezed(layoutDocument(Layout(imgui: "x", windows: b)))
+
+  block partial:
+    var b = mapBook(layer(Src, mbrSource, mbkSurvey, 2, false),
+      layer(Rcv, mbrReceiver, mbkSurvey, 3))
+    b.apply(widMap, WindowPatch(map: MapPatch(layers: @[
+      MapLayerPatch(file: Src, role: mbrSource, kind: mbkSurvey, scale: some(4'f32))])))
+    doAssert b.mapLayers[0].scaleOf == 4 and not b.mapLayers[0].shown and
+      b.mapLayers[1].scaleOf == 3, "a patch of one field changed another layer or field"
+    b.apply(widMap, WindowPatch())
+    doAssert b.mapLayers[0].scaleOf == 4, "an empty patch changed the book"
+    let given = b.given(widMap, WindowPatch(map: MapPatch(layers: @[
+      MapLayerPatch(file: Src, role: mbrSource, kind: mbkSurvey, shown: some(true))])))
+    doAssert given.map.layers.len == 1 and given.map.layers[0].shown == some(false) and
+      given.map.layers[0].scale.isNone, "given prefilled what was not asked"
+    var c = mapBook(layer(Src, mbrSource, mbkSurvey, 2))
+    c.apply(widSlice, WindowPatch(slice: SlicePatch(align: some(sakLinear))))
+    c.apply(widOutput, WindowPatch(output: OutputPatch(mirror: some(false))))
+    doAssert c.mapLayers[0].scaleOf == 2 and c.slice.align == sakLinear and not c.output.mirror,
+      "a patch for another window changed the map"
+    c.apply(widMap, WindowPatch(map: MapPatch(layers: @[layer(Rcv, mbrSource, mbkShotLog, 2)]),
+      slice: SlicePatch(order: some(sokStation)),
+      output: OutputPatch(keepOwn: some(true))))
+    doAssert c.slice.order == sokSource and not c.output.keepOwn and c.mapLayers.len == 2,
+      "a map patch changed another window's fields"
+
+  block damaged:
+    const head = "(.nif27)\n(.vendor \"viewSEG\")\n(layout (version 1) (imgui \"x\")\n"
+    var problems: seq[string]
+    let bad = head & "(windows (map (colour red) (layer (file (path \"" & Src &
+      "\")) (role source) (kind survey) (scale 9) (shown off)) (layer (file (path \"" &
+      Src & "\")) (role source) (kind survey) (scale 2.0)) (layer (file (path \"../out.rps\")) " &
+      "(role source) (kind survey) (scale 2.0)) (layer (file (path \"" & Rcv &
+      "\")) (role source) (kind no) (scale 2)))))"
+    let back = readLayout(bad, "bad.nif", problems)
+    doAssert back.windows.mapLayers.len == 1 and back.windows.mapLayers[0].scaleOf == 2,
+      "a later good entry was dropped with the bad one: " & $back.windows.mapLayers
+    doAssert problems.len >= 4, $problems
+    doAssert "in (map) is not known" in problems[0], $problems
+    doAssert "(scale) is not a size" in problems[1], $problems
+    doAssert "project-relative" in problems[2], $problems
+    doAssert "(kind) is not survey" in problems[3], $problems
+    problems.setLen 0
+    let twice = head & "(windows (map (layer (file (path \"" & Src &
+      "\")) (role source) (kind survey) (scale 2.0) (shown off)) (layer (file (path \"" &
+      Src & "\")) (role source) (kind survey) (scale 3.0)))))"
+    let kept = readLayout(twice, "twice.nif", problems)
+    doAssert kept.windows.mapLayers.len == 1 and kept.windows.mapLayers[0].scaleOf == 2
+    doAssert problems.len == 1 and "given twice" in problems[0], $problems
+    problems.setLen 0
+    var many = "(windows (map"
+    for i in 0 .. MaxMapLayers:
+      many.add " (layer (file (path \"survey/f" & $i & ".rps\")) (role source) (kind survey) " &
+        "(scale 2.0))"
+    many.add ")))"
+    let over = readLayout(head & many, "over.nif", problems)
+    doAssert over.windows.mapLayers.len == MaxMapLayers, $over.windows.mapLayers.len
+    doAssert problems.len == 1 and "at most " & $MaxMapLayers in problems[0], $problems
+
+  let tmp = getTempDir() / ("viewseg_tmapbook_" & $getCurrentProcessId())
+  removeDir(tmp)
+  createDir(tmp)
+
+  block token:
+    let dir = tmp / "tok"
+    let inside = dir / "survey" / "files" / "a.rps"
+    createDir(inside.parentDir)
+    writeFile(inside, "x")
+    doAssert mapFileToken(dir, inside) == "survey/files/a.rps", mapFileToken(dir, inside)
+    doAssert mapFileToken(dir, tmp / "other.rps").len == 0
+    doAssert mapFileToken("", inside).len == 0
+    doAssert not "../x".isMapToken and not "/tmp/x".isMapToken and not "a\\b".isMapToken
+    doAssert "survey/files/a.rps".isMapToken
+
+  block noProject:
+    let cfg = tmp / "none"
+    var st = start(cfg)
+    st.setMap(@[layer(Src, mbrSource, mbkSurvey, 2, false)])
+    doAssert st.windows.mapLayers.len == 1 and st.windows.mapLayers[0].scaleOf == 2,
+      "the session did not show the choice"
+    doAssert st.keptWindows.mapLayers.len == 0, "no project: the book would keep them"
+    st.flushFiles()
+    doAssert not fileExists(cfg / LayoutFileName) or
+      "(map" notin squeezed(readFile(cfg / LayoutFileName)),
+      "a session with no project wrote the map choices"
+    st.setMap(@[layer("/tmp/outside.rps", mbrSource, mbkSurvey, 2)])
+    doAssert st.windows.mapLayers.len == 1 and st.windows.mapLayers[0].file == Src,
+      "a layer outside the project was written"
+    st.shutdown()
+
+  block agentLevels:
+    let cfg = tmp / "agent"
+    let field = tmp / "agent-field"
+    let job = tmp / "AgentJob"
+    createDir(field)
+    var st = start(cfg)
+    st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
+    doAssert settle(st, st.inProject), "the project did not open"
+    st.agentLevel = alLook
+    st.setMap(@[layer(Src, mbrSource, mbkSurvey, 2)], coAgent)
+    doAssert st.windows.mapLayers.len == 1, "an agent's choice did not show"
+    doAssert st.keptWindows.mapLayers.len == 0, "look wrote what a save keeps"
+    st.agentLevel = alChange
+    st.setMap(@[layer(Src, mbrReceiver, mbkSurvey, 3)], coAgent)
+    doAssert st.keptWindows.mapLayers.len == 0, "change wrote what a save keeps"
+    st.flushFiles()
+    doAssert not fileExists(job / ProjectLayoutName) or
+      "(map" notin squeezed(readFile(job / ProjectLayoutName)),
+      "an agent below keep reached layout.nif"
+    st.agentLevel = alKeep
+    st.setMap(@[layer(Src, mbrSource, mbkSurvey, 2, false)], coAgent)
+    doAssert st.keptWindows.mapLayers.len == 1 and not st.keptWindows.mapLayers[0].shown,
+      "keep did not write the choice"
+    let fe = Frontend()
+    var applied = false
+    let command = %*{"kind": "window settings", "window": "map", "windowPatch": {"map": {
+      "layers": [{"file": Src, "role": "source", "kind": "survey", "scale": 4}]}}}
+    let answer = st.runCommand(fe, $command, applied)
+    doAssert applied, $command & ": " & answer
+    doAssert st.windows.mapLayers[0].scaleOf == 4 and not st.windows.mapLayers[0].shown,
+      "a partial patch reset the tick"
+    doAssert st.windows.slice == SliceDialog() and st.windows.output == OutputWindow(),
+      "a map patch changed another window"
+    st.flushFiles()
+    doAssert "(scale4.0)(shownoff)" in squeezed(readFile(job / ProjectLayoutName)),
+      readFile(job / ProjectLayoutName)
+    # an entry for a layer that is not loaded survives the save
+    doAssert st.survey.layers.len == 0
+    doAssert st.keptWindows.mapLayers[0].file == Src
+    st.shutdown()
+
+  block refusedInWords:
+    let cfg = tmp / "refuse"
+    let field = tmp / "refuse-field"
+    let job = tmp / "RefuseJob"
+    createDir(field)
+    var st = start(cfg)
+    st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
+    doAssert settle(st, st.inProject), "the project did not open"
+    st.agentLevel = alKeep
+    st.setMap(@[layer(Src, mbrSource, mbkSurvey, 2)], coAgent)
+    let fe = Frontend()
+    for (bad, words) in [
+        (%*{"kind": "window settings", "window": "map", "windowPatch": {"map": {
+          "layers": [{"file": Src, "role": "source", "kind": "survey", "scale": 9,
+            "shown": false}]}}}, "outside"),
+        (%*{"kind": "window settings", "window": "map", "windowPatch": {"map": {
+          "layers": [{"file": Src, "role": "source", "kind": "survey", "scale": 2},
+            {"file": Src, "role": "source", "kind": "survey", "scale": 3}]}}}, "given twice"),
+        (%*{"kind": "window settings", "window": "map", "windowPatch": {"map": {
+          "colour": "red", "layers": [{"file": Src, "role": "source", "kind": "survey",
+            "scale": 3}]}}}, "no field")]:
+      var applied = false
+      let answer = st.runCommand(fe, $bad, applied)
+      doAssert words in answer, "the refusal was not in words: " & answer
+      doAssert st.windows.mapLayers.len == 1 and st.windows.mapLayers[0].scaleOf == 2 and
+        st.windows.mapLayers[0].shown, "a refused command changed the book: " & answer
+    var over = newJArray()
+    for i in 0 .. MaxMapLayers:
+      over.add %*{"file": "survey/f" & $i & ".rps", "role": "source", "kind": "survey",
+        "scale": 2}
+    var applied = false
+    let tooMany = %*{"kind": "window settings", "window": "map",
+      "windowPatch": {"map": {"layers": over}}}
+    let answer = st.runCommand(fe, $tooMany, applied)
+    doAssert "at most " & $MaxMapLayers in answer, "the refusal was not in words: " & answer
+    doAssert st.windows.mapLayers.len == 1, "a list over the cap was taken"
+    st.apply Command(kind: ckWindows, origin: coAgent, window: widMap,
+      windowPatch: WindowPatch(map: MapPatch(layers: @[
+        MapLayerPatch(file: Src, role: mbrSource, kind: mbkSurvey, scale: some(float32(NaN)))])))
+    doAssert "not a number" in st.log[st.log.len - 1].text, st.log[st.log.len - 1].text
+    doAssert st.windows.mapLayers[0].scaleOf == 2, "NaN was taken"
+    st.shutdown()
+
+  block project:
+    let cfg = tmp / "switch"
+    let field = tmp / "switch-field"
+    let jobA = tmp / "JobA"
+    let jobB = tmp / "JobB"
+    createDir(field)
+    var st = start(cfg)
+    st.setMap(@[layer(Src, mbrSource, mbkSurvey, 4)])
+    st.apply Command(kind: ckNewProject, projectPath: jobA, dataFolders: @[field])
+    doAssert settle(st, st.inProject and st.project.dir == jobA), "project A did not open"
+    doAssert st.windows.mapLayers.len == 0, "the session's choice was shown in A"
+    st.setMap(@[layer(Src, mbrSource, mbkSurvey, 2, false), layer(Rcv, mbrReceiver, mbkSurvey, 3)])
+    st.flushFiles()
+    let written = squeezed(readFile(jobA / ProjectLayoutName))
+    doAssert "(scale2.0)(shownoff)" in written and "(scale3.0)" in written, written
+    let bytes = readFile(jobA / ProjectLayoutName)
+    st.apply Command(kind: ckNewProject, projectPath: jobB, dataFolders: @[field])
+    doAssert settle(st, st.inProject and st.project.dir == jobB), "project B did not open"
+    doAssert st.windows.mapLayers.len == 0, "A's choices were carried into B"
+    st.flushFiles()
+    if fileExists(jobB / ProjectLayoutName):
+      doAssert "(map" notin squeezed(readFile(jobB / ProjectLayoutName)),
+        "switching wrote the map choices into B"
+    doAssert readFile(jobA / ProjectLayoutName) == bytes, "opening B rewrote A's layout"
+    st.setMap(@[layer(Src, mbrReceiver, mbkTraces, 0.5)])
+    st.flushFiles()
+    st.apply Command(kind: ckOpenProject, projectPath: jobA)
+    doAssert settle(st, st.inProject and st.project.dir == jobA), "project A did not reopen"
+    doAssert st.windows.mapLayers.len == 2 and st.windows.mapLayers[0].scaleOf == 2 and
+      not st.windows.mapLayers[0].shown and st.windows.mapLayers[1].scaleOf == 3,
+      "A's choices did not come back, or B's came"
+    # scale 1 and shown is not a departure: post both, or the helper omits them
+    st.apply Command(kind: ckWindows, window: widMap, windowPatch: WindowPatch(map: MapPatch(
+      layers: @[MapLayerPatch(file: Src, role: mbrSource, kind: mbkSurvey, scale: some(1'f32),
+        shown: some(true)),
+        MapLayerPatch(file: Rcv, role: mbrReceiver, kind: mbkSurvey, scale: some(1'f32),
+          shown: some(true))])))
+    doAssert st.keptWindows.mapLayers.len == 0, "back to untouched left an entry"
+    st.flushFiles()
+    doAssert "(map" notin squeezed(readFile(jobA / ProjectLayoutName)),
+      readFile(jobA / ProjectLayoutName)
+    var s = st.settings
+    s.map.hiddenGroups.incl mgPreplot
+    st.apply Command(kind: ckSettings, settings: s)
+    doAssert st.windows.mapLayers.len == 0 and mgPreplot in st.settings.map.hiddenGroups,
+      "a group tick reached the window book"
+    st.apply Command(kind: ckCloseProject)
+    doAssert settle(st, not st.inProject), "the project did not close"
+    st.flushFiles()
+    doAssert not fileExists(cfg / LayoutFileName) or
+      "(map" notin squeezed(readFile(cfg / LayoutFileName)),
+      "closing a project wrote its choices into the user's layout"
+    doAssert st.windows.mapLayers.len == 1 and st.keptWindows.mapLayers.len == 0,
+      "the session's choice did not come back, or it was kept"
+    st.shutdown()
+  removeDir(tmp)
+
+when isMainModule:
+  main()

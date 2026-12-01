@@ -1,11 +1,12 @@
 ## The window book: job settings of the windows, kept in `layout.nif`
 ## beside the arrangement (docs/project.md). One object, one mutator.
 ## The Files window's sort order, filter text and two drop-downs, the Records and Trace
-## rules windows' sort orders, the Output window's write choices and the Slice dialog's
-## choices are the settings so far.
+## rules windows' sort orders, the Output window's write choices, the Slice dialog's
+## choices and a map layer's size scale and show tick are the settings so far.
 
 import std/options
 import nif
+from mapstate import MinLayerScale, MaxLayerScale, validScale
 
 const
   WindowsBytes* = 64 * 1024
@@ -14,6 +15,12 @@ const
     ## the longest filter text a window keeps; a longer one is cut
   SliceNameBytes* = 255
     ## the longest file name the Slice dialog keeps; a longer one is cut
+  MaxMapLayers* = 64
+    ## layers the book keeps. A survey file has two roles, so 32 files; an entry is a
+    ## path of at most `MapPathBytes` plus a few words, and 64 of those stay under
+    ## `WindowsBytes`
+  MapPathBytes* = 256
+    ## the longest project-relative path a layer entry keeps
 
 type
   WindowId* = enum
@@ -23,6 +30,7 @@ type
     widRules = "rules"
     widOutput = "output"
     widSlice = "slice"
+    widMap = "map"
 
   FilesColumn* = enum
     ## A Files window column, as `layout.nif` names it. Not a `FileColumn`
@@ -140,6 +148,29 @@ type
       ## the file name the user typed, at most `SliceNameBytes` bytes, no folder; empty: the
       ## dialog proposes one
 
+  MapBookRole* = enum
+    ## A map layer's role, as `layout.nif` names it. Not a `PointRole` ordinal.
+    mbrSource = "source"
+    mbrReceiver = "receiver"
+
+  MapBookKind* = enum
+    ## A map layer's kind, as `layout.nif` names it. One word: a NIF tag cannot hold the
+    ## space in "survey file" or "shot log". The highlight has no file and no size control,
+    ## and is not here.
+    mbkSurvey = "survey"
+    mbkTraces = "traces"
+    mbkShotLog = "shotlog"
+
+  MapLayerEntry* = object
+    ## One layer whose size or tick departs from untouched (scale 1, shown). The file is the
+    ## project-relative token `placeOf` writes. Read the size and the tick through `scaleOf`
+    ## and `shown`.
+    file*: string
+    role*: MapBookRole
+    kind*: MapBookKind
+    scale: float32 = 1
+    hidden: bool
+
   FilesWindow* = object
     ## The Files window's settings.
     order*: Option[FilesOrder] ## `none`: nothing was chosen, the table's own default stands
@@ -163,6 +194,8 @@ type
     rules*: RulesWindow
     output*: OutputWindow
     slice*: SliceDialog
+    mapLayers*: seq[MapLayerEntry]
+      ## layers whose size or tick departs from untouched; at most `MaxMapLayers`
 
   OutputPatch* = object
     ## The Output window's settings a `ckWindows` command sets; `none`: not given.
@@ -181,12 +214,26 @@ type
       ## the file name; one with a folder separator in it or over `SliceNameBytes` bytes is
       ## refused by the command (`sliceNameProblem`) and never taken or cut
 
+  MapLayerPatch* = object
+    ## One layer a `ckWindows` command sets. `scale` and `shown` `none`: not given, the book
+    ## keeps its own. A file that is not a project-relative token is not taken.
+    file*: string
+    role*: MapBookRole
+    kind*: MapBookKind
+    scale*: Option[float32]
+    shown*: Option[bool]
+
+  MapPatch* = object
+    ## The map layers a `ckWindows` command sets. A layer not listed is not changed.
+    layers*: seq[MapLayerPatch]
+
   WindowPatch* = object
     ## The settings a `ckWindows` command sets. A field that is `none` is not
     ## given: the book keeps its own. The Files window's sort order, filter,
     ## controller and vibrator, and the Records window's sort order
     ## (`recordsOrder`) and the Trace rules window's (`rulesOrder`), and the Output window's
-    ## write choices (`output`) and the Slice dialog's choices (`slice`).
+    ## write choices (`output`), the Slice dialog's choices (`slice`) and the map layers'
+    ## size and tick (`map`).
     order*: Option[FilesOrder]
     filter*: Option[string] ## the Files window's filter text (cut at `FilterBytes`)
     controller*: Option[int64] ## the Files window's controller serial; given below 0: all
@@ -195,6 +242,7 @@ type
     rulesOrder*: Option[RulesOrder] ## the Trace rules window's sort order
     output*: OutputPatch ## the Output window's write choices
     slice*: SlicePatch ## the Slice dialog's choices
+    map*: MapPatch ## the map layers' size and tick
 
 func cutBytes(text: string; limit: int): string =
   ## `text` cut to `limit` bytes, not through a UTF-8 character.
@@ -224,6 +272,70 @@ func sliceNameProblem*(text: string): string =
   elif text.len > SliceNameBytes:
     "The Slice file name is over " & $SliceNameBytes & " bytes"
   else: ""
+
+func isMapToken*(text: string): bool =
+  ## Whether `text` is a project-relative path the book keeps: no empty piece, no `.` or
+  ## `..`, not absolute, no `\` and no `:`, at most `MapPathBytes` bytes. An outside path
+  ## is not one, and is not stored.
+  if text.len == 0 or text.len > MapPathBytes: return false
+  if text[0] == '/' or '\\' in text or ':' in text: return false
+  var n = 0
+  var dots = true
+  for c in text:
+    if c == '/':
+      if n == 0 or dots: return false
+      n = 0
+      dots = true
+    else:
+      if c != '.': dots = false
+      inc n
+  n > 0 and not dots
+
+func scaleOf*(e: MapLayerEntry): float32 {.inline.} =
+  ## The size scale of `e`'s items: 1 is the automatic size.
+  e.scale
+
+func shown*(e: MapLayerEntry): bool {.inline.} =
+  ## Whether `e`'s own tick is on.
+  not e.hidden
+
+func mapAt*(book: WindowBook; file: string; role: MapBookRole; kind: MapBookKind): int =
+  ## Where `book` keeps the layer `file`, `role` and `kind` name; -1 when it does not.
+  result = -1
+  for i, e in book.mapLayers:
+    if e.file == file and e.role == role and e.kind == kind: return i
+
+func departs(e: MapLayerPatch): bool =
+  (e.scale.isSome and e.scale.get != 1'f32) or (e.shown.isSome and not e.shown.get)
+
+func mapLayersProblem*(book: WindowBook; patch: MapPatch): string =
+  ## Why `patch` cannot be taken, in a sentence; "" when it can. A scale outside
+  ## `MinLayerScale` .. `MaxLayerScale`, one that is not a number, a layer given twice,
+  ## an empty file, a path over `MapPathBytes` or a list that would pass `MaxMapLayers`
+  ## refuses the whole command. A path that is not a project-relative token is not an
+  ## error: it is left out, not stored.
+  if patch.layers.len > MaxMapLayers:
+    return "The map keeps at most " & $MaxMapLayers & " layers"
+  var seen: seq[string] = @[]
+  var adding = 0
+  for e in patch.layers:
+    if e.scale.isSome:
+      let s = e.scale.get
+      if s != s: return "The map layer's size scale is not a number"
+      if not validScale(s):
+        return "The map layer's size scale is outside " & $MinLayerScale & " to " &
+          $MaxLayerScale
+    if e.file.len == 0: return "The map layer names no file"
+    if e.file.len > MapPathBytes:
+      return "The map layer's file is over " & $MapPathBytes & " bytes"
+    let id = e.file & "\0" & $e.role & "\0" & $e.kind
+    if id in seen: return "The map layer is given twice"
+    seen.add id
+    if e.file.isMapToken and book.mapAt(e.file, e.role, e.kind) < 0 and e.departs:
+      inc adding
+  if book.mapLayers.len + adding > MaxMapLayers:
+    return "The map keeps at most " & $MaxMapLayers & " layers"
+  ""
 
 func useText*(d: SliceDialog): bool {.inline.} = not d.noText
   ## Whether the project's text header template is used (on in an untouched dialog).
@@ -284,6 +396,35 @@ proc apply(book: var SliceDialog; patch: SlicePatch) =
   if patch.name.isSome and patch.name.get.sliceNameProblem.len == 0:
     book.name = patch.name.get
 
+func given(book: WindowBook; asked: MapPatch): MapPatch =
+  for e in asked.layers:
+    var g = MapLayerPatch(file: e.file, role: e.role, kind: e.kind)
+    let at = book.mapAt(e.file, e.role, e.kind)
+    if e.scale.isSome:
+      g.scale = some(if at >= 0: book.mapLayers[at].scaleOf else: 1'f32)
+    if e.shown.isSome:
+      g.shown = some(if at >= 0: book.mapLayers[at].shown else: true)
+    result.layers.add g
+
+proc putMap(book: var WindowBook; e: MapLayerPatch) =
+  if not e.file.isMapToken: return
+  let at = book.mapAt(e.file, e.role, e.kind)
+  var scale = if at >= 0: book.mapLayers[at].scaleOf else: 1'f32
+  var on = if at >= 0: book.mapLayers[at].shown else: true
+  if e.scale.isSome: scale = e.scale.get
+  if e.shown.isSome: on = e.shown.get
+  if scale == 1'f32 and on:
+    if at >= 0: book.mapLayers.delete(at)
+  elif at >= 0:
+    book.mapLayers[at].scale = scale
+    book.mapLayers[at].hidden = not on
+  elif book.mapLayers.len < MaxMapLayers:
+    book.mapLayers.add MapLayerEntry(file: e.file, role: e.role, kind: e.kind, scale: scale,
+      hidden: not on)
+
+proc apply(book: var WindowBook; patch: MapPatch) =
+  for e in patch.layers: book.putMap(e)
+
 func given*(book: WindowBook; id: WindowId; asked: WindowPatch): WindowPatch =
   ## The patch holding `book`'s own value of every setting `asked` gives, and
   ## none of the others. A command object given in part is decoded onto it, so
@@ -304,6 +445,8 @@ func given*(book: WindowBook; id: WindowId; asked: WindowPatch): WindowPatch =
     result.output = book.output.given(asked.output)
   of widSlice:
     result.slice = book.slice.given(asked.slice)
+  of widMap:
+    result.map = book.given(asked.map)
 
 proc apply*(book: var WindowBook; id: WindowId; patch: WindowPatch) =
   ## The one way a window book changes: the settings `patch` gives, of `id`,
@@ -324,6 +467,8 @@ proc apply*(book: var WindowBook; id: WindowId; patch: WindowPatch) =
     book.output.apply(patch.output)
   of widSlice:
     book.slice.apply(patch.slice)
+  of widMap:
+    book.apply(patch.map)
 
 type SliceKey = enum
   ## The Slice dialog's choices, as `(slice ...)` names them.
@@ -377,7 +522,10 @@ proc writeWindows*(w: var NifWriter; book: WindowBook) =
   ## (shifts off) (correlate on) (sort off) (keepOwn on) (mirror off))` holds only what
   ## differs from the untouched window, and is left out when nothing does. So does
   ## `(slice (align linear) (format segy) (order station) (text off) (binary off)
-  ## (name "file.sgy"))` for the Slice dialog.
+  ## (name "file.sgy"))` for the Slice dialog. `(map (layer (file (path "survey/files/a.rps"))
+  ## (role source) (kind survey) (scale 2.0) (shown off)))` holds a layer whose size or tick
+  ## departs from untouched, named by the project-relative path and the role; a layer not
+  ## loaded is kept, and `(map)` is left out when every layer is untouched.
   w.open("windows")
   w.open("files")
   if book.files.order.isSome:
@@ -458,6 +606,32 @@ proc writeWindows*(w: var NifWriter; book: WindowBook) =
     if d.name.len > 0:
       w.open("name")
       w.add cutName(d.name)
+      w.close()
+    w.close()
+  if book.mapLayers.len > 0:
+    w.open("map")
+    for e in book.mapLayers:
+      if e.scaleOf == 1'f32 and e.shown: continue
+      w.open("layer")
+      w.open("file")
+      w.open("path")
+      w.add e.file
+      w.close()
+      w.close()
+      w.open("role")
+      w.ident($e.role)
+      w.close()
+      w.open("kind")
+      w.ident($e.kind)
+      w.close()
+      if e.scaleOf != 1'f32:
+        w.open("scale")
+        w.add float64(e.scaleOf)
+        w.close()
+      if not e.shown:
+        w.open("shown")
+        w.ident("off")
+        w.close()
       w.close()
     w.close()
   w.close()
@@ -686,6 +860,126 @@ proc readSlice(n: NifNode; name: string; problems: var seq[string]): SliceDialog
             say(problems, name & " line " & $c.line & ": the name is over " &
               $SliceNameBytes & " bytes; it was cut.")
 
+proc readMapPath(n: NifNode; name: string; problems: var seq[string]): string =
+  ## `(file (path "survey/files/a.rps"))`. An absolute child is ignored: the book keeps the
+  ## relative token. Anything else is said and left out.
+  for c in n.kids:
+    if c.isTree("path"):
+      if result.len > 0:
+        say(problems, name & " line " & $c.line &
+          ": (path) is already set; the later one is skipped.")
+      elif c.kids.len == 1 and c.kids[0].kind == nkString:
+        result = c.kids[0].text
+      else:
+        say(problems, name & " line " & $c.line & ": (path) is not one string; skipped.")
+    elif c.isTree("absolute"):
+      discard
+    else:
+      say(problems, name & " line " & $c.line & ": " & describe(c) &
+        " in (file) is not known; skipped.")
+
+proc readMapWord[E: enum](n: NifNode): string =
+  if n.kids.len == 1 and n.kids[0].kind == nkIdent: n.kids[0].text else: ""
+
+proc readMapScale(n: NifNode): tuple[ok: bool; scale: float32] =
+  if n.kids.len != 1: return
+  let k = n.kids[0]
+  var x = 0.0
+  if k.kind == nkFloat: x = k.floatVal
+  elif k.kind == nkInt: x = float64(k.intVal)
+  else: return
+  let s = float32(x)
+  if s != s or not validScale(s): return
+  (true, s)
+
+proc readMap(n: NifNode; name: string; problems: var seq[string]): seq[MapLayerEntry] =
+  ## `(map (layer ...))`. A second entry for one layer is refused in words and skipped, and
+  ## so is one past `MaxMapLayers`, a scale out of range, or a path that is not a
+  ## project-relative token. A layer not loaded is kept. An unknown child is said and skipped.
+  for c in n.kids:
+    if not c.isTree("layer"):
+      say(problems, name & " line " & $c.line & ": " & describe(c) &
+        " in (map) is not known; skipped.")
+      continue
+    var file = ""
+    var role = mbrSource
+    var kind = mbkSurvey
+    var scale = 1'f32
+    var on = true
+    var haveFile, haveRole, haveKind, bad = false
+    for k in c.kids:
+      if k.isTree("file"):
+        if haveFile:
+          say(problems, name & " line " & $k.line &
+            ": (file) is already set; the later one is skipped.")
+        else:
+          haveFile = true
+          file = readMapPath(k, name, problems)
+      elif k.isTree("role"):
+        if haveRole:
+          say(problems, name & " line " & $k.line &
+            ": (role) is already set; the later one is skipped.")
+        else:
+          haveRole = true
+          let v = columnNamed[MapBookRole](readMapWord[MapBookRole](k))
+          if v.isSome: role = v.get
+          else:
+            bad = true
+            say(problems, name & " line " & $k.line &
+              ": (role) is not source or receiver; skipped.")
+      elif k.isTree("kind"):
+        if haveKind:
+          say(problems, name & " line " & $k.line &
+            ": (kind) is already set; the later one is skipped.")
+        else:
+          haveKind = true
+          let v = columnNamed[MapBookKind](readMapWord[MapBookKind](k))
+          if v.isSome: kind = v.get
+          else:
+            bad = true
+            say(problems, name & " line " & $k.line &
+              ": (kind) is not survey, traces or shotlog; skipped.")
+      elif k.isTree("scale"):
+        let got = readMapScale(k)
+        if got.ok: scale = got.scale
+        else:
+          bad = true
+          say(problems, name & " line " & $k.line &
+            ": (scale) is not a size from " & $MinLayerScale & " to " & $MaxLayerScale &
+            "; skipped.")
+      elif k.isTree("shown"):
+        let word = readMapWord[MapBookRole](k)
+        if word == "on" or word == "off": on = word == "on"
+        else:
+          bad = true
+          say(problems, name & " line " & $k.line &
+            ": (shown) is not on or off; skipped.")
+      else:
+        say(problems, name & " line " & $k.line & ": " & describe(k) &
+          " in (layer) is not known; skipped.")
+    if bad: continue
+    if not haveFile or not haveRole or not haveKind:
+      say(problems, name & " line " & $c.line &
+        ": (layer) names no file, role and kind; skipped.")
+    elif not file.isMapToken:
+      say(problems, name & " line " & $c.line &
+        ": (file) is not a project-relative path; skipped.")
+    elif scale == 1'f32 and on:
+      discard
+    elif result.len >= MaxMapLayers:
+      say(problems, name & " line " & $c.line & ": The map keeps at most " & $MaxMapLayers &
+        " layers; the later one is skipped.")
+    else:
+      var twice = false
+      for e in result:
+        if e.file == file and e.role == role and e.kind == kind: twice = true
+      if twice:
+        say(problems, name & " line " & $c.line &
+          ": The map layer is given twice; the later one is skipped.")
+      else:
+        result.add MapLayerEntry(file: file, role: role, kind: kind, scale: scale,
+          hidden: not on)
+
 proc readWindows*(n: NifNode; name: string; problems: var seq[string]): WindowBook =
   ## The window book in `(windows ...)`. A node over `WindowsBytes` is
   ## skipped, said once, and the default stands. A child this version does
@@ -699,6 +993,7 @@ proc readWindows*(n: NifNode; name: string; problems: var seq[string]): WindowBo
   var rulesSet = false
   var outputSet = false
   var sliceSet = false
+  var mapSet = false
   for c in n.kids:
     if c.isTree("files"):
       if filesSet:
@@ -735,6 +1030,13 @@ proc readWindows*(n: NifNode; name: string; problems: var seq[string]): WindowBo
       else:
         result.slice = readSlice(c, name, problems)
         sliceSet = true
+    elif c.isTree("map"):
+      if mapSet:
+        say(problems, name & " line " & $c.line &
+          ": (map) is already set; the later one is skipped.")
+      else:
+        result.mapLayers = readMap(c, name, problems)
+        mapSet = true
     else:
       say(problems, name & " line " & $c.line & ": " & describe(c) &
         " in (windows) is not known; skipped.")

@@ -468,7 +468,25 @@ proc scaleWidth(): float32 =
   ## The width of a layer row's size control.
   round(igCalcTextSize("x8.00", nil, false, -1).x + 2 * igGetStyle().FramePadding.x)
 
-proc layerRow(l: MapLayerView; i: int; marks: var Marks; res: var MapOutput) =
+proc postLayerBook(res: var MapOutput; key: MapLayerKey; dir: string; on: bool;
+    scale: float32) =
+  ## A change of the user's, kept with the project when the file is inside it. A file
+  ## outside, or none open, is not posted: the tick and the size last the session.
+  if key.kind == mlHighlight: return
+  let token = mapFileToken(dir, key.path)
+  if token.len == 0: return
+  let kind = case key.kind
+    of mlSurveyFile: mbkSurvey
+    of mlTraces: mbkTraces
+    of mlShotLog: mbkShotLog
+    of mlHighlight: return
+  var layer = MapLayerPatch(file: token,
+    role: (if key.role == prReceiver: mbrReceiver else: mbrSource), kind: kind)
+  if scale == 0: layer.shown = some(on) else: layer.scale = some(scale)
+  res.commands.add Command(kind: ckWindows, window: widMap,
+    windowPatch: WindowPatch(map: MapPatch(layers: @[layer])))
+
+proc layerRow(l: MapLayerView; i: int; dir: string; marks: var Marks; res: var MapOutput) =
   ## One layer of the popover: its colour, its own toggle and its points.
   igPushID_Int(cint(i))
   swatch(l.colour, "##colour")
@@ -477,6 +495,7 @@ proc layerRow(l: MapLayerView; i: int; marks: var Marks; res: var MapOutput) =
   var on = l.own
   if igCheckbox(layerLabel(l.name, l.points).cstring, addr on):
     res.commands.add Command(kind: ckMapLayer, mapLayer: l.key, shown: on)
+    res.postLayerBook(l.key, dir, on, 0)
   let suffix = if l.key.kind == mlHighlight: "highlight" else: l.file & " " & roleWord(l.role)
   marks.mark("map.layer " & suffix)
   tip(layerTip(l.key.kind, l.role))
@@ -490,8 +509,10 @@ proc layerRow(l: MapLayerView; i: int; marks: var Marks; res: var MapOutput) =
     if igDragFloat("##size", addr scale, 0.02, MinLayerScale, MaxLayerScale, "x%.3g",
         ImGui_SliderFlags_AlwaysClamp.cint) and scale != l.scale:
       res.commands.add Command(kind: ckMapLayer, mapLayer: l.key, shown: on, mapScale: scale)
+      res.postLayerBook(l.key, dir, on, scale)
     elif igIsItemClicked(1) and l.scale != 1:
       res.commands.add Command(kind: ckMapLayer, mapLayer: l.key, shown: on, mapScale: 1)
+      res.postLayerBook(l.key, dir, on, 1)
     marks.mark("map.layer size " & suffix)
     tip(scaleTip)
   igPopID()
@@ -1059,7 +1080,7 @@ proc drawLayers(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ma
       for i, l in layers:
         if l.key.kind notin {mlHighlight, mlShotLog} and l.group == g:
           any = true
-          layerRow(l, i, marks, res)
+          layerRow(l, i, st.project.dir, marks, res)
     igEndDisabled()
     if not any and g == mgUnderlays:
       igPushTextWrapPos(igGetCursorPosX() + 34 * igGetFontSize())
@@ -1085,12 +1106,12 @@ proc drawLayers(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ma
     tip("The shots of a loaded shot log whose columns give positions")
     igIndent(0)
     for i, l in layers:
-      if l.key.kind == mlShotLog: layerRow(l, i, marks, res)
+      if l.key.kind == mlShotLog: layerRow(l, i, st.project.dir, marks, res)
     igUnindent(0)
   mu.drawFilters(st, hits, t, marks, res)
   igSeparator()
   for i, l in layers:
-    if l.key.kind == mlHighlight: layerRow(l, i, marks, res)
+    if l.key.kind == mlHighlight: layerRow(l, i, st.project.dir, marks, res)
 
 proc widest(texts: openArray[string]): float32 =
   for t in texts: result = max(result, igCalcTextSize(t.cstring, nil, false, -1).x)

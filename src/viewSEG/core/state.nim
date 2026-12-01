@@ -440,10 +440,13 @@ type
       ## written into the project
     ckWindows = "window settings"
       ## the windows' job settings (the Files window's sort order, filter text, controller
-      ## and vibrator, the Records and Trace rules windows' sort orders, and the Output
-      ## window's write choices and the Slice dialog's choices, which only an open project
-      ## keeps), kept in the layout. A Slice file name with a folder separator or over 255
-      ## bytes is refused in words and the name stays
+      ## and vibrator, the Records and Trace rules windows' sort orders, the Output
+      ## window's write choices, the Slice dialog's choices, and a map layer's size scale
+      ## and show tick, which only an open project keeps), kept in the layout. A Slice file
+      ## name with a folder separator or over 255 bytes is refused in words and the name
+      ## stays. A map layer's scale outside 0.25 to 8, one that is not a number, a layer
+      ## given twice or a list over 64 is refused in words and nothing of that command is
+      ## taken. A file outside the project is not written
     ckAgentLevel = "agent level"
       ## set how far agent control may go: look, change, keep or write. Only a window
       ## gives it; an agent cannot raise or lower the level
@@ -2226,14 +2229,61 @@ func windowsRevision*(state: AppState): int {.inline.} =
   ## Bumped when the window book in effect changes.
   state.windowsRev
 
+proc mapFileToken*(dir, path: string): string =
+  ## The project-relative path a map layer is named by in the window book, when `path`
+  ## is inside the project folder `dir`. "" when there is no project, or the file is
+  ## outside it: that layer's size and tick last the session only.
+  if dir.len == 0 or path.len == 0 or not isInside(path, dir): return
+  let rel = placeOf(dir, path).path
+  if rel.isMapToken: result = rel
+
+proc clearMapLayerChoices(state: var AppState) =
+  ## The size and tick of every map layer, gone. A project open replaces the book, and
+  ## the choices of the one before must not carry across. Not a layout save.
+  if state.map.hidden.len == 0 and state.map.scales.len == 0: return
+  state.map.hidden.setLen(0)
+  state.map.scales.clear()
+  inc state.map.revision
+
+proc adoptMapFile(state: var AppState; origin: LayerOrigin; path: string) =
+  ## The book's size and tick for `path`, onto the loaded layer, without a layout save.
+  ## A file outside the project, or one the book does not name, is left as it is.
+  let token = mapFileToken(state.project.dir, path)
+  if token.len == 0: return
+  let kind = case origin
+    of loSurveyFile: mbkSurvey
+    of loTraces: mbkTraces
+    of loShotLog: mbkShotLog
+  let layerKind = case origin
+    of loSurveyFile: mlSurveyFile
+    of loTraces: mlTraces
+    of loShotLog: mlShotLog
+  for role in PointRole:
+    let bookRole = if role == prReceiver: mbrReceiver else: mbrSource
+    let at = state.windows.mapAt(token, bookRole, kind)
+    if at < 0: continue
+    let e = state.windows.mapLayers[at]
+    let key = MapLayerKey(kind: layerKind, path: path, role: role)
+    state.map.show(key, e.shown)
+    state.map.setScale(key, e.scaleOf)
+
+proc adoptLoadedMap(state: var AppState) =
+  ## By index: a survey layer is large, and only its origin and path are read.
+  let n = state.survey.layers.len
+  for i in 0 ..< n:
+    state.adoptMapFile(state.survey.layers[i].origin, state.survey.layers[i].path)
+
 proc takeWindows*(state: var AppState; book: WindowBook) =
   ## Makes `book` the window book in effect and the one a save writes,
-  ## without marking a save. A start and a project open use it.
+  ## without marking a save. A start and a project open use it. Map layer sizes and
+  ## ticks follow the book, and do not carry across from the one it replaces.
   assertUiThread()
   if state.windows != book or state.keptWindows != book:
     state.windows = book
     state.keptWindows = book
     inc state.windowsRev
+  state.clearMapLayerChoices()
+  state.adoptLoadedMap()
 
 func arrangement*(state: AppState): lent string {.inline.} =
   ## How the windows are arranged, as the frontend last said (`ckLayout`).
@@ -2284,7 +2334,14 @@ proc saveArrangement(state: var AppState; first = false) =
   ## A book that is not the default is written even when the arrangement is
   ## still empty, so a window setting is not lost. A read-only project is not written.
   let book = state.keptWindows
-  if state.arrangement.len > 0 or book != WindowBook():
+  # a layout already on disk is rewritten even when the book is back at the defaults, so a
+  # layer returned to untouched does not stay in the file
+  let onDisk = if state.project.dir.len > 0 and not state.project.readOnly:
+                 fs.fileExists(state.project.dir / ProjectLayoutName)
+               elif state.project.dir.len == 0 and state.configDir.len > 0:
+                 fs.fileExists(state.configDir / LayoutFileName)
+               else: false
+  if state.arrangement.len > 0 or book != WindowBook() or onDisk:
     let doc = layoutDocument(Layout(imgui: state.arrangement, windows: book))
     if state.project.dir.len > 0:
       if not state.project.readOnly:
@@ -8134,6 +8191,7 @@ proc takeSurvey(state: var AppState; layer: sink SurveyLayer; job: JobId) =
       state.loading.delete(i)
       break
   let (name, path) = (layer.name, layer.path)
+  let origin = layer.origin
   let problems = layer.problems
   case layer.origin
   of loTraces:
@@ -8143,6 +8201,7 @@ proc takeSurvey(state: var AppState; layer: sink SurveyLayer; job: JobId) =
     let stations = layer.stationCount(prSource) + layer.stationCount(prReceiver)
     let located = layer.auxLocated
     discard state.survey.add(layer)
+    state.adoptMapFile(origin, path)
     if placed == 0:
       # Field records often carry stations only: said once a folder, and not
       # once survey files are loaded.
@@ -8235,6 +8294,7 @@ proc takeSurvey(state: var AppState; layer: sink SurveyLayer; job: JobId) =
     var replaced: seq[SurveyLayer] = @[]
     let nowHolds = layer.contents
     let id = state.survey.add(layer, replaced)
+    state.adoptMapFile(origin, path)
     var orphaned = false
     let heldNow = state.survey.held
     for k in 0 ..< replaced.len: # by index: a layer is large
@@ -9544,7 +9604,9 @@ proc setShotLayer(state: var AppState; loaded: LoadedShotLog; layer: ref SurveyL
     layer.shotLog = loaded.id
     layer.path = if loaded.source.len > 0: loaded.source else: loaded.name
     layer.name = loaded.name
+    let path = layer.path
     discard state.survey.add(move layer[])
+    state.adoptMapFile(loShotLog, path)
 
 proc dropShotLayers(state: var AppState) =
   ## Takes every shot log's layer off the map.
@@ -10179,6 +10241,10 @@ proc leaveProject(state: var AppState; restoreUser: bool; switchRecords = true) 
       state.keptWindows = p.userKeptWindows
       inc state.windowsRev
     state.layoutSaved = state.layoutRev
+  # the project's sizes do not linger after it closes; the book just restored is adopted
+  # once a survey is loaded again. Not a layout save.
+  state.clearMapLayerChoices()
+  state.adoptLoadedMap()
   let (job, jobDir, jobBy) = (p.job, p.jobDir, p.jobBy)
   state.project = ProjectState(job: job, jobDir: jobDir, jobBy: jobBy, surveyJob: NoJob,
     lookJob: NoJob, originalsJob: NoJob, revision: p.revision + 1)
@@ -16947,14 +17013,15 @@ proc applyCommand(state: var AppState; cmd: Command) =
     var trial = state.windows
     let nameWhy = if cmd.window == widSlice and cmd.windowPatch.slice.name.isSome:
         sliceNameProblem(cmd.windowPatch.slice.name.get)
+      elif cmd.window == widMap: state.windows.mapLayersProblem(cmd.windowPatch.map)
       else: ""
     if nameWhy.len > 0: state.ignore(cmd, nameWhy)
     else: trial.apply(cmd.window, cmd.windowPatch)
     if nameWhy.len == 0 and trial != state.windows:
-      # the Output window's and the Slice dialog's choices are the project's: with none open
-      # they last the session
+      # the Output window's, the Slice dialog's and a map layer's choices are the
+      # project's: with none open they last the session
       let storing = stores(cmd.origin, knKeep, state.agentLevel) and
-        (cmd.window notin {widOutput, widSlice} or state.project.dir.len > 0)
+        (cmd.window notin {widOutput, widSlice, widMap} or state.project.dir.len > 0)
       state.windows.apply(cmd.window, cmd.windowPatch)
       inc state.windowsRev
       if storing:
@@ -16968,6 +17035,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
       if state.project.dir.len > 0 and state.project.readOnly:
         state.log.add(sevInfo, "layouts", "Window settings are kept for this " &
           "session: the project is read-only.")
+    if nameWhy.len == 0 and cmd.window == widMap: state.adoptLoadedMap()
   of ckAgentLevel:
     if not keeps(cmd.origin):
       state.ignore(cmd, "The user does this in the window.")
