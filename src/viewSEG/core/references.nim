@@ -328,10 +328,14 @@ func rangeWords*(fromMs, toMs: float64; samples: int; dtMs: float64): string =
   ## and last sample taken (both included), then what they add up to.
   groupedText(fromMs) & " to " & groupedText(toMs) & " ms: " & lengthWords(samples, dtMs)
 
-func intervalRefusal*(refMs, fileMs: float64): string =
+const ProjectRefWords* = "the project's reference"
+  ## The name of the reference stored in the project, as the sentences about a reference say it.
+
+func intervalRefusal*(refMs, fileMs: float64; whose = ProjectRefWords): string =
   ## What a plot says instead of drawing, when the reference's sample
-  ## interval is not the file's. Nothing is resampled.
-  "the project's reference is " & msWords(refMs) & " ms, this file is " & msWords(fileMs) & " ms"
+  ## interval is not the file's. Nothing is resampled. `whose` names the reference: the
+  ## project's, or the record's own ("the recorded reference", "the aux reference").
+  whose & " is " & msWords(refMs) & " ms, this file is " & msWords(fileMs) & " ms"
 
 const NoFilePilot* = "Open a file: the trace is taken from the record on show."
   ## what the pilot's windows say when no file is open (the Generate dialog's preview, a
@@ -352,17 +356,18 @@ func referenceGone*(name: string): string =
   ## A cross-correlation whose chosen reference is not in the archive.
   "The project's reference \"" & name & "\" is no longer in the archive."
 
-func lengthRule*(refLen, traceLen: int): string =
-  ## How a plot uses a reference whose length is not the trace's: the same
-  ## rule as the recorded reference or the aux reference (the longer side sets the length, the
-  ## shorter is zero-padded; a longer reference is not cut). "" when they
-  ## match.
+func lengthRule*(refLen, traceLen: int; whose = ProjectRefWords): string =
+  ## How a plot uses a reference whose length is not the trace's (the longer side sets the
+  ## length, the shorter is zero-padded; a longer reference is not cut). `whose` names the
+  ## reference, as in `intervalRefusal`; the sentence says it is the same rule as for the
+  ## other kind. "" when the lengths match.
+  let same = if whose == ProjectRefWords: "the recorded reference, or the aux reference"
+             else: "the project's reference"
   if refLen > traceLen:
-    "the project's reference is longer than the trace and is not cut (the same rule as " &
-      "the recorded reference, or the aux reference: the shorter side is zero-padded)"
+    whose & " is longer than the trace and is not cut (the same rule as " & same &
+      ": the shorter side is zero-padded)"
   elif refLen < traceLen:
-    "the project's reference is shorter than the trace: it is zero-padded (the same rule " &
-      "as the recorded reference, or the aux reference)"
+    whose & " is shorter than the trace: it is zero-padded (the same rule as " & same & ")"
   else:
     ""
 

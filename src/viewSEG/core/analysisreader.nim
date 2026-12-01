@@ -55,8 +55,8 @@ type
     sig*: SignatureAsk       ## a signature file's vibrator window: its force scale and QC record
     forceNote*: string
     aux*: bool
-      ## the vibrator window's record is a seismic record: the reference it holds is on an
-      ## auxiliary trace, and the words say "the aux reference", not "the recorded reference"
+      ## the file is a seismic record: the reference it holds is on an auxiliary trace, and
+      ## the words say "the aux reference", not "the recorded reference" (the file decides)
     converterOrder*: bool
       ## the window's traces are the external converter's layout: check the weights' order
       ## a signature file's vibrator window: the ground force is a trace of the file, so no
@@ -359,6 +359,10 @@ proc orientationAnswer(p: ptr ReaderObj; a: AnalysisAsk): AnalysisResult =
   except CatchableError as e:
     result.problem = "it cannot be read now: " & e.msg
 
+func whoRefers(a: AnalysisAsk): string =
+  ## Which reference a read that failed was for: the record's own, or the project's.
+  if a.params.fileReference: refWords(a.aux) else: "the project's reference"
+
 const StartsTogether = "taken to start with the trace (a recording delay of " &
   "either is not allowed for)"
 
@@ -424,11 +428,11 @@ proc readReference(p: ptr ReaderObj; a: AnalysisAsk; f: ptr SeismicFile; dtMs: f
               else: f[].sampleIntervalUs(rt)
     let rdt = rus / 1000
     if refFailed[0] or refRows[0].len == 0:
-      result.problem = refWords(a.pilotRule.aux) & " could not be read"
+      result.problem = whoRefers(a) & " could not be read"
     elif not (rus > 0 and rus < Inf):
-      result.problem = refWords(a.pilotRule.aux) & " has no sample interval"
+      result.problem = whoRefers(a) & " has no sample interval"
     elif not sameDt(rdt, dtMs):
-      result.problem = intervalRefusal(rdt, dtMs)
+      result.problem = intervalRefusal(rdt, dtMs, whoRefers(a))
     else:
       # the recorded samples, turned over when the trace is reversed on its own (R),
       # then moved by its stored shift: nothing of the plot's, no filter; then the
@@ -593,7 +597,7 @@ proc serve(p: ptr ReaderObj; a: AnalysisAsk; viewOf: var ref CorrelateView;
             answer = envelopeOf(kept[0], keptNames[0], dtMs, t0Ms, a.params, reference, refName,
               notUsed, a.hasReference)
             (answer.leftOut, answer.atOtherInterval) = n
-            let rule = if reference.len > 0: lengthRule(reference.len, kept[0].len) else: ""
+            let rule = if reference.len > 0: lengthRule(reference.len, kept[0].len, whoRefers(a)) else: ""
             if rule.len > 0 and answer.problem.len == 0:
               answer.note = capitalizeAscii(rule) & ". " & answer.note
             if reference.len > 0 and answer.problem.len == 0:
@@ -619,7 +623,7 @@ proc serve(p: ptr ReaderObj; a: AnalysisAsk; viewOf: var ref CorrelateView;
                 let n = (answer.leftOut, answer.atOtherInterval)
                 answer = correlationOf(signals, got.samples, got.name, dtMs, a.params, stop)
                 (answer.leftOut, answer.atOtherInterval) = n
-                let rule = if kept.len > 0: lengthRule(got.samples.len, kept[0].len) else: ""
+                let rule = if kept.len > 0: lengthRule(got.samples.len, kept[0].len, whoRefers(a)) else: ""
                 let named = (if a.params.fileReference: "" else: "Project's reference: ") &
                   got.name & ". "
                 if rule.len > 0 and answer.problem.len == 0:

@@ -389,12 +389,21 @@ proc vibConverter*(state: AppState; w: AnalysisWindow): bool =
       codes.add state.sessions[i].filePtr[].traceKeys(local).traceCode
   isConverterLayout(codes)
 
+proc holdsRecordedReference(s: Session): bool =
+  ## Whether the reference `s` holds is a recorded reference (a signature file, or a
+  ## converter's SEG-Y by the codes of its first traces) and not an aux reference (a seismic
+  ## record's auxiliary trace). Decided by the file, the same for every window of it.
+  var codes: seq[int16] = @[]
+  if not s.isSignature and s.filePtr != nil:
+    for t in 0 ..< min(5, s.filePtr[].len): codes.add s.filePtr[].traceKeys(t).traceCode
+  s.isSignature or isConverterLayout(codes)
+
 proc vibRefWords*(state: AppState; w: AnalysisWindow): string =
-  ## What the reference the vibrator window's record holds is called: "the recorded
-  ## reference" on a signature file or a converter's SEG-Y, else (a seismic record's
-  ## auxiliary trace) "the aux reference".
+  ## What the reference the window's record holds is called: "the recorded reference" on a
+  ## signature file or a converter's SEG-Y, else (a seismic record's auxiliary trace) "the
+  ## aux reference". The file decides, not the window's traces.
   let at = if w.traces.len > 0: state.findTrace(w.traces[0]) else: -1
-  refWords(not ((at >= 0 and state.sessions[at].isSignature) or state.vibConverter(w)))
+  refWords(not (at >= 0 and state.sessions[at].holdsRecordedReference))
 
 proc askPlot(state: var AppState; w: int): bool =
   ## Asks the reader for window `plots[w]`'s numbers of its traces, with
@@ -418,7 +427,7 @@ proc askPlot(state: var AppState; w: int): bool =
     processing: pw.processing)
   pw.sweep = identityOf(s.signature)
   a.converterOrder = pw.view == avVibrator and state.vibConverter(pw)
-  a.aux = pw.view == avVibrator and not (s.isSignature or a.converterOrder)
+  a.aux = not s.holdsRecordedReference
   if s.isSignature:
     a.forceNote = signatureForceNote(s.signature)
     a.sig = state.signatureAsk(s, pw.params)
@@ -1416,11 +1425,7 @@ proc selectedHere(state: AppState; i: int; order: openArray[int]): seq[int] =
 proc noReferenceWords(s: Session): string =
   ## Which reference a record lacks: a signature file or a converter's SEG-Y has no recorded
   ## reference, a seismic record has no aux reference.
-  var codes: seq[int16] = @[]
-  if not s.isSignature and s.filePtr != nil:
-    for t in 0 ..< min(5, s.filePtr[].len): codes.add s.filePtr[].traceKeys(t).traceCode
-  let recorded = s.isSignature or isConverterLayout(codes)
-  "this record has no " & (if recorded: "recorded reference" else: "aux reference")
+  "this record has no " & (if s.holdsRecordedReference: "recorded reference" else: "aux reference")
 
 proc defaultOf(state: AppState; view: AnalysisView; k, i: int; order: seq[int]):
     (seq[int], string) =

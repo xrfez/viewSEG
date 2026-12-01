@@ -1064,11 +1064,15 @@ right of that line's first row. A change works it out again.
   as the FFT window does, not drawn as 0; so are such traces of a spectrogram and an f-k.
 - **Cross-correlation:** the reference is the one chosen in Analysis > References,
   and only that. The bar says "Project's reference: <name>" and **References** opens that window.
-  Nothing else chooses a reference from here. With none chosen, the plot area says
+  The one other choice is the button **Use this record's recorded reference** (**aux
+  reference** on a seismic record), described under Ref in the vibrator signature: the bar
+  then says "This record's recorded reference" or "This record's aux reference", and the
+  button goes back. Nothing else chooses a reference from here. With none chosen, the plot area says
   "No reference is chosen. Choose one in References." With the chosen one gone,
   or a sample interval that is not the traces', the plot area says which in one sentence
   and does not draw; the same button is there. A shorter reference is zero-padded and a
-  longer one is not cut, as the recorded reference, or the aux reference, is. Its samples are used as stored: the
+  longer one is not cut, as the recorded reference, or the aux reference, is (the sentence names
+  the reference it is about: the project's, or the record's own). Its samples are used as stored: the
   plot's filters and a trace's own filter do not apply to them. Changing the choice
   redraws every open correlation that is not frozen; a frozen one keeps what it showed,
   including when the file is opened again.

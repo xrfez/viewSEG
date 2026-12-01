@@ -486,6 +486,21 @@ proc main*() =
       doAssert st.plots[free].asks > freeAsks, "an unfrozen correlation was not asked again"
       discard st.shutdown()
 
+  block length_and_interval_name_the_reference_they_mean:
+    # The sentences say the reference they are about: the project's by default, the record's
+    # own when the caller names it. Seen to fail with "the project's reference" in all of them.
+    doAssert lengthRule(5, 10) == "the project's reference is shorter than the trace: it is " &
+      "zero-padded (the same rule as the recorded reference, or the aux reference)"
+    doAssert lengthRule(5, 10, "the aux reference") == "the aux reference is shorter than " &
+      "the trace: it is zero-padded (the same rule as the project's reference)"
+    doAssert lengthRule(10, 5, "the recorded reference") == "the recorded reference is " &
+      "longer than the trace and is not cut (the same rule as the project's reference: the " &
+      "shorter side is zero-padded)"
+    doAssert lengthRule(5, 5, "the aux reference") == ""
+    doAssert intervalRefusal(2.0, 4.0) == "the project's reference is 2 ms, this file is 4 ms"
+    doAssert intervalRefusal(2.0, 4.0, "the aux reference") ==
+      "the aux reference is 2 ms, this file is 4 ms"
+
   block no_pilot_for_a_reference_in_what_is_read:
     # A person or an agent never reads "pilot" for a reference: the agent's command kinds,
     # its documented parameters and the quoted words of the references window, the reference
@@ -496,8 +511,8 @@ proc main*() =
     for k in CommandKind:
       doAssert "pilot" notin ($k).toLowerAscii, "a command kind says pilot: " & $k
     let root = currentSourcePath().parentDir.parentDir
-    doAssert "pilot" notin readFile(root / "docs/agent-control.md").toLowerAscii,
-      "the agent guide says pilot"
+    for doc in ["docs/agent-control.md", "docs/plot-window.md", "docs/user/references.md"]:
+      doAssert "pilot" notin readFile(root / doc).toLowerAscii, doc & " says pilot"
     for text in [NoFilePilot, NoneChoiceTip, referenceGone("x"), lengthRule(10, 5),
         lengthRule(5, 10), defaultPilotName(PilotRule(aux: true, trace: 1, spanMs: 100)),
         $raPilotShown]:

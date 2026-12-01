@@ -1,11 +1,11 @@
-## "This record's aux reference": the record's trace with the vibrator reference code
+## "This record's recorded reference": the record's trace with the vibrator reference code
 ## (21) as the reference of a cross-correlation and an envelope, chosen in the window,
 ## nothing stored in the archive. It is never chosen by itself: with no project
 ## reference a correlation still says "No reference is chosen" until the choice is
 ## made.
 ##
 ## - correlation on the baseplate trace: no reference chosen at first; with
-##   `fileReference` it draws, against "This record's aux reference";
+##   `fileReference` it draws, against "This record's recorded reference";
 ## - envelope: its phase against the reference is the reference trace's, named so;
 ## - the same choice on a record without the code says why and draws nothing;
 ## - `hasFileReference` and `vibReferencePlace` find the trace.
@@ -41,18 +41,42 @@ proc main*() =
     st.apply Command(kind: ckPlotDisplay, plot: st.plots[0].id, plotParams: p)
     doAssert st.settle(st.answered(0) and st.plots[0].result.problem.len == 0 and
       st.plots[0].result.plots.len > 0), st.plots[0].result.problem
-    doAssert st.plots[0].reference == "This record's aux reference", st.plots[0].reference
+    doAssert st.plots[0].reference == "This record's recorded reference", st.plots[0].reference
     st.apply Command(kind: ckOpenPlot, plotView: avEnvelope, plotTraces: @[base + 1])
     doAssert st.settle(st.answered(1))
     var q = st.plots[1].params
     q.fileReference = true
     st.apply Command(kind: ckPlotDisplay, plot: st.plots[1].id, plotParams: q)
-    doAssert st.settle(st.answered(1) and st.plots[1].reference == "This record's aux reference"),
+    doAssert st.settle(st.answered(1) and st.plots[1].reference ==
+        "This record's recorded reference"),
       st.plots[1].result.problem
     doAssert st.plots[1].result.problem == "", st.plots[1].result.problem
     st.apply Command(kind: ckOpenPlot, plotView: avVibrator, plotTraces: @[base])
     doAssert st.settle(st.answered(2))
     doAssert st.vibReferencePlace(2) == 0
+    # the file decides the name, the same for its one-trace and its four-trace window
+    doAssert st.vibRefWords(st.plots[0]) == "the recorded reference"
+    doAssert st.vibRefWords(st.plots[2]) == "the recorded reference"
+    discard st.shutdown()
+
+  withFixtures seismic:
+    # a seismic record with an auxiliary trace of code 21: the aux reference, in a window of
+    # one seismic trace and in a window of the four auxiliary traces alike. Seen to fail
+    # with the name taken from the window (the four auxiliary traces read "recorded").
+    var st = initAppState()
+    st.apply Command(kind: ckShowFile, panel: MainPanel, path: seismic.vibLongSegy())
+    doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+    let base = st.sessions[0].base
+    st.apply Command(kind: ckOpenPlot, plotView: avCorrelation, plotTraces: @[base + 4])
+    st.apply Command(kind: ckOpenPlot, plotView: avVibrator,
+      plotTraces: @[base, base + 1, base + 2, base + 3])
+    doAssert st.vibRefWords(st.plots[0]) == "the aux reference"
+    doAssert st.vibRefWords(st.plots[1]) == "the aux reference"
+    var p = st.plots[0].params
+    p.fileReference = true
+    st.apply Command(kind: ckPlotDisplay, plot: st.plots[0].id, plotParams: p)
+    doAssert st.settle(st.answered(0) and st.plots[0].reference.len > 0)
+    doAssert st.plots[0].reference == "This record's aux reference", st.plots[0].reference
     discard st.shutdown()
 
   withFixtures other:

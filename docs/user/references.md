@@ -246,12 +246,15 @@ it is not saved with the archive or the project.
 
 ## What a plot does with it
 
-A cross-correlation always uses the reference chosen here, and no other. Its bar says
+A cross-correlation uses the reference chosen here, and no other, except where the window's
+button **Use this record's recorded reference** (**aux reference** on a seismic record) is
+pressed: the bar then says "This record's recorded reference" or "This record's aux
+reference" instead, and the button goes back. Its bar says
 "Project's reference: <name>" and a button opens this window. With none chosen, the plot area says
 "No reference is chosen. Choose one in References." With the chosen one
 gone, or a different sample interval, the plot area says which and does not draw. A
 vibrator signature uses the chosen reference instead of the recorded reference, or the aux reference, when one is
-selected, and says so: "Project's reference: <name> (archive)". Its samples are used as
+selected, and names it "<name> (archive)" in its curves. Its samples are used as
 stored: neither the plot's filters nor a trace's own filter apply to them. An open plot
 that is not frozen follows the choice; a frozen one keeps the reference it had.
 
