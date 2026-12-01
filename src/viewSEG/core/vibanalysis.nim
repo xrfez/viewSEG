@@ -503,7 +503,7 @@ func delaySentence(ms: float64): string =
     (if ms > 0: "later" else: "earlier") & " than the project's reference"
 
 func delaySaid(ms: float64): string =
-  ## The row always says the measured delay. 0 is "the delay is 0", not "earlier".
+  ## The delay words, said only between the same sweep. 0 is "the delay is 0", not "earlier".
   if ms == 0: "the delay is 0" else: delaySentence(ms)
 
 func announce(words: string; ms: float64; over: bool): string =
@@ -579,11 +579,13 @@ func noClearMatchWords*(rangeMs: float64): string =
 proc linedByDelay(plan, pilot: openArray[float32]; dt, limit, delayLimit: float64):
     PilotPlanResult =
   ## The recorded reference lined up with the project's reference by the delay
-  ## `alignStored` measures, then the RMS-matched difference of the overlap. A delay
-  ## is always said when that match is at least `NoClearMatch` and the peak is inside the
-  ## search, not at its edge: otherwise the row says there is no clear match within the
-  ## search range and fails for that reason, and a sidelobe is never named as the delay.
-  ## Samples shifted in at an end are left out of the comparison. Neither trace is altered.
+  ## `alignStored` measures, then the RMS-matched difference of the overlap. The delay
+  ## is said only when the sweeps are the same. When the difference is over the limit, or
+  ## the polarity is reversed, it is measured and not said: not earlier or later, not
+  ## samples left out, not "the delay is". A match under `NoClearMatch`, or a peak at an
+  ## edge of the search, is not a delay: the row says there is no clear match and fails
+  ## for that reason, and a sidelobe is never named as the delay. Samples shifted in at
+  ## an end are left out of the comparison. Neither trace is altered.
   if silent(plan) or silent(pilot):
     var none = missed("the delay between the recorded reference and the project's reference " &
       "cannot be measured (one side has no amplitude)", "–", "–", NaN, NaN)
@@ -628,10 +630,11 @@ proc linedByDelay(plan, pilot: openArray[float32]; dt, limit, delayLimit: float6
   let differ = over or compared.reversed
   var parts: seq[string] = @[]
   if compared.reversed: parts.add "opposite polarity"
-  parts.add delaySaid(shiftMs)
-  if drop > 0: parts.add leftOutWords(drop, shiftSamples >= 0)
-  # a different sweep is not a late or early start: the delay is said, not a failure
-  if delayOver and not differ: parts.add delayOverWords(shiftSamples, delayLimit)
+  # a different sweep is not a start time: the delay is measured, not said
+  if not differ:
+    parts.add delaySaid(shiftMs)
+    if drop > 0: parts.add leftOutWords(drop, shiftSamples >= 0)
+    if delayOver: parts.add delayOverWords(shiftSamples, delayLimit)
   if over or compared.reversed:
     parts.add "the difference is " & plain(compared.share, 1) & " % of the signal (limit " &
       plain(limit, 1) & " %)"
@@ -1186,9 +1189,12 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
       var words = match.words
       if d.words.len > 0 and not d.words.startsWith("sweeps not compared"):
         words.add "; " & d.words
-      result.qc.plan.sweep = announce(words, match.delayMs, match.delayFails)
+      # a different sweep does not say "after lining up" or "the sweep started"
+      if match.diffFails: result.qc.plan.sweep = words
+      else: result.qc.plan.sweep = announce(words, match.delayMs, match.delayFails)
       result.qc.plan.sameSweep = false
       result.qc.plan.verdict = qvFail
+      result.qc.plan.diffFails = match.diffFails
       if match.delayFails: result.qc.plan.delayFails = true
       # a count or a rate that differs is not the plan, though neither flag is set
       if match.diffFails or not match.delayFails: result.qc.plan.sweepFails = true
@@ -1200,8 +1206,8 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
       result.qc.plan.sweep = announce(match.words, match.delayMs, false)
     let avgPhase = result.qc.plan.rows[ord(qlAvgPhase)].measured
     # the plan's sweep negated (as a pilot wired the other way reads): a finding, said as it
-    # is; neither signal is reversed. The row keeps the measured delay (the correlation
-    # envelope, so the sign does not move it) and names the opposite polarity.
+    # is; neither signal is reversed. Opposite polarity is another sweep, so the delay is
+    # not said (the correlation envelope still measures it; the sign does not move it).
     result.qc.plan.opposite = phaseFails and not (avgPhase.isNaN or p.qc.avgPhaseDeg.isNaN) and
       180 - avgPhase <= p.qc.avgPhaseDeg
     var past: seq[string] = @[]
@@ -1605,9 +1611,9 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
         refEnd, traceMs)
     if early.len > 0:
       result.warning.add (if result.warning.len > 0: "\n" else: "") & early
-  # said once, and only when the references were actually lined up by a measured delay
-  if result.qc.plan.sameSweep or result.qc.plan.delayFails or
-      "the delay is" in result.qc.plan.sweep:
+  # said once, and only between the same sweep (a different sweep does not line up in words)
+  if not result.qc.plan.diffFails and (result.qc.plan.sameSweep or
+      result.qc.plan.delayFails or "the delay is" in result.qc.plan.sweep):
     let linedNote = liningBy(result.qc.plan.shiftMs)
     if linedNote.len > 0 and linedNote notin result.note:
       result.note.add "; " & linedNote

@@ -362,6 +362,11 @@ proc main*() =
       doAssert row.verdict == qvFail and row.sentence.startsWith("✗ FAIL: the recorded pilot " &
         "is not the project's reference sweep") and said in row.sentence and
         "difference is" in row.sentence, row.sentence
+      # Seen to fail: the folder row still said the measured delay ("after lining up",
+      # "ms earlier"). A different sweep does not.
+      doAssert "lining up" notin row.sentence and "ms earlier" notin row.sentence and
+        "ms later" notin row.sentence and "left out" notin row.sentence and
+        "the delay is" notin row.sentence, row.sentence
       doAssert row.plan.len == 2 and row.plan[0].status == qsPass, $row.plan
       # its phase passes where the sweeps overlap: no tick in the plan cell
       doAssert "° ✗ other sweep" in resultsCsv(t), resultsCsv(t)

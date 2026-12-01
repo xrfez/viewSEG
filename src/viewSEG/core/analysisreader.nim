@@ -732,10 +732,18 @@ proc serve(p: ptr ReaderObj; a: AnalysisAsk; viewOf: var ref CorrelateView;
                 (answer.leftOut, answer.atOtherInterval) = n
                 let missed = answer.problem.len == 0 and answer.qc.plan.delayFails and
                   answer.qc.plan.shiftMs.isNaN
+                # a delay between two different sweeps is not a start time: not said, and
+                # the reported alignment shift and match are null, as for no clear match
+                let different = answer.problem.len == 0 and answer.qc.plan.diffFails
+                if different:
+                  alignment.shiftMs = NaN
+                  alignment.match = NaN
+                  alignment.words = ""
                 if answer.problem.len == 0:
                   if not missed: answer.against = against
                   answer.alignment = alignment
-                if archiveSamples.len > 0 and answer.problem.len == 0 and not missed:
+                if archiveSamples.len > 0 and answer.problem.len == 0 and not missed and
+                    not different:
                   let rule = if kept.len > 0: lengthRule(archiveSamples.len,
                       kept[0].len) else: ""
                   var said = if rule.len > 0: capitalizeAscii(rule) else: ""

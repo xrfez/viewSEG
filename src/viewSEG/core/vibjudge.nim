@@ -137,6 +137,9 @@ type
     delayFails*: bool
       ## the delay is over its limit, or it could not be measured: the file fails, and
       ## `sweep` says why. Not another sweep (`sweepFails`)
+    diffFails*: bool
+      ## the recorded pilot is not the project's reference sweep because the difference is
+      ## over the limit, or the polarity is reversed: the delay is measured, not said
     sweepAs*: tuple[plan, pilot: string]
       ## that row: the limit and what was measured ("≤ 1 %", "9.1 %"), or the two counts
     sweepMeasured*: float64 = NaN
@@ -410,7 +413,9 @@ func withBasis*(q: var QcReport) =
   ## fails the file and leads the verdict ("the sweep started 115 ms late" / "early") before
   ## any other reason when the sweeps are the same (`delayFails`); a recorded pilot that is
   ## not the plan fails the file, its sentence first, and does not fail on the delay. A
-  ## non-zero delay says "after lining up by 115 ms" once. A judged part
+  ## non-zero delay says "after lining up by 115 ms" once, except when the sweeps differ
+  ## (`diffFails`): a delay between two different sweeps is not a start time, and is not
+  ## said. A judged part
   ## shorter than the reference sweep
   ## passes only "on the part recorded", and is not judged under `LeastSweepShare` of it; how
   ## the sweeps differ, and what was not judged, is
@@ -458,7 +463,7 @@ func withBasis*(q: var QcReport) =
   if q.plan.sweep.len > 0 and not failed and not cannot: parts.add q.plan.sweep
   if q.lengthWords.len > 0: parts.add q.lengthWords
   if q.ownPilot: parts.add OwnPilotWords
-  let note = liningBy(q.plan.shiftMs)
+  let note = if q.plan.diffFails: "" else: liningBy(q.plan.shiftMs)
   if note.len > 0:
     var has = false
     for p in parts:

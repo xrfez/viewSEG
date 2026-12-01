@@ -1054,9 +1054,12 @@ proc plotJson(w: AnalysisWindow; fe: Frontend; units: UnitSystem; limit: int): J
       result["hundredHint"] = %r.hundredHint
       result["hundredProblem"] = %r.hundredProblem
       result["forceScale"] = %r.scaleWords
-    result["alignment"] = %*{"kind": r.alignment.kind, "shiftMs": toJson(
-        r.alignment.shiftMs),
-      "match": toJson(r.alignment.match), "words": r.alignment.words}
+    # a different sweep: the delay is not a start time, so the alignment numbers are null
+    let different = r.qc.plan.diffFails
+    result["alignment"] = %*{"kind": r.alignment.kind,
+      "shiftMs": if different: newJNull() else: toJson(r.alignment.shiftMs),
+      "match": if different: newJNull() else: toJson(r.alignment.match),
+      "words": if different: "" else: r.alignment.words}
   if r.view == avCorrelation and r.plots.len > 0:
     # one entry per table row; null for a trace not drawn (the reference itself)
     var lags = newJArray()

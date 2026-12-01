@@ -295,8 +295,9 @@ share one value (same unit, same curve).
   with the project's reference by the delay the program measures, fractions of a sample
   included. The measurement, on identical signals, resolves 0.01 samples (the largest error
   seen was 0.006 samples): a measured delay below that is said and judged as 0, so an
-  on-time sweep never fails on measuring noise. The row always says the measured delay,
-  including 0. A match that is not clear, or a peak at the edge of the search, is not a
+  on-time sweep never fails on measuring noise. When the sweeps are the same, the row
+  says the measured delay, including 0. When they differ, it does not: a delay between two
+  different sweeps is not a start time. A match that is not clear, or a peak at the edge of the search, is not a
   measured delay: the record fails. The same-sweep row fails and the verdict is one
   sentence: the recorded reference does not match the project's reference within the search range
   (2 s, or less when the traces are shorter): the sweep did not start at the planned
@@ -312,21 +313,22 @@ share one value (same unit, same curve).
   leads with "the sweep started 115 ms late" or "early" before any other reason; the other
   rows are still judged after lining up and say so. Samples shifted in at an end are left
   out of the comparison, and the
-  row says how many. Opposite polarity is named and fails, and the row still says the measured delay;
-  nothing is reversed to make them match. Rounding to the file's sample format does not.
+  row says how many, and only when the sweeps are the same. Opposite polarity is named and fails;
+  nothing is reversed to make them match, and the delay is not said. Rounding to the file's sample format does not.
   A pilot that is not the plan fails the file. When the sweeps differ, the verdict leads
   with "the recorded pilot is not the project's reference sweep" and names how the two
-  differ, whether or not a delay was measured. A measured delay may still be said; the
-  record does not fail on it, and the verdict does not say "the sweep started" early or
-  late. That lead is only when the sweeps are the same and the delay is over the threshold.
+  differ (the difference, and each one's frequencies and length). No delay is said: not
+  earlier or later, not samples left out, not "the delay is", not "after lining up". The
+  record does not fail on the delay, and the verdict does not say "the sweep started"
+  early or late. That lead is only when the sweeps are the same and the delay is over the threshold.
   The limits table has a failed
   row for it ("recorded pilot to the plan: the same
   sweep"). Traces that stop while the sweep still runs pass on the part recorded (below) only
   when the pilot itself is the plan. A recorded
   pilot that is the plan's sweep with its sign reversed (average phase
   to the plan within the average phase limit of 180°) is said as such, "the recorded pilot is
-  the project's reference sweep with opposite polarity (average phase N°)", N near 180°, and
-  the row still says the measured delay: a finding, nothing is reversed, and the file still
+  the project's reference sweep with opposite polarity (average phase N°)", N near 180°:
+  a finding, nothing is reversed, the delay is not said, and the file still
   fails. The limits table adds the pilot's
   two rows ("recorded pilot to the plan") and the ground force's phase to the file's own reference trace ("not judged": what the vibrator did
   against what it was told). The phase plot draws the ground force against the file's

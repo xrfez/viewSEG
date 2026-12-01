@@ -11,7 +11,8 @@
 ## look was wrong; with `savedLevel` always given, the same-level check failed;
 ## with the page's "Settings > Agent" sentence edited, the page check failed.
 ## With the unaligned report's match number kept, the late sweeps' `alignment.match`
-## is a number, not null.
+## is a number, not null. With a different sweep still reporting its alignment shift,
+## `alignment.shiftMs` and `alignment.match` are numbers, not null.
 
 import std/[json, os, strutils]
 import viewSEG/core/[agentlevel, agentlevels, state]
@@ -180,6 +181,17 @@ proc main*() =
     doAssert half["verdictLine"].getStr.startsWith("✗ FAIL: the sweep started 0.5 ms late"),
       half["verdictLine"].getStr
     doAssert "after lining up by 0.5 ms" in half["verdictLine"].getStr, half["verdictLine"].getStr
+    # a different sweep: the delay is measured, not said, and the alignment numbers are null
+    let other = openLate(SynthSweep(f0: 8, f1: 44, seconds: 5, tailS: 5.001, amp: 1000),
+      "other.sgy")
+    doAssert other["plan"]["sweepFails"].getBool, $other["plan"]
+    doAssert "lining up" notin other["verdictLine"].getStr, other["verdictLine"].getStr
+    doAssert "ms earlier" notin other["verdictLine"].getStr and
+      "ms later" notin other["verdictLine"].getStr, other["verdictLine"].getStr
+    doAssert other["alignment"]["shiftMs"].kind == JNull, $other["alignment"]
+    doAssert other["alignment"]["match"].kind == JNull, $other["alignment"]
+    doAssert "aligned to the recorded reference" notin other["alignment"]["words"].getStr,
+      $other["alignment"]
     let inside = SynthSweep(f0: 8, f1: 80, seconds: 10, tailS: 0.001, amp: 1000,
       delayMs: 1990)
     let insidePath = dir / "inside.sgy"

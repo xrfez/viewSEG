@@ -508,7 +508,8 @@ proc judgeFile(ctx: ItemContext; item: FolderListed; pairPath: string; pairInfo:
   var warnings: seq[string] = @[]
   for w in facts.warnings: addLine(warnings, w)
   for w in fitLines(facts): addLine(warnings, w)
-  if not missed: addLine(warnings, aligned)
+  # a different sweep does not say how far the stored reference was moved
+  if not missed and not answer.qc.plan.diffFails: addLine(warnings, aligned)
   addLines(warnings, answer.warning)
   addLine(warnings, answer.band.warning)
   addLine(warnings, answer.hundredProblem)
