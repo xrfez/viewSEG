@@ -12,7 +12,7 @@
 ##
 ## Quick; headless; needs the coordinate library.
 
-import std/[os, strutils]
+import std/[os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[coords, state]
 import utils/[faultyfs, fixtures, waiting]
@@ -35,10 +35,14 @@ proc opened(st: AppState; name: string): int =
   for e in st.log:
     if "Opened " & name & ":" in e.text: inc result
 
-proc stated(code: string): string =
-  ## A Location Data stanza that gives a system by its code.
-  "  Location Data Stanza ID =          1\n  CRS code =                         " & code &
-    "\n  CRS name =                         a system\n  Dataset version =                  6.13\n"
+proc stated(codes: string): string =
+  ## Location Data stanzas that give systems by their codes (blank-separated), the first
+  ## under the header the writer adds.
+  for i, code in codes.splitWhitespace.toSeq:
+    if i > 0: result.add "((SEG: Location Data EPSG Reference ver 3.0))\n"
+    result.add "  Location Data Stanza ID =          " & $(i + 1) &
+      "\n  CRS code =                         " & code &
+      "\n  CRS name =                         a system\n  Dataset version =                  6.13\n"
 
 proc writeFile(path, crs: string) =
   ## A small SEG-Y whose extended header states the system `crs` (a code); none when "".
@@ -65,6 +69,9 @@ proc main*() =
       writeFile(b, "26914")
       writeFile(same, "2278")
       writeFile(none, "")
+      let (two, twoRev) = (fx.dir / "two.sgy", fx.dir / "tworev.sgy")
+      writeFile(two, "4326 32614")
+      writeFile(twoRev, "32614 4326")
       proc open(st: var AppState; path: string) =
         let name = path.extractFilename
         let before = st.opened(name)
@@ -98,8 +105,28 @@ proc main*() =
       st.open(b)
       doAssert st.warnings("b.sgy") == 1, "the second file has no warning of its own"
       doAssert st.warnings("a.sgy") == 1
+      st.open(two)
+      st.open(twoRev)
+      doAssert st.warnings("two.sgy") == 1, "a file not stating the project's system"
+      doAssert st.warnings("tworev.sgy") == 1
       doAssert uiCalls().len == 0, "the window's thread called the file system: " & $uiCalls()
       discard st.shutdown()
+
+      block any_stated_system_is_the_projects:
+        var st = start(config)
+        st.apply Command(kind: ckNewProject, projectPath: fx.dir / "job32614")
+        doAssert st.settle(st.inProject and st.projectOpening.len == 0)
+        st.apply Command(kind: ckProjectCrs, crsCode: "EPSG:32614")
+        doAssert st.settle(st.mapCrs.isSome and st.mapCrs.get.code == "EPSG:32614")
+        st.open(two)
+        st.open(twoRev)
+        st.open(a)
+        doAssert st.warnings("two.sgy") == 0, "warned though a later stanza is the project's"
+        doAssert st.warnings("tworev.sgy") == 0
+        doAssert st.warnings("a.sgy") == 0, "a single stanza in the project's system warned"
+        st.open(b)
+        doAssert st.warnings("b.sgy") == 1
+        discard st.shutdown()
   echo "tcrswarn: ok"
 
 when isMainModule: main()

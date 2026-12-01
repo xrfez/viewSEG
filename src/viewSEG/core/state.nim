@@ -8885,14 +8885,15 @@ proc stopCorrelate(state: var AppState) =
 proc followLeap(state: var AppState)
 
 proc warnStatedCrs(state: var AppState; s: Session) =
-  ## One warning per file and run when the file's headers state a coordinate system (a code)
-  ## that is not the project's: its coordinates are used as they are. Decided from what the
+  ## One warning per file and run when none of the systems the file's headers state (a code
+  ## each) is the project's: its coordinates are used as they are. Decided from what the
   ## open job read (`Session.crs`); nothing is read or transformed here.
   if state.project.dir.len > 0 and state.project.doc.crs.isSome and s.crs.epsg > 0 and
       not s.derived and s.path notin state.crsWarned:
     let target = state.project.doc.crs.get
     let stated = "EPSG:" & $s.crs.epsg
-    if target.code.len > 0 and normalCode(target.code) != stated:
+    if target.code.len > 0 and normalCode(target.code) != stated and
+        not s.crs.others.anyIt("EPSG:" & $it == normalCode(target.code)):
       state.crsWarned.incl s.path
       func label(name, code: string): string =
         (if name.len > 0: name & " (" & code & ")" else: code)

@@ -59,6 +59,9 @@ type
       ## state none (a datum or projection alone gives no code)
     name*: string
       ## the name that system is given in the headers; "" when none
+    others*: seq[int]
+      ## the EPSG codes of the other systems the headers state (a later stanza of the
+      ## coordinate reference system text), each read by the library; `epsg` is not in it
     measurement*: int16
       ## the binary header's measurement system (SEG-Y): 1 metres, 2 feet,
       ## 0 not given; the unit trace offsets are in
@@ -235,6 +238,25 @@ proc recordsOf*(f: SeismicFile): tuple[gathers: seq[Gather]; records: seq[Record
   discard keepZeroRecords(f, result.gathers)
   result.records = recordRows(f, result.gathers)
 
+proc otherCodes(text: string; main: int): seq[int] =
+  ## The EPSG codes the stanzas of a coordinate reference system text state besides `main`:
+  ## the library reads each stanza (the text cut at its `((` lines) on its own, as it reads
+  ## the whole text for `main`. P1/11 records are one system: none.
+  result = @[]
+  if "HC,1," notin text:
+    var parts: seq[string] = @[]
+    var cur = ""
+    for line in text.splitLines:
+      if line.strip.startsWith("(("):
+        parts.add cur
+        cur = ""
+      cur.add line & "\n"
+    parts.add cur
+    if parts.len > 1:
+      for part in parts:
+        let code = parseCrsText(part).epsg
+        if code > 0 and code != main and code notin result: result.add code
+
 proc newSession*(path: string; file: sink SeismicFile; size = -1'i64;
     modified = Time(); choice = OpenChoice(); signature = SignatureFacts()): Session =
   ## A session for `file`, opened from `path`, with its gathers and the
@@ -283,6 +305,7 @@ proc newSession*(path: string; file: sink SeismicFile; size = -1'i64;
       result.crs.lengthUnit = lengthUnitOf(stated)
       result.crs.epsg = stated.epsg
       result.crs.name = stated.name
+      result.crs.others = otherCodes(result.crs.text, stated.epsg)
   except CatchableError:
     discard # a file whose summary cannot be made says nothing of its coordinates
   var problems = move result.facts.problems
