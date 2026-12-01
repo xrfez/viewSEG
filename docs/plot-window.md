@@ -1638,25 +1638,8 @@ under the pointer then, as desktop programs do.
   receiver, and the filters mark the gather's sources. A layer's points get smaller as they crowd on the screen (from 5
   pixels across down to 2, from how far apart its points typically are), so lines of
   stations stay lines when zoomed out; a ring that small is drawn as a disc.
-- **Underlays** (GeoTIFF files drawn under the survey): the Layers list's third group,
-  **Underlays**, with a tick of its own like the others. Its rows, the top underlay first, are
-  the underlays on the map; an underlay has the tick (shown), its name, an opacity slider (0 to
-  100 %, in steps of 5), up and down buttons (the one above is drawn over the ones below), a
-  line under the name that says what is wrong or under way ("reading 12 of 40 pieces", "ortho.tif
-  is not found", "the drive does not answer"; nothing when all is well; the other sentences about
-  a file are the row's tooltip) and a menu (**...**): **Choose system...** (the coordinate system
-  the file's numbers are in, from the chooser the project window uses), **As the file says** (back
-  to the system the file states), **Find...** (only for a file that is not found: the file dialog
-  relinks that underlay to the file chosen and the project keeps the new path) and **Remove from the map**. A writable project keeps the underlays with it (add, remove, order, shown, opacity, a chosen system); opening the project loads them, and closing or switching projects takes them off the map. With no project, or a read-only one, they last the session only. Below keep an agent cannot change an underlay the project keeps and its own underlays last the session; at keep an agent's fade or hide lasts the session, its add, move, remove and Find are kept. The map's limits include the underlays that are drawn, so one larger than the survey can be reached. The underlays are drawn first, the bottom one first, under the
-  fold layer, the points and the highlight, with each row's opacity; a file is read in pieces at
-  the level the zoom needs. An underlay is added from the map's gear menu (**Add underlay...**, which opens
-  the system's file dialog for GeoTIFF files, `.tif` and `.tiff`, several at a time) or by dropping
-  a `.tif` or `.tiff` file on the map window; a GeoTIFF dropped anywhere else goes to the file list,
-  where it is counted, not opened. What cannot be added (the same file twice, more than eight) is
-  said in Messages; a file that is not a GeoTIFF or cannot be read stays as a row that says so.
-  With the group empty, the Layers list says how to add one. With
-  no survey the map draws for the underlays that are shown, and **Fit** fits them; with a
-  survey it fits the survey. A row greyed out is a file that is not found.
+- **Underlays** (GeoTIFF files drawn under the survey): the Layers list's third group, with a
+  tick of its own like the others. What it holds and how to use it is in [Underlays](#underlays).
 - **Colours:** the plot's background (the plot window's colour scheme: paper by default);
   sources and receivers in the theme's `source` and `receiver` roles (its red, and its
   blue, or its green where the blue is the accent that marks the selection, as in the
@@ -1722,6 +1705,88 @@ under the pointer then, as desktop programs do.
   63 000 points at fit and 100 000 zoomed in, and a frame of the whole window takes 3.6 ms
   idle, 3.7 ms (median) while the map pans and 4.3 ms while it zooms, the slowest 20 and
   32 ms. An idle map draws nothing.
+
+### Underlays
+
+An underlay is a GeoTIFF file, an aerial picture or a scanned map, drawn under the survey. It is
+linked, never copied: the program reads the file where it lies, in pieces at the level the zoom
+needs, and never changes it. Up to eight go under one map.
+
+**Which files work.** A `.tif` or `.tiff` file, classic TIFF or BigTIFF, either byte order, in
+strips or tiles, with the colours interleaved. The pixels are grey, palette or RGB, 8 bits a
+sample (1, 2 or 4 for grey and palette), with at most one alpha sample, and compressed with
+nothing, LZW, deflate or JPEG (TIFF compression 7); reduced-resolution copies (overviews) are used
+when the file has them, and a file without them is drawn from a small copy when zoomed out. A side
+is at most 1 048 576 pixels. A file that is not read says why in its row: floating-point, signed or
+16-bit samples, planar colours, the old form of JPEG (compression 6), CMYK, a tile side that is not
+a multiple of 16, and a file damaged or cut short each have a sentence of their own, such as
+"ortho.tif holds 16-bit samples; viewSEG shows pictures of 8 bits a sample (or 1, 2 or 4 for grey
+and palette)." A file that does not say where it lies (no GeoTIFF tags and no world file beside it,
+`ortho.tfw` for `ortho.tif`) is refused with "ortho.tif does not say where it lies (no GeoTIFF tags
+and no ortho.tfw beside it): viewSEG cannot place it."
+
+**Adding one.** Open the map's gear menu and choose **Add underlay...**: the system's file dialog
+opens for GeoTIFF files (`.tif` and `.tiff`, several at a time). Or drop a `.tif` or `.tiff` file
+on the map window; a GeoTIFF dropped anywhere else goes to the file list, where it is counted, not
+opened. What cannot be added is said in Messages: the same file twice ("... is under the map
+already") and a ninth ("at most 8 underlays go under the map"). A file that is not a GeoTIFF or
+cannot be read stays as a row that says so. With the group empty, the Layers list says "No
+underlay. Add one from the map's gear menu, or drop a GeoTIFF on the map."
+
+**Where it lands.** The underlay is placed by what its file says: the GeoTIFF tags, else a world
+file beside it; its coordinate system is the one the tags give (an EPSG code or an embedded
+definition), else the one in a `.prj` file. It is transformed into the map's system, which is the
+project's, chosen in the Project window; when the two are the same it is drawn as it is. A file
+that names no system is taken to be in the map's, and its row says "ortho.tif's tags name no
+coordinate system: taken to be in <the map's system>." That is not done for a file whose numbers
+look like degrees when the map is in a projected system: it is not drawn, its row says "ortho.tif's
+coordinates look like degrees but name no datum: choose its system.", and it waits for you. When
+the map has no system, the file is drawn in its own coordinates, and the row says "ortho.tif is in
+<its system>; the project has no coordinate system, so its coordinates are drawn as they are.
+Choose the project's system (Project window) to have surveys in other systems transformed." To
+set the system by hand, use the row's menu (**...**): **Choose system...** opens the chooser the
+Project window uses, and **As the file says** goes back to the system the file states. A system
+you chose is kept; the file's own is read again at every open. Where the file cannot be placed
+(it crosses the antimeridian or reaches a pole, or no transform exists) the row says so and the
+file is not drawn. An underlay is drawn where its file says: the program does not check that it is
+right.
+
+**The rows.** The Layers list's third group, **Underlays**, has a tick of its own like the other
+groups. Its rows, the top underlay first, are the underlays on the map. A row has:
+
+| Part | What it does |
+|---|---|
+| tick and name | shows or hides the underlay |
+| opacity slider | 0 to 100 %, in steps of 5 |
+| up and down buttons | the underlay above is drawn over the ones below |
+| a line under the name | says what is wrong or under way ("reading 12 of 40 pieces", "ortho.tif is not found", "the drive does not answer"); nothing when all is well. The other sentences about the file are the row's tooltip |
+| menu **...** | **Choose system...**, **As the file says**, **Find...** (only for a file that is not found) and **Remove from the map** |
+
+The underlays are drawn first, the bottom one first, under the fold layer, the points and the
+highlight. The map's limits include the underlays that are drawn, so one larger than the survey
+can be reached. With no survey the map draws for the underlays that are shown, and **Fit** fits
+them; with a survey it fits the survey.
+
+**In a project.** A writable project keeps its underlays with it: the file's path (relative to
+the project folder where it can be, with where it was last found), its order, whether it is shown,
+its opacity and a system you chose, and nothing of the file itself. Opening the project loads
+them; closing or switching projects takes them off the map. The Project window lists the kept
+ones. A file that is not found stays as a greyed row that says "ortho.tif is not found (looked in
+<the project-relative place> and <where it was last found>)."; **Find...** opens the file dialog,
+and the file you choose relinks that underlay, and the project keeps the new path. A file that
+differs from the one added shows as it is now, and the row says "ortho.tif has changed since it
+was added to the project: shown as it is now." With no project, or a read-only one, the underlays
+you add last the session only. How the project writes them: [Projects](project.md).
+
+**A drive that does not answer.** A read that lasts three seconds makes the row say "the drive
+does not answer", and the row stays.
+
+**An agent.** At the level keep, an underlay an agent adds is kept in the project like yours, and
+the Project window and its row say "added by an agent". Below keep it lasts the session, and its
+row says "was added by an agent for this session: a project does not keep it". Below keep an agent
+cannot change an underlay the project keeps; at keep its move, remove and **Find...** are kept,
+but its fade or hide lasts the session and is not written to the project. [Agent
+control](agent-control.md) lists the commands.
 
 ### The map's own choices
 
