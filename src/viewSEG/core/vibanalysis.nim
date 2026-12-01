@@ -625,11 +625,13 @@ proc linedByDelay(plan, pilot: openArray[float32]; dt, limit, delayLimit: float6
     return bad
   let over = compared.share > limit
   let delayOver = abs(shiftSamples) > delayLimit
+  let differ = over or compared.reversed
   var parts: seq[string] = @[]
   if compared.reversed: parts.add "opposite polarity"
   parts.add delaySaid(shiftMs)
   if drop > 0: parts.add leftOutWords(drop, shiftSamples >= 0)
-  if delayOver: parts.add delayOverWords(shiftSamples, delayLimit)
+  # a different sweep is not a late or early start: the delay is said, not a failure
+  if delayOver and not differ: parts.add delayOverWords(shiftSamples, delayLimit)
   if over or compared.reversed:
     parts.add "the difference is " & plain(compared.share, 1) & " % of the signal (limit " &
       plain(limit, 1) & " %)"
@@ -637,8 +639,9 @@ proc linedByDelay(plan, pilot: openArray[float32]; dt, limit, delayLimit: float6
     parts.add "the phase differs by " & plain(compared.phase, 0) & "° across the band"
   result.opposite = compared.reversed
   result.words = parts.join("; ")
-  result.delayFails = delayOver
-  result.diffFails = over or compared.reversed
+  # the delay fails only between the same sweep; a difference is not a start time
+  result.delayFails = delayOver and not differ
+  result.diffFails = differ
   result.same = not (over or delayOver or compared.reversed)
   if over or compared.reversed:
     result.measured = compared.share
@@ -687,7 +690,8 @@ proc pilotMatchesPlan*(ask: PilotPlan): PilotPlanResult =
   ## what remains divided by the RMS of the reference, in percent, at most `ask.limitPct`
   ## (`SweepMatchPct` when that is not above zero). The delay fails only above
   ## `ask.delayLimitSamples` (0 accepts none; `SweepDelaySamples` when that is not a number or
-  ## is negative). A count or a
+  ## is negative), and only when the sweeps are the same: a difference over the limit is not
+  ## a start time, so the delay is said and is not a failure. A count or a
   ## rate that differs is said with both files; a recorded reference that ends before the
   ## project's is a difference, not "not compared".
   let planWhere = whoOf(ask.planWhere, "the stored reference")

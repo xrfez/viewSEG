@@ -894,7 +894,10 @@ proc againstThePlan() =
     let r = againstPlan(planSweep(), base, pilot = late)
     doAssert r.qc.verdict == qvFail and r.qc.plan.verdict == qvFail and r.qc.plan.opposite,
       r.qc.line
-    doAssert r.qc.line.startsWith("✗ FAIL: the sweep started 1 ms late"), r.qc.line
+    # a reversed pilot is not the same sweep: the delay is said, and does not lead
+    doAssert r.qc.line.startsWith("✗ FAIL: the recorded pilot is the project's reference " &
+      "sweep with opposite polarity"), r.qc.line
+    doAssert "the sweep started" notin r.qc.line, r.qc.line
     doAssert "opposite polarity" in r.qc.line, r.qc.line
     doAssert "ground force " in r.qc.line, r.qc.line
     # Seen to fail: opposite polarity cleared the sweep sentence, so a reversed recorded
@@ -907,7 +910,8 @@ proc againstThePlan() =
     doAssert r.qc.plan.rows[ord(qlAvgPhase)].measured > 170, $r.qc.plan.rows[0].measured
     # the limits row still shows the measured difference against the limit.
     # Seen to fail: clearing sweepAs on opposite polarity left (plan: "", pilot: "").
-    doAssert r.qc.plan.sweepFails and r.qc.plan.sweepAs.pilot.len > 0 and
+    doAssert r.qc.plan.sweepFails and not r.qc.plan.delayFails and
+      r.qc.plan.sweepAs.pilot.len > 0 and
       r.qc.plan.sweepAs.plan.startsWith("≤"), $r.qc.plan.sweepAs
     var sweepRow: seq[string] = @[]
     for row in tableOf(r.qc):
@@ -1016,10 +1020,10 @@ proc sameSweepReadsTheSame() =
     doAssert five.qc.plan.sweep == "the delay is 0; the difference is 4.1 % of the signal " &
       "(limit 1 %)", five.qc.plan.sweep
     let twenty = againstPlan(planSweep(), base, pilot = noisy(base, 0.2, 9))
-    doAssert twenty.qc.plan.sweep == "the sweep started 0.02 ms late; the recorded " &
-      "reference is 0.02 ms later than the project's reference; 1 sample at the end is " &
-      "left out; the delay is 0.02 samples (limit 0 samples); the difference is 16.3 % of " &
+    doAssert twenty.qc.plan.sweep == "the recorded reference is 0.02 ms later than the " &
+      "project's reference; 1 sample at the end is left out; the difference is 16.3 % of " &
       "the signal (limit 1 %); after lining up by 0.02 ms", twenty.qc.plan.sweep
+    doAssert "the sweep started" notin twenty.qc.line, twenty.qc.line
   block another_taper_fails:
     let quarter = againstPlan(planSweep(taperS = 0.25), base)
     doAssert quarter.qc.plan.sweep == "the delay is 0; the difference is 8.6 % of the " &
@@ -1056,19 +1060,19 @@ proc sameSweepReadsTheSame() =
     # plan read off the stored samples is still 8-80 Hz in 10 s
     let r = againstPlan(planSweep(seconds = 11, f1 = 88), base)
     doAssert r.qc.plan.shiftMs < -50, $r.qc.plan.shiftMs
-    doAssert r.qc.plan.sweep == "the sweep started 64.3 ms early; the recorded reference " &
-      "is 64.3 ms earlier than the project's reference; 65 samples at the start are left " &
-      "out; the delay is 64.3 samples (limit 0 samples); the difference is 117.3 % of the " &
-      "signal (limit 1 %); the project reference sweeps 8-80 Hz in 10.0 s; the recorded " &
-      "pilot sweeps 8-88 Hz in 11.0 s; after lining up by 64.3 ms", r.qc.plan.sweep
+    doAssert r.qc.plan.sweep == "the recorded reference is 64.3 ms earlier than the " &
+      "project's reference; 65 samples at the start are left out; the difference is " &
+      "117.3 % of the signal (limit 1 %); the project reference sweeps 8-80 Hz in 10.0 s; " &
+      "the recorded pilot sweeps 8-88 Hz in 11.0 s; after lining up by 64.3 ms",
+      r.qc.plan.sweep
   block higher_start:
     let r = againstPlan(planSweep(), planSweep(f0 = 9).referenceOf.sweepRow)
     doAssert r.qc.plan.verdict == qvFail and not r.qc.plan.sameSweep, r.qc.line
-    doAssert r.qc.plan.sweep == "the sweep started 98.5 ms late; the recorded reference " &
-      "is 98.5 ms later than the project's reference; 99 samples at the end are left out; " &
-      "the delay is 98.5 samples (limit 0 samples); the difference is 166.8 % of the " &
-      "signal (limit 1 %); the project reference sweeps 9-80 Hz in 10.0 s; the recorded " &
-      "pilot sweeps 8-80 Hz in 10.0 s; after lining up by 98.5 ms", r.qc.plan.sweep
+    doAssert r.qc.plan.sweep == "the recorded reference is 98.5 ms later than the " &
+      "project's reference; 99 samples at the end are left out; the difference is 166.8 % " &
+      "of the signal (limit 1 %); the project reference sweeps 9-80 Hz in 10.0 s; the " &
+      "recorded pilot sweeps 8-80 Hz in 10.0 s; after lining up by 98.5 ms",
+      r.qc.plan.sweep
 
 proc anotherSweepFailsWhateverItsPhase() =
   ## A recorded pilot that stops early, or sweeps on past the plan's end, is not the plan
@@ -1080,9 +1084,8 @@ proc anotherSweepFailsWhateverItsPhase() =
   let base = planSweep().referenceOf.sweepRow
   for (file, measured, sweep) in [
       (planSweep(seconds = 5, f1 = 44, tailS = 5.001), "76.9 %",
-        "the sweep started 0.02 ms early; the recorded reference is 0.02 ms earlier than " &
-        "the project's reference; 1 sample at the start is left out; the delay is 0.02 " &
-        "samples (limit 0 samples); the difference is 76.9 % of the signal (limit 1 %); " &
+        "the recorded reference is 0.02 ms earlier than the project's reference; 1 sample " &
+        "at the start is left out; the difference is 76.9 % of the signal (limit 1 %); " &
         "the project reference sweeps 8-80 Hz in 10.0 s; the recorded pilot sweeps 8-44 Hz " &
         "in 5.0 s; after lining up by 0.02 ms"),
       (planSweep(seconds = 9, f1 = 72.8, tailS = 1.001), "31.8 %",
@@ -1105,13 +1108,10 @@ proc anotherSweepFailsWhateverItsPhase() =
       r.qc.plan.sweepFails, r.qc.line
     doAssert r.qc.plan.rows[ord(qlAvgPhase)].status == qsPass, $r.qc.plan.rows
     doAssert r.qc.plan.sweep == sweep, r.qc.plan.sweep
-    if r.qc.plan.delayFails:
-      doAssert r.qc.line.startsWith("✗ FAIL: the sweep started"), r.qc.line
-      doAssert "the recorded pilot is not the project's reference sweep" in r.qc.line,
-        r.qc.line
-    else:
-      doAssert r.qc.line.startsWith("✗ FAIL: the recorded pilot is not the project's " &
-        "reference sweep: " & sweep), r.qc.line
+    doAssert not r.qc.plan.delayFails, r.qc.line
+    doAssert "the sweep started" notin r.qc.line, r.qc.line
+    doAssert r.qc.line.startsWith("✗ FAIL: the recorded pilot is not the project's " &
+      "reference sweep: " & sweep), r.qc.line
     let table = tableOf(r.qc)
     doAssert table[9] == @["✗", PlanRowPrefix & SameSweepLimit, measured, "≤ 1 %", ""],
       $table[9]
@@ -1537,7 +1537,8 @@ proc theDelayThreshold() =
   ## Seen to fail: the default of 0.5 samples treated a half-sample start as a pass and said
   ## nothing about lining up; a 115 ms start failed as "the recorded reference is 115 ms
   ## later" against a limit of 0.5, and the verdict did not lead with "the sweep started
-  ## 115 ms late".
+  ## 115 ms late". A different sweep (8-44 Hz in 5 s) led with "the sweep started 0.02 ms
+  ## early" and set delayFails; that delay is not a start time.
   let stored = planSweep().referenceOf.sweepRow
   block default_zero_passes_and_does_not_say_lining_up:
     let r = againstPlan(planSweep(), stored)
@@ -1564,6 +1565,17 @@ proc theDelayThreshold() =
     for row in r.qc.rows:
       if row.limit in {qlAvgPhase, qlAvgForce}:
         doAssert not row.measured.isNaN, $row.limit & " " & row.why
+  block a_different_sweep_leads_with_not_the_same_sweep:
+    # 8-44 Hz in 5 s against an 8-80 Hz, 10 s plan: the difference fails. A delay of
+    # 0.02 sample between two different sweeps is not a start time. Seen to fail: the
+    # verdict led with "the sweep started 0.02 ms early" and delayFails was set.
+    let r = againstPlan(planSweep(seconds = 5, f1 = 44, tailS = 5.001), stored)
+    doAssert r.qc.verdict == qvFail and r.qc.plan.sweepFails and not r.qc.plan.delayFails,
+      r.qc.line
+    doAssert r.qc.line.startsWith("✗ FAIL: the recorded pilot is not the project's " &
+      "reference sweep"), r.qc.line
+    doAssert "the sweep started" notin r.qc.line, r.qc.line
+    doAssert "difference is" in r.qc.line, r.qc.line
   block raised_above_115_passes_and_says_the_delay:
     var p = AnalysisParams()
     p.qc.sweepDelaySamples = 200

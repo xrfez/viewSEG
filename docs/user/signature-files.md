@@ -308,15 +308,18 @@ share one value (same unit, same curve).
   matched, one threshold for every file. 0, the default, accepts none. Empty and a negative
   value are refused and the previous value stays. Within the threshold the two are lined up
   and the verdict says so once ("after lining up by 115 ms"), not on a zero delay. Above the
-  threshold the row and the record fail, and the verdict leads with "the sweep started
-  115 ms late" or "early" before any other reason; the other rows are still judged after
-  lining up and say so. Samples shifted in at an end are left out of the comparison, and the
+  threshold, when the sweeps are the same, the row and the record fail, and the verdict
+  leads with "the sweep started 115 ms late" or "early" before any other reason; the other
+  rows are still judged after lining up and say so. Samples shifted in at an end are left
+  out of the comparison, and the
   row says how many. Opposite polarity is named and fails, and the row still says the measured delay;
   nothing is reversed to make them match. Rounding to the file's sample format does not.
-  A pilot that is not the plan fails the file. When the delay was measured and the sweeps
-  differ, and the delay is within the threshold, the verdict opens with "the recorded pilot
-  is not the project's reference sweep" and names how the two differ. When the delay is over
-  the threshold, that sentence follows the late or early start. The limits table has a failed
+  A pilot that is not the plan fails the file. When the sweeps differ, the verdict leads
+  with "the recorded pilot is not the project's reference sweep" and names how the two
+  differ, whether or not a delay was measured. A measured delay may still be said; the
+  record does not fail on it, and the verdict does not say "the sweep started" early or
+  late. That lead is only when the sweeps are the same and the delay is over the threshold.
+  The limits table has a failed
   row for it ("recorded pilot to the plan: the same
   sweep"). Traces that stop while the sweep still runs pass on the part recorded (below) only
   when the pilot itself is the plan. A recorded

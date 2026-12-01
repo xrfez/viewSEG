@@ -23,8 +23,9 @@
 ##   (the one furthest past its limit, in proportion) and the time of its window.
 ## - Against the project's stored reference (the plan), the file's recorded pilot is judged
 ##   too, with the same two phase limits (`judgePlan`): a pilot that is not the planned sweep
-##   fails the file. A measured delay over the threshold leads the verdict; otherwise
-##   `withBasis` says the pilot is not the plan first. A judged part shorter than the reference
+##   fails the file. A measured delay over the threshold leads the verdict when the sweeps
+##   are the same; when they differ, the pilot is not the plan first and the delay is not a
+##   failure. A judged part shorter than the reference
 ##   sweep is a pass "on the part recorded" only, and holding less than half of it
 ##   (`LeastSweepShare`) no pass at all: not judged; a file judged against its own pilot says
 ##   that this shows the vibrator followed its pilot, not that the pilot is the plan.
@@ -407,8 +408,9 @@ func unsigned(line: string): string =
 func withBasis*(q: var QcReport) =
   ## The verdict and its line with what the reference is: a measured delay over the threshold
   ## fails the file and leads the verdict ("the sweep started 115 ms late" / "early") before
-  ## any other reason; otherwise a recorded pilot that is not the plan fails the file, its
-  ## sentence first. A non-zero delay says "after lining up by 115 ms" once. A judged part
+  ## any other reason when the sweeps are the same (`delayFails`); a recorded pilot that is
+  ## not the plan fails the file, its sentence first, and does not fail on the delay. A
+  ## non-zero delay says "after lining up by 115 ms" once. A judged part
   ## shorter than the reference sweep
   ## passes only "on the part recorded", and is not judged under `LeastSweepShare` of it; how
   ## the sweeps differ, and what was not judged, is
