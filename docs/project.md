@@ -407,7 +407,7 @@ second.
 
 | | v1 | Later |
 |---|---|---|
-| Data folders (relative, re-pointable) | yes | a folder followed as files arrive |
+| Data folders (relative, re-pointable); the Files window follows the latest file of a listed folder | yes | |
 | The survey: copies of its files, their originals, the options, units, header notes | yes | several surveys (preplot and as shot) |
 | The survey as imported (`survey.bin`); the originals checked, Update from the original | yes | |
 | Every file opened is matched to the project's survey, no window, no survey file read | yes | |
@@ -416,6 +416,10 @@ second.
 | Display presets | yes | |
 | Output name patterns | yes | |
 | Text header templates | yes | |
+| The project's coordinate system, and each survey file's stated one | yes | |
+| Underlays (GeoTIFF pictures under the map: path, order, opacity, a chosen system) | yes | |
+| Trace rules, station moves, sensors, the vibrator profile | yes | |
+| Copies of the shot logs imported (`shotlogs/`) and the project's vendor header maps (`vendormaps/`) | yes | |
 | Binary header sets | yes | |
 | The windows' arrangement, and their job settings (the Files window's sort order, filter text, and controller and vibrator choices, the Records and Trace rules windows' sort orders, the Output window's write choices, the Slice dialog's choices, and a map layer's size scale and show tick) | yes | |
 | Flags, notes (per project, per file, per trace) | | yes |
@@ -441,6 +445,24 @@ v1: a background scan of their headers (no samples) keeps each file's sources an
 receivers in `cache/`, by identity, so the map shows what was recorded across the whole
 project without opening every file, and Files steps from the last record of one folder to
 the first of the next.
+
+### The project's coordinate system
+
+The **Project** window has a **Coordinate system** section (it is also there with no project
+open, for the run only). It shows the system's name, code and unit, or says that none is set.
+**Choose...** (**Change...** once one is set) opens a list of coordinate systems, searched by
+name or code, with the picked system's unit, area and projection, and **OK** accepts it;
+**Clear** takes the system away. The list also offers, under **From the files' headers**, the
+system each survey file's headers name, with a **Use** button. Survey files and underlays in
+another system are transformed into the project's; with none set their coordinates are
+drawn as the files give them.
+
+While the project has a survey imported the system is locked: the buttons are dimmed and say
+"The project's coordinate system cannot be changed while the project has a survey: remove the
+survey files to change it." A read-only project is not changed either. A seismic file whose
+headers state a system that is not the project's is warned about once in Messages, and its
+coordinates are used as they are. The commands an agent gives for the same are under
+[Agent control](#agent-control).
 
 ## What stays per user
 

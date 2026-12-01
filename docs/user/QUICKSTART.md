@@ -1551,6 +1551,38 @@ own tick, and a hidden layer's points are not highlighted either. The groups you
 remembered. The gear chooses where the description of the dot under the pointer goes: in
 a box beside the pointer (the default), or in a strip along the map's bottom.
 
+### Underlays
+
+An **underlay** is a GeoTIFF file (an aerial picture or a scanned map) drawn under the
+survey. Open the map's gear menu and choose **Add underlay...**, or drop a `.tif` file on
+the map. Up to eight go under one map. The file is read where it lies, in pieces for the zoom,
+and never changed. The Layers list has a group **Underlays**: each row has a tick that shows
+or hides the picture, an opacity slider (to fade it), up and down buttons for the order, and
+a menu **...** with **Choose system...**, **As the file says**, **Find...** (for a file that
+moved) and **Remove from the map**. A line under the name says what is wrong, for example
+that the file is not found or that its tags name no coordinate system.
+
+In a project that is not read-only the underlays are kept with the project, with their
+order, tick, opacity and chosen system, and the Project window lists them. Without a project
+they last the session. Which files work, how a picture is placed and what an agent may do
+with them: [the map](../plot-window.md#underlays).
+
+### The project's coordinate system
+
+The **Project** window has a **Coordinate system** section. **Choose...** (**Change...** once
+one is set) opens a list of coordinate systems you can search by name or code; pick one and
+press OK. **Clear** takes it away. Survey files and underlays given in another system are
+transformed into it, and with none set their coordinates are drawn as the files give them.
+The list also shows, under **From the files' headers**, the system each survey file's headers
+name, with a **Use** button.
+
+The system is locked while a survey is imported: the buttons are dimmed and say "remove the
+survey files to change it" (Project > Clear survey does that). A read-only project is not
+changed either. With no project open the choice holds for this run only. When a seismic
+file's headers state a coordinate system and none of those is the project's, Messages
+warns about it once for that file: its coordinates are used as they are, not transformed.
+More: [Projects](../project.md#the-projects-coordinate-system).
+
 ### The plot and the map, linked
 
 Move the pointer over a trace in the plot: its **source and receiver light up on the map**
@@ -2556,6 +2588,26 @@ typing mistake, say) keeps its default, with the line it is on, and a copy of th
 it was is kept the same way. If the file can neither be read nor moved aside, viewSEG
 leaves it as it is and saves no settings in that run, saying so. A release folder may carry a `config/settings.nif` of site
 defaults: settings a user has not set come from it.
+
+## Database backup and import
+
+What viewSEG remembers about each file (its kills and reversals) is kept in a database file
+on your computer, not in the project folder. To carry it with a project, open the project and
+choose **Project > Database > Backup**: a copy is written into the project folder as
+`records.vsdb`. On another computer, **Project > Database > Import** replaces that computer's
+records with the copy, after you confirm; nothing is imported on its own. The Project window
+shows **Database backup:** with the date of the copy, or `none`. Both items are dimmed with a
+reason while a read-only project is open, a backup or import is running, or no project is
+open. Details: [Projects](../project.md).
+
+## Agent control
+
+An AI assistant can operate the running program while you watch: **Tools > Agent control**
+turns it on (it is off at every start). **Tools > Settings...** has an **Agent** section where
+you set how far it may go: **Look** (read only), **Change** (change what is shown, for the
+session), **Keep** (the default: also change what the project and the settings keep) or
+**Write** (also write files; each write asks you first, in the Messages window). The status
+line shows the level while agent control is on. See [Agent control](../agent-control.md).
 
 ## The folders next to the program
 
