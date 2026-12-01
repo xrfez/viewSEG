@@ -856,8 +856,8 @@ proc readHeader*(path: string; head: var array[HeaderLen, byte]): int =
 
 type SchemaLook* = enum
   slOlder    ## this program's file, and older than the version asked for
-  slNotOlder ## missing, empty, foreign, current, newer, or not a database
-  slUnread   ## the header says ours and older, but the live version cannot be read
+  slNotOlder ## missing, empty, foreign, current, newer, not a database, held, or unreadable
+  slUnread   ## the header was read and says ours and older, but the live version cannot be read
 
 proc probeVersion(path: string; busyMs: int): int =
   ## The `user_version` a read-only connection sees, or -1 when it cannot be read.
@@ -887,11 +887,15 @@ proc schemaVersion*(path: string; appId: int32; newest: int; busyMs = 30_000):
   ## schema version is below `newest`: `version` is that. A write-ahead log that
   ## holds a newer version than the header is read through a read-only connection
   ## (`probeVersion`), which may create `-shm`. `slNotOlder` when it is missing,
-  ## empty, foreign, current, newer, or not a database. `slUnread` when the header
-  ## says it is ours and older but the live version cannot be read: the caller
-  ## must not migrate it.
+  ## empty, foreign, current, newer, or not a database, when this process already
+  ## holds it (the open that holds it already judged it; a second descriptor is
+  ## not taken), or when the header cannot be read. An unreadable header does not
+  ## show the file is older: the caller opens it, and that open names a real
+  ## failure. `slUnread` only when the header was read, says it is ours and older,
+  ## but the live version cannot be read: the caller must not migrate it.
   result = (slNotOlder, 0)
   if newest <= 0 or appId == 0 or path.len == 0: return
+  if isStoreFile(path): return
   var info: FileInfo
   try:
     info = getFileInfo(path, followSymlink = false)
@@ -903,7 +907,7 @@ proc schemaVersion*(path: string; appId: int32; newest: int; busyMs = 30_000):
   try:
     got = readHeader(path, head)
   except CatchableError:
-    return (slUnread, 0)
+    return
   if got < HeaderLen: return
   const Magic = "SQLite format 3\0"
   for i, c in Magic:

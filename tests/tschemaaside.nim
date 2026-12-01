@@ -11,13 +11,16 @@
 ## again under a read-only project) said "table meta already exists" and did not set
 ## it aside. With `olderSchema` answering 0 when the file is not older, a read-only
 ## open of a current database, of none, and of a newer one said "older version
-## (schema 0)".
+## (schema 0)". With a header that could not be read taken as an older database,
+## a second read-write open of a file this process already holds was refused
+## ("may be from an older version") and nothing was read back.
 
 import std/[algorithm, os, sequtils, strutils]
+import viewSEG/core/inbox
 import viewSEG/core/state {.all.}
 import viewSEG/core/[project, projectnif]
-import viewSEG/core/records/[schema, storeprotocol, travelnames]
-import viewSEG/core/store/sqlite
+import viewSEG/core/records/[schema, storeprotocol, storethread, travelnames]
+import viewSEG/core/store/[db, sqlite]
 import utils/[faultyfs, fixtures, records, waiting]
 
 proc start(config: string): AppState =
@@ -107,6 +110,47 @@ proc raiseSchema(path: string) =
 proc dropDb(path: string) =
   for ext in ["", "-wal", "-shm", "-journal"]:
     if fileExists(path & ext): removeFile(path & ext)
+
+proc secondOpen(path: string; kind = skProject):
+    tuple[state: StoreState; why, said: string; rows: int] =
+  ## A read-write open of `path` on a store thread of its own, while another
+  ## open in this process may still hold the file.
+  var box = initInbox()
+  let th = newStoreThread(box.poster)
+  var state = ssOpening
+  var why = ""
+  var said = ""
+  var rows = -1
+  try:
+    let id = th.openStore(path, kind)
+    if id == NoStore:
+      return (ssUnavailable, "the store thread has stopped", "", -1)
+    discard waitUntil(block:
+      var got: seq[Msg] = @[]
+      box.drainInto(got)
+      for x in got:
+        if x.kind == mkLog:
+          said.add x.entry.text & "\n"
+        elif x.kind == mkRecordsState and x.recStatus.store == id and
+            x.recStatus.state in {ssReady, ssReadOnly, ssUnavailable}:
+          state = x.recStatus.state
+          why = x.recStatus.why
+      state != ssOpening)
+    if state == ssReady:
+      let ans = th.ask(pageRequest(id, 10, 0), 30_000)
+      if ans.kind == akOk:
+        rows = ans.rows.len
+      else:
+        state = ssUnavailable
+        why = ans.why
+  finally:
+    discard th.stop()
+    var rest: seq[Msg] = @[]
+    box.drainInto(rest)
+    for x in rest:
+      if x.kind == mkLog:
+        said.add x.entry.text & "\n"
+  (state, why, said, rows)
 
 const Traces = 40
 
@@ -362,6 +406,120 @@ proc main*() =
           $asideNames(db.parentDir)
         fault(job / LockName, fkNone)
         ro.shutdown()
+
+    block heldCurrentProject:
+      let home = fx.dir / "heldproj"
+      let job = fx.dir / "Held"
+      var st = start(home)
+      st.newProject(job, field)
+      let db = projectDb(home, job)
+      st.showFile(a)
+      st.kill 5
+      doAssert st.written
+      doAssert isStoreFile(db), "the open project database is not listed"
+      let looked = schemaVersion(db, RecordsAppId, Migrations.len)
+      doAssert looked.look == slNotOlder, "a held current file was " & $looked.look
+      let before = asideNames(db.parentDir)
+      let second = secondOpen(db)
+      doAssert second.state == ssReady, second.why
+      doAssert second.rows >= 1, "the second open read no row"
+      doAssert "older" notin second.said, second.said
+      doAssert asideNames(db.parentDir) == before, $asideNames(db.parentDir)
+      doAssert st.recordsReady, st.recordsStatus.why
+      st.shutdown()
+
+    block heldCurrentUser:
+      let home = fx.dir / "helduser"
+      var st = start(home)
+      doAssert st.settle(st.recordsReady), st.recordsStatus.why
+      st.showFile(a)
+      st.kill 3
+      doAssert st.written
+      let db = st.recordsFile
+      doAssert isStoreFile(db), "the open user database is not listed"
+      let looked = schemaVersion(db, RecordsAppId, Migrations.len)
+      doAssert looked.look == slNotOlder, "a held user file was " & $looked.look
+      var two = start(home)
+      doAssert two.settle(two.recordsReady), two.recordsStatus.why
+      doAssert two.timesSaid("older") == 0, two.saidText
+      doAssert asideNames(db.parentDir).len == 0, $asideNames(db.parentDir)
+      two.showFile(a)
+      doAssert two.settle(two.recordState(a) == rsConfirmed)
+      doAssert two.editsOf(0).has(teKilled, 3), "the second open could not read the kill"
+      st.shutdown()
+      two.shutdown()
+
+    block olderOpenedTwice:
+      let home = fx.dir / "twiceuser"
+      var st = start(home)
+      doAssert st.settle(st.recordsReady), st.recordsStatus.why
+      st.shutdown()
+      let db = recordsFileIn(home)
+      lowerSchema(db)
+      var again = start(home)
+      doAssert again.settle(again.recordsReady and
+        again.timesSaid("The old file is now at") == 1), again.saidText
+      doAssert asideNames(db.parentDir) == @["records-old-schema-0.vsdb"]
+      doAssert isStoreFile(db), "the new user file is not held"
+      var two = start(home)
+      doAssert two.settle(two.recordsReady), two.recordsStatus.why
+      doAssert two.timesSaid("older") == 0, two.saidText
+      doAssert asideNames(db.parentDir) == @["records-old-schema-0.vsdb"],
+        $asideNames(db.parentDir)
+      two.showFile(a)
+      two.kill 4
+      doAssert two.written
+      doAssert two.editsOf(0).has(teKilled, 4), "the second open could not store a kill"
+      again.shutdown()
+      two.shutdown()
+
+      let job = fx.dir / "Twice"
+      let projHome = fx.dir / "twiceproj"
+      var made = start(projHome)
+      made.newProject(job, field)
+      let proj = projectDb(projHome, job)
+      made.shutdown()
+      lowerSchema(proj)
+      var held = start(projHome)
+      held.openProject(job)
+      doAssert held.settle(held.recordsReady and
+        held.timesSaid("The old file is now at") == 1), held.saidText
+      doAssert asideNames(proj.parentDir) == @["records-old-schema-0.vsdb"]
+      doAssert isStoreFile(proj), "the new project file is not held"
+      let second = secondOpen(proj)
+      doAssert second.state == ssReady, second.why
+      doAssert second.rows >= 0, second.why
+      doAssert "older" notin second.said, second.said
+      doAssert asideNames(proj.parentDir) == @["records-old-schema-0.vsdb"],
+        $asideNames(proj.parentDir)
+      held.shutdown()
+
+    when defined(posix):
+      block headerUnread:
+        let home = fx.dir / "unread"
+        var st = start(home)
+        doAssert st.settle(st.recordsReady), st.recordsStatus.why
+        st.shutdown()
+        let db = recordsFileIn(home)
+        let kept = getFilePermissions(db)
+        setFilePermissions(db, {})
+        try:
+          var readable = true
+          try:
+            var head: array[HeaderLen, byte]
+            discard readHeader(db, head)
+          except IOError:
+            readable = false
+          if not readable:
+            let looked = schemaVersion(db, RecordsAppId, Migrations.len)
+            doAssert looked.look == slNotOlder, "an unreadable header was " & $looked.look
+            let again = secondOpen(db, skUser)
+            doAssert again.state == ssUnavailable, $again.state
+            doAssert again.why.len > 0, "the refusal named no cause"
+            doAssert "older version" notin again.why, again.why
+            doAssert db in again.why, again.why
+        finally:
+          setFilePermissions(db, kept)
 
   echo "tschemaaside: done"
 

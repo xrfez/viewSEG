@@ -1031,6 +1031,8 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   project. A records database written by an older version, the user's or a project's, is
   renamed aside beside itself and a new empty one starts; it is not converted in place. A
   read-only project's own database is not renamed, and is called older only when it is.
+  A file this process already holds is not judged again. A header that cannot be read is
+  not called older.
   A content is a row (`content`: its size, the XXH64
   hash of its first and last 64 KiB, `quickIdentity`, and of every byte, `fullHash`, once
   taken), with where it was seen (`sighting`: the path, the name and the modification time to
