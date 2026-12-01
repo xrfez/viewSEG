@@ -6,6 +6,8 @@
 ##
 ## Seen to fail: with the size control not posting its patch, "the drag reaches the book"
 ## never happened; with the tick not posted, "the tick reaches the book" never happened.
+## With the layout file looked up on the window's thread, the UI thread called the file
+## system (`stat` of `layout.nif`) after the drag, the tick, the reopen and the quit.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -13,7 +15,7 @@ import std/[monotimes, options, os, strutils]
 import viewSEG/core/[geometry, project, state, windowbook]
 import viewSEG/ui/imgui/app
 import viewSEG/view/maplayers
-import utils/[fixtures, waiting]
+import utils/[faultyfs, fixtures, waiting]
 
 type
   Step = object
@@ -183,7 +185,10 @@ proc main*() =
     doAssert code == 0, "run() exit code " & $code
     doAssert failed.len == 0, failed
     doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
+    doAssert uiCalls().len == 0, "the UI thread called the file system:\n" &
+      uiCalls().join("\n")
     echo "tguimapbook: ", steps.len, " steps"
 
 when isMainModule:
+  install()
   main()

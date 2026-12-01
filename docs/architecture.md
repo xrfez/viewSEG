@@ -1121,9 +1121,12 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   Dear ImGui says it changed (`ckLayout`; `io.IniFilename` is nil, so ImGui writes no file
   itself) and at exit; `persist` saves it as `<config>/layout.nif` a second after a change,
   and the frontend applies it before the first frame (`loadLayoutFile`; a damaged file is
-  moved aside as for the settings). Named layouts: `ckSaveLayout` writes
-  `<config>/layouts/<name>.nif`; `ckLoadLayout` and `ckImportLayout` read a file on the disk
-  thread, and the frontend arranges its windows when `AppState.layoutLoads` goes up
+  moved aside as for the settings). Whether that file is already on disk is remembered
+  from the read (`noteLayoutFile`) and from a write handed to the disk thread, so a book
+  returned to the defaults is still written over it and the window's thread does not look.
+  Named layouts: `ckSaveLayout` writes `<config>/layouts/<name>.nif`; `ckLoadLayout` and
+  `ckImportLayout` read a file on the disk thread, and the frontend arranges its windows
+  when `AppState.layoutLoads` goes up
   (`igClearIniSettings`, `igLoadIniSettingsFromMemory`, between frames); `ckExportLayout`
   writes one anywhere (the frontend first reports the arrangement on screen, as for
   `ckSaveLayout`). Presets ship in `assets/layouts/`; a user's layout of the same name

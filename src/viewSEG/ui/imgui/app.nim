@@ -2464,6 +2464,7 @@ proc run*(opts = RunOptions()): int =
   if last.found:
     ui.arrange(last.layout.imgui)
     ui.core.takeWindows(last.layout.windows)
+    ui.core.noteLayoutFile()
   ui.setTheme()
   when defined(windows):
     ui.say(framesNote(windowsVersionNow()))

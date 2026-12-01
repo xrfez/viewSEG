@@ -1172,6 +1172,7 @@ type
     userArrangement: string         ## the user's own window arrangement, back when the project closes
     userWindows: WindowBook         ## the user's live window book, back when the project closes
     userKeptWindows: WindowBook     ## the book a save writes, back when the project closes
+    userLayoutOnDisk: bool          ## the user's layout file was known to exist when it opened
     userPresets: seq[DisplayPreset] ## the presets in effect before it opened, back when it closes
     userProcessing: Processing      ## the plot's filters in effect before it opened, back when it closes
     userBreakModel: BreakModel      ## the first-break model in effect before it opened, back when it closes
@@ -1939,6 +1940,9 @@ type
     windowsRev: int ## bumped when the book in effect changes
     layoutRev, layoutSaved: int
     layoutAt: MonoTime ## when the arrangement last changed
+    layoutOnDisk: bool
+      ## the current target's layout file is known to exist: it was loaded, or a write of it
+      ## was handed to the disk thread. A default book is still written over it.
     persistAt: MonoTime ## the `now` of the last `persist`: the clock the retries follow
     saves: array[SavedDoc, SaveTrack] ## what the disk thread said of the saves handed to it
     layoutList: seq[SavedLayout]
@@ -2339,6 +2343,12 @@ proc takeWindows*(state: var AppState; book: WindowBook) =
   state.clearMapLayerChoices()
   state.adoptLoadedMap()
 
+proc noteLayoutFile*(state: var AppState) =
+  ## The layout file of the current target was read. A later save rewrites it even when
+  ## the book is back at the defaults, without looking at the disk on this thread.
+  assertUiThread()
+  state.layoutOnDisk = true
+
 func arrangement*(state: AppState): lent string {.inline.} =
   ## How the windows are arranged, as the frontend last said (`ckLayout`).
   state.arrangement
@@ -2386,16 +2396,13 @@ proc saveArrangement(state: var AppState; first = false) =
   ## Hands the window layout to the disk thread; `first`: before what waits
   ## there. While a project is open, it is the project's (in its folder).
   ## A book that is not the default is written even when the arrangement is
-  ## still empty, so a window setting is not lost. A read-only project is not written.
+  ## still empty, so a window setting is not lost. A file already known to exist
+  ## is rewritten even when the book is back at the defaults, so a layer returned
+  ## to untouched does not stay in the file. That is remembered from the load and
+  ## from a write handed here, never looked up on this thread. A read-only project
+  ## is not written.
   let book = state.keptWindows
-  # a layout already on disk is rewritten even when the book is back at the defaults, so a
-  # layer returned to untouched does not stay in the file
-  let onDisk = if state.project.dir.len > 0 and not state.project.readOnly:
-                 fs.fileExists(state.project.dir / ProjectLayoutName)
-               elif state.project.dir.len == 0 and state.configDir.len > 0:
-                 fs.fileExists(state.configDir / LayoutFileName)
-               else: false
-  if state.arrangement.len > 0 or book != WindowBook() or onDisk:
+  if state.arrangement.len > 0 or book != WindowBook() or state.layoutOnDisk:
     let doc = layoutDocument(Layout(imgui: state.arrangement, windows: book))
     if state.project.dir.len > 0:
       if not state.project.readOnly:
@@ -2403,10 +2410,12 @@ proc saveArrangement(state: var AppState; first = false) =
           "the project's window layout", first = first, report = sdLayout,
           revision = state.layoutRev,
           serial = state.handing(sdLayout, "the project's window layout"))
+        state.layoutOnDisk = true
     elif state.configDir.len > 0:
       state.disk.replace(state.configDir / LayoutFileName, doc, "the window layout",
         first = first, report = sdLayout, revision = state.layoutRev,
         serial = state.handing(sdLayout, "the window layout"))
+      state.layoutOnDisk = true
   state.layoutSaved = state.layoutRev
 
 proc saveProject(state: var AppState; first = false; again = false) =
@@ -10323,6 +10332,7 @@ proc leaveProject(state: var AppState; restoreUser: bool; switchRecords = true) 
       state.keptWindows = p.userKeptWindows
       inc state.windowsRev
     state.layoutSaved = state.layoutRev
+    state.layoutOnDisk = p.userLayoutOnDisk
   # the project's sizes do not linger after it closes; the book just restored is adopted
   # once a survey is loaded again. Not a layout save.
   state.clearMapLayerChoices()
@@ -10841,13 +10851,19 @@ proc takeOpened(state: var AppState; m: sink Msg) =
                        else: state.settings.plot.processing
   let userBreakModel = if wasIn and p.doc.hasBreakModel: p.userBreakModel
                        else: state.settings.plot.display.breakModel
+  # captured before a project save, which is another file; a save of the user's own
+  # below may learn that its file will exist
+  var userLayoutOnDisk = if wasIn: p.userLayoutOnDisk else: state.layoutOnDisk
   if wasIn: state.leaveProject(restoreUser = false, switchRecords = false)
   elif not news.created:
     state.saveProject()
     if state.layoutSaved != state.layoutRev: state.saveArrangement() # the user's own
+    userLayoutOnDisk = state.layoutOnDisk
     state.clearSession()
     state.forgetFileMemory()
-  elif state.layoutSaved != state.layoutRev: state.saveArrangement()
+  elif state.layoutSaved != state.layoutRev:
+    state.saveArrangement()
+    userLayoutOnDisk = state.layoutOnDisk
   if news.created and wasIn: discard
   elif news.created:
     # handed to the user's database, then forgotten: not shown, and not copied in
@@ -10862,7 +10878,8 @@ proc takeOpened(state: var AppState; m: sink Msg) =
   p = ProjectState(dir: dir, doc: move news.doc, lock: news.lock, owner: news.owner,
     folders: move news.folders, originals: move news.originals, by: by,
     userArrangement: userArrangement, userWindows: userWindows,
-    userKeptWindows: userKeptWindows, userPresets: userPresets,
+    userKeptWindows: userKeptWindows, userLayoutOnDisk: userLayoutOnDisk,
+    userPresets: userPresets,
     userProcessing: userProcessing, userBreakModel: userBreakModel, surveyJob: NoJob,
     lookJob: NoJob, originalsJob: NoJob, job: NoJob, revision: p.revision + 1)
   state.dropHeld()
@@ -10917,6 +10934,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
     state.layoutAt = getMonoTime()
   else:
     state.takeWindows(WindowBook())
+  state.layoutOnDisk = news.layoutFound
   state.logProblems("project", news.problems)
   if p.doc.hasVibProfile and p.doc.vibProfile.hundredConflict.len > 0:
     state.log.add(sevWarning, "project", p.doc.vibProfile.hundredConflict)
