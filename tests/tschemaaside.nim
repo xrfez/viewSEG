@@ -9,7 +9,9 @@
 ## "table meta already exists" and did not set the file aside. With `retireOlder`
 ## skipping the user's database, opening that file one version older (no project, and
 ## again under a read-only project) said "table meta already exists" and did not set
-## it aside.
+## it aside. With `olderSchema` answering 0 when the file is not older, a read-only
+## open of a current database, of none, and of a newer one said "older version
+## (schema 0)".
 
 import std/[algorithm, os, sequtils, strutils]
 import viewSEG/core/state {.all.}
@@ -72,21 +74,39 @@ proc asideNames(dir: string): seq[string] =
       result.add name
   result.sort()
 
-proc lowerSchema(path: string) =
-  ## Checkpoints, then sets `user_version` one lower, so the header and any log agree.
+proc userVersion(path: string): int =
+  var h: Sqlite3 = nil
+  doAssert sqlite3_open_v2(path.cstring, addr h,
+    SQLITE_OPEN_READONLY or SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK, $sqlite3_errmsg(h)
+  defer: discard sqlite3_close_v2(h)
+  var st: Stmt = nil
+  doAssert sqlite3_prepare_v2(h, "PRAGMA user_version".cstring, -1, addr st, nil) == SQLITE_OK
+  defer: discard sqlite3_finalize(st)
+  doAssert sqlite3_step(st) == SQLITE_ROW
+  result = int(sqlite3_column_int64(st, 0))
+
+proc setUserVersion(path: string; version: int) =
+  ## Checkpoints, then sets `user_version`, so the header and any log agree.
   var h: Sqlite3 = nil
   doAssert sqlite3_open_v2(path.cstring, addr h,
     SQLITE_OPEN_READWRITE or SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK, $sqlite3_errmsg(h)
   defer: discard sqlite3_close_v2(h)
-  var st: Stmt = nil
-  doAssert sqlite3_prepare_v2(h, "PRAGMA user_version".cstring, -1, addr st, nil) == SQLITE_OK
-  doAssert sqlite3_step(st) == SQLITE_ROW
-  let ver = int(sqlite3_column_int64(st, 0))
-  discard sqlite3_finalize(st)
-  doAssert ver >= 1, "nothing to lower: " & $ver
   var err: cstring = nil
-  let sql = "PRAGMA wal_checkpoint(TRUNCATE); PRAGMA user_version = " & $(ver - 1) & ";"
+  let sql = "PRAGMA wal_checkpoint(TRUNCATE); PRAGMA user_version = " & $version & ";"
   doAssert sqlite3_exec(h, sql.cstring, nil, nil, addr err) == SQLITE_OK, $err
+
+proc lowerSchema(path: string) =
+  let ver = userVersion(path)
+  doAssert ver >= 1, "nothing to lower: " & $ver
+  setUserVersion(path, ver - 1)
+
+proc raiseSchema(path: string) =
+  setUserVersion(path, Migrations.len + 1)
+  doAssert userVersion(path) == Migrations.len + 1, "the version was not raised"
+
+proc dropDb(path: string) =
+  for ext in ["", "-wal", "-shm", "-journal"]:
+    if fileExists(path & ext): removeFile(path & ext)
 
 const Traces = 40
 
@@ -283,6 +303,65 @@ proc main*() =
       doAssert not fileExists(aside), "a failed rename left a set-aside file"
       fault(aside, fkNone)
       bad.shutdown()
+
+    block readOnlyNotOlder:
+      let home = fx.dir / "roquiet"
+
+      block current:
+        let job = fx.dir / "RoCurrent"
+        var st = start(home)
+        st.newProject(job, field)
+        let db = projectDb(home, job)
+        st.shutdown()
+        let bytes = readFile(db)
+        fault(job / LockName, fkFail, {foOpen})
+        var ro = start(home)
+        ro.openProject(job)
+        doAssert ro.settle(ro.inProject and ro.project.readOnly)
+        doAssert ro.timesSaid("older version") == 0, ro.saidText
+        doAssert readFile(db) == bytes, "a read-only open changed the current file"
+        doAssert asideNames(db.parentDir).len == 0, "a read-only open renamed: " &
+          $asideNames(db.parentDir)
+        fault(job / LockName, fkNone)
+        ro.shutdown()
+
+      block missing:
+        let job = fx.dir / "RoMissing"
+        var st = start(home)
+        st.newProject(job, field)
+        let db = projectDb(home, job)
+        st.shutdown()
+        dropDb(db)
+        doAssert not fileExists(db)
+        fault(job / LockName, fkFail, {foOpen})
+        var ro = start(home)
+        ro.openProject(job)
+        doAssert ro.settle(ro.inProject and ro.project.readOnly)
+        doAssert ro.timesSaid("older version") == 0, ro.saidText
+        doAssert not fileExists(db), "a read-only open wrote the missing database"
+        doAssert asideNames(db.parentDir).len == 0, "a read-only open renamed: " &
+          $asideNames(db.parentDir)
+        fault(job / LockName, fkNone)
+        ro.shutdown()
+
+      block newer:
+        let job = fx.dir / "RoNewer"
+        var st = start(home)
+        st.newProject(job, field)
+        let db = projectDb(home, job)
+        st.shutdown()
+        raiseSchema(db)
+        let bytes = readFile(db)
+        fault(job / LockName, fkFail, {foOpen})
+        var ro = start(home)
+        ro.openProject(job)
+        doAssert ro.settle(ro.inProject and ro.project.readOnly)
+        doAssert ro.timesSaid("older version") == 0, ro.saidText
+        doAssert readFile(db) == bytes, "a read-only open changed the newer file"
+        doAssert asideNames(db.parentDir).len == 0, "a read-only open renamed: " &
+          $asideNames(db.parentDir)
+        fault(job / LockName, fkNone)
+        ro.shutdown()
 
   echo "tschemaaside: done"
 

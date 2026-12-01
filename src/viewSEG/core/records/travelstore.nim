@@ -11,8 +11,10 @@
 ##   raises for a bad file, it writes nothing, and no `-wal`, `-shm` or `-journal` appears
 ##   beside it. Hand it only a copy that was already fetched to a local path: a path in
 ##   the project folder (which may be on a share) is never opened here.
+## - `olderSchema` is the schema version when a records file is this program's and older
+##   than this one, and none otherwise. It does not rename the file.
 
-import std/[os, strutils, sysrand, times]
+import std/[options, os, strutils, sysrand, times]
 import ../filesystem
 import ../store/db
 import queries, schema, travelnames
@@ -224,13 +226,15 @@ proc inspectCopy*(path: string; projectId = ""): CopyReading =
     else:
       result = reading(cpFailed, e.msg)
 
-proc olderSchema*(path: string; busyMs = 30_000): int {.raises: [].} =
+proc olderSchema*(path: string; busyMs = 30_000): Option[int] {.raises: [].} =
   ## The schema version when `path` is this program's records database and older
-  ## than this one, else -1. Does not rename and does not change the main file.
-  ## A write-ahead log is read through a read-only connection, which may create
-  ## `-shm` beside it.
+  ## than this one. None when it is missing, not this program's, current, newer,
+  ## or cannot be read: not-older is not a version. Does not rename and does not
+  ## change the main file. A write-ahead log is read through a read-only
+  ## connection, which may create `-shm` beside it.
+  result = none(int)
   try:
     let looked = schemaVersion(path, RecordsAppId, Migrations.len, busyMs)
-    if looked.look == slOlder: result = looked.version
+    if looked.look == slOlder: result = some(looked.version)
   except CatchableError:
-    result = -1
+    result = none(int)

@@ -17,7 +17,9 @@ program's own database and are not shown in the project; they are shown with no 
 open. Edits made with no project are not brought into a new project. A database written by
 an older version, the project's or the user's, is renamed beside that file (under the
 configuration folder, not in the project folder) and a new empty one starts; a newer one is
-left unopened. A read-only project's own database is not renamed. A project with no id, and
+left unopened. A read-only project's own database is not renamed, and the user is told it
+is from an older version only when that file really is: a missing, current or newer file
+is not called older. A project with no id, and
 one open read-only, keep the user's database, and that file is set aside when it is older.
 Opening, closing, quitting and jobs do
 not write a records file in the project folder. Project > Database > Backup, when the user
@@ -88,8 +90,10 @@ renamed beside it as `records-old-schema-<version>.vsdb` (a free name such as
 go with it) and a new empty database starts. The log says once that it was an older
 version, where the old file is, and that records are read again as files are opened. A
 database from a newer version is not renamed and not opened. A read-only project's own
-database is not renamed; the user is told that older database is not used while the project
-is read-only. A rename that cannot be made leaves the old file and says why it is not used.
+database is not renamed. The user is told it is from an older version, and is not used
+in that read-only session, only when the file really is older. A missing, current or
+newer file is not called older. A rename that cannot be made leaves the old file and
+says why it is not used.
 With no project, or a project with no id, or one open read-only, it is the user's database
 (`<config>/records/records.vsdb`), renamed aside beside itself the same way when it is older.
 A project made by an earlier version may have a `files/` folder, which is not read. Opening,

@@ -28,7 +28,7 @@
 ##
 ## What they find is posted as `mkProject` (`ProjectNews`).
 
-import std/[locks, monotimes, os, strutils, sysrand, times]
+import std/[locks, monotimes, options, os, strutils, sysrand, times]
 from numbertext import toFloatGuarded
 import parseSEG
 import diskio, displaypresets, filesystem, identity, inbox, jobs, join, layouts, log,
@@ -547,13 +547,14 @@ proc importDatabaseWork*(folder, recordsPath, projectId: string; access: Records
 
 proc noteOlderReadOnly(dir, home, id: string; to: Poster; job: JobId) =
   ## Says, once, when the project's own records database is from an older version.
-  ## Nothing is renamed: a read-only project is not written.
+  ## Nothing is renamed: a read-only project is not written. A missing, current or
+  ## newer file is not called older.
   if home.len == 0 or not isProjectId(id): return
   let path = localDir(home, projectKey(id, canonicalFolder(dir))) / WorkingName
   let ver = olderSchema(path)
-  if ver >= 0:
+  if ver.isSome:
     noteProject(to, job, sevWarning, "The records database was made by an older " &
-      "version (schema " & $ver & ") and is not used in this read-only session.")
+      "version (schema " & $ver.get & ") and is not used in this read-only session.")
 
 proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
     writes: ptr DiskIo = nil; recordsHome = ""): JobWork =
