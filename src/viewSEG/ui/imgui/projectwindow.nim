@@ -10,7 +10,7 @@
 import std/[algorithm, os, options, strutils, times]
 import imguin/cimgui
 import ../../core/[components, crsdef, join, sensors, state, stationmoves]
-import ../../view/theme
+import ../../view/[theme, underlayrows]
 import chrome, clearsurvey, crschooser, focus, icons, stationmovemenu, style
 
 type
@@ -499,17 +499,11 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
             else: ClearSurveyHelp), not p.readOnly, marks) and ui.focusProject.acts:
           res.clearSurvey = true
       igSeparatorText("Underlays")
-      var kept = 0
-      for i, r in st.underlays:
-        if not r.sessionOnly:
-          inc kept
-          let name = if r.entry.name.len > 0: r.entry.name
-                     else: extractFilename(if r.entry.absolute.len > 0: r.entry.absolute
-                       else: r.entry.path)
-          let line = name & (if r.entry.byAgent: " (added by an agent)" else: "")
-          igTextUnformatted(line.cstring, nil)
-          marks.mark("project.underlay." & $i)
-      if kept == 0:
+      let kept = keptLines(st.project.doc.underlays)
+      for i, line in kept:
+        igTextUnformatted(line.cstring, nil)
+        marks.mark("project.underlay." & $i)
+      if kept.len == 0:
         igTextDisabled("None")
         marks.mark("project.underlays none")
       ui.drawCrs(st, t, marks, res)

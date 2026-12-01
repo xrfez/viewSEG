@@ -139,6 +139,14 @@ func menuOf(r: UnderlayRow): seq[RowMenuItem] =
     result.add RowMenuItem(item: riFind, enabled: true)
   result.add RowMenuItem(item: riRemove, enabled: true)
 
+func keptLines*(kept: openArray[UnderlayEntry]): seq[string] =
+  ## What the Project window lists as the underlays the project keeps: one line to an entry
+  ## of the project's own list, in its order, with "(added by an agent)" for an agent's.
+  for e in kept:
+    let name = if e.name.len > 0: e.name
+               else: extractFilename(if e.absolute.len > 0: e.absolute else: e.path)
+    result.add name & (if e.byAgent: " (added by an agent)" else: "")
+
 func piecesOf(pieces: openArray[UnderlayPieces]; id: int): UnderlayPieces =
   result = UnderlayPieces(id: id)
   for p in pieces:

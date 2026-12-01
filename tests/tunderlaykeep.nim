@@ -13,7 +13,11 @@
 ## - the map's limits include an underlay larger than the survey;
 ## - closing or switching projects takes the previous underlays off the map.
 ##
-## Seen to fail: write skipped, "the underlay was not written"; close left the rows, "closing
+## The Project window's list is `keptLines` of the project's own list: a user's add to a
+## read-only project is on the map and not listed.
+##
+## Seen to fail: (the window's list read the rows without `sessionOnly`) "the Project window
+## lists an underlay a read-only project does not keep"; write skipped, "the underlay was not written"; close left the rows, "closing
 ## left an underlay on the map"; open did not load, "the underlays did not come back"; a missing
 ## row deleted, "a missing underlay was dropped"; the looked-for words changed (the sentence);
 ## Find did not open, "Find did not open the file"; Find did not persist, "Find did not write
@@ -114,6 +118,8 @@ proc main*() =
     st.flushFiles()
     let written = keptText(job)
     doAssert written.underlays.len == 2, "the underlay was not written"
+    doAssert keptLines(st.project.doc.underlays).len == 2,
+      "the Project window does not list a writable project's underlays"
     doAssert written.underlays[0].key == b and not written.underlays[0].shown
     doAssert written.underlays[1].key == a and written.underlays[1].opacity == 0.4
     st.apply Command(kind: ckCloseProject)
@@ -255,6 +261,8 @@ proc main*() =
       ro.apply Command(kind: ckUnderlay, underlayDo: uaAdd, underlayFile: extra)
       doAssert ro.underlays.find(extra) >= 0 and ro.project.doc.underlays.len == before,
         "a read-only project wrote an underlay"
+      doAssert before > 0 and keptLines(ro.project.doc.underlays).len == before,
+        "the Project window lists an underlay a read-only project does not keep"
       ro.flushFiles()
       doAssert keptText(job).underlays.find(extra) < 0, "a read-only project wrote an underlay"
       discard ro.shutdown()
