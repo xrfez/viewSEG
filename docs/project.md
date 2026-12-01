@@ -132,10 +132,12 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
    (`vibWeights`) are stored once, in kilograms: the hold-down, the baseplate mass and
    the reaction mass. A weight not set is left out; a document without the tree has
    none. They are the job's, not a file header's. The job's QC limits (`qcLimits`) are
-   stored once: the amplitude limits, the noise exclusion and the header-position
-   tolerance. A part not set is left out, and a reader then uses today's value (the
-   library's amplitude limits, or the settings' noise exclusion and position tolerance).
-   A document without the tree has none, so a project made earlier opens unchanged.
+    stored once: the amplitude limits, the noise exclusion and the header-position
+    tolerance. A field not set is left out, and a reader then uses today's value (the
+    library's amplitude limits, or the settings' noise exclusion and position tolerance).
+    A refused value is said once and left out: it is not written back as a number. A child
+    this version does not know is kept and written back inside the part it was read in.
+    A document without the tree has none, so a project made earlier opens unchanged.
    Storing them does not redo counts already stored.
 - The project document also holds which vendor map decodes the project's files (`vendorMap`:
   a map's name, empty for none; absent for Automatic): Project > Vendor map

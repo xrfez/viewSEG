@@ -24,15 +24,20 @@
 ## the writer, "the counts"; with `breaksDocument` always false, "the click refuses"; with
 ## the writer's byte count one short, "the bytes"; with `MaxFilterRules`, `MaxStationMoves` or
 ## `MaxTraceRules` not enforced, "a filter rule past the cap is refused", "a move past the cap
-## is refused" and "a rule past the cap is refused".
+## is refused" and "a rule past the cap is refused". With a refused `(positionTolerance -1)`
+## still counted as stored, "refused positionTolerance is absent" (the reader used 0, and the
+## save wrote the number). With an unknown child of amplitude kept on the limits' own later
+## list, "unknown child stays inside amplitude".
 
 import std/[monotimes, options, os, sequtils, strutils, tables, times]
 import parseSEG
 import processSEG/qc/amplitude
-import viewSEG/core/[displaypresets, edits, jobs, join, nif, outputbinary, outputnames,
-  outputtext, panels, processing, project, projectnif, qualityjobs, qualityreport,
-  recordingkind, reportside, sensors, shotlog, stationindex,
-  state, stationmoves, tracerules, underlays]
+import viewSEG/core/[displaypresets, edits, geometryqc, jobs, join, nif, outputbinary,
+  outputnames, outputtext, panels, processing, project, projectnif, qclimits, qualityjobs,
+  noisearea,
+  optiondocs,
+  qualityreport, recordingkind, reportside, sensors, shotlog, stationindex,
+  state, stationmoves, surveyunit, tracerules, underlays]
 import utils/[faultyfs, fixtures, waiting]
 
 proc nodeCount(text: string): int =
@@ -694,6 +699,151 @@ proc main*() =
       doAssert readFile(plain / ProjectFileName) == frozen
       fault(plain / LockName, fkNone)
       locked.shutdown()
+
+  block hostileLimits:
+    ## A refused field is absent: said once, not stored, not written back as a number.
+    ## NIF text cannot spell NaN (the parser refuses the document), so that case is a node.
+    proc mentions(problems: seq[string]; part: string): int =
+      for p in problems:
+        if part in p: inc result
+    proc readText(body: string): tuple[doc: ProjectDoc; problems: seq[string]; written: string] =
+      var problems: seq[string] = @[]
+      let text = "(.nif27)\n(project (version 1) (name \"p\") (qcLimits " & body & "))\n"
+      result.doc = readProject(text, "hostile.nif", problems)
+      result.problems = problems
+      result.written = projectDocument(result.doc)
+    proc tree(tag: string; kids: varargs[NifNode]): NifNode =
+      result = NifNode(kind: nkTree, tag: tag)
+      for k in kids: result.kids.add k
+    proc readNodes(qc: NifNode): tuple[doc: ProjectDoc; problems: seq[string]; written: string] =
+      var problems: seq[string] = @[]
+      let project = tree("project", tree("version", NifNode(kind: nkInt, intVal: 1)),
+        tree("name", NifNode(kind: nkString, text: "p")), tree("qcLimits", qc))
+      result.doc = readProject([project], "nan.nif", problems)
+      result.problems = problems
+      result.written = projectDocument(result.doc)
+    proc kidsOf(text, tag: string): seq[NifNode] =
+      var found: seq[NifNode] = @[]
+      proc walk(n: NifNode) =
+        if found.len > 0 or n.kind != nkTree: return
+        if n.tag == tag: found = n.kids
+        else:
+          for k in n.kids: walk(k)
+      for n in parseNif(text, "w"): walk(n)
+      found
+    proc absent(body, tag, said: string) =
+      let got = readText(body)
+      doAssert got.problems.len == 1 and mentions(got.problems, said) == 1, body & " " &
+        $got.problems
+      doAssert tag notin got.written, body & " wrote " & got.written
+    let refused = readText("(positionTolerance -1)")
+    doAssert not refused.doc.qcLimits.hasPositionTolerance, "refused positionTolerance is absent"
+    doAssert toleranceOf(true, refused.doc.qcLimits, 2.0) == 2.0, "today's global, not 0"
+    doAssert positionTolerance(toleranceOf(true, refused.doc.qcLimits, 2.0), suMetres) == 2.0,
+      "the filter uses the global, not the built-in 5 m"
+    doAssert "positionTolerance" notin refused.written, "a save wrote " & refused.written
+    doAssert mentions(refused.problems, "positionTolerance") == 1, $refused.problems
+    absent("(positionTolerance no)", "positionTolerance", "needs a number")
+    absent("(positionTolerance 1001)", "positionTolerance", "positionTolerance")
+    let twice = readText("(positionTolerance 12.5) (positionTolerance 3)")
+    doAssert twice.doc.qcLimits.hasPositionTolerance and
+      twice.doc.qcLimits.positionTolerance == 12.5, "the first counts"
+    doAssert mentions(twice.problems, "given twice") == 1, $twice.problems
+    doAssert twice.written.count("(positionTolerance") == 1, twice.written
+    let refusedThen = readText("(positionTolerance -1) (positionTolerance 12.5)")
+    doAssert not refusedThen.doc.qcLimits.hasPositionTolerance, "a refused first still counts"
+    doAssert mentions(refusedThen.problems, "given twice") == 1, $refusedThen.problems
+    doAssert mentions(refusedThen.problems, "needs") == 1, $refusedThen.problems
+    doAssert "positionTolerance" notin refusedThen.written
+    let nanTol = readNodes(tree("positionTolerance", NifNode(kind: nkFloat, floatVal: NaN)))
+    doAssert not nanTol.doc.qcLimits.hasPositionTolerance, "NaN positionTolerance is absent"
+    doAssert mentions(nanTol.problems, "positionTolerance") == 1, $nanTol.problems
+    doAssert "positionTolerance" notin nanTol.written, nanTol.written
+    # one hostile file per field kind: number, whole, choice, flag
+    absent("(amplitude (spikeFactor -1))", "spikeFactor", "spikeFactor")
+    absent("(amplitude (spikeFactor big))", "spikeFactor", "needs a number")
+    absent("(amplitude (spikeFactor 1000000001))", "spikeFactor", "spikeFactor")
+    let nanAmp = readNodes(tree("amplitude", tree("spikeFactor",
+      NifNode(kind: nkFloat, floatVal: NaN))))
+    doAssert not nanAmp.doc.qcLimits.hasAmplitude, "NaN spikeFactor leaves amplitude absent"
+    doAssert "spikeFactor" notin nanAmp.written, nanAmp.written
+    doAssert amplitudeOf(true, nanAmp.doc.qcLimits).spikeFactor == AmplitudeParams().spikeFactor
+    let dupAmp = readText("(amplitude (spikeFactor 12) (spikeFactor 4))")
+    doAssert dupAmp.doc.qcLimits.amplitude.spikeFactor == 12, "the first number counts"
+    doAssert mentions(dupAmp.problems, "given twice") == 1, $dupAmp.problems
+    doAssert dupAmp.written.count("(spikeFactor") == 1, dupAmp.written
+    absent("(amplitude (clipRun -1))", "clipRun", "clipRun")
+    absent("(amplitude (clipRun big))", "clipRun", "whole number")
+    absent("(amplitude (clipRun 1000001))", "clipRun", "clipRun")
+    let nanWhole = readNodes(tree("amplitude", tree("clipRun",
+      NifNode(kind: nkFloat, floatVal: NaN))))
+    doAssert not nanWhole.doc.qcLimits.hasAmplitude and "clipRun" notin nanWhole.written
+    let dupWhole = readText("(amplitude (clipRun 4) (clipRun 9))")
+    doAssert dupWhole.doc.qcLimits.amplitude.clipRun == 4
+    doAssert mentions(dupWhole.problems, "given twice") == 1, $dupWhole.problems
+    absent("(noise (area sideways))", "area", "area")
+    let nanChoice = readNodes(tree("noise", tree("area", NifNode(kind: nkFloat, floatVal: NaN))))
+    doAssert not nanChoice.doc.qcLimits.hasNoise and "area" notin nanChoice.written
+    let dupChoice = readText("(noise (area time) (area radius))")
+    doAssert dupChoice.doc.qcLimits.noise.choice == ncTime, "the first choice counts"
+    doAssert mentions(dupChoice.problems, "given twice") == 1, $dupChoice.problems
+    doAssert dupChoice.written.count("(area") == 1, dupChoice.written
+    absent("(noise (allLines yes))", "allLines", "true or false")
+    let nanFlag = readNodes(tree("noise", tree("allLines",
+      NifNode(kind: nkFloat, floatVal: NaN))))
+    doAssert not nanFlag.doc.qcLimits.hasNoise and "allLines" notin nanFlag.written
+    let dupFlag = readText("(noise (allLines true) (allLines false))")
+    doAssert dupFlag.doc.qcLimits.noise.allLines
+    doAssert mentions(dupFlag.problems, "given twice") == 1, $dupFlag.problems
+    doAssert dupFlag.written.count("(allLines") == 1, dupFlag.written
+    # every other field, one refusal each, so a missed check fails here
+    for field in ["clipTolerance", "spikeHalfWindowMs", "dcRatio", "outlierZ"]:
+      absent("(amplitude (" & field & " -1))", field, field)
+    absent("(noise (timeMs -1))", "timeMs", "timeMs")
+    absent("(noise (radius -1))", "radius", "radius")
+    absent("(noise (steps -1))", "steps", "steps")
+    absent("(noise (templateOnly yes))", "templateOnly", "true or false")
+    let kept = readText("(amplitude (spikeFactor -1) (clipRun 4))")
+    doAssert kept.doc.qcLimits.hasAmplitude and kept.doc.qcLimits.amplitude.clipRun == 4
+    doAssert "spikeFactor" notin kept.written and "(clipRun" in kept.written, kept.written
+    doAssert mentions(kept.problems, "spikeFactor") == 1, $kept.problems
+    doAssert amplitudeOf(true, kept.doc.qcLimits).spikeFactor == AmplitudeParams().spikeFactor
+    let mixed = readText("(noise (timeMs -1) (radius 40))")
+    doAssert mixed.doc.qcLimits.hasNoise and NoiseKept.Time notin mixed.doc.qcLimits.noiseSet
+    doAssert "timeMs" notin mixed.written and "(radius" in mixed.written, mixed.written
+    var globalNoise = NoiseSettings()
+    globalNoise.edgeMs = 40
+    doAssert noiseOf(true, mixed.doc.qcLimits, globalNoise).edgeMs == 40,
+      "a refused noise field uses today's setting"
+    doAssert noiseOf(true, mixed.doc.qcLimits, globalNoise).radius == 40
+    let moved = readText("(amplitude (clipRun 4) (futureThing 1)) " &
+      "(noise (area auto) (alsoNew \"x\")) (other 2)")
+    let ampKids = kidsOf(moved.written, "amplitude")
+    doAssert ampKids.len == 2 and ampKids[0].tag == "clipRun" and ampKids[1].tag == "futureThing",
+      "unknown child stays inside amplitude: " & moved.written
+    let noiseKids = kidsOf(moved.written, "noise")
+    doAssert noiseKids.len == 2 and noiseKids[0].tag == "area" and noiseKids[1].tag == "alsoNew",
+      "unknown child stays inside noise: " & moved.written
+    let limitKids = kidsOf(moved.written, "qcLimits")
+    var otherInside = false
+    for k in limitKids:
+      if k.tag == "other": otherInside = true
+      if k.tag in ["amplitude", "noise"]:
+        for c in k.kids:
+          doAssert c.tag != "other", "a qcLimits child moved into " & k.tag
+    doAssert otherInside, "an unknown qcLimits child is kept: " & moved.written
+    let onlyUnknown = readText("(amplitude (futureThing 1))")
+    doAssert not onlyUnknown.doc.qcLimits.hasAmplitude
+    doAssert amplitudeOf(true, onlyUnknown.doc.qcLimits).clipRun == AmplitudeParams().clipRun
+    doAssert kidsOf(onlyUnknown.written, "amplitude")[0].tag == "futureThing", onlyUnknown.written
+    doAssert noiseAreaTip(true) == "The noisy-trace test leaves the traces near the source " &
+      "out of the judgement. The area is this project's."
+    doAssert noiseAreaTip(false) == "The noisy-trace test leaves the traces near the source " &
+      "out of the judgement. The area is the program's setting."
+    doAssert "Tools" notin noiseAreaTip(true) and "Tools" notin noiseAreaTip(false)
+    doAssert "robust z over 6" in filterTip(mfNoisy, FilterHits(), 6.0)
+    doAssert "3.5" notin filterTip(mfNoisy, FilterHits(), 6.0)
+    doAssert "robust z under -6" in filterTip(mfWeak, FilterHits(), 6.0)
 
   echo "tprojectlimits: done"
 

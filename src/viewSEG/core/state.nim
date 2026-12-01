@@ -11020,9 +11020,11 @@ proc storeQcLimits(state: var AppState; cmd: Command) =
   if cmd.qcSetAmplitude:
     next.hasAmplitude = true
     next.amplitude = cmd.qcAmplitude.keptAmplitude
+    next.amplitudeSet = {AmpKept.low .. AmpKept.high}
   if cmd.qcSetNoise:
     next.hasNoise = true
     next.noise = cmd.qcNoise
+    next.noiseSet = {NoiseKept.low .. NoiseKept.high}
   if cmd.qcSetTolerance:
     next.hasPositionTolerance = true
     next.positionTolerance = cmd.qcPositionTolerance

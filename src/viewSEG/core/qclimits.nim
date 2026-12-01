@@ -31,21 +31,34 @@ const
   ToleranceWords* = "0 or from 0.1 to 1000"
 
 type
+  AmpKept* {.pure.} = enum
+    ## One stored amplitude field. One left out is the library's, and is not written.
+    ClipRun, ClipTolerance, SpikeFactor, SpikeHalfWindow, DcRatio, OutlierZ
+  NoiseKept* {.pure.} = enum
+    ## One stored noise field. One left out is that part's own default, and is not written.
+    Area, Time, Radius, Steps, AllLines, TemplateOnly
   JobLimits* = object
-    ## What the project stores. A flag is set when that part was stored, not
-    ## when the value differs from today's. `later` is children this version
-    ## does not know, written back.
+    ## What the project stores. A flag is set when a field of that part was
+    ## accepted, not when the node was seen and not when the value differs from
+    ## today's. A refused field is absent. `later` is children of `qcLimits`
+    ## this version does not know; `amplitudeLater` and `noiseLater` are the
+    ## unknown children of those parts, written back inside them.
     hasAmplitude*: bool
     amplitude*: AmplitudeParams
+    amplitudeSet*: set[AmpKept]
+    amplitudeLater*: seq[NifNode]
     hasNoise*: bool
     noise*: NoiseSettings
+    noiseSet*: set[NoiseKept]
+    noiseLater*: seq[NifNode]
     hasPositionTolerance*: bool
     positionTolerance*: float64
     later*: seq[NifNode]
 
 func stored*(d: JobLimits): bool {.inline.} =
   ## Whether `d` holds anything to write.
-  d.hasAmplitude or d.hasNoise or d.hasPositionTolerance or d.later.len > 0
+  d.hasAmplitude or d.hasNoise or d.hasPositionTolerance or d.later.len > 0 or
+    d.amplitudeLater.len > 0 or d.noiseLater.len > 0
 
 func keptAmplitude*(p: AmplitudeParams): AmplitudeParams =
   ## The six stored fields of `p`. The window stays at the library's.
@@ -68,10 +81,23 @@ func amplitudeOf*(open: bool; stored: JobLimits): AmplitudeParams =
   else: AmplitudeParams()
 
 func noiseOf*(open: bool; stored: JobLimits; global: NoiseSettings): NoiseSettings =
-  ## The noise exclusion in effect: the project's when `open` and that part was
-  ## set, else `global` (the settings, as they are now).
-  if open and stored.hasNoise: stored.noise
-  else: global
+  ## The noise exclusion in effect. Each field the project accepted is the
+  ## project's; a field it left out, including one it refused, is `global`.
+  if not (open and stored.hasNoise): return global
+  result = global
+  let n = stored.noise
+  if NoiseKept.Area in stored.noiseSet: result.choice = n.choice
+  if NoiseKept.Time in stored.noiseSet: result.edgeMs = n.edgeMs
+  if NoiseKept.Radius in stored.noiseSet: result.radius = n.radius
+  if NoiseKept.Steps in stored.noiseSet: result.steps = n.steps
+  if NoiseKept.AllLines in stored.noiseSet: result.allLines = n.allLines
+  if NoiseKept.TemplateOnly in stored.noiseSet: result.templateOnly = n.templateOnly
+
+func noiseAreaTip*(fromProject: bool): string =
+  ## The map's tip for the noisy-trace exclusion in effect: where that value
+  ## comes from. It names no window.
+  "The noisy-trace test leaves the traces near the source out of the judgement. " &
+    "The area is " & (if fromProject: "this project's" else: "the program's setting") & "."
 
 func toleranceOf*(open: bool; stored: JobLimits; global: float64): float64 =
   ## The position-tolerance setting in effect: the project's when `open` and

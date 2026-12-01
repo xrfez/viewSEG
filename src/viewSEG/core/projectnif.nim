@@ -156,12 +156,13 @@
 ## The job's QC limits are `(qcLimits (amplitude (clipRun 3) (clipTolerance 0.0)
 ## (spikeFactor 10.0) (spikeHalfWindowMs 20.0) (dcRatio 0.2) (outlierZ 3.5))
 ## (noise (area auto) (timeMs 100.0) (radius 500.0) (steps 8) (allLines false)
-## (templateOnly true)) (positionTolerance 5.0))`. A part is written only when it
-## was set. Absent amplitude fields are the library's; an absent noise or
-## position part is today's settings, not a copy. A value out of range is said
-## and left out; the part still counts as set. A child this version does not
-## know is kept and written back. Absent means none, so a project made earlier
-## is written back without the node.
+## (templateOnly true)) (positionTolerance 5.0))`. A field is written only when
+## it was accepted. Absent amplitude fields are the library's; an absent noise
+## or position field is today's settings, not a copy. A refused value is said
+## once and left out: it does not count as set, and it is not written back as a
+## number. A child this version does not know is kept and written back inside
+## the part it was read in. Absent means none, so a project made earlier is
+## written back without the node.
 
 import std/[algorithm, math, options, sequtils, strutils, times, unicode]
 import parseSEG
@@ -363,27 +364,30 @@ proc writeLimit(w: var NifWriter; tag: string; x: float64) =
   if finite(x): w.value(tag, x)
 
 proc writeQcLimits(w: var NifWriter; d: JobLimits) =
-  ## The job's QC limits. A part not set is left out; a child this version does
-  ## not know is written back.
+  ## The job's QC limits. A field not accepted is left out. A child this version
+  ## does not know is written back inside the part it was read in.
   w.open "qcLimits"
-  if d.hasAmplitude:
+  if d.hasAmplitude or d.amplitudeLater.len > 0:
     let a = d.amplitude.keptAmplitude
     w.open "amplitude"
-    w.value("clipRun", int64(a.clipRun))
-    w.value("clipTolerance", a.clipTolerance)
-    w.value("spikeFactor", a.spikeFactor)
-    w.value("spikeHalfWindowMs", a.spikeHalfWindowMs)
-    w.value("dcRatio", a.dcRatio)
-    w.value("outlierZ", a.outlierZ)
+    if AmpKept.ClipRun in d.amplitudeSet: w.value("clipRun", int64(a.clipRun))
+    if AmpKept.ClipTolerance in d.amplitudeSet: w.value("clipTolerance", a.clipTolerance)
+    if AmpKept.SpikeFactor in d.amplitudeSet: w.value("spikeFactor", a.spikeFactor)
+    if AmpKept.SpikeHalfWindow in d.amplitudeSet:
+      w.value("spikeHalfWindowMs", a.spikeHalfWindowMs)
+    if AmpKept.DcRatio in d.amplitudeSet: w.value("dcRatio", a.dcRatio)
+    if AmpKept.OutlierZ in d.amplitudeSet: w.value("outlierZ", a.outlierZ)
+    for n in d.amplitudeLater: w.add n
     w.close
-  if d.hasNoise:
+  if d.hasNoise or d.noiseLater.len > 0:
     w.open "noise"
-    w.choice("area", NoiseChoiceNames[d.noise.choice])
-    w.value("timeMs", d.noise.edgeMs)
-    w.value("radius", d.noise.radius)
-    w.value("steps", int64(d.noise.steps))
-    w.value("allLines", d.noise.allLines)
-    w.value("templateOnly", d.noise.templateOnly)
+    if NoiseKept.Area in d.noiseSet: w.choice("area", NoiseChoiceNames[d.noise.choice])
+    if NoiseKept.Time in d.noiseSet: w.value("timeMs", d.noise.edgeMs)
+    if NoiseKept.Radius in d.noiseSet: w.value("radius", d.noise.radius)
+    if NoiseKept.Steps in d.noiseSet: w.value("steps", int64(d.noise.steps))
+    if NoiseKept.AllLines in d.noiseSet: w.value("allLines", d.noise.allLines)
+    if NoiseKept.TemplateOnly in d.noiseSet: w.value("templateOnly", d.noise.templateOnly)
+    for n in d.noiseLater: w.add n
     w.close
   if d.hasPositionTolerance: w.value("positionTolerance", d.positionTolerance)
   for n in d.later: w.add n
@@ -2020,66 +2024,117 @@ proc settleChoice(r: var Reading; d: var ProjectDoc; choice: NifNode; saw: bool)
   r.problem(choice, "the name pattern \"" & label &
     "\" is not in this project; today's naming is used")
 
+template keepField(r: var Reading; c: NifNode; seen, field, kept: untyped; on: var bool;
+    body: untyped) =
+  ## The first time `field` is seen, `body` reads it. A refusal leaves it out.
+  ## A second time is said once and ignored: the first counts, refused or not.
+  if field in seen:
+    r.problem(c, "(" & c.tag & ") is given twice; the first counts")
+  else:
+    seen.incl field
+    let saidBefore = r.said
+    body
+    if r.said == saidBefore:
+      kept.incl field
+      on = true
+
 proc readAmplitude(r: var Reading; n: NifNode; d: var JobLimits) =
-  if d.hasAmplitude:
-    r.problem(n, "(amplitude) is given twice; the first counts")
-    return
-  d.hasAmplitude = true
+  ## A field that is accepted is stored. A refused field is said and left out.
+  ## A child this version does not know stays inside this part.
   d.amplitude = AmplitudeParams()
+  var seen: set[AmpKept]
   for c in n.kids:
     if c.kind != nkTree:
       r.problem(c, "(amplitude) holds trees")
     else:
       case c.tag
-      of "clipRun": r.whole(c, ClipRunLo, ClipRunHi, d.amplitude.clipRun)
-      of "clipTolerance": r.number(c, ClipToleranceRange, d.amplitude.clipTolerance)
-      of "spikeFactor": r.number(c, PositiveLimitRange, d.amplitude.spikeFactor)
-      of "spikeHalfWindowMs": r.number(c, PositiveLimitRange, d.amplitude.spikeHalfWindowMs)
-      of "dcRatio": r.number(c, PositiveLimitRange, d.amplitude.dcRatio)
-      of "outlierZ": r.number(c, PositiveLimitRange, d.amplitude.outlierZ)
-      else: d.later.add c
+      of "clipRun":
+        keepField(r, c, seen, AmpKept.ClipRun, d.amplitudeSet, d.hasAmplitude):
+          r.whole(c, ClipRunLo, ClipRunHi, d.amplitude.clipRun)
+      of "clipTolerance":
+        keepField(r, c, seen, AmpKept.ClipTolerance, d.amplitudeSet, d.hasAmplitude):
+          r.number(c, ClipToleranceRange, d.amplitude.clipTolerance)
+      of "spikeFactor":
+        keepField(r, c, seen, AmpKept.SpikeFactor, d.amplitudeSet, d.hasAmplitude):
+          r.number(c, PositiveLimitRange, d.amplitude.spikeFactor)
+      of "spikeHalfWindowMs":
+        keepField(r, c, seen, AmpKept.SpikeHalfWindow, d.amplitudeSet, d.hasAmplitude):
+          r.number(c, PositiveLimitRange, d.amplitude.spikeHalfWindowMs)
+      of "dcRatio":
+        keepField(r, c, seen, AmpKept.DcRatio, d.amplitudeSet, d.hasAmplitude):
+          r.number(c, PositiveLimitRange, d.amplitude.dcRatio)
+      of "outlierZ":
+        keepField(r, c, seen, AmpKept.OutlierZ, d.amplitudeSet, d.hasAmplitude):
+          r.number(c, PositiveLimitRange, d.amplitude.outlierZ)
+      else: d.amplitudeLater.add c
 
 proc readNoiseLimits(r: var Reading; n: NifNode; d: var JobLimits) =
-  if d.hasNoise:
-    r.problem(n, "(noise) is given twice; the first counts")
-    return
-  d.hasNoise = true
+  ## A field that is accepted is stored. A refused field is said and left out.
+  ## A child this version does not know stays inside this part.
   d.noise = NoiseSettings()
+  var seen: set[NoiseKept]
   for c in n.kids:
     if c.kind != nkTree:
       r.problem(c, "(noise) holds trees")
     else:
       case c.tag
-      of "area": r.choice(c, NoiseChoiceNames, d.noise.choice)
-      of "timeMs": r.number(c, NoiseTimeRange, d.noise.edgeMs)
-      of "radius": r.number(c, NoiseRadiusRange, d.noise.radius)
-      of "steps": r.whole(c, 0, MaxStations, d.noise.steps)
-      of "allLines": r.flag(c, d.noise.allLines)
-      of "templateOnly": r.flag(c, d.noise.templateOnly)
-      else: d.later.add c
+      of "area":
+        keepField(r, c, seen, NoiseKept.Area, d.noiseSet, d.hasNoise):
+          r.choice(c, NoiseChoiceNames, d.noise.choice)
+      of "timeMs":
+        keepField(r, c, seen, NoiseKept.Time, d.noiseSet, d.hasNoise):
+          r.number(c, NoiseTimeRange, d.noise.edgeMs)
+      of "radius":
+        keepField(r, c, seen, NoiseKept.Radius, d.noiseSet, d.hasNoise):
+          r.number(c, NoiseRadiusRange, d.noise.radius)
+      of "steps":
+        keepField(r, c, seen, NoiseKept.Steps, d.noiseSet, d.hasNoise):
+          r.whole(c, 0, MaxStations, d.noise.steps)
+      of "allLines":
+        keepField(r, c, seen, NoiseKept.AllLines, d.noiseSet, d.hasNoise):
+          r.flag(c, d.noise.allLines)
+      of "templateOnly":
+        keepField(r, c, seen, NoiseKept.TemplateOnly, d.noiseSet, d.hasNoise):
+          r.flag(c, d.noise.templateOnly)
+      else: d.noiseLater.add c
 
 proc readPositionTolerance(r: var Reading; n: NifNode; d: var JobLimits) =
-  if d.hasPositionTolerance:
-    r.problem(n, "(positionTolerance) is given twice; the first counts")
-    return
-  d.hasPositionTolerance = true
+  ## A number in range is stored. Anything else is said once and left absent,
+  ## so a reader uses today's setting and a save does not write the number.
   if n.kids.len == 1 and n.kids[0].kind in {nkFloat, nkInt}:
     let v = if n.kids[0].kind == nkFloat: n.kids[0].floatVal
             else: float64(n.kids[0].intVal)
-    if positionOk(v): d.positionTolerance = v
+    if positionOk(v):
+      d.hasPositionTolerance = true
+      d.positionTolerance = v
     else: r.problem(n, "(positionTolerance) needs " & ToleranceWords)
   else: r.problem(n, "(positionTolerance) needs a number")
 
 proc readQcLimits(r: var Reading; n: NifNode; d: var ProjectDoc) =
-  ## A part present is set, even when a field in it is left out or refused.
-  ## A second `(qcLimits)` is said and skipped.
+  ## A field that is accepted is stored. A refused field is said once and left
+  ## out. A second copy of a part is said and skipped: the first counts, even
+  ## when every field of it was refused. A second `(qcLimits)` is said and skipped.
+  var sawAmplitude, sawNoise, sawTolerance = false
   for c in n.kids:
     if c.kind != nkTree: r.problem(c, "(qcLimits) holds trees")
     else:
       case c.tag
-      of "amplitude": r.readAmplitude(c, d.qcLimits)
-      of "noise": r.readNoiseLimits(c, d.qcLimits)
-      of "positionTolerance": r.readPositionTolerance(c, d.qcLimits)
+      of "amplitude":
+        if sawAmplitude: r.problem(c, "(amplitude) is given twice; the first counts")
+        else:
+          sawAmplitude = true
+          r.readAmplitude(c, d.qcLimits)
+      of "noise":
+        if sawNoise: r.problem(c, "(noise) is given twice; the first counts")
+        else:
+          sawNoise = true
+          r.readNoiseLimits(c, d.qcLimits)
+      of "positionTolerance":
+        if sawTolerance:
+          r.problem(c, "(positionTolerance) is given twice; the first counts")
+        else:
+          sawTolerance = true
+          r.readPositionTolerance(c, d.qcLimits)
       else: d.qcLimits.later.add c
 
 proc readProject*(doc: openArray[NifNode]; name: string; problems: var seq[string]): ProjectDoc =

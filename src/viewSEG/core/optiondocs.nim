@@ -7,7 +7,7 @@
 ## The window draws a tooltip from `filterTip` and `layerTip`; `filterDocs`
 ## and `layerDocs` give the same sentences, with the state, to the agent.
 
-import std/strutils
+import std/[math, strutils]
 import firstbreaks, mapkinds, mapstate, state, survey
 
 type
@@ -101,10 +101,23 @@ func filterLabel*(f: MapFilter; h: FilterHits): string =
     of fsDone: "  (" & $h.count & ")"
     of fsNotChecked: "  (not checked)")
 
-func filterTip*(f: MapFilter; h: FilterHits): string =
+func zText(z: float64): string =
+  ## `z` as a tip shows it: "6", "3.5".
+  if z == round(z) and abs(z) < 1e15: $int64(z) else: $z
+
+func filterTip*(f: MapFilter; h: FilterHits; outlierZ: float64): string =
   ## A filter's tooltip: what it marks, what it found or why it was not
-  ## checked, and how the map marks it.
-  filterTips[f] & (if h.note.len > 0 and h.state == fsNotChecked: ".\nNot checked: " &
+  ## checked, and how the map marks it. The noisy and weak tips name `outlierZ`,
+  ## the robust-z limit in effect, not the library's number.
+  let what = case f
+    of mfNoisy:
+      "Traces outside the exclusion area (near the source) whose RMS is far above the " &
+        "others' (robust z over " & zText(outlierZ) & ")"
+    of mfWeak:
+      "Traces whose RMS is far below the others' (robust z under -" & zText(outlierZ) &
+        "), judged against the traces outside the exclusion area"
+    else: filterTips[f]
+  what & (if h.note.len > 0 and h.state == fsNotChecked: ".\nNot checked: " &
     h.note & "." elif h.note.len > 0 and h.state == fsDone: " (" & h.note & ")." else: ".") &
     "\nMarked on the map with a " & $f.shapeOf & (if FilterMarks[f].symbol == syNone: ""
     else: " with " & $FilterMarks[f].symbol & " inside") & ": the shape and the colour of " &
@@ -137,7 +150,8 @@ func filterDocs*(st: AppState): seq[OptionDoc] =
     let blocked = on and h.state == fsNotChecked
     let why = if blocked: h.note elif on: "" else: st.lacks(f)
     result.add OptionDoc(id: "map.filter." & slug($f),
-      label: filterLabel(f, h), explain: filterTip(f, h), value: (if on: "on" else: "off"),
+      label: filterLabel(f, h), explain: filterTip(f, h, st.amplitudeInEffect.outlierZ),
+      value: (if on: "on" else: "off"),
       available: why.len == 0, whyNot: why, refused: NoSettingsCommand)
 
 func roleName*(r: PointRole; many: bool): string =

@@ -54,7 +54,7 @@ import std/[bitops, math, monotimes, options, strutils]
 from ../../core/numbertext import toFloatGuarded
 import imguin/cimgui
 import ../../core/[explain, foldactual, foldgrid, foldjobs, geometry, join, jobs, mapthin,
-  noisearea, optiondocs, receivergather, state]
+  noisearea, optiondocs, qclimits, receivergather, state]
 import ../../gpu/mappoints
 from ../../gpu/plotimage import maxTextureSize
 import ../../view/[maplayers, theme]
@@ -961,7 +961,7 @@ proc toleranceRow(mu: var MapUi; st: AppState; marks: var Marks; res: var MapOut
   ## force, in the survey's unit ("more than [ 5 ] m from the survey"); emptied, the default.
   let g = st.recordQc.geometry
   let unit = if g.ready and g.tolerance > 0: g.positionUnit else: st.surveyUnit
-  let shown = positionTolerance(st.settings.map.positionTolerance, unit)
+  let shown = positionTolerance(st.positionToleranceSetting, unit)
   if not mu.toleranceSet or mu.toleranceFor != shown:
     mu.toleranceBuf.fillBox(numberText(shown))
     (mu.toleranceFor, mu.toleranceSet) = (shown, true)
@@ -972,11 +972,15 @@ proc toleranceRow(mu: var MapUi; st: AppState; marks: var Marks; res: var MapOut
   if binBox("##positiontolerance", mu.toleranceBuf, numberText(positionTolerance(0, unit))):
     let v = boxValue(mu.toleranceBuf)
     if v == 0 or v in MinPositionTolerance .. MaxPositionTolerance:
-      var s = st.settings
-      s.map.positionTolerance = v
-      res.commands.add Command(kind: ckSettings, settings: s)
+      if st.inProject and st.project.doc.qcLimits.hasPositionTolerance:
+        res.commands.add Command(kind: ckQcLimits, qcSetTolerance: true, qcPositionTolerance: v)
+      else:
+        var s = st.settings
+        s.map.positionTolerance = v
+        res.commands.add Command(kind: ckSettings, settings: s)
     mu.toleranceSet = false # (refused: the box shows the tolerance in force again)
   marks.mark("map.filter tolerance")
+  marks.mark("map.filter tolerance " & numberText(shown))
   tip("How far a trace's own header position may be from its station's position in force " &
     "(the survey's, or a station move's) before it is marked, in the survey's unit: from " &
     $MinPositionTolerance & " to " & $MaxPositionTolerance & ". Empty: " &
@@ -1004,8 +1008,7 @@ proc drawFilters(mu: var MapUi; st: AppState; hits: array[MapFilter, FilterHits]
     igPopTextWrapPos()
     igPopStyleColor(1)
     marks.mark("map.noise area")
-    tip("The noisy-trace test leaves the traces near the source out of the judgement. " &
-      "Choose how the area is set in Tools > Settings.")
+    tip(noiseAreaTip(st.inProject and st.project.doc.qcLimits.hasNoise))
   let ink = mapInk(t, st.settings.plot.display.colours, st.settings.plot.display.custom)
   for f in FilterOrder:
     igPushID_Int(cint(ord(f) + 1000))
@@ -1021,7 +1024,7 @@ proc drawFilters(mu: var MapUi; st: AppState; hits: array[MapFilter, FilterHits]
       if on: s.map.filters.incl f else: s.map.filters.excl f
       res.commands.add Command(kind: ckSettings, settings: s)
     marks.mark("map.filter " & $f)
-    tip(filterTip(f, h))
+    tip(filterTip(f, h, st.amplitudeInEffect.outlierZ))
     if on and h.traces.len > 0:
       igSameLine(0, -1)
       if igSmallButton("Select"):
