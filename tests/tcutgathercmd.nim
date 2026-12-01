@@ -8,7 +8,8 @@
 ## missing". With the result's sentences not logged, "the result is not in the
 ## log". With the outcome line not kept, "the outcome line was not kept". With a
 ## wide-gap file read as continuous, the command wrote it ("the cut wrote no file"
-## was the passing line, and the file existed).
+## was the passing line, and the file existed). With the command leaving the options'
+## `treatKind` empty, "the chosen kind was not used".
 
 import std/[os, sequtils, sets, strutils]
 import parseSEG
@@ -217,6 +218,37 @@ proc main*() =
       "so this is a time-sliced receiver gather."
     doAssert why in st.cutOutcome, st.cutOutcome
     doAssert not fileExists(dest) and st.cutWritten.len == 0
+    discard st.shutdown()
+
+  block a_chosen_kind_wins_over_the_detected_one:
+    # the wide-gap file reads as time sliced, and the user says it is continuous: the cut
+    # runs by the chosen kind. The continuous recording read as a shot gather by the user's
+    # word is refused by the chosen kind, and says it was set.
+    let wide = dir / "in" / "wide.sgd"
+    var st = start(dir)
+    st.apply Command(kind: ckShowFile, panel: MainPanel, path: wide)
+    doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut),
+      "the file was not shown"
+    st.apply Command(kind: ckTreatAs, treatPath: wide, treatKind: "continuous")
+    st.apply Command(kind: ckImportShotLog, logPath: logPath, logMap: map, logMapped: true)
+    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
+      "the log was not read"
+    let dest = dir / "out" / "wide_chosen.sgd"
+    st.apply Command(kind: ckCutGather, cutLog: 0, cutOptions: opts, cutDest: dest)
+    doAssert st.settle(not st.cutRunning and st.cutOutcome.len > 0), "the cut did not end: " &
+      st.cutOutcome
+    doAssert "time-sliced" notin st.cutOutcome and fileExists(dest),
+      "the chosen kind was not used: " & st.cutOutcome
+    st.apply Command(kind: ckShowFile, panel: MainPanel, path: rec)
+    doAssert st.settle(st.shownFile(st.findPanel(MainPanel)) >= 0 and
+      st.sessions.anyIt(it.path == canonical(rec))), "the recording was not shown"
+    st.apply Command(kind: ckTreatAs, treatPath: rec, treatKind: "shot")
+    let refused = dir / "out" / "rec_chosen.sgd"
+    st.apply Command(kind: ckCutGather, cutLog: 0, cutOptions: opts, cutDest: refused)
+    doAssert st.settle(not st.cutRunning and st.cutOutcome.len > 0), "the cut did not end: " &
+      st.cutOutcome
+    doAssert st.cutOutcome.startsWith("The slice failed: This file is a shot gather") and
+      "You set this kind" in st.cutOutcome and not fileExists(refused), st.cutOutcome
     discard st.shutdown()
 
   block facts_of_a_continuous_recording:
