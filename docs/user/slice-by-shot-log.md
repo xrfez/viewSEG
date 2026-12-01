@@ -80,7 +80,7 @@ number of trace lengths later."
 
 The kind is asked of any file you open, so the window measures the step from the first 8 distinct
 start times of each receiver. Continuous needs a trace that starts one step after the one before
-it, and that is a property of the file: the window and the slice name the same kind. The window
+it, and that is a property of the file: the window and the slice use the same rule for it. The window
 may answer continuous as soon as it sees such a trace. When those starts hold no one-step follow,
 it scans on until one is found or the starts end. The slice places every segment and checks every
 start: a trace off the step anywhere later in the file refuses the slice, and a file of nothing
