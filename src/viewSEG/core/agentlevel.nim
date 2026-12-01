@@ -180,10 +180,10 @@ const NeedOf*: array[CommandKind, Need] = [
   ## ignored: it never writes the program's own archive.
 ## `ckUnderlay` is a change, including `find`: an add at keep is the same class
 ## (the floor is not raised; a write is the handler's keep gate, not a higher
-## Need). Below keep an agent's underlay lasts the session; at keep and above a
-## writable project keeps the one an agent adds, and a Find that writes the path
-## follows that same gate. `ckAgentLevel` is never: only a window sets how far
-## agent control may go.
+## Need). Below keep an agent cannot change an underlay the project keeps, and
+## its own underlay lasts the session. At keep an agent's fade or hide lasts the
+## session; its add, move, remove and Find are kept. `ckAgentLevel` is never:
+## only a window sets how far agent control may go.
 
 const
   FileRefusal* = {ckExportSettings, ckResetSettings, ckSaveLayout, ckExportLayout, ckImportLayout,

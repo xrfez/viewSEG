@@ -6,8 +6,10 @@
 ## - a file whose identity differs is shown as it is now, and the identity is updated;
 ## - remove is written, and undo does not bring the underlay back;
 ## - an agent at keep writes its add (`byAgent`); below keep, or with no writable project,
-##   the add lasts the session and is not written, and a later change of one the project
-##   already keeps (find, remove, move, opacity) does not reach the project either;
+##   the add lasts the session and is not written. Below keep an agent cannot change an
+##   underlay the project keeps (move, remove, Find, opacity, show, system), whoever added
+##   it: the command is refused and nothing changes. A user move of a kept row next to a
+##   session-only row stores the kept order the map shows;
 ## - the map's limits include an underlay larger than the survey;
 ## - closing or switching projects takes the previous underlays off the map.
 ##
@@ -26,9 +28,9 @@
 ## written"; switch left the rows, "switching projects left the previous underlays"; a read-only
 ## open wrote, "a read-only project wrote an underlay"; no project wrote a project file, "no
 ## project wrote an underlay"; limits ignored the underlay, "a larger underlay is outside the
-## map". Below keep, Find on an underlay the agent added: "Find wrote the found file onto
-## the kept path"; remove then a user write: "a user write dropped the agent's removed
-## underlay"; move-up then a user write: "a user write stored the agent's order". A hung
+## map". Below keep, moveUp of a kept row: "not refused with the keep sentence" (it said
+## "added by the user"). A user move beside a session row, with the move also applied to the
+## kept list on its own: "a user move beside a session row stored another order". A hung
 ## open left "opening": "a hung open stayed opening". In tguimapunderlay, Find disabled:
 ## "Find... chosen did not happen"; Find omitted from
 ## the missing row: `menu.len == 4`; Find offered for a file there: "Find... for a file there".
@@ -281,67 +283,148 @@ proc main*() =
       doAssert st.map.limits.bounds.contains(400_000.0, 6_100_000.0),
         "a larger underlay is outside the map"
 
-    block below_keep_does_not_reach_the_project:
-      st.apply Command(kind: ckAgentLevel, agentLevel: alKeep)
-      let p = job / "maps" / "kept-find.tif"
-      let q = job / "maps" / "kept-move.tif"
-      let found = job / "maps" / "kept-found.tif"
-      saveTiff(p, 1800, 2800, 1.0)
-      saveTiff(q, 1810, 2810, 1.0)
-      saveTiff(found, 1830, 2830, 1.0, 32)
-      st.apply Command(kind: ckUnderlay, origin: coAgent, underlayDo: uaAdd, underlayFile: p)
-      st.apply Command(kind: ckUnderlay, origin: coAgent, underlayDo: uaAdd, underlayFile: q)
-      doAssert st.underlays.find(p) >= 0 and st.underlays.find(q) >= 0,
-        "the kept underlay was not added"
-      doAssert st.settle(st.rowOf(p).status == usShown and st.rowOf(q).status == usShown)
+    block below_keep_refuses_a_kept_row:
+      let refused = fx.dir / "Refuse"
+      let keepWords = "It needs keep; this run is at change. " &
+        "The user raises it in Settings > Agent"
+      st.apply Command(kind: ckNewProject, projectPath: refused)
+      doAssert st.settle(st.inProject and st.project.dir == refused and st.underlays.len == 0),
+        "the project for the refusal was not made"
+      createDir(refused / "maps")
+      let ka = refused / "maps" / "a.tif"
+      let kb = refused / "maps" / "b.tif"
+      let kx = refused / "maps" / "x.tif"
+      let found = refused / "maps" / "found.tif"
+      saveTiff(ka, 2000, 3000, 1.0)
+      saveTiff(kx, 2010, 3010, 1.0)
+      saveTiff(kb, 2020, 3020, 1.0)
+      saveTiff(found, 2030, 3030, 1.0, 32)
+      st.apply Command(kind: ckUnderlay, underlayDo: uaAdd, underlayFile: ka)
+      st.apply Command(kind: ckUnderlay, underlayDo: uaAdd, underlayFile: kx)
+      st.apply Command(kind: ckUnderlay, underlayDo: uaAdd, underlayFile: kb)
+      doAssert st.settle(st.rowOf(ka).status == usShown and st.rowOf(kx).status == usShown and
+        st.rowOf(kb).status == usShown), "a, b, x were not opened"
       st.flushFiles()
-      let pBefore = keptOf(job, p)
-      let orderBefore = keptKeys(job)
-      doAssert orderBefore.find(q) > 0, "the move has nothing above it"
+      let nifBefore = readFile(refused / ProjectFileName)
+      let mapBefore = st.sessionKeys
+      doAssert mapBefore == @[ka, kx, kb]
+      doAssert keptKeys(refused) == mapBefore
       st.apply Command(kind: ckAgentLevel, agentLevel: alChange)
-      st.apply Command(kind: ckUnderlay, origin: coAgent, underlayDo: uaOpacity,
-        underlayFile: p, underlayOpacity: 0.2)
+      template unchanged(body: untyped) =
+        let n = st.log.len
+        body
+        doAssert st.log.len > n and keepWords in st.log[st.log.len - 1].text,
+          "not refused with the keep sentence: " &
+            (if st.log.len > n: st.log[st.log.len - 1].text else: "no log line")
+        doAssert st.sessionKeys == mapBefore, "the map changed"
+        st.flushFiles()
+        doAssert readFile(refused / ProjectFileName) == nifBefore, "project.nif changed"
+      unchanged:
+        st.apply Command(kind: ckUnderlay, origin: coAgent, underlayDo: uaMoveUp,
+          underlayFile: kx)
+      unchanged:
+        st.apply Command(kind: ckUnderlay, origin: coAgent, underlayDo: uaFind,
+          underlayFile: kx, underlayFound: found)
+      doAssert st.underlays.find(found) < 0, "Find changed the map"
+      unchanged:
+        st.apply Command(kind: ckUnderlay, origin: coAgent, underlayDo: uaRemove,
+          underlayFile: kx)
+      unchanged:
+        st.apply Command(kind: ckUnderlay, origin: coAgent, underlayDo: uaOpacity,
+          underlayFile: kx, underlayOpacity: 0.2)
+      doAssert st.rowOf(kx).entry.opacity == 1.0, "opacity changed the map"
+      unchanged:
+        st.apply Command(kind: ckUnderlay, origin: coAgent, underlayDo: uaShow,
+          underlayFile: kx, underlayShown: false)
+      doAssert st.rowOf(kx).entry.shown, "show changed the map"
+      unchanged:
+        st.apply Command(kind: ckUnderlay, origin: coAgent, underlayDo: uaSystem,
+          underlayFile: kx, underlayCode: "EPSG:4326")
+      doAssert st.rowOf(kx).entry.crs.isNone, "the system changed"
+      st.apply Command(kind: ckUnderlay, underlayDo: uaMoveDown, underlayFile: kx)
+      doAssert st.sessionKeys == @[ka, kb, kx], "moveDown x did not act on the map"
+      st.apply Command(kind: ckUnderlay, underlayDo: uaMoveUp, underlayFile: kb)
+      doAssert st.sessionKeys == @[kb, ka, kx], "moveUp b did not act on the map"
+      st.apply Command(kind: ckUnderlay, underlayDo: uaOpacity, underlayFile: ka,
+        underlayOpacity: 0.4)
+      st.apply Command(kind: ckUnderlay, underlayDo: uaShow, underlayFile: kb,
+        underlayShown: false)
+      st.apply Command(kind: ckUnderlay, underlayDo: uaRemove, underlayFile: kx)
+      doAssert st.underlays.find(kx) < 0, "remove x did not act on the map"
+      st.apply Command(kind: ckUnderlay, underlayDo: uaAdd, underlayFile: kx)
+      doAssert st.settle(st.rowOf(kx).status == usShown), "re-add x did not open"
+      doAssert st.sessionKeys == @[kb, ka, kx]
+      doAssert not st.rowOf(kb).entry.shown and st.rowOf(ka).entry.opacity == 0.4
       st.flushFiles()
-      doAssert keptOf(job, p).opacity == pBefore.opacity,
-        "below keep an agent's opacity was written"
-      st.apply Command(kind: ckUnderlay, origin: coAgent, underlayDo: uaFind,
-        underlayFile: p, underlayFound: found)
-      doAssert st.settle(st.underlays.find(found) >= 0 and st.rowOf(found).status == usShown),
-        "Find did not open the file"
+      doAssert keptKeys(refused) == @[kb, ka, kx], "the project did not store the map's order"
+      doAssert not keptOf(refused, kb).shown and keptOf(refused, ka).opacity == 0.4
+      st.apply Command(kind: ckCloseProject)
+      doAssert st.settle(not st.inProject and st.underlays.len == 0)
+      st.apply Command(kind: ckOpenProject, projectPath: refused)
+      doAssert st.settle(st.inProject and st.sessionKeys == @[kb, ka, kx] and
+        st.rowOf(kx).status == usShown and st.rowOf(ka).status == usShown),
+        "reopen did not show the map"
+      doAssert not st.rowOf(kb).entry.shown and st.rowOf(ka).entry.opacity == 0.4 and
+        st.rowOf(kx).entry.shown, "reopen did not show the same rows"
+      st.apply Command(kind: ckAgentLevel, agentLevel: alKeep)
+      let y = refused / "maps" / "y.tif"
+      saveTiff(y, 2040, 3040, 1.0)
+      st.apply Command(kind: ckUnderlay, origin: coAgent, underlayDo: uaAdd, underlayFile: y)
+      doAssert st.rowOf(y).entry.byAgent and not st.rowOf(y).sessionOnly,
+        "an agent's underlay at keep was not kept"
+      doAssert st.settle(st.rowOf(y).status == usShown)
+      st.apply Command(kind: ckUnderlay, origin: coAgent, underlayDo: uaMoveUp, underlayFile: ka)
+      doAssert st.sessionKeys == @[ka, kb, kx, y], "at keep an agent's move did not act on the map"
       st.flushFiles()
-      var afterFind = keptOf(job, p)
-      doAssert afterFind.absolute == pBefore.absolute and afterFind.size == pBefore.size and
-        afterFind.quick == pBefore.quick and afterFind.opacity == pBefore.opacity,
-        "Find wrote the found file onto the kept path"
-      st.apply Command(kind: ckUnderlay, underlayDo: uaOpacity, underlayFile: b,
-        underlayOpacity: 0.35)
+      doAssert keptKeys(refused) == @[ka, kb, kx, y], "at keep an agent's move was not written"
+      let yNif = readFile(refused / ProjectFileName)
+      let yMap = st.sessionKeys
+      st.apply Command(kind: ckAgentLevel, agentLevel: alChange)
+      let n = st.log.len
+      st.apply Command(kind: ckUnderlay, origin: coAgent, underlayDo: uaMoveUp, underlayFile: y)
+      doAssert st.log.len > n and keepWords in st.log[st.log.len - 1].text,
+        "an agent's own kept row was not refused: " &
+          (if st.log.len > n: st.log[st.log.len - 1].text else: "no log line")
+      st.apply Command(kind: ckUnderlay, origin: coAgent, underlayDo: uaRemove, underlayFile: y)
+      doAssert keepWords in st.log[st.log.len - 1].text, "remove of a kept row was not refused"
+      doAssert st.sessionKeys == yMap, "the agent's move or remove changed the map"
       st.flushFiles()
-      afterFind = keptOf(job, p)
-      doAssert afterFind.absolute == pBefore.absolute and afterFind.size == pBefore.size and
-        afterFind.quick == pBefore.quick and afterFind.opacity == pBefore.opacity,
-        "a user write stored the agent's Find"
-      doAssert keptOf(job, b).opacity == 0.35, "the user's opacity was not written"
-      let sessionBefore = st.sessionKeys
-      st.apply Command(kind: ckUnderlay, origin: coAgent, underlayDo: uaMoveUp, underlayFile: q)
-      doAssert st.sessionKeys != sessionBefore, "the move did not change the session"
+      doAssert readFile(refused / ProjectFileName) == yNif, "project.nif changed"
+      st.apply Command(kind: ckAgentLevel, agentLevel: alKeep)
+
+    block user_move_beside_a_session_row:
+      let beside = fx.dir / "Beside"
+      st.apply Command(kind: ckNewProject, projectPath: beside)
+      doAssert st.settle(st.inProject and st.project.dir == beside and st.underlays.len == 0),
+        "the project for the session row was not made"
+      createDir(beside / "maps")
+      let ba = beside / "maps" / "a.tif"
+      let bb = beside / "maps" / "b.tif"
+      let bs = beside / "maps" / "s.tif"
+      saveTiff(ba, 2100, 3100, 1.0)
+      saveTiff(bb, 2110, 3110, 1.0)
+      saveTiff(bs, 2120, 3120, 1.0)
+      st.apply Command(kind: ckUnderlay, underlayDo: uaAdd, underlayFile: ba)
+      st.apply Command(kind: ckUnderlay, underlayDo: uaAdd, underlayFile: bb)
+      doAssert st.settle(st.rowOf(ba).status == usShown and st.rowOf(bb).status == usShown)
+      st.apply Command(kind: ckAgentLevel, agentLevel: alChange)
+      st.apply Command(kind: ckUnderlay, origin: coAgent, underlayDo: uaAdd, underlayFile: bs)
+      doAssert st.rowOf(bs).sessionOnly, "below keep an agent's underlay was kept"
+      doAssert st.sessionKeys == @[ba, bb, bs]
+      st.apply Command(kind: ckUnderlay, underlayDo: uaMoveUp, underlayFile: bs)
+      doAssert st.sessionKeys == @[ba, bs, bb], "the session row did not move beside a"
       st.flushFiles()
-      doAssert keptKeys(job) == orderBefore, "move-up wrote at once"
-      st.apply Command(kind: ckUnderlay, underlayDo: uaOpacity, underlayFile: b,
-        underlayOpacity: 0.45)
+      doAssert keptKeys(beside) == @[ba, bb], "moving a session row wrote a new order"
+      st.apply Command(kind: ckUnderlay, underlayDo: uaMoveDown, underlayFile: ba)
+      doAssert st.sessionKeys == @[bs, ba, bb], "moveDown did not act on the map"
       st.flushFiles()
-      doAssert keptKeys(job) == orderBefore, "a user write stored the agent's order"
-      doAssert keptOf(job, b).opacity == 0.45, "the user's opacity was not written"
-      st.apply Command(kind: ckUnderlay, origin: coAgent, underlayDo: uaRemove, underlayFile: g)
-      doAssert st.underlays.find(g) < 0, "the remove did not change the session"
-      st.flushFiles()
-      doAssert keptText(job).underlays.find(g) >= 0, "remove wrote at once"
-      st.apply Command(kind: ckUnderlay, underlayDo: uaOpacity, underlayFile: b,
-        underlayOpacity: 0.55)
-      st.flushFiles()
-      doAssert keptText(job).underlays.find(g) >= 0,
-        "a user write dropped the agent's removed underlay"
-      doAssert keptKeys(job) == orderBefore, "a user write stored the agent's order"
-      doAssert keptOf(job, b).opacity == 0.55, "the user's opacity was not written"
+      doAssert keptKeys(beside) == @[ba, bb],
+        "a user move beside a session row stored another order"
+      st.apply Command(kind: ckCloseProject)
+      doAssert st.settle(not st.inProject)
+      st.apply Command(kind: ckOpenProject, projectPath: beside)
+      doAssert st.settle(st.inProject and st.sessionKeys == @[ba, bb]),
+        "reopen did not show the kept order"
       st.apply Command(kind: ckAgentLevel, agentLevel: alKeep)
 
     block hung_open_says_the_drive_does_not_answer:

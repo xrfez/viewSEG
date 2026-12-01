@@ -215,8 +215,10 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   time and quick hash). A file that is not found stays as a dimmed row that names where it was
   looked for. A file whose identity differs is shown as it is now, and the identity is updated.
   `(agent true)` is written only when an agent added it, so a later open still says so. Below
-  keep, or with no project or a read-only one, an agent's underlay lasts the session and is not
-  written. `size`, `modified` and `quick` are its
+  keep an agent cannot change an underlay the project keeps and its own underlays last the
+  session; at keep an agent's fade or hide lasts the session, its add, move, remove and Find
+  are kept. With no project, or a read-only one, an agent's underlay lasts the session and is
+  not written. `size`, `modified` and `quick` are its
   identity when it was added, so a change is noticed. `opacity` runs from 0 to 1 (a value
   outside is held to it). `crs` is written only when the user chose the system; the file's own
   is read again at every open, and a `crs` that is not `from user` is said and left out. At

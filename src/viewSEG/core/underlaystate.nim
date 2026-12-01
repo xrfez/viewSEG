@@ -16,7 +16,7 @@ type
 
   UnderlayRow* = object
     ## One picture under the map. `entry` is what is on show; `kept` is what a project
-    ## keeps of it, which differs while an agent's change for the session stands.
+    ## keeps of it, which differs while an agent's fade or hide for the session stands.
     id*: int ## the state's number for it, never reused in a run
     entry*: UnderlayEntry
     kept*: UnderlayEntry

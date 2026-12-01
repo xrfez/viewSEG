@@ -439,9 +439,10 @@ type
     ckUnderlay = "underlay"
       ## an underlay under the map (a GeoTIFF): add, remove, show or hide, set its opacity,
       ## move it up or down, choose or clear its coordinate system, or find a file that moved.
-      ## An underlay is named by the absolute path it was added with. Below keep an agent's
-      ## underlay lasts the session and is not written; at keep and above a writable project
-      ## keeps it, and the row says it was added by an agent.
+      ## An underlay is named by the absolute path it was added with. Below keep an agent
+      ## cannot change an underlay the project keeps and its own underlays last the session;
+      ## at keep an agent's fade or hide lasts the session, its add, move, remove and Find
+      ## are kept.
     ckWindows = "window settings"
       ## the windows' job settings (the Files window's sort order, filter text, controller
       ## and vibrator, the Records and Trace rules windows' sort orders, the Output
@@ -4053,9 +4054,9 @@ func underlays*(state: AppState): lent seq[UnderlayRow] {.inline.} =
   state.underlays
 
 func keptUnderlays*(state: AppState): seq[UnderlayEntry] =
-  ## What a project keeps of the underlays. With a project open, that list: not the
-  ## session's order, and not a row an agent below keep took off the map. With none,
-  ## the user's underlays in the session (an agent's for the session is left out).
+  ## What a project keeps of the underlays. With a project open, that list. A writable
+  ## project's list is the kept rows on the map, in that order; a session-only row is
+  ## not in it. With none, the user's underlays in the session.
   if state.inProject: return state.project.doc.underlays
   for r in state.underlays:
     if not r.sessionOnly: result.add r.kept
@@ -11732,9 +11733,8 @@ proc loadProjectUnderlays(state: var AppState) =
   state.followMap()
 
 proc writeUnderlays(state: var AppState; next: seq[UnderlayEntry]) =
-  ## `next` is what the project keeps, already decided. The session's rows are not
-  ## walked: an agent below keep can reorder or drop a row without that reaching the
-  ## project. A read-only project, and a run with none, writes nothing.
+  ## `next` is what the project keeps, already decided: the kept rows in the order they
+  ## appear. A read-only project, and a run with none, writes nothing.
   if not state.inProject or state.project.readOnly: return
   if next == state.project.doc.underlays: return
   state.project.doc.underlays = next
@@ -11744,8 +11744,7 @@ proc keptPatched(state: AppState; kept: UnderlayEntry; was: string): seq[Underla
   ## The project's list with the entry `was` named replaced by `kept` (what an open of
   ## that file learnt). No row is added or dropped.
   result = state.project.doc.underlays
-  var k = result.find(was)
-  if k < 0: k = result.find(kept.key)
+  let k = result.find(was)
   if k >= 0: result[k] = kept
 
 proc reopenUnderlays(state: var AppState) =
@@ -11753,23 +11752,58 @@ proc reopenUnderlays(state: var AppState) =
   for i in 0 ..< state.underlays.len: state.startUnderlay(i)
 
 proc agentMayChange(a: UnderlayActionKind): bool =
-  ## What an agent may do to a picture the user added: show or hide it, set its opacity.
+  ## What an agent may do to a picture the user added, when no project keeps it: show or
+  ## hide it, set its opacity.
   a in {uaShow, uaOpacity}
+
+func storesKept(fromAgent, agentKeeps, own, sessionOnly, known: bool;
+    kind: UnderlayActionKind): bool =
+  ## Whether this command writes what the project keeps of the row. An agent's fade or
+  ## hide never does. A row the project does not keep is not written.
+  if kind == uaAdd: return not fromAgent or agentKeeps
+  if not known or sessionOnly: return false
+  if not fromAgent: return true
+  if not agentKeeps or kind in {uaShow, uaOpacity}: return false
+  if kind in {uaRemove, uaMoveUp, uaMoveDown, uaFind}: return true
+  own
+
+proc copyKept(row: var UnderlayRow; kind: UnderlayActionKind) =
+  ## Copies onto `kept` only the fields this command stores. Show and opacity are copied
+  ## only when the caller has already decided the command writes them.
+  case kind
+  of uaShow: row.kept.shown = row.entry.shown
+  of uaOpacity: row.kept.opacity = row.entry.opacity
+  of uaSystem, uaClearSystem:
+    row.kept.crs = row.entry.crs
+    row.kept.crsLater = row.entry.crsLater
+  of uaFind:
+    row.kept.path = row.entry.path
+    row.kept.absolute = row.entry.absolute
+    row.kept.identified = row.entry.identified
+    row.kept.size = row.entry.size
+    row.kept.modified = row.entry.modified
+    row.kept.quick = row.entry.quick
+  of uaAdd, uaRemove, uaMoveUp, uaMoveDown: discard
 
 proc underlayCommand(state: var AppState; cmd: Command) =
   ## `ckUnderlay`: the list of underlays changed by `apply` (which says in a sentence why it
-  ## cannot), then the ones that need it opened on a job. A writable project's kept list is
-  ## written with the project, from that list, not from the session's rows. An agent's add at
-  ## keep and above is kept (`byAgent`); below keep, or with no writable project, it is for
-  ## the session (`sessionOnly`), and so is a later find, remove, move or opacity of one the
-  ## project already keeps. An agent's show or opacity stays out of what is kept. An agent
-  ## may not remove, move, find or choose the system of an underlay the user added.
+  ## cannot), then the ones that need it opened on a job. Below keep an agent cannot change
+  ## an underlay the project keeps: the command is refused and nothing changes. An agent's
+  ## add below keep is for the session, and so is a change of that row. At keep an agent's
+  ## fade or hide lasts the session; its add, move, remove and Find are kept. A writable
+  ## project's kept list is those rows, in the order they appear (a session-only row sits in
+  ## the session list and is not in the kept list). An agent may not choose the system of an
+  ## underlay the user added, nor remove, move or find one when no project keeps it.
   let fromAgent = not cmd.origin.keeps
   let writable = state.inProject and not state.project.readOnly
   let agentKeeps = fromAgent and stores(cmd.origin, knKeep, state.agentLevel) and writable
   let key = cmd.underlayFile
   let at = state.underlays.find(key)
-  let own = at >= 0 and (state.underlays[at].sessionOnly or state.underlays[at].entry.byAgent)
+  let sessionOnly = at >= 0 and state.underlays[at].sessionOnly
+  let own = sessionOnly or (at >= 0 and state.underlays[at].entry.byAgent)
+  let keptByProject = state.inProject and at >= 0 and not sessionOnly
+  if fromAgent and keptByProject and cmd.underlayDo != uaAdd and state.refuseBelowKeep(cmd):
+    return
   var a = UnderlayAction(kind: cmd.underlayDo)
   var why = ""
   case cmd.underlayDo
@@ -11809,28 +11843,16 @@ proc underlayCommand(state: var AppState; cmd: Command) =
       a.foundPath = placed.path
       a.foundAbsolute = if placed.absolute.len > 0: placed.absolute else: cmd.underlayFound
   if why.len == 0 and fromAgent and at >= 0 and not own and not cmd.underlayDo.agentMayChange:
-    why = key & " was added by the user: an agent can only show or hide it and set its opacity"
-  let updateKept = why.len == 0 and (if fromAgent:
-    agentKeeps and cmd.underlayDo notin {uaShow, uaOpacity} and
-      (cmd.underlayDo == uaAdd or (own and not state.underlays[at].sessionOnly))
-  else:
-    cmd.underlayDo == uaAdd or at < 0 or not state.underlays[at].sessionOnly)
+    let keptOrder = keptByProject and agentKeeps and
+      cmd.underlayDo in {uaRemove, uaMoveUp, uaMoveDown, uaFind}
+    if not keptOrder:
+      why = key & " was added by the user: an agent can only show or hide it and set its opacity"
+  let writeKept = why.len == 0 and storesKept(fromAgent, agentKeeps, own, sessionOnly,
+    at >= 0, cmd.underlayDo)
   if why.len == 0:
     var list: seq[UnderlayEntry] = @[]
     for r in state.underlays: list.add r.entry
-    # a user's change, and an agent's kept add, is made to what the project keeps as well,
-    # never copied from the session's entries (an agent's show or opacity stays out of it)
-    var keptList: seq[UnderlayEntry] = @[]
-    for r in state.underlays:
-      if not r.sessionOnly: keptList.add r.kept
     why = list.apply(a)
-    if why.len == 0 and updateKept: why = keptList.apply(a)
-    var projectNext: seq[UnderlayEntry] = @[]
-    var commitProject = false
-    if why.len == 0 and updateKept and writable:
-      projectNext = state.project.doc.underlays
-      why = projectNext.apply(a)
-      if why.len == 0: commitProject = true
     if why.len == 0:
       for r in state.underlays: # a picture taken away stops its open
         if r.job != NoJob and list.find(r.entry.key) < 0: discard state.jobs.cancel(r.job)
@@ -11841,10 +11863,11 @@ proc underlayCommand(state: var AppState; cmd: Command) =
         if old >= 0:
           var r = move state.underlays[old]
           r.entry = e
-          if updateKept and not r.sessionOnly:
-            var k = keptList.find(e.key)
-            if k < 0 and cmd.underlayDo == uaFind: k = keptList.find(a.foundAbsolute)
-            if k >= 0: r.kept = keptList[k]
+          let named = case cmd.underlayDo
+            of uaFind: e.key == a.foundAbsolute
+            of uaAdd: false
+            else: e.key == key
+          if writeKept and not r.sessionOnly and named: r.copyKept(cmd.underlayDo)
           rows.add move(r)
         else:
           inc state.underlayNext
@@ -11857,7 +11880,11 @@ proc underlayCommand(state: var AppState; cmd: Command) =
           of uaFind: a.foundAbsolute
           else: key
         state.startUnderlay(state.underlays.find(openKey))
-      if commitProject: state.writeUnderlays(projectNext)
+      if writeKept and writable:
+        var next: seq[UnderlayEntry] = @[]
+        for r in state.underlays:
+          if not r.sessionOnly: next.add r.kept
+        state.writeUnderlays(next)
       state.followMap()
   if why.len > 0: state.ignore(cmd, why)
 
@@ -11884,9 +11911,7 @@ proc takeUnderlay(state: var AppState; m: Msg) =
       else:
         let opened = m.underlayInfo.path
         let keptKey = r.kept.key
-        # a session Find already points the row at another file: that open must not
-        # land on the path the project keeps
-        let keepsThis = not r.sessionOnly and r.entry.key == keptKey
+        let keepsThis = not r.sessionOnly
         var dirty = false
         if opened.len > 0 and opened != r.entry.absolute and
             normalizedPath(opened) != normalizedPath(r.entry.absolute):

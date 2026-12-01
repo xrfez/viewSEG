@@ -71,11 +71,11 @@ const
     ## traces out;
     ## a sensor (`ckSensor`) is kept in the same way and only changes the readout;
     ## `ckOwnPosition` only reads. A receiver gather (`ckReceiverGather`) is made in memory
-    ## from the listed files, read-only, and writes nothing. An underlay (`ckUnderlay`) an
-    ## agent adds at keep and above is written into a writable project and marked as added by
-    ## an agent; below keep, or with no writable project, it is for the session and is not
-    ## written. An agent changes only the show and the opacity of one the user added, and may
-    ## remove, move, find or choose the system of one it added. A file opened
+    ## from the listed files, read-only, and writes nothing. An underlay (`ckUnderlay`): below
+    ## keep an agent cannot change an underlay the project keeps and its own underlays last the
+    ## session; at keep an agent's fade or hide lasts the session, its add, move, remove and
+    ## Find are kept. With no project, an agent changes only the show and the opacity of one
+    ## the user added, and may not choose the system of one the user added. A file opened
     ## again with other options (`ckReopen`) is read as before, read-only, for
     ## the session; a folder for a demultiplexed copy, which would be written
     ## there, is refused. A reference (listed, stored, generated, a reference from a record stored or
