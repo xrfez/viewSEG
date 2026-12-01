@@ -39,7 +39,8 @@
 ## session choice, a choice made below keep replaced the saved one. With a load of
 ## the copy using only the session choice, the copy was refused (headers name no datum).
 ## With the refusal naming a remove that does not exist, the way out did not find
-## "clear the survey (Project > Clear survey)".
+## "clear the survey (Project > Clear survey)". With the refusal taken from the last log
+## line, a later note can replace it.
 
 import std/[math, options, os, sequtils, strutils]
 import parseSEG
@@ -77,8 +78,13 @@ proc layerNamed(st: AppState; name: string): int =
   for i, l in st.survey.layers:
     if l.origin == loSurveyFile and l.name == name: return i
 
-proc lastText(st: AppState): string =
-  if st.log.len == 0: "" else: st.log[st.log.len - 1].text
+proc refusalSince(st: AppState; at: int; source, part: string): string =
+  ## The warning `source` added at or after log index `at` whose text holds
+  ## `part`: the answer of the command issued then, not a later line of another job.
+  for i in at ..< st.log.len:
+    let e = st.log[i]
+    if e.severity == sevWarning and e.source == source and part in e.text:
+      return e.text
 
 proc stationGap(got, want: seq[tuple[line, point, x, y: float]]): string =
   ## "" when `got` is `want`, station for station, bit for bit; else what differs.
@@ -444,11 +450,12 @@ proc main*() =
             missed.add "change after load moved the station"
           if readFile(job / "project.nif") != nif:
             missed.add "change after load wrote project.nif"
+        let logged = st.log.len
         st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: bare, byHand: false))
         if not st.settle(st.jobs.active.len == 0):
           missed.add "clear after load: jobs did not finish: " & st.story
-        elif st.log.len == 0 or "cannot be changed while the survey is loaded" notin
-            st.log[st.log.len - 1].text:
+        elif "cannot be changed while the survey is loaded" notin
+            st.refusalSince(logged, "project", "locked.p1"):
           missed.add "clear after load was not refused: " & st.story
         else:
           var still = CrsDef()
@@ -604,35 +611,36 @@ proc main*() =
           JoinFile(path: bare, kind: jkP1)])
         doAssert st.settle(st.kept(1) and st.layerNamed("wayout.p1") >= 0), st.story
         let id = st.survey.layers[st.layerNamed("wayout.p1")].id
-        st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: bare,
-          code: "EPSG:4326", byHand: true))
-        doAssert st.settle(st.jobs.active.len == 0) and st.lastText == Steps, st.lastText
+        proc asked(st: var AppState; origin: CommandOrigin; code: string): string =
+          ## The refusal this choose-crs added, not a later line of another job.
+          let at = st.log.len
+          st.apply Command(kind: ckChooseCrs, origin: origin, crsChoice: CrsChoice(
+            path: bare, code: code, byHand: true))
+          doAssert st.settle(st.jobs.active.len == 0), st.story
+          result = st.refusalSince(at, "project", "wayout.p1")
+        let sentence = asked(st, coWindow, "EPSG:4326")
+        doAssert sentence == Steps, sentence
         doAssert st.crsChoices.chosenFor(bare, picked) and picked.code == "EPSG:4267",
           "the refused change stored a new choice"
         # An agent at keep can clear a kept survey, so the steps are true for them.
         doAssert st.agentLevel == alKeep
-        st.apply Command(kind: ckChooseCrs, origin: coAgent, crsChoice: CrsChoice(path: bare,
-          code: "EPSG:4326", byHand: true))
-        doAssert st.settle(st.jobs.active.len == 0) and st.lastText == Steps, st.lastText
+        let atKeep = asked(st, coAgent, "EPSG:4326")
+        doAssert atKeep == Steps, atKeep
         # Below keep the door refuses clear of a kept survey: do not name that step.
         st.agentLevel = alChange
-        st.apply Command(kind: ckChooseCrs, origin: coAgent, crsChoice: CrsChoice(path: bare,
-          code: "EPSG:4326", byHand: true))
-        doAssert st.settle(st.jobs.active.len == 0) and st.lastText == NeedsKeep, st.lastText
-        doAssert "clear the survey" notin st.lastText and "Clear survey" notin st.lastText
+        let below = asked(st, coAgent, "EPSG:4326")
+        doAssert below == NeedsKeep, below
+        doAssert "clear the survey" notin below and "Clear survey" notin below
         doAssert st.crsChoices.chosenFor(bare, picked) and picked.code == "EPSG:4267"
         # At look the door still raises a kept survey's clear to keep.
         st.agentLevel = alLook
-        st.apply Command(kind: ckChooseCrs, origin: coAgent, crsChoice: CrsChoice(path: bare,
-          code: "EPSG:4326", byHand: true))
-        doAssert st.settle(st.jobs.active.len == 0) and st.lastText == NeedsKeepLook, st.lastText
+        let atLook = asked(st, coAgent, "EPSG:4326")
+        doAssert atLook == NeedsKeepLook, atLook
         st.agentLevel = alKeep
         st.apply Command(kind: ckUnloadSurvey, layer: id)
         doAssert st.layerNamed("wayout.p1") < 0, "unload left the layer"
-        st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: bare,
-          code: "EPSG:4326", byHand: true))
-        doAssert st.settle(st.jobs.active.len == 0) and st.lastText == Steps,
-          "unload unlocked the choice: " & st.lastText
+        let afterUnload = asked(st, coWindow, "EPSG:4326")
+        doAssert afterUnload == Steps, "unload unlocked the choice: " & afterUnload
         doAssert st.crsChoices.chosenFor(bare, picked) and picked.code == "EPSG:4267",
           "unload unlocked the choice"
         st.apply Command(kind: ckClearSurvey)
@@ -650,14 +658,12 @@ proc main*() =
         doAssert gap.len == 0, gap
         # Loaded, but the project no longer keeps it: an agent below keep can clear.
         st.agentLevel = alChange
-        st.apply Command(kind: ckChooseCrs, origin: coAgent, crsChoice: CrsChoice(path: bare,
-          code: "EPSG:4267", byHand: true))
-        doAssert st.settle(st.jobs.active.len == 0) and st.lastText == Steps, st.lastText
+        let notKept = asked(st, coAgent, "EPSG:4267")
+        doAssert notKept == Steps, notKept
         # Not kept: clear is a change, so look is refused and change is not.
         st.agentLevel = alLook
-        st.apply Command(kind: ckChooseCrs, origin: coAgent, crsChoice: CrsChoice(path: bare,
-          code: "EPSG:4267", byHand: true))
-        doAssert st.settle(st.jobs.active.len == 0) and st.lastText == NeedsChange, st.lastText
+        let lookOnly = asked(st, coAgent, "EPSG:4267")
+        doAssert lookOnly == NeedsChange, lookOnly
         st.shutdown()
 
       doAssert missed.len == 0, "\n" & missed.join("\n")

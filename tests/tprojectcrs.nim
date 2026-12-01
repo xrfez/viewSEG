@@ -56,7 +56,9 @@
 ## read-only project that keeps a file still naming the clear steps, or telling an agent
 ## below keep to raise its level, "a read-only project was told to clear"; with a read-only
 ## project that keeps no survey still naming the read-only sentence for a session-only file,
-## "clear succeeded but the sentence was"; and, from
+## "clear succeeded but the sentence was"; with that answer taken from the last log line, the
+## same check failed when a later "No vendor header maps found" note replaced the lock sentence;
+## and, from
 ## before: with the writer leaving out the files' systems, "a file's system came back"; with
 ## the reader taking a node that has neither code nor wkt, "(crs (name "nothing"))" was not
 ## said; with the identity not compared, "another size" kept the system.
@@ -413,6 +415,14 @@ proc main*() =
 
       proc lastText(st: AppState): string =
         if st.log.len == 0: "" else: st.log[st.log.len - 1].text
+
+      proc refusalSince(st: AppState; at: int; source, part: string): string =
+        ## The warning `source` added at or after log index `at` whose text holds
+        ## `part`: the answer of the command issued then, not a later line of another job.
+        for i in at ..< st.log.len:
+          let e = st.log[i]
+          if e.severity == sevWarning and e.source == source and part in e.text:
+            return e.text
 
       proc newProject(st: var AppState; dir: string) =
         st.apply Command(kind: ckNewProject, projectPath: dir)
@@ -786,10 +796,13 @@ proc main*() =
             st.project.whyReadOnly & ")"
         proc ask(st: var AppState; origin: CommandOrigin; level: AgentLevel; byHand: bool) =
           st.agentLevel = level
+          let at = st.log.len
           st.apply Command(kind: ckChooseCrs, origin: origin, crsChoice: CrsChoice(path: kept,
             code: "EPSG:4326", byHand: byHand))
-          doAssert st.settle(st.jobs.active.len == 0) and st.lastText == refused("rokept.p1"),
-            "a read-only project was told to clear: " & st.lastText
+          doAssert st.settle(st.jobs.active.len == 0)
+          let sentence = st.refusalSince(at, "project", "rokept.p1")
+          doAssert sentence == refused("rokept.p1"),
+            "a read-only project was told to clear: " & sentence
           var picked = CrsDef()
           doAssert not st.crsChoices.chosenFor(kept, picked), "a refused choice was stored"
         ask(st, coWindow, alKeep, true)
@@ -800,12 +813,16 @@ proc main*() =
         ask(st, coWindow, alKeep, false)
         ask(st, coAgent, alChange, false)
         let copyPath = st.project.dir.partOf(st.project.doc.survey[0].copy)
+        let copyFrom = st.log.len
         st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: copyPath,
           code: "EPSG:4326", byHand: true))
-        doAssert st.settle(st.jobs.active.len == 0) and st.lastText == refused("rokept.p1"),
-          st.lastText
+        doAssert st.settle(st.jobs.active.len == 0)
+        let copySaid = st.refusalSince(copyFrom, "project", "rokept.p1")
+        doAssert copySaid == refused("rokept.p1"), copySaid
+        let clearFrom = st.log.len
         st.apply Command(kind: ckClearSurvey)
-        doAssert "open read-only" in st.lastText, st.lastText
+        let clearSaid = st.refusalSince(clearFrom, "commands", "clear survey")
+        doAssert "open read-only" in clearSaid, clearSaid
         doAssert st.project.doc.survey[0].crs.get.def.code == "EPSG:4267"
         st.flushFiles()
         doAssert readFile(documentOf(job)) == before, "a read-only project was written"
@@ -813,22 +830,26 @@ proc main*() =
         let late = fx.dir / "rolate.p1"
         writeFile(late, readFile(file))
         st.agentLevel = alChange
+        let lateFrom = st.log.len
         st.apply Command(kind: ckChooseCrs, origin: coAgent, crsChoice: CrsChoice(path: late,
           code: "EPSG:4326", byHand: true))
         st.project.doc.survey.add SurveyCopy(kind: jkP1, copy: "survey/files/rolate.p1",
           original: ProjectPath(absolute: late))
-        doAssert st.settle(st.jobs.active.len == 0) and st.lastText == refused("rolate.p1"),
-          st.lastText
+        doAssert st.settle(st.jobs.active.len == 0)
+        let lateSaid = st.refusalSince(lateFrom, "project", "rolate.p1")
+        doAssert lateSaid == refused("rolate.p1"), lateSaid
         var picked = CrsDef()
         doAssert not st.crsChoices.chosenFor(late, picked), "the late answer was stored"
         let lateW = fx.dir / "rolatew.p1"
         writeFile(lateW, readFile(file))
+        let lateWFrom = st.log.len
         st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: lateW, code: "EPSG:4326",
           byHand: true))
         st.project.doc.survey.add SurveyCopy(kind: jkP1, copy: "survey/files/rolatew.p1",
           original: ProjectPath(absolute: lateW))
-        doAssert st.settle(st.jobs.active.len == 0) and st.lastText == refused("rolatew.p1"),
-          st.lastText
+        doAssert st.settle(st.jobs.active.len == 0)
+        let lateWSaid = st.refusalSince(lateWFrom, "project", "rolatew.p1")
+        doAssert lateWSaid == refused("rolatew.p1"), lateWSaid
         st.flushFiles()
         doAssert readFile(documentOf(job)) == before, "the late answer wrote the project"
         discard st.shutdown()
@@ -836,9 +857,12 @@ proc main*() =
 
       block sentence_follows_clear:
         # The lock sentence equals the clear steps exactly when clear then succeeds, and
-        # otherwise names the reason clear gave. Seen to fail first: a read-only project that
-        # keeps no survey, with a session-only file, was told the read-only sentence although
-        # clear then succeeded.
+        # otherwise names the reason clear gave. The sentence is the warning this command
+        # added (source project, the file's name), not the last log line: a later note can
+        # land after settle. Seen to fail first: a read-only project that keeps no survey,
+        # with a session-only file, was told the read-only sentence although clear then
+        # succeeded; with the last log line, a later "No vendor header maps found" note
+        # replaced the lock sentence.
         let sample = currentSourcePath().parentDir.parentDir / "samples" / "land" / "land.s"
         let file = fx.dir / "session.s"
         copyFile(sample, file)
@@ -876,22 +900,27 @@ proc main*() =
               result = tag & ": the file did not load: " & st.lastText
           if result.len == 0:
             let path = if kept: st.project.doc.survey[0].original.absolute else: file
+            let name = path.extractFilename
             st.agentLevel = level
+            let at = st.log.len
             st.apply Command(kind: ckChooseCrs, origin: origin, crsChoice: CrsChoice(
               path: path, code: "EPSG:4326", byHand: true))
             if not st.settle(st.jobs.active.len == 0):
               result = tag & ": the choice did not finish: " & st.lastText
             else:
-              let sentence = st.lastText
+              let sentence = st.refusalSince(at, "project", name)
               let had = st.surveyInEffect
+              let clearFrom = st.log.len
               st.apply Command(kind: ckClearSurvey, origin: origin)
               let cleared = had and not st.surveyInEffect
-              let steps = stepsFor(path.extractFilename)
-              if cleared:
+              let steps = stepsFor(name)
+              if sentence.len == 0:
+                result = tag & ": the choice logged no refusal"
+              elif cleared:
                 if sentence != steps:
                   result = tag & ": clear succeeded but the sentence was: " & sentence
               else:
-                let told = st.lastText
+                let told = st.refusalSince(clearFrom, "commands", $ckClearSurvey)
                 let prefix = "Ignored \"" & $ckClearSurvey & "\": "
                 if not told.startsWith(prefix) or told.len < prefix.len + 1 or
                     told[^1] != '.':
