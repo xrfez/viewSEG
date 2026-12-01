@@ -1,33 +1,33 @@
 ## Asks before an agent writes, through `runCommand`.
 ##
 ## At write an ungranted write is parked and answered at once, not applied.
-## Allow once applies it on a later `takeAsks` and does not grant. Allow for
-## the run grants that kind and folder up to the size allowed; a larger or
-## unknown figure asks again. Below write the level sentence refuses and no
-## ask is opened. Over a known free figure the short-drive sentence refuses
-## and no ask is opened. An unanswered ask is refused after ten minutes and
-## the same sentence is replayed. A level change, a project change or a folder
-## change drops what was waiting and does not apply it. `busy` names an open
-## ask, so `wait` is not idle. Quit drops the book.
+## The ask names the kind and the folder. Allow once applies it on a later
+## `takeAsks` and does not grant. Allow for this run grants that kind and
+## folder until the project changes or the program closes; a level change does
+## not drop the grant. Below write the level sentence refuses and no ask is
+## opened. Refuse tells the agent and is not remembered. The same command sent
+## again while its ask is open is that ask. Two different commands are two
+## asks. At most 16 wait. An unanswered ask is refused after ten minutes and
+## is not remembered. A project change refuses what was waiting and drops the
+## grants. A level change does not. `busy` names an open ask. Quit drops the
+## book. With no project a copy of a reference is asked; with a project it is
+## keep and is not asked.
 ##
-## Seen to fail: with `considerWrite` returning a refusal instead of parking,
-## the answer was not the asked JSON. With `offersRun` always true, an unknown
-## ask offered a run grant. With `sameOpen` never matching, a retry while open
-## got a new id. With the size job not armed, the short-drive give returned
-## asked instead of an empty hold. With the parked file size not compared, a
-## changed source was applied and the file-changed sentence was absent. With
-## `sameOpen` matching the folder, a.txt and b.txt shared one ask and only the
-## first was written. With the folder stamp including mtime, a touched folder
-## was refused. With `namedFile` empty for a demux reopen, a changed source
-## was applied. With free space not read again at apply, a short drive still
-## wrote. With `sameOpen` matching `writeDest`, two generates shared one ask
-## and only the first was stored; two copies of different references, with no
-## project, shared one ask. With a project open those copies were asked; they
-## are keep and both are copied with no ask. With `sameOpen` never matching, the
-## same generate sent twice while open got a new id.
+## Seen to fail: with `considerWrite` refusing every write, the answer was not
+## the asked JSON. With `sameOpen` never matching, a retry while open got a
+## new id. With an empty folder not covering a grant, the second generate was
+## asked. With expiry skipped, the ten-minute ask was still open. With the cap
+## at 100, the 17th ask was not the cap sentence. With grants kept across a
+## project change, the same export was applied. With a level drop clearing
+## parks, the waiting ask was gone. With `sameCommand` matching kind only, a
+## later export was the open ask of another file. With a refusal not said, the
+## log had no "The user refused". With a project change applying the parked
+## write, the project-changed sentence was absent. With the level door skipped,
+## a keep-level export was asked. With no-project writes not raised, a generate
+## was applied instead of asked.
 
 import std/[json, monotimes, os, sequtils, strutils, times]
-import viewSEG/core/[agentask, agentlevel, references, state, writeest]
+import viewSEG/core/[agentask, agentlevel, references, state]
 import viewSEG/remote/tools
 import utils/waiting
 
@@ -58,32 +58,17 @@ proc said(st: AppState; part: string): bool =
 proc clearDest(path: string) =
   if fileExists(path): removeFile(path)
 
-proc parkSized(st: var AppState; fe: Frontend; command: JsonNode): string =
-  ## Holds for the size job, then asks. The folder must exist so it is stamped.
-  var applied = false
-  let raw = st.runCommand(fe, $command, applied)
-  doAssert raw.len == 0, raw
-  doAssert not applied
-  doAssert st.settle(st.jobs.active.len == 0), "the size job did not finish"
-  st.takeMeasures()
-  let (asked, text) = st.give(fe, command)
-  doAssert not asked, text
-  askId(text)
-
-proc allowAndSettle(st: var AppState; id: string) =
-  doAssert st.answer(id, aaOnce) == ""
-  st.takeAsks()
-  doAssert st.settle(st.jobs.active.len == 0), "the verify job did not finish"
-  st.takeAsks()
+proc exportTo(path: string): JsonNode =
+  %*{"kind": "export messages", "docPath": path}
 
 proc main*() =
   let fe = Frontend()
   let scratch = currentSourcePath().parentDir.parentDir / ".scratch" / "tagentask-files"
   let dest = scratch / "messages.txt"
-  let exportCmd = %*{"kind": "export messages", "docPath": dest}
+  let exportCmd = exportTo(dest)
   clearDest(dest)
 
-  block parksAndAnswersAtOnce:
+  block parksAndSaysWhatAndWhere:
     var st = appIn(scratch / "park")
     st.agentLevel = alWrite
     let (applied, text) = st.give(fe, exportCmd)
@@ -92,11 +77,17 @@ proc main*() =
     doAssert id == "1", id
     doAssert not fileExists(dest), "a parked export wrote the file"
     doAssert st.openAsks.len == 1 and st.openAsks[0].id == id
-    doAssert st.openAsks[0].kind == "export messages"
+    doAssert st.openAsks[0].kind == "export messages", st.openAsks[0].kind
+    doAssert st.openAsks[0].folder == dest.parentDir, st.openAsks[0].folder
+    doAssert "export messages" in st.openAsks[0].words and dest.parentDir in st.openAsks[0].words,
+      st.openAsks[0].words
     doAssert st.busy(fe).anyIt("ask " & id in it), $st.busy(fe)
     let part = st.stateReport(fe, """{"parts":["agent"]}""")
     let asks = parseJson(textOf(part))["agent"]["asks"]
     doAssert asks.len == 1 and asks[0]["id"].getStr == id, $asks
+    doAssert asks[0]["kind"].getStr == "export messages", $asks
+    doAssert asks[0]["folder"].getStr == dest.parentDir, $asks
+    doAssert not asks[0].hasKey("estimate") and not asks[0].hasKey("runOffered"), $asks
     doAssert "no ask" in st.answer("999", aaOnce)
     doAssert st.answer(id, aaOnce) == ""
     doAssert "already answered" in st.answer(id, aaOnce)
@@ -114,44 +105,82 @@ proc main*() =
     doAssert st.askBook == 0
     doAssert st.openAsks.len == 0
 
-  block runCoversTheSizeAllowed:
+  block runGrantRemembersKindAndFolder:
     clearDest(dest)
-    var st = appIn(scratch / "grant")
+    let home = scratch / "grant"
+    createDir(home)
+    let here = home / "messages.txt"
+    let also = home / "other.txt"
+    let elsewhere = home / "side" / "messages.txt"
+    createDir(elsewhere.parentDir)
+    clearDest(here)
+    clearDest(also)
+    clearDest(elsewhere)
+    var st = appIn(home)
     st.agentLevel = alWrite
-    var bytes = 1000'i64
-    let folder = scratch / "grant"
-    st.setAskEstimate(proc (cmd: Command): WriteEstimate =
-      WriteEstimate(bytes: bytes, figure: fgExact, folder: folder, files: 1))
-    let id = askId(st.give(fe, exportCmd).text)
+    let id = askId(st.give(fe, exportTo(here)).text)
+    doAssert st.openAsks[0].folder == home, st.openAsks[0].folder
     doAssert st.answer(id, aaRun) == ""
     st.takeAsks()
     st.flushFiles()
-    doAssert fileExists(dest)
-    doAssert st.said("allowed this for the run")
-    removeFile(dest)
-    let (applied, text) = st.give(fe, exportCmd)
+    doAssert fileExists(here)
+    doAssert st.said("for the run")
+    removeFile(here)
+    let (applied, text) = st.give(fe, exportTo(here))
     doAssert applied, text
     doAssert "status" notin text
     st.flushFiles()
-    doAssert fileExists(dest), "a covering grant did not write"
-    bytes = 5000
-    let (bigger, biggerText) = st.give(fe, exportCmd)
-    doAssert not bigger, biggerText
-    doAssert askId(biggerText).len > 0
-    bytes = -1
-    st.setAskEstimate(proc (cmd: Command): WriteEstimate =
-      WriteEstimate(bytes: -1, figure: fgUnknown, folder: folder, files: 1))
-    let (unknown, unknownText) = st.give(fe, exportCmd)
-    doAssert not unknown, unknownText
-    doAssert askId(unknownText).len > 0
+    doAssert fileExists(here), "a covering grant did not write"
+    clearDest(also)
+    let (sameFolder, sameText) = st.give(fe, exportTo(also))
+    doAssert sameFolder, sameText
+    st.flushFiles()
+    doAssert fileExists(also), "the same kind into the same folder was asked again"
+    let (otherFolder, otherText) = st.give(fe, exportTo(elsewhere))
+    doAssert not otherFolder, otherText
+    doAssert askId(otherText).len > 0, otherText
+    doAssert not fileExists(elsewhere)
     st.agentLevel = alKeep
     st.takeAsks()
     st.agentLevel = alWrite
-    bytes = 1000
-    st.setAskEstimate(proc (cmd: Command): WriteEstimate =
-      WriteEstimate(bytes: bytes, figure: fgExact, folder: folder, files: 1))
-    let (after, afterText) = st.give(fe, exportCmd)
-    doAssert not after and askId(afterText).len > 0, afterText
+    clearDest(here)
+    let (afterLevel, afterText) = st.give(fe, exportTo(here))
+    doAssert afterLevel, afterText
+    st.flushFiles()
+    doAssert fileExists(here), "a level change dropped the grant"
+    let job = scratch / "grant-proj"
+    if dirExists(job): removeDir(job)
+    st.apply Command(kind: ckNewProject, projectPath: job)
+    doAssert st.settle(st.inProject), st.log[st.log.len - 1].text
+    st.takeAsks()
+    clearDest(here)
+    let (afterProject, projectText) = st.give(fe, exportTo(here))
+    doAssert not afterProject and askId(projectText).len > 0, projectText
+    doAssert not fileExists(here), "a project change kept the grant"
+    st.shutdown()
+
+  block emptyFolderIsAGrant:
+    var st = appIn(scratch / "emptygrant")
+    doAssert st.settle(st.referencesLoaded), "the archive was not read"
+    st.agentLevel = alWrite
+    let one = %*{"kind": "generate reference", "refGenerate": {
+      "name": "grant-one", "law": "linear", "f1Hz": 8.0, "f2Hz": 40.0,
+      "durationMs": 200.0, "dtMs": 2.0, "amplitude": 1.0}}
+    let two = %*{"kind": "generate reference", "refGenerate": {
+      "name": "grant-two", "law": "linear", "f1Hz": 10.0, "f2Hz": 60.0,
+      "durationMs": 200.0, "dtMs": 2.0, "amplitude": 1.0}}
+    let id = askId(st.give(fe, one).text)
+    doAssert st.openAsks[0].folder.len == 0, st.openAsks[0].folder
+    doAssert ", into " notin st.openAsks[0].words, st.openAsks[0].words
+    doAssert st.answer(id, aaRun) == ""
+    st.takeAsks()
+    doAssert st.settle(st.references.entries.anyIt(it.name == "grant-one")),
+      st.log[st.log.len - 1].text
+    let (covered, coveredText) = st.give(fe, two)
+    doAssert covered, coveredText
+    doAssert st.openAsks.len == 0, "an empty-folder grant did not cover the same kind"
+    doAssert st.settle(st.references.entries.anyIt(it.name == "grant-two")),
+      st.log[st.log.len - 1].text
     st.shutdown()
 
   block belowWriteDoesNotAsk:
@@ -165,21 +194,26 @@ proc main*() =
     doAssert not fileExists(dest)
     st.shutdown()
 
-  block overSpaceDoesNotAsk:
+  block refuseIsNotRemembered:
     clearDest(dest)
-    var st = appIn(scratch / "full")
+    var st = appIn(scratch / "refuse")
     st.agentLevel = alWrite
-    st.setAskEstimate(proc (cmd: Command): WriteEstimate =
-      WriteEstimate(bytes: 10_000, figure: fgExact, folder: scratch, files: 1))
-    st.setAskFree(proc (folder: string): int64 = 100)
     let (applied, text) = st.give(fe, exportCmd)
     doAssert not applied, text
-    doAssert "Not done" in text, text
+    let id = askId(text)
+    doAssert st.answer(id, aaRefuse) == ""
+    st.takeAsks()
+    doAssert not fileExists(dest), "a refused export wrote the file"
+    doAssert st.said("The user refused")
     doAssert st.openAsks.len == 0
-    doAssert not fileExists(dest)
+    let (again, againText) = st.give(fe, exportCmd)
+    doAssert not again, againText
+    doAssert askId(againText) != id, againText
+    doAssert "The user refused" notin againText, againText
+    doAssert st.openAsks.len == 1
     st.shutdown()
 
-  block timeoutReplays:
+  block tenMinutesIsNotRemembered:
     clearDest(dest)
     var st = appIn(scratch / "time")
     st.agentLevel = alWrite
@@ -194,60 +228,40 @@ proc main*() =
     doAssert st.said("The user refused")
     let (again, againText) = st.give(fe, exportCmd)
     doAssert not again, againText
-    doAssert "The user refused" in againText and "no answer in ten minutes" in againText, againText
-    doAssert st.openAsks.len == 0
-    let (third, thirdText) = st.give(fe, exportCmd)
-    doAssert thirdText == againText, thirdText
-    doAssert not third
+    doAssert askId(againText).len > 0, againText
+    doAssert "The user refused" notin againText, againText
+    doAssert st.openAsks.len == 1
     st.shutdown()
 
-  block refusedDoesNotApply:
-    clearDest(dest)
-    var st = appIn(scratch / "refuse")
-    st.agentLevel = alWrite
-    var t = getMonoTime()
-    st.setAskClock(proc (): MonoTime = t)
-    let (applied, text) = st.give(fe, exportCmd)
-    doAssert not applied, text
-    let id = askId(text)
-    doAssert st.answer(id, aaRefuse) == ""
-    st.takeAsks()
-    doAssert not fileExists(dest), "a refused export wrote the file"
-    doAssert st.said("The user refused")
-    doAssert st.openAsks.len == 0
-    let (again, againText) = st.give(fe, exportCmd)
-    doAssert not again, againText
-    doAssert "The user refused" in againText, againText
-    doAssert st.openAsks.len == 0
-    st.shutdown()
-
-  block staleProjectAndFolder:
+  block projectChangeRefusesWaiting:
     clearDest(dest)
     var st = appIn(scratch / "stale")
     st.agentLevel = alWrite
-    let folder = scratch / "stale"
+    let id = askId(st.give(fe, exportCmd).text)
+    doAssert st.answer(id, aaOnce) == ""
     let other = scratch / "other"
     if dirExists(other): removeDir(other)
-    st.setAskEstimate(proc (cmd: Command): WriteEstimate =
-      WriteEstimate(bytes: -1, figure: fgUnknown, folder: folder, files: 1))
-    discard askId(st.give(fe, exportCmd).text)
     st.apply Command(kind: ckNewProject, projectPath: other)
     doAssert st.settle(st.inProject), st.log[st.log.len - 1].text
     st.takeAsks()
     doAssert st.said("the project changed while this was waiting")
     doAssert st.openAsks.len == 0
     doAssert not fileExists(dest)
-    discard askId(st.give(fe, exportCmd).text)
-    st.noteFolder(folder, "changed")
-    st.takeAsks()
-    doAssert st.said("the folder changed while this was waiting")
-    doAssert st.openAsks.len == 0
-    doAssert not fileExists(dest)
+    st.shutdown()
+
+  block levelChangeLeavesTheAsk:
+    clearDest(dest)
+    var st = appIn(scratch / "level")
+    st.agentLevel = alWrite
     discard askId(st.give(fe, exportCmd).text)
     st.agentLevel = alChange
     st.takeAsks()
-    doAssert st.said("the level changed while this was waiting")
-    doAssert st.openAsks.len == 0
+    doAssert st.openAsks.len == 1, "a level change refused a waiting ask"
+    doAssert not st.said("the level changed")
+    doAssert st.answer(st.openAsks[0].id, aaOnce) == ""
+    st.takeAsks()
+    st.flushFiles()
+    doAssert fileExists(dest), "an allow after a level drop did not write"
     st.shutdown()
 
   block retryWhileOpenIsTheSameAsk:
@@ -261,127 +275,19 @@ proc main*() =
     doAssert st.openAsks.len == 1
     st.shutdown()
 
-  block unknownRunStoresNoGrant:
-    clearDest(dest)
-    var st = appIn(scratch / "unknown-run")
-    st.agentLevel = alWrite
-    let folder = scratch / "unknown-run"
-    st.setAskEstimate(proc (cmd: Command): WriteEstimate =
-      WriteEstimate(bytes: -1, figure: fgUnknown, folder: folder, files: 1))
-    let id = askId(st.give(fe, exportCmd).text)
-    doAssert not st.openAsks[0].runOffered
-    doAssert "not on offer" in st.openAsks[0].words
-    let part = st.stateReport(fe, """{"parts":["agent"]}""")
-    doAssert parseJson(textOf(part))["agent"]["asks"][0]["runOffered"].getBool == false
-    doAssert st.answer(id, aaRun) == ""
-    st.takeAsks()
-    st.flushFiles()
-    doAssert fileExists(dest), "allowing an unknown size once did not write"
-    doAssert st.said("allowed this once")
-    removeFile(dest)
-    let (again, againText) = st.give(fe, exportCmd)
-    doAssert not again, againText
-    doAssert askId(againText).len > 0, againText
-    doAssert not fileExists(dest), "an unknown run grant covered a later write"
-    st.shutdown()
-
   block openAskCap:
     var st = appIn(scratch / "cap")
     st.agentLevel = alWrite
     for i in 1 .. 16:
       let dir = scratch / "cap" / $i
-      let (applied, text) = st.give(fe, %*{"kind": "export messages", "docPath": dir / "m.txt"})
+      let (applied, text) = st.give(fe, exportTo(dir / "m.txt"))
       doAssert not applied and askId(text).len > 0, text
     doAssert st.openAsks.len == 16
-    let (full, fullText) = st.give(fe, %*{"kind": "export messages",
-      "docPath": scratch / "cap" / "more" / "m.txt"})
+    let (full, fullText) = st.give(fe, exportTo(scratch / "cap" / "more" / "m.txt"))
     doAssert not full, fullText
-    doAssert "Too many asks" in fullText, fullText
+    doAssert "Too many asks are open (16). Answer one, or wait until one is refused." in
+      fullText, fullText
     doAssert st.openAsks.len == 16
-    st.shutdown()
-
-  block refusalDropsAfterTenMinutes:
-    clearDest(dest)
-    var st = appIn(scratch / "drop")
-    st.agentLevel = alWrite
-    var t = getMonoTime()
-    st.setAskClock(proc (): MonoTime = t)
-    discard askId(st.give(fe, exportCmd).text)
-    t = t + initDuration(minutes = 10)
-    st.takeAsks()
-    doAssert st.openAsks.len == 0
-    t = t + initDuration(minutes = 10)
-    let (again, againText) = st.give(fe, exportCmd)
-    doAssert not again, againText
-    doAssert askId(againText).len > 0, againText
-    doAssert "The user refused" notin againText, againText
-    st.shutdown()
-
-  block shortDriveUsesTheJob:
-    var st = appIn(scratch / "drive")
-    st.agentLevel = alWrite
-    let sample = currentSourcePath().parentDir.parentDir / "samples" / "land" / "shotlog.csv"
-    setDriveFree(proc (folder: string): int64 {.nimcall, gcsafe, raises: [].} = 100)
-    try:
-      var applied = false
-      let raw = st.runCommand(fe, $(%*{"kind": "import shot log", "logPath": sample}), applied)
-      doAssert raw.len == 0, raw
-      doAssert not applied
-      doAssert st.writePending
-      doAssert st.settle(st.jobs.active.len == 0), "the size job did not finish"
-      st.takeMeasures()
-      let (again, text) = st.give(fe, %*{"kind": "import shot log", "logPath": sample})
-      doAssert not again, text
-      doAssert "Not done" in text, text
-      doAssert st.openAsks.len == 0
-    finally:
-      setDriveFree(nil)
-    st.shutdown()
-
-  block emptyFolderStoresNoGrant:
-    clearDest(dest)
-    var st = appIn(scratch / "nofolder")
-    st.agentLevel = alWrite
-    st.setAskEstimate(proc (cmd: Command): WriteEstimate =
-      WriteEstimate(bytes: 100, figure: fgExact, folder: "", files: 1))
-    let id = askId(st.give(fe, exportCmd).text)
-    doAssert not st.openAsks[0].runOffered
-    doAssert st.answer(id, aaRun) == ""
-    st.takeAsks()
-    st.flushFiles()
-    doAssert fileExists(dest)
-    removeFile(dest)
-    let (again, againText) = st.give(fe, exportCmd)
-    doAssert not again and askId(againText).len > 0, againText
-    doAssert not fileExists(dest)
-    st.shutdown()
-
-  block changedSourceIsRefused:
-    var st = appIn(scratch / "changed")
-    st.agentLevel = alWrite
-    let sample = scratch / "changed" / "shotlog.csv"
-    copyFile(currentSourcePath().parentDir.parentDir / "samples" / "land" / "shotlog.csv", sample)
-    setDriveFree(proc (folder: string): int64 {.nimcall, gcsafe, raises: [].} = 1_000_000_000)
-    try:
-      var applied = false
-      let raw = st.runCommand(fe, $(%*{"kind": "import shot log", "logPath": sample}), applied)
-      doAssert raw.len == 0, raw
-      doAssert st.settle(st.jobs.active.len == 0)
-      st.takeMeasures()
-      let (asked, askedText) = st.give(fe, %*{"kind": "import shot log", "logPath": sample})
-      doAssert not asked, askedText
-      let id = askId(askedText)
-      let f = open(sample, fmAppend)
-      f.write("x")
-      f.close()
-      doAssert st.answer(id, aaOnce) == ""
-      st.takeAsks()
-      doAssert st.settle(st.jobs.active.len == 0)
-      st.takeAsks()
-      doAssert st.said("the file changed while this was waiting")
-      doAssert st.shotLogCount == 0
-    finally:
-      setDriveFree(nil)
     st.shutdown()
 
   block twoFilesAreTwoAsks:
@@ -393,8 +299,8 @@ proc main*() =
     clearDest(b)
     var st = appIn(scratch / "two-cfg")
     st.agentLevel = alWrite
-    let idA = askId(st.give(fe, %*{"kind": "export messages", "docPath": a}).text)
-    let (applied, text) = st.give(fe, %*{"kind": "export messages", "docPath": b})
+    let idA = askId(st.give(fe, exportTo(a)).text)
+    let (applied, text) = st.give(fe, exportTo(b))
     doAssert not applied, text
     let idB = askId(text)
     doAssert idA != idB, "two files in one folder shared ask " & idA
@@ -407,89 +313,13 @@ proc main*() =
     doAssert fileExists(b), "b.txt was not written"
     clearDest(a)
     clearDest(b)
-    let idR = askId(st.give(fe, %*{"kind": "export messages", "docPath": a}).text)
+    let idR = askId(st.give(fe, exportTo(a)).text)
     doAssert st.answer(idR, aaRefuse) == ""
     st.takeAsks()
-    let (other, otherText) = st.give(fe, %*{"kind": "export messages", "docPath": b})
+    let (other, otherText) = st.give(fe, exportTo(b))
     doAssert not other, otherText
     doAssert askId(otherText).len > 0, otherText
     doAssert "The user refused" notin otherText, otherText
-    st.shutdown()
-
-  block touchedFolderStillWrites:
-    let folder = scratch / "touch"
-    createDir(folder)
-    let dest = folder / "a.txt"
-    clearDest(dest)
-    var st = appIn(scratch / "touch-cfg")
-    st.agentLevel = alWrite
-    let cmd = %*{"kind": "export messages", "docPath": dest}
-    setDriveFree(proc (folder: string): int64 {.nimcall, gcsafe, raises: [].} =
-      1_000_000_000)
-    try:
-      let id = st.parkSized(fe, cmd)
-      let was = getLastModificationTime(folder)
-      setLastModificationTime(folder, was - initDuration(seconds = 2))
-      doAssert getLastModificationTime(folder) != was
-      st.allowAndSettle(id)
-      st.flushFiles()
-      doAssert not st.said("the folder changed while this was waiting")
-      doAssert fileExists(dest), "a touched folder was not written"
-    finally:
-      setDriveFree(nil)
-    st.shutdown()
-
-  block replacedFolderIsRefused:
-    let folder = scratch / "replaced"
-    createDir(folder)
-    let dest = folder / "a.txt"
-    clearDest(dest)
-    var st = appIn(scratch / "replaced-cfg")
-    st.agentLevel = alWrite
-    let cmd = %*{"kind": "export messages", "docPath": dest}
-    setDriveFree(proc (folder: string): int64 {.nimcall, gcsafe, raises: [].} =
-      1_000_000_000)
-    try:
-      let id = st.parkSized(fe, cmd)
-      let aside = scratch / "replaced-aside"
-      if dirExists(aside): removeDir(aside)
-      moveDir(folder, aside)
-      createDir(folder)
-      st.allowAndSettle(id)
-      st.flushFiles()
-      doAssert st.said("the folder changed while this was waiting")
-      doAssert not fileExists(dest), "a replaced folder was written"
-    finally:
-      setDriveFree(nil)
-    st.shutdown()
-
-  block demuxSourceChangeIsRefused:
-    let home = scratch / "demux"
-    createDir(home)
-    let src = home / "shot.sgd"
-    writeFile(src, "not-segd")
-    let copy = home / "out"
-    if dirExists(copy): removeDir(copy)
-    createDir(copy)
-    var st = appIn(scratch / "demux-cfg")
-    st.agentLevel = alWrite
-    let cmd = %*{"kind": "reopen", "reopenPath": src, "openChoice": {"demuxDir": copy}}
-    setDriveFree(proc (folder: string): int64 {.nimcall, gcsafe, raises: [].} =
-      1_000_000_000)
-    try:
-      let id = st.parkSized(fe, cmd)
-      let f = open(src, fmAppend)
-      f.write("x")
-      f.close()
-      st.allowAndSettle(id)
-      doAssert st.said("the file changed while this was waiting")
-      var wrote = false
-      for _, path in walkDir(copy):
-        wrote = true
-        doAssert false, "a changed source wrote " & path
-      doAssert not wrote
-    finally:
-      setDriveFree(nil)
     st.shutdown()
 
   block twoGeneratesAreTwoAsks:
@@ -539,7 +369,6 @@ proc main*() =
     st.agentLevel = alWrite
     let c1 = %*{"kind": "copy reference", "refId": idA}
     let c2 = %*{"kind": "copy reference", "refId": idB}
-    # no project: still asked, and two different copies are two asks
     let ask1 = askId(st.give(fe, c1).text)
     let (same, sameText) = st.give(fe, c1)
     doAssert not same, sameText
@@ -550,10 +379,12 @@ proc main*() =
     doAssert ask1 != ask2, "two copies shared ask " & ask1
     doAssert st.answer(ask1, aaRefuse) == ""
     doAssert st.answer(ask2, aaRefuse) == ""
+    st.takeAsks()
     let job = scratch / "copyask-proj"
     if dirExists(job): removeDir(job)
     st.apply Command(kind: ckNewProject, projectPath: job)
     doAssert st.settle(st.inProject), st.log[st.log.len - 1].text
+    st.takeAsks()
     st.agentLevel = alKeep
     let (one, oneText) = st.give(fe, c1)
     doAssert one and parseJson(oneText).hasKey("command"), oneText
@@ -565,24 +396,6 @@ proc main*() =
     doAssert st.openAsks.len == 0
     doAssert st.settle(st.references.entries.anyIt(it.name == "beta")),
       st.log[st.log.len - 1].text
-    st.shutdown()
-
-  block freeSpaceRecheckedAtApply:
-    var st = appIn(scratch / "freecheck")
-    st.agentLevel = alWrite
-    let sample = scratch / "freecheck" / "shotlog.csv"
-    copyFile(currentSourcePath().parentDir.parentDir / "samples" / "land" / "shotlog.csv",
-      sample)
-    setDriveFree(proc (folder: string): int64 {.nimcall, gcsafe, raises: [].} =
-      1_000_000_000)
-    try:
-      let id = st.parkSized(fe, %*{"kind": "import shot log", "logPath": sample})
-      setDriveFree(proc (folder: string): int64 {.nimcall, gcsafe, raises: [].} = 1)
-      st.allowAndSettle(id)
-      doAssert st.said("Not done"), "a short drive at apply was not refused"
-      doAssert st.shotLogCount == 0
-    finally:
-      setDriveFree(nil)
     st.shutdown()
 
 when isMainModule:

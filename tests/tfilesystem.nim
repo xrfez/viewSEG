@@ -54,8 +54,6 @@ const
     ("ui/imgui/fonts.nim", "fileExists readFile", "the bundled fonts, at start"),
     ("platform/paths.nim", "dirExists fileExists writeFile removeFile createDir",
       "the program's own folders, probed at start"),
-    ("platform/diskspace.nim", "dirExists",
-      "free space of the drive a folder is on; a missing folder is walked to its parent"),
     ("platform/winres.nim", "writeFile", "at compile time"),
     ("core/versions.nim", "fileExists", "the libraries' nimble files, at compile time"),
     ("platform/trayhost.nim", "getFileInfo",

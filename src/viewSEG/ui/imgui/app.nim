@@ -43,10 +43,10 @@ import sdl3_nim
 import imguin/[cimgui, impl_sdl3, impl_opengl]
 import imguin/glad/gl
 import ../../core/[agentask, filesystem, geometry, leapfile, ofile, pickstrip, readout, screens,
-  state, watchdog, writeest]
+  state, watchdog]
 from ../../core/vibfolderqc import FolderRow
 from ../../core/editmarks import shiftWords
-import ../../platform/[diskspace, paths, trayguard, trayhost]
+import ../../platform/[paths, trayguard, trayhost]
 import ../../remote/control
 import curveplot as curveplotui
 import ../../view/[breakbars, breakpaint, editwait, jobstatus, missingwords, outputwords, plotink,
@@ -769,15 +769,10 @@ proc agentControl*(frame: FrameInfo): lent AgentControl =
   ## Agent control as this frame left it: `running`, `clients`, `path`.
   frame.ui.agent
 
-proc askWrite*(frame: FrameInfo; cmd: Command; sized = true): bool =
+proc askWrite*(frame: FrameInfo; cmd: Command): bool =
   ## An agent's write at level write, as the door treats it: parked and asked when no grant
-  ## covers it (for tests). True when it was asked. The write is about 4 KB into its file's
-  ## folder; with `sized` false its size is not known, so no run grant is on offer.
+  ## covers it (for tests). True when it was asked.
   frame.ui.core.agentLevel = alWrite
-  let (folder, bytes) = (cmd.docPath.parentDir, if sized: 4096'i64 else: -1'i64)
-  frame.ui.core.setAskEstimate(proc (c: Command): WriteEstimate =
-    WriteEstimate(bytes: bytes, folder: folder, files: 1,
-      figure: if bytes < 0: fgUnknown else: fgAbout))
   frame.ui.core.considerWrite(cmd).door == wdAsked
 
 proc toggleAgent(ui: var Ui) =
@@ -2351,10 +2346,6 @@ proc run*(opts = RunOptions()): int =
   ## Opens the main window and runs the event loop until the window closes, the
   ## user quits, or `opts.maxFrames` frames are drawn. Returns the process exit
   ## code: 1 when a `StartupStep` fails, after reporting it (`onFailure`).
-  ## Free space of a write is read on the job, from the number this sets; the
-  ## UI thread does not ask the drive.
-  setDriveFree(proc (folder: string): int64 {.nimcall, gcsafe, raises: [].} =
-    freeSpace(folder))
   template tried(step: StartupStep; call: untyped): bool =
     step notin opts.simulate and call
   when defined(linux):

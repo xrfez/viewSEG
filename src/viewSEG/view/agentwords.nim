@@ -49,23 +49,13 @@ const
   AskOnceLabel* = "Allow once"
   AskRunLabel* = "Allow for this run"
   AskRefuseLabel* = "Refuse"
-  AskRunTip* = "Allow this kind of write, into this folder, up to this size, until the " &
-    "level or the project changes or the program closes. A larger write asks again."
+  AskRunTip* = "Allow this kind of write, into this folder, until the project changes " &
+    "or the program closes."
     ## the tooltip of "Allow for this run"
 
-func askSentence*(kind, folder, estimate: string): string =
+func askSentence*(kind, folder: string): string =
   ## What an agent wants to write, as the Messages window's banner says it:
-  ## the kind, about how big, and into which folder.
+  ## the kind, and into which folder when the command names one.
   result = "An agent wants to write: \"" & kind & "\""
-  if estimate.len > 0 and estimate != "unknown": result.add ", " & estimate
-  else: result.add ", of a size not known yet"
   if folder.len > 0: result.add ", into " & folder
   result.add "."
-
-func askNoRunReason*(folder, estimate: string): string =
-  ## Why "Allow for this run" is not on offer, when the ask says: the folder or the size is not
-  ## known. "" when the ask does not say.
-  if folder.len == 0: "No folder is known for this write, so it can only be allowed once."
-  elif estimate.len == 0 or estimate == "unknown":
-    "Its size is not known yet, so it can only be allowed once."
-  else: ""

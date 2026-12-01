@@ -19,7 +19,7 @@
 ## line, or shows its trace.
 ##
 ## While an agent's write waits for an answer (`core/agentask`), one banner over the strip
-## says what it wants to write, about how big and into which folder, with **Allow once**,
+## says what it wants to write and into which folder, with **Allow once**,
 ## **Allow for this run** and **Refuse**; with several waiting it shows the oldest, "1 of N".
 ## It is not modal. The window only reports the click (`LogOutput.askId`, `askChoice`); the
 ## caller answers through the core.
@@ -209,7 +209,7 @@ proc banner(ask: OpenAsk; total: int; t: Theme; marks: var Marks; res: var LogOu
   igPopStyleColor(1)
   igSameLine(0, -1)
   igPushTextWrapPos(0)
-  igTextUnformatted(askSentence(ask.kind, ask.folder, ask.estimate).cstring, nil)
+  igTextUnformatted(askSentence(ask.kind, ask.folder).cstring, nil)
   igPopTextWrapPos()
   marks.mark("messages.ask")
   if total > 1:
@@ -218,24 +218,19 @@ proc banner(ask: OpenAsk; total: int; t: Theme; marks: var Marks; res: var LogOu
   if igButton(AskOnceLabel.cstring, ImVec2_c(x: 0, y: 0)):
     (res.askId, res.askChoice) = (ask.id, aaOnce)
   marks.mark("messages.ask once")
-  if ask.runOffered:
-    igSameLine(0, 8)
-    if igButton(AskRunLabel.cstring, ImVec2_c(x: 0, y: 0)):
-      (res.askId, res.askChoice) = (ask.id, aaRun)
-    marks.mark("messages.ask run")
-    if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
-      igPushTextWrapPos(igGetFontSize() * 30)
-      igTextUnformatted(AskRunTip.cstring, nil)
-      igPopTextWrapPos()
-      igEndTooltip()
+  igSameLine(0, 8)
+  if igButton(AskRunLabel.cstring, ImVec2_c(x: 0, y: 0)):
+    (res.askId, res.askChoice) = (ask.id, aaRun)
+  marks.mark("messages.ask run")
+  if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
+    igPushTextWrapPos(igGetFontSize() * 30)
+    igTextUnformatted(AskRunTip.cstring, nil)
+    igPopTextWrapPos()
+    igEndTooltip()
   igSameLine(0, 8)
   if igButton(AskRefuseLabel.cstring, ImVec2_c(x: 0, y: 0)):
     (res.askId, res.askChoice) = (ask.id, aaRefuse)
   marks.mark("messages.ask refuse")
-  let why = askNoRunReason(ask.folder, ask.estimate)
-  if not ask.runOffered and why.len > 0:
-    igTextDisabled("%s", why.cstring)
-    marks.mark("messages.ask why")
   igSeparator()
 
 proc draw*(view: var LogView; log: MessageLog; title: string; t: Theme;

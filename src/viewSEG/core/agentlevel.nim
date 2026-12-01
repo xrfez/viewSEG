@@ -15,19 +15,13 @@
 ## they shrink as the levels open the kinds. The level itself is `AgentLevel`
 ## in `agentlevels`, re-exported here.
 ##
-## `estimateWrite` is the size a write would take, from what the command and
-## any figure already held already say. A command alone does not hold a file's
-## size: that figure is unknown. A size read from a file is `sizedWrite` in
-## `writeestimate` (a copy through `fs`, a stored reference as samples times 4,
-## a slice through `estimateBytes`). At write the door asks before a write.
-## Below write the level sentence refuses it. A never stays refused.
+## At write the door asks before a write outside the project. Below write the
+## level sentence refuses it. A never stays refused.
 
-import std/os
-import agentlevels, state, writeest
+import agentlevels, state
+from writeest import writeFolder
 
 export agentlevels
-export Figure, WriteEstimate, WriteFacts, figureWords, estimateWords, sizeWords,
-  overFree, overSpaceSentence, referenceBytes
 
 type
   Need* = enum
@@ -280,74 +274,8 @@ func placeOf(cmd: Command): tuple[folder: string; files: int] =
     ("", 0)
 
 func grantFolder*(cmd: Command): string =
-  ## The folder a run grant is for. "" when the command names none: no grant.
+  ## The folder a run grant is for. "" when the command names none.
   placeOf(cmd).folder
-
-func writeDest*(cmd: Command): string =
-  ## Every path `cmd` will write, as one string: the file, or the folder and
-  ## the name pattern. "" when an asked command writes no file. A reference's
-  ## archive folder is not in the command: `archive` is that folder for this
-  ## run (a project change drops what was waiting). A generated id is not known
-  ## yet, so that pattern is `<id>.sgy`. This is not whether two open asks are
-  ## the same (that is the command). A refusal is remembered on this string.
-  case cmd.kind
-  of ckExportSettings, ckExportLayout, ckExportLog:
-    cmd.docPath
-  of ckExportEdits:
-    cmd.listPath
-  of ckNewProject:
-    if cmd.projectPath.len == 0: ""
-    else: cmd.projectPath & "\nproject.nif\nlayout.nif\nowner.nif\n.lock\n" &
-      "survey/\nfiles/\ncache/\nvendormaps/"
-  of ckCutGather:
-    cmd.cutDest
-  of ckExportShotSps:
-    cmd.spsDest
-  of ckReopen:
-    if cmd.openChoice.demuxDir.len == 0: ""
-    else: cmd.openChoice.demuxDir & "\n" & extractFilename(cmd.reopenPath)
-  of ckStoreReference, ckGenerateReference:
-    "archive\n<id>.sgy\nindex.nif"
-  of ckPilotReference:
-    "archive\nindex.nif"
-  of ckDeleteReference, ckRenameReference:
-    "archive\n" & cmd.refId & ".sgy\nindex.nif"
-  of ckCopyReference:
-    "project-archive\n<id>.sgy\nindex.nif"
-  of ckImportShotLog, ckUpdateSurvey:
-    ""
-  else:
-    ""
-
-func namedFile*(cmd: Command): string =
-  ## The source file an asked write names, parked with its size and time.
-  ## "" when it names none. A copy names a reference id, not a path.
-  case cmd.kind
-  of ckImportShotLog: cmd.logPath
-  of ckReopen: cmd.reopenPath
-  else: ""
-
-func estimateWrite*(cmd: Command; facts = WriteFacts()): WriteEstimate =
-  ## The size `cmd` would write, from the command and from `facts` when a job
-  ## already holds the figure. Unknown when neither holds a size. Does not
-  ## read a file and does not ask the drive.
-  let place = placeOf(cmd)
-  result.folder = if facts.folder.len > 0: facts.folder else: place.folder
-  result.files = if facts.files.isSome: facts.files.get else: place.files
-  if facts.copyBytes.isSome:
-    result.bytes = facts.copyBytes.get
-    result.figure = if result.bytes < 0: fgUnknown else: fgExact
-  elif facts.samples.isSome:
-    result.bytes = referenceBytes(facts.samples.get)
-    result.figure = if result.bytes < 0: fgUnknown else: fgExact
-  elif facts.sliceBytes.isSome:
-    result.bytes = facts.sliceBytes.get
-    result.figure = if result.bytes < 0: fgUnknown
-                    elif facts.sliceUpper: fgUpper
-                    else: fgExact
-  else:
-    result.bytes = -1
-    result.figure = fgUnknown
 
 func needOf*(cmd: Command): Need =
   ## The need of `cmd`. `NeedOf[cmd.kind]` is the floor. A branch may only raise

@@ -145,8 +145,7 @@ proc agentJson*(state: AppState): JsonNode =
       else: higher[needWord(need)] = %offeredCount(need)
   var asks = newJArray()
   for a in state.openAsks:
-    asks.add %*{"id": a.id, "kind": a.kind, "folder": a.folder, "estimate": a.estimate,
-      "words": a.words, "runOffered": a.runOffered}
+    asks.add %*{"id": a.id, "kind": a.kind, "folder": a.folder, "words": a.words}
   result = %*{"level": agentLevelWord(level), "classes": classes, "offeredNow": offered,
     "needHigherLevel": higher, "refusedAtEveryLevel": refusedCount(), "asks": asks}
   if state.settings.agent.level != level:
@@ -217,7 +216,7 @@ proc toolList*(): string =
         "`summary`, and a sentence in place of rows when there are none to give. All parts " &
         "unless some are named; the tables give their rows only when named. `agent` is the " &
         "level this run is at (and the saved one when it differs), what each class of " &
-        "command may do at it, and `asks` (each with `runOffered`: a run grant is on offer).",
+         "command may do at it, and `asks` (each a write waiting for an answer: its id, kind, folder and words).",
      "inputSchema": {"type": "object", "properties": {
        "parts": {"type": "array", "items": {"type": "string", "enum": parts},
          "description": "the parts to give; all when not given"},
@@ -433,7 +432,6 @@ proc runCommand*(state: var AppState; fe: Frontend; arguments: string;
   ## asked and not applied until allowed; below write the level sentence
   ## refuses it. `applied` is set when it was. The answer says what the program
   ## logged meanwhile.
-  discard state.takeHeld()
   var n: JsonNode
   var why = args(arguments, n)
   if why.len > 0: return refused([why])
@@ -483,18 +481,7 @@ proc runCommand*(state: var AppState; fe: Frontend; arguments: string;
   if why.len > 0: return refused([why])
   c.origin = coAgent # what it changes is for the session only: core decides (`keeps`)
   var passed = false
-  state.takeMeasures()
   if need == nWrite:
-    if state.sizingWrites():
-      if not state.measureReady(c):
-        if not state.measureArmed(c) and not state.measureBusy():
-          let armed = state.armMeasure(c)
-          let src = namedFile(c)
-          var folder = grantFolder(c)
-          if folder.len == 0 and src.len > 0: folder = src.parentDir
-          state.startWriteMeasure(armed.book, armed.token, folder, src, checking = false)
-        state.markHeld()
-        return ""
     let door = state.considerWrite(c)
     case door.door
     of wdRefuse: return refused([door.why])

@@ -9,8 +9,7 @@
 ## kept and looked at every frame until it holds on two frames in a row
 ## (what a job that ended meanwhile posted is then taken in) or its time is
 ## up. A `headers` call is kept until the job reading its trace has ended
-## (the file's map may be on a drive that does not answer). A write whose
-## size is still being read is kept the same way, and answered on a later frame.
+## (the file's map may be on a drive that does not answer).
 ##
 ## What agents do goes to the log (source `agent`) without burying the
 ## user's own messages: every command, with what it said, and every
@@ -62,8 +61,6 @@ type
     waits: seq[Waiting]
     reading: seq[tuple[call: Call; ask: HeaderCall; written: bool]]
       ## `headers` calls whose trace is being read
-    sizing: seq[tuple[call: Call; written: bool]]
-      ## writes whose size job has not posted yet
     calls: seq[Call] ## scratch
     events: seq[Event] ## scratch
     frame: int ## `serve` calls so far
@@ -251,26 +248,12 @@ proc respond(c: var AgentControl; state: var AppState; call: Call; answer: strin
       shown(why))
   c.server.answer(call.serial, answer)
 
-proc resumeSizing(c: var AgentControl; state: var AppState; fe: Frontend) =
-  ## Answers a write whose size job has posted. One still measuring stays.
-  var s = 0
-  while s < c.sizing.len:
-    var applied = false
-    let answer = state.runCommand(fe, c.sizing[s].call.arguments, applied)
-    if state.takeHeld():
-      inc s
-      continue
-    c.respond(state, c.sizing[s].call, answer, c.sizing[s].written)
-    if applied: c.commandFrame = c.frame
-    c.sizing.delete s
-
 proc serve*(c: var AgentControl; state: var AppState; fe: Frontend; now = getMonoTime()) =
   ## Answers what the agents asked since the last frame (see the module's
   ## documentation). Call it once per frame, after the frame is drawn; it
   ## never waits.
   inc c.frame
   state.takeAsks()
-  if c.running: c.resumeSizing(state, fe)
   if not c.starting.isNil: discard c.started(state, initDuration()) # made at last?
   if not c.running: return
   c.server.takeCalls(c.calls, c.events)
@@ -295,12 +278,8 @@ proc serve*(c: var AgentControl; state: var AppState; fe: Frontend; now = getMon
     case call.tool
     of "command":
       let answer = state.runCommand(fe, call.arguments, applied)
-      if state.takeHeld():
-        applied = false
-        c.sizing.add (call, written)
-      else:
-        if applied: c.commandFrame = c.frame
-        c.respond(state, call, answer)
+      if applied: c.commandFrame = c.frame
+      c.respond(state, call, answer)
     of "state": c.respond(state, call, state.stateReport(fe, call.arguments), written)
     of "headers":
       var ask = state.askTraceHeaders(call.arguments)

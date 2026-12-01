@@ -6,17 +6,14 @@
 ## says "1 of 2", and the second shows once the first is answered; Allow once applies the
 ## parked write once.
 ##
-## An ask whose size is not known offers no run grant: no "Allow for this run" button, and a short
-## line says why. The same ask retried stays ONE ask; with more than the cap (16) waiting the
-## banner shows the oldest, "1 of 16", inside the Messages window.
+## The same ask retried stays ONE ask; with more than the cap (16) waiting the banner shows
+## the oldest, "1 of 16", inside the Messages window. Allow for this run is always on offer.
 ##
 ## Seen to fail: with the banner not drawn, "the banner never showed"; with the Refuse button
-## answering aaOnce, "Refuse wrote the file"; with the run button drawn whatever `runOffered`
-## says, "an unsized ask offered a run grant".
+## answering aaOnce, "Refuse wrote the file".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
-## `VIEWSEG_SCREENSHOTS=<dir>` saves ask-one.png, ask-two.png, ask-no-run.png
-## and ask-many.png there.
+## `VIEWSEG_SCREENSHOTS=<dir>` saves ask-one.png, ask-two.png and ask-many.png there.
 ##
 ## Runs alone: it clicks buttons of the Messages window, where a debug build also warns of a
 ##   frame over its 50-ms budget.
@@ -37,7 +34,6 @@ proc main*() =
   withFixtures fx:
     let outDir = fx.dir / "out"
     createDir(outDir)
-    # (a refused write is refused again for ten minutes, same kind and folder: three folders)
     let (fileA, fileB, fileC) = (outDir / "a" / "a.log", outDir / "b" / "b.log",
       outDir / "c" / "c.log")
     for f in [fileA, fileB, fileC]: createDir(f.parentDir)
@@ -50,7 +46,7 @@ proc main*() =
       stuck = ""
       shown, chipSaid, countSaid, goneAfterRefuse, refusedWrote, secondShown = false
       oneAtATime, appliedOnce, bannerEnded, noCount, otherWritten = false
-      noRunButton, whySaid, onceKept, retryOne, capped, manyCounted, manyInside = false
+      retryOne, capped, manyCounted, manyInside = false
       sentence = ""
     proc shoot(f: FrameInfo; name: string) =
       if getEnv("VIEWSEG_SCREENSHOTS").len > 0:
@@ -71,9 +67,9 @@ proc main*() =
         inc stage
         wait = 0
         since = getMonoTime()
-      proc park(f: FrameInfo; path: string; sized = true): bool =
+      proc park(f: FrameInfo; path: string): bool =
         for d in [path.parentDir]: createDir(d)
-        f.askWrite(Command(kind: ckExportLog, docPath: path), sized)
+        f.askWrite(Command(kind: ckExportLog, docPath: path))
       case stage
       of 0:
         if wait == 1: f.setAgentControl(true)
@@ -122,27 +118,13 @@ proc main*() =
           bannerEnded = not f.has("messages.ask once")
           appliedOnce = fileExists(fileB)
           otherWritten = fileExists(fileC)
-          doAssert f.park(outDir / "d" / "d.log", false), "the unsized write was not asked"
-          next "unsized parked"
-      of 9:
-        if f.has("messages.ask once"):
-          noRunButton = not f.has("messages.ask run") and f.has("messages.ask refuse")
-          whySaid = f.has("messages.ask why")
-          onceKept = f.has("messages.ask once")
-          shoot(f, "ask-no-run.png")
-          next "no-run banner shown"
-      of 10:
-        if f.click("messages.ask refuse"):
-          next "unsized refused"
-      of 11:
-        if wait > 3:
           doAssert f.park(outDir / "e" / "e.log")
           discard f.park(outDir / "e" / "e.log") # a retry of the same ask
           retryOne = f.core.openAsks.len == 1
           for i in 0 ..< 20: discard f.park(outDir / ("m" & $i) / "m.log")
           capped = f.core.openAsks.len == 16
           next "many parked"
-      of 12:
+      of 9:
         if f.has("messages.ask count") and wait > 3:
           manyCounted = f.core.openAsks.len == 16
           let (win, ref0) = (f.markOf("messages"), f.markOf("messages.ask refuse"))
@@ -150,7 +132,7 @@ proc main*() =
           shoot(f, "ask-many.png")
           f.stop()
       else: discard
-      if stage <= 12 and overdue(wait, 3000, since):
+      if stage <= 9 and overdue(wait, 3000, since):
         stuck = "nothing came at stage " & $stage & ", after " & $reached
         f.stop()
 
@@ -169,9 +151,6 @@ proc main*() =
     doAssert appliedOnce, "Allow once did not write the parked file"
     doAssert bannerEnded, "the banner stayed after the last answer"
     doAssert not otherWritten, "Refuse on the second ask wrote its file"
-    doAssert noRunButton, "an unsized ask offered a run grant"
-    doAssert whySaid, "an unsized ask did not say why there is no run grant"
-    doAssert onceKept, "an unsized ask lost Allow once"
     doAssert retryOne, "the same ask retried was listed twice"
     doAssert capped, "open asks were not capped at 16"
     doAssert manyCounted, "many asks did not say 1 of 16"
