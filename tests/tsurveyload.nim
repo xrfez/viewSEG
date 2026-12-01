@@ -35,7 +35,8 @@
 ## `core/coords` gives for the same angles (two points of known grid values among them);
 ## a file with no datum is refused in words that say to choose its system; with no system
 ## set, or the same one, the points stay as the file gives them and the layer says so; the
-## system chosen for the file wins over its header's; points with no angles or with
+## system chosen for the file wins over its header's, and taking that choice back after
+## the file is loaded is refused, the placing left as it is; points with no angles or with
 ## impossible ones are counted and left off the map, none at (0, 0).
 ## Not seen to fail is the build with no library (`-d:noCoords`): it only has to compile.
 ##
@@ -230,7 +231,8 @@ when HaveCoords:
         st.shutdown()
 
       block staleChoice:
-        # a file that is LISTED is "loaded already" unless it was placed as it would be now
+        # a file that is LISTED is "loaded already" when it was placed as it would be now.
+        # taking the choice back after the file is loaded is refused, so a later show stays
         let dir = fx.dir / "listed"
         createDir(dir)
         let listed = dir / "nad83.p1"
@@ -247,12 +249,14 @@ when HaveCoords:
         doAssert st.settle(st.survey.findFile(listed) >= 0 and st.idle()), st.log.lastLines
         doAssert st.fileLayer(listed).placed.source.id == "EPSG:4267"
         st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: listed, byHand: false))
-        doAssert st.settle(not st.crsChoices.chosenFor(listed, chosen)), st.log.lastLines
+        doAssert st.settle(st.log.said(
+          "cannot be changed while that survey file is loaded")), st.log.lastLines
+        doAssert st.crsChoices.chosenFor(listed, chosen) and chosen.code == "EPSG:4267"
         st.apply Command(kind: ckShowFile, panel: MainPanel, path: listed)
-        doAssert st.settle(st.fileLayer(listed).placed.sourceFromHeader and st.idle()),
-          st.log.lastLines
-        doAssert st.fileLayer(listed).placed.source.id == "EPSG:4269"
-        doAssert not st.log.said("nad83.p1 is loaded already"), st.log.lastLines
+        doAssert st.settle(st.idle()), st.log.lastLines
+        doAssert st.fileLayer(listed).placed.source.id == "EPSG:4267" and
+          not st.fileLayer(listed).placed.sourceFromHeader
+        doAssert st.log.said("nad83.p1 is loaded already"), st.log.lastLines
         st.shutdown()
 
       block showUnlisted:
@@ -305,13 +309,17 @@ when HaveCoords:
         doAssert l.placed.source.id == "EPSG:4267" and not l.placed.sourceFromHeader, $l.placed
         let got = l.xys
         doAssert abs(got[0][0] - 2_000_000.0) < 0.01 and abs(got[0][1]) < 0.01, $got
-        # taken back, the header's NAD83 decides, and the same file loaded again is placed anew
+        # taken back after the file is loaded: refused. An unlisted file loads again, still
+        # from the choice, not the header.
         st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: nad83, byHand: false))
-        doAssert st.settle(not st.crsChoices.chosenFor(nad83, chosen)), st.log.lastLines
+        doAssert st.settle(st.log.said(
+          "cannot be changed while that survey file is loaded")), st.log.lastLines
+        doAssert st.crsChoices.chosenFor(nad83, chosen) and chosen.code == "EPSG:4267"
         st.load nad83
-        doAssert st.settle(st.fileLayer(nad83).placed.sourceFromHeader and st.idle()),
-          st.log.lastLines
-        doAssert st.fileLayer(nad83).placed.source.id == "EPSG:4269", $st.fileLayer(nad83).placed
+        doAssert st.settle(st.fileLayer(nad83).placed.source.id == "EPSG:4267" and
+          not st.fileLayer(nad83).placed.sourceFromHeader and st.idle()), st.log.lastLines
+        let again = st.fileLayer(nad83).xys
+        doAssert abs(again[0][0] - 2_000_000.0) < 0.01 and abs(again[0][1]) < 0.01, $again
         st.shutdown()
 
 when HaveCoords:

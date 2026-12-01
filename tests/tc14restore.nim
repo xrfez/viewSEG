@@ -15,6 +15,12 @@
 ##   name a system and that the user did not choose, stores nothing.
 ## - With no project system, land.p1 reopened is the same points, bit for bit, as a
 ##   map-only load of that file.
+## - Once that file is loaded, choosing another system or taking the choice back is
+##   refused and changes nothing: the station stays, project.nif stays, and a reopen
+##   agrees with that placing.
+## - A choice made below keep, followed by a window import, leaves the choice the
+##   window had saved.
+## - After reopen, loading the project's copy of the datum-less file places it.
 ##
 ## Not on Windows: nimProjStatic is built for Windows only with zig.
 ##
@@ -22,7 +28,10 @@
 ## station 2001.0/101.0 (the angles stayed off the map). With the choice kept only
 ## for the session, the same-session spread (the layers are the copies) was not
 ## generated (the copy was refused: headers name no datum), and project.nif held
-## no `(from user)`.
+## no `(from user)`. With a change after load still stored, the new code was kept,
+## the live station stayed, and the reopen moved it. With a later keep writing every
+## session choice, a choice made below keep replaced the saved one. With a load of
+## the copy using only the session choice, the copy was refused (headers name no datum).
 
 import std/[math, options, os, sequtils, strutils]
 import parseSEG
@@ -96,6 +105,7 @@ proc main*() =
     doAssert sources.len == 6 and receivers.len == 96, "unexpected land survey"
 
     withFixtures fx:
+      var missed: seq[string] = @[]
       let config = fx.dir / "config"
       let field = fx.dir / "field"
       createDir(field)
@@ -364,6 +374,156 @@ proc main*() =
               hit = true
           doAssert hit, "no station " & $want.line & "/" & $want.point
         st.shutdown()
+
+      block choice_locked:
+        let bare = fx.dir / "locked.p1"
+        withoutDatum(p1, bare)
+        let job = fx.dir / "locked"
+        var st = start(config)
+        st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
+        doAssert st.settle(st.inProject and st.projectOpening.len == 0), st.story
+        st.setNow("EPSG:2278", "is now NAD83")
+        st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: bare, code: "EPSG:4326",
+          byHand: true))
+        var picked = CrsDef()
+        doAssert st.settle(st.crsChoices.chosenFor(bare, picked) and picked.code == "EPSG:4326"),
+          "a choice before load was not kept: " & st.story
+        st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[
+          JoinFile(path: bare, kind: jkP1)])
+        doAssert st.settle(st.kept(1) and st.layerNamed("locked.p1") >= 0), st.story
+        let at = st.layerNamed("locked.p1")
+        let key = sources[0]
+        let held = st.survey.layers[at].xyOf(prSource, key.line, key.point)
+        doAssert held.ok, "no station to hold"
+        st.flushFiles()
+        let nif = readFile(job / "project.nif")
+        st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: bare, code: "EPSG:4267",
+          byHand: true))
+        if not st.settle(st.jobs.active.len == 0):
+          missed.add "change after load: jobs did not finish: " & st.story
+        elif not st.said("cannot be changed while that survey file is loaded"):
+          missed.add "change after load was not refused: " & st.story
+        else:
+          var still = CrsDef()
+          let now = st.survey.layers[st.layerNamed("locked.p1")].xyOf(prSource, key.line,
+            key.point)
+          st.flushFiles()
+          if not st.crsChoices.chosenFor(bare, still) or still.code != "EPSG:4326":
+            missed.add "change after load stored a new choice"
+          if now.x != held.x or now.y != held.y:
+            missed.add "change after load moved the station"
+          if readFile(job / "project.nif") != nif:
+            missed.add "change after load wrote project.nif"
+        st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: bare, byHand: false))
+        if not st.settle(st.jobs.active.len == 0):
+          missed.add "clear after load: jobs did not finish: " & st.story
+        elif st.log.len == 0 or "cannot be changed while that survey file is loaded" notin
+            st.log[st.log.len - 1].text:
+          missed.add "clear after load was not refused: " & st.story
+        else:
+          var still = CrsDef()
+          st.flushFiles()
+          if not st.crsChoices.chosenFor(bare, still) or still.code != "EPSG:4326":
+            missed.add "clear after load dropped the choice"
+          if readFile(job / "project.nif") != nif:
+            missed.add "clear after load wrote project.nif"
+        st.shutdown()
+        st = openAgain(config, job)
+        let back = st.layerNamed("locked.p1")
+        if back < 0:
+          missed.add "reopen after a refused change has no layer: " & st.story
+        else:
+          let got = st.survey.layers[back].xyOf(prSource, key.line, key.point)
+          if not got.ok or got.x != held.x or got.y != held.y:
+            missed.add "reopen after a refused change moved the station"
+        st.shutdown()
+
+      block kept_choice:
+        let bare = fx.dir / "kept.p1"
+        withoutDatum(p1, bare)
+        let job = fx.dir / "keptchoice"
+        var st = start(config)
+        st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
+        doAssert st.settle(st.inProject and st.projectOpening.len == 0), st.story
+        st.setNow("EPSG:2278", "is now NAD83")
+        st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: bare, code: "EPSG:4326",
+          byHand: true))
+        var picked = CrsDef()
+        doAssert st.settle(st.crsChoices.chosenFor(bare, picked)), st.story
+        st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[
+          JoinFile(path: bare, kind: jkP1)])
+        doAssert st.settle(st.kept(1)), st.story
+        st.flushFiles()
+        doAssert "EPSG:4326" in readFile(job / "project.nif"), "the window choice was not stored"
+        st.apply Command(kind: ckCloseProject)
+        doAssert st.settle(not st.inProject), st.story
+        st.agentLevel = alChange
+        st.apply Command(kind: ckChooseCrs, origin: coAgent, crsChoice: CrsChoice(path: bare,
+          code: "EPSG:4267", byHand: true))
+        var agent = CrsDef()
+        if not st.settle(st.crsChoices.chosenFor(bare, agent) and agent.code == "EPSG:4267"):
+          missed.add "a choice below keep was not kept for the session: " & st.story
+        else:
+          st.apply Command(kind: ckOpenProject, projectPath: job / "project.nif")
+          if not st.settle(st.inProject and st.project.survey == srLoaded and
+              st.jobs.active.len == 0):
+            missed.add "reopen before the window import failed: " & st.story
+          else:
+            st.agentLevel = alKeep
+            st.apply Command(kind: ckJoin, origin: coWindow, joinFile: NoSession, joinFiles: @[
+              JoinFile(path: bare, kind: jkP1)])
+            if not st.settle(st.kept(1)):
+              missed.add "window import after a below-keep choice did not keep: " & st.story
+            else:
+              st.flushFiles()
+              var code = ""
+              for c in st.project.doc.survey:
+                if c.crs.isSome: code = c.crs.get.def.code
+              let text = readFile(job / "project.nif")
+              if code != "EPSG:4326" or "EPSG:4267" in text:
+                missed.add "a below-keep choice replaced the window's stored choice (" &
+                  code & ")"
+        st.shutdown()
+
+      block copy_load:
+        let bare = fx.dir / "reload.p1"
+        withoutDatum(p1, bare)
+        let job = fx.dir / "reload"
+        var st = start(config)
+        st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
+        doAssert st.settle(st.inProject and st.projectOpening.len == 0), st.story
+        st.setNow("EPSG:2278", "is now NAD83")
+        st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: bare, code: "EPSG:4326",
+          byHand: true))
+        var picked = CrsDef()
+        doAssert st.settle(st.crsChoices.chosenFor(bare, picked)), st.story
+        st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[
+          JoinFile(path: bare, kind: jkP1)])
+        doAssert st.settle(st.kept(1)), st.story
+        st.shutdown()
+        st = openAgain(config, job)
+        let at = st.layerNamed("reload.p1")
+        doAssert at >= 0, "the copy is not a layer: " & st.story
+        let copyPath = st.survey.layers[at].path
+        let id = st.survey.layers[at].id
+        let key = sources[0]
+        let want = st.survey.layers[at].xyOf(prSource, key.line, key.point)
+        doAssert want.ok, "no station on the restored copy"
+        st.apply Command(kind: ckUnloadSurvey, layer: id)
+        doAssert st.layerNamed("reload.p1") < 0, "unload left the layer"
+        st.apply Command(kind: ckLoadSurvey, paths: @[copyPath])
+        if not st.settle(st.jobs.active.len == 0):
+          missed.add "load of the copy did not finish: " & st.story
+        elif st.said("headers name no datum") or st.layerNamed("reload.p1") < 0:
+          missed.add "load of the copy was refused: " & st.story
+        else:
+          let got = st.survey.layers[st.layerNamed("reload.p1")].xyOf(prSource, key.line,
+            key.point)
+          if not got.ok or got.x != want.x or got.y != want.y:
+            missed.add "load of the copy moved the station"
+        st.shutdown()
+
+      doAssert missed.len == 0, "\n" & missed.join("\n")
 
 when isMainModule:
   main()

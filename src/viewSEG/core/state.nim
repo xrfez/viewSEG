@@ -1702,6 +1702,8 @@ type
     underlayNext: int ## the number the next picture gets
     crsChoices: ImportCrs
       ## the systems the user chose by hand for survey files in the import's window
+    crsChoiceStores: Table[string, bool]
+      ## whether the session choice for that path was allowed to be kept when it was made
     unitChoices: ImportUnits
       ## the units the user chose by hand in the import's window
     spreads: Spreads
@@ -8379,6 +8381,14 @@ proc copyAt(state: AppState; path: string): int =
   for i, c in p.doc.survey:
     if p.dir.partOf(c.copy) == path or c.original.absolute == path: return i
 
+proc surveyLoaded(state: AppState; path: string): bool =
+  ## Whether survey file `path` is loaded: it is a survey layer, or the project keeps a
+  ## copy of it (that copy, or the original it was copied from).
+  if path.len == 0: return false
+  if state.survey.findFile(path) >= 0 or state.copyAt(path) >= 0: return true
+  let asked = canonical(path)
+  asked != path and (state.survey.findFile(asked) >= 0 or state.copyAt(asked) >= 0)
+
 proc placeOfSurvey(state: AppState; path: string): FilePlace =
   ## `placeOf` for a file the project keeps: a choice for the copy or its original, else the
   ## system kept on the copy. With no copy, `placeOf`. The job reads what the headers say.
@@ -8406,16 +8416,34 @@ proc putUserCrs(c: var SurveyCopy; chosen: SourceCrs): bool =
   c.crsLater = @[]
   result = true
 
-proc stampChosenCopies(state: var AppState) =
-  ## A system the user chose for a file just copied is kept on its copy, so a later open
-  ## and the spreads read it from the project. What the headers say is not stored.
+func earlierCopy(before: seq[SurveyCopy]; c: SurveyCopy): int =
+  ## The copy in `before` of the same original as `c`; -1 when this keep is the first.
+  result = -1
+  if c.original.absolute.len == 0: return
+  for i, old in before:
+    if old.original.absolute == c.original.absolute: return i
+
+proc storableChose(state: AppState; path: string): Option[SourceCrs] =
+  ## The session choice for `path`, when it was allowed to be kept when it was made.
+  if path.len == 0 or not state.crsChoiceStores.getOrDefault(path): return
+  result = state.userChose(path)
+
+proc stampChosenCopies(state: var AppState; before: seq[SurveyCopy]) =
+  ## A system chosen for a file just copied, and allowed to be stored when it was chosen,
+  ## is kept on that new copy. A file the project already kept keeps the choice it had: a
+  ## later keep does not write a session choice over it. What the headers say is not stored.
   if not state.inProject: return
   template p: untyped = state.project
   for i in 0 ..< p.doc.survey.len:
     template c: untyped = p.doc.survey[i]
-    var chosen = state.userChose(c.original.absolute)
-    if chosen.isNone: chosen = state.userChose(p.dir.partOf(c.copy))
-    if chosen.isSome: discard putUserCrs(c, chosen.get)
+    let old = earlierCopy(before, c)
+    if old >= 0:
+      c.crs = before[old].crs
+      c.crsLater = before[old].crsLater
+    else:
+      var chosen = state.storableChose(c.original.absolute)
+      if chosen.isNone: chosen = state.storableChose(p.dir.partOf(c.copy))
+      if chosen.isSome: discard putUserCrs(c, chosen.get)
 
 proc keepChosenOnCopy(state: var AppState; path: string; def: CrsDef) =
   ## The choice just applied for `path` is kept on that file's survey copy, when the
@@ -8470,7 +8498,8 @@ proc loadSurvey(state: var AppState; path: string; quiet = false;
   ## Loads survey file `path` (canonical) on a job, its text line names made
   ## numbers as the import's options `lines` say, unless it is being loaded
   ## already, or is loaded as the file list says it is now with those
-  ## options; `quiet` says nothing then.
+  ## options; `quiet` says nothing then. A file the project keeps is placed from
+  ## the system kept on its copy, as a restore is.
   let name = path.extractFilename
   let i = state.survey.findFile(path)
   let e = state.files.find(path)
@@ -8481,11 +8510,12 @@ proc loadSurvey(state: var AppState; path: string; quiet = false;
     state.log.add(sevWarning, name, refusal)
   elif i >= 0 and e >= 0 and state.files.entries[e].size == state.survey.layers[i].size and
       state.files.entries[e].modified == state.survey.layers[i].modified and
-      state.survey.layers[i].readAs(lines) and state.survey.layers[i].placedAs(state.placeOf(path)):
+      state.survey.layers[i].readAs(lines) and
+      state.survey.layers[i].placedAs(state.placeOfSurvey(path)):
     if not quiet: state.log.add(sevInfo, name, name & " is loaded already, as it is now.")
   else:
     let job = state.jobs.submit(JobSpec(title: "Load " & name, lane: jlInteractive,
-      reads: @[path]), surveyWork(path, state.inbox.poster, lines, state.placeOf(path)))
+      reads: @[path]), surveyWork(path, state.inbox.poster, lines, state.placeOfSurvey(path)))
     inc state.loadSerial
     state.loading.add Loading(job: job, path: path, order: state.loadSerial)
 
@@ -11476,10 +11506,11 @@ proc takeKept(state: var AppState; m: sink Msg) =
     for c in p.doc.survey:
       if news.copies.allIt(it.copy != c.copy): gone.add c.copy.extractFilename
   let before = p.doc.store
+  let earlier = p.doc.survey
   p.doc.survey = move news.copies
   p.doc.store = news.store
   p.doc.importing.setLen 0
-  state.stampChosenCopies()
+  state.stampChosenCopies(earlier)
   state.projectChanged()
   if gone.len > 0:
     var said = "No longer in the survey: " & gone.join(", ") & "."
@@ -11923,6 +11954,12 @@ func crsLocked(state: AppState): bool =
   ## Whether the project's coordinate system is locked: a project is open and has a survey.
   state.inProject and state.project.doc.hasSurvey
 
+func fileCrsLockedWords(name: string): string =
+  ## What is said when the source system of survey file `name` cannot be changed: it is
+  ## loaded. Remove that file and load it again to choose another system.
+  "The coordinate system of " & name & " cannot be changed while that survey file is " &
+    "loaded: remove that survey file and load it again to choose another system."
+
 proc refuseCrs(state: var AppState; code, why: string) =
   state.log.add(sevWarning, "project", "The coordinate system \"" & code.shownCode &
     "\" was not set: " & why & ".")
@@ -12275,12 +12312,16 @@ proc projectCrs(state: var AppState; cmd: Command) =
 
 proc chooseCrs(state: var AppState; cmd: Command) =
   ## `ckChooseCrs`: a survey file's system chosen from a code (looked up on a job), or taken
-  ## back (an answer still to come is stale).
+  ## back (an answer still to come is stale). Once that file is loaded, a change or a
+  ## clearing is refused and changes nothing.
   let c = cmd.crsChoice
   if c.path.len == 0: state.ignore(cmd, "it names no survey file")
+  elif state.surveyLoaded(c.path):
+    state.log.add(sevWarning, "project", fileCrsLockedWords(c.path.extractFilename))
   elif not c.byHand:
     state.crsChoices.forget(c.path)
     state.crsFileAsks.del(c.path)
+    state.crsChoiceStores.del(c.path)
     if stores(cmd.origin, knKeep, state.agentLevel): state.dropChosenOnCopy(c.path)
   elif c.code.strip.len == 0: state.ignore(cmd, "it names no system")
   else:
@@ -12315,8 +12356,10 @@ proc takeCrs(state: var AppState; m: Msg) =
         "\" was not chosen for " & m.crsKey.extractFilename & ": " & m.crsProblem & ".")
     else:
       let dropped = state.crsChoices.choose(m.crsKey, m.crsDef)
+      state.crsChoiceStores[m.crsKey] = asked.store
       if asked.store: state.keepChosenOnCopy(m.crsKey, m.crsDef)
       if dropped.len > 0:
+        state.crsChoiceStores.del(dropped)
         state.log.add(sevInfo, "project", "The coordinate system chosen for " &
           dropped.extractFilename & " is forgotten: at most " & $MaxCrsChoices &
           " survey files keep one.")

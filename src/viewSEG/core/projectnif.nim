@@ -32,7 +32,7 @@
 ## hold anything. `unit` is a word, `epsg` the dataset version
 ## the code was looked up in. The systems of the survey files are one node after it:
 ## `(surveycrs (of "survey/files/a.sps" (size 10) (quick "...") (full "...") (crs (code
-## "EPSG:4267") (from header) (said "H1500 ..."))))`. An `of` names a copy as stored and
+## "EPSG:4267") (from user))))`. An `of` names a copy as stored and
 ## gives its identity (`size`, `quick`, and `full` when known); it belongs to the copy with
 ## that name and that identity, so another file under the same name does not inherit it.
 ## `from` is one of `header`, `user` or `assumed`; `said` is what the header said (written

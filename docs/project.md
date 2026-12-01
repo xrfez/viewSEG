@@ -193,8 +193,8 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
    (receivers 96) (relations 6) (receiverRelations 0)))
  (crs (code "EPSG:2278") (name "NAD83 / Texas South Central (ftUS)") (unit usFeet)
   (epsg "v13.102") (wkt "PROJCRS[...]"))
- (surveycrs (of "survey/files/land.s" (size 776) (quick "9a0c51f3e2d4b6a7")
-  (crs (code "EPSG:4267") (from header) (said "H1500 ..."))))
+  (surveycrs (of "survey/files/land.s" (size 776) (quick "9a0c51f3e2d4b6a7")
+   (crs (code "EPSG:4267") (from user))))
  (processing (dc none) (band bandPass) (f1 4.0) (f2 8.0) (f3 60.0) (f4 80.0) (aux false))
  (displayPresets (preset "Section" (mode density) ...))
  (outputPatterns (pattern "Line" (separator "_") (part "srcLine" (pad 5))
@@ -357,7 +357,9 @@ the background lane, its files are copied into `survey/files/` and read once mor
 `survey.bin` (`core/surveystore`). Every later use reads `survey.bin`, never the
 text. A reopened survey is placed into the project's coordinate system as a file loaded
 on the map is, from a system the user chose for that file (kept with its copy) or, when they
-chose none, from what the file says; a file that cannot be placed is refused in those words
+chose none, from what the file says. Once that survey file is loaded, a change or a clearing
+of the system chosen for it is refused and changes nothing: remove that survey file and load
+it again to choose another system. A file that cannot be placed is refused in those words
 and left out, and the project still opens. With no project system, a latitude/longitude file
 is drawn at its degree values, as a map-only load of that file is.
 
