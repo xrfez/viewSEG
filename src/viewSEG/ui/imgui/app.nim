@@ -122,6 +122,7 @@ type
     map: MapUi                                 ## the map window
     headers: HeadersUi                         ## the Headers window
     mapCursor: string                          ## the pointer's coordinates over the map last frame
+    findUnderlay: string                       ## the underlay **Find...** is choosing a file for
     files: FileListUi                          ## the file list's window
     records: RecordListUi                      ## the record list's window
     missing: MissingUi                         ## the Missing traces window
@@ -1071,13 +1072,18 @@ proc onShellEvent(ui: var Ui; ev: ShellEvent) =
     of dkVibFiles: ui.vibfolder.setFiles(ev.paths)
     of dkAddUnderlay:
       for p in ev.paths: ui.core.apply addUnderlayCommand(p)
+    of dkFindUnderlay:
+      if ui.findUnderlay.len > 0 and ev.paths.len > 0:
+        ui.core.apply findUnderlayCommand(ui.findUnderlay, ev.paths[0])
+      ui.findUnderlay = ""
     of dkExportShotSps: ui.shotLog.setSpsDest(ev.paths[0])
     of dkShotLog:
       ui.core.apply Command(kind: ckImportShotLog, logPath: ev.paths[0])
       ui.windows.bringForward(awShotLog)
   of seCancelled:
-    discard # the user closed the dialog: nothing to say
+    if ev.dialog == dkFindUnderlay: ui.findUnderlay = ""
   of seDialogFailed:
+    if ev.dialog == dkFindUnderlay: ui.findUnderlay = ""
     const hint = when defined(linux):
         " (Linux needs xdg-desktop-portal with a GTK or KDE backend, or zenity.)"
       else: ""
@@ -1822,6 +1828,9 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     ui.mapCursor = map.cursor
     if map.needCatalog: ui.core.needCrsCatalog()
     if map.addUnderlay: ui.ask(dkAddUnderlay)
+    if map.findUnderlay.len > 0:
+      ui.findUnderlay = map.findUnderlay
+      ui.ask(dkFindUnderlay)
     for c in map.commands.mitems:
       ui.core.apply move c
   # The live spectrum panel (it works only while on screen) and the FFT windows.

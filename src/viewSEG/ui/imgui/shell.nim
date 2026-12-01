@@ -72,6 +72,7 @@ type
     dkVibFolder = "Vibrator QC folder"         ## the folder whose signature files are judged
     dkVibFiles = "Vibrator QC files"           ## signature files to judge
     dkAddUnderlay = "Add underlay"             ## GeoTIFF files to draw under the map
+    dkFindUnderlay = "Find underlay"           ## the file a missing underlay moved to
 
 func pickerName*(kind: DialogKind): string =
   ## The stable name the settings keep a picker's last folder under: it never
@@ -108,6 +109,7 @@ func pickerName*(kind: DialogKind): string =
   of dkVibFolder: "vibFolder"
   of dkVibFiles: "vibFiles"
   of dkAddUnderlay: "addUnderlay"
+  of dkFindUnderlay: "findUnderlay"
 
 func isFolderDialog*(kind: DialogKind): bool =
   ## Whether the dialog chooses a folder (its answer is the place to remember).
@@ -394,6 +396,9 @@ proc showDialog*(kind: DialogKind; parentWindowId = 0'u32; location = "") =
   of dkAddUnderlay:
     SDL_ShowOpenFileDialog(onDialogResult, userdata, parent, addr underlayFilters[0],
       underlayFilters.len.cint, at, true)
+  of dkFindUnderlay:
+    SDL_ShowOpenFileDialog(onDialogResult, userdata, parent, addr underlayFilters[0],
+      underlayFilters.len.cint, at, false)
   of dkExportEdits:
     SDL_ShowSaveFileDialog(onDialogResult, userdata, parent, addr editsFilters[0],
       editsFilters.len.cint, at)

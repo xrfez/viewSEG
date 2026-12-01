@@ -30,9 +30,10 @@
 ##   with one row of its name; the map is drawn (not the "no survey" note), the pixels inside
 ##   the underlay's rectangle are its colour and those outside are the background;
 ## - unticking the row removes those pixels and ticking it brings them back; the slider at
-##   50 % blends them with the background; a menu of the row has its items, Find... off for a
-##   file that is there; Remove from the map leaves no row and the note returns;
-## - an underlay whose file is missing keeps a dimmed row that says so, and its Find... is off;
+##   50 % blends them with the background; a menu of the row has its items, and Find... is not
+##   offered for a file that is there; Remove from the map leaves no row and the note returns;
+## - an underlay whose file is missing keeps a dimmed row that says so, and its Find... is on;
+##   choosing it relinks that underlay through the dialog's test door;
 ## - with a survey, the points draw OVER the underlay: a source's pixels keep the source
 ##   colour, the pixels beside it are the underlay's.
 ##
@@ -554,6 +555,8 @@ proc windowNoSurvey(fx: Fixtures; tif, gone: string; shots: string) =
   let (x0, y1) = (1000.0, 2000.0) # the picture's west edge and north edge, side 100 m
   let inside = (x0 + 50, y1 - 50)
   let outside = (x0 + 50, y1 + 6) # just north of it: the plot is taller than wide
+  let found = gone.parentDir / "found.tif"
+  found.writeUnderlay(16, 1.0, 3000, 4000)
   var ink: MapInk
   proc shot(f: FrameInfo; name: string) =
     if shots.len > 0:
@@ -567,6 +570,11 @@ proc windowNoSurvey(fx: Fixtures; tif, gone: string; shots: string) =
   proc escape(f: FrameInfo) =
     f.pressKey(skEscape, true)
     f.pressKey(skEscape, false)
+  var answer: seq[string] = @[]
+  let hook = proc (kind: DialogKind; location: string): seq[string] =
+    discard kind
+    discard location
+    answer
   proc closed(f: FrameInfo): bool = stepWait > 4 and f.markOf("map.group underlays").size.x == 0
   proc pictureShown(f: FrameInfo): bool =
     f.mapWindow.mapShown.isSet and f.pixelAt(inside[0], inside[1]).same(PictureColour)
@@ -673,8 +681,15 @@ proc windowNoSurvey(fx: Fixtures; tif, gone: string; shots: string) =
     add("the missing one's menu seen", noop, proc (f: FrameInfo): bool =
       result = stepWait > 5
       if result: f.shot("underlay-missing-menu.png"))
-    add("the missing one removed", proc (f: FrameInfo) =
-      f.click(f.markOf("map.underlay item Remove from the map").centre),
+    add("Find... chosen", proc (f: FrameInfo) =
+      answer = @[found]
+      f.click(f.markOf("map.underlay item Find...").centre),
+      proc (f: FrameInfo): bool =
+        f.core.underlays.len == 2 and f.rowsNow[1].word == swReady and
+          f.core.underlays[1].entry.key == found.absolutePath)
+    add("the found one removed", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckUnderlay, underlayDo: uaRemove,
+        underlayFile: found.absolutePath)),
       proc (f: FrameInfo): bool = f.core.underlays.len == 1)
     add("the underlay removed from its menu", proc (f: FrameInfo) =
       discard, proc (f: FrameInfo): bool =
@@ -688,7 +703,7 @@ proc windowNoSurvey(fx: Fixtures; tif, gone: string; shots: string) =
       result = f.core.underlays.len == 0 and stepWait > 4 and f.markOf("map.data").size.x == 0
       if result:
         doAssert f.markOf("map.underlay " & UnderlayName).size.x == 0, "a row left")
-  fx.runSteps(@[], scenario)
+  fx.runSteps(@[], scenario, hook)
 
 proc windowSurvey(fx: Fixtures; tif: string; sps: tuple[s, r: string]; shots: string) =
   ## The second run: a survey, and an underlay under its points.

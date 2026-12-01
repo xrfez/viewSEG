@@ -179,6 +179,11 @@ func addUnderlayCommand*(file: string): Command =
   ## read and how many there may be, the state judges and says in Messages.
   command(file, uaAdd)
 
+func findUnderlayCommand*(file, found: string): Command =
+  ## The user's command to relink the underlay `file` to `found`.
+  result = command(file, uaFind)
+  result.underlayFound = found
+
 func isGeoTiffName*(path: string): bool =
   ## Whether the file's name ends `.tif` or `.tiff`, in any case: a file dropped on the map
   ## with such a name is added as an underlay.
@@ -210,11 +215,11 @@ proc itemTip(item: RowItem; enabled: bool): string =
     "Choose the coordinate system the file's numbers are in, when it states none or states " &
       "the wrong one"
   of riAsTheFileSays: "Go back to the system the file states"
-  of riFind: (if enabled: "" else: "Finding a file that moved is not offered yet: remove " &
-    "the underlay and add it again")
+  of riFind: (if enabled: "Say where this file is now" else: "")
   of riRemove: "Take the underlay off the map (the file is not touched)"
 
-proc rowMenu(u: var UnderlayUi; v: UnderlayRowView; marks: var Marks; cmds: var seq[Command]) =
+proc rowMenu(u: var UnderlayUi; v: UnderlayRowView; marks: var Marks; cmds: var seq[Command];
+    findUnderlay: var string) =
   ## The row's menu button and its items.
   let id = "##underlaymenu"
   if igSmallButton("...##menu"): igOpenPopup_Str(id.cstring, 0)
@@ -231,22 +236,21 @@ proc rowMenu(u: var UnderlayUi; v: UnderlayRowView; marks: var Marks; cmds: var 
   tipOf("More for this underlay: its coordinate system, taking it off the map")
   if igBeginPopup(id.cstring, 0):
     for m in v.menu:
-      # (finding a file that moved has no command yet: its item stays off)
-      let on = m.enabled and m.item != riFind
+      let on = m.enabled
       if igMenuItem_Bool(($m.item).cstring, nil, false, on):
         case m.item
         of riChooseSystem:
           u.chooser.open()
           u.chooseFor = v.key
         of riAsTheFileSays: cmds.add command(v.key, uaClearSystem)
-        of riFind: discard
+        of riFind: findUnderlay = v.key
         of riRemove: cmds.add command(v.key, uaRemove)
       marks.mark("map.underlay item " & $m.item)
       tipOf(m.item.itemTip(on))
     igEndPopup()
 
 proc row(u: var UnderlayUi; v: UnderlayRowView; said: string; marks: var Marks;
-    cmds: var seq[Command]; t: Theme) =
+    cmds: var seq[Command]; t: Theme; findUnderlay: var string) =
   ## One underlay of the list.
   igPushID_Int(cint(v.id))
   var on = v.tick
@@ -264,7 +268,7 @@ proc row(u: var UnderlayUi; v: UnderlayRowView; said: string; marks: var Marks;
   igSameLine(0, -1)
   igSetCursorPosX(igGetCursorPosX() + max(0'f32,
     igGetContentRegionAvail().x - igGetFrameHeight() * 1.5))
-  u.rowMenu(v, marks, cmds)
+  u.rowMenu(v, marks, cmds, findUnderlay)
   igIndent(0)
   igSetNextItemWidth(igGetFontSize() * 9)
   var percent = cint(v.percent)
@@ -308,11 +312,12 @@ proc pieces(u: UnderlayUi; st: AppState): seq[UnderlayPieces] =
         result.add p
 
 proc drawRows*(u: var UnderlayUi; st: AppState; marks: var Marks; cmds: var seq[Command];
-    t: Theme) =
-  ## The rows of the Underlays group, the top underlay first.
+    t: Theme; findUnderlay: var string) =
+  ## The rows of the Underlays group, the top underlay first. **Find...** on a missing row
+  ## sets `findUnderlay` to that row's key.
   u.rows = underlayRows(st.underlays, u.pieces(st))
   for v in u.rows:
-    u.row(v, u.said.getOrDefault(v.id).text, marks, cmds, t)
+    u.row(v, u.said.getOrDefault(v.id).text, marks, cmds, t, findUnderlay)
 
 proc drawChooser*(u: var UnderlayUi; st: AppState; t: Theme; marks: var Marks;
     cmds: var seq[Command]; needCatalog: var bool) =

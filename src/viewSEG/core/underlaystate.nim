@@ -11,7 +11,7 @@ type
     usShown = "shown"     ## opened and placed: it can be drawn
     usMissing = "missing" ## the file is not found
     usRefused = "refused" ## the file cannot be used, or placed in the map's system
-    usChanged = "changed" ## the file changed since it was opened
+    usChanged = "changed" ## the file changed since it was added
     usStalled = "stalled" ## the drive does not answer
 
   UnderlayRow* = object
@@ -20,12 +20,16 @@ type
     id*: int ## the state's number for it, never reused in a run
     entry*: UnderlayEntry
     kept*: UnderlayEntry
-    sessionOnly*: bool ## an agent added it: a project does not keep it
+    sessionOnly*: bool ## an agent added it below keep, or with no writable project: not kept
     status*: UnderlayStatus
     sentence*: string ## why it is not shown, or what to tell; "" when there is nothing
     info*: UnderlayInfo ## what the open job learnt (when `status` is not opening or missing)
     placement*: Placement
     job*: JobId = NoJob ## the open job; `NoJob` for none
+
+func changedSinceAdded*(name: string): string =
+  ## The sentence when the file is not the one added to the project.
+  name & " has changed since it was added to the project: shown as it is now."
 
 func isDrawn*(r: UnderlayRow): bool =
   ## Whether the picture can be drawn now: opened, placed, and not hidden.

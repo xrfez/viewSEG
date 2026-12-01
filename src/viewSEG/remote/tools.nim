@@ -847,6 +847,7 @@ proc mapJson(state: AppState; limit: int): JsonNode =
     underlays.add %*{"path": r.entry.key, "name": if r.entry.name.len > 0: r.entry.name
       else: r.entry.key.extractFilename, "shown": r.entry.shown, "opacity": r.entry.opacity,
       "status": $r.status, "sentence": r.sentence, "sessionOnly": r.sessionOnly,
+      "byAgent": r.entry.byAgent,
       "system": (if r.entry.crs.isSome: r.entry.crs.get.def.code else: ""),
       "systemFrom": (if r.entry.crs.isSome: $r.entry.crs.get.origin else: ""),
       "placement": (if r.status == usShown: $r.placement.kind else: ""),

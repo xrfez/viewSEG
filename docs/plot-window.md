@@ -1646,8 +1646,8 @@ under the pointer then, as desktop programs do.
   is not found", "the drive does not answer"; nothing when all is well; the other sentences about
   a file are the row's tooltip) and a menu (**...**): **Choose system...** (the coordinate system
   the file's numbers are in, from the chooser the project window uses), **As the file says** (back
-  to the system the file states), **Find...** (only for a file that is not found; it is off for
-  now) and **Remove from the map**. The underlays are drawn first, the bottom one first, under the
+  to the system the file states), **Find...** (only for a file that is not found: the file dialog
+  relinks that underlay to the file chosen and the project keeps the new path) and **Remove from the map**. A writable project keeps the underlays with it (add, remove, order, shown, opacity, a chosen system); opening the project loads them, and closing or switching projects takes them off the map. With no project, or a read-only one, they last the session only. The map's limits include the underlays that are drawn, so one larger than the survey can be reached. The underlays are drawn first, the bottom one first, under the
   fold layer, the points and the highlight, with each row's opacity; a file is read in pieces at
   the level the zoom needs. An underlay is added from the map's gear menu (**Add underlay...**, which opens
   the system's file dialog for GeoTIFF files, `.tif` and `.tiff`, several at a time) or by dropping

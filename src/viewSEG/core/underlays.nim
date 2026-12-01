@@ -26,6 +26,7 @@ type
     quick*: uint64 ## hash of the first and last 64 KiB
     shown*: bool
     opacity*: float64 ## 0 (clear) to 1 (solid)
+    byAgent*: bool ## an agent added it; a project keeps the mark so a later open still says so
     crs*: Option[SourceCrs]
       ## the system the user chose for it; none is "as the file says". Never an assumed
       ## or a header's system: only `coUser` is kept.
@@ -41,6 +42,7 @@ type
     uaMoveDown = "moveDown"
     uaSystem = "system"
     uaClearSystem = "clearSystem"
+    uaFind = "find"
 
   UnderlayAction* = object
     ## A change to the list. All but `uaAdd` name the picture by `file`: its absolute path
@@ -57,6 +59,10 @@ type
     of uaSystem:
       systemFile*: string
       def*: CrsDef
+    of uaFind:
+      findFile*: string ## the picture, named as the other actions name it
+      foundPath*: string ## the file relative to the project folder; "" when it cannot be
+      foundAbsolute*: string ## where the file was found
 
 func initUnderlayEntry*(path, absolute: string; name = ""): UnderlayEntry =
   ## A new picture, shown and solid, with no identity yet and no chosen system.
@@ -179,3 +185,20 @@ proc apply*(list: var seq[UnderlayEntry]; a: UnderlayAction): string =
     else:
       list[i].crs = none(SourceCrs)
       list[i].crsLater = @[]
+  of uaFind:
+    let i = list.find(a.findFile)
+    if i < 0: result = missing(a.findFile)
+    else:
+      var e = list[i]
+      e.path = a.foundPath
+      e.absolute = a.foundAbsolute
+      e.identified = false
+      e.size = 0
+      e.modified = Time()
+      e.quick = 0
+      result = e.entryProblem
+      if result.len == 0:
+        for j, x in list:
+          if j != i and x.samePicture(e):
+            result = e.key & " is under the map already"
+        if result.len == 0: list[i] = e

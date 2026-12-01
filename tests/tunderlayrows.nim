@@ -99,6 +99,13 @@ proc main*() =
       "ortho.tif was added by an agent for this session: a project does not keep it."
     doAssert v.tooltip == v.lines[0].text
 
+  block kept_by_an_agent:
+    var r = row(1, "ortho.tif", usShown)
+    r.entry.byAgent = true
+    let v = underlayRows([r])[0]
+    doAssert v.byAgent and not r.sessionOnly
+    doAssert v.lines.len == 1 and v.lines[0].text == "ortho.tif was added by an agent."
+
   block user_system_and_hidden:
     var r = row(1, "ortho.tif", usShown)
     r.entry.crs = some(SourceCrs())

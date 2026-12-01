@@ -206,17 +206,25 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   The underlays under the map are one node, `underlays`, after `surveycrs`, the top underlay first:
   `(underlays (underlay (name "ortho") (file (path "maps/ortho.tif") (absolute
   "/data/job/maps/ortho.tif")) (size 123456789) (modified 1763200961 0) (quick
-  "9a0c51f3e2d4b6a7") (shown true) (opacity 0.8) (crs (code "EPSG:32614") (from user))))`. A
-  picture is linked, never copied: `path` is relative to the project folder where it can be
-  (it may start with `../`), and `absolute` is where it was last found. `size`, `modified` and `quick` are its
+  "9a0c51f3e2d4b6a7") (shown true) (opacity 0.8) (agent true) (crs (code "EPSG:32614") (from user))))`. An
+  underlay is linked, never copied: `path` is relative to the project folder where it can be
+  (it may start with `../`), and `absolute` is where it was last found. A writable project keeps
+  the list: every change (add, remove, order, shown, opacity, a chosen system or as the file
+  says, and Find, which writes the new path) is written with the project as other project
+  changes are. Opening a project loads them (the open job, off the UI thread; identity by size,
+  time and quick hash). A file that is not found stays as a dimmed row that names where it was
+  looked for. A file whose identity differs is shown as it is now, and the identity is updated.
+  `(agent true)` is written only when an agent added it, so a later open still says so. Below
+  keep, or with no project or a read-only one, an agent's underlay lasts the session and is not
+  written. `size`, `modified` and `quick` are its
   identity when it was added, so a change is noticed. `opacity` runs from 0 to 1 (a value
   outside is held to it). `crs` is written only when the user chose the system; the file's own
   is read again at every open, and a `crs` that is not `from user` is said and left out. At
-  most 8 pictures are kept: the rest, a picture with no file, one that is the same as an
+  most 8 underlays are kept: the rest, an underlay with no file, one that is the same as an
   earlier one (the same `path`, or the same `absolute`), a name over 256 bytes, a path over
   4096 bytes, a `crs` with no usable code or definition, and a value of the wrong kind are said
   and left out. A child this version does not know, of `underlays`, of an `underlay` or of its
-  `crs`, is kept and written back. Absent means no pictures.
+  `crs`, is kept and written back. Absent means no underlays.
 
   `relations` counts the survey's X records and `receiverRelations` its O records. A
   document with only `relations` (an earlier build's, where it counted both) is read with the

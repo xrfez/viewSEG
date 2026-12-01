@@ -59,7 +59,7 @@ type
     canMoveUp*, canMoveDown*: bool
     word*: RowStateWord
     tone*: RowTone
-    byAgent*: bool          ## an agent added it and a project does not keep it
+    byAgent*: bool          ## an agent added it, kept or for this session only
     status*: string         ## the status line; "" when there is nothing to say
     lines*: seq[RowLine]    ## the info lines
     menu*: seq[RowMenuItem] ## the items on offer, each enabled or not
@@ -100,8 +100,7 @@ func statusLine(r: UnderlayRow; word: RowStateWord; p: UnderlayPieces): string =
   of swReady: ""
   of swMissing: (if r.sentence.len > 0: r.sentence else: f & " is not found")
   of swChanged:
-    if r.sentence.len > 0: r.sentence
-    else: f & " has changed since it was added to the project: shown as it is now."
+    if r.sentence.len > 0: r.sentence else: changedSinceAdded(f)
   of swRefused, swNoSystem:
     if r.sentence.len > 0: r.sentence else: f & " cannot be used."
   of swStalled: "the drive does not answer"
@@ -111,6 +110,8 @@ func infoLines(r: UnderlayRow): seq[RowLine] =
   if r.sessionOnly:
     result.add RowLine(text: f & " was added by an agent for this session: a project " &
       "does not keep it.", tone: tnNormal)
+  elif r.entry.byAgent:
+    result.add RowLine(text: f & " was added by an agent.", tone: tnNormal)
   if r.status in {usShown, usChanged}:
     for n in r.info.notes:
       result.add RowLine(text: n, tone: tnNormal)
@@ -158,7 +159,8 @@ func underlayRows*(rows: openArray[UnderlayRow];
       of swMissing, swStalled: tnDim
       of swRefused, swNoSystem: tnWarning
       else: tnNormal),
-      byAgent: r.sessionOnly, status: r.statusLine(word, p), lines: r.infoLines,
+      byAgent: r.sessionOnly or r.entry.byAgent, status: r.statusLine(word, p),
+      lines: r.infoLines,
       menu: r.menuOf)
     if v.status.len > 0:
       v.tooltip = v.status

@@ -438,9 +438,10 @@ type
       ## on a job; an existing file is never replaced
     ckUnderlay = "underlay"
       ## an underlay under the map (a GeoTIFF): add, remove, show or hide, set its opacity,
-      ## move it up or down, choose or clear its coordinate system. An underlay is named by the
-      ## absolute path it was added with. An agent's underlay is for the session: it is not
-      ## written into the project
+      ## move it up or down, choose or clear its coordinate system, or find a file that moved.
+      ## An underlay is named by the absolute path it was added with. Below keep an agent's
+      ## underlay lasts the session and is not written; at keep and above a writable project
+      ## keeps it, and the row says it was added by an agent.
     ckWindows = "window settings"
       ## the windows' job settings (the Files window's sort order, filter text, controller
       ## and vibrator, the Records and Trace rules windows' sort orders, the Output
@@ -889,11 +890,13 @@ type
       cutDest*: string ## the file to write: a new name, in a folder that exists
     of ckUnderlay:
       underlayDo*: UnderlayActionKind
-        ## ckUnderlay: what to do: add, remove, show, opacity, moveUp, moveDown, system or
-        ## clearSystem
+        ## ckUnderlay: what to do: add, remove, show, opacity, moveUp, moveDown, system,
+        ## clearSystem or find
       underlayFile*: string
         ## ckUnderlay: the underlay: for add, the absolute path of its file; for the others, the
         ## absolute path it was added with
+      underlayFound*: string
+        ## ckUnderlay, find: the absolute path of the file found in place of the one that moved
       underlayCode*: string
         ## ckUnderlay, add and system: the coordinate system's code ("EPSG:32614") the
         ## underlay is in; "" for add takes the system the file states
@@ -4050,8 +4053,8 @@ func underlays*(state: AppState): lent seq[UnderlayRow] {.inline.} =
   state.underlays
 
 func keptUnderlays*(state: AppState): seq[UnderlayEntry] =
-  ## What a project keeps of the pictures: the user's own, as they were last set in a window;
-  ## an agent's pictures, which are for the session, are left out.
+  ## What a project keeps of the pictures: the user's own, and an agent's that it keeps
+  ## (`byAgent`); an agent's picture for the session is left out.
   for r in state.underlays:
     if not r.sessionOnly: result.add r.kept
 
@@ -9425,6 +9428,9 @@ proc onTheMap(state: AppState; files: openArray[JoinFile]): string =
 proc keepImport(state: var AppState)
 proc planO(state: AppState; j: Joining): AutoOPlan
 proc makeO(state: var AppState; plan: AutoOPlan)
+proc dropUnderlays(state: var AppState)
+proc loadProjectUnderlays(state: var AppState)
+proc followMap(state: var AppState)
 
 proc finishImport(state: var AppState) =
   ## The import ends once its match is over and its files are on the map:
@@ -9550,7 +9556,7 @@ proc endJoin(state: var AppState; outcome: JoinOutcome; error = "") =
       else: discard state.survey.remove(id)
     state.pruneDerived()
     if j.added.len > 0:
-      state.map.followed(state.survey)
+      state.followMap()
       if state.checkLayer >= 0 and state.checkKey != wasKey:
         for s in state.sessions: # against the relation file the map has again
           if s.id == j.session: j.checkLater = true # (below)
@@ -10365,11 +10371,12 @@ proc clearSession(state: var AppState) =
       state.droppedLoads.add x.job
   for o in state.opening.mitems: o.unwanted = true
   while state.sessions.len > 0: state.closeSession(state.sessions.high, quiet = true)
+  state.dropUnderlays()
   var ids: seq[SurveyLayerId] = @[]
   for i in 0 ..< state.survey.layers.len:
     if state.survey.layers[i].origin == loSurveyFile: ids.add state.survey.layers[i].id
   for id in ids: discard state.survey.remove(id)
-  state.map.followed(state.survey)
+  state.followMap()
 
 proc releaseLock(state: var AppState) =
   ## Lets the project's lock go, on a job (a close on a share may wait).
@@ -11192,6 +11199,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
     let oi = state.originIndex(path)
     if oi >= 0 and marksKey(state.planReferenceOf(oi).marked) != was:
       state.askCorrelateAgain(path)
+  state.loadProjectUnderlays()
 
 proc takeKept(state: var AppState; m: sink Msg) =
   ## The survey copied into the project and `survey.bin` written.
@@ -11665,17 +11673,70 @@ proc refuseCrs(state: var AppState; code, why: string) =
 
 # --------------------------------------------------- pictures under the map --
 
+proc underlayPaths(state: AppState; e: UnderlayEntry): seq[string] =
+  ## Where `e` is looked for: the project's candidates, or the path it was added with.
+  if state.inProject:
+    result = candidates(ProjectPath(path: e.path, absolute: e.absolute), state.project.dir)
+  if result.len == 0 and e.key.len > 0: result = @[e.key]
+
+proc shownUnderlayBounds(state: AppState): Bounds =
+  ## The box of the underlays drawn now. Empty (`Bounds`' default: nothing in it) when the
+  ## Underlays group is hidden, or none is drawn. Passed to the map's limits so an underlay
+  ## larger than the survey can be reached. An empty box adds nothing (`followed`).
+  result = Bounds()
+  if mgUnderlays in state.settings.map.hiddenGroups: return
+  for r in state.underlays:
+    if r.isDrawn:
+      let b = r.placement.bounds
+      if b.west <= b.east and b.south <= b.north:
+        result.incl(b.west, b.south)
+        result.incl(b.east, b.north)
+
+proc followMap(state: var AppState) =
+  ## The map's limits follow the survey and the underlays that are drawn.
+  state.map.followed(state.survey, state.shownUnderlayBounds)
+
+proc dropUnderlays(state: var AppState) =
+  ## The pictures under the map are taken off, and their open jobs stopped.
+  for r in state.underlays.mitems:
+    if r.job != NoJob:
+      discard state.jobs.cancel(r.job)
+      r.job = NoJob
+  state.underlays.setLen 0
+
 proc startUnderlay(state: var AppState; i: int) =
   ## Starts the job that opens row `i`, in the map's system; an open still under way for it
   ## is stopped (its answer would be stale).
   template r: untyped = state.underlays[i]
   if r.job != NoJob: discard state.jobs.cancel(r.job)
   let chosen = if r.entry.crs.isSome: some(r.entry.crs.get.def) else: none(CrsDef)
+  let paths = state.underlayPaths(r.entry)
   r.status = usOpening
   r.sentence = ""
   r.job = state.jobs.submit(JobSpec(title: "Read " & r.entry.key.extractFilename,
-    lane: jlInteractive, reads: @[r.entry.key]), underlayOpenWork(r.id, r.entry.key,
-    state.mapCrs.get(CrsDef()), chosen, state.inbox.poster))
+    lane: jlInteractive, reads: paths), underlayOpenWork(r.id, paths, r.entry.identified,
+    r.entry.size, r.entry.modified, r.entry.quick, state.mapCrs.get(CrsDef()), chosen,
+    state.inbox.poster))
+
+proc loadProjectUnderlays(state: var AppState) =
+  ## The open project's underlays become the map's: what was there is dropped, and each kept
+  ## picture is opened on a job (off this thread).
+  state.dropUnderlays()
+  if not state.inProject: return
+  for e in state.project.doc.underlays:
+    inc state.underlayNext
+    state.underlays.add UnderlayRow(id: state.underlayNext, entry: e, kept: e)
+  for i in 0 ..< state.underlays.len: state.startUnderlay(i)
+  state.followMap()
+
+proc writeUnderlays(state: var AppState) =
+  ## What the project keeps of the pictures is written with the project, as other project
+  ## changes are. A read-only project, and a run with none, writes nothing.
+  if not state.inProject or state.project.readOnly: return
+  let next = state.keptUnderlays
+  if next == state.project.doc.underlays: return
+  state.project.doc.underlays = next
+  state.projectChanged()
 
 proc reopenUnderlays(state: var AppState) =
   ## The map's system changed: every picture is placed again.
@@ -11687,19 +11748,28 @@ proc agentMayChange(a: UnderlayActionKind): bool =
 
 proc underlayCommand(state: var AppState; cmd: Command) =
   ## `ckUnderlay`: the list of pictures changed by `apply` (which says in a sentence why it
-  ## cannot), then the pictures that need it opened on a job. An agent's change is for the
-  ## session: its picture is not kept (`sessionOnly`), and its show or opacity on the user's
-  ## picture leaves what is kept as it was. An agent may not remove, move or choose the system
-  ## of a picture the user added.
+  ## cannot), then the pictures that need it opened on a job. A writable project's kept list
+  ## is written with the project. An agent's add at keep and above is kept (`byAgent`); below
+  ## keep, or with no writable project, it is for the session (`sessionOnly`). An agent's show
+  ## or opacity stays out of what is kept. An agent may not remove, move, find or choose the
+  ## system of a picture the user added.
   let fromAgent = not cmd.origin.keeps
+  let writable = state.inProject and not state.project.readOnly
+  let agentKeeps = fromAgent and stores(cmd.origin, knKeep, state.agentLevel) and writable
   let key = cmd.underlayFile
   let at = state.underlays.find(key)
+  let own = at >= 0 and (state.underlays[at].sessionOnly or state.underlays[at].entry.byAgent)
   var a = UnderlayAction(kind: cmd.underlayDo)
   var why = ""
   case cmd.underlayDo
   of uaAdd:
     if key.len == 0 or not key.isAbsolute: why = "an underlay is named by its absolute path"
-    else: a.entry = initUnderlayEntry("", key)
+    else:
+      let placed = if state.inProject: placeOf(state.project.dir, key)
+                   else: ProjectPath(absolute: key)
+      a.entry = initUnderlayEntry(placed.path, if placed.absolute.len >
+          0: placed.absolute else: key)
+      a.entry.byAgent = fromAgent
     if why.len == 0 and cmd.underlayCode.strip.len > 0:
       why = crsCodeProblem(cmd.underlayCode)
       if why.len == 0:
@@ -11716,39 +11786,62 @@ proc underlayCommand(state: var AppState; cmd: Command) =
     a.systemFile = key
     why = crsCodeProblem(cmd.underlayCode)
     if why.len == 0: a.def = CrsDef(code: normalCode(cmd.underlayCode))
-  if why.len == 0 and fromAgent and at >= 0 and not state.underlays[at].sessionOnly and
-      not cmd.underlayDo.agentMayChange:
+  of uaFind:
+    if key.len == 0: why = "an underlay needs a file"
+    elif cmd.underlayFound.len == 0 or not cmd.underlayFound.isAbsolute:
+      why = "the file found is named by its absolute path"
+    elif at < 0: why = "no underlay " & key & " is under the map"
+    else:
+      let placed = if state.inProject: placeOf(state.project.dir, cmd.underlayFound)
+                   else: ProjectPath(absolute: cmd.underlayFound)
+      a.findFile = key
+      a.foundPath = placed.path
+      a.foundAbsolute = if placed.absolute.len > 0: placed.absolute else: cmd.underlayFound
+  if why.len == 0 and fromAgent and at >= 0 and not own and not cmd.underlayDo.agentMayChange:
     why = key & " was added by the user: an agent can only show or hide it and set its opacity"
+  let updateKept = why.len == 0 and (if fromAgent:
+    agentKeeps and cmd.underlayDo notin {uaShow, uaOpacity} and
+      (cmd.underlayDo == uaAdd or (own and not state.underlays[at].sessionOnly))
+  else:
+    cmd.underlayDo == uaAdd or at < 0 or not state.underlays[at].sessionOnly)
   if why.len == 0:
     var list: seq[UnderlayEntry] = @[]
     for r in state.underlays: list.add r.entry
-    # the user's change is made to what the project keeps as well, never copied from the
-    # session's entries (an agent's show or opacity stays out of it)
+    # a user's change, and an agent's kept add, is made to what the project keeps as well,
+    # never copied from the session's entries (an agent's show or opacity stays out of it)
     var keptList: seq[UnderlayEntry] = @[]
     for r in state.underlays:
       if not r.sessionOnly: keptList.add r.kept
     why = list.apply(a)
+    if why.len == 0 and updateKept: why = keptList.apply(a)
     if why.len == 0:
-      if not fromAgent: discard keptList.apply(a)
       for r in state.underlays: # a picture taken away stops its open
         if r.job != NoJob and list.find(r.entry.key) < 0: discard state.jobs.cancel(r.job)
       var rows: seq[UnderlayRow] = @[]
       for e in list:
-        let old = state.underlays.find(e.key)
+        var old = state.underlays.find(e.key)
+        if old < 0 and cmd.underlayDo == uaFind: old = state.underlays.find(key)
         if old >= 0:
           var r = move state.underlays[old]
           r.entry = e
-          if not fromAgent and not r.sessionOnly:
-            let k = keptList.find(r.kept.key)
+          if updateKept and not r.sessionOnly:
+            var k = keptList.find(e.key)
+            if k < 0 and cmd.underlayDo == uaFind: k = keptList.find(a.foundAbsolute)
             if k >= 0: r.kept = keptList[k]
           rows.add move(r)
         else:
           inc state.underlayNext
           rows.add UnderlayRow(id: state.underlayNext, entry: e, kept: e,
-            sessionOnly: fromAgent)
+            sessionOnly: fromAgent and not agentKeeps)
       state.underlays = move rows
-      if cmd.underlayDo in {uaAdd, uaSystem, uaClearSystem}:
-        state.startUnderlay(state.underlays.find(if cmd.underlayDo == uaAdd: a.entry.key else: key))
+      if cmd.underlayDo in {uaAdd, uaSystem, uaClearSystem, uaFind}:
+        let openKey = case cmd.underlayDo
+          of uaAdd: a.entry.key
+          of uaFind: a.foundAbsolute
+          else: key
+        state.startUnderlay(state.underlays.find(openKey))
+      if updateKept: state.writeUnderlays()
+      state.followMap()
   if why.len > 0: state.ignore(cmd, why)
 
 proc takeUnderlay(state: var AppState; m: Msg) =
@@ -11772,8 +11865,47 @@ proc takeUnderlay(state: var AppState; m: Msg) =
         r.status = usRefused
         r.sentence = m.underlayPlace.problem
       else:
-        r.status = usShown
-        r.sentence = ""
+        let opened = m.underlayInfo.path
+        var dirty = false
+        if opened.len > 0 and opened != r.entry.absolute and
+            normalizedPath(opened) != normalizedPath(r.entry.absolute):
+          let placed = if state.inProject: placeOf(state.project.dir, opened)
+                       else: ProjectPath(absolute: opened)
+          r.entry.path = placed.path
+          r.entry.absolute = if placed.absolute.len > 0: placed.absolute else: opened
+          if not r.sessionOnly:
+            r.kept.path = r.entry.path
+            r.kept.absolute = r.entry.absolute
+            dirty = true
+        if m.underlayHasQuick and (not r.entry.identified or r.entry.size != m.underlayInfo.size or
+            r.entry.modified != m.underlayInfo.modified or r.entry.quick != m.underlayQuick):
+          r.entry.identified = true
+          r.entry.size = m.underlayInfo.size
+          r.entry.modified = m.underlayInfo.modified
+          r.entry.quick = m.underlayQuick
+          if not r.sessionOnly:
+            r.kept.identified = true
+            r.kept.size = r.entry.size
+            r.kept.modified = r.entry.modified
+            r.kept.quick = r.entry.quick
+            dirty = true
+        elif not m.underlayHasQuick and not r.sessionOnly and r.entry.identified and
+            (r.entry.size != m.underlayInfo.size or r.entry.modified != m.underlayInfo.modified):
+          r.entry.size = m.underlayInfo.size
+          r.entry.modified = m.underlayInfo.modified
+          r.kept.size = r.entry.size
+          r.kept.modified = r.entry.modified
+          dirty = true
+        let changed = m.underlayChanged and not r.sessionOnly
+        r.status = if changed: usChanged else: usShown
+        if changed:
+          let name = if r.info.name.len > 0: r.info.name
+                     else: extractFilename(if r.entry.absolute.len > 0: r.entry.absolute
+                       else: r.entry.path)
+          r.sentence = changedSinceAdded(name)
+        else: r.sentence = ""
+        if dirty: state.writeUnderlays()
+    state.followMap()
 
 proc underlayJobEnded(state: var AppState; id: JobId; cancelled = true) =
   ## A job ended without an answer (cancelled, failed, or done with nothing posted, or taken
@@ -14026,7 +14158,7 @@ proc clearSurvey(state: var AppState; cmd: Command) =
       if state.survey.layers[i].origin == loSurveyFile: ids.add state.survey.layers[i].id
     for id in ids: discard state.survey.remove(id)
     state.resetDerived()
-    state.map.followed(state.survey)
+    state.followMap()
     for id in joined: state.dropKeys(id)
     for s in state.sessions: # the records are checked against no survey now
       if s.id notin joined and state.joinedRelations(s.id) < 0: state.checkRecords(s)
@@ -14375,7 +14507,7 @@ proc apply*(state: var AppState; cmd: Command) =
   assertUiThread()
   state.notKept = false
   state.applyCommand(cmd)
-  state.map.followed(state.survey) # a layer went (a file closed, a survey file unloaded)
+  state.followMap() # a layer went (a file closed, a survey file unloaded)
   state.relink()
   state.followHidden()
   state.followAux()
@@ -16755,6 +16887,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
     state.prepareNext() # (turned on or off)
     if raw: # the tiles carry their raw samples, or no longer: made again from the samples held
       for k in 0 ..< state.panels.len: state.resample(k)
+    state.followMap()
   of ckExportSettings:
     if not state.refusedExport(cmd):
       state.diskIo.replace(cmd.docPath, settingsDocument(state.kept),
@@ -17096,7 +17229,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
       if given.len == 0: state.ignore(cmd, "a file name was empty")
       else: state.loadSurvey(canonical(given))
   of ckMapView:
-    state.map.followed(state.survey)
+    state.followMap()
     state.map.setView(keptMap(cmd.mapView, state.map.limits), cmd.mapRemember)
   of ckMapBack:
     discard state.map.goBack()
@@ -17152,7 +17285,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
       state.selection.pointAnchor = anchor
     if cmd.jump and traces.len > 0 and shotLogId < 0: state.showPoints(cmd)
     if cmd.zoomMap and cmd.points.len > 0 and state.map.view.isSet:
-      state.map.followed(state.survey)
+      state.followMap()
       let v = stationView(state.survey, cmd.points, state.map.view, state.map.limits)
       if v != state.map.view:
         state.map.setView(v, true)
@@ -17671,7 +17804,7 @@ proc drainInbox*(state: var AppState): bool =
   if state.leftChecks.len > 0: state.leftChecks.keepItIf(state.jobs.workingOn(it.job))
   state.prepareNext() # (once the main panel has its tile; or a prepare ended)
   if state.stoppedWaiting: state.followNewest() # (a stopped .dat's time may be up)
-  state.map.followed(state.survey) # a layer came, or went with a file
+  state.followMap() # a layer came, or went with a file
   state.relink()
   state.followHidden()
   state.followAux()

@@ -393,6 +393,9 @@ type
       underlayId*: int ## the picture's number in the state
       underlayInfo*: UnderlayInfo ## what the file is
       underlayPlace*: Placement ## where it lies in the map's system
+      underlayChanged*: bool ## the file is not the one whose identity the project kept
+      underlayQuick*: uint64 ## the quick hash read with the open; 0 when it could not be
+      underlayHasQuick*: bool ## `underlayQuick` was read
     of mkUnderlayFailed:
       failedId*: int ## the picture's number in the state
       failedInfo*: UnderlayInfo ## what was learnt before it failed; `problem` says why

@@ -3,9 +3,9 @@
 ## along) and "Project" (Project > Project...: the project open, its data
 ## folders found or missing with Locate..., its survey and whether each file
 ## is as it was copied in, with Update from the original when one changed,
-## and Close project). Both float, as "File memory" does; the Project window
-## comes forward by itself when an original changed, since the change is
-## never taken unasked.
+## the underlays it keeps, and Close project). Both float, as "File memory"
+## does; the Project window comes forward by itself when an original changed,
+## since the change is never taken unasked.
 
 import std/[algorithm, os, options, strutils, times]
 import imguin/cimgui
@@ -491,10 +491,24 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
           if o.state == osChanged: igTextColored(vec4(t.roles[rlWarning]), "%s", line.cstring)
           else: igTextUnformatted(line.cstring, nil)
           tip("Copied from " & c.original.absolute)
-        if button(IconTrash & "  " & ClearSurveyWords, "project.survey.clear",
-            (if p.readOnly: "Not offered: the project is open read-only (" & p.whyReadOnly & ")"
-            else: ClearSurveyHelp), not p.readOnly, marks) and ui.focusProject.acts:
-          res.clearSurvey = true
+      igSeparatorText("Underlays")
+      var kept = 0
+      for i, r in st.underlays:
+        if not r.sessionOnly:
+          inc kept
+          let name = if r.entry.name.len > 0: r.entry.name
+                     else: extractFilename(if r.entry.absolute.len > 0: r.entry.absolute
+                       else: r.entry.path)
+          let line = name & (if r.entry.byAgent: " (added by an agent)" else: "")
+          igTextUnformatted(line.cstring, nil)
+          marks.mark("project.underlay." & $i)
+      if kept == 0:
+        igTextDisabled("None")
+        marks.mark("project.underlays none")
+      if button(IconTrash & "  " & ClearSurveyWords, "project.survey.clear",
+          (if p.readOnly: "Not offered: the project is open read-only (" & p.whyReadOnly & ")"
+          else: ClearSurveyHelp), not p.readOnly, marks) and ui.focusProject.acts:
+        res.clearSurvey = true
       ui.drawCrs(st, t, marks, res)
       ui.drawMoves(st, t, marks, res)
       ui.drawSensors(st, t, marks, res)

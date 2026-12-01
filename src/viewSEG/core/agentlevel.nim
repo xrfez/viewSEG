@@ -178,9 +178,12 @@ const NeedOf*: array[CommandKind, Need] = [
   ## keep: what the project stores. With no project the door raises them to
   ## write (`RaisedWithoutProject`). A copy with no project is asked and then
   ## ignored: it never writes the program's own archive.
-## `ckUnderlay` is a change: the underlay an agent adds lasts the session; the
-## keep of a session underlay has no form yet. `ckAgentLevel` is never: only a
-## window sets how far agent control may go.
+## `ckUnderlay` is a change, including `find`: an add at keep is the same class
+## (the floor is not raised; a write is the handler's keep gate, not a higher
+## Need). Below keep an agent's underlay lasts the session; at keep and above a
+## writable project keeps the one an agent adds, and a Find that writes the path
+## follows that same gate. `ckAgentLevel` is never: only a window sets how far
+## agent control may go.
 
 const
   FileRefusal* = {ckExportSettings, ckResetSettings, ckSaveLayout, ckExportLayout, ckImportLayout,

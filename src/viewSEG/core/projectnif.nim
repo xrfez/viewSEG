@@ -322,6 +322,7 @@ proc writeUnderlays(w: var NifWriter; d: ProjectDoc) =
       w.value("quick", hex(e.quick))
     w.value("shown", e.shown)
     w.value("opacity", clampOpacity(e.opacity))
+    if e.byAgent: w.value("agent", true)
     if e.crs.isSome and e.crs.get.origin == coUser: w.writeSourceCrs(e.crs.get, e.crsLater)
     for n in e.later: w.add n
     w.close
@@ -1181,6 +1182,7 @@ proc readUnderlay(r: var Reading; n: NifNode; d: var ProjectDoc) =
           quick = v
           sawQuick = true
       of "shown": r.flag(k, e.shown)
+      of "agent": r.flag(k, e.byAgent)
       of "opacity":
         var x = 0.0
         if finiteNumber(k, x): e.opacity = clampOpacity(x)

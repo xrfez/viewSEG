@@ -242,6 +242,9 @@ type
     addUnderlay*: bool
       ## the gear's "Add underlay..." was chosen: the app shows the file dialog and adds each
       ## file chosen
+    findUnderlay*: string
+      ## a row's **Find...** was chosen: the underlay it names; the app shows the file dialog
+      ## and relinks it to the file chosen
 
 proc startGpu*(mu: var MapUi; maxTexture = 0): string =
   ## Makes the map's renderer, with the GL context current and the GL
@@ -1075,7 +1078,7 @@ proc drawLayers(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ma
     igBeginDisabled(not on)
     if g == mgUnderlays:
       any = st.underlays.len > 0
-      mu.unders.drawRows(st, marks, res.commands, t)
+      mu.unders.drawRows(st, marks, res.commands, t, res.findUnderlay)
     else:
       for i, l in layers:
         if l.key.kind notin {mlHighlight, mlShotLog} and l.group == g:
