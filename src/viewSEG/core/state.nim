@@ -11674,6 +11674,10 @@ const CrsLockedWords* = "The project's coordinate system cannot be changed while
   "project has a survey: remove the survey files to change it."
   ## What a change of the project's system is told once a survey is imported.
 
+func crsLocked(state: AppState): bool =
+  ## Whether the project's coordinate system is locked: a project is open and has a survey.
+  state.inProject and state.project.doc.hasSurvey
+
 proc refuseCrs(state: var AppState; code, why: string) =
   state.log.add(sevWarning, "project", "The coordinate system \"" & code.shownCode &
     "\" was not set: " & why & ".")
@@ -12000,7 +12004,7 @@ proc projectCrs(state: var AppState; cmd: Command) =
   if state.inProject and p.readOnly:
     state.log.add(sevWarning, "project", ReadOnlyCrs)
   elif state.refuseBelowKeep(cmd): discard
-  elif state.inProject and p.doc.hasSurvey:
+  elif state.crsLocked:
     state.log.add(sevWarning, "project", CrsLockedWords)
   elif cmd.crsCode.strip.len > 0:
     let why = crsCodeProblem(cmd.crsCode)
@@ -12072,6 +12076,10 @@ proc takeCrs(state: var AppState; m: Msg) =
     if m.crsAsk != state.crsProjectAsk: return
     if m.crsProblem.len > 0:
       state.refuseCrs(m.crsDef.code, m.crsProblem)
+      return
+    if state.crsLocked:
+      # the survey came in while the look-up ran
+      state.log.add(sevWarning, "project", CrsLockedWords)
       return
     let was = state.mapCrs
     if was.isSome and was.get.code == m.crsDef.code and was.get.wkt == m.crsDef.wkt:

@@ -33,10 +33,10 @@
 ##
 ## A project with a survey imported keeps its system, set or taken away, by a window and by
 ## an agent alike, in the sentence that says to remove the survey files; with the survey gone
-## the change works. The lock is asked when the command is given, so a system asked for
-## before the first import is in is not refused.
+## the change works. An answer that comes after the survey is in is not applied (said once).
 ##
-## Seen to fail: with the lock not checked, "the locked system changed"; with the project's document not marked changed, "the project's file has
+## Seen to fail: with the lock not checked, "the locked system changed"; with the answer not
+## checked, "a late answer changed the locked system"; with the project's document not marked changed, "the project's file has
 ## no system"; with a read-only project written, "a clear in a read-only project" and "a
 ## read-only project was changed"; with a bad code set anyway, "a bad code set a system";
 ## with the clear leaving the document's system, `doc.crs.isNone` after "set again"; with
@@ -657,9 +657,33 @@ proc main*() =
         st.flushFiles()
         doAssert "EPSG:32140" in readFile(documentOf(job)), "the file lost its system"
         # The survey files removed: the change works again.
-        st.project.doc.survey = @[]
+        st.apply Command(kind: ckClearSurvey)
+        doAssert st.settle(not st.project.doc.hasSurvey), "the survey was not cleared"
         st.apply Command(kind: ckProjectCrs, crsCode: "EPSG:2278")
         doAssert st.settle(st.mapCrs.get.code == "EPSG:2278"), "no change after the survey went"
+        discard st.shutdown()
+
+      block locked_answer_late:
+        let job = fx.dir / "LockedLate"
+        var st = start(config)
+        st.newProject(job)
+        st.setNow("EPSG:32140", "is now NAD83")
+        st.flushFiles()
+        let rev = st.project.docRev
+        let before = readFile(documentOf(job))
+        st.apply Command(kind: ckProjectCrs, crsCode: "EPSG:2278") # the look-up is in flight
+        st.project.doc.survey = sample().survey # the survey is in before its answer is taken
+        doAssert st.settle(st.said(CrsLockedWords)), "the late answer was not refused"
+        doAssert st.settle(st.idle) and st.mapCrs.get.code == "EPSG:32140",
+          "a late answer changed the locked system"
+        var told = 0
+        for e in st.log:
+          if CrsLockedWords in e.text: inc told
+        doAssert told == 1, "the sentence was logged " & $told & " times"
+        st.project.doc.survey = @[]
+        st.flushFiles()
+        doAssert st.project.docRev == rev and readFile(documentOf(job)) == before,
+          "the late answer changed the project"
         discard st.shutdown()
 
       block chosen_by_hand:
