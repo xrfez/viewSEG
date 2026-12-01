@@ -407,7 +407,7 @@ second.
 
 | | v1 | Later |
 |---|---|---|
-| Data folders (relative, re-pointable); the Files window follows the latest file of a listed folder | yes | |
+| Data folders (relative, re-pointable) | yes | a folder followed as files arrive |
 | The survey: copies of its files, their originals, the options, units, header notes | yes | several surveys (preplot and as shot) |
 | The survey as imported (`survey.bin`); the originals checked, Update from the original | yes | |
 | Every file opened is matched to the project's survey, no window, no survey file read | yes | |
@@ -460,7 +460,7 @@ drawn as the files give them.
 While the project has a survey imported the system is locked: the buttons are dimmed and say
 "The project's coordinate system cannot be changed while the project has a survey: remove the
 survey files to change it." A read-only project is not changed either. A seismic file whose
-headers state a system that is not the project's is warned about once in Messages, and its
+headers state systems and none of them is the project's is warned about once in Messages, and its
 coordinates are used as they are. The commands an agent gives for the same are under
 [Agent control](#agent-control).
 

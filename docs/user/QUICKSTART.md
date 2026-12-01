@@ -2596,14 +2596,15 @@ on your computer, not in the project folder. To carry it with a project, open th
 choose **Project > Database > Backup**: a copy is written into the project folder as
 `records.vsdb`. On another computer, **Project > Database > Import** replaces that computer's
 records with the copy, after you confirm; nothing is imported on its own. The Project window
-shows **Database backup:** with the date of the copy, or `none`. Both items are dimmed with a
-reason while a read-only project is open, a backup or import is running, or no project is
-open. Details: [Projects](../project.md).
+shows **Database backup:** with the date of the copy, or `none`, `checking` or `not
+answering`. Both items are dimmed with a reason while a read-only project is open, a backup or
+import is running, or no project is open. Import is also dimmed when there is no copy, while
+the copy is still being checked, and while the folder does not answer. Details: [Projects](../project.md).
 
 ## Agent control
 
 An AI assistant can operate the running program while you watch: **Tools > Agent control**
-turns it on (it is off at every start). **Tools > Settings...** has an **Agent** section where
+turns it on (it is off at a start unless you start with `--mcp`). **Tools > Settings...** has an **Agent** section where
 you set how far it may go: **Look** (read only), **Change** (change what is shown, for the
 session), **Keep** (the default: also change what the project and the settings keep) or
 **Write** (also write files; each write asks you first, in the Messages window). The status
