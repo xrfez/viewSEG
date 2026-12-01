@@ -11958,9 +11958,13 @@ func crsLocked(state: AppState): bool =
 
 func fileCrsLockedWords(state: AppState; name: string; origin: CommandOrigin): string =
   ## What is said when the source system of survey file `name` cannot be changed: the
-  ## survey is loaded. Clear it, choose the system, then load the files again. An agent
-  ## who cannot clear is told the door's words for `clear survey` (below keep while the
-  ## project keeps the survey, otherwise below change), not those steps.
+  ## survey is loaded. A read-only project says that, for the window and for an agent at
+  ## every level; a late answer uses the same words. Otherwise clear it, choose the system,
+  ## then load the files again. An agent who cannot clear is told the door's words for
+  ## `clear survey` (below keep while the project keeps the survey, otherwise below
+  ## change), not those steps.
+  if state.inProject and state.project.readOnly:
+    return "The project is read-only: the coordinate system of " & name & " is not changed."
   let need =
     if state.inProject and (state.project.doc.hasSurvey or state.project.doc.hasImport):
       alKeep

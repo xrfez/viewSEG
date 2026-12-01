@@ -34,6 +34,9 @@
 ## A project with a survey imported keeps its system, set or taken away, by a window and by
 ## an agent alike, in the sentence that says to remove the survey files; with the survey gone
 ## the change works. An answer that comes after the survey is in is not applied (said once).
+## A read-only project that keeps a datum-less file refuses a change or a clearing of that
+## file's system, for the window and for an agent at every level, and a late answer, with
+## the read-only sentence; nothing is written.
 ##
 ## Seen to fail: with the lock not checked, "the locked system changed"; with the answer not
 ## checked, "a late answer changed the locked system"; with a file's answer taken
@@ -49,7 +52,9 @@
 ## system changed the document"; with `crsLater` cleared on set, "the unknown child was
 ## lost"; with the dropped choice not said, "the dropped choice was not said"; with the
 ## look-ups made stale neither on a project's opening nor on its closing, "the run's system
-## came back after the project closed" (either alone is covered by the other); and, from
+## came back after the project closed" (either alone is covered by the other); with a
+## read-only project that keeps a file still naming the clear steps, or telling an agent
+## below keep to raise its level, "a read-only project was told to clear"; and, from
 ## before: with the writer leaving out the files' systems, "a file's system came back"; with
 ## the reader taking a node that has neither code nor wkt, "(crs (name "nothing"))" was not
 ## said; with the identity not compared, "another size" kept the system.
@@ -404,6 +409,9 @@ proc main*() =
         ## Every look-up has ended; their answers are not taken in yet.
         waitUntil(st.jobs.active.len == 0)
 
+      proc lastText(st: AppState): string =
+        if st.log.len == 0: "" else: st.log[st.log.len - 1].text
+
       proc newProject(st: var AppState; dir: string) =
         st.apply Command(kind: ckNewProject, projectPath: dir)
         doAssert st.settle(st.inProject and st.project.dir == canonical(dir))
@@ -740,6 +748,87 @@ proc main*() =
           "a raised level was still told it needs keep"
         doAssert not st.said("needs keep"), "a raised level was told it needs keep"
         discard st.shutdown()
+
+      block read_only_kept_file:
+        # A read-only project keeps a datum-less file. choose crs is the read-only
+        # sentence at keep and below keep, for the window and for an agent, and for
+        # a late answer. Clear is refused. Nothing is written.
+        const Ro = "The project is read-only: the coordinate system of rokept.p1 is not changed."
+        let file = fx.dir / "rokept.p1"
+        var lf = PLogicalFile(format: pfP1, header: @["H0100 angles and no datum"])
+        var rec = initP1Record()
+        (rec.lineName, rec.pointName, rec.point) = ("1", "1", 1.0)
+        (rec.longitude, rec.latitude) = (-97.5, 28.0)
+        lf.records.add rec
+        doAssert writeP1(P1File(files: @[lf]), file).len == 0
+        let job = fx.dir / "ReadOnlyKept"
+        var owner = start(config)
+        owner.newProject(job)
+        owner.setNow("EPSG:32140", "is now NAD83")
+        owner.project.doc.survey = @[SurveyCopy(kind: jkP1, copy: "survey/files/rokept.p1",
+          original: ProjectPath(absolute: file),
+          crs: some(SourceCrs(def: CrsDef(code: "EPSG:4267", name: "NAD27"), origin: coUser)))]
+        owner.projectChanged()
+        owner.flushFiles()
+        let before = readFile(documentOf(job))
+        doAssert "EPSG:4267" in before and "rokept.p1" in before, "the kept choice was not written"
+        var st = start(config)
+        st.apply Command(kind: ckOpenProject, projectPath: job)
+        doAssert st.settle(st.inProject and st.project.readOnly and st.project.doc.hasSurvey and
+          st.project.doc.survey[0].crs.get.def.code == "EPSG:4267" and st.jobs.active.len == 0),
+          st.lastText
+        let kept = st.project.doc.survey[0].original.absolute
+        doAssert kept.extractFilename == "rokept.p1", kept
+        proc ask(st: var AppState; origin: CommandOrigin; level: AgentLevel; byHand: bool) =
+          st.agentLevel = level
+          st.apply Command(kind: ckChooseCrs, origin: origin, crsChoice: CrsChoice(path: kept,
+            code: "EPSG:4326", byHand: byHand))
+          doAssert st.settle(st.jobs.active.len == 0) and st.lastText == Ro,
+            "a read-only project was told to clear: " & st.lastText
+          var picked = CrsDef()
+          doAssert not st.crsChoices.chosenFor(kept, picked), "a refused choice was stored"
+        ask(st, coWindow, alKeep, true)
+        ask(st, coAgent, alKeep, true)
+        ask(st, coAgent, alWrite, true)
+        ask(st, coAgent, alChange, true)
+        ask(st, coAgent, alLook, true)
+        ask(st, coWindow, alKeep, false)
+        ask(st, coAgent, alChange, false)
+        let copyPath = st.project.dir.partOf(st.project.doc.survey[0].copy)
+        st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: copyPath,
+          code: "EPSG:4326", byHand: true))
+        doAssert st.settle(st.jobs.active.len == 0) and st.lastText == Ro, st.lastText
+        st.apply Command(kind: ckClearSurvey)
+        doAssert "open read-only" in st.lastText, st.lastText
+        doAssert st.project.doc.survey[0].crs.get.def.code == "EPSG:4267"
+        st.flushFiles()
+        doAssert readFile(documentOf(job)) == before, "a read-only project was written"
+        # A look-up that answers after the file is loaded says the same, at keep and below.
+        let late = fx.dir / "rolate.p1"
+        writeFile(late, readFile(file))
+        st.agentLevel = alChange
+        st.apply Command(kind: ckChooseCrs, origin: coAgent, crsChoice: CrsChoice(path: late,
+          code: "EPSG:4326", byHand: true))
+        st.project.doc.survey.add SurveyCopy(kind: jkP1, copy: "survey/files/rolate.p1",
+          original: ProjectPath(absolute: late))
+        doAssert st.settle(st.jobs.active.len == 0) and st.lastText ==
+          "The project is read-only: the coordinate system of rolate.p1 is not changed.",
+          st.lastText
+        var picked = CrsDef()
+        doAssert not st.crsChoices.chosenFor(late, picked), "the late answer was stored"
+        let lateW = fx.dir / "rolatew.p1"
+        writeFile(lateW, readFile(file))
+        st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: lateW, code: "EPSG:4326",
+          byHand: true))
+        st.project.doc.survey.add SurveyCopy(kind: jkP1, copy: "survey/files/rolatew.p1",
+          original: ProjectPath(absolute: lateW))
+        doAssert st.settle(st.jobs.active.len == 0) and st.lastText ==
+          "The project is read-only: the coordinate system of rolatew.p1 is not changed.",
+          st.lastText
+        st.flushFiles()
+        doAssert readFile(documentOf(job)) == before, "the late answer wrote the project"
+        discard st.shutdown()
+        discard owner.shutdown()
 
       block chosen_by_hand:
         var st = start(config)

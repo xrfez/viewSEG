@@ -361,7 +361,10 @@ on the map is, from a system the user chose for that file (kept with its copy) o
 chose none, from what the file says. Once that survey file is loaded, a change or a clearing
 of the system chosen for it is refused and changes nothing, as is an answer that arrives
 after the file is loaded: clear the survey (Project > Clear survey), choose the system,
-then load the survey files again. File > Open of a survey file the project keeps is placed the same way. A file that cannot be placed is refused in those words
+then load the survey files again, unless the project is read-only ("The project is
+read-only: the coordinate system of the file is not changed."). File > Open of a survey
+file the project keeps is placed the same way.
+A file that cannot be placed is refused in those words
 and left out, and the project still opens. With no project system, a latitude/longitude file
 is drawn at its degree values, as a map-only load of that file is.
 
