@@ -4,6 +4,10 @@
 ## and a click of the tick are kept in `layout.nif`; closing and opening the project again
 ## leaves those bytes as they were, and the scale drawn is the one the book kept.
 ##
+## Dear ImGui reports the windows' arrangement a second after a change, and closing the project
+## saves it at once, so the comparisons of `layout.nif` leave the arrangement out and keep the
+## windows book byte for byte.
+##
 ## Seen to fail: with the size control not posting its patch, "the drag reaches the book"
 ## never happened; with the tick not posted, "the tick reaches the book" never happened.
 ## With the layout file looked up on the window's thread, the UI thread called the file
@@ -12,7 +16,7 @@
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
 import std/[monotimes, options, os, strutils]
-import viewSEG/core/[geometry, project, state, windowbook]
+import viewSEG/core/[geometry, layouts, project, state, windowbook]
 import viewSEG/ui/imgui/app
 import viewSEG/view/maplayers
 import utils/[faultyfs, fixtures, waiting]
@@ -29,6 +33,15 @@ proc click(f: FrameInfo; at: Vec2; button = 1) =
   f.moveMouse(at)
   f.pressMouse(at, true, button)
   f.pressMouse(at, false, button)
+
+proc withoutArrangement(text: string): string =
+  ## The layout file's text without its `(imgui "...")` arrangement, which Dear ImGui reports
+  ## a second after a change and which is rightly saved whenever that lands; the windows
+  ## book stays whole.
+  var problems: seq[string]
+  var l = readLayout(text, "layout.nif", problems)
+  l.imgui = ""
+  layoutDocument(l)
 
 proc has(f: FrameInfo; name: string): bool = f.markOf(name).size.x > 0
 
@@ -135,7 +148,8 @@ proc main*() =
     proc reopened(f: FrameInfo): bool =
       if not (f.core.inProject and f.core.project.dir == job and f.core.jobs.active.len == 0):
         return false
-      doAssert readFile(layoutPath) == bytes, "opening the project again wrote layout.nif"
+      doAssert readFile(layoutPath).withoutArrangement == bytes.withoutArrangement,
+        "opening the project again wrote layout.nif"
       f.core.windows.mapLayers.len == 1 and f.core.windows.mapLayers[0].scaleOf == kept and
         not f.core.windows.mapLayers[0].shown
     step("the project again, the bytes unchanged", openJob, reopened)
@@ -149,7 +163,8 @@ proc main*() =
       doAssert f.core.map.scaleOf(key) == f.core.windows.mapLayers[0].scaleOf,
         "the drawn scale is not the book's"
       doAssert not f.core.map.shown(key), "the tick did not come back"
-      doAssert readFile(layoutPath) == bytes, "loading the survey wrote layout.nif"
+      doAssert readFile(layoutPath).withoutArrangement == bytes.withoutArrangement,
+        "loading the survey wrote layout.nif"
       true
     step("the drawn scale matches the book", loadAgain, drawn)
 
