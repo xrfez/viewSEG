@@ -22,7 +22,7 @@ project; nothing about it lives anywhere else (the user's recent projects aside)
 ```
 Land 2026/                  the project folder: this is what is opened
   project.nif               the project document (NIF text)
-  layout.nif                the windows' arrangement and job settings (Files: sort, filter, controller, vibrator; Records: sort)
+  layout.nif                the windows' arrangement and job settings (Files: sort, filter, controller, vibrator; Records: sort; Trace rules: sort)
   survey/
     files/                  copies of the survey files imported (SPS, SEG P1, CSV tables)
     survey.bin              the survey as imported: what parseSEG read from the copies

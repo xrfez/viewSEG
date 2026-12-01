@@ -43,7 +43,7 @@ type
     imgui*: string ## the toolkit's own layout text
     windows*: WindowBook
       ## the Files window's sort order, filter, controller and vibrator, and the Records
-      ## window's sort order; the default when
+      ## and Trace rules windows' sort orders; the default when
       ## the file has none
 
   SavedLayout* = object
