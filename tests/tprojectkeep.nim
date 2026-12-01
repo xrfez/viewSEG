@@ -30,7 +30,8 @@
 ## - An Update refused (an original written during both tries) or cancelled
 ##   leaves the copies, the document and survey.bin as they were.
 ##
-## Seen to fail: with `commitCopies` moving one by one with no set-aside, "the first copy
+## Seen to fail: with the wait reading the user's records database (`rowAt(config, ...)`) instead of
+## the open project's own (`recordsFile`), "the hash waited for the original's look"; with `commitCopies` moving one by one with no set-aside, "the first copy
 ## was left replaced"; with `resolveResume` taking an absolute path outside the project and its data
 ## folders, "is not in the project or its data folders"; with it refusing a copy that is
 ## inside survey/files, "the cut-short import of the existing copies was not taken up"; with
@@ -174,7 +175,8 @@ proc main*() =
         edited: @[again.sessions[0].base + 3], on: true) # a record to confirm
       # (within StallAfter: past it the lane would give the hash a runner of its own)
       doAssert waitUntil((discard again.drainInbox(); again.persist();
-        rowAt(config, data).isSome and rowAt(config, data).get.full.isSome),
+        rowAtDb(again.recordsFile, data).isSome and
+          rowAtDb(again.recordsFile, data).get.full.isSome),
         initDuration(seconds = 2)) and
         inStep("looking at survey.s").len == 1, "the hash waited for the original's look"
       releaseStep("looking at survey.s")

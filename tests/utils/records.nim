@@ -71,6 +71,20 @@ proc editsAt*(config, path: string): EditLists =
   let r = rowAt(config, path)
   if r.isSome: r.get.listsOf else: EditLists()
 
+proc rowAtDb*(db, path: string): Option[ContentRow] =
+  ## `rowAt` of the records database at `db` (a project's own, or the user's).
+  var best: Sighting
+  var found = false
+  var rows: seq[ContentRow] = @[]
+  readDb(db, proc (d: Database) =
+    for s in d.sightingsUnder(""):
+      if s.path == path and (not found or s.seenAt > best.seenAt):
+        (best, found) = (s, true)
+    if found: rows = d.listContents(1_000_000))
+  if found:
+    for r in rows:
+      if r.id == best.contentId: return some(r)
+
 proc editsIn*(db, path: string): EditLists =
   ## `editsAt` of the records database at `db` (a project's own, or the user's).
   var best: Sighting
