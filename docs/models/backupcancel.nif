@@ -1,0 +1,51 @@
+(stmts#Hypothesis: a cancel asked before the rename still replaces the folder copy, or a
+ rename that already happened is reported stopped, or a copy that was not replaced is
+ reported backed up.
+ Source: src/viewSEG/core/filesystem.nim placeClosedDb (stop asked after the destination
+ is entered and before the rename) and src/viewSEG/core/projectjobs.nim
+ backupDatabaseWork (plWritten is told as backed up, then a cancel as stopped).
+ Variables: cx 0 not asked, 1 asked; at 0 before the check, 1 will rename, 2 skipped,
+ 3 renamed; told 0 none, 1 stopped, 2 backed up; early 0 not yet, 1 cancel was set at
+ the check, 2 it was not. Quit is the same cancel flag.
+ Switches: Mut 0 no mutation, 1 skip the check and always rename, 2 report stopped
+ after a rename when a cancel was asked. Witness selects the reachability check.
+ Expected: base passes; Witness=(true) fails; Mut=1 fails; Mut=2 fails.#
+  (variables :cx.0. :at.0. :told.0. :early.0.)
+  (assign Mut.0. 0)
+  (assign Witness.0. (false))
+
+  (def :Init.0.
+    (and (prime cx.0. 0) (prime at.0. 0) (prime told.0. 0) (prime early.0. 0)))
+
+  (def :Cancel.0.#the user, or quit, asks the job to stop, until it has reported#
+    (and (eq cx.0. 0) (eq told.0. 0) (prime cx.0. 1)))
+
+  (def :DiskCheck.0.#placeClosedDb, after enter and before the rename. Mut 1 skips it.#
+    (and (eq at.0. 0) (eq early.0. 0)
+      (if (and (eq cx.0. 1) (not (eq Mut.0. 1)))
+        (and (prime at.0. 2) (prime early.0. 1))
+        (and (prime at.0. 1) (prime early.0. (if (eq cx.0. 1) 1 2))))))
+
+  (def :DiskRename.0.#the rename, the point of no return#
+    (and (eq at.0. 1) (prime at.0. 3)))
+
+  (def :Report.0.#plWritten is backed up even if a cancel arrived after; else stopped#
+    (and (eq told.0. 0) (or (eq at.0. 2) (eq at.0. 3))
+      (prime told.0.
+        (if (eq at.0. 3)
+          (if (and (eq Mut.0. 2) (eq cx.0. 1)) 1 2)
+          1))))
+
+  (def :Next.0. (or Cancel.0. DiskCheck.0. DiskRename.0. Report.0.))
+
+  (def :Safe.0.#cancel before the check does not rename; a rename is not told stopped;
+    a copy not replaced is not told backed up#
+    (and (not (and (eq early.0. 1) (eq at.0. 3)))
+      (not (and (eq at.0. 3) (eq told.0. 1)))
+      (not (and (not (eq at.0. 3)) (eq told.0. 2)))))
+
+  (def :Reached.0.#Witness: cancel before the check, rename skipped, told stopped#
+    (and (eq early.0. 1) (eq at.0. 2) (eq told.0. 1)))
+
+  (spec (always-stutter Init.0. Next.0. (tuple cx.0. at.0. told.0. early.0.)))
+  (check (if Witness.0. (not Reached.0.) Safe.0.)))

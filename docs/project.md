@@ -17,7 +17,8 @@ program's own database and are not shown in the project; they are shown with no 
 open. Edits made with no project are not brought into a new project. A project with no id,
 and one open read-only, keep the user's database. Opening, closing, quitting and jobs do
 not write a records file in the project folder. Project > Database > Backup, when the user
-asks, writes a copy there as `records.vsdb`. Nothing else writes that copy.
+asks, writes a copy there as `records.vsdb`. A cancel before that copy is in place leaves
+the earlier one. Nothing else writes that copy.
 
 The choices made with the user are listed under [Decisions](#decisions) at the end.
 
@@ -72,8 +73,8 @@ not there, not in the project folder. With no project, or a project with no id, 
 open read-only, it is the user's database (`<config>/records/records.vsdb`). A project
 made by an earlier version may have a `files/` folder, which is not read. Opening,
 closing, quitting and jobs do not write a records file in the project folder. Project >
-Database > Backup, when the user asks, writes a copy there as `records.vsdb`. Nothing
-else writes that copy.
+Database > Backup, when the user asks, writes a copy there as `records.vsdb`. A cancel
+before that copy is in place leaves the earlier one. Nothing else writes that copy.
 - **`survey/files/`** holds copies of the survey files imported, so a project handed over
   carries its survey. Each copy keeps its original's path and identity (below).
 - **`shotlogs/`** holds copies of shot logs imported into the project. The document

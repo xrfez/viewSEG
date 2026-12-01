@@ -765,6 +765,12 @@ proc cancelled*(ctx: JobContext): bool {.raises: [].} =
     let i = ctx.q.find(ctx.id)
     result = i < 0 or ctx.q.recs[i].info.cancelRequested
 
+proc stopAsked*(ctx: JobContext): bool {.raises: [].} =
+  ## Whether this job was asked to stop. False when `ctx` names no job (a
+  ## place that no job is waiting on).
+  if ctx.q == nil: return false
+  ctx.cancelled
+
 proc checkCancelled*(ctx: JobContext) =
   ## Raises `JobCancelledError` once a cancel was asked for.
   if ctx.cancelled:

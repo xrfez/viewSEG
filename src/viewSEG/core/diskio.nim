@@ -27,7 +27,8 @@
 ## - **Place** puts a closed copy of a records database in a project folder, when the
 ##   file there is still the one the caller last wrote (`copyStamp`), and posts how it
 ##   ended (`mkRecordsPlaced`); the copy handed over is removed in every case. A job
-##   may wait for that place (`placeDbWait`) instead of a posted message.
+##   may wait for that place (`placeDbWait`) instead of a posted message, and be
+##   stopped before the rename: the earlier file then stays.
 ## - **Read** reads a whole file up to a size, and posts it (or why it could
 ##   not be read) for the UI thread, with its NIF tree (`parseNif`) or why
 ##   it is not NIF, so the UI thread only takes in a tree.
@@ -91,6 +92,7 @@ type
     key: string            ## a place: what the request named, told back
     request: int           ## a place: the request's number, told back
     reply: ptr PlaceReply  ## a place the job waits for; nil posts `mkRecordsPlaced`
+    stop: JobContext       ## a waiting place: asked to stop before the rename; none when it names no job
     purpose: ReadPurpose   ## a read: what for
     limit: int             ## a read: the largest file read, in bytes
     dirs: seq[string]      ## a list of the layouts: the folders of the presets
@@ -291,7 +293,10 @@ proc placeFor(w: var Writer; t: Task) =
     if copyStamp(t.path) != t.expect:
       msg.placedAs = plMoved
     else:
-      let outcome = fs.placeClosedDb(t.source, t.path)
+      let job = t.stop
+      proc halt(): bool {.gcsafe, raises: [].} =
+        stopAsked(job)
+      let outcome = fs.placeClosedDb(t.source, t.path, halt)
       placed = true
       msg.placedSynced = outcome == poSynced
       msg.placedAs = plWritten
@@ -723,18 +728,22 @@ proc freeReply(r: ptr PlaceReply) =
   `=destroy`(r[])
   deallocShared(r)
 
-proc placeDbWait*(x: DiskIo; source, target, expect, beside: string): PlaceWait =
+proc placeDbWait*(x: DiskIo; source, target, expect, beside: string;
+    stop = JobContext()): PlaceWait =
   ## Puts the closed copy `source` in the place of `target`, as `placeDb` does, and waits
   ## for that place. `queued` false: the thread had stopped and did not take the copy
   ## (the caller still owns it). No message is posted. The pointer in the task is not owned
   ## by the thread: this frees it after the place, or at once when the task was not queued.
+  ## `stop`, when it names a job, is asked inside the place, as the last thing before the
+  ## rename: asked to stop, the file there stays and the temporary file is removed
+  ## (`plFailed`, "cannot place ...: stopped").
   if x.p == nil:
     return PlaceWait(outcome: plFailed, error: "the disk thread has stopped")
   let reply = cast[ptr PlaceReply](allocShared0(sizeof(PlaceReply)))
   initLock reply.lock
   initCond reply.cond
   if not x.leave(Task(kind: tkPlace, path: target, source: source, expect: expect,
-      beside: beside, reply: reply)):
+      beside: beside, reply: reply, stop: stop)):
     freeReply(reply)
     return PlaceWait(outcome: plFailed, error: "the disk thread has stopped")
   withLock reply.lock:
@@ -747,12 +756,14 @@ proc placeDbWait*(x: DiskIo; source, target, expect, beside: string): PlaceWait 
       copyMem(addr result.error[0], addr reply.error[0], reply.errorLen)
   freeReply(reply)
 
-proc placeDbWait*(x: ptr DiskIo; source, target, expect, beside: string): PlaceWait {.gcsafe.} =
+proc placeDbWait*(x: ptr DiskIo; source, target, expect, beside: string;
+    stop = JobContext()): PlaceWait {.gcsafe.} =
   ## `placeDbWait` of the disk thread `x` points at. The pointer is not owned.
+  ## `stop` is asked inside the place, as the last thing before the rename.
   if x == nil:
     return PlaceWait(outcome: plFailed, error: "the disk thread has stopped")
   {.cast(gcsafe).}:
-    result = x[].placeDbWait(source, target, expect, beside)
+    result = x[].placeDbWait(source, target, expect, beside, stop)
 
 proc flush*(x: DiskIo) =
   ## Waits until everything left so far is done.

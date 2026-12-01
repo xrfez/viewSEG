@@ -285,7 +285,9 @@ proc backupDatabaseWork*(folder, local: string; access: RecordsAccess; disk: ptr
     to: Poster): JobWork =
   ## Copies the open project's records database into `folder` as `records.vsdb`.
   ## The snapshot is made in `local` and placed only into `folder`, the folder captured
-  ## when the backup was asked. A second start is the caller's to refuse.
+  ## when the backup was asked. A second start is the caller's to refuse. A cancel
+  ## asked for before the rename leaves the earlier copy and says the backup was
+  ## stopped; one that arrives after the rename is told as backed up.
   result = proc (ctx: JobContext) {.gcsafe.} =
     {.cast(gcsafe).}:
       var snap = ""
@@ -351,7 +353,7 @@ proc backupDatabaseWork*(folder, local: string; access: RecordsAccess; disk: ptr
           stopped()
           return
         ctx.setPhase("Placing the copy")
-        let placed = disk.placeDbWait(snap, target, expect, documentOf(folder))
+        let placed = disk.placeDbWait(snap, target, expect, documentOf(folder), ctx)
         if not placed.queued:
           dropSnap(snap)
           ownSnap = false

@@ -734,7 +734,8 @@ proc syncFolderOf(path: string): PlaceOutcome {.raises: [].} =
   except CatchableError:
     result = poNotSynced
 
-proc placeClosedDb*(_: FileSystem; source, dest: string): PlaceOutcome {.
+proc placeClosedDb*(_: FileSystem; source, dest: string;
+    stop: proc (): bool {.gcsafe, raises: [].} = nil): PlaceOutcome {.
     raises: [IOError, OSError, Exception].} =
   ## Puts a copy of the closed database `source` in `dest`'s place, as
   ## `writeTextAtomic` does a text: the copy is made into a temporary file beside
@@ -746,6 +747,11 @@ proc placeClosedDb*(_: FileSystem; source, dest: string): PlaceOutcome {.
   ## file is removed. The new file is in place once the rename has succeeded; when
   ## the folder sync after it fails the call does not raise, it answers
   ## `poNotSynced` (the folder's entry may not survive a power cut).
+  ##
+  ## `stop`, when given, is asked once the destination is entered and before the
+  ## rename: the last look before the point of no return. True leaves `dest` as it
+  ## was, removes the temporary file and raises `IOError` ("cannot place <dest>:
+  ## stopped").
   ##
   ## The caller serialises: call it only from the thread that opens that database,
   ## and never while any connection of ours has `source` or `dest` open. Placing
@@ -760,6 +766,8 @@ proc placeClosedDb*(_: FileSystem; source, dest: string): PlaceOutcome {.
     try:
       copyInto(source, tmp, f)
       enter(foWrite, dest)
+      if not stop.isNil and stop():
+        raise newException(IOError, "stopped")
       moveRaw(tmp, dest)
       done = true # (in place: nothing of ours left to remove)
     except CatchableError as e:

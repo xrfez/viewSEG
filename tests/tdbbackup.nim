@@ -6,8 +6,11 @@
 ##   for the write to finish);
 ## - a second kill, then another backup, replaces the copy and holds both kills; the copy
 ##   is not the working file's bytes;
-## - a project folder that cannot be written keeps the copy it has, and the warning says
-##   the database was not copied;
+## - a project folder whose writes fail keeps the copy it has, and the warning says the
+##   database was not copied;
+## - a cancel while the copy is being placed, before the rename, leaves the earlier copy
+##   byte for byte, removes the temporary file and says the backup was stopped;
+## - quitting while that place is held in the disk thread does the same;
 ## - no project, a read-only project, and a backup already running are ignored;
 ## - closing the project while the snapshot is about to be written copies nothing, including
 ##   into a project opened afterwards;
@@ -19,12 +22,13 @@
 ## for that write to finish.
 ##
 ## Seen to fail, then restored: `st.backedUp(serial)` The records database was not copied: the copy cannot be looked at: No such file or directory.
+## Seen to fail, then restored: a cancel while placing still said "Backed up the records database" (the only cancel check was before the phase text).
 
-import std/[os, sequtils, strutils]
+import std/[os, sequtils, strutils, times]
 import viewSEG/core/state {.all.}
 import viewSEG/core/[agentlevel, jobs]
 import viewSEG/core/records/travelnames
-import utils/[fixtures, records, waiting]
+import utils/[faultyfs, fixtures, records, waiting]
 
 var
   holdBackup, backupHeld: Gate
@@ -73,6 +77,32 @@ proc saidText(st: AppState; serial = 0): string =
 proc backup(st: var AppState) =
   st.apply Command(kind: ckBackupDatabase)
 
+proc placing(st: AppState): bool =
+  ## The backup job is in the place step, past the phase text.
+  for info in st.jobs.active:
+    if info.spec.title == "Backup the records database" and
+        info.progress.phase == "Placing the copy":
+      return true
+
+proc backupJob(st: AppState): JobId =
+  ## The running backup, or none.
+  result = NoJob
+  for info in st.jobs.active:
+    if info.spec.title == "Backup the records database": return info.id
+
+proc recordsTemp(dir: string): string =
+  ## A temporary copy of the records database left in `dir`, or "".
+  for kind, path in walkDir(dir):
+    let name = path.extractFilename
+    if kind == pcFile and name.startsWith("records.vsdb.") and name.endsWith(".tmp"):
+      return path
+
+proc clearTemps(dir: string) =
+  ## Removes those temporaries with the real file system: a failed place cannot,
+  ## while every write there fails.
+  let left = recordsTemp(dir)
+  if left.len > 0: removeFile(left)
+
 proc backedUp(st: var AppState; serial: int): bool =
   st.settle(st.said("Backed up the records database", serial) and not st.backupRunning)
 
@@ -117,31 +147,74 @@ proc main*() =
       doAssert readFile(copy) != readFile(st.recordsFile), "the copy is the working file's bytes"
       st.shutdown()
 
-    block readOnlyFolder:
+    install()
+    block unwritableFolder:
       var st = start(config)
       st.openProject(job)
       let before = readFile(copy)
-      setFilePermissions(job, {fpUserRead, fpUserExec})
+      fault(job, fkFail, {foWrite})
       try:
-        var probeOk = false
-        try:
-          writeFile(job / "probe-write", "x")
-          probeOk = true
-        except CatchableError:
-          discard
-        if probeOk:
-          echo "tdbbackup: read-only folder skipped (running as root)"
-          removeFile(job / "probe-write")
-        else:
-          let serial = st.log.nextSerial
-          st.backup()
-          doAssert st.settle(st.said("was not copied", serial) and not st.backupRunning),
-            st.saidText(serial)
-          doAssert not st.said("Backed up", serial), st.saidText(serial)
-          doAssert readFile(copy) == before, "the copy was replaced"
+        let serial = st.log.nextSerial
+        st.backup()
+        doAssert st.settle(st.said("The records database was not copied: cannot place", serial) and
+          not st.backupRunning), st.saidText(serial)
+        doAssert not st.said("Backed up", serial), st.saidText(serial)
+        doAssert readFile(copy) == before, "the copy was replaced"
       finally:
-        setFilePermissions(job, {fpUserRead, fpUserWrite, fpUserExec})
+        releaseAll()
+        clearTemps(job)
       st.shutdown()
+
+    block cancelWhilePlacing:
+      var st = start(config)
+      st.openProject(job)
+      let before = readFile(copy)
+      let serial = st.log.nextSerial
+      clearTemps(job)
+      fault(job, fkHang, {foWrite})
+      try:
+        st.backup()
+        doAssert waitUntil(placing(st) and hung() > 0), "the place did not hang: " &
+          st.saidText(serial)
+        let id = backupJob(st)
+        doAssert id != NoJob, "the backup is not listed"
+        st.apply Command(kind: ckCancelJob, job: id)
+        releaseAll()
+        doAssert st.settle(st.said("The backup was stopped", serial) and not st.backupRunning),
+          st.saidText(serial)
+        doAssert not st.said("Backed up", serial), st.saidText(serial)
+        doAssert readFile(copy) == before, "the copy was replaced"
+        doAssert recordsTemp(job).len == 0, "a temporary stayed: " & recordsTemp(job)
+      finally:
+        releaseAll()
+      st.shutdown()
+
+    block quitWhilePlacing:
+      var st = start(config)
+      st.openProject(job)
+      let before = readFile(copy)
+      let serial = st.log.nextSerial
+      clearTemps(job)
+      fault(job, fkHang, {foWrite})
+      var released = false
+      proc letGo() =
+        if not released:
+          released = true
+          releaseAll()
+      var down = false
+      try:
+        st.backup()
+        doAssert waitUntil(placing(st) and hung() > 0), "the place did not hang"
+        discard st.shutdown(wait = initDuration(milliseconds = 80), tick = letGo)
+        down = true
+        letGo()
+        doAssert readFile(copy) == before, "quit replaced the copy"
+        doAssert recordsTemp(job).len == 0, "a temporary stayed: " & recordsTemp(job)
+        discard st.drainInbox()
+        doAssert waitUntil(st.said("The backup was stopped", serial)), st.saidText(serial)
+      finally:
+        letGo()
+        if not down: st.shutdown()
 
     block ignored:
       var none = start(config)
