@@ -1637,7 +1637,12 @@ under the pointer then, as desktop programs do.
   to the system the file states), **Find...** (only for a file that is not found; it is off for
   now) and **Remove from the map**. The underlays are drawn first, the bottom one first, under the
   fold layer, the points and the highlight, with each row's opacity; a file is read in pieces at
-  the level the zoom needs. An underlay is added by an agent's `underlay` command for now. With
+  the level the zoom needs. An underlay is added from the map's gear menu (**Add underlay...**, which opens
+  the system's file dialog for GeoTIFF files, `.tif` and `.tiff`, several at a time) or by dropping
+  a `.tif` or `.tiff` file on the map window; a GeoTIFF dropped anywhere else goes to the file list,
+  where it is counted, not opened. What cannot be added (the same file twice, more than eight) is
+  said in Messages; a file that is not a GeoTIFF or cannot be read stays as a row that says so.
+  With the group empty, the Layers list says how to add one. With
   no survey the map draws for the underlays that are shown, and **Fit** fits them; with a
   survey it fits the survey. A row greyed out is a file that is not found.
 - **Colours:** the plot's background (the plot window's colour scheme: paper by default);

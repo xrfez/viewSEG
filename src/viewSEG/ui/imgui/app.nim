@@ -55,7 +55,8 @@ import aboutbox, agentshot, auxmarkmenu, chrome, clearshotlog, clearsurvey, dpi,
     frames,
     genpreview,
   headerswindow, icons, settingswindow, shortcutswindow,
-  jobswindow, joindialog, leapdialog, cutgatherdialog, mapwindow, memorywindow, menus, messages,
+  jobswindow, joindialog, leapdialog, cutgatherdialog, mapwindow, mapunderlays, memorywindow,
+  menus, messages,
   missingwindow,
   outputwindow,
   qualitywindow, vibfolderwindow,
@@ -146,6 +147,8 @@ type
     plotWins: PlotWindowsUi                    ## the analysis windows (New plot)
     dropped: seq[string]                       ## paths dropped on the window, until the drop ends
     dropAt: float64                            ## when a drag was last seen over the window
+    dropWindow: uint32                         ## the OS window the drag was last seen over
+    dropPos: Vec2                              ## where in it, in its coordinates
     windows: WindowsUi                         ## which windows are shown (the Window menu)
     checkPlaces: int                           ## frames left to bring back windows off every screen
     offScreen: seq[string]                     ## the windows brought back meanwhile
@@ -668,16 +671,20 @@ proc typeText*(frame: FrameInfo; text: string) =
   ev.text = SDL_TextInputEvent(type_field: SDL_EVENT_TEXT_INPUT, windowID: SDL_GetWindowID(w))
   frame.ui.pendingInput.add QueuedInput(ev: ev, owned: frame.ui.typed.high)
 
-proc dropPaths*(frame: FrameInfo; paths: openArray[string]) =
+proc dropPaths*(frame: FrameInfo; paths: openArray[string]; at = vec2(-1, -1)) =
   ## Drops `paths` (files or folders) on the main window, as a file manager
-  ## would. For tests.
+  ## would, with the pointer at `at` (framebuffer pixels from the window's top-left
+  ## corner, as `moveMouse` takes them; the default is nowhere on the window). For tests.
   let w = frame.ui.window
+  let density = SDL_GetWindowPixelDensity(w)
+  let (x, y) = (at.x / density, at.y / density)
   var ev: SDL_Event
   ev.drop = SDL_DropEvent(type_field: SDL_EVENT_DROP_BEGIN, windowID: SDL_GetWindowID(w))
   frame.ui.pendingInput.add QueuedInput(ev: ev, owned: -1)
   for p in paths:
     frame.ui.typed.add p # the event points at it, filled in at delivery
-    ev.drop = SDL_DropEvent(type_field: SDL_EVENT_DROP_FILE, windowID: SDL_GetWindowID(w))
+    ev.drop = SDL_DropEvent(type_field: SDL_EVENT_DROP_FILE, windowID: SDL_GetWindowID(w),
+      x: x, y: y)
     frame.ui.pendingInput.add QueuedInput(ev: ev, owned: frame.ui.typed.high)
   ev.drop = SDL_DropEvent(type_field: SDL_EVENT_DROP_COMPLETE, windowID: SDL_GetWindowID(w))
   frame.ui.pendingInput.add QueuedInput(ev: ev, owned: -1)
@@ -1060,6 +1067,8 @@ proc onShellEvent(ui: var Ui; ev: ShellEvent) =
     of dkQualityFolder: ui.quality.setFolder(ev.paths[0])
     of dkVibFolder: ui.vibfolder.setFolder(ev.paths[0])
     of dkVibFiles: ui.vibfolder.setFiles(ev.paths)
+    of dkAddUnderlay:
+      for p in ev.paths: ui.core.apply addUnderlayCommand(p)
     of dkExportShotSps: ui.shotLog.setSpsDest(ev.paths[0])
     of dkShotLog:
       ui.core.apply Command(kind: ckImportShotLog, logPath: ev.paths[0])
@@ -1441,6 +1450,17 @@ proc drop(paths: var seq[string]; core: var AppState) =
     core.apply Command(kind: ckBrowse, paths: paths, showFirst: true)
     paths.setLen 0
 
+proc dropOnMap(ui: var Ui) =
+  ## A drop that ended over the map window: its GeoTIFF files (`.tif`, `.tiff`) are added as
+  ## underlays and leave the drop; whatever else came is opened as a drop is anywhere else. A
+  ## drop anywhere else is left whole.
+  if ui.map.over(ui.dropWindow, ui.dropPos.x, ui.dropPos.y):
+    var rest: seq[string] = @[]
+    for p in ui.dropped:
+      if p.isGeoTiffName: ui.core.apply addUnderlayCommand(p)
+      else: rest.add p
+    ui.dropped = rest
+
 proc drawDropHint(ui: Ui) =
   ## While files are dragged over the window: a frame and a line saying
   ## what dropping them does.
@@ -1785,6 +1805,7 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     var map = ui.map.drawMap(mapId, ui.core, ui.theme, ui.marks)
     ui.mapCursor = map.cursor
     if map.needCatalog: ui.core.needCrsCatalog()
+    if map.addUnderlay: ui.ask(dkAddUnderlay)
     for c in map.commands.mitems:
       ui.core.apply move c
   # The live spectrum panel (it works only while on screen) and the FFT windows.
@@ -2508,12 +2529,18 @@ proc run*(opts = RunOptions()): int =
       elif event.type_field == SDL_EVENT_DROP_BEGIN.uint32:
         ui.dropped.setLen 0
         ui.dropAt = igGetTime()
+        ui.dropWindow = 0
       elif event.type_field == SDL_EVENT_DROP_POSITION.uint32:
         ui.dropAt = igGetTime()
+        (ui.dropWindow, ui.dropPos) = (event.drop.windowID.uint32, vec2(event.drop.x,
+          event.drop.y))
       elif event.type_field == SDL_EVENT_DROP_FILE.uint32:
         if event.drop.data != nil: ui.dropped.add $event.drop.data
+        (ui.dropWindow, ui.dropPos) = (event.drop.windowID.uint32, vec2(event.drop.x,
+          event.drop.y))
       elif event.type_field == SDL_EVENT_DROP_COMPLETE.uint32:
         ui.dropAt = 0
+        ui.dropOnMap()
         ui.dropped.drop(ui.core)
       elif event.type_field == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED.uint32 and
           mainWindowEvent:

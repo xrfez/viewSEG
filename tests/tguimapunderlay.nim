@@ -36,10 +36,22 @@
 ## - with a survey, the points draw OVER the underlay: a source's pixels keep the source
 ##   colour, the pixels beside it are the underlay's.
 ##
+## The user's ways in, in a window with no survey and the system's file dialog answered by the
+## test: the Underlays group with no row says how to add one; the map's gear has "Add
+## underlay..." and the dialog it opens (GeoTIFF files, several) adds each file chosen, drawn on
+## the map; a `.tif` dropped over the Files panel adds nothing, one dropped over the map adds a
+## row; a file chosen twice is refused once in Messages; a text file named `.tif` gets a refused
+## row with its sentence and nothing is drawn for it.
+##
 ## Seen to fail (the window part): with the frame's underlays left empty, "the underlay added"
 ## never saw the underlay's pixels; with the Underlays group skipped in the list, "the Layers
 ## list" never saw the group; with the underlays drawn after the points, "the points over it"
 ## found the source's pixel not in the source's colour.
+##
+## Seen to fail (the user's ways in): with the hint's mark left out, "the hint of an empty group"; with
+## the gear item's request not acted on, "the item chosen did not happen"; with a drop taken for
+## the map wherever it lands, "a file dropped over the Files panel added an underlay"; with a
+## drop never taken for the map, "a file dropped over the map did not happen".
 ##
 ## Seen to fail (the renderer part): with the cell split along the other diagonal, "a cell is
 ## split along the diagonal" failed (the diagonal's midpoint showed texture position 0.25, not 0.5); with
@@ -502,8 +514,10 @@ proc centre(r: Rect): Vec2 = vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y +
 proc tick(r: Rect): Vec2 =
   vec2(round(r.pos.x + r.size.y / 2), round(r.pos.y + r.size.y / 2))
 
-proc runSteps(fx: Fixtures; paths: seq[string]; build: proc (add: AddStep)) =
+proc runSteps(fx: Fixtures; paths: seq[string]; build: proc (add: AddStep);
+    dialogs: DialogHook = nil) =
   ## Runs the steps `build` adds, a frame at a time, in a window with `paths` opened.
+  ## `dialogs` answers the system's file dialogs.
   var steps: seq[Step]
   var at = 0
   var started = false
@@ -530,7 +544,7 @@ proc runSteps(fx: Fixtures; paths: seq[string]; build: proc (add: AddStep)) =
         f.stop()
   let code = run(RunOptions(openPaths: paths, windowSize: (1400, 900), theme: forceDark,
     userThemeDir: some(fx.dir / "no-user-themes"), indexCacheDir: some(fx.dir / "cache"),
-    onFrame: onFrame))
+    dialogs: dialogs, onFrame: onFrame))
   doAssert code == 0, "run() exit code " & $code
   doAssert failed.len == 0, failed
   doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
@@ -706,6 +720,91 @@ proc windowSurvey(fx: Fixtures; tif: string; sps: tuple[s, r: string]; shots: st
       f.shot("underlay-survey.png"))
   fx.runSteps(@[sps.s, sps.r], scenario)
 
+proc windowAdd(fx: Fixtures; tif, second, fake: string; shots: string) =
+  ## The third run: the user's ways in. No survey; the gear's "Add underlay..." (the dialog
+  ## answered by the test), then a GeoTIFF dropped over the Files panel and one over the map.
+  let (x0, y1) = (1000.0, 2000.0)
+  let inside = (x0 + 50, y1 - 50)
+  var answer: seq[string] = @[]
+  var asked: seq[DialogKind] = @[]
+  let hook = proc (kind: DialogKind; location: string): seq[string] =
+    asked.add kind
+    answer
+  proc shot(f: FrameInfo; name: string) =
+    if shots.len > 0:
+      createDir(shots)
+      discard f.savePng(shots / name)
+  proc rowsNow(f: FrameInfo): seq[UnderlayRowView] = underlayRows(f.core.underlays)
+  proc click(f: FrameInfo; p: Vec2) =
+    f.moveMouse(p)
+    f.pressMouse(p, true)
+    f.pressMouse(p, false)
+  proc escape(f: FrameInfo) =
+    f.pressKey(skEscape, true)
+    f.pressKey(skEscape, false)
+  proc wordOf(f: FrameInfo; name: string): string =
+    for r in f.rowsNow:
+      if r.name == name: result = $r.word
+  proc said(f: FrameInfo; needle: string): int =
+    for e in f.core.log:
+      if needle in e.text: inc result
+  proc scenario(add: AddStep) =
+    proc noop(f: FrameInfo) = discard
+    proc gear(f: FrameInfo) = f.click(f.markOf("map.more").centre)
+    proc gearOpen(f: FrameInfo): bool =
+      stepWait > 3 and f.markOf("map.more.add underlay").size.x > 0
+    proc choose(f: FrameInfo) = f.click(f.markOf("map.more.add underlay").centre)
+    add("nothing on the map", noop, proc (f: FrameInfo): bool =
+      stepWait > 3 and f.markOf("map.data").size.x == 0 and f.core.underlays.len == 0)
+    add("the Layers list", proc (f: FrameInfo) =
+      f.click(f.markOf("map.layers").centre), proc (f: FrameInfo): bool =
+      result = stepWait > 3 and f.markOf("map.group underlays").size.x > 0
+      if result:
+        doAssert f.markOf("map.no underlays").size.x > 0, "the hint of an empty group"
+        f.shot("underlay-hint.png"))
+    add("the Layers list closed", escape, proc (f: FrameInfo): bool =
+      stepWait > 4 and f.markOf("map.group underlays").size.x == 0)
+    add("the gear", gear, proc (f: FrameInfo): bool =
+      result = f.gearOpen
+      if result: f.shot("underlay-gear.png"))
+    add("the item chosen", proc (f: FrameInfo) =
+      answer = @[tif]
+      f.choose, proc (f: FrameInfo): bool =
+        result = f.rowsNow.len == 1 and f.rowsNow[0].word == swReady and
+          f.mapWindow.mapShown.isSet and f.pixelAt(inside[0], inside[1]).same(PictureColour)
+        if result:
+          doAssert asked == @[dkAddUnderlay], "the dialog asked for: " & $asked
+          f.shot("underlay-added.png"))
+    add("a file dropped over the Files panel", proc (f: FrameInfo) =
+      f.dropPaths([second], f.markOf("files.folder").centre),
+      proc (f: FrameInfo): bool =
+        result = stepWait > 40
+        if result:
+          doAssert f.markOf("files.folder").size.x > 0, "the Files panel is on screen"
+          doAssert f.rowsNow.len == 1, "a file dropped over the Files panel added an underlay")
+    add("a file dropped over the map", proc (f: FrameInfo) =
+      let p = f.mapWindow.mapPlot
+      f.dropPaths([second], vec2(p.pos.x + p.size.x / 2, p.pos.y + p.size.y / 2)),
+      proc (f: FrameInfo): bool =
+        f.rowsNow.len == 2 and f.wordOf("second.tif") == $swReady)
+    add("the same file chosen again", proc (f: FrameInfo) =
+      answer = @[second]
+      f.gear, proc (f: FrameInfo): bool = f.gearOpen)
+    add("the item chosen again", choose, proc (f: FrameInfo): bool =
+      result = f.said("is under the map already") == 1
+      if result: doAssert f.rowsNow.len == 2, "a second row for one file")
+    add("a text file named .tif", proc (f: FrameInfo) =
+      answer = @[fake]
+      f.gear, proc (f: FrameInfo): bool = f.gearOpen)
+    add("the text file chosen", choose, proc (f: FrameInfo): bool =
+      result = f.rowsNow.len == 3 and f.wordOf("fake.tif") == $swRefused
+      if result:
+        for r in f.rowsNow:
+          doAssert r.name != "fake.tif" or r.status.len > 0, "the refusal is the row's line"
+        doAssert asked == @[dkAddUnderlay, dkAddUnderlay, dkAddUnderlay], $asked
+        doAssert f.pixelAt(inside[0], inside[1]).same(PictureColour), "the others are drawn")
+  fx.runSteps(@[], scenario, hook)
+
 proc windowPart() =
   withFixtures fx:
     let shots = getEnv("VIEWSEG_SCREENSHOTS")
@@ -716,6 +815,12 @@ proc windowPart() =
     wide.writeUnderlay(100, 40.0, OriginX - 2000, OriginY + 2000)
     fx.windowNoSurvey(tif, fx.dir / "gone.tif", shots)
     fx.windowSurvey(wide, fx.mapSps, shots)
+    let second = fx.dir / "more" / "second.tif"
+    createDir(parentDir(second))
+    second.writeUnderlay(100, 1.0, 1300, 2000)
+    let fake = fx.dir / "fake.tif"
+    writeFile(fake, "this is a text file, not a picture\n")
+    fx.windowAdd(tif, second, fake, shots)
 
 var done = false
 

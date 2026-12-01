@@ -10,7 +10,7 @@
 ## the row's menu. Every change a row makes is a `ckUnderlay` command; the window never changes
 ## the state itself.
 
-import std/[hashes, monotimes, strutils, tables, times]
+import std/[hashes, monotimes, os, strutils, tables, times]
 import imguin/cimgui
 import ../../core/[geometry, mapview, spatial, state, underlaystate, underlayplace, underlays]
 import ../../core/underlaytracker except CommandKind
@@ -173,6 +173,17 @@ proc close*(u: var UnderlayUi) =
 
 proc command(file: string; what: UnderlayActionKind): Command =
   Command(kind: ckUnderlay, underlayDo: what, underlayFile: file)
+
+func addUnderlayCommand*(file: string): Command =
+  ## The user's command to add the file `file` as an underlay. What it is, whether it can be
+  ## read and how many there may be, the state judges and says in Messages.
+  command(file, uaAdd)
+
+func isGeoTiffName*(path: string): bool =
+  ## Whether the file's name ends `.tif` or `.tiff`, in any case: a file dropped on the map
+  ## with such a name is added as an underlay.
+  let ext = path.splitFile.ext.toLowerAscii
+  ext == ".tif" or ext == ".tiff"
 
 proc tipOf(text: string) =
   if text.len > 0 and igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or

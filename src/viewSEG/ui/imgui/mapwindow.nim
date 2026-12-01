@@ -208,6 +208,10 @@ type
     foldCells: int = SafeCells
       ## the most blocks along a side of a fold level the GPU takes (`startGpu` reads it)
     unders: UnderlayUi ## the underlays: the tracker, the chooser, the rows
+    box: Rect
+      ## where the window lay this frame, in its own OS window's coordinates (empty when it
+      ## was not drawn); `boxWindow` is that OS window's SDL id (0 for none)
+    boxWindow: uint32
     underLim: Bounds
       ## the underlays' bounds the limits were last taken from, when there is no survey
     foldSpans: seq[FoldSpan] ## the runs of fold blocks the view touches (kept between frames)
@@ -235,6 +239,9 @@ type
     cursor*: string ## the pointer's coordinates for the status bar; "" off the map
     needCatalog*: bool
       ## the coordinate-system chooser wants the list of systems: ask the state for it
+    addUnderlay*: bool
+      ## the gear's "Add underlay..." was chosen: the app shows the file dialog and adds each
+      ## file chosen
 
 proc startGpu*(mu: var MapUi; maxTexture = 0): string =
   ## Makes the map's renderer, with the GL context current and the GL
@@ -342,6 +349,13 @@ proc mapImage*(mu: MapUi): (seq[Rgba], int, int) =
   ## with the GL context current).
   let (w, h) = mu.renderer.imageSize
   (mu.renderer.readImage, w, h)
+
+func over*(mu: MapUi; osWindow: uint32; x, y: float32): bool =
+  ## Whether the point (`x`, `y`), in the coordinates of the OS window with SDL id `osWindow`,
+  ## lies on the map window as it was drawn last: a drop there is meant for the map.
+  mu.boxWindow != 0 and mu.boxWindow == osWindow and x >= mu.box.pos.x and
+    y >= mu.box.pos.y and x < mu.box.pos.x + mu.box.size.x and
+    y < mu.box.pos.y + mu.box.size.y
 
 func underlayRowsShown*(mu: MapUi): lent seq[UnderlayRowView] {.inline.} =
   ## The underlays' rows as the Layers list drew them last (for tests).
@@ -481,6 +495,9 @@ proc layerRow(l: MapLayerView; i: int; marks: var Marks; res: var MapOutput) =
     marks.mark("map.layer size " & suffix)
     tip(scaleTip)
   igPopID()
+
+const NoUnderlays = "No underlay. Add one from the map's gear menu, or drop a GeoTIFF on " &
+  "the map."
 
 const groupTips: array[MapGroup, string] = [
   "The survey files (SPS, SEG P1): the sources and receivers the survey planned",
@@ -1044,6 +1061,11 @@ proc drawLayers(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ma
           any = true
           layerRow(l, i, marks, res)
     igEndDisabled()
+    if not any and g == mgUnderlays:
+      igPushTextWrapPos(igGetCursorPosX() + 34 * igGetFontSize())
+      igTextDisabled("%s", NoUnderlays.cstring)
+      igPopTextWrapPos()
+      marks.mark("map.no underlays")
     if not any and g != mgUnderlays:
       let none = if g == mgPreplot: "No survey file loaded (open SPS or SEG P1 files)"
                  else: "No seismic file whose traces carry positions is open"
@@ -1150,6 +1172,10 @@ proc drawStrip(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; mar
   placePopover(under[1], widest(["In US survey feet (ftUS: 1200/3937 m)",
     "As the survey gives them (US survey feet, ftUS)", "In a strip along the map's bottom"]))
   if igBeginPopup(moreId, 0):
+    igSeparatorText("Underlays")
+    if igMenuItem_Bool("Add underlay...", nil, false, true): res.addUnderlay = true
+    marks.mark("map.more.add underlay")
+    tip("Draw a GeoTIFF file under the map (a .tif or .tiff dropped on the map does the same)")
     igSeparatorText("The point under the pointer")
     let now = st.settings.map.info
     for (m, label) in [(miPopup, "In a popup beside the pointer"),
@@ -2189,7 +2215,15 @@ proc drawMap*(mu: var MapUi; id: string; st: AppState; t: Theme; marks: var Mark
   const windowFlags = ImGui_WindowFlags_NoNavInputs.cint or
     ImGui_WindowFlags_NoScrollWithMouse.cint or ImGui_WindowFlags_NoScrollbar.cint
   var drawn = false
+  mu.box = Rect()
+  mu.boxWindow = 0
   if beginClosable(awMap, title.cstring, windowFlags):
+    block:
+      let vp = igGetWindowViewport()
+      let (at, size) = (igGetWindowPos(), igGetWindowSize())
+      if vp != nil and vp.PlatformHandle != nil:
+        mu.boxWindow = uint32(cast[uint](vp.PlatformHandle))
+        mu.box = Rect(pos: vec2(at.x - vp.Pos.x, at.y - vp.Pos.y), size: vec2(size.x, size.y))
     mu.focus.watch()
     igSetScrollX_Float(0)
     igSetScrollY_Float(0)

@@ -71,6 +71,7 @@ type
     dkOutputText = "Text header file"          ## a text file or a SEG-Y file whose text header is read
     dkVibFolder = "Vibrator QC folder"         ## the folder whose signature files are judged
     dkVibFiles = "Vibrator QC files"           ## signature files to judge
+    dkAddUnderlay = "Add underlay"             ## GeoTIFF files to draw under the map
 
 func pickerName*(kind: DialogKind): string =
   ## The stable name the settings keep a picker's last folder under: it never
@@ -106,6 +107,7 @@ func pickerName*(kind: DialogKind): string =
   of dkQualityFolder: "qualityFolder"
   of dkVibFolder: "vibFolder"
   of dkVibFiles: "vibFiles"
+  of dkAddUnderlay: "addUnderlay"
 
 func isFolderDialog*(kind: DialogKind): bool =
   ## Whether the dialog chooses a folder (its answer is the place to remember).
@@ -322,6 +324,10 @@ let spsFilters = [
   SDL_DialogFileFilter(name: "SPS (*.sps, *.s01)", pattern: "sps;s01"),
   SDL_DialogFileFilter(name: "All files", pattern: "*")]
 
+let underlayFilters = [
+  SDL_DialogFileFilter(name: "GeoTIFF (*.tif, *.tiff)", pattern: "tif;tiff"),
+  SDL_DialogFileFilter(name: "All files", pattern: "*")]
+
 let textHeaderFilters = [
   SDL_DialogFileFilter(name: "Text or SEG-Y files", pattern: "txt;text;hdr;sgy;segy"),
   SDL_DialogFileFilter(name: "All files", pattern: "*")]
@@ -385,6 +391,9 @@ proc showDialog*(kind: DialogKind; parentWindowId = 0'u32; location = "") =
   of dkVibFiles:
     SDL_ShowOpenFileDialog(onDialogResult, userdata, parent, addr signatureFilters[0],
       signatureFilters.len.cint, at, true)
+  of dkAddUnderlay:
+    SDL_ShowOpenFileDialog(onDialogResult, userdata, parent, addr underlayFilters[0],
+      underlayFilters.len.cint, at, true)
   of dkExportEdits:
     SDL_ShowSaveFileDialog(onDialogResult, userdata, parent, addr editsFilters[0],
       editsFilters.len.cint, at)
