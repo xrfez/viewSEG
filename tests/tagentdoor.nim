@@ -7,8 +7,10 @@
 ## lock. Clearing a survey the project keeps is a keep: applied from keep up,
 ## refused below keep. A reopen that names a demux folder is asked at write
 ## and not done until allowed, and below write the level sentence refuses it.
-## Deleting a reference is asked the same way, and
-## the archive keeps it until allowed.
+## Deleting a reference with no project is asked the same way, and the archive
+## keeps it until allowed. With a project open, generating a reference and
+## deleting one are keep: applied at keep with no ask, the file only in the
+## project's references folder, and refused below keep.
 ##
 ## Seen to fail: with `doorWords` returning "" for a non-write, a subfolders at
 ## look was applied. With clearing a kept survey raised to write, a clear at
@@ -18,7 +20,9 @@
 ## cell edit, undo and redo of a shot log classed write and named in `FileRefusal`,
 ## each was refused at keep and at write and the stored copy stayed as it was.
 ## At change and look each is refused with the level sentence. An import of a
-## shot log is a keep: refused below keep, applied from keep up. With the removal's and the clear's Messages
+## shot log is a keep: refused below keep, applied from keep up. With generating
+## and deleting a reference classed write, a project open at keep was asked and
+## the reference was not stored (referencesAreWhatTheProjectKeeps). With the removal's and the clear's Messages
 ## line taken out, or the clear's old "not touched" line back, the answer did not
 ## name the deleted shotlogs/ file (storedCopyRemovalIsSaid). With an
 ## ignored project folder falling through to the save, the project file was
@@ -231,6 +235,43 @@ proc main*() =
       let (applied, text) = st.give(fe, %*{"kind": "delete reference", "refId": id})
       doAssert not applied and parseJson(text)["status"].getStr == "asked", text
       doAssert st.references.entries.len == held, "a refused delete removed the reference"
+      st.shutdown()
+
+  block referencesAreWhatTheProjectKeeps:
+    let gen = %*{"kind": "generate reference", "refGenerate": {
+      "name": "kept", "law": "linear", "f1Hz": 8.0, "f2Hz": 40.0,
+      "durationMs": 200.0, "dtMs": 2.0, "amplitude": 1.0}}
+    withFixtures fx:
+      let job = fx.dir / "refs-keep"
+      var st = appIn(fx.dir / "refs-cfg")
+      doAssert st.settle(st.referencesLoaded), "the archive was not read"
+      let main = st.referencesHome
+      st.apply Command(kind: ckNewProject, projectPath: job)
+      doAssert st.settle(st.inProject and st.referencesHome == referencesFolder(job)),
+        st.log[st.log.len - 1].text
+      doAssert st.referencesHome != main
+      st.agentLevel = alChange
+      st.refused(fe, gen, ["\"generate reference\"", "needs keep", "change"])
+      doAssert st.references.entries.len == 0, "a refused generate stored a reference"
+      st.agentLevel = alKeep
+      let (applied, text) = st.give(fe, gen)
+      doAssert applied and parseJson(text).hasKey("command"), text
+      doAssert st.settle(st.references.entries.len == 1), st.log[st.log.len - 1].text
+      let id = st.references.entries[0].id
+      let file = st.references.entries[0].file
+      doAssert st.references.entries[0].name == "kept" and id.len > 0 and file.len > 0
+      doAssert fileExists(st.referencesHome / file), "not stored in the project archive"
+      doAssert not fileExists(main / file), "stored in the program's own archive"
+      st.agentLevel = alChange
+      st.refused(fe, %*{"kind": "delete reference", "refId": id},
+        ["\"delete reference\"", "needs keep"])
+      doAssert st.references.entries.len == 1, "a refused delete removed the reference"
+      doAssert fileExists(st.referencesHome / file)
+      st.agentLevel = alKeep
+      let (gone, goneText) = st.give(fe, %*{"kind": "delete reference", "refId": id})
+      doAssert gone and parseJson(goneText).hasKey("command"), goneText
+      doAssert st.settle(st.references.entries.len == 0), st.log[st.log.len - 1].text
+      doAssert not fileExists(st.referencesHome / file), "a kept delete left the file"
       st.shutdown()
 
   block shotLogCopyIsWhatTheProjectKeeps:

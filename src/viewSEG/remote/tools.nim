@@ -116,7 +116,7 @@ func refusalSentence*(): string =
     "at write each is asked first and not done until allowed, and below write the level sentence " &
     "refuses it. The " & $card(PreferenceRefusal) & " that change the user's preferences or the " &
     "windows' arrangement stay refused at every level. What the project stores (the survey, " &
-    "the shot-log copy) follows the level. Every other kind is offered."
+    "the shot-log copy, the references) follows the level. Every other kind is offered."
 
 func classSentence(level: AgentLevel; need: Need): string =
   ## One class of the `agent` part: how many kinds, and whether `level` allows them.
@@ -472,8 +472,8 @@ proc runCommand*(state: var AppState; fe: Frontend; arguments: string;
   of ckChooseCrs: c.crsChoice.path = fromProgram(c.crsChoice.path)
   else: discard
   var need = needOf(c)
-  # no project: storing a survey or copying a shot log in is a write, as today
-  if not state.inProject and kind in {ckUpdateSurvey, ckImportShotLog}:
+  # no project: a survey, a shot log or a stored reference is a write
+  if not state.inProject and kind in RaisedWithoutProject:
     need = nWrite
   # a kept survey is not in the command's fields: clearing it is what the project keeps
   if kind == ckClearSurvey and state.inProject and

@@ -21,8 +21,9 @@
 ## was refused. With `namedFile` empty for a demux reopen, a changed source
 ## was applied. With free space not read again at apply, a short drive still
 ## wrote. With `sameOpen` matching `writeDest`, two generates shared one ask
-## and only the first was stored; two copies of different references shared
-## one ask and only the first was copied. With `sameOpen` never matching, the
+## and only the first was stored; two copies of different references, with no
+## project, shared one ask. With a project open those copies were asked; they
+## are keep and both are copied with no ask. With `sameOpen` never matching, the
 ## same generate sent twice while open got a new id.
 
 import std/[json, monotimes, os, sequtils, strutils, times]
@@ -535,13 +536,10 @@ proc main*() =
       if e.name == "alpha": idA = e.id
       elif e.name == "beta": idB = e.id
     doAssert idA.len > 0 and idB.len > 0 and idA != idB, idA & " " & idB
-    let job = scratch / "copyask-proj"
-    if dirExists(job): removeDir(job)
-    st.apply Command(kind: ckNewProject, projectPath: job)
-    doAssert st.settle(st.inProject), st.log[st.log.len - 1].text
     st.agentLevel = alWrite
     let c1 = %*{"kind": "copy reference", "refId": idA}
     let c2 = %*{"kind": "copy reference", "refId": idB}
+    # no project: still asked, and two different copies are two asks
     let ask1 = askId(st.give(fe, c1).text)
     let (same, sameText) = st.give(fe, c1)
     doAssert not same, sameText
@@ -550,12 +548,21 @@ proc main*() =
     doAssert not other, otherText
     let ask2 = askId(otherText)
     doAssert ask1 != ask2, "two copies shared ask " & ask1
-    doAssert st.answer(ask1, aaOnce) == ""
-    st.takeAsks()
+    doAssert st.answer(ask1, aaRefuse) == ""
+    doAssert st.answer(ask2, aaRefuse) == ""
+    let job = scratch / "copyask-proj"
+    if dirExists(job): removeDir(job)
+    st.apply Command(kind: ckNewProject, projectPath: job)
+    doAssert st.settle(st.inProject), st.log[st.log.len - 1].text
+    st.agentLevel = alKeep
+    let (one, oneText) = st.give(fe, c1)
+    doAssert one and parseJson(oneText).hasKey("command"), oneText
+    doAssert st.openAsks.len == 0, "a copy into the project was asked"
     doAssert st.settle(st.references.entries.anyIt(it.name == "alpha")),
       st.log[st.log.len - 1].text
-    doAssert st.answer(ask2, aaOnce) == ""
-    st.takeAsks()
+    let (two, twoText) = st.give(fe, c2)
+    doAssert two and parseJson(twoText).hasKey("command"), twoText
+    doAssert st.openAsks.len == 0
     doAssert st.settle(st.references.entries.anyIt(it.name == "beta")),
       st.log[st.log.len - 1].text
     st.shutdown()

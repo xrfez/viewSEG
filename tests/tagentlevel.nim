@@ -8,16 +8,19 @@
 ##
 ## Moved out of the preference set into offered: project folder, project crs,
 ## vibrator profile, vibrator weights, shot log layout. Moved into the file
-## set: new project, store, generate, pilot, delete, rename and copy reference,
-## Update survey and import of a shot log are keep and offered (what the project
-## stores). Remove, clear, remap, cell edit, undo and redo of a shot
+## set: new project. Update survey, import of a shot log, and storing, generating,
+## a pilot rule, deleting, renaming and copying a reference are keep and offered
+## (what the project stores). With no project the door raises them to write.
+## Remove, clear, remap, cell edit, undo and redo of a shot
 ## log are keep and offered (the project's stored copy is what it keeps).
 ##
 ## Seen to fail: with `ckSort` classed `nNever` and named in `FileRefusal`,
 ## `(k in WasOffered) == (k in Offered)` failed for sort. With the write
 ## sentence still saying "may not do" and not the asking step, `fileSentence`
 ## failed for export messages. With `ckUpdateSurvey` classed `nWrite`,
-## `NeedOf[k] != nWrite or k in FileRefusal` failed for update survey.
+## `NeedOf[k] != nWrite or k in FileRefusal` failed for update survey. With the
+## six reference kinds classed write and named in `FileRefusal`, they were not
+## offered and `counts[nKeep] == 29` failed.
 
 import std/[json, strutils]
 import viewSEG/core/[agentlevel, state]
@@ -41,11 +44,12 @@ const
     ckPilotPreview, ckSelectReference, ckViewReference, ckCloseRefView, ckSetCompare,
     ckClearCompare, ckSwapCompare, ckCompareDisplay, ckCompareWindow, ckSubfolders, ckCorrelate,
     ckTreatAs, ckFileAuxMark, ckProjectAuxMark, ckStationMove, ckTraceRule, ckSensor,
-    ckOwnPosition, ckReceiverGather, ckUnderlay, ckWindows, ckUpdateSurvey, ckImportShotLog}
+    ckOwnPosition, ckReceiverGather, ckUnderlay, ckWindows, ckUpdateSurvey, ckImportShotLog,
+    ckStoreReference, ckGenerateReference, ckPilotReference, ckDeleteReference,
+    ckRenameReference, ckCopyReference}
   WasWrites = {ckExportSettings, ckExportLayout, ckExportLog, ckSaveLayout, ckImportLayout,
     ckResetSettings, ckExportEdits, ckImportEdits, ckForgetFiles, ckNewProject,
-    ckStoreReference, ckGenerateReference, ckPilotReference, ckDeleteReference,
-    ckRenameReference, ckCopyReference, ckAddLeap, ckRemoveLeap,
+    ckAddLeap, ckRemoveLeap,
     ckReloadLeaps, ckResetLeaps, ckCutGather, ckExportShotSps}
   WasPreferences = {ckSettings, ckRememberPlace, ckImportSettings, ckLayout, ckLoadLayout,
     ckAgentLevel}
@@ -109,9 +113,9 @@ proc main*() =
         ckTraceRule, ckSensor, ckOpenProject, ckCloseProject, ckProjectFolder, ckProjectCrs,
         ckVibProfile, ckVibWeights, ckShotLayout, ckRemoveShotLog, ckClearShotLog,
         ckRemapShotLog, ckEditShotCell, ckUndoShotEdit, ckRedoShotEdit, ckWindows,
-        ckUpdateSurvey, ckImportShotLog}
-      Writes = {ckNewProject, ckStoreReference, ckGenerateReference, ckPilotReference,
-        ckDeleteReference, ckRenameReference, ckCopyReference, ckExportSettings,
+        ckUpdateSurvey, ckImportShotLog, ckStoreReference, ckGenerateReference,
+        ckPilotReference, ckDeleteReference, ckRenameReference, ckCopyReference}
+      Writes = {ckNewProject, ckExportSettings,
         ckExportLayout, ckExportLog, ckExportEdits, ckExportShotSps, ckCutGather}
       Nevers = {ckSettings, ckImportSettings, ckResetSettings, ckRememberPlace, ckLayout,
         ckLoadLayout, ckSaveLayout, ckImportLayout, ckImportEdits, ckForgetFiles, ckAddLeap,
@@ -127,7 +131,7 @@ proc main*() =
       doAssert NeedOf[k] == want, $k & " is " & $NeedOf[k]
       inc counts[NeedOf[k]]
     doAssert Looks * Keeps == {} and Looks * Writes == {} and Keeps * Writes == {}
-    doAssert counts[nLook] == 9 and counts[nKeep] == 23 and counts[nWrite] == 13 and
+    doAssert counts[nLook] == 9 and counts[nKeep] == 29 and counts[nWrite] == 7 and
       counts[nNever] == 15 and counts[nChange] == 71, $counts
     doAssert ckUnderlay notin Nevers and NeedOf[ckUnderlay] == nChange, "D246"
 

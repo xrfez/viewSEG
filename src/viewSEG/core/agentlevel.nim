@@ -126,14 +126,14 @@ const NeedOf*: array[CommandKind, Need] = [
     ckVendorMap: nChange,
     ckReloadVendors: nChange,
     ckListReferences: nLook,
-    ckStoreReference: nWrite,
-    ckGenerateReference: nWrite,
-    ckPilotReference: nWrite,
+    ckStoreReference: nKeep,
+    ckGenerateReference: nKeep,
+    ckPilotReference: nKeep,
     ckPilotPreview: nChange,
     ckSelectReference: nChange,
-    ckDeleteReference: nWrite,
-    ckRenameReference: nWrite,
-    ckCopyReference: nWrite,
+    ckDeleteReference: nKeep,
+    ckRenameReference: nKeep,
+    ckCopyReference: nKeep,
     ckViewReference: nChange,
     ckCloseRefView: nChange,
     ckSetCompare: nChange,
@@ -178,8 +178,10 @@ const NeedOf*: array[CommandKind, Need] = [
   ## `ckClearSurvey` is a keep when the project keeps the survey and a change
   ## otherwise: that is not in its fields, so its floor is the change and the
   ## keep that deletes the kept survey is admitted again with the need then known.
-  ## `ckUpdateSurvey` and `ckImportShotLog` are keep: what the project stores.
-  ## With no project the door raises them to write.
+  ## `ckUpdateSurvey`, `ckImportShotLog` and the stored-reference kinds are
+  ## keep: what the project stores. With no project the door raises them to
+  ## write (`RaisedWithoutProject`). A copy with no project is asked and then
+  ## ignored: it never writes the program's own archive.
 ## `ckUnderlay` is a change: the underlay an agent adds lasts the session; the
 ## keep of a session underlay has no form yet. `ckAgentLevel` is never: only a
 ## window sets how far agent control may go.
@@ -187,13 +189,19 @@ const NeedOf*: array[CommandKind, Need] = [
 const
   FileRefusal* = {ckExportSettings, ckResetSettings, ckSaveLayout, ckExportLayout, ckImportLayout,
       ckExportLog, ckExportEdits, ckImportEdits, ckForgetFiles, ckNewProject,
-      ckStoreReference, ckGenerateReference, ckPilotReference, ckDeleteReference,
-      ckRenameReference, ckCopyReference, ckAddLeap, ckRemoveLeap,
-      ckReloadLeaps, ckResetLeaps, ckCutGather, ckExportShotSps}
+      ckAddLeap, ckRemoveLeap, ckReloadLeaps, ckResetLeaps, ckCutGather, ckExportShotSps}
     ## The kinds the schema does not offer. A write is asked at write, and the
     ## level sentence refuses it below write. A never stays refused. What the
-    ## project stores (the survey, the shot-log copy, and removing, clearing,
-    ## remapping or editing that copy) is a keep and is not named here.
+    ## project stores (the survey, the shot-log copy, the references, and
+    ## removing, clearing, remapping or editing that copy) is a keep and is
+    ## not named here. With no project the door raises the survey, the shot
+    ## log and the references to write.
+  RaisedWithoutProject* = {ckUpdateSurvey, ckImportShotLog, ckStoreReference,
+      ckGenerateReference, ckPilotReference, ckDeleteReference, ckRenameReference,
+      ckCopyReference}
+    ## Keep when a project is open. With no project the door raises these to
+    ## write. Store, generate, a pilot rule, delete and rename then write the
+    ## program's own archive. A copy is asked and then ignored.
   PreferenceRefusal* = {ckSettings, ckImportSettings, ckRememberPlace, ckLayout, ckLoadLayout,
       ckAgentLevel}
     ## The kinds the door refuses as the user's preferences, the windows'
@@ -356,12 +364,12 @@ const DestKinds = {
   ckCutGather, ckExportShotSps, ckReopen, ckStoreReference, ckGenerateReference,
   ckPilotReference, ckDeleteReference, ckRenameReference, ckCopyReference,
   ckImportShotLog, ckUpdateSurvey}
-  ## Every asked write: the `nWrite` floor, a demux reopen, and the two the
+  ## Every asked write: the `nWrite` floor, a demux reopen, and the kinds the
   ## door raises to write when no project is open.
 
 static:
   for k in CommandKind:
-    if NeedOf[k] == nWrite or k in {ckReopen, ckUpdateSurvey, ckImportShotLog}:
+    if NeedOf[k] == nWrite or k == ckReopen or k in RaisedWithoutProject:
       doAssert k in DestKinds, $k
   doAssert ord(nLook) == ord(alLook)
   doAssert ord(nChange) == ord(alChange)

@@ -5,8 +5,9 @@
 ## log says "for this run only". At keep, the same move given through the door is
 ## in the document and the project needs a save.
 ## Subfolders at change are listed and not written. An agent's deletion of the chosen
-## reference is refused at the door, so the kept choice stays; a window's delete clears
-## it. Closing the project, or
+## reference, with no project open, is refused at the door (it is a write), so the
+## kept choice stays; a window's delete clears it. With a project open a delete is
+## keep (tagentdoor). Closing the project, or
 ## dropping below change, drops what was in effect only.
 ##
 ## A name pattern, a text or binary header, a project's auxiliary mark and a
@@ -21,7 +22,7 @@
 ## profile or its weights at change are in effect and not stored; at keep they
 ## are stored in the project document, as a window's are. Dropping below change
 ## puts plot roles back and drops these overlays. An agent's deletion of a
-## reference is refused at the door, so the kept choice stays.
+## reference, with no project open, is refused at the door, so the kept choice stays.
 ##
 ## A window command is an edit of what is in effect, applied again to what a save
 ## writes. It does not copy the list in effect. An agent's move or rule below keep

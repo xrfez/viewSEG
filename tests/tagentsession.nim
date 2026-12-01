@@ -591,7 +591,13 @@ proc main*() =
       st.agent(%*{"kind": "close project"})
       st.agent(%*{"kind": "open project", "projectPath": fx.dir / "the agent's job"})
       doAssert st.inProject and st.settings.lastProject == fx.dir / "the agent's job"
-      # with a project open the project keeps both: applied with no ask
+      # with a project open the project keeps both, and its references: no ask
+      st.agent(%*{"kind": "store reference"})
+      st.agent(%*{"kind": "generate reference"})
+      st.agent(%*{"kind": "pilot reference"})
+      st.agent(%*{"kind": "delete reference"})
+      st.agent(%*{"kind": "rename reference"})
+      st.agent(%*{"kind": "copy reference"})
       st.agent(%*{"kind": "update survey"})
       st.agent(%*{"kind": "import shot log", "logPath": currentSourcePath().parentDir.parentDir /
         "samples" / "land" / "shotlog.csv"})

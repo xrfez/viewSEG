@@ -77,10 +77,11 @@ const
     ## again with other options (`ckReopen`) is read as before, read-only, for
     ## the session; a folder for a demultiplexed copy, which would be written
     ## there, is refused. A reference (listed, stored, generated, a pilot rule stored or
-    ## previewed, selected, renamed, deleted, copied into the project) is the program's own archive
-    ## or the project's `references` folder, never a seismic file. Storing, generating, storing a
-    ## pilot rule, renaming, deleting or copying one writes a file and is refused until the step
-    ## that asks exists. Selecting one is for the session when an agent asks, as a setting is
+    ## previewed, selected, renamed, deleted, copied into the project) is the project's
+    ## `references` folder when one is open, otherwise the program's own archive, never a
+    ## seismic file. Storing, generating, storing a pilot rule, renaming, deleting or copying
+    ## one is what an open project keeps and follows the level; with no project it is asked
+    ## at write. Selecting one is for the session when an agent asks, as a setting is
 
 static:
   for k in CommandKind:
