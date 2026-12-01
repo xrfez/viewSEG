@@ -255,15 +255,15 @@ proc main*() =
     b.limits.sweepDelaySamples = 2
     doAssert changeWords(a, b) == @["delay limit 2 samples"], $changeWords(a, b)
 
-  block a_delay_limit_not_above_zero_is_refused:
-    ## Seen to fail: a delay limit of 0 was stored and used, and the reader said nothing.
+  block a_delay_limit_of_zero_is_kept:
+    ## Seen to fail: a delay limit of 0 was refused, so the default of 0 could not be stored.
     var d = ProjectDoc(name: "delay")
     d.hasVibProfile = true
     d.vibProfile.limits.sweepDelaySamples = 2
     let text = projectDocument(d)
     doAssert "(sweepDelaySamples 2.0)" in text, text
     var problems: seq[string]
-    for bad in ["-1.0", "0", "0.0", "nan", "nope"]:
+    for bad in ["-1.0", "nan", "nope"]:
       problems.setLen(0)
       let injected = text.replace("(sweepDelaySamples 2.0)", "(sweepDelaySamples " & bad & ")")
       let back = readProject(injected, "project.nif", problems)
@@ -275,8 +275,15 @@ proc main*() =
     let kept = readProject(text, "project.nif", problems)
     doAssert problems.len == 0 and kept.vibProfile.limits.sweepDelaySamples == 2, $problems
     let old = readProject(projectDocument(ProjectDoc(name: "old")), "project.nif", problems)
-    doAssert problems.len == 0 and old.vibProfile.limits.sweepDelaySamples == 0.5,
+    doAssert problems.len == 0 and old.vibProfile.limits.sweepDelaySamples == 0,
       $old.vibProfile.limits.sweepDelaySamples
+    for ok in ["0", "0.0"]:
+      problems.setLen(0)
+      let injected = text.replace("(sweepDelaySamples 2.0)", "(sweepDelaySamples " & ok & ")")
+      let back = readProject(injected, "project.nif", problems)
+      doAssert problems.len == 0, ok & " " & $problems
+      doAssert back.vibProfile.limits.sweepDelaySamples == 0,
+          $back.vibProfile.limits.sweepDelaySamples
 
   echo "tvibprofile: done"
 

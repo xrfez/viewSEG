@@ -646,9 +646,9 @@ const
   SweepMatchRange* = SettingRange(lo: 0, loOpen: true, hi: MaxLimit,
     words: "above 0 and at most 1000000000 %")
     ## the same-sweep difference, percent of the signal: above zero, or it is not a limit
-  SweepDelayRange* = SettingRange(lo: 0, loOpen: true, hi: MaxLimit,
-    words: "above 0 and at most 1000000000 samples")
-    ## the delay of the recorded reference, in samples: above zero, or it is not a limit
+  SweepDelayRange* = SettingRange(lo: 0, hi: MaxLimit,
+    words: "0 or above, at most 1000000000 samples")
+    ## the largest late or early start that is matched, in samples: 0 accepts none
 
 func allows*(r: SettingRange; v: float64): bool =
   ## Whether `v` is a finite value within `r`; NaN (a setting that may be

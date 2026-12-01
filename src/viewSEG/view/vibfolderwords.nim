@@ -294,8 +294,8 @@ func sweepLimit(x: float64): string =
   if x.isNaN: "1% (default)" else: sensible(x) & "%"
 
 func delayLimit(x: float64): string =
-  ## The delay limit: empty keeps the default 0.5 samples, it is not turned off.
-  if x.isNaN: "0.5 samples (default)" else: sensible(x) & " samples"
+  ## The delay limit: empty keeps the default 0 samples, it is not turned off. 0 accepts none.
+  if x.isNaN: "0 samples (default)" else: sensible(x) & " samples"
 
 func scaleBit(s: ForceScale): string =
   if not s.datCountsPerLbf.isNaN:

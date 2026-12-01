@@ -411,7 +411,8 @@ type
     limitPct*: float64 = SweepMatchPct
       ## the difference, % of the signal; not above zero: `SweepMatchPct`
     delayLimitSamples*: float64 = SweepDelaySamples
-      ## the delay, in samples; not above zero: `SweepDelaySamples`
+      ## the largest late or early start that is matched, in samples. 0 accepts none.
+      ## Not a number, or negative: `SweepDelaySamples`
     planWhere*, pilotWhere*: string
 
   PilotPlanResult* = object
@@ -492,9 +493,7 @@ func silent(ys: openArray[float32]): bool =
 
 func msSaid(ms: float64): string =
   ## Enough decimals that a delay that is not zero is not written "0".
-  var digits = 1
-  while digits < 4 and plain(abs(ms), digits) == "0": inc digits
-  plain(abs(ms), digits)
+  delayMsText(ms)
 
 func sampleWord(n: string): string =
   if n == "1": "sample" else: "samples"
@@ -503,8 +502,30 @@ func delaySentence(ms: float64): string =
   "the recorded reference is " & msSaid(ms) & " ms " &
     (if ms > 0: "later" else: "earlier") & " than the project's reference"
 
+func delaySaid(ms: float64): string =
+  ## The row always says the measured delay. 0 is "the delay is 0", not "earlier".
+  if ms == 0: "the delay is 0" else: delaySentence(ms)
+
+func announce(words: string; ms: float64; over: bool): string =
+  ## The row words with the late or early start first when `over`, and the lining-up note
+  ## once when the delay is not zero.
+  var parts: seq[string] = @[]
+  let lead = if over: startedLate(ms) else: ""
+  if lead.len > 0: parts.add lead
+  if words.len > 0: parts.add words
+  let note = liningBy(ms)
+  if note.len > 0 and note notin words: parts.add note
+  parts.join("; ")
+
+func samplesSaid(n: float64): string =
+  ## Enough decimals that a delay that is not zero is not written "0".
+  if n == 0: return "0"
+  var digits = 1
+  while digits < 4 and plain(abs(n), digits) == "0": inc digits
+  plain(abs(n), digits)
+
 func delayOverWords(samples, limit: float64): string =
-  let (a, b) = (plain(abs(samples), 1), plain(limit, 1))
+  let (a, b) = (samplesSaid(samples), samplesSaid(limit))
   "the delay is " & a & " " & sampleWord(a) & " (limit " & b & " " & sampleWord(b) & ")"
 
 func leftOutWords(n: int; later: bool): string =
@@ -547,7 +568,8 @@ func rangeWords(ms: float64): string =
   else: plain(whole, 0) & " ms"
 
 func noClearMatchWords*(rangeMs: float64): string =
-  ## A delay is said only when it was measured. A match under `NoClearMatch`, or a peak at
+  ## A delay is said only when it was measured, and always then, including 0. A match under
+  ## `NoClearMatch`, or a peak at
   ## an end of the lags, is not one: the record fails in this one sentence, and nothing else
   ## is said against the project's reference.
   "the recorded reference does not match the project's reference within " &
@@ -558,7 +580,7 @@ proc linedByDelay(plan, pilot: openArray[float32]; dt, limit, delayLimit: float6
     PilotPlanResult =
   ## The recorded reference lined up with the project's reference by the delay
   ## `alignStored` measures, then the RMS-matched difference of the overlap. A delay
-  ## is said only when that match is at least `NoClearMatch` and the peak is inside the
+  ## is always said when that match is at least `NoClearMatch` and the peak is inside the
   ## search, not at its edge: otherwise the row says there is no clear match within the
   ## search range and fails for that reason, and a sidelobe is never named as the delay.
   ## Samples shifted in at an end are left out of the comparison. Neither trace is altered.
@@ -573,12 +595,16 @@ proc linedByDelay(plan, pilot: openArray[float32]; dt, limit, delayLimit: float6
       "–", "–", NaN, NaN)
     none.delayFails = true
     return none
-  let shiftSamples = if abs(al.shiftMs) < 1e-6: 0.0 else: al.shiftMs / dt
+  # below what the measurement resolves: said and judged as 0, before any sample is dropped
+  let rawSamples = if abs(al.shiftMs) < 1e-12: 0.0 else: al.shiftMs / dt
+  let below = abs(rawSamples) < DelayResolutionSamples
+  let shiftSamples = if below: 0.0 else: rawSamples
+  let shiftMs = if below: 0.0 else: al.shiftMs
   let drop = if shiftSamples == 0: 0 else: int(ceil(abs(shiftSamples)))
   let n = plan.len
   let left = n - drop
   result.judged = true
-  result.delayMs = al.shiftMs
+  result.delayMs = shiftMs
   result.delaySamples = shiftSamples
   result.leftOut = drop
   if left * 2 < n:
@@ -592,7 +618,7 @@ proc linedByDelay(plan, pilot: openArray[float32]; dt, limit, delayLimit: float6
   let compared = overlapDiff(plan[lo ..< hi], lined[lo ..< hi], dt)
   if compared.why.len > 0:
     var bad = missed(compared.why, "–", "≤ " & plain(limit, 1) & " %", NaN, limit)
-    bad.delayMs = al.shiftMs
+    bad.delayMs = shiftMs
     bad.delaySamples = shiftSamples
     bad.leftOut = drop
     if "cannot be measured" in compared.why: bad.delayFails = true
@@ -601,7 +627,7 @@ proc linedByDelay(plan, pilot: openArray[float32]; dt, limit, delayLimit: float6
   let delayOver = abs(shiftSamples) > delayLimit
   var parts: seq[string] = @[]
   if compared.reversed: parts.add "opposite polarity"
-  if msSaid(al.shiftMs) != "0": parts.add delaySentence(al.shiftMs)
+  parts.add delaySaid(shiftMs)
   if drop > 0: parts.add leftOutWords(drop, shiftSamples >= 0)
   if delayOver: parts.add delayOverWords(shiftSamples, delayLimit)
   if over or compared.reversed:
@@ -622,9 +648,9 @@ proc linedByDelay(plan, pilot: openArray[float32]; dt, limit, delayLimit: float6
   elif delayOver:
     result.measured = abs(shiftSamples)
     result.bound = delayLimit
-    result.measuredText = plain(abs(shiftSamples), 1) & " " &
-      sampleWord(plain(abs(shiftSamples), 1))
-    result.boundText = plain(delayLimit, 1) & " " & sampleWord(plain(delayLimit, 1))
+    let (a, b) = (samplesSaid(shiftSamples), samplesSaid(delayLimit))
+    result.measuredText = a & " " & sampleWord(a)
+    result.boundText = b & " " & sampleWord(b)
   else:
     result.measured = compared.share
     result.bound = limit
@@ -655,18 +681,19 @@ proc pilotMatchesPlan*(ask: PilotPlan): PilotPlanResult =
   ## Whether the recorded reference is the project's reference: cut to the reference's time
   ## range, the same sample count and sample rate, and, only then, lined up by the delay
   ## the program measures and nearly the same signal (`pictureOf`, amplitudes matched,
-  ## polarity not flipped). The delay is said only when it was measured (a match of at least
+  ## polarity not flipped). The delay is always said when it was measured (a match of at least
   ## `NoClearMatch`, the peak inside the search); otherwise the row says there is no clear
   ## match within the search range and fails for that reason. The difference is the RMS of
   ## what remains divided by the RMS of the reference, in percent, at most `ask.limitPct`
   ## (`SweepMatchPct` when that is not above zero). The delay fails only above
-  ## `ask.delayLimitSamples` (`SweepDelaySamples` when that is not above zero). A count or a
+  ## `ask.delayLimitSamples` (0 accepts none; `SweepDelaySamples` when that is not a number or
+  ## is negative). A count or a
   ## rate that differs is said with both files; a recorded reference that ends before the
   ## project's is a difference, not "not compared".
   let planWhere = whoOf(ask.planWhere, "the stored reference")
   let pilotWhere = whoOf(ask.pilotWhere, "the recorded pilot")
   let limit = if ask.limitPct > 0 and ask.limitPct < Inf: ask.limitPct else: SweepMatchPct
-  let delayLimit = if ask.delayLimitSamples > 0 and ask.delayLimitSamples < Inf:
+  let delayLimit = if ask.delayLimitSamples >= 0 and ask.delayLimitSamples < Inf:
       ask.delayLimitSamples else: SweepDelaySamples
   if ask.plan.len == 0:
     return missed("the stored reference has no sample (" & planWhere & ")", "0 samples", "–",
@@ -1146,6 +1173,8 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
       pilotDtMs: dtMs, fromMs: plan.fromMs, toMs: plan.toMs, shiftMs: plan.shiftMs,
       limitPct: p.qc.sweepMatchPct, delayLimitSamples: p.qc.sweepDelaySamples,
       planWhere: plan.planWhere, pilotWhere: plan.pilotWhere))
+    if not match.delayMs.isNaN: result.qc.plan.shiftMs = match.delayMs
+    elif match.delayFails: result.qc.plan.shiftMs = NaN
     if not match.judged:
       result.qc.plan.sweep = match.words
       result.qc.plan.sameSweep = false
@@ -1153,21 +1182,18 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
       var words = match.words
       if d.words.len > 0 and not d.words.startsWith("sweeps not compared"):
         words.add "; " & d.words
-      result.qc.plan.sweep = words
+      result.qc.plan.sweep = announce(words, match.delayMs, match.delayFails)
       result.qc.plan.sameSweep = false
-      if match.delayFails and not match.diffFails:
-        (result.qc.plan.delayFails, result.qc.plan.verdict) = (true, qvFail)
-        result.qc.plan.sweepAs = (match.boundText, match.measuredText)
-        (result.qc.plan.sweepMeasured, result.qc.plan.sweepBound) =
-          (match.measured, match.bound)
-      else:
-        (result.qc.plan.sweepFails, result.qc.plan.verdict) = (true, qvFail)
-        result.qc.plan.sweepAs = (match.boundText, match.measuredText)
-        (result.qc.plan.sweepMeasured, result.qc.plan.sweepBound) =
-          (match.measured, match.bound)
+      result.qc.plan.verdict = qvFail
+      if match.delayFails: result.qc.plan.delayFails = true
+      # a count or a rate that differs is not the plan, though neither flag is set
+      if match.diffFails or not match.delayFails: result.qc.plan.sweepFails = true
+      result.qc.plan.sweepAs = (match.boundText, match.measuredText)
+      (result.qc.plan.sweepMeasured, result.qc.plan.sweepBound) =
+        (match.measured, match.bound)
     else:
       result.qc.plan.sameSweep = true
-      if match.words.len > 0: result.qc.plan.sweep = match.words
+      result.qc.plan.sweep = announce(match.words, match.delayMs, false)
     let avgPhase = result.qc.plan.rows[ord(qlAvgPhase)].measured
     # the plan's sweep negated (as a pilot wired the other way reads): a finding, said as it
     # is; neither signal is reversed. The row keeps the measured delay (the correlation
@@ -1575,3 +1601,9 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
         refEnd, traceMs)
     if early.len > 0:
       result.warning.add (if result.warning.len > 0: "\n" else: "") & early
+  # said once, and only when the references were actually lined up by a measured delay
+  if result.qc.plan.sameSweep or result.qc.plan.delayFails or
+      "the delay is" in result.qc.plan.sweep:
+    let linedNote = liningBy(result.qc.plan.shiftMs)
+    if linedNote.len > 0 and linedNote notin result.note:
+      result.note.add "; " & linedNote

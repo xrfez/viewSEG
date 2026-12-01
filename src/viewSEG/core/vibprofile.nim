@@ -309,7 +309,7 @@ func changeWords*(a, b: VibQcProfile): seq[string] =
     result.add "same sweep limit " & (if y.isNaN: "the default, 1 %" else: sensible(y) & " %")
   if not sameFloat(a.limits.sweepDelaySamples, b.limits.sweepDelaySamples):
     let y = b.limits.sweepDelaySamples
-    result.add "delay limit " & (if y.isNaN: "the default, 0.5 samples"
+    result.add "delay limit " & (if y.isNaN: "the default, 0 samples"
       else: sensible(y) & " samples")
   if not sameFloat(a.qcWindowMs, b.qcWindowMs):
     result.add "statistics window " & sensible(b.qcWindowMs) & " ms"

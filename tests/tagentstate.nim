@@ -168,6 +168,13 @@ proc main*() =
       "zero.sgy")
     doAssert zero["verdict"].getStr == "pass", zero["verdictLine"].getStr
     doAssert zero["plan"]["delay"].kind == JFloat, $zero["plan"]["delay"]
+    doAssert "the delay is 0" in zero["plan"]["sweep"].getStr, zero["plan"]["sweep"].getStr
+    doAssert "after lining up" notin zero["verdictLine"].getStr, zero["verdictLine"].getStr
+    let half = openLate(SynthSweep(f0: 8, f1: 80, seconds: 10, tailS: 0.001, amp: 1000,
+      delayMs: 0.5), "half.sgy")
+    doAssert half["verdictLine"].getStr.startsWith("✗ FAIL: the sweep started 0.5 ms late"),
+      half["verdictLine"].getStr
+    doAssert "after lining up by 0.5 ms" in half["verdictLine"].getStr, half["verdictLine"].getStr
     let inside = SynthSweep(f0: 8, f1: 80, seconds: 10, tailS: 0.001, amp: 1000,
       delayMs: 1990)
     let insidePath = dir / "inside.sgy"
@@ -187,7 +194,10 @@ proc main*() =
     doAssert measured["delayFails"].getBool, $measured
     doAssert measured["delay"].kind == JFloat, $measured["delay"]
     doAssert abs(measured["delay"].getFloat - 1990) < 1, $measured["delay"]
+    doAssert again[^1]["verdictLine"].getStr.startsWith("✗ FAIL: the sweep started"),
+      again[^1]["verdictLine"].getStr
     doAssert "1990" in again[^1]["verdictLine"].getStr, again[^1]["verdictLine"].getStr
+    doAssert "after lining up" in again[^1]["verdictLine"].getStr, again[^1]["verdictLine"].getStr
 
 when isMainModule:
   main()

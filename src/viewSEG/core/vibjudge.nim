@@ -23,7 +23,8 @@
 ##   (the one furthest past its limit, in proportion) and the time of its window.
 ## - Against the project's stored reference (the plan), the file's recorded pilot is judged
 ##   too, with the same two phase limits (`judgePlan`): a pilot that is not the planned sweep
-##   fails the file, and `withBasis` says so first. A judged part shorter than the reference
+##   fails the file. A measured delay over the threshold leads the verdict; otherwise
+##   `withBasis` says the pilot is not the plan first. A judged part shorter than the reference
 ##   sweep is a pass "on the part recorded" only, and holding less than half of it
 ##   (`LeastSweepShare`) no pass at all: not judged; a file judged against its own pilot says
 ##   that this shows the vibrator followed its pilot, not that the pilot is the plan.
@@ -38,9 +39,17 @@ const
     ## The recorded pilot matches the stored reference when the RMS of their difference is at
     ## most this percent of the signal. Rounding to int16 is about 0.001 %; a taper twice as
     ## long, a 10° phase offset, or an end 1 Hz off are all larger.
-  SweepDelaySamples* = 0.5
-    ## the recorded reference against the project's reference: the delay, in samples, at most
-    ## this when the setting is not a number
+  SweepDelaySamples* = 0.0
+    ## the largest late or early start that is matched, in samples, when the setting is not a
+    ## number. 0 accepts none: any measured delay fails. The user raises it for files known to
+    ## start late. One threshold for every file type.
+  DelayResolutionSamples* = 0.01
+    ## A measured delay smaller than this, in samples, is said and judged as 0, so an on-time
+    ## sweep never fails on measuring noise. Measured on identical chirps (8-80 Hz, 10 s,
+    ## 1 ms, `alignStored`): offset 0 erred by 0.00000368 samples; the largest error was
+    ## 0.006057 samples at -115; +115 erred by -0.001062; a half sample and the whole samples
+    ## 1, 2 and 10 were exact. 0.01 sits above that error and below a start a person would
+    ## call late.
 
 type
   QcLimit* = enum
@@ -74,8 +83,8 @@ type
       ## the recorded pilot against the stored reference: the RMS of their difference, % of the
       ## signal, at most this (`SweepMatchPct` when not a number). Not one of the six rows
     sweepDelaySamples*: float64 = SweepDelaySamples
-      ## the recorded reference against the project's reference: the delay, in samples, at most
-      ## this (`SweepDelaySamples` when not a number). Not one of the six rows
+      ## the largest late or early start that is matched, in samples. 0, the default, accepts
+      ## none (`SweepDelaySamples` when not a number). Not one of the six rows
 
   QcRow* = object
     ## One limit against what was measured.
@@ -373,6 +382,22 @@ func planWords*(p: PlanCheck): string =
     phase
   else: "the recorded pilot is not the project's reference sweep " & phase
 
+func delayMsText*(ms: float64): string =
+  ## Enough decimals that a delay that is not zero is not written "0".
+  var digits = 1
+  while digits < 4 and plain(abs(ms), digits) == "0": inc digits
+  plain(abs(ms), digits)
+
+func startedLate*(ms: float64): string =
+  ## "the sweep started 115 ms late" / "early"; "" when the delay is 0 or not a number.
+  if ms.isNaN or ms == 0: ""
+  else: "the sweep started " & delayMsText(ms) & " ms " & (if ms > 0: "late" else: "early")
+
+func liningBy*(ms: float64): string =
+  ## "after lining up by 115 ms"; "" when the delay is 0 or not a number.
+  if ms.isNaN or ms == 0: ""
+  else: "after lining up by " & delayMsText(ms) & " ms"
+
 func unsigned(line: string): string =
   ## `line` without the sign `judge` opens it with ("✓ ", "✗ ").
   for sign in ["✓ ", "✗ "]:
@@ -380,8 +405,11 @@ func unsigned(line: string): string =
   line
 
 func withBasis*(q: var QcReport) =
-  ## The verdict and its line with what the reference is: a recorded pilot that is not the
-  ## plan fails the file, its sentence first; a judged part shorter than the reference sweep
+  ## The verdict and its line with what the reference is: a measured delay over the threshold
+  ## fails the file and leads the verdict ("the sweep started 115 ms late" / "early") before
+  ## any other reason; otherwise a recorded pilot that is not the plan fails the file, its
+  ## sentence first. A non-zero delay says "after lining up by 115 ms" once. A judged part
+  ## shorter than the reference sweep
   ## passes only "on the part recorded", and is not judged under `LeastSweepShare` of it; how
   ## the sweeps differ, and what was not judged, is
   ## said; a file judged against its own pilot says what that shows. Call once, after `judge`.
@@ -389,7 +417,20 @@ func withBasis*(q: var QcReport) =
   var parts: seq[string] = @[]
   let failed = q.plan.compared and q.plan.verdict == qvFail
   let cannot = q.plan.compared and q.plan.sweep.startsWith("cannot be judged")
-  if failed:
+  let late = q.plan.delayFails and not q.plan.shiftMs.isNaN and q.plan.shiftMs != 0
+  if failed and late:
+    # the late or early start is the first reason, before the phase or the difference
+    q.verdict = qvFail
+    let lead = startedLate(q.plan.shiftMs)
+    let other = planWords(q.plan)
+    if q.plan.sweep.len > 0 and q.plan.sweep.startsWith(lead):
+      parts.add "✗ FAIL: " & q.plan.sweep
+    elif q.plan.sweep.len > 0:
+      parts.add "✗ FAIL: " & lead & "; " & q.plan.sweep
+    else: parts.add "✗ FAIL: " & lead
+    if other.len > 0 and other notin q.plan.sweep: parts.add other
+    parts.add "ground force " & unsigned(q.line)
+  elif failed:
     q.verdict = qvFail
     let head = planWords(q.plan)
     if head.len == 0: parts.add "✗ FAIL: " & q.plan.sweep
@@ -415,6 +456,12 @@ func withBasis*(q: var QcReport) =
   if q.plan.sweep.len > 0 and not failed and not cannot: parts.add q.plan.sweep
   if q.lengthWords.len > 0: parts.add q.lengthWords
   if q.ownPilot: parts.add OwnPilotWords
+  let note = liningBy(q.plan.shiftMs)
+  if note.len > 0:
+    var has = false
+    for p in parts:
+      if note in p: has = true
+    if not has: parts.add note
   q.line = parts.join("; ")
 
 func tableOf*(r: QcReport): seq[seq[string]] =

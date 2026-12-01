@@ -291,25 +291,32 @@ share one value (same unit, same curve).
   value, and a value not above zero is refused and the previous value stays). A taper of
   another length, a phase that is not the
   plan's, or an end frequency 1 Hz off is over that, and the limits table shows the measured
-  difference against the limit. Before that difference, the recorded reference is lined up
+  difference against the limit.   Before that difference, the recorded reference is lined up
   with the project's reference by the delay the program measures, fractions of a sample
-  included, and the row says that delay only when it was measured and is not zero. A match
-  that is not clear, or a peak at the edge of the search, is not a measured delay: the
-  record fails. The same-sweep row fails and the verdict is one sentence: the recorded
-  reference does not match the project's reference within the search range (2 s, or less
-  when the traces are shorter): the sweep did not start at the planned time, or it is not
-  the planned sweep. Nothing else is computed or shown against the project's reference:
-  no phase, force or distortion numbers, no "lie past the end", no judged window, no
-  stored-reference curves in the tables. The plots still draw the recorded signals. The
-  controller's own numbers, the lengths and the sample rate stay.
-  The delay fails only above its own limit (Delay ≤, in samples, beside Same
-  sweep ≤; the default is 0.5; a value not above zero, or empty, is refused and the previous
-  value stays). Samples shifted in at an end are left out of the comparison, and the row says
-  how many. Opposite polarity is named and fails, and the row still says the measured delay;
+  included. The measurement, on identical signals, resolves 0.01 samples (the largest error
+  seen was 0.006 samples): a measured delay below that is said and judged as 0, so an
+  on-time sweep never fails on measuring noise. The row always says the measured delay,
+  including 0. A match that is not clear, or a peak at the edge of the search, is not a
+  measured delay: the record fails. The same-sweep row fails and the verdict is one
+  sentence: the recorded reference does not match the project's reference within the search range
+  (2 s, or less when the traces are shorter): the sweep did not start at the planned
+  time, or it is not the planned sweep. Nothing else is computed or shown against the
+  project's reference: no phase, force or distortion numbers, no "lie past the end", no
+  judged window, no stored-reference curves in the tables. The plots still draw the recorded
+  signals. The controller's own numbers, the lengths and the sample rate stay.
+  Delay ≤, in samples, beside Same sweep ≤, is the largest late or early start that is
+  matched, one threshold for every file. 0, the default, accepts none. Empty and a negative
+  value are refused and the previous value stays. Within the threshold the two are lined up
+  and the verdict says so once ("after lining up by 115 ms"), not on a zero delay. Above the
+  threshold the row and the record fail, and the verdict leads with "the sweep started
+  115 ms late" or "early" before any other reason; the other rows are still judged after
+  lining up and say so. Samples shifted in at an end are left out of the comparison, and the
+  row says how many. Opposite polarity is named and fails, and the row still says the measured delay;
   nothing is reversed to make them match. Rounding to the file's sample format does not.
   A pilot that is not the plan fails the file. When the delay was measured and the sweeps
-  differ, the verdict opens with "the recorded pilot is not the project's reference sweep"
-  and names how the two differ. The limits table has a failed
+  differ, and the delay is within the threshold, the verdict opens with "the recorded pilot
+  is not the project's reference sweep" and names how the two differ. When the delay is over
+  the threshold, that sentence follows the late or early start. The limits table has a failed
   row for it ("recorded pilot to the plan: the same
   sweep"). Traces that stop while the sweep still runs pass on the part recorded (below) only
   when the pilot itself is the plan. A recorded
