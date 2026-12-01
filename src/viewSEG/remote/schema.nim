@@ -31,8 +31,7 @@ const
   WritesAFile* = FileRefusal
     ## refused: each writes a file (a reset keeps a backup of the settings;
     ## edits imported are remembered with the file; forgetting files removes
-    ## what is remembered about them; a shot log is copied into the project
-    ## and its copy rewritten or removed; a leap-second change is written
+    ## what is remembered about them; a leap-second change is written
     ## beside the settings; a slice by shot log writes a new file; an SPS export of a
     ## shot log does)
   Preferences* = PreferenceRefusal

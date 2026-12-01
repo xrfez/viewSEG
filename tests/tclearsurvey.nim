@@ -9,7 +9,7 @@
 ## - in a project: the project's document, its copies and `survey.bin` lose
 ##   the survey, and it does not come back when the project is closed and
 ##   opened again (the file opened there has its own keys); an agent's clear
-##   in a project is refused (it would write into the project);
+##   of what the project keeps applies;
 ## - while an import reads its files, and while its step changes the keys: the
 ##   import is cancelled, nothing of it is applied afterwards (no join, no
 ##   layer, the keys the file's own).
@@ -120,11 +120,9 @@ proc main*() =
         doAssert st.settle(st.project.survey == srLoaded and st.project.doc.hasStore),
           "the survey was not kept"
         doAssert fileExists(job / "survey" / "survey.bin")
-        # an agent's clear would write into the project: refused
+        # an agent's clear of what the project keeps is a keep, and applies
         st.apply Command(kind: ckClearSurvey, origin: coAgent)
-        doAssert st.project.doc.hasSurvey and st.surveyInEffect, "an agent cleared the project"
-        st.apply Command(kind: ckClearSurvey)
-        doAssert st.cleared(record), "not cleared"
+        doAssert st.cleared(record), "an agent did not clear the kept survey"
         doAssert not st.project.doc.hasSurvey and st.project.survey == srNone,
           "the project keeps the survey"
         doAssert st.surveyFiles == 0 and st.keys(5).rcvX == own.rcvX

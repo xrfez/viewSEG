@@ -61,6 +61,10 @@ proc setDriveFree*(p: DriveFree) =
   ## The free-space reader, set once before jobs run. Nil turns the check off.
   drive = p
 
+proc driveInstalled*(): bool =
+  ## Whether a free-space reader is installed. Does not call it.
+  not drive.isNil
+
 proc driveFree*(folder: string): int64 =
   ## What `setDriveFree` installed. Below 0 when none is installed.
   if drive.isNil: -1 else: drive(folder)

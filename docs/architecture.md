@@ -1850,9 +1850,10 @@ over a **Unix-domain socket**.
   the map's view, layers, points selected and hovered (what a user does in a window).
   A relative path in a command is read against the program's own folder, which an agent
   elsewhere (a container) can name, unlike the program's absolute paths.
-   The door admits by the live level. A write of a file outside the project (the exports,
-   a new project, a reference stored or removed, exporting a file's edits) is asked at
-   write and not done until allowed; below write the level sentence refuses it. Still
+   The door admits by the live level. What the project stores (the survey, the shot-log
+   copy, and removing or clearing either) is a keep. A write of a file outside the project
+   (the exports, a new project, a reference stored or removed, exporting a file's edits)
+   is asked at write and not done until allowed; below write the level sentence refuses it. Still
    refused at every level: saving or importing a layout, a settings reset (which keeps a
    backup), importing edits and forgetting files (`ckImportEdits`, `ckForgetFiles`: the
    store is the user's), and the user's preferences and window arrangement

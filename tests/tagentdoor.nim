@@ -4,18 +4,21 @@
 ## a keep from keep up, and a write and a never at none. At keep the saved
 ## project file holds the data folder, the coordinate system and the vibrator
 ## profile. Browsing a project folder below keep opens nothing and writes no
-## lock. Clearing a survey the project keeps, and a reopen that names a demux
-## folder, are asked at write and not done until allowed, and below write the
-## level sentence refuses them. Deleting a reference is asked the same way, and
+## lock. Clearing a survey the project keeps is a keep: applied from keep up,
+## refused below keep. A reopen that names a demux folder is asked at write
+## and not done until allowed, and below write the level sentence refuses it.
+## Deleting a reference is asked the same way, and
 ## the archive keeps it until allowed.
 ##
 ## Seen to fail: with `doorWords` returning "" for a non-write, a subfolders at
-## look was applied. With `openProject` submitting the job for an agent below
+## look was applied. With clearing a kept survey raised to write, a clear at
+## change said "needs write" instead of "needs keep". With `openProject`
+## submitting the job for an agent below
 ## keep, the log did not say the open needs keep. With remove, clear, remap,
 ## cell edit, undo and redo of a shot log classed write and named in `FileRefusal`,
 ## each was refused at keep and at write and the stored copy stayed as it was.
-## At change and look each is refused with the level sentence and an import of a
-## shot log is refused at every level. With the removal's and the clear's Messages
+## At change and look each is refused with the level sentence. An import of a
+## shot log is a keep: refused below keep, applied from keep up. With the removal's and the clear's Messages
 ## line taken out, or the clear's old "not touched" line back, the answer did not
 ## name the deleted shotlogs/ file (storedCopyRemovalIsSaid). With an
 ## ignored project folder falling through to the save, the project file was
@@ -150,12 +153,11 @@ proc main*() =
         joinFiles: sps(survey.s, survey.r, survey.x), joinUnits: JoinUnits(survey: suMetres))
       doAssert st.settle(st.project.doc.hasSurvey and not st.importing), "the survey was not kept"
       st.agentLevel = alChange
-      st.refused(fe, %*{"kind": "clear survey"}, ["\"clear survey\"", "needs write"])
+      st.refused(fe, %*{"kind": "clear survey"}, ["\"clear survey\"", "needs keep"])
       doAssert st.project.doc.hasSurvey, "a refused clear dropped the survey"
-      st.agentLevel = alWrite
-      let (applied, text) = st.give(fe, %*{"kind": "clear survey"})
-      doAssert not applied and parseJson(text)["status"].getStr == "asked", text
-      doAssert st.project.doc.hasSurvey, "a write-level clear dropped the survey"
+      st.agentLevel = alKeep
+      st.admitted(fe, %*{"kind": "clear survey"})
+      doAssert not st.project.doc.hasSurvey, "a keep-level clear left the survey"
       st.shutdown()
 
   block ignoredKeepWritesNothing:
@@ -300,16 +302,17 @@ proc main*() =
             "Settings > Agent"])
           doAssert (readFile(copy), getLastModificationTime(copy)) == held,
             $ask & " changed the copy at " & $level
-      # an import copies a file the agent names into the project: a write at every level
+      # an import copies a file the agent names into the project: a keep
       for level in AgentLevel:
         st.agentLevel = level
-        if level < alWrite:
+        if level < alKeep:
           st.refused(fe, %*{"kind": "import shot log", "logPath": ShotSample},
-            ["needs write", agentLevelWord(level)])
+            ["needs keep", agentLevelWord(level)])
+          doAssert st.shotLogCount == 1, "an import was applied at " & $level
         else:
-          let (applied, text) = st.give(fe, %*{"kind": "import shot log", "logPath": ShotSample})
-          doAssert not applied and parseJson(text)["status"].getStr == "asked", text
-        doAssert st.shotLogCount == 1, "an import was applied at " & $level
+          st.admitted(fe, %*{"kind": "import shot log", "logPath": ShotSample})
+          doAssert st.settle(st.shotLogCount > 1 and st.jobs.active.len == 0),
+            "an import was not applied at " & $level
       st.shutdown()
 
   block storedCopyRemovalIsSaid:

@@ -112,12 +112,11 @@ func refusalSentence*(): string =
   ## What the `command` tool says is refused today, counted from the two refused
   ## sets of `core/agentlevel`. A write is asked at write; what a save keeps
   ## follows the level. Every other kind is offered.
-  "Refused today: the " & $card(FileRefusal) & " kinds that write a file outside the project " &
-    "or bring one in from outside (an import of a shot log, an update of the survey): at write " &
-    "each is asked first and not done until allowed, and below write the level sentence " &
+  "Refused today: the " & $card(FileRefusal) & " kinds that write a file outside the project: " &
+    "at write each is asked first and not done until allowed, and below write the level sentence " &
     "refuses it. The " & $card(PreferenceRefusal) & " that change the user's preferences or the " &
-    "windows' arrangement stay refused at every level. What the project already keeps " &
-    "follows the level. Every other kind is offered."
+    "windows' arrangement stay refused at every level. What the project stores (the survey, " &
+    "the shot-log copy) follows the level. Every other kind is offered."
 
 func classSentence(level: AgentLevel; need: Need): string =
   ## One class of the `agent` part: how many kinds, and whether `level` allows them.
@@ -147,7 +146,7 @@ proc agentJson*(state: AppState): JsonNode =
   var asks = newJArray()
   for a in state.openAsks:
     asks.add %*{"id": a.id, "kind": a.kind, "folder": a.folder, "estimate": a.estimate,
-      "words": a.words}
+      "words": a.words, "runOffered": a.runOffered}
   result = %*{"level": agentLevelWord(level), "classes": classes, "offeredNow": offered,
     "needHigherLevel": higher, "refusedAtEveryLevel": refusedCount(), "asks": asks}
   if state.settings.agent.level != level:
@@ -218,7 +217,7 @@ proc toolList*(): string =
         "`summary`, and a sentence in place of rows when there are none to give. All parts " &
         "unless some are named; the tables give their rows only when named. `agent` is the " &
         "level this run is at (and the saved one when it differs), what each class of " &
-        "command may do at it, and `asks`.",
+        "command may do at it, and `asks` (each with `runOffered`: a run grant is on offer).",
      "inputSchema": {"type": "object", "properties": {
        "parts": {"type": "array", "items": {"type": "string", "enum": parts},
          "description": "the parts to give; all when not given"},
@@ -288,10 +287,11 @@ proc toolList*(): string =
          "additionalProperties": false}},
        "additionalProperties": false}},
     {"name": "wait",
-     "description": "Waits until no job runs or waits, every panel's picture is " &
-       "complete (read, sorted and drawn) and the Headers window's reader has read what " &
-       "it has on screen, at least one frame after the last command; " &
-       "or until the timeout. Says whether it is idle, and what is still going if not.",
+      "description": "Waits until no job runs or waits, every panel's picture is " &
+        "complete (read, sorted and drawn), the Headers window's reader has read what " &
+        "it has on screen, and no write is waiting for an answer (an open ask is named), " &
+        "at least one frame after the last command; " &
+        "or until the timeout. Says whether it is idle, and what is still going if not.",
      "inputSchema": {"type": "object", "properties": {
        "timeout": {"type": "number", "minimum": 0, "maximum": MaxWaitSeconds,
          "description": "seconds (default " & $DefaultWaitSeconds & ")"}},
@@ -433,6 +433,7 @@ proc runCommand*(state: var AppState; fe: Frontend; arguments: string;
   ## asked and not applied until allowed; below write the level sentence
   ## refuses it. `applied` is set when it was. The answer says what the program
   ## logged meanwhile.
+  discard state.takeHeld()
   var n: JsonNode
   var why = args(arguments, n)
   if why.len > 0: return refused([why])
@@ -471,15 +472,29 @@ proc runCommand*(state: var AppState; fe: Frontend; arguments: string;
   of ckChooseCrs: c.crsChoice.path = fromProgram(c.crsChoice.path)
   else: discard
   var need = needOf(c)
-  # a kept survey is not in the command's fields: clearing it deletes the project's copy
+  # no project: storing a survey or copying a shot log in is a write, as today
+  if not state.inProject and kind in {ckUpdateSurvey, ckImportShotLog}:
+    need = nWrite
+  # a kept survey is not in the command's fields: clearing it is what the project keeps
   if kind == ckClearSurvey and state.inProject and
       (state.project.doc.hasSurvey or state.project.doc.hasImport):
-    need = nWrite
+    need = nKeep
   why = doorWords(kind, state.agentLevel, need)
   if why.len > 0: return refused([why])
   c.origin = coAgent # what it changes is for the session only: core decides (`keeps`)
   var passed = false
+  state.takeMeasures()
   if need == nWrite:
+    if state.sizingWrites():
+      if not state.measureReady(c):
+        if not state.measureArmed(c) and not state.measureBusy():
+          let armed = state.armMeasure(c)
+          let src = namedFile(c)
+          var folder = grantFolder(c)
+          if folder.len == 0 and src.len > 0: folder = src.parentDir
+          state.startWriteMeasure(armed.book, armed.token, folder, src, checking = false)
+        state.markHeld()
+        return ""
     let door = state.considerWrite(c)
     case door.door
     of wdRefuse: return refused([door.why])

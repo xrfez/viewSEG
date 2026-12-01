@@ -115,6 +115,7 @@ from editmarks import shiftNote
 from shotfollow import ShotQuery, ShotMatch
 import pathlist, signatures, sweeppairs, nif
 import agentlevels, analysis, analysisreader, breaknorm, closer, compare, comparejobs, components,
+  writeest,
   correlatejobs,
   coordreport, crsdef, crsjobs, crsrows,
   correlateread, cutgather, cutgatherjobs, diskio,
@@ -2849,6 +2850,58 @@ proc tellLateWarnings(state: var AppState; diskEnded: bool) =
 
 var releaseAsks*: proc (book: int) {.nimcall, raises: [].} = nil
   ## Drops the ask book of this number on quit. Set by `core/agentask`.
+
+type
+  MeasureNote* = object
+    ## What a short size job posts. The UI thread does not stat; the job does,
+    ## through `fs`, and reads free space from the installed reader.
+    book*: int
+    token*: int
+    checking*: bool ## a parked write looked at again, not a new estimate
+    bytes*: int64
+    exact*: bool
+    free*: int64
+    folder*: string
+    folderStamp*: string
+    filePath*: string
+    fileSize*: int64
+    fileTime*: int64
+    fileSeen*: bool
+
+var deliverMeasure*: proc (note: MeasureNote) {.nimcall, gcsafe, raises: [].} = nil
+  ## Takes a size job's note. Set by `core/agentask`. Nil drops the note.
+
+proc startWriteMeasure*(state: var AppState; book, token: int; folder, source: string;
+    checking: bool) =
+  ## A short job: the file's size and times, the folder's identity, and the
+  ## free space already installed. Does not stat on this thread.
+  assertUiThread()
+  let spec = JobSpec(title: "Size a write", lane: jlInteractive, auto: true,
+    reads: if source.len > 0: @[source] else: @[])
+  discard state.jobs.submit(spec, proc (ctx: JobContext) =
+    var note = MeasureNote(book: book, token: token, checking: checking, bytes: -1,
+      free: -1, folder: folder, filePath: source)
+    if source.len > 0:
+      try:
+        let info = fs.getFileInfo(source)
+        note.fileSeen = true
+        note.fileSize = info.size
+        note.fileTime = info.lastWriteTime.toUnix
+        if info.size >= 0:
+          note.bytes = info.size
+          note.exact = true
+      except OSError:
+        note.fileSeen = false
+    let looked = if folder.len > 0: folder elif source.len > 0: source.parentDir else: ""
+    if looked.len > 0:
+      if note.folder.len == 0: note.folder = looked
+      try:
+        let info = fs.getFileInfo(looked)
+        note.folderStamp = $info.id & ":" & $info.lastWriteTime.toUnix
+      except OSError:
+        note.folderStamp = ""
+      note.free = driveFree(looked)
+    if not deliverMeasure.isNil: deliverMeasure(note))
 
 proc shutdown*(state: var AppState; wait = QuitWait; diskLimit = DiskQuitLimit;
     tick: proc () {.closure, raises: [].} = nil): bool {.discardable.} =
@@ -13557,8 +13610,6 @@ proc clearSurvey(state: var AppState; cmd: Command) =
   template p: untyped = state.project
   let keptInProject = state.inProject and (p.doc.hasSurvey or p.doc.hasImport)
   if not state.surveyInEffect: state.ignore(cmd, "no survey is imported")
-  elif keptInProject and cmd.origin == coAgent and state.askPass == 0:
-    state.ignore(cmd, AskingNotBuilt)
   elif keptInProject and p.readOnly:
     state.ignore(cmd, "the project is open read-only (" & p.whyReadOnly & ")")
   else:

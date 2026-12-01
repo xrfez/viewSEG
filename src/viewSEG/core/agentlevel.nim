@@ -120,7 +120,7 @@ const NeedOf*: array[CommandKind, Need] = [
     ckProjectFolder: nKeep,
     ckProjectCrs: nKeep,
     ckClearSurvey: nChange,
-    ckUpdateSurvey: nWrite,
+    ckUpdateSurvey: nKeep,
     ckReopen: nChange,
     ckVendorMap: nChange,
     ckReloadVendors: nChange,
@@ -152,7 +152,7 @@ const NeedOf*: array[CommandKind, Need] = [
     ckSensor: nKeep,
     ckOwnPosition: nLook,
     ckReceiverGather: nChange,
-    ckImportShotLog: nWrite,
+    ckImportShotLog: nKeep,
     ckRemoveShotLog: nKeep,
     ckClearShotLog: nKeep,
     ckRemapShotLog: nKeep,
@@ -174,23 +174,25 @@ const NeedOf*: array[CommandKind, Need] = [
   ## A housekeeping write (the index cache, a records touch, a project's lock and
   ## owner note, the program's own temp files) is not a class: it rides with the
   ## purpose of the command. A read, however large, is not a write.
-  ## `ckClearSurvey` is a write when the project keeps the survey and a change
+  ## `ckClearSurvey` is a keep when the project keeps the survey and a change
   ## otherwise: that is not in its fields, so its floor is the change and the
-  ## write that deletes the kept survey is admitted again with the need then known.
+  ## keep that deletes the kept survey is admitted again with the need then known.
+  ## `ckUpdateSurvey` and `ckImportShotLog` are keep: what the project stores.
+  ## With no project the door raises them to write.
 ## `ckUnderlay` is a change: the underlay an agent adds lasts the session; the
 ## keep of a session underlay has no form yet. `ckAgentLevel` is never: only a
 ## window sets how far agent control may go.
 
 const
   FileRefusal* = {ckExportSettings, ckResetSettings, ckSaveLayout, ckExportLayout, ckImportLayout,
-      ckExportLog, ckExportEdits, ckImportEdits, ckForgetFiles, ckNewProject, ckUpdateSurvey,
+      ckExportLog, ckExportEdits, ckImportEdits, ckForgetFiles, ckNewProject,
       ckStoreReference, ckGenerateReference, ckPilotReference, ckDeleteReference,
-      ckRenameReference, ckCopyReference, ckImportShotLog, ckAddLeap, ckRemoveLeap,
+      ckRenameReference, ckCopyReference, ckAddLeap, ckRemoveLeap,
       ckReloadLeaps, ckResetLeaps, ckCutGather, ckExportShotSps}
     ## The kinds the schema does not offer. A write is asked at write, and the
-    ## level sentence refuses it below write. A never stays refused. A project's
-    ## stored shot-log copy is what the project keeps: removing, clearing,
-    ## remapping or editing it is a keep and is not named here.
+    ## level sentence refuses it below write. A never stays refused. What the
+    ## project stores (the survey, the shot-log copy, and removing, clearing,
+    ## remapping or editing that copy) is a keep and is not named here.
   PreferenceRefusal* = {ckSettings, ckImportSettings, ckRememberPlace, ckLayout, ckLoadLayout,
       ckAgentLevel}
     ## The kinds the door refuses as the user's preferences, the windows'
@@ -267,6 +269,16 @@ func placeOf(cmd: Command): tuple[folder: string; files: int] =
     if cmd.openChoice.demuxDir.len > 0: (cmd.openChoice.demuxDir, 1) else: ("", 0)
   else:
     ("", 0)
+
+func grantFolder*(cmd: Command): string =
+  ## The folder a run grant is for. "" when the command names none: no grant.
+  placeOf(cmd).folder
+
+func namedFile*(cmd: Command): string =
+  ## The file `cmd` reads, when a write copies or reads one. "" when it names none.
+  case cmd.kind
+  of ckImportShotLog: cmd.logPath
+  else: ""
 
 func estimateWrite*(cmd: Command; facts = WriteFacts()): WriteEstimate =
   ## The size `cmd` would write, from the command and from `facts` when a job
