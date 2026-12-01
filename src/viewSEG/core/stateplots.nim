@@ -382,6 +382,13 @@ proc vibConverter*(state: AppState; w: AnalysisWindow): bool =
       codes.add state.sessions[i].filePtr[].traceKeys(local).traceCode
   isConverterLayout(codes)
 
+proc vibRefWords*(state: AppState; w: AnalysisWindow): string =
+  ## What the reference the vibrator window's record holds is called: "the recorded
+  ## reference" on a signature file or a converter's SEG-Y, else (a seismic record's
+  ## auxiliary trace) "the aux reference".
+  let at = if w.traces.len > 0: state.findTrace(w.traces[0]) else: -1
+  refWords(not ((at >= 0 and state.sessions[at].isSignature) or state.vibConverter(w)))
+
 proc askPlot(state: var AppState; w: int): bool =
   ## Asks the reader for window `plots[w]`'s numbers of its traces, with
   ## the filters it has; false when its file is not open any more or cannot
@@ -404,6 +411,7 @@ proc askPlot(state: var AppState; w: int): bool =
     processing: pw.processing)
   pw.sweep = identityOf(s.signature)
   a.converterOrder = pw.view == avVibrator and state.vibConverter(pw)
+  a.aux = pw.view == avVibrator and not (s.isSignature or a.converterOrder)
   if s.isSignature:
     a.forceNote = signatureForceNote(s.signature)
     a.sig = state.signatureAsk(s, pw.params)
@@ -432,15 +440,16 @@ proc askPlot(state: var AppState; w: int): bool =
       pw.reference = if blocked.problem.len > 0: "" else: blocked.name
   elif pw.view == avVibrator and not (pw.params.projectReference and state.chosenRef.len > 0):
     # the Ref role's recorded trace is the reference, and the window says why
-    a.vibWhy = if state.chosenRef.len == 0: "no project reference is chosen"
-               else: "the project reference is not used"
+    a.vibWhy = if state.chosenRef.len == 0: "no project's reference is chosen"
+               else: "the project's reference is not used"
   elif pw.view == avVibrator and state.chosenRef.len > 0 and
       state.refsLoaded and state.refs.findId(state.chosenRef) >= 0 and
       state.refs.entries[state.refs.findId(state.chosenRef)].isPilot:
-    a.extraNote = "Reference: " & state.refs.entries[state.refs.findId(state.chosenRef)].name &
-      " is a trace of each record; the file's own pilot is used."
+    a.extraNote = "Project's reference: " &
+      state.refs.entries[state.refs.findId(state.chosenRef)].name &
+      " is a trace of each record, so " & refWords(a.aux) & " is used."
   elif pw.view == avVibrator and state.chosenRef.len > 0:
-    # an archive reference stands in for the file's pilot
+    # an archive reference stands in for the reference the record holds
     if not state.refsLoaded:
       a.archiveGone = "the reference archive is still being read"
       a.archiveName = state.chosenRef
@@ -887,12 +896,12 @@ proc vibChoiceNotes*(state: AppState; w: AnalysisWindow): string =
     result.add "; GF reversed for the analysis: your choice"
 
 proc vibRolesLine*(state: AppState; w: AnalysisWindow; long = true): string =
-  ## Where each role of a vibrator signature comes from, in one line. `long`: "Reference:
+  ## Where each role of a vibrator signature comes from, in one line. `long`: "Ref:
   ## trace 1 (vibrator reference, 21) · Ground force: trace 4 (...) · Mass: ... ·
   ## Baseplate: ... — from the trace identification codes"; else the short form "Ref
   ## trace 1 · GF trace 4 · M trace 3 · B trace 2 — from the trace identification codes".
   let names = state.traceNames(w)
-  for (role, short, place) in [("Reference", "Ref", w.params.roles.reference),
+  for (role, short, place) in [("Ref", "Ref", w.params.roles.reference),
       ("Ground force", "GF", w.params.roles.groundForce), ("Mass", "M", w.params.roles.mass),
       ("Baseplate", "B", w.params.roles.baseplate)]:
     if result.len > 0: result.add " · "

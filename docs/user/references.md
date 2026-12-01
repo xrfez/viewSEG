@@ -259,5 +259,5 @@ If its sample interval is not the file's, the plot says "the reference is 2 ms, 
 is 4 ms" and does not draw. Nothing is resampled.
 
 If it is shorter than the trace, it is zero-padded. If it is longer, it is not cut. That
-is the same rule the plots already use for a file's own pilot: the longer side sets the
+is the same rule the plots already use for the recorded reference, or the aux reference: the longer side sets the
 length, and the shorter side is zeros after its last sample. The plot says which.

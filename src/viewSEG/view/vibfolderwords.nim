@@ -22,16 +22,16 @@ const
   ColPolarity* = "Polarity"
   ColWarnings* = "Warnings"
   ColProblem* = "Problem"
-  ColFileRef* = "Phase to the file's reference (°)"
-    ## the judged ground force's average phase against the file's own reference trace, when
-    ## it was judged against the project's stored reference ("-" otherwise)
-  ColPlan* = "Pilot to the plan (°)"
-    ## the recorded pilot's average phase against the project's reference; "own pilot" when the
-    ## file was judged against its own
+  ColFileRef* = "Phase to the recorded reference (°)"
+    ## the judged ground force's average phase against the recorded reference, when it was
+    ## judged against the project's reference ("-" otherwise)
+  ColPlan* = "Recorded reference to the plan (°)"
+    ## the recorded reference's average phase against the project's reference; "own record" when
+    ## the file was judged against its own recorded reference
   DatKindLabel* = ".dat signature file"
   VibKindLabel* = ".vib file"
   SegyKindLabel* = "converted SEG-Y"
-  ArchiveMissing* = "The reference is not in the archive."
+  ArchiveMissing* = "The project's reference is not in the archive."
   RecordedReference* = "Measured against each file's recorded reference."
 
 func measureHead(l: QcLimit): string =
@@ -65,9 +65,9 @@ func summaryLine*(t: FolderTotals): string =
     plural(t.skipped, "skipped", "skipped") &
     (if t.forceNotJudged > 0: ", " & $t.forceNotJudged & " with force not judged" else: "") &
     (if t.partial > 0: ", " & plural(t.partial, "pass", "passes") &
-      " on part of the reference sweep" else: "") &
+      " on part of the project's reference sweep" else: "") &
     (if t.ownPilot > 0: ", " & $t.ownPilot & " judged against " &
-      (if t.ownPilot == 1: "its" else: "their") & " own pilot, not the project's reference"
+      (if t.ownPilot == 1: "its" else: "their") & " own recorded reference, not the project's reference"
       else: "") &
     "."
 
@@ -103,7 +103,7 @@ func measureCell(row: FolderRow; limit: QcLimit): string =
   "-"
 
 func fileRefCell(row: FolderRow): string =
-  ## The judged ground force's average phase against the file's own reference ("0.4°"): shown
+  ## The judged ground force's average phase against the recorded reference ("0.4°"): shown
   ## beside the one against the plan; "-" without both.
   for m in row.fileMeasures:
     if m.limit == qlAvgPhase:
@@ -111,7 +111,7 @@ func fileRefCell(row: FolderRow): string =
   "-"
 
 func planCell(row: FolderRow): string =
-  ## The recorded pilot's average phase to the plan, with its mark ("47.3° ✗"); "own pilot"
+  ## The recorded reference's average phase to the plan, with its mark ("47.3° ✗"); "own record"
   ## for a file judged against its own; "-" otherwise.
   for m in row.plan:
     if m.limit == qlAvgPhase:
@@ -123,7 +123,7 @@ func planCell(row: FolderRow): string =
       if row.sweepFails and not phaseFails:
         return q.measuredText & " ✗ other sweep"
       return q.measuredText & " " & q.markText
-  if row.outcome == foJudged and row.ownPilot: "own pilot" else: "-"
+  if row.outcome == foJudged and row.ownPilot: "own record" else: "-"
 
 func joinWords(parts: seq[string]): string =
   var kept: seq[string] = @[]
@@ -326,7 +326,7 @@ func profileLines*(p: VibQcProfile): seq[string] =
   if not p.topHz.isNaN:
     line.add " Top " & sensible(p.topHz) & " Hz."
   if p.referenceId.len > 0:
-    line.add " Reference " & p.referenceId & "."
+    line.add " Project's reference " & p.referenceId & "."
   line.add " Ground force: each file layout's own choice (recorded when none was made)."
   result = @[line]
   let lim = p.limits
@@ -345,12 +345,13 @@ func configLines*(c: VibQcConfig): seq[string] =
   ## weights when any is set.
   let named = if c.referenceName.len > 0: c.referenceName else: c.profile.referenceId
   let against = case c.referenceState
-    of rfNone: "each file's own recorded reference (no reference is chosen)"
+    of rfNone: "each file's recorded reference (no project's reference is chosen)"
     of rfStored: named & " (a stored sweep)"
-    of rfRecorded: "each file's own recorded reference (" & named & " is a trace of the record)"
+    of rfRecorded: "each file's recorded reference (" & named & " is a trace of the record)"
     of rfLoading: "being read"
     of rfMissing: named & " is not in the archive"
-  var head = "Reference: " & against & "."
+  var head = (if c.referenceState in {rfNone, rfRecorded}: "Measured against "
+    else: "Project's reference: ") & against & "."
   if c.profile.fromFile.len > 0:
     head.add " Configured from " & c.profile.fromFile & "."
   result = @[head]

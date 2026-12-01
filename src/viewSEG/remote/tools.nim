@@ -1003,7 +1003,7 @@ proc plotJson(w: AnalysisWindow; fe: Frontend; units: UnitSystem; limit: int): J
       planRows.add %*{"limit": $row.limit, "measured": toJson(row.measured),
         "bound": toJson(row.bound), "status": $row.status, "worstWindowMs": toJson(row.atMs),
         "why": row.why}
-    # the recorded pilot against the project's reference (the plan), and what the verdict
+    # the recorded reference against the project's reference (the plan), and what the verdict
     # was judged against
     # a different sweep: the delay is not a start time, so the plan's delay is null too
     let delay = if not q.plan.compared or q.plan.diffFails: newJNull()
@@ -1017,7 +1017,7 @@ proc plotJson(w: AnalysisWindow; fe: Frontend; units: UnitSystem; limit: int): J
       "sweepBound": toJson(q.plan.sweepBound),
       "sweepMeasuredText": q.plan.sweepAs.pilot, "sweepBoundText": q.plan.sweepAs.plan,
       "opposite": q.plan.opposite,
-      "ownPilot": q.ownPilot,
+      "ownRecord": q.ownPilot,
       "recordedPct": toJson(q.recordedPct), "notJudged": q.lengthWords}
     if r.qc.rows.len > 0:
       result["windowStats"] = %*{"windowMs": toJson(s.windowMs),

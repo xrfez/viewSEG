@@ -123,7 +123,7 @@ type
       ## the map's underlays that are drawn, one sentence each (`underlayWords`); none: no
       ## underlay is drawn
     underlayAssumed*: bool ## a drawn underlay states no system and none was chosen
-    subject*: string ## a sweep, a pilot, a reference, a pair of traces
+    subject*: string ## a sweep, a trace of a record, a reference, a pair of traces
     options*: string ## what is set on it, in words
     note*: string
 
@@ -293,9 +293,9 @@ func spectrogramText(f: ExplainFacts): string =
 func referenceWords(f: ExplainFacts): string =
   if f.live and f.reference.len > 0: "Against the reference " & f.reference & "."
   elif f.live: "No reference is chosen."
-  else: "Against the reference chosen in References (a stored trace, a generated sweep, or " &
-    "the record's own pilot), or, when you pick it in the window, the record's own " &
-    "vibrator reference trace (code 21)."
+  else: "Against the project's reference chosen in References (a stored trace, a generated " &
+    "sweep, or a trace of each record), or, when you pick it in the window, this record's " &
+    "recorded reference or its aux reference (trace identification code 21)."
 
 func envelopeText(f: ExplainFacts): string =
   join4(part("Shows", "Amplitude against time in ms: the trace as a line, and its envelope " &
@@ -448,13 +448,13 @@ func vibTrace(f: ExplainFacts): string =
 
 func vibPhaseText(f: ExplainFacts): string =
   join4(part("Shows", "Phase in degrees up, against sweep time in ms across (a point every " &
-      "10 ms): the signal judged (GF, or GF (M, B)) measured against the pilot, Ref" &
+      "10 ms): the signal judged (GF, or GF (M, B)) measured against Ref" &
       (if f.details: ", with the other ground force, M and B" else: "") & ". " & f.showWords),
-    part("Computed from", f.vibTrace, f.rolesWords, "Each signal's phase to the reference " &
-      "where the pilot's envelope is within 40 dB of its peak.", f.rawClause,
+    part("Computed from", f.vibTrace, f.rolesWords, "Each signal's phase to Ref " &
+      "where Ref's envelope is within 40 dB of its peak.", f.rawClause,
       f.failingWords("phase")),
     part("Reading it", "A ground force within a few degrees of 0° along the sweep means the " &
-      "vibrator follows the pilot. A drift means poor control; a steady 180° means the " &
+      "vibrator follows Ref. A drift means poor control; a steady 180° means the " &
       "polarity is reversed (see Polarity)."),
     part("Careful", "The values are as recorded, with no calibration. M and B take one " &
       "polarity as a pair, because the baseplate moves against the mass."))
@@ -462,8 +462,8 @@ func vibPhaseText(f: ExplainFacts): string =
 func vibForceText(f: ExplainFacts): string =
   join4(part("Shows", "Force against sweep time in ms: the ground force's fundamental " &
       "amplitude and its peak" & (if f.axis.len > 0: ", on the axis " & f.axis else: "") & "."),
-    part("Computed from", f.vibTrace, f.rolesWords, "The fundamental is tracked along the " &
-      "pilot's frequency.", f.rawClause, f.failingWords("force")),
+    part("Computed from", f.vibTrace, f.rolesWords, "The fundamental is tracked along " &
+      "Ref's frequency.", f.rawClause, f.failingWords("force")),
     part("Reading it", "A steady fundamental through the sweep is a vibrator putting out " &
       "constant force. Dips mean lost output or hold-down; a peak far above the fundamental " &
       "means distortion or bouncing."),
@@ -487,10 +487,10 @@ func vibForceMBText(f: ExplainFacts): string =
 
 func vibFrequencyText(f: ExplainFacts): string =
   join4(part("Shows", "Instantaneous frequency in Hz up, against sweep time in ms across: the " &
-      "pilot's (Ref) and the ground forces'."),
+      "Ref's and the ground forces'."),
     part("Computed from", f.vibTrace, f.rolesWords, "Each signal's frequency is tracked along " &
       "the sweep.", f.rawClause),
-    part("Reading it", "The ground force's line should lie on the pilot's. A gap between them " &
+    part("Reading it", "The ground force's line should lie on Ref's. A gap between them " &
       "means the vibrator does not follow the sweep."),
     part("Careful", "Tracking is lost where a signal is weak, which leaves gaps."))
 
@@ -590,14 +590,14 @@ func mapText(f: ExplainFacts): string =
 
 func generateSignalText(f: ExplainFacts): string =
   join4(part("Shows", "Amplitude up, against time in ms across: the sample values of the " &
-      (if f.subject.len > 0: f.subject else: "sweep, or the record's pilot, being made") &
+      (if f.subject.len > 0: f.subject else: "sweep, or this record's reference, being made") &
       ", as one line."),
     part("Computed from", (if f.subject.len > 0: f.subject.closed else: "The settings in the " &
-      "dialog, or the pilot trace of the record on show."), f.options,
+      "dialog, or the reference trace of the record on show."), f.options,
       "The whole signal is shown, not the file under QC; nothing is stored until you press " &
       "Generate."),
     part("Reading it", "A sweep fills its length with a steady swing and ramps up and down " &
-      "over its tapers; a pilot taken from a record looks like the recording of that sweep. " &
+      "over its tapers; a trace taken from a record looks like the recording of that sweep. " &
       "A flat or empty line means nothing was cut."),
     part("Careful", "A long sweep at a fine sample interval has far more samples than " &
       "pixels: each pixel shows the largest and smallest sample under it."))
@@ -607,7 +607,7 @@ func generateSpectrumText(f: ExplainFacts): string =
       "frequency in Hz across."),
     part("Computed from", "The signal above, whole, transformed with its own sample " &
       "interval. The axis spans the sweep's band and a quarter more on each side, within " &
-      "Nyquist (a pilot taken from the record: 0 Hz to Nyquist).", f.options),
+      "Nyquist (a trace taken from the record: 0 Hz to Nyquist).", f.options),
     part("Reading it", "A linear sweep gives a flat spectrum across its band, with ripple " &
       "at its edges; a boost in dB per octave or per Hz slopes it up or down; tapers round " &
       "the band's ends."),
@@ -906,12 +906,12 @@ func generateFacts*(g: GeneratedReference): ExplainFacts =
   ExplainFacts(live: true, subject: g.sweepWords, options: o.join(" "))
 
 func pilotFacts*(rule: PilotRule; record, note: string): ExplainFacts =
-  ## The Generate dialog's pilot taken from the record.
+  ## The Generate dialog's trace taken from the record.
   let which = if rule.aux: "auxiliary trace " & $rule.trace else: "trace " & $rule.trace
   var o = "Cut from " & num(rule.startMs) & " ms for " & num(rule.spanMs) & " ms."
   if rule.phaseDeg == 180: o.add " The phase of 180 degrees turned it over."
   if note.len > 0: o.add " " & closed(note).capitalizeAscii
-  ExplainFacts(live: true, subject: "the pilot, " & which & " of " &
+  ExplainFacts(live: true, subject: which & " of " &
     (if record.len > 0: record else: "the record on show"), options: o)
 
 func refViewFacts*(w: RefView): ExplainFacts =

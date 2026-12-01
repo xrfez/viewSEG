@@ -65,7 +65,7 @@ proc main*() =
       doAssert st.plots[w].params.roles.places == (0, 3, 1, 2), $st.plots[w].params.roles
       doAssert st.plots[w].params.roles.source == rsCodes
       let line = st.vibRolesLine(st.plots[w])
-      doAssert line == "Reference: trace 1 (vibrator reference (21)) · Ground force: trace 4 " &
+      doAssert line == "Ref: trace 1 (vibrator reference (21)) · Ground force: trace 4 " &
         "(vibrator estimated ground force (20)) · Mass: trace 2 (vibrator baseplate " &
         "(19)) · Baseplate: trace 3 (vibrator reaction mass (18)) — from the trace " &
         "identification codes; the baseplate-coded trace is taken as the reaction mass: " &

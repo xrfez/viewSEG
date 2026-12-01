@@ -97,8 +97,9 @@ const ResetTip = "Back to the built-in options for this kind of plot. They are t
   "new window of this kind opens with"
 
 const PhaseAgainstTips = [
-  paReference: "The trace's instantaneous phase minus the chosen reference's, in degrees, " &
-    "against time: 0 where the two keep step. Needs a reference chosen in References",
+  paReference: "The trace's instantaneous phase minus the project's reference's, in degrees, " &
+    "against time: 0 where the two keep step. Needs the project's reference, chosen in " &
+    "References",
   paSelf: "The trace's own instantaneous phase: it turns once per cycle, so it only shows " &
     "the frequency"]
 
@@ -309,7 +310,8 @@ proc drawRolesPopover(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; na
     let found = st.references.findId(st.chosenReference)
     if found >= 0 and not st.references.entries[found].missing:
       projectName = st.references.entries[found].name
-  let projectLabel = "Project reference: " & projectName
+  let projectLabel = "Project's reference: " & projectName
+  let ownNoun = st.vibRefWords(w)[4 .. ^1] # "recorded reference" or "aux reference"
   let projectOn = projectName.len > 0 and p.projectReference
   let refCombo = if projectName.len > 0:
                    max(combo, round(igCalcTextSize(projectLabel.cstring, nil, false, -1).x +
@@ -350,7 +352,7 @@ proc drawRolesPopover(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; na
       let now = p.roles.field
       let fileRef = role == "Ref" and fileRefPlace >= 0
       let shown = if project and projectOn: projectLabel
-                  elif fileRef and now == fileRefPlace: "This file's reference trace"
+                  elif fileRef and now == fileRefPlace: "This record's " & ownNoun
                   elif now in 0 ..< names.len: names[now]
                   else: "none"
       if igBeginCombo(("##" & role).cstring, shown.cstring, 0):
@@ -364,13 +366,13 @@ proc drawRolesPopover(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; na
             "measured against it too (Ref (recorded))")
         if fileRef:
           let on = now == fileRefPlace and not projectOn
-          if igSelectable_Bool("This file's reference trace", on, 0, ImVec2_c(x: 0, y: 0)) and
-              not on:
+          let ownLabel = ("This record's " & ownNoun).cstring
+          if igSelectable_Bool(ownLabel, on, 0, ImVec2_c(x: 0, y: 0)) and not on:
             (p.roles.field, changed) = (fileRefPlace, true)
             if project: p.projectReference = false
           marks.mark(name & ".role Ref file")
-          tip("The record's trace with the vibrator reference code (21): the Ref role, " &
-            "measured against by itself, not against the project reference")
+          tip("The record's trace with trace identification code 21 (vibrator reference): " &
+            "Ref, measured on its own, not against the project's reference")
         if igSelectable_Bool("none", now < 0 and not projectOn, 0,
             ImVec2_c(x: 0, y: 0)) and (now >= 0 or projectOn):
           (p.roles.field, changed) = (-1, true)
@@ -400,7 +402,8 @@ proc drawRolesPopover(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; na
     # (a signature file's channels are named by its codes: its traces are not chosen, but a
     # polarity is)
     igBeginDisabled(forceNote.len > 0)
-    roleRow("Ref", reference, "The reference: the pilot, the phase origin")
+    roleRow("Ref", reference, "Ref: the phase origin. It is the project's reference when " &
+      "that is in use. Otherwise it is the recorded reference, or the aux reference")
     discard igTableSetColumnIndex(2)
     if planeAt >= 0 and igSmallButton("Roles from the codes##codes"):
       p.roles = st.codeRoles(planeAt)
@@ -414,7 +417,7 @@ proc drawRolesPopover(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; na
     igEndDisabled()
     polarityCombo("GF", groundForcePolarity, "Reversed: times -1, for this analysis only: the " &
       "samples and the file stay as recorded. Remembered for this file layout. Automatic " &
-      "(not for a signature file): reversed when its mean phase to the reference is past " &
+      "(not for a signature file): reversed when its mean phase to Ref is past " &
       "±90° (wiring)")
     igBeginDisabled(forceNote.len > 0)
     roleRow("M", mass, "The reaction mass's acceleration")
@@ -498,14 +501,14 @@ proc drawGroundForceGroup(w: AnalysisWindow; name: string; planeAt: int; box: fl
   marks.mark(name & ".top frequency")
   tip("The sweep's top frequency, Hz: distortion is the harmonics up to it (the in-band " &
     "distortion a vibrator controller reports), shown and judged here. A generated " &
-    "reference fills it exactly with its end frequency; another is read from its " &
+    "Ref fills it exactly with its end frequency; another is read from its " &
     "frequency track (a line to the sweep's end, to a whole hertz when it is within 0.5 % " &
-    "of one: type the sweep's design value when it is not). Empty: from the reference. " &
-    "What is typed is kept with the reference in the project")
+    "of one: type the sweep's design value when it is not). Empty: from Ref. " &
+    "What is typed is kept with the project's reference")
   igSameLine(0, -1)
   igAlignTextToFramePadding()
   igTextDisabled(
-    (if not typedTop.isNaN: "(typed)" elif band.hz.isNaN: "" else: "(from the reference)").cstring)
+    (if not typedTop.isNaN: "(typed)" elif band.hz.isNaN: "" else: "(from Ref)").cstring)
   marks.mark(name & ".top frequency source")
 
 proc drawUnitToggle(name: string; t: Theme; marks: var Marks; res: var PlotWindowsOutput;
@@ -890,7 +893,7 @@ proc drawVibratorSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow
   let rolesAt = ImVec2_c(x: strip.left, y: strip.top + size)
   let rolesTip = (if planeAt >= 0: st.vibRolesLine(w).broken & "\n" else: "") &
     "Roles: which trace is Ref, GF, M and B, their polarity (the one place to reverse the " &
-    "ground force), and the project reference" &
+    "ground force), and the project's reference" &
     (if forceNote.len > 0: "\n" & forceNote.broken else: "") &
     (if ui.how.getOrDefault(w.id).len > 0: "\n" & ui.how[w.id].broken else: "")
   if iconButton(IconTable, "Roles", "", size, t, marks,
@@ -909,7 +912,7 @@ proc drawVibratorSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow
   if iconButton(IconList, "Details", "", size, t, marks, selected = p.details,
       tipText = "Details" & (if p.details: " (on)" else: " (off)") & ": off, the judged signal " &
       "alone, one force plot, the limits table.\nOn, the other ground force, M and B, the " &
-      "recorded pilot and the harmonics too, and a table of every signal",
+      st.vibRefWords(w)[4 .. ^1] & " and the harmonics too, and a table of every signal",
       markName = name & ".details"):
     p.details = not p.details
     changed = true
@@ -975,7 +978,8 @@ proc drawVibratorSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow
       elif not typed.isNaN:
         res.notes.add "Same sweep must be " & SweepMatchRange.words & ", not " &
           sensible(typed) & "."
-    tip("The recorded pilot against the stored reference: amplitudes matched, then the RMS " &
+    tip(capitalizeAscii(st.vibRefWords(w)) & " against the project's reference: amplitudes " &
+      "matched, then the RMS " &
       "of what remains, % of the signal. A taper, a phase or an end frequency that is not " &
       "the plan's is over 1. Empty keeps the previous value; a value not above zero is " &
       "refused and the previous value stays.")
@@ -1420,7 +1424,7 @@ proc drawPolarity(ui: var PlotWindowsUi; w: AnalysisWindow; name: string; signat
   igPopTextWrapPos()
   if odd: igPopStyleColor(1)
   marks.mark(name & ".polarity")
-  tip("The mean phase of the ground force to the reference over the judged part, as " &
+  tip("The mean phase of the ground force to Ref over the judged part, as " &
     "recorded. It is reported, never changed: reverse it only by your own choice, in the " &
     "roles, which affects this analysis alone (the samples and the file stay as recorded)")
   if link:
@@ -1686,7 +1690,7 @@ proc drawBody(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; t: Theme;
     var plots = r.curvePlots(t, st.settings.units)
     if w.params.details:
       # (with Details the phase plot's legend stays in its corner, where its swatches have been
-      # what shows a recorded pilot lying at 0°, on the plot's floor)
+      # what shows a recorded reference lying at 0°, on the plot's floor)
       for p in plots.mitems: p.legendAbove = false
     var uis = ui.curves.getOrDefault(w.id)
     var keys: seq[string] = @[]

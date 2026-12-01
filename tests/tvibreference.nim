@@ -46,7 +46,7 @@ proc main*() =
     doAssert st.plots[0].params.projectReference, "the project reference is not the default"
     let first = st.plots[0].result
     doAssert first.problem == "", first.problem
-    doAssert first.against == "Measured against the project reference intended", first.against
+    doAssert first.against == "Measured against the project's reference intended", first.against
     doAssert first.hasRecorded, "no row Ref (recorded): " & $first.table
     doAssert first.table[2][0] == "Ref (recorded)", $first.table
 
@@ -56,15 +56,15 @@ proc main*() =
     doAssert st.settle(not st.plots[0].waiting and not st.plots[0].result.hasRecorded and
       st.plots[0].result.gen > first.gen)
     let own = st.plots[0].result
-    doAssert own.against == "Measured against the recorded reference, trace 1 " &
-      "(the project reference is not used)", "an opted-out window still measured against " &
-      "the project reference: " & own.against
+    doAssert own.against == "Measured against the aux reference, trace 1 " &
+      "(the project's reference is not used)", "an opted-out window still measured against " &
+      "the project's reference: " & own.against
 
     st.apply Command(kind: ckSelectReference, refId: "")
     p.projectReference = true
     st.apply Command(kind: ckPlotDisplay, plot: st.plots[0].id, plotParams: p)
     doAssert st.settle(not st.plots[0].waiting and st.plots[0].result.gen > own.gen and
-      "no project reference is chosen" in st.plots[0].result.against),
+      "no project's reference is chosen" in st.plots[0].result.against),
       "the fallback is not said: " & st.plots[0].result.against
     doAssert not st.plots[0].result.hasRecorded
 

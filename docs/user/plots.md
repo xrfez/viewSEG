@@ -30,7 +30,7 @@ The text names the settings in force: your filters, the reference, the units. Th
 
 **Computed from.** The same window, filters and trace as the amplitude above it; phase is measured from the window's first sample, and drawn only where the amplitude is within 60 dB of that curve's peak. Through the filters set in the Seismic window, if any are on. A trace's own filter, a reversed polarity and a time shift are applied as set.
 
-**Reading it.** A straight slope means a pure time delay; a flat line means none. A sweep's phase climbs steeply because its delay grows with frequency (a linear sweep is a parabola); for vibrator QC, read the phase against the pilot in the vibrator signature plot.
+**Reading it.** A straight slope means a pure time delay; a flat line means none. A sweep's phase climbs steeply because its delay grows with frequency (a linear sweep is a parabola); for vibrator QC, read the phase against the recorded reference in the vibrator signature plot.
 
 **Careful.** Move the window's start and every slope changes: compare phase only between plots cut the same way. Where there is no line the amplitude is too small for the phase to mean anything.
 
@@ -90,7 +90,7 @@ The text names the settings in force: your filters, the reference, the units. Th
 
 **Computed from.** The first trace chosen. Phase from the trace's first sample, the trace's mean removed and zero padded to four times its length, drawn where the amplitude is within the dB set above dB of its peak. Through the filters set in the Seismic window, if any are on. A trace's own filter, a reversed polarity and a time shift are applied as set.
 
-**Reading it.** A straight slope means a pure time delay; a flat line none. A sweep's phase climbs steeply because its delay grows with frequency (a linear sweep is a parabola); for vibrator QC, read the phase against the pilot in the vibrator signature plot.
+**Reading it.** A straight slope means a pure time delay; a flat line none. A sweep's phase climbs steeply because its delay grows with frequency (a linear sweep is a parabola); for vibrator QC, read the phase against the recorded reference in the vibrator signature plot.
 
 **Careful.** Phase depends on where the trace starts. Where there is no line the amplitude is too low for the phase to mean anything.
 
@@ -98,7 +98,7 @@ The text names the settings in force: your filters, the reference, the units. Th
 
 **Shows.** How well each trace matches the reference, up (1 is the reference's own shape whatever its amplitude, -1 its mirror image), against the time shift in ms across, one line per trace and its envelope over it.
 
-**Computed from.** The traces chosen (the first eight at most). Against the reference chosen in References (a stored trace, a generated sweep, or the record's own pilot), or, when you pick it in the window, the record's own vibrator reference trace (code 21). Lags within ±the span set above of zero. Raw: the plot's filters and a trace's own filter are not applied against a reference, on either side (the raw trace against the raw reference). A reversed polarity and a time shift are applied as set. A trace that is the reference delayed by T peaks at +T.
+**Computed from.** The traces chosen (the first eight at most). Against the project's reference chosen in References (a stored trace, a generated sweep, or a trace of each record), or, when you pick it in the window, this record's recorded reference or its aux reference (trace identification code 21). Lags within ±the span set above of zero. Raw: the plot's filters and a trace's own filter are not applied against a reference, on either side (the raw trace against the raw reference). A reversed polarity and a time shift are applied as set. A trace that is the reference delayed by T peaks at +T.
 
 **Reading it.** One sharp peak at 0 ms near +1 means the trace has the reference's shape and timing. A lower peak means a different shape; a peak away from 0 is a time shift of that many ms (a positive shift: the trace arrives after the reference). A peak near -1 means reversed polarity. The words under the plot give each trace's best match (the envelope's peak: the shape's match whatever the phase turn), its shift between samples and its phase turn ("rotated 90°", "reversed polarity"); under 0.3 there is no clear match, and a peak at an end of the lags means the shift is past them. The reference's own trace, among others, is said so and not drawn.
 
@@ -108,7 +108,7 @@ The text names the settings in force: your filters, the reference, the units. Th
 
 **Shows.** Amplitude ratio in dB up, against frequency in Hz across: each trace's amplitude over the reference's; 0 dB is the same amplitude.
 
-**Computed from.** The traces chosen. Against the reference chosen in References (a stored trace, a generated sweep, or the record's own pilot), or, when you pick it in the window, the record's own vibrator reference trace (code 21). Drawn only where the reference has energy, within the dB set above dB of its peak. Raw: the plot's filters and a trace's own filter are not applied against a reference, on either side (the raw trace against the raw reference). A reversed polarity and a time shift are applied as set.
+**Computed from.** The traces chosen. Against the project's reference chosen in References (a stored trace, a generated sweep, or a trace of each record), or, when you pick it in the window, this record's recorded reference or its aux reference (trace identification code 21). Drawn only where the reference has energy, within the dB set above dB of its peak. Raw: the plot's filters and a trace's own filter are not applied against a reference, on either side (the raw trace against the raw reference). A reversed polarity and a time shift are applied as set.
 
 **Reading it.** A flat line near 0 dB means the trace has the reference's spectrum. A line that falls with frequency means high frequencies are lost; a step shows a band that is weaker or stronger.
 
@@ -118,7 +118,7 @@ The text names the settings in force: your filters, the reference, the units. Th
 
 **Shows.** Phase difference in degrees up, against frequency in Hz across: each trace's phase minus the reference's. Shown absolute (0 to 180 degrees; the bracketed value is the signed one); the Phase drop-down above the plot changes it.
 
-**Computed from.** The traces chosen. Against the reference chosen in References (a stored trace, a generated sweep, or the record's own pilot), or, when you pick it in the window, the record's own vibrator reference trace (code 21). Drawn where the reference has energy, within the dB set above dB of its peak. Raw: the plot's filters and a trace's own filter are not applied against a reference, on either side (the raw trace against the raw reference). A reversed polarity and a time shift are applied as set.
+**Computed from.** The traces chosen. Against the project's reference chosen in References (a stored trace, a generated sweep, or a trace of each record), or, when you pick it in the window, this record's recorded reference or its aux reference (trace identification code 21). Drawn where the reference has energy, within the dB set above dB of its peak. Raw: the plot's filters and a trace's own filter are not applied against a reference, on either side (the raw trace against the raw reference). A reversed polarity and a time shift are applied as set.
 
 **Reading it.** A flat line at 0° means no phase difference. A straight slope means a time delay (a delay T reads -360° × frequency × T). A flat line at 180° means reversed polarity.
 
@@ -126,11 +126,11 @@ The text names the settings in force: your filters, the reference, the units. Th
 
 ## Vibrator signature: phase to the reference
 
-**Shows.** Phase in degrees up, against sweep time in ms across (a point every 10 ms): the signal judged (GF, or GF (M, B)) measured against the pilot, Ref. Shown absolute (0 to 180 degrees; the bracketed value is the signed one); the Phase drop-down above the plot changes it.
+**Shows.** Phase in degrees up, against sweep time in ms across (a point every 10 ms): the signal judged (GF, or GF (M, B)) measured against Ref. Shown absolute (0 to 180 degrees; the bracketed value is the signed one); the Phase drop-down above the plot changes it.
 
-**Computed from.** The traces of the window's roles. Each signal's phase to the reference where the pilot's envelope is within 40 dB of its peak. Raw: the plot's filters and a trace's own filter are not applied against a reference, on either side (the raw trace against the raw reference). A reversed polarity and a time shift are applied as set. A stretch in the error colour is a window past a limit of the verdict.
+**Computed from.** The traces of the window's roles. Each signal's phase to Ref where Ref's envelope is within 40 dB of its peak. Raw: the plot's filters and a trace's own filter are not applied against a reference, on either side (the raw trace against the raw reference). A reversed polarity and a time shift are applied as set. A stretch in the error colour is a window past a limit of the verdict.
 
-**Reading it.** A ground force within a few degrees of 0° along the sweep means the vibrator follows the pilot. A drift means poor control; a steady 180° means the polarity is reversed (see Polarity).
+**Reading it.** A ground force within a few degrees of 0° along the sweep means the vibrator follows Ref. A drift means poor control; a steady 180° means the polarity is reversed (see Polarity).
 
 **Careful.** The values are as recorded, with no calibration. M and B take one polarity as a pair, because the baseplate moves against the mass.
 
@@ -138,7 +138,7 @@ The text names the settings in force: your filters, the reference, the units. Th
 
 **Shows.** Force against sweep time in ms: the ground force's fundamental amplitude and its peak.
 
-**Computed from.** The traces of the window's roles. The fundamental is tracked along the pilot's frequency. Raw: the plot's filters and a trace's own filter are not applied against a reference, on either side (the raw trace against the raw reference). A reversed polarity and a time shift are applied as set. A stretch in the error colour is a window past a limit of the verdict.
+**Computed from.** The traces of the window's roles. The fundamental is tracked along Ref's frequency. Raw: the plot's filters and a trace's own filter are not applied against a reference, on either side (the raw trace against the raw reference). A reversed polarity and a time shift are applied as set. A stretch in the error colour is a window past a limit of the verdict.
 
 **Reading it.** A steady fundamental through the sweep is a vibrator putting out constant force. Dips mean lost output or hold-down; a peak far above the fundamental means distortion or bouncing.
 
@@ -156,11 +156,11 @@ The text names the settings in force: your filters, the reference, the units. Th
 
 ## Vibrator signature: frequency
 
-**Shows.** Instantaneous frequency in Hz up, against sweep time in ms across: the pilot's (Ref) and the ground forces'.
+**Shows.** Instantaneous frequency in Hz up, against sweep time in ms across: the Ref's and the ground forces'.
 
 **Computed from.** The traces of the window's roles. Each signal's frequency is tracked along the sweep. Raw: the plot's filters and a trace's own filter are not applied against a reference, on either side (the raw trace against the raw reference). A reversed polarity and a time shift are applied as set.
 
-**Reading it.** The ground force's line should lie on the pilot's. A gap between them means the vibrator does not follow the sweep.
+**Reading it.** The ground force's line should lie on Ref's. A gap between them means the vibrator does not follow the sweep.
 
 **Careful.** Tracking is lost where a signal is weak, which leaves gaps.
 
@@ -216,11 +216,11 @@ The text names the settings in force: your filters, the reference, the units. Th
 
 ## Generate: signal
 
-**Shows.** Amplitude up, against time in ms across: the sample values of the sweep, or the record's pilot, being made, as one line.
+**Shows.** Amplitude up, against time in ms across: the sample values of the sweep, or this record's reference, being made, as one line.
 
-**Computed from.** The settings in the dialog, or the pilot trace of the record on show. The whole signal is shown, not the file under QC; nothing is stored until you press Generate.
+**Computed from.** The settings in the dialog, or the reference trace of the record on show. The whole signal is shown, not the file under QC; nothing is stored until you press Generate.
 
-**Reading it.** A sweep fills its length with a steady swing and ramps up and down over its tapers; a pilot taken from a record looks like the recording of that sweep. A flat or empty line means nothing was cut.
+**Reading it.** A sweep fills its length with a steady swing and ramps up and down over its tapers; a trace taken from a record looks like the recording of that sweep. A flat or empty line means nothing was cut.
 
 **Careful.** A long sweep at a fine sample interval has far more samples than pixels: each pixel shows the largest and smallest sample under it.
 
@@ -228,7 +228,7 @@ The text names the settings in force: your filters, the reference, the units. Th
 
 **Shows.** Amplitude in dB below its peak (0 dB at the top) up, against frequency in Hz across.
 
-**Computed from.** The signal above, whole, transformed with its own sample interval. The axis spans the sweep's band and a quarter more on each side, within Nyquist (a pilot taken from the record: 0 Hz to Nyquist).
+**Computed from.** The signal above, whole, transformed with its own sample interval. The axis spans the sweep's band and a quarter more on each side, within Nyquist (a trace taken from the record: 0 Hz to Nyquist).
 
 **Reading it.** A linear sweep gives a flat spectrum across its band, with ripple at its edges; a boost in dB per octave or per Hz slopes it up or down; tapers round the band's ends.
 

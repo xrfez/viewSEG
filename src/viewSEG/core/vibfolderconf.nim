@@ -15,9 +15,9 @@ const
   StillListing* = "The folder is still being listed: run again when the listing is done."
   ReadOnlyProject* = "The project is read-only: the QC settings cannot be kept in it."
   ReferencesLoading* = "The references are being read."
-  ReferenceMissing* = "The chosen reference is not in the archive: choose a reference " &
-    "(Analysis > References). To measure against each file's recorded reference, choose a " &
-    "reference that is a trace of the record (Analysis > References)."
+  ReferenceMissing* = "The project's reference is not in the archive: choose one " &
+    "(Analysis > References). To measure against each file's recorded reference, choose " &
+    "one that is a trace of the record (Analysis > References)."
 
 type
   ReferenceState* = enum
@@ -34,7 +34,7 @@ type
     profile*: VibQcProfile      ## as stored, with the chosen reference and force scale in force
     ask*: VibQcAsk
     weights*: VibJobWeights
-    reference*: FolderReference ## the archive reference; no path: the recorded pilot
+    reference*: FolderReference ## the archive reference; no path: the recorded reference
     referenceName*: string      ## the name of the reference measured against; "": the recorded one
     referenceState*: ReferenceState
     unsetWhy*: string           ## when not configured: why no settings could be kept, if known
@@ -49,7 +49,7 @@ func archiveIds(st: AppState): seq[string] =
 func referenceChoice*(loaded: bool; index: ReferenceIndex; home, id: string): tuple[
     reference: FolderReference; name: string; state: ReferenceState] =
   ## The archive entry `id` names: its name, how it is measured against, and, for a
-  ## stored sweep, where its file is. A trace of the record (a pilot rule) has no
+  ## stored sweep, where its file is. A trace of the record (a rule for a trace of each record) has no
   ## file: each file's recorded reference is used, and the entry's name says so.
   result.state = rfNone
   if id.len == 0: return

@@ -445,7 +445,7 @@ proc main*() =
         "File column is " & $f.markOf("vibfolder.col File").size.x
       doAssert f.markOf("vibfolder.problem " & RecordedReference).size.x > 0,
         "reference: " & $f.markNames("vibfolder.problem ")
-      doAssert f.markNames("vibfolder.problem The reference is not in the archive.").len == 0
+      doAssert f.markNames("vibfolder.problem The project's reference is not in the archive.").len == 0
       # the columns, in order: name, electronics, vibrator, time, then the shot log's
       var at = -1'f32
       for name in [ColFile, ColController, ColVibrator, ColTime]:

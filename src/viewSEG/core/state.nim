@@ -132,7 +132,7 @@ import agentlevels, analysis, analysisreader, breaknorm, closer, compare, compar
       tiles, traceids, tracerules,
       vendorfieldjobs,
   traceorder, treatas, underlays, underlaystate, underlaywork, vendorfieldlist, vendorjobs,
-  vendormaps, vibprofile, watch, windowbook, zoom
+  vendormaps, vibjudge, vibprofile, watch, windowbook, zoom
 import records/[queries, schema, storeprotocol, storethread, travelnames]
 
 export agentlevels, analysis, compare, edits, filelist, filememory, firstbreaks, identity, inbox,
@@ -4962,8 +4962,9 @@ proc show(state: var AppState; panel: PanelId; file: SessionId; gather: int) =
       if state.auxOnNoted.len == 0: # once a session: the next file says the same
         state.auxOnNoted.add s.diskPath
         state.log.add(sevInfo, s.name, "Every trace of " & s.name & "'s record is " &
-          "auxiliary (pilot, reference or monitor channels), so Aux is switched on: " &
-          "there are no seismic traces to show.")
+          (if s.isSignature: "a vibrator channel, including " & RecordedRefWords
+            else: "an auxiliary trace") &
+          ", so Aux is switched on: there are no seismic traces to show.")
   # A signature file's traces differ in scale by orders of magnitude (counts, forces, a
   # per-cycle value near 1e9): each is scaled on its own at first, and the display header names
   # the trace. A choice already made (any other gain; another header) wins; nothing but the

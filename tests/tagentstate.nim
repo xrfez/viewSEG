@@ -133,6 +133,8 @@ proc main*() =
     doAssert planJson["limits"].len == 0, $planJson["limits"]
     doAssert plots[^1]["qcLimits"].len == 0, $plots[^1]["qcLimits"]
     doAssert not plots[^1].hasKey("windowStats"), $plots[^1].hasKey("windowStats")
+    doAssert "pilot" notin ($plots[^1]).toLowerAscii, $plots[^1]
+    doAssert planJson.hasKey("ownRecord") and not planJson.hasKey("ownPilot"), $planJson
     doAssert "1995" notin plots[^1]["verdictLine"].getStr
     doAssert "aligned" notin plots[^1]["verdictLine"].getStr
     doAssert "the last" notin plots[^1]["verdictLine"].getStr

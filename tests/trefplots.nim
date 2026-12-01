@@ -173,7 +173,7 @@ proc main*() =
       st.apply Command(kind: ckOpenPlot, plotView: avCorrelation, plotTraces: @[s.base + pilot])
       let w = st.plots.high
       doAssert st.settle(st.answered(w)), "no refusal"
-      doAssert "the reference is " in st.plots[w].result.problem and
+      doAssert "the project's reference is " in st.plots[w].result.problem and
         "this file is " in st.plots[w].result.problem, st.plots[w].result.problem
       doAssert st.plots[w].result.plots.len == 0, "a different interval was drawn"
 

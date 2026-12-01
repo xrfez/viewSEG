@@ -277,16 +277,16 @@ is said next to it. Changing the choice never reuses the other value: when the o
 not set, the force limits read "not judged" and say which box to fill. A `.dat` and a `.vib`
 share one value (same unit, same curve).
 
-- **Against the plan, or against its own pilot.** The vibrator window asks whether the vibrator
-  did what it should, not only what its pilot said. With a stored reference chosen (the plan),
-  the file's recorded pilot is measured against it after the same alignment and judged with the
-  same two phase limits as the ground force. The recorded pilot must also be that stored
+- **Against the plan, or against its own recorded reference.** The vibrator window asks whether the vibrator
+  did what it should, not only what its recorded reference said. With the project's reference chosen (the plan),
+  the file's recorded reference is measured against it after the same alignment and judged with the
+  same two phase limits as the ground force. The recorded reference must also be the project's
   reference: cut to the reference's own times (its start through its last sample), the same
   number of samples in that range and the same sample rate, each count and rate named with its
-  file and line. A generated sweep and a file reference are cut the same way, by their own
-  length. A listen time stored with the reference is part of that length, so a pilot that ends
+  file and line. A generated sweep and a stored file are cut the same way, by their own
+  length. A listen time stored with the reference is part of that length, so a recorded reference that ends
   before it fails. They must also be nearly the same signal: amplitudes are matched first, so a
-  louder or quieter pilot of the same sweep passes, and the RMS of what remains is at most 1 %
+  louder or quieter recorded reference of the same sweep passes, and the RMS of what remains is at most 1 %
   of the signal (Same sweep ≤, in the limits; you can change it; empty keeps the previous
   value, and a value not above zero is refused and the previous value stays). A taper of
   another length, a phase that is not the
@@ -316,8 +316,8 @@ share one value (same unit, same curve).
   out of the comparison, and the
   row says how many, and only when the sweeps are the same. Opposite polarity is named and fails;
   nothing is reversed to make them match, and the delay is not said. Rounding to the file's sample format does not.
-  A pilot that is not the plan fails the file. When the sweeps differ, the verdict leads
-  with "the recorded pilot is not the project's reference sweep" and names how the two
+  A recorded reference that is not the plan fails the file. When the sweeps differ, the verdict leads
+  with "the recorded reference is not the project's reference sweep" and names how the two
   differ (the difference, and each one's frequencies and length). No delay is said: not
   earlier or later, not samples left out, not "the delay is", not "after lining up". The
   record does not fail on the delay, and the verdict does not say "the sweep started"
@@ -326,27 +326,27 @@ share one value (same unit, same curve).
   match with the project's reference: that record fails with the one no-clear-match
   sentence instead, as a sweep that starts seconds late does.
   The limits table has a failed
-  row for it ("recorded pilot to the plan: the same
+  row for it ("recorded reference to the plan: the same
   sweep"). Traces that stop while the sweep still runs pass on the part recorded (below) only
-  when the pilot itself is the plan. A recorded
-  pilot that is the plan's sweep with its sign reversed (average phase
-  to the plan within the average phase limit of 180°) is said as such, "the recorded pilot is
+  when the recorded reference itself is the plan. A recorded
+  reference that is the plan's sweep with its sign reversed (average phase
+  to the plan within the average phase limit of 180°) is said as such, "the recorded reference is
   the project's reference sweep with opposite polarity (average phase N°)", N near 180°:
   a finding, nothing is reversed, the delay is not said, and the file still
-  fails. The limits table adds the pilot's
-  two rows ("recorded pilot to the plan") and the ground force's phase to the file's own reference trace ("not judged": what the vibrator did
-  against what it was told). The phase plot draws the ground force against the file's
-  reference and, when the references line up, against the stored reference; the frequency
-  plot the file's reference and the ground force, and the stored reference when they line up. When the file's traces end before the reference
+  fails. The limits table adds the recorded reference's
+  two rows ("recorded reference to the plan") and the ground force's phase to the recorded reference ("not judged": what the vibrator did
+  against what it was told). The phase plot draws the ground force against the recorded
+  reference and, when the references line up, against the project's reference; the frequency
+  plot the recorded reference and the ground force, and the project's reference when they line up. When the file's traces end before the reference
   sweep, the verdict says how much was not judged and a pass reads "pass on the part recorded
   (N % of the reference sweep)", N the share of the sweep judged. Less than half of the sweep
   is no pass: the verdict reads "not judged: only N % of the reference sweep is in this file's
   traces (a pass needs half of it)", the limits measured on that part still listed, and the
   folder QC counts the file as not judged. A reference longer only by listen time after its
-  sweep is no difference. Against the file's own pilot (no stored reference chosen, the project reference
+  sweep is no difference. Against the recorded reference (no project's reference chosen, the project's reference
   switched off, or a reference that is a trace of each record), every verdict says "judged
-  against the file's own pilot: this shows the vibrator followed its pilot, not that the pilot
-  is the planned sweep". The folder QC says the same on each row, and counts those files apart.
+  against the recorded reference: this shows the vibrator followed the recorded reference,
+  not that the recorded reference is the planned sweep". The folder QC says the same on each row, and counts those files apart.
 - **The ground force against the reference.** A line under the verdict says how the ground force
   stands to the reference over the judged part, as recorded: "opposite" with its mean phase in
   degrees, "in phase", "neither in phase nor opposite", or "unclear" when it follows the

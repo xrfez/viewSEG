@@ -331,7 +331,7 @@ func rangeWords*(fromMs, toMs: float64; samples: int; dtMs: float64): string =
 func intervalRefusal*(refMs, fileMs: float64): string =
   ## What a plot says instead of drawing, when the reference's sample
   ## interval is not the file's. Nothing is resampled.
-  "the reference is " & msWords(refMs) & " ms, this file is " & msWords(fileMs) & " ms"
+  "the project's reference is " & msWords(refMs) & " ms, this file is " & msWords(fileMs) & " ms"
 
 const NoFilePilot* = "Open a file: the pilot is taken from the record on show."
   ## what the pilot's windows say when no file is open (the Generate dialog's preview, a
@@ -349,19 +349,19 @@ const NoneChoiceTip* =
 
 func referenceGone*(name: string): string =
   ## A cross-correlation whose chosen reference is not in the archive.
-  "The reference \"" & name & "\" is no longer in the archive."
+  "The project's reference \"" & name & "\" is no longer in the archive."
 
 func lengthRule*(refLen, traceLen: int): string =
   ## How a plot uses a reference whose length is not the trace's: the same
-  ## rule as a file's own pilot (the longer side sets the length, the
+  ## rule as the recorded reference or the aux reference (the longer side sets the length, the
   ## shorter is zero-padded; a longer reference is not cut). "" when they
   ## match.
   if refLen > traceLen:
-    "the reference is longer than the trace and is not cut (the same rule as a " &
-      "file's own pilot: the shorter side is zero-padded)"
+    "the project's reference is longer than the trace and is not cut (the same rule as " &
+      "the recorded reference, or the aux reference: the shorter side is zero-padded)"
   elif refLen < traceLen:
-    "the reference is shorter than the trace: it is zero-padded (the same rule " &
-      "as a file's own pilot)"
+    "the project's reference is shorter than the trace: it is zero-padded (the same rule " &
+      "as the recorded reference, or the aux reference)"
   else:
     ""
 

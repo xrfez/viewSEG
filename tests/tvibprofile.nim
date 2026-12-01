@@ -128,7 +128,7 @@ proc main*() =
     doAssert p.forceHundredUnit == "counts"
     let ask = applied(p, [])
     doAssert ask.forceHundredUnit == "counts"
-    doAssert ask.problems.len == 1 and ask.problems[0] == "The reference is not in the archive."
+    doAssert ask.problems.len == 1 and ask.problems[0] == "The project's reference is not in the archive."
     var d = ProjectDoc(name: "Land 2026", hasVibProfile: true, vibProfile: p)
     let text = projectDocument(d)
     doAssert "(forceHundredUnit \"counts\")" in text, text

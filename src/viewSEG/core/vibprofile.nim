@@ -325,7 +325,7 @@ func changeWords*(a, b: VibQcProfile): seq[string] =
     result.add (if b.targetPct.isNaN: "drive level cleared"
       else: "drive level " & sensible(b.targetPct) & " %")
   if a.referenceId != b.referenceId:
-    result.add (if b.referenceId.len == 0: "no reference" else: "reference " & b.referenceId)
+    result.add (if b.referenceId.len == 0: "no project's reference" else: "project's reference " & b.referenceId)
   if not sameFloat(a.topHz, b.topHz):
     result.add (if b.topHz.isNaN: "top frequency cleared"
       else: "top frequency " & sensible(b.topHz) & " Hz")
@@ -341,8 +341,8 @@ func changeWords*(a, b: VibQcProfile): seq[string] =
 
 func referenceProblem*(id: string): string =
   ## What `applied` says when `id` is not among the archive ids it was given.
-  if id.len == 0: "The reference is not in the archive."
-  else: "The reference \"" & id & "\" is not in the archive."
+  if id.len == 0: "The project's reference is not in the archive."
+  else: "The project's reference \"" & id & "\" is not in the archive."
 
 func profileOf*(limits: QcLimits; qcWindowMs: float64; harmonics: int;
     accelSet: AccelSet; scale: ForceScale; forceHundredPct, targetPct: float64;

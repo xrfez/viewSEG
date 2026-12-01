@@ -22,7 +22,7 @@
 ## each signal's, "GF's phase is not the library's"; with the harmonics
 ## taken as a fraction rather than %, "GF H2 0.10002390139435 %, want 10";
 ## with a limit line drawn, "a limit drawn: ..."; with a reference that has an extent but no measured
-## point taken as a sweep, `"trace 1, the reference, is not a sweep" in
+## point taken as a sweep, `"trace 1, Ref, is not a sweep" in
 ## impulse.problem` (no problem said: every number a dash).
 
 import std/[complex, math, strutils]
@@ -267,13 +267,13 @@ proc main*() =
     doAssert "enter both masses" in r.note, r.note
     let none = vibratorOf(unitRows, names, [vsReference: -1, vsGroundForce: 1, vsMass: 2,
       vsBaseplate: 3], Dt, params)
-    doAssert none.problem.startsWith("no reference"), none.problem
+    doAssert none.problem.startsWith("no Ref"), none.problem
     # an impulse as the reference: not a sweep, said
     var spike = newSeq[float32](N)
     spike[100] = 1
     let impulse = vibratorOf(@[spike, unitRows[1]], names, [vsReference: 0, vsGroundForce: 1,
       vsMass: -1, vsBaseplate: -1], Dt, params)
-    doAssert "trace 1, the reference, is not a sweep" in impulse.problem, impulse.problem
+    doAssert "trace 1, Ref, is not a sweep" in impulse.problem, impulse.problem
     # NaN settings compare equal (a window asks again only on a change)
     doAssert AnalysisParams() == AnalysisParams()
 
@@ -330,7 +330,7 @@ proc main*() =
     doAssert "never one above 80 % of Nyquist" in r.note, r.note
 
   block recordedReference:
-    # the project's reference as Ref, the recorded pilot (here 5° off it) measured against
+    # the project's reference as Ref, the recorded reference (here 5° off it) measured against
     # it as a signal of its own: a table row after Ref, a line in the phase and the
     # frequency plots; with no recorded row, none of them.
     # Seen to fail: with `recorded` ignored, "no row Ref (recorded)".
@@ -349,7 +349,7 @@ proc main*() =
     var sum, n = 0.0
     for m in judged(r.plots[0].xs):
       if not phase[m].isNaN: (sum += phase[m]; n += 1)
-    doAssert n > 10 and abs(sum / n - 5) < 0.5, "the recorded pilot's phase " & $(sum / n)
+    doAssert n > 10 and abs(sum / n - 5) < 0.5, "the recorded reference's phase " & $(sum / n)
     # the frequency plot: the file's reference trace's own sweep beside the stored one's
     discard r.curve(3, FileRefName)
     discard r.curve(3, StoredRefName)
@@ -357,11 +357,11 @@ proc main*() =
     doAssert plain.table.len == 6
     var alone = params
     alone.details = false
-    # without Details the recorded pilot is drawn only when it fails against the plan
+    # without Details the recorded reference is drawn only when it fails against the plan
     let undetailed = vibratorOf(rows, all, inOrder, Dt, alone, recorded = 4)
     for c in undetailed.plots[0].curves:
       doAssert c.name != RecordedRef or undetailed.qc.plan.verdict == qvFail,
-        "the recorded pilot drawn without Details: " & undetailed.qc.line
+        "the recorded reference drawn without Details: " & undetailed.qc.line
     for row in plain.table: doAssert row[0] != RecordedRef
 
   echo "tvibrator: ok"

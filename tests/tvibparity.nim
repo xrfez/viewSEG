@@ -151,7 +151,7 @@ proc differences(win: AnalysisResult; row: FolderRow): seq[string] =
             $q.bound & "), folder " & $m.status & " " & $m.measured & " (limit " &
             $m.bound & ")"
     if not found: result.add $q.limit & " is not in the row"
-  # the recorded pilot against the plan, and what the file was judged against
+  # the recorded reference against the plan, and what the file was judged against
   if win.qc.plan.rows.len != row.plan.len:
     result.add "plan rows: window " & $win.qc.plan.rows.len & ", folder " & $row.plan.len
   else:
@@ -176,12 +176,29 @@ proc rowOf(t: FolderTable; path: string): FolderRow =
     if row.path == path: return row
   doAssert false, "no row for " & path
 
+proc shownWords(r: AnalysisResult; row: FolderRow): string =
+  ## Every sentence the window and the folder's row show for a file, lower case.
+  result = [r.problem, r.note, r.warning, r.judgeWarning, r.qc.line, r.qc.lengthWords,
+    r.qc.plan.sweep, row.sentence, row.problem, row.polarity, row.warnings.join("; ")].join("\n")
+  for line in tableOf(r.qc): result.add "\n" & line.join("|")
+  for line in r.table: result.add "\n" & line.join("|")
+  for p in r.plots:
+    result.add "\n" & p.title
+    for c in p.curves: result.add "\n" & c.name
+  for cell in rowCells(row): result.add "\n" & cell
+  result = result.toLowerAscii
+
 proc parity(st: var AppState; files: seq[FolderListed]; t: FolderTable) =
-  ## Every row is what a window opened on its file now says.
+  ## Every row is what a window opened on its file now says. A reference is never called a
+  ## pilot in what either shows: it is the recorded reference or the project's reference.
+  ## Seen to fail: with `refWords` answering "the recorded pilot", every run failed here.
   for f in files:
     let w = st.window(f.path)
     let said = differences(st.plots[w].result, rowOf(t, f.path))
     doAssert said.len == 0, f.path.extractFilename & ": " & said.join("; ")
+    let all = shownWords(st.plots[w].result, rowOf(t, f.path))
+    let at = all.find("pilot")
+    doAssert at < 0, all[max(0, at - 80) .. min(all.high, at + 40)]
     st.close(w)
 
 proc chirp(n: int; seconds: float64; gain = 1.0; stopS = seconds): seq[int32] =
@@ -214,7 +231,7 @@ proc main*() =
     # (the reference's length);
     # with a pilot rule, both say it was judged against the file's own pilot, and the folder
     # counts it so; with the project reference switched off, the window says it too
-    # Seen to fail: with the recorded pilot's rows left out of the folder's row, "plan rows:
+    # Seen to fail: with the recorded reference's rows left out of the folder's row, "plan rows:
     # window 2, folder 0".
     withFixtures fx:
       let dir = fx.dir / "config"
@@ -265,7 +282,7 @@ proc main*() =
         OwnPilotWords notin listen.sentence, listen.sentence
       # a pilot rule: the file's own pilot is the reference, said and counted
       let before = st.references.entries.len
-      st.apply Command(kind: ckPilotReference, refPilot: PilotRule(name: "pilot rule",
+      st.apply Command(kind: ckPilotReference, refPilot: PilotRule(name: "trace rule",
         aux: true, trace: 1, startMs: 0, spanMs: 10000))
       doAssert st.settle(st.references.entries.len > before)
       for e in st.references.entries:
@@ -274,8 +291,8 @@ proc main*() =
       st.parity(files, t)
       let own = rowOf(t, file10)
       doAssert own.ownPilot and own.sentence.endsWith("; " & OwnPilotWords), own.sentence
-      doAssert own.plan.len == 0 and rowCells(own)[headers().find(ColPlan)] == "own pilot"
-      doAssert summaryLine(t.totals).endsWith(", 1 judged against its own pilot, not the " &
+      doAssert own.plan.len == 0 and rowCells(own)[headers().find(ColPlan)] == "own record"
+      doAssert summaryLine(t.totals).endsWith(", 1 judged against its own recorded reference, not the " &
         "project's reference."), summaryLine(t.totals)
       # the project reference switched off in the window: its own pilot, said
       st.storePlan(plan12, "plan 12 s again")
@@ -357,9 +374,10 @@ proc main*() =
       let t = st.run(files)
       st.parity(files, t)
       let row = rowOf(t, stopped)
-      const said = "the project reference sweeps 8-80 Hz in 10.0 s; the recorded pilot " &
+      const said = "the project's reference sweeps 8-80 Hz in 10.0 s; the recorded reference " &
         "sweeps 8-44 Hz in 5.0 s"
-      doAssert row.verdict == qvFail and row.sentence.startsWith("✗ FAIL: the recorded pilot " &
+      doAssert row.verdict == qvFail and row.sentence.startsWith(
+        "✗ FAIL: the recorded reference " &
         "is not the project's reference sweep") and said in row.sentence and
         "difference is" in row.sentence, row.sentence
       # Seen to fail: the folder row still said the measured delay ("after lining up",
@@ -427,7 +445,7 @@ proc main*() =
         "in another unit)", made.forceWhy
       doAssert made.verdict == qvPass, made.sentence
       doAssert summaryLine(t.totals) == "5 files, 4 passes, 1 fail, 0 not judged, 0 problems, " &
-        "0 skipped, 1 with force not judged, 5 judged against their own pilot, not the " &
+        "0 skipped, 1 with force not judged, 5 judged against their own recorded reference, not the " &
         "project's reference.", summaryLine(t.totals)
       for row in t.rows:
         if row.path != sgy:
@@ -495,7 +513,7 @@ proc main*() =
       doAssert st.settle(st.inProject)
       let w = st.window(a11)
       let r = st.chooseStored(fx.dir / "refs", st.plots[w].traces[
-        st.plots[w].params.roles.reference], "pilot 11")
+        st.plots[w].params.roles.reference], "sweep 11")
       var p = st.plots[w].params
       (p.harmonics, p.tops) = (4, p.tops.withTop(r, 80.0))
       st.change(w, p)

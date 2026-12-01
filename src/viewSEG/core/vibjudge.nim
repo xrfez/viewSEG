@@ -21,14 +21,14 @@
 ## - The verdict is `qvFail` when any limit fails, `qvPass` when at least one was judged
 ##   and none failed, else `qvNotJudged`. Its line names the worst failing value
 ##   (the one furthest past its limit, in proportion) and the time of its window.
-## - Against the project's stored reference (the plan), the file's recorded pilot is judged
-##   too, with the same two phase limits (`judgePlan`): a pilot that is not the planned sweep
+## - Against the project's stored reference (the plan), the file's recorded reference is judged
+##   too, with the same two phase limits (`judgePlan`): a recorded reference that is not the planned sweep
 ##   fails the file. A measured delay over the threshold leads the verdict when the sweeps
-##   are the same; when they differ, the pilot is not the plan first and the delay is not a
+##   are the same; when they differ, the recorded reference is not the plan first and the delay is not a
 ##   failure. A judged part shorter than the reference
 ##   sweep is a pass "on the part recorded" only, and holding less than half of it
-##   (`LeastSweepShare`) no pass at all: not judged; a file judged against its own pilot says
-##   that this shows the vibrator followed its pilot, not that the pilot is the plan.
+##   (`LeastSweepShare`) no pass at all: not judged; a file judged against the recorded reference says
+##   that this shows the vibrator followed the recorded reference, not that the recorded reference is the plan.
 ##
 ## Pure: numbers in, a report out.
 
@@ -37,7 +37,7 @@ import processSEG/vibroseis/vibqc
 
 const
   SweepMatchPct* = 1.0
-    ## The recorded pilot matches the stored reference when the RMS of their difference is at
+    ## The recorded reference matches the stored reference when the RMS of their difference is at
     ## most this percent of the signal. Rounding to int16 is about 0.001 %; a taper twice as
     ## long, a 10° phase offset, or an end 1 Hz off are all larger.
   SweepDelaySamples* = 0.0
@@ -83,7 +83,7 @@ type
     avgForcePct*: float64 = 90 ## at least
     peakForcePct*: float64 = 120 ## at most
     sweepMatchPct*: float64 = SweepMatchPct
-      ## the recorded pilot against the stored reference: the RMS of their difference, % of the
+      ## the recorded reference against the stored reference: the RMS of their difference, % of the
       ## signal, at most this (`SweepMatchPct` when not a number). Not one of the six rows
     sweepDelaySamples*: float64 = SweepDelaySamples
       ## the largest late or early start that is matched, in samples. 0, the default, accepts
@@ -115,39 +115,42 @@ type
       ## the peak force (the raw envelope's, with the harmonics), never judged
 
   PlanCheck* = object
-    ## The file's recorded pilot (what the vibrator was told to do) against the project's
+    ## The file's recorded reference (what the vibrator was told to do) against the project's
     ## stored reference (the plan, what it should do), judged with the ground force's own two
     ## phase limits after the same alignment.
-    compared*: bool ## a recorded pilot was measured against a stored reference
+    compared*: bool ## a recorded reference was measured against a stored reference
+    aux*: bool
+      ## the reference measured is the aux reference of a seismic record; false: the recorded
+      ## reference of a vibrator's record (the words `refWords` gives)
     rows*: seq[QcRow] ## its average and peak phase (`qlAvgPhase`, `qlPeakPhase`)
     verdict*: QcVerdict
       ## those two rows' verdict, a fail too when the sweeps differ (`sweepFails`);
       ## `qvNotJudged` when not compared
     shiftMs*: float64 = NaN
-      ## how far the stored reference was moved to the recorded pilot (`alignStored`); NaN:
+      ## how far the stored reference was moved to the recorded reference (`alignStored`); NaN:
       ## not aligned
     sweep*: string
       ## how the two sweeps differ, in words with numbers ("the project reference sweeps
-      ## 8-80 Hz in 12.0 s; the recorded pilot sweeps 8-80 Hz in 10.0 s"), or why they could
+      ## 8-80 Hz in 12.0 s; the recorded reference sweeps 8-80 Hz in 10.0 s"), or why they could
       ## not be compared ("sweeps not compared: ..."); "" when they are the same sweep
     sameSweep*: bool
-      ## the recorded pilot is the stored reference: the same count and rate, and the
+      ## the recorded reference is the stored reference: the same count and rate, and the
       ## difference within `sweepMatchPct`
     sweepFails*: bool
-      ## the recorded pilot is not that reference (count, rate, or the difference over the
+      ## the recorded reference is not that reference (count, rate, or the difference over the
       ## limit): a row of its own in the limits table
     delayFails*: bool
       ## the delay is over its limit, or it could not be measured: the file fails, and
       ## `sweep` says why. Not another sweep (`sweepFails`)
     diffFails*: bool
-      ## the recorded pilot is not the project's reference sweep because the difference is
+      ## the recorded reference is not the project's reference sweep because the difference is
       ## over the limit, or the polarity is reversed: the delay is measured, not said
     sweepAs*: tuple[plan, pilot: string]
       ## that row: the limit and what was measured ("≤ 1 %", "9.1 %"), or the two counts
     sweepMeasured*: float64 = NaN
     sweepBound*: float64 = NaN
     opposite*: bool
-      ## the recorded pilot is the plan's sweep with opposite polarity: its average phase to it
+      ## the recorded reference is the plan's sweep with opposite polarity: its average phase to it
       ## lies within the average phase limit of 180°. A finding, said; nothing is reversed
     fileRows*: seq[QcRow]
       ## the judged ground force's average and peak phase against the file's own reference
@@ -161,14 +164,14 @@ type
     stats*: QcStats
     hundredPct*: float64 ## "100 % force =" in the file's unit; NaN: not given
     forceNote*: string   ## why the force limits are not judged; "" when they are
-    plan*: PlanCheck     ## the recorded pilot against the plan (`withBasis`)
+    plan*: PlanCheck     ## the recorded reference against the plan (`withBasis`)
     recordedPct*: float64 = NaN
       ## the share of the reference sweep the judged part covers, % (below 100); NaN: all of it
     lengthWords*: string
       ## what of a sweep lies past the other's end and was not judged; "" for nothing
     ownPilot*: bool
-      ## judged against the file's own pilot: it shows the vibrator followed its pilot, not
-      ## that the pilot is the planned sweep
+      ## judged against the recorded reference: it shows the vibrator followed the recorded reference, not
+      ## that the recorded reference is the planned sweep
     forceLine*: string
       ## the ground force's own line, as `judge` wrote it, before `withBasis` added the plan's
 
@@ -343,50 +346,75 @@ func finishLine(q: var QcReport; on: string) =
       (if noScale.len > 0: " (" & noScale & ")" else: "")
 
 const
-  OwnPilotWords* = "judged against the file's own pilot: this shows the vibrator followed " &
-    "its pilot, not that the pilot is the planned sweep"
-    ## said in every verdict judged against the file's own pilot (no project reference, the
+  RecordedRefWords* = "the recorded reference"
+    ## what a vibrator's own record (a signature file, a converter SEG-Y) calls the reference
+    ## it holds
+  AuxRefWords* = "the aux reference"
+    ## what a seismic record calls the reference on one of its auxiliary traces
+  OwnPilotWords* = "judged against the recorded reference: this shows the vibrator followed " &
+    "the recorded reference, not that the recorded reference is the planned sweep"
+    ## said in every verdict judged against the recorded reference (no project reference, the
     ## switch off, or a reference that is a trace of each record)
-  PlanRowPrefix* = "recorded pilot to the plan: "
-    ## the limits table's label of a plan row, before the limit ("recorded pilot to the plan:
+  PlanRowPrefix* = "recorded reference to the plan: "
+    ## the limits table's label of a plan row, before the limit ("recorded reference to the plan:
     ## average phase")
   SameSweepLimit* = "the same sweep"
-    ## the limits table's row of a recorded pilot whose sweep is not the plan's, after
+    ## the limits table's row of a recorded reference whose sweep is not the plan's, after
     ## `PlanRowPrefix`
   LeastSweepShare* = 0.5
     ## the least share of the reference sweep a file's judged part holds for the file to pass:
     ## below it the file is not judged (its limits still listed), never a pass; from it up it
     ## passes "on the part recorded"
-  FileRowPrefix* = "ground force to the file's reference (not judged): "
+  FileRowPrefix* = "ground force to the recorded reference (not judged): "
     ## the limits table's label of a row of the ground force against the file's own reference
     ## trace, shown beside the judged one against the plan
 
+func refWords*(aux: bool): string =
+  ## The name of the reference a record holds: "the aux reference" on a seismic record's
+  ## auxiliary trace, else "the recorded reference" (a signature file or a converter SEG-Y).
+  if aux: AuxRefWords else: RecordedRefWords
+
+func ownWords*(aux: bool): string =
+  ## `OwnPilotWords` for the reference the record holds (`refWords`).
+  if aux:
+    "judged against the aux reference: this shows the vibrator followed the aux reference, " &
+      "not that the aux reference is the planned sweep"
+  else: OwnPilotWords
+
+func planRowPrefix*(aux: bool): string =
+  ## `PlanRowPrefix` for the reference the record holds.
+  if aux: "aux reference to the plan: " else: PlanRowPrefix
+
+func fileRowPrefix*(aux: bool): string =
+  ## `FileRowPrefix` for the reference the record holds.
+  if aux: "ground force to the aux reference (not judged): " else: FileRowPrefix
+
 func judgePlan*(s: WindowSummary; windowMs: float64; limits: QcLimits;
-    shiftMs = NaN): PlanCheck =
-  ## The recorded pilot's window statistics `s` (measured against the stored reference) judged
+    shiftMs = NaN; aux = false): PlanCheck =
+  ## The recorded reference's window statistics `s` (measured against the stored reference) judged
   ## with the phase limits of `limits` alone, the ground force's: no limit of its own.
   let phases = QcLimits(avgPhaseDeg: limits.avgPhaseDeg, peakPhaseDeg: limits.peakPhaseDeg,
     avgDistortionPct: NaN, peakDistortionPct: NaN, avgForcePct: NaN, peakForcePct: NaN)
   let q = judge(s, windowMs, phases, NaN)
   PlanCheck(compared: true, rows: q.rows[ord(qlAvgPhase) .. ord(qlPeakPhase)],
-    verdict: q.verdict, shiftMs: shiftMs)
+    verdict: q.verdict, shiftMs: shiftMs, aux: aux)
 
 func planWords*(p: PlanCheck): string =
-  ## "the recorded pilot is not the project's reference sweep (average phase N°)": the
-  ## sentence a failing plan check opens the verdict with; for a pilot of opposite polarity
-  ## (`opposite`) "the recorded pilot is the project's reference sweep with opposite polarity
+  ## "the recorded reference is not the project's reference sweep (average phase N°)": the
+  ## sentence a failing plan check opens the verdict with; for a recorded reference of opposite polarity
+  ## (`opposite`) "the recorded reference is the project's reference sweep with opposite polarity
   ## (average phase N°)"; for one whose phase passes but whose sweep is another
   ## (`sweepFails`), no phase.
   let avg = p.rows[ord(qlAvgPhase)]
   if p.sweepFails and avg.status != qsFail:
-    return "the recorded pilot is not the project's reference sweep"
+    return refWords(p.aux) & " is not the project's reference sweep"
   if p.delayFails and not p.sweepFails and avg.status != qsFail:
     return ""
   let phase = "(average phase " &
     (if avg.measured.isNaN: "not measured" else: plain(avg.measured) & "°") & ")"
-  if p.opposite: "the recorded pilot is the project's reference sweep with opposite polarity " &
+  if p.opposite: refWords(p.aux) & " is the project's reference sweep with opposite polarity " &
     phase
-  else: "the recorded pilot is not the project's reference sweep " & phase
+  else: refWords(p.aux) & " is not the project's reference sweep " & phase
 
 func delayMsText*(ms: float64): string =
   ## Enough decimals that a delay that is not zero is not written "0".
@@ -413,7 +441,7 @@ func unsigned(line: string): string =
 func withBasis*(q: var QcReport) =
   ## The verdict and its line with what the reference is: a measured delay over the threshold
   ## fails the file and leads the verdict ("the sweep started 115 ms late" / "early") before
-  ## any other reason when the sweeps are the same (`delayFails`); a recorded pilot that is
+  ## any other reason when the sweeps are the same (`delayFails`); a recorded reference that is
   ## not the plan fails the file, its sentence first, and does not fail on the delay. A
   ## non-zero delay says "after lining up by 115 ms" once, except when the sweeps differ
   ## (`diffFails`): a delay between two different sweeps is not a start time, and is not
@@ -421,7 +449,7 @@ func withBasis*(q: var QcReport) =
   ## shorter than the reference sweep
   ## passes only "on the part recorded", and is not judged under `LeastSweepShare` of it; how
   ## the sweeps differ, and what was not judged, is
-  ## said; a file judged against its own pilot says what that shows. Call once, after `judge`.
+  ## said; a file judged against the recorded reference says what that shows. Call once, after `judge`.
   q.forceLine = q.line
   var parts: seq[string] = @[]
   let failed = q.plan.compared and q.plan.verdict == qvFail
@@ -464,7 +492,7 @@ func withBasis*(q: var QcReport) =
   else: parts.add q.line
   if q.plan.sweep.len > 0 and not failed and not cannot: parts.add q.plan.sweep
   if q.lengthWords.len > 0: parts.add q.lengthWords
-  if q.ownPilot: parts.add OwnPilotWords
+  if q.ownPilot: parts.add ownWords(q.plan.aux)
   let note = if q.plan.diffFails: "" else: liningBy(q.plan.shiftMs)
   if note.len > 0:
     var has = false
@@ -475,7 +503,7 @@ func withBasis*(q: var QcReport) =
 
 func tableOf*(r: QcReport): seq[seq[string]] =
   ## The limits table: a header, then a row per limit: the mark (first, so a narrow window never
-  ## cuts it off), what, measured, limit, where; then the recorded pilot's rows against the
+  ## cuts it off), what, measured, limit, where; then the recorded reference's rows against the
   ## plan, when it was compared, with a failed row of `SameSweepLimit` when its sweep is
   ## another (`sweepFails`; `allRows` gives the rows in the same order).
   result = @[@["Met", "Limit", "Measured", "Limit value", "Worst window"]]
@@ -483,13 +511,15 @@ func tableOf*(r: QcReport): seq[seq[string]] =
     result.add @[row.markText, $row.limit, row.measuredText, row.boundText,
       (if row.status == qsNotJudged: row.why else: row.atText)]
   for row in r.plan.rows:
-    result.add @[row.markText, PlanRowPrefix & $row.limit, row.measuredText, row.boundText,
+    result.add @[row.markText, planRowPrefix(r.plan.aux) & $row.limit, row.measuredText,
+        row.boundText,
       (if row.status == qsNotJudged: row.why else: row.atText)]
   if r.plan.sweepFails or r.plan.delayFails:
-    result.add @["✗", PlanRowPrefix & SameSweepLimit, r.plan.sweepAs.pilot,
+    result.add @["✗", planRowPrefix(r.plan.aux) & SameSweepLimit, r.plan.sweepAs.pilot,
       r.plan.sweepAs.plan, ""]
   for row in r.plan.fileRows:
-    result.add @[row.markText, FileRowPrefix & $row.limit, row.measuredText, row.boundText,
+    result.add @[row.markText, fileRowPrefix(r.plan.aux) & $row.limit, row.measuredText,
+        row.boundText,
       (if row.status == qsNotJudged: row.why else: row.atText)]
 
 func allRows*(r: QcReport): seq[QcRow] =

@@ -153,14 +153,14 @@ proc main*() =
 
   block recordedReference:
     var table = FolderTable(problems: @[
-      "The reference is not in the archive.",
-      "The reference \"pilot\" is not in the archive."],
+      "The project's reference is not in the archive.",
+      "The project's reference \"pilot\" is not in the archive."],
       rows: @[row("a.dat", foJudged, qvPass, sentence = "PASS")])
     table.totals = totalsOf(table.rows)
     let text = resultsText(table)
     doAssert "Measured against each file's recorded reference." in text, text
-    doAssert "The reference is not in the archive." notin text, text
-    doAssert "The reference \"pilot\" is not in the archive." in text, text
+    doAssert "The project's reference is not in the archive." notin text, text
+    doAssert "The project's reference \"pilot\" is not in the archive." in text, text
     let csv = resultsCsv(table)
     doAssert RecordedReference in csv, csv
     doAssert "pilot" in csv and ArchiveMissing notin csv, csv

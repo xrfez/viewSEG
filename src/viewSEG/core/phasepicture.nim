@@ -27,7 +27,7 @@ const
     ## relative to that spectrum's peak: there the phase is noise.
   PhaseHelp* = "A sweep's phase climbs steeply because its delay grows with " &
     "frequency (a linear sweep is a parabola); for vibrator QC, read the phase " &
-    "against the pilot in the vibrator signature plot."
+    "against the recorded reference in the vibrator signature plot."
   PhaseMeaning*: array[PhasePicture, string] = [
     ppUnwrapped: "The phase followed along frequency without jumps: a delay is a " &
       "straight slope, a sweep a curve.",

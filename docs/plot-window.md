@@ -989,9 +989,9 @@ none. Unless **Freeze** is on (the pin at the right of the first row of controls
 follows the Seismic plot it was opened from, as the Spectrum panel does: the selection in
 the record on show, or, with no selection, what that view shows of the record (an envelope
 or a phase spectrum: its first trace; an f-k: its seismic traces; a vibrator signature:
-its pilot and the next channels). A new record, a sort, a kill or a restore, the plot's
+its recorded reference and the next channels). A new record, a sort, a kill or a restore, the plot's
 filters, a reversal, reverse-all and another file opened in the plot all work it out again. A file that cannot feed
-the view (a vibrator signature of a record with no pilot) leaves the window open and says
+the view (a vibrator signature of a record with no recorded reference) leaves the window open and says
 so, and a file that can brings the numbers back. Frozen, a window keeps the traces and the
 file it had; the title and the line under the controls name that file and those traces
 ("Frozen · 3 traces · FFID 1 · shots.sgy"). Unfreezing follows at once. A change of its
@@ -1003,7 +1003,7 @@ settings works out from the traces it is frozen on.
 | **Envelope and instantaneous phase** | the first trace | the trace and its envelope; its instantaneous phase (°), or with a chosen reference the phase against it (trace minus reference, -180 to 180); its instantaneous frequency (Hz), with the reference's dim | `analyticInto`, `wrapDeg` |
 | **Phase spectrum** | the first trace | amplitude (dB) and phase against frequency | `amplitudeInto` |
 | **Cross-correlation** | each trace (up to 8) against a reference | the correlation coefficient and its envelope against lag; the amplitude ratio (dB) and phase difference (°) per frequency | `crossCorrelateInto`, `compareInto` |
-| **Vibrator signature** | a vibrator unit: its reference (Ref), ground force (GF), reaction-mass (M) and baseplate (B) traces | against sweep time, for the ground force judged: its phase to the reference; its force (fundamental and peak, in % of the 100 % force when that is set); the frequency (Ref's and the ground force's); the distortion (THD, %); the stretches past a peak limit in the error colour; with Details also the other ground force, M, B, the recorded pilot, the harmonics and a table per signal | `analyzeVibrators` |
+| **Vibrator signature** | a vibrator unit: its reference (Ref), ground force (GF), reaction-mass (M) and baseplate (B) traces | against sweep time, for the ground force judged: its phase to Ref; its force (fundamental and peak, in % of the 100 % force when that is set); the frequency (Ref's and the ground force's); the distortion (THD, %); the stretches past a peak limit in the error colour; with Details also the other ground force, M, B, the recorded reference, the harmonics and a table per signal | `analyzeVibrators` |
 
 A Vibrator signature window on a vibrator controller's `.dat` or `.vib` signature file keeps the
 file's own channel layout: its roles come from the trace codes (Ref 21, M 18, B 19, GF 20: traces
@@ -1023,7 +1023,7 @@ the traces' own filters are not applied here: raw trace against the raw referenc
 or a trace has a filter. Its "filters:" chip is not shown there, and a trace's own-filter line
 says "(not applied here)"; an Envelope whose reference is named but unusable is filtered, and
 shows its chip. A polarity reversal is still applied (to the
-trace, and to a pilot reference that is reversed). An Envelope with no reference (its own phase)
+trace, and to a trace of each record that is reversed). An Envelope with no reference (its own phase)
 is filtered as ever.
 
 One reader thread works out every window's numbers in turn, and a long computation (an f-k,
@@ -1052,7 +1052,7 @@ right of that line's first row. A change works it out again.
   says it in ms), which leaves a linear sweep as a parabola. The cursor reads the phase
   as drawn and, unless the picture is signed, the signed value in brackets. A sweep's
   phase climbs steeply because its delay grows with frequency; for vibrator QC, read
-  the phase against the pilot in the vibrator signature plot. The phase is from the
+  the phase against the recorded reference in the vibrator signature plot. The phase is from the
   trace's first sample, of the whole trace, **its mean removed first** (as an FFT
   window does; the note under the title says "mean removed"), untapered,
   **zero-padded to 4 times its length**: between bins the phase of energy
@@ -1068,7 +1068,7 @@ right of that line's first row. A change works it out again.
   "No reference is chosen. Choose one in References." With the chosen one gone,
   or a sample interval that is not the traces', the plot area says which in one sentence
   and does not draw; the same button is there. A shorter reference is zero-padded and a
-  longer one is not cut, as a file's own pilot is. Its samples are used as stored: the
+  longer one is not cut, as the recorded reference, or the aux reference, is. Its samples are used as stored: the
   plot's filters and a trace's own filter do not apply to them. Changing the choice
   redraws every open correlation that is not frozen; a frozen one keeps what it showed,
   including when the file is opened again.
@@ -1131,7 +1131,7 @@ right of that line's first row. A change works it out again.
   keys step it a wavenumber (Left / Right) or a frequency (Up / Down), as a spectrogram's.
 - **Vibrator signature** (wireline tests, start-up QC of a vibrator):
   - **Roles.** A table gives each role its trace among the window's: by default the
-    order Ref, GF, M, B. Opened on one trace (the pilot), the window takes it and the
+    order Ref, GF, M, B. Opened on one trace (the recorded reference), the window takes it and the
     record's next three channels, as wireline records have them; on several, the first
     four are the roles and the others can be chosen (16 at most). A role can be "none";
     Ref cannot. When the window's traces carry the SEG-Y vibrator trace identification
@@ -1150,7 +1150,7 @@ right of that line's first row. A change works it out again.
     (the record's trace count and its code sequence): in the project when one is open
     (`vibRole` entries in `project.nif`), else in the user settings, and every later
     file of that layout opens with it; another layout is not affected. Opened on the
-    pilot of a record that has the vibrator codes, the window takes every trace of the
+    recorded reference of a record that has the vibrator codes, the window takes every trace of the
     record (16 at most), and each role's list shows "trace 7 · code 30 (not in the
     standard)", so any trace can be picked for any role (the codes outside the standard
     have no meaning here).
@@ -1158,8 +1158,8 @@ right of that line's first row. A change works it out again.
     offers **Project reference: name** first, and it is the default: the phase, frequency
     and force are measured against what the unit was meant to sweep. The recorded R trace
     (what it says it swept) is then measured against it too, as **Ref (recorded)**: a row
-    of the table, two rows of the limits table ("recorded pilot to the plan", judged with the
-    ground force's phase limits: a pilot that is not the plan fails the file, the verdict
+    of the table, two rows of the limits table ("recorded reference to the plan", judged with the
+    ground force's phase limits: a recorded reference that is not the plan fails the file, the verdict
     says so first, with how the two sweeps differ), and a line in the phase plot with
     Details or when it fails. The phase plot then draws the ground force against the file's
     reference and against the stored reference (the one judged), and the frequency plot the
@@ -1300,7 +1300,7 @@ right of that line's first row. A change works it out again.
     target. It is a hand change, kept like a typed value (per signal judged), also after a
     restart.
   - **Limits...** opens the six pass or fail limits (always applied), **Same sweep ≤** (the
-    recorded pilot against the stored reference, amplitudes matched, then the RMS of what
+    recorded reference against the project's reference, amplitudes matched, then the RMS of what
     remains as a percent of the signal, 1 by default; empty keeps that default; a value not
     above zero is refused) and the **QC window**
     (500 ms): the sweep is cut into pieces of that length and each limit is checked on the
@@ -2102,7 +2102,7 @@ length) is not folded the wrong way. Where the amplitude is more than 60 dB belo
 not drawn, and the unwrap does not run across the gap. The readout gives the phase as
 drawn and, unless the picture is signed, the signed value in brackets; Delay removed
 also says the delay in ms. A sweep's phase climbs steeply because its delay grows with
-frequency; for vibrator QC, read the phase against the pilot in the vibrator signature
+frequency; for vibrator QC, read the phase against the recorded reference in the vibrator signature
 plot. **Phase** is drawn unticked while the spectrum is not of one trace, the choice kept.
 
 **The filter's response.** Under the curves, a thin faint line over a fainter shade

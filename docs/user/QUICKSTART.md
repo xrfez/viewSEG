@@ -57,7 +57,7 @@ shortened in the middle, and at a narrow window the name gives way and the icon 
 Click it for the same items as the Project menu. Rest the pointer on it for the
 project's folder and, in one line, how many survey files and data folders it holds. The
 theme is changed from **View > Theme** and **View > Light / dark**, not from the
-toolbar. **Analysis > References** keeps pilots and sweeps for the plots that need
+toolbar. **Analysis > References** keeps the project's references for the plots that need
 one ([References](references.md)).
 
 Files and folders can also be dragged from a file manager and dropped on the window.
@@ -605,16 +605,17 @@ missing in its warnings, its Verdict reads "pass (force not judged)", the totals
 force not judged", and a line above the table says that some force limits were not judged.
 
 Each row is judged as a Vibrator window on that file judges it, against the plan or against
-the file's own pilot (see the Vibrator window above). Against a stored reference, the
-**Pilot to the plan (°)** column gives the recorded pilot's average phase to it with its mark,
-and **Phase to the file's reference (°)** the ground force's average phase to the file's own
-reference trace, beside the measures against the plan; a file whose pilot is not the plan
+the recorded reference (see the Vibrator window above). Against the project's reference, the
+**Recorded reference to the plan (°)** column gives the recorded reference's average phase to it
+with its mark, and **Phase to the recorded reference (°)** the ground force's average phase to
+the recorded reference, beside the measures against the plan; a file whose recorded reference is
+not the plan
 fails, and the sentence says why first. A file judged on part of the reference sweep reads
 "pass (N % recorded)" and the totals say "N passes on part of the reference sweep"; one whose
 traces hold less than half of it is not judged, and counted so. A file
-judged against its own pilot says so in its sentence, its Pilot to the plan column reads "own
-pilot", and the totals count those files apart: "N judged against their own pilot, not the
-project's reference".
+judged against its own recorded reference says so in its sentence, its Recorded reference to the
+plan column reads "own record", and the totals count those files apart: "N judged against their
+own recorded reference, not the project's reference".
 
 **Run** lists nothing new: it judges the ticked files. Listing and judging are background jobs
 with progress; while it runs, the button is **Cancel**. When it finishes, the **Results** tab is
@@ -2116,7 +2117,7 @@ along frequency); **Magnitude 0-180** (the absolute value, on a fixed 0 to 180 a
 **Signed +-180** and **Delay removed** are the other choices. Where the amplitude is
 more than 60 dB below the peak the phase is left out, so the noise outside a sweep's
 band is not drawn. A sweep's phase climbs steeply because its delay grows with
-frequency; for vibrator QC, read the phase against the pilot in the vibrator signature
+frequency; for vibrator QC, read the phase against the recorded reference in the vibrator signature
 plot. The same line, in the same order, is on an FFT window and on the live Spectrum
 panel; the **Freeze** pin sits at the right of its first row. Its tooltip is "Freeze:
 keep these traces while the plot moves on". Point at the plot: the line under it reads
@@ -2226,30 +2227,32 @@ What you see, top down:
    each limit is checked on the average inside a piece. Average = mean of all pieces; peak =
    the worst piece. These six are the only limits; the sweep's tapers are left out and shown
    dimmed on the plots.
-5. **Four plots against sweep time.** Phase to the reference, Force (in % of the 100 %
+5. **Four plots against sweep time.** Phase to Ref, Force (in % of the 100 %
    force when it is set, else as recorded; its fundamental and its peak), Frequency (the
    reference and the ground force) and Distortion (THD). A stretch drawn in the error
    colour is a piece of the sweep past a peak limit: that is where the vibrator did not do
    what it should. There are no limit lines and no window means on the plots. The four
    plots share their time axis, so what happens at one time is one column down.
-6. **Against the plan, or against its own pilot.** With a stored reference chosen (the
-   plan: what the vibrator should sweep), the file's recorded pilot (what the vibrator was
-   told to sweep) is judged against it too, with the same two phase limits. A pilot that is
-   not the planned sweep fails the file, first in the verdict: "the recorded pilot is not
-   the project's reference sweep (average phase N°)", with how the two sweeps differ ("the
-   project reference sweeps 8-80 Hz in 12.0 s; the recorded pilot sweeps 8-80 Hz in
-   10.0 s"). The phase plot then has two lines, the ground force **against the file's
-   reference** and **against the stored reference** (the one judged), and the frequency plot
-   three: the **file's reference**, the **stored reference** and the ground force. When the
+6. **Against the plan, or against its own recorded reference.** With the project's reference
+   chosen (the plan: what the vibrator should sweep), the recorded reference (what the
+   vibrator was told to sweep) is judged against it too, with the same two phase limits. A
+   recorded reference that is not the planned sweep fails the file, first in the verdict: "the
+   recorded reference is not the project's reference sweep (average phase N°)", with how the
+   two sweeps differ ("the project's reference sweeps 8-80 Hz in 12.0 s; the recorded
+   reference sweeps 8-80 Hz in 10.0 s"). The phase plot then has two lines, the ground force
+   **against the recorded reference** and **against the project's reference** (the one
+   judged), and the frequency plot three: the **recorded reference**, the **project's
+   reference** and the ground force. When the
    traces end before the reference sweep does, the verdict says what was not judged and a
    pass reads "pass on the part recorded (N % of the reference sweep)", or under half of it
    "not judged: only N % of the reference sweep is in this file's traces"; a reference that is
-   longer only by listen time after its sweep is no difference. With no stored reference
-   (none chosen, the project reference switched off, or a reference that is a trace of the
-   record), the verdict says "judged against the file's own pilot: this shows the vibrator
-   followed its pilot, not that the pilot is the planned sweep".
+   longer only by listen time after its sweep is no difference. With no project's
+   reference (none chosen, the project's reference switched off, or a reference that is a trace
+   of the record), the verdict says "judged against the recorded reference: this shows the
+   vibrator followed the recorded reference, not that the recorded reference is the planned
+   sweep".
 
-**Details** (off at first, kept) adds the other ground force, M and B, the recorded pilot
+**Details** (off at first, kept) adds the other ground force, M and B, the recorded reference
 and the harmonics to the plots, the force of each ground force on its own axis, and the table
 of every signal's numbers.
 

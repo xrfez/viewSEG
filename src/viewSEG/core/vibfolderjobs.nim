@@ -430,7 +430,7 @@ proc judgeFile(ctx: ItemContext; item: FolderListed; pairPath: string; pairInfo:
   clearCycleRoots()
   if held.samples.len > 0 and not sameDt(held.dtMs, dtMs):
     let why = if not (held.dtMs > 0 and held.dtMs < Inf):
-        "the reference trace is at another interval: it has no sample interval"
+        "the recorded reference is at another interval: it has no sample interval"
       else: intervalRefusal(held.dtMs, dtMs)
     return FolderRow(path: path, kind: facts.kind, pair: pairPath, outcome: foProblem,
       problem: why)
@@ -470,7 +470,7 @@ proc judgeFile(ctx: ItemContext; item: FolderListed; pairPath: string; pairInfo:
     else:
       stored = startedAt(held.samples, held.startMs, dtMs)
     rows.add stored
-    let label = if held.name.len > 0: held.name else: "reference"
+    let label = if held.name.len > 0: held.name else: "the project's reference"
     names.add label & " (archive)"
     at[vsReference] = rows.high
   var params = folderParams(ask, roles, facts.kind)
@@ -491,18 +491,18 @@ proc judgeFile(ctx: ItemContext; item: FolderListed; pairPath: string; pairInfo:
     plan = PlanAsk(stored: held.samples.len > 0, shiftMs: shiftMs, storedRow: held.samples,
       fromMs: held.startMs, toMs: held.toMs, planDtMs: held.dtMs, planWhere: held.where,
       pilotWhere: path.extractFilename & ", " &
-        (if recorded >= 0 and recorded < names.len: names[recorded] else: "the recorded pilot")))
+        (if recorded >= 0 and recorded < names.len: names[recorded] else: RecordedRefWords)))
   let missed = answer.problem.len == 0 and answer.qc.plan.delayFails and
     answer.qc.plan.shiftMs.isNaN
   if answer.problem.len == 0:
     if held.samples.len > 0 and not missed:
-      let label = if held.name.len > 0: held.name else: "reference"
-      answer.against = "Measured against the project reference " & label
+      let label = if held.name.len > 0: held.name else: "the project's reference"
+      answer.against = "Measured against the project's reference " & label
     elif not missed and at[vsReference] >= 0 and at[vsReference] < names.len:
       # the window's sentence when no project reference is chosen
       let why = if held.recorded:
-          "the project reference " & held.name & " is a trace of the record"
-        else: "no project reference is chosen"
+          "the project's reference " & held.name & " is a trace of the record"
+        else: "no project's reference is chosen"
       answer.against = "Measured against the recorded reference, " &
         names[at[vsReference]] & " (" & why & ")"
   var warnings: seq[string] = @[]
@@ -596,7 +596,7 @@ proc runFolder(ctx: JobContext; ask: VibQcAsk; weights: VibJobWeights;
                  else: reference.path.extractFilename
       let why = if loaded.problem.len > 0: loaded.problem
                 else: "the reference file is missing"
-      gone = "the reference \"" & name &
+      gone = "the project's reference \"" & name &
         "\" is no longer in the archive (" & why & ")"
   var args = FolderItems(files: files, ask: ask, choice: choice, choices: choices, held: held,
     gone: gone,
@@ -654,7 +654,7 @@ proc folderQcWork*(ask: VibQcAsk; weights: VibJobWeights; files: seq[FolderListe
   ## `weights` are compared with a `.vib` header and never applied. `choice`
   ## is the open choice; the default is the file's own. `choices`, when given, are each
   ## file's (`files[i]` is decoded with `choices[i]`, as a window opens it). `reference.path`,
-  ## when set, is read once and used instead of the recorded pilot when the
+  ## when set, is read once and used instead of the recorded reference when the
   ## sample interval agrees. A reference that cannot be read, or that has no
   ## samples, is a problem on every row and no file is judged. Up to the item
   ## pool's threads of files are open at once, and the rows are taken in file

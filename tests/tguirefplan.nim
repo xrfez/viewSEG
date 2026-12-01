@@ -4,7 +4,7 @@
 ## up with the plan, and a different sweep with a phase of its own (a plan of another rate does
 ## not line up and the record fails in one sentence, with no plots to judge).
 ##
-## - the verdict fails first on the recorded pilot ("the recorded pilot is not the project's
+## - the verdict fails first on the recorded reference ("the recorded reference is not the project's
 ##   reference sweep"), says how the two sweeps differ, and is in view whole (wrapped, never
 ##   cut);
 ## - the phase plot has two lines: the ground force against the file's reference (near 0°)
@@ -109,7 +109,7 @@ proc main*() =
     step("against the 15 s plan: the pilot fails, two phase lines, three frequency lines", noop,
       proc (f: FrameInfo): bool =
       let r = f.core.plots[0].result
-      doAssert r.qc.verdict == qvFail and r.qc.line.startsWith("✗ FAIL: the recorded pilot " &
+      doAssert r.qc.verdict == qvFail and r.qc.line.startsWith("✗ FAIL: the recorded reference " &
         "is not the project's reference sweep"), r.qc.line
       doAssert names(r, 0) == @["GF " & AgainstFile, "GF " & AgainstStored, RecordedRef],
         $names(r, 0)

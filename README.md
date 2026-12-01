@@ -41,7 +41,7 @@ and vibrator performance are measured over every file in a folder, with a table 
 sort, a summary you can read at a glance, and a CSV for the daily report.
 
 **Vibrator QC.** Phase, force, frequency and distortion for every sweep, judged against
-the sweep the project planned and not only against the pilot the vibrator recorded. A
+the sweep the project planned and not only against the reference the vibrator recorded. A
 vibrator that sweeps the wrong band, stops early or runs with reversed polarity fails, and
   the verdict says which. A measured delay is said only between the same sweep. A start
   later or earlier than Delay ≤ (default 0, which accepts none) fails, and the verdict

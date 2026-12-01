@@ -222,7 +222,7 @@ proc main*() =
       doAssert other.len > 0
       st.apply Command(kind: ckSelectReference, refId: other)
       let w = st.openCorr(@[base + 1])
-      doAssert st.plots[w].result.problem.find("the reference is ") >= 0 and
+      doAssert st.plots[w].result.problem.find("the project's reference is ") >= 0 and
         st.plots[w].result.problem.find("this file is ") >= 0, st.plots[w].result.problem
       doAssert st.plots[w].result.plots.len == 0, "a different interval was drawn"
 
@@ -271,7 +271,7 @@ proc main*() =
       st.apply Command(kind: ckSelectReference, refId: other)
       doAssert st.settle(st.answered(w) and "not used" in st.plots[w].result.note),
         st.plots[w].result.note
-      doAssert "the reference is " in st.plots[w].result.note and
+      doAssert "the project's reference is " in st.plots[w].result.note and
         "this file is " in st.plots[w].result.note, st.plots[w].result.note
       doAssert st.plots[w].result.plots[1].title == "Instantaneous phase of the trace"
       st.apply Command(kind: ckSelectReference, refId: again)

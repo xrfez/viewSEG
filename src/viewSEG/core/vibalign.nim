@@ -32,7 +32,7 @@ type
     pastRange*: bool  ## the peak is at an end of the lags: the delay is larger than them
     shiftMs*: float64 ## the recorded reference's lead over the stored one's start; NaN: none
     match*: float64   ## the envelope's peak, 1 for identical shapes; NaN: none
-    words*: string    ## "stored reference aligned to the recorded reference: +115 ms"
+    words*: string    ## "the project's reference aligned to the recorded reference: +115 ms"
 
 func searchRangeMs*(dtMs: float64; n: int): float64 =
   ## The lead-in or lag looked through, either way, for traces of `n` samples at `dtMs`.
@@ -58,7 +58,7 @@ proc alignStored*(recorded, stored: openArray[float32];
   ## unit's own reference trace), both at `dtMs`. Not found for traces too short to
   ## correlate, or with no clear peak.
   result = Alignment(found: false, shiftMs: NaN, match: NaN,
-    words: "the stored reference and the recorded reference could not be aligned (no " &
+    words: "the project's reference and the recorded reference could not be aligned (no " &
     "clear correlation peak): the two are taken to start together")
   let n = max(recorded.len, stored.len)
   if recorded.len < 8 or stored.len < 8 or not (dtMs > 0 and dtMs < Inf):
@@ -80,7 +80,7 @@ proc alignStored*(recorded, stored: openArray[float32];
     if m.verdict == mvClear:
       result.found = true
       result.shiftMs = m.shiftMs
-      result.words = "stored reference aligned to the recorded reference: " &
+      result.words = "the project's reference aligned to the recorded reference: " &
         shiftWords(m.shiftMs)
   except ValueError, AssertionDefect:
     discard
@@ -94,10 +94,10 @@ func startedAt*(stored: openArray[float32]; startMs, dtMs: float64): seq[float32
 func startsTogether*(startMs: float64): string =
   ## What the note says when there is no recorded reference to align to.
   if startMs.isNaN or abs(startMs) < 1e-9:
-    "no recorded reference to align the stored one to: the stored reference and the " &
+    "no recorded reference to align the project's reference to: the project's reference and the " &
       "traces are taken to start together"
   else:
-    "no recorded reference to align the stored one to: the stored reference starts at " &
+    "no recorded reference to align the project's reference to: the project's reference starts at " &
       "its own stored time, " & shiftWords(startMs) &
           ", and the traces and it are " &
       "taken to share the record's first sample"

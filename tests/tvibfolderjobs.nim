@@ -6,7 +6,7 @@
 ## Seen to fail: with ground-force polarity set to reversed,
 ## `rolesStayRecorded` names it. With the ground-force samples negated
 ## before the verdict, `sameAsAlone` names it (fail / pass). With a missing
-## reference still judged against the recorded pilot, `missingReference`
+## reference still judged against the recorded reference, `missingReference`
 ## names a judged row. With `applyFileScale` not called, `holdDownWhenScaled`
 ## finds no hold-down words. With the unit guessed as newtons, `emptyUnitRefused`
 ## names "N". With `controllerNote` left out, `setBWarning` finds no
@@ -214,7 +214,7 @@ proc main*() =
     ## A reference that cannot be read is a problem on every row, not a banner
     ## the files then ignore. Seen to fail when the load's words were added once
     ## and each file was judged against its own pilot.
-    let sentence = "the reference \"pilot\" is no longer in the archive " &
+    let sentence = "the project's reference \"pilot\" is no longer in the archive " &
       "(the reference file is missing)"
     let gone = FolderReference(path: dir / "missing-ref.sgy", name: "pilot")
     let got = runJob(@[listed(plain), listed(other)], ask, reference = gone)
@@ -240,7 +240,7 @@ proc main*() =
     except CatchableError as e:
       loader = e.msg
     doAssert loader.len > 0 and loader != "the reference file is missing", loader
-    doAssert unreadRow.problem == "the reference \"kept\" is no longer in the archive (" &
+    doAssert unreadRow.problem == "the project's reference \"kept\" is no longer in the archive (" &
       loader & ")", unreadRow.problem
     let emptyPath = dir / "empty-ref.sgy"
     var one = newSeq[float32](1)
@@ -269,7 +269,7 @@ proc main*() =
     except CatchableError as e:
       emptyWhy = e.msg
     doAssert emptyWhy.len > 0, "the empty reference was readable"
-    doAssert emptyRow.problem == "the reference \"bare\" is no longer in the archive (" &
+    doAssert emptyRow.problem == "the project's reference \"bare\" is no longer in the archive (" &
       emptyWhy & ")", emptyRow.problem
     doAssert emptyRow.measures.len == 0
 
@@ -458,7 +458,7 @@ proc main*() =
     doAssert row.outcome == foJudged, $row.outcome & " " & row.problem
     var said = false
     for w in row.warnings:
-      if w == "Measured against the project reference sweep-a": said = true
+      if w == "Measured against the project's reference sweep-a": said = true
     doAssert said, $row.warnings
 
   block poundCountsSet:
@@ -534,7 +534,7 @@ proc main*() =
     doAssert got.table.totals.failed >= 1, $got.table.totals
 
   block recordedReference:
-    ## With no archive reference the row names the recorded pilot, as the
+    ## With no archive reference the row names the recorded reference, as the
     ## window does. Seen to fail when that sentence was set only for an
     ## archive reference.
     let got = runJob(@[listed(plain)], ask)
@@ -542,7 +542,7 @@ proc main*() =
     let row = rowOf(got.table, plain)
     doAssert row.outcome == foJudged, row.problem
     let sentence = "Measured against the recorded reference, reference " &
-      "(no project reference is chosen)"
+      "(no project's reference is chosen)"
     var said = false
     for w in row.warnings:
       if w == sentence: said = true
@@ -864,9 +864,9 @@ proc main*() =
           if part in x: return true
       var cfg = vibQcConfig(st)
       doAssert cfg.referenceState == rfNone and cfg.blocked.len == 0
-      doAssert cfg.said.startsWith("Reference: each file's own recorded reference (no " &
-        "reference is chosen)."), cfg.said
-      doAssert against(cfg).hasWord("(no project reference is chosen)")
+      doAssert cfg.said.startsWith("Measured against each file's recorded reference (no " &
+        "project's reference is chosen)."), cfg.said
+      doAssert against(cfg).hasWord("(no project's reference is chosen)")
       # a stored sweep
       let stored = st.chooseStored(fx.dir / "refs-r", base, "stored sweep")
       p = st.plots[w].params
@@ -874,8 +874,8 @@ proc main*() =
       st.change(w, p, frozen = true)
       cfg = vibQcConfig(st)
       doAssert cfg.referenceState == rfStored and cfg.blocked.len == 0
-      doAssert cfg.said.startsWith("Reference: stored sweep (a stored sweep)."), cfg.said
-      doAssert against(cfg).hasWord("Measured against the project reference stored sweep")
+      doAssert cfg.said.startsWith("Project's reference: stored sweep (a stored sweep)."), cfg.said
+      doAssert against(cfg).hasWord("Measured against the project's reference stored sweep")
       # a trace of the record
       st.apply Command(kind: ckPilotReference, refPilot: PilotRule(name: "record pilot",
         aux: false, trace: 1, startMs: 0, spanMs: 200))
@@ -888,9 +888,9 @@ proc main*() =
       st.apply Command(kind: ckSelectReference, refId: pilot)
       cfg = vibQcConfig(st)
       doAssert cfg.referenceState == rfRecorded and cfg.blocked.len == 0
-      doAssert cfg.said.startsWith("Reference: each file's own recorded reference (record " &
+      doAssert cfg.said.startsWith("Measured against each file's recorded reference (record " &
         "pilot is a trace of the record)."), cfg.said
-      doAssert against(cfg).hasWord("(the project reference record pilot is a trace of the " &
+      doAssert against(cfg).hasWord("(the project's reference record pilot is a trace of the " &
         "record)"), $against(cfg)
       # the chosen sweep is gone from the archive: blocked, with the way out
       st.apply Command(kind: ckSelectReference, refId: stored)
@@ -903,8 +903,8 @@ proc main*() =
       let missing = referenceChoice(true, ReferenceIndex(), "", "r1")
       doAssert missing.state == rfMissing
       let blocked = ReferenceMissing
-      doAssert "choose a reference (Analysis > References)." in blocked
-      doAssert "To measure against each file's recorded reference, choose a reference that " &
+      doAssert "choose one (Analysis > References)." in blocked
+      doAssert "To measure against each file's recorded reference, choose one that " &
         "is a trace of the record (Analysis > References)." in blocked
       # the archive still being read
       let none = ReferenceIndex()

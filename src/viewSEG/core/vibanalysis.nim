@@ -1,12 +1,12 @@
 ## The vibrator signature of New plot (wireline tests): a vibrator unit's
-## reference (the pilot, Ref), ground force (GF), reaction-mass (M) and
+## reference (Ref), ground force (GF), reaction-mass (M) and
 ## baseplate (B) accelerations, each a trace of the window as its roles
 ## (`VibRoles`) say, measured against the reference along the sweep by
 ## processSEG's `analyzeVibrators`, and drawn against sweep time:
 ##
 ## | Plot | Curves |
 ## |---|---|
-## | Phase to the reference | the judged signal's phase (degrees) |
+## | Phase to Ref | the judged signal's phase (degrees) |
 ## | Force | the judged signal's fundamental amplitude and peak, in % of its 100 % force when that is given |
 ## | Frequency | the reference's and the judged signal's instantaneous frequency |
 ## | Distortion | THD of the judged signal |
@@ -14,7 +14,8 @@
 ## The windows past a peak limit of the verdict (the QC windows of the judged signal) are
 ## drawn in the error colour (`csFail`), no limit lines. With `AnalysisParams.details` the
 ## other ground force (its force on a plot and an axis of its own: another unit), M and B,
-## the recorded pilot and the harmonics are drawn too, and the table says each signal's numbers.
+## the recorded reference and the harmonics are drawn too, and the table says each signal's
+## numbers.
 ##
 ## - **GF (M, B)** is the ground force generated from M and B, `Mr·a_M +
 ##   Mb·a_B`, once both masses are entered. Its unit is not the recorded
@@ -39,17 +40,23 @@ const
     ## the made ground force's mean phase to the reference must be lower by more than this with
     ## the two weights the other way round for the window to say so (a converter file's right
     ## order read 1.0 degrees, the wrong one 35.9)
-  AgainstFile* = "against the file's reference"
-    ## a phase line's words when it is measured against the file's own reference trace
-  AgainstStored* = "against the stored reference"
-    ## ... and when it is measured against the project's stored reference
-  FileRefName* = "file's reference"
-    ## the frequency plot's line of the file's own reference trace
-  StoredRefName* = "stored reference"
-    ## the frequency plot's line of the project's stored reference
+  AgainstFile* = "against the recorded reference"
+    ## a phase line's words when it is measured against the recorded reference (a vibrator's
+    ## own record); a seismic record's is `againstOwn(true)`
+  AgainstStored* = "against the project's reference"
+    ## ... and when it is measured against the project's reference
+  FileRefName* = "recorded reference"
+    ## the frequency plot's line of the recorded reference; a seismic record's is
+    ## `ownLineName(true)`
+  StoredRefName* = "project's reference"
+    ## the frequency plot's line of the project's reference
   RecordedRef* = "Ref (recorded)"
     ## the recorded pilot measured against the project's reference: its name in the plots
     ## and the table
+  AgainstAux* = "against the aux reference"
+    ## `AgainstFile` for the aux reference of a seismic record
+  AuxRefName* = "aux reference"
+    ## `FileRefName` for the aux reference of a seismic record
   Shown = [vsReference, vsGroundForce, vsWeightedSum, vsMass, vsBaseplate]
     ## the signals in the order the plots and the table give them
   SweepTimeSteps* = 1.0
@@ -103,7 +110,11 @@ type
     planWhere*: string
       ## the stored reference's file and trace, for the count and rate words
     pilotWhere*: string
-      ## the recorded pilot's file and trace
+      ## the recorded reference's file and trace
+    aux*: bool
+      ## the record is a seismic record and the reference it holds is on an auxiliary trace
+      ## (the words say "the aux reference"); false: a vibrator's record, "the recorded
+      ## reference"
 
   SweepShape* = object
     ## A reference's sweep as its own track reads it: the frequencies at the sweep's first
@@ -336,6 +347,14 @@ func shapeWords(s: SweepShape; hzDigits, sDigits: int): string =
   plain(s.startHz, hzDigits) & "-" & plain(s.endHz, hzDigits) & " Hz in " &
     formatFloat(s.lengthMs / 1000, ffDecimal, sDigits) & " s"
 
+func againstOwn*(aux: bool): string =
+  ## A phase line's words against the reference the record holds.
+  if aux: AgainstAux else: AgainstFile
+
+func ownLineName*(aux: bool): string =
+  ## The frequency plot's line of the reference the record holds.
+  if aux: AuxRefName else: FileRefName
+
 func offs(plan, pilot: SweepShape): tuple[length, start, stop: bool] =
   ## Which of the two read sweeps' length, start and end frequency differ beyond the
   ## tolerances (`sweepDifference`).
@@ -348,8 +367,8 @@ func offs(plan, pilot: SweepShape): tuple[length, start, stop: bool] =
     abs(plan.endHz - pilot.endHz) >
       max(SweepHzSteps * max(plan.endStepHz, pilot.endStepHz), hzFloor))
 
-func sweepDifference*(plan, pilot: SweepShape): tuple[same: bool; words, readAs, planIs,
-    pilotIs: string] =
+func sweepDifference*(plan, pilot: SweepShape; aux = false): tuple[same: bool; words, readAs,
+    planIs, pilotIs: string] =
   ## Whether the recorded pilot's sweep `pilot` is the stored reference's `plan`: the same
   ## start and end frequencies (within `SweepHzSteps` of a step's change, `SweepHzFloor` and
   ## `SweepBandShare` of the band, whichever is the most) and length (within one tracked
@@ -360,10 +379,10 @@ func sweepDifference*(plan, pilot: SweepShape): tuple[same: bool; words, readAs,
   ## Hz in 10.0 s (the recorded pilot)"; `planIs` and `pilotIs` each alone, "8-80 Hz in
   ## 12.0 s"); when either cannot be read, "sweeps not compared" and why, never the same.
   if plan.why.len > 0:
-    return (false, "sweeps not compared: the project reference's sweep cannot be read (" &
+    return (false, "sweeps not compared: the project's reference's sweep cannot be read (" &
       plan.why & ")", "", "", "")
   if pilot.why.len > 0:
-    return (false, "sweeps not compared: the recorded pilot's sweep cannot be read (" &
+    return (false, "sweeps not compared: " & refWords(aux) & "'s sweep cannot be read (" &
       pilot.why & ")", "", "", "")
   let (lengthOff, startOff, endOff) = offs(plan, pilot)
   if not (lengthOff or startOff or endOff):
@@ -378,8 +397,9 @@ func sweepDifference*(plan, pilot: SweepShape): tuple[same: bool; words, readAs,
       formatFloat(pilot.lengthMs / 1000, ffDecimal, sDigits):
     inc sDigits
   let (a, b) = (shapeWords(plan, hzDigits, sDigits), shapeWords(pilot, hzDigits, sDigits))
-  (false, "the project reference sweeps " & a & "; the recorded pilot sweeps " & b,
-    "sweeps read as " & a & " (the project reference) and " & b & " (the recorded pilot)", a, b)
+  (false, "the project's reference sweeps " & a & "; " & refWords(aux) & " sweeps " & b,
+    "sweeps read as " & a & " (the project's reference) and " & b & " (" & refWords(aux) & ")",
+    a, b)
 
 func sweepFails*(plan, pilot: SweepShape; traceEndMs: float64): bool =
   ## Whether the recorded pilot's sweep `pilot` is another sweep than the plan's `plan`, as a
@@ -414,6 +434,7 @@ type
       ## the largest late or early start that is matched, in samples. 0 accepts none.
       ## Not a number, or negative: `SweepDelaySamples`
     planWhere*, pilotWhere*: string
+    aux*: bool ## the words say "the aux reference", not "the recorded reference"
 
   PilotPlanResult* = object
     ## What `pilotMatchesPlan` found. `same` is false when the count, the rate, the delay
@@ -474,14 +495,14 @@ type
     delayMs: float64
     found: PilotPlanResult
 
-proc countMiss(need, got: int; planWhere, pilotWhere: string): PilotPlanResult =
+proc countMiss(need, got: int; planWhere, pilotWhere: string; aux: bool): PilotPlanResult =
   let why = if got < need:
-      "the stored reference has " & groupedCount(need) & " samples (" & planWhere &
-        "); the recorded pilot ends before it, with " & groupedCount(got) &
+      "the project's reference has " & groupedCount(need) & " samples (" & planWhere &
+        "); " & refWords(aux) & " ends before it, with " & groupedCount(got) &
         " samples in that range (" & pilotWhere & ")"
     else:
-      "the stored reference has " & groupedCount(need) & " samples (" & planWhere &
-        "); the recorded pilot cut to the same range has " & groupedCount(got) &
+      "the project's reference has " & groupedCount(need) & " samples (" & planWhere &
+        "); " & refWords(aux) & " cut to the same range has " & groupedCount(got) &
         " samples (" & pilotWhere & ")"
   missed(why, groupedCount(got) & " samples", groupedCount(need) & " samples",
     float64(got), float64(need))
@@ -674,10 +695,10 @@ proc alignedSweep(ask: PilotPlan; limit, delayLimit: float64; planWhere,
   else: result.pilot = cutSamples(ask.pilot, ask.pilotDtMs * 1000, fromMs, toMs)
   let (need, got) = (result.plan.len, result.pilot.len)
   if got != need:
-    result.found = countMiss(need, got, planWhere, pilotWhere)
+    result.found = countMiss(need, got, planWhere, pilotWhere, ask.aux)
     return
   if need == 0:
-    result.found = missed("the stored reference has no sample in the range (" & planWhere & ")",
+    result.found = missed("the project's reference has no sample in the range (" & planWhere & ")",
       "0 samples", "–", 0, NaN)
     return
   result.found = linedByDelay(result.plan, result.pilot, ask.planDtMs, limit, delayLimit)
@@ -697,18 +718,18 @@ proc pilotMatchesPlan*(ask: PilotPlan): PilotPlanResult =
   ## a start time, so the delay is said and is not a failure. A count or a
   ## rate that differs is said with both files; a recorded reference that ends before the
   ## project's is a difference, not "not compared".
-  let planWhere = whoOf(ask.planWhere, "the stored reference")
-  let pilotWhere = whoOf(ask.pilotWhere, "the recorded pilot")
+  let planWhere = whoOf(ask.planWhere, "the project's reference")
+  let pilotWhere = whoOf(ask.pilotWhere, refWords(ask.aux))
   let limit = if ask.limitPct > 0 and ask.limitPct < Inf: ask.limitPct else: SweepMatchPct
   let delayLimit = if ask.delayLimitSamples >= 0 and ask.delayLimitSamples < Inf:
       ask.delayLimitSamples else: SweepDelaySamples
   if ask.plan.len == 0:
-    return missed("the stored reference has no sample (" & planWhere & ")", "0 samples", "–",
+    return missed("the project's reference has no sample (" & planWhere & ")", "0 samples", "–",
       0, NaN)
   let (planDt, pilotDt) = (ask.planDtMs, ask.pilotDtMs)
   if not (planDt > 0 and pilotDt > 0 and abs(planDt - pilotDt) <= 1e-9 * max(planDt, pilotDt)):
-    return missed("the stored reference is sampled every " & rateSaid(planDt) & " (" &
-      planWhere & "); the recorded pilot every " & rateSaid(pilotDt) & " (" & pilotWhere & ")",
+    return missed("the project's reference is sampled every " & rateSaid(planDt) & " (" &
+      planWhere & "); " & refWords(ask.aux) & " every " & rateSaid(pilotDt) & " (" & pilotWhere & ")",
       rateSaid(pilotDt), rateSaid(planDt), pilotDt, planDt)
   alignedSweep(ask, limit, delayLimit, planWhere, pilotWhere).found
 
@@ -716,7 +737,7 @@ func unusable(r: TopReading; chordHz, nyquistHz: float64): string =
   ## Why a reading is not made the band's edge ("" when it is): the median of the estimates that fit stands in.
   if r.hz >= nyquistHz: "it lies at or above half the sampling rate"
   elif not chordHz.isNaN and r.hz < 0.995 * chordHz:
-    "it lies below the largest frequency the reference shows"
+    "it lies below the largest frequency Ref shows"
   elif r.uncertaintyHz > 0.05 * r.hz: "it is uncertain by more than 5 %"
   else: ""
 
@@ -877,7 +898,7 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
   ## reference: the plots are of the recorded signals.
   result = AnalysisResult(view: avVibrator, dtMs: dtMs)
   if at[vsReference] notin 0 ..< rows.len:
-    result.problem = "no reference (Ref): give the pilot's trace that role"
+    result.problem = "no Ref: give " & refWords(plan.aux) & "'s trace that role"
     return
   var cols = 0
   for r in rows: cols = max(cols, r.len)
@@ -902,12 +923,12 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
         var ownAt = at
         ownAt[vsReference] = recorded
         result = vibratorOf(rows, names, ownAt, dtMs, p, -1, topHz, NaN, forceNote, sig,
-          converterOrder)
+          converterOrder, PlanAsk(aux: plan.aux))
         result.problem = ""
         result.qc = QcReport(verdict: qvFail, line: "✗ FAIL: " & sentence, worst: -1,
           stats: clearedStats(), hundredPct: NaN, recordedPct: NaN,
           plan: PlanCheck(compared: true, verdict: qvFail, shiftMs: NaN, sweep: sentence,
-            delayFails: true))
+            delayFails: true, aux: plan.aux))
         result.note = dropJudged(result.note)
         for i in 1 ..< result.table.len:
           for c in 3 ..< result.table[i].len: result.table[i][c] = "—"
@@ -1050,7 +1071,7 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
   for f in u.tracks[vsReference].referenceHz:
     if not f.isNaN: inc measured
   if xs.len == 0 or u.reference.extent.startMs.isNaN or measured == 0:
-    result.problem = names[at[vsReference]] & ", the reference, is not a sweep: no point " &
+    result.problem = names[at[vsReference]] & ", Ref, is not a sweep: no point " &
       "of it could be measured (" & (if u.reference.extent.startMs.isNaN: "its envelope " &
       "is nowhere within " & $TrackParams().minReferenceDb & " dB of its peak" else:
       "no frequency rises or falls through it: an impulse, a time break?") & ")"
@@ -1085,7 +1106,7 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
     let here = u.summaries[vsWeightedSum].meanAbsPhaseDeg
     if here - otherPhase > OrderMarginDeg:
       result.judgeWarning.add (if result.judgeWarning.len > 0: "; " else: "") &
-        "the ground force made from M and B follows the reference better with the two " &
+        "the ground force made from M and B follows Ref better with the two " &
         "weights on the other traces (mean phase " & number(otherPhase, 1) & "° instead of " &
         number(here, 1) & "°): check which channel is the reaction mass's (Swap mass and " &
         "baseplate in Roles); nothing was swapped"
@@ -1172,14 +1193,14 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
     let pilotShape = if pilotOwn.len > 0: sweepShape(pilotOwn[0].tracks[vsReference],
       rows[recorded], dtMs)
       else: SweepShape(why: "it was not tracked")
-    let d = sweepDifference(planShape, pilotShape)
+    let d = sweepDifference(planShape, pilotShape, plan.aux)
     let match = pilotMatchesPlan(PilotPlan(
       plan: if plan.storedRow.len > 0: plan.storedRow else: rows[at[vsReference]],
       pilot: rows[recorded],
       planDtMs: if plan.planDtMs > 0: plan.planDtMs else: dtMs,
       pilotDtMs: dtMs, fromMs: plan.fromMs, toMs: plan.toMs, shiftMs: plan.shiftMs,
       limitPct: p.qc.sweepMatchPct, delayLimitSamples: p.qc.sweepDelaySamples,
-      planWhere: plan.planWhere, pilotWhere: plan.pilotWhere))
+      planWhere: plan.planWhere, pilotWhere: plan.pilotWhere, aux: plan.aux))
     if not match.delayMs.isNaN: result.qc.plan.shiftMs = match.delayMs
     elif match.delayFails: result.qc.plan.shiftMs = NaN
     if not match.judged:
@@ -1218,11 +1239,13 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
       let tolMs = max([SweepTimeSteps * stepMs, SweepLengthShare * planShape.lengthMs,
         SweepLengthFloorMs])
       if pilotShape.lastMs - planShape.lastMs > tolMs:
-        past.add "the last " & gapText(pilotShape.lastMs - planShape.lastMs) & " of this " &
-          "file's pilot sweep lie past the end of the reference sweep: not judged"
+        past.add "the last " & gapText(pilotShape.lastMs - planShape.lastMs) & " of " &
+          refWords(plan.aux) & "'s sweep lie past the end of the project's reference " &
+          "sweep: not judged"
       if planShape.firstMs - pilotShape.firstMs > tolMs:
-        past.add "the first " & gapText(planShape.firstMs - pilotShape.firstMs) & " of this " &
-          "file's pilot sweep lie before the start of the reference sweep: not judged"
+        past.add "the first " & gapText(planShape.firstMs - pilotShape.firstMs) & " of " &
+          refWords(plan.aux) & "'s sweep lie before the start of the project's reference " &
+          "sweep: not judged"
     result.qc.lengthWords = past.join("; ")
   block coverage:
     # the reference sweep past the force traces' end (zero-padded, never judged): the verdict
@@ -1239,11 +1262,12 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
       let judgedEnd = if cutMs.isNaN: traceEnd else: min(cutMs, traceEnd)
       result.qc.recordedPct = 100 * max(0.0, judgedEnd - e0.startMs) / (e0.endMs - e0.startMs)
       let words = "the last " & gapText(e0.endMs - max(traceEnd, e0.startMs)) &
-        " of the reference sweep lie past the end of this file's traces: not judged"
+        " of the project's reference sweep lie past the end of this file's traces: not judged"
       result.qc.lengthWords = if result.qc.lengthWords.len > 0:
           words & "; " & result.qc.lengthWords
         else: words
   result.qc.ownPilot = not (plan.stored or withRecorded)
+  result.qc.plan.aux = plan.aux
   result.qc.withBasis()
   if sig.given and sig.ctl.valid and sig.ctl.forceAvgPct >= 0:
     result.controllerAvgForcePct = float64(sig.ctl.forceAvgPct)
@@ -1317,16 +1341,16 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
   for s in forces:
     if s in u.signals and s != judged: others.add s
   # Phase to the reference
-  var phase = AnalysisPlot(title: "Phase to the reference", xLabel: "Sweep time (ms)",
+  var phase = AnalysisPlot(title: "Phase to Ref", xLabel: "Sweep time (ms)",
     xUnit: "ms", yLabel: "Phase (°)", yUnit: "°", xs: xs)
   # the judged line says which reference it is against; with a stored reference and the file's
   # own reference trace both, the line against the file's (shown, not judged: did the vibrator
   # do what its pilot said) comes first, in the plot's first colour, then the judged one
   let storedRef = plan.stored or withRecorded
   let fileLine = withRecorded and pilotOwn.len > 0 and judged in pilotOwn[0].signals
-  let judgedName = nameOf(judged) & " " & (if storedRef: AgainstStored else: AgainstFile)
+  let judgedName = nameOf(judged) & " " & (if storedRef: AgainstStored else: againstOwn(plan.aux))
   if fileLine:
-    phase.curves.add phaseCurve(nameOf(judged) & " " & AgainstFile,
+    phase.curves.add phaseCurve(nameOf(judged) & " " & againstOwn(plan.aux),
       pilotOwn[0].tracks[judged].phaseDeg, p.phaseShow)
   let judgedPhase = phaseCurve(judgedName, u.tracks[judged].phaseDeg, p.phaseShow)
   phase.curves.add judgedPhase
@@ -1395,9 +1419,9 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
   # each reference's own sweep, as its own track reads it: the file's reference trace, the
   # stored reference, or both
   if withRecorded and pilotOwn.len > 0:
-    freq.curves.add AnalysisCurve(name: FileRefName,
+    freq.curves.add AnalysisCurve(name: ownLineName(plan.aux),
       ys: pilotOwn[0].tracks[vsReference].referenceHz)
-  freq.curves.add AnalysisCurve(name: (if storedRef: StoredRefName else: FileRefName),
+  freq.curves.add AnalysisCurve(name: (if storedRef: StoredRefName else: ownLineName(plan.aux)),
     ys: u.tracks[vsReference].referenceHz)
   for s in @[judged] & others:
     if (s == judged or details) and s in u.signals:
@@ -1506,20 +1530,20 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
     let slack = rate * (taperS + 0.125) * 1.25 + 0.01 * chord
     if usedHz < chord * 0.995 or usedHz > chord + slack:
       result.band.warning = "top frequency " & number(usedHz, 1) & " Hz does not fit the " &
-        "largest frequency measured in the flat part of the reference (" &
+        "largest frequency measured in the flat part of Ref (" &
         number(chord, 1) & " Hz, the top lies " & (if usedHz < chord: "not below" else:
         "within " & number(slack, 1) & " Hz above") & " it): check it"
   if topHz.isNaN and exactTopHz.isNaN:
     # the top frequency was read from the reference's samples: say when it is not sure
     var said = ""
     if reading.hz.isNaN:
-      said = "the reference's top frequency could not be read reliably (" & readWhy &
+      said = "Ref's top frequency could not be read reliably (" & readWhy &
         "): the band follows the median of the estimates that fit; type the top frequency to be " &
         "sure"
     elif reading.uncertain:
       result.band.uncertain = true
       result.band.uncertaintyHz = reading.uncertaintyHz
-      said = "the top frequency " & number(usedHz, 1) & " Hz, read from the reference, is " &
+      said = "the top frequency " & number(usedHz, 1) & " Hz, read from Ref, is " &
         "uncertain (about " & number(reading.uncertaintyHz, 1) & " Hz either way; " &
         readWhy & "): check it, or type it"
     if said.len > 0:
@@ -1559,7 +1583,7 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
        "th counts)" else: number(usedHz, 1) & " Hz (" & (
            if not topHz.isNaN: "typed"
       elif not exactTopHz.isNaN: "the generated sweep's end frequency"
-      else: "estimated from the reference's frequency track") & ")") &
+      else: "estimated from Ref's frequency track") & ")") &
     ", never one above 80 % of Nyquist"
   if vsWeightedSum in u.signals and not signature:
     words.add "; GF (M, B) is uncalibrated without accelerometer sensitivities: in " &
@@ -1583,7 +1607,7 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
   words.add "; verdict: windows of " & number(p.qcWindowMs, 0) & " ms from the sweep's start"
   if u.tracks[vsReference].fundamentalCut:
     words.add "; the fundamental is measured only below 80 % of Nyquist (to " &
-      number(u.tracks[vsReference].lastFundamentalMs, 0) & " ms of the reference)"
+      number(u.tracks[vsReference].lastFundamentalMs, 0) & " ms of Ref)"
   for s in said: words.add "; " & s
   result.note = words
   # a trace that cannot be matched to the whole of the reference: shorter than it, or its
@@ -1596,7 +1620,8 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
     if traceMs < refMs and not e.endMs.isNaN and e.endMs <=
         traceMs - dtMs + SweepTimeSteps * stepMs:
       # longer only by time after its sweep: no part of the sweep is lost
-      result.note.add "; the reference is longer than the traces only by time after its " &
+      result.note.add "; " & (if plan.stored: "the project's reference" else: refWords(plan.aux)) &
+        " is longer than the traces only by time after its " &
         "sweep (its listen time): the whole sweep is judged"
     else:
       result.warning = shortWords("trace", traceMs, refMs)

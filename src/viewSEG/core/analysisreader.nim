@@ -34,7 +34,7 @@ import parseSEG
 import processSEG/pipeline
 import processSEG/core/[rows, shift, types, workspace]
 import analysis, correlateread, cutfile, edits, filesystem, fkanalysis, inbox, jobs, join, log,
-  processing, references, threads, vibalign, vibanalysis
+  processing, references, threads, vibalign, vibanalysis, vibjudge
 
 type
   AnalysisAsk* = object
@@ -54,6 +54,9 @@ type
     names*: seq[string]      ## per trace, what the curves call it: "trace 12"
     sig*: SignatureAsk       ## a signature file's vibrator window: its force scale and QC record
     forceNote*: string
+    aux*: bool
+      ## the vibrator window's record is a seismic record: the reference it holds is on an
+      ## auxiliary trace, and the words say "the aux reference", not "the recorded reference"
     converterOrder*: bool
       ## the window's traces are the external converter's layout: check the weights' order
       ## a signature file's vibrator window: the ground force is a trace of the file, so no
@@ -657,8 +660,8 @@ proc serve(p: ptr ReaderObj; a: AnalysisAsk; viewOf: var ref CorrelateView;
                   let rus = if read.intervalUs > 0: read.intervalUs else: a.archiveIntervalUs
                   let rdt = rus / 1000
                   if not (rus > 0 and rus < Inf):
-                    answer.problem = "the reference trace is at another interval: it has " &
-                      "no sample interval"
+                    answer.problem = "the project's reference is at another interval: it " &
+                      "has no sample interval"
                     refused = true
                   elif not sameDt(rdt, dtMs):
                     answer.problem = intervalRefusal(rdt, dtMs)
@@ -666,7 +669,7 @@ proc serve(p: ptr ReaderObj; a: AnalysisAsk; viewOf: var ref CorrelateView;
                   else:
                     archiveSamples = read.samples
                 except CatchableError as e:
-                  answer.problem = "the reference \"" & a.archiveName &
+                  answer.problem = "the project's reference \"" & a.archiveName &
                     "\" is no longer in the archive (" & e.msg & ")"
                   refused = true
               if not refused:
@@ -712,15 +715,15 @@ proc serve(p: ptr ReaderObj; a: AnalysisAsk; viewOf: var ref CorrelateView;
                   names.add refName
                   at[vsReference] = rows.high
                 let against = if archiveSamples.len > 0:
-                                "Measured against the project reference " & a.archiveName
+                                "Measured against the project's reference " & a.archiveName
                               elif at[vsReference] >= 0:
-                                "Measured against the recorded reference, " &
+                                "Measured against " & refWords(a.aux) & ", " &
                                   names[at[vsReference]] &
                                   (if a.vibWhy.len > 0: " (" & a.vibWhy & ")" else: "")
                               else: ""
                 let n = (answer.leftOut, answer.atOtherInterval)
                 let pilotName = if recorded >= 0 and recorded < names.len: names[recorded]
-                                 else: "the recorded pilot"
+                                 else: refWords(a.aux)
                 answer = vibratorOf(rows, names, at, dtMs, a.params, recorded,
                   a.topHz, a.exactTopHz, a.forceNote, a.sig, a.converterOrder,
                   PlanAsk(stored: archiveSamples.len > 0, shiftMs: (if alignment.kind ==
@@ -728,7 +731,7 @@ proc serve(p: ptr ReaderObj; a: AnalysisAsk; viewOf: var ref CorrelateView;
                     fromMs: a.archiveFromMs, toMs: a.archiveToMs,
                     planDtMs: if a.archiveIntervalUs > 0: a.archiveIntervalUs / 1000 else: dtMs,
                     planWhere: if a.archiveWhere.len > 0: a.archiveWhere else: a.archiveName,
-                    pilotWhere: a.path.extractFilename & ", " & pilotName))
+                    pilotWhere: a.path.extractFilename & ", " & pilotName, aux: a.aux))
                 (answer.leftOut, answer.atOtherInterval) = n
                 let missed = answer.problem.len == 0 and answer.qc.plan.delayFails and
                   answer.qc.plan.shiftMs.isNaN
