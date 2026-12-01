@@ -24,7 +24,7 @@
 ## milliseconds, and the sign would show it for one frame.
 
 import std/[json, monotimes, os, strutils, tables, times]
-import ../core/state
+import ../core/[agentask, state]
 import protocol, server, strips, tools
 
 export Frontend, PlotAxes, PngEncoder, Shot, ShotTargets, ToolNames
@@ -253,6 +253,7 @@ proc serve*(c: var AgentControl; state: var AppState; fe: Frontend; now = getMon
   ## documentation). Call it once per frame, after the frame is drawn; it
   ## never waits.
   inc c.frame
+  state.takeAsks()
   if not c.starting.isNil: discard c.started(state, initDuration()) # made at last?
   if not c.running: return
   c.server.takeCalls(c.calls, c.events)

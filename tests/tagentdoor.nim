@@ -5,8 +5,9 @@
 ## project file holds the data folder, the coordinate system and the vibrator
 ## profile. Browsing a project folder below keep opens nothing and writes no
 ## lock. Clearing a survey the project keeps, and a reopen that names a demux
-## folder, are refused: each would write a file, and the asking step is not
-## built. Deleting a reference is refused the same way, and the archive keeps it.
+## folder, are asked at write and not done until allowed, and below write the
+## level sentence refuses them. Deleting a reference is asked the same way, and
+## the archive keeps it until allowed.
 ##
 ## Seen to fail: with `doorWords` returning "" for a non-write, a subfolders at
 ## look was applied. With `openProject` submitting the job for an agent below
@@ -85,7 +86,12 @@ proc main*() =
           "Settings > Agent"])
       else:
         st.admitted(fe, keep)
-      st.refused(fe, write, ["\"export messages\"", "writes a file", "asking step"])
+      if level < alWrite:
+        st.refused(fe, write, ["\"export messages\"", "needs write", agentLevelWord(level)])
+      else:
+        let (applied, text) = st.give(fe, write)
+        doAssert not applied, text
+        doAssert parseJson(text)["status"].getStr == "asked", text
       st.refused(fe, never, ["\"settings\"", "preferences"])
       st.shutdown()
 
@@ -144,11 +150,11 @@ proc main*() =
         joinFiles: sps(survey.s, survey.r, survey.x), joinUnits: JoinUnits(survey: suMetres))
       doAssert st.settle(st.project.doc.hasSurvey and not st.importing), "the survey was not kept"
       st.agentLevel = alChange
-      st.refused(fe, %*{"kind": "clear survey"}, ["\"clear survey\"", "writes a file",
-          "asking step"])
+      st.refused(fe, %*{"kind": "clear survey"}, ["\"clear survey\"", "needs write"])
       doAssert st.project.doc.hasSurvey, "a refused clear dropped the survey"
       st.agentLevel = alWrite
-      st.refused(fe, %*{"kind": "clear survey"}, ["writes a file", "asking step"])
+      let (applied, text) = st.give(fe, %*{"kind": "clear survey"})
+      doAssert not applied and parseJson(text)["status"].getStr == "asked", text
       doAssert st.project.doc.hasSurvey, "a write-level clear dropped the survey"
       st.shutdown()
 
@@ -200,8 +206,9 @@ proc main*() =
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
       doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
       st.agentLevel = alWrite
-      st.refused(fe, %*{"kind": "reopen", "reopenPath": path,
-        "openChoice": {"demuxDir": copy}}, ["\"reopen\"", "writes a file", "asking step"])
+      let (applied, text) = st.give(fe, %*{"kind": "reopen", "reopenPath": path,
+        "openChoice": {"demuxDir": copy}})
+      doAssert not applied and parseJson(text)["status"].getStr == "asked", text
       doAssert not dirExists(copy), "a refused reopen wrote a demux folder"
       st.shutdown()
 
@@ -219,8 +226,8 @@ proc main*() =
       doAssert id.len > 0
       let held = st.references.entries.len
       st.agentLevel = alWrite
-      st.refused(fe, %*{"kind": "delete reference", "refId": id},
-        ["\"delete reference\"", "writes a file", "asking step"])
+      let (applied, text) = st.give(fe, %*{"kind": "delete reference", "refId": id})
+      doAssert not applied and parseJson(text)["status"].getStr == "asked", text
       doAssert st.references.entries.len == held, "a refused delete removed the reference"
       st.shutdown()
 
@@ -296,8 +303,12 @@ proc main*() =
       # an import copies a file the agent names into the project: a write at every level
       for level in AgentLevel:
         st.agentLevel = level
-        st.refused(fe, %*{"kind": "import shot log", "logPath": ShotSample},
-          ["writes a file", "asking step"])
+        if level < alWrite:
+          st.refused(fe, %*{"kind": "import shot log", "logPath": ShotSample},
+            ["needs write", agentLevelWord(level)])
+        else:
+          let (applied, text) = st.give(fe, %*{"kind": "import shot log", "logPath": ShotSample})
+          doAssert not applied and parseJson(text)["status"].getStr == "asked", text
         doAssert st.shotLogCount == 1, "an import was applied at " & $level
       st.shutdown()
 

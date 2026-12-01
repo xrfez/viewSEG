@@ -51,7 +51,7 @@ proc main*() =
       doAssert a["classes"]["look"].getStr.startsWith($offeredCount(nLook) & " kind"), $a
       doAssert "allowed" in a["classes"]["look"].getStr, $a
       doAssert (level >= alChange) == ("allowed" in a["classes"]["change"].getStr), $a
-      doAssert "refused at every level" in a["classes"]["write"].getStr, $a
+      doAssert "asked first" in a["classes"]["write"].getStr, $a
 
   block theSavedLevelOnlyWhenItDiffers:
     var st = initAppState()

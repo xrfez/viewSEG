@@ -1864,6 +1864,10 @@ type
     agentLevel*: AgentLevel = alKeep
       ## the level agent control runs at now. A save writes `kept.agent.level`,
       ## not this, unless a window set both
+    askBook*: int
+      ## the key of this state's asks; 0 until one is opened. Cleared on quit
+    askPass*: int
+      ## above 0 while an allowed ask is applied, so that write is not refused again
     moveOverlay: Overlay[StationMoves]
       ## station moves in effect when `on`; the document's otherwise
     ruleOverlay: Overlay[TraceRules]
@@ -2843,6 +2847,9 @@ proc tellLateWarnings(state: var AppState; diskEnded: bool) =
     except IOError:
       discard # no standard error: the log has it
 
+var releaseAsks*: proc (book: int) {.nimcall, raises: [].} = nil
+  ## Drops the ask book of this number on quit. Set by `core/agentask`.
+
 proc shutdown*(state: var AppState; wait = QuitWait; diskLimit = DiskQuitLimit;
     tick: proc () {.closure, raises: [].} = nil): bool {.discardable.} =
   ## Asks every thread to end at once (the panels' readers, the watch, the
@@ -2859,6 +2866,9 @@ proc shutdown*(state: var AppState; wait = QuitWait; diskLimit = DiskQuitLimit;
   ## given, is called about every 16 ms while the disk thread is waited for
   ## (the frontend draws). Destroying the state does this too.
   assertUiThread()
+  if not releaseAsks.isNil and state.askBook != 0:
+    releaseAsks(state.askBook)
+    state.askBook = 0
   state.dropHeld(follow = false)
   state.analysisReader.askStop()
   state.spectrumReader.askStop()
@@ -3207,6 +3217,10 @@ proc holdSurvey*(state: AppState; job: JobId) =
 func inProject*(state: AppState): bool {.inline.} =
   ## Whether a project is open.
   state.project.dir.len > 0
+
+func projectDir*(state: AppState): string {.inline.} =
+  ## The open project's folder, or "" when none is open.
+  state.project.dir
 
 func shotLogCount*(state: AppState): int {.inline.} =
   ## How many shot logs are loaded.
@@ -13543,7 +13557,7 @@ proc clearSurvey(state: var AppState; cmd: Command) =
   template p: untyped = state.project
   let keptInProject = state.inProject and (p.doc.hasSurvey or p.doc.hasImport)
   if not state.surveyInEffect: state.ignore(cmd, "no survey is imported")
-  elif keptInProject and cmd.origin == coAgent:
+  elif keptInProject and cmd.origin == coAgent and state.askPass == 0:
     state.ignore(cmd, AskingNotBuilt)
   elif keptInProject and p.readOnly:
     state.ignore(cmd, "the project is open read-only (" & p.whyReadOnly & ")")
@@ -16360,7 +16374,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
     if cmd.reopenPath.len == 0: state.ignore(cmd, "no file was named")
     elif state.sessions.anyIt(it.gathered and it.path == cmd.reopenPath):
       state.ignore(cmd, GatherNoReopen)
-    elif cmd.origin == coAgent and cmd.openChoice.demuxDir.len > 0:
+    elif cmd.origin == coAgent and cmd.openChoice.demuxDir.len > 0 and state.askPass == 0:
       state.ignore(cmd, AskingNotBuilt)
     else:
       let path = canonical(cmd.reopenPath)

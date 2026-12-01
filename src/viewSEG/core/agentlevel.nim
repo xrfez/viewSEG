@@ -19,8 +19,8 @@
 ## any figure already held already say. A command alone does not hold a file's
 ## size: that figure is unknown. A size read from a file is `sizedWrite` in
 ## `writeestimate` (a copy through `fs`, a stored reference as samples times 4,
-## a slice through `estimateBytes`). The door still refuses every write before
-## an estimate is made.
+## a slice through `estimateBytes`). At write the door asks before a write.
+## Below write the level sentence refuses it. A never stays refused.
 
 import agentlevels, state, writeest
 
@@ -187,10 +187,10 @@ const
       ckStoreReference, ckGenerateReference, ckPilotReference, ckDeleteReference,
       ckRenameReference, ckCopyReference, ckImportShotLog, ckAddLeap, ckRemoveLeap,
       ckReloadLeaps, ckResetLeaps, ckCutGather, ckExportShotSps}
-    ## The kinds the door refuses as writing a file, at every level: the step
-    ## that asks before a write is not built. A project's stored shot-log copy
-    ## is what the project keeps: removing, clearing, remapping or editing it
-    ## is a keep and is not named here.
+    ## The kinds the schema does not offer. A write is asked at write, and the
+    ## level sentence refuses it below write. A never stays refused. A project's
+    ## stored shot-log copy is what the project keeps: removing, clearing,
+    ## remapping or editing it is a keep and is not named here.
   PreferenceRefusal* = {ckSettings, ckImportSettings, ckRememberPlace, ckLayout, ckLoadLayout,
       ckAgentLevel}
     ## The kinds the door refuses as the user's preferences, the windows'
@@ -234,14 +234,16 @@ func admit*(level: AgentLevel; need: Need): string =
       ". The user raises it in Settings > Agent."
 
 func writeRefused*(kind: CommandKind): string =
-  ## What an agent is told for a write. The step that asks before a write is
-  ## not built, so a write is refused at every level.
+  ## What an agent is told for a write the schema still refuses: a never.
   "\"" & $kind & "\" " & AskingNotBuilt & "; the user can, from the windows"
 
 func doorWords*(kind: CommandKind; level: AgentLevel; need: Need): string =
   ## What the door tells an agent for `kind` at `level`. "" when `level`
-  ## includes `need`. A write is refused even when the level includes it.
-  if need == nWrite: return writeRefused(kind)
+  ## includes `need`. A write at write is asked by the door, not refused here.
+  if need == nWrite:
+    if level >= alWrite: return ""
+    return "\"" & $kind & "\" needs write; this run is at " &
+      agentLevelWord(level) & ". The user raises it in Settings > Agent."
   let why = admit(level, need)
   if why.len == 0: return ""
   if need == nNever: return "\"" & $kind & "\": " & why
@@ -306,6 +308,6 @@ static:
   doAssert ord(nNever) > ord(alWrite)
   doAssert FileRefusal * PreferenceRefusal == {}
   for k in CommandKind:
-    # a never is never offered; a write stays refused until a write can ask
+    # a never is never offered; a write is asked, not listed as offered
     doAssert NeedOf[k] != nNever or k in FileRefusal + PreferenceRefusal, $k
     doAssert NeedOf[k] != nWrite or k in FileRefusal, $k

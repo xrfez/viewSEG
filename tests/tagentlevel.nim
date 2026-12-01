@@ -149,7 +149,8 @@ proc main*() =
     for kind in CommandKind:
       let why = kindOf(parseJson("{\"kind\":\"" & $kind & "\"}"), k)
       if kind in WasWrites:
-        doAssert why == fileSentence(kind), why
+        if NeedOf[kind] == nWrite: doAssert why == "", why
+        else: doAssert why == fileSentence(kind), why
       elif kind in WasPreferences:
         doAssert why == prefSentence(kind), why
       else:
@@ -157,7 +158,8 @@ proc main*() =
       doAssert "Settings > Agent" notin why, why
       doAssert "The user does this in the window." notin why, why
     doAssert kindOf(parseJson("""{"kind":"SORT"}"""), k) == "" and k == ckSort
-    doAssert "writes a file" in kindOf(parseJson("""{"kind":"export messages"}"""), k)
+    doAssert kindOf(parseJson("""{"kind":"export messages"}"""), k) == ""
+    doAssert "writes a file" in writeRefused(ckExportLog)
     doAssert "preferences" in kindOf(parseJson("""{"kind":"settings"}"""), k)
     doAssert "no command" in kindOf(parseJson("""{"kind":"rm -rf"}"""), k)
     doAssert kindOf(parseJson("[]"), k).len > 0 and kindOf(parseJson("{}"), k).len > 0

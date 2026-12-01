@@ -248,7 +248,7 @@ proc main*() =
       var applied = false
       let raw = st.runCommand(fe, $ %*{"kind": "delete reference", "refId": id}, applied)
       doAssert not applied, raw
-      doAssert "writes a file" in raw and "asking step" in raw, raw
+      doAssert "needs write" in raw and "asking step" notin raw, raw
       doAssert st.chosenReference == id, "a refused delete cleared the live choice"
       doAssert st.keptSettings.referenceId == id, "a refused delete cleared the kept choice"
       made.name = "window"

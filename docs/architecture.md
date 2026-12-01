@@ -1850,13 +1850,13 @@ over a **Unix-domain socket**.
   the map's view, layers, points selected and hovered (what a user does in a window).
   A relative path in a command is read against the program's own folder, which an agent
   elsewhere (a container) can name, unlike the program's absolute paths.
-  The door admits by the live level. **Refused at every level:** whatever writes a file
-  (a file written outside the project's own: the exports, a new project, a reference stored or removed, saving or importing a layout, a
-  settings reset, which keeps a backup), because the step that asks before a write is not
-  built, and the user's preferences and window
-  arrangement (`ckSettings`, `ckImportSettings`, `ckLayout`, `ckLoadLayout`); exporting
-  and importing a file's edits and forgetting files (`ckExportEdits`, `ckImportEdits`,
-  `ckForgetFiles`: the store is the user's). Trace edits are the lists beside the file
+   The door admits by the live level. A write of a file outside the project (the exports,
+   a new project, a reference stored or removed, exporting a file's edits) is asked at
+   write and not done until allowed; below write the level sentence refuses it. Still
+   refused at every level: saving or importing a layout, a settings reset (which keeps a
+   backup), importing edits and forgetting files (`ckImportEdits`, `ckForgetFiles`: the
+   store is the user's), and the user's preferences and window arrangement
+   (`ckSettings`, `ckImportSettings`, `ckLayout`, `ckLoadLayout`). Trace edits are the lists beside the file
   (`core/edits`): a loaded file is never changed, and an agent's are shown, never kept
   with the file (`FileEdits.kept`).
   **For the session only:** the `command` tool marks each command it gives as an

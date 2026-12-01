@@ -24,7 +24,8 @@
 
 import std/[algorithm, base64, json, math, monotimes, os, sets, strutils, tables, times]
 import parseSEG
-import ../core/[agentlevel, explain, firstbreaks, gainlabel, geometry, join, log, optiondocs,
+import ../core/[agentask, agentlevel, explain, firstbreaks, gainlabel, geometry, join, log,
+  optiondocs,
   pickstrip, properties, reportdocs, rulewords, shortcuts, state, traceorder, tracerules,
   treatas, units, versions]
 import protocol, schema, agenttables
@@ -109,21 +110,22 @@ type
 
 func refusalSentence*(): string =
   ## What the `command` tool says is refused today, counted from the two refused
-  ## sets of `core/agentlevel`. A file write stays refused; what a save keeps
+  ## sets of `core/agentlevel`. A write is asked at write; what a save keeps
   ## follows the level. Every other kind is offered.
   "Refused today: the " & $card(FileRefusal) & " kinds that write a file outside the project " &
-    "or bring one in from outside (an import of a shot log, an update of the survey), and the " &
-    $card(PreferenceRefusal) & " that change the user's preferences or the windows' " &
-    "arrangement, at every level; the asking step is not built yet. What the project " &
-    "already keeps follows the level. Every other kind is offered."
+    "or bring one in from outside (an import of a shot log, an update of the survey): at write " &
+    "each is asked first and not done until allowed, and below write the level sentence " &
+    "refuses it. The " & $card(PreferenceRefusal) & " that change the user's preferences or the " &
+    "windows' arrangement stay refused at every level. What the project already keeps " &
+    "follows the level. Every other kind is offered."
 
 func classSentence(level: AgentLevel; need: Need): string =
   ## One class of the `agent` part: how many kinds, and whether `level` allows them.
   let n = offeredCount(need)
   let kinds = $n & (if n == 1: " kind" else: " kinds")
   if need == nWrite:
-    $classCount(need) & " kinds write a file: refused at every level, the asking step is " &
-      "not built yet."
+    $classCount(need) & " kinds write a file: at write each is asked first and not done " &
+      "until allowed; below write the level sentence refuses it."
   elif ord(need) <= ord(level): kinds & ": allowed."
   else: kinds & ": need " & needWord(need) & "; this run is at " & agentLevelWord(level) & "."
 
@@ -131,8 +133,8 @@ proc agentJson*(state: AppState): JsonNode =
   ## The `agent` part of `state`: the level this run is at, the saved level when it
   ## differs (the run was started with `--mcp-level`), a sentence for each class, and how
   ## many kinds are offered now, need a higher level (by the level) or are refused at every
-  ## level. All counts come from `NeedOf` and the two refused sets. `asks` is always empty
-  ## until the program asks the user before an agent's write.
+  ## level. All counts come from `NeedOf` and the two refused sets. `asks` lists each
+  ## write waiting for an answer.
   let level = state.agentLevel
   var classes = newJObject()
   var offered = 0
@@ -142,8 +144,12 @@ proc agentJson*(state: AppState): JsonNode =
     if need != nWrite:
       if ord(need) <= ord(level): offered += offeredCount(need)
       else: higher[needWord(need)] = %offeredCount(need)
+  var asks = newJArray()
+  for a in state.openAsks:
+    asks.add %*{"id": a.id, "kind": a.kind, "folder": a.folder, "estimate": a.estimate,
+      "words": a.words}
   result = %*{"level": agentLevelWord(level), "classes": classes, "offeredNow": offered,
-    "needHigherLevel": higher, "refusedAtEveryLevel": refusedCount(), "asks": []}
+    "needHigherLevel": higher, "refusedAtEveryLevel": refusedCount(), "asks": asks}
   if state.settings.agent.level != level:
     result["savedLevel"] = %agentLevelWord(state.settings.agent.level)
 
@@ -423,10 +429,10 @@ proc runCommand*(state: var AppState; fe: Frontend; arguments: string;
   ## the state, and applies it as a window's command is (a view through the
   ## frontend, which owns the plot's view, when it has one). The door admits by
   ## the live level (`core/agentlevel`): a command above it is refused, naming
-  ## the kind, the level it needs and this run's level. A write is refused at
-  ## every level, because the step that asks before a write is not built.
-  ## `applied` is set when it was. The answer says what the program logged
-  ## meanwhile.
+  ## the kind, the level it needs and this run's level. A write at write is
+  ## asked and not applied until allowed; below write the level sentence
+  ## refuses it. `applied` is set when it was. The answer says what the program
+  ## logged meanwhile.
   var n: JsonNode
   var why = args(arguments, n)
   if why.len > 0: return refused([why])
@@ -472,23 +478,36 @@ proc runCommand*(state: var AppState; fe: Frontend; arguments: string;
   why = doorWords(kind, state.agentLevel, need)
   if why.len > 0: return refused([why])
   c.origin = coAgent # what it changes is for the session only: core decides (`keeps`)
+  var passed = false
+  if need == nWrite:
+    let door = state.considerWrite(c)
+    case door.door
+    of wdRefuse: return refused([door.why])
+    of wdAsked:
+      return textResult($(%*{"status": "asked", "ask": door.id, "words": door.words}))
+    of wdApply:
+      inc state.askPass
+      passed = true
   let before = state.log.nextSerial
-  if kind == ckView and fe.showView != nil and fe.showView(c.panel, c.view):
-    discard # the frontend moves its plot next frame and reports the view (ckView)
-  elif kind == ckMapView and fe.showMapView != nil and fe.showMapView(c.mapView):
-    discard # likewise the map
-  else:
-    state.apply c
-  applied = true
-  var said = newJArray()
-  var ignored = false
-  for e in state.log.since(before):
-    said.add %*{"severity": $e.severity, "source": e.source, "text": e.text}
-    if e.source == "commands" and e.severity >= sevWarning: ignored = true
-  var done = %*{"command": $kind, "ignored": ignored, "messages": said}
-  if kind == ckCorrelate: done["sentence"] = %correlateSentence(state)
-  if state.takeNotKept: done["kept"] = %false
-  textResult($done, isError = ignored)
+  try:
+    if kind == ckView and fe.showView != nil and fe.showView(c.panel, c.view):
+      discard # the frontend moves its plot next frame and reports the view (ckView)
+    elif kind == ckMapView and fe.showMapView != nil and fe.showMapView(c.mapView):
+      discard # likewise the map
+    else:
+      state.apply c
+    applied = true
+    var said = newJArray()
+    var ignored = false
+    for e in state.log.since(before):
+      said.add %*{"severity": $e.severity, "source": e.source, "text": e.text}
+      if e.source == "commands" and e.severity >= sevWarning: ignored = true
+    var done = %*{"command": $kind, "ignored": ignored, "messages": said}
+    if kind == ckCorrelate: done["sentence"] = %correlateSentence(state)
+    if state.takeNotKept: done["kept"] = %false
+    result = textResult($done, isError = ignored)
+  finally:
+    if passed: dec state.askPass
 
 # --------------------------------------------------------------- state --
 
@@ -1668,8 +1687,10 @@ proc pictureAnswer*(p: Picture; encode: PngEncoder): string =
 
 proc busy*(state: AppState; fe: Frontend): seq[string] =
   ## What `wait` still waits for: the jobs running or waiting, the listing,
-  ## the Headers window's reader, and each panel whose picture is not
-  ## complete; none when everything is done.
+  ## the Headers window's reader, each panel whose picture is not complete,
+  ## and each write waiting for an answer; none when everything is done.
+  for a in state.openAsks:
+    result.add "ask " & a.id & ": " & a.words
   for j in state.jobs.active:
     result.add "job \"" & j.spec.title & "\" (" & $j.state & ")"
   if state.fileList.scanning: result.add "the folder's listing"

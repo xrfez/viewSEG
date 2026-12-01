@@ -574,6 +574,7 @@ proc kindOf*(n: JsonNode; kind: var CommandKind): string =
     if cmpIgnoreCase($v, k.str) == 0:
       kind = v
       if v in WritesAFile:
+        if NeedOf[v] == nWrite: return ""
         return writeRefused(v)
       if v in Preferences:
         return "\"" & $v & "\" changes the user's preferences or the windows' " &

@@ -249,8 +249,8 @@ proc main*() =
       %*["other", "hydrophone", "vertical", "inline", "crossline"]
     var k: CommandKind
     doAssert kindOf(parseJson("""{"kind":"Show File"}"""), k) == "" and k == ckShowFile
-    doAssert "writes a file" in kindOf(parseJson("""{"kind":"export messages"}"""), k),
-      "export messages was not refused"
+    doAssert kindOf(parseJson("""{"kind":"export messages"}"""), k) == "",
+      "export messages was refused before the door"
     doAssert "preferences" in kindOf(parseJson("""{"kind":"settings"}"""), k)
     doAssert "no command" in kindOf(parseJson("""{"kind":"rm -rf"}"""), k)
     doAssert kindOf(parseJson("[]"), k).len > 0 and kindOf(parseJson("{}"), k).len > 0
