@@ -692,8 +692,10 @@ type
       useSurvey*: bool
         ## ckNewProject: the survey files on the map now are imported into it
       bringMemory*: bool
-        ## ckNewProject: accepted, and nothing to do for now: what is remembered about every
-        ## file is in the program's own records database, whether a project is open or not
+        ## ckNewProject: accepted, and brings nothing, true or false. A project's records start
+        ## empty. Records made with the project open in an earlier version are in the program's
+        ## own database and are not shown in the project (they are shown with no project open).
+        ## Edits made with no project are not brought into a new project.
       takePresets*: bool
         ## ckNewProject: the display presets are copied into it
     of ckProjectFolder:
@@ -10666,7 +10668,9 @@ proc takeOpened(state: var AppState; m: sink Msg) =
     state.forgetFileMemory()
   elif state.layoutSaved != state.layoutRev: state.saveArrangement()
   if news.created and wasIn: discard
-  elif news.created: state.storeEdits()
+  elif news.created:
+    # handed to the user's database, then forgotten: not shown, and not copied in
+    state.forgetFileMemory()
   let carried = if not wasIn and news.created: p.doc.stationMoves else: StationMoves()
   let carriedRules = if not wasIn and news.created: p.doc.traceRules else: TraceRules()
   let carriedSensors = if not wasIn and news.created: p.doc.sensors else: SensorTable()

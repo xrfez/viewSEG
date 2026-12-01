@@ -11,10 +11,12 @@ imported for the session, and the windows, presets and filters are the user's ow
 remembered about each file (its kills, reversals and the like, keyed by the file's content)
 lives in a records database under the configuration folder, never in the project folder.
 With no project, that is `<config>/records/records.vsdb`. A writable project with an id
-uses its own, `<config>/records/projects/<id>-<folder hash>/records.vsdb`, created empty
-when it is not there. A project with no id, and one open read-only, keep the user's
-database. Opening, closing, quitting and jobs do not write or read a records file in the
-project folder.
+uses its own, `<config>/records/projects/<id>-<folder hash>/records.vsdb`. A project's
+records start empty. Records made with the project open in an earlier version are in the
+program's own database and are not shown in the project; they are shown with no project
+open. Edits made with no project are not brought into a new project. A project with no id,
+and one open read-only, keep the user's database. Opening, closing, quitting and jobs do
+not write or read a records file in the project folder.
 
 The choices made with the user are listed under [Decisions](#decisions) at the end.
 
@@ -514,9 +516,10 @@ each opened file queued to be matched (`followProject`).
   units; sources, receivers, relations (X records) and receiverRelations (O records), `survey.bin`'s size; `restoreMs`, `updateOffered`),
   and whether it holds its own presets and filters.
 - **Commands:** `new project` (`projectPath`: the folder to make; `projectName`,
-  `dataFolders`, `useSurvey`, `bringMemory` (accepted; it brings nothing: a writable project's
-  records are its own database under the configuration folder, and nothing is copied into the
-  project folder),
+  `dataFolders`, `useSurvey`, `bringMemory` (accepted, and brings nothing, true or false: a
+  project's records start empty; records made with the project open in an earlier version are
+  in the program's own database and are not shown in the project, they are shown with no
+  project open; edits made with no project are not brought into a new project),
   `takePresets`), `open project` (`projectPath`:
   the folder or its project.nif), `close project`. `wait` covers the project's jobs.
 - **The project's coordinate system** (`project crs`, a code such as `EPSG:2278`, or "" to take

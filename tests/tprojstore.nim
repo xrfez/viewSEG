@@ -8,7 +8,12 @@
 ## - a failed open switches nothing;
 ## - a quit during a switch loses nothing already handed to the old database;
 ## - a project with no id, and one open read-only, keep the user's database.
+## - a kill made with no project is not copied into a new project: the plot shows none, the
+##   project's database has no row, a reopen still has none, and closing the project shows
+##   the kill again from the user's database. `bringMemory` brings nothing, true or false.
 ##
+## Seen to fail: with `storeEdits` leaving the kill in memory, `becomeNew` called `makeContent`
+## and the plot showed the kill ("the plot shows a kill made with no project").
 ## Seen to fail: with the switch forced off (`recordsWanted` always the user's), "db ==
 ## projectDb": the open database stayed `<config>/records/records.vsdb`.
 
@@ -180,6 +185,45 @@ proc main*() =
       doAssert editsAt(config, a).lists[teKilled] == @[4], dumpRows(config)
       doAssert noVsdb(bare)
       again.shutdown()
+
+    block notCarried:
+      # a kill made with no project stays in the user's database; a new project shows none
+      for bring in [false, true]:
+        let tag = if bring: "bring" else: "plain"
+        let shot = field / (tag & ".sgy")
+        # its own size, so it is not the content an earlier block already remembered
+        copyFile(fx.manyTracesSegy(Traces + (if bring: 2 else: 1), 40), shot)
+        setLastModificationTime(shot, t0)
+        let made = fx.dir / ("Made-" & tag)
+        var st = start(config)
+        st.showFile(shot)
+        st.kill 3
+        doAssert st.written
+        doAssert st.editsOf(0).has(teKilled, 3)
+        st.apply Command(kind: ckNewProject, projectPath: made, dataFolders: @[field],
+          bringMemory: bring)
+        doAssert st.settle(st.inProject and st.projectOpening.len == 0 and st.recordsReady and
+          st.sessions.len == 1 and st.decided(shot) and not st.remembering(shot).looking),
+          "the new project did not keep the file open"
+        doAssert not st.editsOf(0).has(teKilled, 3),
+          "the plot shows a kill made with no project (bringMemory " & $bring & ")"
+        let db = projectDb(config, made)
+        doAssert st.written
+        doAssert countsOf(db).contents == 0, "the project's database has a row: " & dumpOf(db)
+        doAssert editsAt(config, shot).lists[teKilled] == @[3],
+          "the kill left the user's database: " & dumpRows(config)
+        st.apply Command(kind: ckCloseProject)
+        doAssert st.settle(not st.inProject and st.recordsReady)
+        st.openProject(made)
+        st.showFile(shot)
+        doAssert not st.editsOf(0).has(teKilled, 3), "the kill came back on reopen"
+        doAssert countsOf(db).contents == 0, dumpOf(db)
+        st.apply Command(kind: ckCloseProject)
+        doAssert st.settle(not st.inProject and st.recordsReady)
+        st.showFile(shot)
+        doAssert st.editsOf(0).has(teKilled, 3), "the kill is not back from the user's database"
+        doAssert noVsdb(made)
+        st.shutdown()
 
   echo "tprojstore: done"
 

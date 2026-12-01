@@ -1025,7 +1025,10 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   `<config>/records/projects/<id>-<folder hash>/records.vsdb`, created empty when it is not
   there. A project with no id, and one open read-only, keep the user's database. Nothing is
   written to or read from the project folder when a project opens or closes, when the program
-  quits, or after a job. A records database made by an earlier development build must be
+  quits, or after a job. A project's records start empty. Records made with the project open
+  in an earlier version are in the program's own database and are not shown in the project;
+  they are shown with no project open. Edits made with no project are not brought into a new
+  project. A records database made by an earlier development build must be
   deleted: its schema changed before any was shipped, and none is migrated. A content is a
   row (`content`: its size, the XXH64
   hash of its first and last 64 KiB, `quickIdentity`, and of every byte, `fullHash`, once
