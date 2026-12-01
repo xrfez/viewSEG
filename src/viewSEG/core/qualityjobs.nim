@@ -293,7 +293,7 @@ func cutShortWhy(f: SeismicFile): string =
 proc judgeRecord(f: ptr SeismicFile; path: string; traces: Slice[int];
     amps: var seq[TraceAmplitude]; unread: openArray[int]; killed: HashSet[int];
     noise: NoiseSettings; outside: openArray[bool]; noisyJudged, weakJudged: var HashSet[int];
-    workers: ptr ProcessPool; tick: BreakProgress): bool =
+    workers: ptr ProcessPool; tick: BreakProgress; amplitude: AmplitudeParams): bool =
   ## The map's noisy and weak test on the record `traces`, whose statistics are `amps`
   ## (`unread`: rows left out). Sets the flags in `amps`, and puts in `noisyJudged` the
   ## traces the test judged for noisy (not those in the exclusion area, ungrouped, of an
@@ -311,7 +311,7 @@ proc judgeRecord(f: ptr SeismicFile; path: string; traces: Slice[int];
     {.cast(gcsafe).}:
       br = breaksOfRecord(f, path, traces, off, tick, shared = workers)
       result = true
-      let summary = noiseOfRecord(f[], traces, amps, unread, outside, br, noise)
+      let summary = noiseOfRecord(f[], traces, amps, unread, outside, br, noise, amplitude)
       for i in 0 ..< traces.len:
         if summary.state[i] == nsJudged: noisyJudged.incl traces.a + i
         if summary.state[i] in {nsJudged, nsInArea}: weakJudged.incl traces.a + i
@@ -327,7 +327,7 @@ proc measure(f: ptr SeismicFile; path: string; sides: set[StationSide]; killed: 
     unread: var seq[tuple[path, why: string]]; gathers: seq[Gather];
     noise: NoiseSettings; it: ItemContext; workers: ptr ProcessPool;
     relation: ptr SurveyGeometry; domain: RelationDomain; traceMatch: TraceMatch;
-    templates: bool) =
+    templates: bool; amplitude: AmplitudeParams) =
   ## Measures the file into `b`. With a `relation` (the relation records of `domain`) and
   ## `noise.templateOnly`, only the traces the record's template lists are measured: the
   ## others are counted as left out (`leaveOut`), as the map's check marks them, and apart
@@ -399,7 +399,7 @@ proc measure(f: ptr SeismicFile; path: string; sides: set[StationSide]; killed: 
             msOfUs(f[].index.keys[run.a].intervalUs), 0, runFailed)
           let piece = read.sub(rows)
           runAmps.setLen piece.len
-          traceAmplitudeInto(piece, meta, AmplitudeParams(), runAmps, ws)
+          traceAmplitudeInto(piece, meta, amplitude, runAmps, ws)
           let at = run.a - part.a
           for row, a in runAmps: amps[at + row] = a
       for t in unreadFailed(log, span, path, unread): missed.incl t
@@ -444,7 +444,7 @@ proc measure(f: ptr SeismicFile; path: string; sides: set[StationSide]; killed: 
         it.fileProgress((last + 1 + g.a + g.len * done div max(total, 1)) div 2, n)
         true
       if judgeRecord(f, path, g, rec, skip, killed, noise, outside, noisyAt, weakAt, workers,
-          tick):
+          tick, amplitude):
         for i in 0 ..< rec.len: held[g.a - heldFrom + i] = rec[i]
       note(g.b)
       it.fileProgress((last + 1 + noted) div 2, n)
@@ -471,6 +471,7 @@ type
     files: seq[QualityFile]
     cacheDir: string
     noise: NoiseSettings
+    amplitude: AmplitudeParams
     shotTemplate, receiverTemplate: ptr SurveyGeometry
       ## the relation records the shot gathers' X records and the receiver gathers' O records
       ## are read from (nil for none); the job keeps them alive and unchanged
@@ -600,7 +601,7 @@ proc qualityItem(it: ItemContext; a: ptr QualityItems; i: int): QualityOne
             for t in a.rules.ruleTraces(s.filePtr[], 0 ..< s.file.len, rkKilled): killed.incl t
           measure(s.filePtr, path, {side}, killed, part, partUnread, s.gathers,
             a.noise, it, addr workers, relation, (if shot: rdSource else: rdReceiver),
-            a.traceMatch, a.templates)
+            a.traceMatch, a.templates, a.amplitude)
           result.measured = true
           result.build = part[side]
           result.unread = partUnread
@@ -693,7 +694,8 @@ func addrOf[T](r: ref T): ptr T {.inline.} =
 proc scanInto(ctx: JobContext; paths: seq[string]; edits: Table[string, FileEdits];
     into: ptr QualitySinkObj; cacheDir: string; noise: NoiseSettings;
     forced: Table[string, RecordingKind]; untold: UntoldKind; folderRun: bool;
-    relations, receivers: ptr SurveyGeometry; traceMatch: TraceMatch; join: QualityJoin) =
+    relations, receivers: ptr SurveyGeometry; traceMatch: TraceMatch; join: QualityJoin;
+    amplitude: AmplitudeParams) =
   ## The scan of `scanQuality`, on the job's thread, filling `into` (nil: nothing).
   ctx.checkCancelled()
   var st = ScanState(builds: [initQualityBuild(), initQualityBuild()])
@@ -710,8 +712,8 @@ proc scanInto(ctx: JobContext; paths: seq[string]; edits: Table[string, FileEdit
       if relations[].relationCount(rdReceiver) > 0: oRecords = relations
       elif relations[].relationCount(rdSource) > 0: deriveFrom = relations
     # the files, each path once (compared normalised)
-    var args = QualityItems(cacheDir: cacheDir, noise: noise, untold: untold,
-      folderRun: folderRun, traceMatch: traceMatch,
+    var args = QualityItems(cacheDir: cacheDir, noise: noise, amplitude: amplitude,
+      untold: untold, folderRun: folderRun, traceMatch: traceMatch,
       shotTemplate: relations, receiverTemplate: oRecords, deriveFrom: deriveFrom,
       derived: addr derived,
       templates: noise.templateOnly and (relations != nil or oRecords != nil),
@@ -733,8 +735,8 @@ proc scanInto(ctx: JobContext; paths: seq[string]; edits: Table[string, FileEdit
       else:
         st.takenAs = one
         st.taken = st.deferred.len
-        var again = QualityItems(cacheDir: cacheDir, noise: noise, untold: untold,
-          folderRun: folderRun, round: 1, takenAs: one, traceMatch: traceMatch,
+        var again = QualityItems(cacheDir: cacheDir, noise: noise, amplitude: amplitude,
+          untold: untold, folderRun: folderRun, round: 1, takenAs: one, traceMatch: traceMatch,
           shotTemplate: args.shotTemplate, receiverTemplate: args.receiverTemplate,
           deriveFrom: args.deriveFrom, derived: args.derived, templates: args.templates,
           join: args.join, survey: args.survey, rules: args.rules)
@@ -764,7 +766,8 @@ proc scanQuality*(paths: seq[string]; edits: Table[string, FileEdits]; sink: Qua
     cacheDir = ""; noise = NoiseSettings();
     forced = initTable[string, RecordingKind](); untold = ukNotChecked;
     folderRun = false; relations: ptr SurveyGeometry = nil;
-    receivers: ptr SurveyGeometry = nil; traceMatch = tmAuto; join = QualityJoin()): JobWork =
+    receivers: ptr SurveyGeometry = nil; traceMatch = tmAuto; join = QualityJoin();
+    amplitude = AmplitudeParams()): JobWork =
   ## The work of a job that scans `paths` and fills `sink` (`qualitySpec`
   ## is the spec to submit it with). Worker-only. `edits` is keyed by the
   ## path strings in `paths`. A cancel raises `JobCancelledError` and leaves
@@ -799,7 +802,7 @@ proc scanQuality*(paths: seq[string]; edits: Table[string, FileEdits]; sink: Qua
   let into = sink.addrOf
   result = proc (ctx: JobContext) {.gcsafe.} =
     scanInto(ctx, paths, edits, into, cacheDir, noise, forced, untold, folderRun, relations,
-      receivers, traceMatch, join)
+      receivers, traceMatch, join, amplitude)
 
 proc editsFor(paths: openArray[string]; snap: EditsSnapshot): Table[string, FileEdits] =
   ## `snap` keyed by each listed path, so a killed trace is found under the
@@ -821,17 +824,18 @@ proc editsFor(paths: openArray[string]; snap: EditsSnapshot): Table[string, File
 proc fileScan*(path, cacheDir: string; snap: EditsSnapshot; sink: QualitySink;
     noise: NoiseSettings; forced = initTable[string, RecordingKind](); untold = ukNotChecked;
     relations: ptr SurveyGeometry = nil; receivers: ptr SurveyGeometry = nil;
-    traceMatch = tmAuto; join = QualityJoin()): JobWork =
+    traceMatch = tmAuto; join = QualityJoin(); amplitude = AmplitudeParams()): JobWork =
   ## The work of a job that scans the one file `path`, with the edits `snap` holds for it.
   ## `sink`, `relations`, `receivers` and `join` as `scanQuality` reads them.
   scanQuality(@[path], editsFor([path], snap), sink, cacheDir, noise, forced, untold,
-    relations = relations, receivers = receivers, traceMatch = traceMatch, join = join)
+    relations = relations, receivers = receivers, traceMatch = traceMatch, join = join,
+    amplitude = amplitude)
 
 proc folderScan*(folder: string; subfolders: bool; cacheDir: string; snap: EditsSnapshot;
     sink: QualitySink; note: QualityNote; noise: NoiseSettings;
     forced = initTable[string, RecordingKind](); untold = ukNotChecked;
     relations: ptr SurveyGeometry = nil; receivers: ptr SurveyGeometry = nil;
-    traceMatch = tmAuto; join = QualityJoin()): JobWork =
+    traceMatch = tmAuto; join = QualityJoin(); amplitude = AmplitudeParams()): JobWork =
   ## The work of a job that lists the seismic files of `folder`, its subfolders only
   ## when `subfolders`, and scans them as `scanQuality` does (`sink`, `relations`, `receivers`
   ## and `join` reached in place as it reaches them). `note.capped` says the list
@@ -852,7 +856,7 @@ proc folderScan*(folder: string; subfolders: bool; cacheDir: string; snap: Edits
     if noted != nil: noted.capped = capped
     ctx.checkCancelled()
     scanInto(ctx, paths, editsFor(paths, snap), into, cacheDir, noise, forced, untold, true,
-      relations, receivers, traceMatch, join)
+      relations, receivers, traceMatch, join, amplitude)
 
 proc qualityJoinKey*(st: AppState): string =
   ## Names what `qualityJoin` gives, cheaply enough for every frame: the survey files loaded
@@ -893,11 +897,10 @@ proc relationsKey(st: AppState; domain: RelationDomain): string =
 
 proc qualityInputsKey*(st: AppState): string =
   ## Names everything a scan's figures depend on apart from its files and their edits, cheaply
-  ## enough for every frame: the noise settings (the exclusion area and Only inside the
-  ## template), how traces find their channels, the relation records of each side
-  ## (`relationsKey`), the survey joined (`qualityJoinKey`) and the project's rules that kill.
-  ## An answer whose key is not the
-  ## one now is stale.
-  $st.settings.noise & "|" & $st.settings.join.traceMatch & "|x " &
-    st.relationsKey(rdSource) & "|o " & st.relationsKey(rdReceiver) & "|" & st.qualityJoinKey &
-    killRulesId(st.traceRules) # (a rule that kills leaves traces out)
+  ## enough for every frame: the noise exclusion and amplitude limits in effect (the project's
+  ## when a part was set, else today's), how traces find their channels, the relation records
+  ## of each side (`relationsKey`), the survey joined (`qualityJoinKey`) and the project's
+  ## rules that kill. An answer whose key is not the one now is stale.
+  $st.noiseInEffect & "|" & $st.amplitudeInEffect & "|" & $st.settings.join.traceMatch &
+    "|x " & st.relationsKey(rdSource) & "|o " & st.relationsKey(rdReceiver) & "|" &
+    st.qualityJoinKey & killRulesId(st.traceRules) # (a rule that kills leaves traces out)

@@ -129,9 +129,14 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   label only). The profile is kept as the window's settings change. A document without it has
   no profile, so a project made earlier opens unchanged. A field inside it that this
   version does not know is kept and written back. The job's vibrator weights
-  (`vibWeights`) are stored once, in kilograms: the hold-down, the baseplate mass and
-  the reaction mass. A weight not set is left out; a document without the tree has
-  none. They are the job's, not a file header's.
+   (`vibWeights`) are stored once, in kilograms: the hold-down, the baseplate mass and
+   the reaction mass. A weight not set is left out; a document without the tree has
+   none. They are the job's, not a file header's. The job's QC limits (`qcLimits`) are
+   stored once: the amplitude limits, the noise exclusion and the header-position
+   tolerance. A part not set is left out, and a reader then uses today's value (the
+   library's amplitude limits, or the settings' noise exclusion and position tolerance).
+   A document without the tree has none, so a project made earlier opens unchanged.
+   Storing them does not redo counts already stored.
 - The project document also holds which vendor map decodes the project's files (`vendorMap`:
   a map's name, empty for none; absent for Automatic): Project > Vendor map
   (docs/user/vendor-maps.md). A document without it reads as Automatic, so projects made earlier
@@ -171,8 +176,14 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
  (displayPresets (preset "Section" (mode density) ...))
  (outputPatterns (pattern "Line" (separator "_") (part "srcLine" (pad 5))
   (part "text" (text "abc"))))
- (outputPattern "Line"))
-```
+  (outputPattern "Line")
+  (qcLimits
+   (amplitude (clipRun 64) (clipTolerance 0.01) (spikeFactor 8.0)
+    (spikeHalfWindowMs 8.0) (dcRatio 0.1) (outlierZ 6.0))
+   (noise (area auto) (timeMs 200.0) (radius 0.02) (steps 0) (allLines false)
+    (templateOnly false))
+   (positionTolerance 0.0)))
+ ```
 
   `crs` is the project's coordinate reference system: its code, a snapshot of its definition
   (`wkt`, on one line), and for people its `name`, `unit` and the EPSG dataset version (`epsg`)

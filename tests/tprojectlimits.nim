@@ -15,18 +15,25 @@
 ## - the caps: a move or a rule past them is refused, a replacement still fits, and a document
 ##   that holds more than the caps is still read whole.
 ##
+## The job's QC limits (`qcLimits`): a stored spike factor changes a quality finding; noise
+## and position tolerance override today's settings without writing them; a document without
+## the node is unchanged by open and close; a read-only project refuses a store; a bad spike
+## factor is refused; a stored value survives close and reopen.
+##
 ## Seen to fail: with `exceeded` ignoring the nodes, "the nodes"; with a string not counted by
 ## the writer, "the counts"; with `breaksDocument` always false, "the click refuses"; with
 ## the writer's byte count one short, "the bytes"; with `MaxFilterRules`, `MaxStationMoves` or
 ## `MaxTraceRules` not enforced, "a filter rule past the cap is refused", "a move past the cap
 ## is refused" and "a rule past the cap is refused".
 
-import std/[monotimes, options, sequtils, strutils, times]
+import std/[monotimes, options, os, sequtils, strutils, tables, times]
 import parseSEG
-import viewSEG/core/[displaypresets, edits, join, nif, outputbinary, outputnames,
-  outputtext, panels, processing, project, projectnif, sensors, shotlog, stationindex,
+import processSEG/qc/amplitude
+import viewSEG/core/[displaypresets, edits, jobs, join, nif, outputbinary, outputnames,
+  outputtext, panels, processing, project, projectnif, qualityjobs, qualityreport,
+  recordingkind, reportside, sensors, shotlog, stationindex,
   state, stationmoves, tracerules, underlays]
-import utils/fixtures
+import utils/[faultyfs, fixtures, waiting]
 
 proc nodeCount(text: string): int =
   nifProblem(text, "x", high(int)).nodes
@@ -557,6 +564,136 @@ proc main*() =
       cand.traceRules = rules
       doAssert (saved == 1) == (projectDocumentProblem(projectDocument(cand)).len == 0)
       st.shutdown()
+
+  block qcLimits:
+    template settle(st: var AppState; cond: untyped): bool =
+      waitUntil((discard st.drainInbox(); st.persist(); cond) and
+        (discard st.drainInbox(); st.persist(); cond))
+    proc said(st: AppState; part: string): bool =
+      for e in st.log:
+        if part in e.text: return true
+    proc start(config: string): AppState =
+      result = initAppState()
+      result.rememberFilesIn(config)
+    proc spikeFile(path: string) =
+      var w = openSeismicWriter(path, SegyOutputOptions())
+      var k = initTraceKeys()
+      k.record = 1
+      k.channel = 1
+      k.srcLine = 1
+      k.srcPoint = 1
+      k.srcIndex = 1
+      k.rcvLine = 2
+      k.rcvPoint = 1
+      k.rcvIndex = 1
+      k.intervalUs = 2000
+      k.component = 1
+      k.status = tsLive
+      var samples = newSeq[float32](41)
+      for i in 0 ..< samples.len: samples[i] = if i mod 2 == 0: 1 else: -1
+      samples[20] = 30
+      w.writeTrace(k, samples)
+      doAssert w.close().len == 0, path
+    proc spikyOf(path: string; amp: AmplitudeParams): int =
+      let jobs = initJobs()
+      let sink = QualitySink()
+      var forced = initTable[string, RecordingKind]()
+      forced[forcedPath(path)] = rkShotGather
+      let id = jobs.submit(qualitySpec(@[path]), fileScan(path, "", EditsSnapshot(), sink,
+        NoiseSettings(), forced, amplitude = amp))
+      doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
+      let info = jobs.info(id).get
+      doAssert info.state == jsDone, info.error
+      doAssert sink.result.ok, sink.result.reason
+      sink.result.receivers.totals.counts[qfSpiky]
+    withFixtures fx:
+      let config = fx.dir / "config"
+      let spike = fx.dir / "spike.sgy"
+      spikeFile(spike)
+      let library = AmplitudeParams()
+      doAssert spikyOf(spike, library) == 1, "factor 10 misses the spike"
+      var loose = library
+      loose.spikeFactor = 100
+      doAssert spikyOf(spike, loose) == 0, "factor 100 flags the spike"
+      let job = fx.dir / "Limits"
+      var st = start(config)
+      st.apply Command(kind: ckQcLimits, qcSetAmplitude: true, qcAmplitude: loose)
+      doAssert said(st, "No project is open: the QC limits were not stored.")
+      st.apply Command(kind: ckNewProject, projectPath: job)
+      doAssert st.settle(st.inProject and st.projectOpening.len == 0 and not st.project.readOnly)
+      let before = st.project.doc.qcLimits
+      for bad in [-1.0, NaN, 0.0]:
+        var amp = library
+        amp.spikeFactor = bad
+        st.apply Command(kind: ckQcLimits, qcSetAmplitude: true, qcAmplitude: amp)
+        doAssert st.project.doc.qcLimits == before
+      doAssert said(st, "spike factor must be above 0 and at most 1000000000, not -1.0")
+      doAssert said(st, "spike factor must be above 0 and at most 1000000000, not a number")
+      doAssert said(st, "spike factor must be above 0 and at most 1000000000, not 0.0")
+      var globals = st.settings
+      globals.noise.edgeMs = 40
+      globals.map.positionTolerance = 2
+      st.apply Command(kind: ckSettings, settings: globals)
+      let key0 = st.qualityInputsKey
+      var noise = NoiseSettings()
+      noise.edgeMs = 250
+      st.apply Command(kind: ckQcLimits, qcSetNoise: true, qcNoise: noise,
+        qcSetTolerance: true, qcPositionTolerance: 12.5, qcSetAmplitude: true,
+        qcAmplitude: loose)
+      doAssert st.settings.noise.edgeMs == 40
+      doAssert st.settings.map.positionTolerance == 2
+      doAssert st.noiseInEffect.edgeMs == 250
+      doAssert st.positionToleranceSetting == 12.5
+      doAssert st.amplitudeInEffect.spikeFactor == 100
+      doAssert st.qualityInputsKey != key0
+      doAssert spikyOf(spike, st.amplitudeInEffect) == 0
+      var tight = library
+      tight.spikeFactor = 10
+      st.apply Command(kind: ckQcLimits, qcSetAmplitude: true, qcAmplitude: tight)
+      doAssert spikyOf(spike, st.amplitudeInEffect) == 1
+      st.flushFiles()
+      st.apply Command(kind: ckCloseProject)
+      doAssert st.settle(not st.inProject and st.jobs.active.len == 0)
+      st.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert st.settle(st.inProject and not st.project.readOnly)
+      doAssert st.project.doc.qcLimits.hasAmplitude and
+        st.project.doc.qcLimits.amplitude.spikeFactor == 10
+      doAssert st.project.doc.qcLimits.hasNoise and st.project.doc.qcLimits.noise.edgeMs == 250
+      doAssert st.project.doc.qcLimits.hasPositionTolerance and
+        st.project.doc.qcLimits.positionTolerance == 12.5
+      st.apply Command(kind: ckCloseProject)
+      doAssert st.settle(not st.inProject and st.jobs.active.len == 0)
+      st.shutdown()
+      let plain = fx.dir / "Plain"
+      var bare = start(config)
+      bare.apply Command(kind: ckNewProject, projectPath: plain)
+      doAssert bare.settle(bare.inProject and bare.projectOpening.len == 0)
+      bare.flushFiles()
+      bare.apply Command(kind: ckCloseProject)
+      doAssert bare.settle(not bare.inProject and bare.jobs.active.len == 0)
+      bare.flushFiles()
+      let text = readFile(plain / ProjectFileName)
+      doAssert "(qcLimits" notin text
+      bare.apply Command(kind: ckOpenProject, projectPath: plain)
+      doAssert bare.settle(bare.inProject and not bare.project.readOnly)
+      bare.apply Command(kind: ckCloseProject)
+      doAssert bare.settle(not bare.inProject and bare.jobs.active.len == 0)
+      bare.flushFiles()
+      doAssert readFile(plain / ProjectFileName) == text
+      bare.shutdown()
+      install()
+      fault(plain / LockName, fkFail, {foOpen})
+      var locked = start(config)
+      locked.apply Command(kind: ckOpenProject, projectPath: plain)
+      doAssert locked.settle(locked.inProject and locked.project.readOnly)
+      let frozen = readFile(plain / ProjectFileName)
+      locked.apply Command(kind: ckQcLimits, qcSetTolerance: true, qcPositionTolerance: 1)
+      doAssert said(locked, "The project is read-only: the QC limits were not stored.")
+      doAssert not locked.project.doc.qcLimits.hasPositionTolerance
+      locked.flushFiles()
+      doAssert readFile(plain / ProjectFileName) == frozen
+      fault(plain / LockName, fkNone)
+      locked.shutdown()
 
   echo "tprojectlimits: done"
 

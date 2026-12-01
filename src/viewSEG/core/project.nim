@@ -24,7 +24,7 @@ import std/[options, os, strutils, times]
 import parseSEG
 import breakmodel, crsdef, displaypresets, edits, filesystem, join, nif, outputbinary, outputnames,
     outputtext, processing, shotlayout, shotlog,
-  sensors, stationmoves, tracerules, underlays, vendormaps, vibprofile, windowbook
+  qclimits, sensors, stationmoves, tracerules, underlays, vendormaps, vibprofile, windowbook
 
 const
   ProjectFileName* = "project.nif"       ## the project document, in the project folder
@@ -218,6 +218,9 @@ type
       ## `vibProfile` was stored; an older project, or one with none, is false
     vibJobWeights*: VibJobWeights
       ## the job's hold-down, baseplate and reaction mass, in kilograms (`jobWeights`)
+    qcLimits*: JobLimits
+      ## the job's QC limits, when a part was set (`hasAmplitude` and the rest): not a
+      ## copy of today's values. A part not set is absent
     stationMoves*: StationMoves
       ## receiver stations moved during a deployment: a new position from a time
       ## on, not written into the seismic file or the survey file

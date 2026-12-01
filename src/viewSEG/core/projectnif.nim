@@ -152,13 +152,23 @@
 ## converted. A row with no usable component, value or unit, a second row of one
 ## component, or one past `MaxSensors` is said and left out. A child this version does
 ## not know is kept and written back. Absent means no sensors.
+##
+## The job's QC limits are `(qcLimits (amplitude (clipRun 3) (clipTolerance 0.0)
+## (spikeFactor 10.0) (spikeHalfWindowMs 20.0) (dcRatio 0.2) (outlierZ 3.5))
+## (noise (area auto) (timeMs 100.0) (radius 500.0) (steps 8) (allLines false)
+## (templateOnly true)) (positionTolerance 5.0))`. A part is written only when it
+## was set. Absent amplitude fields are the library's; an absent noise or
+## position part is today's settings, not a copy. A value out of range is said
+## and left out; the part still counts as set. A child this version does not
+## know is kept and written back. Absent means none, so a project made earlier
+## is written back without the node.
 
 import std/[algorithm, math, options, sequtils, strutils, times, unicode]
 import parseSEG
 import analysis, breakmodel, crsdef, edits, identity, join, nif, outputbinary, outputnames,
     outputtext, processing, project, settings,
-  sensors, settingsnif, shotlog, stationindex, stationmoves, tracerules, underlays, vendormaps,
-  vibprofile
+  qclimits, sensors, settingsnif, shotlog, stationindex, stationmoves, tracerules, underlays,
+  vendormaps, vibprofile
 
 const
   KindNames: array[JoinFileKind, string] = ["sps", "p1", "csv"]
@@ -351,6 +361,33 @@ proc writeSurveyCrs(w: var NifWriter; d: ProjectDoc) =
 
 proc writeLimit(w: var NifWriter; tag: string; x: float64) =
   if finite(x): w.value(tag, x)
+
+proc writeQcLimits(w: var NifWriter; d: JobLimits) =
+  ## The job's QC limits. A part not set is left out; a child this version does
+  ## not know is written back.
+  w.open "qcLimits"
+  if d.hasAmplitude:
+    let a = d.amplitude.keptAmplitude
+    w.open "amplitude"
+    w.value("clipRun", int64(a.clipRun))
+    w.value("clipTolerance", a.clipTolerance)
+    w.value("spikeFactor", a.spikeFactor)
+    w.value("spikeHalfWindowMs", a.spikeHalfWindowMs)
+    w.value("dcRatio", a.dcRatio)
+    w.value("outlierZ", a.outlierZ)
+    w.close
+  if d.hasNoise:
+    w.open "noise"
+    w.choice("area", NoiseChoiceNames[d.noise.choice])
+    w.value("timeMs", d.noise.edgeMs)
+    w.value("radius", d.noise.radius)
+    w.value("steps", int64(d.noise.steps))
+    w.value("allLines", d.noise.allLines)
+    w.value("templateOnly", d.noise.templateOnly)
+    w.close
+  if d.hasPositionTolerance: w.value("positionTolerance", d.positionTolerance)
+  for n in d.later: w.add n
+  w.close
 
 proc writeVibProfile(w: var NifWriter; p: VibQcProfile) =
   ## The job's vibrator QC profile. A limit or a typed value that is not set
@@ -653,6 +690,7 @@ proc writeProject(d: ProjectDoc; moves: StationMoves; rules: TraceRules): NifWri
   for c in d.vibTops: w.value("vibTop", c)
   if d.hasVibProfile: w.writeVibProfile(d.vibProfile)
   if d.vibJobWeights.weightsSet: w.writeVibWeights(d.vibJobWeights)
+  if d.qcLimits.stored: w.writeQcLimits(d.qcLimits)
   if moves.len > 0:
     w.open "stationMoves"
     for m in moves: w.writeMove m
@@ -1982,6 +2020,68 @@ proc settleChoice(r: var Reading; d: var ProjectDoc; choice: NifNode; saw: bool)
   r.problem(choice, "the name pattern \"" & label &
     "\" is not in this project; today's naming is used")
 
+proc readAmplitude(r: var Reading; n: NifNode; d: var JobLimits) =
+  if d.hasAmplitude:
+    r.problem(n, "(amplitude) is given twice; the first counts")
+    return
+  d.hasAmplitude = true
+  d.amplitude = AmplitudeParams()
+  for c in n.kids:
+    if c.kind != nkTree:
+      r.problem(c, "(amplitude) holds trees")
+    else:
+      case c.tag
+      of "clipRun": r.whole(c, ClipRunLo, ClipRunHi, d.amplitude.clipRun)
+      of "clipTolerance": r.number(c, ClipToleranceRange, d.amplitude.clipTolerance)
+      of "spikeFactor": r.number(c, PositiveLimitRange, d.amplitude.spikeFactor)
+      of "spikeHalfWindowMs": r.number(c, PositiveLimitRange, d.amplitude.spikeHalfWindowMs)
+      of "dcRatio": r.number(c, PositiveLimitRange, d.amplitude.dcRatio)
+      of "outlierZ": r.number(c, PositiveLimitRange, d.amplitude.outlierZ)
+      else: d.later.add c
+
+proc readNoiseLimits(r: var Reading; n: NifNode; d: var JobLimits) =
+  if d.hasNoise:
+    r.problem(n, "(noise) is given twice; the first counts")
+    return
+  d.hasNoise = true
+  d.noise = NoiseSettings()
+  for c in n.kids:
+    if c.kind != nkTree:
+      r.problem(c, "(noise) holds trees")
+    else:
+      case c.tag
+      of "area": r.choice(c, NoiseChoiceNames, d.noise.choice)
+      of "timeMs": r.number(c, NoiseTimeRange, d.noise.edgeMs)
+      of "radius": r.number(c, NoiseRadiusRange, d.noise.radius)
+      of "steps": r.whole(c, 0, MaxStations, d.noise.steps)
+      of "allLines": r.flag(c, d.noise.allLines)
+      of "templateOnly": r.flag(c, d.noise.templateOnly)
+      else: d.later.add c
+
+proc readPositionTolerance(r: var Reading; n: NifNode; d: var JobLimits) =
+  if d.hasPositionTolerance:
+    r.problem(n, "(positionTolerance) is given twice; the first counts")
+    return
+  d.hasPositionTolerance = true
+  if n.kids.len == 1 and n.kids[0].kind in {nkFloat, nkInt}:
+    let v = if n.kids[0].kind == nkFloat: n.kids[0].floatVal
+            else: float64(n.kids[0].intVal)
+    if positionOk(v): d.positionTolerance = v
+    else: r.problem(n, "(positionTolerance) needs " & ToleranceWords)
+  else: r.problem(n, "(positionTolerance) needs a number")
+
+proc readQcLimits(r: var Reading; n: NifNode; d: var ProjectDoc) =
+  ## A part present is set, even when a field in it is left out or refused.
+  ## A second `(qcLimits)` is said and skipped.
+  for c in n.kids:
+    if c.kind != nkTree: r.problem(c, "(qcLimits) holds trees")
+    else:
+      case c.tag
+      of "amplitude": r.readAmplitude(c, d.qcLimits)
+      of "noise": r.readNoiseLimits(c, d.qcLimits)
+      of "positionTolerance": r.readPositionTolerance(c, d.qcLimits)
+      else: d.qcLimits.later.add c
+
 proc readProject*(doc: openArray[NifNode]; name: string; problems: var seq[string]): ProjectDoc =
   ## The project document `doc` (`parseNif`; `name` names it in problems).
   ## Raises `NifError` when it is not a project document.
@@ -1995,6 +2095,7 @@ proc readProject*(doc: openArray[NifNode]; name: string; problems: var seq[strin
   var sawTextChoice = false
   var binaryChoiceNode = NifNode(kind: nkTree, tag: "outputBinary")
   var sawBinaryChoice = false
+  var sawQcLimits = false
   var root = -1
   for i, n in doc:
     if n.kind == nkTree and n.tag.startsWith("."): discard
@@ -2094,6 +2195,11 @@ proc readProject*(doc: openArray[NifNode]; name: string; problems: var seq[strin
         if text.len > 0 and result.vibTops.len < 256: result.vibTops.add text
       of "vibProfile": r.vibProfile(c, result)
       of "vibWeights": r.vibWeights(c, result)
+      of "qcLimits":
+        if sawQcLimits: r.problem(c, "(qcLimits) is given twice; the first counts")
+        else:
+          sawQcLimits = true
+          r.readQcLimits(c, result)
       of "stationMoves": r.readMoves(c, result.stationMoves)
       of "traceRules": r.readRules(c, result.traceRules)
       of "sensors": r.readSensors(c, result)

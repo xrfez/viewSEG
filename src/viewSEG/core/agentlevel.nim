@@ -143,6 +143,7 @@ const NeedOf*: array[CommandKind, Need] = [
     ckProjectAuxMark: nKeep,
     ckSubfolders: nChange,
     ckVibProfile: nKeep,
+    ckQcLimits: nKeep,
     ckVibWeights: nKeep,
     ckStationMove: nKeep,
     ckTraceRule: nKeep,

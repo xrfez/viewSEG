@@ -292,10 +292,10 @@ proc submitFile(ui: var QualityUi; st: AppState; key, path: string) =
   let (x, o) = (st.qcRelations(rdSource)[0], st.qcRelations(rdReceiver)[0])
   let joined = st.qualityJoin # (the one made before, while the survey and its join are the same)
   ui.file.job = st.jobs.submit(spec,
-    fileScan(path, st.indexCache, st.editsSnapshot, ui.file.sink, st.settings.noise,
+    fileScan(path, st.indexCache, st.editsSnapshot, ui.file.sink, st.noiseInEffect,
       st.forcedKinds, relations = x.addrOf, receivers = o.addrOf,
       traceMatch = st.settings.join.traceMatch, join = QualityJoin(survey: addr joined[],
-        rules: st.traceRules)))
+        rules: st.traceRules), amplitude = st.amplitudeInEffect))
   # the job reads them, and fills the sink, in place: the state keeps them until its work is
   # back
   for g in [x, o]: st.holdGeometry(ui.file.job, g)
@@ -312,10 +312,10 @@ proc submitFolder(ui: var QualityUi; st: AppState; key: string) =
   let joined = st.qualityJoin
   ui.folder.job = st.jobs.submit(spec,
     folderScan(folder, st.settings.quality.subfolders, st.indexCache, st.editsSnapshot,
-      ui.folder.sink, ui.folder.note, st.settings.noise, st.forcedKinds,
+      ui.folder.sink, ui.folder.note, st.noiseInEffect, st.forcedKinds,
       st.settings.quality.untold, relations = x.addrOf, receivers = o.addrOf,
       traceMatch = st.settings.join.traceMatch, join = QualityJoin(survey: addr joined[],
-        rules: st.traceRules)))
+        rules: st.traceRules), amplitude = st.amplitudeInEffect))
   for g in [x, o]: st.holdGeometry(ui.folder.job, g)
   for pin in [RootRef(ui.folder.sink), ui.folder.note, joined]: st.holdRef(ui.folder.job, pin)
 

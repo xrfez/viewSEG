@@ -3,8 +3,9 @@
 ##
 ## - **Traces that failed:** marked dead in the headers, auxiliary (not
 ##   seismic), not decodable (parseSEG could not decode their samples).
-## - **The amplitude flags** of processSEG's `qc/amplitude` with its default
-##   thresholds (`AmplitudeParams()`): each seismic trace's statistics
+## - **The amplitude flags** of processSEG's `qc/amplitude`, with the limits the
+##   caller passes (the project's when one is open and that part was set, else
+##   the library's): each seismic trace's statistics
 ##   (`traceAmplitudeInto`, a chunk of traces at a time, so a record of any
 ##   size is read in bounded memory) after a reversed trace is multiplied by
 ##   -1, shifted by its stored time shift, then that trace's own filter, then
@@ -71,7 +72,7 @@ type
     key*: tuple[file: SessionId; gather, keys: int; relations: pointer; domain: RelationDomain;
         traceMatch: TraceMatch; placed: Placed; samples: bool;
         own: string; noise: NoiseSettings; breaks: BreakKey; share: int;
-        geometry: GeometryAsk; vendors: int]
+        geometry: GeometryAsk; vendors: int; amplitude: AmplitudeParams]
       ## what the job, or `hits`, were made from (`noise`, `breaks` and `share` only when the
       ## noisy-trace test runs: `share` 0 finds the first breaks itself, 1 waits for the
       ## overlay's job to end, 2 takes the overlay's result; `vendors` the vendor maps' load the
@@ -337,7 +338,7 @@ proc applyOwnQc(samples: var Tensor[float32]; f: SeismicFile; part: Slice[int];
 
 proc noiseOfRecord*(f: SeismicFile; traces: Slice[int]; amps: var seq[TraceAmplitude];
     unread: openArray[int]; outside: openArray[bool]; br: FirstBreaks;
-    settings: NoiseSettings): NoiseSummary =
+    settings: NoiseSettings; amplitude = AmplitudeParams()): NoiseSummary =
   ## The noisy-trace test of the record `traces` of `f`, on its traces'
   ## statistics `amps` (the rows `unread` could not be read), its first breaks
   ## `br` (none when they failed) and the area `settings` choose. The traces
@@ -387,9 +388,9 @@ proc noiseOfRecord*(f: SeismicFile; traces: Slice[int]; amps: var seq[TraceAmpli
   var res: NoiseResult
   let picks = if br.state == bkDone: br.picks else: @[]
   if picks.len == n and br.hasFit:
-    noiseQc(meta, amps, picks, br.fit, roles, AmplitudeParams(), params, domain, res, ws)
+    noiseQc(meta, amps, picks, br.fit, roles, amplitude, params, domain, res, ws)
   else:
-    noiseQc(meta, amps, picks, roles, AmplitudeParams(), params, domain, res, ws)
+    noiseQc(meta, amps, picks, roles, amplitude, params, domain, res, ws)
   result = NoiseSummary(ready: true, first: traces.a, asked: settings, domain: domain,
     rule: res.rule, reasons: res.reasons, origin: origin, edgeMs: res.edgeMs,
     radius: res.radius, steps: res.steps, lines: res.lines, linesReached: res.linesReached,
@@ -413,7 +414,8 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
     against: string; traceMatch: TraceMatch; placed: Placed;
     samples: bool; own: seq[FilterEntry]; reversed: seq[int]; shifts: seq[ShiftEntry];
     noise: NoiseWork; to: Poster; view: ref CorrelateView = nil;
-    geometry = GeometryAsk(); ownOpen = OwnOpen(); cachedOwn = OwnHeaders()): JobWork =
+    geometry = GeometryAsk(); ownOpen = OwnOpen(); cachedOwn = OwnHeaders();
+    amplitude = AmplitudeParams()): JobWork =
   ## The work of a job that reads gather `gather` (`traces`) of open file
   ## `session` (`file`, at `path`; its trace 0 is survey-wide `base`) and
   ## posts what the filters in `TraceFilters` find in it (`mkRecordQc`):
@@ -539,7 +541,7 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
               var counts = newSeq[int](listenKeys.len)
               for i in 0 ..< counts.len: counts[i] = cols
               initChunkMeta(rowsOf(listenKeys, counts), (if dt > 0: dt else: 1.0), 0, failed)
-          traceAmplitudeInto(samples, meta, AmplitudeParams(), amps.toOpenArray(part.a - traces.a,
+          traceAmplitudeInto(samples, meta, amplitude, amps.toOpenArray(part.a - traces.a,
             part.b - traces.a), ws)
           if not ctx.progress(spent + part.b - traces.a + 1, span):
             raise newException(JobCancelledError, "cancelled")
@@ -573,7 +575,7 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
             var left = unreadRows
             for t in noise.key.killed:
               if t in traces and (t - traces.a) notin left: left.add t - traces.a
-            summary = noiseOfRecord(f, traces, amps, left, outside, br, noise.settings)
+            summary = noiseOfRecord(f, traces, amps, left, outside, br, noise.settings, amplitude)
           except ValueError as e:
             noiseError = e.msg
         if samples:

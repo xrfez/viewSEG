@@ -514,6 +514,7 @@ The table says, for each kind, its class and whether it is offered today.
 | `project aux mark` | keep | yes |
 | `subfolders` | change | yes |
 | `vibrator profile` | keep | yes |
+| `qc limits` | keep | yes |
 | `vibrator weights` | keep | yes |
 | `station move` | keep | yes |
 | `trace rule` | keep | yes |

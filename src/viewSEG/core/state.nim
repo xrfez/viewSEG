@@ -108,6 +108,7 @@ from std/unicode import runeSubStr, cmpRunesIgnoreCase
 import parseSEG
 from processSEG/core/types import sameInterval
 from processSEG/core/workspace import Workspace, initWorkspace
+from processSEG/qc/amplitude import AmplitudeParams
 from processSEG/pipeline import Pipeline, items, initPipeline
 from cutfile import readProblem
 from processing import changesSamples, ownShownWords, reverseShownWords
@@ -121,7 +122,8 @@ import agentlevels, analysis, analysisreader, breaknorm, closer, compare, compar
   edits, filejobs,
   filelist, filememory, filesystem, firstbreakjobs, firstbreaks, identity, inbox, inspector, jobs,
       join, layouts, leapfile, log,
-  mapstate, memoryjobs, panels, persist, pick, project, projectjobs, projectnif, receivergather,
+  mapstate, memoryjobs, panels, persist, pick, project, projectjobs, projectnif, qclimits,
+    receivergather,
     outputbinary, outputnames, outputtext, reader,
   recordingkind, recordqc, referencejobs, references, selection, session, settings,
       shotfollowtarget, shotlayout, shotlog, shotsort,
@@ -385,6 +387,9 @@ type
       ## the file list includes the subfolders' files, or not; the folder is listed again
     ckVibProfile = "vibrator profile"
       ## keep these settings as the project's vibrator QC profile
+    ckQcLimits = "qc limits"
+      ## keep these amplitude limits, this noise exclusion, or this header-position
+      ## tolerance in the project. A part not named is left as stored
     ckVibWeights = "vibrator weights"
       ## keep these as the project's vibrator QC job weights
     ckStationMove = "station move"
@@ -871,6 +876,13 @@ type
     of ckVibWeights:
       vibWeights*: VibJobWeights
         ## the hold-down, baseplate and reaction-mass weights, kilograms; NaN is not set
+    of ckQcLimits:
+      qcSetAmplitude*: bool ## ckQcLimits: store `qcAmplitude` (its window is not kept)
+      qcAmplitude*: AmplitudeParams
+      qcSetNoise*: bool ## ckQcLimits: store `qcNoise` in place of the settings' noise
+      qcNoise*: NoiseSettings
+      qcSetTolerance*: bool ## ckQcLimits: store `qcPositionTolerance` (0: the built-in default)
+      qcPositionTolerance*: float64
     of ckImportShotLog, ckRemoveShotLog, ckRemapShotLog, ckEditShotCell,
         ckUndoShotEdit, ckRedoShotEdit:
       logPath*: string ## ckImportShotLog: the file to read
@@ -3484,6 +3496,21 @@ func inProject*(state: AppState): bool {.inline.} =
   ## Whether a project is open.
   state.project.dir.len > 0
 
+func amplitudeInEffect*(state: AppState): AmplitudeParams =
+  ## The amplitude limits a reader uses: the project's when one is open and that
+  ## part was set, else the library's.
+  amplitudeOf(state.inProject, state.project.doc.qcLimits)
+
+func noiseInEffect*(state: AppState): NoiseSettings =
+  ## The noise exclusion a reader uses: the project's when one is open and that
+  ## part was set, else the settings as they are now.
+  noiseOf(state.inProject, state.project.doc.qcLimits, state.settings.noise)
+
+func positionToleranceSetting*(state: AppState): float64 =
+  ## The position-tolerance setting a reader uses: the project's when one is open
+  ## and that part was set, else the settings'. 0 is the filter's built-in default.
+  toleranceOf(state.inProject, state.project.doc.qcLimits, state.settings.map.positionTolerance)
+
 proc databaseBackupLine*(state: AppState): string =
   ## The Project window's one quiet line about the folder's records copy: its date and
   ## time (the file's last change, in local time) or "none". "" with no project. It reads
@@ -3860,7 +3887,7 @@ func geometryAskOf(state: AppState; i: int; filters: set[MapFilter];
   result = GeometryAsk(units: units, unit: unit,
     survey: (if stations.isNil: nil else: addr stations[]),
     projectSurvey: joined < 0 and not stations.isNil,
-    tolerance: positionTolerance(state.settings.map.positionTolerance, unit), own: position)
+    tolerance: positionTolerance(state.positionToleranceSetting, unit), own: position)
   if position: result.moves = state.stationMoves
 
 func ownHeadersAt(state: AppState; session: SessionId; traces: Slice[int]): int =
@@ -10971,6 +10998,38 @@ proc storeVibWeights(state: var AppState; origin: CommandOrigin; w: VibJobWeight
       state.project.doc.vibJobWeights:
     state.vibWeightsOverlay.on = false
 
+proc storeQcLimits(state: var AppState; cmd: Command) =
+  ## Keeps the parts `cmd` names in the project. A part not named stays. No
+  ## project, an agent below keep, a read-only project, or a value out of range
+  ## stores nothing: the last refuses the whole command.
+  if not state.inProject:
+    state.log.add(sevWarning, "QC limits",
+      "No project is open: the QC limits were not stored.")
+    return
+  if state.refuseBelowKeep(cmd): return
+  if state.project.readOnly:
+    state.log.add(sevWarning, "QC limits",
+      "The project is read-only: the QC limits were not stored.")
+    return
+  let why = limitsProblem(cmd.qcSetAmplitude, cmd.qcSetNoise, cmd.qcSetTolerance,
+    cmd.qcAmplitude, cmd.qcNoise, cmd.qcPositionTolerance)
+  if why.len > 0:
+    state.ignore(cmd, why)
+    return
+  var next = state.project.doc.qcLimits
+  if cmd.qcSetAmplitude:
+    next.hasAmplitude = true
+    next.amplitude = cmd.qcAmplitude.keptAmplitude
+  if cmd.qcSetNoise:
+    next.hasNoise = true
+    next.noise = cmd.qcNoise
+  if cmd.qcSetTolerance:
+    next.hasPositionTolerance = true
+    next.positionTolerance = cmd.qcPositionTolerance
+  if next != state.project.doc.qcLimits:
+    state.project.doc.qcLimits = next
+    state.projectChanged()
+
 proc setVendorChoice(state: var AppState; origin: CommandOrigin; c: VendorChoice) =
   ## The project's rule for the vendor maps: kept in its document when the user
   ## chose it (an agent's is for the session), used from now on by every file.
@@ -12712,7 +12771,7 @@ proc followRecordQc(state: var AppState) =
     gather: state.sessions[i].gathered, unitOff: state.sessions[i].gatherUnitOff)
   var share = 0
   if work.on:
-    work.settings = state.settings.noise.bounded
+    work.settings = state.noiseInEffect.bounded
     work.key = state.breakKeyFor(i, g.gather)
     # (the record's check uses the picks guided by the record's fit, `FirstBreaks.picks`: any
     # guide's result has them; a done one first)
@@ -12731,7 +12790,7 @@ proc followRecordQc(state: var AppState) =
     domain, state.settings.join.traceMatch, placed, samples,
     ownKeyOf(state.editsAt(s.path), gatherTraces, state.rulesRevision), work.settings, work.key,
         share, ask,
-    state.vendor.gen)
+    state.vendor.gen, state.amplitudeInEffect)
   if key == q.key: return
   if q.job != NoJob:
     discard state.jobs.cancel(q.job)
@@ -12755,7 +12814,8 @@ proc followRecordQc(state: var AppState) =
     state.settings.join.traceMatch, placed, samples,
     own, reversed, shifts, work, state.inbox.poster, s.correlatedView, ask,
     OwnOpen(choice: s.facts.opened.choice, cache: indexCacheFile(state.indexCache, s.path),
-      limit: state.ownReadLimit, vendors: state.vendor.gen), cached))
+      limit: state.ownReadLimit, vendors: state.vendor.gen), cached,
+    amplitude = state.amplitudeInEffect))
   if not rel.isNil: state.qcHeld.add (q.job, rel)
   if not stations.isNil: state.qcHeld.add (q.job, stations)
 
@@ -17548,6 +17608,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckOwnPosition: state.askOwnPosition(cmd)
   of ckVibProfile: state.storeVibProfile(cmd.origin, cmd.vibProfile)
   of ckVibWeights: state.storeVibWeights(cmd.origin, cmd.vibWeights)
+  of ckQcLimits: state.storeQcLimits(cmd)
   of ckImportShotLog: state.importShotLogCmd(cmd)
   of ckRemoveShotLog: state.removeShotLogCmd(cmd)
   of ckClearShotLog: state.clearShotLogCmd(cmd)
