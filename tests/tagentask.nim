@@ -15,7 +15,12 @@
 ## ask offered a run grant. With `sameOpen` never matching, a retry while open
 ## got a new id. With the size job not armed, the short-drive give returned
 ## asked instead of an empty hold. With the parked file size not compared, a
-## changed source was applied and the file-changed sentence was absent.
+## changed source was applied and the file-changed sentence was absent. With
+## `sameOpen` matching the folder, a.txt and b.txt shared one ask and only the
+## first was written. With the folder stamp including mtime, a touched folder
+## was refused. With `namedFile` empty for a demux reopen, a changed source
+## was applied. With free space not read again at apply, a short drive still
+## wrote.
 
 import std/[json, monotimes, os, sequtils, strutils, times]
 import viewSEG/core/[agentask, agentlevel, state, writeest]
@@ -48,6 +53,24 @@ proc said(st: AppState; part: string): bool =
 
 proc clearDest(path: string) =
   if fileExists(path): removeFile(path)
+
+proc parkSized(st: var AppState; fe: Frontend; command: JsonNode): string =
+  ## Holds for the size job, then asks. The folder must exist so it is stamped.
+  var applied = false
+  let raw = st.runCommand(fe, $command, applied)
+  doAssert raw.len == 0, raw
+  doAssert not applied
+  doAssert st.settle(st.jobs.active.len == 0), "the size job did not finish"
+  st.takeMeasures()
+  let (asked, text) = st.give(fe, command)
+  doAssert not asked, text
+  askId(text)
+
+proc allowAndSettle(st: var AppState; id: string) =
+  doAssert st.answer(id, aaOnce) == ""
+  st.takeAsks()
+  doAssert st.settle(st.jobs.active.len == 0), "the verify job did not finish"
+  st.takeAsks()
 
 proc main*() =
   let fe = Frontend()
@@ -352,6 +375,132 @@ proc main*() =
       doAssert st.settle(st.jobs.active.len == 0)
       st.takeAsks()
       doAssert st.said("the file changed while this was waiting")
+      doAssert st.shotLogCount == 0
+    finally:
+      setDriveFree(nil)
+    st.shutdown()
+
+  block twoFilesAreTwoAsks:
+    let folder = scratch / "two"
+    createDir(folder)
+    let a = folder / "a.txt"
+    let b = folder / "b.txt"
+    clearDest(a)
+    clearDest(b)
+    var st = appIn(scratch / "two-cfg")
+    st.agentLevel = alWrite
+    let idA = askId(st.give(fe, %*{"kind": "export messages", "docPath": a}).text)
+    let (applied, text) = st.give(fe, %*{"kind": "export messages", "docPath": b})
+    doAssert not applied, text
+    let idB = askId(text)
+    doAssert idA != idB, "two files in one folder shared ask " & idA
+    doAssert st.openAsks.len == 2, $st.openAsks.len
+    doAssert st.answer(idA, aaOnce) == ""
+    doAssert st.answer(idB, aaOnce) == ""
+    st.takeAsks()
+    st.flushFiles()
+    doAssert fileExists(a), "a.txt was not written"
+    doAssert fileExists(b), "b.txt was not written"
+    clearDest(a)
+    clearDest(b)
+    let idR = askId(st.give(fe, %*{"kind": "export messages", "docPath": a}).text)
+    doAssert st.answer(idR, aaRefuse) == ""
+    st.takeAsks()
+    let (other, otherText) = st.give(fe, %*{"kind": "export messages", "docPath": b})
+    doAssert not other, otherText
+    doAssert askId(otherText).len > 0, otherText
+    doAssert "The user refused" notin otherText, otherText
+    st.shutdown()
+
+  block touchedFolderStillWrites:
+    let folder = scratch / "touch"
+    createDir(folder)
+    let dest = folder / "a.txt"
+    clearDest(dest)
+    var st = appIn(scratch / "touch-cfg")
+    st.agentLevel = alWrite
+    let cmd = %*{"kind": "export messages", "docPath": dest}
+    setDriveFree(proc (folder: string): int64 {.nimcall, gcsafe, raises: [].} =
+      1_000_000_000)
+    try:
+      let id = st.parkSized(fe, cmd)
+      let was = getLastModificationTime(folder)
+      setLastModificationTime(folder, was - initDuration(seconds = 2))
+      doAssert getLastModificationTime(folder) != was
+      st.allowAndSettle(id)
+      st.flushFiles()
+      doAssert not st.said("the folder changed while this was waiting")
+      doAssert fileExists(dest), "a touched folder was not written"
+    finally:
+      setDriveFree(nil)
+    st.shutdown()
+
+  block replacedFolderIsRefused:
+    let folder = scratch / "replaced"
+    createDir(folder)
+    let dest = folder / "a.txt"
+    clearDest(dest)
+    var st = appIn(scratch / "replaced-cfg")
+    st.agentLevel = alWrite
+    let cmd = %*{"kind": "export messages", "docPath": dest}
+    setDriveFree(proc (folder: string): int64 {.nimcall, gcsafe, raises: [].} =
+      1_000_000_000)
+    try:
+      let id = st.parkSized(fe, cmd)
+      let aside = scratch / "replaced-aside"
+      if dirExists(aside): removeDir(aside)
+      moveDir(folder, aside)
+      createDir(folder)
+      st.allowAndSettle(id)
+      st.flushFiles()
+      doAssert st.said("the folder changed while this was waiting")
+      doAssert not fileExists(dest), "a replaced folder was written"
+    finally:
+      setDriveFree(nil)
+    st.shutdown()
+
+  block demuxSourceChangeIsRefused:
+    let home = scratch / "demux"
+    createDir(home)
+    let src = home / "shot.sgd"
+    writeFile(src, "not-segd")
+    let copy = home / "out"
+    if dirExists(copy): removeDir(copy)
+    createDir(copy)
+    var st = appIn(scratch / "demux-cfg")
+    st.agentLevel = alWrite
+    let cmd = %*{"kind": "reopen", "reopenPath": src, "openChoice": {"demuxDir": copy}}
+    setDriveFree(proc (folder: string): int64 {.nimcall, gcsafe, raises: [].} =
+      1_000_000_000)
+    try:
+      let id = st.parkSized(fe, cmd)
+      let f = open(src, fmAppend)
+      f.write("x")
+      f.close()
+      st.allowAndSettle(id)
+      doAssert st.said("the file changed while this was waiting")
+      var wrote = false
+      for _, path in walkDir(copy):
+        wrote = true
+        doAssert false, "a changed source wrote " & path
+      doAssert not wrote
+    finally:
+      setDriveFree(nil)
+    st.shutdown()
+
+  block freeSpaceRecheckedAtApply:
+    var st = appIn(scratch / "freecheck")
+    st.agentLevel = alWrite
+    let sample = scratch / "freecheck" / "shotlog.csv"
+    copyFile(currentSourcePath().parentDir.parentDir / "samples" / "land" / "shotlog.csv",
+      sample)
+    setDriveFree(proc (folder: string): int64 {.nimcall, gcsafe, raises: [].} =
+      1_000_000_000)
+    try:
+      let id = st.parkSized(fe, %*{"kind": "import shot log", "logPath": sample})
+      setDriveFree(proc (folder: string): int64 {.nimcall, gcsafe, raises: [].} = 1)
+      st.allowAndSettle(id)
+      doAssert st.said("Not done"), "a short drive at apply was not refused"
       doAssert st.shotLogCount == 0
     finally:
       setDriveFree(nil)

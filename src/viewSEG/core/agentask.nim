@@ -4,11 +4,14 @@
 ## posts (`deliverMeasure`): that seq is locked, and the UI thread takes it.
 ## A write at `alWrite` that no grant covers is parked, not applied, and the
 ## command is answered at once. An allow applies the parked command on a later
-## frame through `apply`, the same path as any command. A grant is for this
+## frame through `apply`, the same path as any command. Two waiting commands
+## are one ask only when the kind, every path written and the named source are
+## the same; a refused ask is replayed on that identity. A grant is for this
 ## run: the same kind, the same folder, up to the size that was allowed. A
 ## larger estimate asks again. An unknown size is not a ceiling and is not
 ## within one: allowing it for the run stores no grant. Grants and parks are
-## cleared on a level change, a project change, or quit.
+## cleared on a level change, a project change, or quit. Free space is read
+## again when an allowed write is applied.
 ##
 ## The book cannot be a field of `AppState`: it holds a `Command`, and this
 ## module imports the state. `askBook` is the key. Nothing here stats a drive
@@ -54,7 +57,8 @@ type
 
   Refusal = object
     kind: CommandKind
-    folder: string
+    dest: string   ## every path written, as `writeDest`
+    source: string ## the named source file; "" when the command names none
     until: MonoTime
     why: string
 
@@ -203,9 +207,13 @@ func covered(b: Book; kind: CommandKind; folder: string; est: WriteEstimate): bo
     if est.bytes <= g.bytes: return true
   false
 
-func replayOf(b: Book; kind: CommandKind; folder: string; now: MonoTime): string =
+func replayOf(b: Book; cmd: Command; now: MonoTime): string =
+  ## A refused ask, replayed only for the same kind, paths written and source.
+  let dest = writeDest(cmd)
+  let source = namedFile(cmd)
   for r in b.refusals:
-    if r.kind == kind and r.folder == folder and now < r.until: return r.why
+    if r.kind == cmd.kind and r.dest == dest and r.source == source and now < r.until:
+      return r.why
 
 proc say(state: var AppState; severity: Severity; text: string) =
   state.report(severity, "agent", text)
@@ -263,8 +271,8 @@ proc expire(state: var AppState; id: int) =
     if p.choice == aaNone and now - p.at >= AskWait:
       let why = refusedLine($p.cmd.kind, p.folder, "no answer in ten minutes")
       say(state, sevWarning, why)
-      books[id].refusals.add Refusal(kind: p.cmd.kind, folder: p.folder,
-        until: now + AskWait, why: why)
+      books[id].refusals.add Refusal(kind: p.cmd.kind, dest: writeDest(p.cmd),
+        source: namedFile(p.cmd), until: now + AskWait, why: why)
       books[id].parks.delete(i)
     else:
       inc i
@@ -314,13 +322,17 @@ proc applyChoices(state: var AppState; id: int) =
       say(state, sevWarning, refusedLine($p.cmd.kind, p.folder,
         "the folder changed while this was waiting"))
       continue
+    let free = if p.haveCheck: p.check.free else: freeBytes(books[id], p.folder)
+    if overFree(p.est, free):
+      say(state, sevWarning, overSpaceSentence(p.est, free))
+      continue
     case p.choice
     of aaNone: discard
     of aaRefuse:
       let why = refusedLine($p.cmd.kind, p.folder, "")
       say(state, sevWarning, why)
-      books[id].refusals.add Refusal(kind: p.cmd.kind, folder: p.folder,
-        until: nowOf(books[id]) + AskWait, why: why)
+      books[id].refusals.add Refusal(kind: p.cmd.kind, dest: writeDest(p.cmd),
+        source: namedFile(p.cmd), until: nowOf(books[id]) + AskWait, why: why)
     of aaOnce, aaRun:
       if p.choice == aaRun and p.runOffered:
         books[id].grants.add Grant(kind: p.cmd.kind, folder: p.folder, bytes: p.est.bytes)
@@ -399,8 +411,10 @@ proc takeAsks*(state: var AppState) =
   applyChoices(state, id)
 
 func sameOpen(p: Park; cmd: Command): bool =
+  ## One ask: the same kind, the same paths written, and the same named source.
+  ## Two files in one folder are two asks. A grant stays kind and folder.
   p.choice == aaNone and p.cmd.kind == cmd.kind and
-    grantFolder(p.cmd) == grantFolder(cmd) and namedFile(p.cmd) == namedFile(cmd)
+    writeDest(p.cmd) == writeDest(cmd) and namedFile(p.cmd) == namedFile(cmd)
 
 proc considerWrite*(state: var AppState; cmd: Command): WriteDoorResult =
   ## Parks `cmd` when no grant covers it. Does not apply it. Below `alWrite`
@@ -419,7 +433,7 @@ proc considerWrite*(state: var AppState; cmd: Command): WriteDoorResult =
     return WriteDoorResult(door: wdRefuse, why: overSpaceSentence(est, free))
   dropRefusals(id)
   let now = nowOf(books[id])
-  let replay = replayOf(books[id], cmd.kind, folder, now)
+  let replay = replayOf(books[id], cmd, now)
   if replay.len > 0:
     return WriteDoorResult(door: wdRefuse, why: replay)
   for p in books[id].parks:

@@ -22,6 +22,7 @@
 ## a slice through `estimateBytes`). At write the door asks before a write.
 ## Below write the level sentence refuses it. A never stays refused.
 
+import std/os
 import agentlevels, state, writeest
 
 export agentlevels
@@ -274,10 +275,47 @@ func grantFolder*(cmd: Command): string =
   ## The folder a run grant is for. "" when the command names none: no grant.
   placeOf(cmd).folder
 
+func writeDest*(cmd: Command): string =
+  ## Every path `cmd` will write, as one identity: the file, or the folder and
+  ## the name pattern. "" when an asked command writes no file. A reference's
+  ## archive folder is not in the command: `archive` is that folder for this
+  ## run (a project change drops what was waiting). A generated id is not known
+  ## yet, so that pattern is `<id>.sgy` and two such writes share an ask.
+  case cmd.kind
+  of ckExportSettings, ckExportLayout, ckExportLog:
+    cmd.docPath
+  of ckExportEdits:
+    cmd.listPath
+  of ckNewProject:
+    if cmd.projectPath.len == 0: ""
+    else: cmd.projectPath & "\nproject.nif\nlayout.nif\nowner.nif\n.lock\n" &
+      "survey/\nfiles/\ncache/\nvendormaps/"
+  of ckCutGather:
+    cmd.cutDest
+  of ckExportShotSps:
+    cmd.spsDest
+  of ckReopen:
+    if cmd.openChoice.demuxDir.len == 0: ""
+    else: cmd.openChoice.demuxDir & "\n" & extractFilename(cmd.reopenPath)
+  of ckStoreReference, ckGenerateReference:
+    "archive\n<id>.sgy\nindex.nif"
+  of ckPilotReference:
+    "archive\nindex.nif"
+  of ckDeleteReference, ckRenameReference:
+    "archive\n" & cmd.refId & ".sgy\nindex.nif"
+  of ckCopyReference:
+    "project-archive\n<id>.sgy\nindex.nif"
+  of ckImportShotLog, ckUpdateSurvey:
+    ""
+  else:
+    ""
+
 func namedFile*(cmd: Command): string =
-  ## The file `cmd` reads, when a write copies or reads one. "" when it names none.
+  ## The source file an asked write names, parked with its size and time.
+  ## "" when it names none. A copy names a reference id, not a path.
   case cmd.kind
   of ckImportShotLog: cmd.logPath
+  of ckReopen: cmd.reopenPath
   else: ""
 
 func estimateWrite*(cmd: Command; facts = WriteFacts()): WriteEstimate =
@@ -312,7 +350,18 @@ func needOf*(cmd: Command): Need =
     if cmd.openChoice.demuxDir.len > 0: result = max(result, nWrite)
   else: discard
 
+const DestKinds = {
+  ckExportSettings, ckExportLayout, ckExportLog, ckExportEdits, ckNewProject,
+  ckCutGather, ckExportShotSps, ckReopen, ckStoreReference, ckGenerateReference,
+  ckPilotReference, ckDeleteReference, ckRenameReference, ckCopyReference,
+  ckImportShotLog, ckUpdateSurvey}
+  ## Every asked write: the `nWrite` floor, a demux reopen, and the two the
+  ## door raises to write when no project is open.
+
 static:
+  for k in CommandKind:
+    if NeedOf[k] == nWrite or k in {ckReopen, ckUpdateSurvey, ckImportShotLog}:
+      doAssert k in DestKinds, $k
   doAssert ord(nLook) == ord(alLook)
   doAssert ord(nChange) == ord(alChange)
   doAssert ord(nKeep) == ord(alKeep)

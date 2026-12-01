@@ -2862,7 +2862,7 @@ type
     exact*: bool
     free*: int64
     folder*: string
-    folderStamp*: string
+    folderStamp*: string ## device and file id; "" when the folder was not there
     filePath*: string
     fileSize*: int64
     fileTime*: int64
@@ -2873,8 +2873,9 @@ var deliverMeasure*: proc (note: MeasureNote) {.nimcall, gcsafe, raises: [].} = 
 
 proc startWriteMeasure*(state: var AppState; book, token: int; folder, source: string;
     checking: bool) =
-  ## A short job: the file's size and times, the folder's identity, and the
-  ## free space already installed. Does not stat on this thread.
+  ## A short job: the file's size and times, the folder's identity (device and
+  ## file id, not its modification time), and the free space already installed.
+  ## Does not stat on this thread. A missing folder leaves the stamp empty.
   assertUiThread()
   let spec = JobSpec(title: "Size a write", lane: jlInteractive, auto: true,
     reads: if source.len > 0: @[source] else: @[])
@@ -2897,7 +2898,7 @@ proc startWriteMeasure*(state: var AppState; book, token: int; folder, source: s
       if note.folder.len == 0: note.folder = looked
       try:
         let info = fs.getFileInfo(looked)
-        note.folderStamp = $info.id & ":" & $info.lastWriteTime.toUnix
+        note.folderStamp = $info.id
       except OSError:
         note.folderStamp = ""
       note.free = driveFree(looked)
