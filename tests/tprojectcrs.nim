@@ -31,7 +31,12 @@
 ## one dropped; the unit of the system first among the map's unit sources; what an agent may
 ## ask (`ckProjectCrs` is offered, at keep, `ckChooseCrs` is offered), a 2 MB code included.
 ##
-## Seen to fail: with the project's document not marked changed, "the project's file has
+## A project with a survey imported keeps its system, set or taken away, by a window and by
+## an agent alike, in the sentence that says to remove the survey files; with the survey gone
+## the change works. The lock is asked when the command is given, so a system asked for
+## before the first import is in is not refused.
+##
+## Seen to fail: with the lock not checked, "the locked system changed"; with the project's document not marked changed, "the project's file has
 ## no system"; with a read-only project written, "a clear in a read-only project" and "a
 ## read-only project was changed"; with a bad code set anyway, "a bad code set a system";
 ## with the clear leaving the document's system, `doc.crs.isNone` after "set again"; with
@@ -630,6 +635,31 @@ proc main*() =
         doAssert st.project.doc.crs.get.code == "EPSG:32140" and
           st.unitSources[0] == ("the project's coordinate system", suMetres),
           "the file's system after the project opened writable"
+        discard st.shutdown()
+
+      block locked_with_survey:
+        let job = fx.dir / "Locked"
+        var st = start(config)
+        st.newProject(job)
+        st.setNow("EPSG:32140", "is now NAD83")
+        # A survey in the project (its document holds the copies), as an import leaves it.
+        st.project.doc.survey = sample().survey
+        let rev = st.project.docRev
+        for code in ["EPSG:2278", ""]:
+          st.apply Command(kind: ckProjectCrs, crsCode: code)
+          doAssert st.said(CrsLockedWords) and st.said("remove the survey files to change it")
+          doAssert st.settle(st.idle) and st.mapCrs.get.code == "EPSG:32140",
+            "the locked system changed: " & code
+        doAssert st.project.docRev == rev and not st.said("is now NAD83 (EPSG:2278")
+        st.apply Command(kind: ckProjectCrs, origin: coAgent, crsCode: "EPSG:2278")
+        doAssert st.settle(st.idle) and st.mapCrs.get.code == "EPSG:32140",
+          "an agent changed the locked system"
+        st.flushFiles()
+        doAssert "EPSG:32140" in readFile(documentOf(job)), "the file lost its system"
+        # The survey files removed: the change works again.
+        st.project.doc.survey = @[]
+        st.apply Command(kind: ckProjectCrs, crsCode: "EPSG:2278")
+        doAssert st.settle(st.mapCrs.get.code == "EPSG:2278"), "no change after the survey went"
         discard st.shutdown()
 
       block chosen_by_hand:

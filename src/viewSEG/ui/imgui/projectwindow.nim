@@ -367,14 +367,16 @@ proc drawSensors(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
 proc drawCrs(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     res: var ProjectOutput) =
   ## The coordinate system: the project's (the run's with no project open), with Change and
-  ## Clear. Every change is a command; a read-only project shows it dimmed and says why.
+  ## Clear. Every change is a command; a read-only project, or one with a survey, shows it dimmed and says why.
   igSeparatorText("Coordinate system")
   marks.mark("project.crs")
   let readOnly = st.inProject and st.project.readOnly
+  let locked = st.inProject and st.project.doc.hasSurvey
+  let frozen = readOnly or locked
   let crs = st.mapCrs
   if not st.inProject:
     t.dim("No project is open: the system chosen holds for this run only.")
-  igBeginDisabled(readOnly)
+  igBeginDisabled(frozen)
   if crs.isSome:
     let c = crs.get
     let unit = unitWords(c.unit)
@@ -386,15 +388,16 @@ proc drawCrs(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     igTextWrapped("%s", "Not set: survey coordinates are drawn as the files give them, and a " &
       "survey in another system cannot be transformed. Choose the system the data are in.")
     marks.mark("project.crs.text")
-  let why = "The project is read-only: its coordinate system is not changed."
+  let why = if readOnly: "The project is read-only: its coordinate system is not changed."
+            else: CrsLockedWords
   if button((if crs.isSome: "Change..." else: "Choose...") & "##crs", "project.crs.change",
-      (if readOnly: why else: "Choose the system from the list of systems the coordinate " &
-        "library holds"), not readOnly, marks):
+      (if frozen: why else: "Choose the system from the list of systems the coordinate " &
+        "library holds"), not frozen, marks):
     ui.crs.open()
   if crs.isSome:
     igSameLine(0, -1)
-    if button("Clear##crs", "project.crs.clear", (if readOnly: why else: "Take the system " &
-        "away: survey coordinates are drawn as the files give them"), not readOnly, marks):
+    if button("Clear##crs", "project.crs.clear", (if frozen: why else: "Take the system " &
+        "away: survey coordinates are drawn as the files give them"), not frozen, marks):
       res.commands.add Command(kind: ckProjectCrs, crsCode: "")
   igEndDisabled()
   let code = ui.crs.drawCrsChooser(st, t, marks, res.needCatalog)

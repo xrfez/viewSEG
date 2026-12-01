@@ -551,7 +551,11 @@ each opened file queued to be matched (`followProject`).
   not changed ("The project is read-only: its coordinate system is not changed."). With no
   project open the choice is for this run only and is dropped when a project opens. Only the
   latest ask is taken in: an answer that comes after a clear, or after the project closed, is
-  dropped. Setting the system the project has already changes nothing.
+  dropped. Setting the system the project has already changes nothing. While the project has a
+  survey imported its system is locked, set or taken away alike, and the Project window shows
+  the buttons dimmed: "The project's coordinate system cannot be changed while the project has
+  a survey: remove the survey files to change it." Clear the survey to change it; an
+  underlay is placed again when the system changes with no survey imported.
 - **What an agent's commands keep:** as for everything else, an agent's changes are for
   the session unless the level admits a keep. It may open and close
   projects. Its trace edits, presets, filters and survey imports are not written

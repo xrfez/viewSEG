@@ -11670,6 +11670,10 @@ proc projectFolder(state: var AppState; cmd: Command) =
 
 const ReadOnlyCrs = "The project is read-only: its coordinate system is not changed."
 
+const CrsLockedWords* = "The project's coordinate system cannot be changed while the " &
+  "project has a survey: remove the survey files to change it."
+  ## What a change of the project's system is told once a survey is imported.
+
 proc refuseCrs(state: var AppState; code, why: string) =
   state.log.add(sevWarning, "project", "The coordinate system \"" & code.shownCode &
     "\" was not set: " & why & ".")
@@ -11988,12 +11992,16 @@ proc underlayJobEnded(state: var AppState; id: JobId; cancelled = true) =
 proc projectCrs(state: var AppState; cmd: Command) =
   ## `ckProjectCrs`: the project's coordinate system (the run's, with no project open) set
   ## from a code (looked up on a job: `crsCheckWork`, taken in by `takeCrs`), or taken away.
-  ## A read-only project is for viewing: nothing is changed. Taking the system away makes a
+  ## A read-only project is for viewing: nothing is changed. Nor is a project's system while
+  ## the project has a survey (set or taken away alike; the lock starts when the survey is
+  ## in, so a system asked for before it is not refused). Taking the system away makes a
   ## look-up still to be answered stale, whether or not a system is set.
   template p: untyped = state.project
   if state.inProject and p.readOnly:
     state.log.add(sevWarning, "project", ReadOnlyCrs)
   elif state.refuseBelowKeep(cmd): discard
+  elif state.inProject and p.doc.hasSurvey:
+    state.log.add(sevWarning, "project", CrsLockedWords)
   elif cmd.crsCode.strip.len > 0:
     let why = crsCodeProblem(cmd.crsCode)
     if why.len > 0: state.refuseCrs(cmd.crsCode, why)
