@@ -119,3 +119,11 @@ func localDir*(configDir, key: string): string =
 func outgoingName*(pid, n: Natural): string =
   ## The `n`th snapshot on its way to the folder, made by process `pid`.
   "outgoing-" & $pid & "-" & $n & ".vsdb"
+
+func oldSchemaName*(version, n: int): string =
+  ## The set-aside name of a records database written at schema `version`:
+  ## `records-old-schema-<version>.vsdb`, and `records-old-schema-<version>-<n>.vsdb`
+  ## when `n` > 1 (an earlier set-aside already has the first name).
+  result = "records-old-schema-" & $version
+  if n > 1: result.add '-' & $n
+  result.add ".vsdb"

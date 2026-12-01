@@ -47,7 +47,9 @@
 ## the store's id, so a receiver drops one it no longer waits for. A database
 ## that could not be opened is `ssUnavailable` with the reason, and every request
 ## for it is answered `akUnavailable` at once, never queued behind it. Open runs on
-## this thread (it may wait up to 30 s on a busy file); a `StoreBusy` while
+## this thread (it may wait up to 30 s on a busy file). A writable project's
+## database from an older schema is renamed aside before that open, and a new
+## empty one starts; a newer one is left for `db.open` to refuse. A `StoreBusy` while
 ## creating a new file (two programs making it at once) is tried again a few times.
 ##
 ## **Links.** A `StoreLink` (`link`) is a copyable handle a job's closure carries to
@@ -91,7 +93,7 @@
 ## another program holds: every other database's requests wait meanwhile.
 
 import std/[atomics, locks, monotimes, options, os, times]
-import ../[inbox, threads, timedwait]
+import ../[inbox, log, threads, timedwait]
 import ../filesystem
 import ../store/db
 import ./[queries, schema, storeprotocol, travelnames, travelstore]
@@ -323,6 +325,55 @@ proc whyNot(w: Worker; id: StoreId; i: int; writing: bool): string =
   else:
     ""
 
+proc say(w: Worker; text: string) =
+  w.d.poster.post Msg(kind: mkLog, entry: LogEntry(time: getTime(),
+    severity: sevWarning, source: "file memory", text: text))
+
+proc freeOldName(dir: string; version: int): string =
+  ## A free set-aside name in `dir` for schema `version`, or "" when none of the
+  ## first hundred is free (the name and its side-file names).
+  for n in 1 .. 100:
+    let path = dir / oldSchemaName(version, n)
+    var taken = fs.fileExists(path) or fs.dirExists(path)
+    if not taken:
+      for ext in ["-wal", "-shm", "-journal"]:
+        if fs.fileExists(path & ext) or fs.dirExists(path & ext):
+          taken = true
+          break
+    if not taken: return path
+
+proc retireOlder(w: var Worker; s: var Slot; mode: DatabaseMode): bool =
+  ## True when the open should go on. A writable project's database from an older
+  ## schema is renamed aside first (a new empty one then starts). A failure leaves
+  ## the file, marks the slot unavailable, and says so. Read-only and the user's
+  ## own database are not renamed here. A newer database is left for `openOnce`.
+  result = true
+  if s.kind != skProject or mode != dmReadWrite: return
+  let looked = schemaVersion(s.path, RecordsAppId, Migrations.len, storeBusyMs)
+  if looked.look == slNotOlder: return
+  if looked.look == slUnread:
+    s.state = ssUnavailable
+    s.why = "the records database may be from an older version and could not be " &
+      "read, so it is not used"
+    return false
+  let version = looked.version
+  let aside = freeOldName(s.path.parentDir, version)
+  if aside.len == 0:
+    s.state = ssUnavailable
+    s.why = "the records database was made by an older version (schema " & $version &
+      ") and could not be set aside (no free name), so it is not used"
+    return false
+  try:
+    discard fs.setAsideClosedDb(s.path, aside, moveSides = true)
+  except CatchableError as e:
+    s.state = ssUnavailable
+    s.why = "the records database was made by an older version (schema " & $version &
+      ") and could not be set aside (" & e.msg & "), so it is not used"
+    return false
+  w.say("The records database was made by an older version (schema " & $version &
+    "). The old file is now at " & aside &
+    ". Records are read again as files are opened.")
+
 proc openOnce(s: var Slot; mode: DatabaseMode; code: var int): bool =
   try:
     s.db = db.open(s.path, RecordsAppId, Migrations, mode, busyMs = storeBusyMs)
@@ -349,6 +400,12 @@ proc openStore(w: var Worker; q: Queued) =
       fs.createDir(s.path.parentDir) # (its folder, under the configuration)
     except OSError, IOError:
       discard # the open says why it cannot be made
+  if not w.retireOlder(s, q.req.mode):
+    let at = w.find(s.id)
+    if at >= 0: w.slots.delete at
+    w.status(s)
+    w.slots.add move(s)
+    return
   var tries = 0
   var opened = false
   var code = 0

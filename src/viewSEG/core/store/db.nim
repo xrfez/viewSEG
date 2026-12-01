@@ -843,6 +843,76 @@ proc readHeader*(path: string; head: var array[HeaderLen, byte]): int =
   finally:
     f.close()
 
+type SchemaLook* = enum
+  slOlder    ## this program's file, and older than the version asked for
+  slNotOlder ## missing, empty, foreign, current, newer, or not a database
+  slUnread   ## the header says ours and older, but the live version cannot be read
+
+proc probeVersion(path: string; busyMs: int): int =
+  ## The `user_version` a read-only connection sees, or -1 when it cannot be read.
+  ## May create `-shm`. Does not change the main file and does not migrate. The
+  ## file is listed while the connection is open, and taken off the list on close.
+  result = -1
+  var h: Sqlite3 = nil
+  let rc = sqlite3_open_v2(path.cstring, addr h,
+    SQLITE_OPEN_READONLY or SQLITE_OPEN_FULLMUTEX, nil)
+  if h == nil: return
+  var held = Database(h: h)
+  if rc != SQLITE_OK: return
+  try:
+    held.id = getFileInfo(path).id
+    let real = try: expandFilename(path) except OSError: absolutePath(path)
+    list(held.id, real)
+    held.listed = true
+    discard sqlite3_busy_timeout(h, busyCint(busyMs))
+    result = int(held.queryInt("PRAGMA user_version"))
+  except CatchableError:
+    result = -1
+
+proc schemaVersion*(path: string; appId: int32; newest: int; busyMs = 30_000):
+    tuple[look: SchemaLook; version: int] {.raises: [].} =
+  ## How old the database at `path` is, without migrating it and without changing
+  ## its main file. `slOlder` when it is this program's (`appId`) and its live
+  ## schema version is below `newest`: `version` is that. A write-ahead log that
+  ## holds a newer version than the header is read through a read-only connection
+  ## (`probeVersion`), which may create `-shm`. `slNotOlder` when it is missing,
+  ## empty, foreign, current, newer, or not a database. `slUnread` when the header
+  ## says it is ours and older but the live version cannot be read: the caller
+  ## must not migrate it.
+  result = (slNotOlder, 0)
+  if newest <= 0 or appId == 0 or path.len == 0: return
+  var info: FileInfo
+  try:
+    info = getFileInfo(path, followSymlink = false)
+  except OSError:
+    return
+  if info.kind != pcFile or info.size < HeaderLen: return
+  var head: array[HeaderLen, byte]
+  var got = 0
+  try:
+    got = readHeader(path, head)
+  except CatchableError:
+    return (slUnread, 0)
+  if got < HeaderLen: return
+  const Magic = "SQLite format 3\0"
+  for i, c in Magic:
+    if head[i] != byte(c): return
+  func be32(at: int): uint32 =
+    (uint32(head[at]) shl 24) or (uint32(head[at + 1]) shl 16) or
+      (uint32(head[at + 2]) shl 8) or uint32(head[at + 3])
+  if cast[int32](be32(68)) != appId: return
+  let ver = cast[int32](be32(60))
+  if ver < 0 or ver >= int32(newest): return
+  try:
+    if sideWithData(path).len == 0:
+      return (slOlder, int(ver))
+    let live = probeVersion(path, busyMs)
+    if live < 0: return (slUnread, 0)
+    if live >= newest: return
+    result = (slOlder, live)
+  except CatchableError:
+    result = (slUnread, 0)
+
 # ----------------------------------------------------------- care of a file ---
 
 proc dataVersion*(db: Database): int64 =

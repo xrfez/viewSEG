@@ -399,6 +399,17 @@ proc main*() =
     refusedClosed "aside with a log": discard fs.setAsideClosedDb(src, dir / "n.vsdb")
     removeFile(src & "-wal")
     doAssert readFile(src) == "other bytes" and not fileExists(dir / "n.vsdb")
+    writeFile(src & "-wal", "wal bytes")
+    writeFile(src & "-shm", "shm bytes")
+    let sided = dir / "sided.vsdb"
+    doAssert fs.setAsideClosedDb(src, sided, moveSides = true) == poSynced
+    doAssert not fileExists(src) and not fileExists(src & "-wal") and not fileExists(src & "-shm")
+    doAssert readFile(sided) == "other bytes" and readFile(sided & "-wal") == "wal bytes" and
+      readFile(sided & "-shm") == "shm bytes"
+    removeFile(sided)
+    removeFile(sided & "-wal")
+    removeFile(sided & "-shm")
+    writeFile(src, "other bytes")
     # the rename fails (write named for the aside name): the source stays
     stepFails = "rename"
     dstName = dir / "n.vsdb"

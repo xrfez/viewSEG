@@ -1144,7 +1144,22 @@ proc moveNoReplaceRetrying(src, dst: string): bool {.raises: [OSError, IOError].
   else:
     moveNoReplaceRaw(src, dst)
 
-proc setAsideClosedDb*(_: FileSystem; path, aside: string): PlaceOutcome {.
+const AsideSideSuffixes = ["-wal", "-shm", "-journal"]
+
+proc sidePresent(path: string): bool {.raises: [IOError, OSError].} =
+  enter(foStat, path)
+  lookAt(path).there
+
+proc restoreSides(path, aside: string; moved: seq[string]) {.raises: [IOError, OSError].} =
+  ## Puts side files already moved onto `aside` back beside `path`.
+  for ext in moved:
+    let back = path & ext
+    let gone = aside & ext
+    enter(foWrite, back)
+    if not moveNoReplaceRetrying(gone, back):
+      raise newException(IOError, back & " exists already; " & gone & " was set aside")
+
+proc setAsideClosedDb*(_: FileSystem; path, aside: string; moveSides = false): PlaceOutcome {.
     raises: [IOError, OSError].} =
   ## Renames the closed database `path` to `aside`, a `.vsdb` name in the same
   ## folder, and syncs the folder: a database that cannot be used is kept, out of
@@ -1157,15 +1172,59 @@ proc setAsideClosedDb*(_: FileSystem; path, aside: string): PlaceOutcome {.
   ## place: when the folder sync after it fails the call does not raise, it answers
   ## `poNotSynced` (the folder's entry may not survive a power cut).
   ##
+  ## With `moveSides`, a `-wal`, `-shm` or `-journal` beside `path` is renamed onto
+  ## the same suffix of `aside` first (an empty one too), and put back when the
+  ## main file cannot be moved. Without it, a contentful `-wal` or `-journal`
+  ## refuses the call and nothing is moved.
+  ##
   ## The caller serialises: call it only from the thread that opens that database,
   ## and never while any connection of ours has `path` or `aside` open.
-  requireClosed(path, true)
-  requireClosed(aside, true)
   if path.parentDir != aside.parentDir:
     raise newException(IOError, aside & " is not in the folder of " & path)
-  enter(foWrite, aside)
-  if not moveNoReplaceRetrying(path, aside):
-    raise newException(IOError, aside & " exists already")
+  if not moveSides:
+    requireClosed(path, true)
+    requireClosed(aside, true)
+    enter(foWrite, aside)
+    if not moveNoReplaceRetrying(path, aside):
+      raise newException(IOError, aside & " exists already")
+    return syncFolderOf(aside)
+  requireClosed(path, false)
+  requireClosed(aside, true)
+  var present: seq[string] = @[]
+  for ext in AsideSideSuffixes:
+    let side = path & ext
+    if not sidePresent(side): continue
+    let dest = aside & ext
+    requireClosed(dest, false)
+    if sidePresent(dest):
+      raise newException(IOError, dest & " exists already")
+    present.add ext
+  var moved: seq[string] = @[]
+  proc putBack(why: string) =
+    if moved.len == 0: return
+    try:
+      restoreSides(path, aside, moved)
+    except OSError as back:
+      raise newException(IOError, why & "; putting a side file back failed: " & back.msg)
+    except IOError as back:
+      raise newException(IOError, why & "; putting a side file back failed: " & back.msg)
+  try:
+    for ext in present:
+      let dest = aside & ext
+      enter(foWrite, dest)
+      if not moveNoReplaceRetrying(path & ext, dest):
+        raise newException(IOError, dest & " exists already")
+      moved.add ext
+    requireClosed(path, true)
+    enter(foWrite, aside)
+    if not moveNoReplaceRetrying(path, aside):
+      raise newException(IOError, aside & " exists already")
+  except OSError as e:
+    putBack(e.msg)
+    raise
+  except IOError as e:
+    putBack(e.msg)
+    raise
   syncFolderOf(aside)
 
 # ------------------------------------- checked writes, files that are new --

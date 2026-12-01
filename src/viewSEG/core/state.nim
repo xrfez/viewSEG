@@ -2542,7 +2542,8 @@ proc rememberFilesIn*(state: var AppState; dir: string) =
   ## back when a file of that content is opened again, under any name. With no project, or a
   ## read-only or id-less one, that is `dir`/`records/records.vsdb`. A writable project with
   ## an id uses its own database under `dir`/`records/projects`, opened when the project is
-  ## (`adoptRecords`). The database is opened on the store thread, started here; what that
+  ## (`adoptRecords`). One written by an older version is renamed aside there and a new
+  ## empty one starts. The database is opened on the store thread, started here; what that
   ## comes to arrives as `mkRecordsState`. Without it nothing is remembered.
   assertUiThread()
   if state.records.isNone: state.records = newStoreThread(state.inbox.poster)
@@ -10576,7 +10577,7 @@ proc openProject(state: var AppState; dir: string; by: CommandOrigin; make = fal
     return
   p.job = state.jobs.submit(JobSpec(title: (if make: "Make the project " else:
     "Open the project ") & dir.untitled, lane: jlInteractive),
-    openProjectWork(dir, state.inbox.poster, make, np, addr state.disk))
+    openProjectWork(dir, state.inbox.poster, make, np, addr state.disk, state.recordsHome))
   (p.jobDir, p.jobBy, p.useSurvey) = (dir, by, useSurvey)
 
 proc restoreSurvey(state: var AppState; layers: bool) =

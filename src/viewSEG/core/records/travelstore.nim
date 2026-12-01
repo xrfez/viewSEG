@@ -223,3 +223,14 @@ proc inspectCopy*(path: string; projectId = ""): CopyReading =
       result = reading(cpDamaged, e.msg)
     else:
       result = reading(cpFailed, e.msg)
+
+proc olderSchema*(path: string; busyMs = 30_000): int {.raises: [].} =
+  ## The schema version when `path` is this program's records database and older
+  ## than this one, else -1. Does not rename and does not change the main file.
+  ## A write-ahead log is read through a read-only connection, which may create
+  ## `-shm` beside it.
+  try:
+    let looked = schemaVersion(path, RecordsAppId, Migrations.len, busyMs)
+    if looked.look == slOlder: result = looked.version
+  except CatchableError:
+    result = -1

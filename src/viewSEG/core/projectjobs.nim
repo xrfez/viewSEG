@@ -545,14 +545,26 @@ proc importDatabaseWork*(folder, recordsPath, projectId: string; access: Records
         if not told:
           idle("The records database was not replaced.")
 
+proc noteOlderReadOnly(dir, home, id: string; to: Poster; job: JobId) =
+  ## Says, once, when the project's own records database is from an older version.
+  ## Nothing is renamed: a read-only project is not written.
+  if home.len == 0 or not isProjectId(id): return
+  let path = localDir(home, projectKey(id, canonicalFolder(dir))) / WorkingName
+  let ver = olderSchema(path)
+  if ver >= 0:
+    noteProject(to, job, sevWarning, "The records database was made by an older " &
+      "version (schema " & $ver & ") and is not used in this read-only session.")
+
 proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
-    writes: ptr DiskIo = nil): JobWork =
+    writes: ptr DiskIo = nil; recordsHome = ""): JobWork =
   ## The work of a job that opens (with `make`, first makes) the project in
   ## folder `dir` and posts what it found (`pnOpened`). A close queues the
   ## project document and does not wait: every field of that document (the
   ## reference choice, the presets, the processing, the survey) is written
   ## before this job reads it, or a fast reopen would load the one from before.
   ## With `writes` given, it first waits for the disk thread's earlier work (`flush`).
+  ## `recordsHome` is the configuration folder: a read-only project looks there for
+  ## an older records database and says so, and renames nothing.
   result = proc (ctx: JobContext) {.gcsafe.} =
     var news = ProjectNews(dir: dir, kind: pnOpened, created: make)
     {.cast(gcsafe).}:
@@ -604,6 +616,9 @@ proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
       except CatchableError as e:
         if news.lock.locked: fs.unlock(news.lock)
         news.failure = e.msg.splitLines()[0]
+      if news.failure.len == 0 and
+          (not news.lock.locked or news.doc.version > ProjectVersion):
+        noteOlderReadOnly(dir, recordsHome, news.doc.id, to, ctx.id)
     discard ctx.progress(1, 1)
     to.post(ctx.id, news)
 
