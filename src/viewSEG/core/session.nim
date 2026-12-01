@@ -60,8 +60,9 @@ type
     name*: string
       ## the name that system is given in the headers; "" when none
     others*: seq[int]
-      ## the EPSG codes of the other systems the headers state (a later stanza of the
-      ## coordinate reference system text), each read by the library; `epsg` is not in it
+      ## the EPSG codes of the other systems the headers state (the other stanzas of the
+      ## coordinate reference system text, before or after), each read by the library;
+      ## `epsg` is not in it
     measurement*: int16
       ## the binary header's measurement system (SEG-Y): 1 metres, 2 feet,
       ## 0 not given; the unit trace offsets are in
