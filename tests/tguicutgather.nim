@@ -39,7 +39,7 @@
 import std/[atomics, monotimes, options, os, strutils]
 import parseSEG
 import viewSEG/core/[cutfolderjobs, geometry, outputbinary, outputtext, references, shotlog,
-  state, threads]
+  state, threads, windowbook]
 import viewSEG/ui/imgui/[app, cutgatherdialog, shell]
 import viewSEG/view/[cutwords, outputwords]
 
@@ -566,7 +566,10 @@ proc main*() =
       proc (f: FrameInfo): bool =
       doAssert not f.hasMark("cut.useText") or f.core.inProject, "a box with no project"
       f.core.inProject and f.core.projectOpening.len == 0 and not f.core.project.readOnly)
+    # the project brings its own choices: the new project starts with SEG-D, SEG-Y is chosen in it
     step("a template and a set chosen", proc (f: FrameInfo) =
+      f.apply Command(kind: ckWindows, window: widSlice,
+        windowPatch: WindowPatch(slice: SlicePatch(format: some(sfkSegy))))
       f.apply Command(kind: ckOutputText, textAction: otaSave, textTemplate: OutputText(
         name: "Survey", encoding: teAscii, lines: @["SLICE {stem}", "RECORD {record}"]))
       f.apply Command(kind: ckOutputText, textAction: otaChoose,

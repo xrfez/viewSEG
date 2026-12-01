@@ -1865,7 +1865,7 @@ over a **Unix-domain socket**.
   "Settings" above): what a panel's display, display header and sort become is what new
   plots start with until the program quits, and an open adds to the recent files of the
    session, but neither reaches `settings.nif`. An agent's Files window sort, filter,
-   controller or vibrator, a Records or Trace rules window sort, or an Output window write choice (with a project open), reaches `layout.nif` when agent control is at keep or
+   controller or vibrator, a Records or Trace rules window sort, an Output window write choice or a Slice dialog choice (those two with a project open), reaches `layout.nif` when agent control is at keep or
    write; at
    look or change it is for the session only. The windows' arrangement never reaches `layout.nif` from an agent.
    Messages and the session log still list each command. `core` brings a display's

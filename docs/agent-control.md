@@ -550,14 +550,14 @@ Turn agent control on for agents you would let do what you can do in the windows
   until then, and the files and folders it opens are
    in File > Open recent until then. Nothing of it is saved in `settings.nif`: not the
    defaults for new plots, not the recent files and folders. A Files window sort, filter,
-   controller or vibrator, a Records or Trace rules window sort, or an Output window write choice, an agent sets is kept in `layout.nif` when agent control is at
-   keep or write (an Output window choice only with a project open); at look or change it lasts the session only. The windows' arrangement is never an agent's to change.
+   controller or vibrator, a Records or Trace rules window sort, an Output window write choice, or a Slice dialog choice, an agent sets is kept in `layout.nif` when agent control is at
+   keep or write (an Output window or Slice dialog choice only with a project open); at look or change it lasts the session only. The windows' arrangement is never an agent's to change.
    What you change by hand is saved as always, also while an agent is connected, and
    only your change: if an
   agent set the gain and you then pick another display mode, the mode is saved and the
   gain stays as you last set it. When viewSEG starts again, everything is as you last left
   it by hand, whatever agents did, except a Files window sort, filter, controller or vibrator, a Records
-  or Trace rules window sort, or an Output window write choice (an Output window choice only with a project open), an agent kept at keep or write. An export of the settings writes yours. Messages and
+  or Trace rules window sort, an Output window write choice or a Slice dialog choice (those two only with a project open), an agent kept at keep or write. An export of the settings writes yours. Messages and
   the session log still list every command an agent gave. Opening a file writes its index
   cache, as when you open it. Numbers no control would take are brought within the
   controls' ranges.
@@ -594,8 +594,8 @@ Turn agent control on for agents you would let do what you can do in the windows
   and what the Window and View menus do (resetting the windows, bringing them onto a screen,
   showing and hiding them). Those are not commands at all: the windows are arranged by the
   window itself, which saves what it arranges as yours, so they stay with you. The Files
-  window's sort order, filter text, and controller and vibrator choices, the Records and Trace rules windows' sort orders, and the Output window's write choices, are job settings, not
-  among these: at keep or write an agent may set them, and it is kept in `layout.nif` (an Output window choice only with a project open).
+  window's sort order, filter text, and controller and vibrator choices, the Records and Trace rules windows' sort orders, the Output window's write choices, and the Slice dialog's choices, are job settings, not
+  among these: at keep or write an agent may set them, and it is kept in `layout.nif` (an Output window or Slice dialog choice only with a project open).
 - **Reach anything but this viewSEG.** The socket is a file only you can use (mode 0600);
   on Linux and macOS a client must run as your user, and `--mcp-stdio` and `--mcp-call`
   talk only to a viewSEG of your user. Nothing listens on the network. Every program that

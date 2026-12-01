@@ -22,7 +22,7 @@ project; nothing about it lives anywhere else (the user's recent projects aside)
 ```
 Land 2026/                  the project folder: this is what is opened
   project.nif               the project document (NIF text)
-  layout.nif                the windows' arrangement and job settings (Files: sort, filter, controller, vibrator; Records: sort; Trace rules: sort; Output: format, name filter and write ticks, in a project only)
+  layout.nif                the windows' arrangement and job settings (Files: sort, filter, controller, vibrator; Records: sort; Trace rules: sort; Output: format, name filter and write ticks; Slice: alignment, format, trace order, header choices and file name; the last two in a project only)
   survey/
     files/                  copies of the survey files imported (SPS, SEG P1, CSV tables)
     survey.bin              the survey as imported: what parseSEG read from the copies
@@ -386,7 +386,7 @@ second.
 | Output name patterns | yes | |
 | Text header templates | yes | |
 | Binary header sets | yes | |
-| The windows' arrangement, and their job settings (the Files window's sort order, filter text, and controller and vibrator choices, the Records and Trace rules windows' sort orders, and the Output window's write choices) | yes | |
+| The windows' arrangement, and their job settings (the Files window's sort order, filter text, and controller and vibrator choices, the Records and Trace rules windows' sort orders, the Output window's write choices, and the Slice dialog's choices) | yes | |
 | Flags, notes (per project, per file, per trace) | | yes |
 | First-break picks, QC and scan results, the folder scan's statistics | | yes |
 | The positions of every data file, for a map of the whole project; stepping across folders | | yes |
@@ -425,7 +425,7 @@ before has none of these and takes their defaults, without a message.
 While a project is open, a change of the display presets or of the plot's filters made in
 a window is kept in the project, not in the settings, and the windows' arrangement and
 the windows' job settings (the Files window's sort order, filter text, and controller and
-vibrator choices, the Records and Trace rules windows' sort orders, and the Output window's write choices) are saved in the project's `layout.nif`. The Output window's choices are the project's alone: its format (SEG-Y or SEG-D), the name filter of its file list and the ticks (reversals, killed traces, own filters, shifts, correlated records, sort, own positions, keep folders) come back when the project is opened again and another project shows its own; with no project open they last the session and are not written. The Processing tick is never kept: it is off at the start of every session. The source, the destination, the files ticked and the revisions are not part of it (the revisions are in the settings). Closing the project brings the user's own presets, filters, windows
+vibrator choices, the Records and Trace rules windows' sort orders, the Output window's write choices, and the Slice dialog's choices) are saved in the project's `layout.nif`. The Output window's choices are the project's alone: its format (SEG-Y or SEG-D), the name filter of its file list and the ticks (reversals, killed traces, own filters, shifts, correlated records, sort, own positions, keep folders) come back when the project is opened again and another project shows its own; with no project open they last the session and are not written. The Processing tick is never kept: it is off at the start of every session. The Slice dialog's choices are the project's alone in the same way: the alignment, the format (SEG-D or SEG-Y), the trace order, whether the project's text header template and binary header set are used, and the file name when the user typed one come back when the project is opened again and another project shows its own; with no project open they last the session and are not written. The record length (in the settings), the correlated tick, the folders, the shot log and every result are not part of it. The source, the destination, the files ticked and the revisions are not part of it (the revisions are in the settings). Closing the project brings the user's own presets, filters, windows
 and window settings back.
 
 ## Opening, making and closing a project
@@ -556,7 +556,7 @@ Each choice the draft left open, with the user's answer (2026-11-15).
     Confirmed.
 15. **v1 holds** the defaults of the draft and, added by the user, **the plot's filters
     and the windows' arrangement**, and the windows' job settings (so far the Files
-    window's sort order, filter text, and controller and vibrator choices, the Records and Trace rules windows' sort orders, and the Output window's write choices): a project
+    window's sort order, filter text, and controller and vibrator choices, the Records and Trace rules windows' sort orders, the Output window's write choices, and the Slice dialog's choices): a project
     restores its own windows and those settings; without one the user's layout is as always, and closing the project brings it
     back.
 16. **A file is known by its content, never its name** (the user: "It is common for

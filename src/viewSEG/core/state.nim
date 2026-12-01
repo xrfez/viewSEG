@@ -16830,9 +16830,10 @@ proc applyCommand(state: var AppState; cmd: Command) =
     var trial = state.windows
     trial.apply(cmd.window, cmd.windowPatch)
     if trial != state.windows:
-      # the Output window's choices are the project's: with none open they last the session
+      # the Output window's and the Slice dialog's choices are the project's: with none open
+      # they last the session
       let storing = stores(cmd.origin, knKeep, state.agentLevel) and
-        (cmd.window != widOutput or state.project.dir.len > 0)
+        (cmd.window notin {widOutput, widSlice} or state.project.dir.len > 0)
       state.windows.apply(cmd.window, cmd.windowPatch)
       inc state.windowsRev
       if storing:

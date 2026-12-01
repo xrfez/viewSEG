@@ -17,11 +17,11 @@ import imguin/cimgui
 from parseSEG import skSegd
 import processSEG/continuous/slice
 import ../../core/[cutcorrelate, cutfolderjobs, cutgather, cutgatherjobs, destwatch, geometry, jobs,
-  outputbinary, outputtext, panels, recordingkind, shotlog, state, treatas]
+  outputbinary, outputtext, panels, recordingkind, shotlog, state, treatas, windowbook]
 import ../../view/[cutfolderwords, cutwords, recordingwords, theme]
 import chosensweep, marks, style
 
-const NameRoom = 256
+const NameRoom = SliceNameBytes + 1 ## the name's room and its ending NUL
 
 type
   CutUi* = object
@@ -37,6 +37,8 @@ type
     folder: string
     nameBuf: array[NameRoom, char]
     nameTouched: bool
+    seen: SliceDialog          ## the window book's choices as last taken (`takeBook`)
+    posts: seq[Command]        ## the user's changes of a choice, posted at the end of the frame
     shots: CutShots
     shotsKey: tuple[id, revision: int]
     haveShots: bool
@@ -102,9 +104,63 @@ proc nameText(ui: CutUi): string =
   $cast[cstring](unsafeAddr ui.nameBuf[0])
 
 proc setName(ui: var CutUi; name: string) =
+  zeroMem(addr ui.nameBuf[0], ui.nameBuf.len)
   let n = min(name.len, NameRoom - 1)
   for i in 0 ..< n: ui.nameBuf[i] = name[i]
   ui.nameBuf[n] = '\0'
+
+func alignOf(k: SliceAlignKind): SliceAlign =
+  case k
+  of sakNearest: saNearest
+  of sakLinear: saLinear
+  of sakCubic: saCubic
+  of sakSinc: saSinc
+
+func alignKind(a: SliceAlign): SliceAlignKind =
+  case a
+  of saNearest: sakNearest
+  of saLinear: sakLinear
+  of saCubic: sakCubic
+  of saSinc: sakSinc
+
+func standardOf(k: SliceFormatKind): CutStandard =
+  if k == sfkSegy: csSegy else: csSegdRev3
+
+func orderOf(k: SliceOrderKind): CutOrder =
+  case k
+  of sokSource: coAsSource
+  of sokStation: coByFlag
+  of sokComponent: coByComponent
+
+func orderKind(o: CutOrder): SliceOrderKind =
+  case o
+  of coAsSource: sokSource
+  of coByFlag: sokStation
+  of coByComponent: sokComponent
+
+proc post(ui: var CutUi; patch: SlicePatch) =
+  ## A choice of the user's goes to the window book, which keeps it with the project.
+  ui.posts.add Command(kind: ckWindows, window: widSlice,
+    windowPatch: WindowPatch(slice: patch))
+
+proc takeBook(ui: var CutUi; st: AppState) =
+  ## Takes the window book's choices when they changed (a project opened or closed, an
+  ## agent's command, or the user's own change coming back). The name goes into the input's
+  ## buffer unless the buffer holds it already; a book with none brings the proposed name back.
+  let b = st.windows.slice
+  if b == ui.seen: return
+  ui.align = alignOf(b.align)
+  ui.standard = standardOf(b.format)
+  ui.order = orderOf(b.order)
+  ui.skipText = b.noText
+  ui.skipBinary = b.noBinary
+  if b.name != ui.seen.name and b.name != ui.nameText:
+    if b.name.len > 0:
+      ui.setName(b.name)
+      ui.nameTouched = true
+    else:
+      ui.nameTouched = false
+  ui.seen = b
 
 proc tip(text: string) =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
@@ -200,6 +256,7 @@ proc drawAlign(ui: var CutUi; marks: var Marks) =
     for a in SliceAlign:
       if igSelectable_Bool(alignWords(a).cstring, a == ui.align, 0, ImVec2_c(x: 0, y: 0)):
         ui.align = a
+        ui.post(SlicePatch(align: some(alignKind(a))))
       marks.mark("cut.align " & alignWords(a))
       tip(alignTip(a))
     igEndCombo()
@@ -216,6 +273,7 @@ proc drawOrder(ui: var CutUi; marks: var Marks; groupable, carried: bool) =
       igBeginDisabled(off)
       if igSelectable_Bool(orderWords(o).cstring, o == shownOrder, 0, ImVec2_c(x: 0, y: 0)):
         ui.order = o
+        ui.post(SlicePatch(order: some(orderKind(o))))
       igEndDisabled()
       marks.mark("cut.order " & orderWords(o) & (if off: ".off" else: ""))
       tip(if off: OrderOneComponent else: orderTip(o))
@@ -233,6 +291,7 @@ proc drawHeaders(ui: var CutUi; st: AppState; marks: var Marks) =
     if igCheckbox(("Use the project's text header template '" & text.get.name &
         "'##cut.text").cstring, addr use):
       ui.skipText = not use
+      ui.post(SlicePatch(useText: some(use)))
     marks.mark("cut.useText")
     tip(UseTextTip)
   let binary = chosenBinary(st)
@@ -241,6 +300,7 @@ proc drawHeaders(ui: var CutUi; st: AppState; marks: var Marks) =
     if igCheckbox(("Use the project's binary header set '" & binary.get.name &
         "'##cut.binary").cstring, addr use):
       ui.skipBinary = not use
+      ui.post(SlicePatch(useBinary: some(use)))
     marks.mark("cut.useBinary")
     tip(UseBinaryTip)
 
@@ -285,6 +345,7 @@ proc drawFormat(ui: var CutUi; marks: var Marks; sourceSegd, builtFromOptions: b
       if igSelectable_Bool(standardWords(s, sourceSegd).cstring, s == ui.standard, 0,
           ImVec2_c(x: 0, y: 0)):
         ui.standard = s
+        ui.post(SlicePatch(format: some(if s == csSegy: sfkSegy else: sfkSegd)))
       marks.mark("cut.format " & standardWords(s, sourceSegd))
     igEndCombo()
   marks.mark("cut.format")
@@ -539,6 +600,7 @@ proc drawCut*(ui: var CutUi; st: AppState; t: Theme; marks: var Marks): CutDraw 
   ui.left.dropOver(st.jobs) # also while the window is closed
   ui.heldLeft.dropOver(st.jobs)
   if not ui.shown: return
+  ui.takeBook(st)
   if ui.bringUp:
     igSetWindowFocus_Str(CutWindowTitle.cstring)
     ui.bringUp = false
@@ -649,6 +711,9 @@ proc drawCut*(ui: var CutUi; st: AppState; t: Theme; marks: var Marks): CutDraw 
     if igInputText("File name##cut".cstring, cast[cstring](addr ui.nameBuf[0]),
         csize_t(NameRoom), 0, nil, nil):
       ui.nameTouched = true
+      let typed = ui.nameText
+      if typed.isFileName and typed != st.windows.slice.name:
+        ui.post(SlicePatch(name: some(typed)))
     marks.mark("cut.name")
     let nameWhy = nameProblem(ui.nameText)
     if nameWhy.len > 0 and ui.nameTouched: coloured(nameWhy, t.roles[rlWarning], wide)
@@ -711,4 +776,6 @@ proc drawCut*(ui: var CutUi; st: AppState; t: Theme; marks: var Marks): CutDraw 
     ui.considerFolder(st, folderOpts)
     ui.drawFolder(st, t, marks, wide, folderOpts)
   igEnd()
+  result.commands.add ui.posts
+  ui.posts.setLen 0
   if not open: ui.closeCut(st)

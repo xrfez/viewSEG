@@ -1,7 +1,8 @@
 ## The window book: job settings of the windows, kept in `layout.nif`
 ## beside the arrangement (docs/project.md). One object, one mutator.
 ## The Files window's sort order, filter text and two drop-downs, the Records and Trace
-## rules windows' sort orders, and the Output window's write choices, are the settings so far.
+## rules windows' sort orders, the Output window's write choices and the Slice dialog's
+## choices are the settings so far.
 
 import std/options
 import nif
@@ -11,6 +12,8 @@ const
     ## a `(windows)` node larger than this is skipped; the arrangement still loads
   FilterBytes* = 128
     ## the longest filter text a window keeps; a longer one is cut
+  SliceNameBytes* = 255
+    ## the longest file name the Slice dialog keeps; a longer one is cut
 
 type
   WindowId* = enum
@@ -19,6 +22,7 @@ type
     widRecords = "records"
     widRules = "rules"
     widOutput = "output"
+    widSlice = "slice"
 
   FilesColumn* = enum
     ## A Files window column, as `layout.nif` names it. Not a `FileColumn`
@@ -102,6 +106,40 @@ type
     keepOwn*: bool ## keep the file's own positions
     noMirror*: bool ## the source's folders are not mirrored in the destination
 
+  SliceAlignKind* = enum
+    ## How the Slice dialog aligns a record's start to the samples, as `layout.nif` names it.
+    sakNearest = "nearest"
+    sakLinear = "linear"
+    sakCubic = "cubic"
+    sakSinc = "sinc"
+
+  SliceFormatKind* = enum
+    ## The format the Slice dialog writes, as `layout.nif` names it.
+    sfkSegd = "segd"
+    sfkSegy = "segy"
+
+  SliceOrderKind* = enum
+    ## The order of a sliced record's traces, as `layout.nif` names it.
+    sokSource = "source"
+    sokStation = "station"
+    sokComponent = "component"
+
+  SliceDialog* = object
+    ## The Slice dialog's choices: the alignment, the format, the trace order, the two header
+    ## choices of a SEG-Y output and the file name the user typed. The record length (the
+    ## user's settings keep it), the correlated tick, the folders, the shots and every result
+    ## are not here. A field is the way a choice departs from an untouched dialog, so that a
+    ## default-initialised book is that dialog; read the header choices through `useText` and
+    ## `useBinary`.
+    align*: SliceAlignKind
+    format*: SliceFormatKind
+    order*: SliceOrderKind
+    noText*: bool ## the project's text header template is not used
+    noBinary*: bool ## the project's binary header set is not used
+    name*: string
+      ## the file name the user typed, at most `SliceNameBytes` bytes, no folder; empty: the
+      ## dialog proposes one
+
   FilesWindow* = object
     ## The Files window's settings.
     order*: Option[FilesOrder] ## `none`: nothing was chosen, the table's own default stands
@@ -124,6 +162,7 @@ type
     records*: RecordsWindow
     rules*: RulesWindow
     output*: OutputWindow
+    slice*: SliceDialog
 
   OutputPatch* = object
     ## The Output window's settings a `ckWindows` command sets; `none`: not given.
@@ -132,12 +171,21 @@ type
     reversals*, dropKilled*, ownFilters*, shifts*, correlate*, sortOn*, keepOwn*,
       mirror*: Option[bool]
 
+  SlicePatch* = object
+    ## The Slice dialog's settings a `ckWindows` command sets; `none`: not given.
+    align*: Option[SliceAlignKind]
+    format*: Option[SliceFormatKind]
+    order*: Option[SliceOrderKind]
+    useText*, useBinary*: Option[bool]
+    name*: Option[string]
+      ## the file name (cut at `SliceNameBytes`); one with a folder in it is not taken
+
   WindowPatch* = object
     ## The settings a `ckWindows` command sets. A field that is `none` is not
     ## given: the book keeps its own. The Files window's sort order, filter,
     ## controller and vibrator, and the Records window's sort order
     ## (`recordsOrder`) and the Trace rules window's (`rulesOrder`), and the Output window's
-    ## write choices (`output`).
+    ## write choices (`output`) and the Slice dialog's choices (`slice`).
     order*: Option[FilesOrder]
     filter*: Option[string] ## the Files window's filter text (cut at `FilterBytes`)
     controller*: Option[int64] ## the Files window's controller serial; given below 0: all
@@ -145,13 +193,31 @@ type
     recordsOrder*: Option[RecordsOrder] ## the Records window's sort order
     rulesOrder*: Option[RulesOrder] ## the Trace rules window's sort order
     output*: OutputPatch ## the Output window's write choices
+    slice*: SlicePatch ## the Slice dialog's choices
+
+func cutBytes(text: string; limit: int): string =
+  ## `text` cut to `limit` bytes, not through a UTF-8 character.
+  if text.len <= limit: return text
+  var n = limit
+  while n > 0 and (ord(text[n]) and 0xC0) == 0x80: dec n
+  text[0 ..< n]
 
 func cutFilter*(text: string): string =
   ## `text` cut to `FilterBytes` bytes, not through a UTF-8 character.
-  if text.len <= FilterBytes: return text
-  var n = FilterBytes
-  while n > 0 and (ord(text[n]) and 0xC0) == 0x80: dec n
-  text[0 ..< n]
+  cutBytes(text, FilterBytes)
+
+func cutName*(text: string): string =
+  ## `text` cut to `SliceNameBytes` bytes, not through a UTF-8 character.
+  cutBytes(text, SliceNameBytes)
+
+func isFileName*(text: string): bool =
+  ## Whether `text` is a name, not a path: no folder separator, either kind.
+  '/' notin text and '\\' notin text
+
+func useText*(d: SliceDialog): bool {.inline.} = not d.noText
+  ## Whether the project's text header template is used (on in an untouched dialog).
+func useBinary*(d: SliceDialog): bool {.inline.} = not d.noBinary
+  ## Whether the project's binary header set is used (on in an untouched dialog).
 
 func reversals*(o: OutputWindow): bool {.inline.} = not o.noReversals
   ## Whether the reversals are applied (on in an untouched window).
@@ -190,6 +256,22 @@ proc apply(book: var OutputWindow; patch: OutputPatch) =
   if patch.keepOwn.isSome: book.keepOwn = patch.keepOwn.get
   if patch.mirror.isSome: book.noMirror = not patch.mirror.get
 
+func given(book: SliceDialog; asked: SlicePatch): SlicePatch =
+  if asked.align.isSome: result.align = some(book.align)
+  if asked.format.isSome: result.format = some(book.format)
+  if asked.order.isSome: result.order = some(book.order)
+  if asked.useText.isSome: result.useText = some(book.useText)
+  if asked.useBinary.isSome: result.useBinary = some(book.useBinary)
+  if asked.name.isSome: result.name = some(book.name)
+
+proc apply(book: var SliceDialog; patch: SlicePatch) =
+  if patch.align.isSome: book.align = patch.align.get
+  if patch.format.isSome: book.format = patch.format.get
+  if patch.order.isSome: book.order = patch.order.get
+  if patch.useText.isSome: book.noText = not patch.useText.get
+  if patch.useBinary.isSome: book.noBinary = not patch.useBinary.get
+  if patch.name.isSome and patch.name.get.isFileName: book.name = cutName(patch.name.get)
+
 func given*(book: WindowBook; id: WindowId; asked: WindowPatch): WindowPatch =
   ## The patch holding `book`'s own value of every setting `asked` gives, and
   ## none of the others. A command object given in part is decoded onto it, so
@@ -208,6 +290,8 @@ func given*(book: WindowBook; id: WindowId; asked: WindowPatch): WindowPatch =
       result.rulesOrder = some(book.rules.order.get(RulesOrder()))
   of widOutput:
     result.output = book.output.given(asked.output)
+  of widSlice:
+    result.slice = book.slice.given(asked.slice)
 
 proc apply*(book: var WindowBook; id: WindowId; patch: WindowPatch) =
   ## The one way a window book changes: the settings `patch` gives, of `id`,
@@ -226,6 +310,17 @@ proc apply*(book: var WindowBook; id: WindowId; patch: WindowPatch) =
     if patch.rulesOrder.isSome: book.rules.order = patch.rulesOrder
   of widOutput:
     book.output.apply(patch.output)
+  of widSlice:
+    book.slice.apply(patch.slice)
+
+type SliceKey = enum
+  ## The Slice dialog's choices, as `(slice ...)` names them.
+  slkAlign = "align"
+  slkFormat = "format"
+  slkOrder = "order"
+  slkText = "text"
+  slkBinary = "binary"
+  slkName = "name"
 
 type OutputTick = enum
   ## The Output window's ticks, as `(output ...)` names them.
@@ -268,7 +363,9 @@ proc writeWindows*(w: var NifWriter; book: WindowBook) =
   ## names one (not "all"); `(records)` and `(rules)` only when their order was chosen.
   ## `(output (format segd) (filter "text") (reversals off) (killed off) (filters off)
   ## (shifts off) (correlate on) (sort off) (keepOwn on) (mirror off))` holds only what
-  ## differs from the untouched window, and is left out when nothing does.
+  ## differs from the untouched window, and is left out when nothing does. So does
+  ## `(slice (align linear) (format segy) (order station) (text off) (binary off)
+  ## (name "file.sgy"))` for the Slice dialog.
   w.open("windows")
   w.open("files")
   if book.files.order.isSome:
@@ -322,6 +419,34 @@ proc writeWindows*(w: var NifWriter; book: WindowBook) =
         w.open($t)
         w.ident(if o.tick(t): "on" else: "off")
         w.close()
+    w.close()
+  if book.slice != SliceDialog():
+    let d = book.slice
+    w.open("slice")
+    if d.align != SliceDialog().align:
+      w.open("align")
+      w.ident($d.align)
+      w.close()
+    if d.format != SliceDialog().format:
+      w.open("format")
+      w.ident($d.format)
+      w.close()
+    if d.order != SliceDialog().order:
+      w.open("order")
+      w.ident($d.order)
+      w.close()
+    if d.noText:
+      w.open("text")
+      w.ident("off")
+      w.close()
+    if d.noBinary:
+      w.open("binary")
+      w.ident("off")
+      w.close()
+    if d.name.len > 0:
+      w.open("name")
+      w.add cutName(d.name)
+      w.close()
     w.close()
   w.close()
 
@@ -498,6 +623,57 @@ proc readOutput(n: NifNode; name: string; problems: var seq[string]): OutputWind
           say(problems, name & " line " & $c.line & ": (" & c.tag &
             ") is not on or off; the default stands.")
 
+proc readSlice(n: NifNode; name: string; problems: var seq[string]): SliceDialog =
+  var seen: set[SliceKey]
+  for c in n.kids:
+    let key = if c.kind == nkTree: columnNamed[SliceKey](c.tag) else: none(SliceKey)
+    if key.isNone:
+      say(problems, name & " line " & $c.line & ": " & describe(c) &
+        " in (slice) is not known; skipped.")
+    elif key.get in seen:
+      say(problems, name & " line " & $c.line & ": (" & c.tag &
+        ") is already set; the later one is skipped.")
+    else:
+      seen.incl key.get
+      let word = if c.kids.len == 1 and c.kids[0].kind == nkIdent: c.kids[0].text else: ""
+      case key.get
+      of slkAlign:
+        let v = columnNamed[SliceAlignKind](word)
+        if v.isSome: result.align = v.get
+        else:
+          say(problems, name & " line " & $c.line &
+            ": (align) is not nearest, linear, cubic or sinc; nearest stands.")
+      of slkFormat:
+        let v = columnNamed[SliceFormatKind](word)
+        if v.isSome: result.format = v.get
+        else:
+          say(problems, name & " line " & $c.line &
+            ": (format) is not segd or segy; SEG-D stands.")
+      of slkOrder:
+        let v = columnNamed[SliceOrderKind](word)
+        if v.isSome: result.order = v.get
+        else:
+          say(problems, name & " line " & $c.line &
+            ": (order) is not source, station or component; source stands.")
+      of slkText, slkBinary:
+        if word == "on" or word == "off":
+          if key.get == slkText: result.noText = word == "off"
+          else: result.noBinary = word == "off"
+        else:
+          say(problems, name & " line " & $c.line & ": (" & c.tag &
+            ") is not on or off; the default stands.")
+      of slkName:
+        if c.kids.len != 1 or c.kids[0].kind != nkString:
+          say(problems, name & " line " & $c.line & ": (name) is not one string; skipped.")
+        elif not c.kids[0].text.isFileName:
+          say(problems, name & " line " & $c.line &
+            ": (name) holds a folder, not a file name; skipped.")
+        else:
+          result.name = cutName(c.kids[0].text)
+          if result.name.len < c.kids[0].text.len:
+            say(problems, name & " line " & $c.line & ": the name is over " &
+              $SliceNameBytes & " bytes; it was cut.")
+
 proc readWindows*(n: NifNode; name: string; problems: var seq[string]): WindowBook =
   ## The window book in `(windows ...)`. A node over `WindowsBytes` is
   ## skipped, said once, and the default stands. A child this version does
@@ -510,6 +686,7 @@ proc readWindows*(n: NifNode; name: string; problems: var seq[string]): WindowBo
   var recordsSet = false
   var rulesSet = false
   var outputSet = false
+  var sliceSet = false
   for c in n.kids:
     if c.isTree("files"):
       if filesSet:
@@ -539,6 +716,13 @@ proc readWindows*(n: NifNode; name: string; problems: var seq[string]): WindowBo
       else:
         result.output = readOutput(c, name, problems)
         outputSet = true
+    elif c.isTree("slice"):
+      if sliceSet:
+        say(problems, name & " line " & $c.line &
+          ": (slice) is already set; the later one is skipped.")
+      else:
+        result.slice = readSlice(c, name, problems)
+        sliceSet = true
     else:
       say(problems, name & " line " & $c.line & ": " & describe(c) &
         " in (windows) is not known; skipped.")
