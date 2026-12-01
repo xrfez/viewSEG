@@ -528,8 +528,8 @@ Turn agent control on for agents you would let do what you can do in the windows
    only your change: if an
   agent set the gain and you then pick another display mode, the mode is saved and the
   gain stays as you last set it. When viewSEG starts again, everything is as you last left
-  it by hand, whatever agents did, except a Files window sort, filter, controller or vibrator an agent kept at keep or
-  write. An export of the settings writes yours. Messages and
+  it by hand, whatever agents did, except a Files window sort, filter, controller or vibrator, or a Records
+  window sort, an agent kept at keep or write. An export of the settings writes yours. Messages and
   the session log still list every command an agent gave. Opening a file writes its index
   cache, as when you open it. Numbers no control would take are brought within the
   controls' ranges.

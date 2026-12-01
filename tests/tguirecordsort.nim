@@ -7,15 +7,21 @@
 ## traces is shown again. A click on a header that is shown, with the book's column
 ## missing, is the user's and replaces it.
 ##
+## Sorting, then opening a project, does not write a Records order into the
+## project's layout: the table is put back on its default, and that push is not
+## a click. Switching is covered in `trecordsort` (no window): each project
+## shows its own order, or none.
+##
 ## Seen to fail: with the chosen column's missing treated as nothing chosen (the
 ## table's spec posted as a click), "a missing column changed the book to place";
 ## with the header click not posting the window command, "a header click did not
-## reach the book".
+## reach the book"; with the push back to the default read back as a click,
+## the project's layout gained `(records`.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
 import std/[math, monotimes, options, os, strutils]
-import viewSEG/core/[geometry, layouts, state]
+import viewSEG/core/[geometry, layouts, project, state]
 import viewSEG/ui/imgui/app
 import viewSEG/view/theme
 import utils/[fixtures, waiting]
@@ -97,6 +103,70 @@ proc main*() =
     let text = squeezed(readFile(config / LayoutFileName))
     doAssert "(records(orderaux))" in text, text
     echo "tguirecordsort: a click reaches the book; a missing column leaves it"
+
+    block openProject:
+      let config = fx.dir / "openproj"
+      createDir(config)
+      let field = fx.dir / "field"
+      let job = fx.dir / "Job"
+      createDir(field)
+      var stage = 0
+      var wait = 0
+      var since = getMonoTime()
+      var failed = ""
+      var at: Vec2
+      proc click(f: FrameInfo; mark: string) =
+        if wait == 1:
+          at = f.markOf(mark).centre
+          f.moveMouse(at)
+        if wait == 3: f.pressMouse(at, true)
+        if wait == 5: f.pressMouse(at, false)
+      proc hook(f: FrameInfo) =
+        inc wait
+        if f.index == 0: f.keepInMainWindow
+        template next(n: int) =
+          stage = n
+          wait = 0
+        if overdue(f.index, 3000, since):
+          failed = "stopped at stage " & $stage
+          f.stop()
+          return
+        case stage
+        of 0:
+          if wait > 5 and f.markOf("records.header Aux").size.x > 0:
+            next 1
+        of 1:
+          f.click("records.header Aux")
+          if wait > 10:
+            if f.order != RecordsOrder(column: rscAux):
+              failed = "a header click did not reach the book: " & $f.order
+              f.stop()
+            else:
+              next 2
+        of 2:
+          if wait == 1:
+            f.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
+          if f.core.inProject and f.core.projectOpening.len == 0 and
+              f.markOf("records.header Aux").size.x > 0:
+            next 3
+        of 3:
+          # the table has drawn with the project's book; the push's next frame has passed
+          if wait > 6:
+            if f.core.windows.records.order.isSome:
+              failed = "opening a project wrote a Records sort: " & $f.order.column
+            f.flush()
+            f.stop()
+        else: f.stop()
+      let code = run(RunOptions(persist: true, configDir: some(config),
+        openPaths: @[withAux], windowSize: (1600, 1000), indexCacheDir: some(fx.dir / "cache2"),
+        theme: forceDark, userThemeDir: some(fx.dir / "no-user-themes"), onFrame: hook))
+      doAssert code == 0, "run() exit code " & $code
+      doAssert failed.len == 0, failed
+      let layout = job / ProjectLayoutName
+      doAssert fileExists(layout), "the project wrote no layout"
+      let text = squeezed(readFile(layout))
+      doAssert "(records" notin text, "the project's layout gained a Records sort: " & text
+      echo "tguirecordsort: opening a project does not keep the table's default as a sort"
 
 when isMainModule:
   main()

@@ -112,11 +112,12 @@ proc syncSort(ui: var RecordListUi; st: AppState; shown: array[RecordSort, bool]
     specs: ptr ImGuiTableSortSpecs; commands: var seq[Command]) =
   ## Sets `ui.sortBy` and `ui.descending` for this frame from the book and the
   ## table. A click posts `ckWindows`; until that lands the rows follow what was
-  ## asked. With nothing chosen (or the chosen column not shown) the table's own
-  ## default stands and only a click is posted; the table's first spec is not a
-  ## click. The book's sort is pushed into the table once, and again when it
-  ## differs from the table's (another project's, an agent's); a book that goes
-  ## back to nothing puts the table back on its default.
+  ## asked. With nothing chosen the table's own default stands and only a click
+  ## is posted; the table's first spec is not a click. A chosen column that is
+  ## not shown is not a click: the book keeps it, and a click on a header that
+  ## is shown replaces it. The book's sort is pushed into the table when it
+  ## differs (another project's, an agent's); a book that goes back to nothing
+  ## puts the table back on its default. A spec the program pushed is not a click.
   if specs == nil or specs.SpecsCount <= 0: return
   let book = st.windows.records.order
   let chosen = book.isSome and shown[recordSort(book.get.column)]
@@ -131,6 +132,10 @@ proc syncSort(ui: var RecordListUi; st: AppState; shown: array[RecordSort, bool]
   proc push(c: RecordSort; down: bool) =
     igTableSetColumnSortDirection(cint(c),
       if down: ImGui_SortDirection_Descending else: ImGui_SortDirection_Ascending, false)
+    # the push dirties the specs for the next frame; read that back now and drop
+    # it, so the program's own spec is not taken for a click
+    discard igTableGetSortSpecs()
+    specs.SpecsDirty = false
   (ui.sortBy, ui.descending) = asked
   if chosen:
     ui.sortHidden = false
@@ -144,7 +149,8 @@ proc syncSort(ui: var RecordListUi; st: AppState; shown: array[RecordSort, bool]
   elif book.isSome:
     # the chosen column is not shown (the file has no such values, or it is hidden):
     # the table's spec that follows is not the user's click and the book keeps the
-    # choice, which is pushed again when the column is shown; a later click is
+    # choice, which is pushed again when the column is shown; a later click on a
+    # header that is shown is the user's and replaces it
     ui.sortChosen = true
     if not ui.sortHidden:
       ui.sortHidden = true
@@ -153,7 +159,7 @@ proc syncSort(ui: var RecordListUi; st: AppState; shown: array[RecordSort, bool]
   else:
     ui.sortHidden = false
     if ui.sortChosen:
-      # the book went back to nothing chosen: the table's default
+      # the book went back to nothing chosen: the table's default, not a click
       ui.sortChosen = false
       push(rsPlace, false)
       (ui.sortBy, ui.descending) = (rsPlace, false)

@@ -5,7 +5,8 @@
 ## default stands, nothing is written); a setting given in part changes only the
 ## field given; an agent's change below level keep lasts the session and is not
 ## written, keep is, and a flush reaches `layout.nif`; opening a project does not
-## carry the user's sort over. No window is drawn here.
+## carry the user's sort over. Switching from one open project to another carries
+## no sort across: each project shows its own, or none. No window is drawn here.
 ##
 ## Seen to fail: with the writer leaving out the `(records ...)` node, a saved
 ## layout had no `(windows (records (order`; with the reader skipping it, the
@@ -159,6 +160,41 @@ proc main*() =
     doAssert settle(st, not st.inProject), "the project did not close"
     doAssert st.windows.records.order == some(RecordsOrder(column: rscDead, descending: true)),
       "the project's sort was carried over / the user's did not come back"
+    st.shutdown()
+
+  block projectSwitch:
+    # one open project to another: each shows its own order, or none
+    let cfg = tmp / "switch"
+    let field = tmp / "switch-field"
+    let jobA = tmp / "JobA"
+    let jobB = tmp / "JobB"
+    createDir(field)
+    var st = start(cfg)
+    st.apply Command(kind: ckNewProject, projectPath: jobA, dataFolders: @[field])
+    doAssert settle(st, st.inProject and st.project.dir == jobA), "project A did not open"
+    setOrder(st, rscAux, true)
+    st.flushFiles()
+    doAssert "(records(orderauxdown))" in squeezed(readFile(jobA / ProjectLayoutName))
+    st.apply Command(kind: ckNewProject, projectPath: jobB, dataFolders: @[field])
+    doAssert settle(st, st.inProject and st.project.dir == jobB), "project B did not open"
+    doAssert st.windows.records.order.isNone, "A's sort was carried into B"
+    st.flushFiles()
+    if fileExists(jobB / ProjectLayoutName):
+      doAssert "records" notin squeezed(readFile(jobB / ProjectLayoutName)),
+        "switching wrote a Records sort into B"
+    setOrder(st, rscDead)
+    st.flushFiles()
+    doAssert "(records(orderdead))" in squeezed(readFile(jobB / ProjectLayoutName))
+    st.apply Command(kind: ckOpenProject, projectPath: jobA)
+    doAssert settle(st, st.inProject and st.project.dir == jobA), "project A did not reopen"
+    doAssert st.windows.records.order == some(RecordsOrder(column: rscAux, descending: true)),
+      "B's sort was carried into A / A's did not come back"
+    doAssert "(records(orderauxdown))" in squeezed(readFile(jobA / ProjectLayoutName))
+    doAssert "orderdead" notin squeezed(readFile(jobA / ProjectLayoutName))
+    st.apply Command(kind: ckOpenProject, projectPath: jobB)
+    doAssert settle(st, st.inProject and st.project.dir == jobB), "project B did not reopen"
+    doAssert st.windows.records.order == some(RecordsOrder(column: rscDead)),
+      "A's sort was carried back into B"
     st.shutdown()
   removeDir(tmp)
 
