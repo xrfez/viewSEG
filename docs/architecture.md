@@ -566,7 +566,7 @@ anew takes the points away, `ckClearSelection` takes both.
 **A shot log's shots** (`core/shotmap`) are a survey layer of their own (`loShotLog`, sources only,
 one point a row with a position, each row found again from its point: `shotRows`). The layer is
 made on the shot log's job (`shotlogjobs.fill`, with the log's index for follow), put in the
-survey in place of the one before when the job ends (`setShotLayer`) and taken off with the log.
+survey in place of the one before when the job ends (`setShotLayer`), named by the project's copy from the moment the project holds one, else by the file it was read from, and taken off with the log.
 Its tick is a map layer key of kind `mlShotLog`; it is in no group the user can hide, links to no
 trace, and the map draws it through the same buffers and levels as the others (a filled diamond:
 `skDiamond`).

@@ -2238,16 +2238,29 @@ proc mapFileToken*(dir, path: string): string =
   if rel.isMapToken: result = rel
 
 proc clearMapLayerChoices(state: var AppState) =
-  ## The size and tick of every map layer, gone. A project open replaces the book, and
-  ## the choices of the one before must not carry across. Not a layout save.
-  if state.map.hidden.len == 0 and state.map.scales.len == 0: return
-  state.map.hidden.setLen(0)
-  state.map.scales.clear()
-  inc state.map.revision
+  ## The size and tick of every map layer the book can name, gone. A project open
+  ## replaces the book, and those of the one before must not carry across. A tick the
+  ## book does not keep (the highlight, a file the project does not hold) lasts the
+  ## session. Not a layout save.
+  let dir = state.project.dir
+  var hidden: seq[MapLayerKey] = @[]
+  var dropped = false
+  for key in state.map.hidden:
+    if mapFileToken(dir, key.path).len == 0: hidden.add key
+    else: dropped = true
+  if hidden.len != state.map.hidden.len: state.map.hidden = hidden
+  var kept = initTable[MapLayerKey, float32]()
+  for key, scale in state.map.scales:
+    if mapFileToken(dir, key.path).len == 0: kept[key] = scale
+    else: dropped = true
+  if kept.len != state.map.scales.len: state.map.scales = kept
+  if dropped: inc state.map.revision
 
-proc adoptMapFile(state: var AppState; origin: LayerOrigin; path: string) =
+proc adoptMapFile(state: var AppState; origin: LayerOrigin; path: string;
+    resetMissing = false) =
   ## The book's size and tick for `path`, onto the loaded layer, without a layout save.
-  ## A file outside the project, or one the book does not name, is left as it is.
+  ## A file outside the project is left as it is. With `resetMissing`, a layer the book
+  ## does not name is shown at scale 1: the live map and the book agree.
   let token = mapFileToken(state.project.dir, path)
   if token.len == 0: return
   let kind = case origin
@@ -2260,23 +2273,30 @@ proc adoptMapFile(state: var AppState; origin: LayerOrigin; path: string) =
     of loShotLog: mlShotLog
   for role in PointRole:
     let bookRole = if role == prReceiver: mbrReceiver else: mbrSource
-    let at = state.windows.mapAt(token, bookRole, kind)
-    if at < 0: continue
-    let e = state.windows.mapLayers[at]
     let key = MapLayerKey(kind: layerKind, path: path, role: role)
-    state.map.show(key, e.shown)
-    state.map.setScale(key, e.scaleOf)
+    let at = state.windows.mapAt(token, bookRole, kind)
+    if at < 0:
+      if resetMissing:
+        if not state.map.shown(key): state.map.show(key, true)
+        if state.map.scaleOf(key) != 1'f32: state.map.setScale(key, 1)
+    else:
+      let e = state.windows.mapLayers[at]
+      if state.map.shown(key) != e.shown: state.map.show(key, e.shown)
+      if state.map.scaleOf(key) != e.scaleOf: state.map.setScale(key, e.scaleOf)
 
-proc adoptLoadedMap(state: var AppState) =
+proc adoptLoadedMap(state: var AppState; resetMissing = false) =
   ## By index: a survey layer is large, and only its origin and path are read.
+  ## `resetMissing`: a loaded layer the book does not name is shown at scale 1.
   let n = state.survey.layers.len
   for i in 0 ..< n:
-    state.adoptMapFile(state.survey.layers[i].origin, state.survey.layers[i].path)
+    state.adoptMapFile(state.survey.layers[i].origin, state.survey.layers[i].path,
+      resetMissing)
 
 proc takeWindows*(state: var AppState; book: WindowBook) =
   ## Makes `book` the window book in effect and the one a save writes,
   ## without marking a save. A start and a project open use it. Map layer sizes and
-  ## ticks follow the book, and do not carry across from the one it replaces.
+  ## ticks the book keeps follow it, and do not carry across from the one it replaces.
+  ## A tick the book does not keep lasts the session.
   assertUiThread()
   if state.windows != book or state.keptWindows != book:
     state.windows = book
@@ -9594,19 +9614,47 @@ proc findShot(state: AppState; id: int): int =
   for i, s in state.shotLogs:
     if s.id == id: return i
 
+func shotLayerFile(state: AppState; loaded: LoadedShotLog): string =
+  ## The file a shot-log layer is named by: the project's copy, from the moment the
+  ## project holds one, else the file it was read from (the book does not keep that).
+  if state.inProject and loaded.stored.len > 0:
+    result = state.project.dir.partOf(loaded.stored.shotLogCopy)
+  elif loaded.source.len > 0: result = loaded.source
+  else: result = loaded.name
+
+proc moveMapChoice(state: var AppState; kind: MapLayerKind; fromPath, toPath: string) =
+  ## A layer renamed from `fromPath` to `toPath` keeps the size and tick set under the
+  ## old name, and the old name is left untouched. One name per layer.
+  if fromPath.len == 0 or fromPath == toPath: return
+  for role in PointRole:
+    let oldKey = MapLayerKey(kind: kind, path: fromPath, role: role)
+    let newKey = MapLayerKey(kind: kind, path: toPath, role: role)
+    let scale = state.map.scaleOf(oldKey)
+    let on = state.map.shown(oldKey)
+    if scale != 1'f32 or not on:
+      if state.map.shown(newKey) != on: state.map.show(newKey, on)
+      if state.map.scaleOf(newKey) != scale and validScale(scale):
+        state.map.setScale(newKey, scale)
+    if not state.map.shown(oldKey): state.map.show(oldKey, true)
+    if state.map.scaleOf(oldKey) != 1'f32: state.map.setScale(oldKey, 1)
+
 proc setShotLayer(state: var AppState; loaded: LoadedShotLog; layer: ref SurveyLayer) =
   ## Puts the map layer a job made of loaded shot log `loaded` in the survey, in place
-  ## of the one before; none (`layer` nil) takes the old one off.
+  ## of the one before; none (`layer` nil) takes the old one off. Named by the file the
+  ## project holds, from the moment it holds one.
   let at = state.survey.findShotLog(loaded.id)
   if layer == nil:
     if at >= 0: discard state.survey.remove(state.survey.layers[at].id)
   else:
+    let file = state.shotLayerFile(loaded)
+    var oldPath = ""
+    if at >= 0: oldPath = state.survey.layers[at].path
     layer.shotLog = loaded.id
-    layer.path = if loaded.source.len > 0: loaded.source else: loaded.name
+    layer.path = file
     layer.name = loaded.name
-    let path = layer.path
     discard state.survey.add(move layer[])
-    state.adoptMapFile(loShotLog, path)
+    if oldPath != file: state.moveMapChoice(mlShotLog, oldPath, file)
+    state.adoptMapFile(loShotLog, file)
 
 proc dropShotLayers(state: var AppState) =
   ## Takes every shot log's layer off the map.
@@ -9982,11 +10030,11 @@ proc tookShotImport(state: var AppState; w: ShotLogWork) =
   inc state.nextShotId
   state.shotLogs.add loaded
   state.follow.keep(loaded.id, r.index)
+  state.storeOrSay(state.shotLogs.high)
   state.setShotLayer(loaded, r.layer)
   inc state.shotLogsRev
   state.settleShotMap(r.log, r.map)
   if r.usedLast: state.log.add(sevInfo, "shot log", ColumnsAsLast)
-  state.storeOrSay(state.shotLogs.high)
 
 proc tookShotLoad(state: var AppState; w: ShotLogWork) =
   if not state.inProject: return
@@ -17035,7 +17083,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
       if state.project.dir.len > 0 and state.project.readOnly:
         state.log.add(sevInfo, "layouts", "Window settings are kept for this " &
           "session: the project is read-only.")
-    if nameWhy.len == 0 and cmd.window == widMap: state.adoptLoadedMap()
+    if nameWhy.len == 0 and cmd.window == widMap: state.adoptLoadedMap(resetMissing = true)
   of ckAgentLevel:
     if not keeps(cmd.origin):
       state.ignore(cmd, "The user does this in the window.")

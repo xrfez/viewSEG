@@ -9,12 +9,17 @@
 ## keep them"); with the scale check left out of the command, "the refusal was not in words";
 ## with an outside path taken by the book, "a layer outside the project was written"; with a
 ## save that left a default book unwritten, `"(map" notin squeezed(readFile(jobA /
-## ProjectLayoutName))` and the file still held the layer.
+## ProjectLayoutName))` and the file still held the layer. With a map patch that only applied
+## book entries still present, a loaded layer returned to untouched stayed at scale 2 ("stayed
+## at 2.0") and a hidden one stayed hidden. With a shot-log layer named by the file it was
+## imported from, `layout.nif` held no entry under the project's copy. With every map tick
+## cleared on project open, "opening a project cleared the highlight tick".
 
 import std/[json, math, options, os, strutils]
 import viewSEG/core/[layouts, project, state]
 import viewSEG/remote/tools
-import utils/waiting
+import viewSEG/view/maplayers
+import utils/[fixtures, waiting]
 
 func squeezed(s: string): string =
   for c in s:
@@ -37,6 +42,19 @@ proc mapBook(layers: varargs[MapLayerPatch]): WindowBook =
 proc setMap(st: var AppState; layers: seq[MapLayerPatch]; origin = coWindow) =
   st.apply Command(kind: ckWindows, origin: origin, window: widMap,
     windowPatch: WindowPatch(map: MapPatch(layers: layers)))
+
+func drawnScale(st: AppState; key: MapLayerKey): float32 =
+  result = -1
+  for v in st.mapLayers(MapInk()):
+    if v.key == key: return v.scale
+
+func drawnOwn(st: AppState; key: MapLayerKey): bool =
+  for v in st.mapLayers(MapInk()):
+    if v.key == key: return v.own
+
+func layerPath(st: AppState; origin: LayerOrigin): string =
+  for l in st.survey.layers:
+    if l.origin == origin: return l.path
 
 const
   Src = "survey/files/a.rps"
@@ -310,6 +328,124 @@ proc main*() =
     doAssert st.windows.mapLayers.len == 1 and st.keptWindows.mapLayers.len == 0,
       "the session's choice did not come back, or it was kept"
     st.shutdown()
+
+  block liveFollowsBook:
+    # A loaded layer the book returns to untouched is drawn that way, whoever sent the patch.
+    withFixtures fx:
+      let field = fx.dir / "field"
+      createDir(field)
+      let sps = fx.mapSps()
+      var st = start(fx.dir / "cfg")
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "Job", dataFolders: @[field])
+      doAssert settle(st, st.inProject), "the project did not open"
+      let src = st.project.dir / "survey" / "map.s"
+      createDir(src.parentDir)
+      copyFile(sps.s, src)
+      st.apply Command(kind: ckLoadSurvey, paths: @[src])
+      doAssert settle(st, st.survey.layers.len == 1 and st.jobs.active.len == 0),
+        "the survey was not loaded"
+      let path = st.layerPath(loSurveyFile)
+      let token = mapFileToken(st.project.dir, path)
+      doAssert token.len > 0, "the loaded file is not in the project: " & path
+      let key = MapLayerKey(kind: mlSurveyFile, path: path, role: prSource)
+      st.apply Command(kind: ckMapLayer, mapLayer: key, shown: true, mapScale: 2)
+      st.setMap(@[layer(token, mbrSource, mbkSurvey, 2)])
+      doAssert st.map.scaleOf(key) == 2
+      st.apply Command(kind: ckWindows, origin: coAgent, window: widMap,
+        windowPatch: WindowPatch(map: MapPatch(layers: @[
+          MapLayerPatch(file: token, role: mbrSource, kind: mbkSurvey, scale: some(1'f32),
+            shown: some(true))])))
+      doAssert st.windows.mapLayers.len == 0, "an untouched layer stayed in the book"
+      doAssert st.map.scaleOf(key) == 1, "stayed at " & $st.map.scaleOf(key)
+      doAssert st.map.shown(key), "a layer returned to untouched stayed hidden"
+      doAssert st.drawnScale(key) == 1 and st.drawnOwn(key)
+      st.apply Command(kind: ckMapLayer, mapLayer: key, shown: false)
+      st.setMap(@[layer(token, mbrSource, mbkSurvey, shown = false)])
+      doAssert not st.map.shown(key)
+      st.apply Command(kind: ckWindows, origin: coAgent, window: widMap,
+        windowPatch: WindowPatch(map: MapPatch(layers: @[
+          MapLayerPatch(file: token, role: mbrSource, kind: mbkSurvey, scale: some(1'f32),
+            shown: some(true))])))
+      doAssert st.map.shown(key), "a hidden layer the book returned to shown stayed hidden"
+      doAssert st.map.scaleOf(key) == 1 and st.drawnOwn(key)
+      st.setMap(@[layer(token, mbrSource, mbkSurvey, 2)], coAgent)
+      doAssert st.map.scaleOf(key) == 2 and st.drawnScale(key) == 2,
+        "the book set a scale the map did not draw"
+      let outKey = MapLayerKey(kind: mlSurveyFile, path: fx.dir / "other.r", role: prSource)
+      st.apply Command(kind: ckMapLayer, mapLayer: outKey, shown: true, mapScale: 3)
+      st.setMap(@[layer(token, mbrSource, mbkSurvey, 4)])
+      doAssert st.map.scaleOf(outKey) == 3 and st.map.shown(outKey),
+        "a layer the book does not name was reset"
+      st.shutdown()
+
+  block shotLogName:
+    # A shot log imported from outside is named by the project's copy, so a size set then
+    # is still drawn after the project is opened again. One entry, under that copy's name.
+    let sample = currentSourcePath().parentDir.parentDir / "samples" / "land" / "shotlog.csv"
+    withFixtures fx:
+      let field = fx.dir / "field"
+      createDir(field)
+      var st = start(fx.dir / "cfg")
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "JobS", dataFolders: @[field])
+      doAssert settle(st, st.inProject and st.jobs.active.len == 0), "the project did not open"
+      st.apply Command(kind: ckImportShotLog, logPath: sample)
+      doAssert settle(st, st.shotLogCount == 1), "the shot log was not read"
+      let path = st.layerPath(loShotLog)
+      let token = mapFileToken(st.project.dir, path)
+      let key = MapLayerKey(kind: mlShotLog, path: path, role: prSource)
+      st.apply Command(kind: ckMapLayer, mapLayer: key, shown: true, mapScale: 2)
+      if token.len > 0: st.setMap(@[layer(token, mbrSource, mbkShotLog, 2)])
+      doAssert settle(st, st.jobs.active.len == 0), "the copy was not written"
+      st.flushFiles()
+      let copyName = "shotlogs/" & st.shotLogStored(0)
+      doAssert st.keptWindows.mapLayers.len == 1 and st.keptWindows.mapLayers[0].file == copyName,
+        "layout would not keep the size under the project's copy: " &
+        $st.keptWindows.mapLayers.len
+      let written = squeezed(readFile(st.project.dir / ProjectLayoutName))
+      doAssert written.count("(layer") == 1, written
+      doAssert copyName in written, written
+      doAssert sample notin readFile(st.project.dir / ProjectLayoutName),
+        "the outside path was written"
+      let bytes = readFile(st.project.dir / ProjectLayoutName)
+      let job = st.project.dir
+      st.apply Command(kind: ckCloseProject)
+      doAssert settle(st, not st.inProject and st.jobs.active.len == 0), "the project did not close"
+      st.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert settle(st, st.inProject and st.shotLogCount == 1 and st.jobs.active.len == 0),
+        "the shot log did not come back"
+      let back = st.layerPath(loShotLog)
+      let backKey = MapLayerKey(kind: mlShotLog, path: back, role: prSource)
+      doAssert st.map.scaleOf(backKey) == 2 and st.drawnScale(backKey) == 2,
+        "the layer is not drawn at the kept scale: " & $st.map.scaleOf(backKey)
+      doAssert mapFileToken(job, back) == copyName, "reopen named the layer " & back
+      doAssert readFile(job / ProjectLayoutName) == bytes, "reopen rewrote the layout"
+      st.shutdown()
+
+  block sessionTicks:
+    # A hide of the highlight, and a size on a file the project does not hold, last the
+    # session. A size on a file the book can name does not carry into a project that has none.
+    withFixtures fx:
+      let job = fx.dir / "JobH"
+      let field = fx.dir / "field"
+      createDir(field)
+      let inside = job / "survey" / "files" / "a.rps"
+      let outside = fx.dir / "other.rps"
+      var st = start(fx.dir / "cfg")
+      st.apply Command(kind: ckMapLayer, mapLayer: HighlightKey, shown: false)
+      st.apply Command(kind: ckMapLayer, mapLayer: MapLayerKey(kind: mlSurveyFile,
+        path: outside, role: prSource), shown: true, mapScale: 2)
+      st.apply Command(kind: ckMapLayer, mapLayer: MapLayerKey(kind: mlSurveyFile,
+        path: inside, role: prSource), shown: true, mapScale: 3)
+      doAssert not st.map.shown(HighlightKey)
+      st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
+      doAssert settle(st, st.inProject), "the project did not open"
+      doAssert not st.map.shown(HighlightKey), "opening a project cleared the highlight tick"
+      doAssert st.map.scaleOf(MapLayerKey(kind: mlSurveyFile, path: outside, role: prSource)) == 2,
+        "a layer the book does not keep lost its size"
+      doAssert st.map.scaleOf(MapLayerKey(kind: mlSurveyFile, path: inside, role: prSource)) == 1,
+        "a layer the book keeps carried a session size into the project"
+      st.shutdown()
+
   removeDir(tmp)
 
 when isMainModule:
