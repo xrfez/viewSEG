@@ -2292,6 +2292,40 @@ proc adoptLoadedMap(state: var AppState; resetMissing = false) =
     state.adoptMapFile(state.survey.layers[i].origin, state.survey.layers[i].path,
       resetMissing)
 
+proc agreePatchedMap(state: var AppState; patch: MapPatch) =
+  ## After a window settings map patch: the session's memory of each patched layer
+  ## agrees with the book, loaded or not. A layer the book does not name (back to
+  ## untouched) forgets the size and the tick remembered for that key. A file the
+  ## project does not hold is left as it is: a size set for the session only survives
+  ## the file being unloaded and loaded again.
+  let dir = state.project.dir
+  if dir.len == 0: return
+  for e in patch.layers:
+    if not e.file.isMapToken: continue
+    let layerKind = case e.kind
+      of mbkSurvey: mlSurveyFile
+      of mbkTraces: mlTraces
+      of mbkShotLog: mlShotLog
+    let role = if e.role == mbrReceiver: prReceiver else: prSource
+    var keys: seq[MapLayerKey] = @[]
+    for key in state.map.hidden:
+      if key.kind == layerKind and key.role == role and mapFileToken(dir, key.path) == e.file:
+        keys.add key
+    for key in state.map.scales.keys:
+      if key.kind == layerKind and key.role == role and mapFileToken(dir, key.path) == e.file and
+          key notin keys:
+        keys.add key
+    let at = state.windows.mapAt(e.file, e.role, e.kind)
+    if at < 0:
+      for key in keys:
+        if not state.map.shown(key): state.map.show(key, true)
+        if state.map.scaleOf(key) != 1'f32: state.map.setScale(key, 1)
+    else:
+      let entry = state.windows.mapLayers[at]
+      for key in keys:
+        if state.map.shown(key) != entry.shown: state.map.show(key, entry.shown)
+        if state.map.scaleOf(key) != entry.scaleOf: state.map.setScale(key, entry.scaleOf)
+
 proc takeWindows*(state: var AppState; book: WindowBook) =
   ## Makes `book` the window book in effect and the one a save writes,
   ## without marking a save. A start and a project open use it. Map layer sizes and
@@ -17083,7 +17117,9 @@ proc applyCommand(state: var AppState; cmd: Command) =
       if state.project.dir.len > 0 and state.project.readOnly:
         state.log.add(sevInfo, "layouts", "Window settings are kept for this " &
           "session: the project is read-only.")
-    if nameWhy.len == 0 and cmd.window == widMap: state.adoptLoadedMap(resetMissing = true)
+    if nameWhy.len == 0 and cmd.window == widMap:
+      state.adoptLoadedMap(resetMissing = true)
+      state.agreePatchedMap(cmd.windowPatch.map)
   of ckAgentLevel:
     if not keeps(cmd.origin):
       state.ignore(cmd, "The user does this in the window.")

@@ -13,7 +13,11 @@
 ## book entries still present, a loaded layer returned to untouched stayed at scale 2 ("stayed
 ## at 2.0") and a hidden one stayed hidden. With a shot-log layer named by the file it was
 ## imported from, `layout.nif` held no entry under the project's copy. With every map tick
-## cleared on project open, "opening a project cleared the highlight tick".
+## cleared on project open, "opening a project cleared the highlight tick". With a map patch
+## that reset only a loaded layer, a layer returned to untouched while unloaded was drawn at
+## 2.0 again ("drawn at 2.0") and a hidden one stayed hidden ("stayed hidden"), both when a
+## survey file was loaded again (`takeSurvey`) and when a shot log's layer was put back
+## (`setShotLayer`).
 
 import std/[json, math, options, os, strutils]
 import viewSEG/core/[layouts, project, state]
@@ -445,6 +449,188 @@ proc main*() =
       doAssert st.map.scaleOf(MapLayerKey(kind: mlSurveyFile, path: inside, role: prSource)) == 1,
         "a layer the book keeps carried a session size into the project"
       st.shutdown()
+
+  block unloadedFollowsBook:
+    # A window settings patch that returns a layer to untouched also clears what the session
+    # remembers for that key, loaded or not, so a later load applies the book's absence.
+    # takeSurvey applies the book when a survey file is loaded. setShotLayer applies it when
+    # a shot log's layer is put back. Neither applied an absence.
+    withFixtures fx:
+      let field = fx.dir / "field"
+      createDir(field)
+      let sps = fx.mapSps()
+      var st = start(fx.dir / "cfg")
+      let job = fx.dir / "JobU"
+      st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
+      doAssert settle(st, st.inProject), "the project did not open"
+      let a = job / "survey" / "a.s"
+      let b = job / "survey" / "b.s"
+      let c = job / "survey" / "c.s"
+      createDir(a.parentDir)
+      copyFile(sps.s, a)
+      copyFile(sps.s, b)
+      copyFile(sps.s, c)
+      st.agentLevel = alKeep
+      st.apply Command(kind: ckLoadSurvey, paths: @[a])
+      doAssert settle(st, st.jobs.active.len == 0 and st.layerPath(loSurveyFile).len > 0),
+        "the survey was not loaded"
+      let path = st.layerPath(loSurveyFile)
+      let token = mapFileToken(st.project.dir, path)
+      doAssert token.len > 0, "the loaded file is not in the project: " & path
+      let key = MapLayerKey(kind: mlSurveyFile, path: path, role: prSource)
+      let other = MapLayerKey(kind: mlSurveyFile, path: c, role: prSource)
+      st.apply Command(kind: ckMapLayer, mapLayer: key, shown: true, mapScale: 2)
+      st.setMap(@[layer(token, mbrSource, mbkSurvey, 2)])
+      st.apply Command(kind: ckMapLayer, mapLayer: other, shown: true, mapScale: 3)
+      doAssert st.map.scaleOf(key) == 2
+      st.apply Command(kind: ckLoadSurvey, paths: @[b])
+      doAssert settle(st, st.jobs.active.len == 0 and st.layerPath(loSurveyFile) != path),
+        "the other source file did not replace it: " & st.layerPath(loSurveyFile)
+      doAssert st.map.scaleOf(key) == 2, "the size was forgotten when the layer was unloaded"
+      st.apply Command(kind: ckWindows, origin: coAgent, window: widMap,
+        windowPatch: WindowPatch(map: MapPatch(layers: @[
+          MapLayerPatch(file: token, role: mbrSource, kind: mbkSurvey, scale: some(1'f32),
+            shown: some(true))])))
+      doAssert st.windows.mapAt(token, mbrSource, mbkSurvey) < 0,
+        "an untouched layer stayed in the book"
+      doAssert st.map.scaleOf(other) == 3, "a patch of another layer cleared a session-only size"
+      st.apply Command(kind: ckLoadSurvey, paths: @[path])
+      doAssert settle(st, st.jobs.active.len == 0 and st.layerPath(loSurveyFile) == path),
+        "the survey was not loaded again"
+      doAssert st.map.scaleOf(key) == 1, "drawn at " & $st.map.scaleOf(key)
+      doAssert st.drawnScale(key) == 1 and st.map.shown(key) and st.drawnOwn(key)
+      doAssert st.windows.mapAt(token, mbrSource, mbkSurvey) < 0, "the later load wrote an entry"
+      st.apply Command(kind: ckMapLayer, mapLayer: key, shown: false)
+      st.setMap(@[layer(token, mbrSource, mbkSurvey, shown = false)])
+      doAssert not st.map.shown(key)
+      st.apply Command(kind: ckLoadSurvey, paths: @[b])
+      doAssert settle(st, st.jobs.active.len == 0 and st.layerPath(loSurveyFile) != path),
+        "the other source file did not replace it again"
+      doAssert not st.map.shown(key), "the tick was forgotten when the layer was unloaded"
+      st.apply Command(kind: ckWindows, origin: coAgent, window: widMap,
+        windowPatch: WindowPatch(map: MapPatch(layers: @[
+          MapLayerPatch(file: token, role: mbrSource, kind: mbkSurvey, scale: some(1'f32),
+            shown: some(true))])))
+      doAssert st.windows.mapAt(token, mbrSource, mbkSurvey) < 0
+      st.apply Command(kind: ckLoadSurvey, paths: @[path])
+      doAssert settle(st, st.jobs.active.len == 0 and st.layerPath(loSurveyFile) == path),
+        "the survey was not loaded again"
+      doAssert st.map.shown(key), "stayed hidden"
+      doAssert st.map.scaleOf(key) == 1 and st.drawnOwn(key) and st.drawnScale(key) == 1
+      st.shutdown()
+
+  block unloadedShotLog:
+    # The same absence, through the shot-log layer's load (setShotLayer), for the size and
+    # for the show tick.
+    let sample = currentSourcePath().parentDir.parentDir / "samples" / "land" / "shotlog.csv"
+    withFixtures fx:
+      let field = fx.dir / "field"
+      createDir(field)
+      var st = start(fx.dir / "cfg")
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "JobL", dataFolders: @[field])
+      doAssert settle(st, st.inProject and st.jobs.active.len == 0), "the project did not open"
+      st.agentLevel = alKeep
+      st.apply Command(kind: ckImportShotLog, logPath: sample)
+      doAssert settle(st, st.shotLogCount == 1 and st.jobs.active.len == 0),
+        "the shot log was not read"
+      let path = st.layerPath(loShotLog)
+      let token = mapFileToken(st.project.dir, path)
+      doAssert token.len > 0 and path.len > 0, "the shot log has no layer: " & path
+      let key = MapLayerKey(kind: mlShotLog, path: path, role: prSource)
+      st.apply Command(kind: ckMapLayer, mapLayer: key, shown: true, mapScale: 2)
+      st.setMap(@[layer(token, mbrSource, mbkShotLog, 2)])
+      doAssert st.map.scaleOf(key) == 2
+      st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
+      doAssert settle(st, st.shotLogCount == 0 and st.jobs.active.len == 0 and
+        st.layerPath(loShotLog).len == 0), "the shot log was not taken off"
+      doAssert st.map.scaleOf(key) == 2, "the size was forgotten when the layer was unloaded"
+      st.apply Command(kind: ckWindows, origin: coAgent, window: widMap,
+        windowPatch: WindowPatch(map: MapPatch(layers: @[
+          MapLayerPatch(file: token, role: mbrSource, kind: mbkShotLog, scale: some(1'f32),
+            shown: some(true))])))
+      doAssert st.windows.mapAt(token, mbrSource, mbkShotLog) < 0,
+        "an untouched layer stayed in the book"
+      st.apply Command(kind: ckImportShotLog, logPath: sample)
+      doAssert settle(st, st.shotLogCount == 1 and st.jobs.active.len == 0),
+        "the shot log was not read again"
+      doAssert st.layerPath(loShotLog) == path, "the copy was not the same file: " &
+        st.layerPath(loShotLog)
+      doAssert st.map.scaleOf(key) == 1, "drawn at " & $st.map.scaleOf(key)
+      doAssert st.drawnScale(key) == 1 and st.map.shown(key)
+      st.apply Command(kind: ckMapLayer, mapLayer: key, shown: false)
+      st.setMap(@[layer(token, mbrSource, mbkShotLog, shown = false)])
+      doAssert not st.map.shown(key)
+      st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
+      doAssert settle(st, st.shotLogCount == 0 and st.jobs.active.len == 0),
+        "the shot log was not taken off"
+      doAssert not st.map.shown(key), "the tick was forgotten when the layer was unloaded"
+      st.apply Command(kind: ckWindows, origin: coAgent, window: widMap,
+        windowPatch: WindowPatch(map: MapPatch(layers: @[
+          MapLayerPatch(file: token, role: mbrSource, kind: mbkShotLog, scale: some(1'f32),
+            shown: some(true))])))
+      st.apply Command(kind: ckImportShotLog, logPath: sample)
+      doAssert settle(st, st.shotLogCount == 1 and st.jobs.active.len == 0 and
+        st.layerPath(loShotLog) == path), "the shot log was not read again"
+      doAssert st.map.shown(key), "stayed hidden"
+      doAssert st.map.scaleOf(key) == 1 and st.drawnScale(key) == 1
+      st.shutdown()
+
+  block sessionOnlySurvives:
+    # A size and a tick set by the map-layer command alone still survive the file being
+    # unloaded and loaded again: with no project, and at a level that does not keep.
+    withFixtures fx:
+      let sps = fx.mapSps()
+      let a = fx.dir / "a.s"
+      let b = fx.dir / "b.s"
+      copyFile(sps.s, a)
+      copyFile(sps.s, b)
+      var st = start(fx.dir / "cfg0")
+      st.apply Command(kind: ckLoadSurvey, paths: @[a])
+      doAssert settle(st, st.jobs.active.len == 0 and st.layerPath(loSurveyFile).len > 0),
+        "the survey was not loaded"
+      let path = st.layerPath(loSurveyFile)
+      let key = MapLayerKey(kind: mlSurveyFile, path: path, role: prSource)
+      st.apply Command(kind: ckMapLayer, mapLayer: key, shown: false, mapScale: 2)
+      st.apply Command(kind: ckLoadSurvey, paths: @[b])
+      doAssert settle(st, st.jobs.active.len == 0 and st.layerPath(loSurveyFile) != path),
+        "the other source file did not replace it"
+      st.apply Command(kind: ckLoadSurvey, paths: @[path])
+      doAssert settle(st, st.jobs.active.len == 0 and st.layerPath(loSurveyFile) == path),
+        "the survey was not loaded again"
+      doAssert st.map.scaleOf(key) == 2 and not st.map.shown(key) and st.drawnScale(key) == 2,
+        "a session-only size did not survive the reload: " & $st.map.scaleOf(key)
+      st.shutdown()
+      let field = fx.dir / "field"
+      createDir(field)
+      var kept = start(fx.dir / "cfg1")
+      let job = fx.dir / "JobSess"
+      kept.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
+      doAssert settle(kept, kept.inProject), "the project did not open"
+      let inside = job / "survey" / "a.s"
+      let other = job / "survey" / "b.s"
+      createDir(inside.parentDir)
+      copyFile(sps.s, inside)
+      copyFile(sps.s, other)
+      kept.agentLevel = alChange
+      kept.apply Command(kind: ckLoadSurvey, paths: @[inside])
+      doAssert settle(kept, kept.jobs.active.len == 0 and kept.layerPath(loSurveyFile).len > 0),
+        "the survey was not loaded"
+      let p2 = kept.layerPath(loSurveyFile)
+      let key2 = MapLayerKey(kind: mlSurveyFile, path: p2, role: prSource)
+      kept.apply Command(kind: ckMapLayer, origin: coAgent, mapLayer: key2, shown: false,
+        mapScale: 2)
+      doAssert kept.keptWindows.mapLayers.len == 0 and kept.windows.mapLayers.len == 0,
+        "the map-layer command wrote the book"
+      kept.apply Command(kind: ckLoadSurvey, paths: @[other])
+      doAssert settle(kept, kept.jobs.active.len == 0 and kept.layerPath(loSurveyFile) != p2),
+        "the other source file did not replace it"
+      kept.apply Command(kind: ckLoadSurvey, paths: @[p2])
+      doAssert settle(kept, kept.jobs.active.len == 0 and kept.layerPath(loSurveyFile) == p2),
+        "the survey was not loaded again"
+      doAssert kept.map.scaleOf(key2) == 2 and not kept.map.shown(key2) and
+        kept.drawnScale(key2) == 2,
+        "a size set below keep did not survive the reload: " & $kept.map.scaleOf(key2)
+      kept.shutdown()
 
   removeDir(tmp)
 
