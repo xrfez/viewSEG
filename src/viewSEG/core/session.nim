@@ -54,6 +54,11 @@ type
       ## the format of `text`; `ctNone` when the file gives none
     text*: string
       ## its coordinate reference system, as stored (`crsText`)
+    epsg*: int
+      ## the EPSG code of the coordinate reference system the headers state; 0 when they
+      ## state none (a datum or projection alone gives no code)
+    name*: string
+      ## the name that system is given in the headers; "" when none
     measurement*: int16
       ## the binary header's measurement system (SEG-Y): 1 metres, 2 feet,
       ## 0 not given; the unit trace offsets are in
@@ -274,7 +279,10 @@ proc newSession*(path: string; file: sink SeismicFile; size = -1'i64;
       measurement: result.file.index.segy.binary.measurementSystem)
     if readable and sum.crsFormat != ctNone:
       result.crs.text = result.file.crsText
-      result.crs.lengthUnit = lengthUnitOf(result.file.crs)
+      let stated = result.file.crs
+      result.crs.lengthUnit = lengthUnitOf(stated)
+      result.crs.epsg = stated.epsg
+      result.crs.name = stated.name
   except CatchableError:
     discard # a file whose summary cannot be made says nothing of its coordinates
   var problems = move result.facts.problems

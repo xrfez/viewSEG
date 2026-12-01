@@ -1967,6 +1967,9 @@ type
       ## who asked for the listing: its folder goes to the recent ones kept
     openedBy: Table[string, CommandOrigin]
       ## per file open: who asked for it (a reopen after it changed is theirs)
+    crsWarned: HashSet[string]
+      ## the files (by path) already warned about for stating another coordinate system than
+      ## the project's: one warning per file per run
     importsBy: seq[CommandOrigin]
       ## who asked for each settings import being read, oldest first
     arrangement: string ## how the windows are arranged now (the toolkit's text)
@@ -8881,6 +8884,22 @@ proc stopCorrelate(state: var AppState) =
 
 proc followLeap(state: var AppState)
 
+proc warnStatedCrs(state: var AppState; s: Session) =
+  ## One warning per file and run when the file's headers state a coordinate system (a code)
+  ## that is not the project's: its coordinates are used as they are. Decided from what the
+  ## open job read (`Session.crs`); nothing is read or transformed here.
+  if state.project.dir.len > 0 and state.project.doc.crs.isSome and s.crs.epsg > 0 and
+      not s.derived and s.path notin state.crsWarned:
+    let target = state.project.doc.crs.get
+    let stated = "EPSG:" & $s.crs.epsg
+    if target.code.len > 0 and normalCode(target.code) != stated:
+      state.crsWarned.incl s.path
+      func label(name, code: string): string =
+        (if name.len > 0: name & " (" & code & ")" else: code)
+      state.log.add(sevWarning, s.name, s.name & "'s headers state " &
+        label(s.crs.name, stated) & "; the project is in " & label(target.name, target.code) &
+        ". The file's coordinates are used as they are, not transformed.")
+
 proc adopt(state: var AppState; s: sink Session; job: JobId) =
   ## Takes in a file an open job opened, and shows its first gather (or the
   ## gather the open asks for) in the panel the open was for (the main panel
@@ -8972,6 +8991,7 @@ proc adopt(state: var AppState; s: sink Session; job: JobId) =
     state.log.add(sevInfo, "open", "Opened " & s.name & ": " & plural(s.len, "trace") &
       " in " & plural(s.gathers.len, "gather") &
       (if s.file.fromCache: " (index from the cache)." else: "."))
+    state.warnStatedCrs(s)
   if s.zeroKept > 0:
     state.log.add(sevInfo, s.name, plural(s.zeroKept, "trace") & " with field record number " &
       "0 " & (if s.zeroKept == 1: "was" else: "were") & " kept with the record before " &

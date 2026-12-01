@@ -556,6 +556,9 @@ each opened file queued to be matched (`followProject`).
   the buttons dimmed: "The project's coordinate system cannot be changed while the project has
   a survey: remove the survey files to change it." Clear the survey to change it; an
   underlay is placed again when the system changes with no survey imported.
+  A seismic file whose headers state a coordinate system (a code) other than the project's
+  is warned about once per file and run in Messages: its coordinates are used as they are,
+  not transformed.
 - **What an agent's commands keep:** as for everything else, an agent's changes are for
   the session unless the level admits a keep. It may open and close
   projects. Its trace edits, presets, filters and survey imports are not written
