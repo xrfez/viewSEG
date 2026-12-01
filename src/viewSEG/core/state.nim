@@ -439,7 +439,9 @@ type
     ckWindows = "window settings"
       ## the windows' job settings (the Files window's sort order, filter text, controller
       ## and vibrator, the Records and Trace rules windows' sort orders, and the Output
-      ## window's write choices, which only an open project keeps), kept in the layout
+      ## window's write choices and the Slice dialog's choices, which only an open project
+      ## keeps), kept in the layout. A Slice file name with a folder separator or over 255
+      ## bytes is refused in words and the name stays
     ckAgentLevel = "agent level"
       ## set how far agent control may go: look, change, keep or write. Only a window
       ## gives it; an agent cannot raise or lower the level
@@ -16828,8 +16830,12 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckUnderlay: state.underlayCommand(cmd)
   of ckWindows:
     var trial = state.windows
-    trial.apply(cmd.window, cmd.windowPatch)
-    if trial != state.windows:
+    let nameWhy = if cmd.window == widSlice and cmd.windowPatch.slice.name.isSome:
+        sliceNameProblem(cmd.windowPatch.slice.name.get)
+      else: ""
+    if nameWhy.len > 0: state.ignore(cmd, nameWhy)
+    else: trial.apply(cmd.window, cmd.windowPatch)
+    if nameWhy.len == 0 and trial != state.windows:
       # the Output window's and the Slice dialog's choices are the project's: with none open
       # they last the session
       let storing = stores(cmd.origin, knKeep, state.agentLevel) and

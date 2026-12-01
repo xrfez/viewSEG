@@ -225,7 +225,7 @@ proc sources(ui: var CutUi; st: AppState) =
 
 proc nameProblem(name: string): string =
   if name.len == 0: NeedName
-  elif DirSep in name or '/' in name: NameHasFolder
+  elif not name.isFileName: NameHasFolder
   else: ""
 
 proc checkExists(ui: var CutUi; st: AppState; nameWhy: string) =
@@ -716,7 +716,9 @@ proc drawCut*(ui: var CutUi; st: AppState; t: Theme; marks: var Marks): CutDraw 
         ui.post(SlicePatch(name: some(typed)))
     marks.mark("cut.name")
     let nameWhy = nameProblem(ui.nameText)
-    if nameWhy.len > 0 and ui.nameTouched: coloured(nameWhy, t.roles[rlWarning], wide)
+    if nameWhy.len > 0 and ui.nameTouched:
+      coloured(nameWhy, t.roles[rlWarning], wide)
+      marks.mark("cut.nameWhy")
     ui.checkExists(st, nameWhy)
     if ui.dest.exists:
       coloured(DestExists, t.roles[rlWarning], wide)

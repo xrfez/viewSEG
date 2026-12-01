@@ -178,7 +178,8 @@ type
     order*: Option[SliceOrderKind]
     useText*, useBinary*: Option[bool]
     name*: Option[string]
-      ## the file name (cut at `SliceNameBytes`); one with a folder in it is not taken
+      ## the file name; one with a folder separator in it or over `SliceNameBytes` bytes is
+      ## refused by the command (`sliceNameProblem`) and never taken or cut
 
   WindowPatch* = object
     ## The settings a `ckWindows` command sets. A field that is `none` is not
@@ -213,6 +214,16 @@ func cutName*(text: string): string =
 func isFileName*(text: string): bool =
   ## Whether `text` is a name, not a path: no folder separator, either kind.
   '/' notin text and '\\' notin text
+
+func sliceNameProblem*(text: string): string =
+  ## Why `text` cannot be the Slice dialog's file name, in a sentence; "" when it can: a name
+  ## holds no folder separator, `/` or `\` on every platform, and is at most `SliceNameBytes`
+  ## bytes. A name is never cut to fit.
+  if not text.isFileName:
+    "The Slice file name holds a folder separator: it is a file name, not a path"
+  elif text.len > SliceNameBytes:
+    "The Slice file name is over " & $SliceNameBytes & " bytes"
+  else: ""
 
 func useText*(d: SliceDialog): bool {.inline.} = not d.noText
   ## Whether the project's text header template is used (on in an untouched dialog).
@@ -270,7 +281,8 @@ proc apply(book: var SliceDialog; patch: SlicePatch) =
   if patch.order.isSome: book.order = patch.order.get
   if patch.useText.isSome: book.noText = not patch.useText.get
   if patch.useBinary.isSome: book.noBinary = not patch.useBinary.get
-  if patch.name.isSome and patch.name.get.isFileName: book.name = cutName(patch.name.get)
+  if patch.name.isSome and patch.name.get.sliceNameProblem.len == 0:
+    book.name = patch.name.get
 
 func given*(book: WindowBook; id: WindowId; asked: WindowPatch): WindowPatch =
   ## The patch holding `book`'s own value of every setting `asked` gives, and

@@ -595,7 +595,7 @@ Turn agent control on for agents you would let do what you can do in the windows
   showing and hiding them). Those are not commands at all: the windows are arranged by the
   window itself, which saves what it arranges as yours, so they stay with you. The Files
   window's sort order, filter text, and controller and vibrator choices, the Records and Trace rules windows' sort orders, the Output window's write choices, and the Slice dialog's choices, are job settings, not
-  among these: at keep or write an agent may set them, and it is kept in `layout.nif` (an Output window or Slice dialog choice only with a project open).
+  among these: at keep or write an agent may set them, and it is kept in `layout.nif` (an Output window or Slice dialog choice only with a project open). A Slice file name with a `/` or `\` in it, or over 255 bytes, is refused in words and the name stays.
 - **Reach anything but this viewSEG.** The socket is a file only you can use (mode 0600);
   on Linux and macOS a client must run as your user, and `--mcp-stdio` and `--mcp-call`
   talk only to a viewSEG of your user. Nothing listens on the network. Every program that

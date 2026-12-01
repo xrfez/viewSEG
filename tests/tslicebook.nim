@@ -10,7 +10,11 @@
 ## another project; with no project open nothing is written; an unknown name, a bad value, a
 ## name with a folder in it and a second copy are refused in words.
 ##
-## Seen to fail: with the gate in the `ckWindows` command left at the Output window only, a
+## An agent's name with `/` or `\` or over 255 bytes is refused in words, the book keeping its
+## name.
+##
+## Seen to fail: with the refusal left out of the command, "the refusal was not in words";
+## with the gate in the `ckWindows` command left at the Output window only, a
 ## session with no project kept the slice choices ("no project: the book would keep them");
 ## with a name holding a folder separator taken by the book (and not refused when read),
 ## "a name with a folder was taken".
@@ -111,17 +115,13 @@ proc main*() =
       order: some(FilesOrder()), output: OutputPatch(keepOwn: some(true))))
     doAssert c.files.order.isNone and not c.output.keepOwn and c.output.mirror == false,
       "a Slice patch changed another window's fields"
-    # an over-long name is cut, one with a folder in it is not taken
+    # the book never takes a name with a folder in it, nor cuts a long one
     c.apply(widSlice, WindowPatch(slice: SlicePatch(name: some('x'.repeat(300)))))
-    doAssert c.slice.name.len == SliceNameBytes
+    doAssert c.slice.name != 'x'.repeat(SliceNameBytes) and c.slice.name.len <= SliceNameBytes
     c.apply(widSlice, WindowPatch(slice: SlicePatch(name: some("keep.sgy"))))
     c.apply(widSlice, WindowPatch(slice: SlicePatch(name: some("a/b.sgy"))))
     c.apply(widSlice, WindowPatch(slice: SlicePatch(name: some("a\\b.sgy"))))
     doAssert c.slice.name == "keep.sgy", "a name with a folder was taken: " & c.slice.name
-    # the cut does not go through a character
-    c.apply(widSlice, WindowPatch(slice: SlicePatch(
-      name: some('x'.repeat(SliceNameBytes - 1) & "\xC3\xA9"))))
-    doAssert c.slice.name == 'x'.repeat(SliceNameBytes - 1)
 
   block damaged:
     const head = "(.nif27)\n(.vendor \"viewSEG\")\n(layout (version 1) (imgui \"x\")\n"
@@ -200,6 +200,38 @@ proc main*() =
     st.flushFiles()
     doAssert "(slice(orderstation)(textoff))" in
       squeezed(readFile(job / ProjectLayoutName)), readFile(job / ProjectLayoutName)
+    st.shutdown()
+
+  block refusedInWords:
+    # an agent's name with a folder separator or over 255 bytes is refused in words, never
+    # cut, and the book keeps the name it had
+    let cfg = tmp / "refuse"
+    let field = tmp / "refuse-field"
+    let job = tmp / "RefuseJob"
+    createDir(field)
+    var st = start(cfg)
+    st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
+    doAssert settle(st, st.inProject), "the project did not open"
+    st.agentLevel = alKeep
+    st.choose(SlicePatch(name: some("keep.sgy")), coAgent)
+    doAssert st.windows.slice.name == "keep.sgy"
+    let fe = Frontend()
+    for bad in ["a/b.sgy", "a\\b.sgy", 'q'.repeat(300), 'q'.repeat(SliceNameBytes + 1)]:
+      var applied = false
+      let command = %*{"kind": "window settings", "window": "slice",
+        "windowPatch": {"slice": {"name": bad, "align": "linear"}}}
+      let answer = st.runCommand(fe, $command, applied)
+      doAssert "Ignored" in answer and "Slice file name" in answer,
+        "the refusal was not in words: " & answer
+      doAssert st.windows.slice.name == "keep.sgy" and st.keptWindows.slice.name == "keep.sgy",
+        "a refused name changed the book"
+      doAssert st.windows.slice.align == SliceDialog().align, "a refused command took a field"
+    let longest = 'q'.repeat(SliceNameBytes)
+    var applied = false
+    let fine = %*{"kind": "window settings", "window": "slice",
+      "windowPatch": {"slice": {"name": longest}}}
+    discard st.runCommand(fe, $fine, applied)
+    doAssert st.windows.slice.name == longest, "a name of 255 bytes was refused"
     st.shutdown()
 
   block project:
