@@ -11846,7 +11846,10 @@ proc underlayCommand(state: var AppState; cmd: Command) =
     let keptOrder = keptByProject and agentKeeps and
       cmd.underlayDo in {uaRemove, uaMoveUp, uaMoveDown, uaFind}
     if not keptOrder:
-      why = key & " was added by the user: an agent can only show or hide it and set its opacity"
+      why = key & " was added by the user: " & (
+        if cmd.underlayDo in {uaSystem, uaClearSystem}:
+        "an agent does not set its coordinate system"
+      else: "an agent can only show or hide it and set its opacity")
   let writeKept = why.len == 0 and storesKept(fromAgent, agentKeeps, own, sessionOnly,
     at >= 0, cmd.underlayDo)
   if why.len == 0:
@@ -11872,7 +11875,8 @@ proc underlayCommand(state: var AppState; cmd: Command) =
         else:
           inc state.underlayNext
           rows.add UnderlayRow(id: state.underlayNext, entry: e, kept: e,
-            sessionOnly: fromAgent and not agentKeeps)
+            sessionOnly: (fromAgent and not agentKeeps) or
+              (not fromAgent and state.readOnlyProject))
       state.underlays = move rows
       if cmd.underlayDo in {uaAdd, uaSystem, uaClearSystem, uaFind}:
         let openKey = case cmd.underlayDo

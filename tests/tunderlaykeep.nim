@@ -28,7 +28,9 @@
 ## written"; switch left the rows, "switching projects left the previous underlays"; a read-only
 ## open wrote, "a read-only project wrote an underlay"; no project wrote a project file, "no
 ## project wrote an underlay"; limits ignored the underlay, "a larger underlay is outside the
-## map". Below keep, moveUp of a kept row: "not refused with the keep sentence" (it said
+## map". The system refusal's old untrue sentence: "the system refusal did not say what is
+## true"; a read-only add not marked: "a read-only project's added row is not for the session".
+## Below keep, moveUp of a kept row: "not refused with the keep sentence" (it said
 ## "added by the user"). A user move beside a session row, with the move also applied to the
 ## kept list on its own: "a user move beside a session row stored another order". A hung
 ## open left "opening": "a hung open stayed opening". In tguimapunderlay, Find disabled:
@@ -253,6 +255,7 @@ proc main*() =
       ro.apply Command(kind: ckUnderlay, underlayDo: uaAdd, underlayFile: extra)
       doAssert ro.underlays.find(extra) >= 0 and ro.project.doc.underlays.len == before,
         "a read-only project wrote an underlay"
+      doAssert ro.rowOf(extra).sessionOnly, "a read-only project's added row is not for the session"
       ro.flushFiles()
       doAssert keptText(job).underlays.find(extra) < 0, "a read-only project wrote an underlay"
       discard ro.shutdown()
@@ -373,11 +376,20 @@ proc main*() =
       doAssert st.rowOf(y).entry.byAgent and not st.rowOf(y).sessionOnly,
         "an agent's underlay at keep was not kept"
       doAssert st.settle(st.rowOf(y).status == usShown)
+      doAssert not st.rowOf(y).sessionOnly and not st.rowOf(ka).sessionOnly,
+        "a writable project's rows are for the session"
       st.apply Command(kind: ckUnderlay, origin: coAgent, underlayDo: uaMoveUp, underlayFile: ka)
       doAssert st.sessionKeys == @[ka, kb, kx, y], "at keep an agent's move did not act on the map"
       st.flushFiles()
       doAssert keptKeys(refused) == @[ka, kb, kx, y], "at keep an agent's move was not written"
       let yNif = readFile(refused / ProjectFileName)
+      let beforeSystem = st.sessionKeys
+      st.apply Command(kind: ckUnderlay, origin: coAgent, underlayDo: uaSystem,
+        underlayFile: ka, underlayCode: "EPSG:4326")
+      doAssert st.said("an agent does not set its coordinate system") and
+        not st.said("can only show or hide it"), "the system refusal did not say what is true"
+      doAssert st.rowOf(ka).entry.crs.isNone and st.sessionKeys == beforeSystem,
+        "at keep an agent set the system of a user's underlay"
       let yMap = st.sessionKeys
       st.apply Command(kind: ckAgentLevel, agentLevel: alChange)
       let n = st.log.len
