@@ -293,9 +293,10 @@ share one value (same unit, same curve).
   plan's, or an end frequency 1 Hz off is over that, and the limits table shows the measured
   difference against the limit.   Before that difference, the recorded reference is lined up
   with the project's reference by the delay the program measures, fractions of a sample
-  included. The measurement, on identical signals, resolves 0.01 samples (the largest error
-  seen was 0.006 samples): a measured delay below that is said and judged as 0, so an
-  on-time sweep never fails on measuring noise. When the sweeps are the same, the row
+  included. On identical signals that start on time the measurement errs by
+  less than 0.00001 samples, and a measured delay below 0.01 samples is said and judged as
+  0, so an on-time sweep never fails on measuring noise. A delay of about a hundred samples
+  is measured to within 0.02 samples. When the sweeps are the same, the row
   says the measured delay, including 0. When they differ, it does not: a delay between two
   different sweeps is not a start time. A match that is not clear, or a peak at the edge of the search, is not a
   measured delay: the record fails. The same-sweep row fails and the verdict is one
@@ -321,6 +322,9 @@ share one value (same unit, same curve).
   earlier or later, not samples left out, not "the delay is", not "after lining up". The
   record does not fail on the delay, and the verdict does not say "the sweep started"
   early or late. That lead is only when the sweeps are the same and the delay is over the threshold.
+  A sweep that differs only a little (an end frequency 2 Hz off) can also give no clear
+  match with the project's reference: that record fails with the one no-clear-match
+  sentence instead, as a sweep that starts seconds late does.
   The limits table has a failed
   row for it ("recorded pilot to the plan: the same
   sweep"). Traces that stop while the sweep still runs pass on the part recorded (below) only

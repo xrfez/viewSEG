@@ -47,10 +47,12 @@ const
   DelayResolutionSamples* = 0.01
     ## A measured delay smaller than this, in samples, is said and judged as 0, so an on-time
     ## sweep never fails on measuring noise. Measured on identical chirps (8-80 Hz, 10 s,
-    ## 1 ms, `alignStored`): offset 0 erred by 0.00000368 samples; the largest error was
-    ## 0.006057 samples at -115; +115 erred by -0.001062; a half sample and the whole samples
-    ## 1, 2 and 10 were exact. 0.01 sits above that error and below a start a person would
-    ## call late.
+    ## 1 ms, `alignStored`): offset 0 erred by 0.00000368 samples; a half sample and the whole
+    ## samples 1, 2 and 10 were exact. At a delay of 115 samples the error reached 0.016
+    ## samples (0.01615 on a reference shifted by -115 with a sinc, 0.0109 on a pure chirp,
+    ## -0.0028 at +115): above this resolution, but only on a delay that is said in whole
+    ## milliseconds anyway. 0.01 sits above the on-time error and below a start a person
+    ## would call late.
 
 type
   QcLimit* = enum
