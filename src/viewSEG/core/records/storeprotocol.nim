@@ -165,6 +165,7 @@ type
     rqFence     ## answered when everything handed in before it is done (interactive)
     rqSnapshot  ## hand a snapshot to the disk thread now, when one is owed (interactive)
     rqPlaced    ## the disk thread's report of a write-back (interactive)
+    rqBackup    ## `VACUUM INTO` `path` (interactive): a copy for the project folder, after queued writes
     rqBulkWrite ## chunks of writes, a transaction each (bulk)
     rqPage      ## `listContents` (bulk); the answer is `rows`
     rqPlan      ## `compactionPlan` (bulk); the answer is `rows`
@@ -341,6 +342,11 @@ func writeRequest*(store: StoreId; ops: seq[WriteOp]): Request =
 func fenceRequest*(store: StoreId): Request =
   Request(store: store, kind: rqFence)
 
+func backupRequest*(store: StoreId; path: string): Request =
+  ## A compacted copy of `store` at `path` (`VACUUM INTO`). The name must be free: the
+  ## store refuses to overwrite. Asked, not sent: the job waits for the copy.
+  Request(store: store, kind: rqBackup, path: path)
+
 func guarded*(kind: WriteKind): bool =
   ## Whether a bulk write may hold it: a newer value cannot lose to it.
   kind notin {wkTreat, wkSighting, wkRemove, wkRemoveApart, wkJoin, wkMake}
@@ -389,7 +395,7 @@ func whyInvalid*(req: Request): string =
         if result.len > 0:
           return
   of rqOpen, rqClose, rqLookup, rqContents, rqSightings, rqFence, rqSnapshot, rqPlaced,
-      rqPage, rqPlan:
+      rqBackup, rqPage, rqPlan:
     discard
 
 func pageRequest*(store: StoreId; limit, offset: int): Request =

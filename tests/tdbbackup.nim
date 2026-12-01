@@ -1,0 +1,214 @@
+## Project > Database > Backup copies the open writable project's records database into
+## the project folder as `records.vsdb`. The working database stays under the configuration
+## folder. Close, quit and open do not write that copy.
+##
+## - a kill handed to the store, then a backup, is in the copy (the backup does not wait
+##   for the write to finish);
+## - a second kill, then another backup, replaces the copy and holds both kills; the copy
+##   is not the working file's bytes;
+## - a project folder that cannot be written keeps the copy it has, and the warning says
+##   the database was not copied;
+## - no project, a read-only project, and a backup already running are ignored;
+## - closing the project while the snapshot is about to be written copies nothing, including
+##   into a project opened afterwards;
+## - a leftover temporary in the project folder and a leftover snapshot in the local folder
+##   are removed; another file, and the real copy, stay.
+##
+## The file is decided before the kill. The inbox is drained once afterwards, which queues
+## the write that makes the content with that kill, and the backup is asked without waiting
+## for that write to finish.
+##
+## Seen to fail, then restored: `st.backedUp(serial)` The records database was not copied: the copy cannot be looked at: No such file or directory.
+
+import std/[os, sequtils, strutils]
+import viewSEG/core/state {.all.}
+import viewSEG/core/[agentlevel, jobs]
+import viewSEG/core/records/travelnames
+import utils/[fixtures, records, waiting]
+
+var
+  holdBackup, backupHeld: Gate
+
+proc backupHook(id: JobId; phase: string; back: bool) {.nimcall, gcsafe, raises: [].} =
+  ## Holds the backup at the snapshot phase, so the test can close the project first.
+  discard id
+  if phase != "Writing the snapshot" or back: return
+  backupHeld.open()
+  var n = 0
+  while not holdBackup.isOpen and n < 120000:
+    sleep 1
+    inc n
+
+proc start(config: string): AppState =
+  result = initAppState()
+  result.rememberFilesIn(config)
+
+proc showFile(st: var AppState; path: string) =
+  st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+  doAssert st.settle(st.sessions.anyIt(it.path == path) and st.panel(MainPanel).laidOut and
+    st.decided(path) and not st.remembering(path).looking), "not shown: " & path
+
+proc kill(st: var AppState; trace: int) =
+  st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled,
+    edited: @[st.sessions[0].base + trace], on: true)
+
+proc openProject(st: var AppState; job: string) =
+  st.apply Command(kind: ckOpenProject, projectPath: job)
+  doAssert st.settle(st.inProject and st.projectOpening.len == 0 and st.recordsReady),
+    "the project did not open"
+
+proc newProject(st: var AppState; job, field: string) =
+  st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
+  doAssert st.settle(st.inProject and st.projectOpening.len == 0 and st.recordsReady),
+    "the project did not open"
+
+proc said(st: AppState; part: string; serial = 0): bool =
+  for e in st.log.since(serial):
+    if part in e.text: return true
+
+proc saidText(st: AppState; serial = 0): string =
+  for e in st.log.since(serial):
+    result.add e.text & "\n"
+
+proc backup(st: var AppState) =
+  st.apply Command(kind: ckBackupDatabase)
+
+proc backedUp(st: var AppState; serial: int): bool =
+  st.settle(st.said("Backed up the records database", serial) and not st.backupRunning)
+
+const Traces = 200
+
+proc main*() =
+  doAssert NeedOf[ckBackupDatabase] == nKeep
+  withFixtures fx:
+    let field = fx.dir / "field"
+    createDir(field)
+    let a = field / "line7.sgy"
+    copyFile(fx.manyTracesSegy(Traces, 40), a)
+    let config = fx.dir / "config"
+    let job = fx.dir / "Job"
+    let copy = job / FolderCopyName
+
+    block killThenBackup:
+      var st = start(config)
+      st.newProject(job, field)
+      st.showFile(a)
+      st.kill 5
+      discard st.drainInbox()
+      let serial = st.log.nextSerial
+      st.backup()
+      doAssert st.backedUp(serial), st.saidText(serial)
+      doAssert 5 in editsIn(copy, a).lists[teKilled], dumpOf(copy)
+      doAssert fileExists(copy)
+      st.shutdown()
+
+    block replacement:
+      var st = start(config)
+      st.openProject(job)
+      st.showFile(a)
+      doAssert st.editsOf(0).has(teKilled, 5), "the first kill is not in the project"
+      st.kill 9
+      discard st.drainInbox()
+      let serial = st.log.nextSerial
+      st.backup()
+      doAssert st.backedUp(serial), st.saidText(serial)
+      let killed = editsIn(copy, a).lists[teKilled]
+      doAssert 5 in killed and 9 in killed, $killed
+      doAssert readFile(copy) != readFile(st.recordsFile), "the copy is the working file's bytes"
+      st.shutdown()
+
+    block readOnlyFolder:
+      var st = start(config)
+      st.openProject(job)
+      let before = readFile(copy)
+      setFilePermissions(job, {fpUserRead, fpUserExec})
+      try:
+        var probeOk = false
+        try:
+          writeFile(job / "probe-write", "x")
+          probeOk = true
+        except CatchableError:
+          discard
+        if probeOk:
+          echo "tdbbackup: read-only folder skipped (running as root)"
+          removeFile(job / "probe-write")
+        else:
+          let serial = st.log.nextSerial
+          st.backup()
+          doAssert st.settle(st.said("was not copied", serial) and not st.backupRunning),
+            st.saidText(serial)
+          doAssert not st.said("Backed up", serial), st.saidText(serial)
+          doAssert readFile(copy) == before, "the copy was replaced"
+      finally:
+        setFilePermissions(job, {fpUserRead, fpUserWrite, fpUserExec})
+      st.shutdown()
+
+    block ignored:
+      var none = start(config)
+      none.backup()
+      doAssert none.said("no project is open"), none.saidText()
+      none.shutdown()
+      var holder = start(config)
+      holder.openProject(job)
+      var other = start(config)
+      other.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert other.settle(other.inProject and other.project.readOnly), "not read-only"
+      doAssert "has it open" in other.project.whyReadOnly, other.project.whyReadOnly
+      let serial = other.log.nextSerial
+      other.backup()
+      doAssert other.said("has it open", serial), other.saidText(serial)
+      doAssert not other.said("Backed up", serial)
+      other.shutdown()
+      holder.shutdown()
+
+    block leftovers:
+      var st = start(config)
+      st.openProject(job)
+      let pid = getCurrentProcessId()
+      let tmp = job / ("records.vsdb." & $pid & ".tmp")
+      let notes = job / "notes.txt"
+      let local = st.recordsFile.parentDir
+      let outgoing = local / ("outgoing-" & $pid & "-7.vsdb")
+      writeFile(tmp, "temp")
+      writeFile(notes, "keep")
+      writeFile(outgoing, "out")
+      let serial = st.log.nextSerial
+      st.backup()
+      doAssert st.backedUp(serial), st.saidText(serial)
+      doAssert not fileExists(tmp), "the temporary stayed"
+      doAssert not fileExists(outgoing), "the snapshot stayed"
+      doAssert readFile(notes) == "keep"
+      doAssert fileExists(copy)
+      st.shutdown()
+
+    block closedWhileWriting:
+      let otherJob = fx.dir / "Other"
+      holdBackup.close()
+      backupHeld.close()
+      setJobHook(backupHook)
+      var st = start(config)
+      try:
+        st.newProject(fx.dir / "Closing", field)
+        let first = st.project.dir
+        st.backup()
+        doAssert waitUntil(backupHeld.isOpen), "the backup did not reach the snapshot"
+        let serial = st.log.nextSerial
+        st.backup()
+        doAssert st.said("a backup is already running", serial), st.saidText(serial)
+        st.apply Command(kind: ckCloseProject)
+        doAssert st.settle(not st.inProject), "the project did not close"
+        st.newProject(otherJob, field)
+        holdBackup.open()
+        doAssert st.settle(st.said("The project closed meanwhile", serial) and
+          not st.backupRunning), st.saidText(serial)
+        doAssert not fileExists(first / FolderCopyName), "the closed project got a copy"
+        doAssert not fileExists(otherJob / FolderCopyName), "the next project got the copy"
+      finally:
+        setJobHook(nil)
+        holdBackup.open()
+      st.shutdown()
+
+  echo "tdbbackup: done"
+
+when isMainModule:
+  main()

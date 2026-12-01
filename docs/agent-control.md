@@ -162,6 +162,7 @@ schema (in the tool list) gives every field and value; the most used:
 | `new project` | `projectPath` (the project's folder, made), `projectName` ("" for the folder's), `dataFolders` (none: the folder the file list lists), `useSurvey`, `bringMemory` (accepted, and brings nothing, true or false: a project's records start empty; records made with the project open in an earlier version are in the program's own database and are not shown in the project, they are shown with no project open; edits made with no project are not brought into a new project), `takePresets` | Makes a project as Project > New project does, and opens it; the files open stay open. It writes a new folder only, never into a data folder. Refused to an agent: it writes a folder, at write it is asked first and not done until allowed; below write the level sentence refuses it (docs/project.md) |
 | `open project` | `projectPath` (a project's folder, or its `project.nif`) | Opens a project as Project > Open project does: the files open and the survey on the map are closed, the project's opened, its survey made from what it keeps (no survey file read) and every file opened matched to it; `wait`, then `state`'s `project` |
 | `close project` | (none) | Closes the project open, as Project > Close project does: its files and survey are closed, the user's windows, presets and filters come back |
+| `backup database` | (none) | Copies the open project's records database into the project folder as `records.vsdb`, as Project > Database > Backup does. The working database stays under the configuration folder. Applied at keep, never asked, refused below keep |
 | `vendor map` | `vendorMap` (a loaded map's name, `automatic` or `none`) | Sets the project's vendor map rule, as Project > Vendor map does: only that map is offered to decoding for the project's files (and only decodes those it matches), every map loaded (`automatic`), or none. A project must be open. For the session only: an agent's choice is not saved in the project. `state`'s `vendorMaps.choice` says the rule in force |
 | `reload vendor maps` | (none) | Reads the vendor header maps again from every folder (Tools > Reload vendor maps): the project's, the user's settings folder, beside the program, the environment's; a map dropped in while the program runs is picked up and files open show the new decode. Reads the folders only. `wait`, then `state`'s `vendorMaps` and `messages` |
 | `list references` | (none) | Reads the reference archive in force (the project's when one is open, otherwise the main archive) and, with a project open, the main archive too |
@@ -363,9 +364,10 @@ agent is told, for a kind that needs a higher level:
 (with the kind's name, the level it needs and this run's level). A change that holds for this
 run only, because the level is below what it would keep, is answered with `"kept": false`.
 At keep an agent may change what the project keeps, its stored survey, its stored
-shot-log copy and its stored references included (importing a shot log, updating the
-survey, clearing either, storing, generating, renaming, deleting or copying a reference,
-and storing a pilot rule);
+shot-log copy, its stored references and a backup of its records database included
+(importing a shot log, updating the survey, clearing either, storing, generating,
+renaming, deleting or copying a reference, storing a pilot rule, and backing up the
+records database into the project folder);
 writing a file outside the project is asked at write and not done until allowed. With no
 project open, importing a shot log, updating the survey and those reference commands are
 writes and are asked too. The command is answered
@@ -480,6 +482,7 @@ The table says, for each kind, its class and whether it is offered today.
 | `new project` | write | no |
 | `open project` | keep | yes |
 | `close project` | keep | yes |
+| `backup database` | keep | yes |
 | `project folder` | keep | yes |
 | `project crs` | keep | yes |
 | `clear survey` | change | yes |

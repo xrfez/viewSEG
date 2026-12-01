@@ -16,7 +16,8 @@ records start empty. Records made with the project open in an earlier version ar
 program's own database and are not shown in the project; they are shown with no project
 open. Edits made with no project are not brought into a new project. A project with no id,
 and one open read-only, keep the user's database. Opening, closing, quitting and jobs do
-not write or read a records file in the project folder.
+not write a records file in the project folder. Project > Database > Backup, when the user
+asks, writes a copy there as `records.vsdb`. Nothing else writes that copy.
 
 The choices made with the user are listed under [Decisions](#decisions) at the end.
 
@@ -37,6 +38,7 @@ Land 2026/                  the project folder: this is what is opened
   shotlogs/                 copies of shot logs imported; the document keeps the name and the map
   owner.nif                 who has the project open (a note; the lock is below)
   .lock                     the lock between programs, held while the project is open
+  records.vsdb              a copy of the records database, written only by Project > Database > Backup
 ```
 
 - **A folder that holds a `project.nif` is a project**, wherever a folder is named to
@@ -66,10 +68,12 @@ Land 2026/                  the project folder: this is what is opened
 - What is remembered about the data files of a writable project with an id is that
   project's database under the configuration folder
   (`<config>/records/projects/<id>-<folder hash>/records.vsdb`), created empty if it is
-  not there, not in the project folder. With no project, or a project with no id, or one
-  open read-only, it is the user's database (`<config>/records/records.vsdb`). A project
-  made by an earlier version may have a `files/` folder, which is not read. Opening,
-  closing, quitting and jobs do not write or read a records file in the project folder.
+not there, not in the project folder. With no project, or a project with no id, or one
+open read-only, it is the user's database (`<config>/records/records.vsdb`). A project
+made by an earlier version may have a `files/` folder, which is not read. Opening,
+closing, quitting and jobs do not write a records file in the project folder. Project >
+Database > Backup, when the user asks, writes a copy there as `records.vsdb`. Nothing
+else writes that copy.
 - **`survey/files/`** holds copies of the survey files imported, so a project handed over
   carries its survey. Each copy keeps its original's path and identity (below).
 - **`shotlogs/`** holds copies of shot logs imported into the project. The document

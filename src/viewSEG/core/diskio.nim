@@ -26,7 +26,8 @@
 ##   a replace of it waiting to be written.
 ## - **Place** puts a closed copy of a records database in a project folder, when the
 ##   file there is still the one the caller last wrote (`copyStamp`), and posts how it
-##   ended (`mkRecordsPlaced`); the copy handed over is removed in every case.
+##   ended (`mkRecordsPlaced`); the copy handed over is removed in every case. A job
+##   may wait for that place (`placeDbWait`) instead of a posted message.
 ## - **Read** reads a whole file up to a size, and posts it (or why it could
 ##   not be read) for the UI thread, with its NIF tree (`parseNif`) or why
 ##   it is not NIF, so the UI thread only takes in a tree.
@@ -57,6 +58,21 @@ type
   TaskKind = enum
     tkAppend, tkReplace, tkPrune, tkRead, tkList, tkRemove, tkPlace
 
+  PlaceReply = object
+    lock: Lock
+    cond: Cond
+    done: bool
+    outcome: int
+    errorLen: int
+    error: array[480, char]
+
+  PlaceWait* = object
+    ## How a place a job waited for ended. `queued` false: the disk thread had stopped
+    ## and did not take the copy, so the caller still owns it.
+    outcome*: PlacedAs
+    error*: string
+    queued*: bool
+
   Task = object
     kind: TaskKind
     path: string           ## the file; for a prune, the folder
@@ -74,6 +90,7 @@ type
     expect: string         ## a place: the stamp the target must have; "" for no file there
     key: string            ## a place: what the request named, told back
     request: int           ## a place: the request's number, told back
+    reply: ptr PlaceReply  ## a place the job waits for; nil posts `mkRecordsPlaced`
     purpose: ReadPurpose   ## a read: what for
     limit: int             ## a read: the largest file read, in bytes
     dirs: seq[string]      ## a list of the layouts: the folders of the presets
@@ -243,6 +260,17 @@ proc sameCopy(a, b: string): bool {.raises: [IOError].} =
   except OSError as e:
     raise newException(IOError, "the copy cannot be looked at: " & e.msg)
 
+proc fillReply(r: ptr PlaceReply; outcome: PlacedAs; error: string) =
+  if r == nil: return
+  withLock r.lock:
+    r.outcome = ord(outcome)
+    let n = min(error.len, r.error.len)
+    if n > 0:
+      copyMem(addr r.error[0], unsafeAddr error[0], n)
+    r.errorLen = n
+    r.done = true
+    signal(r.cond)
+
 proc placeFor(w: var Writer; t: Task) =
   ## Puts the copy `t.source` in `t.path`'s place when the file there has the stamp
   ## `t.expect`, then removes the copy; says how it went. Nothing escapes: every failure
@@ -291,7 +319,8 @@ proc placeFor(w: var Writer; t: Task) =
       fs.removeClosedDb(t.source)
     except Exception as e:
       w.warn("Could not remove the copy of the records " & t.source & ": " & e.msg)
-  w.d.poster.post msg
+  if t.reply != nil: fillReply(t.reply, msg.placedAs, msg.placedError)
+  else: w.d.poster.post msg
 
 proc closeLog(w: var Writer) =
   if w.log != nil:
@@ -573,11 +602,13 @@ proc newDiskIo*(poster: sink Poster): DiskIo =
   createThread(p.thread, run, p)
   p.started = true
 
-proc leave(x: DiskIo; t: sink Task) =
+proc leave(x: DiskIo; t: sink Task): bool {.discardable.} =
   ## Hands `t` to the thread: after the tasks waiting, or, `t.first`, before
-  ## them (after those left `first` before it).
+  ## them (after those left `first` before it). False when the thread has stopped
+  ## or was never started: `t` was not queued, and a waiter must not wait.
+  if x.p == nil: return false
   withLock x.p.lock:
-    if x.p.quit: return
+    if x.p.quit: return false
     case t.kind
     of tkReplace, tkRemove: # only the newest document of a path is written (or removed)
       # ... but a write under a name no file has (`fresh`: a backup) is a
@@ -595,10 +626,10 @@ proc leave(x: DiskIo; t: sink Task) =
         if last.entries.len == 0: # its text, then this one's text and entries
           last.text.add t.text
           last.entries = move t.entries
-          return
+          return true
         if t.text.len == 0:
           last.entries.add t.entries
-          return
+          return true
     of tkPrune, tkRead, tkList, tkPlace: discard
     if t.first:
       var at = 0
@@ -606,6 +637,7 @@ proc leave(x: DiskIo; t: sink Task) =
       x.p.tasks.insert(t, at)
     else: x.p.tasks.add t
     signal(x.p.changed)
+    result = true
 
 proc replace*(x: DiskIo; path: string; text: sink string; what: string; done = "";
     entries: sink seq[LogEntry] = @[]; fresh = false; first = false; failNote = "";
@@ -684,6 +716,43 @@ proc placeDb*(x: ptr DiskIo; source, target, key: string; request: int; expect =
     beside = "") {.gcsafe.} =
   ## `placeDb` of the disk thread `x` points at, for a job. The pointer is not owned.
   if x != nil: x[].placeDb(source, target, key, request, expect, beside)
+
+proc freeReply(r: ptr PlaceReply) =
+  deinitCond(r.cond)
+  deinitLock(r.lock)
+  `=destroy`(r[])
+  deallocShared(r)
+
+proc placeDbWait*(x: DiskIo; source, target, expect, beside: string): PlaceWait =
+  ## Puts the closed copy `source` in the place of `target`, as `placeDb` does, and waits
+  ## for that place. `queued` false: the thread had stopped and did not take the copy
+  ## (the caller still owns it). No message is posted. The pointer in the task is not owned
+  ## by the thread: this frees it after the place, or at once when the task was not queued.
+  if x.p == nil:
+    return PlaceWait(outcome: plFailed, error: "the disk thread has stopped")
+  let reply = cast[ptr PlaceReply](allocShared0(sizeof(PlaceReply)))
+  initLock reply.lock
+  initCond reply.cond
+  if not x.leave(Task(kind: tkPlace, path: target, source: source, expect: expect,
+      beside: beside, reply: reply)):
+    freeReply(reply)
+    return PlaceWait(outcome: plFailed, error: "the disk thread has stopped")
+  withLock reply.lock:
+    while not reply.done:
+      wait(reply.cond, reply.lock)
+    result.outcome = PlacedAs(reply.outcome)
+    result.queued = true
+    if reply.errorLen > 0:
+      result.error = newString(reply.errorLen)
+      copyMem(addr result.error[0], addr reply.error[0], reply.errorLen)
+  freeReply(reply)
+
+proc placeDbWait*(x: ptr DiskIo; source, target, expect, beside: string): PlaceWait {.gcsafe.} =
+  ## `placeDbWait` of the disk thread `x` points at. The pointer is not owned.
+  if x == nil:
+    return PlaceWait(outcome: plFailed, error: "the disk thread has stopped")
+  {.cast(gcsafe).}:
+    result = x[].placeDbWait(source, target, expect, beside)
 
 proc flush*(x: DiskIo) =
   ## Waits until everything left so far is done.

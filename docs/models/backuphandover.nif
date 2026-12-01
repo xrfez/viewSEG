@@ -1,0 +1,54 @@
+(stmts#Hypothesis: a backup copies the open project's records database into the folder
+ captured when it was asked, after the snapshot exists, and never into another project's
+ folder, never a second time while one runs, and never after the project has closed.
+ Source: src/viewSEG/core/projectjobs.nim backupDatabaseWork (captured folder, fence then
+ backup, place only of the snapshot) and src/viewSEG/core/state.nim backupDatabase (a
+ second start is ignored). Variables: phase 0 idle, 1 running, 2 snapshot done, 4 placed;
+ snapped, otherWritten, oldIntact, placedOk, second, closed are 0 or 1. Switches are
+ integers so tlacheck can rewrite the assign: Mut 1 accepts a second start; Mut 2 writes
+ the other folder; PlaceEarly places while snapped is 0.
+ Expected: base passes; Mut=1 fails; Mut=2 fails; PlaceEarly=1 fails.#
+  (variables :phase.0. :snapped.0. :otherWritten.0. :oldIntact.0. :placedOk.0. :second.0.
+    :closed.0.)
+  (assign Mut.0. 0)
+  (assign PlaceEarly.0. 0)
+
+  (def :Init.0.
+    (and (prime phase.0. 0) (prime snapped.0. 0) (prime otherWritten.0. 0)
+      (prime oldIntact.0. 1) (prime placedOk.0. 0) (prime second.0. 0)
+      (prime closed.0. 0)))
+
+  (def :Start.0.#one backup, of the folder captured now#
+    (and (eq phase.0. 0) (eq closed.0. 0) (eq second.0. 0) (prime phase.0. 1)))
+
+  (def :SecondStart.0.#Mut 1: a second backup is accepted while one runs#
+    (and (eq Mut.0. 1) (eq phase.0. 1) (eq second.0. 0) (prime second.0. 1)))
+
+  (def :Snap.0.#the snapshot is written before anything is placed#
+    (and (eq phase.0. 1) (eq closed.0. 0) (eq snapped.0. 0)
+      (prime snapped.0. 1) (prime phase.0. 2)))
+
+  (def :Place.0.#place into the captured folder only, and only after the snapshot#
+    (and (eq phase.0. 2) (eq snapped.0. 1) (eq closed.0. 0) (eq placedOk.0. 0)
+      (prime phase.0. 4) (prime oldIntact.0. 0) (prime placedOk.0. 1)
+      (prime otherWritten.0. (if (eq Mut.0. 2) 1 0))))
+
+  (def :Early.0.#PlaceEarly: the copy is placed before the snapshot exists#
+    (and (eq PlaceEarly.0. 1) (eq phase.0. 1) (eq snapped.0. 0) (eq closed.0. 0)
+      (prime phase.0. 4) (prime oldIntact.0. 0)))
+
+  (def :Close.0.#the project closes; a place already done stays done#
+    (and (eq closed.0. 0) (prime closed.0. 1)))
+
+  (def :Next.0. (or Start.0. SecondStart.0. Snap.0. Place.0. Early.0. Close.0.))
+
+  (def :Safe.0.#no second start, no other folder, no place before the snapshot, and the
+    old copy is dropped only by a place that had a snapshot and had not been closed out#
+    (and (eq second.0. 0)
+      (eq otherWritten.0. 0)
+      (or (not (eq phase.0. 4)) (eq snapped.0. 1))
+      (or (eq oldIntact.0. 1) (eq placedOk.0. 1))))
+
+  (spec (always-stutter Init.0. Next.0.
+    (tuple phase.0. snapped.0. otherWritten.0. oldIntact.0. placedOk.0. second.0. closed.0.)))
+  (check Safe.0.))

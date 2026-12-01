@@ -215,10 +215,11 @@ type
   ToolbarResult* = object
     ## What the toolbar asks for.
     actions*: set[MenuAction]
-    openProject*: string ## a recent project chosen from the Project menu's list
-    vendorMap*: string   ## a vendor map rule chosen there; "" for none
-    fft*: bool           ## FFT of the Seismic window's selection
-    plot*: bool          ## a New plot view of that selection
+    openProject*: string  ## a recent project chosen from the Project menu's list
+    vendorMap*: string    ## a vendor map rule chosen there; "" for none
+    backupDatabase*: bool ## Project > Database > Backup was clicked there
+    fft*: bool            ## FFT of the Seismic window's selection
+    plot*: bool           ## a New plot view of that selection
     plotView*: AnalysisView
 
   ProjectBar* = object
@@ -370,6 +371,7 @@ proc drawProjectButton(p: ProjectBar; size: float32; t: Theme; marks: var Marks;
     res.actions.incl asked.actions
     if asked.openProject.len > 0: res.openProject = asked.openProject
     if asked.vendorMap.len > 0: res.vendorMap = asked.vendorMap
+    if asked.backupDatabase: res.backupDatabase = true
     igEndPopup()
 
 proc groupDivider(t: Theme; size: float32) =

@@ -577,6 +577,7 @@ proc main*() =
       # keep-class kinds the door offers. No shot log is loaded and no project is
       # open, so each is ignored and changes no setting. Counted in `given`.
       st.agent(%*{"kind": "project folder", "folderAction": "add", "folderPath": agentDir})
+      st.agent(%*{"kind": "backup database"}) # no project: ignored, nothing written
       st.agent(%*{"kind": "project crs"})
       st.agent(%*{"kind": "vibrator profile", "vibProfile": {"harmonics": 7}})
       st.agent(%*{"kind": "vibrator weights", "vibWeights": {"holdDownKg": 1000}})

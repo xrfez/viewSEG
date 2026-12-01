@@ -1606,7 +1606,9 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     outputReady: ui.core.fileList.folder.len > 0,
     outputWhy: if ui.core.fileList.folder.len > 0: "" else: OutputNeedFolder,
     cutWhy: ui.core.cutMenuProblem(), shotLogsLoaded: ui.core.shotLogsHeld,
-        shotLogFocused: ui.shotLog.takesUndo)
+        shotLogFocused: ui.shotLog.takesUndo,
+    projectReadOnly: ui.core.inProject and ui.core.project.readOnly,
+    whyReadOnly: ui.core.project.whyReadOnly, backupBusy: ui.core.backupRunning)
   let menu = drawMainMenu(menuInput, ui.marks)
   if menu.newPlot:
     ui.core.apply Command(kind: ckOpenPlot, plotOf: MainPanel, plotView: menu.newPlotView)
@@ -1614,6 +1616,8 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     ui.core.apply Command(kind: ckOpenProject, projectPath: menu.openProject)
   if menu.vendorMap.len > 0:
     ui.core.apply Command(kind: ckVendorMap, vendorMap: menu.vendorMap)
+  if menu.backupDatabase:
+    ui.core.apply Command(kind: ckBackupDatabase)
   if menu.toggleAgent: ui.toggleAgent()
   if menu.toggleTrayIcon or menu.toggleTrayMinimize:
     var s = ui.core.settings
@@ -1660,6 +1664,8 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     ui.core.apply Command(kind: ckOpenProject, projectPath: bar.openProject)
   if bar.vendorMap.len > 0:
     ui.core.apply Command(kind: ckVendorMap, vendorMap: bar.vendorMap)
+  if bar.backupDatabase:
+    ui.core.apply Command(kind: ckBackupDatabase)
   if bar.fft:
     ui.core.apply Command(kind: ckSpectrum, spectrumOf: MainPanel,
       spectrumShow: ui.core.settings.spectrum.window)

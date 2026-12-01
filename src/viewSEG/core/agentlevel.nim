@@ -112,6 +112,7 @@ const NeedOf*: array[CommandKind, Need] = [
     ckNewProject: nWrite,
     ckOpenProject: nKeep,
     ckCloseProject: nKeep,
+    ckBackupDatabase: nKeep,
     ckProjectFolder: nKeep,
     ckProjectCrs: nKeep,
     ckClearSurvey: nChange,

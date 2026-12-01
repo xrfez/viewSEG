@@ -359,7 +359,8 @@ proc message(k: RequestKind; final: bool; ans: sink Answer): Msg =
     else: Msg(kind: mkRecordsWritten, recAnswer: ans)
   of rqContents, rqSightings, rqPage: Msg(kind: mkRecordsPage, recAnswer: ans)
   of rqPlan: Msg(kind: mkRecordsPlan, recAnswer: ans)
-  of rqFence, rqOpen, rqClose, rqSnapshot, rqPlaced: Msg(kind: mkRecordsDone, recAnswer: ans)
+  of rqFence, rqOpen, rqClose, rqSnapshot, rqPlaced, rqBackup:
+    Msg(kind: mkRecordsDone, recAnswer: ans)
 
 proc reply(d: ptr StoreObj; q: var Queued; ans: sink Answer) =
   ## Gives the answer to the asker, or posts it. A request with a waiter has one answer.
@@ -1108,6 +1109,22 @@ proc chunkTurn(w: var Worker) =
     w.cursor = 0
     w.failedWhy = ""
 
+proc backupTurn(w: var Worker; q: var Queued) =
+  ## A compacted copy of the open database at `q.req.path`. Refuses a missing or closing
+  ## database, and never overwrites: `backupTo` reserves the name first.
+  let at = w.find(q.req.store)
+  if at < 0:
+    w.d.reply(q, q.answerFor(akUnavailable, "there is no such database"))
+  elif w.slots[at].closing or w.slots[at].closeHeld:
+    w.d.reply(q, q.answerFor(akUnavailable,
+      "The database is closing, so nothing more is written."))
+  else:
+    try:
+      w.slots[at].db.backupTo(q.req.path)
+      w.d.reply(q, q.answerFor())
+    except CatchableError as e:
+      w.d.reply(q, q.answerFor(akFailed, e.msg))
+
 proc interactiveTurn(w: var Worker; batch: var seq[Queued]) =
   var i = 0
   while i < batch.len:
@@ -1144,6 +1161,9 @@ proc interactiveTurn(w: var Worker; batch: var seq[Queued]) =
       inc i
     of rqFence:
       w.d.reply(batch[i], batch[i].answerFor())
+      inc i
+    of rqBackup:
+      w.backupTurn(batch[i])
       inc i
     else:
       w.readFor(batch[i])

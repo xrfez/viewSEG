@@ -20,7 +20,7 @@
 ## failed for export messages. With `ckUpdateSurvey` classed `nWrite`,
 ## `NeedOf[k] != nWrite or k in FileRefusal` failed for update survey. With the
 ## six reference kinds classed write and named in `FileRefusal`, they were not
-## offered and `counts[nKeep] == 29` failed.
+## offered and `counts[nKeep] == 30` failed.
 
 import std/[json, strutils]
 import viewSEG/core/[agentlevel, state]
@@ -38,6 +38,7 @@ const
     ckCloseSpectrum, ckSpectrumPanel, ckAuxWindow, ckSpectrumCursor, ckStepTrace,
     ckDisplayPreset, ckNamePattern, ckOutputText, ckOutputBinary, ckTheme, ckOpenPlot,
     ckPlotDisplay, ckPlotCursor, ckClosePlot, ckOpenProject, ckCloseProject,
+    ckBackupDatabase,
     ckProjectFolder, ckProjectCrs, ckVibProfile, ckVibWeights, ckShotLayout,
     ckRemoveShotLog, ckClearShotLog, ckRemapShotLog, ckEditShotCell, ckUndoShotEdit,
     ckRedoShotEdit, ckReopen, ckListReferences, ckReloadVendors, ckVendorMap,
@@ -110,7 +111,8 @@ proc main*() =
       Looks = {ckInspect, ckSurveyUnits, ckFileMemory, ckListReferences, ckOwnPosition, ckHover,
         ckHoverPoints, ckSpectrumCursor, ckPlotCursor}
       Keeps = {ckNamePattern, ckOutputText, ckOutputBinary, ckProjectAuxMark, ckStationMove,
-        ckTraceRule, ckSensor, ckOpenProject, ckCloseProject, ckProjectFolder, ckProjectCrs,
+        ckTraceRule, ckSensor, ckOpenProject, ckCloseProject, ckBackupDatabase,
+        ckProjectFolder, ckProjectCrs,
         ckVibProfile, ckVibWeights, ckShotLayout, ckRemoveShotLog, ckClearShotLog,
         ckRemapShotLog, ckEditShotCell, ckUndoShotEdit, ckRedoShotEdit, ckWindows,
         ckUpdateSurvey, ckImportShotLog, ckStoreReference, ckGenerateReference,
@@ -131,7 +133,7 @@ proc main*() =
       doAssert NeedOf[k] == want, $k & " is " & $NeedOf[k]
       inc counts[NeedOf[k]]
     doAssert Looks * Keeps == {} and Looks * Writes == {} and Keeps * Writes == {}
-    doAssert counts[nLook] == 9 and counts[nKeep] == 29 and counts[nWrite] == 7 and
+    doAssert counts[nLook] == 9 and counts[nKeep] == 30 and counts[nWrite] == 7 and
       counts[nNever] == 15 and counts[nChange] == 71, $counts
     doAssert ckUnderlay notin Nevers and NeedOf[ckUnderlay] == nChange, "D246"
 

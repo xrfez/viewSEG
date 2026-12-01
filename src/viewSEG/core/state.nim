@@ -306,6 +306,8 @@ type
       ## on the map are closed, and the project's opened
     ckCloseProject = "close project"
       ## close the project open: back to working without one (its files and survey closed)
+    ckBackupDatabase = "backup database"
+      ## copy the open project's records database into the project folder as records.vsdb
     ckProjectFolder = "project folder"
       ## add or remove a data folder of the project open, or say where a missing one is now
     ckProjectCrs = "project crs"
@@ -706,7 +708,7 @@ type
       crsCode*: string
         ## ckProjectCrs: the system's code ("EPSG:2278"); "" takes the project's system away
     of ckCloseProject, ckUpdateSurvey, ckClearSurvey, ckClearShotLog, ckListReferences,
-        ckReloadVendors:
+        ckReloadVendors, ckBackupDatabase:
       discard
     of ckVendorMap:
       vendorMap*: string
@@ -1552,6 +1554,8 @@ type
       ## the slice by shot log under way; `NoJob` for none
     gatherJob: JobId = NoJob
       ## the receiver gather being collected; `NoJob` for none
+    backupJob: JobId = NoJob
+      ## the records-database backup under way; `NoJob` for none
     cutSink: CutSink
       ## what that job found, read once the job has ended
     cutOutcome: string
@@ -2477,6 +2481,13 @@ func recordsOn(state: AppState): bool =
   ## Whether records are looked up and written in this run: the database is open, or opening
   ## (what is asked meanwhile waits for the open).
   not state.records.isNone and state.recordsState in {ssOpening, ssReady}
+
+proc backupRunning*(state: AppState): bool =
+  ## Whether a records-database backup is queued or still running.
+  if state.backupJob == NoJob: return false
+  if state.jobs.workingOn(state.backupJob): return true
+  for info in state.jobs.active:
+    if info.id == state.backupJob: return true
 
 proc recordsAccess*(state: AppState): RecordsAccess =
   ## The way to the records database for a job; none when nothing is remembered in this run.
@@ -16140,6 +16151,27 @@ proc watchVendorFields*(state: var AppState) =
             state.inbox.poster))
         break
 
+proc backupDatabase(state: var AppState; cmd: Command) =
+  ## `ckBackupDatabase`: a background job copies the open project's records database into
+  ## the project folder as `records.vsdb`. The folder and the database are the ones open
+  ## now; a later close does not retarget the copy.
+  if not state.inProject:
+    state.ignore(cmd, "no project is open")
+  elif state.project.readOnly:
+    state.ignore(cmd, "the project is open read-only (" & state.project.whyReadOnly & ")")
+  elif state.backupRunning:
+    state.ignore(cmd, "a backup is already running")
+  elif not state.recordsOn:
+    state.ignore(cmd, "the records database is not open")
+  else:
+    let folder = state.project.dir
+    let local = state.recordsPath.parentDir
+    discard state.diskIo
+    state.backupJob = state.jobs.submit(
+      JobSpec(title: "Backup the records database", lane: jlBackground),
+      backupDatabaseWork(folder, local, state.recordsAccess, addr state.disk,
+        state.inbox.poster))
+
 proc applyCommand(state: var AppState; cmd: Command) =
   if cmd.kind in AuxRefused:
     let a = state.findPanel(cmd.panel)
@@ -16516,6 +16548,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckCopyReference: state.copyReference(cmd)
   of ckViewReference: state.viewReference(cmd)
   of ckCloseRefView: state.closeRefView(cmd)
+  of ckBackupDatabase: state.backupDatabase(cmd)
   of ckCloseProject:
     if not state.inProject: state.ignore(cmd, "no project is open")
     else:

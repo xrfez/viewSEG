@@ -6,7 +6,7 @@
 ## Window, Help (Process, after Reports, is not here yet).
 ## File opens, opens again with other options, follows and closes files;
 ## Project holds the job's folder (New project, Open project, Recent projects,
-## the Project window, the vendor map, Import survey, Import shot log and Clear survey, Close
+## the Project window, the vendor map, Database > Backup, Import survey, Import shot log and Clear survey, Close
 ## project); Edit undoes, redoes and clears the trace edits of the file the
 ## Seismic window shows (Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y everywhere but in a
 ## text field, which keeps its own undo, and in the Shot log window, which
@@ -78,25 +78,25 @@ type
 
   MenuInput* = object
     ## What the menus show besides their fixed items.
-    themes*: seq[ThemeFile]      ## listed under View > Theme
-    theme*: string               ## the one checked; "" for following the system
-    follows*: string             ## the theme file "Follow system" uses now
-    recent*: seq[string]         ## File > Open recent, newest first
-    recentFolders*: seq[string]  ## the folders there, newest first
-    canClose*: bool              ## a file is shown, so File > Close closes it
-    canReopen*: bool             ## the shown file is on disk (a receiver gather is not)
-    signature*: string           ## the shown file is a vibrator signature file: "dat" or "vib"
-    pairName*: string            ## its other file's name when known; "" when not
-    layouts*: seq[SavedLayout]   ## Window: the presets, and the user's under Layouts > Load
-    keepsLayouts*: bool          ## layouts can be saved by name (the program keeps its settings)
-    followLatest*: bool          ## File > Follow the latest file is checked
-    agentOn*: bool               ## Tools > Agent control is checked
-    agentSocket*: string         ## where agents connect; "" while not known yet
-    prepareNext*: bool           ## File > Prepare the next file is checked
-    shown*: set[AppWindow]       ## the windows ticked under View
-    seismicName*: string         ## what the Seismic window is called now (`windowTitle`)
-    joinShown*: bool             ## the "Import survey" window is open
-    surveyImported*: bool        ## a survey is in effect (Project > Clear survey)
+    themes*: seq[ThemeFile]        ## listed under View > Theme
+    theme*: string                 ## the one checked; "" for following the system
+    follows*: string               ## the theme file "Follow system" uses now
+    recent*: seq[string]           ## File > Open recent, newest first
+    recentFolders*: seq[string]    ## the folders there, newest first
+    canClose*: bool                ## a file is shown, so File > Close closes it
+    canReopen*: bool               ## the shown file is on disk (a receiver gather is not)
+    signature*: string             ## the shown file is a vibrator signature file: "dat" or "vib"
+    pairName*: string              ## its other file's name when known; "" when not
+    layouts*: seq[SavedLayout]     ## Window: the presets, and the user's under Layouts > Load
+    keepsLayouts*: bool            ## layouts can be saved by name (the program keeps its settings)
+    followLatest*: bool            ## File > Follow the latest file is checked
+    agentOn*: bool                 ## Tools > Agent control is checked
+    agentSocket*: string           ## where agents connect; "" while not known yet
+    prepareNext*: bool             ## File > Prepare the next file is checked
+    shown*: set[AppWindow]         ## the windows ticked under View
+    seismicName*: string           ## what the Seismic window is called now (`windowTitle`)
+    joinShown*: bool               ## the "Import survey" window is open
+    surveyImported*: bool          ## a survey is in effect (Project > Clear survey)
     undo*, redo*: string
       ## Edit > Undo and Redo: the step each makes, in words ("trace 21
       ## killed"); "" when there is none
@@ -135,6 +135,9 @@ type
     shotLogsLoaded*: int ## how many shot logs Clear shot log would take away (dim at none)
     shotLogFocused*: bool
       ## the Shot log window takes Ctrl+Z and Ctrl+Y for its cell edits
+    projectReadOnly*: bool = false ## the project open cannot be written
+    whyReadOnly*: string = "" ## why, when `projectReadOnly`
+    backupBusy*: bool = false ## a records-database backup is already running
 
   MenuResult* = object
     actions*: set[MenuAction]
@@ -157,6 +160,7 @@ type
     newPlotView*: AnalysisView
     openProject*: string      ## a recent project to open; "" for none
     vendorMap*: string        ## Project > Vendor map: the rule chosen ("automatic", "none" or a name); "" for none
+    backupDatabase*: bool     ## Project > Database > Backup was clicked
 
 const
   shortcuts: array[MenuAction, ImGuiKeyChord] = [
@@ -361,6 +365,20 @@ proc drawProjects(input: MenuInput; res: var MenuResult) =
         "decodes it), one map by name (only that one, and only for the files it matches), or " &
         "None" else: "A vendor map is chosen for a project: outside one, every map loaded is " &
         "offered (Automatic)")
+  let noProject = input.projectName.len == 0
+  let backupOff = noProject or input.projectReadOnly or input.backupBusy
+  igBeginDisabled(backupOff)
+  if igBeginMenu("Database", true):
+    if marked != nil: marked[].mark("menu.project.database")
+    if igMenuItem_Bool("Backup", nil, false, true):
+      res.backupDatabase = true
+    if marked != nil: marked[].mark("menu.project.database.backup")
+    igEndMenu()
+  igEndDisabled()
+  tip(if noProject: "No project is open"
+    elif input.projectReadOnly: input.whyReadOnly
+    elif input.backupBusy: "A backup is already running"
+    else: "Copy the open project's records database into the project folder as records.vsdb")
   igSeparator()
   item(maImportSurvey, res)
   tip("A survey's files (SPS, SEG P1, a CSV table of stations) matched to an open file's " &

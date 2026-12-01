@@ -21,16 +21,19 @@
 ##   import's window.
 ## - `lookWork` looks at the data folders and originals again;
 ##   `unlockWork` lets the lock go.
+## - `backupDatabaseWork` (background lane) copies the open project's records
+##   database into the project folder as `records.vsdb`, when the user asks.
 ##
 ## What they find is posted as `mkProject` (`ProjectNews`).
 
 import std/[locks, monotimes, os, strutils, sysrand, times]
 from numbertext import toFloatGuarded
 import parseSEG
-import diskio, displaypresets, filesystem, identity, inbox, jobs, join, layouts,
+import diskio, displaypresets, filesystem, identity, inbox, jobs, join, layouts, log,
   ofile, persist, processing, project, projectnif, session, shotlogjobs, survey, surveyjobs,
   surveystore, threads, vendormaps
 import records/[schema, storeprotocol, storethread, travelnames]
+from writeest import sizeWords
 
 type NewProject* = object
   ## What Project > New project makes.
@@ -217,6 +220,34 @@ func isRecordsTemp(name: string): bool =
   result = middle.len in 1 .. 2 and middle[0].len > 0 and middle[0].allCharsInSet(Digits) and
     (middle.len == 1 or (middle[1].len == 1 and middle[1][0] in {'1' .. '9'}))
 
+func isOutgoing(name: string): bool =
+  ## A snapshot left on its way to a project folder: `outgoing-<pid>-<n>.vsdb` only.
+  const (head, tail) = ("outgoing-", ".vsdb")
+  if not (name.len > head.len + tail.len and name.startsWith(head) and name.endsWith(tail)):
+    return false
+  let parts = name.substr(head.len, name.len - tail.len - 1).split('-')
+  result = parts.len == 2 and parts[0].len > 0 and parts[1].len > 0 and
+    parts[0].allCharsInSet(Digits) and parts[1].allCharsInSet(Digits)
+
+proc sweepOutgoing(dir: string) =
+  ## Removes leftover snapshots in the local records folder. A name that is not a
+  ## closed database file stays.
+  if not fs.dirExists(dir): return
+  try:
+    for kind, path in fs.walkDir(dir):
+      if kind == pcFile and isOutgoing(path.extractFilename):
+        try: fs.removeClosedDb(path)
+        except CatchableError: discard
+  except CatchableError:
+    discard
+
+proc freeOutgoing(dir: string): string =
+  ## A free `outgoing-<pid>-<n>.vsdb` in `dir`, or "" when every name tried is taken.
+  let pid = Natural(getCurrentProcessId())
+  for n in 0 ..< 1000:
+    let path = dir / outgoingName(pid, Natural(n))
+    if not fs.fileExists(path) and not fs.dirExists(path): return path
+
 proc sweepRecordsTemps(dir: string; removed: var seq[string]) =
   ## Removes the temporary copies of the records database in `dir` that a program left
   ## (regular files with one name only: a link, a folder, a pipe, a hard link or any other name stays). Named in
@@ -229,6 +260,121 @@ proc sweepRecordsTemps(dir: string; removed: var seq[string]) =
         removed.add name
   except CatchableError:
     discard
+
+const BackupAskMs = 30 * 60 * 1000
+
+proc noteProject(to: Poster; job: JobId; severity: Severity; text: string) =
+  to.post Msg(job: job, kind: mkLog, entry: LogEntry(time: getTime(),
+    severity: severity, source: "project", text: text))
+
+func closedWords(why: string): bool =
+  let w = why.toLowerAscii
+  "closing" in w or "no such database" in w
+
+func ended(text: string): string =
+  if text.len == 0: "it cannot be placed."
+  elif text[^1] == '.': text
+  else: text & "."
+
+proc dropSnap(path: string) =
+  if path.len == 0: return
+  try: fs.removeClosedDb(path)
+  except CatchableError: discard
+
+proc backupDatabaseWork*(folder, local: string; access: RecordsAccess; disk: ptr DiskIo;
+    to: Poster): JobWork =
+  ## Copies the open project's records database into `folder` as `records.vsdb`.
+  ## The snapshot is made in `local` and placed only into `folder`, the folder captured
+  ## when the backup was asked. A second start is the caller's to refuse.
+  result = proc (ctx: JobContext) {.gcsafe.} =
+    {.cast(gcsafe).}:
+      var snap = ""
+      var ownSnap = false
+      proc stopped() =
+        noteProject(to, ctx.id, sevWarning, "The backup was stopped.")
+      proc notCopied(why: string) =
+        noteProject(to, ctx.id, sevWarning, "The records database was not copied: " & ended(why))
+      try:
+        if ctx.cancelled:
+          stopped()
+          return
+        ctx.setPhase("Removing a leftover temporary")
+        var removed: seq[string] = @[]
+        sweepRecordsTemps(folder, removed)
+        sweepOutgoing(local)
+        if ctx.cancelled:
+          stopped()
+          return
+        ctx.setPhase("Writing the snapshot")
+        if ctx.cancelled:
+          stopped()
+          return
+        let fence = access.link.ask(fenceRequest(access.store), jobAskMs)
+        if fence.kind == akUnavailable or closedWords(fence.why):
+          noteProject(to, ctx.id, sevWarning, "The project closed meanwhile.")
+          return
+        if fence.kind == akFailed:
+          notCopied(fence.why)
+          return
+        try:
+          fs.createDir(local)
+        except CatchableError as e:
+          notCopied(e.msg)
+          return
+        snap = freeOutgoing(local)
+        if snap.len == 0:
+          notCopied("no free name for the snapshot")
+          return
+        let ans = access.link.ask(backupRequest(access.store, snap), BackupAskMs)
+        if ans.kind == akTimeout:
+          notCopied("no answer within 30 minutes")
+          return
+        if ans.kind == akUnavailable or closedWords(ans.why):
+          noteProject(to, ctx.id, sevWarning, "The project closed meanwhile.")
+          return
+        if ans.kind != akOk:
+          notCopied(ans.why)
+          return
+        ownSnap = true
+        let target = folder / FolderCopyName
+        var expect = ""
+        try:
+          expect = copyStamp(target)
+        except CatchableError as e:
+          dropSnap(snap)
+          ownSnap = false
+          notCopied(e.msg)
+          return
+        if ctx.cancelled:
+          dropSnap(snap)
+          ownSnap = false
+          stopped()
+          return
+        ctx.setPhase("Placing the copy")
+        let placed = disk.placeDbWait(snap, target, expect, documentOf(folder))
+        if not placed.queued:
+          dropSnap(snap)
+          ownSnap = false
+          if ctx.cancelled: stopped()
+          else: notCopied(if placed.error.len > 0: placed.error else: "the disk thread has stopped")
+          return
+        ownSnap = false
+        if placed.outcome == plWritten:
+          var words = "Backed up the records database"
+          try:
+            words.add " (" & sizeWords(fs.getFileSize(target)) & ")"
+          except CatchableError:
+            discard
+          noteProject(to, ctx.id, sevInfo, words & ".")
+        elif ctx.cancelled:
+          stopped()
+        elif placed.outcome == plMoved:
+          noteProject(to, ctx.id, sevWarning,
+            "The project folder's file changed meanwhile, so it was not replaced.")
+        else:
+          notCopied(placed.error)
+      finally:
+        if ownSnap: dropSnap(snap)
 
 proc otherKeysOf(configDir, id, key: string): seq[string] =
   ## The keys of the same project id other than `key` under the configuration folder's
