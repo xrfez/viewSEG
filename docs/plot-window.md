@@ -1161,16 +1161,17 @@ right of that line's first row. A change works it out again.
     of the table, two rows of the limits table ("recorded reference to the plan", judged with the
     ground force's phase limits: a recorded reference that is not the plan fails the file, the verdict
     says so first, with how the two sweeps differ), and a line in the phase plot with
-    Details or when it fails. The phase plot then draws the ground force against the file's
-    reference and against the stored reference (the one judged), and the frequency plot the
-    file's reference, the stored reference and the ground force. Picking a trace for Ref
+    Details or when it fails. The phase plot then draws the ground force against the recorded
+    reference (the aux reference on a seismic record) and against the project's reference (the
+    one judged), and the frequency plot the recorded reference, the project's reference and
+    the ground force. Picking a trace for Ref
     measures against that trace instead; with no reference chosen the trace is used as
     well. The window says which in one sentence under the settings ("Measured against the
-    project reference ..." or "Measured against the recorded reference, trace N"); the
+    project's reference ..." or "Measured against the recorded reference, trace N"); the
     choice is kept with the plot's options and put back by Reset options.
-  - **This file's reference trace.** Ref's list offers it when a trace of the window has
-    the vibrator reference code (21): that trace as Ref, measured against by itself, not
-    against the project reference. In a cross-correlation and an envelope (its phase
+  - **This record's recorded reference (the aux reference on a seismic record).** Ref's
+    list offers it when a trace of the window has the vibrator reference code (21): that
+    trace as Ref, measured against by itself, not against the project's reference. In a cross-correlation and an envelope (its phase
     against the reference) the button **Use this file's reference trace** takes the
     record's code-21 trace, whole, as the reference instead of the project's, with
     nothing stored in the archive; the same button goes back. It is never chosen for you:
@@ -1282,10 +1283,12 @@ right of that line's first row. A change works it out again.
     top). A top typed for a recorded reference is kept per file layout; one kept before
     that is dropped. The distortion plots, the table's THD
     columns and the verdict all use it. A harmonic above 80 % of Nyquist is never measured.
-  - **The stored reference's place.** When the unit has a recorded reference trace, a
-    stored reference is aligned to it by cross-correlation and the note says the shift
-    found ("stored reference aligned to the recorded reference: +115 ms"). With no
-    recorded reference, the stored reference's own start time (its From) is honoured and
+  - **The project's reference's place.** When the unit has a recorded reference trace, the
+    project's
+    reference is aligned to it by cross-correlation and the note says the shift
+    found ("the project's reference aligned to the recorded reference: +115 ms"; on a seismic
+    record, the aux reference). With no
+    recorded reference, the project's reference's own start time (its From) is honoured and
     the note says the two are taken to share the record's first sample. Against a
     reference nothing is filtered: the raw trace is measured against the raw reference
     whatever the plot's filters are, and the note says so.

@@ -1666,7 +1666,8 @@ proc noPilotWord() =
           planSweep(tailS = 2.001).referenceOf.sweepRow, aux = aux)),
         ("another sweep", againstPlan(planSweep(seconds = 5, f1 = 44, tailS = 5.001), plan,
           aux = aux)),
-        ("a late start", againstPlan(planSweep(delayMs = 30), plan, aux = aux))]:
+        ("a late start", againstPlan(planSweep(delayMs = 30), plan, aux = aux)),
+        ("no clear match", againstPlan(planSweep(delayMs = 2600), plan, aux = aux))]:
       let said = r.shownWords
       doAssert "pilot" notin said, name & ": " & said
       doAssert "stored reference" notin said and "project reference" notin said,
@@ -1678,6 +1679,26 @@ proc noPilotWord() =
     doAssert ownKind.qc.ownPilot and ("judged against " & own) in ownKind.qc.line,
       ownKind.qc.line
     doAssert "pilot" notin ownKind.shownWords, ownKind.shownWords
+    let late = againstPlan(planSweep(delayMs = 30), plan, aux = aux)
+    doAssert (own & " is 30") in late.qc.plan.sweep, late.qc.plan.sweep
+    let silentRef = againstPlan(planSweep(), plan, pilot = newSeq[float32](plan.len), aux = aux)
+    doAssert ("the delay between " & own & " and") in silentRef.qc.plan.sweep,
+      silentRef.qc.plan.sweep
+    if aux:
+      for said in [late.qc.plan.sweep, silentRef.qc.plan.sweep]:
+        doAssert "recorded reference" notin said, said
+    let unmatched = againstPlan(planSweep(delayMs = 2600), plan, aux = aux)
+    doAssert unmatched.qc.line.startsWith("✗ FAIL: " & own & " does not match"),
+      unmatched.qc.line
+    let lined = alignStored(plan, plan, planSweep().dtMs, own)
+    doAssert lined.found and lined.words.startsWith("the project's reference aligned to " &
+      own & ": "), lined.words
+    doAssert startsTogether(0, own[4 .. ^1]).startsWith("no " & own[4 .. ^1] & " to align"),
+      startsTogether(0, own[4 .. ^1])
+    let noRef = vibratorOf(rows, @["R", "GF"], [vsReference: -1, vsGroundForce: 1, vsMass: -1,
+      vsBaseplate: -1], good().dtMs, AnalysisParams(), -1, 100.0, plan = PlanAsk(aux: aux))
+    doAssert noRef.problem == "no Ref: give the trace that holds " & own & " that role",
+      noRef.problem
     let other = againstPlan(planSweep(seconds = 5, f1 = 44, tailS = 5.001), plan, aux = aux)
     doAssert own in other.qc.line and (own == "the aux reference") == (
       "the recorded reference" notin other.qc.line), other.qc.line

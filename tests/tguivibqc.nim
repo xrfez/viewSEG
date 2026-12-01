@@ -133,7 +133,7 @@ proc main*() =
       doAssert r.alignment.kind == "aligned" and abs(r.alignment.shiftMs -
           115) < 1.5,
         "alignment: " & $r.alignment
-      doAssert "the project's reference aligned to the recorded reference: +115 ms" in
+      doAssert "the project's reference aligned to the aux reference: +115 ms" in
           r.note.toLowerAscii, r.note
       let shot = getEnv("VIBQC_SHOT_PASS")
       if shot.len > 0: discard f.savePng(shot)

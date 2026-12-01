@@ -6,7 +6,7 @@
 
 import std/[math, strutils]
 import ../core/[analysis, plotcursor, units]
-from ../core/vibanalysis import AgainstFile, AgainstStored
+from ../core/vibanalysis import AgainstAux, AgainstFile, AgainstStored
 import curveplot, theme
 
 func scaled(ys: seq[float64]; divisor: float64): seq[float64] =
@@ -31,9 +31,10 @@ func forceAxisLabel*(plots: openArray[AnalysisPlot]): string =
 
 func readoutName(name: string): string =
   ## A curve's name in the one-line readout under the plots when its legend name is long
-  ## ("GF/file ref" for "GF against the file's reference"); "": the name itself.
+  ## ("GF/recorded ref" for "GF against the recorded reference"); "": the name itself.
   result = ""
-  for (long, short) in [(" " & AgainstFile, "/file ref"), (" " & AgainstStored, "/stored ref")]:
+  for (long, short) in [(" " & AgainstFile, "/recorded ref"), (" " & AgainstAux, "/aux ref"),
+      (" " & AgainstStored, "/project ref")]:
     if name.endsWith(long): return name[0 ..< name.len - long.len] & short
 
 func curvePlots*(r: AnalysisResult; t: Theme; units = usMetric): seq[CurvePlot] =

@@ -1406,6 +1406,15 @@ proc selectedHere(state: AppState; i: int; order: openArray[int]): seq[int] =
   for t in order:
     if base + t in state.selection.selected: result.add t
 
+proc noReferenceWords(s: Session): string =
+  ## Which reference a record lacks: a signature file or a converter's SEG-Y has no recorded
+  ## reference, a seismic record has no aux reference.
+  var codes: seq[int16] = @[]
+  if not s.isSignature and s.filePtr != nil:
+    for t in 0 ..< min(5, s.filePtr[].len): codes.add s.filePtr[].traceKeys(t).traceCode
+  let recorded = s.isSignature or isConverterLayout(codes)
+  "this record has no " & (if recorded: "recorded reference" else: "aux reference")
+
 proc defaultOf(state: AppState; view: AnalysisView; k, i: int; order: seq[int]):
     (seq[int], string) =
   ## What `view` shows of the record with no selection, and why it cannot
@@ -1421,7 +1430,7 @@ proc defaultOf(state: AppState; view: AnalysisView; k, i: int; order: seq[int]):
     (traces, "")
   of avVibrator:
     let pilot = state.firstSweep(k, i)
-    if pilot < 0: return (@[], "this record has no pilot")
+    if pilot < 0: return (@[], noReferenceWords(state.sessions[i]))
     var traces = @[pilot]
     state.shapeOpened(avVibrator, i, traces)
     (traces, "")
@@ -1501,7 +1510,7 @@ proc repick(state: var AppState; w, k, i: int): bool =
   else:
     state.shapeOpened(view, i, seed)
     if view == avVibrator and not state.recordHasAux(k, i):
-      problem = "this record has no pilot"
+      problem = noReferenceWords(state.sessions[i])
     elif view == avFk and seed.len < MinFkTraces:
       problem = "an f-k needs " & $MinFkTraces & " traces at least; this record has " &
         $seed.len

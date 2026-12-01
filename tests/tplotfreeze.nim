@@ -164,7 +164,8 @@ proc main*() =
       doAssert st.settle(st.panel(MainPanel).laidOut and
         st.sessions[st.shownFile(st.findPanel(MainPanel))].path == path)
       doAssert st.plots[vw].view == avVibrator, "the window was closed"
-      doAssert "pilot" in st.plots[vw].result.problem, st.plots[vw].result.problem
+      doAssert st.plots[vw].result.problem == "this record has no aux reference",
+        st.plots[vw].result.problem
       doAssert not st.plots[vw].waiting
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: vib)
       doAssert st.settle(st.panel(MainPanel).laidOut and

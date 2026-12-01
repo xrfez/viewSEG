@@ -11,8 +11,8 @@
 ##   and against the stored reference (far off), in two colours of the theme's series; the
 ##   frequency plot has three: the file's reference, the stored reference and the ground force;
 ## - the phase plot's long names stand in rows above it, not over its lines; the readout under
-##   the plots names them short ("GF/stored ref") and is in view whole;
-## - with no reference chosen, the verdict says it was judged against the file's own pilot.
+##   the plots names them short ("GF/project ref") and is in view whole;
+## - with no reference chosen, the verdict says it was judged against the aux reference.
 ##
 ## `REFPLAN_SHOT_FAIL` and `REFPLAN_SHOT_OWN` name PNG files the two states are saved to.
 ##
@@ -109,17 +109,17 @@ proc main*() =
     step("against the 15 s plan: the pilot fails, two phase lines, three frequency lines", noop,
       proc (f: FrameInfo): bool =
       let r = f.core.plots[0].result
-      doAssert r.qc.verdict == qvFail and r.qc.line.startsWith("✗ FAIL: the recorded reference " &
+      doAssert r.qc.verdict == qvFail and r.qc.line.startsWith("✗ FAIL: the aux reference " &
         "is not the project's reference sweep"), r.qc.line
-      doAssert names(r, 0) == @["GF " & AgainstFile, "GF " & AgainstStored, RecordedRef],
+      doAssert names(r, 0) == @["GF " & AgainstAux, "GF " & AgainstStored, RecordedRef],
         $names(r, 0)
-      doAssert names(r, 2) == @[FileRefName, StoredRefName, "GF"], $names(r, 2)
+      doAssert names(r, 2) == @[AuxRefName, StoredRefName, "GF"], $names(r, 2)
       let plots = r.curvePlots(f.theme, f.core.settings.units)
       doAssert plots[0].legend and plots[0].curves[0].colour != plots[0].curves[1].colour
       # the phase plot's long names in rows above it, not over its lines; short in the readout
       doAssert plots[0].legendAbove and not plots[2].legendAbove
-      doAssert plots[0].curves[0].short == "GF/file ref" and
-        plots[0].curves[1].short == "GF/stored ref", plots[0].curves[0].short
+      doAssert plots[0].curves[0].short == "GF/aux ref" and
+        plots[0].curves[1].short == "GF/project ref", plots[0].curves[0].short
       let row = f.markOf("new plot 1.plot 0.legendrow")
       let area = f.markOf("new plot 1.plot 0.data")
       doAssert row.size.y > 0 and row.pos.y + row.size.y <= area.pos.y + 1,
@@ -132,7 +132,7 @@ proc main*() =
       after(10))
     step("the readout in view whole", noop, proc (f: FrameInfo): bool =
       let text = f.plotWindows.readoutOf(f.core.plots[0].id)
-      doAssert "GF/stored ref" in text and AgainstStored notin text, text
+      doAssert "GF/project ref" in text and AgainstStored notin text, text
       let win = f.markOf("new plot 1")
       let readout = f.markOf("new plot 1.readout")
       doAssert readout.pos.x + readout.size.x <= win.pos.x + win.size.x and
@@ -149,8 +149,8 @@ proc main*() =
     step("settle again", noop, after(25))
     step("against its own pilot: said", noop, proc (f: FrameInfo): bool =
       let r = f.core.plots[0].result
-      doAssert r.qc.line.endsWith("; " & OwnPilotWords), r.qc.line
-      doAssert names(r, 0) == @["GF " & AgainstFile], $names(r, 0)
+      doAssert r.qc.line.endsWith("; " & ownWords(true)), r.qc.line
+      doAssert names(r, 0) == @["GF " & AgainstAux], $names(r, 0)
       let shot = getEnv("REFPLAN_SHOT_OWN")
       if shot.len > 0: discard f.savePng(shot)
       f.whole("against its own pilot")

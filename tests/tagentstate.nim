@@ -125,7 +125,7 @@ proc main*() =
     doAssert planJson["compared"].getBool, $planJson
     doAssert planJson["delayFails"].getBool, $planJson
     doAssert planJson["delay"].getStr == "no clear match", $planJson["delay"]
-    let sentence = "the recorded reference does not match the project's reference within " &
+    let sentence = "the aux reference does not match the project's reference within " &
       "2 s: the sweep did not start at the planned time, or it is not the planned sweep"
     doAssert plots[^1]["verdictLine"].getStr == "✗ FAIL: " & sentence,
       plots[^1]["verdictLine"].getStr
@@ -176,6 +176,9 @@ proc main*() =
       "zero.sgy")
     doAssert zero["verdict"].getStr == "pass", zero["verdictLine"].getStr
     doAssert zero["plan"]["delay"].kind == JFloat, $zero["plan"]["delay"]
+    doAssert zero["alignment"]["words"].getStr.startsWith(
+      "the project's reference aligned to the aux reference: "), $zero["alignment"]
+    doAssert "pilot" notin ($zero).toLowerAscii, $zero
     doAssert "the delay is 0" in zero["plan"]["sweep"].getStr, zero["plan"]["sweep"].getStr
     doAssert "after lining up" notin zero["verdictLine"].getStr, zero["verdictLine"].getStr
     let half = openLate(SynthSweep(f0: 8, f1: 80, seconds: 10, tailS: 0.001, amp: 1000,
@@ -195,7 +198,7 @@ proc main*() =
     doAssert other["alignment"]["match"].kind == JNull, $other["alignment"]
     doAssert other["plan"]["shiftMs"].kind == JNull, $other["plan"]
     doAssert other["plan"]["delay"].kind == JNull, $other["plan"]
-    doAssert "aligned to the recorded reference" notin other["alignment"]["words"].getStr,
+    doAssert "aligned to the aux reference" notin other["alignment"]["words"].getStr,
       $other["alignment"]
     let inside = SynthSweep(f0: 8, f1: 80, seconds: 10, tailS: 0.001, amp: 1000,
       delayMs: 1990)

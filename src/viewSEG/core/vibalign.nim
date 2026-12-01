@@ -53,12 +53,13 @@ func shiftWords*(shiftMs: float64): string =
   if w > 0: "+" & $w & " ms" elif w < 0: $w & " ms" else: "0 ms"
 
 proc alignStored*(recorded, stored: openArray[float32];
-    dtMs: float64): Alignment =
+    dtMs: float64; own = "the recorded reference"): Alignment =
   ## The shift of `stored` (a reference as the archive holds it) against `recorded` (the
   ## unit's own reference trace), both at `dtMs`. Not found for traces too short to
-  ## correlate, or with no clear peak.
+  ## correlate, or with no clear peak. `own` names the unit's reference in the words ("the
+  ## recorded reference", or "the aux reference" on a seismic record).
   result = Alignment(found: false, shiftMs: NaN, match: NaN,
-    words: "the project's reference and the recorded reference could not be aligned (no " &
+    words: "the project's reference and " & own & " could not be aligned (no " &
     "clear correlation peak): the two are taken to start together")
   let n = max(recorded.len, stored.len)
   if recorded.len < 8 or stored.len < 8 or not (dtMs > 0 and dtMs < Inf):
@@ -80,7 +81,7 @@ proc alignStored*(recorded, stored: openArray[float32];
     if m.verdict == mvClear:
       result.found = true
       result.shiftMs = m.shiftMs
-      result.words = "the project's reference aligned to the recorded reference: " &
+      result.words = "the project's reference aligned to " & own & ": " &
         shiftWords(m.shiftMs)
   except ValueError, AssertionDefect:
     discard
@@ -91,13 +92,14 @@ func startedAt*(stored: openArray[float32]; startMs, dtMs: float64): seq[float32
   if startMs.isNaN or not (dtMs > 0): return @stored
   placedWhole(stored, int(round(startMs / dtMs)))
 
-func startsTogether*(startMs: float64): string =
-  ## What the note says when there is no recorded reference to align to.
+func startsTogether*(startMs: float64; own = "recorded reference"): string =
+  ## What the note says when there is no recorded reference (`own`: "aux reference" on a
+  ## seismic record) to align to.
   if startMs.isNaN or abs(startMs) < 1e-9:
-    "no recorded reference to align the project's reference to: the project's reference and the " &
+    "no " & own & " to align the project's reference to: the project's reference and the " &
       "traces are taken to start together"
   else:
-    "no recorded reference to align the project's reference to: the project's reference starts at " &
+    "no " & own & " to align the project's reference to: the project's reference starts at " &
       "its own stored time, " & shiftWords(startMs) &
           ", and the traces and it are " &
       "taken to share the record's first sample"

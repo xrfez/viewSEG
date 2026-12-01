@@ -519,13 +519,13 @@ func msSaid(ms: float64): string =
 func sampleWord(n: string): string =
   if n == "1": "sample" else: "samples"
 
-func delaySentence(ms: float64): string =
-  "the recorded reference is " & msSaid(ms) & " ms " &
+func delaySentence(ms: float64; aux: bool): string =
+  refWords(aux) & " is " & msSaid(ms) & " ms " &
     (if ms > 0: "later" else: "earlier") & " than the project's reference"
 
-func delaySaid(ms: float64): string =
+func delaySaid(ms: float64; aux: bool): string =
   ## The delay words, said only between the same sweep. 0 is "the delay is 0", not "earlier".
-  if ms == 0: "the delay is 0" else: delaySentence(ms)
+  if ms == 0: "the delay is 0" else: delaySentence(ms, aux)
 
 func announce(words: string; ms: float64; over: bool): string =
   ## The row words with the late or early start first when `over`, and the lining-up note
@@ -554,7 +554,7 @@ func leftOutWords(n: int; later: bool): string =
   if n == 1: "1 sample at the " & where & " is left out"
   else: $n & " samples at the " & where & " are left out"
 
-proc overlapDiff(plan, pilot: openArray[float32]; dt: float64):
+proc overlapDiff(plan, pilot: openArray[float32]; dt: float64; aux: bool):
     tuple[share, phase: float64; reversed: bool; why: string] =
   ## The RMS-matched difference of two already lined-up traces, % of the signal.
   ## Polarity is named, never flipped. `why` when the difference cannot be read.
@@ -573,7 +573,7 @@ proc overlapDiff(plan, pilot: openArray[float32]; dt: float64):
               else: "the difference could not be read"
     return (NaN, NaN, false, "sweeps not compared: " & why)
   if "no RMS" in pic.alignNote:
-    return (NaN, NaN, false, "the delay between the recorded reference and the project's " &
+    return (NaN, NaN, false, "the delay between " & refWords(aux) & " and the project's " &
       "reference cannot be measured (one side has no amplitude)")
   let sig = rmsOf(pic.signalA.ys)
   let diff = rmsOf(pic.difference.ys)
@@ -588,17 +588,17 @@ func rangeWords(ms: float64): string =
     plain(whole / 1000, 0) & " s"
   else: plain(whole, 0) & " ms"
 
-func noClearMatchWords*(rangeMs: float64): string =
+func noClearMatchWords*(rangeMs: float64; aux = false): string =
   ## A delay is said only when it was measured, and always then, including 0. A match under
   ## `NoClearMatch`, or a peak at
   ## an end of the lags, is not one: the record fails in this one sentence, and nothing else
   ## is said against the project's reference.
-  "the recorded reference does not match the project's reference within " &
+  refWords(aux) & " does not match the project's reference within " &
     rangeWords(rangeMs) & ": the sweep did not start at the planned time, or it is not " &
     "the planned sweep"
 
-proc linedByDelay(plan, pilot: openArray[float32]; dt, limit, delayLimit: float64):
-    PilotPlanResult =
+proc linedByDelay(plan, pilot: openArray[float32]; dt, limit, delayLimit: float64;
+    aux: bool): PilotPlanResult =
   ## The recorded reference lined up with the project's reference by the delay
   ## `alignStored` measures, then the RMS-matched difference of the overlap. The delay
   ## is said only when the sweeps are the same. When the difference is over the limit, or
@@ -608,13 +608,13 @@ proc linedByDelay(plan, pilot: openArray[float32]; dt, limit, delayLimit: float6
   ## for that reason, and a sidelobe is never named as the delay. Samples shifted in at
   ## an end are left out of the comparison. Neither trace is altered.
   if silent(plan) or silent(pilot):
-    var none = missed("the delay between the recorded reference and the project's reference " &
+    var none = missed("the delay between " & refWords(aux) & " and the project's reference " &
       "cannot be measured (one side has no amplitude)", "–", "–", NaN, NaN)
     none.delayFails = true
     return none
   let al = alignStored(pilot, plan, dt)
   if not delayMeasured(al):
-    var none = missed(noClearMatchWords(searchRangeMs(dt, max(plan.len, pilot.len))),
+    var none = missed(noClearMatchWords(searchRangeMs(dt, max(plan.len, pilot.len)), aux),
       "–", "–", NaN, NaN)
     none.delayFails = true
     return none
@@ -638,7 +638,7 @@ proc linedByDelay(plan, pilot: openArray[float32]; dt, limit, delayLimit: float6
   var lined = newSeq[float32](n)
   sincInto(pilot, lined, 0, shiftSamples)
   let (lo, hi) = if shiftSamples >= 0: (0, n - drop) else: (drop, n)
-  let compared = overlapDiff(plan[lo ..< hi], lined[lo ..< hi], dt)
+  let compared = overlapDiff(plan[lo ..< hi], lined[lo ..< hi], dt, aux)
   if compared.why.len > 0:
     var bad = missed(compared.why, "–", "≤ " & plain(limit, 1) & " %", NaN, limit)
     bad.delayMs = shiftMs
@@ -653,7 +653,7 @@ proc linedByDelay(plan, pilot: openArray[float32]; dt, limit, delayLimit: float6
   if compared.reversed: parts.add "opposite polarity"
   # a different sweep is not a start time: the delay is measured, not said
   if not differ:
-    parts.add delaySaid(shiftMs)
+    parts.add delaySaid(shiftMs, aux)
     if drop > 0: parts.add leftOutWords(drop, shiftSamples >= 0)
     if delayOver: parts.add delayOverWords(shiftSamples, delayLimit)
   if over or compared.reversed:
@@ -701,7 +701,7 @@ proc alignedSweep(ask: PilotPlan; limit, delayLimit: float64; planWhere,
     result.found = missed("the project's reference has no sample in the range (" & planWhere & ")",
       "0 samples", "–", 0, NaN)
     return
-  result.found = linedByDelay(result.plan, result.pilot, ask.planDtMs, limit, delayLimit)
+  result.found = linedByDelay(result.plan, result.pilot, ask.planDtMs, limit, delayLimit, ask.aux)
   result.delayMs = result.found.delayMs
 
 proc pilotMatchesPlan*(ask: PilotPlan): PilotPlanResult =
@@ -898,7 +898,7 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
   ## reference: the plots are of the recorded signals.
   result = AnalysisResult(view: avVibrator, dtMs: dtMs)
   if at[vsReference] notin 0 ..< rows.len:
-    result.problem = "no Ref: give " & refWords(plan.aux) & "'s trace that role"
+    result.problem = "no Ref: give the trace that holds " & refWords(plan.aux) & " that role"
     return
   var cols = 0
   for r in rows: cols = max(cols, r.len)
@@ -919,7 +919,7 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
         not silent(storedSamples) and dtMs > 0 and dtMs < Inf:
       if not delayMeasured(alignStored(recordedSamples, storedSamples, dtMs)):
         let sentence = noClearMatchWords(searchRangeMs(dtMs,
-          max(recordedSamples.len, storedSamples.len)))
+          max(recordedSamples.len, storedSamples.len)), plan.aux)
         var ownAt = at
         ownAt[vsReference] = recorded
         result = vibratorOf(rows, names, ownAt, dtMs, p, -1, topHz, NaN, forceNote, sig,

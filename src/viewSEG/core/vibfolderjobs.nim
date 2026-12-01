@@ -430,7 +430,7 @@ proc judgeFile(ctx: ItemContext; item: FolderListed; pairPath: string; pairInfo:
   clearCycleRoots()
   if held.samples.len > 0 and not sameDt(held.dtMs, dtMs):
     let why = if not (held.dtMs > 0 and held.dtMs < Inf):
-        "the recorded reference is at another interval: it has no sample interval"
+        "the project's reference is at another interval: it has no sample interval"
       else: intervalRefusal(held.dtMs, dtMs)
     return FolderRow(path: path, kind: facts.kind, pair: pairPath, outcome: foProblem,
       problem: why)

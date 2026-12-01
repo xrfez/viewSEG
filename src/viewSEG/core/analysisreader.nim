@@ -696,7 +696,7 @@ proc serve(p: ptr ReaderObj; a: AnalysisAsk; viewOf: var ref CorrelateView;
                   var placedAt = AlignReport(kind: "start", shiftMs: NaN, match: NaN)
                   var stored = archiveSamples
                   if recorded >= 0:
-                    let al = alignStored(rows[recorded], archiveSamples, dtMs)
+                    let al = alignStored(rows[recorded], archiveSamples, dtMs, refWords(a.aux))
                     if delayMeasured(al):
                       placedAt = AlignReport(kind: "aligned", shiftMs: al.shiftMs,
                         match: al.match, words: al.words)
@@ -704,11 +704,11 @@ proc serve(p: ptr ReaderObj; a: AnalysisAsk; viewOf: var ref CorrelateView;
                     else:
                       placedAt = AlignReport(kind: "unaligned", shiftMs: NaN,
                         match: NaN, words: noClearMatchWords(searchRangeMs(dtMs,
-                          max(rows[recorded].len, archiveSamples.len))))
+                          max(rows[recorded].len, archiveSamples.len)), a.aux))
                   else:
                     stored = startedAt(archiveSamples, a.archiveStartMs, dtMs)
                     placedAt.shiftMs = a.archiveStartMs
-                    placedAt.words = startsTogether(a.archiveStartMs)
+                    placedAt.words = startsTogether(a.archiveStartMs, refWords(a.aux)[4 .. ^1])
                   alignment = placedAt
                   archiveSamples = stored
                   rows.add archiveSamples
