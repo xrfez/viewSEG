@@ -23,7 +23,7 @@ import std/[algorithm, options]
 import imguin/cimgui
 import ../../core/state
 import ../../view/theme
-import chrome, focus, listkeys, style
+import chrome, focus, listkeys, style, tablesort
 from windows import awRecords, beginClosable
 
 type
@@ -39,9 +39,7 @@ type
     keys: ListFocus                   ## the navigation's cursor follows the record shown
     sortBy: RecordSort
     descending: bool
-    sortSynced: bool                  ## the book's sort was pushed into the table (once)
-    sortChosen: bool                  ## the book had a sort last frame
-    sortHidden: bool                  ## the book's column is not shown, and that was seen
+    sortChosen: bool                  ## the book had a sort; a return to none puts the table back on "#"
     sorted: (SessionId, int, string, RecordSort, bool)
       ## what `order` was made for: the file, its records, the relation file
       ## they were checked against, the sort
@@ -102,69 +100,28 @@ func recordSort(c: RecordsColumn): RecordSort =
 static:
   doAssert ord(RecordSort.high) == ord(RecordsColumn.high)
 
-func specsOrder(specs: ptr ImGuiTableSortSpecs): (RecordSort, bool) =
-  ## What the table's first sort spec asks for.
-  let spec = specs.Specs[]
-  (RecordSort(clamp(int(spec.ColumnUserID), 0, int(RecordSort.high))),
-    spec.SortDirection == ImGui_SortDirection_Descending)
-
 proc syncSort(ui: var RecordListUi; st: AppState; shown: array[RecordSort, bool];
-    specs: ptr ImGuiTableSortSpecs; commands: var seq[Command]) =
-  ## Sets `ui.sortBy` and `ui.descending` for this frame from the book and the
-  ## table. A click posts `ckWindows`; until that lands the rows follow what was
-  ## asked. With nothing chosen the table's own default stands and only a click
-  ## is posted; the table's first spec is not a click. A chosen column that is
-  ## not shown is not a click: the book keeps it, and a click on a header that
-  ## is shown replaces it. The book's sort is pushed into the table when it
-  ## differs (another project's, an agent's); a book that goes back to nothing
-  ## puts the table back on its default. A spec the program pushed is not a click.
+    specs: ptr ImGuiTableSortSpecs; commands: var seq[Command]; pressed: bool) =
+  ## Sets `ui.sortBy` and `ui.descending` for this frame. A press on the header
+  ## row that changed the sort posts `ckWindows`; until that lands the rows
+  ## follow what was asked. Every other spec is read and not posted. A chosen
+  ## column that is shown is put back into the table when it differs. One that
+  ## is not shown leaves the book, and the rows follow the file's order. A book
+  ## that goes back to nothing puts the table back on "#".
   if specs == nil or specs.SpecsCount <= 0: return
   let book = st.windows.records.order
-  let chosen = book.isSome and shown[recordSort(book.get.column)]
-  let first = not ui.sortSynced
-  ui.sortSynced = true
-  let asked = specsOrder(specs)
-  let dirty = specs.SpecsDirty
-  specs.SpecsDirty = false
-  proc post(c: RecordSort; down: bool): Command =
-    Command(kind: ckWindows, window: widRecords, windowPatch: WindowPatch(
-      recordsOrder: some(RecordsOrder(column: recordsColumn(c), descending: down))))
-  proc push(c: RecordSort; down: bool) =
-    igTableSetColumnSortDirection(cint(c),
-      if down: ImGui_SortDirection_Descending else: ImGui_SortDirection_Ascending, false)
-    # the push dirties the specs for the next frame; read that back now and drop
-    # it, so the program's own spec is not taken for a click
-    discard igTableGetSortSpecs()
-    specs.SpecsDirty = false
-  (ui.sortBy, ui.descending) = asked
-  if chosen:
-    ui.sortHidden = false
-    ui.sortChosen = true
-    let want = (recordSort(book.get.column), book.get.descending)
-    if dirty and not first and asked != want:
-      commands.add post(asked[0], asked[1])
-    elif asked != want:
-      push(want[0], want[1])
-      (ui.sortBy, ui.descending) = want
-  elif book.isSome:
-    # the chosen column is not shown (the file has no such values, or it is hidden):
-    # the table's spec that follows is not the user's click and the book keeps the
-    # choice, which is pushed again when the column is shown; a later click on a
-    # header that is shown is the user's and replaces it
-    ui.sortChosen = true
-    if not ui.sortHidden:
-      ui.sortHidden = true
-    elif dirty and not first:
-      commands.add post(asked[0], asked[1])
-  else:
-    ui.sortHidden = false
-    if ui.sortChosen:
-      # the book went back to nothing chosen: the table's default, not a click
-      ui.sortChosen = false
-      push(rsPlace, false)
-      (ui.sortBy, ui.descending) = (rsPlace, false)
-    elif dirty and not first:
-      commands.add post(asked[0], asked[1])
+  let chosen = book.isSome
+  let col = if chosen: int(recordSort(book.get.column)) else: int(rsPlace)
+  let onShow = chosen and shown[recordSort(book.get.column)]
+  let step = reconcileSort(pressed, col, chosen and book.get.descending, chosen, onShow,
+    specs, ColumnSort(column: int(rsPlace), descending: false), ui.sortChosen, true,
+    int(rsPlace))
+  ui.sortBy = RecordSort(clamp(step.follow.column, 0, ord(RecordSort.high)))
+  ui.descending = step.follow.descending
+  if step.post:
+    commands.add Command(kind: ckWindows, window: widRecords, windowPatch: WindowPatch(
+      recordsOrder: some(RecordsOrder(column: recordsColumn(ui.sortBy),
+        descending: ui.descending))))
 
 func key(r: RecordRow; by: RecordSort; i: int): float64 =
   ## What row `i` (`r`) sorts by; the unknown (NaN) come last.
@@ -274,10 +231,12 @@ proc drawRecordList*(ui: var RecordListUi; title: string; st: AppState; panel: P
         # draws them, which marks none)
         igPushItemFlag(ImGui_ItemFlags_NoTabStop.cint, true) # the list is one stop of Tab
         igTableNextRow(ImGui_TableRowFlags_Headers.cint, 0)
+        var pressed = false
         for c in RecordSort:
           if igTableSetColumnIndex(cint(c)):
             let name = igTableGetColumnName_Int(cint(c))
             igTableHeader(name)
+            if headerPressed(): pressed = true
             marks.mark("records.header " & $name)
             tip("Click to sort by " & $name)
         igPopItemFlag()
@@ -285,7 +244,7 @@ proc drawRecordList*(ui: var RecordListUi; title: string; st: AppState; panel: P
         for c in RecordSort:
           shownCols[c] = (igTableGetColumnFlags(cint(c)) and
             ImGui_TableColumnFlags_IsEnabled.cint) != 0
-        ui.syncSort(st, shownCols, igTableGetSortSpecs(), result.commands)
+        ui.syncSort(st, shownCols, igTableGetSortSpecs(), result.commands, pressed)
         let wanted = (session.id, rows.len, session.checkedAgainst, ui.sortBy, ui.descending)
         if wanted != ui.sorted or (ui.order.len > 0 and ui.order.len != rows.len):
           ui.sorted = wanted

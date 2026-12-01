@@ -84,8 +84,9 @@ type
 
   WindowPatch* = object
     ## The settings a `ckWindows` command sets. A field that is `none` is not
-    ## given: the book keeps its own. The Files window's sort order, filter, controller
-    ## and vibrator.
+    ## given: the book keeps its own. The Files window's sort order, filter,
+    ## controller and vibrator, and the Records window's sort order
+    ## (`recordsOrder`).
     order*: Option[FilesOrder]
     filter*: Option[string] ## the Files window's filter text (cut at `FilterBytes`)
     controller*: Option[int64] ## the Files window's controller serial; given below 0: all

@@ -16,6 +16,12 @@
 ## Typing in the filter box changes the book and the rows (and is kept, also across a
 ## restart); with the user doing nothing, no setting is posted.
 ##
+## Hiding the window (the table is not begun) with ImGui's memory-compact timer
+## at 0, then showing it again, does not write a sort: book none stays none and
+## `layout.nif` gains no order; a kept Trigger sort, whose column the listing
+## does not show, stays Trigger. A header click after that compaction is still
+## posted.
+##
 ## Seen to fail: with the filter box's edit not posting the command, "typing did not reach
 ## the book"; with the buffer not taken from the book, "the saved filter did not survive a
 ## restart"; with a click dropped while the column is missing (the early
@@ -24,11 +30,15 @@
 ## into the table once its column returns, "the returned column's order was
 ## not shown"; with a missing column posting a default window command,
 ## "a missing column changed the book to name"; with the Name header's click
-## not posting that command, "a Name header click did not sort downwards: name".
+## not posting that command, "a Name header click did not sort downwards: name";
+## with a dirtied sort spec taken for a click, "book none became name" and
+## "compaction replaced a kept sort with name down"; with the header press not
+## seen, "a click with the book's column missing did not sort downwards: trigger down".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
-import std/[monotimes, options, os, strutils]
+import std/[math, monotimes, options, os, strutils]
+import imguin/cimgui
 import viewSEG/core/[geometry, layouts, state]
 import viewSEG/ui/imgui/app
 import viewSEG/view/theme
@@ -37,6 +47,9 @@ import utils/[fixtures, waiting]
 func squeezed(s: string): string =
   for c in s:
     if c notin {' ', '\n', '\r', '\t'}: result.add c
+
+func centre(r: Rect): Vec2 =
+  vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y + r.size.y / 2))
 
 proc main*() =
   withFixtures fx:
@@ -365,5 +378,122 @@ proc main*() =
       doAssert code2 == 0, "restart exit code " & $code2
       doAssert again.len == 0, again
     echo "tguifilessort: a missing column left the book; a Name click and a typed filter survived a restart"
+
+    block compaction:
+      let config = fx.dir / "compact"
+      createDir(config)
+      var stage = 0
+      var wait = 0
+      var since = getMonoTime()
+      var failed = ""
+      var at: Vec2
+      var shown = false
+      var clicks = 0
+      var noneLayout = ""
+      proc clickAt(f: FrameInfo; p: Vec2) =
+        f.moveMouse(p)
+        f.pressMouse(p, true)
+        f.pressMouse(p, false)
+      proc onFrame(f: FrameInfo) =
+        inc wait
+        if f.index == 0: f.keepInMainWindow
+        template next(n: int) =
+          stage = n
+          wait = 0
+          shown = false
+        if overdue(f.index, 4000, since):
+          failed = "stopped at stage " & $stage &
+            (if failed.len > 0: " after " & failed else: "")
+          f.stop()
+          return
+        case stage
+        of 0:
+          if not f.core.fileList.scanning and f.markOf("files.row shot.sgy").size.x > 0 and
+              wait > 4:
+            if f.core.windows.files.order.isSome:
+              failed = "a sort was chosen before any click"
+              f.stop()
+            else: next 1
+        of 1, 6: # close the Files tab: the table is not begun
+          if wait == 2:
+            at = f.tabCloseAt("files")
+            if at.x <= 0:
+              failed = "no Files tab to close at stage " & $stage
+              f.stop()
+              return
+            f.moveMouse(at)
+          if wait == 4: f.pressMouse(at, true)
+          if wait == 6: f.pressMouse(at, false)
+          if wait > 10 and awFiles in f.hiddenWindows: next(stage + 1)
+        of 2, 7:
+          igGetIO_Nil().ConfigMemoryCompactTimer = 0
+          if wait > 3: next(stage + 1)
+        of 3, 8: # show the window again
+          let item = f.markOf("menu.window.files")
+          if not shown:
+            if item.size.x > 0:
+              clickAt(f, item.centre)
+              shown = true
+            elif wait == 1 or wait mod 12 == 0:
+              clickAt(f, f.markOf("menu.View").centre)
+          elif wait > 24 and awFiles in f.hiddenWindows:
+            shown = false
+            wait = 0
+          elif awFiles notin f.hiddenWindows and
+              f.markOf("files.row shot.sgy").size.x > 0:
+            igGetIO_Nil().ConfigMemoryCompactTimer = 60
+            let order = f.core.windows.files.order
+            if stage == 3:
+              if order.isSome:
+                failed.add "book none became " & $order.get.column &
+                  (if order.get.descending: " down" else: "") & "; "
+              f.flush()
+              let layoutPath = config / LayoutFileName
+              noneLayout = if fileExists(layoutPath): squeezed(readFile(layoutPath)) else: ""
+              if "(order" in noneLayout: failed.add "layout gained an order; "
+              next 4
+            else:
+              if order.isNone or order.get.column != fscTrigger or not order.get.descending:
+                let got = if order.isNone: "none" else: $order.get.column &
+                  (if order.get.descending: " down" else: "")
+                failed.add "compaction replaced a kept sort with " & got & "; "
+              f.stop()
+        of 4:
+          if wait == 1:
+            let row = f.markOf("files.row shot.sgy")
+            at = vec2(row.pos.x + 12, row.pos.y - 12)
+            f.moveMouse(at)
+          if wait == 3: f.pressMouse(at, true)
+          if wait == 5: f.pressMouse(at, false)
+          if wait > 10:
+            let order = f.core.windows.files.order.get(FilesOrder())
+            if order.column == fscName and order.descending:
+              f.apply Command(kind: ckWindows, window: widFiles, windowPatch: WindowPatch(
+                order: some(FilesOrder(column: fscTrigger, descending: true))))
+              next 5
+            elif clicks == 0:
+              clicks = 1
+              wait = 0
+            else:
+              failed.add "a header click after compaction was not posted: " &
+                $order.column & (if order.descending: " down" else: "") & "; "
+              f.apply Command(kind: ckWindows, window: widFiles, windowPatch: WindowPatch(
+                order: some(FilesOrder(column: fscTrigger, descending: true))))
+              next 5
+        of 5:
+          if wait > 4:
+            let order = f.core.windows.files.order.get(FilesOrder())
+            if order.column != fscTrigger or not order.descending:
+              failed.add "the kept sort was already " & $order.column &
+                (if order.descending: " down" else: "") & " before compaction; "
+            next 6
+        else: f.stop()
+      let code = run(RunOptions(persist: true, configDir: some(config),
+        openPaths: @[shots], windowSize: (1600, 1000), indexCacheDir: some(cache),
+        theme: forceDark, userThemeDir: some(themes), onFrame: onFrame))
+      doAssert code == 0, "run() exit code " & $code
+      doAssert failed.len == 0, failed
+      doAssert "(order" notin noneLayout, noneLayout
+      echo "tguifilessort: compaction does not write a sort; a click after it does"
 
 when isMainModule: main()

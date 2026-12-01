@@ -30,7 +30,7 @@ import std/[algorithm, options, os, strutils, tables, times]
 import imguin/cimgui
 import ../../core/[geometry, recordingkind, state, traceorder, treatas]
 import ../../view/[editwait, filetable, recordingwords, theme]
-import chrome, focus, icons, listkeys, menus, style
+import chrome, focus, icons, listkeys, menus, style, tablesort
 from windows import awFiles, beginClosable
 
 const NameChars = 16 ## the Name column is never narrower than this many characters
@@ -41,9 +41,6 @@ type
     filter: array[FilterBytes + 1, char]                ## the input's buffer; the book's text is the truth
     filterBook: string ## the book's text as last seen; a different one is the book changing
     table: FileTable
-    sortTable: string                                   ## the table id the book was last pushed into
-    sortSynced: bool                                    ## that table has been given the book's order once
-    sortSwallowed: bool ## that table's first spec went unread (book's column missing)
     chosen: string ## the chosen file last frame: a new one is scrolled into view
     follow: bool
     focus: FocusClicks ## a click on a row acts only in a window that had the focus
@@ -381,82 +378,36 @@ func fileColumn(c: FilesColumn): FileColumn =
   of fscKind: fcKind
   of fscTraces: fcOrder
 
-func specsOrder(specs: ptr ImGuiTableSortSpecs): FileOrder =
-  if specs.SpecsCount <= 0: return
-  let s = specs.Specs[]
-  FileOrder(column: FileColumn(clamp(int(s.ColumnUserID), 0, ord(FileColumn.high))),
-    descending: s.SortDirection == ImGui_SortDirection_Descending)
+func columnOf(colAt: array[FileColumn, int]; index: int): FileColumn =
+  ## The column set up at table index `index`, or name.
+  for c in FileColumn:
+    if colAt[c] == index: return c
+  fcName
 
-func specsDiverge(specs: ptr ImGuiTableSortSpecs; order: FileOrder): bool =
-  specs.SpecsCount <= 0 or specsOrder(specs) != order
-
-proc syncSort(ui: var FileListUi; st: AppState; id: string; colAt: array[FileColumn, int];
-    specs: ptr ImGuiTableSortSpecs; commands: var seq[Command]): FileOrder =
-  ## The order the rows follow this frame. A click posts `ckWindows`; until
-  ## that lands, the rows follow what was asked. When the book's column is
-  ## not in the table, this frame sorts by name and the book is left alone,
-  ## until the user clicks a header that is shown: that click is posted. The
-  ## first spec of a table is ImGui's default, not a click, and is dropped.
-  ## The book is pushed into the table once, not every frame (a repeat marks
-  ## the layout dirty).
-  ## A book with no order chosen leaves the table's own default (Trigger, in a folder
-  ## of signature files only) in force; only a click is posted, and it is kept even
-  ## when it is Name upwards.
+proc syncSort(ui: var FileListUi; st: AppState; colAt: array[FileColumn, int];
+    specs: ptr ImGuiTableSortSpecs; commands: var seq[Command]; pressed: bool): FileOrder =
+  ## The order the rows follow this frame. A press on the header row that
+  ## changed the sort posts `ckWindows`; until that lands the rows follow what
+  ## was asked. Every other spec is read and not posted. When the book's
+  ## column is not in the table, this frame sorts by name and the book is left
+  ## alone. A book with no order chosen leaves the table's own default.
   let chosen = st.windows.files.order.isSome
   let book = st.windows.files.order.get(FilesOrder())
   let bookCol = fileColumn(book.column)
-  result = FileOrder(column: bookCol, descending: book.descending)
   let at = colAt[bookCol]
-  if ui.sortTable != id:
-    ui.sortTable = id
-    ui.sortSynced = false
-    ui.sortSwallowed = false
-  if at < 0:
-    result = FileOrder()
-    if specs != nil:
-      if not ui.sortSwallowed:
-        ui.sortSwallowed = true
-        specs.SpecsDirty = false
-      elif specs.SpecsDirty and specs.SpecsCount > 0:
-        let asked = specsOrder(specs)
-        commands.add Command(kind: ckWindows, window: widFiles, windowPatch: WindowPatch(
-          order: some(
-          FilesOrder(column: filesColumn(asked.column), descending: asked.descending))))
-        result = asked
-        specs.SpecsDirty = false
-    return
-  if specs == nil: return
-  let dir = if book.descending: ImGui_SortDirection_Descending else: ImGui_SortDirection_Ascending
-  if not chosen:
-    # nothing chosen: the table's own default stands (a folder of signature files only starts
-    # on Trigger) and is not pushed or posted; only the user's click is
-    let first = not ui.sortSynced
-    ui.sortSynced = true
-    if specs.SpecsCount > 0:
-      if specs.SpecsDirty and not first:
-        let asked = specsOrder(specs)
-        commands.add Command(kind: ckWindows, window: widFiles, windowPatch: WindowPatch(
-          order: some(FilesOrder(column: filesColumn(asked.column),
-          descending: asked.descending))))
-      result = specsOrder(specs)
-    specs.SpecsDirty = false
-    return
-  if not ui.sortSynced:
-    ui.sortSynced = true
-    if specsDiverge(specs, result):
-      igTableSetColumnSortDirection(cint(at), dir, false)
-      specs.SpecsDirty = false
-    return
-  if specs.SpecsDirty and specs.SpecsCount > 0:
-    let asked = specsOrder(specs)
-    if asked != result:
-      commands.add Command(kind: ckWindows, window: widFiles, windowPatch: WindowPatch(order: some(
-        FilesOrder(column: filesColumn(asked.column), descending: asked.descending))))
-      result = asked
-    specs.SpecsDirty = false
-  elif specsDiverge(specs, result):
-    igTableSetColumnSortDirection(cint(at), dir, false)
-    specs.SpecsDirty = false
+  let nameAt = colAt[fcName]
+  if specs == nil:
+    if not chosen or at < 0: return FileOrder()
+    return FileOrder(column: bookCol, descending: book.descending)
+  var held = false
+  let standIn = ColumnSort(column: if nameAt >= 0: nameAt else: 0, descending: false)
+  let step = reconcileSort(pressed, at, book.descending, chosen, chosen and at >= 0, specs,
+    standIn, held, false, 0)
+  result = FileOrder(column: columnOf(colAt, step.follow.column),
+      descending: step.follow.descending)
+  if step.post:
+    commands.add Command(kind: ckWindows, window: widFiles, windowPatch: WindowPatch(
+      order: some(FilesOrder(column: filesColumn(result.column), descending: result.descending))))
 
 proc footerText(f: FileList; shown, signatures: int; listed: bool; nameFilter: string;
     sweep: SweepFilter; t: Theme; colour: var Rgba): string =
@@ -616,12 +567,14 @@ proc drawRows(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: va
         igTableSetupColumn(($c).cstring, flags, width, uint32(ord(c)))
   igPushItemFlag(ImGui_ItemFlags_NoTabStop.cint, true) # the list is one stop of Tab
   igTableNextRow(ImGui_TableRowFlags_Headers.cint, 0)
+  var pressed = false
   for c, name in heads:
     if igTableSetColumnIndex(cint(c)):
       igTableHeader(name.cstring)
+      if headerPressed(): pressed = true
       tip("Click to sort by " & name)
   igPopItemFlag()
-  let order = ui.syncSort(st, id, colAt, igTableGetSortSpecs(), res.commands)
+  let order = ui.syncSort(st, colAt, igTableGetSortSpecs(), res.commands, pressed)
   ui.table.update(f, ui.filterText, order, ui.sweepFilter(st))
   let chosenRow = ui.table.chosenRow(f, f.chosen)
   let today = getTime()

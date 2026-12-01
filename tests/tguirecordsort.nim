@@ -12,15 +12,24 @@
 ## a click. Switching is covered in `trecordsort` (no window): each project
 ## shows its own order, or none.
 ##
+## Closing the file (the table is not begun) with ImGui's memory-compact timer
+## at 0, then showing the file again, does not write a sort: book none stays
+## none and `layout.nif` gains no Records order; a kept Aux sort, with the Aux
+## column not shown, stays Aux. A header click after that compaction is still
+## posted.
+##
 ## Seen to fail: with the chosen column's missing treated as nothing chosen (the
 ## table's spec posted as a click), "a missing column changed the book to place";
-## with the header click not posting the window command, "a header click did not
-## reach the book"; with the push back to the default read back as a click,
-## the project's layout gained `(records`.
+## with the header press not seen, "a header click did not reach the book:
+## (column: place, descending: false)"; with the push back to the default read
+## back as a click, the project's layout gained `(records`; with a dirtied sort
+## spec taken for a click, "book none became place" and "compaction replaced a
+## kept sort with place".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
 import std/[math, monotimes, options, os, strutils]
+import imguin/cimgui
 import viewSEG/core/[geometry, layouts, project, state]
 import viewSEG/ui/imgui/app
 import viewSEG/view/theme
@@ -167,6 +176,103 @@ proc main*() =
       let text = squeezed(readFile(layout))
       doAssert "(records" notin text, "the project's layout gained a Records sort: " & text
       echo "tguirecordsort: opening a project does not keep the table's default as a sort"
+
+    block compaction:
+      let config = fx.dir / "compact"
+      createDir(config)
+      var stage = 0
+      var wait = 0
+      var since = getMonoTime()
+      var failed = ""
+      var at: Vec2
+      var noneLayout = ""
+      proc bookOrder(f: FrameInfo): RecordsOrder =
+        f.core.windows.records.order.get(RecordsOrder(column: rscPlace))
+      proc clickHeader(f: FrameInfo; mark: string) =
+        if wait == 1:
+          at = f.markOf(mark).centre
+          f.moveMouse(at)
+        if wait == 3: f.pressMouse(at, true)
+        if wait == 5: f.pressMouse(at, false)
+      proc hook(f: FrameInfo) =
+        inc wait
+        if f.index == 0: f.keepInMainWindow
+        template next(n: int) =
+          stage = n
+          wait = 0
+        if overdue(f.index, 4000, since):
+          failed = "stopped at stage " & $stage &
+            (if failed.len > 0: " after " & failed else: "")
+          f.stop()
+          return
+        case stage
+        of 0:
+          if wait > 5 and f.markOf("records.header Aux").size.x > 0:
+            if f.core.windows.records.order.isSome:
+              failed = "a sort was chosen before any click"
+              f.stop()
+            else: next 1
+        of 1: # the file is closed: the table is not begun
+          if wait == 1 and f.core.sessions.len > 0:
+            f.apply Command(kind: ckClose, file: f.core.sessions[0].id)
+          if wait > 3 and f.core.sessions.len == 0 and
+              f.markOf("records.header #").size.x == 0:
+            next 2
+        of 2:
+          igGetIO_Nil().ConfigMemoryCompactTimer = 0
+          if wait > 3: next 3
+        of 3:
+          if wait == 1:
+            f.apply Command(kind: ckShowFile, panel: MainPanel, path: withAux)
+          if wait > 5 and f.markOf("records.header Aux").size.x > 0:
+            igGetIO_Nil().ConfigMemoryCompactTimer = 60
+            if f.core.windows.records.order.isSome:
+              failed.add "book none became " & $f.bookOrder.column & "; "
+            f.flush()
+            let layoutPath = config / LayoutFileName
+            noneLayout = if fileExists(layoutPath): squeezed(readFile(layoutPath)) else: ""
+            if "(records" in noneLayout: failed.add "layout gained a Records order; "
+            next 4
+        of 4:
+          f.clickHeader("records.header Aux")
+          if wait > 12:
+            if f.bookOrder.column != rscAux:
+              failed.add "a header click after compaction was not posted: " &
+                $f.bookOrder.column & "; "
+            next 5
+        of 5:
+          if wait == 1:
+            f.apply Command(kind: ckShowFile, panel: MainPanel, path: without)
+          if f.markOf("records.header #").size.x > 0 and
+              f.markOf("records.header Aux").size.x == 0 and wait > 4:
+            if f.bookOrder.column != rscAux:
+              failed.add "the kept sort was already " & $f.bookOrder.column &
+                " before compaction; "
+            next 6
+        of 6:
+          if wait == 1 and f.core.sessions.len > 0:
+            f.apply Command(kind: ckClose, file: f.core.sessions[0].id)
+          if wait > 3 and f.core.sessions.len == 0: next 7
+        of 7:
+          igGetIO_Nil().ConfigMemoryCompactTimer = 0
+          if wait > 3: next 8
+        of 8:
+          if wait == 1:
+            f.apply Command(kind: ckShowFile, panel: MainPanel, path: without)
+          if wait > 5 and f.markOf("records.header #").size.x > 0 and
+              f.markOf("records.header Aux").size.x == 0:
+            igGetIO_Nil().ConfigMemoryCompactTimer = 60
+            if f.bookOrder.column != rscAux:
+              failed.add "compaction replaced a kept sort with " & $f.bookOrder.column & "; "
+            f.stop()
+        else: f.stop()
+      let code = run(RunOptions(persist: true, configDir: some(config),
+        openPaths: @[withAux], windowSize: (1600, 1000), indexCacheDir: some(fx.dir / "cache3"),
+        theme: forceDark, userThemeDir: some(fx.dir / "no-user-themes"), onFrame: hook))
+      doAssert code == 0, "run() exit code " & $code
+      doAssert failed.len == 0, failed
+      doAssert "(records" notin noneLayout, noneLayout
+      echo "tguirecordsort: compaction does not write a sort; a click after it does"
 
 when isMainModule:
   main()
