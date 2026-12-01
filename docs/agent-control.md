@@ -364,21 +364,24 @@ agent is told, for a kind that needs a higher level:
 run only, because the level is below what it would keep, is answered with `"kept": false`.
 At keep an agent may change what the project keeps, its stored survey and its stored
 shot-log copy included (importing a shot log, updating the survey, clearing either);
-writing a file outside the project is asked at write and not done until allowed. The command is answered
+writing a file outside the project is asked at write and not done until allowed. With no
+project open, importing a shot log and updating the survey are writes and are asked too. The command is answered
 at once with `{"status":"asked","ask":"<id>","words":...}` and is not applied.
 
 You answer in the **Messages** window, which comes forward when an ask arrives (it does not
 take the keyboard from a text box you are typing in). One banner over the list says what the
 agent wants to write, about how big and into which folder, for example: *An agent wants to
 write: "export messages", 4 KB (about), into /data/out.* With more than one waiting it shows
-the oldest, with "1 of N" (at most 16 asks wait; the same ask asked again stays one), and the
-next when you have answered. Nothing else is blocked
+the oldest, with "1 of N" (at most 16 asks wait; the same ask asked again stays one; past 16 the
+agent is told "Too many asks are open (16). Answer one, or wait until one is refused."), and the
+next when you have answered. A write that waits is refused, and the agent told, when its folder
+was replaced or its source file changed while it waited. Nothing else is blocked
 meanwhile, and the status line's chip says **Agent: write - 1 ask**. Three buttons:
 
 - **Allow once**: the write is done now, this once.
 - **Allow for this run**: this write is done, and so is the same kind of write into the same
   folder up to this size, until the level or the project changes or the program closes. A
-  larger write asks again. It is not shown when the size or the folder of the write is not
+  larger write asks again: the grant is a ceiling on the kind, the folder and the bytes. It is not shown when the size or the folder of the write is not
   known; a line under the buttons says which, and the write can be allowed once or refused.
 - **Refuse**: it is not done, and the same write is refused for ten minutes.
 

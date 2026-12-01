@@ -591,6 +591,10 @@ proc main*() =
       st.agent(%*{"kind": "close project"})
       st.agent(%*{"kind": "open project", "projectPath": fx.dir / "the agent's job"})
       doAssert st.inProject and st.settings.lastProject == fx.dir / "the agent's job"
+      # with a project open the project keeps both: applied with no ask
+      st.agent(%*{"kind": "update survey"})
+      st.agent(%*{"kind": "import shot log", "logPath": currentSourcePath().parentDir.parentDir /
+        "samples" / "land" / "shotlog.csv"})
       st.agent(%*{"kind": "project aux mark", "auxPosition": 2, "auxMarked": "yes",
         "auxShiftMs": 40.0})
       doAssert st.project.doc.auxMarks == @[AuxMarkEntry(position: 2, marked: true, ms: 40.0)]
