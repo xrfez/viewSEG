@@ -8443,6 +8443,12 @@ func marksKey(marked: openArray[AuxMark]): string =
   ## The marks a correlation was made with, as text: a change of a mark is a change of the key.
   for m in marked: result.add "|" & $m.trace & ":" & $m.shiftMs
 
+func madeWith(refId: string; marked: openArray[AuxMark]): bool =
+  ## Whether correlation key `refId` was made with `marked` (the marks follow the reference's id).
+  let key = marksKey(marked)
+  if key.len == 0: return '|' notin refId
+  refId.endsWith(key)
+
 proc planReferenceOf(state: AppState; i: int): RefPlan =
   ## The chosen reference as a correlation takes it, or why it cannot. Reads no file.
   let s = state.sessions[i]
@@ -8519,7 +8525,18 @@ proc startCorrelate(state: var AppState; originIndex: int; keepView: bool) =
     return
   let plan = state.planReference(originIndex)
   if plan.why.len > 0:
-    if not keepView or not state.derivedShown(s.diskPath): state.showRawOf(s.diskPath)
+    # A view made with other marks, and no new one can be made: left as a failed
+    # correlation is (raw, off). The same marks keep the view (the archive may still be loading).
+    let viewStale = state.derivedShown(s.diskPath) and
+      not madeWith(state.correlateRef, plan.marked)
+    let jobStale = not state.correlate.isNil and state.correlate.origin == s.diskPath and
+      not madeWith(state.correlate.refId, plan.marked)
+    if viewStale or jobStale:
+      state.correlateOn = false
+      state.dropHold()
+      state.showRawOf(s.diskPath)
+    elif not keepView or not state.derivedShown(s.diskPath):
+      state.showRawOf(s.diskPath)
     state.sayCorrelate(plan.why)
     return
   if not state.correlate.isNil and state.correlate.origin == s.diskPath and
@@ -10652,6 +10669,10 @@ proc takeOpened(state: var AppState; m: sink Msg) =
       " the project " & dir & ": " & news.failure & ".")
     return
   let wasIn = p.dir.len > 0
+  var wasMarks: seq[(string, string)] = @[]
+  for j, s in state.sessions:
+    if not s.derived:
+      wasMarks.add (s.diskPath, marksKey(state.planReferenceOf(j).marked))
   let userArrangement = if wasIn: p.userArrangement else: state.arrangement
   let userWindows = if wasIn: p.userWindows else: state.windows
   let userKeptWindows = if wasIn: p.userKeptWindows else: state.keptWindows
@@ -10832,6 +10853,12 @@ proc takeOpened(state: var AppState; m: sink Msg) =
     state.queueOpenMoves()
   if news.created and not wasIn: state.dropShotLogs()
   state.loadStoredShotLogs()
+  # The project's edits are in place. An open file whose marks are not those its
+  # correlated view was made with is asked for again, as a mark changed by hand.
+  for (path, was) in wasMarks:
+    let oi = state.originIndex(path)
+    if oi >= 0 and marksKey(state.planReferenceOf(oi).marked) != was:
+      state.askCorrelateAgain(path)
 
 proc takeKept(state: var AppState; m: sink Msg) =
   ## The survey copied into the project and `survey.bin` written.

@@ -7,12 +7,19 @@
 ## 500 through its popover (a value past the limit is refused in the core's words). With a
 ## project open, "In the project (every file)" marks the position there too; "In this file"
 ## unticked then writes an explicit "no" for the file. Undo takes the marks back one by one.
+## A new project does not take over the marks made with no project: the file shows no mark
+## and the plot is not correlated until the position is marked again with the project open.
+## The new project has its own empty reference archive, so the sweep is stored and chosen
+## there before that second pass.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves auxmenu-open.png and auxmenu-correlated.png there.
 ##
 ## Seen to fail: with the group drawn for seismic traces only, "no group on the auxiliary
 ## trace"; with "In this file" sending "forget" in place of "no" over a project mark, the
 ## file entry was missing; with the shift popover sending the project command for a file
-## mark, the file kept 0.
+## mark, the file kept 0. With the test expecting the no-project mark to survive a new
+## project, "timed out in stage 13" (the mark is rightly gone, by the project's own records).
+## With the plot left correlated after a new project dropped the mark, "the plot is still
+## correlated after the new project: (true, false, true, 2)".
 ##
 ## Needs a display: run under the tester, which gives each file its own.
 
@@ -66,6 +73,7 @@ proc main*() =
     var failed = ""
     var pos = 0 # the auxiliary position the menu showed
     var shotOpen, shotDone = false
+    var again = false # the marking stages run a second time, with the project open
     let shots = getEnv("VIEWSEG_SCREENSHOTS")
     template mainPanel(f: FrameInfo): untyped = f.core.panels[f.core.findPanel(MainPanel)]
     proc click(f: FrameInfo; q: Vec2; button = 1) =
@@ -176,13 +184,15 @@ proc main*() =
               createDir(shots)
               discard f.savePng(shots / "auxmenu-correlated.png")
               shotDone = true
+          elif again: (stage, wait, since) = (12, 0, getMonoTime())
           else: next()
         elif wait > 300: failed = "the shift is " & $f.entry
-      of 11: # the project: ticks the position there with the shift in force
+      of 11: # a new project: the marks made with no project are not carried into it
         if wait == 1:
           f.apply Command(kind: ckNewProject, projectPath: fx.dir / "job",
             dataFolders: @[folder])
-        if f.core.inProject and not f.core.project.readOnly: next()
+        if f.core.inProject and not f.core.project.readOnly: (stage, wait, since) = (18, 0,
+            getMonoTime())
         elif wait > 600: failed = "the project did not open"
       of 12:
         if f.has("plot.menu.aux "):
@@ -216,7 +226,35 @@ proc main*() =
           next()
       of 17:
         if f.entry.has: failed = "undo did not take the first mark back: " & $f.entry
-        else: next()
+        else: f.stop()
+      of 18: # the file shows what the project holds for it: no mark, not correlated
+        var derived = false
+        for s in f.core.sessions:
+          if s.derived: derived = true
+        if f.entry.has: failed = "the new project carried the file's mark: " & $f.entry
+        elif derived or f.core.correlating or f.core.correlateOn:
+          if wait > 300:
+            failed = "the plot is still correlated after the new project: " &
+              $(derived, f.core.correlating, f.core.correlateOn, f.core.sessions.len)
+        elif wait > 30:
+          again = true # mark again, with the project open (stages 3 to 10)
+          (stage, wait, since) = (19, 0, getMonoTime())
+      of 19: # a new project has its own archive: store the sweep there, as with no project
+        if f.core.referencesLoaded and f.core.sessions.len > 0:
+          var base = -1
+          for s in f.core.sessions:
+            if not s.derived: base = s.base
+          if base >= 0:
+            f.apply Command(kind: ckStoreReference, refStore: StoredReference(
+              name: "sweep", trace: base, fromMs: 0,
+              toMs: float64(SweepLen - 1) * DtMs))
+            next()
+        elif wait > 300: failed = "the project's reference archive was not read"
+      of 20:
+        if f.core.references.entries.len == 1:
+          f.apply Command(kind: ckSelectReference, refId: f.core.references.entries[0].id)
+          (stage, wait, since) = (3, 0, getMonoTime())
+        elif wait > 300: failed = "the sweep was not stored in the project"
       else:
         f.stop()
       if failed.len > 0 or overdue(f.index, 6000, since):
