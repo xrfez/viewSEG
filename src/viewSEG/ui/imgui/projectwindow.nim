@@ -421,6 +421,7 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
     else:
       igTextUnformatted((IconFolder & "  " & p.doc.name).cstring, nil)
       t.dim(p.dir)
+      t.dim(st.databaseBackupLine)
       if p.readOnly:
         igTextColored(vec4(t.roles[rlWarning]), "%s", ("Read-only: " & p.whyReadOnly &
           ". Nothing you do is written into it.").cstring)

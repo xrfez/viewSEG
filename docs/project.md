@@ -26,6 +26,8 @@ on open, close, quit or a timer. Import is off while that copy is still being ch
 while the folder does not answer; the check is not on the window's thread. A close that
 does not answer is given up, so the database stays open (or is opened again if the close
 finishes later). Import never writes the project folder.
+The Project window shows one quiet line, `Database backup:` and the date and time of that
+copy (its last change) or `none`; it follows a Backup and an Import without reopening.
 
 The choices made with the user are listed under [Decisions](#decisions) at the end.
 

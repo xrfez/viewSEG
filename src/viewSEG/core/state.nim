@@ -2663,7 +2663,7 @@ proc askFolderCopy(state: var AppState) =
   inc state.folderCopySerial
   state.folderCopyPending = true
   if state.folderCopyState.len == 0: state.folderCopyState = "checking"
-  state.disk.statCopies(state.project.dir / FolderCopyName, state.recordsPath,
+  state.diskIo.statCopies(state.project.dir / FolderCopyName, state.recordsPath,
     state.folderCopySerial)
 
 proc refreshFolderCopy*(state: var AppState) =
@@ -3474,6 +3474,17 @@ proc holdSurvey*(state: AppState; job: JobId) =
 func inProject*(state: AppState): bool {.inline.} =
   ## Whether a project is open.
   state.project.dir.len > 0
+
+proc databaseBackupLine*(state: AppState): string =
+  ## The Project window's one quiet line about the folder's records copy: its date and
+  ## time (the file's last change, in local time) or "none". "" with no project. It reads
+  ## the look the disk thread posted and does not stat the file.
+  if not state.inProject: return ""
+  result = "Database backup: " & (case state.folderCopyState
+    of "yes": state.folderCopyAt
+    of "no": "none"
+    of "silent": "not answering"
+    else: "checking")
 
 func projectDir*(state: AppState): string {.inline.} =
   ## The open project's folder, or "" when none is open.
