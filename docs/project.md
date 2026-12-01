@@ -498,6 +498,26 @@ headers state systems and none of them is the project's is warned about once in 
 coordinates are used as they are. The commands an agent gives for the same are under
 [Agent control](#agent-control).
 
+### The project's QC limits
+
+The **Project** window has a collapsed **QC limits** section (only with a project open). It
+shows the limits in effect in three groups, each saying whose it is, **this project's** or
+**the program's**: the amplitude limits (clip run, clip tolerance, spike factor, spike
+half-window, DC ratio, outlier z-score), the noisy-trace area (automatic, a fixed time, a
+radius or a number of stations, with its two checkboxes) and the header position tolerance.
+Typing a number and pressing Enter keeps the group in the project, with the other values of
+the group as they were shown; from then on every count and report made with the project
+open uses them, and the Settings window says, under the noisy-trace area, that the open
+project uses its own (**Project > Project...**, **QC limits** changes it; Settings still
+sets the program's value). A value outside its range is refused, and the section says why
+under the boxes; nothing is stored. A group the project does not keep uses the program's
+value, as it is now. A project opened read-only shows the section dimmed and says so.
+A project value cannot yet be given back to the program from the window: type the program's
+value.
+
+Changing a limit does not redo reports already run: counts and reports made earlier keep the
+limits they were made with.
+
 ## What stays per user
 
 The settings stay the user's, whichever project is open: the theme, the main window's

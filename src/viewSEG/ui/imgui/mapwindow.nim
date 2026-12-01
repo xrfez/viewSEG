@@ -1008,7 +1008,8 @@ proc drawFilters(mu: var MapUi; st: AppState; hits: array[MapFilter, FilterHits]
     igPopTextWrapPos()
     igPopStyleColor(1)
     marks.mark("map.noise area")
-    tip(noiseAreaTip(st.inProject and st.project.doc.qcLimits.hasNoise))
+    let own = st.inProject and st.project.doc.qcLimits.hasNoise
+    tip(noiseAreaTip(own) & (if own: " Change it in Project > Project..., QC limits." else: ""))
   let ink = mapInk(t, st.settings.plot.display.colours, st.settings.plot.display.custom)
   for f in FilterOrder:
     igPushID_Int(cint(ord(f) + 1000))

@@ -3,13 +3,14 @@
 ## along) and "Project" (Project > Project...: the project open, its data
 ## folders found or missing with Locate..., its survey and whether each file
 ## is as it was copied in, with Update from the original when one changed,
-## the underlays it keeps, and Close project). Both float, as "File memory"
+## the underlays it keeps, its QC limits, and Close project). Both float, as "File memory"
 ## does; the Project window comes forward by itself when an original changed,
 ## since the change is never taken unasked.
 
-import std/[algorithm, os, options, strutils, times]
+import std/[algorithm, math, os, options, strutils, times]
 import imguin/cimgui
-import ../../core/[components, crsdef, join, sensors, state, stationmoves]
+import ../../core/[components, crsdef, join, noisearea, qclimits, sensors, state,
+  stationmoves]
 import ../../view/[theme, underlayrows]
 import chrome, clearsurvey, crschooser, focus, icons, stationmovemenu, style
 
@@ -40,6 +41,9 @@ type
     focus: FocusClicks ## the New project window's
     focusProject: FocusClicks ## the Project window's
     crs: CrsChooser ## the coordinate-system chooser (its search text and pick only)
+    qcEditing: int ## the QC limit box being typed in (0: none)
+    qcDraft: float64 ## ... as typed so far
+    qcRefusal: string ## why the last QC limit typed was refused ("": none)
 
   ProjectOutput* = object
     commands*: seq[Command]
@@ -404,6 +408,161 @@ proc drawCrs(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
   if code.len > 0:
     res.commands.add Command(kind: ckProjectCrs, crsCode: code)
 
+proc qcNumber(ui: var ProjectUi; id: int; label, mark, format, help: string; value: float64;
+    marks: var Marks; typed: var float64; indent = 0.0): bool =
+  ## One QC limit's box: its label, the value in effect (the draft while it is typed in).
+  ## True when the user has finished a change, the number in `typed`.
+  if indent > 0: igIndent(indent)
+  igAlignTextToFramePadding()
+  igTextUnformatted(label.cstring, nil)
+  igSameLine(max(igGetFontSize() * 13, 0), -1)
+  var v = if ui.qcEditing == id: ui.qcDraft else: value
+  igSetNextItemWidth(igGetFontSize() * 7)
+  if igInputDouble(("##qc" & $id).cstring, addr v, 0, 0, format.cstring,
+      ImGui_InputTextFlags_AutoSelectAll.cint):
+    (ui.qcEditing, ui.qcDraft) = (id, v)
+  result = igIsItemDeactivatedAfterEdit()
+  if igIsItemActive(): (ui.qcEditing, ui.qcDraft) = (id, v)
+  elif ui.qcEditing == id: ui.qcEditing = 0
+  marks.mark(mark)
+  tip(help)
+  typed = v
+  if indent > 0: igUnindent(indent)
+
+proc qcSend(ui: var ProjectUi; res: var ProjectOutput; cmd: Command) =
+  ## Sends a QC limits command; a value it would refuse is also said under the section,
+  ## in the command's own words.
+  ui.qcRefusal = limitsProblem(cmd.qcSetAmplitude, cmd.qcSetNoise, cmd.qcSetTolerance,
+    cmd.qcAmplitude, cmd.qcNoise, cmd.qcPositionTolerance)
+  res.commands.add cmd
+
+func originWords(own: bool): string =
+  if own: "this project's" else: "the program's"
+
+proc drawQcLimits(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
+    res: var ProjectOutput) =
+  ## The QC limits in effect (the project's own, else the program's), each group with whose
+  ## it is. Every change is a `ckQcLimits` command; a read-only project shows them dimmed.
+  ## A part cannot be given back to the program by the command, so no button offers it.
+  let open = igCollapsingHeader_TreeNodeFlags("QC limits##qclimits", 0)
+  marks.mark("project.qclimits")
+  if not open: return
+  let readOnly = st.project.readOnly
+  let own = st.project.doc.qcLimits
+  if readOnly:
+    igTextColored(vec4(t.roles[rlWarning]), "%s", ("The project is read-only: its QC " &
+      "limits are not changed.").cstring)
+    marks.mark("project.qc.readonly")
+  t.dim("A limit set here is this project's: every count and report made from now on uses " &
+    "it. A group not set here uses the program's value. Changing a limit does not redo " &
+    "reports already run.")
+  marks.mark("project.qc.note")
+  igBeginDisabled(readOnly)
+  var typed = 0.0
+  let a = st.amplitudeInEffect
+  igTextUnformatted(("Amplitude: " & originWords(own.hasAmplitude)).cstring, nil)
+  marks.mark("project.qc.amplitude " & (if own.hasAmplitude: "project" else: "program"))
+  var next = a
+  var done = false
+  if ui.qcNumber(1, "Clip run, samples", "project.qc.clipRun", "%.0f",
+      "The shortest run of samples at the trace's maximum that counts as a clip: from " &
+      $ClipRunLo & " to " & $ClipRunHi & ".", float64(a.clipRun), marks, typed, 12):
+    next.clipRun = int(clamp(round(typed), -1e9, 1e9))
+    done = true
+  if ui.qcNumber(2, "Clip tolerance", "project.qc.clipTolerance", "%.6g",
+      "How far below the maximum a sample still counts as at the maximum, as a fraction of " &
+      "it: " & ClipToleranceRange.words & ".", a.clipTolerance, marks, typed, 12):
+    next.clipTolerance = typed
+    done = true
+  if ui.qcNumber(3, "Spike factor", "project.qc.spikeFactor", "%.6g",
+      "A sample is a spike when it deviates more than this factor times the RMS of its " &
+      "neighbours: " & PositiveLimitRange.words & ".", a.spikeFactor, marks, typed, 12):
+    next.spikeFactor = typed
+    done = true
+  if ui.qcNumber(4, "Spike half-window, ms", "project.qc.spikeHalfWindow", "%.6g",
+      "The neighbours of a sample are those within this many milliseconds on each side: " &
+      PositiveLimitRange.words & ".", a.spikeHalfWindowMs, marks, typed, 12):
+    next.spikeHalfWindowMs = typed
+    done = true
+  if ui.qcNumber(5, "DC ratio", "project.qc.dcRatio", "%.6g",
+      "A trace has a DC offset when its mean is more than this ratio of its standard " &
+      "deviation: " & PositiveLimitRange.words & ".", a.dcRatio, marks, typed, 12):
+    next.dcRatio = typed
+    done = true
+  if ui.qcNumber(6, "Outlier z-score", "project.qc.outlierZ", "%.6g",
+      "A trace is weak or noisy when its level is more than this many robust z-scores from " &
+      "its record's median: " & PositiveLimitRange.words & ".", a.outlierZ, marks, typed, 12):
+    next.outlierZ = typed
+    done = true
+  if done:
+    ui.qcSend(res, Command(kind: ckQcLimits, qcSetAmplitude: true, qcAmplitude: next))
+
+  igTextUnformatted(("Noisy-trace area: " & originWords(own.hasNoise)).cstring, nil)
+  marks.mark("project.qc.noise " & (if own.hasNoise: "project" else: "program"))
+  let n = st.noiseInEffect
+  var nn = n
+  done = false
+  igIndent(12)
+  for c in NoiseChoice:
+    if igRadioButton_Bool(($c).cstring, n.choice == c) and n.choice != c:
+      nn.choice = c
+      done = true
+    marks.mark("project.qc.noise choice " & NoiseChoiceNames[c])
+  igUnindent(12)
+  case n.choice
+  of ncAuto:
+    if ui.qcNumber(24, "Fallback, stations", "project.qc.noiseSteps", "%.0f",
+        "The count of stations used when neither a first-break model nor offsets are known: " &
+        "0 to " & $MaxStations & ".", float64(n.steps), marks, typed, 12):
+      nn.steps = int(clamp(round(typed), -1e9, 1e9))
+      done = true
+  of ncTime:
+    if ui.qcNumber(21, "Time on the model, ms", "project.qc.noiseTime", "%.1f",
+        "The traces arriving before this time on the first-break model are left out: " &
+        NoiseTimeRange.words & ".", n.edgeMs, marks, typed, 12):
+      nn.edgeMs = typed
+      done = true
+  of ncRadius:
+    if ui.qcNumber(22, "Radius from the source", "project.qc.noiseRadius", "%.1f",
+        "The traces nearer the source than this are left out, in the offsets' unit: " &
+        NoiseRadiusRange.words & ".", n.radius, marks, typed, 12):
+      nn.radius = typed
+      done = true
+  of ncSteps:
+    if ui.qcNumber(24, "Stations either side", "project.qc.noiseSteps", "%.0f",
+        "The traces within this many stations of the source, along each receiver line, are " &
+        "left out: 0 to " & $MaxStations & ".", float64(n.steps), marks, typed, 12):
+      nn.steps = int(clamp(round(typed), -1e9, 1e9))
+      done = true
+  igIndent(12)
+  var b = n.allLines
+  if igCheckbox("Count on every line, not only the lines the shot reaches", addr b):
+    nn.allLines = b
+    done = true
+  marks.mark("project.qc.noise all lines")
+  b = n.templateOnly
+  if igCheckbox("Only inside the template, when a relation file gives one", addr b):
+    nn.templateOnly = b
+    done = true
+  marks.mark("project.qc.noise template only")
+  igUnindent(12)
+  if done:
+    ui.qcSend(res, Command(kind: ckQcLimits, qcSetNoise: true, qcNoise: nn))
+
+  igTextUnformatted(("Header position tolerance: " &
+    originWords(own.hasPositionTolerance)).cstring, nil)
+  marks.mark("project.qc.tolerance " & (if own.hasPositionTolerance: "project" else: "program"))
+  if ui.qcNumber(30, "Tolerance", "project.qc.toleranceValue", "%.6g",
+      "How far a trace's own header position may be from its station's position in force " &
+      "before it is marked, in the survey's unit: " & ToleranceWords & ". 0 is the built-in " &
+      "default. The map's position filter shows and sets the same value.",
+      st.positionToleranceSetting, marks, typed, 12):
+    ui.qcSend(res, Command(kind: ckQcLimits, qcSetTolerance: true, qcPositionTolerance: typed))
+  igEndDisabled()
+  if ui.qcRefusal.len > 0:
+    igTextColored(vec4(t.roles[rlWarning]), "%s", ("Not kept: " & ui.qcRefusal & ".").cstring)
+    marks.mark("project.qc.refused")
+
 proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks: var Marks;
     res: var ProjectOutput) =
   let p = st.project
@@ -415,6 +574,7 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
     ui.drawShownFile(st, t, marks, res)
     if not st.inProject:
       let opening = st.projectOpening
+      ui.qcRefusal = ""
       igTextDisabled((if opening.len > 0: "Opening " & opening & "..." else:
         "No project is open. Project > New project... makes one; Project > Open project... opens " &
         "one.").cstring)
@@ -509,6 +669,7 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
       ui.drawCrs(st, t, marks, res)
       ui.drawMoves(st, t, marks, res)
       ui.drawSensors(st, t, marks, res)
+      ui.drawQcLimits(st, t, marks, res)
       igSeparator()
       if button(IconClose & "  Close project", "project.close", "Write what is pending, close " &
           "its files and survey and go back to working without a project", true, marks):

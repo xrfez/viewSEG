@@ -59,6 +59,16 @@ proc noModelNote(st: AppState): string =
     if b.key == k and b.state == bkDone and not b.hasModel:
       return "The record shown has no first-break model, so no time can be used there."
 
+func projectNoiseLine(n: NoiseSettings): string =
+  ## The open project's own noise area, in words, and where to change it.
+  let area = case n.choice
+    of ncAuto: "automatic, with a fallback of " & $n.steps & " stations"
+    of ncTime: "a fixed time, " & $n.edgeMs & " ms on the first-break model"
+    of ncRadius: "a radius of " & $n.radius & " from the source"
+    of ncSteps: $n.steps & " stations either side of the source"
+  "The open project uses its own noise area (" & area & "). Change it in Project > " &
+    "Project..., QC limits. This control sets the program's."
+
 proc drawNoiseSettings(st: AppState; s: var NoiseSettings; marks: var Marks; t: Theme): bool =
   ## The noisy-trace test's choice of exclusion area; true when it changed.
   igSeparatorText("Noisy traces: the area left out of the judgement")
@@ -133,6 +143,9 @@ proc drawNoiseSettings(st: AppState; s: var NoiseSettings; marks: var Marks; t: 
     "record. Traces outside it are not judged for noise, and do not count in what the " &
     "others are judged against. Off, every trace is judged. Without a relation file " &
     "there is no template, and every trace is judged.")
+  if st.inProject and st.project.doc.qcLimits.hasNoise:
+    igTextWrapped(projectNoiseLine(st.noiseInEffect).cstring)
+    marks.mark("settings.noise project")
   igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
   igTextWrapped("Whatever you choose, the components of unrotated nodes are never compared " &
     "across nodes: the hydrophone is judged on its own, and nodes on the energy of their " &
