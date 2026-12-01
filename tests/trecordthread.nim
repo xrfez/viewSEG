@@ -26,7 +26,7 @@
 ## not running the interactive queue, "no answer to request" in `stopWithRequestsQueued`;
 ## with the poll keeping its last change number when no content changed, "an own write
 ## was reported as foreign"; with a close removing the slot before a later write was
-## taken, the words were "there is no such database" instead of the closing ones.
+## taken, the words were "there is no such database" instead of the closing ones (`writeAfterTheClose`).
 ##
 ## Runs alone: it times things (a poll within 2 s, deadlines of tens of milliseconds).
 
@@ -616,6 +616,22 @@ proc main*() =
       doAssert r.th.ask(lookupRequest(again, @[stampOf(1)]), 30_000).lookups[0].contents.len == 1
       doAssert r.th.stop()
       doAssert not isStoreFile(path)
+
+    block writeAfterTheClose:
+      # the slot is gone: a write is refused with the closing words and nothing is written
+      var r = newRig()
+      let path = dir / "afterclose.vsdb"
+      let st = r.opened(path)
+      discard r.newContent(st, 1)
+      let closeId = r.th.closeStore(st)
+      doAssert r.mail.answerTo(closeId).kind == akOk
+      let late = r.th.ask(writeRequest(st, @[contentAt(2)]), 30_000)
+      doAssert late.kind == akUnavailable and
+        late.why == "the database is closing, so this write is not kept", late.why
+      let again = r.opened(path)
+      let page = r.th.ask(pageRequest(again, 10, 0), 30_000)
+      doAssert page.rows.len == 1, "the refused write was kept"
+      doAssert r.th.stop()
   finally:
     removeDir(dir)
   echo "trecordthread: ok"
