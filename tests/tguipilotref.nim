@@ -66,24 +66,24 @@ proc main*() =
       f.markOf("generate").size.x > 0 and f.markOf("generate.source").size.x > 0)
 
     step("the sweep source is the first", noop, proc (f: FrameInfo): bool =
-      f.markOf("generate.f1").size.x > 0 and f.markOf("generate.pilot.n").size.x == 0)
+      f.markOf("generate.f1").size.x > 0 and f.markOf("generate.record.n").size.x == 0)
 
     step("the source choice offers a trace of the record", noop, proc (f: FrameInfo): bool =
       if f.markOf("generate.source 1").size.x == 0:
         discard f.clickMark("generate.source")
       else:
         discard f.clickMark("generate.source 1")
-      f.markOf("generate.pilot.n").size.x > 0)
+      f.markOf("generate.record.n").size.x > 0)
 
     step("the record source's fields appear", noop, proc (f: FrameInfo): bool =
-      f.markOf("generate.pilot.start").size.x > 0 and
-        f.markOf("generate.pilot.length").size.x > 0 and f.markOf("generate.f1").size.x == 0)
+      f.markOf("generate.record.start").size.x > 0 and
+        f.markOf("generate.record.length").size.x > 0 and f.markOf("generate.f1").size.x == 0)
 
     step("the pilot of the record on show is previewed", noop, proc (f: FrameInfo): bool =
       result = f.markOf("generate.preview.data").size.x > 0 and
         f.markOf("generate.spectrum.data").size.x > 0 and
         f.core.pilotPreview.samples.len > 1 and f.core.pilotPreview.problem.len == 0 and
-        f.markOf("generate.pilot.record").size.x > 0)
+        f.markOf("generate.record.record").size.x > 0)
 
     step("Generate stores the rule", noop, proc (f: FrameInfo): bool =
       if f.markOf("generate").size.x > 0: discard f.clickMark("generate.ok")

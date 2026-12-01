@@ -552,7 +552,7 @@ in a Vibrator window, the polarity or the ground force chosen for a file layout,
 typed in any Vibrator window, a file reopened with other options), the window says "The settings
 changed since this run."
 
-The reference line says which is in force: a stored sweep ("Reference: <name> (a stored
+The reference line says which is in force: a stored sweep ("Project's reference: <name> (a stored
 sweep)"), or each file's own recorded reference, which is what you get when you choose a
 reference that is a trace of the record ("<name> is a trace of the record") or none at all.
 When the chosen stored reference is not in the archive, or the references are still being
@@ -835,7 +835,7 @@ clip); click a preset's name to draw the plot that way again (it stays turned as
 **Rename** and **Delete** act on the preset you clicked last. The presets are remembered
 when you quit.
 
-**Auxiliary traces.** When the record holds auxiliary traces (a time break, a pilot, an
+**Auxiliary traces.** When the record holds auxiliary traces (a time break, an aux reference, an
 uphole), two toggles in the strip choose what the plot shows: **Seismic** (on at first)
 and **Aux**. With both on, the auxiliary traces stand in the file's order among the
 seismic ones and the window is called **Seismic + Aux**; with Seismic off it shows the
@@ -855,7 +855,7 @@ no auxiliary traces."). When every auxiliary trace is killed and killed traces a
 it says "Every auxiliary trace of this record is killed and hidden." Its strip has the
 zoom and fit buttons (the view is its own: the time range is not tied to the Seismic
 window's), the **positive** and **negative fill** buttons, and the gain: **None**, **Fixed**
-or **Normalized** (Normalized for each trace at first: a pilot and a monitor channel can
+or **Normalized** (Normalized for each trace at first: an aux reference and a monitor channel can
 differ by orders of magnitude) and the gain amount. It starts with a red wiggle line and
 positive fill and a black negative fill; the Seismic window stays black on white, and a
 choice you already saved is kept. The gear holds the **Look** (colours,
@@ -889,7 +889,7 @@ you set:
   width (the notch is gone half the width away) and how many harmonics it takes, and can
   be turned off or removed.
 - **Filter the Aux traces too**: off, the auxiliary traces are shown as recorded; on,
-  they go through the same filters (a notch on a pilot sweep shows where it passes that
+  they go through the same filters (a notch on an aux reference shows where it passes that
   frequency).
 - **No filters** takes them all away.
 
@@ -1031,7 +1031,7 @@ greyed and read 0.0 dB; what you set is kept for the other types), **Fixed** (on
 compare), **Normalized** (every trace, or the record, to the same level), **Exponential**
 (more gain later in the record: dB per second, or a power of time, rising until the time
 in its "until" box, 2 000 ms at first, and held after it, so the deep part of the record
-is not blown out; it applies to seismic traces only: a pilot or other auxiliary trace is left
+is not blown out; it applies to seismic traces only: an aux reference or other auxiliary trace is left
 as recorded), **Float** (the scale follows what is in view) and **AGC**. Under
 **Normalized**, **Each trace, around the first break** takes each trace's level over a
 window around the time the first-break model expects its first arrival (20 ms before to
@@ -2072,7 +2072,8 @@ Freeze, the zoom. **Reset options** (on the window's control line) puts the buil
 back, and they become the remembered ones. The node orientation plot has no options (the
 envelope's is its Phase drop-down, "Against the reference" or "Of the trace itself").
 A cross-correlation and an envelope take the reference chosen in References; when the record
-has a trace with the vibrator reference code (21), **Use this file's reference trace** in the
+has a trace with the vibrator reference code (21), **Use this record's aux reference** (on a signature file or a converter's SEG-Y, **Use this
+record's recorded reference**) in the
 window uses it instead (nothing is stored), and the same button goes back. It is never chosen
 for you. The vibrator signature's Ref list has the same entry.
 A vibrator signature's roles (Ref, GF, M, B) are taken from the traces' SEG-Y trace

@@ -163,7 +163,7 @@ proc copyWork*(fromFolder, toFolder, id: string; to: Poster): JobWork =
 proc pilotRuleWork*(rule: PilotRule; folder: string; to: Poster): JobWork =
   ## Stores the rule `rule` names (no sample is read).
   result = proc (ctx: JobContext) {.gcsafe.} =
-    ctx.setPhase "storing the pilot reference"
+    ctx.setPhase "storing a trace of each record"
     try:
       let name = if rule.name.strip.len > 0: rule.name.strip else: defaultPilotName(rule)
       let id = storePilotRule(folder, rule)
@@ -184,7 +184,7 @@ proc pilotWork*(file: ptr SeismicFile; path: string; size: int64; trace: int;
   ## for the Generate dialog's preview, with the amplitude spectrum in dB in `amps`. A
   ## trace or window that is not there is said in `failure`.
   result = proc (ctx: JobContext) {.gcsafe.} =
-    ctx.setPhase "reading the pilot"
+    ctx.setPhase "reading this record's reference"
     let preview = window <= 0
     var news = ReferenceNews(home: folder, act: (if preview: raPilotShown else: raViewed),
       key: key, name: name, window: window, record: record, pilotTrace: surveyTrace)

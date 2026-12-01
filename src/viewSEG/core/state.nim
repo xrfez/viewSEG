@@ -334,16 +334,16 @@ type
       ## store a trace (as recorded, reversed when the trace is), cut to a time window, as a named reference
     ckGenerateReference = "generate reference"
       ## make a sweep with processSEG and store it as a named reference
-    ckPilotReference = "pilot reference"
+    ckPilotReference = "record reference"
       ## store a rule as a named reference: a trace of the record (an auxiliary
       ## one, or a numbered one) and a window of it, taken from each record
       ## when the reference is the chosen one
-    ckPilotPreview = "pilot preview"
-      ## ask for the pilot a rule would take from the record on show (the
+    ckPilotPreview = "record reference preview"
+      ## ask for the trace a rule would take from the record on show (the
       ## Generate dialog's preview); read off the UI thread
     ckSelectReference = "select reference"
       ## the reference the plots use; "" is none (a correlation draws nothing;
-      ## a vibrator signature uses the file's pilot)
+      ## a vibrator signature uses the recorded reference, or the aux reference)
     ckDeleteReference = "delete reference"
       ## remove a reference from the archive in force
     ckRenameReference = "rename reference"
@@ -737,7 +737,7 @@ type
         ## samples, used when `shiftTyped` is true (else linear phase uses
         ## (taps - 1) / 2, and a minimum-phase filter none). Nothing is read from a file's headers
     of ckPilotReference, ckPilotPreview:
-      refPilot*: PilotRule
+      refRecord*: PilotRule
         ## ckPilotReference, ckPilotPreview: `aux` true: auxiliary trace `trace`
         ## of the record, else trace `trace` of the record (from 1); the window
         ## from `startMs` for `spanMs`; `phaseDeg` 0 (left out) or 180 (turned
@@ -747,7 +747,7 @@ type
       refId*: string
         ## ckSelectReference, ckDeleteReference, ckRenameReference, ckCopyReference,
         ## ckViewReference: the reference's id; "" for ckSelectReference is none
-        ## (a correlation draws nothing; a vibrator signature uses the file's pilot)
+        ## (a correlation draws nothing; a vibrator signature uses the recorded reference, or the aux reference)
       refNewName*: string
         ## ckRenameReference: the new name
       refWindow*: int
@@ -1796,7 +1796,7 @@ type
     mainRefs: ReferenceIndex ## the program's own, listed beside a project's
     chosenRef: string
       ## the reference the plots use; "" is none (a vibrator signature then
-      ## uses the file's pilot; a correlation draws nothing)
+      ## uses the recorded reference, or the aux reference; a correlation draws nothing)
     lastFolderTried: (string, string)
       ## a project opened on the folder listed last (the first), and the data folder to list
       ## instead should that listing fail
@@ -8494,7 +8494,7 @@ proc planReferenceOf(state: AppState; i: int): RefPlan =
     let picked = s.pilotOfRecord(gather, rule, edits,
       state.traceRules)
     if picked.trace < 0:
-      result.why = if picked.problem.len > 0: picked.problem else: "the record has no pilot"
+      result.why = if picked.problem.len > 0: picked.problem else: "this record has no recorded reference and no aux reference"
       return
     result.load = CorrelateLoad(pilotTrace: picked.trace, pilot: rule,
       flip: state.reversedOwnOrRule(s, picked.trace), shiftMs: edits.shiftOf(picked.trace),
@@ -15347,9 +15347,9 @@ func pilotShownKey*(state: AppState): string =
   if i < 0: "" else: state.sessions[i].path & "#" & $g
 
 proc pilotPreviewAsk(state: var AppState; cmd: Command) =
-  ## The pilot `cmd.refPilot` would take from the record on show, read off the
+  ## The pilot `cmd.refRecord` would take from the record on show, read off the
   ## UI thread; what the dialog keeps until the new one is ready.
-  let rule = cmd.refPilot
+  let rule = cmd.refRecord
   let (i, g) = state.shownRecord
   template shown: untyped = state.pilotShown
   proc say(state: var AppState; problem, record: string; key: string) =
@@ -15378,7 +15378,7 @@ proc pilotPreviewAsk(state: var AppState; cmd: Command) =
   shown.waiting = true
   shown.record = record
   shown.problem = ""
-  discard state.jobs.submit(JobSpec(title: "Read the pilot of the record", lane: jlInteractive,
+  discard state.jobs.submit(JobSpec(title: "Read this record's reference", lane: jlInteractive,
     reads: @[s.path]), pilotWork(s.filePtr, s.path, s.size, trace, rule, flip,
     (if trace >= 0: edits.shiftOf(trace) else: 0.0), record, s.base + trace, 0, key,
     rule.name, state.refsHome, state.inbox.poster))
@@ -15388,7 +15388,7 @@ proc pilotReference(state: var AppState; cmd: Command) =
   if why.len > 0:
     state.ignore(cmd, why)
     return
-  var rule = cmd.refPilot
+  var rule = cmd.refRecord
   let bad = pilotProblem(rule)
   if bad.len > 0:
     state.ignore(cmd, bad)
@@ -15399,7 +15399,7 @@ proc pilotReference(state: var AppState; cmd: Command) =
     if problem.len > 0:
       state.ignore(cmd, problem)
       return
-  discard state.jobs.submit(JobSpec(title: "Store a pilot reference", lane: jlInteractive),
+  discard state.jobs.submit(JobSpec(title: "Store a trace of each record", lane: jlInteractive),
     pilotRuleWork(rule, state.refsHome, state.inbox.poster))
 
 proc selectReference(state: var AppState; cmd: Command) =
@@ -15586,7 +15586,7 @@ proc clearGoneChoice(state: var AppState; name: string; by: CommandOrigin) =
     if state.plots[w].view == avCorrelation and not state.plots[w].frozen:
       state.showCorrelationProblem(w, sentence, name)
     elif state.plots[w].view == avVibrator:
-      state.plots[w].goneNote = sentence & " The choice is the file's own pilot."
+      state.plots[w].goneNote = sentence & " The choice is the recorded reference, or the aux reference."
       state.plots[w].result.note = state.plots[w].goneNote
       state.plots[w].reference = ""
       inc state.plots[w].revision
@@ -15671,7 +15671,7 @@ proc takeReferences(state: var AppState; m: sink Msg) =
     state.log.add(sevInfo, "references", "Generated the reference \"" & n.name & "\"" &
       n.index.lengthSaid(n.id) & ".")
   elif n.act == raRuleStored:
-    state.log.add(sevInfo, "references", "Stored the pilot reference \"" & n.name & "\".")
+    state.log.add(sevInfo, "references", "Stored the reference \"" & n.name & "\", a trace of each record.")
   elif n.act == raRenamed:
     state.log.add(sevInfo, "references", "Renamed the reference to \"" & n.name & "\".")
   elif n.act == raDeleted:

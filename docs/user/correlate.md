@@ -31,9 +31,9 @@ The tick is dim until a reference is chosen that the write can use; hover it to 
 is dim. When it is on, the totals line above the results table ends with "correlated with" and the
 reference's name.
 
-A stored sweep is loaded once for the whole run. A pilot reference is taken from each record
-being written, so every record is correlated with its own pilot; a record without that
-auxiliary trace fails the file. The pilot's own trace is correlated only when it is marked,
+A stored sweep is loaded once for the whole run. A trace of each record is taken from each record
+being written, so every record is correlated with its own trace; a record without that
+auxiliary trace fails the file. That trace is correlated only when it is marked,
 as any other auxiliary trace.
 
 To correlate straight from a continuous recording, cutting a record for each shot of a log in
@@ -58,7 +58,7 @@ What is written:
   holds a reference included). Any other auxiliary trace is cut to the listen time and written
   as it is.
   A mark is for an auxiliary position: the *N*th auxiliary trace of a record, counted in file
-  order as the pilot rule counts "Auxiliary trace *N*" (see [References](references.md)). It
+  order as the rule for a trace of each record counts "Auxiliary trace *N*" (see [References](references.md)). It
   holds for that position in every record of the file. A mark is made for one file, and is kept
   with that file's edits, or for the whole project, and is kept in the project and applies to
   every file of it. For a position of a file, the file's own entry decides; a file may also say

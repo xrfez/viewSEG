@@ -60,7 +60,7 @@ const
     "Samples are written as 32-bit float."
   CorrelatedNeedRef* = "Choose a reference sweep in the project to write correlated data."
   CorrelatedNeedArchive* = "The reference archive is still being read."
-  CorrelatedPilotTip* = "Correlate each trace with the pilot, a trace of each record, " &
+  CorrelatedPilotTip* = "Correlate each trace with a trace of each record, " &
     "taken from the record being written. A record without that trace fails. " &
     "Samples are written as 32-bit float."
   OptSort* = "Sort"

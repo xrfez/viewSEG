@@ -19,7 +19,7 @@
 ## reference". With the interval gate reading `traces[0]` though it was
 ## killed or dead, "a killed first trace was refused" and "a dead first
 ## trace was refused". With the deletion log saying the choice is the
-## file's own pilot, "the deletion log still claims the file's pilot". With
+## recorded reference, "the deletion log still claims the recorded reference". With
 ## the none sentence still "No reference is chosen.", "none does not say to
 ## choose one". With `carryOver` asking a frozen correlation again, "a frozen
 ## correlation was asked again".
@@ -87,6 +87,30 @@ proc openCorr(st: var AppState; traces: seq[int]): int =
   st.apply Command(kind: ckOpenPlot, plotView: avCorrelation, plotTraces: traces)
   result = st.plots.high
   doAssert st.settle(st.answered(result)), "no answer: " & st.plots[result].result.problem
+
+proc stringLiterals(path: string): seq[string] =
+  ## The text inside the double quotes of each source line, comments left out.
+  for line in readFile(path).splitLines:
+    var text = ""
+    var inString = false
+    var i = 0
+    while i < line.len:
+      let c = line[i]
+      if inString:
+        if c == '\\' and i + 1 < line.len:
+          text.add line[i + 1]
+          inc i
+        elif c == '"':
+          inString = false
+          result.add text
+          text = ""
+        else:
+          text.add c
+      elif c == '"':
+        inString = true
+      elif c == '#':
+        break
+      inc i
 
 proc main*() =
   withFixtures fx:
@@ -389,10 +413,11 @@ proc main*() =
         if "\"the pilot\"" in e.text and "no longer in the archive" in e.text:
           said = true
           doAssert "No reference is chosen. Choose one in References." in e.text, e.text
-          doAssert "The choice is the file's own pilot." notin e.text,
-            "the deletion log still claims the file's pilot: " & e.text
+          doAssert "The choice is the recorded reference, or the aux reference." notin e.text,
+            "the deletion log still claims the recorded reference: " & e.text
       doAssert said, "the deletion was not logged"
-      doAssert "file's own pilot" in st.plots[vib].goneNote, st.plots[vib].goneNote
+      doAssert "The choice is the recorded reference, or the aux reference." in
+        st.plots[vib].goneNote, st.plots[vib].goneNote
       discard st.shutdown()
 
   block none_says_choose_one:
@@ -402,14 +427,15 @@ proc main*() =
     doAssert NoReferenceChosen == ChooseOne, "none does not say to choose one: " &
       NoReferenceChosen
     doAssert NoneChoiceLabel == "None", NoneChoiceLabel
-    doAssert "Vibrator plots then use the file's own pilot" in NoneChoiceTip, NoneChoiceTip
-    doAssert "A correlation needs a chosen reference" in NoneChoiceTip, NoneChoiceTip
+    doAssert "Vibrator plots then use the recorded reference, or the aux reference" in
+      NoneChoiceTip, NoneChoiceTip
+    doAssert "A correlation needs the project's reference" in NoneChoiceTip, NoneChoiceTip
     let root = currentSourcePath().parentDir.parentDir
     let guide = readFile(root / "docs/user/references.md")
     doAssert ChooseOne in guide, "the guide does not say to choose one"
     doAssert "**None**" in guide, "the guide still calls none From the file"
     doAssert "From the file" notin guide
-    doAssert "Vibrator plots then use the file's own pilot" in guide
+    doAssert "Vibrator plots then use the recorded reference, or the aux reference" in guide
     let plotDoc = readFile(root / "docs/plot-window.md")
     doAssert ChooseOne in plotDoc, "the plot guide does not say to choose one"
     let ui = readFile(root / "src/viewSEG/ui/imgui/references.nim")
@@ -459,6 +485,31 @@ proc main*() =
         "the frozen window kept the old ids: " & $st.plots[held].traces
       doAssert st.plots[free].asks > freeAsks, "an unfrozen correlation was not asked again"
       discard st.shutdown()
+
+  block no_pilot_for_a_reference_in_what_is_read:
+    # A person or an agent never reads "pilot" for a reference: the agent's command kinds,
+    # its documented parameters and the quoted words of the references window, the reference
+    # chooser, the correlation labels, the output, slice and aux words. Allowed: the archive's
+    # own stored keys "pilot" and "pilotAux" (a stored file's keys are not renamed) and the
+    # format word of a SEG-D header (core/headers.nim, not scanned). Seen to fail with the
+    # word back in `NoFilePilot` ("the pilot is taken from the record").
+    for k in CommandKind:
+      doAssert "pilot" notin ($k).toLowerAscii, "a command kind says pilot: " & $k
+    let root = currentSourcePath().parentDir.parentDir
+    doAssert "pilot" notin readFile(root / "docs/agent-control.md").toLowerAscii,
+      "the agent guide says pilot"
+    for text in [NoFilePilot, NoneChoiceTip, referenceGone("x"), lengthRule(10, 5),
+        lengthRule(5, 10), defaultPilotName(PilotRule(aux: true, trace: 1, spanMs: 100)),
+        $raPilotShown]:
+      doAssert "pilot" notin text.toLowerAscii, text
+    for file in ["core/references.nim", "core/state.nim", "core/stateplots.nim",
+        "core/analysisreader.nim", "core/analysis.nim", "core/outputjobs.nim",
+        "core/referencejobs.nim", "core/optiondocs.nim", "view/outputwords.nim",
+        "view/cutwords.nim", "ui/imgui/references.nim", "ui/imgui/plotwindows.nim",
+        "ui/imgui/plotfilters.nim", "ui/imgui/auxmarkmenu.nim", "ui/imgui/menus.nim"]:
+      for text in stringLiterals(root / "src/viewSEG" / file):
+        if text.toLowerAscii.contains("pilot") and text notin ["pilot", "pilotAux"]:
+          doAssert false, file & " says pilot in \"" & text & "\""
   echo "tcorrref: ok"
 
 when isMainModule: main()

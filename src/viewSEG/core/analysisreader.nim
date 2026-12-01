@@ -359,7 +359,7 @@ proc orientationAnswer(p: ptr ReaderObj; a: AnalysisAsk): AnalysisResult =
   except CatchableError as e:
     result.problem = "it cannot be read now: " & e.msg
 
-const StartsTogether = "The reference is taken to start with the trace (a recording delay of " &
+const StartsTogether = "taken to start with the trace (a recording delay of " &
   "either is not allowed for)"
 
 type ReferenceRead = object
@@ -399,12 +399,12 @@ proc readReference(p: ptr ReaderObj; a: AnalysisAsk; f: ptr SeismicFile; dtMs: f
     if result.problem.len == 0:
       let rdt = rus / 1000
       if not (rus > 0 and rus < Inf):
-        result.problem = "the reference trace is at another interval: it has " &
+        result.problem = "the project's reference is at another interval: it has " &
           "no sample interval"
       elif not sameDt(rdt, dtMs):
         result.problem = intervalRefusal(rdt, dtMs)
       elif refSamples.len == 0:
-        result.problem = "the reference trace could not be read"
+        result.problem = "the project's reference could not be read"
       else:
         result.name = a.archiveName & " (archive)"
         result.samples = refSamples
@@ -424,9 +424,9 @@ proc readReference(p: ptr ReaderObj; a: AnalysisAsk; f: ptr SeismicFile; dtMs: f
               else: f[].sampleIntervalUs(rt)
     let rdt = rus / 1000
     if refFailed[0] or refRows[0].len == 0:
-      result.problem = "the pilot trace could not be read"
+      result.problem = refWords(a.pilotRule.aux) & " could not be read"
     elif not (rus > 0 and rus < Inf):
-      result.problem = "the pilot trace has no sample interval"
+      result.problem = refWords(a.pilotRule.aux) & " has no sample interval"
     elif not sameDt(rdt, dtMs):
       result.problem = intervalRefusal(rdt, dtMs)
     else:
@@ -597,7 +597,8 @@ proc serve(p: ptr ReaderObj; a: AnalysisAsk; viewOf: var ref CorrelateView;
             if rule.len > 0 and answer.problem.len == 0:
               answer.note = capitalizeAscii(rule) & ". " & answer.note
             if reference.len > 0 and answer.problem.len == 0:
-              answer.note = StartsTogether & ". " & answer.note
+              answer.note = (if a.params.fileReference: refName else: "The project's reference") &
+                " is " & StartsTogether & ". " & answer.note
           of avPhase:
             let n = (answer.leftOut, answer.atOtherInterval)
             answer = phaseOf(kept[0], keptNames[0], dtMs, a.params)
@@ -619,11 +620,13 @@ proc serve(p: ptr ReaderObj; a: AnalysisAsk; viewOf: var ref CorrelateView;
                 answer = correlationOf(signals, got.samples, got.name, dtMs, a.params, stop)
                 (answer.leftOut, answer.atOtherInterval) = n
                 let rule = if kept.len > 0: lengthRule(got.samples.len, kept[0].len) else: ""
+                let named = (if a.params.fileReference: "" else: "Project's reference: ") &
+                  got.name & ". "
                 if rule.len > 0 and answer.problem.len == 0:
-                  answer.note = "Reference: " & got.name & ". " & rule & ". " & StartsTogether &
+                  answer.note = named & rule & ". It is " & StartsTogether &
                     (if answer.note.len > 0: ". " & answer.note else: "")
                 elif answer.problem.len == 0:
-                  answer.note = "Reference: " & got.name & ". " & StartsTogether &
+                  answer.note = named & "It is " & StartsTogether &
                     (if answer.note.len > 0: ". " & answer.note else: "")
           of avFk:
             # the trace spacing, from the keys of the traces read

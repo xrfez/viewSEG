@@ -427,13 +427,13 @@ proc main*() =
       doAssert st.settle(st.references.entries.len > before), "not stored"
       let stored = st.readStored("spike")
       doAssert stored[104] == 1'f32 and stored[100] == 0'f32, "stored spike is not at sample 104"
-      st.apply Command(kind: ckPilotPreview, refPilot: PilotRule(aux: false, trace: 1,
+      st.apply Command(kind: ckPilotPreview, refRecord: PilotRule(aux: false, trace: 1,
         startMs: 0, spanMs: 1000))
       doAssert st.settle(not st.pilotPreview.waiting and st.pilotPreview.samples.len > 104),
         st.pilotPreview.problem
       doAssert st.pilotPreview.samples[104] == 1'f32 and st.pilotPreview.samples[100] == 0'f32,
         "preview spike is not at sample 104"
-      st.apply Command(kind: ckPilotReference, refPilot: PilotRule(name: "spike pilot",
+      st.apply Command(kind: ckPilotReference, refRecord: PilotRule(name: "spike pilot",
         aux: false, trace: 1, startMs: 0, spanMs: 1000))
       doAssert st.settle(st.references.entries.len > before + 1), "the rule was not stored"
       var id = ""

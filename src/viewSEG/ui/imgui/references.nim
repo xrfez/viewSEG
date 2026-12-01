@@ -472,7 +472,7 @@ proc followPilot(ui: var ReferencesUi; st: AppState; rule: PilotRule;
   let wait = if ui.pilotAsked.len == 0: 0 else: 4
   if ui.pilotStable >= wait and ui.pilotAsked != key:
     ui.pilotAsked = key
-    output.commands.add Command(kind: ckPilotPreview, refPilot: rule)
+    output.commands.add Command(kind: ckPilotPreview, refRecord: rule)
   let shown = st.pilotPreview
   if shown.gen != ui.pilotGen:
     ui.pilotGen = shown.gen
@@ -593,30 +593,31 @@ proc drawGenerate(ui: var ReferencesUi; st: AppState; t: Theme; marks: var Marks
     tip("Degrees. 180 reverses the polarity")
     ui.drawFilter(t, marks)
   else:
-    igSeparatorText("Pilot")
+    igSeparatorText("From a record")
     let kind = if ui.pilotAux: "Auxiliary trace" else: "Trace of the record"
-    if combo("Which trace", kind, "generate.pilot.kind", marks):
+    if combo("Which trace", kind, "generate.record.kind", marks):
       for (aux, label) in [(true, "Auxiliary trace"), (false, "Trace of the record")]:
         if igSelectable_Bool(label.cstring, aux == ui.pilotAux, 0, ImVec2_c(x: 0, y: 0)):
           ui.pilotAux = aux
-        marks.mark("generate.pilot.kind " & $aux)
+        marks.mark("generate.record.kind " & $aux)
       igEndCombo()
     tip("An auxiliary trace is counted among the record's auxiliary traces " &
-      "(a pilot, a time break); a trace of the record is counted among all of its traces, " &
-      "in file order. Each record uses its own, by this rule.")
-    discard number("Number (from 1)", ui.pilotN, "generate.pilot.n", marks)
+      "(a time break, an aux reference, a monitor); on a vibrator record every trace is a " &
+      "channel and the recorded reference is one of them. A trace of the record is counted " &
+      "among all of its traces, in file order. Each record uses its own, by this rule.")
+    discard number("Number (from 1)", ui.pilotN, "generate.record.n", marks)
     ui.pilotN = round(ui.pilotN)
-    discard number("Start (ms)", ui.pilotStart, "generate.pilot.start", marks)
-    discard number("Length (ms)", ui.pilotLength, "generate.pilot.length", marks)
+    discard number("Start (ms)", ui.pilotStart, "generate.record.start", marks)
+    discard number("Length (ms)", ui.pilotLength, "generate.record.length", marks)
     tip("The window from Start for Length, cut to the end of the trace. The whole " &
       "trace is filled in while a file is open. " &
       lengthTip(ui.pilotLength, st.shownIntervalMs, false))
     let phase = if ui.pilotPhase == 180: "180 degrees (polarity reversed)" else: "0 degrees"
-    if combo("Phase", phase, "generate.pilot.phase", marks):
+    if combo("Phase", phase, "generate.record.phase", marks):
       for (deg, label) in [(0.0, "0 degrees"), (180.0, "180 degrees (polarity reversed)")]:
         if igSelectable_Bool(label.cstring, deg == ui.pilotPhase, 0, ImVec2_c(x: 0, y: 0)):
           ui.pilotPhase = deg
-        marks.mark("generate.pilot.deg " & $int(deg))
+        marks.mark("generate.record.deg " & $int(deg))
       igEndCombo()
     tip("A recorded trace takes 0 or 180 degrees; 180 reverses its polarity, after the " &
       "trace is taken (as recorded, reversed when the trace is, never with a filter or the " &
@@ -662,20 +663,20 @@ proc drawGenerate(ui: var ReferencesUi; st: AppState; t: Theme; marks: var Marks
     let where = if shown.record.len > 0: "From " & shown.record & ", the record on show."
                 else: "Taken from each record when this reference is chosen."
     igTextWrapped("%s", where.cstring)
-    marks.mark("generate.pilot.record")
+    marks.mark("generate.record.record")
     if shown.note.len > 0 and shown.problem.len == 0:
-      igTextWrapped("%s", ("Pilot: " & shown.note).cstring)
-      marks.mark("generate.pilot.note")
+      igTextWrapped("%s", ("From the record: " & shown.note).cstring)
+      marks.mark("generate.record.note")
     if shown.problem.len > 0:
       igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlWarning]))
       igTextWrapped("%s", shown.problem.cstring)
       igPopStyleColor(1)
-      marks.mark("generate.pilot.message")
+      marks.mark("generate.record.message")
     elif ui.previewSamples.len > 1:
       ui.drawPlots(t, max(1'f32, plotH - igGetTextLineHeightWithSpacing() / 2),
         pilotFacts(rule, shown.record, shown.note), marks)
     else:
-      igTextUnformatted("Reading the pilot...", nil)
+      igTextUnformatted("Reading this record's reference...", nil)
       marks.mark("generate.computing")
   elif ui.previewSamples.len > 1:
     ui.drawPlots(t, plotH, generateFacts(g), marks)
@@ -693,7 +694,7 @@ proc drawGenerate(ui: var ReferencesUi; st: AppState; t: Theme; marks: var Marks
     else:
       var made = rule
       if made.name.strip.len == 0: made.name = defaultPilotName(made)
-      result.commands.add Command(kind: ckPilotReference, refPilot: made)
+      result.commands.add Command(kind: ckPilotReference, refRecord: made)
     igCloseCurrentPopup()
   igEndDisabled()
   marks.mark("generate.ok")
@@ -1256,7 +1257,7 @@ proc pilotLine(w: RefView): string =
   "From " & (if w.record.len > 0: w.record else: "the record on show") & ", " &
     pilotWords(w.pilot.aux, w.pilot.trace) & ", " & msWords(w.pilot.spanMs) & " ms from " &
     msWords(w.pilot.startMs) & " ms" &
-    (if w.pilot.phaseDeg == 180: ", 180 deg phase" else: "") & ". Another record has its own pilot."
+    (if w.pilot.phaseDeg == 180: ", 180 deg phase" else: "") & ". Another record has its own."
 
 proc drawRefViews*(ui: var ReferencesUi; st: AppState; t: Theme; scale: float32;
     marks: var Marks): seq[Command] =
@@ -1285,18 +1286,18 @@ proc drawRefViews*(ui: var ReferencesUi; st: AppState; t: Theme; scale: float32;
         if w.pilot.trace > 0:
           igTextWrapped("%s", pilotLine(w).cstring)
           marks.mark("reference.view.record")
-          if w.pilotTrace >= 0 and igButton("Store this pilot as a fixed reference",
+          if w.pilotTrace >= 0 and igButton("Store this cut as a fixed reference",
               ImVec2_c(x: 0, y: 0)):
             ui.fixed.openStore(w.pilotTrace, w.name & " (" & w.record & ")", w.pilotFrom,
               w.pilotTo, (if w.dtMs > 0: int(round(w.pilotTraceMs / w.dtMs)) else: 0), w.dtMs,
               false, w.pilot.phaseDeg)
           marks.mark("reference.view.fix")
-          tip("Saves this record's cut pilot as an ordinary stored waveform, the " &
-            "pilot as the rule gives it for this record: the recorded trace, reversed when the " &
+          tip("Saves this record's cut as an ordinary stored waveform, as the " &
+            "rule gives it for this record: the recorded trace, reversed when the " &
             "trace is, the cut, and the rule's phase. No filter, nothing of the plot's.")
         if w.pilotNote.len > 0:
-          igTextWrapped("%s", ("Pilot: " & w.pilotNote).cstring)
-          marks.mark("reference.view.pilotnote")
+          igTextWrapped("%s", ("From the record: " & w.pilotNote).cstring)
+          marks.mark("reference.view.recordnote")
         var uis = ui.viewPlots.getOrDefault(w.id)
         let ink = t.roles[rlAccent]
         if uis.rev != w.revision + 1 or uis.ys.len != w.ys.len:

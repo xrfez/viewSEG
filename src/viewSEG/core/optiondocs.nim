@@ -49,7 +49,7 @@ const filterTips: array[MapFilter, string] = [
   "Stations the template (the relation records) plans for the record that it has no trace of",
   "Traces at stations the template does not list for the record",
   "Stations recorded twice in one component",
-  "Traces that are not seismic (time breaks, pilots): counted, they have no place on the map",
+  "Traces that are not seismic (time breaks, aux references): counted, they have no place on the map",
   "Seismic traces the map cannot place (no coordinates, and no survey file has their station)",
   "Traces whose polarity you reversed (the plot's menu, R)",
   "Shots whose listed receivers are not those of the template the relation records describe",

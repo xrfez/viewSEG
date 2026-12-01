@@ -360,7 +360,7 @@ The tick is usable when the project's chosen reference (**Project > References**
 sweep**. It is dim, and its tooltip says why, when
 
 - no reference is chosen, or the reference file is missing or cannot be read;
-- the reference is a **pilot**: a recording has no pilot for each shot, so choose a stored sweep;
+- the project's reference is a **trace of each record**: a recording has no trace for each shot, so choose the project's reference;
 - the record length is not longer than the sweep (the record must be the sweep plus the listen
   time you want; the tooltip gives both lengths);
 - the sweep is sampled at another interval than the recording (the tooltip gives both).

@@ -82,7 +82,7 @@ const
   CorrelatedTip* = "Correlate each record with the project's stored sweep as it is cut and " &
     "write the listen time only: the samples are those of slicing without this, then " &
     "writing the sliced file from Output with Correlated, in one step and one file."
-  CorrelatedPilotWhy* = "A recording has no pilot for each shot: choose a stored sweep in " &
+  CorrelatedPilotWhy* = "A recording has no trace for each shot: choose the project's reference in " &
     "References."
   CorrelatedNoCarry* = "The recording's own SEG-D headers are not carried: correlated " &
     "records are not the length of the recording's, so the headers are built from the options."

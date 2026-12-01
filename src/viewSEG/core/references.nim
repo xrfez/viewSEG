@@ -151,7 +151,7 @@ type
     raDeleted = "deleted"
     raCopied = "copied"
     raViewed = "viewed"
-    raPilotShown = "pilot shown"
+    raPilotShown = "record reference shown"
     raRuleStored = "rule stored"
     raFailed = "failed"
 
@@ -333,7 +333,7 @@ func intervalRefusal*(refMs, fileMs: float64): string =
   ## interval is not the file's. Nothing is resampled.
   "the project's reference is " & msWords(refMs) & " ms, this file is " & msWords(fileMs) & " ms"
 
-const NoFilePilot* = "Open a file: the pilot is taken from the record on show."
+const NoFilePilot* = "Open a file: the trace is taken from the record on show."
   ## what the pilot's windows say when no file is open (the Generate dialog's preview, a
   ## reference's window, a correlation against it)
 
@@ -344,8 +344,9 @@ const NoneChoiceLabel* = "None"
   ## The References control that selects no reference.
 
 const NoneChoiceTip* =
-  "Vibrator plots then use the file's own pilot. A correlation needs a chosen reference."
-  ## What that control says: vibrator plots use the file's pilot; a correlation does not.
+  "Vibrator plots then use the recorded reference, or the aux reference. A correlation needs " &
+    "the project's reference."
+  ## What that control says: vibrator plots use the recorded reference, or the aux reference; a correlation does not.
 
 func referenceGone*(name: string): string =
   ## A cross-correlation whose chosen reference is not in the archive.
@@ -375,8 +376,8 @@ func pilotWords*(aux: bool; trace: int): string =
   if aux: "auxiliary trace " & $trace else: "trace " & $trace & " of the record"
 
 func defaultPilotName*(r: PilotRule): string =
-  ## "Pilot: aux 1, 12000 ms from 0 ms", from the rule: a length, then where it starts.
-  "Pilot: " & (if r.aux: "aux " else: "trace ") & $r.trace & ", " & numberText(r.spanMs) &
+  ## "aux 1, 12000 ms from 0 ms", from the rule: a length, then where it starts.
+  (if r.aux: "aux " else: "trace ") & $r.trace & ", " & numberText(r.spanMs) &
     " ms from " & numberText(r.startMs) & " ms" &
     (if r.phaseDeg == 180: ", 180 deg phase" else: "")
 
@@ -447,7 +448,7 @@ func sourceText*(e: ReferenceEntry): string =
   if e.origin.generated:
     "generated, " & lawTitle(e.origin.law)
   elif e.origin.pilot:
-    "pilot: " & pilotWords(e.origin.pilotAux, e.origin.trace) &
+    "trace of each record: " & pilotWords(e.origin.pilotAux, e.origin.trace) &
       (if e.origin.pilotPhaseDeg == 180: ", 180 deg phase" else: "")
   else:
     let rec = if e.origin.record.isNaN: "none" else: numberText(e.origin.record)

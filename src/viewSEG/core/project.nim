@@ -197,7 +197,7 @@ type
     breakModel*: BreakModel ## the first-break overlay's model in the project
     hasBreakModel*: bool ## `breakModel` was set in the project (else the user's)
     referenceId*: string
-      ## the reference the plots use in this project; "" is the file's own pilot
+      ## the reference the plots use in this project; "" is the recorded reference, or the aux reference
     lastFolder*: string
       ## the folder the Files panel listed last in this project, as "N|rest": data folder
       ## N (from 0, as listed in `data`) and the path below it ("" for the folder itself),

@@ -90,7 +90,7 @@ proc main*() =
           ("Chirp C", 12.0, 90.0)]:
         f.apply(Command(kind: ckGenerateReference, refGenerate: GeneratedReference(name: n,
           law: rlLinear, f1Hz: f1, f2Hz: f2, durationMs: 200, dtMs: 2, amplitude: 1)))
-      f.apply(Command(kind: ckPilotReference, refPilot: PilotRule(name: "Chirp E pilot",
+      f.apply(Command(kind: ckPilotReference, refRecord: PilotRule(name: "Chirp E pilot",
         aux: false, trace: 1, startMs: 0, spanMs: 200))), proc (f: FrameInfo): bool =
       f.core.references.entries.len == 5)
 

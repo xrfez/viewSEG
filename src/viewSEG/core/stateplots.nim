@@ -94,9 +94,15 @@ proc keptIntervalMs(s: Session; traces, killed: openArray[int]): float64 =
 
 const
   MaxCodeScan = 64 ## traces of a record whose identification codes are read on the UI thread
-  FileReferenceName* = "This file's reference trace"
   NoFileReference* = "This record has no trace with trace identification code 21 " &
     "(the vibrator reference)."
+
+proc vibRefWords*(state: AppState; w: AnalysisWindow): string
+
+func fileReferenceName*(words: string): string =
+  ## What a window calls the record's own reference when it is drawn: "This record's recorded
+  ## reference" or "This record's aux reference", from `words` (`vibRefWords`).
+  "This record's " & words[4 .. ^1]
 
 proc fileReferencePlace(s: Session; g: int): int =
   ## The place, among the auxiliary traces of gather `g`, of its trace with the
@@ -109,10 +115,10 @@ proc fileReferencePlace(s: Session; g: int): int =
       inc aux
       if s.filePtr[].traceKeys(t).traceCode == VibReferenceCode: return aux
 
-proc fileReferenceRule(s: Session; g: int): PilotRule =
+proc fileReferenceRule(s: Session; g: int; name: string): PilotRule =
   ## The rule that takes the record's vibrator reference trace whole; `trace` 0 when
   ## the record has none.
-  PilotRule(name: FileReferenceName, aux: true, trace: fileReferencePlace(s, g),
+  PilotRule(name: name, aux: true, trace: fileReferencePlace(s, g),
     startMs: 0, spanMs: 1e9)
 
 proc hasFileReference*(state: AppState; w: int): bool =
@@ -152,7 +158,7 @@ proc pilotFollowKey(state: AppState; w: int): string =
   let s = state.sessions[i]
   let e = state.editsAt(s.path)
   let g = s.gatherOf(pw.traces[0] - s.base)
-  if pw.params.fileReference: rule = fileReferenceRule(s, g)
+  if pw.params.fileReference: rule = fileReferenceRule(s, g, "")
   if rule.trace < 1: return "none|" & NoFileReference
   let (rt, _, problem) = s.pilotOfRecord(g, rule, e, state.traceRules)
   if rt < 0: return "none|" & problem
@@ -208,8 +214,9 @@ proc chosenReferenceFor(state: var AppState; w: int; s: Session; dtMs: float64;
     # the record's own reference trace, by the rule: no archive involved
     let local = pw.traces[0] - s.base
     let g = s.gatherOf(local)
-    let rule = fileReferenceRule(s, g)
-    if rule.trace < 1: return (NoFileReference, FileReferenceName)
+    let fileName = fileReferenceName(state.vibRefWords(pw))
+    let rule = fileReferenceRule(s, g, fileName)
+    if rule.trace < 1: return (NoFileReference, fileName)
     var records: seq[int] = @[]
     for t in pw.traces:
       if t in s:
@@ -217,17 +224,17 @@ proc chosenReferenceFor(state: var AppState; w: int; s: Session; dtMs: float64;
         if gt notin records: records.add gt
     if records.len > 1:
       return ("These traces come from " & $records.len &
-        " records; a record's reference trace needs traces of one record.", FileReferenceName)
+        " records; a trace of each record needs traces of one record.", fileName)
     let (rt, record, problem) = s.pilotOfRecord(g, rule, edits, state.traceRules)
-    if problem.len > 0: return (problem, FileReferenceName)
+    if problem.len > 0: return (problem, fileName)
     a.pilotTrace = rt
     a.pilotRule = rule
     a.pilotRecord = record
     a.pilotReversed = state.reversedOwnOrRule(s, rt)
     a.pilotShiftMs = edits.shiftOf(rt)
-    a.archiveName = FileReferenceName
-    pw.reference = FileReferenceName
-    return ("", FileReferenceName)
+    a.archiveName = fileName
+    pw.reference = fileName
+    return ("", fileName)
   let blocked = state.correlationBlock(dtMs)
   if blocked.problem.len > 0: return blocked
   let e = state.refs.entries[state.refs.findId(state.chosenRef)]
@@ -243,7 +250,7 @@ proc chosenReferenceFor(state: var AppState; w: int; s: Session; dtMs: float64;
         if g notin records: records.add g
     if records.len > 1:
       return ("These traces come from " & $records.len &
-        " records; a record's pilot needs traces of one record.", e.name)
+        " records; a trace of each record needs traces of one record.", e.name)
     let (rt, record, problem) = s.pilotOfRecord(s.gatherOf(local), rule, edits,
       state.traceRules)
     if problem.len > 0: return (problem, e.name)

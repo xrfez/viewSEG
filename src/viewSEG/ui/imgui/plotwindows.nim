@@ -874,6 +874,11 @@ proc drawWheel(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; name: str
     tip(ResetTip)
   igEndPopup()
 
+func referenceLabel(w: AnalysisWindow): string =
+  ## The label of the reference a correlation or envelope window draws against: the record's
+  ## own (already named by its kind) or the project's.
+  if w.params.fileReference: w.reference else: "Project's reference: " & w.reference
+
 proc drawVibratorSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; name: string;
     box: float32; t: Theme; marks: var Marks; p: var AnalysisParams; frozen, changed: var bool;
     res: var PlotWindowsOutput) =
@@ -1050,14 +1055,14 @@ proc drawSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; name: 
     ## Beside the reference: the record's own reference trace instead of the project's
     ## (and back); never turned on by itself.
     if fileRefOffered:
-      let text = if p.fileReference: "Use the project reference"
-                 else: "Use this file's reference trace"
+      let text = if p.fileReference: "Use the project's reference"
+                 else: "Use this record's " & st.vibRefWords(w)[4 .. ^1]
       line.follow(buttonWidth(text))
       if igSmallButton((text & "##filereference").cstring):
         (p.fileReference, changed) = (not p.fileReference, true)
       marks.mark(name & ".filereference")
       tip("The record's trace with the vibrator reference code (21), whole, as the " &
-        "reference, instead of the project's chosen one; the same button goes back")
+        "reference, instead of the project's reference; the same button goes back")
   let mapW = round(igCalcTextSize("Red-white-blue", nil, false, -1).x +
     igGetFrameHeight() + 2 * igGetStyle().FramePadding.x)
   if w.view == avVibrator:
@@ -1107,8 +1112,8 @@ proc drawSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; name: 
       tip(PhaseAgainstTips[p.phaseAgainst])
       if p.phaseAgainst == paReference: line.phaseShowCombo(name, marks, p, changed)
       if w.reference.len > 0:
-        line.follow(textBoxWidth("Reference: " & w.reference, 0))
-        unit("Reference: " & w.reference) # no same-line: Reset options decides its own
+        line.follow(textBoxWidth(referenceLabel(w), 0))
+        unit(referenceLabel(w)) # no same-line: Reset options decides its own
       if p.phaseAgainst == paReference: fileReferenceButton(line)
     of avPhase:
       label("Phase where within")
@@ -1133,11 +1138,11 @@ proc drawSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; name: 
       marks.mark(name & ".phase picture")
       tip(phasePictureTip(p.phasePicture))
     of avCorrelation:
-      label("Reference: " & (if w.reference.len > 0: w.reference else: "none"))
+      label(if w.reference.len > 0: referenceLabel(w) else: "Project's reference: none")
       line.follow(buttonWidth("References"))
       if igSmallButton("References##bar"): res.openReferences = true
       marks.mark(name & ".references")
-      tip("Open References, where the reference is chosen")
+      tip("Open References, where the project's reference is chosen")
       fileReferenceButton(line)
       line.follow(textBoxWidth("lags ±", box) + igGetStyle().ItemSpacing.x +
         igCalcTextSize("ms", nil, false, -1).x)
@@ -1672,11 +1677,11 @@ proc drawBody(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; t: Theme;
     igTextWrapped("%s", r.problem.cstring)
     if igSmallButton("References##area"): res.openReferences = true
     marks.mark(name & ".references")
-    tip("Open References, where the reference is chosen")
+    tip("Open References, where the project's reference is chosen")
     let at = st.findPlot(w.id)
     if not w.params.fileReference and at >= 0 and st.hasFileReference(at):
       igSameLine(0, -1)
-      if igSmallButton("Use this file's reference trace##area"):
+      if igSmallButton(("Use this record's " & st.vibRefWords(w)[4 .. ^1] & "##area").cstring):
         var p = w.params
         p.fileReference = true
         res.commands.add Command(kind: ckPlotDisplay, plot: w.id, plotParams: p,

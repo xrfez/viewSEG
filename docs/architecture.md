@@ -1272,7 +1272,7 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
    display header's values per trace, the edits each row was made with, and its
    `Level`: the RMS, peak and clip percentile of |x| over its live traces that are not
    killed (`panelStats`; a trace marked dead is not live), or over its auxiliary
-   traces when it has no live one (a plot of a pilot alone).
+   traces when it has no live one (a plot of an auxiliary trace alone).
 6. **Take in** (UI). A tile whose `request.gen` is not the panel's `requestGen` is
    dropped. `AppState` keeps the newest four per panel, and no more than
    `MaxPanelValues` (192 MiB) in all, the oldest dropped first (after a new order, or the

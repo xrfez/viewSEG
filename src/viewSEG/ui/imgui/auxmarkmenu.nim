@@ -14,7 +14,8 @@ const
   AuxMarkHint* = "Right-click an auxiliary trace and mark it for correlation."
     ## what to do when a file of auxiliary traces has none marked
   ShiftTip = "The marked trace is moved later by this many milliseconds before it is " &
-    "correlated, so a pilot's wavelet shows its start; 500 ms is usual for a pilot."
+    "correlated, so an aux reference's wavelet shows its start; 500 ms is usual for an " &
+    "aux reference."
   NeedProject = "Open a project that can be written to keep a mark in it."
   popId = "##auxshift"
 

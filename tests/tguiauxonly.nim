@@ -32,7 +32,7 @@ proc main*() =
           doAssert f.core.panels[k].layers[0].filter.auxiliary, "Aux is not on"
           var said = 0
           for e in f.core.log:
-            if "is auxiliary" in e.text and "Aux is switched on" in e.text: inc said
+            if "Every trace of" in e.text and "Aux is switched on" in e.text: inc said
           doAssert said == 1, "Messages says it " & $said & " times, not once"
         if settle == 20:
           if shots.len > 0:

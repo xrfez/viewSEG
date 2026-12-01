@@ -1,8 +1,8 @@
 # References
 
-A reference is one trace of samples: a vibrator pilot or a sweep, with a name. A
-cross-correlation always uses the one chosen here. A vibrator signature uses it instead
-of the file's pilot when one is chosen.
+The project's reference is one trace of samples: a sweep, or a trace taken from a record,
+with a name. A cross-correlation always uses the one chosen here. A vibrator signature uses
+it instead of the recorded reference, or the aux reference, when one is chosen.
 
 **Analysis > References** holds two items.
 
@@ -100,9 +100,9 @@ sweep above) or **A trace of the record**. The second stores a rule, not samples
 trace of the record, the window cut from it, and a phase.
 
 - **Which trace.** Auxiliary trace N (counted among the record's auxiliary traces: a
-  pilot, a time break), or trace N of the record (counted among all of its traces, in
+  time break, an aux reference), or trace N of the record (counted among all of its traces, in
   file order). N starts at 1. The same count names an auxiliary trace that is marked for
-  correlation (see [Correlate](correlate.md)): the pilot's own trace is correlated only
+  correlation (see [Correlate](correlate.md)): that trace is correlated only
   when its position is marked.
 - **Start** and **Length**, in milliseconds. The length starts as the whole trace of the
   record on show (samples times the interval) and is required. The window is Length / interval
@@ -113,10 +113,10 @@ trace of the record, the window cut from it, and a phase.
   trace can take. 180 reverses the polarity of the cut. It is stored in the rule (a rule
   stored before it reads as 0). A trace you also reversed on the plot is turned twice: back
   as recorded.
-- **Name**: filled in from the rule, such as "Pilot: aux 1, 12000 ms from 0 ms" (with
+- **Name**: filled in from the rule, such as "aux 1, 12000 ms from 0 ms" (with
   ", 180 deg phase" when it is 180), and kept in step with it while you do not edit it.
 
-Under the settings the dialog shows the pilot of the record on show, the same signal and
+Under the settings the dialog shows the trace of the record on show, the same signal and
 spectrum plots as the sweep, and says which record it is from. With no file open it says
 to open one. The preview is read in the background.
 
@@ -130,23 +130,23 @@ traces too option included), not the trace's own filter (F), not "Reverse polari
 traces", not gain or any other display processing; excluding the trace from the plot's
 filters (E) makes no difference to it. The dialog's preview and the reference's window
 show it the same way, with a line saying it is the recorded trace, reversed when the trace
-is (and turned again by the 180 deg phase). (Earlier versions used the pilot as the plot showed
+is (and turned again by the 180 deg phase). (Earlier versions used the trace as the plot showed
 it: with reverse-all and, in the preview and the View window, the filters.) Reversing the
-pilot or killing it asks an open correlation again; a change of any filter or of
-reverse-all does not, for the pilot's sake. A record that lacks the trace says so
+trace or killing it asks an open correlation again; a change of any filter or of
+reverse-all does not, for that trace's sake. A record that lacks the trace says so
 in place of the plot, naming the record ("FFID 3 has only 1 auxiliary trace, not an
-auxiliary trace 2."), and so does a pilot that is killed or marked dead ("FFID 3's
+auxiliary trace 2."), and so does a trace that is killed or marked dead ("FFID 3's
 auxiliary trace 1 is killed."); no other trace is used instead. A window whose traces
-come from more than one record is refused ("These traces come from 2 records; a record's
-pilot needs traces of one record."). A frozen window keeps the pilot it showed. A vibrator
-signature still uses the file's own pilot while such a reference is chosen, and its note
+come from more than one record is refused ("These traces come from 2 records; a trace
+of each record needs traces of one record."). A frozen window keeps the trace it showed. A vibrator
+signature still uses the recorded reference, or the aux reference, while such a reference is chosen, and its note
 says so. The rule has no sample interval of its own: the trace's must be the plot's.
 
-In the archive the row says "pilot: auxiliary trace 1", the length in ms and "of each
+In the archive the row says "trace of each record: auxiliary trace 1", the length in ms and "of each
 record", and the interval "the record's". It can be chosen, renamed, deleted and copied
-into a project like another. **View** opens the pilot of the record on show, and says
-which record; its button **Store this pilot as a fixed reference** keeps the record's cut
-pilot as an ordinary stored waveform, exactly as the rule gives it for the record on show:
+into a project like another. **View** opens the trace of the record on show, and says
+which record; its button **Store this cut as a fixed reference** keeps the record's cut
+trace as an ordinary stored waveform, exactly as the rule gives it for the record on show:
 the recorded trace, reversed when the trace is, the cut and the rule's phase. A rule is not
 one waveform, so it cannot be compared as A or B.
 
@@ -177,7 +177,7 @@ Page Up, Page Down, Home and End keys move the selection. The buttons above the 
 the selected row: **Use**, **View**, **Rename**, **Delete**, **Compare as A**, **Compare as
 B** and, for a row of the main archive under a project, **Copy to project**. A button that
 does not apply is dimmed, and its tooltip says why (nothing selected, a main archive row
-cannot be renamed, a pilot cannot be compared). The same actions are in the menu of a
+cannot be renamed, a trace of each record cannot be compared). The same actions are in the menu of a
 right click on a row. Double-click a row to view it; the Delete key deletes it and F2
 renames it. Renaming edits the name in the row: Enter keeps it, Escape leaves the name as
 it was; a name already used is refused, the reason is shown in the window, and nothing is
@@ -189,7 +189,7 @@ the main window, and the archive has the keyboard again when it closes.
 against time, from the archive's From and To and its sample interval, and in the same
 window its amplitude spectrum. The Seismic window, the open file, and every other window
 stay as they were. A stored waveform needs no file open: it is read from the archive, and
-when it cannot be read the window says why. (A pilot of the record is a rule, not a
+when it cannot be read the window says why. (A trace of each record is a rule, not a
 waveform: it needs the file whose record is on show, and says so when none is open.) The window shows that reference until you close it. If you rename
 the reference, the title follows. If you delete it, the window says so.
 
@@ -198,8 +198,8 @@ stays at the window's bottom; open it and the two tables share the height.
 
 **Use** (the mark in the first column, or the button) selects the one reference the plots
 use. The **None** row is the default: no reference is chosen; the mark of a chosen row,
-clicked again, goes back to it. Vibrator plots then use the file's own pilot. A
-correlation needs a chosen reference. The Correlation window says
+clicked again, goes back to it. Vibrator plots then use the recorded reference, or the aux reference. A
+correlation needs the project's reference. The Correlation window says
 "No reference is chosen. Choose one in References." The Envelope window takes the chosen
 reference too: its phase plot is then the phase of the trace minus the reference's, in
 degrees, against time ("Phase against the reference"; a trace against itself is 0). With
@@ -234,7 +234,7 @@ The stored samples are the file's samples with the trace's own reversal: a trace
 reversed is stored reversed. No filter is applied (not the plot's, not the trace's own),
 nor "Reverse polarity of all traces" or the gain. The dialog says "stored as recorded" or
 "stored reversed (this trace is reversed)". The dialog's **Phase**
-(0 or 180 degrees) turns the stored window over after that, as the pilot's rule does. A
+(0 or 180 degrees) turns the stored window over after that, as the rule for a trace of each record does. A
 killed trace, or one the file marks dead, is refused. (Earlier versions stored the file's
 samples never reversed; references stored then keep their samples, nothing is recomputed.) The read runs in the background; the window does not wait on the file.
 
@@ -247,15 +247,15 @@ it is not saved with the archive or the project.
 ## What a plot does with it
 
 A cross-correlation always uses the reference chosen here, and no other. Its bar says
-"Reference: <name>" and a button opens this window. With none chosen, the plot area says
+"Project's reference: <name>" and a button opens this window. With none chosen, the plot area says
 "No reference is chosen. Choose one in References." With the chosen one
 gone, or a different sample interval, the plot area says which and does not draw. A
-vibrator signature uses the chosen reference instead of the file's pilot when one is
-selected, and says so: "Reference: <name> (archive)". Its samples are used as
+vibrator signature uses the chosen reference instead of the recorded reference, or the aux reference, when one is
+selected, and says so: "Project's reference: <name> (archive)". Its samples are used as
 stored: neither the plot's filters nor a trace's own filter apply to them. An open plot
 that is not frozen follows the choice; a frozen one keeps the reference it had.
 
-If its sample interval is not the file's, the plot says "the reference is 2 ms, this file
+If its sample interval is not the file's, the plot says "the project's reference is 2 ms, this file
 is 4 ms" and does not draw. Nothing is resampled.
 
 If it is shorter than the trace, it is zero-padded. If it is longer, it is not cut. That

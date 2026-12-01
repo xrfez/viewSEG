@@ -1,11 +1,11 @@
-## "This file's reference trace": the record's trace with the vibrator reference code
+## "This record's aux reference": the record's trace with the vibrator reference code
 ## (21) as the reference of a cross-correlation and an envelope, chosen in the window,
 ## nothing stored in the archive. It is never chosen by itself: with no project
 ## reference a correlation still says "No reference is chosen" until the choice is
 ## made.
 ##
 ## - correlation on the baseplate trace: no reference chosen at first; with
-##   `fileReference` it draws, against "This file's reference trace";
+##   `fileReference` it draws, against "This record's aux reference";
 ## - envelope: its phase against the reference is the reference trace's, named so;
 ## - the same choice on a record without the code says why and draws nothing;
 ## - `hasFileReference` and `vibReferencePlace` find the trace.
@@ -41,13 +41,13 @@ proc main*() =
     st.apply Command(kind: ckPlotDisplay, plot: st.plots[0].id, plotParams: p)
     doAssert st.settle(st.answered(0) and st.plots[0].result.problem.len == 0 and
       st.plots[0].result.plots.len > 0), st.plots[0].result.problem
-    doAssert st.plots[0].reference == FileReferenceName, st.plots[0].reference
+    doAssert st.plots[0].reference == "This record's aux reference", st.plots[0].reference
     st.apply Command(kind: ckOpenPlot, plotView: avEnvelope, plotTraces: @[base + 1])
     doAssert st.settle(st.answered(1))
     var q = st.plots[1].params
     q.fileReference = true
     st.apply Command(kind: ckPlotDisplay, plot: st.plots[1].id, plotParams: q)
-    doAssert st.settle(st.answered(1) and st.plots[1].reference == FileReferenceName),
+    doAssert st.settle(st.answered(1) and st.plots[1].reference == "This record's aux reference"),
       st.plots[1].result.problem
     doAssert st.plots[1].result.problem == "", st.plots[1].result.problem
     st.apply Command(kind: ckOpenPlot, plotView: avVibrator, plotTraces: @[base])

@@ -806,12 +806,12 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
             elif got.samples.len != first.len or got.dtMs != sweepDt:
               let names = recordName(pilotLoads[0].load, 0) & " and " &
                 recordName(rec.load, k)
-              raise newException(ValueError, "The pilots of " & names &
+              raise newException(ValueError, "The traces taken from " & names &
                 " differ in length or interval, so the records cannot be written as " &
                 "one correlated file.")
             for t in rec.span: planOf[t] = k
           if pilotLoads.len == 0:
-            raise newException(ValueError, "The file has no record to take a pilot from.")
+            raise newException(ValueError, "The file has no record to take a trace from.")
         let picked = markedAuxiliaries(file, edits.auxMarks, loaded.projectMarks)
         marked = picked.marked
         markNotes = picked.notes

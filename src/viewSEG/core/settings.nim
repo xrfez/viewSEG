@@ -273,7 +273,7 @@ type
     lastProject*: string ## the project open at the quit; "" for none
     reopenProject*: bool = true ## start with the project open at the quit
     referenceId*: string
-      ## the reference the plots use when no project is open; "" is the file's own pilot
+      ## the reference the plots use when no project is open; "" is the recorded reference, or the aux reference
     forceScale*: ForceScale ## a signature file's force scale (Vibrator window)
     vibRoles*: seq[string]
       ## the vibrator signature's roles chosen by hand, per file layout, when no project is

@@ -86,7 +86,7 @@ func peakValue(r: AnalysisResult; curve = 0): float64 =
 proc shownPilot(st: var AppState; rule: PilotRule): PilotPreview =
   ## Asks for the pilot of the record on show and waits for the answer.
   doAssert st.settle(st.panel(MainPanel).laidOut), "the record is not laid out"
-  st.apply Command(kind: ckPilotPreview, refPilot: rule)
+  st.apply Command(kind: ckPilotPreview, refRecord: rule)
   doAssert st.settle(not st.pilotPreview.waiting and
     (st.pilotPreview.samples.len > 0 or st.pilotPreview.problem.len > 0)),
     "the preview did not arrive"
@@ -122,7 +122,7 @@ proc main*() =
       doAssert e.isPilot and e.file.len == 0, "a rule has a file"
       doAssert not e.missing and not e.blocked and e.samples == 0
       doAssert pilotRuleOf(e) == rule, $pilotRuleOf(e)
-      doAssert sourceText(e) == "pilot: auxiliary trace 2", sourceText(e)
+      doAssert sourceText(e) == "trace of each record: auxiliary trace 2", sourceText(e)
       doAssert lengthText(e) == "400 ms (of each record)", lengthText(e)
       doAssert index.problems.len == 0, $index.problems
       doAssertRaises ValueError:
@@ -272,7 +272,7 @@ proc main*() =
         "180 deg phase")
 
     block a_correlation_uses_each_records_pilot:
-      st.apply Command(kind: ckPilotReference, refPilot: PilotRule(name: "record pilot",
+      st.apply Command(kind: ckPilotReference, refRecord: PilotRule(name: "record pilot",
         aux: true, trace: 1, startMs: 0, spanMs: 1000))
       doAssert st.settle(st.references.entries.len == 1), "the rule was not stored"
       let id = st.references.entries[0].id
@@ -406,11 +406,11 @@ proc main*() =
         plotTraces: @[base + 1, base + 5])
       let w = st.plots.high
       doAssert st.settle(st.plots[w].result.gen > 0 and not st.plots[w].waiting)
-      doAssert st.plots[w].result.problem == "These traces come from 2 records; a record's " &
-        "pilot needs traces of one record.", st.plots[w].result.problem
+      doAssert st.plots[w].result.problem == "These traces come from 2 records; a trace " &
+        "of each record needs traces of one record.", st.plots[w].result.problem
 
     block a_record_without_the_trace_says_so:
-      st.apply Command(kind: ckPilotReference, refPilot: PilotRule(name: "second aux",
+      st.apply Command(kind: ckPilotReference, refRecord: PilotRule(name: "second aux",
         aux: true, trace: 2, startMs: 0, spanMs: 100))
       doAssert st.settle(st.references.entries.len == 2)
       var second = ""
@@ -428,10 +428,10 @@ proc main*() =
     block the_tool_decodes_a_rule:
       var c = newCommand(ckPilotReference)
       var problems: seq[string] = @[]
-      decodeFields(%*{"refPilot": {"name": "agent rule", "aux": true, "trace": 3,
+      decodeFields(%*{"refRecord": {"name": "agent rule", "aux": true, "trace": 3,
         "startMs": 5, "spanMs": 40}}, c, problems)
       doAssert problems.len == 0, $problems
-      doAssert c.refPilot == PilotRule(name: "agent rule", aux: true, trace: 3, startMs: 5,
+      doAssert c.refRecord == PilotRule(name: "agent rule", aux: true, trace: 3, startMs: 5,
         spanMs: 40)
     block a_stored_trace_is_the_trace_as_set_on_it:
       # Store (and a pilot's fixed copy): the recorded samples, the trace's own reversal,
@@ -493,7 +493,7 @@ proc main*() =
       st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, edited: @[base], on: false)
 
     block a_correlation_with_phase_180_flips_sign:
-      st.apply Command(kind: ckPilotReference, refPilot: PilotRule(name: "turned pilot",
+      st.apply Command(kind: ckPilotReference, refRecord: PilotRule(name: "turned pilot",
         aux: true, trace: 1, startMs: 0, spanMs: 1000, phaseDeg: 180))
       doAssert st.settle(st.references.entries.anyIt(it.name == "turned pilot"))
       var turned = ""
@@ -538,7 +538,7 @@ proc main*() =
       let keptCurves = st.plots[frozen].result.plots.len
       # a rule whose read FAILS (a window from 900 ms of a 800 ms trace), closed over at once:
       # the late failure must not land in the window of the closed file
-      st.apply Command(kind: ckPilotReference, refPilot: PilotRule(name: "failing pilot",
+      st.apply Command(kind: ckPilotReference, refRecord: PilotRule(name: "failing pilot",
         aux: true, trace: 1, startMs: 700, spanMs: 100))
       doAssert st.settle(st.references.entries.anyIt(it.name == "failing pilot"))
       var failingId = ""
@@ -617,7 +617,7 @@ proc main*() =
       doAssert g.settle(g.sessions.len == 1 and g.panel(MainPanel).laidOut)
       let base = g.sessions[0].base
       g.readyArchive(fx.dir / "refs-chirp")
-      g.apply Command(kind: ckPilotReference, refPilot: PilotRule(name: "late pilot",
+      g.apply Command(kind: ckPilotReference, refRecord: PilotRule(name: "late pilot",
         aux: true, trace: 1, startMs: 20, spanMs: 400))
       doAssert g.settle(g.references.entries.len == 1), "the rule was not stored"
       g.apply Command(kind: ckSelectReference, refId: g.references.entries[0].id)

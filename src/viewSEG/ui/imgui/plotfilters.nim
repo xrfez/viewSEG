@@ -211,7 +211,7 @@ proc drawSettings(p: Panel; pr: Processing; hasAux: bool; reach: FilterReach;
     p.send(n, cmds)
   igEndDisabled()
   marks.mark("plot.filters aux")
-  tip(if hasAux: "Off: the auxiliary traces (time breaks, pilots) are shown as recorded"
+  tip(if hasAux: "Off: the auxiliary traces (time breaks, aux references) are shown as recorded"
       else: "This record has no auxiliary traces")
   let unreached = reachText(reach)
   if unreached.len > 0:

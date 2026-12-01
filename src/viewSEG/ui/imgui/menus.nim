@@ -510,7 +510,7 @@ proc drawNewPlot(input: MenuInput; res: var MenuResult) =
   if marked != nil: marked[].mark("menu.window.newplot")
   tip(if input.plotTraces > 0: "A window of the " & $input.plotTraces & " selected traces: " &
         "a spectrogram, their envelope and instantaneous phase, the phase spectrum, a " &
-        "cross-correlation against a pilot. It follows the Seismic window unless frozen"
+        "cross-correlation against the project's reference. It follows the Seismic window unless frozen"
       elif input.canPlot: "A window of the selected traces: it opens now and shows them " &
         "once you click a trace in the Seismic window"
       else: OpenFileFirst)

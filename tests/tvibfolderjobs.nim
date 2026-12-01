@@ -877,7 +877,7 @@ proc main*() =
       doAssert cfg.said.startsWith("Project's reference: stored sweep (a stored sweep)."), cfg.said
       doAssert against(cfg).hasWord("Measured against the project's reference stored sweep")
       # a trace of the record
-      st.apply Command(kind: ckPilotReference, refPilot: PilotRule(name: "record pilot",
+      st.apply Command(kind: ckPilotReference, refRecord: PilotRule(name: "record pilot",
         aux: false, trace: 1, startMs: 0, spanMs: 200))
       proc idOf(st: var AppState; name: string): string =
         discard st.drainInbox()

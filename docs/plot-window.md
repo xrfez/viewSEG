@@ -156,7 +156,7 @@
     the display, so a new plot window starts the way the last one was left;
   - **Seismic and Aux** (the user, asked whether auxiliary traces should wait for an
     Aux window: "filter toggle"), two toggles shown when the record holds auxiliary
-    traces (a time break, a pilot, an uphole): Seismic is on at first; with Aux on too,
+    traces (a time break, an aux reference, an uphole): Seismic is on at first; with Aux on too,
     the auxiliary traces are drawn in the same plot, in the file's order among the
     seismic ones (`TraceFilter`, `ckFilter`), at the same scales, and the window is
     titled "Seismic + Aux"; with Seismic off, "Aux" shows them alone. At least one stays
@@ -451,9 +451,9 @@ signals can start time across.
   fewer: on a large record at the wiggle limit (with your own file), the tiles then keep
   more of the samples, and panning along the traces costs about the same either way.
   `samples/land/shots.sgy` is 96 traces: open record 1, turn it, and the first breaks
-  near the source run down the page or across it. The pilot of
+  near the source run down the page or across it. The auxiliary trace of
   `samples/vib/vib_uncorrelated.sgd` (Aux alone, normalized per trace) turns the same way;
-  the window calls a SEG-D auxiliary trace "the first auxiliary trace", not "the pilot".
+  the window calls a SEG-D auxiliary trace "the first auxiliary trace".
 
 ## Wiggles
 
@@ -911,8 +911,8 @@ the focus, show the traces without the filters, under the same gain, and filtere
 both are disabled while there is no filter. **The Aux traces** go through the filters
 only when "Filter the Aux traces too" is ticked (processSEG passes an auxiliary trace by
 otherwise); the gain still leaves them as they are. A plot of auxiliary traces alone
-takes its level from them, so a pilot sweep shown alone is drawn. **Filters that reach no
-trace shown:** when every trace the plot shows is auxiliary (a pilot sweep file, or Aux
+takes its level from them, so an auxiliary trace shown alone is drawn. **Filters that reach no
+trace shown:** when every trace the plot shows is auxiliary (a vibrator record, or Aux
 alone) and the box is off, the filters set change nothing on screen, so the funnel is not
 lit but drawn in the warning colour, its tooltip says why, and the drop-down says it in
 the warning colour under the box ("They reach none of the traces shown: every one is
@@ -1063,7 +1063,7 @@ right of that line's first row. A change works it out again.
   words ("1 left out (killed, dead or unreadable; 1 with a sample that is not a number)"),
   as the FFT window does, not drawn as 0; so are such traces of a spectrogram and an f-k.
 - **Cross-correlation:** the reference is the one chosen in Analysis > References,
-  and only that. The bar says "Reference: <name>" and **References** opens that window.
+  and only that. The bar says "Project's reference: <name>" and **References** opens that window.
   Nothing else chooses a reference from here. With none chosen, the plot area says
   "No reference is chosen. Choose one in References." With the chosen one gone,
   or a sample interval that is not the traces', the plot area says which in one sentence
@@ -1176,10 +1176,11 @@ right of that line's first row. A change works it out again.
   - **This record's recorded reference (the aux reference on a seismic record).** Ref's
     list offers it when a trace of the window has the vibrator reference code (21): that
     trace as Ref, measured against by itself, not against the project's reference. In a cross-correlation and an envelope (its phase
-    against the reference) the button **Use this file's reference trace** takes the
+    against the reference) the button **Use this record's recorded reference** (**Use this record's aux reference** on a
+    seismic record) takes the
     record's code-21 trace, whole, as the reference instead of the project's, with
     nothing stored in the archive; the same button goes back. It is never chosen for you:
-    with no project reference a correlation says so and offers the button. The choice is
+    with no project's reference a correlation says so and offers the button. The choice is
     the window's, not an option remembered for new windows.
   - **Polarity.** GF as recorded, reversed, or **automatic** (reversed when its mean
     phase to the reference is past ±90°: wiring). M and B take one polarity, together
@@ -1901,7 +1902,7 @@ place are kept with the layout.
   trace of this record is killed and hidden."
 - **Drawing.** Wiggles only, with the positive and negative fill buttons; no density and no
   display-mode buttons. The gain is its own: None (0 dB, as in the Seismic window), Fixed
-  and Normalized, with the gain amount; it starts Normalized for each trace, as a pilot and
+  and Normalized, with the gain amount; it starts Normalized for each trace, as an aux reference and
   a monitor channel differ by orders of magnitude, and its trace overlap starts at 1 (a
   trace spacing of swing, as in the Seismic window). It starts with a red wiggle line and
   positive fill (the theme's negative-fill red) and a black negative fill, on white paper;
@@ -2075,7 +2076,7 @@ the curve shows. Several traces are averaged over power (the RMS amplitude acros
 The frequency axis runs from 0 Hz to Nyquist (500 / interval in ms). Left out, and
 counted in the window's line of words: killed traces, traces the file marks dead, traces
 that cannot be read or hold a sample that is not a number, and traces at another sample
-interval than the first. Auxiliary traces count as seismic ones do (a pilot's spectrum).
+interval than the first. Auxiliary traces count as seismic ones do (an aux reference's spectrum).
 
 **Raw and processed.** The raw curve is the trace with its own filter, without the
 plot's filters; the processed one is those samples through the plot's filters only
@@ -2151,7 +2152,7 @@ traces too" is ticked, as in the plot. With it off, an auxiliary trace is in the
 curve (with its own filter, when it has one) and left out of the processed one
 ("processed: notch 60 Hz, 23 of the 24 traces (the auxiliary trace is not filtered:
 Filters > Filter the Aux traces too is off)"; the legend names it "processed (23 of 24)":
-the two curves then differ by those traces too), and a pilot shown alone has no
+the two curves then differ by those traces too), and an aux reference shown alone has no
 processed curve at all ("not processed: the auxiliary trace is not filtered: ...");
 nor has a spectrum whose filters
 cannot run at its interval
