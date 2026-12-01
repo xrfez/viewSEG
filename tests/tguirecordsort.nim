@@ -1,0 +1,102 @@
+## The Records window's sort in the running frontend, headless.
+##
+## A click on the Aux header reaches the book (Aux upwards) and the rows follow.
+## When the file shown has no auxiliary traces the Aux column is gone: the table's
+## own spec that follows is not the user's click, so the book (and `layout.nif`)
+## keeps Aux upwards, and the sort comes back in force when a file with auxiliary
+## traces is shown again. A click on a header that is shown, with the book's column
+## missing, is the user's and replaces it.
+##
+## Seen to fail: with the chosen column's missing treated as nothing chosen (the
+## table's spec posted as a click), "a missing column changed the book to place";
+## with the header click not posting the window command, "a header click did not
+## reach the book".
+##
+## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
+
+import std/[math, monotimes, options, os, strutils]
+import viewSEG/core/[geometry, layouts, state]
+import viewSEG/ui/imgui/app
+import viewSEG/view/theme
+import utils/[fixtures, waiting]
+
+func squeezed(s: string): string =
+  for c in s:
+    if c notin {' ', '\n', '\r', '\t'}: result.add c
+
+func centre(r: Rect): Vec2 =
+  vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y + r.size.y / 2))
+
+proc main*() =
+  withFixtures fx:
+    let config = fx.dir / "config"
+    createDir(config)
+    let withAux = fx.spectrumAuxSegy()
+    let without = fx.patchySegy()
+    var stage = 0
+    var wait = 0
+    var since = getMonoTime()
+    var failed = ""
+    proc order(f: FrameInfo): RecordsOrder =
+      f.core.windows.records.order.get(RecordsOrder(column: rscPlace))
+    var at: Vec2
+    proc click(f: FrameInfo; mark: string) =
+      ## A click on `mark`, over frames `wait` 1 to 5.
+      if wait == 1:
+        at = f.markOf(mark).centre
+        f.moveMouse(at)
+      if wait == 3: f.pressMouse(at, true)
+      if wait == 5: f.pressMouse(at, false)
+    proc onFrame(f: FrameInfo) =
+      inc wait
+      if f.index == 0: f.keepInMainWindow
+      template next(n: int) =
+        stage = n
+        wait = 0
+      if overdue(f.index, 3000, since):
+        failed = "stopped at stage " & $stage
+        f.stop()
+        return
+      case stage
+      of 0:
+        if wait > 5 and f.markOf("records.header Aux").size.x > 0:
+          doAssert f.core.windows.records.order.isNone, "a sort was chosen before any click"
+          next 1
+      of 1: # a real header click reaches the book
+        f.click("records.header Aux")
+        if wait > 10:
+          if f.order != RecordsOrder(column: rscAux):
+            failed = "a header click did not reach the book: " & $f.order
+            f.stop()
+          else:
+            next 2
+      of 2: # a file without the column
+        if wait == 1: f.apply Command(kind: ckShowFile, panel: MainPanel, path: without)
+        if wait > 40:
+          if f.markOf("records.header Aux").size.x > 0:
+            failed = "the Aux column is still shown"
+            f.stop()
+          elif f.order != RecordsOrder(column: rscAux):
+            failed = "a missing column changed the book to " & $f.order.column
+            f.stop()
+          else:
+            f.flush()
+            next 3
+      of 3: # and back
+        if wait == 1: f.apply Command(kind: ckShowFile, panel: MainPanel, path: withAux)
+        if wait > 40:
+          if f.order != RecordsOrder(column: rscAux):
+            failed = "the sort did not come back: " & $f.order
+          f.stop()
+      else: f.stop()
+    let code = run(RunOptions(persist: true, configDir: some(config),
+      openPaths: @[withAux], windowSize: (1600, 1000), indexCacheDir: some(fx.dir / "cache"),
+      theme: forceDark, userThemeDir: some(fx.dir / "no-user-themes"), onFrame: onFrame))
+    doAssert code == 0, "run() exit code " & $code
+    doAssert failed.len == 0, failed
+    let text = squeezed(readFile(config / LayoutFileName))
+    doAssert "(records(orderaux))" in text, text
+    echo "tguirecordsort: a click reaches the book; a missing column leaves it"
+
+when isMainModule:
+  main()

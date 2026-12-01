@@ -41,6 +41,7 @@ type
     descending: bool
     sortSynced: bool                  ## the book's sort was pushed into the table (once)
     sortChosen: bool                  ## the book had a sort last frame
+    sortHidden: bool                  ## the book's column is not shown, and that was seen
     sorted: (SessionId, int, string, RecordSort, bool)
       ## what `order` was made for: the file, its records, the relation file
       ## they were checked against, the sort
@@ -132,6 +133,7 @@ proc syncSort(ui: var RecordListUi; st: AppState; shown: array[RecordSort, bool]
       if down: ImGui_SortDirection_Descending else: ImGui_SortDirection_Ascending, false)
   (ui.sortBy, ui.descending) = asked
   if chosen:
+    ui.sortHidden = false
     ui.sortChosen = true
     let want = (recordSort(book.get.column), book.get.descending)
     if dirty and not first and asked != want:
@@ -139,8 +141,18 @@ proc syncSort(ui: var RecordListUi; st: AppState; shown: array[RecordSort, bool]
     elif asked != want:
       push(want[0], want[1])
       (ui.sortBy, ui.descending) = want
+  elif book.isSome:
+    # the chosen column is not shown (the file has no such values, or it is hidden):
+    # the table's spec that follows is not the user's click and the book keeps the
+    # choice, which is pushed again when the column is shown; a later click is
+    ui.sortChosen = true
+    if not ui.sortHidden:
+      ui.sortHidden = true
+    elif dirty and not first:
+      commands.add post(asked[0], asked[1])
   else:
-    if ui.sortChosen and book.isNone:
+    ui.sortHidden = false
+    if ui.sortChosen:
       # the book went back to nothing chosen: the table's default
       ui.sortChosen = false
       push(rsPlace, false)

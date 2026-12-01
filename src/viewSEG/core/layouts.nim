@@ -42,7 +42,8 @@ type
     name*: string  ## what the user called it; "" for none
     imgui*: string ## the toolkit's own layout text
     windows*: WindowBook
-      ## the Files window's sort order, filter, controller and vibrator; the default when
+      ## the Files window's sort order, filter, controller and vibrator, and the Records
+      ## window's sort order; the default when
       ## the file has none
 
   SavedLayout* = object
