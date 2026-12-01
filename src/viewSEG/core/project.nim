@@ -9,7 +9,8 @@
 ## <project>/
 ##   project.nif          the project document (`core/projectnif`)
 ##   layout.nif           the windows' arrangement and the Files window's sort, filter,
-##                        controller and vibrator, and the Records window's sort
+##                        controller and vibrator, and the Records and Trace rules
+##                        windows' sorts
 ##   files/               what is remembered about each data file (`core/filememory`)
 ##   survey/files/        copies of the survey files imported
 ##   survey/survey.bin    the survey as imported (`core/surveystore`)
