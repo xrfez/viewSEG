@@ -439,11 +439,23 @@ proc qcSend(ui: var ProjectUi; res: var ProjectOutput; cmd: Command) =
 func originWords(own: bool): string =
   if own: "this project's" else: "the program's"
 
+proc usePrograms(ui: var ProjectUi; res: var ProjectOutput; marks: var Marks;
+    part: string; readOnly: bool; cmd: Command) =
+  ## The button that gives one QC group back to the program. The caller draws it
+  ## only when that group is the project's. Disabled when the project is read-only.
+  igSameLine(0, -1)
+  let mark = "project.qc.useprogram." & part
+  if button("Use the program's##" & part, mark,
+      "Give this group back to the program. The project no longer keeps it, and a " &
+      "later change of the program's value is followed.", not readOnly, marks):
+    ui.qcSend(res, cmd)
+  if readOnly: marks.mark(mark & ".disabled")
+
 proc drawQcLimits(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     res: var ProjectOutput) =
   ## The QC limits in effect (the project's own, else the program's), each group with whose
   ## it is. Every change is a `ckQcLimits` command; a read-only project shows them dimmed.
-  ## A part cannot be given back to the program by the command, so no button offers it.
+  ## A group this project keeps has "Use the program's", which gives that group back.
   let open = igCollapsingHeader_TreeNodeFlags("QC limits##qclimits", 0)
   marks.mark("project.qclimits")
   if not open: return
@@ -462,6 +474,9 @@ proc drawQcLimits(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
   let a = st.amplitudeInEffect
   igTextUnformatted(("Amplitude: " & originWords(own.hasAmplitude)).cstring, nil)
   marks.mark("project.qc.amplitude " & (if own.hasAmplitude: "project" else: "program"))
+  if own.hasAmplitude:
+    ui.usePrograms(res, marks, "amplitude", readOnly,
+      Command(kind: ckQcLimits, qcClearAmplitude: true))
   var next = a
   var done = false
   if ui.qcNumber(1, "Clip run, samples", "project.qc.clipRun", "%.0f",
@@ -499,6 +514,9 @@ proc drawQcLimits(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
 
   igTextUnformatted(("Noisy-trace area: " & originWords(own.hasNoise)).cstring, nil)
   marks.mark("project.qc.noise " & (if own.hasNoise: "project" else: "program"))
+  if own.hasNoise:
+    ui.usePrograms(res, marks, "noise", readOnly,
+      Command(kind: ckQcLimits, qcClearNoise: true))
   let n = st.noiseInEffect
   var nn = n
   done = false
@@ -552,6 +570,9 @@ proc drawQcLimits(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
   igTextUnformatted(("Header position tolerance: " &
     originWords(own.hasPositionTolerance)).cstring, nil)
   marks.mark("project.qc.tolerance " & (if own.hasPositionTolerance: "project" else: "program"))
+  if own.hasPositionTolerance:
+    ui.usePrograms(res, marks, "tolerance", readOnly,
+      Command(kind: ckQcLimits, qcClearTolerance: true))
   if ui.qcNumber(30, "Tolerance", "project.qc.toleranceValue", "%.6g",
       "How far a trace's own header position may be from its station's position in force " &
       "before it is marked, in the survey's unit: " & ToleranceWords & ". 0 is the built-in " &

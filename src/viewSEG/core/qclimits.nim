@@ -3,8 +3,10 @@
 ## A part not set is absent: a reader uses today's value (the library's amplitude
 ## limits, the settings' noise, the settings' position tolerance), not a copy
 ## taken when the project was made. A set part is used as stored, including when
-## it equals today's value. The amplitude window (`startMs`, `endMs`) is not
-## stored: a stored copy keeps the library's.
+## it equals today's value. Giving a group back removes its fields, as if never
+## set: readers use today's value again, and a later change of today's value is
+## followed. The amplitude window (`startMs`, `endMs`) is not stored: a stored
+## copy keeps the library's.
 
 import std/math
 import processSEG/qc/amplitude

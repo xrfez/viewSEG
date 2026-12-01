@@ -512,8 +512,11 @@ project uses its own (**Project > Project...**, **QC limits** changes it; Settin
 sets the program's value). A value outside its range is refused, and the section says why
 under the boxes; nothing is stored. A group the project does not keep uses the program's
 value, as it is now. A project opened read-only shows the section dimmed and says so.
-A project value cannot yet be given back to the program from the window: type the program's
-value.
+**Use the program's**, beside a group this project keeps, gives that group back: its fields
+leave the project, as if they had never been set, and every count and report made from now
+on uses the program's value, including a later change of it. A group that is already the
+program's shows no such button. In a read-only project the button is there for a group the
+project keeps, dimmed, and does nothing.
 
 Changing a limit does not redo reports already run: counts and reports made earlier keep the
 limits they were made with.

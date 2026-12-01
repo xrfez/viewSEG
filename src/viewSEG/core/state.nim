@@ -389,7 +389,9 @@ type
       ## keep these settings as the project's vibrator QC profile
     ckQcLimits = "qc limits"
       ## keep these amplitude limits, this noise exclusion, or this header-position
-      ## tolerance in the project. A part not named is left as stored
+      ## tolerance in the project, or give a named group back to the program. A part
+      ## not named is left as stored. Giving a group back drops its fields, as if
+      ## never set
     ckVibWeights = "vibrator weights"
       ## keep these as the project's vibrator QC job weights
     ckStationMove = "station move"
@@ -887,6 +889,12 @@ type
       qcPositionTolerance*: float64
         ## ckQcLimits: the position tolerance to keep as the project's, in the length unit
         ## of the coordinates, when `qcSetTolerance`; 0 returns to the built-in default
+      qcClearAmplitude*: bool
+        ## ckQcLimits: give the project's amplitude limits back to the program
+      qcClearNoise*: bool
+        ## ckQcLimits: give the project's noisy-trace area back to the program
+      qcClearTolerance*: bool
+        ## ckQcLimits: give the project's header position tolerance back to the program
     of ckImportShotLog, ckRemoveShotLog, ckRemapShotLog, ckEditShotCell,
         ckUndoShotEdit, ckRedoShotEdit:
       logPath*: string ## ckImportShotLog: the file to read
@@ -11005,9 +11013,12 @@ proc storeVibWeights(state: var AppState; origin: CommandOrigin; w: VibJobWeight
     state.vibWeightsOverlay.on = false
 
 proc storeQcLimits(state: var AppState; cmd: Command) =
-  ## Keeps the parts `cmd` names in the project. A part not named stays. No
-  ## project, an agent below keep, a read-only project, or a value out of range
-  ## stores nothing: the last refuses the whole command.
+  ## Keeps the parts `cmd` names in the project, or gives a named group back to
+  ## the program. A part not named stays. No project, an agent below keep, a
+  ## read-only project, or a value out of range stores nothing: the last refuses
+  ## the whole command. A group both stored and given back refuses the command.
+  ## Giving back a group that is not set changes nothing and says nothing.
+  ## Unknown children of a cleared group stay, and are written back inside it.
   if not state.inProject:
     state.log.add(sevWarning, "QC limits",
       "No project is open: the QC limits were not stored.")
@@ -11016,6 +11027,11 @@ proc storeQcLimits(state: var AppState; cmd: Command) =
   if state.project.readOnly:
     state.log.add(sevWarning, "QC limits",
       "The project is read-only: the QC limits were not stored.")
+    return
+  if (cmd.qcSetAmplitude and cmd.qcClearAmplitude) or
+      (cmd.qcSetNoise and cmd.qcClearNoise) or
+      (cmd.qcSetTolerance and cmd.qcClearTolerance):
+    state.ignore(cmd, "a group cannot be stored and given back in the same command")
     return
   let why = limitsProblem(cmd.qcSetAmplitude, cmd.qcSetNoise, cmd.qcSetTolerance,
     cmd.qcAmplitude, cmd.qcNoise, cmd.qcPositionTolerance)
@@ -11034,6 +11050,17 @@ proc storeQcLimits(state: var AppState; cmd: Command) =
   if cmd.qcSetTolerance:
     next.hasPositionTolerance = true
     next.positionTolerance = cmd.qcPositionTolerance
+  if cmd.qcClearAmplitude and next.hasAmplitude:
+    next.hasAmplitude = false
+    next.amplitude = AmplitudeParams()
+    next.amplitudeSet = {}
+  if cmd.qcClearNoise and next.hasNoise:
+    next.hasNoise = false
+    next.noise = NoiseSettings()
+    next.noiseSet = {}
+  if cmd.qcClearTolerance and next.hasPositionTolerance:
+    next.hasPositionTolerance = false
+    next.positionTolerance = 0
   if next != state.project.doc.qcLimits:
     state.project.doc.qcLimits = next
     state.projectChanged()

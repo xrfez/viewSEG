@@ -18,7 +18,11 @@
 ## The job's QC limits (`qcLimits`): a stored spike factor changes a quality finding; noise
 ## and position tolerance override today's settings without writing them; a document without
 ## the node is unchanged by open and close; a read-only project refuses a store; a bad spike
-## factor is refused; a stored value survives close and reopen.
+## factor is refused; a stored value survives close and reopen. Giving a group back
+## (`qcClearAmplitude`, `qcClearNoise`, `qcClearTolerance`) drops its fields: the file matches
+## the one from before the set, readers use the program's value and follow a later change of
+## it, a read-only project and an agent below keep are refused as a store is, and clearing a
+## group that is not set writes nothing and says nothing.
 ##
 ## Seen to fail: with `exceeded` ignoring the nodes, "the nodes"; with a string not counted by
 ## the writer, "the counts"; with `breaksDocument` always false, "the click refuses"; with
@@ -27,7 +31,8 @@
 ## is refused" and "a rule past the cap is refused". With a refused `(positionTolerance -1)`
 ## still counted as stored, "refused positionTolerance is absent" (the reader used 0, and the
 ## save wrote the number). With an unknown child of amplitude kept on the limits' own later
-## list, "unknown child stays inside amplitude".
+## list, "unknown child stays inside amplitude". With a clear that does not drop the group,
+## "amplitude clear is not the file before the set".
 
 import std/[monotimes, options, os, sequtils, strutils, tables, times]
 import parseSEG
@@ -698,6 +703,129 @@ proc main*() =
       locked.flushFiles()
       doAssert readFile(plain / ProjectFileName) == frozen
       fault(plain / LockName, fkNone)
+      locked.shutdown()
+
+  block clearLimits:
+    ## Set then clear: the file is the one from before the set. A group not set is left
+    ## alone, with no log and no write.
+    template settle(st: var AppState; cond: untyped): bool =
+      waitUntil((discard st.drainInbox(); st.persist(); cond) and
+        (discard st.drainInbox(); st.persist(); cond))
+    proc said(st: AppState; part: string): bool =
+      for e in st.log:
+        if part in e.text: return true
+    proc start(config: string): AppState =
+      result = initAppState()
+      result.rememberFilesIn(config)
+    withFixtures fx:
+      let config = fx.dir / "config-clear"
+      let job = fx.dir / "Clear"
+      let nif = job / ProjectFileName
+      var st = start(config)
+      st.apply Command(kind: ckQcLimits, qcClearAmplitude: true)
+      doAssert said(st, "No project is open: the QC limits were not stored.")
+      st.apply Command(kind: ckNewProject, projectPath: job)
+      doAssert st.settle(st.inProject and st.projectOpening.len == 0 and not st.project.readOnly)
+      var globals = st.settings
+      globals.noise.edgeMs = 40
+      globals.noise.radius = 12
+      globals.map.positionTolerance = 2
+      st.apply Command(kind: ckSettings, settings: globals)
+      st.flushFiles()
+      let bare = readFile(nif)
+      var amp = AmplitudeParams()
+      amp.spikeFactor = 25
+      var noise = NoiseSettings()
+      noise.choice = ncTime
+      noise.edgeMs = 250
+      proc back(prior, name: string; clearCmd: Command) =
+        st.apply clearCmd
+        st.flushFiles()
+        doAssert readFile(nif) == prior, name & " clear is not the file before the set"
+      st.apply Command(kind: ckQcLimits, qcSetAmplitude: true, qcAmplitude: amp)
+      st.flushFiles()
+      doAssert "(spikeFactor" in readFile(nif)
+      back(bare, "amplitude", Command(kind: ckQcLimits, qcClearAmplitude: true))
+      doAssert not st.project.doc.qcLimits.hasAmplitude
+      doAssert st.amplitudeInEffect.spikeFactor == AmplitudeParams().spikeFactor
+      st.apply Command(kind: ckQcLimits, qcSetNoise: true, qcNoise: noise)
+      st.flushFiles()
+      doAssert "(timeMs" in readFile(nif)
+      back(bare, "noise", Command(kind: ckQcLimits, qcClearNoise: true))
+      doAssert not st.project.doc.qcLimits.hasNoise
+      doAssert st.noiseInEffect.edgeMs == 40
+      st.apply Command(kind: ckQcLimits, qcSetTolerance: true, qcPositionTolerance: 12.5)
+      st.flushFiles()
+      doAssert "(positionTolerance" in readFile(nif)
+      back(bare, "tolerance", Command(kind: ckQcLimits, qcClearTolerance: true))
+      doAssert not st.project.doc.qcLimits.hasPositionTolerance
+      doAssert st.positionToleranceSetting == 2
+      st.apply Command(kind: ckQcLimits, qcSetAmplitude: true, qcAmplitude: amp,
+        qcSetNoise: true, qcNoise: noise, qcSetTolerance: true, qcPositionTolerance: 12.5)
+      st.flushFiles()
+      doAssert readFile(nif) != bare
+      st.apply Command(kind: ckQcLimits, qcClearAmplitude: true)
+      st.flushFiles()
+      doAssert not st.project.doc.qcLimits.hasAmplitude
+      doAssert st.project.doc.qcLimits.hasNoise and st.project.doc.qcLimits.hasPositionTolerance
+      doAssert "(spikeFactor" notin readFile(nif)
+      doAssert "(timeMs" in readFile(nif) and "(positionTolerance" in readFile(nif)
+      st.apply Command(kind: ckQcLimits, qcClearNoise: true, qcClearTolerance: true)
+      st.flushFiles()
+      doAssert readFile(nif) == bare, "clearing the three groups together is not the file before"
+      globals.noise.edgeMs = 80
+      globals.map.positionTolerance = 7.5
+      st.apply Command(kind: ckSettings, settings: globals)
+      doAssert st.noiseInEffect.edgeMs == 80
+      doAssert st.positionToleranceSetting == 7.5
+      doAssert st.amplitudeInEffect == AmplitudeParams()
+      let quiet = st.log.len
+      let rev = st.project.revision
+      let whenWritten = getLastModificationTime(nif)
+      st.apply Command(kind: ckQcLimits, qcClearAmplitude: true, qcClearNoise: true,
+        qcClearTolerance: true)
+      st.flushFiles()
+      doAssert st.log.len == quiet, "clearing an unset group said something"
+      doAssert st.project.revision == rev, "clearing an unset group marked the project changed"
+      doAssert readFile(nif) == bare
+      doAssert getLastModificationTime(nif) == whenWritten, "clearing an unset group wrote"
+      st.apply Command(kind: ckQcLimits, qcSetAmplitude: true, qcAmplitude: amp,
+        qcSetNoise: true, qcNoise: noise, qcSetTolerance: true, qcPositionTolerance: 12.5)
+      st.agentLevel = alChange
+      let n0 = st.log.len
+      st.apply Command(kind: ckQcLimits, origin: coAgent, qcSetTolerance: true,
+        qcPositionTolerance: 1)
+      st.apply Command(kind: ckQcLimits, origin: coAgent, qcClearAmplitude: true,
+        qcClearNoise: true, qcClearTolerance: true)
+      doAssert st.log.len == n0 + 2
+      doAssert st.log[n0].text == st.log[n0 + 1].text, "a clear below keep is not refused as a set"
+      doAssert "It needs keep" in st.log[n0].text
+      doAssert st.project.doc.qcLimits.hasAmplitude and st.project.doc.qcLimits.hasNoise and
+        st.project.doc.qcLimits.hasPositionTolerance
+      st.agentLevel = alKeep
+      st.apply Command(kind: ckQcLimits, qcSetAmplitude: true, qcClearAmplitude: true)
+      doAssert said(st, "a group cannot be stored and given back in the same command")
+      doAssert st.project.doc.qcLimits.amplitude.spikeFactor == 25
+      st.flushFiles()
+      let stored = readFile(nif)
+      st.apply Command(kind: ckCloseProject)
+      doAssert st.settle(not st.inProject and st.jobs.active.len == 0)
+      st.shutdown()
+      install()
+      fault(job / LockName, fkFail, {foOpen})
+      var locked = start(config)
+      locked.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert locked.settle(locked.inProject and locked.project.readOnly)
+      locked.apply Command(kind: ckQcLimits, qcClearAmplitude: true, qcClearNoise: true,
+        qcClearTolerance: true)
+      doAssert said(locked, "The project is read-only: the QC limits were not stored.")
+      doAssert locked.project.doc.qcLimits.hasAmplitude and
+        locked.project.doc.qcLimits.amplitude.spikeFactor == 25
+      doAssert locked.project.doc.qcLimits.hasNoise and
+        locked.project.doc.qcLimits.hasPositionTolerance
+      locked.flushFiles()
+      doAssert readFile(nif) == stored
+      fault(job / LockName, fkNone)
       locked.shutdown()
 
   block hostileLimits:

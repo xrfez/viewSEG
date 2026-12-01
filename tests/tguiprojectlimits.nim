@@ -10,13 +10,17 @@
 ##   stored 25 stays;
 ## - Settings (Tools > Settings...) shows the line "The open project uses its own noise area"
 ##   only once the project stores its noise area;
-## - a read-only project shows the section, says why, and its boxes take no typing.
+## - a read-only project shows the section, says why, and its boxes take no typing;
+## - "Use the program's" is beside a group this project keeps, absent for the program's, and a
+##   click returns that group's label to "the program's". In a read-only project the button is
+##   disabled and a click changes nothing.
 ##
 ## Screenshots go to the folder named by VIEWSEG_SCREENSHOTS when it is set.
 ##
 ## Seen to fail: with the section not drawn, "the section is there, collapsed" did not happen;
 ## with the boxes not disabled in a read-only project, "the box took the keyboard in a
-## read-only project" failed.
+## read-only project" failed. With no button beside a project's group, "the button is only
+## beside a project's group" did not happen.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -86,6 +90,9 @@ proc main*() =
     owner.rememberFilesIn(fx.dir / "owner-config")
     owner.apply Command(kind: ckNewProject, projectPath: held)
     doAssert waitUntil((discard owner.drainInbox(); owner.inProject))
+    var heldAmp = AmplitudeParams()
+    heldAmp.spikeFactor = 9
+    owner.apply Command(kind: ckQcLimits, qcSetAmplitude: true, qcAmplitude: heldAmp)
     owner.flushFiles()
 
     var steps: seq[Step]
@@ -184,6 +191,15 @@ proc main*() =
     step("25 is still there", noop, proc (f: FrameInfo): bool =
       doAssert f.core.project.doc.qcLimits.amplitude.spikeFactor == 25.0
       f.markOf("project.qc.amplitude project").size.x > 0)
+    step("the button is only beside a project's group", noop, proc (f: FrameInfo): bool =
+      doAssert f.markOf("project.qc.useprogram.noise").size.x == 0, "a program's group"
+      doAssert f.markOf("project.qc.useprogram.tolerance").size.x == 0, "a program's group"
+      f.markOf("project.qc.useprogram.amplitude").size.x > 0 or
+        f.reach("project", "project.qc.useprogram.amplitude"))
+    clickIn("project", "project.qc.useprogram.amplitude", proc (f: FrameInfo): bool =
+      not f.core.project.doc.qcLimits.hasAmplitude and
+        f.markOf("project.qc.amplitude program").size.x > 0 and
+        f.markOf("project.qc.useprogram.amplitude").size.x == 0)
 
     # Settings: the line is there once the project stores its own noise area.
     step("Tools", proc (f: FrameInfo) = f.click(f.markOf("menu.Tools").centre),
@@ -219,6 +235,17 @@ proc main*() =
       w.size.x == 0)
     clickIn("project", "project.qclimits", proc (f: FrameInfo): bool =
       f.markOf("project.qc.readonly").size.x > 0)
+    step("the button is disabled", noop, proc (f: FrameInfo): bool =
+      doAssert f.markOf("project.qc.amplitude project").size.x > 0
+      doAssert f.markOf("project.qc.useprogram.noise").size.x == 0
+      f.markOf("project.qc.useprogram.amplitude.disabled").size.x > 0 or
+        f.reach("project", "project.qc.useprogram.amplitude"))
+    step("a click on the disabled button changes nothing", noop, proc (f: FrameInfo): bool =
+      if f.reach("project", "project.qc.useprogram.amplitude") and wait mod 6 == 3:
+        f.click(f.markOf("project.qc.useprogram.amplitude").centre)
+      doAssert f.core.project.doc.qcLimits.hasAmplitude
+      doAssert f.core.project.doc.qcLimits.amplitude.spikeFactor == 9
+      wait > 20)
     step("the box takes no typing", noop, proc (f: FrameInfo): bool =
       if f.reach("project", "project.qc.spikeFactor") and wait mod 6 == 3:
         f.click(f.markOf("project.qc.spikeFactor").centre)
@@ -228,7 +255,9 @@ proc main*() =
     proc sendAnyway(f: FrameInfo) =
       f.apply Command(kind: ckQcLimits, qcSetTolerance: true, qcPositionTolerance: 5)
     step("a value sent anyway is not stored", sendAnyway, proc (f: FrameInfo): bool =
-      doAssert not f.core.project.doc.qcLimits.stored
+      doAssert f.core.project.doc.qcLimits.hasAmplitude
+      doAssert f.core.project.doc.qcLimits.amplitude.spikeFactor == 9
+      doAssert not f.core.project.doc.qcLimits.hasPositionTolerance
       wait > 6)
 
     let opts = RunOptions(windowSize: (1400, 900), theme: forceDark, persist: true,
