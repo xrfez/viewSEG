@@ -7,7 +7,7 @@
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
-import std/[math, monotimes, options, os]
+import std/[math, monotimes, options, os, strutils]
 import viewSEG/core/[geometry, state, windowbook]
 import viewSEG/ui/imgui/app
 import utils/[fixtures, waiting]
@@ -48,6 +48,9 @@ proc main*() =
     for d in [field, fx.dir / "config", fx.dir / "logs", fx.dir / "cache"]:
       createDir(d)
     copyFile(fx.surveySegy(), field / "shots.sgy")
+    # a file whose name holds the longest filter the book keeps, FilterBytes characters
+    let stem = repeat('q', FilterBytes)
+    copyFile(fx.surveySegy(), field / (stem & ".sgy"))
     let hook = proc (kind: DialogKind; location: string): seq[string] = @[]
     var steps: seq[Step]
     proc step(name: string; act: proc (f: FrameInfo): bool; done: proc (f: FrameInfo): bool) =
@@ -96,6 +99,20 @@ proc main*() =
       doAssert not f.core.windows.output.mirror and f.core.windows.output.format == okSegd
       true
     step("the Processing tick stays out of the book", processing, processingOn)
+
+    # the book's filter is FilterBytes long: the window must use all of it, so the
+    # file named with the same characters (and only it) stays listed
+    proc longFilter(f: FrameInfo): bool =
+      f.apply Command(kind: ckWindows, window: widOutput,
+        windowPatch: WindowPatch(output: OutputPatch(filter: some(stem))))
+      true
+    proc longShown(f: FrameInfo): bool =
+      let name = "output.file " & stem & ".sgy "
+      f.core.windows.output.filter == stem and
+        (f.markOf(name & "on").size.x > 0 or f.markOf(name & "off").size.x > 0) and
+        f.markOf("output.file shots.sgy on").size.x == 0 and
+        f.markOf("output.file shots.sgy off").size.x == 0
+    step("a filter of FilterBytes bytes is used whole", longFilter, longShown)
 
     var at = 0
     var started = false

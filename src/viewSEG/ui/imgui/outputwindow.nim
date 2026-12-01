@@ -70,7 +70,7 @@ type
     segyRevision, segdRevision: OutputRevision ## each format's remembered choice
     revisionKnown: bool                        ## the two were taken from the settings
     processingOn: bool ## off at the start of a session: the plot's filters are never written unasked
-    filterBuf: array[128, char]
+    filterBuf: array[FilterBytes + 1, char]    ## the input's text and its ending NUL
     filterBook: string                         ## the book's filter text as last put into `filterBuf`
     ticks: Table[string, bool]
     listed: seq[ListedFile]
@@ -573,8 +573,9 @@ proc takeBook(ui: var OutputUi; st: AppState) =
     ui.filterBook = ui.book.filter
     if ui.filterOf != ui.book.filter:
       zeroMem(addr ui.filterBuf[0], ui.filterBuf.len)
-      if ui.book.filter.len > 0:
-        copyMem(addr ui.filterBuf[0], addr ui.book.filter[0], ui.book.filter.len)
+      # the buffer was zeroed: the NUL after the text is already there
+      let n = min(ui.book.filter.len, FilterBytes)
+      if n > 0: copyMem(addr ui.filterBuf[0], addr ui.book.filter[0], n)
 
 proc consider(ui: var OutputUi; st: AppState) =
   ui.takeBook(st)
