@@ -1526,7 +1526,7 @@ proc drawBody(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; t: Theme;
   let name = w.markName
   marks.markWindow(name)
   if w.view == avVibrator and w.result.problem.len == 0 and
-      w.result.qc.rows.len > 0:
+      (w.result.qc.rows.len > 0 or w.result.qc.plan.delayFails):
     drawIdentity(w, name, t, marks)
     drawVerdict(name, w.result.qc, t, marks)
     let how = (if w.result.against.len > 0: w.result.against & ". " else: "") &
@@ -1650,7 +1650,8 @@ proc drawBody(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; t: Theme;
   igPopStyleColor(1)
   marks.mark(name & ".summary")
   # a vibrator signature's table, with its limits on; a correlation's, of several traces
-  if w.view == avVibrator and r.problem.len == 0 and r.qc.rows.len > 0:
+  if w.view == avVibrator and r.problem.len == 0 and
+      (r.qc.rows.len > 0 or r.qc.plan.delayFails):
     drawQcTable(name, r.qc, r.judged, t, marks)
     drawController(name, r, t, marks)
   let tabled = if w.view == avCorrelation: r.table.len > 2

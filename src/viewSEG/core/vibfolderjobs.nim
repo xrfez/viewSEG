@@ -348,7 +348,7 @@ func forceWhyNot(facts: SignatureFacts; ask: VibQcAsk; params: AnalysisParams;
   var notJudged = false
   for m in measures:
     if m.limit in {qlAvgForce, qlPeakForce} and m.status == qsNotJudged and
-        not m.bound.isNaN and m.why != NotLinedUp:
+        not m.bound.isNaN:
       notJudged = true
   if not notJudged: return
   result = "the force limits are not judged: "
@@ -492,8 +492,10 @@ proc judgeFile(ctx: ItemContext; item: FolderListed; pairPath: string; pairInfo:
       fromMs: held.startMs, toMs: held.toMs, planDtMs: held.dtMs, planWhere: held.where,
       pilotWhere: path.extractFilename & ", " &
         (if recorded >= 0 and recorded < names.len: names[recorded] else: "the recorded pilot")))
+  let missed = answer.problem.len == 0 and answer.qc.plan.delayFails and
+    answer.qc.plan.shiftMs.isNaN
   if answer.problem.len == 0:
-    if held.samples.len > 0:
+    if held.samples.len > 0 and not missed:
       let label = if held.name.len > 0: held.name else: "reference"
       answer.against = "Measured against the project reference " & label
     elif at[vsReference] >= 0 and at[vsReference] < names.len:
@@ -506,7 +508,7 @@ proc judgeFile(ctx: ItemContext; item: FolderListed; pairPath: string; pairInfo:
   var warnings: seq[string] = @[]
   for w in facts.warnings: addLine(warnings, w)
   for w in fitLines(facts): addLine(warnings, w)
-  addLine(warnings, aligned)
+  if not missed: addLine(warnings, aligned)
   addLines(warnings, answer.warning)
   addLine(warnings, answer.band.warning)
   addLine(warnings, answer.hundredProblem)

@@ -122,8 +122,52 @@ proc main*() =
     doAssert planJson["compared"].getBool, $planJson
     doAssert planJson["delayFails"].getBool, $planJson
     doAssert planJson["delay"].getStr == "no clear match", $planJson["delay"]
+    let sentence = "the recorded reference does not match the project's reference within " &
+      "2 s: the sweep did not start at the planned time, or it is not the planned sweep"
+    doAssert plots[^1]["verdictLine"].getStr == "✗ FAIL: " & sentence,
+      plots[^1]["verdictLine"].getStr
+    doAssert planJson["sweep"].getStr == sentence, planJson["sweep"].getStr
+    doAssert planJson["limits"].len == 0, $planJson["limits"]
+    doAssert plots[^1]["qcLimits"].len == 0, $plots[^1]["qcLimits"]
+    doAssert not plots[^1].hasKey("windowStats"), $plots[^1].hasKey("windowStats")
     doAssert "1995" notin plots[^1]["verdictLine"].getStr
     doAssert "aligned" notin plots[^1]["verdictLine"].getStr
+    doAssert "the last" notin plots[^1]["verdictLine"].getStr
+    for plot in plots[^1]["plots"]:
+      for c in plot["curves"]:
+        let name = c["name"].getStr
+        doAssert "stored reference" notin name and "against the stored reference" notin name,
+          name
+    proc openLate(s: SynthSweep; name: string): JsonNode =
+      let path = dir / name
+      writeVibSegy(path, four(s), 1.0)
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+      var at = -1
+      doAssert st.settle((at = -1; (for i, ses in st.sessions:
+        (if ses.path == path: at = i)); at >= 0)), path
+      var base = 0
+      for ses in st.sessions:
+        if ses.path == path: base = ses.base
+      st.apply Command(kind: ckOpenPlot, plotView: avVibrator, plotTraces: @[base])
+      let w = st.plots.high
+      doAssert st.settle(st.plots[w].result.gen > 0 and not st.plots[w].waiting)
+      st.stateReport(fe, """{"parts":["plots"]}""").body["plots"][^1]
+    for (s, name) in [
+        (SynthSweep(f0: 8, f1: 80, seconds: 10, tailS: 0.001, amp: 1000, delayMs: 2050),
+          "late2050.sgy"),
+        (SynthSweep(f0: 8, f1: 80, seconds: 10, tailS: 0.001, amp: 1000, delayMs: 3000),
+          "late3000.sgy"),
+        (SynthSweep(f0: 8, f1: 80, seconds: 12, tailS: 0.001, amp: 1000), "twelve.sgy")]:
+      let win = openLate(s, name)
+      doAssert win["verdictLine"].getStr == "✗ FAIL: " & sentence, name & " " &
+        win["verdictLine"].getStr
+      doAssert win["plan"]["delay"].getStr == "no clear match", name
+      doAssert win["qcLimits"].len == 0, name
+      doAssert not win.hasKey("windowStats"), name
+    let zero = openLate(SynthSweep(f0: 8, f1: 80, seconds: 10, tailS: 0.001, amp: 1000),
+      "zero.sgy")
+    doAssert zero["verdict"].getStr == "pass", zero["verdictLine"].getStr
+    doAssert zero["plan"]["delay"].kind == JFloat, $zero["plan"]["delay"]
     let inside = SynthSweep(f0: 8, f1: 80, seconds: 10, tailS: 0.001, amp: 1000,
       delayMs: 1990)
     let insidePath = dir / "inside.sgy"

@@ -539,11 +539,20 @@ proc overlapDiff(plan, pilot: openArray[float32]; dt: float64):
   result.reversed = pic.table.polarity == "reversed" and pic.table.peak <= -0.99
   result.phase = phaseMeanOf(pic.phase.ys)
 
+func rangeWords(ms: float64): string =
+  ## The search, for a sentence: a whole number of seconds as "2 s", else milliseconds.
+  let whole = round(ms)
+  if whole >= 1000 and abs(whole - round(whole / 1000) * 1000) < 0.5:
+    plain(whole / 1000, 0) & " s"
+  else: plain(whole, 0) & " ms"
+
 func noClearMatchWords*(rangeMs: float64): string =
   ## A delay is said only when it was measured. A match under `NoClearMatch`, or a peak at
-  ## an end of the lags, is not one: the row names neither a sidelobe nor a guessed delay.
-  "there is no clear match between the recorded reference and the project's reference " &
-    "within the search range of ±" & plain(rangeMs, 0) & " ms"
+  ## an end of the lags, is not one: the record fails in this one sentence, and nothing else
+  ## is said against the project's reference.
+  "the recorded reference does not match the project's reference within " &
+    rangeWords(rangeMs) & ": the sweep did not start at the planned time, or it is not " &
+    "the planned sweep"
 
 proc linedByDelay(plan, pilot: openArray[float32]; dt, limit, delayLimit: float64):
     PilotPlanResult =
@@ -770,6 +779,41 @@ func roundedTop*(est: float64): float64 =
   let whole = round(est)
   if abs(est - whole) <= 0.005 * est: whole else: round(est * 10) / 10
 
+func ratesDiffer(planDt, recordDt: float64): bool =
+  ## True when both intervals are lengths and they are not the same rate.
+  planDt > 0 and recordDt > 0 and abs(planDt - recordDt) > 1e-9 * max(planDt, recordDt)
+
+func dropJudged(note: string): string =
+  ## `note` without the clauses that judge a sweep: where it was judged, the window, the peak.
+  var kept: seq[string] = @[]
+  for part in note.split("; "):
+    let p = part.strip
+    if p.startsWith("judged from ") or p.startsWith("verdict: windows") or
+        p.startsWith("peak force "):
+      continue
+    if p.len > 0: kept.add part
+  kept.join("; ")
+
+func clearedStats(): QcStats =
+  ## No window was judged against the project's reference: every figure is not a number.
+  result.windowMs = NaN
+  result.avgPhaseDeg = NaN
+  result.peakPhaseDeg = NaN
+  result.peakPhaseAtMs = NaN
+  result.avgDistortionPct = NaN
+  result.peakDistortionPct = NaN
+  result.peakDistortionAtMs = NaN
+  result.avgForce = NaN
+  result.minForce = NaN
+  result.minForceAtMs = NaN
+  result.peakForce = NaN
+  result.peakForceAtMs = NaN
+  result.avgForcePct = NaN
+  result.minForcePct = NaN
+  result.peakForcePct = NaN
+  result.fundamentalPeak = NaN
+  result.fundamentalPeakPct = NaN
+
 proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
     at: array[VibRole, int]; dtMs: float64; p: AnalysisParams;
     recorded = -1; topHz = NaN; exactTopHz = NaN; forceNote = "";
@@ -794,6 +838,9 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
   ## then judged against it too (`judgePlan`, its samples compared, `pilotMatchesPlan`), else the
   ## verdict says it is judged against the file's own pilot (`withBasis`). The verdict says
   ## what of the reference sweep lies past the traces' end, and passes only on the part recorded.
+  ## When that stored reference does not line up with the recorded one (`delayMeasured` false),
+  ## the record fails in one sentence and nothing else is computed against the project's
+  ## reference: the plots are of the recorded signals.
   result = AnalysisResult(view: avVibrator, dtMs: dtMs)
   if at[vsReference] notin 0 ..< rows.len:
     result.problem = "no reference (Ref): give the pilot's trace that role"
@@ -807,6 +854,31 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
     if at[role] >= rows.len: return AnalysisResult(view: avVibrator, dtMs: dtMs,
       problem: "the " & $role & " role's trace is not among the window's")
     if at[role] >= 0: inc result.used
+  let withRecorded = recorded in 0 ..< rows.len and recorded != at[vsReference]
+  if plan.stored and withRecorded:
+    let storedSamples = if plan.storedRow.len > 0: plan.storedRow
+      else: rows[at[vsReference]]
+    let recordedSamples = rows[recorded]
+    if not ratesDiffer(plan.planDtMs, dtMs) and recordedSamples.len >= 8 and
+        storedSamples.len >= 8 and not silent(recordedSamples) and
+        not silent(storedSamples) and dtMs > 0 and dtMs < Inf:
+      if not delayMeasured(alignStored(recordedSamples, storedSamples, dtMs)):
+        let sentence = noClearMatchWords(searchRangeMs(dtMs,
+          max(recordedSamples.len, storedSamples.len)))
+        var ownAt = at
+        ownAt[vsReference] = recorded
+        result = vibratorOf(rows, names, ownAt, dtMs, p, -1, topHz, NaN, forceNote, sig,
+          converterOrder)
+        result.problem = ""
+        result.qc = QcReport(verdict: qvFail, line: "✗ FAIL: " & sentence, worst: -1,
+          stats: clearedStats(), hundredPct: NaN, recordedPct: NaN,
+          plan: PlanCheck(compared: true, verdict: qvFail, shiftMs: NaN, sweep: sentence,
+            delayFails: true))
+        result.note = dropJudged(result.note)
+        for i in 1 ..< result.table.len:
+          for c in 3 ..< result.table[i].len: result.table[i][c] = "—"
+        for row in result.controller.mitems: row.viewseg = "—"
+        return
   var work = newSeq[float32](rows.len * cols)
   var keys = newSeq[TraceKeys](rows.len)
   var counts = newSeq[int](rows.len)
@@ -856,7 +928,6 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
   unit.polarity[vsMass] = mb
   unit.polarity[vsBaseplate] = mb
   var results: seq[UnitSignature[float32]] = @[]
-  let withRecorded = recorded in 0 ..< rows.len and recorded != at[vsReference]
   var limits = VibLimits()
   var cutMs = NaN # the judged part ends here: the shortest trace's last measurable point
   var band = NaN
@@ -1137,12 +1208,6 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
           words & "; " & result.qc.lengthWords
         else: words
   result.qc.ownPilot = not (plan.stored or withRecorded)
-  # a sidelobe is not a delay: the reference was not shifted, so force and phase against
-  # it were not judged. Distortion stays. The plan's fail is the missing lineup.
-  if result.qc.plan.delayFails and result.qc.plan.shiftMs.isNaN:
-    phaseFails = false
-    result.qc.plan.opposite = false
-    result.qc.notLinedUp(judgedOn)
   result.qc.withBasis()
   if sig.given and sig.ctl.valid and sig.ctl.forceAvgPct >= 0:
     result.controllerAvgForcePct = float64(sig.ctl.forceAvgPct)

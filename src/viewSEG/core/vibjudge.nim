@@ -327,22 +327,6 @@ func finishLine(q: var QcReport; on: string) =
     q.line = "NOT JUDGED: no limit could be judged" &
       (if noScale.len > 0: " (" & noScale & ")" else: "")
 
-const NotLinedUp* = "not judged: the recorded reference could not be lined up with " &
-  "the project's reference"
-
-func notLinedUp*(q: var QcReport; on = "") =
-  ## Force and phase were not judged: the recorded reference could not be lined up
-  ## with the project's reference. Distortion stays judged. The plan's verdict is left
-  ## as the comparison set it. The ground-force line is rebuilt before `withBasis`.
-  for i in [ord(qlAvgPhase), ord(qlPeakPhase), ord(qlAvgForce), ord(qlPeakForce)]:
-    if i < q.rows.len:
-      q.rows[i].status = qsNotJudged
-      q.rows[i].why = NotLinedUp
-  for i in 0 ..< min(q.plan.rows.len, 2):
-    q.plan.rows[i].status = qsNotJudged
-    q.plan.rows[i].why = NotLinedUp
-  q.finishLine(on)
-
 const
   OwnPilotWords* = "judged against the file's own pilot: this shows the vibrator followed " &
     "its pilot, not that the pilot is the planned sweep"

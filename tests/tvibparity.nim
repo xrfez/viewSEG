@@ -209,8 +209,9 @@ proc planDat(dir, name: string; n: int; seconds: float64; number: int;
 proc main*() =
   block againstThePlan:
     # the vibrator QC judges against the plan (the project's stored reference), in the window
-    # and the folder alike: a 10 s file against a 12 s plan fails on its pilot, and against
-    # the same sweep stored with 2 s of listen time fails the count (the reference's length);
+    # and the folder alike: a 10 s file against a 12 s plan does not line up, so it fails in
+    # one sentence, and against the same sweep stored with 2 s of listen time fails the count
+    # (the reference's length);
     # with a pilot rule, both say it was judged against the file's own pilot, and the folder
     # counts it so; with the project reference switched off, the window says it too
     # Seen to fail: with the recorded pilot's rows left out of the folder's row, "plan rows:
@@ -242,17 +243,18 @@ proc main*() =
       var t = st.run(files)
       st.parity(files, t)
       let fail = rowOf(t, file10)
-      doAssert fail.verdict == qvFail and fail.sentence.startsWith("✗ FAIL: the recorded pilot " &
-        "is not the project's reference sweep (average phase "), fail.sentence
-      doAssert "the project reference sweeps 8-80 Hz in 12.0 s; the recorded pilot sweeps " &
-        "8-80 Hz in 10.0 s" in fail.sentence, fail.sentence
-      doAssert fail.plan.len == 2 and fail.plan[0].status == qsFail and not fail.ownPilot
-      doAssert "✗" in rowCells(fail)[headers().find(ColPlan)], $rowCells(fail)
-      doAssert "the last 2.0 s of the reference sweep lie past the end" in resultsCsv(t)
-      # both phase figures in the row: against the plan, and against the file's reference
-      doAssert fail.fileMeasures.len == 2 and fail.fileMeasures[0].measured < 3,
-        $fail.fileMeasures
-      doAssert fail.measures[0].measured > 20, $fail.measures[0].measured
+      # 12 s plan, 10 s file: they do not line up, so the record fails in one sentence.
+      # Nothing is said against the project's reference (no phase, no "lie past the end").
+      const missed = "✗ FAIL: the recorded reference does not match the project's " &
+        "reference within 2 s: the sweep did not start at the planned time, or it is " &
+        "not the planned sweep"
+      doAssert fail.verdict == qvFail and fail.sentence == missed, fail.sentence
+      doAssert fail.plan.len == 0 and fail.fileMeasures.len == 0 and fail.measures.len == 0 and
+        not fail.ownPilot, $fail.plan.len
+      doAssert rowCells(fail)[headers().find(ColPlan)] == "-", $rowCells(fail)
+      doAssert "the last" notin resultsCsv(t) and "lie past" notin resultsCsv(t), resultsCsv(t)
+      doAssert "average phase" notin fail.sentence and "8-80 Hz" notin fail.sentence,
+        fail.sentence
       st.storePlan(plan10, "plan 10 s, listen 2 s")
       t = st.run(files)
       st.parity(files, t)

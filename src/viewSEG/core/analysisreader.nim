@@ -730,10 +730,12 @@ proc serve(p: ptr ReaderObj; a: AnalysisAsk; viewOf: var ref CorrelateView;
                     planWhere: if a.archiveWhere.len > 0: a.archiveWhere else: a.archiveName,
                     pilotWhere: a.path.extractFilename & ", " & pilotName))
                 (answer.leftOut, answer.atOtherInterval) = n
+                let missed = answer.problem.len == 0 and answer.qc.plan.delayFails and
+                  answer.qc.plan.shiftMs.isNaN
                 if answer.problem.len == 0:
-                  answer.against = against
+                  if not missed: answer.against = against
                   answer.alignment = alignment
-                if archiveSamples.len > 0 and answer.problem.len == 0:
+                if archiveSamples.len > 0 and answer.problem.len == 0 and not missed:
                   let rule = if kept.len > 0: lengthRule(archiveSamples.len,
                       kept[0].len) else: ""
                   var said = if rule.len > 0: capitalizeAscii(rule) else: ""

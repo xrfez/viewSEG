@@ -977,7 +977,8 @@ proc plotJson(w: AnalysisWindow; fe: Frontend; units: UnitSystem; limit: int): J
       "vibrator": given(i.vibrator), "line": given(i.line), "station": given(i.station),
       "shotId": given(i.shotId), "sweepId": given(i.sweepId), "words": i.identityLine,
       "copyLine": w.identityCopy}
-  if r.view == avVibrator and r.problem.len == 0 and r.qc.rows.len > 0:
+  if r.view == avVibrator and r.problem.len == 0 and
+      (r.qc.rows.len > 0 or r.qc.plan.delayFails):
     # the verdict, judged the way a vibrator controller's QC reports it
     let q = r.qc
     var limits = newJArray()
@@ -1016,21 +1017,22 @@ proc plotJson(w: AnalysisWindow; fe: Frontend; units: UnitSystem; limit: int): J
       "opposite": q.plan.opposite,
       "ownPilot": q.ownPilot,
       "recordedPct": toJson(q.recordedPct), "notJudged": q.lengthWords}
-    result["windowStats"] = %*{"windowMs": toJson(s.windowMs),
-        "windows": s.windows,
-      "avgPhaseDeg": toJson(s.avgPhaseDeg), "peakPhaseDeg": toJson(
-          s.peakPhaseDeg),
-      "peakPhaseAtMs": toJson(s.peakPhaseAtMs),
-      "avgDistortionPct": toJson(s.avgDistortionPct),
-      "peakDistortionPct": toJson(s.peakDistortionPct),
-      "peakDistortionAtMs": toJson(s.peakDistortionAtMs),
-      "avgForce": toJson(s.avgForce), "minForce": toJson(s.minForce),
-      "minForceAtMs": toJson(s.minForceAtMs), "peakForce": toJson(s.peakForce),
-      "peakForceAtMs": toJson(s.peakForceAtMs), "avgForcePct": toJson(
-          s.avgForcePct),
-      "minForcePct": toJson(s.minForcePct), "peakForcePct": toJson(
-          s.peakForcePct),
-      "hundredPctForce": toJson(q.hundredPct), "forceNote": q.forceNote}
+    if r.qc.rows.len > 0:
+      result["windowStats"] = %*{"windowMs": toJson(s.windowMs),
+          "windows": s.windows,
+        "avgPhaseDeg": toJson(s.avgPhaseDeg), "peakPhaseDeg": toJson(
+            s.peakPhaseDeg),
+        "peakPhaseAtMs": toJson(s.peakPhaseAtMs),
+        "avgDistortionPct": toJson(s.avgDistortionPct),
+        "peakDistortionPct": toJson(s.peakDistortionPct),
+        "peakDistortionAtMs": toJson(s.peakDistortionAtMs),
+        "avgForce": toJson(s.avgForce), "minForce": toJson(s.minForce),
+        "minForceAtMs": toJson(s.minForceAtMs), "peakForce": toJson(s.peakForce),
+        "peakForceAtMs": toJson(s.peakForceAtMs), "avgForcePct": toJson(
+            s.avgForcePct),
+        "minForcePct": toJson(s.minForcePct), "peakForcePct": toJson(
+            s.peakForcePct),
+        "hundredPctForce": toJson(q.hundredPct), "forceNote": q.forceNote}
     result["band"] = %*{"hz": toJson(r.band.hz), "suggestedHz": toJson(
         r.band.suggestedHz),
       "largestChordHz": toJson(r.band.chordHz), "typed": r.band.typed,

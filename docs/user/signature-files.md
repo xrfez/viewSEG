@@ -295,16 +295,21 @@ share one value (same unit, same curve).
   with the project's reference by the delay the program measures, fractions of a sample
   included, and the row says that delay only when it was measured and is not zero. A match
   that is not clear, or a peak at the edge of the search, is not a measured delay: the
-  reference is not shifted, force and phase are not judged, and the row says there is no
-  clear match within the search range (and gives that range) and fails for that reason.
+  record fails. The same-sweep row fails and the verdict is one sentence: the recorded
+  reference does not match the project's reference within the search range (2 s, or less
+  when the traces are shorter): the sweep did not start at the planned time, or it is not
+  the planned sweep. Nothing else is computed or shown against the project's reference:
+  no phase, force or distortion numbers, no "lie past the end", no judged window, no
+  stored-reference curves in the tables. The plots still draw the recorded signals. The
+  controller's own numbers, the lengths and the sample rate stay.
   The delay fails only above its own limit (Delay ≤, in samples, beside Same
   sweep ≤; the default is 0.5; a value not above zero, or empty, is refused and the previous
   value stays). Samples shifted in at an end are left out of the comparison, and the row says
   how many. Opposite polarity is named and fails, and the row still says the measured delay;
   nothing is reversed to make them match. Rounding to the file's sample format does not.
-  A pilot that is not the plan fails the file. When the delay was not measured the verdict
-  opens with the no-clear-match reason; otherwise it opens with "the recorded pilot is not
-  the project's reference sweep" and names how the two differ. The limits table has a failed
+  A pilot that is not the plan fails the file. When the delay was measured and the sweeps
+  differ, the verdict opens with "the recorded pilot is not the project's reference sweep"
+  and names how the two differ. The limits table has a failed
   row for it ("recorded pilot to the plan: the same
   sweep"). Traces that stop while the sweep still runs pass on the part recorded (below) only
   when the pilot itself is the plan. A recorded
@@ -315,8 +320,8 @@ share one value (same unit, same curve).
   fails. The limits table adds the pilot's
   two rows ("recorded pilot to the plan") and the ground force's phase to the file's own reference trace ("not judged": what the vibrator did
   against what it was told). The phase plot draws the ground force against the file's
-  reference and against the stored reference; the frequency plot the file's reference, the
-  stored reference and the ground force. When the file's traces end before the reference
+  reference and, when the references line up, against the stored reference; the frequency
+  plot the file's reference and the ground force, and the stored reference when they line up. When the file's traces end before the reference
   sweep, the verdict says how much was not judged and a pass reads "pass on the part recorded
   (N % of the reference sweep)", N the share of the sweep judged. Less than half of the sweep
   is no pass: the verdict reads "not judged: only N % of the reference sweep is in this file's

@@ -27,7 +27,9 @@
 ## ignored (the reference's own last measured point not used), "no false signal end at 2 and
 ## 4 ms" read "signal ends at about 9 010 ms; the reference runs to 9 9..."; the alignment
 ## block's unaligned half (the stored reference as it comes) shows what the shift cures: the
-## recorded reference measures over 45 degrees to it.
+## recorded reference measures over 45 degrees to it. With the early exit left out, a 2050 ms
+## lead-in still failed on average phase (93.5°) and said "the last 2.0 s ... lie past the end"
+## after the no-match sentence.
 ##
 ## Peak values read a little higher or lower with processSEG 0.8.0's 16-tap peak
 ## interpolator; the tolerances below (1 %) are its error, not the old 8-tap one.
@@ -43,6 +45,8 @@ import utils/[sigfiles, vibsynth, waiting]
 
 const
   Hundred = 1000.0 ## the 100 % force, in the traces' own unit
+  Unmatched = "the recorded reference does not match the project's reference within " &
+    "2 s: the sweep did not start at the planned time, or it is not the planned sweep"
 
 func good(): SynthSweep =
   SynthSweep(amp: 1000, phaseDeg: 1, h2: 0.02, h3: 0.0)
@@ -757,6 +761,32 @@ func meanAbs(r: AnalysisResult; ys: seq[float64]): float64 =
       inc n
   if n == 0: NaN else: sum / float64(n)
 
+proc unmatchedWindow(r: AnalysisResult) =
+  ## A lineup miss: one sentence, no rows, no numbers against the project's reference.
+  doAssert r.qc.verdict == qvFail and r.qc.plan.verdict == qvFail, r.qc.line
+  doAssert r.qc.line == "✗ FAIL: " & Unmatched, r.qc.line
+  doAssert r.qc.plan.sweep == Unmatched, r.qc.plan.sweep
+  doAssert r.qc.plan.delayFails and not r.qc.plan.sweepFails and r.qc.plan.compared
+  doAssert r.qc.plan.shiftMs.isNaN
+  doAssert r.qc.rows.len == 0 and r.qc.plan.rows.len == 0 and r.qc.plan.fileRows.len == 0,
+    $r.qc.rows.len
+  doAssert r.qc.lengthWords.len == 0 and r.qc.recordedPct.isNaN, r.qc.lengthWords
+  doAssert "the last" notin r.qc.line and "lie past" notin r.qc.line, r.qc.line
+  doAssert "average phase" notin r.qc.line and "peak force" notin r.qc.line, r.qc.line
+  doAssert "judged from" notin r.note and "verdict: windows" notin r.note and
+    "peak force" notin r.note, r.note
+  let table = tableOf(r.qc)
+  doAssert table.len == 2 and table[1][2] == "" and table[1][3] == "", $table
+  doAssert r.plots.len > 0
+  for plot in r.plots:
+    for c in plot.curves:
+      doAssert AgainstStored notin c.name and c.name != StoredRefName, c.name
+  for i in 1 ..< r.table.len:
+    for c in 3 ..< r.table[i].len:
+      doAssert r.table[i][c] == "—", r.table[i][c]
+  for row in r.controller:
+    doAssert row.viewseg == "—", row.viewseg
+
 proc againstThePlan() =
   ## The vibrator window answers whether the vibrator did what it should (the project's
   ## stored reference, the plan), not only what its recorded pilot said.
@@ -796,57 +826,21 @@ proc againstThePlan() =
       $(r.meanAbs(mine), r.meanAbs(theirs))
     doAssert r.qc.plan.fileRows.len == 2 and r.qc.plan.fileRows[0].status == qsPass
   block a_longer_planned_sweep_fails:
-    # the user's case: the plan sweeps 8-80 Hz in 12 s (12 001 samples), the file's pilot in
-    # 10 s, and the ground force follows its pilot
-    let file = planSweep()
-    let r = againstPlan(file, planSweep(seconds = 12).referenceOf.sweepRow)
-    doAssert r.qc.verdict == qvFail and r.qc.plan.verdict == qvFail, r.qc.line
-    doAssert r.qc.line.startsWith("✗ FAIL: the recorded pilot is not the project's " &
-      "reference sweep (average phase "), r.qc.line
-    doAssert r.qc.plan.sweep == "the stored reference has 12 001 samples " &
-      "(the stored reference); the recorded pilot ends before it, with 10 001 samples " &
-      "in that range (the recorded pilot); the project reference sweeps 8-80 Hz in 12.0 s; " &
-      "the recorded pilot sweeps 8-80 Hz in 10.0 s", r.qc.plan.sweep
-    doAssert r.qc.plan.sweep in r.qc.line, r.qc.line
-    # the ground force, which followed the file's 10 s pilot, fails against the plan
-    doAssert "FAIL" in r.qc.forceLine and r.qc.rows[ord(qlAvgPhase)].status == qsFail,
-      r.qc.forceLine
-    doAssert "ground force FAIL: " in r.qc.line, r.qc.line
-    doAssert "the last 2.0 s of the reference sweep lie past the end of this file's " &
-      "traces: not judged" in r.qc.line, r.qc.line
-    # the plots: the phase against the file's reference near zero, against the stored one
-    # large; the pilot's own curve drawn without Details (it failed); three frequency lines
-    let mine = r.curveOf(0, "GF " & AgainstFile)
-    let theirs = r.curveOf(0, "GF " & AgainstStored)
-    doAssert r.meanAbs(mine) < 3 and r.meanAbs(theirs) > 20,
-      $(r.meanAbs(mine), r.meanAbs(theirs))
-    discard r.curveOf(0, RecordedRef)
-    var names: seq[string] = @[]
-    for c in r.plots[2].curves: names.add c.name
-    doAssert names == @[FileRefName, StoredRefName, "GF"], $names
-    let fileHz = r.curveOf(2, FileRefName)
-    let storedHz = r.curveOf(2, StoredRefName)
-    doAssert abs(fileHz[500] - storedHz[500]) > 5, $(fileHz[500], storedHz[500])
-    # the limits table has the pilot's rows and the ground force's to the file's reference
-    let table = tableOf(r.qc)
-    doAssert table.len == 1 + 6 + 3 + 2 and allRows(r.qc).len == table.len - 1, $table.len
-    doAssert table[7][1] == PlanRowPrefix & "average phase" and table[7][0] == "✗", $table[7]
-    doAssert table[9] == @["✗", PlanRowPrefix & SameSweepLimit, "10 001 samples",
-      "12 001 samples", ""], $table[9]
-    doAssert table[10][1] == FileRowPrefix & "average phase" and table[10][0] == "✓",
-      $table[10]
+    # 12 s plan, 10 s file: the two do not line up, so the record fails in one sentence.
+    # Nothing is computed against the project's reference.
+    let r = againstPlan(planSweep(), planSweep(seconds = 12).referenceOf.sweepRow)
+    unmatchedWindow(r)
+    doAssert "12 001" notin r.qc.line and "10 001" notin r.qc.line, r.qc.line
   block another_end_frequency:
     # was: a pass when the ends agreed within 0.5 Hz; an end 20 Hz off now fails the
     # sample compare, and the old frequency sentence is kept after the difference
     let r = againstPlan(planSweep(), planSweep(f1 = 60).referenceOf.sweepRow)
     doAssert r.qc.plan.verdict == qvFail and r.qc.verdict == qvFail, r.qc.line
-    doAssert r.qc.plan.sweep == "there is no clear match between the recorded reference " &
-      "and the project's reference within the search range of ±2000 ms; the project " &
-      "reference sweeps 8-60 Hz in 10.0 s; the recorded pilot sweeps 8-80 Hz in 10.0 s",
-      r.qc.plan.sweep
+    doAssert r.qc.plan.sweep == Unmatched, r.qc.plan.sweep
+    doAssert "8-60" notin r.qc.plan.sweep and "8-80" notin r.qc.line, r.qc.line
     doAssert r.qc.plan.delayFails and not r.qc.plan.sweepFails, r.qc.line
-    doAssert tableOf(r.qc)[^3] == @["✗", PlanRowPrefix & SameSweepLimit, "–", "–", ""],
-      $tableOf(r.qc)[^3]
+    doAssert tableOf(r.qc)[^1] == @["✗", PlanRowPrefix & SameSweepLimit, "", "", ""],
+      $tableOf(r.qc)[^1]
   block another_start_within_the_alignment_range:
     # the file's sweep begins 500 ms into its record. Lined up, the samples agree, and the
     # delay is 500 samples, over 0.5, so the row fails on the delay and says it. The phase
@@ -871,8 +865,7 @@ proc againstThePlan() =
     # Was "1986.1 ms later" from that sidelobe, and before that "not in step".
     let r = againstPlan(planSweep(delayMs = 2600), planSweep().referenceOf.sweepRow)
     doAssert r.qc.plan.verdict == qvFail and r.qc.verdict == qvFail, r.qc.line
-    doAssert "no clear match" in r.qc.plan.sweep and "±2000 ms" in r.qc.plan.sweep,
-      r.qc.plan.sweep
+    doAssert r.qc.plan.sweep == Unmatched, r.qc.plan.sweep
     doAssert "later" notin r.qc.plan.sweep and "1986" notin r.qc.plan.sweep, r.qc.plan.sweep
     doAssert "alignment looks no further than 2.0 s either way" notin r.qc.line, r.qc.line
   block traces_shorter_than_the_sweep_pass_on_the_part_recorded:
@@ -1052,17 +1045,12 @@ proc sameSweepReadsTheSame() =
     doAssert "sweeps read as" notin r.note, r.note
   block longer:
     let r = againstPlan(planSweep(), planSweep(seconds = 12).referenceOf.sweepRow)
-    doAssert r.qc.plan.sweep == "the stored reference has 12 001 samples " &
-      "(the stored reference); the recorded pilot ends before it, with 10 001 samples " &
-      "in that range (the recorded pilot); the project reference sweeps 8-80 Hz in 12.0 s; " &
-      "the recorded pilot sweeps 8-80 Hz in 10.0 s", r.qc.plan.sweep
+    unmatchedWindow(r)
   block higher_end:
     let r = againstPlan(planSweep(), planSweep(f1 = 82).referenceOf.sweepRow)
     doAssert r.qc.plan.verdict == qvFail and not r.qc.plan.sameSweep, r.qc.line
-    doAssert r.qc.plan.sweep == "there is no clear match between the recorded reference " &
-      "and the project's reference within the search range of ±2000 ms; the project " &
-      "reference sweeps 8-82 Hz in 10.0 s; the recorded pilot sweeps 8-80 Hz in 10.0 s",
-      r.qc.plan.sweep
+    doAssert r.qc.plan.sweep == Unmatched, r.qc.plan.sweep
+    doAssert "8-82" notin r.qc.plan.sweep and "8-80" notin r.qc.line, r.qc.line
     doAssert r.qc.plan.sweep in r.qc.line, r.qc.line
   block the_plan_is_read_as_stored_not_as_moved:
     # the file sweeps 8-88 Hz in 11 s; the alignment still moves the plan earlier, and the
@@ -1184,9 +1172,10 @@ proc noiseOutsideTheSweepIsNoSweep() =
     doAssert "1000 ms later" in r.qc.line, r.qc.line
     doAssert "past the end" notin r.qc.line and "before the start" notin r.qc.line, r.qc.line
   block a_pilot_that_runs_past_still_says_so:
+    # 12 s pilot against a 10 s plan: no measured delay, so one sentence and no count words
     let r = againstPlan(planSweep(seconds = 12), base)
-    doAssert r.qc.verdict == qvFail and "the last 2" in r.qc.line and
-      "lie past the end of the reference sweep" in r.qc.line, r.qc.line
+    unmatchedWindow(r)
+    doAssert "lie past" notin r.qc.line, r.qc.line
 
 proc aPassNeedsHalfTheSweep() =
   ## A file whose traces hold less than half the reference sweep (`LeastSweepShare`) is not
@@ -1304,9 +1293,7 @@ proc pilotMatchIsExact() =
       amp: 1).sweepRow
     doAssert other.len == plan.len, $(other.len, plan.len)
     let r = pilotMatchesPlan(askOf(plan, other))
-    doAssert not r.same and r.delayFails and r.words == "there is no clear match between " &
-      "the recorded reference and the project's reference within the search range of " &
-      "±2000 ms", r.words
+    doAssert not r.same and r.delayFails and r.words == Unmatched, r.words
     doAssert "ends before it" notin r.words and "9 947" notin r.words, r.words
   block a_louder_pilot_of_the_same_sweep_passes:
     ## Seen to fail: a pilot 1000 times the reference read "the difference is 99900 %".
@@ -1376,8 +1363,7 @@ proc theDelayIsSaid() =
   block past_the_search_is_said:
     let r = pilotMatchesPlan(askOf(plan, shiftedBy(plan, 2100)))
     doAssert not r.same and r.delayFails and r.judged, r.words
-    doAssert r.words == "there is no clear match between the recorded reference and the " &
-      "project's reference within the search range of ±2000 ms", r.words
+    doAssert r.words == Unmatched, r.words
     doAssert "1986" notin r.words and "1995" notin r.words and "later" notin r.words, r.words
   block a_sidelobe_is_not_the_delay:
     ## Seen to fail: an 8-80 Hz, 10 s sweep starting 2600 ms late was said "1986.1 ms later"
@@ -1389,8 +1375,7 @@ proc theDelayIsSaid() =
     for ms in [2600.0, 2000.0, 2100.0, 3000.0]:
       let r = againstPlan(planSweep(delayMs = ms), stored)
       doAssert r.qc.plan.verdict == qvFail and r.qc.verdict == qvFail, $ms & " " & r.qc.line
-      doAssert "no clear match" in r.qc.plan.sweep and "search range" in r.qc.plan.sweep,
-        $ms & " " & r.qc.plan.sweep
+      doAssert r.qc.plan.sweep == Unmatched, $ms & " " & r.qc.plan.sweep
       doAssert "later" notin r.qc.plan.sweep and "earlier" notin r.qc.plan.sweep,
         $ms & " " & r.qc.plan.sweep
       said.add r.qc.plan.sweep
@@ -1417,18 +1402,6 @@ proc theDelayIsSaid() =
       r.qc.line, r.qc.line
     doAssert "is not the project's reference sweep" notin r.qc.line, r.qc.line
 
-const NotLinedUp = "not judged: the recorded reference could not be lined up with " &
-  "the project's reference"
-
-proc phaseOrForce(row: QcRow): bool =
-  row.limit in {qlAvgPhase, qlPeakPhase, qlAvgForce, qlPeakForce}
-
-proc unmeasuredLead(line: string) =
-  doAssert line.startsWith("✗ FAIL: there is no clear match"), line
-  doAssert "average phase" notin line and "peak phase" notin line, line
-  doAssert "average force" notin line and "peak force" notin line, line
-  doAssert "1995" notin line and "aligned" notin line, line
-
 proc countsOf(ys: seq[float32]): seq[int32] =
   result = newSeq[int32](ys.len)
   for i, y in ys: result[i] = int32(round(y))
@@ -1451,33 +1424,43 @@ proc folderRow(path: string; reference: string): FolderRow =
   doAssert sink.result.rows.len == 1, $sink.result.rows.len
   sink.result.rows[0]
 
+proc unmatchedFolder(row: FolderRow) =
+  doAssert row.outcome == foJudged, row.problem
+  doAssert row.sentence == "✗ FAIL: " & Unmatched, row.sentence
+  doAssert row.measures.len == 0 and row.plan.len == 0, $row.measures.len
+  doAssert row.forceWhy.len == 0, row.forceWhy
+  doAssert not row.sweepFails
+  let said = row.warnings.join(" ")
+  doAssert "Measured against the project reference" notin said, said
+  doAssert "aligned" notin said and "1995" notin said, said
+  doAssert "the last" notin row.sentence and "lie past" notin row.sentence, row.sentence
+
 proc theDelayGatesTheJudgment() =
-  ## A lead-in past the search is not a measured delay. The reference is not shifted,
-  ## force and phase are not judged, and the verdict leads with the no-clear-match
-  ## reason. 1990 ms, inside the search, still lines up and judges.
+  ## A lead-in past the search is not a measured delay. The record fails in one sentence
+  ## and nothing else is computed against the project's reference. 0 ms passes. 1990 ms,
+  ## inside the search, still lines up and is judged.
   ## Seen to fail: shifting on alignStored.found alone judged 2100, 2600 and 3000 ms
   ## on a sidelobe (phase and force numbers, "aligned ... +1995 ms") in the window
   ## and in the folder.
   let stored = planSweep().referenceOf.sweepRow
-  for ms in [2100.0, 2600.0, 3000.0]:
+  block a_lead_in_of_zero_passes:
+    let r = againstPlan(planSweep(), stored)
+    doAssert r.qc.verdict == qvPass and not r.qc.plan.delayFails, r.qc.line
+    doAssert r.qc.rows.len == 6, $r.qc.rows.len
+  for ms in [2050.0, 2600.0, 3000.0]:
     let r = againstPlan(planSweep(delayMs = ms), stored)
-    unmeasuredLead(r.qc.line)
-    doAssert "no clear match" in r.qc.plan.sweep, $ms & " " & r.qc.plan.sweep
-    for row in r.qc.rows:
-      if row.phaseOrForce:
-        doAssert row.status == qsNotJudged and row.why == NotLinedUp,
-          $ms & " " & $row.limit & " " & $row.status & " " & row.why
-    for row in r.qc.plan.rows:
-      doAssert row.status == qsNotJudged and row.why == NotLinedUp,
-        $ms & " " & row.why
+    unmatchedWindow(r)
+  block twelve_seconds_against_ten:
+    let r = againstPlan(planSweep(seconds = 12), stored)
+    unmatchedWindow(r)
   block still_lines_up_at_1990:
     let r = againstPlan(planSweep(delayMs = 1990), stored)
-    doAssert "no clear match" notin r.qc.line, r.qc.line
+    doAssert "does not match" notin r.qc.line, r.qc.line
     doAssert "1990 ms later" in r.qc.line, r.qc.line
+    doAssert r.qc.rows.len == 6, $r.qc.rows.len
     for row in r.qc.rows:
-      if row.phaseOrForce:
+      if row.limit in {qlAvgPhase, qlPeakPhase, qlAvgForce, qlPeakForce}:
         doAssert row.status == qsPass, $row.limit & " " & $row.status & " " & row.why
-        doAssert row.why != NotLinedUp, row.why
   block the_folder_says_the_same:
     let dir = getTempDir() / "viewseg-delay-gate"
     createDir(dir)
@@ -1488,9 +1471,9 @@ proc theDelayGatesTheJudgment() =
         removeDir(dir)
     let refPath = dir / "plan.sgy"
     writeVibSegy(refPath, [stored], 1.0, [21'i16])
-    proc datAt(ms: float64): string =
-      let gf = planSweep(delayMs = ms).sweepRow
-      var pilot = planSweep(delayMs = ms)
+    proc datAt(ms: float64; seconds = 10.0): string =
+      let gf = planSweep(delayMs = ms, seconds = seconds).sweepRow
+      var pilot = planSweep(delayMs = ms, seconds = seconds)
       pilot.amp = 1000
       pilot.phaseDeg = 0
       pilot.h2 = 0
@@ -1504,24 +1487,20 @@ proc theDelayGatesTheJudgment() =
       data[dcReference] = recorded
       data[dcMass] = half
       data[dcBaseplate] = rest
-      datFile(dir, $int(ms) & ".dat", SynthDat(samples: gf.len, data: data))
-    for ms in [2100.0, 2600.0, 3000.0]:
-      let row = folderRow(datAt(ms), refPath)
-      doAssert row.outcome == foJudged, $ms & " " & row.problem
-      unmeasuredLead(row.sentence)
-      for m in row.measures:
-        if m.limit in {qlAvgPhase, qlPeakPhase, qlAvgForce, qlPeakForce}:
-          doAssert m.status == qsNotJudged and m.why == NotLinedUp,
-            $ms & " " & $m.limit & " " & m.why
-      for m in row.plan:
-        doAssert m.status == qsNotJudged and m.why == NotLinedUp, $ms & " " & m.why
-      doAssert row.forceWhy.len == 0, $ms & " " & row.forceWhy
-      doAssert "1995" notin row.warnings.join(" ") and "aligned" notin row.warnings.join(" "),
-        $ms & " " & $row.warnings
+      datFile(dir, $int(ms) & "-" & $int(seconds) & ".dat",
+        SynthDat(samples: gf.len, data: data))
+    for ms in [2050.0, 2600.0, 3000.0]:
+      unmatchedFolder(folderRow(datAt(ms), refPath))
+    unmatchedFolder(folderRow(datAt(0, 12), refPath))
+    block folder_zero_still_passes:
+      let row = folderRow(datAt(0), refPath)
+      doAssert row.outcome == foJudged, row.problem
+      doAssert row.verdict == qvPass, row.sentence
+      doAssert "does not match" notin row.sentence, row.sentence
     block folder_1990_still_judges:
       let row = folderRow(datAt(1990), refPath)
       doAssert row.outcome == foJudged, row.problem
-      doAssert "no clear match" notin row.sentence, row.sentence
+      doAssert "does not match" notin row.sentence, row.sentence
       doAssert "1990 ms later" in row.sentence, row.sentence
       for m in row.measures:
         if m.limit in {qlAvgPhase, qlPeakPhase, qlAvgForce, qlPeakForce}:
@@ -1534,7 +1513,7 @@ proc theDelayGatesTheJudgment() =
     let doc = readFile(root / "docs" / "user" / "signature-files.md")
     doAssert "default, 1 %, stays" notin doc
     doAssert "previous value stays" in doc
-    doAssert "force and phase are not judged" in doc
+    doAssert "does not match the project's reference within the search range" in doc
     let page = readFile(root / "docs" / "agent-control.md")
     doAssert "`sweepDelaySamples`" in page
     doAssert "`delayFails`" in page and "`delay`" in page

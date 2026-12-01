@@ -1438,7 +1438,8 @@ func identityCopy*(w: AnalysisWindow): string =
   if words.len == 0: return
   result = (if w.file.len > 0: w.file & " · " else: "") & words
   if w.sweep.limits.card > 0: result.add " · controller tripped " & w.sweep.limits.limitsWords
-  if w.result.problem.len == 0 and w.result.qc.rows.len > 0: result.add " · " & w.result.qc.line
+  if w.result.problem.len == 0 and (w.result.qc.rows.len > 0 or
+      w.result.qc.plan.delayFails): result.add " · " & w.result.qc.line
 
 func freePlotId*(windows: openArray[AnalysisWindow]): int =
   ## The smallest id no window has, from 1.
