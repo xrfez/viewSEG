@@ -214,8 +214,11 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   true))`. The systems of the survey files are one node, `surveycrs`, beside it: an `of` for
   each copy, giving its stored name and its identity (`size`, `quick`, and `full` when known) and
   its `crs` with `from`, which is `header` (the file says it), `user` (chosen by the user) or
-  `assumed` (taken to be the project's), and `said`, what the header said. An `of` belongs to
-  the copy of that name with that identity: when the file was removed or replaced by another
+  `assumed` (taken to be the project's), and `said`, what the header said. The program writes
+  a system the user chose (`from user`) when the choice is applied, and leaves a file they did
+  not choose with none: what the headers say is read from the file at every open, not stored.
+  An `of` belongs to the copy of that name with that identity: when the file was removed or
+  replaced by another
   under the same name, the entry is said and left out. Both nodes are at the top of the
   document, so an older program keeps them and writes them back. A `crs` with neither code nor
   wkt, a value of the wrong kind, or a file's with no or an unknown `from` is said and left
@@ -349,8 +352,10 @@ import. When the user imports a survey with a project open, the import runs as a
 then, on the background lane, its files are copied into `survey/files/` and read once
 more into `survey.bin` (`core/surveystore`). Every later use reads `survey.bin`, never the
 text. A reopened survey is placed into the project's coordinate system as a file loaded
-on the map is; a file that cannot be placed is refused in those words and left out, and
-the project still opens.
+on the map is, from a system the user chose for that file (kept with its copy) or, when they
+chose none, from what the file says; a file that cannot be placed is refused in those words
+and left out, and the project still opens. With no project system, a latitude/longitude file
+is drawn at its degree values, as a map-only load of that file is.
 
 - the map's survey layers (one per SPS or P1 file, made on a worker as when a survey file
   is loaded);

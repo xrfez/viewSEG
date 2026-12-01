@@ -1694,8 +1694,9 @@ type
       ## the number of the last look-up asked for or voided (`ckProjectCrs`, `ckChooseCrs`)
     crsProjectAsk: int
       ## the look-up whose answer the project's (or the run's) system takes; another is stale
-    crsFileAsks: Table[string, int]
-      ## per survey file, the look-up whose answer its choice takes
+    crsFileAsks: Table[string, tuple[ask: int; store: bool]]
+      ## per survey file, the look-up whose answer its choice takes, and whether that
+      ## answer is kept on the file's survey copy (a window, or an agent who may keep)
     underlays: seq[UnderlayRow]
       ## the pictures under the map, the top one first (`ckUnderlay`)
     underlayNext: int ## the number the next picture gets
@@ -8370,6 +8371,80 @@ proc placeOf(state: AppState; path: string): FilePlace =
   if state.crsChoices.chosenFor(path, chosen):
     result.source = some(SourceCrs(def: chosen, origin: coUser))
 
+proc copyAt(state: AppState; path: string): int =
+  ## The survey copy whose copy or original is `path`; -1 when the project keeps none.
+  result = -1
+  if path.len == 0 or not state.inProject: return
+  template p: untyped = state.project
+  for i, c in p.doc.survey:
+    if p.dir.partOf(c.copy) == path or c.original.absolute == path: return i
+
+proc placeOfSurvey(state: AppState; path: string): FilePlace =
+  ## `placeOf` for a file the project keeps: a choice for the copy or its original, else the
+  ## system kept on the copy. With no copy, `placeOf`. The job reads what the headers say.
+  result = state.placeOf(path)
+  let i = state.copyAt(path)
+  if i < 0: return
+  template c: untyped = state.project.doc.survey[i]
+  if result.source.isNone and c.original.absolute.len > 0 and c.original.absolute != path:
+    let alt = state.placeOf(c.original.absolute)
+    if alt.source.isSome: result.source = alt.source
+  if result.source.isNone and c.crs.isSome: result.source = c.crs
+
+proc userChose(state: AppState; path: string): Option[SourceCrs] =
+  ## The system the user chose for `path` this session; none when they did not.
+  var chosen = CrsDef()
+  if path.len > 0 and state.crsChoices.chosenFor(path, chosen):
+    result = some(SourceCrs(def: chosen, origin: coUser))
+
+proc putUserCrs(c: var SurveyCopy; chosen: SourceCrs): bool =
+  ## Stores `chosen` on `c` when it is not there already. The result says it changed.
+  ## What the headers say is not stored.
+  let next = some(chosen)
+  if c.crs == next: return false
+  c.crs = next
+  c.crsLater = @[]
+  result = true
+
+proc stampChosenCopies(state: var AppState) =
+  ## A system the user chose for a file just copied is kept on its copy, so a later open
+  ## and the spreads read it from the project. What the headers say is not stored.
+  if not state.inProject: return
+  template p: untyped = state.project
+  for i in 0 ..< p.doc.survey.len:
+    template c: untyped = p.doc.survey[i]
+    var chosen = state.userChose(c.original.absolute)
+    if chosen.isNone: chosen = state.userChose(p.dir.partOf(c.copy))
+    if chosen.isSome: discard putUserCrs(c, chosen.get)
+
+proc keepChosenOnCopy(state: var AppState; path: string; def: CrsDef) =
+  ## The choice just applied for `path` is kept on that file's survey copy, when the
+  ## project holds one and can be written.
+  if not state.inProject or state.project.readOnly or path.len == 0: return
+  let next = SourceCrs(def: def, origin: coUser)
+  template p: untyped = state.project
+  var changed = false
+  for i in 0 ..< p.doc.survey.len:
+    template c: untyped = p.doc.survey[i]
+    if c.original.absolute == path or p.dir.partOf(c.copy) == path:
+      if putUserCrs(c, next): changed = true
+  if changed: state.projectChanged()
+
+proc dropChosenOnCopy(state: var AppState; path: string) =
+  ## The choice for `path` was taken back: that copy keeps none, so the next open reads
+  ## what the file says.
+  if not state.inProject or state.project.readOnly or path.len == 0: return
+  template p: untyped = state.project
+  var changed = false
+  for i in 0 ..< p.doc.survey.len:
+    template c: untyped = p.doc.survey[i]
+    if (c.original.absolute == path or p.dir.partOf(c.copy) == path) and
+        c.crs.isSome and c.crs.get.origin == coUser:
+      c.crs = none(SourceCrs)
+      c.crsLater = @[]
+      changed = true
+  if changed: state.projectChanged()
+
 func placedAs(l: SurveyLayer; place: FilePlace): bool =
   ## Whether `l` was placed into the target of `place`, from the system chosen in it; with no
   ## choice, from what its headers state or the target's (a relation file has no points to
@@ -10599,12 +10674,7 @@ proc surveyPlaces(state: AppState): seq[FilePlace] =
   ## fills a missing source from the header text the store kept. No file is read.
   template p: untyped = state.project
   for c in p.doc.survey:
-    var fp = state.placeOf(p.dir.partOf(c.copy))
-    if fp.source.isNone and c.original.absolute.len > 0:
-      let alt = state.placeOf(c.original.absolute)
-      if alt.source.isSome: fp.source = alt.source
-    if fp.source.isNone and c.crs.isSome: fp.source = c.crs
-    result.add fp
+    result.add state.placeOfSurvey(p.dir.partOf(c.copy))
 
 proc restoreSurvey(state: var AppState; layers: bool) =
   ## Makes the project's survey from its `survey.bin` (`restoreWork`), with
@@ -11363,6 +11433,7 @@ proc takeKept(state: var AppState; m: sink Msg) =
   p.doc.survey = move news.copies
   p.doc.store = news.store
   p.doc.importing.setLen 0
+  state.stampChosenCopies()
   state.projectChanged()
   if gone.len > 0:
     var said = "No longer in the survey: " & gone.join(", ") & "."
@@ -12164,6 +12235,7 @@ proc chooseCrs(state: var AppState; cmd: Command) =
   elif not c.byHand:
     state.crsChoices.forget(c.path)
     state.crsFileAsks.del(c.path)
+    if stores(cmd.origin, knKeep, state.agentLevel): state.dropChosenOnCopy(c.path)
   elif c.code.strip.len == 0: state.ignore(cmd, "it names no system")
   else:
     let why = crsCodeProblem(c.code)
@@ -12177,7 +12249,7 @@ proc chooseCrs(state: var AppState; cmd: Command) =
           "look-ups for survey files were still waiting and are dropped (at most " &
           $(8 * MaxCrsChoices) & " wait at once): choose again for any file that shows no system.")
         state.crsFileAsks.clear()
-      state.crsFileAsks[c.path] = state.crsSerial
+      state.crsFileAsks[c.path] = (state.crsSerial, stores(cmd.origin, knKeep, state.agentLevel))
       discard state.jobs.submit(JobSpec(title: "Look up " & c.code.strip, lane: jlInteractive),
         crsCheckWork(c.code, cfFile, c.path, state.crsSerial, state.inbox.poster))
 
@@ -12189,13 +12261,15 @@ proc takeCrs(state: var AppState; m: Msg) =
   let words = m.crsDef.name & " (" & m.crsDef.code & ")"
   case m.crsFor
   of cfFile:
-    if state.crsFileAsks.getOrDefault(m.crsKey) != m.crsAsk: return
+    let asked = state.crsFileAsks.getOrDefault(m.crsKey)
+    if asked.ask != m.crsAsk: return
     state.crsFileAsks.del(m.crsKey)
     if m.crsProblem.len > 0:
       state.log.add(sevWarning, "project", "The coordinate system \"" & m.crsDef.code.shownCode &
         "\" was not chosen for " & m.crsKey.extractFilename & ": " & m.crsProblem & ".")
     else:
       let dropped = state.crsChoices.choose(m.crsKey, m.crsDef)
+      if asked.store: state.keepChosenOnCopy(m.crsKey, m.crsDef)
       if dropped.len > 0:
         state.log.add(sevInfo, "project", "The coordinate system chosen for " &
           dropped.extractFilename & " is forgotten: at most " & $MaxCrsChoices &
@@ -12427,7 +12501,7 @@ proc followSpreads(state: var AppState) =
     var places: seq[FilePlace] = @[]
     for f in want.files:
       paths.add f.path
-      places.add state.placeOf(f.path)
+      places.add state.placeOfSurvey(f.path)
     sp.job = state.jobs.submit(JobSpec(title: "Plan the spreads for the map",
       lane: jlBackground, auto: true, reads: paths), spreadWork(paths, places, want.spec, made,
       state.inbox.poster))

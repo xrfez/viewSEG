@@ -36,8 +36,9 @@
 ## gives its identity (`size`, `quick`, and `full` when known); it belongs to the copy with
 ## that name and that identity, so another file under the same name does not inherit it.
 ## `from` is one of `header`, `user` or `assumed`; `said` is what the header said (written
-## when there is any). An `of` that matches no copy is said, naming the file, and left out;
-## a copy with none has no system. A `crs` with neither code nor wkt, a string child that is
+## when there is any). The program stores a system the user chose (`from user`) and does not
+## store what the headers say; a copy with none has no system. An `of` that matches no copy
+## is said, naming the file, and left out. A `crs` with neither code nor wkt, a string child that is
 ## not a string, `custom` that is not true or false, or a file's with no `from` or an unknown
 ## one is said and left out, the rest read. A child this version does not know, of `crs`,
 ## `of` or `surveycrs`, is kept and written back. A `crs` or `surveycrs` given twice, or an

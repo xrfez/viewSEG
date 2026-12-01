@@ -70,7 +70,8 @@ type
       ## the original's modification time when it was found changed by a read of every
       ## byte: not read again until its time moves
     crs*: Option[SourceCrs]
-      ## the system its coordinates are in, when known
+      ## a system the user chose for this file, kept with the copy; none when they chose
+      ## none (what the headers say is read from the file at every open, not written here)
     crsLater*: seq[NifNode]
       ## children of its `(crs)` this version does not know, written back
     crsOfLater*: seq[NifNode]

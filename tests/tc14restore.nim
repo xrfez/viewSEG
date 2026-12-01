@@ -9,15 +9,24 @@
 ##   files, matched by line and point.
 ## - A kept P1 file of latitude and longitude whose headers name no datum is refused
 ##   in the map load's words. The project still opens, and that file is not a layer.
+## - A datum-less copy of land.p1, after the user chooses EPSG:4326, is kept with that
+##   choice: a spread in the same session and the layer after close and reopen land
+##   within 1 US survey foot, and project.nif holds the choice. land.p1, whose headers
+##   name a system and that the user did not choose, stores nothing.
+## - With no project system, land.p1 reopened is the same points, bit for bit, as a
+##   map-only load of that file.
 ##
 ## Not on Windows: nimProjStatic is built for Windows only with zig.
 ##
 ## Seen to fail: with restore not placing a P1 file, the land.p1 reopen found no
-## station 2001.0/101.0 (the angles stayed off the map).
+## station 2001.0/101.0 (the angles stayed off the map). With the choice kept only
+## for the session, the same-session spread (the layers are the copies) was not
+## generated (the copy was refused: headers name no datum), and project.nif held
+## no `(from user)`.
 
-import std/[math, os, sequtils, strutils]
+import std/[math, options, os, sequtils, strutils]
 import parseSEG
-import viewSEG/core/[coords, state]
+import viewSEG/core/[coords, crsdef, state]
 import utils/[fixtures, waiting]
 
 const root = currentSourcePath().parentDir.parentDir
@@ -56,6 +65,17 @@ proc xyOf(l: SurveyLayer; role: PointRole; line, point: float): tuple[x, y: floa
   for i, s in ps.station:
     if s.line == line and s.point == point:
       return (ps.index.x(i), ps.index.y(i), true)
+
+proc stationsOf(l: SurveyLayer; role: PointRole): seq[tuple[line, point, x, y: float]] =
+  let ps = l.points[role]
+  for i, s in ps.station:
+    result.add (s.line, s.point, ps.index.x(i), ps.index.y(i))
+
+proc withoutDatum(src, dst: string) =
+  var lines: seq[string] = @[]
+  for line in readFile(src).splitLines:
+    if not line.startsWith("H1500"): lines.add line
+  writeFile(dst, lines.join("\n") & "\n")
 
 proc openAgain(config, job: string): AppState =
   result = start(config)
@@ -202,6 +222,147 @@ proc main*() =
         doAssert st.said("before loading it"), st.story
         doAssert st.layerNamed("bare.p1") < 0, "a refused file became a layer"
         doAssert not st.said("could not be read"), st.story
+        st.shutdown()
+
+      block chosen:
+        let bare = fx.dir / "nodatum.p1"
+        withoutDatum(p1, bare)
+        let job = fx.dir / "chosen"
+        var st = start(config)
+        st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
+        doAssert st.settle(st.inProject and st.projectOpening.len == 0), st.story
+        st.setNow("EPSG:2278", "is now NAD83")
+        st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: bare, code: "EPSG:4326",
+          byHand: true))
+        var picked = CrsDef()
+        doAssert st.settle(st.crsChoices.chosenFor(bare, picked)), "the choice was not kept: " &
+          st.story
+        st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[
+          JoinFile(path: bare, kind: jkP1), JoinFile(path: rcv, kind: jkSps)])
+        doAssert st.settle(st.kept(2) and st.layerNamed("nodatum.p1") >= 0),
+          "the chosen file was not kept: " & st.story
+        # The import's layers still name the originals. Close and open again in this
+        # run: the choice is still held, and the layers are the copies.
+        st.apply Command(kind: ckCloseProject)
+        doAssert st.settle(not st.inProject), st.story
+        doAssert st.crsChoices.chosenFor(bare, picked), "closing dropped the choice"
+        st.apply Command(kind: ckOpenProject, projectPath: job / "project.nif")
+        doAssert st.settle(st.inProject and st.project.survey == srLoaded and
+          st.jobs.active.len == 0 and st.layerNamed("nodatum.p1") >= 0),
+          "the chosen file did not come back in the session: " & st.story
+        var look = st.settings
+        look.map.templateBox = true
+        look.map.spreadTemplate.lines = 2
+        look.map.spreadTemplate.channels = 10
+        st.apply Command(kind: ckSettings, settings: look)
+        doAssert st.settle(st.spreads.words.anyIt("Generated" in it) and
+          not st.spreads.relations.isNil), "no spread in the session: " & st.story
+        var worst = 0.0
+        var ends = 0
+        for rec in st.spreads.relations[].records(rdSource):
+          for run in st.spreads.relations[].relationRuns(rec):
+            let srcKey = run.fixed
+            var rawS: tuple[x, y: float; ok: bool]
+            for q in sources:
+              if q.line == srcKey.line and q.point == srcKey.point:
+                rawS = (q.easting, q.northing, true)
+            doAssert rawS.ok, "generated source not in land.s: " & $srcKey.line & "/" &
+              $srcKey.point
+            let srcAt = st.layerNamed("nodatum.p1")
+            let placedS = st.survey.layers[srcAt].xyOf(prSource, srcKey.line, srcKey.point)
+            doAssert placedS.ok, "placed source missing"
+            for i in [0, run.stations - 1]:
+              let key = run.station(i)
+              var rawR: tuple[x, y: float; ok: bool]
+              for q in receivers:
+                if q.line == key.line and q.point == key.point:
+                  rawR = (q.easting, q.northing, true)
+              doAssert rawR.ok, "generated receiver not in land.r: " & $key.line & "/" & $key.point
+              let rAt = st.layerNamed("land.r")
+              let placedR = st.survey.layers[rAt].xyOf(prReceiver, key.line, key.point)
+              doAssert placedR.ok, "placed receiver missing"
+              let want = hypot(rawS.x - rawR.x, rawS.y - rawR.y)
+              let got = hypot(placedS.x - placedR.x, placedS.y - placedR.y)
+              worst = max(worst, abs(got - want))
+              inc ends
+        echo "  chosen spread: ", ends, " ends, worst ", worst.formatFloat(ffDecimal, 3), " ft"
+        doAssert ends > 0 and worst < 1.0, "ends " & $ends & " worst " & $worst
+        st.flushFiles()
+        let text = readFile(job / "project.nif")
+        doAssert "(from user)" in text and "EPSG:4326" in text, "the choice is not in project.nif"
+        doAssert "(from header)" notin text and "(from assumed)" notin text, text
+        var stored = false
+        for c in st.project.doc.survey:
+          if c.original.absolute == bare:
+            doAssert c.crs.isSome and c.crs.get.origin == coUser and
+              c.crs.get.def.code == "EPSG:4326", "the copy does not keep the choice"
+            stored = true
+          else:
+            doAssert c.crs.isNone, "a file the user did not choose stores a system"
+        doAssert stored, "the chosen file is not a copy"
+        st.shutdown()
+        st = openAgain(config, job)
+        let at = st.layerNamed("nodatum.p1")
+        doAssert at >= 0, "the chosen file is not a layer after reopen: " & st.story
+        doAssert not st.said("headers name no datum"), st.story
+        worst = 0.0
+        var found = 0
+        for q in sources:
+          let got = st.survey.layers[at].xyOf(prSource, q.line, q.point)
+          doAssert got.ok, "no station " & $q.line & "/" & $q.point
+          worst = max(worst, hypot(got.x - q.easting, got.y - q.northing))
+          inc found
+        echo "  chosen restored: ", found, " sources, worst ", worst.formatFloat(ffDecimal, 3),
+          " ft"
+        doAssert worst < 1.0, "worst " & $worst & " ft"
+        st.shutdown()
+
+      block headers_not_stored:
+        let job = fx.dir / "headers"
+        var st = start(config)
+        st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
+        doAssert st.settle(st.inProject and st.projectOpening.len == 0), st.story
+        st.setNow("EPSG:2278", "is now NAD83")
+        st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[
+          JoinFile(path: p1, kind: jkP1)])
+        doAssert st.settle(st.kept(1)), "land.p1 was not kept: " & st.story
+        doAssert st.project.doc.survey.len == 1 and st.project.doc.survey[0].crs.isNone,
+          "a file whose headers name a system stored one"
+        st.flushFiles()
+        let text = readFile(job / "project.nif")
+        doAssert "surveycrs" notin text, "headers were stored: " & text
+        st.shutdown()
+
+      block degrees:
+        var mapSt = start(config)
+        mapSt.apply Command(kind: ckOpen, paths: @[p1])
+        doAssert mapSt.settle(mapSt.layerNamed("land.p1") >= 0 and mapSt.jobs.active.len == 0),
+          mapSt.story
+        let drawn = mapSt.survey.layers[mapSt.layerNamed("land.p1")].stationsOf(prSource)
+        doAssert drawn.len == sources.len, "map-only load lost stations: " & $drawn.len
+        mapSt.shutdown()
+        let job = fx.dir / "degrees"
+        var st = start(config)
+        st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
+        doAssert st.settle(st.inProject and st.projectOpening.len == 0), st.story
+        doAssert st.mapCrs.isNone, "a new project already has a system"
+        st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[
+          JoinFile(path: p1, kind: jkP1)])
+        doAssert st.settle(st.kept(1)), "land.p1 was not kept: " & st.story
+        st.shutdown()
+        st = openAgain(config, job)
+        let at = st.layerNamed("land.p1")
+        doAssert at >= 0, "land.p1 is not a layer: " & st.story
+        let back = st.survey.layers[at].stationsOf(prSource)
+        doAssert back.len == drawn.len, "reopen lost stations: " & $back.len
+        for want in drawn:
+          var hit = false
+          for got in back:
+            if got.line == want.line and got.point == want.point:
+              doAssert got.x == want.x and got.y == want.y, "moved " & $want.point &
+                ": " & $got.x & ", " & $got.y & " against " & $want.x & ", " & $want.y
+              hit = true
+          doAssert hit, "no station " & $want.line & "/" & $want.point
         st.shutdown()
 
 when isMainModule:
