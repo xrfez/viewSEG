@@ -991,7 +991,7 @@ the record on show, or, with no selection, what that view shows of the record (a
 or a phase spectrum: its first trace; an f-k: its seismic traces; a vibrator signature:
 its recorded reference and the next channels). A new record, a sort, a kill or a restore, the plot's
 filters, a reversal, reverse-all and another file opened in the plot all work it out again. A file that cannot feed
-the view (a vibrator signature of a record with no recorded reference) leaves the window open and says
+the view (a vibrator signature of a record with no recorded reference, or no aux reference on a seismic record) leaves the window open and says
 so, and a file that can brings the numbers back. Frozen, a window keeps the traces and the
 file it had; the title and the line under the controls name that file and those traces
 ("Frozen · 3 traces · FFID 1 · shots.sgy"). Unfreezing follows at once. A change of its
@@ -1130,6 +1130,9 @@ right of that line's first row. A change works it out again.
   The cursor reads the wavenumber, the frequency, the dB and the apparent velocity f/k; the
   keys step it a wavenumber (Left / Right) or a frequency (Up / Down), as a spectrogram's.
 - **Vibrator signature** (wireline tests, start-up QC of a vibrator):
+  - **Wording.** These pages quote the sentences as a signature file shows them; on a seismic
+    record whose reference is on an auxiliary trace every "the recorded reference" in them reads
+    "the aux reference" (and the short names "GF/recorded ref" read "GF/aux ref").
   - **Roles.** A table gives each role its trace among the window's: by default the
     order Ref, GF, M, B. Opened on one trace (the recorded reference), the window takes it and the
     record's next three channels, as wireline records have them; on several, the first
@@ -1158,7 +1161,7 @@ right of that line's first row. A change works it out again.
     offers **Project reference: name** first, and it is the default: the phase, frequency
     and force are measured against what the unit was meant to sweep. The recorded R trace
     (what it says it swept) is then measured against it too, as **Ref (recorded)**: a row
-    of the table, two rows of the limits table ("recorded reference to the plan", judged with the
+    of the table, two rows of the limits table ("recorded reference to the plan"; "aux reference to the plan" on a seismic record, judged with the
     ground force's phase limits: a recorded reference that is not the plan fails the file, the verdict
     says so first, with how the two sweeps differ), and a line in the phase plot with
     Details or when it fails. The phase plot then draws the ground force against the recorded
@@ -1167,7 +1170,8 @@ right of that line's first row. A change works it out again.
     the ground force. Picking a trace for Ref
     measures against that trace instead; with no reference chosen the trace is used as
     well. The window says which in one sentence under the settings ("Measured against the
-    project's reference ..." or "Measured against the recorded reference, trace N"); the
+    project's reference ..." or "Measured against the recorded reference, trace N"; "Measured against the aux
+    reference, trace 1" on a seismic record); the
     choice is kept with the plot's options and put back by Reset options.
   - **This record's recorded reference (the aux reference on a seismic record).** Ref's
     list offers it when a trace of the window has the vibrator reference code (21): that
@@ -1287,8 +1291,8 @@ right of that line's first row. A change works it out again.
     project's
     reference is aligned to it by cross-correlation and the note says the shift
     found ("the project's reference aligned to the recorded reference: +115 ms"; on a seismic
-    record, the aux reference). With no
-    recorded reference, the project's reference's own start time (its From) is honoured and
+    record, "the project's reference aligned to the aux reference: 0 ms"). With no
+    recorded reference (no aux reference on a seismic record), the project's reference's own start time (its From) is honoured and
     the note says the two are taken to share the record's first sample. Against a
     reference nothing is filtered: the raw trace is measured against the raw reference
     whatever the plot's filters are, and the note says so.
