@@ -688,6 +688,7 @@ proc main*() =
         "windowPatch": {"filter": "shot"}})
       doAssert st.windows.files.filter == "shot" and st.windows.files.order.get.column == fscSize,
         "a filter-only window setting changed the sort or was not taken"
+      st.agent(%*{"kind": "qc limits", "qcSetTolerance": true, "qcPositionTolerance": 12.5})
       doAssert given == Offered, "not given: " & $(Offered - given)
       let session = flat(st.settings)
       let kept = flat(st.keptSettings)

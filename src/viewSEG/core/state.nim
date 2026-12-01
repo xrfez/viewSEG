@@ -879,10 +879,14 @@ type
     of ckQcLimits:
       qcSetAmplitude*: bool ## ckQcLimits: store `qcAmplitude` (its window is not kept)
       qcAmplitude*: AmplitudeParams
+        ## ckQcLimits: the amplitude limits to keep as the project's, when `qcSetAmplitude`
       qcSetNoise*: bool ## ckQcLimits: store `qcNoise` in place of the settings' noise
       qcNoise*: NoiseSettings
+        ## ckQcLimits: the noise settings to keep as the project's, when `qcSetNoise`
       qcSetTolerance*: bool ## ckQcLimits: store `qcPositionTolerance` (0: the built-in default)
       qcPositionTolerance*: float64
+        ## ckQcLimits: the position tolerance to keep as the project's, in the length unit
+        ## of the coordinates, when `qcSetTolerance`; 0 returns to the built-in default
     of ckImportShotLog, ckRemoveShotLog, ckRemapShotLog, ckEditShotCell,
         ckUndoShotEdit, ckRedoShotEdit:
       logPath*: string ## ckImportShotLog: the file to read
