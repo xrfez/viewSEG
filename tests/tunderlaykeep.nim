@@ -6,7 +6,8 @@
 ## - a file whose identity differs is shown as it is now, and the identity is updated;
 ## - remove is written, and undo does not bring the underlay back;
 ## - an agent at keep writes its add (`byAgent`); below keep, or with no writable project,
-##   the add lasts the session and is not written;
+##   the add lasts the session and is not written, and a later change of one the project
+##   already keeps (find, remove, move, opacity) does not reach the project either;
 ## - the map's limits include an underlay larger than the survey;
 ## - closing or switching projects takes the previous underlays off the map.
 ##
@@ -25,13 +26,17 @@
 ## written"; switch left the rows, "switching projects left the previous underlays"; a read-only
 ## open wrote, "a read-only project wrote an underlay"; no project wrote a project file, "no
 ## project wrote an underlay"; limits ignored the underlay, "a larger underlay is outside the
-## map". In tguimapunderlay, Find disabled: "Find... chosen did not happen"; Find omitted from
+## map". Below keep, Find on an underlay the agent added: "Find wrote the found file onto
+## the kept path"; remove then a user write: "a user write dropped the agent's removed
+## underlay"; move-up then a user write: "a user write stored the agent's order". A hung
+## open left "opening": "a hung open stayed opening". In tguimapunderlay, Find disabled:
+## "Find... chosen did not happen"; Find omitted from
 ## the missing row: `menu.len == 4`; Find offered for a file there: "Find... for a file there".
 
-import std/[os, strutils]
+import std/[os, strutils, times]
 import viewSEG/core/[project, projectnif, spatial, state, underlayplace]
 import viewSEG/view/underlayrows
-import utils/[fixtures, tiffwrite, waiting]
+import utils/[faultyfs, fixtures, tiffwrite, waiting]
 
 proc start(config: string): AppState =
   result = initAppState()
@@ -67,6 +72,18 @@ proc keptText(job: string): ProjectDoc =
   var problems: seq[string]
   result = readProject(readFile(job / ProjectFileName), ProjectFileName, problems)
   doAssert problems.len == 0, problems.join("; ")
+
+proc keptOf(job, file: string): UnderlayEntry =
+  let doc = keptText(job)
+  let i = doc.underlays.find(file)
+  doAssert i >= 0, file & " is not in the project"
+  doc.underlays[i]
+
+proc keptKeys(job: string): seq[string] =
+  for e in keptText(job).underlays: result.add e.key
+
+proc sessionKeys(st: AppState): seq[string] =
+  for r in st.underlays: result.add r.entry.key
 
 proc main*() =
   withFixtures fx:
@@ -263,6 +280,105 @@ proc main*() =
         "the large underlay was not placed: " & st.rowOf(wide).sentence
       doAssert st.map.limits.bounds.contains(400_000.0, 6_100_000.0),
         "a larger underlay is outside the map"
+
+    block below_keep_does_not_reach_the_project:
+      st.apply Command(kind: ckAgentLevel, agentLevel: alKeep)
+      let p = job / "maps" / "kept-find.tif"
+      let q = job / "maps" / "kept-move.tif"
+      let found = job / "maps" / "kept-found.tif"
+      saveTiff(p, 1800, 2800, 1.0)
+      saveTiff(q, 1810, 2810, 1.0)
+      saveTiff(found, 1830, 2830, 1.0, 32)
+      st.apply Command(kind: ckUnderlay, origin: coAgent, underlayDo: uaAdd, underlayFile: p)
+      st.apply Command(kind: ckUnderlay, origin: coAgent, underlayDo: uaAdd, underlayFile: q)
+      doAssert st.underlays.find(p) >= 0 and st.underlays.find(q) >= 0,
+        "the kept underlay was not added"
+      doAssert st.settle(st.rowOf(p).status == usShown and st.rowOf(q).status == usShown)
+      st.flushFiles()
+      let pBefore = keptOf(job, p)
+      let orderBefore = keptKeys(job)
+      doAssert orderBefore.find(q) > 0, "the move has nothing above it"
+      st.apply Command(kind: ckAgentLevel, agentLevel: alChange)
+      st.apply Command(kind: ckUnderlay, origin: coAgent, underlayDo: uaOpacity,
+        underlayFile: p, underlayOpacity: 0.2)
+      st.flushFiles()
+      doAssert keptOf(job, p).opacity == pBefore.opacity,
+        "below keep an agent's opacity was written"
+      st.apply Command(kind: ckUnderlay, origin: coAgent, underlayDo: uaFind,
+        underlayFile: p, underlayFound: found)
+      doAssert st.settle(st.underlays.find(found) >= 0 and st.rowOf(found).status == usShown),
+        "Find did not open the file"
+      st.flushFiles()
+      var afterFind = keptOf(job, p)
+      doAssert afterFind.absolute == pBefore.absolute and afterFind.size == pBefore.size and
+        afterFind.quick == pBefore.quick and afterFind.opacity == pBefore.opacity,
+        "Find wrote the found file onto the kept path"
+      st.apply Command(kind: ckUnderlay, underlayDo: uaOpacity, underlayFile: b,
+        underlayOpacity: 0.35)
+      st.flushFiles()
+      afterFind = keptOf(job, p)
+      doAssert afterFind.absolute == pBefore.absolute and afterFind.size == pBefore.size and
+        afterFind.quick == pBefore.quick and afterFind.opacity == pBefore.opacity,
+        "a user write stored the agent's Find"
+      doAssert keptOf(job, b).opacity == 0.35, "the user's opacity was not written"
+      let sessionBefore = st.sessionKeys
+      st.apply Command(kind: ckUnderlay, origin: coAgent, underlayDo: uaMoveUp, underlayFile: q)
+      doAssert st.sessionKeys != sessionBefore, "the move did not change the session"
+      st.flushFiles()
+      doAssert keptKeys(job) == orderBefore, "move-up wrote at once"
+      st.apply Command(kind: ckUnderlay, underlayDo: uaOpacity, underlayFile: b,
+        underlayOpacity: 0.45)
+      st.flushFiles()
+      doAssert keptKeys(job) == orderBefore, "a user write stored the agent's order"
+      doAssert keptOf(job, b).opacity == 0.45, "the user's opacity was not written"
+      st.apply Command(kind: ckUnderlay, origin: coAgent, underlayDo: uaRemove, underlayFile: g)
+      doAssert st.underlays.find(g) < 0, "the remove did not change the session"
+      st.flushFiles()
+      doAssert keptText(job).underlays.find(g) >= 0, "remove wrote at once"
+      st.apply Command(kind: ckUnderlay, underlayDo: uaOpacity, underlayFile: b,
+        underlayOpacity: 0.55)
+      st.flushFiles()
+      doAssert keptText(job).underlays.find(g) >= 0,
+        "a user write dropped the agent's removed underlay"
+      doAssert keptKeys(job) == orderBefore, "a user write stored the agent's order"
+      doAssert keptOf(job, b).opacity == 0.55, "the user's opacity was not written"
+      st.apply Command(kind: ckAgentLevel, agentLevel: alKeep)
+
+    block hung_open_says_the_drive_does_not_answer:
+      let hangJob = fx.dir / "HangJob"
+      var hs = start(fx.dir / "config-hang")
+      install()
+      var stepped = 0'i64
+      defer:
+        releaseAll()
+        if stepped != 0: advanceFsClock(initDuration(nanoseconds = -stepped))
+        setFsHook(nil)
+        setIoHook(nil)
+        discard hs.shutdown()
+      hs.apply Command(kind: ckNewProject, projectPath: hangJob)
+      doAssert hs.settle(hs.inProject and hs.projectOpening.len == 0), "the project was not made"
+      createDir(hangJob / "maps")
+      for op in [foStat, foOpen, foRead]:
+        let f = hangJob / "maps" / ($op & ".tif")
+        saveTiff(f, 1900, 2900, 1.0)
+        fault(f, fkHang, {op})
+        hs.apply Command(kind: ckUnderlay, underlayDo: uaAdd, underlayFile: f)
+        doAssert waitUntil(hung() >= 1), "the open did not hang on " & $op
+        let step = StallAfter + initDuration(seconds = 1)
+        advanceFsClock(step)
+        stepped += step.inNanoseconds
+        discard hs.drainInbox()
+        doAssert hs.rowOf(f).status == usStalled, "a hung open stayed opening on " & $op &
+          " (" & $hs.rowOf(f).status & ", " & hs.rowOf(f).sentence & ")"
+        var said = false
+        for v in underlayRows(hs.underlays):
+          if v.key == f and v.status == "the drive does not answer": said = true
+        doAssert said, "the drive sentence was not said on " & $op
+        for call in uiCalls():
+          doAssert f notin call, "the stall was noticed by a file call: " & call
+        release(f)
+        doAssert hs.settle(hs.rowOf(f).status == usShown),
+          "the open did not finish after the drive answered on " & $op
 
     discard st.shutdown()
     echo "tunderlaykeep: a project keeps its underlays"

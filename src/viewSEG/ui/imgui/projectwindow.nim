@@ -491,6 +491,10 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
           if o.state == osChanged: igTextColored(vec4(t.roles[rlWarning]), "%s", line.cstring)
           else: igTextUnformatted(line.cstring, nil)
           tip("Copied from " & c.original.absolute)
+        if button(IconTrash & "  " & ClearSurveyWords, "project.survey.clear",
+            (if p.readOnly: "Not offered: the project is open read-only (" & p.whyReadOnly & ")"
+            else: ClearSurveyHelp), not p.readOnly, marks) and ui.focusProject.acts:
+          res.clearSurvey = true
       igSeparatorText("Underlays")
       var kept = 0
       for i, r in st.underlays:
@@ -505,10 +509,6 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
       if kept == 0:
         igTextDisabled("None")
         marks.mark("project.underlays none")
-      if button(IconTrash & "  " & ClearSurveyWords, "project.survey.clear",
-          (if p.readOnly: "Not offered: the project is open read-only (" & p.whyReadOnly & ")"
-          else: ClearSurveyHelp), not p.readOnly, marks) and ui.focusProject.acts:
-        res.clearSurvey = true
       ui.drawCrs(st, t, marks, res)
       ui.drawMoves(st, t, marks, res)
       ui.drawSensors(st, t, marks, res)

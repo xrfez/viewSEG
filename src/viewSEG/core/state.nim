@@ -4053,8 +4053,10 @@ func underlays*(state: AppState): lent seq[UnderlayRow] {.inline.} =
   state.underlays
 
 func keptUnderlays*(state: AppState): seq[UnderlayEntry] =
-  ## What a project keeps of the pictures: the user's own, and an agent's that it keeps
-  ## (`byAgent`); an agent's picture for the session is left out.
+  ## What a project keeps of the underlays. With a project open, that list: not the
+  ## session's order, and not a row an agent below keep took off the map. With none,
+  ## the user's underlays in the session (an agent's for the session is left out).
+  if state.inProject: return state.project.doc.underlays
   for r in state.underlays:
     if not r.sessionOnly: result.add r.kept
 
@@ -11729,14 +11731,22 @@ proc loadProjectUnderlays(state: var AppState) =
   for i in 0 ..< state.underlays.len: state.startUnderlay(i)
   state.followMap()
 
-proc writeUnderlays(state: var AppState) =
-  ## What the project keeps of the pictures is written with the project, as other project
-  ## changes are. A read-only project, and a run with none, writes nothing.
+proc writeUnderlays(state: var AppState; next: seq[UnderlayEntry]) =
+  ## `next` is what the project keeps, already decided. The session's rows are not
+  ## walked: an agent below keep can reorder or drop a row without that reaching the
+  ## project. A read-only project, and a run with none, writes nothing.
   if not state.inProject or state.project.readOnly: return
-  let next = state.keptUnderlays
   if next == state.project.doc.underlays: return
   state.project.doc.underlays = next
   state.projectChanged()
+
+proc keptPatched(state: AppState; kept: UnderlayEntry; was: string): seq[UnderlayEntry] =
+  ## The project's list with the entry `was` named replaced by `kept` (what an open of
+  ## that file learnt). No row is added or dropped.
+  result = state.project.doc.underlays
+  var k = result.find(was)
+  if k < 0: k = result.find(kept.key)
+  if k >= 0: result[k] = kept
 
 proc reopenUnderlays(state: var AppState) =
   ## The map's system changed: every picture is placed again.
@@ -11747,12 +11757,13 @@ proc agentMayChange(a: UnderlayActionKind): bool =
   a in {uaShow, uaOpacity}
 
 proc underlayCommand(state: var AppState; cmd: Command) =
-  ## `ckUnderlay`: the list of pictures changed by `apply` (which says in a sentence why it
-  ## cannot), then the pictures that need it opened on a job. A writable project's kept list
-  ## is written with the project. An agent's add at keep and above is kept (`byAgent`); below
-  ## keep, or with no writable project, it is for the session (`sessionOnly`). An agent's show
-  ## or opacity stays out of what is kept. An agent may not remove, move, find or choose the
-  ## system of a picture the user added.
+  ## `ckUnderlay`: the list of underlays changed by `apply` (which says in a sentence why it
+  ## cannot), then the ones that need it opened on a job. A writable project's kept list is
+  ## written with the project, from that list, not from the session's rows. An agent's add at
+  ## keep and above is kept (`byAgent`); below keep, or with no writable project, it is for
+  ## the session (`sessionOnly`), and so is a later find, remove, move or opacity of one the
+  ## project already keeps. An agent's show or opacity stays out of what is kept. An agent
+  ## may not remove, move, find or choose the system of an underlay the user added.
   let fromAgent = not cmd.origin.keeps
   let writable = state.inProject and not state.project.readOnly
   let agentKeeps = fromAgent and stores(cmd.origin, knKeep, state.agentLevel) and writable
@@ -11814,6 +11825,12 @@ proc underlayCommand(state: var AppState; cmd: Command) =
       if not r.sessionOnly: keptList.add r.kept
     why = list.apply(a)
     if why.len == 0 and updateKept: why = keptList.apply(a)
+    var projectNext: seq[UnderlayEntry] = @[]
+    var commitProject = false
+    if why.len == 0 and updateKept and writable:
+      projectNext = state.project.doc.underlays
+      why = projectNext.apply(a)
+      if why.len == 0: commitProject = true
     if why.len == 0:
       for r in state.underlays: # a picture taken away stops its open
         if r.job != NoJob and list.find(r.entry.key) < 0: discard state.jobs.cancel(r.job)
@@ -11840,7 +11857,7 @@ proc underlayCommand(state: var AppState; cmd: Command) =
           of uaFind: a.foundAbsolute
           else: key
         state.startUnderlay(state.underlays.find(openKey))
-      if updateKept: state.writeUnderlays()
+      if commitProject: state.writeUnderlays(projectNext)
       state.followMap()
   if why.len > 0: state.ignore(cmd, why)
 
@@ -11866,6 +11883,10 @@ proc takeUnderlay(state: var AppState; m: Msg) =
         r.sentence = m.underlayPlace.problem
       else:
         let opened = m.underlayInfo.path
+        let keptKey = r.kept.key
+        # a session Find already points the row at another file: that open must not
+        # land on the path the project keeps
+        let keepsThis = not r.sessionOnly and r.entry.key == keptKey
         var dirty = false
         if opened.len > 0 and opened != r.entry.absolute and
             normalizedPath(opened) != normalizedPath(r.entry.absolute):
@@ -11873,7 +11894,7 @@ proc takeUnderlay(state: var AppState; m: Msg) =
                        else: ProjectPath(absolute: opened)
           r.entry.path = placed.path
           r.entry.absolute = if placed.absolute.len > 0: placed.absolute else: opened
-          if not r.sessionOnly:
+          if keepsThis:
             r.kept.path = r.entry.path
             r.kept.absolute = r.entry.absolute
             dirty = true
@@ -11883,13 +11904,13 @@ proc takeUnderlay(state: var AppState; m: Msg) =
           r.entry.size = m.underlayInfo.size
           r.entry.modified = m.underlayInfo.modified
           r.entry.quick = m.underlayQuick
-          if not r.sessionOnly:
+          if keepsThis:
             r.kept.identified = true
             r.kept.size = r.entry.size
             r.kept.modified = r.entry.modified
             r.kept.quick = r.entry.quick
             dirty = true
-        elif not m.underlayHasQuick and not r.sessionOnly and r.entry.identified and
+        elif not m.underlayHasQuick and keepsThis and r.entry.identified and
             (r.entry.size != m.underlayInfo.size or r.entry.modified != m.underlayInfo.modified):
           r.entry.size = m.underlayInfo.size
           r.entry.modified = m.underlayInfo.modified
@@ -11904,16 +11925,31 @@ proc takeUnderlay(state: var AppState; m: Msg) =
                        else: r.entry.path)
           r.sentence = changedSinceAdded(name)
         else: r.sentence = ""
-        if dirty: state.writeUnderlays()
+        if dirty: state.writeUnderlays(state.keptPatched(r.kept, keptKey))
     state.followMap()
+
+proc noteUnderlayStalls(state: var AppState) =
+  ## An open that has not reported for StallAfter is stalled, as a file open is: the row
+  ## says so, and says opening again once the drive answers. No file is touched here.
+  let now = fs.now()
+  for r in state.underlays.mitems:
+    if r.job == NoJob or r.status notin {usOpening, usStalled}: continue
+    let info = state.jobs.info(r.job)
+    if info.isNone: continue
+    if info.get.notAnsweringFor(now) > initDuration():
+      r.status = usStalled
+      r.sentence = ""
+    elif r.status == usStalled:
+      r.status = usOpening
 
 proc underlayJobEnded(state: var AppState; id: JobId; cancelled = true) =
   ## A job ended without an answer (cancelled, failed, or done with nothing posted, or taken
   ## off the list while it waited): the underlay it was opening is refused, in words, so it
   ## does not stay "opening". `cancelled` (a cancel, or a queued job taken off the list) says
-  ## "the open was cancelled"; otherwise the open ended without a result.
+  ## "the open was cancelled"; otherwise the open ended without a result. A stalled open is
+  ## the same job.
   for r in state.underlays.mitems:
-    if r.job == id and r.status == usOpening:
+    if r.job == id and r.status in {usOpening, usStalled}:
       r.job = NoJob
       r.status = usRefused
       r.sentence = if cancelled: "the open was cancelled"
@@ -17821,3 +17857,4 @@ proc drainInbox*(state: var AppState): bool =
   state.noteScales()
   state.followMoves()
   state.followLeap()
+  state.noteUnderlayStalls()
