@@ -1,6 +1,7 @@
 ## The window book: job settings of the windows, kept in `layout.nif`
 ## beside the arrangement (docs/project.md). One object, one mutator.
-## The Files window's sort order, filter text and two drop-downs are the settings so far.
+## The Files window's sort order, filter text and two drop-downs, and the Records window's
+## sort order, are the settings so far.
 
 import std/options
 import nif
@@ -15,6 +16,7 @@ type
   WindowId* = enum
     ## Which window a `ckWindows` command sets.
     widFiles = "files"
+    widRecords = "records"
 
   FilesColumn* = enum
     ## A Files window column, as `layout.nif` names it. Not a `FileColumn`
@@ -45,6 +47,24 @@ type
     column*: FilesColumn = fscName
     descending*: bool
 
+  RecordsColumn* = enum
+    ## A Records window column, as `layout.nif` names it, in the table's order.
+    rscPlace = "place" ## the column the window titles "#"
+    rscRecord = "record"
+    rscEnsemble = "ensemble"
+    rscSource = "source"
+    rscReceiver = "receiver"
+    rscSeismic = "seismic"
+    rscAux = "aux"
+    rscDead = "dead"
+    rscMissing = "missing"
+
+  RecordsOrder* = object
+    ## How the Records window is sorted. The default is the file's own order
+    ## (place), upwards.
+    column*: RecordsColumn = rscPlace
+    descending*: bool
+
   FilesWindow* = object
     ## The Files window's settings.
     order*: Option[FilesOrder] ## `none`: nothing was chosen, the table's own default stands
@@ -53,9 +73,14 @@ type
       ## the Controller drop-down: only this serial's sweeps; `none`: all
     vibrator*: Option[int]     ## the Vibrator drop-down: only this vibrator ID's sweeps; `none`: all
 
+  RecordsWindow* = object
+    ## The Records window's settings.
+    order*: Option[RecordsOrder] ## `none`: nothing was chosen, the table's own default stands
+
   WindowBook* = object
     ## Every window's settings. Missing from a layout: the defaults, unsaid.
     files*: FilesWindow
+    records*: RecordsWindow
 
   WindowPatch* = object
     ## The settings a `ckWindows` command sets. A field that is `none` is not
@@ -65,6 +90,7 @@ type
     filter*: Option[string] ## the Files window's filter text (cut at `FilterBytes`)
     controller*: Option[int64] ## the Files window's controller serial; given below 0: all
     vibrator*: Option[int] ## the Files window's vibrator ID; given below 0: all
+    recordsOrder*: Option[RecordsOrder] ## the Records window's sort order
 
 func cutFilter*(text: string): string =
   ## `text` cut to `FilterBytes` bytes, not through a UTF-8 character.
@@ -83,6 +109,9 @@ func given*(book: WindowBook; id: WindowId; asked: WindowPatch): WindowPatch =
     if asked.filter.isSome: result.filter = some(book.files.filter)
     if asked.controller.isSome: result.controller = some(book.files.controller.get(-1'i64))
     if asked.vibrator.isSome: result.vibrator = some(book.files.vibrator.get(-1))
+  of widRecords:
+    if asked.recordsOrder.isSome:
+      result.recordsOrder = some(book.records.order.get(RecordsOrder()))
 
 proc apply*(book: var WindowBook; id: WindowId; patch: WindowPatch) =
   ## The one way a window book changes: the settings `patch` gives, of `id`,
@@ -95,12 +124,15 @@ proc apply*(book: var WindowBook; id: WindowId; patch: WindowPatch) =
       book.files.controller = if patch.controller.get < 0: none(int64) else: patch.controller
     if patch.vibrator.isSome:
       book.files.vibrator = if patch.vibrator.get < 0: none(int) else: patch.vibrator
+  of widRecords:
+    if patch.recordsOrder.isSome: book.records.order = patch.recordsOrder
 
 proc writeWindows*(w: var NifWriter; book: WindowBook) =
   ## `(windows (files (order column) (filter "text") (controller 4321)
-  ## (vibrator 12)))`, or `(order column down)` when descending. The order is
-  ## written only when one was chosen (Name upwards too); the filter only when
-  ## it is not empty; a drop-down only when it names one (not "all").
+  ## (vibrator 12)) (records (order column)))`, or `(order column down)` when
+  ## descending. An order is written only when one was chosen (Name upwards too); the
+  ## filter only when it is not empty; a drop-down only when it names one (not "all");
+  ## `(records)` only when its order was chosen.
   w.open("windows")
   w.open("files")
   if book.files.order.isSome:
@@ -122,6 +154,14 @@ proc writeWindows*(w: var NifWriter; book: WindowBook) =
     w.add int64(book.files.vibrator.get)
     w.close()
   w.close()
+  if book.records.order.isSome:
+    let order = book.records.order.get
+    w.open("records")
+    w.open("order")
+    w.ident($order.column)
+    if order.descending: w.ident("down")
+    w.close()
+    w.close()
   w.close()
 
 func writtenBytes(n: NifNode): int =
@@ -135,15 +175,16 @@ proc say(problems: var seq[string]; text: string) =
   if problems.len < WordedProblems: problems.add text
   else: problems.add ""
 
-func filesColumn(word: string): Option[FilesColumn] =
-  for c in FilesColumn:
+func columnNamed[C: enum](word: string): Option[C] =
+  for c in C:
     if $c == word: return some(c)
 
-proc readOrder(n: NifNode; name: string; problems: var seq[string]): Option[FilesOrder] =
-  ## `(order name)` or `(order name down)`. An unknown word is said once
-  ## and ignored: no column yet, and nothing is chosen; a column already
+proc readOrder[O: FilesOrder | RecordsOrder](n: NifNode; name, what: string;
+    problems: var seq[string]): Option[O] =
+  ## `(order name)` or `(order name down)` of the window `what`. An unknown word is
+  ## said once and ignored: no column yet, and nothing is chosen; a column already
   ## read is kept.
-  var order = FilesOrder()
+  var order = O()
   if n.kids.len == 0:
     say(problems, name & " line " & $n.line & ": (order) names no column; nothing is chosen.")
     return
@@ -151,15 +192,15 @@ proc readOrder(n: NifNode; name: string; problems: var seq[string]): Option[File
   var said = false
   for k in n.kids:
     if not have and k.kind == nkIdent and k.text != "down":
-      let col = filesColumn(k.text)
+      let col = columnNamed[typeof(order.column)](k.text)
       if col.isSome:
         order.column = col.get
         have = true
       elif not said:
         say(problems, name & " line " & $k.line & ": " & describe(k) &
-          " is not a Files column; the default sort stands.")
+          " is not a " & what & " column; the default sort stands.")
         said = true
-        return none(FilesOrder)
+        return none(O)
     elif have and k.kind == nkIdent and k.text == "down":
       order.descending = true
     elif not said:
@@ -199,7 +240,7 @@ proc readFiles(n: NifNode; name: string; problems: var seq[string]): FilesWindow
         say(problems, name & " line " & $c.line &
           ": (order) is already set; the later one is skipped.")
       else:
-        result.order = readOrder(c, name, problems)
+        result.order = readOrder[FilesOrder](c, name, "Files", problems)
         orderSet = true
     elif c.isTree("filter"):
       if filterSet:
@@ -227,6 +268,20 @@ proc readFiles(n: NifNode; name: string; problems: var seq[string]): FilesWindow
       say(problems, name & " line " & $c.line & ": " & describe(c) &
         " in (files) is not known; skipped.")
 
+proc readRecords(n: NifNode; name: string; problems: var seq[string]): RecordsWindow =
+  var orderSet = false
+  for c in n.kids:
+    if c.isTree("order"):
+      if orderSet:
+        say(problems, name & " line " & $c.line &
+          ": (order) is already set; the later one is skipped.")
+      else:
+        result.order = readOrder[RecordsOrder](c, name, "Records", problems)
+        orderSet = true
+    else:
+      say(problems, name & " line " & $c.line & ": " & describe(c) &
+        " in (records) is not known; skipped.")
+
 proc readWindows*(n: NifNode; name: string; problems: var seq[string]): WindowBook =
   ## The window book in `(windows ...)`. A node over `WindowsBytes` is
   ## skipped, said once, and the default stands. A child this version does
@@ -236,6 +291,7 @@ proc readWindows*(n: NifNode; name: string; problems: var seq[string]): WindowBo
       "window starts in the default order.")
     return
   var filesSet = false
+  var recordsSet = false
   for c in n.kids:
     if c.isTree("files"):
       if filesSet:
@@ -244,6 +300,13 @@ proc readWindows*(n: NifNode; name: string; problems: var seq[string]): WindowBo
       else:
         result.files = readFiles(c, name, problems)
         filesSet = true
+    elif c.isTree("records"):
+      if recordsSet:
+        say(problems, name & " line " & $c.line &
+          ": (records) is already set; the later one is skipped.")
+      else:
+        result.records = readRecords(c, name, problems)
+        recordsSet = true
     else:
       say(problems, name & " line " & $c.line & ": " & describe(c) &
         " in (windows) is not known; skipped.")

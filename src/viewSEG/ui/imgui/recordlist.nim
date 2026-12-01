@@ -6,7 +6,9 @@
 ## file's own count, or the loaded relation file's X record: the cell's
 ## tooltip says which; empty where nothing says what was expected), drawn
 ## in the warning colour where traces are missing. A click on a column's
-## header sorts by it (again: the other way); the file's order is "#".
+## header sorts by it (again: the other way); the file's order is "#". The
+## sort is the window book's (`ckWindows`, kept in the project's layout), not this
+## window's own; with none chosen the table's own default, "#" upwards, stands.
 ##
 ## The record on show is marked; clicking a row shows that record (not the
 ## click that only brings the window forward: `focus`). While the window has
@@ -17,7 +19,7 @@
 ## clipper), so a file of 100 000 records scrolls as lightly as one of ten;
 ## a new order is worked out only when the sort or the records change.
 
-import std/algorithm
+import std/[algorithm, options]
 import imguin/cimgui
 import ../../core/state
 import ../../view/theme
@@ -37,6 +39,8 @@ type
     keys: ListFocus                   ## the navigation's cursor follows the record shown
     sortBy: RecordSort
     descending: bool
+    sortSynced: bool                  ## the book's sort was pushed into the table (once)
+    sortChosen: bool                  ## the book had a sort last frame
     sorted: (SessionId, int, string, RecordSort, bool)
       ## what `order` was made for: the file, its records, the relation file
       ## they were checked against, the sort
@@ -86,6 +90,63 @@ func missingText(r: RecordRow; against: string): string =
   of msNone: "Nothing says how many traces it should hold: load the survey's relation " &
     "file (SPS X), or import the survey (Project > Import survey), to check it against the " &
     "plan."
+
+func recordsColumn(c: RecordSort): RecordsColumn =
+  ## The book's name of a table column (the two enums run in the same order).
+  RecordsColumn(ord(c))
+
+func recordSort(c: RecordsColumn): RecordSort =
+  RecordSort(ord(c))
+
+static:
+  doAssert ord(RecordSort.high) == ord(RecordsColumn.high)
+
+func specsOrder(specs: ptr ImGuiTableSortSpecs): (RecordSort, bool) =
+  ## What the table's first sort spec asks for.
+  let spec = specs.Specs[]
+  (RecordSort(clamp(int(spec.ColumnUserID), 0, int(RecordSort.high))),
+    spec.SortDirection == ImGui_SortDirection_Descending)
+
+proc syncSort(ui: var RecordListUi; st: AppState; shown: array[RecordSort, bool];
+    specs: ptr ImGuiTableSortSpecs; commands: var seq[Command]) =
+  ## Sets `ui.sortBy` and `ui.descending` for this frame from the book and the
+  ## table. A click posts `ckWindows`; until that lands the rows follow what was
+  ## asked. With nothing chosen (or the chosen column not shown) the table's own
+  ## default stands and only a click is posted; the table's first spec is not a
+  ## click. The book's sort is pushed into the table once, and again when it
+  ## differs from the table's (another project's, an agent's); a book that goes
+  ## back to nothing puts the table back on its default.
+  if specs == nil or specs.SpecsCount <= 0: return
+  let book = st.windows.records.order
+  let chosen = book.isSome and shown[recordSort(book.get.column)]
+  let first = not ui.sortSynced
+  ui.sortSynced = true
+  let asked = specsOrder(specs)
+  let dirty = specs.SpecsDirty
+  specs.SpecsDirty = false
+  proc post(c: RecordSort; down: bool): Command =
+    Command(kind: ckWindows, window: widRecords, windowPatch: WindowPatch(
+      recordsOrder: some(RecordsOrder(column: recordsColumn(c), descending: down))))
+  proc push(c: RecordSort; down: bool) =
+    igTableSetColumnSortDirection(cint(c),
+      if down: ImGui_SortDirection_Descending else: ImGui_SortDirection_Ascending, false)
+  (ui.sortBy, ui.descending) = asked
+  if chosen:
+    ui.sortChosen = true
+    let want = (recordSort(book.get.column), book.get.descending)
+    if dirty and not first and asked != want:
+      commands.add post(asked[0], asked[1])
+    elif asked != want:
+      push(want[0], want[1])
+      (ui.sortBy, ui.descending) = want
+  else:
+    if ui.sortChosen and book.isNone:
+      # the book went back to nothing chosen: the table's default
+      ui.sortChosen = false
+      push(rsPlace, false)
+      (ui.sortBy, ui.descending) = (rsPlace, false)
+    elif dirty and not first:
+      commands.add post(asked[0], asked[1])
 
 func key(r: RecordRow; by: RecordSort; i: int): float64 =
   ## What row `i` (`r`) sorts by; the unknown (NaN) come last.
@@ -202,12 +263,11 @@ proc drawRecordList*(ui: var RecordListUi; title: string; st: AppState; panel: P
             marks.mark("records.header " & $name)
             tip("Click to sort by " & $name)
         igPopItemFlag()
-        let specs = igTableGetSortSpecs()
-        if specs != nil and specs.SpecsCount > 0:
-          let spec = specs.Specs[]
-          ui.sortBy = RecordSort(clamp(int(spec.ColumnUserID), 0, int(RecordSort.high)))
-          ui.descending = spec.SortDirection == ImGui_SortDirection_Descending
-          specs.SpecsDirty = false
+        var shownCols: array[RecordSort, bool]
+        for c in RecordSort:
+          shownCols[c] = (igTableGetColumnFlags(cint(c)) and
+            ImGui_TableColumnFlags_IsEnabled.cint) != 0
+        ui.syncSort(st, shownCols, igTableGetSortSpecs(), result.commands)
         let wanted = (session.id, rows.len, session.checkedAgainst, ui.sortBy, ui.descending)
         if wanted != ui.sorted or (ui.order.len > 0 and ui.order.len != rows.len):
           ui.sorted = wanted
