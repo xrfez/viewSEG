@@ -1575,6 +1575,18 @@ type
       ## the project folder captured when the import was asked
     importPath: string
       ## the local records file captured then
+    importReopenOnClose: bool
+      ## a close Import gave up will still finish: reopen this store when it does
+    importReopenStore: StoreId
+      ## the store that close belongs to
+    folderCopyState: string
+      ## the folder copy last looked at: "" not yet, "checking", "yes", "no", "silent"
+    folderCopyAt, folderCopySize, localAt: string
+      ## that look's date and size, and the local file's last change, in words
+    folderCopySerial: int
+      ## the look asked last; an older answer is dropped
+    folderCopyPending: bool
+      ## a look is on the disk thread and has not answered
     cutSink: CutSink
       ## what that job found, read once the job has ended
     cutOutcome: string
@@ -1858,6 +1870,10 @@ type
       ## the files opened this run, by path, and where they stand in what is remembered
     memoryList: MemoryList
     memoryJob: JobId = NoJob ## the listing under way; `NoJob` for none
+    memoryExpect: JobId = NoJob
+      ## the listing whose result may be applied; a result asked before an import is not
+    memoryRetired: HashSet[string]
+      ## keys of the database an import replaced: Forget does not apply them to the new one
     vendor: VendorState
     gridDirs: seq[string]
       ## the folders of coordinate grid files the frontend gave, in order of preference
@@ -2615,26 +2631,77 @@ func storeFor(state: AppState; path: string): StoreId =
 const ImportReplaces* =
   "This computer's edits, kills and marks are replaced, including writes still queued and the undo history. They are dropped with the old database, not replayed onto the new one. Open files show the copy's records, with no restart. The project folder is not changed."
 
-proc fileWhen(path: string): tuple[at, size: string] =
-  ## The local time and size of `path`. The confirmation is drawn before the job, so this
-  ## stat is one of the calls `tests/tfilesystem.nim` lists (`PastTheSeam`): the same two
-  ## files the menu already looks at. The swap itself never runs here.
-  try:
-    let info = getFileInfo(path)
-    let c = info.lastWriteTime.local
-    result.at = intToStr(c.year, 4) & "-" & intToStr(ord(c.month), 2) & "-" &
-      intToStr(c.monthday, 2) & " " & intToStr(c.hour, 2) & ":" & intToStr(c.minute, 2)
-    result.size = sizeWords(info.size)
-  except CatchableError:
-    result = ("not there", "")
+proc folderCopyWhy*(state: AppState): string =
+  ## Why Import is off, from the folder copy last looked at on the disk thread. "" when
+  ## that copy is there. "checking" until the first answer; a folder that does not answer
+  ##   stays "checking" or says so.
+  if state.folderCopyState == "yes": return ""
+  if state.folderCopyState == "no": return "The project folder has no records copy"
+  if state.folderCopyState == "silent": return "the folder does not answer"
+  "checking"
 
 proc importQuestion*(state: AppState): string =
-  ## What Import asks, with the folder copy's date and size and the local file's last change.
-  let copy = fileWhen(if state.project.dir.len == 0: "" else: state.project.dir / FolderCopyName)
-  let local = fileWhen(state.recordsPath)
-  "Replace this computer's records with the project folder's copy?\n\nThe folder's copy is from " &
-    copy.at & " (" & copy.size & "). This computer's records were last changed " & local.at &
+  ## What Import asks, with the folder copy's date and size and the local file's last
+  ## change, from the look the disk thread posted. It does not stat either file.
+  let copyBit = if state.folderCopyState == "yes":
+      "from " & state.folderCopyAt & " (" & state.folderCopySize & ")"
+    elif state.folderCopyState == "no": "not there"
+    elif state.folderCopyState == "silent": "not answering"
+    else: "still being checked"
+  let localBit = if state.localAt.len > 0: state.localAt else: "checking"
+  "Replace this computer's records with the project folder's copy?\n\nThe folder's copy is " &
+    copyBit & ". This computer's records were last changed " & localBit &
     ".\n\n" & ImportReplaces
+
+proc askFolderCopy(state: var AppState) =
+  ## Asks the disk thread whether the project folder holds a records copy, and the local
+  ## file's date. A look already waiting for this folder is replaced.
+  if state.project.dir.len == 0:
+    state.folderCopyState = ""
+    state.folderCopyPending = false
+    return
+  inc state.folderCopySerial
+  state.folderCopyPending = true
+  if state.folderCopyState.len == 0: state.folderCopyState = "checking"
+  state.disk.statCopies(state.project.dir / FolderCopyName, state.recordsPath,
+    state.folderCopySerial)
+
+proc refreshFolderCopy*(state: var AppState) =
+  ## Asks again when the Project menu or the confirmation is about to show the copy, unless
+  ## a look is already on its way.
+  if state.folderCopyPending: return
+  state.askFolderCopy()
+
+proc takeFolderCopy(state: var AppState; text: string) =
+  ## The disk thread's look at the folder copy and the local file. An older look is dropped.
+  let p = text.split('\t')
+  if p.len < 7: return
+  var serial = 0
+  try: serial = parseInt(p[0])
+  except ValueError: return
+  if serial != state.folderCopySerial: return
+  state.folderCopyPending = false
+  proc words(status, size, unix: string): tuple[at, size: string] =
+    if status != "yes":
+      let at = if status == "silent": "does not answer" else: "not there"
+      return (at, "")
+    var n = 0'i64
+    var sz = 0'i64
+    try:
+      n = parseBiggestInt(unix)
+      sz = parseBiggestInt(size)
+    except ValueError:
+      return ("not there", "")
+    let c = fromUnix(n).local
+    (intToStr(c.year, 4) & "-" & intToStr(ord(c.month), 2) & "-" &
+      intToStr(c.monthday, 2) & " " & intToStr(c.hour, 2) & ":" & intToStr(c.minute, 2),
+      sizeWords(sz))
+  let copy = words(p[1], p[2], p[3])
+  let local = words(p[4], p[5], p[6])
+  state.folderCopyState = if p[1] == "yes": "yes" elif p[1] == "silent": "silent" else: "no"
+  state.folderCopyAt = copy.at
+  state.folderCopySize = copy.size
+  state.localAt = local.at
 
 func recordsOn(state: AppState): bool =
   ## Whether records are looked up and written in this run: the database is open, or opening
@@ -2863,6 +2930,7 @@ func unwritten(state: AppState): seq[string] =
       result.add "an earlier content (" & keptWords(e.kept) & ")"
 
 proc takeRecords(state: var AppState; m: sink Msg)
+proc reopenIfImportClosed(state: var AppState; store: StoreId)
 
 const HandOverWait* = initDuration(seconds = 2)
   ## how long a project's opening or closing waits for the edits handed to the store thread
@@ -7513,6 +7581,7 @@ proc listMemory(state: var AppState) =
   inc state.memoryList.revision
   state.memoryJob = state.jobs.submit(JobSpec(title: "List what is remembered about files",
     lane: jlInteractive), listMemoryWork(state.recordsAccess, state.inbox.poster))
+  state.memoryExpect = state.memoryJob
 
 proc lookAt(state: var AppState; folders: sink seq[LookFolder]) =
   ## Looks at the files of `folders` on a job (`lookWork`).
@@ -7555,7 +7624,10 @@ proc followMemoryLook(state: var AppState) =
   state.lookAt(rest)
 
 proc takeMemoryList(state: var AppState; m: sink Msg) =
-  ## What the listing read.
+  ## What the listing read. A list asked before the database was replaced is not applied:
+  ## its content ids are row ids of the database that was.
+  if m.job != state.memoryExpect or state.memoryExpect == NoJob: return
+  state.memoryExpect = NoJob
   var records = move m.records
   # Whether each file is where it was seen: on a job, folder by folder, so
   # that a drive that does not answer holds none of the listing
@@ -7570,6 +7642,7 @@ proc takeMemoryList(state: var AppState; m: sink Msg) =
         folders.add (dir, @[])
       folders[at[dir]].files.add (r.doc, r.path, r.identity.size)
   folders.sort(proc (a, b: LookFolder): int = cmp(a.folder, b.folder))
+  for r in records: state.memoryRetired.excl r.doc
   state.memoryList = MemoryList(records: records, problems: move m.listProblems,
     listed: true, revision: state.memoryList.revision + 1)
   state.memoryLooks.setLen 0
@@ -7596,6 +7669,8 @@ proc forgetFiles(state: var AppState; cmd: Command) =
     var n = 0'i64
     if not parseRecordKey(key, kind, n):
       state.ignore(cmd, "\"" & key & "\" is not a key of what is remembered")
+    elif key in state.memoryRetired:
+      state.ignore(cmd, "\"" & key & "\" is from the database that was replaced")
     else:
       var rec = FileRecord()
       for r in state.memoryList.records:
@@ -7860,6 +7935,7 @@ proc takeRecords(state: var AppState; m: sink Msg) =
   case m.kind
   of mkRecordsState:
     let st = m.recStatus
+    if st.state == ssClosed: state.reopenIfImportClosed(st.store)
     if st.store == state.recordsStore and st.store != NoStore:
       (state.recordsState, state.recordsWhy) = (st.state, st.why)
       if st.state == ssUnavailable:
@@ -10338,6 +10414,15 @@ proc adoptRecords(state: var AppState; force = false) =
     (state.recordsState, state.recordsWhy) = (ssUnavailable, "the store thread has stopped")
   if state.sessions.len > 0 or state.remembered.len > 0: state.rebindRecords()
 
+proc reopenIfImportClosed(state: var AppState; store: StoreId) =
+  ## A close Import gave up finished later. The same file is opened again, and only for the
+  ## project that asked. Leaving that project clears the flag first, so this does not run.
+  if not state.importReopenOnClose: return
+  if store != state.importReopenStore or store == NoStore: return
+  if state.project.dir != state.importFolder or state.importFolder.len == 0: return
+  state.importReopenOnClose = false
+  state.adoptRecords(force = true)
+
 proc leaveProject(state: var AppState; restoreUser: bool; switchRecords = true) =
   ## Writes what the project open has pending (its document, its files'
   ## edits, its window arrangement), closes its files and survey, lets its
@@ -10392,6 +10477,12 @@ proc leaveProject(state: var AppState; restoreUser: bool; switchRecords = true) 
   state.dropHeld(follow = false)
   state.forgetSaves()
   inc state.rulesRevision # (none now)
+  state.importReopenOnClose = false
+  state.folderCopyState = ""
+  state.folderCopyPending = false
+  state.folderCopyAt = ""
+  state.folderCopySize = ""
+  state.localAt = ""
   if switchRecords: state.adoptRecords()
 
 proc openProject(state: var AppState; dir: string; by: CommandOrigin; make = false;
@@ -10993,6 +11084,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
     "Opened the project ") & p.doc.name & " (" & dir & ")" &
     (if p.readOnly: ", read-only: " & p.whyReadOnly & "; nothing is written to it" else: "") &
     ".")
+  state.askFolderCopy()
   if carried.len > 0:
     state.log.add(sevInfo, "project", plural(carried.len, "station move") & " made before the " &
       "project " & (if carried.len == 1: "is" else: "are") & (if p.readOnly: " not kept in it " &
@@ -16366,6 +16458,26 @@ proc watchVendorFields*(state: var AppState) =
             state.inbox.poster))
         break
 
+proc dropOldRecords(state: var AppState) =
+  ## Nothing that holds ids, rows or pending answers of the database just replaced may be
+  ## applied to the new one. The Records window lists seismic gathers, not database rows.
+  ## `editImports` names files whose edits are read in, not row ids. `remembered`, `bound`
+  ## and `parked` are cleared by `rebindRecords` when the new database is opened.
+  if state.memoryJob != NoJob: discard state.jobs.cancel(state.memoryJob)
+  state.memoryJob = NoJob
+  state.memoryExpect = NoJob
+  for r in state.memoryList.records: state.memoryRetired.incl r.doc
+  for list in state.earlier.values:
+    for x in list: state.memoryRetired.incl x.doc
+  for job in state.memoryLooks:
+    discard state.jobs.cancel(job)
+  state.memoryLooks.setLen 0
+  state.lookGiven.setLen 0
+  state.memoryList = MemoryList(revision: state.memoryList.revision + 1)
+  state.earlier.clear()
+  state.earlierSaid.clear()
+  state.recRequests.clear()
+
 proc dropImportedEdits(state: var AppState) =
   ## The replaced database's edits, kills, marks and undo are gone. Open files show the copy.
   for e in state.edits.mvalues: e.forget()
@@ -16380,12 +16492,21 @@ proc finishImport(state: var AppState; entry: sink LogEntry) =
   state.importHold = false
   if state.project.dir == state.importFolder and state.importFolder.len > 0:
     if source == ImportSwapped:
+      state.dropOldRecords()
       state.dropImportedEdits()
+      state.importReopenOnClose = false
       state.adoptRecords(force = true)
       for s in state.sessions:
         if not s.derived: state.editsChanged(s.path)
-    elif source == ImportReopen:
+    elif source == ImportReopen or source == ImportCloseLeft:
+      state.importReopenOnClose = false
       state.adoptRecords(force = true)
+    elif source == ImportCloseLater:
+      state.importReopenOnClose = true
+      state.importReopenStore = state.recordsStore
+    elif source == ImportIdle:
+      state.importReopenOnClose = false
+  state.askFolderCopy()
   state.log.add(entry)
 
 proc importDatabase(state: var AppState; cmd: Command) =
@@ -17362,9 +17483,15 @@ proc drainInbox*(state: var AppState): bool =
       else: state.adopt(move m.session, m.job)
     of mkLog:
       if m.entry.source == ImportSwapped or m.entry.source == ImportReopen or
-          m.entry.source == ImportIdle:
+          m.entry.source == ImportIdle or m.entry.source == ImportCloseLeft or
+          m.entry.source == ImportCloseLater:
         state.finishImport(move m.entry)
-      else: state.log.add(move m.entry)
+      elif m.entry.source == "folder-copy":
+        state.takeFolderCopy(m.entry.text)
+      else:
+        let backed = m.entry.text.startsWith("Backed up the records database")
+        state.log.add(move m.entry)
+        if backed: state.askFolderCopy()
     of mkGathered: state.takeGathered(move m)
     of mkRead: state.takeIn(m)
     of mkListed: state.takeListed(move m)

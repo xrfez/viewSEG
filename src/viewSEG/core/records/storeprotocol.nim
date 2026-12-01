@@ -195,6 +195,8 @@ type
     placeWords*: string         ## `rqPlaced`: why a place failed, or why a stamp is unknown
     projectId*: string          ## `rqBackup`, `rqInspect`: the project the copy must belong to
     bareClose*: bool            ## `rqClose`: do not hand a write-back; the caller replaces the file
+    truncateWal*: bool          ## `rqClose`: checkpoint TRUNCATE before the connection goes
+    dropClose*: bool            ## `rqClose`: give up a close still held; the connection stays
 
   AnswerKind* = enum
     akOk          ## made: the payload fields are filled
@@ -312,7 +314,8 @@ func openProjectRequest*(store: StoreId; spec: TravelSpec): Request =
     storeKind: skProject, mode: if spec.writable: dmReadWrite else: dmReadOnly,
     travel: some(spec))
 
-func closeRequest*(store: StoreId; writeBack = false; bare = false): Request =
+func closeRequest*(store: StoreId; writeBack = false; bare = false;
+    truncate = false): Request =
   ## Closes the database. With `writeBack`, when the working records are ahead and a
   ## write-back is allowed, a snapshot is handed to the disk thread first and the answer
   ## carries `placing`, `placeKey` and `placeRequest`, so the caller can wait for that
@@ -332,7 +335,16 @@ func closeRequest*(store: StoreId; writeBack = false; bare = false): Request =
   ## `bare` closes without handing a write-back, even one already due. Import uses it:
   ## the local file is about to be replaced, and nothing may be written into the project
   ## folder. A write-back already handed over is still waited for; none is started.
-  Request(store: store, kind: rqClose, writeBack: writeBack, bareClose: bare)
+  ## `truncate` runs `wal_checkpoint(TRUNCATE)` as the connection goes: only Import, whose
+  ## place of a closed database needs an empty `-wal`. Every other close leaves that to
+  ## sqlite.
+  Request(store: store, kind: rqClose, writeBack: writeBack, bareClose: bare,
+    truncateWal: truncate)
+
+func dropCloseRequest*(store: StoreId): Request =
+  ## Gives up a close still held for `store`. The connection stays. `akUnavailable` when
+  ## the database is already gone, or the close was already answered and will finish.
+  Request(store: store, kind: rqClose, dropClose: true)
 
 func lookupRequest*(store: StoreId; items: seq[LookupItem]): Request =
   Request(store: store, kind: rqLookup, items: items)

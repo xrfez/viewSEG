@@ -139,7 +139,8 @@ type
     whyReadOnly*: string = "" ## why, when `projectReadOnly`
     backupBusy*: bool = false ## a records-database backup is already running
     importBusy*: bool = false ## a records-database import is already running
-    folderHasCopy*: bool = false ## the project folder has a records.vsdb copy
+    folderCopyWhy*: string = ""
+      ## why Import is off, from the folder copy last looked at; "" when that copy is there
 
   MenuResult* = object
     actions*: set[MenuAction]
@@ -164,6 +165,7 @@ type
     vendorMap*: string        ## Project > Vendor map: the rule chosen ("automatic", "none" or a name); "" for none
     backupDatabase*: bool     ## Project > Database > Backup was clicked
     importDatabase*: bool     ## Project > Database > Import was clicked
+    projectMenu*: bool        ## the Project menu is open this frame
 
 const
   shortcuts: array[MenuAction, ImGuiKeyChord] = [
@@ -382,7 +384,7 @@ proc drawProjects(input: MenuInput; res: var MenuResult) =
       elif input.backupBusy: "A backup is already running"
       elif input.importBusy: "An import is already running"
       else: "Copy the open project's records database into the project folder as records.vsdb")
-    let importOff = backupOff or not input.folderHasCopy
+    let importOff = backupOff or input.folderCopyWhy.len > 0
     igBeginDisabled(importOff)
     if igMenuItem_Bool("Import", nil, false, true):
       res.importDatabase = true
@@ -391,7 +393,7 @@ proc drawProjects(input: MenuInput; res: var MenuResult) =
     tip(if input.projectReadOnly: input.whyReadOnly
       elif input.backupBusy: "A backup is already running"
       elif input.importBusy: "An import is already running"
-      elif not input.folderHasCopy: "The project folder has no records copy"
+      elif input.folderCopyWhy.len > 0: input.folderCopyWhy
       else: "Replace this computer's records database with the project folder's copy")
     igEndMenu()
   igEndDisabled()
@@ -729,6 +731,7 @@ proc drawMainMenu*(input: MenuInput; marks: var Marks): MenuResult =
     let project = igBeginMenu("Project", true)
     marks.mark("menu.Project")
     if project:
+      result.projectMenu = true
       drawProjects(input, result)
       igEndMenu()
     let edit = igBeginMenu("Edit", true)

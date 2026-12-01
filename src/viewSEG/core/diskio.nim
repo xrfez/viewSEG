@@ -57,7 +57,7 @@ when not defined(windows):
 
 type
   TaskKind = enum
-    tkAppend, tkReplace, tkPrune, tkRead, tkList, tkRemove, tkPlace
+    tkAppend, tkReplace, tkPrune, tkRead, tkList, tkRemove, tkPlace, tkStat
 
   PlaceReply = object
     lock: Lock
@@ -403,6 +403,27 @@ proc readFor(w: var Writer; t: Task) =
       msg.docError = e.msg
   w.d.poster.post msg
 
+proc statCopies(w: Writer; t: Task) =
+  ## Looks at the folder copy (`t.path`) and the local database (`t.source`). The answer
+  ## is a log the UI thread takes (`folder-copy`), never a wait here for the window.
+  proc one(path: string): tuple[status: string; size: int64; unix: int64] =
+    if path.len == 0: return (status: "no", size: 0, unix: 0)
+    try:
+      let info = fs.getFileInfo(path)
+      if info.kind != pcFile: return (status: "no", size: 0, unix: 0)
+      (status: "yes", size: info.size, unix: info.lastWriteTime.toUnix)
+    except OSError as e:
+      if e.errorCode in [2'i32, 3, 20]: (status: "no", size: 0, unix: 0)
+      else: (status: "silent", size: 0, unix: 0)
+    except CatchableError:
+      (status: "silent", size: 0, unix: 0)
+  let copy = one(t.path)
+  let local = one(t.source)
+  let text = $t.serial & "\t" & copy.status & "\t" & $copy.size & "\t" & $copy.unix &
+    "\t" & local.status & "\t" & $local.size & "\t" & $local.unix
+  w.d.poster.post Msg(job: NoJob, kind: mkLog, entry: LogEntry(time: getTime(),
+    severity: sevInfo, source: "folder-copy", text: text))
+
 func named(t: Task): string =
   ## What `t` is about, and where, for a message.
   let what = if t.what.len > 0: t.what
@@ -468,6 +489,7 @@ proc run(d: ptr DiskObj) {.thread.} =
     of tkRead: w.readFor(t)
     of tkRemove: w.removeFor(t)
     of tkPlace: w.placeFor(t)
+    of tkStat: w.statCopies(t)
     of tkList:
       w.d.poster.post Msg(job: NoJob, kind: mkRead, purpose: rpLayouts, readPath: t.path,
         layouts: listLayouts(t.path, t.dirs))
@@ -635,6 +657,10 @@ proc leave(x: DiskIo; t: sink Task): bool {.discardable.} =
         if t.text.len == 0:
           last.entries.add t.entries
           return true
+    of tkStat:
+      for i in countdown(x.p.tasks.high, 0):
+        if x.p.tasks[i].kind == tkStat and x.p.tasks[i].path == t.path:
+          x.p.tasks.delete(i)
     of tkPrune, tkRead, tkList, tkPlace: discard
     if t.first:
       var at = 0
@@ -689,6 +715,14 @@ proc prune*(x: DiskIo; dir, prefix, suffix: string; keep: Natural; spare = "") =
   if x.p != nil:
     x.leave Task(kind: tkPrune, path: dir, text: prefix, suffix: suffix, keep: keep,
       spare: spare)
+
+proc statCopies*(x: DiskIo; copyPath, localPath: string; serial: int) =
+  ## Looks at the folder copy and the local database on this thread and posts the answer
+  ## (`folder-copy`). A stat of the same copy already waiting is replaced. A folder that
+  ## does not answer holds this thread, not the one that asked.
+  if x.p != nil:
+    discard x.leave(Task(kind: tkStat, path: copyPath, source: localPath, serial: serial,
+      what: "the folder's records copy"))
 
 proc listLayouts*(x: DiskIo; configDir: string; presetDirs: seq[string]) =
   ## Lists the layouts in `configDir` and the presets in `presetDirs`

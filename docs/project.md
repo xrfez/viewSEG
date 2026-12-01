@@ -22,7 +22,10 @@ the earlier one. Nothing else writes that copy. Project > Database > Import, whe
 confirms, replaces this computer's records database with that copy. It overwrites: the
 copy's kills and marks replace this computer's, including queued writes and undo, and they
 are not replayed. Open files show the copy's records without a restart. Nothing is imported
-on open, close, quit or a timer. Import never writes the project folder.
+on open, close, quit or a timer. Import is off while that copy is still being checked, or
+while the folder does not answer; the check is not on the window's thread. A close that
+does not answer is given up, so the database stays open (or is opened again if the close
+finishes later). Import never writes the project folder.
 
 The choices made with the user are listed under [Decisions](#decisions) at the end.
 

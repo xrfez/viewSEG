@@ -5,13 +5,15 @@
  place, then import-swapped or import-reopen) and src/viewSEG/core/state.nim
  finishImport (drop edits only on import-swapped, then force-reopen).
  Variables: phase 0 start, 1 checked, 2 closed, 3 placed, 4 failed, 5 reopened,
- 6 given up; file 0 old, 1 new; conn 0 none, 1 open, 2 closed, 3 reopened;
- edits 0 old still visible, 1 dropped; crash 0 none, 1 during the check, 2 during
- the close, 3 during the place.
- Switches: Mut 0 no mutation, 1 place without a close, 2 drop edits without a
- place, 3 reopen a replaced file without dropping edits. Witness selects the
- reachability check.
- Expected: base passes; Witness=(true) fails; Mut=1 fails; Mut=2 fails; Mut=3 fails.#
+  6 given up; file 0 old, 1 new; conn 0 none, 1 open, 2 closed, 3 reopened,
+  4 close will finish; edits 0 old still visible, 1 dropped; crash 0 none,
+  1 during the check, 2 during the close, 3 during the place, 4 the close
+  does not answer.
+  Switches: Mut 0 no mutation, 1 place without a close, 2 drop edits without a
+  place, 3 reopen a replaced file without dropping edits, 4 a timed-out close
+  leaves the connection closed. Witness selects the reachability check.
+  Expected: base passes; Witness=(true) fails; Mut=1 fails; Mut=2 fails; Mut=3 fails;
+  Mut=4 fails.#
   (variables :phase.0. :file.0. :conn.0. :edits.0. :crash.0.)
   (assign Mut.0. 0)
   (assign Witness.0. (false))
@@ -26,16 +28,29 @@
     (and (eq phase.0. 0) (eq crash.0. 0) (prime crash.0. 2)))
   (def :ArmPlace.0.
     (and (eq phase.0. 0) (eq crash.0. 0) (prime crash.0. 3)))
+  (def :ArmTimeout.0.
+    (and (eq phase.0. 1) (eq crash.0. 0) (prime crash.0. 4)))
 
   (def :Check.0.
     (and (eq phase.0. 0)
       (if (eq crash.0. 1) (prime phase.0. 6) (prime phase.0. 1))))
 
   (def :Close.0.
-    (and (eq phase.0. 1) (eq conn.0. 1)
+    (and (eq phase.0. 1) (eq conn.0. 1) (not (eq crash.0. 4))
       (if (eq crash.0. 2)
         (and (prime phase.0. 4) (prime conn.0. 2))
         (and (prime phase.0. 2) (prime conn.0. 2)))))
+
+  (def :Timeout.0.
+    (and (eq phase.0. 1) (eq conn.0. 1) (eq crash.0. 4)
+      (if (eq Mut.0. 4)
+        (and (prime phase.0. 6) (prime conn.0. 2))
+        (or (and (prime phase.0. 6) (prime conn.0. 1))
+          (and (prime phase.0. 6) (prime conn.0. 4))))))
+
+  (def :LateClose.0.
+    (and (eq phase.0. 6) (eq conn.0. 4) (eq crash.0. 4) (eq file.0. 0)
+      (and (prime phase.0. 5) (prime conn.0. 3) (prime edits.0. 0))))
 
   (def :Place.0.
     (and (or (eq phase.0. 2) (and (eq Mut.0. 1) (eq phase.0. 1)))
@@ -54,14 +69,15 @@
           (if (and (eq phase.0. 3) (not (eq Mut.0. 3))) 1 0)))))
 
   (def :Next.0.
-    (or ArmCheck.0. ArmClose.0. ArmPlace.0. Check.0. Close.0. Place.0.
-      DropWithoutPlace.0. Reopen.0.))
+    (or ArmCheck.0. ArmClose.0. ArmPlace.0. ArmTimeout.0. Check.0. Close.0.
+      Timeout.0. LateClose.0. Place.0. DropWithoutPlace.0. Reopen.0.))
 
   (def :Safe.0.
     (and (not (and (eq file.0. 1) (eq conn.0. 1)))
       (not (and (eq edits.0. 1) (eq file.0. 0)))
       (not (and (eq phase.0. 6) (eq file.0. 1)))
-      (not (and (eq phase.0. 5) (eq file.0. 1) (eq edits.0. 0)))))
+      (not (and (eq phase.0. 5) (eq file.0. 1) (eq edits.0. 0)))
+      (not (and (eq phase.0. 6) (eq conn.0. 2)))))
 
   (def :Reached.0.
     (and (eq phase.0. 5) (eq file.0. 1) (eq conn.0. 3) (eq edits.0. 1) (eq crash.0. 0)))

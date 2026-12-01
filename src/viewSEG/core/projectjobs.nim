@@ -265,6 +265,10 @@ proc sweepRecordsTemps(dir: string; removed: var seq[string]) =
 
 const BackupAskMs = 30 * 60 * 1000
 
+var importCloseAskMs* = BackupAskMs
+  ## how long Import waits for the bare close; a test shortens it. A timeout gives the
+  ## close up: the store stays open, or is opened again if the close already finished.
+
 proc noteProject(to: Poster; job: JobId; severity: Severity; text: string) =
   to.post Msg(job: job, kind: mkLog, entry: LogEntry(time: getTime(),
     severity: severity, source: "project", text: text))
@@ -273,6 +277,10 @@ const
   ImportSwapped* = "import-swapped" ## the local file is the folder's copy; reopen, drop edits
   ImportReopen* = "import-reopen"   ## this job closed the store and did not replace the file
   ImportIdle* = "import-idle"       ## nothing was closed; clear the hold only
+  ImportCloseLeft* = "import-close-left"
+    ## the close finished after the ask gave up; reopen the same file
+  ImportCloseLater* = "import-close-later"
+    ## the close will finish; reopen when it does
 
 proc noteControl(to: Poster; job: JobId; source: string; severity: Severity; text: string) =
   ## A log the UI rewrites to source "project" after it has finished the import.
@@ -487,9 +495,18 @@ proc importDatabaseWork*(folder, recordsPath, projectId: string; access: Records
         if ctx.cancelled:
           idle("The import was stopped.")
           return
-        let closed = access.link.ask(closeRequest(access.store, bare = true), BackupAskMs)
+        let closed = access.link.ask(
+          closeRequest(access.store, bare = true, truncate = true), importCloseAskMs)
         if closed.kind == akTimeout:
-          idle("The records database was not replaced: no answer within 30 minutes.")
+          let dropped = access.link.ask(dropCloseRequest(access.store), jobAskMs)
+          let words = "The records database was not replaced: the close did not answer " &
+            "in time, so it was given up."
+          if dropped.kind == akOk:
+            idle(words)
+          elif dropped.kind == akTimeout or "closing" in dropped.why.toLowerAscii:
+            say(ImportCloseLater, sevWarning, words)
+          else:
+            say(ImportCloseLeft, sevWarning, words)
           return
         if closed.kind == akUnavailable or closedWords(closed.why):
           idle("The project closed meanwhile.")

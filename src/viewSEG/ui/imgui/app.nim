@@ -1612,8 +1612,9 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     projectReadOnly: ui.core.inProject and ui.core.project.readOnly,
     whyReadOnly: ui.core.project.whyReadOnly, backupBusy: ui.core.backupRunning,
     importBusy: ui.core.importRunning,
-    folderHasCopy: ui.core.inProject and os.fileExists(ui.core.project.dir / "records.vsdb"))
+    folderCopyWhy: ui.core.folderCopyWhy)
   let menu = drawMainMenu(menuInput, ui.marks)
+  if menu.projectMenu: ui.core.refreshFolderCopy()
   if menu.newPlot:
     ui.core.apply Command(kind: ckOpenPlot, plotOf: MainPanel, plotView: menu.newPlotView)
   if menu.openProject.len > 0:
@@ -1674,6 +1675,7 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     ui.core.apply Command(kind: ckBackupDatabase)
   if bar.importDatabase:
     ui.importDb.ask(ui.core.importQuestion())
+  if bar.projectPopup: ui.core.refreshFolderCopy()
   if bar.fft:
     ui.core.apply Command(kind: ckSpectrum, spectrumOf: MainPanel,
       spectrumShow: ui.core.settings.spectrum.window)

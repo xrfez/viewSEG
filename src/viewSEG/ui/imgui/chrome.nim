@@ -219,6 +219,7 @@ type
     vendorMap*: string    ## a vendor map rule chosen there; "" for none
     backupDatabase*: bool ## Project > Database > Backup was clicked there
     importDatabase*: bool ## Project > Database > Import was clicked there
+    projectPopup*: bool   ## the toolbar's Project menu is open this frame
     fft*: bool            ## FFT of the Seismic window's selection
     plot*: bool           ## a New plot view of that selection
     plotView*: AnalysisView
@@ -368,6 +369,7 @@ proc drawProjectButton(p: ProjectBar; size: float32; t: Theme; marks: var Marks;
   igSetNextWindowPos(ImVec2_c(x: corner.x, y: corner.y), ImGui_Cond_Appearing.cint,
     ImVec2_c(x: 1, y: 0))
   if igBeginPopup(ProjectPopup, 0):
+    res.projectPopup = true
     let asked = drawProjectItems(input, marks)
     res.actions.incl asked.actions
     if asked.openProject.len > 0: res.openProject = asked.openProject

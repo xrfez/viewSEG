@@ -138,6 +138,10 @@ var travelIdleMs* = 30_000
   ## how long after the last commit that held the user's work a write-back becomes due;
   ## a test shortens it
 
+var walTruncates* = 0
+  ## how many closes ran `wal_checkpoint(TRUNCATE)`. Only a close asked with `truncate`
+  ## does; an ordinary close does not.
+
 var travelBackoffMs* = [30_000, 60_000, 120_000, 300_000]
   ## how long after a failed place the next try waits, then the next, and so on (the last
   ## is kept); a test shortens them
@@ -244,6 +248,7 @@ type
     waitedPlace: bool      ## that close arrived while a snapshot was already outstanding
     closeQ: Queued         ## the close, while `closeHeld`
     closeFail: string      ## a snapshot for this close failed; said once, on the answer
+    truncateWal: bool      ## this close checkpoints TRUNCATE as the connection goes
 
   Turn = enum
     tuInteractive, tuBulk, tuPoll, tuStop
@@ -666,9 +671,12 @@ proc finishClose(w: var Worker; i: int) =
   let id = w.slots[i].id
   if id notin w.closed:
     w.closed.add id
-  if w.slots[i].db.isOpen:
-    try: w.slots[i].db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
-    except CatchableError: discard
+  if w.slots[i].truncateWal and w.slots[i].db.isOpen:
+    try:
+      w.slots[i].db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
+      inc walTruncates
+    except CatchableError:
+      discard
   let closed = Slot(id: id, path: w.slots[i].path, kind: w.slots[i].kind, state: ssClosed)
   dropView(w.slots[i])
   w.slots.delete i
@@ -788,10 +796,33 @@ proc maybeWriteBack(w: var Worker; s: var Slot) =
     s.failureSaid = true
     w.sayWhy(s, handed.why)
 
+proc dropHeldClose(w: var Worker; q: var Queued) =
+  ## Gives up a close still held. The connection stays. A close already answered (the
+  ## place will close it) is not undone.
+  let i = w.find(q.req.store)
+  if i < 0:
+    w.d.reply(q, q.answerFor(akUnavailable, "there is no such database"))
+    return
+  if w.slots[i].closing:
+    w.d.reply(q, q.answerFor(akUnavailable, "the database is closing"))
+    return
+  if w.slots[i].closeHeld:
+    var held = move w.slots[i].closeQ
+    w.slots[i].closeHeld = false
+    w.slots[i].truncateWal = false
+    w.slots[i].waitedPlace = false
+    w.slots[i].closeFail = ""
+    var given = held.answerFor(akUnavailable, "the close was given up")
+    w.d.reply(held, given)
+  w.d.reply(q, q.answerFor())
+
 proc closeStore(w: var Worker; q: var Queued) =
   ## Holds the close. It is answered once a snapshot taken after it has been handed,
   ## or at once when nothing is to be written back. A snapshot already outstanding is
-  ## not the one the answer names.
+  ## not the one the answer names. `dropClose` gives up a close still held.
+  if q.req.dropClose:
+    w.dropHeldClose(q)
+    return
   let i = w.find(q.req.store)
   if i < 0:
     w.d.reply(q, q.answerFor(akUnavailable, "there is no such database"))
@@ -799,6 +830,7 @@ proc closeStore(w: var Worker; q: var Queued) =
   if w.slots[i].closing or w.slots[i].closeHeld:
     w.d.reply(q, q.answerFor(akUnavailable, "the database is closing"))
     return
+  w.slots[i].truncateWal = q.req.truncateWal
   w.slots[i].waitedPlace = w.slots[i].outstandingKey.len > 0
   w.slots[i].closeHeld = true
   w.slots[i].closeQ = move q

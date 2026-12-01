@@ -6,16 +6,31 @@
 ## saw the file still open); a version poke with `fmReadWrite` (it truncates the copy,
 ## so a newer copy was refused as damaged); a cancel check that compared raw bytes of
 ## an open database, or looked for a kill the earlier import had already replaced.
+## Without the `memoryExpect` guard, a list from before the import was applied.
+## Without the `truncateWal` check, an ordinary close truncated the wal. Without
+## `dropClose`, the timed-out close finished and the store was opened again.
 
-import std/[json, os, sequtils, strutils]
+import std/[atomics, json, os, sequtils, strutils, times]
 import viewSEG/core/state {.all.}
-import viewSEG/core/[agentask, agentlevel, jobs]
-import viewSEG/core/records/[schema, travelnames]
+import viewSEG/core/[agentask, agentlevel, inbox, jobs]
+import viewSEG/core/records/[schema, storeprotocol, travelnames]
+from viewSEG/core/projectjobs import importCloseAskMs
+from viewSEG/core/records/storethread import ask, isNone, pauseGate, pauseHits, pauseRelease,
+  send, walTruncates
 import viewSEG/remote/tools
 import utils/[faultyfs, fixtures, records, waiting]
 
 var
-  holdImport, importHeld: Gate
+  holdImport, importHeld, holdClose: Gate
+
+proc holdCloseHook(id: JobId; phase: string; back: bool) {.nimcall, gcsafe, raises: [].} =
+  discard id
+  if phase != "Replacing the local database" or back: return
+  holdClose.open()
+  var n = 0
+  while pauseHits.load < 1 and n < 10000:
+    sleep 1
+    inc n
 
 proc importHook(id: JobId; phase: string; back: bool) {.nimcall, gcsafe, raises: [].} =
   discard id
@@ -394,6 +409,112 @@ proc main*() =
       let serial = st.log.nextSerial - 1
       doAssert st.imported(a, serial), st.saidText(serial)
       doAssert not st.editsOf(0).has(teKilled, 9) or st.editsOf(0).has(teKilled, 5)
+      st.shutdown()
+
+    block oldListDropped:
+      var st = start(config)
+      st.openProject(job)
+      st.showFile(a)
+      st.kill 5
+      discard st.drainInbox()
+      st.apply Command(kind: ckFileMemory)
+      doAssert st.settle(st.memoryList.listed and st.memoryList.records.len > 0),
+        "the list did not come: " & st.saidText()
+      let oldKey = st.memoryList.records[0].doc
+      let oldRec = st.memoryList.records[0]
+      st.backup()
+      st.kill 9
+      discard st.drainInbox()
+      doAssert st.settle(st.editsOf(0).has(teKilled, 9))
+      let serial = st.log.nextSerial
+      st.doImport()
+      doAssert st.imported(a, serial), st.saidText(serial)
+      doAssert st.memoryList.records.len == 0, "the old list is still shown"
+      st.apply Command(kind: ckForgetFiles, forget: @[oldKey])
+      discard st.drainInbox()
+      doAssert st.settle(5 in editsIn(st.recordsFile, a).lists[teKilled]),
+        "forgetting the old key removed the new row"
+      var stale = Msg(job: JobId(1), kind: mkMemoryList)
+      stale.records = @[oldRec]
+      st.takeMemoryList(move stale)
+      doAssert st.memoryList.records.len == 0, "a list from before the import was applied"
+      st.shutdown()
+
+    block ordinaryCloseLeavesWal:
+      var st = start(config)
+      st.openProject(job)
+      let before = walTruncates
+      st.apply Command(kind: ckCloseProject)
+      doAssert st.settle(not st.inProject and st.recordsReady), "the project did not close"
+      doAssert walTruncates == before, "an ordinary close truncated the wal"
+      st.shutdown()
+
+    block importTruncatesWal:
+      var st = start(config)
+      st.openProject(job)
+      st.showFile(a)
+      st.backup()
+      let before = walTruncates
+      let serial = st.log.nextSerial
+      st.doImport()
+      doAssert st.imported(a, serial), st.saidText(serial)
+      doAssert walTruncates == before + 1, "the import close did not truncate the wal"
+      st.shutdown()
+
+    block closeGivesUp:
+      holdClose.close()
+      pauseHits.store(0)
+      pauseRelease.store(0)
+      pauseGate = true
+      setJobHook(holdCloseHook)
+      var st = start(config)
+      st.openProject(job)
+      st.showFile(a)
+      st.backup()
+      st.kill 9
+      discard st.drainInbox()
+      doAssert st.settle(st.editsOf(0).has(teKilled, 9)), "the trace was not stored"
+      let saved = importCloseAskMs
+      importCloseAskMs = 400
+      try:
+        let serial = st.log.nextSerial
+        let kept = st.recordsAccess.store
+        st.doImport()
+        doAssert waitUntil(holdClose.isOpen), "the import did not reach the close"
+        let access = st.recordsAccess
+        doAssert access.link.send(bulkWriteRequest(access.store, @[@[pauseOp(1)]])) !=
+          NoRequest, "the pause was not queued"
+        doAssert waitUntil(pauseHits.load >= 1), "the store thread did not take the pause"
+        sleep 600
+        pauseRelease.store(1)
+        doAssert st.settle(st.said("given up", serial) and not st.importRunning),
+          st.saidText(serial)
+        let after = st.recordsAccess
+        if not after.isNone:
+          discard after.link.ask(fenceRequest(after.store), 10_000)
+          discard after.link.ask(fenceRequest(after.store), 10_000)
+        discard st.drainInbox()
+        doAssert st.settle(st.recordsReady), "the store was left closed: " & st.saidText(serial)
+        doAssert st.recordsAccess.store == kept, "the close finished and the store was opened again"
+        doAssert not st.said("Imported the records database", serial), st.saidText(serial)
+        doAssert st.editsOf(0).has(teKilled, 9)
+        doAssert 9 in editsIn(st.recordsFile, a).lists[teKilled]
+      finally:
+        pauseRelease.store(1_000_000)
+        pauseGate = false
+        importCloseAskMs = saved
+        setJobHook(nil)
+      st.shutdown()
+
+    block folderCopyChecking:
+      var st = start(config)
+      fault(copy, fkDelay, {foStat}, delay = initDuration(seconds = 3))
+      try:
+        st.apply Command(kind: ckOpenProject, projectPath: job)
+        doAssert st.settle(st.inProject), "the project did not open"
+        doAssert st.folderCopyWhy == "checking", st.folderCopyWhy
+      finally:
+        releaseAll()
       st.shutdown()
 
   echo "tdbimport: done"

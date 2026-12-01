@@ -65,10 +65,7 @@ const
       "the database layer looks at its own files by stat; it opens the header of a lone " &
       "journal and of a main database file (a copy not open here) and reserves a backup " &
       "name itself, which `fs` would refuse"),
-    ("core/state.nim", "getFileInfo",
-      "Import's confirmation, drawn before the job, stats the folder copy and the local " &
-      "database: the same two files the menu already looks at (`fileExists` in " &
-      "ui/imgui/app.nim). The swap itself is a job and goes through `fs`")]
+    ]
     ## every call past the seam the program makes, and why it may: each on
     ## the program's own folders, or on a thread of its own
   UiThread = ["core/state.nim", "remote/", "view/", "ui/"]
