@@ -292,11 +292,14 @@ share one value (same unit, same curve).
   plan's, or an end frequency 1 Hz off is over that, and the limits table shows the measured
   difference against the limit. Before that difference, the recorded reference is lined up
   with the project's reference by the delay the program measures, fractions of a sample
-  included, and the row says that delay when it is not zero. The delay fails only above its
-  own limit (Delay ≤, in samples, beside Same sweep ≤; the default is 0.5; a value not above
-  zero, or empty, is refused and the default stays). Samples shifted in at an end are left
-  out of the comparison, and the row says how many. Opposite polarity is named and
-  fails; nothing is reversed to make them match. Rounding to the file's sample format does not.
+  included, and the row says that delay only when it was measured and is not zero. A match
+  that is not clear, or a peak at the edge of the search, is not a measured delay: the row
+  says there is no clear match within the search range (and gives that range) and fails for
+  that reason. The delay fails only above its own limit (Delay ≤, in samples, beside Same
+  sweep ≤; the default is 0.5; a value not above zero, or empty, is refused and the previous
+  value stays). Samples shifted in at an end are left out of the comparison, and the row says
+  how many. Opposite polarity is named and fails, and the row still says the measured delay;
+  nothing is reversed to make them match. Rounding to the file's sample format does not.
   A pilot that is not the plan fails the file, the verdict
   opening with "the recorded pilot is not the project's reference sweep" and naming how the two
   differ; the limits table has a failed row for it ("recorded pilot to the plan: the same
@@ -304,8 +307,9 @@ share one value (same unit, same curve).
   when the pilot itself is the plan. A recorded
   pilot that is the plan's sweep with its sign reversed (average phase
   to the plan within the average phase limit of 180°) is said as such, "the recorded pilot is
-  the project's reference sweep with opposite polarity (average phase N°)", N near 180°: a
-  finding, nothing is reversed, and the file still fails. The limits table adds the pilot's
+  the project's reference sweep with opposite polarity (average phase N°)", N near 180°, and
+  the row still says the measured delay: a finding, nothing is reversed, and the file still
+  fails. The limits table adds the pilot's
   two rows ("recorded pilot to the plan") and the ground force's phase to the file's own reference trace ("not judged": what the vibrator did
   against what it was told). The phase plot draws the ground force against the file's
   reference and against the stored reference; the frequency plot the file's reference, the

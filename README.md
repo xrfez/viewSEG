@@ -43,7 +43,7 @@ sort, a summary you can read at a glance, and a CSV for the daily report.
 **Vibrator QC.** Phase, force, frequency and distortion for every sweep, judged against
 the sweep the project planned and not only against the pilot the vibrator recorded. A
 vibrator that sweeps the wrong band, stops early or runs with reversed polarity fails, and
-the verdict says which.
+the verdict says which. A delay is named only when it was measured.
 
 ![Vibrator QC of one sweep](docs/images/vibrator.png)
 

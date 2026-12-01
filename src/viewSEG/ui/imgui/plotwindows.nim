@@ -991,8 +991,7 @@ proc drawVibratorSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow
         res.notes.add "Delay must be " & SweepDelayRange.words & ", not " &
           (if typed.isNaN: "empty" else: sensible(typed)) & "."
     tip("The recorded reference against the project's reference: the delay, in samples, at " &
-      "most this. Empty, zero and a negative value are refused; the default, 0.5 samples, " &
-      "stays.")
+      "most this. Empty, zero and a negative value are refused; the previous value stays.")
     igSameLine(0, -1)
     igTextUnformatted("samples", nil)
     igSeparator()

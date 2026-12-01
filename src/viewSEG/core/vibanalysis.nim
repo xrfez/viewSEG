@@ -539,29 +539,35 @@ proc overlapDiff(plan, pilot: openArray[float32]; dt: float64):
   result.reversed = pic.table.polarity == "reversed" and pic.table.peak <= -0.99
   result.phase = phaseMeanOf(pic.phase.ys)
 
+func searchMs(dt: float64; n: int): float64 =
+  ## The lead-in or lag `alignStored` looks through, either way, for traces of `n` samples.
+  if not (dt > 0 and dt < Inf) or n < 2: return MaxAlignShiftMs
+  clamp(MaxAlignShiftMs, dt, float64(n - 1) * dt)
+
+func noClearMatchWords(rangeMs: float64): string =
+  ## A delay is said only when it was measured. A match under `NoClearMatch`, or a peak at
+  ## an end of the lags, is not one: the row names neither a sidelobe nor a guessed delay.
+  "there is no clear match between the recorded reference and the project's reference " &
+    "within the search range of ±" & plain(rangeMs, 0) & " ms"
+
 proc linedByDelay(plan, pilot: openArray[float32]; dt, limit, delayLimit: float64):
     PilotPlanResult =
   ## The recorded reference lined up with the project's reference by the delay
   ## `alignStored` measures, then the RMS-matched difference of the overlap. A delay
-  ## that cannot be measured is said, not guessed as zero. Samples shifted in at an
-  ## end are left out of the comparison.
+  ## is said only when that match is at least `NoClearMatch` and the peak is inside the
+  ## search, not at its edge: otherwise the row says there is no clear match within the
+  ## search range and fails for that reason, and a sidelobe is never named as the delay.
+  ## Samples shifted in at an end are left out of the comparison. Neither trace is altered.
   if silent(plan) or silent(pilot):
     var none = missed("the delay between the recorded reference and the project's reference " &
       "cannot be measured (one side has no amplitude)", "–", "–", NaN, NaN)
     none.delayFails = true
     return none
   let al = alignStored(pilot, plan, dt)
-  if not al.found:
-    if al.pastRange:
-      let rangeMs = clamp(MaxAlignShiftMs, dt, float64(max(plan.len, pilot.len) - 1) * dt)
-      var over = missed("the delay between the recorded reference and the project's " &
-        "reference is larger than the search range of " & plain(rangeMs, 0) &
-        " ms (limit " & plain(delayLimit, 1) & " samples)", "–",
-        plain(delayLimit, 1) & " samples", NaN, delayLimit)
-      over.delayFails = true
-      return over
-    var none = missed("the delay between the recorded reference and the project's " &
-      "reference cannot be measured (no clear correlation peak)", "–", "–", NaN, NaN)
+  let measured = al.found and not al.pastRange and al.match >= NoClearMatch
+  if not measured:
+    var none = missed(noClearMatchWords(searchMs(dt, max(plan.len, pilot.len))),
+      "–", "–", NaN, NaN)
     none.delayFails = true
     return none
   let shiftSamples = if abs(al.shiftMs) < 1e-6: 0.0 else: al.shiftMs / dt
@@ -646,11 +652,14 @@ proc pilotMatchesPlan*(ask: PilotPlan): PilotPlanResult =
   ## Whether the recorded reference is the project's reference: cut to the reference's time
   ## range, the same sample count and sample rate, and, only then, lined up by the delay
   ## the program measures and nearly the same signal (`pictureOf`, amplitudes matched,
-  ## polarity not flipped). The difference is the RMS of what remains divided by the RMS of
-  ## the reference, in percent, at most `ask.limitPct` (`SweepMatchPct` when that is not
-  ## above zero). The delay fails only above `ask.delayLimitSamples` (`SweepDelaySamples`
-  ## when that is not above zero). A count or a rate that differs is said with both files;
-  ## a recorded reference that ends before the project's is a difference, not "not compared".
+  ## polarity not flipped). The delay is said only when it was measured (a match of at least
+  ## `NoClearMatch`, the peak inside the search); otherwise the row says there is no clear
+  ## match within the search range and fails for that reason. The difference is the RMS of
+  ## what remains divided by the RMS of the reference, in percent, at most `ask.limitPct`
+  ## (`SweepMatchPct` when that is not above zero). The delay fails only above
+  ## `ask.delayLimitSamples` (`SweepDelaySamples` when that is not above zero). A count or a
+  ## rate that differs is said with both files; a recorded reference that ends before the
+  ## project's is a difference, not "not compared".
   let planWhere = whoOf(ask.planWhere, "the stored reference")
   let pilotWhere = whoOf(ask.pilotWhere, "the recorded pilot")
   let limit = if ask.limitPct > 0 and ask.limitPct < Inf: ask.limitPct else: SweepMatchPct
@@ -1095,11 +1104,10 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
       if match.words.len > 0: result.qc.plan.sweep = match.words
     let avgPhase = result.qc.plan.rows[ord(qlAvgPhase)].measured
     # the plan's sweep negated (as a pilot wired the other way reads): a finding, said as it
-    # is; the pilot is not reversed, and the file fails. The existing sentence stays: the
-    # sweep words are cleared, and the row still shows the measured difference
+    # is; neither signal is reversed. The row keeps the measured delay (the correlation
+    # envelope, so the sign does not move it) and names the opposite polarity.
     result.qc.plan.opposite = phaseFails and not (avgPhase.isNaN or p.qc.avgPhaseDeg.isNaN) and
       180 - avgPhase <= p.qc.avgPhaseDeg
-    if result.qc.plan.opposite: result.qc.plan.sweep = ""
     var past: seq[string] = @[]
     # the gaps are the sweeps' as read (-20 dB, as `sweepFails` trusts), not the tracker's
     # extent, which reads noise in a listen time or before a lead-in as sweep

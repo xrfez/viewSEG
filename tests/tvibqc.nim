@@ -836,8 +836,8 @@ proc againstThePlan() =
     # sample compare, and the old frequency sentence is kept after the difference
     let r = againstPlan(planSweep(), planSweep(f1 = 60).referenceOf.sweepRow)
     doAssert r.qc.plan.verdict == qvFail and r.qc.verdict == qvFail, r.qc.line
-    doAssert r.qc.plan.sweep == "the delay between the recorded reference and the " &
-      "project's reference cannot be measured (no clear correlation peak); the project " &
+    doAssert r.qc.plan.sweep == "there is no clear match between the recorded reference " &
+      "and the project's reference within the search range of ±2000 ms; the project " &
       "reference sweeps 8-60 Hz in 10.0 s; the recorded pilot sweeps 8-80 Hz in 10.0 s",
       r.qc.plan.sweep
     doAssert r.qc.plan.delayFails and not r.qc.plan.sweepFails, r.qc.line
@@ -863,15 +863,13 @@ proc againstThePlan() =
     doAssert sweepRow == @["✗", PlanRowPrefix & SameSweepLimit, "500 samples",
       "0.5 samples", ""], $sweepRow
   block another_start_beyond_the_alignment_range:
-    # 2 600 ms: past the 2 s alignment looks through (it takes a peak at its edge, 1 995 ms).
-    # Was "the same sweep but not in step" and "alignment looks no further than 2.0 s";
-    # the samples at that shift are not the plan, so the difference fails it
+    # 2 600 ms: past the search. A sidelobe under NoClearMatch is not the delay.
+    # Was "1986.1 ms later" from that sidelobe, and before that "not in step".
     let r = againstPlan(planSweep(delayMs = 2600), planSweep().referenceOf.sweepRow)
     doAssert r.qc.plan.verdict == qvFail and r.qc.verdict == qvFail, r.qc.line
-    doAssert r.qc.plan.sweep == "the recorded reference is 1986.1 ms later than the " &
-      "project's reference; 1987 samples at the end are left out; the delay is 1986.1 " &
-      "samples (limit 0.5 samples); the difference is 141.5 % of the signal (limit 1 %)",
+    doAssert "no clear match" in r.qc.plan.sweep and "±2000 ms" in r.qc.plan.sweep,
       r.qc.plan.sweep
+    doAssert "later" notin r.qc.plan.sweep and "1986" notin r.qc.plan.sweep, r.qc.plan.sweep
     doAssert "alignment looks no further than 2.0 s either way" notin r.qc.line, r.qc.line
   block traces_shorter_than_the_sweep_pass_on_the_part_recorded:
     # the force traces end at 8 s of a 10 s sweep (the pilot and the plan the whole sweep)
@@ -887,17 +885,24 @@ proc againstThePlan() =
     doAssert "the last 2.0 s of the reference sweep lie past the end of this file's " &
       "traces: not judged" in r.qc.line, r.qc.line
   block a_pilot_of_opposite_polarity_is_said:
-    # the recorded pilot is the plan's sweep negated: a finding, said as it is, nothing flipped;
-    # the file still fails
+    # the recorded pilot is the plan's sweep negated and 1 sample later: a finding, said as it
+    # is, nothing flipped; the file still fails, and the row still says the measured delay
     let base = planSweep().referenceOf.sweepRow
     var pilot = base
     for v in pilot.mitems: v = -v
-    let r = againstPlan(planSweep(), base, pilot = pilot)
+    var late = newSeq[float32](pilot.len)
+    sincInto(pilot, late, 0, -1.0)
+    let r = againstPlan(planSweep(), base, pilot = late)
     doAssert r.qc.verdict == qvFail and r.qc.plan.verdict == qvFail and r.qc.plan.opposite,
       r.qc.line
     doAssert r.qc.line.startsWith("✗ FAIL: the recorded pilot is the project's reference " &
-      "sweep with opposite polarity (average phase " & "180°); ground force "), r.qc.line
-    doAssert r.qc.plan.sweep == "", r.qc.plan.sweep
+      "sweep with opposite polarity (average phase " & "180°)"), r.qc.line
+    doAssert "ground force " in r.qc.line, r.qc.line
+    # Seen to fail: opposite polarity cleared the sweep sentence, so a reversed recorded
+    # reference did not say its delay. The delay is measured on the envelope (the magnitude),
+    # neither signal flipped, and the row names the opposite polarity.
+    doAssert "opposite polarity" in r.qc.plan.sweep and
+      "the recorded reference is" in r.qc.plan.sweep, r.qc.plan.sweep
     doAssert "not in step" notin r.qc.line and "is not the project's" notin r.qc.line,
       r.qc.line
     doAssert r.qc.plan.rows[ord(qlAvgPhase)].measured > 170, $r.qc.plan.rows[0].measured
@@ -1050,11 +1055,10 @@ proc sameSweepReadsTheSame() =
   block higher_end:
     let r = againstPlan(planSweep(), planSweep(f1 = 82).referenceOf.sweepRow)
     doAssert r.qc.plan.verdict == qvFail and not r.qc.plan.sameSweep, r.qc.line
-    doAssert r.qc.plan.sweep == "the recorded reference is 53.5 ms later than the " &
-      "project's reference; 54 samples at the end are left out; the delay is 53.5 samples " &
-      "(limit 0.5 samples); the difference is 148.1 % of the signal (limit 1 %); the " &
-      "project reference sweeps 8-82 Hz in 10.0 s; the recorded pilot sweeps 8-80 Hz in " &
-      "10.0 s", r.qc.plan.sweep
+    doAssert r.qc.plan.sweep == "there is no clear match between the recorded reference " &
+      "and the project's reference within the search range of ±2000 ms; the project " &
+      "reference sweeps 8-82 Hz in 10.0 s; the recorded pilot sweeps 8-80 Hz in 10.0 s",
+      r.qc.plan.sweep
     doAssert r.qc.plan.sweep in r.qc.line, r.qc.line
   block the_plan_is_read_as_stored_not_as_moved:
     # the file sweeps 8-88 Hz in 11 s; the alignment still moves the plan earlier, and the
@@ -1291,15 +1295,14 @@ proc pilotMatchIsExact() =
     doAssert not r.same and "limit 1 %" in r.words, r.words
   block an_end_2_hz_off_shows_the_difference_not_a_false_count:
     ## Seen to fail: 8-80 against 8-82 of the same length read "ends before it, with
-    ## 9 947 samples" where the plan has 10 000. The difference on these samples is 136.5 %.
+    ## 9 947 samples" where the plan has 10 000. A peak under NoClearMatch is not a delay.
     let other = SynthSweep(f0: 8, f1: 82, seconds: 10, tailS: 0.001, taperS: 0.1,
       amp: 1).sweepRow
     doAssert other.len == plan.len, $(other.len, plan.len)
     let r = pilotMatchesPlan(askOf(plan, other))
-    doAssert not r.same and r.words == "the recorded reference is 53.5 ms earlier than " &
-      "the project's reference; 54 samples at the start are left out; the delay is 53.5 " &
-      "samples (limit 0.5 samples); the difference is 148.1 % of the signal (limit 1 %)",
-      r.words
+    doAssert not r.same and r.delayFails and r.words == "there is no clear match between " &
+      "the recorded reference and the project's reference within the search range of " &
+      "±2000 ms", r.words
     doAssert "ends before it" notin r.words and "9 947" notin r.words, r.words
   block a_louder_pilot_of_the_same_sweep_passes:
     ## Seen to fail: a pilot 1000 times the reference read "the difference is 99900 %".
@@ -1332,7 +1335,8 @@ proc shiftedBy(src: seq[float32]; samples: float64): seq[float32] =
 proc theDelayIsSaid() =
   ## The recorded reference is lined up by the delay the program measures, then compared.
   ## A known shift is the number the row must show. One just inside the limit passes, one
-  ## just outside fails. A delay past the search is said as past it, not as a peak inside it.
+  ## just outside fails. A delay past the search, or a match under NoClearMatch, is not said
+  ## as a delay: there is no clear match within the search range.
   ## Seen to fail: before that lining up, +1 sample failed on the difference and -1 sample
   ## was not tried; 0.2 of a sample was rounded to zero and then failed on the difference.
   let plan = SynthSweep(f0: 8, f1: 80, seconds: 10, tailS: 0.001, taperS: 0.1,
@@ -1368,9 +1372,25 @@ proc theDelayIsSaid() =
   block past_the_search_is_said:
     let r = pilotMatchesPlan(askOf(plan, shiftedBy(plan, 2100)))
     doAssert not r.same and r.delayFails and r.judged, r.words
-    doAssert "larger than the search range of 2000 ms" in r.words, r.words
-    doAssert "limit 0.5 samples" in r.words, r.words
-    doAssert "1986" notin r.words and "1995" notin r.words, r.words
+    doAssert r.words == "there is no clear match between the recorded reference and the " &
+      "project's reference within the search range of ±2000 ms", r.words
+    doAssert "1986" notin r.words and "1995" notin r.words and "later" notin r.words, r.words
+  block a_sidelobe_is_not_the_delay:
+    ## Seen to fail: an 8-80 Hz, 10 s sweep starting 2600 ms late was said "1986.1 ms later"
+    ## from an interior sidelobe (match under NoClearMatch). 2000, 2100 and 3000 ms said a
+    ## different sentence. A delay is said only when measured: no clear match within the
+    ## search range, the same words, and a fail, for all four.
+    let stored = planSweep().referenceOf.sweepRow
+    var said: seq[string] = @[]
+    for ms in [2600.0, 2000.0, 2100.0, 3000.0]:
+      let r = againstPlan(planSweep(delayMs = ms), stored)
+      doAssert r.qc.plan.verdict == qvFail and r.qc.verdict == qvFail, $ms & " " & r.qc.line
+      doAssert "no clear match" in r.qc.plan.sweep and "search range" in r.qc.plan.sweep,
+        $ms & " " & r.qc.plan.sweep
+      doAssert "later" notin r.qc.plan.sweep and "earlier" notin r.qc.plan.sweep,
+        $ms & " " & r.qc.plan.sweep
+      said.add r.qc.plan.sweep
+    doAssert said[0] == said[1] and said[0] == said[2] and said[0] == said[3], $said
   block a_bad_delay_limit_is_the_default:
     let late = shiftedBy(plan, 1)
     for bad in [0.0, -1.0, NaN, Inf]:
