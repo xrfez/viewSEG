@@ -473,11 +473,9 @@ proc runCommand*(state: var AppState; fe: Frontend; arguments: string;
   # no project: a survey, a shot log or a stored reference is a write
   if not state.inProject and kind in RaisedWithoutProject:
     need = nWrite
-  # a kept survey is not in the command's fields: clearing it is what the project keeps
-  if kind == ckClearSurvey and state.inProject and
-      (state.project.doc.hasSurvey or state.project.doc.hasImport):
-    need = nKeep
-  why = doorWords(kind, state.agentLevel, need)
+  # not in the command's fields: the same reason clear itself would give
+  if kind == ckClearSurvey: why = state.clearSurveyRefusal(coAgent)
+  else: why = doorWords(kind, state.agentLevel, need)
   if why.len > 0: return refused([why])
   c.origin = coAgent # what it changes is for the session only: core decides (`keeps`)
   var passed = false

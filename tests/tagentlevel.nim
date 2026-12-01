@@ -143,7 +143,7 @@ proc main*() =
     doAssert needOf(c) == nChange
     c.openChoice.demuxDir = "/some/folder"
     doAssert needOf(c) == nWrite
-    doAssert needOf(newCommand(ckClearSurvey)) == nChange, "the floor; raised when known"
+    doAssert needOf(newCommand(ckClearSurvey)) == nChange, "the floor; the refusal knows"
     for k in CommandKind:
       if k != ckReopen: doAssert needOf(newCommand(k)) == NeedOf[k], $k
 

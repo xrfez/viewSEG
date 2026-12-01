@@ -172,9 +172,9 @@ const NeedOf*: array[CommandKind, Need] = [
   ## A housekeeping write (the index cache, a records touch, a project's lock and
   ## owner note, the program's own temp files) is not a class: it rides with the
   ## purpose of the command. A read, however large, is not a write.
-  ## `ckClearSurvey` is a keep when the project keeps the survey and a change
-  ## otherwise: that is not in its fields, so its floor is the change and the
-  ## keep that deletes the kept survey is admitted again with the need then known.
+  ## `ckClearSurvey`'s floor is the change. Whether the project keeps the survey,
+  ## and whether it is read-only, is not in the command: `clearSurveyRefusal`
+  ## answers, and the door uses that.
   ## `ckUpdateSurvey`, `ckImportShotLog` and the stored-reference kinds are
   ## keep: what the project stores. With no project the door raises them to
   ## write (`RaisedWithoutProject`). A copy with no project is asked and then

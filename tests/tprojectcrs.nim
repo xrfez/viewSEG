@@ -36,7 +36,7 @@
 ## the change works. An answer that comes after the survey is in is not applied (said once).
 ## A read-only project that keeps a datum-less file refuses a change or a clearing of that
 ## file's system, for the window and for an agent at every level, and a late answer, with
-## the read-only sentence; nothing is written.
+## the reason clear would give; nothing is written.
 ##
 ## Seen to fail: with the lock not checked, "the locked system changed"; with the answer not
 ## checked, "a late answer changed the locked system"; with a file's answer taken
@@ -54,7 +54,9 @@
 ## look-ups made stale neither on a project's opening nor on its closing, "the run's system
 ## came back after the project closed" (either alone is covered by the other); with a
 ## read-only project that keeps a file still naming the clear steps, or telling an agent
-## below keep to raise its level, "a read-only project was told to clear"; and, from
+## below keep to raise its level, "a read-only project was told to clear"; with a read-only
+## project that keeps no survey still naming the read-only sentence for a session-only file,
+## "clear succeeded but the sentence was"; and, from
 ## before: with the writer leaving out the files' systems, "a file's system came back"; with
 ## the reader taking a node that has neither code nor wkt, "(crs (name "nothing"))" was not
 ## said; with the identity not compared, "another size" kept the system.
@@ -750,10 +752,9 @@ proc main*() =
         discard st.shutdown()
 
       block read_only_kept_file:
-        # A read-only project keeps a datum-less file. choose crs is the read-only
-        # sentence at keep and below keep, for the window and for an agent, and for
+        # A read-only project keeps a datum-less file. choose crs names the reason clear
+        # would give, at keep and below keep, for the window and for an agent, and for
         # a late answer. Clear is refused. Nothing is written.
-        const Ro = "The project is read-only: the coordinate system of rokept.p1 is not changed."
         let file = fx.dir / "rokept.p1"
         var lf = PLogicalFile(format: pfP1, header: @["H0100 angles and no datum"])
         var rec = initP1Record()
@@ -779,11 +780,15 @@ proc main*() =
           st.lastText
         let kept = st.project.doc.survey[0].original.absolute
         doAssert kept.extractFilename == "rokept.p1", kept
+        proc refused(name: string): string =
+          "The coordinate system of " & name &
+            " cannot be changed while the survey is loaded. the project is open read-only (" &
+            st.project.whyReadOnly & ")"
         proc ask(st: var AppState; origin: CommandOrigin; level: AgentLevel; byHand: bool) =
           st.agentLevel = level
           st.apply Command(kind: ckChooseCrs, origin: origin, crsChoice: CrsChoice(path: kept,
             code: "EPSG:4326", byHand: byHand))
-          doAssert st.settle(st.jobs.active.len == 0) and st.lastText == Ro,
+          doAssert st.settle(st.jobs.active.len == 0) and st.lastText == refused("rokept.p1"),
             "a read-only project was told to clear: " & st.lastText
           var picked = CrsDef()
           doAssert not st.crsChoices.chosenFor(kept, picked), "a refused choice was stored"
@@ -797,7 +802,8 @@ proc main*() =
         let copyPath = st.project.dir.partOf(st.project.doc.survey[0].copy)
         st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: copyPath,
           code: "EPSG:4326", byHand: true))
-        doAssert st.settle(st.jobs.active.len == 0) and st.lastText == Ro, st.lastText
+        doAssert st.settle(st.jobs.active.len == 0) and st.lastText == refused("rokept.p1"),
+          st.lastText
         st.apply Command(kind: ckClearSurvey)
         doAssert "open read-only" in st.lastText, st.lastText
         doAssert st.project.doc.survey[0].crs.get.def.code == "EPSG:4267"
@@ -811,8 +817,7 @@ proc main*() =
           code: "EPSG:4326", byHand: true))
         st.project.doc.survey.add SurveyCopy(kind: jkP1, copy: "survey/files/rolate.p1",
           original: ProjectPath(absolute: late))
-        doAssert st.settle(st.jobs.active.len == 0) and st.lastText ==
-          "The project is read-only: the coordinate system of rolate.p1 is not changed.",
+        doAssert st.settle(st.jobs.active.len == 0) and st.lastText == refused("rolate.p1"),
           st.lastText
         var picked = CrsDef()
         doAssert not st.crsChoices.chosenFor(late, picked), "the late answer was stored"
@@ -822,13 +827,95 @@ proc main*() =
           byHand: true))
         st.project.doc.survey.add SurveyCopy(kind: jkP1, copy: "survey/files/rolatew.p1",
           original: ProjectPath(absolute: lateW))
-        doAssert st.settle(st.jobs.active.len == 0) and st.lastText ==
-          "The project is read-only: the coordinate system of rolatew.p1 is not changed.",
+        doAssert st.settle(st.jobs.active.len == 0) and st.lastText == refused("rolatew.p1"),
           st.lastText
         st.flushFiles()
         doAssert readFile(documentOf(job)) == before, "the late answer wrote the project"
         discard st.shutdown()
         discard owner.shutdown()
+
+      block sentence_follows_clear:
+        # The lock sentence equals the clear steps exactly when clear then succeeds, and
+        # otherwise names the reason clear gave. Seen to fail first: a read-only project that
+        # keeps no survey, with a session-only file, was told the read-only sentence although
+        # clear then succeeded.
+        let sample = currentSourcePath().parentDir.parentDir / "samples" / "land" / "land.s"
+        let file = fx.dir / "session.s"
+        copyFile(sample, file)
+        proc stepsFor(name: string): string =
+          "The coordinate system of " & name &
+            " cannot be changed while the survey is loaded: clear the survey " &
+            "(Project > Clear survey), choose the system, then load the survey files again."
+        proc one(readOnly, kept: bool; origin: CommandOrigin; level: AgentLevel;
+            tag: string): string =
+          let job = fx.dir / ("sf" & tag)
+          var st = start(config)
+          var holder: AppState
+          var haveHolder = false
+          if readOnly:
+            holder = start(config)
+            haveHolder = true
+            holder.newProject(job)
+            if kept:
+              holder.project.doc.survey = @[SurveyCopy(kind: jkSps,
+                copy: "survey/files/session.s", original: ProjectPath(absolute: file))]
+              holder.projectChanged()
+              holder.flushFiles()
+            st.apply Command(kind: ckOpenProject, projectPath: job)
+            if not st.settle(st.inProject and st.project.readOnly and
+                st.jobs.active.len == 0):
+              result = tag & ": not opened read-only: " & st.lastText
+          else:
+            st.newProject(job)
+            if kept:
+              st.project.doc.survey = @[SurveyCopy(kind: jkSps,
+                copy: "survey/files/session.s", original: ProjectPath(absolute: file))]
+          if result.len == 0 and not kept:
+            st.apply Command(kind: ckLoadSurvey, paths: @[file])
+            if not st.settle(st.survey.findFile(file) >= 0 and st.jobs.active.len == 0):
+              result = tag & ": the file did not load: " & st.lastText
+          if result.len == 0:
+            let path = if kept: st.project.doc.survey[0].original.absolute else: file
+            st.agentLevel = level
+            st.apply Command(kind: ckChooseCrs, origin: origin, crsChoice: CrsChoice(
+              path: path, code: "EPSG:4326", byHand: true))
+            if not st.settle(st.jobs.active.len == 0):
+              result = tag & ": the choice did not finish: " & st.lastText
+            else:
+              let sentence = st.lastText
+              let had = st.surveyInEffect
+              st.apply Command(kind: ckClearSurvey, origin: origin)
+              let cleared = had and not st.surveyInEffect
+              let steps = stepsFor(path.extractFilename)
+              if cleared:
+                if sentence != steps:
+                  result = tag & ": clear succeeded but the sentence was: " & sentence
+              else:
+                let told = st.lastText
+                let prefix = "Ignored \"" & $ckClearSurvey & "\": "
+                if not told.startsWith(prefix) or told.len < prefix.len + 1 or
+                    told[^1] != '.':
+                  result = tag & ": clear neither succeeded nor refused: " & told
+                else:
+                  let why = told[prefix.len .. ^2]
+                  if why notin sentence:
+                    result = tag & ": the sentence did not name the reason\n  " &
+                      sentence & "\n  " & why
+                  elif sentence == steps:
+                    result = tag & ": clear failed but the sentence was the steps"
+          discard st.shutdown()
+          if haveHolder: discard holder.shutdown()
+        var missed: seq[string] = @[]
+        # read-only session-only first, so that cell is the failure seen first
+        for readOnly in [true, false]:
+          for kept in [false, true]:
+            for who in [(origin: coWindow, level: alKeep, name: "window"),
+                (origin: coAgent, level: alChange, name: "below"),
+                (origin: coAgent, level: alKeep, name: "keep")]:
+              let tag = (if readOnly: "ro" else: "wr") & (if kept: "K" else: "S") & who.name
+              let got = one(readOnly, kept, who.origin, who.level, tag)
+              if got.len > 0: missed.add got
+        doAssert missed.len == 0, missed.join("\n")
 
       block chosen_by_hand:
         var st = start(config)

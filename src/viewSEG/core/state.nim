@@ -11956,27 +11956,36 @@ func crsLocked(state: AppState): bool =
   ## Whether the project's coordinate system is locked: a project is open and has a survey.
   state.inProject and state.project.doc.hasSurvey
 
+func clearSurveyRefusal*(state: AppState; origin: CommandOrigin): string =
+  ## Why the survey cannot be cleared now; "" when it can. A read-only project that
+  ## keeps the survey cannot. An agent below the level clear needs cannot: keep while
+  ## the project keeps it, otherwise change. A window is not held to a level. `clear
+  ## survey` refuses with these words, and the locked survey-file sentence uses them.
+  let kept = state.inProject and
+    (state.project.doc.hasSurvey or state.project.doc.hasImport)
+  if kept and state.project.readOnly:
+    return "the project is open read-only (" & state.project.whyReadOnly & ")"
+  if origin != coWindow:
+    let need =
+      if kept: alKeep
+      else: alChange
+    if state.agentLevel < need:
+      return "\"" & $ckClearSurvey & "\" needs " & agentLevelWord(need) &
+        "; this run is at " & agentLevelWord(state.agentLevel) &
+        ". The user raises it in Settings > Agent."
+  ""
+
 func fileCrsLockedWords(state: AppState; name: string; origin: CommandOrigin): string =
   ## What is said when the source system of survey file `name` cannot be changed: the
-  ## survey is loaded. A read-only project says that, for the window and for an agent at
-  ## every level; a late answer uses the same words. Otherwise clear it, choose the system,
-  ## then load the files again. An agent who cannot clear is told the door's words for
-  ## `clear survey` (below keep while the project keeps the survey, otherwise below
-  ## change), not those steps.
-  if state.inProject and state.project.readOnly:
-    return "The project is read-only: the coordinate system of " & name & " is not changed."
-  let need =
-    if state.inProject and (state.project.doc.hasSurvey or state.project.doc.hasImport):
-      alKeep
-    else: alChange
-  if origin != coWindow and state.agentLevel < need:
-    "The coordinate system of " & name & " cannot be changed while the survey is loaded. \"" &
-      $ckClearSurvey & "\" needs " & agentLevelWord(need) & "; this run is at " &
-      agentLevelWord(state.agentLevel) & ". The user raises it in Settings > Agent."
-  else:
+  ## survey is loaded. The clear steps, when the survey can be cleared now; otherwise
+  ## the reason `clear survey` would give (`clearSurveyRefusal`).
+  let why = state.clearSurveyRefusal(origin)
+  if why.len == 0:
     "The coordinate system of " & name & " cannot be changed while the survey is loaded: " &
       "clear the survey (Project > Clear survey), choose the system, then load the survey " &
       "files again."
+  else:
+    "The coordinate system of " & name & " cannot be changed while the survey is loaded. " & why
 
 proc refuseCrs(state: var AppState; code, why: string) =
   state.log.add(sevWarning, "project", "The coordinate system \"" & code.shownCode &
@@ -14507,9 +14516,9 @@ proc clearSurvey(state: var AppState; cmd: Command) =
   ## copies and `survey.bin`), so that it does not come back at the next open.
   template p: untyped = state.project
   let keptInProject = state.inProject and (p.doc.hasSurvey or p.doc.hasImport)
+  let why = state.clearSurveyRefusal(cmd.origin)
   if not state.surveyInEffect: state.ignore(cmd, "no survey is imported")
-  elif keptInProject and p.readOnly:
-    state.ignore(cmd, "the project is open read-only (" & p.whyReadOnly & ")")
+  elif why.len > 0: state.ignore(cmd, why)
   else:
     state.dropAutoO() # the O file being made is not wanted any more
     # An import under way: cancelled, and what its job does after this is undone.

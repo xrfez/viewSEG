@@ -360,9 +360,10 @@ text. A reopened survey is placed into the project's coordinate system as a file
 on the map is, from a system the user chose for that file (kept with its copy) or, when they
 chose none, from what the file says. Once that survey file is loaded, a change or a clearing
 of the system chosen for it is refused and changes nothing, as is an answer that arrives
-after the file is loaded: clear the survey (Project > Clear survey), choose the system,
-then load the survey files again, unless the project is read-only ("The project is
-read-only: the coordinate system of the file is not changed."). File > Open of a survey
+after the file is loaded. When the survey can be cleared, the log says "The coordinate
+system of <file> cannot be changed while the survey is loaded: clear the survey (Project >
+Clear survey), choose the system, then load the survey files again." When it cannot, that
+sentence names the reason clear would give. File > Open of a survey
 file the project keeps is placed the same way.
 A file that cannot be placed is refused in those words
 and left out, and the project still opens. With no project system, a latitude/longitude file
@@ -492,7 +493,7 @@ survey is ready is matched once it is.
 **Clear survey** (Project > Clear survey, the Import survey window, this window's Survey part) removes the
 project's survey: its document entries, and on a background job its `survey/` folder (the
 copies and `survey.bin`). The originals the copies were made from are never touched. A
-project open read-only is not cleared.
+project open read-only that keeps a survey is not cleared.
 
 **Many files, one survey.** A project's data folders are its seismic data. The step after
 v1: a background scan of their headers (no samples) keeps each file's sources and
