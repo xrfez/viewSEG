@@ -9,7 +9,10 @@
 ##
 ## - SPS: its header records (H), its point records (R, S), its relation
 ##   records (X, O), in parts of at most `PartRecords` records;
-## - SEG P1: its logical files' shotpoint records;
+## - SEG P1: the first `HeadBytes` of its text, and its logical files'
+##   shotpoint records, each with the longitude and latitude the file gave
+##   (so a later open can place them without reading the file). A store
+##   written before those blocks is still read: the angles stay unknown;
 ## - a CSV table: its text.
 ##
 ## **The format** (`StoreFormat` 1), little-endian: a 16-byte magic, the
@@ -43,13 +46,14 @@ const
   PointMinBytes = 1 + 4 + 4 + 8 + 8 + 4 + 8 + 8 + 8
   RelationMinBytes = 1 + 4 + 8 + 4 + 1 + 4 + 4 + 8 + 8 + 4 + 8 + 8 + 4 + 4 + 4 + 4 + 8 + 8 + 8 + 4
   P1MinBytes = 4 + 4 + 8 + 1 + 8 + 8 + 8
+  AngleMinBytes = 8 + 8
 
 static: doAssert cpuEndian == littleEndian, "survey.bin is written little-endian"
 
 type
   BlockKind = enum
     bkNone = 0, bkFile = 1, bkHeaders = 2, bkPoints = 3, bkRelations = 4, bkP1 = 5,
-    bkCsv = 6, bkEnd = 255
+    bkCsv = 6, bkP1Angles = 7, bkFileHead = 8, bkEnd = 255
 
   StoredFile* = object
     ## One survey file as the store keeps it.
@@ -70,6 +74,8 @@ type
     onSps*: proc (f: StoredFile; part: SpsFile) {.closure.}
       ## a part of an SPS file: its headers with every part, its records in order
     onP1*: proc (f: StoredFile; p1: P1File) {.closure.}
+    onHead*: proc (f: StoredFile; text: string) {.closure.}
+      ## the first bytes of a P1 file's text, before its records; nil when the store has none
     onCsv*: proc (f: StoredFile; text: string) {.closure.}
     onEnd*: proc (f: StoredFile) {.closure.}
 
@@ -181,6 +187,24 @@ proc p1Block(w: var Writer; lf: PLogicalFile) =
       w.buf.raw r.northing
       w.buf.raw r.depthOrElevation
   w.flushBlock(bkP1, n)
+
+proc fileHeadBlock(w: var Writer; text: string) =
+  ## The first `HeadBytes` of a P1 file's text, so a later open can read its datum
+  ## without the file.
+  let n = min(text.len, HeadBytes)
+  w.buf.str(if n == 0: "" else: text[0 ..< n])
+  w.flushBlock(bkFileHead, 1)
+
+proc p1AnglesBlock(w: var Writer; lf: PLogicalFile) =
+  ## Longitude and latitude of the records `p1Block` writes, in that order, before it.
+  var n = 0
+  for r in lf.records:
+    if r.lineName.len > 0 or not r.point.isNaN: inc n
+  for r in lf.records:
+    if r.lineName.len > 0 or not r.point.isNaN:
+      w.buf.raw r.longitude
+      w.buf.raw r.latitude
+  w.flushBlock(bkP1Angles, n)
 
 func cutAt(text: string; layout: TextLayout): int =
   ## Where a chunk of an SPS file is cut: after its last line end (a whole
@@ -325,7 +349,9 @@ proc writeStore*(dir: string; files: openArray[SurveyCopy]; ctx: JobContext;
         done += text.len
         let pf = parseP1(text, fin)
         w.fileBlock(sf, rdSource, sps21)
+        w.fileHeadBlock(text)
         for lf in pf.files:
+          w.p1AnglesBlock(lf)
           w.p1Block(lf)
           if lf.format == pfP1: result.sources += lf.records.len
       of jkCsv:
@@ -499,6 +525,7 @@ proc readStore*(path: string; ctx: JobContext; r: StoreReader) =
         $StoreFormat)
     var current = StoredFile()
     var headers: seq[SpsHeader] = @[]
+    var angles: seq[tuple[lon, lat: float64]] = @[]
     var revision = sps21
     var open = false
     let size = fs.getFileSize(path)
@@ -530,6 +557,7 @@ proc readStore*(path: string; ctx: JobContext; r: StoreReader) =
         c.get ns
         current.modified = initTime(secs, clamp(ns, 0, 999_999_999))
         headers = @[]
+        angles.setLen 0
         open = true
         if not r.onFile.isNil: r.onFile(current)
       of bkHeaders:
@@ -589,6 +617,17 @@ proc readStore*(path: string; ctx: JobContext; r: StoreReader) =
           x.rcvIndex = v
           part.relations.add x
         if not r.onSps.isNil: r.onSps(current, part)
+      of bkP1Angles:
+        c.needRecords(count, AngleMinBytes)
+        angles.setLen 0
+        for i in 0 ..< int(count):
+          var lon, lat: float64
+          c.get lon
+          c.get lat
+          angles.add (lon: lon, lat: lat)
+      of bkFileHead:
+        let text = c.getStr
+        if not r.onHead.isNil: r.onHead(current, text)
       of bkP1:
         var lf = PLogicalFile()
         lf.format = c.read8(low(PFormat), high(PFormat))
@@ -598,6 +637,8 @@ proc readStore*(path: string; ctx: JobContext; r: StoreReader) =
         lf.records = newSeqOfCap[P1Record](int(n))
         for i in 0 ..< int(n):
           var x = P1Record()
+          x.longitude = NaN
+          x.latitude = NaN
           x.lineName = c.getStr
           x.pointName = c.getStr
           c.get x.point
@@ -606,6 +647,11 @@ proc readStore*(path: string; ctx: JobContext; r: StoreReader) =
           c.get x.northing
           c.get x.depthOrElevation
           lf.records.add x
+        let nAngles = min(angles.len, lf.records.len)
+        for i in 0 ..< nAngles:
+          lf.records[i].longitude = angles[i].lon
+          lf.records[i].latitude = angles[i].lat
+        angles.setLen 0
         if not r.onP1.isNil: r.onP1(current, P1File(name: current.copy.extractFilename,
           files: @[lf]))
       of bkCsv:

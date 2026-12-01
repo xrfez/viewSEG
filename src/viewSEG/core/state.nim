@@ -10593,14 +10593,27 @@ proc openProject(state: var AppState; dir: string; by: CommandOrigin; make = fal
     openProjectWork(dir, state.inbox.poster, make, np, addr state.disk, state.recordsHome))
   (p.jobDir, p.jobBy, p.useSurvey) = (dir, by, useSurvey)
 
+proc surveyPlaces(state: AppState): seq[FilePlace] =
+  ## One `FilePlace` a kept survey file, for `restoreWork`: the map's system, and a source
+  ## the user chose for the copy or its original, else the system kept on the copy. The job
+  ## fills a missing source from the header text the store kept. No file is read.
+  template p: untyped = state.project
+  for c in p.doc.survey:
+    var fp = state.placeOf(p.dir.partOf(c.copy))
+    if fp.source.isNone and c.original.absolute.len > 0:
+      let alt = state.placeOf(c.original.absolute)
+      if alt.source.isSome: fp.source = alt.source
+    if fp.source.isNone and c.crs.isSome: fp.source = c.crs
+    result.add fp
+
 proc restoreSurvey(state: var AppState; layers: bool) =
   ## Makes the project's survey from its `survey.bin` (`restoreWork`), with
-  ## `layers` its map's layers too.
+  ## `layers` its map's layers too, placed into the project's system.
   template p: untyped = state.project
   p.survey = srLoading
   p.surveyJob = state.jobs.submit(JobSpec(title: "Load the project's survey",
     lane: jlBackground, exclusive: @[p.dir.partOf(SurveyFolder)]),
-    restoreWork(p.dir, p.doc, layers, state.inbox.poster))
+    restoreWork(p.dir, p.doc, layers, state.surveyPlaces, state.inbox.poster))
   inc p.revision
 
 proc keepSurvey(state: var AppState; files: seq[JoinFile]; resume: seq[ImportFile] = @[];
@@ -12410,10 +12423,13 @@ proc followSpreads(state: var AppState) =
       sp.compared = 0
       inc sp.revision
   else:
-    var paths: seq[string]
-    for f in want.files: paths.add f.path
+    var paths: seq[string] = @[]
+    var places: seq[FilePlace] = @[]
+    for f in want.files:
+      paths.add f.path
+      places.add state.placeOf(f.path)
     sp.job = state.jobs.submit(JobSpec(title: "Plan the spreads for the map",
-      lane: jlBackground, auto: true, reads: paths), spreadWork(paths, want.spec, made,
+      lane: jlBackground, auto: true, reads: paths), spreadWork(paths, places, want.spec, made,
       state.inbox.poster))
 
 proc takeSpreads(state: var AppState; m: sink Msg) =

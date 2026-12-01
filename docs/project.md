@@ -348,7 +348,9 @@ relation files of tens of millions of records), and reading them is the slow par
 import. When the user imports a survey with a project open, the import runs as always;
 then, on the background lane, its files are copied into `survey/files/` and read once
 more into `survey.bin` (`core/surveystore`). Every later use reads `survey.bin`, never the
-text:
+text. A reopened survey is placed into the project's coordinate system as a file loaded
+on the map is; a file that cannot be placed is refused in those words and left out, and
+the project still opens.
 
 - the map's survey layers (one per SPS or P1 file, made on a worker as when a survey file
   is loaded);
@@ -360,8 +362,10 @@ What is kept is what the files say, not what the options made of them: line and 
 fields as text beside their numbers, so the line names and trailing digits can change
 without a new read. The format (1): a 16-byte magic and the format number, then blocks
 (a kind, a count and a size before each payload): a file's block (its copy, its kinds, its
-size and time, and the domain its X records belong to), its SPS header records, its point records and relation records in parts
-of at most 65 536, a P1 logical file's shotpoints, a CSV table's text; an end block, then
+size and time, and the domain its X records belong to), its SPS header records, its point
+records and relation records in parts of at most 65 536, a P1 file's header text and, before
+each logical file's shotpoints, the records' longitude and latitude, a CSV table's text; an
+end block, then
 an XXH64 hash of every byte before it. The whole file's hash is checked before anything
 in it is used.
 

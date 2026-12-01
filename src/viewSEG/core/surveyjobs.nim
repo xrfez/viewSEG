@@ -351,7 +351,7 @@ proc startOfFile*(path: string): tuple[text: string; whole: bool] =
   head.setLen got
   (head, got >= info.size)
 
-func anglesOnly(file: P1File): bool =
+func anglesOnly*(file: P1File): bool =
   ## Whether the records give latitude and longitude and no record gives grid coordinates.
   result = false
   for lf in file.files:
@@ -360,16 +360,9 @@ func anglesOnly(file: P1File): bool =
         if not (r.easting.isNaN or r.northing.isNaN): return false
         if not (r.longitude.isNaN or r.latitude.isNaN): result = true
 
-proc resolvedPlace(path: string; kind: JoinFileKind; fp: FilePlace;
+proc applyHead(fp: FilePlace; kind: JoinFileKind; head: string; whole,
     anglesInRecords: bool): FilePlace =
-  ## `fp` with what the file's own first bytes add to it: the unit its headers say, whether
-  ## it gives angles (SPS: its headers; P1: `anglesInRecords`), and, when `fp` names no
-  ## source, the system its headers state: an EPSG code stated as such, or, for a file of
-  ## angles, the geographic system of the datum they name. A choice in `fp` is never
-  ## replaced. A file of angles that no choice and no header gives a datum is refused with
-  ## `CoordError` when there is a target to place it into; with none it is drawn as it is.
   result = fp
-  let (head, whole) = startOfFile(path)
   result.headUnit = headUnitOf(head, kind, whole)
   result.latLon = fp.latLon or anglesInRecords or
     (kind == jkSps and latLonOf(head, kind, whole))
@@ -386,7 +379,24 @@ proc resolvedPlace(path: string; kind: JoinFileKind; fp: FilePlace;
     raise newException(CoordError, fp.name & " gives latitude and longitude, and its " &
       "headers name no datum: choose the file's coordinate system before loading it.")
 
-proc keepHeadCrs(l: var SurveyLayer; fp: FilePlace) =
+proc resolvedPlace(path: string; kind: JoinFileKind; fp: FilePlace;
+    anglesInRecords: bool): FilePlace =
+  ## `fp` with what the file's own first bytes add to it. See `headPlace`: the same rules,
+  ## read from the file.
+  let (head, whole) = startOfFile(path)
+  applyHead(fp, kind, head, whole, anglesInRecords)
+
+proc headPlace*(fp: FilePlace; kind: JoinFileKind; head: string; whole,
+    anglesInRecords: bool): FilePlace =
+  ## `fp` with what header text `head` adds, as `resolvedPlace` does from a file's first
+  ## bytes: the unit its headers say, whether it gives angles (SPS: the text; P1:
+  ## `anglesInRecords`), and, when `fp` names no source, the system the text states. A
+  ## choice in `fp` is never replaced. No file is read. A file of angles that no choice and
+  ## no header gives a datum is refused with `CoordError` when there is a target to place it
+  ## into; with none it is drawn as it is.
+  applyHead(fp, kind, head, whole, anglesInRecords)
+
+proc keepHeadCrs*(l: var SurveyLayer; fp: FilePlace) =
   ## Keeps on the layer what the file's headers said, for the chooser's proposals.
   l.headCrs = fp.headCrs
   l.headUnit = fp.headUnit.unit
@@ -404,16 +414,27 @@ proc keepHeadOf*(l: var SurveyLayer; path: string; kind: JoinFileKind; angles = 
   except CatchableError:
     discard
 
+func headerText*(headers: openArray[SpsHeader]): string =
+  ## The H records as text, as a store kept them (a raw line, or the fields rebuilt), so a
+  ## header read can use them without the file.
+  for h in headers:
+    result.add (if h.raw.len > 0: h.raw
+      else: "H" & alignLeft(h.code, 3) & alignLeft(h.description, 28) & h.data) & "\n"
+
 proc keepHeadOf*(l: var SurveyLayer; headers: openArray[SpsHeader]) =
   ## Keeps on SPS layer `l` what the H records `headers` (as a store kept them) say of its
   ## system and unit, with no file read (a project's layers are made from its store).
-  var text = ""
-  for h in headers:
-    text.add (if h.raw.len > 0: h.raw
-      else: "H" & alignLeft(h.code, 3) & alignLeft(h.description, 28) & h.data) & "\n"
+  let text = headerText(headers)
   l.headCrs = headCrsOf(text, jkSps, whole = true)
   l.headUnit = headUnitOf(text, jkSps, whole = true).unit
   l.headLatLon = latLonOf(text, jkSps, whole = true)
+
+proc refuseLoad*(to: Poster; job: JobId; path, error: string) =
+  ## The map-only load's refusal, posted from a job that leaves one file out: `Cannot load
+  ## PATH: ERROR.` `error` is the `CoordError`'s words, which already end with a period, as
+  ## a failed load's do.
+  to.post Msg(job: job, kind: mkLog, entry: LogEntry(time: getTime(), severity: sevError,
+    source: path.extractFilename, text: "Cannot load " & path & ": " & error & "."))
 
 proc readSpsLayer(path: string; kind: FileKind; ctx: JobContext; p: var Problems;
     lines: JoinOptions; place: FilePlace): SurveyLayer =
@@ -1131,33 +1152,61 @@ proc movesApplyWork*(file: ptr SeismicFile; path: string; session: SessionId;
     to.post Msg(job: ctx.id, kind: mkMoves, movedSession: session, movedCount: changed,
       movedRevision: revision, movedBases: posted)
 
-proc readGeometry*(paths: openArray[string]; ctx: JobContext; to: Poster): SurveyGeometry =
+proc readGeometry*(paths: openArray[string]; places: openArray[FilePlace];
+    ctx: JobContext; to: Poster): SurveyGeometry =
   ## The survey files `paths` read again into one parseSEG geometry, on a
   ## job (SPS a chunk at a time with `addSps`, each file's X records in the
-  ## domain its name gives; SEG P1 whole with `addP1`), quietly: they were
-  ## loaded, and what is wrong with them was said then. A file that is no
-  ## longer a survey file, or cannot be read, raises `IOError`;
+  ## domain its name gives; SEG P1 whole with `addP1`), each placed into the
+  ## project's system through `places` (one `FilePlace` a file, as a map load's;
+  ## a shorter list draws the rest as stored). A file that cannot be placed is
+  ## left out and refused in the map load's words; the others are read.
+  ## Quietly: they were loaded, and what is wrong with them was said then. A
+  ## file that is no longer a survey file, or cannot be read, raises `IOError`;
   ## `JobCancelledError` at a cancel. Worker-only.
   assertWorkerThread()
   result = initSurveyGeometry()
-  for path in paths:
+  for i, path in paths:
     # Quiet: told as many problems as are told, so none is posted again.
     var p = Problems(to: to, job: ctx.id, name: path.extractFilename, told: MaxProblems)
     ctx.setPhase "reading " & p.name
     let kind = sniff(path)
-    {.cast(gcsafe).}:
-      if kind == fkP1:
-        let (_, text) = readWhole(path, ctx, "SEG P1 files")
-        result.addP1(parseP1(text, path))
-      elif kind.isSurvey:
-        var f: File
-        let info = checkedOpen(path, f)
-        let domain = relationDomainOf(path)
-        var g = addr result
-        try:
-          eachSpsPart(path, f, info.size, ctx, p, proc (part: var SpsFile) =
-            g[].addSps(part, domain))
-        finally:
-          close(f)
-      else:
-        raise newException(IOError, p.name & " is no longer an SPS or SEG P1 file")
+    var fp = if i < places.len: places[i] else: FilePlace()
+    if fp.name.len == 0: fp.name = p.name
+    try:
+      {.cast(gcsafe).}:
+        if kind == fkP1:
+          let (_, text) = readWhole(path, ctx, "SEG P1 files")
+          var file = parseP1(text, path)
+          let resolved = resolvedPlace(path, jkP1, fp, file.anglesOnly)
+          var placing = newPlacing(resolved)
+          placing.place(file)
+          if resolved.latLon and resolved.target.isNone:
+            for lf in file.files.mitems:
+              for r in lf.records.mitems:
+                r.easting = r.longitude
+                r.northing = r.latitude
+          discard placing.finish()
+          result.addP1(file)
+        elif kind.isSurvey:
+          var f: File
+          let info = checkedOpen(path, f)
+          let domain = relationDomainOf(path)
+          var g = addr result
+          let relations = kind == fkSpsRelation
+          try:
+            if relations:
+              eachSpsPart(path, f, info.size, ctx, p, proc (part: var SpsFile) =
+                g[].addSps(part, domain))
+            else:
+              let resolved = resolvedPlace(path, jkSps, fp, false)
+              var placing = newPlacing(resolved)
+              eachSpsPart(path, f, info.size, ctx, p, proc (part: var SpsFile) =
+                placing.place(part)
+                g[].addSps(part, domain))
+              discard placing.finish()
+          finally:
+            close(f)
+        else:
+          raise newException(IOError, p.name & " is no longer an SPS or SEG P1 file")
+    except CoordError as e:
+      refuseLoad(to, ctx.id, path, e.msg)

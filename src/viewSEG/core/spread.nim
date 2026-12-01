@@ -36,7 +36,7 @@
 import std/[math, sets, strutils, times]
 import parseSEG
 import processSEG/survey/patch
-import inbox, jobs, mapkinds, mapview, survey, surveyjobs, threads
+import inbox, jobs, mapkinds, mapview, survey, surveycrs, surveyjobs, threads
 
 export RelationDomain, StationKey
 
@@ -299,23 +299,25 @@ proc compareWithTemplate(g: SurveyGeometry; differing: var seq[tuple[record: int
     ") far less than the survey's typically do (a Jaccard index under " &
     formatFloat(below, ffDecimal, 2) & "; the median " & formatFloat(median, ffDecimal, 2) & ")."
 
-proc spreadWork*(paths: seq[string]; spec: TemplateSpec; needs: set[SpreadNeed];
-    to: Poster): JobWork =
+proc spreadWork*(paths: seq[string]; places: seq[FilePlace]; spec: TemplateSpec;
+    needs: set[SpreadNeed]; to: Poster): JobWork =
   ## The work of a job that makes the relation records the map's planned
   ## spreads need (`needs`) from the survey files `paths` (read again,
-  ## quietly): X records generated from template `spec` for every source
-  ## station, and O records made from them (`snGenerate`); `snReceivers` is not this
+  ## quietly, and placed through `places`, one `FilePlace` a file): X records
+  ## generated from template `spec` for every source station, and O records made
+  ## from them (`snGenerate`); `snReceivers` is not this
   ## job's (the program derives those once). Posts them with what was made
   ## in plain words (`mkSpreads`); a template that cannot be laid over the
   ## receivers (too few lines to measure, a template larger than any
-  ## survey) posts no records and says why.
+  ## survey) posts no records and says why. A file that cannot be placed is
+  ## left out, in the map load's words.
   result = proc (ctx: JobContext) {.gcsafe.} =
     var made: ref SurveyGeometry
     var words: seq[string]
     var differing: seq[tuple[record: int64; source: StationKey]]
     var compared = 0
     {.cast(gcsafe).}:
-      var g = readGeometry(paths, ctx, to)
+      var g = readGeometry(paths, places, ctx, to)
       ctx.checkCancelled()
       var m = new SurveyGeometry
       m[] = initSurveyGeometry()

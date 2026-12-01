@@ -1,0 +1,208 @@
+## A reopened project's survey is placed into the project's coordinate system, as a
+## file loaded on the map is, without reading a survey file for the restore itself.
+##
+## - samples/land/land.p1, imported after EPSG:2278 is set, comes back within 1 US
+##   survey foot of samples/land/land.s.
+## - samples/land/land.s, already in that system, comes back bit-identical.
+## - Planned spreads from land.p1 and land.r use those placed positions: each
+##   generated source-receiver offset is within 1 ft of the same stations in the
+##   files, matched by line and point.
+## - A kept P1 file of latitude and longitude whose headers name no datum is refused
+##   in the map load's words. The project still opens, and that file is not a layer.
+##
+## Not on Windows: nimProjStatic is built for Windows only with zig.
+##
+## Seen to fail: with restore not placing a P1 file, the land.p1 reopen found no
+## station 2001.0/101.0 (the angles stayed off the map).
+
+import std/[math, os, sequtils, strutils]
+import parseSEG
+import viewSEG/core/[coords, state]
+import utils/[fixtures, waiting]
+
+const root = currentSourcePath().parentDir.parentDir
+
+template settle(st: var AppState; cond: untyped): bool =
+  waitUntil((discard st.drainInbox(); st.persist(); cond) and
+    (discard st.drainInbox(); st.persist(); cond))
+
+proc start(config: string): AppState =
+  result = initAppState()
+  result.rememberFilesIn(config)
+
+proc said(st: AppState; part: string): bool =
+  for e in st.log:
+    if part in e.text: return true
+
+proc story(st: AppState): string =
+  result = $st.project.survey & " " & st.project.surveyNote
+  for e in st.log: result.add "\n  " & e.text
+
+proc setNow(st: var AppState; code, words: string) =
+  st.apply Command(kind: ckProjectCrs, crsCode: code)
+  doAssert st.settle(st.said(words)), "no answer for " & code & ": " & st.story
+
+proc kept(st: var AppState; files: int): bool =
+  st.project.survey == srLoaded and st.project.doc.hasStore and
+    st.project.doc.survey.len == files and st.jobs.active.len == 0
+
+proc layerNamed(st: AppState; name: string): int =
+  result = -1
+  for i, l in st.survey.layers:
+    if l.origin == loSurveyFile and l.name == name: return i
+
+proc xyOf(l: SurveyLayer; role: PointRole; line, point: float): tuple[x, y: float; ok: bool] =
+  let ps = l.points[role]
+  for i, s in ps.station:
+    if s.line == line and s.point == point:
+      return (ps.index.x(i), ps.index.y(i), true)
+
+proc openAgain(config, job: string): AppState =
+  result = start(config)
+  result.apply Command(kind: ckOpenProject, projectPath: job / "project.nif")
+  doAssert result.settle(result.inProject and result.project.survey == srLoaded and
+    result.jobs.active.len == 0), "the survey did not come back: " & result.story
+
+proc main*() =
+  when not HaveCoords:
+    echo "tc14restore: no coordinate library; placement not run"
+  else:
+    let p1 = root / "samples" / "land" / "land.p1"
+    let src = root / "samples" / "land" / "land.s"
+    let rcv = root / "samples" / "land" / "land.r"
+    doAssert fileExists(p1) and fileExists(src) and fileExists(rcv), "missing samples/land"
+    let sources = readSps(src).points
+    let receivers = readSps(rcv).points
+    doAssert sources.len == 6 and receivers.len == 96, "unexpected land survey"
+
+    withFixtures fx:
+      let config = fx.dir / "config"
+      let field = fx.dir / "field"
+      createDir(field)
+      block placed_p1:
+        let job = fx.dir / "placed"
+        var st = start(config)
+        st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
+        doAssert st.settle(st.inProject and st.projectOpening.len == 0), st.story
+        st.setNow("EPSG:2278", "is now NAD83")
+        st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[
+          JoinFile(path: p1, kind: jkP1)])
+        doAssert st.settle(st.kept(1)), "land.p1 was not kept: " & st.story
+        st.shutdown()
+        st = openAgain(config, job)
+        let at = st.layerNamed("land.p1")
+        doAssert at >= 0, "land.p1 is not a layer: " & st.story
+        var worst = 0.0
+        var found = 0
+        for q in sources:
+          let got = st.survey.layers[at].xyOf(prSource, q.line, q.point)
+          doAssert got.ok, "no station " & $q.line & "/" & $q.point
+          worst = max(worst, hypot(got.x - q.easting, got.y - q.northing))
+          inc found
+        echo "  land.p1 restored: ", found, " sources, worst ", worst.formatFloat(ffDecimal, 3),
+          " ft"
+        doAssert worst < 1.0, "worst " & $worst & " ft"
+        st.shutdown()
+
+      block identical_s:
+        let job = fx.dir / "same"
+        var st = start(config)
+        st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
+        doAssert st.settle(st.inProject and st.projectOpening.len == 0), st.story
+        st.setNow("EPSG:2278", "is now NAD83")
+        st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[
+          JoinFile(path: src, kind: jkSps)])
+        doAssert st.settle(st.kept(1)), "land.s was not kept: " & st.story
+        st.shutdown()
+        st = openAgain(config, job)
+        let at = st.layerNamed("land.s")
+        doAssert at >= 0, "land.s is not a layer: " & st.story
+        for q in sources:
+          let got = st.survey.layers[at].xyOf(prSource, q.line, q.point)
+          doAssert got.ok, "no station " & $q.line & "/" & $q.point
+          doAssert got.x == q.easting and got.y == q.northing, "moved " & $q.point &
+            ": " & $got.x & ", " & $got.y
+        st.shutdown()
+
+      block spreads:
+        let job = fx.dir / "spreads"
+        var st = start(config)
+        st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
+        doAssert st.settle(st.inProject and st.projectOpening.len == 0), st.story
+        st.setNow("EPSG:2278", "is now NAD83")
+        st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[
+          JoinFile(path: p1, kind: jkP1), JoinFile(path: rcv, kind: jkSps)])
+        doAssert st.settle(st.kept(2)), "the spread files were not kept: " & st.story
+        st.shutdown()
+        st = openAgain(config, job)
+        doAssert st.layerNamed("land.p1") >= 0 and st.layerNamed("land.r") >= 0, st.story
+        var look = st.settings
+        look.map.templateBox = true
+        look.map.spreadTemplate.lines = 2
+        look.map.spreadTemplate.channels = 10
+        st.apply Command(kind: ckSettings, settings: look)
+        doAssert st.settle(st.spreads.words.anyIt("Generated" in it) and
+          not st.spreads.relations.isNil), st.story
+        var worst = 0.0
+        var ends = 0
+        for rec in st.spreads.relations[].records(rdSource):
+          for run in st.spreads.relations[].relationRuns(rec):
+            let srcKey = run.fixed
+            var rawS: tuple[x, y: float; ok: bool]
+            for q in sources:
+              if q.line == srcKey.line and q.point == srcKey.point:
+                rawS = (q.easting, q.northing, true)
+            doAssert rawS.ok, "generated source not in land.s: " & $srcKey.line & "/" &
+              $srcKey.point
+            let srcAt = st.layerNamed("land.p1")
+            let placedS = st.survey.layers[srcAt].xyOf(prSource, srcKey.line, srcKey.point)
+            doAssert placedS.ok, "placed source missing"
+            for i in [0, run.stations - 1]:
+              let key = run.station(i)
+              var rawR: tuple[x, y: float; ok: bool]
+              for q in receivers:
+                if q.line == key.line and q.point == key.point:
+                  rawR = (q.easting, q.northing, true)
+              doAssert rawR.ok, "generated receiver not in land.r: " & $key.line & "/" & $key.point
+              let rAt = st.layerNamed("land.r")
+              let placedR = st.survey.layers[rAt].xyOf(prReceiver, key.line, key.point)
+              doAssert placedR.ok, "placed receiver missing"
+              let want = hypot(rawS.x - rawR.x, rawS.y - rawR.y)
+              let got = hypot(placedS.x - placedR.x, placedS.y - placedR.y)
+              worst = max(worst, abs(got - want))
+              inc ends
+        echo "  spreads: ", ends, " ends, worst offset error ", worst.formatFloat(ffDecimal, 3),
+          " ft"
+        doAssert ends > 0 and worst < 1.0, "ends " & $ends & " worst " & $worst
+        st.shutdown()
+
+      block refused:
+        let bare = fx.dir / "bare.p1"
+        var lf = PLogicalFile(format: pfP1, header: @["H0100 angles and no datum"])
+        var r = initP1Record()
+        (r.lineName, r.pointName, r.point) = ("1", "1", 1.0)
+        (r.longitude, r.latitude) = (-97.5, 28.0)
+        lf.records.add r
+        doAssert writeP1(P1File(files: @[lf]), bare).len == 0
+        let job = fx.dir / "refused"
+        var st = start(config)
+        st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
+        doAssert st.settle(st.inProject and st.projectOpening.len == 0), st.story
+        st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[
+          JoinFile(path: bare, kind: jkP1)])
+        doAssert st.settle(st.kept(1)), "the unplaceable file was not kept: " & st.story
+        st.setNow("EPSG:2278", "is now NAD83")
+        st.shutdown()
+        st = start(config)
+        st.apply Command(kind: ckOpenProject, projectPath: job / "project.nif")
+        doAssert st.settle(st.inProject and st.project.survey == srLoaded and
+          st.jobs.active.len == 0), "the project did not open: " & st.story
+        doAssert st.project.surveyNote.len == 0, st.story
+        doAssert st.said("headers name no datum"), st.story
+        doAssert st.said("before loading it"), st.story
+        doAssert st.layerNamed("bare.p1") < 0, "a refused file became a layer"
+        doAssert not st.said("could not be read"), st.story
+        st.shutdown()
+
+when isMainModule:
+  main()

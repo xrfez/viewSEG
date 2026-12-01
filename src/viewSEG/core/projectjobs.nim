@@ -14,7 +14,7 @@
 ##   `survey.bin` out of the project folder again (Clear survey).
 ## - `restoreWork` (background lane) makes the survey from `survey.bin`: the
 ##   map's layers (`mkSurvey`, one per file) and the joins' geometry
-##   (`pnSurvey`), without reading a survey file.
+##   (`pnSurvey`), placed into the project's system, without reading a survey file.
 ## - `planWork` (interactive lane) works out a file's join with the project's
 ##   survey as the import does, from the geometry already made
 ##   (`mkJoining`): every file opened in a project is matched without the
@@ -28,12 +28,12 @@
 ##
 ## What they find is posted as `mkProject` (`ProjectNews`).
 
-import std/[locks, monotimes, options, os, strutils, sysrand, times]
+import std/[locks, math, monotimes, options, os, strutils, sysrand, times]
 from numbertext import toFloatGuarded
 import parseSEG
-import diskio, displaypresets, filesystem, identity, inbox, jobs, join, layouts, log,
-  ofile, persist, processing, project, projectnif, session, shotlogjobs, survey, surveyjobs,
-  surveystore, threads, vendormaps
+import coords, diskio, displaypresets, filekinds, filesystem, identity, inbox, jobs, join,
+  layouts, log, ofile, persist, processing, project, projectnif, session, shotlogjobs, survey,
+  surveycrs, surveyjobs, surveystore, threads, vendormaps
 import records/[storeprotocol, storethread, travelnames, travelstore]
 from writeest import sizeWords
 
@@ -993,11 +993,17 @@ func p1Number(lineName: string): float64 =
     try: result = toFloatGuarded(lineName.strip)
     except ValueError: discard
 
-proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; to: Poster): JobWork =
+proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePlace];
+    to: Poster): JobWork =
   ## The work of a job that makes the survey of the project in `dir` from
   ## its `survey.bin`: with `layers`, the map's layer of each SPS and P1
   ## file (`mkSurvey`, as a survey file loaded is), then the joins' geometry
-  ## with the project's options (`pnSurvey`). No survey file is read.
+  ## with the project's options (`pnSurvey`). Each file is placed into the
+  ## project's system through `places` (one `FilePlace` a file, matched by
+  ## name; a missing one is drawn as stored), from the header text the store
+  ## kept, with no survey file read. A file that cannot be placed is left out
+  ## and refused in the map load's words; the others are made, and the project
+  ## still opens.
   result = proc (ctx: JobContext) {.gcsafe.} =
     let began = getMonoTime()
     var news = ProjectNews(dir: dir, kind: pnSurvey)
@@ -1006,6 +1012,7 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; to: Poster): JobWo
       try:
         ctx.setPhase "making the survey kept in the project"
         let opts = doc.options
+        let held = places
         var g = new SurveyGeometry
         g[] = initSurveyGeometry()
         g.trailingDigits = opts.trailingDigits
@@ -1016,8 +1023,13 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; to: Poster): JobWo
         var names: seq[string] = @[]
         var b: SurveyFileBuilder
         var building = false
-        var spsHeaders: seq[SpsHeader] = @[] # the H records of the file being built
+        var spsHeaders: seq[SpsHeader] = @[]
         var seenHeaders = false
+        var placing = Placing()
+        var havePlace = false
+        var refused = false
+        var fileHead = ""
+        var fileFp = FilePlace()
         # one file of each kind: of two the store holds the later is used, the earlier is
         # neither on the map nor in the geometry (a project saved when more were allowed)
         # (the kinds come from the store's file headers: its record blocks are passed over,
@@ -1039,59 +1051,136 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; to: Poster): JobWo
         var skipping = false
         var (rows, skipped) = (0, 0)
         var problems: seq[string] = @[]
+        proc placeFor(name: string): FilePlace =
+          for fp in held:
+            if fp.name == name: return fp
+          FilePlace(name: name)
+        proc markRefused(f: StoredFile; error: string) =
+          refused = true
+          havePlace = false
+          building = false
+          refuseLoad(to, ctx.id, dir.partOf(f.copy), error)
+        proc beginPlace(f: StoredFile; kind: JoinFileKind; head: string; whole, angles: bool) =
+          if havePlace or refused: return
+          fileFp = placeFor(f.name)
+          if fileFp.name.len == 0: fileFp.name = f.name
+          try:
+            fileFp = headPlace(fileFp, kind, head, whole, angles)
+            placing = newPlacing(fileFp)
+            havePlace = true
+          except CoordError as e:
+            markRefused(f, e.msg)
+        proc copyAngles(pf: var P1File) =
+          for lf in pf.files.mitems:
+            for r in lf.records.mitems:
+              if r.easting.isNaN: r.easting = r.longitude
+              if r.northing.isNaN: r.northing = r.latitude
         proc onFile(f: StoredFile) =
           inc at
           skipping = at < skip.len and skip[at]
+          refused = false
+          havePlace = false
+          placing = Placing()
+          fileHead = ""
+          fileFp = FilePlace()
+          building = false
+          spsHeaders = @[]
+          seenHeaders = false
           if skipping: return
-          names.add f.name
           if layers and f.kind != jkCsv:
             b = initSurveyFileBuilder(dir.partOf(f.copy), f.fileKind, f.size, f.modified,
               naming, opts.trailingDigits)
             building = true
-            spsHeaders = @[]
-            seenHeaders = false
+        proc onHead(f: StoredFile; text: string) =
+          if skipping or refused: return
+          fileHead = text
         proc onSps(f: StoredFile; part: SpsFile) =
-          if skipping: return
-          if building:
+          if skipping or refused: return
+          var got = part
+          let relations = f.fileKind == fkSpsRelation
+          if not relations:
             if not seenHeaders:
               seenHeaders = true
-              spsHeaders = part.headers
-            for q in part.points:
+              spsHeaders = got.headers
+            if not havePlace:
+              beginPlace(f, jkSps, headerText(got.headers), true, false)
+            if refused: return
+            if havePlace:
+              try: placing.place(got)
+              except CoordError as e:
+                markRefused(f, e.msg)
+                return
+          elif not seenHeaders:
+            seenHeaders = true
+            spsHeaders = got.headers
+          if building:
+            for q in got.points:
               b.addPoint(roleOf(q.kind), b.lineOf(q.lineName, q.line), q.point,
                 pointIndex(q.index), q.easting, q.northing, q.elevation)
-            var rel = part # (`addRelations` takes the points out for a moment)
+            var rel = got
             b.addRelations(rel, f.domain)
-          g[].addSps(part, f.domain)
+          g[].addSps(got, f.domain)
         proc onP1(f: StoredFile; pf: P1File) =
-          if skipping: return
+          if skipping or refused: return
+          var got = pf
+          if not havePlace:
+            let whole = fileHead.len > 0 and int64(fileHead.len) >= f.size
+            beginPlace(f, jkP1, fileHead, whole, got.anglesOnly)
+          if refused: return
+          if havePlace:
+            try: placing.place(got)
+            except CoordError as e:
+              markRefused(f, e.msg)
+              return
+            if fileFp.latLon and fileFp.target.isNone: copyAngles(got)
           if building:
-            for lf in pf.files:
+            for lf in got.files:
               if lf.format == pfP1:
                 for r in lf.records:
                   let line = b.lineOf(r.lineName, p1Number(r.lineName))
-                  let index = if r.reshoot in {'A' .. 'Z'}: int16(ord(r.reshoot) - ord('A') + 2)
+                  let index = if r.reshoot in {'A' .. 'Z'}:
+                                int16(ord(r.reshoot) - ord('A') + 2)
                               else: 0'i16
                   b.addPoint(prSource, line, r.point, index, r.easting, r.northing, NaN)
-          g[].addP1(pf)
+          g[].addP1(got)
         proc onCsv(f: StoredFile; text: string) =
-          if skipping: return
+          if skipping or refused: return
           rows += g[].addCsv(text, f.name, f.role, problems, skipped)
         proc onEnd(f: StoredFile) =
           if skipping: return
+          if refused:
+            building = false
+            return
+          names.add f.name
           if building:
             var l = b.finish()
-            l.keepHeadOf(spsHeaders)
+            if havePlace:
+              try:
+                l.placed = placing.finish()
+                l.keepHeadCrs(fileFp)
+              except CoordError as e:
+                markRefused(f, e.msg)
+                return
+            else:
+              l.keepHeadOf(spsHeaders)
             l.withLevels()
             built.add l
             building = false
         readStore(dir.partOf(SurveyStoreName), ctx, StoreReader(onFile: onFile, onSps: onSps,
-          onP1: onP1, onCsv: onCsv, onEnd: onEnd))
+          onP1: onP1, onHead: onHead, onCsv: onCsv, onEnd: onEnd))
         news.survey = surveyOf(g[], names)
         news.survey.notes = doc.notes
         (news.survey.csvRows, news.survey.csvSkipped) = (rows, skipped)
         news.geometry = move g
       except JobCancelledError:
         raise
+      except CoordError as e:
+        refuseLoad(to, ctx.id, dir, e.msg)
+        if news.geometry.isNil:
+          var empty = new SurveyGeometry
+          empty[] = initSurveyGeometry()
+          news.survey = surveyOf(empty[], @[])
+          news.geometry = empty
       except CatchableError as e:
         news.surveyFailure = e.msg.splitLines()[0]
         built.setLen 0
