@@ -29,7 +29,7 @@
 ## open wrote, "a read-only project wrote an underlay"; no project wrote a project file, "no
 ## project wrote an underlay"; limits ignored the underlay, "a larger underlay is outside the
 ## map". The system refusal's old untrue sentence: "the system refusal did not say what is
-## true"; a read-only add not marked: "a read-only project's added row is not for the session".
+## true".
 ## Below keep, moveUp of a kept row: "not refused with the keep sentence" (it said
 ## "added by the user"). A user move beside a session row, with the move also applied to the
 ## kept list on its own: "a user move beside a session row stored another order". A hung
@@ -255,9 +255,30 @@ proc main*() =
       ro.apply Command(kind: ckUnderlay, underlayDo: uaAdd, underlayFile: extra)
       doAssert ro.underlays.find(extra) >= 0 and ro.project.doc.underlays.len == before,
         "a read-only project wrote an underlay"
-      doAssert ro.rowOf(extra).sessionOnly, "a read-only project's added row is not for the session"
       ro.flushFiles()
       doAssert keptText(job).underlays.find(extra) < 0, "a read-only project wrote an underlay"
+      discard ro.shutdown()
+
+    block read_only_keeps_the_users_row:
+      var ro = start(fx.dir / "config-ro2")
+      ro.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert ro.settle(ro.inProject and ro.project.readOnly), ro.project.whyReadOnly
+      let mine = job / "maps" / "mine.tif"
+      saveTiff(mine, 1650, 2650, 1.0)
+      ro.apply Command(kind: ckUnderlay, underlayDo: uaAdd, underlayFile: mine)
+      doAssert ro.settle(ro.rowOf(mine).status == usShown), "the user's row was not opened"
+      ro.apply Command(kind: ckAgentLevel, agentLevel: alChange)
+      let keys = ro.sessionKeys
+      for cmd in [Command(kind: ckUnderlay, origin: coAgent, underlayDo: uaSystem,
+            underlayFile: mine, underlayCode: "EPSG:4326"),
+          Command(kind: ckUnderlay, origin: coAgent, underlayDo: uaRemove, underlayFile: mine)]:
+        ro.apply cmd
+      doAssert ro.sessionKeys == keys and ro.rowOf(mine).entry.crs.isNone,
+        "an agent changed the user's row on a read-only project"
+      doAssert not ro.rowOf(mine).sessionOnly, "the user's row was made an agent's"
+      let views = underlayRows([ro.rowOf(mine)])
+      doAssert views.len == 1 and not views[0].byAgent,
+        "the view says the user's row was added by an agent"
       discard ro.shutdown()
 
     block no_project:
@@ -383,6 +404,18 @@ proc main*() =
       st.flushFiles()
       doAssert keptKeys(refused) == @[ka, kb, kx, y], "at keep an agent's move was not written"
       let yNif = readFile(refused / ProjectFileName)
+      block duplicate_add:
+        for level in [alKeep, alChange]:
+          st.apply Command(kind: ckAgentLevel, agentLevel: level)
+          let keys = st.sessionKeys
+          let n = st.log.len
+          st.apply Command(kind: ckUnderlay, origin: coAgent, underlayDo: uaAdd, underlayFile: ka)
+          doAssert st.log.len > n and (ka & " is under the map already") in
+            st.log[st.log.len - 1].text and "can only show or hide" notin
+            st.log[st.log.len - 1].text, "a duplicate add did not say it is under the map already"
+          doAssert st.sessionKeys == keys and not st.rowOf(ka).entry.byAgent,
+            "a duplicate add changed the map"
+        st.apply Command(kind: ckAgentLevel, agentLevel: alKeep)
       let beforeSystem = st.sessionKeys
       st.apply Command(kind: ckUnderlay, origin: coAgent, underlayDo: uaSystem,
         underlayFile: ka, underlayCode: "EPSG:4326")
