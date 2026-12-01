@@ -254,7 +254,8 @@ reference" instead, and the button goes back. Its bar says
 "No reference is chosen. Choose one in References." With the chosen one
 gone, or a different sample interval, the plot area says which and does not draw. A
 vibrator signature uses the chosen reference instead of the recorded reference, or the aux reference, when one is
-selected, and names it "<name> (archive)" in its curves. Its samples are used as
+selected: its curves are named for "the project's reference", and the roles note and the
+Trace column name it "<name> (archive)". Its samples are used as
 stored: neither the plot's filters nor a trace's own filter apply to them. An open plot
 that is not frozen follows the choice; a frozen one keeps the reference it had.
 
