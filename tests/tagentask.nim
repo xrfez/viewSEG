@@ -20,10 +20,13 @@
 ## first was written. With the folder stamp including mtime, a touched folder
 ## was refused. With `namedFile` empty for a demux reopen, a changed source
 ## was applied. With free space not read again at apply, a short drive still
-## wrote.
+## wrote. With `sameOpen` matching `writeDest`, two generates shared one ask
+## and only the first was stored; two copies of different references shared
+## one ask and only the first was copied. With `sameOpen` never matching, the
+## same generate sent twice while open got a new id.
 
 import std/[json, monotimes, os, sequtils, strutils, times]
-import viewSEG/core/[agentask, agentlevel, state, writeest]
+import viewSEG/core/[agentask, agentlevel, references, state, writeest]
 import viewSEG/remote/tools
 import utils/waiting
 
@@ -486,6 +489,75 @@ proc main*() =
       doAssert not wrote
     finally:
       setDriveFree(nil)
+    st.shutdown()
+
+  block twoGeneratesAreTwoAsks:
+    var st = appIn(scratch / "genask")
+    doAssert st.settle(st.referencesLoaded), "the archive was not read"
+    st.agentLevel = alWrite
+    let one = %*{"kind": "generate reference", "refGenerate": {
+      "name": "one", "law": "linear", "f1Hz": 8.0, "f2Hz": 40.0,
+      "durationMs": 200.0, "dtMs": 2.0, "amplitude": 1.0}}
+    let two = %*{"kind": "generate reference", "refGenerate": {
+      "name": "two", "law": "linear", "f1Hz": 10.0, "f2Hz": 60.0,
+      "durationMs": 200.0, "dtMs": 2.0, "amplitude": 1.0}}
+    let id1 = askId(st.give(fe, one).text)
+    let (again, againText) = st.give(fe, one)
+    doAssert not again, againText
+    doAssert askId(againText) == id1, againText
+    doAssert st.openAsks.len == 1
+    let (other, otherText) = st.give(fe, two)
+    doAssert not other, otherText
+    let id2 = askId(otherText)
+    doAssert id1 != id2, "two generates shared ask " & id1
+    doAssert st.answer(id1, aaOnce) == ""
+    st.takeAsks()
+    doAssert st.settle(st.references.entries.anyIt(it.name == "one")),
+      st.log[st.log.len - 1].text
+    doAssert st.answer(id2, aaOnce) == ""
+    st.takeAsks()
+    doAssert st.settle(st.references.entries.anyIt(it.name == "two")),
+      st.log[st.log.len - 1].text
+    st.shutdown()
+
+  block twoCopiesAreTwoAsks:
+    var st = appIn(scratch / "copyask")
+    doAssert st.settle(st.referencesLoaded), "the archive was not read"
+    st.apply Command(kind: ckGenerateReference, refGenerate: GeneratedReference(
+      name: "alpha", law: rlLinear, f1Hz: 8, f2Hz: 40, durationMs: 200, dtMs: 2,
+      amplitude: 1))
+    st.apply Command(kind: ckGenerateReference, refGenerate: GeneratedReference(
+      name: "beta", law: rlLinear, f1Hz: 12, f2Hz: 50, durationMs: 200, dtMs: 2,
+      amplitude: 1))
+    doAssert st.settle(st.references.entries.len >= 2), st.log[st.log.len - 1].text
+    var idA, idB = ""
+    for e in st.references.entries:
+      if e.name == "alpha": idA = e.id
+      elif e.name == "beta": idB = e.id
+    doAssert idA.len > 0 and idB.len > 0 and idA != idB, idA & " " & idB
+    let job = scratch / "copyask-proj"
+    if dirExists(job): removeDir(job)
+    st.apply Command(kind: ckNewProject, projectPath: job)
+    doAssert st.settle(st.inProject), st.log[st.log.len - 1].text
+    st.agentLevel = alWrite
+    let c1 = %*{"kind": "copy reference", "refId": idA}
+    let c2 = %*{"kind": "copy reference", "refId": idB}
+    let ask1 = askId(st.give(fe, c1).text)
+    let (same, sameText) = st.give(fe, c1)
+    doAssert not same, sameText
+    doAssert askId(sameText) == ask1, sameText
+    let (other, otherText) = st.give(fe, c2)
+    doAssert not other, otherText
+    let ask2 = askId(otherText)
+    doAssert ask1 != ask2, "two copies shared ask " & ask1
+    doAssert st.answer(ask1, aaOnce) == ""
+    st.takeAsks()
+    doAssert st.settle(st.references.entries.anyIt(it.name == "alpha")),
+      st.log[st.log.len - 1].text
+    doAssert st.answer(ask2, aaOnce) == ""
+    st.takeAsks()
+    doAssert st.settle(st.references.entries.anyIt(it.name == "beta")),
+      st.log[st.log.len - 1].text
     st.shutdown()
 
   block freeSpaceRecheckedAtApply:

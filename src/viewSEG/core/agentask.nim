@@ -5,8 +5,8 @@
 ## A write at `alWrite` that no grant covers is parked, not applied, and the
 ## command is answered at once. An allow applies the parked command on a later
 ## frame through `apply`, the same path as any command. Two waiting commands
-## are one ask only when the kind, every path written and the named source are
-## the same; a refused ask is replayed on that identity. A grant is for this
+## are one ask only when the commands are equal (kind and every argument). A
+## refused ask is replayed on the paths written and the named source. A grant is for this
 ## run: the same kind, the same folder, up to the size that was allowed. A
 ## larger estimate asks again. An unknown size is not a ceiling and is not
 ## within one: allowing it for the run stores no grant. Grants and parks are
@@ -17,7 +17,7 @@
 ## module imports the state. `askBook` is the key. Nothing here stats a drive
 ## or a folder. A size job does, on its own thread, and posts what it read.
 
-import std/[locks, monotimes, tables, times]
+import std/[locks, macros, monotimes, tables, times]
 import agentlevel, state, writeest
 
 type
@@ -410,17 +410,74 @@ proc takeAsks*(state: var AppState) =
   expire(state, id)
   applyChoices(state, id)
 
+func sameValue[T](a, b: T): bool =
+  ## Field equality. A NaN equals a NaN: a left-out taper parameter is NaN, and
+  ## `==` is false for it.
+  when T is SomeFloat:
+    a == b or (a != a and b != b)
+  elif T is seq:
+    if a.len != b.len: return false
+    for i in 0 ..< a.len:
+      if not sameValue(a[i], b[i]): return false
+    true
+  elif T is array:
+    for i in low(a) .. high(a):
+      if not sameValue(a[i], b[i]): return false
+    true
+  elif T is object or T is tuple:
+    when compiles(for x, y in fields(a, b): discard (x, y)):
+      for x, y in fields(a, b):
+        if not sameValue(x, y): return false
+      true
+    else:
+      a == b
+  else:
+    a == b
+
+macro equalBranch(a, b: typed): bool =
+  ## Whether the active branch's fields are equal. `a` and `b` are the same kind.
+  let def = bindSym("Command").getImpl
+  var recCase: NimNode
+  for n in def[2][2]:
+    if n.kind == nnkRecCase: recCase = n
+  if recCase == nil: error("Command is not a variant")
+  result = nnkCaseStmt.newTree(newDotExpr(a, ident"kind"))
+  proc namesOf(n: NimNode): seq[NimNode] =
+    for i in 0 ..< n.len - 2:
+      if n[i].kind == nnkPragmaExpr: result.add n[i][0]
+      elif n[i].kind == nnkPostfix: result.add n[i][1]
+      elif n[i].kind == nnkIdent: result.add n[i]
+  proc addFields(body: NimNode; checks: var NimNode) =
+    if body.kind == nnkIdentDefs:
+      for name in namesOf(body):
+        checks.add quote do:
+          if not sameValue(`a`.`name`, `b`.`name`): return false
+    elif body.kind in {nnkRecList, nnkStmtList}:
+      for c in body: addFields(c, checks)
+  for i in 1 ..< recCase.len:
+    let branch = recCase[i]
+    if branch.kind != nnkOfBranch: error("Command has an else branch", branch)
+    var ofb = nnkOfBranch.newTree()
+    for j in 0 ..< branch.len - 1: ofb.add branch[j]
+    var checks = newStmtList()
+    addFields(branch[^1], checks)
+    checks.add newLit(true)
+    ofb.add checks
+    result.add ofb
+
+func sameCommand(a, b: Command): bool =
+  ## Kind and every argument. Destination is not the identity.
+  a.origin == b.origin and a.kind == b.kind and equalBranch(a, b)
+
 func sameOpen(p: Park; cmd: Command): bool =
-  ## One ask: the same kind, the same paths written, and the same named source.
-  ## Two files in one folder are two asks. A grant stays kind and folder.
-  p.choice == aaNone and p.cmd.kind == cmd.kind and
-    writeDest(p.cmd) == writeDest(cmd) and namedFile(p.cmd) == namedFile(cmd)
+  ## One ask: the same command, still unanswered.
+  p.choice == aaNone and sameCommand(p.cmd, cmd)
 
 proc considerWrite*(state: var AppState; cmd: Command): WriteDoorResult =
   ## Parks `cmd` when no grant covers it. Does not apply it. Below `alWrite`
   ## the level sentence is returned and nothing is parked. Over a known free
   ## figure, the short-drive sentence is returned and nothing is parked. The
-  ## same write already waiting returns that ask. Past 16 open asks, a sentence.
+  ## same command already waiting returns that ask. Past 16 open asks, a sentence.
   assertUiThread()
   if state.agentLevel < alWrite:
     return WriteDoorResult(door: wdRefuse, why: doorWords(cmd.kind, state.agentLevel, nWrite))

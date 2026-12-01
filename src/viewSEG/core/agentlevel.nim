@@ -276,11 +276,12 @@ func grantFolder*(cmd: Command): string =
   placeOf(cmd).folder
 
 func writeDest*(cmd: Command): string =
-  ## Every path `cmd` will write, as one identity: the file, or the folder and
+  ## Every path `cmd` will write, as one string: the file, or the folder and
   ## the name pattern. "" when an asked command writes no file. A reference's
   ## archive folder is not in the command: `archive` is that folder for this
   ## run (a project change drops what was waiting). A generated id is not known
-  ## yet, so that pattern is `<id>.sgy` and two such writes share an ask.
+  ## yet, so that pattern is `<id>.sgy`. This is not whether two open asks are
+  ## the same (that is the command). A refusal is remembered on this string.
   case cmd.kind
   of ckExportSettings, ckExportLayout, ckExportLog:
     cmd.docPath

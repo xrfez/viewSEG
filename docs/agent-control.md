@@ -372,10 +372,11 @@ You answer in the **Messages** window, which comes forward when an ask arrives (
 take the keyboard from a text box you are typing in). One banner over the list says what the
 agent wants to write, about how big and into which folder, for example: *An agent wants to
 write: "export messages", 4 KB (about), into /data/out.* With more than one waiting it shows
-the oldest, with "1 of N" (at most 16 asks wait; the same ask asked again stays one; past 16 the
+the oldest, with "1 of N" (at most 16 asks wait; the same command asked again stays one ask; past 16 the
 agent is told "Too many asks are open (16). Answer one, or wait until one is refused."), and the
 next when you have answered. A write that waits is refused, and the agent told, when its folder
-was replaced or its source file changed while it waited. Nothing else is blocked
+was replaced or removed, when its source file changed while it waited, or when the drive no longer
+has room when it is applied. Nothing else is blocked
 meanwhile, and the status line's chip says **Agent: write - 1 ask**. Three buttons:
 
 - **Allow once**: the write is done now, this once.
