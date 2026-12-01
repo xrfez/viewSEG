@@ -1,6 +1,8 @@
 ## The Vibrator signature window judges against the plan, on synthetic sweeps (no field data):
 ## a file whose pilot sweeps 8-80 Hz in 10 s, its ground force following that pilot, against a
-## stored reference (the plan) that sweeps the same band in 12 s.
+## stored reference (the plan) that sweeps 8-116 Hz in 15 s: the same rate, so the record lines
+## up with the plan, and a different sweep with a phase of its own (a plan of another rate does
+## not line up and the record fails in one sentence, with no plots to judge).
 ##
 ## - the verdict fails first on the recorded pilot ("the recorded pilot is not the project's
 ##   reference sweep"), says how the two sweeps differ, and is in view whole (wrapped, never
@@ -16,7 +18,9 @@
 ##
 ## Seen to fail: with the verdict drawn as one fitted line (cut with "..."), "the verdict is
 ## one line"; with the legend in the phase plot's corner and the readout one line of the long
-## names, "the legend is not above the phase plot" and "the readout is cut".
+## names, "the legend is not above the phase plot" and "the readout is cut". With the plan an
+## 8-80 Hz sweep of 12 s (not the file's rate: no line-up, so no rows), "a vibrator signature
+## of the 10 s file did not happen".
 ##
 ## Needs a display: run under the tester, which gives each file its own.
 
@@ -31,11 +35,13 @@ type Step = object
   act: proc (f: FrameInfo)
   done: proc (f: FrameInfo): bool
 
-proc unitFile(path: string; seconds: float64) =
-  ## A SEG-Y of one record: Ref, GF (1° off its pilot), M and B of an 8-80 Hz sweep.
-  let gf = SynthSweep(f0: 8, f1: 80, seconds: seconds, tailS: 0.001, amp: 1000, phaseDeg: 1,
+proc unitFile(path: string; f1, seconds, refPhase: float64) =
+  ## A SEG-Y of one record: Ref (at `refPhase`), GF (1° off its pilot), M and B of an 8-`f1` Hz
+  ## sweep of `seconds`.
+  let gf = SynthSweep(f0: 8, f1: f1, seconds: seconds, tailS: 0.001, amp: 1000, phaseDeg: 1,
     h2: 0.02)
-  let ref0 = gf.referenceOf
+  var ref0 = gf.referenceOf
+  ref0.phaseDeg = refPhase
   var m = ref0
   (m.amp, m.phaseDeg) = (30.0, 10.0)
   var b = ref0
@@ -53,10 +59,10 @@ func names(r: AnalysisResult; plot: int): seq[string] =
 
 proc main*() =
   withFixtures fx:
-    let plan = fx.dir / "plan-12s.sgy"
+    let plan = fx.dir / "plan-15s.sgy"
     let file = fx.dir / "file-10s.sgy"
-    unitFile(plan, 12)
-    unitFile(file, 10)
+    unitFile(plan, 116, 15, 40)
+    unitFile(file, 80, 10, 0)
     var steps: seq[Step] = @[]
     proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
       steps.add Step(name: name, act: act, done: done)
@@ -78,11 +84,11 @@ proc main*() =
       doAssert f.markOf("new plot 1.verdict").size.y > 20, what & ": the verdict is one line"
     step("the plan shown", noop, proc (f: FrameInfo): bool = f.sessionOf(plan) >= 0)
     step("the plan stored", proc (f: FrameInfo) =
-      f.apply(Command(kind: ckStoreReference, refStore: StoredReference(name: "plan 12 s",
+      f.apply(Command(kind: ckStoreReference, refStore: StoredReference(name: "plan 15 s",
         trace: f.core.sessions[f.sessionOf(plan)].base, fromMs: 0, toMs: -1))),
       proc (f: FrameInfo): bool =
         for e in f.core.references.entries:
-          if e.name == "plan 12 s": refId = e.id
+          if e.name == "plan 15 s": refId = e.id
         refId.len > 0)
     step("chosen", proc (f: FrameInfo) =
       f.apply(Command(kind: ckSelectReference, refId: refId)),
@@ -100,7 +106,7 @@ proc main*() =
         f.core.plots.len == 1 and not f.core.plots[0].waiting and
           f.core.plots[0].result.problem.len == 0 and f.core.plots[0].result.qc.rows.len == 6)
     step("settle", noop, after(25))
-    step("against the 12 s plan: the pilot fails, two phase lines, three frequency lines", noop,
+    step("against the 15 s plan: the pilot fails, two phase lines, three frequency lines", noop,
       proc (f: FrameInfo): bool =
       let r = f.core.plots[0].result
       doAssert r.qc.verdict == qvFail and r.qc.line.startsWith("✗ FAIL: the recorded pilot " &
