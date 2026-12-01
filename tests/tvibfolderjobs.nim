@@ -445,10 +445,11 @@ proc main*() =
     ## row was judged and never said which reference it used.
     markWorkerThread()
     let refPath = dir / "pilot.sgy"
-    var samples = newSeq[float32](2000)
+    # The same sweep the synthetic `.dat`'s pilot channel carries, so it lines up.
+    var samples = newSeq[float32](Samples)
     for i in 0 ..< samples.len:
-      let t = float64(i) / 1000.0
-      samples[i] = float32(sin(2 * PI * (8.0 * t + 12.0 * t * t)))
+      let t = float64(i) / float64(Samples)
+      samples[i] = float32(sin(2 * PI * (5.0 + 40.0 * t) * t * 3))
     writeReferenceFile(refPath, "sweep-a", 1000.0, samples, ReferenceOrigin())
     let got = runJob(@[listed(plain)], ask,
       reference = FolderReference(path: refPath, name: "sweep-a"))
