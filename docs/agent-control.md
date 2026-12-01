@@ -365,9 +365,25 @@ run only, because the level is below what it would keep, is answered with `"kept
 At keep an agent may change what the project keeps, its stored survey and its stored
 shot-log copy included (importing a shot log, updating the survey, clearing either);
 writing a file outside the project is asked at write and not done until allowed. The command is answered
-at once with `{"status":"asked","ask":"<id>","words":...}` and is not applied. There is no
-window to allow or refuse it yet: if it is still unanswered after ten minutes it is refused,
-and a later read of the messages says `The user refused: no answer in ten minutes: ...`.
+at once with `{"status":"asked","ask":"<id>","words":...}` and is not applied.
+
+You answer in the **Messages** window, which comes forward when an ask arrives (it does not
+take the keyboard from a text box you are typing in). One banner over the list says what the
+agent wants to write, about how big and into which folder, for example: *An agent wants to
+write: "export messages", 4 KB (about), into /data/out.* With more than one waiting it shows
+the oldest, with "1 of N" (at most 16 asks wait; the same ask asked again stays one), and the
+next when you have answered. Nothing else is blocked
+meanwhile, and the status line's chip says **Agent: write - 1 ask**. Three buttons:
+
+- **Allow once**: the write is done now, this once.
+- **Allow for this run**: this write is done, and so is the same kind of write into the same
+  folder up to this size, until the level or the project changes or the program closes. A
+  larger write asks again. It is not shown when the size or the folder of the write is not
+  known; a line under the buttons says which, and the write can be allowed once or refused.
+- **Refuse**: it is not done, and the same write is refused for ten minutes.
+
+If it is still unanswered after ten minutes it is refused, and a later read of the messages
+says `The user refused: no answer in ten minutes: ...`.
 Call `wait` (it is not idle while an ask is open; its reason names the ask), then read the
 messages. `state` with `parts: ["agent"]` lists each open ask. Below write the level sentence
 refuses it and no ask is opened. So are the preferences and the windows' arrangement (the
@@ -559,7 +575,7 @@ Turn agent control on for agents you would let do what you can do in the windows
 - **Write a file of yours without an answer.** Exporting the messages or a file's trace
   edits, making a project, and storing or removing a reference write outside the project:
   at write each is asked first and not done until allowed; below write the level sentence
-  refuses it. The project's own survey and shot-log copy are keep, not asked. There is no window to allow it yet, so an unanswered ask is refused after
+  refuses it. The project's own survey and shot-log copy are keep, not asked. You answer in the Messages window; an unanswered ask is refused after
   ten minutes. Saving or importing a layout, resetting the settings (which keeps a backup),
   importing trace edits and removing entries of File memory stay refused at every level.
   Killing and reversing traces never changes the file: the edits are kept beside it,

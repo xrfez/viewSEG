@@ -18,13 +18,19 @@
 ## click only brought the window forward (`focus`); a right click copies the
 ## line, or shows its trace.
 ##
+## While an agent's write waits for an answer (`core/agentask`), one banner over the strip
+## says what it wants to write, about how big and into which folder, with **Allow once**,
+## **Allow for this run** and **Refuse**; with several waiting it shows the oldest, "1 of N".
+## It is not modal. The window only reports the click (`LogOutput.askId`, `askChoice`); the
+## caller answers through the core.
+##
 ## `Messages` collects what the frontend's own parts (theme, fonts) say
 ## before it goes into the log.
 
 import std/[os, strutils, times]
 import imguin/cimgui
-import ../../core/[geometry, log, settings]
-import ../../view/theme
+import ../../core/[agentask, geometry, log, settings]
+import ../../view/[agentwords, theme]
 import focus, icons, marks, menus, style
 from windows import awMessages, beginClosable
 
@@ -53,12 +59,14 @@ type
 
   LogOutput* = object
     ## What the window asks for.
-    view*: MessagesView ## its toggles as they are now (the settings keep them)
-    changed*: bool      ## ... and they changed
-    exportLog*: bool    ## Export messages... was clicked: ask where
-    showPath*: string   ## a line naming a trace was clicked: show it; "" for none
-    showTrace*: int     ## ... this trace
-    showRecord*: int    ## ... of this SEG-D record (-1: of the file)
+    view*: MessagesView   ## its toggles as they are now (the settings keep them)
+    changed*: bool        ## ... and they changed
+    exportLog*: bool      ## Export messages... was clicked: ask where
+    showPath*: string     ## a line naming a trace was clicked: show it; "" for none
+    showTrace*: int       ## ... this trace
+    showRecord*: int      ## ... of this SEG-D record (-1: of the file)
+    askId*: string        ## a button of the ask banner was clicked: the ask it answers
+    askChoice*: AskAnswer ## ... and what it answers (`aaNone` for no click)
 
 func levelOf*(s: Severity): MessageLevel =
   ## How a log entry of severity `s` is shown.
@@ -193,10 +201,48 @@ proc strip(view: var LogView; log: MessageLog; t: Theme; marks: var Marks;
     igTextUnformatted("Write every message of this session to a text file of your choice", nil)
     igEndTooltip()
 
+proc banner(ask: OpenAsk; total: int; t: Theme; marks: var Marks; res: var LogOutput) =
+  ## The one ask a person answers now: what an agent wants to write, and the three answers.
+  ## Not modal: nothing else is blocked while it is up.
+  igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlWarning]))
+  igTextUnformatted(IconWarning.cstring, nil)
+  igPopStyleColor(1)
+  igSameLine(0, -1)
+  igPushTextWrapPos(0)
+  igTextUnformatted(askSentence(ask.kind, ask.folder, ask.estimate).cstring, nil)
+  igPopTextWrapPos()
+  marks.mark("messages.ask")
+  if total > 1:
+    igTextDisabled("%s", ("1 of " & $total & ". The next shows when this one is answered.").cstring)
+    marks.mark("messages.ask count")
+  if igButton(AskOnceLabel.cstring, ImVec2_c(x: 0, y: 0)):
+    (res.askId, res.askChoice) = (ask.id, aaOnce)
+  marks.mark("messages.ask once")
+  if ask.runOffered:
+    igSameLine(0, 8)
+    if igButton(AskRunLabel.cstring, ImVec2_c(x: 0, y: 0)):
+      (res.askId, res.askChoice) = (ask.id, aaRun)
+    marks.mark("messages.ask run")
+    if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
+      igPushTextWrapPos(igGetFontSize() * 30)
+      igTextUnformatted(AskRunTip.cstring, nil)
+      igPopTextWrapPos()
+      igEndTooltip()
+  igSameLine(0, 8)
+  if igButton(AskRefuseLabel.cstring, ImVec2_c(x: 0, y: 0)):
+    (res.askId, res.askChoice) = (ask.id, aaRefuse)
+  marks.mark("messages.ask refuse")
+  let why = askNoRunReason(ask.folder, ask.estimate)
+  if not ask.runOffered and why.len > 0:
+    igTextDisabled("%s", why.cstring)
+    marks.mark("messages.ask why")
+  igSeparator()
+
 proc draw*(view: var LogView; log: MessageLog; title: string; t: Theme;
-    settings: MessagesView; marks: var Marks): LogOutput =
+    settings: MessagesView; asks: openArray[OpenAsk]; marks: var Marks): LogOutput =
   ## The window, docked or floating like any other, titled `title`; the
-  ## caller places it. `settings` are its toggles.
+  ## caller places it. `settings` are its toggles. `asks` are the writes waiting for an
+  ## answer: the oldest is shown over the strip, with its three answers.
   const icon: array[MessageLevel, string] = [IconInfo, IconWarning, IconError]
   let colour: array[MessageLevel, Rgba] = [t.roles[rlInfo], t.roles[rlWarning],
     t.roles[rlError]]
@@ -204,6 +250,7 @@ proc draw*(view: var LogView; log: MessageLog; title: string; t: Theme;
   if beginClosable(awMessages, title.cstring):
     view.focus.watch()
     marks.markWindow("messages")
+    if asks.len > 0: banner(asks[0], asks.len, t, marks, result)
     view.strip(log, t, marks, result)
     let before = view.made
     view.update(log, result.view.hidden)

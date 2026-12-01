@@ -111,8 +111,8 @@ const
   AskWait = initDuration(minutes = 10)
   AskCap = 16
   AskedWords* =
-    "No one can answer this yet. It is refused in ten minutes if it is still " &
-    "unanswered. Call wait, then read the messages."
+    "The user is asked in the Messages window. It is refused in ten minutes if it is " &
+    "still unanswered. Call wait, then read the messages."
   CapSentence = "Too many asks are open (16). Answer one, or wait until one is refused."
 
 var

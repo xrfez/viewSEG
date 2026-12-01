@@ -42,8 +42,8 @@ import asserts # before imguin: Nim keys its cache of imguin's C++ objects on th
 import sdl3_nim
 import imguin/[cimgui, impl_sdl3, impl_opengl]
 import imguin/glad/gl
-import ../../core/[filesystem, geometry, leapfile, ofile, pickstrip, readout, screens, state,
-  watchdog, writeest]
+import ../../core/[agentask, filesystem, geometry, leapfile, ofile, pickstrip, readout, screens,
+  state, watchdog, writeest]
 from ../../core/vibfolderqc import FolderRow
 from ../../core/editmarks import shiftWords
 import ../../platform/[diskspace, paths, trayguard, trayhost]
@@ -155,6 +155,7 @@ type
     pick: Pick                                 ## under the mouse in the plot last frame: the readout
     typed: seq[string]                         ## text events pushed by `typeText`, kept until the end
     logView: LogView
+    askSeen: string                            ## the newest ask the Messages window was shown for
     echoed: int                                ## the core log's entries echoed to stdout so far
     echoing: bool                              ## stdout is a terminal
     dog: FrameWatchdog
@@ -767,6 +768,17 @@ proc flush*(frame: FrameInfo) =
 proc agentControl*(frame: FrameInfo): lent AgentControl =
   ## Agent control as this frame left it: `running`, `clients`, `path`.
   frame.ui.agent
+
+proc askWrite*(frame: FrameInfo; cmd: Command; sized = true): bool =
+  ## An agent's write at level write, as the door treats it: parked and asked when no grant
+  ## covers it (for tests). True when it was asked. The write is about 4 KB into its file's
+  ## folder; with `sized` false its size is not known, so no run grant is on offer.
+  frame.ui.core.agentLevel = alWrite
+  let (folder, bytes) = (cmd.docPath.parentDir, if sized: 4096'i64 else: -1'i64)
+  frame.ui.core.setAskEstimate(proc (c: Command): WriteEstimate =
+    WriteEstimate(bytes: bytes, folder: folder, files: 1,
+      figure: if bytes < 0: fgUnknown else: fgAbout))
+  frame.ui.core.considerWrite(cmd).door == wdAsked
 
 proc toggleAgent(ui: var Ui) =
   ## Turns agent control on or off, as Tools > Agent control does. The
@@ -1653,6 +1665,7 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     ChromeInfo(themeName: ui.theme.name, scale: ui.scale, agent: AgentSign(
       on: ui.agent.running, clients: ui.agent.clients, names: ui.agent.clientNames,
       socket: ui.agent.path, lastCall: ui.agent.lastCall, level: ui.core.agentLevel,
+      asks: ui.core.openAsks.len,
       lingering: ui.agent.clients == 0 and ui.agent.lingers(getMonoTime()))), job,
     ui.core.settings.readout, ui.pick, ui.marks, ui.mapCursor,
     if ui.core.hoverNote.len > 0: ui.core.hoverNote
@@ -1874,14 +1887,24 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     var jobs = drawJobs(jobsTitle, ui.core, ui.theme, ui.marks)
     for c in jobs.commands.mitems:
       ui.core.apply move c
+  let asks = ui.core.openAsks
+  if asks.len == 0: ui.askSeen = ""
+  elif asks[^1].id != ui.askSeen:
+    # a new ask: Messages comes forward, but does not take the keyboard from a text box
+    ui.askSeen = asks[^1].id
+    if igGetIO_Nil().WantTextInput: ui.windows.reveal(awMessages)
+    else: ui.windows.bringForward(awMessages)
   if ui.windows.shows(awMessages):
     ui.windows.beforeDrawing(awMessages)
     let log = ui.logView.draw(ui.core.log, messagesTitle, ui.theme, ui.core.settings.messages,
-      ui.marks)
+      asks, ui.marks)
     if log.changed:
       var s = ui.core.settings
       s.messages = log.view
       ui.core.apply Command(kind: ckSettings, settings: s)
+    if log.askChoice != aaNone:
+      let said = ui.core.answer(log.askId, log.askChoice)
+      if said.len > 0: ui.say(said, mlWarning)
     if log.exportLog: result.incl maExportLog
     if log.showPath.len > 0:
       ui.core.apply Command(kind: ckShowTrace, panel: MainPanel, path: log.showPath,

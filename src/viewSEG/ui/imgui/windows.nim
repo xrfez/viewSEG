@@ -206,6 +206,12 @@ proc bringForward*(ws: var WindowsUi; w: AppWindow) =
     changed()
   ws.front.incl w
 
+proc reveal*(ws: var WindowsUi; w: AppWindow) =
+  ## Shows `w` when it was hidden, without the focus: a text box being typed in keeps it.
+  if w in ws.hidden:
+    ws.hidden.excl w
+    changed()
+
 proc hide*(ws: var WindowsUi; w: AppWindow) =
   ## Stops drawing `w`; its place in the layout is kept for when it is
   ## shown again. The plot is never hidden.

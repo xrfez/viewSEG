@@ -34,6 +34,7 @@ type
     lastCall*: string   ## what an agent asked last, in words ("state"); "" for nothing yet
     lingering*: bool    ## none connected, its last call a few seconds ago
     level*: AgentLevel  ## the live level, shown as a chip
+    asks*: int          ## writes waiting for an answer, said on the chip
 
   ChromeInfo* = object
     ## Facts the status bar shows.
@@ -658,9 +659,10 @@ proc agentField(a: AgentSign; t: Theme; marks: var Marks; res: var StatusOutput)
     igEndTooltip()
   igSameLine(0, 8)
   igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
-  igTextUnformatted(levelChip(a.level).cstring, nil)
+  igTextUnformatted(levelChip(a.level, a.asks).cstring, nil)
   igPopStyleColor(1)
   marks.mark("status.agent level")
+  if a.asks > 0: marks.mark("status.agent ask")
   if igIsItemClicked(0): res.openAgent = true
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
     igTextUnformatted(ChipTip.cstring, nil)

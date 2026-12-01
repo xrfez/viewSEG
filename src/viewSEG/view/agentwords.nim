@@ -38,6 +38,33 @@ func startedAtLine*(live, saved: AgentLevel): string =
     "This run was started at " & agentLevelWord(live) & "; the saved level is " &
       agentLevelWord(saved) & ". The buttons above change both."
 
-func levelChip*(level: AgentLevel): string =
-  ## The status line's chip: "Agent: keep".
-  "Agent: " & agentLevelWord(level)
+func levelChip*(level: AgentLevel; asks = 0): string =
+  ## The status line's chip: "Agent: keep"; with writes waiting for an answer,
+  ## "Agent: write - 1 ask".
+  result = "Agent: " & agentLevelWord(level)
+  if asks > 0: result.add " - " & $asks & (if asks == 1: " ask" else: " asks")
+
+const
+  AskOnceLabel* = "Allow once"
+  AskRunLabel* = "Allow for this run"
+  AskRefuseLabel* = "Refuse"
+  AskRunTip* = "Allow this kind of write, into this folder, up to this size, until the " &
+    "level or the project changes or the program closes. A larger write asks again."
+    ## the tooltip of "Allow for this run"
+
+func askSentence*(kind, folder, estimate: string): string =
+  ## What an agent wants to write, as the Messages window's banner says it:
+  ## the kind, about how big, and into which folder.
+  result = "An agent wants to write: \"" & kind & "\""
+  if estimate.len > 0 and estimate != "unknown": result.add ", " & estimate
+  else: result.add ", of a size not known yet"
+  if folder.len > 0: result.add ", into " & folder
+  result.add "."
+
+func askNoRunReason*(folder, estimate: string): string =
+  ## Why "Allow for this run" is not on offer, when the ask says: the folder or the size is not
+  ## known. "" when the ask does not say.
+  if folder.len == 0: "No folder is known for this write, so it can only be allowed once."
+  elif estimate.len == 0 or estimate == "unknown":
+    "Its size is not known yet, so it can only be allowed once."
+  else: ""
