@@ -113,6 +113,7 @@ const NeedOf*: array[CommandKind, Need] = [
     ckOpenProject: nKeep,
     ckCloseProject: nKeep,
     ckBackupDatabase: nKeep,
+    ckImportDatabase: nKeep,
     ckProjectFolder: nKeep,
     ckProjectCrs: nKeep,
     ckClearSurvey: nChange,

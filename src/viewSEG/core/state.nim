@@ -134,6 +134,7 @@ import agentlevels, analysis, analysisreader, breaknorm, closer, compare, compar
   traceorder, treatas, underlays, underlaystate, underlaywork, vendorfieldlist, vendorjobs,
   vendormaps, vibjudge, vibprofile, watch, windowbook, zoom
 import records/[queries, schema, storeprotocol, storethread, travelnames]
+from writeest import sizeWords
 
 export agentlevels, analysis, compare, edits, filelist, filememory, firstbreaks, identity, inbox,
     jobs, join,
@@ -308,6 +309,8 @@ type
       ## close the project open: back to working without one (its files and survey closed)
     ckBackupDatabase = "backup database"
       ## copy the open project's records database into the project folder as records.vsdb
+    ckImportDatabase = "import database"
+      ## replace the open project's local records database with the folder's copy
     ckProjectFolder = "project folder"
       ## add or remove a data folder of the project open, or say where a missing one is now
     ckProjectCrs = "project crs"
@@ -713,6 +716,9 @@ type
     of ckCloseProject, ckUpdateSurvey, ckClearSurvey, ckClearShotLog, ckListReferences,
         ckReloadVendors, ckBackupDatabase:
       discard
+    of ckImportDatabase:
+      confirmed*: bool
+        ## the person confirmed the replacement; an agent is asked instead, and this is ignored
     of ckVendorMap:
       vendorMap*: string
         ## ckVendorMap: "automatic", "none", or the name of a loaded map (a map named
@@ -1560,6 +1566,15 @@ type
       ## the receiver gather being collected; `NoJob` for none
     backupJob: JobId = NoJob
       ## the records-database backup under way; `NoJob` for none
+    importJob: JobId = NoJob
+      ## the records-database import under way; `NoJob` for none
+    importHold: bool
+      ## set before the import job is submitted, cleared when it finishes: edits are not
+      ## written into the database about to be replaced
+    importFolder: string
+      ## the project folder captured when the import was asked
+    importPath: string
+      ## the local records file captured then
     cutSink: CutSink
       ## what that job found, read once the job has ended
     cutOutcome: string
@@ -2597,10 +2612,42 @@ func storeFor(state: AppState; path: string): StoreId =
   ## writable project's own, or the user's).
   state.recordsStore
 
+const ImportReplaces* =
+  "This computer's edits, kills and marks are replaced, including writes still queued and the undo history. They are dropped with the old database, not replayed onto the new one. Open files show the copy's records, with no restart. The project folder is not changed."
+
+proc fileWhen(path: string): tuple[at, size: string] =
+  ## The local time and size of `path`. The confirmation is drawn before the job, so this
+  ## stat is one of the calls `tests/tfilesystem.nim` lists (`PastTheSeam`): the same two
+  ## files the menu already looks at. The swap itself never runs here.
+  try:
+    let info = getFileInfo(path)
+    let c = info.lastWriteTime.local
+    result.at = intToStr(c.year, 4) & "-" & intToStr(ord(c.month), 2) & "-" &
+      intToStr(c.monthday, 2) & " " & intToStr(c.hour, 2) & ":" & intToStr(c.minute, 2)
+    result.size = sizeWords(info.size)
+  except CatchableError:
+    result = ("not there", "")
+
+proc importQuestion*(state: AppState): string =
+  ## What Import asks, with the folder copy's date and size and the local file's last change.
+  let copy = fileWhen(if state.project.dir.len == 0: "" else: state.project.dir / FolderCopyName)
+  let local = fileWhen(state.recordsPath)
+  "Replace this computer's records with the project folder's copy?\n\nThe folder's copy is from " &
+    copy.at & " (" & copy.size & "). This computer's records were last changed " & local.at &
+    ".\n\n" & ImportReplaces
+
 func recordsOn(state: AppState): bool =
   ## Whether records are looked up and written in this run: the database is open, or opening
   ## (what is asked meanwhile waits for the open).
   not state.records.isNone and state.recordsState in {ssOpening, ssReady}
+
+proc importRunning*(state: AppState): bool =
+  ## Whether a records-database import is held, queued or still running.
+  if state.importHold: return true
+  if state.importJob == NoJob: return false
+  if state.jobs.workingOn(state.importJob): return true
+  for info in state.jobs.active:
+    if info.id == state.importJob: return true
 
 proc backupRunning*(state: AppState): bool =
   ## Whether a records-database backup is queued or still running.
@@ -2780,7 +2827,7 @@ proc storeEdits(state: var AppState) =
   ## remembered content is its own has its content made first (`makeContent`). Called once a
   ## frame, so a crash loses at most a frame's edits. A run that remembers nothing keeps them
   ## for the session.
-  if not state.recordsOn: return
+  if state.importHold or not state.recordsOn: return
   var done = initHashSet[int64]()
   for i in 0 ..< state.remembered.len:
     let key = state.keyOf(state.remembered[i].path)
@@ -10270,17 +10317,19 @@ proc rebindRecords(state: var AppState) =
   for s in state.sessions:
     if not s.derived: state.identify(s)
 
-proc adoptRecords(state: var AppState) =
+proc adoptRecords(state: var AppState; force = false) =
   ## Opens the records database of now (`recordsWanted`) when it is not the one open. What is
   ## pending is handed to the one open first, so a write queued before the switch lands there,
   ## and that one is closed only after. A failed open of a project never reaches here. The same
-  ## file is left as it is.
+  ## file is left as it is. `force` closes and opens it again without handing edits over:
+  ## Import has replaced the file, or closed it and left the old one.
   if state.records.isNone: return
   let path = state.recordsWanted
-  if path.len == 0 or path == state.recordsPath: return
+  if path.len == 0 or (not force and path == state.recordsPath): return
   let kind = if path == state.userRecordsPath: skUser else: skProject
-  state.sayUnwritten(state.handOverRecords(HandOverWait), "before the records database changed",
-    stderrToo = false)
+  if not force:
+    state.sayUnwritten(state.handOverRecords(HandOverWait),
+      "before the records database changed", stderrToo = false)
   if state.recordsStore != NoStore: discard state.records.closeStore(state.recordsStore)
   state.recordsPath = path
   (state.recordsState, state.recordsWhy, state.recordsSaid) = (ssOpening, "", false)
@@ -16317,6 +16366,56 @@ proc watchVendorFields*(state: var AppState) =
             state.inbox.poster))
         break
 
+proc dropImportedEdits(state: var AppState) =
+  ## The replaced database's edits, kills, marks and undo are gone. Open files show the copy.
+  for e in state.edits.mvalues: e.forget()
+  state.edits.clear()
+  state.editKey.clear()
+  inc state.editsMoved
+
+proc finishImport(state: var AppState; entry: sink LogEntry) =
+  ## The import job's control log: clear the hold, and reopen only the project that asked.
+  let source = entry.source
+  entry.source = "project"
+  state.importHold = false
+  if state.project.dir == state.importFolder and state.importFolder.len > 0:
+    if source == ImportSwapped:
+      state.dropImportedEdits()
+      state.adoptRecords(force = true)
+      for s in state.sessions:
+        if not s.derived: state.editsChanged(s.path)
+    elif source == ImportReopen:
+      state.adoptRecords(force = true)
+  state.log.add(entry)
+
+proc importDatabase(state: var AppState; cmd: Command) =
+  ## `ckImportDatabase`: replace the local records database with the folder's copy.
+  ## Unconfirmed does nothing and is not logged. An agent is asked first (`askPass`).
+  if cmd.origin != coAgent and not cmd.confirmed: return
+  if cmd.origin == coAgent and state.askPass <= 0:
+    state.ignore(cmd, "an import is asked first")
+  elif not state.inProject:
+    state.ignore(cmd, "no project is open")
+  elif state.project.readOnly:
+    state.ignore(cmd, "the project is open read-only (" & state.project.whyReadOnly & ")")
+  elif not isProjectId(state.project.doc.id):
+    state.ignore(cmd, "the project has no id")
+  elif state.backupRunning:
+    state.ignore(cmd, "a backup is already running")
+  elif state.importRunning:
+    state.ignore(cmd, "an import is already running")
+  elif not state.recordsOn:
+    state.ignore(cmd, "the records database is not open")
+  else:
+    state.importHold = true
+    state.importFolder = state.project.dir
+    state.importPath = state.recordsPath
+    discard state.diskIo
+    state.importJob = state.jobs.submit(
+      JobSpec(title: "Import the records database", lane: jlBackground),
+      importDatabaseWork(state.importFolder, state.importPath, state.project.doc.id,
+        state.recordsAccess, addr state.disk, state.inbox.poster))
+
 proc backupDatabase(state: var AppState; cmd: Command) =
   ## `ckBackupDatabase`: a background job copies the open project's records database into
   ## the project folder as `records.vsdb`. The folder and the database are the ones open
@@ -16327,6 +16426,8 @@ proc backupDatabase(state: var AppState; cmd: Command) =
     state.ignore(cmd, "the project is open read-only (" & state.project.whyReadOnly & ")")
   elif state.backupRunning:
     state.ignore(cmd, "a backup is already running")
+  elif state.importRunning:
+    state.ignore(cmd, "an import is already running")
   elif not state.recordsOn:
     state.ignore(cmd, "the records database is not open")
   else:
@@ -16335,8 +16436,8 @@ proc backupDatabase(state: var AppState; cmd: Command) =
     discard state.diskIo
     state.backupJob = state.jobs.submit(
       JobSpec(title: "Backup the records database", lane: jlBackground),
-      backupDatabaseWork(folder, local, state.recordsAccess, addr state.disk,
-        state.inbox.poster))
+      backupDatabaseWork(folder, local, state.project.doc.id, state.recordsAccess,
+        addr state.disk, state.inbox.poster))
 
 proc applyCommand(state: var AppState; cmd: Command) =
   if cmd.kind in AuxRefused:
@@ -16715,6 +16816,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckViewReference: state.viewReference(cmd)
   of ckCloseRefView: state.closeRefView(cmd)
   of ckBackupDatabase: state.backupDatabase(cmd)
+  of ckImportDatabase: state.importDatabase(cmd)
   of ckCloseProject:
     if not state.inProject: state.ignore(cmd, "no project is open")
     else:
@@ -17258,7 +17360,11 @@ proc drainInbox*(state: var AppState): bool =
     of mkOpened:
       if m.job == state.preparing.job: state.takePrepared(move m.session, m.job)
       else: state.adopt(move m.session, m.job)
-    of mkLog: state.log.add(move m.entry)
+    of mkLog:
+      if m.entry.source == ImportSwapped or m.entry.source == ImportReopen or
+          m.entry.source == ImportIdle:
+        state.finishImport(move m.entry)
+      else: state.log.add(move m.entry)
     of mkGathered: state.takeGathered(move m)
     of mkRead: state.takeIn(m)
     of mkListed: state.takeListed(move m)

@@ -1,0 +1,402 @@
+## Project > Database > Import replaces the open writable project's local records
+## database with the folder's `records.vsdb`, after a confirmation. Nothing is imported
+## on open. The project folder is not written.
+##
+## Seen to fail first: a close answered before the connection was gone (the place then
+## saw the file still open); a version poke with `fmReadWrite` (it truncates the copy,
+## so a newer copy was refused as damaged); a cancel check that compared raw bytes of
+## an open database, or looked for a kill the earlier import had already replaced.
+
+import std/[json, os, sequtils, strutils]
+import viewSEG/core/state {.all.}
+import viewSEG/core/[agentask, agentlevel, jobs]
+import viewSEG/core/records/[schema, travelnames]
+import viewSEG/remote/tools
+import utils/[faultyfs, fixtures, records, waiting]
+
+var
+  holdImport, importHeld: Gate
+
+proc importHook(id: JobId; phase: string; back: bool) {.nimcall, gcsafe, raises: [].} =
+  discard id
+  if phase != "Checking the copy" or back: return
+  importHeld.open()
+  var n = 0
+  while not holdImport.isOpen and n < 120000:
+    sleep 1
+    inc n
+
+proc start(config: string): AppState =
+  result = initAppState()
+  result.rememberFilesIn(config)
+
+proc showFile(st: var AppState; path: string) =
+  st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+  doAssert st.settle(st.sessions.anyIt(it.path == path) and st.panel(MainPanel).laidOut and
+    st.decided(path) and not st.remembering(path).looking), "not shown: " & path
+
+proc kill(st: var AppState; trace: int) =
+  st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled,
+    edited: @[st.sessions[0].base + trace], on: true)
+
+proc openProject(st: var AppState; job: string) =
+  st.apply Command(kind: ckOpenProject, projectPath: job)
+  doAssert st.settle(st.inProject and st.projectOpening.len == 0 and st.recordsReady),
+    "the project did not open"
+
+proc newProject(st: var AppState; job, field: string) =
+  st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
+  doAssert st.settle(st.inProject and st.projectOpening.len == 0 and st.recordsReady),
+    "the project did not open"
+
+proc said(st: AppState; part: string; serial = 0): bool =
+  for e in st.log.since(serial):
+    if part in e.text: return true
+
+proc saidText(st: AppState; serial = 0): string =
+  for e in st.log.since(serial):
+    result.add e.text & "\n"
+
+proc backup(st: var AppState) =
+  let serial = st.log.nextSerial
+  st.apply Command(kind: ckBackupDatabase)
+  doAssert st.settle(st.said("Backed up the records database", serial) and not st.backupRunning),
+    st.saidText(serial)
+
+proc doImport(st: var AppState; confirmed = true) =
+  st.apply Command(kind: ckImportDatabase, confirmed: confirmed)
+
+proc imported(st: var AppState; path: string; serial: int): bool =
+  st.settle(st.said("Imported the records database", serial) and not st.importRunning and
+    st.recordsReady and st.decided(path) and not st.remembering(path).looking)
+
+proc importJob(st: AppState): JobId =
+  result = NoJob
+  for info in st.jobs.active:
+    if info.spec.title == "Import the records database": return info.id
+
+proc replacing(st: AppState): bool =
+  for info in st.jobs.active:
+    if info.spec.title == "Import the records database" and
+        info.progress.phase == "Replacing the local database":
+      return true
+
+proc placingBackup(st: AppState): bool =
+  for info in st.jobs.active:
+    if info.spec.title == "Backup the records database" and
+        info.progress.phase == "Placing the copy":
+      return true
+
+proc pokeVersion(path: string; version: int32) =
+  ## `fmReadWrite` truncates. The header's user-version is the four bytes at 60.
+  var f: File
+  doAssert system.open(f, path, fmReadWriteExisting), "cannot open " & path
+  defer: close(f)
+  f.setFilePos(60)
+  var b: array[4, byte]
+  let u = uint32(version)
+  b[0] = byte((u shr 24) and 0xff)
+  b[1] = byte((u shr 16) and 0xff)
+  b[2] = byte((u shr 8) and 0xff)
+  b[3] = byte(u and 0xff)
+  doAssert f.writeBuffer(addr b[0], 4) == 4
+
+proc textOf(raw: string): string =
+  parseJson(raw)["content"][0]["text"].getStr
+
+const Traces = 200
+
+proc main*() =
+  doAssert NeedOf[ckImportDatabase] == nKeep
+  withFixtures fx:
+    let field = fx.dir / "field"
+    createDir(field)
+    let a = field / "line7.sgy"
+    copyFile(fx.manyTracesSegy(Traces, 40), a)
+    let config = fx.dir / "config"
+    let job = fx.dir / "Job"
+    let copy = job / FolderCopyName
+
+    block replacesAndShows:
+      var st = start(config)
+      st.newProject(job, field)
+      st.showFile(a)
+      st.kill 5
+      discard st.drainInbox()
+      st.backup()
+      doAssert 5 in editsIn(copy, a).lists[teKilled], dumpOf(copy)
+      st.kill 9
+      discard st.drainInbox()
+      doAssert st.settle(st.editsOf(0).has(teKilled, 9)), "kill B is not shown"
+      let sid = st.sessions[0].id
+      let serial = st.log.nextSerial
+      st.doImport()
+      doAssert st.imported(a, serial), st.saidText(serial)
+      doAssert st.sessions[0].id == sid, "the open file was reopened"
+      doAssert st.editsOf(0).has(teKilled, 5), "kill A is not shown"
+      doAssert not st.editsOf(0).has(teKilled, 9), "kill B is still shown"
+      doAssert 5 in editsIn(st.recordsFile, a).lists[teKilled], dumpOf(st.recordsFile)
+      doAssert 9 notin editsIn(st.recordsFile, a).lists[teKilled], dumpOf(st.recordsFile)
+      st.apply Command(kind: ckUndoEdit, panel: MainPanel)
+      doAssert not st.editsOf(0).has(teKilled, 9), "undo restored kill B"
+      st.shutdown()
+
+    block notConfirmed:
+      var st = start(config)
+      st.openProject(job)
+      st.showFile(a)
+      let before = readFile(st.recordsFile)
+      let serial = st.log.nextSerial
+      st.doImport(confirmed = false)
+      discard st.drainInbox()
+      doAssert not st.said("Imported", serial), st.saidText(serial)
+      doAssert not st.importRunning
+      doAssert readFile(st.recordsFile) == before
+      st.shutdown()
+
+    block refusedCopies:
+      var st = start(config)
+      st.openProject(job)
+      st.showFile(a)
+
+      block otherProject:
+        let other = fx.dir / "Other"
+        st.apply Command(kind: ckCloseProject)
+        doAssert st.settle(not st.inProject)
+        st.newProject(other, field)
+        st.showFile(a)
+        st.kill 3
+        discard st.drainInbox()
+        st.backup()
+        let foreign = readFile(other / FolderCopyName)
+        st.apply Command(kind: ckCloseProject)
+        doAssert st.settle(not st.inProject)
+        st.openProject(job)
+        st.showFile(a)
+        writeFile(copy, foreign)
+        let kept = editsIn(st.recordsFile, a)
+        let serial = st.log.nextSerial
+        st.doImport()
+        doAssert st.settle(st.said("another project", serial) and not st.importRunning and
+          st.recordsReady), st.saidText(serial)
+        doAssert not st.said("Imported the records database", serial)
+        doAssert editsIn(st.recordsFile, a) == kept, "another project's copy was imported"
+
+      block truncated:
+        let kept = editsIn(st.recordsFile, a)
+        writeFile(copy, readFile(copy)[0 ..< 40])
+        let serial = st.log.nextSerial
+        st.doImport()
+        doAssert st.settle(st.said("not a records database", serial) and not st.importRunning),
+          st.saidText(serial)
+        doAssert editsIn(st.recordsFile, a) == kept
+
+      block newer:
+        st.backup()
+        pokeVersion(copy, int32(Migrations.len + 1))
+        let kept = editsIn(st.recordsFile, a)
+        let serial = st.log.nextSerial
+        st.doImport()
+        doAssert st.settle(st.said("newer version", serial) and not st.importRunning),
+          st.saidText(serial)
+        doAssert editsIn(st.recordsFile, a) == kept
+
+      block older:
+        st.backup()
+        pokeVersion(copy, int32(Migrations.len - 1))
+        let kept = editsIn(st.recordsFile, a)
+        let serial = st.log.nextSerial
+        st.doImport()
+        doAssert st.settle(st.said("older version", serial) and not st.importRunning),
+          st.saidText(serial)
+        doAssert editsIn(st.recordsFile, a) == kept
+
+      block unstamped:
+        copyFile(st.recordsFile, copy)
+        let kept = editsIn(st.recordsFile, a)
+        let serial = st.log.nextSerial
+        st.doImport()
+        doAssert st.settle(st.said("not this program's", serial) and not st.importRunning),
+          st.saidText(serial)
+        doAssert editsIn(st.recordsFile, a) == kept
+      st.shutdown()
+
+    install()
+    block faultCopy:
+      var st = start(config)
+      st.openProject(job)
+      st.backup()
+      let before = readFile(st.recordsFile)
+      let outgoing = st.recordsFile.parentDir / "outgoing-"
+      fault(outgoing, fkFail, {foWrite})
+      try:
+        let serial = st.log.nextSerial
+        st.doImport()
+        doAssert st.settle(not st.importRunning and st.recordsReady), st.saidText(serial)
+        doAssert not st.said("Imported the records database", serial), st.saidText(serial)
+        doAssert readFile(st.recordsFile) == before
+      finally:
+        releaseAll()
+      st.shutdown()
+
+    block faultPlace:
+      var st = start(config)
+      st.openProject(job)
+      st.showFile(a)
+      st.backup()
+      st.kill 9
+      discard st.drainInbox()
+      doAssert st.settle(st.editsOf(0).has(teKilled, 9)), "the trace was not stored"
+      fault(st.recordsFile.parentDir / "records.vsdb.", fkFail, {foWrite})
+      try:
+        let serial = st.log.nextSerial
+        st.doImport()
+        doAssert st.settle(not st.importRunning and st.recordsReady and st.decided(a)),
+          st.saidText(serial)
+        doAssert not st.said("Imported the records database", serial), st.saidText(serial)
+        doAssert 9 in editsIn(st.recordsFile, a).lists[teKilled]
+        doAssert fileExists(st.recordsFile)
+        doAssert st.editsOf(0).has(teKilled, 9)
+      finally:
+        releaseAll()
+      st.shutdown()
+
+    block cancelBeforeSwap:
+      var st = start(config)
+      st.openProject(job)
+      st.showFile(a)
+      st.backup()
+      st.kill 9
+      discard st.drainInbox()
+      doAssert st.settle(st.editsOf(0).has(teKilled, 9)), "the trace was not stored"
+      fault(st.recordsFile.parentDir / "records.vsdb.", fkHang, {foWrite})
+      try:
+        let serial = st.log.nextSerial
+        st.doImport()
+        doAssert waitUntil(replacing(st) and hung() > 0), "the place did not hang: " &
+          st.saidText(serial)
+        let id = importJob(st)
+        doAssert id != NoJob
+        st.apply Command(kind: ckCancelJob, job: id)
+        releaseAll()
+        doAssert st.settle(st.said("The import was stopped", serial) and not st.importRunning and
+          st.recordsReady), st.saidText(serial)
+        doAssert not st.said("Imported the records database", serial), st.saidText(serial)
+        doAssert 9 in editsIn(st.recordsFile, a).lists[teKilled]
+      finally:
+        releaseAll()
+      st.shutdown()
+
+    block closedDuring:
+      holdImport.close()
+      importHeld.close()
+      setJobHook(importHook)
+      var st = start(config)
+      try:
+        st.openProject(job)
+        st.showFile(a)
+        st.backup()
+        st.kill 9
+        discard st.drainInbox()
+        doAssert st.settle(st.editsOf(0).has(teKilled, 9)), "the trace was not stored"
+        let serial = st.log.nextSerial
+        st.doImport()
+        doAssert waitUntil(importHeld.isOpen), "the import did not reach the check"
+        st.apply Command(kind: ckCloseProject)
+        doAssert st.settle(not st.inProject), "the project did not close"
+        holdImport.open()
+        doAssert st.settle(st.said("The project closed meanwhile", serial) and
+          not st.importRunning), st.saidText(serial)
+        doAssert not st.said("Imported the records database", serial), st.saidText(serial)
+        st.openProject(job)
+        st.showFile(a)
+        doAssert st.editsOf(0).has(teKilled, 9)
+      finally:
+        setJobHook(nil)
+        holdImport.open()
+      st.shutdown()
+
+    block refusedUpFront:
+      var none = start(config)
+      none.doImport()
+      doAssert none.said("no project is open"), none.saidText()
+      none.shutdown()
+      var holder = start(config)
+      holder.openProject(job)
+      var other = start(config)
+      other.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert other.settle(other.inProject and other.project.readOnly), "not read-only"
+      other.doImport()
+      doAssert other.said("read-only"), other.saidText()
+      other.shutdown()
+      holder.shutdown()
+      var bare = start(config)
+      let empty = fx.dir / "Empty"
+      bare.newProject(empty, field)
+      bare.doImport()
+      doAssert bare.settle(bare.said("no records copy") and not bare.importRunning),
+        bare.saidText()
+      bare.shutdown()
+
+    block whileTheOtherRuns:
+      var st = start(config)
+      st.openProject(job)
+      st.backup()
+      fault(job, fkHang, {foWrite})
+      try:
+        st.apply Command(kind: ckBackupDatabase)
+        doAssert waitUntil(placingBackup(st) and hung() > 0), "the backup did not hang"
+        let serial = st.log.nextSerial
+        st.doImport()
+        doAssert st.said("a backup is already running", serial), st.saidText(serial)
+      finally:
+        releaseAll()
+      doAssert st.settle(not st.backupRunning)
+      fault(st.recordsFile.parentDir / "records.vsdb.", fkHang, {foWrite})
+      try:
+        st.doImport()
+        doAssert waitUntil(st.importRunning), "the import did not start"
+        let serial = st.log.nextSerial
+        st.apply Command(kind: ckBackupDatabase)
+        doAssert st.said("an import is already running", serial), st.saidText(serial)
+        let id = importJob(st)
+        if id != NoJob: st.apply Command(kind: ckCancelJob, job: id)
+        releaseAll()
+        doAssert st.settle(not st.importRunning), st.saidText(serial)
+      finally:
+        releaseAll()
+      st.shutdown()
+
+    block agentAsk:
+      let fe = Frontend()
+      var st = start(config)
+      st.openProject(job)
+      st.showFile(a)
+      st.backup()
+      let before = readFile(st.recordsFile)
+      st.agentLevel = alChange
+      var applied = false
+      let low = textOf(st.runCommand(fe, $(%*{"kind": "import database"}), applied))
+      doAssert not applied, low
+      doAssert "needs keep" in low, low
+      doAssert readFile(st.recordsFile) == before
+      st.agentLevel = alKeep
+      applied = false
+      let asked = textOf(st.runCommand(fe, $(%*{"kind": "import database", "confirmed": true}),
+        applied))
+      doAssert not applied, asked
+      let n = parseJson(asked)
+      doAssert n["status"].getStr == "asked", asked
+      doAssert "ten minutes" in n["words"].getStr, asked
+      doAssert readFile(st.recordsFile) == before
+      doAssert st.answer(n["ask"].getStr, aaOnce) == ""
+      st.takeAsks()
+      let serial = st.log.nextSerial - 1
+      doAssert st.imported(a, serial), st.saidText(serial)
+      doAssert not st.editsOf(0).has(teKilled, 9) or st.editsOf(0).has(teKilled, 5)
+      st.shutdown()
+
+  echo "tdbimport: done"
+
+when isMainModule:
+  main()

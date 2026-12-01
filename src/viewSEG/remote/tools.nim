@@ -481,7 +481,17 @@ proc runCommand*(state: var AppState; fe: Frontend; arguments: string;
   if why.len > 0: return refused([why])
   c.origin = coAgent # what it changes is for the session only: core decides (`keeps`)
   var passed = false
-  if need == nWrite:
+  if kind == ckImportDatabase and state.inProject:
+    # No project: nothing can be replaced, so core refuses in words and nothing is asked.
+    let door = state.considerAsk(c, state.importQuestion())
+    case door.door
+    of wdRefuse: return refused([door.why])
+    of wdAsked:
+      return textResult($(%*{"status": "asked", "ask": door.id, "words": door.words}))
+    of wdApply:
+      inc state.askPass
+      passed = true
+  elif need == nWrite:
     let door = state.considerWrite(c)
     case door.door
     of wdRefuse: return refused([door.why])

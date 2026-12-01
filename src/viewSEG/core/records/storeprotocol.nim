@@ -166,6 +166,7 @@ type
     rqSnapshot  ## hand a snapshot to the disk thread now, when one is owed (interactive)
     rqPlaced    ## the disk thread's report of a write-back (interactive)
     rqBackup    ## `VACUUM INTO` `path` (interactive): a copy for the project folder, after queued writes
+    rqInspect   ## read a fetched copy at `path` (interactive); the answer's `inspectProblem`
     rqBulkWrite ## chunks of writes, a transaction each (bulk)
     rqPage      ## `listContents` (bulk); the answer is `rows`
     rqPlan      ## `compactionPlan` (bulk); the answer is `rows`
@@ -192,6 +193,8 @@ type
     placeStamp*: string         ## `rqPlaced`: the file's stamp, when known
     placeStampKnown*: bool      ## `rqPlaced`: false when the file could not be looked at
     placeWords*: string         ## `rqPlaced`: why a place failed, or why a stamp is unknown
+    projectId*: string          ## `rqBackup`, `rqInspect`: the project the copy must belong to
+    bareClose*: bool            ## `rqClose`: do not hand a write-back; the caller replaces the file
 
   AnswerKind* = enum
     akOk          ## made: the payload fields are filled
@@ -216,6 +219,7 @@ type
     placing*: bool ## a snapshot was handed to the disk thread
     placeKey*: string ## that snapshot's copy id, so the place can be waited for
     placeRequest*: int ## that place's number
+    inspectProblem*: int8 ## `rqInspect`: `CopyProblem` ordinal; 0 is a good copy
 
 const
   NoStore* = StoreId(0)
@@ -308,7 +312,7 @@ func openProjectRequest*(store: StoreId; spec: TravelSpec): Request =
     storeKind: skProject, mode: if spec.writable: dmReadWrite else: dmReadOnly,
     travel: some(spec))
 
-func closeRequest*(store: StoreId; writeBack = false): Request =
+func closeRequest*(store: StoreId; writeBack = false; bare = false): Request =
   ## Closes the database. With `writeBack`, when the working records are ahead and a
   ## write-back is allowed, a snapshot is handed to the disk thread first and the answer
   ## carries `placing`, `placeKey` and `placeRequest`, so the caller can wait for that
@@ -325,7 +329,10 @@ func closeRequest*(store: StoreId; writeBack = false): Request =
   ## The answer comes once that snapshot is handed over, not once the folder has the
   ## file. The connection stays until that place is reported (the counters move then)
   ## and is closed at once when nothing was handed over.
-  Request(store: store, kind: rqClose, writeBack: writeBack)
+  ## `bare` closes without handing a write-back, even one already due. Import uses it:
+  ## the local file is about to be replaced, and nothing may be written into the project
+  ## folder. A write-back already handed over is still waited for; none is started.
+  Request(store: store, kind: rqClose, writeBack: writeBack, bareClose: bare)
 
 func lookupRequest*(store: StoreId; items: seq[LookupItem]): Request =
   Request(store: store, kind: rqLookup, items: items)
@@ -342,10 +349,16 @@ func writeRequest*(store: StoreId; ops: seq[WriteOp]): Request =
 func fenceRequest*(store: StoreId): Request =
   Request(store: store, kind: rqFence)
 
-func backupRequest*(store: StoreId; path: string): Request =
+func backupRequest*(store: StoreId; path: string; projectId = ""): Request =
   ## A compacted copy of `store` at `path` (`VACUUM INTO`). The name must be free: the
-  ## store refuses to overwrite. Asked, not sent: the job waits for the copy.
-  Request(store: store, kind: rqBackup, path: path)
+  ## store refuses to overwrite. Asked, not sent: the job waits for the copy. With a
+  ## project id, the snapshot is stamped as that project's folder copy before the answer.
+  Request(store: store, kind: rqBackup, path: path, projectId: projectId)
+
+func inspectRequest*(store: StoreId; path, projectId: string): Request =
+  ## Reads the fetched copy at `path` (`inspectCopy`) on the store thread. The answer is
+  ## `akOk` for a good copy of `projectId`, otherwise `akFailed` with `inspectProblem`.
+  Request(store: store, kind: rqInspect, path: path, projectId: projectId)
 
 func guarded*(kind: WriteKind): bool =
   ## Whether a bulk write may hold it: a newer value cannot lose to it.
@@ -395,7 +408,7 @@ func whyInvalid*(req: Request): string =
         if result.len > 0:
           return
   of rqOpen, rqClose, rqLookup, rqContents, rqSightings, rqFence, rqSnapshot, rqPlaced,
-      rqBackup, rqPage, rqPlan:
+      rqBackup, rqInspect, rqPage, rqPlan:
     discard
 
 func pageRequest*(store: StoreId; limit, offset: int): Request =

@@ -135,6 +135,40 @@ proc stamp(path: string; meta: TravelMeta): TravelMeta =
   finally:
     c.close()
 
+proc stampSnapshot*(path, projectId: string) =
+  ## Stamps the snapshot already written at `path` as a folder copy of `projectId`.
+  ## The store thread only. Does not touch a working database. Raises `StoreError`
+  ## and leaves the file; the caller removes it.
+  if not isProjectId(projectId):
+    raise newException(StoreError,
+      "the project id must be 32 lower-case hex characters")
+  let asked = TravelMeta(projectId: projectId, baseGeneration: 0, writtenAt: nowNs(),
+    writtenBy: "this computer")
+  discard stamp(path, asked)
+  let side = sidesBeside(path)
+  if side.len > 0:
+    raise newException(StoreError, "a " & side[1 .. ^1] & " file is left beside the copy")
+  var head: array[HeaderLen, byte]
+  if readHeader(path, head) < HeaderLen or head[18] != 1 or head[19] != 1:
+    raise newException(StoreError, "the snapshot did not leave the write-ahead log")
+
+proc importRefusal*(p: CopyProblem): string =
+  ## What Import says when a fetched copy is not taken. `cpGood` is not a refusal.
+  case p
+  of cpGood: "Imported the records database."
+  of cpAbsent, cpFailed:
+    "The folder's copy could not be read, so it was not imported."
+  of cpDamaged:
+    "The folder's copy is not a records database, so it was not imported."
+  of cpNotOurs:
+    "The folder's copy is not this program's records copy, so it was not imported."
+  of cpOtherProject:
+    "The folder's copy belongs to another project, so it was not imported."
+  of cpNewer:
+    "The folder's copy was made by a newer version, so it was not imported."
+  of cpOlder:
+    "The folder's copy was made by an older version, so it was left as it is."
+
 proc makeFolderCopy*(db: Database; outgoing: string; meta: TravelMeta): TravelMeta =
   ## Makes a folder copy of the open working database `db` at the new file `outgoing`
   ## (a `.vsdb` name on a local disk), and gives the meta the copy carries.

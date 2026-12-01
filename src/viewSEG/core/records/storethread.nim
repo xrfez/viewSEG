@@ -359,7 +359,7 @@ proc message(k: RequestKind; final: bool; ans: sink Answer): Msg =
     else: Msg(kind: mkRecordsWritten, recAnswer: ans)
   of rqContents, rqSightings, rqPage: Msg(kind: mkRecordsPage, recAnswer: ans)
   of rqPlan: Msg(kind: mkRecordsPlan, recAnswer: ans)
-  of rqFence, rqOpen, rqClose, rqSnapshot, rqPlaced, rqBackup:
+  of rqFence, rqOpen, rqClose, rqSnapshot, rqPlaced, rqBackup, rqInspect:
     Msg(kind: mkRecordsDone, recAnswer: ans)
 
 proc reply(d: ptr StoreObj; q: var Queued; ans: sink Answer) =
@@ -666,6 +666,9 @@ proc finishClose(w: var Worker; i: int) =
   let id = w.slots[i].id
   if id notin w.closed:
     w.closed.add id
+  if w.slots[i].db.isOpen:
+    try: w.slots[i].db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
+    except CatchableError: discard
   let closed = Slot(id: id, path: w.slots[i].path, kind: w.slots[i].kind, state: ssClosed)
   dropView(w.slots[i])
   w.slots.delete i
@@ -855,8 +858,9 @@ proc answerHeldClose(w: var Worker; i: int) =
   if w.slots[i].closeFail.len > 0:
     handed.why = w.slots[i].closeFail # said once; the snapshot is not tried again
   else:
-    let want = w.slots[i].closeQ.req.writeBack or w.slots[i].waitedPlace or
-      (w.slots[i].due and w.slots[i].dueAt <= getMonoTime())
+    let want = not w.slots[i].closeQ.req.bareClose and (
+      w.slots[i].closeQ.req.writeBack or w.slots[i].waitedPlace or
+      (w.slots[i].due and w.slots[i].dueAt <= getMonoTime()))
     if want:
       if w.d.disk == nil:
         if w.slots[i].closeQ.req.writeBack: handed.why = NoDiskWhy
@@ -881,8 +885,8 @@ proc answerHeldClose(w: var Worker; i: int) =
       return
     if w.writesWaiting(w.slots[i].id):
       w.refuseQueuedWrites(w.slots[i].id)
+    w.finishClose(i) # before the answer: the asker may replace the file at once
     w.d.reply(q, ans)
-    w.finishClose(i)
 
 proc answerHeldCloses(w: var Worker) =
   var i = w.slots.len - 1
@@ -1111,7 +1115,9 @@ proc chunkTurn(w: var Worker) =
 
 proc backupTurn(w: var Worker; q: var Queued) =
   ## A compacted copy of the open database at `q.req.path`. Refuses a missing or closing
-  ## database, and never overwrites: `backupTo` reserves the name first.
+  ## database, and never overwrites: `backupTo` reserves the name first. With a project
+  ## id, the snapshot is stamped as that project's folder copy; a stamp that fails
+  ## removes the snapshot.
   let at = w.find(q.req.store)
   if at < 0:
     w.d.reply(q, q.answerFor(akUnavailable, "there is no such database"))
@@ -1121,9 +1127,20 @@ proc backupTurn(w: var Worker; q: var Queued) =
   else:
     try:
       w.slots[at].db.backupTo(q.req.path)
+      if isProjectId(q.req.projectId):
+        stampSnapshot(q.req.path, q.req.projectId)
       w.d.reply(q, q.answerFor())
     except CatchableError as e:
+      try: fs.removeClosedDb(q.req.path)
+      except CatchableError: discard
       w.d.reply(q, q.answerFor(akFailed, e.msg))
+
+proc inspectTurn(w: var Worker; q: var Queued) =
+  ## Reads the fetched copy at `q.req.path` on this thread. Never opens the project folder.
+  let reading = inspectCopy(q.req.path, q.req.projectId)
+  var ans = q.answerFor(if reading.problem == cpGood: akOk else: akFailed, reading.words)
+  ans.inspectProblem = int8(ord(reading.problem))
+  w.d.reply(q, ans)
 
 proc interactiveTurn(w: var Worker; batch: var seq[Queued]) =
   var i = 0
@@ -1164,6 +1181,9 @@ proc interactiveTurn(w: var Worker; batch: var seq[Queued]) =
       inc i
     of rqBackup:
       w.backupTurn(batch[i])
+      inc i
+    of rqInspect:
+      w.inspectTurn(batch[i])
       inc i
     else:
       w.readFor(batch[i])
@@ -1396,8 +1416,8 @@ proc closeStore*(x: StoreThread; store: StoreId): RequestId =
 
 proc askOn(p: ptr StoreObj; req: sink Request; deadlineMs: int): Answer =
   doAssert not onStore, "ask on the store thread would wait for its own answer"
-  doAssert req.kind notin {rqBulkWrite, rqOpen, rqClose},
-    "a bulk write, an open and a close are sent, not asked"
+  doAssert req.kind notin {rqBulkWrite, rqOpen},
+    "a bulk write and an open are sent, not asked"
   let why = req.whyInvalid
   if why.len > 0:
     return Answer(store: req.store, kind: akFailed, why: "refused: " & why)
@@ -1422,8 +1442,8 @@ proc ask*(x: StoreThread; req: sink Request; deadlineMs: int): Answer =
   ## reflects every write handed in before it. At the deadline the answer is
   ## `akTimeout` (the request is not cancelled: the thread still runs it, and its
   ## answer is dropped). `akUnavailable` when the thread has stopped. Not for a
-  ## bulk write (`send` it) or an open or close, and a `Defect` on the store thread,
-  ## which would wait for itself.
+  ## bulk write or an open (`send` those), and a `Defect` on the store thread,
+  ## which would wait for itself. A close is answered only once the connection is gone.
   askOn(x.p, req, deadlineMs)
 
 proc ask*(x: StoreLink; req: sink Request; deadlineMs: int): Answer =

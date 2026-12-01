@@ -23,6 +23,8 @@
 ##   `unlockWork` lets the lock go.
 ## - `backupDatabaseWork` (background lane) copies the open project's records
 ##   database into the project folder as `records.vsdb`, when the user asks.
+## - `importDatabaseWork` (background lane) replaces that local database with
+##   the folder's copy, when the user asks. It never writes the project folder.
 ##
 ## What they find is posted as `mkProject` (`ProjectNews`).
 
@@ -32,7 +34,7 @@ import parseSEG
 import diskio, displaypresets, filesystem, identity, inbox, jobs, join, layouts, log,
   ofile, persist, processing, project, projectnif, session, shotlogjobs, survey, surveyjobs,
   surveystore, threads, vendormaps
-import records/[schema, storeprotocol, storethread, travelnames]
+import records/[schema, storeprotocol, storethread, travelnames, travelstore]
 from writeest import sizeWords
 
 type NewProject* = object
@@ -267,6 +269,21 @@ proc noteProject(to: Poster; job: JobId; severity: Severity; text: string) =
   to.post Msg(job: job, kind: mkLog, entry: LogEntry(time: getTime(),
     severity: severity, source: "project", text: text))
 
+const
+  ImportSwapped* = "import-swapped" ## the local file is the folder's copy; reopen, drop edits
+  ImportReopen* = "import-reopen"   ## this job closed the store and did not replace the file
+  ImportIdle* = "import-idle"       ## nothing was closed; clear the hold only
+
+proc noteControl(to: Poster; job: JobId; source: string; severity: Severity; text: string) =
+  ## A log the UI rewrites to source "project" after it has finished the import.
+  to.post Msg(job: job, kind: mkLog, entry: LogEntry(time: getTime(),
+    severity: severity, source: source, text: text))
+
+proc clockWords(t: Time): string =
+  let c = t.local
+  intToStr(c.year, 4) & "-" & intToStr(ord(c.month), 2) & "-" & intToStr(c.monthday, 2) & " " &
+    intToStr(c.hour, 2) & ":" & intToStr(c.minute, 2)
+
 func closedWords(why: string): bool =
   let w = why.toLowerAscii
   "closing" in w or "no such database" in w
@@ -281,7 +298,7 @@ proc dropSnap(path: string) =
   try: fs.removeClosedDb(path)
   except CatchableError: discard
 
-proc backupDatabaseWork*(folder, local: string; access: RecordsAccess; disk: ptr DiskIo;
+proc backupDatabaseWork*(folder, local, projectId: string; access: RecordsAccess; disk: ptr DiskIo;
     to: Poster): JobWork =
   ## Copies the open project's records database into `folder` as `records.vsdb`.
   ## The snapshot is made in `local` and placed only into `folder`, the folder captured
@@ -327,7 +344,7 @@ proc backupDatabaseWork*(folder, local: string; access: RecordsAccess; disk: ptr
         if snap.len == 0:
           notCopied("no free name for the snapshot")
           return
-        let ans = access.link.ask(backupRequest(access.store, snap), BackupAskMs)
+        let ans = access.link.ask(backupRequest(access.store, snap, projectId), BackupAskMs)
         if ans.kind == akTimeout:
           notCopied("no answer within 30 minutes")
           return
@@ -377,6 +394,143 @@ proc backupDatabaseWork*(folder, local: string; access: RecordsAccess; disk: ptr
           notCopied(placed.error)
       finally:
         if ownSnap: dropSnap(snap)
+
+proc importDatabaseWork*(folder, recordsPath, projectId: string; access: RecordsAccess;
+    disk: ptr DiskIo; to: Poster): JobWork =
+  ## Replaces the local records file `recordsPath` with the copy in `folder`. The copy
+  ## is read into a local temporary, checked on the store thread, and placed only after
+  ## that store is closed without a write-back. Nothing in `folder` is written or
+  ## deleted. A cancel before the rename leaves the local file as it was.
+  result = proc (ctx: JobContext) {.gcsafe.} =
+    {.cast(gcsafe).}:
+      var snap = ""
+      var ownSnap = false
+      var told = false
+      proc say(source: string; severity: Severity; text: string) =
+        noteControl(to, ctx.id, source, severity, text)
+        told = true
+      proc idle(text: string) = say(ImportIdle, sevWarning, text)
+      proc reopen(text: string) = say(ImportReopen, sevWarning, text)
+      try:
+        ctx.setPhase("Checking the copy")
+        if ctx.cancelled:
+          idle("The import was stopped.")
+          return
+        let source = folder / FolderCopyName
+        if not fs.fileExists(source):
+          idle("the project folder has no records copy")
+          return
+        var before = ""
+        try:
+          before = copyStamp(source)
+        except CatchableError as e:
+          idle("The folder's copy could not be read, so it was not imported. " & ended(e.msg))
+          return
+        if before.len == 0:
+          idle("the project folder has no records copy")
+          return
+        let fence = access.link.ask(fenceRequest(access.store), jobAskMs)
+        if fence.kind == akUnavailable or closedWords(fence.why):
+          idle("The project closed meanwhile.")
+          return
+        if fence.kind == akFailed:
+          idle("The records database was not replaced: " & ended(fence.why))
+          return
+        let localDir = recordsPath.parentDir
+        try:
+          fs.createDir(localDir)
+        except CatchableError as e:
+          idle("The records database was not replaced: " & ended(e.msg))
+          return
+        snap = freeOutgoing(localDir)
+        if snap.len == 0:
+          idle("The records database was not replaced: no free name for the copy.")
+          return
+        try:
+          fs.copyClosedDb(source, snap)
+        except CatchableError as e:
+          idle("The folder's copy could not be read, so it was not imported. " & ended(e.msg))
+          return
+        ownSnap = true
+        var after = ""
+        try:
+          after = copyStamp(source)
+        except CatchableError as e:
+          idle("The folder's copy could not be read, so it was not imported. " & ended(e.msg))
+          return
+        if after != before:
+          idle("The folder's copy changed while being read, so it was not imported.")
+          return
+        var copiedAt = "not there"
+        var copiedSize = ""
+        try:
+          let info = fs.getFileInfo(source)
+          copiedAt = clockWords(info.lastWriteTime)
+          copiedSize = sizeWords(info.size)
+        except CatchableError:
+          discard
+        let looked = access.link.ask(inspectRequest(access.store, snap, projectId),
+          BackupAskMs)
+        if looked.kind == akTimeout:
+          idle("The records database was not replaced: no answer within 30 minutes.")
+          return
+        if looked.kind == akUnavailable or closedWords(looked.why):
+          idle("The project closed meanwhile.")
+          return
+        if looked.kind != akOk:
+          if looked.inspectProblem != 0:
+            idle(importRefusal(CopyProblem(looked.inspectProblem)))
+          else:
+            idle("The records database was not replaced: " & ended(looked.why))
+          return
+        ctx.setPhase("Replacing the local database")
+        if ctx.cancelled:
+          idle("The import was stopped.")
+          return
+        let closed = access.link.ask(closeRequest(access.store, bare = true), BackupAskMs)
+        if closed.kind == akTimeout:
+          idle("The records database was not replaced: no answer within 30 minutes.")
+          return
+        if closed.kind == akUnavailable or closedWords(closed.why):
+          idle("The project closed meanwhile.")
+          return
+        if closed.kind != akOk or closed.placing:
+          idle("The records database was not replaced: " & ended(closed.why))
+          return
+        if ctx.cancelled:
+          reopen("The import was stopped.")
+          return
+        var expect = ""
+        try:
+          expect = copyStamp(recordsPath)
+        except CatchableError as e:
+          reopen("The records database was not replaced: " & ended(e.msg))
+          return
+        let placed = disk.placeDbWait(snap, recordsPath, expect, "", ctx)
+        if not placed.queued:
+          if ctx.cancelled: reopen("The import was stopped.")
+          else: reopen("The records database was not replaced: " &
+            ended(if placed.error.len > 0: placed.error else: "the disk thread has stopped"))
+          return
+        ownSnap = false
+        if placed.outcome == plWritten:
+          var words = "Imported the records database (copy from " & copiedAt
+          if copiedSize.len > 0: words.add ", " & copiedSize
+          words.add ")."
+          say(ImportSwapped, sevInfo, words)
+        elif ctx.cancelled:
+          reopen("The import was stopped.")
+        elif placed.outcome == plMoved:
+          reopen("The records database changed meanwhile, so it was not replaced.")
+        else:
+          reopen("The records database was not replaced: " & ended(placed.error))
+      except CatchableError as e:
+        if not told:
+          idle("The records database was not replaced: " & ended(e.msg))
+      finally:
+        if ownSnap: dropSnap(snap)
+        if not told:
+          idle("The records database was not replaced.")
 
 proc otherKeysOf(configDir, id, key: string): seq[string] =
   ## The keys of the same project id other than `key` under the configuration folder's

@@ -261,6 +261,31 @@ func sameOpen(p: Park; cmd: Command): bool =
   ## One ask: the same command, still unanswered.
   p.choice == aaNone and sameCommand(p.cmd, cmd)
 
+proc considerAsk*(state: var AppState; cmd: Command; words = ""): WriteDoorResult =
+  ## Parks `cmd` until the person allows it. A grant of this kind covers it.
+  ## Does not apply it. The same command already waiting returns that ask.
+  assertUiThread()
+  let id = ensureBook(state)
+  sync(state, id)
+  let folder = grantFolder(cmd)
+  for p in books[id].parks:
+    if sameOpen(p, cmd):
+      return WriteDoorResult(door: wdAsked, id: p.id, words: AskedWords)
+  if covered(books[id], cmd.kind, folder):
+    return WriteDoorResult(door: wdApply)
+  var open = 0
+  for p in books[id].parks:
+    if p.choice == aaNone: inc open
+  if open >= AskCap:
+    return WriteDoorResult(door: wdRefuse, why: CapSentence)
+  inc books[id].nextId
+  let askId = $books[id].nextId
+  let said = if words.len > 0: words & " Allow once, allow for this run, or refuse."
+    else: personWords($cmd.kind, folder)
+  books[id].parks.add Park(id: askId, cmd: cmd, folder: folder, words: said,
+    at: nowOf(books[id]), project: state.projectDir)
+  WriteDoorResult(door: wdAsked, id: askId, words: AskedWords)
+
 proc considerWrite*(state: var AppState; cmd: Command): WriteDoorResult =
   ## Parks `cmd` when no grant covers it. Does not apply it. Below `alWrite`
   ## the level sentence is returned and nothing is parked. The same command

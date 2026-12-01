@@ -138,6 +138,8 @@ type
     projectReadOnly*: bool = false ## the project open cannot be written
     whyReadOnly*: string = "" ## why, when `projectReadOnly`
     backupBusy*: bool = false ## a records-database backup is already running
+    importBusy*: bool = false ## a records-database import is already running
+    folderHasCopy*: bool = false ## the project folder has a records.vsdb copy
 
   MenuResult* = object
     actions*: set[MenuAction]
@@ -161,6 +163,7 @@ type
     openProject*: string      ## a recent project to open; "" for none
     vendorMap*: string        ## Project > Vendor map: the rule chosen ("automatic", "none" or a name); "" for none
     backupDatabase*: bool     ## Project > Database > Backup was clicked
+    importDatabase*: bool     ## Project > Database > Import was clicked
 
 const
   shortcuts: array[MenuAction, ImGuiKeyChord] = [
@@ -366,19 +369,34 @@ proc drawProjects(input: MenuInput; res: var MenuResult) =
         "None" else: "A vendor map is chosen for a project: outside one, every map loaded is " &
         "offered (Automatic)")
   let noProject = input.projectName.len == 0
-  let backupOff = noProject or input.projectReadOnly or input.backupBusy
-  igBeginDisabled(backupOff)
+  igBeginDisabled(noProject)
   if igBeginMenu("Database", true):
     if marked != nil: marked[].mark("menu.project.database")
+    let backupOff = input.projectReadOnly or input.backupBusy or input.importBusy
+    igBeginDisabled(backupOff)
     if igMenuItem_Bool("Backup", nil, false, true):
       res.backupDatabase = true
+    igEndDisabled()
     if marked != nil: marked[].mark("menu.project.database.backup")
+    tip(if input.projectReadOnly: input.whyReadOnly
+      elif input.backupBusy: "A backup is already running"
+      elif input.importBusy: "An import is already running"
+      else: "Copy the open project's records database into the project folder as records.vsdb")
+    let importOff = backupOff or not input.folderHasCopy
+    igBeginDisabled(importOff)
+    if igMenuItem_Bool("Import", nil, false, true):
+      res.importDatabase = true
+    igEndDisabled()
+    if marked != nil: marked[].mark("menu.project.database.import")
+    tip(if input.projectReadOnly: input.whyReadOnly
+      elif input.backupBusy: "A backup is already running"
+      elif input.importBusy: "An import is already running"
+      elif not input.folderHasCopy: "The project folder has no records copy"
+      else: "Replace this computer's records database with the project folder's copy")
     igEndMenu()
   igEndDisabled()
   tip(if noProject: "No project is open"
-    elif input.projectReadOnly: input.whyReadOnly
-    elif input.backupBusy: "A backup is already running"
-    else: "Copy the open project's records database into the project folder as records.vsdb")
+    else: "Back up the records database into the project folder, or replace it from the folder's copy")
   igSeparator()
   item(maImportSurvey, res)
   tip("A survey's files (SPS, SEG P1, a CSV table of stations) matched to an open file's " &

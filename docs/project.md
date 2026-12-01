@@ -18,7 +18,11 @@ open. Edits made with no project are not brought into a new project. A project w
 and one open read-only, keep the user's database. Opening, closing, quitting and jobs do
 not write a records file in the project folder. Project > Database > Backup, when the user
 asks, writes a copy there as `records.vsdb`. A cancel before that copy is in place leaves
-the earlier one. Nothing else writes that copy.
+the earlier one. Nothing else writes that copy. Project > Database > Import, when the user
+confirms, replaces this computer's records database with that copy. It overwrites: the
+copy's kills and marks replace this computer's, including queued writes and undo, and they
+are not replayed. Open files show the copy's records without a restart. Nothing is imported
+on open, close, quit or a timer. Import never writes the project folder.
 
 The choices made with the user are listed under [Decisions](#decisions) at the end.
 

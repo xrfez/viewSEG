@@ -163,6 +163,7 @@ schema (in the tool list) gives every field and value; the most used:
 | `open project` | `projectPath` (a project's folder, or its `project.nif`) | Opens a project as Project > Open project does: the files open and the survey on the map are closed, the project's opened, its survey made from what it keeps (no survey file read) and every file opened matched to it; `wait`, then `state`'s `project` |
 | `close project` | (none) | Closes the project open, as Project > Close project does: its files and survey are closed, the user's windows, presets and filters come back |
 | `backup database` | (none) | Copies the open project's records database into the project folder as `records.vsdb`, as Project > Database > Backup does. A cancel before the copy is in place leaves the earlier one. The working database stays under the configuration folder. Applied at keep, never asked, refused below keep |
+| `import database` | `confirmed` (ignored for an agent) | Replaces this computer's records database with the project folder's `records.vsdb`, as Project > Database > Import does. The copy's kills and marks replace this computer's, including queued writes and undo; they are not replayed. Open files show the copy without a restart. The project folder is not written. Applied at keep and asked first; refused below keep |
 | `vendor map` | `vendorMap` (a loaded map's name, `automatic` or `none`) | Sets the project's vendor map rule, as Project > Vendor map does: only that map is offered to decoding for the project's files (and only decodes those it matches), every map loaded (`automatic`), or none. A project must be open. For the session only: an agent's choice is not saved in the project. `state`'s `vendorMaps.choice` says the rule in force |
 | `reload vendor maps` | (none) | Reads the vendor header maps again from every folder (Tools > Reload vendor maps): the project's, the user's settings folder, beside the program, the environment's; a map dropped in while the program runs is picked up and files open show the new decode. Reads the folders only. `wait`, then `state`'s `vendorMaps` and `messages` |
 | `list references` | (none) | Reads the reference archive in force (the project's when one is open, otherwise the main archive) and, with a project open, the main archive too |
@@ -483,6 +484,7 @@ The table says, for each kind, its class and whether it is offered today.
 | `open project` | keep | yes |
 | `close project` | keep | yes |
 | `backup database` | keep | yes |
+| `import database` | keep | yes |
 | `project folder` | keep | yes |
 | `project crs` | keep | yes |
 | `clear survey` | change | yes |

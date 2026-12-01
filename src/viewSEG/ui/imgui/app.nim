@@ -52,6 +52,7 @@ import curveplot as curveplotui
 import ../../view/[breakbars, breakpaint, editwait, jobstatus, missingwords, outputwords, plotink,
   qualitywords, vibfolderwords]
 import aboutbox, agentshot, auxmarkmenu, chrome, clearshotlog, clearsurvey, dpi, filelist, fonts,
+    importdb,
     frames,
     genpreview,
   headerswindow, icons, settingswindow, shortcutswindow,
@@ -132,6 +133,7 @@ type
     rules: RulesUi                             ## the "Trace rules" window
     clearSurvey: ClearSurveyUi                 ## Clear survey's confirmation
     clearShotLog: ClearShotLogUi               ## Clear shot log's confirmation
+    importDb: ImportDbUi                       ## Import's confirmation
     memory: MemoryUi                           ## the "File memory" window
     refs: ReferencesUi                         ## the Reference archive window and Generate
     project: ProjectUi                         ## the "Project" and "New project" windows
@@ -1608,7 +1610,9 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     cutWhy: ui.core.cutMenuProblem(), shotLogsLoaded: ui.core.shotLogsHeld,
         shotLogFocused: ui.shotLog.takesUndo,
     projectReadOnly: ui.core.inProject and ui.core.project.readOnly,
-    whyReadOnly: ui.core.project.whyReadOnly, backupBusy: ui.core.backupRunning)
+    whyReadOnly: ui.core.project.whyReadOnly, backupBusy: ui.core.backupRunning,
+    importBusy: ui.core.importRunning,
+    folderHasCopy: ui.core.inProject and os.fileExists(ui.core.project.dir / "records.vsdb"))
   let menu = drawMainMenu(menuInput, ui.marks)
   if menu.newPlot:
     ui.core.apply Command(kind: ckOpenPlot, plotOf: MainPanel, plotView: menu.newPlotView)
@@ -1618,6 +1622,8 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     ui.core.apply Command(kind: ckVendorMap, vendorMap: menu.vendorMap)
   if menu.backupDatabase:
     ui.core.apply Command(kind: ckBackupDatabase)
+  if menu.importDatabase:
+    ui.importDb.ask(ui.core.importQuestion())
   if menu.toggleAgent: ui.toggleAgent()
   if menu.toggleTrayIcon or menu.toggleTrayMinimize:
     var s = ui.core.settings
@@ -1666,6 +1672,8 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     ui.core.apply Command(kind: ckVendorMap, vendorMap: bar.vendorMap)
   if bar.backupDatabase:
     ui.core.apply Command(kind: ckBackupDatabase)
+  if bar.importDatabase:
+    ui.importDb.ask(ui.core.importQuestion())
   if bar.fft:
     ui.core.apply Command(kind: ckSpectrum, spectrumOf: MainPanel,
       spectrumShow: ui.core.settings.spectrum.window)
@@ -1873,6 +1881,8 @@ proc drawUi(ui: var Ui): set[MenuAction] =
   if join.clearSurvey: ui.clearSurvey.ask(joinTitle)
   if project.clearSurvey: ui.clearSurvey.ask(projectTitle)
   for c in ui.clearShotLog.drawClearShotLog(ui.core.shotLogsHeld, ui.marks):
+    ui.core.apply c
+  for c in ui.importDb.drawImportDb(ui.marks):
     ui.core.apply c
   for c in ui.clearSurvey.drawClearSurvey(ui.marks):
     ui.core.apply c

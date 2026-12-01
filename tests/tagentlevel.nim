@@ -38,7 +38,7 @@ const
     ckCloseSpectrum, ckSpectrumPanel, ckAuxWindow, ckSpectrumCursor, ckStepTrace,
     ckDisplayPreset, ckNamePattern, ckOutputText, ckOutputBinary, ckTheme, ckOpenPlot,
     ckPlotDisplay, ckPlotCursor, ckClosePlot, ckOpenProject, ckCloseProject,
-    ckBackupDatabase,
+    ckBackupDatabase, ckImportDatabase,
     ckProjectFolder, ckProjectCrs, ckVibProfile, ckVibWeights, ckShotLayout,
     ckRemoveShotLog, ckClearShotLog, ckRemapShotLog, ckEditShotCell, ckUndoShotEdit,
     ckRedoShotEdit, ckReopen, ckListReferences, ckReloadVendors, ckVendorMap,
@@ -112,6 +112,7 @@ proc main*() =
         ckHoverPoints, ckSpectrumCursor, ckPlotCursor}
       Keeps = {ckNamePattern, ckOutputText, ckOutputBinary, ckProjectAuxMark, ckStationMove,
         ckTraceRule, ckSensor, ckOpenProject, ckCloseProject, ckBackupDatabase,
+        ckImportDatabase,
         ckProjectFolder, ckProjectCrs,
         ckVibProfile, ckVibWeights, ckShotLayout, ckRemoveShotLog, ckClearShotLog,
         ckRemapShotLog, ckEditShotCell, ckUndoShotEdit, ckRedoShotEdit, ckWindows,
@@ -133,7 +134,7 @@ proc main*() =
       doAssert NeedOf[k] == want, $k & " is " & $NeedOf[k]
       inc counts[NeedOf[k]]
     doAssert Looks * Keeps == {} and Looks * Writes == {} and Keeps * Writes == {}
-    doAssert counts[nLook] == 9 and counts[nKeep] == 30 and counts[nWrite] == 7 and
+    doAssert counts[nLook] == 9 and counts[nKeep] == 31 and counts[nWrite] == 7 and
       counts[nNever] == 15 and counts[nChange] == 71, $counts
     doAssert ckUnderlay notin Nevers and NeedOf[ckUnderlay] == nChange, "D246"
 
