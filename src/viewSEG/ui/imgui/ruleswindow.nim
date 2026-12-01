@@ -1,13 +1,16 @@
 ## The Trace rules window: every trace rule of the project, one row each (station,
 ## component, the edit, and whether it holds in all records or from a record's time on), with
-## a Remove button per row. A click on a header sorts by it (again: the other way). Remove
+## a Remove button per row. A click on a header sorts by it (again: the other way); the
+## sort is kept in the project's window book, and only the user's press on a header posts it.
+## Remove
 ## sends the command the trace menu's "Remove this rule" sends. The rows are read again when
 ## the project's rules change (`rulesRevision`), wherever the change came from.
 
 import imguin/cimgui
-import ../../core/[state, tracerules]
+import std/options
+import ../../core/[state, tracerules, windowbook]
 import ../../view/ruleslist
-import chrome, focus, marks, overflow
+import chrome, focus, marks, overflow, tablesort
 from windows import awRules, beginClosable
 
 type
@@ -16,6 +19,7 @@ type
     focus: FocusClicks                  ## a click acts only in a window that had the focus
     sortBy: RuleColumn
     descending: bool
+    sortChosen: bool                    ## the book had a sort; a return to none puts the table back on Station
     rows: seq[RuleRow]                  ## the rules, in the order shown
     built: (int, int, bool, RuleColumn) ## what `rows` were made from
 
@@ -26,15 +30,49 @@ proc tip(text: string) =
     igPopTextWrapPos()
     igEndTooltip()
 
+func rulesColumn(c: RuleColumn): RulesColumn =
+  ## The book's name of a table column (the two enums run in the same order).
+  RulesColumn(ord(c))
+
+func ruleColumn(c: RulesColumn): RuleColumn =
+  RuleColumn(ord(c))
+
+static:
+  doAssert ord(RuleColumn.high) == ord(RulesColumn.high)
+
+proc refresh(ui: var RulesUi; st: AppState) =
+  ## Reads the rows again when the rules or the sort changed.
+  let built = (st.rulesRevision, st.traceRules.len, ui.descending, ui.sortBy)
+  if built != ui.built:
+    ui.built = built
+    ui.rows = ruleRows(st.traceRules)
+    ui.rows.sortRows(ui.sortBy, ui.descending)
+
+proc syncSort(ui: var RulesUi; st: AppState; specs: ptr ImGuiTableSortSpecs;
+    commands: var seq[Command]; pressed: bool) =
+  ## Sets `ui.sortBy` and `ui.descending` for this frame. A press on the header row that
+  ## changed the sort posts `ckWindows`; until that lands the rows follow what was asked.
+  ## Every other spec is read and not posted. A book that goes back to nothing puts the
+  ## table back on Station. Every column is always shown, so a chosen column is in the table.
+  if specs == nil or specs.SpecsCount <= 0: return
+  let book = st.windows.rules.order
+  let chosen = book.isSome
+  let col = if chosen: int(ruleColumn(book.get.column)) else: int(rcStation)
+  let step = reconcileSort(pressed, col, chosen and book.get.descending, chosen, chosen,
+    specs, ColumnSort(column: int(rcStation), descending: false), ui.sortChosen, true,
+    int(rcStation))
+  ui.sortBy = RuleColumn(clamp(step.follow.column, 0, ord(RuleColumn.high)))
+  ui.descending = step.follow.descending
+  if step.post:
+    commands.add Command(kind: ckWindows, window: widRules, windowPatch: WindowPatch(
+      rulesOrder: some(RulesOrder(column: rulesColumn(ui.sortBy),
+        descending: ui.descending))))
+
 proc drawRules*(ui: var RulesUi; title: string; st: AppState;
     marks: var Marks): seq[Command] =
   ## The window titled `title`. A Remove is a command.
   let rules = st.traceRules
-  let built = (st.rulesRevision, rules.len, ui.descending, ui.sortBy)
-  if built != ui.built:
-    ui.built = built
-    ui.rows = ruleRows(rules)
-    ui.rows.sortRows(ui.sortBy, ui.descending)
+  ui.refresh(st)
   if beginClosable(awRules, title.cstring):
     ui.focus.watch()
     marks.markWindow("rules")
@@ -57,18 +95,16 @@ proc drawRules*(ui: var RulesUi; title: string; st: AppState;
           ImGui_TableColumnFlags_WidthFixed.cint, 0, ImGuiID(99))
         igPushItemFlag(ImGui_ItemFlags_NoTabStop.cint, true)
         igTableNextRow(ImGui_TableRowFlags_Headers.cint, 0)
+        var pressed = false
         for c in RuleColumn:
           if igTableSetColumnIndex(cint(c)):
             igTableHeader(($c).cstring)
+            if headerPressed(): pressed = true
             marks.mark("rules.header " & $c)
             tip("Click to sort by " & $c)
         igPopItemFlag()
-        let specs = igTableGetSortSpecs()
-        if specs != nil and specs.SpecsCount > 0:
-          let spec = specs.Specs[]
-          ui.sortBy = RuleColumn(clamp(int(spec.ColumnUserID), 0, int(RuleColumn.high)))
-          ui.descending = spec.SortDirection == ImGui_SortDirection_Descending
-          specs.SpecsDirty = false
+        ui.syncSort(st, igTableGetSortSpecs(), result, pressed)
+        ui.refresh(st)
         for i, row in ui.rows:
           igTableNextRow(0, 0)
           igPushID_Int(cint(i))

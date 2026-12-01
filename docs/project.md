@@ -386,7 +386,7 @@ second.
 | Output name patterns | yes | |
 | Text header templates | yes | |
 | Binary header sets | yes | |
-| The windows' arrangement, and their job settings (the Files window's sort order, filter text, and controller and vibrator choices, and the Records window's sort order) | yes | |
+| The windows' arrangement, and their job settings (the Files window's sort order, filter text, and controller and vibrator choices, and the Records and Trace rules windows' sort orders) | yes | |
 | Flags, notes (per project, per file, per trace) | | yes |
 | First-break picks, QC and scan results, the folder scan's statistics | | yes |
 | The positions of every data file, for a map of the whole project; stepping across folders | | yes |
@@ -425,7 +425,7 @@ before has none of these and takes their defaults, without a message.
 While a project is open, a change of the display presets or of the plot's filters made in
 a window is kept in the project, not in the settings, and the windows' arrangement and
 the windows' job settings (the Files window's sort order, filter text, and controller and
-vibrator choices, and the Records window's sort order) are saved in the project's `layout.nif`. Closing the project brings the user's own presets, filters, windows
+vibrator choices, and the Records and Trace rules windows' sort orders) are saved in the project's `layout.nif`. Closing the project brings the user's own presets, filters, windows
 and window settings back.
 
 ## Opening, making and closing a project
@@ -556,7 +556,7 @@ Each choice the draft left open, with the user's answer (2026-11-15).
     Confirmed.
 15. **v1 holds** the defaults of the draft and, added by the user, **the plot's filters
     and the windows' arrangement**, and the windows' job settings (so far the Files
-    window's sort order, filter text, and controller and vibrator choices, and the Records window's sort order): a project
+    window's sort order, filter text, and controller and vibrator choices, and the Records and Trace rules windows' sort orders): a project
     restores its own windows and those settings; without one the user's layout is as always, and closing the project brings it
     back.
 16. **A file is known by its content, never its name** (the user: "It is common for

@@ -1,7 +1,7 @@
 ## The window book: job settings of the windows, kept in `layout.nif`
 ## beside the arrangement (docs/project.md). One object, one mutator.
-## The Files window's sort order, filter text and two drop-downs, and the Records window's
-## sort order, are the settings so far.
+## The Files window's sort order, filter text and two drop-downs, and the Records and Trace
+## rules windows' sort orders, are the settings so far.
 
 import std/options
 import nif
@@ -17,6 +17,7 @@ type
     ## Which window a `ckWindows` command sets.
     widFiles = "files"
     widRecords = "records"
+    widRules = "rules"
 
   FilesColumn* = enum
     ## A Files window column, as `layout.nif` names it. Not a `FileColumn`
@@ -65,6 +66,18 @@ type
     column*: RecordsColumn = rscPlace
     descending*: bool
 
+  RulesColumn* = enum
+    ## A Trace rules window column, as `layout.nif` names it, in the table's order.
+    rucStation = "station"
+    rucComponent = "component"
+    rucRule = "rule"
+    rucApplies = "applies"
+
+  RulesOrder* = object
+    ## How the Trace rules window is sorted. The default is by station, upwards.
+    column*: RulesColumn = rucStation
+    descending*: bool
+
   FilesWindow* = object
     ## The Files window's settings.
     order*: Option[FilesOrder] ## `none`: nothing was chosen, the table's own default stands
@@ -77,21 +90,27 @@ type
     ## The Records window's settings.
     order*: Option[RecordsOrder] ## `none`: nothing was chosen, the table's own default stands
 
+  RulesWindow* = object
+    ## The Trace rules window's settings.
+    order*: Option[RulesOrder] ## `none`: nothing was chosen, the table's own default stands
+
   WindowBook* = object
     ## Every window's settings. Missing from a layout: the defaults, unsaid.
     files*: FilesWindow
     records*: RecordsWindow
+    rules*: RulesWindow
 
   WindowPatch* = object
     ## The settings a `ckWindows` command sets. A field that is `none` is not
     ## given: the book keeps its own. The Files window's sort order, filter,
     ## controller and vibrator, and the Records window's sort order
-    ## (`recordsOrder`).
+    ## (`recordsOrder`) and the Trace rules window's (`rulesOrder`).
     order*: Option[FilesOrder]
     filter*: Option[string] ## the Files window's filter text (cut at `FilterBytes`)
     controller*: Option[int64] ## the Files window's controller serial; given below 0: all
     vibrator*: Option[int] ## the Files window's vibrator ID; given below 0: all
     recordsOrder*: Option[RecordsOrder] ## the Records window's sort order
+    rulesOrder*: Option[RulesOrder] ## the Trace rules window's sort order
 
 func cutFilter*(text: string): string =
   ## `text` cut to `FilterBytes` bytes, not through a UTF-8 character.
@@ -113,6 +132,9 @@ func given*(book: WindowBook; id: WindowId; asked: WindowPatch): WindowPatch =
   of widRecords:
     if asked.recordsOrder.isSome:
       result.recordsOrder = some(book.records.order.get(RecordsOrder()))
+  of widRules:
+    if asked.rulesOrder.isSome:
+      result.rulesOrder = some(book.rules.order.get(RulesOrder()))
 
 proc apply*(book: var WindowBook; id: WindowId; patch: WindowPatch) =
   ## The one way a window book changes: the settings `patch` gives, of `id`,
@@ -127,13 +149,15 @@ proc apply*(book: var WindowBook; id: WindowId; patch: WindowPatch) =
       book.files.vibrator = if patch.vibrator.get < 0: none(int) else: patch.vibrator
   of widRecords:
     if patch.recordsOrder.isSome: book.records.order = patch.recordsOrder
+  of widRules:
+    if patch.rulesOrder.isSome: book.rules.order = patch.rulesOrder
 
 proc writeWindows*(w: var NifWriter; book: WindowBook) =
   ## `(windows (files (order column) (filter "text") (controller 4321)
-  ## (vibrator 12)) (records (order column)))`, or `(order column down)` when
-  ## descending. An order is written only when one was chosen (Name upwards too); the
-  ## filter only when it is not empty; a drop-down only when it names one (not "all");
-  ## `(records)` only when its order was chosen.
+  ## (vibrator 12)) (records (order column)) (rules (order column)))`, or
+  ## `(order column down)` when descending. An order is written only when one was chosen
+  ## (Name upwards too); the filter only when it is not empty; a drop-down only when it
+  ## names one (not "all"); `(records)` and `(rules)` only when their order was chosen.
   w.open("windows")
   w.open("files")
   if book.files.order.isSome:
@@ -163,6 +187,14 @@ proc writeWindows*(w: var NifWriter; book: WindowBook) =
     if order.descending: w.ident("down")
     w.close()
     w.close()
+  if book.rules.order.isSome:
+    let order = book.rules.order.get
+    w.open("rules")
+    w.open("order")
+    w.ident($order.column)
+    if order.descending: w.ident("down")
+    w.close()
+    w.close()
   w.close()
 
 func writtenBytes(n: NifNode): int =
@@ -180,7 +212,7 @@ func columnNamed[C: enum](word: string): Option[C] =
   for c in C:
     if $c == word: return some(c)
 
-proc readOrder[O: FilesOrder | RecordsOrder](n: NifNode; name, what: string;
+proc readOrder[O: FilesOrder | RecordsOrder | RulesOrder](n: NifNode; name, what: string;
     problems: var seq[string]): Option[O] =
   ## `(order name)` or `(order name down)` of the window `what`. An unknown word is
   ## said once and ignored: no column yet, and nothing is chosen; a column already
@@ -283,6 +315,20 @@ proc readRecords(n: NifNode; name: string; problems: var seq[string]): RecordsWi
       say(problems, name & " line " & $c.line & ": " & describe(c) &
         " in (records) is not known; skipped.")
 
+proc readRules(n: NifNode; name: string; problems: var seq[string]): RulesWindow =
+  var orderSet = false
+  for c in n.kids:
+    if c.isTree("order"):
+      if orderSet:
+        say(problems, name & " line " & $c.line &
+          ": (order) is already set; the later one is skipped.")
+      else:
+        result.order = readOrder[RulesOrder](c, name, "Trace rules", problems)
+        orderSet = true
+    else:
+      say(problems, name & " line " & $c.line & ": " & describe(c) &
+        " in (rules) is not known; skipped.")
+
 proc readWindows*(n: NifNode; name: string; problems: var seq[string]): WindowBook =
   ## The window book in `(windows ...)`. A node over `WindowsBytes` is
   ## skipped, said once, and the default stands. A child this version does
@@ -293,6 +339,7 @@ proc readWindows*(n: NifNode; name: string; problems: var seq[string]): WindowBo
     return
   var filesSet = false
   var recordsSet = false
+  var rulesSet = false
   for c in n.kids:
     if c.isTree("files"):
       if filesSet:
@@ -308,6 +355,13 @@ proc readWindows*(n: NifNode; name: string; problems: var seq[string]): WindowBo
       else:
         result.records = readRecords(c, name, problems)
         recordsSet = true
+    elif c.isTree("rules"):
+      if rulesSet:
+        say(problems, name & " line " & $c.line &
+          ": (rules) is already set; the later one is skipped.")
+      else:
+        result.rules = readRules(c, name, problems)
+        rulesSet = true
     else:
       say(problems, name & " line " & $c.line & ": " & describe(c) &
         " in (windows) is not known; skipped.")
