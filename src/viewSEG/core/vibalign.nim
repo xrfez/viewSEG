@@ -27,6 +27,7 @@ const
 type
   Alignment* = object
     found*: bool      ## a clear peak: `shiftMs` is the shift
+    pastRange*: bool  ## the peak is at an end of the lags: the delay is larger than them
     shiftMs*: float64 ## the recorded reference's lead over the stored one's start; NaN: none
     match*: float64   ## the envelope's peak, 1 for identical shapes; NaN: none
     words*: string    ## "stored reference aligned to the recorded reference: +115 ms"
@@ -60,6 +61,7 @@ proc alignStored*(recorded, stored: openArray[float32];
       lagsMs[i] = cp.lagMs(i)
     let m = matchOf(envelope, lagsMs)
     result.match = m.match
+    result.pastRange = m.verdict == mvNoPeak
     if m.verdict == mvClear:
       result.found = true
       result.shiftMs = m.shiftMs

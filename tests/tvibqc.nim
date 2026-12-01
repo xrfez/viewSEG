@@ -836,24 +836,42 @@ proc againstThePlan() =
     # sample compare, and the old frequency sentence is kept after the difference
     let r = againstPlan(planSweep(), planSweep(f1 = 60).referenceOf.sweepRow)
     doAssert r.qc.plan.verdict == qvFail and r.qc.verdict == qvFail, r.qc.line
-    doAssert r.qc.plan.sweep == "the difference is 140.1 % of the signal (limit 1 %); " &
-      "the correlation peaks at -0.084 at -253 ms; the project reference sweeps " &
-      "8-60 Hz in 10.0 s; the recorded pilot sweeps 8-80 Hz in 10.0 s", r.qc.plan.sweep
-    doAssert tableOf(r.qc)[^3] == @["✗", PlanRowPrefix & SameSweepLimit, "140.1 %",
-      "≤ 1 %", ""], $tableOf(r.qc)[^3]
+    doAssert r.qc.plan.sweep == "the delay between the recorded reference and the " &
+      "project's reference cannot be measured (no clear correlation peak); the project " &
+      "reference sweeps 8-60 Hz in 10.0 s; the recorded pilot sweeps 8-80 Hz in 10.0 s",
+      r.qc.plan.sweep
+    doAssert r.qc.plan.delayFails and not r.qc.plan.sweepFails, r.qc.line
+    doAssert tableOf(r.qc)[^3] == @["✗", PlanRowPrefix & SameSweepLimit, "–", "–", ""],
+      $tableOf(r.qc)[^3]
   block another_start_within_the_alignment_range:
-    # the file's sweep begins 500 ms into its record: aligned, passed, the shift kept
+    # the file's sweep begins 500 ms into its record. Lined up, the samples agree, and the
+    # delay is 500 samples, over 0.5, so the row fails on the delay and says it. The phase
+    # passes, so the line does not open with "is not the project's reference sweep".
     let r = againstPlan(planSweep(delayMs = 500), planSweep().referenceOf.sweepRow)
-    doAssert r.qc.verdict == qvPass and r.qc.plan.verdict == qvPass, r.qc.line
-    doAssert near(r.qc.plan.shiftMs, 500, 1) and r.qc.plan.sameSweep, $r.qc.plan.shiftMs
+    doAssert r.qc.verdict == qvFail and r.qc.plan.verdict == qvFail, r.qc.line
+    doAssert r.qc.plan.delayFails and not r.qc.plan.sweepFails and not r.qc.plan.sameSweep,
+      r.qc.line
+    doAssert near(r.qc.plan.shiftMs, 500, 1), $r.qc.plan.shiftMs
+    doAssert r.qc.plan.sweep == "the recorded reference is 500 ms later than the project's " &
+      "reference; 500 samples at the end are left out; the delay is 500 samples (limit " &
+      "0.5 samples)", r.qc.plan.sweep
+    doAssert r.qc.line.startsWith("✗ FAIL: " & r.qc.plan.sweep), r.qc.line
+    doAssert "is not the project's reference sweep" notin r.qc.line, r.qc.line
+    var sweepRow: seq[string] = @[]
+    for row in tableOf(r.qc):
+      if SameSweepLimit in row[1]: sweepRow = row
+    doAssert sweepRow == @["✗", PlanRowPrefix & SameSweepLimit, "500 samples",
+      "0.5 samples", ""], $sweepRow
   block another_start_beyond_the_alignment_range:
     # 2 600 ms: past the 2 s alignment looks through (it takes a peak at its edge, 1 995 ms).
     # Was "the same sweep but not in step" and "alignment looks no further than 2.0 s";
     # the samples at that shift are not the plan, so the difference fails it
     let r = againstPlan(planSweep(delayMs = 2600), planSweep().referenceOf.sweepRow)
     doAssert r.qc.plan.verdict == qvFail and r.qc.verdict == qvFail, r.qc.line
-    doAssert r.qc.plan.sweep == "the difference is 141.4 % of the signal (limit 1 %); " &
-      "the correlation peaks at 0.862 at 2600 ms", r.qc.plan.sweep
+    doAssert r.qc.plan.sweep == "the recorded reference is 1986.1 ms later than the " &
+      "project's reference; 1987 samples at the end are left out; the delay is 1986.1 " &
+      "samples (limit 0.5 samples); the difference is 141.5 % of the signal (limit 1 %)",
+      r.qc.plan.sweep
     doAssert "alignment looks no further than 2.0 s either way" notin r.qc.line, r.qc.line
   block traces_shorter_than_the_sweep_pass_on_the_part_recorded:
     # the force traces end at 8 s of a 10 s sweep (the pilot and the plan the whole sweep)
@@ -986,36 +1004,42 @@ proc sameSweepReadsTheSame() =
   let base = planSweep().referenceOf.sweepRow
   block noise_under_the_limit_passes:
     let r = againstPlan(planSweep(), base, pilot = noisy(base, 0.01, 7))
-    doAssert r.qc.plan.verdict == qvPass and r.qc.plan.sameSweep and r.qc.plan.sweep == "",
+    doAssert r.qc.plan.verdict == qvPass and r.qc.plan.sameSweep and not r.qc.plan.delayFails,
       r.qc.plan.sweep
+    doAssert r.qc.plan.sweep == "the recorded reference is 0.001 ms earlier than the " &
+      "project's reference; 1 sample at the start is left out", r.qc.plan.sweep
   block noise_over_the_limit_fails:
     let five = againstPlan(planSweep(), base, pilot = noisy(base, 0.05, 8))
-    doAssert five.qc.plan.sweep == "the difference is 4.1 % of the signal (limit 1 %); " &
-      "the correlation peaks at 0.999 at 0 ms", five.qc.plan.sweep
+    doAssert five.qc.plan.sweep == "the recorded reference is 0.0005 ms later than the " &
+      "project's reference; 1 sample at the end is left out; the difference is 4.1 % of " &
+      "the signal (limit 1 %)", five.qc.plan.sweep
     let twenty = againstPlan(planSweep(), base, pilot = noisy(base, 0.2, 9))
-    doAssert twenty.qc.plan.sweep == "the difference is 16.2 % of the signal (limit 1 %); " &
-      "the correlation peaks at 0.987 at 0 ms", twenty.qc.plan.sweep
+    doAssert twenty.qc.plan.sweep == "the recorded reference is 0.02 ms later than the " &
+      "project's reference; 1 sample at the end is left out; the difference is 16.3 % of " &
+      "the signal (limit 1 %)", twenty.qc.plan.sweep
   block another_taper_fails:
     let quarter = againstPlan(planSweep(taperS = 0.25), base)
-    doAssert quarter.qc.plan.sweep == "the difference is 8.6 % of the signal (limit 1 %); " &
-      "the correlation peaks at 0.996 at 0 ms; the phase differs by 7° across the band",
+    doAssert quarter.qc.plan.sweep == "1 sample at the end is left out; the difference is " &
+      "8.6 % of the signal (limit 1 %); the phase differs by 7° across the band",
       quarter.qc.plan.sweep
     let half = againstPlan(planSweep(taperS = 0.5), base)
-    doAssert half.qc.plan.sweep == "the difference is 16 % of the signal (limit 1 %); " &
-      "the correlation peaks at 0.987 at 0 ms; the phase differs by 9° across the band",
+    doAssert half.qc.plan.sweep == "1 sample at the end is left out; the difference is 16 % " &
+      "of the signal (limit 1 %); the phase differs by 9° across the band",
       half.qc.plan.sweep
     let none = againstPlan(planSweep(taperS = 0.0001), base)
-    doAssert none.qc.plan.sweep == "the difference is 8.7 % of the signal (limit 1 %); " &
-      "the correlation peaks at 0.996 at 0 ms", none.qc.plan.sweep
+    doAssert none.qc.plan.sweep == "the recorded reference is 0.0001 ms earlier than the " &
+      "project's reference; 1 sample at the start is left out; the difference is 8.7 % of " &
+      "the signal (limit 1 %)", none.qc.plan.sweep
   block a_linear_fade_in_fails:
     # was a pass in phase, the ends only in the note ("sweeps read as")
     var pilot = base
     for i in 0 ..< 2000: pilot[i] *= float32(i / 2000)
     let r = againstPlan(planSweep(), base, pilot = pilot)
-    doAssert r.qc.plan.verdict == qvFail and r.qc.plan.sweep == "the difference is 24.7 % " &
-      "of the signal (limit 1 %); the correlation peaks at 0.969 at 0 ms; the phase " &
-      "differs by 2° across the band; the project reference sweeps 8-80 Hz in 10.0 s; " &
-      "the recorded pilot sweeps 5.5-80 Hz in 10.4 s", r.qc.plan.sweep
+    doAssert r.qc.plan.verdict == qvFail and r.qc.plan.sweep == "the recorded reference is " &
+      "0.004 ms later than the project's reference; 1 sample at the end is left out; the " &
+      "difference is 24.7 % of the signal (limit 1 %); the phase differs by 2° across the " &
+      "band; the project reference sweeps 8-80 Hz in 10.0 s; the recorded pilot sweeps " &
+      "5.5-80 Hz in 10.4 s", r.qc.plan.sweep
     doAssert "sweeps read as" notin r.note, r.note
   block longer:
     let r = againstPlan(planSweep(), planSweep(seconds = 12).referenceOf.sweepRow)
@@ -1026,24 +1050,30 @@ proc sameSweepReadsTheSame() =
   block higher_end:
     let r = againstPlan(planSweep(), planSweep(f1 = 82).referenceOf.sweepRow)
     doAssert r.qc.plan.verdict == qvFail and not r.qc.plan.sameSweep, r.qc.line
-    doAssert r.qc.plan.sweep == "the difference is 136.5 % of the signal (limit 1 %); " &
-      "the correlation peaks at 0.261 at 219 ms; the project reference sweeps 8-82 Hz " &
-      "in 10.0 s; the recorded pilot sweeps 8-80 Hz in 10.0 s", r.qc.plan.sweep
+    doAssert r.qc.plan.sweep == "the recorded reference is 53.5 ms later than the " &
+      "project's reference; 54 samples at the end are left out; the delay is 53.5 samples " &
+      "(limit 0.5 samples); the difference is 148.1 % of the signal (limit 1 %); the " &
+      "project reference sweeps 8-82 Hz in 10.0 s; the recorded pilot sweeps 8-80 Hz in " &
+      "10.0 s", r.qc.plan.sweep
     doAssert r.qc.plan.sweep in r.qc.line, r.qc.line
   block the_plan_is_read_as_stored_not_as_moved:
     # the file sweeps 8-88 Hz in 11 s; the alignment still moves the plan earlier, and the
     # plan read off the stored samples is still 8-80 Hz in 10 s
     let r = againstPlan(planSweep(seconds = 11, f1 = 88), base)
     doAssert r.qc.plan.shiftMs < -50, $r.qc.plan.shiftMs
-    doAssert r.qc.plan.sweep == "the difference is 133.2 % of the signal (limit 1 %); " &
-      "the correlation peaks at 0.447 at -67 ms; the project reference sweeps 8-80 Hz " &
-      "in 10.0 s; the recorded pilot sweeps 8-88 Hz in 11.0 s", r.qc.plan.sweep
+    doAssert r.qc.plan.sweep == "the recorded reference is 64.3 ms earlier than the " &
+      "project's reference; 65 samples at the start are left out; the delay is 64.3 " &
+      "samples (limit 0.5 samples); the difference is 117.3 % of the signal (limit 1 %); " &
+      "the project reference sweeps 8-80 Hz in 10.0 s; the recorded pilot sweeps 8-88 Hz " &
+      "in 11.0 s", r.qc.plan.sweep
   block higher_start:
     let r = againstPlan(planSweep(), planSweep(f0 = 9).referenceOf.sweepRow)
     doAssert r.qc.plan.verdict == qvFail and not r.qc.plan.sameSweep, r.qc.line
-    doAssert r.qc.plan.sweep == "the difference is 134.1 % of the signal (limit 1 %); " &
-      "the correlation peaks at -0.394 at 98 ms; the project reference sweeps 9-80 Hz " &
-      "in 10.0 s; the recorded pilot sweeps 8-80 Hz in 10.0 s", r.qc.plan.sweep
+    doAssert r.qc.plan.sweep == "the recorded reference is 98.5 ms later than the " &
+      "project's reference; 99 samples at the end are left out; the delay is 98.5 samples " &
+      "(limit 0.5 samples); the difference is 166.8 % of the signal (limit 1 %); the " &
+      "project reference sweeps 9-80 Hz in 10.0 s; the recorded pilot sweeps 8-80 Hz in " &
+      "10.0 s", r.qc.plan.sweep
 
 proc anotherSweepFailsWhateverItsPhase() =
   ## A recorded pilot that stops early, or sweeps on past the plan's end, is not the plan
@@ -1055,25 +1085,30 @@ proc anotherSweepFailsWhateverItsPhase() =
   let base = planSweep().referenceOf.sweepRow
   for (file, measured, sweep) in [
       (planSweep(seconds = 5, f1 = 44, tailS = 5.001), "76.9 %",
-        "the difference is 76.9 % of the signal (limit 1 %); the correlation peaks at " &
-        "0.704 at 0 ms; the project reference sweeps 8-80 Hz in 10.0 s; the recorded " &
-        "pilot sweeps 8-44 Hz in 5.0 s"),
+        "the recorded reference is 0.02 ms earlier than the project's reference; 1 sample " &
+        "at the start is left out; the difference is 76.9 % of the signal (limit 1 %); " &
+        "the project reference sweeps 8-80 Hz in 10.0 s; the recorded pilot sweeps 8-44 Hz " &
+        "in 5.0 s"),
       (planSweep(seconds = 9, f1 = 72.8, tailS = 1.001), "31.8 %",
-        "the difference is 31.8 % of the signal (limit 1 %); the correlation peaks at " &
-        "0.949 at 0 ms; the phase differs by 163° across the band; the project reference " &
-        "sweeps 8-80 Hz in 10.0 s; the recorded pilot sweeps 8-72.8 Hz in 9.0 s"),
+        "the recorded reference is 0.004 ms earlier than the project's reference; 1 sample " &
+        "at the start is left out; the difference is 31.8 % of the signal (limit 1 %); " &
+        "the phase differs by 163° across the band; the project reference sweeps 8-80 Hz " &
+        "in 10.0 s; the recorded pilot sweeps 8-72.8 Hz in 9.0 s"),
       (planSweep(seconds = 11, f1 = 87.2), "6.1 %",
-        "the difference is 6.1 % of the signal (limit 1 %); the correlation peaks at " &
-        "0.998 at 0 ms; the phase differs by 0° across the band; the project reference " &
-        "sweeps 8-80 Hz in 10.0 s; the recorded pilot sweeps 8-87.2 Hz in 11.0 s"),
+        "the recorded reference is 0.003 ms later than the project's reference; 1 sample " &
+        "at the end is left out; the difference is 6.1 % of the signal (limit 1 %); the " &
+        "phase differs by 0° across the band; the project reference sweeps 8-80 Hz in " &
+        "10.0 s; the recorded pilot sweeps 8-87.2 Hz in 11.0 s"),
       (planSweep(seconds = 20, f1 = 152), "6.1 %",
-        "the difference is 6.1 % of the signal (limit 1 %); the correlation peaks at " &
-        "0.998 at 0 ms; the phase differs by 0° across the band; the project reference " &
-        "sweeps 8-80 Hz in 10.0 s; the recorded pilot sweeps 8-152 Hz in 20.0 s"),
+        "the recorded reference is 0.003 ms later than the project's reference; 1 sample " &
+        "at the end is left out; the difference is 6.1 % of the signal (limit 1 %); the " &
+        "phase differs by 0° across the band; the project reference sweeps 8-80 Hz in " &
+        "10.0 s; the recorded pilot sweeps 8-152 Hz in 20.0 s"),
       (planSweep(seconds = 8, f1 = 65.6, tailS = 2.001), "45.9 %",
-        "the difference is 45.9 % of the signal (limit 1 %); the correlation peaks at " &
-        "0.894 at 0 ms; the project reference sweeps 8-80 Hz in 10.0 s; the recorded " &
-        "pilot sweeps 8-65.6 Hz in 8.0 s")]:
+        "the recorded reference is 0.01 ms earlier than the project's reference; 1 sample " &
+        "at the start is left out; the difference is 45.9 % of the signal (limit 1 %); " &
+        "the project reference sweeps 8-80 Hz in 10.0 s; the recorded pilot sweeps 8-65.6 " &
+        "Hz in 8.0 s")]:
     let r = againstPlan(file, base)
     doAssert r.qc.verdict == qvFail and r.qc.plan.verdict == qvFail and
       r.qc.plan.sweepFails, r.qc.line
@@ -1107,8 +1142,9 @@ proc anotherSweepFailsWhateverItsPhase() =
     let r = againstPlan(planSweep(), base, pilot = pilot)
     doAssert r.qc.verdict == qvFail and r.qc.plan.sweepFails and not r.qc.plan.opposite,
       r.qc.line
-    doAssert r.qc.plan.sweep == "the difference is 199.2 % of the signal (limit 1 %); " &
-      "the correlation peaks at -0.987 at 1 ms", r.qc.plan.sweep
+    doAssert r.qc.plan.sweep == "the recorded reference is 0.0002 ms later than the " &
+      "project's reference; 1 sample at the end is left out; the difference is 199.2 % of " &
+      "the signal (limit 1 %)", r.qc.plan.sweep
 
 proc noiseOutsideTheSweepIsNoSweep() =
   ## Noise in the pilot's listen time, or before a lead-in, is no sweep: the verdict of a file
@@ -1134,7 +1170,10 @@ proc noiseOutsideTheSweepIsNoSweep() =
     var pilot = file.referenceOf.sweepRow
     for j in 0 ..< 950: pilot[j] = float32(0.02 * (g.rand(2.0) - 1.0))
     let r = againstPlan(file, base, pilot = pilot)
-    doAssert r.qc.verdict == qvPass, r.qc.line
+    # a 1 000 ms lead-in is a delay over the limit: the file fails on that, and the noise
+    # in the lead-in is still not read as a sweep before the plan's start
+    doAssert r.qc.verdict == qvFail and r.qc.plan.delayFails, r.qc.line
+    doAssert "1000 ms later" in r.qc.line, r.qc.line
     doAssert "past the end" notin r.qc.line and "before the start" notin r.qc.line, r.qc.line
   block a_pilot_that_runs_past_still_says_so:
     let r = againstPlan(planSweep(seconds = 12), base)
@@ -1257,8 +1296,11 @@ proc pilotMatchIsExact() =
       amp: 1).sweepRow
     doAssert other.len == plan.len, $(other.len, plan.len)
     let r = pilotMatchesPlan(askOf(plan, other))
-    doAssert not r.same and "difference" in r.words and "136.5 %" in r.words, r.words
-    doAssert "samples" notin r.words and "9 947" notin r.words, r.words
+    doAssert not r.same and r.words == "the recorded reference is 53.5 ms earlier than " &
+      "the project's reference; 54 samples at the start are left out; the delay is 53.5 " &
+      "samples (limit 0.5 samples); the difference is 148.1 % of the signal (limit 1 %)",
+      r.words
+    doAssert "ends before it" notin r.words and "9 947" notin r.words, r.words
   block a_louder_pilot_of_the_same_sweep_passes:
     ## Seen to fail: a pilot 1000 times the reference read "the difference is 99900 %".
     var loud = plan
@@ -1282,8 +1324,78 @@ proc pilotMatchIsExact() =
     let same = pilotMatchesPlan(askOf(plan, plan, 1.0, 1.0, NaN, NaN, -1.0))
     doAssert same.same, same.words
 
+proc shiftedBy(src: seq[float32]; samples: float64): seq[float32] =
+  ## `src` moved later by `samples` (the opposite sign from `sincInto`).
+  result = newSeq[float32](src.len)
+  sincInto(src, result, 0, -samples)
+
+proc theDelayIsSaid() =
+  ## The recorded reference is lined up by the delay the program measures, then compared.
+  ## A known shift is the number the row must show. One just inside the limit passes, one
+  ## just outside fails. A delay past the search is said as past it, not as a peak inside it.
+  ## Seen to fail: before that lining up, +1 sample failed on the difference and -1 sample
+  ## was not tried; 0.2 of a sample was rounded to zero and then failed on the difference.
+  let plan = SynthSweep(f0: 8, f1: 80, seconds: 10, tailS: 0.001, taperS: 0.1,
+    amp: 1).sweepRow
+  block one_sample_later:
+    let r = pilotMatchesPlan(askOf(plan, shiftedBy(plan, 1)))
+    doAssert not r.same and r.delayFails and not r.diffFails and r.judged, r.words
+    doAssert abs(r.delaySamples - 1.0) < 1e-6, $r.delaySamples
+    doAssert r.measuredText == "1 sample" and r.boundText == "0.5 samples",
+      r.measuredText & " / " & r.boundText
+    doAssert r.words == "the recorded reference is 1 ms later than the project's " &
+      "reference; 1 sample at the end is left out; the delay is 1 sample (limit 0.5 samples)",
+      r.words
+  block one_sample_earlier:
+    let r = pilotMatchesPlan(askOf(plan, shiftedBy(plan, -1)))
+    doAssert not r.same and r.delayFails and not r.diffFails, r.words
+    doAssert abs(r.delaySamples - -1.0) < 1e-4, $r.delaySamples
+    doAssert r.words == "the recorded reference is 1 ms earlier than the project's " &
+      "reference; 1 sample at the start is left out; the delay is 1 sample (limit 0.5 samples)",
+      r.words
+  block a_fraction_inside_the_limit_passes:
+    for samples in [0.2, 0.4, 0.5]:
+      let r = pilotMatchesPlan(askOf(plan, shiftedBy(plan, samples)))
+      doAssert r.same and r.judged and not r.delayFails and not r.diffFails, $samples & " " & r.words
+      doAssert abs(r.delayMs - samples) < 0.01, $samples & " measured " & $r.delayMs
+      doAssert ("is " & plain(samples, 1) & " ms later") in r.words, r.words
+  block just_outside_the_limit_fails:
+    let r = pilotMatchesPlan(askOf(plan, shiftedBy(plan, 0.6)))
+    doAssert not r.same and r.delayFails and not r.diffFails, r.words
+    doAssert abs(r.delaySamples - 0.6) < 0.01, $r.delaySamples
+    doAssert r.measuredText == "0.6 samples" and r.boundText == "0.5 samples",
+      r.measuredText & " / " & r.boundText
+  block past_the_search_is_said:
+    let r = pilotMatchesPlan(askOf(plan, shiftedBy(plan, 2100)))
+    doAssert not r.same and r.delayFails and r.judged, r.words
+    doAssert "larger than the search range of 2000 ms" in r.words, r.words
+    doAssert "limit 0.5 samples" in r.words, r.words
+    doAssert "1986" notin r.words and "1995" notin r.words, r.words
+  block a_bad_delay_limit_is_the_default:
+    let late = shiftedBy(plan, 1)
+    for bad in [0.0, -1.0, NaN, Inf]:
+      var ask = askOf(plan, late)
+      ask.delayLimitSamples = bad
+      let r = pilotMatchesPlan(ask)
+      doAssert "limit 0.5 samples" in r.words, $bad & " " & r.words
+    var p = AnalysisParams()
+    doAssert settingProblem(p, avVibrator) == "", settingProblem(p, avVibrator)
+    for bad in [0.0, -1.0, NaN]:
+      p.qc.sweepDelaySamples = bad
+      let why = settingProblem(p, avVibrator)
+      doAssert "sweepDelaySamples" in why, $bad & " " & why
+  block the_window_says_a_fraction_of_a_sample:
+    let stored = planSweep().referenceOf.sweepRow
+    let r = againstPlan(planSweep(), stored, pilot = shiftedBy(stored, 0.2))
+    doAssert r.qc.verdict == qvPass and r.qc.plan.sameSweep and not r.qc.plan.delayFails,
+      r.qc.line
+    doAssert "the recorded reference is 0.2 ms later than the project's reference" in
+      r.qc.line, r.qc.line
+    doAssert "is not the project's reference sweep" notin r.qc.line, r.qc.line
+
 proc main*() =
   pilotMatchIsExact()
+  theDelayIsSaid()
   againstThePlan()
   anotherSweepFailsWhateverItsPhase()
   aPassNeedsHalfTheSweep()

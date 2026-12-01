@@ -1113,6 +1113,7 @@ proc plotOptions(r: var Reading; n: NifNode; o: var PlotOptions) =
               if l.isTree(name):
                 known = true
                 if name == "sweepMatchPct": r.ranged(l, SweepMatchRange, x)
+                elif name == "sweepDelaySamples": r.ranged(l, SweepDelayRange, x)
                 else: r.ranged(l, NumberRange, x)
             if not known: r.unknown(l, "qc")
         elif c.isTree("tops"):

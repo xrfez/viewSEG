@@ -27,9 +27,10 @@
 import std/[algorithm, math, sequtils, strutils]
 import parseSEG
 import processSEG/core/[rows, types, units, workspace]
+from processSEG/core/shift import sincInto
 import processSEG/fft/hilbert
 import processSEG/vibroseis/[sweeptrack, vibqc]
-import analysis, compare, references, signalend, sweepedge, vibjudge
+import analysis, compare, references, signalend, sweepedge, vibalign, vibjudge
 
 export VibRole, VibSignal
 
@@ -406,18 +407,26 @@ type
     toMs*: float64 = NaN
       ## the time of its last sample; NaN: its own length
     shiftMs*: float64 = NaN
-      ## where the plan's start lies in the recorded pilot, after alignment; NaN: together
+      ## not used for the comparison: the delay is measured (`alignStored`)
     limitPct*: float64 = SweepMatchPct
-      ## the difference, % of the signal; NaN: `SweepMatchPct`
+      ## the difference, % of the signal; not above zero: `SweepMatchPct`
+    delayLimitSamples*: float64 = SweepDelaySamples
+      ## the delay, in samples; not above zero: `SweepDelaySamples`
     planWhere*, pilotWhere*: string
 
   PilotPlanResult* = object
-    ## What `pilotMatchesPlan` found. `same` is false when the count, the rate, the lag or
-    ## the difference fails; the row shows `measuredText` against `boundText`.
+    ## What `pilotMatchesPlan` found. `same` is false when the count, the rate, the delay
+    ## or the difference fails. `judged` is false when lining up leaves fewer than half
+    ## the samples. The row shows `measuredText` against `boundText`.
     same*, opposite*: bool
+    judged*: bool = true
+    delayFails*, diffFails*: bool
     words*: string
     measured*, bound*: float64 = NaN
     measuredText*, boundText*: string
+    delayMs*: float64 = NaN
+    delaySamples*: float64 = NaN
+    leftOut*: int
 
 func whoOf(where, fallback: string): string =
   if where.len > 0: where else: fallback
@@ -476,73 +485,147 @@ proc countMiss(need, got: int; planWhere, pilotWhere: string): PilotPlanResult =
   missed(why, groupedCount(got) & " samples", groupedCount(need) & " samples",
     float64(got), float64(need))
 
-proc sweepRow(plan, pilot: openArray[float32]; planDt, pilotDt, limit: float64):
-    tuple[found: PilotPlanResult; delayMs: float64] =
-  ## The difference, polarity and lag of these samples. A lag other than zero fails here:
-  ## the one place that decision is made. Amplitudes are matched; polarity is not flipped.
-  result.delayMs = NaN
+func silent(ys: openArray[float32]): bool =
+  for y in ys:
+    if y != 0: return false
+  true
+
+func msSaid(ms: float64): string =
+  ## Enough decimals that a delay that is not zero is not written "0".
+  var digits = 1
+  while digits < 4 and plain(abs(ms), digits) == "0": inc digits
+  plain(abs(ms), digits)
+
+func sampleWord(n: string): string =
+  if n == "1": "sample" else: "samples"
+
+func delaySentence(ms: float64): string =
+  "the recorded reference is " & msSaid(ms) & " ms " &
+    (if ms > 0: "later" else: "earlier") & " than the project's reference"
+
+func delayOverWords(samples, limit: float64): string =
+  let (a, b) = (plain(abs(samples), 1), plain(limit, 1))
+  "the delay is " & a & " " & sampleWord(a) & " (limit " & b & " " & sampleWord(b) & ")"
+
+func leftOutWords(n: int; later: bool): string =
+  let where = if later: "end" else: "start"
+  if n == 1: "1 sample at the " & where & " is left out"
+  else: $n & " samples at the " & where & " are left out"
+
+proc overlapDiff(plan, pilot: openArray[float32]; dt: float64):
+    tuple[share, phase: float64; reversed: bool; why: string] =
+  ## The RMS-matched difference of two already lined-up traces, % of the signal.
+  ## Polarity is named, never flipped. `why` when the difference cannot be read.
+  result = (NaN, NaN, false, "")
   var pic: ComparePicture
   try:
     pic = pictureOf(
-      CompareSlot(filled: true, dtMs: planDt, t0Ms: 0, samples: @plan, trace: 1),
-      CompareSlot(filled: true, dtMs: pilotDt, t0Ms: 0, samples: @pilot, trace: 1),
+      CompareSlot(filled: true, dtMs: dt, t0Ms: 0, samples: @plan, trace: 1),
+      CompareSlot(filled: true, dtMs: dt, t0Ms: 0, samples: @pilot, trace: 1),
       CompareOptions(difference: true, matchRms: true))
   except CatchableError as e:
-    result.found = missed("sweeps not compared: " & e.msg, "–", "≤ " & plain(limit, 1) & " %",
-      NaN, limit)
-    return
+    return (NaN, NaN, false, "sweeps not compared: " & e.msg)
   if pic.difference.ys.len == 0 or not pic.table.available:
     let why = if pic.refusal.len > 0: pic.refusal
               elif pic.table.whyNot.len > 0: pic.table.whyNot
               else: "the difference could not be read"
-    result.found = missed("sweeps not compared: " & why, "–", "≤ " & plain(limit, 1) & " %",
-      NaN, limit)
-    return
+    return (NaN, NaN, false, "sweeps not compared: " & why)
   if "no RMS" in pic.alignNote:
-    result.found = missed("sweeps not compared: one side has no amplitude", "–",
-      "≤ " & plain(limit, 1) & " %", NaN, limit)
-    return
-  result.delayMs = pic.table.shiftMs
+    return (NaN, NaN, false, "the delay between the recorded reference and the project's " &
+      "reference cannot be measured (one side has no amplitude)")
   let sig = rmsOf(pic.signalA.ys)
   let diff = rmsOf(pic.difference.ys)
-  let share = if sig > 0: 100 * diff / sig elif diff == 0: 0.0 else: Inf
-  let lag = result.delayMs
-  let lagOff = abs(lag) > 1e-3
-  let over = share > limit
-  let reversed = pic.table.polarity == "reversed" and pic.table.peak <= -0.99
-  if not (over or lagOff or reversed):
-    result.found = PilotPlanResult(same: true, measured: share, bound: limit)
-    return
-  var parts: seq[string] = @[]
-  if reversed: parts.add "opposite polarity"
-  if over or not lagOff:
-    parts.add "the difference is " & plain(share, 1) & " % of the signal (limit " &
-      plain(limit, 1) & " %)"
-  if pic.table.available:
-    parts.add "the correlation peaks at " & plain(pic.table.peak, 3) & " at " &
-      plain(lag, 1) & " ms"
-  let phase = phaseMeanOf(pic.phase.ys)
-  # a mean past half a turn is the phase wandering, not a single offset: not said
-  if phase == phase and phase <= 180:
-    parts.add "the phase differs by " & plain(phase, 0) & "° across the band"
-  result.found.opposite = reversed
-  result.found.words = parts.join("; ")
-  result.found.measured = if lagOff and not over: lag else: share
-  result.found.bound = if lagOff and not over: 0.0 else: limit
-  if lagOff and not over:
-    result.found.measuredText = plain(lag, 1) & " ms"
-    result.found.boundText = "0 ms"
-  else:
-    result.found.measuredText = plain(share, 1) & " %"
-    result.found.boundText = "≤ " & plain(limit, 1) & " %"
+  result.share = if sig > 0: 100 * diff / sig elif diff == 0: 0.0 else: Inf
+  result.reversed = pic.table.polarity == "reversed" and pic.table.peak <= -0.99
+  result.phase = phaseMeanOf(pic.phase.ys)
 
-proc alignedSweep(ask: PilotPlan; limit: float64; planWhere, pilotWhere: string): SweepAlign =
-  ## The samples the same-sweep check compares, and the delay it found. The recorded pilot
-  ## is cut to the reference's time range (`spanOf`); that count is the one shown. A
-  ## whole-sample alignment shift is used only when the shifted overlap is the same sweep
-  ## (a delay of the plan, not a different one). Otherwise the range is compared unshifted,
-  ## so a shift cannot invent a short count. The lag of the samples compared fails in
-  ## `sweepRow`: the one place that decision is made.
+proc linedByDelay(plan, pilot: openArray[float32]; dt, limit, delayLimit: float64):
+    PilotPlanResult =
+  ## The recorded reference lined up with the project's reference by the delay
+  ## `alignStored` measures, then the RMS-matched difference of the overlap. A delay
+  ## that cannot be measured is said, not guessed as zero. Samples shifted in at an
+  ## end are left out of the comparison.
+  if silent(plan) or silent(pilot):
+    var none = missed("the delay between the recorded reference and the project's reference " &
+      "cannot be measured (one side has no amplitude)", "–", "–", NaN, NaN)
+    none.delayFails = true
+    return none
+  let al = alignStored(pilot, plan, dt)
+  if not al.found:
+    if al.pastRange:
+      let rangeMs = clamp(MaxAlignShiftMs, dt, float64(max(plan.len, pilot.len) - 1) * dt)
+      var over = missed("the delay between the recorded reference and the project's " &
+        "reference is larger than the search range of " & plain(rangeMs, 0) &
+        " ms (limit " & plain(delayLimit, 1) & " samples)", "–",
+        plain(delayLimit, 1) & " samples", NaN, delayLimit)
+      over.delayFails = true
+      return over
+    var none = missed("the delay between the recorded reference and the project's " &
+      "reference cannot be measured (no clear correlation peak)", "–", "–", NaN, NaN)
+    none.delayFails = true
+    return none
+  let shiftSamples = if abs(al.shiftMs) < 1e-6: 0.0 else: al.shiftMs / dt
+  let drop = if shiftSamples == 0: 0 else: int(ceil(abs(shiftSamples)))
+  let n = plan.len
+  let left = n - drop
+  result.judged = true
+  result.delayMs = al.shiftMs
+  result.delaySamples = shiftSamples
+  result.leftOut = drop
+  if left * 2 < n:
+    result.judged = false
+    result.words = "cannot be judged: lining up by the measured delay leaves " & $left &
+      " samples, fewer than half of " & $n
+    return
+  var lined = newSeq[float32](n)
+  sincInto(pilot, lined, 0, shiftSamples)
+  let (lo, hi) = if shiftSamples >= 0: (0, n - drop) else: (drop, n)
+  let compared = overlapDiff(plan[lo ..< hi], lined[lo ..< hi], dt)
+  if compared.why.len > 0:
+    var bad = missed(compared.why, "–", "≤ " & plain(limit, 1) & " %", NaN, limit)
+    bad.delayMs = al.shiftMs
+    bad.delaySamples = shiftSamples
+    bad.leftOut = drop
+    if "cannot be measured" in compared.why: bad.delayFails = true
+    return bad
+  let over = compared.share > limit
+  let delayOver = abs(shiftSamples) > delayLimit
+  var parts: seq[string] = @[]
+  if compared.reversed: parts.add "opposite polarity"
+  if msSaid(al.shiftMs) != "0": parts.add delaySentence(al.shiftMs)
+  if drop > 0: parts.add leftOutWords(drop, shiftSamples >= 0)
+  if delayOver: parts.add delayOverWords(shiftSamples, delayLimit)
+  if over or compared.reversed:
+    parts.add "the difference is " & plain(compared.share, 1) & " % of the signal (limit " &
+      plain(limit, 1) & " %)"
+  if (over or compared.reversed) and compared.phase == compared.phase and compared.phase <= 180:
+    parts.add "the phase differs by " & plain(compared.phase, 0) & "° across the band"
+  result.opposite = compared.reversed
+  result.words = parts.join("; ")
+  result.delayFails = delayOver
+  result.diffFails = over or compared.reversed
+  result.same = not (over or delayOver or compared.reversed)
+  if over or compared.reversed:
+    result.measured = compared.share
+    result.bound = limit
+    result.measuredText = plain(compared.share, 1) & " %"
+    result.boundText = "≤ " & plain(limit, 1) & " %"
+  elif delayOver:
+    result.measured = abs(shiftSamples)
+    result.bound = delayLimit
+    result.measuredText = plain(abs(shiftSamples), 1) & " " &
+      sampleWord(plain(abs(shiftSamples), 1))
+    result.boundText = plain(delayLimit, 1) & " " & sampleWord(plain(delayLimit, 1))
+  else:
+    result.measured = compared.share
+    result.bound = limit
+
+proc alignedSweep(ask: PilotPlan; limit, delayLimit: float64; planWhere,
+    pilotWhere: string): SweepAlign =
+  ## The samples the same-sweep check compares. The recorded reference is cut to the
+  ## project's reference's time range (`spanOf`); that count is exact. The delay is the
+  ## one `alignStored` measures, fractions of a sample included, and the comparison is
+  ## of the overlap after that lining up.
   let (fromMs, toMs) = spanOf(ask)
   result.plan = ask.plan
   result.delayMs = NaN
@@ -556,38 +639,23 @@ proc alignedSweep(ask: PilotPlan; limit: float64; planWhere, pilotWhere: string)
     result.found = missed("the stored reference has no sample in the range (" & planWhere & ")",
       "0 samples", "–", 0, NaN)
     return
-  let dt = ask.planDtMs
-  let start = if ask.shiftMs.isNaN or not (dt > 0): 0 else: int(round(ask.shiftMs / dt))
-  if start > 0 and start < ask.pilot.len:
-    let n = min(ask.plan.len, ask.pilot.len - start)
-    if n > 0:
-      var movedPlan = newSeq[float32](n)
-      var movedPilot = newSeq[float32](n)
-      for i in 0 ..< n:
-        movedPlan[i] = ask.plan[i]
-        movedPilot[i] = ask.pilot[start + i]
-      let trial = sweepRow(movedPlan, movedPilot, ask.planDtMs, ask.pilotDtMs, limit)
-      if trial.found.same:
-        result.plan = movedPlan
-        result.pilot = movedPilot
-        result.delayMs = trial.delayMs
-        result.found = trial.found
-        return
-  let row = sweepRow(result.plan, result.pilot, ask.planDtMs, ask.pilotDtMs, limit)
-  result.delayMs = row.delayMs
-  result.found = row.found
+  result.found = linedByDelay(result.plan, result.pilot, ask.planDtMs, limit, delayLimit)
+  result.delayMs = result.found.delayMs
 
 proc pilotMatchesPlan*(ask: PilotPlan): PilotPlanResult =
-  ## Whether the recorded pilot is the stored reference: cut to the reference's time range,
-  ## the same sample count and sample rate, and, only then, nearly the same signal
-  ## (`pictureOf`, amplitudes matched, polarity not flipped). The difference is the RMS of
-  ## what remains divided by the RMS of the reference, in percent, at most `ask.limitPct`
-  ## (`SweepMatchPct` when that is not above zero). A lag other than zero fails. A count or
-  ## a rate that differs is said with both files; a pilot that ends before the plan is a
-  ## difference, not "not compared". The samples and the delay are `alignedSweep`'s.
+  ## Whether the recorded reference is the project's reference: cut to the reference's time
+  ## range, the same sample count and sample rate, and, only then, lined up by the delay
+  ## the program measures and nearly the same signal (`pictureOf`, amplitudes matched,
+  ## polarity not flipped). The difference is the RMS of what remains divided by the RMS of
+  ## the reference, in percent, at most `ask.limitPct` (`SweepMatchPct` when that is not
+  ## above zero). The delay fails only above `ask.delayLimitSamples` (`SweepDelaySamples`
+  ## when that is not above zero). A count or a rate that differs is said with both files;
+  ## a recorded reference that ends before the project's is a difference, not "not compared".
   let planWhere = whoOf(ask.planWhere, "the stored reference")
   let pilotWhere = whoOf(ask.pilotWhere, "the recorded pilot")
   let limit = if ask.limitPct > 0 and ask.limitPct < Inf: ask.limitPct else: SweepMatchPct
+  let delayLimit = if ask.delayLimitSamples > 0 and ask.delayLimitSamples < Inf:
+      ask.delayLimitSamples else: SweepDelaySamples
   if ask.plan.len == 0:
     return missed("the stored reference has no sample (" & planWhere & ")", "0 samples", "–",
       0, NaN)
@@ -596,7 +664,7 @@ proc pilotMatchesPlan*(ask: PilotPlan): PilotPlanResult =
     return missed("the stored reference is sampled every " & rateSaid(planDt) & " (" &
       planWhere & "); the recorded pilot every " & rateSaid(pilotDt) & " (" & pilotWhere & ")",
       rateSaid(pilotDt), rateSaid(planDt), pilotDt, planDt)
-  alignedSweep(ask, limit, planWhere, pilotWhere).found
+  alignedSweep(ask, limit, delayLimit, planWhere, pilotWhere).found
 
 func unusable(r: TopReading; chordHz, nyquistHz: float64): string =
   ## Why a reading is not made the band's edge ("" when it is): the median of the estimates that fit stands in.
@@ -1001,18 +1069,30 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
       pilot: rows[recorded],
       planDtMs: if plan.planDtMs > 0: plan.planDtMs else: dtMs,
       pilotDtMs: dtMs, fromMs: plan.fromMs, toMs: plan.toMs, shiftMs: plan.shiftMs,
-      limitPct: p.qc.sweepMatchPct, planWhere: plan.planWhere, pilotWhere: plan.pilotWhere))
-    if not match.same:
+      limitPct: p.qc.sweepMatchPct, delayLimitSamples: p.qc.sweepDelaySamples,
+      planWhere: plan.planWhere, pilotWhere: plan.pilotWhere))
+    if not match.judged:
+      result.qc.plan.sweep = match.words
+      result.qc.plan.sameSweep = false
+    elif not match.same:
       var words = match.words
       if d.words.len > 0 and not d.words.startsWith("sweeps not compared"):
         words.add "; " & d.words
       result.qc.plan.sweep = words
       result.qc.plan.sameSweep = false
-      (result.qc.plan.sweepFails, result.qc.plan.verdict) = (true, qvFail)
-      result.qc.plan.sweepAs = (match.boundText, match.measuredText)
-      (result.qc.plan.sweepMeasured, result.qc.plan.sweepBound) = (match.measured, match.bound)
+      if match.delayFails and not match.diffFails:
+        (result.qc.plan.delayFails, result.qc.plan.verdict) = (true, qvFail)
+        result.qc.plan.sweepAs = (match.boundText, match.measuredText)
+        (result.qc.plan.sweepMeasured, result.qc.plan.sweepBound) =
+          (match.measured, match.bound)
+      else:
+        (result.qc.plan.sweepFails, result.qc.plan.verdict) = (true, qvFail)
+        result.qc.plan.sweepAs = (match.boundText, match.measuredText)
+        (result.qc.plan.sweepMeasured, result.qc.plan.sweepBound) =
+          (match.measured, match.bound)
     else:
       result.qc.plan.sameSweep = true
+      if match.words.len > 0: result.qc.plan.sweep = match.words
     let avgPhase = result.qc.plan.rows[ord(qlAvgPhase)].measured
     # the plan's sweep negated (as a pilot wired the other way reads): a finding, said as it
     # is; the pilot is not reversed, and the file fails. The existing sentence stays: the

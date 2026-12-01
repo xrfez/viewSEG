@@ -33,10 +33,14 @@
 import std/[math, strutils]
 import processSEG/vibroseis/vibqc
 
-const SweepMatchPct* = 1.0
-  ## The recorded pilot matches the stored reference when the RMS of their difference is at
-  ## most this percent of the signal. Rounding to int16 is about 0.001 %; a taper twice as
-  ## long, a 10° phase offset, or an end 1 Hz off are all larger.
+const
+  SweepMatchPct* = 1.0
+    ## The recorded pilot matches the stored reference when the RMS of their difference is at
+    ## most this percent of the signal. Rounding to int16 is about 0.001 %; a taper twice as
+    ## long, a 10° phase offset, or an end 1 Hz off are all larger.
+  SweepDelaySamples* = 0.5
+    ## the recorded reference against the project's reference: the delay, in samples, at most
+    ## this when the setting is not a number
 
 type
   QcLimit* = enum
@@ -69,6 +73,9 @@ type
     sweepMatchPct*: float64 = SweepMatchPct
       ## the recorded pilot against the stored reference: the RMS of their difference, % of the
       ## signal, at most this (`SweepMatchPct` when not a number). Not one of the six rows
+    sweepDelaySamples*: float64 = SweepDelaySamples
+      ## the recorded reference against the project's reference: the delay, in samples, at most
+      ## this (`SweepDelaySamples` when not a number). Not one of the six rows
 
   QcRow* = object
     ## One limit against what was measured.
@@ -117,6 +124,9 @@ type
     sweepFails*: bool
       ## the recorded pilot is not that reference (count, rate, or the difference over the
       ## limit): a row of its own in the limits table
+    delayFails*: bool
+      ## the delay is over its limit, or it could not be measured: the file fails, and
+      ## `sweep` says why. Not another sweep (`sweepFails`)
     sweepAs*: tuple[plan, pilot: string]
       ## that row: the limit and what was measured ("≤ 1 %", "9.1 %"), or the two counts
     sweepMeasured*: float64 = NaN
@@ -344,6 +354,8 @@ func planWords*(p: PlanCheck): string =
   let avg = p.rows[ord(qlAvgPhase)]
   if p.sweepFails and avg.status != qsFail:
     return "the recorded pilot is not the project's reference sweep"
+  if p.delayFails and not p.sweepFails and avg.status != qsFail:
+    return ""
   let phase = "(average phase " &
     (if avg.measured.isNaN: "not measured" else: plain(avg.measured) & "°") & ")"
   if p.opposite: "the recorded pilot is the project's reference sweep with opposite polarity " &
@@ -365,10 +377,17 @@ func withBasis*(q: var QcReport) =
   q.forceLine = q.line
   var parts: seq[string] = @[]
   let failed = q.plan.compared and q.plan.verdict == qvFail
+  let cannot = q.plan.compared and q.plan.sweep.startsWith("cannot be judged")
   if failed:
     q.verdict = qvFail
-    parts.add "✗ FAIL: " & planWords(q.plan) &
-      (if q.plan.sweep.len > 0: ": " & q.plan.sweep else: "")
+    let head = planWords(q.plan)
+    if head.len == 0: parts.add "✗ FAIL: " & q.plan.sweep
+    else:
+      parts.add "✗ FAIL: " & head & (if q.plan.sweep.len > 0: ": " & q.plan.sweep else: "")
+    parts.add "ground force " & unsigned(q.line)
+  elif cannot:
+    q.verdict = qvNotJudged
+    parts.add q.plan.sweep
     parts.add "ground force " & unsigned(q.line)
   elif q.verdict == qvPass and not q.recordedPct.isNaN:
     let rest = if q.line.startsWith("✓ PASS"): q.line["✓ PASS".len .. ^1] else: ""
@@ -382,7 +401,7 @@ func withBasis*(q: var QcReport) =
     else:
       parts.add "✓ pass on the part recorded (" & pct & " % of the reference sweep)" & rest
   else: parts.add q.line
-  if q.plan.sweep.len > 0 and not failed: parts.add q.plan.sweep
+  if q.plan.sweep.len > 0 and not failed and not cannot: parts.add q.plan.sweep
   if q.lengthWords.len > 0: parts.add q.lengthWords
   if q.ownPilot: parts.add OwnPilotWords
   q.line = parts.join("; ")
@@ -399,7 +418,7 @@ func tableOf*(r: QcReport): seq[seq[string]] =
   for row in r.plan.rows:
     result.add @[row.markText, PlanRowPrefix & $row.limit, row.measuredText, row.boundText,
       (if row.status == qsNotJudged: row.why else: row.atText)]
-  if r.plan.sweepFails:
+  if r.plan.sweepFails or r.plan.delayFails:
     result.add @["✗", PlanRowPrefix & SameSweepLimit, r.plan.sweepAs.pilot,
       r.plan.sweepAs.plan, ""]
   for row in r.plan.fileRows:
@@ -411,7 +430,7 @@ func allRows*(r: QcReport): seq[QcRow] =
   ## that is not the plan's (`sweepFails`) has no limit of `QcLimit`'s: only its status, a
   ## fail, is its own.
   result = r.rows & r.plan.rows
-  if r.plan.sweepFails:
+  if r.plan.sweepFails or r.plan.delayFails:
     result.add QcRow(limit: qlAvgPhase, measured: r.plan.sweepMeasured,
       bound: r.plan.sweepBound, atMs: NaN, status: qsFail)
   result.add r.plan.fileRows

@@ -274,6 +274,8 @@ proc main*() =
     ## Seen to fail: the same-sweep suffix removed from profileLines, so only the six limits.
     let lines = profileLines(VibQcProfile())
     doAssert lines.len >= 2 and "same sweep 1%" in lines[1], lines[1]
+    ## Seen to fail: the delay limit left out of the profile line, so only the six limits.
+    doAssert "delay 0.5 samples" in lines[1], lines[1]
 
   echo "tvibfolderqc: ok"
 

@@ -290,7 +290,12 @@ share one value (same unit, same curve).
   of the signal (Same sweep ≤, in the limits; you can change it; a value not above zero is
   refused and the default, 1 %, stays). A taper of another length, a phase that is not the
   plan's, or an end frequency 1 Hz off is over that, and the limits table shows the measured
-  difference against the limit. A lag other than zero fails too. Opposite polarity is named and
+  difference against the limit. Before that difference, the recorded reference is lined up
+  with the project's reference by the delay the program measures, fractions of a sample
+  included, and the row says that delay when it is not zero. The delay fails only above its
+  own limit (Delay ≤, in samples, beside Same sweep ≤; the default is 0.5; a value not above
+  zero, or empty, is refused and the default stays). Samples shifted in at an end are left
+  out of the comparison, and the row says how many. Opposite polarity is named and
   fails; nothing is reversed to make them match. Rounding to the file's sample format does not.
   A pilot that is not the plan fails the file, the verdict
   opening with "the recorded pilot is not the project's reference sweep" and naming how the two

@@ -140,7 +140,8 @@ func sameLimits(a, b: QcLimits): bool =
     sameFloat(a.peakDistortionPct, b.peakDistortionPct) and
     sameFloat(a.avgForcePct, b.avgForcePct) and
     sameFloat(a.peakForcePct, b.peakForcePct) and
-    sameFloat(a.sweepMatchPct, b.sweepMatchPct)
+    sameFloat(a.sweepMatchPct, b.sweepMatchPct) and
+    sameFloat(a.sweepDelaySamples, b.sweepDelaySamples)
 
 func sameHundred*(a, b: VibHundred): bool =
   ## Whether `a` and `b` are the same value, given in the same way (a NaN equal to a NaN).
@@ -256,6 +257,8 @@ func merged*(stored, had, now: VibQcProfile): VibQcProfile =
   takeFloat(result.limits.avgForcePct, had.limits.avgForcePct, now.limits.avgForcePct)
   takeFloat(result.limits.peakForcePct, had.limits.peakForcePct, now.limits.peakForcePct)
   takeFloat(result.limits.sweepMatchPct, had.limits.sweepMatchPct, now.limits.sweepMatchPct)
+  takeFloat(result.limits.sweepDelaySamples, had.limits.sweepDelaySamples,
+    now.limits.sweepDelaySamples)
   takeFloat(result.qcWindowMs, had.qcWindowMs, now.qcWindowMs)
   take(harmonics)
   take(accelSet)
@@ -304,6 +307,10 @@ func changeWords*(a, b: VibQcProfile): seq[string] =
   if not sameFloat(a.limits.sweepMatchPct, b.limits.sweepMatchPct):
     let y = b.limits.sweepMatchPct
     result.add "same sweep limit " & (if y.isNaN: "the default, 1 %" else: sensible(y) & " %")
+  if not sameFloat(a.limits.sweepDelaySamples, b.limits.sweepDelaySamples):
+    let y = b.limits.sweepDelaySamples
+    result.add "delay limit " & (if y.isNaN: "the default, 0.5 samples"
+      else: sensible(y) & " samples")
   if not sameFloat(a.qcWindowMs, b.qcWindowMs):
     result.add "statistics window " & sensible(b.qcWindowMs) & " ms"
   if a.harmonics != b.harmonics: result.add "harmonics " & $b.harmonics

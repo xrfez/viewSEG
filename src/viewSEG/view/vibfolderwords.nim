@@ -293,6 +293,10 @@ func sweepLimit(x: float64): string =
   ## The same-sweep limit: empty keeps the default 1 %, it is not turned off.
   if x.isNaN: "1% (default)" else: sensible(x) & "%"
 
+func delayLimit(x: float64): string =
+  ## The delay limit: empty keeps the default 0.5 samples, it is not turned off.
+  if x.isNaN: "0.5 samples (default)" else: sensible(x) & " samples"
+
 func scaleBit(s: ForceScale): string =
   if not s.datCountsPerLbf.isNaN:
     result = ".dat " & sensible(s.datCountsPerLbf) & " counts/lbf"
@@ -332,7 +336,8 @@ func profileLines*(p: VibQcProfile): seq[string] =
     ", peak distortion " & offOr(lim.peakDistortionPct, "%") &
     ", average force " & offOr(lim.avgForcePct, "%") &
     ", peak force " & offOr(lim.peakForcePct, "%") &
-    ", same sweep " & sweepLimit(lim.sweepMatchPct) & "."
+    ", same sweep " & sweepLimit(lim.sweepMatchPct) &
+    ", delay " & delayLimit(lim.sweepDelaySamples) & "."
 
 func configLines*(c: VibQcConfig): seq[string] =
   ## The configuration a run uses, as read-only lines: the reference measured

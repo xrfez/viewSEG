@@ -980,6 +980,21 @@ proc drawVibratorSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow
       "the plan's is over 1. Empty keeps the default, 1 %; a value not above zero is refused.")
     igSameLine(0, -1)
     igTextUnformatted("%", nil)
+    igAlignTextToFramePadding()
+    igTextUnformatted("Delay ≤", nil)
+    marks.mark(name & ".qc limit Delay ≤")
+    igSameLine(0, -1)
+    if limitBox("##qcdelay", p.qc.sweepDelaySamples, box, typed):
+      if SweepDelayRange.allows(typed):
+        if typed != p.qc.sweepDelaySamples: (p.qc.sweepDelaySamples, changed) = (typed, true)
+      else:
+        res.notes.add "Delay must be " & SweepDelayRange.words & ", not " &
+          (if typed.isNaN: "empty" else: sensible(typed)) & "."
+    tip("The recorded reference against the project's reference: the delay, in samples, at " &
+      "most this. Empty, zero and a negative value are refused; the default, 0.5 samples, " &
+      "stays.")
+    igSameLine(0, -1)
+    igTextUnformatted("samples", nil)
     igSeparator()
     igAlignTextToFramePadding()
     igTextUnformatted("QC window", nil)
