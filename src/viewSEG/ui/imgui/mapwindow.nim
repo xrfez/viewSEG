@@ -26,6 +26,10 @@
 ## view goes to `core` (`ckMapView`); the first of a gesture with
 ## `mapRemember`, so back returns to the view before it.
 ##
+## **Underlays** (GeoTIFF files, `ui/imgui/mapunderlays`): drawn first, under the points, in
+## the frame the renderer is given; listed in the Layers list as the group Underlays, a row each.
+## With no survey the map is drawn for the underlays that are shown, and Fit fits them.
+##
 ## The image comes from `gpu/mappoints`: each layer's points uploaded once,
 ## drawn at the level of detail the scale needs, so a pan or a zoom draws at
 ## once from what the GPU holds. The point under the pointer is described
@@ -46,7 +50,7 @@
 ## takes out; Shift + click selects the stations along the line from the
 ## point clicked last.
 
-import std/[bitops, math, options, strutils]
+import std/[bitops, math, monotimes, options, strutils]
 from ../../core/numbertext import toFloatGuarded
 import imguin/cimgui
 import ../../core/[explain, foldactual, foldgrid, foldjobs, geometry, join, jobs, mapthin,
@@ -54,7 +58,7 @@ import ../../core/[explain, foldactual, foldgrid, foldjobs, geometry, join, jobs
 import ../../gpu/mappoints
 from ../../gpu/plotimage import maxTextureSize
 import ../../view/[maplayers, theme]
-import explainmenu, focus, icons, marks, style
+import explainmenu, focus, icons, mapunderlays, marks, style
 from windows import awMap, beginClosable
 
 export MapRenderer
@@ -203,6 +207,9 @@ type
     foldBin: int ## the fold bin under the pointer; -1 for none
     foldCells: int = SafeCells
       ## the most blocks along a side of a fold level the GPU takes (`startGpu` reads it)
+    unders: UnderlayUi ## the underlays: the tracker, the chooser, the rows
+    underLim: Bounds
+      ## the underlays' bounds the limits were last taken from, when there is no survey
     foldSpans: seq[FoldSpan] ## the runs of fold blocks the view touches (kept between frames)
     foldLabel: string ## the pre-plot layer's line in the Layers popover, as drawn last
     foldLabels: array[FoldKind, string] ## each fold layer's line, as drawn last
@@ -226,6 +233,8 @@ type
     ## What the map window asks for.
     commands*: seq[Command]
     cursor*: string ## the pointer's coordinates for the status bar; "" off the map
+    needCatalog*: bool
+      ## the coordinate-system chooser wants the list of systems: ask the state for it
 
 proc startGpu*(mu: var MapUi; maxTexture = 0): string =
   ## Makes the map's renderer, with the GL context current and the GL
@@ -242,7 +251,9 @@ proc startGpu*(mu: var MapUi; maxTexture = 0): string =
   err
 
 proc stopGpu*(mu: var MapUi) =
-  ## Frees the GPU objects, with the GL context still current.
+  ## Frees the GPU objects, with the GL context still current, and stops the underlays'
+  ## reader.
+  mu.unders.close()
   if mu.renderer.ready: mu.renderer.free()
 
 proc keepForStragglers*(mu: MapUi) =
@@ -331,6 +342,10 @@ proc mapImage*(mu: MapUi): (seq[Rgba], int, int) =
   ## with the GL context current).
   let (w, h) = mu.renderer.imageSize
   (mu.renderer.readImage, w, h)
+
+func underlayRowsShown*(mu: MapUi): lent seq[UnderlayRowView] {.inline.} =
+  ## The underlays' rows as the Layers list drew them last (for tests).
+  mu.unders.shownRows
 
 func mapPlot*(mu: MapUi): Rect {.inline.} = mu.plot
   ## The plot's area last frame, in framebuffer pixels (for tests).
@@ -471,7 +486,7 @@ const groupTips: array[MapGroup, string] = [
   "The survey files (SPS, SEG P1): the sources and receivers the survey planned",
   "What the seismic files say: their traces' own positions, as their headers give " &
     "them or as a join with the survey files made them",
-  "The pictures under the map (GeoTIFF)"]
+  "The underlays: GeoTIFF files drawn under the survey, the top one over the others"]
 
 proc numberEntry(id: string; value: float64; format: string; typed: var float64): bool =
   ## A box for a number: true once the user has finished typing into it
@@ -1006,9 +1021,11 @@ proc drawLayers(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ma
     igPopStyleColor(1)
     marks.mark("map.units disagree")
   for g in MapGroup:
-    if g == mgUnderlays: continue # no picture can be added yet: no row
     var on = g notin st.settings.map.hiddenGroups
-    let label = $g & (if g == mgPreplot: ": the survey files" else: ": the seismic files")
+    let label = $g & (case g
+      of mgPreplot: ": the survey files"
+      of mgRecorded: ": the seismic files"
+      of mgUnderlays: ": GeoTIFF files under the map")
     if igCheckbox(label.cstring, addr on):
       var s = st.settings
       if on: s.map.hiddenGroups.excl g else: s.map.hiddenGroups.incl g
@@ -1018,19 +1035,25 @@ proc drawLayers(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ma
     igIndent(0)
     var any = false
     igBeginDisabled(not on)
-    for i, l in layers:
-      if l.key.kind notin {mlHighlight, mlShotLog} and l.group == g:
-        any = true
-        layerRow(l, i, marks, res)
+    if g == mgUnderlays:
+      any = st.underlays.len > 0
+      mu.unders.drawRows(st, marks, res.commands, t)
+    else:
+      for i, l in layers:
+        if l.key.kind notin {mlHighlight, mlShotLog} and l.group == g:
+          any = true
+          layerRow(l, i, marks, res)
     igEndDisabled()
-    if not any:
+    if not any and g != mgUnderlays:
       let none = if g == mgPreplot: "No survey file loaded (open SPS or SEG P1 files)"
                  else: "No seismic file whose traces carry positions is open"
       igTextDisabled("%s", none.cstring)
-    if g == mgPreplot:
+    case g
+    of mgPreplot:
       drawTemplateRow(st, marks, res)
       mu.drawFoldRow(st, marks, res)
-    else: drawShotsRow(st, marks, res)
+    of mgRecorded: drawShotsRow(st, marks, res)
+    of mgUnderlays: discard
     igUnindent(0)
   var shotLogs = false # a log with positions only: no entry, not even an empty one, else
   for l in layers: shotLogs = shotLogs or l.key.kind == mlShotLog
@@ -1066,6 +1089,7 @@ proc placePopover(at: ImVec2_c; width: float32) =
 proc layersWidth(layers: openArray[MapLayerView]; words: openArray[string]): float32 =
   ## The widest line of the Layers popover.
   var lines = @[$mgPreplot & ": the survey files", TemplateLabel,
+    $mgUnderlays & ": GeoTIFF files under the map",
     "Shots in the folder: 10000 of 10000 sources have a file",
     "Missing from the template  (not checked)  Select",
     "No survey file loaded (open SPS or SEG P1 files)",
@@ -1095,7 +1119,7 @@ proc drawStrip(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; mar
     tip("Zoom in (+, or the wheel)")
     igSameLine(0, 2)
     if button(IconFit & "##fit", marks, "map.fit"): ask = maFit
-    tip("Fit all: the whole survey (Ctrl+0)")
+    tip("Fit all: the whole survey, or the underlays when there is no survey (Ctrl+0)")
     igSameLine(0, 2)
     igBeginDisabled(st.map.back.len == 0)
     if button(IconPrevious & "##back", marks, "map.back"):
@@ -1876,13 +1900,22 @@ proc drawFoldLegend(mu: var MapUi; pos, size: ImVec2_c; scale: tuple[lo, hi: ImV
 proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink: MapInk;
     t: Theme; marks: var Marks; res: var MapOutput; ask: MapAskKind) =
   ## The map's plot and the mouse and keys over it.
-  let lim = st.map.limits
+  # With no survey the map is of the underlays shown: they are its limits.
+  let hiddenUnder = mgUnderlays in st.settings.map.hiddenGroups
+  let onUnderlays = st.map.limits.bounds.isEmpty and st.anyDrawn(hiddenUnder)
+  let lim = if onUnderlays: mapLimits(st.bounds(hiddenUnder)) else: st.map.limits
   var remember = false
   if mu.jumps != st.map.jumps: # back, a new survey: a drag does not undo it
     mu.cur = st.map.view
     mu.jumps = st.map.jumps
     mu.drag = MapDrag()
   var next = mu.cur
+  if lim.bounds != mu.underLim:
+    # The underlays shown changed: a view of all of what was there shows all of what is.
+    if next.isSet and onUnderlays and next.showsAll(mapLimits(mu.underLim)):
+      next = fitMap(lim, next.columns, next.rows)
+    if onUnderlays: mu.underLim = lim.bounds
+    else: mu.underLim.reset()
   if mu.want: # a view asked for from outside the window (agent control)
     next.centre = mu.wanted.centre
     if mu.wanted.perPixel > 0: next.perPixel = mu.wanted.perPixel
@@ -1991,6 +2024,9 @@ proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink:
               MapStyle(colour: l.colour, size: itemSize(l, pixel) * s, shape: skDiamond)
             else: MapStyle(colour: l.colour, size: disc * s))
       frame.fold = mu.foldFrame(st, frame.area, (limits.X.Max - limits.X.Min) / float64(columns))
+      mu.unders.sync(st, mu.renderer.underlayGpu, frame.area,
+        (limits.X.Max - limits.X.Min) / float64(columns), hiddenUnder, getMonoTime())
+      frame.underlays = mu.unders.draws(st, hiddenUnder)
       let tex = mu.renderer.render(frame, st.survey)
       if tex != 0:
         ImPlot_PlotImage("##points", ImTextureRef_c(internal_TexID: ImTextureID(tex)),
@@ -2166,19 +2202,23 @@ proc drawMap*(mu: var MapUi; id: string; st: AppState; t: Theme; marks: var Mark
     let layers = mapLayers(st, ink)
     var points = 0
     for l in layers: points += l.points
+    let hiddenUnder = mgUnderlays in st.settings.map.hiddenGroups
+    let underlays = st.anyDrawn(hiddenUnder)
     var ask = maNone
     mu.drawStrip(st, layers, marks, result, ask, t)
     if mu.gpuError.len > 0:
       centred("The map cannot be drawn: " & mu.gpuError, t.roles[rlError])
-    elif points == 0:
+    elif points == 0 and not underlays:
       mu.hovered.setLen 0
       mu.info.setLen 0
+      mu.underLim.reset()
       centred("No survey on the map yet: open SPS or SEG P1 files (File > Open, or drop " &
         "them on the window), or a seismic file whose traces carry coordinates.",
         t.roles[rlTextDim])
     else:
       mu.drawPlot(st, layers, ink, t, marks, result, ask)
       drawn = true
+    mu.unders.drawChooser(st, t, marks, result.commands, result.needCatalog)
   mu.focus.settle()
   igEnd()
   # No map this frame (hidden behind another tab, nothing to draw): its

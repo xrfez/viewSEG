@@ -89,7 +89,12 @@ proc runMain() =
       result = wait > 3 and f.markOf("map.filter " & $mfDead).size.x > 0
       if result: f.shot("map-filters-opened.png"))
     # (noisy last: its result puts a line of words above the list, moving every row below it)
-    for m in [mfDead, mfMissing, mfNoisy]: step("ticked " & $m, filterTick(m), ticked(m))
+    step("ticked " & $mfDead, filterTick(mfDead), ticked(mfDead))
+    # (the list is longer than the popover now that the Underlays group stands in it: it scrolls)
+    step("scrolled", proc (f: FrameInfo) =
+      f.scrollWheel(f.markOf("map.filter " & $mfDead).centre, -8), proc (f: FrameInfo): bool =
+      wait > 3 and f.markOf("map.filter " & $mfMissing).tick.y < float32(f.windowSize[1]) - 60)
+    for m in [mfMissing, mfNoisy]: step("ticked " & $m, filterTick(m), ticked(m))
     step("counted", noop, proc (f: FrameInfo): bool =
       result = f.core.recordQc.job == NoJob and f.core.recordQc.hits[mfDead].state == fsDone and
         wait > 4

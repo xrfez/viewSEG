@@ -23,8 +23,26 @@
 ## - the texture bytes reported are the bytes uploaded, and are 0 again after removal;
 ##   a piece of the wrong size is refused.
 ##
-## Seen to fail: with the cell split along the other diagonal, "a cell is split along the
-## diagonal" failed (the diagonal's midpoint showed texture position 0.25, not 0.5); with
+## The map window with underlays (`ui/imgui/mapwindow`, `mapunderlays`), in the running frontend,
+## with real clicks, on a GeoTIFF the test writes (flat colour, its file states its system):
+##
+## - with NO survey, the `ckUnderlay` command adds it; the Layers list has the group Underlays
+##   with one row of its name; the map is drawn (not the "no survey" note), the pixels inside
+##   the underlay's rectangle are its colour and those outside are the background;
+## - unticking the row removes those pixels and ticking it brings them back; the slider at
+##   50 % blends them with the background; a menu of the row has its items, Find... off for a
+##   file that is there; Remove from the map leaves no row and the note returns;
+## - an underlay whose file is missing keeps a dimmed row that says so, and its Find... is off;
+## - with a survey, the points draw OVER the underlay: a source's pixels keep the source
+##   colour, the pixels beside it are the underlay's.
+##
+## Seen to fail (the window part): with the frame's underlays left empty, "the underlay added"
+## never saw the underlay's pixels; with the Underlays group skipped in the list, "the Layers
+## list" never saw the group; with the underlays drawn after the points, "the points over it"
+## found the source's pixel not in the source's colour.
+##
+## Seen to fail (the renderer part): with the cell split along the other diagonal, "a cell is
+## split along the diagonal" failed (the diagonal's midpoint showed texture position 0.25, not 0.5); with
 ## the vertices made absolute in float32 (no origin subtracted), "an edge a pixel apart at
 ## 5 000 000" failed (the edge fell on a pixel it should not: float32 steps are 0.5 at that size); with the
 ## pieces drawn in the frame's order, not coarsest first, "a coarse piece under a fine one,
@@ -33,11 +51,12 @@
 ## Needs a display: run under `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`
 ## (the tester does). `VIEWSEG_SCREENSHOTS=<dir>` saves the scenes as PNG files there.
 
-import std/[math, options, os, strutils]
-import viewSEG/core/[geometry, mapview, spatial, survey, underlaytiles]
+import std/[math, monotimes, options, os, strutils]
+import viewSEG/core/[geometry, mapview, spatial, state, survey, underlaytiles]
 import viewSEG/gpu/[gl, mappoints]
 import viewSEG/ui/imgui/[agentshot, app]
-import utils/fixtures
+import viewSEG/view/[maplayers, underlayrows]
+import utils/[fixtures, tiffwrite, waiting]
 
 const
   Side = 200 ## the image's width and height in pixels, one map unit a pixel
@@ -424,6 +443,280 @@ proc accounting(r: var MapRenderer) =
   expect g.textureBytes == 0 and g.pieceCount == 0, "bytes after removal " &
     $g.textureBytes
 
+# ------------------------------------------------------------------- the window ---
+
+const
+  Utm14 = [uint64 1, 1, 0, 3, 1024, 0, 1, 1, 1025, 0, 1, 1, 3072, 0, 1, 32614]
+    ## a GeoKey directory: projected, pixel is area, EPSG:32614
+  PictureColour = Rgba(r: 20, g: 180, b: 200, a: 255)
+  UnderlayName = "ortho.tif"
+
+proc writeUnderlay(path: string; side: int; sx, tx, ty: float64) =
+  ## A `side` x `side` GeoTIFF of one colour, `sx` map units a pixel, its top left corner at
+  ## (`tx`, `ty`), stating EPSG:32614.
+  var p = picture(side, side, 8, 3, 2)
+  p.rowsPerStrip = 4
+  var y = 0
+  while y < side:
+    var data: seq[byte] = @[]
+    for r in y ..< min(y + 4, side):
+      for x in 0 ..< side:
+        data.add [PictureColour.r, PictureColour.g, PictureColour.b]
+    p.content.add data
+    y += 4
+  p.extra.add doubleTag(33550, [sx, sx, 0.0], false)
+  p.extra.add doubleTag(33922, [0.0, 0.0, 0.0, tx, ty, 0.0], false)
+  p.extra.add intTag(34735, 3, Utm14, false)
+  let made = build(TiffSpec(pictures: @[p])).data
+  var text = newString(made.len)
+  for i, b in made: text[i] = char(b)
+  writeFile(path, text)
+
+type
+  Act = proc (f: FrameInfo)
+  Done = proc (f: FrameInfo): bool
+  AddStep = proc (name: string; act: Act; done: Done)
+  Step = object
+    name: string
+    act: Act
+    done: Done
+
+var stepWait = 0 ## the frames since the step began
+
+func same(a, b: Rgba; by = 2): bool = near(a, b, by)
+
+proc screen(f: FrameInfo; x, y: float64): Vec2 =
+  f.mapWindow.mapShown.screenAt(f.mapWindow.mapPlot, mapPoint(x, y))
+
+proc pixelAt(f: FrameInfo; x, y: float64): Rgba =
+  let p = f.screen(x, y)
+  f.readPixel(int(floor(p.x)), int(floor(p.y)))
+
+proc around(f: FrameInfo; at: Vec2; c: Rgba; reach = 7): int =
+  for dy in -reach .. reach:
+    for dx in -reach .. reach:
+      if f.readPixel(int(floor(at.x)) + dx, int(floor(at.y)) + dy).same(c, 0): inc result
+
+proc centre(r: Rect): Vec2 = vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y + r.size.y / 2))
+
+proc tick(r: Rect): Vec2 =
+  vec2(round(r.pos.x + r.size.y / 2), round(r.pos.y + r.size.y / 2))
+
+proc runSteps(fx: Fixtures; paths: seq[string]; build: proc (add: AddStep)) =
+  ## Runs the steps `build` adds, a frame at a time, in a window with `paths` opened.
+  var steps: seq[Step]
+  var at = 0
+  var started = false
+  var since = getMonoTime()
+  var failed = ""
+  build(proc (name: string; act: Act; done: Done) =
+    steps.add Step(name: name, act: act, done: done))
+  proc onFrame(f: FrameInfo) =
+    if f.index == 0: f.moveMouse(vec2(4, 4))
+    if at >= steps.len or failed.len > 0:
+      f.stop()
+      return
+    if not started:
+      steps[at].act(f)
+      started = true
+      (stepWait, since) = (0, getMonoTime())
+    else:
+      inc stepWait
+      if stepWait >= 3 and steps[at].done(f):
+        inc at
+        started = false
+      elif overdue(stepWait, 900, since):
+        failed = steps[at].name & " did not happen"
+        f.stop()
+  let code = run(RunOptions(openPaths: paths, windowSize: (1400, 900), theme: forceDark,
+    userThemeDir: some(fx.dir / "no-user-themes"), indexCacheDir: some(fx.dir / "cache"),
+    onFrame: onFrame))
+  doAssert code == 0, "run() exit code " & $code
+  doAssert failed.len == 0, failed
+  doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
+
+proc windowNoSurvey(fx: Fixtures; tif, gone: string; shots: string) =
+  ## The first run: no survey, one underlay.
+  let (x0, y1) = (1000.0, 2000.0) # the picture's west edge and north edge, side 100 m
+  let inside = (x0 + 50, y1 - 50)
+  let outside = (x0 + 50, y1 + 6) # just north of it: the plot is taller than wide
+  var ink: MapInk
+  proc shot(f: FrameInfo; name: string) =
+    if shots.len > 0:
+      createDir(shots)
+      discard f.savePng(shots / name)
+  proc rowsNow(f: FrameInfo): seq[UnderlayRowView] = underlayRows(f.core.underlays)
+  proc click(f: FrameInfo; p: Vec2) =
+    f.moveMouse(p)
+    f.pressMouse(p, true)
+    f.pressMouse(p, false)
+  proc escape(f: FrameInfo) =
+    f.pressKey(skEscape, true)
+    f.pressKey(skEscape, false)
+  proc closed(f: FrameInfo): bool = stepWait > 4 and f.markOf("map.group underlays").size.x == 0
+  proc pictureShown(f: FrameInfo): bool =
+    f.mapWindow.mapShown.isSet and f.pixelAt(inside[0], inside[1]).same(PictureColour)
+  proc scenario(add: AddStep) =
+    proc noop(f: FrameInfo) = discard
+    add("nothing on the map", noop, proc (f: FrameInfo): bool =
+      stepWait > 3 and f.markOf("map.data").size.x == 0 and f.core.survey.layers.len == 0)
+    add("the underlay added", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckUnderlay, underlayDo: uaAdd, underlayFile: tif)),
+      proc (f: FrameInfo): bool =
+        result = f.rowsNow.len == 1 and f.rowsNow[0].word == swReady and f.pictureShown
+        if result:
+          ink = mapInk(f.theme, f.core.settings.plot.display.colours,
+            f.core.settings.plot.display.custom)
+          doAssert f.markOf("map.data").size.x > 0, "the map is drawn, not the note"
+          let out0 = f.pixelAt(outside[0], outside[1])
+          doAssert out0.same(ink.background, 3), "outside the underlay is the background " & show(
+              ink.background) & ": " &
+            show(out0)
+          f.shot("underlay-map.png"))
+    add("the Layers list", proc (f: FrameInfo) =
+      f.click(f.markOf("map.layers").centre), proc (f: FrameInfo): bool =
+      result = stepWait > 3 and f.markOf("map.group underlays").size.x > 0
+      if result:
+        let g = f.markOf("map.group underlays")
+        let r = f.markOf("map.underlay " & UnderlayName)
+        doAssert r.size.x > 0, "the group Underlays is listed with its row " & UnderlayName
+        doAssert g.pos.y < r.pos.y and r.pos.x > g.pos.x, "the row under its group, indented"
+        for what in ["opacity", "up", "down", "menu"]:
+          doAssert f.markOf("map.underlay " & what & " " & UnderlayName).size.x > 0, what
+        doAssert f.rowsNow[0].percent == 100 and f.rowsNow[0].tick
+        f.shot("underlay-layers.png"))
+    add("the row's menu", proc (f: FrameInfo) =
+      f.click(f.markOf("map.underlay menu " & UnderlayName).centre),
+      proc (f: FrameInfo): bool =
+      result = stepWait > 3 and f.markOf("map.underlay item Remove from the map").size.x > 0
+      if result:
+        for item in ["Choose system...", "As the file says"]:
+          doAssert f.markOf("map.underlay item " & item).size.x > 0, item
+        doAssert f.markOf("map.underlay item Find...").size.x == 0, "Find... for a file there")
+    add("the menu seen", noop, proc (f: FrameInfo): bool =
+      result = stepWait > 5
+      if result: f.shot("underlay-menu.png"))
+    add("the menu closed", escape, proc (f: FrameInfo): bool =
+      stepWait > 4 and f.markOf("map.underlay item Remove from the map").size.x == 0)
+    add("the row unticked", proc (f: FrameInfo) =
+      f.click(f.markOf("map.underlay " & UnderlayName).tick), proc (f: FrameInfo): bool =
+      f.core.underlays.len == 1 and not f.core.underlays[0].entry.shown)
+    add("its pixels are gone", escape, proc (f: FrameInfo): bool =
+      result = f.closed
+      if result:
+        doAssert f.around(f.screen(inside[0], inside[1]), PictureColour, 3) == 0,
+          "the underlay's pixels with its tick off")
+    add("the row ticked", proc (f: FrameInfo) =
+      f.click(f.markOf("map.layers").centre), proc (f: FrameInfo): bool =
+      stepWait > 3 and f.markOf("map.group underlays").size.x > 0)
+    add("ticked again", proc (f: FrameInfo) =
+      f.click(f.markOf("map.underlay " & UnderlayName).tick), proc (f: FrameInfo): bool =
+      f.core.underlays[0].entry.shown)
+    add("the pixels are back", escape, proc (f: FrameInfo): bool =
+      f.closed and f.pictureShown)
+    add("opacity 50", proc (f: FrameInfo) =
+      f.click(f.markOf("map.layers").centre), proc (f: FrameInfo): bool =
+      stepWait > 3 and f.markOf("map.group underlays").size.x > 0)
+    add("the slider clicked at its middle", proc (f: FrameInfo) =
+      f.click(f.markOf("map.underlay opacity " & UnderlayName).centre),
+      proc (f: FrameInfo): bool = f.core.underlays[0].entry.opacity == 0.5)
+    add("the blended pixels", escape, proc (f: FrameInfo): bool =
+      result = f.closed
+      if result:
+        let c = f.pixelAt(inside[0], inside[1])
+        let want = blend(PictureColour, 0.5, ink.background)
+        doAssert c.same(want, 4), "half an underlay over the background: " & show(c) &
+          ", wanted " & show(want)
+        doAssert not c.same(PictureColour, 8), "opacity 50 % changed nothing")
+    add("the chooser's list", proc (f: FrameInfo) =
+      f.click(f.markOf("map.layers").centre), proc (f: FrameInfo): bool =
+      stepWait > 3 and f.markOf("map.underlay menu " & UnderlayName).size.x > 0)
+    add("the chooser's menu", proc (f: FrameInfo) =
+      f.click(f.markOf("map.underlay menu " & UnderlayName).centre),
+      proc (f: FrameInfo): bool =
+      stepWait > 3 and f.markOf("map.underlay item Choose system...").size.x > 0)
+    add("Choose system... opens the chooser", proc (f: FrameInfo) =
+      f.click(f.markOf("map.underlay item Choose system...").centre),
+      proc (f: FrameInfo): bool = stepWait > 3 and f.markOf("crs.cancel").size.x > 0)
+    add("the chooser cancelled", proc (f: FrameInfo) =
+      f.click(f.markOf("crs.cancel").centre), proc (f: FrameInfo): bool =
+      stepWait > 3 and f.markOf("crs.cancel").size.x == 0 and
+        f.core.underlays[0].entry.crs.isNone)
+    add("a file that is not there", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckUnderlay, underlayDo: uaAdd, underlayFile: gone)),
+      proc (f: FrameInfo): bool =
+        f.rowsNow.len == 2 and f.rowsNow[1].word == swMissing)
+    add("its row", proc (f: FrameInfo) =
+      f.click(f.markOf("map.layers").centre), proc (f: FrameInfo): bool =
+      result = stepWait > 3 and f.markOf("map.underlay gone.tif").size.x > 0
+      if result:
+        doAssert f.markOf("map.underlay status gone.tif").size.x > 0, "its status line"
+        doAssert f.rowsNow[1].tone == tnDim and f.rowsNow[1].menu.len == 4
+        f.shot("underlay-missing.png"))
+    add("its menu", proc (f: FrameInfo) =
+      f.click(f.markOf("map.underlay menu gone.tif").centre), proc (f: FrameInfo): bool =
+      stepWait > 3 and f.markOf("map.underlay item Find...").size.x > 0)
+    add("the missing one's menu seen", noop, proc (f: FrameInfo): bool =
+      result = stepWait > 5
+      if result: f.shot("underlay-missing-menu.png"))
+    add("the missing one removed", proc (f: FrameInfo) =
+      f.click(f.markOf("map.underlay item Remove from the map").centre),
+      proc (f: FrameInfo): bool = f.core.underlays.len == 1)
+    add("the underlay removed from its menu", proc (f: FrameInfo) =
+      discard, proc (f: FrameInfo): bool =
+      result = stepWait > 4 and f.markOf("map.underlay menu " & UnderlayName).size.x > 0
+      if result:
+        f.click(f.markOf("map.underlay menu " & UnderlayName).centre))
+    add("Remove clicked", noop, proc (f: FrameInfo): bool =
+      result = f.markOf("map.underlay item Remove from the map").size.x > 0
+      if result: f.click(f.markOf("map.underlay item Remove from the map").centre))
+    add("no row and the note", noop, proc (f: FrameInfo): bool =
+      result = f.core.underlays.len == 0 and stepWait > 4 and f.markOf("map.data").size.x == 0
+      if result:
+        doAssert f.markOf("map.underlay " & UnderlayName).size.x == 0, "a row left")
+  fx.runSteps(@[], scenario)
+
+proc windowSurvey(fx: Fixtures; tif: string; sps: tuple[s, r: string]; shots: string) =
+  ## The second run: a survey, and an underlay under its points.
+  let (sx, sy) = mapSrc(1, 6)
+  var ink: MapInk
+  proc shot(f: FrameInfo; name: string) =
+    if shots.len > 0:
+      createDir(shots)
+      discard f.savePng(shots / name)
+  proc rowsNow(f: FrameInfo): seq[UnderlayRowView] = underlayRows(f.core.underlays)
+  proc scenario(add: AddStep) =
+    var waited = 0
+    add("the survey", proc (f: FrameInfo) = discard, proc (f: FrameInfo): bool =
+      inc waited
+      f.core.survey.layers.len == 2 and f.mapWindow.mapImagesDrawn > 0 and waited > 8)
+    add("the underlay added", proc (f: FrameInfo) =
+      ink = mapInk(f.theme, f.core.settings.plot.display.colours,
+            f.core.settings.plot.display.custom)
+      f.apply(Command(kind: ckUnderlay, underlayDo: uaAdd, underlayFile: tif)),
+      proc (f: FrameInfo): bool =
+        f.rowsNow.len == 1 and f.rowsNow[0].word == swReady and
+          f.around(f.screen(sx, sy), PictureColour, 12) > 0)
+    add("the points over it", proc (f: FrameInfo) = discard, proc (f: FrameInfo): bool =
+      result = true
+      let at = f.screen(sx, sy)
+      doAssert f.readPixel(int(floor(at.x)), int(floor(at.y))).same(ink.roles[prSource], 1),
+        "the points over the underlay: the source's pixel is not the source's colour"
+      doAssert f.around(at, PictureColour, 12) > 0, "the underlay's colour beside the source"
+      f.shot("underlay-survey.png"))
+  fx.runSteps(@[sps.s, sps.r], scenario)
+
+proc windowPart() =
+  withFixtures fx:
+    let shots = getEnv("VIEWSEG_SCREENSHOTS")
+    let tif = fx.dir / UnderlayName
+    tif.writeUnderlay(100, 1.0, 1000, 2000)
+    let wide = fx.dir / "wide" / UnderlayName
+    createDir(parentDir(wide))
+    wide.writeUnderlay(100, 40.0, OriginX - 2000, OriginY + 2000)
+    fx.windowNoSurvey(tif, fx.dir / "gone.tif", shots)
+    fx.windowSurvey(wide, fx.mapSps, shots)
+
 var done = false
 
 proc onFrame(f: FrameInfo) =
@@ -461,6 +754,8 @@ proc main*() =
     for what in failures: echo "tguimapunderlay: FAILED ", what
     doAssert failures.len == 0, $failures.len & " checks failed, the first: " & failures[0]
     echo "tguimapunderlay: all checks passed"
+  windowPart()
+  echo "tguimapunderlay: the window part passed"
 
 when isMainModule:
   main()

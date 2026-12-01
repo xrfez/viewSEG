@@ -1784,6 +1784,7 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     ui.windows.beforeDrawing(awMap)
     var map = ui.map.drawMap(mapId, ui.core, ui.theme, ui.marks)
     ui.mapCursor = map.cursor
+    if map.needCatalog: ui.core.needCrsCatalog()
     for c in map.commands.mitems:
       ui.core.apply move c
   # The live spectrum panel (it works only while on screen) and the FFT windows.

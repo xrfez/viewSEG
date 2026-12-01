@@ -1626,6 +1626,20 @@ under the pointer then, as desktop programs do.
   receiver, and the filters mark the gather's sources. A layer's points get smaller as they crowd on the screen (from 5
   pixels across down to 2, from how far apart its points typically are), so lines of
   stations stay lines when zoomed out; a ring that small is drawn as a disc.
+- **Underlays** (GeoTIFF files drawn under the survey): the Layers list's third group,
+  **Underlays**, with a tick of its own like the others. Its rows, the top underlay first, are
+  the underlays on the map; an underlay has the tick (shown), its name, an opacity slider (0 to
+  100 %, in steps of 5), up and down buttons (the one above is drawn over the ones below), a
+  line under the name that says what is wrong or under way ("reading 12 of 40 pieces", "ortho.tif
+  is not found", "the drive does not answer"; nothing when all is well; the other sentences about
+  a file are the row's tooltip) and a menu (**...**): **Choose system...** (the coordinate system
+  the file's numbers are in, from the chooser the project window uses), **As the file says** (back
+  to the system the file states), **Find...** (only for a file that is not found; it is off for
+  now) and **Remove from the map**. The underlays are drawn first, the bottom one first, under the
+  fold layer, the points and the highlight, with each row's opacity; a file is read in pieces at
+  the level the zoom needs. An underlay is added by an agent's `underlay` command for now. With
+  no survey the map draws for the underlays that are shown, and **Fit** fits them; with a
+  survey it fits the survey. A row greyed out is a file that is not found.
 - **Colours:** the plot's background (the plot window's colour scheme: paper by default);
   sources and receivers in the theme's `source` and `receiver` roles (its red, and its
   blue, or its green where the blue is the accent that marks the selection, as in the
