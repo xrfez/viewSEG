@@ -31,6 +31,15 @@ time 12 ms. Field records 1..6 are those points in order.
 `land.x` relates every shot to all 96 receivers. Channels 1..48 are line
 1001 stations 101..148; channels 49..96 are line 1002 stations 101..148.
 
+`land.p1` is SEG P1/90 with the six sources of `land.s`, one record each, in
+the same order. Its H1500 record states WGS 84 and its records carry latitude
+and longitude only (degrees, minutes, seconds to 0.01 second; the grid
+columns are blank). The angles are the source positions transformed from
+EPSG:2278 to EPSG:4326 through the program's coordinate module, so importing
+the file into a project at EPSG:2278 puts the sources back within a foot
+(0.01 second is about 0.3 m). The foot grid here is State Plane-sized, not
+the real zone's origin, so the angles name a place far from Texas.
+
 `shots.sgy` is SEG-Y Rev 2.1, IEEE float, 2 ms, 750 samples (1.5 s): 6
 records of 96 traces. Headers carry the field record, channel, source and
 receiver line and point, coordinates and elevations in ftUS, and the

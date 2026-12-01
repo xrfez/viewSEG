@@ -13,7 +13,8 @@
 
 import std/[math, options, os, strutils, times]
 import parseSEG, processSEG
-import ../src/viewSEG/core/[cutgather, cutgatherjobs, jobs, references, shotlog]
+import ../src/viewSEG/core/[coords, crsdef, cutgather, cutgatherjobs, jobs, references,
+  shotlog]
 
 const
   DtLand = 2.0
@@ -183,6 +184,34 @@ proc writeLandSps(dir: string) =
   saveSps(s, dir / "land.s")
   saveSps(r, dir / "land.r")
   saveSps(x, dir / "land.x")
+
+proc writeLandP1(dir: string) =
+  ## The land sources as a P1/90 file of latitude and longitude on WGS 84 (to 0.01
+  ## second), made from the SPS positions through the program's coordinate module.
+  var p = newPlacer(CrsDef(code: "EPSG:2278"), CrsDef(code: "EPSG:4326"))
+  var f = P1File(name: "land.p1")
+  var lf = PLogicalFile(format: pfP1)
+  lf.header = @["H0100 P1/90 synthetic land sample",
+    "H1500 Geodetic datum as plotted".alignLeft(32) & "WGS 84"]
+  for shot in 0 ..< ShotCount:
+    let src = landSource(shot)
+    var x = [src.easting]
+    var y = [src.northing]
+    p.place(x, y, proc (i: int): string = "source " & $shot)
+    var r = initP1Record()
+    r.lineName = $int(src.line)
+    r.pointName = $int(src.point)
+    r.point = src.point
+    r.longitude = x[0]
+    r.latitude = y[0]
+    lf.records.add r
+  doAssert p.finish().failed == 0, "land.p1: a source was not placed"
+  f.files.add lf
+  fail(writeP1(f, dir / "land.p1"), "land.p1")
+  let back = readP1(dir / "land.p1")
+  doAssert back.files.len == 1 and back.files[0].format == pfP1 and
+    back.files[0].records.len == ShotCount, "land.p1 read back"
+  doAssert back.files[0].records[0].easting.isNaN, "land.p1 has grid coordinates"
 
 proc crsFeet(): string =
   "((OGP:P1/11 CRS))\n" &
@@ -1110,6 +1139,7 @@ proc main() =
   let obnT = unixUtc(2026, mMar, 2, 0)
   let land = root / "samples" / "land"
   writeLandSps(land)
+  writeLandP1(land)
   let offsets = writeLand(land, scratch, landT)
   fixSegy(land / "shots.sgy", scratch / "shots.journal", offsets)
   checkLand(land)
