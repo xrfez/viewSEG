@@ -22,7 +22,8 @@
 ## A count that plans every shot before it looks for a cancel finishes done
 ## when one is asked for after the first batch ("the count finished before a
 ## later batch checked for a cancel"). With a wide-gap file read as continuous,
-## the job wrote it ("tcutgatherjob ok" and the file existed).
+## the job wrote it ("tcutgatherjob ok" and the file existed). With `overSpace`
+## returning "", a drive of one free byte still finished the slice (`done`).
 
 import std/[assertions, atomics, math, monotimes, os, sequtils, strutils, times]
 import parseSEG
@@ -30,7 +31,7 @@ import parseSEG/model/traceindex
 import processSEG
 import processSEG/continuous/slice
 import processSEG/core/[rows, workspace]
-import viewSEG/core/[cutgather, cutgatherjobs, filesystem, jobs, recordtime, shotlog]
+import viewSEG/core/[cutgather, cutgatherjobs, filesystem, jobs, recordtime, shotlog, writeest]
 import utils/waiting
 
 const
@@ -186,6 +187,22 @@ proc main*() =
   let view = logOf(Files, Offsets)
   let shots = shotsInTime(view.rows)
   doAssert shots.shots.len == 7 and shots.increasing
+
+  block over_space_writes_nothing:
+    ## Seen to fail: the free-space check ran after the part file was created,
+    ## so a full drive still left `cut-full.sgd.part-<random>`.
+    setDriveFree(proc (folder: string): int64 {.nimcall, gcsafe, raises: [].} = 1)
+    defer: setDriveFree(nil)
+    let dest = outDir / "cut-full.sgd"
+    let got = runCut(jobs, srcSame, same.path, dest, shots, opts)
+    doAssert got.st == jsFailed, $got.st & " / " & got.res.reason
+    doAssert got.res.reason.startsWith("Not done: it needs "), got.res.reason
+    doAssert "about" notin got.res.reason, got.res.reason
+    doAssert got.res.reason.endsWith(" and the folder " & outDir & " has " &
+      sizeWords(1) & " free."), got.res.reason
+    doAssert not fileExists(dest), "a full drive left the destination"
+    doAssert partFiles(outDir).len == 0, "a full drive left a part file: " &
+      partFiles(outDir).join(", ")
 
   block one_segment_of_four_components_is_sliced_right:
     # a Z, an X, a Y and a hydrophone of one station, one start: one continuous segment

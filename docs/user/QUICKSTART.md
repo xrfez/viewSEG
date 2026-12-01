@@ -678,7 +678,11 @@ rules; the summary counts the traces they change."); each file's notes count the
 killed, reversed, filtered or left out of the plot's filters by a project rule.
 Display-only gain is not written.
 A SEG-D file is sorted within each record. A file already open is written as it stands,
-including edits not yet saved. A full drive fails as the writer fails. There is no check of free space before the write.
+including edits not yet saved. A signature file written as SEG-D, with no option that
+changes traces, is not started when those bytes need more than the folder has free: Messages
+names that folder and says how much it needs and how much is free, and no part file is
+created. An output that rewrites traces has no size computed before it starts, so it is not
+refused for free space.
 A signature file that is not open is decoded and
 written the same way; one that cannot be decoded is a failed row, and the rest
 are still written. Two signature files whose names differ only by `.dat` and

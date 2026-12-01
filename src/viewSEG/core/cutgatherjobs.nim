@@ -56,7 +56,7 @@ import processSEG/continuous/slice
 import processSEG/core/[rows, workspace]
 import cutcarry, cutcorrelate, cutfile, cutfills, cutgather, cutheaders, cutpipe,
     correlatejobs, filesystem, jobs, outputbinary, outputjobs, outputtext, recordingkind,
-    references, segmentclock, shotlog, threads, vendormaps
+    references, segmentclock, shotlog, threads, vendormaps, writeest
 
 const
   NamedMax* = 5   ## how many overlaps and timing issues the result names
@@ -806,6 +806,19 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
         fs.refuseDbFile(dest)
       except IOError as e:
         abort(sink, dest, part, false, e.msg, false)
+      # The figure already computed above (`estimateBytes`, or the carried
+      # headers' own bytes). A carried slice is within 5% either way; the
+      # keys path is the bytes that will be written. The kind is on the
+      # figure, so this check cannot add a margin to an exact one.
+      let est =
+        if candidate:
+          WriteEstimate(bytes: expected, folder: writeFolder(dest), files: 1,
+            figure: fgAbout, eitherWay: CarryEitherWay)
+        else:
+          WriteEstimate(bytes: expected, folder: writeFolder(dest), files: 1,
+            figure: fgExact)
+      let spaceWhy = overSpace(est.folder, est)
+      if spaceWhy.len > 0: abort(sink, dest, part, false, spaceWhy, false)
       part = claimPart(dest)
       if part.len == 0:
         abort(sink, dest, part, false, "The destination's folder has no free name.", false)
