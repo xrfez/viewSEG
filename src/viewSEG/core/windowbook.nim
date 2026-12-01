@@ -1,7 +1,7 @@
 ## The window book: job settings of the windows, kept in `layout.nif`
 ## beside the arrangement (docs/project.md). One object, one mutator.
-## The Files window's sort order, filter text and two drop-downs, and the Records and Trace
-## rules windows' sort orders, are the settings so far.
+## The Files window's sort order, filter text and two drop-downs, the Records and Trace
+## rules windows' sort orders, and the Output window's write choices, are the settings so far.
 
 import std/options
 import nif
@@ -18,6 +18,7 @@ type
     widFiles = "files"
     widRecords = "records"
     widRules = "rules"
+    widOutput = "output"
 
   FilesColumn* = enum
     ## A Files window column, as `layout.nif` names it. Not a `FileColumn`
@@ -78,6 +79,29 @@ type
     column*: RulesColumn = rucStation
     descending*: bool
 
+  OutputKind* = enum
+    ## The format the Output window writes, as `layout.nif` names it.
+    okSegy = "segy"
+    okSegd = "segd"
+
+  OutputWindow* = object
+    ## The Output window's write choices: the format, the name filter of its file list, and
+    ## the ticks. The source, the destination, the files ticked, the revisions (the user's
+    ## settings keep those) and the processing tick (off in every session, on purpose) are
+    ## not here. A field is the way a choice departs from what a window that was never
+    ## touched shows, so that a default-initialised book is that window; read the ticks
+    ## through `reversals`, `dropKilled`, `ownFilters`, `shifts`, `sortOn` and `mirror`.
+    format*: OutputKind
+    filter*: string ## the file list's name filter, at most `FilterBytes` bytes; empty: none
+    noReversals*: bool ## the reversals are not applied
+    keepKilled*: bool ## the killed traces are written
+    noOwnFilters*: bool ## the traces' own filters are not applied
+    noShifts*: bool ## the shifts are not applied
+    correlate*: bool ## write the correlated records
+    noSort*: bool ## the plot's sort order is not used
+    keepOwn*: bool ## keep the file's own positions
+    noMirror*: bool ## the source's folders are not mirrored in the destination
+
   FilesWindow* = object
     ## The Files window's settings.
     order*: Option[FilesOrder] ## `none`: nothing was chosen, the table's own default stands
@@ -99,18 +123,28 @@ type
     files*: FilesWindow
     records*: RecordsWindow
     rules*: RulesWindow
+    output*: OutputWindow
+
+  OutputPatch* = object
+    ## The Output window's settings a `ckWindows` command sets; `none`: not given.
+    format*: Option[OutputKind]
+    filter*: Option[string] ## the name filter (cut at `FilterBytes`)
+    reversals*, dropKilled*, ownFilters*, shifts*, correlate*, sortOn*, keepOwn*,
+      mirror*: Option[bool]
 
   WindowPatch* = object
     ## The settings a `ckWindows` command sets. A field that is `none` is not
     ## given: the book keeps its own. The Files window's sort order, filter,
     ## controller and vibrator, and the Records window's sort order
-    ## (`recordsOrder`) and the Trace rules window's (`rulesOrder`).
+    ## (`recordsOrder`) and the Trace rules window's (`rulesOrder`), and the Output window's
+    ## write choices (`output`).
     order*: Option[FilesOrder]
     filter*: Option[string] ## the Files window's filter text (cut at `FilterBytes`)
     controller*: Option[int64] ## the Files window's controller serial; given below 0: all
     vibrator*: Option[int] ## the Files window's vibrator ID; given below 0: all
     recordsOrder*: Option[RecordsOrder] ## the Records window's sort order
     rulesOrder*: Option[RulesOrder] ## the Trace rules window's sort order
+    output*: OutputPatch ## the Output window's write choices
 
 func cutFilter*(text: string): string =
   ## `text` cut to `FilterBytes` bytes, not through a UTF-8 character.
@@ -118,6 +152,43 @@ func cutFilter*(text: string): string =
   var n = FilterBytes
   while n > 0 and (ord(text[n]) and 0xC0) == 0x80: dec n
   text[0 ..< n]
+
+func reversals*(o: OutputWindow): bool {.inline.} = not o.noReversals
+  ## Whether the reversals are applied (on in an untouched window).
+func dropKilled*(o: OutputWindow): bool {.inline.} = not o.keepKilled
+  ## Whether the killed traces are left out (on in an untouched window).
+func ownFilters*(o: OutputWindow): bool {.inline.} = not o.noOwnFilters
+  ## Whether the traces' own filters are applied (on in an untouched window).
+func shifts*(o: OutputWindow): bool {.inline.} = not o.noShifts
+  ## Whether the shifts are applied (on in an untouched window).
+func sortOn*(o: OutputWindow): bool {.inline.} = not o.noSort
+  ## Whether the plot's sort order is used (on in an untouched window).
+func mirror*(o: OutputWindow): bool {.inline.} = not o.noMirror
+  ## Whether the source's folders are mirrored in the destination (on in an untouched window).
+
+func given(book: OutputWindow; asked: OutputPatch): OutputPatch =
+  if asked.format.isSome: result.format = some(book.format)
+  if asked.filter.isSome: result.filter = some(book.filter)
+  if asked.reversals.isSome: result.reversals = some(book.reversals)
+  if asked.dropKilled.isSome: result.dropKilled = some(book.dropKilled)
+  if asked.ownFilters.isSome: result.ownFilters = some(book.ownFilters)
+  if asked.shifts.isSome: result.shifts = some(book.shifts)
+  if asked.correlate.isSome: result.correlate = some(book.correlate)
+  if asked.sortOn.isSome: result.sortOn = some(book.sortOn)
+  if asked.keepOwn.isSome: result.keepOwn = some(book.keepOwn)
+  if asked.mirror.isSome: result.mirror = some(book.mirror)
+
+proc apply(book: var OutputWindow; patch: OutputPatch) =
+  if patch.format.isSome: book.format = patch.format.get
+  if patch.filter.isSome: book.filter = cutFilter(patch.filter.get)
+  if patch.reversals.isSome: book.noReversals = not patch.reversals.get
+  if patch.dropKilled.isSome: book.keepKilled = not patch.dropKilled.get
+  if patch.ownFilters.isSome: book.noOwnFilters = not patch.ownFilters.get
+  if patch.shifts.isSome: book.noShifts = not patch.shifts.get
+  if patch.correlate.isSome: book.correlate = patch.correlate.get
+  if patch.sortOn.isSome: book.noSort = not patch.sortOn.get
+  if patch.keepOwn.isSome: book.keepOwn = patch.keepOwn.get
+  if patch.mirror.isSome: book.noMirror = not patch.mirror.get
 
 func given*(book: WindowBook; id: WindowId; asked: WindowPatch): WindowPatch =
   ## The patch holding `book`'s own value of every setting `asked` gives, and
@@ -135,6 +206,8 @@ func given*(book: WindowBook; id: WindowId; asked: WindowPatch): WindowPatch =
   of widRules:
     if asked.rulesOrder.isSome:
       result.rulesOrder = some(book.rules.order.get(RulesOrder()))
+  of widOutput:
+    result.output = book.output.given(asked.output)
 
 proc apply*(book: var WindowBook; id: WindowId; patch: WindowPatch) =
   ## The one way a window book changes: the settings `patch` gives, of `id`,
@@ -151,6 +224,41 @@ proc apply*(book: var WindowBook; id: WindowId; patch: WindowPatch) =
     if patch.recordsOrder.isSome: book.records.order = patch.recordsOrder
   of widRules:
     if patch.rulesOrder.isSome: book.rules.order = patch.rulesOrder
+  of widOutput:
+    book.output.apply(patch.output)
+
+type OutputTick = enum
+  ## The Output window's ticks, as `(output ...)` names them.
+  otReversals = "reversals"
+  otKilled = "killed"
+  otFilters = "filters"
+  otShifts = "shifts"
+  otCorrelate = "correlate"
+  otSort = "sort"
+  otKeepOwn = "keepOwn"
+  otMirror = "mirror"
+
+func tick(o: OutputWindow; t: OutputTick): bool =
+  case t
+  of otReversals: o.reversals
+  of otKilled: o.dropKilled
+  of otFilters: o.ownFilters
+  of otShifts: o.shifts
+  of otCorrelate: o.correlate
+  of otSort: o.sortOn
+  of otKeepOwn: o.keepOwn
+  of otMirror: o.mirror
+
+func setTick(o: var OutputWindow; t: OutputTick; on: bool) =
+  case t
+  of otReversals: o.noReversals = not on
+  of otKilled: o.keepKilled = not on
+  of otFilters: o.noOwnFilters = not on
+  of otShifts: o.noShifts = not on
+  of otCorrelate: o.correlate = on
+  of otSort: o.noSort = not on
+  of otKeepOwn: o.keepOwn = on
+  of otMirror: o.noMirror = not on
 
 proc writeWindows*(w: var NifWriter; book: WindowBook) =
   ## `(windows (files (order column) (filter "text") (controller 4321)
@@ -158,6 +266,9 @@ proc writeWindows*(w: var NifWriter; book: WindowBook) =
   ## `(order column down)` when descending. An order is written only when one was chosen
   ## (Name upwards too); the filter only when it is not empty; a drop-down only when it
   ## names one (not "all"); `(records)` and `(rules)` only when their order was chosen.
+  ## `(output (format segd) (filter "text") (reversals off) (killed off) (filters off)
+  ## (shifts off) (correlate on) (sort off) (keepOwn on) (mirror off))` holds only what
+  ## differs from the untouched window, and is left out when nothing does.
   w.open("windows")
   w.open("files")
   if book.files.order.isSome:
@@ -194,6 +305,23 @@ proc writeWindows*(w: var NifWriter; book: WindowBook) =
     w.ident($order.column)
     if order.descending: w.ident("down")
     w.close()
+    w.close()
+  if book.output != OutputWindow():
+    let o = book.output
+    w.open("output")
+    if o.format != OutputWindow().format:
+      w.open("format")
+      w.ident($o.format)
+      w.close()
+    if o.filter.len > 0:
+      w.open("filter")
+      w.add cutFilter(o.filter)
+      w.close()
+    for t in OutputTick:
+      if o.tick(t) != OutputWindow().tick(t):
+        w.open($t)
+        w.ident(if o.tick(t): "on" else: "off")
+        w.close()
     w.close()
   w.close()
 
@@ -329,6 +457,47 @@ proc readRules(n: NifNode; name: string; problems: var seq[string]): RulesWindow
       say(problems, name & " line " & $c.line & ": " & describe(c) &
         " in (rules) is not known; skipped.")
 
+proc readOutput(n: NifNode; name: string; problems: var seq[string]): OutputWindow =
+  var formatSet = false
+  var filterSet = false
+  var ticksSet: set[OutputTick]
+  for c in n.kids:
+    if c.isTree("format"):
+      if formatSet:
+        say(problems, name & " line " & $c.line &
+          ": (format) is already set; the later one is skipped.")
+      else:
+        formatSet = true
+        let word = if c.kids.len == 1 and c.kids[0].kind == nkIdent: c.kids[0].text else: ""
+        let kind = columnNamed[OutputKind](word)
+        if kind.isSome: result.format = kind.get
+        else:
+          say(problems, name & " line " & $c.line &
+            ": (format) is not segy or segd; SEG-Y stands.")
+    elif c.isTree("filter"):
+      if filterSet:
+        say(problems, name & " line " & $c.line &
+          ": (filter) is already set; the later one is skipped.")
+      else:
+        result.filter = readFilter(c, name, problems)
+        filterSet = true
+    else:
+      let found = if c.kind == nkTree: columnNamed[OutputTick](c.tag) else: none(OutputTick)
+      if found.isNone:
+        say(problems, name & " line " & $c.line & ": " & describe(c) &
+          " in (output) is not known; skipped.")
+      elif found.get in ticksSet:
+        say(problems, name & " line " & $c.line & ": (" & c.tag &
+          ") is already set; the later one is skipped.")
+      else:
+        ticksSet.incl found.get
+        let word = if c.kids.len == 1 and c.kids[0].kind == nkIdent: c.kids[0].text else: ""
+        if word == "on" or word == "off":
+          result.setTick(found.get, word == "on")
+        else:
+          say(problems, name & " line " & $c.line & ": (" & c.tag &
+            ") is not on or off; the default stands.")
+
 proc readWindows*(n: NifNode; name: string; problems: var seq[string]): WindowBook =
   ## The window book in `(windows ...)`. A node over `WindowsBytes` is
   ## skipped, said once, and the default stands. A child this version does
@@ -340,6 +509,7 @@ proc readWindows*(n: NifNode; name: string; problems: var seq[string]): WindowBo
   var filesSet = false
   var recordsSet = false
   var rulesSet = false
+  var outputSet = false
   for c in n.kids:
     if c.isTree("files"):
       if filesSet:
@@ -362,6 +532,13 @@ proc readWindows*(n: NifNode; name: string; problems: var seq[string]): WindowBo
       else:
         result.rules = readRules(c, name, problems)
         rulesSet = true
+    elif c.isTree("output"):
+      if outputSet:
+        say(problems, name & " line " & $c.line &
+          ": (output) is already set; the later one is skipped.")
+      else:
+        result.output = readOutput(c, name, problems)
+        outputSet = true
     else:
       say(problems, name & " line " & $c.line & ": " & describe(c) &
         " in (windows) is not known; skipped.")

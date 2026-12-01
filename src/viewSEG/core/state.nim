@@ -438,7 +438,8 @@ type
       ## written into the project
     ckWindows = "window settings"
       ## the windows' job settings (the Files window's sort order, filter text, controller
-      ## and vibrator, and the Records and Trace rules windows' sort orders), kept in the layout
+      ## and vibrator, the Records and Trace rules windows' sort orders, and the Output
+      ## window's write choices, which only an open project keeps), kept in the layout
     ckAgentLevel = "agent level"
       ## set how far agent control may go: look, change, keep or write. Only a window
       ## gives it; an agent cannot raise or lower the level
@@ -16829,7 +16830,9 @@ proc applyCommand(state: var AppState; cmd: Command) =
     var trial = state.windows
     trial.apply(cmd.window, cmd.windowPatch)
     if trial != state.windows:
-      let storing = stores(cmd.origin, knKeep, state.agentLevel)
+      # the Output window's choices are the project's: with none open they last the session
+      let storing = stores(cmd.origin, knKeep, state.agentLevel) and
+        (cmd.window != widOutput or state.project.dir.len > 0)
       state.windows.apply(cmd.window, cmd.windowPatch)
       inc state.windowsRev
       if storing:

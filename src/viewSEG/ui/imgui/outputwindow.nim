@@ -16,7 +16,7 @@ import sdl3_nim
 import imguin/cimgui
 import ../../core/[edits, filejobs, filekinds, filesystem, geometry, jobs, outputbatch,
   namepreviewjobs, outputbinary, outputjobs, outputtext, panels, processing, references,
-  settings, state, vendormaps]
+  settings, state, vendormaps, windowbook]
 import ../../view/[filetable, outputbinaryedit, outputlog, outputtextedit, outputtextimport,
   outputwords, theme]
 import chosensweep, fittext, focus, fonts, icons, marks, overflow, style
@@ -66,19 +66,12 @@ type
 
   OutputUi* = object
     source, dest: string
-    format: OutputFormat = ofSegy
+    book: OutputWindow                         ## the window book's write choices, taken each frame (`consider`)
     segyRevision, segdRevision: OutputRevision ## each format's remembered choice
     revisionKnown: bool                        ## the two were taken from the settings
-    reversals: bool = true
-    dropKilled: bool = true
-    ownFilters: bool = true
     processingOn: bool ## off at the start of a session: the plot's filters are never written unasked
-    shifts: bool = true
-    correlate: bool
-    sortOn: bool = true
-    keepOwn: bool = false
-    mirror: bool = true
     filterBuf: array[128, char]
+    filterBook: string                         ## the book's filter text as last put into `filterBuf`
     ticks: Table[string, bool]
     listed: seq[ListedFile]
     tree: Node
@@ -562,7 +555,29 @@ proc poll(ui: var OutputUi; st: AppState) =
       elif ui.haveResult: ui.status = ""
       ui.runJob = NoJob
 
+func format(ui: OutputUi): OutputFormat =
+  if ui.book.format == okSegy: ofSegy else: ofSegd
+
+proc post(outp: var OutputOutput; patch: OutputPatch) =
+  ## A write choice of the user's goes to the window book; until it lands the window
+  ## shows the book's value.
+  outp.commands.add Command(kind: ckWindows, window: widOutput,
+    windowPatch: WindowPatch(output: patch))
+
+proc takeBook(ui: var OutputUi; st: AppState) =
+  ## Takes the window book's write choices for this frame. The filter's text goes into the
+  ## input's buffer when the book's changed (a project opened or closed, an agent's command)
+  ## and the buffer does not hold it already, as after the user's own edit.
+  ui.book = st.windows.output
+  if ui.book.filter != ui.filterBook:
+    ui.filterBook = ui.book.filter
+    if ui.filterOf != ui.book.filter:
+      zeroMem(addr ui.filterBuf[0], ui.filterBuf.len)
+      if ui.book.filter.len > 0:
+        copyMem(addr ui.filterBuf[0], addr ui.book.filter[0], ui.book.filter.len)
+
 proc consider(ui: var OutputUi; st: AppState) =
+  ui.takeBook(st)
   ui.poll(st)
   if ui.source.len == 0 and st.fileList.folder.len > 0:
     ui.source = $(st.fileList.folder)
@@ -652,9 +667,10 @@ proc submitRun(ui: var OutputUi; st: AppState) =
       items.add BatchItem(source: f.source, relative: nativeRel(f.relative))
   if items.len == 0: return
   var opts = OutputOptions(format: ui.format, revision: ui.revisionFor(
-      revisionChoices(ui.format, ui.sourceKinds)), applyReversals: ui.reversals,
-    applyShifts: ui.shifts, dropKilled: ui.dropKilled, applyOwnFilters: ui.ownFilters,
-    applyProcessing: ui.processingOn, writeSessionPositions: not ui.keepOwn,
+      revisionChoices(ui.format, ui.sourceKinds)), applyReversals: ui.book.reversals,
+    applyShifts: ui.book.shifts, dropKilled: ui.book.dropKilled,
+        applyOwnFilters: ui.book.ownFilters,
+    applyProcessing: ui.processingOn, writeSessionPositions: not ui.book.keepOwn,
     rules: st.traceRules)
   if st.inProject and ui.format == ofSegy:
     opts.headerText = chosenText(st.outputTextsInEffect, st.outputTextInEffect)
@@ -662,21 +678,21 @@ proc submitRun(ui: var OutputUi; st: AppState) =
   let pk = st.findPanel(MainPanel)
   if pk >= 0 and st.panels[pk].layers.len > 0:
     if ui.processingOn: opts.processing = st.panels[pk].layers[0].processing
-    if ui.sortOn: opts.sortKeys = st.panels[pk].layers[0].order
+    if ui.book.sortOn: opts.sortKeys = st.panels[pk].layers[0].order
   var ask = BatchAsk(root: ui.source, items: items, destRoot: ui.dest, options: opts,
-    mirrorFolders: ui.mirror, pattern: chosenPattern(st), project: projectJoin(st))
+    mirrorFolders: ui.book.mirror, pattern: chosenPattern(st), project: projectJoin(st))
   let sweep = chosenSweep(st)
-  if ui.correlate and sweep.why.len == 0:
+  if ui.book.correlate and sweep.why.len == 0:
     ask.correlate = BatchCorrelate(on: true, name: sweep.name, path: sweep.path,
       pilot: sweep.pilot, projectMarks: projectAuxMarks(st))
   ui.record = RunRecord(startedAt: nowText(now()), source: ui.source, dest: ui.dest,
-    format: ui.format, revision: opts.revision, reversals: ui.reversals,
-    dropKilled: ui.dropKilled, ownFilters: ui.ownFilters, processing: ui.processingOn,
-    shifts: ui.shifts, sortOn: ui.sortOn, keepOwnPositions: ui.keepOwn,
-    correlated: ask.correlate.on, mirror: ui.mirror, reference: ask.correlate.name,
+    format: ui.format, revision: opts.revision, reversals: ui.book.reversals,
+    dropKilled: ui.book.dropKilled, ownFilters: ui.book.ownFilters, processing: ui.processingOn,
+    shifts: ui.book.shifts, sortOn: ui.book.sortOn, keepOwnPositions: ui.book.keepOwn,
+    correlated: ask.correlate.on, mirror: ui.book.mirror, reference: ask.correlate.name,
     pattern: chosenLabel(st))
   if ui.processingOn: ui.record.processingSentence = processingSentence(opts.processing)
-  if ui.sortOn: ui.record.sort = sortWords(opts.sortKeys)
+  if ui.book.sortOn: ui.record.sort = sortWords(opts.sortKeys)
   if opts.headerText.isSome: ui.record.textName = opts.headerText.get.name
   if opts.headerBinary.isSome: ui.record.binaryName = opts.headerBinary.get.name
   ui.sink = BatchSink()
@@ -927,8 +943,11 @@ proc drawLeft(ui: var OutputUi; st: AppState; marks: var Marks; outp: var Output
   marks.mark("output.shown")
   tip(BinShownTip)
   igSetNextItemWidth(-1)
-  discard igInputTextWithHint("##filter", (IconFilter & "  " & FilterHint).cstring,
-    cast[cstring](addr ui.filterBuf[0]), csize_t(ui.filterBuf.len), 0, nil, nil)
+  if igInputTextWithHint("##filter", (IconFilter & "  " & FilterHint).cstring,
+      cast[cstring](addr ui.filterBuf[0]), csize_t(ui.filterBuf.len), 0, nil, nil):
+    # the user's edit, and only that, goes to the book; the tree follows the buffer
+    let typed = ui.filterOf
+    if typed != ui.book.filter: post(outp, OutputPatch(filter: some(typed)))
   marks.mark("output.filter")
   tip(FilterTip)
   let lineH = igGetTextLineHeightWithSpacing()
@@ -946,12 +965,14 @@ proc drawLeft(ui: var OutputUi; st: AppState; marks: var Marks; outp: var Output
   igTextUnformatted(tally.cstring, nil)
   marks.mark("output.tally " & tally)
 
-proc optBox(label: cstring; on: var bool; help: string) =
+proc optBox(label: cstring; on: var bool; help: string): bool =
+  ## Draws the tick; true when the user changed it.
   discard igTableNextColumn()
-  discard igCheckbox(label, addr on)
+  result = igCheckbox(label, addr on)
   if help.len > 0: tip(help)
 
-proc drawOptions(ui: var OutputUi; st: AppState; t: Theme; marks: var Marks) =
+proc drawOptions(ui: var OutputUi; st: AppState; t: Theme; marks: var Marks;
+    outp: var OutputOutput) =
   var keys = ""
   let pk = st.findPanel(MainPanel)
   if pk >= 0 and st.panels[pk].layers.len > 0:
@@ -960,24 +981,28 @@ proc drawOptions(ui: var OutputUi; st: AppState; t: Theme; marks: var Marks) =
   if not igBeginTable("##apply", 2, flags, ImVec2_c(x: 0, y: 0), 0): return
   igTableSetupColumn("##l", ImGui_TableColumnFlags_WidthStretch.cint, 1, ImGuiID(0))
   igTableSetupColumn("##r", ImGui_TableColumnFlags_WidthStretch.cint, 1, ImGuiID(1))
+  template tickBox(label: string; field, help: untyped) =
+    var on = ui.book.field
+    if optBox(label.cstring, on, help): post(outp, OutputPatch(field: some(on)))
   igTableNextRow(0, 0)
-  optBox(OptReversals.cstring, ui.reversals, "")
-  optBox(OptKilled.cstring, ui.dropKilled, "")
+  tickBox(OptReversals, reversals, "")
+  tickBox(OptKilled, dropKilled, "")
   igTableNextRow(0, 0)
-  optBox(OptFilters.cstring, ui.ownFilters, "")
-  optBox(OptProcessing.cstring, ui.processingOn, ProcessingTip)
+  tickBox(OptFilters, ownFilters, "")
+  discard optBox(OptProcessing.cstring, ui.processingOn, ProcessingTip)
   marks.markRect("output.processing.tick", igGetItemRectMin(), igGetItemRectMax())
   marks.mark("output.processing " & (if ui.processingOn: "on" else: "off"))
   igTableNextRow(0, 0)
-  optBox(OptShifts.cstring, ui.shifts, "")
-  optBox(OptSort.cstring, ui.sortOn, sortTip(keys))
+  tickBox(OptShifts, shifts, "")
+  tickBox(OptSort, sortOn, sortTip(keys))
   igTableNextRow(0, 0)
-  optBox(KeepOwnPositions.cstring, ui.keepOwn, KeepOwnTip)
+  tickBox(KeepOwnPositions, keepOwn, KeepOwnTip)
   let sweep = chosenSweep(st)
   discard igTableNextColumn()
   igBeginDisabled(sweep.why.len > 0)
-  var corr = ui.correlate and sweep.why.len == 0
-  if igCheckbox(OptCorrelated.cstring, addr corr): ui.correlate = corr
+  var corr = ui.book.correlate and sweep.why.len == 0
+  if igCheckbox(OptCorrelated.cstring, addr corr):
+    post(outp, OutputPatch(correlate: some(corr)))
   igEndDisabled()
   tip(if sweep.why.len > 0: sweep.why
       elif sweep.pilot.isSome: CorrelatedPilotTip
@@ -996,8 +1021,8 @@ proc drawOptions(ui: var OutputUi; st: AppState; t: Theme; marks: var Marks) =
     igPopTextWrapPos()
     igPopStyleColor(1)
     marks.mark("output.processing.says " & said)
-  let ruled = rulesSentence(st.traceRules, ui.dropKilled, ui.reversals,
-    ui.ownFilters, exclusionsWritten(ui.processingOn, plot))
+  let ruled = rulesSentence(st.traceRules, ui.book.dropKilled, ui.book.reversals,
+    ui.book.ownFilters, exclusionsWritten(ui.processingOn, plot))
   if ruled.len > 0:
     igPushTextWrapPos(0)
     igTextUnformatted(ruled.cstring, nil)
@@ -1274,7 +1299,7 @@ proc vendorPreview(ui: var OutputUi; st: AppState): bool =
   var key = ""
   if fields.len > 0 and i >= 0 and st.sessions[i].filePtr != nil:
     let path = $(st.sessions[i].path)
-    key = vendorPreviewKey(path, int(st.sessions[i].id), ui.dropKilled,
+    key = vendorPreviewKey(path, int(st.sessions[i].id), ui.book.dropKilled,
       st.editsAt(path).revision + (st.rulesRevision shl 32), fields, vendorStamp())
   case ui.vendor.vendorPreviewStep(st.jobs, key)
   of vsUse: return true
@@ -1283,7 +1308,7 @@ proc vendorPreview(ui: var OutputUi; st: AppState): bool =
     let path = $(st.sessions[i].path)
     ui.vendor.started st.jobs.submit(vendorPreviewSpec(extractFilename(path), path),
       vendorPreviewWork(st.sessions[i].filePtr, st.sessions[i].signature, st.editsAt(path),
-      ui.dropKilled, fields, currentVendors(), key, ui.vendor.sink,
+      ui.book.dropKilled, fields, currentVendors(), key, ui.vendor.sink,
       st.traceRules))
     return false
 
@@ -2003,19 +2028,23 @@ proc drawRight(ui: var OutputUi; st: AppState; t: Theme; phase: string; marks: v
   let right = lineRight()
   igTextUnformatted(FormatLabel.cstring, nil)
   sameLineIfFits(right, buttonWidth($ofSegy))
-  if igRadioButton_Bool(($ofSegy).cstring, ui.format == ofSegy): ui.format = ofSegy
+  if igRadioButton_Bool(($ofSegy).cstring, ui.format == ofSegy):
+    post(outp, OutputPatch(format: some(okSegy)))
   marks.mark("output.format " & $ofSegy)
   if ui.format == ofSegy: marks.mark("output.format " & $ofSegy & ".on")
   sameLineIfFits(right, buttonWidth($ofSegd))
-  if igRadioButton_Bool(($ofSegd).cstring, ui.format == ofSegd): ui.format = ofSegd
+  if igRadioButton_Bool(($ofSegd).cstring, ui.format == ofSegd):
+    post(outp, OutputPatch(format: some(okSegd)))
   marks.mark("output.format " & $ofSegd)
   if ui.format == ofSegd: marks.mark("output.format " & $ofSegd & ".on")
   ui.drawRevision(st, marks, outp)
   if ui.format == ofSegy:
     ui.drawTextRow(st, marks, outp)
     ui.drawBinaryRow(st, marks, outp)
-  ui.drawOptions(st, t, marks)
-  discard igCheckbox(KeepFolders.cstring, addr ui.mirror)
+  ui.drawOptions(st, t, marks, outp)
+  var mirror = ui.book.mirror
+  if igCheckbox(KeepFolders.cstring, addr mirror):
+    post(outp, OutputPatch(mirror: some(mirror)))
   marks.mark("output.mirror")
   tip(MirrorTip)
   ui.drawRun(st, phase, marks, outp)
