@@ -697,7 +697,7 @@ proc main*() =
         # The look-up is in flight. The file is loaded before its answer is taken.
         st.project.doc.survey = @[SurveyCopy(kind: jkP1, copy: "survey/files/late.p1",
           original: ProjectPath(absolute: file))]
-        doAssert st.settle(st.said("cannot be changed while that survey file is loaded")),
+        doAssert st.settle(st.said("clear the survey (Project > Clear survey)")),
           "the late answer was not refused"
         doAssert st.settle(st.idle)
         var picked = CrsDef()
@@ -705,8 +705,40 @@ proc main*() =
         doAssert st.project.doc.survey[0].crs.isNone, "the late answer was kept on the copy"
         var told = 0
         for e in st.log:
-          if "cannot be changed while that survey file is loaded" in e.text: inc told
+          if "cannot be changed while the survey is loaded" in e.text: inc told
         doAssert told == 1, "the sentence was logged " & $told & " times"
+        discard st.shutdown()
+
+      block file_answer_late_agent:
+        # A late answer uses the asker's origin and the level now, so an agent below
+        # keep is not told to clear a survey the project keeps.
+        let job = fx.dir / "FileLateAgent"
+        var st = start(config)
+        st.newProject(job)
+        let file = fx.dir / "lateagent.p1"
+        st.agentLevel = alChange
+        st.apply Command(kind: ckChooseCrs, origin: coAgent, crsChoice: CrsChoice(path: file,
+          code: "EPSG:4326", byHand: true))
+        st.project.doc.survey = @[SurveyCopy(kind: jkP1, copy: "survey/files/lateagent.p1",
+          original: ProjectPath(absolute: file))]
+        doAssert st.settle(st.said("\"clear survey\" needs keep; this run is at change.")),
+          "an agent below keep was not told it needs keep"
+        doAssert not st.said("clear the survey"), "an agent below keep was told to clear"
+        var picked = CrsDef()
+        doAssert not st.crsChoices.chosenFor(file, picked), "the late answer was stored"
+        discard st.shutdown()
+
+        st = start(config)
+        st.newProject(fx.dir / "FileLateRaised")
+        st.agentLevel = alChange
+        st.apply Command(kind: ckChooseCrs, origin: coAgent, crsChoice: CrsChoice(path: file,
+          code: "EPSG:4326", byHand: true))
+        st.agentLevel = alKeep
+        st.project.doc.survey = @[SurveyCopy(kind: jkP1, copy: "survey/files/lateagent.p1",
+          original: ProjectPath(absolute: file))]
+        doAssert st.settle(st.said("clear the survey (Project > Clear survey)")),
+          "a raised level was still told it needs keep"
+        doAssert not st.said("needs keep"), "a raised level was told it needs keep"
         discard st.shutdown()
 
       block chosen_by_hand:

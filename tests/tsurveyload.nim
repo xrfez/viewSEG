@@ -250,7 +250,7 @@ when HaveCoords:
         doAssert st.fileLayer(listed).placed.source.id == "EPSG:4267"
         st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: listed, byHand: false))
         doAssert st.settle(st.log.said(
-          "cannot be changed while that survey file is loaded")), st.log.lastLines
+          "cannot be changed while the survey is loaded")), st.log.lastLines
         doAssert st.crsChoices.chosenFor(listed, chosen) and chosen.code == "EPSG:4267"
         st.apply Command(kind: ckShowFile, panel: MainPanel, path: listed)
         doAssert st.settle(st.idle()), st.log.lastLines
@@ -313,7 +313,7 @@ when HaveCoords:
         # from the choice, not the header.
         st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: nad83, byHand: false))
         doAssert st.settle(st.log.said(
-          "cannot be changed while that survey file is loaded")), st.log.lastLines
+          "cannot be changed while the survey is loaded")), st.log.lastLines
         doAssert st.crsChoices.chosenFor(nad83, chosen) and chosen.code == "EPSG:4267"
         st.load nad83
         doAssert st.settle(st.fileLayer(nad83).placed.source.id == "EPSG:4267" and

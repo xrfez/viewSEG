@@ -360,8 +360,8 @@ text. A reopened survey is placed into the project's coordinate system as a file
 on the map is, from a system the user chose for that file (kept with its copy) or, when they
 chose none, from what the file says. Once that survey file is loaded, a change or a clearing
 of the system chosen for it is refused and changes nothing, as is an answer that arrives
-after the file is loaded: remove that survey file and load it again to choose another
-system. File > Open of a survey file the project keeps is placed the same way. A file that cannot be placed is refused in those words
+after the file is loaded: clear the survey (Project > Clear survey), choose the system,
+then load the survey files again. File > Open of a survey file the project keeps is placed the same way. A file that cannot be placed is refused in those words
 and left out, and the project still opens. With no project system, a latitude/longitude file
 is drawn at its degree values, as a map-only load of that file is.
 
@@ -467,7 +467,7 @@ second.
 | Display presets | yes | |
 | Output name patterns | yes | |
 | Text header templates | yes | |
-| The project's coordinate system, and each survey file's stated one | yes | |
+| The project's coordinate system, and a survey file's system when the user chose it | yes | |
 | Underlays (GeoTIFF pictures under the map: path, order, opacity, a chosen system) | yes | |
 | Trace rules, station moves, sensors, the vibrator profile | yes | |
 | Copies of the shot logs imported (`shotlogs/`) and the project's vendor header maps (`vendormaps/`) | yes | |

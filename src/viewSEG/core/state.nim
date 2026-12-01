@@ -1694,9 +1694,10 @@ type
       ## the number of the last look-up asked for or voided (`ckProjectCrs`, `ckChooseCrs`)
     crsProjectAsk: int
       ## the look-up whose answer the project's (or the run's) system takes; another is stale
-    crsFileAsks: Table[string, tuple[ask: int; store: bool]]
-      ## per survey file, the look-up whose answer its choice takes, and whether that
-      ## answer is kept on the file's survey copy (a window, or an agent who may keep)
+    crsFileAsks: Table[string, tuple[ask: int; store: bool; origin: CommandOrigin]]
+      ## per survey file, the look-up whose answer its choice takes, whether that
+      ## answer is kept on the file's survey copy (a window, or an agent who may keep),
+      ## and who asked, so a late refusal uses their words
     underlays: seq[UnderlayRow]
       ## the pictures under the map, the top one first (`ckUnderlay`)
     underlayNext: int ## the number the next picture gets
@@ -11955,11 +11956,23 @@ func crsLocked(state: AppState): bool =
   ## Whether the project's coordinate system is locked: a project is open and has a survey.
   state.inProject and state.project.doc.hasSurvey
 
-func fileCrsLockedWords(name: string): string =
-  ## What is said when the source system of survey file `name` cannot be changed: it is
-  ## loaded. Remove that file and load it again to choose another system.
-  "The coordinate system of " & name & " cannot be changed while that survey file is " &
-    "loaded: remove that survey file and load it again to choose another system."
+func fileCrsLockedWords(state: AppState; name: string; origin: CommandOrigin): string =
+  ## What is said when the source system of survey file `name` cannot be changed: the
+  ## survey is loaded. Clear it, choose the system, then load the files again. An agent
+  ## who cannot clear is told the door's words for `clear survey` (below keep while the
+  ## project keeps the survey, otherwise below change), not those steps.
+  let need =
+    if state.inProject and (state.project.doc.hasSurvey or state.project.doc.hasImport):
+      alKeep
+    else: alChange
+  if origin != coWindow and state.agentLevel < need:
+    "The coordinate system of " & name & " cannot be changed while the survey is loaded. \"" &
+      $ckClearSurvey & "\" needs " & agentLevelWord(need) & "; this run is at " &
+      agentLevelWord(state.agentLevel) & ". The user raises it in Settings > Agent."
+  else:
+    "The coordinate system of " & name & " cannot be changed while the survey is loaded: " &
+      "clear the survey (Project > Clear survey), choose the system, then load the survey " &
+      "files again."
 
 proc refuseCrs(state: var AppState; code, why: string) =
   state.log.add(sevWarning, "project", "The coordinate system \"" & code.shownCode &
@@ -12318,7 +12331,8 @@ proc chooseCrs(state: var AppState; cmd: Command) =
   let c = cmd.crsChoice
   if c.path.len == 0: state.ignore(cmd, "it names no survey file")
   elif state.surveyLoaded(c.path):
-    state.log.add(sevWarning, "project", fileCrsLockedWords(c.path.extractFilename))
+    state.log.add(sevWarning, "project",
+      state.fileCrsLockedWords(c.path.extractFilename, cmd.origin))
   elif not c.byHand:
     state.crsChoices.forget(c.path)
     state.crsFileAsks.del(c.path)
@@ -12337,7 +12351,8 @@ proc chooseCrs(state: var AppState; cmd: Command) =
           "look-ups for survey files were still waiting and are dropped (at most " &
           $(8 * MaxCrsChoices) & " wait at once): choose again for any file that shows no system.")
         state.crsFileAsks.clear()
-      state.crsFileAsks[c.path] = (state.crsSerial, stores(cmd.origin, knKeep, state.agentLevel))
+      state.crsFileAsks[c.path] = (state.crsSerial,
+        stores(cmd.origin, knKeep, state.agentLevel), cmd.origin)
       discard state.jobs.submit(JobSpec(title: "Look up " & c.code.strip, lane: jlInteractive),
         crsCheckWork(c.code, cfFile, c.path, state.crsSerial, state.inbox.poster))
 
@@ -12358,7 +12373,8 @@ proc takeCrs(state: var AppState; m: Msg) =
         "\" was not chosen for " & m.crsKey.extractFilename & ": " & m.crsProblem & ".")
     elif state.surveyLoaded(m.crsKey):
       # the file was loaded while the look-up ran: the same refusal as a change asked now
-      state.log.add(sevWarning, "project", fileCrsLockedWords(m.crsKey.extractFilename))
+      state.log.add(sevWarning, "project",
+        state.fileCrsLockedWords(m.crsKey.extractFilename, asked.origin))
     else:
       let dropped = state.crsChoices.choose(m.crsKey, m.crsDef)
       state.crsChoiceStores[m.crsKey] = asked.store
