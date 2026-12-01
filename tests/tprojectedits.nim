@@ -1,23 +1,24 @@
 ## What is remembered about the edits of a file with a project open (the user: "we wouldnt want
 ## to save anything for files like that. the discriminator for a file needs to be more than
-## just its name."): it is the program's own records database
-## (`<config>/records/records.vsdb`), keyed by the file's content, and never the project's
-## folder (a project has no folder of edits):
+## just its name."): a writable project with an id keeps them in its own records database
+## (`<config>/records/projects/<id>-<folder hash>/records.vsdb`), keyed by the file's content,
+## and never in the project's folder:
 ##
 ## - edits made in a project are kept across the project's close and reopen, and across runs,
 ##   confirmed by the file's stamp; the project's folder holds nothing of them;
-## - the same edits come back with no project open, and in another project: they are the
-##   content's, not the project's;
+## - they are not seen with no project open, nor in another project; they are there again when
+##   that project is opened again;
 ## - a file output again with other first bytes: the earlier output's edits are offered with
 ##   the file, not applied; Apply (one step, Undo takes it back) and Forget (the content is
 ##   removed from the database, and offered no more) are the user's;
 ## - a project another program has open is read-only: its edits still go to the user's own
 ##   records database, and the other program's records are left as they were;
 ## - two paths of one content (a copy with the same time) open at once share their edits, which
-##   are one row of the database.
+##   are one row of the project's database.
 
 import std/[os, sequtils, strutils, times]
-import viewSEG/core/[edits, identity, project, projectjobs, state]
+import viewSEG/core/[edits, identity, project, projectjobs, projectnif, state]
+import viewSEG/core/records/travelnames
 import utils/[fixtures, records, waiting]
 
 proc start(config: string): AppState =
@@ -49,6 +50,13 @@ proc openProject(st: var AppState; job: string) =
   st.apply Command(kind: ckOpenProject, projectPath: job)
   doAssert st.settle(st.inProject and st.projectOpening.len == 0), "the project did not open"
 
+proc projectDb(config, job: string): string =
+  ## The records database of the writable project in `job`.
+  var problems: seq[string] = @[]
+  let doc = readProject(readFile(documentOf(job)), ProjectFileName, problems)
+  doAssert isProjectId(doc.id), $doc.id & " " & $problems
+  localDir(config, projectKey(doc.id, canonicalFolder(job))) / WorkingName
+
 const Traces = 2000
 
 proc main*() =
@@ -76,7 +84,10 @@ proc main*() =
 
     block keptAcrossProject:
       made(config, job)
-      doAssert editsAt(config, a).lists[teKilled] == @[5], dumpRows(config)
+      let db = projectDb(config, job)
+      doAssert editsIn(db, a).lists[teKilled] == @[5], dumpOf(db)
+      doAssert editsAt(config, a).isEmpty, "a project's edits are in the user's database"
+      doAssert not fileExists(job / "records.vsdb")
       doAssert not dirExists(job / "files"), "the project holds a folder of what is remembered"
       var st = start(config)
       st.openProject(job)
@@ -91,23 +102,31 @@ proc main*() =
       st.kill 6
       doAssert st.written
       st.shutdown()
-      doAssert editsAt(config, a).lists[teKilled] == @[5, 6], dumpRows(config)
-      doAssert countsIn(config).contents == 1, dumpRows(config)
+      doAssert editsIn(db, a).lists[teKilled] == @[5, 6], dumpOf(db)
+      doAssert countsOf(db).contents == 1, dumpOf(db)
+      doAssert countsIn(config).contents == 0, dumpRows(config)
       doAssert not dirExists(job / "files")
+      doAssert not fileExists(job / "records.vsdb")
 
     block notTheProjects:
       var plain = start(config) # no project
       plain.showFile(a)
-      doAssert plain.killed(5) and plain.killed(6), "the edits are the project's"
+      doAssert not plain.killed(5) and not plain.killed(6), "a project's edits are seen with none"
       plain.shutdown()
       let other = fx.dir / "Other"
       var st = start(config)
       st.apply Command(kind: ckNewProject, projectPath: other, dataFolders: @[field])
       doAssert st.settle(st.inProject)
       st.showFile(a)
-      doAssert st.killed(5) and st.killed(6), "another project does not see the edits"
+      doAssert not st.killed(5) and not st.killed(6), "another project sees the edits"
       st.shutdown()
-      doAssert countsIn(config).contents == 1, dumpRows(config)
+      doAssert countsIn(config).contents == 0, dumpRows(config)
+      doAssert countsOf(projectDb(config, other)).contents == 0, "the other project stored them"
+      var back = start(config)
+      back.openProject(job)
+      back.showFile(a)
+      doAssert back.killed(5) and back.killed(6), "the project's edits did not come back"
+      back.shutdown()
 
     block earlierOutput: # other first bytes: offered, applied or forgotten by the user
       removeDir(config)
@@ -129,12 +148,12 @@ proc main*() =
         st.apply Command(kind: ckUndoEdit, panel: MainPanel)
         doAssert st.settle(not st.killed(5)), "Undo did not take it back"
         doAssert st.written
-        let before = countsIn(config).contents
+        let db = projectDb(config, job)
+        let before = countsOf(db).contents
         st.apply Command(kind: ckForgetFiles, forget: @[c.doc])
         doAssert st.settle(st.earlierOf(a).len == 0), "Forget left it offered"
         doAssert st.written
-        doAssert countsIn(config).contents == before - 1 and rowsWithEdits(config).len == 0,
-          dumpRows(config)
+        doAssert countsOf(db).contents == before - 1 and editsIn(db, a).isEmpty, dumpOf(db)
         st.shutdown()
       block next:
         var st = start(config)
@@ -187,8 +206,9 @@ proc main*() =
       st.showFile(a)
       doAssert st.killed(5) and st.killed(9), "the two paths do not share their edits"
       st.shutdown()
-      doAssert countsIn(config).contents == 1, dumpRows(config)
-      doAssert editsAt(config, c).lists[teKilled] == @[5, 9], dumpRows(config)
+      let db = projectDb(config, job)
+      doAssert countsOf(db).contents == 1, dumpOf(db)
+      doAssert editsIn(db, c).lists[teKilled] == @[5, 9], dumpOf(db)
       removeFile(c)
   echo "tprojectedits: done"
 

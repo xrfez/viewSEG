@@ -14,14 +14,18 @@ proc recordsFileIn*(config: string): string =
   ## The records database of a run whose configuration folder is `config`.
   config / RecordsFolder / RecordsFile
 
-proc readRecords(config: string; body: proc (db: Database) {.closure.}) =
-  let path = recordsFileIn(config)
-  if fileExists(path):
+proc readDb*(path: string; body: proc (db: Database) {.closure.}) =
+  ## `body` on a read-only connection of the records database at `path`; nothing when it is
+  ## not there.
+  if path.len > 0 and fileExists(path):
     var conn = open(path, RecordsAppId, Migrations, dmReadOnly)
     try:
       body(conn)
     finally:
       conn.close()
+
+proc readRecords(config: string; body: proc (db: Database) {.closure.}) =
+  readDb(recordsFileIn(config), body)
 
 proc rowsIn*(config: string): seq[ContentRow] =
   ## Every content the database holds (none when there is no database), the most recently
@@ -66,6 +70,39 @@ proc editsAt*(config, path: string): EditLists =
   ## The edits remembered for the content last seen at `path`; none when nothing is.
   let r = rowAt(config, path)
   if r.isSome: r.get.listsOf else: EditLists()
+
+proc editsIn*(db, path: string): EditLists =
+  ## `editsAt` of the records database at `db` (a project's own, or the user's).
+  var best: Sighting
+  var found = false
+  var rows: seq[ContentRow] = @[]
+  readDb(db, proc (d: Database) =
+    for s in d.sightingsUnder(""):
+      if s.path == path and (not found or s.seenAt > best.seenAt):
+        (best, found) = (s, true)
+    if found: rows = d.listContents(1_000_000))
+  if found:
+    for r in rows:
+      if r.id == best.contentId: return r.listsOf
+  EditLists()
+
+proc countsOf*(db: string): Counts =
+  ## How many rows each table of the database at `db` holds (all 0 when it is not there).
+  var c = Counts()
+  readDb(db, proc (d: Database) = c = d.counts)
+  c
+
+proc dumpOf*(db: string): string =
+  ## The database at `db`, a line each (for a failing assertion's message).
+  var sightings = initTable[int64, seq[string]]()
+  var rows: seq[ContentRow] = @[]
+  readDb(db, proc (d: Database) =
+    for s in d.sightingsUnder(""):
+      sightings.mgetOrPut(int64(s.contentId), @[]).add s.name
+    rows = d.listContents(1_000_000))
+  for r in rows:
+    result.add $r.id & " size " & $r.size & " full " & $r.full.isSome & " edits " &
+      keptWords(r.listsOf) & " at " & $sightings.getOrDefault(int64(r.id)) & "\n"
 
 proc treatAt*(config, path: string): TreatAs =
   ## What the content last seen at `path` is treated as; automatic when nothing is remembered.

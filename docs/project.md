@@ -9,8 +9,12 @@ copied or handed over as one folder.
 A project is optional. Without one, the program works as it always has: a survey is
 imported for the session, and the windows, presets and filters are the user's own. What is
 remembered about each file (its kills, reversals and the like, keyed by the file's content)
-lives in the program's own records database (`<config>/records/records.vsdb`), with a
-project open as well as without one.
+lives in a records database under the configuration folder, never in the project folder.
+With no project, that is `<config>/records/records.vsdb`. A writable project with an id
+uses its own, `<config>/records/projects/<id>-<folder hash>/records.vsdb`, created empty
+when it is not there. A project with no id, and one open read-only, keep the user's
+database. Opening, closing, quitting and jobs do not write or read a records file in the
+project folder.
 
 The choices made with the user are listed under [Decisions](#decisions) at the end.
 
@@ -57,9 +61,13 @@ Land 2026/                  the project folder: this is what is opened
   opens itself takes the project's survey join and station moves, worked out for
   its own traces, as an open file does, and the result says so; one the survey does
   not cover is written with its own positions, and the result says that.
-- What is remembered about the data files is in the program's own records database
-  (`<config>/records/records.vsdb`), not in the project: a project made by an earlier
-  version may have a `files/` folder, which is not read.
+- What is remembered about the data files of a writable project with an id is that
+  project's database under the configuration folder
+  (`<config>/records/projects/<id>-<folder hash>/records.vsdb`), created empty if it is
+  not there, not in the project folder. With no project, or a project with no id, or one
+  open read-only, it is the user's database (`<config>/records/records.vsdb`). A project
+  made by an earlier version may have a `files/` folder, which is not read. Opening,
+  closing, quitting and jobs do not write or read a records file in the project folder.
 - **`survey/files/`** holds copies of the survey files imported, so a project handed over
   carries its survey. Each copy keeps its original's path and identity (below).
 - **`shotlogs/`** holds copies of shot logs imported into the project. The document
@@ -506,8 +514,9 @@ each opened file queued to be matched (`followProject`).
   units; sources, receivers, relations (X records) and receiverRelations (O records), `survey.bin`'s size; `restoreMs`, `updateOffered`),
   and whether it holds its own presets and filters.
 - **Commands:** `new project` (`projectPath`: the folder to make; `projectName`,
-  `dataFolders`, `useSurvey`, `bringMemory` (accepted; it brings nothing: every file's records are in the program's own
-  database),
+  `dataFolders`, `useSurvey`, `bringMemory` (accepted; it brings nothing: a writable project's
+  records are its own database under the configuration folder, and nothing is copied into the
+  project folder),
   `takePresets`), `open project` (`projectPath`:
   the folder or its project.nif), `close project`. `wait` covers the project's jobs.
 - **The project's coordinate system** (`project crs`, a code such as `EPSG:2278`, or "" to take

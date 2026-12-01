@@ -318,11 +318,12 @@ proc main*() =
       st.openFile(x)
       st.holdStore(3000)
       st.edit(teKilled, 2)
+      let db = st.recordsFile
       st.apply Command(kind: ckCloseProject)
       doAssert not st.inProject
       doAssert st.said("before the project changed", sevWarning) == 1
       doAssert st.settle(st.allWritten)
-      doAssert waitUntil(editsAt(config, x).lists[teKilled] == @[2]), dumpRows(config)
+      doAssert waitUntil(editsIn(db, x).lists[teKilled] == @[2]), dumpOf(db)
       st.shutdown()
 
     block forgetWhileChecking:
@@ -744,9 +745,10 @@ proc main*() =
       st.edit(teKilled, 8)
       discard st.drainInbox() # the write of 8 in flight
       st.edit(teKilled, 9)
+      let db = st.recordsFile
       st.apply Command(kind: ckCloseProject)
       doAssert not st.inProject
-      doAssert editsAt(config, z).lists[teKilled] == @[7, 8, 9], dumpRows(config)
+      doAssert editsIn(db, z).lists[teKilled] == @[7, 8, 9], dumpOf(db)
       doAssert st.said("before the project changed", sevWarning) == 0
       st.shutdown()
 

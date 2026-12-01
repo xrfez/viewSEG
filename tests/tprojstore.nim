@@ -1,0 +1,187 @@
+## A writable project's records database is its own, under the configuration folder
+## (`<config>/records/projects/<id>-<folder hash>/records.vsdb`), created empty when it is
+## not there. Nothing is written to or read from the project folder.
+##
+## - records made in project A are not seen in project B or with no project, and are there
+##   again when A is opened again;
+## - a write queued before the switch lands in the database that was open;
+## - a failed open switches nothing;
+## - a quit during a switch loses nothing already handed to the old database;
+## - a project with no id, and one open read-only, keep the user's database.
+##
+## Seen to fail: with the switch forced off (`recordsWanted` always the user's), "db ==
+## projectDb": the open database stayed `<config>/records/records.vsdb`.
+
+import std/[os, sequtils, strutils, times]
+import viewSEG/core/state {.all.}
+import viewSEG/core/[project, projectnif]
+import viewSEG/core/records/[storeprotocol, storethread, travelnames]
+import utils/[fixtures, records, waiting]
+
+import std/importutils
+privateAccess(AppState)
+
+proc start(config: string): AppState =
+  result = initAppState()
+  result.rememberFilesIn(config)
+
+proc showFile(st: var AppState; path: string) =
+  st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+  doAssert st.settle(st.sessions.anyIt(it.path == path) and st.panel(MainPanel).laidOut and
+    st.decided(path) and not st.remembering(path).looking), "not shown: " & path
+
+proc kill(st: var AppState; trace: int) =
+  st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled,
+    edited: @[st.sessions[0].base + trace], on: true)
+
+proc written(st: var AppState): bool =
+  st.settle(st.allWritten and st.jobs.active.len == 0)
+
+proc openProject(st: var AppState; job: string) =
+  st.apply Command(kind: ckOpenProject, projectPath: job)
+  doAssert st.settle(st.inProject and st.projectOpening.len == 0), "the project did not open"
+
+proc newProject(st: var AppState; job, field: string) =
+  st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
+  doAssert st.settle(st.inProject and st.projectOpening.len == 0 and st.recordsReady),
+    "the project did not open"
+
+proc projectDb(config, job: string): string =
+  var problems: seq[string] = @[]
+  let doc = readProject(readFile(documentOf(job)), ProjectFileName, problems)
+  doAssert isProjectId(doc.id), $doc.id & " " & $problems
+  localDir(config, projectKey(doc.id, canonicalFolder(job))) / WorkingName
+
+proc noVsdb(dir: string): bool =
+  ## No records file anywhere under `dir`.
+  if not dirExists(dir): return true
+  for kind, path in walkDir(dir):
+    if kind == pcFile and path.endsWith(".vsdb"): return false
+    if kind == pcDir and not noVsdb(path): return false
+  true
+
+proc holdStore(st: var AppState; ms: int) =
+  ## The store thread busy for `ms`, so what is handed to it next waits (as `trecordsafety`).
+  doAssert st.records.send(bulkWriteRequest(st.recordsStore, @[@[pauseOp(ms)]])) != NoRequest
+  sleep 50
+
+const Traces = 200
+
+proc main*() =
+  withFixtures fx:
+    let field = fx.dir / "field"
+    createDir(field)
+    let a = field / "line7.sgy"
+    copyFile(fx.manyTracesSegy(Traces, 40), a)
+    let config = fx.dir / "config"
+    let job = fx.dir / "Job"
+    let other = fx.dir / "Other"
+    let t0 = initTime(getTime().toUnix - 3600, 0)
+    setLastModificationTime(a, t0)
+
+    block isolated:
+      var st = start(config)
+      st.newProject(job, field)
+      let db = st.recordsFile
+      doAssert db == projectDb(config, job), db
+      doAssert countsOf(db).contents == 0, "a new project's database was not empty"
+      st.showFile(a)
+      st.kill 5
+      doAssert st.written
+      st.shutdown()
+      doAssert editsIn(db, a).lists[teKilled] == @[5], dumpOf(db)
+      doAssert editsAt(config, a).isEmpty, "a project's edits are in the user's database"
+      doAssert noVsdb(job), "the project folder holds a records file"
+      var plain = start(config)
+      plain.showFile(a)
+      doAssert not plain.editsOf(0).has(teKilled, 5), "seen with no project"
+      plain.shutdown()
+      var st2 = start(config)
+      st2.newProject(other, field)
+      st2.showFile(a)
+      doAssert not st2.editsOf(0).has(teKilled, 5), "seen in another project"
+      doAssert countsOf(st2.recordsFile).contents == 0, dumpOf(st2.recordsFile)
+      st2.shutdown()
+      var back = start(config)
+      back.openProject(job)
+      back.showFile(a)
+      doAssert back.editsOf(0).has(teKilled, 5), "not there when the project is opened again"
+      doAssert back.recordsFile == db
+      back.shutdown()
+
+    block queuedBeforeSwitch:
+      # a write handed to the store, then the project changes, before that write is answered
+      var st = start(config)
+      st.openProject(job)
+      let db = st.recordsFile
+      st.showFile(a)
+      st.holdStore(3000)
+      st.kill 7
+      st.apply Command(kind: ckCloseProject)
+      doAssert st.settle(not st.inProject and st.recordsReady)
+      doAssert st.recordsFile == recordsFileIn(config), st.recordsFile
+      doAssert waitUntil(editsIn(db, a).lists[teKilled] == @[5, 7]), dumpOf(db)
+      doAssert editsAt(config, a).isEmpty, "the queued write landed in the user's database"
+      doAssert noVsdb(job)
+      st.shutdown()
+
+    block failedOpen:
+      var st = start(config)
+      st.openProject(job)
+      st.showFile(a)
+      doAssert st.editsOf(0).has(teKilled, 5)
+      let db = st.recordsFile
+      let missing = fx.dir / "not-a-project"
+      createDir(missing)
+      st.apply Command(kind: ckOpenProject, projectPath: missing)
+      doAssert st.settle(st.projectOpening.len == 0)
+      doAssert st.inProject and st.project.dir == job, "a failed open changed the project"
+      doAssert st.recordsFile == db, "a failed open switched the records database"
+      doAssert editsIn(db, a).lists[teKilled] == @[5, 7], dumpOf(db)
+      doAssert noVsdb(missing)
+      doAssert noVsdb(job)
+      st.shutdown()
+
+    block quitDuringSwitch:
+      var st = start(config)
+      st.openProject(job)
+      st.showFile(a)
+      st.holdStore(2500)
+      st.kill 9
+      st.apply Command(kind: ckOpenProject, projectPath: other)
+      doAssert st.settle(st.inProject and st.project.dir == other)
+      # the close of the old database and the open of the new one may still be queued
+      st.shutdown()
+      let db = projectDb(config, job)
+      doAssert editsIn(db, a).lists[teKilled] == @[5, 7, 9], dumpOf(db)
+      doAssert 9 notin editsAt(config, a).lists[teKilled], dumpRows(config)
+      doAssert noVsdb(job) and noVsdb(other)
+
+    block noIdKeepsUser:
+      let bare = fx.dir / "Bare"
+      var st = start(config)
+      st.newProject(bare, field)
+      st.shutdown()
+      let doc = documentOf(bare)
+      var text = readFile(doc)
+      let at = text.find("(id ")
+      doAssert at >= 0, text
+      let close = text.find(')', at)
+      doAssert close > at, text
+      text.delete(at .. close)
+      writeFile(doc, text)
+      var again = start(config)
+      again.openProject(bare)
+      doAssert again.project.doc.id.len == 0, again.project.doc.id
+      doAssert again.recordsFile == recordsFileIn(config), again.recordsFile
+      again.showFile(a)
+      again.kill 4
+      doAssert again.written
+      doAssert editsAt(config, a).lists[teKilled] == @[4], dumpRows(config)
+      doAssert noVsdb(bare)
+      again.shutdown()
+
+  echo "tprojstore: done"
+
+when isMainModule:
+  main()

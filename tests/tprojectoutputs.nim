@@ -2,7 +2,8 @@
 ## common for files to be output then an issue discovered and re-output. we
 ## wouldnt want to save anything for files like that. the discriminator for
 ## a file needs to be more than just its name."). What is remembered for a
-## file, in the program's own records database (`<config>/records/records.vsdb`, never in the
+## file, in the project's own records database
+## (`<config>/records/projects/<id>-<folder hash>/records.vsdb`, never in the
 ## project's folder), is keyed by the file's content, never its name:
 ##
 ## - the edits made with a project open are in the records database, and the project's folder
@@ -87,7 +88,10 @@ proc main*() =
         edited: @[st.sessions[0].base + 5, st.sessions[0].base + 6], on: true)
       doAssert st.written
       doAssert st.recordState(a) == rsConfirmed, $st.recordState(a)
-      doAssert editsAt(config, a).lists[teKilled] == @[5, 6], dumpRows(config)
+      doAssert st.settle(st.recordsReady)
+      doAssert editsIn(st.recordsFile, a).lists[teKilled] == @[5, 6], dumpOf(st.recordsFile)
+      doAssert editsAt(config, a).isEmpty, "the project's edits are in the user's database"
+      doAssert not fileExists(job / "records.vsdb")
       doAssert not dirExists(job / "files"), "the project holds a folder of what is remembered"
       st.shutdown()
 

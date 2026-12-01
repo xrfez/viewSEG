@@ -133,7 +133,7 @@ import agentlevels, analysis, analysisreader, breaknorm, closer, compare, compar
       vendorfieldjobs,
   traceorder, treatas, underlays, underlaystate, underlaywork, vendorfieldlist, vendorjobs,
   vendormaps, vibprofile, watch, windowbook, zoom
-import records/[queries, schema, storeprotocol, storethread]
+import records/[queries, schema, storeprotocol, storethread, travelnames]
 
 export agentlevels, analysis, compare, edits, filelist, filememory, firstbreaks, identity, inbox,
     jobs, join,
@@ -1766,10 +1766,12 @@ type
       ## per open file: what was said last of its changes
     records: StoreThread
       ## the store thread (`core/records/storethread`); none until `rememberFilesIn`
-    recordsStore: StoreId ## the user's records database (`storeFor`)
+    recordsStore: StoreId ## the records database open now (`storeFor`)
     recordsState: StoreState ## where it stands; `ssClosed` until it is started
     recordsWhy: string ## `ssUnavailable`: why
     recordsPath: string ## its file
+    recordsHome: string ## the configuration folder `rememberFilesIn` was given
+    userRecordsPath: string ## the user's own database (`records/records.vsdb`)
     recordsSaid: bool ## that what is remembered cannot be kept was said
     writeSaid: bool ## that a write failed was said (until a write is made)
     heldMail: seq[Msg]
@@ -2359,15 +2361,19 @@ proc loadReferences(state: var AppState; folder: string; main: bool)
 
 proc rememberFilesIn*(state: var AppState; dir: string) =
   ## From now on, remembers the trace edits of the files opened (the user's
-  ## own: `keeps`) and what the user forces them to be treated as, in the records database
-  ## `dir`/`records/records.vsdb` (`core/records`), by each file's content, and brings them
-  ## back when a file of that content is opened again, under any name. The database is opened
-  ## on the store thread, started here; what that comes to arrives as `mkRecordsState`.
-  ## Without it nothing is remembered.
+  ## own: `keeps`) and what the user forces them to be treated as, in a records database
+  ## under `dir`/`records` (`core/records`), by each file's content, and brings them
+  ## back when a file of that content is opened again, under any name. With no project, or a
+  ## read-only or id-less one, that is `dir`/`records/records.vsdb`. A writable project with
+  ## an id uses its own database under `dir`/`records/projects`, opened when the project is
+  ## (`adoptRecords`). The database is opened on the store thread, started here; what that
+  ## comes to arrives as `mkRecordsState`. Without it nothing is remembered.
   assertUiThread()
   if state.records.isNone: state.records = newStoreThread(state.inbox.poster)
   elif state.recordsStore != NoStore: discard state.records.closeStore(state.recordsStore)
-  state.recordsPath = dir / RecordsFolder / RecordsFile
+  state.recordsHome = dir
+  state.userRecordsPath = dir / RecordsFolder / RecordsFile
+  state.recordsPath = state.userRecordsPath
   (state.recordsState, state.recordsWhy, state.recordsSaid) = (ssOpening, "", false)
   state.recordsStore = state.records.openStore(state.recordsPath, skUser)
   if state.recordsStore == NoStore:
@@ -2461,8 +2467,8 @@ func rememberedAt(state: AppState; path: string): int =
   state.remembered.find(path)
 
 func storeFor(state: AppState; path: string): StoreId =
-  ## The records database the records of the file at `path` go to: the user's own, for every
-  ## file.
+  ## The records database the records of the file at `path` go to: the one open now (a
+  ## writable project's own, or the user's).
   state.recordsStore
 
 func recordsOn(state: AppState): bool =
@@ -10059,11 +10065,53 @@ proc voidCrsAsks(state: var AppState) =
   inc state.crsSerial
   state.crsProjectAsk = state.crsSerial
 
-proc leaveProject(state: var AppState; restoreUser: bool) =
+func recordsWanted(state: AppState): string =
+  ## The records database of now. A writable project with an id has its own, under the
+  ## configuration folder (`<config>/records/projects/<id>-<folder hash>/records.vsdb`),
+  ## created empty when it is not there. No project, a project with no id, and one open
+  ## read-only keep the user's.
+  if state.recordsHome.len > 0 and state.project.dir.len > 0 and not state.project.readOnly and
+      isProjectId(state.project.doc.id):
+    let key = projectKey(state.project.doc.id, canonicalFolder(state.project.dir))
+    result = localDir(state.recordsHome, key) / WorkingName
+  else:
+    result = state.userRecordsPath
+
+proc rebindRecords(state: var AppState) =
+  ## Content ids belong to the database just left. Open files are looked up again in the one
+  ## of now; the session's edits stay on screen.
+  state.remembered.clear()
+  state.bound.clear()
+  state.parked.clear()
+  for s in state.sessions:
+    if not s.derived: state.identify(s)
+
+proc adoptRecords(state: var AppState) =
+  ## Opens the records database of now (`recordsWanted`) when it is not the one open. What is
+  ## pending is handed to the one open first, so a write queued before the switch lands there,
+  ## and that one is closed only after. A failed open of a project never reaches here. The same
+  ## file is left as it is.
+  if state.records.isNone: return
+  let path = state.recordsWanted
+  if path.len == 0 or path == state.recordsPath: return
+  let kind = if path == state.userRecordsPath: skUser else: skProject
+  state.sayUnwritten(state.handOverRecords(HandOverWait), "before the records database changed",
+    stderrToo = false)
+  if state.recordsStore != NoStore: discard state.records.closeStore(state.recordsStore)
+  state.recordsPath = path
+  (state.recordsState, state.recordsWhy, state.recordsSaid) = (ssOpening, "", false)
+  state.recordsStore = state.records.openStore(path, kind)
+  if state.recordsStore == NoStore:
+    (state.recordsState, state.recordsWhy) = (ssUnavailable, "the store thread has stopped")
+  if state.sessions.len > 0 or state.remembered.len > 0: state.rebindRecords()
+
+proc leaveProject(state: var AppState; restoreUser: bool; switchRecords = true) =
   ## Writes what the project open has pending (its document, its files'
   ## edits, its window arrangement), closes its files and survey, lets its
   ## lock go and goes back to the program's own store, presets and filters;
-  ## with `restoreUser`, to the user's own window arrangement.
+  ## with `restoreUser`, to the user's own window arrangement. With `switchRecords`, the
+  ## records database becomes the user's once the project is gone. A project opening passes
+  ## false: it switches once, to the project it installs.
   template p: untyped = state.project
   if p.dir.len == 0: return
   state.saveProject()
@@ -10106,6 +10154,7 @@ proc leaveProject(state: var AppState; restoreUser: bool) =
   state.dropHeld(follow = false)
   state.forgetSaves()
   inc state.rulesRevision # (none now)
+  if switchRecords: state.adoptRecords()
 
 proc openProject(state: var AppState; dir: string; by: CommandOrigin; make = false;
     np = NewProject(); useSurvey = false) =
@@ -10609,7 +10658,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
                        else: state.settings.plot.processing
   let userBreakModel = if wasIn and p.doc.hasBreakModel: p.userBreakModel
                        else: state.settings.plot.display.breakModel
-  if wasIn: state.leaveProject(restoreUser = false)
+  if wasIn: state.leaveProject(restoreUser = false, switchRecords = false)
   elif not news.created:
     state.saveProject()
     if state.layoutSaved != state.layoutRev: state.saveArrangement() # the user's own
@@ -10636,6 +10685,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
   state.forgetSaves()
   inc state.rulesRevision # (the project's rules are another list now)
   p.readOnly = not p.lock.locked or p.doc.version > ProjectVersion
+  state.adoptRecords()
   p.whyReadOnly = if not p.lock.locked and p.lock.failure.len > 0:
                     "the project's lock file cannot be opened (" & p.lock.failure & ")"
                   elif not p.lock.locked: news.owner.words & " has it open"

@@ -1018,12 +1018,16 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   `core/filememory`; docs/plot-window.md, "Edits to traces"). A file's trace edits (the
   user's kills, reversals, exclusions, "reverse all", own filters, time shifts and auxiliary
   marks) and what the user forces it to be treated as are kept by the file's **content**,
-  never in the file and never by its path, in **the records database**
-  `<config>/records/records.vsdb` (`core/records/schema`; `rememberFilesIn`, which the
-  frontend calls with the settings' folder: tests that do not call it remember nothing), the
-  one database for every file whether a project is open or not (`storeFor` names it). A
-  records database made by an earlier development build must be deleted: its schema changed
-  before any was shipped, and none is migrated. A content is a row (`content`: its size, the XXH64
+  never in the file and never by its path, in the records database of now (`storeFor`).
+  With no project open, that is `<config>/records/records.vsdb` (`rememberFilesIn`, which the
+  frontend calls with the settings' folder: tests that do not call it remember nothing). A
+  writable project with an id uses its own,
+  `<config>/records/projects/<id>-<folder hash>/records.vsdb`, created empty when it is not
+  there. A project with no id, and one open read-only, keep the user's database. Nothing is
+  written to or read from the project folder when a project opens or closes, when the program
+  quits, or after a job. A records database made by an earlier development build must be
+  deleted: its schema changed before any was shipped, and none is migrated. A content is a
+  row (`content`: its size, the XXH64
   hash of its first and last 64 KiB, `quickIdentity`, and of every byte, `fullHash`, once
   taken), with where it was seen (`sighting`: the path, the name and the modification time to
   the nanosecond), its edits (`edits`: the lists as NIF, `editPartsText`, the counts, and a
@@ -1031,25 +1035,9 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   touches it** (`core/records/storethread`, the threads table): the UI thread hands it
   requests and takes the answers from the inbox (`mkRecords*`, `takeRecords`); a job asks it
   and waits up to `jobAskMs` (`ask` through a `StoreLink`, `RecordsAccess`); the file layer
-   refuses every `*.vsdb` name to anything else. A project's working copy is written back
-   on that thread when a close, a bulk write or a snapshot request asks, or a short while
-   after the last commit of the user's own work (an edit, a treat, a make, a join or a
-   remove; a touch, a sighting, a content or a hash waits): a snapshot is handed to the
-   disk thread, which places it as `records.vsdb` in the project folder only while the file
-   there is still the one this computer last wrote, and only when `project.nif` is in that
-   folder. The counters move when the place is reported, not before. A close that arrives
-   while a write-back is outstanding waits for that place, then hands a new snapshot if the
-   working copy is still ahead, and the answer names that later snapshot. A write accepted
-   after the close was asked is in that snapshot. When the snapshot fails, the close
-   answers with that error, once, and does not claim placing; a write queued while the
-   snapshot was made is kept in the local database, which the failed copy left open.
-   A write after the snapshot is handed is refused.
-   Nothing further is written back in that run when the folder's file was changed by
-   another computer (the
-   status says working on one project from two computers at once is not supported) or when
-   the file landed but its stamp could not be read.
-  **At open** (`identify`) the file's stamp (size, quick hash, modification time) is read by a
-  job on the interactive lane and looked up (`identifyWork`: never on the UI thread; a drive
+  refuses every `*.vsdb` name to anything else. **At open** (`identify`) the file's stamp
+  (size, quick hash, modification time) is read by a job on the interactive lane and looked
+  up (`identifyWork`: never on the UI thread; a drive
   that does not answer holds the job, the plot opens as always). Where the file stands is
   `RecordState`: being read and looked up; then **confirmed** when one content of its size
   and ends has a sighting at its modification time (`confirmedOf`, no hash: a file renamed or
@@ -1622,7 +1610,7 @@ type
     edits: Table[string, FileEdits] # core/edits, per file's path: the traces killed and
                              # reversed, all reversed, as shown and as kept, and the
                              # session's history of steps (undo, redo)
-    records: StoreThread     # core/records/storethread: the records database's thread
+    records: StoreThread     # the records database of now: a writable project's own, or the user's
     remembered: PathList[Remembered] # per file opened: its stamp and where it stands
     bound: Table[int64, Bound] # per content open files are bound to: its revision, the write in flight
     survey: Survey           # core/survey: the survey files loaded, the open files' positions

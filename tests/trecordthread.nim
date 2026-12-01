@@ -2313,7 +2313,10 @@ proc main*() =
 
     block unavailable:
       var r = newRig()
-      let missing = dir / "no" / "such" / "folder" / "x.vsdb"
+      # a parent that is a file cannot be made a folder: the open says why. A missing
+      # folder of a project store is created (the database is made empty).
+      writeFile(dir / "not-a-folder", "x")
+      let missing = dir / "not-a-folder" / "x.vsdb"
       let st = r.th.openStore(missing, skProject)
       let said = r.mail.stateOf(st, {ssUnavailable, ssReady})
       doAssert said.state == ssUnavailable and said.why.len > 0, "the reason is given"
