@@ -185,7 +185,7 @@ proc main*() =
       if result:
         var names: seq[string] = @[]
         for c in w.result.plots[0].curves: names.add c.name
-        doAssert "GF as recorded against the file's reference" in names and
+        doAssert "GF as recorded against the aux reference" in names and
           "GF from M and B" in names and "M" in names,
           $names)
     step("settle details", noop, after(25))
