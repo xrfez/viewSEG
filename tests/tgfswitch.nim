@@ -111,7 +111,7 @@ proc converterBlocks() =
     var turned = p
     swap(turned.reactionMassKg, turned.baseplateMassKg)
     let said = ask(rows, turned, at, true)
-    doAssert "follows the reference better" in said.judgeWarning and
+    doAssert "follows Ref better" in said.judgeWarning and
       "nothing was swapped" in said.judgeWarning, said.judgeWarning
     doAssert said.judged == "GF (M, B)"
     doAssert ask(rows, turned, at).judgeWarning.len == 0

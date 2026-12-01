@@ -72,7 +72,7 @@ proc main*() =
 
   block names_and_tips_say_a_length:
     doAssert defaultPilotName(PilotRule(aux: true, trace: 1, startMs: 0, spanMs: 12000)) ==
-      "Pilot: aux 1, 12000 ms from 0 ms"
+      "aux 1, 12000 ms from 0 ms"
     let tip = lengthTip(12000, 1, true)
     doAssert "Now: 12 000 samples at 1 ms, the last at 11 999 ms." in tip, tip
     doAssert "must be a whole number of intervals" in tip

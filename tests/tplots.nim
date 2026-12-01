@@ -373,7 +373,7 @@ proc main*() =
       doAssert st.settle(st.answered(w))
       var r = st.plots[w].result
       doAssert r.problem == "", r.problem
-      doAssert r.plots.len == 4 and r.plots[0].title == "Phase to the reference"
+      doAssert r.plots.len == 4 and r.plots[0].title == "Phase to Ref"
       doAssert "Ref trace 1 · GF trace 2 · M trace 3" in r.note and "B left out" in r.note and
         "enter both masses" notin r.note, r.note
       # the roles assigned otherwise: trace 2 the reference, the pilot its GF

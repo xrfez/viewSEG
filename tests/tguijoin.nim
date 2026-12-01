@@ -139,10 +139,13 @@ proc joinWindow() =
     step("loaded", noop, proc (f: FrameInfo): bool =
       f.core.survey.layers.len == 4 and f.panel.laidOut and
         f.core.tiles(f.core.findPanel(MainPanel)).len > 0)
+    var itemClicked = false # once: a second click lands in the window just opened
     step("Project > Import survey...", proc (f: FrameInfo) =
       f.click(f.markOf("menu.Project").centre), proc (f: FrameInfo): bool =
       let item = f.markOf("menu.Import survey...")
-      if item.size.x > 0: f.click(item.centre)
+      if item.size.x > 0 and not itemClicked:
+        itemClicked = true
+        f.click(item.centre)
       f.joinWindow.shown and f.markOf("join").size.x > 0)
     step("the window says import", noop, proc (f: FrameInfo): bool =
       doAssert f.windowName("join").endsWith("  Import survey###join"),
