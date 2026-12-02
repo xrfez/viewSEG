@@ -9706,12 +9706,14 @@ proc submitSurveyFill(state: var AppState; oGeo: ref SurveyGeometry = nil) =
   state.surveyDbJobs.add id
 
 proc adoptSurveyGeometry(state: var AppState; geo: ref SurveyGeometry;
-    survey: JoinSurvey) =
+    survey: JoinSurvey; oGeo: ref SurveyGeometry = nil) =
   ## The project's survey geometry is now `geo`. A writable project fills the
   ## receiver rows from it here, so every assignment submits the fill once.
+  ## `oGeo` is the made O file already loaded, when the caller has one: the
+  ## fill counts `template_sources` from it. Callers that have none pass nil.
   state.project.geometry = geo
   state.project.joinSurvey = survey
-  state.submitSurveyFill()
+  state.submitSurveyFill(oGeo)
 
 proc submitSurveyClear(state: var AppState) =
   ## One background clear of the survey's job rows. Nothing is submitted when the
@@ -10087,6 +10089,17 @@ func isMadePath*(state: AppState; path: string): bool =
   ## Whether the survey file `path` is the O file the program made for the project's X file.
   let i = state.survey.findFile(path)
   i >= 0 and state.isMadeO(state.survey.layers[i])
+
+proc madeOGeometry(state: AppState): ref SurveyGeometry =
+  ## The made O file's geometry when that layer is already loaded; else nil.
+  ## A restore that ends after the file's mail counts `template_sources` from it.
+  result = nil
+  for i in 0 ..< state.survey.layers.len:
+    let path = state.survey.layers[i].path
+    if path.len == 0: continue
+    let at = state.survey.findFile(path)
+    if at >= 0 and state.isMadeO(state.survey.layers[at]):
+      return state.survey.layers[at].relations
 
 func xIdentity(state: AppState; l: SurveyLayer): string =
   ## The X file of layer `l` as it was read: its path, size and modification time; for a
@@ -10872,7 +10885,8 @@ proc takeRestored(state: var AppState; m: sink Msg) =
     return
   p.rebuilding = false
   let updated = not p.geometry.isNil
-  state.adoptSurveyGeometry(move news.geometry, move news.survey)
+  let oGeo = state.madeOGeometry()
+  state.adoptSurveyGeometry(move news.geometry, move news.survey, oGeo)
   p.survey = srLoaded
   p.restoreMs = news.restoreMs
   p.unused = news.unused # a project saved when several files of a kind were allowed

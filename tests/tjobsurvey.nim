@@ -18,12 +18,14 @@
 ## geometry assignment in `keepImport`, `no_relations` rejected "the survey
 ## did not store 96 receivers". With that assignment in `takeOpened` left as
 ## a plain copy, `new_project_stations` rejected "a new project did not store
-## 96 receivers".
+## 96 receivers". With the made O geometry left out of the fill submitted when
+## the restore ends, `o_before_restore` rejected "a receiver was not called
+## by 6 sources" (the made O file's mail applied while the restore still ran).
 
 import std/[os, strutils]
 import viewSEG/core/state
 import viewSEG/core/store/db
-import utils/[records, waiting]
+import utils/[records, steps, waiting]
 
 const
   Land = "samples/land/land"
@@ -96,6 +98,11 @@ proc storeQueued(st: AppState; path: string): bool =
   for id in st.jobs.queued(jlBackground):
     let info = st.jobs.info(id)
     if info.isSome and path in info.get.spec.exclusive: return true
+
+proc madeLoaded(st: AppState): bool =
+  ## Whether the O file the program made is already a survey layer.
+  for i in 0 ..< st.survey.layers.len:
+    if st.isMadePath(st.survey.layers[i].path): return true
 
 proc main*() =
   doAssert fileExists(Land & ".s") and fileExists(Land & ".r") and fileExists(Land & ".x") and
@@ -242,6 +249,35 @@ proc main*() =
       "a queued fill wrote the project database"
     doAssert cell(recordsFileIn(config), "SELECT count(*) FROM job_receiver") == 0,
       "a queued fill wrote the user database"
+    discard st.shutdown()
+
+  block o_before_restore:
+    ## The made O file's mail is applied while the restore is still running
+    ## (held at its first step), then the restore is let go. The counts must
+    ## still be written.
+    installSteps()
+    let config = root / "config-before-restore"
+    let job = root / "JobBeforeRestore"
+    var st = start(config)
+    st.openNew(job)
+    let db = st.recordsFile
+    holdStep("Writing")
+    holdStep("making the survey kept in the project")
+    st.show()
+    st.joinLand()
+    doAssert st.settle(inStep("Writing").len == 1), "the O file did not reach the write"
+    releaseStep("Writing")
+    doAssert st.settle(inStep("making the survey kept in the project").len == 1 and
+      madeLoaded(st) and st.project.survey == srLoading),
+      "the made O file was not loaded while the restore still ran: survey " &
+      $st.project.survey & " made " & $madeLoaded(st) & " held " &
+      $inStep("making the survey kept in the project").len
+    releaseStep("making the survey kept in the project")
+    st.surveyStored()
+    doAssert cell(db, "SELECT count(*) FROM job_receiver") == 96,
+      "the survey did not store 96 receivers"
+    doAssert cell(db, "SELECT count(*) FROM job_receiver WHERE template_sources = 6") == 96,
+      "a receiver was not called by 6 sources"
     discard st.shutdown()
 
   removeDir(root)
