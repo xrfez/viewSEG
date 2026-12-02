@@ -7,6 +7,8 @@
 ## not tracked, `block_comment_not_an_item` got @["ghost", "real"] instead
 ## of @["real"]. With substitutions not applied, `clean_move_with_sub_passes`
 ## failed: removed alpha (old.nim) differs from alpha (new.nim) at line 3.
+## With the extract run never accepted, `extract_found_passes` failed:
+## extract owner from glue (old.nim) fails at line 2.
 
 import std/[os, osproc, sequtils, strutils, tempfiles]
 import ../tools/movecheck
@@ -59,6 +61,24 @@ proc movedRepo(headOld, headNew: string): string =
   commitAll(result, "base")
   writeFile(result / "old.nim", headOld)
   writeFile(result / "new.nim", headNew)
+
+const glueSrc = """proc glue() =
+  echo state.left
+  echo two
+proc alpha() = echo 0
+"""
+
+const extractMap = """file old.nim -> new.nim
+sub state.left -> c.left
+extract glue -> owner
+"""
+
+proc extractRepo(ownerBody: string): string =
+  result = newRepo()
+  writeFile(result / "old.nim", glueSrc)
+  commitAll(result, "base")
+  writeFile(result / "old.nim", "proc glue() =\n  echo state.left\n  echo two\n")
+  writeFile(result / "new.nim", "proc alpha() = echo 0\nproc owner() =\n" & ownerBody)
 
 proc names(items: seq[Item]): seq[string] =
   result = @[]
@@ -168,6 +188,19 @@ proc main*() =
     doAssert got.stayed.len == 1
     doAssert "forwarder" in got.stayed[0] and "stay" in got.stayed[0]
     doAssert "echo 9" in got.stayed[0]
+
+  block extract_found_passes:
+    let repo = extractRepo("    echo c.left\n    echo two\n")
+    let got = checkMove(repo, "HEAD", "", extractMap)
+    doAssert got.removed.len == 0, got.removed.join("\n")
+    doAssert got.extracts.len == 0, got.extracts.join("\n")
+
+  block extract_swapped_lines_fail:
+    let repo = extractRepo("    echo two\n    echo c.left\n")
+    let got = checkMove(repo, "HEAD", "", extractMap)
+    doAssert got.extracts.len > 0
+    doAssert "owner" in got.extracts[0]
+    doAssert "line" in got.extracts[0]
 
   block missing_revision_is_a_user_error:
     let repo = newRepo()

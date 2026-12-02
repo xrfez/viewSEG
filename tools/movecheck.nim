@@ -545,6 +545,7 @@ type
     ## the check.
     removed*: seq[string]
     stayed*: seq[string]
+    extracts*: seq[string] ## check (b); empty when every extract was found
 
   Added = object
     path: string
@@ -821,10 +822,12 @@ proc classify(baseItems, headItems: seq[Item]): tuple[
     if not usedR[j]:
       result.added.add other
 
+proc checkExtracts(report: var CheckResult, repo, baseRev, headRev: string, parsed: MapFile)
+
 proc checkMove*(repo, baseRev, headRev, mapText: string): CheckResult =
   ## Compare `baseRev` with `headRev` (empty: the work tree) using the map.
   ## A missing revision or a bad map line raises `ValueError`.
-  result = CheckResult(removed: @[], stayed: @[])
+  result = CheckResult(removed: @[], stayed: @[], extracts: @[])
   if baseRev.len == 0:
     userError("check needs a base revision")
   ensureRev(repo, baseRev)
@@ -877,6 +880,107 @@ proc checkMove*(repo, baseRev, headRev, mapText: string): CheckResult =
           result.removed.add "removed " & removed.name & " (" & pair.oldPath &
             ") differs from " & added[cand].item.name & " (" & added[cand].path &
             ") at line " & $diff.line & ": " & diff.left & " / " & diff.right
+  checkExtracts(result, repo, baseRev, headRev, parsed)
+
+proc bodyLines(it: Item): seq[string] =
+  result = @[]
+  let eq = findBodyEq(it.text)
+  if eq < 0 or eq + 1 >= it.text.len:
+    return
+  result = it.text[eq + 1 .. ^1].splitLines
+  if result.len > 0 and result[0].strip.len == 0:
+    result = result[1 .. ^1]
+
+proc dedent(lines: seq[string]): seq[string] =
+  result = @[]
+  var mind = high(int)
+  for line in lines:
+    if line.strip.len > 0:
+      mind = min(mind, indentOf(line))
+  if mind == high(int):
+    mind = 0
+  for line in lines:
+    if line.strip.len == 0:
+      result.add ""
+    elif line.len >= mind:
+      result.add line[mind .. ^1]
+    else:
+      result.add line.strip
+
+proc routinesNamed(items: seq[Item], name: string): seq[Item] =
+  result = @[]
+  let key = normIdent(name)
+  for it in items:
+    if it.kind in routineKinds and not it.forward and normIdent(it.name) == key:
+      result.add it
+
+proc runAt(hay, needle: seq[string]): int =
+  ## Index in `hay` where `needle` sits as a contiguous run, or -1.
+  result = -1
+  if needle.len == 0:
+    return 0
+  if hay.len < needle.len:
+    return -1
+  for start in 0 .. hay.len - needle.len:
+    var same = true
+    for k, line in needle:
+      if hay[start + k] != line:
+        same = false
+        break
+    if same:
+      return start
+
+proc firstMiss(hay, needle: seq[string]): tuple[line: int, have, want: string] =
+  ## 1-based line of `needle` that first fails, at the alignment that matches longest.
+  result = (1, "<end>", if needle.len > 0: needle[0] else: "")
+  var bestLen = -1
+  for start in 0 .. hay.len:
+    var n = 0
+    while n < needle.len and start + n < hay.len and hay[start + n] == needle[n]:
+      inc n
+    if n > bestLen:
+      bestLen = n
+      let at = if n < needle.len: n else: needle.len - 1
+      let have = if start + at < hay.len: hay[start + at] else: "<end>"
+      let want = if at < needle.len: needle[at] else: "<end>"
+      result = (at + 1, have, want)
+
+proc applyUndo(lines: seq[string], subs: seq[Sub]): seq[string]
+
+proc checkExtracts(report: var CheckResult, repo, baseRev, headRev: string, parsed: MapFile) =
+  for ex in parsed.extracts:
+    var owners: seq[Item] = @[]
+    if ex.path.len > 0:
+      owners = routinesNamed(itemsAt(repo, headRev, ex.path), ex.owner)
+    else:
+      for pair in parsed.files:
+        owners.add routinesNamed(itemsAt(repo, headRev, pair.newPath), ex.owner)
+    var glues: seq[tuple[path: string, item: Item]] = @[]
+    for pair in parsed.files:
+      for it in routinesNamed(itemsAt(repo, baseRev, pair.oldPath), ex.glue):
+        glues.add (pair.oldPath, it)
+    if owners.len == 0:
+      report.extracts.add "extract " & ex.owner & ": no such proc in a new file"
+      continue
+    if glues.len == 0:
+      report.extracts.add "extract " & ex.glue & ": no such proc at the base revision"
+      continue
+    let needle = dedent(bodyLines(owners[0]).applyUndo(parsed.subs))
+    var found = false
+    var miss = ""
+    for glue in glues:
+      let hay = dedent(bodyLines(glue.item))
+      if runAt(hay, needle) >= 0:
+        found = true
+        break
+      let bad = firstMiss(hay, needle)
+      miss = "extract " & ex.owner & " from " & ex.glue & " (" & glue.path &
+        ") fails at line " & $bad.line & ": " & bad.want & " / " & bad.have
+    if not found:
+      report.extracts.add miss
+
+proc applyUndo(lines: seq[string], subs: seq[Sub]): seq[string] =
+  result = undoSubs(lines.join("\n"), subs).splitLines
 
 proc cmdCheck(baseRev, headRev, mapPath: string) =
   if not fileExists(mapPath):
@@ -886,7 +990,9 @@ proc cmdCheck(baseRev, headRev, mapPath: string) =
     echo line
   for line in got.removed:
     echo line
-  if got.removed.len > 0:
+  for line in got.extracts:
+    echo line
+  if got.removed.len > 0 or got.extracts.len > 0:
     quit 1
 
 proc usage(): string =
