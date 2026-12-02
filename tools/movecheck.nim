@@ -22,7 +22,16 @@
 ## not fail the check: a move may add imports, exports, forwarders and a module
 ## header, and the reviewer reads them. A run that has anything to read is
 ## never empty. Exit 1 when a removed item, an extract or an overload drift
-## fails. `busy` lists local `track-*` branches
+## fails.
+##
+## Check (b), an `extract`: each owner's body, substitutions undone and
+## indentation normalised, is one contiguous run of the base glue. The lines
+## the head glue no longer has are exactly those bodies together. A line the
+## glue lost that no owner holds fails, and so does an owner line the glue
+## kept (a copy). Every owner is checked. Lines the glue gained are printed
+## under (c), headed `gained`.
+##
+## `busy` lists local `track-*` branches
 ## not merged into `--against` (default: the current branch). A branch is
 ## listed when `git diff <against>...<branch>` changes a line of an item the
 ## map moves, forwards or extracts from, or inserts a line strictly inside
@@ -1059,37 +1068,156 @@ proc firstMiss(hay, needle: seq[string]): tuple[line: int, have, want: string] =
 
 proc applyUndo(lines: seq[string], subs: seq[Sub]): seq[string]
 
-proc checkExtracts(report: var CheckResult, repo, baseRev, headRev: string, parsed: MapFile) =
-  for ex in parsed.extracts:
-    var owners: seq[Item] = @[]
-    if ex.path.len > 0:
-      owners = routinesNamed(itemsAt(repo, headRev, ex.path), ex.owner)
+proc lineDelta(base, head: seq[string]): tuple[lost: seq[string], gainedAt: seq[int]] =
+  ## Lines `head` no longer has, and the indices in `head` it gained.
+  result.lost = @[]
+  result.gainedAt = @[]
+  let n = base.len
+  let m = head.len
+  if n == 0 and m == 0:
+    return
+  if n > 0 and m > 400000 div n:
+    var have = initTable[string, int]()
+    for line in head:
+      if line in have: have[line] += 1 else: have[line] = 1
+    var seen = initTable[string, int]()
+    for line in base:
+      let used = if line in seen: seen[line] else: 0
+      let cap = if line in have: have[line] else: 0
+      if used < cap:
+        if line in seen: seen[line] += 1 else: seen[line] = 1
+      else:
+        result.lost.add line
+    seen = initTable[string, int]()
+    var baseCount = initTable[string, int]()
+    for line in base:
+      if line in baseCount: baseCount[line] += 1 else: baseCount[line] = 1
+    for j, line in head:
+      let used = if line in seen: seen[line] else: 0
+      let cap = if line in baseCount: baseCount[line] else: 0
+      if used < cap:
+        if line in seen: seen[line] += 1 else: seen[line] = 1
+      else:
+        result.gainedAt.add j
+    return
+  var dp = newSeq[seq[int]](n + 1)
+  for i in 0 .. n:
+    dp[i] = newSeq[int](m + 1)
+  for i in countdown(n - 1, 0):
+    for j in countdown(m - 1, 0):
+      if base[i] == head[j]:
+        dp[i][j] = dp[i + 1][j + 1] + 1
+      else:
+        dp[i][j] = max(dp[i + 1][j], dp[i][j + 1])
+  var i = 0
+  var j = 0
+  while i < n or j < m:
+    if i < n and j < m and base[i] == head[j]:
+      inc i
+      inc j
+    elif j < m and (i == n or dp[i][j + 1] >= dp[i + 1][j]):
+      result.gainedAt.add j
+      inc j
     else:
-      for pair in parsed.files:
-        owners.add routinesNamed(itemsAt(repo, headRev, pair.newPath), ex.owner)
-    var glues: seq[tuple[path: string, item: Item]] = @[]
-    for pair in parsed.files:
-      for it in routinesNamed(itemsAt(repo, baseRev, pair.oldPath), ex.glue):
-        glues.add (pair.oldPath, it)
-    if owners.len == 0:
-      report.extracts.add "extract " & ex.owner & ": no such proc in a new file"
-      continue
-    if glues.len == 0:
-      report.extracts.add "extract " & ex.glue & ": no such proc at the base revision"
-      continue
-    let needle = dedent(bodyLines(owners[0]).applyUndo(parsed.subs))
-    var found = false
-    var miss = ""
-    for glue in glues:
-      let hay = dedent(bodyLines(glue.item))
-      if runAt(hay, needle) >= 0:
-        found = true
-        break
-      let bad = firstMiss(hay, needle)
-      miss = "extract " & ex.owner & " from " & ex.glue & " (" & glue.path &
-        ") fails at line " & $bad.line & ": " & bad.want & " / " & bad.have
-    if not found:
-      report.extracts.add miss
+      result.lost.add base[i]
+      inc i
+
+proc bagOf(lines: seq[string]): Table[string, int] =
+  result = initTable[string, int]()
+  for line in lines:
+    if line in result:
+      result[line] += 1
+    else:
+      result[line] = 1
+
+proc bagsEqual(a, b: seq[string]): bool =
+  bagOf(a) == bagOf(b)
+
+proc accountMsg(who, glue, path: string, ownerLines, lost: seq[string]): string =
+  if bagsEqual(ownerLines, lost):
+    return ""
+  let have = bagOf(ownerLines)
+  let want = bagOf(lost)
+  for line in lost:
+    let nHave = if line in have: have[line] else: 0
+    if nHave < want[line]:
+      return "extract " & who & " from " & glue & " (" & path &
+        "): lost line no owner holds: " & line
+  for line in ownerLines:
+    let nWant = if line in want: want[line] else: 0
+    if have[line] > nWant:
+      return "extract " & who & " from " & glue & " (" & path & "): glue kept " & line
+  "extract " & who & " from " & glue & " (" & path & "): owner lines are not the lines glue lost"
+
+proc firstNamed(repo, rev: string, paths: seq[string], name: string): tuple[
+    path: string, item: Item, ok: bool] =
+  for path in paths:
+    let found = routinesNamed(itemsAt(repo, rev, path), name)
+    if found.len > 0:
+      return (path, found[0], true)
+
+proc checkExtracts(report: var CheckResult, repo, baseRev, headRev: string, parsed: MapFile) =
+  var oldPaths: seq[string] = @[]
+  var newPaths: seq[string] = @[]
+  for pair in parsed.files:
+    oldPaths.add pair.oldPath
+    newPaths.add pair.newPath
+  var glueOrder: seq[string] = @[]
+  var ownersOf = initTable[string, seq[tuple[owner, path: string]]]()
+  for ex in parsed.extracts:
+    if ex.glue notin ownersOf:
+      ownersOf[ex.glue] = @[]
+      glueOrder.add ex.glue
+    ownersOf[ex.glue].add (ex.owner, ex.path)
+  for glue in glueOrder:
+    let base = firstNamed(repo, baseRev, oldPaths, glue)
+    let head = firstNamed(repo, headRev, oldPaths, glue)
+    if not base.ok:
+      report.extracts.add "extract " & glue & ": no such proc at the base revision"
+    elif not head.ok:
+      report.extracts.add "extract " & glue & ": no such proc at the head"
+    else:
+      let baseBody = dedent(bodyLines(base.item))
+      let headRaw = dedent(bodyLines(head.item))
+      let headCmp = applyUndo(headRaw, parsed.subs)
+      let delta = lineDelta(baseBody, headCmp)
+      var ownerLines: seq[string] = @[]
+      var ownerNames: seq[string] = @[]
+      var runsOk = true
+      for spec in ownersOf[glue]:
+        let own = if spec.path.len > 0:
+            firstNamed(repo, headRev, @[spec.path], spec.owner)
+          else:
+            firstNamed(repo, headRev, newPaths, spec.owner)
+        if not own.ok:
+          report.extracts.add "extract " & spec.owner & ": no such proc in a new file"
+          runsOk = false
+        else:
+          let needle = dedent(bodyLines(own.item).applyUndo(parsed.subs))
+          if runAt(baseBody, needle) < 0:
+            let bad = firstMiss(baseBody, needle)
+            report.extracts.add "extract " & spec.owner & " from " & glue & " (" &
+              base.path & ") fails at line " & $bad.line & ": " & bad.want & " / " & bad.have
+            runsOk = false
+          else:
+            ownerNames.add spec.owner
+            for line in needle:
+              ownerLines.add line
+      if runsOk:
+        let who = if ownerNames.len > 0: ownerNames.join(", ") else: glue
+        let msg = accountMsg(who, glue, base.path, ownerLines, delta.lost)
+        if msg.len > 0:
+          report.extracts.add msg
+      if delta.gainedAt.len > 0:
+        var gain = "gained " & glue & " (" & base.path & ")"
+        let sameLen = headRaw.len == headCmp.len
+        for idx in delta.gainedAt:
+          gain.add '\n'
+          if sameLen and idx < headRaw.len:
+            gain.add headRaw[idx]
+          elif idx < headCmp.len:
+            gain.add headCmp[idx]
+        report.stayed.add gain
 
 proc applyUndo(lines: seq[string], subs: seq[Sub]): seq[string] =
   result = undoSubs(lines.join("\n"), subs).splitLines

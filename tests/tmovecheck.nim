@@ -22,6 +22,8 @@
 ## did not contain "track-ins".
 ## With added items dropped, `added_items_are_printed` did not compile:
 ## undeclared field: 'added'.
+## With an extract accepted as any subset, `extract_drops_last_line_fails`
+## and `extract_copy_fails` passed: extracts was empty.
 
 import std/[os, osproc, sequtils, strutils, tempfiles]
 import ../tools/movecheck
@@ -93,11 +95,19 @@ sub state.left -> c.left
 extract glue -> owner
 """
 
+proc glueRepo(headGlue, newSrc: string): string =
+  result = newRepo()
+  writeFile(result / "old.nim",
+    "proc glue() =\n  echo one\n  echo two\n  echo three\nproc keep() = echo 0\n")
+  commitAll(result, "base")
+  writeFile(result / "old.nim", headGlue)
+  writeFile(result / "new.nim", newSrc)
+
 proc extractRepo(ownerBody: string): string =
   result = newRepo()
   writeFile(result / "old.nim", glueSrc)
   commitAll(result, "base")
-  writeFile(result / "old.nim", "proc glue() =\n  echo state.left\n  echo two\n")
+  writeFile(result / "old.nim", "proc glue() =\n  owner()\n")
   writeFile(result / "new.nim", "proc alpha() = echo 0\nproc owner() =\n" & ownerBody)
 
 proc driftRepo(headNew: string): string =
@@ -270,6 +280,7 @@ proc main*() =
     let got = checkMove(repo, "HEAD", "", extractMap)
     doAssert got.removed.len == 0, got.removed.join("\n")
     doAssert got.extracts.len == 0, got.extracts.join("\n")
+    doAssert "gained " in renderCheck(got), renderCheck(got)
 
   block extract_swapped_lines_fail:
     let repo = extractRepo("    echo two\n    echo c.left\n")
@@ -488,6 +499,46 @@ proc main*() =
     doAssert "stayed-changed 0" in shown, shown
     doAssert "added 4" in shown, shown
     doAssert "removed-unmatched 0" in shown, shown
+
+  block extract_drops_last_line_fails:
+    let repo = glueRepo("proc glue() =\n  owner()\n",
+      "proc keep() = echo 0\nproc owner() =\n  echo one\n  echo two\n")
+    let got = checkMove(repo, "HEAD", "", "file old.nim -> new.nim\nextract glue -> owner\n")
+    doAssert got.extracts.len > 0, "dropped last line was accepted"
+    doAssert "owner" in got.extracts.join("\n"), got.extracts.join("\n")
+
+  block extract_drops_first_line_fails:
+    let repo = glueRepo("proc glue() =\n  owner()\n",
+      "proc keep() = echo 0\nproc owner() =\n  echo two\n  echo three\n")
+    let got = checkMove(repo, "HEAD", "", "file old.nim -> new.nim\nextract glue -> owner\n")
+    doAssert got.extracts.len > 0, "dropped first line was accepted"
+    doAssert "owner" in got.extracts.join("\n"), got.extracts.join("\n")
+
+  block extract_copy_fails:
+    let repo = glueRepo("proc glue() =\n  echo one\n  echo two\n  echo three\n",
+      "proc keep() = echo 0\nproc owner() =\n  echo one\n  echo two\n  echo three\n")
+    let got = checkMove(repo, "HEAD", "", "file old.nim -> new.nim\nextract glue -> owner\n")
+    doAssert got.extracts.len > 0, "unchanged glue was accepted"
+    doAssert "owner" in got.extracts.join("\n"), got.extracts.join("\n")
+
+  block extract_two_owners_pass:
+    let repo = glueRepo("proc glue() =\n  ownerA()\n  ownerB()\n",
+      "proc keep() = echo 0\nproc ownerA() =\n  echo one\n  echo two\nproc ownerB() =\n  echo three\n")
+    let got = checkMove(repo, "HEAD", "",
+      "file old.nim -> new.nim\nextract glue -> ownerA\nextract glue -> ownerB\n")
+    doAssert got.extracts.len == 0, got.extracts.join("\n")
+    let shown = renderCheck(got)
+    doAssert "gained " in shown, shown
+    doAssert "ownerA()" in shown and "ownerB()" in shown, shown
+
+  block extract_second_owner_wrong_fails:
+    let repo = glueRepo("proc glue() =\n  ownerA()\n  ownerB()\n",
+      "proc keep() = echo 0\nproc ownerA() =\n  echo one\n  echo two\n" &
+      "proc ownerB() =\n  echo three\n  echo extra\n")
+    let got = checkMove(repo, "HEAD", "",
+      "file old.nim -> new.nim\nextract glue -> ownerA\nextract glue -> ownerB\n")
+    doAssert got.extracts.len > 0, "the second owner was not checked"
+    doAssert "ownerB" in got.extracts.join("\n"), got.extracts.join("\n")
 
 when isMainModule:
   main()
