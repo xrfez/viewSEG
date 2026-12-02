@@ -16,8 +16,13 @@
 ##   drift-ok Unit kept for its fields
 ##
 ## `check` compares `--base` with `--head` (empty: the work tree). It prints
-## stayed diffs, silenced drift and failures. Exit 1 when a removed item, an
-## extract or an overload drift fails. `busy` lists local `track-*` branches
+## stayed diffs, every added item that no removed item matched (headed `new`,
+## whole, with its file and line), silenced drift and failures, then a summary
+## of moved, stayed-changed, added and removed-unmatched. An added item does
+## not fail the check: a move may add imports, exports, forwarders and a module
+## header, and the reviewer reads them. A run that has anything to read is
+## never empty. Exit 1 when a removed item, an extract or an overload drift
+## fails. `busy` lists local `track-*` branches
 ## not merged into `--against` (default: the current branch). A branch is
 ## listed when `git diff <against>...<branch>` changes a line of an item the
 ## map moves, forwards or extracts from, or inserts a line strictly inside
@@ -593,13 +598,19 @@ type
   CheckResult* = object
     ## What `check` found. `removed` is empty when every removed item was
     ## found, after substitutions, as an added item. `stayed` holds a unified
-    ## diff of each item that remained and changed; those diffs do not fail
-    ## the check.
+    ## diff of each item that remained and changed. `added` holds each new
+    ## item that no removed item matched, whole, under a `new` heading.
+    ## Stayed diffs and added items do not fail the check.
     removed*: seq[string]
     stayed*: seq[string]
+    added*: seq[string] ## new items under (c); headed `new`; not a failure
     extracts*: seq[string] ## check (b); empty when every extract was found
     drift*: seq[string] ## check (d); empty when every mentioned type is reached
     silenced*: seq[string] ## drift-ok lines; printed, and not a failure
+    nMoved*: int ## removed items found identical in a new file
+    nStayed*: int ## stayed items whose text changed
+    nAdded*: int ## added items no removed item matched
+    nRemoved*: int ## removed items that were not an identical add
 
   Added = object
     path: string
@@ -881,11 +892,19 @@ proc checkExtracts(report: var CheckResult, repo, baseRev, headRev: string, pars
 proc checkDrift(report: var CheckResult, repo, headRev, srcDir: string, parsed: MapFile,
     added: seq[Added])
 
+proc formatNew(path: string, it: Item): string =
+  result = "new " & it.kind & " " & it.name & " (" & path & ") line " & $it.firstLine
+  result.add '\n'
+  result.add it.text
+
 proc checkMove*(repo, baseRev, headRev, mapText: string, srcDir = "src"): CheckResult =
   ## Compare `baseRev` with `headRev` (empty: the work tree) using the map.
   ## `srcDir` (absolute, or relative to `repo`) is where check (d) looks for
   ## operator definitions. A missing revision or a bad map line raises `ValueError`.
-  result = CheckResult(removed: @[], stayed: @[], extracts: @[], drift: @[], silenced: @[])
+  ## Added items that no removed item matched are listed in `added` and do not
+  ## fail the check.
+  result = CheckResult(removed: @[], stayed: @[], added: @[], extracts: @[], drift: @[],
+    silenced: @[])
   if baseRev.len == 0:
     userError("check needs a base revision")
   ensureRev(repo, baseRev)
@@ -909,8 +928,11 @@ proc checkMove*(repo, baseRev, headRev, mapText: string, srcDir = "src"): CheckR
     let baseOld = itemsAt(repo, baseRev, pair.oldPath)
     let headOld = itemsAt(repo, headRev, pair.oldPath)
     let split = classify(baseOld, headOld)
+    var nMoved = 0
+    var nStayed = 0
     for stayed in split.stayed:
       if stayed.oldItem.text != stayed.newItem.text:
+        inc nStayed
         let label = if normIdent(stayed.oldItem.name) in forwarders: "forwarder " else: "stayed "
         result.stayed.add label & stayed.oldItem.name & " (" & pair.oldPath & ")\n" &
           unified(stayed.oldItem.text, stayed.newItem.text)
@@ -923,6 +945,7 @@ proc checkMove*(repo, baseRev, headRev, mapText: string, srcDir = "src"): CheckR
           break
       if exact >= 0:
         added[exact].used = true
+        inc nMoved
       else:
         var cand = -1
         let wantName = normIdent(applySubs(removed.name, parsed.subs))
@@ -934,12 +957,42 @@ proc checkMove*(repo, baseRev, headRev, mapText: string, srcDir = "src"): CheckR
           result.removed.add "removed " & removed.name & " (" & pair.oldPath &
             ") has no added item in a new file"
         else:
+          added[cand].used = true
           let diff = firstDiff(want, added[cand].item.text)
           result.removed.add "removed " & removed.name & " (" & pair.oldPath &
             ") differs from " & added[cand].item.name & " (" & added[cand].path &
             ") at line " & $diff.line & ": " & diff.left & " / " & diff.right
+    for it in split.added:
+      result.added.add formatNew(pair.oldPath, it)
+    result.nMoved += nMoved
+    result.nStayed += nStayed
+  for ad in added:
+    if not ad.used:
+      result.added.add formatNew(ad.path, ad.item)
+  result.nAdded = result.added.len
+  result.nRemoved = result.removed.len
   checkExtracts(result, repo, baseRev, headRev, parsed)
   checkDrift(result, repo, headRev, srcDir, parsed, added)
+
+proc renderCheck*(got: CheckResult): string =
+  ## What `check` prints. New items, stayed diffs and the summary are included,
+  ## so a run that has anything to read is never empty. The summary is last.
+  var parts: seq[string] = @[]
+  for line in got.stayed:
+    parts.add line
+  for line in got.added:
+    parts.add line
+  for line in got.silenced:
+    parts.add line
+  for line in got.removed:
+    parts.add line
+  for line in got.extracts:
+    parts.add line
+  for line in got.drift:
+    parts.add line
+  parts.add "summary: moved " & $got.nMoved & ", stayed-changed " & $got.nStayed &
+    ", added " & $got.nAdded & ", removed-unmatched " & $got.nRemoved
+  result = parts.join("\n")
 
 proc bodyLines(it: Item): seq[string] =
   result = @[]
@@ -1301,16 +1354,7 @@ proc cmdCheck(baseRev, headRev, srcDir, mapPath: string) =
   if not fileExists(mapPath):
     userError("no file " & mapPath)
   let got = checkMove(repoRoot(), baseRev, headRev, readFile(mapPath), srcDir)
-  for line in got.stayed:
-    echo line
-  for line in got.silenced:
-    echo line
-  for line in got.removed:
-    echo line
-  for line in got.extracts:
-    echo line
-  for line in got.drift:
-    echo line
+  echo renderCheck(got)
   if got.removed.len > 0 or got.extracts.len > 0 or got.drift.len > 0:
     quit 1
 

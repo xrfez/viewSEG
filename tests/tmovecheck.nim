@@ -20,6 +20,8 @@
 ## `section_keyword_is_not_an_entry` failed: Alpha's first line was 1, not 2.
 ## With insertions ignored, `busy_insert_inside_moved_item` failed: the report
 ## did not contain "track-ins".
+## With added items dropped, `added_items_are_printed` did not compile:
+## undeclared field: 'added'.
 
 import std/[os, osproc, sequtils, strutils, tempfiles]
 import ../tools/movecheck
@@ -460,6 +462,32 @@ proc main*() =
     git(repo, "checkout", "main")
     let got = busyCheck(repo, "main", "file old.nim -> new.nim\nforwarder stay\n")
     doAssert got.len == 0, got.join("\n")
+
+  block added_items_are_printed:
+    let repo = sectionRepo(
+      "proc alpha() = echo 1\nproc stay() = echo 2\n",
+      "import x\nexport x\nproc stay() = echo 2\n",
+      "## module\n\nimport y\nproc alpha() = echo 1\nproc smuggle() = echo 9\n")
+    let got = checkMove(repo, "HEAD", "", "file old.nim -> new.nim\n")
+    doAssert got.removed.len == 0, got.removed.join("\n")
+    let text = got.added.join("\n")
+    doAssert "new" in text, text
+    doAssert "import x" in text, text
+    doAssert "export x" in text, text
+    doAssert "old.nim" in text, text
+    doAssert "smuggle" in text, text
+    doAssert "import y" in text, text
+    doAssert "## module" in text, text
+    doAssert "new.nim" in text, text
+    doAssert "line " in text, text
+    let shown = renderCheck(got)
+    doAssert shown.len > 0, "a run with additions printed nothing"
+    doAssert "import x" in shown and "smuggle" in shown, shown
+    doAssert "summary:" in shown, shown
+    doAssert "moved 1" in shown, shown
+    doAssert "stayed-changed 0" in shown, shown
+    doAssert "added 4" in shown, shown
+    doAssert "removed-unmatched 0" in shown, shown
 
 when isMainModule:
   main()
