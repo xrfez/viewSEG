@@ -16,6 +16,8 @@
 ## Before busyCheck existed, `busy_reports_a_moved_item_only` did not compile:
 ## undeclared identifier: 'busyCheck'. With deleted diff lines ignored, that
 ## test failed: "track-hit" was not in the report.
+## With the section keyword kept on the first entry,
+## `section_keyword_is_not_an_entry` failed: Alpha's first line was 1, not 2.
 
 import std/[os, osproc, sequtils, strutils, tempfiles]
 import ../tools/movecheck
@@ -65,6 +67,13 @@ sub state.left -> c.left
 proc movedRepo(headOld, headNew: string): string =
   result = newRepo()
   writeFile(result / "old.nim", oldSrc)
+  commitAll(result, "base")
+  writeFile(result / "old.nim", headOld)
+  writeFile(result / "new.nim", headNew)
+
+proc sectionRepo(baseOld, headOld, headNew: string): string =
+  result = newRepo()
+  writeFile(result / "old.nim", baseOld)
   commitAll(result, "base")
   writeFile(result / "old.nim", headOld)
   writeFile(result / "new.nim", headNew)
@@ -143,7 +152,8 @@ proc main*() =
     let src = "## kinds\ntype\n  Alpha = object\n  ## second\n  Beta = object\n    x: int\n  Gamma = int\n"
     let items = splitItems(src)
     doAssert names(items) == @["Alpha", "Beta", "Gamma"], $names(items)
-    doAssert items[0].kind == "type" and items[0].text.startsWith("## kinds\ntype\n")
+    doAssert items[0].kind == "type" and items[0].text == "  Alpha = object"
+    doAssert items[0].firstLine == 3 and "## kinds" notin items[0].text
     doAssert items[1].text.startsWith("  ## second\n")
     doAssert items[0].exported == false
     doAssert "x: int" in items[1].text
@@ -312,6 +322,76 @@ proc main*() =
       "proc\talpha\tprivate\t1\t1\n" &
       "proc\tbeta\tprivate\t2\t3\toverload\talpha\n" &
       "proc\tbeta\tprivate\t4\t5\toverload\talpha\n"
+
+  block section_keyword_is_not_an_entry:
+    let src = "type\n  Alpha = object\n    n: int\n\n  Beta = int\n"
+    let items = splitItems(src)
+    doAssert names(items) == @["Alpha", "Beta"], $names(items)
+    doAssert items[0].firstLine == 2 and items[0].lastLine == 3
+    doAssert items[0].text == "  Alpha = object\n    n: int", items[0].text
+    doAssert items[1].firstLine == 5 and items[1].lastLine == 5
+    doAssert items[1].text == "  Beta = int", items[1].text
+    doAssert indexText(src) == "type\tAlpha\tprivate\t2\t3\ntype\tBeta\tprivate\t5\t5\n"
+    doAssert splitItems("type\n").len == 0
+    let noted = splitItems("type\n\n  ## note\n  Alpha = object\n")
+    doAssert noted.len == 1
+    doAssert noted[0].text == "  ## note\n  Alpha = object", noted[0].text
+    doAssert noted[0].firstLine == 3 and noted[0].lastLine == 4
+
+  block section_keywords_const_var_let:
+    for kw in ["const", "var", "let"]:
+      let src = kw & "\n  Alpha = 1\n  Beta = 2\n"
+      let items = splitItems(src)
+      doAssert names(items) == @["Alpha", "Beta"], kw
+      doAssert kw notin items[0].text, items[0].text
+      doAssert items[0].firstLine == 2 and items[1].text == "  Beta = 2"
+
+  block first_of_three_types_moves:
+    let repo = sectionRepo(
+      "type\n  Alpha = object\n    n: int\n  Beta = object\n    x: int\n  Gamma = int\n",
+      "type\n  Beta = object\n    x: int\n  Gamma = int\n",
+      "type\n  Alpha = object\n    n: int\n")
+    let got = checkMove(repo, "HEAD", "", "file old.nim -> new.nim\n")
+    doAssert got.removed.len == 0, got.removed.join("\n")
+    doAssert got.stayed.len == 0, got.stayed.join("\n")
+    doAssert "Beta" notin got.removed.join("\n") & got.stayed.join("\n")
+
+  block two_sections_merge_into_one:
+    let base = "type\n  Aye = object\n    n: int\n  Bee = object\n    k: int\n\n" &
+      "type\n  Cee = object\n    x: int\n  Dee = int\n  Eee = object\n    z: int\n" &
+      "  Eff = int\nproc keep() = discard\n"
+    let headNew = "type\n  Aye = object\n    n: int\n  Bee = object\n    k: int\n\n" &
+      "  Cee = object\n    x: int\n  Dee = int\n  Eee = object\n    z: int\n"
+    let headOld = "type\n  Eff = int\nproc keep() = discard\n"
+    let repo = sectionRepo(base, headOld, headNew)
+    let got = checkMove(repo, "HEAD", "", "file old.nim -> new.nim\n")
+    doAssert got.removed.len == 0, got.removed.join("\n")
+    doAssert got.stayed.len == 0, got.stayed.join("\n")
+
+  block merged_sections_changed_second_type_fails:
+    let base = "type\n  Aye = object\n    n: int\n  Bee = object\n    k: int\n\n" &
+      "type\n  Cee = object\n    x: int\n  Dee = int\n  Eee = object\n    z: int\n" &
+      "  Eff = int\nproc keep() = discard\n"
+    let headNew = "type\n  Aye = object\n    n: int\n  Bee = object\n    q: int\n\n" &
+      "  Cee = object\n    x: int\n  Dee = int\n  Eee = object\n    z: int\n"
+    let headOld = "type\n  Eff = int\nproc keep() = discard\n"
+    let repo = sectionRepo(base, headOld, headNew)
+    let got = checkMove(repo, "HEAD", "", "file old.nim -> new.nim\n")
+    doAssert got.removed.len > 0, "expected (a)"
+    doAssert "Bee" in got.removed[0], got.removed.join("\n")
+    doAssert "line 2" in got.removed[0], got.removed[0]
+    doAssert "k: int" in got.removed[0], got.removed[0]
+
+  block one_line_const_moves:
+    let items = splitItems("const X* = 1\n")
+    doAssert items.len == 1
+    doAssert items[0].kind == "const" and items[0].name == "X" and items[0].exported
+    doAssert items[0].text == "const X* = 1"
+    let repo = sectionRepo("const X* = 1\nproc stay() = discard\n",
+      "proc stay() = discard\n", "const X* = 1\n")
+    let got = checkMove(repo, "HEAD", "", "file old.nim -> new.nim\n")
+    doAssert got.removed.len == 0, got.removed.join("\n")
+    doAssert got.stayed.len == 0, got.stayed.join("\n")
 
 when isMainModule:
   main()

@@ -35,8 +35,12 @@
 ## not a closing bracket, and which is not inside a string or a `#[ ]#`
 ## comment. Comment lines and blank lines at column 0 directly above an item
 ## belong to it. A `type`, `const`, `var` or `let` section whose keyword is
-## alone on its line is cut into entries. The keyword line and the comments
-## above it belong to the first entry.
+## alone on its line is cut into entries. That keyword line belongs to no
+## entry: an entry is its own lines plus the comment and blank lines directly
+## above it inside the section. Leading and trailing blank lines are not part
+## of an item's text, so a keyword line that appears or vanishes, and blank
+## lines between entries, are not findings. `index` prints an entry's own
+## first and last line.
 
 import std/[algorithm, os, osproc, parseopt, sets, strutils, tables]
 
@@ -46,11 +50,11 @@ type
     kind*: string         ## the keyword that opens it
     name*: string         ## the declared name; empty when the line has none
     exported*: bool       ## true when the name is marked with `*`
-    firstLine*: int       ## 1-based, leading comments and blanks included
+    firstLine*: int       ## 1-based; a section keyword is not included
     lastLine*: int        ## 1-based, inclusive
     overload*: bool       ## another item of the file has the same name
     callees*: seq[string] ## other top-level routines the body mentions, in order
-    text*: string         ## the item's source, leading comments included
+    text*: string         ## source, leading comments included; no section keyword or edge blanks
     forward*: bool        ## a routine with no body
 
   StrMode = enum
@@ -322,6 +326,31 @@ proc joinLines(lines: seq[string], a, b: int): string =
     result.add '\n'
     result.add lines[i]
 
+proc withoutEdgeBlanks(text: string): string =
+  if text.len == 0:
+    return
+  let lines = text.splitLines
+  var a = 0
+  var b = lines.high
+  while a <= b and lines[a].strip.len == 0:
+    inc a
+  while b >= a and lines[b].strip.len == 0:
+    dec b
+  if a > b:
+    return
+  result = lines[a]
+  for i in a + 1 .. b:
+    result.add '\n'
+    result.add lines[i]
+
+proc edgeTrim(lines: seq[string], a, b: int): tuple[a, b: int] =
+  result.a = a
+  result.b = b
+  while result.a <= result.b and lines[result.a].strip.len == 0:
+    inc result.a
+  while result.b >= result.a and lines[result.b].strip.len == 0:
+    dec result.b
+
 proc finish(item: var Item) =
   if item.kind in routineKinds:
     item.forward = findBodyEq(item.text) < 0
@@ -337,6 +366,7 @@ proc makeItem(lines: seq[string], first, start, last: int, section: string): Ite
     let head = parseHead(lines[start])
     result = Item(kind: head.kind, name: head.name, exported: head.exported,
       firstLine: first + 1, lastLine: last + 1, text: joinLines(lines, first, last))
+  result.text = withoutEdgeBlanks(result.text)
   finish(result)
 
 const contWords = ["of", "else", "elif", "except", "finally", "and", "or", "xor",
@@ -391,8 +421,9 @@ proc splitSection(lines: seq[string], first, start, last: int, kind: string): se
     leads[di] = lead
   for di, d in decls:
     let endLine = if di + 1 < decls.len: leads[di + 1] - 1 else: last
-    let entryFirst = if di == 0: first else: leads[di]
-    result.add makeItem(lines, entryFirst, d, endLine, kind)
+    let trimmed = edgeTrim(lines, leads[di], endLine)
+    if trimmed.a <= trimmed.b:
+      result.add makeItem(lines, trimmed.a, d, trimmed.b, kind)
 
 proc markOverload(items: var seq[Item]) =
   var groups: Table[string, seq[int]]
@@ -453,7 +484,8 @@ proc sourceLines(source: string): seq[string] =
 
 proc splitItems*(source: string): seq[Item] =
   ## Top-level items of a Nim source. A `type`, `const`, `var` or `let`
-  ## section whose keyword stands alone is one item per entry.
+  ## section whose keyword stands alone is one item per entry. The keyword
+  ## line is not part of any entry.
   result = @[]
   let lines = sourceLines(source)
   var scan: Cursor
