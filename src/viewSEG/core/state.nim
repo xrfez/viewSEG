@@ -16998,6 +16998,62 @@ proc applyCmdSpectrumPanel(state: var AppState; cmd: Command) =
       if state.spectra.len == 1: state.spectrumReader.forget() # no window needs them
   if cmd.onScreen and cmd.origin == coAgent: inc live.front # the window brought forward
 
+proc applyCmdUnloadSurvey(state: var AppState; cmd: Command) =
+  let i = state.survey.find(cmd.layer)
+  if i < 0: state.ignore(cmd, $cmd.layer & " is not loaded")
+  elif state.survey.layers[i].origin != loSurveyFile:
+    state.ignore(cmd, $cmd.layer & " holds an open file's positions: they go when it is closed")
+  else:
+    let name = state.survey.layers[i].name
+    let wasKey = state.checkKey
+    discard state.survey.remove(cmd.layer)
+    state.pruneDerived()
+    state.log.add(sevInfo, name, name & " was taken out of the survey.")
+    if state.checkKey != wasKey: # the records were checked against it
+      for s in state.sessions:
+        if state.joinedRelations(s.id) < 0: state.checkRecords(s)
+
+proc applyCmdAddLeap(state: var AppState; cmd: Command) =
+  let date = LeapDate(year: cmd.leapYear, month: cmd.leapMonth, day: 1)
+  try:
+    var next = currentLeapTable().withLeap(date, cmd.leapStep)
+    if (date.year, date.month, date.day) >
+        (next.checkedTo.year, next.checkedTo.month, next.checkedTo.day):
+      next.checkedTo = date
+    state.adoptLeap(next, addedSentence(date, next.entries[^1].gpsMinusUtc))
+  except ValueError as e:
+    state.ignore(cmd, e.msg)
+
+proc applyCmdWindows(state: var AppState; cmd: Command) =
+  var trial = state.windows
+  let nameWhy = if cmd.window == widSlice and cmd.windowPatch.slice.name.isSome:
+      sliceNameProblem(cmd.windowPatch.slice.name.get)
+    elif cmd.window == widMap: state.windows.mapLayersProblem(cmd.windowPatch.map)
+    else: ""
+  if nameWhy.len > 0: state.ignore(cmd, nameWhy)
+  else: trial.apply(cmd.window, cmd.windowPatch)
+  if nameWhy.len == 0 and trial != state.windows:
+    # the Output window's, the Slice dialog's and a map layer's choices are the
+    # project's: with none open they last the session
+    let storing = stores(cmd.origin, knKeep, state.agentLevel) and
+      (cmd.window notin {widOutput, widSlice, widMap} or state.project.dir.len > 0)
+    state.windows.apply(cmd.window, cmd.windowPatch)
+    inc state.windowsRev
+    if storing:
+      let keptBefore = state.keptWindows
+      state.keptWindows.apply(cmd.window, cmd.windowPatch)
+      if state.keptWindows != keptBefore:
+        inc state.layoutRev
+        state.layoutAt = getMonoTime()
+    elif cmd.origin != coWindow:
+      state.notKept = true
+    if state.project.dir.len > 0 and state.project.readOnly:
+      state.log.add(sevInfo, "layouts", "Window settings are kept for this " &
+        "session: the project is read-only.")
+  if nameWhy.len == 0 and cmd.window == widMap:
+    state.adoptLoadedMap(resetMissing = true)
+    state.agreePatchedMap(cmd.windowPatch.map)
+
 proc applyCommand(state: var AppState; cmd: Command) =
   if cmd.kind in AuxRefused:
     let a = state.findPanel(cmd.panel)
@@ -17209,20 +17265,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
       if state.auxOpen and state.auxIndex < 0: discard state.addPanel(prAux)
       state.followAux()
   of ckSpectrumPanel: state.applyCmdSpectrumPanel(cmd)
-  of ckUnloadSurvey:
-    let i = state.survey.find(cmd.layer)
-    if i < 0: state.ignore(cmd, $cmd.layer & " is not loaded")
-    elif state.survey.layers[i].origin != loSurveyFile:
-      state.ignore(cmd, $cmd.layer & " holds an open file's positions: they go when it is closed")
-    else:
-      let name = state.survey.layers[i].name
-      let wasKey = state.checkKey
-      discard state.survey.remove(cmd.layer)
-      state.pruneDerived()
-      state.log.add(sevInfo, name, name & " was taken out of the survey.")
-      if state.checkKey != wasKey: # the records were checked against it
-        for s in state.sessions:
-          if state.joinedRelations(s.id) < 0: state.checkRecords(s)
+  of ckUnloadSurvey: state.applyCmdUnloadSurvey(cmd)
   of ckSetCompare: state.setCompare(cmd)
   of ckClearCompare: state.clearCompare(cmd)
   of ckSwapCompare: state.swapCompare()
@@ -17249,16 +17292,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckUndoShotEdit: state.undoShotEditCmd(cmd)
   of ckRedoShotEdit: state.redoShotEditCmd(cmd)
   of ckShotLayout: state.shotLayoutCmd(cmd)
-  of ckAddLeap:
-    let date = LeapDate(year: cmd.leapYear, month: cmd.leapMonth, day: 1)
-    try:
-      var next = currentLeapTable().withLeap(date, cmd.leapStep)
-      if (date.year, date.month, date.day) >
-          (next.checkedTo.year, next.checkedTo.month, next.checkedTo.day):
-        next.checkedTo = date
-      state.adoptLeap(next, addedSentence(date, next.entries[^1].gpsMinusUtc))
-    except ValueError as e:
-      state.ignore(cmd, e.msg)
+  of ckAddLeap: state.applyCmdAddLeap(cmd)
   of ckRemoveLeap:
     let why = removeLeapProblem()
     if why.len > 0: state.ignore(cmd, why)
@@ -17275,35 +17309,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckCutGather: state.cutGatherCmd(cmd)
   of ckExportShotSps: state.exportShotSpsCmd(cmd)
   of ckUnderlay: state.underlayCommand(cmd)
-  of ckWindows:
-    var trial = state.windows
-    let nameWhy = if cmd.window == widSlice and cmd.windowPatch.slice.name.isSome:
-        sliceNameProblem(cmd.windowPatch.slice.name.get)
-      elif cmd.window == widMap: state.windows.mapLayersProblem(cmd.windowPatch.map)
-      else: ""
-    if nameWhy.len > 0: state.ignore(cmd, nameWhy)
-    else: trial.apply(cmd.window, cmd.windowPatch)
-    if nameWhy.len == 0 and trial != state.windows:
-      # the Output window's, the Slice dialog's and a map layer's choices are the
-      # project's: with none open they last the session
-      let storing = stores(cmd.origin, knKeep, state.agentLevel) and
-        (cmd.window notin {widOutput, widSlice, widMap} or state.project.dir.len > 0)
-      state.windows.apply(cmd.window, cmd.windowPatch)
-      inc state.windowsRev
-      if storing:
-        let keptBefore = state.keptWindows
-        state.keptWindows.apply(cmd.window, cmd.windowPatch)
-        if state.keptWindows != keptBefore:
-          inc state.layoutRev
-          state.layoutAt = getMonoTime()
-      elif cmd.origin != coWindow:
-        state.notKept = true
-      if state.project.dir.len > 0 and state.project.readOnly:
-        state.log.add(sevInfo, "layouts", "Window settings are kept for this " &
-          "session: the project is read-only.")
-    if nameWhy.len == 0 and cmd.window == widMap:
-      state.adoptLoadedMap(resetMissing = true)
-      state.agreePatchedMap(cmd.windowPatch.map)
+  of ckWindows: state.applyCmdWindows(cmd)
   of ckAgentLevel:
     if not keeps(cmd.origin):
       state.ignore(cmd, "The user does this in the window.")
