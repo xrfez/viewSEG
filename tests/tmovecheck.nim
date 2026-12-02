@@ -25,6 +25,12 @@
 ## With an extract line still accepted, `extract_line_is_refused` failed:
 ## the exit code was 1, and the output was
 ## "extract glue: no such proc at the base revision".
+## With a lone keyword ignored, `const_to_var_in_place_fails` printed only
+## "summary: moved 0, stayed-changed 0, added 0, removed-unmatched 0".
+## `const_to_let_across_a_move_fails` printed only
+## "summary: moved 1, stayed-changed 0, added 0, removed-unmatched 0".
+## With a vanished keyword line reported, `dropped_type_line_prints_nothing`
+## named Beta.
 
 import std/[os, osproc, sequtils, strutils, tempfiles]
 import ../tools/movecheck
@@ -122,6 +128,13 @@ proc toolExe(): string =
     "--nimcache:" & (dir / "nimcache"), "-o:" & result,
     root / "tools" / "movecheck.nim"]))
   doAssert build.exitCode == 0, build.output
+
+proc runCheck(repo, mapText: string): tuple[output: string, code: int] =
+  writeFile(repo / "map.txt", mapText)
+  let ran = execCmdEx(quoteShell(toolExe()) & " check --base:HEAD " &
+    quoteShell(repo / "map.txt"), workingDir = repo,
+    options = {poStdErrToStdOut, poUsePath})
+  result = (ran.output, ran.exitCode)
 
 proc names(items: seq[Item]): seq[string] =
   result = @[]
@@ -371,6 +384,8 @@ proc main*() =
     let got = checkMove(repo, "HEAD", "", "file old.nim -> new.nim\n")
     doAssert got.removed.len == 0, got.removed.join("\n")
     doAssert got.stayed.len == 0, got.stayed.join("\n")
+    let shown = renderCheck(got)
+    doAssert "->" notin shown, shown
 
   block merged_sections_changed_second_type_fails:
     let base = "type\n  Aye = object\n    n: int\n  Bee = object\n    k: int\n\n" &
@@ -559,6 +574,50 @@ proc main*() =
     let got = checkMove(repo, "HEAD", "",
       "file old.nim -> new.nim\nsub state.compareA -> c.compareA\n")
     doAssert got.removed.len == 0, got.removed.join("\n")
+
+  block const_to_var_in_place_fails:
+    let repo = sectionRepo(
+      "const\n  Alpha = 1\nproc stay() = discard\n",
+      "var\n  Alpha = 1\nproc stay() = discard\n",
+      "")
+    let shown = renderCheck(checkMove(repo, "HEAD", "", "file old.nim -> new.nim\n"))
+    doAssert "Alpha" in shown, shown
+    doAssert "old.nim" in shown, shown
+    doAssert "line 2" in shown, shown
+    doAssert "const -> var" in shown, shown
+    doAssert "keyword-changed 1" in shown, shown
+    let (output, code) = runCheck(repo, "file old.nim -> new.nim\n")
+    doAssert code == 1, $code & "\n" & output
+    doAssert "const -> var" in output, output
+
+  block const_to_let_across_a_move_fails:
+    let repo = sectionRepo(
+      "const\n  Alpha = 1\nproc stay() = discard\n",
+      "proc stay() = discard\n",
+      "let\n  Alpha = 1\n")
+    let shown = renderCheck(checkMove(repo, "HEAD", "", "file old.nim -> new.nim\n"))
+    doAssert "Alpha" in shown, shown
+    doAssert "new.nim" in shown, shown
+    doAssert "line 2" in shown, shown
+    doAssert "const -> let" in shown, shown
+    let (output, code) = runCheck(repo, "file old.nim -> new.nim\n")
+    doAssert code == 1, $code & "\n" & output
+    doAssert "const -> let" in output, output
+
+  block dropped_type_line_prints_nothing:
+    let repo = sectionRepo(
+      "type\n  Alpha = object\n    n: int\ntype\n  Beta = object\n    x: int\n",
+      "type\n  Alpha = object\n    n: int\n  Beta = object\n    x: int\n",
+      "")
+    let got = checkMove(repo, "HEAD", "", "file old.nim -> new.nim\n")
+    doAssert got.removed.len == 0, got.removed.join("\n")
+    let shown = renderCheck(got)
+    doAssert "Alpha" notin shown, shown
+    doAssert "Beta" notin shown, shown
+    doAssert "->" notin shown, shown
+    let (output, code) = runCheck(repo, "file old.nim -> new.nim\n")
+    doAssert code == 0, $code & "\n" & output
+    doAssert "Alpha" notin output and "Beta" notin output, output
 
   block camel_sub_move_keeps_spelling:
     let repo = sectionRepo(

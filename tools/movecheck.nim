@@ -20,10 +20,11 @@
 ## `check` compares `--base` with `--head` (empty: the work tree). It prints
 ## stayed diffs, every added item that no removed item matched (headed `new`,
 ## whole, with its file and line), silenced drift and failures, then a summary
-## of moved, stayed-changed, added and removed-unmatched. An added item does
-## not fail the check: a move may add imports, exports, forwarders and a module
-## header, and the reviewer reads them. A run that has anything to read is
-## never empty. Exit 1 when a removed item or an overload drift fails.
+## of moved, stayed-changed, added, removed-unmatched and keyword-changed.
+## An added item does not fail the check: a move may add imports, exports,
+## forwarders and a module header, and the reviewer reads them. A run that
+## has anything to read is never empty. Exit 1 when a removed item, an
+## overload drift, or a `const`, `let` or `var` keyword change fails.
 ##
 ## `busy` lists local `track-*` branches
 ## not merged into `--against` (default: the current branch). A branch is
@@ -50,8 +51,11 @@
 ## alone on its line is cut into entries. That keyword line belongs to no
 ## entry: an entry is its own lines plus the comment and blank lines directly
 ## above it inside the section. Leading and trailing blank lines are not part
-## of an item's text, so a keyword line that appears or vanishes, and blank
-## lines between entries, are not findings. `index` prints an entry's own
+## of an item's text. A lone keyword line that appears or vanishes, while
+## every entry keeps the same keyword, is not a finding, nor are blank lines
+## between entries. An entry whose keyword differs is printed with its file,
+## line and name, as old keyword -> new keyword, and counted. A `const`,
+## `let` or `var` change fails the check. `index` prints an entry's own
 ## first and last line.
 
 import std/[algorithm, os, osproc, parseopt, sets, strutils, tables]
@@ -79,6 +83,8 @@ type
 
 const routineKinds = ["proc", "func", "method", "iterator", "template", "macro",
   "converter"]
+const sectionKinds = ["type", "const", "var", "let"]
+const mutableKinds = ["const", "let", "var"]
 
 proc userError(msg: string) {.noreturn.} =
   raise newException(ValueError, msg)
@@ -605,16 +611,20 @@ type
     ## found, after substitutions, as an added item. `stayed` holds a unified
     ## diff of each item that remained and changed. `added` holds each new
     ## item that no removed item matched, whole, under a `new` heading.
-    ## Stayed diffs and added items do not fail the check.
+    ## Stayed diffs and added items do not fail the check. `keywords` names
+    ## each section entry whose governing keyword changed.
     removed*: seq[string]
     stayed*: seq[string]
     added*: seq[string] ## new items under (c); headed `new`; not a failure
     drift*: seq[string] ## check (d); empty when every mentioned type is reached
     silenced*: seq[string] ## drift-ok lines; printed, and not a failure
+    keywords*: seq[string] ## section entries whose keyword changed
     nMoved*: int ## removed items found identical in a new file
     nStayed*: int ## stayed items whose text changed
     nAdded*: int ## added items no removed item matched
     nRemoved*: int ## removed items that were not an identical add
+    nKeyword*: int ## section entries whose governing keyword changed
+    keywordFail*: bool ## a const, let or var keyword changed
 
   Added = object
     path: string
@@ -870,13 +880,83 @@ proc formatNew(path: string, it: Item): string =
   result.add '\n'
   result.add it.text
 
+proc sectionEntry(it: Item): bool =
+  it.kind in sectionKinds and it.name.len > 0
+
+proc sameSection(baseIt, headIt: Item, subs: seq[Sub]): bool =
+  if not sectionEntry(baseIt) or not sectionEntry(headIt):
+    return false
+  normIdent(applySubs(baseIt.name, subs)) == normIdent(headIt.name) and
+    applySubs(baseIt.text, subs) == headIt.text
+
+proc takeMatch(headItems: seq[Item], used: var seq[bool], baseIt: Item, subs: seq[Sub]): int =
+  result = -1
+  for j, headIt in headItems:
+    if used[j]:
+      discard
+    elif sameSection(baseIt, headIt, subs):
+      used[j] = true
+      return j
+
+proc noteKeyword(report: var CheckResult, baseIt, headIt: Item, path: string) =
+  if baseIt.kind == headIt.kind:
+    return
+  report.keywords.add headIt.name & " (" & path & ") line " & $headIt.firstLine &
+    ": " & baseIt.kind & " -> " & headIt.kind
+  inc report.nKeyword
+  if baseIt.kind in mutableKinds or headIt.kind in mutableKinds:
+    report.keywordFail = true
+
+proc keywordsInPlace(report: var CheckResult, repo, baseRev, headRev, path: string) =
+  let baseItems = itemsAt(repo, baseRev, path)
+  let headItems = itemsAt(repo, headRev, path)
+  var used = newSeq[bool](headItems.len)
+  for baseIt in baseItems:
+    let j = takeMatch(headItems, used, baseIt, @[])
+    if j >= 0:
+      noteKeyword(report, baseIt, headItems[j], path)
+
+proc keywordsMoved(report: var CheckResult, repo, baseRev, headRev: string, parsed: MapFile) =
+  for pair in parsed.files:
+    if pair.oldPath == pair.newPath:
+      discard
+    else:
+      let baseItems = itemsAt(repo, baseRev, pair.oldPath)
+      let headOld = itemsAt(repo, headRev, pair.oldPath)
+      let headNew = itemsAt(repo, headRev, pair.newPath)
+      var stayed = newSeq[bool](headOld.len)
+      var arrived = newSeq[bool](headNew.len)
+      for baseIt in baseItems:
+        if not sectionEntry(baseIt):
+          discard
+        elif takeMatch(headOld, stayed, baseIt, @[]) >= 0:
+          discard
+        else:
+          let j = takeMatch(headNew, arrived, baseIt, parsed.subs)
+          if j >= 0:
+            noteKeyword(report, baseIt, headNew[j], pair.newPath)
+
+proc checkKeywords(report: var CheckResult, repo, baseRev, headRev: string, parsed: MapFile) =
+  ## Governing keyword of each section entry, in place and after a move.
+  ## A lone keyword line that appears or vanishes is not itself a finding.
+  var seen: HashSet[string]
+  for pair in parsed.files:
+    if pair.oldPath notin seen:
+      seen.incl pair.oldPath
+      keywordsInPlace(report, repo, baseRev, headRev, pair.oldPath)
+    if pair.newPath != pair.oldPath and pair.newPath notin seen:
+      seen.incl pair.newPath
+      keywordsInPlace(report, repo, baseRev, headRev, pair.newPath)
+  keywordsMoved(report, repo, baseRev, headRev, parsed)
+
 proc checkMove*(repo, baseRev, headRev, mapText: string, srcDir = "src"): CheckResult =
   ## Compare `baseRev` with `headRev` (empty: the work tree) using the map.
   ## `srcDir` (absolute, or relative to `repo`) is where check (d) looks for
   ## operator definitions. A missing revision or a bad map line raises `ValueError`.
   ## Added items that no removed item matched are listed in `added` and do not
-  ## fail the check.
-  result = CheckResult(removed: @[], stayed: @[], added: @[], drift: @[], silenced: @[])
+  ## fail the check. A `const`, `let` or `var` keyword change does.
+  result = CheckResult(removed: @[], stayed: @[], added: @[], drift: @[], silenced: @[],
+    keywords: @[])
   if baseRev.len == 0:
     userError("check needs a base revision")
   ensureRev(repo, baseRev)
@@ -943,6 +1023,7 @@ proc checkMove*(repo, baseRev, headRev, mapText: string, srcDir = "src"): CheckR
       result.added.add formatNew(ad.path, ad.item)
   result.nAdded = result.added.len
   result.nRemoved = result.removed.len
+  checkKeywords(result, repo, baseRev, headRev, parsed)
   checkDrift(result, repo, headRev, srcDir, parsed, added)
 
 proc renderCheck*(got: CheckResult): string =
@@ -959,8 +1040,11 @@ proc renderCheck*(got: CheckResult): string =
     parts.add line
   for line in got.drift:
     parts.add line
+  for line in got.keywords:
+    parts.add line
   parts.add "summary: moved " & $got.nMoved & ", stayed-changed " & $got.nStayed &
-    ", added " & $got.nAdded & ", removed-unmatched " & $got.nRemoved
+    ", added " & $got.nAdded & ", removed-unmatched " & $got.nRemoved &
+    ", keyword-changed " & $got.nKeyword
   result = parts.join("\n")
 
 const driftOps = ["==", "<", "<=", "$", "cmp", "hash"]
@@ -1224,7 +1308,7 @@ proc cmdCheck(baseRev, headRev, srcDir, mapPath: string) =
     userError("no file " & mapPath)
   let got = checkMove(repoRoot(), baseRev, headRev, readFile(mapPath), srcDir)
   echo renderCheck(got)
-  if got.removed.len > 0 or got.drift.len > 0:
+  if got.removed.len > 0 or got.drift.len > 0 or got.keywordFail:
     quit 1
 
 proc stripAB(path: string): string =
