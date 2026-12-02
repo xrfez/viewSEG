@@ -1844,8 +1844,9 @@ type
     recordsSaid: bool ## that what is remembered cannot be kept was said
     writeSaid: bool ## that a write failed was said (until a write is made)
     shotStoreJobs: seq[JobId]
-      ## stores of a saved shot log still listed (`submitShotStore`); cancelled in
-      ## `leaveProject` before the project is forgotten
+      ## stores and drops of a shot log's job rows still listed (`submitShotStore`,
+      ## `submitShotStoreDelete`); cancelled in `leaveProject` before the project
+      ## is forgotten
     heldMail: seq[Msg]
       ## messages taken in while records were handed over (`handOverRecords`), not of the
       ## store thread: taken in by the next `drainInbox`, before what came since
@@ -10196,6 +10197,8 @@ func storedRemovedLine(files: seq[string]): string =
     " first imported from " & (if files.len == 1: "was" else: "were") &
     " not opened or changed."
 
+proc submitShotStoreDelete(state: var AppState; key: string)
+
 proc removeShotLogCmd(state: var AppState; cmd: Command) =
   if cmd.logIndex < 0 or cmd.logIndex >= state.shotLogs.len:
     state.ignore(cmd, "no such shot log")
@@ -10224,6 +10227,7 @@ proc removeShotLogCmd(state: var AppState; cmd: Command) =
   state.project.doc.shotLogs = left
   state.projectChanged()
   state.submitShotDelete(stored)
+  state.submitShotStoreDelete(stored)
   state.log.add(sevInfo, "shot log", storedRemovedLine(@[stored]))
 
 proc clearShotLogCmd(state: var AppState; cmd: Command) =
@@ -10254,7 +10258,9 @@ proc clearShotLogCmd(state: var AppState; cmd: Command) =
       state.project.doc.shotLogs = @[]
       state.projectChanged()
       state.saveProject(first = true) # now, not `SaveDelay` later: the copies go next
-      for file in stored: state.submitShotDelete(file, afterDocument = true)
+      for file in stored:
+        state.submitShotDelete(file, afterDocument = true)
+        state.submitShotStoreDelete(file)
     state.log.add(sevInfo, "shot log", "The shot log" & (if held == 1: " was" else: "s were") &
       " cleared" & (if held > 1: " (" & $held & " logs)" else: "") &
       (if stored.len > 0: "; the project " & state.project.doc.name & " keeps none now" else: "") &
@@ -10442,6 +10448,8 @@ proc tookShotImport(state: var AppState; w: ShotLogWork) =
   state.settleShotMap(r.log, r.map)
   if r.usedLast: state.log.add(sevInfo, "shot log", ColumnsAsLast)
 
+proc submitShotStore(state: var AppState; loaded: LoadedShotLog)
+
 proc tookShotLoad(state: var AppState; w: ShotLogWork) =
   if not state.inProject: return
   let r = w.sink.result
@@ -10459,6 +10467,7 @@ proc tookShotLoad(state: var AppState; w: ShotLogWork) =
   state.follow.keep(loaded.id, r.index)
   state.setShotLayer(loaded, r.layer)
   inc state.shotLogsRev
+  state.submitShotStore(loaded)
 
 func recordsWanted(state: AppState): string
 
@@ -10470,7 +10479,7 @@ proc dropEndedStores(state: var AppState) =
   state.shotStoreJobs = live
 
 proc cancelShotStores(state: var AppState) =
-  ## Stops every shot-log store still listed, before the project is forgotten.
+  ## Stops every shot-log store or drop still listed, before the project is forgotten.
   ## One already past its cancel check still asks the store captured at submit.
   for id in state.shotStoreJobs: discard state.jobs.cancel(id)
   state.shotStoreJobs.setLen(0)
@@ -10494,6 +10503,24 @@ proc submitShotStore(state: var AppState; loaded: LoadedShotLog) =
   let id = state.jobs.submit(storeShotLogSpec(loaded.name, state.recordsPath),
     storeShotLogWork(loaded.stored, loaded.view, loaded.map, headers, access,
       state.inbox.poster))
+  state.shotStoreJobs.add id
+
+proc submitShotStoreDelete(state: var AppState; key: string) =
+  ## One background delete of the job rows stored under `key`. Nothing is
+  ## submitted when `key` was never stored, or when the project database is
+  ## not the one open, or when the project is not a writable one with an id.
+  if key.len == 0: return
+  if not state.inProject or state.readOnlyProject: return
+  if not isProjectId(state.project.doc.id): return
+  let wanted = recordsWanted(state)
+  if wanted.len == 0 or wanted == state.userRecordsPath: return
+  if not state.recordsOn or state.recordsStore == NoStore: return
+  if state.recordsPath != wanted: return
+  let access = state.recordsAccess
+  if access.isNone or access.store != state.recordsStore: return
+  state.dropEndedStores()
+  let id = state.jobs.submit(deleteShotLogSpec(key, state.recordsPath),
+    deleteShotLogWork(key, access, state.inbox.poster))
   state.shotStoreJobs.add id
 
 proc tookShotSave(state: var AppState; w: ShotLogWork) =

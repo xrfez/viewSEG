@@ -1,9 +1,10 @@
-## The job that stores a saved shot log in the job tables.
+## The jobs that store a shot log in the job tables, and that delete one when
+## it leaves the project.
 ##
-## The rows are built from the view already in memory. The file is not read
-## again. One replace is asked of the store captured when the job was
-## submitted. A cancel before that ask sends nothing. A refused ask is logged
-## once, with the store's words, and not asked again.
+## A replace is built from the view already in memory. The file is not read
+## again. One replace, or one delete, is asked of the store captured when the
+## job was submitted. A cancel before that ask sends nothing. A refused ask is
+## logged once, with the store's words, and not asked again.
 
 import std/[math, options, times]
 import inbox, jobrows, jobs, log, shotlog
@@ -72,5 +73,22 @@ proc storeShotLogWork*(key: string; view: ShotView; map: ShotLogMap;
     if ctx.cancelled or access.isNone: return
     let answer = access.link.ask(
       jobRequest(access.store, replaceLogPayload(key, rows)), jobAskMs)
+    if ctx.cancelled: return
+    if answer.kind != akOk: noteStore(to, ctx.id, answer.why)
+
+proc deleteShotLogSpec*(name, held: string): JobSpec =
+  ## The job that deletes shot log `name` from the job tables. It needs `held`
+  ## (the records database) to itself, so a hold on that file keeps it queued.
+  let title = if name.len == 0: "Drop shot log" else: "Drop " & name
+  JobSpec(title: title, lane: jlBackground, exclusive: @[held], auto: true)
+
+proc deleteShotLogWork*(key: string; access: RecordsAccess; to: Poster): JobWork =
+  ## Asks one delete of `access.store` for `key`. Sends nothing when cancelled
+  ## before the ask. A refusal is logged once and not asked again. A key that
+  ## is not there is not a failure. Does not read a file.
+  result = proc (ctx: JobContext) {.gcsafe.} =
+    if ctx.cancelled or access.isNone: return
+    let answer = access.link.ask(
+      jobRequest(access.store, deleteLogPayload(key)), jobAskMs)
     if ctx.cancelled: return
     if answer.kind != akOk: noteStore(to, ctx.id, answer.why)
