@@ -41,7 +41,9 @@
 ## plot.display.fixedClip"; with a field `gadget` added to `Settings`, "a
 ## setting nobody has decided on: gadget"; with `editTraces` keeping an
 ## agent's edits (`keep = true`), "the agent's edits are remembered"; without `treated` in the
-## file list's entries, the agent's kind could not be read back (a key error).
+## file list's entries, the agent's kind could not be read back (a key error); with the
+## choice issued after the survey file was loaded, "the agent's choice of a system was not
+## kept" (a loaded file is refused, and the choice is not stored).
 
 import std/[json, math, options, os, sequtils, strutils, tables]
 import parseSEG
@@ -481,6 +483,16 @@ proc main*() =
       doAssert st.remembered(dir) == 0, "the agent's edits are remembered: " & dumpRows(dir)
       st.agent(%*{"kind": "clear edits"})
       st.agent(%*{"kind": "clear selection"})
+      # Before the file is loaded: the choice is kept, and taken back. Seen to fail
+      # when this stood after the join, which loads the file and refuses the choice.
+      st.agent(%*{"kind": "choose crs", "crsChoice": {"path": sps.s, "code": "EPSG:4267",
+        "byHand": true}})
+      var system = CrsDef()
+      when HaveCoords:
+        doAssert st.settle(st.crsChoices.chosenFor(sps.s, system)) and
+          system.code == "EPSG:4267", "the agent's choice of a system was not kept"
+      st.agent(%*{"kind": "choose crs", "crsChoice": {"path": sps.s, "byHand": false}})
+      doAssert not st.crsChoices.chosenFor(sps.s, system), "the choice was not taken back"
       st.agent(%*{"kind": "join geometry", "joinFiles": [{"path": sps.s, "kind": "SPS"},
         {"path": sps.r, "kind": "SPS"}, {"path": sps.x, "kind": "SPS"}]})
       st.agent(%*{"kind": "select unmatched"})
@@ -490,14 +502,18 @@ proc main*() =
         "byHand": true}})
       var chosen = suNotGiven
       doAssert st.unitChoices.chosenFor([sps.r, sps.s], chosen) and chosen == suMetres
+      # The file is loaded: the same command is refused with the lock sentence.
+      let lockedAt = st.log.nextSerial
       st.agent(%*{"kind": "choose crs", "crsChoice": {"path": sps.s, "code": "EPSG:4267",
         "byHand": true}})
-      var system = CrsDef()
-      when HaveCoords:
-        doAssert st.settle(st.crsChoices.chosenFor(sps.s, system)) and system.code == "EPSG:4267",
-          "the agent's choice of a system was not kept"
-      st.agent(%*{"kind": "choose crs", "crsChoice": {"path": sps.s, "byHand": false}})
-      doAssert not st.crsChoices.chosenFor(sps.s, system), "the choice was not taken back"
+      let lockedWant = "The coordinate system of " & sps.s.extractFilename &
+        " cannot be changed while the survey is loaded: clear the survey " &
+        "(Project > Clear survey), choose the system, then load the survey files again."
+      var locked = ""
+      for e in st.log.since(lockedAt):
+        if e.source == "project" and sps.s.extractFilename in e.text: locked = e.text
+      doAssert locked == lockedWant, locked
+      doAssert not st.crsChoices.chosenFor(sps.s, system), "a refused choice was stored"
       st.agent(%*{"kind": "load survey", "paths": [sps.s, sps.r, sps.x]})
       doAssert st.survey.layers.len >= 3, $st.survey.layers.len
       var layer = NoSurveyLayer
