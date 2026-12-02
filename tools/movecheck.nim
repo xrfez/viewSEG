@@ -20,9 +20,11 @@
 ## extract or an overload drift fails. `busy` lists local `track-*` branches
 ## not merged into `--against` (default: the current branch). A branch is
 ## listed when `git diff <against>...<branch>` changes a line of an item the
-## map moves, forwards or extracts from. Exit 1 if any; otherwise it prints
-## `none`. Which items moved is read from `--against` (the work tree, when
-## that branch is checked out), because the map does not name them.
+## map moves, forwards or extracts from, or inserts a line strictly inside
+## that item. An insertion between items is not listed. Exit 1 if any;
+## otherwise it prints `none`. Which items moved is read from `--against`
+## (the work tree, when that branch is checked out), because the map does
+## not name them.
 ##
 ## `index` prints one tab-separated line per top-level item: kind, name,
 ## `exported` or `private`, first line, last line, the word `overload` when
@@ -1320,17 +1322,28 @@ proc stripAB(path: string): string =
     p = p[2 .. ^1]
   result = p
 
-proc hunkMinus(diffText: string): seq[tuple[path: string, lines: seq[int]]] =
-  ## Changed lines of the old side of a unified diff, one entry per hunk.
+type
+  DiffHunk = object
+    path: string
+    lines: seq[int]
+    inserts: seq[tuple[pred, nxt: int]]
+
+proc diffHunks(diffText: string): seq[DiffHunk] =
+  ## Old-side lines a hunk deletes, and insertions as the old lines they sit
+  ## between (`pred` before the insert, `nxt` after). A zero-count hunk header
+  ## names the line before the insert.
   result = @[]
   var path = ""
   var oldLine = 0
+  var zero = false
   var active = false
   var touched: seq[int] = @[]
+  var inserts: seq[tuple[pred, nxt: int]] = @[]
   template flush() =
-    if active and path.len > 0 and touched.len > 0:
-      result.add (path, touched)
+    if active and path.len > 0 and (touched.len > 0 or inserts.len > 0):
+      result.add DiffHunk(path: path, lines: touched, inserts: inserts)
     touched = @[]
+    inserts = @[]
     active = false
   for line in diffText.splitLines:
     if line.startsWith("diff --git "):
@@ -1349,21 +1362,43 @@ proc hunkMinus(diffText: string): seq[tuple[path: string, lines: seq[int]]] =
       let comma = body.find(',')
       if comma < 0:
         oldLine = parseInt(body)
+        zero = false
       else:
         oldLine = parseInt(body[0 ..< comma])
+        zero = parseInt(body[comma + 1 .. ^1]) == 0
       active = true
       touched = @[]
+      inserts = @[]
     elif active:
-      if line.len == 0 or line[0] == '+':
+      if line.len == 0:
         discard
+      elif line[0] == '+':
+        let nxt = if zero: oldLine + 1 else: oldLine
+        inserts.add (nxt - 1, nxt)
       elif line[0] == '-':
         touched.add oldLine
         inc oldLine
+        zero = false
       elif line[0] == '\\':
         discard
       else:
         inc oldLine
+        zero = false
   flush()
+
+proc contentSpan(lines: seq[string], it: Item): tuple[a, b: int] =
+  ## 1-based span of `it`, without leading or trailing blank lines.
+  result.a = it.firstLine
+  result.b = it.lastLine
+  while result.a <= result.b and result.a >= 1 and result.a <= lines.len and
+      lines[result.a - 1].strip.len == 0:
+    inc result.a
+  while result.b >= result.a and result.b >= 1 and result.b <= lines.len and
+      lines[result.b - 1].strip.len == 0:
+    dec result.b
+
+func insertInside(span: tuple[a, b: int], pred, nxt: int): bool =
+  pred >= span.a and nxt <= span.b and pred < nxt
 
 proc trackBranches(repo, against: string): seq[string] =
   result = @[]
@@ -1405,8 +1440,9 @@ proc interestAt(repo, preRev, postRev: string, parsed: MapFile): HashSet[string]
 
 proc busyCheck*(repo, against, mapText: string): seq[string] =
   ## Local `track-*` branches not merged into `against` whose diff changes a
-  ## line of an item the map moves, forwards or extracts from. Empty when none.
-  ## A missing branch or a bad map line raises `ValueError`.
+  ## line of an item the map moves, forwards or extracts from, or inserts a
+  ## line strictly inside that item. An insertion between items is not a hit.
+  ## Empty when none. A missing branch or a bad map line raises `ValueError`.
   result = @[]
   if against.len == 0:
     userError("busy needs a branch")
@@ -1431,8 +1467,12 @@ proc busyCheck*(repo, against, mapText: string): seq[string] =
     let (diffText, code) = runGit(repo, args)
     if code != 0:
       continue
-    for hit in hunkMinus(diffText):
-      let items = itemsAt(repo, pre, hit.path)
+    for hit in diffHunks(diffText):
+      let (text, found) = readAt(repo, pre, hit.path)
+      if not found:
+        continue
+      let lines = sourceLines(text)
+      let items = splitItems(text)
       var byItem: Table[int, seq[int]]
       for line in hit.lines:
         var idx = -1
@@ -1444,6 +1484,17 @@ proc busyCheck*(repo, against, mapText: string): seq[string] =
           if idx notin byItem:
             byItem[idx] = @[]
           byItem[idx].add line
+      for ins in hit.inserts:
+        var idx = -1
+        for i, it in items:
+          if normIdent(it.name) in names and
+              insertInside(contentSpan(lines, it), ins.pred, ins.nxt):
+            idx = i
+            break
+        if idx >= 0:
+          if idx notin byItem:
+            byItem[idx] = @[]
+          byItem[idx].add ins.pred
       var idxs: seq[int] = @[]
       for idx, _ in byItem:
         idxs.add idx

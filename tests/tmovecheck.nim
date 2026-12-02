@@ -18,6 +18,8 @@
 ## test failed: "track-hit" was not in the report.
 ## With the section keyword kept on the first entry,
 ## `section_keyword_is_not_an_entry` failed: Alpha's first line was 1, not 2.
+## With insertions ignored, `busy_insert_inside_moved_item` failed: the report
+## did not contain "track-ins".
 
 import std/[os, osproc, sequtils, strutils, tempfiles]
 import ../tools/movecheck
@@ -392,6 +394,72 @@ proc main*() =
     let got = checkMove(repo, "HEAD", "", "file old.nim -> new.nim\n")
     doAssert got.removed.len == 0, got.removed.join("\n")
     doAssert got.stayed.len == 0, got.stayed.join("\n")
+
+  block busy_insert_inside_moved_item:
+    let repo = newRepo()
+    writeFile(repo / "old.nim", "proc alpha() =\n  echo 1\n  echo 2\nproc stay() = echo 3\n")
+    commitAll(repo, "base")
+    git(repo, "checkout", "-b", "track-ins")
+    writeFile(repo / "old.nim", "proc alpha() =\n  echo 1\n  echo 9\n  echo 2\nproc stay() = echo 3\n")
+    commitAll(repo, "insert")
+    git(repo, "checkout", "main")
+    writeFile(repo / "old.nim", "proc stay() = echo 3\n")
+    writeFile(repo / "new.nim", "proc alpha() =\n  echo 1\n  echo 2\n")
+    commitAll(repo, "move")
+    let got = busyCheck(repo, "main", "file old.nim -> new.nim\n")
+    let text = got.join("\n")
+    doAssert "track-ins" in text, text
+    doAssert "alpha" in text, text
+
+  block busy_insert_between_items_is_not_a_hit:
+    let repo = newRepo()
+    writeFile(repo / "old.nim", "proc alpha() =\n  echo 1\n  echo 2\nproc stay() = echo 3\n")
+    commitAll(repo, "base")
+    git(repo, "checkout", "-b", "track-gap")
+    writeFile(repo / "old.nim",
+      "proc alpha() =\n  echo 1\n  echo 2\nproc mid() = echo 0\nproc stay() = echo 3\n")
+    commitAll(repo, "insert")
+    git(repo, "checkout", "main")
+    writeFile(repo / "old.nim", "proc stay() = echo 3\n")
+    writeFile(repo / "new.nim", "proc alpha() =\n  echo 1\n  echo 2\n")
+    commitAll(repo, "move")
+    let got = busyCheck(repo, "main", "file old.nim -> new.nim\n")
+    doAssert got.len == 0, got.join("\n")
+
+  block busy_insert_inside_forwarder_and_extract:
+    let fwd = newRepo()
+    writeFile(fwd / "old.nim", "proc alpha() = echo 1\nproc stay() =\n  echo 2\n  echo 3\n")
+    commitAll(fwd, "base")
+    git(fwd, "checkout", "-b", "track-fwd")
+    writeFile(fwd / "old.nim", "proc alpha() = echo 1\nproc stay() =\n  echo 2\n  echo 9\n  echo 3\n")
+    commitAll(fwd, "insert")
+    git(fwd, "checkout", "main")
+    let fwdGot = busyCheck(fwd, "main", "file old.nim -> new.nim\nforwarder stay\n")
+    doAssert "track-fwd" in fwdGot.join("\n"), fwdGot.join("\n")
+    doAssert "stay" in fwdGot.join("\n")
+    let glue = newRepo()
+    writeFile(glue / "old.nim", "proc glue() =\n  echo 1\n  echo 2\nproc other() = echo 0\n")
+    commitAll(glue, "base")
+    git(glue, "checkout", "-b", "track-glue")
+    writeFile(glue / "old.nim", "proc glue() =\n  echo 1\n  echo 9\n  echo 2\nproc other() = echo 0\n")
+    commitAll(glue, "insert")
+    git(glue, "checkout", "main")
+    let ex = busyCheck(glue, "main", "file old.nim -> new.nim\nextract glue -> owner\n")
+    doAssert "track-glue" in ex.join("\n"), ex.join("\n")
+    doAssert "glue" in ex.join("\n")
+
+  block busy_insert_in_gap_before_forwarder_is_not_a_hit:
+    let repo = newRepo()
+    writeFile(repo / "old.nim",
+      "proc alpha() =\n  echo 1\n  echo 2\n\nproc stay() =\n  echo 3\n  echo 4\n")
+    commitAll(repo, "base")
+    git(repo, "checkout", "-b", "track-gap")
+    writeFile(repo / "old.nim",
+      "proc alpha() =\n  echo 1\n  echo 2\n\nproc mid() = echo 0\nproc stay() =\n  echo 3\n  echo 4\n")
+    commitAll(repo, "insert")
+    git(repo, "checkout", "main")
+    let got = busyCheck(repo, "main", "file old.nim -> new.nim\nforwarder stay\n")
+    doAssert got.len == 0, got.join("\n")
 
 when isMainModule:
   main()
