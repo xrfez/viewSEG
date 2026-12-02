@@ -117,7 +117,7 @@ from shotfollow import ShotQuery, ShotMatch
 import pathlist, signatures, sweeppairs, nif
 import agentlevels, analysis, analysisreader, breaknorm, closer, compare, comparejobs, components,
   correlatejobs,
-  coordreport, crsdef, crsjobs, crsrows,
+  coordreport, crsdef, crsrows,
   correlateread, cutgather, cutgatherjobs, diskio,
   edits, filejobs,
   filelist, filememory, filesystem, firstbreakjobs, firstbreaks, identity, inbox, inspector, jobs,
@@ -11250,10 +11250,6 @@ func fileCrsLockedWords(state: AppState; name: string; origin: CommandOrigin): s
   else:
     "The coordinate system of " & name & " cannot be changed while the survey is loaded. " & why
 
-proc refuseCrs(state: var AppState; code, why: string) =
-  state.log.add(sevWarning, "project", "The coordinate system \"" & code.shownCode &
-    "\" was not set: " & why & ".")
-
 # --------------------------------------------------- pictures under the map --
 
 proc underlayPaths(state: AppState; e: UnderlayEntry): seq[string] =
@@ -13102,23 +13098,17 @@ proc onFinished(state: var AppState; job: JobInfo) =
   if state.endBreaksWork(job): return
   if state.endMemoryWork(job): return
   if job.id == state.crs.catalogJob:
-    state.crs.catalogJob = NoJob
-    if state.crs.catalog.status == catLoading:
-      # It posted before it finished, unless it was cancelled or failed.
-      state.crs.catalog.status = catUnavailable
-      state.crs.catalog.retry = true
-      state.crs.catalog.reason = if job.state == jsFailed: "the list failed (" & job.error & ")"
-        else: "the list was not read (the reading was stopped)"
+    # It posted before it finished, unless it was cancelled or failed.
+    state.crs.finishCatalogJob(job)
     return
   for k, h in state.crs.headJobs:
     if h.job == job.id:
       # Its head was posted before it finished, unless it was cancelled or failed.
       let i = state.surveyHead(h.path)
       if i >= 0 and not state.crs.heads[i].done:
-        state.crs.heads[i].done = true
-        state.crs.heads[i].problem = if job.state == jsFailed: "its headers cannot be read (" &
-          job.error & ")" else: "its headers were not read (the reading was stopped)"
-      state.crs.headJobs.delete(k)
+        state.crs.markHeadStopped(i, if job.state == jsFailed: "its headers cannot be read (" &
+          job.error & ")" else: "its headers were not read (the reading was stopped)")
+      state.crs.dropHeadJob(k)
       return
   # A carried join's end is said by endJoin's drop line alone (not again here).
   let carriedEnd = job.id == state.joining.job and state.joining.carried
@@ -16958,7 +16948,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckChooseUnit:
     if cmd.unitChoice.survey.len == 0 and cmd.unitChoice.file.len == 0:
       state.ignore(cmd, "it names no survey file and no seismic file")
-    else: state.crs.unitChoices.choose(cmd.unitChoice)
+    else: state.crs.chooseUnit(cmd.unitChoice)
   of ckChooseCrs: state.chooseCrs(cmd)
   of ckSurveyUnits: state.applyCmdSurveyUnits(cmd)
   of ckPrepare:
@@ -17195,14 +17185,10 @@ proc drainInbox*(state: var AppState): bool =
     of mkAnalysis: state.takeAnalysis(move m)
     of mkSurveyHead:
       let i = state.surveyHead(m.surveyHead.file.path)
-      if i >= 0: state.crs.heads[i] = move m.surveyHead
+      if i >= 0: state.crs.storeSurveyHead(i, move m.surveyHead)
     of mkCrsCatalog:
       if m.job == state.crs.catalogJob:
-        if m.catalogProblem.len > 0:
-          state.crs.catalog = CrsCatalog(status: catUnavailable, reason: m.catalogProblem,
-            retry: m.catalogRetry)
-        else:
-          state.crs.catalog = CrsCatalog(status: catReady, rows: move m.catalogRows)
+        state.crs.takeCatalog(m.catalogProblem, m.catalogRetry, move m.catalogRows)
     of mkCrsChecked: state.takeCrs(m)
     of mkUnderlayOpened, mkUnderlayFailed: state.takeUnderlay(m)
     of mkProject: state.takeProject(move m)

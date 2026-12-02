@@ -11,36 +11,36 @@ type
   CrsState* = object
     ## The coordinate systems of this run: survey headers, the library's list,
     ## choices, and the look-ups still waiting.
-    heads*: seq[SurveyHead]
+    heads: seq[SurveyHead]
       ## what survey files' headers say of their unit, as read for the
       ## import's window (`ckSurveyUnits`), by the path it named
-    headJobs*: seq[tuple[job: JobId; path: string]]
+    headJobs: seq[tuple[job: JobId; path: string]]
       ## the job reading each of `heads` that is not done
-    catalog*: CrsCatalog
+    catalog: CrsCatalog
       ## the coordinate systems the library lists, read once (`needCrsCatalog`)
-    catalogJob*: JobId = NoJob
-    runCrs*: Option[CrsDef]
+    catalogJob: JobId = NoJob
+    runCrs: Option[CrsDef]
       ## the coordinate system for this run: chosen with no project open, never kept, dropped
       ## when a project opens
-    crsSerial*: int
+    crsSerial: int
       ## the number of the last look-up asked for or voided (`ckProjectCrs`, `ckChooseCrs`)
-    crsProjectAsk*: int
+    crsProjectAsk: int
       ## the look-up whose answer the project's (or the run's) system takes; another is stale
-    crsFileAsks*: Table[string, tuple[ask: int; store: bool; origin: CommandOrigin]]
+    crsFileAsks: Table[string, tuple[ask: int; store: bool; origin: CommandOrigin]]
       ## per survey file, the look-up whose answer its choice takes, whether that
       ## answer is kept on the file's survey copy (a window, or an agent who may keep),
       ## and who asked, so a late refusal uses their words
-    crsChoices*: ImportCrs
+    crsChoices: ImportCrs
       ## the systems the user chose by hand for survey files in the import's window
-    crsChoiceStores*: Table[string, bool]
+    crsChoiceStores: Table[string, bool]
       ## whether the session choice for that path was allowed to be kept when it was made
-    unitChoices*: ImportUnits
+    unitChoices: ImportUnits
       ## the units the user chose by hand in the import's window
-    unitsWarned*: string
-    unitsSaid*: HashSet[string] ## the units said to disagree, once a session
-                                  ## the disagreement of the units the loaded files name said last
-                                  ## (`unitsDisagree`); "" while they agree
-    crsWarned*: HashSet[string]
+    unitsWarned: string
+    unitsSaid: HashSet[string] ## the units said to disagree, once a session
+                                 ## the disagreement of the units the loaded files name said last
+                                 ## (`unitsDisagree`); "" while they agree
+    crsWarned: HashSet[string]
       ## the files (by path) already warned about for stating another coordinate system than
       ## the project's: one warning per file per run
 
@@ -48,17 +48,55 @@ type
     ## What the caller still does after `takeCrs` has written the coordinate-system
     ## state, in this order: keep a choice on the survey copy, forget a choice past
     ## the limit, set the project's system, say `say`, and place the underlays again.
-    keepPath*: string
-    keepDef*: CrsDef
-    dropped*: string
-    setProject*: bool
-    say*: string
-    sev*: Severity
-    reopen*: bool
+    keepPath*: string ## the survey file whose choice is kept on its copy; "" when none
+    keepDef*: CrsDef ## the system kept with `keepPath`
+    dropped*: string ## a choice past the limit, forgotten; "" when none was
+    setProject*: bool ## the caller writes `m.crsDef` into the open project
+    say*: string ## the sentence the caller logs; "" when there is nothing to say
+    sev*: Severity ## how `say` is logged
+    reopen*: bool ## the caller places the underlays again
 
 const CrsLockedWords* = "The project's coordinate system cannot be changed while the " &
   "project has a survey: remove the survey files to change it."
   ## What a change of the project's system is told once a survey is imported.
+
+func heads*(crs: CrsState): lent seq[SurveyHead] {.inline.} =
+  ## What survey files' headers say of their unit (`ckSurveyUnits`); `done`
+  ## false while a file's job runs.
+  crs.heads
+
+func headJobs*(crs: CrsState): lent seq[tuple[job: JobId; path: string]] {.inline.} =
+  ## The jobs still reading a survey file's headers, and the path each reads.
+  crs.headJobs
+
+func catalog*(crs: CrsState): lent CrsCatalog {.inline.} =
+  ## The coordinate systems the library lists: `catIdle` until asked, then
+  ## `catLoading`, `catReady`, or `catUnavailable`.
+  crs.catalog
+
+func catalogJob*(crs: CrsState): JobId {.inline.} =
+  ## The job reading the library's list; `NoJob` when none is.
+  crs.catalogJob
+
+func runCrs*(crs: CrsState): lent Option[CrsDef] {.inline.} =
+  ## The coordinate system chosen for this run, when no project is open.
+  crs.runCrs
+
+func crsSerial*(crs: CrsState): int {.inline.} =
+  ## The number of the last look-up asked for or voided.
+  crs.crsSerial
+
+func crsChoices*(crs: CrsState): lent ImportCrs {.inline.} =
+  ## The systems the user chose by hand for survey files this session.
+  crs.crsChoices
+
+func unitChoices*(crs: CrsState): lent ImportUnits {.inline.} =
+  ## The units the user chose by hand (`ckChooseUnit`).
+  crs.unitChoices
+
+func unitsWarned*(crs: CrsState): lent string {.inline.} =
+  ## The disagreement last said; "" while the loaded files' units agree.
+  crs.unitsWarned
 
 func surveyHead(crs: CrsState; path: string): int =
   ## The index in `heads` of what survey file `path`'s headers say; -1 when it
@@ -263,3 +301,37 @@ proc applyCmdSurveyUnits*(crs: var CrsState; cmd: Command; jobs: var Jobs;
       if i >= 0: crs.heads[i] = SurveyHead(file: f)
       else: crs.heads.add SurveyHead(file: f)
       crs.headJobs.add (job, f.path)
+
+proc finishCatalogJob*(crs: var CrsState; job: JobInfo) =
+  ## The catalog job ended without posting a list: drop it, and mark the list
+  ## unavailable so a later ask can try again.
+  crs.catalogJob = NoJob
+  if crs.catalog.status == catLoading:
+    crs.catalog.status = catUnavailable
+    crs.catalog.retry = true
+    crs.catalog.reason = if job.state == jsFailed: "the list failed (" & job.error & ")"
+      else: "the list was not read (the reading was stopped)"
+
+proc markHeadStopped*(crs: var CrsState; i: int; problem: string) =
+  ## The header read for `heads[i]` ended without a head: say `problem` and mark it done.
+  crs.heads[i].done = true
+  crs.heads[i].problem = problem
+
+proc dropHeadJob*(crs: var CrsState; k: int) =
+  ## Drops the header-read job at `k`. It has finished.
+  crs.headJobs.delete(k)
+
+proc chooseUnit*(crs: var CrsState; c: UnitChoice) =
+  ## Records the unit the user chose by hand (`ckChooseUnit`).
+  crs.unitChoices.choose(c)
+
+proc storeSurveyHead*(crs: var CrsState; i: int; head: sink SurveyHead) =
+  ## Stores the headers read for the file already at `heads[i]`.
+  crs.heads[i] = head
+
+proc takeCatalog*(crs: var CrsState; problem: string; retry: bool; rows: sink seq[CrsRow]) =
+  ## Stores the catalog the job read, or why it could not.
+  if problem.len > 0:
+    crs.catalog = CrsCatalog(status: catUnavailable, reason: problem, retry: retry)
+  else:
+    crs.catalog = CrsCatalog(status: catReady, rows: rows)
