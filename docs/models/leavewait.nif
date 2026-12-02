@@ -1,0 +1,119 @@
+(stmts#Hypothesis: leaving a project (close, switch, new, quit) races one runner.
+ A late post of the old job is applied to the next project; a wait that reuses stop
+ latches stopping so a later submit never runs; a wait that starts only once the
+ open job has finished never starts when that job is queued behind a runner that
+ does not answer; a wait that holds the jobs lock deadlocks the runner's finish.
+ Source: jobs.nim submit 477, ask 379, stop 561, runner 305, abandon 591, tend 604;
+ state.nim shutdown 2357, leaveProject 9992, openProject 10057, takeOpened 10593,
+ ckCloseProject 17032, drainInbox 17271, onFinished 13162.
+ Drop rule: once the leave has started, a delivery of the old job (inbox post or
+ finish record) is dropped, never applied. Abandoned counts as gone. stopping
+ stays false on a leave. Quit still sets stopping.
+ Design 0 proposed, 1 reuse stop, 2 cancel alone, 3 wait only at install.
+ Mut 1 swap while the runner is still in the old job, 2 no drop, 3 wait holding
+ the lock, 4 quit does not broadcast. Deadline is one step.#
+  (variables :ph.0. :pj.0. :rn.0. :box.0. :stp.0. :sub.0. :abd.0. :lk.0. :err.0.)
+  (assign Design.0. 0)
+  (assign Mut.0. 0)
+  (assign Witness.0. (false))
+
+  (def :Init.0.
+    (or
+      (and (prime ph.0. 0) (prime pj.0. 0) (prime rn.0. 1) (prime box.0. 0)
+        (prime stp.0. 0) (prime sub.0. 0) (prime abd.0. 0) (prime lk.0. 0)
+        (prime err.0. 0))
+      (and (prime ph.0. 0) (prime pj.0. 0) (prime rn.0. 0) (prime box.0. 0)
+        (prime stp.0. 0) (prime sub.0. 0) (prime abd.0. 0) (prime lk.0. 0)
+        (prime err.0. 0))))
+
+  (def :Live.0. (and (eq err.0. 0) (eq lk.0. 0)))
+
+  (def :Drop.0.#once leave has started, the old delivery is not applied#
+    (and (eq Design.0. 0) (not (eq Mut.0. 2)) (not (eq Mut.0. 1))
+      (not (eq ph.0. 0)) (not (eq Design.0. 2))))
+
+  (def :Post.0.#runner, unlocked, inbox lock only (work posts before it returns)#
+    (and Live.0. (eq rn.0. 1) (eq box.0. 0) (prime box.0. 1)))
+
+  (def :Arrive.0.#runner, unlocked: work returned, needs the jobs lock to finish#
+    (and Live.0. (eq rn.0. 1) (prime rn.0. 2)))
+
+  (def :Finish.0.#runner, jobs lock: finish unless abandoned (jobs.nim:356)#
+    (and Live.0. (eq rn.0. 2)
+      (prime rn.0. 3)
+      (if (and (eq abd.0. 0) (eq box.0. 0)) (prime box.0. 1) (and))))
+
+  (def :Leave.0.#UI: cancel, do not set stopping, wait has not returned#
+    (and Live.0. (eq ph.0. 0) (not (eq Design.0. 3))
+      (if (or (eq Design.0. 2) (eq Mut.0. 1))
+        (and (prime ph.0. 2) (prime pj.0. 1))
+        (if (eq Design.0. 1)
+          (and (prime ph.0. 1) (prime stp.0. 1))
+          (and (prime ph.0. 1) (prime stp.0. 0)
+            (prime lk.0. (if (eq Mut.0. 3) 1 0)))))))
+
+  (def :Deadline.0.#UI, lock not held: one step, abandon if still out, wait returns#
+    (and (eq err.0. 0) (eq ph.0. 1) (eq lk.0. 0)
+      (prime ph.0. 2)
+      (if (or (eq rn.0. 1) (eq rn.0. 2)) (prime abd.0. 1) (and))))
+
+  (def :Swap.0.#UI: project changes only after the wait (abandoned counts as gone)#
+    (and Live.0. (eq ph.0. 2) (eq pj.0. 0) (prime pj.0. 1)))
+
+  (def :Drain.0.#UI: apply, or drop by the leave rule#
+    (and Live.0. (eq box.0. 1)
+      (if Drop.0.
+        (prime box.0. 2)
+        (if (eq pj.0. 1)
+          (and (prime box.0. 4) (prime err.0. 1))
+          (prime box.0. 3)))))
+
+  (def :Submit.0.#UI: after the wait a submit runs; stopping refuses it#
+    (and (eq err.0. 0) (eq sub.0. 0) (eq lk.0. 0)
+      (or (eq ph.0. 2) (eq ph.0. 4))
+      (if (eq stp.0. 1)
+        (and (prime sub.0. 2)
+          (if (eq ph.0. 2) (prime err.0. 3) (and)))
+        (prime sub.0. 3))))
+
+  (def :RunNew.0.#new runner after abandon, or the same runner once idle#
+    (and Live.0. (eq sub.0. 3) (eq stp.0. 0)
+      (or (eq abd.0. 1) (eq rn.0. 3) (eq rn.0. 0))
+      (prime sub.0. 1)))
+
+  (def :Install.0.#switch submits the open job first: the wait never starts#
+    (and Live.0. (eq Design.0. 3) (eq ph.0. 0) (eq sub.0. 0)
+      (prime sub.0. 3)))
+
+  (def :StuckOpen.0.#open job queued behind a runner that does not answer#
+    (and (eq err.0. 0) (eq Design.0. 3) (eq sub.0. 3) (eq ph.0. 0)
+      (or (eq rn.0. 1) (eq rn.0. 2))
+      (prime err.0. 2)))
+
+  (def :Held.0.#wait holds the jobs lock while the runner needs it#
+    (and (eq err.0. 0) (eq lk.0. 1) (eq ph.0. 1) (prime err.0. 4)))
+
+  (def :Quit.0.#UI: stopping latched, wait is one step, broadcast wakes a waiter#
+    (and Live.0. (eq ph.0. 0)
+      (prime stp.0. 1) (prime ph.0. 4)
+      (if (or (eq rn.0. 1) (eq rn.0. 2)) (prime abd.0. 1)
+        (if (eq rn.0. 0)
+          (if (eq Mut.0. 4) (prime err.0. 5) (prime rn.0. 4))
+          (and)))))
+
+  (def :Next.0.
+    (or Post.0. Arrive.0. Finish.0. Leave.0. Deadline.0. Swap.0. Drain.0.
+      Submit.0. RunNew.0. Install.0. StuckOpen.0. Held.0. Quit.0.))
+
+  (def :Safe.0.
+    (and (eq err.0. 0)
+      (implies (eq ph.0. 4) (and (eq stp.0. 1) (not (eq sub.0. 1))))
+      (implies (eq sub.0. 1) (eq stp.0. 0))))
+
+  (def :Reached.0.#leave returned, next project, old post dropped, later submit ran#
+    (and (eq ph.0. 2) (eq pj.0. 1) (eq sub.0. 1) (eq box.0. 2) (eq stp.0. 0)
+      (eq abd.0. 1) (eq err.0. 0)))
+
+  (spec (always-stutter Init.0. Next.0.
+    (tuple ph.0. pj.0. rn.0. box.0. stp.0. sub.0. abd.0. lk.0. err.0.)))
+  (check (if Witness.0. (not Reached.0.) Safe.0.)))
