@@ -13,6 +13,9 @@
 ## descriptor`" from the write and the hook (the message box) was never called.
 ## With `claimInstance` returning `icStarted` without looking at the lock,
 ## `claimInstance(held) == icAlreadyRunning` failed: "held lock was not refused".
+## With a flock failure that is not another copy holding the lock returned as
+## not locked and `failure` empty, `lockNotHeldDoesNotRefuse` refused the start
+## ("refused the start").
 ##
 ## A second start on a data folder whose lock is held says viewSEG is already
 ## running, exits 1, and does no window work. Another data folder starts. The
@@ -27,6 +30,8 @@
 import std/[options, os, strutils, times]
 when defined(posix):
   import std/posix
+when defined(linux):
+  import utils/flockfail
 import viewSEG
 import viewSEG/core/filesystem
 import viewSEG/platform/paths
@@ -46,6 +51,31 @@ proc start(simulate: set[StartupStep]; failures: var seq[StartupFailure]): int =
 proc main*() =
 
   try:
+    when defined(linux):
+      block lockNotHeldDoesNotRefuse:
+        # before any window work: a forked child, so no thread is running yet
+        let folder = tmp / "enolck"
+        let pid = fork()
+        if pid == 0:
+          var code = 9
+          try:
+            flockFailsEnolck()
+            if claimInstance(folder) != icStarted: code = 1
+            else:
+              var said = false
+              let gate = instanceGate(caRun, folder,
+                proc (text: string) = said = true)
+              if gate != 0 or said: code = 2
+              else: code = 0
+          except CatchableError:
+            code = 9
+          exitnow(cint(code))
+        var status: cint
+        doAssert waitpid(pid, status, 0) == pid
+        doAssert WIFEXITED(status) and WEXITSTATUS(status) == 0,
+          "a lock the kernel cannot take refused the start (1 claim, 2 gate, 9 raised): " &
+          $WEXITSTATUS(status)
+
     block eachStepFails:
       for step in StartupStep:
         removeDir(logs)
@@ -156,7 +186,9 @@ proc main*() =
       var otherSaid = ""
       let otherCode = instanceGate(caRun, other, proc (text: string) = otherSaid = text)
       doAssert otherCode == 0 and otherSaid.len == 0, otherSaid
+      doAssert InstanceLockName == "instance.lock", InstanceLockName
       doAssert fileExists(other / InstanceLockName)
+      doAssert not fileExists(other / ".lock")
       var opened = false
       var why = ""
       let started = run(RunOptions(maxFrames: 2, persist: true, configDir: some(other),

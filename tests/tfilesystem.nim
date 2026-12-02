@@ -18,11 +18,16 @@
 ## `remote/tools`, before it read them on a job). The scan is written by
 ## hand, not with `std/re` (which needs libpcre at run time); with its look
 ## back for a qualifier left out, `theScanSeesEveryForm` says "not seen: if
-## p.fileExists".
+## p.fileExists". With every `flock` failure returned not locked and
+## `failure` empty, `aLockTheKernelCannotTakeIsSaid` waited out the wait and
+## reported an empty failure ("empty failure").
 
 import std/[monotimes, os, sequtils, strutils, times]
 import viewSEG/core/[filejobs, filekinds, threads]
 import utils/[faultyfs, waiting]
+when defined(linux):
+  import std/posix
+  import utils/flockfail
 
 when defined(windows):
   proc getShortPathNameW(long, short: WideCString; size: int32): int32 {.
@@ -291,6 +296,50 @@ proc main*() =
       let short = $buf
       doAssert fs.expandFilename(short) == want, short & " is not " & want
       removeDir(target)
+
+  when defined(linux):
+    block aLockTheKernelCannotTakeIsSaid:
+      # open succeeds, flock returns ENOLCK: not held, so the OS error is said
+      # and the wait is not used up. The descriptor is closed.
+      let path = dir / "nolock.txt"
+      let note = dir / "nolock.note"
+      let pid = fork()
+      if pid == 0:
+        var code = 9
+        try:
+          flockFailsEnolck()
+          proc fds(): int =
+            for _, p in walkDir("/proc/self/fd"):
+              discard p
+              inc result
+          let before = fds()
+          let t0 = getMonoTime()
+          let lock = fs.lockFile(path, initDuration(milliseconds = 1500))
+          let ms = (getMonoTime() - t0).inMilliseconds
+          let after = fds()
+          writeFile(note, lock.failure & "\n" & $ms)
+          if lock.locked: code = 1
+          elif lock.failure.len == 0: code = 2
+          elif lock.failure != osErrorMsg(OSErrorCode(ENOLCK)): code = 3
+          elif ms >= 400: code = 4
+          elif after != before: code = 5
+          else: code = 0
+        except CatchableError as e:
+          try: writeFile(note, e.msg)
+          except CatchableError: discard
+          code = 9
+        exitnow(cint(code))
+      var status: cint
+      doAssert waitpid(pid, status, 0) == pid
+      let detail = if fileExists(note): readFile(note) else: ""
+      doAssert WIFEXITED(status) and WEXITSTATUS(status) == 0,
+        "a flock the kernel cannot take was not said (1 locked, 2 empty failure, " &
+        "3 other text, 4 waited, 5 fd left open, 9 raised): " & $WEXITSTATUS(status) &
+        " " & detail
+      doAssert fileExists(path), "the open did not make the file"
+      var ours = fs.lockFile(path, initDuration())
+      doAssert ours.locked, "the failed lock left the file held: " & ours.failure
+      fs.unlock(ours)
 
   removeDir(dir)
   echo "tfilesystem: ok"

@@ -135,7 +135,7 @@ proc dirFor(c: PathContext; kind: string): string =
 
 proc configDir*(c: PathContext): string =
   ## The user's data folder: settings, recent files and the database
-  ## (`records/records.vsdb`). A window start locks `.lock` in this folder.
+  ## (`records/records.vsdb`). A window start locks `instance.lock` in this folder.
   c.dirFor("config")
 
 proc logDir*(c: PathContext): string =
@@ -265,7 +265,7 @@ proc created(dir: string): string =
 
 proc configDir*(): string =
   ## The data folder of this process (settings and the database), created if
-  ## missing. A window start locks `.lock` here. Raises `OSError` when it
+  ## missing. A window start locks `instance.lock` here. Raises `OSError` when it
   ## cannot be created.
   created(currentContext().configDir)
 

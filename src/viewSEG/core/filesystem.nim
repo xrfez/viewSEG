@@ -823,15 +823,17 @@ type
     else:
       fd: cint
     locked*: bool
-    failure*: string ## why the file could not be opened (not locked by another); "" otherwise
+    failure*: string ## why it was not taken, other than another program holding it; "" otherwise
 
 proc lockFile*(_: FileSystem; path: string; wait: Duration): FileLock {.raises: [].} =
   ## Takes the lock of `path` (made when there is none) that other programs
   ## (and other `FileLock`s of this one) taking it wait for, waiting up to
-  ## `wait` for one that holds it; not `locked` when it could not be taken
-  ## by then, or the drive fails. The system lets it go when the program
-  ## ends, however it ends. Let it go with `unlock`. A database file is never
-  ## locked here (`failure` says so).
+  ## `wait` for one that holds it. Not `locked`, with `failure` empty, when
+  ## another program still holds it at the end of the wait. Not `locked`,
+  ## with `failure` set, when the file cannot be opened or the lock call
+  ## fails for another reason (a drive without locks, no lock records left).
+  ## The system lets it go when the program ends, however it ends. Let it go
+  ## with `unlock`. A database file is never locked here (`failure` says so).
   try:
     enter(foOpen, path)
   except OSError as e:
@@ -857,9 +859,19 @@ proc lockFile*(_: FileSystem; path: string; wait: Duration): FileLock {.raises: 
     while true:
       # per open file: two locks of one program on the same file exclude each other too
       if c_flock(fd, LockEx or LockNb) == 0: return FileLock(fd: fd, locked: true)
+      let err = osLastError()
+      # EAGAIN / EWOULDBLOCK: another program holds it. EINTR is retried for
+      # the wait, then said. Any other failure is the lock itself (ENOLCK,
+      # EOPNOTSUPP, ...), as Windows sets failure for every error but 32 and 33.
+      let held = err.int32 == int32(posix.EAGAIN) or
+        err.int32 == int32(posix.EWOULDBLOCK)
+      if not held and err.int32 != int32(posix.EINTR):
+        discard posix.close(fd)
+        return FileLock(failure: osErrorMsg(err))
       if getMonoTime() >= deadline:
         discard posix.close(fd)
-        return
+        if held: return
+        return FileLock(failure: osErrorMsg(err))
       sleep 5
 
 proc unlock*(_: FileSystem; l: var FileLock) {.raises: [].} =

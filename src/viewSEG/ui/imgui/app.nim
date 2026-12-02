@@ -2001,8 +2001,9 @@ proc toStderr(text: string) =
   except IOError:
     discard
 
-const InstanceLockName* = ".lock"
+const InstanceLockName* = "instance.lock"
   ## The file in the user's data folder (`configDir`) a window start locks.
+  ## Not `.lock`: that name is a project's lock.
 
 const AlreadyRunningText* = "viewSEG is already running."
   ## The one sentence a second start on the same data folder says.

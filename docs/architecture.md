@@ -32,12 +32,12 @@ src/viewSEG/platform/         OS integration that needs raw OS APIs (Windows res
 ```
 
 A window start (`caRun` in `src/viewSEG.nim`) takes the lock `lockFile` already uses,
-waiting not at all, on `.lock` in the user's data folder (`platform/paths.configDir`, where
-the database lives) and holds it until the process ends. A second start on that folder says
-viewSEG is already running and ends, in the same message box as a start that cannot open a
-window, and on stderr. `--version`, `--paths`, `--help`, `--coords-check`, `--mcp-stdio` and
-`--mcp-call` do not take the lock. A lock that cannot be taken for a reason other than
-another copy holding it does not stop the start.
+waiting not at all, on `instance.lock` in the user's data folder (`platform/paths.configDir`,
+where the database lives, and not a project's `.lock`) and holds it until the process ends.
+A second start on that folder says viewSEG is already running and ends, in the same message
+box as a start that cannot open a window, and on stderr. `--version`, `--paths`, `--help`,
+`--coords-check`, `--mcp-stdio` and `--mcp-call` do not take the lock. A lock that cannot
+be taken for a reason other than another copy holding it does not stop the start.
 
 | Layer | Owns | Must not import |
 |---|---|---|
