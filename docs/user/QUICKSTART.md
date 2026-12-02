@@ -21,6 +21,12 @@ If it cannot start, for example because the graphics driver has no OpenGL 3.3, a
 box says what failed, and the same text is saved as `startup-failure.log` in the logs
 folder (`viewSEG --paths` shows where it is).
 
+Starting viewSEG while a copy that uses the same data folder is already running says that
+viewSEG is already running, and ends. That folder is where viewSEG keeps your settings and
+what it remembers (`viewSEG --paths` names it as config). A copy with another data folder,
+such as one unpacked on a USB stick that can be written to, still starts. `--version`,
+`--paths`, `--help` and a call to a running copy still work while one is open.
+
 ## Open data
 
 **File** menu, or the shortcuts:

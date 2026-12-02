@@ -33,8 +33,10 @@
 ##
 ## A start-up step that fails (SDL, the window, OpenGL 3.3, either ImGui
 ## backend) is reported in a message box, on stderr and in
-## `<logs>/startup-failure.log`, and `run` returns 1. In release builds a failed
-## Dear ImGui check is logged instead of aborting (`asserts`).
+## `<logs>/startup-failure.log`, and `run` returns 1. A second start on the
+## same data folder is said the same way, in one sentence (`claimInstance`),
+## and `run` is not called. In release builds a failed Dear ImGui check is
+## logged instead of aborting (`asserts`).
 
 import std/[atomics, math, options, os, sequtils, strutils, terminal, times]
 import asserts # before imguin: Nim keys its cache of imguin's C++ objects on the
@@ -1998,6 +2000,50 @@ proc toStderr(text: string) =
     stderr.writeLine "viewSEG: ", text
   except IOError:
     discard
+
+const InstanceLockName* = ".lock"
+  ## The file in the user's data folder (`configDir`) a window start locks.
+
+const AlreadyRunningText* = "viewSEG is already running."
+  ## The one sentence a second start on the same data folder says.
+
+type
+  InstanceClaim* = enum
+    icStarted        ## this copy may open the window
+    icAlreadyRunning ## another copy holds the data folder's lock
+
+var heldInstanceLocks: seq[FileLock] = @[]
+
+proc claimInstance*(folder: string): InstanceClaim {.raises: [].} =
+  ## Takes the lock `lockFile` already uses, waiting not at all, on
+  ## `folder / InstanceLockName`, and holds it until this process ends.
+  ## `icAlreadyRunning` only when another copy holds that lock (`failure`
+  ## empty). An empty folder, or a lock that could not be taken for another
+  ## reason, is `icStarted`: the start goes on.
+  if folder.len == 0: return icStarted
+  try:
+    fs.createDir(folder)
+  except OSError, IOError:
+    return icStarted
+  let lock = fs.lockFile(folder / InstanceLockName, initDuration())
+  if lock.locked:
+    heldInstanceLocks.add lock
+    return icStarted
+  if lock.failure.len == 0: return icAlreadyRunning
+  icStarted
+
+proc sayAlreadyRunning*(instead: proc (text: string) {.closure, raises: [].} = nil): int
+    {.raises: [].} =
+  ## Says `AlreadyRunningText` on stderr and in the same message box a start
+  ## that cannot open a window uses. `instead` stands in for the box. Returns
+  ## the exit code, 1. A failed write or a missing box does not raise.
+  toStderr AlreadyRunningText
+  if instead != nil:
+    instead(AlreadyRunningText)
+  elif not SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "viewSEG cannot start",
+      AlreadyRunningText.cstring, nil):
+    toStderr "no message box either: " & $SDL_GetError()
+  1
 
 proc fail(opts: RunOptions; step: StartupStep; reason: string): int =
   ## Reports a failed start-up step everywhere the user may look; returns the

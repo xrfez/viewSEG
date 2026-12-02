@@ -11,13 +11,25 @@
 ## again, as it was, the `ssImguiSdl` case ran to the end and returned 0; with
 ## `fail` writing to stderr directly again, `noStderr` got "errno: 9 `Bad file
 ## descriptor`" from the write and the hook (the message box) was never called.
+## With `claimInstance` returning `icStarted` without looking at the lock,
+## `claimInstance(held) == icAlreadyRunning` failed: "held lock was not refused".
+##
+## A second start on a data folder whose lock is held says viewSEG is already
+## running, exits 1, and does no window work. Another data folder starts. The
+## suite does not start the program binary (there is none to run, and building
+## it here is not how these tests run): `claimInstance` decides, and
+## `instanceGate` is what the entry point calls before `run`. The hook stands
+## in for the message box, which would wait for a click.
 ##
 ## Needs a display for the steps after SDL video: run under
 ## `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
-import std/[options, os, strutils]
+import std/[options, os, strutils, times]
 when defined(posix):
   import std/posix
+import viewSEG
+import viewSEG/core/filesystem
+import viewSEG/platform/paths
 import viewSEG/ui/imgui/app {.all.}
 
 let tmp = getTempDir() / ("viewseg_tstartup_" & $getCurrentProcessId())
@@ -93,6 +105,83 @@ proc main*() =
       if code != 0:
         echo "FAIL tstartup: the window could not be opened: ", failures
       doAssert code == 0 and failures.len == 0
+
+    block alreadyRunning:
+      const Sentence = "viewSEG is already running."
+      let held = tmp / "held"
+      let other = tmp / "other"
+      createDir(held)
+      let ours = fs.lockFile(held / InstanceLockName, initDuration())
+      doAssert ours.locked, "could not hold the lock: " & ours.failure
+      doAssert claimInstance(held) == icAlreadyRunning, "held lock was not refused"
+      var heard = ""
+      var windowWork = false
+      var code = 0
+      when defined(posix):
+        let errFile = tmp / "stderr.txt"
+        let saved = dup(2)
+        doAssert saved >= 0
+        let fd = posix.open(errFile.cstring, O_WRONLY or O_CREAT or O_TRUNC, 0o600)
+        doAssert fd >= 0 and dup2(fd, 2) == 2
+        discard posix.close(fd)
+        try:
+          code = instanceGate(caRun, held, proc (text: string) = heard = text)
+          if code == 0: windowWork = true
+          flushFile(stderr)
+        finally:
+          discard dup2(saved, 2)
+          discard posix.close(saved)
+        let err = readFile(errFile)
+        doAssert Sentence in err, err
+      else:
+        code = instanceGate(caRun, held, proc (text: string) = heard = text)
+        if code == 0: windowWork = true
+      doAssert code == 1 and not windowWork, "refused start did window work, exit " & $code
+      doAssert heard == Sentence, heard
+      doAssert heard.count('.') == 1 and '\n' notin heard, heard
+      var said = false
+      let fresh = tmp / "no-window-modes"
+      for action in CommandAction:
+        if action != caRun:
+          let skipped = instanceGate(action, fresh, proc (text: string) = said = true)
+          doAssert skipped == 0, $action
+      doAssert not said and not dirExists(fresh)
+      doAssert claimInstance("") == icStarted
+      let asFile = tmp / "not-a-dir"
+      writeFile(asFile, "x")
+      doAssert claimInstance(asFile) == icStarted
+      let bad = tmp / "lock-is-dir"
+      createDir(bad / InstanceLockName)
+      doAssert claimInstance(bad) == icStarted, "a lock that cannot be taken must not refuse"
+      var otherSaid = ""
+      let otherCode = instanceGate(caRun, other, proc (text: string) = otherSaid = text)
+      doAssert otherCode == 0 and otherSaid.len == 0, otherSaid
+      doAssert fileExists(other / InstanceLockName)
+      var opened = false
+      var why = ""
+      let started = run(RunOptions(maxFrames: 2, persist: true, configDir: some(other),
+        logDir: some(tmp / "other-logs"), indexCacheDir: some(tmp / "other-index"),
+        userThemeDir: some(tmp / "no-user-themes"),
+        onFrame: proc (frame: FrameInfo) = opened = true,
+        onFailure: proc (f: StartupFailure) = why = f.text))
+      doAssert started == 0 and opened, why
+      let savedConfig = getEnv("XDG_CONFIG_HOME")
+      let savedHome = getEnv("HOME")
+      putEnv("XDG_CONFIG_HOME", tmp / "xdg")
+      putEnv("HOME", tmp / "home")
+      var folder = ""
+      var expected = ""
+      try:
+        folder = instanceDataFolder()
+        expected = configDir()
+      finally:
+        if savedConfig.len == 0: delEnv("XDG_CONFIG_HOME")
+        else: putEnv("XDG_CONFIG_HOME", savedConfig)
+        if savedHome.len == 0: delEnv("HOME")
+        else: putEnv("HOME", savedHome)
+      doAssert folder == expected and folder.len > 0, folder
+      doAssert ours.locked
+      echo "tstartup: already running: refused; another folder started"
 
     block realFailure:
       # Last: SDL keeps its own copy of the environment once it has read it.

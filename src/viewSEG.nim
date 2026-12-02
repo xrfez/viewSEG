@@ -31,6 +31,11 @@
 ## - `--mcp-stdio[=<socket>]`: the MCP server an MCP client starts (stdio);
 ## - `--mcp-call[=<socket>] <tool> [<arguments>] [--png=<file>]`: one tool
 ##   call, its answer printed (an image written to `--png`'s file).
+##
+## A second start that uses the same data folder (where the database lives)
+## says that viewSEG is already running, and ends. `--version`, `--paths`,
+## `--help`, `--coords-check`, `--mcp-stdio` and `--mcp-call` do not take
+## that lock, so they still work while a copy runs.
 
 import std/[options, os, strutils]
 import viewSEG/core/[agentlevels, coords, vendormaps, versions]
@@ -69,7 +74,10 @@ Options:
   --mcp-stdio         Serve an MCP client on stdio, through a running viewSEG's
                       socket.
   --mcp-call          Make one call to a running viewSEG's agent control and
-                      print its answer."""
+                      print its answer.
+
+A second start that uses the same data folder says that viewSEG is already
+running, and ends. A copy with another data folder still starts."""
 
 when frontend == "imgui":
   import viewSEG/ui/imgui/app
@@ -166,6 +174,27 @@ func parseCommandLine*(args: openArray[string]): CommandLine =
   if result.agent and result.socket.len == 0 and "--mcp=" in args:
     result = CommandLine(action: caError, error: "--mcp= needs a socket path")
 
+proc instanceDataFolder*(): string {.raises: [].} =
+  ## The user's data folder a window start locks: `configDir`, where the
+  ## database lives. "" when that folder cannot be made, and the start goes on.
+  try:
+    result = configDir()
+  except Exception:
+    result = ""
+
+proc instanceGate*(action: CommandAction; folder: string;
+    instead: proc (text: string) {.closure, raises: [].} = nil): int {.raises: [].} =
+  ## The entry point's gate. Only a window start (`caRun`) takes the lock on
+  ## `folder` (`claimInstance`). Returns 1 when another copy holds it: the
+  ## sentence is on stderr and in the message box (`instead` stands in for the
+  ## box), and the window is not opened. Every other action returns 0 and does
+  ## not take the lock. A lock that cannot be taken for another reason returns
+  ## 0: the start goes on.
+  if action != caRun: return 0
+  if claimInstance(folder) == icAlreadyRunning:
+    return sayAlreadyRunning(instead)
+  0
+
 proc versionLine(): string =
   "viewSEG " & ViewSEGVersion & " (parseSEG " & ParseSEGVersion & ", processSEG " &
     ProcessSEGVersion & ")"
@@ -207,6 +236,9 @@ proc coordsCheckReport*(c: PathContext): tuple[text: string; ok: bool] =
 
 when isMainModule:
   let cmd = parseCommandLine(commandLineParams())
+  let folder = if cmd.action == caRun: instanceDataFolder() else: ""
+  if instanceGate(cmd.action, folder) != 0:
+    quit QuitFailure
   case cmd.action
   of caVersion:
     echo versionLine()

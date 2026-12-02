@@ -86,6 +86,8 @@ and the slice refuses it. The same receiver is its line and station.
 
 Download the archive for Linux or Windows from the
 [releases page](https://github.com/xrfez/viewSEG/releases), unzip it and run `viewSEG`.
+A second start that uses the same data folder says that viewSEG is already running, and
+ends; a copy with another data folder still starts.
 Synthetic sample surveys are in [samples/](samples/), and the
 [quick start](docs/user/QUICKSTART.md) walks through them.
 

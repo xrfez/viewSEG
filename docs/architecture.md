@@ -31,6 +31,14 @@ src/viewSEG/platform/         OS integration that needs raw OS APIs (Windows res
                               window chrome, config paths); used by the frontend
 ```
 
+A window start (`caRun` in `src/viewSEG.nim`) takes the lock `lockFile` already uses,
+waiting not at all, on `.lock` in the user's data folder (`platform/paths.configDir`, where
+the database lives) and holds it until the process ends. A second start on that folder says
+viewSEG is already running and ends, in the same message box as a start that cannot open a
+window, and on stderr. `--version`, `--paths`, `--help`, `--coords-check`, `--mcp-stdio` and
+`--mcp-call` do not take the lock. A lock that cannot be taken for a reason other than
+another copy holding it does not stop the start.
+
 | Layer | Owns | Must not import |
 |---|---|---|
 | `core` | `AppState` (open files, panels and their layers, the selection, the message log, the survey: where sources and receivers are, with a spatial index), `Command`s (each user intent as data), jobs in three lanes (prefetch through parseSEG's `Prefetcher`, processing through processSEG plans and its pool; results posted to a main-thread inbox), thread guards and the frame watchdog, kernels (colour maps, decimation, picking, cursor readout), map maths (tiles, projections, hit-testing) | `ui`, `gpu`, `platform`, any toolkit, SDL, OpenGL |
