@@ -1655,6 +1655,8 @@ type
                              # layers hidden; follows the survey
     compare: CompareState    # core/app/comparestate: the compare window's two slots,
                              # how B is aligned, the picture of both
+    crs: CrsState            # core/app/crsstate: survey header units, the library's
+                             # list, the run's system and the choices still waiting
     inbox: Inbox             # Poster handles for workers; freed with the last handle
     disk: DiskIo             # core/diskio: the session log, settings and layouts, off this thread
     watch: FolderWatch       # core/watch: the folder listed and the open files, looked at

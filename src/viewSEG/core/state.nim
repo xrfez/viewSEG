@@ -139,6 +139,7 @@ import records/[queries, schema, storeprotocol, storethread, travelnames]
 from writeest import sizeWords
 import command
 import app/comparestate
+import app/crsstate
 
 export agentlevels, analysis, compare, edits, filelist, filememory, firstbreaks, identity, inbox,
     jobs, join,
@@ -155,6 +156,7 @@ export WatchInterval
 export StoreState, ContentId, RecordsAccess
 export command
 export comparestate
+export crsstate except placeOf
 
 const
   MainPanel* = PanelId(1)
@@ -888,34 +890,10 @@ type
       ## the keys of earlier outputs said in the log, once each
     joinReport: JoinReport
       ## how the last join ended
-    heads: seq[SurveyHead]
-      ## what survey files' headers say of their unit, as read for the
-      ## import's window (`ckSurveyUnits`), by the path it named
-    headJobs: seq[tuple[job: JobId; path: string]]
-      ## the job reading each of `heads` that is not done
-    catalog: CrsCatalog
-      ## the coordinate systems the library lists, read once (`needCrsCatalog`)
-    catalogJob: JobId = NoJob
-    runCrs: Option[CrsDef]
-      ## the coordinate system for this run: chosen with no project open, never kept, dropped
-      ## when a project opens
-    crsSerial: int
-      ## the number of the last look-up asked for or voided (`ckProjectCrs`, `ckChooseCrs`)
-    crsProjectAsk: int
-      ## the look-up whose answer the project's (or the run's) system takes; another is stale
-    crsFileAsks: Table[string, tuple[ask: int; store: bool; origin: CommandOrigin]]
-      ## per survey file, the look-up whose answer its choice takes, whether that
-      ## answer is kept on the file's survey copy (a window, or an agent who may keep),
-      ## and who asked, so a late refusal uses their words
+    crs: CrsState
     underlays: seq[UnderlayRow]
       ## the pictures under the map, the top one first (`ckUnderlay`)
     underlayNext: int ## the number the next picture gets
-    crsChoices: ImportCrs
-      ## the systems the user chose by hand for survey files in the import's window
-    crsChoiceStores: Table[string, bool]
-      ## whether the session choice for that path was allowed to be kept when it was made
-    unitChoices: ImportUnits
-      ## the units the user chose by hand in the import's window
     spreads: Spreads
       ## relation records made for the map's planned spreads (`core/spread`)
     derived: DerivedReceivers
@@ -942,10 +920,6 @@ type
       ## until it ends
     qcHeld: seq[tuple[job: JobId; relations: ref SurveyGeometry]]
       ## the relation records each filters' job reads in place, kept until it ends
-    unitsWarned: string
-    unitsSaid: HashSet[string] ## the units said to disagree, once a session
-                                 ## the disagreement of the units the loaded files name said last
-                                 ## (`unitsDisagree`); "" while they agree
     loadNamed: seq[string]
       ## the files the listing was asked for: loaded when it finds them survey files
     saidPositions: HashSet[string]
@@ -1203,9 +1177,6 @@ type
       ## who asked for the listing: its folder goes to the recent ones kept
     openedBy: Table[string, CommandOrigin]
       ## per file open: who asked for it (a reopen after it changed is theirs)
-    crsWarned: HashSet[string]
-      ## the files (by path) already warned about for stating another coordinate system than
-      ## the project's: one warning per file per run
     importsBy: seq[CommandOrigin]
       ## who asked for each settings import being read, oldest first
     arrangement: string ## how the windows are arranged now (the toolkit's text)
@@ -1307,6 +1278,7 @@ proc initAppState*(logCapacity: Positive = DefaultLogCapacity;
     pairSearch: (NoJob, "", NoPanel, coWindow),
     preparing: (NoJob, ""), prepared: (NoJob, nil), memoryJob: NoJob,
     compare: CompareState(),
+    crs: CrsState(),
     vendor: VendorState(job: NoJob), correlateLimit: MaxPrepareBytes, recordsState: ssClosed)
   result.panels.add Panel(id: MainPanel)
   result.tiles.add newSeq[Tile]()
@@ -3202,8 +3174,8 @@ func breaksIndex*(state: AppState; k: int): int =
 func surveyHead*(state: AppState; path: string): int =
   ## The index in `heads` of what survey file `path`'s headers say (as
   ## `ckSurveyUnits` named it); -1 when it was never asked for.
-  for i in 0 ..< state.heads.len:
-    if state.heads[i].file.path == path: return i
+  for i in 0 ..< state.crs.heads.len:
+    if state.crs.heads[i].file.path == path: return i
   -1
 
 func sigIndex(k: SignatureKind): int {.inline.} = (if k == sgVib: 1 else: 0)
@@ -3280,30 +3252,36 @@ func pairText*(state: AppState; path: string): string =
 func unitChoices*(state: AppState): lent ImportUnits {.inline.} =
   ## The units the user chose by hand (`ckChooseUnit`): per survey (its
   ## files) and per seismic file; what the headers say never replaces them.
-  state.unitChoices
+  state.crs.unitChoices
 
 func crsCatalog*(state: AppState): lent CrsCatalog {.inline.} =
   ## The coordinate systems the library lists, for the chooser: `catIdle` until
   ## `needCrsCatalog` asked, `catLoading` while the job reads them, then
   ## `catReady` with the rows or `catUnavailable` with the reason (`retry`: a later
   ## ask tries again).
-  state.catalog
+  state.crs.catalog
 
 func crsChoices*(state: AppState): lent ImportCrs {.inline.} =
   ## The systems the user chose by hand for survey files (`ckChooseCrs`); what the headers
   ## say never replaces them.
-  state.crsChoices
+  state.crs.crsChoices
 
 func mapCrs*(state: AppState): Option[CrsDef] =
   ## The coordinate system the map is in: the project's when a project is open (none when it
   ## names none), else the one chosen for this run; none when neither is set.
   if state.project.dir.len > 0: state.project.doc.crs
-  else: state.runCrs
+  else: state.crs.runCrs
+
+func crsSerial(state: AppState): int {.inline.} =
+  state.crs.crsSerial
+
+func runCrs(state: AppState): lent Option[CrsDef] {.inline.} =
+  state.crs.runCrs
 
 func heads*(state: AppState): lent seq[SurveyHead] {.inline.} =
   ## What survey files' headers say of their unit (`ckSurveyUnits`); `done`
   ## false while a file's job runs.
-  state.heads
+  state.crs.heads
 
 func underlays*(state: AppState): lent seq[UnderlayRow] {.inline.} =
   ## The pictures under the map, the top one first, with how each opened.
@@ -7573,16 +7551,6 @@ func importRefusal(state: AppState; path: string): string =
   if kinds == {}:
     return "A survey import is under way: wait for it or cancel it, then load " & name & "."
 
-proc placeOf(state: AppState; path: string): FilePlace =
-  ## What a job needs to place survey file `path`: the map's system as the target, and the
-  ## system the user chose for the file this run (`ckChooseCrs`) as its source. With no
-  ## choice the job takes what the file's headers state, and else the target's
-  ## (`readSurveyFile`). A file the project keeps is placed with `placeOfSurvey`.
-  result = FilePlace(name: path.extractFilename, target: state.mapCrs)
-  var chosen = CrsDef()
-  if state.crsChoices.chosenFor(path, chosen):
-    result.source = some(SourceCrs(def: chosen, origin: coUser))
-
 proc copyAt(state: AppState; path: string): int =
   ## The survey copy whose copy or original is `path`; -1 when the project keeps none.
   result = -1
@@ -7602,20 +7570,14 @@ proc surveyLoaded(state: AppState; path: string): bool =
 proc placeOfSurvey(state: AppState; path: string): FilePlace =
   ## `placeOf` for a file the project keeps: a choice for the copy or its original, else the
   ## system kept on the copy. With no copy, `placeOf`. The job reads what the headers say.
-  result = state.placeOf(path)
+  result = state.crs.placeOf(path, state.mapCrs)
   let i = state.copyAt(path)
   if i < 0: return
   template c: untyped = state.project.doc.survey[i]
   if result.source.isNone and c.original.absolute.len > 0 and c.original.absolute != path:
-    let alt = state.placeOf(c.original.absolute)
+    let alt = state.crs.placeOf(c.original.absolute, state.mapCrs)
     if alt.source.isSome: result.source = alt.source
   if result.source.isNone and c.crs.isSome: result.source = c.crs
-
-proc userChose(state: AppState; path: string): Option[SourceCrs] =
-  ## The system the user chose for `path` this session; none when they did not.
-  var chosen = CrsDef()
-  if path.len > 0 and state.crsChoices.chosenFor(path, chosen):
-    result = some(SourceCrs(def: chosen, origin: coUser))
 
 proc putUserCrs(c: var SurveyCopy; chosen: SourceCrs): bool =
   ## Stores `chosen` on `c` when it is not there already. The result says it changed.
@@ -7633,11 +7595,6 @@ func earlierCopy(before: seq[SurveyCopy]; c: SurveyCopy): int =
   for i, old in before:
     if old.original.absolute == c.original.absolute: return i
 
-proc storableChose(state: AppState; path: string): Option[SourceCrs] =
-  ## The session choice for `path`, when it was allowed to be kept when it was made.
-  if path.len == 0 or not state.crsChoiceStores.getOrDefault(path): return
-  result = state.userChose(path)
-
 proc stampChosenCopies(state: var AppState; before: seq[SurveyCopy]) =
   ## A system chosen for a file just copied, and allowed to be stored when it was chosen,
   ## is kept on that new copy. A file the project already kept keeps the choice it had: a
@@ -7651,8 +7608,8 @@ proc stampChosenCopies(state: var AppState; before: seq[SurveyCopy]) =
       c.crs = before[old].crs
       c.crsLater = before[old].crsLater
     else:
-      var chosen = state.storableChose(c.original.absolute)
-      if chosen.isNone: chosen = state.storableChose(p.dir.partOf(c.copy))
+      var chosen = state.crs.storableChose(c.original.absolute)
+      if chosen.isNone: chosen = state.crs.storableChose(p.dir.partOf(c.copy))
       if chosen.isSome: discard putUserCrs(c, chosen.get)
 
 proc keepChosenOnCopy(state: var AppState; path: string; def: CrsDef) =
@@ -8223,7 +8180,7 @@ proc openHeld(state: var AppState; path: string) =
     lane: jlInteractive, reads: @[path]), openFileWork(path, state.inbox.poster,
     indexCacheFile(state.indexCache, path), lines = state.settings.join,
     choice = state.openChoiceOf(path), pair = state.pairArgOf(path),
-    place = state.placeOf(path)))
+    place = state.crs.placeOf(path, state.mapCrs)))
   state.opening.add Pending(job: job, path: path, panel: NoPanel, hold: true,
     by: state.openedBy.getOrDefault(path))
 
@@ -8246,18 +8203,7 @@ proc warnStatedCrs(state: var AppState; s: Session) =
   ## One warning per file and run when none of the systems the file's headers state (a code
   ## each) is the project's: its coordinates are used as they are. Decided from what the
   ## open job read (`Session.crs`); nothing is read or transformed here.
-  if state.project.dir.len > 0 and state.project.doc.crs.isSome and s.crs.epsg > 0 and
-      not s.derived and s.path notin state.crsWarned:
-    let target = state.project.doc.crs.get
-    let stated = "EPSG:" & $s.crs.epsg
-    if target.code.len > 0 and normalCode(target.code) != stated and
-        not s.crs.others.anyIt("EPSG:" & $it == normalCode(target.code)):
-      state.crsWarned.incl s.path
-      func label(name, code: string): string =
-        (if name.len > 0: name & " (" & code & ")" else: code)
-      state.log.add(sevWarning, s.name, s.name & "'s headers state " &
-        label(s.crs.name, stated) & "; the project is in " & label(target.name, target.code) &
-        ". The file's coordinates are used as they are, not transformed.")
+  state.crs.warnStatedCrs(s, state.project.dir, state.project.doc.crs, state.log)
 
 proc adopt(state: var AppState; s: sink Session; job: JobId) =
   ## Takes in a file an open job opened, and shows its first gather (or the
@@ -9931,12 +9877,6 @@ proc releaseLock(state: var AppState) =
       cancellable: false), unlockWork(stageRelease(state.project.dir, state.project.lock)))
     state.project.lock = FileLock()
 
-proc voidCrsAsks(state: var AppState) =
-  ## The run's system dropped and every look-up of the project's system still to be answered
-  ## made stale (a project opens or closes, or the system is taken away).
-  state.runCrs = none(CrsDef)
-  inc state.crsSerial
-  state.crsProjectAsk = state.crsSerial
 
 func recordsWanted(state: AppState): string =
   ## The records database of now. A writable project with an id has its own, under the
@@ -10005,7 +9945,7 @@ proc leaveProject(state: var AppState; restoreUser: bool; switchRecords = true) 
   if p.surveyJob != NoJob and p.survey == srKeeping and p.doc.hasImport:
     state.log.add(sevWarning, "project", "The survey was still being copied into the project " &
       p.doc.name & ": the copy stops here, and is taken up when the project is next opened.")
-  state.voidCrsAsks()
+  state.crs.voidCrsAsks()
   state.clearSession()
   state.forgetFileMemory()
   state.resetDerived()
@@ -10652,7 +10592,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
     userProcessing: userProcessing, userBreakModel: userBreakModel, surveyJob: NoJob,
     lookJob: NoJob, originalsJob: NoJob, job: NoJob, revision: p.revision + 1)
   state.dropHeld()
-  state.voidCrsAsks()
+  state.crs.voidCrsAsks()
   state.forgetSaves()
   inc state.rulesRevision # (the project's rules are another list now)
   p.readOnly = not p.lock.locked or p.doc.version > ProjectVersion
@@ -11275,10 +11215,6 @@ proc projectFolder(state: var AppState; cmd: Command) =
 
 const ReadOnlyCrs = "The project is read-only: its coordinate system is not changed."
 
-const CrsLockedWords* = "The project's coordinate system cannot be changed while the " &
-  "project has a survey: remove the survey files to change it."
-  ## What a change of the project's system is told once a survey is imported.
-
 func crsLocked(state: AppState): bool =
   ## Whether the project's coordinate system is locked: a project is open and has a survey.
   state.inProject and state.project.doc.hasSurvey
@@ -11640,61 +11576,30 @@ proc projectCrs(state: var AppState; cmd: Command) =
   if state.inProject and p.readOnly:
     state.log.add(sevWarning, "project", ReadOnlyCrs)
   elif state.refuseBelowKeep(cmd): discard
-  elif state.crsLocked:
-    state.log.add(sevWarning, "project", CrsLockedWords)
-  elif cmd.crsCode.strip.len > 0:
-    let why = crsCodeProblem(cmd.crsCode)
-    if why.len > 0: state.refuseCrs(cmd.crsCode, why)
-    else:
-      inc state.crsSerial
-      state.crsProjectAsk = state.crsSerial
-      discard state.jobs.submit(JobSpec(title: "Look up " & cmd.crsCode.strip,
-        lane: jlInteractive), crsCheckWork(cmd.crsCode, cfProject, "", state.crsSerial,
-        state.inbox.poster))
   else:
     let was = state.mapCrs.isSome
-    state.voidCrsAsks()
-    if not was: state.ignore(cmd, "no coordinate system is set")
-    else:
-      if state.inProject:
-        p.doc.crs = none(CrsDef)
-        p.doc.crsLater = @[]
-        state.projectChanged()
-      state.log.add(sevInfo, "project", (if state.inProject: "The project's coordinate system"
-        else: "The coordinate system for this run") & " is taken away.")
-      state.reopenUnderlays()
+    if state.crs.projectCrs(cmd, state.jobs, state.log, state.inbox, state.crsLocked):
+      if not was: state.ignore(cmd, "no coordinate system is set")
+      else:
+        if state.inProject:
+          p.doc.crs = none(CrsDef)
+          p.doc.crsLater = @[]
+          state.projectChanged()
+        state.log.add(sevInfo, "project", (if state.inProject: "The project's coordinate system"
+          else: "The coordinate system for this run") & " is taken away.")
+        state.reopenUnderlays()
 
 proc chooseCrs(state: var AppState; cmd: Command) =
   ## `ckChooseCrs`: a survey file's system chosen from a code (looked up on a job), or taken
   ## back (an answer still to come is stale). Once that file is loaded, a change or a
   ## clearing is refused and changes nothing.
   let c = cmd.crsChoice
-  if c.path.len == 0: state.ignore(cmd, "it names no survey file")
-  elif state.surveyLoaded(c.path):
-    state.log.add(sevWarning, "project",
-      state.fileCrsLockedWords(c.path.extractFilename, cmd.origin))
-  elif not c.byHand:
-    state.crsChoices.forget(c.path)
-    state.crsFileAsks.del(c.path)
-    state.crsChoiceStores.del(c.path)
-    if stores(cmd.origin, knKeep, state.agentLevel): state.dropChosenOnCopy(c.path)
-  elif c.code.strip.len == 0: state.ignore(cmd, "it names no system")
-  else:
-    let why = crsCodeProblem(c.code)
-    if why.len > 0:
-      state.log.add(sevWarning, "project", "The coordinate system \"" & c.code.shownCode &
-        "\" was not chosen for " & c.path.extractFilename & ": " & why & ".")
-    else:
-      inc state.crsSerial
-      if state.crsFileAsks.len > 8 * MaxCrsChoices:
-        state.log.add(sevWarning, "project", $state.crsFileAsks.len & " coordinate system " &
-          "look-ups for survey files were still waiting and are dropped (at most " &
-          $(8 * MaxCrsChoices) & " wait at once): choose again for any file that shows no system.")
-        state.crsFileAsks.clear()
-      state.crsFileAsks[c.path] = (state.crsSerial,
-        stores(cmd.origin, knKeep, state.agentLevel), cmd.origin)
-      discard state.jobs.submit(JobSpec(title: "Look up " & c.code.strip, lane: jlInteractive),
-        crsCheckWork(c.code, cfFile, c.path, state.crsSerial, state.inbox.poster))
+  let loaded = c.path.len > 0 and state.surveyLoaded(c.path)
+  let lockedWords = if loaded: state.fileCrsLockedWords(c.path.extractFilename, cmd.origin) else: ""
+  let mayStore = stores(cmd.origin, knKeep, state.agentLevel)
+  let drop = state.crs.chooseCrs(cmd, state.jobs, state.log, state.inbox, loaded, lockedWords,
+    mayStore)
+  if drop.len > 0: state.dropChosenOnCopy(drop)
 
 proc takeCrs(state: var AppState; m: Msg) =
   ## A system the job looked up: set as the project's (kept in the project; the run's with no
@@ -11702,52 +11607,23 @@ proc takeCrs(state: var AppState; m: Msg) =
   ## latest ask for its target is dropped. One that arrives after that survey file is loaded
   ## is refused and stores nothing, as a change asked then is.
   template p: untyped = state.project
-  let words = m.crsDef.name & " (" & m.crsDef.code & ")"
-  case m.crsFor
-  of cfFile:
-    let asked = state.crsFileAsks.getOrDefault(m.crsKey)
-    if asked.ask != m.crsAsk: return
-    state.crsFileAsks.del(m.crsKey)
-    if m.crsProblem.len > 0:
-      state.log.add(sevWarning, "project", "The coordinate system \"" & m.crsDef.code.shownCode &
-        "\" was not chosen for " & m.crsKey.extractFilename & ": " & m.crsProblem & ".")
-    elif state.surveyLoaded(m.crsKey):
-      # the file was loaded while the look-up ran: the same refusal as a change asked now
-      state.log.add(sevWarning, "project",
-        state.fileCrsLockedWords(m.crsKey.extractFilename, asked.origin))
-    else:
-      let dropped = state.crsChoices.choose(m.crsKey, m.crsDef)
-      state.crsChoiceStores[m.crsKey] = asked.store
-      if asked.store: state.keepChosenOnCopy(m.crsKey, m.crsDef)
-      if dropped.len > 0:
-        state.crsChoiceStores.del(dropped)
-        state.log.add(sevInfo, "project", "The coordinate system chosen for " &
-          dropped.extractFilename & " is forgotten: at most " & $MaxCrsChoices &
-          " survey files keep one.")
-  of cfProject:
-    if m.crsAsk != state.crsProjectAsk: return
-    if m.crsProblem.len > 0:
-      state.refuseCrs(m.crsDef.code, m.crsProblem)
-      return
-    if state.crsLocked:
-      # the survey came in while the look-up ran
-      state.log.add(sevWarning, "project", CrsLockedWords)
-      return
-    let was = state.mapCrs
-    if was.isSome and was.get.code == m.crsDef.code and was.get.wkt == m.crsDef.wkt:
-      state.log.add(sevInfo, "project", words & " is " & (if state.inProject: "the project's" else:
-        "the run's") & " coordinate system already.")
-      return
-    if state.inProject:
-      p.doc.crs = some(m.crsDef)
-      state.projectChanged()
-    else: state.runCrs = some(m.crsDef)
-    let unit = unitOfWord(m.crsDef.unit)
-    state.log.add(sevInfo, "project", (if state.inProject: "The project's coordinate system"
-      else: "The coordinate system for this run") & " is now " & words &
-      (if unit != suNotGiven: ", in " & $unit else: "") &
-      (if state.inProject: "." else: " (no project is open: for this run only)."))
-    state.reopenUnderlays()
+  let asked = state.crs.fileAsk(m.crsKey)
+  let loaded = m.crsFor == cfFile and state.surveyLoaded(m.crsKey)
+  let lockedWords = if loaded: state.fileCrsLockedWords(m.crsKey.extractFilename,
+      asked.origin) else: ""
+  let tail = state.crs.takeCrs(m, state.log, state.mapCrs, state.crsLocked, state.inProject,
+    loaded, lockedWords)
+  if tail.keepPath.len > 0: state.keepChosenOnCopy(tail.keepPath, tail.keepDef)
+  if tail.dropped.len > 0:
+    state.crs.forgetChoice(tail.dropped)
+    state.log.add(sevInfo, "project", "The coordinate system chosen for " &
+      tail.dropped.extractFilename & " is forgotten: at most " & $MaxCrsChoices &
+      " survey files keep one.")
+  if tail.setProject:
+    p.doc.crs = some(m.crsDef)
+    state.projectChanged()
+  if tail.say.len > 0: state.log.add(tail.sev, "project", tail.say)
+  if tail.reopen: state.reopenUnderlays()
 
 # ------------------------------------------------------- the map's work --
 # What the map shows besides the survey's layers, each made on a job that
@@ -11764,7 +11640,7 @@ func unitSources*(state: AppState): seq[tuple[what: string; unit: SurveyUnit]] =
   ## `headerUnitOf`).
   let crs = state.mapCrs
   if crs.isSome and unitOfWord(crs.get.unit) != suNotGiven:
-    result.add ((if state.runCrs == crs: "the coordinate system chosen for this run"
+    result.add ((if state.crs.runCrs == crs: "the coordinate system chosen for this run"
       else: "the project's coordinate system"), unitOfWord(crs.get.unit))
   for j in state.joins:
     if j.units.survey != suNotGiven:
@@ -11818,14 +11694,11 @@ func unitsDisagree*(state: AppState): string =
 proc followUnits(state: var AppState) =
   ## Says once in the log when the loaded files' units come to disagree.
   let words = state.unitsDisagree
-  if words != state.unitsWarned:
-    state.unitsWarned = words
+  if words != state.crs.unitsWarned:
     # Once a session for the same units (stepping through files that say the same
     # does not repeat it with another file's name).
     let kind = state.differingUnits(state.unitSources).mapIt($it).join(",")
-    if words.len > 0 and kind notin state.unitsSaid:
-      state.unitsSaid.incl kind
-      state.log.add(sevWarning, "map", words & ".")
+    state.crs.followUnits(state.log, words, kind)
 
 func shownDomain*(state: AppState): RelationDomain =
   ## The domain of the record on show in the main panel: `rdReceiver` for a
@@ -13153,11 +13026,7 @@ proc needCrsCatalog*(state: var AppState) =
   ## later ones (while it reads, or once it is read) do nothing. After a job
   ## that was cancelled or failed, a later call starts it again; not in a build
   ## with no coordinate library, which says so for good.
-  if state.catalog.status == catIdle or
-      (state.catalog.status == catUnavailable and state.catalog.retry):
-    state.catalog = CrsCatalog(status: catLoading)
-    state.catalogJob = state.jobs.submit(JobSpec(title: "List the coordinate systems",
-      lane: jlInteractive), crsCatalogWork(state.inbox.poster))
+  state.crs.needCrsCatalog(state.jobs, state.inbox)
 
 proc onFinished(state: var AppState; job: JobInfo) =
   ## Says how a job ended, and lets go of what the state kept for it.
@@ -13232,24 +13101,24 @@ proc onFinished(state: var AppState; job: JobInfo) =
   if state.endMapWork(job): return
   if state.endBreaksWork(job): return
   if state.endMemoryWork(job): return
-  if job.id == state.catalogJob:
-    state.catalogJob = NoJob
-    if state.catalog.status == catLoading:
+  if job.id == state.crs.catalogJob:
+    state.crs.catalogJob = NoJob
+    if state.crs.catalog.status == catLoading:
       # It posted before it finished, unless it was cancelled or failed.
-      state.catalog.status = catUnavailable
-      state.catalog.retry = true
-      state.catalog.reason = if job.state == jsFailed: "the list failed (" & job.error & ")"
+      state.crs.catalog.status = catUnavailable
+      state.crs.catalog.retry = true
+      state.crs.catalog.reason = if job.state == jsFailed: "the list failed (" & job.error & ")"
         else: "the list was not read (the reading was stopped)"
     return
-  for k, h in state.headJobs:
+  for k, h in state.crs.headJobs:
     if h.job == job.id:
       # Its head was posted before it finished, unless it was cancelled or failed.
       let i = state.surveyHead(h.path)
-      if i >= 0 and not state.heads[i].done:
-        state.heads[i].done = true
-        state.heads[i].problem = if job.state == jsFailed: "its headers cannot be read (" &
+      if i >= 0 and not state.crs.heads[i].done:
+        state.crs.heads[i].done = true
+        state.crs.heads[i].problem = if job.state == jsFailed: "its headers cannot be read (" &
           job.error & ")" else: "its headers were not read (the reading was stopped)"
-      state.headJobs.delete(k)
+      state.crs.headJobs.delete(k)
       return
   # A carried join's end is said by endJoin's drop line alone (not again here).
   let carriedEnd = job.id == state.joining.job and state.joining.carried
@@ -13793,7 +13662,7 @@ proc reopenWith(state: var AppState; path: string; choice: OpenChoice; by: Comma
   let job = state.jobs.submit(JobSpec(title: "Open " & name, lane: jlInteractive,
     reads: @[path]), openFileWork(path, state.inbox.poster, indexCacheFile(state.indexCache, path),
     whole = false, lines = state.settings.join, choice = choice, pair = state.pairArgOf(path),
-    place = state.placeOf(path)))
+    place = state.crs.placeOf(path, state.mapCrs)))
   state.opening.add Pending(job: job, path: path, panel: if panel == NoPanel: MainPanel
     else: panel, gather: gather, by: by, reopened: true, tried: choice, replacesOpen: true)
 
@@ -16826,19 +16695,7 @@ proc applyCmdJoin(state: var AppState; cmd: Command) =
   else: state.startJoin(i, cmd)
 
 proc applyCmdSurveyUnits(state: var AppState; cmd: Command) =
-  for f in cmd.unitsOf:
-    if f.path.len == 0: state.ignore(cmd, "a file name was empty")
-    elif state.surveyHead(f.path) < 0 or state.heads[state.surveyHead(f.path)].problem.len > 0:
-      # A short job each, on a lane of their own: one file on a drive that
-      # does not answer holds the lane until it is said not to answer
-      # (`StallAfter`), and nothing else.
-      let job = state.jobs.submit(JobSpec(title: "Read the units of " &
-        f.path.extractFilename, lane: jlPeeks, reads: @[f.path]),
-        surveyHeadWork(f, state.inbox.poster))
-      let i = state.surveyHead(f.path)
-      if i >= 0: state.heads[i] = SurveyHead(file: f)
-      else: state.heads.add SurveyHead(file: f)
-      state.headJobs.add (job, f.path)
+  state.crs.applyCmdSurveyUnits(cmd, state.jobs, state.inbox, state.log)
 
 proc applyCmdInspect(state: var AppState; cmd: Command) =
   if cmd.table.fields.len > MaxTableColumns:
@@ -17101,7 +16958,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckChooseUnit:
     if cmd.unitChoice.survey.len == 0 and cmd.unitChoice.file.len == 0:
       state.ignore(cmd, "it names no survey file and no seismic file")
-    else: state.unitChoices.choose(cmd.unitChoice)
+    else: state.crs.unitChoices.choose(cmd.unitChoice)
   of ckChooseCrs: state.chooseCrs(cmd)
   of ckSurveyUnits: state.applyCmdSurveyUnits(cmd)
   of ckPrepare:
@@ -17338,14 +17195,14 @@ proc drainInbox*(state: var AppState): bool =
     of mkAnalysis: state.takeAnalysis(move m)
     of mkSurveyHead:
       let i = state.surveyHead(m.surveyHead.file.path)
-      if i >= 0: state.heads[i] = move m.surveyHead
+      if i >= 0: state.crs.heads[i] = move m.surveyHead
     of mkCrsCatalog:
-      if m.job == state.catalogJob:
+      if m.job == state.crs.catalogJob:
         if m.catalogProblem.len > 0:
-          state.catalog = CrsCatalog(status: catUnavailable, reason: m.catalogProblem,
+          state.crs.catalog = CrsCatalog(status: catUnavailable, reason: m.catalogProblem,
             retry: m.catalogRetry)
         else:
-          state.catalog = CrsCatalog(status: catReady, rows: move m.catalogRows)
+          state.crs.catalog = CrsCatalog(status: catReady, rows: move m.catalogRows)
     of mkCrsChecked: state.takeCrs(m)
     of mkUnderlayOpened, mkUnderlayFailed: state.takeUnderlay(m)
     of mkProject: state.takeProject(move m)
