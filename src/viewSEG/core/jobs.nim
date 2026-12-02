@@ -58,10 +58,12 @@
 ##   (`core/itempool`).
 ##
 ## `Jobs` belongs to the UI thread: call its procs from there. They hold one
-## lock for a few microseconds and never wait for a job, except `stop`, which
-## waits for the running jobs to see their cancel until a deadline, then
-## leaves those that do not (`stop` returns false; their memory stays with
-## them to the end of the process). The work runs on the
+## lock for a few microseconds and never wait for a job, except `stop` and
+## `cancelOutstanding`, which wait for the running jobs to see their cancel
+## until a deadline. `stop` then leaves those that do not and accepts no
+## further job (`stop` returns false; their memory stays with them to the end
+## of the process). `cancelOutstanding` abandons those that do not, except one
+## that called `commit`, and keeps accepting jobs. The work runs on the
 ## lane's thread, which is marked as a worker (`core/threads`). The work
 ## closure is moved to that thread and destroyed there, so it must not share
 ## a `ref` with the UI thread: move what it needs into it. Work that hands
@@ -376,24 +378,30 @@ proc runner(arg: RunnerArg) {.thread.} =
   withLock q.lock:
     me.ended = true
 
+proc cancelQueuedAndRunning(q: ptr JobsObj): seq[JobWork] =
+  ## Lock held. Cancels every queued job and asks every running one to stop,
+  ## the non-cancellable kind included. Does not set `stopping`. Wakes the
+  ## runners. A job that called `commit` is asked to stop, as `stop` asks it.
+  for lane in JobLane:
+    for id in q.queue[lane]:
+      let i = q.find(id)
+      result.add move(q.recs[i].work)
+      q.finish(i, jsCancelled, "")
+    q.queue[lane].setLen 0
+  for r in q.recs.mitems:
+    if r.info.state == jsRunning and not r.info.cancelRequested:
+      r.info.cancelRequested = true
+      r.info.cancelAt = fs.now()
+  inc q.revision
+  broadcast(q.changed)
+
 proc ask(q: ptr JobsObj): seq[JobWork] =
   ## Lock held: from now on no job starts; the queued ones are cancelled
   ## (their work returned, to be destroyed outside the lock) and the
   ## running ones asked to stop.
   if not q.stopping:
     q.stopping = true
-    for lane in JobLane:
-      for id in q.queue[lane]:
-        let i = q.find(id)
-        result.add move(q.recs[i].work)
-        q.finish(i, jsCancelled, "")
-      q.queue[lane].setLen 0
-    for r in q.recs.mitems:
-      if r.info.state == jsRunning and not r.info.cancelRequested:
-        r.info.cancelRequested = true
-        r.info.cancelAt = fs.now()
-    inc q.revision
-    broadcast(q.changed)
+    result = q.cancelQueuedAndRunning()
 
 proc shutdown(q: ptr JobsObj; deadline: MonoTime): bool =
   ## Cancels every queued job, asks the running ones to stop, and waits for
@@ -565,6 +573,59 @@ proc stop*(jobs: Jobs; deadline = getMonoTime() + JobStopWait): bool {.discardab
   ## never run. Idempotent; destroying `jobs` does it.
   shutdown(jobs.obj, deadline)
 
+proc abandon(q: ptr JobsObj; r: ptr RunnerObj; i: int)
+
+proc runnersIdle(q: ptr JobsObj): bool =
+  ## Lock held. True when no runner is inside a job that has not already been
+  ## abandoned.
+  for r in q.runners:
+    if not r.ended and not r.abandoned and int(r.job) >= 0: return false
+  true
+
+proc abandonStillOut(q: ptr JobsObj): seq[string] =
+  ## Lock held. A job still running is abandoned and its lane gets a new
+  ## runner, even when `stopping` is set, so a later submit can run. A job
+  ## that is not cancellable (it called `commit`, or was submitted so) is
+  ## left running, as `stop` leaves it. The titles of the jobs abandoned.
+  # Index, not `items`: `startRunner` appends, and a seq must not grow under `items`.
+  var i = 0
+  while i < q.runners.len:
+    let r = q.runners[i]
+    inc i
+    if not r.ended and not r.abandoned and int(r.job) >= 0:
+      let j = q.find(r.job)
+      if j >= 0 and q.recs[j].info.state == jsRunning and q.recs[j].info.spec.cancellable:
+        if q.current[r.lane] != r or q.startRunner(r.lane):
+          let title = q.recs[j].info.spec.title
+          q.abandon(r, j)
+          result.add title
+  if result.len > 0: broadcast(q.changed)
+
+proc cancelOutstanding*(jobs: var Jobs; wait: Duration): seq[string] =
+  ## Cancels every queued job and asks every running job to stop, including
+  ## one that is not cancellable, then waits up to `wait` for the runners to
+  ## be idle. Does not stop the queue: a job submitted after this returns is
+  ## accepted and runs. A job still out at the deadline is abandoned (listed
+  ## cancelled; its later return delivers no finish) and its lane gets a new
+  ## runner, except a job that called `commit`, which is left running as
+  ## `stop` leaves it. Returns the titles of the jobs abandoned, for the
+  ## caller to say in one sentence. Posts nothing: a finish already posted,
+  ## or posted by the work before it returns, is the caller's to drop.
+  let q = jobs.obj
+  var doomed: seq[JobWork]
+  let deadline = getMonoTime() + wait
+  withLock q.lock:
+    doomed = q.cancelQueuedAndRunning()
+  doomed.setLen 0 # destroyed outside the lock
+  while true:
+    var idle = false
+    withLock q.lock:
+      idle = q.runnersIdle()
+    if idle or getMonoTime() >= deadline: break
+    sleep 1
+  withLock q.lock:
+    result = q.abandonStillOut()
+
 proc setItemThreads*(jobs: Jobs; n: Natural) =
   ## Threads that run the items of one batch (`parallelItems`), the job's own
   ## thread included, for the batches started from now on; 0 for automatic
@@ -604,7 +665,9 @@ proc abandon(q: ptr JobsObj; r: ptr RunnerObj; i: int) =
 proc tend*(jobs: Jobs; now = fs.now()): bool {.discardable.} =
   ## Once a frame: gives a lane whose job does not answer a new runner when
   ## work waits behind that job, and abandons a cancelled job that has not
-  ## stopped (the module documentation). True when anything changed.
+  ## stopped (the module documentation). A job that is not cancellable (it
+  ## called `commit`, or was submitted so) is not abandoned. True when
+  ## anything changed.
   let q = jobs.obj
   withLock q.lock:
     if q.stopping: return false
@@ -618,7 +681,8 @@ proc tend*(jobs: Jobs; now = fs.now()): bool {.discardable.} =
       template info: untyped = q.recs[j].info
       let silent = now - info.beat >= StallAfter
       let lane = info.spec.lane
-      if info.cancelRequested and (silent or now - info.cancelAt >= CancelGrace):
+      if info.cancelRequested and info.spec.cancellable and
+          (silent or now - info.cancelAt >= CancelGrace):
         if q.current[lane] == r and not q.startRunner(lane): continue
         q.abandon(r, j)
         broadcast(q.changed)

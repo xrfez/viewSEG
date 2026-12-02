@@ -404,7 +404,11 @@ for, let the user go on, and quit.
   `stop` waits until a deadline; `AppState.shutdown` asks them all at once and waits for
   them together at most `QuitWait` (0.8 s); a thread left keeps its memory, and the open
   files and relation files it may read, to the end of the process
-  (`docs/models/jobsquit.nif`). The disk thread is waited for longer, so that what the
+  (`docs/models/jobsquit.nif`). Leaving a project cancels every queued and running
+  job and waits up to a deadline without stopping the queue (`Jobs.cancelOutstanding`):
+  a job still out is abandoned and its lane gets a new runner, so a later submit runs,
+  and a job that called `commit` is left running as on quit. Nothing calls it yet.
+  Modelled in `docs/models/leavewait.nif`. The disk thread is waited for longer, so that what the
   user set is not lost to a slow disk or a loaded machine: the settings and the window
   layout (written a second after they change, `SaveDelay`) are handed to it at the quit
   before what waits there, and it is waited for while it goes on writing, up to
