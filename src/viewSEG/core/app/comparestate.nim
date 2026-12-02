@@ -79,6 +79,8 @@ proc armCompare*(c: var CompareState; jobs: var Jobs; inbox: var Inbox;
 proc stampCompare*(c: var CompareState; jobs: var Jobs; inbox: var Inbox;
     log: var MessageLog; which: CompareWhich; path, fileName, record: string;
     trace: int) =
+  ## Records where the copy in slot `which` came from: the file path, the file
+  ## name, the trace number and the record's text. The slot's samples stay.
   if which == cwB:
     c.compareB.path = path
     c.compareB.fileName = fileName
@@ -92,6 +94,8 @@ proc stampCompare*(c: var CompareState; jobs: var Jobs; inbox: var Inbox;
 
 proc clearCompare*(c: var CompareState; jobs: var Jobs; inbox: var Inbox;
     log: var MessageLog; cmd: Command) =
+  ## Empties the slot or slots `cmd` names and forgets their copy jobs, then asks
+  ## for a new picture.
   if cmd.compareSlot in {cwA, cwBoth}:
     c.compareA = CompareSlot()
     c.compareJobA = NoJob
@@ -102,17 +106,21 @@ proc clearCompare*(c: var CompareState; jobs: var Jobs; inbox: var Inbox;
 
 proc swapCompare*(c: var CompareState; jobs: var Jobs; inbox: var Inbox;
     log: var MessageLog) =
+  ## Swaps slots A and B, with their copy jobs, then asks for a new picture.
   swap(c.compareA, c.compareB)
   swap(c.compareJobA, c.compareJobB)
   c.refreshCompare(jobs, inbox, log)
 
 proc showCompare*(c: var CompareState; jobs: var Jobs; inbox: var Inbox;
     log: var MessageLog; cmd: Command) =
+  ## Sets how B is aligned and what is drawn, from `cmd`, then asks for a new
+  ## picture.
   c.compareOptions = cmd.compareShow
   c.refreshCompare(jobs, inbox, log)
 
 proc setCompareWindow*(c: var CompareState; jobs: var Jobs; inbox: var Inbox;
     log: var MessageLog; cmd: Command) =
+  ## Opens or closes the compare window as `cmd` says. The slots stay.
   c.compareOpen = cmd.compareOpen
 
 proc fillCompare(slot: var CompareSlot; n: CompareNews) =
