@@ -223,6 +223,15 @@ task smoke, "Start-up smoke check of a built binary: nim smoke [new | <binary>]"
     elif paramStr(i) == "smoke": seen = true
   selfExec "r --hints:off --warnings:off tools/smoke.nim" & rest
 
+task movecheck, "Index top-level Nim items: nim movecheck index <file>":
+  ## tools/movecheck.nim. Arguments after the task name are passed through.
+  var rest = ""
+  var seen = false
+  for i in 1 .. paramCount():
+    if seen: rest.add " " & quoteShell(paramStr(i))
+    elif paramStr(i) == "movecheck": seen = true
+  selfExec "r --hints:off --warnings:off tools/movecheck.nim" & rest
+
 # Every test task builds the runner tests/tester.nim once, in debug; the runner
 # compiles the suite as one program and runs each tests/t*.nim with the flags
 # given after it, several files at a time, each run on an Xvfb display of its
