@@ -62,8 +62,11 @@
 ## `cancelOutstanding`, which wait for the running jobs to see their cancel
 ## until a deadline. `stop` then leaves those that do not and accepts no
 ## further job (`stop` returns false; their memory stays with them to the end
-## of the process). `cancelOutstanding` abandons those that do not, except one
-## that called `commit`, and keeps accepting jobs. The work runs on the
+## of the process). `cancelOutstanding` abandons those that may be abandoned
+## and names those still running because they may not (they called `commit`,
+## or were submitted not cancellable). It keeps accepting jobs: a submit after
+## it returns runs at once unless one of those holds its lane, and then when
+## that job ends. The work runs on the
 ## lane's thread, which is marked as a worker (`core/threads`). The work
 ## closure is moved to that thread and destroyed there, so it must not share
 ## a `ref` with the UI thread: move what it needs into it. Work that hands
@@ -573,6 +576,16 @@ proc stop*(jobs: Jobs; deadline = getMonoTime() + JobStopWait): bool {.discardab
   ## never run. Idempotent; destroying `jobs` does it.
   shutdown(jobs.obj, deadline)
 
+type
+  Outstanding* = object
+    ## Titles `cancelOutstanding` left: jobs abandoned, and jobs still running
+    ## because they may not be abandoned.
+    abandoned*: seq[string]
+      ## abandoned at the deadline: listed cancelled; a later return delivers no finish
+    stillRunning*: seq[string]
+      ## still running, and holding their lane: they called `commit`, or were
+      ## submitted not cancellable
+
 proc abandon(q: ptr JobsObj; r: ptr RunnerObj; i: int)
 
 proc runnersIdle(q: ptr JobsObj): bool =
@@ -582,34 +595,41 @@ proc runnersIdle(q: ptr JobsObj): bool =
     if not r.ended and not r.abandoned and int(r.job) >= 0: return false
   true
 
-proc abandonStillOut(q: ptr JobsObj): seq[string] =
-  ## Lock held. A job still running is abandoned and its lane gets a new
-  ## runner, even when `stopping` is set, so a later submit can run. A job
-  ## that is not cancellable (it called `commit`, or was submitted so) is
-  ## left running, as `stop` leaves it. The titles of the jobs abandoned.
+proc abandonStillOut(q: ptr JobsObj): Outstanding =
+  ## Lock held. A job still running that may be abandoned is abandoned and
+  ## its lane gets a new runner, even when `stopping` is set, so a later
+  ## submit can run. A job that is not cancellable (it called `commit`, or
+  ## was submitted so) is left running, as `stop` leaves it, and named in
+  ## `stillRunning`.
   # Index, not `items`: `startRunner` appends, and a seq must not grow under `items`.
+  result = Outstanding()
   var i = 0
   while i < q.runners.len:
     let r = q.runners[i]
     inc i
     if not r.ended and not r.abandoned and int(r.job) >= 0:
       let j = q.find(r.job)
-      if j >= 0 and q.recs[j].info.state == jsRunning and q.recs[j].info.spec.cancellable:
-        if q.current[r.lane] != r or q.startRunner(r.lane):
-          let title = q.recs[j].info.spec.title
-          q.abandon(r, j)
-          result.add title
-  if result.len > 0: broadcast(q.changed)
+      if j >= 0 and q.recs[j].info.state == jsRunning:
+        let title = q.recs[j].info.spec.title
+        if q.recs[j].info.spec.cancellable:
+          if q.current[r.lane] != r or q.startRunner(r.lane):
+            q.abandon(r, j)
+            result.abandoned.add title
+        else:
+          result.stillRunning.add title
+  if result.abandoned.len > 0: broadcast(q.changed)
 
-proc cancelOutstanding*(jobs: var Jobs; wait: Duration): seq[string] =
+proc cancelOutstanding*(jobs: var Jobs; wait: Duration): Outstanding =
   ## Cancels every queued job and asks every running job to stop, including
   ## one that is not cancellable, then waits up to `wait` for the runners to
-  ## be idle. Does not stop the queue: a job submitted after this returns is
-  ## accepted and runs. A job still out at the deadline is abandoned (listed
-  ## cancelled; its later return delivers no finish) and its lane gets a new
-  ## runner, except a job that called `commit`, which is left running as
-  ## `stop` leaves it. Returns the titles of the jobs abandoned, for the
-  ## caller to say in one sentence. Posts nothing: a finish already posted,
+  ## be idle. Does not stop the queue. A job submitted after this returns is
+  ## accepted; it runs at once unless a job named in `stillRunning` holds its
+  ## lane, in which case it runs when that job ends. A job still out at the
+  ## deadline that may be abandoned is abandoned (listed cancelled; its later
+  ## return delivers no finish) and its lane gets a new runner. A job that
+  ## called `commit`, or was submitted not cancellable, is left running, as
+  ## `stop` leaves it, and named in `stillRunning`. How long to go on waiting
+  ## for such a job is the caller's. Posts nothing: a finish already posted,
   ## or posted by the work before it returns, is the caller's to drop.
   let q = jobs.obj
   var doomed: seq[JobWork]

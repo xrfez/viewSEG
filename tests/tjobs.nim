@@ -33,7 +33,9 @@
 ## the running job not asked to stop, `cancelOutstandingReturnsWhenWorkStops`
 ## waited out its deadline and found the job abandoned ("a job that stopped
 ## was abandoned: @["Stops"]"). With the deadline abandoning a job that called
-## `commit`, `cancelOutstandingLeavesACommittedJob` found it abandoned.
+## `commit`, `cancelOutstandingLeavesACommittedJob` found it abandoned. With the
+## return naming only abandoned titles, that test found the committed job not
+## named as still running ("a committed job was not named as still running: @[]").
 
 import std/[atomics, monotimes, os, sequtils, strutils, times]
 import viewSEG/core/[jobs, threads]
@@ -443,7 +445,8 @@ proc main*() =
     let after = jobs.submit(spec("After"), fake(2))
     doAssert jobs.state(after) != jsCancelled, "not started: the job queue has stopped"
     doAssert waitUntil(jobs.state(after) == jsDone), "a job submitted after did not run"
-    doAssert left == @["Stuck on a share"], $left
+    doAssert left.abandoned == @["Stuck on a share"], $left.abandoned
+    doAssert left.stillRunning.len == 0, $left.stillRunning
     doAssert jobs.state(stuck) == jsCancelled and jobs.info(stuck).get.abandoned
     doAssert ran[2].load == 1
     doAssert jobs.takeFinished().countIt(it.id == after) == 1, "its finish was not delivered"
@@ -455,26 +458,27 @@ proc main*() =
     doAssert jobs.state(stuck) == jsCancelled
 
   block cancelOutstandingReturnsWhenWorkStops:
-    # A job that honours cancel: the call returns before the deadline and
-    # nothing is abandoned.
+    # A job that honours cancel stops when asked. The call returns with
+    # nothing abandoned and nothing still running. The wait is short so a
+    # body that does not ask the job to stop fails in about two seconds, not
+    # half a minute; the proof is the job's state, not a stopwatch.
     reset()
     var jobs = initJobs()
     let job = jobs.submit(spec("Stops"), fake(0, gate = 1))
     doAssert waitUntil(jobs.state(job) == jsRunning)
-    let wait = initDuration(seconds = 30)
-    let started = getMonoTime()
-    let left = jobs.cancelOutstanding(wait)
-    doAssert left.len == 0, "a job that stopped was abandoned: " & $left
-    doAssert getMonoTime() - started < initDuration(seconds = 5),
-      "returned at the deadline"
+    let left = jobs.cancelOutstanding(initDuration(seconds = 2))
+    doAssert left.abandoned.len == 0, "a job that stopped was abandoned: " & $left.abandoned
+    doAssert left.stillRunning.len == 0,
+      "a job that stopped was still running: " & $left.stillRunning
+    doAssert jobs.info(job).get.cancelRequested, "the job was not asked to stop"
     doAssert jobs.state(job) == jsCancelled and not jobs.info(job).get.abandoned
     doAssert ran[0].load == 0
 
   block cancelOutstandingLeavesACommittedJob:
     # A job that called commit is asked to stop but not abandoned, as stop
-    # leaves it, and a later tend does not abandon it either. A job submitted
-    # after is accepted and runs once the committed job ends; its finish is
-    # delivered.
+    # leaves it, and named as still running. A later tend does not abandon it
+    # either. A same-lane job submitted after is accepted and stays queued,
+    # and runs once the committed job is let go; its finish is delivered.
     reset()
     var jobs = initJobs()
     let job = jobs.submit(spec("Join the keys"), proc (ctx: JobContext) {.gcsafe.} =
@@ -485,7 +489,9 @@ proc main*() =
       ran[3].atomicInc)
     doAssert waitUntil(gates[2].isOpen)
     let left = jobs.cancelOutstanding(initDuration(milliseconds = 40))
-    doAssert left.len == 0, "a committed job was abandoned: " & $left
+    doAssert left.abandoned.len == 0, "a committed job was abandoned: " & $left.abandoned
+    doAssert left.stillRunning == @["Join the keys"],
+      "a committed job was not named as still running: " & $left.stillRunning
     doAssert jobs.state(job) == jsRunning
     doAssert jobs.info(job).get.cancelRequested and not jobs.info(job).get.abandoned
     doAssert not jobs.tend(getMonoTime() + CancelGrace + initDuration(seconds = 1)),
