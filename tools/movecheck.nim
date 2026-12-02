@@ -4,6 +4,7 @@
 ## Usage, from the repository root:
 ##
 ##   nim r tools/movecheck.nim index <file> [--rev:REV]
+##   nim r tools/movecheck.nim check --base:REV [--head:REV] [--src:DIR] <mapfile>
 ##
 ## `index` prints one tab-separated line per top-level item: kind, name,
 ## `exported` or `private`, first line, last line, the word `overload` when
@@ -524,13 +525,381 @@ proc cmdIndex(file, rev: string) =
   if printed.len > 0:
     stdout.write printed
 
+type
+  Sub = object
+    lhs: seq[string] ## normalized identifier parts
+    right: string
+    prefix: bool     ## the left side ended with `.`
+
+  MapFile = object
+    files: seq[tuple[oldPath, newPath: string]]
+    subs: seq[Sub]
+    forwarders: seq[string]
+    extracts: seq[tuple[glue, owner, path: string]]
+    driftOk: seq[tuple[typeName, reason: string]]
+
+  CheckResult* = object
+    ## What `check` found. `removed` is empty when every removed item was
+    ## found, after substitutions, as an added item. `stayed` holds a unified
+    ## diff of each item that remained and changed; those diffs do not fail
+    ## the check.
+    removed*: seq[string]
+    stayed*: seq[string]
+
+  Added = object
+    path: string
+    item: Item
+    used: bool
+
+proc splitArrow(body: string): tuple[left, right: string, ok: bool] =
+  let at = body.find(" -> ")
+  if at < 0:
+    return
+  (body[0 ..< at].strip, body[at + 4 .. ^1].strip, true)
+
+proc parseSub(body: string, lineNo: int): Sub =
+  let (left, right, ok) = splitArrow(body)
+  if not ok or left.len == 0:
+    userError("map line " & $lineNo & ": expected 'sub <text> -> <text>'")
+  let prefix = left.endsWith(".")
+  let core = if prefix: left[0 ..< ^1] else: left
+  if core.len == 0 or core.endsWith("."):
+    userError("map line " & $lineNo & ": " & left & " is not an identifier")
+  result.lhs = @[]
+  result.right = right
+  result.prefix = prefix
+  for bit in core.split('.'):
+    if bit.len == 0 or not isIdentStart(bit[0]):
+      userError("map line " & $lineNo & ": " & left & " is not an identifier")
+    for ch in bit:
+      if not isIdentChar(ch):
+        userError("map line " & $lineNo & ": " & left & " is not an identifier")
+    result.lhs.add normIdent(bit)
+
+proc parseMap*(text: string): MapFile =
+  ## The map file: `file`, `sub`, `forwarder`, `extract` and `drift-ok` lines.
+  ## A bad line raises `ValueError` and names the line number.
+  result.files = @[]
+  result.subs = @[]
+  result.forwarders = @[]
+  result.extracts = @[]
+  result.driftOk = @[]
+  var lineNo = 0
+  for raw in text.splitLines:
+    inc lineNo
+    let line = raw.strip
+    if line.len == 0 or line[0] == '#':
+      continue
+    let cut = line.find(' ')
+    let kind = if cut < 0: line else: line[0 ..< cut]
+    let rest = if cut < 0: "" else: line[cut + 1 .. ^1].strip
+    case kind
+    of "file":
+      let (left, right, ok) = splitArrow(rest)
+      if not ok or left.len == 0 or right.len == 0:
+        userError("map line " & $lineNo & ": expected 'file <old> -> <new>'")
+      result.files.add (left, right)
+    of "sub":
+      result.subs.add parseSub(rest, lineNo)
+    of "forwarder":
+      if rest.len == 0 or ' ' in rest:
+        userError("map line " & $lineNo & ": expected 'forwarder <name>'")
+      result.forwarders.add rest
+    of "extract":
+      let (left, right, ok) = splitArrow(rest)
+      if not ok or left.len == 0 or right.len == 0:
+        userError("map line " & $lineNo & ": expected 'extract <glue> -> <owner> [in <path>]'")
+      var owner = right
+      var path = ""
+      let at = right.find(" in ")
+      if at >= 0:
+        owner = right[0 ..< at].strip
+        path = right[at + 4 .. ^1].strip
+      if owner.len == 0 or (at >= 0 and path.len == 0):
+        userError("map line " & $lineNo & ": expected 'extract <glue> -> <owner> [in <path>]'")
+      result.extracts.add (left, owner, path)
+    of "drift-ok":
+      let sp = rest.find(' ')
+      if sp <= 0:
+        userError("map line " & $lineNo & ": expected 'drift-ok <type> <reason>'")
+      result.driftOk.add (rest[0 ..< sp], rest[sp + 1 .. ^1].strip)
+    else:
+      userError("map line " & $lineNo & ": unknown statement " & kind)
+
+type Chain = object
+  parts: seq[string]
+  spans: seq[tuple[a, b: int]]
+  dots: seq[int]
+  stop: int
+
+proc readChain(text: string, i: int): Chain =
+  result.parts = @[]
+  result.spans = @[]
+  result.dots = @[]
+  var j = i
+  while j < text.len:
+    let start = j
+    if text[j] == '`':
+      let close = text.find('`', j + 1)
+      if close < 0:
+        break
+      result.parts.add text[j + 1 ..< close]
+      result.spans.add (j, close + 1)
+      j = close + 1
+    elif isIdentStart(text[j]):
+      inc j
+      while j < text.len and isIdentChar(text[j]):
+        inc j
+      result.parts.add text[start ..< j]
+      result.spans.add (start, j)
+    else:
+      break
+    if j < text.len and text[j] == '.':
+      result.dots.add j
+      inc j
+      if j < text.len and (isIdentStart(text[j]) or text[j] == '`'):
+        continue
+      result.stop = j
+      return
+    result.stop = j
+    return
+  result.stop = j
+
+proc partsTaken(sub: Sub, chain: Chain): int =
+  if chain.parts.len < sub.lhs.len:
+    return 0
+  if sub.prefix and chain.dots.len < sub.lhs.len:
+    return 0
+  for k, part in sub.lhs:
+    if normIdent(chain.parts[k]) != part:
+      return 0
+  sub.lhs.len
+
+proc applySubs(text: string, subs: seq[Sub]): string =
+  ## Replace dotted identifier prefixes. Longest left side wins. The
+  ## replacement is not scanned again. Strings and comments are left alone.
+  if subs.len == 0:
+    return text
+  result = ""
+  var c: Cursor
+  var copied = 0
+  while c.i < text.len:
+    let ch = text[c.i]
+    let identHere = c.mode == smNone and c.blockDepth == 0 and
+      (isIdentStart(ch) or ch == '`') and
+      not ((ch == 'r' or ch == 'R') and c.i + 1 < text.len and text[c.i + 1] == '"')
+    if identHere:
+      let chain = readChain(text, c.i)
+      var best = -1
+      var bestLen = 0
+      for si, sub in subs:
+        let n = partsTaken(sub, chain)
+        if n > bestLen:
+          bestLen = n
+          best = si
+      if best >= 0:
+        let sub = subs[best]
+        let endAt = if sub.prefix: chain.dots[bestLen - 1] + 1 else: chain.spans[bestLen - 1].b
+        result.add text[copied ..< c.i]
+        result.add sub.right
+        copied = endAt
+        c.i = endAt
+      else:
+        c.i = chain.stop
+    else:
+      c.step(text)
+  result.add text[copied .. ^1]
+
+proc undoSubs(text: string, subs: seq[Sub]): string =
+  ## `applySubs` in reverse: each right side is put back to its left side.
+  var flipped: seq[Sub] = @[]
+  for sub in subs:
+    var left = sub.lhs.join(".")
+    if sub.prefix:
+      left.add '.'
+    var back = Sub(right: left, prefix: sub.right.endsWith("."))
+    let core = if back.prefix: sub.right[0 ..< ^1] else: sub.right
+    back.lhs = @[]
+    if core.len > 0:
+      for bit in core.split('.'):
+        if bit.len > 0:
+          back.lhs.add normIdent(bit)
+    if back.lhs.len > 0:
+      flipped.add back
+  applySubs(text, flipped)
+
+proc firstDiff(a, b: string): tuple[line: int, left, right: string] =
+  let al = a.splitLines
+  let bl = b.splitLines
+  var n = 0
+  while n < al.len and n < bl.len and al[n] == bl[n]:
+    inc n
+  result.line = n + 1
+  result.left = if n < al.len: al[n] else: "<end>"
+  result.right = if n < bl.len: bl[n] else: "<end>"
+
+proc unified(oldText, newText: string): string =
+  let a = oldText.splitLines
+  let b = newText.splitLines
+  if a.len == 0 and b.len == 0:
+    return ""
+  if a.len * b.len > 400000:
+    let diff = firstDiff(oldText, newText)
+    return "@@ line " & $diff.line & " @@\n-" & diff.left & "\n+" & diff.right
+  var dp = newSeq[seq[int]](a.len + 1)
+  for i in 0 .. a.len:
+    dp[i] = newSeq[int](b.len + 1)
+  for i in countdown(a.len - 1, 0):
+    for j in countdown(b.len - 1, 0):
+      if a[i] == b[j]:
+        dp[i][j] = dp[i + 1][j + 1] + 1
+      else:
+        dp[i][j] = max(dp[i + 1][j], dp[i][j + 1])
+  var i = 0
+  var j = 0
+  var lines: seq[string] = @[]
+  while i < a.len or j < b.len:
+    if i < a.len and j < b.len and a[i] == b[j]:
+      lines.add " " & a[i]
+      inc i
+      inc j
+    elif j < b.len and (i == a.len or dp[i][j + 1] >= dp[i + 1][j]):
+      lines.add "+" & b[j]
+      inc j
+    else:
+      lines.add "-" & a[i]
+      inc i
+  result = "@@ -1," & $a.len & " +1," & $b.len & " @@\n" & lines.join("\n")
+
+proc ensureRev(repo, rev: string) =
+  if rev.len == 0:
+    return
+  let (_, code) = runGit(repo, ["rev-parse", "--verify", "--quiet", rev])
+  if code != 0:
+    userError("no revision " & rev)
+
+proc itemsAt(repo, rev, path: string): seq[Item] =
+  let (text, found) = readAt(repo, rev, path)
+  if not found:
+    return @[]
+  splitItems(text)
+
+proc classify(baseItems, headItems: seq[Item]): tuple[
+    stayed: seq[tuple[oldItem, newItem: Item]], removed, added: seq[Item]] =
+  result.stayed = @[]
+  result.removed = @[]
+  result.added = @[]
+  var used = newSeq[bool](headItems.len)
+  var baseLeft: seq[Item] = @[]
+  for it in baseItems:
+    var found = -1
+    for j, other in headItems:
+      if not used[j] and other.text == it.text:
+        found = j
+        break
+    if found >= 0:
+      used[found] = true
+    else:
+      baseLeft.add it
+  var remain: seq[Item] = @[]
+  for j, other in headItems:
+    if not used[j]:
+      remain.add other
+  var usedR = newSeq[bool](remain.len)
+  for it in baseLeft:
+    var found = -1
+    for j, other in remain:
+      if not usedR[j] and other.kind == it.kind and normIdent(other.name) == normIdent(it.name):
+        found = j
+        break
+    if found >= 0:
+      usedR[found] = true
+      result.stayed.add (it, remain[found])
+    else:
+      result.removed.add it
+  for j, other in remain:
+    if not usedR[j]:
+      result.added.add other
+
+proc checkMove*(repo, baseRev, headRev, mapText: string): CheckResult =
+  ## Compare `baseRev` with `headRev` (empty: the work tree) using the map.
+  ## A missing revision or a bad map line raises `ValueError`.
+  result = CheckResult(removed: @[], stayed: @[])
+  if baseRev.len == 0:
+    userError("check needs a base revision")
+  ensureRev(repo, baseRev)
+  ensureRev(repo, headRev)
+  let parsed = parseMap(mapText)
+  if parsed.files.len == 0:
+    userError("map has no file line")
+  var added: seq[Added] = @[]
+  for pair in parsed.files:
+    let baseNew = itemsAt(repo, baseRev, pair.newPath)
+    let headNew = itemsAt(repo, headRev, pair.newPath)
+    for it in classify(baseNew, headNew).added:
+      added.add Added(path: pair.newPath, item: it)
+  var forwarders: HashSet[string]
+  for name in parsed.forwarders:
+    forwarders.incl normIdent(name)
+  for pair in parsed.files:
+    let (_, found) = readAt(repo, baseRev, pair.oldPath)
+    if not found:
+      userError("no " & pair.oldPath & " at revision " & baseRev)
+    let baseOld = itemsAt(repo, baseRev, pair.oldPath)
+    let headOld = itemsAt(repo, headRev, pair.oldPath)
+    let split = classify(baseOld, headOld)
+    for stayed in split.stayed:
+      if stayed.oldItem.text != stayed.newItem.text:
+        let label = if normIdent(stayed.oldItem.name) in forwarders: "forwarder " else: "stayed "
+        result.stayed.add label & stayed.oldItem.name & " (" & pair.oldPath & ")\n" &
+          unified(stayed.oldItem.text, stayed.newItem.text)
+    for removed in split.removed:
+      let want = applySubs(removed.text, parsed.subs)
+      var exact = -1
+      for i, ad in added:
+        if not ad.used and ad.item.text == want:
+          exact = i
+          break
+      if exact >= 0:
+        added[exact].used = true
+      else:
+        var cand = -1
+        let wantName = normIdent(applySubs(removed.name, parsed.subs))
+        for i, ad in added:
+          if not ad.used and ad.item.kind == removed.kind and normIdent(ad.item.name) == wantName:
+            cand = i
+            break
+        if cand < 0:
+          result.removed.add "removed " & removed.name & " (" & pair.oldPath &
+            ") has no added item in a new file"
+        else:
+          let diff = firstDiff(want, added[cand].item.text)
+          result.removed.add "removed " & removed.name & " (" & pair.oldPath &
+            ") differs from " & added[cand].item.name & " (" & added[cand].path &
+            ") at line " & $diff.line & ": " & diff.left & " / " & diff.right
+
+proc cmdCheck(baseRev, headRev, mapPath: string) =
+  if not fileExists(mapPath):
+    userError("no file " & mapPath)
+  let got = checkMove(repoRoot(), baseRev, headRev, readFile(mapPath))
+  for line in got.stayed:
+    echo line
+  for line in got.removed:
+    echo line
+  if got.removed.len > 0:
+    quit 1
+
 proc usage(): string =
-  "usage: movecheck index <file> [--rev:REV]"
+  "usage: movecheck index <file> [--rev:REV]\n" &
+    "       movecheck check --base:REV [--head:REV] [--src:DIR] <mapfile>"
 
 proc main() =
   var
     args: seq[string] = @[]
     rev = ""
+    baseRev = ""
+    headRev = ""
+    srcDir = "src"
   for kind, key, val in getopt():
     case kind
     of cmdArgument:
@@ -538,6 +907,9 @@ proc main() =
     of cmdLongOption, cmdShortOption:
       case key
       of "rev": rev = val
+      of "base": baseRev = val
+      of "head": headRev = val
+      of "src": srcDir = val
       else: userError("unknown option --" & key)
     of cmdEnd:
       discard
@@ -548,6 +920,13 @@ proc main() =
     if args.len < 2:
       userError("index needs a file")
     cmdIndex(args[1], rev)
+  of "check":
+    if args.len < 2:
+      userError("check needs a map file")
+    if baseRev.len == 0:
+      userError("check needs --base")
+    discard srcDir
+    cmdCheck(baseRev, headRev, args[1])
   else:
     userError("unknown command " & args[0])
 

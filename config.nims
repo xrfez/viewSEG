@@ -223,7 +223,7 @@ task smoke, "Start-up smoke check of a built binary: nim smoke [new | <binary>]"
     elif paramStr(i) == "smoke": seen = true
   selfExec "r --hints:off --warnings:off tools/smoke.nim" & rest
 
-task movecheck, "Index top-level Nim items: nim movecheck index <file>":
+task movecheck, "Check a verbatim code move: nim movecheck index|check ...":
   ## tools/movecheck.nim. Arguments after the task name are passed through.
   var rest = ""
   var seen = false

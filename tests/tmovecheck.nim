@@ -5,10 +5,60 @@
 ## Seen to fail: before tools/movecheck.nim existed, compiling this file
 ## stopped with "cannot open file: ../tools/movecheck". With block comments
 ## not tracked, `block_comment_not_an_item` got @["ghost", "real"] instead
-## of @["real"].
+## of @["real"]. With substitutions not applied, `clean_move_with_sub_passes`
+## failed: removed alpha (old.nim) differs from alpha (new.nim) at line 3.
 
-import std/strutils
+import std/[os, osproc, sequtils, strutils, tempfiles]
 import ../tools/movecheck
+
+proc git(dir: string, args: varargs[string]) =
+  let cmd = "git " & args.toSeq.mapIt(quoteShell(it)).join(" ")
+  let (output, code) = execCmdEx(cmd, workingDir = dir)
+  doAssert code == 0, cmd & "\n" & output
+
+proc newRepo(): string =
+  result = createTempDir("mvchk", "")
+  git(result, "init", "-b", "main")
+  git(result, "config", "user.name", "Tester")
+  git(result, "config", "user.email", "tester@example.com")
+  git(result, "config", "core.autocrlf", "false")
+
+proc commitAll(dir, msg: string) =
+  git(dir, "add", "-A")
+  git(dir, "commit", "-m", msg)
+
+const oldSrc = """# kept
+proc alpha() =
+  echo state.left
+  echo "state.left"
+proc beta() = echo 2
+type
+  Unit = object
+    n: int
+proc stay() = echo 0
+"""
+
+const newSrc = """# kept
+proc alpha() =
+  echo c.left
+  echo "state.left"
+proc beta() = echo 2
+type
+  Unit = object
+    n: int
+"""
+
+const moveMap = """# a move
+file old.nim -> new.nim
+sub state.left -> c.left
+"""
+
+proc movedRepo(headOld, headNew: string): string =
+  result = newRepo()
+  writeFile(result / "old.nim", oldSrc)
+  commitAll(result, "base")
+  writeFile(result / "old.nim", headOld)
+  writeFile(result / "new.nim", headNew)
 
 proc names(items: seq[Item]): seq[string] =
   result = @[]
@@ -89,6 +139,54 @@ proc main*() =
   block self_and_signature_are_not_callees:
     let src = "proc helper() = discard\nproc caller(x: int = helper()) =\n  caller()\n"
     doAssert splitItems(src)[1].callees.len == 0
+
+  block clean_move_with_sub_passes:
+    let repo = movedRepo("proc stay() = echo 0\n", newSrc)
+    let got = checkMove(repo, "HEAD", "", moveMap)
+    doAssert got.removed.len == 0, got.removed.join("\n")
+    doAssert got.stayed.len == 0
+
+  block changed_operator_fails_and_names_the_line:
+    let changed = newSrc.replace("echo c.left", "echo c.left + 1")
+    let repo = movedRepo("proc stay() = echo 0\n", changed)
+    let got = checkMove(repo, "HEAD", "", moveMap)
+    doAssert got.removed.len > 0
+    doAssert "alpha" in got.removed[0]
+    doAssert "c.left" in got.removed[0]
+
+  block leading_comment_change_fails:
+    let commented = "# other\n" & newSrc
+    let repo = movedRepo("proc stay() = echo 0\n", commented)
+    let got = checkMove(repo, "HEAD", "", moveMap)
+    doAssert got.removed.len > 0
+    doAssert "alpha" in got.removed[0]
+
+  block stayed_change_is_reported_and_does_not_fail:
+    let repo = movedRepo("proc stay() = echo 9\n", newSrc)
+    let got = checkMove(repo, "HEAD", "", moveMap & "forwarder stay\n")
+    doAssert got.removed.len == 0, got.removed.join("\n")
+    doAssert got.stayed.len == 1
+    doAssert "forwarder" in got.stayed[0] and "stay" in got.stayed[0]
+    doAssert "echo 9" in got.stayed[0]
+
+  block missing_revision_is_a_user_error:
+    let repo = newRepo()
+    writeFile(repo / "old.nim", "proc a() = discard\n")
+    commitAll(repo, "base")
+    var msg = ""
+    try:
+      discard checkMove(repo, "no-such-rev", "", "file old.nim -> new.nim\n")
+    except ValueError as e:
+      msg = e.msg
+    doAssert "no-such-rev" in msg, msg
+
+  block bad_map_line_names_its_number:
+    var msg = ""
+    try:
+      discard parseMap("file old.nim new.nim\n")
+    except ValueError as e:
+      msg = e.msg
+    doAssert "1" in msg, msg
 
   block index_marks_overload_and_callees:
     let src = "proc alpha() = discard\nproc beta() =\n  alpha()\nproc beta(n: int) =\n  alpha()\n"
