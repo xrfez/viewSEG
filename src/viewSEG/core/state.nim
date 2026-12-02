@@ -16451,6 +16451,90 @@ proc backupDatabase(state: var AppState; cmd: Command) =
       backupDatabaseWork(folder, local, state.project.doc.id, state.recordsAccess,
         addr state.disk, state.inbox.poster))
 
+proc applyCmdOpen(state: var AppState; cmd: Command) =
+  if cmd.paths.len == 0: state.ignore(cmd, "no file was named")
+  for given in cmd.paths:
+    if given.len == 0:
+      state.ignore(cmd, "a file name was empty")
+      continue
+    let path = canonical(given)
+    let name = path.extractFilename
+    if state.sessions.anyIt(it.path == path):
+      state.log.add(sevInfo, name, name & " is already open.")
+    elif state.opening.anyIt(it.path == path and not it.unwanted):
+      state.log.add(sevInfo, name, name & " is already being opened.")
+    else:
+      let job = state.jobs.submit(JobSpec(title: "Open " & name, lane: jlInteractive,
+        reads: @[path]), openFileWork(path, state.inbox.poster,
+        indexCacheFile(state.indexCache, path), lines = state.settings.join,
+        choice = state.openChoiceOf(path), pair = state.pairArgOf(path),
+        place = state.placeOfSurvey(path)))
+      state.opening.add Pending(job: job, path: path, by: cmd.origin)
+
+proc applyCmdBrowse(state: var AppState; cmd: Command) =
+  var paths: seq[string]
+  for p in cmd.paths:
+    if p.len > 0: paths.add canonical(p)
+  if paths.len == 0: state.ignore(cmd, "no file or folder was named")
+  else:
+    # A copy: as an argument beside `paths`, `paths[0]` would be moved.
+    let title = if paths.len == 1: paths[0] else: $paths.len & " chosen files"
+    state.loadNamed = paths # the survey files among them are loaded once listed
+    state.startListing(paths, title, "", cmd.origin)
+    state.quietScan = if cmd.quiet: state.files.job else: NoJob
+    state.showFound = if cmd.showFirst: MainPanel else: NoPanel
+
+proc applyCmdShowTrace(state: var AppState; cmd: Command) =
+  let k = state.findPanel(cmd.panel)
+  if k < 0: state.ignore(cmd, $cmd.panel & " does not exist")
+  elif cmd.path.len == 0 or cmd.traceIndex < 0: state.ignore(cmd, "no trace was named")
+  else:
+    let path = canonical(cmd.path)
+    var i = -1
+    for j, s in state.sessions:
+      if s.path == path: i = j
+    if i >= 0:
+      state.jump = ("", -1, -1)
+      state.showTrace(k, i, cmd.traceIndex, cmd.recordIndex)
+    else: # opened first, then shown
+      state.jump = (path, cmd.traceIndex, cmd.recordIndex)
+      state.showPath(k, path, by = cmd.origin)
+
+proc applyCmdShowFile(state: var AppState; cmd: Command) =
+  let k = state.findPanel(cmd.panel)
+  if k < 0: state.ignore(cmd, $cmd.panel & " does not exist")
+  elif cmd.path.len == 0: state.ignore(cmd, "no file was named")
+  else:
+    let path = canonical(cmd.path)
+    let e = state.files.find(path)
+    let r = state.rememberedAt(path)
+    if r >= 0: state.checkAgain(r) # (a check that stopped goes on: the file shown again)
+    if e >= 0 and state.files.entries[e].kind.isSurvey:
+      state.loadSurvey(path) # a survey file: into the survey, the plot stays
+    else:
+      state.jump = ("", -1, -1) # another choice than a message's trace
+      if cmd.panel == MainPanel: state.showFound = NoPanel # the user chose
+      state.showPath(k, path, by = cmd.origin)
+    let folder = path.parentDir
+    if cmd.listFolder and state.files.folder != folder:
+      state.startListing(@[folder], folder, folder, cmd.origin)
+
+proc applyCmdRemoveJob(state: var AppState; cmd: Command) =
+  let job = state.jobs.info(cmd.job)
+  if job.isNone: state.ignore(cmd, $cmd.job & " is not listed")
+  elif state.jobs.remove(cmd.job):
+    # A queued job never runs now, so it never finishes either: an open
+    # left waiting would refuse every later open of its file.
+    if job.get.state == jsQueued:
+      state.underlayJobEnded(cmd.job)
+      for i, p in state.opening:
+        if p.job == cmd.job:
+          state.endOpening(i, jsCancelled)
+          break
+  elif job.get.state in {jsQueued, jsRunning} and not job.get.spec.cancellable:
+    state.ignore(cmd, "\"" & job.get.spec.title & "\" cannot be removed before it has run")
+  else: state.ignore(cmd, $cmd.job & " is running; cancel it first")
+
 proc applyCommand(state: var AppState; cmd: Command) =
   if cmd.kind in AuxRefused:
     let a = state.findPanel(cmd.panel)
@@ -16459,52 +16543,9 @@ proc applyCommand(state: var AppState; cmd: Command) =
         "record and shows the auxiliary traces as recorded, so it takes no " & $cmd.kind)
       return
   case cmd.kind
-  of ckOpen:
-    if cmd.paths.len == 0: state.ignore(cmd, "no file was named")
-    for given in cmd.paths:
-      if given.len == 0:
-        state.ignore(cmd, "a file name was empty")
-        continue
-      let path = canonical(given)
-      let name = path.extractFilename
-      if state.sessions.anyIt(it.path == path):
-        state.log.add(sevInfo, name, name & " is already open.")
-      elif state.opening.anyIt(it.path == path and not it.unwanted):
-        state.log.add(sevInfo, name, name & " is already being opened.")
-      else:
-        let job = state.jobs.submit(JobSpec(title: "Open " & name, lane: jlInteractive,
-          reads: @[path]), openFileWork(path, state.inbox.poster,
-          indexCacheFile(state.indexCache, path), lines = state.settings.join,
-          choice = state.openChoiceOf(path), pair = state.pairArgOf(path),
-          place = state.placeOfSurvey(path)))
-        state.opening.add Pending(job: job, path: path, by: cmd.origin)
-  of ckBrowse:
-    var paths: seq[string]
-    for p in cmd.paths:
-      if p.len > 0: paths.add canonical(p)
-    if paths.len == 0: state.ignore(cmd, "no file or folder was named")
-    else:
-      # A copy: as an argument beside `paths`, `paths[0]` would be moved.
-      let title = if paths.len == 1: paths[0] else: $paths.len & " chosen files"
-      state.loadNamed = paths # the survey files among them are loaded once listed
-      state.startListing(paths, title, "", cmd.origin)
-      state.quietScan = if cmd.quiet: state.files.job else: NoJob
-      state.showFound = if cmd.showFirst: MainPanel else: NoPanel
-  of ckShowTrace:
-    let k = state.findPanel(cmd.panel)
-    if k < 0: state.ignore(cmd, $cmd.panel & " does not exist")
-    elif cmd.path.len == 0 or cmd.traceIndex < 0: state.ignore(cmd, "no trace was named")
-    else:
-      let path = canonical(cmd.path)
-      var i = -1
-      for j, s in state.sessions:
-        if s.path == path: i = j
-      if i >= 0:
-        state.jump = ("", -1, -1)
-        state.showTrace(k, i, cmd.traceIndex, cmd.recordIndex)
-      else: # opened first, then shown
-        state.jump = (path, cmd.traceIndex, cmd.recordIndex)
-        state.showPath(k, path, by = cmd.origin)
+  of ckOpen: state.applyCmdOpen(cmd)
+  of ckBrowse: state.applyCmdBrowse(cmd)
+  of ckShowTrace: state.applyCmdShowTrace(cmd)
   of ckExportLog:
     if not state.refusedExport(cmd):
       # The disk thread makes the lines: 10 000 of them take a tenth of a second.
@@ -16512,24 +16553,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
       for e in state.log: entries.add e
       state.diskIo.replace(cmd.docPath, "", "the exported messages",
         done = "Messages exported to " & cmd.docPath & ".", entries = entries)
-  of ckShowFile:
-    let k = state.findPanel(cmd.panel)
-    if k < 0: state.ignore(cmd, $cmd.panel & " does not exist")
-    elif cmd.path.len == 0: state.ignore(cmd, "no file was named")
-    else:
-      let path = canonical(cmd.path)
-      let e = state.files.find(path)
-      let r = state.rememberedAt(path)
-      if r >= 0: state.checkAgain(r) # (a check that stopped goes on: the file shown again)
-      if e >= 0 and state.files.entries[e].kind.isSurvey:
-        state.loadSurvey(path) # a survey file: into the survey, the plot stays
-      else:
-        state.jump = ("", -1, -1) # another choice than a message's trace
-        if cmd.panel == MainPanel: state.showFound = NoPanel # the user chose
-        state.showPath(k, path, by = cmd.origin)
-      let folder = path.parentDir
-      if cmd.listFolder and state.files.folder != folder:
-        state.startListing(@[folder], folder, folder, cmd.origin)
+  of ckShowFile: state.applyCmdShowFile(cmd)
   of ckClose:
     let i = state.findSession(cmd.file)
     if i < 0: state.ignore(cmd, $cmd.file & " is not open")
@@ -16544,21 +16568,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckReorderJob:
     if not state.jobs.reorder(cmd.reordered, cmd.position):
       state.ignore(cmd, $cmd.reordered & " is not queued")
-  of ckRemoveJob:
-    let job = state.jobs.info(cmd.job)
-    if job.isNone: state.ignore(cmd, $cmd.job & " is not listed")
-    elif state.jobs.remove(cmd.job):
-      # A queued job never runs now, so it never finishes either: an open
-      # left waiting would refuse every later open of its file.
-      if job.get.state == jsQueued:
-        state.underlayJobEnded(cmd.job)
-        for i, p in state.opening:
-          if p.job == cmd.job:
-            state.endOpening(i, jsCancelled)
-            break
-    elif job.get.state in {jsQueued, jsRunning} and not job.get.spec.cancellable:
-      state.ignore(cmd, "\"" & job.get.spec.title & "\" cannot be removed before it has run")
-    else: state.ignore(cmd, $cmd.job & " is running; cancel it first")
+  of ckRemoveJob: state.applyCmdRemoveJob(cmd)
   of ckGather:
     state.goToGather(cmd)
   of ckFilter:
