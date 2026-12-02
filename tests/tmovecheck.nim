@@ -26,6 +26,8 @@
 ## and `extract_copy_fails` passed: extracts was empty.
 ## With an insert after the last line ignored, `busy_insert_continues_moved_item`
 ## failed: the report did not contain "track-cont".
+## With a camelCase sub undone through normIdent, `camel_sub_extract_passes`
+## failed: extract owner from glue fails at line 1.
 
 import std/[os, osproc, sequtils, strutils, tempfiles]
 import ../tools/movecheck
@@ -597,6 +599,28 @@ proc main*() =
     let ex = busyCheck(glue, "main", "file old.nim -> new.nim\nextract glue -> owner\n")
     doAssert "track-glue" in ex.join("\n"), ex.join("\n")
     doAssert "glue" in ex.join("\n")
+
+  block camel_sub_move_passes:
+    let repo = sectionRepo(
+      "proc alpha() =\n  echo state.compareA\nproc stay() = echo 0\n",
+      "proc stay() = echo 0\n",
+      "proc alpha() =\n  echo c.compareA\n")
+    let got = checkMove(repo, "HEAD", "",
+      "file old.nim -> new.nim\nsub state.compareA -> c.compareA\n")
+    doAssert got.removed.len == 0, got.removed.join("\n")
+
+  block camel_sub_extract_passes:
+    let repo = newRepo()
+    writeFile(repo / "old.nim",
+      "proc glue() =\n  echo state.compareA\n  echo two\nproc keep() = echo 0\n")
+    commitAll(repo, "base")
+    writeFile(repo / "old.nim", "proc glue() =\n  owner()\n")
+    writeFile(repo / "new.nim",
+      "proc keep() = echo 0\nproc owner() =\n  echo c.compareA\n  echo two\n")
+    let got = checkMove(repo, "HEAD", "",
+      "file old.nim -> new.nim\nsub state.compareA -> c.compareA\nextract glue -> owner\n")
+    doAssert got.removed.len == 0, got.removed.join("\n")
+    doAssert got.extracts.len == 0, got.extracts.join("\n")
 
 when isMainModule:
   main()

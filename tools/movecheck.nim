@@ -15,6 +15,9 @@
 ##   extract glue -> owner in new.nim
 ##   drift-ok Unit kept for its fields
 ##
+## A `sub` matches style-insensitively. Applied or undone, it is written with
+## the spelling in the map, not a normalised form.
+##
 ## `check` compares `--base` with `--head` (empty: the work tree). It prints
 ## stayed diffs, every added item that no removed item matched (headed `new`,
 ## whole, with its file and line), silenced drift and failures, then a summary
@@ -595,7 +598,8 @@ proc cmdIndex(file, rev: string) =
 
 type
   Sub = object
-    lhs: seq[string] ## normalized identifier parts
+    lhs: seq[string] ## normalized identifier parts, for comparison
+    spell: string    ## left side as written, without a trailing dot
     right: string
     prefix: bool     ## the left side ended with `.`
 
@@ -643,6 +647,7 @@ proc parseSub(body: string, lineNo: int): Sub =
   if core.len == 0 or core.endsWith("."):
     userError("map line " & $lineNo & ": " & left & " is not an identifier")
   result.lhs = @[]
+  result.spell = core
   result.right = right
   result.prefix = prefix
   for bit in core.split('.'):
@@ -788,10 +793,11 @@ proc applySubs(text: string, subs: seq[Sub]): string =
   result.add text[copied .. ^1]
 
 proc undoSubs(text: string, subs: seq[Sub]): string =
-  ## `applySubs` in reverse: each right side is put back to its left side.
+  ## `applySubs` in reverse: each right side is put back to its left side,
+  ## written with the spelling in the map.
   var flipped: seq[Sub] = @[]
   for sub in subs:
-    var left = sub.lhs.join(".")
+    var left = sub.spell
     if sub.prefix:
       left.add '.'
     var back = Sub(right: left, prefix: sub.right.endsWith("."))
