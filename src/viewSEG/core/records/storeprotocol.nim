@@ -1,16 +1,18 @@
 ## What is said to the store thread (`storethread`) and what it says back: plain
 ## values only. A request holds strings, integers and sequences of the value types
-## of `queries`; an answer holds the same. Nothing here is a `ref`, a `Database` or
-## a `Statement`, so a request is moved to the thread and an answer is moved to the
-## inbox (or to the job thread that asked) with nothing shared.
+## of `queries` and `jobqueries`; an answer holds the same. Nothing here is a `ref`,
+## a `Database` or a `Statement`, so a request is moved to the thread and an answer
+## is moved to the inbox (or to the job thread that asked) with nothing shared.
+## A job-table write is `rqJob`: the operation and its rows, for the store named
+## when the request was made.
 ##
 ## This module sits below `inbox`, which carries the answers as messages, and below
 ## `storethread`, which makes them.
 
-import std/options
+import std/[options, sets]
 import ../store/db
 import ../[edits, treatas]
-import ./queries
+import ./[jobqueries, queries]
 
 type
   StoreId* = distinct int32
@@ -104,6 +106,23 @@ type
     join*: JoinOutcome ## `wkJoin`
     why*: string ## `wkJoin`: what could not be read, when it was not done
 
+  JobOp* = enum
+    joReplaceLog        ## `replaceShotLog` of `sources` under `logKey`
+    joDeleteLog         ## `deleteShotLog` of `logKey`
+    joReplaceReceivers  ## `replaceReceivers` of `receivers`
+    joTemplateReceivers ## `setTemplateReceivers` of `totals` when `hasTemplate`
+    joClearSurvey       ## `clearSurveyRows`
+
+  JobPayload* = object
+    ## One job-table operation and the rows it writes. The fields an operation does
+    ## not use stay at their defaults.
+    op*: JobOp
+    logKey*: string ## `joReplaceLog`, `joDeleteLog`
+    sources*: seq[JobSourceRow] ## `joReplaceLog`
+    receivers*: seq[JobReceiverRow] ## `joReplaceReceivers`
+    totals*: seq[TemplateReceivers] ## `joTemplateReceivers`
+    hasTemplate*: bool ## `joTemplateReceivers`: false clears every source's total
+
   RequestKind* = enum
     rqOpen      ## open a database (interactive)
     rqClose     ## close it (interactive)
@@ -111,12 +130,15 @@ type
     rqContents  ## `contentsById` (interactive); the answer is `rows`
     rqSightings ## `sightingsOf` each of `ids` (interactive); the answer is `sightings`
     rqWrite     ## writes, committed with every other write taken in the turn (interactive)
-    rqFence     ## answered when everything handed in before it is done (interactive)
-    rqBackup    ## `VACUUM INTO` `path` (interactive): a copy for the project folder, after queued writes
-    rqInspect   ## read a fetched copy at `path` (interactive); the answer's `inspectProblem`
+    rqJob
+      ## one job-table operation (`JobPayload`) for the store named at submit, one
+      ## transaction (interactive): a stop commits it or it was never started
+    rqFence ## answered when everything handed in before it is done (interactive)
+    rqBackup ## `VACUUM INTO` `path` (interactive): a copy for the project folder, after queued writes
+    rqInspect ## read a fetched copy at `path` (interactive); the answer's `inspectProblem`
     rqBulkWrite ## chunks of writes, a transaction each (bulk)
-    rqPage      ## `listContents` (bulk); the answer is `rows`
-    rqPlan      ## `compactionPlan` (bulk); the answer is `rows`
+    rqPage ## `listContents` (bulk); the answer is `rows`
+    rqPlan ## `compactionPlan` (bulk); the answer is `rows`
 
   Request* = object
     ## Build one with the procs below; `send` and `ask` of `storethread` give it its id.
@@ -128,6 +150,7 @@ type
     items*: seq[LookupItem]    ## `rqLookup`
     ids*: seq[ContentId]       ## `rqContents`, `rqSightings`; `rqPlan`: the contents to spare
     ops*: seq[WriteOp]         ## `rqWrite`
+    job*: JobPayload           ## `rqJob`: the operation and its rows
     chunks*: seq[seq[WriteOp]] ## `rqBulkWrite`
     limit*, offset*: int       ## `rqPage`
     seenBefore*: int64         ## `rqPlan`
@@ -269,6 +292,36 @@ func sightingsRequest*(store: StoreId; ids: seq[ContentId]): Request =
 func writeRequest*(store: StoreId; ops: seq[WriteOp]): Request =
   Request(store: store, kind: rqWrite, ops: ops)
 
+func replaceLogPayload*(logKey: string; rows: sink seq[JobSourceRow]): JobPayload =
+  ## `replaceShotLog` of `rows` under `logKey`.
+  JobPayload(op: joReplaceLog, logKey: logKey, sources: rows)
+
+func deleteLogPayload*(logKey: string): JobPayload =
+  ## `deleteShotLog` of `logKey`. A key that is not there is not a failure.
+  JobPayload(op: joDeleteLog, logKey: logKey)
+
+func replaceReceiversPayload*(rows: sink seq[JobReceiverRow]): JobPayload =
+  ## `replaceReceivers` of `rows`. An empty `rows` deletes every station.
+  JobPayload(op: joReplaceReceivers, receivers: rows)
+
+func templateReceiversPayload*(totals: sink seq[TemplateReceivers];
+    hasTemplate: bool): JobPayload =
+  ## `setTemplateReceivers`. With `hasTemplate` false, every source total becomes
+  ## NULL and `totals` is ignored.
+  JobPayload(op: joTemplateReceivers, totals: totals, hasTemplate: hasTemplate)
+
+func clearSurveyPayload*(): JobPayload =
+  ## `clearSurveyRows`: every receiver row goes, and every source total becomes NULL.
+  JobPayload(op: joClearSurvey)
+
+func jobRequest*(store: StoreId; job: sink JobPayload): Request =
+  ## The job-table write `job` for `store`, the project store's id captured at
+  ## submit. Refused, not applied to another database, when that store is no longer
+  ## open, is read-only, or is the user's own database. A stop commits a request
+  ## already handed; one not yet handed is not sent. Not a bulk write.
+  doAssert store != NoStore, "a job write names no store"
+  Request(store: store, kind: rqJob, job: job)
+
 func fenceRequest*(store: StoreId): Request =
   Request(store: store, kind: rqFence)
 
@@ -294,6 +347,30 @@ func bulkWriteRequest*(store: StoreId; chunks: seq[seq[WriteOp]]): Request =
       doAssert op.kind.guarded, "a bulk write holds only guarded writes (see `guarded`)"
   Request(store: store, kind: rqBulkWrite, chunks: chunks)
 
+func notFinite(x: float64): bool {.inline.} =
+  x != x or abs(x) == Inf
+
+func whyJob(job: JobPayload): string =
+  ## Why a job-table payload is not whole; "" when it is.
+  case job.op
+  of joReplaceLog:
+    var seen = initHashSet[int64]()
+    for row in job.sources:
+      if row.rowN in seen:
+        return "a shot-log replace repeats a row"
+      seen.incl row.rowN
+  of joReplaceReceivers:
+    for row in job.receivers:
+      if notFinite(row.line) or notFinite(row.point):
+        return "a receiver station is not finite"
+  of joTemplateReceivers:
+    if job.hasTemplate:
+      for total in job.totals:
+        if notFinite(total.line) or notFinite(total.point):
+          return "a template station is not finite"
+  of joDeleteLog, joClearSurvey:
+    discard
+
 func whyInvalid*(req: Request): string =
   ## Why the thread would refuse the request, in words; "" when it is whole. Checked
   ## on the caller's thread, for requests built by hand.
@@ -316,6 +393,10 @@ func whyInvalid*(req: Request): string =
         result = bad(op, true)
         if result.len > 0:
           return
+  of rqJob:
+    if req.store == NoStore:
+      return "a job write names no store"
+    return whyJob(req.job)
   of rqOpen, rqClose, rqLookup, rqContents, rqSightings, rqFence, rqBackup, rqInspect,
       rqPage, rqPlan:
     discard

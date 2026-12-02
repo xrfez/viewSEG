@@ -13,10 +13,14 @@
 ## never closed with a statement alive (the file is then off `isStoreFile`'s list).
 ##
 ## **Two classes.** Interactive requests (open, close, lookup, contents by id,
-## write, fence) are taken before bulk ones (bulk write, page, plan). A bulk
-## write is a list of chunks, each its own transaction; between two chunks the
-## thread takes every interactive request waiting, so a lookup waits for at most one
-## chunk. Interactive requests are answered in the order handed in, and a read sees
+## write, a job-table write, fence) are taken before bulk ones (bulk write, page,
+## plan). A job-table write is one transaction of its own, never a bulk chunk, and
+## names the store it was made for: it is refused, not applied to another database,
+## when that store is no longer open, the slot is read-only, or it is the user's
+## own database. A bulk write is a list of chunks, each its own transaction; between
+## two chunks the thread takes every interactive request waiting, so a lookup waits
+## for at most one chunk. Interactive requests are answered in the order handed in,
+## and a read sees
 ## every write handed in before it (a run of consecutive writes is committed
 ## before the read that follows it). Bulk work may be overtaken by interactive
 ## writes, so a bulk write accepts only GUARDED writes, which a newer value cannot
@@ -97,7 +101,7 @@ import std/[atomics, locks, monotimes, options, os, times]
 import ../[inbox, log, threads, timedwait]
 import ../filesystem
 import ../store/db
-import ./[queries, schema, storeprotocol, travelnames, travelstore]
+import ./[jobqueries, queries, schema, storeprotocol, travelnames, travelstore]
 
 const
   StoreStopWait* = initDuration(seconds = 5)
@@ -129,6 +133,7 @@ var pauseRelease*: Atomic[int]
 
 const
   ClosingWrite = "the database is closing, so this write is not kept"
+  UserJobWrite = "the user's own database does not hold job rows"
 
 type
   Waiter = object
@@ -287,7 +292,7 @@ proc answerFor(q: Queued; kind = akOk; why = ""): Answer =
 proc message(k: RequestKind; final: bool; ans: sink Answer): Msg =
   case k
   of rqLookup: Msg(kind: mkRecordsLookedUp, recAnswer: ans)
-  of rqWrite: Msg(kind: mkRecordsWritten, recAnswer: ans)
+  of rqWrite, rqJob: Msg(kind: mkRecordsWritten, recAnswer: ans)
   of rqBulkWrite:
     if final: Msg(kind: mkRecordsDone, recAnswer: ans)
     else: Msg(kind: mkRecordsWritten, recAnswer: ans)
@@ -488,7 +493,7 @@ proc writesWaiting(w: Worker; id: StoreId): bool =
     return true
   withLock w.d.lock:
     for q in w.d.inter:
-      if q.req.store == id and q.req.kind in {rqWrite, rqBulkWrite}:
+      if q.req.store == id and q.req.kind in {rqWrite, rqJob, rqBulkWrite}:
         return true
     for q in w.d.bulk:
       if q.req.store == id and q.req.kind == rqBulkWrite:
@@ -586,6 +591,31 @@ proc applyOp(db: Database; ch: ChangeSeq; op: WriteOp): WriteResult =
   of wkRemoveApart:
     db.removeApart(ch, op.apart)
     result.done = true
+
+proc applyJob(db: Database; job: sink JobPayload) =
+  ## One job-table operation, its own transaction. Not called from inside one.
+  case job.op
+  of joReplaceLog: db.replaceShotLog(job.logKey, job.sources)
+  of joDeleteLog: db.deleteShotLog(job.logKey)
+  of joReplaceReceivers: db.replaceReceivers(job.receivers)
+  of joTemplateReceivers: db.setTemplateReceivers(job.totals, job.hasTemplate)
+  of joClearSurvey: db.clearSurveyRows()
+
+proc jobTurn(w: var Worker; q: var Queued) =
+  ## One job-table write for the store the request names. Refused, and nothing
+  ## written, when that store is gone, read-only, or the user's own database.
+  let i = w.find(q.req.store)
+  let why = w.whyNot(q.req.store, i, true)
+  if why.len > 0:
+    w.d.reply(q, q.answerFor(akUnavailable, why))
+  elif w.slots[i].kind == skUser:
+    w.d.reply(q, q.answerFor(akUnavailable, UserJobWrite))
+  else:
+    try:
+      applyJob(w.slots[i].db, move q.req.job)
+      w.d.reply(q, q.answerFor())
+    except CatchableError as e:
+      w.d.reply(q, q.answerFor(akFailed, e.msg))
 
 proc commit(w: var Worker; i: int; groups: seq[seq[WriteOp]]; failed: var string):
     seq[seq[WriteResult]] =
@@ -751,6 +781,9 @@ proc interactiveTurn(w: var Worker; batch: var seq[Queued]) =
         inc j
       w.writesTurn(batch, i, j)
       i = j
+    of rqJob:
+      w.jobTurn(batch[i])
+      inc i
     of rqOpen:
       w.openStore(batch[i])
       inc i
