@@ -35,7 +35,9 @@
 ## not merged into `--against` (default: the current branch). A branch is
 ## listed when `git diff <against>...<branch>` changes a line of an item the
 ## map moves, forwards or extracts from, or inserts a line strictly inside
-## that item. An insertion between items is not listed. Exit 1 if any;
+## that item, or directly after its last line when the first non-blank
+## inserted line is indented. An insertion at column 0 is a new item, not a
+## hit, and an insertion between items is not listed. Exit 1 if any;
 ## otherwise it prints `none`. Which items moved is read from `--against`
 ## (the work tree, when that branch is checked out), because the map does
 ## not name them.
@@ -1495,22 +1497,26 @@ proc stripAB(path: string): string =
   result = p
 
 type
+  Insert = object
+    pred: int
+    nxt: int
+    text: seq[string]
   DiffHunk = object
     path: string
     lines: seq[int]
-    inserts: seq[tuple[pred, nxt: int]]
+    inserts: seq[Insert]
 
 proc diffHunks(diffText: string): seq[DiffHunk] =
   ## Old-side lines a hunk deletes, and insertions as the old lines they sit
-  ## between (`pred` before the insert, `nxt` after). A zero-count hunk header
-  ## names the line before the insert.
+  ## between (`pred` before the insert, `nxt` after). Consecutive added lines
+  ## are one insert. A zero-count hunk header names the line before the insert.
   result = @[]
   var path = ""
   var oldLine = 0
   var zero = false
   var active = false
   var touched: seq[int] = @[]
-  var inserts: seq[tuple[pred, nxt: int]] = @[]
+  var inserts: seq[Insert] = @[]
   template flush() =
     if active and path.len > 0 and (touched.len > 0 or inserts.len > 0):
       result.add DiffHunk(path: path, lines: touched, inserts: inserts)
@@ -1546,7 +1552,12 @@ proc diffHunks(diffText: string): seq[DiffHunk] =
         discard
       elif line[0] == '+':
         let nxt = if zero: oldLine + 1 else: oldLine
-        inserts.add (nxt - 1, nxt)
+        let pred = nxt - 1
+        let added = if line.len > 1: line[1 .. ^1] else: ""
+        if inserts.len > 0 and inserts[^1].pred == pred and inserts[^1].nxt == nxt:
+          inserts[^1].text.add added
+        else:
+          inserts.add Insert(pred: pred, nxt: nxt, text: @[added])
       elif line[0] == '-':
         touched.add oldLine
         inc oldLine
@@ -1571,6 +1582,13 @@ proc contentSpan(lines: seq[string], it: Item): tuple[a, b: int] =
 
 func insertInside(span: tuple[a, b: int], pred, nxt: int): bool =
   pred >= span.a and nxt <= span.b and pred < nxt
+
+func addedContinues(text: seq[string]): bool =
+  ## True when the first non-blank inserted line is indented.
+  for line in text:
+    if line.strip.len > 0:
+      return indentOf(line) > 0
+  false
 
 proc trackBranches(repo, against: string): seq[string] =
   result = @[]
@@ -1613,8 +1631,10 @@ proc interestAt(repo, preRev, postRev: string, parsed: MapFile): HashSet[string]
 proc busyCheck*(repo, against, mapText: string): seq[string] =
   ## Local `track-*` branches not merged into `against` whose diff changes a
   ## line of an item the map moves, forwards or extracts from, or inserts a
-  ## line strictly inside that item. An insertion between items is not a hit.
-  ## Empty when none. A missing branch or a bad map line raises `ValueError`.
+  ## line strictly inside that item, or directly after its last line when the
+  ## first non-blank inserted line is indented. A column-0 insertion is a new
+  ## item, not a hit. Empty when none. A missing branch or a bad map line
+  ## raises `ValueError`.
   result = @[]
   if against.len == 0:
     userError("busy needs a branch")
@@ -1659,10 +1679,13 @@ proc busyCheck*(repo, against, mapText: string): seq[string] =
       for ins in hit.inserts:
         var idx = -1
         for i, it in items:
-          if normIdent(it.name) in names and
-              insertInside(contentSpan(lines, it), ins.pred, ins.nxt):
-            idx = i
-            break
+          if normIdent(it.name) in names:
+            let span = contentSpan(lines, it)
+            let inside = insertInside(span, ins.pred, ins.nxt)
+            let after = ins.pred == span.b and addedContinues(ins.text)
+            if inside or after:
+              idx = i
+              break
         if idx >= 0:
           if idx notin byItem:
             byItem[idx] = @[]
