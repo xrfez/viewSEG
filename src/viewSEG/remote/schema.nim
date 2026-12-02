@@ -443,7 +443,7 @@ func commandDocs*(source: string): CommandDocs =
   result.kinds.renameKinds(result.names)
   result.fields.renameKinds(result.names)
 
-const Docs* = commandDocs(staticRead("../core/state.nim"))
+const Docs* = commandDocs(staticRead("../core/command.nim"))
   ## what `core/state` says of each command and field
 
 func docAllows*(field: string; kind: CommandKind): bool =

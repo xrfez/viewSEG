@@ -1491,7 +1491,7 @@ ones in its next `ckView`; zoomed in, nothing new is read.
 
 ### Core types
 
-What `core` holds (`core/state` and the modules it re-exports). Ids are `distinct int` and
+What `core` holds (`core/state`, `core/command` and the modules they re-export). Ids are `distinct int` and
 never reused; 0 (`NoSession`, `NoPanel`) names none.
 
 ```nim
@@ -1584,7 +1584,7 @@ type
                              # written and read by settingsnif's writeProcessing and
                              # readProcessing (the settings use them for a new plot's)
 
-  CommandKind = enum         # core/state: every user intent, the only way state changes
+  CommandKind = enum         # core/command: every user intent, the only way state changes
     ckOpen, ckBrowse, ckShowFile, ckShowTrace, ckClose, ckCancelJob, ckReorderJob,
     ckRemoveJob, ckGather, ckView, ckDisplay, ckHeader, ckSort, ckFilter, ckProcessing,
     ckReverseAll, ckBack,
