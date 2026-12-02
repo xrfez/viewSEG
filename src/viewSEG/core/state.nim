@@ -16926,6 +16926,78 @@ proc applyCmdSelectPoints(state: var AppState; cmd: Command) =
       state.map.setView(v, true)
       inc state.map.jumps
 
+proc applyCmdHoverPoints(state: var AppState; cmd: Command) =
+  # Every move over the map: the plot draws their traces as it draws its
+  # own hover. A point of a layer gone in the same frame is passed by.
+  if cmd.points != state.selection.hoverPoints:
+    var points: seq[PointRef]
+    var traces: IntSet
+    for p in cmd.points:
+      if state.survey.find(p.layer) >= 0:
+        points.add p
+        for t in state.survey.tracesAt(p): traces.incl t
+    state.selection.setHoverPoints(points, traces)
+
+proc applyCmdJoin(state: var AppState; cmd: Command) =
+  var i = state.findSession(cmd.joinFile)
+  var blocked = false
+  if i >= 0 and state.sessions[i].derived:
+    let origin = state.sessions[i].diskPath
+    i = -1
+    for j, s in state.sessions:
+      if not s.derived and s.diskPath == origin: i = j
+    if i < 0:
+      state.ignore(cmd, "the file on disk is not open")
+      blocked = true
+  if blocked: discard
+  elif i < 0 and cmd.joinFile != NoSession:
+    state.ignore(cmd, $cmd.joinFile & " is not open")
+  elif state.importing:
+    state.ignore(cmd, "a survey import is under way: one at a time")
+  elif cmd.joinFiles.len == 0: state.ignore(cmd, "no survey file was named")
+  else: state.startJoin(i, cmd)
+
+proc applyCmdSurveyUnits(state: var AppState; cmd: Command) =
+  for f in cmd.unitsOf:
+    if f.path.len == 0: state.ignore(cmd, "a file name was empty")
+    elif state.surveyHead(f.path) < 0 or state.heads[state.surveyHead(f.path)].problem.len > 0:
+      # A short job each, on a lane of their own: one file on a drive that
+      # does not answer holds the lane until it is said not to answer
+      # (`StallAfter`), and nothing else.
+      let job = state.jobs.submit(JobSpec(title: "Read the units of " &
+        f.path.extractFilename, lane: jlPeeks, reads: @[f.path]),
+        surveyHeadWork(f, state.inbox.poster))
+      let i = state.surveyHead(f.path)
+      if i >= 0: state.heads[i] = SurveyHead(file: f)
+      else: state.heads.add SurveyHead(file: f)
+      state.headJobs.add (job, f.path)
+
+proc applyCmdInspect(state: var AppState; cmd: Command) =
+  if cmd.table.fields.len > MaxTableColumns:
+    state.ignore(cmd, $cmd.table.fields.len & " columns asked: a table shows " &
+      $MaxTableColumns & " at most")
+  else:
+    state.inspect.parts = cmd.inspect # read for by `followInspect`, after every command
+    state.inspect.table = cmd.table
+    # The rows asked for: an int32 at most, and at most MaxTableRows of them.
+    template rows: untyped = state.inspect.table.rows
+    rows.a = clamp(rows.a, 0, int(int32.high))
+    rows.b = clamp(rows.b, 0, int(int32.high))
+    rows.b = min(rows.b, rows.a + MaxTableRows - 1)
+
+proc applyCmdSpectrumPanel(state: var AppState; cmd: Command) =
+  template live: untyped = state.spectra[0]
+  if cmd.onScreen != live.shown:
+    live.shown = cmd.onScreen
+    inc live.revision
+    if not live.shown:
+      # Hidden: nothing more is asked, and the work under way is dropped.
+      if not state.spectrumReader.isNil: state.spectrumReader.cancel(LiveSpectrum)
+      live.waiting = false
+      state.liveKey = LiveKey(session: NoSession)
+      if state.spectra.len == 1: state.spectrumReader.forget() # no window needs them
+  if cmd.onScreen and cmd.origin == coAgent: inc live.front # the window brought forward
+
 proc applyCommand(state: var AppState; cmd: Command) =
   if cmd.kind in AuxRefused:
     let a = state.findPanel(cmd.panel)
@@ -17096,37 +17168,10 @@ proc applyCommand(state: var AppState; cmd: Command) =
     if state.findShotLog(cmd.shotLogId) < 0:
       state.ignore(cmd, "no shot log has the id " & $cmd.shotLogId)
     else: state.selectShotRows(cmd.shotLogId, cmd.shotRows, cmd.shotTraces)
-  of ckHoverPoints:
-    # Every move over the map: the plot draws their traces as it draws its
-    # own hover. A point of a layer gone in the same frame is passed by.
-    if cmd.points != state.selection.hoverPoints:
-      var points: seq[PointRef]
-      var traces: IntSet
-      for p in cmd.points:
-        if state.survey.find(p.layer) >= 0:
-          points.add p
-          for t in state.survey.tracesAt(p): traces.incl t
-      state.selection.setHoverPoints(points, traces)
+  of ckHoverPoints: state.applyCmdHoverPoints(cmd)
   of ckShowPoints:
     state.showPoints(cmd)
-  of ckJoin:
-    var i = state.findSession(cmd.joinFile)
-    var blocked = false
-    if i >= 0 and state.sessions[i].derived:
-      let origin = state.sessions[i].diskPath
-      i = -1
-      for j, s in state.sessions:
-        if not s.derived and s.diskPath == origin: i = j
-      if i < 0:
-        state.ignore(cmd, "the file on disk is not open")
-        blocked = true
-    if blocked: discard
-    elif i < 0 and cmd.joinFile != NoSession:
-      state.ignore(cmd, $cmd.joinFile & " is not open")
-    elif state.importing:
-      state.ignore(cmd, "a survey import is under way: one at a time")
-    elif cmd.joinFiles.len == 0: state.ignore(cmd, "no survey file was named")
-    else: state.startJoin(i, cmd)
+  of ckJoin: state.applyCmdJoin(cmd)
   of ckSelectUnmatched:
     state.selectUnmatched(cmd)
   of ckChooseUnit:
@@ -17134,20 +17179,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
       state.ignore(cmd, "it names no survey file and no seismic file")
     else: state.unitChoices.choose(cmd.unitChoice)
   of ckChooseCrs: state.chooseCrs(cmd)
-  of ckSurveyUnits:
-    for f in cmd.unitsOf:
-      if f.path.len == 0: state.ignore(cmd, "a file name was empty")
-      elif state.surveyHead(f.path) < 0 or state.heads[state.surveyHead(f.path)].problem.len > 0:
-        # A short job each, on a lane of their own: one file on a drive that
-        # does not answer holds the lane until it is said not to answer
-        # (`StallAfter`), and nothing else.
-        let job = state.jobs.submit(JobSpec(title: "Read the units of " &
-          f.path.extractFilename, lane: jlPeeks, reads: @[f.path]),
-          surveyHeadWork(f, state.inbox.poster))
-        let i = state.surveyHead(f.path)
-        if i >= 0: state.heads[i] = SurveyHead(file: f)
-        else: state.heads.add SurveyHead(file: f)
-        state.headJobs.add (job, f.path)
+  of ckSurveyUnits: state.applyCmdSurveyUnits(cmd)
   of ckPrepare:
     state.prepareWanted = if cmd.path.len > 0: canonical(cmd.path) else: ""
     state.prepareNext()
@@ -17161,18 +17193,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
         state.retry(k)
         state.retryDerived()
   of ckStopReading: state.applyCmdStopReading(cmd)
-  of ckInspect:
-    if cmd.table.fields.len > MaxTableColumns:
-      state.ignore(cmd, $cmd.table.fields.len & " columns asked: a table shows " &
-        $MaxTableColumns & " at most")
-    else:
-      state.inspect.parts = cmd.inspect # read for by `followInspect`, after every command
-      state.inspect.table = cmd.table
-      # The rows asked for: an int32 at most, and at most MaxTableRows of them.
-      template rows: untyped = state.inspect.table.rows
-      rows.a = clamp(rows.a, 0, int(int32.high))
-      rows.b = clamp(rows.b, 0, int(int32.high))
-      rows.b = min(rows.b, rows.a + MaxTableRows - 1)
+  of ckInspect: state.applyCmdInspect(cmd)
   of ckSpectrum: state.openSpectrum(cmd)
   of ckSpectrumDisplay: state.showSpectrum(cmd)
   of ckCloseSpectrum: state.closeSpectrum(cmd)
@@ -17187,18 +17208,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
       state.auxOpen = cmd.onScreen
       if state.auxOpen and state.auxIndex < 0: discard state.addPanel(prAux)
       state.followAux()
-  of ckSpectrumPanel:
-    template live: untyped = state.spectra[0]
-    if cmd.onScreen != live.shown:
-      live.shown = cmd.onScreen
-      inc live.revision
-      if not live.shown:
-        # Hidden: nothing more is asked, and the work under way is dropped.
-        if not state.spectrumReader.isNil: state.spectrumReader.cancel(LiveSpectrum)
-        live.waiting = false
-        state.liveKey = LiveKey(session: NoSession)
-        if state.spectra.len == 1: state.spectrumReader.forget() # no window needs them
-    if cmd.onScreen and cmd.origin == coAgent: inc live.front # the window brought forward
+  of ckSpectrumPanel: state.applyCmdSpectrumPanel(cmd)
   of ckUnloadSurvey:
     let i = state.survey.find(cmd.layer)
     if i < 0: state.ignore(cmd, $cmd.layer & " is not loaded")
