@@ -1,7 +1,8 @@
 ## The schema of the records database (`records/records.vsdb`): what viewSEG
-## remembers about files, by their content rather than by where they sit. One
-## schema serves a project's database and the program's own (no project); the
-## `meta` table says which kind a file is.
+## remembers about files, by their content rather than by where they sit, and the
+## job tables, written again from the shot log and the survey. One schema serves
+## a project's database and the program's own (no project); the `meta` table says
+## which kind a file is.
 ##
 ## All tables are STRICT. Times are INTEGER Unix nanoseconds; the hashes are uint64
 ## stored by their bit pattern in an INTEGER (`cast[int64]`). A content's and an edit set's
@@ -77,11 +78,70 @@ CREATE TABLE import_case(run_id INTEGER NOT NULL REFERENCES import_run(id) ON DE
   n INTEGER NOT NULL, name TEXT, path TEXT, outcome TEXT NOT NULL,
   ours_at INTEGER, theirs_at INTEGER, ours_words TEXT, theirs_words TEXT,
   PRIMARY KEY(run_id, n)) STRICT, WITHOUT ROWID;
+""",
+  """
+CREATE TABLE job_source(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  log_key TEXT NOT NULL,
+  row_n INTEGER NOT NULL,
+  source_line REAL, shot_point REAL,
+  point_index INTEGER,
+  time_utc_us INTEGER,
+  valid INTEGER NOT NULL CHECK(valid IN (0, 1)),
+  status_text TEXT NOT NULL,
+  status_known INTEGER NOT NULL CHECK(status_known IN (0, 1)),
+  sequence INTEGER, file_number INTEGER,
+  sail_line REAL, source_depth REAL, water_depth REAL,
+  x REAL, y REAL, z REAL, uphole REAL,
+  source_type TEXT NOT NULL, source_id TEXT NOT NULL,
+  template_receivers INTEGER,
+  loaded_receivers INTEGER,
+  content_id INTEGER REFERENCES content(id) ON DELETE SET NULL,
+  fault_header_dead INTEGER, fault_all_zero INTEGER, fault_constant INTEGER,
+  fault_clipped INTEGER, fault_spiky INTEGER, fault_dc_offset INTEGER,
+  fault_non_finite INTEGER,
+  error_template REAL, error_loaded REAL,
+  error_header_dead REAL, error_all_zero REAL, error_constant REAL,
+  error_clipped REAL, error_spiky REAL, error_dc_offset REAL,
+  error_non_finite REAL,
+  UNIQUE(log_key, row_n)
+) STRICT;
+CREATE INDEX job_source_station ON job_source(source_line, shot_point);
+
+CREATE TABLE job_source_text(
+  source_id INTEGER NOT NULL REFERENCES job_source(id) ON DELETE CASCADE,
+  n INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  value TEXT NOT NULL,
+  PRIMARY KEY(source_id, n)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE job_receiver(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  line REAL NOT NULL, point REAL NOT NULL,
+  template_sources INTEGER,
+  loaded_sources INTEGER,
+  comp_hydrophone INTEGER, comp_vertical INTEGER, comp_inline INTEGER,
+  comp_crossline INTEGER,
+  fault_header_dead INTEGER, fault_all_zero INTEGER, fault_constant INTEGER,
+  fault_clipped INTEGER, fault_spiky INTEGER, fault_dc_offset INTEGER,
+  fault_non_finite INTEGER,
+  error_template REAL, error_loaded REAL,
+  error_header_dead REAL, error_all_zero REAL, error_constant REAL,
+  error_clipped REAL, error_spiky REAL, error_dc_offset REAL,
+  error_non_finite REAL,
+  error_hydrophone REAL, error_vertical REAL, error_inline REAL, error_crossline REAL,
+  content_id INTEGER REFERENCES content(id) ON DELETE SET NULL,
+  UNIQUE(line, point)
+) STRICT;
 """]
-  ## The steps in order. Step 1 is the whole schema so far: `content` (one row per
-  ## distinct file content, with `(size, quick)` and a unique `full` once hashed),
-  ## `sighting` (where and as what a content was seen, with the file's modification
-  ## time there), `edits` and `treat` (what the user did, with `edits.revision` for
-  ## compare-and-set), `apart` (edits tied to no confirmed content, only offered),
-  ## and the bookkeeping of the migration from the old documents and of imports.
-  ## `meta` starts with `changeSeq` 0.
+  ## The steps in order. Step 1 is what is remembered about files: `content` (one
+  ## row per distinct file content, with `(size, quick)` and a unique `full` once
+  ## hashed), `sighting` (where and as what a content was seen, with the file's
+  ## modification time there), `edits` and `treat` (what the user did, with
+  ## `edits.revision` for compare-and-set), `apart` (edits tied to no confirmed
+  ## content, only offered), and the bookkeeping of the migration from the old
+  ## documents and of imports. `meta` starts with `changeSeq` 0. Step 2 adds the
+  ## job tables: `job_source` (one row per shot-log row), `job_source_text` (the
+  ## log's other columns) and `job_receiver` (one row per receiver station). They
+  ## are written again from the shot log and the survey.

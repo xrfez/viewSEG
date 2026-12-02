@@ -69,6 +69,10 @@ proc saidText(st: AppState): string =
   for e in st.log:
     result.add e.text & "\n"
 
+proc oldSchemaFile(dir: string; n = 1): string =
+  ## The set-aside of a file one version behind the program, in `dir`.
+  dir / oldSchemaName(Migrations.len - 1, n)
+
 proc asideNames(dir: string): seq[string] =
   if not dirExists(dir): return
   for kind, path in walkDir(dir):
@@ -179,11 +183,11 @@ proc main*() =
       again.openProject(job)
       doAssert again.settle(again.recordsReady and
         again.timesSaid("The old file is now at") == 1), again.saidText
-      let aside = db.parentDir / "records-old-schema-0.vsdb"
+      let aside = oldSchemaFile(db.parentDir)
       doAssert fileExists(aside), "set aside: the old file is not at " & aside
       doAssert readFile(aside) == oldBytes, "the set-aside file's bytes changed"
       doAssert readFile(db) != oldBytes, "the working file is still the old one"
-      doAssert asideNames(db.parentDir) == @["records-old-schema-0.vsdb"]
+      doAssert asideNames(db.parentDir) == @[oldSchemaName(Migrations.len - 1, 1)]
       doAssert noVsdb(job), "a records file was written in the project folder"
       doAssert "read again as files are opened" in again.saidText
       doAssert aside in again.saidText
@@ -196,7 +200,7 @@ proc main*() =
       var third = start(config)
       third.openProject(job)
       doAssert third.settle(third.recordsReady)
-      doAssert asideNames(db.parentDir) == @["records-old-schema-0.vsdb"],
+      doAssert asideNames(db.parentDir) == @[oldSchemaName(Migrations.len - 1, 1)],
         "opening again renamed: " & $asideNames(db.parentDir)
       doAssert third.timesSaid("The old file is now at") == 0, third.saidText
       third.shutdown()
@@ -207,12 +211,12 @@ proc main*() =
       fourth.openProject(job)
       doAssert fourth.settle(fourth.recordsReady and
         fourth.timesSaid("The old file is now at") == 1), fourth.saidText
-      let aside2 = db.parentDir / "records-old-schema-0-2.vsdb"
+      let aside2 = oldSchemaFile(db.parentDir, 2)
       doAssert readFile(aside2) == secondOld, "the second set-aside is not the old file"
       doAssert readFile(aside) == oldBytes, "the first set-aside was overwritten"
       doAssert readFile(db) != secondOld
       doAssert asideNames(db.parentDir) ==
-        @["records-old-schema-0-2.vsdb", "records-old-schema-0.vsdb"]
+        @[oldSchemaName(Migrations.len - 1, 2), oldSchemaName(Migrations.len - 1, 1)]
       doAssert fresh != secondOld
       fourth.shutdown()
 
@@ -245,7 +249,7 @@ proc main*() =
       st.shutdown()
       lowerSchema(db)
       let oldBytes = readFile(db)
-      let aside = db.parentDir / "records-old-schema-0.vsdb"
+      let aside = oldSchemaFile(db.parentDir)
       fault(aside, fkFail)
       var bad = start(config)
       bad.openProject(job)
@@ -272,7 +276,7 @@ proc main*() =
       var again = start(home)
       doAssert again.settle(again.recordsReady and
         again.timesSaid("The old file is now at") == 1), again.saidText
-      let aside = db.parentDir / "records-old-schema-0.vsdb"
+      let aside = oldSchemaFile(db.parentDir)
       doAssert fileExists(aside), "the user's old file was not set aside"
       doAssert readFile(aside) == oldBytes, "the set-aside file's bytes changed"
       doAssert readFile(db) != oldBytes, "the working file is still the old one"
@@ -288,7 +292,7 @@ proc main*() =
       var third = start(home)
       doAssert third.settle(third.recordsReady)
       doAssert third.timesSaid("The old file is now at") == 0, third.saidText
-      doAssert asideNames(db.parentDir) == @["records-old-schema-0.vsdb"],
+      doAssert asideNames(db.parentDir) == @[oldSchemaName(Migrations.len - 1, 1)],
         "opening again renamed: " & $asideNames(db.parentDir)
       third.shutdown()
 
@@ -313,7 +317,7 @@ proc main*() =
       doAssert ro.settle(ro.inProject and ro.project.readOnly and ro.recordsReady and
         ro.timesSaid("The old file is now at") == 1), ro.saidText
       doAssert ro.recordsFile == db, ro.recordsFile
-      let aside = db.parentDir / "records-old-schema-0.vsdb"
+      let aside = oldSchemaFile(db.parentDir)
       doAssert fileExists(aside), "the user's old file was not set aside"
       doAssert readFile(aside) == oldBytes, "the set-aside file's bytes changed"
       doAssert readFile(db) != oldBytes, "the working file is still the old one"
@@ -337,7 +341,7 @@ proc main*() =
       let db = recordsFileIn(home)
       lowerSchema(db)
       let oldBytes = readFile(db)
-      let aside = db.parentDir / "records-old-schema-0.vsdb"
+      let aside = oldSchemaFile(db.parentDir)
       fault(aside, fkFail)
       var bad = start(home)
       doAssert bad.settle(bad.timesSaid("not used") >= 1 and
@@ -459,12 +463,12 @@ proc main*() =
       var again = start(home)
       doAssert again.settle(again.recordsReady and
         again.timesSaid("The old file is now at") == 1), again.saidText
-      doAssert asideNames(db.parentDir) == @["records-old-schema-0.vsdb"]
+      doAssert asideNames(db.parentDir) == @[oldSchemaName(Migrations.len - 1, 1)]
       doAssert isStoreFile(db), "the new user file is not held"
       var two = start(home)
       doAssert two.settle(two.recordsReady), two.recordsStatus.why
       doAssert two.timesSaid("older") == 0, two.saidText
-      doAssert asideNames(db.parentDir) == @["records-old-schema-0.vsdb"],
+      doAssert asideNames(db.parentDir) == @[oldSchemaName(Migrations.len - 1, 1)],
         $asideNames(db.parentDir)
       two.showFile(a)
       two.kill 4
@@ -484,13 +488,13 @@ proc main*() =
       held.openProject(job)
       doAssert held.settle(held.recordsReady and
         held.timesSaid("The old file is now at") == 1), held.saidText
-      doAssert asideNames(proj.parentDir) == @["records-old-schema-0.vsdb"]
+      doAssert asideNames(proj.parentDir) == @[oldSchemaName(Migrations.len - 1, 1)]
       doAssert isStoreFile(proj), "the new project file is not held"
       let second = secondOpen(proj)
       doAssert second.state == ssReady, second.why
       doAssert second.rows >= 0, second.why
       doAssert "older" notin second.said, second.said
-      doAssert asideNames(proj.parentDir) == @["records-old-schema-0.vsdb"],
+      doAssert asideNames(proj.parentDir) == @[oldSchemaName(Migrations.len - 1, 1)],
         $asideNames(proj.parentDir)
       held.shutdown()
 

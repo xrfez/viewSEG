@@ -227,7 +227,7 @@ proc main*() =
     block newer:
       let path = fetched / "newer.vsdb"
       copyFile(fetched / "incoming-1.vsdb", path)
-      tweak(path, "PRAGMA user_version = 2")
+      tweak(path, "PRAGMA user_version = " & $(Migrations.len + 1))
       let listing = names(fetched)
       let bytes = readFile(path)
       doAssert inspectCopy(path).problem == cpNewer, "newer"

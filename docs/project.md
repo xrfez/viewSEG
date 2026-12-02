@@ -86,7 +86,8 @@ Land 2026/                  the project folder: this is what is opened
 - What is remembered about the data files of a writable project with an id is that
   project's database under the configuration folder
   (`<config>/records/projects/<id>-<folder hash>/records.vsdb`), created empty if it is
-not there, not in the project folder. One written by an older version of the program is
+not there, not in the project folder. This file also holds the job tables, and they
+are written again from the shot log and the survey. One written by an older version of the program is
 renamed beside it as `records-old-schema-<version>.vsdb` (a free name such as
 `records-old-schema-<version>-2.vsdb` when that exists; its `-wal`, `-shm` and `-journal`
 go with it) and a new empty database starts. The log says once that it was an older

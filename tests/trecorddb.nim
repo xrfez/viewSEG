@@ -47,7 +47,7 @@ proc main*() =
   try:
     block creation:
       let d = newDb(dir, "c.vsdb")
-      doAssert d.scalar("PRAGMA user_version") == 1
+      doAssert d.scalar("PRAGMA user_version") == Migrations.len
       doAssert d.scalar("PRAGMA application_id") == RecordsAppId
       doAssert d.currentSeq == 0
       doAssert d.counts == Counts()
