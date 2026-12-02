@@ -1491,7 +1491,7 @@ ones in its next `ckView`; zoomed in, nothing new is read.
 
 ### Core types
 
-What `core` holds (`core/state`, `core/command` and the modules they re-export). Ids are `distinct int` and
+What `core` holds (`core/command`, and `core/state` with the modules it re-exports). Ids are `distinct int` and
 never reused; 0 (`NoSession`, `NoPanel`) names none.
 
 ```nim

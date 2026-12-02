@@ -13,7 +13,7 @@
 ## - The command's schema has one property per field of the variant (field
 ##   names are unique across a Nim variant's branches), and `kind` an enum of
 ##   the kinds offered. Their descriptions are the doc comments of `Command`
-##   and `CommandKind` in `core/state`, read from its source at compile time,
+##   and `CommandKind` in `core/command`, read from its source at compile time,
 ##   so a new field, or a new command once it is in `Offered`, needs no glue
 ##   here. `Offered`, `WritesAFile` and `Preferences` are taken from the
 ##   two refused sets of `core/agentlevel`: offered is every kind they do not name.
@@ -390,7 +390,7 @@ func renameKinds(t: var Table[string, string]; names: Table[string, string]) =
     text = words.join(" ")
 
 func commandDocs*(source: string): CommandDocs =
-  ## Reads `core/state`'s source: the `CommandKind` enum's values with their
+  ## Reads `core/command`'s source: the `CommandKind` enum's values with their
   ## names and doc comments, and `Command`'s fields with theirs (a doc
   ## comment on the lines after a field belongs to it). Doc comments name
   ## kinds by their identifiers; those become the names an agent uses.
@@ -444,7 +444,7 @@ func commandDocs*(source: string): CommandDocs =
   result.fields.renameKinds(result.names)
 
 const Docs* = commandDocs(staticRead("../core/command.nim"))
-  ## what `core/state` says of each command and field
+  ## what `core/command` says of each command and field
 
 func docAllows*(field: string; kind: CommandKind): bool =
   ## Whether `field` belongs to commands of `kind` by its doc comment (a
@@ -590,7 +590,7 @@ proc kindOf*(n: JsonNode; kind: var CommandKind): string =
 
 proc commandSchema*(): JsonNode =
   ## The `command` tool's input schema: `kind`, then every field of the
-  ## kinds offered, each described from `core/state`'s doc comments and the
+  ## kinds offered, each described from `core/command`'s doc comments and the
   ## kinds that take it.
   var kindText = "What to do. One of:"
   for k in Offered:
