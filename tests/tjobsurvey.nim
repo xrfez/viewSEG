@@ -21,6 +21,10 @@
 ## 96 receivers". With the made O geometry left out of the fill submitted when
 ## the restore ends, `o_before_restore` rejected "a receiver was not called
 ## by 6 sources" (the made O file's mail applied while the restore still ran).
+## With the fill looking up no made O geometry of its own, `carried_rematch`
+## rejected "a carried rematch dropped template_sources" (the seismic file
+## reopened after the counts were stored, multi-component on, so the carried
+## join's fill replaced the rows and nothing refilled them).
 
 import std/[os, strutils]
 import viewSEG/core/state
@@ -103,6 +107,10 @@ proc madeLoaded(st: AppState): bool =
   ## Whether the O file the program made is already a survey layer.
   for i in 0 ..< st.survey.layers.len:
     if st.isMadePath(st.survey.layers[i].path): return true
+
+proc said(st: AppState; text: string): bool =
+  for e in st.log:
+    if text in e.text: return true
 
 proc main*() =
   doAssert fileExists(Land & ".s") and fileExists(Land & ".r") and fileExists(Land & ".x") and
@@ -278,6 +286,39 @@ proc main*() =
       "the survey did not store 96 receivers"
     doAssert cell(db, "SELECT count(*) FROM job_receiver WHERE template_sources = 6") == 96,
       "a receiver was not called by 6 sources"
+    discard st.shutdown()
+
+  block carried_rematch:
+    ## The made O file is loaded and the counts are stored, then the seismic
+    ## file is opened again (same trace count, multi-component on). The
+    ## carried join's fill must keep the counts.
+    let config = root / "config-carried"
+    let job = root / "JobCarried"
+    var st = start(config)
+    st.openNew(job)
+    let db = st.recordsFile
+    st.show()
+    let path = st.sessions[0].diskPath
+    let before = st.joinReport.serial
+    st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id,
+      joinFiles: sps(Land & ".s", Land & ".r", Land & ".x"),
+      joinOptions: JoinOptions(multiComponent: true))
+    doAssert st.settle(st.joinReport.serial > before and not st.importing),
+      "the join did not end"
+    doAssert st.joinReport.outcome == joJoined, st.joinReport.words.join(" ")
+    st.surveyStored()
+    doAssert madeLoaded(st), "the made O file was not loaded"
+    doAssert cell(db, "SELECT count(*) FROM job_receiver WHERE template_sources = 6") == 96,
+      "the counts were not stored before the reopen"
+    st.apply Command(kind: ckReopen, reopenPath: path)
+    doAssert st.settle(not st.importing and st.jobs.active.len == 0 and
+      st.sessions.len >= 1), "the reopen did not end"
+    doAssert said(st, "matching the survey again"),
+      "the reopen did not start a carried join"
+    doAssert said(st, "kept the survey join"),
+      "the carried join did not keep the survey"
+    doAssert cell(db, "SELECT count(*) FROM job_receiver WHERE template_sources = 6") == 96,
+      "a carried rematch dropped template_sources"
     discard st.shutdown()
 
   removeDir(root)
