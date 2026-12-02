@@ -83,11 +83,6 @@ proc main*() =
     ## Seen to fail: with `delay` left out of the plan JSON, the field was missing.
     let dir = getTempDir() / "viewseg-delay-state"
     createDir(dir)
-    defer:
-      if dirExists(dir):
-        for kind, path in walkDir(dir):
-          if kind != pcDir: removeFile(path)
-        removeDir(dir)
     proc four(s: SynthSweep): array[4, seq[float32]] =
       let y = s.sweepRow
       [y, y, y, y]
@@ -99,6 +94,12 @@ proc main*() =
     writeVibSegy(planPath, four(plan), 1.0)
     writeVibSegy(latePath, four(late), 1.0)
     var st = initAppState()
+    defer:
+      discard st.shutdown()
+      if dirExists(dir):
+        for kind, path in walkDir(dir):
+          if kind != pcDir: removeFile(path)
+        removeDir(dir)
     st.readyArchive(dir)
     st.apply Command(kind: ckShowFile, panel: MainPanel, path: planPath)
     var planAt = -1

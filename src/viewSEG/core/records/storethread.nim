@@ -471,7 +471,9 @@ proc dropHeldClose(w: var Worker; q: var Queued) =
 
 proc closeStore(w: var Worker; q: var Queued) =
   ## Holds the close until the writes handed in before it are done, then closes
-  ## (`answerHeldClose`). `dropClose` gives up a close still held.
+  ## (`answerHeldClose`). A close in a batch is finished before a later request of
+  ## that batch, so an open that follows posts ready only once the file can be
+  ## replaced. `dropClose` gives up a close still held.
   if q.req.dropClose:
     w.dropHeldClose(q)
     return
@@ -791,6 +793,7 @@ proc interactiveTurn(w: var Worker; batch: var seq[Queued]) =
       inc i
     of rqClose:
       w.closeStore(batch[i])
+      w.answerHeldCloses()
       inc i
     of rqFence:
       w.d.reply(batch[i], batch[i].answerFor())

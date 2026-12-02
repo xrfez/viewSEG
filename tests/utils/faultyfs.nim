@@ -123,7 +123,14 @@ proc hookCall(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
       except IOError:
         discard
     if fail:
-      raise newOSError(OSErrorCode(5), path) # EIO: Input/output error
+      when defined(windows):
+        var gone = (ref OSError)(errorCode: 5'i32, msg: "Input/output error")
+        if path.len > 0:
+          gone.msg.add "\nAdditional info: "
+          gone.msg.add path
+        raise gone
+      else:
+        raise newOSError(OSErrorCode(5), path) # EIO: Input/output error
 
 proc ioCall(path: string) {.nimcall, gcsafe, raises: [IOError].} =
   ## `mappedRead` of a path under an `fkIo` fault: `IOError`, as an unmapped

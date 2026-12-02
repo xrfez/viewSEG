@@ -30,7 +30,7 @@
 ## the same layout again rewrote it (sameShotLayoutWritesNothing).
 
 import std/[json, os, strutils, times]
-import viewSEG/core/[agentlevels, project, references, state]
+import viewSEG/core/[agentlevels, nif, project, references, state]
 import viewSEG/remote/tools
 import utils/[fixtures, waiting]
 
@@ -112,7 +112,7 @@ proc main*() =
       doAssert st.settle(st.inProject), st.log[st.log.len - 1].text
       st.agentLevel = alKeep
       st.admitted(fe, %*{"kind": "project folder", "folderAction": "add", "folderPath": data})
-      doAssert data in st.saved(job), "the project file did not hold the folder"
+      doAssert nifString(data) in st.saved(job), "the project file did not hold the folder"
       st.admitted(fe, %*{"kind": "project crs", "crsCode": "EPSG:4326"})
       doAssert st.settle(st.said("(EPSG:4326), in degrees")), "the system was not looked up"
       doAssert "EPSG:4326" in st.saved(job), "the project file did not hold the system"
