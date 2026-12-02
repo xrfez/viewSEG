@@ -127,7 +127,7 @@ import agentlevels, analysis, analysisreader, breaknorm, closer, compare, compar
     outputbinary, outputnames, outputtext, reader,
   recordingkind, recordqc, referencejobs, references, selection, session, settings,
       shotfollowtarget, shotlayout, shotlog, shotsort,
-  ofile, shotlogjobs, shotlogsps, shotselect, shotselectjobs, shotspsjobs,
+  ofile, shotlogjobs, shotlogstore, shotlogsps, shotselect, shotselectjobs, shotspsjobs,
   shots, spectra,
   spectrumreader, spread, stationindex, stationmoves, stationzoom, survey, surveycrs, surveyjobs,
       threads,
@@ -1843,6 +1843,9 @@ type
     userRecordsPath: string ## the user's own database (`records/records.vsdb`)
     recordsSaid: bool ## that what is remembered cannot be kept was said
     writeSaid: bool ## that a write failed was said (until a write is made)
+    shotStoreJobs: seq[JobId]
+      ## stores of a saved shot log still listed (`submitShotStore`); cancelled in
+      ## `leaveProject` before the project is forgotten
     heldMail: seq[Msg]
       ## messages taken in while records were handed over (`handOverRecords`), not of the
       ## store thread: taken in by the next `drainInbox`, before what came since
@@ -10457,6 +10460,42 @@ proc tookShotLoad(state: var AppState; w: ShotLogWork) =
   state.setShotLayer(loaded, r.layer)
   inc state.shotLogsRev
 
+func recordsWanted(state: AppState): string
+
+proc dropEndedStores(state: var AppState) =
+  var live: seq[JobId] = @[]
+  for id in state.shotStoreJobs:
+    let info = state.jobs.info(id)
+    if info.isSome and info.get.state in {jsQueued, jsRunning}: live.add id
+  state.shotStoreJobs = live
+
+proc cancelShotStores(state: var AppState) =
+  ## Stops every shot-log store still listed, before the project is forgotten.
+  ## One already past its cancel check still asks the store captured at submit.
+  for id in state.shotStoreJobs: discard state.jobs.cancel(id)
+  state.shotStoreJobs.setLen(0)
+
+proc submitShotStore(state: var AppState; loaded: LoadedShotLog) =
+  ## One background replace of `loaded` into the project records database, from
+  ## the view in memory. Nothing is submitted when that database is not the one
+  ## open, or when the project is not a writable one with an id.
+  if loaded.stored.len == 0: return
+  if not state.inProject or state.readOnlyProject: return
+  if not isProjectId(state.project.doc.id): return
+  let wanted = recordsWanted(state)
+  if wanted.len == 0 or wanted == state.userRecordsPath: return
+  if not state.recordsOn or state.recordsStore == NoStore: return
+  if state.recordsPath != wanted: return
+  let access = state.recordsAccess
+  if access.isNone or access.store != state.recordsStore: return
+  let width = if loaded.log == nil: 0 else: loaded.log.width
+  let headers = columnNames(loaded.log, loaded.map, width)
+  state.dropEndedStores()
+  let id = state.jobs.submit(storeShotLogSpec(loaded.name, state.recordsPath),
+    storeShotLogWork(loaded.stored, loaded.view, loaded.map, headers, access,
+      state.inbox.poster))
+  state.shotStoreJobs.add id
+
 proc tookShotSave(state: var AppState; w: ShotLogWork) =
   let i = state.findShot(w.id)
   if i < 0:
@@ -10481,6 +10520,7 @@ proc tookShotSave(state: var AppState; w: ShotLogWork) =
     state.project.doc.shotLogs.add StoredShotLog(name: w.name, file: w.stored, map: w.map,
       layout: loaded.layout)
   state.projectChanged()
+  if w.sink.result.ok: state.submitShotStore(loaded)
 
 proc tookShotRemap(state: var AppState; w: ShotLogWork) =
   let i = state.findShot(w.id)
@@ -10670,6 +10710,7 @@ proc leaveProject(state: var AppState; restoreUser: bool; switchRecords = true) 
   ## false: it switches once, to the project it installs.
   template p: untyped = state.project
   if p.dir.len == 0: return
+  state.cancelShotStores()
   state.saveProject()
   if state.layoutSaved != state.layoutRev: state.saveArrangement()
   if p.surveyJob != NoJob and p.survey == srKeeping and p.doc.hasImport:

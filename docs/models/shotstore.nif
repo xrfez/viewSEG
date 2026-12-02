@@ -1,0 +1,52 @@
+(stmts#Hypothesis: the shot-log store asks the store that is open when it sends, so a
+ close that switched to the user's database writes job rows there, or a cancel that
+ was already set at the check still sends.
+ Source: src/viewSEG/core/shotlogstore.nim storeShotLogWork (the cancel check, then
+ one ask of the store id captured at submit) and src/viewSEG/core/state.nim
+ submitShotStore (captures RecordsAccess) and leaveProject (cancelShotStores before
+ the project is forgotten).
+ Variables: cx 0 not cancelled, 1 cancelled; live 0 the project store is open, 1
+ closed (the captured id is dead, the user's database is open); at 0 before the
+ check, 1 will ask, 2 skipped, 3 asked the captured id, 4 asked the live store;
+ early 0 not yet, 1 cancel was set at the check, 2 it was not; wrote 0 nothing in
+ the user's database, 1 a row landed there.
+ Switches: Mut 0 no mutation, 1 skip the cancel check, 2 ask the live store instead
+ of the captured id. Witness selects the reachability check.
+ Expected: base passes; Witness=(true) fails; Mut=1 fails; Mut=2 fails.#
+  (variables :cx.0. :live.0. :at.0. :early.0. :wrote.0.)
+  (assign Mut.0. 0)
+  (assign Witness.0. (false))
+
+  (def :Init.0.
+    (and (prime cx.0. 0) (prime live.0. 0) (prime at.0. 0) (prime early.0. 0)
+      (prime wrote.0. 0)))
+
+  (def :Cancel.0.#leaveProject, or the user, sets the job's cancel flag#
+    (and (eq cx.0. 0) (prime cx.0. 1)))
+
+  (def :Close.0.#the project is forgotten; the open store is now the user's#
+    (and (eq live.0. 0) (prime live.0. 1)))
+
+  (def :Check.0.#the read of cancelled immediately before the ask. Mut 1 skips it.#
+    (and (eq at.0. 0) (eq early.0. 0)
+      (if (and (eq cx.0. 1) (not (eq Mut.0. 1)))
+        (and (prime at.0. 2) (prime early.0. 1))
+        (and (prime at.0. 1) (prime early.0. (if (eq cx.0. 1) 1 2))))))
+
+  (def :Ask.0.#the captured id is refused once closed; the live store is the user's#
+    (and (eq at.0. 1)
+      (if (eq Mut.0. 2)
+        (and (prime at.0. 4) (prime wrote.0. (if (eq live.0. 1) 1 0)))
+        (and (prime at.0. 3) (prime wrote.0. 0)))))
+
+  (def :Next.0. (or Cancel.0. Close.0. Check.0. Ask.0.))
+
+  (def :Safe.0.#no user-database write; a cancel seen at the check sends nothing#
+    (and (eq wrote.0. 0)
+      (not (and (eq early.0. 1) (or (eq at.0. 3) (eq at.0. 4))))))
+
+  (def :Reached.0.#Witness: cancel was set at the check, and the ask was skipped#
+    (and (eq early.0. 1) (eq at.0. 2)))
+
+  (spec (always-stutter Init.0. Next.0. (tuple cx.0. live.0. at.0. early.0. wrote.0.)))
+  (check (if Witness.0. (not Reached.0.) Safe.0.)))
