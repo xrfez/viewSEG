@@ -546,6 +546,8 @@ type
     removed*: seq[string]
     stayed*: seq[string]
     extracts*: seq[string] ## check (b); empty when every extract was found
+    drift*: seq[string] ## check (d); empty when every mentioned type is reached
+    silenced*: seq[string] ## drift-ok lines; printed, and not a failure
 
   Added = object
     path: string
@@ -824,10 +826,14 @@ proc classify(baseItems, headItems: seq[Item]): tuple[
 
 proc checkExtracts(report: var CheckResult, repo, baseRev, headRev: string, parsed: MapFile)
 
-proc checkMove*(repo, baseRev, headRev, mapText: string): CheckResult =
+proc checkDrift(report: var CheckResult, repo, headRev, srcDir: string, parsed: MapFile,
+    added: seq[Added])
+
+proc checkMove*(repo, baseRev, headRev, mapText: string, srcDir = "src"): CheckResult =
   ## Compare `baseRev` with `headRev` (empty: the work tree) using the map.
-  ## A missing revision or a bad map line raises `ValueError`.
-  result = CheckResult(removed: @[], stayed: @[], extracts: @[])
+  ## `srcDir` (absolute, or relative to `repo`) is where check (d) looks for
+  ## operator definitions. A missing revision or a bad map line raises `ValueError`.
+  result = CheckResult(removed: @[], stayed: @[], extracts: @[], drift: @[], silenced: @[])
   if baseRev.len == 0:
     userError("check needs a base revision")
   ensureRev(repo, baseRev)
@@ -881,6 +887,7 @@ proc checkMove*(repo, baseRev, headRev, mapText: string): CheckResult =
             ") differs from " & added[cand].item.name & " (" & added[cand].path &
             ") at line " & $diff.line & ": " & diff.left & " / " & diff.right
   checkExtracts(result, repo, baseRev, headRev, parsed)
+  checkDrift(result, repo, headRev, srcDir, parsed, added)
 
 proc bodyLines(it: Item): seq[string] =
   result = @[]
@@ -982,17 +989,277 @@ proc checkExtracts(report: var CheckResult, repo, baseRev, headRev: string, pars
 proc applyUndo(lines: seq[string], subs: seq[Sub]): seq[string] =
   result = undoSubs(lines.join("\n"), subs).splitLines
 
-proc cmdCheck(baseRev, headRev, mapPath: string) =
+const driftOps = ["==", "<", "<=", "$", "cmp", "hash"]
+
+proc moduleId(rel: string): string =
+  if rel.endsWith(".nim"):
+    result = rel[0 ..< rel.len - 4]
+  else:
+    result = rel
+
+proc cleanRel(path: string): string =
+  result = path.replace('\\', '/')
+  if result.startsWith("./"):
+    result = result[2 .. ^1]
+
+proc listNim(repo, rev, root: string): seq[string] =
+  result = @[]
+  if rev.len == 0:
+    if not dirExists(root):
+      return
+    for f in walkDirRec(root):
+      let slash = f.replace('\\', '/')
+      if slash.endsWith(".nim") and "/.git/" notin slash:
+        result.add cleanRel(f.relativePath(root))
+    return
+  let (output, code) = runGit(repo, ["ls-tree", "-r", "--name-only", rev])
+  if code != 0:
+    return
+  let rootN = root.normalizedPath
+  for line in output.splitLines:
+    if not line.endsWith(".nim"):
+      continue
+    let full = (repo / line).normalizedPath
+    if full == rootN or full.startsWith(rootN & DirSep):
+      result.add cleanRel(full.relativePath(rootN))
+
+proc readNim(repo, rev, root, rel: string): string =
+  let full = root / rel
+  if rev.len == 0:
+    if fileExists(full):
+      result = readFile(full)
+    return
+  let (text, found) = readAt(repo, rev, full.relativePath(repo))
+  if found:
+    result = text
+
+proc underRoot(root, repo, path: string): string =
+  let full = if isAbsolute(path): path else: repo / path
+  let rootN = root.normalizedPath
+  let fullN = full.normalizedPath
+  if fullN == rootN or fullN.startsWith(rootN & DirSep):
+    result = cleanRel(fullN.relativePath(rootN))
+  else:
+    result = cleanRel(path)
+
+proc firstParamType(text: string): string =
+  let eq = findBodyEq(text)
+  let sig = if eq >= 0: text[0 ..< eq] else: text
+  let open = sig.find('(')
+  if open < 0:
+    return
+  var i = open + 1
+  while i < sig.len and sig[i] != ')' and sig[i] != ':':
+    inc i
+  if i >= sig.len or sig[i] != ':':
+    return
+  inc i
+  skipSpace(sig, i)
+  while true:
+    let save = i
+    let word = readIdent(sig, i)
+    if word in ["var", "lent", "sink", "owned", "out"]:
+      skipSpace(sig, i)
+    else:
+      i = save
+      break
+  result = readIdent(sig, i)
+
+proc specsOf(kind, text: string): seq[string] =
+  result = @[]
+  let lines = text.splitLines
+  var start = -1
+  for n, line in lines:
+    let s = line.strip
+    if s == kind or s.startsWith(kind & " ") or s.startsWith(kind & "\t"):
+      start = n
+      break
+  if start < 0:
+    return
+  var body = lines[start]
+  for n in start + 1 ..< lines.len:
+    body.add '\n'
+    body.add lines[n]
+  var i = 0
+  discard readIdent(body, i)
+  while i < body.len:
+    while i < body.len and body[i] in {' ', '\t', '\n', '\r', ','}:
+      inc i
+    if i >= body.len:
+      break
+    if body[i] == '#':
+      while i < body.len and body[i] != '\n':
+        inc i
+      continue
+    if body[i] == '{':
+      skipBrace(body, i)
+      continue
+    if body[i] != '`' and body[i] != '.' and not isIdentStart(body[i]):
+      inc i
+      continue
+    let specStart = i
+    if body[i] == '`':
+      let close = body.find('`', i + 1)
+      if close < 0:
+        break
+      i = close + 1
+    else:
+      inc i
+      while i < body.len and (isIdentChar(body[i]) or body[i] in {'/', '.', '\\'}):
+        inc i
+    if i == specStart:
+      continue
+    result.add body[specStart ..< i]
+    skipSpace(body, i)
+    let save = i
+    let word = readIdent(body, i)
+    if word == "as":
+      discard readIdent(body, i)
+    elif word == "except":
+      var depth = 0
+      while i < body.len and body[i] != '\n' and not (body[i] == ',' and depth == 0):
+        if body[i] == '(':
+          inc depth
+        elif body[i] == ')' and depth > 0:
+          dec depth
+        inc i
+    else:
+      i = save
+
+proc resolveSpec(fromRel, spec: string, known: HashSet[string]): string =
+  var spec = spec.replace('\\', '/')
+  if spec.endsWith(".nim"):
+    spec = spec[0 ..< spec.len - 4]
+  var cands: seq[string] = @[]
+  let dir = fromRel.splitFile.dir
+  if spec.startsWith("."):
+    cands.add cleanRel((dir / spec).normalizedPath)
+  else:
+    cands.add spec
+    if dir.len > 0:
+      cands.add cleanRel((dir / spec).normalizedPath)
+  for cand in cands:
+    if cand in known:
+      return cand
+    let slash = cand.rfind('/')
+    let tail = if slash >= 0: cand[slash + 1 .. ^1] else: cand
+    let nested = cand & "/" & tail
+    if nested in known:
+      return nested
+
+proc mentionsType(text, typeName: string): bool =
+  let key = normIdent(typeName)
+  for id in codeIdents(text):
+    if normIdent(id) == key:
+      return true
+
+proc reachedModules(newRel, newText: string, known: HashSet[string],
+    exportOf: Table[string, seq[string]]): HashSet[string] =
+  result = initHashSet[string]()
+  let own = moduleId(newRel)
+  if own in known:
+    result.incl own
+  var stack: seq[string] = @[]
+  for kind in ["import", "export"]:
+    for spec in specsOf(kind, newText):
+      let id = resolveSpec(newRel, spec, known)
+      if id.len > 0:
+        stack.add id
+  var seen: HashSet[string]
+  while stack.len > 0:
+    let cur = stack.pop
+    if cur in seen:
+      continue
+    seen.incl cur
+    result.incl cur
+    if cur in exportOf:
+      for exp in exportOf[cur]:
+        if exp notin seen:
+          stack.add exp
+
+type SrcMod = object
+  rel: string
+  exports: seq[string]
+  ops: seq[tuple[op, typeName: string]]
+
+proc checkDrift(report: var CheckResult, repo, headRev, srcDir: string, parsed: MapFile,
+    added: seq[Added]) =
+  var silent: HashSet[string]
+  for ok in parsed.driftOk:
+    silent.incl normIdent(ok.typeName)
+    report.silenced.add "drift-ok " & ok.typeName & ": " & ok.reason
+  let root = if isAbsolute(srcDir): srcDir else: repo / srcDir
+  if headRev.len == 0 and not dirExists(root):
+    return
+  var known: HashSet[string]
+  var mods: seq[SrcMod] = @[]
+  for rel in listNim(repo, headRev, root):
+    known.incl moduleId(rel)
+    let text = readNim(repo, headRev, root, rel)
+    var exports: seq[string] = @[]
+    var ops: seq[tuple[op, typeName: string]] = @[]
+    for it in splitItems(text):
+      if it.kind == "export":
+        for spec in specsOf("export", it.text):
+          exports.add spec
+      elif it.kind in routineKinds and normIdent(it.name) in driftOps:
+        let ty = firstParamType(it.text)
+        if ty.len > 0:
+          ops.add (it.name, ty)
+    mods.add SrcMod(rel: rel, exports: exports, ops: ops)
+  var exportOf: Table[string, seq[string]]
+  for m in mods:
+    let id = moduleId(m.rel)
+    var ids: seq[string] = @[]
+    for spec in m.exports:
+      let got = resolveSpec(m.rel, spec, known)
+      if got.len > 0 and got != id:
+        ids.add got
+    exportOf[id] = ids
+  var moved: Table[string, string]
+  for ad in added:
+    if ad.path notin moved:
+      moved[ad.path] = ""
+    moved[ad.path].add ad.item.text
+    moved[ad.path].add '\n'
+  var reported: HashSet[string]
+  for pair in parsed.files:
+    if pair.newPath notin moved or moved[pair.newPath].len == 0:
+      continue
+    let (newText, _) = readAt(repo, headRev, pair.newPath)
+    let newRel = underRoot(root, repo, pair.newPath)
+    let reached = reachedModules(newRel, newText, known, exportOf)
+    for m in mods:
+      let id = moduleId(m.rel)
+      for op in m.ops:
+        if normIdent(op.typeName) in silent:
+          continue
+        if not mentionsType(moved[pair.newPath], op.typeName):
+          continue
+        if id in reached:
+          continue
+        let key = pair.newPath & "\0" & normIdent(op.typeName) & "\0" & id
+        if key in reported:
+          continue
+        reported.incl key
+        report.drift.add "drift: " & pair.newPath & " mentions " & op.typeName &
+          ", whose " & op.op & " is defined in " & m.rel & ", which it does not import"
+
+proc cmdCheck(baseRev, headRev, srcDir, mapPath: string) =
   if not fileExists(mapPath):
     userError("no file " & mapPath)
-  let got = checkMove(repoRoot(), baseRev, headRev, readFile(mapPath))
+  let got = checkMove(repoRoot(), baseRev, headRev, readFile(mapPath), srcDir)
   for line in got.stayed:
+    echo line
+  for line in got.silenced:
     echo line
   for line in got.removed:
     echo line
   for line in got.extracts:
     echo line
-  if got.removed.len > 0 or got.extracts.len > 0:
+  for line in got.drift:
+    echo line
+  if got.removed.len > 0 or got.extracts.len > 0 or got.drift.len > 0:
     quit 1
 
 proc usage(): string =
@@ -1031,8 +1298,7 @@ proc main() =
       userError("check needs a map file")
     if baseRev.len == 0:
       userError("check needs --base")
-    discard srcDir
-    cmdCheck(baseRev, headRev, args[1])
+    cmdCheck(baseRev, headRev, srcDir, args[1])
   else:
     userError("unknown command " & args[0])
 

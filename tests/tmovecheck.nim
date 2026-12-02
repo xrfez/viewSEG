@@ -9,6 +9,10 @@
 ## failed: removed alpha (old.nim) differs from alpha (new.nim) at line 3.
 ## With the extract run never accepted, `extract_found_passes` failed:
 ## extract owner from glue (old.nim) fails at line 2.
+## Before check (d), `drift_without_import_fails` did not compile: extra
+## argument given to checkMove. With imports not counted as reaching,
+## `drift_with_import_passes` failed: drift: new.nim mentions Unit, whose ==
+## is defined in defs.nim, which it does not import.
 
 import std/[os, osproc, sequtils, strutils, tempfiles]
 import ../tools/movecheck
@@ -79,6 +83,14 @@ proc extractRepo(ownerBody: string): string =
   commitAll(result, "base")
   writeFile(result / "old.nim", "proc glue() =\n  echo state.left\n  echo two\n")
   writeFile(result / "new.nim", "proc alpha() = echo 0\nproc owner() =\n" & ownerBody)
+
+proc driftRepo(headNew: string): string =
+  result = newRepo()
+  writeFile(result / "old.nim", "proc alpha(u: Unit) =\n  discard u == u\n")
+  writeFile(result / "defs.nim", "type Unit = object\n  n: int\nproc `==`*(a, b: Unit): bool =\n  a.n == b.n\n")
+  commitAll(result, "base")
+  writeFile(result / "old.nim", "")
+  writeFile(result / "new.nim", headNew)
 
 proc names(items: seq[Item]): seq[string] =
   result = @[]
@@ -188,6 +200,36 @@ proc main*() =
     doAssert got.stayed.len == 1
     doAssert "forwarder" in got.stayed[0] and "stay" in got.stayed[0]
     doAssert "echo 9" in got.stayed[0]
+
+  block drift_without_import_fails:
+    let repo = driftRepo("proc alpha(u: Unit) =\n  discard u == u\n")
+    let got = checkMove(repo, "HEAD", "", "file old.nim -> new.nim\n", repo)
+    doAssert got.drift.len > 0, "expected a drift report"
+    doAssert "Unit" in got.drift[0] and "new.nim" in got.drift[0]
+
+  block drift_with_import_passes:
+    let repo = driftRepo("import defs\nproc alpha(u: Unit) =\n  discard u == u\n")
+    let got = checkMove(repo, "HEAD", "", "file old.nim -> new.nim\n", repo)
+    doAssert got.drift.len == 0, got.drift.join("\n")
+
+  block drift_reexport_reaches:
+    let repo = driftRepo("import mid\nproc alpha(u: Unit) =\n  discard u == u\n")
+    writeFile(repo / "mid.nim", "import defs\nexport defs\n")
+    let got = checkMove(repo, "HEAD", "", "file old.nim -> new.nim\n", repo)
+    doAssert got.drift.len == 0, got.drift.join("\n")
+
+  block drift_from_import_does_not_reach:
+    let repo = driftRepo("from defs import Unit\nproc alpha(u: Unit) =\n  discard u == u\n")
+    let got = checkMove(repo, "HEAD", "", "file old.nim -> new.nim\n", repo)
+    doAssert got.drift.len > 0
+
+  block drift_ok_silences_and_is_printed:
+    let repo = driftRepo("proc alpha(u: Unit) =\n  discard u == u\n")
+    let got = checkMove(repo, "HEAD", "",
+      "file old.nim -> new.nim\ndrift-ok Unit kept local\n", repo)
+    doAssert got.drift.len == 0, got.drift.join("\n")
+    doAssert got.silenced.len == 1
+    doAssert "Unit" in got.silenced[0] and "kept local" in got.silenced[0]
 
   block extract_found_passes:
     let repo = extractRepo("    echo c.left\n    echo two\n")
