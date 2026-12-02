@@ -1040,7 +1040,8 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   revision) and its treat parts (`treat`, a column and a time each). The same file
   also holds the job tables (`job_source`, one row per shot-log row; `job_source_text`,
   the log's other columns; `job_receiver`, one row per receiver station). They are written
-  again from the shot log and the survey. **Only the store thread
+  again from the shot log and the survey. The replace and delete of those rows is
+  `core/records/jobqueries` (one transaction each, on an open database). **Only the store thread
   touches it** (`core/records/storethread`, the threads table): the UI thread hands it
   requests and takes the answers from the inbox (`mkRecords*`, `takeRecords`); a job asks it
   and waits up to `jobAskMs` (`ask` through a `StoreLink`, `RecordsAccess`); the file layer
