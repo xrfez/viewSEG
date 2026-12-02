@@ -159,6 +159,11 @@ proc voidCrsAsks*(crs: var CrsState) =
   inc crs.crsSerial
   crs.crsProjectAsk = crs.crsSerial
 
+proc refuseCrs(log: var MessageLog; code, why: string) =
+  ## Logs that `code` was not set, and why. Nothing is written.
+  log.add(sevWarning, "project", "The coordinate system \"" & code.shownCode &
+    "\" was not set: " & why & ".")
+
 proc projectCrs*(crs: var CrsState; cmd: Command; jobs: var Jobs; log: var MessageLog;
     inbox: var Inbox; locked: bool): bool =
   ## The coordinate-system part of `ckProjectCrs` after a read-only project and an agent
@@ -167,9 +172,7 @@ proc projectCrs*(crs: var CrsState; cmd: Command; jobs: var Jobs; log: var Messa
     log.add(sevWarning, "project", CrsLockedWords)
   elif cmd.crsCode.strip.len > 0:
     let why = crsCodeProblem(cmd.crsCode)
-    if why.len > 0:
-      log.add(sevWarning, "project", "The coordinate system \"" & cmd.crsCode.shownCode &
-        "\" was not set: " & why & ".")
+    if why.len > 0: refuseCrs(log, cmd.crsCode, why)
     else:
       inc crs.crsSerial
       crs.crsProjectAsk = crs.crsSerial
@@ -186,7 +189,7 @@ proc chooseCrs*(crs: var CrsState; cmd: Command; jobs: var Jobs; log: var Messag
   ## loses the choice, when one was stored; "" otherwise. `loaded` and `lockedWords`
   ## are the caller's: a loaded file is refused and nothing is written.
   template ignore(cmd: Command; why: string) =
-    log.add(sevWarning, "commands", "Ignored \"" & $cmd.kind & "\", " & why & ".")
+    log.add(sevWarning, "commands", "Ignored \"" & $cmd.kind & "\": " & why & ".")
   let c = cmd.crsChoice
   if c.path.len == 0: ignore(cmd, "it names no survey file")
   elif loaded:
@@ -241,8 +244,7 @@ proc takeCrs*(crs: var CrsState; m: Msg; log: var MessageLog; target: Option[Crs
   of cfProject:
     if m.crsAsk != crs.crsProjectAsk: return
     if m.crsProblem.len > 0:
-      log.add(sevWarning, "project", "The coordinate system \"" & m.crsDef.code.shownCode &
-        "\" was not set: " & m.crsProblem & ".")
+      refuseCrs(log, m.crsDef.code, m.crsProblem)
       return
     if locked:
       log.add(sevWarning, "project", CrsLockedWords)
@@ -287,7 +289,7 @@ proc applyCmdSurveyUnits*(crs: var CrsState; cmd: Command; jobs: var Jobs;
   ## `ckSurveyUnits`: reads the units named in each survey file's headers, one short
   ## job a file. An empty name is ignored.
   template ignore(cmd: Command; why: string) =
-    log.add(sevWarning, "commands", "Ignored \"" & $cmd.kind & "\", " & why & ".")
+    log.add(sevWarning, "commands", "Ignored \"" & $cmd.kind & "\": " & why & ".")
   for f in cmd.unitsOf:
     if f.path.len == 0: ignore(cmd, "a file name was empty")
     elif crs.surveyHead(f.path) < 0 or crs.heads[crs.surveyHead(f.path)].problem.len > 0:

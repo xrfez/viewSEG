@@ -58,6 +58,10 @@
 ## project that keeps no survey still naming the read-only sentence for a session-only file,
 ## "clear succeeded but the sentence was"; with that answer taken from the last log line, the
 ## same check failed when a later "No vendor header maps found" note replaced the lock sentence;
+## with the copied ignore line using a comma, the whole line was
+## "Ignored \"choose crs\", it names no survey file.",
+## "Ignored \"choose crs\", it names no system." and
+## "Ignored \"read survey units\", a file name was empty.";
 ## and, from
 ## before: with the writer leaving out the files' systems, "a file's system came back"; with
 ## the reader taking a node that has neither code nor wkt, "(crs (name "nothing"))" was not
@@ -401,6 +405,20 @@ proc main*() =
     doAssert ckProjectCrs in Offered and ckProjectCrs notin Preferences,
       "an agent at keep can set the project's coordinate system"
     doAssert ckChooseCrs in Offered and ckChooseCrs notin Preferences
+
+  block ignore_lines_whole:
+    # The copied ignore lines must equal the line `ignore` logs, the whole line.
+    var st = initAppState()
+    st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice())
+    doAssert st.log[st.log.len - 1].text ==
+      "Ignored \"choose crs\": it names no survey file.", st.log[st.log.len - 1].text
+    st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: "a.s", byHand: true))
+    doAssert st.log[st.log.len - 1].text ==
+      "Ignored \"choose crs\": it names no system.", st.log[st.log.len - 1].text
+    st.apply Command(kind: ckSurveyUnits, unitsOf: @[JoinFile()])
+    doAssert st.log[st.log.len - 1].text ==
+      "Ignored \"read survey units\": a file name was empty.", st.log[st.log.len - 1].text
+    discard st.shutdown()
 
   when HaveCoords:
     privateAccess(ProjectState)
