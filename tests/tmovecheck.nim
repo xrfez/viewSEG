@@ -31,6 +31,9 @@
 ## "summary: moved 1, stayed-changed 0, added 0, removed-unmatched 0".
 ## With a vanished keyword line reported, `dropped_type_line_prints_nothing`
 ## named Beta.
+## With the section keyword taken from the span that started above a missed
+## `type` line, `nearest_keyword_governs_after_suffix` failed: Alpha was
+## `const` and the move printed `const -> type`.
 
 import std/[os, osproc, sequtils, strutils, tempfiles]
 import ../tools/movecheck
@@ -603,6 +606,33 @@ proc main*() =
     let (output, code) = runCheck(repo, "file old.nim -> new.nim\n")
     doAssert code == 1, $code & "\n" & output
     doAssert "const -> let" in output, output
+
+  block nearest_keyword_governs_after_suffix:
+    let base = "const\n  Limit = 2'i64\n    ## bytes kept, at most\n" &
+      "type\n  Alpha = enum\n    aSave = \"save\"\n      ## today's naming\n" &
+      "type\n  Beta = enum\n    bOpen = \"open\"\n  Gamma = object\n    n: int\n"
+    let headOld = "const\n  Limit = 2'i64\n    ## bytes kept, at most\n" &
+      "type\n  Gamma = object\n    n: int\n"
+    let headNew = "type\n  Alpha = enum\n    aSave = \"save\"\n      ## today's naming\n" &
+      "  Beta = enum\n    bOpen = \"open\"\n"
+    let items = splitItems(base)
+    doAssert names(items) == @["Limit", "Alpha", "Beta", "Gamma"], $names(items)
+    for it in items:
+      if it.name != "Limit":
+        doAssert it.kind == "type", it.name & " " & it.kind
+      else:
+        doAssert it.kind == "const", it.kind
+    let repo = sectionRepo(base, headOld, headNew)
+    let got = checkMove(repo, "HEAD", "", "file old.nim -> new.nim\n")
+    doAssert got.removed.len == 0, got.removed.join("\n")
+    doAssert got.nKeyword == 0, $got.nKeyword
+    let shown = renderCheck(got)
+    doAssert "->" notin shown, shown
+    doAssert "Alpha" notin shown and "Beta" notin shown and "Gamma" notin shown, shown
+    doAssert "keyword-changed 0" in shown, shown
+    let (output, code) = runCheck(repo, "file old.nim -> new.nim\n")
+    doAssert code == 0, $code & "\n" & output
+    doAssert "->" notin output, output
 
   block dropped_type_line_prints_nothing:
     let repo = sectionRepo(

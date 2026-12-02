@@ -48,13 +48,15 @@
 ## not a closing bracket, and which is not inside a string or a `#[ ]#`
 ## comment. Comment lines and blank lines at column 0 directly above an item
 ## belong to it. A `type`, `const`, `var` or `let` section whose keyword is
-## alone on its line is cut into entries. That keyword line belongs to no
-## entry: an entry is its own lines plus the comment and blank lines directly
-## above it inside the section. Leading and trailing blank lines are not part
-## of an item's text. A lone keyword line that appears or vanishes, while
-## every entry keeps the same keyword, is not a finding, nor are blank lines
-## between entries. An entry whose keyword differs is printed with its file,
-## line and name, as old keyword -> new keyword, and counted. A `const`,
+## alone on its line is cut into entries. The keyword that governs an entry
+## is the nearest such line at column 0 above it. That keyword line belongs
+## to no entry: an entry is its own lines plus the comment and blank lines
+## directly above it inside the section. Leading and trailing blank lines are
+## not part of an item's text. A lone keyword line that appears or vanishes,
+## while every entry keeps the same governing keyword, is not a finding.
+## Blank lines between entries are not a finding either. An entry whose
+## keyword differs is printed with its file, line and name, as old keyword ->
+## new keyword, and counted. A `const`,
 ## `let` or `var` change fails the check. `index` prints an entry's own
 ## first and last line.
 
@@ -63,7 +65,7 @@ import std/[algorithm, os, osproc, parseopt, sets, strutils, tables]
 type
   Item* = object
     ## One top-level item, or one entry of a split section.
-    kind*: string         ## the keyword that opens it
+    kind*: string         ## opening keyword; a section entry uses the nearest one above
     name*: string         ## the declared name; empty when the line has none
     exported*: bool       ## true when the name is marked with `*`
     firstLine*: int       ## 1-based; a section keyword is not included
@@ -145,7 +147,7 @@ proc step(c: var Cursor, text: string) =
   elif c.mode == smChar:
     if ch == '\\':
       c.i += min(2, text.len - i)
-    elif ch == '\'':
+    elif ch == '\'' or ch in {'\n', '\r'}:
       c.mode = smNone
       inc c.i
     else:
@@ -176,6 +178,8 @@ proc feedLine(c: var Cursor, line: string) =
   c.i = 0
   while c.i < line.len:
     c.step(line)
+  if c.mode == smChar:
+    c.mode = smNone
 
 const eqPrev = {'=', '<', '>', '!', '+', '-', '*', '/', '~', '&', '|', '%', '@', '$', '^', ':'}
 
@@ -403,7 +407,21 @@ func looksLikeDecl(line: string): bool =
     return false
   true
 
-proc splitSection(lines: seq[string], first, start, last: int, kind: string): seq[Item] =
+func governingKeyword(lines: seq[string], outside: openArray[bool], decl: int): string =
+  ## Nearest lone section keyword at column 0 above `decl`, not inside a
+  ## string or block comment. A character literal does not hide it.
+  result = ""
+  var j = decl - 1
+  while j >= 0:
+    if j < outside.len and outside[j] and lines[j].len > 0 and
+        lines[j][0] notin {' ', '\t', '\v', '\f'}:
+      let kw = aloneKeyword(lines[j])
+      if kw.len > 0:
+        return kw
+    dec j
+
+proc splitSection(lines: seq[string], outside: openArray[bool], first, start, last: int,
+    kind: string): seq[Item] =
   result = @[]
   let bodyFrom = start + 1
   if bodyFrom > last:
@@ -441,7 +459,9 @@ proc splitSection(lines: seq[string], first, start, last: int, kind: string): se
     let endLine = if di + 1 < decls.len: leads[di + 1] - 1 else: last
     let trimmed = edgeTrim(lines, leads[di], endLine)
     if trimmed.a <= trimmed.b:
-      result.add makeItem(lines, trimmed.a, d, trimmed.b, kind)
+      let kw = governingKeyword(lines, outside, d)
+      let useKind = if kw.len > 0: kw else: kind
+      result.add makeItem(lines, trimmed.a, d, trimmed.b, useKind)
 
 proc markOverload(items: var seq[Item]) =
   var groups: Table[string, seq[int]]
@@ -503,12 +523,15 @@ proc sourceLines(source: string): seq[string] =
 proc splitItems*(source: string): seq[Item] =
   ## Top-level items of a Nim source. A `type`, `const`, `var` or `let`
   ## section whose keyword stands alone is one item per entry. The keyword
-  ## line is not part of any entry.
+  ## line is not part of any entry. An entry's kind is the nearest lone
+  ## section keyword above it.
   result = @[]
   let lines = sourceLines(source)
   var scan: Cursor
   var starts: seq[int] = @[]
+  var outside = newSeq[bool](lines.len)
   for i, line in lines:
+    outside[i] = not scan.inside
     if not scan.inside and isItemStart(line):
       starts.add i
     scan.feedLine(line)
@@ -527,7 +550,7 @@ proc splitItems*(source: string): seq[Item] =
     let last = if i + 1 < starts.len: firsts[i + 1] - 1 else: lines.len - 1
     let section = aloneKeyword(lines[st])
     if section.len > 0:
-      result.add splitSection(lines, firsts[i], st, last, section)
+      result.add splitSection(lines, outside, firsts[i], st, last, section)
     else:
       result.add makeItem(lines, firsts[i], st, last, "")
   markOverload(result)
@@ -937,8 +960,9 @@ proc keywordsMoved(report: var CheckResult, repo, baseRev, headRev: string, pars
             noteKeyword(report, baseIt, headNew[j], pair.newPath)
 
 proc checkKeywords(report: var CheckResult, repo, baseRev, headRev: string, parsed: MapFile) =
-  ## Governing keyword of each section entry, in place and after a move.
-  ## A lone keyword line that appears or vanishes is not itself a finding.
+  ## Governing keyword of each section entry, in place and after a move: the
+  ## nearest lone section keyword above the entry. A lone keyword line that
+  ## appears or vanishes is not itself a finding.
   var seen: HashSet[string]
   for pair in parsed.files:
     if pair.oldPath notin seen:
