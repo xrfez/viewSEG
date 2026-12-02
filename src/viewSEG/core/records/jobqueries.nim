@@ -1,7 +1,7 @@
 ## Replace and delete for the job tables (`schema.nim`), through an open `Database`.
 ##
-## Each proc is one transaction (`BEGIN IMMEDIATE`, then `COMMIT`; an exception rolls
-## it back). Do not call one from inside a transaction. The UI does not call these:
+## Each exported proc is one transaction (`BEGIN IMMEDIATE`, then `COMMIT`; an exception
+## rolls it back). Do not call one from inside a transaction. The UI does not call these:
 ## the caller holds the connection. They write only `job_source`, `job_source_text`
 ## and `job_receiver`. They do not touch a file, another table, or `meta.changeSeq`
 ## (that number is the content change sequence).
@@ -15,6 +15,9 @@
 ## `loaded_receivers`, the fault columns, the error columns, `content_id` or
 ## `template_receivers` of that row. A new row gets those NULL. A receiver replace
 ## keeps a station that remains and writes only `template_sources` on it.
+## `replaceSurvey` does that replace and sets `template_receivers` in the same
+## transaction. A non-finite line or point in either list is refused and nothing
+## is written.
 
 import std/options
 import ../store/db
@@ -238,6 +241,36 @@ proc deleteShotLog*(db: Database; logKey: string) =
     st.bindText(1, logKey)
     st.once()
 
+proc writeReceivers(db: Database; rows: openArray[JobReceiverRow]) =
+  ## Caller holds the transaction. Finite already checked. A station that remains
+  ## is kept and only `template_sources` is written.
+  db.exec ReceiverTempSql
+  let ins = db.prepare(InsertReceiverSql)
+  for row in rows:
+    ins.bindFloat(1, row.line)
+    ins.bindFloat(2, row.point)
+    ins.bindOptInt(3, row.templateSources)
+    ins.once()
+  db.exec UpsertReceiverSql
+  db.exec DeleteGoneReceiverSql
+  db.exec "DROP TABLE job_rcv_in"
+
+proc writeTemplate(db: Database; totals: openArray[TemplateReceivers]; hasTemplate: bool) =
+  ## Caller holds the transaction. Finite already checked. Does not write any other
+  ## source column.
+  if not hasTemplate:
+    db.exec ClearTemplateSql
+  else:
+    db.exec TemplateTempSql
+    let ins = db.prepare(InsertTemplateSql)
+    for total in totals:
+      ins.bindFloat(1, total.line)
+      ins.bindFloat(2, total.point)
+      ins.bindInt(3, total.receivers)
+      ins.once()
+    db.exec ApplyTemplateSql
+    db.exec "DROP TABLE job_tpl_in"
+
 proc replaceReceivers*(db: Database; rows: openArray[JobReceiverRow]) =
   ## Replaces the receiver stations. A station is the line and point: one that
   ## remains is kept and only `template_sources` is written; one that is gone is
@@ -248,16 +281,7 @@ proc replaceReceivers*(db: Database; rows: openArray[JobReceiverRow]) =
     needFinite("replaceReceivers: line", row.line)
     needFinite("replaceReceivers: point", row.point)
   db.alone "replaceReceivers":
-    db.exec ReceiverTempSql
-    let ins = db.prepare(InsertReceiverSql)
-    for row in rows:
-      ins.bindFloat(1, row.line)
-      ins.bindFloat(2, row.point)
-      ins.bindOptInt(3, row.templateSources)
-      ins.once()
-    db.exec UpsertReceiverSql
-    db.exec DeleteGoneReceiverSql
-    db.exec "DROP TABLE job_rcv_in"
+    db.writeReceivers(rows)
 
 proc setTemplateReceivers*(db: Database; totals: openArray[TemplateReceivers];
     hasTemplate: bool) =
@@ -271,18 +295,24 @@ proc setTemplateReceivers*(db: Database; totals: openArray[TemplateReceivers];
       needFinite("setTemplateReceivers: line", total.line)
       needFinite("setTemplateReceivers: point", total.point)
   db.alone "setTemplateReceivers":
-    if not hasTemplate:
-      db.exec ClearTemplateSql
-    else:
-      db.exec TemplateTempSql
-      let ins = db.prepare(InsertTemplateSql)
-      for total in totals:
-        ins.bindFloat(1, total.line)
-        ins.bindFloat(2, total.point)
-        ins.bindInt(3, total.receivers)
-        ins.once()
-      db.exec ApplyTemplateSql
-      db.exec "DROP TABLE job_tpl_in"
+    db.writeTemplate(totals, hasTemplate)
+
+proc replaceSurvey*(db: Database; rows: openArray[JobReceiverRow];
+    totals: openArray[TemplateReceivers]; hasTemplate: bool) =
+  ## Replaces the receiver stations and sets `template_receivers` in one transaction.
+  ## The receiver replace is `replaceReceivers`; the totals are `setTemplateReceivers`.
+  ## A non-finite line or point in either list is refused and nothing is written.
+  ## Does not write `loaded_*`, a fault, error, component or `content_id` column.
+  for row in rows:
+    needFinite("replaceSurvey: line", row.line)
+    needFinite("replaceSurvey: point", row.point)
+  if hasTemplate:
+    for total in totals:
+      needFinite("replaceSurvey: template line", total.line)
+      needFinite("replaceSurvey: template point", total.point)
+  db.alone "replaceSurvey":
+    db.writeReceivers(rows)
+    db.writeTemplate(totals, hasTemplate)
 
 proc clearSurveyRows*(db: Database) =
   ## Deletes every receiver row and sets `template_receivers` NULL on every source

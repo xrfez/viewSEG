@@ -127,7 +127,7 @@ import agentlevels, analysis, analysisreader, breaknorm, closer, compare, compar
     outputbinary, outputnames, outputtext, reader,
   recordingkind, recordqc, referencejobs, references, selection, session, settings,
       shotfollowtarget, shotlayout, shotlog, shotsort,
-  ofile, shotlogjobs, shotlogstore, shotlogsps, shotselect, shotselectjobs, shotspsjobs,
+  ofile, jobsurvey, shotlogjobs, shotlogstore, shotlogsps, shotselect, shotselectjobs, shotspsjobs,
   shots, spectra,
   spectrumreader, spread, stationindex, stationmoves, stationzoom, survey, surveycrs, surveyjobs,
       threads,
@@ -1847,6 +1847,9 @@ type
       ## stores and drops of a shot log's job rows still listed (`submitShotStore`,
       ## `submitShotStoreDelete`); cancelled in `leaveProject` before the project
       ## is forgotten
+    surveyDbJobs: seq[JobId]
+      ## fills and clears of the survey's job rows still listed (`submitSurveyFill`,
+      ## `submitSurveyClear`); cancelled in `leaveProject` before the project is forgotten
     heldMail: seq[Msg]
       ## messages taken in while records were handed over (`handOverRecords`), not of the
       ## store thread: taken in by the next `drainInbox`, before what came since
@@ -10484,6 +10487,13 @@ proc cancelShotStores(state: var AppState) =
   for id in state.shotStoreJobs: discard state.jobs.cancel(id)
   state.shotStoreJobs.setLen(0)
 
+proc cancelSurveyDb(state: var AppState) =
+  ## Stops every survey fill or clear still listed, before the project is forgotten
+  ## or another fill or clear is submitted. One already past its cancel check still
+  ## asks the store captured at submit.
+  for id in state.surveyDbJobs: discard state.jobs.cancel(id)
+  state.surveyDbJobs.setLen(0)
+
 proc submitShotStore(state: var AppState; loaded: LoadedShotLog) =
   ## One background replace of `loaded` into the project records database, from
   ## the view in memory. Nothing is submitted when that database is not the one
@@ -10499,10 +10509,12 @@ proc submitShotStore(state: var AppState; loaded: LoadedShotLog) =
   if access.isNone or access.store != state.recordsStore: return
   let width = if loaded.log == nil: 0 else: loaded.log.width
   let headers = columnNames(loaded.log, loaded.map, width)
+  let geo = if state.project.geometry.isNil: nil else: addr state.project.geometry[]
   state.dropEndedStores()
   let id = state.jobs.submit(storeShotLogSpec(loaded.name, state.recordsPath),
     storeShotLogWork(loaded.stored, loaded.view, loaded.map, headers, access,
-      state.inbox.poster))
+      state.inbox.poster, geo))
+  if geo != nil: state.holdGeometry(id, state.project.geometry)
   state.shotStoreJobs.add id
 
 proc submitShotStoreDelete(state: var AppState; key: string) =
@@ -10522,6 +10534,46 @@ proc submitShotStoreDelete(state: var AppState; key: string) =
   let id = state.jobs.submit(deleteShotLogSpec(key, state.recordsPath),
     deleteShotLogWork(key, access, state.inbox.poster))
   state.shotStoreJobs.add id
+
+proc submitSurveyFill(state: var AppState; oGeo: ref SurveyGeometry = nil) =
+  ## One background replace of the survey in memory into the job tables. Nothing
+  ## is submitted when that database is not the one open, when the project is not
+  ## a writable one with an id, or when no geometry is loaded. `oGeo` is the made
+  ## O file's geometry when that is loaded apart from the joined one. A fill or
+  ## clear still listed is cancelled first, so a later one is the one that writes.
+  if state.project.geometry.isNil: return
+  if not state.inProject or state.readOnlyProject: return
+  if not isProjectId(state.project.doc.id): return
+  let wanted = recordsWanted(state)
+  if wanted.len == 0 or wanted == state.userRecordsPath: return
+  if not state.recordsOn or state.recordsStore == NoStore: return
+  if state.recordsPath != wanted: return
+  let access = state.recordsAccess
+  if access.isNone or access.store != state.recordsStore: return
+  let oPtr = if oGeo.isNil: nil else: addr oGeo[]
+  state.cancelSurveyDb()
+  let id = state.jobs.submit(fillSurveySpec(state.recordsPath),
+    fillSurveyWork(access, addr state.project.geometry[], oPtr, state.inbox.poster))
+  state.holdGeometry(id, state.project.geometry)
+  if not oGeo.isNil: state.holdGeometry(id, oGeo)
+  state.surveyDbJobs.add id
+
+proc submitSurveyClear(state: var AppState) =
+  ## One background clear of the survey's job rows. Nothing is submitted when the
+  ## project database is not the one open, or when the project is not a writable
+  ## one with an id. A fill still listed is cancelled first, so it cannot refill.
+  if not state.inProject or state.readOnlyProject: return
+  if not isProjectId(state.project.doc.id): return
+  let wanted = recordsWanted(state)
+  if wanted.len == 0 or wanted == state.userRecordsPath: return
+  if not state.recordsOn or state.recordsStore == NoStore: return
+  if state.recordsPath != wanted: return
+  let access = state.recordsAccess
+  if access.isNone or access.store != state.recordsStore: return
+  state.cancelSurveyDb()
+  let id = state.jobs.submit(surveyClearSpec(state.recordsPath),
+    surveyClearWork(access, state.inbox.poster))
+  state.surveyDbJobs.add id
 
 proc tookShotSave(state: var AppState; w: ShotLogWork) =
   let i = state.findShot(w.id)
@@ -10738,6 +10790,7 @@ proc leaveProject(state: var AppState; restoreUser: bool; switchRecords = true) 
   template p: untyped = state.project
   if p.dir.len == 0: return
   state.cancelShotStores()
+  state.cancelSurveyDb()
   state.saveProject()
   if state.layoutSaved != state.layoutRev: state.saveArrangement()
   if p.surveyJob != NoJob and p.survey == srKeeping and p.doc.hasImport:
@@ -11690,6 +11743,7 @@ proc takeRestored(state: var AppState; m: sink Msg) =
       p.queue.add s.id
   state.keepWaitingO()
   state.ensureO()
+  state.submitSurveyFill()
 
 proc takeProject(state: var AppState; m: sink Msg) =
   case m.news.kind
@@ -14625,6 +14679,7 @@ proc clearSurvey(state: var AppState; cmd: Command) =
         discard state.jobs.submit(JobSpec(title: "Remove the survey from the project",
           lane: jlBackground, exclusive: @[p.dir.partOf(SurveyFolder)]),
           clearSurveyWork(p.dir))
+        state.submitSurveyClear()
       inc p.revision
     # The files joined: read again, with their own coordinates. Not the one an
     # import under way will undo when its job ends.
@@ -18133,7 +18188,10 @@ proc drainInbox*(state: var AppState): bool =
         state.autoAwaits = ""
         let sources = move state.autoFor
         state.autoFor = @[]
-        if state.survey.findFile(madePath) >= 0: state.keepMadeO(madePath, sources)
+        if state.survey.findFile(madePath) >= 0:
+          state.keepMadeO(madePath, sources)
+          let made = state.survey.findFile(madePath)
+          if made >= 0: state.submitSurveyFill(state.survey.layers[made].relations)
     of mkChecked: state.takeChecked(move m)
     of mkJoining: state.takeJoinPlan(move m)
     of mkJoined: state.takeJoined(m)

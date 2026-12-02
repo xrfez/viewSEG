@@ -91,6 +91,10 @@ shot log of a writable project with an id, and opening such a project, writes
 `job_source` and `job_source_text` through one store-thread request; a second open
 replaces those rows and does not add them again. Removing one stored shot log, and
 Clear shot log, deletes the rows of each stored name it removes, the same way. A
+survey restored or imported into such a project writes `job_receiver` and sets
+`template_receivers` from the geometry in memory, in one request. Clear survey deletes
+those receiver rows and sets the totals NULL; the shot-log rows stay. A shot log stored
+while a survey is loaded sets `template_receivers` again after its replace. A
 read-only project, one with no id, no project, and a close before that request is
 sent write nothing there. One written by an older version of the program is
 renamed beside it as `records-old-schema-<version>.vsdb` (a free name such as

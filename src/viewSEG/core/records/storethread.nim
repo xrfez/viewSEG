@@ -599,6 +599,7 @@ proc applyJob(db: Database; job: sink JobPayload) =
   of joDeleteLog: db.deleteShotLog(job.logKey)
   of joReplaceReceivers: db.replaceReceivers(job.receivers)
   of joTemplateReceivers: db.setTemplateReceivers(job.totals, job.hasTemplate)
+  of joReplaceSurvey: db.replaceSurvey(job.receivers, job.totals, job.hasTemplate)
   of joClearSurvey: db.clearSurveyRows()
 
 proc jobTurn(w: var Worker; q: var Queued) =

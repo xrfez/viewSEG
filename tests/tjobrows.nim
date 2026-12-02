@@ -222,6 +222,44 @@ proc main*() =
       doAssert d.scalar("SELECT template_receivers FROM job_source WHERE log_key = 'log-b' " &
         "AND row_n = 1") == 0, "a loaded empty template was not 0"
 
+    block replaceSurvey:
+      let station = d.scalar("SELECT id FROM job_receiver WHERE line = 1.0 AND point = 2.0")
+      d.exec "UPDATE job_receiver SET loaded_sources = 9 WHERE id = " & $station
+      d.exec "UPDATE job_source SET loaded_receivers = 4, template_receivers = 1 " &
+        "WHERE log_key = 'log-b' AND row_n = 1"
+      d.replaceSurvey([
+        JobReceiverRow(line: 1.0, point: 2.0, templateSources: some(6'i64)),
+        JobReceiverRow(line: 3.0, point: 4.0, templateSources: none(int64))],
+        [TemplateReceivers(line: 10.5, point: 20.5, receivers: 96)], true)
+      doAssert d.scalar("SELECT count(*) FROM job_receiver") == 2,
+        "a survey replace did not store both stations"
+      doAssert d.scalar("SELECT template_sources FROM job_receiver WHERE line = 1.0") == 6
+      doAssert d.scalar("SELECT loaded_sources FROM job_receiver WHERE id = " & $station) == 9,
+        "a survey replace wrote loaded_sources"
+      doAssert d.isNull("SELECT template_sources FROM job_receiver WHERE line = 3.0"),
+        "no O record was stored as a count"
+      doAssert d.scalar("SELECT template_receivers FROM job_source WHERE log_key = 'log-b' " &
+        "AND row_n = 1") == 96, "a survey replace did not set the template total"
+      doAssert d.scalar("SELECT loaded_receivers FROM job_source WHERE log_key = 'log-b' " &
+        "AND row_n = 1") == 4, "a survey replace wrote loaded_receivers"
+      let receivers = d.scalar("SELECT count(*) FROM job_receiver")
+      doAssertRaises StoreError:
+        d.replaceSurvey([JobReceiverRow(line: NaN, point: 1.0)],
+          [TemplateReceivers(line: 10.5, point: 20.5, receivers: 1)], true)
+      doAssertRaises StoreError:
+        d.replaceSurvey([JobReceiverRow(line: 1.0, point: 2.0,
+          templateSources: some(1'i64))],
+          [TemplateReceivers(line: Inf, point: 1.0, receivers: 1)], true)
+      doAssert d.scalar("SELECT count(*) FROM job_receiver") == receivers,
+        "a refused survey replace wrote a receiver"
+      doAssert d.scalar("SELECT template_receivers FROM job_source WHERE log_key = 'log-b' " &
+        "AND row_n = 1") == 96, "a refused survey replace wrote a template total"
+      d.replaceSurvey([JobReceiverRow(line: 8.0, point: 9.0, templateSources: some(0'i64))],
+        [], false)
+      doAssert d.scalar("SELECT count(*) FROM job_receiver") == 1
+      doAssert d.isNull("SELECT template_receivers FROM job_source WHERE log_key = 'log-b' " &
+        "AND row_n = 1"), "no X record left a template total"
+
     block clearSurvey:
       d.setTemplateReceivers([TemplateReceivers(line: 10.5, point: 20.5, receivers: 9)], true)
       let sources = d.scalar("SELECT count(*) FROM job_source")

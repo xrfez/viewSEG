@@ -1,0 +1,193 @@
+## A survey imported into a writable project fills the receiver job rows and
+## the template totals; Clear survey empties them.
+##
+## `samples/land` (96 receivers, 12 X records, 6 sources) is imported into a
+## temporary project. With no shot log, `job_receiver` has 96 rows and
+## `job_source` has none. A shot whose station is in the X file gets
+## `template_receivers` 96, one that is not gets 0, whether the log is stored
+## before the survey or after it. Closing and opening the project does not
+## double the rows. Clear survey deletes the receiver rows and sets the totals
+## NULL; the shot-log rows and their valid flags stay. A close while the fill
+## is still queued writes nothing.
+##
+## Seen to fail: with the fill left out of `takeRestored`, `fill` rejected
+## "the survey did not store 96 receivers".
+
+import std/[os, strutils]
+import viewSEG/core/state
+import viewSEG/core/store/db
+import utils/[records, waiting]
+
+const
+  Land = "samples/land/land"
+  Shots = "samples/land/shots.sgy"
+  Csv = "sequence,file number,source line,shot point,index,status,note\n" &
+    "1,201,2001,101,1,1,in\n" &
+    "2,202,9,9,1,0,out\n"
+
+proc sps(paths: varargs[string]): seq[JoinFile] =
+  for p in paths: result.add JoinFile(path: p, kind: jkSps)
+
+proc start(config: string): AppState =
+  result = initAppState()
+  result.rememberFilesIn(config)
+
+proc openNew(st: var AppState; job: string) =
+  st.apply Command(kind: ckNewProject, projectPath: job)
+  doAssert st.settle(st.inProject and st.recordsReady and st.jobs.active.len == 0),
+    "the project did not open"
+
+proc cell(path, sql: string): int64 =
+  var n: int64 = 0
+  var seen = false
+  readDb(path, proc (db: Database) =
+    let q = db.prepare(sql)
+    doAssert q.step(), sql
+    doAssert not q.columnIsNull(0), sql
+    n = q.columnInt(0)
+    seen = true)
+  doAssert seen, sql
+  n
+
+proc cellNull(path, sql: string): bool =
+  var missing = false
+  readDb(path, proc (db: Database) =
+    let q = db.prepare(sql)
+    doAssert q.step(), sql
+    missing = q.columnIsNull(0))
+  missing
+
+proc show(st: var AppState) =
+  st.apply Command(kind: ckShowFile, panel: MainPanel, path: Shots)
+  doAssert st.settle(st.sessions.len >= 1 and st.panel(MainPanel).laidOut),
+    "the seismic file was not shown"
+
+proc joinLand(st: var AppState) =
+  let before = st.joinReport.serial
+  st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id,
+    joinFiles: sps(Land & ".s", Land & ".r", Land & ".x"))
+  doAssert st.settle(st.joinReport.serial > before and not st.importing),
+    "the join did not end"
+  doAssert st.joinReport.outcome == joJoined, st.joinReport.words.join(" ")
+
+proc surveyStored(st: var AppState) =
+  ## The made O file is kept, and every fill it caused has ended.
+  doAssert st.settle(st.project.survey == srLoaded and st.project.doc.survey.len == 4 and
+    not st.oFileRunning and st.jobs.active.len == 0),
+    "the survey was not stored: " & $st.project.survey & " " & $st.project.doc.survey.len
+
+proc storeQueued(st: AppState; path: string): bool =
+  for id in st.jobs.queued(jlBackground):
+    let info = st.jobs.info(id)
+    if info.isSome and path in info.get.spec.exclusive: return true
+
+proc main*() =
+  doAssert fileExists(Land & ".s") and fileExists(Land & ".r") and fileExists(Land & ".x") and
+    fileExists(Shots), "samples/land is not there"
+  let root = getTempDir() / ("viewseg-jobsurvey-" & $getCurrentProcessId())
+  removeDir(root)
+  createDir(root)
+  let csv = root / "two.csv"
+  writeFile(csv, Csv)
+
+  block fill:
+    let config = root / "config-fill"
+    let job = root / "JobFill"
+    var st = start(config)
+    st.openNew(job)
+    let db = st.recordsFile
+    doAssert cell(db, "SELECT count(*) FROM job_receiver") == 0
+    doAssert cell(db, "SELECT count(*) FROM job_source") == 0
+    st.show()
+    st.joinLand()
+    st.surveyStored()
+    doAssert cell(db, "SELECT count(*) FROM job_receiver") == 96,
+      "the survey did not store 96 receivers"
+    doAssert cell(db, "SELECT count(*) FROM job_source") == 0,
+      "the survey created a source row"
+    doAssert cell(db, "SELECT count(*) FROM job_receiver WHERE template_sources = 6") == 96,
+      "a receiver was not called by 6 sources"
+    st.apply Command(kind: ckImportShotLog, logPath: csv)
+    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
+      "the log stored after the survey was not kept"
+    doAssert cell(db, "SELECT count(*) FROM job_source") == 2
+    doAssert cell(db, "SELECT template_receivers FROM job_source WHERE source_line = 2001 " &
+      "AND shot_point = 101") == 96, "a station in the X file did not get 96"
+    doAssert cell(db, "SELECT template_receivers FROM job_source WHERE source_line = 9 " &
+      "AND shot_point = 9") == 0, "a station absent from the X file was not 0"
+    doAssert cell(db, "SELECT valid FROM job_source WHERE source_line = 2001") == 1
+    doAssert cell(db, "SELECT valid FROM job_source WHERE source_line = 9") == 0
+    st.flushFiles()
+    discard st.shutdown()
+
+    var again = start(config)
+    again.apply Command(kind: ckOpenProject, projectPath: job)
+    doAssert again.settle(again.inProject and again.project.survey == srLoaded and
+      again.shotLogCount == 1 and not again.oFileRunning and again.jobs.active.len == 0),
+      "the project did not come back with its survey"
+    doAssert cell(db, "SELECT count(*) FROM job_receiver") == 96,
+      "reopening doubled the receiver rows"
+    doAssert cell(db, "SELECT count(*) FROM job_source") == 2,
+      "reopening doubled the source rows"
+    doAssert cell(db, "SELECT template_receivers FROM job_source WHERE source_line = 2001 " &
+      "AND shot_point = 101") == 96
+    again.apply Command(kind: ckClearSurvey)
+    doAssert again.settle(not again.surveyInEffect and again.jobs.active.len == 0),
+      "Clear survey did not finish"
+    doAssert cell(db, "SELECT count(*) FROM job_receiver") == 0,
+      "Clear survey left a receiver row"
+    doAssert cellNull(db, "SELECT template_receivers FROM job_source WHERE source_line = 2001"),
+      "Clear survey left a template total"
+    doAssert cellNull(db, "SELECT template_receivers FROM job_source WHERE source_line = 9")
+    doAssert cell(db, "SELECT count(*) FROM job_source") == 2,
+      "Clear survey deleted a shot-log row"
+    doAssert cell(db, "SELECT valid FROM job_source WHERE source_line = 2001") == 1
+    doAssert cell(db, "SELECT valid FROM job_source WHERE source_line = 9") == 0
+    discard again.shutdown()
+
+  block log_before_survey:
+    let config = root / "config-before"
+    let job = root / "JobBefore"
+    var st = start(config)
+    st.openNew(job)
+    let db = st.recordsFile
+    st.apply Command(kind: ckImportShotLog, logPath: csv)
+    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
+    doAssert cell(db, "SELECT count(*) FROM job_source") == 2
+    doAssert cellNull(db, "SELECT template_receivers FROM job_source WHERE source_line = 2001"),
+      "a log stored before the survey got a template total"
+    st.show()
+    st.joinLand()
+    st.surveyStored()
+    doAssert cell(db, "SELECT count(*) FROM job_receiver") == 96
+    doAssert cell(db, "SELECT template_receivers FROM job_source WHERE source_line = 2001 " &
+      "AND shot_point = 101") == 96, "the survey fill did not set the total of a log stored first"
+    doAssert cell(db, "SELECT template_receivers FROM job_source WHERE source_line = 9 " &
+      "AND shot_point = 9") == 0
+    discard st.shutdown()
+
+  block close_while_queued:
+    let config = root / "config-queue"
+    let job = root / "JobQueue"
+    var st = start(config)
+    st.openNew(job)
+    let db = st.recordsFile
+    doAssert st.jobs.hold(db), "the records file could not be held"
+    st.show()
+    st.joinLand()
+    doAssert st.settle(st.storeQueued(db)), "the fill was not held queued"
+    st.apply Command(kind: ckCloseProject)
+    doAssert st.settle(not st.inProject), "the project did not close"
+    discard st.jobs.release(db)
+    doAssert st.settle(not st.inProject and st.recordsReady and st.jobs.active.len == 0),
+      "a job was still running after the close"
+    doAssert cell(db, "SELECT count(*) FROM job_receiver") == 0,
+      "a queued fill wrote the project database"
+    doAssert cell(recordsFileIn(config), "SELECT count(*) FROM job_receiver") == 0,
+      "a queued fill wrote the user database"
+    discard st.shutdown()
+
+  removeDir(root)
+  echo "tjobsurvey: ok"
+
+when isMainModule: main()

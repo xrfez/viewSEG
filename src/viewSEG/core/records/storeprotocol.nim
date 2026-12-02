@@ -111,6 +111,7 @@ type
     joDeleteLog         ## `deleteShotLog` of `logKey`
     joReplaceReceivers  ## `replaceReceivers` of `receivers`
     joTemplateReceivers ## `setTemplateReceivers` of `totals` when `hasTemplate`
+    joReplaceSurvey     ## `replaceSurvey` of `receivers` and `totals`, one transaction
     joClearSurvey       ## `clearSurveyRows`
 
   JobPayload* = object
@@ -119,9 +120,10 @@ type
     op*: JobOp
     logKey*: string ## `joReplaceLog`, `joDeleteLog`
     sources*: seq[JobSourceRow] ## `joReplaceLog`
-    receivers*: seq[JobReceiverRow] ## `joReplaceReceivers`
-    totals*: seq[TemplateReceivers] ## `joTemplateReceivers`
-    hasTemplate*: bool ## `joTemplateReceivers`: false clears every source's total
+    receivers*: seq[JobReceiverRow] ## `joReplaceReceivers`, `joReplaceSurvey`
+    totals*: seq[TemplateReceivers] ## `joTemplateReceivers`, `joReplaceSurvey`
+    hasTemplate*: bool
+      ## `joTemplateReceivers`, `joReplaceSurvey`: false clears every source's total
 
   RequestKind* = enum
     rqOpen      ## open a database (interactive)
@@ -310,6 +312,13 @@ func templateReceiversPayload*(totals: sink seq[TemplateReceivers];
   ## NULL and `totals` is ignored.
   JobPayload(op: joTemplateReceivers, totals: totals, hasTemplate: hasTemplate)
 
+func replaceSurveyPayload*(receivers: sink seq[JobReceiverRow];
+    totals: sink seq[TemplateReceivers]; hasTemplate: bool): JobPayload =
+  ## `replaceSurvey`: receiver stations and template totals, one transaction.
+  ## With `hasTemplate` false, every source total becomes NULL and `totals` is ignored.
+  JobPayload(op: joReplaceSurvey, receivers: receivers, totals: totals,
+    hasTemplate: hasTemplate)
+
 func clearSurveyPayload*(): JobPayload =
   ## `clearSurveyRows`: every receiver row goes, and every source total becomes NULL.
   JobPayload(op: joClearSurvey)
@@ -364,6 +373,14 @@ func whyJob(job: JobPayload): string =
       if notFinite(row.line) or notFinite(row.point):
         return "a receiver station is not finite"
   of joTemplateReceivers:
+    if job.hasTemplate:
+      for total in job.totals:
+        if notFinite(total.line) or notFinite(total.point):
+          return "a template station is not finite"
+  of joReplaceSurvey:
+    for row in job.receivers:
+      if notFinite(row.line) or notFinite(row.point):
+        return "a receiver station is not finite"
     if job.hasTemplate:
       for total in job.totals:
         if notFinite(total.line) or notFinite(total.point):
