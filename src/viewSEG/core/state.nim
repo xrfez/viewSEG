@@ -16674,6 +16674,127 @@ proc applyCmdHeader(state: var AppState; cmd: Command) =
       state.change(cmd.origin, s): s.plot.header = header
     state.refetch(k, keepTiles = true)
 
+proc applyCmdSettings(state: var AppState; cmd: Command) =
+  let (s, dropped) = cleaned(cmd.settings)
+  if dropped > 0:
+    state.log.add(sevWarning, "settings", $dropped & " of the settings given could not " &
+      "be used (a calibration that is not a positive number, an entry given twice, a " &
+      "sort preset without a name or keys) and were left out.")
+  let follow = s.files.followLatest and not state.settings.files.followLatest
+  let raw = s.carriesRaw != state.settings.carriesRaw or
+    s.amplitudeIn != state.settings.amplitudeIn
+  # The settings a window sends are those in effect with its change: only
+  # that change is the user's (what an agent changed meanwhile is not).
+  let scaled = not sameScale(s.forceScale, state.settings.forceScale)
+  state.change(cmd.origin, x): x = carried(x, state.settings, s)
+  if scaled:
+    # a signature file's force scale changed: its Vibrator windows are worked out again
+    for w in 0 ..< state.plots.len:
+      if state.plots[w].view == avVibrator and state.vibSignature(w) != sgNone:
+        discard state.askPlot(w)
+  if follow: state.followNewest() # the newest file whole now, at once
+  state.prepareNext() # (turned on or off)
+  if raw: # the tiles carry their raw samples, or no longer: made again from the samples held
+    for k in 0 ..< state.panels.len: state.resample(k)
+  state.followMap()
+
+proc applyCmdResetSettings(state: var AppState; cmd: Command) =
+  let file = state.settingsFile
+  if file.len > 0:
+    # Not a name asked for before: the disk thread may not have written
+    # that backup yet, and a second reset must not write over the first's.
+    # The disk thread picks a name no file has (`fresh`): this thread never
+    # looks at the disk, and a second reset never writes over the first's.
+    state.diskIo.replace(backupName(file, now()), settingsDocument(state.kept),
+      "a copy of the settings", done = "The settings before the reset are kept in ",
+      fresh = true)
+    state.log.add(sevInfo, "settings", "Settings reset to their defaults; a copy of the " &
+      "settings before is kept beside them.")
+  else:
+    state.log.add(sevInfo, "settings", "Settings reset to their defaults.")
+  state.change(cmd.origin, s):
+    let was = s
+    s = state.defaults
+    s.recentFiles = was.recentFiles # memory, not preferences
+    s.recentFolders = was.recentFolders
+    s.pickerPlaces = was.pickerPlaces
+    s.shotLayouts = was.shotLayouts
+    s.window = was.window
+
+proc applyCmdSort(state: var AppState; cmd: Command) =
+  let k = state.findPanel(cmd.panel)
+  if k < 0: state.ignore(cmd, $cmd.panel & " does not exist")
+  elif state.panels[k].layers.len == 0: state.ignore(cmd, $cmd.panel & " shows nothing")
+  elif cmd.order.len > MaxSortKeys:
+    state.ignore(cmd, "a sort has at most " & $MaxSortKeys & " keys")
+  elif cmd.order.anyIt(it.field == hfVendor and not usableLineName(it.name)):
+    state.ignore(cmd, "a vendor field's name is 1 to 200 characters, with no control character")
+  elif uniqueKeys(cmd.order) != state.panels[k].layers[0].order:
+    let order = uniqueKeys(cmd.order) # each field once, as the sort dialog gives
+    state.panels[k].layers[0].order = order
+    state.change(cmd.origin, s):
+      s.plot.order = order
+      if order.len > 0 and presetOf(order, s.sortPresets) < 0:
+        s.customOrder = order # the user's own keys, offered again
+    state.reorder(k)
+
+proc applyCmdProcessing(state: var AppState; cmd: Command) =
+  let k = state.findPanel(cmd.panel)
+  if k < 0: state.ignore(cmd, $cmd.panel & " does not exist")
+  elif state.panels[k].layers.len == 0: state.ignore(cmd, $cmd.panel & " shows nothing")
+  else:
+    template p: untyped = state.panels[k]
+    let pr = cmd.processing.bounded # whoever sent it
+    let was = p.layers[0].processing
+    if pr != was:
+      p.layers[0].processing = pr
+      inc p.revision
+      if state.inProject: # the project's filters: kept in it, not in the settings
+        state.change(coAgent, s): s.plot.processing = remembered(pr)
+        if keeps(cmd.origin) and not state.project.readOnly:
+          state.project.doc.processing = remembered(pr)
+          state.project.doc.hasProcessing = true
+          state.projectChanged()
+      else:
+        state.change(cmd.origin, s): s.plot.processing = remembered(pr)
+      if cmd.origin == coAgent: # the popover's warning for a width the record cannot resolve
+        for n in pr.notches:
+          if n.on and n notin was.notches:
+            let words = narrowNotchWarning(n.widthHz, p.layout.samples, p.layout.dtMs)
+            if words.len > 0: state.log.add(sevWarning, "filters", words)
+      # Only another set of filters (or of the traces they take) reads
+      # again, from the samples at hand: the plot from before stays until
+      # the first new tile, which sets the level again (a filter changes
+      # the amplitudes).
+      let lay = p.layout
+      if pr.filterPipeline(lay).stepsText != was.filterPipeline(lay).stepsText or
+          (pr.aux != was.aux and pr.filtering):
+        let first = p.requestGen != p.filterGen or p.filterRun == 0
+        if first: p.filterRun = p.requestGen + 1 # the first of a run of filter changes
+        # The first change keeps the read-ahead (one change, a click): the
+        # next ones of a run (a slider dragged) ask for the view alone.
+        state.resample(k, relevel = true, readAhead = first)
+        p.filterGen = p.requestGen
+
+proc applyCmdStopReading(state: var AppState; cmd: Command) =
+  let k = state.findPanel(cmd.panel)
+  if k < 0: state.ignore(cmd, $cmd.panel & " does not exist")
+  elif not state.readers[k].isNil:
+    # Its late tiles answer an old request and are dropped; nothing is read
+    # until Retry, another gather or another file.
+    let name = state.windowTitle(cmd.panel)
+    state.readers[k].abandon()
+    inc state.panels[k].requestGen
+    state.panels[k].pending = ReadRequest()
+    inc state.panels[k].revision
+    let i = state.shownFile(k)
+    let file = if i >= 0: state.sessions[i].name else: "the file"
+    state.unread.keepItIf(it.panel != cmd.panel)
+    state.unread.add (cmd.panel, ucStopped, "Not reading " & file & ": the plot stopped " &
+      "waiting for its drive, and shows what it had read.")
+    state.log.add(sevInfo, "files", "The " & name & " window stopped waiting for the drive " &
+      "of " & file & ": it shows what it had read. Retry reads again.")
+
 proc applyCommand(state: var AppState; cmd: Command) =
   if cmd.kind in AuxRefused:
     let a = state.findPanel(cmd.panel)
@@ -16713,29 +16834,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckFilter: state.applyCmdFilter(cmd)
   of ckView: state.applyCmdView(cmd)
   of ckBack: state.applyCmdBack(cmd)
-  of ckSettings:
-    let (s, dropped) = cleaned(cmd.settings)
-    if dropped > 0:
-      state.log.add(sevWarning, "settings", $dropped & " of the settings given could not " &
-        "be used (a calibration that is not a positive number, an entry given twice, a " &
-        "sort preset without a name or keys) and were left out.")
-    let follow = s.files.followLatest and not state.settings.files.followLatest
-    let raw = s.carriesRaw != state.settings.carriesRaw or
-      s.amplitudeIn != state.settings.amplitudeIn
-    # The settings a window sends are those in effect with its change: only
-    # that change is the user's (what an agent changed meanwhile is not).
-    let scaled = not sameScale(s.forceScale, state.settings.forceScale)
-    state.change(cmd.origin, x): x = carried(x, state.settings, s)
-    if scaled:
-      # a signature file's force scale changed: its Vibrator windows are worked out again
-      for w in 0 ..< state.plots.len:
-        if state.plots[w].view == avVibrator and state.vibSignature(w) != sgNone:
-          discard state.askPlot(w)
-    if follow: state.followNewest() # the newest file whole now, at once
-    state.prepareNext() # (turned on or off)
-    if raw: # the tiles carry their raw samples, or no longer: made again from the samples held
-      for k in 0 ..< state.panels.len: state.resample(k)
-    state.followMap()
+  of ckSettings: state.applyCmdSettings(cmd)
   of ckExportSettings:
     if not state.refusedExport(cmd):
       state.diskIo.replace(cmd.docPath, settingsDocument(state.kept),
@@ -16775,28 +16874,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
         name: cmd.docPath.splitFile.name, imgui: state.arrangement,
         windows: state.keptWindows)), "the exported layout",
         done = "Layout exported to " & cmd.docPath & ".")
-  of ckResetSettings:
-    let file = state.settingsFile
-    if file.len > 0:
-      # Not a name asked for before: the disk thread may not have written
-      # that backup yet, and a second reset must not write over the first's.
-      # The disk thread picks a name no file has (`fresh`): this thread never
-      # looks at the disk, and a second reset never writes over the first's.
-      state.diskIo.replace(backupName(file, now()), settingsDocument(state.kept),
-        "a copy of the settings", done = "The settings before the reset are kept in ",
-        fresh = true)
-      state.log.add(sevInfo, "settings", "Settings reset to their defaults; a copy of the " &
-        "settings before is kept beside them.")
-    else:
-      state.log.add(sevInfo, "settings", "Settings reset to their defaults.")
-    state.change(cmd.origin, s):
-      let was = s
-      s = state.defaults
-      s.recentFiles = was.recentFiles # memory, not preferences
-      s.recentFolders = was.recentFolders
-      s.pickerPlaces = was.pickerPlaces
-      s.shotLayouts = was.shotLayouts
-      s.window = was.window
+  of ckResetSettings: state.applyCmdResetSettings(cmd)
   of ckDisplay: state.applyCmdDisplay(cmd)
   of ckDisplayPreset: state.displayPreset(cmd)
   of ckNamePattern: state.namePattern(cmd)
@@ -16903,59 +16981,8 @@ proc applyCommand(state: var AppState; cmd: Command) =
         state.inbox.poster))
       inc p.revision
   of ckHeader: state.applyCmdHeader(cmd)
-  of ckSort:
-    let k = state.findPanel(cmd.panel)
-    if k < 0: state.ignore(cmd, $cmd.panel & " does not exist")
-    elif state.panels[k].layers.len == 0: state.ignore(cmd, $cmd.panel & " shows nothing")
-    elif cmd.order.len > MaxSortKeys:
-      state.ignore(cmd, "a sort has at most " & $MaxSortKeys & " keys")
-    elif cmd.order.anyIt(it.field == hfVendor and not usableLineName(it.name)):
-      state.ignore(cmd, "a vendor field's name is 1 to 200 characters, with no control character")
-    elif uniqueKeys(cmd.order) != state.panels[k].layers[0].order:
-      let order = uniqueKeys(cmd.order) # each field once, as the sort dialog gives
-      state.panels[k].layers[0].order = order
-      state.change(cmd.origin, s):
-        s.plot.order = order
-        if order.len > 0 and presetOf(order, s.sortPresets) < 0:
-          s.customOrder = order # the user's own keys, offered again
-      state.reorder(k)
-  of ckProcessing:
-    let k = state.findPanel(cmd.panel)
-    if k < 0: state.ignore(cmd, $cmd.panel & " does not exist")
-    elif state.panels[k].layers.len == 0: state.ignore(cmd, $cmd.panel & " shows nothing")
-    else:
-      template p: untyped = state.panels[k]
-      let pr = cmd.processing.bounded # whoever sent it
-      let was = p.layers[0].processing
-      if pr != was:
-        p.layers[0].processing = pr
-        inc p.revision
-        if state.inProject: # the project's filters: kept in it, not in the settings
-          state.change(coAgent, s): s.plot.processing = remembered(pr)
-          if keeps(cmd.origin) and not state.project.readOnly:
-            state.project.doc.processing = remembered(pr)
-            state.project.doc.hasProcessing = true
-            state.projectChanged()
-        else:
-          state.change(cmd.origin, s): s.plot.processing = remembered(pr)
-        if cmd.origin == coAgent: # the popover's warning for a width the record cannot resolve
-          for n in pr.notches:
-            if n.on and n notin was.notches:
-              let words = narrowNotchWarning(n.widthHz, p.layout.samples, p.layout.dtMs)
-              if words.len > 0: state.log.add(sevWarning, "filters", words)
-        # Only another set of filters (or of the traces they take) reads
-        # again, from the samples at hand: the plot from before stays until
-        # the first new tile, which sets the level again (a filter changes
-        # the amplitudes).
-        let lay = p.layout
-        if pr.filterPipeline(lay).stepsText != was.filterPipeline(lay).stepsText or
-            (pr.aux != was.aux and pr.filtering):
-          let first = p.requestGen != p.filterGen or p.filterRun == 0
-          if first: p.filterRun = p.requestGen + 1 # the first of a run of filter changes
-          # The first change keeps the read-ahead (one change, a click): the
-          # next ones of a run (a slider dragged) ask for the view alone.
-          state.resample(k, relevel = true, readAhead = first)
-          p.filterGen = p.requestGen
+  of ckSort: state.applyCmdSort(cmd)
+  of ckProcessing: state.applyCmdProcessing(cmd)
   of ckEdit, ckReverseAll, ckUndoEdit, ckRedoEdit, ckClearEdits, ckOwnFilter, ckTimeShift:
     # Reversing every trace is an edit of the file, so not a setting: kept with it.
     state.editTraces(cmd)
@@ -17123,24 +17150,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
       else:
         state.retry(k)
         state.retryDerived()
-  of ckStopReading:
-    let k = state.findPanel(cmd.panel)
-    if k < 0: state.ignore(cmd, $cmd.panel & " does not exist")
-    elif not state.readers[k].isNil:
-      # Its late tiles answer an old request and are dropped; nothing is read
-      # until Retry, another gather or another file.
-      let name = state.windowTitle(cmd.panel)
-      state.readers[k].abandon()
-      inc state.panels[k].requestGen
-      state.panels[k].pending = ReadRequest()
-      inc state.panels[k].revision
-      let i = state.shownFile(k)
-      let file = if i >= 0: state.sessions[i].name else: "the file"
-      state.unread.keepItIf(it.panel != cmd.panel)
-      state.unread.add (cmd.panel, ucStopped, "Not reading " & file & ": the plot stopped " &
-        "waiting for its drive, and shows what it had read.")
-      state.log.add(sevInfo, "files", "The " & name & " window stopped waiting for the drive " &
-        "of " & file & ": it shows what it had read. Retry reads again.")
+  of ckStopReading: state.applyCmdStopReading(cmd)
   of ckInspect:
     if cmd.table.fields.len > MaxTableColumns:
       state.ignore(cmd, $cmd.table.fields.len & " columns asked: a table shows " &
