@@ -9,15 +9,43 @@ type
   CompareState* = object
     ## The compare window: its two slots, how B is aligned, and the picture
     ## of both.
-    compareA*, compareB*: CompareSlot
+    compareA, compareB: CompareSlot
       ## the two traces held for comparison; session only, not saved
-    compareOptions*: CompareOptions
-    comparePicture*: ComparePicture
-    compareOpen*: bool
-    compareRevision*: int
-    compareGen*: uint64
-    comparePicGen*: uint64 ## the picture ask in force; an older answer is dropped
-    compareJobA*, compareJobB*, comparePicJob*: JobId = NoJob
+    compareOptions: CompareOptions
+    comparePicture: ComparePicture
+    compareOpen: bool
+    compareRevision: int
+    compareGen: uint64
+    comparePicGen: uint64 ## the picture ask in force; an older answer is dropped
+    compareJobA, compareJobB, comparePicJob: JobId = NoJob
+
+func compareA*(c: CompareState): lent CompareSlot {.inline.} =
+  ## Compare slot A. Its copy does not follow the plot or the file.
+  c.compareA
+
+func compareB*(c: CompareState): lent CompareSlot {.inline.} =
+  ## Compare slot B.
+  c.compareB
+
+func compareOptions*(c: CompareState): lent CompareOptions {.inline.} =
+  ## How the compare window aligns B and what it draws.
+  c.compareOptions
+
+func comparePicture*(c: CompareState): lent ComparePicture {.inline.} =
+  ## The curves and the table of the two slots, as last worked out.
+  c.comparePicture
+
+func compareOpen*(c: CompareState): bool {.inline.} =
+  ## Whether the compare window is open.
+  c.compareOpen
+
+func compareRevision*(c: CompareState): int {.inline.} =
+  ## Bumps when a new picture arrives. The one on screen stays until then.
+  c.compareRevision
+
+proc setCompareJob*(c: var CompareState; cmd: Command; job: JobId) =
+  ## Records the job copying the slot `cmd` names.
+  if cmd.compareSlot == cwB: c.compareJobB = job else: c.compareJobA = job
 
 proc refreshCompare*(c: var CompareState; jobs: var Jobs; inbox: var Inbox; log: var MessageLog)
 

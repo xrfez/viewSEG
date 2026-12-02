@@ -1306,7 +1306,7 @@ proc initAppState*(logCapacity: Positive = DefaultLogCapacity;
     files: FileList(job: NoJob), watchEvery: watchEvery, quietScan: NoJob, kindJob: NoJob,
     pairSearch: (NoJob, "", NoPanel, coWindow),
     preparing: (NoJob, ""), prepared: (NoJob, nil), memoryJob: NoJob,
-    compare: CompareState(compareJobA: NoJob, compareJobB: NoJob, comparePicJob: NoJob),
+    compare: CompareState(),
     vendor: VendorState(job: NoJob), correlateLimit: MaxPrepareBytes, recordsState: ssClosed)
   result.panels.add Panel(id: MainPanel)
   result.tiles.add newSeq[Tile]()
@@ -15876,7 +15876,7 @@ proc setCompareTrace(state: var AppState; cmd: Command) =
   let job = state.jobs.submit(JobSpec(title: "Copy a trace for compare", lane: jlInteractive,
     reads: @[s.path]), compareTraceWork(s.filePtr, s.path, s.size, local, filt, reversed,
     shiftMs, gen, state.inbox.poster))
-  if cmd.compareSlot == cwB: state.compare.compareJobB = job else: state.compare.compareJobA = job
+  state.compare.setCompareJob(cmd, job)
 
 proc setCompareRef(state: var AppState; cmd: Command) =
   if cmd.compareSlot == cwBoth:
@@ -15914,7 +15914,7 @@ proc setCompareRef(state: var AppState; cmd: Command) =
   let job = state.jobs.submit(JobSpec(title: "Copy a reference for compare",
     lane: jlInteractive), compareRefWork(state.refsHome / e.file, gen, timeStart(e),
     state.inbox.poster))
-  if cmd.compareSlot == cwB: state.compare.compareJobB = job else: state.compare.compareJobA = job
+  state.compare.setCompareJob(cmd, job)
 
 proc setCompare(state: var AppState; cmd: Command) =
   if cmd.compareRef.len > 0: state.setCompareRef(cmd)
