@@ -12,10 +12,9 @@
 ##   file old.nim -> new.nim
 ##   sub bag.left -> c.left
 ##   forwarder stay
-##   extract glue -> owner in new.nim
 ##   drift-ok Unit kept for its fields
 ##
-## A `sub` matches style-insensitively. Applied or undone, it is written with
+## A `sub` matches style-insensitively. Applied, it is written with
 ## the spelling in the map, not a normalised form.
 ##
 ## `check` compares `--base` with `--head` (empty: the work tree). It prints
@@ -24,21 +23,13 @@
 ## of moved, stayed-changed, added and removed-unmatched. An added item does
 ## not fail the check: a move may add imports, exports, forwarders and a module
 ## header, and the reviewer reads them. A run that has anything to read is
-## never empty. Exit 1 when a removed item, an extract or an overload drift
-## fails.
-##
-## Check (b), an `extract`: each owner's body, substitutions undone and
-## indentation normalised, is one contiguous run of the base glue. The lines
-## the head glue no longer has are exactly those bodies together. A line the
-## glue lost that no owner holds fails, and so does an owner line the glue
-## kept (a copy). Every owner is checked. Lines the glue gained are printed
-## under (c), headed `gained`.
+## never empty. Exit 1 when a removed item or an overload drift fails.
 ##
 ## `busy` lists local `track-*` branches
 ## not merged into `--against` (default: the current branch). A branch is
 ## listed when `git diff <against>...<branch>` changes a line of an item the
-## map moves, forwards or extracts from, or inserts a line strictly inside
-## that item, or directly after its last line when the first non-blank
+## map moves or forwards, or inserts a line strictly inside that item, or
+## directly after its last line when the first non-blank
 ## inserted line is indented. An insertion at column 0 is a new item, not a
 ## hit, and an insertion between items is not listed. Exit 1 if any;
 ## otherwise it prints `none`. Which items moved is read from `--against`
@@ -607,7 +598,6 @@ type
     files: seq[tuple[oldPath, newPath: string]]
     subs: seq[Sub]
     forwarders: seq[string]
-    extracts: seq[tuple[glue, owner, path: string]]
     driftOk: seq[tuple[typeName, reason: string]]
 
   CheckResult* = object
@@ -619,7 +609,6 @@ type
     removed*: seq[string]
     stayed*: seq[string]
     added*: seq[string] ## new items under (c); headed `new`; not a failure
-    extracts*: seq[string] ## check (b); empty when every extract was found
     drift*: seq[string] ## check (d); empty when every mentioned type is reached
     silenced*: seq[string] ## drift-ok lines; printed, and not a failure
     nMoved*: int ## removed items found identical in a new file
@@ -659,12 +648,11 @@ proc parseSub(body: string, lineNo: int): Sub =
     result.lhs.add normIdent(bit)
 
 proc parseMap*(text: string): MapFile =
-  ## The map file: `file`, `sub`, `forwarder`, `extract` and `drift-ok` lines.
+  ## The map file: `file`, `sub`, `forwarder` and `drift-ok` lines.
   ## A bad line raises `ValueError` and names the line number.
   result.files = @[]
   result.subs = @[]
   result.forwarders = @[]
-  result.extracts = @[]
   result.driftOk = @[]
   var lineNo = 0
   for raw in text.splitLines:
@@ -688,18 +676,7 @@ proc parseMap*(text: string): MapFile =
         userError("map line " & $lineNo & ": expected 'forwarder <name>'")
       result.forwarders.add rest
     of "extract":
-      let (left, right, ok) = splitArrow(rest)
-      if not ok or left.len == 0 or right.len == 0:
-        userError("map line " & $lineNo & ": expected 'extract <glue> -> <owner> [in <path>]'")
-      var owner = right
-      var path = ""
-      let at = right.find(" in ")
-      if at >= 0:
-        owner = right[0 ..< at].strip
-        path = right[at + 4 .. ^1].strip
-      if owner.len == 0 or (at >= 0 and path.len == 0):
-        userError("map line " & $lineNo & ": expected 'extract <glue> -> <owner> [in <path>]'")
-      result.extracts.add (left, owner, path)
+      userError("map line " & $lineNo & ": extracts are not checked by this tool")
     of "drift-ok":
       let sp = rest.find(' ')
       if sp <= 0:
@@ -791,25 +768,6 @@ proc applySubs(text: string, subs: seq[Sub]): string =
     else:
       c.step(text)
   result.add text[copied .. ^1]
-
-proc undoSubs(text: string, subs: seq[Sub]): string =
-  ## `applySubs` in reverse: each right side is put back to its left side,
-  ## written with the spelling in the map.
-  var flipped: seq[Sub] = @[]
-  for sub in subs:
-    var left = sub.spell
-    if sub.prefix:
-      left.add '.'
-    var back = Sub(right: left, prefix: sub.right.endsWith("."))
-    let core = if back.prefix: sub.right[0 ..< ^1] else: sub.right
-    back.lhs = @[]
-    if core.len > 0:
-      for bit in core.split('.'):
-        if bit.len > 0:
-          back.lhs.add normIdent(bit)
-    if back.lhs.len > 0:
-      flipped.add back
-  applySubs(text, flipped)
 
 proc firstDiff(a, b: string): tuple[line: int, left, right: string] =
   let al = a.splitLines
@@ -904,8 +862,6 @@ proc classify(baseItems, headItems: seq[Item]): tuple[
     if not usedR[j]:
       result.added.add other
 
-proc checkExtracts(report: var CheckResult, repo, baseRev, headRev: string, parsed: MapFile)
-
 proc checkDrift(report: var CheckResult, repo, headRev, srcDir: string, parsed: MapFile,
     added: seq[Added])
 
@@ -920,8 +876,7 @@ proc checkMove*(repo, baseRev, headRev, mapText: string, srcDir = "src"): CheckR
   ## operator definitions. A missing revision or a bad map line raises `ValueError`.
   ## Added items that no removed item matched are listed in `added` and do not
   ## fail the check.
-  result = CheckResult(removed: @[], stayed: @[], added: @[], extracts: @[], drift: @[],
-    silenced: @[])
+  result = CheckResult(removed: @[], stayed: @[], added: @[], drift: @[], silenced: @[])
   if baseRev.len == 0:
     userError("check needs a base revision")
   ensureRev(repo, baseRev)
@@ -988,7 +943,6 @@ proc checkMove*(repo, baseRev, headRev, mapText: string, srcDir = "src"): CheckR
       result.added.add formatNew(ad.path, ad.item)
   result.nAdded = result.added.len
   result.nRemoved = result.removed.len
-  checkExtracts(result, repo, baseRev, headRev, parsed)
   checkDrift(result, repo, headRev, srcDir, parsed, added)
 
 proc renderCheck*(got: CheckResult): string =
@@ -1003,232 +957,11 @@ proc renderCheck*(got: CheckResult): string =
     parts.add line
   for line in got.removed:
     parts.add line
-  for line in got.extracts:
-    parts.add line
   for line in got.drift:
     parts.add line
   parts.add "summary: moved " & $got.nMoved & ", stayed-changed " & $got.nStayed &
     ", added " & $got.nAdded & ", removed-unmatched " & $got.nRemoved
   result = parts.join("\n")
-
-proc bodyLines(it: Item): seq[string] =
-  result = @[]
-  let eq = findBodyEq(it.text)
-  if eq < 0 or eq + 1 >= it.text.len:
-    return
-  result = it.text[eq + 1 .. ^1].splitLines
-  if result.len > 0 and result[0].strip.len == 0:
-    result = result[1 .. ^1]
-
-proc dedent(lines: seq[string]): seq[string] =
-  result = @[]
-  var mind = high(int)
-  for line in lines:
-    if line.strip.len > 0:
-      mind = min(mind, indentOf(line))
-  if mind == high(int):
-    mind = 0
-  for line in lines:
-    if line.strip.len == 0:
-      result.add ""
-    elif line.len >= mind:
-      result.add line[mind .. ^1]
-    else:
-      result.add line.strip
-
-proc routinesNamed(items: seq[Item], name: string): seq[Item] =
-  result = @[]
-  let key = normIdent(name)
-  for it in items:
-    if it.kind in routineKinds and not it.forward and normIdent(it.name) == key:
-      result.add it
-
-proc runAt(hay, needle: seq[string]): int =
-  ## Index in `hay` where `needle` sits as a contiguous run, or -1.
-  result = -1
-  if needle.len == 0:
-    return 0
-  if hay.len < needle.len:
-    return -1
-  for start in 0 .. hay.len - needle.len:
-    var same = true
-    for k, line in needle:
-      if hay[start + k] != line:
-        same = false
-        break
-    if same:
-      return start
-
-proc firstMiss(hay, needle: seq[string]): tuple[line: int, have, want: string] =
-  ## 1-based line of `needle` that first fails, at the alignment that matches longest.
-  result = (1, "<end>", if needle.len > 0: needle[0] else: "")
-  var bestLen = -1
-  for start in 0 .. hay.len:
-    var n = 0
-    while n < needle.len and start + n < hay.len and hay[start + n] == needle[n]:
-      inc n
-    if n > bestLen:
-      bestLen = n
-      let at = if n < needle.len: n else: needle.len - 1
-      let have = if start + at < hay.len: hay[start + at] else: "<end>"
-      let want = if at < needle.len: needle[at] else: "<end>"
-      result = (at + 1, have, want)
-
-proc applyUndo(lines: seq[string], subs: seq[Sub]): seq[string]
-
-proc lineDelta(base, head: seq[string]): tuple[lost: seq[string], gainedAt: seq[int]] =
-  ## Lines `head` no longer has, and the indices in `head` it gained.
-  result.lost = @[]
-  result.gainedAt = @[]
-  let n = base.len
-  let m = head.len
-  if n == 0 and m == 0:
-    return
-  if n > 0 and m > 400000 div n:
-    var have = initTable[string, int]()
-    for line in head:
-      if line in have: have[line] += 1 else: have[line] = 1
-    var seen = initTable[string, int]()
-    for line in base:
-      let used = if line in seen: seen[line] else: 0
-      let cap = if line in have: have[line] else: 0
-      if used < cap:
-        if line in seen: seen[line] += 1 else: seen[line] = 1
-      else:
-        result.lost.add line
-    seen = initTable[string, int]()
-    var baseCount = initTable[string, int]()
-    for line in base:
-      if line in baseCount: baseCount[line] += 1 else: baseCount[line] = 1
-    for j, line in head:
-      let used = if line in seen: seen[line] else: 0
-      let cap = if line in baseCount: baseCount[line] else: 0
-      if used < cap:
-        if line in seen: seen[line] += 1 else: seen[line] = 1
-      else:
-        result.gainedAt.add j
-    return
-  var dp = newSeq[seq[int]](n + 1)
-  for i in 0 .. n:
-    dp[i] = newSeq[int](m + 1)
-  for i in countdown(n - 1, 0):
-    for j in countdown(m - 1, 0):
-      if base[i] == head[j]:
-        dp[i][j] = dp[i + 1][j + 1] + 1
-      else:
-        dp[i][j] = max(dp[i + 1][j], dp[i][j + 1])
-  var i = 0
-  var j = 0
-  while i < n or j < m:
-    if i < n and j < m and base[i] == head[j]:
-      inc i
-      inc j
-    elif j < m and (i == n or dp[i][j + 1] >= dp[i + 1][j]):
-      result.gainedAt.add j
-      inc j
-    else:
-      result.lost.add base[i]
-      inc i
-
-proc bagOf(lines: seq[string]): Table[string, int] =
-  result = initTable[string, int]()
-  for line in lines:
-    if line in result:
-      result[line] += 1
-    else:
-      result[line] = 1
-
-proc bagsEqual(a, b: seq[string]): bool =
-  bagOf(a) == bagOf(b)
-
-proc accountMsg(who, glue, path: string, ownerLines, lost: seq[string]): string =
-  if bagsEqual(ownerLines, lost):
-    return ""
-  let have = bagOf(ownerLines)
-  let want = bagOf(lost)
-  for line in lost:
-    let nHave = if line in have: have[line] else: 0
-    if nHave < want[line]:
-      return "extract " & who & " from " & glue & " (" & path &
-        "): lost line no owner holds: " & line
-  for line in ownerLines:
-    let nWant = if line in want: want[line] else: 0
-    if have[line] > nWant:
-      return "extract " & who & " from " & glue & " (" & path & "): glue kept " & line
-  "extract " & who & " from " & glue & " (" & path & "): owner lines are not the lines glue lost"
-
-proc firstNamed(repo, rev: string, paths: seq[string], name: string): tuple[
-    path: string, item: Item, ok: bool] =
-  for path in paths:
-    let found = routinesNamed(itemsAt(repo, rev, path), name)
-    if found.len > 0:
-      return (path, found[0], true)
-
-proc checkExtracts(report: var CheckResult, repo, baseRev, headRev: string, parsed: MapFile) =
-  var oldPaths: seq[string] = @[]
-  var newPaths: seq[string] = @[]
-  for pair in parsed.files:
-    oldPaths.add pair.oldPath
-    newPaths.add pair.newPath
-  var glueOrder: seq[string] = @[]
-  var ownersOf = initTable[string, seq[tuple[owner, path: string]]]()
-  for ex in parsed.extracts:
-    if ex.glue notin ownersOf:
-      ownersOf[ex.glue] = @[]
-      glueOrder.add ex.glue
-    ownersOf[ex.glue].add (ex.owner, ex.path)
-  for glue in glueOrder:
-    let base = firstNamed(repo, baseRev, oldPaths, glue)
-    let head = firstNamed(repo, headRev, oldPaths, glue)
-    if not base.ok:
-      report.extracts.add "extract " & glue & ": no such proc at the base revision"
-    elif not head.ok:
-      report.extracts.add "extract " & glue & ": no such proc at the head"
-    else:
-      let baseBody = dedent(bodyLines(base.item))
-      let headRaw = dedent(bodyLines(head.item))
-      let headCmp = applyUndo(headRaw, parsed.subs)
-      let delta = lineDelta(baseBody, headCmp)
-      var ownerLines: seq[string] = @[]
-      var ownerNames: seq[string] = @[]
-      var runsOk = true
-      for spec in ownersOf[glue]:
-        let own = if spec.path.len > 0:
-            firstNamed(repo, headRev, @[spec.path], spec.owner)
-          else:
-            firstNamed(repo, headRev, newPaths, spec.owner)
-        if not own.ok:
-          report.extracts.add "extract " & spec.owner & ": no such proc in a new file"
-          runsOk = false
-        else:
-          let needle = dedent(bodyLines(own.item).applyUndo(parsed.subs))
-          if runAt(baseBody, needle) < 0:
-            let bad = firstMiss(baseBody, needle)
-            report.extracts.add "extract " & spec.owner & " from " & glue & " (" &
-              base.path & ") fails at line " & $bad.line & ": " & bad.want & " / " & bad.have
-            runsOk = false
-          else:
-            ownerNames.add spec.owner
-            for line in needle:
-              ownerLines.add line
-      if runsOk:
-        let who = if ownerNames.len > 0: ownerNames.join(", ") else: glue
-        let msg = accountMsg(who, glue, base.path, ownerLines, delta.lost)
-        if msg.len > 0:
-          report.extracts.add msg
-      if delta.gainedAt.len > 0:
-        var gain = "gained " & glue & " (" & base.path & ")"
-        let sameLen = headRaw.len == headCmp.len
-        for idx in delta.gainedAt:
-          gain.add '\n'
-          if sameLen and idx < headRaw.len:
-            gain.add headRaw[idx]
-          elif idx < headCmp.len:
-            gain.add headCmp[idx]
-        report.stayed.add gain
-
-proc applyUndo(lines: seq[string], subs: seq[Sub]): seq[string] =
-  result = undoSubs(lines.join("\n"), subs).splitLines
 
 const driftOps = ["==", "<", "<=", "$", "cmp", "hash"]
 
@@ -1491,7 +1224,7 @@ proc cmdCheck(baseRev, headRev, srcDir, mapPath: string) =
     userError("no file " & mapPath)
   let got = checkMove(repoRoot(), baseRev, headRev, readFile(mapPath), srcDir)
   echo renderCheck(got)
-  if got.removed.len > 0 or got.extracts.len > 0 or got.drift.len > 0:
+  if got.removed.len > 0 or got.drift.len > 0:
     quit 1
 
 proc stripAB(path: string): string =
@@ -1631,13 +1364,11 @@ proc interestAt(repo, preRev, postRev: string, parsed: MapFile): HashSet[string]
         result.incl normIdent(it.name)
   for name in parsed.forwarders:
     result.incl normIdent(name)
-  for ex in parsed.extracts:
-    result.incl normIdent(ex.glue)
 
 proc busyCheck*(repo, against, mapText: string): seq[string] =
   ## Local `track-*` branches not merged into `against` whose diff changes a
-  ## line of an item the map moves, forwards or extracts from, or inserts a
-  ## line strictly inside that item, or directly after its last line when the
+  ## line of an item the map moves or forwards, or inserts a line strictly
+  ## inside that item, or directly after its last line when the
   ## first non-blank inserted line is indented. A column-0 insertion is a new
   ## item, not a hit. Empty when none. A missing branch or a bad map line
   ## raises `ValueError`.

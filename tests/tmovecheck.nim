@@ -7,8 +7,6 @@
 ## not tracked, `block_comment_not_an_item` got @["ghost", "real"] instead
 ## of @["real"]. With substitutions not applied, `clean_move_with_sub_passes`
 ## failed: removed alpha (old.nim) differs from alpha (new.nim) at line 3.
-## With the extract run never accepted, `extract_found_passes` failed:
-## extract owner from glue (old.nim) fails at line 2.
 ## Before check (d), `drift_without_import_fails` did not compile: extra
 ## argument given to checkMove. With imports not counted as reaching,
 ## `drift_with_import_passes` failed: drift: new.nim mentions Unit, whose ==
@@ -22,12 +20,11 @@
 ## did not contain "track-ins".
 ## With added items dropped, `added_items_are_printed` did not compile:
 ## undeclared field: 'added'.
-## With an extract accepted as any subset, `extract_drops_last_line_fails`
-## and `extract_copy_fails` passed: extracts was empty.
 ## With an insert after the last line ignored, `busy_insert_continues_moved_item`
 ## failed: the report did not contain "track-cont".
-## With a camelCase sub undone through normIdent, `camel_sub_extract_passes`
-## failed: extract owner from glue fails at line 1.
+## With an extract line still accepted, `extract_line_is_refused` failed:
+## the exit code was 1, and the output was
+## "extract glue: no such proc at the base revision".
 
 import std/[os, osproc, sequtils, strutils, tempfiles]
 import ../tools/movecheck
@@ -88,32 +85,6 @@ proc sectionRepo(baseOld, headOld, headNew: string): string =
   writeFile(result / "old.nim", headOld)
   writeFile(result / "new.nim", headNew)
 
-const glueSrc = """proc glue() =
-  echo state.left
-  echo two
-proc alpha() = echo 0
-"""
-
-const extractMap = """file old.nim -> new.nim
-sub state.left -> c.left
-extract glue -> owner
-"""
-
-proc glueRepo(headGlue, newSrc: string): string =
-  result = newRepo()
-  writeFile(result / "old.nim",
-    "proc glue() =\n  echo one\n  echo two\n  echo three\nproc keep() = echo 0\n")
-  commitAll(result, "base")
-  writeFile(result / "old.nim", headGlue)
-  writeFile(result / "new.nim", newSrc)
-
-proc extractRepo(ownerBody: string): string =
-  result = newRepo()
-  writeFile(result / "old.nim", glueSrc)
-  commitAll(result, "base")
-  writeFile(result / "old.nim", "proc glue() =\n  owner()\n")
-  writeFile(result / "new.nim", "proc alpha() = echo 0\nproc owner() =\n" & ownerBody)
-
 proc driftRepo(headNew: string): string =
   result = newRepo()
   writeFile(result / "old.nim", "proc alpha(u: Unit) =\n  discard u == u\n")
@@ -138,6 +109,19 @@ proc busyRepo(): string =
   writeFile(result / "old.nim", "proc stay() = echo 2\n")
   writeFile(result / "new.nim", "proc alpha() = echo 1\n")
   commitAll(result, "move")
+
+proc toolExe(): string =
+  let dir = getTempDir() / ("mvchkbin" & $getCurrentProcessId())
+  createDir(dir)
+  result = dir / "movecheck".addFileExt(ExeExt)
+  if fileExists(result):
+    return
+  let root = currentSourcePath().parentDir.parentDir
+  let build = execCmdEx(quoteShellCommand([
+    getCurrentCompilerExe(), "c", "--hints:off", "--warnings:off",
+    "--nimcache:" & (dir / "nimcache"), "-o:" & result,
+    root / "tools" / "movecheck.nim"]))
+  doAssert build.exitCode == 0, build.output
 
 proc names(items: seq[Item]): seq[string] =
   result = @[]
@@ -279,20 +263,6 @@ proc main*() =
     doAssert got.silenced.len == 1
     doAssert "Unit" in got.silenced[0] and "kept local" in got.silenced[0]
 
-  block extract_found_passes:
-    let repo = extractRepo("    echo c.left\n    echo two\n")
-    let got = checkMove(repo, "HEAD", "", extractMap)
-    doAssert got.removed.len == 0, got.removed.join("\n")
-    doAssert got.extracts.len == 0, got.extracts.join("\n")
-    doAssert "gained " in renderCheck(got), renderCheck(got)
-
-  block extract_swapped_lines_fail:
-    let repo = extractRepo("    echo two\n    echo c.left\n")
-    let got = checkMove(repo, "HEAD", "", extractMap)
-    doAssert got.extracts.len > 0
-    doAssert "owner" in got.extracts[0]
-    doAssert "line" in got.extracts[0]
-
   block missing_revision_is_a_user_error:
     let repo = newRepo()
     writeFile(repo / "old.nim", "proc a() = discard\n")
@@ -312,6 +282,18 @@ proc main*() =
       msg = e.msg
     doAssert "1" in msg, msg
 
+  block extract_line_is_refused:
+    let repo = newRepo()
+    writeFile(repo / "old.nim", "proc a() = discard\n")
+    commitAll(repo, "base")
+    writeFile(repo / "map.txt", "file old.nim -> new.nim\nextract glue -> owner\n")
+    let (output, code) = execCmdEx(quoteShell(toolExe()) & " check --base:HEAD " &
+      quoteShell(repo / "map.txt"), workingDir = repo,
+      options = {poStdErrToStdOut, poUsePath})
+    doAssert code == 2, $code & "\n" & output
+    doAssert "extracts are not checked by this tool" in output, output
+    doAssert output.strip.splitLines.len == 1, output
+
   block busy_reports_a_moved_item_only:
     let repo = busyRepo()
     let got = busyCheck(repo, "main", "file old.nim -> new.nim\n")
@@ -320,7 +302,7 @@ proc main*() =
     doAssert "alpha" in text, text
     doAssert "track-miss" notin text, text
 
-  block busy_forwarder_and_extract_are_reported:
+  block busy_forwarder_and_moved_item_are_reported:
     let repo = busyRepo()
     let fwd = busyCheck(repo, "main", "file old.nim -> new.nim\nforwarder stay\n")
     doAssert "track-miss" in fwd.join("\n"), fwd.join("\n")
@@ -331,9 +313,12 @@ proc main*() =
     writeFile(glue / "old.nim", "proc glue() =\n  echo 9\nproc other() = echo 0\n")
     commitAll(glue, "edit glue")
     git(glue, "checkout", "main")
-    let ex = busyCheck(glue, "main", "file old.nim -> new.nim\nextract glue -> owner\n")
-    doAssert "track-glue" in ex.join("\n"), ex.join("\n")
-    doAssert "glue" in ex.join("\n")
+    writeFile(glue / "old.nim", "proc other() = echo 0\n")
+    writeFile(glue / "new.nim", "proc glue() =\n  echo 1\n")
+    commitAll(glue, "move")
+    let moved = busyCheck(glue, "main", "file old.nim -> new.nim\n")
+    doAssert "track-glue" in moved.join("\n"), moved.join("\n")
+    doAssert "glue" in moved.join("\n")
 
   block index_marks_overload_and_callees:
     let src = "proc alpha() = discard\nproc beta() =\n  alpha()\nproc beta(n: int) =\n  alpha()\n"
@@ -443,7 +428,7 @@ proc main*() =
     let got = busyCheck(repo, "main", "file old.nim -> new.nim\n")
     doAssert got.len == 0, got.join("\n")
 
-  block busy_insert_inside_forwarder_and_extract:
+  block busy_insert_inside_forwarder_and_moved:
     let fwd = newRepo()
     writeFile(fwd / "old.nim", "proc alpha() = echo 1\nproc stay() =\n  echo 2\n  echo 3\n")
     commitAll(fwd, "base")
@@ -461,9 +446,12 @@ proc main*() =
     writeFile(glue / "old.nim", "proc glue() =\n  echo 1\n  echo 9\n  echo 2\nproc other() = echo 0\n")
     commitAll(glue, "insert")
     git(glue, "checkout", "main")
-    let ex = busyCheck(glue, "main", "file old.nim -> new.nim\nextract glue -> owner\n")
-    doAssert "track-glue" in ex.join("\n"), ex.join("\n")
-    doAssert "glue" in ex.join("\n")
+    writeFile(glue / "old.nim", "proc other() = echo 0\n")
+    writeFile(glue / "new.nim", "proc glue() =\n  echo 1\n  echo 2\n")
+    commitAll(glue, "move")
+    let moved = busyCheck(glue, "main", "file old.nim -> new.nim\n")
+    doAssert "track-glue" in moved.join("\n"), moved.join("\n")
+    doAssert "glue" in moved.join("\n")
 
   block busy_insert_in_gap_before_forwarder_is_not_a_hit:
     let repo = newRepo()
@@ -504,46 +492,6 @@ proc main*() =
     doAssert "added 4" in shown, shown
     doAssert "removed-unmatched 0" in shown, shown
 
-  block extract_drops_last_line_fails:
-    let repo = glueRepo("proc glue() =\n  owner()\n",
-      "proc keep() = echo 0\nproc owner() =\n  echo one\n  echo two\n")
-    let got = checkMove(repo, "HEAD", "", "file old.nim -> new.nim\nextract glue -> owner\n")
-    doAssert got.extracts.len > 0, "dropped last line was accepted"
-    doAssert "owner" in got.extracts.join("\n"), got.extracts.join("\n")
-
-  block extract_drops_first_line_fails:
-    let repo = glueRepo("proc glue() =\n  owner()\n",
-      "proc keep() = echo 0\nproc owner() =\n  echo two\n  echo three\n")
-    let got = checkMove(repo, "HEAD", "", "file old.nim -> new.nim\nextract glue -> owner\n")
-    doAssert got.extracts.len > 0, "dropped first line was accepted"
-    doAssert "owner" in got.extracts.join("\n"), got.extracts.join("\n")
-
-  block extract_copy_fails:
-    let repo = glueRepo("proc glue() =\n  echo one\n  echo two\n  echo three\n",
-      "proc keep() = echo 0\nproc owner() =\n  echo one\n  echo two\n  echo three\n")
-    let got = checkMove(repo, "HEAD", "", "file old.nim -> new.nim\nextract glue -> owner\n")
-    doAssert got.extracts.len > 0, "unchanged glue was accepted"
-    doAssert "owner" in got.extracts.join("\n"), got.extracts.join("\n")
-
-  block extract_two_owners_pass:
-    let repo = glueRepo("proc glue() =\n  ownerA()\n  ownerB()\n",
-      "proc keep() = echo 0\nproc ownerA() =\n  echo one\n  echo two\nproc ownerB() =\n  echo three\n")
-    let got = checkMove(repo, "HEAD", "",
-      "file old.nim -> new.nim\nextract glue -> ownerA\nextract glue -> ownerB\n")
-    doAssert got.extracts.len == 0, got.extracts.join("\n")
-    let shown = renderCheck(got)
-    doAssert "gained " in shown, shown
-    doAssert "ownerA()" in shown and "ownerB()" in shown, shown
-
-  block extract_second_owner_wrong_fails:
-    let repo = glueRepo("proc glue() =\n  ownerA()\n  ownerB()\n",
-      "proc keep() = echo 0\nproc ownerA() =\n  echo one\n  echo two\n" &
-      "proc ownerB() =\n  echo three\n  echo extra\n")
-    let got = checkMove(repo, "HEAD", "",
-      "file old.nim -> new.nim\nextract glue -> ownerA\nextract glue -> ownerB\n")
-    doAssert got.extracts.len > 0, "the second owner was not checked"
-    doAssert "ownerB" in got.extracts.join("\n"), got.extracts.join("\n")
-
   block busy_insert_continues_moved_item:
     let repo = newRepo()
     writeFile(repo / "old.nim", "proc alpha() =\n  echo 1\n  echo 2\nproc stay() = echo 3\n")
@@ -576,7 +524,7 @@ proc main*() =
     let got = busyCheck(repo, "main", "file old.nim -> new.nim\n")
     doAssert got.len == 0, got.join("\n")
 
-  block busy_insert_continues_forwarder_and_extract:
+  block busy_insert_continues_forwarder_and_moved:
     let fwd = newRepo()
     writeFile(fwd / "old.nim", "proc alpha() = echo 1\nproc stay() =\n  echo 2\n  echo 3\n")
     commitAll(fwd, "base")
@@ -596,9 +544,12 @@ proc main*() =
       "proc glue() =\n  echo 1\n  echo 2\n  echo 9\nproc other() = echo 0\n")
     commitAll(glue, "insert")
     git(glue, "checkout", "main")
-    let ex = busyCheck(glue, "main", "file old.nim -> new.nim\nextract glue -> owner\n")
-    doAssert "track-glue" in ex.join("\n"), ex.join("\n")
-    doAssert "glue" in ex.join("\n")
+    writeFile(glue / "old.nim", "proc other() = echo 0\n")
+    writeFile(glue / "new.nim", "proc glue() =\n  echo 1\n  echo 2\n")
+    commitAll(glue, "move")
+    let moved = busyCheck(glue, "main", "file old.nim -> new.nim\n")
+    doAssert "track-glue" in moved.join("\n"), moved.join("\n")
+    doAssert "glue" in moved.join("\n")
 
   block camel_sub_move_passes:
     let repo = sectionRepo(
@@ -609,18 +560,16 @@ proc main*() =
       "file old.nim -> new.nim\nsub state.compareA -> c.compareA\n")
     doAssert got.removed.len == 0, got.removed.join("\n")
 
-  block camel_sub_extract_passes:
-    let repo = newRepo()
-    writeFile(repo / "old.nim",
-      "proc glue() =\n  echo state.compareA\n  echo two\nproc keep() = echo 0\n")
-    commitAll(repo, "base")
-    writeFile(repo / "old.nim", "proc glue() =\n  owner()\n")
-    writeFile(repo / "new.nim",
-      "proc keep() = echo 0\nproc owner() =\n  echo c.compareA\n  echo two\n")
+  block camel_sub_move_keeps_spelling:
+    let repo = sectionRepo(
+      "proc alpha() =\n  echo state.compareA\nproc stay() = echo 0\n",
+      "proc stay() = echo 0\n",
+      "proc alpha() =\n  echo c.compareA\n")
     let got = checkMove(repo, "HEAD", "",
-      "file old.nim -> new.nim\nsub state.compareA -> c.compareA\nextract glue -> owner\n")
+      "file old.nim -> new.nim\nsub state.compareA -> c.compareA\n")
     doAssert got.removed.len == 0, got.removed.join("\n")
-    doAssert got.extracts.len == 0, got.extracts.join("\n")
+    doAssert "c.compareA" in readFile(repo / "new.nim")
+    doAssert "comparea" notin readFile(repo / "new.nim")
 
 when isMainModule:
   main()
