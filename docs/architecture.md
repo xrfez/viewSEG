@@ -1045,7 +1045,9 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   Removing one stored shot log, and Clear shot log, deletes the rows of each stored name
   it removes, the same way. A survey restored or imported into such a project writes
   `job_receiver` (one row per finite receiver line and point) and sets `template_receivers`
-  from the geometry in memory, in one store-thread request. Clear survey deletes those
+  (receivers of a source in the X records; NULL when there are none) and `template_sources`
+  (sources that call a receiver in the O records; NULL when there are none) from the
+  geometry in memory, in one store-thread request. Clear survey deletes those
   receiver rows and sets the totals NULL; the shot-log rows stay. A shot log stored while
   a survey is loaded sets `template_receivers` again after its replace. A read-only project,
   one with no id, no project, and a close before that request is sent write nothing. The replace

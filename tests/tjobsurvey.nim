@@ -10,8 +10,15 @@
 ## NULL; the shot-log rows and their valid flags stay. A close while the fill
 ## is still queued writes nothing.
 ##
+## An import of `.s` and `.r` only (no X, no O) puts the geometry in memory
+## without a restore: 96 receiver rows, and `template_receivers` stays NULL.
+##
 ## Seen to fail: with the fill left out of `takeRestored`, `fill` rejected
-## "the survey did not store 96 receivers".
+## "the survey did not store 96 receivers". With the fill left out of the
+## geometry assignment in `keepImport`, `no_relations` rejected "the survey
+## did not store 96 receivers". With that assignment in `takeOpened` left as
+## a plain copy, `new_project_stations` rejected "a new project did not store
+## 96 receivers".
 
 import std/[os, strutils]
 import viewSEG/core/state
@@ -66,6 +73,15 @@ proc joinLand(st: var AppState) =
   let before = st.joinReport.serial
   st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id,
     joinFiles: sps(Land & ".s", Land & ".r", Land & ".x"))
+  doAssert st.settle(st.joinReport.serial > before and not st.importing),
+    "the join did not end"
+  doAssert st.joinReport.outcome == joJoined, st.joinReport.words.join(" ")
+
+proc joinStations(st: var AppState) =
+  ## `.s` and `.r` only: stations, no X and no O.
+  let before = st.joinReport.serial
+  st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id,
+    joinFiles: sps(Land & ".s", Land & ".r"))
   doAssert st.settle(st.joinReport.serial > before and not st.importing),
     "the join did not end"
   doAssert st.joinReport.outcome == joJoined, st.joinReport.words.join(" ")
@@ -164,6 +180,47 @@ proc main*() =
       "AND shot_point = 101") == 96, "the survey fill did not set the total of a log stored first"
     doAssert cell(db, "SELECT template_receivers FROM job_source WHERE source_line = 9 " &
       "AND shot_point = 9") == 0
+    discard st.shutdown()
+
+  block no_relations:
+    let config = root / "config-norels"
+    let job = root / "JobNoRels"
+    var st = start(config)
+    st.openNew(job)
+    let db = st.recordsFile
+    st.apply Command(kind: ckImportShotLog, logPath: csv)
+    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
+    doAssert cellNull(db, "SELECT template_receivers FROM job_source WHERE source_line = 2001")
+    st.show()
+    st.joinStations()
+    doAssert st.settle(st.project.survey == srLoaded and st.project.doc.survey.len == 2 and
+      st.jobs.active.len == 0),
+      "the station survey was not stored: " & $st.project.survey & " " &
+      $st.project.doc.survey.len
+    doAssert cell(db, "SELECT count(*) FROM job_receiver") == 96,
+      "the survey did not store 96 receivers"
+    doAssert cell(db, "SELECT count(*) FROM job_source") == 2,
+      "the survey created a source row"
+    doAssert cellNull(db, "SELECT template_receivers FROM job_source WHERE source_line = 2001"),
+      "no X file still wrote template_receivers"
+    doAssert cellNull(db, "SELECT template_receivers FROM job_source WHERE source_line = 9")
+    doAssert cellNull(db, "SELECT template_sources FROM job_receiver WHERE line = " &
+      "(SELECT line FROM job_receiver LIMIT 1)"),
+      "no O file still wrote template_sources"
+    discard st.shutdown()
+
+  block new_project_stations:
+    let config = root / "config-new"
+    let job = root / "JobNew"
+    var st = start(config)
+    st.show()
+    st.joinStations()
+    doAssert st.joins.len > 0, "the station join was not kept"
+    st.apply Command(kind: ckNewProject, projectPath: job, useSurvey: true)
+    doAssert st.settle(st.inProject and st.recordsReady and st.project.survey == srLoaded and
+      st.jobs.active.len == 0), "the new project did not keep the survey"
+    doAssert cell(st.recordsFile, "SELECT count(*) FROM job_receiver") == 96,
+      "a new project did not store 96 receivers"
     discard st.shutdown()
 
   block close_while_queued:

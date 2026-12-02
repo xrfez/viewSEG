@@ -10558,6 +10558,14 @@ proc submitSurveyFill(state: var AppState; oGeo: ref SurveyGeometry = nil) =
   if not oGeo.isNil: state.holdGeometry(id, oGeo)
   state.surveyDbJobs.add id
 
+proc adoptSurveyGeometry(state: var AppState; geo: ref SurveyGeometry;
+    survey: JoinSurvey) =
+  ## The project's survey geometry is now `geo`. A writable project fills the
+  ## receiver rows from it here, so every assignment submits the fill once.
+  state.project.geometry = geo
+  state.project.joinSurvey = survey
+  state.submitSurveyFill()
+
 proc submitSurveyClear(state: var AppState) =
   ## One background clear of the survey's job rows. Nothing is submitted when the
   ## project database is not the one open, or when the project is not a writable
@@ -11086,8 +11094,7 @@ proc keepImport(state: var AppState) =
   p.doc.notes = j.survey.notes
   p.doc.imported = getTime()
   if not j.geometry.isNil and j.relations.isNil: # (stations and relations in one)
-    p.geometry = j.geometry
-    p.joinSurvey = j.survey
+    state.adoptSurveyGeometry(j.geometry, j.survey)
   state.markImporting(j.files)
   state.projectChanged()
   state.keepSurvey(j.files)
@@ -11576,8 +11583,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
         p.doc.units = last.units
         p.doc.notes = last.survey.notes
         if not last.geometry.isNil and last.relations.isNil:
-          p.geometry = last.geometry
-          p.joinSurvey = last.survey
+          state.adoptSurveyGeometry(last.geometry, last.survey)
       p.doc.imported = getTime()
       if p.readOnly:
         state.log.add(sevWarning, "project", "The survey is not kept in the project " &
@@ -11725,8 +11731,7 @@ proc takeRestored(state: var AppState; m: sink Msg) =
     return
   p.rebuilding = false
   let updated = not p.geometry.isNil
-  p.geometry = move news.geometry
-  p.joinSurvey = move news.survey
+  state.adoptSurveyGeometry(move news.geometry, move news.survey)
   p.survey = srLoaded
   p.restoreMs = news.restoreMs
   p.unused = news.unused # a project saved when several files of a kind were allowed
@@ -11743,7 +11748,6 @@ proc takeRestored(state: var AppState; m: sink Msg) =
       p.queue.add s.id
   state.keepWaitingO()
   state.ensureO()
-  state.submitSurveyFill()
 
 proc takeProject(state: var AppState; m: sink Msg) =
   case m.news.kind
