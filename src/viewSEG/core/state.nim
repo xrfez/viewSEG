@@ -16535,6 +16535,145 @@ proc applyCmdRemoveJob(state: var AppState; cmd: Command) =
     state.ignore(cmd, "\"" & job.get.spec.title & "\" cannot be removed before it has run")
   else: state.ignore(cmd, $cmd.job & " is running; cancel it first")
 
+proc applyCmdFilter(state: var AppState; cmd: Command) =
+  let k = state.findPanel(cmd.panel)
+  if k < 0: state.ignore(cmd, $cmd.panel & " does not exist")
+  elif state.panels[k].layers.len == 0: state.ignore(cmd, $cmd.panel & " shows nothing")
+  elif not (cmd.filter.seismic or cmd.filter.auxiliary):
+    state.ignore(cmd, "a plot shows seismic or auxiliary traces, or both")
+  elif not keepsOne(state.panels[k].componentCodes, cmd.filter.components):
+    state.ignore(cmd, "a plot keeps at least one component on")
+  elif cmd.filter != state.panels[k].layers[0].filter:
+    # The record's traces again, through the new filter, at the same scales.
+    # Seismic / Aux is a way of looking, kept for the next plot as the
+    # display is; which components are off stays with this file only.
+    let was = state.panels[k].layers[0].filter
+    state.panels[k].layers[0].filter = cmd.filter
+    if cmd.filter.seismic != was.seismic or cmd.filter.auxiliary != was.auxiliary or
+        cmd.filter.templateOnly != was.templateOnly:
+      state.change(cmd.origin, s):
+        s.plot.seismic = cmd.filter.seismic
+        s.plot.auxiliary = cmd.filter.auxiliary
+        s.plot.templateOnly = cmd.filter.templateOnly
+    state.newSource(k)
+
+proc applyCmdView(state: var AppState; cmd: Command) =
+  let k = state.findPanel(cmd.panel)
+  if k < 0: state.ignore(cmd, $cmd.panel & " does not exist")
+  else:
+    # Never a view past the data, whoever asks (the frontend keeps its
+    # own views inside already).
+    var v = cmd.view
+    if state.panels[k].layout.traces > 0:
+      v = kept(v, state.panels[k].viewLimits(v.columns))
+    if v != state.panels[k].view:
+      if cmd.remember: state.remember(k)
+      state.panels[k].view = v
+      state.requestView(k)
+      state.settleGain(k, cmd.origin)
+
+proc applyCmdBack(state: var AppState; cmd: Command) =
+  # Nothing to go back to is not a mistake: the control is only disabled.
+  let k = state.findPanel(cmd.panel)
+  if k < 0: state.ignore(cmd, $cmd.panel & " does not exist")
+  elif state.panels[k].back.len > 0:
+    template p: untyped = state.panels[k]
+    var v = p.back.pop()
+    v.columns = p.view.columns # the plot's size is its own
+    v.rows = p.view.rows
+    p.view = kept(v, p.viewLimits(v.columns)) # the limits of the mode drawn now
+    inc p.jumps
+    inc p.revision
+    state.requestView(k)
+    state.settleGain(k, cmd.origin)
+
+proc applyCmdDisplay(state: var AppState; cmd: Command) =
+  let k = state.findPanel(cmd.panel)
+  if k < 0: state.ignore(cmd, $cmd.panel & " does not exist")
+  elif state.panels[k].layers.len == 0: state.ignore(cmd, $cmd.panel & " shows nothing")
+  else:
+    template p: untyped = state.panels[k]
+    let was = p.layers[0].display
+    let wasLimits = p.viewLimits(p.view.columns)
+    let aux = p.role == prAux
+    # whoever sent it: the settings file takes it as it is; the Aux window's is wiggles
+    # with the gain types it offers
+    let d = if aux: cmd.display.bounded.forAux else: cmd.display.bounded
+    p.layers[0].display = d
+    inc p.revision
+    if d.orientation != was.orientation:
+      # Turned: the same traces and times, the plot's pixels along each
+      # the other way round until the window says what they are now.
+      swap(p.view.columns, p.view.rows)
+    # what this command changed in the display; a new mode leaves the
+    # gain as the user had it, whatever an agent made it meanwhile
+    var kept = remembered(d)
+    if not aux and p.look != {}:
+      # what a signature file's first look set and this command left alone is not the
+      # user's choice: the settings keep their value; a field changed here is the user's
+      let mine = state.settings.plot.display
+      if lfGain in p.look:
+        if d.gain == was.gain: kept.gain = mine.gain else: p.look.excl lfGain
+      if lfOverlap in p.look:
+        if d.overlap == was.overlap: kept.overlap = mine.overlap else: p.look.excl lfOverlap
+      if lfFills in p.look:
+        if d.fills == was.fills: kept.fills = mine.fills else: p.look.excl lfFills
+    let modelChanged = d.breakModel != was.breakModel
+    if aux:
+      state.change(cmd.origin, s):
+        s.aux.display = carried(s.aux.display, state.settings.aux.display, kept)
+    else:
+      if state.inProject: kept.breakModel = state.settings.plot.display.breakModel
+      state.change(cmd.origin, s):
+        s.plot.display = carried(s.plot.display, state.settings.plot.display, kept)
+    if modelChanged and state.inProject and not aux:
+      # the project's model: kept in it, not in the user's settings
+      state.change(coAgent, s): s.plot.display.breakModel = d.breakModel
+      if keeps(cmd.origin) and not state.project.readOnly:
+        state.project.doc.breakModel = d.breakModel
+        state.project.doc.hasBreakModel = true
+        state.projectChanged()
+    # New limits (a wiggle mode's widest view, the margin of the overlap,
+    # a turn): the view stays where it is, a wider one (from density, or
+    # a turn to fewer pixels along the traces) narrowed keeping its first
+    # trace, and one that showed the whole record shows the whole of it
+    # again; the frontend follows.
+    if p.laidOut and p.layout.traces > 0:
+      let v = relimited(p.view, wasLimits, p.viewLimits(p.view.columns))
+      if v != p.view:
+        p.view = v
+        inc p.jumps
+    # Only a change of the samples reads again: the gain amount, a Fixed
+    # amplitude and a type that is a scale alone change only the drawing.
+    if d.onlyClipDiffers(was, p.kind):
+      # a new clip percentile: the same samples, another level, made by
+      # the reader from those it holds; the picture before stays meanwhile
+      state.resample(k, relevel = true)
+    elif not d.sameProcessing(was, p.kind):
+      state.refetch(k, keepTiles = false)
+    else:
+      state.requestView(k) # a new view, or the extremes wiggles need
+    state.settleGain(k, cmd.origin)
+
+proc applyCmdHeader(state: var AppState; cmd: Command) =
+  let k = state.findPanel(cmd.panel)
+  if k < 0: state.ignore(cmd, $cmd.panel & " does not exist")
+  elif not cmd.header.auto and cmd.header.fields.len == 0:
+    state.ignore(cmd, "a display header needs at least one field")
+  elif cmd.header.fields.anyIt(it.field == hfVendor and not usableLineName(it.name)):
+    state.ignore(cmd, "a vendor field's name is 1 to 200 characters, with no control character")
+  elif uniqueLines(cmd.header.fields).len > MaxHeaderLines:
+    state.ignore(cmd, "a display header has at most " & $MaxHeaderLines & " lines")
+  else:
+    # each field once, as its menu gives
+    let header = HeaderChoice(auto: cmd.header.auto, fields: uniqueLines(cmd.header.fields))
+    state.panels[k].header = header
+    if state.panels[k].role == prAux:
+      state.change(cmd.origin, s): s.aux.header = header
+    else:
+      state.change(cmd.origin, s): s.plot.header = header
+    state.refetch(k, keepTiles = true)
+
 proc applyCommand(state: var AppState; cmd: Command) =
   if cmd.kind in AuxRefused:
     let a = state.findPanel(cmd.panel)
@@ -16571,55 +16710,9 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckRemoveJob: state.applyCmdRemoveJob(cmd)
   of ckGather:
     state.goToGather(cmd)
-  of ckFilter:
-    let k = state.findPanel(cmd.panel)
-    if k < 0: state.ignore(cmd, $cmd.panel & " does not exist")
-    elif state.panels[k].layers.len == 0: state.ignore(cmd, $cmd.panel & " shows nothing")
-    elif not (cmd.filter.seismic or cmd.filter.auxiliary):
-      state.ignore(cmd, "a plot shows seismic or auxiliary traces, or both")
-    elif not keepsOne(state.panels[k].componentCodes, cmd.filter.components):
-      state.ignore(cmd, "a plot keeps at least one component on")
-    elif cmd.filter != state.panels[k].layers[0].filter:
-      # The record's traces again, through the new filter, at the same scales.
-      # Seismic / Aux is a way of looking, kept for the next plot as the
-      # display is; which components are off stays with this file only.
-      let was = state.panels[k].layers[0].filter
-      state.panels[k].layers[0].filter = cmd.filter
-      if cmd.filter.seismic != was.seismic or cmd.filter.auxiliary != was.auxiliary or
-          cmd.filter.templateOnly != was.templateOnly:
-        state.change(cmd.origin, s):
-          s.plot.seismic = cmd.filter.seismic
-          s.plot.auxiliary = cmd.filter.auxiliary
-          s.plot.templateOnly = cmd.filter.templateOnly
-      state.newSource(k)
-  of ckView:
-    let k = state.findPanel(cmd.panel)
-    if k < 0: state.ignore(cmd, $cmd.panel & " does not exist")
-    else:
-      # Never a view past the data, whoever asks (the frontend keeps its
-      # own views inside already).
-      var v = cmd.view
-      if state.panels[k].layout.traces > 0:
-        v = kept(v, state.panels[k].viewLimits(v.columns))
-      if v != state.panels[k].view:
-        if cmd.remember: state.remember(k)
-        state.panels[k].view = v
-        state.requestView(k)
-        state.settleGain(k, cmd.origin)
-  of ckBack:
-    # Nothing to go back to is not a mistake: the control is only disabled.
-    let k = state.findPanel(cmd.panel)
-    if k < 0: state.ignore(cmd, $cmd.panel & " does not exist")
-    elif state.panels[k].back.len > 0:
-      template p: untyped = state.panels[k]
-      var v = p.back.pop()
-      v.columns = p.view.columns # the plot's size is its own
-      v.rows = p.view.rows
-      p.view = kept(v, p.viewLimits(v.columns)) # the limits of the mode drawn now
-      inc p.jumps
-      inc p.revision
-      state.requestView(k)
-      state.settleGain(k, cmd.origin)
+  of ckFilter: state.applyCmdFilter(cmd)
+  of ckView: state.applyCmdView(cmd)
+  of ckBack: state.applyCmdBack(cmd)
   of ckSettings:
     let (s, dropped) = cleaned(cmd.settings)
     if dropped > 0:
@@ -16704,73 +16797,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
       s.pickerPlaces = was.pickerPlaces
       s.shotLayouts = was.shotLayouts
       s.window = was.window
-  of ckDisplay:
-    let k = state.findPanel(cmd.panel)
-    if k < 0: state.ignore(cmd, $cmd.panel & " does not exist")
-    elif state.panels[k].layers.len == 0: state.ignore(cmd, $cmd.panel & " shows nothing")
-    else:
-      template p: untyped = state.panels[k]
-      let was = p.layers[0].display
-      let wasLimits = p.viewLimits(p.view.columns)
-      let aux = p.role == prAux
-      # whoever sent it: the settings file takes it as it is; the Aux window's is wiggles
-      # with the gain types it offers
-      let d = if aux: cmd.display.bounded.forAux else: cmd.display.bounded
-      p.layers[0].display = d
-      inc p.revision
-      if d.orientation != was.orientation:
-        # Turned: the same traces and times, the plot's pixels along each
-        # the other way round until the window says what they are now.
-        swap(p.view.columns, p.view.rows)
-      # what this command changed in the display; a new mode leaves the
-      # gain as the user had it, whatever an agent made it meanwhile
-      var kept = remembered(d)
-      if not aux and p.look != {}:
-        # what a signature file's first look set and this command left alone is not the
-        # user's choice: the settings keep their value; a field changed here is the user's
-        let mine = state.settings.plot.display
-        if lfGain in p.look:
-          if d.gain == was.gain: kept.gain = mine.gain else: p.look.excl lfGain
-        if lfOverlap in p.look:
-          if d.overlap == was.overlap: kept.overlap = mine.overlap else: p.look.excl lfOverlap
-        if lfFills in p.look:
-          if d.fills == was.fills: kept.fills = mine.fills else: p.look.excl lfFills
-      let modelChanged = d.breakModel != was.breakModel
-      if aux:
-        state.change(cmd.origin, s):
-          s.aux.display = carried(s.aux.display, state.settings.aux.display, kept)
-      else:
-        if state.inProject: kept.breakModel = state.settings.plot.display.breakModel
-        state.change(cmd.origin, s):
-          s.plot.display = carried(s.plot.display, state.settings.plot.display, kept)
-      if modelChanged and state.inProject and not aux:
-        # the project's model: kept in it, not in the user's settings
-        state.change(coAgent, s): s.plot.display.breakModel = d.breakModel
-        if keeps(cmd.origin) and not state.project.readOnly:
-          state.project.doc.breakModel = d.breakModel
-          state.project.doc.hasBreakModel = true
-          state.projectChanged()
-      # New limits (a wiggle mode's widest view, the margin of the overlap,
-      # a turn): the view stays where it is, a wider one (from density, or
-      # a turn to fewer pixels along the traces) narrowed keeping its first
-      # trace, and one that showed the whole record shows the whole of it
-      # again; the frontend follows.
-      if p.laidOut and p.layout.traces > 0:
-        let v = relimited(p.view, wasLimits, p.viewLimits(p.view.columns))
-        if v != p.view:
-          p.view = v
-          inc p.jumps
-      # Only a change of the samples reads again: the gain amount, a Fixed
-      # amplitude and a type that is a scale alone change only the drawing.
-      if d.onlyClipDiffers(was, p.kind):
-        # a new clip percentile: the same samples, another level, made by
-        # the reader from those it holds; the picture before stays meanwhile
-        state.resample(k, relevel = true)
-      elif not d.sameProcessing(was, p.kind):
-        state.refetch(k, keepTiles = false)
-      else:
-        state.requestView(k) # a new view, or the extremes wiggles need
-      state.settleGain(k, cmd.origin)
+  of ckDisplay: state.applyCmdDisplay(cmd)
   of ckDisplayPreset: state.displayPreset(cmd)
   of ckNamePattern: state.namePattern(cmd)
   of ckOutputText: state.outputText(cmd)
@@ -16875,24 +16902,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
         p.doc.survey, p.originals,
         state.inbox.poster))
       inc p.revision
-  of ckHeader:
-    let k = state.findPanel(cmd.panel)
-    if k < 0: state.ignore(cmd, $cmd.panel & " does not exist")
-    elif not cmd.header.auto and cmd.header.fields.len == 0:
-      state.ignore(cmd, "a display header needs at least one field")
-    elif cmd.header.fields.anyIt(it.field == hfVendor and not usableLineName(it.name)):
-      state.ignore(cmd, "a vendor field's name is 1 to 200 characters, with no control character")
-    elif uniqueLines(cmd.header.fields).len > MaxHeaderLines:
-      state.ignore(cmd, "a display header has at most " & $MaxHeaderLines & " lines")
-    else:
-      # each field once, as its menu gives
-      let header = HeaderChoice(auto: cmd.header.auto, fields: uniqueLines(cmd.header.fields))
-      state.panels[k].header = header
-      if state.panels[k].role == prAux:
-        state.change(cmd.origin, s): s.aux.header = header
-      else:
-        state.change(cmd.origin, s): s.plot.header = header
-      state.refetch(k, keepTiles = true)
+  of ckHeader: state.applyCmdHeader(cmd)
   of ckSort:
     let k = state.findPanel(cmd.panel)
     if k < 0: state.ignore(cmd, $cmd.panel & " does not exist")
