@@ -1646,6 +1646,8 @@ type
     joins: seq[Joined]       # the open files joined with survey files, and how
     map: MapState            # core/mapstate: the map's view, the views before it, the
                              # layers hidden; follows the survey
+    compare: CompareState    # core/app/comparestate: the compare window's two slots,
+                             # how B is aligned, the picture of both
     inbox: Inbox             # Poster handles for workers; freed with the last handle
     disk: DiskIo             # core/diskio: the session log, settings and layouts, off this thread
     watch: FolderWatch       # core/watch: the folder listed and the open files, looked at
