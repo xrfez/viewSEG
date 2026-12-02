@@ -16795,6 +16795,137 @@ proc applyCmdStopReading(state: var AppState; cmd: Command) =
     state.log.add(sevInfo, "files", "The " & name & " window stopped waiting for the drive " &
       "of " & file & ": it shows what it had read. Retry reads again.")
 
+proc applyCmdReopen(state: var AppState; cmd: Command) =
+  if cmd.reopenPath.len == 0: state.ignore(cmd, "no file was named")
+  elif state.sessions.anyIt(it.gathered and it.path == cmd.reopenPath):
+    state.ignore(cmd, GatherNoReopen)
+  elif cmd.origin == coAgent and cmd.openChoice.demuxDir.len > 0 and state.askPass == 0:
+    state.ignore(cmd, AskingNotBuilt)
+  else:
+    let path = canonical(cmd.reopenPath)
+    let kind = state.signatureKindOfPath(path)
+    let c = cmd.openChoice
+    if kind != sgNone and (c.standard != scDetect or c.verifyAll or c.twosComplement or
+        c.access != acAuto or c.demuxDir.len > 0):
+      state.ignore(cmd, "a vibrator signature file is decoded, not read as SEG-Y or SEG-D: " &
+        "only its sample interval and its force channels (a .dat) or its time zero (a .vib) " &
+        "can be chosen")
+    elif kind == sgVib and c.signature.swapForces:
+      state.ignore(cmd, "a .vib's channels are named by the file; choose the accelerometer " &
+        "set in the Vibrator window")
+    elif kind == sgDat and c.signature.fromFirstFrame:
+      state.ignore(cmd, "t = 0 at the first frame is a .vib's option: a .dat's t = 0 is its " &
+        "trigger")
+    elif kind == sgNone and c.signature != SignatureChoice():
+      state.ignore(cmd, "the sample interval, force-channel and time-zero options are for " &
+        "vibrator signature files; this file is not one")
+    elif c.signature.intervalUs != 0 and not (c.signature.intervalUs > 0 and
+        c.signature.intervalUs < Inf):
+      state.ignore(cmd, "the sample interval must be more than 0 us and finite")
+    else:
+      if cmd.reopenAll and kind != sgNone:
+        state.sigChoices[sigIndex(kind)] = c.signature
+        if not state.prepared.session.isNil:
+          state.release(move state.prepared.session) # decoded as it was before
+          state.prepared = (NoJob, nil)
+      state.reopenWith(path, c, cmd.origin)
+
+proc applyCmdTheme(state: var AppState; cmd: Command) =
+  if cmd.theme.len > 64 or not cmd.theme.allCharsInSet({'a'..'z', 'A'..'Z', '0'..'9', '-', '_',
+      ' ', '.'}) or ".." in cmd.theme:
+    let shown = if cmd.theme.len > 40: runeSubStr(cmd.theme, 0, 40) & "..." else: cmd.theme
+    state.ignore(cmd, "a theme is named by its file's name (`tokyo-night`), not `" &
+      shown & "`")
+  elif cmd.theme.len > 0 and state.themeNames.len > 0 and cmd.theme notin state.themeNames:
+    state.ignore(cmd, "there is no theme `" & cmd.theme & "`; there are " &
+      state.themeNames.join(", "))
+  else:
+    state.change(cmd.origin, s): s.theme = cmd.theme
+
+proc applyCmdUpdateSurvey(state: var AppState; cmd: Command) =
+  template p: untyped = state.project
+  if not state.inProject: state.ignore(cmd, "no project is open")
+  elif p.readOnly: state.ignore(cmd, "the project is open read-only (" & p.whyReadOnly & ")")
+  elif p.survey == srKeeping:
+    state.ignore(cmd, "the survey is being copied into the project: update it when it is")
+  elif not p.originals.anyIt(it.state == osChanged):
+    state.ignore(cmd, "no survey file of the project changed since it was copied in")
+  else:
+    if p.surveyJob != NoJob: discard state.jobs.cancel(p.surveyJob)
+    p.offer = false
+    p.survey = srKeeping
+    p.surveyJob = state.jobs.submit(JobSpec(title: "Update the project's survey",
+      lane: jlBackground, exclusive: @[p.dir.partOf(SurveyFolder)]), updateSurveyWork(p.dir,
+      p.doc.survey, p.originals,
+      state.inbox.poster))
+    inc p.revision
+
+proc applyCmdSelect(state: var AppState; cmd: Command) =
+  var known: seq[int]
+  var asked = cmd.traces
+  if cmd.all:
+    let k = state.findPanel(MainPanel)
+    let i = if k >= 0: state.shownFile(k) else: -1
+    asked = if i >= 0: state.panels[k].allShown(state.sessions[i].base) else: @[]
+  for t in asked:
+    if state.findTrace(t) >= 0: known.add t
+  if known.len < asked.len:
+    state.ignore(cmd, plural(asked.len - known.len, "trace") & " of " &
+      $asked.len & " are in no open file")
+  if known.len > 0 or cmd.mode == smReplace:
+    state.selection.select(known, cmd.mode)
+
+proc applyCmdSelectPoints(state: var AppState; cmd: Command) =
+  # A range: the points along the line from the one clicked last.
+  let anchor = state.selection.pointAnchor
+  let points = if cmd.pointMode != smRange or cmd.points.len == 0: cmd.points
+               elif state.survey.find(anchor.layer) < 0: @[cmd.points[0]]
+               else: state.survey.lineRange(anchor, cmd.points[0])
+  # A point of a shot log chooses the rows of its shot, all of them (a shot taken twice has
+  # two), and the traces of the file shown that belong to them, in the mode the others are
+  # selected in; the points of other layers are selected as ever.
+  var plain: seq[PointRef]
+  var shotLogId = -1
+  var shotRows: seq[int]
+  for p in points:
+    let li = state.survey.find(p.layer)
+    if li >= 0 and state.survey.layers[li].origin == loShotLog and
+        (shotLogId < 0 or shotLogId == state.survey.layers[li].shotLog):
+      shotLogId = state.survey.layers[li].shotLog
+      for row in state.survey.layers[li].rowsAtPoint(p.point, state.follow.indexOf(shotLogId)):
+        if row notin shotRows: shotRows.add row
+    else: plain.add p
+  var traces: seq[int]
+  if plain.len > 0 or shotLogId < 0:
+    traces = state.survey.tracesAt(plain)
+    case cmd.pointMode
+    of smReplace, smRange: # the points' own traces replace those selected
+      # (the traces first: a replace of them takes the points out too; the
+      # points once, not kept and selected again: half a million of them
+      # took a frame each time)
+      state.selection.select(traces, smReplace)
+      state.selection.selectPoints(plain, smReplace)
+    of smAdd, smRemove:
+      state.selection.selectPoints(plain, cmd.pointMode)
+      state.selection.select(traces, cmd.pointMode)
+    of smToggle:
+      state.selection.selectPoints(plain, cmd.pointMode)
+      let added = plain.len > 0 and plain[0].key in state.selection.pointKeys
+      state.selection.select(traces, if added: smAdd else: smRemove)
+  if shotLogId >= 0:
+    state.selectShotRows(shotLogId, shotRows, traces = true, mode = cmd.pointMode,
+      others = plain.len > 0)
+  # a range starts where the one before did
+  if cmd.pointMode == smRange and state.survey.find(anchor.layer) >= 0:
+    state.selection.pointAnchor = anchor
+  if cmd.jump and traces.len > 0 and shotLogId < 0: state.showPoints(cmd)
+  if cmd.zoomMap and cmd.points.len > 0 and state.map.view.isSet:
+    state.followMap()
+    let v = stationView(state.survey, cmd.points, state.map.view, state.map.limits)
+    if v != state.map.view:
+      state.map.setView(v, true)
+      inc state.map.jumps
+
 proc applyCommand(state: var AppState; cmd: Command) =
   if cmd.kind in AuxRefused:
     let a = state.findPanel(cmd.panel)
@@ -16880,51 +17011,8 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckNamePattern: state.namePattern(cmd)
   of ckOutputText: state.outputText(cmd)
   of ckOutputBinary: state.outputBinary(cmd)
-  of ckReopen:
-    if cmd.reopenPath.len == 0: state.ignore(cmd, "no file was named")
-    elif state.sessions.anyIt(it.gathered and it.path == cmd.reopenPath):
-      state.ignore(cmd, GatherNoReopen)
-    elif cmd.origin == coAgent and cmd.openChoice.demuxDir.len > 0 and state.askPass == 0:
-      state.ignore(cmd, AskingNotBuilt)
-    else:
-      let path = canonical(cmd.reopenPath)
-      let kind = state.signatureKindOfPath(path)
-      let c = cmd.openChoice
-      if kind != sgNone and (c.standard != scDetect or c.verifyAll or c.twosComplement or
-          c.access != acAuto or c.demuxDir.len > 0):
-        state.ignore(cmd, "a vibrator signature file is decoded, not read as SEG-Y or SEG-D: " &
-          "only its sample interval and its force channels (a .dat) or its time zero (a .vib) " &
-          "can be chosen")
-      elif kind == sgVib and c.signature.swapForces:
-        state.ignore(cmd, "a .vib's channels are named by the file; choose the accelerometer " &
-          "set in the Vibrator window")
-      elif kind == sgDat and c.signature.fromFirstFrame:
-        state.ignore(cmd, "t = 0 at the first frame is a .vib's option: a .dat's t = 0 is its " &
-          "trigger")
-      elif kind == sgNone and c.signature != SignatureChoice():
-        state.ignore(cmd, "the sample interval, force-channel and time-zero options are for " &
-          "vibrator signature files; this file is not one")
-      elif c.signature.intervalUs != 0 and not (c.signature.intervalUs > 0 and
-          c.signature.intervalUs < Inf):
-        state.ignore(cmd, "the sample interval must be more than 0 us and finite")
-      else:
-        if cmd.reopenAll and kind != sgNone:
-          state.sigChoices[sigIndex(kind)] = c.signature
-          if not state.prepared.session.isNil:
-            state.release(move state.prepared.session) # decoded as it was before
-            state.prepared = (NoJob, nil)
-        state.reopenWith(path, c, cmd.origin)
-  of ckTheme:
-    if cmd.theme.len > 64 or not cmd.theme.allCharsInSet({'a'..'z', 'A'..'Z', '0'..'9', '-', '_',
-        ' ', '.'}) or ".." in cmd.theme:
-      let shown = if cmd.theme.len > 40: runeSubStr(cmd.theme, 0, 40) & "..." else: cmd.theme
-      state.ignore(cmd, "a theme is named by its file's name (`tokyo-night`), not `" &
-        shown & "`")
-    elif cmd.theme.len > 0 and state.themeNames.len > 0 and cmd.theme notin state.themeNames:
-      state.ignore(cmd, "there is no theme `" & cmd.theme & "`; there are " &
-        state.themeNames.join(", "))
-    else:
-      state.change(cmd.origin, s): s.theme = cmd.theme
+  of ckReopen: state.applyCmdReopen(cmd)
+  of ckTheme: state.applyCmdTheme(cmd)
   of ckNewProject: state.newProject(cmd)
   of ckOpenProject:
     if cmd.projectPath.len == 0: state.ignore(cmd, "no project was named")
@@ -16963,23 +17051,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckProjectFolder: state.projectFolder(cmd)
   of ckProjectCrs: state.projectCrs(cmd)
   of ckClearSurvey: state.clearSurvey(cmd)
-  of ckUpdateSurvey:
-    template p: untyped = state.project
-    if not state.inProject: state.ignore(cmd, "no project is open")
-    elif p.readOnly: state.ignore(cmd, "the project is open read-only (" & p.whyReadOnly & ")")
-    elif p.survey == srKeeping:
-      state.ignore(cmd, "the survey is being copied into the project: update it when it is")
-    elif not p.originals.anyIt(it.state == osChanged):
-      state.ignore(cmd, "no survey file of the project changed since it was copied in")
-    else:
-      if p.surveyJob != NoJob: discard state.jobs.cancel(p.surveyJob)
-      p.offer = false
-      p.survey = srKeeping
-      p.surveyJob = state.jobs.submit(JobSpec(title: "Update the project's survey",
-        lane: jlBackground, exclusive: @[p.dir.partOf(SurveyFolder)]), updateSurveyWork(p.dir,
-        p.doc.survey, p.originals,
-        state.inbox.poster))
-      inc p.revision
+  of ckUpdateSurvey: state.applyCmdUpdateSurvey(cmd)
   of ckHeader: state.applyCmdHeader(cmd)
   of ckSort: state.applyCmdSort(cmd)
   of ckProcessing: state.applyCmdProcessing(cmd)
@@ -16999,20 +17071,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
     let trace = if known: cmd.trace else: -1
     if trace != state.selection.hover:
       discard state.selection.setHover(trace, state.pointsOfTrace(trace))
-  of ckSelect:
-    var known: seq[int]
-    var asked = cmd.traces
-    if cmd.all:
-      let k = state.findPanel(MainPanel)
-      let i = if k >= 0: state.shownFile(k) else: -1
-      asked = if i >= 0: state.panels[k].allShown(state.sessions[i].base) else: @[]
-    for t in asked:
-      if state.findTrace(t) >= 0: known.add t
-    if known.len < asked.len:
-      state.ignore(cmd, plural(asked.len - known.len, "trace") & " of " &
-        $asked.len & " are in no open file")
-    if known.len > 0 or cmd.mode == smReplace:
-      state.selection.select(known, cmd.mode)
+  of ckSelect: state.applyCmdSelect(cmd)
   of ckClearSelection:
     state.selection.clear()
   of ckLoadSurvey:
@@ -17032,56 +17091,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
     else:
       state.map.show(cmd.mapLayer, cmd.shown)
       if cmd.mapScale != 0: state.map.setScale(cmd.mapLayer, cmd.mapScale)
-  of ckSelectPoints:
-    # A range: the points along the line from the one clicked last.
-    let anchor = state.selection.pointAnchor
-    let points = if cmd.pointMode != smRange or cmd.points.len == 0: cmd.points
-                 elif state.survey.find(anchor.layer) < 0: @[cmd.points[0]]
-                 else: state.survey.lineRange(anchor, cmd.points[0])
-    # A point of a shot log chooses the rows of its shot, all of them (a shot taken twice has
-    # two), and the traces of the file shown that belong to them, in the mode the others are
-    # selected in; the points of other layers are selected as ever.
-    var plain: seq[PointRef]
-    var shotLogId = -1
-    var shotRows: seq[int]
-    for p in points:
-      let li = state.survey.find(p.layer)
-      if li >= 0 and state.survey.layers[li].origin == loShotLog and
-          (shotLogId < 0 or shotLogId == state.survey.layers[li].shotLog):
-        shotLogId = state.survey.layers[li].shotLog
-        for row in state.survey.layers[li].rowsAtPoint(p.point, state.follow.indexOf(shotLogId)):
-          if row notin shotRows: shotRows.add row
-      else: plain.add p
-    var traces: seq[int]
-    if plain.len > 0 or shotLogId < 0:
-      traces = state.survey.tracesAt(plain)
-      case cmd.pointMode
-      of smReplace, smRange: # the points' own traces replace those selected
-        # (the traces first: a replace of them takes the points out too; the
-        # points once, not kept and selected again: half a million of them
-        # took a frame each time)
-        state.selection.select(traces, smReplace)
-        state.selection.selectPoints(plain, smReplace)
-      of smAdd, smRemove:
-        state.selection.selectPoints(plain, cmd.pointMode)
-        state.selection.select(traces, cmd.pointMode)
-      of smToggle:
-        state.selection.selectPoints(plain, cmd.pointMode)
-        let added = plain.len > 0 and plain[0].key in state.selection.pointKeys
-        state.selection.select(traces, if added: smAdd else: smRemove)
-    if shotLogId >= 0:
-      state.selectShotRows(shotLogId, shotRows, traces = true, mode = cmd.pointMode,
-        others = plain.len > 0)
-    # a range starts where the one before did
-    if cmd.pointMode == smRange and state.survey.find(anchor.layer) >= 0:
-      state.selection.pointAnchor = anchor
-    if cmd.jump and traces.len > 0 and shotLogId < 0: state.showPoints(cmd)
-    if cmd.zoomMap and cmd.points.len > 0 and state.map.view.isSet:
-      state.followMap()
-      let v = stationView(state.survey, cmd.points, state.map.view, state.map.limits)
-      if v != state.map.view:
-        state.map.setView(v, true)
-        inc state.map.jumps
+  of ckSelectPoints: state.applyCmdSelectPoints(cmd)
   of ckSelectShotRows:
     if state.findShotLog(cmd.shotLogId) < 0:
       state.ignore(cmd, "no shot log has the id " & $cmd.shotLogId)
