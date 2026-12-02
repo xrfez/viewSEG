@@ -13,6 +13,9 @@
 ## argument given to checkMove. With imports not counted as reaching,
 ## `drift_with_import_passes` failed: drift: new.nim mentions Unit, whose ==
 ## is defined in defs.nim, which it does not import.
+## Before busyCheck existed, `busy_reports_a_moved_item_only` did not compile:
+## undeclared identifier: 'busyCheck'. With deleted diff lines ignored, that
+## test failed: "track-hit" was not in the report.
 
 import std/[os, osproc, sequtils, strutils, tempfiles]
 import ../tools/movecheck
@@ -87,10 +90,27 @@ proc extractRepo(ownerBody: string): string =
 proc driftRepo(headNew: string): string =
   result = newRepo()
   writeFile(result / "old.nim", "proc alpha(u: Unit) =\n  discard u == u\n")
-  writeFile(result / "defs.nim", "type Unit = object\n  n: int\nproc `==`*(a, b: Unit): bool =\n  a.n == b.n\n")
+  writeFile(result / "defs.nim", "type Unit = object\n  n: int\n" &
+    "proc `==`*(a, b: Unit): bool =\n  a.n == b.n\n")
   commitAll(result, "base")
   writeFile(result / "old.nim", "")
   writeFile(result / "new.nim", headNew)
+
+proc busyRepo(): string =
+  result = newRepo()
+  writeFile(result / "old.nim", "proc alpha() = echo 1\nproc stay() = echo 2\n")
+  commitAll(result, "base")
+  git(result, "checkout", "-b", "track-hit")
+  writeFile(result / "old.nim", "proc alpha() = echo 9\nproc stay() = echo 2\n")
+  commitAll(result, "edit alpha")
+  git(result, "checkout", "main")
+  git(result, "checkout", "-b", "track-miss")
+  writeFile(result / "old.nim", "proc alpha() = echo 1\nproc stay() = echo 8\n")
+  commitAll(result, "edit stay")
+  git(result, "checkout", "main")
+  writeFile(result / "old.nim", "proc stay() = echo 2\n")
+  writeFile(result / "new.nim", "proc alpha() = echo 1\n")
+  commitAll(result, "move")
 
 proc names(items: seq[Item]): seq[string] =
   result = @[]
@@ -262,6 +282,29 @@ proc main*() =
     except ValueError as e:
       msg = e.msg
     doAssert "1" in msg, msg
+
+  block busy_reports_a_moved_item_only:
+    let repo = busyRepo()
+    let got = busyCheck(repo, "main", "file old.nim -> new.nim\n")
+    let text = got.join("\n")
+    doAssert "track-hit" in text, text
+    doAssert "alpha" in text, text
+    doAssert "track-miss" notin text, text
+
+  block busy_forwarder_and_extract_are_reported:
+    let repo = busyRepo()
+    let fwd = busyCheck(repo, "main", "file old.nim -> new.nim\nforwarder stay\n")
+    doAssert "track-miss" in fwd.join("\n"), fwd.join("\n")
+    let glue = newRepo()
+    writeFile(glue / "old.nim", "proc glue() =\n  echo 1\nproc other() = echo 0\n")
+    commitAll(glue, "base")
+    git(glue, "checkout", "-b", "track-glue")
+    writeFile(glue / "old.nim", "proc glue() =\n  echo 9\nproc other() = echo 0\n")
+    commitAll(glue, "edit glue")
+    git(glue, "checkout", "main")
+    let ex = busyCheck(glue, "main", "file old.nim -> new.nim\nextract glue -> owner\n")
+    doAssert "track-glue" in ex.join("\n"), ex.join("\n")
+    doAssert "glue" in ex.join("\n")
 
   block index_marks_overload_and_callees:
     let src = "proc alpha() = discard\nproc beta() =\n  alpha()\nproc beta(n: int) =\n  alpha()\n"

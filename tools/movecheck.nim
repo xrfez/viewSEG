@@ -5,6 +5,24 @@
 ##
 ##   nim r tools/movecheck.nim index <file> [--rev:REV]
 ##   nim r tools/movecheck.nim check --base:REV [--head:REV] [--src:DIR] <mapfile>
+##   nim r tools/movecheck.nim busy [--against:BRANCH] <mapfile>
+##
+## A map file, one statement a line (`#` starts a comment):
+##
+##   file old.nim -> new.nim
+##   sub bag.left -> c.left
+##   forwarder stay
+##   extract glue -> owner in new.nim
+##   drift-ok Unit kept for its fields
+##
+## `check` compares `--base` with `--head` (empty: the work tree). It prints
+## stayed diffs, silenced drift and failures. Exit 1 when a removed item, an
+## extract or an overload drift fails. `busy` lists local `track-*` branches
+## not merged into `--against` (default: the current branch). A branch is
+## listed when `git diff <against>...<branch>` changes a line of an item the
+## map moves, forwards or extracts from. Exit 1 if any; otherwise it prints
+## `none`. Which items moved is read from `--against` (the work tree, when
+## that branch is checked out), because the map does not name them.
 ##
 ## `index` prints one tab-separated line per top-level item: kind, name,
 ## `exported` or `private`, first line, last line, the word `overload` when
@@ -20,7 +38,7 @@
 ## alone on its line is cut into entries. The keyword line and the comments
 ## above it belong to the first entry.
 
-import std/[os, osproc, parseopt, sets, strutils, tables]
+import std/[algorithm, os, osproc, parseopt, sets, strutils, tables]
 
 type
   Item* = object
@@ -1262,9 +1280,174 @@ proc cmdCheck(baseRev, headRev, srcDir, mapPath: string) =
   if got.removed.len > 0 or got.extracts.len > 0 or got.drift.len > 0:
     quit 1
 
+proc stripAB(path: string): string =
+  var p = path
+  if p.len >= 2 and p[0] == '"' and p[^1] == '"':
+    p = p[1 ..< ^1]
+  if p.startsWith("a/") or p.startsWith("b/"):
+    p = p[2 .. ^1]
+  result = p
+
+proc hunkMinus(diffText: string): seq[tuple[path: string, lines: seq[int]]] =
+  ## Changed lines of the old side of a unified diff, one entry per hunk.
+  result = @[]
+  var path = ""
+  var oldLine = 0
+  var active = false
+  var touched: seq[int] = @[]
+  template flush() =
+    if active and path.len > 0 and touched.len > 0:
+      result.add (path, touched)
+    touched = @[]
+    active = false
+  for line in diffText.splitLines:
+    if line.startsWith("diff --git "):
+      flush()
+      let parts = line.split(' ')
+      if parts.len >= 4:
+        path = stripAB(parts[^1])
+      else:
+        path = ""
+    elif line.startsWith("@@ "):
+      flush()
+      let bits = line.split(' ')
+      if bits.len < 2 or bits[1].len < 2 or bits[1][0] != '-':
+        continue
+      let body = bits[1][1 .. ^1]
+      let comma = body.find(',')
+      if comma < 0:
+        oldLine = parseInt(body)
+      else:
+        oldLine = parseInt(body[0 ..< comma])
+      active = true
+      touched = @[]
+    elif active:
+      if line.len == 0 or line[0] == '+':
+        discard
+      elif line[0] == '-':
+        touched.add oldLine
+        inc oldLine
+      elif line[0] == '\\':
+        discard
+      else:
+        inc oldLine
+  flush()
+
+proc trackBranches(repo, against: string): seq[string] =
+  result = @[]
+  let (output, code) = runGit(repo, ["-c", "color.ui=never", "branch", "--no-merged",
+    against, "--list", "track-*"])
+  if code != 0:
+    userError("no revision " & against)
+  for raw in output.splitLines:
+    var line = raw.strip
+    if line.startsWith("*"):
+      line = line[1 .. ^1].strip
+    if line.startsWith("track-"):
+      result.add line
+  result.sort()
+
+proc mergeBase(repo, a, b: string): string =
+  let (output, code) = runGit(repo, ["merge-base", a, b])
+  if code == 0:
+    result = output.strip
+
+proc postRev(repo, against: string): string =
+  ## Empty when `against` is the checked-out branch, so an uncommitted move counts.
+  let (output, code) = runGit(repo, ["rev-parse", "--abbrev-ref", "HEAD"])
+  if code == 0 and (output.strip == against or against == "HEAD"):
+    return ""
+  result = against
+
+proc interestAt(repo, preRev, postRev: string, parsed: MapFile): HashSet[string] =
+  result = initHashSet[string]()
+  for pair in parsed.files:
+    for it in classify(itemsAt(repo, preRev, pair.oldPath),
+        itemsAt(repo, postRev, pair.oldPath)).removed:
+      if it.name.len > 0:
+        result.incl normIdent(it.name)
+  for name in parsed.forwarders:
+    result.incl normIdent(name)
+  for ex in parsed.extracts:
+    result.incl normIdent(ex.glue)
+
+proc busyCheck*(repo, against, mapText: string): seq[string] =
+  ## Local `track-*` branches not merged into `against` whose diff changes a
+  ## line of an item the map moves, forwards or extracts from. Empty when none.
+  ## A missing branch or a bad map line raises `ValueError`.
+  result = @[]
+  if against.len == 0:
+    userError("busy needs a branch")
+  ensureRev(repo, against)
+  let parsed = parseMap(mapText)
+  if parsed.files.len == 0:
+    userError("map has no file line")
+  let post = postRev(repo, against)
+  var oldPaths: seq[string] = @[]
+  for pair in parsed.files:
+    oldPaths.add pair.oldPath
+  for branch in trackBranches(repo, against):
+    let pre = mergeBase(repo, against, branch)
+    if pre.len == 0:
+      continue
+    let names = interestAt(repo, pre, post, parsed)
+    if names.len == 0:
+      continue
+    var args = @["-c", "color.ui=never", "diff", against & "..." & branch, "--"]
+    for path in oldPaths:
+      args.add path
+    let (diffText, code) = runGit(repo, args)
+    if code != 0:
+      continue
+    for hit in hunkMinus(diffText):
+      let items = itemsAt(repo, pre, hit.path)
+      var byItem: Table[int, seq[int]]
+      for line in hit.lines:
+        var idx = -1
+        for i, it in items:
+          if line >= it.firstLine and line <= it.lastLine and normIdent(it.name) in names:
+            idx = i
+            break
+        if idx >= 0:
+          if idx notin byItem:
+            byItem[idx] = @[]
+          byItem[idx].add line
+      var idxs: seq[int] = @[]
+      for idx, _ in byItem:
+        idxs.add idx
+      idxs.sort()
+      for idx in idxs:
+        var lo = byItem[idx][0]
+        var hi = lo
+        for n in byItem[idx]:
+          if n < lo:
+            lo = n
+          if n > hi:
+            hi = n
+        result.add branch & ": " & items[idx].name & " (" & hit.path & ") lines " &
+          $lo & "-" & $hi
+
+proc cmdBusy(against, mapPath: string) =
+  if not fileExists(mapPath):
+    userError("no file " & mapPath)
+  var branch = against
+  if branch.len == 0:
+    let (output, code) = runGit(repoRoot(), ["rev-parse", "--abbrev-ref", "HEAD"])
+    if code != 0 or output.strip == "HEAD":
+      userError("busy needs --against")
+    branch = output.strip
+  let got = busyCheck(repoRoot(), branch, readFile(mapPath))
+  if got.len == 0:
+    echo "none"
+  else:
+    for line in got:
+      echo line
+    quit 1
+
 proc usage(): string =
   "usage: movecheck index <file> [--rev:REV]\n" &
-    "       movecheck check --base:REV [--head:REV] [--src:DIR] <mapfile>"
+    "       movecheck check --base:REV [--head:REV] [--src:DIR] <mapfile>\n" &
+    "       movecheck busy [--against:BRANCH] <mapfile>"
 
 proc main() =
   var
@@ -1273,6 +1456,7 @@ proc main() =
     baseRev = ""
     headRev = ""
     srcDir = "src"
+    against = ""
   for kind, key, val in getopt():
     case kind
     of cmdArgument:
@@ -1283,6 +1467,7 @@ proc main() =
       of "base": baseRev = val
       of "head": headRev = val
       of "src": srcDir = val
+      of "against": against = val
       else: userError("unknown option --" & key)
     of cmdEnd:
       discard
@@ -1299,6 +1484,10 @@ proc main() =
     if baseRev.len == 0:
       userError("check needs --base")
     cmdCheck(baseRev, headRev, srcDir, args[1])
+  of "busy":
+    if args.len < 2:
+      userError("busy needs a map file")
+    cmdBusy(against, args[1])
   else:
     userError("unknown command " & args[0])
 
