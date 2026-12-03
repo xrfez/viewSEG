@@ -677,15 +677,16 @@ proc agentField(a: AgentSign; t: Theme; marks: var Marks; res: var StatusOutput)
 
 proc drawStatusBar*(fonts: Fonts; t: Theme; info: ChromeInfo; job: JobStatus;
     fields: openArray[ReadoutField]; at: Pick; marks: var Marks;
-    mapCursor = ""; linkNote = ""; profileNote = ""; amplitude = aiCounts): StatusOutput =
+    mapCursor = ""; linkNote = ""; profileNote = ""; amplitude = aiCounts;
+    refusal = ""): StatusOutput =
   ## The status strip along the bottom of the main window: the sign that
   ## agent control is on (`info.agent`), the running job, then the readout
   ## of `fields` at `at` (blank where a value is not known),
   ## or, with the pointer over the map, its coordinates (`mapCursor`); why
-    ## the hover lights nothing up in the other view (`linkNote`); a sentence
-    ## when the vibrator QC profile was stored (`profileNote`); the theme
-    ## and the scale on the right. A right click on it opens the menu that
-    ## chooses the fields.
+  ## the hover lights nothing up in the other view (`linkNote`); a sentence
+  ## when the vibrator QC profile was stored (`profileNote`); why a project
+  ## was not opened (`refusal`); the theme and the scale on the right. A
+  ## right click on it opens the menu that chooses the fields.
   result = StatusOutput(cancel: NoJob)
   let style = igGetStyle()
   let height = round(igGetFontSize() + 2 * style.FramePadding.y + 2)
@@ -730,6 +731,12 @@ proc drawStatusBar*(fonts: Fonts; t: Theme; info: ChromeInfo; job: JobStatus;
       igTextUnformatted(profileNote.cstring, nil)
       igPopStyleColor(1)
       marks.mark("status.profile")
+      igSameLine(0, 16)
+    if refusal.len > 0:
+      igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlWarning]))
+      igTextUnformatted(refusal.cstring, nil)
+      igPopStyleColor(1)
+      marks.mark("status.refusal")
       igSameLine(0, 16)
     let right = info.themeName & "   " & $int(round(info.scale * 100)) & " %"
     let w = igCalcTextSize(right.cstring, nil, false, -1).x

@@ -1710,7 +1710,8 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     if ui.core.hoverNote.len > 0: ui.core.hoverNote
     elif fromFile.len > 0: fromFile
     else: withAuxHint(ui.core.correlateNote),
-    if ui.core.profileNoted: ProfileStored else: "", ui.core.settings.amplitudeIn)
+    if ui.core.profileNoted: ProfileStored else: "", ui.core.settings.amplitudeIn,
+    ui.core.openRefusal)
   if status.choseAmplitude:
     ui.core.apply Command(kind: ckSettings,
       settings: ui.core.settings.withAmplitudeIn(status.amplitude))

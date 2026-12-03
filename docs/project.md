@@ -338,8 +338,8 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   child of a set, and of `(outputBinaries)`, is kept and written back.
 - **Versioned.** `version` is the document's format. A reader skips what it does not
   know and writes it back as it was, so a later version can add fields beside these. A
-  document of a newer version than the program knows is opened read-only, and the
-  program says so.
+  document of a newer version than the program knows is not opened, and the
+  program says why.
 - **Relative paths, with the absolute one beside.** Every path is kept twice: relative to
   the project folder (`path`) and as it was when last found (`absolute`). It is looked for
   relative first, then absolute, then as a folder of the same name beside the project
@@ -548,7 +548,8 @@ open uses them, and the Settings window says, under the noisy-trace area, that t
 project uses its own (**Project > Project...**, **QC limits** changes it; Settings still
 sets the program's value). A value outside its range is refused, and the section says why
 under the boxes; nothing is stored. A group the project does not keep uses the program's
-value, as it is now. A project opened read-only shows the section dimmed and says so.
+value, as it is now. A project that cannot be written is not opened, so the section is not
+shown for it.
 **Use the program's**, beside a group this project keeps, gives that group back: its fields
 leave the project, as if they had never been set, and every count and report made from now
 on uses the program's value, including a later change of it. A group that is already the
@@ -615,10 +616,9 @@ the project), Update from the original when an original changed, and Close proje
 The first program to open a project holds its lock (`.lock`, through `fs.lockFile`, for as
 long as it has the project open; the system lets it go when the program ends however it
 ends) and writes `owner.nif` beside it (the computer, the user, the process, since when).
-A second program that opens the project finds the lock taken and opens it **read-only**:
-everything is shown and usable, nothing it does is written into the project (its edits are
-for the session), the title says so and the Project window names who has it open. Two
-programs never write the project at once, so the project needs no merging.
+A second program that opens the project finds the lock taken and does not open it: the log
+and the status line name who has it open, and say that it was not opened. Nothing of that
+project is held. Two programs never write the project at once, so the project needs no merging.
 
 ## Threads and files
 
@@ -707,7 +707,7 @@ Each choice the draft left open, with the user's answer (2026-11-15).
 11. **Edits on a file outside the project's data folders go into the project too.**
     Confirmed.
 12. **The project has its own display presets.** Confirmed.
-13. **A second program opens a project read-only.** Confirmed.
+13. **A second program does not open a project it cannot write.** Confirmed.
 14. **An agent's survey imports and trace edits are not written into a project.**
     Confirmed.
 15. **v1 holds** the defaults of the draft and, added by the user, **the plot's filters

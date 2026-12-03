@@ -601,8 +601,8 @@ header to sort by it (again for the other way); Warnings, FFID and the source co
 sort. The totals count the whole run, not only the rows the filter leaves in sight.
 The configuration text above the results is the one the run used; when the settings differ
 now, a line says so. A chosen file that cannot be read, or is no signature file, is listed with
-that problem; a chosen folder that does not exist says that it could not be listed. In a
-project opened read-only, the window says that the QC settings cannot be kept in it.
+that problem; a chosen folder that does not exist says that it could not be listed. A
+project that cannot be written is not opened, so its QC settings are not changed.
 
 Every file gives its own 100 % force where it can: a `.dat` from its target force (needs the
 counts-per-pound scale and the drive level), a `.vib` from its header's hold-down weight (needs
@@ -1894,8 +1894,8 @@ header names (a space at either end, or a capital letter, does not count as a di
 A header name longer than 120 characters is not remembered and is not matched.
 Messages then says "Columns set as in the last shot log." When the columns do not match,
 or a header name is longer than that, the meanings are guessed, as they are when nothing
-is remembered, and Messages says nothing extra. A project open read-only still uses the
-remembered map and does not write a new one.
+is remembered, and Messages says nothing extra. A project that cannot be written is not
+opened, so it does not write a new map.
 With no project open, nothing is remembered.
 
 **Shots on the map.** When the columns include X and Y, the Map shows the log's shots as a
@@ -2002,8 +2002,8 @@ the log is removed. `samples/land/shotlog.csv` is a small table of this kind.
 there are several; the question says how many). The Shot log window empties, the map loses the
 shots, and an open project keeps no copy of them and no longer brings them back when it is
 opened. The log files on disk are never opened for writing or removed. The item is dim, with a
-tooltip saying why, while no log is loaded; a project opened read-only keeps its log, and the
-command says so in Messages. Edits to cells are not kept, and there is no undo.
+tooltip saying why, while no log is loaded; a project that cannot be written is not opened,
+so its log is not changed. Edits to cells are not kept, and there is no undo.
 
 ### Slice by shot log
 

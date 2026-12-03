@@ -1069,6 +1069,7 @@ type
     profileNoteBase: VibQcProfile ## the stored profile as the Messages window last heard of it
     profileNoteAt: MonoTime ## when the stored profile last changed, once not yet said
     profileNoteFile: string ## the file of the window that changed it
+    openRefusal: string ## the status line when a project was not opened; "" otherwise
     correlateSaid: string ## the sentence logged last, so the same one is not said again
     picksSaid: bool ## the picks sentence was said this run
     correlateLimit: int64
@@ -1798,6 +1799,10 @@ func correlateNote*(state: AppState): string {.inline.} =
 func profileNoted*(state: AppState): bool {.inline.} =
   ## Whether the status line should say the vibrator QC profile was stored.
   state.profileNoted
+
+func openRefusal*(state: AppState): lent string {.inline.} =
+  ## The status line's sentence when a project was not opened; "" otherwise.
+  state.openRefusal
 
 func correlating*(state: AppState): bool {.inline.} =
   ## Whether a correlation is running.
@@ -10574,7 +10579,9 @@ func vendorGen*(state: AppState): int {.inline.} =
   state.vendor.gen
 
 proc takeOpened(state: var AppState; m: sink Msg) =
-  ## A project opened (or made) by its job: the session becomes its own.
+  ## A project opened (or made) by its job: the session becomes its own. One that
+  ## cannot be written is not adopted: the previous project stays, as when the
+  ## document is missing, and the log and the status line say why.
   template p: untyped = state.project
   template news: untyped = m.news
   if m.job != p.job:
@@ -10586,9 +10593,18 @@ proc takeOpened(state: var AppState; m: sink Msg) =
   let by = p.jobBy
   let useSurvey = p.useSurvey
   let dir = news.dir
+  state.openRefusal = ""
   if news.failure.len > 0:
     state.log.add(sevError, "project", "Cannot " & (if news.created: "make" else: "open") &
       " the project " & dir & ": " & news.failure & ".")
+    return
+  let sentence = refusedOpen(news.doc.name, dir, news.lock, news.doc.version, news.owner)
+  if sentence.len > 0:
+    state.openRefusal = sentence
+    state.log.add(sevError, "project", sentence)
+    if news.lock.locked:
+      discard state.jobs.submit(JobSpec(title: "Let the project go", lane: jlInteractive,
+        cancellable: false), unlockWork(stageRelease(news.dir, news.lock)))
     return
   let wasIn = p.dir.len > 0
   var wasMarks: seq[(string, string)] = @[]

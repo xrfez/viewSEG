@@ -545,6 +545,21 @@ proc importDatabaseWork*(folder, recordsPath, projectId: string; access: Records
         if not told:
           idle("The records database was not replaced.")
 
+proc refusedOpen*(name, dir: string; lock: FileLock; version: int; owner: Owner): string =
+  ## The one sentence when the project in `dir` cannot be written; "" when it can.
+  ## Names the project and the cause, and ends "it was not opened".
+  let why =
+    if not lock.locked and lock.failure.len > 0:
+      "the project's lock file cannot be opened (" & lock.failure & ")"
+    elif not lock.locked:
+      owner.words & " has it open"
+    elif version > ProjectVersion:
+      "a newer viewSEG made it"
+    else:
+      return ""
+  let shown = if name.len > 0: name else: untitled(dir)
+  "The project " & shown & " (" & dir & "): " & why & "; it was not opened."
+
 proc noteOlderReadOnly(dir, home, id: string; to: Poster; job: JobId) =
   ## Says, once, when the project's own records database is from an older version.
   ## Nothing is renamed: a read-only project is not written. A missing, current or
@@ -564,8 +579,8 @@ proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
   ## reference choice, the presets, the processing, the survey) is written
   ## before this job reads it, or a fast reopen would load the one from before.
   ## With `writes` given, it first waits for the disk thread's earlier work (`flush`).
-  ## `recordsHome` is the configuration folder: a read-only project looks there for
-  ## an older records database and says so, and renames nothing.
+  ## A project that cannot be written is not opened, so `recordsHome` is not looked at.
+  discard recordsHome
   result = proc (ctx: JobContext) {.gcsafe.} =
     var news = ProjectNews(dir: dir, kind: pnOpened, created: make)
     {.cast(gcsafe).}:
@@ -586,8 +601,8 @@ proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
         if news.doc.name.len == 0: news.doc.name = untitled(dir)
         letGo(0, dir) # (a close of this project not yet carried out: see `stageRelease`)
         news.lock = fs.lockFile(dir / LockName, initDuration())
-        if news.lock.locked:
-          if news.doc.version <= ProjectVersion: prepareVendorFolder(dir) # (a read-only project is left alone)
+        if news.lock.locked and news.doc.version <= ProjectVersion:
+          prepareVendorFolder(dir)
           try:
             writeWhole(dir / OwnerName, ownerDocument(Owner(host: hostName(),
               user: getEnv("USER", getEnv("USERNAME")), pid: getCurrentProcessId(),
@@ -595,7 +610,7 @@ proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
           except CatchableError:
             discard # a note only
           sweepShotLogTemps(dir, news.doc.shotLogs)
-        else:
+        elif not news.lock.locked:
           try: news.owner = readOwner(fs.readFile(dir / OwnerName))
           except CatchableError: discard
         let layout = dir / ProjectLayoutName
@@ -617,9 +632,10 @@ proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
       except CatchableError as e:
         if news.lock.locked: fs.unlock(news.lock)
         news.failure = e.msg.splitLines()[0]
-      if news.failure.len == 0 and
-          (not news.lock.locked or news.doc.version > ProjectVersion):
-        noteOlderReadOnly(dir, recordsHome, news.doc.id, to, ctx.id)
+      if news.failure.len == 0:
+        let sentence = refusedOpen(news.doc.name, dir, news.lock, news.doc.version,
+          news.owner)
+        if sentence.len > 0: ctx.setPhase(sentence)
     discard ctx.progress(1, 1)
     to.post(ctx.id, news)
 

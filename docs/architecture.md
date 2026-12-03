@@ -1149,7 +1149,7 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   (`leaveProject`) brings back the user's own. The document is written by the disk thread
   as the settings are; `survey.bin` by its job, renamed only when whole. One program at a
   time writes a project: the first holds `.lock` (`fs.lockFile`) and names itself in
-  `owner.nif`; a second opens it read-only (`ProjectState.readOnly`: nothing is written).
+  `owner.nif`; a second does not open it (the log and the status line say why).
   **Earlier outputs** (with a project or without): the lookup of an opened file gives
   the other contents with edits seen at its path and the edit sets set apart there; the
   contents of its size and ends that no hash tells from it come when its hash does
