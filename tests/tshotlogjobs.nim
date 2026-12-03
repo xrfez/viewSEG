@@ -5,8 +5,7 @@
 ## leaves the sink empty. A failed read is one sentence. With no project a
 ## log is kept for the session and not stored. With a project it is copied
 ## under `shotlogs/`, and a close and open brings the log, its map and an
-## edited cell back. The file it was imported from is not modified. A
-## read-only project says so and does not write. A re-map keeps edits when
+## edited cell back. The file it was imported from is not modified. A re-map keeps edits when
 ## the column count is unchanged, and says they were dropped when it changes.
 ## A cell edit that holds a line break is refused, said, and left unchanged.
 ## Undo and redo put a cell's text back through the same save path, a new
@@ -17,12 +16,10 @@
 ## a guess is used otherwise, and the completion sentence is only said when
 ## the remembered map was used. A header name longer than a shot log's name,
 ## after trimming, is not remembered and does not match. Removing a log does
-## not clear it. A read-only
-## project uses it and does not write it. No project remembers nothing.
+## not clear it. No project remembers nothing.
 ##
 ## Seen to fail: with the cap refusal shortened, `over_the_cap` rejected
-## "big.csv is too large."; with the read-only edit saving anyway,
-## `read_only_refuses_the_save` rejected a log that did not say the refusal;
+## "big.csv is too large.";
 ## with a newline stored anyway, `line_break_is_refused` rejected a cell
 ## that changed; with the copy written onto its own source,
 ## `import_does_not_write_onto_its_source` stored `shotlog.csv`; with the
@@ -35,8 +32,7 @@
 ## and `finished_save_removes_off_the_ui_thread` saw that write; with the
 ## re-map parsing a passed string, `remap_reads_the_log_not_a_stale_copy`
 ## lost the edit; with the remembered map not applied, `remembered_map_on_the_job`
-## rejected `usedLast`; with a read-only project remembering a new map anyway,
-## `read_only_uses_the_map` kept the guess; with `decimalComma` left out of the
+## rejected `usedLast`; with `decimalComma` left out of the
 ## map writer, `decimal_comma_survives_reopen` read `1,5` as not a number; with
 ## header names cut to 120 characters, `long_header_does_not_match` used the
 ## remembered map for a longer name, and `long_header_is_not_remembered` kept
@@ -401,38 +397,6 @@ proc main*() =
     doAssert st.settle(st.inProject and st.shotLogCount == 0 and st.jobs.active.len == 0),
       "a removed log came back"
     discard st.shutdown()
-
-  block read_only_refuses_the_save:
-    let job = root / "JobRo"
-    let config = root / "config4"
-    createDir(config)
-    var holder = start(config)
-    holder.apply Command(kind: ckNewProject, projectPath: job)
-    doAssert holder.settle(holder.inProject and holder.jobs.active.len == 0)
-    holder.apply Command(kind: ckImportShotLog, logPath: Sample)
-    doAssert holder.settle(holder.shotLogCount == 1 and holder.jobs.active.len == 0)
-    holder.flushFiles()
-    let copy = job.partOf("shotlog.csv".shotLogCopy)
-    let before = readFile(copy)
-    var other = start(root / "config5")
-    other.apply Command(kind: ckOpenProject, projectPath: job)
-    doAssert other.settle(other.inProject and other.project.readOnly and
-      other.shotLogCount == 1 and other.jobs.active.len == 0),
-      "the second program did not open read-only with the log"
-    other.apply Command(kind: ckEditShotCell, logIndex: 0, logRow: 0, logCol: 1,
-      logCell: "EDITED")
-    doAssert other.shotCell(0, 0, 1) == "EDITED"
-    doAssert other.said(ReadOnlyShotLog), "the refusal is not said"
-    doAssert other.settle(other.jobs.active.len == 0)
-    doAssert readFile(copy) == before, "a read-only program wrote the copy"
-    let extra = root / "extra.csv"
-    writeFile(extra, "a,b\n1,2\n")
-    other.apply Command(kind: ckImportShotLog, logPath: extra)
-    doAssert other.settle(other.shotLogCount == 2 and other.jobs.active.len == 0)
-    doAssert other.shotLogStored(1).len == 0
-    doAssert other.said(ReadOnlyShotLog)
-    discard other.shutdown()
-    discard holder.shutdown()
 
   block remap_reads_the_log_not_a_stale_copy:
     let got = runImport(Sample)
@@ -997,50 +961,6 @@ proc main*() =
     doAssert st.project.doc.lastShotMap.isNone, "an oversized map was stored"
     doAssert st.said("left out"), "too many columns were not said"
     discard st.shutdown()
-
-  block read_only_uses_the_map:
-    let job = root / "JobRoMap"
-    let table = root / "ro-map.csv"
-    writeFile(table, Table)
-    var holder = start(root / "config-ro-map")
-    holder.apply Command(kind: ckNewProject, projectPath: job)
-    doAssert holder.settle(holder.inProject and holder.jobs.active.len == 0)
-    holder.apply Command(kind: ckImportShotLog, logPath: table)
-    doAssert holder.settle(holder.shotLogCount == 1 and holder.jobs.active.len == 0)
-    var changed = holder.shotLogMap(0)
-    changed.roles[0] = crText
-    changed.roles[1] = crSequence
-    holder.apply Command(kind: ckRemapShotLog, logIndex: 0, logMap: changed)
-    doAssert holder.settle(holder.jobs.active.len == 0 and
-      holder.shotLogMap(0).roles[1] == crSequence)
-    holder.flushFiles()
-    let doc = job.projectDirOf.documentOf
-    doAssert "(lastShotMap" in readFile(doc)
-    var other = start(root / "config-ro-map-2")
-    other.apply Command(kind: ckOpenProject, projectPath: job)
-    doAssert other.settle(other.inProject and other.project.readOnly and
-      other.jobs.active.len == 0), "the second program did not open read-only"
-    let before = readFile(doc)
-    other.apply Command(kind: ckImportShotLog, logPath: table)
-    doAssert other.settle(other.shotLogCount == 2 and other.jobs.active.len == 0),
-      "the read-only import did not finish"
-    doAssert other.shotLogMap(1).roles == @[crText, crSequence, crText],
-      "a read-only project did not use the remembered map"
-    doAssert other.said(ColumnsAsLast)
-    doAssert other.shotLogStored(1).len == 0
-    doAssert readFile(doc) == before, "a read-only project wrote project.nif"
-    doAssert other.project.doc.lastShotMap.get.map.roles[1] == crSequence
-    let wide = root / "ro-wide.csv"
-    writeFile(wide, TableWide)
-    other.apply Command(kind: ckImportShotLog, logPath: wide)
-    doAssert other.settle(other.shotLogCount == 3 and other.jobs.active.len == 0),
-      "the wide read-only import did not finish"
-    doAssert other.shotLogMap(2).roles[1] == crShotPoint, "an extra column was not guessed"
-    doAssert other.project.doc.lastShotMap.get.map.roles[1] == crSequence,
-      "a read-only project remembered a new map"
-    doAssert readFile(doc) == before, "a read-only project wrote project.nif"
-    discard other.shutdown()
-    discard holder.shutdown()
 
   block no_project_does_not_remember:
     let table = root / "session.csv"

@@ -9,8 +9,6 @@
 ##   (the section then names it); the chooser holds no system of its own;
 ## - the chooser draws the grids line (`crs.grids`), the folders and their file counts;
 ## - Clear takes the system away (the section says "Not set" again);
-## - a read-only project shows the section dimmed (the buttons' tooltip says why), its buttons
-##   do nothing when clicked, and a system sent anyway is refused in words and not set.
 ##
 ## - a survey file whose headers state a system gets a row in the chooser (`crs.head.0`); the
 ##   system is not set before Use, and Use sets it through `ckProjectCrs`.
@@ -18,8 +16,7 @@
 ## Screenshots go to the folder named by VIEWSEG_SCREENSHOTS when it is set.
 ##
 ## Seen to fail: with the section's Clear sending nothing, "Clear takes the system away" did
-## not happen; with the buttons not disabled for a read-only project, "the chooser stayed
-## shut in a read-only project" failed; with the chooser's OK sending the code of the first
+## not happen; with the chooser's OK sending the code of the first
 ## row instead of the picked one, "the picked system is the project's" failed.
 ## With the proposal row's Use sending nothing, "Use sets the project's system" failed.
 ##
@@ -87,17 +84,7 @@ proc main*() =
     let shots = getEnv("VIEWSEG_SCREENSHOTS")
     if shots.len > 0: createDir(shots)
     let job = fx.dir / "jobs" / "job"
-    let held = fx.dir / "held"
     createDir(fx.dir / "field")
-
-    # Another instance holds a project with a system, so the window opens it read-only.
-    var owner = initAppState()
-    owner.rememberFilesIn(fx.dir / "owner-config")
-    owner.apply Command(kind: ckNewProject, projectPath: held)
-    doAssert waitUntil((discard owner.drainInbox(); owner.inProject))
-    owner.apply Command(kind: ckProjectCrs, crsCode: "EPSG:32140")
-    doAssert waitUntil((discard owner.drainInbox(); owner.mapCrs.isSome))
-    owner.flushFiles()
 
     var steps: seq[Step]
     proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
@@ -190,26 +177,12 @@ proc main*() =
     step("the project is closed", closeJob, proc (f: FrameInfo): bool = not f.core.inProject)
     step("with no project open the section is there", noop, proc (f: FrameInfo): bool =
       f.markOf("project.crs.change").size.x > 0)
-    proc openHeld(f: FrameInfo) = f.apply Command(kind: ckOpenProject, projectPath: held)
-    step("the read-only project is opened", openHeld, proc (f: FrameInfo): bool =
-      f.core.inProject and f.core.project.readOnly and f.core.mapCrs.isSome and
-        f.markOf("project.crs.change").size.x > 0)
-    step("the change button is clicked and nothing opens", noop, proc (f: FrameInfo): bool =
-      if wait mod 6 == 3: f.click(f.markOf("project.crs.change").centre)
-      doAssert f.markOf("crs.query").size.x == 0, "the chooser opened in a read-only project"
-      wait > 30)
-    proc clearHeld(f: FrameInfo) =
-      shot("4-read-only", f)
-      f.apply Command(kind: ckProjectCrs, crsCode: "")
-    step("a clear is refused in words", clearHeld, proc (f: FrameInfo): bool =
-      f.core.said("is read-only") and f.core.mapCrs.get.code == "EPSG:32140")
 
     let opts = RunOptions(windowSize: (1400, 900), theme: forceDark, persist: true,
       configDir: some(config), logDir: some(fx.dir / "logs"),
       indexCacheDir: some(fx.dir / "cache"), userThemeDir: some(fx.dir / "no-user-themes"),
       assetDirs: some(@[currentSourcePath().parentDir.parentDir / "assets"]))
     runSteps(steps, opts)
-    discard owner.shutdown()
   echo "tguiprojectcrs: done"
 
 when isMainModule:

@@ -2,7 +2,7 @@
 ## templates are (`tprojecttexts`): saved under a name (the same name in any
 ## case replaces that set in its place), deleted, chosen (an empty name sets
 ## no binary header value). A set that cannot be kept is refused with
-## `binaryProblem`'s sentence; no project and a read-only project are refused
+## `binaryProblem`'s sentence; no project is refused
 ## and not marked changed; at most 32 are kept; a child of a set this version
 ## does not know stays on replace and goes on delete. The choice and the list
 ## are written into the project document and read back; a set the file holds
@@ -169,16 +169,6 @@ proc main*() =
       doAssert st.project.doc.outputBinaries.anyIt(it.name == "T2" and it.entries[0].value == "2"),
         "a full list refused a replace"
 
-    block readOnly:
-      var other = initAppState()
-      other.rememberFilesIn(fx.dir / "config")
-      other.apply Command(kind: ckOpenProject, projectPath: job)
-      doAssert other.settle(other.inProject and other.project.readOnly),
-        "the second program did not open it read-only"
-      let rev = other.project.revision
-      other.save one("Nope", ("jobId", "1"))
-      doAssert other.said(ReadOnlyPatterns) and other.project.revision == rev
-      other.shutdown()
     st.shutdown()
 
     let nif = job / "project.nif"

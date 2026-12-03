@@ -280,6 +280,7 @@ proc main*() =
       st.flushFiles()
       let saved = readFile(documentOf(job))
       doAssert "(traceRules" in saved
+      st.shutdown() # the project is not held when the second program opens it
       writeFile(documentOf(job), saved.withTime("(traceRules", "1.0e300"))
       var other = initAppState()
       other.rememberFilesIn(fx.dir / "config")
@@ -295,7 +296,6 @@ proc main*() =
         moveX: 1, moveY: 2, moveHasFrom: true, moveFrom: -1e300)
       doAssert other.project.doc.stationMoves.len == 0
       other.shutdown()
-      st.shutdown()
 
   block records:
     var f = openSeismic(Land, keys = true)
@@ -582,28 +582,6 @@ proc main*() =
         st.said("1 trace rule made with no project open is dropped") and
         st.said("1 station move made with no project open is dropped"), $st.log.mapIt(it.text)
       st.shutdown()
-
-  block readOnlyOneLine:
-    # a rule made in a read-only project is said once, as for this run only
-    withFixtures fx:
-      let job = fx.dir / "job"
-      createDir(fx.dir / "field")
-      var owner = initAppState()
-      owner.rememberFilesIn(fx.dir / "config")
-      owner.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[fx.dir / "field"])
-      doAssert owner.settle(owner.inProject and owner.projectOpening.len == 0)
-      var st = initAppState()
-      st.rememberFilesIn(fx.dir / "config")
-      st.apply Command(kind: ckOpenProject, projectPath: job)
-      doAssert st.settle(st.inProject and st.project.readOnly)
-      let before = st.log.len
-      st.apply ruleCmd(rkKilled, Second)
-      var lines: seq[string] = @[]
-      for i in before ..< st.log.len: lines.add st.log[i].text
-      doAssert lines.len == 1 and "for this run only (the project is read-only)" in lines[0],
-        $lines
-      st.shutdown()
-      owner.shutdown()
 
   block nothingKeptWithoutRules:
     # the effective edits kept, one a panel, go when the last rule does

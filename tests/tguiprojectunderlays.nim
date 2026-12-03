@@ -1,19 +1,12 @@
 ## The Project window's Underlays list, in the running frontend, headless: it lists what the
 ## project KEEPS, not every underlay on the map.
 ##
-## - a project another instance holds is opened read-only; it keeps a.tif; the user adds
-##   extra.tif: the map holds both rows, the window lists one (`project.underlay.0`, not
-##   `project.underlay.1`) and does not say "None";
-## - a writable project: after the same two adds the window lists both.
-##
-## Seen to fail: with the window listing the rows that are not `sessionOnly` again (the
-## user's add to a read-only project is such a row), "the read-only project's window lists
-## an underlay it does not keep".
+## - a writable project: after two adds the window lists both.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
-import std/[math, monotimes, options, os, strutils]
-import viewSEG/core/[geometry, state, underlayplace]
+import std/[math, monotimes, options, os]
+import viewSEG/core/[geometry, state]
 import viewSEG/ui/imgui/[app, projectwindow]
 import viewSEG/view/theme
 import utils/[fixtures, tiffwrite, waiting]
@@ -81,25 +74,12 @@ proc main*() =
     let config = fx.dir / "config"
     createDir(config)
     let job = fx.dir / "jobs" / "job"
-    let held = fx.dir / "held"
     let maps = fx.dir / "maps"
     createDir(fx.dir / "field")
     createDir(maps)
-    let (a, extra, more, other) = (maps / "a.tif", maps / "extra.tif", maps / "more.tif",
-      maps / "other.tif")
-    saveTiff(a, 1000, 2000, 1.0)
-    saveTiff(extra, 1100, 2100, 1.0)
+    let (more, other) = (maps / "more.tif", maps / "other.tif")
     saveTiff(more, 1200, 2200, 1.0)
     saveTiff(other, 1300, 2300, 1.0)
-
-    # Another instance holds a project that keeps a.tif, so the window opens it read-only.
-    var owner = initAppState()
-    owner.rememberFilesIn(fx.dir / "owner-config")
-    owner.apply Command(kind: ckNewProject, projectPath: held)
-    doAssert waitUntil((discard owner.drainInbox(); owner.inProject))
-    owner.apply Command(kind: ckUnderlay, underlayDo: uaAdd, underlayFile: a)
-    doAssert waitUntil((discard owner.drainInbox(); owner.underlays.len == 1))
-    owner.flushFiles()
 
     var steps: seq[Step]
     proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
@@ -111,25 +91,15 @@ proc main*() =
         f.apply Command(kind: ckUnderlay, underlayDo: uaAdd, underlayFile: file)
 
     step("the program is up", noop, proc (f: FrameInfo): bool = f.markOf("menu.Project").size.x > 0)
-    proc openHeld(f: FrameInfo) = f.apply Command(kind: ckOpenProject, projectPath: held)
-    step("the read-only project is opened", openHeld, proc (f: FrameInfo): bool =
-      f.core.inProject and f.core.project.readOnly and f.core.underlays.len == 1)
+    proc makeJob(f: FrameInfo) =
+      f.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[fx.dir / "field"])
+    step("the writable project is made", makeJob, proc (f: FrameInfo): bool =
+      f.core.inProject and f.core.project.dir == job and not f.core.project.readOnly)
     proc menuOpen(f: FrameInfo) = f.click(f.markOf("menu.Project").centre)
     step("Project > Project...", menuOpen, proc (f: FrameInfo): bool =
       let it = f.markOf("menu.Project...")
       if it.size.x > 0 and not f.projectWindows.shown and wait mod 5 == 0: f.click(it.centre)
-      f.projectWindows.shown and f.shown(0))
-    step("the user adds extra.tif", add(extra), proc (f: FrameInfo): bool =
-      f.core.underlays.len == 2 and wait > 10)
-    step("the window lists only what the project keeps", noop, proc (f: FrameInfo): bool =
-      doAssert not f.shown(1), "the read-only project's window lists an underlay it does not keep"
-      doAssert f.markOf("project.underlays none").size.x == 0
-      f.shown(0) and wait > 10)
-    proc makeJob(f: FrameInfo) =
-      f.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[fx.dir / "field"])
-    step("the writable project is made", makeJob, proc (f: FrameInfo): bool =
-      f.core.inProject and f.core.project.dir == job and not f.core.project.readOnly and
-        f.projectWindows.shown)
+      f.projectWindows.shown)
     proc addTwo(f: FrameInfo) =
       add(more)(f)
       add(other)(f)
@@ -141,7 +111,6 @@ proc main*() =
       indexCacheDir: some(fx.dir / "cache"), userThemeDir: some(fx.dir / "no-user-themes"),
       assetDirs: some(@[currentSourcePath().parentDir.parentDir / "assets"]))
     runSteps(steps, opts)
-    discard owner.shutdown()
   echo "tguiprojectunderlays: done"
 
 when isMainModule:

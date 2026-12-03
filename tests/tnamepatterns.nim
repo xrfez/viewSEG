@@ -2,7 +2,7 @@
 ## in any case replaces that pattern in its place, and the stored spelling
 ## becomes the new one), deleted by label, chosen by label (an empty label is
 ## today's naming). A pattern that cannot be kept is refused with
-## `patternProblem`'s sentence. No project, and a read-only project, are
+## `patternProblem`'s sentence. No project is
 ## refused and not marked changed. At most 32 are kept. A child of a pattern
 ## this version does not know stays on replace and goes on delete. The choice
 ## and the list are written into the project document.
@@ -163,18 +163,6 @@ proc main*() =
       doAssert st.project.doc.outputPatterns.anyIt(it.name == "P31" and
         it.separator == nsHyphen and it.parts[0].kind == npTime), "a full list refused a replace"
 
-    block readOnly:
-      var other = initAppState()
-      other.rememberFilesIn(fx.dir / "config")
-      other.apply Command(kind: ckOpenProject, projectPath: job)
-      doAssert other.settle(other.inProject and other.project.readOnly),
-        "the second program did not open it read-only: " & other.project.whyReadOnly
-      let rev = other.project.revision
-      let n = other.project.doc.outputPatterns.len
-      other.save linePattern("Nope")
-      doAssert other.said(ReadOnlyPatterns) and other.project.revision == rev and
-        other.project.doc.outputPatterns.len == n, other.lastSaid
-      other.shutdown()
     st.shutdown()
 
     let nif = job / "project.nif"

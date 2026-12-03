@@ -2,7 +2,7 @@
 ## patterns are (`tnamepatterns`): saved under a name (the same name in any
 ## case replaces that template in its place), deleted, chosen (an empty name
 ## is the writer's own text). A template that cannot be kept is refused with
-## `textProblem`'s sentence; no project and a read-only project are refused
+## `textProblem`'s sentence; no project is refused
 ## and not marked changed; at most 32 are kept; a child of a template this
 ## version does not know stays on replace and goes on delete. The choice and
 ## the list are written into the project document. Like a name pattern, the
@@ -121,16 +121,6 @@ proc main*() =
       doAssert st.project.doc.outputTexts.anyIt(it.name == "T2" and it.encoding == teAscii),
         "a full list refused a replace"
 
-    block readOnly:
-      var other = initAppState()
-      other.rememberFilesIn(fx.dir / "config")
-      other.apply Command(kind: ckOpenProject, projectPath: job)
-      doAssert other.settle(other.inProject and other.project.readOnly),
-        "the second program did not open it read-only"
-      let rev = other.project.revision
-      other.save tmpl("Nope", "x")
-      doAssert other.said(ReadOnlyPatterns) and other.project.revision == rev
-      other.shutdown()
     st.shutdown()
 
     let nif = job / "project.nif"

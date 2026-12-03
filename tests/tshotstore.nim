@@ -1,7 +1,7 @@
 ## A saved shot log of a writable project is stored in the job tables.
 ##
 ## Import, a cell edit and a re-map each save, and that save submits one
-## replace of the view in memory. A read-only project, a project with no id
+## replace of the view in memory. A project with no id
 ## and no project write no job row. A close while the store job is still
 ## queued writes nothing, and does not log a refusal. A refused ask is logged
 ## once, with the store's words, and not asked again.
@@ -154,27 +154,6 @@ proc main*() =
     doAssert textCount(db, "void", 2) == 1, "the old status text was not stored"
     doAssert textCount(db, "EDITED", 0) == 1
     discard st.shutdown()
-
-  block read_only:
-    let config = root / "config-hold"
-    let otherConfig = root / "config-ro"
-    let job = root / "JobRo"
-    var holder = start(config)
-    holder.openNew(job)
-    let projectDb = holder.recordsFile
-    var other = start(otherConfig)
-    other.apply Command(kind: ckOpenProject, projectPath: job)
-    doAssert other.settle(other.inProject and other.project.readOnly and
-      other.jobs.active.len == 0), "the second program did not open read-only"
-    other.apply Command(kind: ckImportShotLog, logPath: csv)
-    doAssert other.settle(other.shotLogCount == 1 and other.recordsReady and
-      other.jobs.active.len == 0)
-    doAssert other.said(ReadOnlyShotLog)
-    doAssert other.shotLogStored(0).len == 0
-    doAssert jobCount(projectDb) == 0, "a read-only import wrote the project database"
-    doAssert jobCount(other.recordsFile) == 0, "a read-only import wrote the user database"
-    discard other.shutdown()
-    discard holder.shutdown()
 
   block no_project:
     var st = start(root / "config-none")

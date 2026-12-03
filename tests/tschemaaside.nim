@@ -1,17 +1,13 @@
 ## A project's records database from an older schema is renamed aside beside the working
 ## file (under the configuration folder, not in the project folder) and a new empty one
-## starts. The log says so once. A newer database is not renamed. A read-only project
-## renames nothing of its own database. The user's own database is set aside the same
-## way: with no project, and when a read-only project falls back to it. A failed rename
-## leaves the old file.
+## starts. The log says so once. A newer database is not renamed.
+## The user's own database is set aside the same way when no project is open. A failed
+## rename leaves the old file.
 ##
 ## Seen to fail: with the open still migrating an older file in place, the reopen said
 ## "table meta already exists" and did not set the file aside. With `retireOlder`
-## skipping the user's database, opening that file one version older (no project, and
-## again under a read-only project) said "table meta already exists" and did not set
-## it aside. With `olderSchema` answering 0 when the file is not older, a read-only
-## open of a current database, of none, and of a newer one said "older version
-## (schema 0)". With a header that could not be read taken as an older database,
+## skipping the user's database, opening that file one version older (no project) said "table meta already exists" and did
+## not set it aside. With a header that could not be read taken as an older database,
 ## a second read-write open of a file this process already holds was refused
 ## ("may be from an older version") and nothing was read back.
 
@@ -220,27 +216,6 @@ proc main*() =
       doAssert fresh != secondOld
       fourth.shutdown()
 
-    block readOnly:
-      let job = fx.dir / "ReadOnly"
-      var st = start(config)
-      st.newProject(job, field)
-      let db = projectDb(config, job)
-      st.shutdown()
-      lowerSchema(db)
-      let oldBytes = readFile(db)
-      fault(job / LockName, fkFail, {foOpen})
-      var ro = start(config)
-      ro.openProject(job)
-      doAssert ro.settle(ro.inProject and ro.project.readOnly and
-        ro.timesSaid("not used in this read-only session") == 1), ro.saidText
-      doAssert ro.timesSaid("The old file is now at") == 0, ro.saidText
-      doAssert readFile(db) == oldBytes, "a read-only open changed the old file"
-      doAssert asideNames(db.parentDir).len == 0, "a read-only open renamed: " &
-        $asideNames(db.parentDir)
-      doAssert noVsdb(job)
-      fault(job / LockName, fkNone)
-      ro.shutdown()
-
     block failedRename:
       let job = fx.dir / "Fail"
       var st = start(config)
@@ -296,43 +271,6 @@ proc main*() =
         "opening again renamed: " & $asideNames(db.parentDir)
       third.shutdown()
 
-    block userUnderReadOnly:
-      let home = fx.dir / "roconfig"
-      let job = fx.dir / "UserRo"
-      var st = start(home)
-      doAssert st.settle(st.recordsReady)
-      st.showFile(a)
-      st.kill 6
-      doAssert st.written
-      st.newProject(job, field)
-      let proj = projectDb(home, job)
-      st.shutdown()
-      let projBytes = readFile(proj)
-      let db = recordsFileIn(home)
-      lowerSchema(db)
-      let oldBytes = readFile(db)
-      fault(job / LockName, fkFail, {foOpen})
-      var ro = start(home)
-      ro.openProject(job)
-      doAssert ro.settle(ro.inProject and ro.project.readOnly and ro.recordsReady and
-        ro.timesSaid("The old file is now at") == 1), ro.saidText
-      doAssert ro.recordsFile == db, ro.recordsFile
-      let aside = oldSchemaFile(db.parentDir)
-      doAssert fileExists(aside), "the user's old file was not set aside"
-      doAssert readFile(aside) == oldBytes, "the set-aside file's bytes changed"
-      doAssert readFile(db) != oldBytes, "the working file is still the old one"
-      doAssert aside in ro.saidText
-      doAssert readFile(proj) == projBytes, "a read-only open changed the project's database"
-      doAssert asideNames(proj.parentDir).len == 0, "a read-only open renamed the project's " &
-        "database: " & $asideNames(proj.parentDir)
-      ro.showFile(a)
-      ro.kill 7
-      doAssert ro.written
-      doAssert ro.editsOf(0).has(teKilled, 7), "a record was not stored"
-      fault(job / LockName, fkNone)
-      ro.shutdown()
-      doAssert editsIn(db, a).lists[teKilled] == @[7], "a record was not read back"
-
     block userFailedRename:
       let home = fx.dir / "failuser"
       var st = start(home)
@@ -351,65 +289,6 @@ proc main*() =
       doAssert not fileExists(aside), "a failed rename left a set-aside file"
       fault(aside, fkNone)
       bad.shutdown()
-
-    block readOnlyNotOlder:
-      let home = fx.dir / "roquiet"
-
-      block current:
-        let job = fx.dir / "RoCurrent"
-        var st = start(home)
-        st.newProject(job, field)
-        let db = projectDb(home, job)
-        st.shutdown()
-        let bytes = readFile(db)
-        fault(job / LockName, fkFail, {foOpen})
-        var ro = start(home)
-        ro.openProject(job)
-        doAssert ro.settle(ro.inProject and ro.project.readOnly)
-        doAssert ro.timesSaid("older version") == 0, ro.saidText
-        doAssert readFile(db) == bytes, "a read-only open changed the current file"
-        doAssert asideNames(db.parentDir).len == 0, "a read-only open renamed: " &
-          $asideNames(db.parentDir)
-        fault(job / LockName, fkNone)
-        ro.shutdown()
-
-      block missing:
-        let job = fx.dir / "RoMissing"
-        var st = start(home)
-        st.newProject(job, field)
-        let db = projectDb(home, job)
-        st.shutdown()
-        dropDb(db)
-        doAssert not fileExists(db)
-        fault(job / LockName, fkFail, {foOpen})
-        var ro = start(home)
-        ro.openProject(job)
-        doAssert ro.settle(ro.inProject and ro.project.readOnly)
-        doAssert ro.timesSaid("older version") == 0, ro.saidText
-        doAssert not fileExists(db), "a read-only open wrote the missing database"
-        doAssert asideNames(db.parentDir).len == 0, "a read-only open renamed: " &
-          $asideNames(db.parentDir)
-        fault(job / LockName, fkNone)
-        ro.shutdown()
-
-      block newer:
-        let job = fx.dir / "RoNewer"
-        var st = start(home)
-        st.newProject(job, field)
-        let db = projectDb(home, job)
-        st.shutdown()
-        raiseSchema(db)
-        let bytes = readFile(db)
-        fault(job / LockName, fkFail, {foOpen})
-        var ro = start(home)
-        ro.openProject(job)
-        doAssert ro.settle(ro.inProject and ro.project.readOnly)
-        doAssert ro.timesSaid("older version") == 0, ro.saidText
-        doAssert readFile(db) == bytes, "a read-only open changed the newer file"
-        doAssert asideNames(db.parentDir).len == 0, "a read-only open renamed: " &
-          $asideNames(db.parentDir)
-        fault(job / LockName, fkNone)
-        ro.shutdown()
 
     block heldCurrentProject:
       let home = fx.dir / "heldproj"

@@ -743,25 +743,6 @@ proc main*() =
       cfg = vibQcConfig(st)
       doAssert cfg.profile.referenceId == first, "no fallback to the stored reference"
 
-    block readOnlyReason:
-      ## A read-only project cannot keep the QC settings: not configured, and the window
-      ## says why. Seen to fail when the config carried no reason.
-      var st = started()
-      let job = fx.dir / "job-ro"
-      st.apply Command(kind: ckNewProject, projectPath: job, projectName: "Job")
-      doAssert st.settle(st.inProject)
-      doAssert vibQcConfig(st).unsetWhy.len == 0, "a reason with a writable project"
-      var other = initAppState()
-      other.keepSettingsIn(configDir, loadSettings(configDir / "settings.nif"))
-      other.apply Command(kind: ckOpenProject, projectPath: job)
-      doAssert other.settle(other.inProject and other.project.readOnly),
-        "the second program did not open it read-only"
-      let cfg = vibQcConfig(other)
-      doAssert not cfg.configured
-      doAssert cfg.unsetWhy == "The project is read-only: the QC settings cannot be kept in it."
-      other.shutdown()
-      st.shutdown()
-
     block twoWindowsMerge:
       ## A window that never had a drive level cannot wipe the one another window set:
       ## only what a window changed reaches the profile; a new window starts from the

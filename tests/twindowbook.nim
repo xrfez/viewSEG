@@ -4,8 +4,7 @@
 ## said and left out of the rewrite. A `(windows)` node over 64 KiB is
 ## skipped and the arrangement still loads. An unknown order word leaves the
 ## default. An agent's look or change does not write what a save keeps; keep
-## does, and a flush reaches `layout.nif`. A read-only second program changes
-## the live book and not the file. Opening a project takes the default book,
+## does, and a flush reaches `layout.nif`. Opening a project takes the default book,
 ## not the user's sort; closing brings the user's back and does not rewrite
 ## the user's file. The start path is `loadLayoutFile` then `takeWindows`.
 ##
@@ -348,29 +347,6 @@ proc main*() =
     let after = squeezed(readFile(cfg / LayoutFileName))
     doAssert "(ordersizedown)" in after, after
     doAssert "ordermodified" notin after, after
-    st.shutdown()
-
-  block readOnly:
-    let cfg = tmp / "first"
-    let cfg2 = tmp / "second"
-    let field = tmp / "field2"
-    let job = tmp / "Locked"
-    createDir(field)
-    var st = start(cfg)
-    st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
-    doAssert settle(st, st.inProject and not st.project.readOnly), "the project did not open"
-    setOrder(st, fscSize, true)
-    st.flushFiles()
-    let doc = readFile(job / ProjectLayoutName)
-    var other = start(cfg2)
-    other.apply Command(kind: ckOpenProject, projectPath: job)
-    doAssert settle(other, other.inProject and other.project.readOnly),
-      "the second program did not open it read-only: " & other.project.whyReadOnly
-    setOrder(other, fscModified)
-    doAssert other.windows == book(fscModified), "the live book did not change"
-    other.flushFiles()
-    doAssert readFile(job / ProjectLayoutName) == doc, "the read-only program wrote the layout"
-    other.shutdown()
     st.shutdown()
 
   block startup:

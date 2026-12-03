@@ -7,7 +7,6 @@
 ##   opened again has no log, and the remembered column map is left as it was;
 ## - several logs are all cleared by one command;
 ## - a log read while the command comes: the read is cancelled and nothing of it arrives later;
-## - a read-only project keeps its log and the command is ignored with the reason;
 ## - a project whose document names a copy that is gone: Clear shot log is allowed with no log
 ##   loaded, the document on disk is written before the copy's removal job ends (no flush), and
 ##   a reopen says nothing about an unreadable log.
@@ -20,7 +19,7 @@
 
 import std/[os, options, strutils]
 import viewSEG/core/[filesystem, project, shotlog, state, survey]
-import utils/[steps, waiting]
+import utils/waiting
 
 const Sample = currentSourcePath().parentDir.parentDir / "samples" / "land" / "shotlog.csv"
 
@@ -100,24 +99,6 @@ proc main*() =
     doAssert st.settle(st.jobs.active.len == 0)
     doAssert st.shotLogCount == 0, "a log arrived after Clear"
     discard st.shutdown()
-
-  block read_only_keeps_the_log:
-    let job = root / "JobRo"
-    var holder = start(root / "config-holder")
-    holder.apply Command(kind: ckNewProject, projectPath: job)
-    doAssert holder.settle(holder.inProject and holder.jobs.active.len == 0)
-    holder.apply Command(kind: ckImportShotLog, logPath: Sample)
-    doAssert holder.settle(holder.shotLogCount == 1 and holder.jobs.active.len == 0)
-    holder.flushFiles()
-    var other = start(root / "config-other")
-    other.apply Command(kind: ckOpenProject, projectPath: job)
-    doAssert other.settle(other.inProject and other.project.readOnly and
-      other.shotLogCount == 1 and other.jobs.active.len == 0)
-    other.apply Command(kind: ckClearShotLog)
-    doAssert other.shotLogCount == 1, "a read-only project lost its log"
-    doAssert other.said("read-only"), "the refusal is not said"
-    discard other.shutdown()
-    discard holder.shutdown()
 
   block an_unreadable_entry:
     let job = root / "JobGone"

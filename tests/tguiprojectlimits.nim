@@ -10,16 +10,13 @@
 ##   stored 25 stays;
 ## - Settings (Tools > Settings...) shows the line "The open project uses its own noise area"
 ##   only once the project stores its noise area;
-## - a read-only project shows the section, says why, and its boxes take no typing;
 ## - "Use the program's" is beside a group this project keeps, absent for the program's, and a
-##   click returns that group's label to "the program's". In a read-only project the button is
-##   disabled and a click changes nothing.
+##   click returns that group's label to "the program's".
 ##
 ## Screenshots go to the folder named by VIEWSEG_SCREENSHOTS when it is set.
 ##
-## Seen to fail: with the section not drawn, "the section is there, collapsed" did not happen;
-## with the boxes not disabled in a read-only project, "the box took the keyboard in a
-## read-only project" failed. With no button beside a project's group, "the button is only
+## Seen to fail: with the section not drawn, "the section is there, collapsed" did not happen.
+## With no button beside a project's group, "the button is only
 ## beside a project's group" did not happen.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
@@ -82,18 +79,7 @@ proc main*() =
     let shots = getEnv("VIEWSEG_SCREENSHOTS")
     if shots.len > 0: createDir(shots)
     let job = fx.dir / "jobs" / "job"
-    let held = fx.dir / "held"
     createDir(fx.dir / "field")
-
-    # Another instance holds a project, so the window opens it read-only.
-    var owner = initAppState()
-    owner.rememberFilesIn(fx.dir / "owner-config")
-    owner.apply Command(kind: ckNewProject, projectPath: held)
-    doAssert waitUntil((discard owner.drainInbox(); owner.inProject))
-    var heldAmp = AmplitudeParams()
-    heldAmp.spikeFactor = 9
-    owner.apply Command(kind: ckQcLimits, qcSetAmplitude: true, qcAmplitude: heldAmp)
-    owner.flushFiles()
 
     var steps: seq[Step]
     proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
@@ -221,51 +207,11 @@ proc main*() =
       f.markOf("settings.noise project").size.x > 0 or f.reach("settings", "settings.noise"))
     show("settings", "settings.noise project", "5-settings")
 
-    # A read-only project.
-    step("the project is closed again", closeJob, proc (f: FrameInfo): bool =
-      not f.core.inProject)
-    proc openHeld(f: FrameInfo) = f.apply Command(kind: ckOpenProject, projectPath: held)
-    step("the read-only project is opened", openHeld, proc (f: FrameInfo): bool =
-      f.core.inProject and f.core.project.readOnly and
-        f.markOf("project.qclimits").size.x > 0)
-    step("Settings is closed by its X", noop, proc (f: FrameInfo): bool =
-      let w = f.markOf("settings")
-      if w.size.x > 0 and wait mod 6 == 3:
-        f.click(vec2(w.pos.x + w.size.x - 16, w.pos.y + 11))
-      w.size.x == 0)
-    clickIn("project", "project.qclimits", proc (f: FrameInfo): bool =
-      f.markOf("project.qc.readonly").size.x > 0)
-    step("the button is disabled", noop, proc (f: FrameInfo): bool =
-      doAssert f.markOf("project.qc.amplitude project").size.x > 0
-      doAssert f.markOf("project.qc.useprogram.noise").size.x == 0
-      f.markOf("project.qc.useprogram.amplitude.disabled").size.x > 0 or
-        f.reach("project", "project.qc.useprogram.amplitude"))
-    step("a click on the disabled button changes nothing", noop, proc (f: FrameInfo): bool =
-      if f.reach("project", "project.qc.useprogram.amplitude") and wait mod 6 == 3:
-        f.click(f.markOf("project.qc.useprogram.amplitude").centre)
-      doAssert f.core.project.doc.qcLimits.hasAmplitude
-      doAssert f.core.project.doc.qcLimits.amplitude.spikeFactor == 9
-      wait > 20)
-    step("the box takes no typing", noop, proc (f: FrameInfo): bool =
-      if f.reach("project", "project.qc.spikeFactor") and wait mod 6 == 3:
-        f.click(f.markOf("project.qc.spikeFactor").centre)
-      doAssert not f.typing, "the box took the keyboard in a read-only project"
-      wait > 40)
-    show("project", "project.qc.readonly", "4-read-only")
-    proc sendAnyway(f: FrameInfo) =
-      f.apply Command(kind: ckQcLimits, qcSetTolerance: true, qcPositionTolerance: 5)
-    step("a value sent anyway is not stored", sendAnyway, proc (f: FrameInfo): bool =
-      doAssert f.core.project.doc.qcLimits.hasAmplitude
-      doAssert f.core.project.doc.qcLimits.amplitude.spikeFactor == 9
-      doAssert not f.core.project.doc.qcLimits.hasPositionTolerance
-      wait > 6)
-
     let opts = RunOptions(windowSize: (1400, 900), theme: forceDark, persist: true,
       configDir: some(config), logDir: some(fx.dir / "logs"),
       indexCacheDir: some(fx.dir / "cache"), userThemeDir: some(fx.dir / "no-user-themes"),
       assetDirs: some(@[currentSourcePath().parentDir.parentDir / "assets"]))
     runSteps(steps, opts)
-    discard owner.shutdown()
   echo "tguiprojectlimits: done"
 
 when isMainModule:

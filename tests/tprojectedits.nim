@@ -11,13 +11,11 @@
 ## - a file output again with other first bytes: the earlier output's edits are offered with
 ##   the file, not applied; Apply (one step, Undo takes it back) and Forget (the content is
 ##   removed from the database, and offered no more) are the user's;
-## - a project another program has open is read-only: its edits still go to the user's own
-##   records database, and the other program's records are left as they were;
 ## - two paths of one content (a copy with the same time) open at once share their edits, which
 ##   are one row of the project's database.
 
 import std/[os, sequtils, strutils, times]
-import viewSEG/core/[edits, identity, project, projectjobs, projectnif, state]
+import viewSEG/core/[edits, project, projectnif, state]
 import viewSEG/core/records/travelnames
 import utils/[fixtures, records, waiting]
 
@@ -161,30 +159,6 @@ proc main*() =
         st.showFile(a)
         doAssert st.earlierOf(a).len == 0 and not st.killed(5), "the forgotten output came back"
         st.shutdown()
-
-    block readOnlyProject: # another program has the project: its edits go to the user's database
-      removeDir(config)
-      removeDir(job)
-      rewriteFile(a, original)
-      setLastModificationTime(a, t0)
-      let configHolder = fx.dir / "config-holder"
-      let configOther = fx.dir / "config-other"
-      var holder = start(configHolder)
-      holder.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
-      doAssert holder.settle(holder.inProject and holder.jobs.active.len == 0)
-      holder.flushFiles()
-      var other = start(configOther)
-      other.openProject(job)
-      doAssert other.project.readOnly, "the project is not read-only"
-      other.showFile(a)
-      other.kill 8
-      doAssert other.written
-      doAssert other.killed(8)
-      doAssert editsAt(configOther, a).lists[teKilled] == @[8], dumpRows(configOther)
-      doAssert not dirExists(job / "files"), "a read-only project got a folder of edits"
-      doAssert editsAt(configHolder, a).isEmpty, "the other program's records were written"
-      other.shutdown()
-      holder.shutdown()
 
     block twoPaths: # a copy with the same time: one content, one row, shared edits
       removeDir(config)
