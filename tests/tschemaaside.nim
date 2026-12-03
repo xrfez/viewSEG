@@ -228,8 +228,10 @@ proc main*() =
       fault(aside, fkFail)
       var bad = start(config)
       bad.openProject(job)
+      let io = osErrorMsg(OSErrorCode(5))
+      doAssert io.len > 0, "the faked error has no text"
       doAssert bad.settle(bad.inProject and bad.timesSaid("not used") >= 1 and
-        bad.timesSaid("Input/output error") >= 1), bad.saidText
+        bad.timesSaid(io) >= 1), bad.saidText
       doAssert not bad.recordsReady, "a failed set-aside opened the old database"
       doAssert readFile(db) == oldBytes, "a failed rename changed the old file"
       doAssert not fileExists(aside), "a failed rename left a set-aside file"
@@ -282,8 +284,10 @@ proc main*() =
       let aside = oldSchemaFile(db.parentDir)
       fault(aside, fkFail)
       var bad = start(home)
+      let io = osErrorMsg(OSErrorCode(5))
+      doAssert io.len > 0, "the faked error has no text"
       doAssert bad.settle(bad.timesSaid("not used") >= 1 and
-        bad.timesSaid("Input/output error") >= 1), bad.saidText
+        bad.timesSaid(io) >= 1), bad.saidText
       doAssert not bad.recordsReady, "a failed set-aside opened the old database"
       doAssert readFile(db) == oldBytes, "a failed rename changed the old file"
       doAssert not fileExists(aside), "a failed rename left a set-aside file"

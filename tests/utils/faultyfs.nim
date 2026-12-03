@@ -7,8 +7,9 @@
 ## - `fkHang`: blocks the calling thread until `release` (or `releaseAll`),
 ##   as a drive that stops answering holds a thread in the kernel; then the
 ##   call goes on as the fault then says (`fkFail` if the drive went away);
-## - `fkFail`: raises `OSError` ("Input/output error"), as a drive that went
-##   away does;
+## - `fkFail`: raises `OSError`, the text of `newOSError` for code 5 (the code
+##   a failed call is given here; the system's own words), as a drive that
+##   went away does;
 ## - `fkPermits`: blocks until the test grants a read (`grant`), one call
 ##   each, then moves `fs.now` on by the fault's `delay`: a drive whose every
 ##   round trip the test times itself;
@@ -123,14 +124,7 @@ proc hookCall(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
       except IOError:
         discard
     if fail:
-      when defined(windows):
-        var gone = (ref OSError)(errorCode: 5'i32, msg: "Input/output error")
-        if path.len > 0:
-          gone.msg.add "\nAdditional info: "
-          gone.msg.add path
-        raise gone
-      else:
-        raise newOSError(OSErrorCode(5), path) # EIO: Input/output error
+      raise newOSError(OSErrorCode(5), path) # the code this fixture fakes
 
 proc ioCall(path: string) {.nimcall, gcsafe, raises: [IOError].} =
   ## `mappedRead` of a path under an `fkIo` fault: `IOError`, as an unmapped

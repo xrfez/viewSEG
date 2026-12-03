@@ -26,7 +26,9 @@
 ## not running the interactive queue, "no answer to request" in `stopWithRequestsQueued`;
 ## with the poll keeping its last change number when no content changed, "an own write
 ## was reported as foreign"; with a close removing the slot before a later write was
-## taken, the words were "there is no such database" instead of the closing ones (`writeAfterTheClose`).
+## taken, the words were "there is no such database" instead of the closing ones
+## (`writeAfterTheClose`); with `answerHeldCloses` not run after a close in the batch,
+## the new id's ready arrived before the old id's closed (`closeThenOpenSameBatch`).
 ##
 ## Runs alone: it times things (a poll within 2 s, deadlines of tens of milliseconds).
 
@@ -631,6 +633,38 @@ proc main*() =
       let again = r.opened(path)
       let page = r.th.ask(pageRequest(again, 10, 0), 30_000)
       doAssert page.rows.len == 1, "the refused write was kept"
+      doAssert r.th.stop()
+
+    block closeThenOpenSameBatch:
+      ## A close and an open of the same database, handed in with no wait between
+      ## them while the thread is held in a bulk chunk, so both are one batch. The
+      ## old id's closed state is posted before the new id's ready.
+      var r = newRig()
+      let path = dir / "reopen.vsdb"
+      let oldId = r.opened(path)
+      armPause()
+      try:
+        let slow = r.th.send(bulkWriteRequest(oldId, @[@[contentAt(1), pauseOp(1)]]))
+        doAssert waitUntil(pauseHits.load >= 1), "the slow chunk began"
+        let closeId = r.th.closeStore(oldId)
+        let newId = r.th.openStore(path, skProject)
+        releasePause()
+        discard r.mail.answerTo(slow, final = true)
+        let closedAt = r.mail.indexOf(proc (x: Msg): bool =
+          x.kind == mkRecordsState and x.recStatus.store == oldId and
+            x.recStatus.state == ssClosed)
+        let answeredAt = r.mail.indexOf(proc (x: Msg): bool =
+          x.isAnswer and x.recAnswer.request == closeId)
+        let readyAt = r.mail.indexOf(proc (x: Msg): bool =
+          x.kind == mkRecordsState and x.recStatus.store == newId and
+            x.recStatus.state == ssReady)
+        doAssert closedAt >= 0 and answeredAt >= 0 and readyAt >= 0,
+          "closed " & $closedAt & " answer " & $answeredAt & " ready " & $readyAt
+        doAssert closedAt < readyAt and answeredAt < readyAt,
+          "the old id's closed answer arrived after the new id's ready: closed " &
+          $closedAt & " answer " & $answeredAt & " ready " & $readyAt
+      finally:
+        releasePause()
       doAssert r.th.stop()
   finally:
     removeDir(dir)
