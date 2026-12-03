@@ -536,19 +536,6 @@ proc main*() =
       doAssert st.project.revision > rev and st.said("in the project")
       st.flushFiles()
       doAssert "vPerInPerS" in readFile(documentOf(job)), "the sensor was not saved"
-      var other = initAppState()
-      other.rememberFilesIn(fx.dir / "config")
-      other.apply Command(kind: ckOpenProject, projectPath: job)
-      doAssert other.settle(other.inProject and other.project.readOnly)
-      doAssert other.project.doc.sensors.len == 1 and
-        other.project.doc.sensors[0].unit == suVPerInPerS
-      let before = readFile(documentOf(job))
-      other.apply sensorCmd(1, 20, "V/bar")
-      doAssert other.said("for this run only (the project is read-only)"),
-        $other.log.mapIt(it.text)
-      other.flushFiles()
-      doAssert readFile(documentOf(job)) == before, "a read-only project's file changed"
-      other.shutdown()
       st.shutdown()
 
 when isMainModule:

@@ -15,7 +15,7 @@
 ## a failed survey restore leaving the file on the join queue, the opened file's
 ## receiver X stayed 0.
 
-import std/[math, options, os, strutils]
+import std/[math, options, os]
 import parseSEG
 import parseSEG/model/traceindex
 import viewSEG/core/[state, stationmoves]
@@ -223,21 +223,13 @@ proc main*() =
     st.shutdown()
     (job, record)
 
-  proc newer(job: string) =
-    ## A later document version: the project opens read-only, and a damaged
-    ## or missing survey.bin is not made again from the copies.
-    let path = job.documentOf
-    var text = readFile(path)
-    doAssert "(version 1)" in text, "no version to bump"
-    writeFile(path, text.replace("(version 1)", "(version 2)"))
-
   block movesWhenSurveyMissing:
-    # The survey cannot be restored (its store is gone, and the project is
-    # read-only). A file opened after that still takes the moves.
+    # The survey cannot be restored (its store and its copies are gone). A file
+    # opened after that still takes the moves.
     withFixtures fx:
       let (job, record) = made(fx)
       removeFile(job.partOf(SurveyStoreName))
-      newer(job)
+      removeDir(job / "survey")
       var st = initAppState()
       st.apply Command(kind: ckOpenProject, projectPath: job)
       doAssert st.settle(st.inProject and st.project.survey == srFailed),
@@ -254,11 +246,10 @@ proc main*() =
 
   block movesWhenRestoreFails:
     # The file is queued for the join while the restore runs. The store is
-    # then damaged and the project is read-only, so the restore fails and
-    # is not rebuilt. The queued file still takes the moves.
+    # then damaged and the copies are gone, so the restore fails and is not
+    # rebuilt. The queued file still takes the moves.
     withFixtures fx:
       let (job, record) = made(fx)
-      newer(job)
       const phase = "making the survey kept in the project"
       installSteps()
       defer: setJobHook(nil)
@@ -273,6 +264,7 @@ proc main*() =
       var bytes = readFile(bin)
       for i in 0 ..< min(64, bytes.len): bytes[i] = '\0'
       writeFile(bin, bytes)
+      removeDir(job / "survey")
       releaseStep(phase)
       doAssert st.settle(st.project.survey == srFailed and near(st.keysOf(13).rcvX, 7000)),
         "a file queued for the join kept the header position: " & $st.project.survey & " " &

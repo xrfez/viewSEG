@@ -17,11 +17,11 @@
 ##
 ## The job's QC limits (`qcLimits`): a stored spike factor changes a quality finding; noise
 ## and position tolerance override today's settings without writing them; a document without
-## the node is unchanged by open and close; a read-only project refuses a store; a bad spike
+## the node is unchanged by open and close; a bad spike
 ## factor is refused; a stored value survives close and reopen. Giving a group back
 ## (`qcClearAmplitude`, `qcClearNoise`, `qcClearTolerance`) drops its fields: the file matches
 ## the one from before the set, readers use the program's value and follow a later change of
-## it, a read-only project and an agent below keep are refused as a store is, and clearing a
+## it, an agent below keep is refused as a store is, and clearing a
 ## group that is not set writes nothing and says nothing.
 ##
 ## Seen to fail: with `exceeded` ignoring the nodes, "the nodes"; with a string not counted by
@@ -43,7 +43,7 @@ import viewSEG/core/[displaypresets, edits, geometryqc, jobs, join, nif, outputb
   optiondocs,
   qualityreport, recordingkind, reportside, sensors, shotlog, stationindex,
   state, stationmoves, surveyunit, tracerules, underlays]
-import utils/[faultyfs, fixtures, waiting]
+import utils/[fixtures, waiting]
 
 proc nodeCount(text: string): int =
   nifProblem(text, "x", high(int)).nodes
@@ -691,19 +691,6 @@ proc main*() =
       bare.flushFiles()
       doAssert readFile(plain / ProjectFileName) == text
       bare.shutdown()
-      install()
-      fault(plain / LockName, fkFail, {foOpen})
-      var locked = start(config)
-      locked.apply Command(kind: ckOpenProject, projectPath: plain)
-      doAssert locked.settle(locked.inProject and locked.project.readOnly)
-      let frozen = readFile(plain / ProjectFileName)
-      locked.apply Command(kind: ckQcLimits, qcSetTolerance: true, qcPositionTolerance: 1)
-      doAssert said(locked, "The project is read-only: the QC limits were not stored.")
-      doAssert not locked.project.doc.qcLimits.hasPositionTolerance
-      locked.flushFiles()
-      doAssert readFile(plain / ProjectFileName) == frozen
-      fault(plain / LockName, fkNone)
-      locked.shutdown()
 
   block clearLimits:
     ## Set then clear: the file is the one from before the set. A group not set is left
@@ -811,22 +798,6 @@ proc main*() =
       st.apply Command(kind: ckCloseProject)
       doAssert st.settle(not st.inProject and st.jobs.active.len == 0)
       st.shutdown()
-      install()
-      fault(job / LockName, fkFail, {foOpen})
-      var locked = start(config)
-      locked.apply Command(kind: ckOpenProject, projectPath: job)
-      doAssert locked.settle(locked.inProject and locked.project.readOnly)
-      locked.apply Command(kind: ckQcLimits, qcClearAmplitude: true, qcClearNoise: true,
-        qcClearTolerance: true)
-      doAssert said(locked, "The project is read-only: the QC limits were not stored.")
-      doAssert locked.project.doc.qcLimits.hasAmplitude and
-        locked.project.doc.qcLimits.amplitude.spikeFactor == 25
-      doAssert locked.project.doc.qcLimits.hasNoise and
-        locked.project.doc.qcLimits.hasPositionTolerance
-      locked.flushFiles()
-      doAssert readFile(nif) == stored
-      fault(job / LockName, fkNone)
-      locked.shutdown()
 
   block hostileLimits:
     ## A refused field is absent: said once, not stored, not written back as a number.

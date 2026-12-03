@@ -1,6 +1,6 @@
 ## The station move command (`ckStationMove`) and the read of a trace's own header position
 ## (`ckOwnPosition`): a move is added, replaced by the same station and time, forgotten; with no
-## project, or a read-only one, it holds for this run only and says so, and the file on disk is
+## project it holds for this run only and says so, and the file on disk is
 ## not changed; the message gives the distance; the open file's receiver keys follow the move and
 ## are restored when it is forgotten; the header position of a trace is the file's own after a
 ## survey join has overwritten the keys and a move has replaced them.
@@ -73,20 +73,6 @@ proc main*() =
       doAssert st.said("in the project") and not st.said("for this run only")
       st.flushFiles()
       doAssert "stationMoves" in readFile(documentOf(job)), "the move was not saved"
-      # a second program opens the project read-only: the move holds for the run only
-      var other = initAppState()
-      other.rememberFilesIn(fx.dir / "config")
-      other.apply Command(kind: ckOpenProject, projectPath: job)
-      doAssert other.settle(other.inProject and other.project.readOnly)
-      let before = readFile(documentOf(job))
-      other.apply moveCmd(102, 7000, 1)
-      doAssert other.project.doc.stationMoves.len == 2
-      doAssert other.said("read-only") and other.said(
-          "for this run only (the project is read-only)"),
-        $other.log.mapIt(it.text)
-      other.flushFiles()
-      doAssert readFile(documentOf(job)) == before, "a read-only project's file changed"
-      other.shutdown()
       st.shutdown()
 
   block keysFollowAndOwnPosition:

@@ -11,7 +11,7 @@
 ## - a cancel while the copy is being placed, before the rename, leaves the earlier copy
 ##   byte for byte, removes the temporary file and says the backup was stopped;
 ## - quitting while that place is held in the disk thread does the same;
-## - no project, a read-only project, and a backup already running are ignored;
+## - no project and a backup already running are ignored;
 ## - closing the project while the snapshot is about to be written copies nothing, including
 ##   into a project opened afterwards;
 ## - a leftover temporary in the project folder and a leftover snapshot in the local folder
@@ -221,18 +221,6 @@ proc main*() =
       none.backup()
       doAssert none.said("no project is open"), none.saidText()
       none.shutdown()
-      var holder = start(config)
-      holder.openProject(job)
-      var other = start(config)
-      other.apply Command(kind: ckOpenProject, projectPath: job)
-      doAssert other.settle(other.inProject and other.project.readOnly), "not read-only"
-      doAssert "has it open" in other.project.whyReadOnly, other.project.whyReadOnly
-      let serial = other.log.nextSerial
-      other.backup()
-      doAssert other.said("has it open", serial), other.saidText(serial)
-      doAssert not other.said("Backed up", serial)
-      other.shutdown()
-      holder.shutdown()
 
     block leftovers:
       var st = start(config)

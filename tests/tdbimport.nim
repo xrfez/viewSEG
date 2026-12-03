@@ -336,15 +336,6 @@ proc main*() =
       none.doImport()
       doAssert none.said("no project is open"), none.saidText()
       none.shutdown()
-      var holder = start(config)
-      holder.openProject(job)
-      var other = start(config)
-      other.apply Command(kind: ckOpenProject, projectPath: job)
-      doAssert other.settle(other.inProject and other.project.readOnly), "not read-only"
-      other.doImport()
-      doAssert other.said("read-only"), other.saidText()
-      other.shutdown()
-      holder.shutdown()
       var bare = start(config)
       let empty = fx.dir / "Empty"
       bare.newProject(empty, field)

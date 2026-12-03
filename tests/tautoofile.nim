@@ -421,16 +421,6 @@ proc main*() =
       st.importAll(sps(one.s, one.r, one.x))
       doAssert st.settle(st.kept(4) and st.layerWith(true))
       st.flushFiles()
-      # a second program has the project read-only: its import of another X makes none
-      var ro = initAppState()
-      ro.rememberFilesIn(fx.dir / "config2")
-      ro.apply Command(kind: ckOpenProject, projectPath: job)
-      doAssert ro.settle(ro.inProject and ro.project.readOnly and
-        ro.project.survey == srLoaded and ro.layerWith(true) and ro.jobs.active.len == 0)
-      ro.importAll(sps(two.x))
-      doAssert ro.said("No O file is made (the project is read-only)")
-      doAssert not ro.layerWith(true), "the O file of one.x is still on the read-only map"
-      ro.shutdown()
       # an agent's import of another X
       let before = st.joinReport.serial
       st.apply Command(kind: ckJoin, origin: coAgent, joinFile: NoSession,

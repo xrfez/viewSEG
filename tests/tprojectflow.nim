@@ -10,7 +10,7 @@
 ##   (the file system's calls counted: no copy opened, each original opened
 ##   once for its first and last 64 KiB, to see whether it changed), its kill back, its filters and
 ##   preset back; the data folder's names and times unchanged;
-## - a second program opening it meanwhile has it read-only and writes
+## - a second program opening it meanwhile is refused (the log says why) and writes
 ##   nothing into it;
 ## - an original that changed (an S file that grew) is said and offered, not
 ##   taken; "Update from the original" copies it again and the map has the
@@ -163,17 +163,16 @@ proc main*() =
       doAssert originalOpens.load == 3, "the originals were opened " & $originalOpens.load &
         " times"
       echo "tprojectflow: restored in ", st.project.restoreMs, " ms; ", st.joinReport.words[0]
-      # a second program meanwhile: read-only
+      # a second program meanwhile: its open is refused and it writes nothing
       var other = start(config)
-      other.apply Command(kind: ckOpenProject, projectPath: job)
-      doAssert other.settle(other.inProject), "the second program did not open it"
-      doAssert other.project.readOnly and "has it open" in other.project.whyReadOnly,
-        other.project.whyReadOnly
       let doc = readFile(job / "project.nif")
-      other.apply Command(kind: ckDisplayPreset, panel: MainPanel, presetAction: paDelete,
-        presetName: "Job look")
+      other.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert other.settle(other.log.anyIt("it was not opened." in it.text)),
+        "the second program's open was not refused"
+      doAssert not other.inProject, "the second program opened a project that is held"
+      doAssert other.log.anyIt("has it open" in it.text and "read-only" notin it.text)
       other.flushFiles()
-      doAssert readFile(job / "project.nif") == doc, "the read-only program wrote the project"
+      doAssert readFile(job / "project.nif") == doc, "the second program wrote the project"
       other.shutdown()
       setFsHook(nil)
       st.shutdown()

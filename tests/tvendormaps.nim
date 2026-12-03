@@ -16,7 +16,7 @@
 ##   already open shows the new decode;
 ## - a project made by New project holds a `vendormaps` folder with its note and
 ##   the guide, which a second open does not replace; an older project gets
-##   them when opened writable, a read-only one is left alone; the folder
+##   them when opened writable, one another program holds is not opened and left alone; the folder
 ##   beside the program is made when its folder is writable and a read-only
 ##   one is no failure.
 ##
@@ -25,8 +25,8 @@
 ## over the project's"; with `reloadVendorMaps` not called after a project
 ## opens, "the project's map was not loaded"; with `vendorGen` left out of the
 ## request in `followInspect`, "the open file did not show the new decode";
-## with `prepareVendorFolder` run for a project that is read-only, "a read-only
-## project was given a folder"; with `makeProject` not writing the notes, "no
+## with `prepareVendorFolder` run for a project that is refused, "a project that
+## was not opened was given a folder"; with `makeProject` not writing the notes, "no
 ## note in a new project"; with the shipped map's record serial read as 8 bits instead of 12, "12-bit record
 ## serial"; with its phase error unsigned, "negative 24-bit phase error"; with extension 3 shown for every
 ## version, "version 2 with two blocks has no extension 3".
@@ -187,7 +187,7 @@ proc main*() =
       doAssert st.settle(not st.inProject)
       st.shutdown()
 
-    block anOlderProjectGetsTheFolderAndAReadOnlyOneDoesNot:
+    block anOlderProjectGetsTheFolderAndOneAnotherProgramHoldsIsNotOpened:
       let job = fx.dir / "older"
       var st = initAppState()
       st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[])
@@ -203,10 +203,10 @@ proc main*() =
         fileExists(job / "vendormaps" / VendorGuideName), "an older project was not given them"
       removeDir(job / "vendormaps")
       second.apply Command(kind: ckOpenProject, projectPath: job)
-      doAssert second.settle(second.inProject and second.projectOpening.len == 0)
-      doAssert second.project.readOnly, "the second program has it open too"
-      doAssert not dirExists(job / "vendormaps"), "a read-only project was given a folder"
-      second.apply Command(kind: ckCloseProject)
+      doAssert second.settle(second.log.anyIt("it was not opened." in it.text)),
+        "the second program's open was not refused"
+      doAssert not second.inProject and not dirExists(job / "vendormaps"),
+        "a project that was not opened was given a folder"
       st.apply Command(kind: ckCloseProject)
       doAssert st.settle(not st.inProject)
       second.shutdown()
