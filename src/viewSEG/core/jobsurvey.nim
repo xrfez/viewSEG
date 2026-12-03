@@ -97,13 +97,13 @@ proc fillSurveySpec*(held: string): JobSpec =
   JobSpec(title: "Store the survey", lane: jlBackground, exclusive: @[held], auto: true)
 
 proc fillSurveyWork*(access: RecordsAccess; geo, oGeo: ptr SurveyGeometry;
-    to: Poster): JobWork =
+    keep: bool; to: Poster): JobWork =
   ## Builds the rows from `geo` and asks one `replaceSurvey` of `access.store`.
-  ## `oGeo`, when it has O records, is where `template_sources` is counted: the
-  ## made O file is loaded after the joined geometry, which is not read again
-  ## until the next open. Sends nothing when cancelled before the ask. A refusal
-  ## is logged once and not asked again. Does not read a file. Either pointer
-  ## may be nil; `geo` nil sends nothing.
+  ## `oGeo`, when it has O records, is where `template_sources` is counted. With
+  ## `keep`, a station that remains keeps a stored count when these rows bring
+  ## none. Sends nothing when cancelled before the ask. A refusal is logged once
+  ## and not asked again. Does not read a file. Either pointer may be nil; `geo`
+  ## nil sends nothing.
   result = proc (ctx: JobContext) {.gcsafe.} =
     if ctx.cancelled or geo == nil or access.isNone: return
     let rows = receiverRows(geo, oGeo, ctx)
@@ -111,7 +111,7 @@ proc fillSurveyWork*(access: RecordsAccess; geo, oGeo: ptr SurveyGeometry;
     let totals = templateOf(geo, ctx)
     if totals.stopped or ctx.cancelled: return
     let answer = access.link.ask(jobRequest(access.store,
-      replaceSurveyPayload(rows.rows, totals.totals, totals.hasTemplate)), jobAskMs)
+      replaceSurveyPayload(rows.rows, totals.totals, totals.hasTemplate, keep)), jobAskMs)
     if ctx.cancelled: return
     if answer.kind != akOk: noteSurvey(to, ctx.id, answer.why)
 

@@ -1062,9 +1062,10 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   `job_receiver` (one row per finite receiver line and point) and sets `template_receivers`
   (receivers of a source in the X records; NULL when there are none) and `template_sources`
   (sources that call a receiver in the O records; NULL when there are none) from the
-  geometry in memory, in one store-thread request. A made O file already loaded is
-  counted in that fill, whichever assignment submits it, so the totals do not depend
-  on that file arriving after the restore and a later fill does not drop them. Clear
+  geometry in memory, in one store-thread request. A made O file is counted in that
+  fill only when it is the one made for the survey being written, so a file made for
+  another survey is not, and a later fill of the same survey does not drop a count
+  already stored. Clear
   survey deletes those
   receiver rows and sets the totals NULL; the shot-log rows stay. A shot log stored while
   a survey is loaded sets `template_receivers` again after its replace. A read-only project,
@@ -1666,6 +1667,8 @@ type
                              # layers hidden; follows the survey
     compare: CompareState    # core/app/comparestate: the compare window's two slots,
                              # how B is aligned, the picture of both
+    surveyCount: SurveyCount # core/app/surveycount: which made O file a receiver
+                             # count may come from
     crs: CrsState            # core/app/crsstate: survey header units, the library's
                              # list, the run's system and the choices still waiting
     inbox: Inbox             # Poster handles for workers; freed with the last handle

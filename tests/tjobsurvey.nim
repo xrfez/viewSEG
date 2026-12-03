@@ -22,9 +22,18 @@
 ## the restore ends, `o_before_restore` rejected "a receiver was not called
 ## by 6 sources" (the made O file's mail applied while the restore still ran).
 ## With the fill looking up no made O geometry of its own, `carried_rematch`
-## rejected "a carried rematch dropped template_sources" (the seismic file
-## reopened after the counts were stored, multi-component on, so the carried
-## join's fill replaced the rows and nothing refilled them).
+## rejected "a carried rematch dropped template_sources" (the records file held
+## until the made O file was loaded, then the seismic file reopened,
+## multi-component on, so the carried join's fill was the one that wrote).
+## With a relation-file import writing the project's stations, `other_stations`
+## rejected "an import of another survey stored the first survey's receivers".
+## With the O-load fill not recounting the stations already written for its
+## stamp, `other_stations` rejected "the other survey's O file did not count a
+## receiver".
+## With that import counting a made O file of another survey, `other_no_o`
+## rejected "a receiver of another survey was counted from the first survey's O
+## file". With a same-survey fill keeping no stored count, `drop_o_keeps`
+## rejected "dropping the made O file then rematching dropped template_sources".
 
 import std/[os, strutils]
 import viewSEG/core/state
@@ -34,6 +43,9 @@ import utils/[records, steps, waiting]
 const
   Land = "samples/land/land"
   Shots = "samples/land/shots.sgy"
+  Obn = "samples/obn/obn"
+  ObnSgd = "samples/obn/obn.sgd"
+  ObnReceivers = 24
   Csv = "sequence,file number,source line,shot point,index,status,note\n" &
     "1,201,2001,101,1,1,in\n" &
     "2,202,9,9,1,0,out\n"
@@ -103,6 +115,32 @@ proc storeQueued(st: AppState; path: string): bool =
     let info = st.jobs.info(id)
     if info.isSome and path in info.get.spec.exclusive: return true
 
+proc sessionAt(st: AppState; path: string): SessionId =
+  let want = absolutePath(path)
+  for s in st.sessions:
+    if s.diskPath == want or s.diskPath == path: return s.id
+
+proc showAt(st: var AppState; path: string) =
+  ## Opens `path`. A project that already has a survey matches the file to it;
+  ## that match is let end before the caller imports another survey.
+  st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+  doAssert st.settle(st.sessionAt(path) != NoSession and st.panel(MainPanel).laidOut and
+    not st.importing and st.jobs.active.len == 0),
+    "the seismic file was not shown (" & $st.sessions.len & " open)"
+
+proc joinAt(st: var AppState; path: string; files: seq[JoinFile];
+    options = JoinOptions()) =
+  let before = st.joinReport.serial
+  st.apply Command(kind: ckJoin, joinFile: st.sessionAt(path), joinFiles: files,
+    joinOptions: options)
+  doAssert st.settle(st.joinReport.serial > before and not st.importing),
+    "the join did not end"
+  doAssert st.joinReport.outcome == joJoined, st.joinReport.words.join(" ")
+
+proc madeId(st: AppState): SurveyLayerId =
+  for i in 0 ..< st.survey.layers.len:
+    if st.isMadePath(st.survey.layers[i].path): return st.survey.layers[i].id
+
 proc madeLoaded(st: AppState): bool =
   ## Whether the O file the program made is already a survey layer.
   for i in 0 ..< st.survey.layers.len:
@@ -114,7 +152,8 @@ proc said(st: AppState; text: string): bool =
 
 proc main*() =
   doAssert fileExists(Land & ".s") and fileExists(Land & ".r") and fileExists(Land & ".x") and
-    fileExists(Shots), "samples/land is not there"
+    fileExists(Shots) and fileExists(Obn & ".s") and fileExists(Obn & ".r") and
+    fileExists(Obn & ".x") and fileExists(ObnSgd), "samples are not there"
   let root = getTempDir() / ("viewseg-jobsurvey-" & $getCurrentProcessId())
   removeDir(root)
   createDir(root)
@@ -289,36 +328,108 @@ proc main*() =
     discard st.shutdown()
 
   block carried_rematch:
-    ## The made O file is loaded and the counts are stored, then the seismic
-    ## file is opened again (same trace count, multi-component on). The
-    ## carried join's fill must keep the counts.
+    ## The records file is held until the made O file is loaded, so no count is
+    ## stored yet. The seismic file is opened again (same trace count,
+    ## multi-component on). The carried join's fill is the one that writes, and
+    ## it must count from that O file.
     let config = root / "config-carried"
     let job = root / "JobCarried"
     var st = start(config)
     st.openNew(job)
     let db = st.recordsFile
+    doAssert st.jobs.hold(db), "the records file could not be held"
     st.show()
     let path = st.sessions[0].diskPath
     let before = st.joinReport.serial
     st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id,
       joinFiles: sps(Land & ".s", Land & ".r", Land & ".x"),
       joinOptions: JoinOptions(multiComponent: true))
-    doAssert st.settle(st.joinReport.serial > before and not st.importing),
-      "the join did not end"
-    doAssert st.joinReport.outcome == joJoined, st.joinReport.words.join(" ")
-    st.surveyStored()
-    doAssert madeLoaded(st), "the made O file was not loaded"
-    doAssert cell(db, "SELECT count(*) FROM job_receiver WHERE template_sources = 6") == 96,
-      "the counts were not stored before the reopen"
+    doAssert st.settle(st.joinReport.serial > before and not st.importing and
+      madeLoaded(st) and st.storeQueued(db)),
+      "the fill was not held until the made O file was loaded"
     st.apply Command(kind: ckReopen, reopenPath: path)
+    doAssert st.settle(said(st, "matching the survey again") and st.storeQueued(db)),
+      "the carried fill was not held queued"
+    discard st.jobs.release(db)
     doAssert st.settle(not st.importing and st.jobs.active.len == 0 and
       st.sessions.len >= 1), "the reopen did not end"
-    doAssert said(st, "matching the survey again"),
-      "the reopen did not start a carried join"
     doAssert said(st, "kept the survey join"),
       "the carried join did not keep the survey"
     doAssert cell(db, "SELECT count(*) FROM job_receiver WHERE template_sources = 6") == 96,
       "a carried rematch dropped template_sources"
+    discard st.shutdown()
+
+  block other_no_o:
+    ## A survey with no O file, imported while another survey's made O file is
+    ## loaded, must not store a count of 0.
+    let config = root / "config-other-no-o"
+    let job = root / "JobOtherNoO"
+    var st = start(config)
+    st.openNew(job)
+    let db = st.recordsFile
+    st.show()
+    st.joinLand()
+    st.surveyStored()
+    doAssert madeLoaded(st), "the made O file was not loaded"
+    st.showAt(ObnSgd)
+    st.joinAt(ObnSgd, sps(Obn & ".s", Obn & ".r"))
+    doAssert st.settle(st.project.survey == srLoaded and st.project.doc.survey.len == 2 and
+      st.jobs.active.len == 0), "the station survey was not stored"
+    doAssert cell(db, "SELECT count(*) FROM job_receiver") == ObnReceivers,
+      "an import of another survey stored the first survey's receivers"
+    doAssert cell(db, "SELECT count(*) FROM job_receiver WHERE template_sources = 0") == 0,
+      "a receiver of another survey was counted from the first survey's O file"
+    discard st.shutdown()
+
+  block other_stations:
+    ## A survey with its own X file, imported while another survey's made O file
+    ## is loaded, stores its own receivers, counted from its own O file.
+    let config = root / "config-other"
+    let job = root / "JobOther"
+    var st = start(config)
+    st.openNew(job)
+    let db = st.recordsFile
+    st.show()
+    st.joinLand()
+    st.surveyStored()
+    st.showAt(ObnSgd)
+    st.joinAt(ObnSgd, sps(Obn & ".s", Obn & ".r", Obn & ".x"))
+    st.surveyStored()
+    doAssert cell(db, "SELECT count(*) FROM job_receiver") == ObnReceivers,
+      "an import of another survey stored the first survey's receivers"
+    doAssert cell(db, "SELECT count(*) FROM job_receiver WHERE template_sources > 0") > 0,
+      "the other survey's O file did not count a receiver"
+    doAssert cell(db, "SELECT count(*) FROM job_receiver WHERE template_sources = 0") <
+      ObnReceivers, "every receiver of the other survey was 0"
+    discard st.shutdown()
+
+  block drop_o_keeps:
+    ## The counts are stored, the made O file is taken off the map, then the
+    ## seismic file is opened again. The rematch must keep the counts.
+    let config = root / "config-drop-o"
+    let job = root / "JobDropO"
+    var st = start(config)
+    st.openNew(job)
+    let db = st.recordsFile
+    st.show()
+    let path = st.sessions[0].diskPath
+    st.joinAt(path, sps(Land & ".s", Land & ".r", Land & ".x"),
+      JoinOptions(multiComponent: true))
+    st.surveyStored()
+    doAssert cell(db, "SELECT count(*) FROM job_receiver WHERE template_sources = 6") == 96
+    let layer = st.madeId()
+    doAssert layer != NoSurveyLayer, "the made O file was not loaded"
+    st.apply Command(kind: ckUnloadSurvey, layer: layer)
+    doAssert not madeLoaded(st), "the made O file was not unloaded"
+    doAssert st.jobs.hold(db), "the records file could not be held"
+    st.apply Command(kind: ckReopen, reopenPath: path)
+    doAssert st.settle(said(st, "matching the survey again") and st.storeQueued(db)),
+      "the rematch fill was not held queued"
+    discard st.jobs.release(db)
+    doAssert st.settle(not st.importing and st.jobs.active.len == 0),
+      "the rematch did not end"
+    doAssert cell(db, "SELECT count(*) FROM job_receiver WHERE template_sources = 6") == 96,
+      "dropping the made O file then rematching dropped template_sources"
     discard st.shutdown()
 
   removeDir(root)

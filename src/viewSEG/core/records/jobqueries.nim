@@ -178,6 +178,13 @@ SELECT line, point, template_sources FROM job_rcv_in
 WHERE true
 ON CONFLICT(line, point) DO UPDATE SET
   template_sources = excluded.template_sources"""
+  # a same-survey fill with no O keeps a count already stored
+  KeepReceiverSql = """
+INSERT INTO job_receiver(line, point, template_sources)
+SELECT line, point, template_sources FROM job_rcv_in
+WHERE true
+ON CONFLICT(line, point) DO UPDATE SET
+  template_sources = COALESCE(excluded.template_sources, job_receiver.template_sources)"""
   DeleteGoneReceiverSql = """
 DELETE FROM job_receiver
 WHERE NOT EXISTS (
@@ -241,9 +248,10 @@ proc deleteShotLog*(db: Database; logKey: string) =
     st.bindText(1, logKey)
     st.once()
 
-proc writeReceivers(db: Database; rows: openArray[JobReceiverRow]) =
+proc writeReceivers(db: Database; rows: openArray[JobReceiverRow]; keep: bool) =
   ## Caller holds the transaction. Finite already checked. A station that remains
-  ## is kept and only `template_sources` is written.
+  ## is kept and only `template_sources` is written. With `keep`, a NULL in the
+  ## rows leaves a count already stored.
   db.exec ReceiverTempSql
   let ins = db.prepare(InsertReceiverSql)
   for row in rows:
@@ -251,7 +259,7 @@ proc writeReceivers(db: Database; rows: openArray[JobReceiverRow]) =
     ins.bindFloat(2, row.point)
     ins.bindOptInt(3, row.templateSources)
     ins.once()
-  db.exec UpsertReceiverSql
+  db.exec if keep: KeepReceiverSql else: UpsertReceiverSql
   db.exec DeleteGoneReceiverSql
   db.exec "DROP TABLE job_rcv_in"
 
@@ -281,7 +289,7 @@ proc replaceReceivers*(db: Database; rows: openArray[JobReceiverRow]) =
     needFinite("replaceReceivers: line", row.line)
     needFinite("replaceReceivers: point", row.point)
   db.alone "replaceReceivers":
-    db.writeReceivers(rows)
+    db.writeReceivers(rows, keep = false)
 
 proc setTemplateReceivers*(db: Database; totals: openArray[TemplateReceivers];
     hasTemplate: bool) =
@@ -298,11 +306,13 @@ proc setTemplateReceivers*(db: Database; totals: openArray[TemplateReceivers];
     db.writeTemplate(totals, hasTemplate)
 
 proc replaceSurvey*(db: Database; rows: openArray[JobReceiverRow];
-    totals: openArray[TemplateReceivers]; hasTemplate: bool) =
+    totals: openArray[TemplateReceivers]; hasTemplate: bool; keep = false) =
   ## Replaces the receiver stations and sets `template_receivers` in one transaction.
   ## The receiver replace is `replaceReceivers`; the totals are `setTemplateReceivers`.
-  ## A non-finite line or point in either list is refused and nothing is written.
-  ## Does not write `loaded_*`, a fault, error, component or `content_id` column.
+  ## With `keep`, a station that remains keeps a stored `template_sources` when the
+  ## rows bring none. A non-finite line or point in either list is refused and
+  ## nothing is written. Does not write `loaded_*`, a fault, error, component or
+  ## `content_id` column.
   for row in rows:
     needFinite("replaceSurvey: line", row.line)
     needFinite("replaceSurvey: point", row.point)
@@ -311,7 +321,7 @@ proc replaceSurvey*(db: Database; rows: openArray[JobReceiverRow];
       needFinite("replaceSurvey: template line", total.line)
       needFinite("replaceSurvey: template point", total.point)
   db.alone "replaceSurvey":
-    db.writeReceivers(rows)
+    db.writeReceivers(rows, keep)
     db.writeTemplate(totals, hasTemplate)
 
 proc clearSurveyRows*(db: Database) =

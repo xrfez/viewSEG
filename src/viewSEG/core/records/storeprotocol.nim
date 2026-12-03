@@ -124,6 +124,9 @@ type
     totals*: seq[TemplateReceivers] ## `joTemplateReceivers`, `joReplaceSurvey`
     hasTemplate*: bool
       ## `joTemplateReceivers`, `joReplaceSurvey`: false clears every source's total
+    keepSources*: bool
+      ## `joReplaceSurvey`: a station that remains keeps a stored count when the
+      ## rows bring none
 
   RequestKind* = enum
     rqOpen      ## open a database (interactive)
@@ -313,11 +316,14 @@ func templateReceiversPayload*(totals: sink seq[TemplateReceivers];
   JobPayload(op: joTemplateReceivers, totals: totals, hasTemplate: hasTemplate)
 
 func replaceSurveyPayload*(receivers: sink seq[JobReceiverRow];
-    totals: sink seq[TemplateReceivers]; hasTemplate: bool): JobPayload =
+    totals: sink seq[TemplateReceivers]; hasTemplate: bool;
+    keepSources = false): JobPayload =
   ## `replaceSurvey`: receiver stations and template totals, one transaction.
   ## With `hasTemplate` false, every source total becomes NULL and `totals` is ignored.
+  ## With `keepSources`, a station that remains keeps a stored count when the rows
+  ## bring none.
   JobPayload(op: joReplaceSurvey, receivers: receivers, totals: totals,
-    hasTemplate: hasTemplate)
+    hasTemplate: hasTemplate, keepSources: keepSources)
 
 func clearSurveyPayload*(): JobPayload =
   ## `clearSurveyRows`: every receiver row goes, and every source total becomes NULL.
