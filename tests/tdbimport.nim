@@ -9,6 +9,8 @@
 ## Without the `memoryExpect` guard, a list from before the import was applied.
 ## Without the `truncateWal` check, an ordinary close truncated the wal. Without
 ## `dropClose`, the timed-out close finished and the store was opened again.
+## With the held close finished right after `rqClose`, the withdrawal queued behind it
+## found no database and the import opened the store again (`closeGivesUp`).
 
 import std/[atomics, json, os, sequtils, strutils, times]
 import viewSEG/core/state {.all.}

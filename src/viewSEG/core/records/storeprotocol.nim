@@ -272,9 +272,11 @@ func openRequest*(store: StoreId; path: string; kind: StoreKind;
 
 func closeRequest*(store: StoreId; truncate = false): Request =
   ## Closes the database once the writes handed in before it are done; the answer comes
-  ## when the connection is gone, so the caller may replace the file at once. A write
-  ## accepted after the close was asked is made first; one refused with the closing
-  ## words came after the connection went. Nothing is written to the project folder.
+  ## when the connection is gone, so the caller may replace the file at once. In one
+  ## batch the close is finished just before a later open, and at the end of the turn,
+  ## not right after the close, so a withdrawal queued behind it still finds it held.
+  ## A write accepted after the close was asked is made first; one refused with the
+  ## closing words came after the connection went. Nothing is written to the project folder.
   ## `truncate` runs `wal_checkpoint(TRUNCATE)` as the connection goes: only Import, whose
   ## place of a closed database needs an empty `-wal`. Every other close leaves that to
   ## sqlite.

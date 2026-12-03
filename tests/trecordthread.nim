@@ -27,8 +27,8 @@
 ## with the poll keeping its last change number when no content changed, "an own write
 ## was reported as foreign"; with a close removing the slot before a later write was
 ## taken, the words were "there is no such database" instead of the closing ones
-## (`writeAfterTheClose`); with `answerHeldCloses` not run after a close in the batch,
-## the new id's ready arrived before the old id's closed (`closeThenOpenSameBatch`).
+## (`writeAfterTheClose`); with `answerHeldCloses` not run before a later open in the
+## batch, the new id's ready arrived before the old id's closed (`closeThenOpenSameBatch`).
 ##
 ## Runs alone: it times things (a poll within 2 s, deadlines of tens of milliseconds).
 
