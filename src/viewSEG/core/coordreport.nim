@@ -32,8 +32,9 @@ type
 
   FlaggedInput* = object
     ## A flagged station's coordinates before placement.
-    x*, y*: float  ## Original X and Y in the file's units.
-    label*: string ## Table label when the summary label lacks a line or point.
+    x*, y*: float               ## X and Y handed to the placer before transformation.
+    label*: string              ## Table label when the summary label lacks a line or point.
+    writtenCoordinates*: string ## Formatted X and Y when the file uses another representation.
 
   CoordReport* = object
     ## The outcome of placing one file's points, summed over its calls.
@@ -132,7 +133,9 @@ func addFlaggedRows(table: var string; labels: seq[string]; coordinates: seq[Fla
     if label.len > 0:
       if table.len == 0:
         table = "Line/point | Outcome | X | Y"
-      table.add "\n" & label & " | " & flag & " | " & $xy.x & " | " & $xy.y
+      let shown = if xy.writtenCoordinates.len > 0: xy.writtenCoordinates
+                        else: $xy.x & " | " & $xy.y
+      table.add "\n" & label & " | " & flag & " | " & shown
 
 func buildFlaggedStationTable*(r: var CoordReport) =
   ## Formats the named flags on the placement worker for the Import survey report.

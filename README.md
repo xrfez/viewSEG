@@ -58,7 +58,7 @@ keeps the underlays and the project's coordinate system. That system is locked w
 is imported, and a seismic file whose headers state systems and none of them is the project's is warned
 about once.
 The **Import survey** report lists every station flagged during coordinate transformation,
-with its coordinates as read from the survey file.
+with its coordinates as read from the survey file, including the original angular units of SEG P1.
 The records of each file (kills, reversals) live in a database file on your computer, and
 **Project > Database** writes a backup copy into the project folder or brings it back on
 another machine. A project is optional. See [projects](docs/project.md).

@@ -11,9 +11,10 @@
 ## Seen to fail: with the count of records without coordinates left out, the P1
 ## case failed; with the results not written back into the points, the chunk case
 ## found its failed point not NaN; with the unit comparison turned round, the unit
-## conflict was not noted.
+## conflict was not noted. Before the P1 table read the raw angular fields,
+## its grads row showed 15.075 and 51.075 decimal degrees.
 
-import std/[math, options, strutils]
+import std/[math, options, streams, strutils]
 import parseSEG
 import parseSEG/common/diagnostics
 import ../src/viewSEG/core/[coords, coordreport, join, surveycrs, surveyunit]
@@ -94,6 +95,23 @@ proc latLonP1() =
   doAssert r.placedUnit == suUsFeet, $r.placedUnit
   # the geographic fields stay as they were read
   doAssert rs[0].longitude == -96.0 and rs[0].latitude == 28.5
+
+proc p1FlaggedAngles() =
+  for unit in [auGrads, auDms]:
+    var station = p1Record("L1", "1", 16.75 * 0.9, 56.75 * 0.9, NaN, NaN)
+    let row = if unit == auGrads: "L1/1 | ballpark | 16.75 | 56.75 (grads)"
+              else: "L1/1 | ballpark | 015 04 30.0 E | 51 04 30.0 N (DMS)"
+    station.angleUnit = unit
+    let data = newStringStream("H0100 Test\n" & station.encodeP1 & "\n")
+    defer: data.close()
+    var f = readP1(data, opts = P1Options(angleUnit: unit))
+    doAssert f.files.len == 1 and f.files[0].records.len == 1, $f
+    var p = newPlacing(FilePlace(source: src("EPSG:4267"), target: tgt("EPSG:26914"),
+      latLon: true, name: "angles.p1"))
+    p.place(f)
+    let r = p.finish()
+    let words = flaggedStationWords(r, "angles.p1").join("\n")
+    doAssert words.endsWith(row), words
 
 proc gridP1() =
   var p = newPlacing(FilePlace(source: src("EPSG:32140"), target: tgt("EPSG:2278"),
@@ -300,6 +318,7 @@ proc main*() =
   doAssert HaveCoords
   onWorker(chunks)
   onWorker(latLonP1)
+  onWorker(p1FlaggedAngles)
   onWorker(gridP1)
   onWorker(noOps)
   onWorker(unitConflict)

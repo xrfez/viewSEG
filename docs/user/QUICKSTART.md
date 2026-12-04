@@ -1744,7 +1744,8 @@ Messages keeps it:
 
 If a coordinate transformation uses a ballpark operation or fails for any station, the
 **Imported** report ends with a table of those stations. Each row gives the line and point,
-what happened, and the original X and Y in the survey file's units.
+what happened, and the original X and Y in the survey file's units. For SEG P1 angular
+coordinates, the row identifies grads or degrees, minutes and seconds (DMS).
 
 **Select unmatched traces** selects the traces the survey has no source or receiver
 for, in the plot and on the map (and shows their record when the one on show has none).

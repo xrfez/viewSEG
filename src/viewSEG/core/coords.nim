@@ -275,7 +275,7 @@ when HaveCoords:
       inc p.report.unknownAccuracyPoints
 
   proc place*(p: var Placer; x, y: var openArray[float]; label: proc (i: int): string;
-      tableLabel: proc (i: int): string) =
+      tableLabel: proc (i: int): string; writtenCoordinates: proc (i: int): string = nil) =
     ## Transforms the points (`x[i]`, `y[i]`) in place: easting or longitude in
     ## x, northing or latitude in y. A point that cannot be transformed becomes
     ## NaN in both (never infinity); so does a point of a geographic source with a
@@ -283,7 +283,9 @@ when HaveCoords:
     ## point i of this call (a station); it is called only for a point that
     ## failed or went through a ballpark operation. `tableLabel` can give a fuller
     ## label for the table, or return an empty string to use the summary label.
-    ## May be called again for more points. Raises `CoordError`, and `ValueError`
+    ## `writtenCoordinates` can supply the file's formatted X and Y for a flagged
+    ## point when they differ from the placer input. May be called again for more
+    ## points. Raises `CoordError`, and `ValueError`
     ## when `x` and `y` differ in length.
     if y.len != x.len:
       raise newException(ValueError, "place: x and y differ in length: " & $x.len &
@@ -308,7 +310,8 @@ when HaveCoords:
         template recordFlag(stations, inputs: untyped) =
           stations.add label(i)
           inputs.add FlaggedInput(x: p.inputX[i], y: p.inputY[i],
-            label: (if tableLabel == nil: "" else: tableLabel(i)))
+            label: (if tableLabel == nil: "" else: tableLabel(i)),
+            writtenCoordinates: (if writtenCoordinates == nil: "" else: writtenCoordinates(i)))
         let u = int(p.used[i])
         if u == -1:
           x[i] = NaN
@@ -429,7 +432,7 @@ else:
     raise newException(CoordError, NoLibrary)
 
   proc place*(p: var Placer; x, y: var openArray[float]; label: proc (i: int): string;
-      tableLabel: proc (i: int): string) =
+      tableLabel: proc (i: int): string; writtenCoordinates: proc (i: int): string = nil) =
     ## Raises `CoordError`: this build has no coordinate library.
     raise newException(CoordError, NoLibrary)
 

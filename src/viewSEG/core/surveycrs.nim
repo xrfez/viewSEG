@@ -20,6 +20,7 @@
 
 import std/[math, options, strutils]
 import parseSEG
+from parseSEG/survey/cards import col, parseFortranFloat
 import crsnames, join, coords, coordreport
 
 func quoted(line: string): string =
@@ -321,10 +322,11 @@ proc gather(p: var Placing) =
   p.ys.setLen 0
   p.at.setLen 0
 
-proc run(p: var Placing; label: proc (i: int): string; tableLabel: proc (i: int): string = nil) =
+proc run(p: var Placing; label: proc (i: int): string; tableLabel: proc (i: int): string = nil;
+    writtenCoordinates: proc (i: int): string = nil) =
   ## Places the gathered points, in the buffers, unless this mode leaves them.
   if p.mode == pmPlacer and p.xs.len > 0:
-    p.placer.place(p.xs, p.ys, label, tableLabel)
+    p.placer.place(p.xs, p.ys, label, tableLabel, writtenCoordinates)
   elif p.mode != pmPlacer:
     inc p.report.points, p.xs.len
 
@@ -359,13 +361,35 @@ proc place*(p: var Placing; part: var SpsFile) =
       pts[][i].easting = p.xs[k]
       pts[][i].northing = p.ys[k]
 
+func p1Angle(raw: string; first, digits: int; unit: AngleUnit): string =
+  # P1 packs the angle and hemisphere into the same field.
+  let hemi = raw[first + digits + 5]
+  if unit == auGrads:
+    let value = parseFortranFloat(raw.col(first, first + digits + 5), 5).get(NaN)
+    if not value.isNaN: result = $(if hemi in {'S', 'W'}: -value else: value)
+  else:
+    let degrees = raw.col(first, first + digits - 1).strip
+    let minutes = raw.col(first + digits, first + digits + 1).strip
+    let seconds = parseFortranFloat(raw.col(first + digits + 2, first + digits + 5), 2).get(0.0)
+    result = (if degrees.len == 0: "0" else: degrees) & " " &
+      (if minutes.len == 0: "0" else: minutes) & " " &
+      (if seconds.isNaN: "0.0" else: $seconds) & " " & hemi
+
+func p1WrittenCoordinates(r: P1Record): string =
+  if r.raw.len >= 45 and r.angleUnit != auAuto:
+    let unit = if r.angleUnit == auGrads: "grads" else: "DMS"
+    let x = p1Angle(r.raw, 36, 3, r.angleUnit)
+    let y = p1Angle(r.raw, 27, 2, r.angleUnit)
+    if x.len > 0 and y.len > 0:
+      result = x & " | " & y & " (" & unit & ")"
+
 proc place*(p: var Placing; pf: var P1File) =
   ## Places the records of `pf`. With the file's `latLon` the input is each record's longitude and
   ## latitude (degrees, negative west and south, as parseSEG reads them) and the results
   ## go into its easting and northing; a record with neither is left alone and counted.
   ## Without it the input is the records' easting and northing, and a record with none
   ## is left alone and counted. With no target system nothing is written. Raises
-  ## `CoordError`.
+  ## `CoordError`. The flagged table uses the angular fields as written in a P1 card.
   let latLon = p.fp.latLon
   for lf in pf.files.mitems:
     p.gather()
@@ -380,9 +404,14 @@ proc place*(p: var Placing; pf: var P1File) =
       else:
         inc p.report.withoutCoordinates
     let at = addr p.at
-    p.run(proc (k: int): string =
+    let label = proc (k: int): string =
       let r = addr recs[][at[][k]]
-      r.lineName & "/" & r.pointName)
+      r.lineName & "/" & r.pointName
+    let p1Angles = latLon and lf.format == pfP1
+    let writtenCoordinates = proc (k: int): string =
+      if p1Angles:
+        result = p1WrittenCoordinates(recs[][at[][k]])
+    p.run(label, writtenCoordinates = writtenCoordinates)
     if p.mode == pmPlacer or (latLon and p.mode == pmSame):
       for k, i in p.at:
         recs[][i].easting = p.xs[k]
