@@ -62,6 +62,10 @@ var
   hanging: int
   permits: int
 
+# Initialised here, not in `install`: a test may use `uiCalls` and the like without it.
+initLock lock
+initCond changed
+
 proc find(path: string; op: FsOp): int =
   ## The newest fault whose prefix starts `path` and that covers `op`.
   result = -1
@@ -140,8 +144,6 @@ proc ioCall(path: string) {.nimcall, gcsafe, raises: [IOError].} =
 
 proc install*() =
   ## Puts this file system in place, with no fault.
-  initLock lock
-  initCond changed
   setFsHook(hookCall)
   setIoHook(ioCall)
 
