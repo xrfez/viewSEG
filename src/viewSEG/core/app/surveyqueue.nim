@@ -19,6 +19,7 @@ type
     importData*: Option[SurveyImport] ## present for an explicit import
     madePath*: string                 ## the generated O to keep
     sources*: seq[string]             ## the X paths that supplied the generated O
+    mapOnly*: bool                    ## restore the map without collecting database rows
     update*: bool                     ## copy changed originals over their accepted copies
 
   SurveyQueue* = object

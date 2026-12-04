@@ -832,9 +832,9 @@ proc copyIn(ctx: JobContext; dir, source, name: string; tmps: var seq[(string, s
 proc commitCopies(tmps: seq[(string, string)]; job: JobId) =
   ## Puts the copies written to temporary files in place: each old copy is
   ## first set aside (a name made from the job), the new one moved in. When a
-  ## move fails, the new ones put in place are removed and the old ones come
-  ## back, so the copies are never a mixture of both; the set-aside ones are
-  ## removed when all is in place.
+  ## move fails, rollback removes the new copies and restores the previous
+  ## ones where possible. A refused rollback can leave mixed versions.
+  ## The set-aside copies are removed after a successful replacement.
   var aside: seq[(string, string)] = @[] # (copy, where its old one is)
   var placed: seq[string] = @[]
   try:
@@ -975,7 +975,8 @@ proc surveyKinds(file: JoinFile; path: string): set[SurveyContent] =
 
 proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy];
     to: Poster; resume: seq[ImportFile] = @[]; dataFolders: seq[string] = @[];
-    relationsOnly = false; mergeKinds = false; pendingO: seq[string] = @[]): JobWork =
+    relationsOnly = false; mergeKinds = false; pendingO: seq[string] = @[];
+    mapOnly = false): JobWork =
   ## The work of a job that copies survey files `files` into the project in
   ## `dir` (a file already a copy of it is kept as it is), writes
   ## `survey.bin` from the copies and posts both (`pnKept`); the copies come
@@ -990,8 +991,9 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy
   ## in the project folder or one of `dataFolders`. `relationsOnly` marks a generated
   ## O copy so the database can refresh counts without replacing station rows.
   ## `pendingO` names generated files waiting to be copied by later work.
+  ## `mapOnly` marks a copy whose result restores the map without updating the database.
   result = proc (ctx: JobContext) {.gcsafe.} =
-    var news = ProjectNews(dir: dir, kind: pnKept, relationsOnly: relationsOnly)
+    var news = ProjectNews(dir: dir, kind: pnKept, relationsOnly: relationsOnly, mapOnly: mapOnly)
     var tmps: seq[(string, string)] = @[]
     {.cast(gcsafe).}:
       try:
@@ -1178,7 +1180,8 @@ func p1Number(lineName: string): float64 =
     except ValueError: discard
 
 proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePlace];
-    to: Poster; relationsOnly = false; stationCopies: seq[string] = @[]): JobWork =
+    to: Poster; relationsOnly = false; stationCopies: seq[string] = @[];
+    collectRows = false): JobWork =
   ## The work of a job that makes the survey of the project in `dir` from
   ## its `survey.bin`: with `layers`, the map's layer of each SPS and P1
   ## file (`mkSurvey`, as a survey file loaded is), then the joins' geometry
@@ -1187,8 +1190,9 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
   ## name; a missing one is drawn as stored), from the header text the store
   ## kept, with no survey file read. A file that cannot be placed is left out
   ## and refused in the map load's words; the others are made, and the project
-  ## still opens. With `relationsOnly`, the database receives only template counts.
-  ## With `stationCopies`, the database receives stations only from those copies.
+  ## still opens. `collectRows` includes a database payload for an import or update.
+  ## `relationsOnly` limits that payload to template counts. A nonempty `stationCopies`
+  ## limits its stations to the listed copies.
   result = proc (ctx: JobContext) {.gcsafe.} =
     let began = getMonoTime()
     var news = ProjectNews(dir: dir, kind: pnSurvey, relationsOnly: relationsOnly)
@@ -1209,7 +1213,7 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
         var b: SurveyFileBuilder
         var building = false
         var fillStations = false
-        let preplot = new SurveyPreplot
+        let preplot = if collectRows: new SurveyPreplot else: nil
         var fileRows = SurveyPreplot()
         var ordinal = 0
         var hasSpsRecords = false
@@ -1269,7 +1273,8 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
         proc onFile(f: StoredFile) =
           inc at
           skipping = at < skip.len and skip[at]
-          fillStations = not relationsOnly and (stationCopies.len == 0 or f.copy in stationCopies)
+          fillStations = collectRows and not relationsOnly and
+            (stationCopies.len == 0 or f.copy in stationCopies)
           fileRows = SurveyPreplot()
           ordinal = 0
           hasSpsRecords = false
@@ -1368,7 +1373,7 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
             l.withLevels()
             built.add l
             building = false
-          if g[].relationCount(rdSource) > earlierX:
+          if collectRows and g[].relationCount(rdSource) > earlierX:
             for copy in doc.survey:
               if copy.copy == f.copy:
                 news.xIdentity.add copy.original.absolute & '\t' & $copy.size & '\t' &

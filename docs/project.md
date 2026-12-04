@@ -90,8 +90,10 @@ Land 2026/                  the project folder: this is what is opened
   (`<config>/records/projects/<id>-<folder hash>/records.vsdb`), created empty if it is
 not there, not in the project folder. This file also holds the job tables. The two preplot tables,
 `preplot_receiver` and `preplot_source`, hold easting, northing and elevation keyed
-by line and point. The project fills these tables from its retained survey after accepting
-new copies and when it reopens. This includes a project created from the current map.
+by line and point. Import survey and Update survey fill these tables from the copies they
+accept. Creating a project from the current map imports that survey into the new project.
+Opening a project restores its survey for the map and leaves its database rows as saved.
+A new or missing database starts with empty tables. Import the files again to fill them.
 Each supplied R or S file replaces its preplot independently. An empty station file clears
 its table and an omitted kind keeps its positions. SEG P1 leaves both preplots in place.
 Survey copies and restores run in request order, and their fills reach the database in
@@ -102,14 +104,11 @@ station row numbers of conflicting positions. CSV receiver stations supply recei
 results. A receiver CSV containing only its header clears the receiver results.
 A session-only join leaves the project tables as they were.
 The same refresh runs with no seismic file open.
-X and O relation geometry stays in memory. Saving a
-shot log of a writable project with an id, and opening such a project, writes
-`job_source` and `job_source_text` through one store-thread request; a second open
-replaces those rows and does not add them again. Removing one stored shot log, and
-Clear shot log, deletes the rows of each stored name it removes, the same way. A
-survey restored or imported into such a project writes `job_receiver` and, in that
-one request, sets `template_receivers` and `template_sources` from the geometry in
-memory. `template_receivers` is the receivers of a source station in the X records:
+X and O relation geometry stays in memory. Importing a shot log into a writable
+project with an id writes `job_source` and `job_source_text` through one store-thread
+request. Removing a stored shot log or clearing all shot logs deletes their rows.
+Import survey and Update survey write `job_receiver` and set `template_receivers` and
+`template_sources` from the retained geometry in one request. `template_receivers` is the receivers of a source station in the X records:
 NULL when the survey has no X records, 0 when it has X records and the station is
 absent. `template_sources` is the sources that call a receiver station in the O
 records: NULL when there are no O records, 0 when O records are loaded and the

@@ -1053,10 +1053,11 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   also holds the job tables (`job_source`, one row per shot-log row; `job_source_text`,
   the log's other columns; `job_receiver`, one row per receiver station).
   The tables `preplot_receiver` and `preplot_source` each hold one placed position
-  per line and point. The survey fill starts from the restore worker's result, both at
-  reopen and after the project has accepted its survey copies. The worker reads the
-  retained survey from `survey.bin`, skips superseded files, and captures placed SPS
-  points in file order. Each point keeps its input station ordinal for conflict messages.
+  per line and point. After Import survey and Update survey accept copies, the restore
+  worker reads `survey.bin` and captures placed SPS points in file order, skipping
+  superseded files. Each point keeps its input station ordinal for conflict messages.
+  Opening a project uses the restore worker for the map and keeps the database rows
+  as saved. A new database starts with empty project tables.
   The copy queue in `core/app/surveyqueue` starts each request from the copies already
   accepted. Each copy's restore supplies the geometry and queues the fill before the next
   copy starts. Copies, restores and Clear share an ordered job resource for the survey
@@ -1067,10 +1068,9 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   place. A receiver CSV supplies receiver results even when it has only a header. Survey writes
   stay in submission order on the database's exclusive job resource, including when jobs are
   moved in the queue. A partial fill can then preserve the kinds supplied by an earlier fill.
-  Saving a shot log of a writable project with an id, and opening such a project, writes `job_source` and
-  `job_source_text` through one store-thread request; a second open replaces those rows.
-  Removing one stored shot log, and Clear shot log, deletes the rows of each stored name
-  it removes, the same way. A survey restored or imported into such a project writes
+  Importing a shot log into a writable project with an id writes `job_source` and
+  `job_source_text` through one store-thread request. Removing a stored shot log or clearing
+  the logs deletes their rows. Import survey and Update survey write
   `job_receiver` (one row per finite receiver line and point) and sets `template_receivers`
   (receivers of a source in the X records; NULL when there are none) and `template_sources`
   (sources that call a receiver in the O records) from the retained geometry in one

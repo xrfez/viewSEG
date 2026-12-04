@@ -20,9 +20,10 @@
 ## only the stored kind for a header-only S file left a stale source on reopen.
 ## Counting only the station geometry of a split X import lost the shot template.
 ## Skipping the refresh on a map-only copy left the old receivers until reopen.
-## Without ordered restore rows, reopening and the held split restore left both
-## preplots empty after their rows were deleted. Omitting the map-only restore
-## payload lost its stations. Reading only station geometry for O lost its counts.
+## Reusing the import fill at open overwrote database edits, including shot-log edits.
+## Rebuilding a missing map store at open also filled a fresh database.
+## Omitting the import restore payload lost its stations. Reading only station
+## geometry for O lost its counts.
 ## Dropping the reduced R input removed its surviving receiver and loaded count.
 ## A Change-level command joined the traces and left the project tables empty.
 ## Using only indexed geometry for receiver membership lost both receiver results
@@ -346,7 +347,7 @@ proc main*() =
     discard st.shutdown()
     block:
       let d = open(db, RecordsAppId, Migrations)
-      d.exec "DELETE FROM preplot_receiver"
+      d.exec "UPDATE preplot_receiver SET elevation=-5"
     installSteps()
     let phase = "making the survey kept in the project"
     holdStep(phase)
@@ -363,7 +364,8 @@ proc main*() =
     finally:
       releaseStep(phase)
     doAssert again.settle(again.project.survey == srLoaded and again.jobs.active.len == 0)
-    doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 96, "S import lost pending R restore"
+    doAssert cell(db, "SELECT count(*) FROM preplot_receiver WHERE elevation=-5") == 96,
+      "reopen or an S import overwrote the edited receiver rows"
     doAssert cell(db, "SELECT count(*) FROM preplot_source") == 6
     discard again.shutdown()
 
@@ -468,8 +470,8 @@ proc main*() =
     var again = start(config)
     again.apply Command(kind: ckOpenProject, projectPath: job)
     doAssert again.settle(again.project.survey == srLoaded and again.jobs.active.len == 0)
-    doAssert cell(db, "SELECT count(*) FROM job_receiver") == 0,
-      "restoring a header-only receiver CSV left old receiver rows"
+    doAssert cell(db, "SELECT count(*) FROM job_receiver") == 1,
+      "reopening a header-only receiver CSV changed the receiver table"
     discard again.shutdown()
 
   block p1Survey:
@@ -567,7 +569,8 @@ proc main*() =
     var again = start(config)
     again.apply Command(kind: ckOpenProject, projectPath: job)
     doAssert again.settle(again.project.survey == srLoaded and again.jobs.active.len == 0)
-    doAssert cell(db, "SELECT count(*) FROM preplot_source") == 0, "empty S restore"
+    doAssert cell(db, "SELECT count(*) FROM preplot_source") == 1,
+      "reopening an empty S changed the source table"
     doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 96
     discard again.shutdown()
 
@@ -590,9 +593,11 @@ proc main*() =
     var again = start(config)
     again.apply Command(kind: ckOpenProject, projectPath: job)
     doAssert again.settle(again.project.survey == srLoaded and again.jobs.active.len == 0)
-    doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 96,
+    doAssert again.survey.layers.anyIt(it.points[prReceiver].len == 96),
       "Close and reopen lost the accepted R copy"
-    doAssert cell(db, "SELECT count(*) FROM preplot_source") == 6
+    doAssert again.survey.layers.anyIt(it.points[prSource].len == 6)
+    doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 0
+    doAssert cell(db, "SELECT count(*) FROM preplot_source") == 0
     discard again.shutdown()
 
   block acceptedCopyMailBeforeClose:
@@ -600,7 +605,6 @@ proc main*() =
     let job = root / "JobCloseCopyMail"
     var st = start(config)
     st.openNew(job)
-    let db = st.recordsFile
     let folder = job / "survey"
     doAssert st.jobs.hold(folder)
     st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(Land & ".r"))
@@ -616,7 +620,7 @@ proc main*() =
     var again = start(config)
     again.apply Command(kind: ckOpenProject, projectPath: job)
     doAssert again.settle(again.inProject and again.jobs.active.len == 0)
-    doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 96,
+    doAssert again.survey.layers.anyIt(it.points[prReceiver].len == 96),
       "Close forgot the accepted copy before taking its mail"
     discard again.shutdown()
 
@@ -845,16 +849,25 @@ proc main*() =
 
     block:
       let d = open(db, RecordsAppId, Migrations)
-      d.exec "DELETE FROM preplot_receiver"
-      d.exec "DELETE FROM preplot_source"
+      d.exec "DELETE FROM preplot_receiver WHERE point=101"
+      d.exec "UPDATE preplot_source SET elevation=-5"
+      d.exec "UPDATE job_source SET valid=0"
     var again = start(config)
     again.apply Command(kind: ckOpenProject, projectPath: job)
     doAssert again.settle(again.inProject and again.project.survey == srLoaded and
       again.shotLogCount == 1 and not again.oFileRunning and again.jobs.active.len == 0),
       "the project did not come back with its survey"
-    checkLandPositions(db)
+    doAssert again.surveyInEffect, "the survey map was not restored"
+    doAssert cell(db, "SELECT count(*) FROM preplot_receiver WHERE point=101") == 0,
+      "reopening recreated deleted receivers"
+    doAssert cell(db, "SELECT count(*) FROM preplot_source WHERE elevation=-5") == 6,
+      "reopening overwrote edited source positions"
+    doAssert cell(db, "SELECT count(*) FROM job_source WHERE valid=1") == 0,
+      "reopening overwrote edited shots"
+    doAssert again.jobs.list.allIt(it.spec.title != fillSurveySpec(db).title),
+      "reopening submitted a survey fill"
     doAssert cell(db, "SELECT count(*) FROM job_receiver") == 96,
-      "reopening doubled the receiver rows"
+      "reopening changed the receiver rows"
     doAssert cell(db, "SELECT count(*) FROM job_source") == 2,
       "reopening doubled the source rows"
     doAssert cell(db, "SELECT template_receivers FROM job_source WHERE source_line = 2001 " &
@@ -887,9 +900,30 @@ proc main*() =
     doAssert cellNull(db, "SELECT template_receivers FROM job_source WHERE source_line = 9")
     doAssert cell(db, "SELECT count(*) FROM job_source") == 2,
       "Clear survey deleted a shot-log row"
-    doAssert cell(db, "SELECT valid FROM job_source WHERE source_line = 2001") == 1
+    doAssert cell(db, "SELECT valid FROM job_source WHERE source_line = 2001") == 0
     doAssert cell(db, "SELECT valid FROM job_source WHERE source_line = 9") == 0
     discard again.shutdown()
+
+  block missingMapStore:
+    let job = root / "JobMissingMapStore"
+    var original = start(root / "config-original-database")
+    original.openNew(job)
+    original.apply Command(kind: ckJoin, joinFile: NoSession,
+      joinFiles: sps(Land & ".r", Land & ".s"))
+    doAssert original.settle(original.project.survey == srLoaded and original.jobs.active.len == 0)
+    original.flushFiles()
+    discard original.shutdown()
+    removeFile(job / "survey" / "survey.bin")
+    var st = start(root / "config-fresh-database")
+    st.apply Command(kind: ckOpenProject, projectPath: job)
+    doAssert st.settle(st.project.dir == job and st.recordsReady and st.jobs.active.len == 0)
+    let db = st.recordsFile
+    doAssert st.project.survey == srLoaded, "the missing map store was not restored"
+    doAssert st.jobs.list.allIt(it.spec.title != fillSurveySpec(db).title),
+      "rebuilding the map store submitted a survey fill"
+    for table in ["preplot_receiver", "preplot_source", "job_source", "job_receiver"]:
+      doAssert cell(db, "SELECT count(*) FROM " & table) == 0, "open populated " & table
+    discard st.shutdown()
 
   block log_before_survey:
     let config = root / "config-before"

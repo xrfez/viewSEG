@@ -309,7 +309,7 @@ type
     dir*: string                         ## the project folder
     folders*: seq[PlaceLook]             ## pnOpened, pnLooked: each data folder
     originals*: seq[OriginalLook]        ## pnOpened, pnLooked: each survey file's original
-    relationsOnly*: bool                ## pnKept, pnSurvey: the copy added a generated O file.
+    relationsOnly*: bool                 ## pnKept, pnSurvey: the copy added a generated O file.
     case kind*: NewsKind
     of pnOpened:
       startup*: Option[StartProjectNews] ## startup data and any refusal kept after fallback
@@ -329,7 +329,7 @@ type
     of pnSurvey:
       geometry*: ref SurveyGeometry      ## moved, never shared; nil when it failed
       survey*: JoinSurvey
-      preplot*: ref SurveyPreplot        ## Placed stations supplied by the accepted copies.
+      preplot*: ref SurveyPreplot        ## Placed stations from an import or update, nil for a map restore.
       xIdentity*: string                 ## Identity of the retained X files.
       layers*: int                       ## the layers posted before it
       unused*: seq[string]
@@ -337,8 +337,9 @@ type
       restoreMs*: float64                ## how long the restore took
       surveyFailure*: string
     of pnKept:
+      mapOnly*: bool                     ## restore the map without collecting database rows
       copies*: seq[SurveyCopy]
-      stationCopies*: seq[string]   ## a partial import's copies, or empty for a full fill
+      stationCopies*: seq[string]        ## a partial import's copies, or empty for a full fill
       store*: StoreInfo
       keptFailure*: string
       updated*: bool                     ## the copies were updated from their originals
