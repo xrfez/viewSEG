@@ -10045,7 +10045,7 @@ proc openFailed(state: var AppState; sentence: string; tryDefault: bool; refused
   if starting and tryDefault: state.openDefault(coWindow)
 
 proc openProject(state: var AppState; dir: string; by: CommandOrigin; make = false;
-    np = NewProject(); useSurvey = false; orMake = false) =
+    np = NewProject(); useSurvey = false; orMake = false; checkFolder = false) =
   ## Opens (with `make`, first makes; with `orMake`, makes when it holds no project) the
   ## project in folder `dir`, on a job (`openProjectWork`); `takeOpened` takes it in.
   template p: untyped = state.project
@@ -10073,7 +10073,7 @@ proc openProject(state: var AppState; dir: string; by: CommandOrigin; make = fal
   p.job = state.jobs.submit(JobSpec(title: (if make: "Make the project " else:
     "Open the project ") & dir.untitled, lane: jlInteractive),
     openProjectWork(dir, state.inbox.poster, make, np, addr state.disk, state.recordsHome,
-    orMake))
+    orMake, checkFolder))
   (p.jobDir, p.jobBy, p.useSurvey) = (dir, by, useSurvey)
   if relaunch: state.relaunch.makeFor(p.job, state.log)
 
@@ -11006,6 +11006,11 @@ proc takeRestored(state: var AppState; m: sink Msg) =
 
 proc takeProject(state: var AppState; m: sink Msg) =
   case m.news.kind
+  of pnDataPath:
+    if m.job == state.project.job:
+      state.project.job = NoJob
+      state.projectGap.browseFirst(m.news.dir)
+      state.openDefault(coWindow)
   of pnOpened: state.takeOpened(move m)
   of pnKept: state.takeKept(move m)
   of pnSurvey: state.takeRestored(move m)
@@ -14250,6 +14255,12 @@ func relaunchProject*(state: AppState): string {.inline.} =
 func relaunchBy*(state: AppState): CommandOrigin {.inline.} =
   ## Who asked for the new start: it opens `relaunchProject` as theirs.
   state.relaunch.by
+
+proc openStartPath*(state: var AppState; path: string) =
+  ## Opens a single startup path directly if it names a project, or browses it in the default.
+  let named = canonical(path)
+  state.openProject(projectDirOf(named), coWindow,
+    checkFolder = named.extractFilename != ProjectFileName)
 
 proc openDefaultProject*(state: var AppState; then: openArray[Command] = []) =
   ## Opens the default project, made first when its folder holds no project, and

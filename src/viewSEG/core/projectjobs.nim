@@ -583,7 +583,7 @@ proc noteOlderReadOnly(dir, home, id: string; to: Poster; job: JobId) =
       "version (schema " & $ver.get & ") and is not used in this read-only session.")
 
 proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
-    writes: ptr DiskIo = nil; recordsHome = ""; orMake = false): JobWork =
+    writes: ptr DiskIo = nil; recordsHome = ""; orMake = false; checkFolder = false): JobWork =
   ## The work of a job that opens (with `make`, first makes) the project in
   ## folder `dir` and posts what it found (`pnOpened`). With `orMake` it makes
   ## it, as `make` does, only when `dir` holds no project document. A close queues the
@@ -591,6 +591,8 @@ proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
   ## reference choice, the presets, the processing, the survey) is written
   ## before this job reads it, or a fast reopen would load the one from before.
   ## With `writes` given, it first waits for the disk thread's earlier work (`flush`).
+  ## With `checkFolder`, a startup path without a project document is returned as data
+  ## (`pnDataPath`) to browse in the default project.
   ## A project that cannot be written is not opened, so `recordsHome` is not looked at.
   discard recordsHome
   result = proc (ctx: JobContext) {.gcsafe.} =
@@ -598,6 +600,9 @@ proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
     {.cast(gcsafe).}:
       try:
         if not make and writes != nil: writes.flush()
+        if checkFolder and not fs.fileExists(documentOf(dir)):
+          to.post(ctx.id, ProjectNews(dir: dir, kind: pnDataPath))
+          return
         if orMake and not make: news.created = not fs.fileExists(documentOf(dir))
         ctx.setPhase(if news.created: "making the project" else: "reading the project")
         if news.created:

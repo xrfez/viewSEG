@@ -46,6 +46,10 @@ func failureWords*(g: ProjectGap; dir, reason: string; making = false): string =
     (if home: "default project " else: "project ") & dir & ": " & reason &
     (if home: "; no project is open." else: ".")
 
+proc browseFirst*(g: var ProjectGap; path: string) =
+  ## The startup path precedes files requested while the job was checking it.
+  g.waiting.insert(Command(kind: ckBrowse, paths: @[path], showFirst: true), 0)
+
 proc waitFor*(g: var ProjectGap; cmds: openArray[Command]) =
   ## `cmds` are applied, after those already waiting, once a project's open
   ## is answered.

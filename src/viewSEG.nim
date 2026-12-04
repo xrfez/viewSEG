@@ -18,7 +18,8 @@
 ##
 ## `--project=<folder>` opens the project in that folder at the start, in
 ## place of the one open at the last quit; `--project` alone (or with nothing
-## after `=`) opens the default project. Project > Open, New and Close start
+## after `=`) opens the default project. Naming a project folder or its project.nif also
+## opens it directly. Project > Open, New and Close start
 ## the program again with it (docs/project.md).
 ##
 ## `--reset-windows` starts with the windows as at a first start, for when
@@ -44,6 +45,7 @@
 
 import std/[options, os, strutils]
 import viewSEG/core/[agentlevels, coords, vendormaps, versions]
+from viewSEG/core/project import ProjectFileName
 from viewSEG/core/app/relaunch import ProjectByAgentOption, ProjectOption
 from viewSEG/core/command import CommandOrigin, coAgent, coWindow
 import viewSEG/platform/[paths, winres] # winres: Windows manifest, icon, version, subsystem
@@ -117,8 +119,8 @@ type
       ## caRun: the level for this run (`--mcp-level`); none uses the settings
     resetWindows*: bool       ## caRun: the windows as at a first start (`--reset-windows`)
     project*: Option[string]
-      ## caRun: the project folder to open at the start, as given (`--project`); "" for the
-      ## default project; none for the one open at the last quit
+      ## caRun: the folder named by `--project` or a positional project.nif; "" for the
+      ## default project. With none, startup checks the positional paths or the saved project.
     projectByAgent*: bool
       ## caRun: an agent asked for `project` (`--project-by-agent`, the program's own
       ## when it starts again in a project): opened for the session only
@@ -158,6 +160,7 @@ func parseCommandLine*(args: openArray[string]): CommandLine =
   ## run, `--reset-windows` starts with the windows as at a first start and
   ## `--project[=<folder>]` names the project to open (alone, the default), as an
   ## agent's with the program's own `--project-by-agent`;
+  ## a lone project.nif names its project folder;
   ## anything else not starting with `-` names a file; after `--` every
   ## argument names a file.
   result = CommandLine(action: caRun)
@@ -194,6 +197,11 @@ func parseCommandLine*(args: openArray[string]): CommandLine =
         else: return CommandLine(action: caError, error: "unknown argument " & arg)
     elif arg.len > 0:
       result.files.add arg
+  if result.project.isNone and result.files.len == 1 and
+      result.files[0].extractFilename == ProjectFileName:
+    let folder = result.files[0].parentDir
+    result.project = some(if folder.len > 0: folder else: ".")
+    result.files.setLen 0
   if result.agent and result.socket.len == 0 and "--mcp=" in args:
     result = CommandLine(action: caError, error: "--mcp= needs a socket path")
 

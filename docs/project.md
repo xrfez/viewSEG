@@ -64,10 +64,9 @@ Land 2026/                  the project folder: this is what is opened
 - **A folder that holds a `project.nif` is a project**, wherever a folder is named to
   the program: Project > Open project..., Project > Recent projects, the command line
   (`viewSEG <project folder>` or `viewSEG <project folder>/project.nif`, which open the
-  default project first and then start again in that project; `--project=<folder>` opens it
-  at once), a drop on the
-  window, a folder listed in Files. Such a folder is opened as the project, never listed;
-  any other folder is a data folder, whatever it holds. (Double-clicking a project in the
+  named project directly, as does `--project=<folder>`), a drop on the window, a folder
+  listed in Files. Such a folder is opened as the project, never listed; any other folder is
+  a data folder, whatever it holds. (Double-clicking a project in the
   desktop's file manager needs a file association, which needs an extension of its own,
   such as `.viewseg`, and there is none.)
 - **`project.nif`** says what the project is: its name, its data folders, its survey files
@@ -617,10 +616,12 @@ a portable copy, else the user's own: on Linux `~/.config/viewSEG/default`, on W
 `%APPDATA%\viewSEG\default`), an ordinary project with its own `project.nif`, records
 database and lock. At a start:
 
+- a single project folder or its `project.nif` given on the command line or dropped at startup
+  opens directly. The default project is never opened first and there is no restart;
 - the project named by `--project=<folder>` (a new start after a project change names it),
   else the project open at the last quit, is opened; when it cannot be (for example, another
-  program has it open, or the agent’s current level is below keep), the default project is opened instead, and the sentence that says why
-  the other was not stays in the status line and the Messages;
+  program has it open, or the agent's current level is below keep), the default project opens instead. The reason
+  stays in the status line and the Messages;
 - otherwise the default project is opened, made first when its folder holds no `project.nif`
   (the first start), as New project makes one; files named on the command line, and the folder
   listed last, are opened in it once it is open.

@@ -276,7 +276,7 @@ type
     onFailure*: FailureHook
       ## called when start-up fails; nil shows a message box
     openPaths*: seq[string]
-      ## seismic files to open once the window is up (the command line's)
+      ## command-line paths to open; a single project folder becomes the startup project
     indexCacheDir*: Option[string]
       ## where parseSEG's index caches go; default `<cache>/index`
     persist*: bool
@@ -2496,6 +2496,39 @@ proc startAgain(ui: var Ui; carried: CarriedOn): int =
   startNewCopy(getAppFilename(), relaunchArgs(carried, project, ui.core.relaunchBy), project,
     ui.core.logFile)
 
+proc openAtStart(ui: var Ui; opts: RunOptions; paths: seq[string]) =
+  # A project is open at every moment: the one named on the command line, else the one
+  # open at the quit, else the default project (made at the first start); without kept
+  # settings, none.
+  if opts.project.isSome and opts.project.get.len > 0:
+    # (a project that cannot be opened leaves the default project open instead; the files
+    # named wait for the one that opens)
+    ui.core.apply Command(kind: ckOpenProject, projectPath: opts.project.get,
+      origin: opts.projectBy)
+    if paths.len > 0:
+      ui.core.apply Command(kind: ckBrowse, paths: paths, showFirst: true)
+  elif opts.project.isNone and paths.len == 1:
+    ui.core.openStartPath(paths[0])
+  elif paths.len > 0:
+    # The command line's files, opened in the default project once it is open.
+    ui.core.openDefaultProject([Command(kind: ckBrowse, paths: paths,
+      showFirst: true)])
+  elif opts.project.isSome: # (`--project` alone)
+    ui.core.openDefaultProject()
+  elif opts.persist and ui.core.settings.reopenProject and
+      ui.core.settings.lastProject.len > 0:
+    # The project open at the quit, opened again (it lists its own folder);
+    # one that cannot be opened leaves the default project open instead.
+    ui.core.apply Command(kind: ckOpenProject, projectPath: ui.core.settings.lastProject)
+  elif opts.persist and ui.core.settings.recentFolders.len > 0:
+    # The folder listed last, listed again in the default project; nothing is
+    # opened until chosen. The listing finds out whether it is still there (a
+    # drive may not answer: nothing here looks), and says so quietly when it is not.
+    ui.core.openDefaultProject([Command(kind: ckBrowse,
+      paths: @[ui.core.settings.recentFolders[0]], quiet: true)])
+  else:
+    ui.core.openDefaultProject()
+
 proc run*(opts = RunOptions()): int =
   ## Opens the main window and runs the event loop until the window closes, the
   ## user quits, or `opts.maxFrames` frames are drawn. Returns the process exit
@@ -2612,35 +2645,9 @@ proc run*(opts = RunOptions()): int =
   if opts.agent: ui.toggleAgent()
   ui.core.relaunchOnProjectChange(opts.relaunch)
   let (awake, asleep) = (frontendOf(addr ui, false), frontendOf(addr ui, true))
-  # A project is open at every moment: the one named on the command line, else the one
-  # open at the quit, else the default project (made at the first start); without kept
-  # settings, none.
-  if opts.project.isSome and opts.project.get.len > 0:
-    # (a project that cannot be opened leaves the default project open instead; the files
-    # named wait for the one that opens)
-    ui.core.apply Command(kind: ckOpenProject, projectPath: opts.project.get,
-      origin: opts.projectBy)
-    if opts.openPaths.len > 0:
-      ui.core.apply Command(kind: ckBrowse, paths: opts.openPaths, showFirst: true)
-  elif opts.openPaths.len > 0:
-    # The command line's files, opened in the default project once it is open.
-    ui.core.openDefaultProject([Command(kind: ckBrowse, paths: opts.openPaths,
-      showFirst: true)])
-  elif opts.project.isSome: # (`--project` alone)
-    ui.core.openDefaultProject()
-  elif opts.persist and ui.core.settings.reopenProject and
-      ui.core.settings.lastProject.len > 0:
-    # The project open at the quit, opened again (it lists its own folder);
-    # one that cannot be opened leaves the default project open instead.
-    ui.core.apply Command(kind: ckOpenProject, projectPath: ui.core.settings.lastProject)
-  elif opts.persist and ui.core.settings.recentFolders.len > 0:
-    # The folder listed last, listed again in the default project; nothing is
-    # opened until chosen. The listing finds out whether it is still there (a
-    # drive may not answer: nothing here looks), and says so quietly when it is not.
-    ui.core.openDefaultProject([Command(kind: ckBrowse,
-      paths: @[ui.core.settings.recentFolders[0]], quiet: true)])
-  else:
-    ui.core.openDefaultProject()
+  var awaitingStart = opts.project.isNone and opts.openPaths.len == 0 and opts.persist
+  if not awaitingStart: ui.openAtStart(opts, opts.openPaths)
+  var droppingAtStart = false
   var
     frame = 0
     event: SDL_Event
@@ -2679,6 +2686,7 @@ proc run*(opts = RunOptions()): int =
           SDL_EVENT_WINDOW_RESTORED.uint32]:
         ui.placed = true
       elif event.type_field == SDL_EVENT_DROP_BEGIN.uint32:
+        droppingAtStart = awaitingStart
         ui.dropped.setLen 0
         ui.dropAt = igGetTime()
         ui.dropWindow = 0
@@ -2692,8 +2700,14 @@ proc run*(opts = RunOptions()): int =
           event.drop.y))
       elif event.type_field == SDL_EVENT_DROP_COMPLETE.uint32:
         ui.dropAt = 0
-        ui.dropOnMap()
-        ui.dropped.drop(ui.core)
+        droppingAtStart = false
+        if awaitingStart and ui.dropped.len > 0:
+          ui.openAtStart(opts, ui.dropped)
+          ui.dropped.setLen 0
+          awaitingStart = false
+        else:
+          ui.dropOnMap()
+          ui.dropped.drop(ui.core)
       elif event.type_field == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED.uint32 and
           mainWindowEvent:
         let scale = windowScale(window)
@@ -2702,6 +2716,9 @@ proc run*(opts = RunOptions()): int =
           ui.scale = scale
           ui.restyle()
           ui.say("Display scale: " & $int(round(scale * 100)) & " %")
+    if awaitingStart and not droppingAtStart:
+      ui.openAtStart(opts, @[])
+      awaitingStart = false
     for ev in pollShellEvents():
       ui.onShellEvent(ev)
     if stopAsked.load: ui.running = false

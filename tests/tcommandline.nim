@@ -10,9 +10,10 @@
 ## `--reset-windows` was known, `resetWindows` saw "unknown argument
 ## --reset-windows"; with `--mcp-level` read as an unknown argument,
 ## `mcpLevel` found the run was an error; before `--project-by-agent` was known,
-## `project` saw "unknown argument --project-by-agent".
+## `project` saw "unknown argument --project-by-agent". A positional project.nif used to
+## stay among the files to browse after opening the default project.
 
-import std/[options, strutils]
+import std/[options, os, strutils]
 import viewSEG
 import viewSEG/core/[agentlevels, coords]
 import viewSEG/platform/paths
@@ -94,6 +95,10 @@ proc main*() =
     doAssert c.action == caRun and c.project == some("/p/Job") and c.projectByAgent, $c
     let typed = parseCommandLine(["--project=/p/Job"])
     doAssert typed.project == some("/p/Job") and not typed.projectByAgent, "a user's is the user's"
+    let folder = "Field Project"
+    let document = parseCommandLine(["--", folder / "project.nif"])
+    doAssert document.project == some(folder) and document.files.len == 0, $document
+    doAssert parseCommandLine([folder]).files == @[folder] # checked on the open job
     doAssert parseCommandLine(["--project"]).project == some("")
     doAssert parseCommandLine(["a.sgy"]).project.isNone
 

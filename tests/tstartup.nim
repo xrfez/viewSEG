@@ -28,6 +28,7 @@
 ## command line's file in it. Seen to fail: with the start browsing the command line's file
 ## and opening no project, "the start did not open the default project".
 ##
+## When startup paths went through the ordinary file listing, the default project opened first.
 ## With a refused agent open returning before any job, the new copy had no project.
 ##
 ## The new copy of a project change that cannot be started is said in the message box (the
@@ -43,9 +44,10 @@ when defined(posix):
   import std/posix
 when defined(linux):
   import utils/flockfail
+import sdl3_nim
 import utils/waiting
 import viewSEG
-import viewSEG/core/[filesystem, state]
+import viewSEG/core/[filesystem, projectnif, state]
 import viewSEG/core/app/[defaultproject, relaunch]
 import viewSEG/platform/paths
 import viewSEG/ui/imgui/app {.all.}
@@ -190,23 +192,66 @@ proc main*() =
       discard old.shutdown()
       let empty = tmp / "Empty"
       createDir(empty)
-      for (cmd, reason) in [(parseCommandLine(args), "It needs keep"),
-          (parseCommandLine(["--project=" & empty]), "there is no project.nif")]:
+      let newer = tmp / "Newer"
+      let busy = tmp / "Busy"
+      let unwritable = tmp / "Cannot take lock"
+      let doc = readFile(documentOf(made))
+      for dir in [newer, busy, unwritable]:
+        createDir(dir)
+        writeFile(documentOf(dir), if dir == newer: doc.replace("(version 1)",
+            "(version 2)") else: doc)
+      createDir(unwritable / LockName)
+      var held = fs.lockFile(busy / LockName, initDuration())
+      doAssert held.locked, held.failure
+      defer: fs.unlock(held)
+      for (cmd, folder, reason) in [(parseCommandLine(args), made, "It needs keep"),
+          (parseCommandLine(["--project=" & empty]), empty, "there is no project.nif"),
+          (parseCommandLine([newer]), newer, "a newer viewSEG made it"),
+          (parseCommandLine([busy]), busy, "has it open"),
+          (parseCommandLine([unwritable]), unwritable, "lock file cannot be opened")]:
         var opened, refusal = ""
         let deadline = getMonoTime() + initDuration(seconds = 60)
         proc look(f: FrameInfo) =
           opened = f.core.project.dir
           refusal = f.core.openRefusal
-          if opened.len > 0 or f.core.jobs.active.len == 0 or getMonoTime() > deadline:
+          if opened.len > 0 or f.core.projectOpening.len == 0 or getMonoTime() > deadline:
             f.stop()
         let code = run(RunOptions(persist: true, relaunch: true, configDir: some(config),
           logDir: some(tmp / "refused-logs"), indexCacheDir: some(tmp / "refused-index"),
-          project: cmd.project, projectBy: if cmd.projectByAgent: coAgent else: coWindow,
+          openPaths: cmd.files, project: cmd.project,
+          projectBy: if cmd.projectByAgent: coAgent else: coWindow,
           agentLevel: cmd.agentLevel, onFrame: look))
         doAssert code == 0
         doAssert opened == canonical(config / DefaultProjectName),
           "a refused start did not open the default project: " & opened
-        doAssert reason in refusal and cmd.project.get in refusal, refusal
+        doAssert reason in refusal and folder in refusal, refusal
+
+    block directStart:
+      let target = tmp / "Start Project"
+      createDir(target)
+      writeFile(documentOf(target), projectDocument(ProjectDoc(name: "Start Project")))
+      for dropped in [false, true]:
+        let config = tmp / (if dropped: "drop-start" else: "folder-start")
+        var opened = ""
+        let deadline = getMonoTime() + initDuration(seconds = 60)
+        proc look(f: FrameInfo) =
+          opened = f.core.project.dir
+          if opened.len > 0 or getMonoTime() > deadline: f.stop()
+        if dropped:
+          doAssert SDL_Init(SDL_INIT_EVENTS)
+          for kind in [SDL_EVENT_DROP_BEGIN, SDL_EVENT_DROP_FILE, SDL_EVENT_DROP_COMPLETE]:
+            var event: SDL_Event
+            event.drop = SDL_DropEvent(type_field: kind)
+            if kind == SDL_EVENT_DROP_FILE: event.drop.data = target.cstring
+            doAssert SDL_PushEvent(addr event)
+        let args = if dropped: newSeq[string]() else: @[target]
+        let cmd = parseCommandLine(args)
+        let code = run(RunOptions(persist: true, relaunch: true, configDir: some(config),
+          logDir: some(tmp / "direct-logs"), indexCacheDir: some(tmp / "direct-index"),
+          openPaths: cmd.files, project: cmd.project, onFrame: look))
+        doAssert code == 0
+        doAssert opened == canonical(target), "first project opened: " & opened
+        doAssert not dirExists(config / DefaultProjectName), "opened the default project first"
 
     block alreadyRunning:
       const Sentence = "viewSEG is already running."

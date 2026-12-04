@@ -294,6 +294,7 @@ type
     pnImporting ## the identity of the originals an import began to copy
     pnLooked    ## its data folders looked at again
     pnOriginals ## its survey originals looked at (a job of their own: they may be large and far)
+    pnDataPath  ## the single path given at startup is data to browse in the default project
 
   ProjectNews* = object
     ## A project's job's result, for the UI thread.
@@ -328,7 +329,7 @@ type
       refused*: seq[string]         ## copies no longer in the document that were not removed, and why
     of pnImporting:
       identities*: seq[ImportFile]
-    of pnLooked, pnOriginals:
+    of pnDataPath, pnLooked, pnOriginals:
       discard
 
 func finiteWeight(x: float64): bool {.inline.} =
