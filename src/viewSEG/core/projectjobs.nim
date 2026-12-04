@@ -982,8 +982,8 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy
   ## `survey.bin` from the copies and posts both (`pnKept`); the copies come
   ## in place after `survey.bin` is written. Cancellation before publication
   ## leaves the previous copies and store in place. With `mergeKinds`, a
-  ## single-kind SPS import keeps the other accepted kinds. Copies replaced
-  ## by the import are removed after the new ones are in place.
+  ## partial SPS import keeps the other accepted kinds. Importing X also
+  ## replaces its O. Old copies are removed after the new ones are in place.
   ## It first posts the identity of each original (`pnImporting`), which the
   ## project document keeps. With `resume` (one per file: an import that a
   ## close or a quit cut short, taken up again at the next open), each
@@ -1023,12 +1023,13 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy
               break
             supplied = supplied + kinds
         var sources: seq[string] = @[]
-        let partial = supplied.card == 1
+        let partial = supplied != {}
         if partial:
           for c in existing:
             let path = dir.partOf(c.copy)
             let kinds = JoinFile(kind: c.kind).surveyKinds(path)
-            if kinds * supplied == {} and not (scXRecords in supplied and c.generatedO):
+            let replacedO = scXRecords in supplied and (scORecords in kinds or c.generatedO)
+            if kinds * supplied == {} and not replacedO:
               news.copies.add c
               sources.add ""
               taken.add c.copy.extractFilename

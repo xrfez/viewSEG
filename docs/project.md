@@ -97,8 +97,7 @@ A new or missing database starts with empty tables. Import the files again to fi
 Each supplied R or S file replaces its preplot independently. An empty station file clears
 its table and an omitted kind keeps its positions. SEG P1 leaves both preplots in place.
 Survey copies, restores and fills run in request order. Use Clear survey or Close project
-to stop survey work. A single-kind SPS import keeps the
-accepted copies of the other kinds. Closing a project keeps every accepted copy for reopen.
+to stop survey work. An SPS import keeps the accepted copies of kinds it omits. Closing a project keeps every accepted copy for reopen.
 If a station repeats, the project keeps its first position and reports the original
 station row numbers of conflicting positions. CSV receiver stations supply receiver
 results. A receiver CSV containing only its header clears the receiver results.

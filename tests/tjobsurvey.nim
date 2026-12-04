@@ -43,7 +43,8 @@
 ## Replacing the accepted survey on an S-only copy lost 96 R rows on reopen.
 ## Starting the S copy before the pending R copy finished displaced the R copy.
 ## Keeping the generated O after replacing X blocked regeneration.
-## Reordering a copy ahead of Clear lost the S rows that were requested later.
+## Running deferred Clear against the current reader lost the S import asked after it.
+## Keeping omitted copies only for single-kind imports lost R on an S+X import.
 ## Taking stale restore messages after Clear put an R layer back on the map.
 ## Closing before applying the copy's result forgot an accepted R copy.
 ## With a relation-file import writing the project's stations, `other_stations`
@@ -51,9 +52,7 @@
 ## With the O-load fill not recounting the stations already written for its
 ## stamp, `other_stations` rejected "the other survey's O file did not count a
 ## receiver".
-## With that import counting a made O file of another survey, `other_no_o`
-## rejected "a receiver of another survey was counted from the first survey's O
-## file". With a same-survey fill keeping no stored count, `drop_o_keeps`
+## After Clear, the new station survey must have no counts from the former O file. With a same-survey fill keeping no stored count, `drop_o_keeps`
 ## rejected "dropping the made O file then rematching dropped template_sources".
 ## Writing before the copy accepted a reduced R file even when its copy failed.
 ## Cancelling the receiver restore for a source-only import lost every R row.
@@ -782,6 +781,69 @@ proc main*() =
       "Clear removed the S copy requested after it"
     discard st.shutdown()
 
+  block clearBeforeLaterReader:
+    let job = root / "JobClearLaterReader"
+    var st = start(root / "config-clear-later-reader")
+    st.openNew(job)
+    faultyfs.install()
+    installSteps()
+    let store = job / "survey" / "survey.bin"
+    let reading = "reading the survey file"
+    faultyfs.fault(store, fkHang, {foWrite})
+    faultyfs.fault(store & ".", fkNone, {foWrite})
+    try:
+      st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(Land & ".r"))
+      doAssert st.settle(faultyfs.hung() == 1), "R did not reach publication"
+      st.apply Command(kind: ckClearSurvey)
+      holdStep(reading)
+      st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(Land & ".s"))
+      let later = st.jobs.list.filterIt(it.spec.title == "Load land.s")
+      if later.len > 0:
+        doAssert st.settle(inStep(reading).len == 1), "S did not reach its reader"
+      faultyfs.release(store)
+      doAssert st.settle(st.said("The survey was removed")), "Clear did not run"
+      doAssert st.settle(inStep(reading).len == 1), "the later S reader never started"
+      doAssert not st.jobs.info(inStep(reading)[0]).get.cancelRequested,
+        "deferred Clear cancelled the later S reader"
+    finally:
+      releaseStep(reading)
+      faultyfs.release(store)
+      setFsHook(nil)
+      setIoHook(nil)
+    doAssert st.settle(st.project.survey == srLoaded and not st.importing and st.jobs.active.len == 0)
+    doAssert st.survey.layers.anyIt(it.points[prSource].len == 6)
+    doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_receiver") == 0
+    doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_source") == 6
+    discard st.shutdown()
+
+  block multiKindKeepsReceiver:
+    let config = root / "config-omitted-receiver"
+    let job = root / "JobOmittedReceiver"
+    var st = start(config)
+    st.openNew(job)
+    st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(Land & ".r"))
+    doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
+    let copy = job / st.project.doc.survey[0].copy
+    let before = readFile(copy)
+    block:
+      let d = open(st.recordsFile, RecordsAppId, Migrations)
+      d.exec "UPDATE preplot_receiver SET elevation=-10"
+    st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(Land & ".s", Land & ".x"))
+    doAssert st.settle(st.project.survey == srLoaded and not st.oFileRunning and
+        st.jobs.active.len == 0)
+    doAssert fileExists(copy) and readFile(copy) == before, "S+X removed the accepted R copy"
+    doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_receiver WHERE elevation=-10") == 96,
+      "S+X rewrote the accepted R rows"
+    doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_source") == 6
+    st.flushFiles()
+    discard st.shutdown()
+    var again = start(config)
+    again.apply Command(kind: ckOpenProject, projectPath: job)
+    doAssert again.settle(again.project.survey == srLoaded and again.jobs.active.len == 0)
+    doAssert again.survey.layers.anyIt(it.points[prReceiver].len == 96)
+    doAssert again.survey.layers.anyIt(it.points[prSource].len == 6)
+    discard again.shutdown()
+
   block clearBeforeRestoreMail:
     let config = root / "config-clear-restore"
     let job = root / "JobClearRestore"
@@ -1171,8 +1233,7 @@ proc main*() =
     discard st.shutdown()
 
   block other_no_o:
-    ## A survey with no O file, imported while another survey's made O file is
-    ## loaded, must not store a count of 0.
+    ## Clear the preceding survey before importing stations without relations.
     let config = root / "config-other-no-o"
     let job = root / "JobOtherNoO"
     var st = start(config)
@@ -1182,6 +1243,8 @@ proc main*() =
     st.joinLand()
     st.surveyStored()
     doAssert madeLoaded(st), "the made O file was not loaded"
+    st.apply Command(kind: ckClearSurvey)
+    doAssert st.settle(not st.surveyInEffect and st.jobs.active.len == 0)
     st.showAt(ObnSgd)
     st.joinAt(ObnSgd, sps(Obn & ".s", Obn & ".r"))
     doAssert st.settle(st.project.survey == srLoaded and st.project.doc.survey.len == 2 and

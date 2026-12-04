@@ -1068,7 +1068,8 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   clears its preplot. An omitted kind keeps its positions, and SEG P1 leaves both preplots in
   place. A receiver CSV supplies receiver results even when it has only a header. Survey writes
   stay in submission order on the database's exclusive job resource. A partial fill
-  preserves the kinds supplied by an earlier fill.
+  preserves the kinds supplied by an earlier fill. An import requested during deferred Clear
+  waits to start until the Clear jobs finish.
   Importing a shot log into a writable project with an id writes `job_source` and
   `job_source_text` through one store-thread request. Removing a stored shot log or clearing
   the logs deletes their rows. Import survey and Update survey write

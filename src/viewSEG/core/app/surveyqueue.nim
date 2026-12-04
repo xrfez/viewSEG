@@ -58,9 +58,10 @@ proc deferBoundary*(queue: var SurveyQueue; cmd: Command) =
   ## Defers an operation until an already committing copy is accepted.
   queue.boundaries.addLast cmd
 
-proc takeBoundary*(queue: var SurveyQueue): Option[Command] =
-  ## Takes the oldest deferred operation.
-  if queue.hasBoundaries: some(queue.boundaries.popFirst()) else: none(Command)
+proc takeBoundary*(queue: var SurveyQueue; importing: bool): Option[Command] =
+  ## Takes the oldest deferred operation once its reader can start.
+  if queue.hasBoundaries and not (importing and queue.boundaries.peekFirst.kind == ckJoin):
+    result = some(queue.boundaries.popFirst())
 
 proc removing*(queue: var SurveyQueue; job: JobId) =
   ## Tracks a Clear job so Close can wait for its removal.
@@ -99,3 +100,8 @@ proc releaseOpen*(queue: var SurveyQueue) =
   if queue.opening.isSome:
     var m = queue.takeOpen().get
     fs.unlock(m.news.lock)
+
+func importWaits*(queue: SurveyQueue): bool =
+  ## Whether an import needs to wait behind a deferred Clear or earlier import.
+  for command in queue.boundaries:
+    if command.kind in {ckClearSurvey, ckJoin}: return true

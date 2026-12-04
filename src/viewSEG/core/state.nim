@@ -13768,8 +13768,7 @@ proc dropKeys(state: var AppState; session: SessionId) =
     else: state.closeSession(i, quiet = true)
 
 proc clearSurvey(state: var AppState; cmd: Command; retainPending = false) =
-  ## Clears the survey from the map, joined files, project copies and tables.
-  ## Lets a publishing copy finish before clearing it.
+  ## Clears the map, joined files, copies and tables after any publishing copy.
   template p: untyped = state.project
   let keptInProject = state.inProject and (p.doc.hasSurvey or p.doc.hasImport)
   let why = state.clearSurveyRefusal(cmd.origin)
@@ -17142,7 +17141,9 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckHoverPoints: state.applyCmdHoverPoints(cmd)
   of ckShowPoints:
     state.showPoints(cmd)
-  of ckJoin: state.applyCmdJoin(cmd)
+  of ckJoin:
+    if state.surveyQueue.importWaits: state.surveyQueue.deferBoundary(cmd)
+    else: state.applyCmdJoin(cmd)
   of ckSelectUnmatched:
     state.selectUnmatched(cmd)
   of ckChooseUnit:
@@ -17519,9 +17520,11 @@ proc drainInbox*(state: var AppState): bool =
     state.releaseSurvey(job)
     state.surveyQueue.endRemoval(job.id)
   if state.project.survey != srKeeping and not state.surveyQueue.hasRemovals:
-    let boundary = state.surveyQueue.takeBoundary()
+    let boundary = state.surveyQueue.takeBoundary(state.importing)
     if boundary.isSome:
-      if boundary.get.kind == ckClearSurvey: state.clearSurvey(boundary.get, retainPending = true)
+      case boundary.get.kind
+      of ckClearSurvey: state.clearSurvey(boundary.get, retainPending = true)
+      of ckJoin: state.applyCmdJoin(boundary.get)
       else: state.apply(boundary.get)
   if not state.surveyQueue.hasBoundaries and state.surveyQueue.hasOpen:
     state.takeOpened(state.surveyQueue.takeOpen().get)

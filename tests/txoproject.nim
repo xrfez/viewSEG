@@ -6,8 +6,9 @@
 ## alone; and a reload takes the domain of a file's X records from what the store kept,
 ## not from the name of the copy.
 ##
-## Seen to fail: with the dropped files not said, "No longer in the survey" was missing; with the split
-## flag always true, an old document's `relations` was shown as X records; with `writeStore` counting every record as X, `receiverRelations` was 0
+## Seen to fail: with a multi-kind import dropping omitted SPS files, the X copy was
+## dropped; with the split flag always true, an old document's `relations` was shown as
+## X records; with `writeStore` counting every record as X, `receiverRelations` was 0
 ## ("both domains are counted apart"); with `receiverRelations` not written to the document,
 ## the reopened project said 0 O records; with the reload using `relationDomainOf(f.copy)`
 ## instead of `f.domain`, a store whose first X file was kept as receiver-domain came back
@@ -230,7 +231,7 @@ proc main*() =
       doAssert c.xPairs == xPairs and c.oPairs == oPairs
       st.flushFiles()
       st.shutdown()
-  block droppedFiles:
+  block omittedRelation:
     withFixtures fx:
       let field = fx.dir / "field"
       createDir(field)
@@ -246,7 +247,7 @@ proc main*() =
       var st = start(fx.dir / "config")
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: record)
       doAssert st.settle(st.sessions.len >= 1 and st.panel(MainPanel).laidOut)
-      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "Drop", dataFolders: @[field])
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "Keep X", dataFolders: @[field])
       doAssert st.settle(st.inProject and st.projectOpening.len == 0)
       template importFiles(paths: openArray[string]) =
         let before = st.joinReport.serial
@@ -256,12 +257,14 @@ proc main*() =
         doAssert st.settle(st.joinReport.serial > before and not st.importing)
         doAssert st.settle(st.project.survey == srLoaded and st.project.doc.hasStore)
       importFiles([survey.s, survey.r, survey.x])
+      let xCount = st.project.doc.store.relations
+      let copies = st.project.doc.survey.filterIt(it.original == placeOf(st.project.dir, survey.x))
+      doAssert xCount > 0 and copies.len == 1
       importFiles([survey.s, survey.r, ops])
-      var said = ""
-      for e in st.log: said.add e.text & "\n"
-      doAssert "No longer in the survey: survey.x." in said, said
-      doAssert "The survey now has no X records." in said and
-        "The survey now has no O records." notin said, said
+      doAssert st.project.doc.survey.anyIt(it.copy == copies[0].copy), "the X copy was dropped"
+      doAssert fileExists(st.project.dir / copies[0].copy), "the X copy was deleted"
+      doAssert st.project.doc.store.relations == xCount and
+        st.project.doc.store.receiverRelations == o.relations.len, $st.project.doc.store
       st.shutdown()
   echo "txoproject: ok"
 
