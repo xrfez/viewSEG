@@ -301,12 +301,13 @@ type
     ## A user intent: the only way the UI changes the state.
     origin*: CommandOrigin
       ## where it came from: a window unless agent control says so
+    projectDrop*: bool
+      ## Set by the window for a user's drop. A single dropped project can be opened.
     case kind*: CommandKind
     of ckOpen, ckBrowse, ckLoadSurvey:
       paths*: seq[string]
         ## relative or absolute: one file opens once, however it is named
       showFirst*: bool                ## ckBrowse: show the first file found in the main panel
-      projectDrop*: bool              ## ckBrowse: a single explicit drop may open a project
       quiet*: bool
         ## ckBrowse: a folder that is not there (any more) is said quietly, not
         ## as an error (the folder listed last, listed again at start)

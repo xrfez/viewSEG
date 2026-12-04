@@ -27,10 +27,11 @@
 ## ignored project folder falling through to the save, the project file was
 ## rewritten (ignoredKeepWritesNothing); with the shot layout write unguarded,
 ## the same layout again rewrote it (sameShotLayoutWritesNothing).
+## With projectDrop in the command variant, browse accepted it and requested a restart.
 
 import std/[json, os, strutils, times]
-import viewSEG/core/[agentlevels, nif, project, references, state]
-import viewSEG/remote/tools
+import viewSEG/core/[agentlevels, nif, project, projectnif, references, state]
+import viewSEG/remote/[schema, tools]
 import utils/[fixtures, waiting]
 
 proc appIn(dir: string): AppState =
@@ -139,6 +140,31 @@ proc main*() =
       doAssert not fileExists(lock), "a browse below keep created a lock"
       doAssert not st.said("needs keep"), "the listing asked to open a project"
       st.refused(fe, %*{"kind": "open project", "projectPath": job}, ["needs keep"])
+      st.shutdown()
+
+  block browseStaysInTheCurrentProject:
+    withFixtures fx:
+      let active = fx.dir / "active"
+      let listed = fx.dir / "listed"
+      createDir(listed)
+      writeFile(documentOf(listed), projectDocument(ProjectDoc(name: "Listed")))
+      var st = appIn(fx.dir / "config")
+      st.apply Command(kind: ckNewProject, projectPath: active)
+      doAssert st.settle(st.inProject)
+      st.relaunchOnProjectChange(true)
+      st.agentLevel = alKeep
+      let (applied, answer) = st.give(fe,
+        %*{"kind": "browse", "paths": [listed], "projectDrop": true})
+      doAssert st.settle(not st.fileList.scanning), "the listing did not end"
+      doAssert not st.relaunchWanted, "agent browse requested a restart"
+      doAssert not applied and "takes no field" in answer and "projectDrop" in answer, answer
+      doAssert not commandSchema()["properties"].hasKey("projectDrop"),
+        "the command schema exposed the drop flag"
+      st.admitted(fe, %*{"kind": "browse", "paths": [listed]})
+      doAssert st.settle(not st.fileList.scanning), "the listing did not end"
+      doAssert st.fileList.folder == listed, "agent browse did not list the project folder"
+      doAssert st.project.dir == active and not st.relaunchWanted,
+        "agent browse left the current project"
       st.shutdown()
 
   block clearSurveyIsAWrite:
