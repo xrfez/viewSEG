@@ -1,3 +1,4 @@
+## Exposing individual controls let the O job be moved ahead of its copy or cancelled.
 ## The O file an import makes from X records alone (`state.planO`, `ofile.autoOWork`), in
 ## `core` without a window, on the synthetic SPS survey (S, R, X) and generated files:
 ##
@@ -204,7 +205,10 @@ proc main*() =
       st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(two.s, two.r, two.x),
         joinUnits: JoinUnits(survey: suMetres))
       doAssert st.settle(inStep("Writing").len == 1), "the job did not reach the write"
-      st.apply Command(kind: ckCancelJob, job: inStep("Writing")[0])
+      let making = inStep("Writing")[0]
+      st.apply Command(kind: ckCancelJob, job: making)
+      doAssert not st.jobs.info(making).get.cancelRequested, "the O file job could be cancelled"
+      doAssert st.jobs.cancel(making), "the operation could not stop the O job"
       releaseStep("Writing")
       doAssert st.settle(not st.importing and not st.oFileRunning and st.jobs.active.len == 0)
       doAssert st.said("cancelled"), "the cancel is not said"
@@ -540,6 +544,9 @@ proc main*() =
         joinUnits: JoinUnits(survey: suMetres))
       doAssert st.settle(inStep("copying one.x into the project").len == 1 and
         st.oFileRunning), "the O job is not waiting"
+      let making = st.jobs.queued(jlBackground).filterIt(
+        st.jobs.info(it).get.spec.title.startsWith("Make the O file"))[0]
+      doAssert not st.jobs.reorder(making, 0), "the O job could move ahead of the copy"
       st.apply Command(kind: ckCloseProject)
       doAssert st.settle(not st.inProject)
       releaseStep("copying one.x into the project")

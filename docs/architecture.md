@@ -282,8 +282,8 @@ so the wait the user notices is never behind a long job.
   that does not answer is left (Network drives, below). Work must notice its cancel.
 - **What the user sees.** The status bar shows the job the user most likely waits for
   (`view/jobstatus`); the Jobs window (`view/joblist`) lists the running, queued (in each
-  lane's order, with up, down and remove) and finished ones, and turns its buttons into
-  `ckCancelJob`, `ckReorderJob` and `ckRemoveJob`. A background job that ends (done or
+  lane's order) and finished ones, and turns its buttons into `ckCancelJob`,
+  `ckReorderJob` and `ckRemoveJob`. Ordered survey steps appear without individual controls. A background job that ends (done or
   failed) also leaves a `Notice` (`AppState.notices`, the newest 20) that the frontend
   shows for a few seconds; a listing of the file list does not, the list shows it, and
   neither does a job the program started itself (`JobSpec.auto`: the records' check, the
@@ -1066,8 +1066,8 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   as the receiver results and template counts. A supplied empty R or S
   clears its preplot. An omitted kind keeps its positions, and SEG P1 leaves both preplots in
   place. A receiver CSV supplies receiver results even when it has only a header. Survey writes
-  stay in submission order on the database's exclusive job resource, including when jobs are
-  moved in the queue. A partial fill can then preserve the kinds supplied by an earlier fill.
+  stay in submission order on the database's exclusive job resource. A partial fill
+  preserves the kinds supplied by an earlier fill.
   Importing a shot log into a writable project with an id writes `job_source` and
   `job_source_text` through one store-thread request. Removing a stored shot log or clearing
   the logs deletes their rows. Import survey and Update survey write

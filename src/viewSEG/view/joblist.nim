@@ -18,6 +18,7 @@ type
     fraction*: float32 ## running: of the phase done, 0 .. 1; -1 when unknown
     progress*: string  ## running: "indexing 42 %, about 3 s left"; "" when it says nothing
     detail*: string    ## queued: "next"; finished: "done in 1.2 s", "failed: ..."
+    ordered*: bool     ## shown without controls for individual steps
     position*: int     ## queued: its place in its lane, 0 runs next
     canCancel*: bool   ## running or queued, and cancellable, and not being cancelled
     canRaise*: bool    ## queued, and not first in its lane
@@ -48,10 +49,12 @@ func jobRows*(list: openArray[JobInfo]; queues: array[JobLane, seq[JobId]];
       for j in list:
         if j.id == id and j.state == jsQueued:
           let place = if pos == 0: "next" else: $(pos + 1) & ". in line"
+          let movable = not j.spec.ordered
+          let cancellable = movable and j.spec.cancellable
           result.queued.add JobRow(id: id, title: j.spec.title, lane: lane, state: jsQueued,
-            fraction: -1, position: pos, detail: place, canCancel: j.spec.cancellable,
-            canRaise: pos > 0, canLower: pos < queues[lane].high,
-            canRemove: j.spec.cancellable)
+            fraction: -1, position: pos, detail: place, ordered: j.spec.ordered,
+            canCancel: cancellable, canRaise: movable and pos > 0,
+            canLower: movable and pos < queues[lane].high, canRemove: cancellable)
   for i in countdown(list.high, 0):
     let j = list[i]
     case j.state
@@ -63,7 +66,7 @@ func jobRows*(list: openArray[JobInfo]; queues: array[JobLane, seq[JobId]];
       result.running.insert(JobRow(id: j.id, title: j.spec.title, lane: j.spec.lane,
         state: jsRunning, fraction: s.fraction, progress: text,
         detail: "running for " & seconds(now - j.startedAt),
-        canCancel: j.spec.cancellable and not j.cancelRequested), 0)
+        ordered: j.spec.ordered, canCancel: s.cancellable and not j.cancelRequested), 0)
     of jsDone, jsFailed, jsCancelled:
       let took = if j.startedAt != MonoTime(): " in " & seconds(j.finishedAt - j.startedAt)
                  else: ""

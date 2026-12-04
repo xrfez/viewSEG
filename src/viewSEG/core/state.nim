@@ -7676,7 +7676,7 @@ func layerUnit(l: SurveyLayer): SurveyUnit =
   else: suNotGiven
 
 proc loadSurvey(state: var AppState; path: string; quiet = false;
-    lines = state.settings.join) =
+    lines = state.settings.join; ordered = false) =
   ## Loads survey file `path` (canonical) on a job, its text line names made
   ## numbers as the import's options `lines` say, unless it is being loaded
   ## already, or is loaded as the file list says it is now with those
@@ -7697,7 +7697,8 @@ proc loadSurvey(state: var AppState; path: string; quiet = false;
     if not quiet: state.log.add(sevInfo, name, name & " is loaded already, as it is now.")
   else:
     let job = state.jobs.submit(JobSpec(title: "Load " & name, lane: jlInteractive,
-      reads: @[path]), surveyWork(path, state.inbox.poster, lines, state.placeOfSurvey(path)))
+      reads: @[path], ordered: ordered), surveyWork(path, state.inbox.poster, lines,
+          state.placeOfSurvey(path)))
     inc state.loadSerial
     state.loading.add Loading(job: job, path: path, order: state.loadSerial)
 
@@ -8593,19 +8594,9 @@ func knownDatumless(state: AppState; path: string): bool =
     l.headCrs.datumEpsg == 0 and l.headCrs.datum.len == 0
 
 proc startJoin(state: var AppState; i: int; cmd: Command; carried = false) =
-  ## `ckJoin`, the survey import. With an open file `sessions[i]`, the files
-  ## are read once, on a job (`joinReadWork`), while the plot goes on reading
-  ## the file: those not on the map yet, read with other line names, or not
-  ## placed into the project's system as it is now, are put on it from what
-  ## that read reads, each placed as a map load places them. A file already
-  ## known to give latitude and longitude and to name no datum is refused
-  ## first, in the map load's words, and the job is not started; one not yet
-  ## read is refused by that job, in the same words, before a point is added.
-  ## A relation file on the map as it is now is not read again (its records
-  ## are used where they are), and what matching them to its traces does is
-  ## worked out. With none (`i` -1), the survey is put on the map only: its
-  ## SPS and P1 files not on it yet are loaded, as File > Open loads them
-  ## (`loadSurvey`).
+  ## Starts an import. With seismic open, joinReadWork places files and plans the match.
+  ## A compatible relation layer can supply its records. Datumless geographic files are
+  ## refused before adding points. With no seismic open, loadSurvey puts files on the map.
   var files: seq[JoinFile]
   var reads = if i >= 0: @[state.sessions[i].path] else: @[]
   for f in cmd.joinFiles:
@@ -8656,7 +8647,7 @@ proc startJoin(state: var AppState; i: int; cmd: Command; carried = false) =
         inc state.loadSerial
         orders.add (f.path, state.loadSerial)
       else:
-        state.loadSurvey(f.path, quiet = true, lines = cmd.joinOptions)
+        state.loadSurvey(f.path, quiet = true, lines = cmd.joinOptions, ordered = state.inProject)
         if state.loading.len > 0 and state.loading[^1].path == f.path:
           loads.add state.loading[^1].job
     elif SharedRelations and f.kind == jkSps and l >= 0 and not cmd.joinOptions.multiComponent:
@@ -8691,8 +8682,9 @@ proc startJoin(state: var AppState; i: int; cmd: Command; carried = false) =
         return
     let s = state.sessions[i]
     let job = state.jobs.submit(JobSpec(title: "Import the survey for " & s.name,
-      lane: jlInteractive, reads: reads), joinReadWork(s.filePtr, s.id, files, cmd.joinOptions,
-      state.inbox.poster, layers, reuse, places, reportFlags = not carried))
+      lane: jlInteractive, reads: reads, ordered: state.inProject and not carried),
+      joinReadWork(s.filePtr, s.id, files, cmd.joinOptions, state.inbox.poster, layers, reuse,
+        places, reportFlags = not carried))
     state.joining = Joining(job: job, step: jpReading, session: s.id, path: s.path,
       name: s.name, files: files, options: cmd.joinOptions, units: cmd.joinUnits, loads: loads,
       orders: orders, reused: reused, by: cmd.origin, carried: carried)
@@ -9048,9 +9040,10 @@ proc takeJoinPlan(state: var AppState; m: sink Msg) =
     let tableOnly = j.files.allIt(it.kind == jkCsv)
     let relations = if j.relations.isNil: nil else: addr j.relations[]
     j.job = state.jobs.submit(JobSpec(title: "Import the survey for " & s.name,
-      lane: jlInteractive, exclusive: @[s.path]), joinApplyWork(s.filePtr, s.path, s.id,
-      addr j.geometry[], j.plan.replace, tableOnly, state.jobs.holdRelease, state.inbox.poster,
-      relations, moves, bases))
+      lane: jlInteractive, exclusive: @[s.path], ordered: state.inProject and not (j.auto or
+          j.carried)),
+      joinApplyWork(s.filePtr, s.path, s.id, addr j.geometry[], j.plan.replace, tableOnly,
+        state.jobs.holdRelease, state.inbox.poster, relations, moves, bases))
     j.step = jpJoining
 
 proc takeJoined(state: var AppState; m: Msg) =
@@ -11024,18 +11017,15 @@ proc endProjectWork(state: var AppState; job: JobInfo): bool =
       not state.projectGap.isDefault(p.jobDir))
   elif job.id == p.surveyJob:
     p.surveyJob = NoJob
-    if job.state in {jsFailed, jsCancelled}:
+    if job.state == jsFailed:
       if p.survey == srKeeping and p.doc.hasImport:
         p.doc.importing.setLen 0
         state.projectChanged()
-      p.survey = if not p.geometry.isNil: srLoaded
-        elif job.state == jsFailed: srFailed
-        else: srNone
+      p.survey = if p.geometry.isNil: srFailed else: srLoaded
       p.surveyNote = job.error
       inc p.revision
-      if job.state == jsFailed:
-        state.log.add(sevError, "project", "The project's survey: " & job.error & ".")
-        state.drainProjectMoves()
+      state.log.add(sevError, "project", "The project's survey: " & job.error & ".")
+      state.drainProjectMoves()
   elif job.id == p.lookJob: p.lookJob = NoJob
   elif job.id == p.originalsJob:
     p.originalsJob = NoJob
@@ -13014,7 +13004,7 @@ proc finishAutoO(state: var AppState; job: JobInfo) =
         state.autoAwaits = sink.path
         state.autoFor = plan.sources
         state.autoMapOnly = plan.mapOnly
-        state.loadSurvey(sink.path, quiet = true, lines = plan.options)
+        state.loadSurvey(sink.path, quiet = true, lines = plan.options, ordered = true)
         if state.loading.len == 0 or state.loading[^1].path != sink.path:
           state.autoAwaits = "" # refused, or loaded already: nothing to wait for
           state.autoFor.setLen 0
@@ -16449,7 +16439,8 @@ proc applyCmdRemoveJob(state: var AppState; cmd: Command) =
         if p.job == cmd.job:
           state.endOpening(i, jsCancelled)
           break
-  elif job.get.state in {jsQueued, jsRunning} and not job.get.spec.cancellable:
+  elif job.get.state in {jsQueued, jsRunning} and
+      (job.get.spec.ordered or not job.get.spec.cancellable):
     state.ignore(cmd, "\"" & job.get.spec.title & "\" cannot be removed before it has run")
   else: state.ignore(cmd, $cmd.job & " is running; cancel it first")
 
@@ -16978,10 +16969,9 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckCancelJob:
     let job = state.jobs.info(cmd.job)
     if job.isNone: state.ignore(cmd, $cmd.job & " is not listed")
-    elif state.jobs.cancel(cmd.job): discard
-    elif job.get.spec.cancellable or job.get.state notin {jsQueued, jsRunning}:
-      state.ignore(cmd, $cmd.job & " has finished")
-    else: state.ignore(cmd, "\"" & job.get.spec.title & "\" cannot be cancelled")
+    elif job.get.spec.ordered or not job.get.spec.cancellable:
+      state.ignore(cmd, "\"" & job.get.spec.title & "\" cannot be cancelled")
+    elif not state.jobs.cancel(cmd.job): state.ignore(cmd, $cmd.job & " has finished")
   of ckReorderJob:
     if not state.jobs.reorder(cmd.reordered, cmd.position):
       state.ignore(cmd, $cmd.reordered & " is not queued")

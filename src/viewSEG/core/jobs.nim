@@ -127,7 +127,8 @@ type
       ## false for a job that must run once submitted: `cancel` and `remove`
       ## refuse it (until it has finished), `stop` does not
     ordered*: bool
-      ## Keeps submission order with other ordered jobs that need the same files in this lane.
+      ## A step of ordered work. The Jobs window leaves its queue position and cancellation
+      ## to the operation that submitted it.
 
   JobProgress* = object
     ## How far a job is: `done` of `total` units (bytes, traces), and the
@@ -529,23 +530,16 @@ proc cancel*(jobs: Jobs; id: JobId): bool =
 
 proc reorder*(jobs: Jobs; id: JobId; position: int): bool =
   ## Moves queued job `id` to `position` in its lane's queue (0 runs next;
-  ## clamped to the queue and to the job's place among conflicting ordered jobs).
-  ## False when `id` is not queued.
+  ## clamped to the queue). False for an ordered step or when `id` is not queued.
   let q = jobs.obj
   withLock q.lock:
     let i = q.find(id)
     if i < 0 or q.recs[i].info.state != jsQueued: return false
-    let spec = q.recs[i].info.spec
-    let lane = spec.lane
+    if q.recs[i].info.spec.ordered: return false
+    let lane = q.recs[i].info.spec.lane
     let before = q.queue[lane].find(id)
     q.queue[lane].delete(before)
-    var target = clamp(position, 0, q.queue[lane].len)
-    if spec.ordered:
-      for k, other in q.queue[lane]:
-        let peer = q.recs[q.find(other)].info.spec
-        if peer.ordered and conflicts(spec, peer):
-          target = if k < before: max(target, k + 1) else: min(target, k)
-    q.queue[lane].insert(id, target)
+    q.queue[lane].insert(id, clamp(position, 0, q.queue[lane].len))
     inc q.revision
     broadcast(q.changed)
     result = true
@@ -553,14 +547,15 @@ proc reorder*(jobs: Jobs; id: JobId; position: int): bool =
 proc remove*(jobs: Jobs; id: JobId): bool =
   ## Takes a queued or finished job off the list; a queued one never runs.
   ## False when `id` is running (cancel it first), queued but not
-  ## `cancellable`, or unknown.
+  ## `cancellable` or ordered, or unknown.
   let q = jobs.obj
   var doomed: JobWork
   withLock q.lock:
     let i = q.find(id)
     if i < 0 or q.recs[i].info.state == jsRunning: return false
     if q.recs[i].info.state == jsQueued:
-      if not q.recs[i].info.spec.cancellable: return false
+      let spec = q.recs[i].info.spec
+      if spec.ordered or not spec.cancellable: return false
       q.unqueue(i)
       doomed = move q.recs[i].work
       broadcast(q.changed)

@@ -1868,6 +1868,7 @@ proc drawUi(ui: var Ui): set[MenuAction] =
   for c in spectra.commands.mitems:
     ui.core.apply move c
   var join = ui.join.drawJoin(joinTitle, ui.core, ui.theme, ui.marks)
+  if join.stopImport: discard ui.core.jobs.cancel(ui.core.joinUnderWay.job)
   for c in join.commands.mitems:
     ui.core.apply move c
   if ui.windows.shows(awShotLog):

@@ -64,6 +64,7 @@ type
     commands*: seq[Command]
     addFiles*: bool    ## show the file dialog for survey files to add
     clearSurvey*: bool ## Clear survey was clicked: ask for its confirmation
+    stopImport*: bool  ## Ask the current import to stop
 
 func kindByName*(path: string): JoinFileKind =
   ## What a file added to the import is, by its name (the import reads its
@@ -550,7 +551,7 @@ proc drawJoin*(ui: var JoinUi; title: string; st: AppState; t: Theme;
       if underWay.job != NoJob and (info.isNone or info.get.spec.cancellable):
         igSameLine(0, -1)
         if igSmallButton((IconStop & " Cancel").cstring):
-          result.commands.add Command(kind: ckCancelJob, job: underWay.job)
+          result.stopImport = true
         marks.marked("join.cancel")
         tip("Ask the import to stop")
     if changed:

@@ -69,25 +69,27 @@ proc drawJobs*(title: string; st: AppState; t: Theme; marks: var Marks): JobsOut
       let fraction = if r.fraction >= 0: r.fraction else: -float32(igGetTime())
       igProgressBar(fraction, ImVec2_c(x: width, y: 0), r.progress.cstring)
       tip(r.detail)
-      igSameLine(0, -1)
-      if small(IconStop & " Cancel", "jobs.cancel " & r.title, "Ask it to stop",
-          r.canCancel, marks):
-        result.commands.add Command(kind: ckCancelJob, job: r.id)
+      if not r.ordered:
+        igSameLine(0, -1)
+        if small(IconStop & " Cancel", "jobs.cancel " & r.title, "Ask it to stop",
+            r.canCancel, marks):
+          result.commands.add Command(kind: ckCancelJob, job: r.id)
       igPopID()
     igSeparatorText("Waiting")
     if rows.queued.len == 0: igTextDisabled("Nothing is waiting.")
     for r in rows.queued:
       igPushID_Int(cint(int(r.id)))
-      if small(IconArrowUp, "jobs.up " & r.title, "Run it sooner", r.canRaise, marks):
-        result.commands.add Command(kind: ckReorderJob, reordered: r.id, position: r.position - 1)
-      igSameLine(0, 2)
-      if small(IconArrowDown, "jobs.down " & r.title, "Run it later", r.canLower, marks):
-        result.commands.add Command(kind: ckReorderJob, reordered: r.id, position: r.position + 1)
-      igSameLine(0, 2)
-      if small(IconTrash, "jobs.remove " & r.title, "Take it off the list: it will not run",
-          r.canRemove, marks):
-        result.commands.add Command(kind: ckRemoveJob, job: r.id)
-      igSameLine(0, -1)
+      if not r.ordered:
+        if small(IconArrowUp, "jobs.up " & r.title, "Run it sooner", r.canRaise, marks):
+          result.commands.add Command(kind: ckReorderJob, reordered: r.id, position: r.position - 1)
+        igSameLine(0, 2)
+        if small(IconArrowDown, "jobs.down " & r.title, "Run it later", r.canLower, marks):
+          result.commands.add Command(kind: ckReorderJob, reordered: r.id, position: r.position + 1)
+        igSameLine(0, 2)
+        if small(IconTrash, "jobs.remove " & r.title, "Take it off the list: it will not run",
+            r.canRemove, marks):
+          result.commands.add Command(kind: ckRemoveJob, job: r.id)
+        igSameLine(0, -1)
       laneTag(r.lane, t)
       igSameLine(0, -1)
       igTextUnformatted(r.title.cstring, nil)

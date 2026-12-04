@@ -96,8 +96,8 @@ Opening a project restores its survey for the map and leaves its database rows a
 A new or missing database starts with empty tables. Import the files again to fill them.
 Each supplied R or S file replaces its preplot independently. An empty station file clears
 its table and an omitted kind keeps its positions. SEG P1 leaves both preplots in place.
-Survey copies and restores run in request order, and their fills reach the database in
-that order even when the Jobs window changes the queue. A single-kind SPS import keeps the
+Survey copies, restores and fills run in request order. Use Clear survey or Close project
+to stop survey work. A single-kind SPS import keeps the
 accepted copies of the other kinds. Closing a project keeps every accepted copy for reopen.
 If a station repeats, the project keeps its first position and reports the original
 station row numbers of conflicting positions. CSV receiver stations supply receiver

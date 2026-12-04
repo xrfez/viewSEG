@@ -15,7 +15,9 @@
 ##
 ## Without ordered import rows, full and partial imports missed the placed positions
 ## and the S conflict. Replacing receivers on an S or X refresh lost loaded counts.
-## Giving the second fill priority restored the first import's source positions.
+## Allowing Jobs controls on project import readers let one file be stopped.
+## Allowing the Jobs controls on survey fills moved them or discarded accepted work.
+## Allowing the generated O job to move let it run ahead of its survey copy.
 ## Cancelling a queued R/S fill at a later S import lost the R rows. Trusting
 ## only the stored kind for a header-only S file left a stale source on reopen.
 ## Counting only the station geometry of a split X import lost the shot template.
@@ -522,6 +524,30 @@ proc main*() =
     doAssert cell(db, "SELECT count(*) FROM preplot_source") == 6
     discard again.shutdown()
 
+  block projectReaderControls:
+    let job = root / "JobReaderControls"
+    var st = start(root / "config-reader-controls")
+    st.openNew(job)
+    installSteps()
+    let phase = "reading the survey file"
+    holdStep(phase)
+    try:
+      st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(Land & ".r", Land & ".s"))
+      doAssert st.settle(inStep(phase).len == 1), "the survey reader did not start"
+      let reader = inStep(phase)[0]
+      let waiting = st.jobs.queued(jlInteractive).filterIt(
+        st.jobs.info(it).get.spec.title.startsWith("Load land."))[0]
+      st.apply Command(kind: ckCancelJob, job: reader)
+      doAssert not st.jobs.info(reader).get.cancelRequested, "Jobs cancelled one survey reader"
+      doAssert not st.jobs.reorder(waiting, 0), "Jobs moved one survey reader"
+      doAssert not st.jobs.remove(waiting), "Jobs removed one survey reader"
+      st.apply Command(kind: ckClearSurvey)
+      doAssert st.jobs.info(reader).get.cancelRequested, "Clear did not stop the survey reader"
+    finally:
+      releaseStep(phase)
+    doAssert st.settle(not st.surveyInEffect and st.jobs.active.len == 0)
+    discard st.shutdown()
+
   block queuedImports:
     let config = root / "config-queued-imports"
     let job = root / "JobQueuedImports"
@@ -542,7 +568,11 @@ proc main*() =
     st.joinAt(Shots, sps(revised))
     doAssert st.settle(st.project.survey == srLoaded and st.queuedFills(db).len == 2)
     let newer = st.queuedFills(db)[1]
-    st.apply Command(kind: ckReorderJob, reordered: newer, position: 0)
+    doAssert not st.jobs.reorder(newer, 0), "the survey fill could be moved"
+    st.apply Command(kind: ckCancelJob, job: newer)
+    doAssert st.jobs.info(newer).get.state == jsQueued, "the survey fill could be cancelled"
+    st.apply Command(kind: ckRemoveJob, job: newer)
+    doAssert st.jobs.info(newer).isSome, "the survey fill could be removed"
     discard st.jobs.release(db)
     doAssert st.settle(st.jobs.active.len == 0)
     doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 96
@@ -752,7 +782,7 @@ proc main*() =
     holdStep("Writing")
     st.apply Command(kind: ckUpdateSurvey)
     let writing = st.settle(inStep("Writing").len == 1)
-    if writing: st.apply Command(kind: ckCancelJob, job: inStep("Writing")[0])
+    if writing: discard st.jobs.cancel(inStep("Writing")[0])
     releaseStep("Writing")
     doAssert writing, "the revised X did not start regenerating O"
     doAssert st.settle(st.jobs.active.len == 0)
@@ -1030,6 +1060,9 @@ proc main*() =
       $st.project.survey & " made " & $madeLoaded(st) & " held " &
       $inStep("making the survey kept in the project").len
     doAssert st.settle(st.jobs.active.len == 1), "only the split survey restore should still be running"
+    let restoring = inStep("making the survey kept in the project")[0]
+    st.apply Command(kind: ckCancelJob, job: restoring)
+    doAssert not st.jobs.info(restoring).get.cancelRequested, "the survey restore could be cancelled"
     block:
       let d = open(db, RecordsAppId, Migrations)
       d.exec "DELETE FROM preplot_receiver"

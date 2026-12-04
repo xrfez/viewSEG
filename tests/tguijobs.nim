@@ -11,7 +11,8 @@
 ## down button sending the position the job has, "down did not move QC 1";
 ## with `drawNotices` not called, "no notice". Bringing a docked tab forward
 ## by focus alone showed it for one frame (`bringForward` now selects the
-## tab): "Cancel did not stop Open".
+## tab): "Cancel did not stop Open". Drawing the controls for an ordered
+## survey step exposed its cancel button or queue controls.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves jobs-window.png there.
@@ -38,19 +39,21 @@ var
   wait = 0             # frames since the stage began, at `since`
   since = getMonoTime()
   at: Vec2
-  ids: array[4, JobId] # Hold, QC 1, QC 2, Open
+  ids: array[5, JobId] # Hold, QC 1, QC 2, Open, Survey
   reached: seq[string]
   hiddenFirst, shownAfterClick, moved, removed, cancelled, noticed, cleared = false
   saved = true
+  surveyControlsHidden = false
 
 proc onFrame(f: FrameInfo) =
   inc wait
   if f.index == 0:
     f.moveMouse(vec2(4, 4))
-    ids[0] = f.core.jobs.submit(JobSpec(title: "Hold", lane: jlBackground), held)
+    ids[0] = f.core.jobs.submit(JobSpec(title: "Hold", lane: jlBackground, ordered: true), held)
     ids[1] = f.core.jobs.submit(JobSpec(title: "QC 1", lane: jlBackground), held)
     ids[2] = f.core.jobs.submit(JobSpec(title: "QC 2", lane: jlBackground), held)
     ids[3] = f.core.jobs.submit(JobSpec(title: "Open", lane: jlInteractive), opening)
+    ids[4] = f.core.jobs.submit(JobSpec(title: "Survey", lane: jlBackground, ordered: true), held)
   proc click(f: FrameInfo; mark: string): bool =
     ## Moves to `mark`, presses and releases over the next frames; true once
     ## released.
@@ -76,13 +79,16 @@ proc onFrame(f: FrameInfo) =
     if f.click("status.progress") and wait > 8:
       shownAfterClick = f.markOf("jobs.queued QC 1").size.x > 0 and
         f.markOf("jobs.running Open").size.x > 0 and f.markOf("jobs.running Hold").size.x > 0
+      surveyControlsHidden = f.markOf("jobs.queued Survey").size.x > 0 and
+        f.markOf("jobs.up Survey").size.x == 0 and f.markOf("jobs.down Survey").size.x == 0 and
+        f.markOf("jobs.remove Survey").size.x == 0 and f.markOf("jobs.cancel Hold").size.x == 0
       if getEnv("VIEWSEG_SCREENSHOTS").len > 0:
         createDir(getEnv("VIEWSEG_SCREENSHOTS"))
         saved = f.savePng(getEnv("VIEWSEG_SCREENSHOTS") / "jobs-window.png")
       next "shown"
   of 2:
     if f.click("jobs.down QC 1"):
-      moved = f.core.jobs.queued(jlBackground) == @[ids[2], ids[1]]
+      moved = f.core.jobs.queued(jlBackground) == @[ids[2], ids[1], ids[4]]
       next "down"
   of 3:
     if f.click("jobs.remove QC 2"):
@@ -119,6 +125,7 @@ proc main*() =
   doAssert code == 0, "run() exit code " & $code
   doAssert hiddenFirst, "the Jobs window was in front from the start"
   doAssert shownAfterClick, "the job field did not bring the Jobs window forward"
+  doAssert surveyControlsHidden, "the Jobs window showed controls for a survey step"
   doAssert moved, "down did not move QC 1"
   doAssert removed, "remove did not take QC 2 off the list"
   doAssert cancelled, "Cancel did not stop Open"
