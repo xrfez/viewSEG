@@ -42,7 +42,8 @@
 ## underlay..." and the dialog it opens (GeoTIFF files, several) adds each file chosen, drawn on
 ## the map; a `.tif` dropped over the Files panel adds nothing, one dropped over the map adds a
 ## row; a file chosen twice is refused once in Messages; a text file named `.tif` gets a refused
-## row with its sentence and nothing is drawn for it.
+## row with its sentence and nothing is drawn for it. With the map in its own OS window, a
+## drop at the same window-relative point adds an underlay only on the map's window.
 ##
 ## Seen to fail (the window part): with the frame's underlays left empty, "the underlay added"
 ## never saw the underlay's pixels; with the Underlays group skipped in the list, "the Layers
@@ -53,6 +54,8 @@
 ## the gear item's request not acted on, "the item chosen did not happen"; with a drop taken for
 ## the map wherever it lands, "a file dropped over the Files panel added an underlay"; with a
 ## drop never taken for the map, "a file dropped over the map did not happen".
+## With the SDL window ID comparison removed from the map hit test, "a file dropped on the
+## main window added an underlay for the floated map".
 ##
 ## Seen to fail (the renderer part): with the cell split along the other diagonal, "a cell is
 ## split along the diagonal" failed (the diagonal's midpoint showed texture position 0.25, not 0.5); with
@@ -65,6 +68,8 @@
 ## (the tester does). `VIEWSEG_SCREENSHOTS=<dir>` saves the scenes as PNG files there.
 
 import std/[math, monotimes, options, os, strutils]
+import imguin/cimgui
+import sdl3_nim
 import viewSEG/core/[geometry, mapview, spatial, state, survey, underlaytiles]
 import viewSEG/gpu/[gl, mappoints]
 import viewSEG/ui/imgui/[agentshot, app]
@@ -735,13 +740,37 @@ proc windowSurvey(fx: Fixtures; tif: string; sps: tuple[s, r: string]; shots: st
       f.shot("underlay-survey.png"))
   fx.runSteps(@[sps.s, sps.r], scenario)
 
-proc windowAdd(fx: Fixtures; tif, second, fake: string; shots: string) =
+proc floatMap(f: FrameInfo) =
+  ## Reload the layout with the map undocked across the main window's right edge.
+  const MapSection = "[Window][###map]"
+  var layout = ""
+  for section in f.layoutText.split("\n\n"):
+    if section.len > 0 and not section.startsWith(MapSection & "\n"):
+      layout.add section & "\n\n"
+  let x = int(f.mainWindowRect.size.x) - 100
+  layout.add MapSection & "\nPos=" & $x & ",300\nSize=320,360\nCollapsed=0\n\n"
+  f.arrangeWindows(layout)
+
+proc dropOnWindow(path: string; id: SDL_WindowID; at: Vec2) =
+  ## The path is kept by the frame callbacks until SDL has delivered the drop.
+  var event: SDL_Event
+  event.drop = SDL_DropEvent(type_field: SDL_EVENT_DROP_BEGIN, windowID: id)
+  doAssert SDL_PushEvent(addr event), "queue the start of the drop"
+  event.drop = SDL_DropEvent(type_field: SDL_EVENT_DROP_FILE, windowID: id,
+    x: at.x, y: at.y, data: path.cstring)
+  doAssert SDL_PushEvent(addr event), "queue the file"
+  event.drop = SDL_DropEvent(type_field: SDL_EVENT_DROP_COMPLETE, windowID: id)
+  doAssert SDL_PushEvent(addr event), "queue the end of the drop"
+
+proc windowAdd(fx: Fixtures; tif, second, fake, floated: string; shots: string) =
   ## The third run: the user's ways in. No survey; the gear's "Add underlay..." (the dialog
-  ## answered by the test), then a GeoTIFF dropped over the Files panel and one over the map.
+  ## answered by the test), then GeoTIFF drops over the Files panel and the docked and floated map.
   let (x0, y1) = (1000.0, 2000.0)
   let inside = (x0 + 50, y1 - 50)
   var answer: seq[string] = @[]
   var asked: seq[DialogKind] = @[]
+  var mapId: SDL_WindowID
+  var dropPoint: Vec2
   let hook = proc (kind: DialogKind; location: string): seq[string] =
     asked.add kind
     answer
@@ -818,6 +847,28 @@ proc windowAdd(fx: Fixtures; tif, second, fake: string; shots: string) =
           doAssert r.name != "fake.tif" or r.status.len > 0, "the refusal is the row's line"
         doAssert asked == @[dkAddUnderlay, dkAddUnderlay, dkAddUnderlay], $asked
         doAssert f.pixelAt(inside[0], inside[1]).same(PictureColour), "the others are drawn")
+    add("the map floated into its own OS window", floatMap, proc (f: FrameInfo): bool =
+      let place = f.windowPlace("map")
+      if not (place.inSight and place.apart and not place.docked): return false
+      let map = igFindWindowByName("###map")
+      let viewport = map.Viewport.internal_ImGuiViewport
+      mapId = SDL_WindowID(cast[uint](viewport.PlatformHandle))
+      if mapId == 0 or SDL_GetWindowFromID(mapId) == nil: return false
+      let centre = place.rect.centre
+      dropPoint = vec2(centre.x - viewport.Pos.x, centre.y - viewport.Pos.y)
+      result = true)
+    add("a file dropped on the main window after the map floated", proc (f: FrameInfo) =
+      let mainId = SDL_WindowID(cast[uint](igGetMainViewport().PlatformHandle))
+      doAssert mainId != 0 and mainId != mapId, "the map has a different SDL window ID"
+      dropOnWindow(floated, mainId, dropPoint),
+      proc (f: FrameInfo): bool =
+        doAssert f.rowsNow.len == 3, "a file dropped on the main window added an underlay " &
+          "for the floated map"
+        result = stepWait > 40)
+    add("a file dropped over the floated map", proc (f: FrameInfo) =
+      dropOnWindow(floated, mapId, dropPoint),
+      proc (f: FrameInfo): bool =
+        f.rowsNow.len == 4 and f.wordOf("floated.tif") == $swReady)
   fx.runSteps(@[], scenario, hook)
 
 proc windowPart() =
@@ -835,7 +886,9 @@ proc windowPart() =
     second.writeUnderlay(100, 1.0, 1300, 2000)
     let fake = fx.dir / "fake.tif"
     writeFile(fake, "this is a text file, not a picture\n")
-    fx.windowAdd(tif, second, fake, shots)
+    let floated = fx.dir / "floated.tif"
+    floated.writeUnderlay(100, 1.0, 1600, 2000)
+    fx.windowAdd(tif, second, fake, floated, shots)
 
 var done = false
 
