@@ -601,6 +601,8 @@ behind: the program is a new one. What the program was started with for that run
 agent control, when it is on at the change, is on again at the same socket and level
 (docs/agent-control.md); the files named on the command line and `--reset-windows` do not.
 Opening the project open already, and Close in the default project, change nothing.
+If the new copy cannot start, the message box and the session log name the program and show
+the first line of the system's reason. Start viewSEG again after resolving the error.
 
 At a start the project is opened: what is pending of the session is written, and the
 project's opened: its document read, its lock taken, its data folders and survey originals

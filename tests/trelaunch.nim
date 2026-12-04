@@ -27,6 +27,7 @@
 ## lock noted for release is still held after the quit".
 ##
 ## The old Close tooltip promised to work without a project and missed the default-project case.
+## Looking for LF alone left CR in a Windows system error's first line.
 ## Quick; headless.
 
 import std/[os, sequtils, strutils, times]
@@ -181,6 +182,11 @@ proc main*() =
   block closeTooltip:
     doAssert "Restart in the default project" in CloseProjectHelp and
       "already open, nothing changes" in CloseProjectHelp, CloseProjectHelp
+
+  block firstLineOfTheSystemReason:
+    for ending in ["\r\n", "\r", "\n"]:
+      doAssert notStartedWords("viewSEG", "", "Access denied" & ending & "another line") ==
+        notStartedWords("viewSEG", "", "Access denied")
 
   block newCommandLine:
     const sock = "/run/x/agent.sock"

@@ -10,6 +10,7 @@
 ## opened by the new copy as the agent's (`ProjectByAgentOption`): for the session only,
 ## as an agent's open is, so the saved settings do not change.
 
+import std/strutils
 import ../agentlevels, ../command, ../jobs, ../log
 
 const
@@ -76,8 +77,8 @@ func restartWords(dir: string): string =
 func notStartedWords*(exe, dir, why: string): string =
   ## The sentence said when the new copy, the program `exe` opening the project folder
   ## `dir` ("" for the default project), could not be started; `why` is the system's reason,
-  ## of which its first line is said (a further line repeats the program's path).
-  let nl = why.find('\n')
+  ## of which only the first line is shown, up to the first CR or LF.
+  let nl = why.find({'\r', '\n'})
   "viewSEG could not be started again in " & placeWords(dir) & ": the program " & exe &
     " did not start (" & (if nl < 0: why else: why.substr(0, nl - 1)) & ")."
 
