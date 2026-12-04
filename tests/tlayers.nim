@@ -309,7 +309,8 @@ proc main*() =
     if separateLine notin runner:
       problems.add "the runner does not read `" & separateLine & "`"
     doAssert problems.len == 0, "\n" & problems.join("\n")
-    doAssert separate == 2, "separate binaries: " & $separate & ", expected tchrome and tmapthin"
+    doAssert separate == 3, "separate binaries: " & $separate &
+      ", expected tchrome, tmapthin and trelaunchrun"
 
 when isMainModule:
   main()
