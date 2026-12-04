@@ -58,6 +58,7 @@
 ## "report options core gate". Dropping the required window check fails "report options window".
 ## Normalizing an omitted report folder changes a saved relative folder and fails
 ## "omitted report folder".
+## With no record shown, an enabled noisy filter incorrectly says "off" instead of "not checked".
 
 import std/[base64, json, math, monotimes, os, sequtils, sets, strutils, tables, times]
 import viewSEG/core/[components, geometry, receivergather, session, settingsnif, state]
@@ -284,6 +285,14 @@ proc main*() =
       let filters = map["filters"]
       doAssert filters.len == 2 and filters.hasKey("noisy") and filters.hasKey("DC offset")
       doAssert answer.body["filters"] == filters
+      let noRecord = %*{"kind": "map filters", "mapFilters": ["noisy", "killed"]}
+      doAssert not st.runCommand(fe, $noRecord, applied).isError
+      let noRecordFilters = st.stateReport(fe, """{"parts":["map"]}""").body["map"]["filters"]
+      for name in ["noisy", "killed"]:
+        doAssert noRecordFilters[name]["state"] == %"not checked" and
+          "no record is shown" in noRecordFilters[name]["note"].getStr,
+          name & " without a record: " & $noRecordFilters[name]
+      doAssert not st.runCommand(fe, command, applied).isError
       let schema = commandSchema()["properties"]
       doAssert %"map filters" in schema["kind"]["enum"]
       doAssert schema["mapFilters"]["items"]["enum"].len == 23

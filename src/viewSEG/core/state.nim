@@ -12451,6 +12451,8 @@ func filterHits*(state: AppState): array[MapFilter, FilterHits] =
   ## killed or reversed, its seismic traces the map cannot place (no point
   ## of the role its traces differ in: their receiver, in a receiver gather
   ## their source); and the shots whose listed spread is not the template's.
+  ## With no record shown, each enabled record filter is `fsNotChecked` with
+  ## the note "no record is shown"; the survey-wide spread check still applies.
   let on = state.settings.map.filters
   for f in TraceFilters * on: result[f] = state.recordQc.hits[f]
   if mfBreakOffModel in on: result[mfBreakOffModel] = state.breakFilters.hits.offModel
@@ -12502,6 +12504,9 @@ func filterHits*(state: AppState): array[MapFilter, FilterHits] =
   else:
     for f in [mfKilled, mfReversed, mfNoPosition]:
       if f in on: result[f] = FilterHits(state: fsNotChecked, note: "no record is shown")
+  if i < 0:
+    for f in on - {mfSpreadDiffers}:
+      result[f] = FilterHits(state: fsNotChecked, note: "no record is shown")
   if mfSpreadDiffers in on:
     template sp: untyped = state.spreads
     result[mfSpreadDiffers] = if snCompare notin sp.inputs.needs:
