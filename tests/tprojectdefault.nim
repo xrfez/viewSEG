@@ -16,7 +16,9 @@
 ##   project's;
 ## - the start's project open that ends without an answer (cancelled while its drive does not
 ##   answer, and left) ends in the default project, the file opened meanwhile in it; the
-##   default's own open ended so leaves no project, opens none again, and opens the file.
+##   default's own open ended so leaves no project, opens none again, and opens the file;
+## - another project asked for while one is being opened is not opened, and the refusal says
+##   to ask again once the other is open.
 ##
 ## Seen to fail: with `openDefaultProject` opening nothing, "the default project was not
 ## made"; with the fallback in `takeOpened` left out, "a refused project did not end in the
@@ -29,7 +31,8 @@
 ## `ckImportShotLog` left out of them, "the shot log imported in the gap was dropped". With
 ## `endProjectWork` only forgetting the open, "a cancelled open did not end in the default";
 ## with it not answering the default's own open, or opening the default again after it, "the
-## file opened in the gap was not opened".
+## file opened in the gap was not opened". With the refusal saying the project waits, the
+## log did not hold "is not opened: ask again".
 ##
 ## Quick; headless.
 
@@ -144,6 +147,17 @@ proc main*() =
       doAssert st.project.dir == home and st.project.revision == revision,
         "Close in the default changed it"
       doAssert st.said("The default project stays open") == 2
+      st.finish()
+    block secondOpenRefused:
+      # another project asked for while the default is being opened is not opened, and the
+      # refusal says so
+      var st = start(config)
+      st.openDefaultProject()
+      st.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert st.said("Job is not opened: ask again once default is open") == 1,
+        $st.log.mapIt(it.text)
+      doAssert st.settled(st.inProject and st.jobs.active.len == 0)
+      doAssert st.project.dir == home, st.project.dir
       st.finish()
     block startGapWaits:
       # A file opened or listed while the start's project open is under way, from the

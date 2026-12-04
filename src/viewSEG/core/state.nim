@@ -10030,7 +10030,8 @@ proc openProject(state: var AppState; dir: string; by: CommandOrigin; make = fal
   template p: untyped = state.project
   if p.job != NoJob:
     state.log.add(sevWarning, "project", "The project " & p.jobDir.untitled & " is being " &
-      "opened; " & dir.untitled & " waits until it is (one at a time).")
+      "opened; " & dir.untitled & " is not " & (if make: "made" else: "opened") &
+      ": ask again once " & p.jobDir.untitled & " is open.")
     return
   if not make and p.dir == dir:
     state.log.add(sevInfo, "project", "The project " & p.doc.name & " is open already.")
