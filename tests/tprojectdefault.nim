@@ -7,16 +7,14 @@
 ##   project, and the sentence that says why the other was not opened stays shown;
 ## - Close leaves a project for the default; Close in the default changes nothing and says
 ##   that it stays open;
-## - a default project that cannot be made (its folder cannot be written) or opened (another
-##   program holds its lock) leaves no project open and says why in one sentence; what waited
-##   for it (the command line's files) still goes on;
+## - if startup cannot make or open the default project, it keeps the reason and discards
+##   the commands that were waiting for the project;
 ## - a file opened or listed while the start's project is being opened, from the window or an
 ##   agent, waits and is opened in that project once it is open, also when the project of the
 ##   last run is missing and the default is opened instead; a shot log imported then is the
 ##   project's;
-## - the start's project open that ends without an answer (cancelled while its drive does not
-##   answer, and left) ends in the default project, the file opened meanwhile in it; the
-##   default's own open ended so leaves no project, opens none again, and opens the file;
+## - a project open that is cancelled while its drive does not answer falls back to the
+##   default and opens the waiting file in it;
 ## - another project asked for while one is being opened is not opened, and the refusal says
 ##   to ask again once the other is open.
 ##
@@ -30,11 +28,10 @@
 ## default project" was not in the log. With `apply` not holding the commands of
 ## `WaitKinds` while a project is being opened, "the file opened in the gap was closed"; with
 ## `ckImportShotLog` left out of them, "the shot log imported in the gap was dropped". With
-## `endProjectWork` only forgetting the open, "a cancelled open did not end in the default";
-## with it not answering the default's own open, or opening the default again after it, "the
-## file opened in the gap was not opened". With the refusal saying the project waits, the
-## log did not hold "is not opened: ask again".
-## With a failed startup releasing the commands queued for it, "files opened without a project".
+## `endProjectWork` only forgetting the open, "a cancelled open did not end in the default".
+## With the refusal saying the project waits, the log did not hold "is not opened: ask again".
+## With startup answering the queue instead of abandoning it when no project could open,
+## the queued browse listed files without a project.
 ##
 ## Quick; headless.
 
@@ -222,38 +219,18 @@ proc main*() =
       doAssert stalled in st.openRefusal and "cancelled" in st.openRefusal, st.openRefusal
       release(stalled)
       st.finish()
-    block cancelledDefaultOpensNone:
-      # The default's own open is cancelled the same way: no project is open, no open
-      # starts again, and the file opened meanwhile is opened with none.
-      let segy = canonical(fx.oneTraceSegy())
-      let other = fx.dir / "config6"
-      let stalled = canonical(other / DefaultProjectName)
-      fault(stalled, fkHang)
-      var st = start(other)
-      st.openDefaultProject()
-      st.apply Command(kind: ckOpen, paths: @[segy])
-      doAssert waitUntil(hung() > 0), "the default's open did not reach its drive"
-      st.apply Command(kind: ckCancelJob, job: st.opening(DefaultProjectName))
-      advanceFsClock(CancelGrace + initDuration(seconds = 1))
-      doAssert st.settled(st.sessions.anyIt(it.path == segy) and st.jobs.active.len == 0),
-        "the file opened in the gap was not opened"
-      doAssert not st.inProject
-      doAssert st.jobs.list.countIt(it.spec.title.endsWith("the project " &
-        DefaultProjectName)) == 1,
-        $st.jobs.list.mapIt(it.spec.title)
-      release(stalled)
-      st.finish()
     block cannotBeMade:
       let other = fx.dir / "config3"
       let data = fx.dir / "data"
       createDir(data)
       var st = start(other)
       fault(canonical(other / DefaultProjectName), fkFail, {foWrite})
-      st.openDefaultProject([Command(kind: ckBrowse, paths: @[data])])
-      doAssert st.settled(st.jobs.active.len == 0 and st.fileList.folder == canonical(data)),
-        "what waited for the default project did not go on: " & st.fileList.folder
+      st.openStartupProject(none(string), coWindow, @[])
+      st.apply Command(kind: ckBrowse, paths: @[data])
+      doAssert st.settled(st.jobs.active.len == 0 and st.openRefusal.len > 0)
       fault(canonical(other / DefaultProjectName), fkNone)
       doAssert not st.inProject
+      doAssert st.fileList.folder.len == 0, "queued browse listed files without a project"
       doAssert st.said("Cannot make the default project") == 1, st.openRefusal
       doAssert "no project is open" in st.openRefusal, st.openRefusal
       st.finish()
@@ -263,10 +240,12 @@ proc main*() =
       holder.openDefaultProject()
       doAssert holder.settled(holder.inProject)
       var st = start(fx.dir / "config4", config) # its own records, the same default project
-      st.openDefaultProject()
+      st.openStartupProject(none(string), coWindow, @[])
+      st.apply Command(kind: ckOpen, paths: @[fx.oneTraceSegy()])
       doAssert st.settled(st.jobs.active.len == 0 and st.openRefusal.len > 0)
       doAssert not st.inProject
-      doAssert st.said("it was not opened") == 1, st.openRefusal
+      doAssert st.sessions.len == 0, "queued file opened without a project"
+      doAssert st.said("has it open") == 1, st.openRefusal
       st.finish()
       holder.finish()
     block neitherStartupProjectCanOpen:
