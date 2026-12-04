@@ -7,9 +7,9 @@
 ## Seen to fail: with no second migration step, a new database has no
 ## `job_source` (`SELECT count(*) FROM sqlite_schema WHERE name = 'job_source'`
 ## is 0) and `user_version` is 1. Without the third step the preplot tables are absent.
-## Removing the finite northing check allowed a replacement with NaN to commit.
+## Removing each finite-coordinate check allowed that coordinate's NaN to commit.
 
-import std/[options, os]
+import std/[options, os, strutils]
 import viewSEG/core/store/db
 import viewSEG/core/records/[jobqueries, schema]
 
@@ -93,12 +93,21 @@ proc main*() =
       d.replaceSurvey([], [], false, preplot = some(data))
       doAssert d.scalar("SELECT count(*) FROM preplot_receiver WHERE line=1.25 AND point=9 " &
         "AND easting=105.25 AND northing IS NULL AND elevation IS NULL") == 1
+      data.stations[ppReceiver].setLen(0)
       for bad in [NaN, Inf, -Inf]:
-        data.stations[ppReceiver].setLen(0)
-        data.stations[ppSource][0].northing = some(bad)
-        doAssertRaises StoreError: d.replaceSurvey([], [], false, preplot = some(data))
-        doAssert d.scalar("SELECT count(*) FROM preplot_receiver") == 1
-        doAssert d.scalar("SELECT count(*) FROM preplot_source WHERE northing IS NULL") == 1
+        for (column, station) in [
+            ("easting", PreplotStation(line: 7, point: 8, easting: some(bad))),
+            ("northing", PreplotStation(line: 7, point: 8, northing: some(bad))),
+            ("elevation", PreplotStation(line: 7, point: 8, elevation: some(bad)))]:
+          data.stations[ppSource][0] = station
+          var why = ""
+          try:
+            d.replaceSurvey([], [], false, preplot = some(data))
+          except StoreError as e:
+            why = e.msg
+          doAssert column in why, "nonfinite " & column & " was accepted"
+          doAssert d.scalar("SELECT count(*) FROM preplot_receiver") == 1
+          doAssert d.scalar("SELECT count(*) FROM preplot_source WHERE " & column & " IS NULL") == 1
       data = SurveyPreplot(supplied: {ppSource})
       d.replaceSurvey([], [], false, preplot = some(data))
       doAssert d.scalar("SELECT count(*) FROM preplot_source") == 0

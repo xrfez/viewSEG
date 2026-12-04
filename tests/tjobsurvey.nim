@@ -33,18 +33,16 @@
 ## Treating an empty receiver CSV as absent left the previous receiver results.
 ## Leaving the preplot deletes out of Clear survey left the seeded station rows behind.
 ## Leaving the fill cancellation out of Clear survey kept a fill of both preplots queued.
-## Seen to fail: with the fill left out of `takeRestored`, `fill` rejected
-## "the survey did not store 96 receivers". With the fill left out of the
-## geometry assignment in `keepImport`, `no_relations` rejected "the survey
-## did not store 96 receivers". With that assignment in `takeOpened` left as
-## a plain copy, `new_project_stations` rejected "a new project did not store
-## 96 receivers". With the made O geometry left out of the fill submitted when
-## the restore ends, `o_before_restore` rejected "a receiver was not called
-## by 6 sources" (the made O file's mail applied while the restore still ran).
-## With the fill looking up no made O geometry of its own, `carried_rematch`
-## rejected "a carried rematch dropped template_sources" (the records file held
-## until the made O file was loaded, then the seismic file reopened,
-## multi-component on, so the carried join's fill was the one that wrote).
+## Without the fill after the retained copies were restored, the station import
+## and the new project from the current map left receiver results empty.
+## The generated O copy's restore supplies counts, including when seismic
+## is reopened after the O layer arrives and while the fills are still queued.
+## Replacing the accepted survey on an S-only copy lost 96 R rows on reopen.
+## Starting the S copy before the pending R copy finished displaced the R copy.
+## Keeping the generated O after replacing X blocked regeneration.
+## Reordering a copy ahead of Clear lost the S rows that were requested later.
+## Taking stale restore messages after Clear put an R layer back on the map.
+## Closing before applying the copy's result forgot an accepted R copy.
 ## With a relation-file import writing the project's stations, `other_stations`
 ## rejected "an import of another survey stored the first survey's receivers".
 ## With the O-load fill not recounting the stations already written for its
@@ -358,6 +356,10 @@ proc main*() =
       doAssert again.settle(inStep(phase).len == 1)
       again.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(Land & ".s"))
       doAssert again.settle(again.joinReport.serial > 0 and not again.importing)
+      doAssert inStep(phase).len == 1, "S did not finish loading while R was held"
+      let source = again.survey.findFile(absolutePath(Land & ".s"))
+      doAssert source >= 0 and again.survey.layers[source].points[prSource].len == 6,
+        "the held R restore blocked the six S map positions"
     finally:
       releaseStep(phase)
     doAssert again.settle(again.project.survey == srLoaded and again.jobs.active.len == 0)
@@ -1011,9 +1013,8 @@ proc main*() =
 
   block carried_rematch:
     ## The records file is held until the made O file is loaded, so no count is
-    ## stored yet. The seismic file is opened again (same trace count,
-    ## multi-component on). The carried join's fill is the one that writes, and
-    ## it must count from that O file.
+    ## stored yet. The seismic file is opened again with multi-component on.
+    ## The generated O copy and its restore still supply the receiver counts.
     let config = root / "config-carried"
     let job = root / "JobCarried"
     var st = start(config)
@@ -1032,7 +1033,7 @@ proc main*() =
     let copiesBefore = st.log.countIt("is being copied into the project" in it.text)
     st.apply Command(kind: ckReopen, reopenPath: path)
     doAssert st.settle(said(st, "matching the survey again") and st.storeQueued(db)),
-      "the carried fill was not held queued"
+      "the survey fill was not held while seismic was reopened"
     discard st.jobs.release(db)
     doAssert st.settle(not st.importing and st.jobs.active.len == 0 and
       st.sessions.len >= 1), "the reopen did not end"
