@@ -233,9 +233,6 @@ proc main*() =
           if f.hasMark("cut.chooseFile"): f.click(f.markOf("cut.chooseFile").centre)
         proc counting(f: FrameInfo): bool =
           whyOf(f).startsWith("Counting") or reviewWaiting.load
-        # a log imported before the start's project is open is dropped when it lands
-        steps.add Step(name: "the project", act: proc (f: FrameInfo) = discard,
-          done: proc (f: FrameInfo): bool = f.core.inProject)
         steps.add Step(name: "a log", act: importLog, done: logged)
         steps.add Step(name: "the dialog", act: proc (f: FrameInfo) = discard, done: openCut)
         steps.add Step(name: "Choose file", act: chooseFile, done: counting)
@@ -333,7 +330,7 @@ proc main*() =
       let names = f.markNames("cut.why ")
       if names.len > 0: names[0]["cut.why ".len .. ^1] else: ""
     step("in the main window", proc (f: FrameInfo) = f.keepInMainWindow(),
-      proc (f: FrameInfo): bool = f.core.inProject) # a log imported before is dropped
+      proc (f: FrameInfo): bool = true)
     step("Project", proc (f: FrameInfo) = f.click(f.markOf("menu.Project").centre),
       proc (f: FrameInfo): bool = f.hasMark(ItemName))
     proc noDialog(f: FrameInfo): bool =

@@ -12,7 +12,8 @@
 ##   for it (the command line's files) still goes on;
 ## - a file opened or listed while the start's project is being opened, from the window or an
 ##   agent, waits and is opened in that project once it is open, also when the project of the
-##   last run is missing and the default is opened instead.
+##   last run is missing and the default is opened instead; a shot log imported then is the
+##   project's.
 ##
 ## Seen to fail: with `openDefaultProject` opening nothing, "the default project was not
 ## made"; with the fallback in `takeOpened` left out, "a refused project did not end in the
@@ -21,12 +22,13 @@
 ## `takeOpened` keeping the default as a recent project and the one to reopen, `lastProject`
 ## held its folder. With the default's failure said as any other project's, "Cannot make the
 ## default project" was not in the log. With `apply` not holding the commands of
-## `WaitKinds` while a project is being opened, "the file opened in the gap was closed".
+## `WaitKinds` while a project is being opened, "the file opened in the gap was closed"; with
+## `ckImportShotLog` left out of them, "the shot log imported in the gap was dropped".
 ##
 ## Quick; headless.
 
 import std/[algorithm, os, sequtils, strutils]
-import viewSEG/core/[filesystem, project, state]
+import viewSEG/core/[filesystem, project, shotlog, state]
 import viewSEG/core/app/defaultproject
 import utils/[faultyfs, fixtures, waiting]
 
@@ -145,6 +147,21 @@ proc main*() =
       doAssert st.project.dir == home
       doAssert st.sessions.anyIt(it.path == segy), "the file opened in the gap was closed"
       doAssert st.fileList.folder == canonical(listed), st.fileList.folder
+      st.finish()
+    block startGapWaitsForAShotLog:
+      # a shot log imported in the gap is the project's: it is not dropped when it lands
+      let other = fx.dir / "config5"
+      let log = fx.dir / "shots.csv"
+      writeFile(log, "101,1772323201000000\n102,1772323202000000\n")
+      var map = initShotLogMap()
+      map.hasHeader = false
+      map.roles = @[crFileNumber, crTime]
+      map.dateTimePattern = EpochMicros
+      var st = start(other)
+      st.openDefaultProject()
+      st.apply Command(kind: ckImportShotLog, logPath: log, logMap: map, logMapped: true)
+      doAssert st.settled(st.inProject and st.jobs.active.len == 0)
+      doAssert st.shotLogCount == 1, "the shot log imported in the gap was dropped"
       st.finish()
     block startGapWaitsThroughAMissingProject:
       # The project of the last run is missing: the file waits for the default project.

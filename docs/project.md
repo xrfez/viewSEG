@@ -616,9 +616,10 @@ database and lock. At a start:
   (the first start), as New project makes one; files named on the command line, and the folder
   listed last, are opened in it once it is open.
 
-A file or folder opened before the start's project is open (dropped on the window, chosen in
-a dialog, asked for by an agent) waits, and is opened in that project once its open is
-answered, in the order given; when no project could be opened, it is opened all the same.
+A file or folder opened before the start's project is open (dropped on the window, chosen in a
+dialog, asked for by an agent), and a survey or shot log file loaded then, waits, and is opened
+in that project once its open is answered, in the order given; when no project could be opened,
+it is opened all the same.
 
 The default project never joins Recent projects and is never the project a start reopens.
 **Close project** in the default project changes nothing and says, in the Messages, that it

@@ -11,9 +11,11 @@ import ../command
 const
   DefaultProjectName* = "default"
     ## The default project's name, and its folder's in the settings folder.
-  WaitKinds* = {ckOpen, ckBrowse, ckShowFile, ckShowTrace, ckOpenPair}
-    ## The commands that open or list files: with no project open and one
-    ## being opened, they wait for its open to be answered.
+  WaitKinds* = {ckOpen, ckBrowse, ckShowFile, ckShowTrace, ckOpenPair, ckLoadSurvey,
+      ckImportShotLog}
+    ## The commands that open or list files (seismic, survey, shot log files):
+    ## with no project open and one being opened, they wait for its open to be
+    ## answered.
 
 type
   ProjectGap* = object
