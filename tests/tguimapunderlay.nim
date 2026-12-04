@@ -55,7 +55,8 @@
 ## the gear item's request not acted on, "the item chosen did not happen"; with a drop taken for
 ## the map wherever it lands, "a file dropped over the Files panel added an underlay"; with a
 ## drop never taken for the map, "a file dropped over the map did not happen".
-## With the main-window drop left out, "the browse handler was not asked about the path" failed;
+## With the Files-panel drop left out, "a file dropped over the Files panel did not happen" failed;
+## with the main-window drop left out, "the browse handler was not asked about the path" failed;
 ## with `.tiff` recognition reduced to `.tif`, "a file dropped over the floated map did not happen".
 ## With the SDL window ID comparison removed from the map hit test, "a file dropped on the
 ## main window added an underlay for the floated map".
@@ -825,7 +826,7 @@ proc windowAdd(fx: Fixtures; tif, second, fake, floated: string; shots: string) 
     add("a file dropped over the Files panel", proc (f: FrameInfo) =
       f.dropPaths([second], f.markOf("files.folder").centre),
       proc (f: FrameInfo): bool =
-        result = stepWait > 40
+        result = f.core.fileList.asked == @[second]
         if result:
           doAssert f.markOf("files.folder").size.x > 0, "the Files panel is on screen"
           doAssert f.rowsNow.len == 1, "a file dropped over the Files panel added an underlay")
