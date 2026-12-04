@@ -35,6 +35,7 @@
 ## default leaving startup without a project.
 ## With no folder write check, a writable old lock let startup open the unwritable project.
 ## When a failed document stat counted as absent, startup opened the saved project instead.
+## With the project path first and the warning after the readouts, the cause did not fit.
 ## With no fatal handling after both projects failed, startup drew frames and returned 0.
 ## When automatic listings opened projects, startup switched away from the chosen project.
 ##
@@ -55,6 +56,7 @@ import sdl3_nim
 import utils/[faultyfs, waiting]
 import viewSEG
 import viewSEG/core/[filesystem, persist, projectnif, settingsnif, state]
+from viewSEG/core/geometry import vec2
 import viewSEG/core/app/[defaultproject, relaunch]
 import viewSEG/platform/paths
 import viewSEG/ui/imgui/app {.all.}
@@ -417,6 +419,34 @@ proc main*() =
           logDir: some(tmp / "listing-logs"), indexCacheDir: some(tmp / "listing-index")))
         doAssert code == 0 and listed, "startup switched away from " & expected & " to " & opened
         doAssert opened == (if explicit: canonical(data) else: expected), opened
+
+    block fallbackReasonInStatus:
+      let config = tmp / "fallback-status"
+      let asked = tmp / (repeat("Long project folder ", 6) & "end")
+      let cause = "there is no project.nif"
+      let label = "status.refusal.label:"
+      let tip = "status.refusal.tip:"
+      let deadline = getMonoTime() + initDuration(seconds = 10)
+      var shown = false
+      var hovering = false
+      proc look(f: FrameInfo) =
+        if f.core.sessions.len > 0:
+          for name in f.markNames(label):
+            let r = f.markOf(name)
+            doAssert name[label.len .. ^1].toLowerAscii.startsWith(cause), name
+            doAssert r.size.x > 0 and r.pos.x + r.size.x <= f.width.float32, $r
+            doAssert asked notin name, name
+            if not hovering:
+              f.moveMouse(vec2(r.pos.x + r.size.x / 2, r.pos.y + r.size.y / 2))
+              hovering = true
+          for name in f.markNames(tip):
+            shown = asked in name and cause in name.toLowerAscii
+          if shown: f.stop()
+        if getMonoTime() > deadline: f.stop()
+      let code = run(RunOptions(persist: true, configDir: some(config), project: some(asked),
+        openPaths: @[record], windowSize: (1280, 800), onFrame: look,
+        logDir: some(tmp / "status-logs"), indexCacheDir: some(tmp / "status-index")))
+      doAssert code == 0 and shown, "the fallback status did not show its cause and path"
 
     block noUsableDefault:
       let asked = tmp / "Missing project"

@@ -690,9 +690,31 @@ proc drawStatusBar*(fonts: Fonts; t: Theme; info: ChromeInfo; job: JobStatus;
   result = StatusOutput(cancel: NoJob)
   let style = igGetStyle()
   let height = round(igGetFontSize() + 2 * style.FramePadding.y + 2)
-  if beginBar("##statusbar", ImGui_Dir_Down, height, t):
+  let firstLine = refusal.find('\n')
+  let cause = if firstLine < 0: refusal else: refusal.substr(0, firstLine - 1)
+  let wrapWidth = max(1'f32, igGetMainViewport().Size.x - 2 * style.WindowPadding.x)
+  let warningHeight = if cause.len > 0:
+      igCalcTextSize(cause.cstring, nil, false, wrapWidth).y + style.ItemSpacing.y
+    else: 0'f32
+  if beginBar("##statusbar", ImGui_Dir_Down, height + warningHeight, t):
     marks.markWindow("statusbar")
-    igSetCursorPosY(round((height - igGetFontSize()) / 2))
+    let top = round((height - igGetFontSize()) / 2)
+    if cause.len > 0:
+      igSetCursorPosY(top)
+      igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlWarning]))
+      igPushTextWrapPos(0)
+      igTextUnformatted(cause.cstring, nil)
+      igPopTextWrapPos()
+      igPopStyleColor(1)
+      marks.mark("status.refusal")
+      marks.mark("status.refusal.label:" & cause)
+      if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
+        igPushTextWrapPos(igGetFontSize() * 40)
+        igTextUnformatted(refusal.cstring, nil)
+        marks.mark("status.refusal.tip:" & refusal)
+        igPopTextWrapPos()
+        igEndTooltip()
+    igSetCursorPosY(top + warningHeight)
     igDummy(ImVec2_c(x: 0, y: 0))
     # First: whatever else the bar holds (a job, the readout, a long note),
     # the sign that agents may act is in view.
@@ -731,12 +753,6 @@ proc drawStatusBar*(fonts: Fonts; t: Theme; info: ChromeInfo; job: JobStatus;
       igTextUnformatted(profileNote.cstring, nil)
       igPopStyleColor(1)
       marks.mark("status.profile")
-      igSameLine(0, 16)
-    if refusal.len > 0:
-      igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlWarning]))
-      igTextUnformatted(refusal.cstring, nil)
-      igPopStyleColor(1)
-      marks.mark("status.refusal")
       igSameLine(0, 16)
     let right = info.themeName & "   " & $int(round(info.scale * 100)) & " %"
     let w = igCalcTextSize(right.cstring, nil, false, -1).x

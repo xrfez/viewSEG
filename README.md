@@ -68,7 +68,8 @@ in that project. Any data files supplied with it open there too. To switch proje
 a folder listed in Files, open the project explicitly. If the requested project
 cannot open at startup, including when its `project.nif` is unreadable, viewSEG opens the
 default project and shows the reason in the status
-line. If the default also fails, viewSEG shows both reasons and quits. If viewSEG cannot restart
+line. Hover over the reason for the full path. If the default also fails, viewSEG shows both
+reasons and quits. If viewSEG cannot restart
 after a project change, the message box and log show the system's reason. See [projects](docs/project.md).
 
 **Spectra and analysis.** Amplitude spectra of any window of traces, live as you move,

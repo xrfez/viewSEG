@@ -619,8 +619,9 @@ in a portable copy, else the user's own: on Linux `~/.config/viewSEG/default`, o
 | Otherwise | The default project. |
 
 viewSEG creates the default if it is missing, including when it is named explicitly. If the
-first project cannot open, viewSEG opens the default and keeps the reason in the status line
-and Messages. An unreadable `project.nif` in a startup folder triggers that fallback even
+first project cannot open, viewSEG opens the default and keeps the reason above the status
+readouts. The status tooltip and Messages give the full project path. An unreadable
+`project.nif` in a startup folder triggers that fallback even
 when Reopen last project is enabled. The project folder itself must allow new files even when
 its lock file is writable. If the default also fails, a message box shows the reasons for both
 failed attempts and viewSEG quits before showing the main window.

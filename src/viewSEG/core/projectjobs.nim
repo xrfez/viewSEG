@@ -564,19 +564,19 @@ func projectRefusal(name, dir, why: string): string =
   let shown = if name.len > 0: name else: untitled(dir)
   "The project " & shown & " (" & dir & "): " & why & "; it was not opened."
 
+proc projectOpenProblem(lock: FileLock; version: int; owner: Owner): string =
+  if not lock.locked and lock.failure.len > 0:
+    result = "the project's lock file cannot be opened (" & lock.failure & ")"
+  elif not lock.locked:
+    result = owner.words & " has it open"
+  elif version > ProjectVersion:
+    result = "a newer viewSEG made it"
+
 proc refusedOpen*(name, dir: string; lock: FileLock; version: int; owner: Owner): string =
   ## The one sentence when the project in `dir` cannot be written; "" when it can.
   ## Names the project and the cause, and ends "it was not opened".
-  let why =
-    if not lock.locked and lock.failure.len > 0:
-      "the project's lock file cannot be opened (" & lock.failure & ")"
-    elif not lock.locked:
-      owner.words & " has it open"
-    elif version > ProjectVersion:
-      "a newer viewSEG made it"
-    else:
-      return ""
-  projectRefusal(name, dir, why)
+  let reason = projectOpenProblem(lock, version, owner)
+  if reason.len > 0: result = projectRefusal(name, dir, reason)
 
 proc folderWriteProblem(dir: string): string =
   # An old lock file can be writable while the directory denies new files.
@@ -614,7 +614,7 @@ proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
         let exists = projectDocumentExists(doc)
         result.created = orMake and not exists
         if not exists and not result.created:
-          raise newException(IOError, "there is no " & ProjectFileName & " in " & dir)
+          raise newException(IOError, "there is no " & ProjectFileName)
       ctx.setPhase(if result.created: "making the project" else: "reading the project")
       if result.created:
         result.doc = makeProject(dir, np)
@@ -630,13 +630,11 @@ proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
       if not result.lock.locked:
         try: result.owner = readOwner(fs.readFile(dir / OwnerName))
         except CatchableError: discard
-      result.refusal = refusedOpen(result.doc.name, dir, result.lock, result.doc.version,
-        result.owner)
+      result.refusal = projectOpenProblem(result.lock, result.doc.version, result.owner)
       if result.refusal.len == 0:
         let why = folderWriteProblem(dir)
         if why.len > 0:
-          result.refusal = projectRefusal(result.doc.name, dir,
-            "the project folder cannot be written (" & why & ")")
+          result.refusal = "the project folder cannot be written (" & why & ")"
       if result.refusal.len > 0:
         if result.lock.locked: fs.unlock(result.lock)
         ctx.setPhase(result.refusal)
@@ -676,7 +674,9 @@ proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
   ## With `writes`, it waits for earlier writes, including a fast reopen's project save.
   result = proc (ctx: JobContext) {.gcsafe.} =
     if not make and writes != nil: writes.flush()
-    let news = readOrMakeProject(ctx, dir, make, orMake, np)
+    var news = readOrMakeProject(ctx, dir, make, orMake, np)
+    if news.refusal.len > 0:
+      news.refusal = projectRefusal(news.doc.name, dir, news.refusal)
     discard ctx.progress(1, 1)
     to.post(ctx.id, news)
 
@@ -705,13 +705,15 @@ proc startProjectWork*(request: StartRequest; paths: seq[string]; gap: ProjectGa
 
     proc tryProject(dir: string; makeDefault: bool; denied: string): ProjectNews =
       if denied.len > 0:
-        return ProjectNews(kind: pnOpened, dir: dir,
-          failure: gap.failureWords(dir, denied))
-      result = readOrMakeProject(ctx, dir, false, makeDefault, np)
-      if result.failure.len > 0:
-        result.failure = gap.failureWords(dir, result.failure, result.created)
+        result = ProjectNews(kind: pnOpened, dir: dir, failure: denied)
       else:
-        result.failure = result.refusal
+        result = readOrMakeProject(ctx, dir, false, makeDefault, np)
+        if result.failure.len == 0: result.failure = result.refusal
+      if result.failure.len > 0:
+        if makeDefault and denied.len == 0:
+          result.failure = gap.failureWords(dir, result.failure, result.created)
+        else:
+          result.failure = result.failure & "\nCannot open the project " & dir & "."
 
     if asked.len > 0:
       let denied = if choice.by == coAgent: keepRefusal else: ""
