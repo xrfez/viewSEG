@@ -13,6 +13,7 @@
 ## job_source.row_n" instead of leaving 2 rows.
 ## An unconditional zero before a partial survey fill overwrote a stored receiver count.
 ## Skipping a partial fill with no O rows left the previous survey's counts behind.
+## Keeping counts during a revised O fill left 6 on a receiver it no longer called.
 
 import std/[options, os]
 import viewSEG/core/store/db
@@ -280,6 +281,16 @@ proc main*() =
       doAssert kept == 6 and unmentioned == 9 and cleared == 3,
         "receiver counts: kept " & $kept & ", unmentioned " & $unmentioned &
         ", cleared " & $cleared
+
+    block revisedReceiverTemplate:
+      d.replaceReceivers([
+        JobReceiverRow(line: 1, point: 2, templateSources: some(6'i64)),
+        JobReceiverRow(line: 3, point: 4, templateSources: some(8'i64))])
+      d.replaceSurvey([JobReceiverRow(line: 3, point: 4, templateSources: some(2'i64))],
+        [], true, keep = true, preplot = some(SurveyPreplot()), hasReceiverTemplate = true)
+      doAssert d.scalar("SELECT template_sources FROM job_receiver WHERE line = 1") == 0,
+        "the revised receiver template omitted this receiver"
+      doAssert d.scalar("SELECT template_sources FROM job_receiver WHERE line = 3") == 2
 
     block clearSurvey:
       d.setTemplateReceivers([TemplateReceivers(line: 10.5, point: 20.5, receivers: 9)], true)

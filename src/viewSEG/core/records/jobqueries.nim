@@ -347,15 +347,16 @@ proc writePreplot(db: Database; kind: PreplotKind; stations: openArray[PreplotSt
 
 proc replaceSurvey*(db: Database; rows: openArray[JobReceiverRow];
     totals: openArray[TemplateReceivers]; hasTemplate: bool; keep = false;
-    preplot = none(SurveyPreplot)) =
+    preplot = none(SurveyPreplot); hasReceiverTemplate = false) =
   ## Replaces the receiver stations and sets `template_receivers` in one transaction.
   ## Replaces each supplied preplot in the same transaction, keeping the first
   ## position per station. Every supplied number must be finite. When the import
   ## omits R and supplies no CSV receivers, only counts on existing receivers can change.
   ## The receiver replace is `replaceReceivers`; the totals are `setTemplateReceivers`.
-  ## With `keep`, a station that remains keeps a stored `template_sources` when the
-  ## fill supplies no count for it. Otherwise, a partial fill with no O counts sets
-  ## the stored counts to NULL. A non-finite line or point in either list is refused
+  ## In a partial fill, `hasReceiverTemplate` resets all existing receiver counts
+  ## to zero before setting those supplied in `rows`. With no O counts, `keep`
+  ## preserves stored counts, and a partial fill with `keep` false clears them.
+  ## A non-finite line or point in either list is refused
   ## and nothing is written. Does not write `loaded_*`, a fault, error, component or
   ## `content_id` column.
   for row in rows:
@@ -371,12 +372,13 @@ proc replaceSurvey*(db: Database; rows: openArray[JobReceiverRow];
         db.writePreplot(kind, preplot.get.stations[kind])
     if preplot.isNone or ppReceiver in preplot.get.supplied or preplot.get.csvReceivers.len > 0:
       db.writeReceivers(rows, keep)
-    elif rows.len > 0:
-      if not keep: db.exec "UPDATE job_receiver SET template_sources=0"
+    elif hasReceiverTemplate or rows.len > 0:
+      if hasReceiverTemplate or not keep:
+        db.exec "UPDATE job_receiver SET template_sources=0"
       let update = db.prepare("UPDATE job_receiver SET template_sources=?3 " &
         "WHERE line=?1 AND point=?2")
       for row in rows:
-        if row.templateSources.isSome or not keep:
+        if row.templateSources.isSome or (not keep and not hasReceiverTemplate):
           update.bindFloat(1, row.line)
           update.bindFloat(2, row.point)
           update.bindOptInt(3, row.templateSources)

@@ -125,6 +125,8 @@ type
     preplot*: Option[SurveyPreplot] ## Ordered station files supplied with a survey fill.
     hasTemplate*: bool
       ## `joTemplateReceivers`, `joReplaceSurvey`: false clears every source's total
+    hasReceiverTemplate*: bool
+      ## `joReplaceSurvey`: O records supply the counts, including zeros for omissions.
     keepSources*: bool
       ## `joReplaceSurvey`: a station that remains keeps a stored count when the
       ## rows bring none
@@ -320,13 +322,14 @@ func templateReceiversPayload*(totals: sink seq[TemplateReceivers];
 
 func replaceSurveyPayload*(receivers: sink seq[JobReceiverRow];
     totals: sink seq[TemplateReceivers]; hasTemplate: bool;
-    keepSources = false; preplot = none(SurveyPreplot)): JobPayload =
+    keepSources = false; preplot = none(SurveyPreplot); hasReceiverTemplate = false): JobPayload =
   ## Replaces the supplied preplots, receiver stations and template totals in one transaction.
   ## With `hasTemplate` false, every source total becomes NULL and `totals` is ignored.
-  ## With `keepSources`, a station that remains keeps a stored count when the rows
-  ## bring none.
+  ## With `hasReceiverTemplate`, a partial fill resets omitted receiver counts to zero.
+  ## With no O counts and `keepSources`, a station that remains keeps its stored count.
   JobPayload(op: joReplaceSurvey, receivers: receivers, totals: totals,
-    hasTemplate: hasTemplate, keepSources: keepSources, preplot: preplot)
+    hasTemplate: hasTemplate, hasReceiverTemplate: hasReceiverTemplate,
+    keepSources: keepSources, preplot: preplot)
 
 func clearSurveyPayload*(): JobPayload =
   ## Empties the preplots and receiver results, and clears every shot template total.

@@ -40,12 +40,11 @@ iterator receiverStations(g, sources: ptr SurveyGeometry;
         for run in sources[].relationRuns(rec, rdReceiver):
           yield (run.fixed.line, run.fixed.point)
 
-proc receiverRows(g: ptr SurveyGeometry; preplot: ptr SurveyPreplot; ctx: JobContext): tuple[
-    rows: seq[JobReceiverRow]; stopped: bool] {.gcsafe.} =
+proc receiverRows(g, sources: ptr SurveyGeometry; preplot: ptr SurveyPreplot;
+    ctx: JobContext): tuple[rows: seq[JobReceiverRow]; stopped: bool] {.gcsafe.} =
   ## One row per finite receiver line and point of `g`, index dropped. No O
   ## records in `g`: `templateSources` stays none. O loaded and this
   ## station absent: 0.
-  let sources = if g[].relationCount(rdReceiver) > 0: g else: nil
   var seen = initHashSet[(float64, float64)]()
   var n = 0
   for key in receiverStations(g, sources, preplot):
@@ -130,11 +129,13 @@ proc fillSurveyWork*(access: RecordsAccess; geo: ptr SurveyGeometry; keep: bool;
     to: Poster; preplot: ptr SurveyPreplot = nil): JobWork =
   ## Builds the rows and counts from the retained `geo` in one request.
   ## With `keep`, a surviving station keeps a stored count when the fill supplies
-  ## none. Sends nothing when cancelled before the ask. A refusal is logged once.
+  ## no O records. O records replace the counts, including zeros. Sends nothing
+  ## when cancelled before the ask. A refusal is logged once.
   ## The caller keeps the geometry and preplot alive until the job ends.
   result = proc (ctx: JobContext) {.gcsafe.} =
     if ctx.cancelled or geo == nil or access.isNone: return
-    let rows = receiverRows(geo, preplot, ctx)
+    let sources = if geo[].relationCount(rdReceiver) > 0: geo else: nil
+    let rows = receiverRows(geo, sources, preplot, ctx)
     if rows.stopped or ctx.cancelled: return
     let totals = templateOf(geo, ctx)
     if totals.stopped or ctx.cancelled: return
@@ -144,7 +145,8 @@ proc fillSurveyWork*(access: RecordsAccess; geo: ptr SurveyGeometry; keep: bool;
       if ctx.cancelled: return
       stations = some(preplot[])
     let answer = access.link.ask(jobRequest(access.store,
-      replaceSurveyPayload(rows.rows, totals.totals, totals.hasTemplate, keep, stations)), jobAskMs)
+      replaceSurveyPayload(rows.rows, totals.totals, totals.hasTemplate, keep, stations,
+        hasReceiverTemplate = sources != nil)), jobAskMs)
     if ctx.cancelled: return
     if answer.kind != akOk: noteSurvey(to, ctx.id, answer.why)
 

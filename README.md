@@ -75,6 +75,7 @@ The records of each file (kills, reversals) live in a database file on your comp
 another machine. After the project accepts its survey copies, it updates planned receiver
 and source positions independently from the R and S files it keeps. It does this again on reopen.
 A header-only R or S file clears its planned positions. SEG P1 leaves the planned positions in place.
+Replacing O records sets the template source count to zero for any receiver they omit.
 A new survey without O records clears the old template source counts.
 Clear survey empties the receiver results and the preplot tables. It keeps the shot-log rows.
 A project is optional. See [projects](docs/project.md).
