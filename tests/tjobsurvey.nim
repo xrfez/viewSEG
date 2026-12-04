@@ -26,6 +26,7 @@
 ## Using only indexed geometry for receiver membership lost both receiver results
 ## in partialFills, where the worker is given the original ordered station rows.
 ## Leaving the preplot deletes out of Clear survey left the seeded station rows behind.
+## Leaving the fill cancellation out of Clear survey kept a fill of both preplots queued.
 ## Seen to fail: with the fill left out of `takeRestored`, `fill` rejected
 ## "the survey did not store 96 receivers". With the fill left out of the
 ## geometry assignment in `keepImport`, `no_relations` rejected "the survey
@@ -145,6 +146,11 @@ proc storeQueued(st: AppState; path: string): bool =
   for id in st.jobs.queued(jlBackground):
     let info = st.jobs.info(id)
     if info.isSome and path in info.get.spec.exclusive: return true
+
+proc queuedFills(st: AppState; path: string): seq[JobId] =
+  for id in st.jobs.queued(jlBackground):
+    let spec = st.jobs.info(id).get.spec
+    if spec.title == fillSurveySpec(path).title and path in spec.exclusive: result.add id
 
 proc sessionAt(st: AppState; path: string): SessionId =
   let want = absolutePath(path)
@@ -446,9 +452,15 @@ proc main*() =
       d.exec "INSERT INTO preplot_receiver(line,point) VALUES(-1,1)"
       d.exec "INSERT INTO preplot_source(line,point) VALUES(-2,1)"
     doAssert again.jobs.hold(db)
-    again.submitSurveyFill()
+    let preplot = new SurveyPreplot
+    preplot.supplied = {ppReceiver, ppSource}
+    preplot.stations[ppReceiver] = @[PreplotStation(line: 1001, point: 101)]
+    preplot.stations[ppSource] = @[PreplotStation(line: 2001, point: 101)]
+    again.submitSurveyFill(preplot = preplot)
     doAssert again.storeQueued(db), "the survey fill was not queued before Clear survey"
+    let pendingFill = again.queuedFills(db)[0]
     again.apply Command(kind: ckClearSurvey)
+    doAssert again.jobs.info(pendingFill).get.state == jsCancelled
     discard again.jobs.release(db)
     doAssert again.settle(not again.surveyInEffect and again.jobs.active.len == 0),
       "Clear survey did not finish"
