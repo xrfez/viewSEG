@@ -14,8 +14,12 @@
 ## conflict was not noted. Before the P1 table read the raw angular fields,
 ## its grads row showed 15.075 and 51.075 decimal degrees. Appending the
 ## formatted table with two sequence adds allocated over 4,096 new strings.
+## Without either P1 angular fallback check, incomplete grads fields became
+## written coordinates. With the summary fallback forced, a written station
+## name disappeared. Without the consumed-table check, another copy's empty
+## table was taken again.
 
-import std/[math, options, streams, strutils]
+import std/[importutils, math, options, streams, strutils]
 import parseSEG
 import parseSEG/common/diagnostics
 import ../src/viewSEG/core/[coords, coordreport, join, surveycrs, surveyunit]
@@ -115,6 +119,46 @@ proc p1FlaggedAngles() =
     var words: seq[string] = @[]
     words.moveFlaggedStationWords(r)
     doAssert words.join("\n").endsWith(row), $words
+
+proc p1IncompleteFlaggedAngles() =
+  for fieldStart in [26, 35]:
+    var station = p1Record("L1", "1", 15.075, 51.075, NaN, NaN)
+    station.angleUnit = auGrads
+    station.raw = station.encodeP1
+    # Keep the parsed coordinates, with one unusable field on the card.
+    station.raw[fieldStart] = '?'
+    var f = p1Of(station)
+    var p = newPlacing(FilePlace(source: src("EPSG:4267"), target: tgt("EPSG:26914"),
+      latLon: true, name: "angles.p1"))
+    p.place(f)
+    var r = p.finish()
+    r.buildFlaggedStationTable("angles.p1")
+    var words: seq[string] = @[]
+    words.moveFlaggedStationWords(r)
+    let row = "L1/1 | ballpark | " & $station.longitude & " | " & $station.latitude
+    doAssert words.len == 3 and words[^1] == row,
+      "Incomplete P1 angular fields should use the parsed coordinates: " & $words
+
+proc flagSummary() =
+  let r = CoordReport(points: 2, failed: 2, failedStations: @["line/point", "/"],
+    failedInput: @[FlaggedInput(), FlaggedInput(label: "2050/2")])
+  let summary = mapImportFlagWords(r, "points.s")
+  doAssert "stations line/point, 2050/2." in summary,
+    "Short summary chose the wrong station labels: " & summary
+
+proc consumedFlaggedTable() =
+  privateAccess(CoordReport)
+  var r = CoordReport(ballparkStations: @["2050/1"],
+    ballparkInput: @[FlaggedInput(x: 16.75, y: 56.75)])
+  r.buildFlaggedStationTable("points.s")
+  var other = r
+  let shared = other.flaggedStationTable
+  var words: seq[string] = @[]
+  words.moveFlaggedStationWords(r)
+  doAssert words.len == 3 and shared[].len == 0
+  words.moveFlaggedStationWords(other)
+  doAssert words.len == 3 and other.flaggedStationTable == shared,
+    "Consuming an already empty shared table changed its report"
 
 when defined(nimAllocStats):
   proc allocs(): int =
@@ -346,6 +390,9 @@ proc main*() =
   onWorker(chunks)
   onWorker(latLonP1)
   onWorker(p1FlaggedAngles)
+  onWorker(p1IncompleteFlaggedAngles)
+  flagSummary()
+  consumedFlaggedTable()
   when defined(nimAllocStats): appendFlaggedRows()
   onWorker(gridP1)
   onWorker(noOps)
