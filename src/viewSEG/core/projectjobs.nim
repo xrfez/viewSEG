@@ -884,6 +884,10 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy
                 "the survey again")
             paths.add found.path
           else: paths.add jf.path
+        for path in paths:
+          if path.isInside(copies):
+            for c in existing:
+              if dir.partOf(c.copy) == path: taken.add c.copy.extractFilename
         if resume.len == 0: # the identities the document keeps, until the copy is whole
           var identities = ProjectNews(dir: dir, kind: pnImporting)
           for i, jf in files:
