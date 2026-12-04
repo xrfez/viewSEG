@@ -42,6 +42,7 @@
 ## Starting the S copy before the pending R copy finished displaced the R copy.
 ## Keeping the generated O after replacing X blocked regeneration.
 ## Keeping omitted copies only for single-kind imports lost R on an S+X import.
+## Treating a source CSV as a whole-survey import deleted the accepted R copy.
 ## Taking stale restore messages after Clear put an R layer back on the map.
 ## Closing before applying the copy's result forgot an accepted R copy.
 ## With a relation-file import writing the project's stations, `other_stations`
@@ -508,6 +509,8 @@ proc main*() =
     doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
     doAssert cell(db, "SELECT count(*) FROM job_receiver") == 0,
       "header-only receiver CSV left old receiver rows"
+    doAssert st.project.doc.survey.countIt(it.kind == jkCsv and it.role == crReceivers) == 1,
+      "Replacing a receiver CSV kept the superseded copy"
     st.flushFiles()
     discard st.shutdown()
     block:
@@ -841,6 +844,16 @@ proc main*() =
     doAssert fileExists(copy) and readFile(copy) == before, "S+X removed the accepted R copy"
     doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_receiver WHERE elevation=-10") == 96,
       "S+X rewrote the accepted R rows"
+    doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_source") == 6
+    let sources = root / "additional-sources.csv"
+    writeFile(sources, "line,point\n2001,101\n")
+    st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles:
+      sps(Land & ".s") & @[JoinFile(kind: jkCsv, role: crSources, path: sources)])
+    doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
+    doAssert fileExists(copy) and readFile(copy) == before,
+      "S and a source CSV removed the project's R copy"
+    doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_receiver WHERE elevation=-10") == 96,
+      "S and a source CSV rewrote the accepted R rows"
     doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_source") == 6
     st.flushFiles()
     discard st.shutdown()

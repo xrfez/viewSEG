@@ -79,7 +79,7 @@ A header-only R or S file clears its planned positions. SEG P1 leaves the planne
 A header-only receiver CSV clears the receiver results.
 Replacing O records sets the template source count to zero for any receiver they omit.
 A new survey without O records clears the old template source counts.
-SPS imports keep the copies of any kinds they omit. Importing, updating, clearing or
+SPS and CSV imports keep copies of omitted SPS kinds and CSV roles. Importing, updating, clearing or
 opening a survey file takes one operation at a time. Close project, quitting and switching
 projects wait for the operation to finish. Clear survey empties the receiver results and
 preplot tables and keeps the shot-log rows.
