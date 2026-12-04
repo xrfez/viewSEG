@@ -34,6 +34,7 @@
 ## the last project, mixed project/data paths losing the project, and an explicit missing
 ## default leaving startup without a project.
 ## With no folder write check, a writable old lock let startup open the unwritable project.
+## When a failed document stat counted as absent, startup opened the saved project instead.
 ## With no fatal handling after both projects failed, startup drew frames and returned 0.
 ## When automatic listings opened projects, startup switched away from the chosen project.
 ##
@@ -322,6 +323,30 @@ proc main*() =
       doAssert opened.record and target in opened.refusal and
         "project folder cannot be written" in opened.refusal, $opened
       doAssert not fileExists(target / OwnerName)
+
+    block inaccessibleProjectDocument:
+      let target = tmp / "Inaccessible project"
+      let last = tmp / "Saved project"
+      for folder in [target, last]:
+        createDir(folder)
+        writeFile(documentOf(folder), projectDocument(ProjectDoc(name: folder.extractFilename)))
+      install()
+      fault(documentOf(canonical(target)), fkFail, {foStat})
+      defer:
+        setFsHook(nil)
+        setIoHook(nil)
+      for dropped in [false, true]:
+        let config = tmp / (if dropped: "unreadable-drop" else: "unreadable-argument")
+        createDir(config)
+        writeFile(config / SettingsFileName,
+          settingsDocument(Settings(reopenProject: true, lastProject: last)))
+        if dropped: pushStartDrop([target])
+        let paths = if dropped: @[record] else: @[target, record]
+        let opened = observedStart(config, parseCommandLine(paths), expectFile = true)
+        doAssert opened.code == 0 and opened.project == canonical(config / DefaultProjectName),
+          $opened
+        doAssert opened.record and "project.nif cannot be read" in opened.refusal and
+          target in opened.refusal, $opened
 
     block chooseStartProject:
       let target = tmp / "Requested project"

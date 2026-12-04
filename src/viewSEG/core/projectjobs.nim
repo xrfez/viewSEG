@@ -29,6 +29,8 @@
 ## What they find is posted as `mkProject` (`ProjectNews`).
 
 import std/[locks, math, monotimes, options, os, strutils, sysrand, times]
+when not defined(windows):
+  from std/posix import ENOENT, ENOTDIR
 from numbertext import toFloatGuarded
 from command import coAgent, coWindow
 import parseSEG
@@ -589,19 +591,34 @@ proc folderWriteProblem(dir: string): string =
   except IOError, OSError:
     result = getCurrentExceptionMsg().splitLines()[0]
 
+proc projectDocumentExists(path: string): bool =
+  ## A missing document is distinct from a document that cannot be inspected.
+  try:
+    let info = fs.getFileInfo(path)
+    result = info.kind in {pcFile, pcLinkToFile} and not info.isSpecial
+  except OSError as e:
+    when defined(windows):
+      let missing = e.errorCode in [2'i32, 3] # ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND
+    else:
+      let missing = e.errorCode in [ENOENT, ENOTDIR]
+    if not missing:
+      raise newException(IOError, ProjectFileName & " cannot be read (" & e.msg.splitLines()[0] & ")")
+
 proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
     np: NewProject): ProjectNews =
   result = ProjectNews(dir: dir, kind: pnOpened, created: make)
   {.cast(gcsafe).}:
     try:
-      if orMake and not make: result.created = not fs.fileExists(documentOf(dir))
+      let doc = documentOf(dir)
+      if not make:
+        let exists = projectDocumentExists(doc)
+        result.created = orMake and not exists
+        if not exists and not result.created:
+          raise newException(IOError, "there is no " & ProjectFileName & " in " & dir)
       ctx.setPhase(if result.created: "making the project" else: "reading the project")
       if result.created:
         result.doc = makeProject(dir, np)
       else:
-        let doc = documentOf(dir)
-        if not fs.fileExists(doc):
-          raise newException(IOError, "there is no " & ProjectFileName & " in " & dir)
         var text = ""
         let why = readDocument(doc, text)
         if why.len > 0: raise newException(IOError, ProjectFileName & " cannot be read (" &
@@ -663,6 +680,14 @@ proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
     discard ctx.progress(1, 1)
     to.post(ctx.id, news)
 
+proc isStartupProject(path, dir, defaultDir: string): bool =
+  if dir != path or dir == defaultDir: return true
+  if fs.dirExists(dir):
+    try:
+      result = projectDocumentExists(documentOf(dir)) or fs.fileExists(dir / LockName)
+    except IOError:
+      result = true # Opening the project reports the document error.
+
 proc startProjectWork*(request: StartRequest; paths: seq[string]; gap: ProjectGap;
     np: NewProject; keepRefusal: string; to: Poster): JobWork =
   ## Classifies startup paths and opens the chosen project on the same job.
@@ -671,9 +696,7 @@ proc startProjectWork*(request: StartRequest; paths: seq[string]; gap: ProjectGa
     var classified: seq[StartPath] = @[]
     for path in paths:
       let dir = projectDirOf(path)
-      let project = if dir != path or dir == request.defaultProject or
-          (fs.dirExists(dir) and (fs.fileExists(documentOf(dir)) or
-          fs.fileExists(dir / LockName))): dir else: ""
+      let project = if isStartupProject(path, dir, request.defaultProject): dir else: ""
       classified.add StartPath(path: path, project: project)
     var choice = chooseStartProject(request, classified)
     let asked = choice.dir
