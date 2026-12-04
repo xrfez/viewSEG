@@ -7,8 +7,9 @@
 ## 500 through its popover (a value past the limit is refused in the core's words). With a
 ## project open, "In the project (every file)" marks the position there too; "In this file"
 ## unticked then writes an explicit "no" for the file. Undo takes the marks back one by one.
-## A new project does not take over the marks made with no project: the file shows no mark
-## and the plot is not correlated until the position is marked again with the project open.
+## A new project does not take over the marks made in the default project: the file, closed
+## by the change and shown again, shows no mark and the plot is not correlated until the
+## position is marked again with the new project open.
 ## The new project has its own empty reference archive, so the sweep is stored and chosen
 ## there before that second pass.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves auxmenu-open.png and auxmenu-correlated.png there.
@@ -19,7 +20,7 @@
 ## mark, the file kept 0. With the test expecting the no-project mark to survive a new
 ## project, "timed out in stage 13" (the mark is rightly gone, by the project's own records).
 ## With the plot left correlated after a new project dropped the mark, "the plot is still
-## correlated after the new project: (true, false, true, 2)".
+## correlated after the new project: (true, false, true, 2)" (when the file stayed open).
 ##
 ## Needs a display: run under the tester, which gives each file its own.
 
@@ -191,8 +192,8 @@ proc main*() =
         if wait == 1:
           f.apply Command(kind: ckNewProject, projectPath: fx.dir / "job",
             dataFolders: @[folder])
-        if f.core.inProject and not f.core.project.readOnly: (stage, wait, since) = (18, 0,
-            getMonoTime())
+        if f.core.project.dir == fx.dir / "job" and not f.core.project.readOnly:
+          (stage, wait, since) = (18, 0, getMonoTime())
         elif wait > 600: failed = "the project did not open"
       of 12:
         if f.has("plot.menu.aux "):
@@ -227,12 +228,17 @@ proc main*() =
       of 17:
         if f.entry.has: failed = "undo did not take the first mark back: " & $f.entry
         else: f.stop()
-      of 18: # the file shows what the project holds for it: no mark, not correlated
+      of 18: # the change closed the file (D368); shown again, it shows what the project holds
+        # for it: no mark, not correlated
+        if wait == 1: f.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
         var derived = false
         for s in f.core.sessions:
           if s.derived: derived = true
-        if f.entry.has: failed = "the new project carried the file's mark: " & $f.entry
-        elif derived or f.core.correlating or f.core.correlateOn:
+        if f.core.sessions.len == 0 or not f.mainPanel.laidOut or
+            f.core.editsChecking(f.core.sessions[0].path):
+          if overdue(wait, 600, since): failed = "the file was not shown again in the project"
+        elif f.entry.has: failed = "the new project carried the file's mark: " & $f.entry
+        elif derived or f.core.correlating: # (the button may stay on: the file is a new one)
           if wait > 300:
             failed = "the plot is still correlated after the new project: " &
               $(derived, f.core.correlating, f.core.correlateOn, f.core.sessions.len)

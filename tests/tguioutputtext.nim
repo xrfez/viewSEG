@@ -1,10 +1,8 @@
-## The Output window's "Text header" row, headless, in the running frontend.
-## With no project the row is dimmed and says a project is needed. With one,
-## "Edit..." opens the template editor; a name, a line and a token inserted
-## from the list give a preview filled in for the shown file; a token that
-## does not exist shows the problem and Save is dim; Save keeps the template
-## in the project and chooses it, and a write then holds that template as the
-## first card of the file written.
+## The Output window's "Text header" row, headless, in the running frontend. In a project made for
+## it, "Edit..." opens the template editor; a name, a line and a token inserted from the list give a
+## preview filled in for the shown file; a token that does not exist shows the problem and Save is
+## dim; Save keeps the template in the project and chooses it, and a write then holds that template
+## as the first card of the file written.
 ##
 ## Seen to fail: with `headerText` left out of the run's options the written file
 ## kept the source's first card ("the first card is ..."). The cursor position of
@@ -80,6 +78,17 @@ proc main*() =
         createDir(shotsDir)
         doAssert f.savePng(shotsDir / name), "cannot save " & name
 
+    # the start's project (the default) is being opened: a project made meanwhile is refused
+    step("the default project is open", proc (f: FrameInfo): bool = true,
+      proc (f: FrameInfo): bool = f.core.inProject)
+    proc makeProject(f: FrameInfo): bool =
+      f.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
+      true
+    proc made(f: FrameInfo): bool =
+      f.core.project.dir == job and f.core.projectOpening.len == 0 and
+        not f.core.project.readOnly
+    step("a project is made", makeProject, made)
+
     proc browse(f: FrameInfo): bool =
       f.apply Command(kind: ckBrowse, paths: @[field], showFirst: true)
       true
@@ -99,20 +108,8 @@ proc main*() =
       opened = true
       true
     proc outputUp(f: FrameInfo): bool =
-      if f.markOf("output.text.edit").size.x == 0: return false
-      doAssert f.markNames("output.text.dim Open or make a writable project").len > 0,
-        "the row is not dimmed with the reason: " & $f.markNames("output.text.dim")
-      true
-    step("Output is open, the text row dimmed", openOutput, outputUp)
-
-    proc makeProject(f: FrameInfo): bool =
-      f.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
-      true
-    proc made(f: FrameInfo): bool =
-      if not (f.core.inProject and f.core.projectOpening.len == 0 and
-          not f.core.project.readOnly): return false
-      f.markNames("output.text.dim").len == 0
-    step("a project is open, the row alive", makeProject, made)
+      f.markOf("output.text.edit").size.x > 0 and f.markNames("output.text.dim").len == 0
+    step("Output is open, the row alive", openOutput, outputUp)
 
     proc rowShot(f: FrameInfo): bool =
       if f.markOf("output.text From the source or library default").size.x == 0:

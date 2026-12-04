@@ -55,10 +55,14 @@ proc main*() =
     proc step(name: string; act: proc (f: FrameInfo): bool; done: proc (f: FrameInfo): bool) =
       steps.add Step(name: name, act: act, done: done)
 
+    # the start's project (the default) is being opened: a project made meanwhile is refused
+    step("the default project is open", proc (f: FrameInfo): bool = true,
+      proc (f: FrameInfo): bool = f.core.inProject)
     proc newProject(f: FrameInfo): bool =
       f.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[fx.dir / "field"])
       true
-    proc projectUp(f: FrameInfo): bool = f.core.inProject and f.core.jobs.active.len == 0
+    proc projectUp(f: FrameInfo): bool =
+      f.core.project.dir == job and f.core.jobs.active.len == 0
     step("a project", newProject, projectUp)
     proc addLog(f: FrameInfo): bool =
       f.apply Command(kind: ckImportShotLog, logPath: logPath, logMap: map, logMapped: true)

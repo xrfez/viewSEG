@@ -1,13 +1,13 @@
 ## The Trace rules window's sort in the running frontend, headless.
 ##
 ## A click on the Applies header reaches the book (Applies upwards), a second click
-## turns it down, and the rows follow. Opening a project does not write a rules
-## sort into the project's layout: the table is put back on its default, and that
-## push is not a click.
+## turns it down, and the rows follow. Opening a project (the file shown again in it)
+## does not write a rules sort into the project's layout: the table is put back on its
+## default, and that push is not a click.
 ##
-## Taking every rule away (the table is not begun) with ImGui's memory-compact timer
-## at 0, then making rules again, does not write a sort: book none stays none and
-## `layout.nif` gains no rules order; a kept Applies sort stays Applies. A header click
+## Taking every rule away (the table is not begun) with ImGui's memory-compact timer at 0, then
+## making rules again, does not write a sort: book none stays none and the layout (the default
+## project's `layout.nif`) gains no rules order; a kept Applies sort stays Applies. A header click
 ## after that compaction is still posted.
 ##
 ## Seen to fail: with the press never posted, "a header click did not reach the book:
@@ -19,10 +19,15 @@
 import std/[math, monotimes, options, os, strutils]
 import imguin/cimgui
 import parseSEG
-import viewSEG/core/[geometry, layouts, project, state, tracerules]
+import viewSEG/core/[geometry, project, state, tracerules]
+import viewSEG/core/app/defaultproject
 import viewSEG/ui/imgui/app
 import viewSEG/view/[ruleslist, theme]
 import utils/[fixtures, waiting]
+
+proc layoutIn(config: string): string =
+  ## The window layout of a run whose settings folder is `config`: its default project's.
+  config / DefaultProjectName / ProjectLayoutName
 
 const Land = currentSourcePath.parentDir.parentDir / "samples" / "land" / "shots.sgy"
 
@@ -66,6 +71,9 @@ proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): boo
   Step(name: name, act: act, done: done)
 
 proc noop(f: FrameInfo) = discard
+
+proc showLand(f: FrameInfo) =
+  f.apply Command(kind: ckShowFile, panel: MainPanel, path: Land)
 
 proc clickHeader(f: FrameInfo; mark: string) =
   ## A press and release on `mark` over frames 1 to 5 of the step.
@@ -154,7 +162,7 @@ proc main*() =
         f.flush()
         true)])
       doAssert failed.len == 0, failed
-      let text = squeezed(readFile(fx.dir / "click" / "config" / LayoutFileName))
+      let text = squeezed(readFile(layoutIn(fx.dir / "click" / "config")))
       doAssert "(rules(orderappliesdown))" in text, text
       echo "tguirulessort: a click reaches the book"
 
@@ -178,7 +186,10 @@ proc main*() =
         true),
         step("a project opens", newProject,
           proc (f: FrameInfo): bool =
-        f.core.inProject and f.core.projectOpening.len == 0),
+        f.core.project.dir == job and f.core.projectOpening.len == 0),
+        # the change closed the file (D368): shown again in the project
+        step("the file is shown in the project", showLand, proc (f: FrameInfo): bool =
+        f.core.sessions.len > 0 and f.core.panels[f.core.findPanel(MainPanel)].laidOut),
         step("the project's rules are made", makeTwo,
           proc (f: FrameInfo): bool = f.core.traceRules.len == 2),
         step("the table has drawn with the project's book", noop,
@@ -219,7 +230,7 @@ proc main*() =
       steps.add compacted("none", proc (f: FrameInfo) =
         doAssert f.core.windows.rules.order.isNone, "book none became " & $f.order.column
         f.flush()
-        let path = fx.dir / "compact" / "config" / LayoutFileName
+        let path = layoutIn(fx.dir / "compact" / "config")
         noneLayout = if fileExists(path): squeezed(readFile(path)) else: "")
       steps.add step("a click on Applies after the compaction", noop,
         proc (f: FrameInfo): bool =
