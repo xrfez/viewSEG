@@ -9116,7 +9116,7 @@ proc selectUnmatched(state: var AppState; cmd: Command) =
 # arrangement. Its jobs are `core/projectjobs`.
 
 proc startListing(state: var AppState; paths: seq[string]; title, folder: string;
-    by: CommandOrigin)
+    by: CommandOrigin; projectDrop = false)
 
 proc keepSurvey(state: var AppState; files: seq[JoinFile]; resume: seq[ImportFile] = @[];
   before: seq[SurveyCopy] = @[])
@@ -10057,8 +10057,7 @@ proc openProject(state: var AppState; dir: string; by: CommandOrigin; make = fal
   if not make and p.dir == dir:
     state.log.add(sevInfo, "project", "The project " & p.doc.name & " is open already.")
     return
-  # a browse or show of a project folder reaches here after the door admitted the
-  # listing. Opening the project is a keep: below keep, no job, so no lock file.
+  # Opening a project is a keep: below keep, no job, so no lock file.
   if not make and by != coWindow and state.agentLevel < alKeep:
     let reason = needsKeepWords(state.agentLevel)
     if not state.inProject and state.projectGap.dir.len > 0:
@@ -13477,7 +13476,7 @@ func includesSubfolders*(state: AppState): bool =
   else: state.settings.files.subfolders
 
 proc startListing(state: var AppState; paths: seq[string]; title, folder: string;
-    by: CommandOrigin) =
+    by: CommandOrigin; projectDrop: bool) =
   ## Lists the files `paths` (canonical) name in the file list, in place of
   ## what it listed, as `by` asked: a scan on the background lane
   ## (`scanWork`). The file chosen stays chosen.
@@ -13499,7 +13498,7 @@ proc startListing(state: var AppState; paths: seq[string]; title, folder: string
     recursive: recursive, chosen: state.files.chosen, revision: state.files.revision + 1)
   state.files.job = state.jobs.submit(JobSpec(title: "List the files in " &
     (if folder.len > 0: folder.extractFilename else: title), lane: jlBackground),
-    scanWork(gen, paths, state.inbox.poster, recursive))
+    scanWork(gen, paths, state.inbox.poster, recursive, projectDrop))
 
 proc openPair(state: var AppState; cmd: Command) =
   ## `ckOpenPair`: shows the other file of a signature file's sweep in the panel, in place of
@@ -13606,10 +13605,10 @@ proc takeListed(state: var AppState; m: sink Msg) =
   ## file named) when asked to.
   if m.listGen != state.files.gen: return # a listing replaced since
   template f: untyped = state.files
-  if m.listProject.len > 0: # a project's folder, named as a folder: the project opens
+  if m.droppedProject.len > 0:
     f.scanning = false
     inc f.revision
-    state.openProject(m.listProject, state.listedBy)
+    state.openProject(m.droppedProject, state.listedBy)
     return
   if m.listFolder.len > 0:
     f.folder = m.listFolder
@@ -16397,7 +16396,7 @@ proc applyCmdBrowse(state: var AppState; cmd: Command) =
     # A copy: as an argument beside `paths`, `paths[0]` would be moved.
     let title = if paths.len == 1: paths[0] else: $paths.len & " chosen files"
     state.loadNamed = paths # the survey files among them are loaded once listed
-    state.startListing(paths, title, "", cmd.origin)
+    state.startListing(paths, title, "", cmd.origin, cmd.projectDrop)
     state.quietScan = if cmd.quiet: state.files.job else: NoJob
     state.showFound = if cmd.showFirst: MainPanel else: NoPanel
 

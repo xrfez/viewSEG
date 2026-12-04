@@ -1468,9 +1468,10 @@ proc drawSaveLayout(ui: var Ui) =
 proc drop(paths: var seq[string]; core: var AppState) =
   ## Opens what was dropped on the window: one file is shown with its folder
   ## listed; a folder, or several files, are listed and the first seismic
-  ## file is shown; survey files dropped are loaded into the survey.
+  ## file is shown; survey files dropped are loaded into the survey. A single
+  ## dropped project opens as a project.
   if paths.len > 0:
-    core.apply Command(kind: ckBrowse, paths: paths, showFirst: true)
+    core.apply Command(kind: ckBrowse, paths: paths, showFirst: true, projectDrop: true)
     paths.setLen 0
 
 proc dropOnMap(ui: var Ui) =

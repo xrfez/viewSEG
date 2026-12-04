@@ -17,9 +17,8 @@
 ##   new source; an original gone is no problem: the copy stands for it;
 ## - Close project: the user's presets and filters are back, and what is
 ##   remembered without a project is the program's own again;
-## - a folder that holds a project.nif, listed as a folder (the Files
-##   window, a drop, the command line), opens the project; a data folder
-##   never does;
+## - Files can list a project folder without opening it. An explicit project
+##   open then opens that project;
 ## - two projects made by New project carry two different ids, each 32
 ##   lower-case hexadecimal digits, and project.nif reads back with it.
 ##
@@ -217,7 +216,12 @@ proc main*() =
     block listedAsFolder:
       var st = start(config)
       st.apply Command(kind: ckBrowse, paths: @[job])
-      doAssert st.settle(st.inProject), "the project's folder listed did not open the project"
+      doAssert st.settle(not st.fileList.scanning)
+      doAssert not st.inProject and st.projectOpening.len == 0,
+        "listing a project folder opened the project"
+      doAssert st.fileList.folder == canonical(job), "the project folder was not listed"
+      st.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert st.settle(st.inProject), "the explicit open did not open the project"
       st.shutdown()
       var data = start(config)
       data.apply Command(kind: ckBrowse, paths: @[field])

@@ -61,12 +61,11 @@ Land 2026/                  the project folder: this is what is opened
   records.vsdb              a copy of the records database, written only by Project > Database > Backup
 ```
 
-- **A folder that holds a `project.nif` is a project**, wherever a folder is named to
-  the program: Project > Open project..., Project > Recent projects, the command line
-  (`viewSEG <project folder>` or `viewSEG <project folder>/project.nif`, which open the
-  named project directly, as does `--project=<folder>`), a drop on the window, a folder
-  listed in Files. Such a folder is opened as the project, never listed; any other folder is
-  a data folder, whatever it holds. (Double-clicking a project in the
+- **A folder that holds a `project.nif` is a project.** Open it with Project > Open project...,
+  Project > Recent projects, the command line (`viewSEG <project folder>`,
+  `viewSEG <project folder>/project.nif`, or `--project=<folder>`), or a drop on the window.
+  Files lists the contents of project folders too, including folders listed at startup or
+  chosen from Recent folders. (Double-clicking a project in the
   desktop's file manager needs a file association, which needs an extension of its own,
   such as `.viewseg`, and there is none.)
 - **`project.nif`** says what the project is: its name, its data folders, its survey files

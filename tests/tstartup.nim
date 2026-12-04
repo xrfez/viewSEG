@@ -35,6 +35,7 @@
 ## default leaving startup without a project.
 ## With no folder write check, a writable old lock let startup open the unwritable project.
 ## With no fatal handling after both projects failed, startup drew frames and returned 0.
+## When automatic listings opened projects, startup switched away from the chosen project.
 ##
 ## The new copy of a project change that cannot be started is said in the message box (the
 ## hook stands in for it), on stderr and in the session log, with the program and the
@@ -355,6 +356,42 @@ proc main*() =
             (want.len > 0 and dirExists(config / DefaultProjectName)):
           errors.add name & ": " & $opened
       doAssert errors.len == 0, errors.join("\n")
+
+    block startupListingsKeepTheProject:
+      let data = tmp / "Data that also holds a project"
+      let target = tmp / "Project with a data folder"
+      createDir(data)
+      createDir(target)
+      writeFile(documentOf(data), projectDocument(ProjectDoc(name: "Other project")))
+      writeFile(documentOf(target), projectDocument(ProjectDoc(name: "Requested project",
+        data: @[ProjectPath(absolute: data)])))
+      let shot = data / record.extractFilename
+      copyFile(record, shot)
+      for asked in [true, false]:
+        let explicit = asked
+        let config = tmp / (if explicit: "listed-data" else: "listed-recent")
+        createDir(config)
+        writeFile(config / SettingsFileName, settingsDocument(Settings(recentFolders: @[data])))
+        let expected = canonical(if explicit: target else: config / DefaultProjectName)
+        let deadline = getMonoTime() + initDuration(seconds = 10)
+        var listed = false
+        var dropped = false
+        var opened = ""
+        proc look(f: FrameInfo) =
+          opened = f.core.project.dir
+          if opened == expected and f.core.fileList.folder == canonical(data) and
+              not f.core.fileList.scanning and f.core.fileList.entries.len == 1:
+            listed = f.core.fileList.entries[0].path == canonical(shot)
+          if explicit and listed and not dropped:
+            dropped = true
+            f.dropPaths([data])
+          if (opened == canonical(data)) or (listed and not explicit) or getMonoTime() > deadline:
+            f.stop()
+        let code = run(RunOptions(persist: true, configDir: some(config),
+          project: if explicit: some(target) else: none(string), onFrame: look,
+          logDir: some(tmp / "listing-logs"), indexCacheDir: some(tmp / "listing-index")))
+        doAssert code == 0 and listed, "startup switched away from " & expected & " to " & opened
+        doAssert opened == (if explicit: canonical(data) else: expected), opened
 
     block noUsableDefault:
       let asked = tmp / "Missing project"

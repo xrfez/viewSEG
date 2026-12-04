@@ -170,9 +170,7 @@ type
       listDone*: bool ## the scan's last message
       listFolder*: string ## the folder listed, once known; "" for files chosen one by one
       listChosen*: string ## the one file named, when only a file was named; "" otherwise
-      listProject*: string
-        ## the folder named is a project's (it holds a `project.nif`): it is
-        ## opened as one, not listed; "" otherwise
+      droppedProject*: string ## project folder explicitly dropped on the window, or ""
       listLooked*: seq[WatchedFile]
         ## with `listDone`: every file the scan looked at, seismic or not, as it
         ## found it: what the folder's watch starts from

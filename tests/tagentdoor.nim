@@ -3,8 +3,8 @@
 ## At look, change, keep and write: a look is admitted, a change from change up,
 ## a keep from keep up, and a write and a never at none. At keep the saved
 ## project file holds the data folder, the coordinate system and the vibrator
-## profile. Browsing a project folder below keep opens nothing and writes no
-## lock. Clearing a survey the project keeps is a keep: applied from keep up,
+## profile. Browsing a project folder below keep lists it without opening the
+## project or writing a lock. Clearing a survey the project keeps is a keep: applied from keep up,
 ## refused below keep. A reopen that names a demux folder is asked at write
 ## and not done until allowed, and below write the level sentence refuses it.
 ## Deleting a reference with no project is asked the same way, and the archive
@@ -14,9 +14,8 @@
 ##
 ## Seen to fail: with `doorWords` returning "" for a non-write, a subfolders at
 ## look was applied. With clearing a kept survey raised to write, a clear at
-## change said "needs write" instead of "needs keep". With `openProject`
-## submitting the job for an agent below
-## keep, the log did not say the open needs keep. With remove, clear, remap,
+## change said "needs write" instead of "needs keep". When the file scan tried to open a
+## project, a browse below keep was refused instead of listing its files. With remove, clear, remap,
 ## cell edit, undo and redo of a shot log classed write and named in `FileRefusal`,
 ## each was refused at keep and at write and the stored copy stayed as it was.
 ## At change and look each is refused with the level sentence. An import of a
@@ -135,9 +134,11 @@ proc main*() =
       st.agentLevel = alChange
       st.admitted(fe, %*{"kind": "browse", "paths": [job]})
       doAssert st.settle(not st.fileList.scanning), "the listing did not end"
+      doAssert st.fileList.folder == job, "a browse below keep did not list the project folder"
       doAssert not st.inProject, "a browse below keep opened the project"
       doAssert not fileExists(lock), "a browse below keep created a lock"
-      doAssert st.said("needs keep"), "the open was not refused"
+      doAssert not st.said("needs keep"), "the listing asked to open a project"
+      st.refused(fe, %*{"kind": "open project", "projectPath": job}, ["needs keep"])
       st.shutdown()
 
   block clearSurveyIsAWrite:
