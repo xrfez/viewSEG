@@ -19,10 +19,11 @@ func reason(message: string): string =
 
 proc countGridFiles*(dir: string): GridFileCount {.raises: [].} =
   ## Counts grid files directly in `dir`. A folder missing at the initial check
-  ## has zero files. A listing failure returns its reason and discards any count.
+  ## has zero files. Other metadata errors and listing failures return their
+  ## reason and discard any count.
   if dir.len == 0: return
   try:
-    if fs.getFileInfo(dir).kind != pcDir:
+    if not fs.isDirectory(dir):
       return GridFileCount(problem: "Expected a folder at this path.")
   except OSError as e:
     when defined(windows):

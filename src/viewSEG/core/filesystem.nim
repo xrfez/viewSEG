@@ -52,7 +52,9 @@
 ## from the program's folder and the configuration folder.
 
 import std/[atomics, monotimes, os, strutils, times]
-when not defined(windows):
+when defined(windows):
+  from std/winlean import nil
+else:
   from std/posix import nil
 
 export FileInfo, PathComponent, FileMode, MonoTime
@@ -167,6 +169,23 @@ proc getFileInfo*(_: FileSystem; path: string; followSymlink = true): FileInfo {
   enter(foStat, path)
   os.getFileInfo(path, followSymlink)
 
+proc isDirectory*(_: FileSystem; path: string): bool {.raises: [OSError].} =
+  ## Checks whether `path` leads to a directory. Raises `OSError` if metadata cannot be read.
+  when defined(windows):
+    enter(foStat, path)
+    let handle = winlean.createFileW(newWideCString(path), 0'i32,
+      winlean.FILE_SHARE_DELETE or winlean.FILE_SHARE_READ or winlean.FILE_SHARE_WRITE,
+      nil, winlean.OPEN_EXISTING, winlean.FILE_FLAG_BACKUP_SEMANTICS, 0)
+    if handle == winlean.INVALID_HANDLE_VALUE: raiseOSError(osLastError(), path)
+    defer: discard winlean.closeHandle(handle)
+    var info: winlean.BY_HANDLE_FILE_INFORMATION
+    if winlean.getFileInformationByHandle(handle, addr info) == 0:
+      raiseOSError(osLastError(), path)
+    const kindMask = winlean.FILE_ATTRIBUTE_DIRECTORY or winlean.FILE_ATTRIBUTE_REPARSE_POINT
+    result = (info.dwFileAttributes and kindMask) == winlean.FILE_ATTRIBUTE_DIRECTORY
+  else:
+    result = fs.getFileInfo(path).kind == pcDir
+
 proc fileExists*(_: FileSystem; path: string): bool {.raises: [].} =
   ## `os.fileExists`: false also when the drive does not answer.
   try:
@@ -219,8 +238,6 @@ proc getLastModificationTime*(_: FileSystem; path: string): Time {.raises: [OSEr
   os.getLastModificationTime(path)
 
 when defined(windows):
-  from std/winlean import nil
-
   proc finalPathNameByHandle(h: winlean.Handle; buf: WideCString; size: int32;
     flags: int32): int32 {.importc: "GetFinalPathNameByHandleW", dynlib: "kernel32", stdcall.}
 
