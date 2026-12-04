@@ -262,7 +262,8 @@ so the wait the user notices is never behind a long job.
   running, done, failed, cancelled), progress (done of total, a phase label), and the
   files it reads or needs to itself. Queued jobs can be reordered, removed or cancelled;
   a running job can be asked to stop; finished jobs stay listed up to a history limit. A
-  job submitted with `cancellable = false` (closing a file) can only be reordered until
+  removed job returns the state it had under the queue lock. A job submitted with
+  `cancellable = false` (closing a file) can only be reordered until
   it has run; `stop` still cancels it.
 - **Files.** A job does not start while a running job, or a job queued ahead of it in its
   lane, uses one of its files in a conflicting way: reading is shared, exclusive use is

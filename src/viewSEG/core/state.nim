@@ -16413,23 +16413,26 @@ proc applyCmdShowFile(state: var AppState; cmd: Command) =
       state.startListing(@[folder], folder, folder, cmd.origin)
 
 proc applyCmdRemoveJob(state: var AppState; cmd: Command) =
-  let job = state.jobs.info(cmd.job)
-  if job.isNone: state.ignore(cmd, $cmd.job & " is not listed")
-  elif state.jobs.remove(cmd.job, reportCancellation = cmd.job == state.joining.job):
+  let removed = state.jobs.remove(cmd.job, reportCancellation = cmd.job == state.joining.job)
+  if removed.isSome:
+    let job = removed.get
     # A queued job never runs now, so it never finishes either: an open
     # left waiting would refuse every later open of its file.
-    if job.get.state == jsQueued:
-      if cmd.job == state.project.job: discard state.endProjectWork(job.get)
+    if job.state == jsQueued:
+      if cmd.job == state.project.job: discard state.endProjectWork(job)
       state.underlayJobEnded(cmd.job)
       state.loading.keepItIf(it.job != cmd.job)
       for i, p in state.opening:
         if p.job == cmd.job:
           state.endOpening(i, jsCancelled)
           break
-  elif job.get.state in {jsQueued, jsRunning} and
-      (job.get.spec.ordered or not job.get.spec.cancellable):
-    state.ignore(cmd, "\"" & job.get.spec.title & "\" cannot be removed before it has run")
-  else: state.ignore(cmd, $cmd.job & " is running; cancel it first")
+  else:
+    let job = state.jobs.info(cmd.job)
+    if job.isNone: state.ignore(cmd, $cmd.job & " is not listed")
+    elif job.get.state in {jsQueued, jsRunning} and
+        (job.get.spec.ordered or not job.get.spec.cancellable):
+      state.ignore(cmd, "\"" & job.get.spec.title & "\" cannot be removed before it has run")
+    else: state.ignore(cmd, $cmd.job & " is running; cancel it first")
 
 proc applyCmdFilter(state: var AppState; cmd: Command) =
   let k = state.findPanel(cmd.panel)

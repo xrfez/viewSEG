@@ -552,20 +552,20 @@ proc reorder*(jobs: Jobs; id: JobId; position: int): bool =
     broadcast(q.changed)
     result = true
 
-proc remove*(jobs: Jobs; id: JobId; reportCancellation = false): bool =
-  ## Takes a queued or finished job off the list; a queued one never runs.
+proc remove*(jobs: Jobs; id: JobId; reportCancellation = false): Option[JobInfo] =
+  ## Takes a queued or finished job off the list and returns its removed state.
   ## With `reportCancellation`, a removed queued job is reported as cancelled by
   ## `takeFinished` so its caller can finish the operation waiting for it.
-  ## False when `id` is running (cancel it first), queued but not
-  ## `cancellable` or ordered, or unknown.
+  ## None for an unknown or running job, or a queued job that is ordered or
+  ## cannot be cancelled.
   let q = jobs.obj
   var doomed: JobWork
   withLock q.lock:
     let i = q.find(id)
-    if i < 0 or q.recs[i].info.state == jsRunning: return false
+    if i < 0 or q.recs[i].info.state == jsRunning: return
     if q.recs[i].info.state == jsQueued:
       let spec = q.recs[i].info.spec
-      if spec.ordered or not spec.cancellable: return false
+      if spec.ordered or not spec.cancellable: return
       q.unqueue(i)
       doomed = move q.recs[i].work
       if reportCancellation:
@@ -574,9 +574,9 @@ proc remove*(jobs: Jobs; id: JobId; reportCancellation = false): bool =
         ended.finishedAt = getMonoTime()
         q.finished.add move ended
       broadcast(q.changed)
+    result = some(q.recs[i].info)
     q.recs.delete(i)
     inc q.revision
-    result = true
 
 proc askStop*(jobs: Jobs) =
   ## Cancels every queued job and asks the running ones to stop, without

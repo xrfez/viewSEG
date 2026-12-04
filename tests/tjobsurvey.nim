@@ -596,7 +596,7 @@ proc main*() =
       st.apply Command(kind: ckCancelJob, job: reader)
       doAssert not st.jobs.info(reader).get.cancelRequested, "Jobs cancelled one survey reader"
       doAssert not st.jobs.reorder(waiting, 0), "Jobs moved one survey reader"
-      doAssert not st.jobs.remove(waiting), "Jobs removed one survey reader"
+      doAssert st.jobs.remove(waiting).isNone, "Jobs removed one survey reader"
       st.apply Command(kind: ckClearSurvey)
       doAssert st.said(Busy), "Clear was accepted during an import"
       doAssert not st.jobs.info(reader).get.cancelRequested, "Clear stopped the survey reader"

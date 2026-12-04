@@ -28,6 +28,8 @@
 ## found it "listed as finished twice" (done, after it was said cancelled),
 ## and, its record removed, the runner ended the program ("index -1 not in
 ## 0 .. 1", IndexDefect).
+## With `remove` returning a queued snapshot after the runner finished the job,
+## `orderReorderRemove` found "the removed state was not the finished state".
 ## With `askStop` skipping a job that called `commit`, `askStopAfterCommit`
 ## found that the committed job had not been asked to stop.
 
@@ -100,19 +102,23 @@ proc main*() =
     doAssert jobs.queued(jlInteractive) == @[c, a, b]
     doAssert jobs.reorder(a, 99) # clamped: last
     doAssert jobs.queued(jlInteractive) == @[c, b, a]
-    doAssert jobs.remove(b)
+    doAssert jobs.remove(b).get.state == jsQueued
     doAssert jobs.queued(jlInteractive) == @[c, a]
     doAssert jobs.info(b).isNone
     doAssert jobs.takeFinished().len == 0, "removing an ordinary queued job reported an end"
-    doAssert not jobs.remove(blocker), "a running job was removed"
+    let queuedSnapshot = jobs.info(a).get
+    doAssert queuedSnapshot.state == jsQueued
+    doAssert jobs.remove(blocker).isNone, "a running job was removed"
     doAssert not jobs.reorder(blocker, 0), "a running job was reordered"
     doAssert jobs.queued(jlBackground).len == 0
     gates[1].open()
     doAssert waitUntil(jobs.state(a) == jsDone)
     doAssert ranInOrder() == @[0, 3, 1]
     doAssert ran[2].load == 0, "a removed job ran"
-    doAssert jobs.remove(a) and jobs.info(a).isNone, "a finished job could not be removed"
-    doAssert not jobs.remove(b) and not jobs.cancel(b), "an unknown job was found"
+    doAssert jobs.remove(a).get.state == jsDone and jobs.info(a).isNone and
+      queuedSnapshot.state == jsQueued,
+      "the removed state was not the finished state"
+    doAssert jobs.remove(b).isNone and not jobs.cancel(b), "an unknown job was found"
 
   block cancelQueuedAndRunning:
     reset()
@@ -220,7 +226,7 @@ proc main*() =
       sleep 5 # let the runner look, find nothing to start, and wait
       doAssert jobs.state(a) == jsQueued and jobs.state(b) == jsQueued
       case way
-      of "remove": doAssert jobs.remove(a)
+      of "remove": doAssert jobs.remove(a).isSome
       of "reorder": doAssert jobs.reorder(b, 0)
       else: doAssert jobs.cancel(a)
       doAssert waitUntil(jobs.state(b) == jsDone), way & " left the runner asleep"
@@ -324,7 +330,7 @@ proc main*() =
     barrier.cancellable = false
     let close = jobs.submit(barrier, fake(1, gate = 3))
     doAssert not jobs.cancel(close), "a job that must run was cancelled while queued"
-    doAssert not jobs.remove(close), "a job that must run was removed while queued"
+    doAssert jobs.remove(close).isNone, "a job that must run was removed while queued"
     doAssert jobs.state(close) == jsQueued and not jobs.info(close).get.cancelRequested
     doAssert jobs.reorder(close, 0)
     gates[2].open()
@@ -333,7 +339,7 @@ proc main*() =
     doAssert not jobs.info(close).get.cancelRequested
     gates[3].open()
     doAssert waitUntil(jobs.state(close) == jsDone)
-    doAssert jobs.remove(close), "a finished job could not be removed"
+    doAssert jobs.remove(close).isSome, "a finished job could not be removed"
     gates[2].close()
     let again = jobs.submit(spec("Blocker again"), fake(2, gate = 2))
     doAssert waitUntil(jobs.state(again) == jsRunning)
@@ -423,7 +429,8 @@ proc main*() =
     doAssert waitUntil(jobs.state(gone) == jsRunning)
     doAssert jobs.cancel(gone)
     doAssert jobs.tend(getMonoTime() + CancelGrace + initDuration(seconds = 1))
-    doAssert jobs.remove(gone), "a finished job is taken off the list"
+    doAssert jobs.remove(gone).get.state == jsCancelled,
+      "a cancelled job's state was not returned"
     gates[1].open()
     doAssert waitUntil(ran[1].load == 1 and not jobs.workingOn(gone))
     let last = jobs.submit(spec("Open another file"), fake(3))
