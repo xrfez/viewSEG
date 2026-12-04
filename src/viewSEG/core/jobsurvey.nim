@@ -38,13 +38,14 @@ iterator receiverStations(g, sources: ptr SurveyGeometry;
   if preplot == nil:
     for key in g[].table.receivers.keys:
       yield (key.line, key.point)
-  elif ppReceiver in preplot.supplied:
-    for row in preplot.stations[ppReceiver]:
-      yield (row.line, row.point)
-  elif sources != nil:
-    for rec in sources[].records(rdReceiver):
-      for run in sources[].relationRuns(rec, rdReceiver):
-        yield (run.fixed.line, run.fixed.point)
+  else:
+    if ppReceiver in preplot.supplied or preplot.csvReceivers.len > 0:
+      for row in preplot.stations[ppReceiver]: yield (row.line, row.point)
+      for row in preplot.csvReceivers: yield (row.line, row.point)
+    elif sources != nil:
+      for rec in sources[].records(rdReceiver):
+        for run in sources[].relationRuns(rec, rdReceiver):
+          yield (run.fixed.line, run.fixed.point)
 
 proc receiverRows(g, o: ptr SurveyGeometry; preplot: ptr SurveyPreplot; ctx: JobContext): tuple[
     rows: seq[JobReceiverRow]; stopped: bool] {.gcsafe.} =
@@ -104,6 +105,9 @@ proc noteSurvey(to: Poster; job: JobId; text: string) =
   to.post Msg(job: job, kind: mkLog, entry: LogEntry(time: getTime(),
     severity: sevError, source: "survey", text: text))
 
+func stationPosition(row: PreplotStation): tuple[easting, northing, elevation: Option[float64]] =
+  (row.easting, row.northing, row.elevation)
+
 proc reportConflicts(preplot: SurveyPreplot; to: Poster; ctx: JobContext) =
   for kind in preplot.supplied:
     var first = initTable[(float64, float64), int]()
@@ -111,12 +115,29 @@ proc reportConflicts(preplot: SurveyPreplot; to: Poster; ctx: JobContext) =
     for i, row in preplot.stations[kind]:
       if i mod 256 == 0 and ctx.cancelled: return
       let j = first.mgetOrPut((row.line, row.point), i)
-      if j != i and row != preplot.stations[kind][j]:
+      if j != i:
         let kept = preplot.stations[kind][j]
-        to.post Msg(job: ctx.id, kind: mkLog, entry: LogEntry(time: getTime(),
-          severity: sevWarning, source: "survey", text: file & " station " & $row.line &
-          "/" & $row.point & " has conflicting positions in station rows " & $(j + 1) &
-          " and " & $(i + 1) & ". Kept " & $kept & "; skipped " & $row & "."))
+        if row.stationPosition != kept.stationPosition:
+          let firstRow = if kept.ordinal > 0: kept.ordinal else: j + 1
+          let otherRow = if row.ordinal > 0: row.ordinal else: i + 1
+          to.post Msg(job: ctx.id, kind: mkLog, entry: LogEntry(time: getTime(),
+            severity: sevWarning, source: "survey", text: file & " station " & $row.line &
+            "/" & $row.point & " has conflicting positions in station rows " & $firstRow &
+            " and " & $otherRow & ". Kept " & $kept.stationPosition &
+            "; skipped " & $row.stationPosition & "."))
+
+proc selectStationFiles(preplot: SurveyPreplot; files: seq[int]; ctx: JobContext): SurveyPreplot =
+  ## Copy only the station ranges that belong to retained files, in file order.
+  result.csvReceivers = preplot.csvReceivers
+  for i in files:
+    if ctx.cancelled: return
+    let file = preplot.files[i]
+    for kind in file.supplied:
+      result.supplied.incl kind
+      let first = if i == 0: 0 else: preplot.files[i - 1].ends[kind]
+      let after = file.ends[kind]
+      if first < after:
+        result.stations[kind].add preplot.stations[kind].toOpenArray(first, after - 1)
 
 proc fillSurveySpec*(held: string): JobSpec =
   ## The job that writes the survey in memory into the job tables. It needs
@@ -126,7 +147,8 @@ proc fillSurveySpec*(held: string): JobSpec =
     ordered: true)
 
 proc fillSurveyWork*(access: RecordsAccess; geo, oGeo: ptr SurveyGeometry;
-    keep: bool; to: Poster; preplot: ptr SurveyPreplot = nil): JobWork =
+    keep: bool; to: Poster; preplot: ptr SurveyPreplot = nil;
+    stationFiles = none(seq[int])): JobWork =
   ## Builds the rows from `geo` and asks one `replaceSurvey` of `access.store`.
   ## `oGeo`, when it has O records, is where `template_sources` is counted. With
   ## `keep`, a station that remains keeps a stored count when these rows bring
@@ -134,18 +156,24 @@ proc fillSurveyWork*(access: RecordsAccess; geo, oGeo: ptr SurveyGeometry;
   ## and not asked again. Does not read a file. Either pointer may be nil; `geo`
   ## nil sends nothing. A supplied preplot holds placed station rows in file order.
   ## The caller keeps the geometry and preplot alive until the job ends.
-  ## The first position wins when a station repeats.
+  ## When `stationFiles` gives input file indices in order, only
+  ## those files supply preplot rows. The first retained position wins.
   result = proc (ctx: JobContext) {.gcsafe.} =
     if ctx.cancelled or geo == nil or access.isNone: return
-    let rows = receiverRows(geo, oGeo, preplot, ctx)
+    var selected: SurveyPreplot
+    let data = if preplot != nil and stationFiles.isSome:
+                 selected = selectStationFiles(preplot[], stationFiles.get, ctx)
+                 addr selected
+               else: preplot
+    let rows = receiverRows(geo, oGeo, data, ctx)
     if rows.stopped or ctx.cancelled: return
     let totals = templateOf(geo, ctx)
     if totals.stopped or ctx.cancelled: return
     var stations = none(SurveyPreplot)
-    if preplot != nil:
-      reportConflicts(preplot[], to, ctx)
+    if data != nil:
+      reportConflicts(data[], to, ctx)
       if ctx.cancelled: return
-      stations = some(preplot[])
+      stations = some(data[])
     let answer = access.link.ask(jobRequest(access.store,
       replaceSurveyPayload(rows.rows, totals.totals, totals.hasTemplate, keep, stations)), jobAskMs)
     if ctx.cancelled: return

@@ -90,11 +90,13 @@ Land 2026/                  the project folder: this is what is opened
   (`<config>/records/projects/<id>-<folder hash>/records.vsdb`), created empty if it is
 not there, not in the project folder. This file also holds the job tables. The two preplot tables,
 `preplot_receiver` and `preplot_source`, hold easting, northing and elevation keyed
-by line and point. When the project adopts survey geometry from an import or restore,
-each supplied R or S file replaces its preplot. A supplied station file with no stations
-clears its table. Omitted kinds keep their positions. Survey fills reach the database in the
-order they were queued. If a station repeats, the project
-keeps its first position and reports conflicting positions. A session-only join leaves the project tables as they were.
+by line and point. After an import, a restore, or project creation from the current map,
+each supplied R or S file replaces its preplot. An empty station file clears its table.
+Omitted kinds keep their positions. Survey fills reach the database in the
+order they were queued. The project uses stations from the survey files it keeps.
+If a station repeats, the project keeps its first position and reports the original
+station row numbers of conflicting positions. CSV receiver stations supply receiver
+results. A session-only join leaves the project tables as they were.
 With no seismic file open and project geometry already loaded, a map-only import
 updates the saved copies. The tables follow when the project restores those copies.
 X and O relation geometry stays in memory. Saving a

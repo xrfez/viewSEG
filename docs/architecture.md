@@ -1054,7 +1054,9 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   the log's other columns; `job_receiver`, one row per receiver station).
   The tables `preplot_receiver` and `preplot_source` each hold one placed position
   per line and point. The join and restore workers capture SPS points in file order
-  after placement and before geometry indexing. Each fill replaces the R and S kinds
+  after placement and before geometry indexing. Each point keeps its input station ordinal
+  for conflict messages, and a fill uses the station ranges of the files the project keeps.
+  CSV receiver stations supply receiver results. Each fill replaces the R and S kinds
   it received in the same transaction as the template counts. Survey writes stay in submission
   order on the store's exclusive job resource, including when jobs are moved in the queue.
   A partial import can then preserve the kinds supplied by an earlier fill. Saving a shot log

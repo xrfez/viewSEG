@@ -26,6 +26,9 @@
 ## A Change-level command joined the traces and left the project tables empty.
 ## Using only indexed geometry for receiver membership lost both receiver results
 ## in partialFills, where the worker is given the original ordered station rows.
+## An unmapped first station hid the original row numbers in the conflict warning.
+## Discarded station files contributed positions on import and when starting a project.
+## Requiring an SPS R file for receiver results discarded the matched CSV receiver.
 ## Leaving the preplot deletes out of Clear survey left the seeded station rows behind.
 ## Leaving the fill cancellation out of Clear survey kept a fill of both preplots queued.
 ## Seen to fail: with the fill left out of `takeRestored`, `fill` rejected
@@ -237,6 +240,7 @@ proc main*() =
     for line in lines(Land & ".s"):
       if line.startsWith("H"): contents.add(line & "\n")
       elif line.startsWith("S"):
+        contents.add(line.replace("2001.00", "UNKNOWN") & "\n")
         contents.add(line.replace("2002585.0", "2002588.0") & "\n")
         contents.add(line & "\n")
         break
@@ -245,7 +249,7 @@ proc main*() =
     doAssert st.settle(st.jobs.active.len == 0 and not st.importing)
     doAssert cell(db, "SELECT count(*) FROM preplot_source") == 1
     doAssert cell(db, "SELECT count(*) FROM preplot_source WHERE easting=2002588") == 1
-    doAssert st.said("conflicting positions in station rows 1 and 2")
+    doAssert st.said("conflicting positions in station rows 2 and 3")
     doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 96
     doAssert cell(db, "SELECT count(*) FROM job_receiver WHERE loaded_sources=7") == 96
     st.apply Command(kind: ckImportShotLog, logPath: csv)
@@ -277,6 +281,51 @@ proc main*() =
     doAssert cell(db, "SELECT count(*) FROM job_receiver") == 1
     doAssert cell(db, "SELECT count(*) FROM job_receiver WHERE loaded_sources=7") == 1
     doAssert cell(db, "SELECT count(*) FROM preplot_source WHERE easting=2002588") == 1
+    discard st.shutdown()
+
+  block keptStationFile:
+    let savedSource = root / "kept-source.s"
+    let savedReceiver = root / "kept-receiver.r"
+    for (path, ext, letter, original, shifted) in [
+        (savedSource, ".s", "S", "2002585.0", "2002588.0"),
+        (savedReceiver, ".r", "R", "2000000.0", "2000003.0")]:
+      var revision = ""
+      for line in lines(Land & ext):
+        if line.startsWith("H") or line.startsWith(letter):
+          revision.add(line.replace(original, shifted) & "\n")
+          if line.startsWith(letter): break
+      writeFile(path, revision)
+    for existing in [true, false]:
+      let suffix = if existing: "-import" else: "-new"
+      var st = start(root / ("config-kept-station-file" & suffix))
+      let job = root / ("JobKeptStationFile" & suffix)
+      if existing: st.openNew(job)
+      st.show()
+      st.joinAt(Shots, sps(Land & ".s", Land & ".r", savedSource, savedReceiver))
+      if not existing:
+        st.apply Command(kind: ckNewProject, projectPath: job, useSurvey: true)
+      doAssert st.settle(st.inProject and st.project.survey == srLoaded and st.jobs.active.len == 0)
+      doAssert st.project.doc.survey.len == 2
+      for copy in st.project.doc.survey:
+        doAssert copy.copy.endsWith("kept-source.s") or copy.copy.endsWith("kept-receiver.r")
+      doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_source") == 1,
+        "discarded source positions for " & job
+      doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_source WHERE easting=2002588") == 1
+      doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_receiver") == 1
+      doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_receiver WHERE easting=2000003") == 1
+      doAssert cell(st.recordsFile, "SELECT count(*) FROM job_receiver") == 1
+      discard st.shutdown()
+
+  block csvSurvey:
+    var st = start(root / "config-csv-survey")
+    st.openNew(root / "JobCsvSurvey")
+    st.show()
+    let stations = root / "stations.csv"
+    writeFile(stations, "line,point,easting,northing\n1001,101,2000000,500000\n")
+    st.joinAt(Shots, @[JoinFile(path: stations, kind: jkCsv, role: crReceivers)])
+    doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
+    doAssert cell(st.recordsFile, "SELECT count(*) FROM job_receiver WHERE line=1001 AND point=101") == 1
+    doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_receiver") == 0
     discard st.shutdown()
 
   block mapOnly:

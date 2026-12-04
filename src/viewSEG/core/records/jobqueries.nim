@@ -314,11 +314,20 @@ type
     ## A station's identity and placed survey coordinates.
     line*, point*: float64
     easting*, northing*, elevation*: Option[float64]
+    ordinal*: int ## One-based station record in the input file, or 0 if unknown.
+
+  PreplotFileRows* = object
+    ## The station ranges contributed by one input file, in input order.
+    path*: string                  ## The file on the survey map.
+    supplied*: set[PreplotKind]    ## Kinds supplied even when their ranges are empty.
+    ends*: array[PreplotKind, int] ## Exclusive ends in the combined station lists.
 
   SurveyPreplot* = object of RootObj
     ## Only a supplied kind is replaced. An empty supplied kind clears its table.
     supplied*: set[PreplotKind]
     stations*: array[PreplotKind, seq[PreplotStation]]
+    files*: seq[PreplotFileRows]       ## Station ranges in the order the import read its files.
+    csvReceivers*: seq[JobReceiverRow] ## Receiver membership supplied by CSV tables.
 
 const PreplotTables = [ppReceiver: "preplot_receiver", ppSource: "preplot_source"]
 
@@ -346,7 +355,7 @@ proc replaceSurvey*(db: Database; rows: openArray[JobReceiverRow];
   ## Replaces the receiver stations and sets `template_receivers` in one transaction.
   ## Replaces each supplied preplot in the same transaction, keeping the first
   ## position per station. Every supplied number must be finite. When the import
-  ## omits R, only counts on existing receiver stations can change.
+  ## omits R and supplies no CSV receivers, only counts on existing receivers can change.
   ## The receiver replace is `replaceReceivers`; the totals are `setTemplateReceivers`.
   ## With `keep`, a station that remains keeps a stored `template_sources` when the
   ## rows bring none. A non-finite line or point in either list is refused and
@@ -363,7 +372,7 @@ proc replaceSurvey*(db: Database; rows: openArray[JobReceiverRow];
     if preplot.isSome:
       for kind in preplot.get.supplied:
         db.writePreplot(kind, preplot.get.stations[kind])
-    if preplot.isNone or ppReceiver in preplot.get.supplied:
+    if preplot.isNone or ppReceiver in preplot.get.supplied or preplot.get.csvReceivers.len > 0:
       db.writeReceivers(rows, keep)
     elif rows.len > 0:
       db.exec "UPDATE job_receiver SET template_sources=0"

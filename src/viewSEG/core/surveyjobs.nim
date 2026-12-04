@@ -760,19 +760,21 @@ proc supplyStations*(data: var SurveyPreplot; kind: FileKind) =
   of fkSpsSource: data.supplied.incl ppSource
   else: discard
 
-proc addStations*(data: var SurveyPreplot; part: SpsFile; g: SurveyGeometry) =
+proc addStations*(data: var SurveyPreplot; part: SpsFile; g: SurveyGeometry; ordinal: var int) =
   ## Append placed R and S records before indexing. The join resolves their line
-  ## names. A missing SPS coordinate is stored as NULL.
+  ## names. A missing SPS coordinate is stored as NULL. `ordinal` counts all
+  ## station records of the file, including those with no resolved station.
   func coordinate(value: float64): Option[float64] =
     if value.isNaN: none(float64) else: some(value)
   for q in part.points:
+    inc ordinal
     let kind = if q.kind == pkReceiver: ppReceiver else: ppSource
     data.supplied.incl kind
     let line = g.resolveLine(q.lineName, q.line)
     if line.isSome and not q.point.isNaN:
       data.stations[kind].add PreplotStation(line: line.get, point: q.point,
         easting: coordinate(q.easting), northing: coordinate(q.northing),
-        elevation: coordinate(q.elevation))
+        elevation: coordinate(q.elevation), ordinal: ordinal)
 
 proc lineNamesOf(part: SpsFile; g: SurveyGeometry; names: var seq[string];
     records: var int) =
@@ -925,6 +927,8 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
           if "has no mapping" notin said[k].msg: told.add said[k]
         p.take(told)
       for i, jf in files:
+        let earlierKinds = preplot.supplied
+        preplot.supplied = {}
         let name = jf.path.extractFilename
         names.add name
         let wantLayer = i < layers.len and layers[i]
@@ -963,10 +967,11 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
             var b = builderFor(jf.path, sniffed, info, opts)
             var own: ref SurveyGeometry = nil # the relations read here, with `share`
             var first = true
+            var ordinal = 0
             try:
               eachSpsPart(jf.path, f, info.size, ctx, p, proc (part: var SpsFile) =
                 if not relations: placing.place(part)
-                preplot[].addStations(part, g[])
+                preplot[].addStations(part, g[], ordinal)
                 if first:
                   first = false
                   part.noteHeaders(jf.path, jf.role, heads, notes)
@@ -1052,11 +1057,14 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
           heads.add SurveyHead(file: jf, done: true,
             head: headUnitOf(text.headOf, jkCsv, whole = text.len <= HeadBytes))
           var problems: seq[string] = @[]
-          rows += g[].addCsv(text, name, jf.role, problems, skipped)
+          rows += g[].addCsv(text, name, jf.role, problems, skipped, addr preplot.csvReceivers)
           for t in problems: p.note(sevWarning, t)
         p.sayJoin(g[].log, taken)
         taken = g[].log.len
         p.finish()
+        preplot.files.add PreplotFileRows(path: jf.path, supplied: preplot.supplied,
+          ends: [preplot.stations[ppReceiver].len, preplot.stations[ppSource].len])
+        preplot.supplied = preplot.supplied + earlierKinds
       # The stations given with several point codes, said once for the join.
       var codes = Problems(to: to, job: ctx.id, name: "point codes")
       codes.take(g[].pointCodeWarnings)

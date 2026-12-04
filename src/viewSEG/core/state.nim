@@ -9737,8 +9737,12 @@ proc submitSurveyFill(state: var AppState; stations: ref SurveyGeometry = nil;
   let oPtr = if o.isNil: nil else: addr o[]
   let keep = o.isNil and state.surveyCount.sameWritten(id)
   let rows = if preplot.isNil: new SurveyPreplot else: preplot
+  var kept: seq[int] = @[]
+  for i, f in rows.files:
+    if f.supplied == {} or state.survey.findFile(f.path) >= 0: kept.add i
+  let stationFiles = if kept.len < rows.files.len: some(kept) else: none(seq[int])
   let job = state.jobs.submit(fillSurveySpec(state.recordsPath),
-    fillSurveyWork(access, addr geo[], oPtr, keep, state.inbox.poster, addr rows[]))
+    fillSurveyWork(access, addr geo[], oPtr, keep, state.inbox.poster, addr rows[], stationFiles))
   state.holdRef(job, rows)
   state.holdGeometry(job, geo)
   state.holdGeometry(job, o)

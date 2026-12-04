@@ -42,7 +42,7 @@ from numbertext import toFloatGuarded
 import parseSEG
 import processSEG/qc/record
 import coordreport, crsnames, session, stationindex, surveyunit, survey
-from records/jobqueries import SurveyPreplot
+from records/jobqueries import SurveyPreplot, JobReceiverRow
 
 export TraceMatch, surveyunit
 
@@ -657,7 +657,8 @@ proc number(cell: string): float64 =
     except ValueError: discard
 
 proc addCsv*(g: var SurveyGeometry; text, name: string; role: CsvRole;
-    problems: var seq[string]; skipped: var int): int =
+    problems: var seq[string]; skipped: var int;
+    receivers: ptr seq[JobReceiverRow] = nil): int =
   ## Adds the stations of the CSV table `text` (named `name` in what it
   ## says) to `g`'s table as `role` says, and returns how many rows were
   ## taken. The first row that is not blank or a comment (`#`) names the
@@ -667,7 +668,8 @@ proc addCsv*(g: var SurveyGeometry; text, name: string; role: CsvRole;
   ## the kind with `crColumn`). Cells are separated by tabs, semicolons,
   ## commas or blanks, as the first row is. Rows that cannot be used are
   ## counted in `skipped` and the first few said in `problems`. A station
-  ## given twice: the later one counts.
+  ## given twice: the later one counts. With `receivers`, append the identities
+  ## of the accepted receiver rows for the project results.
   var cols: array[CsvColumn, int] = [-1, -1, -1, -1, -1, -1, -1]
   var delimiter = ','
   var started = false
@@ -727,7 +729,10 @@ proc addCsv*(g: var SurveyGeometry; text, name: string; role: CsvRole;
           let ix = number(at(ccIndex))
           let index = if ix.isNaN: 0'i16 else: int16(clamp(ix, -32768, 32767))
           let z = number(at(ccZ))
-          if r == 0: g.addSource(l, p, index, x, y, z) else: g.addReceiver(l, p, index, x, y, z)
+          if r == 0: g.addSource(l, p, index, x, y, z)
+          else:
+            g.addReceiver(l, p, index, x, y, z)
+            if receivers != nil: receivers[].add JobReceiverRow(line: l, point: p)
           inc result
 
 # ----------------------------------------------------------------- plan --

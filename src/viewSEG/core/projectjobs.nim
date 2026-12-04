@@ -1161,6 +1161,7 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
         var building = false
         let preplot = new SurveyPreplot
         var fileRows = SurveyPreplot()
+        var ordinal = 0
         var hasSpsRecords = false
         var spsHeaders: seq[SpsHeader] = @[]
         var seenHeaders = false
@@ -1218,6 +1219,7 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
           inc at
           skipping = at < skip.len and skip[at]
           fileRows = SurveyPreplot()
+          ordinal = 0
           hasSpsRecords = false
           refused = false
           havePlace = false
@@ -1255,7 +1257,7 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
           elif not seenHeaders:
             seenHeaders = true
             spsHeaders = got.headers
-          fileRows.addStations(got, g[])
+          fileRows.addStations(got, g[], ordinal)
           if building:
             for q in got.points:
               b.addPoint(roleOf(q.kind), b.lineOf(q.lineName, q.line), q.point,
@@ -1288,7 +1290,7 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
           g[].addP1(got)
         proc onCsv(f: StoredFile; text: string) =
           if skipping or refused: return
-          rows += g[].addCsv(text, f.name, f.role, problems, skipped)
+          rows += g[].addCsv(text, f.name, f.role, problems, skipped, addr preplot.csvReceivers)
         proc onEnd(f: StoredFile) =
           if skipping: return
           if refused:
