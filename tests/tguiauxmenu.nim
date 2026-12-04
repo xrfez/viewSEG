@@ -189,6 +189,8 @@ proc main*() =
           else: next()
         elif wait > 300: failed = "the shift is " & $f.entry
       of 11: # a new project: the marks made with no project are not carried into it
+        # the start's project (the default) is being opened: a project made meanwhile is refused
+        if wait == 1 and not f.core.inProject: wait = 0
         if wait == 1:
           f.apply Command(kind: ckNewProject, projectPath: fx.dir / "job",
             dataFolders: @[folder])

@@ -282,6 +282,8 @@ proc main*() =
       f.apply Command(kind: ckNewProject, projectPath: proj, dataFolders: @[folder])
     proc projectOpen(f: FrameInfo): bool =
       f.core.project.dir == proj and not f.core.project.readOnly
+    # the start's project (the default) is being opened: a project made meanwhile is refused
+    step("the default project is open", noop, proc (f: FrameInfo): bool = f.core.inProject)
     step("a project is open beside the data", makeProject, projectOpen)
     # the project change closed what was open (D368): the folder is listed again in it
     step("the folder is listed in the project", listFolder, folderListed)

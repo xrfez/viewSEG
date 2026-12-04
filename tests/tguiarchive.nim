@@ -218,6 +218,8 @@ proc main*() =
         let grown = f.markOf("references.table").size.y - before.size.y
         doAssert abs(grown - 120) <= 2, "the table did not grow with the window: " & $grown)
 
+    # the start's project (the default) is being opened: a project made meanwhile is refused
+    step("the default project is open", noop, proc (f: FrameInfo): bool = f.core.inProject)
     step("a project: its table and the Main archive header under it", proc (f: FrameInfo) =
       f.apply(Command(kind: ckNewProject, projectPath: fx.dir / "job", dataFolders: @[])),
         proc (f: FrameInfo): bool =

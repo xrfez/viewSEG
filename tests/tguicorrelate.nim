@@ -448,6 +448,8 @@ proc main*() =
       doAssert f.core.correlateOn and f.correlated("b-raw.sgy")
       f.apply Command(kind: ckNewProject, projectPath: proj, projectName: "corr",
         dataFolders: @[folder])
+    # the start's project (the default) is being opened: a project made meanwhile is refused
+    step("the default project is open", noop, proc (f: FrameInfo): bool = f.core.inProject)
     proc projectOpen(f: FrameInfo): bool {.closure.} = f.core.project.dir.len > 0
     step("new project", makeProject, projectOpen)
 

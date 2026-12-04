@@ -569,6 +569,9 @@ proc main*() =
     step("the tick is cleared for the plain slices",
       proc (f: FrameInfo) = f.click(f.markOf("cut.correlate").centre),
       proc (f: FrameInfo): bool = not f.core.settings.cutGather.correlated)
+    # the start's project (the default) is being opened: a project made meanwhile is refused
+    step("the default project is open", proc (f: FrameInfo) = discard,
+      proc (f: FrameInfo): bool = f.core.inProject)
     step("a new project", proc (f: FrameInfo) =
       f.apply(Command(kind: ckNewProject, projectPath: fx.dir / "job",
         dataFolders: @[fx.dir / "in"])),

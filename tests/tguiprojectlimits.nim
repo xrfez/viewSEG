@@ -129,6 +129,8 @@ proc main*() =
         f.projectWindows.shown and f.markOf("project.sensors").size.x > 0)
 
     step("the program is up", noop, proc (f: FrameInfo): bool = f.markOf("menu.Project").size.x > 0)
+    # the start's project (the default) is being opened: a project made meanwhile is refused
+    step("the default project is open", noop, proc (f: FrameInfo): bool = f.core.inProject)
     openProjectWindow()
     proc makeJob(f: FrameInfo) =
       f.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[fx.dir / "field"])

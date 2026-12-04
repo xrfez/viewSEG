@@ -88,6 +88,8 @@ proc main*() =
       f.keepInMainWindow(),
       proc (f: FrameInfo): bool =
         f.markOf("menu.Project").size.x > 0 and f.windowSize == (1920, 1080))
+    # the start's project (the default) is being opened: a project made meanwhile is refused
+    step("the default project is open", noop, proc (f: FrameInfo): bool = f.core.inProject)
     step("a project", proc (f: FrameInfo) =
       f.apply(Command(kind: ckNewProject, projectPath: project)),
       proc (f: FrameInfo): bool = f.core.project.dir == project)

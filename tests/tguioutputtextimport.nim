@@ -117,6 +117,8 @@ proc main*() =
     proc made(f: FrameInfo): bool =
       f.core.inProject and f.core.projectOpening.len == 0 and not f.core.project.readOnly and
         f.markNames("output.text.dim").len == 0
+    # the start's project (the default) is being opened: a project made meanwhile is refused
+    step("the default project is open", noop, proc (f: FrameInfo): bool = f.core.inProject)
     step("a project is open", makeProject, made)
 
     proc edit(f: FrameInfo): bool = clickWhen(f, "output.text.edit")

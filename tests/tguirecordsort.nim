@@ -158,6 +158,8 @@ proc main*() =
             else:
               next 2
         of 2:
+          # the start's project (the default) is being opened: a project made meanwhile is refused
+          if wait == 1 and not f.core.inProject: wait = 0
           if wait == 1:
             f.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
           # the change closes the file (D368): it is shown again in the new project

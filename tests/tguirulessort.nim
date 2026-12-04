@@ -184,6 +184,8 @@ proc main*() =
         doAssert f.order == RulesOrder(column: rucApplies),
           "a header click did not reach the book: " & $f.order
         true),
+        # the start's project (the default) is being opened: a project made meanwhile is refused
+        step("the default project is open", noop, proc (f: FrameInfo): bool = f.core.inProject),
         step("a project opens", newProject,
           proc (f: FrameInfo): bool =
         f.core.project.dir == job and f.core.projectOpening.len == 0),
