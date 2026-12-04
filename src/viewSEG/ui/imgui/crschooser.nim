@@ -2,7 +2,8 @@
 ## of the name, the area or the unit), the filters, the list of systems the library
 ## has (`state.crsCatalog`, read once on a job), the picked system's details and an
 ## OK that gives its code. The caller applies that choice. The grid folder counts
-## and the creation of the project grids folder run on background jobs.
+## and the creation of the project grids folder run on background jobs. The
+## file-manager request is carried out even after closing the chooser.
 ##
 ## The search (`view/crslist`) is pure and runs again only when the text, the filters or
 ## the list change, never on every frame.
@@ -33,6 +34,7 @@ type
     seenRows: int
     seenStatus: CatalogStatus
     searched: bool
+    gridProject: string
     gridPaths: seq[string]
     grids: GridFolderState
     gridsRead: bool
@@ -120,15 +122,25 @@ proc drawProposals(c: CrsChooser; marks: var Marks): string =
       igTextWrapped("%s", r.text.cstring)
       igPopID()
 
+proc pollGridFolders*(c: var CrsChooser; st: AppState) =
+  ## Takes grid job replies even while the chooser is closed. A launch request
+  ## belongs to the project in which it was made.
+  if c.gridProject != st.project.dir:
+    c.gridProject = st.project.dir
+    c.gridsRead = false
+    c.grids.resetGrids(st.jobs)
+  let opened = c.grids.pollGrids(st.jobs)
+  if opened.len > 0:
+    discard SDL_OpenURL(fileUrl(opened).cstring)
+
 proc drawGrids(c: var CrsChooser; st: AppState; t: Theme; marks: var Marks) =
   let folders = st.gridFolders
   if not c.gridsRead or folders != c.gridPaths:
     c.gridsRead = true
-    c.gridPaths = folders
-    c.grids.requestGrids(st.jobs, folders)
-  let opened = c.grids.pollGrids(st.jobs)
-  if opened.len > 0:
-    discard SDL_OpenURL(fileUrl(opened).cstring)
+    # The creation request recounts the same folders. Keep it if the chooser reopens.
+    if not c.grids.creating:
+      c.gridPaths = folders
+      c.grids.requestGrids(st.jobs, folders)
   var rows = gridRowsFor(folders, st.inProject)
   for i, count in c.grids.counts:
     rows[i].files = count.files

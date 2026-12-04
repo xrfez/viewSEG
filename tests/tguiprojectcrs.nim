@@ -22,14 +22,18 @@
 ## With the chooser counting and creating grids on the UI thread, faultyfs reported both.
 ## Skipping the refresh on reopen left the old count. Skipping it on a project switch
 ## indexed past the new rows. Leaving the mkdir button enabled queued a second request.
+## Polling the folder job inside the popup lost the launch on close. Replacing the
+## request on reopen cancelled the pending launch. Keeping the old project request
+## launched its folder after the user switched projects.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
 import std/[math, monotimes, options, os, strutils]
 import viewSEG/core/[crsrows, geometry, state]
 import viewSEG/ui/imgui/[app, projectwindow]
+from viewSEG/ui/imgui/outputwindow import fileUrl
 import viewSEG/view/theme
-import utils/[faultyfs, fixtures, waiting]
+import utils/[faultyfs, fixtures, folderlaunch, waiting]
 
 type
   Step = object
@@ -108,6 +112,24 @@ proc main*() =
         if it.size.x > 0 and not f.projectWindows.shown and wait mod 5 == 0: f.click(it.centre)
         f.projectWindows.shown and then(f))
 
+    when canCaptureFolderLaunches:
+      proc heldCreate(folder: string) =
+        var writes = 0
+        step("stall creation of the grids folder", proc (f: FrameInfo) =
+          writes = calls(foWrite, folder)
+          fault(folder, fkHang, {foWrite}), proc (f: FrameInfo): bool = true)
+        press("crs.grids.open", proc (f: FrameInfo): bool = calls(foWrite, folder) > writes)
+        press("crs.cancel", proc (f: FrameInfo): bool = f.markOf("crs.query").size.x == 0)
+      proc finishCreate(folder: string; expected: seq[string]; message: string) =
+        step("the held grids folder job finishes", proc (f: FrameInfo) = release(folder),
+          proc (f: FrameInfo): bool =
+          for job in f.core.jobs.active:
+            if job.spec.title == "Make the project grids folder": return false
+          true)
+        step(message, noop, proc (f: FrameInfo): bool =
+          doAssert folderLaunches == expected, message & ": " & $folderLaunches
+          true)
+
     # the start's project (the default) opens first: a project made meanwhile is refused
     step("the program is up", noop, proc (f: FrameInfo): bool =
       f.markOf("menu.Project").size.x > 0 and f.core.inProject)
@@ -151,6 +173,15 @@ proc main*() =
         doAssert not call.endsWith("/grids") and not call.endsWith("\\grids"),
           "called on the UI thread: " & call
       true)
+    when canCaptureFolderLaunches:
+      heldCreate(grids)
+      finishCreate(grids, @[fileUrl(grids)], "the closed project chooser opens the folder")
+      press("project.crs.change", proc (f: FrameInfo): bool =
+        f.markOf("crs.grids.open").size.x > 0 and f.markOf("crs.grids.counting").size.x == 0)
+      heldCreate(grids)
+      press("project.crs.change", proc (f: FrameInfo): bool = f.markOf("crs.query").size.x > 0)
+      finishCreate(grids, @[fileUrl(grids), fileUrl(grids)],
+        "reopening the chooser keeps its pending folder launch")
     step("focus the search after making the folder", proc (f: FrameInfo) =
       f.click(f.markOf("crs.query").centre), proc (f: FrameInfo): bool = true)
     proc typeQuery(f: FrameInfo) = f.typeText("texas south central")
@@ -224,14 +255,39 @@ proc main*() =
     press("crs.cancel", proc (f: FrameInfo): bool = f.markOf("crs.query").size.x == 0)
     step("in the default project the section is there", noop, proc (f: FrameInfo): bool =
       f.markOf("project.crs.change").size.x > 0)
+    when canCaptureFolderLaunches:
+      press("project.crs.change", proc (f: FrameInfo): bool =
+        f.markOf("crs.grids.open").size.x > 0 and f.markOf("crs.grids.counting").size.x == 0)
+      var defaultGrids: string
+      step("stall the default project's folder creation", proc (f: FrameInfo) =
+        defaultGrids = f.core.gridFolders[0]
+        fault(defaultGrids, fkHang, {foWrite}), proc (f: FrameInfo): bool = true)
+      press("crs.grids.open", proc (f: FrameInfo): bool = calls(foWrite, defaultGrids) > 0)
+      press("crs.cancel", proc (f: FrameInfo): bool = f.markOf("crs.query").size.x == 0)
+      proc reopenJob(f: FrameInfo) = f.apply Command(kind: ckOpenProject, projectPath: job)
+      step("switch projects while the closed chooser waits", reopenJob,
+        proc (f: FrameInfo): bool = f.core.project.dir == job)
+      step("the default project's folder job finishes", proc (f: FrameInfo) = release(defaultGrids),
+        proc (f: FrameInfo): bool =
+        for job in f.core.jobs.active:
+          if job.spec.title == "Make the project grids folder": return false
+        true)
+      step("the old project's folder stays closed", noop, proc (f: FrameInfo): bool =
+        doAssert folderLaunches == @[fileUrl(grids), fileUrl(grids)],
+          "a reply for the previous project is dropped: " & $folderLaunches
+        true)
 
     let opts = RunOptions(windowSize: (1400, 900), theme: forceDark, persist: true,
       configDir: some(config), logDir: some(fx.dir / "logs"),
       indexCacheDir: some(fx.dir / "cache"), userThemeDir: some(fx.dir / "no-user-themes"),
       assetDirs: some(@[currentSourcePath().parentDir.parentDir / "assets"]))
     try:
+      when canCaptureFolderLaunches:
+        folderLaunches.setLen 0
+        captureFolderLaunches = true
       runSteps(steps, opts)
     finally:
+      when canCaptureFolderLaunches: captureFolderLaunches = false
       releaseAll()
       setFsHook(nil)
       setIoHook(nil)

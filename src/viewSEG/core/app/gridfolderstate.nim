@@ -1,4 +1,4 @@
-## The grid folder request owned by an open coordinate-system chooser.
+## The grid folder request owned by a coordinate-system chooser.
 
 import std/options
 import ../[crsjobs, gridfolders, inbox, jobs]
@@ -27,10 +27,15 @@ func problem*(s: GridFolderState): lent string {.inline.} =
   ## Why creation or the job itself failed, or empty.
   s.problem
 
+proc resetGrids*(s: var GridFolderState; jobs: Jobs) =
+  ## Cancels the current request and drops its results.
+  discard jobs.cancel(s.job.get(NoJob))
+  s = GridFolderState()
+
 proc requestGrids*(s: var GridFolderState; jobs: Jobs; folders: seq[string]; create = "") =
   ## Requests fresh counts, optionally creating `create` before counting.
   ## Replaces the last request and drops any late results from it.
-  discard jobs.cancel(s.job.get(NoJob))
+  s.resetGrids(jobs)
   s = GridFolderState(inbox: initInbox(), creating: create.len > 0)
   s.job = some(jobs.submit(JobSpec(title: (if s.creating: "Make the project grids folder"
     else: "Count the grid files"), lane: jlPeeks, reads: folders, auto: true),

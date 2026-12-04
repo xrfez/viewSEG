@@ -73,6 +73,7 @@
 ##
 ## Needs a display: run under `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`
 ## (the tester does). `VIEWSEG_SCREENSHOTS=<dir>` saves the scenes as PNG files there.
+## Polling grid-folder replies inside the popup lost the launch after Cancel.
 
 import std/[math, monotimes, options, os, strutils]
 import imguin/cimgui
@@ -80,8 +81,9 @@ import sdl3_nim
 import viewSEG/core/[geometry, mapview, spatial, state, survey, underlaytiles]
 import viewSEG/gpu/[gl, mappoints]
 import viewSEG/ui/imgui/[agentshot, app]
+from viewSEG/ui/imgui/outputwindow import fileUrl
 import viewSEG/view/[maplayers, underlayrows]
-import utils/[faultyfs, fixtures, tiffwrite, waiting]
+import utils/[faultyfs, fixtures, folderlaunch, tiffwrite, waiting]
 
 const
   Side = 200 ## the image's width and height in pixels, one map unit a pixel
@@ -572,6 +574,7 @@ proc windowNoSurvey(fx: Fixtures; tif, gone: string; shots: string) =
   found.writeUnderlay(16, 1.0, 3000, 4000)
   var grids: string
   defer:
+    when canCaptureFolderLaunches: captureFolderLaunches = false
     releaseAll()
     setFsHook(nil)
     setIoHook(nil)
@@ -697,10 +700,28 @@ proc windowNoSurvey(fx: Fixtures; tif, gone: string; shots: string) =
         doAssert not call.endsWith(grids), "called on the UI thread: " & call
       doAssert calls(foWrite, grids) == 1
       true)
+    when canCaptureFolderLaunches:
+      add("the underlay grids folder creation waits", proc (f: FrameInfo) =
+        folderLaunches.setLen 0
+        captureFolderLaunches = true
+        fault(grids, fkHang, {foWrite})
+        f.click(f.markOf("crs.grids.open").centre), proc (f: FrameInfo): bool =
+        hung() > 0)
     add("the chooser cancelled", proc (f: FrameInfo) =
       f.click(f.markOf("crs.cancel").centre), proc (f: FrameInfo): bool =
       stepWait > 3 and f.markOf("crs.cancel").size.x == 0 and
         f.core.underlays[0].entry.crs.isNone)
+    when canCaptureFolderLaunches:
+      add("the underlay grids folder job finishes", proc (f: FrameInfo) = release(grids),
+        proc (f: FrameInfo): bool =
+        for job in f.core.jobs.active:
+          if job.spec.title == "Make the project grids folder": return false
+        true)
+      add("the closed underlay chooser opens the folder", noop, proc (f: FrameInfo): bool =
+        doAssert folderLaunches == @[fileUrl(grids)],
+          "the closed underlay chooser opens the folder: " & $folderLaunches
+        captureFolderLaunches = false
+        true)
     add("a file that is not there", proc (f: FrameInfo) =
       f.apply(Command(kind: ckUnderlay, underlayDo: uaAdd, underlayFile: gone)),
       proc (f: FrameInfo): bool =

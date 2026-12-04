@@ -325,6 +325,10 @@ proc drawRows*(u: var UnderlayUi; st: AppState; marks: var Marks; cmds: var seq[
   for v in u.rows:
     u.row(v, u.said.getOrDefault(v.id).text, marks, cmds, t, findUnderlay)
 
+proc pollGridFolders*(u: var UnderlayUi; st: AppState) =
+  ## Handles grid job results while the underlay chooser is closed.
+  u.chooser.pollGridFolders(st)
+
 proc drawChooser*(u: var UnderlayUi; st: AppState; t: Theme; marks: var Marks;
     cmds: var seq[Command]; needCatalog: var bool) =
   ## The coordinate-system chooser, while it is open for an underlay: the system the user

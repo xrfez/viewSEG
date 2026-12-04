@@ -2234,6 +2234,10 @@ proc centred(text: string; c: Rgba) =
   igPopTextWrapPos()
   igPopStyleColor(1)
 
+proc pollGridFolders*(mu: var MapUi; st: AppState) =
+  ## Handles grid job results while the Map window or its chooser is closed.
+  mu.unders.pollGridFolders(st)
+
 proc drawMap*(mu: var MapUi; id: string; st: AppState; t: Theme; marks: var Marks): MapOutput =
   ## The map window, titled "Map" with the ImGui ID `id` (`"###" & id`),
   ## marked "map": its strip, then the map or a note when there is no survey.

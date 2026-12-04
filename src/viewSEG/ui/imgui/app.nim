@@ -2715,6 +2715,8 @@ proc run*(opts = RunOptions()): int =
     if frame > 0: ui.followTray() # after the first picture: GTK's start takes a moment on Linux
     ui.mark "inbox"
     discard ui.core.drainInbox()
+    ui.project.pollGridFolders(ui.core)
+    ui.map.pollGridFolders(ui.core)
     if openingStart and not awaitingStart and ui.core.projectOpening.len == 0:
       if not ui.core.inProject:
         startupFailure = some(ui.core.openRefusal)

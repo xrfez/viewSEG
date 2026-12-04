@@ -689,6 +689,10 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
   igEnd()
   if not open: ui.shown = false
 
+proc pollGridFolders*(ui: var ProjectUi; st: AppState) =
+  ## Handles grid job results while the Project window or its chooser is closed.
+  ui.crs.pollGridFolders(st)
+
 proc drawProjectWindows*(ui: var ProjectUi; projectTitle, newTitle: string; st: AppState;
     t: Theme; marks: var Marks): ProjectOutput =
   ## The windows that are open. The Project window comes forward once when

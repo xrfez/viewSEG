@@ -533,8 +533,9 @@ drawn as the files give them.
 The chooser shows the file counts for the project, settings and program grid folders.
 Each time the chooser opens, it shows **counting...** while a background job reads the
 folders. **Open project grids folder** creates the folder if needed, opens it in the file
-manager and refreshes the counts. The chooser shows the system's reason when a folder
-cannot be read completely or created.
+manager and refreshes the counts. The folder opens even if you close the chooser while
+it is being created, as long as you stay in the same project. The chooser shows the
+system's reason when a folder cannot be read completely or created.
 
 While the project has a survey imported the system is locked: the buttons are dimmed and say
 "The project's coordinate system cannot be changed while the project has a survey: remove the
