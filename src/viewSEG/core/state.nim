@@ -8853,6 +8853,13 @@ proc finishImport(state: var AppState) =
       for (severity, text) in coordWords(c.report, c.name):
         state.log.add(severity, c.name, text)
         words.add text
+    for c in j.survey.coords:
+      words.add flaggedStationWords(c.report, c.name)
+  elif j.outcome == joMapOnly:
+    for f in j.files:
+      let layer = state.survey.findFile(f.path)
+      if layer >= 0:
+        words.add flaggedStationWords(state.survey.layers[layer].placed, f.path.extractFilename)
   state.joinReport = JoinReport(serial: state.joinReport.serial + 1, session: j.session,
     name: j.name, outcome: j.outcome, words: words, unmatched: unmatched, heldAtJoin: j.held)
   var made = plan

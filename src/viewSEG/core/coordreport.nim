@@ -1,7 +1,7 @@
 ## What a coordinate transform did, as plain data, and the words for it. **Pure:**
 ## no coordinate library; `core/coords` fills these types and the program shows
 ## them. A `CoordReport` says how many points went through, which went through a
-## ballpark operation or failed (by their labels, all kept), the operations used
+## ballpark operation or failed (by label and original coordinates), the operations used
 ## and their stated accuracy, and which grid files would give a better one.
 
 import std/[math, options, strutils]
@@ -30,6 +30,11 @@ type
     grids*: seq[MissingGrid] ## all of those it needs that are missing
     accuracy*: Option[float] ## its stated accuracy (metres)
 
+  FlaggedInput* = object
+    ## A flagged station's coordinates before placement.
+    x*, y*: float  ## Original X and Y in the file's units.
+    label*: string ## Table label when the summary label lacks a line or point.
+
   CoordReport* = object
     ## The outcome of placing one file's points, summed over its calls.
     source*, target*: CrsLabel
@@ -40,6 +45,8 @@ type
     failed*: int                                    ## points that could not be transformed
     outsideArea*: int                               ## points outside the stated area of use of the operation used
     ballparkStations*, failedStations*: seq[string] ## their labels, all kept
+    ballparkInput*, failedInput*: seq[FlaggedInput] ## In the same order as the labels.
+    flaggedStationTable: string
     operations*: seq[string]                        ## the names of the operations used, each once
     worstAccuracy*: Option[float]
       ## the worst stated accuracy (metres) among the operations used; none only
@@ -116,6 +123,27 @@ func stationsText(stations: seq[string]; mapLoad = false): string =
     result.add " and " & $(stations.len - 10) & " more (" &
       (if mapLoad: "the Messages list names them" else: "the Import survey report lists them all") &
       ")"
+
+func addFlaggedRows(table: var string; labels: seq[string]; coordinates: seq[FlaggedInput];
+    flag: string) =
+  for i in 0 ..< min(labels.len, coordinates.len):
+    let xy = coordinates[i]
+    let label = if xy.label.len > 0: xy.label else: labels[i]
+    if label.len > 0:
+      if table.len == 0:
+        table = "Line/point | Outcome | X | Y"
+      table.add "\n" & label & " | " & flag & " | " & $xy.x & " | " & $xy.y
+
+func buildFlaggedStationTable*(r: var CoordReport) =
+  ## Formats the named flags on the placement worker for the Import survey report.
+  r.flaggedStationTable.setLen 0
+  r.flaggedStationTable.addFlaggedRows(r.ballparkStations, r.ballparkInput, "ballpark")
+  r.flaggedStationTable.addFlaggedRows(r.failedStations, r.failedInput, "failed")
+
+func flaggedStationWords*(r: CoordReport; fileName: string): seq[string] =
+  ## The per-file heading and table of flagged stations, or no words when there are none.
+  if r.flaggedStationTable.len > 0:
+    result = @["Flagged stations in " & fileName & " (coordinates as read)", r.flaggedStationTable]
 
 func accuracyPhrase(r: CoordReport; several: bool): string =
   ## "stated accuracy 0.15 m", or with several operations "worst stated accuracy 16 m

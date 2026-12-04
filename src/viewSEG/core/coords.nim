@@ -274,14 +274,16 @@ when HaveCoords:
       p.unknownOp = true
       inc p.report.unknownAccuracyPoints
 
-  proc place*(p: var Placer; x, y: var openArray[float]; label: proc (i: int): string) =
+  proc place*(p: var Placer; x, y: var openArray[float]; label: proc (i: int): string;
+      tableLabel: proc (i: int): string) =
     ## Transforms the points (`x[i]`, `y[i]`) in place: easting or longitude in
     ## x, northing or latitude in y. A point that cannot be transformed becomes
     ## NaN in both (never infinity); so does a point of a geographic source with a
     ## latitude outside -90..90 or a longitude outside -360..360. `label(i)` names
     ## point i of this call (a station); it is called only for a point that
-    ## failed or went through a ballpark operation. May be called again for more
-    ## points; `finish` reports them all. Raises `CoordError`, and `ValueError`
+    ## failed or went through a ballpark operation. `tableLabel` can give a fuller
+    ## label for the table, or return an empty string to use the summary label.
+    ## May be called again for more points. Raises `CoordError`, and `ValueError`
     ## when `x` and `y` differ in length.
     if y.len != x.len:
       raise newException(ValueError, "place: x and y differ in length: " & $x.len &
@@ -295,26 +297,30 @@ when HaveCoords:
       p.inputY.setLen x.len
       p.used.setLen x.len
       for i in 0 ..< x.len:
+        p.inputX[i] = x[i]
+        p.inputY[i] = y[i]
         if p.srcGeographic and outOfRange(x[i], y[i]):
           x[i] = NaN
           y[i] = NaN
-        p.inputX[i] = x[i]
-        p.inputY[i] = y[i]
       let o = p.t.transform(x, y, p.used)
       inc p.report.outsideArea, o.outsideArea
       for i in 0 ..< x.len:
+        template recordFlag(stations, inputs: untyped) =
+          stations.add label(i)
+          inputs.add FlaggedInput(x: p.inputX[i], y: p.inputY[i],
+            label: (if tableLabel == nil: "" else: tableLabel(i)))
         let u = int(p.used[i])
         if u == -1:
           x[i] = NaN
           y[i] = NaN
           inc p.report.failed
-          p.report.failedStations.add label(i)
+          recordFlag(p.report.failedStations, p.report.failedInput)
         else:
           let ballpark = u >= 0 and p.ops[u].ballpark
           p.record(u)
           if ballpark:
             inc p.report.ballpark
-            p.report.ballparkStations.add label(i)
+            recordFlag(p.report.ballparkStations, p.report.ballparkInput)
           elif u >= 0:
             p.haveBox = true
             p.box.west = min(p.box.west, p.inputX[i])
@@ -322,14 +328,20 @@ when HaveCoords:
             p.box.south = min(p.box.south, p.inputY[i])
             p.box.north = max(p.box.north, p.inputY[i])
 
+  proc place*(p: var Placer; x, y: var openArray[float]; label: proc (i: int): string) =
+    ## Places points in place and uses `label` for both the summary and the table.
+    p.place(x, y, label, nil)
+
   proc finish*(p: var Placer): CoordReport =
     ## The report of every point placed so far, with up to three more accurate
     ## operations that need grid files that are missing, searched for in the area
     ## of the points that went through an ordinary (not ballpark) operation.
+    ## The report holds the original coordinates for flagged points and formats its table.
     ## Raises `CoordError`.
     result = p.report
     if not p.made:
       return
+    result.buildFlaggedStationTable()
     translate:
       for i, used in p.usedOps:
         if used:
@@ -413,6 +425,11 @@ else:
     raise newException(CoordError, NoLibrary)
 
   proc place*(p: var Placer; x, y: var openArray[float]; label: proc (i: int): string) =
+    ## Raises `CoordError`: this build has no coordinate library.
+    raise newException(CoordError, NoLibrary)
+
+  proc place*(p: var Placer; x, y: var openArray[float]; label: proc (i: int): string;
+      tableLabel: proc (i: int): string) =
     ## Raises `CoordError`: this build has no coordinate library.
     raise newException(CoordError, NoLibrary)
 

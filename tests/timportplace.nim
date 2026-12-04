@@ -25,10 +25,13 @@
 ## After a close and reopen, import with shots.sgy open and File > Open refused the
 ## datum-less file ("choose the file's coordinate system"); its stations were not
 ## the restore's.
+## Without the flagged-station table, the report ended at the ten-name summaries
+## and failed the check for all 26 rows with their original coordinates.
 
-import std/[math, os, sequtils, strutils]
+import std/[json, math, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[coords, crsdef, state]
+import viewSEG/remote/tools
 import utils/[fixtures, waiting]
 
 const root = currentSourcePath().parentDir.parentDir
@@ -164,6 +167,7 @@ proc main*() =
         doAssert worst < 1.0, "worst " & $worst & " ft"
         doAssert st.countSaid("coordinates transformed from") == 1, st.story
         doAssert "coordinates transformed from" in st.joinReport.words.join(" "), st.story
+        doAssert "Flagged stations" notin st.joinReport.words.join("\n"), st.story
         doAssert not st.said("The file was not loaded"), st.story
         doAssert st.project.doc.units.survey == suUsFeet, $st.project.doc.units.survey
         let captured = st.survey.layers[at].stationsOf(prSource)
@@ -227,6 +231,55 @@ proc main*() =
               hit = true
           doAssert hit, "reopen moved " & $s.line & "/" & $s.point
         st.shutdown()
+
+      block flagged_stations:
+        let path = fx.dir / "flagged.s"
+        var survey = SpsFile(headers: @[SpsHeader(code: "00", data: "SPS 2.1;")])
+        for i in 1..26:
+          let ballpark = i <= 13
+          var point = initSpsPoint()
+          (point.kind, point.line, point.point, point.index) = (pkSource, 2050.0, float(i), 1)
+          point.easting = (if ballpark: 10.0 else: -96.0) + float(i) / 8.0
+          point.northing = if ballpark: 50.0 else: 100.0 + float(i)
+          survey.points.add point
+        let issues = writeSps(survey, path)
+        doAssert issues.len == 0, $issues
+        let input = readSps(path).points
+        doAssert input.len == 26, $input.len
+        var rows: seq[string]
+        for i, point in input:
+          let flag = if i < 13: "ballpark" else: "failed"
+          rows.add $point.line & "/" & $point.point & " | " & flag & " | " &
+            $point.easting & " | " & $point.northing
+        for fromAgent in [false, true]:
+          let job = fx.dir / (if fromAgent: "flagged-map" else: "flagged-join")
+          var st = start(config)
+          st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
+          doAssert st.settle(st.inProject and st.projectOpening.len == 0), st.story
+          st.setNow("EPSG:26914", "is now NAD83")
+          st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: path, code: "EPSG:4267",
+            byHand: true))
+          var picked = CrsDef()
+          doAssert st.settle(st.crsChoices.chosenFor(path, picked)), st.story
+          if fromAgent:
+            st.apply Command(kind: ckAgentLevel, agentLevel: alChange)
+            var applied = false
+            let answer = st.runCommand(Frontend(), $(%*{"kind": "join geometry",
+              "joinFiles": [{"path": path, "kind": "SPS"}]}), applied)
+            doAssert applied, answer
+            doAssert "Flagged stations" notin answer, answer
+            doAssert st.settle(st.joinReport.outcome == joMapOnly and not st.importing), st.story
+          else:
+            st.openSeismic(sgy)
+            st.importFor(@[JoinFile(path: path, kind: jkSps)])
+            doAssert st.joinReport.outcome in {joJoined, joNothing}, st.story
+            let summary = st.joinReport.words.join("\n")
+            doAssert summary.count("and 3 more (the Import survey report lists them all)") == 2,
+              st.story
+          let text = st.joinReport.words.join("\n")
+          doAssert text.endsWith(rows.join("\n")), text & "\nExpected rows:\n" & rows.join("\n")
+          doAssert not st.said("Flagged stations"), st.story
+          st.shutdown()
 
       block identical_s:
         let job = fx.dir / "same"

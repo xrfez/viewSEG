@@ -57,6 +57,8 @@ filters, output and slice choices), so the whole job can be copied or handed ove
 keeps the underlays and the project's coordinate system. That system is locked while a survey
 is imported, and a seismic file whose headers state systems and none of them is the project's is warned
 about once.
+The **Import survey** report lists every station flagged during coordinate transformation,
+with its coordinates as read from the survey file.
 The records of each file (kills, reversals) live in a database file on your computer, and
 **Project > Database** writes a backup copy into the project folder or brings it back on
 another machine. A project is optional. See [projects](docs/project.md).

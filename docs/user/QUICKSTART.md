@@ -1742,6 +1742,10 @@ Messages keeps it:
   survey's; or replaced);
 - what the survey files' headers say of the datum, the projection and the units.
 
+If a coordinate transformation uses a ballpark operation or fails for any station, the
+**Imported** report ends with a table of those stations. Each row gives the line and point,
+what happened, and the original X and Y in the survey file's units.
+
 **Select unmatched traces** selects the traces the survey has no source or receiver
 for, in the plot and on the map (and shows their record when the one on show has none).
 Values from the survey are drawn in the accent colour in the display header over the

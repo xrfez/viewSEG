@@ -321,10 +321,10 @@ proc gather(p: var Placing) =
   p.ys.setLen 0
   p.at.setLen 0
 
-proc run(p: var Placing; label: proc (i: int): string) =
+proc run(p: var Placing; label: proc (i: int): string; tableLabel: proc (i: int): string = nil) =
   ## Places the gathered points, in the buffers, unless this mode leaves them.
   if p.mode == pmPlacer and p.xs.len > 0:
-    p.placer.place(p.xs, p.ys, label)
+    p.placer.place(p.xs, p.ys, label, tableLabel)
   elif p.mode != pmPlacer:
     inc p.report.points, p.xs.len
 
@@ -343,9 +343,17 @@ proc place*(p: var Placing; part: var SpsFile) =
     else:
       inc p.report.withoutCoordinates
   let at = addr p.at
-  p.run(proc (k: int): string =
+  let label = proc (k: int): string =
     let r = addr pts[][at[][k]]
-    r.lineName & "/" & r.pointName)
+    r.lineName & "/" & r.pointName
+  let tableLabel = proc (k: int): string =
+    # The streaming SPS reader keeps numeric line and point values without their text.
+    let r = addr pts[][at[][k]]
+    if r.lineName.len == 0 or r.pointName.len == 0:
+      let line = if r.lineName.len == 0: $r.line else: r.lineName
+      let point = if r.pointName.len == 0: $r.point else: r.pointName
+      result = line & "/" & point
+  p.run(label, tableLabel)
   if p.mode == pmPlacer:
     for k, i in p.at:
       pts[][i].easting = p.xs[k]
