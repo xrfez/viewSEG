@@ -97,17 +97,18 @@ proc pushStartDrop(paths: openArray[string]) =
   doAssert SDL_PushEvent(addr event)
 
 proc observedStart(config: string; cmd: CommandLine; expectFile = false): StartObservation =
-  let deadline = getMonoTime() + initDuration(seconds = 10)
   var seen = StartObservation()
+  var started: MonoTime
   proc look(f: FrameInfo) =
     inc seen.frames
+    if f.index == 0: started = getMonoTime()
     seen.project = f.core.project.dir
     seen.refusal = f.core.openRefusal
     for session in f.core.sessions:
       if session.path.extractFilename == record.extractFilename: seen.record = true
     if ((seen.project.len > 0 or seen.refusal.len > 0) and
         (not expectFile or seen.record) and f.core.projectOpening.len == 0) or
-        getMonoTime() > deadline:
+        overdue(f.index, 60, started):
       f.stop()
   proc failed(f: StartupFailure) =
     inc seen.failures
