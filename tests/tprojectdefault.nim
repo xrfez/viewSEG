@@ -37,6 +37,8 @@
 ## Leaving the probe handle open prevents a later open from taking the lock.
 ## Taking the job error only from the fallback result leaves startup Open done with an
 ## empty error when default opens.
+## With removing a queued project open not ending that project work, the browse and Open
+## after removal stayed queued behind a project that would never open.
 ##
 ## Quick; headless.
 
@@ -204,6 +206,29 @@ proc main*() =
       doAssert st.project.dir == home
       doAssert st.sessions.anyIt(it.path == segy), "the file opened in the gap was closed"
       doAssert st.fileList.folder == canonical(listed), st.fileList.folder
+      st.finish()
+    block removedQueuedProjectOpenReleasesBrowseAndOpen:
+      let segy = canonical(fx.oneTraceSegy())
+      let listed = fx.dir / "listed-after-removal"
+      createDir(listed)
+      var gate: Gate
+      gate.close()
+      var st = start(config)
+      discard st.jobs.submit(JobSpec(title: "Hold the lane", lane: jlInteractive,
+        cancellable: false), proc (ctx: JobContext) {.gcsafe.} =
+        {.cast(gcsafe).}: gate.waitAt(ctx))
+      st.apply Command(kind: ckOpenProject, projectPath: job)
+      let queued = st.jobs.active[^1].id
+      doAssert queued != NoJob and st.jobs.info(queued).get.state == jsQueued,
+        "the project open was not queued"
+      st.apply Command(kind: ckRemoveJob, job: queued)
+      st.apply Command(kind: ckBrowse, paths: @[listed], origin: coAgent)
+      st.apply Command(kind: ckOpen, paths: @[segy])
+      gate.open()
+      doAssert st.settled(st.inProject and st.jobs.active.len == 0)
+      doAssert st.project.dir == home
+      doAssert st.fileList.folder == canonical(listed), "browse stayed queued"
+      doAssert st.sessions.anyIt(it.path == segy), "Open stayed queued"
       st.finish()
     block startGapWaitsForAShotLog:
       # a shot log imported in the gap is the project's: it is not dropped when it lands

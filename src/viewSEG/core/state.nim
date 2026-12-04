@@ -16419,6 +16419,7 @@ proc applyCmdRemoveJob(state: var AppState; cmd: Command) =
     # A queued job never runs now, so it never finishes either: an open
     # left waiting would refuse every later open of its file.
     if job.get.state == jsQueued:
+      if cmd.job == state.project.job: discard state.endProjectWork(job.get)
       state.underlayJobEnded(cmd.job)
       state.loading.keepItIf(it.job != cmd.job)
       for i, p in state.opening:
