@@ -91,7 +91,8 @@ Land 2026/                  the project folder: this is what is opened
 not there, not in the project folder. This file also holds the job tables. The two preplot tables,
 `preplot_receiver` and `preplot_source`, hold easting, northing and elevation keyed
 by line and point. Import survey and Update survey fill these tables from the copies they
-accept. Creating a project from the current map imports that survey into the new project.
+accept. Creating a project from the current map keeps its survey files for the map.
+Import the survey in the new project to fill its database tables.
 Opening a project restores its survey for the map and leaves its database rows as saved.
 A new or missing database starts with empty tables. Import the files again to fill them.
 Each supplied R or S file replaces its preplot independently. An empty station file clears
@@ -632,9 +633,9 @@ sentence says why, and the project open stays open.
 
 **A project change is a new start of the program.** **Project > Open project...** (a folder
 dialog), **Project > Recent projects**, a drop of a project folder, **Project > New project**
-and **Project > Close project** do what quitting does: every job is stopped, and the
-settings, the window layout, the project and its edits are written, within the quit's own
-time limits. Then the window closes, and viewSEG starts again in the project chosen (Close:
+and **Project > Close project** do what quitting does: survey work finishes, other running jobs are asked to stop, and
+the settings, window layout, project and edits are written within the quit's usual time
+limits for those writes. Then the window closes, and viewSEG starts again in the project chosen (Close:
 in the default project) and opens its window there. Nothing of the project left stays
 behind: the program is a new one. What the program was started with for that run goes on:
 agent control, when it is on at the change, is on again at the same socket and level

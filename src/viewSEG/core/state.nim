@@ -10781,7 +10781,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
       else:
         state.markImporting(files)
         state.projectChanged()
-        state.keepSurvey(files)
+        state.keepSurvey(files, mapOnly = true)
   if news.created:
     for s in state.sessions:
       if state.surveyMatchable and not s.gathered and state.joinedOf(s.id) < 0:

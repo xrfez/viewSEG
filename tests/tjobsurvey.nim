@@ -30,12 +30,13 @@
 ## Using only indexed geometry for receiver membership lost both receiver results
 ## in partialFills, where the worker is given the original ordered station rows.
 ## An unmapped first station hid the original row numbers in the conflict warning.
-## Discarded station files contributed positions on import and when starting a project.
+## Discarded station files contributed positions on import.
+## Creating a project from the current map with the import fill enabled wrote receiver rows.
 ## Requiring an SPS R file for receiver results discarded the matched CSV receiver.
 ## Treating an empty receiver CSV as absent left the previous receiver results.
 ## Leaving the preplot deletes out of Clear survey left the seeded station rows behind.
 ## Without the fill after the retained copies were restored, the station import
-## and the new project from the current map left receiver results empty.
+## left receiver results empty.
 ## The generated O copy's restore supplies counts, including when seismic
 ## is reopened after the O layer arrives and while the fills are still queued.
 ## Replacing the accepted survey on an S-only copy lost 96 R rows on reopen.
@@ -55,7 +56,6 @@
 ## Writing before the copy accepted a reduced R file even when its copy failed.
 ## Cancelling the receiver restore for a source-only import lost every R row.
 ## Filling from the join counted shots in an O file the project did not keep.
-## Using the last join for a new project missed R stations added later to the map.
 ## Whole-survey replacement lost the accepted R copy and cancelled a queued R copy.
 ## Leaving before taking the copy's completed mail lost its accepted R file on reopen.
 ## Bypassing the Close wait on quit or switch left pending Clear jobs behind.
@@ -452,9 +452,11 @@ proc main*() =
     st.apply Command(kind: ckNewProject, projectPath: root / "JobNewFromMap", useSurvey: true)
     doAssert st.settle(st.inProject and st.project.survey == srLoaded and st.jobs.active.len == 0)
     doAssert st.project.doc.survey.len == 2
-    doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_receiver") == 96,
-      "new project missed R added to the map after the join"
-    doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_source") == 6
+    doAssert st.survey.layers.anyIt(it.points[prReceiver].len == 96)
+    doAssert st.survey.layers.anyIt(it.points[prSource].len == 6)
+    for table in ["preplot_receiver", "preplot_source", "job_receiver", "job_source"]:
+      doAssert cell(st.recordsFile, "SELECT count(*) FROM " & table) == 0,
+        "Creating a project from the map wrote rows to " & table
     discard st.shutdown()
 
   block keptStationFile:
@@ -482,12 +484,16 @@ proc main*() =
       doAssert st.project.doc.survey.len == 2
       for copy in st.project.doc.survey:
         doAssert copy.copy.endsWith("kept-source.s") or copy.copy.endsWith("kept-receiver.r")
-      doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_source") == 1,
-        "discarded source positions for " & job
-      doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_source WHERE easting=2002588") == 1
-      doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_receiver") == 1
-      doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_receiver WHERE easting=2000003") == 1
-      doAssert cell(st.recordsFile, "SELECT count(*) FROM job_receiver") == 1
+      if existing:
+        doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_source") == 1,
+          "discarded source positions for " & job
+        doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_source WHERE easting=2002588") == 1
+        doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_receiver") == 1
+        doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_receiver WHERE easting=2000003") == 1
+        doAssert cell(st.recordsFile, "SELECT count(*) FROM job_receiver") == 1
+      else:
+        for table in ["preplot_receiver", "preplot_source", "job_receiver", "job_source"]:
+          doAssert cell(st.recordsFile, "SELECT count(*) FROM " & table) == 0
       discard st.shutdown()
 
   block csvSurvey:
@@ -1164,8 +1170,9 @@ proc main*() =
     st.apply Command(kind: ckNewProject, projectPath: job, useSurvey: true)
     doAssert st.settle(st.inProject and st.recordsReady and st.project.survey == srLoaded and
       st.jobs.active.len == 0), "the new project did not keep the survey"
-    doAssert cell(st.recordsFile, "SELECT count(*) FROM job_receiver") == 96,
-      "a new project did not store 96 receivers"
+    doAssert st.survey.layers.anyIt(it.points[prReceiver].len == 96)
+    doAssert cell(st.recordsFile, "SELECT count(*) FROM job_receiver") == 0,
+      "Creating a project from the map wrote receiver results"
     discard st.shutdown()
 
   block close_while_queued:
