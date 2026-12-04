@@ -1053,25 +1053,30 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   also holds the job tables (`job_source`, one row per shot-log row; `job_source_text`,
   the log's other columns; `job_receiver`, one row per receiver station).
   The tables `preplot_receiver` and `preplot_source` each hold one placed position
-  per line and point. The join and restore workers capture SPS points in file order
-  after placement and before geometry indexing. Each point keeps its input station ordinal
-  for conflict messages, and a fill uses the station ranges of the files the project keeps.
-  CSV receiver stations supply receiver results. Each fill replaces the R and S kinds
-  it received in the same transaction as the template counts. Survey writes stay in submission
-  order on the store's exclusive job resource, including when jobs are moved in the queue.
-  A partial import can then preserve the kinds supplied by an earlier fill. The project reads
-  back the accepted copies after a map-only import to refresh the database. Saving a shot log
-  of a writable project with an id, and opening such a project, writes `job_source` and
+  per line and point. The survey fill starts from the restore worker's result, both at
+  reopen and after the project has accepted its survey copies. The worker reads the
+  retained survey from `survey.bin`, skips superseded files, and captures placed SPS
+  points in file order. Each point keeps its input station ordinal for conflict messages.
+  Copies and reads share the survey folder's ordered job resource so an accepted read
+  can supply its rows before a later copy replaces the store. Only the latest read supplies
+  the project's geometry. Each fill replaces its supplied R or S preplot independently in
+  the same transaction as the receiver results and template counts. A supplied empty R or S
+  clears its preplot. An omitted kind keeps its positions, and SEG P1 leaves both preplots in
+  place. A receiver CSV supplies receiver results even when it has only a header. Survey writes
+  stay in submission order on the database's exclusive job resource, including when jobs are
+  moved in the queue. A partial fill can then preserve the kinds supplied by an earlier fill.
+  Saving a shot log of a writable project with an id, and opening such a project, writes `job_source` and
   `job_source_text` through one store-thread request; a second open replaces those rows.
   Removing one stored shot log, and Clear shot log, deletes the rows of each stored name
   it removes, the same way. A survey restored or imported into such a project writes
   `job_receiver` (one row per finite receiver line and point) and sets `template_receivers`
   (receivers of a source in the X records; NULL when there are none) and `template_sources`
-  (sources that call a receiver in the O records; NULL when there are none) from the
-  geometry in memory, in one store-thread request. The fill counts a made O file
-  only for the survey it was made for. A later fill of the same survey keeps stored
-  counts where it has no new count. A new survey without O clears those counts
-  even if it omits R. Clear survey cancels pending fills and takes the same exclusive
+  (sources that call a receiver in the O records) from the retained geometry in one
+  store-thread request. Accepting a generated O refreshes counts without replacing
+  station rows. O records set the counts of omitted receivers to zero, including when
+  the X is unchanged and R is absent. A later fill of the same X without O keeps stored
+  counts for surviving receivers. A new survey without O sets those counts to NULL even
+  if it omits R. Clear survey cancels pending fills and takes the same exclusive
   database job resource. Its transaction empties both preplots and the receiver results.
   Shot-log rows stay and their template totals become NULL. A shot log stored while
   a survey is loaded sets `template_receivers` again after its replace. A read-only project,
