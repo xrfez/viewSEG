@@ -33,7 +33,7 @@ type
   FlaggedInput* = object
     ## A flagged station's coordinates before placement.
     x*, y*: float               ## X and Y handed to the placer before transformation.
-    label*: string              ## Table label when the summary label lacks a line or point.
+    label*: string              ## Fallback label when the station lacks a written line or point.
     writtenCoordinates*: string ## Formatted X and Y when the file uses another representation.
 
   CoordReport* = object
@@ -116,13 +116,12 @@ func targetText(r: CoordReport; fileName: string): string =
   else:
     "the project's system, " & labelText(r.target, fileName)
 
-func stationsText(stations: seq[string]; moreHint: string;
-    input: seq[FlaggedInput]; useInputLabels: bool): string =
+func stationsText(stations: seq[string]; moreHint: string; input: seq[FlaggedInput]): string =
   ## "station 2001/101" or "stations a, b, c and 40 more (...)": at most 10 named.
   result = if stations.len == 1: "station " else: "stations "
   for i in 0 ..< min(stations.len, 10):
     if i > 0: result.add ", "
-    let hasLabel = useInputLabels and i < input.len and input[i].label.len > 0
+    let hasLabel = i < input.len and input[i].label.len > 0
     result.add (if hasLabel: input[i].label else: stations[i])
   if stations.len > 10:
     result.add " and " & $(stations.len - 10) & " more"
@@ -195,27 +194,28 @@ func transformedText(r: CoordReport; fileName: string): string =
     " to " & targetText(r, fileName) & ", by " & operationWords(r)
   result.add ": " & countText(r.points) & (if r.points == 1: " point." else: " points.")
 
-func countsText(r: CoordReport; fileName, moreHint: string; mapImport = false): string =
+func countsText(r: CoordReport; fileName, moreHint: string): string =
   result = fileName & ": of " & countText(r.points) &
     (if r.points == 1: " point, " else: " points, ")
   var parts: seq[string]
   if r.ballpark > 0:
     parts.add countText(r.ballpark) & " went through a ballpark operation (datum " &
       "differences ignored: errors of up to hundreds of metres): " &
-      stationsText(r.ballparkStations, moreHint, r.ballparkInput, mapImport) & "."
+      stationsText(r.ballparkStations, moreHint, r.ballparkInput) & "."
   if r.outsideArea > 0:
     parts.add countText(r.outsideArea) & (if r.outsideArea == 1: " lies" else: " lie") &
       " outside the stated area of use of the operation used."
   if r.failed > 0:
     parts.add countText(r.failed) & " could not be transformed and " &
       (if r.failed == 1: "is" else: "are") & " left off the map: " &
-      stationsText(r.failedStations, moreHint, r.failedInput, mapImport) & "."
+      stationsText(r.failedStations, moreHint, r.failedInput) & "."
   result.add parts.join(" ")
 
 func mapImportFlagWords*(r: CoordReport; fileName: string): string =
-  ## The coordinate warnings in a map-only import report, naming up to ten stations per kind.
+  ## The coordinate warnings in a map-only import report, naming up to ten stations per kind
+  ## by line and point, using their numeric values when needed.
   if r.ballpark > 0 or r.outsideArea > 0 or r.failed > 0:
-    result = countsText(r, fileName, "", mapImport = true)
+    result = countsText(r, fileName, "")
 
 func wayText(r: CoordReport; w: BetterWay; fileName: string; mapLoad = false): string =
   let many = w.grids.len > 1
@@ -261,7 +261,8 @@ func coordWords*(report: CoordReport; fileName: string;
     mapLoad = false): seq[(Severity, string)] =
   ## The Messages lines for one file's report: the failure alone, or "same
   ## system" alone, or the transform, the counts of points that were not clean,
-  ## and a line for each better way that needs missing grid files. `mapLoad`: the file
+  ## and a line for each better way that needs missing grid files. The short station lists
+  ## give line and point, using their numeric values when needed. `mapLoad`: the file
   ## was loaded for the map only, not imported: the words say "loaded" and do not name
   ## the Import survey window or its report.
   if report.failure.len > 0:

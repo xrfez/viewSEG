@@ -30,6 +30,8 @@
 ## With the map-only table still attached, the agent import report contained
 ## the table heading. With the direct import table appended twice, the heading
 ## count was two.
+## With numeric station labels skipped in the short summaries, the direct report
+## and the map-load warning showed slashes in place of line and point numbers.
 
 import std/[json, math, os, sequtils, strutils]
 import parseSEG
@@ -317,6 +319,11 @@ proc main*() =
               st.story
             let lines = summary.splitLines()
             let expected = tables[0] & tables[1]
+            let short = lines[0 ..< lines.find(expected[0])].join("\n").replace(".00", ".0")
+            for line in ["2050.0", "2051.0"]:
+              for point in ["10.0", "23.0"]:
+                doAssert line & "/" & point & " and 3 more" in short,
+                  "Direct import summary missing numeric station " & line & "/" & point
             for table in tables:
               doAssert lines.count(table[0]) == 1, "Expected one " & table[0]
             doAssert lines[lines.find(expected[0]) .. ^1] == expected, summary
@@ -325,6 +332,10 @@ proc main*() =
             doAssert "the Import survey report lists them all" notin summary, summary
             if mode != "restored":
               doAssert st.said("and 3 more (the Messages list names them)"), st.story
+              let messages = st.story.replace(".00", ".0")
+              for point in ["10.0", "23.0"]:
+                doAssert "2050.0/" & point & " and 3 more" in messages,
+                  "Map-load warning missing numeric station 2050.0/" & point
             if mode in ["agent", "loaded", "restored"]:
               doAssert summary.count("and 3 more") == 2, summary
               let names = summary.replace(".00", ".0")
