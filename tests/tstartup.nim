@@ -33,6 +33,7 @@
 ## On the old start path, the matrix found files and drops sent to default instead of
 ## the last project, mixed project/data paths losing the project, and an explicit missing
 ## default leaving startup without a project.
+## With the old lock ignored, a positional project with no document reopened the saved project.
 ## With no folder write check, a writable old lock let startup open the unwritable project.
 ## When a failed document stat counted as absent, startup opened the saved project instead.
 ## With the project path first and the warning after the readouts, the cause did not fit.
@@ -356,6 +357,9 @@ proc main*() =
     block chooseStartProject:
       let target = tmp / "Requested project"
       let last = tmp / "Last project"
+      let oldLock = tmp / "Project with only an old lock"
+      createDir(oldLock)
+      writeFile(oldLock / LockName, "")
       for folder in [target, last]:
         createDir(folder)
         writeFile(documentOf(folder), projectDocument(ProjectDoc(name: folder.extractFilename)))
@@ -371,6 +375,7 @@ proc main*() =
           ("drop-document-and-file", @[], @[documentOf(target), record], true, target, true),
           ("argument-and-drop", @[record], @[target], true, target, true),
           ("explicit-and-file", @["--project=" & target, record], @[], true, target, true),
+          ("old-lock-only", @[oldLock, record], @[], true, "", true),
           ("missing-explicit-default", @["--project=" & tmp / "missing-explicit-default" /
             DefaultProjectName, record], @[], true, "", true)]:
         let config = tmp / name
@@ -385,6 +390,9 @@ proc main*() =
             (expectFile and not opened.record) or
             (want.len > 0 and dirExists(config / DefaultProjectName)):
           errors.add name & ": " & $opened
+        elif name == "old-lock-only" and
+            (oldLock notin opened.refusal or "there is no project.nif" notin opened.refusal):
+          errors.add name & ": missing document refusal: " & opened.refusal
       doAssert errors.len == 0, errors.join("\n")
 
     block startupListingsKeepTheProject:
