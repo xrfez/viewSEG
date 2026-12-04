@@ -60,7 +60,8 @@ is imported, and a seismic file whose headers state systems and none of them is 
 about once.
 The coordinate-system chooser counts grid files and creates the project grids folder in
 background jobs. Each row shows its count when available. The chooser shows why a folder
-could not be read completely or created, or why the job stopped.
+could not be read completely or created, including permission errors while resolving links.
+It also shows why a job stopped.
 If the chooser has closed, the file manager still opens the requested grid folder,
 or **Messages** gives the refusal reason, provided the same project is still open.
 With a seismic file open, the **Import survey** report lists every station

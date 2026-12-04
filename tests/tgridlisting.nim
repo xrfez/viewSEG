@@ -4,6 +4,7 @@
 ## Leaving stale errno set made a complete listing look like a read failure.
 ## Treating links to directories as files counted a directory link ending in .tif.
 ## Skipping metadata for unknown entry types counted directories as grids.
+## Treating denied link metadata like a missing target counted a directory link as a grid.
 ## With -d:gridMetadataFault and --dynlibOverride:kernel32 on Windows, a failed
 ## metadata lookup after opening the folder left its handle valid.
 
@@ -13,9 +14,26 @@ import viewSEG/core/[filesystem, gridfolders]
 when defined(linux):
   import std/posix
 
-  {.passL: "-Wl,--wrap=readdir".}
+  {.passL: "-Wl,--wrap=readdir,--wrap=stat,--wrap=lstat".}
 
   var readingGrids, sawGrid, leaveStaleError, unknownEntryTypes: bool
+
+  var inaccessibleLink, vanishedEntry: string
+
+  proc realStat(path: cstring; info: var Stat): cint {.importc: "__real_stat", cdecl.}
+  proc realLstat(path: cstring; info: var Stat): cint {.importc: "__real_lstat", cdecl.}
+
+  proc linkStat(path: cstring; info: var Stat): cint {.exportc: "__wrap_stat", cdecl.} =
+    if inaccessibleLink.len > 0 and path == inaccessibleLink.cstring:
+      errno = EACCES
+      return -1
+    result = realStat(path, info)
+
+  proc entryStat(path: cstring; info: var Stat): cint {.exportc: "__wrap_lstat", cdecl.} =
+    if vanishedEntry.len > 0 and path == vanishedEntry.cstring:
+      errno = ENOENT
+      return -1
+    result = realLstat(path, info)
 
   proc realReadDir(dir: ptr DIR): ptr Dirent {.importc: "__real_readdir", cdecl.}
 
@@ -111,6 +129,31 @@ proc main*() =
       unknownEntryTypes = false
       doAssert unknown == GridFileCount(files: 3),
         "entries with unknown types use their metadata to read the count"
+
+      inaccessibleLink = folder / "directory-link.tif"
+      let denied = countGridFiles(folder)
+      unknownEntryTypes = true
+      let deniedUnknown = countGridFiles(folder)
+      unknownEntryTypes = false
+      inaccessibleLink = ""
+      let permission = GridFileCount(problem: osErrorMsg(OSErrorCode(EACCES)))
+      doAssert denied == permission, "denied link metadata is a listing failure: " & $denied
+      doAssert deniedUnknown == permission,
+        "denied link metadata with unknown entry types is a listing failure: " & $deniedUnknown
+
+      unknownEntryTypes = true
+      vanishedEntry = folder / "a.tif"
+      let missingEntry = countGridFiles(folder)
+      vanishedEntry = ""
+      unknownEntryTypes = false
+      doAssert missingEntry == GridFileCount(problem: osErrorMsg(OSErrorCode(ENOENT))),
+        "a vanished entry with unknown type is a listing failure: " & $missingEntry
+
+    createSymlink(folder / "missing", folder / "dangling-link.tif")
+    let file = folder / "a.tif"
+    createSymlink(file / "missing", folder / "nondirectory-link.tif")
+    doAssert countGridFiles(folder) == GridFileCount(files: 5),
+      "missing link targets keep their existing count"
 
 when isMainModule:
   main()

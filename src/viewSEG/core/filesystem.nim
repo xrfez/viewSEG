@@ -306,9 +306,32 @@ iterator walkDir*(_: FileSystem; dir: string; relative = false;
   for x in os.walkDir(dir, relative = relative, checkDir = checkDir):
     yield x
 
+when not defined(windows):
+  proc checkedLinkKind(path: string): PathComponent =
+    var info: posix.Stat
+    if posix.stat(path.cstring, info) == 0:
+      result = if posix.S_ISDIR(info.st_mode): pcLinkToDir else: pcLinkToFile
+    else:
+      let code = osLastError()
+      if code notin [OSErrorCode(posix.ENOENT), OSErrorCode(posix.ENOTDIR)]:
+        raiseOSError(code, path)
+      result = pcLinkToFile
+
+  proc checkedEntryKind(path: string): PathComponent =
+    var info: posix.Stat
+    if posix.lstat(path.cstring, info) != 0:
+      raiseOSError(osLastError(), path)
+    if posix.S_ISLNK(info.st_mode):
+      result = checkedLinkKind(path)
+    elif posix.S_ISDIR(info.st_mode):
+      result = pcDir
+    else:
+      result = pcFile
+
 iterator walkDirChecked*(_: FileSystem; dir: string): tuple[kind: PathComponent; path: string] =
   ## Lists the immediate children of `dir`. Raises `OSError` if opening or
-  ## reading the directory fails, including after some entries have been yielded.
+  ## reading the directory fails, including a failure to resolve a link's type.
+  ## Missing link targets are still listed as links to files.
   enter(foList, dir)
   when defined(windows):
     for entry in os.walkDir(dir, checkDir = true):
@@ -330,11 +353,11 @@ iterator walkDirChecked*(_: FileSystem; dir: string): tuple[kind: PathComponent;
           when compiles(entry.d_type):
             case entry.d_type
             of posix.DT_DIR: pcDir
-            of posix.DT_LNK: (if os.dirExists(path): pcLinkToDir else: pcLinkToFile)
-            of posix.DT_UNKNOWN: os.getFileInfo(path, followSymlink = false).kind
+            of posix.DT_LNK: checkedLinkKind(path)
+            of posix.DT_UNKNOWN: checkedEntryKind(path)
             else: pcFile
           else:
-            os.getFileInfo(path, followSymlink = false).kind
+            checkedEntryKind(path)
         yield (kind, path)
 
 iterator walkFiles*(_: FileSystem; pattern: string): string =
