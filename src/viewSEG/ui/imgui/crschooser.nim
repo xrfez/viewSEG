@@ -141,10 +141,7 @@ proc drawGrids(c: var CrsChooser; st: AppState; t: Theme; marks: var Marks) =
     if not c.grids.creating:
       c.gridPaths = folders
       c.grids.requestGrids(st.jobs, folders)
-  var rows = gridRowsFor(folders, st.inProject)
-  for i, count in c.grids.counts:
-    rows[i].files = count.files
-    rows[i].problem = count.problem
+  let rows = gridRowsFor(folders, st.inProject, c.grids.counts)
   igTextWrapped("%s", rows.gridLineWords(c.grids.counting).cstring)
   marks.mark("crs.grids")
   if c.grids.counting: marks.mark("crs.grids.counting")

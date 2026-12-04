@@ -2,10 +2,12 @@
 ## reasons and a folder to open as soon as creation succeeds.
 ## Seen to fail with the failure reasons discarded, the creation reply delayed until
 ## after counting, or polling left pending after a cancellation.
+## Rendering unreported counts as zero after a stop showed "none" on both rows.
 
 import std/[options, os, strutils]
 import viewSEG/core/[crsjobs, gridfolders, inbox, jobs, threads]
 import viewSEG/core/app/gridfolderstate
+import viewSEG/view/gridwords
 import utils/[faultyfs, fixtures, waiting]
 
 template take(s: var GridFolderState; jobs: Jobs): bool =
@@ -105,6 +107,11 @@ proc main*() =
     release(settings)
     doAssert s.take(jobs)
     doAssert calls(foStat, bundled) == laterStats, "cancelled counting skips later folders"
+    doAssert s.problem == "The grid folder job was stopped." and s.counts.len == 0
+    let rows = gridRowsFor([settings, bundled], inProject = false, counts = s.counts)
+    let stopped = rows.gridLineWords(s.counting)
+    doAssert stopped == "Grid folders: <settings>/grids, <program>/grids.",
+      "stopped grid rows show their names without counts: " & stopped
 
     let beforeWork = fx.dir / "before-work"
     fault(beforeWork, fkHang, {foStat})

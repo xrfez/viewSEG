@@ -7,16 +7,17 @@
 ## folder not left out when no project is open, `noProject` named it.
 ## Removing the pending status or the read failure lost that text. Removing the directory
 ## check, the missing-folder case or the empty-path refusal failed their assertions.
+## Treating a failed read as a count of zero filled a row that had only an error.
 
-import std/[os, strutils]
+import std/[options, os, strutils]
 import viewSEG/core/gridfolders
 import viewSEG/view/gridwords
 
 proc main*() =
   block counts:
-    let rows = [GridFolderRow(label: "<project>/grids", files: 1),
-      GridFolderRow(label: "<settings>/grids", files: 0),
-      GridFolderRow(label: "<program>/grids", files: 3)]
+    let rows = [GridFolderRow(label: "<project>/grids", files: some(1)),
+      GridFolderRow(label: "<settings>/grids", files: some(0)),
+      GridFolderRow(label: "<program>/grids", files: some(3))]
     doAssert gridLineWords(rows) ==
       "Grid folders: <project>/grids (1 file), <settings>/grids (none), " &
       "<program>/grids (3 files).", gridLineWords(rows)
@@ -25,6 +26,11 @@ proc main*() =
       "<program>/grids (counting...).", "pending grid counts say counting..."
     doAssert gridLineWords([GridFolderRow(label: "<project>/grids", problem: "drive refused")]) ==
       "Grid folders: <project>/grids (drive refused).", "the grid line gives the read failure"
+    let mixed = gridRowsFor(["/p/grids", "/cfg/grids"], true,
+      [GridFileCount(), GridFileCount(problem: "drive refused")])
+    doAssert mixed[1].files.isNone, "a failed read provides no count"
+    doAssert gridLineWords(mixed) ==
+      "Grid folders: <project>/grids (none), <settings>/grids (drive refused), <program>/grids."
 
   block noProject:
     let rows = gridRowsFor(["/cfg/grids", "/app/grids"], false)

@@ -59,7 +59,8 @@ keeps the underlays and the project's coordinate system. That system is locked w
 is imported, and a seismic file whose headers state systems and none of them is the project's is warned
 about once.
 The coordinate-system chooser counts grid files and creates the project grids folder in
-background jobs. It shows the reason if a folder cannot be read completely or created.
+background jobs. Each row shows its count when available. The chooser shows why a folder
+could not be read completely or created, or why the job stopped.
 The file manager opens the requested grid folder even if the chooser has closed,
 provided the same project is still open.
 With a seismic file open, the **Import survey** report lists every station

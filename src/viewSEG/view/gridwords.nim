@@ -3,17 +3,17 @@
 ## and which grid a transformation of the project's survey is missing. Pure; the
 ## folders are listed by `core/gridfolders`.
 
-import std/strutils
-import ../core/coordreport
+import std/[options, strutils]
+import ../core/[coordreport, gridfolders]
 export coordreport.MissingGrid
 
 type
   GridFolderRow* = object
     ## One folder grid files are looked for in.
-    label*: string   ## how the line names it: "<project>/grids"
-    path*: string    ## where it is, there or not
-    files*: int      ## the grid files in it; 0 when it is not there
-    problem*: string ## why the folder could not be read, or empty
+    label*: string      ## how the line names it: "<project>/grids"
+    path*: string       ## where it is, there or not
+    files*: Option[int] ## the grid-file count, when available
+    problem*: string    ## why the folder could not be read, or empty
 
 const OpenProjectGridsLabel* = "Open project grids folder"
 
@@ -23,10 +23,12 @@ func filesText(n: int): string =
   of 1: "1 file"
   else: $n & " files"
 
-func gridRowsFor*(folders: openArray[string]; inProject: bool): seq[GridFolderRow] =
+func gridRowsFor*(folders: openArray[string]; inProject: bool;
+    counts: openArray[GridFileCount] = []): seq[GridFolderRow] =
   ## The rows of `AppState.gridFolders` (the project's folder when `inProject`, then the
   ## user's settings folder, then those beside the program), named as the line names them.
   ## The program's folder is always a row: with none in `folders` it has no path.
+  ## Results in `counts` correspond to the folders in order.
   var at = 0
   if inProject and folders.len > 0:
     result.add GridFolderRow(label: "<project>/grids", path: folders[0])
@@ -39,15 +41,20 @@ func gridRowsFor*(folders: openArray[string]; inProject: bool): seq[GridFolderRo
       result.add GridFolderRow(label: "<program>/grids", path: folders[i])
   else:
     result.add GridFolderRow(label: "<program>/grids")
+  for i, count in counts:
+    result[i].problem = count.problem
+    if count.problem.len == 0:
+      result[i].files = some(count.files)
 
 func gridLineWords*(rows: openArray[GridFolderRow]; counting = false): string =
-  ## The grid folders with their counts, read errors or pending status.
+  ## The grid folders with any reported counts, read errors or pending status.
   var parts: seq[string]
   for r in rows:
     let status = if counting: "counting..."
       elif r.problem.len > 0: r.problem
-      else: filesText(r.files)
-    parts.add r.label & " (" & status & ")"
+      elif r.files.isSome: filesText(r.files.get)
+      else: ""
+    parts.add r.label & (if status.len > 0: " (" & status & ")" else: "")
   result = "Grid folders: " & parts.join(", ") & "."
 
 func missingGridWords*(grids: openArray[MissingGrid]): string =
