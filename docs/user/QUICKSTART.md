@@ -757,7 +757,9 @@ on working. The status bar shows the job running, how far it is and the time lef
 - **Running:** a progress bar for each, with Cancel.
 - **Waiting:** in the order they will run, in two lanes: *foreground* for what you are
   waiting on (opening a file) and *background* for long work, so a long job never holds up
-  an open. The arrows move a job up or down its lane; the bin takes it off the list.
+  an open. The arrows move a job up or down its lane. The bin cancels a queued job and
+  takes it off the list. Project survey import, update, clear and survey-file open steps, file
+  closes, and startup jobs have no bin while they wait.
 - **Finished:** how each ended (done, failed and why, cancelled) and how long it took;
   the row shows the first line of the reason. Hover over the job title for the full reason.
   *Clear the list* empties it (Messages keeps the record).

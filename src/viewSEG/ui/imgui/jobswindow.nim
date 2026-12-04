@@ -87,9 +87,10 @@ proc drawJobs*(title: string; st: AppState; t: Theme; marks: var Marks): JobsOut
         if small(IconArrowDown, "jobs.down " & r.title, "Run it later", r.canLower, marks):
           result.commands.add Command(kind: ckReorderJob, reordered: r.id, position: r.position + 1)
         igSameLine(0, 2)
-        if small(IconTrash, "jobs.remove " & r.title, "Take it off the list: it will not run",
-            r.canRemove, marks):
-          result.commands.add Command(kind: ckRemoveJob, job: r.id)
+        if r.canRemove:
+          if small(IconTrash, "jobs.remove " & r.title, "Cancel it and take it off the list",
+              true, marks):
+            result.commands.add Command(kind: ckRemoveJob, job: r.id, queuedOnly: true)
         igSameLine(0, -1)
       laneTag(r.lane, t)
       igSameLine(0, -1)

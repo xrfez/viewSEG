@@ -1,7 +1,7 @@
 ## Removing a queued match releases the survey operation for Clear and Quit.
 ## Without a cancellation on removal, both matches left the import busy.
 
-import std/[options, os, strutils]
+import std/[options, os, sequtils, strutils]
 import viewSEG/core/state {.all.}
 import utils/[fixtures, waiting]
 
@@ -35,8 +35,10 @@ proc main*() =
         let other = st.jobs.submit(JobSpec(title: "Queued work", lane: jlInteractive,
           exclusive: @[seismic]), proc (ctx: JobContext) {.gcsafe.} = discard)
         st.apply Command(kind: ckRemoveJob, job: other)
-        for ended in st.jobs.takeFinished():
-          doAssert ended.id != other, "removing unrelated work reported a match cancellation"
+        let ended = st.jobs.takeFinished()
+        doAssert not ended.anyIt(it.id == match), "removing unrelated work cancelled the match"
+        doAssert ended.anyIt(it.id == other and it.state == jsCancelled),
+          "the unrelated job did not report its own cancellation"
         st.apply Command(kind: ckRemoveJob, job: match)
         doAssert st.jobs.info(match).isNone, "the queued match was not removed"
         discard st.drainInbox()

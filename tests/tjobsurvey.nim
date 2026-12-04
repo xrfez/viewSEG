@@ -68,6 +68,9 @@
 ## An idle Jobs list let the test read preplot before a timed-out write committed.
 ## Without filtering Update to changed copies, an S update refilled the empty R table.
 
+## Ignoring ordered work allowed Jobs to remove a queued survey restore.
+## Omitting the ending on owner cancellation left the survey loading.
+
 import std/[atomics, json, options, os, sequtils, strutils, times]
 import parseSEG
 import viewSEG/core/[inbox, jobsurvey]
@@ -596,7 +599,7 @@ proc main*() =
       st.apply Command(kind: ckCancelJob, job: reader)
       doAssert not st.jobs.info(reader).get.cancelRequested, "Jobs cancelled one survey reader"
       doAssert not st.jobs.reorder(waiting, 0), "Jobs moved one survey reader"
-      doAssert st.jobs.remove(waiting).isNone, "Jobs removed one survey reader"
+      doAssert st.jobs.remove(waiting) == jrRequired, "Jobs removed one survey reader"
       st.apply Command(kind: ckClearSurvey)
       doAssert st.said(Busy), "Clear was accepted during an import"
       doAssert not st.jobs.info(reader).get.cancelRequested, "Clear stopped the survey reader"
@@ -1245,6 +1248,44 @@ proc main*() =
       "Close stopped the queued fill"
     doAssert cell(recordsFileIn(config), "SELECT count(*) FROM job_receiver") == 0,
       "a queued fill wrote the user database"
+    discard st.shutdown()
+
+  block removedRestore:
+    let config = root / "config-remove-restore"
+    let job = root / "JobRemoveRestore"
+    block make:
+      var st = start(config)
+      st.openNew(job)
+      st.show()
+      st.joinLand()
+      st.surveyStored()
+      discard st.shutdown()
+    var st = start(config)
+    var gate: Gate
+    defer: gate.open()
+    discard st.jobs.submit(JobSpec(title: "Hold the restore lane", lane: jlBackground),
+      proc (ctx: JobContext) {.gcsafe.} =
+      {.cast(gcsafe).}: gate.waitAt(ctx))
+    st.apply Command(kind: ckOpenProject, projectPath: job)
+    doAssert st.settle(st.project.survey == srLoading), "survey restore was not requested"
+    let restore = st.jobs.list.filterIt(it.spec.title == "Load the project's survey")
+    doAssert restore.len == 1 and restore[0].state == jsQueued, "survey restore was not queued"
+    st.apply Command(kind: ckRemoveJob, job: restore[0].id)
+    doAssert st.jobs.info(restore[0].id).get.state == jsQueued,
+      "Jobs removed an ordered survey restore"
+    doAssert st.jobs.cancel(restore[0].id, force = true), "the owner could not retire the restore"
+    discard st.drainInbox()
+    doAssert st.project.survey == srNone, "the project still says its survey is loading"
+    doAssert st.said("Load the project's survey was cancelled."), "restore did not end cancelled"
+    st.apply Command(kind: ckBrowse, paths: @[Shots])
+    doAssert st.settle(not st.fileList.scanning and st.fileList.entries.len > 0)
+    st.apply Command(kind: ckReceiverGather, gatherLine: 1, gatherPoint: 1, gatherComponent: -1)
+    doAssert st.jobs.list.anyIt(it.spec.title.startsWith("Receiver gather")),
+      "Receiver Gather was still blocked by the removed restore"
+    gate.open()
+    doAssert st.settle(st.jobs.active.len == 0), "Receiver Gather did not finish"
+    doAssert st.jobs.list.anyIt(it.spec.title.startsWith("Receiver gather") and it.state == jsDone),
+      "Receiver Gather did not run after the restore was cancelled"
     discard st.shutdown()
 
   block o_before_restore:

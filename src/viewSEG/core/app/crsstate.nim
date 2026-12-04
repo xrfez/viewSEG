@@ -26,7 +26,7 @@ type
       ## the number of the last look-up asked for or voided (`ckProjectCrs`, `ckChooseCrs`)
     crsProjectAsk: int
       ## the look-up whose answer the project's (or the run's) system takes; another is stale
-    crsFileAsks: Table[string, tuple[ask: int; store: bool; origin: CommandOrigin]]
+    crsFileAsks: Table[string, tuple[ask: int; store: bool; origin: CommandOrigin; job: JobId]]
       ## per survey file, the look-up whose answer its choice takes, whether that
       ## answer is kept on the file's survey copy (a window, or an agent who may keep),
       ## and who asked, so a late refusal uses their words
@@ -107,7 +107,8 @@ func surveyHead(crs: CrsState; path: string): int =
 
 func fileAsk*(crs: CrsState; path: string): tuple[ask: int; store: bool; origin: CommandOrigin] =
   ## The look-up still waiting for survey file `path`. The default when none is.
-  crs.crsFileAsks.getOrDefault(path)
+  let asked = crs.crsFileAsks.getOrDefault(path)
+  (asked.ask, asked.store, asked.origin)
 
 proc forgetChoice*(crs: var CrsState; path: string) =
   ## Drops the remembered keep-flag of the choice for `path`.
@@ -213,9 +214,16 @@ proc chooseCrs*(crs: var CrsState; cmd: Command; jobs: var Jobs; log: var Messag
           "look-ups for survey files were still waiting and are dropped (at most " &
           $(8 * MaxCrsChoices) & " wait at once): choose again for any file that shows no system.")
         crs.crsFileAsks.clear()
-      crs.crsFileAsks[c.path] = (crs.crsSerial, mayStore, cmd.origin)
-      discard jobs.submit(JobSpec(title: "Look up " & c.code.strip, lane: jlInteractive),
+      let job = jobs.submit(JobSpec(title: "Look up " & c.code.strip, lane: jlInteractive),
         crsCheckWork(c.code, cfFile, c.path, crs.crsSerial, inbox.poster))
+      crs.crsFileAsks[c.path] = (crs.crsSerial, mayStore, cmd.origin, job)
+
+proc endFileLookup*(crs: var CrsState; job: JobId) =
+  ## Forgets a survey source lookup that ended before it answered.
+  for path, asked in crs.crsFileAsks.pairs:
+    if job == asked.job:
+      crs.crsFileAsks.del(path)
+      break
 
 proc takeCrs*(crs: var CrsState; m: Msg; log: var MessageLog; target: Option[CrsDef];
     locked, inProject, loaded: bool; lockedWords: string): CrsTail =

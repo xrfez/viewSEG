@@ -15,6 +15,7 @@
 ## survey step exposed its cancel button or queue controls.
 ## Drawing the full two-line failure in the first finished row gave the
 ## clipper a taller row height: "a multiline failure increased the finished row height".
+## Drawing the disabled bin showed a trash button on a required queued job.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves jobs-window.png there.
@@ -46,9 +47,9 @@ var
   wait = 0             # frames since the stage began, at `since`
   since = getMonoTime()
   at: Vec2
-  ids: array[5, JobId] # Hold, QC 1, QC 2, Open, Survey
+  ids: array[6, JobId] # Hold, QC 1, QC 2, Open, Close, Survey
   reached: seq[string]
-  hiddenFirst, shownAfterClick, moved, removed, cancelled, noticed, cleared = false
+  hiddenFirst, shownAfterClick, moved, removed, cancelled, noticed, cleared, protected = false
   saved = true
   surveyControlsHidden = false
   refused: JobId
@@ -62,7 +63,9 @@ proc onFrame(f: FrameInfo) =
     ids[1] = f.core.jobs.submit(JobSpec(title: "QC 1", lane: jlBackground), held)
     ids[2] = f.core.jobs.submit(JobSpec(title: "QC 2", lane: jlBackground), held)
     ids[3] = f.core.jobs.submit(JobSpec(title: "Open", lane: jlInteractive), opening)
-    ids[4] = f.core.jobs.submit(JobSpec(title: "Survey", lane: jlBackground, ordered: true), held)
+    ids[4] = f.core.jobs.submit(JobSpec(title: "Close", lane: jlBackground,
+      cancellable: false), held)
+    ids[5] = f.core.jobs.submit(JobSpec(title: "Survey", lane: jlBackground, ordered: true), held)
   proc click(f: FrameInfo; mark: string): bool =
     ## Moves to `mark`, presses and releases over the next frames; true once
     ## released.
@@ -94,10 +97,12 @@ proc onFrame(f: FrameInfo) =
       if getEnv("VIEWSEG_SCREENSHOTS").len > 0:
         createDir(getEnv("VIEWSEG_SCREENSHOTS"))
         saved = f.savePng(getEnv("VIEWSEG_SCREENSHOTS") / "jobs-window.png")
+      protected = f.markOf("jobs.queued Close").size.x > 0 and
+        f.markOf("jobs.remove Close").size.x == 0
       next "shown"
   of 2:
     if f.click("jobs.down QC 1"):
-      moved = f.core.jobs.queued(jlBackground) == @[ids[2], ids[1], ids[4]]
+      moved = f.core.jobs.queued(jlBackground) == @[ids[2], ids[1], ids[4], ids[5]]
       next "down"
   of 3:
     if f.click("jobs.remove QC 2"):
@@ -110,7 +115,9 @@ proc onFrame(f: FrameInfo) =
         gates[0].open()
         next "cancel"
   of 5:
-    if f.markOf("notice").size.x > 0 and f.markOf("jobs.finished QC 1").size.x > 0:
+    if f.markOf("notice").size.x > 0 and f.markOf("jobs.finished QC 1").size.x > 0 and
+        f.markOf("jobs.finished Close").size.x > 0 and
+        f.markOf("jobs.finished Survey").size.x > 0:
       noticed = true
       next "notice"
   of 6:
@@ -148,6 +155,7 @@ proc main*() =
   doAssert hiddenFirst, "the Jobs window was in front from the start"
   doAssert shownAfterClick, "the job field did not bring the Jobs window forward"
   doAssert surveyControlsHidden, "the Jobs window showed controls for a survey step"
+  doAssert protected, "a required queued job had a trash button"
   doAssert moved, "down did not move QC 1"
   doAssert removed, "remove did not take QC 2 off the list"
   doAssert cancelled, "Cancel did not stop Open"

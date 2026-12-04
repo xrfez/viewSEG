@@ -28,10 +28,11 @@
 ## found it "listed as finished twice" (done, after it was said cancelled),
 ## and, its record removed, the runner ended the program ("index -1 not in
 ## 0 .. 1", IndexDefect).
-## With `remove` returning a queued snapshot after the runner finished the job,
-## `orderReorderRemove` found "the removed state was not the finished state".
+## With queued removal omitting its ending, it did not post the cancelled ending.
+## With the waiting-row check removed, waiting removal erased the finished job.
 ## With `askStop` skipping a job that called `commit`, `askStopAfterCommit`
 ## found that the committed job had not been asked to stop.
+## With forced cancellation ignoring `commit`, the owner cancelled a committed job.
 
 import std/[atomics, monotimes, os, sequtils, strutils, times]
 import viewSEG/core/[jobs, threads]
@@ -102,23 +103,44 @@ proc main*() =
     doAssert jobs.queued(jlInteractive) == @[c, a, b]
     doAssert jobs.reorder(a, 99) # clamped: last
     doAssert jobs.queued(jlInteractive) == @[c, b, a]
-    doAssert jobs.remove(b).get.state == jsQueued
+    doAssert jobs.remove(b) == jrRemoved
     doAssert jobs.queued(jlInteractive) == @[c, a]
-    doAssert jobs.info(b).isNone
-    doAssert jobs.takeFinished().len == 0, "removing an ordinary queued job reported an end"
+    doAssert jobs.info(b).isNone, "the removed job stayed in history"
+    let removedEnd = jobs.takeFinished()
+    doAssert removedEnd.len == 1 and removedEnd[0].id == b and
+      removedEnd[0].state == jsCancelled and removedEnd[0].error == "" and
+      removedEnd[0].finishedAt >= removedEnd[0].queuedAt,
+      "removing a queued job did not post its cancelled ending"
     let queuedSnapshot = jobs.info(a).get
     doAssert queuedSnapshot.state == jsQueued
-    doAssert jobs.remove(blocker).isNone, "a running job was removed"
+    doAssert jobs.remove(blocker) == jrRunning, "a running job was removed"
     doAssert not jobs.reorder(blocker, 0), "a running job was reordered"
     doAssert jobs.queued(jlBackground).len == 0
     gates[1].open()
     doAssert waitUntil(jobs.state(a) == jsDone)
     doAssert ranInOrder() == @[0, 3, 1]
     doAssert ran[2].load == 0, "a removed job ran"
-    doAssert jobs.remove(a).get.state == jsDone and jobs.info(a).isNone and
+    doAssert jobs.remove(a) == jrRemoved and jobs.info(a).isNone and
       queuedSnapshot.state == jsQueued,
-      "the removed state was not the finished state"
-    doAssert jobs.remove(b).isNone and not jobs.cancel(b), "an unknown job was found"
+      "finished history could not be cleared"
+    doAssert jobs.remove(b) == jrMissing and not jobs.cancel(b), "an unknown job was found"
+
+  block waitingRemovalLosesToCompletion:
+    reset()
+    let jobs = initJobs()
+    let id = jobs.submit(spec("Finish from a waiting row"), fake(0, gate = 0))
+    let next = jobs.submit(spec("Post the result"), fake(1, gate = 1))
+    doAssert waitUntil(jobs.state(id) == jsRunning)
+    doAssert jobs.state(next) == jsQueued
+    gates[0].open()
+    doAssert waitUntil(jobs.state(next) == jsRunning)
+    gates[1].open()
+    doAssert waitUntil(jobs.state(next) == jsDone)
+    doAssert jobs.remove(next, queuedOnly = true) == jrFinished and
+      jobs.info(next).isSome, "waiting removal erased the finished job"
+    let ended = jobs.takeFinished()
+    doAssert ended.len == 2 and ended[1].id == next and ended[1].state == jsDone and
+      ran[1].load == 1, "waiting removal lost the job's result"
 
   block cancelQueuedAndRunning:
     reset()
@@ -147,6 +169,7 @@ proc main*() =
       let deadline = getMonoTime() + Patience * 2
       while not gates[3].isOpen and getMonoTime() < deadline: sleep 1)
     doAssert waitUntil(gates[2].isOpen)
+    doAssert not jobs.cancel(job, force = true), "the owner cancelled a committed job"
     jobs.askStop()
     let info = jobs.info(job).get
     doAssert info.cancelRequested, "a committed job was not asked to stop"
@@ -226,7 +249,7 @@ proc main*() =
       sleep 5 # let the runner look, find nothing to start, and wait
       doAssert jobs.state(a) == jsQueued and jobs.state(b) == jsQueued
       case way
-      of "remove": doAssert jobs.remove(a).isSome
+      of "remove": doAssert jobs.remove(a) == jrRemoved
       of "reorder": doAssert jobs.reorder(b, 0)
       else: doAssert jobs.cancel(a)
       doAssert waitUntil(jobs.state(b) == jsDone), way & " left the runner asleep"
@@ -330,19 +353,23 @@ proc main*() =
     barrier.cancellable = false
     let close = jobs.submit(barrier, fake(1, gate = 3))
     doAssert not jobs.cancel(close), "a job that must run was cancelled while queued"
-    doAssert jobs.remove(close).isNone, "a job that must run was removed while queued"
+    doAssert jobs.remove(close) == jrRequired, "a job that must run was removed while queued"
     doAssert jobs.state(close) == jsQueued and not jobs.info(close).get.cancelRequested
     doAssert jobs.reorder(close, 0)
     gates[2].open()
     doAssert waitUntil(jobs.state(close) == jsRunning)
     doAssert not jobs.cancel(close), "a job that must run was asked to stop"
+    doAssert jobs.remove(close) == jrRequired, "a job that must run was removed while running"
     doAssert not jobs.info(close).get.cancelRequested
     gates[3].open()
     doAssert waitUntil(jobs.state(close) == jsDone)
-    doAssert jobs.remove(close).isSome, "a finished job could not be removed"
+    doAssert jobs.remove(close) == jrRemoved, "a finished job could not be removed"
     gates[2].close()
     let again = jobs.submit(spec("Blocker again"), fake(2, gate = 2))
     doAssert waitUntil(jobs.state(again) == jsRunning)
+    let superseded = jobs.submit(barrier, fake(4))
+    doAssert jobs.cancel(superseded, force = true) and jobs.state(superseded) == jsCancelled,
+      "the owner could not stop superseded work"
     let queued = jobs.submit(barrier, fake(3))
     jobs.stop()
     doAssert jobs.state(queued) == jsCancelled and ran[3].load == 0
@@ -429,8 +456,7 @@ proc main*() =
     doAssert waitUntil(jobs.state(gone) == jsRunning)
     doAssert jobs.cancel(gone)
     doAssert jobs.tend(getMonoTime() + CancelGrace + initDuration(seconds = 1))
-    doAssert jobs.remove(gone).get.state == jsCancelled,
-      "a cancelled job's state was not returned"
+    doAssert jobs.remove(gone) == jrRemoved, "a cancelled job could not be removed"
     gates[1].open()
     doAssert waitUntil(ran[1].load == 1 and not jobs.workingOn(gone))
     let last = jobs.submit(spec("Open another file"), fake(3))

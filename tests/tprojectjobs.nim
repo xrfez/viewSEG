@@ -3,7 +3,9 @@
 ## copy still matches all 365 source bytes.
 ## Returning after posting an Import or Update failure leaves its job marked done.
 ## Announcing the already-reported job failure again produces two Messages entries.
-import std/[atomics, json, monotimes, os, sequtils, strutils, times]
+## With a survey-file load left cancellable, a queued survey import step was removed.
+## A second survey request during an import gives the survey-busy refusal.
+import std/[atomics, json, monotimes, options, os, sequtils, strutils, times]
 import parseSEG
 import viewSEG/core/[filesystem, state]
 import viewSEG/remote/tools
@@ -58,7 +60,22 @@ proc main*() =
     releaseAll()
     setFsHook(nil)
     setIoHook(nil)
+    var gate: Gate
+    defer: gate.open()
+    discard st.jobs.submit(JobSpec(title: "Hold survey work"),
+      proc (ctx: JobContext) {.gcsafe.} =
+      {.cast(gcsafe).}: gate.waitAt(ctx))
     st.apply importSurvey
+    let queued = st.jobs.active[^1]
+    doAssert queued.state == jsQueued and queued.spec.title.startsWith("Load ")
+    st.apply Command(kind: ckLoadSurvey, paths: @[fx.dir / "another.x"])
+    let refusal = st.log[st.log.len - 1].text
+    doAssert refusal == "Survey work is running: try again when it ends",
+      "unexpected survey-file refusal: " & refusal
+    st.apply Command(kind: ckRemoveJob, job: queued.id, origin: coAgent)
+    doAssert st.jobs.info(queued.id).isSome and "cannot be removed" in st.log[st.log.len - 1].text,
+      "a queued survey import step was removed"
+    gate.open()
     doAssert st.settle(st.project.survey == srLoaded and st.project.doc.hasStore and
       not st.project.doc.hasImport and st.jobs.active.len == 0)
     doAssert st.latestJob("Keep the survey in the project").state == jsDone

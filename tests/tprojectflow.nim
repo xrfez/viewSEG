@@ -26,6 +26,9 @@
 ## "the file was not matched to the project's survey"; with the survey made
 ## again from the copies instead of `survey.bin` at open, "the survey is not
 ## on the map: 0" (the copies' new store, not their layers).
+## With the remove command ending New Project directly, its owner did not wait for the inbox.
+## With the waiting-row check removed, waiting removal erased the finished New Project.
+## With queued removal omitting the ending, the project's match did not end cancelled.
 ## With the kill sent while the shown file is still being checked, it is ignored once ("its edits
 ## wait") and "the kill is not back".
 ## With Open requesting a restart before inspecting the folder, "empty: Open asked to restart".
@@ -300,6 +303,40 @@ proc main*() =
     let config = fx.dir / "config"
     let before = listing(field)
     var joined: TraceKeys
+    block removedNew:
+      let settings = fx.dir / "config-remove-new"
+      var st = start(settings)
+      st.keepDefaultProjectIn(settings)
+      st.openDefaultProject()
+      doAssert st.settle(st.inProject and st.jobs.active.len == 0)
+      st.relaunchOnProjectChange(true)
+      var gate: Gate
+      defer: gate.open()
+      discard st.jobs.submit(JobSpec(title: "Hold project work"),
+        proc (ctx: JobContext) {.gcsafe.} =
+        {.cast(gcsafe).}: gate.waitAt(ctx))
+      let abandoned = fx.dir / "removed-project"
+      st.apply Command(kind: ckNewProject, projectPath: abandoned)
+      let waiting = st.jobs.active[^1]
+      doAssert waiting.state == jsQueued and waiting.spec.title.startsWith("Make the project")
+      st.apply Command(kind: ckRemoveJob, job: waiting.id)
+      doAssert st.projectOpening.len > 0,
+        "the remove command ended New Project before the jobs inbox was drained"
+      discard st.drainInbox()
+      doAssert st.projectOpening.len == 0 and not st.relaunchWanted and
+        not fileExists(abandoned / "project.nif"), "New Project did not end cancelled"
+      let kept = fx.dir / "finished-project"
+      st.apply Command(kind: ckNewProject, projectPath: kept)
+      let next = st.jobs.active[^1]
+      doAssert next.state == jsQueued and next.spec.title.startsWith("Make the project")
+      gate.open()
+      doAssert waitUntil(st.jobs.info(next.id).get.state == jsDone),
+        "the next New Project did not finish"
+      st.apply Command(kind: ckRemoveJob, job: next.id, queuedOnly: true)
+      doAssert st.jobs.info(next.id).isSome, "waiting removal erased the finished New Project"
+      doAssert st.settle(st.relaunchWanted and st.relaunchProject == kept),
+        "the finished New Project did not request a restart"
+      discard st.shutdown()
     block made:
       var st = start(config)
       st.showFile(record)
@@ -441,6 +478,32 @@ proc main*() =
       setFsHook(nil)
       st.shutdown()
     doAssert listing(field) == before, "the data folder changed"
+
+    block removedMatch:
+      var st = start(config)
+      st.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: record)
+      var gate: Gate
+      defer: gate.open()
+      discard st.jobs.submit(JobSpec(title: "Hold the match lane"),
+        proc (ctx: JobContext) {.gcsafe.} =
+        {.cast(gcsafe).}: gate.waitAt(ctx))
+      doAssert st.settle(st.joinUnderWay.job != NoJob), "the project did not ask for a match"
+      let matching = st.jobs.info(st.joinUnderWay.job).get
+      doAssert matching.state == jsQueued and matching.spec.title.startsWith("Match "),
+        "the project's match did not wait"
+      st.apply Command(kind: ckRemoveJob, job: matching.id, origin: coAgent)
+      discard st.drainInbox()
+      doAssert not st.importing and st.joinReport.outcome == joCancelled,
+        "the project's removed match did not end cancelled"
+      gate.open()
+      st.apply Command(kind: ckClose, file: st.sessions[0].id)
+      doAssert st.settle(st.sessions.len == 0 and st.jobs.active.len == 0)
+      st.showFile(record)
+      doAssert st.settle(st.joinReport.outcome == joJoined and not st.importing),
+        "the project could not match the file again"
+      discard st.shutdown()
 
     block changedOriginal:
       var sf = readSps(survey.s)

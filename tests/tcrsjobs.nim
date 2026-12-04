@@ -2,10 +2,12 @@
 ## reasons and a folder to open as soon as creation succeeds.
 ## Seen to fail with the failure reasons discarded, the creation reply delayed until
 ## after counting, or polling left pending after a cancellation.
+## With queued removal omitting the ending, the source lookup did not end cancelled.
+## With the lookup identity check removed, the older lookup erased the newer one.
 ## Rendering unreported counts as zero after a stop showed "none" on both rows.
 
-import std/[options, os, strutils]
-import viewSEG/core/[crsjobs, gridfolders, inbox, jobs, threads]
+import std/[importutils, options, os, strutils]
+import viewSEG/core/[coords, crsdef, crsjobs, gridfolders, inbox, jobs, state, threads]
 import viewSEG/core/app/gridfolderstate
 import viewSEG/view/gridwords
 import utils/[faultyfs, fixtures, waiting]
@@ -148,6 +150,47 @@ proc main*() =
       doAssert s.take(jobs)
       doAssert s.counts[0].problem.len > 0, "report a directory-listing error after stat succeeds"
     doAssert uiCalls().len == 0, "called on the UI thread: " & $uiCalls()
+  block removedSourceLookup:
+    privateAccess(AppState)
+    withFixtures fx:
+      let file = fx.dir / "survey.r"
+      var st = initAppState()
+      st.rememberFilesIn(fx.dir / "config")
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "Project")
+      doAssert waitUntil((discard st.drainInbox(); st.persist();
+        st.inProject and st.projectOpening.len == 0)), "the lookup's project did not open"
+      defer: discard st.shutdown()
+      var gate: Gate
+      defer: gate.open()
+      discard st.jobs.submit(JobSpec(title: "Hold the lookup lane"),
+        proc (ctx: JobContext) {.gcsafe.} =
+        {.cast(gcsafe).}: gate.waitAt(ctx))
+      let choice = Command(kind: ckChooseCrs,
+        crsChoice: CrsChoice(path: file, code: "EPSG:4326", byHand: true))
+      st.apply choice
+      let lookup = st.jobs.list[^1]
+      doAssert lookup.state == jsQueued and lookup.spec.title == "Look up EPSG:4326"
+      st.apply choice
+      let newer = st.jobs.list[^1]
+      st.apply Command(kind: ckRemoveJob, job: lookup.id)
+      discard st.drainInbox()
+      doAssert st.crs.fileAsk(file).ask > 0, "a cancelled older lookup erased the newer one"
+      st.apply Command(kind: ckRemoveJob, job: newer.id)
+      discard st.drainInbox()
+      var cancelled = false
+      for entry in st.log:
+        if "Look up EPSG:4326 was cancelled." in entry.text: cancelled = true
+      doAssert cancelled, "the removed source lookup did not end cancelled"
+      doAssert st.crs.fileAsk(file).ask == 0, "the removed source lookup still waits"
+      var chosen: CrsDef
+      doAssert not st.crsChoices.chosenFor(file, chosen)
+      gate.open()
+      st.apply choice
+      let retried = st.jobs.list[^1].id
+      doAssert st.settle(st.jobs.info(retried).get.state == jsDone), "the retry did not finish"
+      when HaveCoords:
+        doAssert st.crsChoices.chosenFor(file, chosen) and chosen.code == "EPSG:4326",
+          "the source picker did not take a new lookup"
   echo "tcrsjobs: ok"
 
 when isMainModule:

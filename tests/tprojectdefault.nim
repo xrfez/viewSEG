@@ -39,6 +39,7 @@
 ## empty error when default opens.
 ## With removing a queued project open not ending that project work, the browse and Open
 ## after removal stayed queued behind a project that would never open.
+## With the old removal handler, the open ended before the jobs inbox was drained.
 ##
 ## Quick; headless.
 
@@ -221,7 +222,13 @@ proc main*() =
       let queued = st.jobs.active[^1].id
       doAssert queued != NoJob and st.jobs.info(queued).get.state == jsQueued,
         "the project open was not queued"
-      st.apply Command(kind: ckRemoveJob, job: queued)
+      let refusals = st.said("the open was cancelled")
+      st.apply Command(kind: ckRemoveJob, job: queued, origin: coAgent)
+      doAssert st.said("the open was cancelled") == refusals,
+        "the remove command ended the project open before the jobs inbox was drained"
+      discard st.drainInbox()
+      doAssert st.said("the open was cancelled") == refusals + 1,
+        "the project open did not take its cancelled ending"
       st.apply Command(kind: ckBrowse, paths: @[listed], origin: coAgent)
       st.apply Command(kind: ckOpen, paths: @[segy])
       gate.open()

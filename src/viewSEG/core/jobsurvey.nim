@@ -123,7 +123,7 @@ proc fillSurveySpec*(held: string): JobSpec =
   ## `held` (the records database) to itself, so a hold on that file keeps it queued.
   ## Survey writes for that database run in submission order.
   JobSpec(title: "Store the survey", lane: jlBackground, exclusive: @[held], auto: true,
-    ordered: true)
+    ordered: true, cancellable: false)
 
 proc fillSurveyWork*(access: RecordsAccess; geo: ptr SurveyGeometry; keep: bool;
     to: Poster; preplot: ptr SurveyPreplot = nil): JobWork =

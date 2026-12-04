@@ -10,10 +10,10 @@
 ##   long job of one lane never delays another lane's. Within a lane, jobs
 ##   run one at a time, in queue order.
 ## - **States.** A job is queued, then running, then done, failed or
-##   cancelled. A queued job can be moved in its queue (`reorder`), removed
-##   (`remove`) or cancelled (`cancel`); a running job can be asked to stop
-##   (`cancel`); a finished job stays listed until it is removed or the
-##   history is full (`initJobs(historyLimit)`), so the Jobs window can show
+##   cancelled. A queued job can be moved in its queue (`reorder`) or
+##   cancelled (`cancel` keeps its row and `remove` drops it). A running job
+##   can be asked to stop (`cancel`). A finished job stays listed until it is
+##   removed or the history is full (`initJobs(historyLimit)`), so the Jobs window can show
 ##   it. A job submitted with `cancellable = false` (closing a file, which
 ##   waits until no job reads it) can only be reordered until it has run;
 ##   `stop` still cancels it.
@@ -118,6 +118,14 @@ type
   ReportedJobError* = object of CatchableError
     ## Fails a job after its worker has posted the operation's error.
 
+  JobRemoval* = enum
+    ## The outcome of a removal, decided while the queue is locked.
+    jrMissing  ## the job is no longer listed
+    jrRunning  ## the job is running and can be asked to stop
+    jrRequired ## the job has work it must finish
+    jrFinished ## removal was for a waiting job and the job has finished
+    jrRemoved  ## its row was removed
+
   JobSpec* = object
     ## What a job is.
     title*: string          ## in plain words: "Open survey.sgy"
@@ -128,8 +136,8 @@ type
       ## started by the program, not by a command of the user: its end is not
       ## announced when it went well (a failure is)
     cancellable*: bool = true
-      ## false for a job that must run once submitted: `cancel` and `remove`
-      ## refuse it (until it has finished), `stop` does not
+      ## false for protected work, which can be removed after it finishes.
+      ## Before the work commits, its owner can use `cancel(force = true)` to retire it.
     ordered*: bool
       ## A step of ordered work. The Jobs window leaves its queue position and cancellation
       ## to the operation that submitted it.
@@ -175,7 +183,8 @@ type
 
   JobRec = object
     info: JobInfo
-    work: JobWork ## nil once taken by the runner, or once the job finished
+    work: JobWork   ## nil once taken by the runner, or once the job finished
+    committed: bool ## a running job reached a step that must finish
 
   RunnerObj = object
     ## A lane's runner thread, in shared memory of its own: a runner left to
@@ -276,20 +285,28 @@ proc prune(q: ptr JobsObj) =
     else:
       inc i
 
-proc finish(q: ptr JobsObj; i: int; state: JobState; error: string) =
+proc finish(q: ptr JobsObj; i: int; state: JobState; error: string; keepHistory = true) =
   ## Ends job `i` in `state`.
   q.recs[i].info.state = state
   q.recs[i].info.error = error
   q.recs[i].info.finishedAt = getMonoTime()
   q.finished.add q.recs[i].info
   inc q.revision
-  q.prune()
+  if keepHistory: q.prune()
+  else: q.recs.delete(i)
 
 proc unqueue(q: ptr JobsObj; i: int) =
   ## Takes queued job `i` out of its lane's queue.
   let lane = q.recs[i].info.spec.lane
   let k = q.queue[lane].find(q.recs[i].info.id)
   q.queue[lane].delete(k)
+
+proc cancelQueued(q: ptr JobsObj; i: int; keepHistory: bool): JobWork =
+  # The caller holds the queue lock and releases the work outside it.
+  q.unqueue(i)
+  result = move q.recs[i].work
+  q.finish(i, jsCancelled, "", keepHistory)
+  broadcast(q.changed)
 
 # ------------------------------------------------------------------ runner --
 
@@ -512,20 +529,19 @@ proc submit*(jobs: Jobs; spec: sink JobSpec; work: sink JobWork): JobId =
       inc q.revision
       broadcast(q.changed)
 
-proc cancel*(jobs: Jobs; id: JobId): bool =
+proc cancel*(jobs: Jobs; id: JobId; force = false): bool =
   ## Cancels a queued job, or asks a running one to stop. False when `id` is
-  ## finished, unknown or not `cancellable`.
+  ## finished, unknown, committed or protected. Before a job commits, its
+  ## owner can use `force` to retire it during replacement or teardown.
   let q = jobs.obj
   var doomed: JobWork
   withLock q.lock:
     let i = q.find(id)
-    if i < 0 or not q.recs[i].info.spec.cancellable: return false
+    if i < 0: return false
+    if not (q.recs[i].info.spec.cancellable or (force and not q.recs[i].committed)): return false
     case q.recs[i].info.state
     of jsQueued:
-      q.unqueue(i)
-      doomed = move q.recs[i].work
-      q.finish(i, jsCancelled, "")
-      broadcast(q.changed) # a job queued behind it may now start
+      doomed = q.cancelQueued(i, keepHistory = true)
       result = true
     of jsRunning:
       if not q.recs[i].info.cancelRequested:
@@ -552,31 +568,26 @@ proc reorder*(jobs: Jobs; id: JobId; position: int): bool =
     broadcast(q.changed)
     result = true
 
-proc remove*(jobs: Jobs; id: JobId; reportCancellation = false): Option[JobInfo] =
-  ## Takes a queued or finished job off the list and returns its removed state.
-  ## With `reportCancellation`, a removed queued job is reported as cancelled by
-  ## `takeFinished` so its caller can finish the operation waiting for it.
-  ## None for an unknown or running job, or a queued job that is ordered or
-  ## cannot be cancelled.
+proc remove*(jobs: Jobs; id: JobId; queuedOnly = false): JobRemoval =
+  ## Cancels and drops a waiting job, delivering its ending through `takeFinished`.
+  ## A finished job can be dropped from history unless `queuedOnly` is set.
+  ## Running and required work stay listed. A finished result stays available.
   let q = jobs.obj
   var doomed: JobWork
   withLock q.lock:
     let i = q.find(id)
-    if i < 0 or q.recs[i].info.state == jsRunning: return
-    if q.recs[i].info.state == jsQueued:
-      let spec = q.recs[i].info.spec
-      if spec.ordered or not spec.cancellable: return
-      q.unqueue(i)
-      doomed = move q.recs[i].work
-      if reportCancellation:
-        var ended = q.recs[i].info
-        ended.state = jsCancelled
-        ended.finishedAt = getMonoTime()
-        q.finished.add move ended
-      broadcast(q.changed)
-    result = some(q.recs[i].info)
-    q.recs.delete(i)
-    inc q.revision
+    if i < 0: return jrMissing
+    let info = addr q.recs[i].info
+    case info.state
+    of jsRunning, jsQueued:
+      if info.spec.ordered or not info.spec.cancellable: return jrRequired
+      if info.state == jsRunning: return jrRunning
+      doomed = q.cancelQueued(i, keepHistory = false)
+    of jsDone, jsFailed, jsCancelled:
+      if queuedOnly: return jrFinished
+      q.recs.delete(i)
+      inc q.revision
+    result = jrRemoved
 
 proc askStop*(jobs: Jobs) =
   ## Cancels every queued job and asks the running ones to stop, without
@@ -817,6 +828,7 @@ proc commit*(ctx: JobContext): bool {.raises: [].} =
   withLock ctx.q.lock:
     let i = ctx.q.find(ctx.id)
     if i >= 0 and not ctx.q.recs[i].info.cancelRequested:
+      ctx.q.recs[i].committed = true
       ctx.q.recs[i].info.spec.cancellable = false
       inc ctx.q.revision
       result = true

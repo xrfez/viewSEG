@@ -293,6 +293,7 @@ proc main*() =
       doAssert waitUntil(st.jobs.info(holder).get.state == jsRunning)
       st.apply openCmd(path)
       st.apply Command(kind: ckRemoveJob, job: st.jobTitled("Open " & name).id)
+      discard st.drainInbox()
       doAssert st.log.has("Opening " & name & " was cancelled.")
       st.apply openCmd(path)
       doAssert not st.log.lastText.contains("already being opened"), st.log.lastText

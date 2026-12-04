@@ -56,7 +56,7 @@ type
     ckClose = "close"                    ## close an open file
     ckCancelJob = "cancel job"           ## stop a running job, or one that waits
     ckReorderJob = "reorder job"         ## move a waiting job in its lane's queue
-    ckRemoveJob = "remove job"           ## take a waiting or finished job off the list
+    ckRemoveJob = "remove job"           ## cancel waiting work or clear finished history
     ckGather = "go to gather"            ## show another gather of the file a panel shows
     ckView = "view"                      ## what a panel's plot shows (zoom, pan, size)
     ckDisplay = "display"                ## how a panel's layer 0 is drawn
@@ -328,8 +328,9 @@ type
         ## as an error (the folder listed last, listed again at start)
     of ckClose: file*: SessionId
       ## the open file's id
-    of ckCancelJob, ckRemoveJob: job*: JobId
-      ## the job's id
+    of ckCancelJob, ckRemoveJob:
+      job*: JobId ## the job's id
+      queuedOnly*: bool ## keep a finished job when removing from Waiting
     of ckReorderJob:
       reordered*: JobId ## the job's id
       position*: int ## 0 runs next

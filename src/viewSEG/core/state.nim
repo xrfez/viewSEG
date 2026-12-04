@@ -7568,16 +7568,17 @@ func importRefusal(state: AppState; path: string): string =
   if not state.importing or state.joining.auto: return "" # (the project's own match is none)
   let name = path.extractFilename
   let kinds = state.contentsListed(path)
+  let orCancel = if state.inProject and not state.joining.carried: "" else: " or cancel it"
   var first = ""
   for f in state.joining.files:
     if f.kind == jkCsv: continue
     let theirs = state.contentsListed(f.path)
     if first.len == 0: first = f.path.extractFilename
     if f.path == path or kinds == {} or theirs == {} or kinds * theirs != {}:
-      return f.path.extractFilename & " is being imported: wait for the import or cancel it, " &
-        "then load " & name & "."
+      return f.path.extractFilename & " is being imported: wait for the import" & orCancel &
+        ", then load " & name & "."
   if kinds == {}:
-    return "A survey import is under way: wait for it or cancel it, then load " & name & "."
+    return "A survey import is under way: wait for it" & orCancel & ", then load " & name & "."
 
 proc copyAt(state: AppState; path: string): int =
   ## The survey copy whose copy or original is `path`; -1 when the project keeps none.
@@ -7725,8 +7726,8 @@ proc loadSurvey(state: var AppState; path: string; quiet = false;
     if not quiet: state.log.add(sevInfo, name, name & " is loaded already, as it is now.")
   else:
     let job = state.jobs.submit(JobSpec(title: "Load " & name, lane: jlInteractive,
-      reads: @[path], ordered: ordered), surveyWork(path, state.inbox.poster, lines,
-          state.placeOfSurvey(path)))
+      reads: @[path], ordered: ordered, cancellable: not state.inProject),
+      surveyWork(path, state.inbox.poster, lines, state.placeOfSurvey(path)))
     inc state.loadSerial
     state.loading.add Loading(job: job, path: path, order: state.loadSerial)
 
@@ -8707,7 +8708,8 @@ proc startJoin(state: var AppState; i: int; cmd: Command; carried = false) =
         return
     let s = state.sessions[i]
     let job = state.jobs.submit(JobSpec(title: "Import the survey for " & s.name,
-      lane: jlInteractive, reads: reads, ordered: not carried),
+      lane: jlInteractive, reads: reads, ordered: not carried,
+      cancellable: carried or not state.inProject),
       joinReadWork(s.filePtr, s.id, files, cmd.joinOptions, state.inbox.poster, layers, reuse,
         places, reportFlags = not carried))
     state.joining = Joining(job: job, step: jpReading, session: s.id, path: s.path,
@@ -8944,7 +8946,7 @@ proc endJoin(state: var AppState; outcome: JoinOutcome; error = "") =
   (j.job, j.outcome, j.words, j.waits) = (NoJob, outcome, words, true)
   if outcome in {joCancelled, joFailed}:
     for job in j.loads:
-      discard state.jobs.cancel(job)
+      discard state.jobs.cancel(job, force = true)
       state.droppedLoads.add job
     # its layers taken off, those they replaced put back as they were
     let wasKey = state.checkKey
@@ -9071,7 +9073,7 @@ proc takeJoinPlan(state: var AppState; m: sink Msg) =
     let relations = if j.relations.isNil: nil else: addr j.relations[]
     j.job = state.jobs.submit(JobSpec(title: "Import the survey for " & s.name,
       lane: jlInteractive, exclusive: @[s.path], ordered: state.inProject and not (j.auto or
-          j.carried)),
+          j.carried), cancellable: j.auto or j.carried or not state.inProject),
       joinApplyWork(s.filePtr, s.path, s.id, addr j.geometry[], j.plan.replace, tableOnly,
         state.jobs.holdRelease, state.inbox.poster, relations, moves, bases))
     j.step = jpJoining
@@ -9854,7 +9856,7 @@ proc dropAutoO(state: var AppState) =
   if state.autoAwaits.len > 0:
     for x in state.loading:
       if x.path == state.autoAwaits:
-        discard state.jobs.cancel(x.job)
+        discard state.jobs.cancel(x.job, force = true)
         state.droppedLoads.add x.job
   state.autoAwaits = ""
   state.autoFor.setLen 0
@@ -9863,7 +9865,7 @@ proc clearSession(state: var AppState) =
   ## Every open file closed, the survey files taken off the map, an import
   ## under way cancelled: a project begins, or ends, with nothing of before.
   state.dropShotLogs()
-  if state.joining.job != NoJob: discard state.jobs.cancel(state.joining.job)
+  if state.joining.job != NoJob: discard state.jobs.cancel(state.joining.job, force = true)
   if state.movesJob != NoJob: discard state.jobs.cancel(state.movesJob)
   if state.leapJob != NoJob: discard state.jobs.cancel(state.leapJob)
   if state.cutJob != NoJob: discard state.jobs.cancel(state.cutJob)
@@ -9882,7 +9884,7 @@ proc clearSession(state: var AppState) =
   state.moveBases.setLen 0
   for x in state.loading:
     if x.session == NoSession:
-      discard state.jobs.cancel(x.job)
+      discard state.jobs.cancel(x.job, force = true)
       state.droppedLoads.add x.job
   for o in state.opening.mitems: o.unwanted = true
   while state.sessions.len > 0: state.closeSession(state.sessions.high, quiet = true)
@@ -9965,7 +9967,7 @@ proc leaveProject(state: var AppState; restoreUser: bool; switchRecords = true) 
   state.forgetFileMemory()
   state.resetDerived()
   for job in [p.surveyJob, p.lookJob, p.originalsJob]:
-    if job != NoJob: discard state.jobs.cancel(job)
+    if job != NoJob: discard state.jobs.cancel(job, force = true)
   state.releaseLock()
   state.refsHome = state.mainRefsHome
   state.refs = state.mainRefs
@@ -10117,12 +10119,12 @@ proc startSurveyCopy(state: var AppState; request: SurveyKeep) =
   if request.update:
     p.offer = false
     p.surveyJob = state.jobs.submit(JobSpec(title: "Update the project's survey",
-      lane: jlBackground, exclusive: resource, ordered: true),
+      lane: jlBackground, exclusive: resource, ordered: true, cancellable: false),
       updateSurveyWork(p.dir, p.doc.survey, p.originals, state.inbox.poster, pendingO))
   else:
     let found = p.folders.filterIt(it.state == psFound).mapIt(it.path)
     p.surveyJob = state.jobs.submit(JobSpec(title: "Keep the survey in the project",
-      lane: jlBackground, exclusive: resource, ordered: true),
+      lane: jlBackground, exclusive: resource, ordered: true, cancellable: false),
       keepSurveyWork(p.dir, files, (if request.before.len > 0: request.before else: p.doc.survey),
         state.inbox.poster, request.resume, found, relationsOnly = made,
         mergeKinds = request.importData.isSome or request.resume.len > 0, pendingO = pendingO,
@@ -11008,20 +11010,25 @@ proc endProjectWork(state: var AppState; job: JobInfo): bool =
   if job.id == p.job:
     if state.surveyLeave.hasOpen: return
     p.job = NoJob
+    discard state.relaunch.tookMade(job.id)
     state.projectGap.answered()
     let reason = if job.state == jsFailed: job.error else: "the open was cancelled"
     state.openFailed(state.projectGap.failureWords(p.jobDir, reason),
       not state.projectGap.isDefault(p.jobDir))
   elif job.id == p.surveyJob:
     p.surveyJob = NoJob
-    if job.state == jsFailed:
+    if job.state in {jsFailed, jsCancelled}:
       if p.survey == srKeeping and p.doc.hasImport:
         p.doc.importing.setLen 0
         state.projectChanged()
-      p.survey = if p.geometry.isNil: srFailed else: srLoaded
+      p.survey = if not p.geometry.isNil: srLoaded
+                 elif job.state == jsFailed: srFailed
+                 else: srNone
       p.surveyNote = job.error
       inc p.revision
-      state.log.add(sevError, "project", "The project's survey: " & job.error & ".")
+      if job.state == jsFailed:
+        state.log.add(sevError, "project", "The project's survey: " & job.error & ".")
+      else: state.log.add(sevInfo, "project", job.spec.title & " was cancelled.")
       state.drainProjectMoves()
   elif job.id == p.lookJob: p.lookJob = NoJob
   elif job.id == p.originalsJob:
@@ -13292,11 +13299,13 @@ proc onFinished(state: var AppState; job: JobInfo) =
     return
   case job.state
   of jsFailed:
+    state.crs.endFileLookup(job.id)
     if job.errorReported: return
     if not carriedEnd: state.log.add(sevError, "jobs", job.spec.title & " failed: " & job.error)
     if job.spec.lane == jlBackground:
       state.notify(sevError, job.spec.title & " failed: " & job.error)
   of jsCancelled:
+    state.crs.endFileLookup(job.id)
     if not carriedEnd: state.log.add(sevInfo, "jobs", job.spec.title & " was cancelled.")
   of jsDone:
     if job.spec.lane == jlBackground and not job.spec.auto:
@@ -16413,26 +16422,11 @@ proc applyCmdShowFile(state: var AppState; cmd: Command) =
       state.startListing(@[folder], folder, folder, cmd.origin)
 
 proc applyCmdRemoveJob(state: var AppState; cmd: Command) =
-  let removed = state.jobs.remove(cmd.job, reportCancellation = cmd.job == state.joining.job)
-  if removed.isSome:
-    let job = removed.get
-    # A queued job never runs now, so it never finishes either: an open
-    # left waiting would refuse every later open of its file.
-    if job.state == jsQueued:
-      if cmd.job == state.project.job: discard state.endProjectWork(job)
-      state.underlayJobEnded(cmd.job)
-      state.loading.keepItIf(it.job != cmd.job)
-      for i, p in state.opening:
-        if p.job == cmd.job:
-          state.endOpening(i, jsCancelled)
-          break
-  else:
-    let job = state.jobs.info(cmd.job)
-    if job.isNone: state.ignore(cmd, $cmd.job & " is not listed")
-    elif job.get.state in {jsQueued, jsRunning} and
-        (job.get.spec.ordered or not job.get.spec.cancellable):
-      state.ignore(cmd, "\"" & job.get.spec.title & "\" cannot be removed before it has run")
-    else: state.ignore(cmd, $cmd.job & " is running; cancel it first")
+  case state.jobs.remove(cmd.job, cmd.queuedOnly)
+  of jrMissing: state.ignore(cmd, $cmd.job & " is not listed")
+  of jrRunning: state.ignore(cmd, $cmd.job & " is running; cancel it first")
+  of jrRequired: state.ignore(cmd, $cmd.job & " cannot be removed before it has finished")
+  of jrFinished, jrRemoved: discard
 
 proc applyCmdFilter(state: var AppState; cmd: Command) =
   let k = state.findPanel(cmd.panel)
