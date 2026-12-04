@@ -18,6 +18,7 @@ template settle(st: var AppState; cond: untyped): bool =
     (discard st.drainInbox(); st.persist(); cond))
 
 proc main*() =
+  ## Checks that a failed final flush is reported and leaves the old survey copy intact.
   withFixtures fx:
     let survey = fx.surveySps()
     let job = fx.dir / "Job"
@@ -55,9 +56,17 @@ proc main*() =
     again.apply Command(kind: ckUpdateSurvey)
     let ended = again.settle(again.jobs.active.len == 0)
     setFsHook(nil)
-    doAssert ended, "the update did not report its failed copy"
-    doAssert copyWrites.load() >= 2, "the final flush was not faulted"
+    doAssert ended, "the update job did not end"
+    var copyErrorReports = 0
+    for entry in again.log:
+      if entry.severity == sevError and entry.source == "project" and
+          "drive gone (simulated)" in entry.text:
+        inc copyErrorReports
+    doAssert copyErrorReports == 1,
+      "the project did not report the copy error exactly once: " & $again.log
     doAssert readFile(copyPath) == before, "the short copy replaced the old one"
     for f in walkFiles(job / "survey" / "files" / "*.tmp"):
       doAssert false, "a temporary file is left: " & f
     again.shutdown()
+
+when isMainModule: main()
