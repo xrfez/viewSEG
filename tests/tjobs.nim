@@ -28,6 +28,8 @@
 ## found it "listed as finished twice" (done, after it was said cancelled),
 ## and, its record removed, the runner ended the program ("index -1 not in
 ## 0 .. 1", IndexDefect).
+## With `askStop` skipping a job that called `commit`, `askStopAfterCommit`
+## found that the committed job had not been asked to stop.
 
 import std/[atomics, monotimes, os, sequtils, strutils, times]
 import viewSEG/core/[jobs, threads]
@@ -128,6 +130,23 @@ proc main*() =
     # The next job still runs: the lane is not stuck.
     let after = jobs.submit(spec("After"), fake(2))
     doAssert waitUntil(jobs.state(after) == jsDone)
+
+  block askStopAfterCommit:
+    reset()
+    let jobs = initJobs()
+    let job = jobs.submit(spec("Committed job"), proc (ctx: JobContext) {.gcsafe.} =
+      doAssert ctx.commit()
+      gates[2].open()
+      let deadline = getMonoTime() + Patience * 2
+      while not gates[3].isOpen and getMonoTime() < deadline: sleep 1)
+    doAssert waitUntil(gates[2].isOpen)
+    jobs.askStop()
+    let info = jobs.info(job).get
+    doAssert info.cancelRequested, "a committed job was not asked to stop"
+    doAssert info.state == jsRunning and not info.abandoned,
+      "a committed job did not stay running after askStop"
+    gates[3].open()
+    doAssert waitUntil(jobs.state(job) == jsDone), "the committed job did not finish"
 
   block outcomes:
     reset()
