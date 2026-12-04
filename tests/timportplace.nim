@@ -34,8 +34,10 @@
 ## and the map-load warning showed slashes in place of line and point numbers.
 ## With the map-load pointer to Messages restored, the warning still promised
 ## the remaining stations even though it listed only ten per kind.
+## With the worker's raw inputs retained, the kept join survey and the map
+## layer still held coordinates for every flagged station.
 
-import std/[json, math, os, sequtils, strutils]
+import std/[importutils, json, math, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[coords, crsdef, state]
 import viewSEG/remote/tools
@@ -131,6 +133,7 @@ proc countSaid(st: AppState; part: string): int =
     if part in e.text: inc result
 
 proc main*() =
+  privateAccess(ProjectState)
   when not HaveCoords:
     echo "timportplace: no coordinate library; placement not run"
   else:
@@ -316,6 +319,11 @@ proc main*() =
             st.importFor(files)
             doAssert st.joinReport.outcome in {joJoined, joNothing}, st.story
           let summary = st.joinReport.words.join("\n")
+          if mode == "join":
+            doAssert st.project.joinSurvey.coords.len == files.len, "Missing kept coordinate reports"
+            for c in st.project.joinSurvey.coords:
+              doAssert c.report.ballparkInput.len == 0 and c.report.failedInput.len == 0,
+                "Kept survey contains raw flag inputs for " & c.name
           if mode in ["join", "agent-join"]:
             doAssert summary.count("and 3 more (the Import survey report lists them all)") == 4,
               st.story
@@ -345,6 +353,13 @@ proc main*() =
               doAssert "2050.0/10.0 and 3 more" in names, mode & ": " & summary
               doAssert "2050.0/23.0 and 3 more" in names, mode & ": " & summary
               doAssert "2050.0/11.0" notin names and "2050.0/24.0" notin names, summary
+          for file in files:
+            let name = file.path.extractFilename
+            let layer = st.layerNamed(name)
+            doAssert layer >= 0, "Missing map layer for " & name
+            let placed = st.survey.layers[layer].placed
+            doAssert placed.ballparkInput.len == 0 and placed.failedInput.len == 0,
+              mode & ": map layer contains raw flag inputs for " & name
           doAssert not st.said("Flagged stations"), st.story
           st.shutdown()
 

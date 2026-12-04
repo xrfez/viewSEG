@@ -31,6 +31,7 @@
 import std/[locks, math, monotimes, options, os, strutils, sysrand, times]
 from numbertext import toFloatGuarded
 import parseSEG
+from coordreport import discardFlaggedInput
 import coords, diskio, displaypresets, filekinds, filesystem, identity, inbox, jobs, join,
   layouts, log, ofile, persist, processing, project, projectnif, session, shotlogjobs, survey,
   surveycrs, surveyjobs, surveystore, threads, vendormaps
@@ -1179,6 +1180,7 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
             if havePlace:
               try:
                 l.placed = placing.finish()
+                l.placed.discardFlaggedInput()
                 l.keepHeadCrs(fileFp)
               except CoordError as e:
                 markRefused(f, e.msg)

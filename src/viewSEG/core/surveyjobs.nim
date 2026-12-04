@@ -576,6 +576,7 @@ proc surveyWork*(path: string; to: Poster; lines = JoinOptions();
   ## layer (`mkSurvey`).
   result = proc (ctx: JobContext) {.gcsafe.} =
     var layer = readSurveyFile(path, ctx, to, lines, place)
+    layer.placed.discardFlaggedInput()
     ctx.setPhase "preparing the map"
     layer.withLevels()
     discard ctx.progress(1, 1)
@@ -830,6 +831,7 @@ proc readHead(path: string): SpsFile =
 proc postLayer(layer: sink SurveyLayer; ctx: JobContext; to: Poster) =
   ## A survey file's layer made by the import, with its map's levels, posted.
   var l = layer
+  l.placed.discardFlaggedInput()
   l.withLevels()
   clearCycleRoots()
   to.post Msg(job: ctx.id, kind: mkSurvey, layer: move l)
@@ -854,6 +856,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
   ## load's words, before a point is added or a trace matched. A relation file has
   ## no points and is not placed. CSV tables are not transformed. A direct import
   ## sets `reportFlags` to format the flagged-station tables before posting the result.
+  ## The posted reports keep the short names and any formatted table.
   ##
   ## **Each survey file is read once.** The file whose `layers` entry is
   ## true has its map layer made from the same records and posted
@@ -1064,8 +1067,9 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
       (unresolved, unresolvedRecords, notes)
     (survey.csvRows, survey.csvSkipped) = (rows, skipped)
     survey.heads = move heads
-    if reportFlags:
-      for c in reports.mitems: c.report.buildFlaggedStationTable(c.name)
+    for c in reports.mitems:
+      if reportFlags: c.report.buildFlaggedStationTable(c.name)
+      c.report.discardFlaggedInput()
     survey.coords = move reports
     # The layers that hold the join's relations go with it, the last thing
     # this job does with them (the UI thread shares them from here on).

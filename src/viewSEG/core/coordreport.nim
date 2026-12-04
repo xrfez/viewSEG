@@ -46,7 +46,7 @@ type
     failed*: int                                    ## points that could not be transformed
     outsideArea*: int                               ## points outside the stated area of use of the operation used
     ballparkStations*, failedStations*: seq[string] ## their labels, all kept
-    ballparkInput*, failedInput*: seq[FlaggedInput] ## In the same order as the labels.
+    ballparkInput*, failedInput*: seq[FlaggedInput] ## In label order, until the worker discards them.
     flaggedStationTable: ref seq[string]            # shared by copies until the import takes the rows
     operations*: seq[string]                        ## the names of the operations used, each once
     worstAccuracy*: Option[float]
@@ -116,15 +116,20 @@ func targetText(r: CoordReport; fileName: string): string =
   else:
     "the project's system, " & labelText(r.target, fileName)
 
+const StationSummaryLimit = 10
+
+func stationName(label: string; input: seq[FlaggedInput]; i: int): string =
+  let hasLabel = i < input.len and input[i].label.len > 0
+  if hasLabel: input[i].label else: label
+
 func stationsText(stations: seq[string]; moreHint: string; input: seq[FlaggedInput]): string =
   ## "station 2001/101" or "stations a, b, c and 40 more (...)": at most 10 named.
   result = if stations.len == 1: "station " else: "stations "
-  for i in 0 ..< min(stations.len, 10):
+  for i in 0 ..< min(stations.len, StationSummaryLimit):
     if i > 0: result.add ", "
-    let hasLabel = i < input.len and input[i].label.len > 0
-    result.add (if hasLabel: input[i].label else: stations[i])
-  if stations.len > 10:
-    result.add " and " & $(stations.len - 10) & " more"
+    result.add stationName(stations[i], input, i)
+  if stations.len > StationSummaryLimit:
+    result.add " and " & $(stations.len - StationSummaryLimit) & " more"
     if moreHint.len > 0: result.add " (" & moreHint & ")"
 
 const FlaggedStationsHeading* = "Flagged stations in "
@@ -153,6 +158,17 @@ func buildFlaggedStationTable*(r: var CoordReport; fileName: string) =
   if rows.len > 0:
     new(r.flaggedStationTable)
     r.flaggedStationTable[] = ensureMove(rows)
+
+func keepSummaryNames(stations: var seq[string]; input: var seq[FlaggedInput]) =
+  for i in 0 ..< min(stations.len, StationSummaryLimit):
+    stations[i] = stationName(stations[i], input, i)
+  input = @[]
+
+func discardFlaggedInput*(r: var CoordReport) =
+  ## Keeps the labels needed by the short summaries and releases the raw input arrays.
+  ## The worker calls this after building the table if the report needs one.
+  keepSummaryNames(r.ballparkStations, r.ballparkInput)
+  keepSummaryNames(r.failedStations, r.failedInput)
 
 func moveFlaggedStationWords*(words: var seq[string]; r: var CoordReport) =
   ## Appends the formatted table once. Copies of the report share the same rows,
