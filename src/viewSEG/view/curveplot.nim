@@ -68,8 +68,7 @@ type
     along*: ScreenAxis = saX ## x across from the left, or (`saY`) down from the top
     yFloor*: float64 = NaN   ## the lowest value shown (a dB floor); NaN: the data's
     yCeil*: float64 = NaN
-      ## with `yFloor`, both numbers: the value axis is exactly that span,
-      ## with no padding (a phase magnitude's 0 to 180)
+      ## With a numeric `yFloor`, sets the fitted span before allocating room for a top legend.
     xFloor*: float64 = NaN
     xCeil*: float64 = NaN
       ## both numbers, with `xCeil` above `xFloor`: the x axis is exactly
@@ -84,8 +83,7 @@ type
       ## the legend, small, in the plot's top right corner, over the data's room (else outside
       ## the plotting area: a column at the right, or a row above)
     legendAbove*: bool
-      ## the legend in rows above the plotting area, wrapped to its width (a plot whose long
-      ## names would cover its curves in the corner, or not fit one row)
+      ## one horizontal legend above the plotting area, with extra room above the curves
     note*: string ## shown over an empty plot: why it is empty
     aside*: string ## appended to the readout (a delay taken off, in ms)
     bareX*: bool ## the x axis has no label and no tick labels (a plot above one that shares it)
@@ -140,7 +138,7 @@ proc forScreen*(p: CurvePlot; xLo, xHi: float64; pixels: int): seq[Curve] =
   let hi = max(xLo, xHi)
   for c in p.curves:
     var outc = Curve(name: c.name, colour: c.colour, width: c.width, shadeTo: c.shadeTo,
-      unit: c.unit, short: c.short, marks: c.marks)
+      unit: c.unit, short: c.short, marks: c.marks, overlay: c.overlay)
     let xs = if c.xs.len > 0: c.xs else: p.xs
     let (a0, b0) = spanOf(xs, lo, hi)
     if a0 >= 0 and a0 < c.ys.len:
@@ -218,9 +216,10 @@ func xLimits*(p: CurvePlot): Span =
 
 func yLimits*(p: CurvePlot): Span =
   ## The value axis's limits: exactly `yFloor` to `yCeil` when both are
-  ## numbers, else the curves' smallest and largest finite values over the
-  ## x shown (from `yFloor` when it is given), with a twentieth of the range
-  ## more at each end, and never narrower than `minSpanOf` the y unit; 0 to 1 for none.
+  ## numbers. With a top legend, larger values extend the ceiling. Without a fixed
+  ## span, use the smallest and largest finite values over the x shown, starting at
+  ## `yFloor` when given, and add a twentieth of the range at each end. The span
+  ## is never narrower than `minSpanOf` the y unit. With no values, use 0 to 1.
   var lo = Inf
   var hi = -Inf
   let a = p.firstShown
@@ -232,7 +231,8 @@ func yLimits*(p: CurvePlot): Span =
           y.classify notin {fcNan, fcInf, fcNegInf}:
         lo = min(lo, y)
         hi = max(hi, y)
-  if not p.yFloor.isNaN and not p.yCeil.isNaN: return Span(lo: p.yFloor, hi: p.yCeil)
+  if not p.yFloor.isNaN and not p.yCeil.isNaN:
+    return Span(lo: p.yFloor, hi: (if p.legendAbove: max(p.yCeil, hi) else: p.yCeil))
   if not p.yFloor.isNaN and lo < p.yFloor: lo = p.yFloor
   if lo > hi: return Span(lo: 0, hi: 1)
   let pad = if hi > lo: (hi - lo) / 20 else: max(abs(hi) / 20, 0.5)

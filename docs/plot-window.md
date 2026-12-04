@@ -1254,10 +1254,10 @@ right of that line's first row. A change works it out again.
     **Frequency**: Ref and the ground force. **Distortion**: its THD. The pieces of the
     sweep (the QC windows) whose mean phase or distortion, or whose peak force, is past the
     *peak* limit are drawn over the curve in the error colour; no limit lines, no window
-    means. A plot of one curve has no legend, a plot of two a small one inside its top
-    right corner, so the four plots share one left and one right edge. Each plot fits its
-    own axes to what it shows, again whenever another record or file is shown or a setting
-    changes the curve, unless that axis was zoomed by hand.
+    means. Each plot has a legend in one row above it. Click an entry to hide or show its
+    curve. The plots share the same left and right edges, and each y axis leaves a legend
+    height above its curves. The fit updates when another record or file is shown or a
+    setting changes the curve, unless that axis was zoomed by hand.
   - **In-band distortion.** The **Top frequency (Hz)** box is the sweep's top: THD sums
     the harmonics, from the 2nd, whose frequency stays within it, as the controller's
     distortion does, and is 0 where none is in band (the reference above half the top).

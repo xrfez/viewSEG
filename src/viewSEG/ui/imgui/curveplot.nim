@@ -122,40 +122,20 @@ proc axisBox(dl: ptr ImDrawList; text: string; along: ScreenAxis; at: float32; p
   ImDrawList_AddText_Vec2(dl, inside, u32(t.roles[rlText]), text.cstring, nil)
   (lo, hi)
 
-iterator legendPlaces(p: CurvePlot; width: float32): (int, float32, float32) =
-  ## Each curve's place in the rows of names above the plot (`legendAbove`), wrapped at
-  ## `width`: its index, x and y from the rows' top left.
-  let line = igGetTextLineHeight()
-  var (x, y) = (0'f32, 0'f32)
-  for i, c in p.curves:
-    let w = line + 4 + textWidth(c.name)
-    if x > 0 and x + w > width: (x, y) = (0'f32, y + line + 2)
-    yield (i, x, y)
-    x += w + igGetFontSize()
+proc topLegendPadding(): (ImVec2_c, ImVec2_c) =
+  let style = ImPlot_GetStyle()
+  (ImVec2_c(x: style.LegendInnerPadding.x, y: style.LegendInnerPadding.y * 0.4),
+    ImVec2_c(x: style.LegendPadding.x, y: style.LegendPadding.y * 0.3))
 
-proc legendAboveHeight*(p: CurvePlot; width: float32): float32 =
-  ## The height the rows of names above a plot of `p` take at `width` (with the spacing
-  ## after them); 0 when its legend is not above it.
-  result = 0
-  if p.legend and p.legendAbove and p.curves.len > 0:
-    for (_, _, y) in legendPlaces(p, width): result = y
-    result += igGetTextLineHeight() + igGetStyle().ItemSpacing.y
+proc xLabelsHeight*(): float32 =
+  ## One line for ticks and one for the label below a stacked plot.
+  2 * (igGetTextLineHeight() + ImPlot_GetStyle().LabelPadding.y)
 
-proc legendAbove(p: CurvePlot; t: Theme; width: float32) =
-  ## The curves' names in rows above the plot, each after a square of its colour, wrapped at
-  ## `width`; the cursor moved past them.
-  let dl = igGetWindowDrawList()
+proc topLegendMinHeight*(): float32 =
+  ## Minimum frame height without bottom labels. Leave two text lines for the data.
+  let (inner, gap) = topLegendPadding()
   let line = igGetTextLineHeight()
-  let top = igGetCursorScreenPos()
-  var bottom = 0'f32
-  for (i, x, y) in legendPlaces(p, width):
-    let c = p.curves[i]
-    ImDrawList_AddRectFilled(dl, ImVec2_c(x: top.x + x + 2, y: top.y + y + 2),
-      ImVec2_c(x: top.x + x + line - 2, y: top.y + y + line - 2), u32(c.colour), 0, 0)
-    ImDrawList_AddText_Vec2(dl, ImVec2_c(x: top.x + x + line + 4, y: top.y + y),
-      u32(t.roles[rlText]), c.name.cstring, nil)
-    bottom = y + line
-  igDummy(ImVec2_c(x: width, y: bottom))
+  2 * (line + 2 * inner.y + ImPlot_GetStyle().PlotPadding.y) + gap.y + 2 * line
 
 proc drawCurvePlot*(ui: var CurvePlotUi; id: string; p: CurvePlot; t: Theme; size: ImVec2_c;
     fitKey: string; marks: var Marks; held = PlotCursor(); follow = true): CurveOutput =
@@ -167,28 +147,17 @@ proc drawCurvePlot*(ui: var CurvePlotUi; id: string; p: CurvePlot; t: Theme; siz
   ## zoomed it. `follow` false: only `fitKey` fits, as for a panel whose
   ## view stays where the user left it.
   result.reading = Reading(index: -1, x: NaN)
-  # a legend above the plot (`legendAboveHeight`) takes its rows from `size`
-  var size = size
-  let above = p.legend and p.legendAbove and p.curves.len > 0
-  if above:
-    let top = igGetCursorScreenPos()
-    let width = if size.x > 0: size.x else: igGetContentRegionAvail().x
-    let used = legendAboveHeight(p, width)
-    legendAbove(p, t, width)
-    marks.markRect(id & ".legendrow", top, ImVec2_c(x: top.x + width, y: top.y + used))
-    if size.y > 0: size.y = max(size.y - used, igGetFontSize() * 4)
   let flags = ImPlot_Flags_NoTitle.cint or ImPlot_Flags_NoMenus.cint or
-    ImPlot_Flags_NoMouseText.cint or
-    (if p.legend and not above: 0 else: ImPlot_Flags_NoLegend.cint)
+    ImPlot_Flags_NoMouseText.cint or (if p.legend: 0 else: ImPlot_Flags_NoLegend.cint)
   # The last x tick label is centred on the plot's right edge: leave it room.
   let pad = ImPlot_GetStyle().PlotPadding
+  var styleVars = 0.cint
+  defer: ImPlot_PopStyleVar(styleVars)
   if p.roomRight:
     ImPlot_PushStyleVar_Vec2(ImPlot_StyleVar_PlotPadding.cint,
       ImVec2_c(x: max(pad.x, igGetFontSize() * 2), y: pad.y))
-  let began = ImPlot_BeginPlot(("##" & id).cstring, size, flags)
-  if not began:
-    if p.roomRight: ImPlot_PopStyleVar(1)
-    return
+    inc styleVars
+  if not ImPlot_BeginPlot(("##" & id).cstring, size, flags): return
   let turned = p.along == saY
   let (xAxis, yAxis) = if turned: (ImAxis_Y1.cint, ImAxis_X1.cint)
                        else: (ImAxis_X1.cint, ImAxis_Y1.cint)
@@ -212,7 +181,22 @@ proc drawCurvePlot*(ui: var CurvePlotUi; id: string; p: CurvePlot; t: Theme; siz
     axisFlags or (if turned: ImPlot_AxisFlags_Invert.cint else: 0))
   if p.logX: ImPlot_SetupAxisScale_PlotScale(xAxis, ImPlot_Scale_Log10.cint)
   let xl = p.xLimits
-  let yl = p.yLimits
+  var yl = p.yLimits
+  if p.legendAbove:
+    let (inner, gap) = topLegendPadding()
+    ImPlot_PushStyleVar_Vec2(ImPlot_StyleVar_LegendInnerPadding.cint, inner)
+    ImPlot_PushStyleVar_Vec2(ImPlot_StyleVar_LegendPadding.cint, gap)
+    styleVars += 2
+    let line = igGetTextLineHeight()
+    let legendHeight = line + 2 * inner.y
+    let footer = if bare: 0'f32 else: xLabelsHeight()
+    # Convert the reserved pixels to units using the height left for the original span.
+    # A few pixels at the floor also keep a flat phase line at zero clear of the edge.
+    let floorSpace = line / 4
+    let dataHeight = floor(size.y) - 2 * pad.y - gap.y - 2 * legendHeight - footer - floorSpace
+    let unitsPerPixel = (yl.hi - yl.lo) / float64(dataHeight)
+    yl.lo -= unitsPerPixel * float64(floorSpace)
+    yl.hi += unitsPerPixel * float64(legendHeight)
   ImPlot_SetupAxisLimitsConstraints(xAxis, xl.lo, xl.hi)
   ImPlot_SetupAxisLimitsConstraints(yAxis, yl.lo, yl.hi)
   # The guard: an axis the last frame ended unreadable (limits not numbers, no span, or
@@ -234,11 +218,12 @@ proc drawCurvePlot*(ui: var CurvePlotUi; id: string; p: CurvePlot; t: Theme; siz
     if fit.x: ImPlot_Cond_Always.cint else: ImPlot_Cond_Once.cint)
   ImPlot_SetupAxisLimits(yAxis, yl.lo, yl.hi,
     if fit.y: ImPlot_Cond_Always.cint else: ImPlot_Cond_Once.cint)
-  # One rule for every plot: the legend is outside the drawing area, never over the curves,
-  # at the right when the pane is wide enough or short, else in a row above it.
-  let legendRight = not p.legendInside and (size.x <= 0 or size.x >= igGetFontSize() * 40 or
+  # Other plots put their legends at the right when there is width or the pane is short,
+  # or in a row above it.
+  let legendRight = not (p.legendInside or p.legendAbove) and (size.x <= 0 or size.x >=
+      igGetFontSize() * 40 or
     size.y < igGetFontSize() * 12) # (a short pane has no room for a row above)
-  if p.legendInside:
+  if p.legendInside and not p.legendAbove:
     ImPlot_SetupLegend(ImPlot_Location_NorthEast.cint, 0)
   elif legendRight:
     ImPlot_SetupLegend(ImPlot_Location_NorthEast.cint, ImPlot_LegendFlags_Outside.cint)
@@ -288,6 +273,7 @@ proc drawCurvePlot*(ui: var CurvePlotUi; id: string; p: CurvePlot; t: Theme; siz
       ImPlot_PlotLine_doublePtrdoublePtr("##hi".cstring, xs, hi, n, 0, 0, cint(sizeof(float64)))
     ImPlot_SetNextLineStyle(vec4(colour), (if b.exact: 1.5 else: 1) * width)
     ImPlot_PlotLine_doublePtrdoublePtr("##lo".cstring, xs, lo, n, 0, 0, cint(sizeof(float64)))
+  var primaryLabel = ""
   for c in ui.screen:
     let cxs = p.xsOf(c)
     let label = if c.overlay: "##" & c.name else: c.name
@@ -296,6 +282,12 @@ proc drawCurvePlot*(ui: var CurvePlotUi; id: string; p: CurvePlot; t: Theme; siz
       while from0 < cxs.len and not (cxs[from0] > 0): inc from0
     let n = min(c.ys.len, cxs.len) - from0
     if n > 0:
+      if c.overlay:
+        # A failing stretch follows the visibility of the curve it highlights.
+        let primary = ImPlot_GetItem(primaryLabel.cstring)
+        ImPlot_HideNextItem(primary == nil or not primary.Show, ImPlot_Cond_Always.cint)
+      else:
+        primaryLabel = label
       let xs = cast[ptr cdouble](unsafeAddr cxs[from0])
       let ys = cast[ptr cdouble](unsafeAddr c.ys[from0])
       if not turned and not c.shadeTo.isNaN:
@@ -411,6 +403,10 @@ proc drawCurvePlot*(ui: var CurvePlotUi; id: string; p: CurvePlot; t: Theme; siz
     let ts = igCalcTextSize(p.note.cstring, nil, false, -1)
     ImDrawList_AddText_Vec2(dl, ImVec2_c(x: pos.x + max(0, (area.x - ts.x) / 2),
       y: pos.y + max(0, (area.y - ts.y) / 2)), u32(t.roles[rlTextDim]), p.note.cstring, nil)
+  if p.legendAbove:
+    # ImPlot's double-click fit uses the same limits as the initial fit.
+    ImPlot_FitPointY(yl.lo)
+    ImPlot_FitPointY(yl.hi)
   let ended = ImPlot_GetPlotLimits(xAxis, yAxis)
   let seenX = Span(lo: ended.X.Min, hi: ended.X.Max)
   let seenY = Span(lo: ended.Y.Min, hi: ended.Y.Max)
@@ -427,4 +423,3 @@ proc drawCurvePlot*(ui: var CurvePlotUi; id: string; p: CurvePlot; t: Theme; siz
   ui.seen = [seenX, seenY]
   ui.haveSeen = true
   ImPlot_EndPlot()
-  if p.roomRight: ImPlot_PopStyleVar(1)

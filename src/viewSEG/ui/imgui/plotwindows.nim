@@ -33,7 +33,6 @@ const
   VibratorSize = (780'f32, 980'f32)
     ## a vibrator signature's: its verdict, roles, limits table and all its plots, with
     ## nothing to scroll for one unit
-  VibratorPlotLines = 5 ## the least a vibrator's plot is, in lines of text (others: 9)
 
 type
   HeatCache = object
@@ -1692,11 +1691,7 @@ proc drawBody(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; t: Theme;
     text = ui.drawImage(st, w, name, t, ImVec2_c(x: avail.x, y: max(80'f32, avail.y - lineH)),
       marks, focused, res)
   else:
-    var plots = r.curvePlots(t, st.settings.units)
-    if w.params.details:
-      # (with Details the phase plot's legend stays in its corner, where its swatches have been
-      # what shows a recorded reference lying at 0°, on the plot's floor)
-      for p in plots.mitems: p.legendAbove = false
+    let plots = r.curvePlots(t, st.settings.units)
     var uis = ui.curves.getOrDefault(w.id)
     var keys: seq[string] = @[]
     for p in plots: keys.add p.xLabel & "|" & p.yLabel
@@ -1709,27 +1704,21 @@ proc drawBody(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; t: Theme;
       uis = moved
       ui.curveKeys[w.id] = keys
     let gap = igGetStyle().ItemSpacing.y
-    # Each plot the room shared out, but no lower than nine lines: below
-    # that the plots scroll, in a region of their own.
-    # A plot's legend in rows above it takes its room from all the plots, not its own alone;
-    # such a plot's readout names its long curves: two lines, wrapped, are kept for it.
-    var legends = newSeq[float32](plots.len)
-    var legendRoom = 0'f32
-    for i, p in plots:
-      legends[i] = legendAboveHeight(p, avail.x)
-      legendRoom += legends[i]
-    wraps = legendRoom > 0
+    let vibrator = w.view == avVibrator
+    wraps = vibrator
+    let footer = if vibrator: xLabelsHeight() else: 0'f32
     let room = avail.y - lineH * (if wraps: 2'f32 else: 1'f32)
-    var each = (room - legendRoom - gap * float32(max(plots.len - 1, 0))) / float32(max(
-        plots.len, 1))
-    let minLines = if w.view == avVibrator: VibratorPlotLines else: 9
-    let scrolls = each < round(igGetFontSize() * float32(minLines))
+    # Stacked plots share the available height. The last vibrator plot also names sweep time.
+    var each = (room - footer - gap * float32(max(plots.len - 1, 0))) /
+      float32(max(plots.len, 1))
+    let minHeight = ceil(if vibrator: topLegendMinHeight() else: igGetFontSize() * 9)
+    let scrolls = each < minHeight
     # Words and a table that leave no room for a plot (eight traces' lines): the plots
     # follow below them at their least height and the window scrolls, none is left out.
     let inWindow = scrolls and room < round(igGetFontSize() * 12)
     var wide = avail.x
     if scrolls:
-      each = round(igGetFontSize() * float32(minLines))
+      each = minHeight
       if not inWindow:
         discard igBeginChild_Str(("##plots" & name).cstring, ImVec2_c(x: 0, y: max(room, 60)),
           0, 0)
@@ -1756,7 +1745,8 @@ proc drawBody(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; t: Theme;
                  else: PlotCursor()
       if uis[i].shift > 0: igIndent(uis[i].shift)
       let o = uis[i].drawCurvePlot(name & ".plot " & $i, p, t,
-        ImVec2_c(x: max(80'f32, wide - uis[i].shift + uis[i].widen), y: each + legends[i]), key,
+        ImVec2_c(x: max(80'f32, wide - uis[i].shift + uis[i].widen), y: each + (if i ==
+            plots.high: footer else: 0)), key,
         marks, held)
       if uis[i].shift > 0: igUnindent(uis[i].shift)
       areas.add (o.plotPos.x, o.plotPos.x + o.plotSize.x)
@@ -1769,10 +1759,8 @@ proc drawBody(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; t: Theme;
         text = p.readoutText(o.reading)
     if scrolls and not inWindow: igEndChild()
     if w.view == avVibrator and areas.len == plots.len and plots.len > 1:
-      # The plots' legends and tick labels differ in width, so their areas would too: each
-      # is indented and made wider or narrower by what its own left (tick labels) and right
-      # (legend) edges are off the common ones, so that the time axes of the stacked plots
-      # line up. Worked from the edges the plot would have with no change, so that nothing
+      # The plots' tick labels differ in width: adjust each frame so that the time axes
+      # of the stacked plots line up. Worked from the edges the plot would have with no change, so that nothing
       # accumulates.
       var left = float32(-Inf)
       var right = float32(Inf)

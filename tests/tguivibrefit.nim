@@ -4,10 +4,9 @@
 ##
 ## At every state (first record, next record, back again, Judge changed, 100 % force and
 ## target force changed) each plot's axes, as ImPlot ended the frame with them
-## (`axisLimitsOf`, not the state's computed range), are the data's fit (`xLimits`,
-## `yLimits` of the curve plot), differ from the other record's where the data differ, and
-## the phase axis's top covers the judged signal's own curve. The five plots' plotting
-## areas have the same left and right edges (their time axes line up).
+## (`axisLimitsOf`) fit the data (`xLimits`, `yLimits` of the curve plot) with extra room above
+## it, differ from the other record's where the data differ, and cover the judged phase.
+## The five plots' plotting areas have the same left and right edges (their time axes line up).
 ##
 ## Seen to fail: with the phase axis's top taken from the judged signal's raw phase and capped
 ## at 180 (signed phase of a ground force a half turn out), "the judged curve is clipped"; with
@@ -118,7 +117,7 @@ proc main*() =
         let (xl, yl) = (p.xLimits, p.yLimits)
         doAssert near(x.lo, xl.lo) and near(x.hi, xl.hi),
           what & ": " & p.yLabel & " x drawn " & $x & ", fit " & $xl
-        doAssert near(y.lo, yl.lo) and near(y.hi, yl.hi),
+        doAssert y.lo < yl.lo and y.hi > yl.hi,
           what & ": " & p.yLabel & " y drawn " & $y & ", fit " & $yl &
               " zoomed " & $axisZoomedOf(id)
         now.add y

@@ -238,6 +238,9 @@ For a `.dat` and a `.vib` a line under the choice says that both choices give th
 force. When a file cannot follow the choice (no mass or baseplate trace, masses not typed, a `.vib`
 whose header gives no weights), a line says why and the ground force in the record is judged.
 
+Each plot has a legend in one row across the top. Click a legend entry to hide or show its curve.
+The fitted y axis leaves room above the highest value so the legend stays clear of the curves.
+
 **Two peaks, and what each says.** The average force is read from the fundamental, in % of the
 target as well as in % of the 100 % force ("121 % of 100 % force = 201 % of the 60 % target"). The
 peak force limit stays on the raw envelope's peak (the fundamental with its harmonics), and the

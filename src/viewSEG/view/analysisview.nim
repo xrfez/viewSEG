@@ -69,21 +69,10 @@ func curvePlots*(r: AnalysisResult; t: Theme; units = usMetric): seq[CurvePlot] 
         c.curves.add Curve(name: curve.name, colour: t.roles[rlTextDim], ys: ys,
           xs: curve.xs, width: 1)
     result.add c
-  # a vibrator's plots share one sweep time: only the last names it, so each has the room;
-  # their legends are small and inside the plot (none for a plot of one curve), so that every
-  # plot has the whole width
+  # A vibrator's plots share sweep time, so only the last one labels that axis.
   if r.view == avVibrator:
     for i in 0 ..< result.high: result[i].bareX = true
-    for i, c in result.mpairs:
-      var shown = 0
-      for k in c.curves:
-        if not k.overlay: inc shown
-      c.legendInside = true
-      # (the phase plot's one line has a legend too: it says which reference it is against)
-      c.legend = shown > 1 or (i == 0 and shown == 1)
-      # the phase plot's names are long ("GF against the stored reference"): in the corner
-      # they cover its lines, so they go in rows above it
-      c.legendAbove = i == 0 and shown > 1
+    for c in result.mitems: c.legendAbove = true
 
 func cellAt*(img: AnalysisImage; x, y: float64): PlotCursor =
   ## The cell whose centre is nearest (`x`, `y`), within the image; `x` -1

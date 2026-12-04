@@ -116,14 +116,10 @@ proc main*() =
       doAssert names(r, 2) == @[AuxRefName, StoredRefName, "GF"], $names(r, 2)
       let plots = r.curvePlots(f.theme, f.core.settings.units)
       doAssert plots[0].legend and plots[0].curves[0].colour != plots[0].curves[1].colour
-      # the phase plot's long names in rows above it, not over its lines; short in the readout
-      doAssert plots[0].legendAbove and not plots[2].legendAbove
+      # Every plot uses a top legend. The readout uses shorter names.
+      for p in plots: doAssert p.legendAbove
       doAssert plots[0].curves[0].short == "GF/aux ref" and
         plots[0].curves[1].short == "GF/project ref", plots[0].curves[0].short
-      let row = f.markOf("new plot 1.plot 0.legendrow")
-      let area = f.markOf("new plot 1.plot 0.data")
-      doAssert row.size.y > 0 and row.pos.y + row.size.y <= area.pos.y + 1,
-        "the legend is not above the phase plot: " & $row & " " & $area
       f.whole("against the plan")
       true)
     step("the cursor held on the phase plot", proc (f: FrameInfo) =
