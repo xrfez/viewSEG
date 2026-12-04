@@ -11,6 +11,8 @@
 ## Seen to fail: with the shot-log upsert's conflict update removed, the second
 ## replace of the same log raised "UNIQUE constraint failed: job_source.log_key,
 ## job_source.row_n" instead of leaving 2 rows.
+## An unconditional zero before a partial survey fill overwrote a stored receiver count.
+## Skipping a partial fill with no O rows left the previous survey's counts behind.
 
 import std/[options, os]
 import viewSEG/core/store/db
@@ -259,6 +261,25 @@ proc main*() =
       doAssert d.scalar("SELECT count(*) FROM job_receiver") == 1
       doAssert d.isNull("SELECT template_receivers FROM job_source WHERE log_key = 'log-b' " &
         "AND row_n = 1"), "no X record left a template total"
+
+    block partialReceiverCounts:
+      let sOnly = some(SurveyPreplot(supplied: {ppSource}))
+      d.replaceReceivers([
+        JobReceiverRow(line: 1, point: 2, templateSources: some(6'i64)),
+        JobReceiverRow(line: 3, point: 4, templateSources: some(8'i64)),
+        JobReceiverRow(line: 5, point: 6, templateSources: some(9'i64))])
+      d.replaceSurvey([
+        JobReceiverRow(line: 1, point: 2),
+        JobReceiverRow(line: 3, point: 4, templateSources: some(7'i64))],
+        [], false, keep = true, preplot = sOnly)
+      let kept = d.scalar("SELECT template_sources FROM job_receiver WHERE line = 1")
+      doAssert d.scalar("SELECT template_sources FROM job_receiver WHERE line = 3") == 7
+      let unmentioned = d.scalar("SELECT template_sources FROM job_receiver WHERE line = 5")
+      d.replaceSurvey([], [], false, preplot = sOnly)
+      let cleared = d.scalar("SELECT count(*) FROM job_receiver WHERE template_sources IS NULL")
+      doAssert kept == 6 and unmentioned == 9 and cleared == 3,
+        "receiver counts: kept " & $kept & ", unmentioned " & $unmentioned &
+        ", cleared " & $cleared
 
     block clearSurvey:
       d.setTemplateReceivers([TemplateReceivers(line: 10.5, point: 20.5, receivers: 9)], true)

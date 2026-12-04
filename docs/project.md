@@ -110,10 +110,10 @@ memory. `template_receivers` is the receivers of a source station in the X recor
 NULL when the survey has no X records, 0 when it has X records and the station is
 absent. `template_sources` is the sources that call a receiver station in the O
 records: NULL when there are no O records, 0 when O records are loaded and the
-  station is absent. A made O file is counted in that fill only when it is the one
-  made for the survey being written, so a file made for another survey is not, and a
-  later fill of the same survey does not drop a count already stored. Clear survey deletes
-both preplots and those receiver rows in one transaction. Shot-log rows stay and their
+station is absent. The fill counts a made O file only for the survey it was made for.
+A later fill of the same survey keeps a stored count if it has no new count for that
+receiver. A new survey with no O records clears the old counts even if it omits R.
+Clear survey deletes both preplots and those receiver rows in one transaction. Shot-log rows stay and their
 template totals become NULL. A shot log stored
 while a survey is loaded sets `template_receivers` again after its replace. A
 read-only project, one with no id, no project, and a close before that request is

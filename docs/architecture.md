@@ -1068,10 +1068,10 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   `job_receiver` (one row per finite receiver line and point) and sets `template_receivers`
   (receivers of a source in the X records; NULL when there are none) and `template_sources`
   (sources that call a receiver in the O records; NULL when there are none) from the
-  geometry in memory, in one store-thread request. A made O file is counted in that
-  fill only when it is the one made for the survey being written, so a file made for
-  another survey is not, and a later fill of the same survey does not drop a count
-  already stored. Clear survey cancels pending fills and takes the same exclusive
+  geometry in memory, in one store-thread request. The fill counts a made O file
+  only for the survey it was made for. A later fill of the same survey keeps stored
+  counts where it has no new count. A new survey without O clears those counts
+  even if it omits R. Clear survey cancels pending fills and takes the same exclusive
   database job resource. Its transaction empties both preplots and the receiver results.
   Shot-log rows stay and their template totals become NULL. A shot log stored while
   a survey is loaded sets `template_receivers` again after its replace. A read-only project,

@@ -2,9 +2,9 @@
 ##
 ## Each exported proc is one transaction (`BEGIN IMMEDIATE`, then `COMMIT`; an exception
 ## rolls it back). Do not call one from inside a transaction. The UI does not call these:
-## the caller holds the connection. They write only `job_source`, `job_source_text`
-## and `job_receiver`. They do not touch a file, another table, or `meta.changeSeq`
-## (that number is the content change sequence).
+## the caller holds the connection. They write only `job_source`, `job_source_text`,
+## `job_receiver`, `preplot_receiver` and `preplot_source`. They do not touch a file,
+## another table, or `meta.changeSeq` (the content change sequence).
 ##
 ## `valid` and `statusKnown` are stored as given. A missing or non-finite real of a
 ## shot-log row is stored NULL (NaN is not stored). A receiver station's line and
@@ -312,9 +312,12 @@ type
 
   PreplotStation* = object
     ## A station's identity and placed survey coordinates.
-    line*, point*: float64
-    easting*, northing*, elevation*: Option[float64]
-    ordinal*: int ## One-based station record in the input file, or 0 if unknown.
+    line*: float64              ## Survey line number in the station key.
+    point*: float64             ## Point number on that line.
+    easting*: Option[float64]   ## Placed easting, when available.
+    northing*: Option[float64]  ## Placed northing, when available.
+    elevation*: Option[float64] ## Station elevation, when available.
+    ordinal*: int               ## One-based station record in the input file, or 0 if unknown.
 
   PreplotFileRows* = object
     ## The station ranges contributed by one input file, in input order.
@@ -324,10 +327,10 @@ type
 
   SurveyPreplot* = object of RootObj
     ## Only a supplied kind is replaced. An empty supplied kind clears its table.
-    supplied*: set[PreplotKind]
-    stations*: array[PreplotKind, seq[PreplotStation]]
-    files*: seq[PreplotFileRows]       ## Station ranges in the order the import read its files.
-    csvReceivers*: seq[JobReceiverRow] ## Receiver membership supplied by CSV tables.
+    supplied*: set[PreplotKind]                        ## Kinds supplied by the import, including empty files.
+    stations*: array[PreplotKind, seq[PreplotStation]] ## Placed stations in input order.
+    files*: seq[PreplotFileRows]                       ## Station ranges in the order the import read its files.
+    csvReceivers*: seq[JobReceiverRow]                 ## Receiver membership supplied by CSV tables.
 
 const PreplotTables = [ppReceiver: "preplot_receiver", ppSource: "preplot_source"]
 
@@ -358,8 +361,9 @@ proc replaceSurvey*(db: Database; rows: openArray[JobReceiverRow];
   ## omits R and supplies no CSV receivers, only counts on existing receivers can change.
   ## The receiver replace is `replaceReceivers`; the totals are `setTemplateReceivers`.
   ## With `keep`, a station that remains keeps a stored `template_sources` when the
-  ## rows bring none. A non-finite line or point in either list is refused and
-  ## nothing is written. Does not write `loaded_*`, a fault, error, component or
+  ## fill supplies no count for it. Otherwise, a partial fill with no O counts sets
+  ## the stored counts to NULL. A non-finite line or point in either list is refused
+  ## and nothing is written. Does not write `loaded_*`, a fault, error, component or
   ## `content_id` column.
   for row in rows:
     needFinite("replaceSurvey: line", row.line)
@@ -375,7 +379,7 @@ proc replaceSurvey*(db: Database; rows: openArray[JobReceiverRow];
     if preplot.isNone or ppReceiver in preplot.get.supplied or preplot.get.csvReceivers.len > 0:
       db.writeReceivers(rows, keep)
     elif rows.len > 0:
-      db.exec "UPDATE job_receiver SET template_sources=0"
+      if not keep: db.exec "UPDATE job_receiver SET template_sources=0"
       let update = db.prepare("UPDATE job_receiver SET template_sources=?3 " &
         "WHERE line=?1 AND point=?2")
       for row in rows:
@@ -384,6 +388,8 @@ proc replaceSurvey*(db: Database; rows: openArray[JobReceiverRow];
           update.bindFloat(2, row.point)
           update.bindOptInt(3, row.templateSources)
           update.once()
+    elif not keep:
+      db.exec "UPDATE job_receiver SET template_sources=NULL WHERE template_sources IS NOT NULL"
     db.writeTemplate(totals, hasTemplate)
 
 proc clearSurveyRows*(db: Database) =

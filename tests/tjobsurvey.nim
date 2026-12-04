@@ -253,6 +253,8 @@ proc main*() =
     doAssert st.said("conflicting positions in station rows 2 and 3")
     doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 96
     doAssert cell(db, "SELECT count(*) FROM job_receiver WHERE loaded_sources=7") == 96
+    doAssert cell(db, "SELECT count(*) FROM job_receiver WHERE template_sources IS NULL") == 96,
+      "the S-only import retained counts from the previous survey's O file"
     st.apply Command(kind: ckImportShotLog, logPath: csv)
     doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
     st.joinAt(Shots, sps(Land & ".x"), outcomes = {joJoined, joNothing})
