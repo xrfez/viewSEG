@@ -51,6 +51,7 @@
 ## runs, "the records checked 2 times"; with the survey files' unit not
 ## taken when none was confirmed, `distancesSayTheirUnit` found the distance
 ## without "ftUS".
+## Using Jobs to cancel the ordered import reader left the import running.
 
 import std/[math, os, sequtils, strutils, tables, times]
 import parseSEG
@@ -378,18 +379,22 @@ proc main*() =
       let survey = fx.surveySps()
       var st = initAppState()
       st.opened(path)
-      # While the survey files are read: a million receivers take a while.
-      let big = fx.bigSps(1000, 1000)
-      st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id, joinFiles: sps(big))
-      let reading = st.joinUnderWay.job
-      doAssert reading != NoJob and st.joinUnderWay.step == jpReading
-      st.apply Command(kind: ckCancelJob, job: reading)
+      # Use the Import survey dialog's cancellation while the reader is held.
+      installSteps()
+      let phase = "reading " & survey.r.extractFilename
+      holdStep(phase)
+      try:
+        st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id, joinFiles: sps(survey.r))
+        doAssert st.settle(inStep(phase).len == 1 and st.joinUnderWay.step == jpReading)
+        doAssert st.jobs.cancel(st.joinUnderWay.job)
+      finally:
+        releaseStep(phase)
       doAssert st.settle(st.joinUnderWay.job == NoJob)
       doAssert st.joinReport.outcome == joCancelled, $st.joinReport.outcome
       doAssert "The survey import was cancelled: stations-only.sgd is as it was, and so is " &
         "the map." == st.words, st.words
       doAssert st.sessions[0].file.keysRevision == 0 and st.jobs.held(path) == 1
-      doAssert st.settle(not st.surveyLoading(big))
+      doAssert st.settle(not st.surveyLoading(survey.r))
       doAssert st.surveyFiles == 0, "the map holds " & $st.surveyFiles &
         " survey files after the cancel"
       # While the join waits for the file: another job reads it.
@@ -410,7 +415,7 @@ proc main*() =
       doAssert not st.panel(MainPanel).laidOut
       for e in said ..< st.log.len:
         doAssert "busy" notin st.log[e].text, st.log[e].text
-      st.apply Command(kind: ckCancelJob, job: st.joinUnderWay.job)
+      doAssert st.jobs.cancel(st.joinUnderWay.job)
       doAssert st.settle(st.joinUnderWay.job == NoJob)
       doAssert st.joinReport.outcome == joCancelled
       doAssert st.sessions[0].file.keysRevision == 0
@@ -455,7 +460,7 @@ proc main*() =
       for l in st.survey.layers:
         if l.origin == loSurveyFile and before.allIt(it[0] != l.id): inc replaced
       doAssert replaced == 2, "the import's loads replaced " & $replaced & " layers"
-      st.apply Command(kind: ckCancelJob, job: st.joinUnderWay.job)
+      doAssert st.jobs.cancel(st.joinUnderWay.job)
       doAssert st.settle(st.joinUnderWay.job == NoJob)
       gate.open()
       doAssert st.joinReport.outcome == joCancelled

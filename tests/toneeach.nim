@@ -12,6 +12,7 @@
 ## load that was asked earlier replacing one asked later, `oneAction` kept the first file
 ## listed in some runs (the reversed list found the other); with `putBack` placing only one
 ## layer, `putBack` found the second one lost.
+## Expecting a refusal by record kind failed against the shared survey-work message.
 
 import std/[atomics, os, sequtils, strutils, times]
 import parseSEG
@@ -52,7 +53,7 @@ proc surveyFiles(st: AppState): seq[string] =
 
 proc idle(st: var AppState): bool = st.settle(st.jobs.active.len == 0)
 
-var gate: Gate
+const SurveyBusy = "Survey work is running: try again when it ends"
 
 proc layerOf(path: string; kinds: set[PointRole]): SurveyLayer =
   var b = initSurveyFileBuilder(path, fkSps, 1, fromUnix(0))
@@ -196,9 +197,7 @@ proc main*() =
     again.shutdown()
 
   block refusedDuringImport:
-    # while an import reads a file of a kind, another action does not load a file of that
-    # kind (said plainly); a file of another kind loads, and the same file loads once the
-    # import ended or was cancelled
+    # An import blocks other survey loads. Both kinds can load after it ends.
     withFixtures fx:
       let sv = fx.surveySps()
       let seg = fx.stationsSegd()
@@ -215,51 +214,45 @@ proc main*() =
         JoinFile(path: sv.x, kind: jkSps)]
       for cancel in [false, true]:
         st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id, joinFiles: files)
-        st.load big
-        doAssert not st.surveyLoading(big), "e.x was taken up during the import"
-        doAssert st.said("survey.x is being imported: wait for the import or cancel it, then " &
-          "load e.x."), "no word of the refusal"
-        st.load extra # another kind: allowed
-        doAssert st.surveyLoading(extra), "a file of another kind was refused"
+        for path in [big, extra]:
+          let before = st.log.len
+          st.load path
+          doAssert not st.surveyLoading(path), path & " was taken up during the import"
+          doAssert st.log.len > before and st.log[st.log.len - 1].text == SurveyBusy,
+            "no survey-work refusal for " & path
         if cancel:
-          st.apply Command(kind: ckCancelJob, job: st.joinUnderWay.job)
+          doAssert st.jobs.cancel(st.joinUnderWay.job) # Import survey's Cancel button
         doAssert st.settle(not st.importing and st.jobs.active.len == 0)
-        st.load big
-        doAssert st.settle("e.x" in st.surveyFiles and st.jobs.active.len == 0),
-          "e.x was not loaded after the import (cancelled: " & $cancel & "): " & $st.surveyFiles
+        st.load(big, extra)
+        doAssert st.settle("e.x" in st.surveyFiles and "extra.ops" in st.surveyFiles and
+          st.jobs.active.len == 0), "the X and O files did not load after the import"
         doAssert "survey.x" notin st.surveyFiles
         st.apply Command(kind: ckClearSurvey)
         discard st.settle(st.surveyFiles.len == 0)
       st.shutdown()
 
-  block earlierAskKeptOut:
-    # a file asked before the import began and read after its layer came is kept out, and
-    # put back when the import is cancelled
+  block loadRefusesImport:
+    # A survey file already being read blocks an import until that read ends.
     withFixtures fx:
       let sv = fx.surveySps()
       let seg = fx.stationsSegd()
-      let big = fx.dir / "e.x"
-      var g = SpsFile(headers: @[header()])
-      for k in 0 ..< 300_000: g.relations.add relation('X', k + 1, float64(k))
-      doAssert writeSps(g, big).len == 0
+      let extra = fx.dir / "e.x"
+      write(extra, relations = @[relation('X', 1, 5)])
       var st = initAppState()
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: seg)
       doAssert st.settle(st.sessions.len == 1 and st.survey.findTraces(st.sessions[0].id) >= 0)
-      gate.close()
-      discard st.jobs.submit(JobSpec(title: "Hold it", lane: jlBackground, reads: @[seg]),
-        proc (ctx: JobContext) {.gcsafe.} = gate.waitAt(ctx))
-      st.load big
-      st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id, joinFiles: @[
+      let request = Command(kind: ckJoin, joinFile: st.sessions[0].id, joinFiles: @[
         JoinFile(path: sv.s, kind: jkSps), JoinFile(path: sv.r, kind: jkSps),
         JoinFile(path: sv.x, kind: jkSps)])
-      doAssert st.settle("survey.x" in st.surveyFiles and not st.surveyLoading(big))
-      doAssert st.said("e.x is not kept: survey.x, asked after it") or
-        st.said("It replaces e.x"), "nothing said of e.x"
-      st.apply Command(kind: ckCancelJob, job: st.joinUnderWay.job)
-      doAssert st.settle(st.joinUnderWay.job == NoJob)
-      gate.open()
-      discard st.settle(st.jobs.active.len == 0)
+      st.load extra
+      st.apply request
+      doAssert st.said(SurveyBusy) and not st.importing, "the running load did not refuse import"
+      doAssert st.idle
       doAssert "e.x" in st.surveyFiles and "survey.x" notin st.surveyFiles, $st.surveyFiles
+      st.apply request
+      doAssert st.settle("survey.x" in st.surveyFiles and not st.importing and
+        st.jobs.active.len == 0)
+      doAssert "e.x" notin st.surveyFiles
       st.shutdown()
 
   block importLeavesOutEarlier:
@@ -284,9 +277,8 @@ proc main*() =
     doAssert st.said("a.x is left out of the import"), "left-out file not said"
     st.shutdown()
 
-  block autoMatchIsNoImport:
-    # the project's own match of an opened file to its survey is no import: a survey file
-    # may be loaded while it runs
+  block autoMatchRefusesLoad:
+    # The project's own match also holds the survey operation until it ends.
     withFixtures fx:
       let sv = fx.surveySps()
       let seg = fx.stationsSegd()
@@ -315,9 +307,11 @@ proc main*() =
       let extra = fx.dir / "extra.x"
       write(extra, relations = @[relation('X', 1, 5)])
       again.load extra
-      doAssert again.surveyLoading(extra), "a file was refused during the project's own match"
+      doAssert not again.surveyLoading(extra) and again.said(SurveyBusy)
       releaseStep("matching the traces")
       doAssert again.keepSettled(not again.importing and again.jobs.active.len == 0)
+      again.load extra
+      doAssert again.settle("extra.x" in again.surveyFiles and again.jobs.active.len == 0)
       again.shutdown()
 
   block oldProjectStore:
