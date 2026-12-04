@@ -43,6 +43,8 @@
 ## With either bound of the per-file page range removed, the first page had the wrong
 ## size or next offset.
 ## With rows returned as text alone, the pages lack the source file of each row.
+## Without comparing the requested revision, the next page read from a new report.
+## Without allowing the revision argument, the current revision is refused.
 
 ## Seen to fail: when the placer used its own folder list, a counted datum grid
 ## still gave the 11 m operation during survey import.
@@ -144,6 +146,7 @@ proc flaggedPage(st: AppState; offset = 0; rows = 200): JsonNode =
 proc checkNoFlaggedRows(st: AppState) =
   let page = st.flaggedPage()
   doAssert page["total"] == %0 and page["rows"] == newJArray(), $page
+  doAssert page["revision"] == %st.joinReport.serial, "Empty page lacks the report revision"
 
 proc openAgain(config, job: string; grids: seq[string] = @[]): AppState =
   result = start(config)
@@ -426,7 +429,15 @@ proc main*() =
             for c in reports:
               doAssert (c.report.ballpark, c.report.failed) == (13, 13), c.name
               doAssert c.report.ballparkInput.len == 0 and c.report.failedInput.len == 0,
-                "Kept survey contains raw flags for " & c.name
+                "Kept survey contains raw flag inputs for " & c.name
+          for file in files:
+            let name = file.path.extractFilename
+            let layer = st.layerNamed(name)
+            doAssert layer >= 0, "Missing map layer for " & name
+            let placed = st.survey.layers[layer].placed
+            doAssert placed.ballparkInput.len == 0 and placed.failedInput.len == 0,
+              mode & ": map layer contains raw flag inputs for " & name
+          doAssert not st.said("Flagged stations"), st.story
           if mode in ["join", "agent-join"]:
             doAssert summary.count("and 3 more (the Import survey report lists them all)") == 4,
               st.story
@@ -447,7 +458,11 @@ proc main*() =
                 stationRows.add %*{"sourceFile": paths[i].extractFilename, "words": words}
             let pageSize = 30
             let first = st.flaggedPage(rows = pageSize)
-            let second = st.flaggedPage(offset = pageSize, rows = pageSize)
+            doAssert first["revision"] == %st.joinReport.serial, "First page lacks the report revision"
+            let next = %*{"parts": ["flaggedStations"], "offset": first["next"], "rows": pageSize,
+              "revision": first["revision"]}
+            let second = st.readState(next)["flaggedStations"]
+            doAssert second["revision"] == first["revision"], "Continuation changed revision"
             doAssert first["total"] == %stationRows.len and second["total"] == %stationRows.len
             doAssert first["offset"] == %0 and second["offset"] == %pageSize
             doAssert first["limit"] == %pageSize and second["limit"] == %pageSize
@@ -458,10 +473,33 @@ proc main*() =
               "The pages differ from the Import survey station rows and their source files"
             let past = st.flaggedPage(offset = int.high, rows = pageSize)
             doAssert past["total"] == %stationRows.len and past["rows"] == newJArray(), $past
+            doAssert past["revision"] == first["revision"], "Past-end page lacks the report revision"
             let all = st.readState(newJObject())["flaggedStations"]
             doAssert all["total"] == %stationRows.len and all["rows"] == newJArray(), $all
+            doAssert all["revision"] == first["revision"], "Summary lacks the report revision"
             doAssert not st.readState(%*{"parts": ["survey"]}).hasKey("flaggedStations"),
               "A request for survey also returned flaggedStations"
+            if mode == "join":
+              doAssert st.settle(st.kept(files.len)), st.story
+              var replacement: seq[JoinFile] = @[]
+              for i in countdown(paths.high, 0):
+                let other = fx.dir / ("next-" & paths[i].extractFilename)
+                copyFile(paths[i], other)
+                st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: other,
+                  code: "EPSG:4267", byHand: true))
+                var picked = CrsDef()
+                doAssert st.settle(st.crsChoices.chosenFor(other, picked)), st.story
+                replacement.add JoinFile(path: other, kind: jkSps)
+              st.importFor(replacement)
+              let latest = st.flaggedPage(rows = pageSize)
+              doAssert latest["total"] == first["total"] and latest["revision"] != first[
+                  "revision"],
+                st.story
+              doAssert latest["rows"][0]["sourceFile"] == %replacement[0].path.extractFilename, $latest
+              let stale = parseJson(st.stateReport(Frontend(), $next))
+              doAssert stale["isError"].getBool, "A stale revision read rows from the new report"
+              doAssert stale["content"][0]["text"].getStr ==
+                "refused: Start again from offset 0 because the Import survey report has changed."
           else:
             st.checkNoFlaggedRows()
             doAssert "Flagged stations" notin summary, mode & ": " & summary
@@ -479,14 +517,6 @@ proc main*() =
               doAssert "2050.0/10.0 and 3 more" in names, mode & ": " & summary
               doAssert "2050.0/23.0 and 3 more" in names, mode & ": " & summary
               doAssert "2050.0/11.0" notin names and "2050.0/24.0" notin names, summary
-          for file in files:
-            let name = file.path.extractFilename
-            let layer = st.layerNamed(name)
-            doAssert layer >= 0, "Missing map layer for " & name
-            let placed = st.survey.layers[layer].placed
-            doAssert placed.ballparkInput.len == 0 and placed.failedInput.len == 0,
-              mode & ": map layer contains raw flag inputs for " & name
-          doAssert not st.said("Flagged stations"), st.story
           st.shutdown()
 
       block identical_s:

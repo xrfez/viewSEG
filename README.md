@@ -82,7 +82,7 @@ flagged during coordinate transformation, with its coordinates as read from the 
 including the original angular units of SEG P1. A map-only import uses a short coordinate summary.
 Short summaries identify stations by line and point, including numeric SPS stations.
 At look level, assistants can page through the report's station rows and their source file names
-with `flaggedStations`.
+with `flaggedStations`. Each page carries the report revision for the next request.
 The records of each file (kills, reversals) live in a database file on your computer, and
 **Project > Database** writes a backup copy into the project folder or brings it back on
 another machine. Import survey and Update survey write planned receiver and source

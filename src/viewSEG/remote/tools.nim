@@ -217,9 +217,9 @@ proc toolList*(): string =
         "with the model's time, the residual and the flags, and the stations, positions and " &
         "offsets with the header position's distance from the survey's; each with a " &
         "`summary`, and a sentence in place of rows when there are none to give. " &
-        "`flaggedStations` pages station rows with source file names from the last Import survey report. " &
-        "All parts " &
-        "unless some are named; the tables give their rows only when named. `agent` is the " &
+        "`flaggedStations` pages station rows with source file names and a report revision " &
+        "from the last Import survey report. All parts unless some are named; " &
+        "the tables give their rows only when named. `agent` is the " &
         "level this run is at (and the saved one when it differs), what each class of " &
          "command may do at it, and `asks` (each a write waiting for an answer: its id, kind, folder and words).",
      "inputSchema": {"type": "object", "properties": {
@@ -241,6 +241,10 @@ proc toolList*(): string =
        "rows": {"type": "integer", "minimum": 1, "maximum": MaxRows,
          "description": "for `picks`, `geometry` and `flaggedStations`: the rows in a page (default " &
            $DefaultRows & ", at most " & $MaxRows & "); `total` says how many there are"},
+       "revision": {"type": "integer", "minimum": 0,
+         "description": "for `flaggedStations`: omit for the first page, then send the returned " &
+           "revision with `next` as the offset. If the report has changed, omit the revision and " &
+           "start again at offset 0."},
        "only": {"type": "string", "enum": allFilters,
          "description": "for `picks`: all, picked, unpicked, offModel, offNeighbours, " &
            "flagged; for `geometry`: all, disagree, noPosition, notJudged (default all)"}},
@@ -1444,6 +1448,7 @@ proc compareJson(state: AppState): JsonNode =
 
 proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## The `state` tool, with paged rows for picks, geometry and flagged survey stations.
+  ## A flagged-station continuation with a stale revision is refused.
   var n: JsonNode
   let why = args(arguments, n)
   if why.len > 0: return refused([why])
@@ -1462,6 +1467,7 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   let count = intArg(n, "messages", DefaultMessages, 0, MaxMessages, problems)
   let since = intArg(n, "since", 0, 0, int.high, problems)
   let limit = intArg(n, "limit", DefaultListed, 1, MaxListed, problems)
+  let revision = intArg(n, "revision", state.joinReport.serial, 0, int.high, problems)
   var table = TableAsk(panel: intArg(n, "panel", 1, 1, int.high, problems),
     page: Page(offset: intArg(n, "offset", 0, 0, int.high, problems),
       limit: intArg(n, "rows", DefaultRows, 1, MaxRows, problems)))
@@ -1480,9 +1486,11 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
       problems.add "only \"" & table.only & "\" is not for geometry: " &
         GeometryRows.join(", ")
   for key, _ in n.pairs:
-    if key notin ["parts", "messages", "since", "limit", "panel", "offset", "rows", "only"]:
+    if key notin ["parts", "messages", "since", "limit", "panel", "offset", "rows", "only", "revision"]:
       problems.add "no argument " & escapeJson(key.substr(0, 79))
   if problems.len > 0: return refused(problems)
+  if revision != state.joinReport.serial:
+    return refused(["Start again from offset 0 because the Import survey report has changed."])
   var r = newJObject()
   if "fileList" in wanted: r["fileList"] = state.fileListJson(limit)
   if "files" in wanted:

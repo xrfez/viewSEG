@@ -128,7 +128,7 @@ func paging(total: int; page: Page; returned: int): JsonNode =
     else: newJNull())}
 
 proc flaggedStationsPart*(report: JoinReport; page: Page): JsonNode =
-  ## Pages the formatted station rows and their source file names from the Import survey report.
+  ## Pages the station rows and source file names, with the Import survey report's revision.
   var total = 0
   for file in report.flaggedStationRanges: total += file.rows.len
   let wanted = pageOf(total, page)
@@ -141,6 +141,7 @@ proc flaggedStationsPart*(report: JoinReport; page: Page): JsonNode =
       rows.add %*{"sourceFile": file.sourceFile, "words": report.words[span.a + (i - first)]}
     first = after
   result = paging(total, page, rows.len)
+  result["revision"] = %report.serial
   result["rows"] = rows
 
 # ---------------------------------------------------------------- picks --
