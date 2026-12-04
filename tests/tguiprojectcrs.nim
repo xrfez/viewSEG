@@ -25,6 +25,7 @@
 ## Polling the folder job inside the popup lost the launch on close. Replacing the
 ## request on reopen cancelled the pending launch. Keeping the old project request
 ## launched its folder after the user switched projects.
+## Dropping a mkdir refusal when the chooser closed left no reason in Messages.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -51,6 +52,11 @@ proc click(f: FrameInfo; at: Vec2) =
 proc said(st: AppState; words: string): bool =
   for e in st.log:
     if words in e.text: return true
+
+proc gridRefusals(st: AppState; reason: string): int =
+  for e in st.log:
+    if e.source == "grid folders" and reason in e.text:
+      inc result
 
 var wait = 0
 var since = getMonoTime()
@@ -92,6 +98,7 @@ proc main*() =
     if shots.len > 0: createDir(shots)
     let job = fx.dir / "jobs" / "job"
     let grids = job / "grids"
+    let refusal = osErrorMsg(OSErrorCode(5)).splitLines[0]
     createDir(fx.dir / "field")
 
     var steps: seq[Step]
@@ -112,20 +119,21 @@ proc main*() =
         if it.size.x > 0 and not f.projectWindows.shown and wait mod 5 == 0: f.click(it.centre)
         f.projectWindows.shown and then(f))
 
+    proc heldCreate(folder: string) =
+      var writes = 0
+      step("stall creation of the grids folder", proc (f: FrameInfo) =
+        writes = calls(foWrite, folder)
+        fault(folder, fkHang, {foWrite}), proc (f: FrameInfo): bool = true)
+      press("crs.grids.open", proc (f: FrameInfo): bool = calls(foWrite, folder) > writes)
+      press("crs.cancel", proc (f: FrameInfo): bool = f.markOf("crs.query").size.x == 0)
+    proc finishedCreate(f: FrameInfo): bool =
+      for job in f.core.jobs.active:
+        if job.spec.title == "Make the project grids folder": return false
+      true
     when canCaptureFolderLaunches:
-      proc heldCreate(folder: string) =
-        var writes = 0
-        step("stall creation of the grids folder", proc (f: FrameInfo) =
-          writes = calls(foWrite, folder)
-          fault(folder, fkHang, {foWrite}), proc (f: FrameInfo): bool = true)
-        press("crs.grids.open", proc (f: FrameInfo): bool = calls(foWrite, folder) > writes)
-        press("crs.cancel", proc (f: FrameInfo): bool = f.markOf("crs.query").size.x == 0)
       proc finishCreate(folder: string; expected: seq[string]; message: string) =
         step("the held grids folder job finishes", proc (f: FrameInfo) = release(folder),
-          proc (f: FrameInfo): bool =
-          for job in f.core.jobs.active:
-            if job.spec.title == "Make the project grids folder": return false
-          true)
+          finishedCreate)
         step(message, noop, proc (f: FrameInfo): bool =
           doAssert folderLaunches == expected, message & ": " & $folderLaunches
           true)
@@ -169,10 +177,21 @@ proc main*() =
       f.markOf("crs.grids.problem").size.x > 0 and f.markOf("crs.grids.counting").size.x == 0)
     step("the chooser uses no file system calls on the UI thread", noop, proc (f: FrameInfo): bool =
       doAssert calls(foWrite, grids) == 1, "one mkdir request while the button is pending"
+      doAssert f.core.gridRefusals("") == 0, "an open chooser shows the refusal itself"
       for call in uiCalls():
         doAssert not call.endsWith("/grids") and not call.endsWith("\\grids"),
           "called on the UI thread: " & call
       true)
+    heldCreate(grids)
+    step("mkdir is refused with the Project chooser closed", proc (f: FrameInfo) =
+      fault(grids, fkFail, {foWrite}), finishedCreate)
+    step("Messages keeps the closed Project chooser's refusal", noop, proc (f: FrameInfo): bool =
+      doAssert f.core.gridRefusals(refusal) == 1 and f.core.gridRefusals("") == 1,
+        "Messages must show the closed Project chooser's mkdir refusal exactly once"
+      when canCaptureFolderLaunches: doAssert folderLaunches.len == 0
+      true)
+    press("project.crs.change", proc (f: FrameInfo): bool =
+      f.markOf("crs.grids.open").size.x > 0 and f.markOf("crs.grids.counting").size.x == 0)
     when canCaptureFolderLaunches:
       heldCreate(grids)
       finishCreate(grids, @[fileUrl(grids)], "the closed project chooser opens the folder")
@@ -276,6 +295,28 @@ proc main*() =
         doAssert folderLaunches == @[fileUrl(grids), fileUrl(grids)],
           "a reply for the previous project is dropped: " & $folderLaunches
         true)
+
+    var departedGrids: string
+    var departedWrites = 0
+    press("project.crs.change", proc (f: FrameInfo): bool =
+      f.markOf("crs.grids.open").size.x > 0 and f.markOf("crs.grids.counting").size.x == 0)
+    step("stall creation for the project about to close", proc (f: FrameInfo) =
+      departedGrids = f.core.gridFolders[0]
+      departedWrites = calls(foWrite, departedGrids)
+      fault(departedGrids, fkHang, {foWrite}), proc (f: FrameInfo): bool = true)
+    press("crs.grids.open", proc (f: FrameInfo): bool = calls(foWrite, departedGrids) > departedWrites)
+    press("crs.cancel", proc (f: FrameInfo): bool = f.markOf("crs.query").size.x == 0)
+    proc leaveBeforeRefusal(f: FrameInfo) =
+      if f.core.project.dir == job: f.apply Command(kind: ckCloseProject)
+      else: f.apply Command(kind: ckOpenProject, projectPath: job)
+    step("leave the project before the refusal", leaveBeforeRefusal,
+      proc (f: FrameInfo): bool = f.core.inProject and f.core.gridFolders[0] != departedGrids)
+    step("mkdir is refused for the project left behind", proc (f: FrameInfo) =
+      fault(departedGrids, fkFail, {foWrite}), finishedCreate)
+    step("Messages has no refusal for the old project", noop, proc (f: FrameInfo): bool =
+      doAssert f.core.gridRefusals(refusal) == 1,
+        "a refusal for the previous project must be dropped"
+      true)
 
     let opts = RunOptions(windowSize: (1400, 900), theme: forceDark, persist: true,
       configDir: some(config), logDir: some(fx.dir / "logs"),

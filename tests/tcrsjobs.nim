@@ -34,7 +34,7 @@ proc main*() =
       markWorkerThread()
 
     var s: GridFolderState
-    doAssert s.pollGrids(jobs) == "", "an idle chooser has no folder to open"
+    doAssert s.pollGrids(jobs) == ("", ""), "an idle chooser has no folder to open"
     fault(bundled, fkFail, {foList})
     s.requestGrids(jobs, folders)
     doAssert s.take(jobs), "the counts did not arrive"
@@ -47,7 +47,13 @@ proc main*() =
     fault(project, fkFail, {foWrite})
     s.requestGrids(jobs, folders, create = project)
     var opened = ""
-    doAssert waitUntil((opened.add s.pollGrids(jobs); not s.counting))
+    var refusal = ""
+    doAssert waitUntil((
+      let reply = s.pollGrids(jobs)
+      opened.add reply.opened
+      refusal.add reply.refusal
+      not s.counting))
+    doAssert refusal == readFailure, "deliver the mkdir refusal once with its original reason"
     doAssert s.problem == readFailure, "show the refused mkdir reason"
     doAssert opened == "", "a refused mkdir must not open a folder"
     doAssert s.counts[1].files == 2, "a refused mkdir still refreshes the counts"
@@ -56,11 +62,11 @@ proc main*() =
     fault(settings, fkHang, {foList})
     s.requestGrids(jobs, folders, create = project)
     doAssert waitUntil(hung() == 1), "the creation job did not reach the blocked count"
-    opened.add s.pollGrids(jobs)
+    opened.add s.pollGrids(jobs).opened
     doAssert opened == project and s.counting and not s.creating,
       "creation must report before a blocked count"
     doAssert dirExists(project), "the job created the project grids folder"
-    doAssert s.pollGrids(jobs) == "", "notify the chooser only once"
+    doAssert s.pollGrids(jobs) == ("", ""), "notify the chooser only once"
     release(settings)
     doAssert s.take(jobs)
     doAssert s.problem == "" and s.counts[0] == GridFileCount(), "refresh after creating"
@@ -76,14 +82,14 @@ proc main*() =
       "a new request can finish while the old folder is stalled"
     release(project)
     doAssert waitUntil(hung() == 0 and jobs.holdsLeft() == 0)
-    doAssert s.pollGrids(jobs) == "" and s.counts[0].files == 2, "ignore the old request"
+    doAssert s.pollGrids(jobs) == ("", "") and s.counts[0].files == 2, "ignore the old request"
 
     s.requestGrids(jobs, @[project], create = project)
     doAssert waitUntil(jobs.active.len == 0), "the old request did not finish"
     fault(settings, fkHang, {foList})
     s.requestGrids(jobs, @[settings])
     doAssert waitUntil(hung() == 1), "the new count did not start"
-    doAssert s.pollGrids(jobs) == "" and s.counting, "drop unread replies to the old request"
+    doAssert s.pollGrids(jobs) == ("", "") and s.counting, "drop unread replies to the old request"
     release(settings)
     doAssert s.take(jobs)
 
@@ -94,7 +100,7 @@ proc main*() =
     doAssert jobs.cancel(creating)
     release(project)
     doAssert waitUntil(jobs.info(creating).get.state notin {jsRunning, jsQueued})
-    opened.add s.pollGrids(jobs)
+    opened.add s.pollGrids(jobs).opened
     doAssert opened == project, "cancelled creation must not open the folder"
     doAssert not s.counting and not s.creating and s.problem == "The grid folder job was stopped.",
       "cancelled work leaves a reason and clears pending status"

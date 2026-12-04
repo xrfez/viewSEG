@@ -3,7 +3,8 @@
 ## has (`state.crsCatalog`, read once on a job), the picked system's details and an
 ## OK that gives its code. The caller applies that choice. The grid folder counts
 ## and the creation of the project grids folder run on background jobs. The
-## file-manager request is carried out even after closing the chooser.
+## file-manager request is carried out even after closing the chooser. A refusal
+## received after it closes goes to Messages.
 ##
 ## The search (`view/crslist`) is pure and runs again only when the text, the filters or
 ## the list change, never on every frame.
@@ -34,6 +35,7 @@ type
     seenRows: int
     seenStatus: CatalogStatus
     searched: bool
+    shownFrame: cint          ## ImGui frame that drew the chooser, cleared when it closes
     gridProject: string
     gridPaths: seq[string]
     grids: GridFolderState
@@ -122,16 +124,23 @@ proc drawProposals(c: CrsChooser; marks: var Marks): string =
       igTextWrapped("%s", r.text.cstring)
       igPopID()
 
-proc pollGridFolders*(c: var CrsChooser; st: AppState) =
-  ## Takes grid job replies even while the chooser is closed. A launch request
-  ## belongs to the project in which it was made.
+proc pollGridFolders*(c: var CrsChooser; st: var AppState) =
+  ## Takes grid job replies for the current project, opening the folder on success
+  ## and recording a refusal in Messages if the chooser is closed.
   if c.gridProject != st.project.dir:
     c.gridProject = st.project.dir
     c.gridsRead = false
     c.grids.resetGrids(st.jobs)
-  let opened = c.grids.pollGrids(st.jobs)
-  if opened.len > 0:
-    discard SDL_OpenURL(fileUrl(opened).cstring)
+  let reply = c.grids.pollGrids(st.jobs)
+  if reply.opened.len > 0:
+    discard SDL_OpenURL(fileUrl(reply.opened).cstring)
+  if reply.refusal.len > 0 and c.shownFrame != igGetFrameCount():
+    st.report(sevWarning, "grid folders", "Could not create the project grids folder. " &
+      reply.refusal)
+
+proc close(c: var CrsChooser) =
+  c.shownFrame = 0
+  igCloseCurrentPopup()
 
 proc drawGrids(c: var CrsChooser; st: AppState; t: Theme; marks: var Marks) =
   let folders = st.gridFolders
@@ -182,6 +191,7 @@ proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
   igSetNextWindowSize(ImVec2_c(x: min(igGetFontSize() * 52, vp.WorkSize.x - 40),
     y: min(igGetFontSize() * 36, vp.WorkSize.y - 40)), ImGui_Cond_Appearing.cint)
   if not igBeginPopupModal(PopupId.cstring, nil, 0): return
+  c.shownFrame = igGetFrameCount()
   marks.markWindow("crs.chooser")
   let cat = st.crsCatalog
   if cat.status in {catIdle} or (cat.status == catUnavailable and cat.retry):
@@ -254,7 +264,7 @@ proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
   let proposed = c.drawProposals(marks)
   if proposed.len > 0:
     result = proposed
-    igCloseCurrentPopup()
+    c.close()
   if igBeginChild_Str("##gridFolders", ImVec2_c(x: 0, y: 5 * igGetFontSize()), 0, 0):
     c.drawGrids(st, t, marks)
   igEndChild()
@@ -262,11 +272,11 @@ proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
   igBeginDisabled(c.picked.len == 0)
   if igButton("OK", ImVec2_c(x: igGetFontSize() * 6, y: 0)):
     result = c.picked
-    igCloseCurrentPopup()
+    c.close()
   igEndDisabled()
   marks.mark("crs.ok")
   igSameLine(0, -1)
   if igButton("Cancel", ImVec2_c(x: igGetFontSize() * 6, y: 0)):
-    igCloseCurrentPopup()
+    c.close()
   marks.mark("crs.cancel")
   igEndPopup()

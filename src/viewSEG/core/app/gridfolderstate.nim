@@ -41,9 +41,9 @@ proc requestGrids*(s: var GridFolderState; jobs: Jobs; folders: seq[string]; cre
     else: "Count the grid files"), lane: jlPeeks, reads: folders, auto: true),
     gridFoldersWork(folders, create, s.inbox.poster)))
 
-proc pollGrids*(s: var GridFolderState; jobs: Jobs): string =
-  ## Takes available results without waiting. Returns a newly created folder's path
-  ## once, which the caller can open in the file manager.
+proc pollGrids*(s: var GridFolderState; jobs: Jobs): tuple[opened, refusal: string] =
+  ## Takes available results without waiting. Returns the requested folder's path
+  ## or the reason creation was refused, once when the creation reply arrives.
   if not s.counting: return
   # Read the job state first. If it has already ended, all its results are in the inbox.
   let info = jobs.info(s.job.get).get(JobInfo(state: jsCancelled))
@@ -54,7 +54,10 @@ proc pollGrids*(s: var GridFolderState; jobs: Jobs): string =
     of mkGridCreated:
       s.creating = false
       s.problem = move m.gridFolderProblem
-      if s.problem.len == 0: result = move m.gridFolderPath
+      if s.problem.len == 0:
+        result.opened = move m.gridFolderPath
+      else:
+        result.refusal = s.problem
     of mkGridCounts:
       s.counts = move m.gridCounts
       s.job.reset()

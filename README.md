@@ -61,8 +61,8 @@ about once.
 The coordinate-system chooser counts grid files and creates the project grids folder in
 background jobs. Each row shows its count when available. The chooser shows why a folder
 could not be read completely or created, or why the job stopped.
-The file manager opens the requested grid folder even if the chooser has closed,
-provided the same project is still open.
+If the chooser has closed, the file manager still opens the requested grid folder,
+or **Messages** gives the refusal reason, provided the same project is still open.
 With a seismic file open, the **Import survey** report lists every station
 flagged during coordinate transformation, with its coordinates as read from the survey file,
 including the original angular units of SEG P1. A map-only import uses a short coordinate summary.

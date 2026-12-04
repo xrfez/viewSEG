@@ -74,6 +74,7 @@
 ## Needs a display: run under `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`
 ## (the tester does). `VIEWSEG_SCREENSHOTS=<dir>` saves the scenes as PNG files there.
 ## Polling grid-folder replies inside the popup lost the launch after Cancel.
+## Dropping a mkdir refusal after Cancel left no reason in Messages.
 
 import std/[math, monotimes, options, os, strutils]
 import imguin/cimgui
@@ -722,6 +723,34 @@ proc windowNoSurvey(fx: Fixtures; tif, gone: string; shots: string) =
           "the closed underlay chooser opens the folder: " & $folderLaunches
         captureFolderLaunches = false
         true)
+    add("the underlay layers menu reopens", proc (f: FrameInfo) =
+      f.click(f.markOf("map.layers").centre), proc (f: FrameInfo): bool =
+      f.markOf("map.underlay menu " & UnderlayName).size.x > 0)
+    add("the underlay row menu reopens", proc (f: FrameInfo) =
+      f.click(f.markOf("map.underlay menu " & UnderlayName).centre), proc (f: FrameInfo): bool =
+      f.markOf("map.underlay item Choose system...").size.x > 0)
+    add("the underlay chooser reopens", proc (f: FrameInfo) =
+      f.click(f.markOf("map.underlay item Choose system...").centre), proc (f: FrameInfo): bool =
+      f.markOf("crs.grids.open").size.x > 0)
+    add("mkdir waits while the underlay chooser is open", proc (f: FrameInfo) =
+      fault(grids, fkHang, {foWrite})
+      f.click(f.markOf("crs.grids.open").centre), proc (f: FrameInfo): bool = hung() > 0)
+    add("the underlay chooser closes before mkdir is refused", proc (f: FrameInfo) =
+      f.click(f.markOf("crs.cancel").centre), proc (f: FrameInfo): bool =
+      f.markOf("crs.cancel").size.x == 0)
+    add("mkdir is refused with the Underlay chooser closed", proc (f: FrameInfo) =
+      fault(grids, fkFail, {foWrite}), proc (f: FrameInfo): bool =
+      for job in f.core.jobs.active:
+        if job.spec.title == "Make the project grids folder": return false
+      true)
+    add("Messages keeps the closed Underlay chooser's refusal", noop, proc (f: FrameInfo): bool =
+      let reason = osErrorMsg(OSErrorCode(5)).splitLines[0]
+      var refusals = 0
+      for e in f.core.log:
+        if e.source == "grid folders" and reason in e.text: inc refusals
+      doAssert refusals == 1,
+        "Messages must show the closed Underlay chooser's mkdir refusal exactly once"
+      true)
     add("a file that is not there", proc (f: FrameInfo) =
       f.apply(Command(kind: ckUnderlay, underlayDo: uaAdd, underlayFile: gone)),
       proc (f: FrameInfo): bool =

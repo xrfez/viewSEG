@@ -2234,7 +2234,7 @@ proc centred(text: string; c: Rgba) =
   igPopTextWrapPos()
   igPopStyleColor(1)
 
-proc pollGridFolders*(mu: var MapUi; st: AppState) =
+proc pollGridFolders*(mu: var MapUi; st: var AppState) =
   ## Handles grid job results while the Map window or its chooser is closed.
   mu.unders.pollGridFolders(st)
 

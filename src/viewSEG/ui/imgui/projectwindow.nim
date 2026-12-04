@@ -689,7 +689,7 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
   igEnd()
   if not open: ui.shown = false
 
-proc pollGridFolders*(ui: var ProjectUi; st: AppState) =
+proc pollGridFolders*(ui: var ProjectUi; st: var AppState) =
   ## Handles grid job results while the Project window or its chooser is closed.
   ui.crs.pollGridFolders(st)
 
