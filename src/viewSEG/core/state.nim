@@ -214,17 +214,19 @@ type
     why*: string ## wkUnreadable: why, in plain words
     cause*: UnreadCause ## wkUnreadable: a drive that fails, a file cut short, or a stop
 
+  SurveyOpen = enum soUnseen, soInitiallyBusy, soAdmitted, soRefused
+
   Pending = object
     ## An open or close job the state waits for.
     job: JobId = NoJob
     path: string
-    session: Session       ## a closing file's session, kept until its close job ends
-    panel: PanelId         ## an open: the panel it is shown in (`ckShowFile`); NoPanel: the main one
-    gather: int            ## an open: the gather shown first (a file opened again: the one it showed)
-    unwanted: bool         ## an open no longer wanted (another file was chosen): dropped when it comes
-    surveyBusyAtOpen: bool ## a survey identified by this open must respect busy at submission
-    follow: bool           ## an open "Follow the latest" made: shown only when the file is whole
-    quiet: bool            ## a close of a file the plot stepped away from: not logged
+    session: Session           ## a closing file's session, kept until its close job ends
+    panel: PanelId             ## an open: the panel it is shown in (`ckShowFile`); NoPanel: the main one
+    gather: int                ## an open: the gather shown first (a file opened again: the one it showed)
+    unwanted: bool             ## an open no longer wanted (another file was chosen): dropped when it comes
+    surveyOpen: ref SurveyOpen ## shared by the probes of one Open request
+    follow: bool               ## an open "Follow the latest" made: shown only when the file is whole
+    quiet: bool                ## a close of a file the plot stepped away from: not logged
     by: CommandOrigin
       ## an open: who asked for it (the user's goes to the recent files kept)
     reopened: bool
@@ -2346,12 +2348,25 @@ const SurveyBusyWords = "Survey work is running: try again when it ends"
 
 func surveyBusy(state: AppState): bool =
   state.importing or state.loading.anyIt(it.session == NoSession) or
+    state.opening.anyIt(it.surveyOpen[] == soAdmitted) or
     state.project.surveyJob != NoJob or
     state.surveyDbJobs.len > 0 or state.autoJob != NoJob or state.autoAwaits.len > 0
 
 proc refuseSurveyWork(state: var AppState; busyAtOpen = false): bool =
   result = busyAtOpen or state.surveyBusy
   if result: state.log.add(sevWarning, "commands", SurveyBusyWords)
+
+proc surveyOpen(state: AppState): ref SurveyOpen =
+  new result
+  result[] = if state.surveyBusy: soInitiallyBusy else: soUnseen
+
+proc admitSurveyOpen(state: var AppState; admission: ref SurveyOpen): bool =
+  case admission[]
+  of soAdmitted: result = true
+  of soRefused: discard
+  of soUnseen, soInitiallyBusy:
+    result = not state.refuseSurveyWork(admission[] == soInitiallyBusy)
+    admission[] = if result: soAdmitted else: soRefused
 
 proc shutdown*(state: var AppState; wait = QuitWait; diskLimit = DiskQuitLimit;
     tick: proc () {.closure, raises: [].} = nil): bool {.discardable.} =
@@ -8209,7 +8224,7 @@ proc openHeld(state: var AppState; path: string) =
     indexCacheFile(state.indexCache, path), choice = state.openChoiceOf(path),
     pair = state.pairArgOf(path)))
   state.opening.add Pending(job: job, path: path, panel: NoPanel, hold: true,
-    by: state.openedBy.getOrDefault(path), surveyBusyAtOpen: state.surveyBusy)
+    by: state.openedBy.getOrDefault(path), surveyOpen: state.surveyOpen())
 
 proc stopCorrelate(state: var AppState) =
   ## Turns correlation off: the raw record is shown and the derived view is closed.
@@ -13369,7 +13384,7 @@ proc showPath(state: var AppState; k: int; path: string; gather = 0; follow = fa
       var s = move state.prepared.session
       state.prepared = (NoJob, nil)
       state.opening.add Pending(job: job, path: path, panel: panel, gather: gather,
-        follow: follow, by: by)
+        follow: follow, by: by, surveyOpen: state.surveyOpen())
       state.adopt(s, job)
       state.opening.keepItIf(it.job != job)
     else:
@@ -13381,7 +13396,7 @@ proc showPath(state: var AppState; k: int; path: string; gather = 0; follow = fa
         indexCacheFile(state.indexCache, path), whole = follow,
         choice = if forced: asked else: state.openChoiceOf(path), pair = state.pairArgOf(path)))
       state.opening.add Pending(job: job, path: path, panel: panel, gather: gather,
-        follow: follow, by: by, surveyBusyAtOpen: state.surveyBusy)
+        follow: follow, by: by, surveyOpen: state.surveyOpen())
 
 proc showListedShot(state: var AppState; cmd: Command): bool =
   ## `ckShowPoints` on a survey source no open file's trace was recorded at:
@@ -13730,7 +13745,7 @@ proc reopenWith(state: var AppState; path: string; choice: OpenChoice; by: Comma
     whole = false, choice = choice, pair = state.pairArgOf(path)))
   state.opening.add Pending(job: job, path: path, panel: if panel == NoPanel: MainPanel
     else: panel, gather: gather, by: by, reopened: true, tried: choice, replacesOpen: true,
-    surveyBusyAtOpen: state.surveyBusy)
+    surveyOpen: state.surveyOpen())
 
 proc dropKeys(state: var AppState; session: SessionId) =
   ## The keys of open file `session` hold a survey's coordinates (a join): the
@@ -16330,6 +16345,7 @@ proc backupDatabase(state: var AppState; cmd: Command) =
 
 proc applyCmdOpen(state: var AppState; cmd: Command) =
   if cmd.paths.len == 0: state.ignore(cmd, "no file was named")
+  let admission = state.surveyOpen()
   var surveyFiles: seq[string] = @[]
   for given in cmd.paths:
     if given.len == 0:
@@ -16347,9 +16363,8 @@ proc applyCmdOpen(state: var AppState; cmd: Command) =
         reads: @[path]), openFileWork(path, state.inbox.poster,
         indexCacheFile(state.indexCache, path), choice = state.openChoiceOf(path),
         pair = state.pairArgOf(path)))
-      state.opening.add Pending(job: job, path: path, by: cmd.origin,
-        surveyBusyAtOpen: state.surveyBusy)
-  if surveyFiles.len > 0 and not state.refuseSurveyWork():
+      state.opening.add Pending(job: job, path: path, by: cmd.origin, surveyOpen: admission)
+  if surveyFiles.len > 0 and state.admitSurveyOpen(admission):
     for path in surveyFiles: state.loadSurvey(path)
 
 proc applyCmdBrowse(state: var AppState; cmd: Command) =
@@ -17342,7 +17357,7 @@ proc drainInbox*(state: var AppState): bool =
       for i, opening in state.opening:
         if opening.job == m.job:
           state.opening.delete(i)
-          if not opening.unwanted and not state.refuseSurveyWork(opening.surveyBusyAtOpen):
+          if not opening.unwanted and state.admitSurveyOpen(opening.surveyOpen):
             state.loadSurvey(opening.path)
           if opening.panel in [NoPanel, MainPanel]: state.chooseShown()
           break
