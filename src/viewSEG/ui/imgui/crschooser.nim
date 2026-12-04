@@ -243,7 +243,7 @@ proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
           c.picked = r.code
           if igIsMouseDoubleClicked_Nil(0):
             result = r.code
-            igCloseCurrentPopup()
+            c.close()
         if k == 0: marks.mark("crs.row.first")
         discard igTableNextColumn()
         igTextUnformatted(r.name.cstring, nil)

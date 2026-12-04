@@ -26,10 +26,13 @@
 ## request on reopen cancelled the pending launch. Keeping the old project request
 ## launched its folder after the user switched projects.
 ## Dropping a mkdir refusal when the chooser closed left no reason in Messages.
+## Double-clicking a row closed the chooser without clearing its visible-frame marker,
+## so a later mkdir refusal disappeared from Messages.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
 import std/[math, monotimes, options, os, strutils]
+import imguin/cimgui
 import viewSEG/core/[crsrows, geometry, state]
 import viewSEG/ui/imgui/[app, projectwindow]
 from viewSEG/ui/imgui/outputwindow import fileUrl
@@ -192,6 +195,32 @@ proc main*() =
       true)
     press("project.crs.change", proc (f: FrameInfo): bool =
       f.markOf("crs.grids.open").size.x > 0 and f.markOf("crs.grids.counting").size.x == 0)
+    var doubleClickGrids: string
+    var doubleClickWrites = 0
+    step("stall creation before double-clicking a row", proc (f: FrameInfo) =
+      doubleClickGrids = f.core.gridFolders[0]
+      doubleClickWrites = calls(foWrite, doubleClickGrids)
+      fault(doubleClickGrids, fkHang, {foWrite}), proc (f: FrameInfo): bool = true)
+    press("crs.grids.open", proc (f: FrameInfo): bool =
+      calls(foWrite, doubleClickGrids) > doubleClickWrites)
+    step("double-click a row while mkdir waits", noop, proc (f: FrameInfo): bool =
+      if wait mod 8 == 3 or wait mod 8 == 4: f.click(f.markOf("crs.row.first").centre)
+      if igIsMouseDoubleClicked_Nil(0):
+        fault(doubleClickGrids, fkFail, {foWrite})
+        doAssert waitUntil(finishedCreate(f)), "the held mkdir refusal should finish"
+        true
+      else:
+        false)
+    step("Messages keeps the double-clicked chooser's refusal", noop,
+      proc (f: FrameInfo): bool =
+      if wait < 3: return false
+      doAssert f.core.mapCrs.isSome and f.markOf("crs.query").size.x == 0,
+        "the double-click should close the chooser"
+      doAssert f.core.gridRefusals(refusal) == 2,
+        "Messages must show the double-clicked chooser's mkdir refusal exactly once: " &
+          $f.core.gridRefusals(refusal)
+      true)
+    press("project.crs.change", proc (f: FrameInfo): bool = f.markOf("crs.query").size.x > 0)
     when canCaptureFolderLaunches:
       heldCreate(grids)
       finishCreate(grids, @[fileUrl(grids)], "the closed project chooser opens the folder")
@@ -314,7 +343,7 @@ proc main*() =
     step("mkdir is refused for the project left behind", proc (f: FrameInfo) =
       fault(departedGrids, fkFail, {foWrite}), finishedCreate)
     step("Messages has no refusal for the old project", noop, proc (f: FrameInfo): bool =
-      doAssert f.core.gridRefusals(refusal) == 1,
+      doAssert f.core.gridRefusals(refusal) == 2,
         "a refusal for the previous project must be dropped"
       true)
 
