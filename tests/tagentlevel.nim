@@ -46,7 +46,7 @@ const
     ckClearCompare, ckSwapCompare, ckCompareDisplay, ckCompareWindow, ckSubfolders, ckCorrelate,
     ckTreatAs, ckFileAuxMark, ckProjectAuxMark, ckStationMove, ckTraceRule, ckSensor,
     ckOwnPosition, ckReceiverGather, ckUnderlay, ckWindows, ckUpdateSurvey, ckImportShotLog,
-    ckStoreReference, ckGenerateReference, ckPilotReference, ckDeleteReference,
+    ckReportOptions, ckStoreReference, ckGenerateReference, ckPilotReference, ckDeleteReference,
     ckRenameReference, ckCopyReference}
   WasWrites = {ckExportSettings, ckExportLayout, ckExportLog, ckSaveLayout, ckImportLayout,
     ckResetSettings, ckExportEdits, ckImportEdits, ckForgetFiles, ckNewProject,
@@ -110,7 +110,8 @@ proc main*() =
     const
       Looks = {ckInspect, ckSurveyUnits, ckFileMemory, ckListReferences, ckOwnPosition, ckHover,
         ckHoverPoints, ckSpectrumCursor, ckPlotCursor}
-      Keeps = {ckMapFilters, ckNamePattern, ckOutputText, ckOutputBinary, ckProjectAuxMark,
+      Keeps = {ckMapFilters, ckReportOptions, ckNamePattern, ckOutputText, ckOutputBinary,
+        ckProjectAuxMark,
         ckStationMove,
         ckTraceRule, ckSensor, ckOpenProject, ckCloseProject, ckBackupDatabase,
         ckImportDatabase,
@@ -135,7 +136,7 @@ proc main*() =
       doAssert NeedOf[k] == want, $k & " is " & $NeedOf[k]
       inc counts[NeedOf[k]]
     doAssert Looks * Keeps == {} and Looks * Writes == {} and Keeps * Writes == {}
-    doAssert counts[nLook] == 9 and counts[nKeep] == 33 and counts[nWrite] == 7 and
+    doAssert counts[nLook] == 9 and counts[nKeep] == 34 and counts[nWrite] == 7 and
       counts[nNever] == 15 and counts[nChange] == 71, $counts
     doAssert ckUnderlay notin Nevers and NeedOf[ckUnderlay] == nChange, "D246"
 

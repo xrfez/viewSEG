@@ -53,6 +53,11 @@
 ## Without the map filters command, "map filters failed at keep" names the missing
 ## kind. With its level lowered, "map filters door" catches admission at change.
 ## With the core refusal removed, "map filters core gate" catches a direct edit.
+## Without the report options command, "report options failed at keep" names the missing kind.
+## Lowering its level fails "report options door". Removing its core refusal fails
+## "report options core gate". Dropping the required window check fails "report options window".
+## Normalizing an omitted report folder changes a saved relative folder and fails
+## "omitted report folder".
 
 import std/[base64, json, math, monotimes, os, sequtils, sets, strutils, tables, times]
 import viewSEG/core/[components, geometry, receivergather, session, settingsnif, state]
@@ -300,6 +305,80 @@ proc main*() =
       doAssert not st.stateReport(fe, """{"parts":["map"]}""").body["map"].hasKey("filters")
       st.flushFiles()
       doAssert loadSettings(path).settings.map.filters == {}
+
+  block reportOptions:
+    withFixtures fx:
+      let settingsPath = fx.dir / SettingsFileName
+      var st = initAppState()
+      defer: st.shutdown()
+      st.keepSettingsIn(fx.dir, loadSettings(settingsPath))
+      let fe = Frontend()
+      let folder = fx.dir / "reports"
+      var applied = false
+      let command = %*{"kind": "report options", "reportWindow": "missing",
+        "reportOptions": {"folder": folder, "subfolders": true, "untold": "receiver"}}
+      let answer = st.runCommand(fe, $command, applied)
+      doAssert applied and not answer.isError, "report options failed at keep: " & answer
+      let schema = commandSchema()["properties"]
+      doAssert %"report options" in schema["kind"]["enum"]
+      doAssert schema["reportWindow"]["enum"] == %*["quality", "missing"]
+      let fields = schema["reportOptions"]["properties"]
+      doAssert fields["folder"]["type"] == %"string" and fields["subfolders"]["type"] == %"boolean"
+      doAssert fields["untold"]["enum"] == %*["not checked", "shot", "receiver"]
+
+      proc options(window: string): Table[string, JsonNode] =
+        let report = st.stateReport(fe, $(%*{"parts": [window]})).body
+        for opt in report[window]["options"]:
+          result[opt["id"].getStr] = opt
+
+      let missing = options("missing")
+      doAssert missing["missing.folder"]["value"] == %folder
+      doAssert missing["missing.subfolders"]["value"] == %"on"
+      doAssert missing["missing.untold"]["value"] == %"receiver gathers"
+      doAssert "report options" in missing["missing.folder"]["change"].getStr
+      doAssert options("quality")["quality.folder"]["value"] == %"none"
+
+      let relativeFolder = ".." / "quality"
+      let qualityFolder = normalizedPath(getAppDir() / relativeFolder)
+      let quality = %*{"kind": "report options", "reportWindow": "quality",
+        "reportOptions": {"folder": relativeFolder, "subfolders": true, "untold": "shot"}}
+      doAssert not st.runCommand(fe, $quality, applied).isError
+      let change = """{"kind":"report options","reportWindow":"quality","reportOptions":{"subfolders":false}}"""
+      doAssert not st.runCommand(fe, change, applied).isError
+      let current = options("quality")
+      doAssert current["quality.folder"]["value"] == %qualityFolder, "report folder path"
+      doAssert current["quality.subfolders"]["value"] == %"off"
+      doAssert current["quality.untold"]["value"] == %"shot gathers"
+
+      applied = false
+      let noWindow = st.runCommand(fe, """{"kind":"report options","reportOptions":{"folder":""}}""",
+        applied)
+      doAssert not applied and noWindow.isError and "reportWindow is required" in noWindow,
+        "report options window: " & noWindow
+      for level in [alChange, alLook]:
+        st.useLiveAgentLevel(level)
+        let refused = st.runCommand(fe, $command, applied)
+        doAssert not applied and refused.isError and "needs keep" in refused and
+          "this run is at " & agentLevelWord(level) in refused, "report options door: " & refused
+        st.apply Command(kind: ckReportOptions, origin: coAgent, reportWindow: rwMissing)
+        doAssert st.settings.missing.folder == folder, "report options core gate"
+      st.flushFiles()
+      let saved = loadSettings(settingsPath).settings
+      doAssert saved.missing.folder == folder and saved.missing.subfolders and
+        saved.missing.untold == ukReceiver
+      doAssert saved.quality.folder == qualityFolder and not saved.quality.subfolders and
+        saved.quality.untold == ukShot
+
+      # An existing relative folder is left as saved when only another field is given.
+      var windowSettings = st.settings
+      windowSettings.quality.folder = relativeFolder
+      st.apply Command(kind: ckSettings, settings: windowSettings)
+      st.useLiveAgentLevel(alKeep)
+      let partial = %*{"kind": "report options", "reportWindow": "quality",
+        "reportOptions": {"untold": "not checked"}}
+      doAssert not st.runCommand(fe, $partial, applied).isError
+      doAssert st.settings.quality.folder == relativeFolder, "omitted report folder"
+      doAssert st.settings.quality.untold == ukNotChecked
 
   block pictures:
     # the frontend only reads pixels back; scaling and encoding are pure work

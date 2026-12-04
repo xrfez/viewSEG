@@ -393,6 +393,15 @@ proc prefill(state: AppState; given: Command; c: var Command) =
   of ckCompareDisplay: c.compareShow = state.compareOptions
   of ckCompareWindow: c.compareOpen = true
   of ckSubfolders: c.subfolders = true
+  of ckReportOptions:
+    c.reportWindow = given.reportWindow
+    case c.reportWindow
+    of rwQuality:
+      let v = state.settings.quality
+      c.reportOptions = ReportOptions(folder: v.folder, subfolders: v.subfolders, untold: v.untold)
+    of rwMissing:
+      let v = state.settings.missing
+      c.reportOptions = ReportOptions(folder: v.folder, subfolders: v.subfolders, untold: v.untold)
   of ckWindows:
     # a setting given in part changes only the fields given
     c.window = given.window
@@ -450,6 +459,8 @@ proc applyCommand(state: var AppState; fe: Frontend; arguments: string;
   var kind: CommandKind
   why = kindOf(n, kind)
   if why.len > 0: return refused([why])
+  if kind == ckReportOptions and not n.hasKey("reportWindow"):
+    return refused(["reportWindow is required for report options"])
   var problems: seq[string]
   var first = newCommand(kind)
   decodeFields(n, first, problems)
@@ -468,6 +479,9 @@ proc applyCommand(state: var AppState; fe: Frontend; arguments: string;
   of ckShowFile, ckShowTrace: c.path = fromProgram(c.path)
   of ckTreatAs: c.treatPath = fromProgram(c.treatPath)
   of ckFileAuxMark: c.auxFile = fromProgram(c.auxFile)
+  of ckReportOptions:
+    if n.hasKey("reportOptions") and n["reportOptions"].hasKey("folder"):
+      c.reportOptions.folder = fromProgram(c.reportOptions.folder)
   of ckJoin:
     for f in c.joinFiles.mitems: f.path = fromProgram(f.path)
     # Not given: what the headers say, worked out by the import as it reads
@@ -489,7 +503,7 @@ proc applyCommand(state: var AppState; fe: Frontend; arguments: string;
   if kind == ckClearSurvey: why = state.clearSurveyRefusal(coAgent)
   else: why = doorWords(kind, state.agentLevel, need)
   if why.len > 0: return refused([why])
-  c.origin = coAgent # what it changes is for the session only: core decides (`keeps`)
+  c.origin = coAgent # core applies the command's persistence rules
   var passed = false
   if kind == ckImportDatabase and state.inProject:
     # No project: nothing can be replaced, so core refuses in words and nothing is asked.

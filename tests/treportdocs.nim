@@ -35,12 +35,15 @@ proc main*() =
       for d in docs:
         doAssert d.id.startsWith($w & ".") and d.id == d.id.toLowerAscii and
           not ids.containsOrIncl(d.id), "id: " & d.id
-        doAssert d.label.len > 0 and d.explain.len > 0 and d.refused.len > 0 and
-          d.change.len == 0, $d
+        doAssert d.label.len > 0 and d.explain.len > 0, $d
       for o in ReportOption:
         if not (w == rwMissing and o == roSide):
           let d = docs.byId($w & "." & $o)
           doAssert d.label == w.optionLabel(o) and d.explain == w.optionTip(o), $d
+          if o in SettingBacked:
+            doAssert "report options" in d.change and d.refused.len == 0, $d
+          else:
+            doAssert d.change.len == 0 and d.refused.len > 0, $d
 
   block settingsFollowChanges:
     var st = initAppState()

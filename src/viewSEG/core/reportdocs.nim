@@ -8,14 +8,11 @@
 ## `qualityDocs` and `missingDocs` give the same, with the value now and whether the
 ## option can be used now, to the agent.
 
-import std/strutils
-import optiondocs, settings, state, survey
+import optiondocs, state
+
+export ReportWindow
 
 type
-  ReportWindow* = enum
-    rwQuality = "quality"
-    rwMissing = "missing"
-
   ReportOption* = enum
     ## Every control of the two windows that the user can set or press.
     roTabFile = "tab.file"
@@ -48,8 +45,8 @@ const
     "are taken as that side; here you can say what they are taken as instead. A kind set " &
     "in the Files window always wins."
   UntoldNames*: array[UntoldKind, string] = ["not checked", "shot gathers", "receiver gathers"]
-  NoSettingsCommand = "The settings command is not offered to an agent: the user sets this" &
-    " in the window."
+  ReportChange = "command \"" & $ckReportOptions & "\": reportWindow and reportOptions" &
+    " (folder, subfolders or untold). Requires keep."
   NoCommand = "The window keeps this; no command is offered to an agent."
 
 static:
@@ -165,7 +162,8 @@ func reportDocs(w: ReportWindow; st: AppState): seq[OptionDoc] =
       let why = w.whyNot(o, st)
       result.add OptionDoc(id: $w & "." & $o, label: w.optionLabel(o),
         explain: w.optionTip(o), value: w.valueOf(o, st), available: why.len == 0,
-        whyNot: why, refused: (if o in SettingBacked: NoSettingsCommand else: NoCommand))
+        whyNot: why, change: (if o in SettingBacked: ReportChange else: ""),
+        refused: (if o in SettingBacked: "" else: NoCommand))
 
 func qualityDocs*(st: AppState): seq[OptionDoc] =
   ## The Trace quality window's options in the order the window shows them, with their

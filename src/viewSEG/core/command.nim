@@ -12,6 +12,15 @@ import agentlevels, analysis, compare, components, crsdef, cutgather, displaypre
   viewport, windowbook
 
 type
+  ReportWindow* = enum ## Which window's report options to set.
+    rwQuality = "quality"
+    rwMissing = "missing"
+
+  ReportOptions* = object ## Folder scan choices the report window keeps.
+    folder*: string       ## the folder to scan, or "" to clear it
+    subfolders*: bool     ## include folders inside the chosen folder
+    untold*: UntoldKind   ## how to treat files whose kind cannot be told
+
   NamePatternAction* = enum
     ## What a name-pattern command does.
     npaSave = "save"
@@ -220,6 +229,8 @@ type
       ## its shift), or forget the mark; kept in the project
     ckSubfolders = "subfolders"
       ## the file list includes the subfolders' files, or not; the folder is listed again
+    ckReportOptions = "report options"
+      ## set and keep the folder scan options for Missing traces or Trace quality
     ckVibProfile = "vibrator profile"
       ## keep these settings as the project's vibrator QC profile
     ckQcLimits = "qc limits"
@@ -622,6 +633,9 @@ type
         ## ckCompareWindow: true opens the window, false closes it
     of ckSubfolders:
       subfolders*: bool ## true: the subfolders' files are listed too
+    of ckReportOptions:
+      reportWindow*: ReportWindow ## required window: "missing" or "quality"
+      reportOptions*: ReportOptions ## folder, subfolders and untold (omitted fields stay)
     of ckTreatAs:
       treatPath*: string ## the file
       treatKind*: string

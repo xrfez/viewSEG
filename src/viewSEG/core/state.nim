@@ -54,9 +54,9 @@
 ## changes (`relink`).
 ##
 ## **Settings.** The settings (`core/settings`) change only through
-## commands: `ckSettings`, and the plot's display, order and display header,
-## which a new plot window then starts with; opening a file adds it to the
-## recent files. Given a folder (`keepSettingsIn`), they are saved there by
+## commands such as `ckSettings`, `ckMapFilters` and `ckReportOptions`. A new
+## plot starts with the current plot defaults. Opening a file adds it to the
+## recent files. Given a folder (`keepSettingsIn`), settings are saved there by
 ## the disk thread a moment after they last changed (`SaveDelay`, `persist`)
 ## and at `shutdown`; `ckExportSettings` and `ckImportSettings` write and
 ## read a file of the user's, and `ckResetSettings` goes back to the
@@ -65,8 +65,8 @@
 ## **What is saved, and who changed it.** Every command says where it came
 ## from (`Command.origin`): a window, or agent control. A change from
 ## either changes what the program shows and uses. The user's changes and
-## admitted option commands such as `ckMapFilters` are saved for the next run.
-## The state holds the settings in effect (`settings`) and those kept
+## admitted map filter and report options commands are saved for the next
+## run. The state holds the settings in effect (`settings`) and those kept
 ## (`keptSettings`, what is saved), and every change of the settings goes
 ## through one template (`change`) that makes it on the second only when
 ## `keeps` says so. What a command starts and a job finishes (an open's
@@ -17035,6 +17035,17 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckView: state.applyCmdView(cmd)
   of ckBack: state.applyCmdBack(cmd)
   of ckSettings: state.applyCmdSettings(cmd)
+  of ckReportOptions:
+    if not state.refuseBelowKeep(cmd):
+      let options = cmd.reportOptions
+      state.change(coWindow, s):
+        case cmd.reportWindow
+        of rwQuality:
+          s.quality = QualityView(folder: options.folder, subfolders: options.subfolders,
+            untold: options.untold)
+        of rwMissing:
+          s.missing = MissingView(folder: options.folder, subfolders: options.subfolders,
+            untold: options.untold)
   of ckExportSettings:
     if not state.refusedExport(cmd):
       state.diskIo.replace(cmd.docPath, settingsDocument(state.kept),

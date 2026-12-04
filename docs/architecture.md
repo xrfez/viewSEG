@@ -1008,7 +1008,7 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
 - **Who changed it: what is saved.** Every `Command` carries where it came from
   (`origin`: `coWindow`, the default, or `coAgent`, which only agent control's `command`
   tool sets). A change from either updates what the program shows and uses.
-  User changes and an admitted `ckMapFilters` reach what is saved for the next run.
+  User changes and admitted `ckMapFilters` and `ckReportOptions` commands are saved for the next run.
   `AppState` holds the settings twice: those in effect (`settings`, what the windows
   read) and those kept (`keptSettings`, what is saved and exported). Every change of the settings goes through one template
   (`change`), which makes it on those in effect, and on those kept when `keeps` says so;
@@ -1917,7 +1917,8 @@ over a **Unix-domain socket**.
   The `command` tool marks each command it gives as an agent's (`origin: coAgent`).
   Panel display, display header and sort become the defaults for new plots in this
   session. Opening a file updates the session's recent files. The `map filters` command
-  updates the Map window and saves the enabled filters in `settings.nif` at keep or write. An agent's Files window sort, filter,
+  updates the Map window. The `report options` command updates a report window’s folder scan
+  choices. At keep or write these commands save in `settings.nif`. An agent's Files window sort, filter,
    controller or vibrator, a Records or Trace rules window sort, an Output window write choice or a Slice dialog choice (those two with a project open), reaches `layout.nif` when agent control is at keep or
    write; at
    look or change it is for the session only. The windows' arrangement never reaches `layout.nif` from an agent.
