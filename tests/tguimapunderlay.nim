@@ -43,7 +43,8 @@
 ## the map; a `.tif` dropped over the Files panel adds nothing, one dropped over the map adds a
 ## row; a file chosen twice is refused once in Messages; a text file named `.tif` gets a refused
 ## row with its sentence and nothing is drawn for it. With the map in its own OS window, a
-## drop at the same window-relative point adds an underlay only on the map's window.
+## a drop at the same window-relative point adds an underlay only on the map's window; the
+## main-window drop is checked when its path reaches the browse handler.
 ##
 ## Seen to fail (the window part): with the frame's underlays left empty, "the underlay added"
 ## never saw the underlay's pixels; with the Underlays group skipped in the list, "the Layers
@@ -54,6 +55,7 @@
 ## the gear item's request not acted on, "the item chosen did not happen"; with a drop taken for
 ## the map wherever it lands, "a file dropped over the Files panel added an underlay"; with a
 ## drop never taken for the map, "a file dropped over the map did not happen".
+## With the main-window drop left out, "the browse handler was not asked about the path" failed.
 ## With the SDL window ID comparison removed from the map hit test, "a file dropped on the
 ## main window added an underlay for the floated map".
 ##
@@ -862,9 +864,10 @@ proc windowAdd(fx: Fixtures; tif, second, fake, floated: string; shots: string) 
       doAssert mainId != 0 and mainId != mapId, "the map has a different SDL window ID"
       dropOnWindow(floated, mainId, dropPoint),
       proc (f: FrameInfo): bool =
-        doAssert f.rowsNow.len == 3, "a file dropped on the main window added an underlay " &
-          "for the floated map"
-        result = stepWait > 40)
+        result = f.core.fileList.asked == @[floated]
+        if result:
+          doAssert f.rowsNow.len == 3, "a file dropped on the main window added an underlay " &
+            "for the floated map")
     add("a file dropped over the floated map", proc (f: FrameInfo) =
       dropOnWindow(floated, mapId, dropPoint),
       proc (f: FrameInfo): bool =
