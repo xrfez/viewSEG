@@ -323,9 +323,9 @@ proc main*() =
     again.shutdown()
 
   block agentSortSurvivesClose:
-    let cfg = tmp / "kept"
+    let cfg = tmp / "keptcfg"
     let field = tmp / "field3"
-    let job = tmp / "Kept"
+    let job = tmp / "keptjob"
     createDir(field)
     var st = start(cfg)
     setOrder(st, fscSize, true)
