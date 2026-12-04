@@ -1,6 +1,7 @@
 ## Undo and redo from any window, the Edit menu, and the File memory
 ## window, in the running frontend (headless, SDL events), with the
-## settings and what is remembered kept in a folder of the test's:
+## settings and what is remembered kept in a folder of the test's (what is
+## remembered is the default project's, open at the start):
 ##
 ## - `K` kills a trace; a click in the Messages window takes the focus from
 ##   the plot; Ctrl+Z there undoes the kill, Ctrl+Shift+Z makes it again,
@@ -35,7 +36,7 @@ import viewSEG/core/[edits, geometry, state]
 import viewSEG/core/store/db
 import viewSEG/core/records/schema
 import viewSEG/ui/imgui/app
-import utils/[fixtures, records, waiting]
+import utils/[defaultproj, fixtures, records, waiting]
 
 type
   Step = object
@@ -45,12 +46,12 @@ type
 
 func centre(r: Rect): Vec2 = vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y + r.size.y / 2))
 
-proc seed(config: string; size: int64; quick: uint64; name, path: string; seen: Time;
+proc seed(db: string; size: int64; quick: uint64; name, path: string; seen: Time;
     edits: EditLists): ContentId =
   ## A content of `size` bytes seen at `path` at `seen`, with `edits`, written to the records
-  ## database of `config` (made when there is none).
-  createDir(config / RecordsFolder)
-  var conn = open(recordsFileIn(config), RecordsAppId, Migrations, dmReadWrite)
+  ## database `db` (made when there is none).
+  createDir(db.parentDir)
+  var conn = open(db, RecordsAppId, Migrations, dmReadWrite)
   try:
     conn.writing ch:
       result = conn.upsertContent(ch, size, quick, none(uint64), 0, nsOf(seen))
@@ -65,6 +66,9 @@ proc main*() =
     let path = fx.surveySegy()
     let before = (readFile(path), getLastModificationTime(path))
     let config = fx.dir / "config"
+    # what is remembered is the open project's: the default one's, made first to be seeded
+    discard makeDefaultProject(config)
+    let db = defaultRecordsIn(config)
     # two entries from before: one not opened for years (its file in place),
     # one whose file is gone
     let oldFile = fx.dir / "old.sgy"
@@ -72,9 +76,9 @@ proc main*() =
     var oldEdits, goneEdits: EditLists
     oldEdits.lists[teKilled] = @[1, 2]
     goneEdits.allReversed = true
-    let oldKey = recordKey(seed(config, 5000, 1, "old.sgy", oldFile,
+    let oldKey = recordKey(seed(db, 5000, 1, "old.sgy", oldFile,
       initTime(1_577_836_800, 0), oldEdits))
-    let goneKey = recordKey(seed(config, 7000, 2, "gone.sgy", fx.dir / "gone.sgy",
+    let goneKey = recordKey(seed(db, 7000, 2, "gone.sgy", fx.dir / "gone.sgy",
       getTime() - initDuration(days = 2), goneEdits))
 
     var steps: seq[Step]
@@ -137,7 +141,9 @@ proc main*() =
 
     proc stored(key: string): bool =
       ## Whether the database holds the content named by `key`.
-      rowsIn(config).anyIt(recordKey(it.id) == key)
+      var rows: seq[ContentRow] = @[]
+      readDb(db, proc (d: Database) = rows = d.listContents(1_000_000))
+      rows.anyIt(recordKey(it.id) == key)
 
     proc removal(name, button: string; goes: proc (): string; relist = false) =
       ## A click in the window (it acts only once focused), the button, the
@@ -157,7 +163,7 @@ proc main*() =
         step(name & ": listed again meanwhile", proc (f: FrameInfo) =
           var newer: EditLists
           newer.lists[teKilled] = @[4]
-          newerKey = recordKey(seed(config, 9000, 3, "newer.sgy", newerFile,
+          newerKey = recordKey(seed(db, 9000, 3, "newer.sgy", newerFile,
             getTime() + initDuration(hours = 1), newer))
           f.apply(Command(kind: ckFileMemory, origin: coAgent)), proc (f: FrameInfo): bool =
           f.core.memoryList.listed and not f.core.memoryList.listing and
@@ -198,7 +204,7 @@ proc main*() =
     menu("Edit > Redo", "Edit", "Redo", proc (f: FrameInfo): bool = f.isKilled)
     step("written to the database", noop, proc (f: FrameInfo): bool =
       f.core.allWritten and f.core.remembering(path).content > 0 and
-        editsAt(config, path).lists[teKilled].len == 1)
+        editsIn(db, path).lists[teKilled].len == 1)
     menu("Edit > File memory...", "Edit", "File memory...", proc (f: FrameInfo): bool =
       f.markOf("memory").size.x > 0 and f.core.memoryList.listed and
         not f.core.memoryList.listing)

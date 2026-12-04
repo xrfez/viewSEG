@@ -23,7 +23,7 @@ import std/[math, monotimes, options, os, strutils]
 import viewSEG/core/[geometry, state]
 import viewSEG/view/theme
 import viewSEG/ui/imgui/[app, symbols]
-import utils/[fixtures, waiting]
+import utils/[defaultproj, fixtures, waiting]
 
 func centre(r: Rect): Vec2 = vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y + r.size.y / 2))
 
@@ -102,7 +102,8 @@ proc main*() =
     let saved = readFile(config / SettingsFileName)
     doAssert "(theme \"everforest-light\")" in saved and "(mode density)" in saved, saved
     doAssert "(width 1500)" in saved and "(height 900)" in saved, saved
-    doAssert fileExists(config / LayoutFileName), "no layout saved"
+    # the arrangement is the open project's: the default project's
+    doAssert fileExists(defaultLayoutIn(config)), "no layout saved"
     block secondRun:
       var stage = 0
       var wait = 0 # frames since the stage began, at `since`

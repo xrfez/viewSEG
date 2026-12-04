@@ -1,5 +1,7 @@
 ## The Files window's sort in the running frontend, headless.
 ##
+## The layout is the default project's, open at the start (`layout.nif` below is its own).
+##
 ## A saved order whose column the table does not show (Trigger, in a listing
 ## of seismic files) sorts that frame by name and leaves the book: after the
 ## table has drawn, the book is still Trigger downwards and `layout.nif`
@@ -42,7 +44,7 @@ import imguin/cimgui
 import viewSEG/core/[geometry, layouts, state]
 import viewSEG/ui/imgui/app
 import viewSEG/view/theme
-import utils/[fixtures, waiting]
+import utils/[defaultproj, fixtures, waiting]
 
 func squeezed(s: string): string =
   for c in s:
@@ -61,12 +63,12 @@ proc main*() =
 
     block missingColumn:
       let config = fx.dir / "trigger"
-      createDir(config)
+      discard makeDefaultProject(config) # its layout is the run's
       # the book's column is not in a seismic listing
       var seeded = WindowBook()
       seeded.apply(widFiles, WindowPatch(order: some(FilesOrder(column: fscTrigger,
         descending: true))))
-      writeFile(config / LayoutFileName, layoutDocument(Layout(
+      writeFile(defaultLayoutIn(config), layoutDocument(Layout(
         imgui: "[Window][Files]\n", windows: seeded)))
       var stage = 0
       var wait = 0
@@ -99,12 +101,12 @@ proc main*() =
         theme: forceDark, userThemeDir: some(themes), onFrame: onFrame))
       doAssert code == 0, "run() exit code " & $code
       doAssert failed.len == 0, failed
-      let text = squeezed(readFile(config / LayoutFileName))
+      let text = squeezed(readFile(defaultLayoutIn(config)))
       doAssert "(ordertriggerdown)" in text, text
 
     block clickWhileMissing:
       let config = fx.dir / "missing click"
-      createDir(config)
+      discard makeDefaultProject(config) # its layout is the run's
       let pair = fx.dir / "pair"
       createDir(pair)
       copyFile(fx.surveySegy(), pair / "shot.sgy")
@@ -112,7 +114,7 @@ proc main*() =
       var seeded = WindowBook()
       seeded.apply(widFiles, WindowPatch(order: some(FilesOrder(column: fscTrigger,
         descending: true))))
-      writeFile(config / LayoutFileName, layoutDocument(Layout(
+      writeFile(defaultLayoutIn(config), layoutDocument(Layout(
         imgui: "[Window][Files]\n", windows: seeded)))
       var stage = 0
       var wait = 0
@@ -175,7 +177,7 @@ proc main*() =
 
     block columnReturns:
       let config = fx.dir / "returns"
-      createDir(config)
+      discard makeDefaultProject(config) # its layout is the run's
       let top = fx.dir / "returning"
       createDir(top / "sub")
       copyFile(fx.surveySegy(), top / "shot.sgy")
@@ -183,7 +185,7 @@ proc main*() =
       var seeded = WindowBook()
       seeded.apply(widFiles, WindowPatch(order: some(FilesOrder(column: fscFolder,
         descending: true))))
-      writeFile(config / LayoutFileName, layoutDocument(Layout(
+      writeFile(defaultLayoutIn(config), layoutDocument(Layout(
         imgui: "[Window][Files]\n", windows: seeded)))
       var stage = 0
       var wait = 0
@@ -224,7 +226,7 @@ proc main*() =
 
     block nameHeader:
       let config = fx.dir / "click"
-      createDir(config)
+      discard makeDefaultProject(config) # its layout is the run's
       var stage = 0
       var wait = 0
       var since = getMonoTime()
@@ -269,7 +271,7 @@ proc main*() =
         theme: forceDark, userThemeDir: some(themes), onFrame: onFrame))
       doAssert code == 0, "run() exit code " & $code
       doAssert failed.len == 0, failed
-      let saved = squeezed(readFile(config / LayoutFileName))
+      let saved = squeezed(readFile(defaultLayoutIn(config)))
       doAssert "(ordernamedown)" in saved, saved
 
       var again = ""
@@ -295,7 +297,7 @@ proc main*() =
       doAssert again.len == 0, again
     block typedFilter:
       let config = fx.dir / "typed"
-      createDir(config)
+      discard makeDefaultProject(config) # its layout is the run's
       let pair = fx.dir / "typed pair"
       createDir(pair)
       copyFile(fx.surveySegy(), pair / "shot.sgy")
@@ -356,7 +358,7 @@ proc main*() =
         theme: forceDark, userThemeDir: some(themes), onFrame: onFrame))
       doAssert code == 0, "run() exit code " & $code
       doAssert failed.len == 0, failed
-      doAssert "(filter\"zet\")" in squeezed(readFile(config / LayoutFileName))
+      doAssert "(filter\"zet\")" in squeezed(readFile(defaultLayoutIn(config)))
 
       var again = ""
       proc onRestart(f: FrameInfo) =
@@ -381,7 +383,7 @@ proc main*() =
 
     block compaction:
       let config = fx.dir / "compact"
-      createDir(config)
+      discard makeDefaultProject(config) # its layout is the run's
       var stage = 0
       var wait = 0
       var since = getMonoTime()
@@ -448,7 +450,7 @@ proc main*() =
                 failed.add "book none became " & $order.get.column &
                   (if order.get.descending: " down" else: "") & "; "
               f.flush()
-              let layoutPath = config / LayoutFileName
+              let layoutPath = defaultLayoutIn(config)
               noneLayout = if fileExists(layoutPath): squeezed(readFile(layoutPath)) else: ""
               if "(order" in noneLayout: failed.add "layout gained an order; "
               next 4

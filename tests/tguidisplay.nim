@@ -19,7 +19,8 @@
 ##   reference to the record's 95th percentile, the new tile made from the
 ##   reader's samples (no prefetch chunk), and the image is what the
 ##   reference draws with it;
-## - a second run in the same settings folder has the preset and the map.
+## - a second run in the same settings folder (the same default project) has the preset and
+##   the map.
 ##
 ## Seen to fail: with the popover in one column (as it was), "the popover
 ## does not fit" (1074 pixels tall); with the popover placed where Dear
@@ -207,7 +208,8 @@ proc main*() =
       result = f.core.settings.displayPresets.len == 1
       if result:
         doAssert f.core.settings.displayPresets[0].name == "Section"
-        doAssert f.core.keptSettings.displayPresets.len == 1)
+        # kept in the project open (the default one): presets are a project's own
+        doAssert f.core.project.doc.displayPresets.len == 1)
     key(skEscape)
     proc another(f: FrameInfo) =
       var d = f.display
