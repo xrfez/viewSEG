@@ -427,8 +427,7 @@ func correlateSentence(state: AppState): string =
 type CommandCall* = object
   ## A command reply, possibly waiting for a project folder inspection.
   answer: string
-  job: JobId = NoJob
-  dir: string
+  job*: JobId = NoJob ## the inspection awaiting a reply, if any
   reply: JsonNode
 
 func restartingAnswer(dir: string): string =
@@ -515,7 +514,6 @@ proc applyCommand(state: var AppState; fe: Frontend; arguments: string;
     applied = true
     if kind == ckOpenProject and state.relaunchPreparation != preparing:
       call.job = state.relaunchPreparation
-      call.dir = state.projectOpening
     var said = newJArray()
     var ignored = false
     for e in state.log.since(before):
@@ -534,17 +532,21 @@ proc applyCommand(state: var AppState; fe: Frontend; arguments: string;
 proc startCommand*(state: var AppState; fe: Frontend; arguments: string;
     applied: var bool): CommandCall =
   ## Applies the admitted command. Poll `commandAnswer` after draining the inbox
-  ## to get its reply once any Open inspection has finished.
+  ## to get its reply once any Open inspection has finished. The caller must
+  ## complete a checked Open with `finishOpenReply` after queuing its answer.
+  result.job = NoJob
   result.answer = state.applyCommand(fe, arguments, applied, result)
+  if result.job != NoJob: state.replyBeforeOpen(result.job)
 
 proc commandAnswer*(state: AppState; call: CommandCall): string =
   ## The reply, or "" while the job still checks the folder.
   if call.job == NoJob: return call.answer
   if state.relaunchWanted:
-    if state.relaunchBy == coAgent and state.relaunchProject == call.dir:
-      call.reply["restarting"] = %restartingAnswer(call.dir)
-      return textResult($call.reply)
     return refused(["The project open was stopped."])
+  let dir = state.checkedOpen(call.job)
+  if dir.len > 0:
+    call.reply["restarting"] = %restartingAnswer(dir)
+    return textResult($call.reply)
   if state.relaunchPreparation == call.job: return ""
   if state.openRefusal.len > 0: return refused([state.openRefusal])
   result = refused(["The project open was stopped."])

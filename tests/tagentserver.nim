@@ -43,13 +43,14 @@
 ## when its input ends, "the bridge ended without the call's answer". With the server
 ## stopping before it sent the answers given in its last frame, "the answer given before the
 ## stop was not sent".
+## Unconditionally restarting after an Open check makes "an expired Open requested a restart" fail.
 
 import std/[atomics, json, monotimes, os, posix, strutils, times]
-import viewSEG/core/state
+import viewSEG/core/[agentlevels, project, projectnif, state]
 import viewSEG/remote/[client, control, protocol, server]
 from viewSEG/remote/tools import Picture
 from viewSEG/core/geometry import Rgba
-import utils/[agentclient, fixtures, waiting]
+import utils/[agentclient, faultyfs, fixtures, waiting]
 
 proc pump(c: var AgentControl; st: var AppState; fe: Frontend; cond: proc (): bool): bool =
   ## Frames, as the UI thread would draw them, until `cond` holds.
@@ -77,6 +78,10 @@ proc ask(c: var AgentControl; st: var AppState; fe: Frontend; client: var AgentC
 proc logHas(st: AppState; text: string): bool =
   for e in st.log:
     if text in e.text: return true
+
+proc socketPath(fx: Fixtures; name: string): string =
+  ## Keep the socket name short even when the fixture directory is deeply nested.
+  relativePath(fx.dir / name, getCurrentDir())
 var answered: Atomic[int]
 var shellExit: Atomic[int]
 
@@ -104,10 +109,52 @@ proc hammer(path: string) {.thread.} =
 
 proc main*() =
 
+  block expiredOpen:
+    withFixtures fx:
+      var st = initAppState()
+      defer: discard st.shutdown()
+      st.keepDefaultProjectIn(fx.dir / "config")
+      st.openDefaultProject()
+      doAssert waitUntil((discard st.drainInbox(); st.inProject))
+      st.relaunchOnProjectChange(true)
+      st.useLiveAgentLevel(alKeep)
+      let current = st.project.dir
+      let dir = canonical(fx.dir / "Destination")
+      createDir(dir)
+      let doc = dir / ProjectFileName
+      writeFile(doc, projectDocument(ProjectDoc(name: "Destination")))
+      let path = socketPath(fx, "open.sock")
+      let fe = Frontend()
+      var ctl: AgentControl
+      doAssert ctl.start(st, path, "test", callPatience = initDuration(seconds = 2))
+      defer: ctl.stop(st)
+      var c = connectAgent(path)
+      defer: c.close()
+      doAssert c.fd >= 0 and c.initialize() != nil
+      install()
+      defer:
+        setFsHook(nil)
+        setIoHook(nil)
+      fault(doc, fkHang, {foRead})
+      block:
+        defer: release(doc)
+        let call = %*{"jsonrpc": "2.0", "id": "open", "method": "tools/call",
+          "params": {"name": "command", "arguments": {"kind": "open project", "projectPath": dir}}}
+        doAssert c.sendRaw($call & "\n")
+        doAssert ctl.pump(st, fe, proc (): bool = hung() > 0), "Open did not reach inspection"
+        let answer = c.readLine(initDuration(seconds = 5))
+        doAssert answer.len > 0 and "did not answer in time" in answer, answer
+      doAssert ctl.pump(st, fe, proc (): bool = st.relaunchPreparation == NoJob)
+      doAssert not st.relaunchWanted, "an expired Open requested a restart"
+      doAssert st.project.dir == current
+      let retry = ctl.ask(st, fe, c, "command", %*{"kind": "open project", "projectPath": dir})
+      doAssert retry != nil and not retry.failed and retry.text.contains("restarting"), $retry
+      doAssert st.relaunchWanted and st.relaunchProject == canonical(dir)
+
   var stop: Atomic[bool]
 
   withFixtures fx:
-    let path = fx.dir / "agent.sock"
+    let path = socketPath(fx, "agent.sock")
     let file = fx.surveySegy()
     var st = initAppState()
     var ctl: AgentControl
@@ -139,7 +186,8 @@ proc main*() =
       doAssert r != nil and not r.failed and r.text == """{"files":[]}""", $r
       doAssert st.logHas("test client 1 (agent 1): state {\"parts\":[\"files\"]}")
       # a command changes the state; wait answers once the picture is complete
-      doAssert not ctl.ask(st, fe, c, "command", %*{"kind": "show file", "path": file}).failed
+      let shown = ctl.ask(st, fe, c, "command", %*{"kind": "show file", "path": file})
+      doAssert not shown.failed, $shown
       doAssert not ctl.ask(st, fe, c, "command", %*{"kind": "view", "view": {"columns": 400,
         "rows": 600, "traces": {"lo": -0.5, "hi": 23.5}, "timeMs": {"lo": 0, "hi": 998}}}).failed
       let w = ctl.ask(st, fe, c, "wait", %*{"timeout": 20})
@@ -349,14 +397,14 @@ proc main*() =
       var other: AgentControl
       doAssert not other.start(st, path, "test"), "a second server on a live socket"
       doAssert st.logHas("another program listens on")
-      let plain = fx.dir / "plain.txt"
+      let plain = socketPath(fx, "plain.txt")
       writeFile(plain, "keep me")
       doAssert not other.start(st, plain, "test") and readFile(plain) == "keep me"
       doAssert st.logHas("is not a socket")
       doAssert not other.start(st, fx.dir / repeat("x", 120) / "a.sock", "test")
       doAssert st.logHas("is longer than")
       # a socket left behind by a run that ended without removing it
-      let stale = fx.dir / "stale.sock"
+      let stale = socketPath(fx, "stale.sock")
       let fd = socket(AF_UNIX, SOCK_STREAM, 0)
       var a: Sockaddr_un
       a.sun_family = TSa_Family(AF_UNIX)
@@ -377,10 +425,11 @@ proc main*() =
       proc slow(pixels: openArray[Rgba]; w, h: int): (string, string) {.nimcall, gcsafe.} =
         sleep 300
         ("", "no picture in this test")
-      var (srv, why) = startServer(fx.dir / "b.sock", "[]", "test", @["state", "screenshot"],
+      let other = socketPath(fx, "b.sock")
+      var (srv, why) = startServer(other, "[]", "test", @["state", "screenshot"],
         slow)
       doAssert why.len == 0, why
-      var c = connectAgent(fx.dir / "b.sock")
+      var c = connectAgent(other)
       discard c.initialize()
       for (id, tool) in [("shot", "screenshot"), ("last", "state")]:
         doAssert c.sendRaw($(%*{"jsonrpc": "2.0", "id": id, "method": "tools/call",

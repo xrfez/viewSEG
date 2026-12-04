@@ -74,7 +74,8 @@ another machine. Start viewSEG with a project folder or its `project.nif` to wor
 in that project. Any data files supplied with it open there too. To switch projects from
 a folder listed in Files, open the project explicitly. Open checks the destination in the
 background before restarting. If the check fails, the current project stays open and the
-status line gives the reason. If viewSEG cannot open the requested
+status line gives the reason. An Open request from an agent that times out also leaves
+the current project open. If viewSEG cannot open the requested
 project at startup or cannot inspect a folder passed on the command line due to permissions,
 it opens the default project and shows the reason in the status line. Hover over the reason
 for the full path. If the default also fails, viewSEG shows both

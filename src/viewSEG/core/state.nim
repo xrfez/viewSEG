@@ -11010,7 +11010,7 @@ proc takeProject(state: var AppState; m: sink Msg) =
         state.openFailed(m.news.openProblem, false, refused = true)
       else:
         state.openRefusal = ""
-        state.relaunch.request(m.news.dir, state.project.jobBy, state.log)
+        state.relaunch.inspected(m.job, m.news.dir, state.project.jobBy, state.log)
   of pnOpened:
     if m.news.startup.isSome and m.job == state.project.job:
       if m.news.failure.len > 0:
@@ -14261,6 +14261,18 @@ proc relaunchOnProjectChange*(state: var AppState; on: bool) =
 func relaunchPreparation*(state: AppState): JobId =
   ## The job checking or making the next project before a restart, or `NoJob`.
   if state.relaunch.on and state.inProject: state.project.job else: NoJob
+
+proc replyBeforeOpen*(state: var AppState; job: JobId) =
+  ## Makes this Open inspection await its socket reply before requesting a restart.
+  state.relaunch.replyBeforeOpen(job)
+
+func checkedOpen*(state: AppState; job: JobId): string =
+  ## The inspected destination ready to be included in this Open's reply, or "".
+  state.relaunch.checkedOpen(job)
+
+proc finishOpenReply*(state: var AppState; job: JobId; answered: bool) =
+  ## Completes the checked Open after the server accepts or drops its reply.
+  state.relaunch.finishOpenReply(job, answered, state.log)
 
 func relaunchWanted*(state: AppState): bool {.inline.} =
   ## Whether a new start of the program is asked for: the frontend quits and starts it

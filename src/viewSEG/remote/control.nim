@@ -127,16 +127,17 @@ proc started(c: var AgentControl; state: var AppState; wait: Duration): bool =
     true
 
 proc start*(c: var AgentControl; state: var AppState; path, version: string;
-    encode: PngEncoder = nil; find: SocketFinder = nil): bool =
+    encode: PngEncoder = nil; find: SocketFinder = nil; callPatience = CallPatience): bool =
   ## Turns agent control on at socket `path` (where `find` says when it is
   ## ""), saying so in the log; false, with the reason logged, when it
   ## cannot. Screenshots are encoded with `encode` (on the server thread);
   ## none without it. The socket is made on a thread of its own: a folder
   ## that does not answer within `StartWait` is said, and the server is
-  ## taken in by `serve` once it is made (false meanwhile).
+  ## taken in by `serve` once it is made (false meanwhile). Ordinary calls
+  ## have `callPatience` to obtain an answer.
   if c.running: return true
   if not c.starting.isNil: return false # under way
-  c.starting = beginServer(path, toolList(), version, @ToolNames, encode, find)
+  c.starting = beginServer(path, toolList(), version, @ToolNames, encode, find, callPatience)
   result = c.started(state, StartWait)
   if not result and not c.starting.isNil:
     state.report(sevWarning, LogSource, "Agent control is being turned on: the folder of " &
@@ -262,9 +263,13 @@ proc serve*(c: var AgentControl; state: var AppState; fe: Frontend; now = getMon
   for e in c.events: c.note(state, e, now)
   for call in c.calls.mitems: c.queue.add move call
   if c.opening.isSome:
-    let answer = state.commandAnswer(c.opening.get.ask)
+    let (call, ask) = c.opening.get
+    let answer = state.commandAnswer(ask)
     if answer.len > 0:
-      c.respond(state, c.opening.get.call, answer)
+      if not state.relaunchWanted and state.checkedOpen(ask.job).len > 0:
+        state.finishOpenReply(ask.job, c.server.answerPending(call.serial, answer))
+      else:
+        c.respond(state, call, answer)
       c.opening = none(typeof(c.opening.get))
   var done = 0
   var shot = false

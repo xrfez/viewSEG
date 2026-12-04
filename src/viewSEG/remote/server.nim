@@ -54,7 +54,7 @@ type
     text*: string
 
 when not defined(windows):
-  import std/[atomics, posix]
+  import std/[atomics, posix, tables]
 
   type
     Answer = object
@@ -66,11 +66,12 @@ when not defined(windows):
       lock: Lock
       calls: seq[Call]
       answers: seq[Answer]
+      pending: Table[int, MonoTime] ## unanswered calls and their deadlines
       events: seq[Event]
       droppedEvents: int
-      clients: int    ## connected now
+      clients: int                  ## connected now
       stopping: bool
-      wakeWrite: cint ## written to after answers are queued, and to stop
+      wakeWrite: cint               ## written to after answers are queued, and to stop
       thread: Thread[ServerArg]
 
     ServerArg = object
@@ -79,6 +80,7 @@ when not defined(windows):
       toolList, version: string
       toolNames: seq[string]
       encode: PngEncoder
+      callPatience: Duration
 
     InFlight = object
       serial: int
@@ -178,16 +180,20 @@ when not defined(windows):
         inc serial
         let now = getMonoTime()
         let patience = if tool == "wait": waitDeadline(req.params.getOrDefault("arguments"))
-                       else: CallPatience
-        c.inFlight.add InFlight(serial: serial, id: req.id, deadline: now + patience)
+                       else: arg.callPatience
+        let deadline = now + patience
+        c.inFlight.add InFlight(serial: serial, id: req.id, deadline: deadline)
         withLock arg.hub.lock:
+          arg.hub.pending[serial] = deadline
           arg.hub.calls.add Call(client: c.number, serial: serial, tool: tool,
             arguments: arguments, received: now)
 
   proc closeClient(hub: ptr HubObj; c: var Client; why: string) =
     discard posix.close(c.fd)
     c.fd = -1
-    withLock hub.lock: dec hub.clients
+    withLock hub.lock:
+      dec hub.clients
+      for f in c.inFlight: hub.pending.del(f.serial)
     hub.addEvent Event(kind: ekDisconnected, client: c.number, text: why)
 
   proc accepted(arg: ServerArg; clients: var seq[Client]; number: var int) =
@@ -241,9 +247,15 @@ when not defined(windows):
       if (fds[0].revents and POLLIN) != 0:
         while read(arg.wakeRead, addr buf[0], buf.len) > 0: discard
       var stopping = false
+      var later: MonoTime
       withLock arg.hub.lock:
         stopping = arg.hub.stopping
         swap(answers, arg.hub.answers)
+        # Claim the expirations against the same clock sample as the answer swap.
+        later = getMonoTime()
+        for c in clients:
+          for f in c.inFlight:
+            if f.deadline <= later: arg.hub.pending.del(f.serial)
       # the answers given before the stop go out with the last send below
       for a in answers.mitems:
         if a.picture.shot.width > 0: a.text = pictureAnswer(a.picture, arg.encode)
@@ -251,10 +263,10 @@ when not defined(windows):
           for i in countdown(c.inFlight.high, 0):
             if c.inFlight[i].serial == a.serial:
               c.queue response(c.inFlight[i].id, a.text)
+              withLock arg.hub.lock: arg.hub.pending.del(a.serial)
               c.inFlight.delete i
       answers.setLen 0
       if stopping: break
-      let later = getMonoTime()
       for c in clients.mitems:
         for i in countdown(c.inFlight.high, 0):
           if c.inFlight[i].deadline <= later:
@@ -427,10 +439,11 @@ when not defined(windows):
     r == 0 or e == EAGAIN or e == EINPROGRESS
 
 proc startServer*(path, toolList, version: string; toolNames: seq[string];
-    encode: PngEncoder = nil): (Server, string) =
+    encode: PngEncoder = nil; callPatience = CallPatience): (Server, string) =
   ## A server listening on a socket at `path`, answering with `toolList` (the
   ## JSON text `tools/list` returns) for `toolNames`, encoding screenshots
   ## with `encode`; "" when it started, else why not, in plain words.
+  ## `callPatience` is the deadline duration for ordinary tool calls.
   result = (Server(path: path), "")
   when defined(windows):
     result[1] = "agent control is not available on Windows in this version"
@@ -492,7 +505,7 @@ proc startServer*(path, toolList, version: string; toolNames: seq[string];
     result[0].inode = uint64(st.st_ino)
     createThread(hub.thread, serve, ServerArg(hub: hub, listener: fd.cint,
       wakeRead: wake[0], toolList: toolList, version: version, toolNames: toolNames,
-      encode: encode))
+      encode: encode, callPatience: callPatience))
 
 proc takeCalls*(s: Server; calls: var seq[Call]; events: var seq[Event]) =
   ## Moves the calls and events queued since the last call into `calls` and
@@ -529,6 +542,18 @@ proc answerPicture*(s: Server; serial: int; picture: sink Picture) =
     var b = 'a'
     discard write(s.hub.wakeWrite, addr b, 1)
 
+proc answerPending*(s: Server; serial: int; reply: sink string): bool =
+  ## Claims and queues an answer only while the call is pending and within its deadline.
+  when not defined(windows):
+    if s.hub == nil: return false
+    withLock s.hub.lock:
+      if s.hub.pending.getOrDefault(serial) <= getMonoTime(): return false
+      s.hub.pending.del(serial)
+      s.hub.answers.add Answer(serial: serial, text: reply)
+    var b = 'a'
+    discard write(s.hub.wakeWrite, addr b, 1)
+    return true
+
 proc clients*(s: Server): int =
   ## How many clients are connected now.
   when not defined(windows):
@@ -546,6 +571,7 @@ type
     toolNames: seq[string]
     encode: PngEncoder
     find: SocketFinder
+    callPatience: Duration
     lock: Lock
     done, abandoned: bool
     server: Server
@@ -566,7 +592,7 @@ proc starting(x: ptr StartObj) {.thread.} =
   markWorkerThread()
   var path = x.path
   if path.len == 0 and x.find != nil: path = x.find()
-  var (s, why) = startServer(path, x.toolList, x.version, x.toolNames, x.encode)
+  var (s, why) = startServer(path, x.toolList, x.version, x.toolNames, x.encode, x.callPatience)
   var left = false
   withLock x.lock:
     left = x.abandoned
@@ -583,13 +609,15 @@ func isNil*(x: Starting): bool {.inline.} =
   x.p == nil
 
 proc beginServer*(path, toolList, version: string; toolNames: seq[string];
-    encode: PngEncoder = nil; find: SocketFinder = nil): Starting =
+    encode: PngEncoder = nil; find: SocketFinder = nil; callPatience = CallPatience): Starting =
   ## Starts `startServer` (at `path`, or where `find` says when `path` is
-  ## "") on a thread of its own; `finished` takes its result.
+  ## "") on a thread of its own; `finished` takes its result. Ordinary calls
+  ## have `callPatience` to obtain an answer.
   let p = cast[ptr StartObj](allocShared0(sizeof(StartObj)))
   initLock p.lock
   (p.path, p.toolList, p.version, p.toolNames, p.encode, p.find) =
     (path, toolList, version, toolNames, encode, find)
+  p.callPatience = callPatience
   result = Starting(p: p)
   createThread(p.thread, starting, p)
 

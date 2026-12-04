@@ -49,11 +49,13 @@ type
 
   Relaunch* = object
     ## Whether a project change starts the program again, and the change asked for.
-    on: bool              ## a project change is a new start
-    wanted: bool          ## a new start is asked for
-    dir: string           ## the project folder the new copy opens; "" for the default project
-    by: CommandOrigin     ## who asked for the project change
-    making: JobId = NoJob ## the job making a project the new copy opens once it is made
+    on: bool                   ## a project change is a new start
+    wanted: bool               ## a new start is asked for
+    dir: string                ## the project folder the new copy opens; "" for the default project
+    by: CommandOrigin          ## who asked for the project change
+    making: JobId = NoJob      ## the job making a project the new copy opens once it is made
+    beforeReply: JobId = NoJob ## a checked Open waits for its socket reply
+    checkedDir: string
 
   CarriedOn* = object
     ## What a run was given for itself that its new copy is given too.
@@ -151,6 +153,25 @@ proc makeFor*(r: var Relaunch; job: JobId; log: var MessageLog) =
   r.making = job
   log.add(sevInfo, RelaunchSource, "Once the project is made, viewSEG starts again in it: " &
     "the window closes and opens again, and an agent's connection ends.")
+
+proc replyBeforeOpen*(r: var Relaunch; job: JobId) =
+  ## Makes this inspection wait for its answer to be queued before restarting.
+  (r.beforeReply, r.checkedDir) = (job, "")
+
+proc inspected*(r: var Relaunch; job: JobId; dir: string; by: CommandOrigin; log: var MessageLog) =
+  ## Requests the restart after a successful inspection, or offers it to the socket caller.
+  if r.beforeReply == job: r.checkedDir = dir
+  else: r.request(dir, by, log)
+
+func checkedOpen*(r: Relaunch; job: JobId): string =
+  ## The successful inspection's folder when it is waiting for this job's reply.
+  if job == r.beforeReply: r.checkedDir else: ""
+
+proc finishOpenReply*(r: var Relaunch; job: JobId; answered: bool; log: var MessageLog) =
+  ## Consumes the checked folder. Only a queued reply permits a socket Open to restart.
+  let dir = r.checkedOpen(job)
+  (r.beforeReply, r.checkedDir) = (NoJob, "")
+  if answered: r.request(dir, coAgent, log)
 
 proc tookMade*(r: var Relaunch; job: JobId): bool =
   ## Whether `job` is the make job of `makeFor`; it is forgotten then. The
