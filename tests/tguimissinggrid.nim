@@ -222,6 +222,8 @@ proc checkImport(withSeismic: bool) =
     doAssert step == 19
 
 proc main*() =
+  ## Runs the project datum grid chooser regressions through imports, grid installation,
+  ## reopening the project and clearing the survey.
   when HaveCoords:
     checkImport(false)
     checkImport(true)
