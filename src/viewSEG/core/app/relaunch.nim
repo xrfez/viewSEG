@@ -1,0 +1,95 @@
+## A project change as a quit and a new start of the program. With it on,
+## Project > Open, New and Close, asked while a project is open, do not change
+## the project inside the program: the state records one request, the project
+## the new copy opens, and the frontend quits as it always does and starts the
+## program again in that project. New first makes the project, on the job that
+## makes one, without opening it here; the request follows once it is made. A
+## state without the frontend (a test) changes the project inside the program
+## unless it turns this on. This module keeps the request, the make job it
+## waits for, and the command line the new copy is given.
+
+import ../agentlevels, ../jobs, ../log
+
+const
+  ProjectOption* = "--project"
+    ## the command line's option that names the project a start opens:
+    ## `--project=<folder>`; alone, or with nothing after `=`, the default project
+  RelaunchSource = "project" ## the log's source for what is said here
+
+type
+  Relaunch* = object
+    ## Whether a project change starts the program again, and the change asked for.
+    on: bool              ## a project change is a new start
+    wanted: bool          ## a new start is asked for
+    dir: string           ## the project folder the new copy opens; "" for the default project
+    making: JobId = NoJob ## the job making a project the new copy opens once it is made
+
+  CarriedOn* = object
+    ## What a run was given for itself that its new copy is given too.
+    agent*: bool       ## agent control is on at the change
+    socket*: string    ## where agent control listens (an absolute path)
+    level*: AgentLevel ## the level agent control runs at now
+    levelGiven*: bool  ## the run was started with a level of its own (`--mcp-level`)
+
+func on*(r: Relaunch): bool {.inline.} =
+  ## Whether a project change, with a project open, starts the program again.
+  r.on
+
+proc turn*(r: var Relaunch; on: bool) =
+  ## From now on a project change starts the program again (`on`), or changes
+  ## the project inside the program.
+  r.on = on
+
+func wanted*(r: Relaunch): bool {.inline.} =
+  ## Whether a new start of the program is asked for.
+  r.wanted
+
+func dir*(r: Relaunch): string {.inline.} =
+  ## The project folder the new copy opens; "" for the default project.
+  r.dir
+
+func restartWords(dir: string): string =
+  ## The sentence said when a new start is asked for.
+  "viewSEG starts again in " & (if dir.len == 0: "the default project" else: "the project " &
+    dir) & ": the window closes and opens again, and an agent's connection ends."
+
+proc request*(r: var Relaunch; dir: string; log: var MessageLog): bool {.discardable.} =
+  ## Asks for a new start in the project folder `dir` ("" for the default
+  ## project), and says so: true. A second request while one is waiting
+  ## changes nothing (false).
+  if r.wanted:
+    log.add(sevInfo, RelaunchSource, "viewSEG is starting again already: " &
+      (if dir.len == 0: "the default project" else: dir) & " is not opened.")
+    return false
+  result = true
+  r.wanted = true
+  r.dir = dir
+  log.add(sevInfo, RelaunchSource, restartWords(dir))
+
+proc makeFor*(r: var Relaunch; job: JobId; log: var MessageLog) =
+  ## `job` makes a project that the new copy opens once it is made: the
+  ## project open now stays open meanwhile.
+  r.making = job
+  log.add(sevInfo, RelaunchSource, "Once the project is made, viewSEG starts again in it: " &
+    "the window closes and opens again, and an agent's connection ends.")
+
+proc tookMade*(r: var Relaunch; job: JobId): bool =
+  ## Whether `job` is the make job of `makeFor`; it is forgotten then. The
+  ## project it made is not opened here: `made` asks for the new start.
+  result = job != NoJob and job == r.making
+  if result: r.making = NoJob
+
+proc made*(r: var Relaunch; dir, name: string; log: var MessageLog) =
+  ## The project `name` in folder `dir` was made: the new start in it is asked for.
+  log.add(sevInfo, RelaunchSource, "Made the project " & name & ".")
+  r.request(dir, log)
+
+func relaunchArgs*(c: CarriedOn; dir: string): seq[string] =
+  ## The command line of the new copy that opens the project folder `dir`
+  ## ("" for the default project): agent control on at the same socket and
+  ## level when it is on now; the level alone when the run was started with
+  ## one and agent control is off now. No file to open, no other option.
+  result = @[]
+  if c.agent: result.add "--mcp=" & c.socket
+  if c.agent or c.levelGiven: result.add "--mcp-level=" & agentLevelWord(c.level)
+  result.add ProjectOption & "=" & dir

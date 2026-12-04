@@ -142,6 +142,7 @@ import app/comparestate
 import app/defaultproject
 import app/crsstate
 import app/surveycount
+import app/relaunch
 
 export agentlevels, analysis, compare, edits, filelist, filememory, firstbreaks, identity, inbox,
     jobs, join,
@@ -1084,6 +1085,7 @@ type
     pilotShown: PilotPreview ## the dialog's pilot of the record on show
     compare: CompareState
     projectGap: ProjectGap ## the default project, and what waits while no project is open
+    relaunch: Relaunch ## a project change as a new start of the program, once asked for
     surveyCount: SurveyCount ## which made O file a receiver count may come from
     remembered: PathList[Remembered]
       ## the files opened this run, by path, and where they stand in what is remembered
@@ -10050,11 +10052,17 @@ proc openProject(state: var AppState; dir: string; by: CommandOrigin; make = fal
   if not make and by != coWindow and state.agentLevel < alKeep:
     state.ignore(Command(kind: ckOpenProject, origin: by), needsKeepWords(state.agentLevel))
     return
+  # with a project open, a new start of the program opens it (D368)
+  let relaunch = state.relaunch.on and p.dir.len > 0
+  if relaunch and not make:
+    state.relaunch.request(dir, state.log)
+    return
   p.job = state.jobs.submit(JobSpec(title: (if make: "Make the project " else:
     "Open the project ") & dir.untitled, lane: jlInteractive),
     openProjectWork(dir, state.inbox.poster, make, np, addr state.disk, state.recordsHome,
     orMake))
   (p.jobDir, p.jobBy, p.useSurvey) = (dir, by, useSurvey)
+  if relaunch: state.relaunch.makeFor(p.job, state.log)
 
 proc openDefault(state: var AppState; by: CommandOrigin) =
   ## Opens the default project, made first as New project makes one when its folder holds
@@ -10615,6 +10623,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
         cancellable: false), unlockWork(stageRelease(news.dir, news.lock)))
     return
   p.job = NoJob
+  let made = state.relaunch.tookMade(m.job) # opened by the new start, not here
   let by = p.jobBy
   let useSurvey = p.useSurvey
   let dir = news.dir
@@ -10638,6 +10647,11 @@ proc takeOpened(state: var AppState; m: sink Msg) =
       discard state.jobs.submit(JobSpec(title: "Let the project go", lane: jlInteractive,
         cancellable: false), unlockWork(stageRelease(news.dir, news.lock)))
     if not isDefault and p.dir.len == 0: state.openDefault(by)
+    return
+  if made:
+    discard state.jobs.submit(JobSpec(title: "Let the project go", lane: jlInteractive,
+      cancellable: false), unlockWork(stageRelease(news.dir, news.lock)))
+    state.relaunch.made(dir, news.doc.name, state.log)
     return
   let wasIn = p.dir.len > 0
   var wasMarks: seq[(string, string)] = @[]
@@ -14216,6 +14230,21 @@ func defaultProjectDir*(state: AppState): string {.inline.} =
   ## The default project's folder; "" when this run has none.
   state.projectGap.dir
 
+proc relaunchOnProjectChange*(state: var AppState; on: bool) =
+  ## With `on`, Project > Open, New and Close, asked with a project open, ask for a new
+  ## start of the program in the chosen project (`relaunchWanted`) instead of changing it
+  ## here; the frontend of the program turns it on. Off, the project changes here.
+  state.relaunch.turn(on)
+
+func relaunchWanted*(state: AppState): bool {.inline.} =
+  ## Whether a new start of the program is asked for: the frontend quits and starts it
+  ## again in `relaunchProject`.
+  state.relaunch.wanted
+
+func relaunchProject*(state: AppState): string {.inline.} =
+  ## The project folder the new start opens; "" for the default project.
+  state.relaunch.dir
+
 proc openDefaultProject*(state: var AppState; then: openArray[Command] = []) =
   ## Opens the default project, made first when its folder holds no project, and
   ## applies `then` once its open is answered, opened or not: at once with none in this run.
@@ -17008,6 +17037,8 @@ proc applyCommand(state: var AppState; cmd: Command) =
     elif state.projectGap.isDefault(state.project.dir):
       state.log.add(sevInfo, "project", "The default project stays open: it is the one " &
         "open when no other is.")
+    elif state.relaunch.on: # a new start opens the default project (D344, D368)
+      if state.relaunch.request("", state.log): state.change(cmd.origin, s): s.lastProject = ""
     else:
       let name = state.project.doc.name
       state.leaveProject(restoreUser = true)

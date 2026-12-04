@@ -1,0 +1,159 @@
+## A project change as a new start of the program, without a window (core/app/relaunch):
+##
+## - with it on and a project open, Open records the request for a new start in the project
+##   asked for and leaves the session as it is (the project open stays, no open job starts);
+##   opening the project that is open asks for nothing;
+## - New makes the project's folder on its job, does not open it, lets its lock go, and then
+##   asks for the new start in it; a make that fails says why and asks for nothing;
+## - Close asks for a new start in the default project (and it is no longer the project
+##   reopened at the next start); Close in the default asks for nothing;
+## - an agent below keep is refused as before, and asks for nothing;
+## - with it off (the state of a test without the window) Open still changes the project
+##   inside the program;
+## - the new copy's command line: agent control on at the same socket and level when it is on
+##   now, the level alone when the run was given one, never a file; the project, or the
+##   default project with nothing after `--project=`.
+##
+## Seen to fail: with `openProject` and the close arm not looking at the request, "Open did
+## not ask for a new start"; with the request made before the make job, "New asked before the
+## project was made"; with `tookMade` left out of `takeOpened`, "New did not ask for a new
+## start once made"; with the made project's lock kept, "the made project's lock is still
+## held"; with `relaunchArgs` passing the level only with agent control on, "--mcp-level given
+## at the start was not passed on".
+##
+## Quick; headless.
+
+import std/[os, sequtils, strutils]
+import viewSEG/core/[agentlevels, filesystem, jobs, project, state]
+import viewSEG/core/app/[defaultproject, relaunch]
+import utils/[faultyfs, fixtures, waiting]
+
+template settled(st: var AppState; cond: untyped): bool =
+  waitUntil((discard st.drainInbox(); st.persist(); cond) and
+    (discard st.drainInbox(); st.persist(); cond))
+
+proc start(config: string): AppState =
+  ## A run whose settings folder is `config`, in its default project, as a window start
+  ## leaves it, with project changes as new starts.
+  result = initAppState()
+  result.rememberFilesIn(config)
+  result.keepDefaultProjectIn(config)
+  result.openDefaultProject()
+  doAssert result.settled(result.inProject and result.jobs.active.len == 0),
+    "the default project was not opened"
+  result.relaunchOnProjectChange(true)
+
+proc said(st: AppState; part: string): int =
+  ## How many messages of the log hold `part`.
+  for e in st.log:
+    if part in e.text: inc result
+
+proc finish(st: var AppState) =
+  discard st.settled(st.jobs.active.len == 0)
+  discard st.shutdown()
+
+proc main*() =
+  install()
+  withFixtures fx:
+    let config = fx.dir / "config"
+    let home = canonical(config / DefaultProjectName)
+    let job = canonical(fx.dir / "Job")
+    block made:
+      var holder = initAppState()
+      holder.rememberFilesIn(fx.dir / "config0")
+      holder.apply Command(kind: ckNewProject, projectPath: job)
+      doAssert holder.settled(holder.inProject and holder.jobs.active.len == 0)
+      holder.finish()
+    block openAsks:
+      var st = start(config)
+      let revision = st.project.revision
+      st.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert st.relaunchWanted, "Open did not ask for a new start"
+      doAssert st.relaunchProject == job, st.relaunchProject
+      doAssert st.jobs.active.len == 0, "Open switched inside the program: " &
+        $st.jobs.active.mapIt(it.spec.title)
+      doAssert st.settled(st.jobs.active.len == 0)
+      doAssert st.project.dir == home and st.project.revision == revision,
+        "Open switched inside the program"
+      doAssert st.said("viewSEG starts again in the project " & job) == 1
+      # a second change asked for meanwhile does not replace the first
+      st.apply Command(kind: ckCloseProject)
+      doAssert st.relaunchProject == job, st.relaunchProject
+      st.finish()
+    block openTheOpenOneAsksNothing:
+      var st = start(config)
+      st.apply Command(kind: ckOpenProject, projectPath: home)
+      doAssert not st.relaunchWanted
+      doAssert st.said("is open already") == 1
+      st.finish()
+    block agentBelowKeepAsksNothing:
+      var st = start(config)
+      st.useLiveAgentLevel(alChange)
+      st.apply Command(kind: ckOpenProject, projectPath: job, origin: coAgent)
+      doAssert not st.relaunchWanted, "an agent below keep asked for a new start"
+      st.finish()
+    block newMakesThenAsks:
+      let fresh = canonical(fx.dir / "Fresh")
+      var st = start(config)
+      st.apply Command(kind: ckNewProject, projectPath: fresh)
+      doAssert not st.relaunchWanted, "New asked before the project was made"
+      doAssert st.settled(st.relaunchWanted and st.jobs.active.len == 0),
+        "New did not ask for a new start once made"
+      doAssert st.relaunchProject == fresh, st.relaunchProject
+      doAssert fileExists(fresh / ProjectFileName), "the project was not made"
+      doAssert st.project.dir == home, "the made project was opened here: " & st.project.dir
+      doAssert st.said("Made the project Fresh") == 1
+      var next = initAppState() # the new start, which takes the made project's lock
+      next.rememberFilesIn(fx.dir / "config1")
+      next.apply Command(kind: ckOpenProject, projectPath: fresh)
+      doAssert next.settled(next.jobs.active.len == 0)
+      doAssert next.project.dir == fresh and next.openRefusal.len == 0,
+        "the made project's lock is still held: " & next.openRefusal
+      next.finish()
+      st.finish()
+    block failedMakeAsksNothing:
+      let broken = canonical(fx.dir / "Broken")
+      var st = start(config)
+      fault(broken, fkFail, {foWrite})
+      st.apply Command(kind: ckNewProject, projectPath: broken)
+      doAssert st.settled(st.jobs.active.len == 0)
+      fault(broken, fkNone)
+      doAssert not st.relaunchWanted, "a failed make asked for a new start"
+      doAssert st.said("Cannot make the project " & broken) == 1, $st.log.mapIt(it.text)
+      doAssert st.project.dir == home
+      st.finish()
+    block closeAsksForTheDefault:
+      var st = start(config)
+      st.relaunchOnProjectChange(false)
+      st.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert st.settled(st.project.dir == job and st.jobs.active.len == 0),
+        "with it off, Open did not change the project inside the program"
+      doAssert not st.relaunchWanted
+      doAssert st.settings.lastProject == job
+      st.relaunchOnProjectChange(true)
+      st.apply Command(kind: ckCloseProject)
+      doAssert st.relaunchWanted, "Close did not ask for the default"
+      doAssert st.relaunchProject == "", st.relaunchProject
+      doAssert st.project.dir == job, "Close left the project inside the program"
+      doAssert st.settings.lastProject == "", "the closed project is still the one reopened"
+      doAssert st.said("viewSEG starts again in the default project") == 1
+      st.finish()
+    block closeInTheDefaultAsksNothing:
+      var st = start(config)
+      st.apply Command(kind: ckCloseProject)
+      doAssert not st.relaunchWanted
+      doAssert st.said("The default project stays open") == 1
+      st.finish()
+  block newCommandLine:
+    const sock = "/run/x/agent.sock"
+    doAssert relaunchArgs(CarriedOn(), "/p/Job") == @["--project=/p/Job"]
+    doAssert relaunchArgs(CarriedOn(), "") == @["--project="]
+    for level in AgentLevel:
+      doAssert relaunchArgs(CarriedOn(agent: true, socket: sock, level: level), "/p/Job") ==
+        @["--mcp=" & sock, "--mcp-level=" & agentLevelWord(level), "--project=/p/Job"]
+    doAssert relaunchArgs(CarriedOn(level: alLook, levelGiven: true), "") ==
+      @["--mcp-level=look", "--project="], "--mcp-level given at the start was not passed on"
+  echo "trelaunch: ok"
+
+when isMainModule:
+  main()
