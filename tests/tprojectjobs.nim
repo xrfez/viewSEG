@@ -1,5 +1,6 @@
 ## A failed final flush of an updated survey copy leaves the old copy in place.
-## Seen to fail: with `flushFile` unchecked, the update publishes the short copy.
+## Seen to fail: with `flushFile` unchecked, the test misses the error report; the published
+## copy still matches all 365 source bytes.
 import std/[atomics, os, strutils, times]
 import parseSEG
 import viewSEG/core/[filesystem, state]
