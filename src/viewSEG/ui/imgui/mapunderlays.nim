@@ -202,7 +202,7 @@ proc sentence(text: string; tone: RowTone; t: Theme) =
   ## One line under a row's name, in the row's tone, wrapped at the popover's width.
   igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(case tone
     of tnNormal: t.roles[rlTextDim]
-    of tnDim: t.roles[rlTextDim]
+    of tnDim: t.roles[rlTextDisabled]
     of tnWarning: t.roles[rlWarning]))
   igPushTextWrapPos(igGetCursorPosX() + Wrap * igGetFontSize())
   igTextUnformatted(text.cstring, nil)
@@ -256,7 +256,7 @@ proc row(u: var UnderlayUi; v: UnderlayRowView; said: string; marks: var Marks;
   var on = v.tick
   if v.tone != tnNormal:
     igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(
-      if v.tone == tnWarning: t.roles[rlWarning] else: t.roles[rlTextDim]))
+      if v.tone == tnWarning: t.roles[rlWarning] else: t.roles[rlTextDisabled]))
   var shown = on
   if igCheckbox((v.name & "##tick").cstring, addr shown):
     var c = command(v.key, uaShow)
@@ -272,7 +272,7 @@ proc row(u: var UnderlayUi; v: UnderlayRowView; said: string; marks: var Marks;
   igIndent(0)
   igSetNextItemWidth(igGetFontSize() * 9)
   var percent = cint(v.percent)
-  if igSliderInt("##opacity", addr percent, 0, 100, "%d%%", 0):
+  if igSliderInt("##opacity", addr percent, 0, 100, "", 0):
     let snapped = ((int(percent) + OpacityStep div 2) div OpacityStep) * OpacityStep
     if snapped != v.percent:
       var c = command(v.key, uaOpacity)
@@ -280,6 +280,12 @@ proc row(u: var UnderlayUi; v: UnderlayRowView; said: string; marks: var Marks;
       cmds.add c
   marks.mark("map.underlay opacity " & v.name)
   tipOf("How much of the underlay shows, in steps of 5 per cent")
+  igSameLine(0, -1)
+  let label = $(clamp(percent, 0, 100)) & "%"
+  let labelWidth = igCalcTextSize("100%", nil, false, -1).x
+  igSetCursorPosX(igGetCursorPosX() + labelWidth - igCalcTextSize(label.cstring, nil, false, -1).x)
+  igAlignTextToFramePadding()
+  igTextUnformatted(label.cstring, nil)
   igSameLine(0, -1)
   igBeginDisabled(not v.canMoveUp)
   if igArrowButton("##up", ImGui_Dir_Up): cmds.add command(v.key, uaMoveUp)
