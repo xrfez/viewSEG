@@ -28,7 +28,9 @@
 ## Without the flagged-station table, the report ended at the ten-name summaries
 ## and failed the check for all 26 rows with their original coordinates.
 ## Before map-only import waited for a load already in progress, the layer
-## had 26 flags but the finished report had no table.
+## had 26 flags but the finished report had no table. With the flagged table
+## appended twice, the suffix check passed but the full comparison failed
+## on the second occurrence of the file heading.
 
 import std/[json, math, os, sequtils, strutils]
 import parseSEG
@@ -235,34 +237,43 @@ proc main*() =
         st.shutdown()
 
       block flagged_stations:
-        let path = fx.dir / "flagged.s"
-        var survey = SpsFile(headers: @[SpsHeader(code: "00", data: "SPS 2.1;")])
-        for i in 1..26:
-          let ballpark = i <= 13
-          var point = initSpsPoint()
-          (point.kind, point.line, point.point, point.index) = (pkSource, 2050.0, float(i), 1)
-          point.easting = (if ballpark: 10.0 else: -96.0) + float(i) / 8.0
-          point.northing = if ballpark: 50.0 else: 100.0 + float(i)
-          survey.points.add point
-        let issues = writeSps(survey, path)
-        doAssert issues.len == 0, $issues
-        let input = readSps(path).points
-        doAssert input.len == 26, $input.len
-        var rows: seq[string]
-        for i, point in input:
-          let flag = if i < 13: "ballpark" else: "failed"
-          rows.add $point.line & "/" & $point.point & " | " & flag & " | " &
-            $point.easting & " | " & $point.northing
+        let paths = [fx.dir / "flagged.s", fx.dir / "flagged.r"]
+        let path = paths[0]
+        var tables: array[2, seq[string]]
+        for k, file in paths:
+          var survey = SpsFile(headers: @[SpsHeader(code: "00", data: "SPS 2.1;")])
+          let kind = if k == 0: pkSource else: pkReceiver
+          for i in 1..26:
+            let ballpark = i <= 13
+            var point = initSpsPoint()
+            (point.kind, point.line, point.point, point.index) =
+              (kind, 2050.0 + float(k), float(i), 1)
+            point.easting = (if ballpark: 10.0 else: -96.0) + float(i) / 8.0
+            point.northing = if ballpark: 50.0 else: 100.0 + float(i)
+            survey.points.add point
+          let issues = writeSps(survey, file)
+          doAssert issues.len == 0, $issues
+          let input = readSps(file).points
+          doAssert input.len == 26, $input.len
+          tables[k] = @["Flagged stations in " & file.extractFilename & " (coordinates as read)",
+            "Line/point | Outcome | X | Y"]
+          for i, point in input:
+            let flag = if i < 13: "ballpark" else: "failed"
+            tables[k].add $point.line & "/" & $point.point & " | " & flag & " | " &
+              $point.easting & " | " & $point.northing
         for mode in ["join", "agent", "loading", "opening"]:
           let job = fx.dir / ("flagged-" & mode)
           var st = start(config)
           st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
           doAssert st.settle(st.inProject and st.projectOpening.len == 0), st.story
           st.setNow("EPSG:26914", "is now NAD83")
-          st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: path, code: "EPSG:4267",
-            byHand: true))
-          var picked = CrsDef()
-          doAssert st.settle(st.crsChoices.chosenFor(path, picked)), st.story
+          var files = @[JoinFile(path: path, kind: jkSps)]
+          if mode == "join": files.add JoinFile(path: paths[1], kind: jkSps)
+          for file in files:
+            st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: file.path,
+              code: "EPSG:4267", byHand: true))
+            var picked = CrsDef()
+            doAssert st.settle(st.crsChoices.chosenFor(file.path, picked)), st.story
           case mode
           of "agent":
             st.apply Command(kind: ckAgentLevel, agentLevel: alChange)
@@ -276,21 +287,28 @@ proc main*() =
             if mode == "loading": st.apply Command(kind: ckLoadSurvey, paths: @[path])
             else: st.apply Command(kind: ckOpen, paths: @[path])
             doAssert st.surveyLoading(path), st.story
-            st.apply Command(kind: ckJoin, joinFiles: @[JoinFile(path: path, kind: jkSps)])
+            st.apply Command(kind: ckJoin, joinFiles: files)
             doAssert st.settle(st.joinReport.outcome == joMapOnly and not st.importing and
               st.layerNamed("flagged.s") >= 0), st.story
             let placed = st.survey.layers[st.layerNamed("flagged.s")].placed
             doAssert (placed.ballpark, placed.failed) == (13, 13), st.story
           else:
             st.openSeismic(sgy)
-            st.importFor(@[JoinFile(path: path, kind: jkSps)])
+            st.importFor(files)
             doAssert st.joinReport.outcome in {joJoined, joNothing}, st.story
             let summary = st.joinReport.words.join("\n")
-            doAssert summary.count("and 3 more (the Import survey report lists them all)") == 2,
+            doAssert summary.count("and 3 more (the Import survey report lists them all)") == 4,
               st.story
-          let text = st.joinReport.words.join("\n")
-          doAssert text.endsWith(rows.join("\n")), mode & ": " & text & "\nExpected rows:\n" &
-            rows.join("\n")
+          let lines = st.joinReport.words.join("\n").splitLines()
+          var expected: seq[string]
+          for k in 0 ..< files.len:
+            let heading = tables[k][0]
+            doAssert lines.count(heading) == 1, mode & ": expected one " & heading &
+              ", found " & $lines.count(heading)
+            expected.add tables[k]
+          let first = lines.find(expected[0])
+          doAssert lines[first .. ^1] == expected, mode & ": " &
+            lines[first .. ^1].join("\n") & "\nExpected table:\n" & expected.join("\n")
           doAssert not st.said("Flagged stations"), st.story
           st.shutdown()
 
