@@ -9,7 +9,10 @@
 ##   that it stays open;
 ## - a default project that cannot be made (its folder cannot be written) or opened (another
 ##   program holds its lock) leaves no project open and says why in one sentence; what waited
-##   for it (the command line's files) still goes on.
+##   for it (the command line's files) still goes on;
+## - a file opened or listed while the start's project is being opened, from the window or an
+##   agent, waits and is opened in that project once it is open, also when the project of the
+##   last run is missing and the default is opened instead.
 ##
 ## Seen to fail: with `openDefaultProject` opening nothing, "the default project was not
 ## made"; with the fallback in `takeOpened` left out, "a refused project did not end in the
@@ -17,11 +20,12 @@
 ## with the close arm not opening the default, "Close did not land in the default"; with
 ## `takeOpened` keeping the default as a recent project and the one to reopen, `lastProject`
 ## held its folder. With the default's failure said as any other project's, "Cannot make the
-## default project" was not in the log.
+## default project" was not in the log. With `apply` not holding the commands of
+## `WaitKinds` while a project is being opened, "the file opened in the gap was closed".
 ##
 ## Quick; headless.
 
-import std/[algorithm, os, strutils]
+import std/[algorithm, os, sequtils, strutils]
 import viewSEG/core/[filesystem, project, state]
 import viewSEG/core/app/defaultproject
 import utils/[faultyfs, fixtures, waiting]
@@ -126,6 +130,31 @@ proc main*() =
       doAssert st.project.dir == home and st.project.revision == revision,
         "Close in the default changed it"
       doAssert st.said("The default project stays open") == 2
+      st.finish()
+    block startGapWaits:
+      # A file opened or listed while the start's project open is under way, from the
+      # window or an agent, is opened in the project once its open is answered.
+      let segy = canonical(fx.oneTraceSegy())
+      let listed = fx.dir / "listed"
+      createDir(listed)
+      var st = start(config)
+      st.openDefaultProject()
+      st.apply Command(kind: ckOpen, paths: @[segy])
+      st.apply Command(kind: ckBrowse, paths: @[listed], origin: coAgent)
+      doAssert st.settled(st.inProject and st.jobs.active.len == 0)
+      doAssert st.project.dir == home
+      doAssert st.sessions.anyIt(it.path == segy), "the file opened in the gap was closed"
+      doAssert st.fileList.folder == canonical(listed), st.fileList.folder
+      st.finish()
+    block startGapWaitsThroughAMissingProject:
+      # The project of the last run is missing: the file waits for the default project.
+      let segy = canonical(fx.oneTraceSegy())
+      var st = start(config)
+      st.apply Command(kind: ckOpenProject, projectPath: fx.dir / "gone")
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: segy)
+      doAssert st.settled(st.inProject and st.jobs.active.len == 0)
+      doAssert st.project.dir == home
+      doAssert st.sessions.anyIt(it.path == segy), "the file opened in the gap was closed"
       st.finish()
     block cannotBeMade:
       let other = fx.dir / "config3"

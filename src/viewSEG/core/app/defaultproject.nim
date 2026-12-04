@@ -1,49 +1,56 @@
 ## The project named "default": the one open when no other is. It lives in
 ## the program's settings folder, as the folder `default` there, and is an
 ## ordinary project (its own document, records database and lock). This
-## module keeps where it is and what waits until it is open; the state opens
-## it.
+## module keeps where it is, and what waits while no project is open and one
+## is being opened (the start's, or the default opened instead); the state
+## opens it.
 
 import std/os
 import ../command
 
-const DefaultProjectName* = "default"
-  ## The default project's name, and its folder's in the settings folder.
+const
+  DefaultProjectName* = "default"
+    ## The default project's name, and its folder's in the settings folder.
+  WaitKinds* = {ckOpen, ckBrowse, ckShowFile, ckShowTrace, ckOpenPair}
+    ## The commands that open or list files: with no project open and one
+    ## being opened, they wait for its open to be answered.
 
 type
-  DefaultProject* = object
-    ## The default project of a run: its folder, and the commands that wait
-    ## until its open is answered.
-    dir: string ## "" when this run has none (its settings are not kept)
-    waiting: seq[Command] ## applied once the open is answered, opened or not
-    ready: bool ## the open was answered: `waiting` may be applied
+  ProjectGap* = object
+    ## The moments of a run with no project open: the default project that
+    ## fills them, and the commands that wait until a project's open is
+    ## answered.
+    dir: string ## the default project's folder; "" when this run has none
+    waiting: seq[Command] ## applied once an open is answered, opened or not
+    ready: bool ## an open was answered: `waiting` may be applied
 
-proc keepIn*(d: var DefaultProject; settingsDir: string) =
+proc keepIn*(g: var ProjectGap; settingsDir: string) =
   ## From now on the default project is the folder `default` in
   ## `settingsDir` (absolute); with "" this run has none.
-  d.dir = if settingsDir.len == 0: "" else: settingsDir / DefaultProjectName
+  g.dir = if settingsDir.len == 0: "" else: settingsDir / DefaultProjectName
 
-func dir*(d: DefaultProject): string {.inline.} =
+func dir*(g: ProjectGap): string {.inline.} =
   ## The default project's folder; "" when this run has none.
-  d.dir
+  g.dir
 
-func isDefault*(d: DefaultProject; dir: string): bool {.inline.} =
+func isDefault*(g: ProjectGap; dir: string): bool {.inline.} =
   ## Whether the project folder `dir` is the default project's.
-  d.dir.len > 0 and dir == d.dir
+  g.dir.len > 0 and dir == g.dir
 
-proc waitFor*(d: var DefaultProject; cmds: openArray[Command]) =
-  ## `cmds` are applied once the default project's open is answered.
-  d.waiting.add cmds
+proc waitFor*(g: var ProjectGap; cmds: openArray[Command]) =
+  ## `cmds` are applied, after those already waiting, once a project's open
+  ## is answered.
+  g.waiting.add cmds
 
-proc answered*(d: var DefaultProject) =
-  ## The default project's open was answered (opened, refused, failed) or
-  ## never started: what waits for it may be applied.
-  d.ready = d.waiting.len > 0
+proc answered*(g: var ProjectGap) =
+  ## A project's open was answered (opened, refused, failed) or never
+  ## started: what waits for it may be applied.
+  g.ready = g.waiting.len > 0
 
-proc takeReady*(d: var DefaultProject): seq[Command] =
-  ## The commands to apply now, in the order given; none while the open is
-  ## still under way.
-  if d.ready:
-    d.ready = false
-    result = move d.waiting
-    d.waiting = @[]
+proc takeReady*(g: var ProjectGap): seq[Command] =
+  ## The commands to apply now, in the order given; none while no open was
+  ## answered since they were given.
+  if g.ready:
+    g.ready = false
+    result = move g.waiting
+    g.waiting = @[]

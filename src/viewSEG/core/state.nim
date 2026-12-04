@@ -1083,7 +1083,7 @@ type
     refViews: seq[RefView] ## windows showing a reference, until closed
     pilotShown: PilotPreview ## the dialog's pilot of the record on show
     compare: CompareState
-    defaultProject: DefaultProject ## the project open when no other is
+    projectGap: ProjectGap ## the default project, and what waits while no project is open
     surveyCount: SurveyCount ## which made O file a receiver count may come from
     remembered: PathList[Remembered]
       ## the files opened this run, by path, and where they stand in what is remembered
@@ -10049,12 +10049,12 @@ proc openProject(state: var AppState; dir: string; by: CommandOrigin; make = fal
 proc openDefault(state: var AppState; by: CommandOrigin) =
   ## Opens the default project, made first as New project makes one when its folder holds
   ## no project. With none in this run, or it open already, what waits for it goes on now.
-  let dir = state.defaultProject.dir
+  let dir = state.projectGap.dir
   if dir.len > 0 and state.project.dir != dir:
     state.openProject(dir, by, orMake = true, np = NewProject(name: DefaultProjectName,
       presets: state.kept.displayPresets, processing: state.settings.plot.processing,
       takeProcessing: true))
-  if state.project.job == NoJob or state.project.jobDir != dir: state.defaultProject.answered()
+  if state.project.job == NoJob or state.project.jobDir != dir: state.projectGap.answered()
 
 proc surveyPlaces(state: AppState): seq[FilePlace] =
   ## One `FilePlace` a kept survey file, for `restoreWork`: the map's system, and a source
@@ -10608,15 +10608,15 @@ proc takeOpened(state: var AppState; m: sink Msg) =
   let by = p.jobBy
   let useSurvey = p.useSurvey
   let dir = news.dir
-  let isDefault = state.defaultProject.isDefault(dir)
-  if isDefault: state.defaultProject.answered()
-  else: state.openRefusal = "" # the default opened instead keeps saying why
+  let isDefault = state.projectGap.isDefault(dir)
+  state.projectGap.answered()
+  if not isDefault: state.openRefusal = "" # the default opened instead keeps saying why
   if news.failure.len > 0:
     let sentence = "Cannot " & (if news.created: "make" else: "open") & " the " &
       (if isDefault: "default project " else: "project ") & dir & ": " & news.failure &
       (if isDefault: "; no project is open." else: ".")
     state.log.add(sevError, "project", sentence)
-    if p.dir.len == 0 and state.defaultProject.dir.len > 0:
+    if p.dir.len == 0 and state.projectGap.dir.len > 0:
       state.openRefusal = sentence # why the run is in the default project, or in none
       if not isDefault: state.openDefault(by)
     return
@@ -14168,8 +14168,12 @@ proc retryListing(state: var AppState) =
 
 proc apply*(state: var AppState; cmd: Command) =
   ## Carries out `cmd`. Anything slow it starts runs as a job; `drainInbox`
-  ## takes in the result.
+  ## takes in the result. A file opened or listed while no project is open and one
+  ## is being opened waits until that open is answered (`WaitKinds`).
   assertUiThread()
+  if cmd.kind in WaitKinds and not state.inProject and state.project.job != NoJob:
+    state.projectGap.waitFor([cmd])
+    return
   state.notKept = false
   state.applyCommand(cmd)
   state.followMap() # a layer went (a file closed, a survey file unloaded)
@@ -14186,23 +14190,23 @@ proc apply*(state: var AppState; cmd: Command) =
   state.followMoves()
 
 proc applyReady(state: var AppState) =
-  ## Applies what waited for the default project, once its open is answered.
-  for cmd in state.defaultProject.takeReady(): state.apply cmd
+  ## Applies what waited for a project's open, once it is answered.
+  for cmd in state.projectGap.takeReady(): state.apply cmd
 
 proc keepDefaultProjectIn*(state: var AppState; dir: string) =
   ## From now on the project open when no other is, is the folder `default`
   ## (`DefaultProjectName`) in the settings folder `dir`; with "" this run has none.
-  state.defaultProject.keepIn(if dir.len == 0: "" else: canonical(dir))
+  state.projectGap.keepIn(if dir.len == 0: "" else: canonical(dir))
 
 func defaultProjectDir*(state: AppState): string {.inline.} =
   ## The default project's folder; "" when this run has none.
-  state.defaultProject.dir
+  state.projectGap.dir
 
 proc openDefaultProject*(state: var AppState; then: openArray[Command] = []) =
   ## Opens the default project, made first when its folder holds no project, and
   ## applies `then` once its open is answered, opened or not: at once with none in this run.
   assertUiThread()
-  state.defaultProject.waitFor(then)
+  state.projectGap.waitFor(then)
   state.openDefault(coWindow)
   state.applyReady()
 
@@ -16987,7 +16991,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckImportDatabase: state.importDatabase(cmd)
   of ckCloseProject:
     if not state.inProject: state.ignore(cmd, "no project is open")
-    elif state.defaultProject.isDefault(state.project.dir):
+    elif state.projectGap.isDefault(state.project.dir):
       state.log.add(sevInfo, "project", "The default project stays open: it is the one " &
         "open when no other is.")
     else:

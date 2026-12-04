@@ -52,7 +52,7 @@ one, **Open project...** and **Recent projects** open one, **Project...** opens 
 window (ticked while it is open) and **Close project** leaves it for the default project.
 A project is always open: the first start makes one named **default** in your settings
 folder and opens it, and a start opens the project open at the last quit, else the default
-one (files given on the command line open in it). Close project in the default project
+one (files given on the command line, or opened while it is being opened, open in it). Close project in the default project
 changes nothing and says so.
 The toolbar under the menu bar repeats the menus' most used items, in groups set
 apart by a thin line: Open file, Open folder, Reopen with options and Close file (grey while no file is shown); Undo and Redo
