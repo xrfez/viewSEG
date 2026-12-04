@@ -56,10 +56,11 @@
 ## the map wherever it lands, "a file dropped over the Files panel added an underlay"; with a
 ## drop never taken for the map, "a file dropped over the map did not happen".
 ## With the Files-panel drop left out, "a file dropped over the Files panel did not happen" failed;
-## with the main-window drop left out, "the browse handler was not asked about the path" failed;
+## with the main-window drop left out, "a file dropped on the main window after the map floated
+## did not happen" failed;
 ## with `.tiff` recognition reduced to `.tif`, "a file dropped over the floated map did not happen".
-## With the SDL window ID comparison removed from the map hit test, "a file dropped on the
-## main window added an underlay for the floated map".
+## With the SDL window ID comparison removed from the map hit test, "a file dropped on the main
+## window after the map floated did not happen" failed.
 ##
 ## Seen to fail (the renderer part): with the cell split along the other diagonal, "a cell is
 ## split along the diagonal" failed (the diagonal's midpoint showed texture position 0.25, not 0.5); with
