@@ -9,6 +9,7 @@
 ##   reopened at the next start); Close in the default asks for nothing;
 ## - an agent below keep is refused as before, and asks for nothing; an agent's Open and New
 ##   ask for the new start as the agent's (`relaunchBy`);
+## - the quit lets go a project's lock noted for release whose job has not run;
 ## - with it off (the state of a test without the window) Open still changes the project
 ##   inside the program;
 ## - the new copy's command line: agent control on at the same socket and level when it is on
@@ -22,12 +23,13 @@
 ## start once made"; with the made project's lock kept, "the made project's lock is still
 ## held"; with `relaunchArgs` passing the level only with agent control on, "--mcp-level given
 ## at the start was not passed on"; with `relaunchArgs` leaving out who asked, "an agent's
-## project was not passed on as the agent's".
+## project was not passed on as the agent's"; with `letGoStaged` left out of `shutdown`, "a
+## lock noted for release is still held after the quit".
 ##
 ## Quick; headless.
 
-import std/[os, sequtils, strutils]
-import viewSEG/core/[agentlevels, filesystem, jobs, project, state]
+import std/[os, sequtils, strutils, times]
+import viewSEG/core/[agentlevels, filesystem, jobs, project, projectjobs, state]
 import viewSEG/core/app/[defaultproject, relaunch]
 import utils/[faultyfs, fixtures, waiting]
 
@@ -155,6 +157,18 @@ proc main*() =
       doAssert st.settings.lastProject == "", "the closed project is still the one reopened"
       doAssert st.said("viewSEG starts again in the default project") == 1
       st.finish()
+    block quitLetsGoStagedLocks:
+      # a project's lock noted for release, whose job has not run: the quit lets it go, so
+      # the new start finds it free
+      let path = fx.dir / "staged.lock"
+      let held = fs.lockFile(path, initDuration())
+      doAssert held.locked, held.failure
+      discard stageRelease(fx.dir / "Staged", held)
+      var st = initAppState()
+      discard st.shutdown()
+      var again = fs.lockFile(path, initDuration())
+      doAssert again.locked, "a lock noted for release is still held after the quit"
+      fs.unlock(again)
     block closeInTheDefaultAsksNothing:
       var st = start(config)
       st.apply Command(kind: ckCloseProject)
