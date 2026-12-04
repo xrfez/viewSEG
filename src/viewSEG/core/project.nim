@@ -339,7 +339,7 @@ type
     of pnKept:
       mapOnly*: bool                     ## restore the map without collecting database rows
       copies*: seq[SurveyCopy]
-      stationCopies*: seq[string]        ## a partial import's copies, or empty for a full fill
+      stationCopies*: seq[string]        ## the copies supplied or changed, empty for a full fill
       store*: StoreInfo
       keptFailure*: string
       updated*: bool                     ## the copies were updated from their originals

@@ -95,8 +95,9 @@ accept. Creating a project from the current map keeps its survey files for the m
 Import the survey in the new project to fill its database tables.
 Opening a project restores its survey for the map and leaves its database rows as saved.
 A new or missing database starts with empty tables. Import the files again to fill them.
-Each supplied R or S file replaces its preplot independently. An empty station file clears
-its table and an omitted kind keeps its positions. SEG P1 leaves both preplots in place.
+Update writes the tables for changed files only. The tables for unchanged files stay as
+they are, including when empty. Each supplied R or S file replaces its preplot independently.
+An empty station file clears its table and an omitted kind keeps its positions. SEG P1 leaves both preplots in place.
 An SPS or CSV import keeps the accepted copies of omitted SPS kinds and CSV roles.
 Import survey, Update survey, Clear survey and opening a survey file on the map share
 one active operation. A second

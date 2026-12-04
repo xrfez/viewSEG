@@ -129,7 +129,7 @@ A second start that uses the same data folder says that viewSEG is already runni
 ends; a copy with another data folder still starts.
 Synthetic sample surveys are in [samples/](samples/), and the
 [quick start](docs/user/QUICKSTART.md) walks through them.
-Import survey and Update survey fill the project's preplot tables. Shot-log imports fill
+Import survey fills the project's preplot tables. Update survey refreshes tables for changed files. Shot-log imports fill
 the shot table. Opening a project preserves the rows already saved in its database.
 
 To build it yourself, see [docs/building.md](docs/building.md).

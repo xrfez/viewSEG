@@ -1106,7 +1106,8 @@ proc updateSurveyWork*(dir: string; copies: seq[SurveyCopy]; originals: seq[Orig
   ## and posts it (`pnKept`, `updated`). An update refused (an original written
   ## while it is copied) or cancelled before publication leaves the copies
   ## and store in place. A revised X drops its previous generated O. `pendingO`
-  ## names generated files waiting to be copied by later work.
+  ## names generated files waiting to be copied by later work. The result
+  ## identifies the replaced copies whose station tables Update can write.
   result = proc (ctx: JobContext) {.gcsafe.} =
     var news = ProjectNews(dir: dir, kind: pnKept, updated: true, copies: copies)
     var tmps: seq[(string, string)] = @[]
@@ -1148,6 +1149,7 @@ proc updateSurveyWork*(dir: string; copies: seq[SurveyCopy]; originals: seq[Orig
             news.copies[i].changedModified = Time()
             news.copies[i].forgetStatedCrs
             sources[i] = tmps[^1][0]
+            news.stationCopies.add c.copy
             revisedX = revisedX or scXRecords in JoinFile(kind: c.kind).surveyKinds(
               dir.partOf(c.copy))
         var oldO: seq[SurveyCopy] = @[]

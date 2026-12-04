@@ -65,6 +65,7 @@
 ## Without ordered map readers, Jobs cancelled a step of a projectless import.
 ## With a deadline, Quit left a held table clear pending.
 ## Keeping the old generated O across Update left its counts after regeneration stopped.
+## Without filtering Update to changed copies, an S update refilled the empty R table.
 
 import std/[json, options, os, sequtils, strutils, times]
 import parseSEG
@@ -913,6 +914,33 @@ proc main*() =
     doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 0,
       "Clear left rows from the superseded restore"
     discard again.shutdown()
+
+  block updateOnlyChangedStations:
+    let job = root / "JobUpdateSource"
+    let source = root / "update.s"
+    let original = readFile(Land & ".s")
+    writeFile(source, original)
+    var st = start(root / "config-update-source")
+    st.openNew(job)
+    st.apply Command(kind: ckJoin, joinFile: NoSession,
+      joinFiles: sps(Land & ".r", source))
+    doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
+    let db = st.recordsFile
+    doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 96
+    doAssert cell(db, "SELECT count(*) FROM preplot_source WHERE easting=2002585") == 6
+    block:
+      let d = open(db, RecordsAppId, Migrations)
+      d.exec "DELETE FROM preplot_receiver"
+    writeFile(source, original.replace("2002585.0", "2002588.0") & "\n")
+    st.lookAtOriginals()
+    doAssert st.settle(st.project.offer)
+    st.apply Command(kind: ckUpdateSurvey)
+    doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
+    doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 0,
+      "Updating only S refilled the unchanged R table"
+    doAssert cell(db, "SELECT count(*) FROM preplot_source WHERE easting=2002588") == 6,
+      "Update did not write the changed source position"
+    discard st.shutdown()
 
   block updatedXWithCancelledO:
     let job = root / "JobUpdateX"
