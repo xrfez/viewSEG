@@ -36,6 +36,11 @@ type
     label*: string              ## Fallback label when the station lacks a written line or point.
     writtenCoordinates*: string ## Formatted X and Y when the file uses another representation.
 
+  FlaggedStationRange* = object
+    ## One survey file's flagged station rows in the Import survey report.
+    sourceFile*: string ## The survey file's name.
+    rows*: Slice[int]   ## Indices of the station lines, after the headings.
+
   CoordReport* = object
     ## The outcome of placing one file's points, summed over its calls.
     source*, target*: CrsLabel

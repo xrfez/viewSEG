@@ -441,17 +441,16 @@ type
 
   JoinReport* = object
     ## How the last join ended, for the dialog.
-    serial*: int        ## goes up with each join that ends
+    serial*: int                                    ## goes up with each join that ends
     session*: SessionId
-    name*: string       ## the file's name
+    name*: string                                   ## the file's name
     outcome*: JoinOutcome
-    words*: seq[string] ## what it did, or why not, in plain words
-    unmatched*: int     ## the traces it left unmatched
+    words*: seq[string]                             ## what it did, or why not, in plain words
+    unmatched*: int                                 ## the traces it left unmatched
     heldAtJoin*: int = -1
       ## the holds on the file (readers) its keys were changed with: always
       ## none; -1 when they were not changed
-    flaggedStationRanges*: seq[Slice[int]]
-      ## Station rows in `words`, one range per file, empty for a file without flags.
+    flaggedStationRanges*: seq[FlaggedStationRange] ## Station rows in `words` grouped by file.
 
   Asked = object
     ## What the Headers window's reader was asked for last.
@@ -8847,7 +8846,7 @@ proc finishImport(state: var AppState) =
   let plan = state.planO(j)
   if not (j.auto or j.carried): state.keepImport()
   var words = j.words
-  var flaggedStationRanges: seq[Slice[int]] = @[]
+  var flaggedStationRanges: seq[FlaggedStationRange] = @[]
   if j.outcome != joCancelled and j.outcome != joFailed and not j.auto:
     words.insert(state.onTheMap(j.files), 0)
   let i = state.findSession(j.session)
@@ -8897,7 +8896,8 @@ proc finishImport(state: var AppState) =
     for c in j.survey.coords.mitems:
       let first = words.len
       words.moveFlaggedStationWords(c.report)
-      flaggedStationRanges.add first + 2 ..< words.len # skip the file heading and column names
+      flaggedStationRanges.add FlaggedStationRange(sourceFile: c.name,
+        rows: first + 2 ..< words.len)
   elif j.outcome == joMapOnly:
     for f in j.files:
       let layer = state.survey.findFile(f.path)

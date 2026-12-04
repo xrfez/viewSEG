@@ -217,7 +217,8 @@ proc toolList*(): string =
         "with the model's time, the residual and the flags, and the stations, positions and " &
         "offsets with the header position's distance from the survey's; each with a " &
         "`summary`, and a sentence in place of rows when there are none to give. " &
-        "`flaggedStations` pages the station rows from the last Import survey report. All parts " &
+        "`flaggedStations` pages station rows with source file names from the last Import survey report. " &
+        "All parts " &
         "unless some are named; the tables give their rows only when named. `agent` is the " &
         "level this run is at (and the saved one when it differs), what each class of " &
          "command may do at it, and `asks` (each a write waiting for an answer: its id, kind, folder and words).",

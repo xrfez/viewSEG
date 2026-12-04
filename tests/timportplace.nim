@@ -42,6 +42,7 @@
 ## Without the part selection check, a request for survey also returned flaggedStations.
 ## With either bound of the per-file page range removed, the first page had the wrong
 ## size or next offset.
+## With rows returned as text alone, the pages lack the source file of each row.
 
 ## Seen to fail: when the placer used its own folder list, a counted datum grid
 ## still gave the 11 m operation during survey import.
@@ -336,7 +337,7 @@ proc main*() =
             let ballpark = i <= 13
             var point = initSpsPoint()
             (point.kind, point.line, point.point, point.index) =
-              (kind, 2050.0 + float(k), float(i), 1)
+              (kind, 2050.0, float(i), 1)
             point.easting = (if ballpark: 10.0 else: -96.0) + float(i) / 8.0
             point.northing = if ballpark: 50.0 else: 100.0 + float(i)
             survey.points.add point
@@ -432,15 +433,18 @@ proc main*() =
             let lines = summary.splitLines()
             let expected = tables[0] & tables[1]
             let short = lines[0 ..< lines.find(expected[0])].join("\n").replace(".00", ".0")
-            for line in ["2050.0", "2051.0"]:
-              for point in ["10.0", "23.0"]:
-                doAssert line & "/" & point & " and 3 more" in short,
-                  "Direct import summary missing numeric station " & line & "/" & point
+            for point in ["10.0", "23.0"]:
+              let station = "2050.0/" & point
+              doAssert short.count(station & " and 3 more") == 2,
+                "Direct import summaries missing numeric station " & station
             for table in tables:
               doAssert lines.count(table[0]) == 1, "Expected one " & table[0]
             doAssert lines[lines.find(expected[0]) .. ^1] == expected, summary
             st.apply Command(kind: ckAgentLevel, agentLevel: alLook)
-            let stationRows = tables[0][2 .. ^1] & tables[1][2 .. ^1]
+            var stationRows = newJArray()
+            for i, table in tables:
+              for words in table[2 .. ^1]:
+                stationRows.add %*{"sourceFile": paths[i].extractFilename, "words": words}
             let pageSize = 30
             let first = st.flaggedPage(rows = pageSize)
             let second = st.flaggedPage(offset = pageSize, rows = pageSize)
@@ -450,8 +454,8 @@ proc main*() =
             doAssert first["rows"].len == pageSize and first["next"] == %pageSize,
               "The first page has the wrong size or next offset"
             doAssert second["next"].kind == JNull
-            doAssert (first["rows"].elems & second["rows"].elems) == (%stationRows).elems,
-              "The pages differ from the Import survey station rows"
+            doAssert (first["rows"].elems & second["rows"].elems) == stationRows.elems,
+              "The pages differ from the Import survey station rows and their source files"
             let past = st.flaggedPage(offset = int.high, rows = pageSize)
             doAssert past["total"] == %stationRows.len and past["rows"] == newJArray(), $past
             let all = st.readState(newJObject())["flaggedStations"]

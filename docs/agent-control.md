@@ -372,8 +372,9 @@ report.
 {"name": "state", "arguments": {"parts": ["flaggedStations"], "offset": 0, "rows": 50}}
 ```
 
-Each `rows` entry is a line of text from the report, in its displayed order, with the line/point,
-outcome (`ballpark` or `failed`), and X and Y as read from the survey file. `total` counts
+Each entry in `rows` gives the survey file's name as `sourceFile` and the report's station line
+as `words`. Rows follow the report's displayed order. The text includes the line/point, outcome
+(`ballpark` or `failed`), and X and Y as read from the survey file. `total` counts
 stations across all files. `offset` is zero-based, `limit` is the requested page size, and
 `returned` counts the rows in the response. Use `next` as the next offset until it is `null`.
 Pages default to 200 rows and have a `hardCap` of 2000. With no import yet or no station rows in
