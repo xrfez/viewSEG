@@ -973,6 +973,21 @@ proc surveyKinds(file: JoinFile; path: string): set[SurveyContent] =
   let kind = sniff(path)
   contentsOf(if kind == fkUnknown: spsByName(path) else: kind, relationDomainOf(path))
 
+proc surveyCopyKinds(ctx: JobContext; file: JoinFile; path: string): set[SurveyContent] =
+  # A head can hide a kind that occurs later. Use the same records the store keeps.
+  if file.kind != jkSps: return {}
+  let domain = relationDomainOf(path)
+  var kinds: set[SurveyContent]
+  if fs.fileExists(path):
+    var done = 0'i64
+    eachSpsChunk(path, ctx, done, fs.getFileSize(path), proc (part: SpsFile) =
+      for point in part.points:
+        kinds.incl(if point.kind == pkReceiver: scReceivers else: scSources)
+      for relation in part.relations:
+        kinds.incl(if relation.recordType == 'O' or domain == rdReceiver:
+          scORecords else: scXRecords))
+  result = if kinds == {}: contentsOf(spsByName(path), domain) else: kinds
+
 proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy];
     to: Poster; resume: seq[ImportFile] = @[]; dataFolders: seq[string] = @[];
     relationsOnly = false; mergeKinds = false; pendingO: seq[string] = @[];
@@ -981,9 +996,10 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy
   ## `dir` (a file already a copy of it is kept as it is), writes
   ## `survey.bin` from the copies and posts both (`pnKept`); the copies come
   ## in place after `survey.bin` is written. Cancellation before publication
-  ## leaves the previous copies and store in place. With `mergeKinds`, a
-  ## partial SPS or CSV import keeps the other accepted kinds. Importing X also
-  ## replaces its O. Old copies are removed after the new ones are in place.
+  ## leaves the previous copies and store in place. With `mergeKinds`, an SPS
+  ## or CSV import keeps the omitted kinds, including when one file holds
+  ## several kinds. Importing X also replaces its O. Old copies are removed
+  ## after the new ones are in place.
   ## It first posts the identity of each original (`pnImporting`), which the
   ## project document keeps. With `resume` (one per file: an import that a
   ## previous run left incomplete, taken up again at the next open), each
@@ -1022,7 +1038,7 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy
             if jf.kind == jkCsv:
               csvRoles.incl jf.role
             else:
-              let kinds = jf.surveyKinds(paths[i])
+              let kinds = ctx.surveyCopyKinds(jf, paths[i])
               if kinds == {}:
                 partial = false
                 break
@@ -1031,7 +1047,7 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy
         if partial:
           for c in existing:
             let path = dir.partOf(c.copy)
-            let kinds = JoinFile(kind: c.kind).surveyKinds(path)
+            let kinds = ctx.surveyCopyKinds(JoinFile(kind: c.kind), path)
             let replacedO = scXRecords in supplied and (scORecords in kinds or c.generatedO)
             let replacedCsv = c.kind == jkCsv and c.role in csvRoles
             if kinds * supplied == {} and not replacedO and not replacedCsv:
