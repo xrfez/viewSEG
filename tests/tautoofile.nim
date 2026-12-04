@@ -358,11 +358,12 @@ proc main*() =
       st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(one.s, one.r, one.x),
         joinUnits: JoinUnits(survey: suMetres))
       doAssert st.settle(inStep("Writing").len == 1), "the job did not reach the write"
-      let serial = st.joinReport.serial
       st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(two.s, two.r, one.x),
         joinUnits: JoinUnits(survey: suMetres))
-      doAssert st.settle(st.joinReport.serial > serial and not st.importing)
       releaseStep("Writing")
+      doAssert st.said("Survey work is running: try again when it ends")
+      doAssert st.settle(st.kept(4) and st.jobs.active.len == 0)
+      st.importAll(sps(two.s, two.r, one.x))
       let want = @["one.ops", "one.x", "two.r", "two.s"]
       doAssert st.settle(st.kept(4) and not st.oFileRunning and copies(job) == want and
         st.layerWith(true)), "the second import is lost: " & $copies(job)
@@ -513,28 +514,29 @@ proc main*() =
       st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(one.s, one.r, one.x),
         joinUnits: JoinUnits(survey: suMetres))
       doAssert st.settle(inStep("Writing").len == 1), "the job did not reach the write"
-      let held = inStep("Writing")[0]
       st.apply Command(kind: ckCloseProject)
-      doAssert st.settle(not st.inProject)
+      discard st.drainInbox()
+      let waitedForO = st.inProject
       releaseStep("Writing")
-      doAssert st.settle(cameBack(held) and st.jobs.active.len == 0)
-      var left: seq[string] = @[]
-      for _, path in walkDir(job / "survey" / "made"): left.add path.extractFilename
-      doAssert left.len == 0, "written into the closed project: " & $left
-      # another project opened while the job runs: the same
-      holdStep("Writing")
-      st.apply Command(kind: ckOpenProject, projectPath: job)
-      doAssert st.settle(st.inProject and st.project.survey == srLoaded and
-        inStep("Writing").len == 1), "the job did not reach the write"
-      let again = inStep("Writing")[0]
+      doAssert waitedForO, "Close overtook the O writer"
+      doAssert st.settle(not st.inProject and st.jobs.active.len == 0)
+      doAssert "one.ops" in copies(job), "Close left without the generated O copy"
+      # A project switch also waits for O.
       let other = fx.dir / "Job 10"
       st.apply Command(kind: ckNewProject, projectPath: other, dataFolders: @[fx.dir / "field"])
       doAssert st.settle(st.inProject and st.project.dir == other)
+      holdStep("Writing")
+      st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(one.s, one.r, one.x),
+        joinUnits: JoinUnits(survey: suMetres))
+      doAssert st.settle(inStep("Writing").len == 1)
+      st.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert st.settle(st.jobs.list.anyIt(it.spec.title.startsWith("Open the project") and
+        it.state == jsDone))
+      let waitedAtSwitch = st.project.dir == other
       releaseStep("Writing")
-      doAssert st.settle(cameBack(again) and st.jobs.active.len == 0)
-      left.setLen 0
-      for _, path in walkDir(job / "survey" / "made"): left.add path.extractFilename
-      doAssert left.len == 0, "written into the project left: " & $left
+      doAssert waitedAtSwitch, "A project switch overtook the O writer"
+      doAssert st.settle(st.project.dir == job and st.jobs.active.len == 0)
+      doAssert "one.ops" in copies(other), "A project switch left without the generated O copy"
       # closed while the job waits for the survey's copy to be kept
       let third = fx.dir / "Job 11"
       st.apply Command(kind: ckNewProject, projectPath: third, dataFolders: @[fx.dir / "field"])
@@ -548,12 +550,12 @@ proc main*() =
         st.jobs.info(it).get.spec.title.startsWith("Make the O file"))[0]
       doAssert not st.jobs.reorder(making, 0), "the O job could move ahead of the copy"
       st.apply Command(kind: ckCloseProject)
-      doAssert st.settle(not st.inProject)
+      discard st.drainInbox()
+      let waitedForCopy = st.inProject
       releaseStep("copying one.x into the project")
-      doAssert st.settle(st.jobs.active.len == 0)
-      left.setLen 0
-      for _, path in walkDir(third / "survey" / "made"): left.add path.extractFilename
-      doAssert left.len == 0, "written into the closed project: " & $left
+      doAssert waitedForCopy, "Close overtook the survey copy"
+      doAssert st.settle(not st.inProject and st.jobs.active.len == 0)
+      doAssert "one.ops" in copies(third), "Close left without the generated O copy"
       st.shutdown()
 
   block new_project_from_the_survey_loaded:

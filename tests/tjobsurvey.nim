@@ -7,8 +7,7 @@
 ## `template_receivers` 96, one that is not gets 0, whether the log is stored
 ## before the survey or after it. Closing and opening the project does not
 ## double the rows. Clear survey deletes the receiver rows and sets the totals
-## NULL; the shot-log rows and their valid flags stay. A close while the fill
-## is still queued writes nothing.
+## NULL; the shot-log rows and their valid flags stay. Close waits for a queued fill.
 ##
 ## An import of `.s` and `.r` only (no X, no O) provides 96 receiver rows
 ## without reopening the project, and `template_receivers` stays NULL.
@@ -35,7 +34,6 @@
 ## Requiring an SPS R file for receiver results discarded the matched CSV receiver.
 ## Treating an empty receiver CSV as absent left the previous receiver results.
 ## Leaving the preplot deletes out of Clear survey left the seeded station rows behind.
-## Leaving the fill cancellation out of Clear survey kept a fill of both preplots queued.
 ## Without the fill after the retained copies were restored, the station import
 ## and the new project from the current map left receiver results empty.
 ## The generated O copy's restore supplies counts, including when seismic
@@ -43,7 +41,6 @@
 ## Replacing the accepted survey on an S-only copy lost 96 R rows on reopen.
 ## Starting the S copy before the pending R copy finished displaced the R copy.
 ## Keeping the generated O after replacing X blocked regeneration.
-## Running deferred Clear against the current reader lost the S import asked after it.
 ## Keeping omitted copies only for single-kind imports lost R on an S+X import.
 ## Taking stale restore messages after Clear put an R layer back on the map.
 ## Closing before applying the copy's result forgot an accepted R copy.
@@ -61,8 +58,11 @@
 ## Whole-survey replacement lost the accepted R copy and cancelled a queued R copy.
 ## Leaving before taking the copy's completed mail lost its accepted R file on reopen.
 ## Bypassing the Close wait on quit or switch left pending Clear jobs behind.
-## Moving a later copy before Clear deleted that copy. Forgetting the restore job
-## before its mail was drained let a cleared survey layer reappear.
+## Without survey admission checks, Import accepted an ordinary map reader's path
+## and a second request could run during publication or Clear. Without retaining
+## the busy state of an unprobed file open, its load was accepted after the probe.
+## Without ordered map readers, Jobs cancelled a step of a projectless import.
+## With a deadline, Quit left a held table clear pending.
 ## Keeping the old generated O across Update left its counts after regeneration stopped.
 
 import std/[json, options, os, sequtils, strutils, times]
@@ -80,6 +80,7 @@ const
   Obn = "samples/obn/obn"
   ObnSgd = "samples/obn/obn.sgd"
   ObnReceivers = 24
+  Busy = "Survey work is running: try again when it ends"
   Csv = "sequence,file number,source line,shot point,index,status,note\n" &
     "1,201,2001,101,1,1,in\n" &
     "2,202,9,9,1,0,out\n"
@@ -212,6 +213,50 @@ proc main*() =
   createDir(root)
   let csv = root / "two.csv"
   writeFile(csv, Csv)
+
+  block busyMapReader:
+    var st = start(root / "config-busy-reader")
+    st.openNew(root / "JobBusyReader")
+    installSteps()
+    let phase = "reading the survey file"
+    holdStep(phase)
+    try:
+      st.apply Command(kind: ckLoadSurvey, paths: @[Land & ".r"])
+      doAssert st.settle(inStep(phase).len == 1), "the map reader did not start"
+      st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(Land & ".r"))
+      doAssert st.said(Busy),
+        "Import accepted a file whose ordinary map read was still running"
+    finally:
+      releaseStep(phase)
+    doAssert st.settle(st.jobs.active.len == 0 and not st.importing)
+    doAssert not st.project.doc.hasSurvey
+    st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(Land & ".r"))
+    doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
+    doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_receiver") == 96
+    discard st.shutdown()
+
+  block busyBeforeOpenIdentifies:
+    var st = start(root / "config-busy-open")
+    st.openNew(root / "JobBusyOpen")
+    let pending = absolutePath(root / "unlisted.s")
+    writeFile(pending, readFile(Land & ".s"))
+    let reading = "reading the survey file"
+    installSteps()
+    holdStep(reading)
+    doAssert st.jobs.hold(pending)
+    try:
+      st.apply Command(kind: ckLoadSurvey, paths: @[Land & ".r"])
+      doAssert st.settle(inStep(reading).len == 1), "the map reader did not start"
+      st.apply Command(kind: ckOpen, paths: @[pending])
+      releaseStep(reading)
+      doAssert st.settle(not st.surveyLoading(absolutePath(Land & ".r")))
+    finally:
+      releaseStep(reading)
+      discard st.jobs.release(pending)
+    doAssert st.settle(st.jobs.active.len == 0)
+    doAssert st.said(Busy), "An open requested during survey work was accepted after its probe"
+    doAssert st.survey.findFile(pending) < 0
+    discard st.shutdown()
 
   block commandJoin:
     var st = start(root / "config-command")
@@ -358,14 +403,13 @@ proc main*() =
       again.apply Command(kind: ckOpenProject, projectPath: job)
       doAssert again.settle(inStep(phase).len == 1)
       again.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(Land & ".s"))
-      doAssert again.settle(again.joinReport.serial > 0 and not again.importing)
-      doAssert inStep(phase).len == 1, "S did not finish loading while R was held"
-      let source = again.survey.findFile(absolutePath(Land & ".s"))
-      doAssert source >= 0 and again.survey.layers[source].points[prSource].len == 6,
-        "the held R restore blocked the six S map positions"
+      doAssert again.said("Survey work is running: try again when it ends")
+      doAssert not again.importing
     finally:
       releaseStep(phase)
     doAssert again.settle(again.project.survey == srLoaded and again.jobs.active.len == 0)
+    again.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(Land & ".s"))
+    doAssert again.settle(again.joinReport.serial > 0 and again.jobs.active.len == 0)
     doAssert cell(db, "SELECT count(*) FROM preplot_receiver WHERE elevation=-5") == 96,
       "reopen or an S import overwrote the edited receiver rows"
     doAssert cell(db, "SELECT count(*) FROM preplot_source") == 6
@@ -524,10 +568,9 @@ proc main*() =
     doAssert cell(db, "SELECT count(*) FROM preplot_source") == 6
     discard again.shutdown()
 
-  block projectReaderControls:
-    let job = root / "JobReaderControls"
+  block importReaderControls:
     var st = start(root / "config-reader-controls")
-    st.openNew(job)
+    doAssert not st.inProject
     installSteps()
     let phase = "reading the survey file"
     holdStep(phase)
@@ -542,10 +585,12 @@ proc main*() =
       doAssert not st.jobs.reorder(waiting, 0), "Jobs moved one survey reader"
       doAssert not st.jobs.remove(waiting), "Jobs removed one survey reader"
       st.apply Command(kind: ckClearSurvey)
-      doAssert st.jobs.info(reader).get.cancelRequested, "Clear did not stop the survey reader"
+      doAssert st.said(Busy), "Clear was accepted during an import"
+      doAssert not st.jobs.info(reader).get.cancelRequested, "Clear stopped the survey reader"
     finally:
       releaseStep(phase)
-    doAssert st.settle(not st.surveyInEffect and st.jobs.active.len == 0)
+    doAssert st.settle(not st.importing and st.jobs.active.len == 0)
+    doAssert st.survey.layers.len == 2
     discard st.shutdown()
 
   block queuedImports:
@@ -565,9 +610,11 @@ proc main*() =
         revision.add(line.replace("2002585.0", "2002588.0") & "\n")
         if line.startsWith("S"): break
     writeFile(revised, revision)
-    st.joinAt(Shots, sps(revised))
-    doAssert st.settle(st.project.survey == srLoaded and st.queuedFills(db).len == 2)
-    let newer = st.queuedFills(db)[1]
+    st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id, joinFiles: sps(revised))
+    if not st.said(Busy):
+      discard st.jobs.release(db)
+      doAssert false, "Import overtook a held fill"
+    let newer = st.queuedFills(db)[0]
     doAssert not st.jobs.reorder(newer, 0), "the survey fill could be moved"
     st.apply Command(kind: ckCancelJob, job: newer)
     doAssert st.jobs.info(newer).get.state == jsQueued, "the survey fill could be cancelled"
@@ -576,7 +623,10 @@ proc main*() =
     discard st.jobs.release(db)
     doAssert st.settle(st.jobs.active.len == 0)
     doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 96
-    doAssert cell(db, "SELECT count(*) FROM preplot_source") == 1, "the older fill ran last"
+    doAssert cell(db, "SELECT count(*) FROM preplot_source") == 6
+    st.joinAt(Shots, sps(revised))
+    doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
+    doAssert cell(db, "SELECT count(*) FROM preplot_source") == 1, "the new import did not write"
     doAssert cell(db, "SELECT count(*) FROM preplot_source WHERE easting=2002588") == 1
     let empty = root / "empty.s"
     var headers = ""
@@ -604,31 +654,6 @@ proc main*() =
     doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 96
     discard again.shutdown()
 
-  block consecutiveKindsSurviveClose:
-    let config = root / "config-close-kinds"
-    let job = root / "JobCloseKinds"
-    var st = start(config)
-    st.openNew(job)
-    let db = st.recordsFile
-    doAssert st.jobs.hold(db)
-    st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(Land & ".r"))
-    doAssert st.settle(st.project.survey == srLoaded and st.storeQueued(db))
-    st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(Land & ".s"))
-    doAssert st.settle(st.project.survey == srLoaded and st.queuedFills(db).len == 2)
-    st.apply Command(kind: ckCloseProject)
-    doAssert st.settle(not st.inProject)
-    discard st.jobs.release(db)
-    st.flushFiles()
-    discard st.shutdown()
-    var again = start(config)
-    again.apply Command(kind: ckOpenProject, projectPath: job)
-    doAssert again.settle(again.project.survey == srLoaded and again.jobs.active.len == 0)
-    doAssert again.survey.layers.anyIt(it.points[prReceiver].len == 96),
-      "Close and reopen lost the accepted R copy"
-    doAssert again.survey.layers.anyIt(it.points[prSource].len == 6)
-    doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 0
-    doAssert cell(db, "SELECT count(*) FROM preplot_source") == 0
-    discard again.shutdown()
 
   for quitting in [false, true]:
     let config = root / ("config-copy-mail-" & $quitting)
@@ -695,8 +720,13 @@ proc main*() =
     doAssert st.storeQueued(db)
     if quitting:
       let jobs = addr st.jobs
-      discard st.shutdown(wait = initDuration(seconds = 3), tick = proc () {.raises: [].} =
-        discard jobs[].release(db))
+      var ticks = 0
+      discard st.shutdown(wait = initDuration(milliseconds = 1), tick = proc () {.raises: [].} =
+        inc ticks
+        if ticks == 1: sleep 10
+        elif ticks == 2: discard jobs[].release(db))
+      doAssert ticks >= 2, "Quit stopped waiting for the queued table clear"
+      discard jobs[].release(db)
     else:
       let next = root / "JobSwitchClearNext"
       try:
@@ -718,51 +748,23 @@ proc main*() =
     st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(Land & ".r"))
     doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
     let db = st.recordsFile
-    let folder = job / "survey"
     doAssert st.jobs.hold(db)
-    doAssert st.jobs.hold(folder)
-    st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(Land & ".s"))
-    doAssert st.settle(st.project.survey == srKeeping and not st.importing)
-    let copyJob = st.jobs.queued(jlBackground).filterIt(
-      st.jobs.info(it).get.spec.title == "Keep the survey in the project")[0]
-    discard st.jobs.release(folder)
-    doAssert waitUntil(st.jobs.info(copyJob).get.state == jsDone), "the S copy did not commit"
     st.apply Command(kind: ckClearSurvey)
     st.apply Command(kind: ckCloseProject)
-    doAssert st.settle(not st.surveyInEffect), "Close displaced the earlier Clear"
-    doAssert st.inProject, "Close overtook the queued table clear"
+    discard st.drainInbox()
+    let waited = st.inProject and st.storeQueued(db)
     discard st.jobs.release(db)
-    doAssert st.settle(not st.inProject), "Close did not run after Clear"
-    doAssert not dirExists(folder), "Close left the survey folder"
+    doAssert waited, "Close overtook the queued table clear"
+    doAssert st.settle(not st.inProject), "Close did not finish after Clear"
+    doAssert not dirExists(job / "survey"), "Close left the survey folder"
     doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 0, "Close left receiver rows"
-    doAssert cell(db, "SELECT count(*) FROM preplot_source") == 0, "Close left source rows"
     st.flushFiles()
     discard st.shutdown()
 
-  block pendingReceiverCopy:
-    var st = start(root / "config-copy-order")
-    let job = root / "JobCopyOrder"
-    st.openNew(job)
-    let folder = job / "survey"
-    doAssert st.jobs.hold(folder)
-    st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(Land & ".r"))
-    doAssert st.settle(st.project.survey == srKeeping and not st.importing)
-    let receiverJob = st.jobs.queued(jlBackground).filterIt(
-      st.jobs.info(it).get.spec.title == "Keep the survey in the project")[0]
-    let serial = st.joinReport.serial
-    st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(Land & ".s"))
-    doAssert st.settle(st.joinReport.serial > serial)
-    doAssert st.jobs.info(receiverJob).get.state == jsQueued, "S cancelled the queued R copy"
-    discard st.jobs.release(folder)
-    doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
-    doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_receiver") == 96,
-      "S displaced the pending R copy"
-    doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_source") == 6
-    discard st.shutdown()
 
-  block clearBeforeLaterCopy:
-    var st = start(root / "config-clear-order")
-    let job = root / "JobClearOrder"
+  block importDuringClear:
+    var st = start(root / "config-clear-busy")
+    let job = root / "JobClearBusy"
     st.openNew(job)
     st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(Land & ".r"))
     doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
@@ -770,50 +772,55 @@ proc main*() =
     doAssert st.jobs.hold(folder)
     st.apply Command(kind: ckClearSurvey)
     st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(Land & ".s"))
-    doAssert st.settle(not st.importing)
-    for id in st.jobs.queued(jlBackground):
-      if st.jobs.info(id).get.spec.title == "Keep the survey in the project":
-        st.apply Command(kind: ckReorderJob, reordered: id, position: 0)
+    let refused = st.said(Busy)
     discard st.jobs.release(folder)
-    doAssert st.settle(st.jobs.active.len == 0)
+    doAssert refused, "Import was accepted during Clear"
+    doAssert st.settle(st.jobs.active.len == 0 and not st.importing)
     doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_receiver") == 0
-    doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_source") == 6,
-      "Clear removed the S copy requested after it"
+    doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_source") == 0
     discard st.shutdown()
 
-  block clearBeforeLaterReader:
-    let job = root / "JobClearLaterReader"
-    var st = start(root / "config-clear-later-reader")
+  block requestsDuringPublication:
+    let job = root / "JobBusyPublication"
+    var st = start(root / "config-busy-publication")
     st.openNew(job)
     faultyfs.install()
-    installSteps()
     let store = job / "survey" / "survey.bin"
-    let reading = "reading the survey file"
     faultyfs.fault(store, fkHang, {foWrite})
     faultyfs.fault(store & ".", fkNone, {foWrite})
     try:
       st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(Land & ".r"))
       doAssert st.settle(faultyfs.hung() == 1), "R did not reach publication"
-      st.apply Command(kind: ckClearSurvey)
-      holdStep(reading)
-      st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(Land & ".s"))
-      let later = st.jobs.list.filterIt(it.spec.title == "Load land.s")
-      if later.len > 0:
-        doAssert st.settle(inStep(reading).len == 1), "S did not reach its reader"
-      faultyfs.release(store)
-      doAssert st.settle(st.said("The survey was removed")), "Clear did not run"
-      doAssert st.settle(inStep(reading).len == 1), "the later S reader never started"
-      doAssert not st.jobs.info(inStep(reading)[0]).get.cancelRequested,
-        "deferred Clear cancelled the later S reader"
+      for cmd in [Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(Land & ".s")),
+          Command(kind: ckClearSurvey), Command(kind: ckUpdateSurvey),
+          Command(kind: ckLoadSurvey, paths: @[Land & ".s"])]:
+        let before = st.log.nextSerial
+        st.apply cmd
+        var refused = false
+        for e in st.log.since(before): refused = refused or e.text == Busy
+        doAssert refused, $cmd.kind & " was accepted during R publication"
+      for cmd in [Command(kind: ckOpen, paths: @[Land & ".s"]),
+          Command(kind: ckBrowse, paths: @[Land & ".s"]),
+          Command(kind: ckShowFile, panel: MainPanel, path: Land & ".s")]:
+        let before = st.log.nextSerial
+        st.apply cmd
+        proc refused(state: AppState): bool =
+          for entry in state.log.since(before):
+            if entry.text == Busy: return true
+        doAssert st.settle(st.refused), $cmd.kind & " opened a survey during R publication"
+      st.useLiveAgentLevel(alChange)
+      var applied = false
+      let reply = st.runCommand(Frontend(), $(%*{"kind": "join geometry", "joinFiles": [
+        {"path": absolutePath(Land & ".s"), "kind": "SPS"}]}), applied)
+      doAssert applied and parseJson(reply)["isError"].getBool and Busy in reply, reply
     finally:
-      releaseStep(reading)
       faultyfs.release(store)
       setFsHook(nil)
       setIoHook(nil)
     doAssert st.settle(st.project.survey == srLoaded and not st.importing and st.jobs.active.len == 0)
-    doAssert st.survey.layers.anyIt(it.points[prSource].len == 6)
-    doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_receiver") == 0
-    doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_source") == 6
+    doAssert not st.survey.layers.anyIt(it.points[prSource].len == 6)
+    doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_receiver") == 96
+    doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_source") == 0
     discard st.shutdown()
 
   block multiKindKeepsReceiver:
@@ -864,16 +871,24 @@ proc main*() =
     doAssert restored
     doAssert waitUntil(again.jobs.info(restoreJob).get.state == jsDone),
       "restore did not post its layers"
+    again.apply Command(kind: ckClearSurvey)
+    doAssert again.said(Busy), "Clear was accepted before the restore mail was handled"
+    doAssert waitUntil((
+      discard again.drainInbox()
+      again.project.survey == srLoaded and not again.surveyBusy)),
+      "the restore mail did not finish the survey operation"
     let db = again.recordsFile
     doAssert again.jobs.hold(db)
-    again.apply Command(kind: ckClearSurvey)
-    discard again.drainInbox()
-    doAssert not again.surveyInEffect, "Clear accepted a layer from the superseded restore"
-    let clears = again.jobs.queued(jlBackground).filterIt(
-      again.jobs.info(it).get.spec.title == "Clear survey tables")
-    doAssert clears.len == 1, "Clear did not queue a table removal"
-    doAssert not again.jobs.cancel(clears[0]), "the table removal could be cancelled"
-    discard again.jobs.release(db)
+    var clears: seq[JobId] = @[]
+    try:
+      again.apply Command(kind: ckClearSurvey)
+      doAssert not again.surveyInEffect, "Clear left the restored layer"
+      clears = again.jobs.queued(jlBackground).filterIt(
+        again.jobs.info(it).get.spec.title == "Clear survey tables")
+      doAssert clears.len == 1, "Clear did not queue a table removal"
+      doAssert not again.jobs.cancel(clears[0]), "the table removal could be cancelled"
+    finally:
+      discard again.jobs.release(db)
     doAssert waitUntil(again.jobs.info(clears[0]).get.state == jsDone),
       "the table removal did not finish"
     doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 0,
@@ -1037,8 +1052,11 @@ proc main*() =
     doAssert again.storeQueued(db), "the survey fill was not queued before Clear survey"
     let pendingFill = again.queuedFills(db)[0]
     again.apply Command(kind: ckClearSurvey)
-    doAssert again.jobs.info(pendingFill).get.state == jsCancelled
+    let refused = again.said(Busy) and again.jobs.info(pendingFill).get.state == jsQueued
     discard again.jobs.release(db)
+    doAssert refused, "Clear stopped a held survey fill"
+    doAssert again.settle(again.jobs.active.len == 0)
+    again.apply Command(kind: ckClearSurvey)
     doAssert again.settle(not again.surveyInEffect and again.jobs.active.len == 0),
       "Clear survey did not finish"
     doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 0
@@ -1148,12 +1166,13 @@ proc main*() =
     st.joinLand()
     doAssert st.settle(st.storeQueued(db)), "the fill was not held queued"
     st.apply Command(kind: ckCloseProject)
-    doAssert st.settle(not st.inProject), "the project did not close"
+    let waited = st.inProject
     discard st.jobs.release(db)
+    doAssert waited, "Close left before the queued fill could run"
     doAssert st.settle(not st.inProject and st.recordsReady and st.jobs.active.len == 0),
-      "a job was still running after the close"
-    doAssert cell(db, "SELECT count(*) FROM job_receiver") == 0,
-      "a queued fill wrote the project database"
+      "the project did not close after the fill"
+    doAssert cell(db, "SELECT count(*) FROM job_receiver") == 96,
+      "Close stopped the queued fill"
     doAssert cell(recordsFileIn(config), "SELECT count(*) FROM job_receiver") == 0,
       "a queued fill wrote the user database"
     discard st.shutdown()

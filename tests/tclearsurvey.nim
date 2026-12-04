@@ -11,17 +11,16 @@
 ##   opened again (the file opened there has its own keys); an agent's clear
 ##   of what the project keeps applies;
 ## - while an import reads its files, and while its step changes the keys: the
-##   import is cancelled, nothing of it is applied afterwards (no join, no
-##   layer, the keys the file's own).
+##   Clear is refused. Retrying after the import restores the file's own keys.
 ##
 ## Seen to fail: with the clearing of the keys left out (`dropKeys`), "the
-## keys are the survey's still"; with `cleared` not checked when the join's job
-## ends, "the survey was applied after Clear" (a join recorded after the
-## clear); with the project's document left as it was, "the project keeps
+## keys are the survey's still"; without the busy check, Clear stopped an
+## import while its reader or matcher was running; with the project's document
+## left as it was, "the project keeps
 ## the survey"; with the copies' removal left out, "the copies are still in
 ## the project".
 
-import std/[os, sequtils, strutils]
+import std/[os, strutils]
 import parseSEG
 import viewSEG/core/[filesystem, state]
 import utils/[fixtures, steps, waiting]
@@ -52,6 +51,10 @@ proc cleared(st: var AppState; path: string): bool =
   st.settle(not st.surveyInEffect and st.joins.len == 0 and st.sessions.len == 1 and
     st.sessions[0].path == path and st.panel(MainPanel).laidOut and
     st.survey.findTraces(st.sessions[0].id) >= 0 and st.jobs.active.len == 0)
+
+proc refused(st: AppState): bool =
+  for entry in st.log:
+    if entry.text == "Survey work is running: try again when it ends": return true
 
 proc main*() =
 
@@ -117,7 +120,8 @@ proc main*() =
         st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
         doAssert st.settle(st.inProject and st.projectOpening.len == 0)
         st.join(sps(survey.s, survey.r, survey.x))
-        doAssert st.settle(st.project.survey == srLoaded and st.project.doc.hasStore),
+        doAssert st.settle(st.project.survey == srLoaded and st.project.doc.hasStore and
+          st.jobs.active.len == 0),
           "the survey was not kept"
         doAssert fileExists(job / "survey" / "survey.bin")
         # an agent's clear of what the project keeps is a keep, and applies
@@ -155,11 +159,11 @@ proc main*() =
       st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id, joinFiles: sps(big))
       doAssert st.importing and st.surveyInEffect
       st.apply Command(kind: ckClearSurvey)
-      doAssert st.settle(not st.importing), "the import did not end"
-      doAssert st.joinReport.outcome != joJoined, "the survey was applied after Clear"
-      doAssert st.settle(not st.surveyLoading(big))
-      doAssert st.joins.len == 0 and st.surveyFiles == 0 and not st.surveyInEffect,
-        "the survey was applied after Clear"
+      doAssert st.refused
+      doAssert st.settle(not st.importing and st.jobs.active.len == 0), "the import did not end"
+      doAssert st.surveyFiles == 1
+      st.apply Command(kind: ckClearSurvey)
+      doAssert st.cleared(path)
       doAssert st.keys(1).rcvX == own.rcvX
 
   block whileMatching:
@@ -176,10 +180,12 @@ proc main*() =
       doAssert st.settle(inStep("matching").len == 1), "the join's step runs"
       st.apply Command(kind: ckClearSurvey)
       releaseStep("matching")
-      doAssert st.settle(not st.importing), "the import did not end"
+      doAssert st.refused
+      doAssert st.settle(not st.importing and st.jobs.active.len == 0), "the import did not end"
+      doAssert st.joinReport.outcome == joJoined, "Clear stopped the match"
+      st.apply Command(kind: ckClearSurvey)
       doAssert st.cleared(path), "not cleared: " & $st.joins.len & " " & $st.surveyFiles
       doAssert st.keys(1).rcvX == own.rcvX, "the keys are the survey's still"
-      doAssert st.joinReport.outcome == joCancelled, "the survey was applied after Clear"
 
   echo "tclearsurvey: done"
 

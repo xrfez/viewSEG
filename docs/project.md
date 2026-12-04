@@ -96,8 +96,11 @@ Opening a project restores its survey for the map and leaves its database rows a
 A new or missing database starts with empty tables. Import the files again to fill them.
 Each supplied R or S file replaces its preplot independently. An empty station file clears
 its table and an omitted kind keeps its positions. SEG P1 leaves both preplots in place.
-Survey copies, restores and fills run in request order. Use Clear survey or Close project
-to stop survey work. An SPS import keeps the accepted copies of kinds it omits. Closing a project keeps every accepted copy for reopen.
+An SPS import keeps the accepted copies of kinds it omits. Import survey, Update survey,
+Clear survey and opening a survey file on the map share one active operation. A second
+request is refused with “Survey work is running: try again when it ends”. Close project,
+quitting and switching projects wait for the running operation to finish, including its
+copies and database writes.
 If a station repeats, the project keeps its first position and reports the original
 station row numbers of conflicting positions. CSV receiver stations supply receiver
 results. A receiver CSV containing only its header clears the receiver results.
@@ -428,8 +431,8 @@ cut-short `survey.bin` in place.
 **While the survey is being copied in.** The import's files (their originals), options
 and units are written to `project.nif` at once, as `(importing ...)`, and Messages says
 the survey is being copied into the project. Close project, quitting and switching
-projects wait for a copy that has begun publishing and for both parts of a pending Clear
-survey. An earlier copy stops at leave, and the next open takes it up again for the map.
+projects wait for the copy to finish. The next open can take up an interrupted copy for
+the map.
 The entry records each original's
 size, modified time and first-and-last-64-KiB hash when the copy begins; the resume takes
 only a file of that identity at the recorded path (never one found beside the project or by
@@ -535,9 +538,9 @@ survey is ready is matched once it is.
 **Clear survey** (Project > Clear survey, the Import survey window, this window's Survey part) removes the
 project's survey: its document entries, and on a background job its `survey/` folder (the
 copies and `survey.bin`). The originals the copies were made from are never touched. A
-project open read-only that keeps a survey is not cleared. Clear cancels copies still
-waiting to be accepted and removes the accepted survey before any later import can be kept.
-Closing the project after Clear lets the folder removal and the table clear finish first.
+project open read-only that keeps a survey is not cleared. Clear is available once the
+current survey operation finishes. Closing the project after Clear waits for both the
+folder removal and the table clear.
 
 **Many files, one survey.** A project's data folders are its seismic data. The step after
 v1: a background scan of their headers (no samples) keeps each file's sources and

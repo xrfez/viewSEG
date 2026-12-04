@@ -19,7 +19,8 @@
 
 import std/[os, sequtils, strutils, algorithm]
 import parseSEG
-import viewSEG/core/[jobs, join, project, projectnif, state, surveystore]
+import viewSEG/core/[jobs, join, project, projectnif, surveystore]
+import viewSEG/core/state {.all.}
 import utils/[fixtures, waiting]
 
 template settle(st: var AppState; cond: untyped): bool =
@@ -255,7 +256,8 @@ proc main*() =
         for q in paths: files.add JoinFile(path: q, kind: jkSps)
         st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id, joinFiles: files)
         doAssert st.settle(st.joinReport.serial > before and not st.importing)
-        doAssert st.settle(st.project.survey == srLoaded and st.project.doc.hasStore)
+        doAssert st.settle(st.project.survey == srLoaded and st.project.doc.hasStore and
+          not st.surveyBusy)
       importFiles([survey.s, survey.r, survey.x])
       let xCount = st.project.doc.store.relations
       let copies = st.project.doc.survey.filterIt(it.original == placeOf(st.project.dir, survey.x))

@@ -142,7 +142,7 @@ import app/browsedrop
 import app/comparestate
 import app/defaultproject
 import app/crsstate
-import app/[surveycount, surveyqueue]
+import app/[surveycount, surveywork]
 import app/relaunch
 
 export agentlevels, analysis, compare, edits, filelist, filememory, firstbreaks, identity, inbox,
@@ -218,12 +218,13 @@ type
     ## An open or close job the state waits for.
     job: JobId = NoJob
     path: string
-    session: Session  ## a closing file's session, kept until its close job ends
-    panel: PanelId    ## an open: the panel it is shown in (`ckShowFile`); NoPanel: the main one
-    gather: int       ## an open: the gather shown first (a file opened again: the one it showed)
-    unwanted: bool    ## an open no longer wanted (another file was chosen): dropped when it comes
-    follow: bool      ## an open "Follow the latest" made: shown only when the file is whole
-    quiet: bool       ## a close of a file the plot stepped away from: not logged
+    session: Session       ## a closing file's session, kept until its close job ends
+    panel: PanelId         ## an open: the panel it is shown in (`ckShowFile`); NoPanel: the main one
+    gather: int            ## an open: the gather shown first (a file opened again: the one it showed)
+    unwanted: bool         ## an open no longer wanted (another file was chosen): dropped when it comes
+    surveyBusyAtOpen: bool ## a survey identified by this open must respect busy at submission
+    follow: bool           ## an open "Follow the latest" made: shown only when the file is whole
+    quiet: bool            ## a close of a file the plot stepped away from: not logged
     by: CommandOrigin
       ## an open: who asked for it (the user's goes to the recent files kept)
     reopened: bool
@@ -349,9 +350,8 @@ type
       ## a file opened again: the match is said to start then, and kept or
       ## dropped only once it ends
     by: CommandOrigin ## who asked for the import (the user's is kept in the project)
-    cleared: bool
-      ## Clear survey came while it ran: it is cancelled, and whatever its job
-      ## still does is undone (its end never records a join)
+                        ## Clear survey came while it ran: it is cancelled, and whatever its job
+                        ## still does is undone (its end never records a join)
 
   AutoOPlan = object
     ## The O file to make from an import's X records (or a project's), and where.
@@ -922,7 +922,7 @@ type
       ## until it ends
     qcHeld: seq[tuple[job: JobId; relations: ref SurveyGeometry]]
       ## the relation records each filters' job reads in place, kept until it ends
-    loadNamed: seq[string]
+    loadNamed: tuple[paths: seq[string]; surveyBusy: bool; chosen: string]
       ## the files the listing was asked for: loaded when it finds them survey files
     saidPositions: HashSet[string]
       ## files whose positions' problems were said; folders said to hold no coordinates
@@ -1032,7 +1032,7 @@ type
       ## stores and drops of a shot log's job rows still listed (`submitShotStore`,
       ## `submitShotStoreDelete`); cancelled in `leaveProject` before the project
       ## is forgotten
-    surveyQueue: SurveyQueue
+    surveyLeave: SurveyLeave
     surveyDbJobs: seq[JobId]
       ## Accepted survey reads and database writes still listed. Clear survey and
       ## leaving the project cancel them before forgetting the survey.
@@ -2340,27 +2340,26 @@ var releaseAsks*: proc (book: int) {.nimcall, raises: [].} = nil
 
 proc drainInbox*(state: var AppState): bool
 
-proc cancelSurveyDb(state: var AppState) =
-  for id in state.surveyDbJobs: discard state.jobs.cancel(id)
+func importing*(state: AppState): bool {.inline.}
 
-proc waitForSurveyCommit(state: var AppState): bool =
-  ## An accepted or committing copy must hand its result to the project before it changes.
-  let p = state.project
-  p.survey == srKeeping and p.surveyJob != NoJob and not state.jobs.cancel(p.surveyJob)
+const SurveyBusyWords = "Survey work is running: try again when it ends"
 
-proc surveyCanLeave(state: var AppState): bool =
-  not (state.surveyQueue.hasRemovals or state.waitForSurveyCommit())
+func surveyBusy(state: AppState): bool =
+  state.importing or state.loading.anyIt(it.session == NoSession) or
+    state.project.surveyJob != NoJob or
+    state.surveyDbJobs.len > 0 or state.autoJob != NoJob or state.autoAwaits.len > 0
 
-proc stopProjectSurvey(state: var AppState) =
-  state.surveyQueue.closeSurvey()
-  state.cancelSurveyDb()
+proc refuseSurveyWork(state: var AppState; busyAtOpen = false): bool =
+  result = busyAtOpen or state.surveyBusy
+  if result: state.log.add(sevWarning, "commands", SurveyBusyWords)
 
 proc shutdown*(state: var AppState; wait = QuitWait; diskLimit = DiskQuitLimit;
     tick: proc () {.closure, raises: [].} = nil): bool {.discardable.} =
   ## Settles the survey work Close must finish, stops the readers, watch and jobs,
   ## and gives pending settings, layout, documents and the log to the disk thread.
-  ## Returns whether all ended. Each wait is bounded: `wait` for workers and each
-  ## write, `diskLimit` for all writes, and `CloseWait` for the file closer.
+  ## Returns whether all ended. Survey work runs to completion. For other workers
+  ## and each write the limit is `wait`, for all writes `diskLimit`, and for the file
+  ## closer `CloseWait`.
   ## Stragglers keep what they can read. Unwritten saves are logged and sent
   ## to stderr. `tick` draws while waiting. Destroying the state does this too.
   assertUiThread()
@@ -2368,15 +2367,10 @@ proc shutdown*(state: var AppState; wait = QuitWait; diskLimit = DiskQuitLimit;
     releaseAsks(state.askBook)
     state.askBook = 0
   state.project.job = NoJob
-  state.surveyQueue.releaseOpen()
-  state.surveyQueue.discardCopies()
-  let leavingBy = getMonoTime() + wait
-  while not state.surveyCanLeave() or state.surveyQueue.hasBoundaries:
-    if getMonoTime() >= leavingBy: break
+  state.surveyLeave.cancelLeave()
+  while state.surveyBusy:
     if not state.drainInbox(): sleep 1
     if tick != nil: tick()
-  let surveyEnded = state.surveyCanLeave() and not state.surveyQueue.hasBoundaries
-  state.stopProjectSurvey()
   state.dropHeld(follow = false)
   state.analysisReader.askStop()
   state.spectrumReader.askStop()
@@ -2401,7 +2395,7 @@ proc shutdown*(state: var AppState; wait = QuitWait; diskLimit = DiskQuitLimit;
   state.writeLog()
   state.disk.askStop()
   let deadline = getMonoTime() + wait
-  result = surveyEnded
+  result = true
   for r in state.readers:
     if not r.stop(deadline): result = false
   if not state.inspector.stop(deadline): result = false
@@ -7722,6 +7716,10 @@ proc loadSurvey(state: var AppState; path: string; quiet = false;
     inc state.loadSerial
     state.loading.add Loading(job: job, path: path, order: state.loadSerial)
 
+func listedSurvey(state: AppState; path: string): bool =
+  let entry = state.files.find(path)
+  entry >= 0 and state.files.entries[entry].kind.isSurvey
+
 proc loaded(state: var AppState; job: JobId; layer: SurveyLayerId)
 
 func orphanText(name: string; held, orphans: set[SurveyContent]; how: string): string =
@@ -7792,12 +7790,6 @@ proc takeSurvey(state: var AppState; layer: sink SurveyLayer; job: JobId) =
     if dropped >= 0: # a cancelled import's: the map stays as it was
       state.droppedLoads.delete(dropped)
       return
-    for i, p in state.opening:
-      if p.job == job: # an open that found a survey file: no file to show
-        let panel = p.panel
-        state.opening.delete(i)
-        if panel in [NoPanel, MainPanel]: state.chooseShown()
-        break
     let failed = state.files.failed.find(path)
     if failed >= 0:
       state.files.failed.delete(failed)
@@ -8214,11 +8206,10 @@ proc openHeld(state: var AppState; path: string) =
       return
   let job = state.jobs.submit(JobSpec(title: "Open " & path.extractFilename,
     lane: jlInteractive, reads: @[path]), openFileWork(path, state.inbox.poster,
-    indexCacheFile(state.indexCache, path), lines = state.settings.join,
-    choice = state.openChoiceOf(path), pair = state.pairArgOf(path),
-    place = state.crs.placeOf(path, state.mapCrs)))
+    indexCacheFile(state.indexCache, path), choice = state.openChoiceOf(path),
+    pair = state.pairArgOf(path)))
   state.opening.add Pending(job: job, path: path, panel: NoPanel, hold: true,
-    by: state.openedBy.getOrDefault(path))
+    by: state.openedBy.getOrDefault(path), surveyBusyAtOpen: state.surveyBusy)
 
 proc stopCorrelate(state: var AppState) =
   ## Turns correlation off: the raw record is shown and the derived view is closed.
@@ -8667,7 +8658,7 @@ proc startJoin(state: var AppState; i: int; cmd: Command; carried = false) =
         inc state.loadSerial
         orders.add (f.path, state.loadSerial)
       else:
-        state.loadSurvey(f.path, quiet = true, lines = cmd.joinOptions, ordered = state.inProject)
+        state.loadSurvey(f.path, quiet = true, lines = cmd.joinOptions, ordered = true)
         if state.loading.len > 0 and state.loading[^1].path == f.path:
           loads.add state.loading[^1].job
     elif SharedRelations and f.kind == jkSps and l >= 0 and not cmd.joinOptions.multiComponent:
@@ -8702,7 +8693,7 @@ proc startJoin(state: var AppState; i: int; cmd: Command; carried = false) =
         return
     let s = state.sessions[i]
     let job = state.jobs.submit(JobSpec(title: "Import the survey for " & s.name,
-      lane: jlInteractive, reads: reads, ordered: state.inProject and not carried),
+      lane: jlInteractive, reads: reads, ordered: not carried),
       joinReadWork(s.filePtr, s.id, files, cmd.joinOptions, state.inbox.poster, layers, reuse,
         places, reportFlags = not carried))
     state.joining = Joining(job: job, step: jpReading, session: s.id, path: s.path,
@@ -9014,7 +9005,7 @@ proc takeJoinPlan(state: var AppState; m: sink Msg) =
   ## trace's keys, the readers of the file let go of it and the join's second
   ## job (`joinApplyWork`, the file to itself) does it; else it ends here.
   template j: untyped = state.joining
-  if m.job != j.job or j.step != jpReading or j.cleared: return # (a join no longer wanted)
+  if m.job != j.job or j.step != jpReading: return # (a join no longer wanted)
   let i = state.findSession(m.planSession)
   if i < 0: return # closed meanwhile: the job's end says so
   if not m.geometry.isNil: j.geometry = move m.geometry # (a project's match keeps its own)
@@ -9731,7 +9722,7 @@ proc submitSurveyFill(state: var AppState; geo: ref SurveyGeometry;
 proc submitSurveyClear(state: var AppState) =
   ## One background clear of the survey's job rows. Nothing is submitted when the
   ## project database is not the one open, or when the project is not a writable
-  ## one with an id. A fill still listed is cancelled first, so it cannot refill.
+  ## one with an id.
   if not state.inProject or state.readOnlyProject: return
   if not isProjectId(state.project.doc.id): return
   let wanted = recordsWanted(state)
@@ -9740,11 +9731,9 @@ proc submitSurveyClear(state: var AppState) =
   if state.recordsPath != wanted: return
   let access = state.recordsAccess
   if access.isNone or access.store != state.recordsStore: return
-  state.cancelSurveyDb()
   let id = state.jobs.submit(surveyClearSpec(state.recordsPath),
     surveyClearWork(access, state.inbox.poster))
   state.surveyDbJobs.add id
-  state.surveyQueue.removing(id)
 
 proc tookShotSave(state: var AppState; w: ShotLogWork) =
   let i = state.findShot(w.id)
@@ -9950,12 +9939,8 @@ proc leaveProject(state: var AppState; restoreUser: bool; switchRecords = true) 
   template p: untyped = state.project
   if p.dir.len == 0: return
   state.cancelShotStores()
-  state.stopProjectSurvey()
   state.saveProject()
   if state.layoutSaved != state.layoutRev: state.saveArrangement()
-  if p.surveyJob != NoJob and p.survey == srKeeping and p.doc.hasImport:
-    state.log.add(sevWarning, "project", "The survey was still being copied into the project " &
-      p.doc.name & ": the copy stops here, and is taken up when the project is next opened.")
   state.crs.voidCrsAsks()
   state.clearSession()
   state.forgetFileMemory()
@@ -10086,7 +10071,7 @@ proc dropMadeLayers(state: var AppState)
 proc startSurveyCopy(state: var AppState; request: SurveyKeep) =
   template p: untyped = state.project
   var files = request.files
-  var pendingO = state.surveyQueue.pendingO()
+  var pendingO: seq[string] = @[]
   if state.autoPlan.staging.len > 0: pendingO.add state.autoPlan.staging
   if state.autoAwaits.len > 0: pendingO.add state.autoAwaits
   let made = request.madePath.len > 0
@@ -10125,15 +10110,9 @@ proc startSurveyCopy(state: var AppState; request: SurveyKeep) =
         mapOnly = request.mapOnly))
   inc p.revision
 
-proc queueSurveyCopy(state: var AppState; request: sink SurveyKeep) =
-  if state.project.surveyJob != NoJob or state.surveyQueue.hasCopies or
-      state.surveyQueue.hasBoundaries:
-    state.surveyQueue.add request
-  else: state.startSurveyCopy(request)
-
 proc keepSurvey(state: var AppState; files: seq[JoinFile]; resume: seq[ImportFile] = @[];
     before: seq[SurveyCopy] = @[]; importData = none(SurveyImport); mapOnly = false) =
-  state.queueSurveyCopy SurveyKeep(files: files, resume: resume, before: before,
+  state.startSurveyCopy SurveyKeep(files: files, resume: resume, before: before,
     importData: importData, mapOnly: mapOnly)
 
 proc markImporting(state: var AppState; files: seq[JoinFile]) =
@@ -10269,7 +10248,7 @@ proc keepMadeO(state: var AppState; path: string; sources: seq[string]; mapOnly:
   ## Keep the generated O in survey order, after checking that its X is still accepted.
   template p: untyped = state.project
   if p.dir.len == 0 or p.readOnly or not path.startsWith(p.dir.madeIn & DirSep): return
-  state.queueSurveyCopy SurveyKeep(madePath: path, sources: sources, mapOnly: mapOnly)
+  state.startSurveyCopy SurveyKeep(madePath: path, sources: sources, mapOnly: mapOnly)
 
 proc keepImport(state: var AppState) =
   ## The import ending now, the user's, kept in the project open: its files
@@ -10295,8 +10274,7 @@ proc keepImport(state: var AppState) =
   state.keepSurvey(j.files, importData = some(SurveyImport(options: j.options,
     units: j.units, notes: j.survey.notes)))
   state.log.add(sevInfo, "project", "The survey (" & fileNames(j.files) & ") is being copied " &
-    "into the project " & p.doc.name & ": it is not imported again. If the project is closed " &
-    "or the program quits first, the copy is taken up at the next open.")
+    "into the project " & p.doc.name & ".")
 
 proc lookAtOriginals(state: var AppState) =
   ## Looks at the survey originals on a job of the hashes' lane, with
@@ -10597,9 +10575,8 @@ proc takeOpened(state: var AppState; m: sink Msg) =
       discard state.jobs.submit(JobSpec(title: "Let the project go", lane: jlInteractive,
         cancellable: false), unlockWork(stageRelease(news.dir, news.lock)))
     return
-  if news.failure.len == 0 and news.refusal.len == 0 and
-      (state.surveyQueue.hasBoundaries or not state.surveyCanLeave()):
-    state.surveyQueue.deferOpen(move m)
+  if news.failure.len == 0 and news.refusal.len == 0 and state.surveyBusy:
+    state.surveyLeave.deferOpen(move m)
     return
   p.job = NoJob
   let made = state.relaunch.tookMade(m.job) # opened by the new start, not here
@@ -10879,7 +10856,7 @@ proc ensureO(state: var AppState; mapOnly: bool) =
   ## An X whose O could not be made this session is left alone.
   template p: untyped = state.project
   if p.dir.len == 0 or p.readOnly or p.survey != srLoaded or state.autoJob != NoJob or
-      state.autoAwaits.len > 0 or state.surveyQueue.hasCopies or state.importing or
+      state.autoAwaits.len > 0 or state.importing or
       p.unused.len > 0:
     return # (a project with files it is to drop at its next save is left as it is)
   var plan = AutoOPlan(options: p.doc.options, projectDir: p.dir, mapOnly: mapOnly)
@@ -11021,7 +10998,7 @@ proc endProjectWork(state: var AppState; job: JobInfo): bool =
   template p: untyped = state.project
   result = true
   if job.id == p.job:
-    if state.surveyQueue.hasOpen: return
+    if state.surveyLeave.hasOpen: return
     p.job = NoJob
     state.projectGap.answered()
     let reason = if job.state == jsFailed: job.error else: "the open was cancelled"
@@ -13211,13 +13188,7 @@ proc onFinished(state: var AppState; job: JobInfo) =
   if job.id == state.joining.job:
     case job.state
     of jsDone:
-      if state.joining.cleared:
-        # Clear survey came meanwhile: never recorded, and keys it changed go
-        let session = state.joining.session
-        let changed = state.joining.joined
-        state.endJoin(joCancelled)
-        if changed: state.dropKeys(session)
-      elif state.joining.step == jpJoining:
+      if state.joining.step == jpJoining:
         if state.joining.joined: state.endJoin(joJoined)
         else: state.endJoin(joFailed, "it ended without matching")
       else: state.endJoin(joCancelled) # the file was closed before its plan came
@@ -13357,6 +13328,9 @@ proc showPath(state: var AppState; k: int; path: string; gather = 0; follow = fa
   ## so is the wait to show a changed file again. A derived session's key
   ## is the file on disk: it is never opened or watched as a path.
   let path = diskOf(path)
+  if not forced and state.listedSurvey(path):
+    if not state.refuseSurveyWork(): state.loadSurvey(path)
+    return
   let panel = state.panels[k].id
   for o in state.opening.mitems:
     if o.panel == panel and o.path != path and not o.unwanted:
@@ -13404,11 +13378,10 @@ proc showPath(state: var AppState; k: int; path: string; gather = 0; follow = fa
         state.prepared = (NoJob, nil)
       let job = state.jobs.submit(JobSpec(title: "Open " & path.extractFilename,
         lane: jlInteractive, reads: @[path]), openFileWork(path, state.inbox.poster,
-        indexCacheFile(state.indexCache, path), whole = follow, lines = state.settings.join,
-        choice = if forced: asked else: state.openChoiceOf(path),
-        pair = state.pairArgOf(path), place = state.placeOfSurvey(path)))
+        indexCacheFile(state.indexCache, path), whole = follow,
+        choice = if forced: asked else: state.openChoiceOf(path), pair = state.pairArgOf(path)))
       state.opening.add Pending(job: job, path: path, panel: panel, gather: gather,
-        follow: follow, by: by)
+        follow: follow, by: by, surveyBusyAtOpen: state.surveyBusy)
 
 proc showListedShot(state: var AppState; cmd: Command): bool =
   ## `ckShowPoints` on a survey source no open file's trace was recorded at:
@@ -13586,8 +13559,8 @@ proc takeListed(state: var AppState; m: sink Msg) =
       if text.len > 0 and text != state.project.doc.lastFolder:
         state.project.doc.lastFolder = text # the project opens on it again
         state.projectChanged()
-  for e in m.listed:
-    if e.kind.isSurvey and e.path in state.loadNamed: state.loadSurvey(e.path, quiet = true)
+  if m.listChosen.len > 0: state.loadNamed.chosen = m.listChosen
+  var target = ""
   f.looked = max(f.looked, m.listVisited)
   if m.listCapped: f.capped = true
   f.merge(m.listed)
@@ -13596,6 +13569,15 @@ proc takeListed(state: var AppState; m: sink Msg) =
   f.subfolders += m.subfolders
   if m.listDone:
     f.scanning = false
+    let named = move state.loadNamed
+    state.loadNamed = (@[], false, "")
+    target = named.chosen
+    var files: seq[string] = @[]
+    for path in named.paths:
+      let i = f.find(path)
+      if i >= 0 and f.entries[i].kind.isSurvey: files.add path
+    if files.len > 0 and not state.refuseSurveyWork(named.surveyBusy):
+      for path in files: state.loadSurvey(path, quiet = true)
     state.refreshPairs()
     # Watched from what the scan found: a folder listed, or the files chosen.
     let paths = if f.folder.len > 0: @[f.folder] else: f.asked
@@ -13603,13 +13585,15 @@ proc takeListed(state: var AppState; m: sink Msg) =
   inc f.revision
   state.startKinds()
   if state.showFound != NoPanel:
-    var target = m.listChosen # (an open job finds it a survey file, if it is one)
     for e in f.entries:
-      if target.len == 0 and e.kind.isSeismic: target = e.path
+      if target.len == 0 and state.loadNamed.chosen.len == 0 and e.kind.isSeismic:
+        target = e.path
     if target.len > 0 or m.listDone:
       let k = state.findPanel(state.showFound)
       state.showFound = NoPanel
-      if k >= 0 and target.len > 0: state.showPath(k, target, by = state.listedBy)
+      let entry = f.find(target)
+      if k >= 0 and target.len > 0 and (entry < 0 or not f.entries[entry].kind.isSurvey):
+        state.showPath(k, target, by = state.listedBy)
 
 func newerSameController(f: FileList; e: FileEntry): bool =
   ## Whether a `.dat` of the same controller with a later trigger is listed: the controller
@@ -13743,10 +13727,10 @@ proc reopenWith(state: var AppState; path: string; choice: OpenChoice; by: Comma
   if keeps(by): state.openedBy[path] = by
   let job = state.jobs.submit(JobSpec(title: "Open " & name, lane: jlInteractive,
     reads: @[path]), openFileWork(path, state.inbox.poster, indexCacheFile(state.indexCache, path),
-    whole = false, lines = state.settings.join, choice = choice, pair = state.pairArgOf(path),
-    place = state.crs.placeOf(path, state.mapCrs)))
+    whole = false, choice = choice, pair = state.pairArgOf(path)))
   state.opening.add Pending(job: job, path: path, panel: if panel == NoPanel: MainPanel
-    else: panel, gather: gather, by: by, reopened: true, tried: choice, replacesOpen: true)
+    else: panel, gather: gather, by: by, reopened: true, tried: choice, replacesOpen: true,
+    surveyBusyAtOpen: state.surveyBusy)
 
 proc dropKeys(state: var AppState; session: SessionId) =
   ## The keys of open file `session` hold a survey's coordinates (a join): the
@@ -13767,33 +13751,18 @@ proc dropKeys(state: var AppState; session: SessionId) =
     elif shown: state.reopenWith(s.diskPath, state.openChoiceOf(s.diskPath), coWindow)
     else: state.closeSession(i, quiet = true)
 
-proc clearSurvey(state: var AppState; cmd: Command; retainPending = false) =
-  ## Clears the map, joined files, copies and tables after any publishing copy.
+proc clearSurvey(state: var AppState; cmd: Command) =
+  ## Clears the map, joined files, copies and tables.
   template p: untyped = state.project
   let keptInProject = state.inProject and (p.doc.hasSurvey or p.doc.hasImport)
   let why = state.clearSurveyRefusal(cmd.origin)
   if not state.surveyInEffect: state.ignore(cmd, "no survey is imported")
   elif why.len > 0: state.ignore(cmd, why)
-  elif not retainPending and state.waitForSurveyCommit():
-    state.surveyQueue.discardCopies()
-    state.surveyQueue.deferBoundary(cmd)
   else:
-    if not retainPending: state.surveyQueue.discardCopies()
-    state.dropAutoO() # the O file being made is not wanted any more
-    # An import under way: cancelled, and what its job does after this is undone.
-    if state.joining.job != NoJob:
-      state.joining.cleared = true
-      discard state.jobs.cancel(state.joining.job)
-    elif state.importing:
-      for job in state.joining.loads:
-        discard state.jobs.cancel(job)
-        state.droppedLoads.add job
-      state.joining = Joining()
+    state.dropAutoO()
     # The project's survey.
     if state.inProject:
-      if p.surveyJob != NoJob: discard state.jobs.cancel(p.surveyJob)
       if p.originalsJob != NoJob: discard state.jobs.cancel(p.originalsJob)
-      p.surveyJob = NoJob
       p.originalsJob = NoJob
       p.originals.setLen 0
       p.offer = false
@@ -13817,11 +13786,10 @@ proc clearSurvey(state: var AppState; cmd: Command; retainPending = false) =
         let removal = state.jobs.submit(JobSpec(title: "Remove the survey from the project",
           lane: jlBackground, exclusive: @[p.dir.partOf(SurveyFolder)],
           cancellable: false, ordered: true), clearSurveyWork(p.dir))
-        state.surveyQueue.removing(removal)
+        state.surveyDbJobs.add removal
         state.submitSurveyClear()
       inc p.revision
-    # The files joined: read again, with their own coordinates. Not the one an
-    # import under way will undo when its job ends.
+    # The files joined: read again, with their own coordinates.
     var joined: seq[SessionId]
     for j in state.joins: joined.add j.session
     state.joins.setLen 0
@@ -14179,6 +14147,8 @@ proc apply*(state: var AppState; cmd: Command) =
   ## takes in the result. A file opened or listed while no project is open and one
   ## is being opened waits until that open is answered (`WaitKinds`).
   assertUiThread()
+  if cmd.kind in {ckJoin, ckUpdateSurvey, ckClearSurvey, ckLoadSurvey} and state.refuseSurveyWork():
+    return
   if cmd.kind in WaitKinds and not state.inProject and state.project.job != NoJob:
     state.projectGap.waitFor([cmd])
     return
@@ -16360,23 +16330,27 @@ proc backupDatabase(state: var AppState; cmd: Command) =
 
 proc applyCmdOpen(state: var AppState; cmd: Command) =
   if cmd.paths.len == 0: state.ignore(cmd, "no file was named")
+  var surveyFiles: seq[string] = @[]
   for given in cmd.paths:
     if given.len == 0:
       state.ignore(cmd, "a file name was empty")
       continue
     let path = canonical(given)
     let name = path.extractFilename
-    if state.sessions.anyIt(it.path == path):
+    if state.listedSurvey(path): surveyFiles.add path
+    elif state.sessions.anyIt(it.path == path):
       state.log.add(sevInfo, name, name & " is already open.")
     elif state.opening.anyIt(it.path == path and not it.unwanted):
       state.log.add(sevInfo, name, name & " is already being opened.")
     else:
       let job = state.jobs.submit(JobSpec(title: "Open " & name, lane: jlInteractive,
         reads: @[path]), openFileWork(path, state.inbox.poster,
-        indexCacheFile(state.indexCache, path), lines = state.settings.join,
-        choice = state.openChoiceOf(path), pair = state.pairArgOf(path),
-        place = state.placeOfSurvey(path)))
-      state.opening.add Pending(job: job, path: path, by: cmd.origin)
+        indexCacheFile(state.indexCache, path), choice = state.openChoiceOf(path),
+        pair = state.pairArgOf(path)))
+      state.opening.add Pending(job: job, path: path, by: cmd.origin,
+        surveyBusyAtOpen: state.surveyBusy)
+  if surveyFiles.len > 0 and not state.refuseSurveyWork():
+    for path in surveyFiles: state.loadSurvey(path)
 
 proc applyCmdBrowse(state: var AppState; cmd: Command) =
   var paths: seq[string]
@@ -16386,11 +16360,11 @@ proc applyCmdBrowse(state: var AppState; cmd: Command) =
   else:
     if cmd.projectDrop and paths.len == 1:
       state.browseDrop.cancel(state.jobs)
-      state.browseDrop.classify(paths[0], cmd, state.jobs, state.inbox.poster)
+      state.browseDrop.classify(paths[0], cmd, state.jobs, state.inbox.poster, state.surveyBusy)
       return
     # A copy: as an argument beside `paths`, `paths[0]` would be moved.
     let title = if paths.len == 1: paths[0] else: $paths.len & " chosen files"
-    state.loadNamed = paths # the survey files among them are loaded once listed
+    state.loadNamed = (paths, cmd.surveyBusyAtDrop or state.surveyBusy, "")
     state.startListing(paths, title, "", cmd.origin)
     state.quietScan = if cmd.quiet: state.files.job else: NoJob
     state.showFound = if cmd.showFirst: MainPanel else: NoPanel
@@ -16417,11 +16391,10 @@ proc applyCmdShowFile(state: var AppState; cmd: Command) =
   elif cmd.path.len == 0: state.ignore(cmd, "no file was named")
   else:
     let path = canonical(cmd.path)
-    let e = state.files.find(path)
     let r = state.rememberedAt(path)
     if r >= 0: state.checkAgain(r) # (a check that stopped goes on: the file shown again)
-    if e >= 0 and state.files.entries[e].kind.isSurvey:
-      state.loadSurvey(path) # a survey file: into the survey, the plot stays
+    if state.listedSurvey(path):
+      if not state.refuseSurveyWork(): state.loadSurvey(path)
     else:
       state.jump = ("", -1, -1) # another choice than a message's trace
       if cmd.panel == MainPanel: state.showFound = NoPanel # the user chose
@@ -16438,6 +16411,7 @@ proc applyCmdRemoveJob(state: var AppState; cmd: Command) =
     # left waiting would refuse every later open of its file.
     if job.get.state == jsQueued:
       state.underlayJobEnded(cmd.job)
+      state.loading.keepItIf(it.job != cmd.job)
       for i, p in state.opening:
         if p.job == cmd.job:
           state.endOpening(i, jsCancelled)
@@ -16758,11 +16732,9 @@ proc applyCmdUpdateSurvey(state: var AppState; cmd: Command) =
   template p: untyped = state.project
   if not state.inProject: state.ignore(cmd, "no project is open")
   elif p.readOnly: state.ignore(cmd, "the project is open read-only (" & p.whyReadOnly & ")")
-  elif p.survey == srKeeping:
-    state.ignore(cmd, "the survey is being copied into the project: update it when it is")
   elif not p.originals.anyIt(it.state == osChanged):
     state.ignore(cmd, "no survey file of the project changed since it was copied in")
-  else: state.queueSurveyCopy SurveyKeep(update: true)
+  else: state.startSurveyCopy SurveyKeep(update: true)
 
 proc applyCmdSelect(state: var AppState; cmd: Command) =
   var known: seq[int]
@@ -16856,8 +16828,6 @@ proc applyCmdJoin(state: var AppState; cmd: Command) =
   if blocked: discard
   elif i < 0 and cmd.joinFile != NoSession:
     state.ignore(cmd, $cmd.joinFile & " is not open")
-  elif state.importing:
-    state.ignore(cmd, "a survey import is under way: one at a time")
   elif cmd.joinFiles.len == 0: state.ignore(cmd, "no survey file was named")
   else: state.startJoin(i, cmd)
 
@@ -17068,8 +17038,8 @@ proc applyCommand(state: var AppState; cmd: Command) =
     elif state.projectGap.isDefault(state.project.dir):
       state.log.add(sevInfo, "project", "The default project stays open: it is the one " &
         "open when no other is.")
-    elif not state.surveyCanLeave():
-      state.surveyQueue.deferBoundary(cmd)
+    elif state.surveyBusy:
+      state.surveyLeave.deferClose(cmd)
     elif state.relaunch.on: # a new start opens the default project (D344, D368)
       if state.relaunch.request("", cmd.origin, state.log):
         state.change(cmd.origin, s): s.lastProject = ""
@@ -17141,9 +17111,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckHoverPoints: state.applyCmdHoverPoints(cmd)
   of ckShowPoints:
     state.showPoints(cmd)
-  of ckJoin:
-    if state.surveyQueue.importWaits: state.surveyQueue.deferBoundary(cmd)
-    else: state.applyCmdJoin(cmd)
+  of ckJoin: state.applyCmdJoin(cmd)
   of ckSelectUnmatched:
     state.selectUnmatched(cmd)
   of ckChooseUnit:
@@ -17370,16 +17338,17 @@ proc drainInbox*(state: var AppState): bool =
     of mkKinds: state.takeKinds(move m)
     of mkVendorFields: state.takeVendorFields(move m)
     of mkPaired: state.takePaired(move m)
+    of mkOpenSurvey:
+      for i, opening in state.opening:
+        if opening.job == m.job:
+          state.opening.delete(i)
+          if not opening.unwanted and not state.refuseSurveyWork(opening.surveyBusyAtOpen):
+            state.loadSurvey(opening.path)
+          if opening.panel in [NoPanel, MainPanel]: state.chooseShown()
+          break
     of mkSurvey:
-      let madePath = m.layer.path
       if m.job == state.project.surveyJob or m.job notin state.surveyDbJobs:
         state.takeSurvey(move m.layer, m.job)
-      if state.autoAwaits.len > 0 and madePath == state.autoAwaits:
-        state.autoAwaits = ""
-        let sources = move state.autoFor
-        state.autoFor = @[]
-        if state.survey.findFile(madePath) >= 0:
-          state.keepMadeO(madePath, sources, state.autoMapOnly)
     of mkChecked: state.takeChecked(move m)
     of mkJoining: state.takeJoinPlan(move m)
     of mkJoined: state.takeJoined(m)
@@ -17518,19 +17487,19 @@ proc drainInbox*(state: var AppState): bool =
     discard state.browseDrop.take(job.id)
     state.onFinished(job)
     state.releaseSurvey(job)
-    state.surveyQueue.endRemoval(job.id)
-  if state.project.survey != srKeeping and not state.surveyQueue.hasRemovals:
-    let boundary = state.surveyQueue.takeBoundary(state.importing)
-    if boundary.isSome:
-      case boundary.get.kind
-      of ckClearSurvey: state.clearSurvey(boundary.get, retainPending = true)
-      of ckJoin: state.applyCmdJoin(boundary.get)
-      else: state.apply(boundary.get)
-  if not state.surveyQueue.hasBoundaries and state.surveyQueue.hasOpen:
-    state.takeOpened(state.surveyQueue.takeOpen().get)
-  if state.project.surveyJob == NoJob and not state.surveyQueue.hasBoundaries:
-    let copy = state.surveyQueue.take()
-    if copy.isSome: state.startSurveyCopy(copy.get)
+  if state.project.surveyJob == NoJob and state.autoAwaits.len > 0 and
+      not state.surveyLoading(state.autoAwaits):
+    let madePath = move state.autoAwaits
+    let sources = move state.autoFor
+    state.autoAwaits = ""
+    state.autoFor = @[]
+    if state.survey.findFile(madePath) >= 0:
+      state.keepMadeO(madePath, sources, state.autoMapOnly)
+  if not state.surveyBusy:
+    let closing = state.surveyLeave.takeClose()
+    if closing.isSome: state.apply(closing.get)
+    let opening = state.surveyLeave.takeOpen()
+    if opening.isSome: state.takeOpened(opening.get)
   state.applyReady()
   if state.batchSurvey.left.len > 0:
     state.batchSurvey.left.keepItIf(state.jobs.workingOn(it.job))

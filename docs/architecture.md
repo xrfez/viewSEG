@@ -277,14 +277,15 @@ so the wait the user notices is never behind a long job.
   thread, `drainInto` once per frame, which only swaps two buffers under a lock.
   `drainInbox` takes the finished jobs first and then the messages, so a job's messages
   are always taken in no later than its end.
-- **Stop.** `shutdown` (or destroying `AppState`) cancels the queued jobs, asks the
-  running ones to stop and waits for the runners until a deadline; one held by a drive
+- **Stop.** `shutdown` (or destroying `AppState`) waits for survey work to finish.
+  It then cancels the other queued jobs, asks the other running jobs to stop and waits
+  for the runners until a deadline; one held by a drive
   that does not answer is left (Network drives, below). Work must notice its cancel.
 - **What the user sees.** The status bar shows the job the user most likely waits for
   (`view/jobstatus`); the Jobs window (`view/joblist`) lists the running, queued (in each
   lane's order) and finished ones, and turns its buttons into `ckCancelJob`,
-  `ckReorderJob` and `ckRemoveJob`. Ordered survey steps appear without individual controls. A background job that ends (done or
-  failed) also leaves a `Notice` (`AppState.notices`, the newest 20) that the frontend
+  `ckReorderJob` and `ckRemoveJob`. Ordered survey steps appear without individual controls.
+  A background job that ends (done or failed) also leaves a `Notice` (`AppState.notices`, the newest 20) that the frontend
   shows for a few seconds; a listing of the file list does not, the list shows it, and
   neither does a job the program started itself (`JobSpec.auto`: the records' check, the
   prepared next file) that went well: its failure is still said. A file whose traces are
@@ -645,8 +646,8 @@ stops reading the file only for the moment its keys change:
 asked from the File menu, the Import survey window and the Project window). The keys of an open
 file hold the survey's coordinates in memory, so the file is read again (`dropKeys`: opened anew
 and swapped in as Reopen with options does, or closed when no panel shows it); the project's
-document and `survey/` folder lose the survey; an import under way is cancelled and marked
-(`Joining.cleared`) so that whatever its job still does is undone, never recorded.
+document and `survey/` folder lose the survey. Clear is refused while a survey operation is
+active.
 
 1. **Read and plan** (`joinReadWork`, interactive lane, the file and the survey files in
    `reads`): the survey files are read into one `SurveyGeometry` with the join's options
@@ -1058,18 +1059,16 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   superseded files. Each point keeps its input station ordinal for conflict messages.
   Opening a project uses the restore worker for the map and keeps the database rows
   as saved. A new database starts with empty project tables.
-  The copy queue in `core/app/surveyqueue` starts each request from the copies already
-  accepted. Each copy's restore supplies the geometry and queues the fill before the next
-  copy starts. Copies, restores and Clear share an ordered job resource for the survey
-  folder. Close project, quitting and switching projects wait for a publishing copy's result
-  and for both jobs of a pending Clear survey.
+  One survey operation is active at a time. Import survey, Update survey, Clear survey and
+  opening a survey file on the map share the same admission check. A copy hands its result to
+  the restore worker, then the database write completes the operation. Close, quit and project
+  switch wait for active survey work without a deadline.
   Each fill replaces its supplied R or S preplot independently in the same transaction
   as the receiver results and template counts. A supplied empty R or S
   clears its preplot. An omitted kind keeps its positions, and SEG P1 leaves both preplots in
   place. A receiver CSV supplies receiver results even when it has only a header. Survey writes
-  stay in submission order on the database's exclusive job resource. A partial fill
-  preserves the kinds supplied by an earlier fill. An import requested during deferred Clear
-  waits to start until the Clear jobs finish.
+  use the database's exclusive job resource. A partial fill preserves previously stored
+  kinds it omits.
   Importing a shot log into a writable project with an id writes `job_source` and
   `job_source_text` through one store-thread request. Removing a stored shot log or clearing
   the logs deletes their rows. Import survey and Update survey write
@@ -1080,11 +1079,11 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   station rows. O records set the counts of omitted receivers to zero, including when
   the X is unchanged and R is absent. A later fill of the same X without O keeps stored
   counts for surviving receivers. A new survey without O sets those counts to NULL even
-  if it omits R. Clear survey cancels pending fills and takes the same exclusive
-  database job resource. Its transaction empties both preplots and the receiver results.
+  if it omits R. Clear survey uses the same exclusive database job resource. Its transaction
+  empties both preplots and the receiver results.
   Shot-log rows stay and their template totals become NULL. A shot log stored while
   a survey is loaded sets `template_receivers` again after its replace. A read-only project,
-  one with no id, no project, and a close before that request is sent write nothing. The replace
+  one with no id, and no project write nothing. The replace
   and delete of those rows is
   `core/records/jobqueries` (one transaction each, on an open database). **Only the store thread
   touches it** (`core/records/storethread`, the threads table): the UI thread hands it

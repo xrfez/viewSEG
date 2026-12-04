@@ -1,98 +1,58 @@
-(stmts#Three requests, at most one copy and one fill in flight.
- Kinds: R=1 S=2 X=3 O=4 S+X=5. Reopen restores the map. Close can stop an unwritten fill.
- Relation counts, store failure and D394 partial swaps are outside the model.
- Fix=false: S+X replaces omitted copies. Mut=1: deferred Clear drops a later import.
- Mut=2: leave before copy acceptance or Clear completion. Mut=3: reopen refills.
- Witness: S follows Clear while R is published and its mail is pending.#
-  (variables :asked.0. :reader.0. :copy.0. :phase.0. :clear.0. :files.0.
-    :tables.0. :fill.0. :disk.0. :accepted.0. :rows.0. :open.0. :lost.0.)
+(stmts#One survey operation. A request that finds the slot occupied is refused.
+Phases: 0 idle, 1 reading or copying, 2 copy published, 3 restoring, 4 writing rows,
+5 Clear's file removal done, 6 Clear's row removal done. Exit 1 is Close, 2 Quit,
+3 a project switch. Publication and acceptance are separate worker and UI steps.#
+  (variables :kind.0. :phase.0. :started.0. :finished.0. :exit.0. :closed.0. :refused.0.)
   (assign Fix.0. (true))
   (assign Mut.0. 0)
   (assign Witness.0. (false))
-  (assign Requests.0. 3)
-  (assign Kinds.0. (range 1 4))
-  (def :Empty.0. (funof :k.0 Kinds.0. 0))
   (def :Init.0.
-    (and (prime asked.0. 0) (prime reader.0. 0) (prime copy.0. 0)
-      (prime phase.0. 0) (prime clear.0. (false))
-      (prime files.0. (false)) (prime tables.0. (false)) (prime fill.0. 0)
-      (prime disk.0. Empty.0.) (prime accepted.0. Empty.0.)
-      (prime rows.0. Empty.0.) (prime open.0. (true)) (prime lost.0. (false))))
-  (def :AskImport.0.#A later import may wait behind deferred Clear.#
-    (and open.0. (lt asked.0. Requests.0.) (eq reader.0. 0)
-      (exists :k.0 (range 1 5) (prime reader.0. k.0))
-      (prime asked.0. (plus asked.0. 1))))
-  (def :StartCopy.0.#A completed reader can start its copy once Clear lets it through.#
-    (and (gt reader.0. 0) (eq copy.0. 0) (not clear.0.) (not files.0.)
-      (prime copy.0. reader.0.) (prime reader.0. 0) (prime phase.0. 1)))
-  (def :Replace.0.
-    (if (eq Kind.0. 5) (except Base.0. (mapsto 2 1) (mapsto 3 1))
-      (except Base.0. (mapsto Kind.0. 1))))
-  (def :Publish.0.#The copy worker replaces files on disk and posts its result.#
-    (and (eq phase.0. 1)
-      (let (bind :Kind.0. copy.0.)
-        (let (bind :Base.0. (if (or Fix.0. (not (eq copy.0. 5))) disk.0. Empty.0.))
-          (prime disk.0. Replace.0.)))
-      (prime phase.0. 2)))
-  (def :Accept.0.#The UI consumes copy mail before starting the import restore.#
-    (and (eq phase.0. 2)
-      (let (bind :Kind.0. copy.0.)
-        (let (bind :Base.0. accepted.0.) (prime accepted.0. Replace.0.)))
-      (prime phase.0. 3)))
-  (def :QueueFill.0.#The import restore hands its rows to the ordered database writer.#
-    (and (eq phase.0. 3) (eq fill.0. 0)
-      (prime fill.0. copy.0.) (prime copy.0. 0) (prime phase.0. 0)))
-  (def :WriteFill.0.#An import changes the rows it supplies.#
-    (and (gt fill.0. 0) (not tables.0.)
-      (let (bind :Kind.0. fill.0.)
-        (let (bind :Base.0. rows.0.) (prime rows.0. Replace.0.)))
-      (prime fill.0. 0)))
-  (def :BeginClear.0.#state.clearSurvey forgets prior work and queues both removal jobs.#
-    (and (prime clear.0. (false)) (prime copy.0. 0) (prime phase.0. 0) (prime fill.0. 0)
-      (prime accepted.0. Empty.0.) (prime files.0. (true)) (prime tables.0. (true))))
-  (def :AskClear.0.
-    (and open.0. (lt asked.0. Requests.0.) (not clear.0.) (not files.0.) (not tables.0.)
-      (or (gt phase.0. 0) (gt reader.0. 0) (not (eq accepted.0. Empty.0.)))
-      (prime asked.0. (plus asked.0. 1)) (prime reader.0. 0)
-      (if (eq phase.0. 2) (prime clear.0. (true)) BeginClear.0.)))
-  (def :StartClear.0.#A Clear requested while publishing waits for UI acceptance.#
-    (and clear.0. (not (eq phase.0. 2)) BeginClear.0.
-      (if (and (eq Mut.0. 1) (gt reader.0. 0))
-        (and (prime reader.0. 0) (prime lost.0. (true))) (unchanged reader.0.))))
-  (def :ClearFiles.0.#clearSurveyWork removes the survey directory.#
-    (and files.0. (prime files.0. (false)) (prime disk.0. Empty.0.)))
-  (def :ClearRows.0.#surveyClearWork empties the tables on the store thread.#
-    (and tables.0. (prime tables.0. (false)) (prime rows.0. Empty.0.)))
-  (def :Close.0.#Close, quit and switch wait for acceptance and both removal jobs.#
-    (and open.0.
-      (or (eq Mut.0. 2) (and (not clear.0.) (not files.0.) (not tables.0.)
-        (not (eq phase.0. 2))))
-      (prime open.0. (false)) (prime reader.0. 0) (prime copy.0. 0)
-      (prime phase.0. 0) (prime fill.0. 0)
-      (prime clear.0. (false)) (prime files.0. (false)) (prime tables.0. (false))
-      (if (and (eq Mut.0. 2) (or clear.0. files.0. tables.0. (eq phase.0. 2)))
-        (prime lost.0. (true))
-        (unchanged lost.0.))))
-  (def :Reopen.0.#Map restore leaves the tables as saved.#
-    (and (not open.0.) (prime open.0. (true))
-      (if (and (eq Mut.0. 3) (not (eq disk.0. rows.0.)))
-        (and (prime rows.0. disk.0.) (prime lost.0. (true)))
-        (unchanged rows.0.))))
+    (and (prime kind.0. 0) (prime phase.0. 0) (prime started.0. 0)
+      (prime finished.0. 0) (prime exit.0. 0) (prime closed.0. (false))
+      (prime refused.0. (false))))
+  (def :Ask.0.#state.nim:14135 applies the admission guard at :2350; :17284 admits probed files.#
+    (exists :k.0 (set 1 2 3 4)
+      (and (lt started.0. 3)
+        (if (and Fix.0. (not (eq Mut.0. 1)) (not (eq phase.0. 0)))
+          (prime refused.0. (true))
+          (and (prime kind.0. k.0) (prime phase.0. 1)
+            (prime started.0. (plus started.0. 1)))))))
+  (def :Finish.0.#state.nim:13080 consumes completion; :2345 computes whether the slot is idle.#
+    (and (prime finished.0. (plus finished.0. 1)) (prime kind.0. 0) (prime phase.0. 0)))
+  (def :Publish.0.#projectjobs.nim:1057 and :1138 publish copies; :1074 and :1151 post pnKept.#
+    (and (in kind.0. (set 1 2)) (eq phase.0. 1) (prime phase.0. 2)))
+  (def :Accept.0.#state.nim:10794 adopts the posted copies and submits restoreSurvey.#
+    (and (eq phase.0. 2) (prime phase.0. 3)))
+  (def :Restore.0.#state.nim:10881 hands the placed rows to submitSurveyFill.#
+    (and (eq phase.0. 3) (prime phase.0. 4)))
+  (def :Write.0.#jobsurvey.nim:128 writes rows; state.nim:13080 consumes its end.#
+    (and (eq phase.0. 4) Finish.0.))
+  (def :MapRead.0.#state.nim:7731 and :13080 consume an ordinary reader's result.#
+    (and (eq kind.0. 4) (eq phase.0. 1) Finish.0.))
+  (def :ClearFiles.0.#state.nim:13771 submits projectjobs.nim:860; state.nim:13080 consumes its end.#
+    (and (eq kind.0. 3) (in phase.0. (set 1 6))
+      (if (eq phase.0. 6) Finish.0. (prime phase.0. 5))))
+  (def :ClearRows.0.#state.nim:9719 submits jobsurvey.nim:160; state.nim:13080 consumes its end.#
+    (and (eq kind.0. 3) (in phase.0. (set 1 5))
+      (if (eq phase.0. 5) Finish.0. (prime phase.0. 6))))
+  (def :AskExit.0.#state.nim:16983, :2354, :10020 and :10560 handle Close, Quit and project switch.#
+    (and (eq exit.0. 0) (exists :k.0 (set 1 2 3) (prime exit.0. k.0))))
+  (def :Leave.0.#state.nim:2369 and :17435 wait on surveyBusy before leaving.#
+    (and (not (eq exit.0. 0))
+      (or (eq phase.0. 0)
+        (and (eq exit.0. 2) (or (not Fix.0.) (eq Mut.0. 2)))
+        (and (eq exit.0. 1) (eq Mut.0. 3))
+        (and (eq exit.0. 3) (eq Mut.0. 4)))
+      (prime closed.0. (true))))
   (def :Next.0.
-    (and (not lost.0.) (or AskImport.0. StartCopy.0. Publish.0. Accept.0.
-      QueueFill.0. WriteFill.0. AskClear.0. StartClear.0. ClearFiles.0. ClearRows.0.
-      Close.0. Reopen.0.)))
+    (and (not closed.0.)
+      (or Ask.0. Publish.0. Accept.0. Restore.0. Write.0. MapRead.0.
+        ClearFiles.0. ClearRows.0. AskExit.0. Leave.0.)))
   (def :Safe.0.
-    (and (not lost.0.)
-      (implies (and (not files.0.) (not (eq phase.0. 2)))
-        (eq accepted.0. disk.0.))
-      (forall :k.0 Kinds.0.
-        (implies (and (not tables.0.) (eq (apply accepted.0. k.0) 0))
-          (eq (apply rows.0. k.0) 0)))))
+    (and (eq started.0. (plus finished.0. (if (eq phase.0. 0) 0 1)))
+      (or (not closed.0.) (eq phase.0. 0))))
   (def :Reached.0.
-    (and (eq asked.0. 3) (eq reader.0. 2) clear.0. (eq phase.0. 2)
-      (eq (apply disk.0. 1) 1)))
+    (and closed.0. refused.0. (eq exit.0. 2) (eq finished.0. 3)))
   (spec (always-stutter Init.0. Next.0.
-    (tuple asked.0. reader.0. copy.0. phase.0. clear.0. files.0.
-      tables.0. fill.0. disk.0. accepted.0. rows.0. open.0. lost.0.)))
+    (tuple kind.0. phase.0. started.0. finished.0. exit.0. closed.0. refused.0.)))
   (check (if Witness.0. (not Reached.0.) Safe.0.)))

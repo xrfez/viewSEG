@@ -615,17 +615,16 @@ proc surveyHeadWork*(file: JoinFile; to: Poster): JobWork =
     to.post Msg(job: ctx.id, kind: mkSurveyHead, surveyHead: h)
 
 proc openFileWork*(path: string; to: Poster; cache = "";
-    cacheBudget = DefaultIndexCacheBudget; whole = false; lines = JoinOptions();
-    choice = OpenChoice(); pair = SignaturePair(); place = FilePlace()): JobWork =
+    cacheBudget = DefaultIndexCacheBudget; whole = false;
+    choice = OpenChoice(); pair = SignaturePair()): JobWork =
   ## The work of a job that opens what the user named: a survey file is
-  ## loaded into the survey (`mkSurvey`, its line names as `lines` says), a
+  ## handed back to the UI for admission (`mkOpenSurvey`), a
   ## vibrator controller's signature file decoded in memory (`signatures`:
   ## nothing is written, no cache), anything else opened as a seismic file
   ## (`openWork`, `mkOpened`) with the options `choice`. A file no kind claims
   ## that has words of its own (empty, a `.vib` of another kind) is refused
   ## in them.
   let open = openWork(path, to, cache, cacheBudget, whole, choice)
-  let load = surveyWork(path, to, lines, place)
   let signature = openSignatureWork(path, to, choice.signature, pair)
   result = proc (ctx: JobContext) {.gcsafe.} =
     let kind = sniff(path)
@@ -633,7 +632,7 @@ proc openFileWork*(path: string; to: Poster; cache = "";
       signature(ctx) # (whatever the choice says: a signature file is not read as SEG-Y or SEG-D)
     elif choice.standard != scDetect:
       open(ctx)
-    elif kind.isSurvey: load(ctx)
+    elif kind.isSurvey: to.post Msg(job: ctx.id, kind: mkOpenSurvey)
     elif kind == fkUnknown:
       let why = refusalOf(path)
       if why.len > 0: raise newException(SignatureError, why)

@@ -536,7 +536,7 @@ proc main*() =
       var st = initAppState()
       st.load(sps.s, sps.r, sps.x)
       st.load(sps.r)
-      doAssert st.log.has("planted.r is already being loaded.")
+      doAssert st.log.has("Survey work is running: try again when it ends", sevWarning)
       doAssert st.surveyLoading(sps.r)
       doAssert st.settle(st.survey.layers.len == 3 and st.jobs.active.len == 0), st.log.lastLines
       for j in st.jobs.list:

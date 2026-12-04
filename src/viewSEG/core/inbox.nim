@@ -31,6 +31,7 @@ type
     mkWatched        ## what a look at the listed folder found changed
     mkKinds          ## the kinds of recording a job read from the trace headers of listed files
     mkPaired         ## the partner a search found for a signature file (`core/sweeppairs`)
+    mkOpenSurvey     ## an open job identified a survey file for the map
     mkSurvey         ## a survey layer: a survey file read, or an open file's positions
     mkChecked        ## an open file's records checked against a relation file
     mkJoining        ## survey files read for a join, and what joining them does
@@ -196,6 +197,7 @@ type
       kindsGen*: uint64 ## the file list's `gen` it is for
       kindsVendors*: int ## the vendor maps' load (`vendorGen`) it was read with
       kinds*: seq[KindAnswer]
+    of mkOpenSurvey: discard
     of mkSurvey:
       layer*: SurveyLayer ## moved, never shared
     of mkChecked:

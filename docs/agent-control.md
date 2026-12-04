@@ -218,6 +218,10 @@ schema (in the tool list) gives every field and value; the most used:
 traces` without `edited` edits the selected traces of the panel's file, and `on` defaults
 to true.
 
+A survey request refused while survey work runs returns “Survey work is running: try
+again when it ends”. If an ordinary file open needs to identify the file first, the refusal
+appears in Messages after the file is identified.
+
 ### Paths
 
 The paths in commands are the program's, on the computer it runs on, which is not always

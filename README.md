@@ -79,10 +79,10 @@ A header-only R or S file clears its planned positions. SEG P1 leaves the planne
 A header-only receiver CSV clears the receiver results.
 Replacing O records sets the template source count to zero for any receiver they omit.
 A new survey without O records clears the old template source counts.
-SPS imports keep the copies of any kinds they omit. Copies are accepted in request order,
-and the database applies their fills in that order. Close project, quitting and switching projects
-wait for a publishing copy and a pending Clear survey. Clear survey empties the receiver results
-and preplot tables, keeps the shot-log rows, and finishes before a later import runs.
+SPS imports keep the copies of any kinds they omit. Importing, updating, clearing or
+opening a survey file takes one operation at a time. Close project, quitting and switching
+projects wait for the operation to finish. Clear survey empties the receiver results and
+preplot tables and keeps the shot-log rows.
 A project is optional. See [projects](docs/project.md).
 
 Start viewSEG with a project folder or its `project.nif` to work directly

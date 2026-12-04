@@ -13,7 +13,7 @@
 ##   a writable project, and said.
 ##
 ## - A keep's temporary files are named for its job; two keeps never run at
-##   once (the survey folder is exclusive); a cancel stops the copy.
+##   once. A second import is refused.
 ##
 ## - Update from the original takes the identity after the copy (tried again
 ##   once when the original was written meanwhile), and is refused while the
@@ -36,9 +36,8 @@
 ## folders, "is not in the project or its data folders"; with it refusing a copy that is
 ## inside survey/files, "the cut-short import of the existing copies was not taken up"; with
 ## `sweepTemporaries` removing every `*.tmp`, "the survey file day1.tmp
-## was swept"; with `exclusive` taken off the keep job, "two keeps ran at
-## once" (the test waits past CancelGrace and StallAfter, when the lane gives
-## the next job a runner of its own); with the temporary name of `survey.bin`
+## was swept"; without the busy check, a second keep was accepted while the
+## first was running; with the temporary name of `survey.bin`
 ## made from the process id, "the temporary name"; with the originals looked
 ## at inside `openProjectWork`, "the originals were looked at before the open
 ## ended"; with `markImporting` not called, "the import is not in
@@ -104,35 +103,41 @@ proc main*() =
 
     for how in ["close", "quit"]:
       let job = fx.dir / ("Job " & how)
-      block interrupted:
-        holdStep("copying survey.r into the project")
+      let document = job / "project.nif"
+      let copying = "copying survey.r into the project"
+      var interrupted = ""
+      block leaving:
+        holdStep(copying)
         var st = start(config)
         st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
         doAssert st.settle(st.inProject and st.projectOpening.len == 0)
         st.importSurvey(inField)
-        doAssert st.settle(st.project.survey == srKeeping and st.said("is being copied") and
-          st.project.doc.importing.allIt(it.known)),
+        doAssert st.settle(inStep(copying).len == 1 and st.project.doc.importing.allIt(it.known)),
           "the copy did not begin: " & $st.project.survey
-        doAssert not st.said("is copied into"), "said copied before it was"
+        st.flushFiles()
+        interrupted = readFile(document)
+        doAssert "(importing" in interrupted and "survey.r" in interrupted,
+          "the import is not in project.nif"
+        doAssert not fileExists(job / "survey" / "survey.bin")
         if how == "close":
           st.apply Command(kind: ckCloseProject)
-          doAssert st.said("still being copied")
+          discard st.drainInbox()
+          let waited = st.inProject
+          releaseStep(copying)
+          doAssert waited, "Close overtook a running copy"
+          doAssert st.settle(not st.inProject)
+          st.flushFiles()
           st.shutdown()
         else:
-          st.shutdown(wait = initDuration(milliseconds = 300))
-        releaseStep("copying survey.r into the project")
-        let text = readFile(job / "project.nif")
-        doAssert "(importing" in text and "survey.r" in text, "the import is not in project.nif"
-        doAssert not fileExists(job / "survey" / "survey.bin")
+          st.shutdown(tick = proc () {.raises: [].} = releaseStep(copying))
+        doAssert "(importing" notin readFile(document)
+        doAssert fileExists(job / "survey" / "survey.bin")
       block resumed:
+        # Restore the document and disk state of an interruption before publication.
+        removeDir(job / "survey")
+        writeFile(document, interrupted)
         var st = start(config)
-        for _ in 0 ..< 50: # the quit's straggler may still hold the lock for a moment
-          st.apply Command(kind: ckOpenProject, projectPath: job)
-          doAssert st.settle(st.inProject)
-          if not st.project.readOnly: break
-          st.shutdown()
-          sleep 100
-          st = start(config)
+        st.apply Command(kind: ckOpenProject, projectPath: job)
         doAssert st.settle(st.inProject and st.project.survey == srLoaded and
           st.project.doc.hasStore), "the survey was not copied at the next open (" & how &
           "): " & $st.project.survey & " " & st.project.surveyNote & "; " & st.story
@@ -143,7 +148,7 @@ proc main*() =
         doAssert not st.project.doc.hasImport
         st.flushFiles()
         st.shutdown()
-        doAssert "(importing" notin readFile(job / "project.nif")
+        doAssert "(importing" notin readFile(document)
     block originalsApart:
       # A touched original (a new time, the same bytes): the open does not wait for
       # it, it is looked at on a job of its own, and its new time is recorded.
@@ -224,8 +229,8 @@ proc main*() =
       third.shutdown()
     block ownTemporaryNames:
       # A keep's temporary files are named for its job, so that two jobs never
-      # share one; a second import while the first is held begins after it, and
-      # ends whole with no temporary file left.
+      # share one. A second import is refused while the first is held.
+      # The first finishes with no temporary file left.
       let job = fx.dir / "Job twice"
       holdStep("keeping survey.s")
       var st = start(config)
@@ -237,18 +242,12 @@ proc main*() =
       var temps: seq[string] = @[]
       for f in walkFiles(job / "survey" / "*.tmp"): temps.add f.extractFilename
       doAssert temps == @["survey.bin." & $id & ".tmp"], "the temporary name: " & $temps
-      st.importSurvey(survey) # cancels the first, which waits in its step
-      # past CancelGrace and StallAfter the lane gives the next job a runner of
-      # its own: only the exclusive survey folder keeps the second keep waiting
-      let until = getMonoTime() + CancelGrace + StallAfter + initDuration(seconds = 1)
-      while getMonoTime() < until:
-        discard st.drainInbox()
-        st.persist()
-        sleep 10
+      st.importSurvey(survey)
+      doAssert st.said("Survey work is running: try again when it ends")
       doAssert inStep("keeping survey.s").len == 1, "two keeps ran at once"
       releaseStep("keeping survey.s")
       doAssert st.settle(st.project.survey == srLoaded and st.project.doc.hasStore and
-        not st.project.doc.hasImport), "the second import did not end: " & $st.project.survey
+        not st.project.doc.hasImport), "the first import did not end:" & $st.project.survey
       st.flushFiles()
       st.shutdown()
       for dir in [job / "survey", job / "survey" / "files"]:
@@ -284,7 +283,7 @@ proc main*() =
       again.apply Command(kind: ckUpdateSurvey)
       doAssert again.settle(inStep("copying survey.s into the project again").len == 1)
       again.apply Command(kind: ckUpdateSurvey) # not while it is being copied
-      doAssert again.said("is being copied into the project")
+      doAssert again.said("Survey work is running: try again when it ends")
       grow(survey.s) # written while it is copied
       releaseStep("copying survey.s into the project again")
       doAssert again.settle(again.project.survey == srLoaded and not again.project.offer and
@@ -480,7 +479,7 @@ proc main*() =
       createDir(files / r.extractFilename / "inside")
       var again = start(config)
       again.apply Command(kind: ckOpenProject, projectPath: job)
-      doAssert again.settle(again.inProject and again.project.offer)
+      doAssert again.settle(again.inProject and again.project.offer and again.jobs.active.len == 0)
       again.apply Command(kind: ckUpdateSurvey)
       doAssert again.settle(again.said("could not be kept")), "the update did not fail"
       again.flushFiles()
