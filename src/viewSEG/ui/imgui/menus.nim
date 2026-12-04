@@ -281,10 +281,11 @@ proc item(a: MenuAction; res: var MenuResult; enabled = true) =
     res.actions.incl a
   if marked != nil: marked[].mark("menu." & $a)
 
-proc tip(text: string) =
+proc tip(text: string; mark = "") =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
     igTextUnformatted(text.cstring, nil)
+    if marked != nil and mark.len > 0: marked[].mark(mark & ".tip:" & text)
     igEndTooltip()
 
 proc drawRecent(recent, folders: openArray[string]; res: var MenuResult) =
@@ -423,7 +424,7 @@ proc drawProjects(input: MenuInput; res: var MenuResult) =
   igBeginDisabled(input.projectName.len == 0)
   item(maCloseProject, res)
   igEndDisabled()
-  tip(CloseProjectHelp)
+  tip(CloseProjectHelp, "menu." & $maCloseProject)
 
 proc drawProjectItems*(input: MenuInput; marks: var Marks): MenuResult =
   ## The Project menu's items, for that menu and for the toolbar's project

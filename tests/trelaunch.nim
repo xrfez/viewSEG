@@ -26,13 +26,14 @@
 ## project was not passed on as the agent's"; with `letGoStaged` left out of `shutdown`, "a
 ## lock noted for release is still held after the quit".
 ##
-## The old Close tooltip promised to work without a project and missed the default-project case.
+## Restoring the old Close text in the menu and Project window fails both tooltip checks.
 ## Looking for LF alone left CR in a Windows system error's first line.
-## Quick; headless.
+## Needs a display for the two Close tooltips.
 
-import std/[os, sequtils, strutils, times]
-import viewSEG/core/[agentlevels, filesystem, jobs, project, projectjobs, state]
+import std/[monotimes, options, os, sequtils, strutils, times]
+import viewSEG/core/[agentlevels, filesystem, geometry, jobs, project, projectjobs, state]
 import viewSEG/core/app/[defaultproject, relaunch]
+import viewSEG/ui/imgui/app
 import utils/[faultyfs, fixtures, waiting]
 
 template settled(st: var AppState; cond: untyped): bool =
@@ -58,6 +59,59 @@ proc said(st: AppState; part: string): int =
 proc finish(st: var AppState) =
   discard st.settled(st.jobs.active.len == 0)
   discard st.shutdown()
+
+func centre(r: Rect): Vec2 = vec2(r.pos.x + r.size.x / 2, r.pos.y + r.size.y / 2)
+
+proc click(f: FrameInfo; r: Rect) =
+  f.moveMouse(r.centre)
+  f.pressMouse(r.centre, true)
+  f.pressMouse(r.centre, false)
+
+proc checkCloseTooltips(config, project: string) =
+  const Expected = "Restart in the default project. If it is already open, nothing changes."
+  let deadline = getMonoTime() + initDuration(seconds = 15)
+  var stage = 0
+  var wrong: seq[string] = @[]
+  proc sawTip(f: FrameInfo; mark: string): bool =
+    let prefix = mark & ".tip:"
+    let shown = f.markNames(prefix)
+    if shown.len == 0: return false
+    let text = shown[0][prefix.len .. ^1]
+    if text != Expected: wrong.add mark & " showed " & text
+    true
+  proc look(f: FrameInfo) =
+    f.keepInMainWindow()
+    case stage
+    of 0:
+      let item = f.markOf("menu.Project")
+      if f.core.inProject and item.size.x > 0 and f.index > 2:
+        f.click(item)
+        inc stage
+    of 1:
+      let item = f.markOf("menu.Close project")
+      if f.sawTip("menu.Close project"): inc stage
+      elif item.size.x > 0: f.moveMouse(item.centre)
+    of 2:
+      let item = f.markOf("menu.Project...")
+      if item.size.x > 0:
+        f.click(item)
+        inc stage
+    of 3:
+      let window = f.markOf("project")
+      let item = f.markOf("project.close")
+      if f.sawTip("project.close"): inc stage
+      elif item.size.x > 0 and item.pos.y + item.size.y < window.pos.y + window.size.y:
+        f.moveMouse(item.centre)
+      elif window.size.x > 0 and f.index mod 6 == 0:
+        f.moveMouse(window.centre)
+        f.scrollWheel(window.centre, -4)
+    else: discard
+    if stage == 4 or getMonoTime() > deadline: f.stop()
+  let code = run(RunOptions(persist: true, project: some(project), configDir: some(config),
+    logDir: some(config / "logs"), indexCacheDir: some(config / "index"),
+    userThemeDir: some(config / "themes"), windowSize: (1400, 900), onFrame: look))
+  doAssert code == 0 and stage == 4, "did not see both Close tooltips, stopped at " & $stage
+  doAssert wrong.len == 0, wrong.join("\n")
 
 proc main*() =
   install()
@@ -179,9 +233,10 @@ proc main*() =
       doAssert not st.relaunchWanted
       doAssert st.said("The default project stays open") == 1
       st.finish()
-  block closeTooltip:
-    doAssert "Restart in the default project" in CloseProjectHelp and
-      "already open, nothing changes" in CloseProjectHelp, CloseProjectHelp
+    block closeTooltips:
+      setFsHook(nil)
+      setIoHook(nil)
+      checkCloseTooltips(fx.dir / "tooltip-config", job)
 
   block firstLineOfTheSystemReason:
     for ending in ["\r\n", "\r", "\n"]:

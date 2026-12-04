@@ -73,11 +73,12 @@ proc addData*(ui: var ProjectUi; folder: string) =
 
 proc placeAgain*(ui: var ProjectUi) = ui.placeAgain = true
 
-proc tip(text: string) =
+proc tip(text: string; marks: ptr Marks = nil; markName = "") =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
     igPushTextWrapPos(igGetFontSize() * 30)
     igTextUnformatted(text.cstring, nil)
+    if marks != nil: marks[].mark(markName & ".tip:" & text)
     igPopTextWrapPos()
     igEndTooltip()
 
@@ -86,7 +87,7 @@ proc button(label, mark, help: string; enabled: bool; marks: var Marks): bool =
   result = igButton(label.cstring, ImVec2_c(x: 0, y: 0))
   igEndDisabled()
   marks.mark(mark)
-  tip(help)
+  tip(help, addr marks, mark)
 
 proc place(ui: var ProjectUi; title: string; w, h: float32) =
   let vp = igGetMainViewport()

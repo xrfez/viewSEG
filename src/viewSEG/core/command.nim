@@ -138,12 +138,11 @@ type
       ## name, or choose one (an empty name sets no binary header value)
     ckTheme = "theme" ## the theme the program is drawn in, as View > Theme picks it
     ckNewProject = "new project"
-      ## make a project folder (Project > New project) and open it: the session's files stay open
+      ## Make a project folder and restart viewSEG in the new project.
     ckOpenProject = "open project"
-      ## open a project (its folder, or the project.nif in it): the files open and the survey
-      ## on the map are closed, and the project's opened
+      ## Restart viewSEG in the selected project, given by its folder or project.nif.
     ckCloseProject = "close project"
-      ## close the project open: back to working without one (its files and survey closed)
+      ## Restart viewSEG in the default project. With the default already open, do nothing.
     ckBackupDatabase = "backup database"
       ## copy the open project's records database into the project folder as records.vsdb
     ckImportDatabase = "import database"
