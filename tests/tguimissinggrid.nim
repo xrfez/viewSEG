@@ -6,13 +6,16 @@
 ## the survey files each reported the grid, but the chooser drew no warning.
 ## Also seen to fail with the report lookup, deduplication, locked mode, and button
 ## guards removed individually.
+## Without the project grid search path, the new join still reported the installed grid.
+## Using the map layer's report for the new join kept the grid in the chooser even
+## after the join reported no missing grids.
 ##
 ## Needs a display: the tester provides Xvfb on Linux.
 ## Not on Windows: nimProjStatic is built for Windows only with zig.
 
 import std/[math, monotimes, options, os, strutils, times]
 import parseSEG
-import viewSEG/core/[coords, crsdef, geometry, state]
+import viewSEG/core/[coords, crsdef, geometry, state, survey]
 import viewSEG/ui/imgui/[app, projectwindow]
 import utils/fixtures
 
@@ -66,6 +69,7 @@ proc checkImport(withSeismic: bool) =
     var step = 0
     var closeFrom = 0
     var openFrom = 0
+    var importSerial = 0
     let deadline = getMonoTime() + initDuration(seconds = 120)
     var opts = RunOptions(windowSize: (1280, 900), indexCacheDir: some(fx.dir))
     opts.onFrame = proc (f: FrameInfo) =
@@ -144,7 +148,7 @@ proc checkImport(withSeismic: bool) =
       of 9:
         doAssert f.markOf("crs.chooser").size.x > 0,
           "the chooser should stay open until Close is clicked"
-        inc step
+        step = if withSeismic: 16 else: 10
       of 10:
         if f.markOf("crs.chooser").size.x > 0: f.click("crs.grids.close")
         else:
@@ -177,6 +181,26 @@ proc checkImport(withSeismic: bool) =
             "a project without missing grids should hide the grids button"
           inc step
           f.stop()
+      of 16:
+        let grids = project / "grids"
+        createDir(grids)
+        copyFile("tests/data/grids" / GridName, grids / GridName)
+        importSerial = f.core.joinReport.serial
+        f.apply Command(kind: ckJoin, joinFile: f.core.sessions[0].id, joinFiles: files)
+        inc step
+      of 17:
+        if f.core.joinReport.serial > importSerial and not f.core.importing:
+          doAssert f.core.joinReport.outcome in {joJoined, joNothing}
+          doAssert GridName notin f.core.joinReport.words.join(" "),
+            "the new join should use the installed grid"
+          let layer = f.core.survey.findFile(files[0].path)
+          doAssert layer >= 0 and f.core.survey.layers[layer].placed.better.len > 0,
+            "the map layer should still hold its original placement report"
+          doAssert f.markOf("crs.chooser").size.x > 0, "the chooser should stay open during import"
+          doAssert f.markNames("crs.grids.missing").len == 0,
+            "the chooser still names the installed grid after the seismic import"
+          removeFile(project / "grids" / GridName)
+          step = 10
       else: discard
     doAssert run(opts) == 0
     doAssert step == 15

@@ -1624,8 +1624,9 @@ name, with a **Use** button.
 The system is locked while a survey is imported. **Change...** and **Clear** say "remove the
 survey files to change it" (Project > Clear survey does that). A read-only project is not
 changed either. When the survey's transformation reports missing datum grids, use
-**Datum grids...** to see their names and download addresses. With no project open the
-choice holds for this run only. When a seismic
+**Datum grids...** to see their names and download addresses. After installing a grid,
+re-import the survey with the seismic file open to refresh the list. With no project open
+the choice holds for this run only. When a seismic
 file's headers state a coordinate system and none of those is the project's, Messages
 warns about it once for that file: its coordinates are used as they are, not transformed.
 More: [Projects](../project.md#the-projects-coordinate-system).

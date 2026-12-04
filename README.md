@@ -81,7 +81,8 @@ the first label.
 The chooser shows why a folder could not be read completely or created, including
 permission errors while resolving links. It also shows why a job stopped.
 When a survey import reports missing datum grids, the Project window's **Datum grids...**
-button shows each grid once with its download address when available.
+button shows each grid once with its download address when available. Re-importing
+with a seismic file open refreshes the list after you install a grid.
 If the chooser has closed, the file manager still opens the requested grid folder,
 or **Messages** gives the refusal reason, provided the same project is still open.
 With a seismic file open, the **Import survey** report lists every station

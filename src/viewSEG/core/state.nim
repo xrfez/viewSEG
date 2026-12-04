@@ -2643,7 +2643,7 @@ func project*(state: AppState): lent ProjectState {.inline.} =
   state.project
 
 func surveyMissingGrids*(state: AppState): lent seq[MissingGrid] {.inline.} =
-  ## The grids reported missing when the project's survey files were placed.
+  ## The grids reported missing when the project's survey files were placed or joined.
   state.project.surveyGrids.missing
 
 func projectSurvey*(state: AppState): ptr SurveyGeometry =
@@ -10146,7 +10146,6 @@ proc markImporting(state: var AppState; files: seq[JoinFile]) =
   ## their originals, with the options and units): a close or a quit before
   ## the copy is whole leaves it there, and the next open copies it.
   template p: untyped = state.project
-  p.surveyGrids.replaceFrom(state.survey, files.mapIt(it.path))
   p.doc.importing.setLen 0
   for f in files:
     if p.doc.importing.len < 4096:
@@ -10298,6 +10297,10 @@ proc keepImport(state: var AppState) =
           "its kind of record." else: "."))
   if kept.len == 0: return
   j.files = kept
+  if j.outcome == joMapOnly:
+    p.surveyGrids.replaceFrom(state.survey, j.files.mapIt(it.path))
+  else:
+    p.surveyGrids.replaceFrom(j.survey)
   state.keepSurvey(j.files, importData = some(SurveyImport(options: j.options,
     units: j.units, notes: j.survey.notes)))
   state.log.add(sevInfo, "project", "The survey (" & fileNames(j.files) & ") is being copied " &
@@ -10795,6 +10798,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
         state.log.add(sevWarning, "project", "The survey is not kept in the project " &
           p.doc.name & ": it is open read-only (" & p.whyReadOnly & ").")
       else:
+        p.surveyGrids.replaceFrom(state.survey, files.mapIt(it.path))
         state.markImporting(files)
         state.projectChanged()
         state.keepSurvey(files, mapOnly = true)
