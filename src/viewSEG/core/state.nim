@@ -2338,25 +2338,45 @@ proc tellLateWarnings(state: var AppState; diskEnded: bool) =
 var releaseAsks*: proc (book: int) {.nimcall, raises: [].} = nil
   ## Drops the ask book of this number on quit. Set by `core/agentask`.
 
+proc drainInbox*(state: var AppState): bool
+
+proc cancelSurveyDb(state: var AppState) =
+  for id in state.surveyDbJobs: discard state.jobs.cancel(id)
+
+proc waitForSurveyCommit(state: var AppState): bool =
+  ## An accepted or committing copy must hand its result to the project before it changes.
+  let p = state.project
+  p.survey == srKeeping and p.surveyJob != NoJob and not state.jobs.cancel(p.surveyJob)
+
+proc surveyCanLeave(state: var AppState): bool =
+  not (state.surveyQueue.hasRemovals or state.waitForSurveyCommit())
+
+proc stopProjectSurvey(state: var AppState) =
+  state.surveyQueue.closeSurvey()
+  state.cancelSurveyDb()
+
 proc shutdown*(state: var AppState; wait = QuitWait; diskLimit = DiskQuitLimit;
     tick: proc () {.closure, raises: [].} = nil): bool {.discardable.} =
-  ## Asks every thread to end at once (the panels' readers, the watch, the
-  ## jobs: every job is cancelled), hands what is left to save to the disk
-  ## thread (the settings and the layout before what waits there, then the
-  ## documents of what is remembered and the session log), and waits for
-  ## them all, together, at most `wait`; the disk thread, while it goes on
-  ## writing, up to `diskLimit`, but no longer than `wait` for any one write;
-  ## then `CloseWait` for the files to be closed (on the closer's thread):
-  ## true when all ended. A thread held by a drive that does not answer is
-  ## left to end on its own, with what it may read (`keepForStragglers`), so
-  ## the quit never waits for a drive; what the disk thread did not write is
-  ## said (the log, and standard error: the window is gone). `tick`, when
-  ## given, is called about every 16 ms while the disk thread is waited for
-  ## (the frontend draws). Destroying the state does this too.
+  ## Settles the survey work Close must finish, stops the readers, watch and jobs,
+  ## and gives pending settings, layout, documents and the log to the disk thread.
+  ## Returns whether all ended. Each wait is bounded: `wait` for workers and each
+  ## write, `diskLimit` for all writes, and `CloseWait` for the file closer.
+  ## Stragglers keep what they can read. Unwritten saves are logged and sent
+  ## to stderr. `tick` draws while waiting. Destroying the state does this too.
   assertUiThread()
   if not releaseAsks.isNil and state.askBook != 0:
     releaseAsks(state.askBook)
     state.askBook = 0
+  state.project.job = NoJob
+  state.surveyQueue.releaseOpen()
+  state.surveyQueue.discardCopies()
+  let leavingBy = getMonoTime() + wait
+  while not state.surveyCanLeave() or state.surveyQueue.hasBoundaries:
+    if getMonoTime() >= leavingBy: break
+    if not state.drainInbox(): sleep 1
+    if tick != nil: tick()
+  let surveyEnded = state.surveyCanLeave() and not state.surveyQueue.hasBoundaries
+  state.stopProjectSurvey()
   state.dropHeld(follow = false)
   state.analysisReader.askStop()
   state.spectrumReader.askStop()
@@ -2381,7 +2401,7 @@ proc shutdown*(state: var AppState; wait = QuitWait; diskLimit = DiskQuitLimit;
   state.writeLog()
   state.disk.askStop()
   let deadline = getMonoTime() + wait
-  result = true
+  result = surveyEnded
   for r in state.readers:
     if not r.stop(deadline): result = false
   if not state.inspector.stop(deadline): result = false
@@ -9648,11 +9668,6 @@ proc cancelShotStores(state: var AppState) =
   for id in state.shotStoreJobs: discard state.jobs.cancel(id)
   state.shotStoreJobs.setLen(0)
 
-proc cancelSurveyDb(state: var AppState) =
-  ## Stops listed survey writes before Clear survey or leaving the project.
-  ## A job already past its cancel check still asks the store captured at submit.
-  for id in state.surveyDbJobs: discard state.jobs.cancel(id)
-
 proc submitShotStore(state: var AppState; loaded: LoadedShotLog) =
   ## One background replace of `loaded` into the project records database, from
   ## the view in memory. Nothing is submitted when that database is not the one
@@ -9931,17 +9946,11 @@ proc reopenIfImportClosed(state: var AppState; store: StoreId) =
   state.adoptRecords(force = true)
 
 proc leaveProject(state: var AppState; restoreUser: bool; switchRecords = true) =
-  ## Writes what the project open has pending (its document, its files'
-  ## edits, its window arrangement), closes its files and survey, lets its
-  ## lock go and goes back to the program's own store, presets and filters;
-  ## with `restoreUser`, to the user's own window arrangement. With `switchRecords`, the
-  ## records database becomes the user's once the project is gone. A project opening passes
-  ## false: it switches once, to the project it installs.
+  ## Saves and closes the project. At a switch, the next project adopts its store and layout.
   template p: untyped = state.project
   if p.dir.len == 0: return
   state.cancelShotStores()
-  reset(state.surveyQueue)
-  state.cancelSurveyDb()
+  state.stopProjectSurvey()
   state.saveProject()
   if state.layoutSaved != state.layoutRev: state.saveArrangement()
   if p.surveyJob != NoJob and p.survey == srKeeping and p.doc.hasImport:
@@ -10042,8 +10051,7 @@ func defaultProjectOptions(state: AppState): NewProject =
     processing: state.settings.plot.processing, takeProcessing: true)
 
 proc openDefault(state: var AppState; by: CommandOrigin) =
-  ## Opens the default project, made first as New project makes one when its folder holds
-  ## no project. With none in this run, or it open already, what waits for it goes on now.
+  ## Opens or creates the default project and answers requests waiting for it.
   let dir = state.projectGap.dir
   if dir.len > 0 and state.project.dir != dir:
     state.openProject(dir, by, orMake = true, np = state.defaultProjectOptions)
@@ -10059,8 +10067,7 @@ proc surveyPlaces(state: AppState): seq[FilePlace] =
 
 proc restoreSurvey(state: var AppState; layers: bool; relationsOnly = false;
     stationCopies: seq[string] = @[]; collectRows = false) =
-  ## Makes the project's survey from its `survey.bin` (`restoreWork`), with
-  ## `layers` its map's layers too, placed into the project's system.
+  ## Restores kept geometry, and optionally placed map layers and import rows.
   template p: untyped = state.project
   p.survey = srLoading
   p.surveyJob = state.jobs.submit(JobSpec(title: "Load the project's survey",
@@ -10590,6 +10597,10 @@ proc takeOpened(state: var AppState; m: sink Msg) =
       discard state.jobs.submit(JobSpec(title: "Let the project go", lane: jlInteractive,
         cancellable: false), unlockWork(stageRelease(news.dir, news.lock)))
     return
+  if news.failure.len == 0 and news.refusal.len == 0 and
+      (state.surveyQueue.hasBoundaries or not state.surveyCanLeave()):
+    state.surveyQueue.deferOpen(move m)
+    return
   p.job = NoJob
   let made = state.relaunch.tookMade(m.job) # opened by the new start, not here
   let by = p.jobBy
@@ -11010,6 +11021,7 @@ proc endProjectWork(state: var AppState; job: JobInfo): bool =
   template p: untyped = state.project
   result = true
   if job.id == p.job:
+    if state.surveyQueue.hasOpen: return
     p.job = NoJob
     state.projectGap.answered()
     let reason = if job.state == jsFailed: job.error else: "the open was cancelled"
@@ -13755,17 +13767,9 @@ proc dropKeys(state: var AppState; session: SessionId) =
     elif shown: state.reopenWith(s.diskPath, state.openChoiceOf(s.diskPath), coWindow)
     else: state.closeSession(i, quiet = true)
 
-proc waitForSurveyCommit(state: var AppState): bool =
-  ## An accepted or committing copy must hand its result to the project before it changes.
-  let p = state.project
-  p.survey == srKeeping and p.surveyJob != NoJob and not state.jobs.cancel(p.surveyJob)
-
 proc clearSurvey(state: var AppState; cmd: Command; retainPending = false) =
-  ## `ckClearSurvey`: the survey is taken away wherever it is held. An import
-  ## under way is cancelled, and nothing of it is applied later. The files
-  ## joined are read again (`dropKeys`), the survey files go off the map, and
-  ## the project open forgets its survey (its document, and on a job its
-  ## copies and `survey.bin`), so that it does not come back at the next open.
+  ## Clears the survey from the map, joined files, project copies and tables.
+  ## Lets a publishing copy finish before clearing it.
   template p: untyped = state.project
   let keptInProject = state.inProject and (p.doc.hasSurvey or p.doc.hasImport)
   let why = state.clearSurveyRefusal(cmd.origin)
@@ -17065,7 +17069,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
     elif state.projectGap.isDefault(state.project.dir):
       state.log.add(sevInfo, "project", "The default project stays open: it is the one " &
         "open when no other is.")
-    elif state.surveyQueue.hasRemovals or state.waitForSurveyCommit():
+    elif not state.surveyCanLeave():
       state.surveyQueue.deferBoundary(cmd)
     elif state.relaunch.on: # a new start opens the default project (D344, D368)
       if state.relaunch.request("", cmd.origin, state.log):
@@ -17519,6 +17523,8 @@ proc drainInbox*(state: var AppState): bool =
     if boundary.isSome:
       if boundary.get.kind == ckClearSurvey: state.clearSurvey(boundary.get, retainPending = true)
       else: state.apply(boundary.get)
+  if not state.surveyQueue.hasBoundaries and state.surveyQueue.hasOpen:
+    state.takeOpened(state.surveyQueue.takeOpen().get)
   if state.project.surveyJob == NoJob and not state.surveyQueue.hasBoundaries:
     let copy = state.surveyQueue.take()
     if copy.isSome: state.startSurveyCopy(copy.get)

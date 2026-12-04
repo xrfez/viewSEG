@@ -1061,7 +1061,8 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   The copy queue in `core/app/surveyqueue` starts each request from the copies already
   accepted. Each copy's restore supplies the geometry and queues the fill before the next
   copy starts. Copies, restores and Clear share an ordered job resource for the survey
-  folder. Close waits for an accepted copy's result and for any Clear already in progress.
+  folder. Close project, quitting and switching projects wait for a publishing copy's result
+  and for both jobs of a pending Clear survey.
   Each fill replaces its supplied R or S preplot independently in the same transaction
   as the receiver results and template counts. A supplied empty R or S
   clears its preplot. An omitted kind keeps its positions, and SEG P1 leaves both preplots in

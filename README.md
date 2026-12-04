@@ -72,15 +72,16 @@ including the original angular units of SEG P1. A map-only import uses a short c
 Short summaries identify stations by line and point, including numeric SPS stations.
 The records of each file (kills, reversals) live in a database file on your computer, and
 **Project > Database** writes a backup copy into the project folder or brings it back on
-another machine. After the project accepts its survey copies, it updates planned receiver
-and source positions independently from the R and S files it keeps. It does this again on reopen.
+another machine. Import survey and Update survey write planned receiver and source
+positions independently from the R and S files they accept. Reopening restores the map and
+preserves the database rows. A new database starts with empty project tables.
 A header-only R or S file clears its planned positions. SEG P1 leaves the planned positions in place.
 A header-only receiver CSV clears the receiver results.
 Replacing O records sets the template source count to zero for any receiver they omit.
 A new survey without O records clears the old template source counts.
 Single-kind SPS imports keep the other survey copies. Copies are accepted in request order,
-and the database applies their fills in that order. Closing and reopening uses every accepted
-copy. Clear survey empties the receiver results and the preplot tables and keeps the shot-log rows.
+and the database applies their fills in that order. Close project, quitting and switching projects
+wait for a copy that is publishing and for a pending Clear survey. Clear survey empties the receiver results and the preplot tables and keeps the shot-log rows.
 A project is optional. See [projects](docs/project.md).
 
 Start viewSEG with a project folder or its `project.nif` to work directly

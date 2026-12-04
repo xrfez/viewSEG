@@ -428,9 +428,10 @@ cut-short `survey.bin` in place.
 
 **While the survey is being copied in.** The import's files (their originals), options
 and units are written to `project.nif` at once, as `(importing ...)`, and Messages says
-the survey "is being copied into the project", not that it is. Close project, or a quit,
-while the copy runs stops it and keeps what was written; the next open copies the
-originals again and makes the survey, with a message. The entry records each original's
+the survey is being copied into the project. Close project, quitting and switching
+projects wait for a copy that has begun publishing and for both parts of a pending Clear
+survey. An earlier copy stops at leave, and the next open takes it up again for the map.
+The entry records each original's
 size, modified time and first-and-last-64-KiB hash when the copy begins; the resume takes
 only a file of that identity at the recorded path (never one found beside the project or by
 its name), and only when that path is inside the project folder or one of its data folders

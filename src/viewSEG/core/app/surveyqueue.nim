@@ -2,7 +2,7 @@
 ## Each worker starts from the copies that the project has accepted by then.
 
 import std/[deques, options]
-import ../[command, jobs, join, project]
+import ../[command, filesystem, inbox, jobs, join, project]
 
 type
   SurveyImport* = object
@@ -27,6 +27,7 @@ type
     requests: Deque[SurveyKeep]
     boundaries: Deque[Command]
     removals: seq[JobId]
+    opening: Option[Msg]
 
 proc add*(queue: var SurveyQueue; request: sink SurveyKeep) =
   ## Appends a request in submission order.
@@ -73,3 +74,28 @@ proc endRemoval*(queue: var SurveyQueue; job: JobId) =
 func hasRemovals*(queue: SurveyQueue): bool =
   ## Whether a Clear still needs the project open.
   queue.removals.len > 0
+
+proc deferOpen*(queue: var SurveyQueue; message: sink Msg) =
+  ## Keeps a project open result until the current project's survey can be left.
+  queue.opening = some(message)
+
+func hasOpen*(queue: SurveyQueue): bool =
+  ## Whether a project open result is waiting for the current project to close.
+  queue.opening.isSome
+
+proc takeOpen*(queue: var SurveyQueue): Option[Msg] =
+  ## Takes a project open result for adoption or release of its lock.
+  result = move queue.opening
+  queue.opening = none(Msg)
+
+proc closeSurvey*(queue: var SurveyQueue) =
+  ## Forgets the old project's queued survey work, keeping any pending open result.
+  queue.requests.clear()
+  queue.boundaries.clear()
+  queue.removals.setLen 0
+
+proc releaseOpen*(queue: var SurveyQueue) =
+  ## Releases the lock of an open result that quit will not adopt.
+  if queue.opening.isSome:
+    var m = queue.takeOpen().get
+    fs.unlock(m.news.lock)

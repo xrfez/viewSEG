@@ -60,12 +60,13 @@
 ## Filling from the join counted shots in an O file the project did not keep.
 ## Using the last join for a new project missed R stations added later to the map.
 ## Whole-survey replacement lost the accepted R copy and cancelled a queued R copy.
-## Closing before taking the copy's completed mail lost its accepted R file on reopen.
+## Leaving before taking the copy's completed mail lost its accepted R file on reopen.
+## Bypassing the Close wait on quit or switch left pending Clear jobs behind.
 ## Moving a later copy before Clear deleted that copy. Forgetting the restore job
 ## before its mail was drained let a cleared survey layer reappear.
 ## Keeping the old generated O across Update left its counts after regeneration stopped.
 
-import std/[json, options, os, sequtils, strutils]
+import std/[json, options, os, sequtils, strutils, times]
 import parseSEG
 import viewSEG/core/[inbox, jobsurvey]
 import viewSEG/core/records/[jobqueries, schema]
@@ -630,9 +631,9 @@ proc main*() =
     doAssert cell(db, "SELECT count(*) FROM preplot_source") == 0
     discard again.shutdown()
 
-  block acceptedCopyMailBeforeClose:
-    let config = root / "config-close-copy-mail"
-    let job = root / "JobCloseCopyMail"
+  for quitting in [false, true]:
+    let config = root / ("config-copy-mail-" & $quitting)
+    let job = root / ("JobCopyMail-" & $quitting)
     var st = start(config)
     st.openNew(job)
     let folder = job / "survey"
@@ -643,16 +644,73 @@ proc main*() =
       st.jobs.info(it).get.spec.title == "Keep the survey in the project")[0]
     discard st.jobs.release(folder)
     doAssert waitUntil(st.jobs.info(copyJob).get.state == jsDone), "the copy did not commit"
-    st.apply Command(kind: ckCloseProject)
-    doAssert st.settle(not st.inProject)
-    st.flushFiles()
+    if not quitting:
+      st.apply Command(kind: ckCloseProject)
+      doAssert st.settle(not st.inProject)
+      st.flushFiles()
     discard st.shutdown()
     var again = start(config)
     again.apply Command(kind: ckOpenProject, projectPath: job)
     doAssert again.settle(again.inProject and again.jobs.active.len == 0)
     doAssert again.survey.layers.anyIt(it.points[prReceiver].len == 96),
-      "Close forgot the accepted copy before taking its mail"
+      (if quitting: "Quit" else: "Close") & " forgot the accepted copy before taking its mail"
     discard again.shutdown()
+
+  block switchDuringPublication:
+    let config = root / "config-switch-copy"
+    let job = root / "JobSwitchCopy"
+    var st = start(config)
+    st.openNew(job)
+    faultyfs.install()
+    let store = job / "survey" / "survey.bin"
+    faultyfs.fault(store, fkHang, {foWrite})
+    faultyfs.fault(store & ".", fkNone, {foWrite})
+    let next = root / "JobSwitchCopyNext"
+    try:
+      st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(Land & ".r"))
+      doAssert st.settle(faultyfs.hung() == 1), "the copy did not reach publication"
+      st.apply Command(kind: ckNewProject, projectPath: next)
+      doAssert st.settle(st.jobs.list.anyIt(it.spec.title.startsWith("Make the project") and
+        it.spec.title.endsWith("JobSwitchCopyNext") and it.state == jsDone))
+      doAssert st.project.dir == job, "project switch overtook a publishing survey copy"
+    finally:
+      faultyfs.release(store)
+      setFsHook(nil)
+      setIoHook(nil)
+    doAssert st.settle(st.project.dir == next)
+    st.apply Command(kind: ckOpenProject, projectPath: job)
+    doAssert st.settle(st.project.dir == job and st.jobs.active.len == 0)
+    doAssert st.survey.layers.anyIt(it.points[prReceiver].len == 96),
+      "project switch forgot the published receiver copy"
+    discard st.shutdown()
+
+  for quitting in [true, false]:
+    let job = root / ("JobLeaveClear-" & $quitting)
+    var st = start(root / ("config-leave-clear-" & $quitting))
+    st.openNew(job)
+    st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: sps(Land & ".r"))
+    doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
+    let db = st.recordsFile
+    doAssert st.jobs.hold(db)
+    st.apply Command(kind: ckClearSurvey)
+    doAssert st.storeQueued(db)
+    if quitting:
+      let jobs = addr st.jobs
+      discard st.shutdown(wait = initDuration(seconds = 3), tick = proc () {.raises: [].} =
+        discard jobs[].release(db))
+    else:
+      let next = root / "JobSwitchClearNext"
+      try:
+        st.apply Command(kind: ckNewProject, projectPath: next)
+        doAssert st.settle(st.jobs.list.anyIt(it.spec.title.startsWith("Make the project") and
+          it.spec.title.endsWith("JobSwitchClearNext") and it.state == jsDone))
+        doAssert st.project.dir == job, "project switch overtook the queued table clear"
+      finally:
+        discard st.jobs.release(db)
+      doAssert st.settle(st.project.dir == next)
+      discard st.shutdown()
+    doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 0,
+      (if quitting: "Quit" else: "project switch") & " left the cleared receiver rows"
 
   block closeAfterClear:
     let job = root / "JobCloseClear"
