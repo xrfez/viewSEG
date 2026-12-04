@@ -450,6 +450,8 @@ type
     heldAtJoin*: int = -1
       ## the holds on the file (readers) its keys were changed with: always
       ## none; -1 when they were not changed
+    flaggedStationRanges*: seq[Slice[int]]
+      ## Station rows in `words`, one range per file, empty for a file without flags.
 
   Asked = object
     ## What the Headers window's reader was asked for last.
@@ -8845,6 +8847,7 @@ proc finishImport(state: var AppState) =
   let plan = state.planO(j)
   if not (j.auto or j.carried): state.keepImport()
   var words = j.words
+  var flaggedStationRanges: seq[Slice[int]] = @[]
   if j.outcome != joCancelled and j.outcome != joFailed and not j.auto:
     words.insert(state.onTheMap(j.files), 0)
   let i = state.findSession(j.session)
@@ -8892,7 +8895,9 @@ proc finishImport(state: var AppState) =
         state.log.add(severity, c.name, text)
         words.add text
     for c in j.survey.coords.mitems:
+      let first = words.len
       words.moveFlaggedStationWords(c.report)
+      flaggedStationRanges.add first + 2 ..< words.len # skip the file heading and column names
   elif j.outcome == joMapOnly:
     for f in j.files:
       let layer = state.survey.findFile(f.path)
@@ -8900,7 +8905,8 @@ proc finishImport(state: var AppState) =
         let summary = mapImportFlagWords(state.survey.layers[layer].placed, f.path.extractFilename)
         if summary.len > 0: words.add summary
   state.joinReport = JoinReport(serial: state.joinReport.serial + 1, session: j.session,
-    name: j.name, outcome: j.outcome, words: words, unmatched: unmatched, heldAtJoin: j.held)
+    name: j.name, outcome: j.outcome, words: words, flaggedStationRanges: flaggedStationRanges,
+    unmatched: unmatched, heldAtJoin: j.held)
   var made = plan
   made.options = j.options
   state.joining = Joining()

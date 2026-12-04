@@ -24,6 +24,7 @@
 ##   `sourceTrace`) and the shot's time (`shotTime`: UTC seconds, from the headers).
 ## - `revision` changes when any value of the table does, so pages read at different times can
 ##   be told apart.
+## `flaggedStations` pages the formatted station rows in the Import survey report.
 
 import std/[algorithm, hashes, json, math, strutils]
 import parseSEG
@@ -125,6 +126,21 @@ func paging(total: int; page: Page; returned: int): JsonNode =
     "returned": returned, "hardCap": MaxRows,
     "next": (if returned > 0 and page.offset + returned < total: %(page.offset + returned)
     else: newJNull())}
+
+proc flaggedStationsPart*(report: JoinReport; page: Page): JsonNode =
+  ## Pages the formatted station rows from the Import survey report.
+  var total = 0
+  for span in report.flaggedStationRanges: total += span.len
+  let wanted = pageOf(total, page)
+  var rows = newJArray()
+  var first = 0
+  for span in report.flaggedStationRanges:
+    let after = first + span.len
+    for i in max(first, wanted.a) .. min(after - 1, wanted.b):
+      rows.add %report.words[span.a + (i - first)]
+    first = after
+  result = paging(total, page, rows.len)
+  result["rows"] = rows
 
 # ---------------------------------------------------------------- picks --
 

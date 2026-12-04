@@ -38,6 +38,10 @@
 ## layer still held coordinates for every flagged station. Without publishing
 ## the restore's short reports, the kept survey had no coordinate reports.
 ## Finishing placement for relation files gave them a coordinate report.
+## Without the flaggedStations state part, a read of the report's rows is refused.
+## Without the part selection check, a request for survey also returned flaggedStations.
+## With either bound of the per-file page range removed, the first page had the wrong
+## size or next offset.
 
 ## Seen to fail: when the placer used its own folder list, a counted datum grid
 ## still gave the 11 m operation during survey import.
@@ -127,6 +131,18 @@ proc importFor(st: var AppState; files: seq[JoinFile]) =
     joinUnits: JoinUnits(surveyFromHeaders: true, fileFromHeaders: true))
   doAssert st.settle(st.joinReport.serial > before and st.joinUnderWay.job == NoJob and
     not st.importing), st.story
+
+proc readState(st: AppState; arguments: JsonNode): JsonNode =
+  let answer = parseJson(st.stateReport(Frontend(), $arguments))
+  doAssert not answer["isError"].getBool, answer["content"][0]["text"].getStr
+  result = parseJson(answer["content"][0]["text"].getStr)
+
+proc flaggedPage(st: AppState; offset = 0; rows = 200): JsonNode =
+  st.readState(%*{"parts": ["flaggedStations"], "offset": offset, "rows": rows})["flaggedStations"]
+
+proc checkNoFlaggedRows(st: AppState) =
+  let page = st.flaggedPage()
+  doAssert page["total"] == %0 and page["rows"] == newJArray(), $page
 
 proc openAgain(config, job: string; grids: seq[string] = @[]): AppState =
   result = start(config)
@@ -221,6 +237,7 @@ proc main*() =
       block placed_while_open:
         let job = fx.dir / "placed"
         var st = start(config)
+        st.checkNoFlaggedRows()
         st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
         doAssert st.settle(st.inProject and st.projectOpening.len == 0), st.story
         st.setNow("EPSG:2278", "is now NAD83")
@@ -243,6 +260,7 @@ proc main*() =
         doAssert st.countSaid("coordinates transformed from") == 1, st.story
         doAssert "coordinates transformed from" in st.joinReport.words.join(" "), st.story
         doAssert "Flagged stations" notin st.joinReport.words.join("\n"), st.story
+        st.checkNoFlaggedRows()
         doAssert not st.said("The file was not loaded"), st.story
         doAssert st.project.doc.units.survey == suUsFeet, $st.project.doc.units.survey
         let captured = st.survey.layers[at].stationsOf(prSource)
@@ -421,7 +439,27 @@ proc main*() =
             for table in tables:
               doAssert lines.count(table[0]) == 1, "Expected one " & table[0]
             doAssert lines[lines.find(expected[0]) .. ^1] == expected, summary
+            st.apply Command(kind: ckAgentLevel, agentLevel: alLook)
+            let stationRows = tables[0][2 .. ^1] & tables[1][2 .. ^1]
+            let pageSize = 30
+            let first = st.flaggedPage(rows = pageSize)
+            let second = st.flaggedPage(offset = pageSize, rows = pageSize)
+            doAssert first["total"] == %stationRows.len and second["total"] == %stationRows.len
+            doAssert first["offset"] == %0 and second["offset"] == %pageSize
+            doAssert first["limit"] == %pageSize and second["limit"] == %pageSize
+            doAssert first["rows"].len == pageSize and first["next"] == %pageSize,
+              "The first page has the wrong size or next offset"
+            doAssert second["next"].kind == JNull
+            doAssert (first["rows"].elems & second["rows"].elems) == (%stationRows).elems,
+              "The pages differ from the Import survey station rows"
+            let past = st.flaggedPage(offset = int.high, rows = pageSize)
+            doAssert past["total"] == %stationRows.len and past["rows"] == newJArray(), $past
+            let all = st.readState(newJObject())["flaggedStations"]
+            doAssert all["total"] == %stationRows.len and all["rows"] == newJArray(), $all
+            doAssert not st.readState(%*{"parts": ["survey"]}).hasKey("flaggedStations"),
+              "A request for survey also returned flaggedStations"
           else:
+            st.checkNoFlaggedRows()
             doAssert "Flagged stations" notin summary, mode & ": " & summary
             doAssert "the Import survey report lists them all" notin summary, summary
             if mode != "restored":

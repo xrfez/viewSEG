@@ -36,7 +36,8 @@ const
   ToolNames* = ["command", "state", "headers", "screenshot", "wait"]
   StateParts* = ["program", "fileList", "files", "panels", "selection", "map", "jobs",
     "messages", "survey", "headers", "memory", "spectra", "displayPresets", "plots", "project",
-    "properties", "compare", "vendorMaps", "quality", "missing", "picks", "geometry", "agent"]
+    "properties", "compare", "vendorMaps", "quality", "missing", "picks", "geometry",
+    "flaggedStations", "agent"]    ## the parts readers can request from `state`
   ShotTargets* = ["window", "plot", "seismic", "aux", "aux plot", "map", "files", "records",
     "headers", "messages",
     "jobs", "toolbar", "statusbar", "spectrum", "fft", "compare"]
@@ -215,7 +216,8 @@ proc toolList*(): string =
         "`total`, `offset`, `rows` page them; `only` picks the rows): the first-break picks " &
         "with the model's time, the residual and the flags, and the stations, positions and " &
         "offsets with the header position's distance from the survey's; each with a " &
-        "`summary`, and a sentence in place of rows when there are none to give. All parts " &
+        "`summary`, and a sentence in place of rows when there are none to give. " &
+        "`flaggedStations` pages the station rows from the last Import survey report. All parts " &
         "unless some are named; the tables give their rows only when named. `agent` is the " &
         "level this run is at (and the saved one when it differs), what each class of " &
          "command may do at it, and `asks` (each a write waiting for an answer: its id, kind, folder and words).",
@@ -233,9 +235,10 @@ proc toolList*(): string =
          "description": "for `picks` and `geometry`: the panel whose record they are of " &
            "(default 1)"},
        "offset": {"type": "integer", "minimum": 0,
-         "description": "for `picks` and `geometry`: the first row of the page (default 0)"},
+         "description": "for `picks`, `geometry` and `flaggedStations`: " &
+           "the first row of the page (default 0)"},
        "rows": {"type": "integer", "minimum": 1, "maximum": MaxRows,
-         "description": "for `picks` and `geometry`: the rows in a page (default " &
+         "description": "for `picks`, `geometry` and `flaggedStations`: the rows in a page (default " &
            $DefaultRows & ", at most " & $MaxRows & "); `total` says how many there are"},
        "only": {"type": "string", "enum": allFilters,
          "description": "for `picks`: all, picked, unpicked, offModel, offNeighbours, " &
@@ -1439,7 +1442,7 @@ proc compareJson(state: AppState): JsonNode =
     "options": toJson(state.compareOptions)}
 
 proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
-  ## The `state` tool.
+  ## The `state` tool, with paged rows for picks, geometry and flagged survey stations.
   var n: JsonNode
   let why = args(arguments, n)
   if why.len > 0: return refused([why])
@@ -1570,6 +1573,8 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   if parts == nil: table.page.limit = 0 # all parts: the summaries; the rows when named
   if "picks" in wanted: r["picks"] = state.picksPart(table)
   if "geometry" in wanted: r["geometry"] = state.geometryPart(table)
+  if "flaggedStations" in wanted:
+    r["flaggedStations"] = flaggedStationsPart(state.joinReport, table.page)
   if "memory" in wanted:
     let m = state.memoryList
     var files = newJArray()
