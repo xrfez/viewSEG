@@ -558,6 +558,10 @@ proc importDatabaseWork*(folder, recordsPath, projectId: string; access: Records
         if not told:
           idle("The records database was not replaced.")
 
+func projectRefusal(name, dir, why: string): string =
+  let shown = if name.len > 0: name else: untitled(dir)
+  "The project " & shown & " (" & dir & "): " & why & "; it was not opened."
+
 proc refusedOpen*(name, dir: string; lock: FileLock; version: int; owner: Owner): string =
   ## The one sentence when the project in `dir` cannot be written; "" when it can.
   ## Names the project and the cause, and ends "it was not opened".
@@ -570,8 +574,20 @@ proc refusedOpen*(name, dir: string; lock: FileLock; version: int; owner: Owner)
       "a newer viewSEG made it"
     else:
       return ""
-  let shown = if name.len > 0: name else: untitled(dir)
-  "The project " & shown & " (" & dir & "): " & why & "; it was not opened."
+  projectRefusal(name, dir, why)
+
+proc folderWriteProblem(dir: string): string =
+  # An old lock file can be writable while the directory denies new files.
+  # Use the same exclusive temporary creation as a project layout save.
+  var f: File
+  try:
+    let probe = fs.createTemporary(f, dir / ProjectLayoutName)
+    try:
+      fs.closeChecked(f, probe)
+    finally:
+      fs.removeFile(probe)
+  except IOError, OSError:
+    result = getCurrentExceptionMsg().splitLines()[0]
 
 proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
     np: NewProject): ProjectNews =
@@ -599,6 +615,11 @@ proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
         except CatchableError: discard
       result.refusal = refusedOpen(result.doc.name, dir, result.lock, result.doc.version,
         result.owner)
+      if result.refusal.len == 0:
+        let why = folderWriteProblem(dir)
+        if why.len > 0:
+          result.refusal = projectRefusal(result.doc.name, dir,
+            "the project folder cannot be written (" & why & ")")
       if result.refusal.len > 0:
         if result.lock.locked: fs.unlock(result.lock)
         ctx.setPhase(result.refusal)

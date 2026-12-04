@@ -622,7 +622,7 @@ in a portable copy, else the user's own: on Linux `~/.config/viewSEG/default`, o
 viewSEG creates the default if it is missing, including when it is named explicitly. If the
 first project cannot open, viewSEG opens the default and keeps the reason in the status line
 and Messages. Files supplied on the command line or dropped at startup open in the project
-that opens.
+that opens. The project folder itself must allow new files even when its lock file is writable.
 
 Whenever no project is open and one is being opened (at the start, and while the default is
 opened in place of a project that could not be), a file or folder opened then (dropped on the window, chosen in a dialog, asked

@@ -33,6 +33,7 @@
 ## On the old start path, the matrix found files and drops sent to default instead of
 ## the last project, mixed project/data paths losing the project, and an explicit missing
 ## default leaving startup without a project.
+## With no folder write check, a writable old lock let startup open the unwritable project.
 ##
 ## The new copy of a project change that cannot be started is said in the message box (the
 ## hook stands in for it), on stderr and in the session log, with the program and the
@@ -48,7 +49,7 @@ when defined(posix):
 when defined(linux):
   import utils/flockfail
 import sdl3_nim
-import utils/waiting
+import utils/[faultyfs, waiting]
 import viewSEG
 import viewSEG/core/[filesystem, persist, projectnif, settingsnif, state]
 import viewSEG/core/app/[defaultproject, relaunch]
@@ -293,6 +294,26 @@ proc main*() =
         doAssert code == 0
         doAssert opened == canonical(target), "first project opened: " & opened
         doAssert not dirExists(config / DefaultProjectName), "opened the default project first"
+
+    block writableLockInReadOnlyFolder:
+      let config = tmp / "read-only-start"
+      let target = tmp / "Read-only project"
+      createDir(target)
+      writeFile(documentOf(target), projectDocument(ProjectDoc(name: "Read-only project")))
+      writeFile(target / LockName, "")
+      # Keep opens of the lock and document working. Creating a sibling of the
+      # layout must fail even under an account that can bypass mode bits.
+      install()
+      fault(target / ProjectLayoutName & ".", fkFail, {foOpen})
+      defer:
+        setFsHook(nil)
+        setIoHook(nil)
+      let opened = observedStart(config, parseCommandLine([target, record]), expectFile = true)
+      doAssert opened.code == 0 and opened.project == canonical(config / DefaultProjectName),
+        $opened
+      doAssert opened.record and target in opened.refusal and
+        "project folder cannot be written" in opened.refusal, $opened
+      doAssert not fileExists(target / OwnerName)
 
     block chooseStartProject:
       let target = tmp / "Requested project"
