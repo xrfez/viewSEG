@@ -44,7 +44,8 @@
 
 import std/[options, os, strutils]
 import viewSEG/core/[agentlevels, coords, vendormaps, versions]
-from viewSEG/core/app/relaunch import ProjectOption
+from viewSEG/core/app/relaunch import ProjectByAgentOption, ProjectOption
+from viewSEG/core/command import CommandOrigin, coAgent, coWindow
 import viewSEG/platform/[paths, winres] # winres: Windows manifest, icon, version, subsystem
 import viewSEG/remote/client
 
@@ -118,6 +119,9 @@ type
     project*: Option[string]
       ## caRun: the project folder to open at the start, as given (`--project`); "" for the
       ## default project; none for the one open at the last quit
+    projectByAgent*: bool
+      ## caRun: an agent asked for `project` (`--project-by-agent`, the program's own
+      ## when it starts again in a project): opened for the session only
     socket*: string ## agent control's socket, as given; "" for the default
     tool*, arguments*: string ## caMcpCall: the tool and its arguments (JSON text)
     png*: string ## caMcpCall: where an image the answer holds goes; "" for nowhere
@@ -152,7 +156,8 @@ func parseCommandLine*(args: openArray[string]): CommandLine =
   ## it);
   ## `--mcp` turns agent control on, `--mcp-level` sets the level for this
   ## run, `--reset-windows` starts with the windows as at a first start and
-  ## `--project[=<folder>]` names the project to open (alone, the default);
+  ## `--project[=<folder>]` names the project to open (alone, the default), as an
+  ## agent's with the program's own `--project-by-agent`;
   ## anything else not starting with `-` names a file; after `--` every
   ## argument names a file.
   result = CommandLine(action: caRun)
@@ -173,6 +178,7 @@ func parseCommandLine*(args: openArray[string]): CommandLine =
     elif options and arg.startsWith("-") and arg != "-":
       case arg
       of "--reset-windows": result.resetWindows = true
+      of ProjectByAgentOption: result.projectByAgent = true
       of "--version", "-v": return CommandLine(action: caVersion)
       of "--paths", "--where": return CommandLine(action: caPaths)
       of "--coords-check": return CommandLine(action: caCoordsCheck)
@@ -290,7 +296,7 @@ proc runProgram*(params: seq[string]) =
       agentLevel: cmd.agentLevel, resetWindows: cmd.resetWindows, tray: true,
       project: if cmd.project.isSome and cmd.project.get.len > 0:
         some(absolutePath(cmd.project.get)) else: cmd.project,
-      relaunch: true))
+      projectBy: if cmd.projectByAgent: coAgent else: coWindow, relaunch: true))
 
 when isMainModule:
   runProgram(commandLineParams())

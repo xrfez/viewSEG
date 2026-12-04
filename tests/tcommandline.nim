@@ -9,7 +9,8 @@
 ## files, `agentOptions` saw "unknown argument --png=shot.png"; before
 ## `--reset-windows` was known, `resetWindows` saw "unknown argument
 ## --reset-windows"; with `--mcp-level` read as an unknown argument,
-## `mcpLevel` found the run was an error.
+## `mcpLevel` found the run was an error; before `--project-by-agent` was known,
+## `project` saw "unknown argument --project-by-agent".
 
 import std/[options, strutils]
 import viewSEG
@@ -87,6 +88,14 @@ proc main*() =
     let after = parseCommandLine(["--", "--mcp-level=look"])
     doAssert after.agentLevel.isNone and after.files == @["--mcp-level=look"], $after
     doAssert "--mcp-level" in Help and "does not change the settings" in Help, Help
+
+  block project:
+    let c = parseCommandLine(["--project=/p/Job", "--project-by-agent"])
+    doAssert c.action == caRun and c.project == some("/p/Job") and c.projectByAgent, $c
+    let typed = parseCommandLine(["--project=/p/Job"])
+    doAssert typed.project == some("/p/Job") and not typed.projectByAgent, "a user's is the user's"
+    doAssert parseCommandLine(["--project"]).project == some("")
+    doAssert parseCommandLine(["a.sgy"]).project.isNone
 
   block resetWindows:
     let c = parseCommandLine(["--reset-windows", "a.sgy"])

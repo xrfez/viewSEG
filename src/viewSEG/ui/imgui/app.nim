@@ -316,6 +316,9 @@ type
     project*: Option[string]
       ## the project folder to open at the start (`--project`), in place of the one open at
       ## the last quit; "" for the default project; none for the usual start
+    projectBy*: CommandOrigin
+      ## who asked for `project`: an agent's (`--project-by-agent`, when the program starts
+      ## again in a project an agent asked for) is opened for the session only
     relaunch*: bool
       ## Project > Open, New and Close, with a project open, quit and start the program
       ## again in the chosen project (`core/app/relaunch`); the program sets it, tests
@@ -2490,7 +2493,8 @@ proc startAgain(ui: var Ui; carried: CarriedOn): int =
   ## `carried` holds (`startNewCopy`); 0, or 1 when it cannot be started.
   releaseInstance()
   let project = ui.core.relaunchProject
-  startNewCopy(getAppFilename(), relaunchArgs(carried, project), project, ui.core.logFile)
+  startNewCopy(getAppFilename(), relaunchArgs(carried, project, ui.core.relaunchBy), project,
+    ui.core.logFile)
 
 proc run*(opts = RunOptions()): int =
   ## Opens the main window and runs the event loop until the window closes, the
@@ -2614,7 +2618,8 @@ proc run*(opts = RunOptions()): int =
   if opts.project.isSome and opts.project.get.len > 0:
     # (a project that cannot be opened leaves the default project open instead; the files
     # named wait for the one that opens)
-    ui.core.apply Command(kind: ckOpenProject, projectPath: opts.project.get)
+    ui.core.apply Command(kind: ckOpenProject, projectPath: opts.project.get,
+      origin: opts.projectBy)
     if opts.openPaths.len > 0:
       ui.core.apply Command(kind: ckBrowse, paths: opts.openPaths, showFirst: true)
   elif opts.openPaths.len > 0:

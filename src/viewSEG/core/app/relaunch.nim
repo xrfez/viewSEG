@@ -6,14 +6,19 @@
 ## makes one, without opening it here; the request follows once it is made. A
 ## state without the frontend (a test) changes the project inside the program
 ## unless it turns this on. This module keeps the request, the make job it
-## waits for, and the command line the new copy is given.
+## waits for, and the command line the new copy is given. A project an agent asked for is
+## opened by the new copy as the agent's (`ProjectByAgentOption`): for the session only,
+## as an agent's open is, so the saved settings do not change.
 
-import ../agentlevels, ../jobs, ../log
+import ../agentlevels, ../command, ../jobs, ../log
 
 const
   ProjectOption* = "--project"
     ## the command line's option that names the project a start opens:
     ## `--project=<folder>`; alone, or with nothing after `=`, the default project
+  ProjectByAgentOption* = "--project-by-agent"
+    ## with `ProjectOption`, the program's own: an agent asked for the project, which the
+    ## start opens as the agent's (the saved settings do not change)
   RelaunchSource = "project" ## the log's source for what is said here
 
 type
@@ -22,6 +27,7 @@ type
     on: bool              ## a project change is a new start
     wanted: bool          ## a new start is asked for
     dir: string           ## the project folder the new copy opens; "" for the default project
+    by: CommandOrigin     ## who asked for the project change
     making: JobId = NoJob ## the job making a project the new copy opens once it is made
 
   CarriedOn* = object
@@ -48,6 +54,10 @@ func dir*(r: Relaunch): string {.inline.} =
   ## The project folder the new copy opens; "" for the default project.
   r.dir
 
+func by*(r: Relaunch): CommandOrigin {.inline.} =
+  ## Who asked for the new start: the new copy opens the project as theirs.
+  r.by
+
 func placeWords(dir: string): string =
   ## How a sentence names the project folder `dir`; "" is the default project.
   if dir.len == 0: "the default project" else: "the project " & dir
@@ -65,17 +75,17 @@ func notStartedWords*(exe, dir, why: string): string =
   "viewSEG could not be started again in " & placeWords(dir) & ": the program " & exe &
     " did not start (" & (if nl < 0: why else: why.substr(0, nl - 1)) & ")."
 
-proc request*(r: var Relaunch; dir: string; log: var MessageLog): bool {.discardable.} =
-  ## Asks for a new start in the project folder `dir` ("" for the default
-  ## project), and says so: true. A second request while one is waiting
+proc request*(r: var Relaunch; dir: string; by: CommandOrigin; log: var MessageLog): bool
+    {.discardable.} =
+  ## Asks, for `by`, for a new start in the project folder `dir` ("" for the
+  ## default project), and says so: true. A second request while one is waiting
   ## changes nothing (false).
   if r.wanted:
     log.add(sevInfo, RelaunchSource, "viewSEG is starting again already: " &
       (if dir.len == 0: "the default project" else: dir) & " is not opened.")
     return false
   result = true
-  r.wanted = true
-  r.dir = dir
+  (r.wanted, r.dir, r.by) = (true, dir, by)
   log.add(sevInfo, RelaunchSource, restartWords(dir))
 
 proc makeFor*(r: var Relaunch; job: JobId; log: var MessageLog) =
@@ -91,17 +101,19 @@ proc tookMade*(r: var Relaunch; job: JobId): bool =
   result = job != NoJob and job == r.making
   if result: r.making = NoJob
 
-proc made*(r: var Relaunch; dir, name: string; log: var MessageLog) =
-  ## The project `name` in folder `dir` was made: the new start in it is asked for.
+proc made*(r: var Relaunch; dir, name: string; by: CommandOrigin; log: var MessageLog) =
+  ## The project `name` in folder `dir` was made for `by`: the new start in it is asked for.
   log.add(sevInfo, RelaunchSource, "Made the project " & name & ".")
-  r.request(dir, log)
+  r.request(dir, by, log)
 
-func relaunchArgs*(c: CarriedOn; dir: string): seq[string] =
+func relaunchArgs*(c: CarriedOn; dir: string; by = coWindow): seq[string] =
   ## The command line of the new copy that opens the project folder `dir`
-  ## ("" for the default project): agent control on at the same socket and
+  ## ("" for the default project) for `by`: agent control on at the same socket and
   ## level when it is on now; the level alone when the run was started with
-  ## one and agent control is off now. No file to open, no other option.
+  ## one and agent control is off now; `ProjectByAgentOption` when an agent asked.
+  ## No file to open, no other option.
   result = @[]
   if c.agent: result.add "--mcp=" & c.socket
   if c.agent or c.levelGiven: result.add "--mcp-level=" & agentLevelWord(c.level)
   result.add ProjectOption & "=" & dir
+  if by == coAgent: result.add ProjectByAgentOption

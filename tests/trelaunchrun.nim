@@ -4,7 +4,9 @@
 ## the connection ends; the program it was asked of ends, and a new copy answers on the same
 ## socket with the second project open; `close project` there starts a third copy, in the
 ## default project. The new copy's command line is read back as the program reads it: agent
-## control at the same socket and level, the project, no file.
+## control at the same socket and level, the project (as the agent's when an agent asked), no
+## file. The agent's open and close are for the session: at the end the saved settings do not
+## name the second project.
 ##
 ## Each change is timed, from the call to the new copy's first answer, and printed.
 ## `VIEWSEG_RELAUNCH_RUNS=<n>` makes n rounds of open and close (one by default).
@@ -15,12 +17,13 @@
 ##
 ## Seen to fail: with the instance lock held to the end of the process, "no new copy
 ## answered" (the new copy said viewSEG is already running); with the new copy started
-## without agent control, "no new copy answered". The answer sent before the server stops is
+## without agent control, "no new copy answered"; with the new copy opening `--project` as the
+## window's, "an agent's open project was saved". The answer sent before the server stops is
 ## tests/tagentserver.nim's.
 
 import std/[json, monotimes, options, os, osproc, posix, strtabs, strutils, times]
 import viewSEG
-import viewSEG/core/[agentlevels, state]
+import viewSEG/core/[agentlevels, persist, state]
 import viewSEG/core/app/[defaultproject, relaunch]
 import utils/[agentclient, waiting]
 
@@ -102,6 +105,10 @@ proc main*() =
       c.agentLevel == some(alChange) and c.project == some("/p/Job") and c.files.len == 0, $c
     let d = parseCommandLine(relaunchArgs(CarriedOn(), ""))
     doAssert not d.agent and d.agentLevel.isNone and d.project == some(""), $d
+    doAssert not c.projectByAgent and not d.projectByAgent
+    let e = parseCommandLine(relaunchArgs(CarriedOn(agent: true, socket: "/s/a.sock",
+      level: alKeep), "/p/Job", coAgent))
+    doAssert e.project == some("/p/Job") and e.projectByAgent, $e
   let root = getTempDir() / ("vrl" & $getCurrentProcessId())
   removeDir(root)
   for d in ["config", "data", "cache", "state"]: createDir(root / "home" / d)
@@ -144,6 +151,11 @@ proc main*() =
     doAssert waitUntil(not alive(was), initDuration(seconds = 20)), "the last copy did not end"
     let text = readFile(output)
     doAssert "already running" notin text, text
+    # the agent's open and close were for the session: the saved settings never name the
+    # second project (neither reopened at the next start nor among the recent ones)
+    let settings = root / "home" / "config" / "viewSEG" / SettingsFileName
+    let saved = if fileExists(settings): readFile(settings) else: ""
+    doAssert second notin saved, "an agent's open project was saved: " & saved
   finally:
     for pid in pidsOf(root): discard posix.kill(Pid(pid), SIGKILL)
     removeDir(root)

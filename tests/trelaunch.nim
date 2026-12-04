@@ -7,19 +7,22 @@
 ##   asks for the new start in it; a make that fails says why and asks for nothing;
 ## - Close asks for a new start in the default project (and it is no longer the project
 ##   reopened at the next start); Close in the default asks for nothing;
-## - an agent below keep is refused as before, and asks for nothing;
+## - an agent below keep is refused as before, and asks for nothing; an agent's Open and New
+##   ask for the new start as the agent's (`relaunchBy`);
 ## - with it off (the state of a test without the window) Open still changes the project
 ##   inside the program;
 ## - the new copy's command line: agent control on at the same socket and level when it is on
 ##   now, the level alone when the run was given one, never a file; the project, or the
-##   default project with nothing after `--project=`.
+##   default project with nothing after `--project=`; `--project-by-agent` after it when an
+##   agent asked.
 ##
 ## Seen to fail: with `openProject` and the close arm not looking at the request, "Open did
 ## not ask for a new start"; with the request made before the make job, "New asked before the
 ## project was made"; with `tookMade` left out of `takeOpened`, "New did not ask for a new
 ## start once made"; with the made project's lock kept, "the made project's lock is still
 ## held"; with `relaunchArgs` passing the level only with agent control on, "--mcp-level given
-## at the start was not passed on".
+## at the start was not passed on"; with `relaunchArgs` leaving out who asked, "an agent's
+## project was not passed on as the agent's".
 ##
 ## Quick; headless.
 
@@ -76,6 +79,7 @@ proc main*() =
       doAssert st.project.dir == home and st.project.revision == revision,
         "Open switched inside the program"
       doAssert st.said("viewSEG starts again in the project " & job) == 1
+      doAssert st.relaunchBy == coWindow
       # a second change asked for meanwhile does not replace the first
       st.apply Command(kind: ckCloseProject)
       doAssert st.relaunchProject == job, st.relaunchProject
@@ -92,6 +96,19 @@ proc main*() =
       st.apply Command(kind: ckOpenProject, projectPath: job, origin: coAgent)
       doAssert not st.relaunchWanted, "an agent below keep asked for a new start"
       st.finish()
+    block agentAsksAsTheAgent:
+      var st = start(config)
+      st.useLiveAgentLevel(alKeep)
+      st.apply Command(kind: ckOpenProject, projectPath: job, origin: coAgent)
+      doAssert st.relaunchWanted and st.relaunchBy == coAgent, "not asked as the agent's"
+      st.finish()
+      var made = start(config)
+      made.useLiveAgentLevel(alKeep)
+      made.apply Command(kind: ckNewProject, projectPath: canonical(fx.dir / "ByAgent"),
+        origin: coAgent)
+      doAssert made.settled(made.relaunchWanted and made.jobs.active.len == 0)
+      doAssert made.relaunchBy == coAgent, "New was not asked as the agent's"
+      made.finish()
     block newMakesThenAsks:
       let fresh = canonical(fx.dir / "Fresh")
       var st = start(config)
@@ -153,6 +170,10 @@ proc main*() =
         @["--mcp=" & sock, "--mcp-level=" & agentLevelWord(level), "--project=/p/Job"]
     doAssert relaunchArgs(CarriedOn(level: alLook, levelGiven: true), "") ==
       @["--mcp-level=look", "--project="], "--mcp-level given at the start was not passed on"
+    doAssert relaunchArgs(CarriedOn(agent: true, socket: sock, level: alKeep), "/p/Job",
+      coAgent) == @["--mcp=" & sock, "--mcp-level=keep", "--project=/p/Job",
+      "--project-by-agent"], "an agent's project was not passed on as the agent's"
+    doAssert relaunchArgs(CarriedOn(), "/p/Job", coWindow) == @["--project=/p/Job"]
   echo "trelaunch: ok"
 
 when isMainModule:

@@ -10057,7 +10057,7 @@ proc openProject(state: var AppState; dir: string; by: CommandOrigin; make = fal
   # with a project open, a new start of the program opens it (D368)
   let relaunch = state.relaunch.on and p.dir.len > 0
   if relaunch and not make:
-    state.relaunch.request(dir, state.log)
+    state.relaunch.request(dir, by, state.log)
     return
   p.job = state.jobs.submit(JobSpec(title: (if make: "Make the project " else:
     "Open the project ") & dir.untitled, lane: jlInteractive),
@@ -10653,7 +10653,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
   if made:
     discard state.jobs.submit(JobSpec(title: "Let the project go", lane: jlInteractive,
       cancellable: false), unlockWork(stageRelease(news.dir, news.lock)))
-    state.relaunch.made(dir, news.doc.name, state.log)
+    state.relaunch.made(dir, news.doc.name, by, state.log)
     return
   let wasIn = p.dir.len > 0
   var wasMarks: seq[(string, string)] = @[]
@@ -14247,6 +14247,10 @@ func relaunchProject*(state: AppState): string {.inline.} =
   ## The project folder the new start opens; "" for the default project.
   state.relaunch.dir
 
+func relaunchBy*(state: AppState): CommandOrigin {.inline.} =
+  ## Who asked for the new start: it opens `relaunchProject` as theirs.
+  state.relaunch.by
+
 proc openDefaultProject*(state: var AppState; then: openArray[Command] = []) =
   ## Opens the default project, made first when its folder holds no project, and
   ## applies `then` once its open is answered, opened or not: at once with none in this run.
@@ -17040,7 +17044,8 @@ proc applyCommand(state: var AppState; cmd: Command) =
       state.log.add(sevInfo, "project", "The default project stays open: it is the one " &
         "open when no other is.")
     elif state.relaunch.on: # a new start opens the default project (D344, D368)
-      if state.relaunch.request("", state.log): state.change(cmd.origin, s): s.lastProject = ""
+      if state.relaunch.request("", cmd.origin, state.log):
+        state.change(cmd.origin, s): s.lastProject = ""
     else:
       let name = state.project.doc.name
       state.leaveProject(restoreUser = true)
