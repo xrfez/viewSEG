@@ -544,8 +544,10 @@ proc reorder*(jobs: Jobs; id: JobId; position: int): bool =
     broadcast(q.changed)
     result = true
 
-proc remove*(jobs: Jobs; id: JobId): bool =
+proc remove*(jobs: Jobs; id: JobId; reportCancellation = false): bool =
   ## Takes a queued or finished job off the list; a queued one never runs.
+  ## With `reportCancellation`, a removed queued job is reported as cancelled by
+  ## `takeFinished` so its caller can finish the operation waiting for it.
   ## False when `id` is running (cancel it first), queued but not
   ## `cancellable` or ordered, or unknown.
   let q = jobs.obj
@@ -558,6 +560,11 @@ proc remove*(jobs: Jobs; id: JobId): bool =
       if spec.ordered or not spec.cancellable: return false
       q.unqueue(i)
       doomed = move q.recs[i].work
+      if reportCancellation:
+        var ended = q.recs[i].info
+        ended.state = jsCancelled
+        ended.finishedAt = getMonoTime()
+        q.finished.add move ended
       broadcast(q.changed)
     q.recs.delete(i)
     inc q.revision

@@ -16406,7 +16406,7 @@ proc applyCmdShowFile(state: var AppState; cmd: Command) =
 proc applyCmdRemoveJob(state: var AppState; cmd: Command) =
   let job = state.jobs.info(cmd.job)
   if job.isNone: state.ignore(cmd, $cmd.job & " is not listed")
-  elif state.jobs.remove(cmd.job):
+  elif state.jobs.remove(cmd.job, reportCancellation = cmd.job == state.joining.job):
     # A queued job never runs now, so it never finishes either: an open
     # left waiting would refuse every later open of its file.
     if job.get.state == jsQueued:

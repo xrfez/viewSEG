@@ -103,6 +103,7 @@ proc main*() =
     doAssert jobs.remove(b)
     doAssert jobs.queued(jlInteractive) == @[c, a]
     doAssert jobs.info(b).isNone
+    doAssert jobs.takeFinished().len == 0, "removing an ordinary queued job reported an end"
     doAssert not jobs.remove(blocker), "a running job was removed"
     doAssert not jobs.reorder(blocker, 0), "a running job was reordered"
     doAssert jobs.queued(jlBackground).len == 0
