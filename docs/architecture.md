@@ -1123,9 +1123,9 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   `memoryDocument`) and back (`ckImportEdits`, read and taken apart on a job,
   `importEditsWork`, one step).
 - **The project** (`project.md`; `core/project`, `core/projectnif`, `core/surveystore`,
-  `core/projectjobs`, `ui/imgui/projectwindow`). An optional folder the user makes for
-  one job, recognised by the `project.nif` in it wherever a folder is named (a listing
-  that finds one opens the project instead, `Msg.listProject`). It holds the document
+  `core/projectjobs`, `ui/imgui/projectwindow`). A folder for one job, recognised by
+  its `project.nif`. Files lists the contents of project folders in the current project.
+  An explicit project open or a user's project drop can switch projects. It holds the document
   (versioned; every path kept relative to the project folder and absolute; a missing data
   folder re-pointed with `ckProjectFolder`), copies of the survey files imported (`survey/files/`,
   each with its original's path, size, time and quick hash) and the survey as imported

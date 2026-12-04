@@ -725,9 +725,10 @@ Each choice the draft left open, with the user's answer (2026-11-15).
 2. **A project is one folder** holding everything. Confirmed.
 3. **New projects go under `~/viewSEG projects/`** by default. Confirmed.
 4. **A project is never put inside one of its data folders.** Confirmed.
-5. **Opening or closing a project closes the session's files and survey;** New project
-   keeps them. Confirmed.
-6. **The program starts with the project that was open at the quit.** Confirmed.
+5. **Opening or closing a project closes its files and unloads its survey.** **New project**
+   starts with no open files or loaded survey.
+6. **Startup follows the project order** under
+   [Opening, making and closing a project](#opening-making-and-closing-a-project).
 7. **Every file opened in a project is matched to its survey**, without the window.
    Confirmed.
 8. **A survey original that changed is said and offered (Update from the original),

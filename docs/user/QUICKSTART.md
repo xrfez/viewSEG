@@ -47,13 +47,24 @@ that plot shows, what it is computed from (your filters, the reference, the unit
 read it and what can mislead. The words for each plot are in
 [What each plot tells you](plots.md).
 
-**Project**, between File and Edit, holds this job's folder: **New project...** makes
-one, **Open project...** and **Recent projects** open one, **Project...** opens its
-window (ticked while it is open) and **Close project** leaves it for the default project.
-A project is always open: the first start makes one named **default** in your settings
-folder and opens it, and a start opens the project open at the last quit, else the default
-one (files given on the command line, or opened while it is being opened, open in it). Close project in the default project
-changes nothing and says so.
+**Project**, between File and Edit, holds this job's folder. **New project...** makes an
+empty project, **Open project...** and **Recent projects** open an existing one, and
+**Project...** opens its window (ticked while it is open). **Close project** returns to the
+default project and leaves it open if it is already active.
+
+| At startup, in order | Project opened |
+|---|---|
+| A project is named with `--project=<folder>` | The named project. Use `--project` alone to select the default. |
+| A project folder or its `project.nif` is passed on the command line or dropped at startup | That project. |
+| Reopen last project is enabled and there is a saved project | The last project. |
+| Otherwise | The default project. |
+
+If the requested project cannot open, viewSEG shows the reason and opens **default**.
+It creates the default project in your settings folder if needed. Data files passed or
+dropped at startup are listed in the project that opens, and viewSEG shows the first file.
+If the default cannot open either, viewSEG shows the reasons in a message box and quits
+before showing the main window.
+
 The toolbar under the menu bar repeats the menus' most used items, in groups set
 apart by a thin line: Open file, Open folder, Reopen with options and Close file (grey while no file is shown); Undo and Redo
 (grey while there is nothing to undo or redo); a button for each plot of the selected
@@ -61,9 +72,8 @@ traces (enabled whenever a file is shown: with no trace selected, a plot opens
 and says which trace to click), then the Reference archive; Jobs. Each has the menu item's name, and its
 shortcut, in its tooltip.
 
-The right end of the toolbar names the project that is open (its icon, then its name;
-**(read-only)** when it is), or dim **No project** when none is (the default project could
-not be made or opened: the Messages say why). A long name is
+The right end of the toolbar shows the open project's icon and name, with **(read-only)**
+when applicable. A long name is
 shortened in the middle, and at a narrow window the name gives way and the icon stays.
 Click it for the same items as the Project menu. Rest the pointer on it for the
 project's folder and, in one line, how many survey files and data folders it holds. The
