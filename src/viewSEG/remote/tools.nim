@@ -2,7 +2,8 @@
 ## application state, as the windows read it and with the commands they
 ## issue (docs/agent-control.md describes them for a user):
 ##
-## - `command`: one `Command` from JSON (`remote/schema`), given to `apply`;
+## - `command`: one `Command` from JSON (`remote/schema`), given to `apply`.
+##   A project Open replies after the destination has been checked on a job.
 ## - `state`: the file list, the open files, the panels (view, display, gain,
 ##   order, the traces at each position, the edits), the selection, the jobs,
 ##   the newest messages, the survey, the Headers window (its tab, the traces
@@ -423,16 +424,18 @@ func correlateSentence(state: AppState): string =
   if state.correlating: return "Correlating with the selected reference."
   "Showing the correlated record."
 
-proc runCommand*(state: var AppState; fe: Frontend; arguments: string;
-    applied: var bool): string =
-  ## The `command` tool: decodes the command, fills what is not given from
-  ## the state, and applies it as a window's command is (a view through the
-  ## frontend, which owns the plot's view, when it has one). The door admits by
-  ## the live level (`core/agentlevel`): a command above it is refused, naming
-  ## the kind, the level it needs and this run's level. A write at write is
-  ## asked and not applied until allowed; below write the level sentence
-  ## refuses it. `applied` is set when it was. The answer says what the program
-  ## logged meanwhile.
+type CommandCall* = object
+  ## A command reply, possibly waiting for a project folder inspection.
+  answer: string
+  job: JobId = NoJob
+  dir: string
+  reply: JsonNode
+
+func restartingAnswer(dir: string): string =
+  startsAgainWords(dir) & ": this connection ends; connect again once it answers."
+
+proc applyCommand(state: var AppState; fe: Frontend; arguments: string;
+    applied: var bool; call: var CommandCall): string =
   var n: JsonNode
   var why = args(arguments, n)
   if why.len > 0: return refused([why])
@@ -501,6 +504,7 @@ proc runCommand*(state: var AppState; fe: Frontend; arguments: string;
       passed = true
   let before = state.log.nextSerial
   let restarting = state.relaunchWanted
+  let preparing = state.relaunchPreparation
   try:
     if kind == ckView and fe.showView != nil and fe.showView(c.panel, c.view):
       discard # the frontend moves its plot next frame and reports the view (ckView)
@@ -509,6 +513,9 @@ proc runCommand*(state: var AppState; fe: Frontend; arguments: string;
     else:
       state.apply c
     applied = true
+    if kind == ckOpenProject and state.relaunchPreparation != preparing:
+      call.job = state.relaunchPreparation
+      call.dir = state.projectOpening
     var said = newJArray()
     var ignored = false
     for e in state.log.since(before):
@@ -518,11 +525,37 @@ proc runCommand*(state: var AppState; fe: Frontend; arguments: string;
     if kind == ckCorrelate: done["sentence"] = %correlateSentence(state)
     if state.takeNotKept: done["kept"] = %false
     if state.relaunchWanted and not restarting:
-      done["restarting"] = %(startsAgainWords(state.relaunchProject) &
-        ": this connection ends; connect again once it answers.")
+      done["restarting"] = %restartingAnswer(state.relaunchProject)
+    call.reply = done
     result = textResult($done, isError = ignored)
   finally:
     if passed: dec state.askPass
+
+proc startCommand*(state: var AppState; fe: Frontend; arguments: string;
+    applied: var bool): CommandCall =
+  ## Applies the admitted command. Poll `commandAnswer` after draining the inbox
+  ## to get its reply once any Open inspection has finished.
+  result.answer = state.applyCommand(fe, arguments, applied, result)
+
+proc commandAnswer*(state: AppState; call: CommandCall): string =
+  ## The reply, or "" while the job still checks the folder.
+  if call.job == NoJob: return call.answer
+  if state.relaunchWanted:
+    if state.relaunchBy == coAgent and state.relaunchProject == call.dir:
+      call.reply["restarting"] = %restartingAnswer(call.dir)
+      return textResult($call.reply)
+    return refused(["The project open was stopped."])
+  if state.relaunchPreparation == call.job: return ""
+  if state.openRefusal.len > 0: return refused([state.openRefusal])
+  result = refused(["The project open was stopped."])
+
+proc runCommand*(state: var AppState; fe: Frontend; arguments: string;
+    applied: var bool): string =
+  ## Applies a command as an agent at the live level. Sets `applied` on dispatch
+  ## and returns the immediate reply and messages. The socket uses `startCommand`
+  ## and `commandAnswer` to wait for an Open inspection before replying.
+  var call: CommandCall
+  result = state.applyCommand(fe, arguments, applied, call)
 
 # --------------------------------------------------------------- state --
 

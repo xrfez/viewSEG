@@ -610,6 +610,12 @@ behind: the program is a new one. What the program was started with for that run
 agent control, when it is on at the change, is on again at the same socket and level
 (docs/agent-control.md); the files named on the command line and `--reset-windows` do not.
 Opening the project open already, and Close in the default project, change nothing.
+Open, Recent projects, a dropped project folder or `project.nif`, and an agent's Open
+check the destination on a background job before asking for a restart. The current
+project stays open while viewSEG checks the document, lock availability, version and
+folder writability. If the check fails, the status line and Messages give the reason,
+and you stay in the current project. After a successful check, the new copy checks the
+destination again and takes its lock.
 If the new copy cannot start, the message box and the session log name the program and show
 the first line of the system's reason. Start viewSEG again after resolving the error.
 

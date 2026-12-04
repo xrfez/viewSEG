@@ -22,12 +22,13 @@
 ## when the project offers an update, "the Project window offers the update"
 ## did not happen (twice of two). With the "Use the survey loaded now" tick drawn for a loaded survey, "the
 ## New project window offers the survey loaded now".
+## With Open restarting before the check, the refused menu or toolbar choice ends the run.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
 import std/[math, monotimes, options, os, strutils]
 import parseSEG
-import viewSEG/core/[geometry, state]
+import viewSEG/core/[geometry, persist, settingsnif, state]
 import viewSEG/ui/imgui/[app, projectwindow]
 import viewSEG/view/theme
 import utils/[fixtures, waiting]
@@ -199,6 +200,44 @@ proc main*() =
     var o2 = opts
     o2.openPaths = @[]
     runSteps(again, o2)
+
+    let refusedConfig = fx.dir / "refused-config"
+    createDir(refusedConfig)
+    let recent = @[fx.dir / "Missing from menu", fx.dir / "Missing from toolbar"]
+    writeFile(refusedConfig / SettingsFileName, settingsDocument(Settings(recentProjects: recent)))
+    steps.setLen 0
+    step("the project window is ready", proc (f: FrameInfo) = f.keepInMainWindow(),
+      proc (f: FrameInfo): bool = f.core.project.dir == dir)
+    proc openRefused(fromMark, target: string; recent: bool) =
+      proc showMenu(f: FrameInfo) =
+        answer = @[target]
+        f.click(f.markOf(fromMark).centre)
+      proc refused(f: FrameInfo): bool =
+        doAssert not f.core.relaunchWanted, "a refused choice requested a restart"
+        doAssert f.core.project.dir == dir, "a refused choice left the project"
+        if target in f.core.openRefusal: return "there is no project.nif" in f.core.openRefusal
+        let item = if recent:
+            "menu.project." & $f.core.settings.recentProjects.find(target)
+          else: "menu.Open project..."
+        if f.markOf(item).size.x > 0 and wait mod 5 == 0:
+          f.click(f.markOf(item).centre)
+        elif f.markOf("menu.Open project...").size.x == 0 and wait mod 6 == 3:
+          f.click(f.markOf(fromMark).centre)
+        elif recent and f.markOf(item).size.x == 0:
+          let submenu = f.markOf("menu.Recent projects")
+          if submenu.size.x > 0: f.moveMouse(submenu.centre)
+        result = false
+      step("refused Open from " & fromMark & " for " & target.extractFilename, showMenu, refused)
+    for (fromMark, name, target) in [("menu.Project", "Empty from menu", recent[0]),
+        ("tool.project", "Empty from toolbar", recent[1])]:
+      let empty = fx.dir / name
+      createDir(empty)
+      openRefused(fromMark, empty, false)
+      openRefused(fromMark, target, true)
+    o2.configDir = some(refusedConfig)
+    o2.project = some(dir)
+    o2.relaunch = true
+    runSteps(steps, o2)
   echo "tguiproject: done"
 
 when isMainModule:

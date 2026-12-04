@@ -28,12 +28,19 @@
 ## on the map: 0" (the copies' new store, not their layers).
 ## With the kill sent while the shown file is still being checked, it is ignored once ("its edits
 ## wait") and "the kill is not back".
-import std/[algorithm, atomics, os, sequtils, strutils, times]
+## With Open requesting a restart before inspecting the folder, "empty: Open asked to restart".
+## Allowing a cancelled inspection to post success makes "cancelled Open asked to restart" fail.
+## Accepting mail from a replaced job makes "replaced Open asked to restart" fail.
+## Skipping the held-lock, newer-version, or writability refusal requests a restart for that
+## folder. Skipping the lock error check tells users that another viewSEG has the folder open.
+## Refusing a missing lock file reports a lock error for the newer-version project.
+## Sending Open to the ordinary open job leaves the empty folder's refusal status blank.
+import std/[algorithm, atomics, options, os, sequtils, strutils, times]
 when not defined(windows):
   from std/posix import mkfifo
 import parseSEG
-import viewSEG/core/[filesystem, project, projectnif, state]
-import utils/[fixtures, waiting]
+import viewSEG/core/[agentlevels, filesystem, jobs, project, projectnif, state]
+import utils/[faultyfs, fixtures, waiting]
 
 var surveyOpens, originalOpens: Atomic[int]
 var watched: string ## the survey files' names opened are counted
@@ -82,9 +89,103 @@ proc filesIn(dir: string): seq[string] =
   ## The files under `dir` (none when it is not there), without the empty folders.
   for p in walkDirRec(dir): result.add p
 
+proc checkOpenBeforeRestart(root: string) =
+  let config = root / "open-config"
+  var st = start(config)
+  defer: discard st.shutdown()
+  st.keepDefaultProjectIn(config)
+  st.openDefaultProject()
+  doAssert st.settle(st.inProject and st.jobs.active.len == 0)
+  st.relaunchOnProjectChange(true)
+  st.useLiveAgentLevel(alKeep)
+  let current = st.project.dir
+  let records = st.recordsFile
+  let held = root / "held"
+  createDir(held)
+  var lock = fs.lockFile(held / LockName, initDuration())
+  doAssert lock.locked, lock.failure
+  defer: fs.unlock(lock)
+  install()
+  defer:
+    setFsHook(nil)
+    setIoHook(nil)
+  let cases = [("empty", "there is no project.nif"), ("held", "has it open"),
+    ("newer", "a newer viewSEG made it"), ("unreadable", "project.nif cannot be read"),
+    ("read-only", "the project folder cannot be written"),
+    ("lock-error", "the project's lock file cannot be opened"),
+    ("missing", "there is no project.nif")]
+  for (name, reason) in cases:
+    let dir = root / name
+    if name != "missing": createDir(dir)
+    let doc = dir / ProjectFileName
+    if name notin ["empty", "missing"]:
+      var text = projectDocument(ProjectDoc(name: name))
+      if name == "newer":
+        let version = "(version " & $ProjectVersion & ")"
+        doAssert version in text
+        text = text.replace(version, "(version " & $(ProjectVersion + 1) & ")")
+      writeFile(doc, text)
+    case name
+    of "unreadable": fault(doc, fkFail, {foRead})
+    of "read-only":
+      writeFile(dir / LockName, "")
+      fault(dir, fkFail, {foWrite})
+    of "lock-error": fault(dir / LockName, fkFail, {foOpen})
+    else: discard
+    defer: fault(dir, fkNone)
+    template refusedOpen(cmd: Command) =
+      let before = st.log.nextSerial
+      st.apply cmd
+      doAssert st.settle(st.jobs.active.len == 0 and not st.fileList.scanning)
+      doAssert not st.relaunchWanted, name & ": Open asked to restart"
+      doAssert reason in st.openRefusal, name & ": " & st.openRefusal
+      var logged = false
+      for e in st.log.since(before):
+        if e.text == st.openRefusal: logged = true
+      doAssert logged, name & ": no reason logged"
+      doAssert st.project.dir == current and st.recordsFile == records
+    refusedOpen Command(kind: ckOpenProject, projectPath: dir)
+    refusedOpen Command(kind: ckOpenProject, projectPath: dir, origin: coAgent)
+    if fileExists(doc):
+      refusedOpen Command(kind: ckBrowse, paths: @[dir], projectDrop: true)
+      refusedOpen Command(kind: ckBrowse, paths: @[doc], projectDrop: true)
+
+  let good = root / "good"
+  createDir(good)
+  writeFile(good / ProjectFileName, projectDocument(ProjectDoc(name: "Good")))
+  # The stalled inspection must leave the current project usable and can be cancelled.
+  fault(good / ProjectFileName, fkHang, {foRead})
+  block:
+    defer: release(good / ProjectFileName)
+    st.apply Command(kind: ckOpenProject, projectPath: good)
+    doAssert st.settle(hung() > 0)
+    doAssert not st.relaunchWanted and st.project.dir == current
+    doAssert st.jobs.cancel(st.relaunchPreparation)
+  doAssert st.settle(st.jobs.active.len == 0 and st.projectOpening.len == 0)
+  doAssert not st.relaunchWanted, "cancelled Open asked to restart"
+
+  # A completion cannot act on the slot after another project job took it.
+  fault(good / ProjectFileName, fkHang, {foRead})
+  block:
+    defer: release(good / ProjectFileName)
+    st.apply Command(kind: ckOpenProject, projectPath: good)
+    doAssert st.settle(hung() > 0)
+    st.openStartupProject(some(current), coWindow, @[])
+  doAssert st.settle(st.jobs.active.len == 0 and st.projectOpening.len == 0)
+  doAssert not st.relaunchWanted, "replaced Open asked to restart"
+
+  st.apply Command(kind: ckBrowse, paths: @[good], projectDrop: true)
+  doAssert st.settle(st.relaunchWanted and st.jobs.active.len == 0),
+    "a usable drop did not ask to restart: " & st.openRefusal
+  doAssert st.relaunchProject == canonical(good)
+  doAssert not fileExists(good / LockName) and not fileExists(good / OwnerName),
+    "the inspection left a lock or owner file"
+  doAssert uiCalls().len == 0, $uiCalls()
+
 proc main*() =
 
   withFixtures fx:
+    checkOpenBeforeRestart(fx.dir)
     let field = fx.dir / "field"
     createDir(field)
     let record = field / "stations-only.sgd"

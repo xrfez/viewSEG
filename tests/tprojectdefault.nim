@@ -32,6 +32,9 @@
 ## With the refusal saying the project waits, the log did not hold "is not opened: ask again".
 ## With startup answering the queue instead of abandoning it when no project could open,
 ## the queued browse listed files without a project.
+## Running adoption during inspection writes project files. Opening the probe with lock-file
+## creation makes a lock file where there was none.
+## Leaving the probe handle open prevents a later open from taking the lock.
 ##
 ## Quick; headless.
 
@@ -85,13 +88,23 @@ proc inspectFolder(root: string) =
   let box = initInbox()
   let jobs = initJobs()
   defer: discard jobs.stop()
-  var mail: seq[Msg] = @[]
-  let job = jobs.submit(JobSpec(title: "Inspect the project", lane: jlInteractive),
-    inspectProjectWork(dir, box.poster))
-  doAssert waitUntil((box.drainInto(mail); mail.len > 0))
-  doAssert mail[0].kind == mkProject and mail[0].job == job and
-    mail[0].news.kind == pnInspected and mail[0].news.openProblem.len == 0
+  proc inspect() =
+    var mail: seq[Msg] = @[]
+    let job = jobs.submit(JobSpec(title: "Inspect the project", lane: jlInteractive),
+      inspectProjectWork(dir, box.poster))
+    doAssert waitUntil((box.drainInto(mail); mail.len > 0))
+    doAssert mail[0].kind == mkProject and mail[0].job == job and
+      mail[0].news.kind == pnInspected and mail[0].news.openProblem.len == 0
+
+  inspect()
+  let path = dir / LockName
+  doAssert not fileExists(path), "the inspection created a lock file"
   doAssert toSeq(walkFiles(dir / "*")) == @[doc], "the inspection wrote project files"
+  writeFile(path, "")
+  inspect()
+  var lock = fs.lockFile(path, initDuration())
+  defer: fs.unlock(lock)
+  doAssert lock.locked, "the inspection retained the lock"
 
 proc main*() =
   install()

@@ -1,7 +1,7 @@
 ## A project change as a new start of the program, without a window (core/app/relaunch):
 ##
 ## - with it on and a project open, Open records the request for a new start in the project
-##   asked for and leaves the session as it is (the project open stays, no open job starts);
+##   asked for once a job checks its folder, and leaves the session project in place;
 ##   opening the project that is open asks for nothing;
 ## - New makes the project's folder on its job, does not open it, lets its lock go, and then
 ##   asks for the new start in it; a make that fails says why and asks for nothing;
@@ -129,7 +129,9 @@ proc main*() =
       var st = start(config)
       let revision = st.project.revision
       st.apply Command(kind: ckOpenProject, projectPath: job)
-      doAssert st.relaunchWanted, "Open did not ask for a new start"
+      doAssert not st.relaunchWanted, "Open asked before the folder was checked"
+      doAssert st.settled(st.relaunchWanted and st.jobs.active.len == 0),
+        "Open did not ask for a new start"
       doAssert st.relaunchProject == job, st.relaunchProject
       doAssert st.jobs.active.len == 0, "Open switched inside the program: " &
         $st.jobs.active.mapIt(it.spec.title)
@@ -159,7 +161,8 @@ proc main*() =
       var st = start(config)
       st.useLiveAgentLevel(alKeep)
       st.apply Command(kind: ckOpenProject, projectPath: job, origin: coAgent)
-      doAssert st.relaunchWanted and st.relaunchBy == coAgent, "not asked as the agent's"
+      doAssert st.settled(st.relaunchWanted and st.jobs.active.len == 0)
+      doAssert st.relaunchBy == coAgent, "not asked as the agent's"
       st.finish()
       var made = start(config)
       made.useLiveAgentLevel(alKeep)

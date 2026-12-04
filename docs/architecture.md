@@ -1128,7 +1128,9 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
 - **The project** (`project.md`; `core/project`, `core/projectnif`, `core/surveystore`,
   `core/projectjobs`, `ui/imgui/projectwindow`). A folder for one job, recognised by
   its `project.nif`. Files lists the contents of project folders in the current project.
-  An explicit project open or a user's project drop can switch projects. It holds the document
+  An explicit project open or a user's project drop runs `inspectProjectWork` on the
+  interactive lane before requesting a restart. The new copy opens and locks the project.
+  A project holds the document
   (versioned; every path kept relative to the project folder and absolute; a missing data
   folder re-pointed with `ckProjectFolder`), copies of the survey files imported (`survey/files/`,
   each with its original's path, size, time and quick hash) and the survey as imported
@@ -1146,8 +1148,8 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
    arrangement and the windows' job settings); closing it
   (`leaveProject`) brings back the user's own. In the program a project change, with a
   project open, is not made here: the frontend turns `relaunchOnProjectChange` on, the
-  command records the project the new start opens (`core/app/relaunch`; New makes the
-  project first, on its job, without opening it), and the frontend quits as for Quit and
+  command records the project the new start opens (`core/app/relaunch`). An Open job
+  checks the destination first and a New job makes it first. The frontend quits as for Quit and
   starts the program again with `--project=<folder>` and, when agent control is on, its
   socket and level, and `--project-by-agent` when an agent asked (the new start opens the
   project as the agent's: for the session only). A state without the frontend (the core's tests) changes the project in

@@ -1,6 +1,8 @@
 ## The jobs of a project (docs/project.md), each off the UI thread: a project
 ## folder may be on a drive that does not answer, and its survey is large.
 ##
+## - `inspectProjectWork` checks the document, lock and writability before a restart.
+##   It leaves the new copy to open the project and keep its lock.
 ## - `openProjectWork` (interactive lane) reads the project document, takes
 ##   the lock between programs, reads the project's window arrangement,
 ##   removes leftover shot-log temporaries, and looks at its data folders
@@ -698,9 +700,10 @@ proc inspectProjectWork*(dir: string; to: Poster): JobWork =
   result = proc (ctx: JobContext) {.gcsafe.} =
     let inspected = readOrMakeProject(ctx, dir, false, false, NewProject(), probe = true)
     let reason = if inspected.failure.len > 0: inspected.failure else: inspected.refusal
-    if ctx.progress(1, 1):
-      to.post(ctx.id, ProjectNews(dir: dir, kind: pnInspected,
-        openProblem: (if reason.len > 0: requestedProjectFailure(dir, reason) else: "")))
+    if not ctx.commit(): raise newException(JobCancelledError, "cancelled")
+    discard ctx.progress(1, 1)
+    to.post(ctx.id, ProjectNews(dir: dir, kind: pnInspected,
+      openProblem: (if reason.len > 0: requestedProjectFailure(dir, reason) else: "")))
 
 proc isStartupProject(path, dir, defaultDir: string): bool =
   if dir != path or dir == defaultDir: return true

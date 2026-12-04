@@ -8,8 +8,8 @@
 ## next frame, so they see it drawn; one screenshot a frame. A `wait` is
 ## kept and looked at every frame until it holds on two frames in a row
 ## (what a job that ended meanwhile posted is then taken in) or its time is
-## up. A `headers` call is kept until the job reading its trace has ended
-## (the file's map may be on a drive that does not answer).
+## up. A `headers` call or project Open command is kept while its job reads
+## the trace or checks the folder.
 ##
 ## What agents do goes to the log (source `agent`) without burying the
 ## user's own messages: every command, with what it said, and every
@@ -23,7 +23,7 @@
 ## last call: a shell's `--mcp-call` connects, calls and disconnects within
 ## milliseconds, and the sign would show it for one frame.
 
-import std/[json, monotimes, os, strutils, tables, times]
+import std/[json, monotimes, options, os, strutils, tables, times]
 import ../core/[agentask, state]
 import protocol, server, strips, tools
 
@@ -59,6 +59,7 @@ type
     version: string ## for the start under way
     queue: seq[Call] ## taken, not answered yet
     waits: seq[Waiting]
+    opening: Option[tuple[call: Call; ask: CommandCall]] ## Open checking a project folder
     reading: seq[tuple[call: Call; ask: HeaderCall; written: bool]]
       ## `headers` calls whose trace is being read
     calls: seq[Call] ## scratch
@@ -169,6 +170,7 @@ proc stop*(c: var AgentControl; state: var AppState; deadline = getMonoTime() + 
     c.server.stop(deadline)
     c.queue.setLen 0
     c.waits.setLen 0
+    c.opening = none(typeof(c.opening.get))
     c.reading.setLen 0
     c.names.clear()
     c.announced.clear()
@@ -259,6 +261,11 @@ proc serve*(c: var AgentControl; state: var AppState; fe: Frontend; now = getMon
   c.server.takeCalls(c.calls, c.events)
   for e in c.events: c.note(state, e, now)
   for call in c.calls.mitems: c.queue.add move call
+  if c.opening.isSome:
+    let answer = state.commandAnswer(c.opening.get.ask)
+    if answer.len > 0:
+      c.respond(state, c.opening.get.call, answer)
+      c.opening = none(typeof(c.opening.get))
   var done = 0
   var shot = false
   var applied = false
@@ -277,9 +284,11 @@ proc serve*(c: var AgentControl; state: var AppState; fe: Frontend; now = getMon
                   else: c.said(state, call.client, "\"" & call.tool & "\" calls", line, now)
     case call.tool
     of "command":
-      let answer = state.runCommand(fe, call.arguments, applied)
+      let ask = state.startCommand(fe, call.arguments, applied)
       if applied: c.commandFrame = c.frame
-      c.respond(state, call, answer)
+      let answer = state.commandAnswer(ask)
+      if answer.len > 0: c.respond(state, call, answer)
+      else: c.opening = some((call, ask))
     of "state": c.respond(state, call, state.stateReport(fe, call.arguments), written)
     of "headers":
       var ask = state.askTraceHeaders(call.arguments)

@@ -22,6 +22,7 @@
 ## the `restarting` check; with the new copy opening `--project` as the
 ## window's, "an agent's open project was saved". The answer sent before the server stops is
 ## tests/tagentserver.nim's.
+## Replying before the folder inspection says "The project open was stopped" for a missing folder.
 
 import std/[json, monotimes, options, os, osproc, posix, strtabs, strutils, times]
 import viewSEG
@@ -148,6 +149,16 @@ proc main*() =
     doAssert waitUntil((p = projectOf(socket); p != nil), initDuration(seconds = AnswerWithin)),
       "the program did not answer"
     doAssert p{"path"}.getStr == user, p{"path"}.getStr
+    block refusedOpen:
+      var client = connectAgent(socket)
+      defer: client.close()
+      doAssert client.initialize() != nil
+      let refused = client.call("command", %*{"kind": "open project",
+        "projectPath": root / "missing"})
+      doAssert refused.failed and "there is no project.nif" in refused.text, $refused
+      let stillOpen = client.call("state", %*{"parts": ["project"]})
+      doAssert not stillOpen.failed and parseJson(stillOpen.text){"project"}{"path"}.getStr ==
+        user, "a refused Open lost the connection or project"
     var was = first.processID
     let runs = max(1, parseInt(getEnv("VIEWSEG_RELAUNCH_RUNS", "1")))
     for run in 1 .. runs:

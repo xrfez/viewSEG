@@ -3022,7 +3022,7 @@ func shotRedoCount*(state: AppState; i: int): int =
   if i < 0 or i >= state.shotLogs.len: 0 else: state.shotLogs[i].redo.len
 
 func projectOpening*(state: AppState): string =
-  ## The project folder being opened (or made); "" for none.
+  ## The project folder being checked, opened or made. "" for none.
   if state.project.job != NoJob: state.project.jobDir else: ""
 
 func joins*(state: AppState): lent seq[Joined] {.inline.} =
@@ -10046,8 +10046,9 @@ proc openFailed(state: var AppState; sentence: string; tryDefault: bool; refused
 
 proc openProject(state: var AppState; dir: string; by: CommandOrigin; make = false;
     np = NewProject(); useSurvey = false; orMake = false) =
-  ## Opens (with `make`, first makes; with `orMake`, makes when it holds no project) the
-  ## project in folder `dir`, on a job (`openProjectWork`); `takeOpened` takes it in.
+  ## Schedules Open or New for `dir`. When Open would restart the program, the
+  ## job checks the folder first. Otherwise it opens the project and also makes
+  ## it with `make`, or with `orMake` if the document is missing.
   template p: untyped = state.project
   if p.job != NoJob:
     state.log.add(sevWarning, "project", "The project " & p.jobDir.untitled & " is being " &
@@ -10066,14 +10067,15 @@ proc openProject(state: var AppState; dir: string; by: CommandOrigin; make = fal
     return
   # with a project open, a new start of the program opens it (D368)
   let relaunch = state.relaunch.on and p.dir.len > 0
-  if relaunch and not make:
-    state.relaunch.request(dir, by, state.log)
-    return
+  let work = if relaunch and not make:
+      state.openRefusal = ""
+      inspectProjectWork(dir, state.inbox.poster)
+    else:
+      openProjectWork(dir, state.inbox.poster, make, np, addr state.disk, orMake)
   p.job = state.jobs.submit(JobSpec(title: (if make: "Make the project " else:
-    "Open the project ") & dir.untitled, lane: jlInteractive),
-    openProjectWork(dir, state.inbox.poster, make, np, addr state.disk, orMake))
+    "Open the project ") & dir.untitled, lane: jlInteractive), work)
   (p.jobDir, p.jobBy, p.useSurvey) = (dir, by, useSurvey)
-  if relaunch: state.relaunch.makeFor(p.job, state.log)
+  if relaunch and make: state.relaunch.makeFor(p.job, state.log)
 
 func defaultProjectOptions(state: AppState): NewProject =
   NewProject(name: DefaultProjectName, presets: state.kept.displayPresets,
@@ -14253,8 +14255,12 @@ func defaultProjectDir*(state: AppState): string {.inline.} =
 proc relaunchOnProjectChange*(state: var AppState; on: bool) =
   ## With `on`, Project > Open, New and Close, asked with a project open, ask for a new
   ## start of the program in the chosen project (`relaunchWanted`) instead of changing it
-  ## here; the frontend of the program turns it on. Off, the project changes here.
+  ## here. Open checks the folder on a job before asking. Off, the project changes here.
   state.relaunch.turn(on)
+
+func relaunchPreparation*(state: AppState): JobId =
+  ## The job checking or making the next project before a restart, or `NoJob`.
+  if state.relaunch.on and state.inProject: state.project.job else: NoJob
 
 func relaunchWanted*(state: AppState): bool {.inline.} =
   ## Whether a new start of the program is asked for: the frontend quits and starts it

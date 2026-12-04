@@ -51,6 +51,8 @@ read it and what can mislead. The words for each plot are in
 empty project, **Open project...** and **Recent projects** open an existing one, and
 **Project...** opens its window (ticked while it is open). **Close project** returns to the
 default project and leaves it open if it is already active.
+Open and Recent projects check the destination before restarting. If the check fails,
+the reason appears in the status line and the current project stays open.
 
 | At startup, in order | Project opened |
 |---|---|
@@ -59,7 +61,7 @@ default project and leaves it open if it is already active.
 | Reopen last project is enabled and there is a saved project | The last project. |
 | Otherwise | The default project. |
 
-If the requested project cannot open, viewSEG shows the reason and opens **default**.
+If the requested project cannot open at startup, viewSEG shows the reason and opens **default**.
 It creates the default project in your settings folder if needed. Data files passed or
 dropped at startup are listed in the project that opens, and viewSEG shows the first file.
 If the default cannot open either, viewSEG shows the reasons in a message box and quits
