@@ -1,16 +1,17 @@
 ## The job tables of the records database (`core/records/schema`): a new file
 ## holds `job_source`, `job_source_text` and `job_receiver`, and `user_version`
-## is 2. A valid row can be inserted in each. The check on `valid` refuses 2.
+## is 3. A valid row can be inserted in each. The check on `valid` refuses 2.
 ## The unique keys refuse a duplicate. Deleting a `job_source` row removes its
 ## `job_source_text` rows.
 ##
 ## Seen to fail: with no second migration step, a new database has no
 ## `job_source` (`SELECT count(*) FROM sqlite_schema WHERE name = 'job_source'`
-## is 0) and `user_version` is 1.
+## is 0) and `user_version` is 1. Without the third step the preplot tables are absent.
+## Removing the finite northing check allowed a replacement with NaN to commit.
 
-import std/os
+import std/[options, os]
 import viewSEG/core/store/db
-import viewSEG/core/records/schema
+import viewSEG/core/records/[jobqueries, schema]
 
 const
   SourceCols = [
@@ -69,7 +70,13 @@ proc main*() =
       doAssert d.scalar(
         "SELECT count(*) FROM sqlite_schema WHERE name = 'job_receiver'") == 1,
         "job_receiver is absent"
-      doAssert d.scalar("PRAGMA user_version") == 2, "user_version is not 2"
+      for table in ["preplot_receiver", "preplot_source"]:
+        doAssert d.scalar("SELECT count(*) FROM pragma_table_list WHERE name = '" &
+          table & "' AND wr = 1 AND strict = 1") == 1, table
+        doAssert d.columns(table) == @["line", "point", "easting", "northing", "elevation"]
+        d.exec "INSERT INTO " & table & "(line,point) VALUES(1.5,2.5)"
+        doAssert d.refused("INSERT INTO " & table & "(line,point) VALUES(1.5,2.5)")
+      doAssert d.scalar("PRAGMA user_version") == 3
       doAssert d.columns("job_source") == @SourceCols, $d.columns("job_source")
       doAssert d.columns("job_source_text") == @TextCols
       doAssert d.columns("job_receiver") == @ReceiverCols, $d.columns("job_receiver")
@@ -77,6 +84,27 @@ proc main*() =
         "'job_source_station'") == 1, "the station index is absent"
       doAssert d.scalar("SELECT count(*) FROM sqlite_schema WHERE name IN " &
         "('job_segment', 'job_fold')") == 0
+
+    block preplot:
+      var data = SurveyPreplot(supplied: {ppReceiver, ppSource})
+      let receiver = PreplotStation(line: 1.25, point: 9, easting: some(105.25))
+      data.stations[ppReceiver] = @[receiver]
+      data.stations[ppSource] = @[PreplotStation(line: 7, point: 8)]
+      d.replaceSurvey([], [], false, preplot = data)
+      doAssert d.scalar("SELECT count(*) FROM preplot_receiver WHERE line=1.25 AND point=9 " &
+        "AND easting=105.25 AND northing IS NULL AND elevation IS NULL") == 1
+      for bad in [NaN, Inf, -Inf]:
+        data.stations[ppReceiver].setLen(0)
+        data.stations[ppSource][0].northing = some(bad)
+        doAssertRaises StoreError: d.replaceSurvey([], [], false, preplot = data)
+        doAssert d.scalar("SELECT count(*) FROM preplot_receiver") == 1
+        doAssert d.scalar("SELECT count(*) FROM preplot_source WHERE northing IS NULL") == 1
+      data = SurveyPreplot(supplied: {ppSource})
+      d.replaceSurvey([], [], false, preplot = data)
+      doAssert d.scalar("SELECT count(*) FROM preplot_source") == 0
+      doAssert d.scalar("SELECT count(*) FROM preplot_receiver") == 1
+      d.clearSurveyRows()
+      doAssert d.scalar("SELECT count(*) FROM preplot_receiver") == 0
 
     block rows:
       d.exec "INSERT INTO job_source(log_key, row_n, valid, status_text, " &

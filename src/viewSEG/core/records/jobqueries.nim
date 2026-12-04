@@ -305,9 +305,47 @@ proc setTemplateReceivers*(db: Database; totals: openArray[TemplateReceivers];
   db.alone "setTemplateReceivers":
     db.writeTemplate(totals, hasTemplate)
 
+type
+  PreplotKind* = enum
+    ## The station file which supplies the planned positions.
+    ppReceiver, ppSource
+
+  PreplotStation* = object
+    ## A station's identity and placed survey coordinates.
+    line*, point*: float64
+    easting*, northing*, elevation*: Option[float64]
+
+  SurveyPreplot* = object
+    ## Only a supplied kind is replaced. An empty supplied kind clears its table.
+    supplied*: set[PreplotKind]
+    stations*: array[PreplotKind, seq[PreplotStation]]
+
+const PreplotTables = [ppReceiver: "preplot_receiver", ppSource: "preplot_source"]
+
+proc writePreplot(db: Database; kind: PreplotKind; stations: openArray[PreplotStation]) =
+  let table = PreplotTables[kind]
+  db.exec "DELETE FROM " & table
+  let ins = db.prepare("INSERT INTO " & table &
+    "(line,point,easting,northing,elevation) VALUES(?,?,?,?,?) ON CONFLICT(line,point) DO NOTHING")
+  for row in stations:
+    needFinite("preplot line", row.line)
+    needFinite("preplot point", row.point)
+    if row.easting.isSome: needFinite("preplot easting", row.easting.get)
+    if row.northing.isSome: needFinite("preplot northing", row.northing.get)
+    if row.elevation.isSome: needFinite("preplot elevation", row.elevation.get)
+    ins.bindFloat(1, row.line)
+    ins.bindFloat(2, row.point)
+    ins.bindReal(3, row.easting)
+    ins.bindReal(4, row.northing)
+    ins.bindReal(5, row.elevation)
+    ins.once()
+
 proc replaceSurvey*(db: Database; rows: openArray[JobReceiverRow];
-    totals: openArray[TemplateReceivers]; hasTemplate: bool; keep = false) =
+    totals: openArray[TemplateReceivers]; hasTemplate: bool; keep = false;
+    preplot = SurveyPreplot()) =
   ## Replaces the receiver stations and sets `template_receivers` in one transaction.
+  ## Replaces each supplied preplot in the same transaction, keeping the first
+  ## position per station. Every supplied number must be finite.
   ## The receiver replace is `replaceReceivers`; the totals are `setTemplateReceivers`.
   ## With `keep`, a station that remains keeps a stored `template_sources` when the
   ## rows bring none. A non-finite line or point in either list is refused and
@@ -321,12 +359,15 @@ proc replaceSurvey*(db: Database; rows: openArray[JobReceiverRow];
       needFinite("replaceSurvey: template line", total.line)
       needFinite("replaceSurvey: template point", total.point)
   db.alone "replaceSurvey":
+    for kind in preplot.supplied:
+      db.writePreplot(kind, preplot.stations[kind])
     db.writeReceivers(rows, keep)
     db.writeTemplate(totals, hasTemplate)
 
 proc clearSurveyRows*(db: Database) =
-  ## Deletes every receiver row and sets `template_receivers` NULL on every source
+  ## Deletes both preplot tables' rows and every receiver result, and sets `template_receivers` NULL on every source
   ## row. Source rows stay. No file is touched.
   db.alone "clearSurveyRows":
+    for table in PreplotTables: db.exec "DELETE FROM " & table
     db.exec ClearReceiversSql
     db.exec ClearTemplateSql

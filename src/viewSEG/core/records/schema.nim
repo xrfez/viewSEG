@@ -134,6 +134,18 @@ CREATE TABLE job_receiver(
   content_id INTEGER REFERENCES content(id) ON DELETE SET NULL,
   UNIQUE(line, point)
 ) STRICT;
+""",
+  """
+CREATE TABLE preplot_receiver(
+  line REAL NOT NULL, point REAL NOT NULL,
+  easting REAL, northing REAL, elevation REAL,
+  PRIMARY KEY(line, point)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE preplot_source(
+  line REAL NOT NULL, point REAL NOT NULL,
+  easting REAL, northing REAL, elevation REAL,
+  PRIMARY KEY(line, point)
+) STRICT, WITHOUT ROWID;
 """]
   ## The steps in order. Step 1 is what is remembered about files: `content` (one
   ## row per distinct file content, with `(size, quick)` and a unique `full` once
@@ -144,4 +156,5 @@ CREATE TABLE job_receiver(
   ## documents and of imports. `meta` starts with `changeSeq` 0. Step 2 adds the
   ## job tables: `job_source` (one row per shot-log row), `job_source_text` (the
   ## log's other columns) and `job_receiver` (one row per receiver station). They
-  ## are written again from the shot log and the survey.
+  ## are written again from the shot log and the survey. Step 3 adds the placed
+  ## R and S station tables, keyed by line and point.
