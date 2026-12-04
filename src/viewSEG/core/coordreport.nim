@@ -47,7 +47,7 @@ type
     outsideArea*: int                               ## points outside the stated area of use of the operation used
     ballparkStations*, failedStations*: seq[string] ## their labels, all kept
     ballparkInput*, failedInput*: seq[FlaggedInput] ## In the same order as the labels.
-    flaggedStationTable: seq[string]
+    flaggedStationTable: ref seq[string]            # shared by copies until the import takes the rows
     operations*: seq[string]                        ## the names of the operations used, each once
     worstAccuracy*: Option[float]
       ## the worst stated accuracy (metres) among the operations used; none only
@@ -132,29 +132,39 @@ const FlaggedStationsHeading* = "Flagged stations in "
   ## Prefix of the first line of each file's flagged-station table.
 
 func addFlaggedRows(table: var seq[string]; labels: seq[string]; coordinates: seq[FlaggedInput];
-    flag: string) =
+    flag, fileName: string) =
   for i in 0 ..< min(labels.len, coordinates.len):
     let xy = coordinates[i]
     let label = if xy.label.len > 0: xy.label else: labels[i]
     if label.len > 0:
       if table.len == 0:
+        table.add FlaggedStationsHeading & fileName.multiReplace(("\r", " "), ("\n", " ")) &
+          " (coordinates as read)"
         table.add "Line/point | Outcome | X | Y"
       let shown = if xy.writtenCoordinates.len > 0: xy.writtenCoordinates
                         else: $xy.x & " | " & $xy.y
       table.add label & " | " & flag & " | " & shown
 
-func buildFlaggedStationTable*(r: var CoordReport) =
-  ## Formats the named flags on the placement worker for the Import survey report.
-  r.flaggedStationTable.setLen 0
-  r.flaggedStationTable.addFlaggedRows(r.ballparkStations, r.ballparkInput, "ballpark")
-  r.flaggedStationTable.addFlaggedRows(r.failedStations, r.failedInput, "failed")
+func buildFlaggedStationTable*(r: var CoordReport; fileName: string) =
+  ## Formats the heading and rows on the worker for a direct Import survey.
+  var rows: seq[string] = @[]
+  rows.addFlaggedRows(r.ballparkStations, r.ballparkInput, "ballpark", fileName)
+  rows.addFlaggedRows(r.failedStations, r.failedInput, "failed", fileName)
+  r.flaggedStationTable = nil
+  if rows.len > 0:
+    new(r.flaggedStationTable)
+    r.flaggedStationTable[] = ensureMove(rows)
 
-func flaggedStationWords*(r: CoordReport; fileName: string): seq[string] =
-  ## The per-file heading and one word per table line, or no words when there are no flags.
-  if r.flaggedStationTable.len > 0:
-    result = @[FlaggedStationsHeading & fileName.multiReplace(("\r", " "), ("\n", " ")) &
-      " (coordinates as read)"]
-    result.add r.flaggedStationTable
+func moveFlaggedStationWords*(words: var seq[string]; r: var CoordReport) =
+  ## Appends the formatted table once. Copies of the report share the same rows,
+  ## which are consumed when the Import survey report takes them.
+  if r.flaggedStationTable != nil and r.flaggedStationTable[].len > 0:
+    var rows = move r.flaggedStationTable[]
+    r.flaggedStationTable = nil
+    let first = words.len
+    words.setLen(first + rows.len)
+    for i in 0 ..< rows.len:
+      words[first + i] = move rows[i]
 
 func accuracyPhrase(r: CoordReport; several: bool): string =
   ## "stated accuracy 0.15 m", or with several operations "worst stated accuracy 16 m

@@ -1065,7 +1065,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
     (survey.csvRows, survey.csvSkipped) = (rows, skipped)
     survey.heads = move heads
     if reportFlags:
-      for c in reports.mitems: c.report.buildFlaggedStationTable()
+      for c in reports.mitems: c.report.buildFlaggedStationTable(c.name)
     survey.coords = move reports
     # The layers that hold the join's relations go with it, the last thing
     # this job does with them (the UI thread shares them from here on).

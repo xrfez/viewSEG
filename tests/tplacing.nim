@@ -12,7 +12,8 @@
 ## case failed; with the results not written back into the points, the chunk case
 ## found its failed point not NaN; with the unit comparison turned round, the unit
 ## conflict was not noted. Before the P1 table read the raw angular fields,
-## its grads row showed 15.075 and 51.075 decimal degrees.
+## its grads row showed 15.075 and 51.075 decimal degrees. Appending the
+## formatted table with two sequence adds allocated over 4,096 new strings.
 
 import std/[math, options, streams, strutils]
 import parseSEG
@@ -110,9 +111,34 @@ proc p1FlaggedAngles() =
       latLon: true, name: "angles.p1"))
     p.place(f)
     var r = p.finish()
-    r.buildFlaggedStationTable()
-    let words = flaggedStationWords(r, "angles.p1").join("\n")
-    doAssert words.endsWith(row), words
+    r.buildFlaggedStationTable("angles.p1")
+    var words: seq[string] = @[]
+    words.moveFlaggedStationWords(r)
+    doAssert words.join("\n").endsWith(row), $words
+
+when defined(nimAllocStats):
+  proc allocs(): int =
+    cast[tuple[allocs, deallocs: int]](getAllocStats()).allocs
+
+  proc appendFlaggedRows() =
+    const Rows = 4_096
+    var r: CoordReport
+    for i in 1..Rows:
+      r.ballparkStations.add "2050/" & $i
+      r.ballparkInput.add FlaggedInput(x: 16.75, y: 56.75)
+    r.buildFlaggedStationTable("points.s")
+    var other = r
+    var words = @["On the map."]
+    let before = allocs()
+    words.moveFlaggedStationWords(r)
+    let added = allocs() - before
+    doAssert added <= 16, $added & " allocations to append formatted rows"
+    doAssert words.len == Rows + 3
+    doAssert words[0] == "On the map."
+    doAssert words[1] == "Flagged stations in points.s (coordinates as read)"
+    doAssert words[^1] == "2050/4096 | ballpark | 16.75 | 56.75"
+    words.moveFlaggedStationWords(other)
+    doAssert words.len == Rows + 3
 
 proc gridP1() =
   var p = newPlacing(FilePlace(source: src("EPSG:32140"), target: tgt("EPSG:2278"),
@@ -320,6 +346,7 @@ proc main*() =
   onWorker(chunks)
   onWorker(latLonP1)
   onWorker(p1FlaggedAngles)
+  when defined(nimAllocStats): appendFlaggedRows()
   onWorker(gridP1)
   onWorker(noOps)
   onWorker(unitConflict)

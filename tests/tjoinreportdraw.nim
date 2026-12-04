@@ -17,12 +17,13 @@ proc main*() =
   for i in 1..RowCount:
     report.ballparkStations.add "2050/" & $i
     report.ballparkInput.add FlaggedInput(x: 16.75, y: 56.75)
-  report.buildFlaggedStationTable()
+  report.buildFlaggedStationTable("points.s")
+  var words = @["On the map."]
+  words.moveFlaggedStationWords(report)
   var st = initAppState()
   defer: st.shutdown()
   privateAccess(AppState)
-  st.joinReport = JoinReport(serial: 1, session: NoSession, outcome: joMapOnly,
-    words: @["On the map."] & flaggedStationWords(report, "points.s"))
+  st.joinReport = JoinReport(serial: 1, session: NoSession, outcome: joJoined, words: words)
 
   let ctx = igCreateContext(nil)
   defer: igDestroyContext(ctx)

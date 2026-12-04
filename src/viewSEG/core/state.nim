@@ -8854,8 +8854,8 @@ proc finishImport(state: var AppState) =
       for (severity, text) in coordWords(c.report, c.name):
         state.log.add(severity, c.name, text)
         words.add text
-    for c in j.survey.coords:
-      words.add flaggedStationWords(c.report, c.name)
+    for c in j.survey.coords.mitems:
+      words.moveFlaggedStationWords(c.report)
   elif j.outcome == joMapOnly:
     for f in j.files:
       let layer = state.survey.findFile(f.path)
