@@ -43,6 +43,8 @@
 ## With base names in the station rows, two same-name inputs lost their paths.
 ## With the old row limit, a report over 2,000 rows returned the wrong row count.
 ## With the notice guard removed, an empty reply had an omitted-row notice.
+## When automatic matching replaced the import's station table, opening a second seismic file
+## lost all 52 rows from the flaggedStations reply.
 
 ## Seen to fail: when the placer used its own folder list, a counted datum grid
 ## still gave the 11 m operation during survey import.
@@ -508,6 +510,23 @@ proc main*() =
             doAssert not applied and denied["isError"].getBool and
               "needs change" in denied["content"][0]["text"].getStr,
               "Look level did not refuse a survey import"
+            if mode == "join":
+              let second = field / "second.sgy"
+              copyFile(sgy, second)
+              doAssert st.settle(st.kept(files.len)), st.story
+              let serial = st.joinReport.serial
+              st.apply Command(kind: ckShowFile, panel: MainPanel, path: second)
+              doAssert st.settle(st.joinReport.serial > serial and
+                st.joinReport.name == second.extractFilename and st.jobs.active.len == 0),
+                "The second seismic file did not automatically match: " & st.story
+              let explicit = st.flaggedTable()
+              let all = st.readState(newJObject())["flaggedStations"]
+              doAssert explicit == reply,
+                "Automatic matching changed the explicit flagged-stations reply: " & $explicit
+              doAssert all == reply,
+                "Automatic matching changed the all-parts flagged-stations reply: " & $all
+              st.apply Command(kind: ckClearSurvey)
+              st.checkNoFlaggedRows()
           else:
             st.checkNoFlaggedRows()
             doAssert "Flagged stations" notin summary, mode & ": " & summary

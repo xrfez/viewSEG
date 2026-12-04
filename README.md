@@ -82,7 +82,8 @@ flagged during coordinate transformation, with its coordinates as read from the 
 including the original angular units of SEG P1. A map-only import uses a short coordinate summary.
 Short summaries identify stations by line and point, including numeric SPS stations.
 At look level, one `state` call with `flaggedStations` returns up to 2,000 of the report's station
-rows. Each row gives the imported file path, and the reply counts any rows omitted.
+rows, even after another seismic file is automatically matched to the project survey. Each row
+gives the imported file path, and the reply counts any rows omitted.
 The records of each file (kills, reversals) live in a database file on your computer, and
 **Project > Database** writes a backup copy into the project folder or brings it back on
 another machine. Import survey and Update survey write planned receiver and source

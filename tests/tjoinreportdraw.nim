@@ -8,6 +8,7 @@
 import std/[algorithm, importutils, math, monotimes, strutils, times]
 import imguin/cimgui
 import viewSEG/core/[coordreport, state]
+import viewSEG/core/app/joinreports
 import viewSEG/ui/imgui/[joindialog, marks]
 import viewSEG/view/theme
 
@@ -73,7 +74,8 @@ proc main*() =
   var st = initAppState()
   defer: st.shutdown()
   privateAccess(AppState)
-  st.joinReport = JoinReport(serial: 1, session: NoSession, outcome: joJoined, words: words)
+  st.joinReports.publish(JoinReport(session: NoSession, outcome: joJoined, words: words),
+    replacesImport = true)
 
   let ctx = igCreateContext(nil)
   defer: igDestroyContext(ctx)

@@ -366,7 +366,8 @@ is refused too, and asks to be tried again. Geometry the same way:
 ## Flagged stations from Import survey
 
 At **look** level, one state call returns the flagged stations from the latest Import survey
-report, up to 2,000 rows.
+report, up to 2,000 rows. The table stays available when another seismic file is automatically
+matched to the project survey.
 
 ```json
 {"name": "state", "arguments": {"parts": ["flaggedStations"]}}

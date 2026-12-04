@@ -135,14 +135,15 @@ import agentlevels, analysis, analysisreader, breaknorm, closer, compare, compar
       vendorfieldjobs,
   traceorder, treatas, underlays, underlaystate, underlaywork, vendorfieldlist, vendorjobs,
   vendormaps, vibjudge, vibprofile, watch, windowbook, zoom
-import records/[jobqueries, queries, schema, storeprotocol, storethread, travelnames]
+import records/[jobqueries, schema, storeprotocol, storethread, travelnames]
+import records/queries except JoinOutcome
 from writeest import sizeWords
 import command
 import app/browsedrop
 import app/comparestate
 import app/defaultproject
 import app/crsstate
-import app/[surveycount, surveywork]
+import app/[joinreports, surveycount, surveywork]
 import app/relaunch
 
 export agentlevels, analysis, compare, edits, filelist, filememory, firstbreaks, identity, inbox,
@@ -159,6 +160,7 @@ export tracetable
 export WatchInterval
 export StoreState, ContentId, RecordsAccess
 export command
+export JoinOutcome, JoinReport
 export comparestate
 export crsstate except placeOf
 
@@ -429,28 +431,6 @@ type
     userProcessing: Processing      ## the plot's filters in effect before it opened, back when it closes
     userBreakModel: BreakModel      ## the first-break model in effect before it opened, back when it closes
     by: CommandOrigin               ## who opened it
-
-  JoinOutcome* = enum
-    joNone = "none"
-    joJoined = "joined"           ## its keys hold the survey's values now
-    joNothing = "nothing matched" ## no trace matched: nothing changed
-    joCancelled = "cancelled"     ## nothing changed
-    joFailed = "failed"           ## nothing changed
-    joMapOnly = "on the map"
-      ## no file was open: the survey is on the map, no trace matched
-
-  JoinReport* = object
-    ## How the last join ended, for the dialog.
-    serial*: int                                    ## goes up with each join that ends
-    session*: SessionId
-    name*: string                                   ## the file's name
-    outcome*: JoinOutcome
-    words*: seq[string]                             ## what it did, or why not, in plain words
-    unmatched*: int                                 ## the traces it left unmatched
-    heldAtJoin*: int = -1
-      ## the holds on the file (readers) its keys were changed with: always
-      ## none; -1 when they were not changed
-    flaggedStationRanges*: seq[FlaggedStationRange] ## Station rows in `words` grouped by file.
 
   Asked = object
     ## What the Headers window's reader was asked for last.
@@ -893,8 +873,7 @@ type
       ## its name, other files whose edits are not its own
     earlierSaid: HashSet[string]
       ## the keys of earlier outputs said in the log, once each
-    joinReport: JoinReport
-      ## how the last join ended
+    joinReports: JoinReports
     crs: CrsState
     underlays: seq[UnderlayRow]
       ## the pictures under the map, the top one first (`ckUnderlay`)
@@ -1289,7 +1268,7 @@ proc initAppState*(logCapacity: Positive = DefaultLogCapacity;
     pairSearch: (NoJob, "", NoPanel, coWindow),
     preparing: (NoJob, ""), prepared: (NoJob, nil), memoryJob: NoJob,
     compare: CompareState(),
-    crs: CrsState(),
+    crs: CrsState(), joinReports: initJoinReports(),
     vendor: VendorState(job: NoJob), correlateLimit: MaxPrepareBytes, recordsState: ssClosed)
   result.panels.add Panel(id: MainPanel)
   result.tiles.add newSeq[Tile]()
@@ -3341,7 +3320,11 @@ func keptUnderlays*(state: AppState): seq[UnderlayEntry] =
 
 func joinReport*(state: AppState): lent JoinReport {.inline.} =
   ## How the last join ended (its `serial` goes up with each).
-  state.joinReport
+  state.joinReports.latest
+
+func surveyImportReport*(state: AppState): lent JoinReport {.inline.} =
+  ## The direct import report that supplies the flagged-stations table.
+  state.joinReports.imported
 
 func joinUnderWay*(state: AppState): tuple[job: JobId; step: JoinStep; session: SessionId] =
   ## The join under way: its job (`NoJob` for none), what it does, and the
@@ -8719,8 +8702,8 @@ proc startJoin(state: var AppState; i: int; cmd: Command; carried = false) =
         let sentence = noDatumWords(name)
         let s = state.sessions[i]
         state.log.add(sevError, name, "Cannot load " & f.path & ": " & sentence & ".")
-        state.joinReport = JoinReport(serial: state.joinReport.serial + 1, session: s.id,
-          name: s.name, outcome: joFailed, words: @[sentence])
+        state.joinReports.publish(JoinReport(session: s.id, name: s.name, outcome: joFailed,
+          words: @[sentence]), replacesImport = not carried)
         return
     let s = state.sessions[i]
     let job = state.jobs.submit(JobSpec(title: "Import the survey for " & s.name,
@@ -8904,9 +8887,9 @@ proc finishImport(state: var AppState) =
       if layer >= 0:
         let summary = mapImportFlagWords(state.survey.layers[layer].placed, f.path.extractFilename)
         if summary.len > 0: words.add summary
-  state.joinReport = JoinReport(serial: state.joinReport.serial + 1, session: j.session,
-    name: j.name, outcome: j.outcome, words: words, flaggedStationRanges: flaggedStationRanges,
-    unmatched: unmatched, heldAtJoin: j.held)
+  state.joinReports.publish(JoinReport(session: j.session, name: j.name, outcome: j.outcome,
+    words: words, flaggedStationRanges: flaggedStationRanges, unmatched: unmatched,
+    heldAtJoin: j.held), replacesImport = not (j.auto or j.carried))
   var made = plan
   made.options = j.options
   state.joining = Joining()
@@ -13829,9 +13812,9 @@ proc clearSurvey(state: var AppState; cmd: Command) =
     for id in joined: state.dropKeys(id)
     for s in state.sessions: # the records are checked against no survey now
       if s.id notin joined and state.joinedRelations(s.id) < 0: state.checkRecords(s)
-    state.joinReport = JoinReport(serial: state.joinReport.serial + 1, session: NoSession,
-      outcome: joNone, words: @["The survey was removed: the traces show their own file's " &
-      "coordinates again."])
+    state.joinReports.publish(JoinReport(session: NoSession, outcome: joNone,
+      words: @["The survey was removed: the traces show their own file's coordinates again."]),
+      replacesImport = true)
     state.log.add(sevInfo, "survey", "The survey was removed" & (if joined.len > 0:
       ": " & plural(joined.len, "open file") & " read again, with its own coordinates" else: "") &
       (if keptInProject: "; the project " & p.doc.name & " keeps no survey now" else: "") & ".")

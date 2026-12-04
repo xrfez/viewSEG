@@ -1701,6 +1701,8 @@ type
     survey: Survey           # core/survey: the survey files loaded, the open files' positions
     joining: Joining         # the join under way: its jobs, plan, geometry, paused panels
     joins: seq[Joined]       # the open files joined with survey files, and how
+    joinReports: JoinReports # core/app/joinreports: the dialog's latest join and the agent's
+                             # latest direct survey import, sharing the report while current
     map: MapState            # core/mapstate: the map's view, the views before it, the
                              # layers hidden; follows the survey
     compare: CompareState    # core/app/comparestate: the compare window's two slots,

@@ -1575,7 +1575,7 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   if "picks" in wanted: r["picks"] = state.picksPart(table)
   if "geometry" in wanted: r["geometry"] = state.geometryPart(table)
   if "flaggedStations" in wanted:
-    r["flaggedStations"] = flaggedStationsPart(state.joinReport)
+    r["flaggedStations"] = flaggedStationsPart(state.surveyImportReport)
   if "memory" in wanted:
     let m = state.memoryList
     var files = newJArray()
