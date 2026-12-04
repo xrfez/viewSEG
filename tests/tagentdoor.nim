@@ -2,9 +2,10 @@
 ##
 ## At look, change, keep and write: a look is admitted, a change from change up,
 ## a keep from keep up, and a write and a never at none. At keep the saved
-## project file holds the data folder, the coordinate system and the vibrator
-## profile. Browsing a project folder below keep lists it without opening the
-## project or writing a lock. Clearing a survey the project keeps is a keep: applied from keep up,
+## project file holds the data folder, the coordinate system when the library
+## is present, and the vibrator profile. Browsing a project folder below keep
+## lists it without opening the project or writing a lock. Clearing a survey
+## the project keeps is a keep: applied from keep up,
 ## refused below keep. A reopen that names a demux folder is asked at write
 ## and not done until allowed, and below write the level sentence refuses it.
 ## Deleting a reference with no project is asked the same way, and the archive
@@ -30,9 +31,12 @@
 ## With projectDrop in the command variant, browse accepted it and requested a restart.
 ## With the wait for survey work removed, a keep-level clear was refused while the
 ## imported survey was still being stored, leaving the survey in place.
+## With the coordinate library check removed, keptInTheFile expected a successful
+## look-up in a build without the library. With shutdown after the assertions, that
+## failure left the project lock open during fixture cleanup on Windows.
 
 import std/[json, os, strutils, times]
-import viewSEG/core/[agentlevels, nif, project, projectnif, references]
+import viewSEG/core/[agentlevels, coords, nif, project, projectnif, references]
 import viewSEG/core/state {.all.}
 import viewSEG/remote/[schema, tools]
 import utils/[fixtures, waiting]
@@ -111,18 +115,23 @@ proc main*() =
       let data = fx.dir / "field"
       createDir(data)
       var st = appIn(fx.dir / "config")
+      defer: st.shutdown()
       st.apply Command(kind: ckNewProject, projectPath: job)
       doAssert st.settle(st.inProject), st.log[st.log.len - 1].text
       st.agentLevel = alKeep
       st.admitted(fe, %*{"kind": "project folder", "folderAction": "add", "folderPath": data})
       doAssert nifString(data) in st.saved(job), "the project file did not hold the folder"
       st.admitted(fe, %*{"kind": "project crs", "crsCode": "EPSG:4326"})
-      doAssert st.settle(st.said("(EPSG:4326), in degrees")), "the system was not looked up"
-      doAssert "EPSG:4326" in st.saved(job), "the project file did not hold the system"
+      doAssert st.settle(st.jobs.active.len == 0), "the coordinate system look-up did not finish"
+      when HaveCoords:
+        doAssert st.said("(EPSG:4326), in degrees"), "the system was not looked up"
+        doAssert "EPSG:4326" in st.saved(job), "the project file did not hold the system"
+      else:
+        doAssert st.said("this build has no coordinate library"), "the missing library was not reported"
+        doAssert "EPSG:4326" notin st.saved(job), "the project file held an unchecked system"
       st.admitted(fe, %*{"kind": "vibrator profile", "vibProfile": {"harmonics": 7}})
       let nif = st.saved(job)
       doAssert "harmonics" in nif and "7" in nif, "the project file did not hold the profile"
-      st.shutdown()
 
   block browseWritesNoLock:
     withFixtures fx:
