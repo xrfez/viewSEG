@@ -1685,7 +1685,7 @@ type
     watch: FolderWatch       # core/watch: the folder listed and the open files, looked at
     indexCache: string       # the folder of parseSEG's index caches; "" for none
     settings: Settings       # in effect: the user's, with what agents changed this session
-    kept: Settings           # as the user left them by hand: saved by `persist` (`keeps`)
+    kept: Settings           # window changes and keep-level map filters/report options saved for next run
     tiles: seq[seq[Tile]]    # per panel: the newest four, oldest first
     inspection: Inspection   # core/inspector: what the Headers window has on screen, the
                              # traces its Trace tab is about, its reader's newest answer

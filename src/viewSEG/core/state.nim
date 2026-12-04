@@ -1178,7 +1178,7 @@ type
     themeNames: seq[string] ## the theme files the frontend found (`offerThemes`)
     defaults: Settings ## what a reset goes back to
     settingsRev: int ## bumped on every change of `settings`
-    kept: Settings ## the settings as the user left them by hand: what is saved (`keeps`)
+    kept: Settings ## window changes and keep-level map filters/report options saved for next run
     keptRev: int ## bumped on every change of `kept`
     savedRev: int ## the revision of `kept` saved last
     changedAt: MonoTime ## when `kept` last changed
