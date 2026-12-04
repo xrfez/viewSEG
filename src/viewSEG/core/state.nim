@@ -11001,6 +11001,14 @@ proc takeRestored(state: var AppState; m: sink Msg) =
 
 proc takeProject(state: var AppState; m: sink Msg) =
   case m.news.kind
+  of pnInspected:
+    if m.job == state.project.job:
+      state.project.job = NoJob
+      if m.news.openProblem.len > 0:
+        state.openFailed(m.news.openProblem, false, refused = true)
+      else:
+        state.openRefusal = ""
+        state.relaunch.request(m.news.dir, state.project.jobBy, state.log)
   of pnOpened:
     if m.news.startup.isSome and m.job == state.project.job:
       if m.news.failure.len > 0:

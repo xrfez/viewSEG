@@ -894,16 +894,14 @@ type
       fd: cint
     locked*: bool
     failure*: string ## why it was not taken, other than another program holding it; "" otherwise
+    missing: bool ## an inspection of a lock file that does not exist
 
-proc lockFile*(_: FileSystem; path: string; wait: Duration): FileLock {.raises: [].} =
-  ## Takes the lock of `path` (made when there is none) that other programs
-  ## (and other `FileLock`s of this one) taking it wait for, waiting up to
-  ## `wait` for one that holds it. Not `locked`, with `failure` empty, when
-  ## another program still holds it at the end of the wait. Not `locked`,
-  ## with `failure` set, when the file cannot be opened or the lock call
-  ## fails for another reason (a drive without locks, no lock records left).
-  ## The system lets it go when the program ends, however it ends. Let it go
-  ## with `unlock`. A database file is never locked here (`failure` says so).
+  LockProbe* = object
+    ## The availability of a lock, observed without keeping a handle.
+    available*: bool ## the lock was available, or its file did not exist
+    failure*: string ## an error opening or checking it, distinct from a held lock
+
+proc tryFileLock(path: string; wait: Duration; probe: bool): FileLock {.raises: [].} =
   try:
     enter(foOpen, path)
   except OSError as e:
@@ -912,20 +910,27 @@ proc lockFile*(_: FileSystem; path: string; wait: Duration): FileLock {.raises: 
   let deadline = getMonoTime() + wait
   when defined(windows):
     let name = newWideCString(path)
+    let share = if probe: winlean.FILE_SHARE_READ or winlean.FILE_SHARE_WRITE or
+      winlean.FILE_SHARE_DELETE else: 0
+    let disposition = if probe: winlean.OPEN_EXISTING else: winlean.OPEN_ALWAYS
     while true:
-      # opened with no sharing: a second open fails while this one is open
-      let h = winlean.createFileW(name, winlean.GENERIC_READ or winlean.GENERIC_WRITE, 0, nil,
-        winlean.OPEN_ALWAYS, winlean.FILE_ATTRIBUTE_NORMAL, 0)
+      let h = winlean.createFileW(name, winlean.GENERIC_READ or winlean.GENERIC_WRITE,
+        share, nil, disposition, winlean.FILE_ATTRIBUTE_NORMAL, 0)
       if h != winlean.INVALID_HANDLE_VALUE: return FileLock(handle: h, locked: true)
       let err = osLastError()
+      if probe and err.int32 == 2: return FileLock(missing: true) # ERROR_FILE_NOT_FOUND
       # a sharing or lock violation is another program holding it; any other
       # failure is the file itself
       if err.int32 != 32 and err.int32 != 33: return FileLock(failure: osErrorMsg(err))
       if getMonoTime() >= deadline: return
       sleep 5
   else:
-    let fd = posix.open(path.cstring, posix.O_RDWR or posix.O_CREAT or posix.O_CLOEXEC, 0o666)
-    if fd < 0: return FileLock(failure: osErrorMsg(osLastError()))
+    let flags = posix.O_RDWR or posix.O_CLOEXEC or (if probe: 0 else: posix.O_CREAT)
+    let fd = posix.open(path.cstring, flags, 0o666)
+    if fd < 0:
+      let err = osLastError()
+      if probe and err.int32 == posix.ENOENT.int32: return FileLock(missing: true)
+      return FileLock(failure: osErrorMsg(err))
     while true:
       # per open file: two locks of one program on the same file exclude each other too
       if c_flock(fd, LockEx or LockNb) == 0: return FileLock(fd: fd, locked: true)
@@ -944,12 +949,30 @@ proc lockFile*(_: FileSystem; path: string; wait: Duration): FileLock {.raises: 
         return FileLock(failure: osErrorMsg(err))
       sleep 5
 
+proc lockFile*(_: FileSystem; path: string; wait: Duration): FileLock {.raises: [].} =
+  ## Takes the lock of `path` (made when there is none) that other programs
+  ## (and other `FileLock`s of this one) taking it wait for, waiting up to
+  ## `wait` for one that holds it. Not `locked`, with `failure` empty, when
+  ## another program still holds it at the end of the wait. Not `locked`,
+  ## with `failure` set, when the file cannot be opened or the lock call
+  ## fails for another reason (a drive without locks, no lock records left).
+  ## The system lets it go when the program ends, however it ends. Let it go
+  ## with `unlock`. A database file is never locked here (`failure` says so).
+  result = tryFileLock(path, wait, probe = false)
+
 proc unlock*(_: FileSystem; l: var FileLock) {.raises: [].} =
   ## Lets the lock `lockFile` took go.
   if l.locked:
     when defined(windows): discard winlean.closeHandle(l.handle)
     else: discard posix.close(l.fd)
     l.locked = false
+
+proc probeLockFile*(_: FileSystem; path: string): LockProbe {.raises: [].} =
+  ## Checks an existing lock file without creating it, waiting for its holder, or
+  ## keeping a handle. On POSIX this tries flock and immediately closes the handle.
+  var attempt = tryFileLock(path, initDuration(), probe = true)
+  result = LockProbe(available: attempt.locked or attempt.missing, failure: attempt.failure)
+  fs.unlock(attempt)
 
 proc createExclusive*(_: FileSystem; path: string): bool {.raises: [OSError, IOError].} =
   ## Creates a new empty file at `path`. True when it did. False when `path`

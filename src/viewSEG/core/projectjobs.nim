@@ -564,10 +564,10 @@ func projectRefusal(name, dir, why: string): string =
   let shown = if name.len > 0: name else: untitled(dir)
   "The project " & shown & " (" & dir & "): " & why & "; it was not opened."
 
-proc projectOpenProblem(lock: FileLock; version: int; owner: Owner): string =
-  if not lock.locked and lock.failure.len > 0:
-    result = "the project's lock file cannot be opened (" & lock.failure & ")"
-  elif not lock.locked:
+proc projectOpenProblem(available: bool; failure: string; version: int; owner: Owner): string =
+  if not available and failure.len > 0:
+    result = "the project's lock file cannot be opened (" & failure & ")"
+  elif not available:
     result = owner.words & " has it open"
   elif version > ProjectVersion:
     result = "a newer viewSEG made it"
@@ -575,7 +575,7 @@ proc projectOpenProblem(lock: FileLock; version: int; owner: Owner): string =
 proc refusedOpen*(name, dir: string; lock: FileLock; version: int; owner: Owner): string =
   ## The one sentence when the project in `dir` cannot be written; "" when it can.
   ## Names the project and the cause, and ends "it was not opened".
-  let reason = projectOpenProblem(lock, version, owner)
+  let reason = projectOpenProblem(lock.locked, lock.failure, version, owner)
   if reason.len > 0: result = projectRefusal(name, dir, reason)
 
 proc folderWriteProblem(dir: string): string =
@@ -605,7 +605,7 @@ proc projectDocumentExists(path: string): bool =
       raise newException(IOError, ProjectFileName & " cannot be read (" & e.msg.splitLines()[0] & ")")
 
 proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
-    np: NewProject): ProjectNews =
+    np: NewProject; probe = false): ProjectNews =
   result = ProjectNews(dir: dir, kind: pnOpened, created: make)
   {.cast(gcsafe).}:
     try:
@@ -625,12 +625,19 @@ proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
           why & ")")
         result.doc = readProject(text, ProjectFileName, result.problems)
       if result.doc.name.len == 0: result.doc.name = untitled(dir)
-      letGo(0, dir) # (a close of this project not yet carried out: see `stageRelease`)
-      result.lock = fs.lockFile(dir / LockName, initDuration())
-      if not result.lock.locked:
+      let lockPath = dir / LockName
+      var check: LockProbe
+      if probe:
+        check = fs.probeLockFile(lockPath)
+      else:
+        letGo(0, dir) # (a close of this project not yet carried out: see `stageRelease`)
+        result.lock = fs.lockFile(lockPath, initDuration())
+        check = LockProbe(available: result.lock.locked, failure: result.lock.failure)
+      if not check.available:
         try: result.owner = readOwner(fs.readFile(dir / OwnerName))
         except CatchableError: discard
-      result.refusal = projectOpenProblem(result.lock, result.doc.version, result.owner)
+      result.refusal = projectOpenProblem(check.available, check.failure, result.doc.version,
+        result.owner)
       if result.refusal.len == 0:
         let why = folderWriteProblem(dir)
         if why.len > 0:
@@ -639,6 +646,7 @@ proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
         if result.lock.locked: fs.unlock(result.lock)
         ctx.setPhase(result.refusal)
         return
+      if probe: return
       prepareVendorFolder(dir)
       try:
         writeWhole(dir / OwnerName, ownerDocument(Owner(host: hostName(),
@@ -680,6 +688,20 @@ proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
     discard ctx.progress(1, 1)
     to.post(ctx.id, news)
 
+func requestedProjectFailure(dir, reason: string): string =
+  reason & "\nCannot open the project " & dir & "."
+
+proc inspectProjectWork*(dir: string; to: Poster): JobWork =
+  ## Checks whether `dir` can open, including a temporary write in its folder.
+  ## Posts `pnInspected` with the same refusal as startup, or an empty problem.
+  ## A successful check leaves project ownership for the program that opens it.
+  result = proc (ctx: JobContext) {.gcsafe.} =
+    let inspected = readOrMakeProject(ctx, dir, false, false, NewProject(), probe = true)
+    let reason = if inspected.failure.len > 0: inspected.failure else: inspected.refusal
+    if ctx.progress(1, 1):
+      to.post(ctx.id, ProjectNews(dir: dir, kind: pnInspected,
+        openProblem: (if reason.len > 0: requestedProjectFailure(dir, reason) else: "")))
+
 proc isStartupProject(path, dir, defaultDir: string): bool =
   if dir != path or dir == defaultDir: return true
   try:
@@ -712,7 +734,7 @@ proc startProjectWork*(request: StartRequest; paths: seq[string]; gap: ProjectGa
         if makeDefault and denied.len == 0:
           result.failure = gap.failureWords(dir, result.failure, result.created)
         else:
-          result.failure = result.failure & "\nCannot open the project " & dir & "."
+          result.failure = requestedProjectFailure(dir, result.failure)
 
     if asked.len > 0:
       let denied = if choice.by == coAgent: keepRefusal else: ""

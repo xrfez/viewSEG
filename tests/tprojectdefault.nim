@@ -36,7 +36,7 @@
 ## Quick; headless.
 
 import std/[algorithm, options, os, sequtils, strutils, times]
-import viewSEG/core/[filesystem, jobs, project, shotlog, state]
+import viewSEG/core/[filesystem, inbox, jobs, project, projectjobs, projectnif, shotlog, state]
 import viewSEG/core/app/defaultproject
 import utils/[faultyfs, fixtures, waiting]
 
@@ -77,9 +77,26 @@ proc finish(st: var AppState) =
   discard st.settled(st.jobs.active.len == 0)
   discard st.shutdown()
 
+proc inspectFolder(root: string) =
+  let dir = root / "Inspect"
+  createDir(dir)
+  let doc = dir / ProjectFileName
+  writeFile(doc, projectDocument(ProjectDoc(name: "Inspect")))
+  let box = initInbox()
+  let jobs = initJobs()
+  defer: discard jobs.stop()
+  var mail: seq[Msg] = @[]
+  let job = jobs.submit(JobSpec(title: "Inspect the project", lane: jlInteractive),
+    inspectProjectWork(dir, box.poster))
+  doAssert waitUntil((box.drainInto(mail); mail.len > 0))
+  doAssert mail[0].kind == mkProject and mail[0].job == job and
+    mail[0].news.kind == pnInspected and mail[0].news.openProblem.len == 0
+  doAssert toSeq(walkFiles(dir / "*")) == @[doc], "the inspection wrote project files"
+
 proc main*() =
   install()
   withFixtures fx:
+    inspectFolder(fx.dir)
     let config = fx.dir / "config"
     let home = canonical(config / DefaultProjectName)
     var recordsBefore: seq[string]

@@ -288,6 +288,7 @@ type
   NewsKind* = enum
     ## What a project's job posts (`mkProject`).
     pnOpened    ## a project opened (or made): its document, its lock, where its parts are
+    pnInspected ## a project's document, lock availability and folder writability checked
     pnSurvey    ## its survey made from `survey.bin`: the joins' geometry (the map's
                 ## layers come as `mkSurvey`, one a file)
     pnKept      ## survey files copied into it and `survey.bin` written
@@ -321,6 +322,8 @@ type
       layoutFound*: bool                 ## a layout file was read
       created*: bool                     ## made by New project
       storeThere*: bool                  ## `survey.bin` is there, of the size the document says
+    of pnInspected:
+      openProblem*: string               ## the startup refusal sentence, or "" when usable
     of pnSurvey:
       geometry*: ref SurveyGeometry      ## moved, never shared; nil when it failed
       survey*: JoinSurvey
