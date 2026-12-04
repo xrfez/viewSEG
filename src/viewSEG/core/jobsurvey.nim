@@ -32,7 +32,7 @@ iterator receiverStations(g, sources: ptr SurveyGeometry;
     for key in g[].table.receivers.keys:
       yield (key.line, key.point)
   else:
-    if ppReceiver in preplot.supplied or preplot.csvReceivers.len > 0:
+    if preplot[].hasReceiverStations:
       for row in preplot.stations[ppReceiver]: yield (row.line, row.point)
       for row in preplot.csvReceivers: yield (row.line, row.point)
     elif sources != nil:

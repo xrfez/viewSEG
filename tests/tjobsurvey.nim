@@ -10,8 +10,8 @@
 ## NULL; the shot-log rows and their valid flags stay. A close while the fill
 ## is still queued writes nothing.
 ##
-## An import of `.s` and `.r` only (no X, no O) puts the geometry in memory
-## without a restore: 96 receiver rows, and `template_receivers` stays NULL.
+## An import of `.s` and `.r` only (no X, no O) provides 96 receiver rows
+## without reopening the project, and `template_receivers` stays NULL.
 ##
 ## Without ordered import rows, full and partial imports missed the placed positions
 ## and the S conflict. Replacing receivers on an S or X refresh lost loaded counts.
@@ -30,6 +30,7 @@
 ## An unmapped first station hid the original row numbers in the conflict warning.
 ## Discarded station files contributed positions on import and when starting a project.
 ## Requiring an SPS R file for receiver results discarded the matched CSV receiver.
+## Treating an empty receiver CSV as absent left the previous receiver results.
 ## Leaving the preplot deletes out of Clear survey left the seeded station rows behind.
 ## Leaving the fill cancellation out of Clear survey kept a fill of both preplots queued.
 ## Seen to fail: with the fill left out of `takeRestored`, `fill` rejected
@@ -433,16 +434,35 @@ proc main*() =
       discard st.shutdown()
 
   block csvSurvey:
-    var st = start(root / "config-csv-survey")
-    st.openNew(root / "JobCsvSurvey")
+    let config = root / "config-csv-survey"
+    let job = root / "JobCsvSurvey"
+    var st = start(config)
+    st.openNew(job)
     st.show()
     let stations = root / "stations.csv"
     writeFile(stations, "line,point,easting,northing\n1001,101,2000000,500000\n")
     st.joinAt(Shots, @[JoinFile(path: stations, kind: jkCsv, role: crReceivers)])
     doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
-    doAssert cell(st.recordsFile, "SELECT count(*) FROM job_receiver WHERE line=1001 AND point=101") == 1
-    doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_receiver") == 0
+    let db = st.recordsFile
+    doAssert cell(db, "SELECT count(*) FROM job_receiver WHERE line=1001 AND point=101") == 1
+    doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 0
+    writeFile(stations, "line,point,easting,northing\n")
+    st.joinAt(Shots, @[JoinFile(path: stations, kind: jkCsv, role: crReceivers)],
+      outcomes = {joJoined, joNothing})
+    doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
+    doAssert cell(db, "SELECT count(*) FROM job_receiver") == 0,
+      "header-only receiver CSV left old receiver rows"
+    st.flushFiles()
     discard st.shutdown()
+    block:
+      let d = open(db, RecordsAppId, Migrations)
+      d.exec "INSERT INTO job_receiver(line,point) VALUES(1001,101)"
+    var again = start(config)
+    again.apply Command(kind: ckOpenProject, projectPath: job)
+    doAssert again.settle(again.project.survey == srLoaded and again.jobs.active.len == 0)
+    doAssert cell(db, "SELECT count(*) FROM job_receiver") == 0,
+      "restoring a header-only receiver CSV left old receiver rows"
+    discard again.shutdown()
 
   block p1Survey:
     var st = start(root / "config-p1-survey")

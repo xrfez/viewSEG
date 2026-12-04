@@ -1294,6 +1294,8 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
           g[].addP1(got)
         proc onCsv(f: StoredFile; text: string) =
           if skipping or refused: return
+          if not relationsOnly and f.role == crReceivers:
+            preplot.csvReceiversSupplied = true
           let receivers = if relationsOnly: nil else: addr preplot.csvReceivers
           rows += g[].addCsv(text, f.name, f.role, problems, skipped, receivers)
         proc onEnd(f: StoredFile) =

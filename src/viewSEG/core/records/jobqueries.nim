@@ -323,7 +323,13 @@ type
     ## Only a supplied kind is replaced. An empty supplied kind clears its table.
     supplied*: set[PreplotKind]                        ## Kinds supplied by the import, including empty files.
     stations*: array[PreplotKind, seq[PreplotStation]] ## Placed stations in input order.
+    csvReceiversSupplied*: bool                        ## An explicit receiver CSV was supplied, even if empty.
     csvReceivers*: seq[JobReceiverRow]                 ## Receiver membership supplied by CSV tables.
+
+func hasReceiverStations*(preplot: SurveyPreplot): bool =
+  ## Whether the fill replaces receiver membership. A CSV with a kind column
+  ## supplies it when it has receiver rows.
+  ppReceiver in preplot.supplied or preplot.csvReceiversSupplied or preplot.csvReceivers.len > 0
 
 const PreplotTables = [ppReceiver: "preplot_receiver", ppSource: "preplot_source"]
 
@@ -351,7 +357,7 @@ proc replaceSurvey*(db: Database; rows: openArray[JobReceiverRow];
   ## Replaces the receiver stations and sets `template_receivers` in one transaction.
   ## Replaces each supplied preplot in the same transaction, keeping the first
   ## position per station. Every supplied number must be finite. When the import
-  ## omits R and supplies no CSV receivers, only counts on existing receivers can change.
+  ## supplies neither R nor CSV receiver membership, only counts on existing receivers can change.
   ## The receiver replace is `replaceReceivers`; the totals are `setTemplateReceivers`.
   ## In a partial fill, `hasReceiverTemplate` resets all existing receiver counts
   ## to zero before setting those supplied in `rows`. With no O counts, `keep`
@@ -370,7 +376,7 @@ proc replaceSurvey*(db: Database; rows: openArray[JobReceiverRow];
     if preplot.isSome:
       for kind in preplot.get.supplied:
         db.writePreplot(kind, preplot.get.stations[kind])
-    if preplot.isNone or ppReceiver in preplot.get.supplied or preplot.get.csvReceivers.len > 0:
+    if preplot.isNone or preplot.get.hasReceiverStations:
       db.writeReceivers(rows, keep)
     elif hasReceiverTemplate or rows.len > 0:
       if hasReceiverTemplate or not keep:

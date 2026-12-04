@@ -97,7 +97,8 @@ its table and an omitted kind keeps its positions. SEG P1 leaves both preplots i
 Survey fills reach the database in the order they were queued.
 If a station repeats, the project keeps its first position and reports the original
 station row numbers of conflicting positions. CSV receiver stations supply receiver
-results. A session-only join leaves the project tables as they were.
+results. A receiver CSV containing only its header clears the receiver results.
+A session-only join leaves the project tables as they were.
 The same refresh runs with no seismic file open.
 X and O relation geometry stays in memory. Saving a
 shot log of a writable project with an id, and opening such a project, writes
