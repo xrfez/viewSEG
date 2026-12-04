@@ -318,7 +318,7 @@ proc main*() =
       doAssert again.settle(again.project.originals.anyIt(it.state == osChanged)),
         "the change of the X file is not seen"
       again.apply Command(kind: ckUpdateSurvey)
-      doAssert again.settle(readFile(copy) != before and again.jobs.active.len == 0),
+      doAssert again.settle(again.jobs.active.len == 0 and readFile(copy) != before),
         "the O file is older than its X file"
       again.flushFiles()
       again.shutdown()
