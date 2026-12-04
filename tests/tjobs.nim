@@ -27,15 +27,7 @@
 ## telling an abandoned job by the files it held, `anAbandonedJobThatNamesNoFile`
 ## found it "listed as finished twice" (done, after it was said cancelled),
 ## and, its record removed, the runner ended the program ("index -1 not in
-## 0 .. 1", IndexDefect). With `cancelOutstanding` a call to `stop`,
-## `cancelOutstandingAbandonsAndGoesOn` found the job submitted after
-## cancelled ("not started: the job queue has stopped") and never run. With
-## the running job not asked to stop, `cancelOutstandingReturnsWhenWorkStops`
-## waited out its deadline and found the job abandoned ("a job that stopped
-## was abandoned: @["Stops"]"). With the deadline abandoning a job that called
-## `commit`, `cancelOutstandingLeavesACommittedJob` found it abandoned. With the
-## return naming only abandoned titles, that test found the committed job not
-## named as still running ("a committed job was not named as still running: @[]").
+## 0 .. 1", IndexDefect).
 
 import std/[atomics, monotimes, os, sequtils, strutils, times]
 import viewSEG/core/[jobs, threads]
@@ -417,93 +409,6 @@ proc main*() =
     let last = jobs.submit(spec("Open another file"), fake(3))
     doAssert waitUntil(jobs.state(last) == jsDone), "the lane goes on"
     doAssert jobs.info(gone).isNone
-
-  block cancelOutstandingAbandonsAndGoesOn:
-    # A job that ignores cancel is abandoned at the deadline; the queue is
-    # not stopped, so a job submitted after runs and its finish is delivered.
-    # Queued jobs behind the stuck one never run. The abandoned job, back
-    # later, delivers no finish.
-    reset()
-    var jobs = initJobs()
-    let stuck = jobs.submit(spec("Stuck on a share"), stubborn(0, 0))
-    doAssert waitUntil(jobs.state(stuck) == jsRunning)
-    let behind = jobs.submit(spec("Behind"), fake(1))
-    var close = spec("Close x.sgy")
-    close.cancellable = false
-    let must = jobs.submit(close, fake(5))
-    let wait = initDuration(milliseconds = 50)
-    let started = getMonoTime()
-    let left = jobs.cancelOutstanding(wait)
-    let took = getMonoTime() - started
-    doAssert took >= wait, "returned before the deadline while a job ignored cancel"
-    doAssert took < Patience, "waited far past the deadline"
-    doAssert jobs.state(behind) == jsCancelled and ran[1].load == 0,
-      "a queued job behind the stuck one ran"
-    doAssert jobs.state(must) == jsCancelled and ran[5].load == 0,
-      "a job that must run was left queued"
-    discard jobs.takeFinished()
-    let after = jobs.submit(spec("After"), fake(2))
-    doAssert jobs.state(after) != jsCancelled, "not started: the job queue has stopped"
-    doAssert waitUntil(jobs.state(after) == jsDone), "a job submitted after did not run"
-    doAssert left.abandoned == @["Stuck on a share"], $left.abandoned
-    doAssert left.stillRunning.len == 0, $left.stillRunning
-    doAssert jobs.state(stuck) == jsCancelled and jobs.info(stuck).get.abandoned
-    doAssert ran[2].load == 1
-    doAssert jobs.takeFinished().countIt(it.id == after) == 1, "its finish was not delivered"
-    doAssert jobs.info(after).get.error.len == 0
-    gates[0].open()
-    doAssert waitUntil(ran[0].load == 1 and not jobs.workingOn(stuck))
-    doAssert jobs.takeFinished().countIt(it.id == stuck) == 0,
-      "the abandoned job delivered a finish"
-    doAssert jobs.state(stuck) == jsCancelled
-
-  block cancelOutstandingReturnsWhenWorkStops:
-    # A job that honours cancel stops when asked. The call returns with
-    # nothing abandoned and nothing still running. The wait is short so a
-    # body that does not ask the job to stop fails in about two seconds, not
-    # half a minute; the proof is the job's state, not a stopwatch.
-    reset()
-    var jobs = initJobs()
-    let job = jobs.submit(spec("Stops"), fake(0, gate = 1))
-    doAssert waitUntil(jobs.state(job) == jsRunning)
-    let left = jobs.cancelOutstanding(initDuration(seconds = 2))
-    doAssert left.abandoned.len == 0, "a job that stopped was abandoned: " & $left.abandoned
-    doAssert left.stillRunning.len == 0,
-      "a job that stopped was still running: " & $left.stillRunning
-    doAssert jobs.info(job).get.cancelRequested, "the job was not asked to stop"
-    doAssert jobs.state(job) == jsCancelled and not jobs.info(job).get.abandoned
-    doAssert ran[0].load == 0
-
-  block cancelOutstandingLeavesACommittedJob:
-    # A job that called commit is asked to stop but not abandoned, as stop
-    # leaves it, and named as still running. A later tend does not abandon it
-    # either. A same-lane job submitted after is accepted and stays queued,
-    # and runs once the committed job is let go; its finish is delivered.
-    reset()
-    var jobs = initJobs()
-    let job = jobs.submit(spec("Join the keys"), proc (ctx: JobContext) {.gcsafe.} =
-      doAssert ctx.commit()
-      gates[2].open()
-      let deadline = getMonoTime() + Patience * 2
-      while not gates[3].isOpen and getMonoTime() < deadline: sleep 1
-      ran[3].atomicInc)
-    doAssert waitUntil(gates[2].isOpen)
-    let left = jobs.cancelOutstanding(initDuration(milliseconds = 40))
-    doAssert left.abandoned.len == 0, "a committed job was abandoned: " & $left.abandoned
-    doAssert left.stillRunning == @["Join the keys"],
-      "a committed job was not named as still running: " & $left.stillRunning
-    doAssert jobs.state(job) == jsRunning
-    doAssert jobs.info(job).get.cancelRequested and not jobs.info(job).get.abandoned
-    doAssert not jobs.tend(getMonoTime() + CancelGrace + initDuration(seconds = 1)),
-      "tend abandoned a job that called commit"
-    doAssert jobs.state(job) == jsRunning and not jobs.info(job).get.abandoned
-    let after = jobs.submit(spec("After the join"), fake(4))
-    doAssert jobs.state(after) == jsQueued, "a job submitted after was refused"
-    gates[3].open()
-    doAssert waitUntil(jobs.state(job) == jsDone and jobs.state(after) == jsDone)
-    doAssert ran[3].load == 1 and ran[4].load == 1
-    doAssert jobs.takeFinished().countIt(it.id == job) == 1,
-      "the committed job's finish was dropped"
 
   block destroyStopsRunningJobs:
     # Leaving the scope with a job running cancels it and waits for it: by

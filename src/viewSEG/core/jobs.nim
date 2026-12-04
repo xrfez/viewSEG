@@ -58,15 +58,10 @@
 ##   (`core/itempool`).
 ##
 ## `Jobs` belongs to the UI thread: call its procs from there. They hold one
-## lock for a few microseconds and never wait for a job, except `stop` and
-## `cancelOutstanding`, which wait for the running jobs to see their cancel
-## until a deadline. `stop` then leaves those that do not and accepts no
-## further job (`stop` returns false; their memory stays with them to the end
-## of the process). `cancelOutstanding` abandons those that may be abandoned
-## and names those still running because they may not (they called `commit`,
-## or were submitted not cancellable). It keeps accepting jobs: a submit after
-## it returns is accepted, and when it runs follows the queue's usual rules
-## (its lane, the files other running jobs hold). The work runs on the
+## lock for a few microseconds and never wait for a job, except `stop`. It
+## waits until a deadline for running jobs to see their cancel and accepts
+## no further job. If any runner is still out, `stop` returns false and its
+## memory stays with it to the end of the process. The work runs on the
 ## lane's thread, which is marked as a worker (`core/threads`). The work
 ## closure is moved to that thread and destroyed there, so it must not share
 ## a `ref` with the UI thread: move what it needs into it. Work that hands
@@ -575,75 +570,6 @@ proc stop*(jobs: Jobs; deadline = getMonoTime() + JobStopWait): bool {.discardab
   ## end on their own (a drive that does not answer). Later submissions
   ## never run. Idempotent; destroying `jobs` does it.
   shutdown(jobs.obj, deadline)
-
-type
-  Outstanding* = object
-    ## Titles `cancelOutstanding` left: jobs abandoned, and jobs still running
-    ## because they may not be abandoned.
-    abandoned*: seq[string]
-      ## abandoned at the deadline: listed cancelled; a later return delivers no finish
-    stillRunning*: seq[string]
-      ## still running because they may not be abandoned (they called
-      ## `commit`, or were submitted not cancellable)
-
-proc abandon(q: ptr JobsObj; r: ptr RunnerObj; i: int)
-
-proc runnersIdle(q: ptr JobsObj): bool =
-  ## Lock held. True when no runner is inside a job that has not already been
-  ## abandoned.
-  for r in q.runners:
-    if not r.ended and not r.abandoned and int(r.job) >= 0: return false
-  true
-
-proc abandonStillOut(q: ptr JobsObj): Outstanding =
-  ## Lock held. A cancellable job still running is abandoned when its lane
-  ## already has another runner, or when a new one can be started. A job that
-  ## is not cancellable (it called `commit`, or was submitted so) is left
-  ## running, as `stop` leaves it, and named in `stillRunning`.
-  # Index, not `items`: `startRunner` appends, and a seq must not grow under `items`.
-  result = Outstanding()
-  var i = 0
-  while i < q.runners.len:
-    let r = q.runners[i]
-    inc i
-    if not r.ended and not r.abandoned and int(r.job) >= 0:
-      let j = q.find(r.job)
-      if j >= 0 and q.recs[j].info.state == jsRunning:
-        let title = q.recs[j].info.spec.title
-        if q.recs[j].info.spec.cancellable:
-          if q.current[r.lane] != r or q.startRunner(r.lane):
-            q.abandon(r, j)
-            result.abandoned.add title
-        else:
-          result.stillRunning.add title
-  if result.abandoned.len > 0: broadcast(q.changed)
-
-proc cancelOutstanding*(jobs: var Jobs; wait: Duration): Outstanding =
-  ## Cancels every queued job and asks every running job to stop, including
-  ## one that is not cancellable, then waits up to `wait` for the runners to
-  ## be idle. Does not stop the queue. A job submitted after this returns is
-  ## accepted; when it runs follows the queue's usual rules (its lane, the
-  ## files other running jobs hold). A job still out at the deadline that may
-  ## be abandoned is abandoned (listed cancelled; its later return delivers no
-  ## finish). A job that called `commit`, or was submitted not cancellable, is
-  ## left running, as `stop` leaves it, and named in `stillRunning`. How long
-  ## to go on waiting for such a job is the caller's. Posts nothing: a finish
-  ## already posted, or posted by the work before it returns, is the caller's
-  ## to drop.
-  let q = jobs.obj
-  var doomed: seq[JobWork]
-  let deadline = getMonoTime() + wait
-  withLock q.lock:
-    doomed = q.cancelQueuedAndRunning()
-  doomed.setLen 0 # destroyed outside the lock
-  while true:
-    var idle = false
-    withLock q.lock:
-      idle = q.runnersIdle()
-    if idle or getMonoTime() >= deadline: break
-    sleep 1
-  withLock q.lock:
-    result = q.abandonStillOut()
 
 proc setItemThreads*(jobs: Jobs; n: Natural) =
   ## Threads that run the items of one batch (`parallelItems`), the job's own
