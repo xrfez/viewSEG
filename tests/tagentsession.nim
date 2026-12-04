@@ -1,6 +1,6 @@
-## What an agent changes is for the session only, without a window: the
-## commands go through the `command` tool (`runCommand`), as agent control
-## gives them, and the settings are saved in a folder of their own.
+## What an agent changes without a window: commands go through the `command`
+## tool (`runCommand`), as agent control gives them. Most changes last for the
+## session; the seven values in `KeepReached` are saved at the keep level.
 ##
 ## - every setting decided: the settings the settings file holds (every
 ##   field of `Settings`, a new plot's display field by field) are those
@@ -9,10 +9,10 @@
 ##   someone decides;
 ## - every kind of command an agent may give (`Offered`, all of them) given
 ##   in turn, with values that change all they can: each setting listed
-##   with a command is changed for the session (the plot shows what the
-##   agent asked for) and none of those kept; the settings file is as it
-##   was, byte for byte, and a restart reads the settings from before; the
-##   settings listed with none are not changed even for the session; the
+##   with a command changes; only the seven values in `KeepReached` are
+##   saved. The settings file and restart contain those values and keep all
+##   other agent changes out. Settings listed with none are not changed even
+##   for the session; the
 ##   agent's trace edits (kill, reverse all, undo, redo) leave nothing in
 ##   what is remembered about files; the log still says what the agent's
 ##   commands did;
@@ -69,6 +69,10 @@ import utils/[fixtures, records, waiting]
 # `close project` takes it back.
 const Reached = {
   "theme": "theme", "agent.level": "", "pickerPlaces": "", "units": "", "amplitudeIn": "",
+  "map.filters": "map filters", "missing.folder": "report options",
+  "missing.subfolders": "report options", "missing.untold": "report options",
+  "quality.folder": "report options", "quality.subfolders": "report options",
+  "quality.untold": "report options",
   "noise.choice": "",
   "noise.edgeMs": "",
   "noise.radius": "",
@@ -149,6 +153,10 @@ const Reached = {
   "forceScale.datCountsPerLbf": "", "forceScale.vibAccMvPerCount": ""}.toTable
   # `plotOptions.<kind>.<field>`, each New plot kind's remembered options: all
   # reached by "plot display" (`reachedBy`), and all saved when a window sets them
+
+const KeepReached = ["map.filters", "missing.folder", "missing.subfolders", "missing.untold",
+  "quality.folder", "quality.subfolders", "quality.untold"]
+  ## settings changed and saved by the two keep-level option commands
 
 func reachedBy(path: string): string =
   ## The command an agent gives that changes `path` for the session, "" for none.
@@ -705,29 +713,50 @@ proc main*() =
       doAssert st.windows.files.filter == "shot" and st.windows.files.order.get.column == fscSize,
         "a filter-only window setting changed the sort or was not taken"
       st.agent(%*{"kind": "qc limits", "qcSetTolerance": true, "qcPositionTolerance": 12.5})
+      st.useLiveAgentLevel(alKeep)
+      st.agent(%*{"kind": "map filters", "mapFilters": ["noisy", "killed"]})
+      st.agent(%*{"kind": "report options", "reportWindow": "missing",
+        "reportOptions": {"folder": agentDir, "subfolders": true, "untold": "receiver"}})
+      st.agent(%*{"kind": "report options", "reportWindow": "quality",
+        "reportOptions": {"folder": dir / "quality reports", "subfolders": true,
+          "untold": "shot"}})
+      doAssert st.settings.map.filters == {mfNoisy, mfKilled}
+      doAssert st.settings.missing.folder == agentDir and st.settings.missing.subfolders and
+        st.settings.missing.untold == ukReceiver
+      doAssert st.settings.quality.folder == dir / "quality reports" and
+        st.settings.quality.subfolders and st.settings.quality.untold == ukShot
       doAssert given == Offered, "not given: " & $(Offered - given)
       let session = flat(st.settings)
       let kept = flat(st.keptSettings)
       for path, was in before:
-        doAssert kept[path] == was, "the agent's \"" & reachedBy(path) & "\" reached " & path &
-          ", which is saved: " & was & " -> " & kept[path]
-        if reachedBy(path).len == 0:
-          doAssert session[path] == was, "an agent changed " & path & " for the session (" &
-            was & " -> " & session[path] & "): say so in `Reached`"
+        if path in KeepReached:
+          doAssert kept[path] != was and session[path] != was,
+            "the agent's \"" & reachedBy(path) & "\" did not keep " & path
         else:
-          doAssert session[path] != was, "the agent's \"" & reachedBy(path) & "\" did not " &
-            "change " & path & " for the session: this test does not show it is not saved"
+          doAssert kept[path] == was, "the agent's \"" & reachedBy(path) & "\" reached " & path &
+            ", which is saved: " & was & " -> " & kept[path]
+          if reachedBy(path).len == 0:
+            doAssert session[path] == was, "an agent changed " & path & " for the session (" &
+              was & " -> " & session[path] & "): say so in `Reached`"
+          else:
+            doAssert session[path] != was, "the agent's \"" & reachedBy(path) & "\" did not " &
+              "change " & path & " for the session: this test does not show it is not saved"
       doAssert theirs in st.settings.recentFiles and agentDir in st.settings.recentFolders,
         "the recent lists of the session hold what the agent opened"
       doAssert st.log.has("Opened shot.sgy")
       st.flushFiles()
-      doAssert readFile(dir / SettingsFileName) == saved, "the settings file changed"
+      let persisted = readFile(dir / SettingsFileName)
+      doAssert persisted != saved, "the keep-level option commands did not save settings"
+      doAssert flat(loadSettings(dir / SettingsFileName).settings) == kept,
+        "the settings file did not save exactly the kept settings"
       st.shutdown()
-      doAssert readFile(dir / SettingsFileName) == saved, "the settings file changed at the end"
+      doAssert readFile(dir / SettingsFileName) == persisted,
+        "the settings file changed at the end"
       doAssert rowsWithEdits(dir).len == 0, "the agent's edits are remembered after the quit: " &
         dumpRows(dir)
       let again = appIn(dir)
-      doAssert flat(again.settings) == before, "a restart did not read the settings from before"
+      doAssert flat(again.settings) == kept,
+        "a restart did not read the keep-level option values"
 
     block throughAWindowTheyAreSaved:
       var st = appIn(dir)
