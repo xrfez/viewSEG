@@ -1,10 +1,10 @@
 ## The job that fills the survey's job-table rows from a geometry already in
 ## memory, and the job that clears them.
 ##
-## No file is read. One fill is one `rqJob` (`replaceSurvey`): receiver stations
-## and template totals, one transaction. A cancel before that ask sends nothing.
+## One fill writes the supplied R and S preplots, receiver results and template
+## counts in one store transaction. A cancel before the request sends nothing.
 ## A refused ask is logged once, with the store's words, and not asked again.
-## Source rows are the shot log's; this module does not create them.
+## The shot log supplies the rows of `job_source`.
 
 import std/[math, options, sets, tables, times]
 import parseSEG
@@ -34,7 +34,7 @@ proc sourceGeo(g, o: ptr SurveyGeometry): ptr SurveyGeometry =
   else: nil
 
 iterator receiverStations(g, sources: ptr SurveyGeometry;
-    preplot: ref SurveyPreplot): tuple[line, point: float64] =
+    preplot: ptr SurveyPreplot): tuple[line, point: float64] =
   if preplot == nil:
     for key in g[].table.receivers.keys:
       yield (key.line, key.point)
@@ -46,7 +46,7 @@ iterator receiverStations(g, sources: ptr SurveyGeometry;
       for run in sources[].relationRuns(rec, rdReceiver):
         yield (run.fixed.line, run.fixed.point)
 
-proc receiverRows(g, o: ptr SurveyGeometry; preplot: ref SurveyPreplot; ctx: JobContext): tuple[
+proc receiverRows(g, o: ptr SurveyGeometry; preplot: ptr SurveyPreplot; ctx: JobContext): tuple[
     rows: seq[JobReceiverRow]; stopped: bool] {.gcsafe.} =
   ## One row per finite receiver line and point of `g`, index dropped. No O
   ## records in `o` or `g`: `templateSources` stays none. O loaded and this
@@ -124,13 +124,14 @@ proc fillSurveySpec*(held: string): JobSpec =
   JobSpec(title: "Store the survey", lane: jlBackground, exclusive: @[held], auto: true)
 
 proc fillSurveyWork*(access: RecordsAccess; geo, oGeo: ptr SurveyGeometry;
-    keep: bool; to: Poster; preplot: ref SurveyPreplot = nil): JobWork =
+    keep: bool; to: Poster; preplot: ptr SurveyPreplot = nil): JobWork =
   ## Builds the rows from `geo` and asks one `replaceSurvey` of `access.store`.
   ## `oGeo`, when it has O records, is where `template_sources` is counted. With
   ## `keep`, a station that remains keeps a stored count when these rows bring
   ## none. Sends nothing when cancelled before the ask. A refusal is logged once
   ## and not asked again. Does not read a file. Either pointer may be nil; `geo`
   ## nil sends nothing. A supplied preplot holds placed station rows in file order.
+  ## The caller keeps the geometry and preplot alive until the job ends.
   ## The first position wins when a station repeats.
   result = proc (ctx: JobContext) {.gcsafe.} =
     if ctx.cancelled or geo == nil or access.isNone: return

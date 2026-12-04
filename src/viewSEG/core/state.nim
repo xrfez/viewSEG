@@ -135,7 +135,7 @@ import agentlevels, analysis, analysisreader, breaknorm, closer, compare, compar
       vendorfieldjobs,
   traceorder, treatas, underlays, underlaystate, underlaywork, vendorfieldlist, vendorjobs,
   vendormaps, vibjudge, vibprofile, watch, windowbook, zoom
-import records/[queries, schema, storeprotocol, storethread, travelnames]
+import records/[jobqueries, queries, schema, storeprotocol, storethread, travelnames]
 from writeest import sizeWords
 import command
 import app/browsedrop
@@ -9660,9 +9660,8 @@ proc cancelShotStores(state: var AppState) =
   state.shotStoreJobs.setLen(0)
 
 proc cancelSurveyDb(state: var AppState) =
-  ## Stops every survey fill or clear still listed, before the project is forgotten
-  ## or another fill or clear is submitted. One already past its cancel check still
-  ## asks the store captured at submit.
+  ## Stops listed survey writes before Clear survey or leaving the project.
+  ## A job already past its cancel check still asks the store captured at submit.
   for id in state.surveyDbJobs: discard state.jobs.cancel(id)
   state.surveyDbJobs.setLen(0)
 
@@ -9710,14 +9709,11 @@ proc submitShotStoreDelete(state: var AppState; key: string) =
 func xStamp(state: AppState; files: seq[JoinFile] = @[]): string
 
 proc submitSurveyFill(state: var AppState; stations: ref SurveyGeometry = nil;
-    identity = ""; given = false) =
-  ## One background replace of receiver rows. Nothing is submitted when that
-  ## database is not the one open, the project is not a writable one with an id,
-  ## or no geometry is loaded. `stations` nil writes the project's geometry.
-  ## `given` names that survey's X identity. A made O file counts only when its
-  ## stamp is that identity. A no-argument fill whose project geometry is another
-  ## survey recounts the stations already written for this stamp, or is skipped
-  ## (nothing queued is cancelled) when those stations are not this survey's.
+    identity = ""; given = false; preplot: ref SurveyPreplot = nil) =
+  ## Queues supplied stations and template counts in order on the writable project's
+  ## store. A generated O file supplies counts only.
+  ## A made O file recounts the receivers of its X identity, using the last
+  ## submitted geometry if the project's geometry belongs to another survey.
   let id = if given: identity else: state.xStamp()
   var geo = stations
   if not given and state.surveyCount.hasStamp and
@@ -9740,22 +9736,22 @@ proc submitSurveyFill(state: var AppState; stations: ref SurveyGeometry = nil;
   let o = state.surveyCount.boundO(id)
   let oPtr = if o.isNil: nil else: addr o[]
   let keep = o.isNil and state.surveyCount.sameWritten(id)
-  state.cancelSurveyDb()
+  let rows = if preplot.isNil: new SurveyPreplot else: preplot
   let job = state.jobs.submit(fillSurveySpec(state.recordsPath),
-    fillSurveyWork(access, addr geo[], oPtr, keep, state.inbox.poster))
+    fillSurveyWork(access, addr geo[], oPtr, keep, state.inbox.poster, addr rows[]))
+  state.holdRef(job, rows)
   state.holdGeometry(job, geo)
-  if not o.isNil: state.holdGeometry(job, o)
+  state.holdGeometry(job, o)
   state.surveyDbJobs.add job
   state.surveyCount.noteWritten(id, geo)
 
 proc adoptSurveyGeometry(state: var AppState; geo: ref SurveyGeometry;
     survey: JoinSurvey; identity: string) =
-  ## The project's survey geometry is now `geo`, of X identity `identity`. A
-  ## writable project fills the receiver rows from it.
+  ## Adopts `geo` for this X identity and submits the station rows supplied by the reader.
   state.project.geometry = geo
   state.project.joinSurvey = survey
   state.surveyCount.noteAdopted(geo, identity)
-  state.submitSurveyFill(identity = identity, given = true)
+  state.submitSurveyFill(geo, identity, true, survey.preplot)
 
 proc submitSurveyClear(state: var AppState) =
   ## One background clear of the survey's job rows. Nothing is submitted when the
@@ -10332,7 +10328,7 @@ proc keepImport(state: var AppState) =
   let id = state.xStamp(j.files)
   if not j.geometry.isNil and j.relations.isNil: # (stations and relations in one)
     state.adoptSurveyGeometry(j.geometry, j.survey, id)
-  elif not j.geometry.isNil: state.submitSurveyFill(j.geometry, id, given = true)
+  elif not j.geometry.isNil: state.submitSurveyFill(j.relations, id, true, j.survey.preplot)
   state.markImporting(j.files)
   state.projectChanged()
   state.keepSurvey(j.files)
@@ -13171,6 +13167,7 @@ proc onFinished(state: var AppState; job: JobInfo) =
   ## Says how a job ended, and lets go of what the state kept for it.
   # Messages were taken already. An underlay open that posted nothing is still opening
   # on this job: refuse it. A clean return after a cancel keeps `cancelRequested`.
+  state.surveyDbJobs.keepItIf(it != job.id)
   state.underlayJobEnded(job.id, job.state == jsCancelled or job.cancelRequested)
   if job.id == state.cutJob:
     state.finishCut(job)

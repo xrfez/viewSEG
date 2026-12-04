@@ -315,7 +315,7 @@ type
     line*, point*: float64
     easting*, northing*, elevation*: Option[float64]
 
-  SurveyPreplot* = object
+  SurveyPreplot* = object of RootObj
     ## Only a supplied kind is replaced. An empty supplied kind clears its table.
     supplied*: set[PreplotKind]
     stations*: array[PreplotKind, seq[PreplotStation]]

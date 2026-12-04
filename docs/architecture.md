@@ -1053,8 +1053,10 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   also holds the job tables (`job_source`, one row per shot-log row; `job_source_text`,
   the log's other columns; `job_receiver`, one row per receiver station).
   The tables `preplot_receiver` and `preplot_source` each hold one placed position
-  per line and point. A survey store request replaces only the station kinds it supplies,
-  in the transaction that writes the template counts. Saving a shot log
+  per line and point. The join and restore workers capture SPS points in file order
+  after placement and before geometry indexing. Each fill replaces the R and S kinds
+  it received in the same transaction as the template counts. Fills run in order on
+  the store's exclusive job resource so a partial import preserves earlier kinds. Saving a shot log
   of a writable project with an id, and opening such a project, writes `job_source` and
   `job_source_text` through one store-thread request; a second open replaces those rows.
   Removing one stored shot log, and Clear shot log, deletes the rows of each stored name

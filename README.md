@@ -72,8 +72,12 @@ including the original angular units of SEG P1. A map-only import uses a short c
 Short summaries identify stations by line and point, including numeric SPS stations.
 The records of each file (kills, reversals) live in a database file on your computer, and
 **Project > Database** writes a backup copy into the project folder or brings it back on
-another machine. Clear survey empties the receiver results and the preplot tables.
-It keeps the shot-log rows. Start viewSEG with a project folder or its `project.nif` to work directly
+another machine. When the project adopts a survey, it updates the planned positions
+for the R or S files supplied. Importing only X or O keeps those positions. Clear survey empties
+the receiver results and the preplot tables.
+It keeps the shot-log rows. A project is optional. See [projects](docs/project.md).
+
+Start viewSEG with a project folder or its `project.nif` to work directly
 in that project. Any data files supplied with it open there too. To switch projects from
 a folder listed in Files, open the project explicitly. Open checks the destination in the
 background before restarting, including when you drop a `project.nif` whose file details
@@ -86,7 +90,7 @@ folder passed on the command line due to permissions, it opens the default proje
 the reason in the status line. Hover over the reason for the full path.
 If the default also fails, viewSEG shows both
 reasons in a dialog, saves the full paths in the startup log and quits. If viewSEG cannot restart
-after a project change, the message box and log show the system's reason. See [projects](docs/project.md).
+after a project change, the message box and log show the system's reason.
 
 **Spectra and analysis.** Amplitude spectra of any window of traces, live as you move,
 plus correlation of uncorrelated vibroseis records, slicing of continuous recordings by

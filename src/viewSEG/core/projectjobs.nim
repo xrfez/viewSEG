@@ -41,7 +41,7 @@ import coords, diskio, displaypresets, filekinds, filesystem, identity, inbox, j
   layouts, log, ofile, persist, processing, project, projectnif, session, shotlogjobs, survey,
   surveycrs, surveyjobs, surveystore, threads, vendormaps
 import app/[defaultproject, relaunch]
-import records/[storeprotocol, storethread, travelnames, travelstore]
+import records/[jobqueries, storeprotocol, storethread, travelnames, travelstore]
 from writeest import sizeWords
 
 type NewProject* = object
@@ -1159,6 +1159,9 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
         var names: seq[string] = @[]
         var b: SurveyFileBuilder
         var building = false
+        let preplot = new SurveyPreplot
+        var fileRows = SurveyPreplot()
+        var hasSpsRecords = false
         var spsHeaders: seq[SpsHeader] = @[]
         var seenHeaders = false
         var placing = Placing()
@@ -1214,6 +1217,8 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
         proc onFile(f: StoredFile) =
           inc at
           skipping = at < skip.len and skip[at]
+          fileRows = SurveyPreplot()
+          hasSpsRecords = false
           refused = false
           havePlace = false
           placing = Placing()
@@ -1232,6 +1237,7 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
           fileHead = text
         proc onSps(f: StoredFile; part: SpsFile) =
           if skipping or refused: return
+          hasSpsRecords = hasSpsRecords or part.points.len > 0 or part.relations.len > 0
           var got = part
           let relations = f.fileKind == fkSpsRelation
           if not relations:
@@ -1249,6 +1255,7 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
           elif not seenHeaders:
             seenHeaders = true
             spsHeaders = got.headers
+          fileRows.addStations(got, g[])
           if building:
             for q in got.points:
               b.addPoint(roleOf(q.kind), b.lineOf(q.lineName, q.line), q.point,
@@ -1303,9 +1310,20 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
             l.withLevels()
             built.add l
             building = false
+          if f.kind == jkSps:
+            # A header-only file may have been identified under its temporary copy name.
+            let kind = if not hasSpsRecords and f.fileKind in {fkUnknown, fkSps}:
+                         spsByName(f.name)
+                       else: f.fileKind
+            fileRows.supplyStations(kind)
+            for kind in fileRows.supplied:
+              if kind in preplot.supplied: preplot.stations[kind].add fileRows.stations[kind]
+              else: preplot.stations[kind] = move fileRows.stations[kind]
+              preplot.supplied.incl kind
         readStore(dir.partOf(SurveyStoreName), ctx, StoreReader(onFile: onFile, onSps: onSps,
           onP1: onP1, onHead: onHead, onCsv: onCsv, onEnd: onEnd))
         news.survey = surveyOf(g[], names)
+        news.survey.preplot = preplot
         news.survey.notes = doc.notes
         (news.survey.csvRows, news.survey.csvSkipped) = (rows, skipped)
         news.geometry = move g

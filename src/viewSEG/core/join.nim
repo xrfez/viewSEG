@@ -42,6 +42,7 @@ from numbertext import toFloatGuarded
 import parseSEG
 import processSEG/qc/record
 import coordreport, crsnames, session, stationindex, surveyunit, survey
+from records/jobqueries import SurveyPreplot
 
 export TraceMatch, surveyunit
 
@@ -125,6 +126,7 @@ type
 
   JoinSurvey* = object
     ## What the survey files gave the join.
+    preplot*: ref SurveyPreplot ## Placed R and S rows in input order for the project store.
     files*: seq[string]
       ## their names, in the order read
     stations*: array[PointRole, int]

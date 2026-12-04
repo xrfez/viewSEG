@@ -111,7 +111,7 @@ const
   ReceiverEndings = [".r", ".rps", ".rcv", ".rec"]
   RelationEndings = [".x", ".xps", ".rel", ".ops"]
 
-func spsByName(name: string): FileKind =
+func spsByName*(name: string): FileKind =
   ## The kind of SPS file a name says it is; `fkSps` when it says none.
   let ext = name.splitFile.ext.toLowerAscii
   if ext in SourceEndings: fkSpsSource

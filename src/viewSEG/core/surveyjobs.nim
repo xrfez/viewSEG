@@ -37,6 +37,7 @@ import processSEG/qc/record
 import filejobs, filekinds, filesystem, inbox, jobs, join, log, mapkinds, relationcheck, session,
   signatures, stationmoves, survey, surveycrs, threads
 import coordreport, coords
+import records/jobqueries
 
 const
   SurveyChunk* = 4 * 1024 * 1024 ## bytes of an SPS file parsed at a time
@@ -752,6 +753,27 @@ proc positionsWork*(file: ptr SeismicFile; path: string; kind: FileKind; session
 
 # ------------------------------------------------------------------ join --
 
+proc supplyStations*(data: var SurveyPreplot; kind: FileKind) =
+  ## A recognized R or S file supplies that kind even when it contains only headers.
+  case kind
+  of fkSpsReceiver: data.supplied.incl ppReceiver
+  of fkSpsSource: data.supplied.incl ppSource
+  else: discard
+
+proc addStations*(data: var SurveyPreplot; part: SpsFile; g: SurveyGeometry) =
+  ## Append placed R and S records before indexing. The join resolves their line
+  ## names. A missing SPS coordinate is stored as NULL.
+  func coordinate(value: float64): Option[float64] =
+    if value.isNaN: none(float64) else: some(value)
+  for q in part.points:
+    let kind = if q.kind == pkReceiver: ppReceiver else: ppSource
+    data.supplied.incl kind
+    let line = g.resolveLine(q.lineName, q.line)
+    if line.isSome and not q.point.isNaN:
+      data.stations[kind].add PreplotStation(line: line.get, point: q.point,
+        easting: coordinate(q.easting), northing: coordinate(q.northing),
+        elevation: coordinate(q.elevation))
+
 proc lineNamesOf(part: SpsFile; g: SurveyGeometry; names: var seq[string];
     records: var int) =
   ## The line names of `part` that are not numbers and that `g` cannot make
@@ -871,6 +893,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
   ## once more into one geometry for the join.
   result = proc (ctx: JobContext) {.gcsafe.} =
     var g = new SurveyGeometry
+    let preplot = new SurveyPreplot
     var names, unresolved, notes: seq[string] = @[]
     var heads: seq[SurveyHead] = @[] # what each file says of its unit, read here
     var (unresolvedRecords, rows, skipped) = (0, 0, 0)
@@ -923,6 +946,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
                  else: raise newException(IOError, name & " is not an SPS or SEG P1 file")
         case kind
         of jkSps:
+          preplot[].supplyStations(sniffed)
           if share and i < reuse.len and not reuse[i].isNil:
             # On the map already, as it is now: its relations are used where
             # they are, its headers read for their unit.
@@ -942,6 +966,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
             try:
               eachSpsPart(jf.path, f, info.size, ctx, p, proc (part: var SpsFile) =
                 if not relations: placing.place(part)
+                preplot[].addStations(part, g[])
                 if first:
                   first = false
                   part.noteHeaders(jf.path, jf.role, heads, notes)
@@ -1066,6 +1091,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
     (survey.unresolved, survey.unresolvedRecords, survey.notes) =
       (unresolved, unresolvedRecords, notes)
     (survey.csvRows, survey.csvSkipped) = (rows, skipped)
+    survey.preplot = preplot
     survey.heads = move heads
     for c in reports.mitems:
       if reportFlags: c.report.buildFlaggedStationTable(c.name)
