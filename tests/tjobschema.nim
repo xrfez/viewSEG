@@ -90,17 +90,17 @@ proc main*() =
       let receiver = PreplotStation(line: 1.25, point: 9, easting: some(105.25))
       data.stations[ppReceiver] = @[receiver]
       data.stations[ppSource] = @[PreplotStation(line: 7, point: 8)]
-      d.replaceSurvey([], [], false, preplot = data)
+      d.replaceSurvey([], [], false, preplot = some(data))
       doAssert d.scalar("SELECT count(*) FROM preplot_receiver WHERE line=1.25 AND point=9 " &
         "AND easting=105.25 AND northing IS NULL AND elevation IS NULL") == 1
       for bad in [NaN, Inf, -Inf]:
         data.stations[ppReceiver].setLen(0)
         data.stations[ppSource][0].northing = some(bad)
-        doAssertRaises StoreError: d.replaceSurvey([], [], false, preplot = data)
+        doAssertRaises StoreError: d.replaceSurvey([], [], false, preplot = some(data))
         doAssert d.scalar("SELECT count(*) FROM preplot_receiver") == 1
         doAssert d.scalar("SELECT count(*) FROM preplot_source WHERE northing IS NULL") == 1
       data = SurveyPreplot(supplied: {ppSource})
-      d.replaceSurvey([], [], false, preplot = data)
+      d.replaceSurvey([], [], false, preplot = some(data))
       doAssert d.scalar("SELECT count(*) FROM preplot_source") == 0
       doAssert d.scalar("SELECT count(*) FROM preplot_receiver") == 1
       d.clearSurveyRows()

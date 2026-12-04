@@ -603,7 +603,7 @@ proc applyJob(db: Database; job: sink JobPayload) =
   of joReplaceReceivers: db.replaceReceivers(job.receivers)
   of joTemplateReceivers: db.setTemplateReceivers(job.totals, job.hasTemplate)
   of joReplaceSurvey:
-    db.replaceSurvey(job.receivers, job.totals, job.hasTemplate, job.keepSources)
+    db.replaceSurvey(job.receivers, job.totals, job.hasTemplate, job.keepSources, job.preplot)
   of joClearSurvey: db.clearSurveyRows()
 
 proc jobTurn(w: var Worker; q: var Queued) =

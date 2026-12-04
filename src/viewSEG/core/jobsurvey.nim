@@ -33,7 +33,20 @@ proc sourceGeo(g, o: ptr SurveyGeometry): ptr SurveyGeometry =
   elif g != nil and g[].relationCount(rdReceiver) > 0: g
   else: nil
 
-proc receiverRows(g, o: ptr SurveyGeometry; ctx: JobContext): tuple[
+iterator receiverStations(g, sources: ptr SurveyGeometry;
+    preplot: ref SurveyPreplot): tuple[line, point: float64] =
+  if preplot == nil:
+    for key in g[].table.receivers.keys:
+      yield (key.line, key.point)
+  elif ppReceiver in preplot.supplied:
+    for row in preplot.stations[ppReceiver]:
+      yield (row.line, row.point)
+  elif sources != nil:
+    for rec in sources[].records(rdReceiver):
+      for run in sources[].relationRuns(rec, rdReceiver):
+        yield (run.fixed.line, run.fixed.point)
+
+proc receiverRows(g, o: ptr SurveyGeometry; preplot: ref SurveyPreplot; ctx: JobContext): tuple[
     rows: seq[JobReceiverRow]; stopped: bool] {.gcsafe.} =
   ## One row per finite receiver line and point of `g`, index dropped. No O
   ## records in `o` or `g`: `templateSources` stays none. O loaded and this
@@ -41,7 +54,7 @@ proc receiverRows(g, o: ptr SurveyGeometry; ctx: JobContext): tuple[
   let sources = sourceGeo(g, o)
   var seen = initHashSet[(float64, float64)]()
   var n = 0
-  for key in g[].table.receivers.keys:
+  for key in receiverStations(g, sources, preplot):
     inc n
     if n mod 256 == 0 and ctx.cancelled:
       return (newSeq[JobReceiverRow](), true)
@@ -91,27 +104,47 @@ proc noteSurvey(to: Poster; job: JobId; text: string) =
   to.post Msg(job: job, kind: mkLog, entry: LogEntry(time: getTime(),
     severity: sevError, source: "survey", text: text))
 
+proc reportConflicts(preplot: SurveyPreplot; to: Poster; ctx: JobContext) =
+  for kind in preplot.supplied:
+    var first = initTable[(float64, float64), int]()
+    let file = if kind == ppReceiver: "R" else: "S"
+    for i, row in preplot.stations[kind]:
+      if i mod 256 == 0 and ctx.cancelled: return
+      let j = first.mgetOrPut((row.line, row.point), i)
+      if j != i and row != preplot.stations[kind][j]:
+        let kept = preplot.stations[kind][j]
+        to.post Msg(job: ctx.id, kind: mkLog, entry: LogEntry(time: getTime(),
+          severity: sevWarning, source: "survey", text: file & " station " & $row.line &
+          "/" & $row.point & " has conflicting positions in station rows " & $(j + 1) &
+          " and " & $(i + 1) & ". Kept " & $kept & "; skipped " & $row & "."))
+
 proc fillSurveySpec*(held: string): JobSpec =
   ## The job that writes the survey in memory into the job tables. It needs
   ## `held` (the records database) to itself, so a hold on that file keeps it queued.
   JobSpec(title: "Store the survey", lane: jlBackground, exclusive: @[held], auto: true)
 
 proc fillSurveyWork*(access: RecordsAccess; geo, oGeo: ptr SurveyGeometry;
-    keep: bool; to: Poster): JobWork =
+    keep: bool; to: Poster; preplot: ref SurveyPreplot = nil): JobWork =
   ## Builds the rows from `geo` and asks one `replaceSurvey` of `access.store`.
   ## `oGeo`, when it has O records, is where `template_sources` is counted. With
   ## `keep`, a station that remains keeps a stored count when these rows bring
   ## none. Sends nothing when cancelled before the ask. A refusal is logged once
   ## and not asked again. Does not read a file. Either pointer may be nil; `geo`
-  ## nil sends nothing.
+  ## nil sends nothing. A supplied preplot holds placed station rows in file order.
+  ## The first position wins when a station repeats.
   result = proc (ctx: JobContext) {.gcsafe.} =
     if ctx.cancelled or geo == nil or access.isNone: return
-    let rows = receiverRows(geo, oGeo, ctx)
+    let rows = receiverRows(geo, oGeo, preplot, ctx)
     if rows.stopped or ctx.cancelled: return
     let totals = templateOf(geo, ctx)
     if totals.stopped or ctx.cancelled: return
+    var stations = none(SurveyPreplot)
+    if preplot != nil:
+      reportConflicts(preplot[], to, ctx)
+      if ctx.cancelled: return
+      stations = some(preplot[])
     let answer = access.link.ask(jobRequest(access.store,
-      replaceSurveyPayload(rows.rows, totals.totals, totals.hasTemplate, keep)), jobAskMs)
+      replaceSurveyPayload(rows.rows, totals.totals, totals.hasTemplate, keep, stations)), jobAskMs)
     if ctx.cancelled: return
     if answer.kind != akOk: noteSurvey(to, ctx.id, answer.why)
 

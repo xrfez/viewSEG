@@ -13,6 +13,9 @@
 ## An import of `.s` and `.r` only (no X, no O) puts the geometry in memory
 ## without a restore: 96 receiver rows, and `template_receivers` stays NULL.
 ##
+## Without the preplot fill, the imported station counts and positions are missing.
+## Using only indexed geometry for receiver membership lost both receiver results
+## in partialFills, where the worker is given the original ordered station rows.
 ## Seen to fail: with the fill left out of `takeRestored`, `fill` rejected
 ## "the survey did not store 96 receivers". With the fill left out of the
 ## geometry assignment in `keepImport`, `no_relations` rejected "the survey
@@ -35,8 +38,11 @@
 ## file". With a same-survey fill keeping no stored count, `drop_o_keeps`
 ## rejected "dropping the made O file then rematching dropped template_sources".
 
-import std/[os, strutils]
-import viewSEG/core/state
+import std/[options, os, strutils]
+import parseSEG
+import viewSEG/core/[inbox, jobsurvey]
+import viewSEG/core/records/[jobqueries, schema]
+import viewSEG/core/state {.all.}
 import viewSEG/core/store/db
 import utils/[records, steps, waiting]
 
@@ -159,6 +165,57 @@ proc main*() =
   createDir(root)
   let csv = root / "two.csv"
   writeFile(csv, Csv)
+
+  block partialFills:
+    var st = start(root / "config-partial")
+    st.openNew(root / "JobPartial")
+    let db = st.recordsFile
+    var geo = initSurveyGeometry()
+    var box = initInbox()
+    let r = PreplotStation(line: 15, point: 1, easting: some(100.0))
+    let s = PreplotStation(line: 18, point: 3, elevation: some(80.25))
+    let moved = PreplotStation(line: 18, point: 3, elevation: some(81.5))
+    proc fill(data: SurveyPreplot) =
+      let stations = new SurveyPreplot
+      stations[] = data
+      discard st.jobs.submit(fillSurveySpec(db), fillSurveyWork(st.recordsAccess, addr geo,
+        nil, false, box.poster, stations))
+      doAssert st.settle(st.jobs.active.len == 0)
+    var data = SurveyPreplot(supplied: {ppReceiver, ppSource})
+    data.stations[ppReceiver] = @[r, r, PreplotStation(line: 15, point: 2)]
+    data.stations[ppSource] = @[s, s, moved, PreplotStation(line: 18, point: 4)]
+    fill(data)
+    doAssert cell(db, "SELECT count(*) FROM preplot_receiver WHERE easting=100") == 1
+    doAssert cell(db, "SELECT count(*) FROM preplot_source") == 2
+    doAssert cell(db, "SELECT count(*) FROM preplot_source WHERE elevation=80.25") == 1
+    var messages: seq[Msg] = @[]
+    box.drainInto(messages)
+    var warnings: seq[string] = @[]
+    for msg in messages:
+      if msg.kind == mkLog: warnings.add msg.entry.text
+    doAssert warnings.len == 1 and
+      "S station 18.0/3.0 has conflicting positions in station rows 1 and 3" in warnings[0]
+    block:
+      let d = open(db, RecordsAppId, Migrations)
+      d.exec "UPDATE job_receiver SET loaded_sources=7"
+    doAssert cell(db, "SELECT count(*) FROM job_receiver WHERE loaded_sources=7") == 2
+    data = SurveyPreplot(supplied: {ppSource})
+    data.stations[ppSource] = @[moved]
+    fill(data)
+    fill(SurveyPreplot())
+    doAssert cell(db, "SELECT count(*) FROM preplot_source WHERE elevation=81.5") == 1
+    doAssert cell(db, "SELECT count(*) FROM preplot_source") == 1
+    doAssert cell(db, "SELECT count(*) FROM preplot_receiver WHERE easting=100") == 1
+    doAssert cell(db, "SELECT count(*) FROM job_receiver WHERE loaded_sources=7") == 2
+    data = SurveyPreplot(supplied: {ppReceiver})
+    data.stations[ppReceiver] = @[r]
+    fill(data)
+    doAssert cell(db, "SELECT count(*) FROM job_receiver WHERE loaded_sources=7") == 1
+    doAssert cell(db, "SELECT count(*) FROM job_receiver WHERE point=2") == 0
+    fill(SurveyPreplot(supplied: {ppReceiver}))
+    doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 0
+    doAssert cell(db, "SELECT count(*) FROM preplot_source") == 1
+    discard st.shutdown()
 
   block fill:
     let config = root / "config-fill"

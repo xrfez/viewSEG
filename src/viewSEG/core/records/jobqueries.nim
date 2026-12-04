@@ -342,10 +342,11 @@ proc writePreplot(db: Database; kind: PreplotKind; stations: openArray[PreplotSt
 
 proc replaceSurvey*(db: Database; rows: openArray[JobReceiverRow];
     totals: openArray[TemplateReceivers]; hasTemplate: bool; keep = false;
-    preplot = SurveyPreplot()) =
+    preplot = none(SurveyPreplot)) =
   ## Replaces the receiver stations and sets `template_receivers` in one transaction.
   ## Replaces each supplied preplot in the same transaction, keeping the first
-  ## position per station. Every supplied number must be finite.
+  ## position per station. Every supplied number must be finite. When the import
+  ## omits R, only counts on existing receiver stations can change.
   ## The receiver replace is `replaceReceivers`; the totals are `setTemplateReceivers`.
   ## With `keep`, a station that remains keeps a stored `template_sources` when the
   ## rows bring none. A non-finite line or point in either list is refused and
@@ -359,14 +360,26 @@ proc replaceSurvey*(db: Database; rows: openArray[JobReceiverRow];
       needFinite("replaceSurvey: template line", total.line)
       needFinite("replaceSurvey: template point", total.point)
   db.alone "replaceSurvey":
-    for kind in preplot.supplied:
-      db.writePreplot(kind, preplot.stations[kind])
-    db.writeReceivers(rows, keep)
+    if preplot.isSome:
+      for kind in preplot.get.supplied:
+        db.writePreplot(kind, preplot.get.stations[kind])
+    if preplot.isNone or ppReceiver in preplot.get.supplied:
+      db.writeReceivers(rows, keep)
+    elif rows.len > 0:
+      db.exec "UPDATE job_receiver SET template_sources=0"
+      let update = db.prepare("UPDATE job_receiver SET template_sources=?3 " &
+        "WHERE line=?1 AND point=?2")
+      for row in rows:
+        if row.templateSources.isSome or not keep:
+          update.bindFloat(1, row.line)
+          update.bindFloat(2, row.point)
+          update.bindOptInt(3, row.templateSources)
+          update.once()
     db.writeTemplate(totals, hasTemplate)
 
 proc clearSurveyRows*(db: Database) =
-  ## Deletes both preplot tables' rows and every receiver result, and sets `template_receivers` NULL on every source
-  ## row. Source rows stay. No file is touched.
+  ## Empties both preplots and the receiver results. Shot rows stay and their
+  ## template receiver counts become NULL.
   db.alone "clearSurveyRows":
     for table in PreplotTables: db.exec "DELETE FROM " & table
     db.exec ClearReceiversSql
