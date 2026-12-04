@@ -4,6 +4,7 @@
 ##
 ## Seen to fail: with the socket's first rule (next to the program) left
 ## out, a build's socket went to "/run/user/1000/viewSEG/viewSEG.sock".
+## Without deduplicating the grid paths, the settings folder appeared twice.
 
 import std/[os, strutils, tables]
 import viewSEG/platform/paths
@@ -123,6 +124,13 @@ proc main*() =
       dirs = ["/repo/vendormaps", "/x", "/repo/bin/vendormaps"])
     doAssert c.vendorMapDirs == @["/repo/bin/vendormaps", "/repo/vendormaps", "/x"],
       $c.vendorMapDirs
+
+  block gridSearchPathsWithoutProbes:
+    let c = PathContext(os: ofLinux, appDir: "/r/bin")
+    doAssert c.gridSearchPaths("/settings/grids") ==
+      @["/settings/grids", "/r/bin/grids", "/r/grids"], "settings grids come first"
+    doAssert c.gridSearchPaths("/r/bin/grids") == @["/r/bin/grids", "/r/grids"],
+      "a shared settings and program grid path appears once"
 
   block gridDirsInOrder:
     let c = context(ofLinux, "/r/bin", {"HOME": "/h", "PARSESEG_VENDOR_PATH": "/x"},

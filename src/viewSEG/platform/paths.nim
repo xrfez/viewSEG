@@ -22,7 +22,7 @@
 ## tested on any host. The procs without a context use the real environment;
 ## `configDir()`, `logDir()` and `cacheDir()` also create their directory.
 
-import std/[os, strutils]
+import std/[os, sequtils, strutils]
 
 const
   AppName* = "viewSEG"
@@ -201,18 +201,19 @@ proc vendorMapDirs*(c: PathContext): seq[string] =
 const GridFolderName* = "grids"
   ## the folder of coordinate transformation grid files, beside the program and in every project
 
+func gridSearchPaths*(c: PathContext; settingsGrids: string): seq[string] =
+  ## The settings grid path, then the paths beside the executable and one directory
+  ## above it. Each path appears once, regardless of whether it exists.
+  deduplicate([settingsGrids, join(c.os, c.appDir, GridFolderName),
+    join(c.os, parentOf(c.os, c.appDir), GridFolderName)])
+
 proc gridCandidates*(c: PathContext): seq[(string, bool)] =
   ## The directories to search for coordinate transformation grid files, in
   ## order of preference, each with whether it exists: the user's own
   ## (`<configDir>/grids`), then the ones beside the program (`<appDir>/grids`,
-  ## then `<appDir>/../grids`: development, as in `assetDirs`). Each once. No
-  ## environment variable is read.
-  var seen: seq[string] = @[]
-  for d in [join(c.os, c.configDir, GridFolderName), join(c.os, c.appDir, GridFolderName),
-      join(c.os, parentOf(c.os, c.appDir), GridFolderName)]:
-    if d.len > 0 and d notin seen:
-      seen.add d
-      result.add (d, c.isDir(d))
+  ## then `<appDir>/../grids`: development, as in `assetDirs`). Each once.
+  for d in c.gridSearchPaths(join(c.os, c.configDir, GridFolderName)):
+    result.add (d, c.isDir(d))
 
 proc gridDirs*(c: PathContext): seq[string] =
   ## `gridCandidates` that exist.

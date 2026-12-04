@@ -571,9 +571,12 @@ system each survey file's headers name, with a **Use** button. Survey files and 
 another system are transformed into the project's; with none set their coordinates are
 drawn as the files give them.
 
-The chooser shows the file counts for the project, settings and program grid folders.
-Each time the chooser opens, it shows **counting...** while a background job reads the
-folders. **Open project grids folder** creates the folder if needed, opens it in the file
+Startup lists the settings grid path first among the program-wide paths, followed by
+`grids` beside the executable and one directory above it. The open project's `grids`
+takes precedence over them. The list includes paths that may not exist yet.
+Each time the chooser opens, it shows **counting...** while a background job checks
+which folders exist and counts their grid files. A missing folder shows zero files.
+**Open project grids folder** creates the folder if needed, opens it in the file
 manager and refreshes the counts. The folder opens even if you close the chooser while
 it is being created, as long as you stay in the same project. The chooser shows the
 system's reason when a folder cannot be read completely or created. A permission

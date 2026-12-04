@@ -10349,16 +10349,16 @@ proc setVendorFolders*(state: var AppState; folders: sink seq[VendorFolder]) =
   state.reloadVendorMaps()
 
 proc gridFolders*(state: AppState): seq[string] =
-  ## The folders coordinate transformation grid files are looked for in, in
-  ## order of preference: the open project's `grids` (listed whether it is
-  ## there or not, as the project's vendor maps are), then those the frontend gave.
+  ## The grid search paths, in order of preference: the open project's `grids`,
+  ## then the settings and program paths the frontend gave. Paths are listed
+  ## regardless of whether the folders exist.
   if state.project.dir.len > 0:
     result.add state.project.dir.partOf(GridsFolder)
   result.add state.gridDirs
 
 proc setGridFolders*(state: var AppState; dirs: sink seq[string]) =
-  ## The folders to look for grid files in besides the project's (the user's
-  ## settings folder, beside the program), in order of preference.
+  ## Stores the settings and program grid paths, in order of preference.
+  ## The chooser's job checks for the folders when it counts grid files.
   state.gridDirs = dirs
 
 func missingMap(state: AppState): bool =

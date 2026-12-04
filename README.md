@@ -61,8 +61,9 @@ filters, output and slice choices), so the whole job can be copied or handed ove
 keeps the underlays and the project's coordinate system. That system is locked while a survey
 is imported, and a seismic file whose headers state systems and none of them is the project's is warned
 about once.
-The coordinate-system chooser counts grid files and creates the project grids folder in
-background jobs. Each row shows its count when available. The chooser shows why a folder
+Startup records the coordinate grid search paths. The coordinate-system chooser checks
+those paths, counts grid files and creates the project grids folder in background jobs.
+Each row shows its count when available. The chooser shows why a folder
 could not be read completely or created, including permission errors while resolving links.
 It also shows why a job stopped.
 If the chooser has closed, the file manager still opens the requested grid folder,

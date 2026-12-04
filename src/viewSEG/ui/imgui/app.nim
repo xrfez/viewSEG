@@ -2425,13 +2425,6 @@ proc defaultVendorFolders(ctx: PathContext; configDir: string): seq[VendorFolder
     of vsProgram: result.add VendorFolder(dir: dir, origin: voProgram)
     of vsEnvironment: result.add VendorFolder(dir: dir, origin: voEnvironment)
 
-proc defaultGridFolders(ctx: PathContext; configDir: string): seq[string] =
-  ## The user's folder (`<configDir>/grids`, there or not), then the program's
-  ## that exist.
-  result = @[configDir / GridFolderName]
-  for d in ctx.gridDirs:
-    if d notin result: result.add d
-
 proc initUi(window: ptr SDL_Window; opts: RunOptions; loaded: LoadedSettings;
     configDir: string): Ui =
   ## The frontend's state: where its assets are, which theme, the fonts; the
@@ -2470,7 +2463,7 @@ proc initUi(window: ptr SDL_Window; opts: RunOptions; loaded: LoadedSettings;
     result.core.keepDefaultProjectIn(configDir)
     result.core.setVendorFolders(if opts.vendorFolders.isSome: opts.vendorFolders.get
                                  else: defaultVendorFolders(ctx, configDir))
-    result.core.setGridFolders(defaultGridFolders(ctx, configDir))
+    result.core.setGridFolders(ctx.gridSearchPaths(configDir / GridFolderName))
     result.keepsLayouts = true
   if opts.agentLevel.isSome: result.core.useLiveAgentLevel(opts.agentLevel.get)
   result.appliedTheme = result.core.settings.theme

@@ -220,7 +220,8 @@ so the wait the user notices is never behind a long job.
   share, so that QC checks, shot lists and spreads never wait behind one (the Jobs
   window calls it background too); the lane of peeks (`jlPeeks`) for a file's first bytes
   read for what its headers say (a survey file's units) and for the coordinate-system
-  chooser's grid folders. The frontend takes the chooser's replies even after it
+  chooser's grid folders. Startup builds the ordered paths in memory. The chooser
+  checks them on the peeks lane. The frontend takes the chooser's replies even after it
   closes and puts a late creation refusal in Messages. An unresponsive drive holds up other
   peeks until the lane continues alongside it (`StallAfter`, 3 s). Opens and imports have
   their own lanes.
