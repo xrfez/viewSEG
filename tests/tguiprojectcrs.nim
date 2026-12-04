@@ -19,6 +19,9 @@
 ## not happen; with the chooser's OK sending the code of the first
 ## row instead of the picked one, "the picked system is the project's" failed.
 ## With the proposal row's Use sending nothing, "Use sets the project's system" failed.
+## With the chooser counting and creating grids on the UI thread, faultyfs reported both.
+## Skipping the refresh on reopen left the old count. Skipping it on a project switch
+## indexed past the new rows. Leaving the mkdir button enabled queued a second request.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -26,7 +29,7 @@ import std/[math, monotimes, options, os, strutils]
 import viewSEG/core/[crsrows, geometry, state]
 import viewSEG/ui/imgui/[app, projectwindow]
 import viewSEG/view/theme
-import utils/[fixtures, waiting]
+import utils/[faultyfs, fixtures, waiting]
 
 type
   Step = object
@@ -84,6 +87,7 @@ proc main*() =
     let shots = getEnv("VIEWSEG_SCREENSHOTS")
     if shots.len > 0: createDir(shots)
     let job = fx.dir / "jobs" / "job"
+    let grids = job / "grids"
     createDir(fx.dir / "field")
 
     var steps: seq[Step]
@@ -117,10 +121,38 @@ proc main*() =
       doAssert f.markOf("project.crs.clear").size.x == 0, "Clear with no system"
       shot("1-none", f)
       true)
+    step("watch the grids folder", proc (f: FrameInfo) =
+      faultyfs.install()
+      fault(grids, fkHang, {foStat}), proc (f: FrameInfo): bool = true)
     press("project.crs.change", proc (f: FrameInfo): bool = f.markOf("crs.query").size.x > 0)
+    step("the count waits for the drive", noop, proc (f: FrameInfo): bool =
+      if hung() == 0: return false
+      doAssert f.markOf("crs.grids.counting").size.x > 0, "show counting while the drive waits"
+      release(grids)
+      true)
     step("the list is asked for and read", noop, proc (f: FrameInfo): bool =
       f.core.crsCatalog.status == catReady and f.markOf("crs.grids").size.x > 0 and
-        wait > 3) # the grids line is drawn
+        f.markOf("crs.grids.counting").size.x == 0)
+    step("the drive holds mkdir", proc (f: FrameInfo) = fault(grids, fkHang, {foWrite}),
+      proc (f: FrameInfo): bool = true)
+    press("crs.grids.open", proc (f: FrameInfo): bool = calls(foWrite, grids) > 0)
+    step("another click while mkdir waits", proc (f: FrameInfo) =
+      f.click(f.markOf("crs.grids.open").centre), proc (f: FrameInfo): bool =
+      for job in f.core.jobs.active:
+        if job.spec.title == "Make the project grids folder":
+          doAssert not job.cancelRequested, "one mkdir request while the button is pending"
+      fault(grids, fkFail, {foWrite})
+      true)
+    step("the chooser gives the refused mkdir reason", noop, proc (f: FrameInfo): bool =
+      f.markOf("crs.grids.problem").size.x > 0 and f.markOf("crs.grids.counting").size.x == 0)
+    step("the chooser uses no file system calls on the UI thread", noop, proc (f: FrameInfo): bool =
+      doAssert calls(foWrite, grids) == 1, "one mkdir request while the button is pending"
+      for call in uiCalls():
+        doAssert not call.endsWith("/grids") and not call.endsWith("\\grids"),
+          "called on the UI thread: " & call
+      true)
+    step("focus the search after making the folder", proc (f: FrameInfo) =
+      f.click(f.markOf("crs.query").centre), proc (f: FrameInfo): bool = true)
     proc typeQuery(f: FrameInfo) = f.typeText("texas south central")
     step("type a search", typeQuery, proc (f: FrameInfo): bool =
       f.markOf("crs.row.first").size.x > 0)
@@ -152,10 +184,14 @@ proc main*() =
     proc loadLand(f: FrameInfo) = f.apply Command(kind: ckLoadSurvey, paths: @[landSps])
     step("a survey file is loaded", loadLand, proc (f: FrameInfo): bool =
       f.core.survey.findFile(canonical(landSps)) >= 0)
+    var statsBeforeReopen = 0
+    step("remember how often the folder was read", proc (f: FrameInfo) =
+      statsBeforeReopen = calls(foStat, grids), proc (f: FrameInfo): bool = true)
     press("project.crs.change", proc (f: FrameInfo): bool = f.markOf("crs.query").size.x > 0)
     step("the proposal row is drawn", noop, proc (f: FrameInfo): bool =
       doAssert f.core.mapCrs.isNone, "the system was set before Use"
-      if f.markOf("crs.head.0").size.x > 0 and wait > 5:
+      if f.markOf("crs.head.0").size.x > 0 and f.markOf("crs.grids.counting").size.x == 0:
+        doAssert calls(foStat, grids) > statsBeforeReopen, "reopening asks for fresh grid counts"
         shot("5-proposal", f)
         true
       else: false)
@@ -175,9 +211,17 @@ proc main*() =
       let c = f.core.mapCrs
       c.isSome and "Texas South Central" in c.get.name and f.markOf("crs.query").size.x == 0)
     press("project.crs.clear", proc (f: FrameInfo): bool = f.core.mapCrs.isNone)
-    proc closeJob(f: FrameInfo) = f.apply Command(kind: ckCloseProject)
-    step("the project is closed", closeJob, proc (f: FrameInfo): bool =
-      f.core.project.dir == f.core.defaultProjectDir)
+    press("project.crs.change", proc (f: FrameInfo): bool =
+      f.markOf("crs.grids").size.x > 0 and f.markOf("crs.grids.counting").size.x == 0)
+    proc closeJob(f: FrameInfo) =
+      fault(f.core.defaultProjectDir / "grids", fkHang, {foStat})
+      f.apply Command(kind: ckCloseProject)
+    step("the project changes while the chooser is open", closeJob, proc (f: FrameInfo): bool =
+      if f.core.project.dir != f.core.defaultProjectDir: return false
+      doAssert f.markOf("crs.grids.counting").size.x > 0, "switching projects refreshes the counts"
+      release(f.core.defaultProjectDir / "grids")
+      true)
+    press("crs.cancel", proc (f: FrameInfo): bool = f.markOf("crs.query").size.x == 0)
     step("in the default project the section is there", noop, proc (f: FrameInfo): bool =
       f.markOf("project.crs.change").size.x > 0)
 
@@ -185,7 +229,12 @@ proc main*() =
       configDir: some(config), logDir: some(fx.dir / "logs"),
       indexCacheDir: some(fx.dir / "cache"), userThemeDir: some(fx.dir / "no-user-themes"),
       assetDirs: some(@[currentSourcePath().parentDir.parentDir / "assets"]))
-    runSteps(steps, opts)
+    try:
+      runSteps(steps, opts)
+    finally:
+      releaseAll()
+      setFsHook(nil)
+      setIoHook(nil)
   echo "tguiprojectcrs: done"
 
 when isMainModule:

@@ -12,8 +12,9 @@
 import std/[locks, times]
 import parseSEG
 import analysis, compare, crsdef, crsrows, edits, filelist, filememory, firstbreaks, geometryqc,
-  identity, join, jobs, layouts, log, mapkinds, nif, noisearea, panels, project, references,
-  session, shotfiles, sigtypes, spectra, stationmoves, survey, tiles, underlayjobs, underlayplace,
+  gridfolders, identity, join, jobs, layouts, log, mapkinds, nif, noisearea, panels, project,
+  references, session, shotfiles, sigtypes, spectra, stationmoves, survey, tiles, underlayjobs,
+      underlayplace,
   vendorfieldlist, vendormaps
 import records/[queries, storeprotocol]
 
@@ -92,6 +93,8 @@ type
     mkGathered ## a receiver gather's session, or why there is none (`core/receivergather`)
     mkTreated ## which content of the records database keeps what the user forced for a file
                 ## (`treatWork`)
+    mkGridCounts ## the counts and read failures from listing the grid folders
+    mkGridCreated ## the project grid folder's path and any failure to create it
 
   UnreadCause* = enum
     ## Why a panel's file is not read now (`mkUnread`): to the user, a drive
@@ -395,6 +398,11 @@ type
       crsAsk*: int ## the number of the ask it answers (the state drops one that is not the latest)
       crsDef*: CrsDef ## the system as the library knows it, with its WKT snapshot
       crsProblem*: string ## why it cannot be used; "" when it can
+    of mkGridCounts:
+      gridCounts*: seq[GridFileCount] ## one for every folder, in the requested order
+    of mkGridCreated:
+      gridFolderPath*: string ## the requested project grid folder
+      gridFolderProblem*: string ## why it could not be created, or empty on success
     of mkProject:
       news*: ProjectNews ## moved, never shared
     of mkVendor:

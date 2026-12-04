@@ -5,6 +5,8 @@
 ##
 ## Seen to fail: with the plural written "3 file", `counts` failed (seen); with the project's
 ## folder not left out when no project is open, `noProject` named it.
+## Removing the pending status or the read failure lost that text. Removing the directory
+## check, the missing-folder case or the empty-path refusal failed their assertions.
 
 import std/[os, strutils]
 import viewSEG/core/gridfolders
@@ -18,6 +20,11 @@ proc main*() =
     doAssert gridLineWords(rows) ==
       "Grid folders: <project>/grids (1 file), <settings>/grids (none), " &
       "<program>/grids (3 files).", gridLineWords(rows)
+    doAssert gridLineWords(rows, counting = true) ==
+      "Grid folders: <project>/grids (counting...), <settings>/grids (counting...), " &
+      "<program>/grids (counting...).", "pending grid counts say counting..."
+    doAssert gridLineWords([GridFolderRow(label: "<project>/grids", problem: "drive refused")]) ==
+      "Grid folders: <project>/grids (drive refused).", "the grid line gives the read failure"
 
   block noProject:
     let rows = gridRowsFor(["/cfg/grids", "/app/grids"], false)
@@ -41,14 +48,23 @@ proc main*() =
 
   block listing:
     let dir = getTempDir() / ("tgridwords-" & $getCurrentProcessId())
-    doAssert countGridFiles(dir / "grids") == 0, "not there: none"
-    doAssert makeGridFolder(dir / "grids"), "made"
-    doAssert makeGridFolder(dir / "grids"), "there already"
-    doAssert countGridFiles(dir / "grids") == 0
+    doAssert countGridFiles(dir / "grids") == GridFileCount(), "missing means zero, without an error"
+    doAssert makeGridFolder(dir / "grids") == "", "made"
+    doAssert makeGridFolder(dir / "grids") == "", "there already"
+    doAssert countGridFiles(dir / "grids") == GridFileCount()
     writeFile(dir / "grids" / "a.tif", "x")
     writeFile(dir / "grids" / "B.GTX", "x")
     writeFile(dir / "grids" / "notes.txt", "x")
-    doAssert countGridFiles(dir / "grids") == 2, "only grid files count"
+    createDir(dir / "grids" / "sub.tif")
+    writeFile(dir / "grids" / "sub.tif" / "c.gsb", "x")
+    doAssert countGridFiles(dir / "grids") == GridFileCount(files: 2),
+      "only grid files directly in the folder count"
+    doAssert makeGridFolder(dir / "grids" / "notes.txt").len > 0,
+      "a file at the requested folder path prevents creation"
+    doAssert countGridFiles(dir / "grids" / "notes.txt").problem ==
+        "Expected a folder at this path.",
+      "a file in place of a folder is reported"
+    doAssert makeGridFolder("").len > 0, "reject an empty folder path"
     removeDir(dir)
   echo "tgridwords: ok"
 

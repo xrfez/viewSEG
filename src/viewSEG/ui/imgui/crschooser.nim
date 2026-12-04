@@ -1,9 +1,8 @@
 ## The coordinate-system chooser: a modal popup with one search box (a code, or words
 ## of the name, the area or the unit), the filters, the list of systems the library
 ## has (`state.crsCatalog`, read once on a job), the picked system's details and an
-## OK that gives its code. It keeps only its search text, its filters and the picked
-## code; the project's system is never held here: the caller sends the code as
-## `ckProjectCrs`.
+## OK that gives its code. The caller applies that choice. The grid folder counts
+## and the creation of the project grids folder run on background jobs.
 ##
 ## The search (`view/crslist`) is pure and runs again only when the text, the filters or
 ## the list change, never on every frame.
@@ -11,7 +10,8 @@
 import std/[os, strutils]
 import sdl3_nim
 import imguin/cimgui
-import ../../core/[crsrows, gridfolders, state, survey]
+import ../../core/[crsrows, state, survey]
+import ../../core/app/gridfolderstate
 import ../../view/[crslist, gridwords, headwords, theme]
 import marks, style
 from outputwindow import fileUrl
@@ -33,7 +33,8 @@ type
     seenRows: int
     seenStatus: CatalogStatus
     searched: bool
-    grids: seq[GridFolderRow] ## the grid folders and their file counts, read on opening
+    gridPaths: seq[string]
+    grids: GridFolderState
     gridsRead: bool
     proposals: seq[HeadRow]   ## what the survey files' headers say, by file (made on opening
                               ## and when the survey or the list changes, never every frame)
@@ -90,14 +91,6 @@ proc refresh(c: var CrsChooser; cat: CrsCatalog) =
         if cat.rows[i].code == c.picked: found = true
       if not found: c.picked = ""
 
-proc readGrids(c: var CrsChooser; st: AppState) =
-  ## Lists the grid folders and counts their files: when the chooser opens and after the
-  ## button, never every frame.
-  c.grids = gridRowsFor(st.gridFolders, st.inProject)
-  for r in c.grids.mitems:
-    if r.path.len > 0: r.files = countGridFiles(r.path)
-  c.gridsRead = true
-
 proc readProposals(c: var CrsChooser; st: AppState) =
   ## Makes the rows from the files' headers (kept on their layers) when the survey or the
   ## list changed, never every frame and never from disk.
@@ -128,15 +121,30 @@ proc drawProposals(c: CrsChooser; marks: var Marks): string =
       igPopID()
 
 proc drawGrids(c: var CrsChooser; st: AppState; t: Theme; marks: var Marks) =
-  if not c.gridsRead: c.readGrids(st)
-  igTextWrapped("%s", c.grids.gridLineWords.cstring)
+  let folders = st.gridFolders
+  if not c.gridsRead or folders != c.gridPaths:
+    c.gridsRead = true
+    c.gridPaths = folders
+    c.grids.requestGrids(st.jobs, folders)
+  let opened = c.grids.pollGrids(st.jobs)
+  if opened.len > 0:
+    discard SDL_OpenURL(fileUrl(opened).cstring)
+  var rows = gridRowsFor(folders, st.inProject)
+  for i, count in c.grids.counts:
+    rows[i].files = count.files
+    rows[i].problem = count.problem
+  igTextWrapped("%s", rows.gridLineWords(c.grids.counting).cstring)
   marks.mark("crs.grids")
-  if st.inProject and c.grids.len > 0 and c.grids[0].path.len > 0:
+  if c.grids.counting: marks.mark("crs.grids.counting")
+  if st.inProject:
+    igBeginDisabled(c.grids.creating)
     if igButton((OpenProjectGridsLabel & "##crsgrids").cstring, ImVec2_c(x: 0, y: 0)):
-      if makeGridFolder(c.grids[0].path):
-        discard SDL_OpenURL(fileUrl(c.grids[0].path).cstring)
-      c.readGrids(st)
+      c.grids.requestGrids(st.jobs, folders, create = folders[0])
+    igEndDisabled()
     marks.mark("crs.grids.open")
+  if c.grids.problem.len > 0:
+    igTextWrapped("%s", c.grids.problem.cstring)
+    marks.mark("crs.grids.problem")
   let missing = c.missing.missingGridWords
   if missing.len > 0:
     igTextColored(vec4(t.roles[rlWarning]), "%s", missing.cstring)
@@ -196,7 +204,7 @@ proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
       "The first " & $MaxCrsMatches & " matches: type more to narrow them." else:
       $shown & " matches.").cstring)
     let footer = igGetFontSize() *
-      (15 + (if c.proposals.len > 0: 2 + 2 * c.proposals.len.float32 else: 0))
+      (17 + (if c.proposals.len > 0: 2 + 2 * c.proposals.len.float32 else: 0))
     if igBeginTable("##crslist", 4, ImGui_TableFlags_ScrollY.cint or ImGui_TableFlags_RowBg.cint or
         ImGui_TableFlags_Resizable.cint or ImGui_TableFlags_BordersInnerV.cint,
         ImVec2_c(x: 0, y: -footer), 0):
@@ -238,7 +246,9 @@ proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
   if proposed.len > 0:
     result = proposed
     igCloseCurrentPopup()
-  c.drawGrids(st, t, marks)
+  if igBeginChild_Str("##gridFolders", ImVec2_c(x: 0, y: 5 * igGetFontSize()), 0, 0):
+    c.drawGrids(st, t, marks)
+  igEndChild()
   igSeparator()
   igBeginDisabled(c.picked.len == 0)
   if igButton("OK", ImVec2_c(x: igGetFontSize() * 6, y: 0)):

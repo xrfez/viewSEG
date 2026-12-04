@@ -530,6 +530,12 @@ system each survey file's headers name, with a **Use** button. Survey files and 
 another system are transformed into the project's; with none set their coordinates are
 drawn as the files give them.
 
+The chooser shows the file counts for the project, settings and program grid folders.
+Each time the chooser opens, it shows **counting...** while a background job reads the
+folders. **Open project grids folder** creates the folder if needed, opens it in the file
+manager and refreshes the counts. The chooser shows the system's reason when a folder
+cannot be read or created.
+
 While the project has a survey imported the system is locked: the buttons are dimmed and say
 "The project's coordinate system cannot be changed while the project has a survey: remove the
 survey files to change it." A read-only project is not changed either. A seismic file whose

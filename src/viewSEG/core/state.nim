@@ -17391,6 +17391,7 @@ proc drainInbox*(state: var AppState): bool =
       if m.job == state.crs.catalogJob:
         state.crs.takeCatalog(m.catalogProblem, m.catalogRetry, move m.catalogRows)
     of mkCrsChecked: state.takeCrs(m)
+    of mkGridCounts, mkGridCreated: discard # delivered to the chooser's own inbox
     of mkUnderlayOpened, mkUnderlayFailed: state.takeUnderlay(m)
     of mkProject: state.takeProject(move m)
     of mkVendor: state.takeVendor(move m)

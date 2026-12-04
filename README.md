@@ -58,6 +58,8 @@ filters, output and slice choices), so the whole job can be copied or handed ove
 keeps the underlays and the project's coordinate system. That system is locked while a survey
 is imported, and a seismic file whose headers state systems and none of them is the project's is warned
 about once.
+The coordinate-system chooser counts grid files and creates the project grids folder in
+background jobs. It shows the reason if a folder cannot be read or created.
 With a seismic file open, the **Import survey** report lists every station
 flagged during coordinate transformation, with its coordinates as read from the survey file,
 including the original angular units of SEG P1. A map-only import uses a short coordinate summary.

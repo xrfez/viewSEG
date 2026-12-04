@@ -219,10 +219,11 @@ so the wait the user notices is never behind a long job.
   confirm their identity (`fullHashWork`), which take seconds locally and minutes on a
   share, so that QC checks, shot lists and spreads never wait behind one (the Jobs
   window calls it background too); the lane of peeks (`jlPeeks`) for a file's first bytes
-  read for what its headers say (a survey file's units), so that a file on a drive that
-  does not answer holds no open and no import: only the peeks behind it, until the lane
-  goes on beside it (`StallAfter`, 3 s; the Jobs window calls it foreground). Background work uses its own processSEG workspaces, not
-  the shared pool, so it cannot stall a panel.
+  read for what its headers say (a survey file's units) and for the coordinate-system
+  chooser's grid folders. An unresponsive drive holds up other peeks until the lane
+  continues alongside it (`StallAfter`, 3 s). Opens and imports have their own lanes.
+  The Jobs window calls peeks foreground work. Background work uses its own processSEG
+  workspaces so it cannot stall a panel.
 - **Item batches.** A job whose work is many independent items (the files of a folder
   report) runs them as a batch: `parallelItems` (`core/jobs`, the loop in `core/itempool`)
   runs items `0 ..< n` on the job's own thread and the workers of one pool shared by every

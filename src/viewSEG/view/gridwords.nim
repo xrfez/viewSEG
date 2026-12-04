@@ -10,9 +10,10 @@ export coordreport.MissingGrid
 type
   GridFolderRow* = object
     ## One folder grid files are looked for in.
-    label*: string ## how the line names it: "<project>/grids"
-    path*: string  ## where it is, there or not
-    files*: int    ## the grid files in it; 0 when it is not there
+    label*: string   ## how the line names it: "<project>/grids"
+    path*: string    ## where it is, there or not
+    files*: int      ## the grid files in it; 0 when it is not there
+    problem*: string ## why the folder could not be read, or empty
 
 const OpenProjectGridsLabel* = "Open project grids folder"
 
@@ -39,11 +40,14 @@ func gridRowsFor*(folders: openArray[string]; inProject: bool): seq[GridFolderRo
   else:
     result.add GridFolderRow(label: "<program>/grids")
 
-func gridLineWords*(rows: openArray[GridFolderRow]): string =
-  ## "Grid folders: <project>/grids (1 file), <settings>/grids (none), <program>/grids (none)."
+func gridLineWords*(rows: openArray[GridFolderRow]; counting = false): string =
+  ## The grid folders with their counts, read errors or pending status.
   var parts: seq[string]
   for r in rows:
-    parts.add r.label & " (" & filesText(r.files) & ")"
+    let status = if counting: "counting..."
+      elif r.problem.len > 0: r.problem
+      else: filesText(r.files)
+    parts.add r.label & " (" & status & ")"
   result = "Grid folders: " & parts.join(", ") & "."
 
 func missingGridWords*(grids: openArray[MissingGrid]): string =

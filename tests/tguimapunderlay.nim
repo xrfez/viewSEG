@@ -45,6 +45,8 @@
 ## row with its sentence and nothing is drawn for it. With the map in its own OS window, a
 ## `.tif` or `.tiff` drop at the same window-relative point adds an underlay only on the map's
 ## window; the main-window drop is checked when its path reaches the browse handler.
+## The underlay's coordinate-system chooser draws while a grid count stalls and shows the
+## reason when folder creation is refused. Neither operation reaches the UI thread.
 ##
 ## Seen to fail (the window part): with the frame's underlays left empty, "the underlay added"
 ## never saw the underlay's pixels; with the Underlays group skipped in the list, "the Layers
@@ -79,7 +81,7 @@ import viewSEG/core/[geometry, mapview, spatial, state, survey, underlaytiles]
 import viewSEG/gpu/[gl, mappoints]
 import viewSEG/ui/imgui/[agentshot, app]
 import viewSEG/view/[maplayers, underlayrows]
-import utils/[fixtures, tiffwrite, waiting]
+import utils/[faultyfs, fixtures, tiffwrite, waiting]
 
 const
   Side = 200 ## the image's width and height in pixels, one map unit a pixel
@@ -526,7 +528,7 @@ proc tick(r: Rect): Vec2 =
   vec2(round(r.pos.x + r.size.y / 2), round(r.pos.y + r.size.y / 2))
 
 proc runSteps(fx: Fixtures; paths: seq[string]; build: proc (add: AddStep);
-    dialogs: DialogHook = nil) =
+    dialogs: DialogHook = nil; project = false) =
   ## Runs the steps `build` adds, a frame at a time, in a window with `paths` opened.
   ## `dialogs` answers the system's file dialogs.
   var steps: seq[Step]
@@ -554,6 +556,7 @@ proc runSteps(fx: Fixtures; paths: seq[string]; build: proc (add: AddStep);
         failed = steps[at].name & " did not happen"
         f.stop()
   let code = run(RunOptions(openPaths: paths, windowSize: (1400, 900), theme: forceDark,
+    persist: project, configDir: some(fx.dir / "config"), logDir: some(fx.dir / "logs"),
     userThemeDir: some(fx.dir / "no-user-themes"), indexCacheDir: some(fx.dir / "cache"),
     dialogs: dialogs, onFrame: onFrame))
   doAssert code == 0, "run() exit code " & $code
@@ -567,6 +570,11 @@ proc windowNoSurvey(fx: Fixtures; tif, gone: string; shots: string) =
   let outside = (x0 + 50, y1 + 6) # just north of it: the plot is taller than wide
   let found = gone.parentDir / "found.tif"
   found.writeUnderlay(16, 1.0, 3000, 4000)
+  var grids: string
+  defer:
+    releaseAll()
+    setFsHook(nil)
+    setIoHook(nil)
   var ink: MapInk
   proc shot(f: FrameInfo; name: string) =
     if shots.len > 0:
@@ -591,7 +599,8 @@ proc windowNoSurvey(fx: Fixtures; tif, gone: string; shots: string) =
   proc scenario(add: AddStep) =
     proc noop(f: FrameInfo) = discard
     add("nothing on the map", noop, proc (f: FrameInfo): bool =
-      stepWait > 3 and f.markOf("map.data").size.x == 0 and f.core.survey.layers.len == 0)
+      stepWait > 3 and f.core.inProject and f.markOf("map.data").size.x == 0 and
+        f.core.survey.layers.len == 0)
     add("the underlay added", proc (f: FrameInfo) =
       f.apply(Command(kind: ckUnderlay, underlayDo: uaAdd, underlayFile: tif)),
       proc (f: FrameInfo): bool =
@@ -668,8 +677,26 @@ proc windowNoSurvey(fx: Fixtures; tif, gone: string; shots: string) =
       proc (f: FrameInfo): bool =
       stepWait > 3 and f.markOf("map.underlay item Choose system...").size.x > 0)
     add("Choose system... opens the chooser", proc (f: FrameInfo) =
+      faultyfs.install()
+      grids = f.core.gridFolders[0]
+      fault(grids, fkHang, {foStat})
       f.click(f.markOf("map.underlay item Choose system...").centre),
-      proc (f: FrameInfo): bool = stepWait > 3 and f.markOf("crs.cancel").size.x > 0)
+      proc (f: FrameInfo): bool =
+        if hung() == 0: return false
+        doAssert f.markOf("crs.grids.counting").size.x > 0,
+          "the underlay chooser draws while its grid count waits"
+        release(grids)
+        fault(grids, fkFail, {foWrite})
+        true)
+    add("the underlay chooser's counts arrive", noop, proc (f: FrameInfo): bool =
+      f.markOf("crs.grids.counting").size.x == 0 and f.markOf("crs.grids.open").size.x > 0)
+    add("the underlay chooser requests the grids folder", proc (f: FrameInfo) =
+      f.click(f.markOf("crs.grids.open").centre), proc (f: FrameInfo): bool =
+      if f.markOf("crs.grids.problem").size.x == 0: return false
+      for call in uiCalls():
+        doAssert not call.endsWith(grids), "called on the UI thread: " & call
+      doAssert calls(foWrite, grids) == 1
+      true)
     add("the chooser cancelled", proc (f: FrameInfo) =
       f.click(f.markOf("crs.cancel").centre), proc (f: FrameInfo): bool =
       stepWait > 3 and f.markOf("crs.cancel").size.x == 0 and
@@ -713,7 +740,7 @@ proc windowNoSurvey(fx: Fixtures; tif, gone: string; shots: string) =
       result = f.core.underlays.len == 0 and stepWait > 4 and f.markOf("map.data").size.x == 0
       if result:
         doAssert f.markOf("map.underlay " & UnderlayName).size.x == 0, "a row left")
-  fx.runSteps(@[], scenario, hook)
+  fx.runSteps(@[], scenario, hook, project = true)
 
 proc windowSurvey(fx: Fixtures; tif: string; sps: tuple[s, r: string]; shots: string) =
   ## The second run: a survey, and an underlay under its points.

@@ -1,9 +1,9 @@
 ## The job that lists the coordinate systems for the chooser (`crsCatalogWork`),
 ## on the interactive lane (and `crsCheckWork`, which looks one system up): the library's
 ## list and each system's unit take about half a second, and the list is kept by the state
-## once read.
+## once read. `gridFoldersWork` handles the chooser's grid folders on the peeks lane.
 
-import coords, crsdef, crsrows, inbox, jobs, surveyunit
+import coords, crsdef, crsrows, gridfolders, inbox, jobs, surveyunit
 
 proc crsCatalogWork*(to: Poster): JobWork =
   ## The work of a job that reads the coordinate systems (`crsCatalogRows`) and
@@ -48,3 +48,21 @@ proc crsCheckWork*(code: string; target: CrsFor; key: string; ask: int; to: Post
     discard ctx.progress(1, 1)
     to.post Msg(job: ctx.id, kind: mkCrsChecked, crsFor: target, crsKey: key, crsAsk: ask,
       crsDef: def, crsProblem: why)
+
+proc gridFoldersWork*(folders: seq[string]; create: string; to: Poster): JobWork =
+  ## Counts the files in `folders`, posting `mkGridCounts`. When `create` names the
+  ## project grids folder, ensures it exists first and posts `mkGridCreated`
+  ## before counting. File-system failures are reported in the results.
+  result = proc (ctx: JobContext) {.gcsafe.} =
+    ctx.checkCancelled()
+    if create.len > 0:
+      let problem = makeGridFolder(create)
+      ctx.checkCancelled()
+      to.post Msg(job: ctx.id, kind: mkGridCreated, gridFolderPath: create,
+        gridFolderProblem: problem)
+    var counts = newSeqOfCap[GridFileCount](folders.len)
+    for folder in folders:
+      counts.add countGridFiles(folder)
+      if not ctx.progress(counts.len, folders.len):
+        ctx.checkCancelled()
+    to.post Msg(job: ctx.id, kind: mkGridCounts, gridCounts: move counts)

@@ -1,27 +1,42 @@
-## The grid folders of the coordinate-system chooser, listed from disk: how many grid
-## files each holds, and making a folder that is not there. Called when the chooser
-## opens and after its button is pressed, never every frame.
+## File-system operations for the coordinate-system chooser's grid jobs.
 
 import std/[os, strutils]
+when not defined(windows):
+  from std/posix import ENOENT
 import filesystem
 
 const GridExtensions = [".tif", ".tiff", ".gtx", ".gsb", ".gtiff"]
 
-proc countGridFiles*(dir: string): int =
-  ## The grid files directly in `dir` (0 when it is not there or cannot be read).
-  result = 0
-  if fs.dirExists(dir):
-    try:
-      for kind, path in fs.walkDir(dir):
-        if kind in {pcFile, pcLinkToFile} and path.splitFile.ext.toLowerAscii in GridExtensions:
-          inc result
-    except OSError:
-      result = 0
+type GridFileCount* = object
+  ## The result of reading one grid folder.
+  files*: int      ## The number of grid files, or zero when the folder is missing or unreadable.
+  problem*: string ## The reason the folder could not be read, or empty.
 
-proc makeGridFolder*(dir: string): bool =
-  ## Makes `dir` if it is missing; false when it is not there at the end.
+func reason(message: string): string =
+  # The chooser already names the folder, so leave out the path appended by the OS wrapper.
+  for line in message.splitLines:
+    return line
+
+proc countGridFiles*(dir: string): GridFileCount {.raises: [].} =
+  ## Counts grid files directly in `dir`. A missing folder has zero files.
+  if dir.len == 0: return
+  try:
+    if fs.getFileInfo(dir).kind != pcDir:
+      return GridFileCount(problem: "Expected a folder at this path.")
+    for kind, path in fs.walkDir(dir, checkDir = true):
+      if kind in {pcFile, pcLinkToFile} and path.splitFile.ext.toLowerAscii in GridExtensions:
+        inc result.files
+  except OSError as e:
+    when defined(windows):
+      let missing = e.errorCode in [2'i32, 3] # ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND
+    else:
+      let missing = e.errorCode == ENOENT
+    result = GridFileCount(problem: (if missing: "" else: reason(e.msg)))
+
+proc makeGridFolder*(dir: string): string {.raises: [].} =
+  ## Ensures `dir` exists. Returns the reason on failure, or an empty string on success.
+  if dir.len == 0: return "The grids folder path is empty."
   try:
     fs.createDir(dir)
   except OSError, IOError:
-    discard
-  result = fs.dirExists(dir)
+    result = reason(getCurrentExceptionMsg())
