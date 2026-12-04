@@ -1516,9 +1516,10 @@ source 1/1001 is 25 m from the survey."). When most of the record's stations sit
 distance and bearing from the survey, they are marked and the list says so, with the stations
 off by more than that counted apart ("26 stations sit about 50 m east of the survey (the same
 shift for all of them: check the survey file or the coordinate frame); 4 more are further
-off."). It says "not checked" and why, never a count of 0, when it could not compare: with no
-survey joined, where the coordinates are angles (degrees, arc seconds), with no station or
-header position to compare, where the file's own headers cannot be read without walking a
+off."). It says "not checked" and why, never a count of 0, when it could not compare: when no
+record is shown, with no survey joined, where coordinates are angles (degrees, arc seconds),
+with no station or header position to compare, where the file's own headers cannot be read
+without walking a
 large file again (no usable index for it: tried again for the next record shown, so an index
 made meanwhile is used), or where the header positions are the survey's times 3.2808 or
 0.3048 (feet against metres: most stations so, or every station of a small record). A file

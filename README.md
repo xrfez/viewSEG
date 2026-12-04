@@ -131,7 +131,9 @@ viewSEG is released often. Next in line:
 - [Quick start and user guide](docs/user/QUICKSTART.md)
 - [Agent control](docs/agent-control.md): let an AI assistant operate the running program
   while you watch. Off by default and local only. You choose its level (look, change, keep
-  or write). At keep or write it can save map filters and report options. You approve new file writes.
+  or write). At keep or write it can save map filters and report options. When no record is
+  shown, the map and agent reply say the enabled record filters are "not checked". You approve
+  new file writes.
 - [Architecture](docs/architecture.md) and [building](docs/building.md)
 - File reading is [parseSEG](https://github.com/xrfez/parseSEG); filters, gains and
   spectra are [processSEG](https://github.com/xrfez/processSEG).

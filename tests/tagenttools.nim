@@ -58,12 +58,13 @@
 ## "report options core gate". Dropping the required window check fails "report options window".
 ## Normalizing an omitted report folder changes a saved relative folder and fails
 ## "omitted report folder".
-## With no record shown, an enabled noisy filter incorrectly says "off" instead of "not checked".
+## With a header-only file open, the reply and map must both say that enabled record filters are
+## not checked because no record is shown. A signature record still says noise does not apply.
 
 import std/[base64, json, math, monotimes, os, sequtils, sets, strutils, tables, times]
 import viewSEG/core/[components, geometry, receivergather, session, settingsnif, state]
 import viewSEG/remote/[protocol, schema, tools]
-import utils/[fixtures, waiting]
+import utils/[fixtures, sigfiles, waiting]
 
 proc body(answer: string): JsonNode =
   ## The JSON a tool's text holds.
@@ -314,6 +315,49 @@ proc main*() =
       doAssert not st.stateReport(fe, """{"parts":["map"]}""").body["map"].hasKey("filters")
       st.flushFiles()
       doAssert loadSettings(path).settings.map.filters == {}
+
+  block mapFiltersWithoutGather:
+    withFixtures fx:
+      let source = currentSourcePath.parentDir.parentDir / "samples" / "land" / "shots.sgy"
+      let path = fx.dir / "headers only.sgy"
+      writeFile(path, readFile(source)[0 ..< 10_000])
+      var st = initAppState()
+      defer: st.shutdown()
+      st.rememberFilesIn(fx.dir)
+      let fe = Frontend()
+      var applied = false
+      let opened = st.runCommand(fe, $(%*{"kind": "show file", "path": path}), applied)
+      doAssert applied and not opened.isError, opened
+      doAssert st.settle(st.sessions.len == 1), "the header-only file did not open"
+      var recordFilters: seq[string] = @[]
+      for f in MapFilter:
+        if f notin {mfDead, mfSpreadDiffers}: recordFilters.add $f
+      let answer = st.runCommand(fe, $(%*{"kind": "map filters", "mapFilters": recordFilters}),
+        applied)
+      doAssert applied and not answer.isError, answer
+      let replyFilters = answer.body["filters"]
+      let mapFilters = st.stateReport(fe, """{"parts":["map"]}""").body["map"]["filters"]
+      for name in recordFilters:
+        for filters in [replyFilters, mapFilters]:
+          doAssert filters[name]["state"] == %"not checked" and
+            "no record is shown" in filters[name]["note"].getStr,
+            name & " without a gather: " & $filters[name]
+      doAssert st.filterHits[mfDead].state == fsOff,
+        "a disabled record filter must stay off"
+      let signature = vibFile(fx.dir, "signature.VIB")
+      var signatureState = initAppState()
+      defer: signatureState.shutdown()
+      signatureState.apply Command(kind: ckMapFilters, origin: coWindow,
+        mapFilters: {mfNoisy, mfKilled})
+      signatureState.apply Command(kind: ckShowFile, panel: MainPanel, path: signature)
+      doAssert signatureState.settle(signatureState.sessions.len == 1 and
+        signatureState.sessions[0].isSignature),
+        "the signature file did not open"
+      let signatureFilters = signatureState.stateReport(fe,
+        """{"parts":["map"]}""").body["map"]["filters"]
+      doAssert signatureFilters["noisy"]["state"] == %"done" and
+        signatureFilters["noisy"]["note"] == %"does not apply to a signature file",
+        "signature noise filter: " & $signatureFilters["noisy"]
 
   block reportOptions:
     withFixtures fx:

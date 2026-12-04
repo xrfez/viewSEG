@@ -12503,8 +12503,8 @@ func filterHits*(state: AppState): array[MapFilter, FilterHits] =
             if not placed: result[mfNoPosition].traces.add s.base + t
         result[mfNoPosition].count = result[mfNoPosition].traces.len
   else:
-    for f in [mfKilled, mfReversed, mfNoPosition]:
-      if f in on: result[f] = FilterHits(state: fsNotChecked, note: "no record is shown")
+    for f in (TraceFilters + BreakFilters + {mfKilled, mfReversed, mfNoPosition}) * on:
+      result[f] = FilterHits(state: fsNotChecked, note: "no record is shown")
   if i < 0:
     for f in on - {mfSpreadDiffers}:
       result[f] = FilterHits(state: fsNotChecked, note: "no record is shown")
