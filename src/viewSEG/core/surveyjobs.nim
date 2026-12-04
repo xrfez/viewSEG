@@ -895,7 +895,6 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
   ## once more into one geometry for the join.
   result = proc (ctx: JobContext) {.gcsafe.} =
     var g = new SurveyGeometry
-    let preplot = new SurveyPreplot
     var names, unresolved, notes: seq[string] = @[]
     var heads: seq[SurveyHead] = @[] # what each file says of its unit, read here
     var (unresolvedRecords, rows, skipped) = (0, 0, 0)
@@ -927,8 +926,6 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
           if "has no mapping" notin said[k].msg: told.add said[k]
         p.take(told)
       for i, jf in files:
-        let earlierKinds = preplot.supplied
-        preplot.supplied = {}
         let name = jf.path.extractFilename
         names.add name
         let wantLayer = i < layers.len and layers[i]
@@ -950,7 +947,6 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
                  else: raise newException(IOError, name & " is not an SPS or SEG P1 file")
         case kind
         of jkSps:
-          preplot[].supplyStations(sniffed)
           if share and i < reuse.len and not reuse[i].isNil:
             # On the map already, as it is now: its relations are used where
             # they are, its headers read for their unit.
@@ -967,11 +963,9 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
             var b = builderFor(jf.path, sniffed, info, opts)
             var own: ref SurveyGeometry = nil # the relations read here, with `share`
             var first = true
-            var ordinal = 0
             try:
               eachSpsPart(jf.path, f, info.size, ctx, p, proc (part: var SpsFile) =
                 if not relations: placing.place(part)
-                preplot[].addStations(part, g[], ordinal)
                 if first:
                   first = false
                   part.noteHeaders(jf.path, jf.role, heads, notes)
@@ -1057,14 +1051,11 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
           heads.add SurveyHead(file: jf, done: true,
             head: headUnitOf(text.headOf, jkCsv, whole = text.len <= HeadBytes))
           var problems: seq[string] = @[]
-          rows += g[].addCsv(text, name, jf.role, problems, skipped, addr preplot.csvReceivers)
+          rows += g[].addCsv(text, name, jf.role, problems, skipped)
           for t in problems: p.note(sevWarning, t)
         p.sayJoin(g[].log, taken)
         taken = g[].log.len
         p.finish()
-        preplot.files.add PreplotFileRows(path: jf.path, supplied: preplot.supplied,
-          ends: [preplot.stations[ppReceiver].len, preplot.stations[ppSource].len])
-        preplot.supplied = preplot.supplied + earlierKinds
       # The stations given with several point codes, said once for the join.
       var codes = Problems(to: to, job: ctx.id, name: "point codes")
       codes.take(g[].pointCodeWarnings)
@@ -1099,7 +1090,6 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
     (survey.unresolved, survey.unresolvedRecords, survey.notes) =
       (unresolved, unresolvedRecords, notes)
     (survey.csvRows, survey.csvSkipped) = (rows, skipped)
-    survey.preplot = preplot
     survey.heads = move heads
     for c in reports.mitems:
       if reportFlags: c.report.buildFlaggedStationTable(c.name)

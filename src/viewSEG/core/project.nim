@@ -25,6 +25,7 @@ import parseSEG
 import breakmodel, crsdef, displaypresets, edits, filesystem, join, nif, outputbinary, outputnames,
     outputtext, processing, shotlayout, shotlog,
   qclimits, sensors, stationmoves, tracerules, underlays, vendormaps, vibprofile, windowbook
+from records/jobqueries import SurveyPreplot
 
 const
   ProjectFileName* = "project.nif"       ## the project document, in the project folder
@@ -308,6 +309,7 @@ type
     dir*: string                         ## the project folder
     folders*: seq[PlaceLook]             ## pnOpened, pnLooked: each data folder
     originals*: seq[OriginalLook]        ## pnOpened, pnLooked: each survey file's original
+    relationsOnly*: bool                ## pnKept, pnSurvey: the copy added a generated O file.
     case kind*: NewsKind
     of pnOpened:
       startup*: Option[StartProjectNews] ## startup data and any refusal kept after fallback
@@ -327,6 +329,8 @@ type
     of pnSurvey:
       geometry*: ref SurveyGeometry      ## moved, never shared; nil when it failed
       survey*: JoinSurvey
+      preplot*: ref SurveyPreplot        ## Placed stations supplied by the accepted copies.
+      xIdentity*: string                 ## Identity of the retained X files.
       layers*: int                       ## the layers posted before it
       unused*: seq[string]
         ## the copies of the files it left out (another of their kind is later in the store)
@@ -337,7 +341,6 @@ type
       store*: StoreInfo
       keptFailure*: string
       updated*: bool                     ## the copies were updated from their originals
-      refreshGeometry*: bool              ## the import only loaded map layers
       refused*: seq[string]              ## copies no longer in the document that were not removed, and why
     of pnImporting:
       identities*: seq[ImportFile]

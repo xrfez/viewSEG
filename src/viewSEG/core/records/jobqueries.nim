@@ -319,17 +319,10 @@ type
     elevation*: Option[float64] ## Station elevation, when available.
     ordinal*: int               ## One-based station record in the input file, or 0 if unknown.
 
-  PreplotFileRows* = object
-    ## The station ranges contributed by one input file, in input order.
-    path*: string                  ## The file on the survey map.
-    supplied*: set[PreplotKind]    ## Kinds supplied even when their ranges are empty.
-    ends*: array[PreplotKind, int] ## Exclusive ends in the combined station lists.
-
   SurveyPreplot* = object of RootObj
     ## Only a supplied kind is replaced. An empty supplied kind clears its table.
     supplied*: set[PreplotKind]                        ## Kinds supplied by the import, including empty files.
     stations*: array[PreplotKind, seq[PreplotStation]] ## Placed stations in input order.
-    files*: seq[PreplotFileRows]                       ## Station ranges in the order the import read its files.
     csvReceivers*: seq[JobReceiverRow]                 ## Receiver membership supplied by CSV tables.
 
 const PreplotTables = [ppReceiver: "preplot_receiver", ppSource: "preplot_source"]

@@ -966,7 +966,7 @@ proc sweepMade(dir: string; copies: openArray[SurveyCopy]) =
 
 proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy];
     to: Poster; resume: seq[ImportFile] = @[]; dataFolders: seq[string] = @[];
-    refreshGeometry = false): JobWork =
+    relationsOnly = false): JobWork =
   ## The work of a job that copies survey files `files` into the project in
   ## `dir` (a file already a copy of it is kept as it is), writes
   ## `survey.bin` from the copies and posts both (`pnKept`); the copies come
@@ -976,10 +976,10 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy
   ## project document keeps. With `resume` (one per file: an import that a
   ## close or a quit cut short, taken up again at the next open), each
   ## original is taken only if it is the file the import began with and lies
-  ## in the project folder or one of `dataFolders`. With `refreshGeometry`, the
-  ## accepted copies need to supply the project geometry as well as the map layers.
+  ## in the project folder or one of `dataFolders`. `relationsOnly` marks a generated
+  ## O copy so the database can refresh counts without replacing station rows.
   result = proc (ctx: JobContext) {.gcsafe.} =
-    var news = ProjectNews(dir: dir, kind: pnKept, refreshGeometry: refreshGeometry)
+    var news = ProjectNews(dir: dir, kind: pnKept, relationsOnly: relationsOnly)
     var tmps: seq[(string, string)] = @[]
     {.cast(gcsafe).}:
       try:
@@ -1132,7 +1132,7 @@ func p1Number(lineName: string): float64 =
     except ValueError: discard
 
 proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePlace];
-    to: Poster): JobWork =
+    to: Poster; relationsOnly = false): JobWork =
   ## The work of a job that makes the survey of the project in `dir` from
   ## its `survey.bin`: with `layers`, the map's layer of each SPS and P1
   ## file (`mkSurvey`, as a survey file loaded is), then the joins' geometry
@@ -1141,10 +1141,10 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
   ## name; a missing one is drawn as stored), from the header text the store
   ## kept, with no survey file read. A file that cannot be placed is left out
   ## and refused in the map load's words; the others are made, and the project
-  ## still opens.
+  ## still opens. With `relationsOnly`, the database receives only template counts.
   result = proc (ctx: JobContext) {.gcsafe.} =
     let began = getMonoTime()
-    var news = ProjectNews(dir: dir, kind: pnSurvey)
+    var news = ProjectNews(dir: dir, kind: pnSurvey, relationsOnly: relationsOnly)
     var built: seq[SurveyLayer] = @[]
     {.cast(gcsafe).}:
       try:
@@ -1165,6 +1165,7 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
         var fileRows = SurveyPreplot()
         var ordinal = 0
         var hasSpsRecords = false
+        var earlierX = 0
         var spsHeaders: seq[SpsHeader] = @[]
         var seenHeaders = false
         var placing = Placing()
@@ -1223,6 +1224,7 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
           fileRows = SurveyPreplot()
           ordinal = 0
           hasSpsRecords = false
+          earlierX = g[].relationCount(rdSource)
           refused = false
           havePlace = false
           placing = Placing()
@@ -1259,7 +1261,7 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
           elif not seenHeaders:
             seenHeaders = true
             spsHeaders = got.headers
-          fileRows.addStations(got, g[], ordinal)
+          if not relationsOnly: fileRows.addStations(got, g[], ordinal)
           if building:
             for q in got.points:
               b.addPoint(roleOf(q.kind), b.lineOf(q.lineName, q.line), q.point,
@@ -1292,7 +1294,8 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
           g[].addP1(got)
         proc onCsv(f: StoredFile; text: string) =
           if skipping or refused: return
-          rows += g[].addCsv(text, f.name, f.role, problems, skipped, addr preplot.csvReceivers)
+          let receivers = if relationsOnly: nil else: addr preplot.csvReceivers
+          rows += g[].addCsv(text, f.name, f.role, problems, skipped, receivers)
         proc onEnd(f: StoredFile) =
           if skipping: return
           if refused:
@@ -1314,7 +1317,13 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
             l.withLevels()
             built.add l
             building = false
-          if f.kind == jkSps:
+          if g[].relationCount(rdSource) > earlierX:
+            for copy in doc.survey:
+              if copy.copy == f.copy:
+                news.xIdentity.add copy.original.absolute & '\t' & $copy.size & '\t' &
+                  $copy.modified.toUnix & '.' & $copy.modified.nanosecond & '\n'
+                break
+          if f.kind == jkSps and not relationsOnly:
             # A header-only file may have been identified under its temporary copy name.
             let kind = if not hasSpsRecords and f.fileKind in {fkUnknown, fkSps}:
                          spsByName(f.name)
@@ -1327,7 +1336,7 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
         readStore(dir.partOf(SurveyStoreName), ctx, StoreReader(onFile: onFile, onSps: onSps,
           onP1: onP1, onHead: onHead, onCsv: onCsv, onEnd: onEnd))
         news.survey = surveyOf(g[], names)
-        news.survey.preplot = preplot
+        news.preplot = preplot
         news.survey.notes = doc.notes
         (news.survey.csvRows, news.survey.csvSkipped) = (rows, skipped)
         news.geometry = move g

@@ -1035,8 +1035,8 @@ type
       ## `submitShotStoreDelete`); cancelled in `leaveProject` before the project
       ## is forgotten
     surveyDbJobs: seq[JobId]
-      ## fills and clears of the survey's job rows still listed (`submitSurveyFill`,
-      ## `submitSurveyClear`); cancelled in `leaveProject` before the project is forgotten
+      ## Accepted survey reads and database writes still listed. Clear survey and
+      ## leaving the project cancel them before forgetting the survey.
     heldMail: seq[Msg]
       ## messages taken in while records were handed over (`handOverRecords`), not of the
       ## store thread: taken in by the next `drainInbox`, before what came since
@@ -9122,7 +9122,7 @@ proc startListing(state: var AppState; paths: seq[string]; title, folder: string
     by: CommandOrigin)
 
 proc keepSurvey(state: var AppState; files: seq[JoinFile]; resume: seq[ImportFile] = @[];
-  before: seq[SurveyCopy] = @[]; refreshGeometry = false)
+  before: seq[SurveyCopy] = @[]; relationsOnly = false)
 
 proc projectChanged(state: var AppState) =
   ## The project's document changed: written `SaveDelay` later. A survey file the project
@@ -9706,25 +9706,9 @@ proc submitShotStoreDelete(state: var AppState; key: string) =
     deleteShotLogWork(key, access, state.inbox.poster))
   state.shotStoreJobs.add id
 
-func xStamp(state: AppState; files: seq[JoinFile] = @[]): string
-
-proc submitSurveyFill(state: var AppState; stations: ref SurveyGeometry = nil;
-    identity = ""; given = false; preplot: ref SurveyPreplot = nil) =
-  ## Queues supplied stations and template counts in order on the writable project's
-  ## store. A generated O file supplies counts only.
-  ## A made O file recounts the receivers of its X identity, using the last
-  ## submitted geometry if the project's geometry belongs to another survey.
-  let id = if given: identity else: state.xStamp()
-  var geo = stations
-  if not given and state.surveyCount.hasStamp and
-      (not state.surveyCount.matches(id) or state.surveyCount.adoptedId != id):
-    if state.surveyCount.matches(id) and state.surveyCount.sameWritten(id) and
-        not state.surveyCount.writtenGeo.isNil:
-      geo = state.surveyCount.writtenGeo
-    else:
-      return
-  if geo.isNil: geo = state.project.geometry
-  if geo.isNil: return
+proc submitSurveyFill(state: var AppState; geo: ref SurveyGeometry;
+    identity: string; preplot: ref SurveyPreplot) =
+  ## Queues the retained survey's stations and counts in order on its store.
   if not state.inProject or state.readOnlyProject: return
   if not isProjectId(state.project.doc.id): return
   let wanted = recordsWanted(state)
@@ -9733,29 +9717,13 @@ proc submitSurveyFill(state: var AppState; stations: ref SurveyGeometry = nil;
   if state.recordsPath != wanted: return
   let access = state.recordsAccess
   if access.isNone or access.store != state.recordsStore: return
-  let o = state.surveyCount.boundO(id)
-  let oPtr = if o.isNil: nil else: addr o[]
-  let keep = o.isNil and state.surveyCount.sameWritten(id)
-  let rows = if preplot.isNil: new SurveyPreplot else: preplot
-  var kept: seq[int] = @[]
-  for i, f in rows.files:
-    if f.supplied == {} or state.survey.findFile(f.path) >= 0: kept.add i
-  let stationFiles = if kept.len < rows.files.len: some(kept) else: none(seq[int])
+  let keep = state.surveyCount.sameWritten(identity)
   let job = state.jobs.submit(fillSurveySpec(state.recordsPath),
-    fillSurveyWork(access, addr geo[], oPtr, keep, state.inbox.poster, addr rows[], stationFiles))
-  state.holdRef(job, rows)
+    fillSurveyWork(access, addr geo[], keep, state.inbox.poster, addr preplot[]))
+  state.holdRef(job, preplot)
   state.holdGeometry(job, geo)
-  state.holdGeometry(job, o)
   state.surveyDbJobs.add job
-  state.surveyCount.noteWritten(id, geo)
-
-proc adoptSurveyGeometry(state: var AppState; geo: ref SurveyGeometry;
-    survey: JoinSurvey; identity: string) =
-  ## Adopts `geo` for this X identity and submits the station rows supplied by the reader.
-  state.project.geometry = geo
-  state.project.joinSurvey = survey
-  state.surveyCount.noteAdopted(geo, identity)
-  state.submitSurveyFill(geo, identity, true, survey.preplot)
+  state.surveyCount.noteWritten(identity)
 
 proc submitSurveyClear(state: var AppState) =
   ## One background clear of the survey's job rows. Nothing is submitted when the
@@ -10100,29 +10068,31 @@ proc surveyPlaces(state: AppState): seq[FilePlace] =
   for c in p.doc.survey:
     result.add state.placeOfSurvey(p.dir.partOf(c.copy))
 
-proc restoreSurvey(state: var AppState; layers: bool) =
+proc restoreSurvey(state: var AppState; layers: bool; relationsOnly = false) =
   ## Makes the project's survey from its `survey.bin` (`restoreWork`), with
   ## `layers` its map's layers too, placed into the project's system.
   template p: untyped = state.project
   p.survey = srLoading
   p.surveyJob = state.jobs.submit(JobSpec(title: "Load the project's survey",
-    lane: jlBackground, exclusive: @[p.dir.partOf(SurveyFolder)]),
-    restoreWork(p.dir, p.doc, layers, state.surveyPlaces, state.inbox.poster))
+    lane: jlBackground, exclusive: @[p.dir.partOf(SurveyFolder)], ordered: true),
+    restoreWork(p.dir, p.doc, layers, state.surveyPlaces, state.inbox.poster, relationsOnly))
+  state.surveyDbJobs.add p.surveyJob
   inc p.revision
 
 proc keepSurvey(state: var AppState; files: seq[JoinFile]; resume: seq[ImportFile] = @[];
-    before: seq[SurveyCopy] = @[]; refreshGeometry = false) =
+    before: seq[SurveyCopy] = @[]; relationsOnly = false) =
   ## Copies survey files `files` into the project and writes its
   ## `survey.bin` (`keepSurveyWork`). The copies of the files in `before` (the document's
   ## survey as it was, when it is not what is in `p.doc.survey`) that stay out are removed.
   template p: untyped = state.project
-  if p.surveyJob != NoJob: discard state.jobs.cancel(p.surveyJob)
+  # An accepted read still supplies its rows before this copy replaces the store.
+  if p.surveyJob != NoJob and p.survey != srLoading: discard state.jobs.cancel(p.surveyJob)
   p.survey = srKeeping
   let found = p.folders.filterIt(it.state == psFound).mapIt(it.path)
   p.surveyJob = state.jobs.submit(JobSpec(title: "Keep the survey in the project",
-    lane: jlBackground, exclusive: @[p.dir.partOf(SurveyFolder)]), keepSurveyWork(p.dir, files,
-    (if before.len > 0: before else: p.doc.survey), state.inbox.poster, resume, found,
-    refreshGeometry))
+    lane: jlBackground, exclusive: @[p.dir.partOf(SurveyFolder)], ordered: true),
+    keepSurveyWork(p.dir, files, (if before.len > 0: before else: p.doc.survey),
+      state.inbox.poster, resume, found, relationsOnly))
   inc p.revision
 
 proc markImporting(state: var AppState; files: seq[JoinFile]) =
@@ -10174,23 +10144,6 @@ func xIdentity(state: AppState; l: SurveyLayer): string =
       (path, size, modified) = (c.original.absolute, c.size, c.modified)
   path & '\t' & $size & '\t' & $modified.toUnix & '.' & $modified.nanosecond
 
-func xStamp(state: AppState; files: seq[JoinFile] = @[]): string =
-  ## X identity (path, size, modification time) of `files`, or of the survey kept.
-  if files.len > 0:
-    for f in files:
-      if f.kind != jkSps: continue
-      let i = state.survey.findFile(f.path)
-      if i >= 0 and state.survey.layers[i].xRuns > 0:
-        result.add state.xIdentity(state.survey.layers[i]) & '\n'
-    return
-  let p = state.project
-  for c in p.doc.survey:
-    if c.isMadeCopy or c.copy in p.unused: continue
-    var i = if p.dir.len == 0: -1 else: state.survey.findFile(p.dir.partOf(c.copy))
-    if i < 0: i = state.survey.findFile(c.original.absolute)
-    if i >= 0 and state.survey.layers[i].xRuns > 0:
-      result.add state.xIdentity(state.survey.layers[i]) & '\n'
-
 func keepsX(p: ProjectState; path: string): bool =
   ## Whether the project's survey (its document) has the file `path` (an original or a copy)
   ## among the files the user chose.
@@ -10206,7 +10159,6 @@ proc dropMadeLayers(state: var AppState) =
     if state.isMadeO(state.survey.layers[i]): ids.add state.survey.layers[i].id
   for id in ids: discard state.survey.remove(id)
   if ids.len > 0: state.pruneDerived()
-  state.surveyCount.clear()
 
 proc planO(state: AppState; j: Joining): AutoOPlan =
   ## The O file the import `j`, ending, is to make: it brought X records and none of the
@@ -10252,7 +10204,6 @@ proc makeO(state: var AppState; plan: AutoOPlan) =
   ## the project keeps it (`finishAutoO`). The O file made before is off the map at once, also
   ## when none is made (no project to keep it in, read-only, an agent's import).
   state.dropMadeLayers()
-  state.surveyCount.remember(plan.identity)
   if plan.staging.len == 0:
     let said = "No O file is made (" & plan.why & "): receiver gathers and the receiver-side " &
       "reports take the receivers' shots from the X records."
@@ -10294,7 +10245,7 @@ proc keepMadeO(state: var AppState; path: string; sources: seq[string]) =
     if not c.isMadeCopy and c.copy notin p.unused:
       files.add JoinFile(path: p.dir.partOf(c.copy), kind: c.kind, role: c.role)
   files.add JoinFile(path: path, kind: jkSps)
-  state.keepSurvey(files)
+  state.keepSurvey(files, relationsOnly = true)
 
 proc keepWaitingO(state: var AppState) =
   ## The project's survey job ended: the made O file that waited for it is kept now.
@@ -10330,13 +10281,9 @@ proc keepImport(state: var AppState) =
   p.doc.units = j.units
   p.doc.notes = j.survey.notes
   p.doc.imported = getTime()
-  let id = state.xStamp(j.files)
-  if not j.geometry.isNil and j.relations.isNil: # (stations and relations in one)
-    state.adoptSurveyGeometry(j.geometry, j.survey, id)
-  elif not j.geometry.isNil: state.submitSurveyFill(j.relations, id, true, j.survey.preplot)
   state.markImporting(j.files)
   state.projectChanged()
-  state.keepSurvey(j.files, refreshGeometry = j.outcome == joMapOnly)
+  state.keepSurvey(j.files)
   state.log.add(sevInfo, "project", "The survey (" & fileNames(j.files) & ") is being copied " &
     "into the project " & p.doc.name & ": it is not imported again. If the project is closed " &
     "or the program quits first, the copy is taken up at the next open.")
@@ -10836,10 +10783,6 @@ proc takeOpened(state: var AppState; m: sink Msg) =
         template last: untyped = state.joins[^1]
         p.doc.units = last.units
         p.doc.notes = last.survey.notes
-        if not last.geometry.isNil:
-          let id = state.xStamp(files)
-          if last.relations.isNil: state.adoptSurveyGeometry(last.geometry, last.survey, id)
-          else: state.submitSurveyFill(last.geometry, id, given = true)
       p.doc.imported = getTime()
       if p.readOnly:
         state.log.add(sevWarning, "project", "The survey is not kept in the project " &
@@ -10910,12 +10853,8 @@ proc takeKept(state: var AppState; m: sink Msg) =
     ", " & formatSize(news.store.bytes, includeSpace = true) & ").")
   state.lookAgain()
   state.lookAtOriginals() # its originals, as copied now
-  if news.updated:
-    state.remakeO = true
-    state.restoreSurvey(layers = true)
-  elif news.refreshGeometry or p.geometry.isNil or p.rebuilding: state.restoreSurvey(
-      layers = layers)
-  else: p.survey = srLoaded
+  if news.updated: state.remakeO = true
+  state.restoreSurvey(layers = layers or news.updated, relationsOnly = news.relationsOnly)
   for s in state.sessions:
     if not s.gathered and state.joinedOf(s.id) < 0 and s.id notin p.queue:
       p.queue.add s.id
@@ -10961,7 +10900,10 @@ proc takeRestored(state: var AppState; m: sink Msg) =
   ## matched yet is matched to it.
   template p: untyped = state.project
   template news: untyped = m.news
-  if m.job != p.surveyJob or news.dir != p.dir: return
+  if news.dir != p.dir or m.job notin state.surveyDbJobs: return
+  if news.surveyFailure.len == 0 and not news.geometry.isNil and not news.preplot.isNil:
+    state.submitSurveyFill(news.geometry, news.xIdentity, news.preplot)
+  if m.job != p.surveyJob: return
   p.surveyJob = NoJob
   inc p.revision
   if news.surveyFailure.len > 0 or news.geometry.isNil:
@@ -10987,8 +10929,9 @@ proc takeRestored(state: var AppState; m: sink Msg) =
     state.keepWaitingO()
     return
   p.rebuilding = false
-  let updated = not p.geometry.isNil
-  state.adoptSurveyGeometry(move news.geometry, move news.survey, state.xStamp())
+  let updated = not p.geometry.isNil and not news.relationsOnly
+  p.geometry = move news.geometry
+  p.joinSurvey = move news.survey
   p.survey = srLoaded
   p.restoreMs = news.restoreMs
   p.unused = news.unused # a project saved when several files of a kind were allowed
@@ -13029,8 +12972,8 @@ proc finishAutoO(state: var AppState; job: JobInfo) =
   ## The job that makes an import's O file ended: the Messages say what became of it. A file made
   ## is loaded as one more survey file, and the project keeps it once it is (`keepMadeO`); when
   ## it was not made, the survey stays as imported, with its X records only, and the project
-  ## keeps no O file. A failure is said once: the same X files are not tried again by
-  ## themselves this session (`ensureO`).
+  ## keeps no O file. After a failure or cancellation, the same X files are not tried again
+  ## by themselves this session (`ensureO`).
   let sink = state.autoSink
   let plan = state.autoPlan
   state.autoJob = NoJob
@@ -13044,6 +12987,7 @@ proc finishAutoO(state: var AppState; job: JobInfo) =
     state.oOutcome = "Making the O file was cancelled." & Stays
     state.log.add(sevWarning, "O file", state.oOutcome)
     state.dropMadeLayers()
+    failed = true
   elif job.state != jsDone:
     state.oOutcome = "The O file was not made: " & (if job.error.len > 0:
       job.error.splitLines()[0] else: "it did not finish") & "." & Stays
@@ -16811,11 +16755,11 @@ proc applyCmdUpdateSurvey(state: var AppState; cmd: Command) =
   elif not p.originals.anyIt(it.state == osChanged):
     state.ignore(cmd, "no survey file of the project changed since it was copied in")
   else:
-    if p.surveyJob != NoJob: discard state.jobs.cancel(p.surveyJob)
     p.offer = false
     p.survey = srKeeping
     p.surveyJob = state.jobs.submit(JobSpec(title: "Update the project's survey",
-      lane: jlBackground, exclusive: @[p.dir.partOf(SurveyFolder)]), updateSurveyWork(p.dir,
+      lane: jlBackground, exclusive: @[p.dir.partOf(SurveyFolder)], ordered: true),
+      updateSurveyWork(p.dir,
       p.doc.survey, p.originals,
       state.inbox.poster))
     inc p.revision
@@ -16953,10 +16897,8 @@ proc applyCmdUnloadSurvey(state: var AppState; cmd: Command) =
     state.ignore(cmd, $cmd.layer & " holds an open file's positions: they go when it is closed")
   else:
     let name = state.survey.layers[i].name
-    let made = state.isMadeO(state.survey.layers[i])
     let wasKey = state.checkKey
     discard state.survey.remove(cmd.layer)
-    if made: state.surveyCount.clear()
     state.pruneDerived()
     state.log.add(sevInfo, name, name & " was taken out of the survey.")
     if state.checkKey != wasKey: # the records were checked against it
@@ -17427,12 +17369,8 @@ proc drainInbox*(state: var AppState): bool =
     of mkPaired: state.takePaired(move m)
     of mkSurvey:
       let madePath = m.layer.path
-      state.takeSurvey(move m.layer, m.job)
-      let made = state.survey.findFile(madePath)
-      if made >= 0 and state.isMadePath(madePath):
-        let id = if state.surveyCount.hasStamp: state.surveyCount.stampOf else: state.xStamp()
-        state.surveyCount.remember(id, state.survey.layers[made].relations)
-        state.submitSurveyFill()
+      if m.job == state.project.surveyJob or m.job notin state.surveyDbJobs:
+        state.takeSurvey(move m.layer, m.job)
       if state.autoAwaits.len > 0 and madePath == state.autoAwaits:
         state.autoAwaits = ""
         let sources = move state.autoFor

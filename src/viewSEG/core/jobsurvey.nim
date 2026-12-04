@@ -26,13 +26,6 @@ proc countSources(g: ptr SurveyGeometry; records: openArray[int64]): int64 =
           listed.incl((st.line, st.point))
   int64(listed.len)
 
-proc sourceGeo(g, o: ptr SurveyGeometry): ptr SurveyGeometry =
-  ## The geometry whose O records count `template_sources`. `o` when it has
-  ## some (the made O file, loaded after the joined geometry); else `g`.
-  if o != nil and o[].relationCount(rdReceiver) > 0: o
-  elif g != nil and g[].relationCount(rdReceiver) > 0: g
-  else: nil
-
 iterator receiverStations(g, sources: ptr SurveyGeometry;
     preplot: ptr SurveyPreplot): tuple[line, point: float64] =
   if preplot == nil:
@@ -47,12 +40,12 @@ iterator receiverStations(g, sources: ptr SurveyGeometry;
         for run in sources[].relationRuns(rec, rdReceiver):
           yield (run.fixed.line, run.fixed.point)
 
-proc receiverRows(g, o: ptr SurveyGeometry; preplot: ptr SurveyPreplot; ctx: JobContext): tuple[
+proc receiverRows(g: ptr SurveyGeometry; preplot: ptr SurveyPreplot; ctx: JobContext): tuple[
     rows: seq[JobReceiverRow]; stopped: bool] {.gcsafe.} =
   ## One row per finite receiver line and point of `g`, index dropped. No O
-  ## records in `o` or `g`: `templateSources` stays none. O loaded and this
+  ## records in `g`: `templateSources` stays none. O loaded and this
   ## station absent: 0.
-  let sources = sourceGeo(g, o)
+  let sources = if g[].relationCount(rdReceiver) > 0: g else: nil
   var seen = initHashSet[(float64, float64)]()
   var n = 0
   for key in receiverStations(g, sources, preplot):
@@ -126,19 +119,6 @@ proc reportConflicts(preplot: SurveyPreplot; to: Poster; ctx: JobContext) =
             " and " & $otherRow & ". Kept " & $kept.stationPosition &
             "; skipped " & $row.stationPosition & "."))
 
-proc selectStationFiles(preplot: SurveyPreplot; files: seq[int]; ctx: JobContext): SurveyPreplot =
-  ## Copy only the station ranges that belong to retained files, in file order.
-  result.csvReceivers = preplot.csvReceivers
-  for i in files:
-    if ctx.cancelled: return
-    let file = preplot.files[i]
-    for kind in file.supplied:
-      result.supplied.incl kind
-      let first = if i == 0: 0 else: preplot.files[i - 1].ends[kind]
-      let after = file.ends[kind]
-      if first < after:
-        result.stations[kind].add preplot.stations[kind].toOpenArray(first, after - 1)
-
 proc fillSurveySpec*(held: string): JobSpec =
   ## The job that writes the survey in memory into the job tables. It needs
   ## `held` (the records database) to itself, so a hold on that file keeps it queued.
@@ -146,34 +126,23 @@ proc fillSurveySpec*(held: string): JobSpec =
   JobSpec(title: "Store the survey", lane: jlBackground, exclusive: @[held], auto: true,
     ordered: true)
 
-proc fillSurveyWork*(access: RecordsAccess; geo, oGeo: ptr SurveyGeometry;
-    keep: bool; to: Poster; preplot: ptr SurveyPreplot = nil;
-    stationFiles = none(seq[int])): JobWork =
-  ## Builds the rows from `geo` and asks one `replaceSurvey` of `access.store`.
-  ## `oGeo`, when it has O records, is where `template_sources` is counted. With
-  ## `keep`, a station that remains keeps a stored count when these rows bring
-  ## none. Sends nothing when cancelled before the ask. A refusal is logged once
-  ## and not asked again. Does not read a file. Either pointer may be nil; `geo`
-  ## nil sends nothing. A supplied preplot holds placed station rows in file order.
+proc fillSurveyWork*(access: RecordsAccess; geo: ptr SurveyGeometry; keep: bool;
+    to: Poster; preplot: ptr SurveyPreplot = nil): JobWork =
+  ## Builds the rows and counts from the retained `geo` in one request.
+  ## With `keep`, a surviving station keeps a stored count when the fill supplies
+  ## none. Sends nothing when cancelled before the ask. A refusal is logged once.
   ## The caller keeps the geometry and preplot alive until the job ends.
-  ## When `stationFiles` gives input file indices in order, only
-  ## those files supply preplot rows. The first retained position wins.
   result = proc (ctx: JobContext) {.gcsafe.} =
     if ctx.cancelled or geo == nil or access.isNone: return
-    var selected: SurveyPreplot
-    let data = if preplot != nil and stationFiles.isSome:
-                 selected = selectStationFiles(preplot[], stationFiles.get, ctx)
-                 addr selected
-               else: preplot
-    let rows = receiverRows(geo, oGeo, data, ctx)
+    let rows = receiverRows(geo, preplot, ctx)
     if rows.stopped or ctx.cancelled: return
     let totals = templateOf(geo, ctx)
     if totals.stopped or ctx.cancelled: return
     var stations = none(SurveyPreplot)
-    if data != nil:
-      reportConflicts(data[], to, ctx)
+    if preplot != nil:
+      reportConflicts(preplot[], to, ctx)
       if ctx.cancelled: return
-      stations = some(data[])
+      stations = some(preplot[])
     let answer = access.link.ask(jobRequest(access.store,
       replaceSurveyPayload(rows.rows, totals.totals, totals.hasTemplate, keep, stations)), jobAskMs)
     if ctx.cancelled: return
