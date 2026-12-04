@@ -1,11 +1,11 @@
-## The Shot log grid sorted by several columns and rearranged, in the running frontend,
-## headless. A click on a header sorts by it; Shift-click adds a further key, and a
-## second Shift-click turns that key round; each header says its place and direction and
-## the rows come in the sort's order, ties in file order, while the selection, a click
-## and the marks still name the log's own rows. The sort is made once, not every frame.
-## A header dragged onto another takes its place. The layout (order, sort) is kept in
-## the project: closed and opened again, the grid shows it. The header's menu clears the
-## sort and resets the columns, which brings back the file's order.
+## The Shot log grid sorted by several columns and rearranged, in the running frontend, headless. A
+## click on a header sorts by it; Shift-click adds a further key, and a second Shift-click turns
+## that key round; each header says its place and direction and the rows come in the sort's order,
+## ties in file order, while the selection, a click and the marks still name the log's own rows. The
+## sort is made once, not every frame. A header dragged onto another takes its place. The layout
+## (order, sort) is kept in the project: closed (into the default project) and opened again, the
+## grid shows it. The header's menu clears the sort and resets the columns, which brings back the
+## file's order.
 ##
 ## Seen to fail: with the second key replacing the first, `shiftAddsAKey` saw rows in
 ## the order of the last key alone; with ties listed in the reverse of the file order,
@@ -90,7 +90,7 @@ proc main*() =
         f.markOf("menu.Project").size.x > 0 and f.windowSize == (1920, 1080))
     step("a project", proc (f: FrameInfo) =
       f.apply(Command(kind: ckNewProject, projectPath: project)),
-      proc (f: FrameInfo): bool = f.core.inProject)
+      proc (f: FrameInfo): bool = f.core.project.dir == project)
     step("Project", proc (f: FrameInfo) = f.click(f.markOf("menu.Project").centre),
       proc (f: FrameInfo): bool = f.markOf("menu.Import shot log...").size.x > 0)
     step("import the log", proc (f: FrameInfo) =
@@ -165,12 +165,13 @@ proc main*() =
       doAssert f.savePng(movedShot), "the rearranged screenshot was not written"
       true)
     step("close the project", proc (f: FrameInfo) = f.apply(Command(kind: ckCloseProject)),
-      proc (f: FrameInfo): bool = not f.core.inProject and f.core.shotLogCount == 0, 2000)
+      proc (f: FrameInfo): bool =
+      f.core.project.dir == f.core.defaultProjectDir and f.core.shotLogCount == 0, 2000)
     step("open it again", proc (f: FrameInfo) =
       f.apply(Command(kind: ckOpenProject, projectPath: project)),
       proc (f: FrameInfo): bool =
         why = $f.headerNames & " " & f.sortLine & " " & $f.drawnRows
-        f.core.inProject and f.core.shotLogCount == 1 and
+        f.core.project.dir == project and f.core.shotLogCount == 1 and
           f.headerNames == @["Time (UTC)", "status", "x (file)", "line", "SourcePoint"] and
           f.sortLine == "line, point -" and f.drawnRows == @[1, 5, 3, 7, 0, 4, 2, 6], 3000)
     step("the header menu", proc (f: FrameInfo) =

@@ -233,6 +233,9 @@ proc main*() =
           if f.hasMark("cut.chooseFile"): f.click(f.markOf("cut.chooseFile").centre)
         proc counting(f: FrameInfo): bool =
           whyOf(f).startsWith("Counting") or reviewWaiting.load
+        # a log imported before the start's project is open is dropped when it lands
+        steps.add Step(name: "the project", act: proc (f: FrameInfo) = discard,
+          done: proc (f: FrameInfo): bool = f.core.inProject)
         steps.add Step(name: "a log", act: importLog, done: logged)
         steps.add Step(name: "the dialog", act: proc (f: FrameInfo) = discard, done: openCut)
         steps.add Step(name: "Choose file", act: chooseFile, done: counting)
@@ -330,7 +333,7 @@ proc main*() =
       let names = f.markNames("cut.why ")
       if names.len > 0: names[0]["cut.why ".len .. ^1] else: ""
     step("in the main window", proc (f: FrameInfo) = f.keepInMainWindow(),
-      proc (f: FrameInfo): bool = true)
+      proc (f: FrameInfo): bool = f.core.inProject) # a log imported before is dropped
     step("Project", proc (f: FrameInfo) = f.click(f.markOf("menu.Project").centre),
       proc (f: FrameInfo): bool = f.hasMark(ItemName))
     proc noDialog(f: FrameInfo): bool =
@@ -438,13 +441,22 @@ proc main*() =
       doAssert f.hasMark("cut.correlate.disabled"), "the tick is usable with no reference"
       f.markNames("cut.correlate.why " & CorrelatedNeedRef).len == 1
     step("the tick is dim with no reference", proc (f: FrameInfo) = discard, dim)
+    # the references are the open project's: both are copied in from the Main archive
+    proc projectRef(f: FrameInfo; name: string): string =
+      for e in f.core.references.entries:
+        if e.name == name: return e.id
+    step("the sweep and the pilot are copied into the project", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckCopyReference, refId: sweepId))
+      f.apply(Command(kind: ckCopyReference, refId: pilotId)),
+      proc (f: FrameInfo): bool =
+      f.projectRef("test sweep").len > 0 and f.projectRef("a pilot").len > 0)
     step("a pilot is chosen", proc (f: FrameInfo) =
-      f.apply(Command(kind: ckSelectReference, refId: pilotId)),
+      f.apply(Command(kind: ckSelectReference, refId: f.projectRef("a pilot"))),
       proc (f: FrameInfo): bool =
       f.hasMark("cut.correlate.disabled") and
         f.markNames("cut.correlate.why " & CorrelatedPilotWhy).len == 1)
     step("a stored sweep is chosen", proc (f: FrameInfo) =
-      f.apply(Command(kind: ckSelectReference, refId: sweepId)),
+      f.apply(Command(kind: ckSelectReference, refId: f.projectRef("test sweep"))),
       proc (f: FrameInfo): bool =
       f.hasMark("cut.correlate") and not f.hasMark("cut.correlate.disabled"))
     step("the tick is ticked", proc (f: FrameInfo) = f.click(f.markOf("cut.correlate").centre),
@@ -560,12 +572,12 @@ proc main*() =
     step("the tick is cleared for the plain slices",
       proc (f: FrameInfo) = f.click(f.markOf("cut.correlate").centre),
       proc (f: FrameInfo): bool = not f.core.settings.cutGather.correlated)
-    step("no project, no boxes", proc (f: FrameInfo) =
+    step("a new project", proc (f: FrameInfo) =
       f.apply(Command(kind: ckNewProject, projectPath: fx.dir / "job",
         dataFolders: @[fx.dir / "in"])),
       proc (f: FrameInfo): bool =
-      doAssert not f.hasMark("cut.useText") or f.core.inProject, "a box with no project"
-      f.core.inProject and f.core.projectOpening.len == 0 and not f.core.project.readOnly)
+      f.core.project.dir == fx.dir / "job" and f.core.projectOpening.len == 0 and
+        not f.core.project.readOnly)
     # the project brings its own choices: the new project starts with SEG-D, SEG-Y is chosen in it
     step("a template and a set chosen", proc (f: FrameInfo) =
       f.apply Command(kind: ckWindows, window: widSlice,

@@ -8,7 +8,8 @@
 ## below level keep changes the live book and writes nothing, at keep it is written; a project
 ## keeps its own choice and the user's comes back on close.
 ##
-## Window (headless): a saved vibrator choice narrows the listing of a signature folder after a
+## Window (headless; the layout is the default project's, open at the start): a saved vibrator
+## choice narrows the listing of a signature folder after a
 ## restart; a click on "All vibrators" in the open drop-down posts the command, shows every file
 ## and is kept; a saved controller no file of the folder has hides the signature files without
 ## a crash, and the drop-down still shows (it names the number, "All" is one click away).
@@ -36,7 +37,7 @@ import viewSEG/core/[filelist, geometry, layouts, project, sigtypes, state, wind
 import viewSEG/remote/tools
 import viewSEG/ui/imgui/app
 import viewSEG/view/filetable
-import utils/[fixtures, sigfiles, waiting]
+import utils/[defaultproj, fixtures, sigfiles, waiting]
 import parseSSDAT
 import parseSSVIB
 
@@ -208,10 +209,10 @@ proc windowBlocks(tmp: string) =
     block vibratorChosen:
       # the vibrator 12 sweeps are dats[1] and dats[4] (and their .vib)
       let config = fx.dir / "vib"
-      createDir(config)
+      discard makeDefaultProject(config) # its layout is the run's
       var seeded = WindowBook()
       seeded.apply(widFiles, WindowPatch(vibrator: some(12)))
-      writeFile(config / LayoutFileName, layoutDocument(Layout(
+      writeFile(defaultLayoutIn(config), layoutDocument(Layout(
         imgui: "[Window][Files]\n", windows: seeded)))
       var
         stage = 0
@@ -262,7 +263,7 @@ proc windowBlocks(tmp: string) =
               inc stage
               wait = 0
         of 3: # the layout is in its file before the program stops
-          if "(vibrator" notin squeezed(readFile(config / LayoutFileName)):
+          if "(vibrator" notin squeezed(readFile(defaultLayoutIn(config))):
             inc stage
             f.stop()
         else:
@@ -272,17 +273,17 @@ proc windowBlocks(tmp: string) =
         theme: forceDark, userThemeDir: some(themes), onFrame: onFrame))
       doAssert code == 0 and failed.len == 0, failed & " (exit code " & $code & ")"
       doAssert stage == 4, "stopped at stage " & $stage
-      doAssert "(vibrator" notin squeezed(readFile(config / LayoutFileName)),
+      doAssert "(vibrator" notin squeezed(readFile(defaultLayoutIn(config))),
         "All was not kept"
 
     block controllerAbsent:
       # a controller no file of the folder has: no crash, the signature files are hidden, the
       # drop-down is still there to choose All
       let config = fx.dir / "ctl"
-      createDir(config)
+      discard makeDefaultProject(config) # its layout is the run's
       var seeded = WindowBook()
       seeded.apply(widFiles, WindowPatch(controller: some(9999'i64)))
-      writeFile(config / LayoutFileName, layoutDocument(Layout(
+      writeFile(defaultLayoutIn(config), layoutDocument(Layout(
         imgui: "[Window][Files]\n", windows: seeded)))
       var
         wait = 0
@@ -424,11 +425,11 @@ proc seismicOnly() =
       let which = if controller: "controller" else: "vibrator"
       let node = if controller: "(controller" else: "(vibrator"
       let config = fx.dir / ("seis-" & which)
-      createDir(config)
+      discard makeDefaultProject(config) # its layout is the run's
       var seeded = WindowBook()
       if controller: seeded.apply(widFiles, WindowPatch(controller: some(4711'i64)))
       else: seeded.apply(widFiles, WindowPatch(vibrator: some(12)))
-      writeFile(config / LayoutFileName, layoutDocument(Layout(
+      writeFile(defaultLayoutIn(config), layoutDocument(Layout(
         imgui: "[Window][Files]\n", windows: seeded)))
       let combo = "files." & which
       let allItem = combo & " all"
@@ -501,7 +502,7 @@ proc seismicOnly() =
             f.flush()
             stage = 4
         of 4: # the layout is in its file before the program stops
-          if node notin squeezed(readFile(config / LayoutFileName)):
+          if node notin squeezed(readFile(defaultLayoutIn(config))):
             stage = 5
             f.stop()
         else: f.stop()
@@ -510,7 +511,7 @@ proc seismicOnly() =
         theme: forceDark, userThemeDir: some(themes), onFrame: onFrame))
       doAssert code == 0 and failed.len == 0, failed & " (exit code " & $code & ")"
       doAssert stage == 5, which & " stopped at stage " & $stage
-      doAssert node notin squeezed(readFile(config / LayoutFileName)),
+      doAssert node notin squeezed(readFile(defaultLayoutIn(config))),
         "All " & which & "s was not kept"
 
     runChoice(true)
@@ -531,10 +532,10 @@ proc footerNamesBoth() =
     let cache = fx.dir / "footer-cache"
     let themes = fx.dir / "no-user-themes-footer"
     let config = fx.dir / "footer-cfg"
-    createDir(config)
+    discard makeDefaultProject(config) # its layout is the run's
     var seeded = WindowBook()
     seeded.apply(widFiles, WindowPatch(filter: some("shot-a"), controller: some(4711'i64)))
-    writeFile(config / LayoutFileName, layoutDocument(Layout(
+    writeFile(defaultLayoutIn(config), layoutDocument(Layout(
       imgui: "[Window][Files]\n", windows: seeded)))
     let want = "3 seismic files, 0 shown: name \"shot-a\", controller 4711"
     var

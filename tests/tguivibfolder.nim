@@ -278,19 +278,20 @@ proc main*() =
       awVibFolder notin f.hiddenWindows and f.markOf("vibfolder.notconfigured").size.x > 0
     step("the Window menu brings it back", viewMenuAgain, showFromMenu)
 
+    proc makeProject(f: FrameInfo) =
+      f.apply Command(kind: ckNewProject, projectPath: proj, dataFolders: @[folder])
+    proc projectOpen(f: FrameInfo): bool =
+      f.core.project.dir == proj and not f.core.project.readOnly
+    step("a project is open beside the data", makeProject, projectOpen)
+    # the project change closed what was open (D368): the folder is listed again in it
+    step("the folder is listed in the project", listFolder, folderListed)
+
     proc openFile(f: FrameInfo) =
       f.apply Command(kind: ckOpen, paths: @[good])
     proc fileShown(f: FrameInfo): bool =
       f.core.sessions.len > 0 and
         f.core.panels[f.core.findPanel(MainPanel)].laidOut
     step("the signature file is shown", openFile, fileShown)
-
-    proc makeProject(f: FrameInfo) =
-      f.apply Command(kind: ckNewProject, projectPath: proj, dataFolders: @[folder])
-    proc projectOpen(f: FrameInfo): bool =
-      f.core.inProject and not f.core.project.readOnly and
-        not f.core.fileList.scanning and f.core.fileList.folder.len > 0
-    step("a project is open beside the data", makeProject, projectOpen)
 
     proc openVib(f: FrameInfo) =
       if f.core.plots.len > 0: return

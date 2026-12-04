@@ -2,7 +2,9 @@
 ## a row selects that one row, the buttons above the table act on it and do nothing with no
 ## row selected, a double click views, the mark in the first column is the reference in use,
 ## the arrow keys move the selection, and the table takes the height the window is given,
-## with a project's Main archive hanging under it. Screenshots go under .scratch.
+## with a project's Main archive hanging under it. The five are made in the default project
+## open at the start; the Main archive is filled beforehand on disk, and a new project copies
+## from it. Screenshots go under .scratch.
 ##
 ## Seen to fail: with the rows' selectable drawn without the selection, "a click did not
 ## select the second row"; with the table's height fixed (as it was), "the table did not grow
@@ -10,7 +12,7 @@
 
 import std/[algorithm, math, monotimes, options, os, strutils]
 import imguin/cimgui
-import viewSEG/core/[geometry, references, state]
+import viewSEG/core/[geometry, references, state, threads]
 import viewSEG/ui/imgui/app
 import utils/[fixtures, waiting]
 
@@ -37,6 +39,18 @@ proc main*() =
     let config = fx.dir / "config"
     createDir(config)
     createDir(shots)
+    # the Main archive (the user's own, beside the settings) holds the same five, for the
+    # project made below to copy from; the open project's archive is filled by the window
+    let chirps = [("Chirp B", 8.0, 40.0), ("Chirp A", 10.0, 80.0), ("Chirp D", 6.0, 60.0),
+      ("Chirp C", 12.0, 90.0)]
+    let pilot = PilotRule(name: "Chirp E pilot", aux: false, trace: 1, startMs: 0, spanMs: 200)
+    markWorkerThread() # the archive is written off the UI thread; run() marks it again
+    for (n, f1, f2) in chirps:
+      let g = GeneratedReference(name: n, law: rlLinear, f1Hz: f1, f2Hz: f2, durationMs: 200,
+        dtMs: 2, amplitude: 1)
+      discard storeSamples(referencesFolder(config), n, 2000.0, generateSamples(g),
+        ReferenceOrigin(generated: true, dtMs: 2.0, durationMs: 200))
+    discard storePilotRule(referencesFolder(config), pilot)
     var steps: seq[Step]
     var at = 0
     var started = false
@@ -86,12 +100,10 @@ proc main*() =
       f.core.referencesLoaded and f.markOf("plot.data").size.x > 0)
 
     step("five references are stored", proc (f: FrameInfo) =
-      for (n, f1, f2) in [("Chirp B", 8.0, 40.0), ("Chirp A", 10.0, 80.0), ("Chirp D", 6.0, 60.0),
-          ("Chirp C", 12.0, 90.0)]:
+      for (n, f1, f2) in chirps:
         f.apply(Command(kind: ckGenerateReference, refGenerate: GeneratedReference(name: n,
           law: rlLinear, f1Hz: f1, f2Hz: f2, durationMs: 200, dtMs: 2, amplitude: 1)))
-      f.apply(Command(kind: ckPilotReference, refFromRecord: PilotRule(name: "Chirp E pilot",
-        aux: false, trace: 1, startMs: 0, spanMs: 200))), proc (f: FrameInfo): bool =
+      f.apply(Command(kind: ckPilotReference, refFromRecord: pilot)), proc (f: FrameInfo): bool =
       f.core.references.entries.len == 5)
 
     step("Analysis > Reference archive...", openArchive, proc (f: FrameInfo): bool =
@@ -209,7 +221,8 @@ proc main*() =
     step("a project: its table and the Main archive header under it", proc (f: FrameInfo) =
       f.apply(Command(kind: ckNewProject, projectPath: fx.dir / "job", dataFolders: @[])),
         proc (f: FrameInfo): bool =
-      if f.core.inProject and f.core.referencesLoaded and f.core.mainReferences.entries.len == 5:
+      if f.core.project.dir == fx.dir / "job" and f.core.referencesLoaded and
+          f.core.mainReferences.entries.len == 5:
         if f.core.references.entries.len == 0 and wait mod 20 == 0:
           for i in 0 .. 2:
             f.apply(Command(kind: ckCopyReference, refId: f.core.mainReferences.entries[i].id))

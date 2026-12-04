@@ -1,16 +1,15 @@
 ## The Records window's sort in the running frontend, headless.
 ##
-## A click on the Aux header reaches the book (Aux upwards) and the rows follow.
-## When the file shown has no auxiliary traces the Aux column is gone: the table's
-## own spec that follows is not the user's click, so the book (and `layout.nif`)
-## keeps Aux upwards, and the sort comes back in force when a file with auxiliary
-## traces is shown again. A click on a header that is shown, with the book's column
-## missing, is the user's and replaces it.
+## A click on the Aux header reaches the book (Aux upwards) and the rows follow. When the file shown
+## has no auxiliary traces the Aux column is gone: the table's own spec that follows is not the
+## user's click, so the book (and the layout, the default project's `layout.nif`) keeps Aux upwards,
+## and the sort comes back in force when a file with auxiliary traces is shown again. A click on a
+## header that is shown, with the book's column missing, is the user's and replaces it.
 ##
-## Sorting, then opening a project, does not write a Records order into the
-## project's layout: the table is put back on its default, and that push is not
-## a click. Switching is covered in `trecordsort` (no window): each project
-## shows its own order, or none.
+## Sorting, then opening a project (the file, closed by the change, shown again in it), does not
+## write a Records order into the project's layout: the table is put back on its default, and that
+## push is not a click. Switching is covered in `trecordsort` (no window): each project shows its
+## own order, or none.
 ##
 ## Closing the file (the table is not begun) with ImGui's memory-compact timer
 ## at 0, then showing the file again, does not write a sort: book none stays
@@ -30,7 +29,8 @@
 
 import std/[math, monotimes, options, os, strutils]
 import imguin/cimgui
-import viewSEG/core/[geometry, layouts, project, state]
+import viewSEG/core/[geometry, project, state]
+import viewSEG/core/app/defaultproject
 import viewSEG/ui/imgui/app
 import viewSEG/view/theme
 import utils/[fixtures, waiting]
@@ -38,6 +38,10 @@ import utils/[fixtures, waiting]
 func squeezed(s: string): string =
   for c in s:
     if c notin {' ', '\n', '\r', '\t'}: result.add c
+
+proc layoutIn(config: string): string =
+  ## The window layout of a run whose settings folder is `config`: its default project's.
+  config / DefaultProjectName / ProjectLayoutName
 
 func centre(r: Rect): Vec2 =
   vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y + r.size.y / 2))
@@ -109,7 +113,7 @@ proc main*() =
       theme: forceDark, userThemeDir: some(fx.dir / "no-user-themes"), onFrame: onFrame))
     doAssert code == 0, "run() exit code " & $code
     doAssert failed.len == 0, failed
-    let text = squeezed(readFile(config / LayoutFileName))
+    let text = squeezed(readFile(layoutIn(config)))
     doAssert "(records(orderaux))" in text, text
     echo "tguirecordsort: a click reaches the book; a missing column leaves it"
 
@@ -124,6 +128,7 @@ proc main*() =
       var since = getMonoTime()
       var failed = ""
       var at: Vec2
+      var reshown = false
       proc click(f: FrameInfo; mark: string) =
         if wait == 1:
           at = f.markOf(mark).centre
@@ -155,8 +160,11 @@ proc main*() =
         of 2:
           if wait == 1:
             f.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
-          if f.core.inProject and f.core.projectOpening.len == 0 and
-              f.markOf("records.header Aux").size.x > 0:
+          # the change closes the file (D368): it is shown again in the new project
+          if not reshown and f.core.project.dir == job and f.core.projectOpening.len == 0:
+            f.apply Command(kind: ckShowFile, panel: MainPanel, path: withAux)
+            reshown = true
+          if f.core.project.dir == job and f.markOf("records.header Aux").size.x > 0:
             next 3
         of 3:
           # the table has drawn with the project's book; the push's next frame has passed
@@ -229,7 +237,7 @@ proc main*() =
             if f.core.windows.records.order.isSome:
               failed.add "book none became " & $f.bookOrder.column & "; "
             f.flush()
-            let layoutPath = config / LayoutFileName
+            let layoutPath = layoutIn(config)
             noneLayout = if fileExists(layoutPath): squeezed(readFile(layoutPath)) else: ""
             if "(records" in noneLayout: failed.add "layout gained a Records order; "
             next 4

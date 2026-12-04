@@ -24,7 +24,8 @@
 ## does not name the pattern". With the old two-row editor, "output.pattern.separator
 ## is not in view".
 ##
-## A third run chooses a reference sweep in the archive and ticks Correlated:
+## A third run copies a reference sweep from the Main archive into the open (default)
+## project's archive, chooses it and ticks Correlated:
 ## the tick is drawn disabled while none is chosen, enabled once one is, and a
 ## run with it on writes a file of the listen length with the summary naming
 ## the reference. Seen to fail: with the tick left disabled for a chosen
@@ -944,8 +945,19 @@ proc correlatedRun(pilot: bool) =
       f.markOf("output.ready").size.x > 0 and f.markOf("output.correlate.disabled").size.x > 0
     step("Correlated is disabled with no reference", openOutput, noRef)
 
+    # the references are the open project's: the sweep is copied in from the Main archive
+    var copied = ""
+    proc copyIn(f: FrameInfo): bool =
+      f.apply Command(kind: ckCopyReference, refId: id)
+      true
+    proc copiedIn(f: FrameInfo): bool =
+      for e in f.core.references.entries:
+        if e.name == "test sweep": copied = e.id
+      copied.len > 0
+    step("the sweep is copied into the project", copyIn, copiedIn)
+
     proc choose(f: FrameInfo): bool =
-      f.apply Command(kind: ckSelectReference, refId: id)
+      f.apply Command(kind: ckSelectReference, refId: copied)
       true
     proc enabled(f: FrameInfo): bool =
       f.markOf("output.correlate").size.x > 0 and

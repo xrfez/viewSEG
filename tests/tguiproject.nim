@@ -7,8 +7,9 @@
 ##   the data folder the file list lists given, Make the project: the
 ##   project is made and open, the title names it;
 ## - the survey imported (as the Import survey window does) is kept in it;
-## - Project > Close project, then Project > Recent projects: it opens again, its
-##   survey on the map without the import;
+## - the record shown before is closed by the change and opened again in it;
+## - Project > Close project lands in the default project, then Project > Recent projects:
+##   it opens again, its survey on the map without the import;
 ## - a survey original that changed: Project > Open project... opens it, the
 ##   Project window comes forward with Update from the original, and its
 ##   click copies the original in again;
@@ -131,14 +132,20 @@ proc main*() =
       f.projectWindows.data == @[field])
     press("newproject.make", @[], proc (f: FrameInfo): bool =
       f.core.inProject and f.core.project.dir == dir and f.windowTitle == "viewSEG - field")
+    # A project change closes the files open (D368): the record is opened again in it.
+    proc showRecord(f: FrameInfo) =
+      f.apply Command(kind: ckShowFile, panel: MainPanel, path: record)
+    step("the record is opened in the project", showRecord,
+      proc (f: FrameInfo): bool = f.core.sessions.len > 0)
     proc importSurvey(f: FrameInfo) =
       f.apply Command(kind: ckJoin, joinFile: f.core.sessions[0].id, joinFiles: @[
         JoinFile(path: survey.s, kind: jkSps), JoinFile(path: survey.r, kind: jkSps),
         JoinFile(path: survey.x, kind: jkSps)])
     step("the survey imported is kept in the project", importSurvey, proc (f: FrameInfo): bool =
       f.core.project.survey == srLoaded and f.core.project.doc.hasStore)
+    proc inDefault(f: FrameInfo): bool = f.core.project.dir == f.core.defaultProjectDir
     menu("", "Close project", @[], proc (f: FrameInfo): bool =
-      not f.core.inProject and f.windowTitle == "viewSEG")
+      f.inDefault and f.windowTitle == "viewSEG - default")
     menu("Recent projects", "project.0", @[], proc (f: FrameInfo): bool =
       f.core.inProject and f.core.project.survey == srLoaded and f.core.surveyLayers == 4)
     proc grow() =
@@ -153,7 +160,7 @@ proc main*() =
       sleep 20
       doAssert writeSps(sf, survey.s).len == 0
     proc closedAndGrown(f: FrameInfo): bool =
-      result = not f.core.inProject
+      result = f.inDefault
       if result: grow()
     menu("", "Close project", @[], closedAndGrown)
     menu("", "Open project...", @[dir], proc (f: FrameInfo): bool =

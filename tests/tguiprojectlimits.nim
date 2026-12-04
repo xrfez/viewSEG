@@ -1,7 +1,6 @@
 ## The Project window's QC limits section and the Settings line that points to it, in the
 ## running frontend, headless, driven by real clicks and typing:
 ##
-## - with no project open the section is absent;
 ## - a project shows it collapsed; opened, it shows the program's amplitude, noise and
 ##   position values and says so (the marks `project.qc.<part> program`), and stores nothing;
 ## - 25 typed in the spike factor box is stored in the project (`ckQcLimits`), the section says
@@ -131,9 +130,6 @@ proc main*() =
 
     step("the program is up", noop, proc (f: FrameInfo): bool = f.markOf("menu.Project").size.x > 0)
     openProjectWindow()
-    step("no project: no section", noop, proc (f: FrameInfo): bool =
-      doAssert f.markOf("project.qclimits").size.x == 0, "the section with no project"
-      wait > 10)
     proc makeJob(f: FrameInfo) =
       f.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[fx.dir / "field"])
     step("a project is made", makeJob, proc (f: FrameInfo): bool =
@@ -169,7 +165,8 @@ proc main*() =
     show("project", "project.qc.refused", "3-refused")
 
     proc closeJob(f: FrameInfo) = f.apply Command(kind: ckCloseProject)
-    step("the project is closed", closeJob, proc (f: FrameInfo): bool = not f.core.inProject)
+    step("the project is closed", closeJob, proc (f: FrameInfo): bool =
+      f.core.project.dir == f.core.defaultProjectDir)
     proc openJob(f: FrameInfo) = f.apply Command(kind: ckOpenProject, projectPath: job)
     step("and opened again", openJob, proc (f: FrameInfo): bool =
       f.core.inProject and not f.core.project.readOnly and
