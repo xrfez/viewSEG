@@ -6,8 +6,10 @@ file, and not on another machine the project is handed to. The plot's filters, d
 presets and the windows' arrangement for that job go there too, so the whole job can be
 copied or handed over as one folder.
 
-A project is optional. Without one, the program works as it always has: a survey is
-imported for the session, and the windows, presets and filters are the user's own. What is
+A project is always open: when no other is, the default project is ("Opening, making and
+closing a project" below). Only when that one cannot be made or opened does the program work
+without one: a survey is imported for the session, and the windows, presets and filters are
+the user's own. What is
 remembered about each file (its kills, reversals and the like, keyed by the file's content)
 lives in a records database under the configuration folder, never in the project folder.
 With no project, that is `<config>/records/records.vsdb`. A writable project with an id
@@ -587,8 +589,9 @@ session takes along:
   with the import's options and units;
 - *Take my display presets*: copied into the project.
 
-The plot's filters are taken along too. The session then becomes the project's: the files
-open stay open.
+The plot's filters are taken along too. Made with no project open, the session becomes the
+project's: the files open stay open. Made while a project is open, the default project too,
+the files open are closed, as when another project is opened.
 
 **Project > Open project...** (a folder dialog), **Project > Recent projects**, the command line
 and a drop: what is pending of the session is written, the files open and the survey on
@@ -599,6 +602,21 @@ jobs; the window stays at frame rate. **Project > Close project** writes what is
 closes its files and survey in the same way and goes back to working without a project,
 with the user's own windows, presets and filters. There is no Save: a project is written
 as it changes.
+
+**The default project.** A project is open at every moment: when no other is, the project
+named `default` is. It is the folder `default` in the settings folder (beside the program in
+a portable copy, else the user's own: on Linux `~/.config/viewSEG/default`, on Windows
+`%APPDATA%\viewSEG\default`), an ordinary project with its own `project.nif`, records
+database and lock. At a start:
+
+- the project open at the last quit is opened again; when it cannot be (another program has
+  it open, it is gone), the default project is opened instead, and the sentence that says why
+  the other was not stays in the status line and the Messages;
+- otherwise the default project is opened, made first when its folder holds no `project.nif`
+  (the first start), as New project makes one; files named on the command line, and the folder
+  listed last, are opened in it once it is open.
+
+The default project never joins Recent projects and is never the project a start reopens.
 
 **The window says which project is open:** the title (`viewSEG - Land 2026`, with
 `(read-only)` when it is), the right end of the toolbar (the project's icon and its name,

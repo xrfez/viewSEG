@@ -24,16 +24,21 @@
 ## `instanceGate` is what the entry point calls before `run`. The hook stands
 ## in for the message box, which would wait for a click.
 ##
+## A start with kept settings opens the default project, made in the settings folder, and the
+## command line's file in it. Seen to fail: with the start browsing the command line's file
+## and opening no project, "the start did not open the default project".
+##
 ## Needs a display for the steps after SDL video: run under
 ## `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
-import std/[options, os, strutils, times]
+import std/[monotimes, options, os, strutils, times]
 when defined(posix):
   import std/posix
 when defined(linux):
   import utils/flockfail
 import viewSEG
-import viewSEG/core/filesystem
+import viewSEG/core/[filesystem, state]
+import viewSEG/core/app/defaultproject
 import viewSEG/platform/paths
 import viewSEG/ui/imgui/app {.all.}
 
@@ -135,6 +140,30 @@ proc main*() =
       if code != 0:
         echo "FAIL tstartup: the window could not be opened: ", failures
       doAssert code == 0 and failures.len == 0
+
+    block startsInTheDefaultProject:
+      # A start with kept settings and nothing to reopen makes the default project in the
+      # settings folder and opens it; the command line's file opens in it.
+      let config = tmp / "default-start"
+      let record = currentSourcePath().parentDir.parentDir / "samples" / "land" / "shots.sgy"
+      let deadline = getMonoTime() + initDuration(seconds = 60)
+      var project = ""
+      var shown = false
+      var why = ""
+      proc look(f: FrameInfo) =
+        project = if f.core.inProject: f.core.project.dir else: ""
+        shown = f.core.sessions.len > 0 and
+          f.core.sessions[0].path.extractFilename == "shots.sgy"
+        if (project.len > 0 and shown) or getMonoTime() > deadline: f.stop()
+      let code = run(RunOptions(persist: true, configDir: some(config),
+        logDir: some(tmp / "default-logs"), indexCacheDir: some(tmp / "default-index"),
+        userThemeDir: some(tmp / "no-user-themes"), openPaths: @[record], onFrame: look,
+        onFailure: proc (f: StartupFailure) = why = f.text))
+      doAssert code == 0, why
+      doAssert project == absolutePath(config / DefaultProjectName).normalizedPath,
+        "the start did not open the default project: " & project
+      doAssert shown, "the command line's file was not opened in the default project"
+      doAssert fileExists(config / DefaultProjectName / "project.nif")
 
     block alreadyRunning:
       const Sentence = "viewSEG is already running."

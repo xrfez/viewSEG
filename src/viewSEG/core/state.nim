@@ -139,6 +139,7 @@ import records/[queries, schema, storeprotocol, storethread, travelnames]
 from writeest import sizeWords
 import command
 import app/comparestate
+import app/defaultproject
 import app/crsstate
 import app/surveycount
 
@@ -1082,6 +1083,7 @@ type
     refViews: seq[RefView] ## windows showing a reference, until closed
     pilotShown: PilotPreview ## the dialog's pilot of the record on show
     compare: CompareState
+    defaultProject: DefaultProject ## the project open when no other is
     surveyCount: SurveyCount ## which made O file a receiver count may come from
     remembered: PathList[Remembered]
       ## the files opened this run, by path, and where they stand in what is remembered
@@ -10022,9 +10024,9 @@ proc leaveProject(state: var AppState; restoreUser: bool; switchRecords = true) 
   if switchRecords: state.adoptRecords()
 
 proc openProject(state: var AppState; dir: string; by: CommandOrigin; make = false;
-    np = NewProject(); useSurvey = false) =
-  ## Opens (with `make`, first makes) the project in folder `dir`, on a job
-  ## (`openProjectWork`); `takeOpened` takes it in.
+    np = NewProject(); useSurvey = false; orMake = false) =
+  ## Opens (with `make`, first makes; with `orMake`, makes when it holds no project) the
+  ## project in folder `dir`, on a job (`openProjectWork`); `takeOpened` takes it in.
   template p: untyped = state.project
   if p.job != NoJob:
     state.log.add(sevWarning, "project", "The project " & p.jobDir.untitled & " is being " &
@@ -10040,8 +10042,19 @@ proc openProject(state: var AppState; dir: string; by: CommandOrigin; make = fal
     return
   p.job = state.jobs.submit(JobSpec(title: (if make: "Make the project " else:
     "Open the project ") & dir.untitled, lane: jlInteractive),
-    openProjectWork(dir, state.inbox.poster, make, np, addr state.disk, state.recordsHome))
+    openProjectWork(dir, state.inbox.poster, make, np, addr state.disk, state.recordsHome,
+    orMake))
   (p.jobDir, p.jobBy, p.useSurvey) = (dir, by, useSurvey)
+
+proc openDefault(state: var AppState; by: CommandOrigin) =
+  ## Opens the default project, made first as New project makes one when its folder holds
+  ## no project. With none in this run, or it open already, what waits for it goes on now.
+  let dir = state.defaultProject.dir
+  if dir.len > 0 and state.project.dir != dir:
+    state.openProject(dir, by, orMake = true, np = NewProject(name: DefaultProjectName,
+      presets: state.kept.displayPresets, processing: state.settings.plot.processing,
+      takeProcessing: true))
+  if state.project.job == NoJob or state.project.jobDir != dir: state.defaultProject.answered()
 
 proc surveyPlaces(state: AppState): seq[FilePlace] =
   ## One `FilePlace` a kept survey file, for `restoreWork`: the map's system, and a source
@@ -10581,7 +10594,8 @@ func vendorGen*(state: AppState): int {.inline.} =
 proc takeOpened(state: var AppState; m: sink Msg) =
   ## A project opened (or made) by its job: the session becomes its own. One that
   ## cannot be written is not adopted: the previous project stays, as when the
-  ## document is missing, and the log and the status line say why.
+  ## document is missing, and the log and the status line say why. With no project
+  ## open, the default project is opened instead.
   template p: untyped = state.project
   template news: untyped = m.news
   if m.job != p.job:
@@ -10593,10 +10607,16 @@ proc takeOpened(state: var AppState; m: sink Msg) =
   let by = p.jobBy
   let useSurvey = p.useSurvey
   let dir = news.dir
-  state.openRefusal = ""
+  let isDefault = state.defaultProject.isDefault(dir)
+  if isDefault: state.defaultProject.answered()
+  else: state.openRefusal = "" # the default opened instead keeps saying why
   if news.failure.len > 0:
-    state.log.add(sevError, "project", "Cannot " & (if news.created: "make" else: "open") &
-      " the project " & dir & ": " & news.failure & ".")
+    let sentence = "Cannot " & (if news.created: "make" else: "open") & " the project " &
+      dir & ": " & news.failure & "."
+    state.log.add(sevError, "project", sentence)
+    if p.dir.len == 0 and state.defaultProject.dir.len > 0:
+      state.openRefusal = sentence # why the run is in the default project, or in none
+      if not isDefault: state.openDefault(by)
     return
   let sentence = refusedOpen(news.doc.name, dir, news.lock, news.doc.version, news.owner)
   if sentence.len > 0:
@@ -10605,6 +10625,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
     if news.lock.locked:
       discard state.jobs.submit(JobSpec(title: "Let the project go", lane: jlInteractive,
         cancellable: false), unlockWork(stageRelease(news.dir, news.lock)))
+    if not isDefault and p.dir.len == 0: state.openDefault(by)
     return
   let wasIn = p.dir.len > 0
   var wasMarks: seq[(string, string)] = @[]
@@ -10681,9 +10702,10 @@ proc takeOpened(state: var AppState; m: sink Msg) =
   state.vibLayouts = p.doc.vibRoles
   inc state.refsRev
   state.loadReferences(state.refsHome, main = false)
-  state.change(by, s):
-    s.recentProjects.addRecent(dir, MaxRecent)
-    s.lastProject = dir
+  if not isDefault: # what is opened when nothing else is remembered
+    state.change(by, s):
+      s.recentProjects.addRecent(dir, MaxRecent)
+      s.lastProject = dir
   var s = state.settings
   if p.doc.hasPresets: s.displayPresets = p.doc.displayPresets
   if p.doc.hasProcessing: s.plot.processing = p.doc.processing
@@ -14161,6 +14183,27 @@ proc apply*(state: var AppState; cmd: Command) =
   state.followProject()
   state.followMoves()
 
+proc applyReady(state: var AppState) =
+  ## Applies what waited for the default project, once its open is answered.
+  for cmd in state.defaultProject.takeReady(): state.apply cmd
+
+proc keepDefaultProjectIn*(state: var AppState; dir: string) =
+  ## From now on the project open when no other is, is the folder `default`
+  ## (`DefaultProjectName`) in the settings folder `dir`; with "" this run has none.
+  state.defaultProject.keepIn(if dir.len == 0: "" else: canonical(dir))
+
+func defaultProjectDir*(state: AppState): string {.inline.} =
+  ## The default project's folder; "" when this run has none.
+  state.defaultProject.dir
+
+proc openDefaultProject*(state: var AppState; then: openArray[Command] = []) =
+  ## Opens the default project, made first when its folder holds no project, and
+  ## applies `then` once its open is answered, opened or not: at once with none in this run.
+  assertUiThread()
+  state.defaultProject.waitFor(then)
+  state.openDefault(coWindow)
+  state.applyReady()
+
 const
   NeedProjectPatterns* = "Open or make a project to keep name patterns."
     ## said when a name pattern is saved, deleted or chosen with no project open
@@ -17378,6 +17421,7 @@ proc drainInbox*(state: var AppState): bool =
   for job in finished:
     state.onFinished(job)
     state.releaseSurvey(job)
+  state.applyReady()
   if state.batchSurvey.left.len > 0:
     state.batchSurvey.left.keepItIf(state.jobs.workingOn(it.job))
   if state.batchSurvey.pinsLeft.len > 0:

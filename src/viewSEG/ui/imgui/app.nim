@@ -2424,6 +2424,7 @@ proc initUi(window: ptr SDL_Window; opts: RunOptions; loaded: LoadedSettings;
     result.core.keepSettingsIn(configDir, loaded)
     result.core.rememberFilesIn(configDir)
     result.core.keepLayoutsIn(configDir, assets)
+    result.core.keepDefaultProjectIn(configDir)
     result.core.setVendorFolders(if opts.vendorFolders.isSome: opts.vendorFolders.get
                                  else: defaultVendorFolders(ctx, configDir))
     result.core.setGridFolders(defaultGridFolders(ctx, configDir))
@@ -2553,18 +2554,25 @@ proc run*(opts = RunOptions()): int =
     ui.say("The map cannot be drawn: " & mapError, mlError)
   if opts.agent: ui.toggleAgent()
   let (awake, asleep) = (frontendOf(addr ui, false), frontendOf(addr ui, true))
+  # A project is open at every moment: the one open at the quit, else the
+  # default project (made at the first start); without kept settings, none.
   if opts.openPaths.len > 0:
-    ui.core.apply Command(kind: ckBrowse, paths: opts.openPaths, showFirst: true)
+    # The command line's files, opened in the default project once it is open.
+    ui.core.openDefaultProject([Command(kind: ckBrowse, paths: opts.openPaths,
+      showFirst: true)])
   elif opts.persist and ui.core.settings.reopenProject and
       ui.core.settings.lastProject.len > 0:
-    # The project open at the quit, opened again (it lists its own folder).
+    # The project open at the quit, opened again (it lists its own folder);
+    # one that cannot be opened leaves the default project open instead.
     ui.core.apply Command(kind: ckOpenProject, projectPath: ui.core.settings.lastProject)
   elif opts.persist and ui.core.settings.recentFolders.len > 0:
-    # The folder listed last, listed again; nothing is opened until chosen.
-    # The listing finds out whether it is still there (a drive may not
-    # answer: nothing here looks), and says so quietly when it is not.
-    ui.core.apply Command(kind: ckBrowse, paths: @[ui.core.settings.recentFolders[0]],
-      quiet: true)
+    # The folder listed last, listed again in the default project; nothing is
+    # opened until chosen. The listing finds out whether it is still there (a
+    # drive may not answer: nothing here looks), and says so quietly when it is not.
+    ui.core.openDefaultProject([Command(kind: ckBrowse,
+      paths: @[ui.core.settings.recentFolders[0]], quiet: true)])
+  else:
+    ui.core.openDefaultProject()
   var
     frame = 0
     event: SDL_Event

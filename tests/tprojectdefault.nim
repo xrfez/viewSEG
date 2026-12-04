@@ -1,0 +1,106 @@
+## The project named "default", in the settings folder (docs/project.md), without a window:
+##
+## - a first start makes it (its project.nif, named "default") and opens it; a second start
+##   opens the same one: nothing made again, its id and its records database kept; it is
+##   never "recent" and never the project reopened at the next start;
+## - a project that is refused (another program has it open) or missing ends in the default
+##   project, and the sentence that says why the other was not opened stays shown.
+##
+## Seen to fail: with `openDefaultProject` opening nothing, "the default project was not
+## made"; with the fallback in `takeOpened` left out, "a refused project did not end in the
+## default"; with `openRefusal` cleared when the default opens, "the refusal is not shown";
+## with `takeOpened` keeping the default as a recent project and the one to reopen, `lastProject`
+## held its folder.
+##
+## Quick; headless.
+
+import std/[algorithm, os, strutils]
+import viewSEG/core/[project, state]
+import viewSEG/core/app/defaultproject
+import utils/[fixtures, waiting]
+
+template settled(st: var AppState; cond: untyped): bool =
+  waitUntil((discard st.drainInbox(); st.persist(); cond) and
+    (discard st.drainInbox(); st.persist(); cond))
+
+proc start(config: string; defaultIn = ""): AppState =
+  ## A run whose settings folder is `config`, as a window start makes it; its default
+  ## project in `defaultIn` when given, else in `config`.
+  result = initAppState()
+  result.rememberFilesIn(config)
+  result.keepDefaultProjectIn(if defaultIn.len > 0: defaultIn else: config)
+
+proc bare(config: string): AppState =
+  ## A run with no default project.
+  result = initAppState()
+  result.rememberFilesIn(config)
+
+proc said(st: AppState; part: string): int =
+  ## How many messages of the log hold `part`.
+  for e in st.log:
+    if part in e.text: inc result
+
+proc files(dir: string): seq[string] =
+  ## Every file under `dir`, relative, sorted; the lock and owner notes left out.
+  for f in walkDirRec(dir, relative = true):
+    if f.extractFilename notin [LockName, OwnerName]: result.add f
+  result.sort()
+
+proc finish(st: var AppState) =
+  discard st.settled(st.jobs.active.len == 0)
+  discard st.shutdown()
+
+proc main*() =
+  withFixtures fx:
+    let config = fx.dir / "config"
+    let home = canonical(config / DefaultProjectName)
+    var recordsBefore: seq[string]
+    var id = ""
+    block firstStartMakesIt:
+      var st = start(config)
+      doAssert st.defaultProjectDir == home, st.defaultProjectDir
+      st.openDefaultProject()
+      doAssert st.settled(st.inProject), "the default project was not made"
+      doAssert st.project.dir == home, st.project.dir
+      doAssert st.project.doc.name == DefaultProjectName, st.project.doc.name
+      doAssert fileExists(home / ProjectFileName)
+      doAssert st.said("Made the project default") == 1
+      doAssert st.settings.lastProject.len == 0, st.settings.lastProject
+      doAssert home notin st.settings.recentProjects, "the default became recent"
+      id = st.project.doc.id
+      st.finish()
+      recordsBefore = files(config / "records")
+      doAssert recordsBefore.len > 0, "no records database"
+    block secondStartOpensTheSame:
+      var st = start(config)
+      st.openDefaultProject()
+      doAssert st.settled(st.inProject), "the default project was not opened"
+      doAssert st.project.dir == home
+      doAssert st.said("Opened the project default") == 1 and st.said("Made the project") == 0
+      doAssert st.project.doc.id == id, "made again: " & st.project.doc.id
+      st.finish()
+      doAssert files(config / "records") == recordsBefore, $files(config / "records")
+    let job = fx.dir / "Job"
+    block refusedEndsInDefault:
+      var holder = bare(fx.dir / "config2")
+      holder.apply Command(kind: ckNewProject, projectPath: job)
+      doAssert holder.settled(holder.inProject and holder.project.dir == canonical(job))
+      var st = start(config)
+      st.apply Command(kind: ckOpenProject, projectPath: job) # the project of the last run
+      doAssert st.settled(st.inProject), "a refused project did not end in the default"
+      doAssert st.project.dir == home
+      doAssert "it was not opened" in st.openRefusal and "Job" in st.openRefusal,
+        "the refusal is not shown: " & st.openRefusal
+      st.finish()
+      holder.finish()
+    block missingEndsInDefault:
+      var st = start(config)
+      st.apply Command(kind: ckOpenProject, projectPath: fx.dir / "gone")
+      doAssert st.settled(st.inProject), "a missing project did not end in the default"
+      doAssert st.project.dir == home
+      doAssert "Cannot open the project" in st.openRefusal, st.openRefusal
+      doAssert st.said("Cannot open the project") == 1
+      st.finish()
+    echo "tprojectdefault: ok"
+
+when isMainModule: main()

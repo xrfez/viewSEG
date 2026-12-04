@@ -572,9 +572,10 @@ proc noteOlderReadOnly(dir, home, id: string; to: Poster; job: JobId) =
       "version (schema " & $ver.get & ") and is not used in this read-only session.")
 
 proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
-    writes: ptr DiskIo = nil; recordsHome = ""): JobWork =
+    writes: ptr DiskIo = nil; recordsHome = ""; orMake = false): JobWork =
   ## The work of a job that opens (with `make`, first makes) the project in
-  ## folder `dir` and posts what it found (`pnOpened`). A close queues the
+  ## folder `dir` and posts what it found (`pnOpened`). With `orMake` it makes
+  ## it, as `make` does, only when `dir` holds no project document. A close queues the
   ## project document and does not wait: every field of that document (the
   ## reference choice, the presets, the processing, the survey) is written
   ## before this job reads it, or a fast reopen would load the one from before.
@@ -586,8 +587,9 @@ proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
     {.cast(gcsafe).}:
       try:
         if not make and writes != nil: writes.flush()
-        ctx.setPhase(if make: "making the project" else: "reading the project")
-        if make:
+        if orMake and not make: news.created = not fs.fileExists(documentOf(dir))
+        ctx.setPhase(if news.created: "making the project" else: "reading the project")
+        if news.created:
           news.doc = makeProject(dir, np)
         else:
           let doc = documentOf(dir)
