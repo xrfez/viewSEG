@@ -34,8 +34,12 @@ proc oneByte(folder: string): int64 {.nimcall, gcsafe, raises: [].} =
   discard folder
   1
 
+const
+  DataDir = "/data"
+  ShotsDir = DataDir / "shots"
+
 proc fakeFree(path: string): int64 {.nimcall, raises: [].} =
-  if path == "/data/shots": 50 elif path == "/data": 1000 else: -1
+  if path == ShotsDir: 50 elif path == DataDir: 1000 else: -1
 
 proc partFiles(dir, name: string): seq[string] =
   for kind, path in walkDir(dir):
@@ -137,11 +141,11 @@ proc main*() =
     doAssert none.figure == fgUnknown and none.files == 0
 
   block a_missing_folder_uses_its_parent:
-    fakeDirs = @["/data", "/data/shots"]
+    fakeDirs = @[DataDir, ShotsDir]
     let probe = DiskProbe(isDir: fakeIsDir, freeOf: fakeFree)
-    doAssert freeSpace("/data/shots", probe) == 50
-    doAssert freeSpace("/data/shots/new/out.sgy", probe) == 50
-    doAssert freeSpace("/data/other/new", probe) == 1000
+    doAssert freeSpace(ShotsDir, probe) == 50
+    doAssert freeSpace(ShotsDir / "new" / "out.sgy", probe) == 50
+    doAssert freeSpace(DataDir / "other" / "new", probe) == 1000
     doAssert freeSpace("/missing/x", probe) == -1
     let live = freeSpace(getTempDir())
     doAssert live > 0, "the temp drive's free space was " & $live
