@@ -43,8 +43,8 @@
 ## the map; a `.tif` dropped over the Files panel adds nothing, one dropped over the map adds a
 ## row; a file chosen twice is refused once in Messages; a text file named `.tif` gets a refused
 ## row with its sentence and nothing is drawn for it. With the map in its own OS window, a
-## a drop at the same window-relative point adds an underlay only on the map's window; the
-## main-window drop is checked when its path reaches the browse handler.
+## `.tif` or `.tiff` drop at the same window-relative point adds an underlay only on the map's
+## window; the main-window drop is checked when its path reaches the browse handler.
 ##
 ## Seen to fail (the window part): with the frame's underlays left empty, "the underlay added"
 ## never saw the underlay's pixels; with the Underlays group skipped in the list, "the Layers
@@ -55,7 +55,8 @@
 ## the gear item's request not acted on, "the item chosen did not happen"; with a drop taken for
 ## the map wherever it lands, "a file dropped over the Files panel added an underlay"; with a
 ## drop never taken for the map, "a file dropped over the map did not happen".
-## With the main-window drop left out, "the browse handler was not asked about the path" failed.
+## With the main-window drop left out, "the browse handler was not asked about the path" failed;
+## with `.tiff` recognition reduced to `.tif`, "a file dropped over the floated map did not happen".
 ## With the SDL window ID comparison removed from the map hit test, "a file dropped on the
 ## main window added an underlay for the floated map".
 ##
@@ -871,7 +872,7 @@ proc windowAdd(fx: Fixtures; tif, second, fake, floated: string; shots: string) 
     add("a file dropped over the floated map", proc (f: FrameInfo) =
       dropOnWindow(floated, mapId, dropPoint),
       proc (f: FrameInfo): bool =
-        f.rowsNow.len == 4 and f.wordOf("floated.tif") == $swReady)
+        f.rowsNow.len == 4 and f.wordOf("floated.tiff") == $swReady)
   fx.runSteps(@[], scenario, hook)
 
 proc windowPart() =
@@ -889,7 +890,7 @@ proc windowPart() =
     second.writeUnderlay(100, 1.0, 1300, 2000)
     let fake = fx.dir / "fake.tif"
     writeFile(fake, "this is a text file, not a picture\n")
-    let floated = fx.dir / "floated.tif"
+    let floated = fx.dir / "floated.tiff"
     floated.writeUnderlay(100, 1.0, 1600, 2000)
     fx.windowAdd(tif, second, fake, floated, shots)
 
