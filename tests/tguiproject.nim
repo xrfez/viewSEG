@@ -20,7 +20,7 @@
 ## Seen to fail: with the project entries still under File, "Project > New
 ## project..." did not happen. With the Project window not brought forward
 ## when the project offers an update, "the Project window offers the update"
-## did not happen (twice of two). With the "Use the survey loaded now" tick still drawn, "the
+## did not happen (twice of two). With the "Use the survey loaded now" tick drawn for a loaded survey, "the
 ## New project window offers the survey loaded now".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
@@ -128,6 +128,10 @@ proc main*() =
 
     step("the file is shown", noop, proc (f: FrameInfo): bool =
       f.core.panels[f.core.findPanel(MainPanel)].laidOut and f.core.fileList.folder == field)
+    proc loadSurvey(f: FrameInfo) =
+      f.apply Command(kind: ckLoadSurvey, paths: @[survey.s])
+    step("the survey is on the map before New project", loadSurvey,
+      proc (f: FrameInfo): bool = f.core.surveyLayers > 0)
     menu("", "New project...", @[], proc (f: FrameInfo): bool = f.projectWindows.making)
     press("newproject.place", @[places], proc (f: FrameInfo): bool =
       f.projectWindows.place == places)

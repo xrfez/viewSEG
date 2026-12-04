@@ -5,8 +5,8 @@
 ## socket with the second project open; `close project` there starts a third copy, in the
 ## default project. The new copy's command line is read back as the program reads it: agent
 ## control at the same socket and level, the project (as the agent's when an agent asked), no
-## file. The agent's open and close are for the session: at the end the saved settings do not
-## name the second project.
+## file. After each change the saved last project and recent projects remain the user's.
+## With Close clearing the user's saved last project, the last-project comparison failed.
 ##
 ## Each change is timed, from the call to the new copy's first answer, and printed.
 ## `VIEWSEG_RELAUNCH_RUNS=<n>` makes n rounds of open and close (one by default).
@@ -25,7 +25,7 @@
 
 import std/[json, monotimes, options, os, osproc, posix, strtabs, strutils, times]
 import viewSEG
-import viewSEG/core/[agentlevels, persist, state]
+import viewSEG/core/[agentlevels, persist, settingsnif, state]
 import viewSEG/core/app/[defaultproject, relaunch]
 import utils/[agentclient, waiting]
 
@@ -120,32 +120,46 @@ proc main*() =
   let socket = root / "run" / "a.sock"
   let output = root / "output.log"
   let second = canonical(root / "Second")
-  let home = canonical(root / "home" / "config" / "viewSEG" / DefaultProjectName)
+  let config = root / "home" / "config" / "viewSEG"
+  let home = canonical(config / DefaultProjectName)
+  let user = canonical(root / "User Project")
+  let settings = config / SettingsFileName
+  let kept = Settings(lastProject: user, recentProjects: @[user])
+  proc checkSaved() =
+    doAssert fileExists(settings), "the settings file is missing"
+    let saved = loadSettings(settings)
+    doAssert saved.settings.lastProject == kept.lastProject, "the user's last project changed"
+    doAssert saved.settings.recentProjects == kept.recentProjects,
+      "the user's recent projects changed"
   try:
-    block made: # the second project, made by a program of its own
+    for dir in [user, second]:
       var holder = initAppState()
       holder.rememberFilesIn(root / "holder")
-      holder.apply Command(kind: ckNewProject, projectPath: second)
+      holder.apply Command(kind: ckNewProject, projectPath: dir)
       doAssert waitUntil((discard holder.drainInbox(); holder.inProject and
         holder.jobs.active.len == 0))
       discard holder.shutdown()
+    createDir(config)
+    writeFile(settings, settingsDocument(kept))
     let first = startProcess("/bin/sh", args = @["-c", "exec \"$0\" \"$@\" > " &
       quoteShell(output) & " 2>&1", getAppFilename(), "--mcp=" & socket, "--mcp-level=keep"],
       env = programEnv(root), options = {poUsePath})
     var p: JsonNode = nil
     doAssert waitUntil((p = projectOf(socket); p != nil), initDuration(seconds = AnswerWithin)),
       "the program did not answer"
-    doAssert p{"path"}.getStr == home, p{"path"}.getStr
+    doAssert p{"path"}.getStr == user, p{"path"}.getStr
     var was = first.processID
     let runs = max(1, parseInt(getEnv("VIEWSEG_RELAUNCH_RUNS", "1")))
     for run in 1 .. runs:
       let opened = change(socket, %*{"kind": "open project", "projectPath": second}, was,
         second, second)
+      checkSaved()
       doAssert not first.running
       let copies = pidsOf(root)
       doAssert copies.len == 1, "copies: " & $copies
       was = copies[0]
       let closed = change(socket, %*{"kind": "close project"}, was, home, "")
+      checkSaved()
       was = pidsOf(root)[0]
       echo "trelaunchrun: run ", run, ": open project answered again after ",
         opened.inMilliseconds, " ms, close project after ", closed.inMilliseconds, " ms"
@@ -154,11 +168,7 @@ proc main*() =
     doAssert waitUntil(not alive(was), initDuration(seconds = 20)), "the last copy did not end"
     let text = readFile(output)
     doAssert "already running" notin text, text
-    # the agent's open and close were for the session: the saved settings never name the
-    # second project (neither reopened at the next start nor among the recent ones)
-    let settings = root / "home" / "config" / "viewSEG" / SettingsFileName
-    let saved = if fileExists(settings): readFile(settings) else: ""
-    doAssert second notin saved, "an agent's open project was saved: " & saved
+    checkSaved()
   finally:
     for pid in pidsOf(root): discard posix.kill(Pid(pid), SIGKILL)
     removeDir(root)
