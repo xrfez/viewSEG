@@ -34,6 +34,7 @@
 ## the last project, mixed project/data paths losing the project, and an explicit missing
 ## default leaving startup without a project.
 ## With no folder write check, a writable old lock let startup open the unwritable project.
+## With no fatal handling after both projects failed, startup drew frames and returned 0.
 ##
 ## The new copy of a project change that cannot be started is said in the message box (the
 ## hook stands in for it), on stderr and in the session log, with the program and the
@@ -72,8 +73,8 @@ let record = currentSourcePath().parentDir.parentDir / "samples" / "land" / "sho
 type StartObservation = object
   code: int
   project, refusal, failure: string
-  record: bool
-  frames: int
+  record, visibleOnFailure: bool
+  frames, failures: int
 
 proc pushStartDrop(paths: openArray[string]) =
   doAssert SDL_Init(SDL_INIT_EVENTS)
@@ -99,11 +100,17 @@ proc observedStart(config: string; cmd: CommandLine; expectFile = false): StartO
         (not expectFile or seen.record) and f.core.projectOpening.len == 0) or
         getMonoTime() > deadline:
       f.stop()
+  proc failed(f: StartupFailure) =
+    inc seen.failures
+    seen.failure = f.text
+    let window = SDL_GL_GetCurrentWindow()
+    seen.visibleOnFailure = window != nil and
+      (SDL_GetWindowFlags(window) and SDL_WINDOW_HIDDEN) == 0
   seen.code = run(RunOptions(persist: true, relaunch: true, configDir: some(config),
     logDir: some(tmp / "matrix-logs"), indexCacheDir: some(tmp / "matrix-index"),
     userThemeDir: some(tmp / "no-user-themes"), openPaths: cmd.files, project: cmd.project,
     projectBy: if cmd.projectByAgent: coAgent else: coWindow, agentLevel: cmd.agentLevel,
-    onFrame: look, onFailure: proc (f: StartupFailure) = seen.failure = f.text))
+    onFrame: look, onFailure: failed))
   result = seen
 
 proc main*() =
@@ -348,6 +355,34 @@ proc main*() =
             (want.len > 0 and dirExists(config / DefaultProjectName)):
           errors.add name & ": " & $opened
       doAssert errors.len == 0, errors.join("\n")
+
+    block noUsableDefault:
+      let asked = tmp / "Missing project"
+      for explicit in [true, false]:
+        let config = tmp / (if explicit: "both-missing" else: "default-blocked")
+        createDir(config)
+        let blocked = config / DefaultProjectName
+        writeFile(blocked, "a file occupies the folder's path")
+        let args = if explicit: @["--project=" & asked, record] else: @[record]
+        let failed = observedStart(config, parseCommandLine(args))
+        doAssert failed.code == 1 and failed.failures == 1, $failed
+        doAssert failed.frames == 0 and not failed.visibleOnFailure and not failed.record, $failed
+        doAssert blocked in failed.failure and "Cannot make the default project" in failed.failure,
+          failed.failure
+        if explicit:
+          doAssert asked in failed.failure and "there is no project.nif" in failed.failure,
+            failed.failure
+      let config = tmp / "default-held"
+      let dir = config / DefaultProjectName
+      createDir(dir)
+      writeFile(documentOf(dir), projectDocument(ProjectDoc(name: DefaultProjectName)))
+      var held = fs.lockFile(dir / LockName, initDuration())
+      doAssert held.locked, held.failure
+      defer: fs.unlock(held)
+      let failed = observedStart(config, parseCommandLine(@[]))
+      doAssert failed.code == 1 and failed.failures == 1 and failed.frames == 0 and
+        not failed.visibleOnFailure and dir in failed.failure and "has it open" in failed.failure,
+        $failed
 
     block alreadyRunning:
       const Sentence = "viewSEG is already running."

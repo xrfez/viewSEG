@@ -32,7 +32,7 @@
 ## with what the frame was doing, at most once a second.
 ##
 ## A start-up step that fails (SDL, the window, OpenGL 3.3, either ImGui
-## backend) is reported in a message box, on stderr and in
+## backend, or opening a usable project) is reported in a message box, on stderr and in
 ## `<logs>/startup-failure.log`, and `run` returns 1. A second start on the
 ## same data folder is said the same way, in one sentence (`claimInstance`),
 ## and `run` is not called. In release builds a failed Dear ImGui check is
@@ -218,18 +218,19 @@ type
   FrameHook* = proc (frame: FrameInfo) {.closure.}
 
   StartupStep* = enum
-    ## The steps of opening the main window, in order.
+    ## The steps of starting the program, in order.
     ssVideo = "start SDL's video subsystem"
     ssWindow = "create the main window"
     ssGlContext = "create an OpenGL 3.3 core context"
     ssGlFunctions = "load the OpenGL functions"
     ssImguiSdl = "start Dear ImGui's SDL3 backend"
     ssImguiGl = "start Dear ImGui's OpenGL 3 backend"
+    ssProject = "open a startup project"
 
   StartupFailure* = object
-    ## Why the main window could not be opened.
+    ## Why the program could not start.
     step*: StartupStep
-    reason*: string  ## the library's own words; "" when it gave none
+    reason*: string  ## the project or library error; "" when there was no detail
     text*: string    ## the whole message shown to the user
     logFile*: string ## where `text` was written; "" when it could not be
 
@@ -1984,6 +1985,8 @@ func hint(step: StartupStep): string =
       "update it, or use a computer whose graphics support OpenGL 3.3."
   of ssImguiSdl, ssImguiGl:
     "The graphics driver did not accept the display code."
+  of ssProject:
+    ""
 
 func failureText*(step: StartupStep; reason, logFile: string): string =
   ## The message a start-up failure shows: what failed, the library's words,
@@ -1991,7 +1994,9 @@ func failureText*(step: StartupStep; reason, logFile: string): string =
   result = "viewSEG cannot start: it could not " & $step & "."
   if reason.len > 0:
     result.add "\n\n" & reason
-  result.add "\n\n" & hint(step)
+  let advice = hint(step)
+  if advice.len > 0:
+    result.add "\n\n" & advice
   if logFile.len > 0:
     result.add "\n\nThis message is saved in " & logFile
 
@@ -2248,7 +2253,7 @@ type
     note: string ## what was corrected, for the log; "" for nothing
     severity: Severity
 
-proc createMainWindow(size: (int, int); placed: WindowPlacement; reset: bool): MainPlace =
+proc createMainWindow(size: (int, int); placed: WindowPlacement; reset, hidden: bool): MainPlace =
   ## The main window: `size` (pixels at 100 %) when given; else where and as
   ## large as it was (`placed`) when a screen still holds its top edge (made
   ## to fit the screen it is on when no screen is that large); else, and
@@ -2256,7 +2261,8 @@ proc createMainWindow(size: (int, int); placed: WindowPlacement; reset: bool): M
   ## the primary screen; at the default size where the desktop puts it when
   ## it was never saved, maximized when the primary screen is too small for
   ## it (`startsMaximized`).
-  const flags = SDL_WINDOW_OPENGL or SDL_WINDOW_RESIZABLE or SDL_WINDOW_HIGH_PIXEL_DENSITY
+  let flags = SDL_WINDOW_OPENGL or SDL_WINDOW_RESIZABLE or SDL_WINDOW_HIGH_PIXEL_DENSITY or
+    (if hidden: SDL_WINDOW_HIDDEN else: 0)
   result = MainPlace(severity: sevInfo)
   let (screens, primary) = screensNow()
   let home = if primary >= 0: screens[primary] elif screens.len > 0: screens[0] else: Rect()
@@ -2292,7 +2298,7 @@ proc createMainWindow(size: (int, int); placed: WindowPlacement; reset: bool): M
     if result.window != nil:
       discard SDL_SetWindowPosition(result.window, cint(at.pos.x), cint(at.pos.y))
       if placed.maximized and not result.moved: discard SDL_MaximizeWindow(result.window)
-      discard SDL_ShowWindow(result.window)
+      if not hidden: discard SDL_ShowWindow(result.window)
   elif size[0] <= 0 and startsMaximized(wanted, primaryDisplayScale(),
       (int(home.size.x), int(home.size.y))):
     # A small screen (or a large scale): the whole of it, as Windows
@@ -2533,7 +2539,8 @@ proc run*(opts = RunOptions()): int =
   if opts.persist and configDir.len > 0:
     leapNotes = installLeap(configDir)
   let place = if ssWindow in opts.simulate: MainPlace()
-              else: createMainWindow(opts.windowSize, loaded.settings.window, opts.resetWindows)
+              else: createMainWindow(opts.windowSize, loaded.settings.window, opts.resetWindows,
+                hidden = opts.persist)
   let window = place.window
   if window.isNil:
     return opts.fail(ssWindow, sdlError())
@@ -2581,6 +2588,7 @@ proc run*(opts = RunOptions()): int =
   # With --reset-windows the windows start as at a first start: no layout.
   let last = if opts.persist and not opts.resetWindows: loadLayoutFile(configDir /
       LayoutFileName) else: LoadedLayout()
+  if ssProject in opts.simulate: return opts.fail(ssProject, "")
   var ui = initUi(window, opts, loaded, configDir)
   ui.startReset = opts.resetWindows
   ui.windows.installHandler() # before a layout is read: it says which windows are hidden
@@ -2613,6 +2621,8 @@ proc run*(opts = RunOptions()): int =
   ui.core.relaunchOnProjectChange(opts.relaunch)
   let (awake, asleep) = (frontendOf(addr ui, false), frontendOf(addr ui, true))
   var awaitingStart = opts.persist or opts.project.isSome or opts.openPaths.len > 0
+  var openingStart = opts.persist
+  var startupFailure = none(string)
   var startPaths = opts.openPaths
   var droppingAtStart = false
   var
@@ -2691,7 +2701,16 @@ proc run*(opts = RunOptions()): int =
     if frame > 0: ui.followTray() # after the first picture: GTK's start takes a moment on Linux
     ui.mark "inbox"
     discard ui.core.drainInbox()
-    if (SDL_GetWindowFlags(window) and (SDL_WINDOW_MINIMIZED or SDL_WINDOW_HIDDEN)) != 0:
+    if openingStart and not awaitingStart and ui.core.projectOpening.len == 0:
+      if not ui.core.inProject:
+        startupFailure = some(ui.core.openRefusal)
+        break
+      discard SDL_ShowWindow(window)
+      openingStart = false
+    if openingStart:
+      ui.mark("opening the startup project", idle = true)
+      SDL_Delay(10)
+    elif (SDL_GetWindowFlags(window) and (SDL_WINDOW_MINIMIZED or SDL_WINDOW_HIDDEN)) != 0:
       ui.mark "agents"
       ui.agent.serve(ui.core, asleep)
       ui.mark("minimized", idle = true)
@@ -2776,8 +2795,9 @@ proc run*(opts = RunOptions()): int =
   ui.map.stopGpu() # while the GL context is current
   ui.auxTrace.stopGpu()
   ui.trace.stopGpu()
-  ui.notePlacement()
-  ui.core.apply Command(kind: ckLayout, arrangement: $igSaveIniSettingsToMemory(nil))
+  if not openingStart:
+    ui.notePlacement()
+    ui.core.apply Command(kind: ckLayout, arrangement: $igSaveIniSettingsToMemory(nil))
   # Saves the settings and the layout. A disk slow to write them is waited
   # for (up to `DiskQuitLimit`); past a moment the window says so, and goes
   # on drawing (tried against hiding the window at once: then a slow save,
@@ -2785,12 +2805,13 @@ proc run*(opts = RunOptions()): int =
   let quitAt = getMonoTime()
   let diskLimit = if opts.quitDiskLimit > initDuration(): opts.quitDiskLimit else: DiskQuitLimit
   let ended = ui.core.shutdown(diskLimit = diskLimit, tick = proc () {.raises: [].} =
-    if getMonoTime() - quitAt >= SavingShownAfter:
+    if not openingStart and getMonoTime() - quitAt >= SavingShownAfter:
       inc frame
       try: ui.savingFrame(window, opts, frame)
       except Exception: discard) # a frame that fails only stops the message
   if not ended: ui.map.keepForStragglers() # the fold's count may still be reading
   ui.cut.keepForStragglers(ui.core.jobs) # a folder slice left running reads its facts
+  if startupFailure.isSome: return opts.fail(ssProject, startupFailure.get)
   when RoutedChecks:
     if opts.onFrame != nil and not opts.allowToolkitErrors and checkCount() > 0:
       raise newException(AssertionDefect, "Dear ImGui's checks failed:\n" & checkReport())

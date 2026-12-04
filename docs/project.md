@@ -621,22 +621,13 @@ in a portable copy, else the user's own: on Linux `~/.config/viewSEG/default`, o
 
 viewSEG creates the default if it is missing, including when it is named explicitly. If the
 first project cannot open, viewSEG opens the default and keeps the reason in the status line
-and Messages. Files supplied on the command line or dropped at startup open in the project
-that opens. The project folder itself must allow new files even when its lock file is writable.
+and Messages. The project folder itself must allow new files even when its lock file is
+writable. If the default also fails, a message box shows the reasons for both failed attempts
+and viewSEG quits before showing the main window.
 
-Whenever no project is open and one is being opened (at the start, and while the default is
-opened in place of a project that could not be), a file or folder opened then (dropped on the window, chosen in a dialog, asked
-for by an agent), and a survey or shot log file loaded then, waits, and is opened in that
-project once its open is answered, in the order given; when that open is cancelled or fails it
-waits for the default project instead, and when no project could be opened, it is opened all
-the same. Another project asked for meanwhile is not opened; the Messages say to ask again
-once the one being opened is open.
-
-The default project never joins Recent projects and is never the project a start reopens.
-**Close project** in the default project changes nothing and says, in the Messages, that it
-stays open. When the default project cannot be made or opened (its folder cannot be written,
-another program holds its lock), the program goes on with no project open (**No project** on
-the toolbar), and one sentence in the Messages and the status line says why.
+Files supplied on the command line or dropped at startup wait for the project that opens.
+The default project never joins Recent projects and reopening the last project skips it.
+**Close project** in the default project changes nothing and says in Messages that it stays open.
 
 **The window says which project is open:** the title (`viewSEG - Land 2026`, with
 `(read-only)` when it is), the right end of the toolbar (the project's icon and its name,

@@ -34,10 +34,11 @@
 ## with it not answering the default's own open, or opening the default again after it, "the
 ## file opened in the gap was not opened". With the refusal saying the project waits, the
 ## log did not hold "is not opened: ask again".
+## With a failed startup releasing the commands queued for it, "files opened without a project".
 ##
 ## Quick; headless.
 
-import std/[algorithm, os, sequtils, strutils, times]
+import std/[algorithm, options, os, sequtils, strutils, times]
 import viewSEG/core/[filesystem, jobs, project, shotlog, state]
 import viewSEG/core/app/defaultproject
 import utils/[faultyfs, fixtures, waiting]
@@ -268,6 +269,22 @@ proc main*() =
       doAssert st.said("it was not opened") == 1, st.openRefusal
       st.finish()
       holder.finish()
+    block neitherStartupProjectCanOpen:
+      let config = fx.dir / "blocked-start"
+      let home = config / DefaultProjectName
+      let asked = fx.dir / "Missing project"
+      let segy = fx.oneTraceSegy()
+      createDir(config)
+      writeFile(home, "a file occupies the folder's path")
+      var st = start(config)
+      defer: st.finish()
+      st.openStartupProject(some(asked), coWindow, @[segy])
+      st.apply Command(kind: ckOpen, paths: @[segy])
+      doAssert st.settled(st.jobs.active.len == 0), "startup did not finish"
+      doAssert not st.inProject and st.sessions.len == 0, "files opened without a project"
+      doAssert asked in st.openRefusal and "there is no project.nif" in st.openRefusal and
+        home in st.openRefusal and "Cannot make the default project" in st.openRefusal,
+        "both startup failures must be kept: " & st.openRefusal
     echo "tprojectdefault: ok"
 
 when isMainModule: main()

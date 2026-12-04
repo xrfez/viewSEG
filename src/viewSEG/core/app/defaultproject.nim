@@ -61,6 +61,11 @@ proc answered*(g: var ProjectGap) =
   ## started: what waits for it may be applied.
   g.ready = g.waiting.len > 0
 
+proc abandonOpen*(g: var ProjectGap) =
+  ## Drops the waiting commands when startup cannot open a project.
+  g.waiting.setLen 0
+  g.ready = false
+
 proc takeReady*(g: var ProjectGap): seq[Command] =
   ## The commands to apply now, in the order given; none while no open was
   ## answered since they were given.

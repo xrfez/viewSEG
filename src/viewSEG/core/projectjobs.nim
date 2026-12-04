@@ -698,6 +698,9 @@ proc startProjectWork*(request: StartRequest; paths: seq[string]; gap: ProjectGa
         refusal = news.failure
         choice.by = coWindow
         news = tryProject(request.defaultProject, true, "")
+    if news.failure.len > 0 and refusal.len > 0:
+      news.failure = refusal & "\n\n" & news.failure
+      refusal = ""
     news.startup = some(StartProjectNews(files: move choice.files, quiet: choice.quiet,
       useOrigin: choice.by != coWindow, refusal: move refusal))
     discard ctx.progress(1, 1)

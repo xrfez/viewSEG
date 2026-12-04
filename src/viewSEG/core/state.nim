@@ -10626,9 +10626,8 @@ func vendorGen*(state: AppState): int {.inline.} =
 proc takeOpened(state: var AppState; m: sink Msg) =
   ## A project opened (or made) by its job: the session becomes its own. One that
   ## cannot be written is not adopted: the previous project stays, as when the
-  ## document is missing, and the log and the status line say why. With no project
-  ## open, the default project is opened instead; when it is the default project that
-  ## cannot be, the run goes on with none.
+  ## document is missing, and the log and the status line say why. Startup has already
+  ## handled any fallback on its job.
   template p: untyped = state.project
   template news: untyped = m.news
   if m.job != p.job:
@@ -11005,12 +11004,16 @@ proc takeProject(state: var AppState; m: sink Msg) =
   case m.news.kind
   of pnOpened:
     if m.news.startup.isSome and m.job == state.project.job:
+      if m.news.failure.len > 0:
+        state.openFailed(m.news.failure, false, refused = true)
+        state.project.job = NoJob
+        state.projectGap.abandonOpen()
+        return
       let start = m.news.startup.get
       if not start.useOrigin: state.project.jobBy = coWindow
       if start.refusal.len > 0: state.openFailed(start.refusal, false)
-      if m.news.failure.len == 0: state.projectGap.browseFirst(start.files, start.quiet)
-      if m.news.failure.len > 0 or m.news.dir.len == 0:
-        if m.news.failure.len > 0: state.openFailed(m.news.failure, false)
+      state.projectGap.browseFirst(start.files, start.quiet)
+      if m.news.dir.len == 0:
         state.project.job = NoJob
         state.projectGap.answered()
         return
