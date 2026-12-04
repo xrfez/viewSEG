@@ -10,7 +10,7 @@
 ## opened by the new copy as the agent's (`ProjectByAgentOption`): for the session only,
 ## as an agent's open is, so the saved settings do not change.
 
-import std/strutils
+import std/[options, strutils]
 import ../agentlevels, ../command, ../jobs, ../log
 
 const
@@ -25,6 +25,26 @@ const
   RelaunchSource = "project" ## the log's source for what is said here
 
 type
+  StartRequest* = object
+    ## The requested project and the choices saved from the last run.
+    project*: Option[string] ## normalized explicit folder; some("") asks for default
+    by*: CommandOrigin       ## who explicitly asked for the project
+    reopenLast*: bool
+    lastProject*, defaultProject*, recentFolder*: string
+
+  StartPath* = object
+    ## A startup argument or drop, classified by the caller.
+    path*: string
+    project*: string ## normalized project folder, or "" for a data path
+
+  StartChoice* = object
+    ## Which project to try first, and what to browse once it is open.
+    dir*: string
+    by*: CommandOrigin
+    makeDefault*: bool
+    files*: seq[string]
+    quiet*: bool ## the recently listed folder is only listed again
+
   Relaunch* = object
     ## Whether a project change starts the program again, and the change asked for.
     on: bool              ## a project change is a new start
@@ -39,6 +59,34 @@ type
     socket*: string    ## where agent control listens (an absolute path)
     level*: AgentLevel ## the level agent control runs at now
     levelGiven*: bool  ## the run was started with a level of its own (`--mcp-level`)
+
+func chooseStartProject*(request: StartRequest; paths: openArray[StartPath]): StartChoice =
+  ## Selects an explicit project, the first project among the supplied paths, the last
+  ## project if reopening is enabled, or the default. Every data path goes with the choice.
+  ## The default may be created. With no paths or project request, the recently listed
+  ## folder can be listed again in the default.
+  var positionalProject = ""
+  result = StartChoice(files: @[])
+  for path in paths:
+    if path.project.len == 0:
+      result.files.add path.path
+    elif positionalProject.len == 0:
+      positionalProject = path.project
+
+  if request.project.isSome:
+    result.dir = request.project.get
+    if result.dir.len > 0: result.by = request.by
+  elif positionalProject.len > 0:
+    result.dir = positionalProject
+  elif request.reopenLast and request.lastProject.len > 0:
+    result.dir = request.lastProject
+  else:
+    if paths.len == 0 and request.recentFolder.len > 0:
+      result.files.add request.recentFolder
+      result.quiet = true
+
+  if result.dir.len == 0: result.dir = request.defaultProject
+  result.makeDefault = result.dir.len > 0 and result.dir == request.defaultProject
 
 func on*(r: Relaunch): bool {.inline.} =
   ## Whether a project change, with a project open, starts the program again.
