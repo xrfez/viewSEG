@@ -19,6 +19,7 @@
 ## Cancelling a queued R/S fill at a later S import lost the R rows. Trusting
 ## only the stored kind for a header-only S file left a stale source on reopen.
 ## Counting only the station geometry of a split X import lost the shot template.
+## Skipping the refresh on a map-only copy left the old receivers until reopen.
 ## Without ordered restore rows, reopening and the held split restore left both
 ## preplots empty after their rows were deleted. Omitting the map-only restore
 ## payload lost its stations. Reading only station geometry for O lost its counts.
@@ -348,8 +349,9 @@ proc main*() =
     doAssert st.settle(st.joinReport.serial > before and not st.importing and st.jobs.active.len == 0)
     doAssert st.joinReport.outcome == joMapOnly
     let db = st.recordsFile
-    doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 96
-    doAssert cell(db, "SELECT count(*) FROM job_receiver") == 96
+    doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 0, "empty R on copy"
+    doAssert cell(db, "SELECT count(*) FROM job_receiver") == 0
+    doAssert cell(db, "SELECT count(*) FROM preplot_source") == 6
     st.flushFiles()
     discard st.shutdown()
     var again = start(config)

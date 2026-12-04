@@ -97,8 +97,8 @@ order they were queued. The project uses stations from the survey files it keeps
 If a station repeats, the project keeps its first position and reports the original
 station row numbers of conflicting positions. CSV receiver stations supply receiver
 results. A session-only join leaves the project tables as they were.
-With no seismic file open and project geometry already loaded, a map-only import
-updates the saved copies. The tables follow when the project restores those copies.
+With no seismic file open, the project refreshes its survey tables as soon as it
+accepts the saved copies, including a header-only R or S file.
 X and O relation geometry stays in memory. Saving a
 shot log of a writable project with an id, and opening such a project, writes
 `job_source` and `job_source_text` through one store-thread request; a second open

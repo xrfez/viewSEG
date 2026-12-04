@@ -965,7 +965,8 @@ proc sweepMade(dir: string; copies: openArray[SurveyCopy]) =
     discard
 
 proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy];
-    to: Poster; resume: seq[ImportFile] = @[]; dataFolders: seq[string] = @[]): JobWork =
+    to: Poster; resume: seq[ImportFile] = @[]; dataFolders: seq[string] = @[];
+    refreshGeometry = false): JobWork =
   ## The work of a job that copies survey files `files` into the project in
   ## `dir` (a file already a copy of it is kept as it is), writes
   ## `survey.bin` from the copies and posts both (`pnKept`); the copies come
@@ -975,9 +976,10 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy
   ## project document keeps. With `resume` (one per file: an import that a
   ## close or a quit cut short, taken up again at the next open), each
   ## original is taken only if it is the file the import began with and lies
-  ## in the project folder or one of `dataFolders`.
+  ## in the project folder or one of `dataFolders`. With `refreshGeometry`, the
+  ## accepted copies need to supply the project geometry as well as the map layers.
   result = proc (ctx: JobContext) {.gcsafe.} =
-    var news = ProjectNews(dir: dir, kind: pnKept)
+    var news = ProjectNews(dir: dir, kind: pnKept, refreshGeometry: refreshGeometry)
     var tmps: seq[(string, string)] = @[]
     {.cast(gcsafe).}:
       try:

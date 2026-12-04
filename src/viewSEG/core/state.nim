@@ -9122,7 +9122,7 @@ proc startListing(state: var AppState; paths: seq[string]; title, folder: string
     by: CommandOrigin)
 
 proc keepSurvey(state: var AppState; files: seq[JoinFile]; resume: seq[ImportFile] = @[];
-  before: seq[SurveyCopy] = @[])
+  before: seq[SurveyCopy] = @[]; refreshGeometry = false)
 
 proc projectChanged(state: var AppState) =
   ## The project's document changed: written `SaveDelay` later. A survey file the project
@@ -10111,7 +10111,7 @@ proc restoreSurvey(state: var AppState; layers: bool) =
   inc p.revision
 
 proc keepSurvey(state: var AppState; files: seq[JoinFile]; resume: seq[ImportFile] = @[];
-    before: seq[SurveyCopy] = @[]) =
+    before: seq[SurveyCopy] = @[]; refreshGeometry = false) =
   ## Copies survey files `files` into the project and writes its
   ## `survey.bin` (`keepSurveyWork`). The copies of the files in `before` (the document's
   ## survey as it was, when it is not what is in `p.doc.survey`) that stay out are removed.
@@ -10121,7 +10121,8 @@ proc keepSurvey(state: var AppState; files: seq[JoinFile]; resume: seq[ImportFil
   let found = p.folders.filterIt(it.state == psFound).mapIt(it.path)
   p.surveyJob = state.jobs.submit(JobSpec(title: "Keep the survey in the project",
     lane: jlBackground, exclusive: @[p.dir.partOf(SurveyFolder)]), keepSurveyWork(p.dir, files,
-    (if before.len > 0: before else: p.doc.survey), state.inbox.poster, resume, found))
+    (if before.len > 0: before else: p.doc.survey), state.inbox.poster, resume, found,
+    refreshGeometry))
   inc p.revision
 
 proc markImporting(state: var AppState; files: seq[JoinFile]) =
@@ -10335,7 +10336,7 @@ proc keepImport(state: var AppState) =
   elif not j.geometry.isNil: state.submitSurveyFill(j.relations, id, true, j.survey.preplot)
   state.markImporting(j.files)
   state.projectChanged()
-  state.keepSurvey(j.files)
+  state.keepSurvey(j.files, refreshGeometry = j.outcome == joMapOnly)
   state.log.add(sevInfo, "project", "The survey (" & fileNames(j.files) & ") is being copied " &
     "into the project " & p.doc.name & ": it is not imported again. If the project is closed " &
     "or the program quits first, the copy is taken up at the next open.")
@@ -10912,7 +10913,8 @@ proc takeKept(state: var AppState; m: sink Msg) =
   if news.updated:
     state.remakeO = true
     state.restoreSurvey(layers = true)
-  elif p.geometry.isNil or p.rebuilding: state.restoreSurvey(layers = layers)
+  elif news.refreshGeometry or p.geometry.isNil or p.rebuilding: state.restoreSurvey(
+      layers = layers)
   else: p.survey = srLoaded
   for s in state.sessions:
     if not s.gathered and state.joinedOf(s.id) < 0 and s.id notin p.queue:

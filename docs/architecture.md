@@ -1059,7 +1059,8 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   CSV receiver stations supply receiver results. Each fill replaces the R and S kinds
   it received in the same transaction as the template counts. Survey writes stay in submission
   order on the store's exclusive job resource, including when jobs are moved in the queue.
-  A partial import can then preserve the kinds supplied by an earlier fill. Saving a shot log
+  A partial import can then preserve the kinds supplied by an earlier fill. The project reads
+  back the accepted copies after a map-only import to refresh the database. Saving a shot log
   of a writable project with an id, and opening such a project, writes `job_source` and
   `job_source_text` through one store-thread request; a second open replaces those rows.
   Removing one stored shot log, and Clear shot log, deletes the rows of each stored name

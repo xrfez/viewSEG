@@ -74,6 +74,7 @@ The records of each file (kills, reversals) live in a database file on your comp
 **Project > Database** writes a backup copy into the project folder or brings it back on
 another machine. When the project adopts a survey, it updates the planned positions
 from the R or S files it keeps, in import order. Importing only X or O keeps those positions.
+A header-only R or S file clears its planned positions when the project accepts its copy.
 Clear survey empties the receiver results and the preplot tables. It keeps the shot-log rows.
 A project is optional. See [projects](docs/project.md).
 
