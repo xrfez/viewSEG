@@ -35,7 +35,7 @@ proc oneByte(folder: string): int64 {.nimcall, gcsafe, raises: [].} =
   1
 
 const
-  DataDir = "/data"
+  DataDir = "/" / "data"
   ShotsDir = DataDir / "shots"
 
 proc fakeFree(path: string): int64 {.nimcall, raises: [].} =
