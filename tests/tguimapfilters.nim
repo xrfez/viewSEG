@@ -17,6 +17,8 @@
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves map-filters-*.png there.
+## Seen to fail: with the empty map skipping the renderer, the Layers popover showed plain
+## "Noisy" and "Killed" labels instead of "not checked".
 
 import std/[math, monotimes, options, os, strutils]
 import viewSEG/core/[geometry, state]
@@ -154,6 +156,32 @@ proc runMain() =
       windowSize: (1400, 1100), theme: forceDark, userThemeDir: some(fx.dir / "no-user-themes"),
       indexCacheDir: some(fx.dir / "cache"), onFrame: onFrame))
     doAssert code == 0, "run() exit code " & $code
+    doAssert failed.len == 0, failed
+    doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
+
+    let partial = fx.dir / "header-only.sgy"
+    writeFile(partial, readFile(getCurrentDir() / "samples/land/shots.sgy")[0 ..< 10000])
+    steps.setLen(0)
+    at = 0
+    started = false
+    wait = 0
+    since = getMonoTime()
+    failed = ""
+    step("header-only file", noop, proc (f: FrameInfo): bool =
+      f.core.sessions.len == 1 and f.core.sessions[0].gathers.len == 0 and wait > 5)
+    step("the empty map's Layers popover", proc (f: FrameInfo) =
+      f.click(f.markOf("map.layers").centre), proc (f: FrameInfo): bool =
+      wait > 3 and f.markOf("map.filter " & $mfNoisy).size.x > 0)
+    for m in [mfNoisy, mfKilled]:
+      step("ticked " & $m, filterTick(m), ticked(m))
+    step("both rows say not checked", noop, proc (f: FrameInfo): bool =
+      let noisy = f.mapWindow.filterLine(mfNoisy)
+      let killed = f.mapWindow.filterLine(mfKilled)
+      result = noisy.endsWith("(not checked)") and killed.endsWith("(not checked)"))
+    let headerCode = run(RunOptions(openPaths: @[partial], windowSize: (1400, 1100),
+      theme: forceDark, userThemeDir: some(fx.dir / "no-user-themes"),
+      indexCacheDir: some(fx.dir / "cache"), onFrame: onFrame))
+    doAssert headerCode == 0, "header-only run() exit code " & $headerCode
     doAssert failed.len == 0, failed
     doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
 

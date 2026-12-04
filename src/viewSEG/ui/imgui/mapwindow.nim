@@ -168,6 +168,8 @@ type
       ## what the marked points were found from
     hits: array[MapFilter, FilterHits]
       ## what each filter found, as the marks show it
+    filterLabels: array[MapFilter, string]
+      ## each filter's line in the Layers popover, as drawn last
     hitIndex: FilterIndex
       ## `hits`' traces as sets
     markSpots: seq[(MapFilter, MarkSpots)]
@@ -340,6 +342,9 @@ func foldResult*(mu: MapUi): ref FoldResult {.inline.} = mu.fold.shown
 
 func foldLegendTitle*(mu: MapUi): lent string {.inline.} = mu.foldLegend
   ## The title of the fold colour bar as drawn last (for tests).
+
+func filterLine*(mu: MapUi; kind: MapFilter): lent string {.inline.} = mu.filterLabels[kind]
+  ## The line of filter `kind` in the Layers popover, as drawn last.
 
 func foldBlocksDrawn*(mu: MapUi): int {.inline.} = mu.renderer.foldDrawn
   ## The blocks of bins the last image's fold layer drew (for tests).
@@ -1020,6 +1025,7 @@ proc drawFilters(mu: var MapUi; st: AppState; hits: array[MapFilter, FilterHits]
     igSameLine(0, -1)
     var on = f in st.settings.map.filters
     let h = if on: hits[f] else: FilterHits()
+    mu.filterLabels[f] = filterLabel(f, h)
     if igCheckbox(filterLabel(f, h).cstring, addr on):
       var s = st.settings
       if on: s.map.filters.incl f else: s.map.filters.excl f
@@ -2266,6 +2272,7 @@ proc drawMap*(mu: var MapUi; id: string; st: AppState; t: Theme; marks: var Mark
       (if map.foldAcross > 0: map.foldAcross else: NaN))
     let ink = mapInk(t, st.settings.plot.display.colours, st.settings.plot.display.custom)
     let layers = mapLayers(st, ink)
+    mu.hits = st.filterHits
     var points = 0
     for l in layers: points += l.points
     let hiddenUnder = mgUnderlays in st.settings.map.hiddenGroups
