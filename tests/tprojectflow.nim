@@ -178,8 +178,7 @@ proc checkOpenBeforeRestart(root: string) =
   doAssert st.settle(st.relaunchWanted and st.jobs.active.len == 0),
     "a usable drop did not ask to restart: " & st.openRefusal
   doAssert st.relaunchProject == canonical(good)
-  doAssert not fileExists(good / LockName) and not fileExists(good / OwnerName),
-    "the inspection left a lock or owner file"
+  doAssert not fileExists(good / OwnerName), "the inspection wrote an owner file"
   doAssert uiCalls().len == 0, $uiCalls()
 
 proc main*() =

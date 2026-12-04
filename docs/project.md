@@ -612,8 +612,9 @@ agent control, when it is on at the change, is on again at the same socket and l
 Opening the project open already, and Close in the default project, change nothing.
 Open, Recent projects, a dropped project folder or `project.nif`, and an agent's Open
 check the destination on a background job before asking for a restart. The current
-project stays open while viewSEG checks the document, lock availability, version and
-folder writability. If the check fails, the status line and Messages give the reason,
+project stays open while viewSEG checks the document, version and folder writability.
+The check briefly takes and releases the destination lock, creating the lock file if
+needed. If the check fails, the status line and Messages give the reason,
 and you stay in the current project. After a successful check, the new copy checks the
 destination again and takes its lock.
 If the new copy cannot start, the message box and the session log name the program and show

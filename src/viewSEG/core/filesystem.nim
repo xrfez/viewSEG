@@ -894,11 +894,10 @@ type
       fd: cint
     locked*: bool
     failure*: string ## why it was not taken, other than another program holding it; "" otherwise
-    missing: bool ## an inspection of a lock file that does not exist
 
   LockProbe* = object
     ## The availability of a lock, observed without keeping a handle.
-    available*: bool ## the lock was available, or its file did not exist
+    available*: bool ## the lock was taken and released
     failure*: string ## an error opening or checking it, distinct from a held lock
 
 proc tryFileLock(path: string; wait: Duration; probe: bool): FileLock {.raises: [].} =
@@ -912,24 +911,21 @@ proc tryFileLock(path: string; wait: Duration; probe: bool): FileLock {.raises: 
     let name = newWideCString(path)
     let share = if probe: winlean.FILE_SHARE_READ or winlean.FILE_SHARE_WRITE or
       winlean.FILE_SHARE_DELETE else: 0
-    let disposition = if probe: winlean.OPEN_EXISTING else: winlean.OPEN_ALWAYS
     while true:
       let h = winlean.createFileW(name, winlean.GENERIC_READ or winlean.GENERIC_WRITE,
-        share, nil, disposition, winlean.FILE_ATTRIBUTE_NORMAL, 0)
+        share, nil, winlean.OPEN_ALWAYS, winlean.FILE_ATTRIBUTE_NORMAL, 0)
       if h != winlean.INVALID_HANDLE_VALUE: return FileLock(handle: h, locked: true)
       let err = osLastError()
-      if probe and err.int32 == 2: return FileLock(missing: true) # ERROR_FILE_NOT_FOUND
       # a sharing or lock violation is another program holding it; any other
       # failure is the file itself
       if err.int32 != 32 and err.int32 != 33: return FileLock(failure: osErrorMsg(err))
       if getMonoTime() >= deadline: return
       sleep 5
   else:
-    let flags = posix.O_RDWR or posix.O_CLOEXEC or (if probe: 0 else: posix.O_CREAT)
+    let flags = posix.O_RDWR or posix.O_CLOEXEC or posix.O_CREAT
     let fd = posix.open(path.cstring, flags, 0o666)
     if fd < 0:
       let err = osLastError()
-      if probe and err.int32 == posix.ENOENT.int32: return FileLock(missing: true)
       return FileLock(failure: osErrorMsg(err))
     while true:
       # per open file: two locks of one program on the same file exclude each other too
@@ -968,10 +964,10 @@ proc unlock*(_: FileSystem; l: var FileLock) {.raises: [].} =
     l.locked = false
 
 proc probeLockFile*(_: FileSystem; path: string): LockProbe {.raises: [].} =
-  ## Checks an existing lock file without creating it, waiting for its holder, or
-  ## keeping a handle. On POSIX this tries flock and immediately closes the handle.
+  ## Tries the lock once, creates the lock file if needed, then releases any lock taken.
+  ## The file stays in place so later opens keep locking the same file.
   var attempt = tryFileLock(path, initDuration(), probe = true)
-  result = LockProbe(available: attempt.locked or attempt.missing, failure: attempt.failure)
+  result = LockProbe(available: attempt.locked, failure: attempt.failure)
   fs.unlock(attempt)
 
 proc createExclusive*(_: FileSystem; path: string): bool {.raises: [OSError, IOError].} =

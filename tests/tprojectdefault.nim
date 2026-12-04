@@ -32,8 +32,7 @@
 ## With the refusal saying the project waits, the log did not hold "is not opened: ask again".
 ## With startup answering the queue instead of abandoning it when no project could open,
 ## the queued browse listed files without a project.
-## Running adoption during inspection writes project files. Opening the probe with lock-file
-## creation makes a lock file where there was none.
+## Running adoption during inspection writes files other than the lock file.
 ## Leaving the probe handle open prevents a later open from taking the lock.
 ##
 ## Quick; headless.
@@ -98,9 +97,9 @@ proc inspectFolder(root: string) =
 
   inspect()
   let path = dir / LockName
-  doAssert not fileExists(path), "the inspection created a lock file"
-  doAssert toSeq(walkFiles(dir / "*")) == @[doc], "the inspection wrote project files"
-  writeFile(path, "")
+  doAssert readFile(path) == "", "the inspection wrote to the lock file"
+  doAssert files(dir) == @[ProjectFileName] and not fileExists(dir / OwnerName),
+    "the inspection wrote project files"
   inspect()
   var lock = fs.lockFile(path, initDuration())
   defer: fs.unlock(lock)

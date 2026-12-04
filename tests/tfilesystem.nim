@@ -21,6 +21,7 @@
 ## p.fileExists". With every `flock` failure returned not locked and
 ## `failure` empty, `aLockTheKernelCannotTakeIsSaid` waited out the wait and
 ## reported an empty failure ("empty failure").
+## Assuming an absent lock file is available makes the ENOLCK probe report it can open.
 
 import std/[monotimes, os, sequtils, strutils, times]
 import viewSEG/core/[filejobs, filekinds, threads]
@@ -302,6 +303,7 @@ proc main*() =
       # open succeeds, flock returns ENOLCK: not held, so the OS error is said
       # and the wait is not used up. The descriptor is closed.
       let path = dir / "nolock.txt"
+      let probePath = dir / "nolock-probe.txt"
       let note = dir / "nolock.note"
       let pid = fork()
       if pid == 0:
@@ -313,12 +315,14 @@ proc main*() =
               discard p
               inc result
           let before = fds()
+          let probe = fs.probeLockFile(probePath)
           let t0 = getMonoTime()
           let lock = fs.lockFile(path, initDuration(milliseconds = 1500))
           let ms = (getMonoTime() - t0).inMilliseconds
           let after = fds()
           writeFile(note, lock.failure & "\n" & $ms)
-          if lock.locked: code = 1
+          if probe.available or probe.failure != osErrorMsg(OSErrorCode(ENOLCK)): code = 6
+          elif lock.locked: code = 1
           elif lock.failure.len == 0: code = 2
           elif lock.failure != osErrorMsg(OSErrorCode(ENOLCK)): code = 3
           elif ms >= 400: code = 4
@@ -334,7 +338,8 @@ proc main*() =
       let detail = if fileExists(note): readFile(note) else: ""
       doAssert WIFEXITED(status) and WEXITSTATUS(status) == 0,
         "a flock the kernel cannot take was not said (1 locked, 2 empty failure, " &
-        "3 other text, 4 waited, 5 fd left open, 9 raised): " & $WEXITSTATUS(status) &
+        "3 other text, 4 waited, 5 fd left open, 6 probe missed ENOLCK, 9 raised): " &
+        $WEXITSTATUS(status) &
         " " & detail
       doAssert fileExists(path), "the open did not make the file"
       var ours = fs.lockFile(path, initDuration())
