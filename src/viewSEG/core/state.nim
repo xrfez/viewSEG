@@ -8547,6 +8547,7 @@ proc endOpening(state: var AppState; i: int; how: JobState; error = "") =
   let p = o.path
   let name = p.extractFilename
   state.opening.delete(i)
+  defer: state.loaded(o.job, NoSurveyLayer) # an import may also be waiting for this file
   if o.unwanted or o.swapped: return
   case how
   of jsFailed:
@@ -8645,7 +8646,15 @@ proc startJoin(state: var AppState; i: int; cmd: Command; carried = false) =
     let l = state.survey.findFile(f.path)
     let asNow = l >= 0 and state.survey.layers[l].readAs(cmd.joinOptions) and
       state.survey.layers[l].placedAs(place)
-    if f.kind != jkCsv and not asNow and not state.surveyLoading(f.path):
+    if i < 0 and f.kind != jkCsv and state.surveyLoading(f.path):
+      # An import on the map waits for the layer even if its load was asked earlier.
+      for pending in state.loading:
+        if pending.session == NoSession and pending.path == f.path:
+          loads.add pending.job
+      for pending in state.opening:
+        if pending.path == f.path and not pending.unwanted:
+          loads.add pending.job
+    elif f.kind != jkCsv and not asNow and not state.surveyLoading(f.path):
       if i >= 0:
         layers[k] = true # its layer is made from what the join reads
         inc state.loadSerial

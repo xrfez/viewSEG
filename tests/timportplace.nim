@@ -27,6 +27,8 @@
 ## the restore's.
 ## Without the flagged-station table, the report ended at the ten-name summaries
 ## and failed the check for all 26 rows with their original coordinates.
+## Before map-only import waited for a load already in progress, the layer
+## had 26 flags but the finished report had no table.
 
 import std/[json, math, os, sequtils, strutils]
 import parseSEG
@@ -251,8 +253,8 @@ proc main*() =
           let flag = if i < 13: "ballpark" else: "failed"
           rows.add $point.line & "/" & $point.point & " | " & flag & " | " &
             $point.easting & " | " & $point.northing
-        for fromAgent in [false, true]:
-          let job = fx.dir / (if fromAgent: "flagged-map" else: "flagged-join")
+        for mode in ["join", "agent", "loading", "opening"]:
+          let job = fx.dir / ("flagged-" & mode)
           var st = start(config)
           st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
           doAssert st.settle(st.inProject and st.projectOpening.len == 0), st.story
@@ -261,7 +263,8 @@ proc main*() =
             byHand: true))
           var picked = CrsDef()
           doAssert st.settle(st.crsChoices.chosenFor(path, picked)), st.story
-          if fromAgent:
+          case mode
+          of "agent":
             st.apply Command(kind: ckAgentLevel, agentLevel: alChange)
             var applied = false
             let answer = st.runCommand(Frontend(), $(%*{"kind": "join geometry",
@@ -269,6 +272,15 @@ proc main*() =
             doAssert applied, answer
             doAssert "Flagged stations" notin answer, answer
             doAssert st.settle(st.joinReport.outcome == joMapOnly and not st.importing), st.story
+          of "loading", "opening":
+            if mode == "loading": st.apply Command(kind: ckLoadSurvey, paths: @[path])
+            else: st.apply Command(kind: ckOpen, paths: @[path])
+            doAssert st.surveyLoading(path), st.story
+            st.apply Command(kind: ckJoin, joinFiles: @[JoinFile(path: path, kind: jkSps)])
+            doAssert st.settle(st.joinReport.outcome == joMapOnly and not st.importing and
+              st.layerNamed("flagged.s") >= 0), st.story
+            let placed = st.survey.layers[st.layerNamed("flagged.s")].placed
+            doAssert (placed.ballpark, placed.failed) == (13, 13), st.story
           else:
             st.openSeismic(sgy)
             st.importFor(@[JoinFile(path: path, kind: jkSps)])
@@ -277,7 +289,8 @@ proc main*() =
             doAssert summary.count("and 3 more (the Import survey report lists them all)") == 2,
               st.story
           let text = st.joinReport.words.join("\n")
-          doAssert text.endsWith(rows.join("\n")), text & "\nExpected rows:\n" & rows.join("\n")
+          doAssert text.endsWith(rows.join("\n")), mode & ": " & text & "\nExpected rows:\n" &
+            rows.join("\n")
           doAssert not st.said("Flagged stations"), st.story
           st.shutdown()
 
