@@ -584,17 +584,12 @@ and window settings back.
 
 **Project > New project...** opens its window: a name, the place the project's folder is made
 in (`~/viewSEG projects`, on Windows `Documents\viewSEG projects`, by default; Choose...),
-the data folders (the folder Files lists, by default; Add a data folder...), and what the
-session takes along:
-
-- *Use the survey loaded now* (when survey files are on the map): copied into the project
-  with the import's options and units;
-- *Take my display presets*: copied into the project.
-
-The plot's filters are taken along too. A project is open at every moment (the default
-project at least, below), so the project is made, on a job, and then viewSEG starts again in
-it, as for Open project below: the files open are not taken along, and neither is the survey
-loaded now (import it again in the new project). A project that cannot be made is not: one
+the data folders (the folder Files lists, by default; Add a data folder...), and *Take my
+display presets* (copied into the project). The plot's filters are copied into the project
+too. A project is open at every moment (the default project at least, below), so the project
+is made, on a job, and then viewSEG starts again in it, as for Open project below: the files
+open and the survey loaded now are not taken along (import the survey again in the new
+project). A project that cannot be made is not: one
 sentence says why, and the project open stays open.
 
 **A project change is a new start of the program.** **Project > Open project...** (a folder

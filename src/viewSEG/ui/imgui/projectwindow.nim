@@ -28,7 +28,6 @@ type
     name: array[128, char]
     place*: string            ## where the project folder is made (its parent)
     data*: seq[string]        ## its data folders
-    useSurvey*: bool = true
     takePresets*: bool = true
     locating*: string         ## the missing folder a Locate... is for
     wasOffered: bool          ## the project offered an update at the frame before
@@ -149,15 +148,6 @@ proc drawNew(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks: va
       res.ask = paData
       res.askAt = if ui.data.len > 0: ui.data[^1] else: ""
     igSeparatorText("Take along")
-    var layers = 0
-    for l in st.survey.layers:
-      if l.origin == loSurveyFile: inc layers
-    igBeginDisabled(layers == 0)
-    discard igCheckbox("Use the survey loaded now", addr ui.useSurvey)
-    igEndDisabled()
-    marks.mark("newproject.survey")
-    tip(if layers > 0: "Its " & $layers & " survey files are copied into the project and kept " &
-          "there, with the import's options and units" else: "No survey file is on the map")
     discard igCheckbox("Take my display presets", addr ui.takePresets)
     marks.mark("newproject.presets")
     tip("Copy the display presets kept on this computer into the project")
@@ -173,12 +163,11 @@ proc drawNew(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks: va
         inside & ", which is never written to.").cstring)
     elif dir.len > 0: t.dim("The project's folder: " & dir)
     igSpacing()
-    if button("Make the project", "newproject.make", "Make the folder and open the project; " &
-        "the files open stay open", why.len == 0 and dir.len > 0 and inside.len == 0, marks) and
+    if button("Make the project", "newproject.make", "Make the folder, then start viewSEG " &
+        "again in the project", why.len == 0 and dir.len > 0 and inside.len == 0, marks) and
         ui.focus.acts:
       res.commands.add Command(kind: ckNewProject, projectPath: dir, projectName: name,
-        dataFolders: ui.data, useSurvey: ui.useSurvey and layers > 0,
-        takePresets: ui.takePresets)
+        dataFolders: ui.data, takePresets: ui.takePresets)
       ui.making = false
     igSameLine(0, -1)
     if button("Cancel##newproject", "newproject.cancel", "Make nothing", true, marks):

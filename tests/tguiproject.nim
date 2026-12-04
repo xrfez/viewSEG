@@ -5,7 +5,9 @@
 ##
 ## - Project > New project...: its window, the place chosen with Choose...,
 ##   the data folder the file list lists given, Make the project: the
-##   project is made and open, the title names it;
+##   project is made and open, the title names it; the window offers no survey to take
+##   along (the new start does not take it); `VIEWSEG_SCREENSHOTS=<dir>` saves the window
+##   there as new-project.png;
 ## - the survey imported (as the Import survey window does) is kept in it;
 ## - the record shown before is closed by the change and opened again in it;
 ## - Project > Close project lands in the default project, then Project > Recent projects:
@@ -18,7 +20,8 @@
 ## Seen to fail: with the project entries still under File, "Project > New
 ## project..." did not happen. With the Project window not brought forward
 ## when the project offers an update, "the Project window offers the update"
-## did not happen (twice of two).
+## did not happen (twice of two). With the "Use the survey loaded now" tick still drawn, "the
+## New project window offers the survey loaded now".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -130,6 +133,15 @@ proc main*() =
       f.projectWindows.place == places)
     step("its data folder is the folder listed", noop, proc (f: FrameInfo): bool =
       f.projectWindows.data == @[field])
+    step("the New project window offers no survey to take along", noop,
+      proc (f: FrameInfo): bool =
+      result = f.markOf("newproject.presets").size.x > 0
+      if result:
+        doAssert f.markOf("newproject.survey").size.x == 0,
+          "the New project window offers the survey loaded now"
+        if getEnv("VIEWSEG_SCREENSHOTS").len > 0:
+          createDir(getEnv("VIEWSEG_SCREENSHOTS"))
+          discard f.savePng(getEnv("VIEWSEG_SCREENSHOTS") / "new-project.png"))
     press("newproject.make", @[], proc (f: FrameInfo): bool =
       f.core.inProject and f.core.project.dir == dir and f.windowTitle == "viewSEG - field")
     # A project change closes the files open (D368): the record is opened again in it.
