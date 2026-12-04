@@ -284,11 +284,41 @@ proc expandFilename*(_: FileSystem; path: string): string {.raises: [OSError].} 
 
 iterator walkDir*(_: FileSystem; dir: string; relative = false;
     checkDir = false): tuple[kind: PathComponent; path: string] =
-  ## `os.walkDir`: raises `OSError` when `dir` cannot be read (and, without
-  ## `checkDir`, when the drive fails it).
+  ## `os.walkDir`. With `checkDir`, raises `OSError` if opening the folder fails.
   enter(foList, dir)
   for x in os.walkDir(dir, relative = relative, checkDir = checkDir):
     yield x
+
+iterator walkDirChecked*(_: FileSystem; dir: string): tuple[kind: PathComponent; path: string] =
+  ## Lists the immediate children of `dir`. Raises `OSError` if opening or
+  ## reading the directory fails, including after some entries have been yielded.
+  enter(foList, dir)
+  when defined(windows):
+    for entry in os.walkDir(dir, checkDir = true):
+      yield entry
+  else:
+    let handle = posix.opendir(dir.cstring)
+    if handle == nil: raiseOSError(osLastError(), dir)
+    defer: discard posix.closedir(handle)
+    while true:
+      posix.errno = 0
+      let entry = posix.readdir(handle)
+      if entry == nil:
+        if posix.errno != 0: raiseOSError(osLastError(), dir)
+        break
+      let name = $cast[cstring](addr entry.d_name)
+      if name notin [".", ".."]:
+        let path = dir / name
+        let kind =
+          when compiles(entry.d_type):
+            case entry.d_type
+            of posix.DT_DIR: pcDir
+            of posix.DT_LNK: (if os.dirExists(path): pcLinkToDir else: pcLinkToFile)
+            of posix.DT_UNKNOWN: os.getFileInfo(path, followSymlink = false).kind
+            else: pcFile
+          else:
+            os.getFileInfo(path, followSymlink = false).kind
+        yield (kind, path)
 
 iterator walkFiles*(_: FileSystem; pattern: string): string =
   ## `os.walkFiles`.

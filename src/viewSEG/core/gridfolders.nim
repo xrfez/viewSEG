@@ -18,20 +18,24 @@ func reason(message: string): string =
     return line
 
 proc countGridFiles*(dir: string): GridFileCount {.raises: [].} =
-  ## Counts grid files directly in `dir`. A missing folder has zero files.
+  ## Counts grid files directly in `dir`. A folder missing at the initial check
+  ## has zero files. A listing failure returns its reason and discards any count.
   if dir.len == 0: return
   try:
     if fs.getFileInfo(dir).kind != pcDir:
       return GridFileCount(problem: "Expected a folder at this path.")
-    for kind, path in fs.walkDir(dir, checkDir = true):
-      if kind in {pcFile, pcLinkToFile} and path.splitFile.ext.toLowerAscii in GridExtensions:
-        inc result.files
   except OSError as e:
     when defined(windows):
       let missing = e.errorCode in [2'i32, 3] # ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND
     else:
       let missing = e.errorCode == ENOENT
-    result = GridFileCount(problem: (if missing: "" else: reason(e.msg)))
+    return GridFileCount(problem: (if missing: "" else: reason(e.msg)))
+  try:
+    for kind, path in fs.walkDirChecked(dir):
+      if kind in {pcFile, pcLinkToFile} and path.splitFile.ext.toLowerAscii in GridExtensions:
+        inc result.files
+  except OSError as e:
+    result = GridFileCount(problem: reason(e.msg))
 
 proc makeGridFolder*(dir: string): string {.raises: [].} =
   ## Ensures `dir` exists. Returns the reason on failure, or an empty string on success.
