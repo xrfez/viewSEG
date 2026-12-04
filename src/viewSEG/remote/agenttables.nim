@@ -24,15 +24,16 @@
 ##   `sourceTrace`) and the shot's time (`shotTime`: UTC seconds, from the headers).
 ## - `revision` changes when any value of the table does, so pages read at different times can
 ##   be told apart.
-## `flaggedStations` pages the formatted station rows in the Import survey report.
+## `flaggedStations` returns up to 2,000 formatted Import survey station rows in one call.
 
 import std/[algorithm, hashes, json, math, strutils]
 import parseSEG
-import ../core/[edits, firstbreaks, geometryqc, join, mapkinds, recordqc, session, state]
+import ../core/[edits, firstbreaks, geometryqc, mapkinds, recordqc, session, state]
 
 const
   DefaultRows* = 200   ## the rows a page has unless asked
   MaxRows* = 2000      ## the most rows a page may have
+  MaxFlaggedStations = 2000
   PickColumns* = ["trace", "position", "srcLine", "srcPoint", "rcvLine", "rcvPoint",
     "sourceFile", "sourceTrace", "shotTime", "offset", "pickMs", "modelMs", "residualMs", "alignMs",
     "editShiftMs", "drawnPickMs", "drawnModelMs",
@@ -127,22 +128,20 @@ func paging(total: int; page: Page; returned: int): JsonNode =
     "next": (if returned > 0 and page.offset + returned < total: %(page.offset + returned)
     else: newJNull())}
 
-proc flaggedStationsPart*(report: JoinReport; page: Page): JsonNode =
-  ## Pages the station rows and source file names, with the Import survey report's revision.
+proc flaggedStationsPart*(report: JoinReport): JsonNode =
+  ## Returns the first 2,000 flagged station rows in report order, each with its imported path.
+  ## The total counts every station row, and a notice gives the number omitted at the cap.
   var total = 0
-  for file in report.flaggedStationRanges: total += file.rows.len
-  let wanted = pageOf(total, page)
   var rows = newJArray()
-  var first = 0
   for file in report.flaggedStationRanges:
-    let span = file.rows
-    let after = first + span.len
-    for i in max(first, wanted.a) .. min(after - 1, wanted.b):
-      rows.add %*{"sourceFile": file.sourceFile, "words": report.words[span.a + (i - first)]}
-    first = after
-  result = paging(total, page, rows.len)
-  result["revision"] = %report.serial
-  result["rows"] = rows
+    total += file.rows.len
+    let listed = min(file.rows.len, MaxFlaggedStations - rows.len)
+    for i in file.rows.a ..< file.rows.a + listed:
+      rows.add %*{"path": file.path, "words": report.words[i]}
+  result = %*{"total": total, "rows": rows}
+  let omitted = total - rows.len
+  if omitted > 0:
+    result["notice"] = %($omitted & " more not listed")
 
 # ---------------------------------------------------------------- picks --
 

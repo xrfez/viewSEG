@@ -40,11 +40,9 @@
 ## Finishing placement for relation files gave them a coordinate report.
 ## Without the flaggedStations state part, a read of the report's rows is refused.
 ## Without the part selection check, a request for survey also returned flaggedStations.
-## With either bound of the per-file page range removed, the first page had the wrong
-## size or next offset.
-## With rows returned as text alone, the pages lack the source file of each row.
-## Without comparing the requested revision, the next page read from a new report.
-## Without allowing the revision argument, the current revision is refused.
+## With base names in the station rows, two same-name inputs lost their paths.
+## With the old row limit, a report over 2,000 rows returned the wrong row count.
+## With the notice guard removed, an empty reply had an omitted-row notice.
 
 ## Seen to fail: when the placer used its own folder list, a counted datum grid
 ## still gave the 11 m operation during survey import.
@@ -140,13 +138,13 @@ proc readState(st: AppState; arguments: JsonNode): JsonNode =
   doAssert not answer["isError"].getBool, answer["content"][0]["text"].getStr
   result = parseJson(answer["content"][0]["text"].getStr)
 
-proc flaggedPage(st: AppState; offset = 0; rows = 200): JsonNode =
-  st.readState(%*{"parts": ["flaggedStations"], "offset": offset, "rows": rows})["flaggedStations"]
+proc flaggedTable(st: AppState): JsonNode =
+  st.readState(%*{"parts": ["flaggedStations"]})["flaggedStations"]
 
 proc checkNoFlaggedRows(st: AppState) =
-  let page = st.flaggedPage()
-  doAssert page["total"] == %0 and page["rows"] == newJArray(), $page
-  doAssert page["revision"] == %st.joinReport.serial, "Empty page lacks the report revision"
+  let table = st.flaggedTable()
+  doAssert table["total"] == %0 and table["rows"] == newJArray(), $table
+  doAssert not table.hasKey("notice"), "Empty reports have no omitted rows"
 
 proc openAgain(config, job: string; grids: seq[string] = @[]): AppState =
   result = start(config)
@@ -249,6 +247,7 @@ proc main*() =
         st.importFor(@[JoinFile(path: p1, kind: jkP1), JoinFile(path: rcv, kind: jkSps)])
         doAssert st.joinReport.outcome in {joJoined, joNothing}, st.story
         doAssert st.settle(st.kept(2)), "the files were not kept: " & st.story
+        doAssert st.project.joinSurvey.coords[0].path == p1, "The imported P1 lost its path"
         let at = st.layerNamed("land.p1")
         doAssert at >= 0, "land.p1 is not a layer: " & st.story
         var worst = 0.0
@@ -329,8 +328,41 @@ proc main*() =
           doAssert hit, "reopen moved " & $s.line & "/" & $s.point
         st.shutdown()
 
+      block capped_flagged_stations:
+        var st = start(config)
+        st.setNow("EPSG:26914", "is now NAD83")
+        st.openSeismic(sgy)
+        var files: seq[JoinFile] = @[]
+        for name in ["many.s", "more.s"]:
+          let path = fx.dir / name
+          var survey = SpsFile(headers: @[SpsHeader(code: "00", data: "SPS 2.1;")])
+          for i in 1..1002:
+            var point = initSpsPoint()
+            (point.kind, point.line, point.point, point.index) = (pkSource, 2050.0, float(i), 1)
+            (point.easting, point.northing) = (-96.0, 120.0)
+            survey.points.add point
+          let issues = writeSps(survey, path)
+          doAssert issues.len == 0, $issues
+          st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: path,
+            code: "EPSG:4267", byHand: true))
+          var picked = CrsDef()
+          doAssert st.settle(st.crsChoices.chosenFor(path, picked)), st.story
+          files.add JoinFile(path: path, kind: jkSps)
+        st.importFor(files)
+        let reply = st.flaggedTable()
+        doAssert reply["total"] == %2004, "The cap changed the total flagged station count"
+        doAssert reply["rows"].len == 2000, "A large report did not return exactly 2,000 rows"
+        doAssert reply.getOrDefault("notice").getStr == "4 more not listed",
+          "The cap did not report the number of omitted rows"
+        doAssert reply["rows"][1001]["path"] == %files[0].path and
+          reply["rows"][1002]["path"] == %files[1].path and
+          reply["rows"][1999]["words"].getStr.startsWith("2050.0/998.0 |"),
+          "The cap did not keep the first 2,000 rows in report order"
+        st.shutdown()
+
       block flagged_stations:
-        let paths = [fx.dir / "flagged.s", fx.dir / "flagged.r"]
+        let paths = [fx.dir / "sources" / "A.sps", fx.dir / "receivers" / "A.sps"]
+        for file in paths: createDir(file.parentDir)
         let path = paths[0]
         var tables: array[2, seq[string]]
         for k, file in paths:
@@ -384,14 +416,14 @@ proc main*() =
             doAssert st.settle(st.kept(1)), st.story
             st.shutdown()
             st = openAgain(config, job)
-            let layer = st.layerNamed("flagged.s")
+            let layer = st.layerNamed(path.extractFilename)
             doAssert layer >= 0, st.story
             let reports = st.project.joinSurvey.coords
-            doAssert reports.len == 1 and reports[0].name == "flagged.s",
+            doAssert reports.len == 1 and reports[0].name == path.extractFilename,
               "Missing coordinate report after reopen"
             doAssert (reports[0].report.ballpark, reports[0].report.failed) == (13, 13)
-            let restored = st.survey.layers[layer].path
-            st.apply Command(kind: ckJoin, joinFiles: @[JoinFile(path: restored, kind: jkSps)])
+            files[0].path = st.survey.layers[layer].path
+            st.apply Command(kind: ckJoin, joinFiles: files)
             doAssert st.joinReport.outcome == joMapOnly and not st.importing, st.story
           of "loaded", "loading", "opening":
             let load = if mode == "opening": Command(kind: ckOpen, paths: @[path])
@@ -410,11 +442,11 @@ proc main*() =
                 doAssert st.joinReport.serial == serial and not st.importing, st.story
             finally:
               releaseStep(reading)
-            doAssert st.settle(st.layerNamed("flagged.s") >= 0 and st.jobs.active.len == 0), st.story
+            doAssert st.settle(st.layerNamed(path.extractFilename) >= 0 and st.jobs.active.len == 0), st.story
             st.apply Command(kind: ckJoin, joinFiles: files)
             doAssert st.settle(st.joinReport.outcome == joMapOnly and not st.importing and
-              st.layerNamed("flagged.s") >= 0), st.story
-            let placed = st.survey.layers[st.layerNamed("flagged.s")].placed
+              st.layerNamed(path.extractFilename) >= 0), st.story
+            let placed = st.survey.layers[st.layerNamed(path.extractFilename)].placed
             doAssert (placed.ballpark, placed.failed) == (13, 13), st.story
           else:
             st.openSeismic(sgy)
@@ -431,12 +463,11 @@ proc main*() =
               doAssert c.report.ballparkInput.len == 0 and c.report.failedInput.len == 0,
                 "Kept survey contains raw flag inputs for " & c.name
           for file in files:
-            let name = file.path.extractFilename
-            let layer = st.layerNamed(name)
-            doAssert layer >= 0, "Missing map layer for " & name
+            let layer = st.survey.findFile(file.path)
+            doAssert layer >= 0, mode & ": missing map layer for " & file.path
             let placed = st.survey.layers[layer].placed
             doAssert placed.ballparkInput.len == 0 and placed.failedInput.len == 0,
-              mode & ": map layer contains raw flag inputs for " & name
+              mode & ": map layer contains raw flag inputs for " & file.path
           doAssert not st.said("Flagged stations"), st.story
           if mode in ["join", "agent-join"]:
             doAssert summary.count("and 3 more (the Import survey report lists them all)") == 4,
@@ -448,58 +479,35 @@ proc main*() =
               let station = "2050.0/" & point
               doAssert short.count(station & " and 3 more") == 2,
                 "Direct import summaries missing numeric station " & station
-            for table in tables:
-              doAssert lines.count(table[0]) == 1, "Expected one " & table[0]
+            doAssert lines.count(tables[0][0]) == 2, "Expected a heading for each input file"
             doAssert lines[lines.find(expected[0]) .. ^1] == expected, summary
             st.apply Command(kind: ckAgentLevel, agentLevel: alLook)
+            let reply = st.flaggedTable()
+            doAssert reply["total"] == %52 and reply["rows"].len == 52
+            doAssert reply["rows"][0].getOrDefault("path").getStr == paths[0] and
+              reply["rows"][26].getOrDefault("path").getStr == paths[1],
+              "Same-name survey files lost their imported paths"
             var stationRows = newJArray()
             for i, table in tables:
               for words in table[2 .. ^1]:
-                stationRows.add %*{"sourceFile": paths[i].extractFilename, "words": words}
-            let pageSize = 30
-            let first = st.flaggedPage(rows = pageSize)
-            doAssert first["revision"] == %st.joinReport.serial, "First page lacks the report revision"
-            let next = %*{"parts": ["flaggedStations"], "offset": first["next"], "rows": pageSize,
-              "revision": first["revision"]}
-            let second = st.readState(next)["flaggedStations"]
-            doAssert second["revision"] == first["revision"], "Continuation changed revision"
-            doAssert first["total"] == %stationRows.len and second["total"] == %stationRows.len
-            doAssert first["offset"] == %0 and second["offset"] == %pageSize
-            doAssert first["limit"] == %pageSize and second["limit"] == %pageSize
-            doAssert first["rows"].len == pageSize and first["next"] == %pageSize,
-              "The first page has the wrong size or next offset"
-            doAssert second["next"].kind == JNull
-            doAssert (first["rows"].elems & second["rows"].elems) == stationRows.elems,
-              "The pages differ from the Import survey station rows and their source files"
-            let past = st.flaggedPage(offset = int.high, rows = pageSize)
-            doAssert past["total"] == %stationRows.len and past["rows"] == newJArray(), $past
-            doAssert past["revision"] == first["revision"], "Past-end page lacks the report revision"
-            let all = st.readState(newJObject())["flaggedStations"]
-            doAssert all["total"] == %stationRows.len and all["rows"] == newJArray(), $all
-            doAssert all["revision"] == first["revision"], "Summary lacks the report revision"
+                stationRows.add %*{"path": paths[i], "words": words}
+            doAssert reply["rows"] == stationRows,
+              "The rows differ from the Import survey station lines and their paths"
+            doAssert reply == %*{"total": 52, "rows": stationRows}, "Unexpected table fields"
+            doAssert st.readState(newJObject())["flaggedStations"] == reply,
+              "A request for all parts lost the station rows"
+            let mixed = st.readState(%*{"parts": ["picks", "flaggedStations"], "offset": 1,
+              "rows": 1})
+            doAssert mixed["flaggedStations"] == reply,
+              "Paging the picks table changed the flagged station rows"
             doAssert not st.readState(%*{"parts": ["survey"]}).hasKey("flaggedStations"),
               "A request for survey also returned flaggedStations"
-            if mode == "join":
-              doAssert st.settle(st.kept(files.len)), st.story
-              var replacement: seq[JoinFile] = @[]
-              for i in countdown(paths.high, 0):
-                let other = fx.dir / ("next-" & paths[i].extractFilename)
-                copyFile(paths[i], other)
-                st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: other,
-                  code: "EPSG:4267", byHand: true))
-                var picked = CrsDef()
-                doAssert st.settle(st.crsChoices.chosenFor(other, picked)), st.story
-                replacement.add JoinFile(path: other, kind: jkSps)
-              st.importFor(replacement)
-              let latest = st.flaggedPage(rows = pageSize)
-              doAssert latest["total"] == first["total"] and latest["revision"] != first[
-                  "revision"],
-                st.story
-              doAssert latest["rows"][0]["sourceFile"] == %replacement[0].path.extractFilename, $latest
-              let stale = parseJson(st.stateReport(Frontend(), $next))
-              doAssert stale["isError"].getBool, "A stale revision read rows from the new report"
-              doAssert stale["content"][0]["text"].getStr ==
-                "refused: Start again from offset 0 because the Import survey report has changed."
+            var applied = false
+            let denied = parseJson(st.runCommand(Frontend(), $(%*{"kind": "join geometry",
+              "joinFiles": files.mapIt(%*{"path": it.path, "kind": "SPS"})}), applied))
+            doAssert not applied and denied["isError"].getBool and
+              "needs change" in denied["content"][0]["text"].getStr,
+              "Look level did not refuse a survey import"
           else:
             st.checkNoFlaggedRows()
             doAssert "Flagged stations" notin summary, mode & ": " & summary

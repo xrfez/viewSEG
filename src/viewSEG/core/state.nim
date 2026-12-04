@@ -8896,7 +8896,7 @@ proc finishImport(state: var AppState) =
     for c in j.survey.coords.mitems:
       let first = words.len
       words.moveFlaggedStationWords(c.report)
-      flaggedStationRanges.add FlaggedStationRange(sourceFile: c.name,
+      flaggedStationRanges.add FlaggedStationRange(path: c.path,
         rows: first + 2 ..< words.len)
   elif j.outcome == joMapOnly:
     for f in j.files:

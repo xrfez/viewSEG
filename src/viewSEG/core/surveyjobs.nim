@@ -910,7 +910,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
     var rel: ref SurveyGeometry = nil # the join's relation records, when kept apart
     var relHeld: ptr SurveyGeometry = nil
     var reusedAt = -1
-    var reports: seq[tuple[name: string; report: CoordReport]] = @[]
+    var reports: seq[tuple[name, path: string; report: CoordReport]] = @[]
     {.cast(gcsafe).}:
       g[] = initSurveyGeometry()
       g.trailingDigits = opts.trailingDigits
@@ -995,7 +995,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
             var report = CoordReport()
             if not relations:
               report = placing.finish()
-              reports.add (name, report)
+              reports.add (name, jf.path, report)
             if wantLayer:
               p.sayJoin(b.relationsLog, 0)
               var layer = b.finish()
@@ -1038,7 +1038,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
                   unresolved.add r.lineName.strip
           g[].addP1(pf)
           let report = placing.finish()
-          reports.add (name, report)
+          reports.add (name, jf.path, report)
           if wantLayer:
             ctx.setPhase "preparing the map: " & name
             var layer = p1Layer(jf.path, sniffed, info, pf, opts)

@@ -153,9 +153,9 @@ type
       ## rows of CSV tables that could not be used
     heads*: seq[SurveyHead]
       ## what each file's headers say of its unit, as the join read them
-    coords*: seq[tuple[name: string; report: CoordReport]]
-      ## one a point file this read placed, in the order read; a relation file and a CSV
-      ## table have none
+    coords*: seq[tuple[name, path: string; report: CoordReport]]
+      ## One report per point file placed, in import order, with its name and imported path.
+      ## Relation files and CSV tables have no coordinate report.
 
   JoinPlan* = object
     ## What a join does to a file's traces, worked out on copies of their keys.

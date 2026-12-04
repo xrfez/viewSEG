@@ -60,7 +60,7 @@
 ## "omitted report folder".
 ## With a header-only file open, the reply and map must both say that enabled record filters are
 ## not checked because no record is shown. A signature record still says noise does not apply.
-## Without validating the paging revision, a malformed revision is accepted.
+## With the old schema, the state tool still advertised a revision and paging for flagged stations.
 
 import std/[base64, json, math, monotimes, os, sequtils, sets, strutils, tables, times]
 import viewSEG/core/[components, geometry, receivergather, session, settingsnif, state]
@@ -169,8 +169,14 @@ proc main*() =
       names.add t["name"].getStr
       doAssert t["inputSchema"]["type"].getStr == "object" and t["description"].getStr.len > 50
       if t["name"].getStr == "state":
-        let revision = t["inputSchema"]["properties"]["revision"]
-        doAssert revision["type"] == %"integer" and revision["minimum"] == %0
+        let props = t["inputSchema"]["properties"]
+        doAssert not props.hasKey("revision"), "State still advertises a report revision"
+        for key in ["offset", "rows"]:
+          doAssert "flaggedStations" notin props[key]["description"].getStr,
+            "State still advertises paging arguments for flagged stations"
+        let description = t["description"].getStr
+        doAssert "2,000 rows" in description and "one call" in description and
+          "`path`" in description, "State does not describe the flagged station reply"
     doAssert names == @ToolNames, $names
     doAssert ask("""{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"state",
     "arguments":{"parts":["jobs"]}}}""") == maToolCall
@@ -576,9 +582,10 @@ proc main*() =
       for bad in ["""{"parts":["secrets"]}""", """{"parts":"jobs"}""", """{"limit":0}""",
           """{"messages":-1}""", """{"what":1}""", "[]"]:
         doAssert st.stateReport(fe, bad).isError, bad
-      for invalid in [%(-1), %"1", newJNull()]:
-        let answer = st.stateReport(fe, $(%*{"parts": ["flaggedStations"], "revision": invalid}))
-        doAssert answer.isError, "Accepted an invalid flagged-stations revision: " & $invalid
+      let revision = st.stateReport(fe, """{"parts":["flaggedStations"],"revision":1}""")
+      doAssert revision.isError and "no argument" in revision.parseJson["content"][0][
+          "text"].getStr,
+        "State accepted a removed revision argument"
 
     block sortAndPartialDisplay:
       doAssert not st.run(%*{"kind": "sort", "order": [{"field": "channel",
