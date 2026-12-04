@@ -709,9 +709,9 @@ proc copyIn(ctx: JobContext; dir, source, name: string; tmps: var seq[(string, s
           raise newException(IOError, "the disk did not take " & tmp.extractFilename)
         done += n
         discard stopAtCancel(ctx, done, total)
-      flushFile(dst)
+      fs.flushChecked(dst, tmp)
     finally:
-      close(dst)
+      fs.closeChecked(dst, tmp)
   finally:
     close(src)
 
