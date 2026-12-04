@@ -329,7 +329,7 @@ func replaceSurveyPayload*(receivers: sink seq[JobReceiverRow];
     hasTemplate: hasTemplate, keepSources: keepSources, preplot: preplot)
 
 func clearSurveyPayload*(): JobPayload =
-  ## `clearSurveyRows`: every receiver row goes, and every source total becomes NULL.
+  ## Empties the preplots and receiver results, and clears every shot template total.
   JobPayload(op: joClearSurvey)
 
 func jobRequest*(store: StoreId; job: sink JobPayload): Request =

@@ -88,7 +88,9 @@ Land 2026/                  the project folder: this is what is opened
 - What is remembered about the data files of a writable project with an id is that
   project's database under the configuration folder
   (`<config>/records/projects/<id>-<folder hash>/records.vsdb`), created empty if it is
-not there, not in the project folder. This file also holds the job tables. Saving a
+not there, not in the project folder. This file also holds the job tables. The two preplot tables,
+`preplot_receiver` and `preplot_source`, hold easting, northing and elevation keyed
+by line and point. X and O relation geometry stays in memory. Saving a
 shot log of a writable project with an id, and opening such a project, writes
 `job_source` and `job_source_text` through one store-thread request; a second open
 replaces those rows and does not add them again. Removing one stored shot log, and
@@ -102,7 +104,8 @@ records: NULL when there are no O records, 0 when O records are loaded and the
   station is absent. A made O file is counted in that fill only when it is the one
   made for the survey being written, so a file made for another survey is not, and a
   later fill of the same survey does not drop a count already stored. Clear survey deletes
-those receiver rows and sets the totals NULL; the shot-log rows stay. A shot log stored
+both preplots and those receiver rows in one transaction. Shot-log rows stay and their
+template totals become NULL. A shot log stored
 while a survey is loaded sets `template_receivers` again after its replace. A
 read-only project, one with no id, no project, and a close before that request is
 sent write nothing there. One written by an older version of the program is

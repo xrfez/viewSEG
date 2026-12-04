@@ -1051,7 +1051,10 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   the nanosecond), its edits (`edits`: the lists as NIF, `editPartsText`, the counts, and a
   revision) and its treat parts (`treat`, a column and a time each). The same file
   also holds the job tables (`job_source`, one row per shot-log row; `job_source_text`,
-  the log's other columns; `job_receiver`, one row per receiver station). Saving a shot log
+  the log's other columns; `job_receiver`, one row per receiver station).
+  The tables `preplot_receiver` and `preplot_source` each hold one placed position
+  per line and point. A survey store request replaces only the station kinds it supplies,
+  in the transaction that writes the template counts. Saving a shot log
   of a writable project with an id, and opening such a project, writes `job_source` and
   `job_source_text` through one store-thread request; a second open replaces those rows.
   Removing one stored shot log, and Clear shot log, deletes the rows of each stored name
@@ -1062,9 +1065,9 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   geometry in memory, in one store-thread request. A made O file is counted in that
   fill only when it is the one made for the survey being written, so a file made for
   another survey is not, and a later fill of the same survey does not drop a count
-  already stored. Clear
-  survey deletes those
-  receiver rows and sets the totals NULL; the shot-log rows stay. A shot log stored while
+  already stored. Clear survey cancels pending fills and takes the same exclusive
+  database job resource. Its transaction empties both preplots and the receiver results.
+  Shot-log rows stay and their template totals become NULL. A shot log stored while
   a survey is loaded sets `template_receivers` again after its replace. A read-only project,
   one with no id, no project, and a close before that request is sent write nothing. The replace
   and delete of those rows is

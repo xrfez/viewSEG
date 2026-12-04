@@ -16,6 +16,7 @@
 ## Without the preplot fill, the imported station counts and positions are missing.
 ## Using only indexed geometry for receiver membership lost both receiver results
 ## in partialFills, where the worker is given the original ordered station rows.
+## Leaving the preplot deletes out of Clear survey left the seeded station rows behind.
 ## Seen to fail: with the fill left out of `takeRestored`, `fill` rejected
 ## "the survey did not store 96 receivers". With the fill left out of the
 ## geometry assignment in `keepImport`, `no_relations` rejected "the survey
@@ -258,9 +259,19 @@ proc main*() =
       "reopening doubled the source rows"
     doAssert cell(db, "SELECT template_receivers FROM job_source WHERE source_line = 2001 " &
       "AND shot_point = 101") == 96
+    block:
+      let d = open(db, RecordsAppId, Migrations)
+      d.exec "INSERT INTO preplot_receiver(line,point) VALUES(-1,1)"
+      d.exec "INSERT INTO preplot_source(line,point) VALUES(-2,1)"
+    doAssert again.jobs.hold(db)
+    again.submitSurveyFill()
+    doAssert again.storeQueued(db), "the survey fill was not queued before Clear survey"
     again.apply Command(kind: ckClearSurvey)
+    discard again.jobs.release(db)
     doAssert again.settle(not again.surveyInEffect and again.jobs.active.len == 0),
       "Clear survey did not finish"
+    doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 0
+    doAssert cell(db, "SELECT count(*) FROM preplot_source") == 0
     doAssert cell(db, "SELECT count(*) FROM job_receiver") == 0,
       "Clear survey left a receiver row"
     doAssert cellNull(db, "SELECT template_receivers FROM job_source WHERE source_line = 2001"),

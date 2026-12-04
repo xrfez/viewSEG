@@ -72,7 +72,8 @@ including the original angular units of SEG P1. A map-only import uses a short c
 Short summaries identify stations by line and point, including numeric SPS stations.
 The records of each file (kills, reversals) live in a database file on your computer, and
 **Project > Database** writes a backup copy into the project folder or brings it back on
-another machine. Start viewSEG with a project folder or its `project.nif` to work directly
+another machine. Clear survey empties the receiver results and the preplot tables.
+It keeps the shot-log rows. Start viewSEG with a project folder or its `project.nif` to work directly
 in that project. Any data files supplied with it open there too. To switch projects from
 a folder listed in Files, open the project explicitly. Open checks the destination in the
 background before restarting, including when you drop a `project.nif` whose file details
