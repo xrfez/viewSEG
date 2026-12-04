@@ -48,10 +48,22 @@ func dir*(r: Relaunch): string {.inline.} =
   ## The project folder the new copy opens; "" for the default project.
   r.dir
 
+func placeWords(dir: string): string =
+  ## How a sentence names the project folder `dir`; "" is the default project.
+  if dir.len == 0: "the default project" else: "the project " & dir
+
 func restartWords(dir: string): string =
   ## The sentence said when a new start is asked for.
   "viewSEG starts again in " & (if dir.len == 0: "the default project" else: "the project " &
     dir) & ": the window closes and opens again, and an agent's connection ends."
+
+func notStartedWords*(exe, dir, why: string): string =
+  ## The sentence said when the new copy, the program `exe` opening the project folder
+  ## `dir` ("" for the default project), could not be started; `why` is the system's reason,
+  ## of which its first line is said (a further line repeats the program's path).
+  let nl = why.find('\n')
+  "viewSEG could not be started again in " & placeWords(dir) & ": the program " & exe &
+    " did not start (" & (if nl < 0: why else: why.substr(0, nl - 1)) & ")."
 
 proc request*(r: var Relaunch; dir: string; log: var MessageLog): bool {.discardable.} =
   ## Asks for a new start in the project folder `dir` ("" for the default

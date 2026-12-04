@@ -28,6 +28,11 @@
 ## command line's file in it. Seen to fail: with the start browsing the command line's file
 ## and opening no project, "the start did not open the default project".
 ##
+## The new copy of a project change that cannot be started is said in the message box (the
+## hook stands in for it), on stderr and in the session log, with the program and the
+## system's reason; one that starts says nothing. Seen to fail: with the box left out of
+## `startNewCopy`, as it was, "the message box was not shown".
+##
 ## Needs a display for the steps after SDL video: run under
 ## `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -38,7 +43,7 @@ when defined(linux):
   import utils/flockfail
 import viewSEG
 import viewSEG/core/[filesystem, state]
-import viewSEG/core/app/defaultproject
+import viewSEG/core/app/[defaultproject, relaunch]
 import viewSEG/platform/paths
 import viewSEG/ui/imgui/app {.all.}
 
@@ -243,6 +248,33 @@ proc main*() =
       doAssert folder == expected and folder.len > 0, folder
       doAssert ours.locked
       echo "tstartup: already running: refused; another folder started"
+
+    block newCopyNotStarted:
+      # the new copy of a project change: a program that cannot be started is said in the
+      # box, on stderr and in the session log; one that starts says nothing
+      createDir(tmp)
+      let session = tmp / "session.log"
+      let missing = tmp / "gone" / "viewSEG"
+      var box = ""
+      let code = startNewCopy(missing, ["--project=/p/Job"], "/p/Job", session,
+        proc (text: string) = box = text)
+      doAssert code == 1, $code
+      doAssert box.len > 0, "the message box was not shown"
+      doAssert box.startsWith("viewSEG could not be started again in the project /p/Job: " &
+        "the program " & missing & " did not start ("), box
+      doAssert box.endsWith(").") and "()" notin box, "the system's reason is missing: " & box
+      doAssert '\n' notin box, box
+      doAssert box in readFile(session), "the session log does not have it"
+      let said = box
+      box = ""
+      when defined(posix):
+        doAssert startNewCopy("/bin/sh", ["-c", "exit 0"], "", "",
+          proc (text: string) = box = text) == 0
+        doAssert box.len == 0, box
+      doAssert notStartedWords("/x", "", "why") ==
+        "viewSEG could not be started again in the default project: the program /x did " &
+        "not start (why)."
+      echo "tstartup: a new copy that cannot be started: ", said
 
     block realFailure:
       # Last: SDL keeps its own copy of the environment once it has read it.

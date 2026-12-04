@@ -2458,28 +2458,39 @@ proc initUi(window: ptr SDL_Window; opts: RunOptions; loaded: LoadedSettings;
     result.say("No assets folder found next to the program; using the built-in theme " &
       "and font.", mlWarning)
 
+proc startNewCopy(exe: string; args: openArray[string]; project, logFile: string;
+    instead: proc (text: string) {.closure, raises: [].} = nil): int {.raises: [].} =
+  ## Starts the new copy of a project change, the program `exe` with `args`, which opens
+  ## the project folder `project` ("" for the default project); 0. When it cannot be
+  ## started, says what and why on stderr, in the session log `logFile` ("" for none) and
+  ## in a message box (`instead` stands in for the box), and returns 1.
+  let why = startCopy(exe, args)
+  if why.len == 0: return 0
+  let text = notStartedWords(exe, project, why)
+  toStderr text
+  if logFile.len > 0:
+    try:
+      var f: syncio.File
+      if fs.open(f, logFile, fmAppend):
+        try: f.write fileLine(LogEntry(time: getTime(), severity: sevError, source: "project",
+          text: text))
+        finally: fs.closeChecked(f, logFile)
+    except IOError, OSError:
+      discard # standard error and the box have it
+  if instead != nil:
+    instead(text)
+  elif not SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "viewSEG did not start again",
+      text.cstring, nil):
+    toStderr "no message box either: " & $SDL_GetError()
+  1
+
 proc startAgain(ui: var Ui; carried: CarriedOn): int =
   ## After the quit of a project change: lets go the data folder's lock and
   ## starts the new copy of the program in the project asked for, with what
-  ## `carried` holds; 0. When it cannot be started, says so on stderr and in
-  ## the session log, and returns 1.
+  ## `carried` holds (`startNewCopy`); 0, or 1 when it cannot be started.
   releaseInstance()
   let project = ui.core.relaunchProject
-  let why = startCopy(getAppFilename(), relaunchArgs(carried, project))
-  if why.len == 0: return 0
-  let text = "viewSEG could not be started again in " & (if project.len == 0:
-    "the default project" else: "the project " & project) & ": " & why
-  toStderr text
-  if ui.core.logFile.len > 0:
-    try:
-      var f: syncio.File
-      if fs.open(f, ui.core.logFile, fmAppend):
-        try: f.write fileLine(LogEntry(time: getTime(), severity: sevError, source: "project",
-          text: text))
-        finally: fs.closeChecked(f, ui.core.logFile)
-    except IOError, OSError:
-      discard # standard error has it
-  1
+  startNewCopy(getAppFilename(), relaunchArgs(carried, project), project, ui.core.logFile)
 
 proc run*(opts = RunOptions()): int =
   ## Opens the main window and runs the event loop until the window closes, the
