@@ -44,9 +44,12 @@
 ## stopping before it sent the answers given in its last frame, "the answer given before the
 ## stop was not sent".
 ## Unconditionally restarting after an Open check makes "an expired Open requested a restart" fail.
+## Cancelling before the deadline makes "an Open was cancelled before its deadline" fail.
+## Leaving a timed-out check in the project job slot makes "a timed-out Open kept the
+## project job" fail. Forgetting to request cancellation makes "a timed-out Open was not cancelled" fail.
 
-import std/[atomics, json, monotimes, os, posix, strutils, times]
-import viewSEG/core/[agentlevels, project, projectnif, state]
+import std/[atomics, json, monotimes, options, os, posix, strutils, times]
+import viewSEG/core/[agentlevels, filesystem, jobs, project, projectnif, state]
 import viewSEG/remote/[client, control, protocol, server]
 from viewSEG/remote/tools import Picture
 from viewSEG/core/geometry import Rgba
@@ -135,21 +138,49 @@ proc main*() =
       defer:
         setFsHook(nil)
         setIoHook(nil)
+      template waitForOpenTimeout(destination: string) =
+        let call = %*{"jsonrpc": "2.0", "id": "open", "method": "tools/call",
+          "params": {"name": "command", "arguments": {"kind": "open project",
+          "projectPath": destination}}}
+        doAssert c.sendRaw($call & "\n")
+        doAssert waitUntil((ctl.serve(st, fe); st.relaunchPreparation != NoJob)),
+          "Open was not queued"
+        doAssert waitUntil(hung() > 0), "Open did not reach inspection"
+        let checking = st.relaunchPreparation
+        ctl.serve(st, fe)
+        doAssert st.relaunchPreparation == checking,
+          "an Open was cancelled before its deadline"
+        let answer = c.readLine(initDuration(seconds = 5))
+        doAssert answer.len > 0 and "did not answer in time" in answer, answer
       fault(doc, fkHang, {foRead})
       block:
         defer: release(doc)
-        let call = %*{"jsonrpc": "2.0", "id": "open", "method": "tools/call",
-          "params": {"name": "command", "arguments": {"kind": "open project", "projectPath": dir}}}
-        doAssert c.sendRaw($call & "\n")
-        doAssert ctl.pump(st, fe, proc (): bool = hung() > 0), "Open did not reach inspection"
-        let answer = c.readLine(initDuration(seconds = 5))
-        doAssert answer.len > 0 and "did not answer in time" in answer, answer
-      doAssert ctl.pump(st, fe, proc (): bool = st.relaunchPreparation == NoJob)
+        waitForOpenTimeout(dir)
+      doAssert waitUntil(st.jobs.active.len == 0)
+      discard st.drainInbox()
+      ctl.serve(st, fe)
       doAssert not st.relaunchWanted, "an expired Open requested a restart"
       doAssert st.project.dir == current
-      let retry = ctl.ask(st, fe, c, "command", %*{"kind": "open project", "projectPath": dir})
-      doAssert retry != nil and not retry.failed and retry.text.contains("restarting"), $retry
-      doAssert st.relaunchWanted and st.relaunchProject == canonical(dir)
+
+      let stalled = canonical(fx.dir / "Stalled")
+      createDir(stalled)
+      let stalledDoc = stalled / ProjectFileName
+      writeFile(stalledDoc, projectDocument(ProjectDoc(name: "Stalled")))
+      fault(stalledDoc, fkHang, {foRead})
+      block:
+        defer: release(stalledDoc)
+        waitForOpenTimeout(stalled)
+        let inspection = st.relaunchPreparation
+        ctl.serve(st, fe)
+        doAssert st.relaunchPreparation == NoJob, "a timed-out Open kept the project job"
+        doAssert st.jobs.info(inspection).get.cancelRequested, "a timed-out Open was not cancelled"
+        # Let the job runner replace the stalled worker without a wall-clock wait.
+        advanceFsClock(StallAfter)
+        defer: advanceFsClock(-StallAfter)
+        let retry = ctl.ask(st, fe, c, "command", %*{"kind": "open project", "projectPath": dir})
+        doAssert retry != nil and not retry.failed and retry.text.contains("restarting"), $retry
+        doAssert hung() == 1, "the stalled read ended before the retry finished"
+        doAssert st.relaunchWanted and st.relaunchProject == dir
 
   var stop: Atomic[bool]
 

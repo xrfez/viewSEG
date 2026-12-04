@@ -9,7 +9,7 @@
 ## kept and looked at every frame until it holds on two frames in a row
 ## (what a job that ended meanwhile posted is then taken in) or its time is
 ## up. A `headers` call or project Open command is kept while its job reads
-## the trace or checks the folder.
+## the trace or checks the folder. An expired Open cancels its pending check.
 ##
 ## What agents do goes to the log (source `agent`) without burying the
 ## user's own messages: every command, with what it said, and every
@@ -270,6 +270,9 @@ proc serve*(c: var AgentControl; state: var AppState; fe: Frontend; now = getMon
         state.finishOpenReply(ask.job, c.server.answerPending(call.serial, answer))
       else:
         c.respond(state, call, answer)
+      c.opening = none(typeof(c.opening.get))
+    elif getMonoTime() >= call.deadline:
+      state.cancelOpenCheck()
       c.opening = none(typeof(c.opening.get))
   var done = 0
   var shot = false

@@ -534,6 +534,7 @@ proc startCommand*(state: var AppState; fe: Frontend; arguments: string;
   ## Applies the admitted command. Poll `commandAnswer` after draining the inbox
   ## to get its reply once any Open inspection has finished. The caller must
   ## complete a checked Open with `finishOpenReply` after queuing its answer.
+  ## Call `cancelOpenCheck` if the request expires with an empty command answer.
   result.job = NoJob
   result.answer = state.applyCommand(fe, arguments, applied, result)
   if result.job != NoJob: state.replyBeforeOpen(result.job)

@@ -36,11 +36,12 @@ const
 type
   Call* = object
     ## A tool call, for the UI thread to answer.
-    client*: int       ## the connection it came on, from 1
-    serial*: int       ## its number, from 1: `answer` names it
+    client*: int        ## the connection it came on, from 1
+    serial*: int        ## its number, from 1: `answer` names it
     tool*: string
-    arguments*: string ## JSON text of an object
+    arguments*: string  ## JSON text of an object
     received*: MonoTime
+    deadline*: MonoTime ## when this call expires on the server
 
   EventKind* = enum
     ekConnected = "connected"
@@ -186,7 +187,7 @@ when not defined(windows):
         withLock arg.hub.lock:
           arg.hub.pending[serial] = deadline
           arg.hub.calls.add Call(client: c.number, serial: serial, tool: tool,
-            arguments: arguments, received: now)
+            arguments: arguments, received: now, deadline: deadline)
 
   proc closeClient(hub: ptr HubObj; c: var Client; why: string) =
     discard posix.close(c.fd)

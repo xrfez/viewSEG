@@ -14272,6 +14272,13 @@ proc finishOpenReply*(state: var AppState; job: JobId; answered: bool) =
   ## Completes the checked Open after the server accepts or drops its reply.
   state.relaunch.finishOpenReply(job, answered, state.log)
 
+proc cancelOpenCheck*(state: var AppState) =
+  ## Cancels the socket Open still waiting for its project check in `commandAnswer`.
+  let job = state.project.job
+  discard state.jobs.cancel(job)
+  state.project.job = NoJob
+  state.finishOpenReply(job, false)
+
 func relaunchWanted*(state: AppState): bool {.inline.} =
   ## Whether a new start of the program is asked for: the frontend quits and starts it
   ## again in `relaunchProject`.

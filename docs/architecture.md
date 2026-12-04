@@ -1833,8 +1833,9 @@ or the map as the user's pan or zoom would (each window owns its view: a view se
    gives each call a deadline (60 s; a wait's own time plus 10 s) and answers an error
    when it passes; an answer that comes later is dropped, by its serial. A successful
    Open inspection waits for its restart reply to be queued within the deadline before
-   requesting the restart. The server takes the deadline sample as it drains replies,
-   so a reply queued in time takes precedence over a timeout.
+   requesting the restart. At the deadline, the UI cancels a pending Open inspection
+   and frees the project job slot so another Open can proceed. The server takes the
+   deadline sample as it drains replies, so a reply queued in time takes precedence over a timeout.
 5. **What the user sees.** What agents do is written to Messages (source `agent`) by the
    UI thread: every command, with what the program said, and every failure; a call that
    changes nothing (`state`, `headers`, `screenshot`, `wait`), a connection, a
