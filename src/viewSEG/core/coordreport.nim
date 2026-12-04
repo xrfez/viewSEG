@@ -263,8 +263,7 @@ func coordWords*(report: CoordReport; fileName: string;
   ## system" alone, or the transform, the counts of points that were not clean,
   ## and a line for each better way that needs missing grid files. The short station lists
   ## give line and point, using their numeric values when needed. `mapLoad`: the file
-  ## was loaded for the map only, not imported: the words say "loaded" and do not name
-  ## the Import survey window or its report.
+  ## was loaded for the map only. Its station lists end with the count of any remaining stations.
   if report.failure.len > 0:
     return @[(sevError, fileName & ": cannot transform from " &
       sourceText(report, fileName) & " to " & targetText(report, fileName) &
@@ -300,8 +299,7 @@ func coordWords*(report: CoordReport; fileName: string;
   if report.operations.len > 0:
     result.add (sevInfo, transformedText(report, fileName))
   if report.ballpark > 0 or report.outsideArea > 0 or report.failed > 0:
-    let moreHint =
-      if mapLoad: "the Messages list names them" else: "the Import survey report lists them all"
+    let moreHint = if mapLoad: "" else: "the Import survey report lists them all"
     result.add (sevWarning, countsText(report, fileName, moreHint))
   result.add unitConflictWords(report, fileName)
   for w in report.better:

@@ -32,6 +32,8 @@
 ## count was two.
 ## With numeric station labels skipped in the short summaries, the direct report
 ## and the map-load warning showed slashes in place of line and point numbers.
+## With the map-load pointer to Messages restored, the warning still promised
+## the remaining stations even though it listed only ten per kind.
 
 import std/[json, math, os, sequtils, strutils]
 import parseSEG
@@ -331,10 +333,11 @@ proc main*() =
             doAssert "Flagged stations" notin summary, mode & ": " & summary
             doAssert "the Import survey report lists them all" notin summary, summary
             if mode != "restored":
-              doAssert st.said("and 3 more (the Messages list names them)"), st.story
+              doAssert not st.said("and 3 more (the Messages list names them)"),
+                "Map-load warning points to Messages for unlisted stations"
               let messages = st.story.replace(".00", ".0")
               for point in ["10.0", "23.0"]:
-                doAssert "2050.0/" & point & " and 3 more" in messages,
+                doAssert "2050.0/" & point & " and 3 more." in messages,
                   "Map-load warning missing numeric station 2050.0/" & point
             if mode in ["agent", "loaded", "restored"]:
               doAssert summary.count("and 3 more") == 2, summary
