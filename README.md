@@ -65,10 +65,10 @@ The records of each file (kills, reversals) live in a database file on your comp
 **Project > Database** writes a backup copy into the project folder or brings it back on
 another machine. Start viewSEG with a project folder or its `project.nif` to work directly
 in that project. Any data files supplied with it open there too. To switch projects from
-a folder listed in Files, open the project explicitly. If the requested project
-cannot open at startup, including when its `project.nif` is unreadable, viewSEG opens the
-default project and shows the reason in the status
-line. Hover over the reason for the full path. If the default also fails, viewSEG shows both
+a folder listed in Files, open the project explicitly. If viewSEG cannot open the requested
+project at startup or cannot inspect a folder passed on the command line due to permissions,
+it opens the default project and shows the reason in the status line. Hover over the reason
+for the full path. If the default also fails, viewSEG shows both
 reasons in a dialog, saves the full paths in the startup log and quits. If viewSEG cannot restart
 after a project change, the message box and log show the system's reason. See [projects](docs/project.md).
 

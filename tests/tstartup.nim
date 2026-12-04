@@ -36,6 +36,7 @@
 ## With the old lock ignored, a positional project with no document reopened the saved project.
 ## With no folder write check, a writable old lock let startup open the unwritable project.
 ## When a failed document stat counted as absent, startup opened the saved project instead.
+## With a folder-existence check before the document stat, a denied parent hid the access error.
 ## With the project path first and the warning after the readouts, the cause did not fit.
 ## With the unwrapped dialog text, a long project path made both reasons too wide.
 ## With no fatal handling after both projects failed, startup drew frames and returned 0.
@@ -353,6 +354,29 @@ proc main*() =
           $opened
         doAssert opened.record and "project.nif cannot be read" in opened.refusal and
           target in opened.refusal, $opened
+
+    when not defined(windows):
+      block inaccessibleParentOfStartupProject:
+        let config = tmp / "denied-traversal"
+        let share = tmp / "Share"
+        let target = share / "Survey"
+        let last = tmp / "Saved before denied traversal"
+        for folder in [target, last]:
+          createDir(folder)
+          writeFile(documentOf(folder), projectDocument(ProjectDoc(name: folder.extractFilename)))
+        createDir(config)
+        writeFile(config / SettingsFileName,
+          settingsDocument(Settings(reopenProject: true, lastProject: last)))
+        let permissions = getFilePermissions(share)
+        setFilePermissions(share, permissions - {fpUserExec, fpGroupExec, fpOthersExec})
+        defer: setFilePermissions(share, permissions)
+        # An account with permission to bypass mode bits can still traverse Share.
+        if not dirExists(target):
+          let opened = observedStart(config, parseCommandLine([target, record]), expectFile = true)
+          doAssert opened.code == 0 and opened.project == canonical(config / DefaultProjectName),
+            "a startup folder behind a denied parent did not fall back to default: " & $opened
+          doAssert opened.record and target in opened.refusal and
+            osErrorMsg(OSErrorCode(EACCES)) in opened.refusal, $opened
 
     block chooseStartProject:
       let target = tmp / "Requested project"

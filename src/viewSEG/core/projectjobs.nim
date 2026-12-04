@@ -682,11 +682,10 @@ proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
 
 proc isStartupProject(path, dir, defaultDir: string): bool =
   if dir != path or dir == defaultDir: return true
-  if fs.dirExists(dir):
-    try:
-      result = projectDocumentExists(documentOf(dir)) or fs.fileExists(dir / LockName)
-    except IOError:
-      result = true # Opening the project reports the document error.
+  try:
+    result = projectDocumentExists(documentOf(dir)) or fs.fileExists(dir / LockName)
+  except IOError:
+    result = true # Opening the project reports the document error.
 
 proc startProjectWork*(request: StartRequest; paths: seq[string]; gap: ProjectGap;
     np: NewProject; keepRefusal: string; to: Poster): JobWork =
