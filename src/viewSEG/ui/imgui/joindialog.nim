@@ -34,7 +34,7 @@
 import std/[options, os, strutils]
 import imguin/cimgui
 import parseSEG
-import ../../core/[filekinds, geometry, ofile, state]
+import ../../core/[coordreport, filekinds, geometry, ofile, state]
 import ../../view/theme
 import chrome, clearsurvey, focus, icons, style
 
@@ -125,6 +125,28 @@ proc wrapped(text: string; colour: Rgba) =
   igTextUnformatted(text.cstring, nil)
   igPopTextWrapPos()
   igPopStyleColor(1)
+
+proc drawReport(words: seq[string]; colour: Rgba) =
+  var firstRow = 0
+  while firstRow < words.len and not words[firstRow].startsWith(FlaggedStationsHeading):
+    wrapped(words[firstRow], colour)
+    inc firstRow
+  let rows = words.len - firstRow
+  if rows > 0:
+    let rowHeight = igGetTextLineHeightWithSpacing()
+    let height = min(rows, 12).cfloat * rowHeight + igGetStyle().ScrollbarSize
+    if igBeginChild_Str("##flagged-stations", ImVec2_c(x: 0, y: height),
+        ImGui_ChildFlags_None.cint, ImGui_WindowFlags_HorizontalScrollbar.cint):
+      igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(colour))
+      let clipper = ImGuiListClipper_ImGuiListClipper()
+      ImGuiListClipper_Begin(clipper, rows.cint, rowHeight)
+      while ImGuiListClipper_Step(clipper):
+        for i in int(clipper.DisplayStart) ..< int(clipper.DisplayEnd):
+          igTextUnformatted(words[firstRow + i].cstring, nil)
+      ImGuiListClipper_End(clipper)
+      ImGuiListClipper_destroy(clipper)
+      igPopStyleColor(1)
+    igEndChild()
 
 proc marked(marks: var Marks; name: string) =
   ## Marks the item drawn last as `name`, and as "join.focused <name>" while
@@ -456,7 +478,7 @@ proc drawJoin*(ui: var JoinUi; title: string; st: AppState; t: Theme;
     else:
       marks.marked("join.options")
     # -- what the last import did
-    let r = st.joinReport
+    let r {.cursor.} = st.joinReport
     let id = if target >= 0: st.sessions[target].id else: NoSession
     if r.serial > 0 and r.session == id:
       igSeparatorText("Imported")
@@ -468,7 +490,7 @@ proc drawJoin*(ui: var JoinUi; title: string; st: AppState; t: Theme;
         of joNothing: t.roles[rlWarning]
         of joFailed: t.roles[rlError]
         else: t.roles[rlTextDim]
-      for w in r.words: wrapped(w, colour)
+      drawReport(r.words, colour)
       marks.marked("join.report")
       let j = st.joinedOf(id)
       if j >= 0:
