@@ -616,10 +616,14 @@ database and lock. At a start:
   (the first start), as New project makes one; files named on the command line, and the folder
   listed last, are opened in it once it is open.
 
-A file or folder opened before the start's project is open (dropped on the window, chosen in a
-dialog, asked for by an agent), and a survey or shot log file loaded then, waits, and is opened
-in that project once its open is answered, in the order given; when no project could be opened,
-it is opened all the same.
+Whenever no project is open and one is being opened (at the start, after **Close project**
+while the default project opens, and while the default is opened in place of a project that
+could not be), a file or folder opened then (dropped on the window, chosen in a dialog, asked
+for by an agent), and a survey or shot log file loaded then, waits, and is opened in that
+project once its open is answered, in the order given; when that open is cancelled or fails it
+waits for the default project instead, and when no project could be opened, it is opened all
+the same. Another project asked for meanwhile is not opened; the Messages say to ask again
+once the one being opened is open.
 
 The default project never joins Recent projects and is never the project a start reopens.
 **Close project** in the default project changes nothing and says, in the Messages, that it

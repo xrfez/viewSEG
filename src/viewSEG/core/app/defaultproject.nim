@@ -55,4 +55,3 @@ proc takeReady*(g: var ProjectGap): seq[Command] =
   if g.ready:
     g.ready = false
     result = move g.waiting
-    g.waiting = @[]
