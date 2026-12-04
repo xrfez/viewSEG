@@ -1,13 +1,14 @@
 ## Records requests to the file manager in GUI tests with statically linked SDL.
 
-const canCaptureFolderLaunches* = defined(linux) and not defined(sdlShared)
+const canCaptureFolderLaunches* = defined(sdlStaticLinked)
+  ## Whether the selected SDL linkage supports wrapping file-manager requests.
 
 when canCaptureFolderLaunches:
   {.passL: "-Wl,--wrap=SDL_OpenURL".}
 
   var
-    captureFolderLaunches*: bool
-    folderLaunches*: seq[string]
+    captureFolderLaunches*: bool ## Intercepts requests while enabled.
+    folderLaunches*: seq[string] ## The intercepted URLs, in order.
 
   proc realOpenUrl(url: cstring): bool {.importc: "__real_SDL_OpenURL", cdecl.}
 

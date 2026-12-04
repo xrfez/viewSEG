@@ -67,6 +67,7 @@ when defined(linux) and not defined(sdlShared):
         sdlDeps.add flag
     switch("dynlibOverride", "SDL3")
     switch("passL", "-L" & quoteShell(staticDir) & " -lSDL3 " & sdlDeps.join(" "))
+    switch("define", "sdlStaticLinked")
   else:
     echo "config.nims: no static SDL3 (pkg-config sdl3, libSDL3.a); linking libSDL3.so"
 

@@ -14,6 +14,7 @@ template take(s: var GridFolderState; jobs: Jobs): bool =
   waitUntil((discard s.pollGrids(jobs); not s.counting))
 
 proc main*() =
+  ## Checks the chooser's grid counts, creation replies and cancellation.
   withFixtures fx:
     let project = fx.dir / "project" / "grids"
     let settings = fx.dir / "settings" / "grids"

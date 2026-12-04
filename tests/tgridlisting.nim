@@ -75,6 +75,7 @@ proc vanishedAfterStat(op: FsOp; path: string) =
   if op == foList: raise newOSError(OSErrorCode(2), path)
 
 proc main*() =
+  ## Checks grid counts and the reasons returned by incomplete directory listings.
   let folder = createTempDir("grid-listing-", "")
   defer: removeDir(folder)
   when defined(windows) and defined(gridMetadataFault):
