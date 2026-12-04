@@ -490,10 +490,13 @@ proc main*() =
       let cause = "there is no project.nif"
       let label = "status.refusal.label:"
       let tip = "status.refusal.tip:"
-      let deadline = getMonoTime() + initDuration(seconds = 10)
       var shown = false
       var hovering = false
+      var statusStart: MonoTime
+      var tooltipStart: MonoTime
+      var hoverFrame = 0
       proc look(f: FrameInfo) =
+        if f.index == 0: statusStart = getMonoTime()
         if f.core.sessions.len > 0:
           for name in f.markNames(label):
             let r = f.markOf(name)
@@ -503,10 +506,14 @@ proc main*() =
             if not hovering:
               f.moveMouse(vec2(r.pos.x + r.size.x / 2, r.pos.y + r.size.y / 2))
               hovering = true
+              tooltipStart = getMonoTime()
+              hoverFrame = f.index
           for name in f.markNames(tip):
             shown = asked in name and cause in name.toLowerAscii
           if shown: f.stop()
-        if getMonoTime() > deadline: f.stop()
+        if overdue(f.index, 60, statusStart) or
+            (hovering and overdue(f.index - hoverFrame, 60, tooltipStart)):
+          f.stop()
       let code = run(RunOptions(persist: true, configDir: some(config), project: some(asked),
         openPaths: @[record], windowSize: (1280, 800), onFrame: look,
         logDir: some(tmp / "status-logs"), indexCacheDir: some(tmp / "status-index")))
