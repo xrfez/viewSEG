@@ -13491,7 +13491,8 @@ proc startListing(state: var AppState; paths: seq[string]; title, folder: string
     by: CommandOrigin) =
   ## Lists the files `paths` (canonical) name in the file list, in place of
   ## what it listed, as `by` asked: a scan on the background lane
-  ## (`scanWork`). The file chosen stays chosen.
+  ## (`scanWork`). The file chosen stays chosen. A pending drop check is superseded.
+  state.browseDrop.cancel(state.jobs)
   if state.files.job != NoJob:
     discard state.jobs.cancel(state.files.job)
     state.oldScans.add state.files.job # it ends quietly
@@ -16416,8 +16417,8 @@ proc applyCmdBrowse(state: var AppState; cmd: Command) =
     if p.len > 0: paths.add canonical(p)
   if paths.len == 0: state.ignore(cmd, "no file or folder was named")
   else:
-    state.browseDrop.cancel(state.jobs)
     if cmd.projectDrop and paths.len == 1:
+      state.browseDrop.cancel(state.jobs)
       state.browseDrop.classify(paths[0], cmd, state.jobs, state.inbox.poster)
       return
     # A copy: as an argument beside `paths`, `paths[0]` would be moved.
