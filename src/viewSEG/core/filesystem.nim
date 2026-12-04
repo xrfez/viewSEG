@@ -900,7 +900,7 @@ type
     available*: bool ## the lock was taken and released
     failure*: string ## an error opening or checking it, distinct from a held lock
 
-proc tryFileLock(path: string; wait: Duration; probe: bool): FileLock {.raises: [].} =
+proc tryFileLock(path: string; wait: Duration): FileLock {.raises: [].} =
   try:
     enter(foOpen, path)
   except OSError as e:
@@ -909,11 +909,9 @@ proc tryFileLock(path: string; wait: Duration; probe: bool): FileLock {.raises: 
   let deadline = getMonoTime() + wait
   when defined(windows):
     let name = newWideCString(path)
-    let share = if probe: winlean.FILE_SHARE_READ or winlean.FILE_SHARE_WRITE or
-      winlean.FILE_SHARE_DELETE else: 0
     while true:
       let h = winlean.createFileW(name, winlean.GENERIC_READ or winlean.GENERIC_WRITE,
-        share, nil, winlean.OPEN_ALWAYS, winlean.FILE_ATTRIBUTE_NORMAL, 0)
+        0, nil, winlean.OPEN_ALWAYS, winlean.FILE_ATTRIBUTE_NORMAL, 0)
       if h != winlean.INVALID_HANDLE_VALUE: return FileLock(handle: h, locked: true)
       let err = osLastError()
       # a sharing or lock violation is another program holding it; any other
@@ -954,7 +952,7 @@ proc lockFile*(_: FileSystem; path: string; wait: Duration): FileLock {.raises: 
   ## fails for another reason (a drive without locks, no lock records left).
   ## The system lets it go when the program ends, however it ends. Let it go
   ## with `unlock`. A database file is never locked here (`failure` says so).
-  result = tryFileLock(path, wait, probe = false)
+  result = tryFileLock(path, wait)
 
 proc unlock*(_: FileSystem; l: var FileLock) {.raises: [].} =
   ## Lets the lock `lockFile` took go.
@@ -966,7 +964,7 @@ proc unlock*(_: FileSystem; l: var FileLock) {.raises: [].} =
 proc probeLockFile*(_: FileSystem; path: string): LockProbe {.raises: [].} =
   ## Tries the lock once, creates the lock file if needed, then releases any lock taken.
   ## The file stays in place so later opens keep locking the same file.
-  var attempt = tryFileLock(path, initDuration(), probe = true)
+  var attempt = fs.lockFile(path, initDuration())
   result = LockProbe(available: attempt.locked, failure: attempt.failure)
   fs.unlock(attempt)
 

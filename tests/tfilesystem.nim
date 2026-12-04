@@ -22,6 +22,7 @@
 ## `failure` empty, `aLockTheKernelCannotTakeIsSaid` waited out the wait and
 ## reported an empty failure ("empty failure").
 ## Assuming an absent lock file is available makes the ENOLCK probe report it can open.
+## Giving the Windows probe a shared handle makes "the probe accepted a shared reader" fail.
 
 import std/[monotimes, os, sequtils, strutils, times]
 import viewSEG/core/[filejobs, filekinds, threads]
@@ -31,6 +32,8 @@ when defined(linux):
   import utils/flockfail
 
 when defined(windows):
+  import std/winlean
+
   proc getShortPathNameW(long, short: WideCString; size: int32): int32 {.
     importc: "GetShortPathNameW", dynlib: "kernel32", stdcall.}
 
@@ -345,6 +348,20 @@ proc main*() =
       var ours = fs.lockFile(path, initDuration())
       doAssert ours.locked, "the failed lock left the file held: " & ours.failure
       fs.unlock(ours)
+
+  when defined(windows):
+    block aSharedReaderPreventsAnExclusiveLock:
+      let path = dir / "shared.lock"
+      writeFile(path, "")
+      let reader = createFileW(newWideCString(path), GENERIC_READ, FILE_SHARE_READ or
+        FILE_SHARE_WRITE, nil, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0)
+      doAssert reader != INVALID_HANDLE_VALUE, "could not open the shared reader"
+      defer: discard closeHandle(reader)
+      let probe = fs.probeLockFile(path)
+      var startup = fs.lockFile(path, initDuration())
+      defer: fs.unlock(startup)
+      doAssert not startup.locked, "startup took an exclusive handle while a reader held the file"
+      doAssert not probe.available and probe.failure.len == 0, "the probe accepted a shared reader"
 
   removeDir(dir)
   echo "tfilesystem: ok"
