@@ -16985,6 +16985,9 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckImportDatabase: state.importDatabase(cmd)
   of ckCloseProject:
     if not state.inProject: state.ignore(cmd, "no project is open")
+    elif state.defaultProject.isDefault(state.project.dir):
+      state.log.add(sevInfo, "project", "The default project stays open: it is the one " &
+        "open when no other is.")
     else:
       let name = state.project.doc.name
       state.leaveProject(restoreUser = true)
@@ -16992,6 +16995,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
       state.log.add(sevInfo, "project", "Closed the project " & name & ".")
       state.vendor.choice = VendorChoice()
       state.reloadVendorMaps()
+      state.openDefault(cmd.origin)
   of ckReloadVendors: state.reloadVendorMaps(loud = true)
   of ckVendorMap:
     if not state.inProject:

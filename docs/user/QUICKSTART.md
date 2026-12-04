@@ -49,10 +49,11 @@ read it and what can mislead. The words for each plot are in
 
 **Project**, between File and Edit, holds this job's folder: **New project...** makes
 one, **Open project...** and **Recent projects** open one, **Project...** opens its
-window (ticked while it is open) and **Close project** goes back to working without one.
-A project is open from the start: the first start makes one named **default** in your
-settings folder and opens it, and a start opens the project open at the last quit, else the
-default one (files given on the command line open in it).
+window (ticked while it is open) and **Close project** leaves it for the default project.
+A project is always open: the first start makes one named **default** in your settings
+folder and opens it, and a start opens the project open at the last quit, else the default
+one (files given on the command line open in it). Close project in the default project
+changes nothing and says so.
 The toolbar under the menu bar repeats the menus' most used items, in groups set
 apart by a thin line: Open file, Open folder, Reopen with options and Close file (grey while no file is shown); Undo and Redo
 (grey while there is nothing to undo or redo); a button for each plot of the selected

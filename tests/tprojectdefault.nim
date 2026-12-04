@@ -4,12 +4,15 @@
 ##   opens the same one: nothing made again, its id and its records database kept; it is
 ##   never "recent" and never the project reopened at the next start;
 ## - a project that is refused (another program has it open) or missing ends in the default
-##   project, and the sentence that says why the other was not opened stays shown.
+##   project, and the sentence that says why the other was not opened stays shown;
+## - Close leaves a project for the default; Close in the default changes nothing and says
+##   that it stays open.
 ##
 ## Seen to fail: with `openDefaultProject` opening nothing, "the default project was not
 ## made"; with the fallback in `takeOpened` left out, "a refused project did not end in the
 ## default"; with `openRefusal` cleared when the default opens, "the refusal is not shown";
-## with `takeOpened` keeping the default as a recent project and the one to reopen, `lastProject`
+## with the close arm not opening the default, "Close did not land in the default"; with
+## `takeOpened` keeping the default as a recent project and the one to reopen, `lastProject`
 ## held its folder.
 ##
 ## Quick; headless.
@@ -100,6 +103,24 @@ proc main*() =
       doAssert st.project.dir == home
       doAssert "Cannot open the project" in st.openRefusal, st.openRefusal
       doAssert st.said("Cannot open the project") == 1
+      st.finish()
+    block closeLandsInDefault:
+      var st = start(config)
+      st.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert st.settled(st.inProject and st.project.dir == canonical(job))
+      doAssert st.openRefusal.len == 0, st.openRefusal
+      doAssert st.settings.lastProject == canonical(job)
+      st.apply Command(kind: ckCloseProject)
+      doAssert st.settled(st.inProject and st.project.dir == home),
+        "Close did not land in the default: " & st.project.dir
+      doAssert st.settings.lastProject.len == 0, st.settings.lastProject
+      let revision = st.project.revision
+      st.apply Command(kind: ckCloseProject, origin: coAgent)
+      st.apply Command(kind: ckCloseProject)
+      doAssert st.settled(st.jobs.active.len == 0)
+      doAssert st.project.dir == home and st.project.revision == revision,
+        "Close in the default changed it"
+      doAssert st.said("The default project stays open") == 2
       st.finish()
     echo "tprojectdefault: ok"
 

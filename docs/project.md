@@ -599,8 +599,8 @@ the map are closed, and the project's opened: its document read, its lock taken,
 data folders and survey originals looked at, its first data folder found listed, its
 survey made from `survey.bin`, its windows arranged as it left them. Everything is read on
 jobs; the window stays at frame rate. **Project > Close project** writes what is pending,
-closes its files and survey in the same way and goes back to working without a project,
-with the user's own windows, presets and filters. There is no Save: a project is written
+closes its files and survey in the same way, brings the user's own windows, presets and
+filters back and opens the default project (below). There is no Save: a project is written
 as it changes.
 
 **The default project.** A project is open at every moment: when no other is, the project
@@ -617,6 +617,8 @@ database and lock. At a start:
   listed last, are opened in it once it is open.
 
 The default project never joins Recent projects and is never the project a start reopens.
+**Close project** in the default project changes nothing and says, in the Messages, that it
+stays open.
 
 **The window says which project is open:** the title (`viewSEG - Land 2026`, with
 `(read-only)` when it is), the right end of the toolbar (the project's icon and its name,
