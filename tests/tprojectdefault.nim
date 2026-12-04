@@ -13,7 +13,10 @@
 ## - a file opened or listed while the start's project is being opened, from the window or an
 ##   agent, waits and is opened in that project once it is open, also when the project of the
 ##   last run is missing and the default is opened instead; a shot log imported then is the
-##   project's.
+##   project's;
+## - the start's project open that ends without an answer (cancelled while its drive does not
+##   answer, and left) ends in the default project, the file opened meanwhile in it; the
+##   default's own open ended so leaves no project, opens none again, and opens the file.
 ##
 ## Seen to fail: with `openDefaultProject` opening nothing, "the default project was not
 ## made"; with the fallback in `takeOpened` left out, "a refused project did not end in the
@@ -23,12 +26,15 @@
 ## held its folder. With the default's failure said as any other project's, "Cannot make the
 ## default project" was not in the log. With `apply` not holding the commands of
 ## `WaitKinds` while a project is being opened, "the file opened in the gap was closed"; with
-## `ckImportShotLog` left out of them, "the shot log imported in the gap was dropped".
+## `ckImportShotLog` left out of them, "the shot log imported in the gap was dropped". With
+## `endProjectWork` only forgetting the open, "a cancelled open did not end in the default";
+## with it not answering the default's own open, or opening the default again after it, "the
+## file opened in the gap was not opened".
 ##
 ## Quick; headless.
 
-import std/[algorithm, os, sequtils, strutils]
-import viewSEG/core/[filesystem, project, shotlog, state]
+import std/[algorithm, os, sequtils, strutils, times]
+import viewSEG/core/[filesystem, jobs, project, shotlog, state]
 import viewSEG/core/app/defaultproject
 import utils/[faultyfs, fixtures, waiting]
 
@@ -58,6 +64,12 @@ proc files(dir: string): seq[string] =
   for f in walkDirRec(dir, relative = true):
     if f.extractFilename notin [LockName, OwnerName]: result.add f
   result.sort()
+
+proc opening(st: AppState; name: string): JobId =
+  ## The job that opens (or makes) the project in the folder `name`.
+  for j in st.jobs.active:
+    if j.spec.title.endsWith("the project " & name): return j.id
+  doAssert false, "no open of " & name & ": " & $st.jobs.active.mapIt(it.spec.title)
 
 proc finish(st: var AppState) =
   discard st.settled(st.jobs.active.len == 0)
@@ -172,6 +184,47 @@ proc main*() =
       doAssert st.settled(st.inProject and st.jobs.active.len == 0)
       doAssert st.project.dir == home
       doAssert st.sessions.anyIt(it.path == segy), "the file opened in the gap was closed"
+      st.finish()
+    block cancelledOpenEndsInDefault:
+      # The start's project open is cancelled while its drive does not answer, and left
+      # after `CancelGrace`: the default project is opened, and the file waits for it.
+      let segy = canonical(fx.oneTraceSegy())
+      let stalled = canonical(fx.dir / "Stalled")
+      fault(stalled, fkHang)
+      var st = start(config)
+      st.apply Command(kind: ckOpenProject, projectPath: stalled)
+      st.apply Command(kind: ckOpen, paths: @[segy])
+      doAssert waitUntil(hung() > 0), "the project open did not reach its drive"
+      st.apply Command(kind: ckCancelJob, job: st.opening("Stalled"))
+      advanceFsClock(CancelGrace + initDuration(seconds = 1))
+      doAssert st.settled(st.inProject and st.jobs.active.len == 0),
+        "a cancelled open did not end in the default"
+      doAssert st.project.dir == home, st.project.dir
+      doAssert st.sessions.anyIt(it.path == segy), "the file opened in the gap was not opened"
+      doAssert st.jobs.list.countIt(it.spec.title.startsWith("Open the project")) == 2,
+        $st.jobs.list.mapIt(it.spec.title)
+      release(stalled)
+      st.finish()
+    block cancelledDefaultOpensNone:
+      # The default's own open is cancelled the same way: no project is open, no open
+      # starts again, and the file opened meanwhile is opened with none.
+      let segy = canonical(fx.oneTraceSegy())
+      let other = fx.dir / "config6"
+      let stalled = canonical(other / DefaultProjectName)
+      fault(stalled, fkHang)
+      var st = start(other)
+      st.openDefaultProject()
+      st.apply Command(kind: ckOpen, paths: @[segy])
+      doAssert waitUntil(hung() > 0), "the default's open did not reach its drive"
+      st.apply Command(kind: ckCancelJob, job: st.opening(DefaultProjectName))
+      advanceFsClock(CancelGrace + initDuration(seconds = 1))
+      doAssert st.settled(st.sessions.anyIt(it.path == segy) and st.jobs.active.len == 0),
+        "the file opened in the gap was not opened"
+      doAssert not st.inProject
+      doAssert st.jobs.list.countIt(it.spec.title.endsWith("the project " &
+        DefaultProjectName)) == 1,
+        $st.jobs.list.mapIt(it.spec.title)
+      release(stalled)
       st.finish()
     block cannotBeMade:
       let other = fx.dir / "config3"

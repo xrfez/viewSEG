@@ -11017,7 +11017,7 @@ proc takeProject(state: var AppState; m: sink Msg) =
 
 proc endProjectWork(state: var AppState; job: JobInfo): bool =
   ## A project's job that ended without posting (failed or cancelled):
-  ## said, and forgotten.
+  ## said, and forgotten. An open that ends so is answered as one refused.
   template p: untyped = state.project
   result = true
   if job.id == p.job:
@@ -11025,6 +11025,10 @@ proc endProjectWork(state: var AppState; job: JobInfo): bool =
     if job.state == jsFailed:
       state.log.add(sevError, "project", "Cannot open the project " & p.jobDir & ": " &
         job.error & ".")
+    # no answer came: with no project open, the default is opened instead, unless this was
+    # its own open; what waits for an answer goes on then
+    if p.dir.len == 0 and not state.projectGap.isDefault(p.jobDir): state.openDefault(p.jobBy)
+    else: state.projectGap.answered()
   elif job.id == p.surveyJob:
     p.surveyJob = NoJob
     if job.state in {jsFailed, jsCancelled}:
