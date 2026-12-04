@@ -123,7 +123,7 @@ proc main*() =
     doAssert not v[0].canMoveUp and v[0].canMoveDown
     doAssert v[1].canMoveUp and v[1].canMoveDown
     doAssert v[2].canMoveUp and not v[2].canMoveDown
-    doAssert v[0].key == "/job/maps/a.tif"
+    doAssert v[0].key == "/job/maps" / "a.tif"
 
   echo "tunderlayrows: ok"
 
