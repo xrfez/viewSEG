@@ -62,10 +62,14 @@ func placeWords(dir: string): string =
   ## How a sentence names the project folder `dir`; "" is the default project.
   if dir.len == 0: "the default project" else: "the project " & dir
 
+func startsAgainWords*(dir: string): string =
+  ## How every sentence of a new start in the project folder `dir` begins: "viewSEG starts
+  ## again in the project <dir>", or "in the default project" for "".
+  "viewSEG starts again in " & placeWords(dir)
+
 func restartWords(dir: string): string =
   ## The sentence said when a new start is asked for.
-  "viewSEG starts again in " & (if dir.len == 0: "the default project" else: "the project " &
-    dir) & ": the window closes and opens again, and an agent's connection ends."
+  startsAgainWords(dir) & ": the window closes and opens again, and an agent's connection ends."
 
 func notStartedWords*(exe, dir, why: string): string =
   ## The sentence said when the new copy, the program `exe` opening the project folder

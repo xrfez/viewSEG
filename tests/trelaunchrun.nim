@@ -17,7 +17,9 @@
 ##
 ## Seen to fail: with the instance lock held to the end of the process, "no new copy
 ## answered" (the new copy said viewSEG is already running); with the new copy started
-## without agent control, "no new copy answered"; with the new copy opening `--project` as the
+## without agent control, "no new copy answered"; with the answer's sentence not begun by
+## `startsAgainWords` (the one sentence changed there, the answer's still built on its own),
+## the `restarting` check; with the new copy opening `--project` as the
 ## window's, "an agent's open project was saved". The answer sent before the server stops is
 ## tests/tagentserver.nim's.
 
@@ -75,16 +77,17 @@ proc projectOf(socket: string): JsonNode =
   let p = parseJson(r.text){"project"}
   if p != nil and p{"open"}.getBool: p else: nil
 
-proc change(socket: string; command: JsonNode; was: int; wanted: string): Duration =
-  ## Asks the copy `was` for a project change, sees it answered, `was` end and a new copy
-  ## answer on `socket` with the project `wanted` open; the time from the call to that answer.
+proc change(socket: string; command: JsonNode; was: int; wanted, asked: string): Duration =
+  ## Asks the copy `was` for a project change to `asked` ("" for the default project), sees
+  ## it answered, `was` end and a new copy answer on `socket` with the project `wanted` open;
+  ## the time from the call to that answer.
   var c = connectAgent(socket)
   doAssert c.fd >= 0 and c.initialize() != nil, "the program does not answer"
   let began = getMonoTime()
   let r = c.call("command", command)
   doAssert not r.failed, $command & " was not answered: " & $r
   let done = parseJson(r.text)
-  doAssert "starts again in" in done{"restarting"}.getStr, $done
+  doAssert done{"restarting"}.getStr.startsWith(startsAgainWords(asked) & ": "), $done
   doAssert c.readLine(initDuration(seconds = 10)) == "", "the connection did not end"
   c.close()
   var p: JsonNode = nil
@@ -137,12 +140,12 @@ proc main*() =
     let runs = max(1, parseInt(getEnv("VIEWSEG_RELAUNCH_RUNS", "1")))
     for run in 1 .. runs:
       let opened = change(socket, %*{"kind": "open project", "projectPath": second}, was,
-        second)
+        second, second)
       doAssert not first.running
       let copies = pidsOf(root)
       doAssert copies.len == 1, "copies: " & $copies
       was = copies[0]
-      let closed = change(socket, %*{"kind": "close project"}, was, home)
+      let closed = change(socket, %*{"kind": "close project"}, was, home, "")
       was = pidsOf(root)[0]
       echo "trelaunchrun: run ", run, ": open project answered again after ",
         opened.inMilliseconds, " ms, close project after ", closed.inMilliseconds, " ms"

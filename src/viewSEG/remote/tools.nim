@@ -28,6 +28,7 @@ import ../core/[agentask, agentlevel, explain, firstbreaks, gainlabel, geometry,
   optiondocs,
   pickstrip, properties, reportdocs, rulewords, shortcuts, state, traceorder, tracerules,
   treatas, units, versions]
+from ../core/app/relaunch import startsAgainWords
 import protocol, schema, agenttables
 
 const
@@ -517,8 +518,7 @@ proc runCommand*(state: var AppState; fe: Frontend; arguments: string;
     if kind == ckCorrelate: done["sentence"] = %correlateSentence(state)
     if state.takeNotKept: done["kept"] = %false
     if state.relaunchWanted and not restarting:
-      done["restarting"] = %("viewSEG starts again in " & (if state.relaunchProject.len == 0:
-        "the default project" else: "the project " & state.relaunchProject) &
+      done["restarting"] = %(startsAgainWords(state.relaunchProject) &
         ": this connection ends; connect again once it answers.")
     result = textResult($done, isError = ignored)
   finally:

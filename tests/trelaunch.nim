@@ -81,6 +81,7 @@ proc main*() =
       doAssert st.project.dir == home and st.project.revision == revision,
         "Open switched inside the program"
       doAssert st.said("viewSEG starts again in the project " & job) == 1
+      doAssert st.said(startsAgainWords(job) & ": the window closes") == 1
       doAssert st.relaunchBy == coWindow
       # a second change asked for meanwhile does not replace the first
       st.apply Command(kind: ckCloseProject)
@@ -156,6 +157,7 @@ proc main*() =
       doAssert st.project.dir == job, "Close left the project inside the program"
       doAssert st.settings.lastProject == "", "the closed project is still the one reopened"
       doAssert st.said("viewSEG starts again in the default project") == 1
+      doAssert startsAgainWords("") == "viewSEG starts again in the default project"
       st.finish()
     block quitLetsGoStagedLocks:
       # a project's lock noted for release, whose job has not run: the quit lets it go, so
