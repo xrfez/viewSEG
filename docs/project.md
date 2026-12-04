@@ -618,8 +618,8 @@ a portable copy, else the user's own: on Linux `~/.config/viewSEG/default`, on W
 database and lock. At a start:
 
 - the project named by `--project=<folder>` (a new start after a project change names it),
-  else the project open at the last quit, is opened; when it cannot be (another program has
-  it open, it is gone), the default project is opened instead, and the sentence that says why
+  else the project open at the last quit, is opened; when it cannot be (for example, another
+  program has it open, or the agent’s current level is below keep), the default project is opened instead, and the sentence that says why
   the other was not stays in the status line and the Messages;
 - otherwise the default project is opened, made first when its folder holds no `project.nif`
   (the first start), as New project makes one; files named on the command line, and the folder

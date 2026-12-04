@@ -28,6 +28,8 @@
 ## command line's file in it. Seen to fail: with the start browsing the command line's file
 ## and opening no project, "the start did not open the default project".
 ##
+## With a refused agent open returning before any job, the new copy had no project.
+##
 ## The new copy of a project change that cannot be started is said in the message box (the
 ## hook stands in for it), on stderr and in the session log, with the program and the
 ## system's reason; one that starts says nothing. Seen to fail: with the box left out of
@@ -41,6 +43,7 @@ when defined(posix):
   import std/posix
 when defined(linux):
   import utils/flockfail
+import utils/waiting
 import viewSEG
 import viewSEG/core/[filesystem, state]
 import viewSEG/core/app/[defaultproject, relaunch]
@@ -169,6 +172,41 @@ proc main*() =
         "the start did not open the default project: " & project
       doAssert shown, "the command line's file was not opened in the default project"
       doAssert fileExists(config / DefaultProjectName / "project.nif")
+
+    block refusedStartProject:
+      let config = tmp / "refused-start"
+      let made = tmp / "Made"
+      var old = initAppState()
+      old.keepDefaultProjectIn(config)
+      old.openDefaultProject()
+      doAssert waitUntil((discard old.drainInbox(); old.inProject))
+      old.relaunchOnProjectChange(true)
+      old.useLiveAgentLevel(alWrite)
+      old.apply Command(kind: ckNewProject, origin: coAgent, projectPath: made)
+      old.useLiveAgentLevel(alChange) # the approved make has not been taken in yet
+      doAssert waitUntil((discard old.drainInbox(); old.relaunchWanted))
+      let args = relaunchArgs(CarriedOn(levelGiven: true, level: old.agentLevel),
+        old.relaunchProject, old.relaunchBy)
+      discard old.shutdown()
+      let empty = tmp / "Empty"
+      createDir(empty)
+      for (cmd, reason) in [(parseCommandLine(args), "It needs keep"),
+          (parseCommandLine(["--project=" & empty]), "there is no project.nif")]:
+        var opened, refusal = ""
+        let deadline = getMonoTime() + initDuration(seconds = 60)
+        proc look(f: FrameInfo) =
+          opened = f.core.project.dir
+          refusal = f.core.openRefusal
+          if opened.len > 0 or f.core.jobs.active.len == 0 or getMonoTime() > deadline:
+            f.stop()
+        let code = run(RunOptions(persist: true, relaunch: true, configDir: some(config),
+          logDir: some(tmp / "refused-logs"), indexCacheDir: some(tmp / "refused-index"),
+          project: cmd.project, projectBy: if cmd.projectByAgent: coAgent else: coWindow,
+          agentLevel: cmd.agentLevel, onFrame: look))
+        doAssert code == 0
+        doAssert opened == canonical(config / DefaultProjectName),
+          "a refused start did not open the default project: " & opened
+        doAssert reason in refusal and cmd.project.get in refusal, refusal
 
     block alreadyRunning:
       const Sentence = "viewSEG is already running."

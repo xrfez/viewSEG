@@ -20,6 +20,7 @@
 ## - another project asked for while one is being opened is not opened, and the refusal says
 ##   to ask again once the other is open.
 ##
+## A cancelled open used to leave the refusal sentence empty.
 ## Seen to fail: with `openDefaultProject` opening nothing, "the default project was not
 ## made"; with the fallback in `takeOpened` left out, "a refused project did not end in the
 ## default"; with `openRefusal` cleared when the default opens, "the refusal is not shown";
@@ -217,6 +218,7 @@ proc main*() =
       doAssert st.sessions.anyIt(it.path == segy), "the file opened in the gap was not opened"
       doAssert st.jobs.list.countIt(it.spec.title.startsWith("Open the project")) == 2,
         $st.jobs.list.mapIt(it.spec.title)
+      doAssert stalled in st.openRefusal and "cancelled" in st.openRefusal, st.openRefusal
       release(stalled)
       st.finish()
     block cancelledDefaultOpensNone:

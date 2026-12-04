@@ -10036,6 +10036,14 @@ proc leaveProject(state: var AppState; restoreUser: bool; switchRecords = true) 
   state.localAt = ""
   if switchRecords: state.adoptRecords()
 
+proc openDefault(state: var AppState; by: CommandOrigin)
+
+proc openFailed(state: var AppState; sentence: string; tryDefault: bool; refused = false) =
+  state.log.add(sevError, "project", sentence)
+  let starting = not state.inProject and state.projectGap.dir.len > 0
+  if starting or refused: state.openRefusal = sentence
+  if starting and tryDefault: state.openDefault(coWindow)
+
 proc openProject(state: var AppState; dir: string; by: CommandOrigin; make = false;
     np = NewProject(); useSurvey = false; orMake = false) =
   ## Opens (with `make`, first makes; with `orMake`, makes when it holds no project) the
@@ -10052,7 +10060,10 @@ proc openProject(state: var AppState; dir: string; by: CommandOrigin; make = fal
   # a browse or show of a project folder reaches here after the door admitted the
   # listing. Opening the project is a keep: below keep, no job, so no lock file.
   if not make and by != coWindow and state.agentLevel < alKeep:
-    state.ignore(Command(kind: ckOpenProject, origin: by), needsKeepWords(state.agentLevel))
+    let reason = needsKeepWords(state.agentLevel)
+    if not state.inProject and state.projectGap.dir.len > 0:
+      state.openFailed("Cannot open the project " & dir & ": " & reason & ".", true)
+    else: state.ignore(Command(kind: ckOpenProject, origin: by), reason)
     return
   # with a project open, a new start of the program opens it (D368)
   let relaunch = state.relaunch.on and p.dir.len > 0
@@ -10633,22 +10644,14 @@ proc takeOpened(state: var AppState; m: sink Msg) =
   state.projectGap.answered()
   if not isDefault: state.openRefusal = "" # the default opened instead keeps saying why
   if news.failure.len > 0:
-    let sentence = "Cannot " & (if news.created: "make" else: "open") & " the " &
-      (if isDefault: "default project " else: "project ") & dir & ": " & news.failure &
-      (if isDefault: "; no project is open." else: ".")
-    state.log.add(sevError, "project", sentence)
-    if p.dir.len == 0 and state.projectGap.dir.len > 0:
-      state.openRefusal = sentence # why the run is in the default project, or in none
-      if not isDefault: state.openDefault(by)
+    state.openFailed(state.projectGap.failureWords(dir, news.failure, news.created), not isDefault)
     return
   let sentence = refusedOpen(news.doc.name, dir, news.lock, news.doc.version, news.owner)
   if sentence.len > 0:
-    state.openRefusal = sentence
-    state.log.add(sevError, "project", sentence)
     if news.lock.locked:
       discard state.jobs.submit(JobSpec(title: "Let the project go", lane: jlInteractive,
         cancellable: false), unlockWork(stageRelease(news.dir, news.lock)))
-    if not isDefault and p.dir.len == 0: state.openDefault(by)
+    state.openFailed(sentence, not isDefault, refused = true)
     return
   if made:
     discard state.jobs.submit(JobSpec(title: "Let the project go", lane: jlInteractive,
@@ -11048,13 +11051,10 @@ proc endProjectWork(state: var AppState; job: JobInfo): bool =
   result = true
   if job.id == p.job:
     p.job = NoJob
-    if job.state == jsFailed:
-      state.log.add(sevError, "project", "Cannot open the project " & p.jobDir & ": " &
-        job.error & ".")
-    # no answer came: with no project open, the default is opened instead, unless this was
-    # its own open; what waits for an answer goes on then
-    if p.dir.len == 0 and not state.projectGap.isDefault(p.jobDir): state.openDefault(p.jobBy)
-    else: state.projectGap.answered()
+    state.projectGap.answered()
+    let reason = if job.state == jsFailed: job.error else: "the open was cancelled"
+    state.openFailed(state.projectGap.failureWords(p.jobDir, reason),
+      not state.projectGap.isDefault(p.jobDir))
   elif job.id == p.surveyJob:
     p.surveyJob = NoJob
     if job.state in {jsFailed, jsCancelled}:

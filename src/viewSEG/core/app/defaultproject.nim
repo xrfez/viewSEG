@@ -39,6 +39,13 @@ func isDefault*(g: ProjectGap; dir: string): bool {.inline.} =
   ## Whether the project folder `dir` is the default project's.
   g.dir.len > 0 and dir == g.dir
 
+func failureWords*(g: ProjectGap; dir, reason: string; making = false): string =
+  ## The status and log sentence for a project that could not be opened or made.
+  let home = g.isDefault(dir)
+  "Cannot " & (if making: "make" else: "open") & " the " &
+    (if home: "default project " else: "project ") & dir & ": " & reason &
+    (if home: "; no project is open." else: ".")
+
 proc waitFor*(g: var ProjectGap; cmds: openArray[Command]) =
   ## `cmds` are applied, after those already waiting, once a project's open
   ## is answered.

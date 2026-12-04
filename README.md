@@ -63,7 +63,8 @@ including the original angular units of SEG P1. A map-only import uses a short c
 Short summaries identify stations by line and point, including numeric SPS stations.
 The records of each file (kills, reversals) live in a database file on your computer, and
 **Project > Database** writes a backup copy into the project folder or brings it back on
-another machine. A project is optional. See [projects](docs/project.md).
+another machine. If the requested project cannot open at startup, viewSEG opens the default
+project and shows the reason in the status line. See [projects](docs/project.md).
 
 **Spectra and analysis.** Amplitude spectra of any window of traces, live as you move,
 plus correlation of uncorrelated vibroseis records, slicing of continuous recordings by
