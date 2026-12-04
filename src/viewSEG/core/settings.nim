@@ -15,13 +15,13 @@
 ## Every field has a default.
 ##
 ## Changed only through `Command`s (`core/state`): `ckSettings` for the
-## whole object, `ckAgentLevel` for the level agent control runs at, and the
-## plot window's own commands (display, sort, display
+## whole object, `ckMapFilters` for the Map window's filters, `ckAgentLevel` for
+## the level agent control runs at, and the plot window's own commands (display, sort, display
 ## header, trace filter), which the new plot window defaults follow. Saved as NIF
 ## (`core/settingsnif`) by `AppState`, which keeps two: those in effect for
-## the session, and those the user left by hand, which are saved (an
-## agent's changes are for the session only; `carried` takes the user's
-## change from one to the other).
+## the session and the saved copy. A click and an admitted `ckMapFilters`
+## command update both. `carried` takes a settings change made in the window
+## from one to the other.
 
 import std/[math, sequtils]
 import agentlevels, components, displaypresets, geometry, itempool, join, log, mapkinds, noisearea,

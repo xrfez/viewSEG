@@ -85,6 +85,7 @@ type
     ckUnloadSurvey = "unload survey"     ## take a survey file's layer out of the survey
     ckMapView = "map view"               ## what the map shows (zoom, pan, size)
     ckMapBack = "map back"               ## the map's view before the last gesture
+    ckMapFilters = "map filters"         ## set and keep which filters the Map window shows
     ckMapLayer = "map layer"             ## show or hide a layer of the map
     ckSelectPoints = "select points"     ## change the points selected on the map, and their traces
     ckHoverPoints = "hover points"       ## the points under the map's pointer, and their traces
@@ -413,6 +414,8 @@ type
       mapView*: MapView ## what the map shows now
       mapRemember*: bool ## a gesture starts: keep the view it replaces for back
     of ckMapBack: discard
+    of ckMapFilters:
+      mapFilters*: set[MapFilter] ## the whole enabled set, by name, or [] to clear it
     of ckMapLayer:
       mapLayer*: MapLayerKey ## the layer: its kind, file and role
       shown*: bool ## drawn, or hidden

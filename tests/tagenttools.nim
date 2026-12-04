@@ -50,6 +50,9 @@
 ## not loaded onto the map, the map part's check after `join geometry` (no S
 ## file's sources). With a derived session's virtual key left in `path`,
 ## the correlate check finds `correlated\u0000` in a tool reply.
+## Without the map filters command, "map filters failed at keep" names the missing
+## kind. With its level lowered, "map filters door" catches admission at change.
+## With the core refusal removed, "map filters core gate" catches a direct edit.
 
 import std/[base64, json, math, monotimes, os, sequtils, sets, strutils, tables, times]
 import viewSEG/core/[components, geometry, receivergather, session, settingsnif, state]
@@ -260,6 +263,43 @@ proc main*() =
     problems.setLen 0
     decode(parseJson("""{"fixedClip":null,"gainDb":-6}"""), d, "display", problems)
     doAssert problems.len == 0 and d.fixedClip != d.fixedClip and d.gainDb == -6
+
+  block mapFilters:
+    withFixtures fx:
+      let path = fx.dir / SettingsFileName
+      var st = initAppState()
+      defer: st.shutdown()
+      st.keepSettingsIn(fx.dir, loadSettings(path))
+      let fe = Frontend()
+      let command = """{"kind":"map filters","mapFilters":["noisy","DC offset"]}"""
+      var applied = false
+      let answer = st.runCommand(fe, command, applied)
+      doAssert applied and not answer.isError, "map filters failed at keep: " & answer
+      let map = st.stateReport(fe, """{"parts":["map"]}""").body["map"]
+      let filters = map["filters"]
+      doAssert filters.len == 2 and filters.hasKey("noisy") and filters.hasKey("DC offset")
+      doAssert answer.body["filters"] == filters
+      let schema = commandSchema()["properties"]
+      doAssert %"map filters" in schema["kind"]["enum"]
+      doAssert schema["mapFilters"]["items"]["enum"].len == 23
+      for level in [alChange, alLook]:
+        st.useLiveAgentLevel(level)
+        applied = false
+        let refused = st.runCommand(fe, """{"kind":"map filters","mapFilters":[]}""", applied)
+        doAssert not applied and refused.isError and "needs keep" in refused and
+          "this run is at " & agentLevelWord(level) in refused, "map filters door: " & refused
+        st.apply Command(kind: ckMapFilters, origin: coAgent, mapFilters: {})
+        doAssert st.settings.map.filters == {mfNoisy, mfDcOffset}, "map filters core gate"
+      st.flushFiles()
+      doAssert loadSettings(path).settings.map.filters == {mfNoisy, mfDcOffset}
+      st.useLiveAgentLevel(alKeep)
+      let unchanged = st.runCommand(fe, """{"kind":"map filters"}""", applied)
+      doAssert applied and not unchanged.isError and unchanged.body["filters"] == filters
+      let cleared = st.runCommand(fe, """{"kind":"map filters","mapFilters":[]}""", applied)
+      doAssert applied and not cleared.isError and cleared.body["filters"].len == 0
+      doAssert not st.stateReport(fe, """{"parts":["map"]}""").body["map"].hasKey("filters")
+      st.flushFiles()
+      doAssert loadSettings(path).settings.map.filters == {}
 
   block pictures:
     # the frontend only reads pixels back; scaling and encoding are pure work

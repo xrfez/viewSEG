@@ -95,7 +95,7 @@ proc main*() =
         elif wait > 800:
           failed = steps[at].name & " did not happen"
           f.stop()
-    let code = run(RunOptions(windowSize: (1400, 900),
+    let code = run(RunOptions(windowSize: (1400, 900), agentSocket: fx.dir / "agent.sock",
       theme: forceDark, userThemeDir: some(fx.dir / "no-user-themes"),
       indexCacheDir: some(fx.dir / "cache"), onFrame: onFrame))
     doAssert code == 0, "run() exit code " & $code

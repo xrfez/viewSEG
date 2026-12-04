@@ -80,8 +80,8 @@ const FilterOrder* = [mfDead, mfUndecodable, mfKilled, mfNoisy, mfLouder, mfWeak
 static: doAssert FilterOrder.len == ord(high(MapFilter)) + 1, "a filter is not listed"
 
 const
-  NoSettingsCommand = "The settings command is not offered to an agent: the user ticks this in" &
-    " the Layers list."
+  FilterChange = "command \"" & $ckMapFilters & "\": mapFilters (the whole enabled list, by" &
+    " filter name, or [] to clear it). Requires keep."
   LayerChange = "command \"" & $ckMapLayer & "\": mapLayer (the layer's \"mapLayer\" in" &
     " state's map layers; the highlight's is {\"kind\": \"highlight\"}), shown (true or false," &
     " true when left out), mapScale (the size of the layer's items" &
@@ -152,7 +152,7 @@ func filterDocs*(st: AppState): seq[OptionDoc] =
     result.add OptionDoc(id: "map.filter." & slug($f),
       label: filterLabel(f, h), explain: filterTip(f, h, st.amplitudeInEffect.outlierZ),
       value: (if on: "on" else: "off"),
-      available: why.len == 0, whyNot: why, refused: NoSettingsCommand)
+      available: why.len == 0, whyNot: why, change: FilterChange)
 
 func roleName*(r: PointRole; many: bool): string =
   ## "Sources", "Receiver": a point's role as the map says it.

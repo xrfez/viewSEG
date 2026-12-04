@@ -64,9 +64,9 @@
 ##
 ## **What is saved, and who changed it.** Every command says where it came
 ## from (`Command.origin`): a window, or agent control. A change from
-## either changes what the program shows and uses, but only the user's own
-## reaches what is saved for the next run (`keeps`): the state holds the
-## settings in effect (`settings`) and those as the user left them by hand
+## either changes what the program shows and uses. The user's changes and
+## admitted option commands such as `ckMapFilters` are saved for the next run.
+## The state holds the settings in effect (`settings`) and those kept
 ## (`keptSettings`, what is saved), and every change of the settings goes
 ## through one template (`change`) that makes it on the second only when
 ## `keeps` says so. What a command starts and a job finishes (an open's
@@ -17160,6 +17160,9 @@ proc applyCommand(state: var AppState; cmd: Command) =
     state.map.setView(keptMap(cmd.mapView, state.map.limits), cmd.mapRemember)
   of ckMapBack:
     discard state.map.goBack()
+  of ckMapFilters:
+    if not state.refuseBelowKeep(cmd):
+      state.change(coWindow, s): s.map.filters = cmd.mapFilters
   of ckMapLayer:
     if cmd.mapScale != 0 and not validScale(cmd.mapScale):
       state.ignore(cmd, "a layer's size scale is from " & $MinLayerScale & " to " &

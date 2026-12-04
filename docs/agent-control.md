@@ -152,6 +152,7 @@ schema (in the tool list) gives every field and value; the most used:
 | `undo edit`, `redo edit` | | Takes back the last change to the edits of the panel's file, or makes it again, as Edit > Undo and Redo; `state`'s panel says what each would do (`undo`, `redo`) |
 | `list file memory` | | Reads again what is remembered about files, as Edit > File memory... does; `state`'s `memory` part gives it |
 | `map view` | `mapView` (`centre`: `x`, `y`; `perPixel`: survey units a pixel) | Pans and zooms the map, as you would |
+| `map filters` | `mapFilters` (array of filter names from the command schema, or `[]` to turn them all off) | Replaces the entire enabled set and returns `filters` with the same entries as `state`’s `map.filters`. Omitting the array keeps the current set. Requires keep and saves the selection in `settings.nif` |
 | `map layer` | `mapLayer` (as `state` names it), `shown` | Shows or hides a layer of the map (`shown` defaults to true) |
 | `select points` | `points` (`layer`, `role`, `point`), `pointMode`, `jump`, `zoomMap` | Selects points on the map, and their traces; with `jump`, the main panel also shows the record of the first (as a click on a source does); with `zoomMap`, the map centres on the points and zooms to a few station spacings round them (never farther out than it was). A point of a shot log's layer chooses every row of that shot (a shot taken twice has two) and the traces of the file shown that belong to them |
 | `select shot log rows` | `shotLogId`, `shotRows`, `shotTraces` | Chooses rows of a loaded shot log: their points on the map are selected; with `shotTraces`, the traces of the file shown that belong to those shots too, and the first is shown. No row clears the choice |
@@ -464,6 +465,7 @@ The table says, for each kind, its class and whether it is offered today.
 | `unload survey` | change | yes |
 | `map view` | change | yes |
 | `map back` | change | yes |
+| `map filters` | keep | yes |
 | `map layer` | change | yes |
 | `select points` | change | yes |
 | `hover points` | look | yes |
@@ -565,20 +567,21 @@ Turn agent control on for agents you would let do what you can do in the windows
   gives the paths of what is listed and open, the program's folder and working folder
   (your user name is often in them) and the newest messages; `screenshot` gives pictures
   of viewSEG's own window, nothing else on your screen.
+- **It can keep map filters.** At keep or write, `map filters` updates the Map window
+  and saves the enabled set in `settings.nif`.
 - **It changes the plot as you would, for this session only.** What it does shows and
   acts exactly as if you had done it: the display, gain, filters, display header, sort and display presets
   it sets are what a new plot starts with until you quit, the theme it picks is the program's
   until then, and the files and folders it opens are
-   in File > Open recent until then. Nothing of it is saved in `settings.nif`: not the
-   defaults for new plots, not the recent files and folders. A Files window sort, filter,
+   in File > Open recent until then. Plot defaults and recent files and folders stay
+   as last saved by the user. A Files window sort, filter,
    controller or vibrator, a Records or Trace rules window sort, an Output window write choice, a Slice dialog choice, or a map layer's size scale or show tick, an agent sets is kept in `layout.nif` when agent control is at
    keep or write (an Output window, Slice dialog or map layer choice only with a project open); at look or change it lasts the session only. The windows' arrangement is never an agent's to change.
    What you change by hand is saved as always, also while an agent is connected, and
    only your change: if an
   agent set the gain and you then pick another display mode, the mode is saved and the
-  gain stays as you last set it. When viewSEG starts again, everything is as you last left
-  it by hand, whatever agents did, except a Files window sort, filter, controller or vibrator, a Records
-  or Trace rules window sort, an Output window write choice, a Slice dialog choice or a map layer's size scale or show tick (those three only with a project open), an agent kept at keep or write. An export of the settings writes yours. Messages and
+  gain stays as you last set it. Saved settings and layouts are restored when viewSEG starts
+  again. A settings export includes the map filters kept by an agent. Messages and
   the session log still list every command an agent gave. Opening a file writes its index
   cache, as when you open it. Numbers no control would take are brought within the
   controls' ranges.

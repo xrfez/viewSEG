@@ -28,7 +28,7 @@ proc main*() =
     for d in docs:
       doAssert d.id.startsWith("map.filter.") and d.label.len > 0 and d.explain.len > 0, $d
       doAssert d.id == d.id.toLowerAscii and not ids.containsOrIncl(d.id), "id: " & d.id
-      doAssert d.value == "off" and d.change.len == 0 and d.refused.len > 0, $d
+      doAssert d.value == "off" and "map filters" in d.change and d.refused.len == 0, $d
       doAssert d.available == (d.whyNot.len == 0), "a reason when it is not available: " & $d
 
   block filterIsOnWhenSettingsSay:

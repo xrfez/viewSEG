@@ -336,6 +336,14 @@ func clipped(xs: openArray[int]; limit: int): JsonNode =
 
 # ------------------------------------------------------------- command --
 
+proc mapFilterResults(state: AppState; limit: int): JsonNode =
+  ## The enabled Map filters and their findings on the record shown.
+  result = newJObject()
+  let hits = state.filterHits
+  for f in state.settings.map.filters:
+    result[$f] = %*{"state": $hits[f].state, "count": hits[f].count, "note": hits[f].note,
+      "traces": clipped(hits[f].traces, limit)}
+
 proc prefill(state: AppState; given: Command; c: var Command) =
   ## What a command of `c`'s kind keeps when not given: its panel's display,
   ## filters, display header, view, trace filter, order and polarity now (`c` is
@@ -356,6 +364,7 @@ proc prefill(state: AppState; given: Command; c: var Command) =
   case c.kind
   of ckEdit, ckOwnFilter, ckTimeShift: c.on = true
   of ckMapView: c.mapView = state.map.view
+  of ckMapFilters: c.mapFilters = state.settings.map.filters
   of ckMapLayer: c.shown = true
   of ckSpectrum:
     c.spectrumOf = if given.spectrumOf == NoPanel: MainPanel else: given.spectrumOf
@@ -521,6 +530,7 @@ proc applyCommand(state: var AppState; fe: Frontend; arguments: string;
       if e.source == "commands" and e.severity >= sevWarning: ignored = true
     var done = %*{"command": $kind, "ignored": ignored, "messages": said}
     if kind == ckCorrelate: done["sentence"] = %correlateSentence(state)
+    if kind == ckMapFilters: done["filters"] = state.mapFilterResults(DefaultListed)
     if state.takeNotKept: done["kept"] = %false
     if state.relaunchWanted and not restarting:
       done["restarting"] = %restartingAnswer(state.relaunchProject)
@@ -924,12 +934,7 @@ proc mapJson(state: AppState; limit: int): JsonNode =
     "sourcesWithFile": x.pointRefs.len}
   # The filters shown, on the record shown: what each found.
   if state.settings.map.filters != {}:
-    let hits = state.filterHits
-    var filters = newJObject()
-    for f in state.settings.map.filters:
-      filters[$f] = %*{"state": $hits[f].state, "count": hits[f].count, "note": hits[f].note,
-        "traces": clipped(hits[f].traces, limit)}
-    result["filters"] = filters
+    result["filters"] = state.mapFilterResults(limit)
     let n = state.recordQc.noise
     if n.ready:
       result["noise"] = %*{"area": n.areaWords, "notes": n.notesWords,
