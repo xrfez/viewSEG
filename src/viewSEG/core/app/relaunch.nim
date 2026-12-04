@@ -29,21 +29,23 @@ type
     ## The requested project and the choices saved from the last run.
     project*: Option[string] ## normalized explicit folder; some("") asks for default
     by*: CommandOrigin       ## who explicitly asked for the project
-    reopenLast*: bool
-    lastProject*, defaultProject*, recentFolder*: string
+    reopenLast*: bool        ## whether startup may reopen the saved project
+    lastProject*: string     ## saved project folder, or "" when none was saved
+    defaultProject*: string  ## default project folder, or "" when there is no configured default
+    recentFolder*: string    ## last listed data folder, or "" when none was saved
 
   StartPath* = object
     ## A startup argument or drop, classified by the caller.
-    path*: string
+    path*: string    ## the normalized path supplied on the command line or in the drop
     project*: string ## normalized project folder, or "" for a data path
 
   StartChoice* = object
     ## Which project to try first, and what to browse once it is open.
-    dir*: string
-    by*: CommandOrigin
-    makeDefault*: bool
-    files*: seq[string]
-    quiet*: bool ## the recently listed folder is only listed again
+    dir*: string        ## the project folder to try first, or "" when none was chosen
+    by*: CommandOrigin  ## origin used to open the chosen project
+    makeDefault*: bool  ## create the chosen project if it is the default and has no document
+    files*: seq[string] ## data paths to browse once a project has opened
+    quiet*: bool        ## the recently listed folder is only listed again
 
   Relaunch* = object
     ## Whether a project change starts the program again, and the change asked for.

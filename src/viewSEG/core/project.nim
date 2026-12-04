@@ -297,44 +297,44 @@ type
 
   StartProjectNews* = object
     ## Data paths and the refused first attempt, if any, of a startup open.
-    files*: seq[string]
-    quiet*: bool
-    useOrigin*: bool ## the chosen project opened for the explicit request's origin
-    refusal*: string
+    files*: seq[string] ## data paths to browse once a project has opened
+    quiet*: bool        ## list the recent folder quietly, without opening its first file
+    useOrigin*: bool    ## the chosen project opened for the explicit request's origin
+    refusal*: string    ## the first refusal after a successful fallback, otherwise ""
 
   ProjectNews* = object
     ## A project's job's result, for the UI thread.
-    dir*: string                    ## the project folder
-    folders*: seq[PlaceLook]        ## pnOpened, pnLooked: each data folder
-    originals*: seq[OriginalLook]   ## pnOpened, pnLooked: each survey file's original
+    dir*: string                         ## the project folder
+    folders*: seq[PlaceLook]             ## pnOpened, pnLooked: each data folder
+    originals*: seq[OriginalLook]        ## pnOpened, pnLooked: each survey file's original
     case kind*: NewsKind
     of pnOpened:
-      startup*: Option[StartProjectNews]
+      startup*: Option[StartProjectNews] ## startup data and any refusal kept after fallback
       doc*: ProjectDoc
-      failure*: string              ## why it could not be opened or made; "" when it was
-      refusal*: string              ## why a project whose document was read cannot be used
-      problems*: seq[string]        ## what in its document could not be used
-      lock*: FileLock               ## taken: this program writes the project
-      owner*: Owner                 ## who holds the lock, when it was not taken
-      layout*: string               ## the project's window arrangement; "" for none
-      windows*: WindowBook          ## its window book; the default when the file has none
-      layoutFound*: bool            ## a layout file was read
-      created*: bool                ## made by New project
-      storeThere*: bool             ## `survey.bin` is there, of the size the document says
+      failure*: string                   ## why it could not be opened or made; "" when it was
+      refusal*: string                   ## why a project whose document was read cannot be used
+      problems*: seq[string]             ## what in its document could not be used
+      lock*: FileLock                    ## taken: this program writes the project
+      owner*: Owner                      ## who holds the lock, when it was not taken
+      layout*: string                    ## the project's window arrangement; "" for none
+      windows*: WindowBook               ## its window book; the default when the file has none
+      layoutFound*: bool                 ## a layout file was read
+      created*: bool                     ## made by New project
+      storeThere*: bool                  ## `survey.bin` is there, of the size the document says
     of pnSurvey:
-      geometry*: ref SurveyGeometry ## moved, never shared; nil when it failed
+      geometry*: ref SurveyGeometry      ## moved, never shared; nil when it failed
       survey*: JoinSurvey
-      layers*: int                  ## the layers posted before it
+      layers*: int                       ## the layers posted before it
       unused*: seq[string]
         ## the copies of the files it left out (another of their kind is later in the store)
-      restoreMs*: float64           ## how long the restore took
+      restoreMs*: float64                ## how long the restore took
       surveyFailure*: string
     of pnKept:
       copies*: seq[SurveyCopy]
       store*: StoreInfo
       keptFailure*: string
-      updated*: bool                ## the copies were updated from their originals
-      refused*: seq[string]         ## copies no longer in the document that were not removed, and why
+      updated*: bool                     ## the copies were updated from their originals
+      refused*: seq[string]              ## copies no longer in the document that were not removed, and why
     of pnImporting:
       identities*: seq[ImportFile]
     of pnLooked, pnOriginals:

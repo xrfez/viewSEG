@@ -29,6 +29,8 @@ attributes on its `HWND`:
 - The frame follows the **theme**, not Windows' own light/dark setting: a light
   theme on a dark Windows has a light title bar. With View > Theme > Follow
   system the two agree.
+- **The first frame** shows the chosen theme. The main window starts hidden
+  while viewSEG applies the theme and opens the startup project.
 - **Every window**: the main window, and each window Dear ImGui opens when a
   panel is dragged out of the main window, or a menu or tooltip goes past its
   edge. The SDL3 backend's `Platform_CreateWindow` is wrapped, so a new window
@@ -134,10 +136,6 @@ before opens where it was (as before).
 - **Icons at 125 %**: the icon file has no 20 and 40 pixel images, so Windows
   scales the 24 and 48 pixel ones there. Hand-drawn 20 and 40 pixel images
   would be sharper; add them to `res/viewSEG.ico`.
-- **The first frame**: the main window is shown before the theme is loaded,
-  so for a moment its title bar is SDL's (the system's light or dark), then
-  the theme's. Showing the window only after its first frame would hide
-  that.
 - **Windows' accent colour**: a theme could take Windows' accent colour (the
   colour of focus, links and the current tab) instead of its own: an option
   for the theme files, later.
