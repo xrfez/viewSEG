@@ -121,7 +121,9 @@ proc reportConflicts(preplot: SurveyPreplot; to: Poster; ctx: JobContext) =
 proc fillSurveySpec*(held: string): JobSpec =
   ## The job that writes the survey in memory into the job tables. It needs
   ## `held` (the records database) to itself, so a hold on that file keeps it queued.
-  JobSpec(title: "Store the survey", lane: jlBackground, exclusive: @[held], auto: true)
+  ## Survey writes for that database run in submission order.
+  JobSpec(title: "Store the survey", lane: jlBackground, exclusive: @[held], auto: true,
+    ordered: true)
 
 proc fillSurveyWork*(access: RecordsAccess; geo, oGeo: ptr SurveyGeometry;
     keep: bool; to: Poster; preplot: ptr SurveyPreplot = nil): JobWork =
@@ -152,8 +154,9 @@ proc fillSurveyWork*(access: RecordsAccess; geo, oGeo: ptr SurveyGeometry;
 proc surveyClearSpec*(held: string): JobSpec =
   ## The job that empties the survey's job-table rows. It needs `held` (the
   ## records database) to itself, so a hold on that file keeps it queued.
+  ## Survey writes for that database run in submission order.
   JobSpec(title: "Clear survey tables", lane: jlBackground, exclusive: @[held],
-    auto: true)
+    auto: true, ordered: true)
 
 proc surveyClearWork*(access: RecordsAccess; to: Poster): JobWork =
   ## Asks one `clearSurveyRows` of `access.store`. Sends nothing when cancelled

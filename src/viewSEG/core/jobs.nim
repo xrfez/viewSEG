@@ -126,6 +126,8 @@ type
     cancellable*: bool = true
       ## false for a job that must run once submitted: `cancel` and `remove`
       ## refuse it (until it has finished), `stop` does not
+    ordered*: bool
+      ## Keeps submission order with other ordered jobs that need the same files in this lane.
 
   JobProgress* = object
     ## How far a job is: `done` of `total` units (bytes, traces), and the
@@ -527,14 +529,23 @@ proc cancel*(jobs: Jobs; id: JobId): bool =
 
 proc reorder*(jobs: Jobs; id: JobId; position: int): bool =
   ## Moves queued job `id` to `position` in its lane's queue (0 runs next;
-  ## clamped to the queue). False when `id` is not queued.
+  ## clamped to the queue and to the job's place among conflicting ordered jobs).
+  ## False when `id` is not queued.
   let q = jobs.obj
   withLock q.lock:
     let i = q.find(id)
     if i < 0 or q.recs[i].info.state != jsQueued: return false
-    let lane = q.recs[i].info.spec.lane
-    q.unqueue(i)
-    q.queue[lane].insert(id, clamp(position, 0, q.queue[lane].len))
+    let spec = q.recs[i].info.spec
+    let lane = spec.lane
+    let before = q.queue[lane].find(id)
+    q.queue[lane].delete(before)
+    var target = clamp(position, 0, q.queue[lane].len)
+    if spec.ordered:
+      for k, other in q.queue[lane]:
+        let peer = q.recs[q.find(other)].info.spec
+        if peer.ordered and conflicts(spec, peer):
+          target = if k < before: max(target, k + 1) else: min(target, k)
+    q.queue[lane].insert(id, target)
     inc q.revision
     broadcast(q.changed)
     result = true

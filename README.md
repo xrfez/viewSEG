@@ -73,9 +73,9 @@ Short summaries identify stations by line and point, including numeric SPS stati
 The records of each file (kills, reversals) live in a database file on your computer, and
 **Project > Database** writes a backup copy into the project folder or brings it back on
 another machine. When the project adopts a survey, it updates the planned positions
-for the R or S files supplied. Importing only X or O keeps those positions. Clear survey empties
-the receiver results and the preplot tables.
-It keeps the shot-log rows. A project is optional. See [projects](docs/project.md).
+for the R or S files supplied, in import order. Importing only X or O keeps those positions.
+Clear survey empties the receiver results and the preplot tables. It keeps the shot-log rows.
+A project is optional. See [projects](docs/project.md).
 
 Start viewSEG with a project folder or its `project.nif` to work directly
 in that project. Any data files supplied with it open there too. To switch projects from

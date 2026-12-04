@@ -15,6 +15,7 @@
 ##
 ## Without ordered import rows, full and partial imports missed the placed positions
 ## and the S conflict. Replacing receivers on an S or X refresh lost loaded counts.
+## Giving the second fill priority restored the first import's source positions.
 ## Cancelling a queued R/S fill at a later S import lost the R rows. Trusting
 ## only the stored kind for a header-only S file left a stale source on reopen.
 ## Counting only the station geometry of a split X import lost the shot template.
@@ -320,6 +321,22 @@ proc main*() =
     doAssert st.jobs.hold(db)
     st.joinStations()
     doAssert st.settle(st.project.survey == srLoaded and st.storeQueued(db))
+    let revised = root / "queued-revision.s"
+    var revision = ""
+    for line in lines(Land & ".s"):
+      if line.startsWith("H") or line.startsWith("S"):
+        revision.add(line.replace("2002585.0", "2002588.0") & "\n")
+        if line.startsWith("S"): break
+    writeFile(revised, revision)
+    st.joinAt(Shots, sps(revised))
+    doAssert st.settle(st.project.survey == srLoaded and st.queuedFills(db).len == 2)
+    let newer = st.queuedFills(db)[1]
+    st.apply Command(kind: ckReorderJob, reordered: newer, position: 0)
+    discard st.jobs.release(db)
+    doAssert st.settle(st.jobs.active.len == 0)
+    doAssert cell(db, "SELECT count(*) FROM preplot_receiver") == 96
+    doAssert cell(db, "SELECT count(*) FROM preplot_source") == 1, "the older fill ran last"
+    doAssert cell(db, "SELECT count(*) FROM preplot_source WHERE easting=2002588") == 1
     let empty = root / "empty.s"
     var headers = ""
     for line in lines(Land & ".s"):
