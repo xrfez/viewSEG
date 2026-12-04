@@ -2566,7 +2566,9 @@ start viewSEG with `--reset-windows`: the windows are as at a first start (every
 shown and docked) and the main window opens in the middle of the primary screen at its
 default size. Every other setting stays as it is, and the arrangement is saved as usual
 from then on. Ctrl+Shift+R does the same in a running viewSEG, if the main window has the
-keyboard. Deleting `layout.nif` in the settings folder also works, with viewSEG closed.
+keyboard. Deleting `layout.nif` in the folder of the project viewSEG opens at the start (the
+default project's is `default/layout.nif` in the settings folder) also works, with viewSEG
+closed.
 
 **Your kills, polarity reversals and per-trace filters are remembered with each file**, by what the file
 holds, not by its name: rename or move a file, open it again (in this run or the next),

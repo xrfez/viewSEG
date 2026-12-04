@@ -179,6 +179,7 @@ type
     previewKept: bool ## the preview ends with a pick of another theme
     appliedTheme: string ## the settings' theme last followed
     layoutLoads: int ## the core's `layoutLoads` last followed
+    startReset: bool ## --reset-windows: the start's project does not arrange the windows
     layoutName: array[MaxLayoutName + 1, char] ## the name typed in "Save layout"
     askLayoutName: bool ## open the "Save layout" popup this frame
     keepsLayouts: bool
@@ -2364,10 +2365,12 @@ proc arrange(ui: var Ui; text: string) =
   ui.checkPlaces = CheckFrames
 
 proc followLayouts(ui: var Ui) =
-  ## A layout `core` loaded (Window > a preset, Load, Import layout) is shown.
+  ## A layout `core` loaded (Window > a preset, Load, Import layout, a project) is shown;
+  ## with --reset-windows, not the one of the project opened at the start.
   if ui.core.layoutLoads != ui.layoutLoads:
     ui.layoutLoads = ui.core.layoutLoads
-    ui.arrange(ui.core.loadedLayout.imgui)
+    if not ui.startReset: ui.arrange(ui.core.loadedLayout.imgui)
+  if ui.startReset and ui.core.projectOpening.len == 0: ui.startReset = false
   if ui.arrangeNext.isSome:
     ui.arrange(ui.arrangeNext.get)
     ui.arrangeNext = none(string)
@@ -2526,6 +2529,7 @@ proc run*(opts = RunOptions()): int =
   let last = if opts.persist and not opts.resetWindows: loadLayoutFile(configDir /
       LayoutFileName) else: LoadedLayout()
   var ui = initUi(window, opts, loaded, configDir)
+  ui.startReset = opts.resetWindows
   ui.windows.installHandler() # before a layout is read: it says which windows are hidden
   if place.note.len > 0: ui.core.report(place.severity, "window", place.note)
   for n in leapNotes: ui.core.report(n.severity, "leap seconds", n.text)

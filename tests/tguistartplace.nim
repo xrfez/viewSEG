@@ -19,8 +19,10 @@
 ## one unplugged and the desktop's own placing are not covered (the rules
 ## are tested on made-up screens in `tscreens`).
 ##
-## Seen to fail: with the layout file read in spite of `resetWindows`,
-## "files is not docked after --reset-windows"; with `createMainWindow`
+## The layout is the one of the project open at the start, the default project's.
+##
+## Seen to fail: with the layout file read in spite of `resetWindows`, or the start's
+## project arranging the windows after it, "files is not docked after --reset-windows"; with `createMainWindow`
 ## opening at the saved place when it is off every screen, "the main window
 ## is not on the screen after --reset-windows: (pos: (x: 6000.0 ..."; with
 ## the size of a main window larger than any screen kept, "the main window
@@ -32,7 +34,7 @@ import std/[monotimes, options, os, strutils]
 import viewSEG/core/[geometry, layouts, screens, settings, settingsnif, state]
 import viewSEG/ui/imgui/app
 import viewSEG/view/theme
-import utils/[fixtures, waiting]
+import utils/[defaultproj, fixtures, waiting]
 
 const ids = ["plot", "files", "records", "map", "headers", "jobs", "Messages"]
 
@@ -82,7 +84,7 @@ proc main*() =
   withFixtures fx:
     let path = fx.surveySegy()
     let config = fx.dir / "config"
-    createDir(config)
+    discard makeDefaultProject(config) # the layout is the default project's
     let assets = currentSourcePath().parentDir.parentDir / "assets"
     proc options(reset = false): RunOptions =
       RunOptions(openPaths: @[path], theme: forceDark, persist: true,
@@ -108,7 +110,7 @@ proc main*() =
       s.window = window
       s.files.followLatest = true # a setting --reset-windows leaves alone
       writeFile(config / SettingsFileName, settingsDocument(s))
-      writeFile(config / LayoutFileName, layoutDocument(Layout(imgui: imgui)))
+      writeFile(defaultLayoutIn(config), layoutDocument(Layout(imgui: imgui)))
 
     proc defaultPlace(f: FrameInfo; what: string) =
       let m = f.mainWindowRect
@@ -141,7 +143,7 @@ proc main*() =
     doAssert run(options(reset = true).withHook(reset)) == 0
     doAssert checked, "the run ended before the windows were checked"
     var problems: seq[string]
-    let saved = readLayout(readFile(config / LayoutFileName), LayoutFileName, problems).imgui
+    let saved = readLayout(readFile(defaultLayoutIn(config)), LayoutFileName, problems).imgui
     doAssert "Hidden=aux,missing,quality,vibfolder,output,shotlog,rules\n" in saved and
       "Pos=" & $int(screen.size.x - 150) notin saved,
       "the scrambled layout is still saved: " & saved
