@@ -207,10 +207,22 @@ proc main*() =
       if wait < 6: return false
       f.shot "stamove-project.png"
       f.hasMark("project.moves") and f.hasMark("project.move.remove.0"))
+    proc reach(f: FrameInfo; mark: string): bool =
+      ## Brings `mark` into view in the Project window by the wheel (the project's survey is
+      ## listed above the moves); true when it is.
+      let w = f.markOf("project")
+      let c = f.markOf(mark).centre
+      if c.y > w.pos.y + w.size.y - 8 or c.y < w.pos.y + 40:
+        if wait mod 4 == 1:
+          f.moveMouse(w.centre)
+          f.scrollWheel(w.centre, if c.y > w.pos.y + w.size.y - 8: -3 else: 3)
+        return false
+      true
     step("Remove took the move away", noop, proc (f: FrameInfo): bool =
       if f.core.project.doc.stationMoves.len == 0 and not f.hasMark("project.move.0"):
         return near(f.keysAt(hovered - f.core.sessions[0].base).rcvX, header.x + 50.0)
-      if wait mod 6 == 3: f.click(f.markOf("project.move.remove.0").centre)
+      if f.reach("project.move.remove.0") and wait mod 6 == 3:
+        f.click(f.markOf("project.move.remove.0").centre)
       false)
 
     var at = 0

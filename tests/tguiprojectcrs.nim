@@ -1,8 +1,8 @@
 ## The Project window's coordinate-system section and its chooser, in the running
 ## frontend, headless, driven by real clicks:
 ##
-## - a project with no system shows "Not set" and Choose...; the section is there with no
-##   project open too (for this run);
+## - a project with no system shows "Not set" and Choose...; the section is there in the
+##   default project too, after Close;
 ## - Choose... opens the chooser, which asks for the list of systems (read on a job) and
 ##   shows it; typing "texas south central" narrows it to rows; the first row is picked and
 ##   OK (or a double-click on the row) sets the project's system through `ckProjectCrs`
@@ -104,7 +104,9 @@ proc main*() =
         if it.size.x > 0 and not f.projectWindows.shown and wait mod 5 == 0: f.click(it.centre)
         f.projectWindows.shown and then(f))
 
-    step("the program is up", noop, proc (f: FrameInfo): bool = f.markOf("menu.Project").size.x > 0)
+    # the start's project (the default) opens first: a project made meanwhile is refused
+    step("the program is up", noop, proc (f: FrameInfo): bool =
+      f.markOf("menu.Project").size.x > 0 and f.core.inProject)
     proc makeJob(f: FrameInfo) =
       f.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[fx.dir / "field"])
     step("a project is made", makeJob, proc (f: FrameInfo): bool =
@@ -174,8 +176,9 @@ proc main*() =
       c.isSome and "Texas South Central" in c.get.name and f.markOf("crs.query").size.x == 0)
     press("project.crs.clear", proc (f: FrameInfo): bool = f.core.mapCrs.isNone)
     proc closeJob(f: FrameInfo) = f.apply Command(kind: ckCloseProject)
-    step("the project is closed", closeJob, proc (f: FrameInfo): bool = not f.core.inProject)
-    step("with no project open the section is there", noop, proc (f: FrameInfo): bool =
+    step("the project is closed", closeJob, proc (f: FrameInfo): bool =
+      f.core.project.dir == f.core.defaultProjectDir)
+    step("in the default project the section is there", noop, proc (f: FrameInfo): bool =
       f.markOf("project.crs.change").size.x > 0)
 
     let opts = RunOptions(windowSize: (1400, 900), theme: forceDark, persist: true,

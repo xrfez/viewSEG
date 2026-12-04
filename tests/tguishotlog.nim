@@ -196,6 +196,7 @@ proc main*() =
           f.markOf("menu.Project").size.x > 0 and f.windowSize == (1920, 1080))
       step("Project", proc (f: FrameInfo) = f.click(f.markOf("menu.Project").centre),
         proc (f: FrameInfo): bool = f.markOf("menu.Import shot log...").size.x > 0)
+      # the summary ends with where the log is kept: the open project, the default one
       step("import the sample", proc (f: FrameInfo) =
         f.click(f.markOf("menu.Import shot log...").centre),
         proc (f: FrameInfo): bool =
@@ -205,7 +206,7 @@ proc main*() =
             doAssert f.markNames("shotlog.time 0 2024-03-01 00:00:00.000000").len > 0,
               "row 0 time was " & $f.markNames("shotlog.time 0 ")
           result = "shotlog.csv" in line and "200 rows" in line and "22 columns" in line and
-            line.endsWith("session only") and point >= 0 and
+            line.endsWith("default") and point >= 0 and
             f.windowPlace("shotlog").inSight and
             ("shotlog.cell 0 " & $point & " 1000") in f.markNames("shotlog.cell 0 ") and
             f.markNames("shotlog.time 0 2024-03-01 00:00:00.000000").len > 0
@@ -470,7 +471,7 @@ proc main*() =
         proc (f: FrameInfo): bool =
           let line = f.summaryLine
           "bad-shotlog.csv" in line and "2 rows" in line and not line.endsWith("0 problems") and
-            line.endsWith("session only") and f.markNames("shotlog.allowon").len == 0 and
+            line.endsWith("default") and f.markNames("shotlog.allowon").len == 0 and
             f.markOf("shotlog.allowbox").size.x > 0
         , 2000)
       step("Problems only", proc (f: FrameInfo) =
@@ -508,7 +509,7 @@ proc main*() =
       step("the log removed", removeLogs, proc (f: FrameInfo): bool =
         f.core.shotLogCount == 0 and f.markOf("shotlog").size.x > 0 and
           f.summaryLine.startsWith("No shot log is loaded.") and
-          f.summaryLine.endsWith("session only"))
+          f.summaryLine.endsWith("default"))
 
       var at = 0
       var started = false

@@ -90,7 +90,9 @@ proc main*() =
       result = proc (f: FrameInfo) =
         f.apply Command(kind: ckUnderlay, underlayDo: uaAdd, underlayFile: file)
 
-    step("the program is up", noop, proc (f: FrameInfo): bool = f.markOf("menu.Project").size.x > 0)
+    # the start's project (the default) opens first: a project made meanwhile is refused
+    step("the program is up", noop, proc (f: FrameInfo): bool =
+      f.markOf("menu.Project").size.x > 0 and f.core.inProject)
     proc makeJob(f: FrameInfo) =
       f.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[fx.dir / "field"])
     step("the writable project is made", makeJob, proc (f: FrameInfo): bool =

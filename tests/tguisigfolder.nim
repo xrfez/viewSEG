@@ -25,7 +25,7 @@
 import std/[monotimes, options, os, strutils, tables]
 import viewSEG/core/[filelist, geometry, state, windowbook]
 import viewSEG/ui/imgui/app
-import utils/[fixtures, sigfiles, waiting]
+import utils/[defaultproj, fixtures, sigfiles, waiting]
 import parseSSDAT
 import parseSSVIB
 
@@ -138,7 +138,7 @@ proc main*() =
     doAssert stage == 7, "stopped at stage " & $stage
     block nameChosen:
       let config = fx.dir / "name chosen"
-      createDir(config)
+      discard makeDefaultProject(config) # the layout is the default project's
       let nameOf = proc (p: string): string = "files.row " & p.extractFilename
       var
         stage = 0
@@ -177,7 +177,7 @@ proc main*() =
               next()
             else: (failed = "the Name click was not kept: " & $f.core.windows.files.order; f.stop())
         of 2: # the layout is in its file before the program stops
-          if "(ordername)" in readFile(config / LayoutFileName).multiReplace((" ", ""), ("\n", "")):
+          if "(ordername)" in readFile(defaultLayoutIn(config)).multiReplace((" ", ""), ("\n", "")):
             f.stop()
         else: discard
         if overdue(wait, 1200, since): (failed = "stage " & $stage & " did not happen"; f.stop())
