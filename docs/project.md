@@ -597,9 +597,10 @@ after the chooser closes, the reason appears in **Messages** for the current pro
 If a job stops, the chooser shows why and leaves out counts that have yet to arrive.
 The chooser lists the missing grids reported by the project's survey files. Re-importing
 with a seismic file open refreshes the list from that join, including when it can use a
-grid you just installed. Each grid appears once, with its download address when available. **Datum grids...** opens this
-part of the chooser while the project's coordinate system is locked. Clearing the
-survey clears its grid list.
+grid you just installed. Each grid appears once, with its download address when available.
+**Datum grids...** opens this part of the chooser while the project's coordinate system
+is locked. Clearing the survey clears its grid list. The chooser stays on the grid view
+until you click **Close**.
 
 While the project has a survey imported, the system is locked. **Change...** and **Clear** say
 "The project's coordinate system cannot be changed while the project has a survey: remove the

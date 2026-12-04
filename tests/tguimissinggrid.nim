@@ -9,6 +9,8 @@
 ## Without the project grid search path, the new join still reported the installed grid.
 ## Using the map layer's report for the new join kept the grid in the chooser even
 ## after the join reported no missing grids.
+## Reading the lock anew each frame turned the open grid view into the CRS editor
+## as soon as the survey was cleared.
 ##
 ## Needs a display: the tester provides Xvfb on Linux.
 ## Not on Windows: nimProjStatic is built for Windows only with zig.
@@ -71,7 +73,8 @@ proc checkImport(withSeismic: bool) =
     var openFrom = 0
     var importSerial = 0
     let deadline = getMonoTime() + initDuration(seconds = 120)
-    var opts = RunOptions(windowSize: (1280, 900), indexCacheDir: some(fx.dir))
+    var opts = RunOptions(windowSize: (1280, 900), indexCacheDir: some(fx.dir),
+      agentLevel: some(alKeep))
     opts.onFrame = proc (f: FrameInfo) =
       if getMonoTime() > deadline:
         for e in f.core.log:
@@ -169,7 +172,7 @@ proc checkImport(withSeismic: bool) =
         if f.markOf("crs.chooser").size.x > 0:
           doAssert f.markOf(Warning).size.x > 0,
             "the reopened project's chooser did not show the missing grids"
-          f.apply Command(kind: ckClearSurvey)
+          f.apply Command(kind: ckClearSurvey, origin: if withSeismic: coAgent else: coWindow)
           inc step
         else:
           f.clickProject("project.crs.grids")
@@ -179,8 +182,14 @@ proc checkImport(withSeismic: bool) =
           doAssert f.markOf(Warning).size.x == 0, "the open chooser kept the old grid warning"
           doAssert f.markOf("project.crs.grids").size.x == 0,
             "a project without missing grids should hide the grids button"
+          doAssert f.markOf("crs.grids.close").size.x > 0 and
+            f.markOf("crs.query").size.x == 0 and f.markOf("crs.ok").size.x == 0 and
+            f.markOf("crs.cancel").size.x == 0,
+            "clearing the survey switched the open grid view to the CRS editor"
           inc step
-          f.stop()
+      of 15:
+        if f.markOf("crs.chooser").size.x > 0: f.click("crs.grids.close")
+        else: step = 18
       of 16:
         let grids = project / "grids"
         createDir(grids)
@@ -201,9 +210,16 @@ proc checkImport(withSeismic: bool) =
             "the chooser still names the installed grid after the seismic import"
           removeFile(project / "grids" / GridName)
           step = 10
+      of 18:
+        if f.markOf("crs.chooser").size.x > 0:
+          doAssert f.markOf("crs.query").size.x > 0 and f.markOf("crs.cancel").size.x > 0,
+            "opening Change after Close should show the CRS editor"
+          inc step
+          f.stop()
+        else: f.clickProject("project.crs.change")
       else: discard
     doAssert run(opts) == 0
-    doAssert step == 15
+    doAssert step == 19
 
 proc main*() =
   when HaveCoords:

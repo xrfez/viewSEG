@@ -40,6 +40,7 @@ type
     gridPaths: seq[string]
     grids: GridFolderState
     gridsRead: bool
+    gridsOnly: bool         ## the open chooser has switched to the grid view
     proposals: seq[HeadRow] ## what the survey files' headers say, by file (made on opening
                             ## and when the survey or the list changes, never every frame)
     seenSurvey: int         ## the survey's revision the proposals were made from
@@ -53,6 +54,7 @@ proc open*(c: var CrsChooser) =
   c.filters = CrsFilters()
   c.searched = false
   c.gridsRead = false
+  c.gridsOnly = false
   c.seenSurvey = -1
 
 func unitWords*(word: string): string =
@@ -188,7 +190,7 @@ proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
   ## Draws the chooser while it is open. The result is the code of the system the user
   ## accepted with OK this frame, else "". `needCatalog` is set while the list is wanted
   ## and not yet asked for (the caller asks the state for it).
-  ## When the project's system is locked, `gridsOnly` shows its grid information and controls.
+  ## `gridsOnly` switches to the grid view, which stays open until the user clicks Close.
   result = ""
   if c.asked:
     igOpenPopup_Str(PopupId.cstring, 0)
@@ -201,7 +203,8 @@ proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
   if not igBeginPopupModal(PopupId.cstring, nil, 0): return
   c.shownFrame = igGetFrameCount()
   marks.markWindow("crs.chooser")
-  if gridsOnly:
+  c.gridsOnly = c.gridsOnly or gridsOnly
+  if c.gridsOnly:
     c.drawGrids(st, t, marks)
     if igButton("Close", ImVec2_c(x: igGetFontSize() * 6, y: 0)):
       c.close()
