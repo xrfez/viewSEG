@@ -33,7 +33,9 @@ src/viewSEG/platform/         OS integration that needs raw OS APIs (Windows res
 
 A window start (`caRun` in `src/viewSEG.nim`) takes the lock `lockFile` already uses,
 waiting not at all, on `instance.lock` in the user's data folder (`platform/paths.configDir`,
-where the database lives, and not a project's `.lock`) and holds it until the process ends.
+where the database lives, and not a project's `.lock`) and holds it until the process ends,
+or, when a project change ends the run, until its quit is done: then `releaseInstance` lets
+it go, and the new copy is started (`ui/imgui/app.startAgain`, `platform/newcopy`).
 A second start on that folder says viewSEG is already running and ends, in the same message
 box as a start that cannot open a window, and on stderr. `--version`, `--paths`, `--help`,
 `--coords-check`, `--mcp-stdio` and `--mcp-call` do not take the lock. A lock that cannot
@@ -44,7 +46,7 @@ be taken for a reason other than another copy holding it does not stop the start
 | `core` | `AppState` (open files, panels and their layers, the selection, the message log, the survey: where sources and receivers are, with a spatial index), `Command`s (each user intent as data), jobs in three lanes (prefetch through parseSEG's `Prefetcher`, processing through processSEG plans and its pool; results posted to a main-thread inbox), thread guards and the frame watchdog, kernels (colour maps, decimation, picking, cursor readout), map maths (tiles, projections, hit-testing) | `ui`, `gpu`, `platform`, any toolkit, SDL, OpenGL |
 | `view` | View models such as `PanelView`, `TableModel`, `TreeModel`, `PlotSeries` and the map's `MapLayerView`. Each has plain-Nim geometry (`Vec2`, `Rect`, `Rgba`) and a `revision` counter that bumps on change | `ui`, `gpu`, `platform`, any toolkit |
 | `gpu` | OpenGL 3 objects behind small procs: upload a sample tile as `R32F` textures (`textures`), the density shader and its colour-map LUT (`density`), the wiggle shader (`wiggle`), the plot's image that draws a panel's tiles with them (`plotimage`), the pictures under the map, drawn as textured triangles in pieces with premultiplied blending (`mapunderlay`), and the map's image of the survey's points (`mappoints`). It loads the GL functions it needs itself (`gpu/gl`), through a loader the frontend passes in (`SDL_GL_GetProcAddress`), so it imports no GL binding package | `ui`, any toolkit (OpenGL itself is allowed) |
-| `platform` | `winres` (compile-time manifest, icon, version info), window chrome (`chrome`: DWM attributes and icons on a native window handle), the tray's cleanup on a fatal signal (`trayguard`), config paths, free space of the drive a folder is on (`diskspace`: Linux and Windows; a folder that does not exist yet is answered from its nearest existing parent), and whatever else needs raw OS APIs. Services the windowing library already has (SDL3: file dialogs, system theme, tray) are wrapped in `ui/<toolkit>/shell` instead, because only `ui` may import SDL | `ui`, `core`, any toolkit |
+| `platform` | `winres` (compile-time manifest, icon, version info), window chrome (`chrome`: DWM attributes and icons on a native window handle), the tray's cleanup on a fatal signal (`trayguard`), config paths, free space of the drive a folder is on (`diskspace`: Linux and Windows; a folder that does not exist yet is answered from its nearest existing parent), the start of a new copy of the program that outlives this one (`newcopy`: a project change), and whatever else needs raw OS APIs. Services the windowing library already has (SDL3: file dialogs, system theme, tray) are wrapped in `ui/<toolkit>/shell` instead, because only `ui` may import SDL | `ui`, `core`, any toolkit |
 | `remote` | Agent control (below, "Agent control"): the Model Context Protocol subset, the server thread and its socket, the tools, the command schema made from `Command`, and the stdio bridge an MCP client starts. A front end beside the windows: it reads `AppState` and posts `Command`s, on the UI thread, when the frontend calls it once per frame | `ui`, `gpu`, `view`, `platform`, any toolkit |
 | `ui/imgui` | The frame loop, docking layout and viewports, widgets that draw view models, input → `Command`, and `shell` (SDL3's file dialog, system theme and tray; results come back as inbox messages); starts agent control and gives it the screenshot and the drawn view | (top layer) |
 
@@ -1139,7 +1141,13 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   open the display presets and the plot's filters a window changes go to the project,
    not the settings, and `saveArrangement` writes the project's `layout.nif` (the
    arrangement and the windows' job settings); closing it
-  (`leaveProject`) brings back the user's own. The document is written by the disk thread
+  (`leaveProject`) brings back the user's own. In the program a project change, with a
+  project open, is not made here: the frontend turns `relaunchOnProjectChange` on, the
+  command records the project the new start opens (`core/app/relaunch`; New makes the
+  project first, on its job, without opening it), and the frontend quits as for Quit and
+  starts the program again with `--project=<folder>` and, when agent control is on, its
+  socket and level. A state without the frontend (the core's tests) changes the project in
+  place. The document is written by the disk thread
   as the settings are; `survey.bin` by its job, renamed only when whole. One program at a
   time writes a project: the first holds `.lock` (`fs.lockFile`) and names itself in
   `owner.nif`; a second does not open it (the log and the status line say why).
@@ -1664,6 +1672,8 @@ type
                              # count may come from
     crs: CrsState            # core/app/crsstate: survey header units, the library's
                              # list, the run's system and the choices still waiting
+    relaunch: Relaunch       # core/app/relaunch: a project change as a new start, once
+                             # asked for: the project, the make job it waits for
     inbox: Inbox             # Poster handles for workers; freed with the last handle
     disk: DiskIo             # core/diskio: the session log, settings and layouts, off this thread
     watch: FolderWatch       # core/watch: the folder listed and the open files, looked at

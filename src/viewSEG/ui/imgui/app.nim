@@ -48,7 +48,8 @@ import ../../core/[agentask, filesystem, geometry, leapfile, ofile, pickstrip, r
   state, watchdog, writeest]
 from ../../core/vibfolderqc import FolderRow
 from ../../core/editmarks import shiftWords
-import ../../platform/[diskspace, paths, trayguard, trayhost]
+import ../../core/app/relaunch
+import ../../platform/[diskspace, newcopy, paths, trayguard, trayhost]
 import ../../remote/control
 import curveplot as curveplotui
 import ../../view/[breakbars, breakpaint, editwait, jobstatus, missingwords, outputwords, plotink,
@@ -312,6 +313,13 @@ type
     tray*: bool
       ## the program's icon may be in the system tray (`Settings.tray`); the
       ## program sets it, tests choose (a tray loads GTK on Linux)
+    project*: Option[string]
+      ## the project folder to open at the start (`--project`), in place of the one open at
+      ## the last quit; "" for the default project; none for the usual start
+    relaunch*: bool
+      ## Project > Open, New and Close, with a project open, quit and start the program
+      ## again in the chosen project (`core/app/relaunch`); the program sets it, tests
+      ## choose (without it the project changes inside the window)
     simulate: set[StartupStep] ## tests: these steps fail without being tried
 
 proc readPixel*(frame: FrameInfo; x, y: int): Rgba =
@@ -2035,6 +2043,13 @@ proc claimInstance*(folder: string): InstanceClaim {.raises: [].} =
   if lock.failure.len == 0: return icAlreadyRunning
   icStarted
 
+proc releaseInstance*() {.raises: [].} =
+  ## Lets go the data folder's lock `claimInstance` took, at the end of a quit
+  ## after which this copy starts its new copy (a project change): the new
+  ## copy takes it.
+  for l in heldInstanceLocks.mitems: fs.unlock(l)
+  heldInstanceLocks.setLen 0
+
 proc sayAlreadyRunning*(instead: proc (text: string) {.closure, raises: [].} = nil): int
     {.raises: [].} =
   ## Says `AlreadyRunningText` on stderr and in the same message box a start
@@ -2443,6 +2458,29 @@ proc initUi(window: ptr SDL_Window; opts: RunOptions; loaded: LoadedSettings;
     result.say("No assets folder found next to the program; using the built-in theme " &
       "and font.", mlWarning)
 
+proc startAgain(ui: var Ui; carried: CarriedOn): int =
+  ## After the quit of a project change: lets go the data folder's lock and
+  ## starts the new copy of the program in the project asked for, with what
+  ## `carried` holds; 0. When it cannot be started, says so on stderr and in
+  ## the session log, and returns 1.
+  releaseInstance()
+  let project = ui.core.relaunchProject
+  let why = startCopy(getAppFilename(), relaunchArgs(carried, project))
+  if why.len == 0: return 0
+  let text = "viewSEG could not be started again in " & (if project.len == 0:
+    "the default project" else: "the project " & project) & ": " & why
+  toStderr text
+  if ui.core.logFile.len > 0:
+    try:
+      var f: syncio.File
+      if fs.open(f, ui.core.logFile, fmAppend):
+        try: f.write fileLine(LogEntry(time: getTime(), severity: sevError, source: "project",
+          text: text))
+        finally: fs.closeChecked(f, ui.core.logFile)
+    except IOError, OSError:
+      discard # standard error has it
+  1
+
 proc run*(opts = RunOptions()): int =
   ## Opens the main window and runs the event loop until the window closes, the
   ## user quits, or `opts.maxFrames` frames are drawn. Returns the process exit
@@ -2557,13 +2595,23 @@ proc run*(opts = RunOptions()): int =
   if mapError.len > 0:
     ui.say("The map cannot be drawn: " & mapError, mlError)
   if opts.agent: ui.toggleAgent()
+  ui.core.relaunchOnProjectChange(opts.relaunch)
   let (awake, asleep) = (frontendOf(addr ui, false), frontendOf(addr ui, true))
-  # A project is open at every moment: the one open at the quit, else the
-  # default project (made at the first start); without kept settings, none.
-  if opts.openPaths.len > 0:
+  # A project is open at every moment: the one named on the command line, else the one
+  # open at the quit, else the default project (made at the first start); without kept
+  # settings, none.
+  if opts.project.isSome and opts.project.get.len > 0:
+    # (a project that cannot be opened leaves the default project open instead; the files
+    # named wait for the one that opens)
+    ui.core.apply Command(kind: ckOpenProject, projectPath: opts.project.get)
+    if opts.openPaths.len > 0:
+      ui.core.apply Command(kind: ckBrowse, paths: opts.openPaths, showFirst: true)
+  elif opts.openPaths.len > 0:
     # The command line's files, opened in the default project once it is open.
     ui.core.openDefaultProject([Command(kind: ckBrowse, paths: opts.openPaths,
       showFirst: true)])
+  elif opts.project.isSome: # (`--project` alone)
+    ui.core.openDefaultProject()
   elif opts.persist and ui.core.settings.reopenProject and
       ui.core.settings.lastProject.len > 0:
     # The project open at the quit, opened again (it lists its own folder);
@@ -2717,8 +2765,12 @@ proc run*(opts = RunOptions()): int =
         ui.core.report(sevWarning, "frame", report.get)
     ui.echoNewLog()
     ui.core.persist()
+    if ui.core.relaunchWanted: ui.running = false # a project change: quit, then start again
   stopGeneratePreview()
   hideTray() # the icon goes first: the rest of the quit can take a moment
+  # What the new copy of a project change is given: agent control as it is now.
+  let carried = CarriedOn(agent: ui.agent.running, socket: ui.agent.path,
+    level: ui.core.agentLevel, levelGiven: opts.agentLevel.isSome)
   # The quit waits a fifth of a second for the agents' socket to go (its
   # folder may not answer), then the core's threads (`shutdown`).
   ui.agent.stop(ui.core, getMonoTime() + initDuration(milliseconds = 200))
@@ -2743,4 +2795,7 @@ proc run*(opts = RunOptions()): int =
   when RoutedChecks:
     if opts.onFrame != nil and not opts.allowToolkitErrors and checkCount() > 0:
       raise newException(AssertionDefect, "Dear ImGui's checks failed:\n" & checkReport())
+  if ui.core.relaunchWanted:
+    SDL_HideWindow(window)
+    return ui.startAgain(carried)
   0

@@ -16,6 +16,11 @@
 ## this run. It does not change the settings file. A word that is not one of
 ## those is refused at start.
 ##
+## `--project=<folder>` opens the project in that folder at the start, in
+## place of the one open at the last quit; `--project` alone (or with nothing
+## after `=`) opens the default project. Project > Open, New and Close start
+## the program again with it (docs/project.md).
+##
 ## `--reset-windows` starts with the windows as at a first start, for when
 ## they are arranged so that the menus cannot be reached: the default layout
 ## (every window shown and docked in the main window) and the main window on
@@ -39,6 +44,7 @@
 
 import std/[options, os, strutils]
 import viewSEG/core/[agentlevels, coords, vendormaps, versions]
+from viewSEG/core/app/relaunch import ProjectOption
 import viewSEG/platform/[paths, winres] # winres: Windows manifest, icon, version, subsystem
 import viewSEG/remote/client
 
@@ -46,7 +52,8 @@ const frontend {.strdefine.} = "imgui"
 
 const
   Usage = "usage: viewSEG [--version] [--paths | --where] [--coords-check] [--help] " &
-    "[--reset-windows] [--mcp[=<socket>]] [--mcp-level=<level>] [--] [file ...]\n" &
+    "[--reset-windows] [--project[=<folder>]] [--mcp[=<socket>]] [--mcp-level=<level>]\n" &
+    "               [--] [file ...]\n" &
     "       viewSEG --mcp-stdio[=<socket>]\n" &
     "       viewSEG --mcp-call[=<socket>] <tool> [<arguments as JSON>] [--png=<file>]"
   Help* = """
@@ -59,6 +66,10 @@ Options:
                       windows are arranged so that the menus cannot be reached;
                       Window > Reset the windows (Ctrl+Shift+R) does the same in
                       a running viewSEG. Every other setting stays as saved.
+  --project[=<folder>]
+                      Open the project in that folder at the start, in place
+                      of the one open at the last quit; alone, the default
+                      project.
   --mcp[=<socket>]    Turn agent control on for this run: an MCP client can
                       operate viewSEG through the socket (--paths names the
                       default one).
@@ -104,14 +115,17 @@ type
     agentLevel*: Option[AgentLevel]
       ## caRun: the level for this run (`--mcp-level`); none uses the settings
     resetWindows*: bool       ## caRun: the windows as at a first start (`--reset-windows`)
-    socket*: string           ## agent control's socket, as given; "" for the default
+    project*: Option[string]
+      ## caRun: the project folder to open at the start, as given (`--project`); "" for the
+      ## default project; none for the one open at the last quit
+    socket*: string ## agent control's socket, as given; "" for the default
     tool*, arguments*: string ## caMcpCall: the tool and its arguments (JSON text)
-    png*: string              ## caMcpCall: where an image the answer holds goes; "" for nowhere
+    png*: string ## caMcpCall: where an image the answer holds goes; "" for nowhere
 
-func socketOption(arg, name: string; socket: var string): bool =
-  ## Whether `arg` is option `name`, alone or as `name=<socket>`.
+func valueOption(arg, name: string; value: var string): bool =
+  ## Whether `arg` is option `name`, alone or as `name=<value>`.
   result = arg == name or arg.startsWith(name & "=")
-  if result and arg.len > name.len: socket = arg.substr(name.len + 1)
+  if result and arg.len > name.len: value = arg.substr(name.len + 1)
 
 func parseMcpCall(args: openArray[string]; socket: string): CommandLine =
   ## `--mcp-call`'s own arguments: the tool, its arguments, `--png=<file>`.
@@ -137,22 +151,25 @@ func parseCommandLine*(args: openArray[string]): CommandLine =
   ## `--paths`, `--coords-check`, `--help`, `--mcp-stdio`, `--mcp-call` and what follows
   ## it);
   ## `--mcp` turns agent control on, `--mcp-level` sets the level for this
-  ## run and `--reset-windows` starts with the windows as at a first start;
+  ## run, `--reset-windows` starts with the windows as at a first start and
+  ## `--project[=<folder>]` names the project to open (alone, the default);
   ## anything else not starting with `-` names a file; after `--` every
   ## argument names a file.
   result = CommandLine(action: caRun)
   var options = true
   for i, arg in args:
-    var socket = ""
+    var socket, value = ""
     if options and arg == "--":
       options = false
-    elif options and arg.socketOption("--mcp-stdio", socket):
+    elif options and arg.valueOption("--mcp-stdio", socket):
       return CommandLine(action: caMcpStdio, socket: socket)
-    elif options and arg.socketOption("--mcp-call", socket):
+    elif options and arg.valueOption("--mcp-call", socket):
       return parseMcpCall(args.toOpenArray(i + 1, args.high), socket)
-    elif options and arg.socketOption("--mcp", socket):
+    elif options and arg.valueOption("--mcp", socket):
       result.agent = true
       if socket.len > 0: result.socket = socket
+    elif options and arg.valueOption(ProjectOption, value):
+      result.project = some(value)
     elif options and arg.startsWith("-") and arg != "-":
       case arg
       of "--reset-windows": result.resetWindows = true
@@ -234,8 +251,10 @@ proc coordsCheckReport*(c: PathContext): tuple[text: string; ok: bool] =
   except CoordError as e:
     result = (e.msg & "\n", false)
 
-when isMainModule:
-  let cmd = parseCommandLine(commandLineParams())
+proc runProgram*(params: seq[string]) =
+  ## The program, with the command line's arguments `params`: it ends the
+  ## process (`quit`) with the exit code.
+  let cmd = parseCommandLine(params)
   let folder = if cmd.action == caRun: instanceDataFolder() else: ""
   if instanceGate(cmd.action, folder) != 0:
     quit QuitFailure
@@ -268,4 +287,10 @@ when isMainModule:
       version: ViewSEGVersion & " (parseSEG " & ParseSEGVersion & ", processSEG " &
         ProcessSEGVersion & ")",
       agent: cmd.agent, agentSocket: if cmd.socket.len > 0: absolutePath(cmd.socket) else: "",
-      agentLevel: cmd.agentLevel, resetWindows: cmd.resetWindows, tray: true))
+      agentLevel: cmd.agentLevel, resetWindows: cmd.resetWindows, tray: true,
+      project: if cmd.project.isSome and cmd.project.get.len > 0:
+        some(absolutePath(cmd.project.get)) else: cmd.project,
+      relaunch: true))
+
+when isMainModule:
+  runProgram(commandLineParams())

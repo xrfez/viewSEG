@@ -63,7 +63,9 @@ Land 2026/                  the project folder: this is what is opened
 
 - **A folder that holds a `project.nif` is a project**, wherever a folder is named to
   the program: Project > Open project..., Project > Recent projects, the command line
-  (`viewSEG <project folder>` or `viewSEG <project folder>/project.nif`), a drop on the
+  (`viewSEG <project folder>` or `viewSEG <project folder>/project.nif`, which open the
+  default project first and then start again in that project; `--project=<folder>` opens it
+  at once), a drop on the
   window, a folder listed in Files. Such a folder is opened as the project, never listed;
   any other folder is a data folder, whatever it holds. (Double-clicking a project in the
   desktop's file manager needs a file association, which needs an extension of its own,
@@ -589,19 +591,30 @@ session takes along:
   with the import's options and units;
 - *Take my display presets*: copied into the project.
 
-The plot's filters are taken along too. Made with no project open, the session becomes the
-project's: the files open stay open. Made while a project is open, the default project too,
-the files open are closed, as when another project is opened.
+The plot's filters are taken along too. A project is open at every moment (the default
+project at least, below), so the project is made, on a job, and then viewSEG starts again in
+it, as for Open project below: the files open are not taken along, and neither is the survey
+loaded now (import it again in the new project). A project that cannot be made is not: one
+sentence says why, and the project open stays open.
 
-**Project > Open project...** (a folder dialog), **Project > Recent projects**, the command line
-and a drop: what is pending of the session is written, the files open and the survey on
-the map are closed, and the project's opened: its document read, its lock taken, its
-data folders and survey originals looked at, its first data folder found listed, its
-survey made from `survey.bin`, its windows arranged as it left them. Everything is read on
-jobs; the window stays at frame rate. **Project > Close project** writes what is pending,
-closes its files and survey in the same way, brings the user's own windows, presets and
-filters back and opens the default project (below). There is no Save: a project is written
-as it changes.
+**A project change is a new start of the program.** **Project > Open project...** (a folder
+dialog), **Project > Recent projects**, a drop of a project folder, **Project > New project**
+and **Project > Close project** do what quitting does: every job is stopped, and the
+settings, the window layout, the project and its edits are written, within the quit's own
+time limits. Then the window closes, and viewSEG starts again in the project chosen (Close:
+in the default project) and opens its window there. Nothing of the project left stays
+behind: the program is a new one. What the program was started with for that run goes on:
+agent control, when it is on at the change, is on again at the same socket and level
+(docs/agent-control.md); the files named on the command line and `--reset-windows` do not.
+Opening the project open already, and Close in the default project, change nothing.
+
+At a start the project is opened: what is pending of the session is written, and the
+project's opened: its document read, its lock taken, its data folders and survey originals
+looked at, its first data folder found listed, its survey made from `survey.bin`, its
+windows arranged as it left them. Everything is read on jobs; the window stays at frame
+rate. `viewSEG --project=<folder>` starts in that project, in place of the one open at the
+last quit; `viewSEG --project` starts in the default project. There is no Save: a project is
+written as it changes.
 
 **The default project.** A project is open at every moment: when no other is, the project
 named `default` is. It is the folder `default` in the settings folder (beside the program in
@@ -609,16 +622,16 @@ a portable copy, else the user's own: on Linux `~/.config/viewSEG/default`, on W
 `%APPDATA%\viewSEG\default`), an ordinary project with its own `project.nif`, records
 database and lock. At a start:
 
-- the project open at the last quit is opened again; when it cannot be (another program has
+- the project named by `--project=<folder>` (a new start after a project change names it),
+  else the project open at the last quit, is opened; when it cannot be (another program has
   it open, it is gone), the default project is opened instead, and the sentence that says why
   the other was not stays in the status line and the Messages;
 - otherwise the default project is opened, made first when its folder holds no `project.nif`
   (the first start), as New project makes one; files named on the command line, and the folder
   listed last, are opened in it once it is open.
 
-Whenever no project is open and one is being opened (at the start, after **Close project**
-while the default project opens, and while the default is opened in place of a project that
-could not be), a file or folder opened then (dropped on the window, chosen in a dialog, asked
+Whenever no project is open and one is being opened (at the start, and while the default is
+opened in place of a project that could not be), a file or folder opened then (dropped on the window, chosen in a dialog, asked
 for by an agent), and a survey or shot log file loaded then, waits, and is opened in that
 project once its open is answered, in the order given; when that open is cancelled or fails it
 waits for the default project instead, and when no project could be opened, it is opened all
