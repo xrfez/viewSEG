@@ -8646,15 +8646,7 @@ proc startJoin(state: var AppState; i: int; cmd: Command; carried = false) =
     let l = state.survey.findFile(f.path)
     let asNow = l >= 0 and state.survey.layers[l].readAs(cmd.joinOptions) and
       state.survey.layers[l].placedAs(place)
-    if i < 0 and f.kind != jkCsv and state.surveyLoading(f.path):
-      # An import on the map waits for the layer even if its load was asked earlier.
-      for pending in state.loading:
-        if pending.session == NoSession and pending.path == f.path:
-          loads.add pending.job
-      for pending in state.opening:
-        if pending.path == f.path and not pending.unwanted:
-          loads.add pending.job
-    elif f.kind != jkCsv and not asNow and not state.surveyLoading(f.path):
+    if f.kind != jkCsv and not asNow and not state.surveyLoading(f.path):
       if i >= 0:
         layers[k] = true # its layer is made from what the join reads
         inc state.loadSerial
@@ -8696,7 +8688,7 @@ proc startJoin(state: var AppState; i: int; cmd: Command; carried = false) =
     let s = state.sessions[i]
     let job = state.jobs.submit(JobSpec(title: "Import the survey for " & s.name,
       lane: jlInteractive, reads: reads), joinReadWork(s.filePtr, s.id, files, cmd.joinOptions,
-      state.inbox.poster, layers, reuse, places))
+      state.inbox.poster, layers, reuse, places, reportFlags = not carried))
     state.joining = Joining(job: job, step: jpReading, session: s.id, path: s.path,
       name: s.name, files: files, options: cmd.joinOptions, units: cmd.joinUnits, loads: loads,
       orders: orders, reused: reused, by: cmd.origin, carried: carried)
@@ -8868,7 +8860,8 @@ proc finishImport(state: var AppState) =
     for f in j.files:
       let layer = state.survey.findFile(f.path)
       if layer >= 0:
-        words.add flaggedStationWords(state.survey.layers[layer].placed, f.path.extractFilename)
+        let summary = mapImportFlagWords(state.survey.layers[layer].placed, f.path.extractFilename)
+        if summary.len > 0: words.add summary
   state.joinReport = JoinReport(serial: state.joinReport.serial + 1, session: j.session,
     name: j.name, outcome: j.outcome, words: words, unmatched: unmatched, heldAtJoin: j.held)
   var made = plan

@@ -27,10 +27,9 @@
 ## the restore's.
 ## Without the flagged-station table, the report ended at the ten-name summaries
 ## and failed the check for all 26 rows with their original coordinates.
-## Before map-only import waited for a load already in progress, the layer
-## had 26 flags but the finished report had no table. With the flagged table
-## appended twice, the suffix check passed but the full comparison failed
-## on the second occurrence of the file heading.
+## With the map-only table still attached, the agent import report contained
+## the table heading. With the direct import table appended twice, the heading
+## count was two.
 
 import std/[json, math, os, sequtils, strutils]
 import parseSEG
@@ -261,33 +260,49 @@ proc main*() =
             let flag = if i < 13: "ballpark" else: "failed"
             tables[k].add $point.line & "/" & $point.point & " | " & flag & " | " &
               $point.easting & " | " & $point.northing
-        for mode in ["join", "agent", "loading", "opening"]:
+        for mode in ["join", "agent", "agent-join", "loaded", "restored", "loading", "opening"]:
           let job = fx.dir / ("flagged-" & mode)
           var st = start(config)
           st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
           doAssert st.settle(st.inProject and st.projectOpening.len == 0), st.story
           st.setNow("EPSG:26914", "is now NAD83")
           var files = @[JoinFile(path: path, kind: jkSps)]
-          if mode == "join": files.add JoinFile(path: paths[1], kind: jkSps)
+          if mode in ["join", "agent-join"]: files.add JoinFile(path: paths[1], kind: jkSps)
           for file in files:
             st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: file.path,
               code: "EPSG:4267", byHand: true))
             var picked = CrsDef()
             doAssert st.settle(st.crsChoices.chosenFor(file.path, picked)), st.story
           case mode
-          of "agent":
+          of "agent", "agent-join":
+            if mode == "agent-join": st.openSeismic(sgy)
             st.apply Command(kind: ckAgentLevel, agentLevel: alChange)
             var applied = false
+            let listed = files.mapIt(%*{"path": it.path, "kind": "SPS"})
             let answer = st.runCommand(Frontend(), $(%*{"kind": "join geometry",
-              "joinFiles": [{"path": path, "kind": "SPS"}]}), applied)
+              "joinFiles": listed}), applied)
             doAssert applied, answer
             doAssert "Flagged stations" notin answer, answer
-            doAssert st.settle(st.joinReport.outcome == joMapOnly and not st.importing), st.story
-          of "loading", "opening":
-            if mode == "loading": st.apply Command(kind: ckLoadSurvey, paths: @[path])
-            else: st.apply Command(kind: ckOpen, paths: @[path])
-            doAssert st.surveyLoading(path), st.story
+            let outcomes = if mode == "agent": {joMapOnly} else: {joJoined, joNothing}
+            doAssert st.settle(st.joinReport.outcome in outcomes and not st.importing), st.story
+          of "restored":
             st.apply Command(kind: ckJoin, joinFiles: files)
+            doAssert st.settle(st.kept(1)), st.story
+            st.shutdown()
+            st = openAgain(config, job)
+            let layer = st.layerNamed("flagged.s")
+            doAssert layer >= 0, st.story
+            let restored = st.survey.layers[layer].path
+            st.apply Command(kind: ckJoin, joinFiles: @[JoinFile(path: restored, kind: jkSps)])
+            doAssert st.joinReport.outcome == joMapOnly and not st.importing, st.story
+          of "loaded", "loading", "opening":
+            if mode == "opening": st.apply Command(kind: ckOpen, paths: @[path])
+            else: st.apply Command(kind: ckLoadSurvey, paths: @[path])
+            doAssert st.surveyLoading(path), st.story
+            if mode == "loaded":
+              doAssert st.settle(st.layerNamed("flagged.s") >= 0), st.story
+            st.apply Command(kind: ckJoin, joinFiles: files)
+            doAssert not st.importing, mode & ": the import waited for an existing load"
             doAssert st.settle(st.joinReport.outcome == joMapOnly and not st.importing and
               st.layerNamed("flagged.s") >= 0), st.story
             let placed = st.survey.layers[st.layerNamed("flagged.s")].placed
@@ -296,19 +311,26 @@ proc main*() =
             st.openSeismic(sgy)
             st.importFor(files)
             doAssert st.joinReport.outcome in {joJoined, joNothing}, st.story
-            let summary = st.joinReport.words.join("\n")
+          let summary = st.joinReport.words.join("\n")
+          if mode in ["join", "agent-join"]:
             doAssert summary.count("and 3 more (the Import survey report lists them all)") == 4,
               st.story
-          let lines = st.joinReport.words.join("\n").splitLines()
-          var expected: seq[string]
-          for k in 0 ..< files.len:
-            let heading = tables[k][0]
-            doAssert lines.count(heading) == 1, mode & ": expected one " & heading &
-              ", found " & $lines.count(heading)
-            expected.add tables[k]
-          let first = lines.find(expected[0])
-          doAssert lines[first .. ^1] == expected, mode & ": " &
-            lines[first .. ^1].join("\n") & "\nExpected table:\n" & expected.join("\n")
+            let lines = summary.splitLines()
+            let expected = tables[0] & tables[1]
+            for table in tables:
+              doAssert lines.count(table[0]) == 1, "Expected one " & table[0]
+            doAssert lines[lines.find(expected[0]) .. ^1] == expected, summary
+          else:
+            doAssert "Flagged stations" notin summary, mode & ": " & summary
+            doAssert "the Import survey report lists them all" notin summary, summary
+            if mode != "restored":
+              doAssert st.said("and 3 more (the Messages list names them)"), st.story
+            if mode in ["agent", "loaded", "restored"]:
+              doAssert summary.count("and 3 more") == 2, summary
+              let names = summary.replace(".00", ".0")
+              doAssert "2050.0/10.0 and 3 more" in names, mode & ": " & summary
+              doAssert "2050.0/23.0 and 3 more" in names, mode & ": " & summary
+              doAssert "2050.0/11.0" notin names and "2050.0/24.0" notin names, summary
           doAssert not st.said("Flagged stations"), st.story
           st.shutdown()
 

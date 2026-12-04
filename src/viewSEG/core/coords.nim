@@ -339,12 +339,11 @@ when HaveCoords:
     ## The report of every point placed so far, with up to three more accurate
     ## operations that need grid files that are missing, searched for in the area
     ## of the points that went through an ordinary (not ballpark) operation.
-    ## The report holds the original coordinates for flagged points and formats its table.
+    ## The report holds the original coordinates for flagged points.
     ## Raises `CoordError`.
     result = p.report
     if not p.made:
       return
-    result.buildFlaggedStationTable()
     translate:
       for i, used in p.usedOps:
         if used:

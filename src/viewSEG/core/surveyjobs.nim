@@ -836,7 +836,8 @@ proc postLayer(layer: sink SurveyLayer; ctx: JobContext; to: Poster) =
 
 proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFile];
     opts: JoinOptions; to: Poster; layers: seq[bool] = @[];
-    reuse: seq[ptr SurveyGeometry] = @[]; places: seq[FilePlace] = @[]): JobWork =
+    reuse: seq[ptr SurveyGeometry] = @[]; places: seq[FilePlace] = @[];
+    reportFlags = true): JobWork =
   ## The work of the first job of a join: reads `files` (SPS with parseSEG's
   ## `addSps` a chunk at a time, SEG P1 with `addP1`, CSV tables with
   ## `addCsv`) into one geometry with `opts`' line names, trailing digits and
@@ -851,7 +852,8 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
   ## through the same seam (`resolvedPlace`, `newPlacing`, `place`, `finish`). A
   ## latitude and longitude file that names no datum is refused then, in the map
   ## load's words, before a point is added or a trace matched. A relation file has
-  ## no points and is not placed. CSV tables are not transformed.
+  ## no points and is not placed. CSV tables are not transformed. A direct import
+  ## sets `reportFlags` to format the flagged-station tables before posting the result.
   ##
   ## **Each survey file is read once.** The file whose `layers` entry is
   ## true has its map layer made from the same records and posted
@@ -1062,6 +1064,8 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
       (unresolved, unresolvedRecords, notes)
     (survey.csvRows, survey.csvSkipped) = (rows, skipped)
     survey.heads = move heads
+    if reportFlags:
+      for c in reports.mitems: c.report.buildFlaggedStationTable()
     survey.coords = move reports
     # The layers that hold the join's relations go with it, the last thing
     # this job does with them (the UI thread shares them from here on).

@@ -116,14 +116,17 @@ func targetText(r: CoordReport; fileName: string): string =
   else:
     "the project's system, " & labelText(r.target, fileName)
 
-func stationsText(stations: seq[string]; mapLoad = false): string =
+func stationsText(stations: seq[string]; moreHint: string;
+    input: seq[FlaggedInput]; useInputLabels: bool): string =
   ## "station 2001/101" or "stations a, b, c and 40 more (...)": at most 10 named.
   result = if stations.len == 1: "station " else: "stations "
-  result.add stations[0 ..< min(stations.len, 10)].join(", ")
+  for i in 0 ..< min(stations.len, 10):
+    if i > 0: result.add ", "
+    let hasLabel = useInputLabels and i < input.len and input[i].label.len > 0
+    result.add (if hasLabel: input[i].label else: stations[i])
   if stations.len > 10:
-    result.add " and " & $(stations.len - 10) & " more (" &
-      (if mapLoad: "the Messages list names them" else: "the Import survey report lists them all") &
-      ")"
+    result.add " and " & $(stations.len - 10) & " more"
+    if moreHint.len > 0: result.add " (" & moreHint & ")"
 
 const FlaggedStationsHeading* = "Flagged stations in "
   ## Prefix of the first line of each file's flagged-station table.
@@ -182,22 +185,27 @@ func transformedText(r: CoordReport; fileName: string): string =
     " to " & targetText(r, fileName) & ", by " & operationWords(r)
   result.add ": " & countText(r.points) & (if r.points == 1: " point." else: " points.")
 
-func countsText(r: CoordReport; fileName: string; mapLoad = false): string =
+func countsText(r: CoordReport; fileName, moreHint: string; mapImport = false): string =
   result = fileName & ": of " & countText(r.points) &
     (if r.points == 1: " point, " else: " points, ")
   var parts: seq[string]
   if r.ballpark > 0:
     parts.add countText(r.ballpark) & " went through a ballpark operation (datum " &
       "differences ignored: errors of up to hundreds of metres): " &
-      stationsText(r.ballparkStations, mapLoad) & "."
+      stationsText(r.ballparkStations, moreHint, r.ballparkInput, mapImport) & "."
   if r.outsideArea > 0:
     parts.add countText(r.outsideArea) & (if r.outsideArea == 1: " lies" else: " lie") &
       " outside the stated area of use of the operation used."
   if r.failed > 0:
     parts.add countText(r.failed) & " could not be transformed and " &
       (if r.failed == 1: "is" else: "are") & " left off the map: " &
-      stationsText(r.failedStations, mapLoad) & "."
+      stationsText(r.failedStations, moreHint, r.failedInput, mapImport) & "."
   result.add parts.join(" ")
+
+func mapImportFlagWords*(r: CoordReport; fileName: string): string =
+  ## The coordinate warnings in a map-only import report, naming up to ten stations per kind.
+  if r.ballpark > 0 or r.outsideArea > 0 or r.failed > 0:
+    result = countsText(r, fileName, "", mapImport = true)
 
 func wayText(r: CoordReport; w: BetterWay; fileName: string; mapLoad = false): string =
   let many = w.grids.len > 1
@@ -281,7 +289,9 @@ func coordWords*(report: CoordReport; fileName: string;
   if report.operations.len > 0:
     result.add (sevInfo, transformedText(report, fileName))
   if report.ballpark > 0 or report.outsideArea > 0 or report.failed > 0:
-    result.add (sevWarning, countsText(report, fileName, mapLoad))
+    let moreHint =
+      if mapLoad: "the Messages list names them" else: "the Import survey report lists them all"
+    result.add (sevWarning, countsText(report, fileName, moreHint))
   result.add unitConflictWords(report, fileName)
   for w in report.better:
     result.add (sevWarning, wayText(report, w, fileName, mapLoad))

@@ -109,7 +109,8 @@ proc p1FlaggedAngles() =
     var p = newPlacing(FilePlace(source: src("EPSG:4267"), target: tgt("EPSG:26914"),
       latLon: true, name: "angles.p1"))
     p.place(f)
-    let r = p.finish()
+    var r = p.finish()
+    r.buildFlaggedStationTable()
     let words = flaggedStationWords(r, "angles.p1").join("\n")
     doAssert words.endsWith(row), words
 
