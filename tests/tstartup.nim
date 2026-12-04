@@ -43,6 +43,8 @@
 ## When automatic listings opened projects, startup switched away from the chosen project.
 ## With 5200 ms between frames and a deadline measured from before run, the first frame
 ## already ran out of time while the chosen project was open and Files was still scanning.
+## With the status deadline still checked during hover, it could stop the tooltip wait
+## on the frame that hover began.
 ##
 ## The new copy of a project change that cannot be started is said in the message box (the
 ## hook stands in for it), on stderr and in the session log, with the program and the
@@ -217,15 +219,16 @@ proc main*() =
       # A start with kept settings and nothing to reopen makes the default project in the
       # settings folder and opens it; the command line's file opens in it.
       let config = tmp / "default-start"
-      let deadline = getMonoTime() + initDuration(seconds = 60)
+      var started: MonoTime
       var project = ""
       var shown = false
       var why = ""
       proc look(f: FrameInfo) =
+        if f.index == 0: started = getMonoTime()
         project = if f.core.inProject: f.core.project.dir else: ""
         shown = f.core.sessions.len > 0 and
           f.core.sessions[0].path.extractFilename == "shots.sgy"
-        if (project.len > 0 and shown) or getMonoTime() > deadline: f.stop()
+        if (project.len > 0 and shown) or overdue(f.index, 60, started): f.stop()
       let code = run(RunOptions(persist: true, configDir: some(config),
         logDir: some(tmp / "default-logs"), indexCacheDir: some(tmp / "default-index"),
         userThemeDir: some(tmp / "no-user-themes"), openPaths: @[record], onFrame: look,
@@ -271,11 +274,12 @@ proc main*() =
           (parseCommandLine([busy]), busy, "has it open"),
           (parseCommandLine([unwritable]), unwritable, "lock file cannot be opened")]:
         var opened, refusal = ""
-        let deadline = getMonoTime() + initDuration(seconds = 60)
+        var started: MonoTime
         proc look(f: FrameInfo) =
+          if f.index == 0: started = getMonoTime()
           opened = f.core.project.dir
           refusal = f.core.openRefusal
-          if opened.len > 0 or f.core.projectOpening.len == 0 or getMonoTime() > deadline:
+          if opened.len > 0 or f.core.projectOpening.len == 0 or overdue(f.index, 60, started):
             f.stop()
         let code = run(RunOptions(persist: true, relaunch: true, configDir: some(config),
           logDir: some(tmp / "refused-logs"), indexCacheDir: some(tmp / "refused-index"),
@@ -294,10 +298,11 @@ proc main*() =
       for dropped in [false, true]:
         let config = tmp / (if dropped: "drop-start" else: "folder-start")
         var opened = ""
-        let deadline = getMonoTime() + initDuration(seconds = 60)
+        var started: MonoTime
         proc look(f: FrameInfo) =
+          if f.index == 0: started = getMonoTime()
           opened = f.core.project.dir
-          if opened.len > 0 or getMonoTime() > deadline: f.stop()
+          if opened.len > 0 or overdue(f.index, 60, started): f.stop()
         if dropped:
           doAssert SDL_Init(SDL_INIT_EVENTS)
           for kind in [SDL_EVENT_DROP_BEGIN, SDL_EVENT_DROP_FILE, SDL_EVENT_DROP_COMPLETE]:
@@ -511,7 +516,7 @@ proc main*() =
           for name in f.markNames(tip):
             shown = asked in name and cause in name.toLowerAscii
           if shown: f.stop()
-        if overdue(f.index, 60, statusStart) or
+        if (not hovering and overdue(f.index, 60, statusStart)) or
             (hovering and overdue(f.index - hoverFrame, 60, tooltipStart)):
           f.stop()
       let code = run(RunOptions(persist: true, configDir: some(config), project: some(asked),
