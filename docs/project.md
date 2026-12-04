@@ -618,7 +618,9 @@ database and lock. At a start:
 
 The default project never joins Recent projects and is never the project a start reopens.
 **Close project** in the default project changes nothing and says, in the Messages, that it
-stays open.
+stays open. When the default project cannot be made or opened (its folder cannot be written,
+another program holds its lock), the program goes on with no project open (**No project** on
+the toolbar), and one sentence in the Messages and the status line says why.
 
 **The window says which project is open:** the title (`viewSEG - Land 2026`, with
 `(read-only)` when it is), the right end of the toolbar (the project's icon and its name,

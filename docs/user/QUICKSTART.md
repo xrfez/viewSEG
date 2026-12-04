@@ -62,7 +62,8 @@ and says which trace to click), then the Reference archive; Jobs. Each has the m
 shortcut, in its tooltip.
 
 The right end of the toolbar names the project that is open (its icon, then its name;
-**(read-only)** when it is), or dim **No project** when none is. A long name is
+**(read-only)** when it is), or dim **No project** when none is (the default project could
+not be made or opened: the Messages say why). A long name is
 shortened in the middle, and at a narrow window the name gives way and the icon stays.
 Click it for the same items as the Project menu. Rest the pointer on it for the
 project's folder and, in one line, how many survey files and data folders it holds. The

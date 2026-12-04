@@ -10595,7 +10595,8 @@ proc takeOpened(state: var AppState; m: sink Msg) =
   ## A project opened (or made) by its job: the session becomes its own. One that
   ## cannot be written is not adopted: the previous project stays, as when the
   ## document is missing, and the log and the status line say why. With no project
-  ## open, the default project is opened instead.
+  ## open, the default project is opened instead; when it is the default project that
+  ## cannot be, the run goes on with none.
   template p: untyped = state.project
   template news: untyped = m.news
   if m.job != p.job:
@@ -10611,8 +10612,9 @@ proc takeOpened(state: var AppState; m: sink Msg) =
   if isDefault: state.defaultProject.answered()
   else: state.openRefusal = "" # the default opened instead keeps saying why
   if news.failure.len > 0:
-    let sentence = "Cannot " & (if news.created: "make" else: "open") & " the project " &
-      dir & ": " & news.failure & "."
+    let sentence = "Cannot " & (if news.created: "make" else: "open") & " the " &
+      (if isDefault: "default project " else: "project ") & dir & ": " & news.failure &
+      (if isDefault: "; no project is open." else: ".")
     state.log.add(sevError, "project", sentence)
     if p.dir.len == 0 and state.defaultProject.dir.len > 0:
       state.openRefusal = sentence # why the run is in the default project, or in none

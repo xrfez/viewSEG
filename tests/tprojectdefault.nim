@@ -6,21 +6,25 @@
 ## - a project that is refused (another program has it open) or missing ends in the default
 ##   project, and the sentence that says why the other was not opened stays shown;
 ## - Close leaves a project for the default; Close in the default changes nothing and says
-##   that it stays open.
+##   that it stays open;
+## - a default project that cannot be made (its folder cannot be written) or opened (another
+##   program holds its lock) leaves no project open and says why in one sentence; what waited
+##   for it (the command line's files) still goes on.
 ##
 ## Seen to fail: with `openDefaultProject` opening nothing, "the default project was not
 ## made"; with the fallback in `takeOpened` left out, "a refused project did not end in the
 ## default"; with `openRefusal` cleared when the default opens, "the refusal is not shown";
 ## with the close arm not opening the default, "Close did not land in the default"; with
 ## `takeOpened` keeping the default as a recent project and the one to reopen, `lastProject`
-## held its folder.
+## held its folder. With the default's failure said as any other project's, "Cannot make the
+## default project" was not in the log.
 ##
 ## Quick; headless.
 
 import std/[algorithm, os, strutils]
-import viewSEG/core/[project, state]
+import viewSEG/core/[filesystem, project, state]
 import viewSEG/core/app/defaultproject
-import utils/[fixtures, waiting]
+import utils/[faultyfs, fixtures, waiting]
 
 template settled(st: var AppState; cond: untyped): bool =
   waitUntil((discard st.drainInbox(); st.persist(); cond) and
@@ -54,6 +58,7 @@ proc finish(st: var AppState) =
   discard st.shutdown()
 
 proc main*() =
+  install()
   withFixtures fx:
     let config = fx.dir / "config"
     let home = canonical(config / DefaultProjectName)
@@ -122,6 +127,32 @@ proc main*() =
         "Close in the default changed it"
       doAssert st.said("The default project stays open") == 2
       st.finish()
+    block cannotBeMade:
+      let other = fx.dir / "config3"
+      let data = fx.dir / "data"
+      createDir(data)
+      var st = start(other)
+      fault(canonical(other / DefaultProjectName), fkFail, {foWrite})
+      st.openDefaultProject([Command(kind: ckBrowse, paths: @[data])])
+      doAssert st.settled(st.jobs.active.len == 0 and st.fileList.folder == canonical(data)),
+        "what waited for the default project did not go on: " & st.fileList.folder
+      fault(canonical(other / DefaultProjectName), fkNone)
+      doAssert not st.inProject
+      doAssert st.said("Cannot make the default project") == 1, st.openRefusal
+      doAssert "no project is open" in st.openRefusal, st.openRefusal
+      st.finish()
+      doAssert uiCalls().len == 0, $uiCalls()
+    block cannotBeOpened:
+      var holder = start(config)
+      holder.openDefaultProject()
+      doAssert holder.settled(holder.inProject)
+      var st = start(fx.dir / "config4", config) # its own records, the same default project
+      st.openDefaultProject()
+      doAssert st.settled(st.jobs.active.len == 0 and st.openRefusal.len > 0)
+      doAssert not st.inProject
+      doAssert st.said("it was not opened") == 1, st.openRefusal
+      st.finish()
+      holder.finish()
     echo "tprojectdefault: ok"
 
 when isMainModule: main()
