@@ -9,7 +9,8 @@
 ## kept and looked at every frame until it holds on two frames in a row
 ## (what a job that ended meanwhile posted is then taken in) or its time is
 ## up. A `headers` call or project Open command is kept while its job reads
-## the trace or checks the folder. An expired Open cancels its pending check.
+## the trace or checks the folder. A pending Open check is cancelled when
+## the call expires or agent control is turned off.
 ##
 ## What agents do goes to the log (source `agent`) without burying the
 ## user's own messages: every command, with what it said, and every
@@ -164,13 +165,16 @@ proc stop*(c: var AgentControl; state: var AppState; deadline = getMonoTime() + 
   ## Turns agent control off: the agents are disconnected, the socket
   ## removed, waiting for that until `deadline` (a socket's folder that does
   ## not answer is left to the thread that removes it). A start under way is
-  ## left: what it starts is stopped.
+  ## left: what it starts is stopped. Cancels the agent's pending project
+  ## Open check if it still owns the project job.
   c.starting = Starting()
   if c.running:
     let path = c.server.path
     c.server.stop(deadline)
     c.queue.setLen 0
     c.waits.setLen 0
+    if c.opening.isSome and state.relaunchPreparation == c.opening.get.ask.job:
+      state.cancelOpenCheck()
     c.opening = none(typeof(c.opening.get))
     c.reading.setLen 0
     c.names.clear()

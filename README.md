@@ -76,11 +76,12 @@ a folder listed in Files, open the project explicitly. Open checks the destinati
 background before restarting, including when you drop a `project.nif` whose file details
 cannot be read. Starting a new Files listing cancels any pending drop
 classification. If the check fails, the current project stays open and the status line
-gives the reason. When an agent's Open request times out, viewSEG cancels its check,
-leaves the current project open and allows another Open. If viewSEG cannot open the requested
-project at startup or cannot inspect a folder passed on the command line due to permissions,
-it opens the default project and shows the reason in the status line. Hover over the reason
-for the full path. If the default also fails, viewSEG shows both
+gives the reason. If an agent's Open request times out or you turn off agent control while
+it is checking, viewSEG cancels the check, keeps the current project open and allows
+another Open. If viewSEG cannot open the requested project at startup or cannot inspect a
+folder passed on the command line due to permissions, it opens the default project and shows
+the reason in the status line. Hover over the reason for the full path.
+If the default also fails, viewSEG shows both
 reasons in a dialog, saves the full paths in the startup log and quits. If viewSEG cannot restart
 after a project change, the message box and log show the system's reason. See [projects](docs/project.md).
 

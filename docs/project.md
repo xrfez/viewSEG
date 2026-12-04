@@ -618,8 +618,9 @@ needed. Dropping a single `project.nif` checks its project even if the document'
 details cannot be read. If the check fails, the status line and Messages give the reason,
 and you stay in the current project. A refused project drop leaves the Files listing
 in place. If a newer Files listing starts before the drop is classified, the new
-listing takes precedence and the drop is ignored. After a successful check, the new copy
-checks the destination again and takes its lock.
+listing takes precedence and the drop is ignored. Turning off agent control cancels a
+pending check started by an agent's Open. After a successful check, the new copy checks
+the destination again and takes its lock.
 If the new copy cannot start, the message box and the session log name the program and show
 the first line of the system's reason. Start viewSEG again after resolving the error.
 

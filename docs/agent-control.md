@@ -24,7 +24,8 @@ connect again to the new one on the same socket. An Open or Close that changes p
 `restarting` before disconnecting. It names the project the new copy will open.
 Open answers once the running program has checked the project folder on a background job.
 If the check fails, the reply gives the reason and the connection and current project stay open.
-If the call times out while the check is running, the current project stays open.
+If the call times out or you turn off agent control while the check is running,
+viewSEG cancels the check and keeps the current project open. Another Open can proceed.
 At level `write`, New returns `status=asked` and an ask ID when it needs the user's
 approval. If the user already allowed New in that parent folder for this run, the command
 returns the ordinary result. Once creation succeeds, the program restarts in the new project.

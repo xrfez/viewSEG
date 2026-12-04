@@ -47,6 +47,10 @@
 ## Cancelling before the deadline makes "an Open was cancelled before its deadline" fail.
 ## Leaving a timed-out check in the project job slot makes "a timed-out Open kept the
 ## project job" fail. Forgetting to request cancellation makes "a timed-out Open was not cancelled" fail.
+## Forgetting the pending Open on stop without cancelling its check makes
+## "turning Agent control off left a timed-out Open in the project job slot" fail.
+## Cancelling a different project job on stop makes "turning Agent control off cancelled
+## a newer Open from the window" fail. Unpacking an absent Open on stop raises UnpackDefect.
 
 import std/[atomics, json, monotimes, options, os, posix, strutils, times]
 import viewSEG/core/[agentlevels, filesystem, jobs, project, projectnif, state]
@@ -112,7 +116,7 @@ proc hammer(path: string) {.thread.} =
 
 proc main*() =
 
-  block expiredOpen:
+  for stopAfterTimeout in [false, true]:
     withFixtures fx:
       var st = initAppState()
       defer: discard st.shutdown()
@@ -134,6 +138,11 @@ proc main*() =
       var c = connectAgent(path)
       defer: c.close()
       doAssert c.fd >= 0 and c.initialize() != nil
+      template restartControl() =
+        c.close()
+        doAssert ctl.start(st, path, "test", callPatience = initDuration(seconds = 2))
+        c = connectAgent(path)
+        doAssert c.fd >= 0 and c.initialize() != nil
       install()
       defer:
         setFsHook(nil)
@@ -158,7 +167,19 @@ proc main*() =
         waitForOpenTimeout(dir)
       doAssert waitUntil(st.jobs.active.len == 0)
       discard st.drainInbox()
-      ctl.serve(st, fe)
+      if stopAfterTimeout:
+        # The agent's check finished before its reply was handled. A window Open
+        # now owns the project job slot, even if its result is already in the inbox.
+        st.apply Command(kind: ckOpenProject, projectPath: fx.dir / "Missing")
+        let windowCheck = st.relaunchPreparation
+        doAssert windowCheck != NoJob, "the window Open did not start"
+        ctl.stop(st)
+        doAssert st.relaunchPreparation == windowCheck,
+          "turning Agent control off cancelled a newer Open from the window"
+        doAssert waitUntil((discard st.drainInbox(); st.relaunchPreparation == NoJob))
+        restartControl()
+      else:
+        ctl.serve(st, fe)
       doAssert not st.relaunchWanted, "an expired Open requested a restart"
       doAssert st.project.dir == current
 
@@ -171,8 +192,14 @@ proc main*() =
         defer: release(stalledDoc)
         waitForOpenTimeout(stalled)
         let inspection = st.relaunchPreparation
-        ctl.serve(st, fe)
-        doAssert st.relaunchPreparation == NoJob, "a timed-out Open kept the project job"
+        if stopAfterTimeout:
+          ctl.stop(st)
+          doAssert st.relaunchPreparation == NoJob,
+            "turning Agent control off left a timed-out Open in the project job slot"
+          restartControl()
+        else:
+          ctl.serve(st, fe)
+          doAssert st.relaunchPreparation == NoJob, "a timed-out Open kept the project job"
         doAssert st.jobs.info(inspection).get.cancelRequested, "a timed-out Open was not cancelled"
         # Let the job runner replace the stalled worker without a wall-clock wait.
         advanceFsClock(StallAfter)
