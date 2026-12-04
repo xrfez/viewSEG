@@ -604,29 +604,25 @@ Opening the project open already, and Close in the default project, change nothi
 If the new copy cannot start, the message box and the session log name the program and show
 the first line of the system's reason. Start viewSEG again after resolving the error.
 
-At a start the project is opened: what is pending of the session is written, and the
-project's opened: its document read, its lock taken, its data folders and survey originals
-looked at, its first data folder found listed, its survey made from `survey.bin`, its
-windows arranged as it left them. Everything is read on jobs; the window stays at frame
-rate. `viewSEG --project=<folder>` starts in that project, in place of the one open at the
-last quit; `viewSEG --project` starts in the default project. There is no Save: a project is
-written as it changes.
+Opening a project reads its document, takes its lock, checks its data folders and survey
+originals, lists the first available data folder, restores the survey from `survey.bin`, and
+loads the saved window arrangement. Disk reads run on jobs. Changes are saved as they happen.
 
-**The default project.** A project is open at every moment: when no other is, the project
-named `default` is. It is the folder `default` in the settings folder (beside the program in
-a portable copy, else the user's own: on Linux `~/.config/viewSEG/default`, on Windows
-`%APPDATA%\viewSEG\default`), an ordinary project with its own `project.nif`, records
-database and lock. At a start:
+**The default project.** The folder `default` lives in the settings folder (beside the program
+in a portable copy, else the user's own: on Linux `~/.config/viewSEG/default`, on Windows
+`%APPDATA%\viewSEG\default`). It has its own `project.nif`, records database and lock.
 
-- a single project folder or its `project.nif` given on the command line or dropped at startup
-  opens directly. The default project is never opened first and there is no restart;
-- the project named by `--project=<folder>` (a new start after a project change names it),
-  else the project open at the last quit, is opened; when it cannot be (for example, another
-  program has it open, or the agent's current level is below keep), the default project opens instead. The reason
-  stays in the status line and the Messages;
-- otherwise the default project is opened, made first when its folder holds no `project.nif`
-  (the first start), as New project makes one; files named on the command line, and the folder
-  listed last, are opened in it once it is open.
+| Startup request, in order | Project viewSEG opens |
+|---|---|
+| `--project=<folder>`, including a restart's destination | The named project. `--project` by itself selects the default. |
+| A project folder or its `project.nif` among the arguments or dropped paths | That project directly. |
+| Reopen last project enabled, with a saved project | The last project. |
+| Otherwise | The default project. |
+
+viewSEG creates the default if it is missing, including when it is named explicitly. If the
+first project cannot open, viewSEG opens the default and keeps the reason in the status line
+and Messages. Files supplied on the command line or dropped at startup open in the project
+that opens.
 
 Whenever no project is open and one is being opened (at the start, and while the default is
 opened in place of a project that could not be), a file or folder opened then (dropped on the window, chosen in a dialog, asked

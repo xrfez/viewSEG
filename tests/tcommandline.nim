@@ -97,7 +97,9 @@ proc main*() =
     doAssert typed.project == some("/p/Job") and not typed.projectByAgent, "a user's is the user's"
     let folder = "Field Project"
     let document = parseCommandLine(["--", folder / "project.nif"])
-    doAssert document.project == some(folder) and document.files.len == 0, $document
+    doAssert document.project.isNone and document.files == @[folder / "project.nif"], $document
+    let mixed = parseCommandLine(["record.sgy", folder / "project.nif"])
+    doAssert mixed.project.isNone and mixed.files == @["record.sgy", folder / "project.nif"]
     doAssert parseCommandLine([folder]).files == @[folder] # checked on the open job
     doAssert parseCommandLine(["--project"]).project == some("")
     doAssert parseCommandLine(["a.sgy"]).project.isNone

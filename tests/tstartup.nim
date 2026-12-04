@@ -30,6 +30,9 @@
 ##
 ## When startup paths went through the ordinary file listing, the default project opened first.
 ## With a refused agent open returning before any job, the new copy had no project.
+## On the old start path, the matrix found files and drops sent to default instead of
+## the last project, mixed project/data paths losing the project, and an explicit missing
+## default leaving startup without a project.
 ##
 ## The new copy of a project change that cannot be started is said in the message box (the
 ## hook stands in for it), on stderr and in the session log, with the program and the
@@ -47,7 +50,7 @@ when defined(linux):
 import sdl3_nim
 import utils/waiting
 import viewSEG
-import viewSEG/core/[filesystem, projectnif, state]
+import viewSEG/core/[filesystem, persist, projectnif, settingsnif, state]
 import viewSEG/core/app/[defaultproject, relaunch]
 import viewSEG/platform/paths
 import viewSEG/ui/imgui/app {.all.}
@@ -62,6 +65,45 @@ proc start(simulate: set[StartupStep]; failures: var seq[StartupFailure]): int =
     userThemeDir: some(tmp / "no-user-themes"),
     onFailure: proc (f: StartupFailure) = got.add f).simulating(simulate))
   failures = got
+
+let record = currentSourcePath().parentDir.parentDir / "samples" / "land" / "shots.sgy"
+
+type StartObservation = object
+  code: int
+  project, refusal, failure: string
+  record: bool
+  frames: int
+
+proc pushStartDrop(paths: openArray[string]) =
+  doAssert SDL_Init(SDL_INIT_EVENTS)
+  var event: SDL_Event
+  event.drop = SDL_DropEvent(type_field: SDL_EVENT_DROP_BEGIN)
+  doAssert SDL_PushEvent(addr event)
+  for path in paths:
+    event.drop = SDL_DropEvent(type_field: SDL_EVENT_DROP_FILE, data: path.cstring)
+    doAssert SDL_PushEvent(addr event)
+  event.drop = SDL_DropEvent(type_field: SDL_EVENT_DROP_COMPLETE)
+  doAssert SDL_PushEvent(addr event)
+
+proc observedStart(config: string; cmd: CommandLine; expectFile = false): StartObservation =
+  let deadline = getMonoTime() + initDuration(seconds = 10)
+  var seen = StartObservation()
+  proc look(f: FrameInfo) =
+    inc seen.frames
+    seen.project = f.core.project.dir
+    seen.refusal = f.core.openRefusal
+    for session in f.core.sessions:
+      if session.path.extractFilename == record.extractFilename: seen.record = true
+    if ((seen.project.len > 0 or seen.refusal.len > 0) and
+        (not expectFile or seen.record) and f.core.projectOpening.len == 0) or
+        getMonoTime() > deadline:
+      f.stop()
+  seen.code = run(RunOptions(persist: true, relaunch: true, configDir: some(config),
+    logDir: some(tmp / "matrix-logs"), indexCacheDir: some(tmp / "matrix-index"),
+    userThemeDir: some(tmp / "no-user-themes"), openPaths: cmd.files, project: cmd.project,
+    projectBy: if cmd.projectByAgent: coAgent else: coWindow, agentLevel: cmd.agentLevel,
+    onFrame: look, onFailure: proc (f: StartupFailure) = seen.failure = f.text))
+  result = seen
 
 proc main*() =
 
@@ -155,7 +197,6 @@ proc main*() =
       # A start with kept settings and nothing to reopen makes the default project in the
       # settings folder and opens it; the command line's file opens in it.
       let config = tmp / "default-start"
-      let record = currentSourcePath().parentDir.parentDir / "samples" / "land" / "shots.sgy"
       let deadline = getMonoTime() + initDuration(seconds = 60)
       var project = ""
       var shown = false
@@ -252,6 +293,40 @@ proc main*() =
         doAssert code == 0
         doAssert opened == canonical(target), "first project opened: " & opened
         doAssert not dirExists(config / DefaultProjectName), "opened the default project first"
+
+    block chooseStartProject:
+      let target = tmp / "Requested project"
+      let last = tmp / "Last project"
+      for folder in [target, last]:
+        createDir(folder)
+        writeFile(documentOf(folder), projectDocument(ProjectDoc(name: folder.extractFilename)))
+      var errors: seq[string] = @[]
+      for (name, args, dropped, reopen, want, expectFile) in [
+          ("plain-last", @[], @[], true, last, false),
+          ("plain-default", @[], @[], false, "", false),
+          ("arguments-in-last", @[record], @[], true, last, true),
+          ("drop-in-last", @[], @[record], true, last, true),
+          ("folder-and-file", @[target, record], @[], true, target, true),
+          ("drop-folder-and-file", @[], @[record, target], true, target, true),
+          ("document-and-file", @[record, documentOf(target)], @[], true, target, true),
+          ("drop-document-and-file", @[], @[documentOf(target), record], true, target, true),
+          ("argument-and-drop", @[record], @[target], true, target, true),
+          ("explicit-and-file", @["--project=" & target, record], @[], true, target, true),
+          ("missing-explicit-default", @["--project=" & tmp / "missing-explicit-default" /
+            DefaultProjectName, record], @[], true, "", true)]:
+        let config = tmp / name
+        createDir(config)
+        let settings = Settings(reopenProject: reopen, lastProject: last)
+        writeFile(config / SettingsFileName, settingsDocument(settings))
+        let cmd = parseCommandLine(args)
+        if dropped.len > 0: pushStartDrop(dropped)
+        let wanted = if want.len > 0: want else: config / DefaultProjectName
+        let opened = observedStart(config, cmd, expectFile)
+        if opened.code != 0 or opened.project != canonical(wanted) or
+            (expectFile and not opened.record) or
+            (want.len > 0 and dirExists(config / DefaultProjectName)):
+          errors.add name & ": " & $opened
+      doAssert errors.len == 0, errors.join("\n")
 
     block alreadyRunning:
       const Sentence = "viewSEG is already running."

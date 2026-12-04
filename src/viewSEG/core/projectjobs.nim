@@ -30,11 +30,13 @@
 
 import std/[locks, math, monotimes, options, os, strutils, sysrand, times]
 from numbertext import toFloatGuarded
+from command import coAgent, coWindow
 import parseSEG
 from coordreport import discardFlaggedInput
 import coords, diskio, displaypresets, filekinds, filesystem, identity, inbox, jobs, join,
   layouts, log, ofile, persist, processing, project, projectnif, session, shotlogjobs, survey,
   surveycrs, surveyjobs, surveystore, threads, vendormaps
+import app/[defaultproject, relaunch]
 import records/[storeprotocol, storethread, travelnames, travelstore]
 from writeest import sizeWords
 
@@ -571,89 +573,112 @@ proc refusedOpen*(name, dir: string; lock: FileLock; version: int; owner: Owner)
   let shown = if name.len > 0: name else: untitled(dir)
   "The project " & shown & " (" & dir & "): " & why & "; it was not opened."
 
-proc noteOlderReadOnly(dir, home, id: string; to: Poster; job: JobId) =
-  ## Says, once, when the project's own records database is from an older version.
-  ## Nothing is renamed: a read-only project is not written. A missing, current or
-  ## newer file is not called older.
-  if home.len == 0 or not isProjectId(id): return
-  let path = localDir(home, projectKey(id, canonicalFolder(dir))) / WorkingName
-  let ver = olderSchema(path)
-  if ver.isSome:
-    noteProject(to, job, sevWarning, "The records database was made by an older " &
-      "version (schema " & $ver.get & ") and is not used in this read-only session.")
+proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
+    np: NewProject): ProjectNews =
+  result = ProjectNews(dir: dir, kind: pnOpened, created: make)
+  {.cast(gcsafe).}:
+    try:
+      if orMake and not make: result.created = not fs.fileExists(documentOf(dir))
+      ctx.setPhase(if result.created: "making the project" else: "reading the project")
+      if result.created:
+        result.doc = makeProject(dir, np)
+      else:
+        let doc = documentOf(dir)
+        if not fs.fileExists(doc):
+          raise newException(IOError, "there is no " & ProjectFileName & " in " & dir)
+        var text = ""
+        let why = readDocument(doc, text)
+        if why.len > 0: raise newException(IOError, ProjectFileName & " cannot be read (" &
+          why & ")")
+        result.doc = readProject(text, ProjectFileName, result.problems)
+      if result.doc.name.len == 0: result.doc.name = untitled(dir)
+      letGo(0, dir) # (a close of this project not yet carried out: see `stageRelease`)
+      result.lock = fs.lockFile(dir / LockName, initDuration())
+      if not result.lock.locked:
+        try: result.owner = readOwner(fs.readFile(dir / OwnerName))
+        except CatchableError: discard
+      result.refusal = refusedOpen(result.doc.name, dir, result.lock, result.doc.version,
+        result.owner)
+      if result.refusal.len > 0:
+        if result.lock.locked: fs.unlock(result.lock)
+        ctx.setPhase(result.refusal)
+        return
+      prepareVendorFolder(dir)
+      try:
+        writeWhole(dir / OwnerName, ownerDocument(Owner(host: hostName(),
+          user: getEnv("USER", getEnv("USERNAME")), pid: getCurrentProcessId(),
+          since: getTime())))
+      except CatchableError:
+        discard # a note only
+      sweepShotLogTemps(dir, result.doc.shotLogs)
+      let layout = dir / ProjectLayoutName
+      if fs.fileExists(layout):
+        let l = loadLayoutFile(layout)
+        if l.found:
+          result.layout = l.layout.imgui
+          result.windows = l.layout.windows
+          result.layoutFound = true
+        for n in l.notes: result.problems.add n.text
+      ctx.setPhase "looking at its folders"
+      looks(result.doc, dir, result.folders, result.originals)
+      let store = dir.partOf(SurveyStoreName)
+      result.storeThere = result.doc.hasStore and fs.fileExists(store) and
+        fs.getFileSize(store) == result.doc.store.bytes
+    except JobCancelledError:
+      if result.lock.locked: fs.unlock(result.lock)
+      raise
+    except CatchableError as e:
+      if result.lock.locked: fs.unlock(result.lock)
+      result.failure = e.msg.splitLines()[0]
 
 proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
-    writes: ptr DiskIo = nil; recordsHome = ""; orMake = false; checkFolder = false): JobWork =
-  ## The work of a job that opens (with `make`, first makes) the project in
-  ## folder `dir` and posts what it found (`pnOpened`). With `orMake` it makes
-  ## it, as `make` does, only when `dir` holds no project document. A close queues the
-  ## project document and does not wait: every field of that document (the
-  ## reference choice, the presets, the processing, the survey) is written
-  ## before this job reads it, or a fast reopen would load the one from before.
-  ## With `writes` given, it first waits for the disk thread's earlier work (`flush`).
-  ## With `checkFolder`, a startup path without a project document is returned as data
-  ## (`pnDataPath`) to browse in the default project.
-  ## A project that cannot be written is not opened, so `recordsHome` is not looked at.
-  discard recordsHome
+    writes: ptr DiskIo = nil; orMake = false): JobWork =
+  ## Opens a project on a job and posts its document and lock. With `make` it makes
+  ## the project first. With `orMake` it makes it only if it has no project document.
+  ## With `writes`, it waits for earlier writes, including a fast reopen's project save.
   result = proc (ctx: JobContext) {.gcsafe.} =
-    var news = ProjectNews(dir: dir, kind: pnOpened, created: make)
-    {.cast(gcsafe).}:
-      try:
-        if not make and writes != nil: writes.flush()
-        if checkFolder and not fs.fileExists(documentOf(dir)):
-          to.post(ctx.id, ProjectNews(dir: dir, kind: pnDataPath))
-          return
-        if orMake and not make: news.created = not fs.fileExists(documentOf(dir))
-        ctx.setPhase(if news.created: "making the project" else: "reading the project")
-        if news.created:
-          news.doc = makeProject(dir, np)
-        else:
-          let doc = documentOf(dir)
-          if not fs.fileExists(doc):
-            raise newException(IOError, "there is no " & ProjectFileName & " in " & dir)
-          var text = ""
-          let why = readDocument(doc, text)
-          if why.len > 0: raise newException(IOError, ProjectFileName & " cannot be read (" &
-            why & ")")
-          news.doc = readProject(text, ProjectFileName, news.problems)
-        if news.doc.name.len == 0: news.doc.name = untitled(dir)
-        letGo(0, dir) # (a close of this project not yet carried out: see `stageRelease`)
-        news.lock = fs.lockFile(dir / LockName, initDuration())
-        if news.lock.locked and news.doc.version <= ProjectVersion:
-          prepareVendorFolder(dir)
-          try:
-            writeWhole(dir / OwnerName, ownerDocument(Owner(host: hostName(),
-              user: getEnv("USER", getEnv("USERNAME")), pid: getCurrentProcessId(),
-              since: getTime())))
-          except CatchableError:
-            discard # a note only
-          sweepShotLogTemps(dir, news.doc.shotLogs)
-        elif not news.lock.locked:
-          try: news.owner = readOwner(fs.readFile(dir / OwnerName))
-          except CatchableError: discard
-        let layout = dir / ProjectLayoutName
-        if fs.fileExists(layout):
-          let l = loadLayoutFile(layout)
-          if l.found:
-            news.layout = l.layout.imgui
-            news.windows = l.layout.windows
-            news.layoutFound = true
-          for n in l.notes: news.problems.add n.text
-        ctx.setPhase "looking at its folders"
-        looks(news.doc, dir, news.folders, news.originals)
-        let store = dir.partOf(SurveyStoreName)
-        news.storeThere = news.doc.hasStore and fs.fileExists(store) and
-          fs.getFileSize(store) == news.doc.store.bytes
-      except JobCancelledError:
-        if news.lock.locked: fs.unlock(news.lock)
-        raise
-      except CatchableError as e:
-        if news.lock.locked: fs.unlock(news.lock)
-        news.failure = e.msg.splitLines()[0]
-      if news.failure.len == 0:
-        let sentence = refusedOpen(news.doc.name, dir, news.lock, news.doc.version,
-          news.owner)
-        if sentence.len > 0: ctx.setPhase(sentence)
+    if not make and writes != nil: writes.flush()
+    let news = readOrMakeProject(ctx, dir, make, orMake, np)
+    discard ctx.progress(1, 1)
+    to.post(ctx.id, news)
+
+proc startProjectWork*(request: StartRequest; paths: seq[string]; gap: ProjectGap;
+    np: NewProject; keepRefusal: string; to: Poster): JobWork =
+  ## Classifies startup paths and opens the chosen project on the same job.
+  ## On refusal, opens the default and returns the first reason with the result.
+  result = proc (ctx: JobContext) {.gcsafe.} =
+    var classified: seq[StartPath] = @[]
+    for path in paths:
+      let dir = projectDirOf(path)
+      let project = if dir != path or dir == request.defaultProject or
+          (fs.dirExists(dir) and (fs.fileExists(documentOf(dir)) or
+          fs.fileExists(dir / LockName))): dir else: ""
+      classified.add StartPath(path: path, project: project)
+    var choice = chooseStartProject(request, classified)
+    let asked = choice.dir
+    var news = ProjectNews(kind: pnOpened)
+    var refusal = ""
+
+    proc tryProject(dir: string; makeDefault: bool; denied: string): ProjectNews =
+      if denied.len > 0:
+        return ProjectNews(kind: pnOpened, dir: dir,
+          failure: gap.failureWords(dir, denied))
+      result = readOrMakeProject(ctx, dir, false, makeDefault, np)
+      if result.failure.len > 0:
+        result.failure = gap.failureWords(dir, result.failure, result.created)
+      else:
+        result.failure = result.refusal
+
+    if asked.len > 0:
+      let denied = if choice.by == coAgent: keepRefusal else: ""
+      news = tryProject(asked, choice.makeDefault, denied)
+      if news.failure.len > 0 and request.defaultProject.len > 0 and
+          (not choice.makeDefault or denied.len > 0):
+        refusal = news.failure
+        choice.by = coWindow
+        news = tryProject(request.defaultProject, true, "")
+    news.startup = some(StartProjectNews(files: move choice.files, quiet: choice.quiet,
+      useOrigin: choice.by != coWindow, refusal: move refusal))
     discard ctx.progress(1, 1)
     to.post(ctx.id, news)
 

@@ -10045,7 +10045,7 @@ proc openFailed(state: var AppState; sentence: string; tryDefault: bool; refused
   if starting and tryDefault: state.openDefault(coWindow)
 
 proc openProject(state: var AppState; dir: string; by: CommandOrigin; make = false;
-    np = NewProject(); useSurvey = false; orMake = false; checkFolder = false) =
+    np = NewProject(); useSurvey = false; orMake = false) =
   ## Opens (with `make`, first makes; with `orMake`, makes when it holds no project) the
   ## project in folder `dir`, on a job (`openProjectWork`); `takeOpened` takes it in.
   template p: untyped = state.project
@@ -10072,19 +10072,20 @@ proc openProject(state: var AppState; dir: string; by: CommandOrigin; make = fal
     return
   p.job = state.jobs.submit(JobSpec(title: (if make: "Make the project " else:
     "Open the project ") & dir.untitled, lane: jlInteractive),
-    openProjectWork(dir, state.inbox.poster, make, np, addr state.disk, state.recordsHome,
-    orMake, checkFolder))
+    openProjectWork(dir, state.inbox.poster, make, np, addr state.disk, orMake))
   (p.jobDir, p.jobBy, p.useSurvey) = (dir, by, useSurvey)
   if relaunch: state.relaunch.makeFor(p.job, state.log)
+
+func defaultProjectOptions(state: AppState): NewProject =
+  NewProject(name: DefaultProjectName, presets: state.kept.displayPresets,
+    processing: state.settings.plot.processing, takeProcessing: true)
 
 proc openDefault(state: var AppState; by: CommandOrigin) =
   ## Opens the default project, made first as New project makes one when its folder holds
   ## no project. With none in this run, or it open already, what waits for it goes on now.
   let dir = state.projectGap.dir
   if dir.len > 0 and state.project.dir != dir:
-    state.openProject(dir, by, orMake = true, np = NewProject(name: DefaultProjectName,
-      presets: state.kept.displayPresets, processing: state.settings.plot.processing,
-      takeProcessing: true))
+    state.openProject(dir, by, orMake = true, np = state.defaultProjectOptions)
   if state.project.job == NoJob or state.project.jobDir != dir: state.projectGap.answered()
 
 proc surveyPlaces(state: AppState): seq[FilePlace] =
@@ -10646,12 +10647,8 @@ proc takeOpened(state: var AppState; m: sink Msg) =
   if news.failure.len > 0:
     state.openFailed(state.projectGap.failureWords(dir, news.failure, news.created), not isDefault)
     return
-  let sentence = refusedOpen(news.doc.name, dir, news.lock, news.doc.version, news.owner)
-  if sentence.len > 0:
-    if news.lock.locked:
-      discard state.jobs.submit(JobSpec(title: "Let the project go", lane: jlInteractive,
-        cancellable: false), unlockWork(stageRelease(news.dir, news.lock)))
-    state.openFailed(sentence, not isDefault, refused = true)
+  if news.refusal.len > 0:
+    state.openFailed(news.refusal, not isDefault, refused = true)
     return
   if made:
     discard state.jobs.submit(JobSpec(title: "Let the project go", lane: jlInteractive,
@@ -11006,12 +11003,18 @@ proc takeRestored(state: var AppState; m: sink Msg) =
 
 proc takeProject(state: var AppState; m: sink Msg) =
   case m.news.kind
-  of pnDataPath:
-    if m.job == state.project.job:
-      state.project.job = NoJob
-      state.projectGap.browseFirst(m.news.dir)
-      state.openDefault(coWindow)
-  of pnOpened: state.takeOpened(move m)
+  of pnOpened:
+    if m.news.startup.isSome and m.job == state.project.job:
+      let start = m.news.startup.get
+      if not start.useOrigin: state.project.jobBy = coWindow
+      if start.refusal.len > 0: state.openFailed(start.refusal, false)
+      if m.news.failure.len == 0: state.projectGap.browseFirst(start.files, start.quiet)
+      if m.news.failure.len > 0 or m.news.dir.len == 0:
+        if m.news.failure.len > 0: state.openFailed(m.news.failure, false)
+        state.project.job = NoJob
+        state.projectGap.answered()
+        return
+    state.takeOpened(move m)
   of pnKept: state.takeKept(move m)
   of pnSurvey: state.takeRestored(move m)
   of pnLooked:
@@ -14256,11 +14259,24 @@ func relaunchBy*(state: AppState): CommandOrigin {.inline.} =
   ## Who asked for the new start: it opens `relaunchProject` as theirs.
   state.relaunch.by
 
-proc openStartPath*(state: var AppState; path: string) =
-  ## Opens a single startup path directly if it names a project, or browses it in the default.
-  let named = canonical(path)
-  state.openProject(projectDirOf(named), coWindow,
-    checkFolder = named.extractFilename != ProjectFileName)
+proc openStartupProject*(state: var AppState; project: Option[string]; by: CommandOrigin;
+    paths: seq[string]) =
+  ## Opens the startup project and browses the supplied data in it after its job returns.
+  assertUiThread()
+  var request = StartRequest(project: project, by: by, reopenLast: state.settings.reopenProject,
+    lastProject: state.settings.lastProject, defaultProject: state.projectGap.dir)
+  if project.isSome and project.get.len > 0: request.project = some(projectDirOf(canonical(project.get)))
+  if request.lastProject.len > 0: request.lastProject = canonical(request.lastProject)
+  if state.settings.recentFolders.len > 0: request.recentFolder = state.settings.recentFolders[0]
+  var named: seq[string] = @[]
+  for path in paths: named.add canonical(path)
+  state.project.jobDir = if request.project.isSome and request.project.get.len > 0:
+    request.project.get else: request.defaultProject
+  let denied = if state.agentLevel < alKeep: needsKeepWords(state.agentLevel) else: ""
+  state.project.jobBy = by
+  state.project.job = state.jobs.submit(JobSpec(title: "Open the startup project",
+    lane: jlInteractive, cancellable: false), startProjectWork(request, named,
+    state.projectGap, state.defaultProjectOptions, denied, state.inbox.poster))
 
 proc openDefaultProject*(state: var AppState; then: openArray[Command] = []) =
   ## Opens the default project, made first when its folder holds no project, and

@@ -64,8 +64,9 @@ Short summaries identify stations by line and point, including numeric SPS stati
 The records of each file (kills, reversals) live in a database file on your computer, and
 **Project > Database** writes a backup copy into the project folder or brings it back on
 another machine. Start viewSEG with a project folder or its `project.nif` to work directly
-in that project. If the requested project cannot open at startup, viewSEG opens the default
-project and shows the reason in the status line. If viewSEG itself cannot restart after a
+in that project. Any data files supplied with it open there too. If the requested project
+cannot open at startup, viewSEG opens the default project and shows the reason in the status
+line. If viewSEG itself cannot restart after a
 project change, the message box and log show the system's reason. See [projects](docs/project.md).
 
 **Spectra and analysis.** Amplitude spectra of any window of traces, live as you move,

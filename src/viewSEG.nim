@@ -45,7 +45,6 @@
 
 import std/[options, os, strutils]
 import viewSEG/core/[agentlevels, coords, vendormaps, versions]
-from viewSEG/core/project import ProjectFileName
 from viewSEG/core/app/relaunch import ProjectByAgentOption, ProjectOption
 from viewSEG/core/command import CommandOrigin, coAgent, coWindow
 import viewSEG/platform/[paths, winres] # winres: Windows manifest, icon, version, subsystem
@@ -112,14 +111,14 @@ type
   CommandLine* = object
     ## What the command line asks for.
     action*: CommandAction
-    files*: seq[string]       ## seismic files to open, as given
+    files*: seq[string]       ## positional data or project paths, as given
     error*: string
     agent*: bool              ## caRun: agent control on (`--mcp`)
     agentLevel*: Option[AgentLevel]
       ## caRun: the level for this run (`--mcp-level`); none uses the settings
     resetWindows*: bool       ## caRun: the windows as at a first start (`--reset-windows`)
     project*: Option[string]
-      ## caRun: the folder named by `--project` or a positional project.nif; "" for the
+      ## caRun: the folder explicitly named by `--project`; "" for the
       ## default project. With none, startup checks the positional paths or the saved project.
     projectByAgent*: bool
       ## caRun: an agent asked for `project` (`--project-by-agent`, the program's own
@@ -160,9 +159,8 @@ func parseCommandLine*(args: openArray[string]): CommandLine =
   ## run, `--reset-windows` starts with the windows as at a first start and
   ## `--project[=<folder>]` names the project to open (alone, the default), as an
   ## agent's with the program's own `--project-by-agent`;
-  ## a lone project.nif names its project folder;
-  ## anything else not starting with `-` names a file; after `--` every
-  ## argument names a file.
+  ## anything else not starting with `-` names a path. After `--` every argument
+  ## names a path. Startup checks those paths for a project folder or document.
   result = CommandLine(action: caRun)
   var options = true
   for i, arg in args:
@@ -197,11 +195,6 @@ func parseCommandLine*(args: openArray[string]): CommandLine =
         else: return CommandLine(action: caError, error: "unknown argument " & arg)
     elif arg.len > 0:
       result.files.add arg
-  if result.project.isNone and result.files.len == 1 and
-      result.files[0].extractFilename == ProjectFileName:
-    let folder = result.files[0].parentDir
-    result.project = some(if folder.len > 0: folder else: ".")
-    result.files.setLen 0
   if result.agent and result.socket.len == 0 and "--mcp=" in args:
     result = CommandLine(action: caError, error: "--mcp= needs a socket path")
 
@@ -302,8 +295,7 @@ proc runProgram*(params: seq[string]) =
         ProcessSEGVersion & ")",
       agent: cmd.agent, agentSocket: if cmd.socket.len > 0: absolutePath(cmd.socket) else: "",
       agentLevel: cmd.agentLevel, resetWindows: cmd.resetWindows, tray: true,
-      project: if cmd.project.isSome and cmd.project.get.len > 0:
-        some(absolutePath(cmd.project.get)) else: cmd.project,
+      project: cmd.project,
       projectBy: if cmd.projectByAgent: coAgent else: coWindow, relaunch: true))
 
 when isMainModule:

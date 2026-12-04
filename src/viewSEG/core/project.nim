@@ -294,7 +294,13 @@ type
     pnImporting ## the identity of the originals an import began to copy
     pnLooked    ## its data folders looked at again
     pnOriginals ## its survey originals looked at (a job of their own: they may be large and far)
-    pnDataPath  ## the single path given at startup is data to browse in the default project
+
+  StartProjectNews* = object
+    ## Data paths and the refused first attempt, if any, of a startup open.
+    files*: seq[string]
+    quiet*: bool
+    useOrigin*: bool ## the chosen project opened for the explicit request's origin
+    refusal*: string
 
   ProjectNews* = object
     ## A project's job's result, for the UI thread.
@@ -303,8 +309,10 @@ type
     originals*: seq[OriginalLook]   ## pnOpened, pnLooked: each survey file's original
     case kind*: NewsKind
     of pnOpened:
+      startup*: Option[StartProjectNews]
       doc*: ProjectDoc
       failure*: string              ## why it could not be opened or made; "" when it was
+      refusal*: string              ## why a project whose document was read cannot be used
       problems*: seq[string]        ## what in its document could not be used
       lock*: FileLock               ## taken: this program writes the project
       owner*: Owner                 ## who holds the lock, when it was not taken
@@ -329,7 +337,7 @@ type
       refused*: seq[string]         ## copies no longer in the document that were not removed, and why
     of pnImporting:
       identities*: seq[ImportFile]
-    of pnDataPath, pnLooked, pnOriginals:
+    of pnLooked, pnOriginals:
       discard
 
 func finiteWeight(x: float64): bool {.inline.} =
