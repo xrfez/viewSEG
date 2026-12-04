@@ -126,13 +126,14 @@ proc wrapped(text: string; colour: Rgba) =
   igPopTextWrapPos()
   igPopStyleColor(1)
 
-proc drawReport(words: seq[string]; colour: Rgba) =
+proc drawReport(words: seq[string]; colour: Rgba; marks: var Marks) =
   var firstRow = 0
   while firstRow < words.len and not words[firstRow].startsWith(FlaggedStationsHeading):
     wrapped(words[firstRow], colour)
     inc firstRow
   let rows = words.len - firstRow
   if rows > 0:
+    var submitted = 0
     let rowHeight = igGetTextLineHeightWithSpacing()
     let height = min(rows, 12).cfloat * rowHeight + igGetStyle().ScrollbarSize
     if igBeginChild_Str("##flagged-stations", ImVec2_c(x: 0, y: height),
@@ -143,10 +144,12 @@ proc drawReport(words: seq[string]; colour: Rgba) =
       while ImGuiListClipper_Step(clipper):
         for i in int(clipper.DisplayStart) ..< int(clipper.DisplayEnd):
           igTextUnformatted(words[firstRow + i].cstring, nil)
+          inc submitted
       ImGuiListClipper_End(clipper)
       ImGuiListClipper_destroy(clipper)
       igPopStyleColor(1)
     igEndChild()
+    marks.mark("join.report rows " & $submitted)
 
 proc marked(marks: var Marks; name: string) =
   ## Marks the item drawn last as `name`, and as "join.focused <name>" while
@@ -490,7 +493,7 @@ proc drawJoin*(ui: var JoinUi; title: string; st: AppState; t: Theme;
         of joNothing: t.roles[rlWarning]
         of joFailed: t.roles[rlError]
         else: t.roles[rlTextDim]
-      drawReport(r.words, colour)
+      drawReport(r.words, colour, marks)
       marks.marked("join.report")
       let j = st.joinedOf(id)
       if j >= 0:
