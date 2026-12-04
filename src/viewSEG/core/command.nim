@@ -166,7 +166,9 @@ type
     ckClearSurvey = "clear survey"
       ## take the imported survey away: the open files' traces have their own
       ## coordinates again, the map its survey files out, the project (if open)
-      ## no survey; an import under way is cancelled. No file is changed
+      ## no survey. Clear survey is refused while an import runs.
+      ## Ask again after the import finishes.
+      ## The original files are kept as they are.
     ckUpdateSurvey = "update survey"
       ## copy the project's survey files again from the originals that changed, and read them
     ckReopen = "reopen"

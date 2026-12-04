@@ -83,7 +83,8 @@ SPS and CSV imports keep copies of omitted SPS kinds and CSV roles, including wh
 supplies several kinds. Importing, updating, clearing or opening survey files takes one operation
 at a time. One Open can name several survey files. Close project, quitting and switching projects
 wait for the operation to finish. Removing a waiting survey match from Jobs ends it as cancelled.
-Clear survey empties the receiver results and preplot tables and keeps the shot-log rows.
+Clear survey empties the receiver results and preplot tables and keeps the shot-log rows. If an
+import is running, ask for Clear survey again after it finishes.
 A project is optional. See [projects](docs/project.md).
 
 Start viewSEG with a project folder or its `project.nif` to work directly
