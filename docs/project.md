@@ -615,7 +615,8 @@ check the destination on a background job before asking for a restart. The curre
 project stays open while viewSEG checks the document, version and folder writability.
 The check briefly takes and releases the destination lock, creating the lock file if
 needed. If the check fails, the status line and Messages give the reason,
-and you stay in the current project. After a successful check, the new copy checks the
+and you stay in the current project. A refused project drop leaves the Files listing
+in place. After a successful check, the new copy checks the
 destination again and takes its lock.
 If the new copy cannot start, the message box and the session log name the program and show
 the first line of the system's reason. Start viewSEG again after resolving the error.

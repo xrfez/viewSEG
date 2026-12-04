@@ -138,6 +138,7 @@ import agentlevels, analysis, analysisreader, breaknorm, closer, compare, compar
 import records/[queries, schema, storeprotocol, storethread, travelnames]
 from writeest import sizeWords
 import command
+import app/browsedrop
 import app/comparestate
 import app/defaultproject
 import app/crsstate
@@ -1086,6 +1087,7 @@ type
     compare: CompareState
     projectGap: ProjectGap ## the default project, and what waits while no project is open
     relaunch: Relaunch ## a project change as a new start of the program, once asked for
+    browseDrop: BrowseDrop ## a dropped path being classified before it replaces Files
     surveyCount: SurveyCount ## which made O file a receiver count may come from
     remembered: PathList[Remembered]
       ## the files opened this run, by path, and where they stand in what is remembered
@@ -9116,7 +9118,7 @@ proc selectUnmatched(state: var AppState; cmd: Command) =
 # arrangement. Its jobs are `core/projectjobs`.
 
 proc startListing(state: var AppState; paths: seq[string]; title, folder: string;
-    by: CommandOrigin; projectDrop = false)
+    by: CommandOrigin)
 
 proc keepSurvey(state: var AppState; files: seq[JoinFile]; resume: seq[ImportFile] = @[];
   before: seq[SurveyCopy] = @[])
@@ -13486,7 +13488,7 @@ func includesSubfolders*(state: AppState): bool =
   else: state.settings.files.subfolders
 
 proc startListing(state: var AppState; paths: seq[string]; title, folder: string;
-    by: CommandOrigin; projectDrop: bool) =
+    by: CommandOrigin) =
   ## Lists the files `paths` (canonical) name in the file list, in place of
   ## what it listed, as `by` asked: a scan on the background lane
   ## (`scanWork`). The file chosen stays chosen.
@@ -13508,7 +13510,7 @@ proc startListing(state: var AppState; paths: seq[string]; title, folder: string
     recursive: recursive, chosen: state.files.chosen, revision: state.files.revision + 1)
   state.files.job = state.jobs.submit(JobSpec(title: "List the files in " &
     (if folder.len > 0: folder.extractFilename else: title), lane: jlBackground),
-    scanWork(gen, paths, state.inbox.poster, recursive, projectDrop))
+    scanWork(gen, paths, state.inbox.poster, recursive))
 
 proc openPair(state: var AppState; cmd: Command) =
   ## `ckOpenPair`: shows the other file of a signature file's sweep in the panel, in place of
@@ -13615,11 +13617,6 @@ proc takeListed(state: var AppState; m: sink Msg) =
   ## file named) when asked to.
   if m.listGen != state.files.gen: return # a listing replaced since
   template f: untyped = state.files
-  if m.droppedProject.len > 0:
-    f.scanning = false
-    inc f.revision
-    state.openProject(m.droppedProject, state.listedBy)
-    return
   if m.listFolder.len > 0:
     f.folder = m.listFolder
     f.title = m.listFolder
@@ -16419,10 +16416,14 @@ proc applyCmdBrowse(state: var AppState; cmd: Command) =
     if p.len > 0: paths.add canonical(p)
   if paths.len == 0: state.ignore(cmd, "no file or folder was named")
   else:
+    state.browseDrop.cancel(state.jobs)
+    if cmd.projectDrop and paths.len == 1:
+      state.browseDrop.classify(paths[0], cmd, state.jobs, state.inbox.poster)
+      return
     # A copy: as an argument beside `paths`, `paths[0]` would be moved.
     let title = if paths.len == 1: paths[0] else: $paths.len & " chosen files"
     state.loadNamed = paths # the survey files among them are loaded once listed
-    state.startListing(paths, title, "", cmd.origin, cmd.projectDrop)
+    state.startListing(paths, title, "", cmd.origin)
     state.quietScan = if cmd.quiet: state.files.job else: NoJob
     state.showFound = if cmd.showFirst: MainPanel else: NoPanel
 
@@ -17384,6 +17385,11 @@ proc drainInbox*(state: var AppState): bool =
     of mkGathered: state.takeGathered(move m)
     of mkRead: state.takeIn(m)
     of mkListed: state.takeListed(move m)
+    of mkDropped:
+      let browse = state.browseDrop.take(m.job)
+      if browse.isSome:
+        if m.droppedProject.len > 0: state.openProject(m.droppedProject, browse.get.origin)
+        else: state.apply(browse.get)
     of mkWatched: state.takeWatched(move m)
     of mkKinds: state.takeKinds(move m)
     of mkVendorFields: state.takeVendorFields(move m)
@@ -17537,6 +17543,7 @@ proc drainInbox*(state: var AppState): bool =
         state.requestView(k)
   state.mail.setLen 0
   for job in finished:
+    discard state.browseDrop.take(job.id)
     state.onFinished(job)
     state.releaseSurvey(job)
   state.applyReady()

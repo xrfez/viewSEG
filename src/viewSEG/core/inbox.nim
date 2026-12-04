@@ -27,6 +27,7 @@ type
     mkTile           ## samples a panel asked for, from its reader
     mkRead           ## a document the disk thread read
     mkListed         ## files a folder scan found
+    mkDropped        ## a single dropped path classified before browsing it
     mkWatched        ## what a look at the listed folder found changed
     mkKinds          ## the kinds of recording a job read from the trace headers of listed files
     mkPaired         ## the partner a search found for a signature file (`core/sweeppairs`)
@@ -173,10 +174,11 @@ type
       listDone*: bool ## the scan's last message
       listFolder*: string ## the folder listed, once known; "" for files chosen one by one
       listChosen*: string ## the one file named, when only a file was named; "" otherwise
-      droppedProject*: string ## project folder explicitly dropped on the window, or ""
       listLooked*: seq[WatchedFile]
         ## with `listDone`: every file the scan looked at, seismic or not, as it
         ## found it: what the folder's watch starts from
+    of mkDropped:
+      droppedProject*: string ## project folder dropped on the window, or "" for an ordinary browse
     of mkPaired:
       pairFor*: string ## the signature file the search was for
       pairPath*: string ## its partner; "" when none was found

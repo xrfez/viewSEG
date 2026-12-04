@@ -23,7 +23,6 @@ import cutfile, filelist, filesystem, geometryqc, identity, inbox, jobs, leapfil
   log, recordingprobe, session, sweepinfo, threads, treatas, vendormaps
 import records/[queries, storeprotocol, storethread]
 from parseSEG/model/traceindex import mappedSize
-from project import ProjectFileName
 
 const
   IndexCacheExt* = ".pidx" ## the extension of an index cache file
@@ -465,15 +464,13 @@ func treeFolder(roots: openArray[string]; path: string): string =
 
 const ListPause = initDuration(milliseconds = 100) ## a scan posts at least this often
 
-proc scanWork*(gen: uint64; paths: seq[string]; to: Poster; recursive = false;
-    projectDrop = false): JobWork =
+proc scanWork*(gen: uint64; paths: seq[string]; to: Poster; recursive = false): JobWork =
   ## The work of a job that lists the seismic and survey files `paths` name
   ## (folders and files, absolute) and posts them as `mkListed` messages for listing
   ## `gen`, in batches, the last one with `listDone`. One file alone stands
   ## for its folder: the folder is listed, and the first message names both
   ## (`listFolder`, `listChosen`); one folder is named in it too; the last
   ## one has every file it looked at (`listLooked`), for the folder's watch.
-  ## With `projectDrop`, a single dropped project is reported before listing files.
   ## With `recursive`, the folders' subfolders are listed too (`treeNames`: at
   ## most `MaxTreeFiles` files, each entry's `folder` is the path below the
   ## folder listed, and the scan says how many files it has looked at as it
@@ -491,13 +488,6 @@ proc scanWork*(gen: uint64; paths: seq[string]; to: Poster; recursive = false;
         asked = @[first.listFolder]
       else:
         raise newException(IOError, "there is no file or folder at " & paths[0])
-      if projectDrop and
-          (first.listChosen.len == 0 or first.listChosen.extractFilename == ProjectFileName) and
-          fs.fileExists(first.listFolder / ProjectFileName):
-        first.droppedProject = first.listFolder
-        first.listDone = true
-        to.post move first
-        return
       to.post move first
     var capped = false
     let post = to

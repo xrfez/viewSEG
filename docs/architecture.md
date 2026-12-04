@@ -1129,7 +1129,8 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   `core/projectjobs`, `ui/imgui/projectwindow`). A folder for one job, recognised by
   its `project.nif`. Files lists the contents of project folders in the current project.
   An explicit project open or a user's project drop runs `inspectProjectWork` on the
-  interactive lane before requesting a restart. The new copy opens and locks the project.
+  interactive lane before requesting a restart. A single drop is classified on a background
+  job before it can replace the Files listing. The new copy opens and locks the project.
   A project holds the document
   (versioned; every path kept relative to the project folder and absolute; a missing data
   folder re-pointed with `ckProjectFolder`), copies of the survey files imported (`survey/files/`,

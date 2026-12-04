@@ -35,6 +35,10 @@
 ## folder. Skipping the lock error check tells users that another viewSEG has the folder open.
 ## Refusing a missing lock file reports a lock error for the newer-version project.
 ## Sending Open to the ordinary open job leaves the empty folder's refusal status blank.
+## Replacing Files before classifying a project drop makes "a held project drop changed Files" fail.
+## Routing cancelled classifications makes "a cancelled drop asked to restart" fail.
+## Accepting an old drop's result makes "a replaced drop asked to restart" fail.
+## Skipping restart after a usable drop makes "a usable drop did not ask to restart" fail.
 import std/[algorithm, atomics, options, os, sequtils, strutils, times]
 when not defined(windows):
   from std/posix import mkfifo
@@ -89,7 +93,8 @@ proc filesIn(dir: string): seq[string] =
   ## The files under `dir` (none when it is not there), without the empty folders.
   for p in walkDirRec(dir): result.add p
 
-proc checkOpenBeforeRestart(root: string) =
+proc checkOpenBeforeRestart(fx: Fixtures) =
+  let root = canonical(fx.dir)
   let config = root / "open-config"
   var st = start(config)
   defer: discard st.shutdown()
@@ -109,6 +114,27 @@ proc checkOpenBeforeRestart(root: string) =
   defer:
     setFsHook(nil)
     setIoHook(nil)
+  let listed = root / "listed-data"
+  createDir(listed)
+  let record = listed / "original.sgd"
+  moveFile(fx.stationsSegd(), record)
+  st.apply Command(kind: ckBrowse, paths: @[listed], projectDrop: true, showFirst: true)
+  doAssert st.settle(not st.fileList.scanning and st.fileList.folder == listed and
+    st.fileList.entries.len == 1 and st.fileList.chosen == record), "a data folder drop did not list"
+  let listGen = st.fileList.gen
+  template heldDrop(target: string) =
+    let before = st.log.nextSerial
+    st.apply Command(kind: ckBrowse, paths: @[target], projectDrop: true, showFirst: true)
+    doAssert st.settle(st.jobs.active.len == 0 and not st.fileList.scanning)
+    var refused = false
+    for entry in st.log.since(before):
+      if "has it open" in entry.text:
+        refused = true
+    doAssert not st.relaunchWanted and "has it open" in st.openRefusal and refused,
+      "the drop gave no lock refusal"
+    doAssert st.fileList.gen == listGen and st.fileList.folder == listed and
+      st.fileList.entries.len == 1 and st.fileList.entries[0].path == record and
+      st.fileList.chosen == record, "a held project drop changed Files: " & target.extractFilename
   let cases = [("empty", "there is no project.nif"), ("held", "has it open"),
     ("newer", "a newer viewSEG made it"), ("unreadable", "project.nif cannot be read"),
     ("read-only", "the project folder cannot be written"),
@@ -147,12 +173,48 @@ proc checkOpenBeforeRestart(root: string) =
     refusedOpen Command(kind: ckOpenProject, projectPath: dir)
     refusedOpen Command(kind: ckOpenProject, projectPath: dir, origin: coAgent)
     if fileExists(doc):
-      refusedOpen Command(kind: ckBrowse, paths: @[dir], projectDrop: true)
-      refusedOpen Command(kind: ckBrowse, paths: @[doc], projectDrop: true)
+      if name == "held":
+        heldDrop(dir)
+        heldDrop(doc)
+      else:
+        refusedOpen Command(kind: ckBrowse, paths: @[dir], projectDrop: true)
+        refusedOpen Command(kind: ckBrowse, paths: @[doc], projectDrop: true)
 
   let good = root / "good"
   createDir(good)
   writeFile(good / ProjectFileName, projectDocument(ProjectDoc(name: "Good")))
+
+  # A drop with several items browses them even when one is a project.
+  st.apply Command(kind: ckBrowse, paths: @[held, record], projectDrop: true)
+  doAssert st.settle(st.jobs.active.len == 0 and st.fileList.entries.len == 1)
+  doAssert not st.relaunchWanted and st.fileList.asked.len == 2,
+    "a multiple-item drop was treated as a project"
+
+  let dataInProject = held / "data.sgd"
+  copyFile(record, dataInProject)
+  st.apply Command(kind: ckBrowse, paths: @[dataInProject], projectDrop: true)
+  doAssert st.settle(st.jobs.active.len == 0)
+  doAssert st.fileList.folder == held and st.fileList.entries.anyIt(it.path == dataInProject),
+    "a data file drop was treated as its parent project"
+
+  let goodDoc = good / ProjectFileName
+  fault(goodDoc, fkHang, {foStat})
+  block:
+    defer: release(goodDoc)
+    st.apply Command(kind: ckBrowse, paths: @[good], projectDrop: true)
+    doAssert st.settle(hung() > 0)
+    let active = st.jobs.active
+    doAssert active.len == 1 and st.jobs.cancel(active[0].id)
+  doAssert st.settle(st.jobs.active.len == 0)
+  doAssert not st.relaunchWanted, "a cancelled drop asked to restart"
+
+  # A newer browse wins even when the classification has already posted.
+  st.apply Command(kind: ckBrowse, paths: @[good], projectDrop: true)
+  doAssert waitUntil(st.jobs.active.len == 0)
+  st.apply Command(kind: ckBrowse, paths: @[listed])
+  doAssert st.settle(st.jobs.active.len == 0 and st.fileList.folder == listed)
+  doAssert not st.relaunchWanted, "a replaced drop asked to restart"
+
   # The stalled inspection must leave the current project usable and can be cancelled.
   fault(good / ProjectFileName, fkHang, {foRead})
   block:
@@ -175,7 +237,8 @@ proc checkOpenBeforeRestart(root: string) =
   doAssert not st.relaunchWanted, "replaced Open asked to restart"
 
   st.apply Command(kind: ckBrowse, paths: @[good], projectDrop: true)
-  doAssert st.settle(st.relaunchWanted and st.jobs.active.len == 0),
+  doAssert st.settle(st.jobs.active.len == 0)
+  doAssert st.relaunchWanted,
     "a usable drop did not ask to restart: " & st.openRefusal
   doAssert st.relaunchProject == canonical(good)
   doAssert not fileExists(good / OwnerName), "the inspection wrote an owner file"
@@ -184,7 +247,7 @@ proc checkOpenBeforeRestart(root: string) =
 proc main*() =
 
   withFixtures fx:
-    checkOpenBeforeRestart(fx.dir)
+    checkOpenBeforeRestart(fx)
     let field = fx.dir / "field"
     createDir(field)
     let record = field / "stations-only.sgd"
