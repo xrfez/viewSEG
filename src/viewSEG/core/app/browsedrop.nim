@@ -15,15 +15,19 @@ proc cancel*(drop: var BrowseDrop; jobs: Jobs) =
 
 proc classify*(drop: var BrowseDrop; path: string; cmd: Command; jobs: Jobs; to: Poster) =
   ## Classifies a drop with a single path. The original browse waits for the result.
+  ## A named project document goes to Open so it can report a refusal.
   var browse = cmd
   browse.projectDrop = false
   drop.browse = move browse
   drop.job = jobs.submit(JobSpec(title: "Check " & path.extractFilename, lane: jlBackground),
     proc (ctx: JobContext) {.gcsafe.} =
-    let dir = if fs.dirExists(path): path
-              elif path.extractFilename == ProjectFileName: path.parentDir
-              else: ""
-    let project = if dir.len > 0 and fs.fileExists(dir / ProjectFileName): dir else: ""
+    let project =
+      if fs.dirExists(path):
+        if fs.fileExists(path / ProjectFileName): path else: ""
+      elif path.extractFilename == ProjectFileName:
+        path.parentDir
+      else:
+        ""
     if not ctx.commit(): raise newException(JobCancelledError, "cancelled")
     to.post Msg(kind: mkDropped, job: ctx.id, droppedProject: project))
 

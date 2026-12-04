@@ -73,7 +73,8 @@ The records of each file (kills, reversals) live in a database file on your comp
 another machine. Start viewSEG with a project folder or its `project.nif` to work directly
 in that project. Any data files supplied with it open there too. To switch projects from
 a folder listed in Files, open the project explicitly. Open checks the destination in the
-background before restarting. Starting a new Files listing cancels any pending drop
+background before restarting, including when you drop a `project.nif` whose file details
+cannot be read. Starting a new Files listing cancels any pending drop
 classification. If the check fails, the current project stays open and the status line
 gives the reason. An Open request from an agent that times out also leaves
 the current project open. If viewSEG cannot open the requested

@@ -36,6 +36,8 @@
 ## Refusing a missing lock file reports a lock error for the newer-version project.
 ## Sending Open to the ordinary open job leaves the empty folder's refusal status blank.
 ## Replacing Files before classifying a project drop makes "a held project drop changed Files" fail.
+## Requiring successful stat for a named project.nif drop makes "the refused document
+## drop gave no read refusal" fail.
 ## Routing cancelled classifications makes "a cancelled drop asked to restart" fail.
 ## Accepting an old drop's result makes "a replaced drop asked to restart" fail.
 ## Skipping restart after a usable drop makes "a usable drop did not ask to restart" fail.
@@ -179,6 +181,21 @@ proc checkOpenBeforeRestart(fx: Fixtures) =
       else:
         refusedOpen Command(kind: ckBrowse, paths: @[dir], projectDrop: true)
         refusedOpen Command(kind: ckBrowse, paths: @[doc], projectDrop: true)
+
+  block refusedDocumentDrop:
+    let doc = root / "unreadable" / ProjectFileName
+    fault(doc, fkFail, {foStat})
+    defer: release(doc)
+    let before = st.log.nextSerial
+    const ReadRefusal = "project.nif cannot be read"
+    st.apply Command(kind: ckBrowse, paths: @[doc], projectDrop: true, showFirst: true)
+    doAssert st.settle(ReadRefusal in st.openRefusal or st.fileList.gen != listGen),
+      "the refused document drop produced neither a read refusal nor a new listing"
+    doAssert st.log.since(before).toSeq.anyIt(ReadRefusal in it.text) and
+      ReadRefusal in st.openRefusal, "the refused document drop gave no read refusal"
+    doAssert not st.relaunchWanted and st.project.dir == current
+    doAssert st.fileList.gen == listGen and st.fileList.chosen == record,
+      "the refused document drop changed Files"
 
   let good = root / "good"
   createDir(good)
