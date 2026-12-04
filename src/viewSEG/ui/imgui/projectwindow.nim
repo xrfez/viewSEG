@@ -397,7 +397,12 @@ proc drawCrs(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
         "away: survey coordinates are drawn as the files give them"), not frozen, marks):
       res.commands.add Command(kind: ckProjectCrs, crsCode: "")
   igEndDisabled()
-  let code = ui.crs.drawCrsChooser(st, t, marks, res.needCatalog)
+  if frozen and st.surveyMissingGrids.len > 0:
+    igSameLine(0, -1)
+    if button("Datum grids...", "project.crs.grids",
+        "See which grids are missing and where to get them", true, marks):
+      ui.crs.open()
+  let code = ui.crs.drawCrsChooser(st, t, marks, res.needCatalog, gridsOnly = frozen)
   if code.len > 0:
     res.commands.add Command(kind: ckProjectCrs, crsCode: code)
 

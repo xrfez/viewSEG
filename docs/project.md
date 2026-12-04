@@ -595,8 +595,12 @@ system's reason when a folder cannot be read completely or created. A permission
 error while resolving a link appears on the folder's row. If creation is refused
 after the chooser closes, the reason appears in **Messages** for the current project.
 If a job stops, the chooser shows why and leaves out counts that have yet to arrive.
+The chooser lists the missing grids reported by the project's survey files. Each grid
+appears once, with its download address when available. **Datum grids...** opens this
+part of the chooser while the project's coordinate system is locked. Clearing the
+survey clears its grid list.
 
-While the project has a survey imported the system is locked: the buttons are dimmed and say
+While the project has a survey imported, the system is locked. **Change...** and **Clear** say
 "The project's coordinate system cannot be changed while the project has a survey: remove the
 survey files to change it." A read-only project is not changed either. A seismic file whose
 headers state systems and none of them is the project's is warned about once in Messages, and its

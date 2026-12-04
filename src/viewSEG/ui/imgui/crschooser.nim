@@ -25,26 +25,25 @@ const
 type
   CrsChooser* = object
     ## The chooser's own state between frames.
-    asked: bool               ## open it next frame
+    asked: bool             ## open it next frame
     query: array[QueryBytes, char]
     filters: CrsFilters
-    picked: string            ## the code of the picked row; "" for none
-    matches: seq[int]         ## the rows the search gave, as indices into the list
+    picked: string          ## the code of the picked row; "" for none
+    matches: seq[int]       ## the rows the search gave, as indices into the list
     seenQuery: string
     seenFilters: CrsFilters
     seenRows: int
     seenStatus: CatalogStatus
     searched: bool
-    shownFrame: cint          ## ImGui frame that drew the chooser, cleared when it closes
+    shownFrame: cint        ## ImGui frame that drew the chooser, cleared when it closes
     gridProject: string
     gridPaths: seq[string]
     grids: GridFolderState
     gridsRead: bool
-    proposals: seq[HeadRow]   ## what the survey files' headers say, by file (made on opening
-                              ## and when the survey or the list changes, never every frame)
-    seenSurvey: int           ## the survey's revision the proposals were made from
-    seenCatalog: int          ## the list's length the proposals were made from
-    missing: seq[MissingGrid] ## grids the project's survey lacks (none reaches here yet)
+    proposals: seq[HeadRow] ## what the survey files' headers say, by file (made on opening
+                            ## and when the survey or the list changes, never every frame)
+    seenSurvey: int         ## the survey's revision the proposals were made from
+    seenCatalog: int        ## the list's length the proposals were made from
 
 proc open*(c: var CrsChooser) =
   ## Opens the chooser, with an empty search and nothing picked.
@@ -166,9 +165,13 @@ proc drawGrids(c: var CrsChooser; st: AppState; t: Theme; marks: var Marks) =
     if c.grids.problem.len > 0:
       igTextWrapped("%s", c.grids.problem.cstring)
       marks.mark("crs.grids.problem")
-    let missing = c.missing.missingGridWords
+    # Read the project's survey reports so an open chooser follows imports and clears.
+    let missing = st.surveyMissingGrids.missingGridWords
     if missing.len > 0:
-      igTextColored(vec4(t.roles[rlWarning]), "%s", missing.cstring)
+      igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlWarning]))
+      igTextWrapped("%s", missing.cstring)
+      igPopStyleColor(1)
+      marks.mark("crs.grids.missing " & missing)
   igEndChild()
 
 proc details(r: CrsRow; t: Theme) =
@@ -181,10 +184,11 @@ proc details(r: CrsRow; t: Theme) =
     igTextWrapped("%s", ("Area: " & r.areaName).cstring)
 
 proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
-    marks: var Marks; needCatalog: var bool): string =
+    marks: var Marks; needCatalog: var bool; gridsOnly = false): string =
   ## Draws the chooser while it is open. The result is the code of the system the user
   ## accepted with OK this frame, else "". `needCatalog` is set while the list is wanted
   ## and not yet asked for (the caller asks the state for it).
+  ## When the project's system is locked, `gridsOnly` shows its grid information and controls.
   result = ""
   if c.asked:
     igOpenPopup_Str(PopupId.cstring, 0)
@@ -197,6 +201,13 @@ proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
   if not igBeginPopupModal(PopupId.cstring, nil, 0): return
   c.shownFrame = igGetFrameCount()
   marks.markWindow("crs.chooser")
+  if gridsOnly:
+    c.drawGrids(st, t, marks)
+    if igButton("Close", ImVec2_c(x: igGetFontSize() * 6, y: 0)):
+      c.close()
+    marks.mark("crs.grids.close")
+    igEndPopup()
+    return
   let cat = st.crsCatalog
   if cat.status in {catIdle} or (cat.status == catUnavailable and cat.retry):
     needCatalog = true

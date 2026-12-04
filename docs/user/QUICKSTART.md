@@ -1621,9 +1621,11 @@ transformed into it, and with none set their coordinates are drawn as the files 
 The list also shows, under **From the files' headers**, the system each survey file's headers
 name, with a **Use** button.
 
-The system is locked while a survey is imported: the buttons are dimmed and say "remove the
+The system is locked while a survey is imported. **Change...** and **Clear** say "remove the
 survey files to change it" (Project > Clear survey does that). A read-only project is not
-changed either. With no project open the choice holds for this run only. When a seismic
+changed either. When the survey's transformation reports missing datum grids, use
+**Datum grids...** to see their names and download addresses. With no project open the
+choice holds for this run only. When a seismic
 file's headers state a coordinate system and none of those is the project's, Messages
 warns about it once for that file: its coordinates are used as they are, not transformed.
 More: [Projects](../project.md#the-projects-coordinate-system).

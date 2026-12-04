@@ -143,7 +143,7 @@ import app/browsedrop
 import app/comparestate
 import app/defaultproject
 import app/crsstate
-import app/[joinreports, surveycount, surveywork]
+import app/[joinreports, surveycount, surveygrids, surveywork]
 import app/relaunch
 
 export agentlevels, analysis, compare, edits, filelist, filememory, firstbreaks, identity, inbox,
@@ -417,6 +417,7 @@ type
     originalsJob: JobId = NoJob     ## the look at its survey originals (a job of their own)
     geometry: ref SurveyGeometry    ## its survey, as the joins read it; nil until made
     joinSurvey: JoinSurvey
+    surveyGrids: SurveyGrids
     queue: seq[SessionId]           ## files opened, to be matched to its survey
     rebuilding: bool                ## survey.bin was rejected and is being made again from the copies
     layersAfterKeep: bool           ## the copy under way began at the open: the map's layers follow it
@@ -2640,6 +2641,10 @@ func notices*(state: AppState): lent seq[Notice] {.inline.} =
 func project*(state: AppState): lent ProjectState {.inline.} =
   ## The project open; `dir` "" for none.
   state.project
+
+func surveyMissingGrids*(state: AppState): lent seq[MissingGrid] {.inline.} =
+  ## The grids reported missing when the project's survey files were placed.
+  state.project.surveyGrids.missing
 
 func projectSurvey*(state: AppState): ptr SurveyGeometry =
   ## The project's survey as its joins read it, or nil when the project has
@@ -10141,6 +10146,7 @@ proc markImporting(state: var AppState; files: seq[JoinFile]) =
   ## their originals, with the options and units): a close or a quit before
   ## the copy is whole leaves it there, and the next open copies it.
   template p: untyped = state.project
+  p.surveyGrids.replaceFrom(state.survey, files.mapIt(it.path))
   p.doc.importing.setLen 0
   for f in files:
     if p.doc.importing.len < 4096:
@@ -10923,6 +10929,8 @@ proc takeRestored(state: var AppState; m: sink Msg) =
   let updated = not p.geometry.isNil and not news.relationsOnly
   p.geometry = move news.geometry
   p.joinSurvey = move news.survey
+  p.surveyGrids.replaceFrom(state.survey,
+    p.doc.survey.mapIt(p.dir.partOf(it.copy)) & p.doc.survey.mapIt(it.original.absolute))
   p.survey = srLoaded
   p.restoreMs = news.restoreMs
   p.unused = news.unused # a project saved when several files of a kind were allowed
@@ -13786,6 +13794,7 @@ proc clearSurvey(state: var AppState; cmd: Command) =
       p.offer = false
       p.geometry = nil
       p.joinSurvey = JoinSurvey()
+      p.surveyGrids = SurveyGrids()
       state.surveyCount.forget()
       p.queue.setLen 0
       p.survey = srNone

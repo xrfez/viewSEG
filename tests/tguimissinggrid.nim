@@ -1,0 +1,191 @@
+## Imports with and without a seismic file open place two SPS files that need the same grids.
+## The project coordinate-system chooser draws each grid and its URL once, including
+## after reopening the project. Clearing the survey clears the warning.
+##
+## Seen to fail with the import reports disconnected from the chooser:
+## the survey files each reported the grid, but the chooser drew no warning.
+## Also seen to fail with the report lookup, deduplication, locked mode, and button
+## guards removed individually.
+##
+## Needs a display: the tester provides Xvfb on Linux.
+## Not on Windows: nimProjStatic is built for Windows only with zig.
+
+import std/[math, monotimes, options, os, strutils, times]
+import parseSEG
+import viewSEG/core/[coords, crsdef, geometry, state]
+import viewSEG/ui/imgui/[app, projectwindow]
+import utils/fixtures
+
+const
+  GridName = "us_noaa_conus.tif"
+  GridUrl = "https://cdn.proj.org/" & GridName
+  Nadcon5 = "us_noaa_nadcon5_nad27_nad83_1986_conus.tif"
+  Warning = "crs.grids.missing Missing for this project's survey: " & Nadcon5 &
+    " (https://cdn.proj.org/" & Nadcon5 & "), " & GridName & " (" & GridUrl & ")"
+
+proc click(f: FrameInfo; mark: string) =
+  let r = f.markOf(mark)
+  if r.size.x > 0:
+    let at = vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y + r.size.y / 2))
+    case f.index mod 6
+    of 0: f.moveMouse(at)
+    of 1:
+      f.pressMouse(at, true)
+      f.pressMouse(at, false)
+    else: discard
+
+proc clickProject(f: FrameInfo; mark: string) =
+  let window = f.markOf("project")
+  let item = f.markOf(mark)
+  let y = item.pos.y + item.size.y / 2
+  if y >= window.pos.y + 25 and y < window.pos.y + window.size.y - 8:
+    f.click(mark)
+  else:
+    let at = vec2(window.pos.x + window.size.x / 4, window.pos.y + window.size.y / 2)
+    case f.index mod 6
+    of 0: f.moveMouse(at)
+    of 1: f.scrollWheel(at, if y >= window.pos.y: -2 else: 2)
+    else: discard
+
+proc checkImport(withSeismic: bool) =
+  withFixtures fx:
+    let field = fx.dir / "field"
+    let project = fx.dir / "job"
+    createDir(field)
+    var files: seq[JoinFile]
+    for (name, kind) in [("texas.s", pkSource), ("texas.r", pkReceiver)]:
+      let path = field / name
+      let point = SpsPoint(kind: kind, line: 1, point: 1, index: 1, code: "G1",
+        easting: 2_100_000, northing: 500_000)
+      let header = SpsHeader(code: "00", description: "SPS format version num.",
+        data: "SPS 2.1;")
+      doAssert writeSps(SpsFile(headers: @[header], points: @[point]), path).len == 0
+      files.add JoinFile(path: path, kind: jkSps)
+
+    let seismic = if withSeismic: fx.surveySegy() else: ""
+    var step = 0
+    var closeFrom = 0
+    var openFrom = 0
+    let deadline = getMonoTime() + initDuration(seconds = 120)
+    var opts = RunOptions(windowSize: (1280, 900), indexCacheDir: some(fx.dir))
+    opts.onFrame = proc (f: FrameInfo) =
+      if getMonoTime() > deadline:
+        for e in f.core.log:
+          if e.source != "frame": echo e.text
+        doAssert false, "stalled in step " & $step
+      case step
+      of 0:
+        f.apply Command(kind: ckNewProject, projectPath: project, dataFolders: @[field])
+        inc step
+      of 1:
+        if f.core.project.dir == project:
+          f.apply Command(kind: ckProjectCrs, crsCode: "EPSG:2277")
+          if withSeismic:
+            f.apply Command(kind: ckShowFile, panel: MainPanel, path: seismic)
+          for file in files:
+            f.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: file.path,
+              code: "EPSG:32039", byHand: true))
+          inc step
+      of 2:
+        var chosen = CrsDef()
+        if (not withSeismic or f.core.sessions.len == 1) and f.core.mapCrs.isSome and
+            f.core.crsChoices.chosenFor(files[0].path, chosen) and
+            f.core.crsChoices.chosenFor(files[1].path, chosen):
+          inc step
+      of 3:
+        if f.projectWindows.shown:
+          doAssert f.markOf("project.crs.grids").size.x == 0,
+            "the grids button should be hidden before import"
+          inc step
+        elif f.markOf("menu.Project...").size.x > 0: f.click("menu.Project...")
+        else: f.click("menu.Project")
+      of 4:
+        if f.markOf("crs.query").size.x > 0:
+          let session = if withSeismic: f.core.sessions[0].id else: NoSession
+          f.apply Command(kind: ckJoin, joinFile: session, joinFiles: files)
+          inc step
+        else: f.clickProject("project.crs.change")
+      of 5:
+        let outcomes = if withSeismic: {joJoined, joNothing} else: {joMapOnly}
+        if f.core.joinReport.outcome in outcomes and not f.core.importing:
+          var reports = 0
+          for e in f.core.log:
+            if e.text.startsWith("Grid not found: " & GridName) and GridUrl in e.text:
+              inc reports
+          doAssert reports == 2, "both survey files should report the missing grid"
+          doAssert f.markOf(Warning).size.x > 0,
+            "the project chooser did not draw the missing grids and their URLs once"
+          inc step
+      of 6:
+        if f.core.project.survey == srLoaded:
+          doAssert f.markOf("crs.query").size.x == 0, "the grid view should keep the CRS locked"
+          if f.markOf("crs.chooser").size.x > 0:
+            if closeFrom == 0: closeFrom = f.index
+            doAssert f.index - closeFrom < 60,
+              "the chooser did not wait for a new click before reopening"
+            f.click("crs.grids.close")
+          else:
+            inc step
+      of 7:
+        doAssert f.markOf("project.crs.grids").size.x > 0, "the locked project needs a grids button"
+        doAssert f.markOf("crs.chooser").size.x == 0, "the grids button must wait for a click"
+        openFrom = f.index
+        inc step
+      of 8:
+        if f.markOf("crs.chooser").size.x > 0:
+          doAssert f.markOf(Warning).size.x > 0,
+            "the locked project chooser did not show the missing grids"
+          inc step
+        else:
+          if f.index - openFrom >= 180:
+            discard f.savePng(getTempDir() / "tguimissinggrid-failed.png")
+            doAssert false, "could not open Datum grids from the locked project"
+          f.clickProject("project.crs.grids")
+      of 9:
+        doAssert f.markOf("crs.chooser").size.x > 0,
+          "the chooser should stay open until Close is clicked"
+        inc step
+      of 10:
+        if f.markOf("crs.chooser").size.x > 0: f.click("crs.grids.close")
+        else:
+          f.apply Command(kind: ckCloseProject)
+          inc step
+      of 11:
+        if not f.core.inProject and f.core.jobs.active.len == 0:
+          doAssert f.core.surveyMissingGrids.len == 0, "closing a project should forget its grids"
+          f.apply Command(kind: ckOpenProject, projectPath: project)
+          inc step
+      of 12:
+        if f.core.project.survey == srLoaded:
+          doAssert f.core.surveyMissingGrids.len == 2, "reopening should restore both missing grids"
+          if f.projectWindows.shown: inc step
+          elif f.markOf("menu.Project...").size.x > 0: f.click("menu.Project...")
+          else: f.click("menu.Project")
+      of 13:
+        if f.markOf("crs.chooser").size.x > 0:
+          doAssert f.markOf(Warning).size.x > 0,
+            "the reopened project's chooser did not show the missing grids"
+          f.apply Command(kind: ckClearSurvey)
+          inc step
+        else:
+          f.clickProject("project.crs.grids")
+      of 14:
+        if not f.core.surveyInEffect:
+          doAssert f.core.surveyMissingGrids.len == 0, "clearing the survey should forget its grids"
+          doAssert f.markOf(Warning).size.x == 0, "the open chooser kept the old grid warning"
+          doAssert f.markOf("project.crs.grids").size.x == 0,
+            "a project without missing grids should hide the grids button"
+          inc step
+          f.stop()
+      else: discard
+    doAssert run(opts) == 0
+    doAssert step == 15
+
+proc main*() =
+  when HaveCoords:
+    checkImport(false)
+    checkImport(true)
+  else:
+    echo "tguimissinggrid: coordinate library unavailable"
+
+when isMainModule: main()
