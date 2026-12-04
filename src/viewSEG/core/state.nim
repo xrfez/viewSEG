@@ -2412,7 +2412,9 @@ proc shutdown*(state: var AppState; wait = QuitWait; diskLimit = DiskQuitLimit;
   # not be lost to a slow disk or a loaded machine), but not on a write a
   # drive does not answer.
   let began = deadline - wait
-  if state.project.lock.locked: fs.unlock(state.project.lock) # (the quit lets it go anyway)
+  # (the quit lets them go anyway; a new start of the program may follow at once)
+  if state.project.lock.locked: fs.unlock(state.project.lock)
+  letGoStaged()
   let diskEnded = state.disk.stop(began + diskLimit, stuckAfter = wait, tick = tick)
   if not diskEnded:
     result = false

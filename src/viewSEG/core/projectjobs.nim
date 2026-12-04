@@ -208,6 +208,16 @@ proc letGo(id: int; dir: string) =
       releasing = kept
   for l in mine.mitems: fs.unlock(l)
 
+proc letGoStaged*() =
+  ## Lets go every lock `stageRelease` noted and no job let go yet: at a quit, so that the
+  ## program started after it (a project change) finds none of them held.
+  var mine: seq[FileLock] = @[]
+  withLock releasingGuard:
+    {.cast(gcsafe).}:
+      for r in releasing: mine.add r.lock
+      releasing.setLen 0
+  for l in mine.mitems: fs.unlock(l)
+
 func isRecordsTemp(name: string): bool =
   ## Whether `name` is a temporary copy of the records database as the file system makes
   ## one beside it: `records.vsdb.<process id>.tmp`, with a digit and a dot before `.tmp`
