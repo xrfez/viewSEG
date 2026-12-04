@@ -666,13 +666,14 @@ proc mapIsProjected(map: CrsDef): bool =
     result = false
 
 proc placeUnderlay*(info: UnderlayInfo; map: CrsDef; chosen = none(CrsDef);
-    cancelled: CancelCheck = nil; lim = DefaultLimits): Placement =
+    cancelled: CancelCheck = nil; lim = DefaultLimits; gridFolders: openArray[string] = []): Placement =
   ## Where the opened picture `info` lies in the map's system `map` (an empty `CrsDef` for
   ## a map with none): `pkDirect`, `pkMesh`, `pkRefused` (with the sentence) or
   ## `pkCancelled`. `chosen` is the system the user chose for the picture, which is used in
   ## place of the file's. A picture that names no system is taken to be in the map's
   ## (`report.assumed`), unless its numbers look like degrees and the map is projected: then
-  ## it is refused until the user chooses one. For a job thread.
+  ## it is refused until the user chooses one. A transform searches `gridFolders` in order.
+  ## For a job thread.
   if info.cancelled:
     return Placement(kind: pkCancelled)
   if not info.ok:
@@ -685,7 +686,7 @@ proc placeUnderlay*(info: UnderlayInfo; map: CrsDef; chosen = none(CrsDef);
       "degrees but name no datum: choose its system.")
   try:
     result = placePicture(info.name, info.width, info.height, info.affine, src, map,
-      lim, cancelled)
+      lim, cancelled, gridFolders)
   except CatchableError as e:
     result = Placement(kind: pkRefused, problem: info.name &
       " cannot be placed in the map's system: " & withoutDefinition(e.whyText))

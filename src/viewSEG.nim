@@ -244,13 +244,17 @@ proc pathsReport*(c: PathContext): string =
 
 proc coordsCheckReport*(c: PathContext): tuple[text: string; ok: bool] =
   ## What `--coords-check` prints: the PROJ and EPSG dataset versions, the
-  ## folders searched for grid files (each with whether it exists) and WGS 84 at
+  ## folders the check searches for grid files (each with whether it exists) and WGS 84 at
   ## longitude -99, latitude 0 as UTM 14N, which must be 500000.000 0.000 to within
   ## 1e-3. `ok` is false when that is off or the build has no coordinate library.
   try:
-    let k = coordsCheck()
+    let candidates: seq[(string, bool)] = when HaveCoords: c.gridCandidates else: @[]
+    var gridFolders: seq[string]
+    for (dir, there) in candidates:
+      if there: gridFolders.add dir
+    let k = coordsCheck(gridFolders)
     result.text = "PROJ " & k.projVersion & "\nEPSG dataset " & k.epsgVersion & "\n"
-    for (d, there) in c.gridCandidates:
+    for (d, there) in candidates:
       result.text.add "grids: " & d & (if there: "" else: " (not there)") & "\n"
     result.text.add "EPSG:4326 -> EPSG:32614 at (-99, 0): " &
       formatFloat(k.easting, ffDecimal, 3) & " " & formatFloat(k.northing, ffDecimal, 3) & "\n"

@@ -39,9 +39,13 @@
 ## the restore's short reports, the kept survey had no coordinate reports.
 ## Finishing placement for relation files gave them a coordinate report.
 
-import std/[importutils, json, math, os, sequtils, strutils]
+## Seen to fail: when the placer used its own folder list, a counted datum grid
+## still gave the 11 m operation during survey import.
+
+import std/[importutils, json, math, options, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[coords, crsdef, state]
+import viewSEG/core/app/gridfolderstate
 import viewSEG/remote/tools
 import utils/[fixtures, steps, waiting]
 
@@ -124,8 +128,9 @@ proc importFor(st: var AppState; files: seq[JoinFile]) =
   doAssert st.settle(st.joinReport.serial > before and st.joinUnderWay.job == NoJob and
     not st.importing), st.story
 
-proc openAgain(config, job: string): AppState =
+proc openAgain(config, job: string; grids: seq[string] = @[]): AppState =
   result = start(config)
+  result.setGridFolders(grids)
   result.apply Command(kind: ckOpenProject, projectPath: job / "project.nif")
   doAssert result.settle(result.inProject and result.project.survey == srLoaded and
     result.jobs.active.len == 0), "the survey did not come back: " & result.story
@@ -133,6 +138,49 @@ proc openAgain(config, job: string): AppState =
 proc countSaid(st: AppState; part: string): int =
   for e in st.log:
     if part in e.text: inc result
+
+proc datumGrid(config, job, path, seismic, mode: string): seq[string] =
+  let programs = @[config / "grids", root / "grids"]
+  var st = start(config)
+  defer: st.shutdown()
+  st.setGridFolders(programs)
+  st.apply Command(kind: ckNewProject, projectPath: job)
+  doAssert st.settle(st.inProject and st.projectOpening.len == 0), st.story
+  st.setNow("EPSG:2277", "is now NAD83")
+  st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: path, code: "EPSG:32039",
+    byHand: true))
+  var picked = CrsDef()
+  doAssert st.settle(st.crsChoices.chosenFor(path, picked)), st.story
+  doAssert st.gridFolders == @[st.project.dir / "grids"] & programs
+  var grids = GridFolderState()
+  grids.requestGrids(st.jobs, st.gridFolders)
+  doAssert waitUntil((discard grids.pollGrids(st.jobs); not grids.counting))
+  doAssert grids.counts.len == 3 and grids.counts[^1].files == 1, $grids.counts
+  case mode
+  of "survey import":
+    st.openSeismic(seismic)
+    st.importFor(@[JoinFile(path: path, kind: jkSps)])
+  of "agent import":
+    st.openSeismic(seismic)
+    st.apply Command(kind: ckAgentLevel, agentLevel: alChange)
+    var applied = false
+    let answer = st.runCommand(Frontend(), $(%*{"kind": "join geometry",
+      "joinFiles": [{"path": path, "kind": "SPS"}]}), applied)
+    doAssert applied, answer
+  else:
+    st.apply Command(kind: ckOpen, paths: @[path])
+  let name = path.extractFilename
+  doAssert st.settle(st.layerNamed(name) >= 0 and st.jobs.active.len == 0), st.story
+  let accuracy = st.survey.layers[st.layerNamed(name)].placed.worstAccuracy
+  if accuracy != some(0.15): result.add mode & " with the counted grid: " & $accuracy
+  if mode == "survey import":
+    doAssert st.settle(st.kept(1)), st.story
+    st.shutdown()
+    st = openAgain(config, job, programs)
+    let restored = st.layerNamed(name)
+    doAssert restored >= 0, st.story
+    let accuracy = st.survey.layers[restored].placed.worstAccuracy
+    if accuracy != some(0.15): result.add "project reopen with the counted grid: " & $accuracy
 
 proc main*() =
   privateAccess(ProjectState)
@@ -154,6 +202,21 @@ proc main*() =
       let config = fx.dir / "config"
       let field = fx.dir / "field"
       createDir(field)
+
+      block counted_datum_grid:
+        let path = field / "nad27.s"
+        var survey = SpsFile(headers: @[SpsHeader(code: "00", data: "SPS 2.1;")])
+        var point = initSpsPoint()
+        (point.kind, point.line, point.point, point.index) = (pkSource, 1.0, 1.0, 1)
+        (point.easting, point.northing) = (2_100_000.0, 500_000.0)
+        survey.points.add point
+        let issues = writeSps(survey, path)
+        doAssert issues.len == 0, $issues
+        # Import with an explicit source CRS, as SPS headers need not name one.
+        var failures: seq[string]
+        for mode in ["survey import", "agent import", "file open"]:
+          failures.add datumGrid(config, fx.dir / mode, path, sgy, mode)
+        doAssert failures.len == 0, failures.join("\n")
 
       block placed_while_open:
         let job = fx.dir / "placed"

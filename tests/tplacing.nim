@@ -272,7 +272,6 @@ proc unitConflict() =
   doAssert g.finish().unitConflict == ""
 
 proc missingGrid() =
-  setGridFolders(@[])
   var p = newPlacing(FilePlace(source: src("EPSG:32039"), target: tgt("EPSG:2277"),
     name: "g.sps"))
   var a = spsPart(spsPoint("1", "1", 2_100_000.0, 500_000.0))

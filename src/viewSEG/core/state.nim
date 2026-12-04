@@ -7611,10 +7611,18 @@ proc surveyLoaded(state: AppState; path: string): bool =
   let asked = canonical(path)
   asked != path and (state.survey.findFile(asked) >= 0 or state.copyAt(asked) >= 0)
 
+proc gridFolders*(state: AppState): seq[string] =
+  ## The grid search paths, in order of preference: the open project's `grids`,
+  ## then the settings and program paths the frontend gave. Paths are listed
+  ## regardless of whether the folders exist.
+  if state.project.dir.len > 0:
+    result.add state.project.dir.partOf(GridsFolder)
+  result.add state.gridDirs
+
 proc placeOfSurvey(state: AppState; path: string): FilePlace =
-  ## `placeOf` for a file the project keeps: a choice for the copy or its original, else the
-  ## system kept on the copy. With no copy, `placeOf`. The job reads what the headers say.
-  result = state.crs.placeOf(path, state.mapCrs)
+  ## Uses the source chosen for the copy or original, or the system kept on the copy.
+  ## The job reads the file's headers and checks the grid paths.
+  result = state.crs.placeOf(path, state.mapCrs, state.gridFolders)
   let i = state.copyAt(path)
   if i < 0: return
   template c: untyped = state.project.doc.survey[i]
@@ -10348,17 +10356,9 @@ proc setVendorFolders*(state: var AppState; folders: sink seq[VendorFolder]) =
   state.vendor.folders = folders
   state.reloadVendorMaps()
 
-proc gridFolders*(state: AppState): seq[string] =
-  ## The grid search paths, in order of preference: the open project's `grids`,
-  ## then the settings and program paths the frontend gave. Paths are listed
-  ## regardless of whether the folders exist.
-  if state.project.dir.len > 0:
-    result.add state.project.dir.partOf(GridsFolder)
-  result.add state.gridDirs
-
 proc setGridFolders*(state: var AppState; dirs: sink seq[string]) =
   ## Stores the settings and program grid paths, in order of preference.
-  ## The chooser's job checks for the folders when it counts grid files.
+  ## The chooser and placement jobs check these paths when they use them.
   state.gridDirs = dirs
 
 func missingMap(state: AppState): bool =
@@ -11375,7 +11375,7 @@ proc startUnderlay(state: var AppState; i: int) =
   r.job = state.jobs.submit(JobSpec(title: "Read " & r.entry.key.extractFilename,
     lane: jlInteractive, reads: paths), underlayOpenWork(r.id, paths, r.entry.identified,
     r.entry.size, r.entry.modified, r.entry.quick, state.mapCrs.get(CrsDef()), chosen,
-    state.inbox.poster))
+    state.inbox.poster, state.gridFolders))
 
 proc loadProjectUnderlays(state: var AppState) =
   ## The open project's underlays become the map's: what was there is dropped, and each kept

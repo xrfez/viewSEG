@@ -167,6 +167,7 @@ type
     ## What a job needs to place one survey file's points.
     source*: Option[SourceCrs] ## the file's system; none: the headers name none
     target*: Option[CrsDef]    ## the project's or the run's system; none: nothing to place into
+    gridFolders*: seq[string]  ## ordered paths the job checks for datum grids
     latLon*: bool              ## the file gives latitude and longitude only
     name*: string              ## the file's name, for messages
     headUnit*: HeadUnit        ## what the file's headers say of the unit, for the conflict note
@@ -312,7 +313,7 @@ proc newPlacing*(fp: FilePlace): Placing =
     result.report.target = labelOf(fp.target.get)
   else:
     result.mode = pmPlacer
-    result.placer = newPlacer(src.def, fp.target.get)
+    result.placer = newPlacer(src.def, fp.target.get, fp.gridFolders)
 
 proc usable(x, y: float): bool {.inline.} =
   not (x.isNaN or y.isNaN)

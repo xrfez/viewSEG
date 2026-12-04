@@ -356,8 +356,8 @@ when HaveCoords:
               result.errorPixels = max(result.errorPixels, d / sz[k])
 
   proc placeThrough(name: string, width, height: int, affine: Affine, src, dst: CrsDef,
-      lim: PlaceLimits, cancelled: CancelCheck): Placement =
-    var p = newPlacer(src, dst)
+      lim: PlaceLimits, cancelled: CancelCheck; gridFolders: openArray[string]): Placement =
+    var p = newPlacer(src, dst, gridFolders)
     var rep = p.finish()
     let labels = newLabels()
     let w = float64(width)
@@ -451,9 +451,9 @@ when HaveCoords:
     result = found
 
 proc placePicture*(name: string, width, height: int, affine: Affine, src, dst: CrsDef,
-    lim = DefaultLimits, cancelled: CancelCheck = nil): Placement =
+    lim = DefaultLimits, cancelled: CancelCheck = nil; gridFolders: openArray[string] = []): Placement =
   ## Where the picture `name`, `width` x `height` pixels, lies in the map's system `dst`,
-  ## given its pixel-to-`src` `affine`.
+  ## given its pixel-to-`src` `affine`. The transform searches `gridFolders` in order.
   ##
   ## - `pkDirect` when the systems are the same, and also when the map has no system or the
   ##   picture has none: it is drawn in its own coordinates (`report.noTarget`, or
@@ -496,7 +496,7 @@ proc placePicture*(name: string, width, height: int, affine: Affine, src, dst: C
       report: CoordReport(sameSystem: true))
   when HaveCoords:
     try:
-      result = placeThrough(name, width, height, affine, src, dst, lim, cancelled)
+      result = placeThrough(name, width, height, affine, src, dst, lim, cancelled, gridFolders)
     except CatchableError as e:
       # coords.nim gives the library's message and no kind or flag for this, so the text
       # is matched

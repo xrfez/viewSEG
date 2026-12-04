@@ -113,12 +113,13 @@ proc forgetChoice*(crs: var CrsState; path: string) =
   ## Drops the remembered keep-flag of the choice for `path`.
   crs.crsChoiceStores.del(path)
 
-proc placeOf*(crs: CrsState; path: string; target: Option[CrsDef]): FilePlace =
-  ## What a job needs to place survey file `path`: `target` (the map's system), and the
+proc placeOf*(crs: CrsState; path: string; target: Option[CrsDef];
+    gridFolders: seq[string] = @[]): FilePlace =
+  ## What a job needs to place survey file `path`: `target` (the map's system), `gridFolders`, and the
   ## system the user chose for the file this run (`ckChooseCrs`) as its source. With no
   ## choice the job takes what the file's headers state, and else the target's
   ## (`readSurveyFile`). A file the project keeps is placed with `placeOfSurvey`.
-  result = FilePlace(name: path.extractFilename, target: target)
+  result = FilePlace(name: path.extractFilename, target: target, gridFolders: gridFolders)
   var chosen = CrsDef()
   if crs.crsChoices.chosenFor(path, chosen):
     result.source = some(SourceCrs(def: chosen, origin: coUser))

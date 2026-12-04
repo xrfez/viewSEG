@@ -12,8 +12,9 @@
 ## `mcpLevel` found the run was an error; before `--project-by-agent` was known,
 ## `project` saw "unknown argument --project-by-agent". A positional project.nif used to
 ## stay among the files to browse after opening the default project.
+## Passing absent grid directories to the coordinate check made `coordsCheck` fail.
 
-import std/[options, os, strutils]
+import std/[options, os, strutils, tempfiles]
 import viewSEG
 import viewSEG/core/[agentlevels, coords]
 import viewSEG/platform/paths
@@ -35,11 +36,16 @@ proc main*() =
     doAssert parseCommandLine(["--coords-check"]).action == caCoordsCheck
 
   block coordsCheck:
-    let (text, ok) = coordsCheckReport(currentContext())
+    let dir = createTempDir("viewseg-coords-check-", "")
+    defer: removeDir(dir)
+    var ctx = currentContext()
+    ctx.appDir = dir / "bin"
+    let (text, ok) = coordsCheckReport(ctx)
     when HaveCoords:
       doAssert ok, text
       doAssert "500000.000 0.000" in text and text.startsWith("PROJ "), text
-      doAssert "EPSG dataset" in text and "grids: " in text, text
+      doAssert "EPSG dataset" in text, text
+      doAssert "grids: " & (ctx.appDir / GridFolderName) & " (not there)" in text, text
     else:
       doAssert not ok and "no coordinate library" in text, text
 

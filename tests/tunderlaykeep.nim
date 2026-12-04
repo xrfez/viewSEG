@@ -36,8 +36,11 @@
 ## "Find... chosen did not happen"; Find omitted from
 ## the missing row: `menu.len == 4`; Find offered for a file there: "Find... for a file there".
 
-import std/[os, strutils, times]
-import viewSEG/core/[project, projectnif, spatial, state, underlayplace]
+## Seen to fail: with the project's grid paths left out of underlay placement,
+## the reprojected picture reported 11 m accuracy with the 0.15 m grid present.
+
+import std/[options, os, strutils, times]
+import viewSEG/core/[coords, project, projectnif, spatial, state, underlayplace]
 import viewSEG/view/underlayrows
 import utils/[faultyfs, fixtures, tiffwrite, waiting]
 
@@ -89,6 +92,28 @@ proc sessionKeys(st: AppState): seq[string] =
   for r in st.underlays: result.add r.entry.key
 
 proc main*() =
+  when HaveCoords:
+    withFixtures gridFixture:
+      let job = gridFixture.dir / "Grid"
+      var st = start(gridFixture.dir / "config")
+      defer: st.shutdown()
+      st.apply Command(kind: ckNewProject, projectPath: job)
+      doAssert st.settle(st.inProject)
+      let grids = job / "grids"
+      createDir(grids)
+      copyFile("tests/data/grids/us_noaa_conus.tif", grids / "us_noaa_conus.tif")
+      st.apply Command(kind: ckProjectCrs, crsCode: "EPSG:2277")
+      doAssert st.settle(st.mapCrs.isSome)
+      let file = job / "nad27.tif"
+      saveTiff(file, 2_100_000.0, 500_000.0, 1.0)
+      st.apply Command(kind: ckUnderlay, underlayDo: uaAdd, underlayFile: file)
+      doAssert st.settle(st.rowOf(file).status == usShown), st.rowOf(file).sentence
+      st.apply Command(kind: ckUnderlay, underlayDo: uaSystem, underlayFile: file,
+        underlayCode: "EPSG:32039")
+      doAssert st.settle(st.rowOf(file).placement.kind == pkMesh), st.rowOf(file).sentence
+      let accuracy = st.rowOf(file).placement.report.worstAccuracy
+      doAssert accuracy == some(0.15), "underlay with the project grid: " & $accuracy
+
   withFixtures fx:
     let job = fx.dir / "Job"
     let other = fx.dir / "Other"

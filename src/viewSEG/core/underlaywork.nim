@@ -15,13 +15,14 @@ proc lookedSentence(paths: seq[string]): string =
 
 proc underlayOpenWork*(id: int; paths: seq[string]; identified: bool; size: int64;
     modified: Time; quick: uint64; map: CrsDef; chosen: Option[CrsDef];
-    to: Poster): JobWork =
+    to: Poster; gridFolders: seq[string]): JobWork =
   ## The work of a job that opens the picture for the row `id`. `paths` are where it is
   ## looked for, in order; the first that is there is opened, and a file that is there but
   ## cannot be read is that failure (the next place is not tried). `map` is the map's system
   ## (an empty `CrsDef` for none) and `chosen` the system the user chose for the picture.
   ## `identified`, `size`, `modified` and `quick` are the identity the project kept, so a
-  ## change is noticed here and not on the UI thread. Nothing raises.
+  ## change is noticed here and not on the UI thread. `gridFolders` are the transform's
+  ## search paths in preference order. Nothing raises.
   result = proc (ctx: JobContext) {.gcsafe.} =
     let stop = proc (): bool {.gcsafe, raises: [].} = ctx.cancelled
     var found = ""
@@ -67,7 +68,7 @@ proc underlayOpenWork*(id: int; paths: seq[string]; identified: bool; size: int6
     ctx.setPhase("placing it")
     var placed = Placement()
     {.cast(gcsafe).}:
-      placed = placeUnderlay(info, map, chosen, stop)
+      placed = placeUnderlay(info, map, chosen, stop, gridFolders = gridFolders)
     if placed.kind != pkCancelled and not ctx.cancelled:
       to.post Msg(job: ctx.id, kind: mkUnderlayOpened, underlayId: id, underlayInfo: info,
         underlayPlace: placed, underlayChanged: changed, underlayQuick: gotQuick,

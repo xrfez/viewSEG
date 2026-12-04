@@ -12,10 +12,8 @@
 ## 8 ms; the placer keeps it alive), so a grid file put into a grid folder is
 ## used by the next placer with nothing to reload; a placer belongs to the thread
 ## that made it and lives inside one job. `crsFacts`, `crsWkt`, `sameCrs` and
-## `coordVersions` do not depend on grid files: they use a context kept per
-## thread, made on first use, made again when `setGridFolders` changed the
-## folders, and freed when the thread ends. A folder that does not exist is
-## skipped when a context is made.
+## `coordVersions` do not depend on grid files. They share a context made on
+## first use and freed when the thread ends.
 ##
 ## Coordinates go in and come out as x = easting or longitude, y = northing or
 ## latitude, in the system's own unit (degrees for a geographic system), whatever
@@ -25,14 +23,13 @@
 ## set in config.nims), so this module imports `store/db`: a program that links the
 ## coordinate library always links that SQLite too, once.
 
-import std/[locks, options, strutils]
+import std/[options, strutils]
 import ./[coordreport, crsrows]
 
 const HaveCoords* = not defined(noCoords) and
   ((defined(linux) and not defined(zigcc)) or (defined(windows) and defined(zigcc)))
   ## Whether this build has the coordinate library.
 
-import std/strutils
 
 type CoordError* = object of CatchableError
   ## The coordinate library failed, or this build has none.
@@ -45,7 +42,7 @@ type CoordsCheck* = object
 const NoLibrary = "this build has no coordinate library"
 
 when HaveCoords:
-  import std/[algorithm, math, os]
+  import std/[algorithm, math]
   import nimProjStatic
   {.push warning[UnusedImport]: off.}
   import ./filesystem
@@ -53,11 +50,6 @@ when HaveCoords:
   {.pop.}
 
   type
-    ThreadContext = object
-      ctx: ProjContext
-      generation: int
-      hooked: bool
-
     Placer* = object
       ## Places points from one system into another. Made, used and finished on
       ## one thread, inside one job.
@@ -76,14 +68,7 @@ when HaveCoords:
 
   const UnlistedOperation = "an operation PROJ did not list"
 
-  var
-    folderLock: Lock
-    folders: seq[string]
-    generation: int
-
-  folderLock.initLock()
-
-  var tls {.threadvar.}: ThreadContext
+  var tls {.threadvar.}: ProjContext
 
   template translate(body: untyped) =
     ## The library's failures, in its words, as `CoordError`.
@@ -95,42 +80,15 @@ when HaveCoords:
       raise newException(CoordError, "the coordinate library failed: " & e.msg)
 
   proc freeContext() {.gcsafe.} =
-    tls.ctx = default(ProjContext)
-    tls.generation = 0
-
-  proc currentFolders(gen: var int): seq[string] =
-    ## The grid folders that exist now, and their generation.
-    var dirs: seq[string]
-    {.cast(gcsafe).}:
-      withLock folderLock:
-        dirs = folders
-        gen = generation
-    for d in dirs:
-      if fs.dirExists(d):
-        result.add d
+    tls = default(ProjContext)
 
   proc context(): var ProjContext =
-    ## This thread's context, made when missing or when the grid folders changed.
-    var gen = 0
-    let dirs = currentFolders(gen)
-    if tls.ctx.isNil or tls.generation != gen:
+    ## This thread's context for CRS metadata, made on first use.
+    if tls.isNil:
       translate:
-        tls.ctx = newProjContext(dirs)
-      tls.generation = gen
-      if not tls.hooked:
-        tls.hooked = true
-        onThreadDestruction(freeContext)
-    return tls.ctx
-
-  proc setGridFolders*(dirs: seq[string]) =
-    ## The folders searched for grid files, in order. Callable from any thread;
-    ## a placer made afterwards sees them, and so does each thread's kept context
-    ## at its next use. A folder that does not exist is skipped.
-    {.cast(gcsafe).}:
-      withLock folderLock:
-        if dirs != folders:
-          folders = dirs
-          inc generation
+        tls = newProjContext()
+      onThreadDestruction(freeContext)
+    return tls
 
   proc crsOf(ctx: ProjContext; def: CrsDef): Crs =
     let text =
@@ -226,13 +184,15 @@ when HaveCoords:
           discard # the row stays, its unit unknown
         result.add move(row)
 
-  proc newPlacer*(src, dst: CrsDef): Placer =
-    ## A placer from `src` into `dst`, with a context of its own made now from
-    ## the grid folders as they are now. When the systems are the same nothing is
-    ## transformed and the report says so.
+  proc newPlacer*(src, dst: CrsDef; gridFolders: openArray[string] = []): Placer =
+    ## A placer from `src` into `dst` that searches the existing `gridFolders`
+    ## in order. When the systems are equivalent the placer leaves points as they are.
+    var dirs: seq[string]
+    for dir in gridFolders:
+      if fs.dirExists(dir):
+        dirs.add dir
     translate:
-      var gen = 0
-      let ctx = newProjContext(currentFolders(gen))
+      let ctx = newProjContext(dirs)
       let a = crsOf(ctx, src)
       let b = crsOf(ctx, dst)
       result.report.source = labelOf(a, src)
@@ -380,27 +340,21 @@ when HaveCoords:
       result.better = ways[0 ..< min(ways.len, 3)]
       result.betterLeftOut = ways.len - result.better.len
 
-  proc coordsCheck*(): CoordsCheck =
+  proc coordsCheck*(gridFolders: openArray[string] = []): CoordsCheck =
     ## Shows the library works: the PROJ version, the EPSG dataset's version, and
     ## WGS 84 (EPSG:4326) at longitude -99, latitude 0 as UTM 14N (EPSG:32614),
-    ## which is easting 500000 and northing 0.
+    ## which is easting 500000 and northing 0. Supply existing `gridFolders` in search order.
     ## Raises `CoordError` when the library fails, which includes a SQLite
     ## that does not suit it (thread-unsafe, or older than 3.11).
-    try:
-      let ctx = newProjContext()
+    translate:
+      let ctx = newProjContext(gridFolders)
       let t = ctx.newTransformer("EPSG:4326", "EPSG:32614")
       let p = t.transform(Coord(x: -99.0, y: 0.0))
       result = CoordsCheck(projVersion: projVersion(),
         epsgVersion: ctx.databaseMetadata("EPSG.VERSION"), easting: p.x, northing: p.y)
-    except ProjError as e:
-      raise newException(CoordError, "the coordinate library failed: " & e.msg)
 else:
   type Placer* = object
     ## Stands in where the build has no coordinate library.
-
-  proc setGridFolders*(dirs: seq[string]) =
-    ## Does nothing: this build has no coordinate library.
-    discard
 
   proc crsFacts*(def: CrsDef): CrsLabel =
     ## Raises `CoordError`: this build has no coordinate library.
@@ -422,7 +376,7 @@ else:
     ## Raises `CoordError`: this build has no coordinate library.
     raise newException(CoordError, NoLibrary)
 
-  proc newPlacer*(src, dst: CrsDef): Placer =
+  proc newPlacer*(src, dst: CrsDef; gridFolders: openArray[string] = []): Placer =
     ## Raises `CoordError`: this build has no coordinate library.
     raise newException(CoordError, NoLibrary)
 
@@ -439,7 +393,7 @@ else:
     ## Raises `CoordError`: this build has no coordinate library.
     raise newException(CoordError, NoLibrary)
 
-  proc coordsCheck*(): CoordsCheck =
+  proc coordsCheck*(gridFolders: openArray[string] = []): CoordsCheck =
     ## Raises `CoordError`: this build has no coordinate library.
     raise newException(CoordError, "this build has no coordinate library")
 

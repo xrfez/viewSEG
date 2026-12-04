@@ -13,8 +13,9 @@
 ## the hook it grows by 0 bytes and 0 handles. Making a failed point +Inf instead
 ## of NaN also fails it. With `grids/us_noaa_conus.tif` moved away, the shipped-grid
 ## test fails (the transformation still lists the grid as missing: `with.report.better.len == 0`).
+## With missing grid folders passed to the library, `grids2` raised a directory error.
 
-import std/[math, options, os, atomics, strutils]
+import std/[math, options, os, strutils]
 import parseSEG/common/diagnostics
 import ../src/viewSEG/core/[coords, coordreport]
 
@@ -28,7 +29,8 @@ proc mallinfo2(): Mallinfo2 {.importc, header: "<malloc.h>".}
 func def(code: string): CrsDef =
   CrsDef(code: code)
 
-proc run(src, dst: string; x, y: openArray[float]; labels: seq[string] = @[]):
+proc run(src, dst: string; x, y: openArray[float]; labels: seq[string] = @[];
+    gridFolders: openArray[string] = []):
     tuple[x, y: seq[float]; report: CoordReport] =
   var xs = @x
   var ys = @y
@@ -36,7 +38,7 @@ proc run(src, dst: string; x, y: openArray[float]; labels: seq[string] = @[]):
   if names.len == 0:
     for i in 0 ..< xs.len:
       names.add "p" & $i
-  var p = newPlacer(def(src), def(dst))
+  var p = newPlacer(def(src), def(dst), gridFolders)
   p.place(xs, ys, proc (i: int): string = names[i])
   result = (xs, ys, p.finish())
 
@@ -134,7 +136,6 @@ proc tempRoot(): string =
 
 proc grids() =
   let dir = tempRoot()
-  setGridFolders(@[])
   let without = run("EPSG:32039", "EPSG:2277", [2_100_000.0], [500_000.0])
   let r = without.report
   # PROJ lists two ways for this pair (NADCON and NADCON5); this test keeps NADCON's
@@ -161,23 +162,19 @@ proc grids() =
 
   createDir(dir / "grids")
   copyFile("tests/data/grids/us_noaa_conus.tif", dir / "grids" / "us_noaa_conus.tif")
-  setGridFolders(@[dir / "grids"])
-  let with = run("EPSG:32039", "EPSG:2277", [2_100_000.0], [500_000.0])
+  let with = run("EPSG:32039", "EPSG:2277", [2_100_000.0], [500_000.0],
+    gridFolders = [dir / "grids"])
   doAssert with.report.better.len == 0, $with.report.better
   doAssert with.report.worstAccuracy.isSome and
     near(with.report.worstAccuracy.get, 0.15, 1e-9), $with.report.worstAccuracy
   let d = hypot(with.x[0] - without.x[0], with.y[0] - without.y[0])
   doAssert near(d, 7.17, 0.05), $d
   echo "grid shift ftUS: ", d
-  setGridFolders(@[])
 
 proc shippedGrid() =
   # the program's own grids folder holds the conterminous-US grid: 39 N, 98 W NAD27 -> NAD83
-  setGridFolders(@[])
   let without = run("EPSG:4267", "EPSG:4269", [-98.0], [39.0])
-  setGridFolders(@["grids"])
-  let with = run("EPSG:4267", "EPSG:4269", [-98.0], [39.0])
-  setGridFolders(@[])
+  let with = run("EPSG:4267", "EPSG:4269", [-98.0], [39.0], gridFolders = ["grids"])
   doAssert with.report.better.len == 0, $with.report.better
   # degrees to metres at 39 N: about 111 km per degree north, 86 km per degree east
   let d = hypot((with.x[0] - without.x[0]) * 86_500.0, (with.y[0] - without.y[0]) * 111_000.0)
@@ -221,27 +218,6 @@ proc perPoint() =
   doAssert g.report.failed == 2 and g.report.failedStations == @["b", "c"], $g.report
   doAssert g.x[1].isNaN and g.y[1].isNaN and g.x[2].isNaN and not g.x[0].isNaN
 
-var
-  phase: Atomic[int]
-  first, second, other: Atomic[int] # accuracy in centimetres, per thread
-
-proc accuracyCm(): int =
-  {.cast(gcsafe).}:
-    let r = run("EPSG:32039", "EPSG:2277", [2_100_000.0], [500_000.0]).report
-    result = int(round(r.worstAccuracy.get * 100.0))
-
-proc firstThread() {.thread.} =
-  {.cast(gcsafe).}:
-    first.store accuracyCm()
-    phase.store 1
-    while phase.load != 2:
-      sleep 1
-    second.store accuracyCm()
-
-proc otherThread() {.thread.} =
-  {.cast(gcsafe).}:
-    other.store accuracyCm()
-
 proc outsideArea() =
   # into a state plane system PROJ has no ballpark: it uses the operation of the
   # system's own area, and the point is counted as outside that area
@@ -255,27 +231,33 @@ proc outsideArea() =
 proc grids2() =
   let dir = tempRoot() / "dropped"
   createDir(dir)
-  setGridFolders(@[dir])
-  let before = run("EPSG:32039", "EPSG:2277", [2_100_000.0], [500_000.0]).report
+  let folders = [dir]
+  let before = run("EPSG:32039", "EPSG:2277", [2_100_000.0], [500_000.0],
+    gridFolders = folders).report
   doAssert near(before.worstAccuracy.get, 11.0, 1e-9) and before.better.len > 0
-  # the user puts the grid into the folder already set: the next placer on this
+  # the user puts the grid into the same folder: the next placer on this
   # same thread uses it, with nothing reloaded
   copyFile("tests/data/grids/us_noaa_conus.tif", dir / "us_noaa_conus.tif")
-  let after = run("EPSG:32039", "EPSG:2277", [2_100_000.0], [500_000.0]).report
+  let after = run("EPSG:32039", "EPSG:2277", [2_100_000.0], [500_000.0],
+    gridFolders = folders).report
   doAssert near(after.worstAccuracy.get, 0.15, 1e-9) and after.better.len == 0, $after
+  let without = run("EPSG:32039", "EPSG:2277", [2_100_000.0], [500_000.0]).report
+  doAssert near(without.worstAccuracy.get, 11.0, 1e-9),
+    "a placer inherited another job's grid paths: " & $without.worstAccuracy
   # a folder that does not exist is skipped, and one made later is picked up
   let later = tempRoot() / "later"
-  setGridFolders(@[later, tempRoot() / "no-such"])
-  doAssert run("EPSG:32039", "EPSG:2277", [2_100_000.0], [500_000.0]).report.better.len > 0
+  let moreFolders = [later, tempRoot() / "no-such"]
+  let missingFolder = run("EPSG:32039", "EPSG:2277", [2_100_000.0], [500_000.0],
+    gridFolders = moreFolders).report
+  doAssert missingFolder.better.len > 0
   doAssert crsFacts(def("EPSG:2278")).unit == suUsFeet
   createDir(later)
   copyFile("tests/data/grids/us_noaa_conus.tif", later / "us_noaa_conus.tif")
-  let found = run("EPSG:32039", "EPSG:2277", [2_100_000.0], [500_000.0]).report
+  let found = run("EPSG:32039", "EPSG:2277", [2_100_000.0], [500_000.0],
+    gridFolders = moreFolders).report
   doAssert near(found.worstAccuracy.get, 0.15, 1e-9), $found
-  setGridFolders(@[])
 
 proc betterWays() =
-  setGridFolders(@[])
   # a survey in Texas only: every way named needs the grids it is listed with
   let t = run("EPSG:4267", "EPSG:4269", [-99.0, -98.9, -98.8], [30.0, 30.1, 30.2])
   doAssert t.report.better.len in 1 .. 3 and not t.report.noSearch, $t.report.better
@@ -348,23 +330,6 @@ proc words() =
   doAssert "PROJ's database gives no download address for b.tif." in all[^2][1]
   doAssert "4 more ways need other grids" in all[^1][1]
 
-proc contextGenerations() =
-  let dir = tempRoot()
-  setGridFolders(@[])
-  var a, b: Thread[void]
-  createThread(a, firstThread)
-  while phase.load != 1:
-    sleep 1
-  setGridFolders(@[dir / "grids"])
-  phase.store 2
-  createThread(b, otherThread)
-  joinThread(a)
-  joinThread(b)
-  doAssert first.load == 1100, $first.load
-  doAssert second.load == 15, $second.load # the same thread made its context again
-  doAssert other.load == 15, $other.load
-  setGridFolders(@[])
-
 proc contextFreed() =
   proc brief() {.thread.} =
     discard crsFacts(def("EPSG:2278"))
@@ -400,7 +365,6 @@ proc main*() =
   onWorker(betterWays)
   onWorker(customSystem)
   onWorker(words)
-  onWorker(contextGenerations)
   contextFreed()
 
 when isMainModule:
