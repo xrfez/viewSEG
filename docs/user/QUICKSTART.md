@@ -757,7 +757,10 @@ on working. The status bar shows the job running, how far it is and the time lef
 - **Finished:** how each ended (done, failed and why, cancelled) and how long it took;
   *Clear the list* empties it (Messages keeps the record).
 
-Survey steps run in order. Use **Clear survey** or **Close project** to stop them.
+The Jobs window shows the steps of an import, update, or clear without individual move
+or cancel controls. A second import, update, clear, or survey file open is refused while
+survey work runs. Closing, quitting, and switching projects wait for the running work to
+finish.
 
 When a background job you started ends, a short notice appears in the bottom-right corner
 for a few seconds; click it for the Jobs window. Work the program starts by itself (the check
@@ -1679,17 +1682,15 @@ changed**. The **Import survey** window goes in the order of the work:
   stations recorded it; an O record says the same for a receiver: which source points it
   recorded. A receiver gather is checked against that receiver-domain view. With a project
   open, when an import brings X records and none of the files you chose holds O records, the
-  program makes the O records from the X records on a job (Jobs lists it, and it can be
-  cancelled), loads the file as one more survey file and keeps it in the project with the
-  others, so the survey ends with both and the project opened again has it and does not make
+  program makes the O records from the X records on an ordered job. It loads the O file and
+  keeps it in the project with the others, so the survey ends with both and reopening does not make
   it again. The O file is listed in this window as "O, made from the X file", without a box:
   it is not one of the files you choose. There is one O file per survey, made from its X
   file: importing another X file without an O file of your own makes it again and replaces
   the made one (or the one you had chosen), and Messages says so; so does updating the X
   file from its original in the Project window. Choose an O file with the others and none is
-  made. A project that has X records and no O file (an import cut short by a quit, or a
-  survey kept before) makes it when it is opened. The file is named after the X file, with
-  `.ops`, in the project's survey folder (`survey/made`); nothing is ever written beside the
+  made. A project that has X records and no O file makes it when it opens. The file is named
+  after the X file, with `.ops`, in the project's survey folder (`survey/made`); nothing is ever written beside the
   X file or in a folder that is a link. Without a project, in a read-only project, and for an
   agent's import, no O file is made and Messages says so in one line: receiver gathers and the
   receiver-side reports take the receivers' shots from the X records. The O records have
@@ -1700,13 +1701,9 @@ changed**. The **Import survey** window goes in the order of the work:
   stays as imported, with its X records only. Messages names the X file and says how many O
   records, receivers and source points were made and what O records cannot hold (a station's
   channels beyond its first component; stations of an X record whose channels an earlier X
-  record of the same shot gives; none is left out unsaid). A cancel or a failure leaves the
-  survey as imported, with its X records only, and the project with the new survey files and
-  no O file: a cancel until the project is opened again; a failure is said once, and the
-  program does not try that X file again by itself while it runs, only when the X file
-  changes or you import it again. Importing again while the O file is made stops that job
-  (the new import makes its own), and closing the project stops it too, so nothing is written
-  into a project no longer open.
+  record of the same shot gives; none is left out unsaid). If making the O file fails, the
+  project keeps its X records. Messages reports the failure once, and the program tries again
+  when the X file changes or you import it again.
 - **Seismic file**: the file whose traces the survey is matched to, the one the plot
   shows (or another open file), the units its headers give its coordinates in, and its
   coordinate reference system as the file gives it (SEG-Y Rev 2 stanza, SEG-D Rev 3
@@ -1740,8 +1737,8 @@ survey files are read and matched to the traces while the plot goes on; only the
 the moment the keys change, the plot lets go of the file (it keeps its picture), and it
 shows the record again with the survey's values. A file already on the map is not loaded
 twice. A map that showed all it had shows the whole survey then; one you zoomed in stays
-where it is. **Cancel** (beside the progress, or in the Jobs window) leaves the file and
-the map as they were. With no seismic file open, Import puts the survey on the map only
+where it is. **Cancel** beside the Import survey progress stops the import and leaves
+the file and the map as they were. With no seismic file open, Import puts the survey on the map only
 (open a file and import again to match its traces). A CSV table's stations are matched,
 not drawn on the map yet. The window then says what the import did, in plain words, and
 Messages keeps it:

@@ -986,7 +986,7 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy
   ## replaces its O. Old copies are removed after the new ones are in place.
   ## It first posts the identity of each original (`pnImporting`), which the
   ## project document keeps. With `resume` (one per file: an import that a
-  ## close or a quit cut short, taken up again at the next open), each
+  ## previous run left incomplete, taken up again at the next open), each
   ## original is taken only if it is the file the import began with and lies
   ## in the project folder or one of `dataFolders`. `relationsOnly` marks a generated
   ## O copy so the database can refresh counts without replacing station rows.
