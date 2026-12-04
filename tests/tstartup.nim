@@ -36,6 +36,7 @@
 ## With no folder write check, a writable old lock let startup open the unwritable project.
 ## When a failed document stat counted as absent, startup opened the saved project instead.
 ## With the project path first and the warning after the readouts, the cause did not fit.
+## With the unwrapped dialog text, a long project path made both reasons too wide.
 ## With no fatal handling after both projects failed, startup drew frames and returned 0.
 ## When automatic listings opened projects, startup switched away from the chosen project.
 ##
@@ -76,7 +77,7 @@ let record = currentSourcePath().parentDir.parentDir / "samples" / "land" / "sho
 
 type StartObservation = object
   code: int
-  project, refusal, failure: string
+  project, refusal, failure, failureDialog, failureLog: string
   record, visibleOnFailure: bool
   frames, failures: int
 
@@ -106,7 +107,9 @@ proc observedStart(config: string; cmd: CommandLine; expectFile = false): StartO
       f.stop()
   proc failed(f: StartupFailure) =
     inc seen.failures
-    seen.failure = f.text
+    seen.failure = f.reason
+    seen.failureDialog = f.text
+    seen.failureLog = f.logFile
     let window = SDL_GL_GetCurrentWindow()
     seen.visibleOnFailure = window != nil and
       (SDL_GetWindowFlags(window) and SDL_WINDOW_HIDDEN) == 0
@@ -449,7 +452,7 @@ proc main*() =
       doAssert code == 0 and shown, "the fallback status did not show its cause and path"
 
     block noUsableDefault:
-      let asked = tmp / "Missing project"
+      let asked = tmp / ("Missing-project-" & repeat("W", 103))
       for explicit in [true, false]:
         let config = tmp / (if explicit: "both-missing" else: "default-blocked")
         createDir(config)
@@ -464,6 +467,13 @@ proc main*() =
         if explicit:
           doAssert asked in failed.failure and "there is no project.nif" in failed.failure,
             failed.failure
+          for line in failed.failureDialog.splitLines:
+            doAssert line.len <= 64, "the startup dialog line is too wide: " & line
+          let words = failed.failureDialog.splitWhitespace().join(" ")
+          doAssert "there is no project.nif" in words and
+            "Cannot make the default project" in words, failed.failureDialog
+          let logged = readFile(failed.failureLog)
+          doAssert asked in logged and blocked in logged, logged
       let config = tmp / "default-held"
       let dir = config / DefaultProjectName
       createDir(dir)

@@ -38,7 +38,7 @@
 ## and `run` is not called. In release builds a failed Dear ImGui check is
 ## logged instead of aborting (`asserts`).
 
-import std/[atomics, math, options, os, sequtils, strutils, terminal, times]
+import std/[atomics, math, options, os, sequtils, strutils, terminal, times, wordwrap]
 import asserts # before imguin: Nim keys its cache of imguin's C++ objects on the
                # C flags in force when imguin is compiled, and this adds one
 import sdl3_nim
@@ -232,7 +232,7 @@ type
     step*: StartupStep
     reason*: string  ## the project or library error; "" when there was no detail
     text*: string    ## the whole message shown to the user
-    logFile*: string ## where `text` was written; "" when it could not be
+    logFile*: string ## the unwrapped message's log file; "" if logging failed
 
   FailureHook* = proc (failure: StartupFailure) {.closure.}
 
@@ -2072,7 +2072,18 @@ proc sayAlreadyRunning*(instead: proc (text: string) {.closure, raises: [].} = n
     toStderr "no message box either: " & $SDL_GetError()
   1
 
-proc fail(opts: RunOptions; step: StartupStep; reason: string): int =
+proc wrapStartupDialog(text: string; window: ptr SDL_Window): string =
+  var display = SDL_GetDisplayForWindow(window)
+  if display == 0: display = SDL_GetPrimaryDisplay()
+  var bounds: SDL_Rect
+  let columns = if SDL_GetDisplayUsableBounds(display, addr bounds):
+      # Leave room for the native dialog's margins and wide glyphs.
+      let scale = max(1'f32, SDL_GetDisplayContentScale(display))
+      clamp(int(bounds.w.float32 / scale / 24), 8, 64)
+    else: 60
+  result = text.splitLines().mapIt(it.wrapWords(columns)).join("\n")
+
+proc fail(opts: RunOptions; step: StartupStep; reason: string; window: ptr SDL_Window = nil): int =
   ## Reports a failed start-up step everywhere the user may look; returns the
   ## exit code, 1.
   let dir = if opts.logDir.isSome: opts.logDir.get
@@ -2081,6 +2092,8 @@ proc fail(opts: RunOptions; step: StartupStep; reason: string): int =
   f.logFile = writeFailureLog(dir, failureText(step, reason, dir / failureLogName))
   f.text = failureText(step, reason, f.logFile)
   toStderr f.text.replace("\n\n", "\n  ")
+  if window != nil and step == ssProject:
+    f.text = wrapStartupDialog(f.text, window)
   if opts.onFailure != nil:
     opts.onFailure(f)
   elif not SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "viewSEG cannot start",
@@ -2812,7 +2825,7 @@ proc run*(opts = RunOptions()): int =
       except Exception: discard) # a frame that fails only stops the message
   if not ended: ui.map.keepForStragglers() # the fold's count may still be reading
   ui.cut.keepForStragglers(ui.core.jobs) # a folder slice left running reads its facts
-  if startupFailure.isSome: return opts.fail(ssProject, startupFailure.get)
+  if startupFailure.isSome: return opts.fail(ssProject, startupFailure.get, window)
   when RoutedChecks:
     if opts.onFrame != nil and not opts.allowToolkitErrors and checkCount() > 0:
       raise newException(AssertionDefect, "Dear ImGui's checks failed:\n" & checkReport())

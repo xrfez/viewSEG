@@ -623,8 +623,9 @@ first project cannot open, viewSEG opens the default and keeps the reason above 
 readouts. The status tooltip and Messages give the full project path. An unreadable
 `project.nif` in a startup folder triggers that fallback even
 when Reopen last project is enabled. The project folder itself must allow new files even when
-its lock file is writable. If the default also fails, a message box shows the reasons for both
-failed attempts and viewSEG quits before showing the main window.
+its lock file is writable. If the default also fails, a message box wraps the reasons for both
+failed attempts to fit the display. The startup failure log keeps the full paths.
+viewSEG quits before showing the main window.
 
 Files supplied on the command line or dropped at startup wait for the project that opens.
 The default project never joins Recent projects and reopening the last project skips it.
