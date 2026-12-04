@@ -1008,7 +1008,7 @@ proc pieceVertices*(pm: var PieceMesh, p: Placement, idx: MeshIndex,
       pm.lineY.add a.y
       pm.lineY.add b.y
     else:
-      let m = p.mesh
+      let m {.cursor.} = p.mesh # borrow the coordinate buffers from the placement
       let px = localPixelSize(p) * min(g.rx, g.ry) # a pixel of this level, in map units
       let bend = (idx.d2x + idx.d2y) / 8.0 + idx.dxy / 4.0
       var stride = strideFor(bend, 0.5 * px)

@@ -36,6 +36,7 @@
 ## case; with the strict row test non-strict the ring on a row boundary case. The row
 ## range taken from the view's box made inclusive is almost dead code (the strict row test
 ## of `rowRange` covers it): kept.
+## The allocation case also fails with 20 allocations if `pieceVertices` copies the mesh.
 
 import std/[algorithm, math, random, sequtils]
 import viewSEG/core/[underlayplace, underlaytiles]
