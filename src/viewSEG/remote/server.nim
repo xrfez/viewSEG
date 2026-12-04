@@ -244,7 +244,7 @@ when not defined(windows):
       withLock arg.hub.lock:
         stopping = arg.hub.stopping
         swap(answers, arg.hub.answers)
-      if stopping: break
+      # the answers given before the stop go out with the last send below
       for a in answers.mitems:
         if a.picture.shot.width > 0: a.text = pictureAnswer(a.picture, arg.encode)
         for c in clients.mitems:
@@ -253,6 +253,7 @@ when not defined(windows):
               c.queue response(c.inFlight[i].id, a.text)
               c.inFlight.delete i
       answers.setLen 0
+      if stopping: break
       let later = getMonoTime()
       for c in clients.mitems:
         for i in countdown(c.inFlight.high, 0):

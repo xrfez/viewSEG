@@ -499,6 +499,7 @@ proc runCommand*(state: var AppState; fe: Frontend; arguments: string;
       inc state.askPass
       passed = true
   let before = state.log.nextSerial
+  let restarting = state.relaunchWanted
   try:
     if kind == ckView and fe.showView != nil and fe.showView(c.panel, c.view):
       discard # the frontend moves its plot next frame and reports the view (ckView)
@@ -515,6 +516,10 @@ proc runCommand*(state: var AppState; fe: Frontend; arguments: string;
     var done = %*{"command": $kind, "ignored": ignored, "messages": said}
     if kind == ckCorrelate: done["sentence"] = %correlateSentence(state)
     if state.takeNotKept: done["kept"] = %false
+    if state.relaunchWanted and not restarting:
+      done["restarting"] = %("viewSEG starts again in " & (if state.relaunchProject.len == 0:
+        "the default project" else: "the project " & state.relaunchProject) &
+        ": this connection ends; connect again once it answers.")
     result = textResult($done, isError = ignored)
   finally:
     if passed: dec state.askPass

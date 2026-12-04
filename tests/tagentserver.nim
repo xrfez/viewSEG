@@ -20,6 +20,7 @@
 ##   (exit 1); the bridge and `--mcp-call` take only a program of their own
 ##   user; the bridge relays the answer to a call whose client closed its
 ##   input at once;
+## - the answer to a call taken in the frame before the server stops is sent;
 ## - four client threads at once, while the UI thread answers (run under
 ##   ThreadSanitizer too).
 ##
@@ -39,11 +40,15 @@
 ## sending its arguments unchecked and waiting for id 2 only, "--mcp-call
 ## with \"{bad\" did not end" (it waited 330 s); with the server's user not
 ## checked, "a program of another user was taken"; with the bridge ending
-## when its input ends, "the bridge ended without the call's answer".
+## when its input ends, "the bridge ended without the call's answer". With the server
+## stopping before it sent the answers given in its last frame, "the answer given before the
+## stop was not sent".
 
 import std/[atomics, json, monotimes, os, posix, strutils, times]
 import viewSEG/core/state
 import viewSEG/remote/[client, control, protocol, server]
+from viewSEG/remote/tools import Picture
+from viewSEG/core/geometry import Rgba
 import utils/[agentclient, fixtures, waiting]
 
 proc pump(c: var AgentControl; st: var AppState; fe: Frontend; cond: proc (): bool): bool =
@@ -364,6 +369,37 @@ proc main*() =
       doAssert c.fd >= 0 and c.request("ping", nil) != nil
       c.close()
       other.stop(st)
+
+    block answeredThenStopped:
+      # the answer to a call taken in the last frame before the server stops (a project
+      # change quits at the end of that frame) reaches its client, also while the server's
+      # thread is busy with a picture
+      proc slow(pixels: openArray[Rgba]; w, h: int): (string, string) {.nimcall, gcsafe.} =
+        sleep 300
+        ("", "no picture in this test")
+      var (srv, why) = startServer(fx.dir / "b.sock", "[]", "test", @["state", "screenshot"],
+        slow)
+      doAssert why.len == 0, why
+      var c = connectAgent(fx.dir / "b.sock")
+      discard c.initialize()
+      for (id, tool) in [("shot", "screenshot"), ("last", "state")]:
+        doAssert c.sendRaw($(%*{"jsonrpc": "2.0", "id": id, "method": "tools/call",
+          "params": {"name": tool, "arguments": {}}}) & "\n")
+      var calls, taken: seq[Call]
+      var events: seq[Event]
+      doAssert waitUntil((srv.takeCalls(calls, events); taken.add calls; taken.len == 2))
+      srv.answerPicture(taken[0].serial, Picture(shot: Shot(pixels: @[Rgba()], width: 1,
+        height: 1), maxSide: 1))
+      sleep 50 # the server's thread is encoding it
+      srv.answer(taken[1].serial, """{"content":[{"type":"text","text":"{}"}]}""")
+      srv.stop(getMonoTime() + initDuration(seconds = 5))
+      var last = ""
+      while true:
+        let line = c.readLine(initDuration(seconds = 5))
+        if line.len == 0: break
+        if parseJson(line){"id"}.getStr == "last": last = line
+      doAssert "\"result\"" in last, "the answer given before the stop was not sent: " & last
+      c.close()
 
     block turnedOff:
       var c = connectAgent(path)
