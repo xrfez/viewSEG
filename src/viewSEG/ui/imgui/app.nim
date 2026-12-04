@@ -286,6 +286,8 @@ type
       ## program does; tests choose)
     configDir*: Option[string]
       ## where the settings are kept; default `paths.configDir()`
+    pathContext*: Option[PathContext]
+      ## path rules for frontend startup; defaults to the process's `paths.currentContext()`
     vendorFolders*: Option[seq[VendorFolder]]
       ## where vendor header maps are loaded from (besides the project's), in
       ## order of preference; default: `<configDir>/vendormaps`, the program's
@@ -2429,7 +2431,7 @@ proc initUi(window: ptr SDL_Window; opts: RunOptions; loaded: LoadedSettings;
     configDir: string): Ui =
   ## The frontend's state: where its assets are, which theme, the fonts; the
   ## settings `loaded` (from `configDir`, saved there when `opts.persist`).
-  let ctx = currentContext()
+  let ctx = opts.pathContext.get(currentContext())
   let assets = if opts.assetDirs.isSome: opts.assetDirs.get else: ctx.assetDirs
   let userThemes = if opts.userThemeDir.isSome: opts.userThemeDir.get
                    else: ctx.configDir / "themes"
@@ -2539,7 +2541,7 @@ proc run*(opts = RunOptions()): int =
   var loaded = LoadedSettings(saveable: true)
   var configDir = ""
   if opts.persist:
-    let ctx = currentContext()
+    let ctx = opts.pathContext.get(currentContext())
     configDir = if opts.configDir.isSome: opts.configDir.get else: ctx.configDir
     # A release that is not portable may carry site defaults in its config/.
     let site = if ctx.isPortable: "" else: ctx.appDir / "config" / SettingsFileName
