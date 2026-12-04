@@ -13,6 +13,8 @@
 import ../agentlevels, ../command, ../jobs, ../log
 
 const
+  CloseProjectHelp* = "Restart in the default project. If it is already open, nothing changes."
+    ## The Close project tooltip in the Project window and menu.
   ProjectOption* = "--project"
     ## the command line's option that names the project a start opens:
     ## `--project=<folder>`; alone, or with nothing after `=`, the default project

@@ -542,7 +542,7 @@ type
       dataFolders*: seq[string]
         ## ckNewProject: its data folders; none: the folder the file list lists
       useSurvey*: bool
-        ## ckNewProject: the survey files on the map now are imported into it
+        ## ckNewProject: accepted for compatibility. After a restart the new project has no survey.
       bringMemory*: bool
         ## ckNewProject: accepted, and brings nothing, true or false. A project's records start
         ## empty. Records made with the project open in an earlier version are in the program's

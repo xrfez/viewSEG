@@ -693,7 +693,8 @@ each opened file queued to be matched (`followProject`).
   units; sources, receivers, relations (X records) and receiverRelations (O records), `survey.bin`'s size; `restoreMs`, `updateOffered`),
   and whether it holds its own presets and filters.
 - **Commands:** `new project` (`projectPath`: the folder to make; `projectName`,
-  `dataFolders`, `useSurvey`, `bringMemory` (accepted, and brings nothing, true or false: a
+  `dataFolders`, `useSurvey` (accepted for compatibility; the survey starts empty after the
+  restart with either value), `bringMemory` (accepted, and brings nothing, true or false: a
   project's records start empty; records made with the project open in an earlier version are
   in the program's own database and are not shown in the project, they are shown with no
   project open; edits made with no project are not brought into a new project),

@@ -11,6 +11,7 @@ import std/[algorithm, math, os, options, strutils, times]
 import imguin/cimgui
 import ../../core/[components, crsdef, join, noisearea, qclimits, sensors, state,
   stationmoves]
+from ../../core/app/relaunch import CloseProjectHelp
 import ../../view/[theme, underlayrows]
 import chrome, clearsurvey, crschooser, focus, icons, stationmovemenu, style
 
@@ -681,8 +682,7 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
       ui.drawSensors(st, t, marks, res)
       ui.drawQcLimits(st, t, marks, res)
       igSeparator()
-      if button(IconClose & "  Close project", "project.close", "Write what is pending, close " &
-          "its files and survey and go back to working without a project", true, marks):
+      if button(IconClose & "  Close project", "project.close", CloseProjectHelp, true, marks):
         res.commands.add Command(kind: ckCloseProject)
     ui.focusProject.settle()
   igEnd()

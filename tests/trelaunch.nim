@@ -26,6 +26,7 @@
 ## project was not passed on as the agent's"; with `letGoStaged` left out of `shutdown`, "a
 ## lock noted for release is still held after the quit".
 ##
+## The old Close tooltip promised to work without a project and missed the default-project case.
 ## Quick; headless.
 
 import std/[os, sequtils, strutils, times]
@@ -177,6 +178,10 @@ proc main*() =
       doAssert not st.relaunchWanted
       doAssert st.said("The default project stays open") == 1
       st.finish()
+  block closeTooltip:
+    doAssert "Restart in the default project" in CloseProjectHelp and
+      "already open, nothing changes" in CloseProjectHelp, CloseProjectHelp
+
   block newCommandLine:
     const sock = "/run/x/agent.sock"
     doAssert relaunchArgs(CarriedOn(), "/p/Job") == @["--project=/p/Job"]

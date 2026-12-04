@@ -28,6 +28,7 @@ import ../../core/[analysis, layouts]
 import ../../core/shortcuts as shortcutTable
 import ../../view/[missingwords, outputwords, qualitywords, shotlogwords, vibfolderwords,
   theme]
+from ../../core/app/relaunch import CloseProjectHelp
 from ../../view/cutwords import CutMenuTip
 from ../../view/ruleslist import RuleListTip
 import clearsurvey, icons, marks, plotviews, thememenu, windows
@@ -422,8 +423,7 @@ proc drawProjects(input: MenuInput; res: var MenuResult) =
   igBeginDisabled(input.projectName.len == 0)
   item(maCloseProject, res)
   igEndDisabled()
-  tip("Go back to working without a project: its files and survey are closed, your own " &
-    "windows, presets and filters come back")
+  tip(CloseProjectHelp)
 
 proc drawProjectItems*(input: MenuInput; marks: var Marks): MenuResult =
   ## The Project menu's items, for that menu and for the toolbar's project
