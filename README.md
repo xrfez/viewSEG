@@ -64,9 +64,9 @@ about once.
 Startup records the coordinate grid search paths. The coordinate-system chooser checks
 those paths, counts grid files and creates the project grids folder in background jobs.
 Survey import, project reopen and underlay placement use the same paths to find datum grids.
-Each row shows its count when available. The chooser shows why a folder
-could not be read completely or created, including permission errors while resolving links.
-It also shows why a job stopped.
+Each row shows its count when available, and program rows show their full paths.
+The chooser shows why a folder could not be read completely or created, including
+permission errors while resolving links. It also shows why a job stopped.
 If the chooser has closed, the file manager still opens the requested grid folder,
 or **Messages** gives the refusal reason, provided the same project is still open.
 With a seismic file open, the **Import survey** report lists every station

@@ -579,6 +579,7 @@ placement search that same list for datum grids in their background jobs. A datu
 added to one of those folders is available to the next transform.
 Each time the chooser opens, it shows **counting...** while a background job checks
 which folders exist and counts their grid files. A missing folder shows zero files.
+Each program folder is shown by its full path so you can see where its count comes from.
 **Open project grids folder** creates the folder if needed, opens it in the file
 manager and refreshes the counts. The folder opens even if you close the chooser while
 it is being created, as long as you stay in the same project. The chooser shows the

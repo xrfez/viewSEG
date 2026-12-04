@@ -28,12 +28,14 @@
 ## Dropping a mkdir refusal when the chooser closed left no reason in Messages.
 ## Double-clicking a row closed the chooser without clearing its visible-frame marker,
 ## so a later mkdir refusal disappeared from Messages.
+## Long program paths above the open button hid it in the grid list's scroll area.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
 import std/[math, monotimes, options, os, strutils]
 import imguin/cimgui
 import viewSEG/core/[crsrows, geometry, state]
+import viewSEG/platform/paths
 import viewSEG/ui/imgui/[app, projectwindow]
 from viewSEG/ui/imgui/outputwindow import fileUrl
 import viewSEG/view/theme
@@ -347,8 +349,10 @@ proc main*() =
         "a refusal for the previous project must be dropped"
       true)
 
+    var pathContext = currentContext()
+    pathContext.appDir = fx.dir / repeat("program-", 20) / "bin"
     let opts = RunOptions(windowSize: (1400, 900), theme: forceDark, persist: true,
-      configDir: some(config), logDir: some(fx.dir / "logs"),
+      configDir: some(config), pathContext: some(pathContext), logDir: some(fx.dir / "logs"),
       indexCacheDir: some(fx.dir / "cache"), userThemeDir: some(fx.dir / "no-user-themes"),
       assetDirs: some(@[currentSourcePath().parentDir.parentDir / "assets"]))
     try:

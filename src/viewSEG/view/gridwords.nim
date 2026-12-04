@@ -26,8 +26,8 @@ func filesText(n: int): string =
 func gridRowsFor*(folders: openArray[string]; inProject: bool;
     counts: openArray[GridFileCount] = []): seq[GridFolderRow] =
   ## The rows of `AppState.gridFolders` (the project's folder when `inProject`, then the
-  ## user's settings folder, then those beside the program), named as the line names them.
-  ## The program's folder is always a row: with none in `folders` it has no path.
+  ## user's settings folder, then the program paths). Each program folder is labelled
+  ## with its own path. With no program paths, the placeholder row has no path.
   ## Results in `counts` correspond to the folders in order.
   var at = 0
   if inProject and folders.len > 0:
@@ -38,7 +38,7 @@ func gridRowsFor*(folders: openArray[string]; inProject: bool;
     inc at
   if at < folders.len:
     for i in at ..< folders.len:
-      result.add GridFolderRow(label: "<program>/grids", path: folders[i])
+      result.add GridFolderRow(label: folders[i], path: folders[i])
   else:
     result.add GridFolderRow(label: "<program>/grids")
   for i, count in counts:

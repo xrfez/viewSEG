@@ -150,22 +150,26 @@ proc drawGrids(c: var CrsChooser; st: AppState; t: Theme; marks: var Marks) =
     if not c.grids.creating:
       c.gridPaths = folders
       c.grids.requestGrids(st.jobs, folders)
-  let rows = gridRowsFor(folders, st.inProject, c.grids.counts)
-  igTextWrapped("%s", rows.gridLineWords(c.grids.counting).cstring)
-  marks.mark("crs.grids")
-  if c.grids.counting: marks.mark("crs.grids.counting")
+  var height = 5 * igGetFontSize()
   if st.inProject:
     igBeginDisabled(c.grids.creating)
     if igButton((OpenProjectGridsLabel & "##crsgrids").cstring, ImVec2_c(x: 0, y: 0)):
       c.grids.requestGrids(st.jobs, folders, create = folders[0])
     igEndDisabled()
     marks.mark("crs.grids.open")
-  if c.grids.problem.len > 0:
-    igTextWrapped("%s", c.grids.problem.cstring)
-    marks.mark("crs.grids.problem")
-  let missing = c.missing.missingGridWords
-  if missing.len > 0:
-    igTextColored(vec4(t.roles[rlWarning]), "%s", missing.cstring)
+    height -= igGetFrameHeightWithSpacing()
+  if igBeginChild_Str("##gridFolders", ImVec2_c(x: 0, y: height), 0, 0):
+    let rows = gridRowsFor(folders, st.inProject, c.grids.counts)
+    igTextWrapped("%s", rows.gridLineWords(c.grids.counting).cstring)
+    marks.mark("crs.grids")
+    if c.grids.counting: marks.mark("crs.grids.counting")
+    if c.grids.problem.len > 0:
+      igTextWrapped("%s", c.grids.problem.cstring)
+      marks.mark("crs.grids.problem")
+    let missing = c.missing.missingGridWords
+    if missing.len > 0:
+      igTextColored(vec4(t.roles[rlWarning]), "%s", missing.cstring)
+  igEndChild()
 
 proc details(r: CrsRow; t: Theme) =
   igTextWrapped("%s", (r.name & " (" & r.code & ")").cstring)
@@ -265,9 +269,7 @@ proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
   if proposed.len > 0:
     result = proposed
     c.close()
-  if igBeginChild_Str("##gridFolders", ImVec2_c(x: 0, y: 5 * igGetFontSize()), 0, 0):
-    c.drawGrids(st, t, marks)
-  igEndChild()
+  c.drawGrids(st, t, marks)
   igSeparator()
   igBeginDisabled(c.picked.len == 0)
   if igButton("OK", ImVec2_c(x: igGetFontSize() * 6, y: 0)):

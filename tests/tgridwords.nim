@@ -8,6 +8,7 @@
 ## Removing the pending status or the read failure lost that text. Removing the directory
 ## check, the missing-folder case or the empty-path refusal failed their assertions.
 ## Treating a failed read as a count of zero filled a row that had only an error.
+## Giving both program folders the same label hid which folder held the grid.
 
 import std/[options, os, strutils]
 import viewSEG/core/gridfolders
@@ -17,13 +18,13 @@ proc main*() =
   block counts:
     let rows = [GridFolderRow(label: "<project>/grids", files: some(1)),
       GridFolderRow(label: "<settings>/grids", files: some(0)),
-      GridFolderRow(label: "<program>/grids", files: some(3))]
+      GridFolderRow(label: "/app/grids", files: some(3))]
     doAssert gridLineWords(rows) ==
       "Grid folders: <project>/grids (1 file), <settings>/grids (none), " &
-      "<program>/grids (3 files).", gridLineWords(rows)
+      "/app/grids (3 files).", gridLineWords(rows)
     doAssert gridLineWords(rows, counting = true) ==
       "Grid folders: <project>/grids (counting...), <settings>/grids (counting...), " &
-      "<program>/grids (counting...).", "pending grid counts say counting..."
+      "/app/grids (counting...).", "pending grid counts say counting..."
     doAssert gridLineWords([GridFolderRow(label: "<project>/grids", problem: "drive refused")]) ==
       "Grid folders: <project>/grids (drive refused).", "the grid line gives the read failure"
     let mixed = gridRowsFor(["/p/grids", "/cfg/grids"], true,
@@ -35,12 +36,19 @@ proc main*() =
   block noProject:
     let rows = gridRowsFor(["/cfg/grids", "/app/grids"], false)
     doAssert rows.len == 2 and rows[0].label == "<settings>/grids" and
-      rows[1].label == "<program>/grids"
+      rows[1].label == "/app/grids"
     doAssert "<project>" notin gridLineWords(rows)
     let withProject = gridRowsFor(["/p/grids", "/cfg/grids"], true)
     doAssert withProject.len == 3 and withProject[0].path == "/p/grids"
     doAssert withProject[2].label == "<program>/grids" and withProject[2].path == "",
       "the program's folder is named even when none exists"
+
+  block programPaths:
+    let rows = gridRowsFor(["/p/grids", "/cfg/grids", "/app/bin/grids", "/app/grids"], true,
+      [GridFileCount(), GridFileCount(), GridFileCount(), GridFileCount(files: 1)])
+    let words = gridLineWords(rows)
+    doAssert "/app/bin/grids (none), /app/grids (1 file)" in words,
+      "each program grid count needs its own path: " & words
 
   block missing:
     doAssert missingGridWords([]) == ""
