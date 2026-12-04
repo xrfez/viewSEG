@@ -3413,8 +3413,8 @@ proc takeNotKept*(state: var AppState): bool =
   state.notKept = false
 
 func keptSettings*(state: AppState): lent Settings {.inline.} =
-  ## The settings as the user left them by hand: what is saved, and what
-  ## the next run starts with (`keeps`).
+  ## The settings saved from the user's window changes and the agent's
+  ## keep-level map filters and report options: what the next run starts with.
   state.kept
 
 func defaultSettings*(state: AppState): lent Settings {.inline.} =
@@ -4055,10 +4055,11 @@ proc refusedExport(state: var AppState; cmd: Command): bool =
   state.refusedWrite(cmd, cmd.docPath)
 
 func keeps*(origin: CommandOrigin): bool {.inline.} =
-  ## Whether a change a command from `origin` makes reaches what is saved
-  ## for the next run (the settings, the recent files and folders, the
-  ## window arrangement): the user's in a window does; an agent's is for
-  ## the session only (the user's decision). The one place that decides.
+  ## Whether a command from `origin` normally changes what is saved for the
+  ## next run (settings, recent files and folders, window arrangement): a
+  ## window's changes do; an agent's are for the session. Keep-level map
+  ## filters and report options are applied as window changes and are saved.
+  ## The one place that decides.
   origin == coWindow
 
 proc takeSettings(state: var AppState; s: sink Settings) =

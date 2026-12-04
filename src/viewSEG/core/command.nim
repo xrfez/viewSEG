@@ -817,9 +817,11 @@ type
         ## the level agent control runs at from now on
 
   CommandOrigin* = enum
-    ## Where a command came from: what decides whether its changes are
-    ## saved (`keeps`).
+    ## Where a command came from: what normally decides whether its changes
+    ## are saved (`keeps`). Keep-level map filter and report option commands
+    ## are saved like window changes.
     coWindow = "a window"
       ## the user, in a window: saved as before
     coAgent = "agent control"
-      ## an agent (`remote/tools`): for the session only
+      ## an agent (`remote/tools`): usually for the session only; keep-level map filter and report
+      ## option commands are saved like a window change
