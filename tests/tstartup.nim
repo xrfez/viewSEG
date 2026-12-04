@@ -41,6 +41,8 @@
 ## With the unwrapped dialog text, a long project path made both reasons too wide.
 ## With no fatal handling after both projects failed, startup drew frames and returned 0.
 ## When automatic listings opened projects, startup switched away from the chosen project.
+## With 5200 ms between frames and a deadline measured from before run, the first frame
+## already ran out of time while the chosen project was open and Files was still scanning.
 ##
 ## The new copy of a project change that cannot be started is said in the message box (the
 ## hook stands in for it), on stderr and in the session log, with the program and the
@@ -429,31 +431,57 @@ proc main*() =
         data: @[ProjectPath(absolute: data)])))
       let shot = data / record.extractFilename
       copyFile(record, shot)
+      let dataDir = canonical(data)
+      let shotPath = canonical(shot)
       for asked in [true, false]:
         let explicit = asked
         let config = tmp / (if explicit: "listed-data" else: "listed-recent")
         createDir(config)
         writeFile(config / SettingsFileName, settingsDocument(Settings(recentFolders: @[data])))
         let expected = canonical(if explicit: target else: config / DefaultProjectName)
-        let deadline = getMonoTime() + initDuration(seconds = 10)
-        var listed = false
-        var dropped = false
-        var opened = ""
+        var
+          outcome = none(string)
+          phaseFrame = 0
+          phaseStart: MonoTime
+          dropped = false
         proc look(f: FrameInfo) =
-          opened = f.core.project.dir
-          if opened == expected and f.core.fileList.folder == canonical(data) and
-              not f.core.fileList.scanning and f.core.fileList.entries.len == 1:
-            listed = f.core.fileList.entries[0].path == canonical(shot)
-          if explicit and listed and not dropped:
-            dropped = true
-            f.dropPaths([data])
-          if (opened == canonical(data)) or (listed and not explicit) or getMonoTime() > deadline:
-            f.stop()
+          if outcome.isSome: return # the shutdown frames can call this hook again
+          if f.index == 0: phaseStart = getMonoTime()
+          let opened = f.core.project.dir
+          let opening = f.core.projectOpening
+          let timedOut = overdue(f.index - phaseFrame, 60, phaseStart)
+          var failure = ""
+          if dropped:
+            if opened == expected and not timedOut: return
+            if opened != dataDir:
+              failure = "dropping " & dataDir & " left " & opened & " open"
+          elif opened != expected:
+            failure = "startup opened " & opened & " instead of " & expected
+          elif opening.len > 0:
+            failure = "automatic listing in " & expected & " tried to open " & opening
+          else:
+            let files = f.core.fileList
+            if files.scanning:
+              if not timedOut: return
+              failure = "Files did not finish listing " & dataDir & " in " & expected
+            elif files.folder != dataDir or files.entries.len != 1 or
+                files.entries[0].path != shotPath:
+              failure = "Files did not list " & shotPath & " in " & expected &
+                " (folder: " & files.folder & ", entries: " & $files.entries.len & ") " & files.error
+            elif explicit:
+              dropped = true
+              phaseFrame = f.index
+              phaseStart = getMonoTime()
+              f.dropPaths([data])
+              return
+          outcome = some(failure)
+          f.stop()
         let code = run(RunOptions(persist: true, configDir: some(config),
           project: if explicit: some(target) else: none(string), onFrame: look,
           logDir: some(tmp / "listing-logs"), indexCacheDir: some(tmp / "listing-index")))
-        doAssert code == 0 and listed, "startup switched away from " & expected & " to " & opened
-        doAssert opened == (if explicit: canonical(data) else: expected), opened
+        doAssert code == 0, "startup returned " & $code
+        doAssert outcome.isSome, "startup ended before the listing and project could be checked"
+        doAssert outcome.get.len == 0, outcome.get
 
     block fallbackReasonInStatus:
       let config = tmp / "fallback-status"
