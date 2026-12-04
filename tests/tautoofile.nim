@@ -16,8 +16,8 @@
 ## - the project opened again has its O file from its copy and makes none; an X file updated
 ##   from its original makes it again; names with spaces and non-ASCII letters work;
 ## - a `survey/made` that is a link to the user's folder: the user's files there stay;
-## - another import while the O job runs: that job stops, and the project ends with the new
-##   import and its own O file; a made O file loaded while the survey is read from
+## - another import while the O job runs: the project keeps the new import and the O file
+##   for its X records; a made O file loaded while the survey is read from
 ##   `survey.bin` waits for that read (never cancels it); a new X takes the old O file off the
 ##   map at once, also when none is made (a read-only project, an agent's import);
 ## - an O file that cannot be made is said once an import (not again at a keep or an open in
@@ -30,8 +30,8 @@
 ## chosen, "the project keeps two O files"; with the keep of the import left out, "the project
 ## keeps no S, R, X after a quit"; with the link check left out, "a file went outside the
 ## project"; with the link check of the sweep left out, "the user's files behind the link
-## changed"; with the new import not stopping the O job, "the second import is lost"; with the
-## keep of the made O not waiting, "the read was cancelled"; with the old O left on the map,
+## changed"; with the keep of the made O not waiting, "the read was cancelled"; with the old
+## O left on the map,
 ## "the O file of one.x is still on the map" (on the read-only map, when none is made); with
 ## the failure not remembered, "said 2 times"; with the failed load not let go of, "the O file
 ## is not made again".
@@ -318,7 +318,8 @@ proc main*() =
       doAssert again.settle(again.project.originals.anyIt(it.state == osChanged)),
         "the change of the X file is not seen"
       again.apply Command(kind: ckUpdateSurvey)
-      doAssert again.settle(again.jobs.active.len == 0 and readFile(copy) != before),
+      doAssert again.settle(again.jobs.active.len == 0 and fileExists(copy) and
+        readFile(copy) != before),
         "the O file is older than its X file"
       again.flushFiles()
       again.shutdown()

@@ -94,7 +94,9 @@ by line and point. The project fills these tables from its retained survey after
 new copies and when it reopens. This includes a project created from the current map.
 Each supplied R or S file replaces its preplot independently. An empty station file clears
 its table and an omitted kind keeps its positions. SEG P1 leaves both preplots in place.
-Survey fills reach the database in the order they were queued.
+Survey copies and restores run in request order, and their fills reach the database in
+that order even when the Jobs window changes the queue. A single-kind SPS import keeps the
+accepted copies of the other kinds. Closing a project keeps every accepted copy for reopen.
 If a station repeats, the project keeps its first position and reports the original
 station row numbers of conflicting positions. CSV receiver stations supply receiver
 results. A receiver CSV containing only its header clears the receiver results.
@@ -526,7 +528,9 @@ survey is ready is matched once it is.
 **Clear survey** (Project > Clear survey, the Import survey window, this window's Survey part) removes the
 project's survey: its document entries, and on a background job its `survey/` folder (the
 copies and `survey.bin`). The originals the copies were made from are never touched. A
-project open read-only that keeps a survey is not cleared.
+project open read-only that keeps a survey is not cleared. Clear cancels copies still
+waiting to be accepted and removes the accepted survey before any later import can be kept.
+Closing the project after Clear lets the folder removal and the table clear finish first.
 
 **Many files, one survey.** A project's data folders are its seismic data. The step after
 v1: a background scan of their headers (no samples) keeps each file's sources and

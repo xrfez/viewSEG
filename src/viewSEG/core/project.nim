@@ -338,6 +338,7 @@ type
       surveyFailure*: string
     of pnKept:
       copies*: seq[SurveyCopy]
+      stationCopies*: seq[string]   ## a partial import's copies, or empty for a full fill
       store*: StoreInfo
       keptFailure*: string
       updated*: bool                     ## the copies were updated from their originals

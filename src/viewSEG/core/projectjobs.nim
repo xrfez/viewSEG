@@ -37,7 +37,7 @@ from numbertext import toFloatGuarded
 from command import coAgent, coWindow
 import parseSEG
 from coordreport import discardFlaggedInput
-import coords, diskio, displaypresets, filekinds, filesystem, identity, inbox, jobs, join,
+import coords, diskio, displaypresets, filejobs, filekinds, filesystem, identity, inbox, jobs, join,
   layouts, log, ofile, persist, processing, project, projectnif, session, shotlogjobs, survey,
   surveycrs, surveyjobs, surveystore, threads, vendormaps
 import app/[defaultproject, relaunch]
@@ -945,7 +945,7 @@ proc ownCopy*(dir, copy: string): tuple[path, why: string] =
       return ("", folder & " is a link")
   (dir.partOf(copy), "")
 
-proc sweepMade(dir: string; copies: openArray[SurveyCopy]) =
+proc sweepMade(dir: string; copies: openArray[SurveyCopy]; pending: seq[string]) =
   ## Removes what the O files the program makes leave in `survey/made`: a file no copy names as
   ## its original, and a temporary file of a write cut short. Only names that program gives
   ## them (`<name>.ops`, `<name>.ops.<job>.tmp`), only plain files (no links), only in that
@@ -953,6 +953,7 @@ proc sweepMade(dir: string; copies: openArray[SurveyCopy]) =
   let survey = dir.partOf(SurveyFolder)
   let made = survey / "made"
   var named: seq[string] = @[]
+  for path in pending: named.add path.extractFilename
   for c in copies:
     if c.original.path.startsWith("survey/made/"): named.add c.original.path.extractFilename
   try:
@@ -964,20 +965,31 @@ proc sweepMade(dir: string; copies: openArray[SurveyCopy]) =
   except OSError:
     discard
 
+func generatedO(c: SurveyCopy): bool =
+  c.original.path.startsWith(SurveyFolder & "/made/")
+
+proc surveyKinds(file: JoinFile; path: string): set[SurveyContent] =
+  if file.kind != jkSps: return {}
+  let kind = sniff(path)
+  contentsOf(if kind == fkUnknown: spsByName(path) else: kind, relationDomainOf(path))
+
 proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy];
     to: Poster; resume: seq[ImportFile] = @[]; dataFolders: seq[string] = @[];
-    relationsOnly = false): JobWork =
+    relationsOnly = false; mergeKinds = false; pendingO: seq[string] = @[]): JobWork =
   ## The work of a job that copies survey files `files` into the project in
   ## `dir` (a file already a copy of it is kept as it is), writes
   ## `survey.bin` from the copies and posts both (`pnKept`); the copies come
-  ## in place only after `survey.bin` is written, and a job that fails or is
-  ## cancelled leaves none. Copies of `existing` no longer named are removed.
+  ## in place after `survey.bin` is written. Cancellation before publication
+  ## leaves the previous copies and store in place. With `mergeKinds`, a
+  ## single-kind SPS import keeps the other accepted kinds. Copies replaced
+  ## by the import are removed after the new ones are in place.
   ## It first posts the identity of each original (`pnImporting`), which the
   ## project document keeps. With `resume` (one per file: an import that a
   ## close or a quit cut short, taken up again at the next open), each
   ## original is taken only if it is the file the import began with and lies
   ## in the project folder or one of `dataFolders`. `relationsOnly` marks a generated
   ## O copy so the database can refresh counts without replacing station rows.
+  ## `pendingO` names generated files waiting to be copied by later work.
   result = proc (ctx: JobContext) {.gcsafe.} =
     var news = ProjectNews(dir: dir, kind: pnKept, relationsOnly: relationsOnly)
     var tmps: seq[(string, string)] = @[]
@@ -1000,6 +1012,24 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy
                 "the survey again")
             paths.add found.path
           else: paths.add jf.path
+        var supplied: set[SurveyContent]
+        if mergeKinds:
+          for i, jf in files:
+            let kinds = jf.surveyKinds(paths[i])
+            if kinds == {}:
+              supplied = {}
+              break
+            supplied = supplied + kinds
+        var sources: seq[string] = @[]
+        let partial = supplied.card == 1
+        if partial:
+          for c in existing:
+            let path = dir.partOf(c.copy)
+            let kinds = JoinFile(kind: c.kind).surveyKinds(path)
+            if kinds * supplied == {} and not (scXRecords in supplied and c.generatedO):
+              news.copies.add c
+              sources.add ""
+              taken.add c.copy.extractFilename
         for path in paths:
           if path.isInside(copies):
             for c in existing:
@@ -1014,7 +1044,6 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy
               (f.known, f.size, f.modified, f.quick) = (true, id.size, t, id.quick)
             identities.identities.add f
           to.post(ctx.id, identities)
-        var sources: seq[string] = @[]
         for i, jf in files:
           let path = paths[i]
           ctx.setPhase "copying " & path.extractFilename & " into the project"
@@ -1038,9 +1067,10 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy
               original: placeOf(dir, path), size: id.size, modified: t, quick: id.quick,
               full: fullHash(tmps[^1][0], proc (done, total: int64): bool =
               ctx.stopAtCancel(done, total)))
+          if partial: news.stationCopies.add news.copies[^1].copy
           if not ctx.progress(i + 1, files.len + 1):
             raise newException(JobCancelledError, "cancelled")
-        news.store = writeStore(dir, news.copies, ctx, sources)
+        news.store = writeStore(dir, news.copies, ctx, sources, commitJob = true)
         commitCopies(tmps, ctx.id)
         tmps.setLen 0
         for c in existing:
@@ -1051,7 +1081,7 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy
             let (old, why) = ownCopy(dir, c.copy)
             if old.len > 0: discard fs.tryRemoveFile(old)
             else: news.refused.add c.copy & " was not removed: " & why
-        sweepMade(dir, news.copies)
+        sweepMade(dir, news.copies, pendingO)
       except JobCancelledError:
         dropCopies(tmps)
         raise
@@ -1061,13 +1091,14 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy
     to.post(ctx.id, news)
 
 proc updateSurveyWork*(dir: string; copies: seq[SurveyCopy]; originals: seq[OriginalLook];
-    to: Poster): JobWork =
+    to: Poster; pendingO: seq[string] = @[]): JobWork =
   ## The work of a job that copies the originals that changed (`osChanged`
   ## in `originals`) for their copies in the project in `dir`, writes
   ## `survey.bin` again from them and only then puts them over the copies,
   ## and posts it (`pnKept`, `updated`). An update refused (an original written
-  ## while it is copied) or cancelled leaves the copies, the document and
-  ## `survey.bin` as they were.
+  ## while it is copied) or cancelled before publication leaves the copies
+  ## and store in place. A revised X drops its previous generated O. `pendingO`
+  ## names generated files waiting to be copied by later work.
   result = proc (ctx: JobContext) {.gcsafe.} =
     var news = ProjectNews(dir: dir, kind: pnKept, updated: true, copies: copies)
     var tmps: seq[(string, string)] = @[]
@@ -1075,6 +1106,7 @@ proc updateSurveyWork*(dir: string; copies: seq[SurveyCopy]; originals: seq[Orig
       try:
         sweepTemporaries(dir, copies)
         var sources = newSeq[string](copies.len)
+        var revisedX = false
         for i, c in copies:
           if i < originals.len and originals[i].state == osChanged:
             let src = originals[i].path
@@ -1108,9 +1140,23 @@ proc updateSurveyWork*(dir: string; copies: seq[SurveyCopy]; originals: seq[Orig
             news.copies[i].changedModified = Time()
             news.copies[i].forgetStatedCrs
             sources[i] = tmps[^1][0]
-        news.store = writeStore(dir, news.copies, ctx, sources)
+            revisedX = revisedX or scXRecords in JoinFile(kind: c.kind).surveyKinds(
+              dir.partOf(c.copy))
+        var oldO: seq[SurveyCopy] = @[]
+        if revisedX:
+          for i in countdown(copies.high, 0):
+            if copies[i].generatedO:
+              oldO.add copies[i]
+              news.copies.delete(i)
+              sources.delete(i)
+        news.store = writeStore(dir, news.copies, ctx, sources, commitJob = true)
         commitCopies(tmps, ctx.id)
         tmps.setLen 0
+        for c in oldO:
+          let (path, why) = ownCopy(dir, c.copy)
+          if path.len > 0: discard fs.tryRemoveFile(path)
+          else: news.refused.add c.copy & " was not removed: " & why
+        sweepMade(dir, news.copies, pendingO)
       except JobCancelledError:
         dropCopies(tmps)
         raise
@@ -1132,7 +1178,7 @@ func p1Number(lineName: string): float64 =
     except ValueError: discard
 
 proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePlace];
-    to: Poster; relationsOnly = false): JobWork =
+    to: Poster; relationsOnly = false; stationCopies: seq[string] = @[]): JobWork =
   ## The work of a job that makes the survey of the project in `dir` from
   ## its `survey.bin`: with `layers`, the map's layer of each SPS and P1
   ## file (`mkSurvey`, as a survey file loaded is), then the joins' geometry
@@ -1142,6 +1188,7 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
   ## kept, with no survey file read. A file that cannot be placed is left out
   ## and refused in the map load's words; the others are made, and the project
   ## still opens. With `relationsOnly`, the database receives only template counts.
+  ## With `stationCopies`, the database receives stations only from those copies.
   result = proc (ctx: JobContext) {.gcsafe.} =
     let began = getMonoTime()
     var news = ProjectNews(dir: dir, kind: pnSurvey, relationsOnly: relationsOnly)
@@ -1161,6 +1208,7 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
         var names: seq[string] = @[]
         var b: SurveyFileBuilder
         var building = false
+        var fillStations = false
         let preplot = new SurveyPreplot
         var fileRows = SurveyPreplot()
         var ordinal = 0
@@ -1221,6 +1269,7 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
         proc onFile(f: StoredFile) =
           inc at
           skipping = at < skip.len and skip[at]
+          fillStations = not relationsOnly and (stationCopies.len == 0 or f.copy in stationCopies)
           fileRows = SurveyPreplot()
           ordinal = 0
           hasSpsRecords = false
@@ -1261,7 +1310,7 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
           elif not seenHeaders:
             seenHeaders = true
             spsHeaders = got.headers
-          if not relationsOnly: fileRows.addStations(got, g[], ordinal)
+          if fillStations: fileRows.addStations(got, g[], ordinal)
           if building:
             for q in got.points:
               b.addPoint(roleOf(q.kind), b.lineOf(q.lineName, q.line), q.point,
@@ -1294,9 +1343,9 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
           g[].addP1(got)
         proc onCsv(f: StoredFile; text: string) =
           if skipping or refused: return
-          if not relationsOnly and f.role == crReceivers:
+          if fillStations and f.role == crReceivers:
             preplot.csvReceiversSupplied = true
-          let receivers = if relationsOnly: nil else: addr preplot.csvReceivers
+          let receivers = if fillStations: addr preplot.csvReceivers else: nil
           rows += g[].addCsv(text, f.name, f.role, problems, skipped, receivers)
         proc onEnd(f: StoredFile) =
           if skipping: return
@@ -1325,7 +1374,7 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
                 news.xIdentity.add copy.original.absolute & '\t' & $copy.size & '\t' &
                   $copy.modified.toUnix & '.' & $copy.modified.nanosecond & '\n'
                 break
-          if f.kind == jkSps and not relationsOnly:
+          if f.kind == jkSps and fillStations:
             # A header-only file may have been identified under its temporary copy name.
             let kind = if not hasSpsRecords and f.fileKind in {fkUnknown, fkSps}:
                          spsByName(f.name)
@@ -1354,6 +1403,7 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
       except CatchableError as e:
         news.surveyFailure = e.msg.splitLines()[0]
         built.setLen 0
+    ctx.checkCancelled()
     news.layers = built.len
     for l in built.mitems:
       to.post Msg(job: ctx.id, kind: mkSurvey, layer: move l)

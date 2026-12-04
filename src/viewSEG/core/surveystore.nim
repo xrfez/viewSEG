@@ -278,14 +278,15 @@ proc syncFile(f: File; name: string) =
     if c_commit(c_fileno(f)) != 0: raise newException(IOError, "the disk did not keep " & name)
 
 proc writeStore*(dir: string; files: openArray[SurveyCopy]; ctx: JobContext;
-    sources: seq[string] = @[]): StoreInfo =
+    sources: seq[string] = @[]; commitJob = false): StoreInfo =
   ## Reads the copies `files` of the project in `dir` and writes what they
   ## hold to its `survey.bin` (the module's documentation); the counts of
   ## stations and relations it holds, its size and hash. Raises `IOError`
   ## when a copy cannot be read or the store not written,
   ## `JobCancelledError` at a cancel. Worker-only. A copy is read from
   ## `sources[i]` when that names one (a copy not yet in place), else from
-  ## its place in the project.
+  ## its place in the project. With `commitJob`, a cancel is honored until
+  ## the store is ready to be published, then the caller can install the copies.
   let path = dir.partOf(SurveyStoreName)
   let tmp = path & "." & $int(ctx.id) & ".tmp" # the job's own: no other job's is the same
   fs.createDir(path.parentDir)
@@ -370,6 +371,8 @@ proc writeStore*(dir: string; files: openArray[SurveyCopy]; ctx: JobContext;
       raise newException(IOError, "the disk did not take " & tmp.extractFilename)
     w.bytes += tail.len
     syncFile(w.f, tmp.extractFilename)
+    if commitJob and not ctx.commit():
+      raise newException(JobCancelledError, "cancelled")
     result.hash = digest
     result.bytes = w.bytes
     ok = true

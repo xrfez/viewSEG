@@ -1057,10 +1057,12 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   reopen and after the project has accepted its survey copies. The worker reads the
   retained survey from `survey.bin`, skips superseded files, and captures placed SPS
   points in file order. Each point keeps its input station ordinal for conflict messages.
-  Copies and reads share the survey folder's ordered job resource so an accepted read
-  can supply its rows before a later copy replaces the store. Only the latest read supplies
-  the project's geometry. Each fill replaces its supplied R or S preplot independently in
-  the same transaction as the receiver results and template counts. A supplied empty R or S
+  The copy queue in `core/app/surveyqueue` starts each request from the copies already
+  accepted. Each copy's restore supplies the geometry and queues the fill before the next
+  copy starts. Copies, restores and Clear share an ordered job resource for the survey
+  folder. Close waits for an accepted copy's result and for any Clear already in progress.
+  Each fill replaces its supplied R or S preplot independently in the same transaction
+  as the receiver results and template counts. A supplied empty R or S
   clears its preplot. An omitted kind keeps its positions, and SEG P1 leaves both preplots in
   place. A receiver CSV supplies receiver results even when it has only a header. Survey writes
   stay in submission order on the database's exclusive job resource, including when jobs are
