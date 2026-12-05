@@ -163,7 +163,7 @@ schema (in the tool list) gives every field and value; the most used:
 | `list file memory` | | Reads again what is remembered about files, as Edit > File memory... does; `state`'s `memory` part gives it |
 | `map view` | `mapView` (`centre`: `x`, `y`; `perPixel`: survey units a pixel) | Pans and zooms the map, as you would |
 | `map filters` | `mapFilters` (array of filter names from the command schema, or `[]` to turn them all off) | Replaces the entire enabled set and returns `filters` with the same entries as `state`’s `map.filters`. Omitting the array keeps the current set. Requires keep and saves the selection in `settings.nif` |
-| `noise options` | `noiseOptions` (`choice`: `auto`, `time`, `radius` or `steps`; `edgeMs`: fixed time in milliseconds; `radius`: in the offsets' unit) | Updates the global noise exclusion in Tools > Settings. Omitted fields keep their values. Time and radius must be positive finite numbers. Requires keep and saves in `settings.nif`. A project's noise overrides continue to take precedence |
+| `noise options` | `noiseOptions` (`choice`: `auto`, `time`, `radius` or `steps`; `edgeMs`: fixed time in milliseconds; `radius`: in the offsets' unit) | Updates the global noise exclusion in Tools > Settings. Omitted fields keep their values. Time and radius must be positive finite numbers. Requires keep and saves in `settings.nif`. A project's noise overrides continue to take precedence. Read the global values under `map.noiseOptions` in `state` |
 | `map layer` | `mapLayer` (as `state` names it), `shown` | Shows or hides a layer of the map (`shown` defaults to true) |
 | `select points` | `points` (`layer`, `role`, `point`), `pointMode`, `jump`, `zoomMap` | Selects points on the map, and their traces; with `jump`, the main panel also shows the record of the first (as a click on a source does); with `zoomMap`, the map centres on the points and zooms to a few station spacings round them (never farther out than it was). A point of a shot log's layer chooses every row of that shot (a shot taken twice has two) and the traces of the file shown that belong to them |
 | `select shot log rows` | `shotLogId`, `shotRows`, `shotTraces` | Chooses rows of a loaded shot log: their points on the map are selected; with `shotTraces`, the traces of the file shown that belong to those shots too, and the first is shown. No row clears the choice |
@@ -608,9 +608,15 @@ Turn agent control on for agents you would let do what you can do in the windows
   gives the paths of what is listed and open, the program's folder and working folder
   (your user name is often in them) and the newest messages; `screenshot` gives pictures
   of viewSEG's own window, nothing else on your screen.
-- **It can keep map filters and report options.** At keep or write, `map filters` updates
-  the Map window's enabled filters, and `report options` updates the folder, subfolders tick
-  and untold choice in Missing traces or Trace quality. These changes are saved in `settings.nif`.
+- **It can keep map filters, report options and noise options.** At keep or write,
+  `map filters` updates the Map window's enabled filters, `report options` updates the folder,
+  subfolders tick and untold choice in Missing traces or Trace quality, and `noise options`
+  updates the global noise exclusion area. These changes are saved in `settings.nif`.
+- **The map reports the global noise options.** `state` lists their values in `map.noiseOptions`
+  and explains the controls in `map.options`, even with no record shown. A project's noise
+  overrides continue to take precedence field by field. When the effective noise options change,
+  the map refreshes its record QC and Trace quality refreshes its File results and clears stale
+  Folder results. Use Run in the Folder tab to scan again.
 - **It changes the plot as you would, for this session only.** What it does shows and
   acts exactly as if you had done it: the display, gain, filters, display header, sort and display presets
   it sets are what a new plot starts with until you quit, the theme it picks is the program's
@@ -623,10 +629,9 @@ Turn agent control on for agents you would let do what you can do in the windows
    only your change: if an
   agent set the gain and you then pick another display mode, the mode is saved and the
   gain stays as you last set it. Saved settings and layouts are restored when viewSEG starts
-  again. A settings export includes the map filters and report options kept by an agent. Messages and
+  again. A settings export includes the map filters, report options and noise options kept by an agent. Messages and
   the session log still list every command an agent gave. Opening a file writes its index
-  cache, as when you open it. Numbers no control would take are brought within the
-  controls' ranges.
+  cache, as when you open it. Display numbers are brought within the controls' ranges.
 - **Its trace edits are for this session only too.** What an agent kills, reverses
   (one trace or all of them), filters, undoes, redoes or clears is shown as if you had done it,
   but is never remembered with the file: the next time the file is opened, it shows the

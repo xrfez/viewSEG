@@ -72,6 +72,7 @@
 ## positive bound accepts a negative radius; dropping the finite bound accepts infinity.
 ## Restoring the old settings file range drops a valid time; allowing zero accepts it.
 ## Reading the noise payload for a report command fails because that field is inaccessible.
+## Without the noise options in the state report, "map state did not show the global noise options".
 
 import std/[base64, json, math, monotimes, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
@@ -657,6 +658,33 @@ proc main*() =
       doAssert not st.runCommand(fe, $partial, applied).isError
       doAssert st.settings.quality.folder == relativeFolder, "omitted report folder"
       doAssert st.settings.quality.untold == ukNotChecked
+
+  block noiseOptionsInState:
+    var st = initAppState()
+    defer: st.shutdown()
+    var applied = false
+    let fe = Frontend()
+    let command = %*{"kind": "noise options",
+      "noiseOptions": {"choice": "radius", "edgeMs": 125, "radius": 50}}
+    let answer = st.runCommand(fe, $command, applied)
+    doAssert applied and not answer.isError, answer
+    let map = st.stateReport(fe, """{"parts":["map"]}""").body["map"]
+    doAssert map.hasKey("noiseOptions"),
+      "map state did not show the global noise options"
+    let noise = map["noiseOptions"]
+    doAssert noise["choice"] == %"radius" and noise["edgeMs"].getFloat == 125 and
+      noise["radius"].getFloat == 50
+    var options: Table[string, JsonNode]
+    for option in map["options"]:
+      options[option["id"].getStr] = option
+    for id in ["noise.choice", "noise.edge-ms", "noise.radius"]:
+      doAssert options.hasKey(id) and options[id]["available"] == %true and
+        "noise options" in options[id]["change"].getStr and
+        "Requires keep" in options[id]["change"].getStr,
+        "map state did not explain " & id
+    doAssert options["noise.choice"]["value"] == %"A radius"
+    doAssert options["noise.edge-ms"]["unit"] == %"ms"
+    doAssert options["noise.radius"]["unit"] == %"offsets' length unit"
 
   block pictures:
     # the frontend only reads pixels back; scaling and encoding are pure work

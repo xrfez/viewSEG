@@ -924,8 +924,11 @@ proc mapJson(state: AppState; limit: int): JsonNode =
       "width": r.info.width, "height": r.info.height, "levels": r.info.levels.len}
   result["underlays"] = underlays
   var options = newJArray()
-  for o in state.filterDocs & state.layerDocs: options.add optionJson(o)
+  for o in state.filterDocs: options.add optionJson(o)
+  for o in state.settings.noise.noiseDocs: options.add optionJson(o)
+  for o in state.layerDocs: options.add optionJson(o)
   result["options"] = options
+  result["noiseOptions"] = toJson(state.settings.noise.noiseOptionsOf)
   # The template box: the spread planned for the record on show.
   var spread = %*{"shown": state.settings.map.templateBox}
   if state.settings.map.templateBox:
