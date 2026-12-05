@@ -85,6 +85,9 @@ type
       ## all the relation records it was checked against: a shot's X record, or
       ## the O records of the receiver's station, together one template
     byPlace*: bool ## found with the station at the record's place (`Placed`)
+    fixed*: StationKey
+      ## the station `records` were checked for (a shot's source, a receiver gather's
+      ## receiver): another station's relations that share their number are not its
     onStations*: bool
       ## the traces are matched to the record's stations (not by channel): the traces the
       ## template does not list (`hits[mfUnlisted]`) are known
@@ -152,13 +155,15 @@ proc outsideCalls(keys: openArray[TraceKeys]; traces: Slice[int];
 proc completeness(hits: var array[MapFilter, FilterHits]; f: SeismicFile; base: int;
     traces: Slice[int]; g: SurveyGeometry; against: string; domain: RelationDomain;
     traceMatch: TraceMatch; placed: Placed; ctx: JobContext;
-    templateOnly: bool; byPlace, onStations: var bool; outside: var seq[bool]): seq[int64] =
+    templateOnly: bool; byPlace, onStations: var bool; fixed: var StationKey;
+    outside: var seq[bool]): seq[int64] =
   ## The stations planned that the record lacks, its traces at stations not
   ## planned, and its stations recorded twice; the relation records they are
   ## of (none: empty). A shot has one X record, found by its source station
   ## (`shotCheck`); a receiver gather has the O records of its receiver
   ## station, their union its template. The record's number is never used to
-  ## find either. `byPlace`: found with the station `placed`. `onStations`:
+  ## find either. `byPlace`: found with the station `placed`. `fixed`: the source or
+  ## receiver the records were checked for. `onStations`:
   ## the traces are matched to the record's stations (not by channel), so
   ## which are in the template is known. With `templateOnly`, use the same listed
   ## stations to mark live traces outside the template for noise judgment.
@@ -171,7 +176,6 @@ proc completeness(hits: var array[MapFilter, FilterHits]; f: SeismicFile; base: 
   var byStation = true
   byPlace = false
   var shotCalls: JobCallStations
-  var fixed: StationKey # the record's source (a shot) or receiver (a receiver gather)
   if domain == rdSource:
     var checked: tuple[c: RecordCompleteness; why: string]
     if placed.found and not f.namesSource(traces):
@@ -464,6 +468,7 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
     var revision = 0
     var records: seq[int64] = @[]
     var byPlace = false
+    var fixed = StationKey()
     var onStations = false
     var outside: seq[bool] = @[]
     var summary = NoiseSummary()
@@ -580,7 +585,8 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
           ctx.setPhase "checking the record against the template"
           try:
             records = hits.completeness(f, base, traces, relations[], against, domain,
-              traceMatch, placed, ctx, noise.settings.templateOnly, byPlace, onStations, outside)
+              traceMatch, placed, ctx, noise.settings.templateOnly, byPlace, onStations, fixed,
+              outside)
           except ValueError as e:
             for m in [mfMissing, mfUnlisted, mfDuplicate]:
               (hits[m].state, hits[m].note) = (fsNotChecked, e.msg)
@@ -628,7 +634,7 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
     to.post Msg(job: ctx.id, kind: mkRecordQc, qcSession: session, qcGather: gather,
       qcKeys: revision, qcHits: move hits, qcRecord: (if records.len > 0: records[0] else: -1'i64),
           qcRecords: records,
-      qcByPlace: byPlace,
+      qcByPlace: byPlace, qcFixed: fixed,
       qcOnStations: onStations,
       qcNoise: move summary, qcBreaks: move found, qcPicked: picked)
     if failure != nil: raise failure

@@ -11851,7 +11851,8 @@ func shownSpread*(state: AppState): PlannedSpread =
   if q.key.file != g.file or q.key.gather != g.gather or q.key.domain != domain or
       q.record < 0:
     return
-  result = state.survey.checkedSpread(state.madeRelations(domain), domain, q.records)
+  result = state.survey.checkedSpread(state.madeRelations(domain), domain, q.records,
+    q.fixed)
   result.byPlace = q.byPlace
 
 func spreadAt*(state: AppState; p: PointRef): PlannedSpread =
@@ -12416,6 +12417,7 @@ proc takeRecordQc(state: var AppState; m: sink Msg) =
     for f in TraceFilters - GeometryFilters: q.hits[f] = move m.qcHits[f]
     (q.record, q.byPlace, q.onStations) = (m.qcRecord, m.qcByPlace, m.qcOnStations)
     q.records = move m.qcRecords
+    q.fixed = m.qcFixed
     q.noise = move m.qcNoise
     q.picks = false
     inc q.revision

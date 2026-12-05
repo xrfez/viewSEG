@@ -29,13 +29,15 @@
 ## template's lines and channels swapped in the job, "generated from the
 ## template" found 6 stations planned, not 8; with the check given the
 ## record's keys as they are (no station at its place), "the record shown:
-## -1" (the box follows the check, which then finds no X record).
+## -1" (the box follows the check, which then finds no X record). With the
+## box's runs taken by the X number alone, a number two sources share
+## (`sharedXNumber`) gave the shot both sources' receivers, 4 not 2 (D446).
 
 import std/[math, os, strutils]
 import parseSEG
 import processSEG/survey/patch
 from processSEG/qc/record import rmFieldRecord, rmSourceStation
-import viewSEG/core/state
+import viewSEG/core/[spread, state]
 import utils/[fixtures, waiting]
 
 func near(a, b: float64): bool = abs(a - b) <= 1e-6 * max(1.0, abs(b))
@@ -95,6 +97,22 @@ proc receiverPoint(st: AppState; line, k: int): PointRef =
   doAssert false, "no receiver " & $line & "/" & $k
 
 proc main*() =
+
+  block sharedXNumber:
+    # X7 at source 11 calls 101-102, X7 at source 22 calls 111-112.
+    var made = new SurveyGeometry
+    made[] = initSurveyGeometry()
+    var xs: seq[SpsRelation] = @[]
+    for (src, first) in [(11.0, 101.0), (22.0, 111.0)]:
+      xs.add SpsRelation(recordType: 'X', fieldRecord: 7, srcLine: 1, srcPoint: src,
+        srcIndex: 1, fromChannel: 1, toChannel: 2, channelIncrement: 1, rcvLine: 10,
+        fromReceiver: first, toReceiver: first + 1, rcvIndex: 1)
+    made[].addSps(SpsFile(relations: xs), rdSource)
+    let source = stationKey(1, 22, 1)
+    let hover = Survey().plannedSpread(made, rdSource, source)
+    doAssert hover.record == 7 and hover.stations == 2, $hover.stations
+    let shown = Survey().checkedSpread(made, rdSource, [7'i64], source)
+    doAssert shown.stations == 2, $shown.stations
 
   block listed:
     withFixtures fx:

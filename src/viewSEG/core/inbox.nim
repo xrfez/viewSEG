@@ -301,6 +301,8 @@ type
         ## all of them (a receiver's O records)
       qcByPlace*: bool
         ## that record found with the station at the record's place
+      qcFixed*: StationKey
+        ## the source or receiver station the records were checked for
       qcOnStations*: bool
         ## the traces were matched to the record's stations, so which of them the
         ## template lists is known

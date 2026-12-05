@@ -156,40 +156,44 @@ func boxOf*(places: openArray[MapPoint]; along: MapPoint): SpreadBox =
   SpreadBox(corners: [at(aLo, cLo), at(aHi, cLo), at(aHi, cHi), at(aLo, cHi)], shown: true)
 
 proc recordsSpread*(s: Survey; g: SurveyGeometry; records: openArray[int64];
-    domain: RelationDomain): PlannedSpread =
-  ## The spread the records `records` of `g` plan together in `domain` (the
-  ## records of one station, a source shot again has several): the union of
-  ## their runs, each station once, their places in the loaded survey files
-  ## and the box round them. `record` is the first of them; -1 for none.
+    domain: RelationDomain; at: StationKey): PlannedSpread =
+  ## The spread the records `records` of `g` plan together in `domain` for their
+  ## fixed station `at` (a shot's source, a receiver gather's receiver; the records of
+  ## one station, a source shot again has several): the union of their runs at `at`'s
+  ## line and point, each station once, their places in the loaded survey files and
+  ## the box round them. Another station's runs that share a record number are not
+  ## its (D446). `record` is the first of them; -1 for none.
   result = PlannedSpread(domain: domain, record: if records.len > 0: records[0] else: -1)
   let role = plannedRole(domain)
   var seen: HashSet[(float64, float64)] # a station is its line and point
   var best = (count: 0, first: mapPoint(NaN, NaN), last: mapPoint(NaN, NaN))
+  let here = stationKey(at.line, at.point, 0)
   for record in records:
     for run in g.relationRuns(record, domain):
-      result.fixed = run.fixed
-      var placed = (count: 0, first: mapPoint(NaN, NaN), last: mapPoint(NaN, NaN))
-      for i in 0 ..< run.stations:
-        let st = run.station(i)
-        if not seen.containsOrIncl((st.line, st.point)):
-          inc result.stations
-          let p = s.placeOf(role, st)
-          if p.x.isNaN: inc result.unplaced
-          else:
-            result.places.add p
-            if placed.count == 0: placed.first = p
-            placed.last = p
-            inc placed.count
-      if placed.count > best.count: best = placed
+      if run.fixed.line == here.line and run.fixed.point == here.point:
+        result.fixed = run.fixed
+        var placed = (count: 0, first: mapPoint(NaN, NaN), last: mapPoint(NaN, NaN))
+        for i in 0 ..< run.stations:
+          let st = run.station(i)
+          if not seen.containsOrIncl((st.line, st.point)):
+            inc result.stations
+            let p = s.placeOf(role, st)
+            if p.x.isNaN: inc result.unplaced
+            else:
+              result.places.add p
+              if placed.count == 0: placed.first = p
+              placed.last = p
+              inc placed.count
+        if placed.count > best.count: best = placed
   let along = if best.count >= 2: mapPoint(best.last.x - best.first.x, best.last.y - best.first.y)
               else: mapPoint(0, 0)
   result.box = boxOf(result.places, along)
 
 proc recordSpread*(s: Survey; g: SurveyGeometry; record: int64;
-    domain: RelationDomain): PlannedSpread =
-  ## The spread record `record` of `g` plans in `domain`: its stations,
-  ## their places in the loaded survey files and the box round them.
-  s.recordsSpread(g, [record], domain)
+    domain: RelationDomain; at: StationKey): PlannedSpread =
+  ## The spread record `record` of `g` plans in `domain` for its fixed station `at`:
+  ## its stations, their places in the loaded survey files and the box round them.
+  s.recordsSpread(g, [record], domain, at)
 
 proc plannedSpread*(s: Survey; made: ref SurveyGeometry; domain: RelationDomain;
     fixed: StationKey): PlannedSpread =
@@ -207,17 +211,18 @@ proc plannedSpread*(s: Survey; made: ref SurveyGeometry; domain: RelationDomain;
     template g: untyped = s.layers[i].relations[]
     let records = g.recordsAt(fixed, domain)
     if records.len > 0:
-      result = s.recordsSpread(g, records, domain)
+      result = s.recordsSpread(g, records, domain, fixed)
       result.source = s.layers[i].name
   elif not made.isNil:
     let records = made[].recordsAt(fixed, domain)
     if records.len > 0:
-      result = s.recordsSpread(made[], records, domain)
+      result = s.recordsSpread(made[], records, domain, fixed)
       result.generated = true
 
 proc checkedSpread*(s: Survey; made: ref SurveyGeometry; domain: RelationDomain;
-    records: openArray[int64]): PlannedSpread =
-  ## The spread the relation `records` of `domain` plan together (a shot's one
+    records: openArray[int64]; at: StationKey): PlannedSpread =
+  ## The spread the relation `records` of `domain` plan together for the record's fixed
+  ## station `at` (the source or receiver the check found; a shot's one
   ## X record; a receiver's O records, their union, as the hover box draws
   ## it), in the records a record's check is made against: the first loaded
   ## survey file's with relation records of `domain`, else the records made
@@ -226,10 +231,10 @@ proc checkedSpread*(s: Survey; made: ref SurveyGeometry; domain: RelationDomain;
   if records.len == 0: return
   let i = s.listedLayer(domain)
   if i >= 0:
-    result = s.recordsSpread(s.layers[i].relations[], records, domain)
+    result = s.recordsSpread(s.layers[i].relations[], records, domain, at)
     result.source = s.layers[i].name
   elif not made.isNil:
-    result = s.recordsSpread(made[], records, domain)
+    result = s.recordsSpread(made[], records, domain, at)
     result.generated = true
 
 func describe*(t: TemplateSpec; units: string): string =

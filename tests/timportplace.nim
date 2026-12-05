@@ -284,7 +284,9 @@ proc main*() =
         var spreadWorst = 0.0
         var spreadPlaces = 0
         for rec in st.spreads.relations[].records(rdSource):
-          let spread = st.survey.recordsSpread(st.spreads.relations[], [rec], rdSource)
+          var source = StationKey()
+          for run in st.spreads.relations[].relationRuns(rec, rdSource): source = run.fixed
+          let spread = st.survey.recordsSpread(st.spreads.relations[], [rec], rdSource, source)
           for p in spread.places:
             var hit = false
             for s in st.survey.layers[st.layerNamed("land.r")].stationsOf(prReceiver):
