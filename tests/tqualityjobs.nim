@@ -26,6 +26,8 @@
 ##
 ## Seen to fail with the amplitude flags cleared after the first block.
 ## `amplitude_findings_match_across_sample_blocks` rejected the findings at trace 513.
+## With noisy and weak judgments skipped for gathers crossing a sample block boundary,
+## `noisy_and_weak_totals_span_sample_blocks` found zero tested and zero outliers.
 
 import std/[os, strutils, tables]
 import parseSEG
@@ -291,6 +293,22 @@ proc main*() =
       let second = stationAt(report.stations, 70, float64(513 + i))
       doAssert first.counts[finding] == 1, "missing finding at trace " & $(510 + i)
       doAssert second.counts == first.counts, "different findings at trace " & $(513 + i)
+
+  block noisy_and_weak_totals_span_sample_blocks:
+    withFixtures fx:
+      # The 64 live traces straddle the boundary after trace 512 in one gather.
+      const leadingDead = 480
+      let shot = fx.noisyShot("wide-noisy.sgy", weakAt = 60, leadingDead = leadingDead)
+      let got = run(@[shot], none)
+      doAssert got.st == jsDone, got.error
+      let r = got.sink.result
+      doAssert r.ok and r.unread.len == 0, $r.unread
+      let t = r.receivers.totals
+      doAssert t.traces == leadingDead + NoisyTraces and
+        t.counts[qfHeaderDead] == leadingDead, $t
+      let judgments = (t.noisyTested, t.noisy, t.weakTested, t.weak)
+      doAssert judgments == (51, 2, 64, 1),
+        "two-block noisy and weak totals: " & $judgments
 
   block unread_does_not_stop_the_scan:
     let one = dir / "one.sgd"

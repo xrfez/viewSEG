@@ -23,15 +23,21 @@ func offsetOf*(i: int): float64 = 100.0 + 25.0 * float64(i)
 func arrival(x: float64): float64 = 20.0 + 0.4 * x
 
 proc noisyShot*(fx: Fixtures; name: string; lines = 1; stations = true; offsets = true;
-    comps = 1; weakAt = -1): string =
+    comps = 1; weakAt = -1; leadingDead: Natural = 0): string =
   ## One shot of `NoisyTraces` traces over `lines` receiver lines (consecutive stations of one
   ## line, then the next, the stations' coordinates in the headers), offsets in the headers
   ## (`offsets`), stations (`stations`); the first `NearLoud` traces loud. `comps` 3: unrotated nodes, three traces a station, the
   ## second component weak (a node's components differ, whichever way the node lies).
+  ## `leadingDead` pads the same gather with header-dead traces.
   result = fx.dir / name
   var w = openSeismicWriter(result, SegyOutputOptions(traceSorting: 1,
     text: @["C01 noisy-trace test"]))
   var buf = newSeq[float32](Smp)
+  for i in 0 ..< leadingDead:
+    var k = initTraceKeys()
+    (k.record, k.channel, k.t0Ms, k.intervalUs, k.status) = (1.0, float64(i + 1), 0.0,
+      Step * 1000, tsDead)
+    w.writeTrace(k, buf)
   let perLine = NoisyTraces div lines
   for i in 0 ..< NoisyTraces:
     for j in 0 ..< Smp: buf[j] = 0
@@ -45,8 +51,8 @@ proc noisyShot*(fx: Fixtures; name: string; lines = 1; stations = true; offsets 
     buf.addRicker(Step, arrival(offsetOf(node * comps)) + 15, 30, gain)
     buf.addNoise(0.03 * gain, int64(i + 1))
     var k = initTraceKeys()
-    (k.record, k.channel, k.t0Ms, k.intervalUs, k.status) = (1.0, float64(i + 1), 0.0,
-      Step * 1000, tsLive)
+    (k.record, k.channel, k.t0Ms, k.intervalUs, k.status) = (1.0,
+      float64(leadingDead + i + 1), 0.0, Step * 1000, tsLive)
     if offsets: k.offset = offsetOf(node * comps)
     if comps == 3: k.traceCode = int16(12 + i mod 3)
     if stations:
