@@ -9,7 +9,9 @@
 ## - a station decoded from a binary fraction (SEG-D: 101.1 read as
 ##   101.09999...) is the relation file's 101.1, as parseSEG keys stations:
 ##   not "not in the template", and its trace and one of 101.1 itself are
-##   the same station recorded twice.
+##   the same station recorded twice;
+## - two receivers' O records that share a number: each gather is checked against its
+##   own receiver's sources only (D446).
 ##
 ## Seen to fail: with the receiver gather's duplicates counted as before
 ## (`dup.len div 2` of the first traces), "recorded twice" counted 0 sources;
@@ -18,7 +20,7 @@
 
 import std/[algorithm, sets]
 import parseSEG
-import viewSEG/core/recordqc
+import viewSEG/core/[recordqc, relationcheck]
 
 proc keysOf(stations: openArray[(float64, float64)]; receiver: bool): seq[TraceKeys] =
   ## A trace per station: its source (`receiver`: a receiver gather) or
@@ -52,7 +54,7 @@ proc main*() =
     stations.add (21.0, 101.0) # not in the O record
     let keys = keysOf(stations, receiver = true)
     var hits: array[MapFilter, FilterHits]
-    hits.placeTraces(keys, 1000, 0 .. keys.high, g, 7, rdReceiver)
+    hits.placeTraces(keys, 1000, 0 .. keys.high, g, 7, rdReceiver, stationKey(500, 7, 1))
     doAssert hits[mfDuplicate].count == 1, "recorded twice: " & $hits[mfDuplicate].count &
       " sources"
     doAssert sorted(hits[mfDuplicate].traces) == @[1003, 1008], $hits[mfDuplicate].traces
@@ -62,6 +64,35 @@ proc main*() =
     for st in hits[mfMissing].stations: missing.add st.point
     doAssert hits[mfMissing].count == 2 and sorted(missing) == @[109.0, 110.0], $missing
 
+  block sharedORecordNumber:
+    # O50 of receiver 201: sources 11-12; O50 of receiver 202: sources 21-22. Receiver
+    # 201's gather recorded 11 and 21. Seen to fail: with the record number as the key,
+    # it expected four sources and listed 21 (D446).
+    let o = @[relation('O', 50, (500.0, 201.0), 20, 11, 12, 1),
+      relation('O', 50, (500.0, 202.0), 20, 21, 22, 3)]
+    var g = initSurveyGeometry()
+    g.addSps(SpsFile(relations: o), rdReceiver)
+    let rcv = stationKey(500, 201, 1)
+    var keys = keysOf([(20.0, 11.0), (20.0, 21.0)], receiver = true)
+    for k in keys.mitems: k.rcvPoint = 201
+    var hits: array[MapFilter, FilterHits]
+    hits.placeTraces(keys, 0, 0 .. keys.high, g, 50, rdReceiver, rcv)
+    var missing: seq[float64]
+    for st in hits[mfMissing].stations: missing.add st.point
+    doAssert missing == @[12.0], $missing
+    doAssert hits[mfUnlisted].traces == @[1], $hits[mfUnlisted]
+    doAssert g.calledOf([50'i64], rcv).len == 2
+    doAssert outsideTemplate(keys, 0 .. keys.high, g, [50'i64], rdReceiver, rcv) == @[false, true]
+    # The same O records as Missing stores them (the receiver as the record's source).
+    var asX = initSurveyGeometry()
+    var xs = o
+    for r in xs.mitems: r.recordType = 'X'
+    asX.addSps(SpsFile(relations: xs), rdSource)
+    var sources: seq[float64]
+    for rec in asX.oRecordsAt(rcv):
+      for st in rec.sources: sources.add st.point
+    doAssert sources == @[11.0, 12.0], $sources
+
   block binaryFraction:
     # X record 3 of source 10/5: receivers 101.1 .. 105.1 of receiver line 30.
     var g = initSurveyGeometry()
@@ -70,7 +101,7 @@ proc main*() =
     doAssert decoded != 101.1
     let keys = keysOf([(30.0, decoded), (30.0, 101.1), (30.0, 102.1)], receiver = false)
     var hits: array[MapFilter, FilterHits]
-    hits.placeTraces(keys, 0, 0 .. keys.high, g, 3, rdSource)
+    hits.placeTraces(keys, 0, 0 .. keys.high, g, 3, rdSource, stationKey(10, 5, 1))
     doAssert hits[mfUnlisted].traces.len == 0, "not in the template: " & $hits[mfUnlisted].traces
     doAssert sorted(hits[mfDuplicate].traces) == @[0, 1], $hits[mfDuplicate].traces
 

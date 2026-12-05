@@ -354,16 +354,24 @@ proc jobReceiverSources*(g: SurveyGeometry; receiver: StationKey): JobCallStatio
 
 type ORecord* = tuple[index: int16; sources: seq[StationKey]]
 
+func samePoint(a, b: StationKey): bool {.inline.} =
+  ## Whether `a` and `b` are one station by line and point (keyed as parseSEG keys them).
+  let (x, y) = (stationKey(a.line, a.point, 0), stationKey(b.line, b.point, 0))
+  x.line == y.line and x.point == y.point
+
 proc oRecordsAt*(g: SurveyGeometry; station: StationKey): seq[ORecord] =
   ## The O records of the receiver at `station`'s line and point, at any index,
   ## when they are stored as source-domain records (the receiver as the record's
   ## source, the sources as its receivers: the Missing traces report's form): the
   ## receiver index each is for (0 read as 1) and the sources it calls for.
+  ## Only the relations of the receiver itself: another receiver's O record may share the
+  ## number (D446).
   for rec in g.recordsAt(station):
     var r: ORecord = (index: -1'i16, sources: @[])
     for (_, rel) in g.channelRelations(rec):
-      if r.index < 0: r.index = (if rel.source.index == 0: 1'i16 else: rel.source.index)
-      r.sources.add rel.receiver
+      if rel.source.samePoint(station):
+        if r.index < 0: r.index = (if rel.source.index == 0: 1'i16 else: rel.source.index)
+        r.sources.add rel.receiver
     if r.index >= 0: result.add r
 
 func calledSources*(records: openArray[ORecord]): seq[StationKey] =
@@ -381,17 +389,21 @@ func namesSource*(keys: openArray[TraceKeys]; traces: Slice[int]): bool =
     if keys[t].status != tsAuxiliary and hasStation(keys[t].srcLine, keys[t].srcPoint):
       return true
 
-proc calledOf*(g: SurveyGeometry; records: openArray[int64]): seq[StationKey] =
+proc calledOf*(g: SurveyGeometry; records: openArray[int64]; at: StationKey):
+    seq[StationKey] =
   ## The sources the O `records` (`rdReceiver`) call for together, each station
   ## once: a station is its line and point, as the Missing traces report counts it, so
   ## a point called at two indices is one station (the first entry's). The template of a
-  ## receiver; the Records window, the shown record and the box all count these.
+  ## receiver; the Records window, the shown record and the box all count these. Only the
+  ## runs of the receiver `at` (by line and point) count: another receiver's O record may
+  ## share the number (D446).
   var listed = initHashSet[(float64, float64)]()
   for record in records:
     for run in g.relationRuns(record, rdReceiver):
-      for i in 0 ..< run.stations:
-        let st = run.station(i)
-        if not listed.containsOrIncl((st.line, st.point)): result.add st
+      if run.fixed.samePoint(at):
+        for i in 0 ..< run.stations:
+          let st = run.station(i)
+          if not listed.containsOrIncl((st.line, st.point)): result.add st
 
 proc gatherReceiver*(keys: openArray[TraceKeys]; traces: Slice[int]):
     tuple[found: bool; station: StationKey] =
@@ -430,13 +442,17 @@ func lists*(p: Plan; line, point: float64): bool =
   ## the Missing traces report counts it; the index is not part of it.
   (line, point) in p
 
-proc plannedOf*(g: SurveyGeometry; records: openArray[int64]; domain: RelationDomain): Plan =
-  ## What `records` plan together (several O records of one receiver: their union).
+proc plannedOf*(g: SurveyGeometry; records: openArray[int64]; domain: RelationDomain;
+    at: StationKey): Plan =
+  ## What `records` plan together (several O records of one receiver: their union) for the
+  ## record's fixed station `at` (an X record's source, an O record's receiver), by line and
+  ## point: another station's relations may share the number (D446).
   for record in records:
     for run in g.relationRuns(record, domain):
-      for i in 0 ..< run.stations:
-        let st = run.station(i)
-        result.mgetOrPut((st.line, st.point), {}).incl st.index
+      if run.fixed.samePoint(at):
+        for i in 0 ..< run.stations:
+          let st = run.station(i)
+          result.mgetOrPut((st.line, st.point), {}).incl st.index
 
 func recordsWords(records: openArray[int64]): string =
   for i, r in records:
@@ -445,7 +461,7 @@ func recordsWords(records: openArray[int64]): string =
 
 proc placeTraces*(hits: var array[MapFilter, FilterHits]; keys: openArray[TraceKeys];
     base: int; traces: Slice[int]; g: SurveyGeometry; records: openArray[int64];
-    domain: RelationDomain; plan: Plan | JobCallStations) =
+    domain: RelationDomain; at: StationKey; plan: Plan | JobCallStations) =
   ## The record's (`traces` of `keys`; trace 0 survey-wide `base`) traces at
   ## stations the relation `records` of `domain` (one X record; the O records of
   ## one receiver, their union) do not plan
@@ -455,7 +471,8 @@ proc placeTraces*(hits: var array[MapFilter, FilterHits]; keys: openArray[TraceK
   ## parseSEG keys stations (to 1/100: a SEG-D station decoded from a binary
   ## fraction is the survey file's). For a receiver gather also the counts,
   ## and the stations planned it lacks (`mfMissing`); a shot's are
-  ## `shotCheck`'s, set before. Pass the resolved membership as `plan`.
+  ## `shotCheck`'s, set before. Pass the resolved membership as `plan`. `at` is the
+  ## record's fixed station (the shot's source, the gather's receiver).
   var seen: Table[((float64, float64), uint8), int] # station and component: first trace
   var have: HashSet[(float64, float64)] # the sources heard, by line and point
   var dupStations: HashSet[(float64, float64)]
@@ -481,7 +498,7 @@ proc placeTraces*(hits: var array[MapFilter, FilterHits]; keys: openArray[TraceK
     # Counted here: the O records' sources the gather lacks, by line and point as the
     # Missing traces report counts them (`calledOf`).
     var unlisted: HashSet[(float64, float64)]
-    let called = g.calledOf(records)
+    let called = g.calledOf(records, at)
     for st in called:
       if (st.line, st.point) notin have: hits[mfMissing].stations.add st
     for t in hits[mfUnlisted].traces:
@@ -498,11 +515,14 @@ proc placeTraces*(hits: var array[MapFilter, FilterHits]; keys: openArray[TraceK
 
 proc placeTraces*(hits: var array[MapFilter, FilterHits]; keys: openArray[TraceKeys];
     base: int; traces: Slice[int]; g: SurveyGeometry; records: openArray[int64];
-    domain: RelationDomain) =
-  ## Place findings against the stations of the given relation records.
-  hits.placeTraces(keys, base, traces, g, records, domain, g.plannedOf(records, domain))
+    domain: RelationDomain; at: StationKey) =
+  ## Place findings against the stations the given relation records list for their fixed
+  ## station `at`.
+  hits.placeTraces(keys, base, traces, g, records, domain, at,
+    g.plannedOf(records, domain, at))
 
 proc placeTraces*(hits: var array[MapFilter, FilterHits]; keys: openArray[TraceKeys];
-    base: int; traces: Slice[int]; g: SurveyGeometry; record: int64; domain: RelationDomain) =
+    base: int; traces: Slice[int]; g: SurveyGeometry; record: int64; domain: RelationDomain;
+    at: StationKey) =
   ## `placeTraces` for one relation record.
-  hits.placeTraces(keys, base, traces, g, [record], domain)
+  hits.placeTraces(keys, base, traces, g, [record], domain, at)

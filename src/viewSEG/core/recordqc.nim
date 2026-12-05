@@ -171,6 +171,7 @@ proc completeness(hits: var array[MapFilter, FilterHits]; f: SeismicFile; base: 
   var byStation = true
   byPlace = false
   var shotCalls: JobCallStations
+  var fixed: StationKey # the record's source (a shot) or receiver (a receiver gather)
   if domain == rdSource:
     var checked: tuple[c: RecordCompleteness; why: string]
     if placed.found and not f.namesSource(traces):
@@ -188,6 +189,7 @@ proc completeness(hits: var array[MapFilter, FilterHits]; f: SeismicFile; base: 
       return
     let record = c.xpsRecord
     result = @[record]
+    fixed = c.source
     byStation = c.traceMatch == tmStation
     hits[mfMissing].stations = c.missingStations
     hits[mfMissing].count = c.missing
@@ -212,6 +214,7 @@ proc completeness(hits: var array[MapFilter, FilterHits]; f: SeismicFile; base: 
       notChecked("this record is unmatched in " & against & ": " & why)
       return
     result = records # (the box names them even when the filters cannot be checked)
+    fixed = rcv
     if f.hasNoSources(traces):
       # What the receiver recorded cannot be told: no count of the shots it lacks
       notChecked("this record is unmatched in " & against & ": " & NoSourceStation)
@@ -222,21 +225,23 @@ proc completeness(hits: var array[MapFilter, FilterHits]; f: SeismicFile; base: 
     return
   onStations = true
   template mark(calls: untyped) =
-    hits.placeTraces(f.index.keys, base, traces, g, result, domain, calls)
+    hits.placeTraces(f.index.keys, base, traces, g, result, domain, fixed, calls)
     if templateOnly:
       outside = outsideCalls(f.index.keys, traces, calls, domain, liveOnly = true)
   if domain == rdSource:
     mark(shotCalls)
   else:
-    let plan = g.plannedOf(result, domain)
+    let plan = g.plannedOf(result, domain, fixed)
     mark(plan)
 
 proc outsideTemplate*(keys: openArray[TraceKeys]; traces: Slice[int]; g: SurveyGeometry;
-    records: openArray[int64]; domain: RelationDomain; liveOnly = true): seq[bool] =
-  ## Marks individual seismic traces at stations outside the given relation records.
+    records: openArray[int64]; domain: RelationDomain; at: StationKey; liveOnly = true):
+    seq[bool] =
+  ## Marks individual seismic traces at stations outside the given relation records, as they
+  ## list them for their fixed station `at` (`plannedOf`).
   ## With `liveOnly` false, marks header-dead traces there as well. Traces with
   ## unknown stations are handled separately by `atNoStation`.
-  outsideCalls(keys, traces, g.plannedOf(records, domain), domain, liveOnly)
+  outsideCalls(keys, traces, g.plannedOf(records, domain, at), domain, liveOnly)
 
 func atNoStation*(keys: openArray[TraceKeys]; traces: Slice[int];
     domain: RelationDomain): seq[bool] =
@@ -276,7 +281,7 @@ proc leftOutOfTemplate*[C: JobContext | ItemContext](f: SeismicFile; traces: Sli
     if f.hasNoSources(traces): return (false, @[], @[], tuNoSources)
     let records = g.receiverRecords(rcv).records
     if records.len == 0: return (false, @[], @[], tuNoRecord)
-    result = (true, outsideTemplate(keys, traces, g, records, domain, liveOnly = false),
+    result = (true, outsideTemplate(keys, traces, g, records, domain, rcv, liveOnly = false),
       atNoStation(keys, traces, domain), tuNoRecord)
 
 proc negateQc(samples: var Tensor[float32]; part: Slice[int]; reversed: openArray[int]) =

@@ -688,9 +688,9 @@ proc checkWork*(file: ptr SeismicFile; session: SessionId; gathers: seq[Slice[in
                 let (records, why) = o[].receiverRecords(rcv)
                 if why.len == 0:
                   var hits: array[MapFilter, FilterHits]
-                  hits.placeTraces(file[].index.keys, 0, g, o[], records, rdReceiver)
+                  hits.placeTraces(file[].index.keys, 0, g, o[], records, rdReceiver, rcv)
                   (planned[i], missing[i], unlisted[i], duplicates[i]) =
-                    (o[].calledOf(records).len, hits[mfMissing].count,
+                    (o[].calledOf(records, rcv).len, hits[mfMissing].count,
                       hits[mfUnlisted].count, hits[mfDuplicate].count)
           of sdNeither: discard
         if i mod 64 == 0 and not ctx.progress(i, gathers.len):
