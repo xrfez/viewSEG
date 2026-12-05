@@ -6,6 +6,7 @@
 ## Seen to fail without file-backed TEMP storage or its configured cache size.
 ## Seen to fail when an all-NaN first copy kept its place over a finite RMS copy.
 ## Seen to fail when the component plan omitted codes outside the named groups.
+## Seen to fail when two reshoots at one point could establish a source component.
 ## Repeating an unlisted receiver with another component initially diagnosed it twice.
 
 import std/[assertions, options, sets, tables]
@@ -162,6 +163,8 @@ proc main*() =
       "only timed called shots are reached"
     doAssert r.sources[2].expected == 1 and r.sources[2].loaded == 1, "void shots keep S presence"
     doAssert r.sources[2].all.faults[qfHeaderDead] == 1 and r.sources[2].all.unusable == 1
+    doAssert r.sources[2].all.missingComponents == 0,
+      "sliced reshoots at one station cannot establish a missing component"
     doAssert r.sources[2].all.rmsCount == 0, "header-dead decode failure has no RMS weight"
     doAssert r.sources[0].all.rmsCount == 1 and r.sources[0].all.rmsSum == 2.0,
       "a sliced copy with finite samples supplies RMS after an all-NaN copy"
@@ -363,6 +366,46 @@ proc main*() =
       "an established SEG-Y code outside the named groups counts as missing"
     for group in ckHydrophone .. ckCrossline:
       doAssert r.receivers[at(3)].components[group].missingComponents == 0
+
+  block sourceComponentStations:
+    var b = initJobCountBuild("reshoots.sgy")
+    let inline = trace(1, 3)
+    let vertical = trace(1)
+    b.addShotGather(plan, shot, calls, [vertical, inline])
+    b.addShotGather(plan, query(Again, 1), calls, [inline])
+    b.addShotGather(plan, query(Void, 2), calls, [vertical])
+    let oneStation = b.finishJobCountRows(plan)
+    doAssert oneStation.sources[2].all.missingComponents == 0,
+      "reshoots at one source cannot establish a missing component"
+
+    b = initJobCountBuild("reshoots.sgy")
+    b.addShotGather(plan, shot, calls, [vertical, inline])
+    b.addShotGather(plan, query(Again, 1), calls, [vertical])
+    b.addShotGather(plan, query(Void, 2), calls, [inline])
+    let twoStations = b.finishJobCountRows(plan)
+    doAssert twoStations.sources[1].components[ckInline].missingComponents == 1,
+      "two distinct source stations establish a component and each shot is judged"
+
+    const Unlocated = 6_000_000'i64
+    let majorityLog = ShotView(rows: @[
+      Shot(timeUtcUs: some(First), sourceLine: 5, shotPoint: 1),
+      Shot(timeUtcUs: some(Again), sourceLine: 5, shotPoint: 1),
+      Shot(timeUtcUs: some(Void), sourceLine: 5, shotPoint: 2),
+      Shot(timeUtcUs: some(Extra), sourceLine: 5, shotPoint: 9),
+      Shot(timeUtcUs: some(Unplaced), sourceLine: 6, shotPoint: 1),
+      Shot(timeUtcUs: some(Unlocated), sourceLine: NaN, shotPoint: NaN)])
+    let majorityPlan = initJobCountPlan(majorityLog, [at(1)], false)
+    b = initJobCountBuild("reshoots.sgy")
+    for (time, point) in [(First, 1.0), (Again, 1.0), (Void, 2.0), (Extra, 9.0)]:
+      b.addShotGather(majorityPlan, query(time, point), calls, [vertical])
+    b.addShotGather(majorityPlan, queryOfKeys(some(Unplaced), true, 1, 6, 1, 1), calls, [vertical])
+    b.addShotGather(majorityPlan, queryOfKeys(some(Unlocated), true, 1, NaN, NaN, 0), calls,
+      [vertical])
+    b.addShotGather(majorityPlan, shot, calls, [inline])
+    b.addShotGather(majorityPlan, query(Void, 2), calls, [inline])
+    let half = b.finishJobCountRows(majorityPlan)
+    doAssert half.sources[4].all.missingComponents == 1,
+      "component frequency is judged against the distinct placed source stations"
 
   block unusableTies:
     var b = initJobCountBuild("unusable.sgy")

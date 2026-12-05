@@ -90,6 +90,8 @@ Quality counts one observation per pair and physical component. It prefers usabl
 with finite RMS and breaks ties in recording order. SEG-D group indices remain distinct within the same
 reporting family. Equivalent SEG-Y axis codes share a key. Missing-component counts include every
 component that occurs at two or more stations and at least half the seen stations.
+Source component coverage uses distinct line and point pairs, with each timed shot
+judged against that shared plan.
 Unclassified codes contribute to aggregate totals. A key with any non-killed copy also contributes to the
 non-killed count. Receiver rows apply log validity. Source rows keep the measurements of all
 timed shots. The reducer keeps calls, unlisted pairs and observations in a

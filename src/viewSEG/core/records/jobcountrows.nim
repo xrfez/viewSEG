@@ -310,17 +310,18 @@ proc noteComponent[K](population: var ComponentPopulation[K]; key: K;
   population.present.mgetOrPut(key, {}).incl component
   population.kinds[component].incl kind
 
-proc countMissingComponents[K](rows: var Table[K, JobCountRow];
-    population: ComponentPopulation[K]) =
+func componentPlan[K](present: Table[K, ComponentSet]): ComponentSet =
   # The file's component plan requires at least two seen stations and at least half.
   var seenAt: array[ComponentId, int]
-  for seen in population.present.values:
+  for seen in present.values:
     for component in seen:
       inc seenAt[component]
-  var expected: ComponentSet
   for component, n in seenAt:
-    if n >= 2 and n >= population.present.len - n:
-      expected.incl component
+    if n >= 2 and n >= present.len - n:
+      result.incl component
+
+proc countMissingComponents[K](rows: var Table[K, JobCountRow];
+    population: ComponentPopulation[K]; expected: ComponentSet) =
   for key, seen in population.present:
     for component in expected - seen:
       inc rows[key].all.missingComponents
@@ -328,6 +329,15 @@ proc countMissingComponents[K](rows: var Table[K, JobCountRow];
       for kind in ckHydrophone .. ckCrossline:
         if kinds == {kind}:
           inc rows[key].components[kind].missingComponents
+
+func sourceComponentPlan(sources: ComponentPopulation[int]; plan: JobCountPlan): ComponentSet =
+  var stations: Table[StationKey, ComponentSet]
+  for shot, seen in sources.present:
+    let station = plan.shots[shot].station
+    if station.placed:
+      let previous = stations.mgetOrPut(station, {})
+      stations[station] = previous + seen
+  result = componentPlan(stations)
 
 proc countPair(row: var JobCountRow; present: int64) =
   inc row.expected
@@ -387,5 +397,5 @@ proc finishJobCountRows*(b: sink JobCountBuild; plan: JobCountPlan): JobCountRow
     inc duplicates, observations.columnInt(13)
   if duplicates > 0:
     result.issues[(jciDuplicate, "repeated shot, receiver and component")] = duplicates
-  result.sources.countMissingComponents(sources)
-  result.receivers.countMissingComponents(receivers)
+  result.sources.countMissingComponents(sources, sources.sourceComponentPlan(plan))
+  result.receivers.countMissingComponents(receivers, componentPlan(receivers.present))
