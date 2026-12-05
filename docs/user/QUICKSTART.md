@@ -751,11 +751,12 @@ files correlated with the project's reference: see [Correlate](correlate.md).
 ## Jobs
 
 Anything that takes a while (opening a large file, listing a folder) runs while you go
-on working. The status bar shows the job running, how far it is and the time left, with
-**Cancel**; click it (or the toolbar's Jobs button, or **View > Jobs**) for the
-**Jobs** window, which lists every job:
+on working. The status bar shows the running job, its progress and the time left.
+**Cancel** appears when the job can be stopped. Click the job field (or use the toolbar's Jobs
+button or **View > Jobs**) to open the **Jobs** window, which lists every job:
 
-- **Running:** a progress bar for each, with Cancel.
+- **Running:** a progress bar for each, with **Cancel** when available.
+  Cancel is unavailable during protected project import steps.
 - **Waiting:** in the order they will run, in two lanes: *foreground* for what you are
   waiting on (opening a file) and *background* for long work, so a long job never holds up
   an open. The arrows move a job up or down its lane. The bin appears on waiting project

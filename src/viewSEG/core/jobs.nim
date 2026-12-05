@@ -15,9 +15,9 @@
 ##   project open or grid count and drops its row. A running job can be asked
 ##   to stop (`cancel`). A finished job stays listed until it is
 ##   removed or the history is full (`initJobs(historyLimit)`), so the Jobs window can show
-##   it. A job submitted with `cancellable = false` (closing a file, which
-##   waits until no job reads it) can only be reordered until it has run;
-##   `stop` still cancels it.
+##   it. Ordered survey steps keep their queue position. A job's owner can cancel
+##   a queued survey fill during replacement with `cancel(force = true)`.
+##   `stop` still cancels protected jobs.
 ## - **Files.** A job names the files it reads and the files it needs to
 ##   itself (`JobSpec.reads`, `exclusive`). A job does not start while a
 ##   running job, or a job queued ahead of it in its lane, holds one of its
