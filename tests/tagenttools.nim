@@ -73,7 +73,6 @@
 ## Restoring the old settings file range drops a valid time; allowing zero accepts it.
 ## Reading the noise payload for a report command fails because that field is inaccessible.
 ## Without the noise options in the state report, "map state did not show the global noise options".
-
 ## With the old initialize instructions, the handshake lacks the write approval sentence.
 ## With the immediate-reply claim restored, the handshake lacks the project Open instructions.
 ## With the logging claim restored, the handshake wording check failed.
@@ -82,8 +81,8 @@
 
 import std/[base64, json, math, monotimes, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
-import viewSEG/core/[agentlevel, components, coords, crsdef, geometry, noisearea, outputbatch, outputjobs,
-  qualityjobs, receivergather, session, settingsnif, state]
+import viewSEG/core/[agentlevel, components, coords, crsdef, geometry, noisearea, outputbatch,
+  outputjobs, qualityjobs, receivergather, session, settingsnif, state]
 import viewSEG/remote/[protocol, schema, tools]
 import utils/[fixtures, noisefiles, sigfiles, waiting]
 
