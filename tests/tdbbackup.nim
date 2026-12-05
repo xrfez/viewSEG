@@ -23,6 +23,7 @@
 ##
 ## Seen to fail, then restored: `st.backedUp(serial)` The records database was not copied: the copy cannot be looked at: No such file or directory.
 ## Seen to fail, then restored: a cancel while placing still said "Backed up the records database" (the only cancel check was before the phase text).
+## A deliberate temporary check while the quit write was still held failed before cleanup.
 
 import std/[os, sequtils, strutils, times]
 import viewSEG/core/state {.all.}
@@ -208,10 +209,10 @@ proc main*() =
         discard st.shutdown(wait = initDuration(milliseconds = 80), tick = letGo)
         down = true
         letGo()
+        doAssert st.settle(st.said("The backup was stopped", serial)), st.saidText(serial)
         doAssert readFile(copy) == before, "quit replaced the copy"
         doAssert recordsTemp(job).len == 0, "a temporary stayed: " & recordsTemp(job)
         discard st.drainInbox()
-        doAssert waitUntil(st.said("The backup was stopped", serial)), st.saidText(serial)
       finally:
         letGo()
         if not down: st.shutdown()
