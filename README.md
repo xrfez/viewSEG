@@ -196,7 +196,7 @@ viewSEG is released often. Next in line:
   replies after checking the folder. If it restarts the program, reconnect before calling `wait`.
   The `project` and `survey` state responses list missing survey datum grids and their
   download addresses when available.
-  Some commands, such as resetting settings, are refused at every level.
+  and failures and summarizes repeated read-only calls.
 - [Architecture](docs/architecture.md) and [building](docs/building.md)
 - File reading uses [parseSEG](https://github.com/xrfez/parseSEG). Filters, gains,
   spectra and trace amplitude measurements use [processSEG](https://github.com/xrfez/processSEG).

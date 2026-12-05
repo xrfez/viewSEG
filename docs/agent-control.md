@@ -4,8 +4,8 @@ An AI agent can operate viewSEG while you watch it: open a folder, show a record
 the gain, sort, select and kill traces, look at the result. It talks to the program through
 the [Model Context Protocol](https://modelcontextprotocol.io) (MCP), which Claude Code,
 Claude Desktop and most AI editors speak. What the agent does happens in the window in
-front of you, through the same commands the window's own controls give, and every call it
-makes is written in the Messages window.
+front of you, through the same commands the window's own controls give. Commands and
+failures are logged in Messages. Repeated read-only calls are counted and summarized.
 
 It is **off by default**, and nothing in viewSEG reaches the network: the agent is a
 program you run, on your own computer, that connects to a socket file.
