@@ -214,12 +214,9 @@ func xLimits*(p: CurvePlot): Span =
   elif p.xs[^1] > p.xs[a]: Span(lo: p.xs[a], hi: p.xs[^1])
   else: Span(lo: p.xs[a] - 0.5, hi: p.xs[a] + 0.5)
 
-func yLimits*(p: CurvePlot): Span =
-  ## The value axis's limits: exactly `yFloor` to `yCeil` when both are
-  ## numbers. With a top legend, larger values extend the ceiling. Without a fixed
-  ## span, use the smallest and largest finite values over the x shown, starting at
-  ## `yFloor` when given, and add a twentieth of the range at each end. The span
-  ## is never narrower than `minSpanOf` the y unit. With no values, use 0 to 1.
+func yLimits*(p: CurvePlot; dataHigh: var float64): Span =
+  ## The fitted limits, with the highest finite value in the x range in `dataHigh`.
+  ## With no finite value, `dataHigh` is negative infinity.
   var lo = Inf
   var hi = -Inf
   let a = p.firstShown
@@ -231,6 +228,7 @@ func yLimits*(p: CurvePlot): Span =
           y.classify notin {fcNan, fcInf, fcNegInf}:
         lo = min(lo, y)
         hi = max(hi, y)
+  dataHigh = hi
   if not p.yFloor.isNaN and not p.yCeil.isNaN:
     return Span(lo: p.yFloor, hi: (if p.legendAbove: max(p.yCeil, hi) else: p.yCeil))
   if not p.yFloor.isNaN and lo < p.yFloor: lo = p.yFloor
@@ -238,6 +236,15 @@ func yLimits*(p: CurvePlot): Span =
   let pad = if hi > lo: (hi - lo) / 20 else: max(abs(hi) / 20, 0.5)
   # a span under what the quantity can show (`minSpanOf`) is rounding noise or a constant
   Span(lo: lo - pad, hi: hi + pad).atLeast(minSpanOf(p.yUnit, lo, hi))
+
+func yLimits*(p: CurvePlot): Span =
+  ## The value axis's limits: exactly `yFloor` to `yCeil` when both are
+  ## numbers. With a top legend, larger values extend the ceiling. Without a fixed
+  ## span, use the smallest and largest finite values over the x shown, starting at
+  ## `yFloor` when given, and add a twentieth of the range at each end. The span
+  ## is never narrower than `minSpanOf` the y unit. With no values, use 0 to 1.
+  var dataHigh: float64
+  p.yLimits(dataHigh)
 
 func nearestIndex*(p: CurvePlot; x: float64): int =
   ## The index of the x nearest `x` (on a logarithmic axis, nearest on the

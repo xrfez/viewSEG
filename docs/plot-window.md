@@ -1255,9 +1255,9 @@ right of that line's first row. A change works it out again.
     sweep (the QC windows) whose mean phase or distortion, or whose peak force, is past the
     *peak* limit are drawn over the curve in the error colour; no limit lines, no window
     means. Each plot has a legend in one row above it. Click an entry to hide or show its
-    curve. The plots share the same left and right edges, and each y axis leaves a legend
-    height above its curves. The fit updates when another record or file is shown or a
-    setting changes the curve, unless that axis was zoomed by hand.
+    curve. The plots share the same left and right edges. The fitted y axis leaves at least
+    one legend height above its highest curve. The fit updates when another record or file
+    is shown or a setting changes the curve, unless that axis was zoomed by hand.
   - **In-band distortion.** The **Top frequency (Hz)** box is the sweep's top: THD sums
     the harmonics, from the 2nd, whose frequency stays within it, as the controller's
     distortion does, and is 0 where none is in band (the reference above half the top).
@@ -1304,8 +1304,9 @@ right of that line's first row. A change works it out again.
   - **Fitting.** At its default size one unit shows its verdict, its limits table and its
     four plots with nothing to scroll; the settings are behind a strip of icon buttons (Roles,
     Limits..., Details, the settings wheel, Freeze), the note under one line. The plots share
-    one time axis, labelled on the last. Stepping to the next record keeps the window's size
-    and place and only updates it.
+    one time axis, labelled on the last. Hover over a shortened axis label to read it in full.
+    In a short window the plots can scroll together. Stepping to the next record keeps the
+    window's size and place and only updates it.
   - **Set from this sweep** (beside **100 % force =**) sets the judged signal's 100 % force to
     this record's average force divided by the target's share (the verdict's average force,
     in the stored unit, over Target force / 100): for a sweep where the vibrator held its

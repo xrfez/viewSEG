@@ -48,7 +48,8 @@ vibrator that sweeps the wrong band, stops early or runs with reversed polarity 
 the verdict says which. A measured delay is said only between the same sweep. A start
 later or earlier than Delay ≤ (default 0, which accepts none) fails, and the verdict
 leads with it. Each plot has a clickable legend in one row across the top and room
-above its curves.
+above its curves. The plots share a sweep-time axis and fit beneath the limits table
+at the default window size.
 
 ![Vibrator QC of one sweep](docs/images/vibrator.png)
 

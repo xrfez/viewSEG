@@ -124,8 +124,8 @@ proc axisBox(dl: ptr ImDrawList; text: string; along: ScreenAxis; at: float32; p
 
 proc topLegendPadding(): (ImVec2_c, ImVec2_c) =
   let style = ImPlot_GetStyle()
-  (ImVec2_c(x: style.LegendInnerPadding.x, y: style.LegendInnerPadding.y * 0.4),
-    ImVec2_c(x: style.LegendPadding.x, y: style.LegendPadding.y * 0.3))
+  (ImVec2_c(x: style.LegendInnerPadding.x, y: 0),
+    ImVec2_c(x: style.LegendPadding.x, y: style.LegendPadding.y * 0.15))
 
 proc xLabelsHeight*(): float32 =
   ## One line for ticks and one for the label below a stacked plot.
@@ -133,9 +133,8 @@ proc xLabelsHeight*(): float32 =
 
 proc topLegendMinHeight*(): float32 =
   ## Minimum frame height without bottom labels. Leave two text lines for the data.
-  let (inner, gap) = topLegendPadding()
-  let line = igGetTextLineHeight()
-  2 * (line + 2 * inner.y + ImPlot_GetStyle().PlotPadding.y) + gap.y + 2 * line
+  let (_, gap) = topLegendPadding()
+  4 * igGetTextLineHeight() + 2 * gap.y
 
 proc drawCurvePlot*(ui: var CurvePlotUi; id: string; p: CurvePlot; t: Theme; size: ImVec2_c;
     fitKey: string; marks: var Marks; held = PlotCursor(); follow = true): CurveOutput =
@@ -150,12 +149,15 @@ proc drawCurvePlot*(ui: var CurvePlotUi; id: string; p: CurvePlot; t: Theme; siz
   let flags = ImPlot_Flags_NoTitle.cint or ImPlot_Flags_NoMenus.cint or
     ImPlot_Flags_NoMouseText.cint or (if p.legend: 0 else: ImPlot_Flags_NoLegend.cint)
   # The last x tick label is centred on the plot's right edge: leave it room.
-  let pad = ImPlot_GetStyle().PlotPadding
+  var pad = ImPlot_GetStyle().PlotPadding
+  let (inner, gap) = topLegendPadding()
   var styleVars = 0.cint
   defer: ImPlot_PopStyleVar(styleVars)
-  if p.roomRight:
-    ImPlot_PushStyleVar_Vec2(ImPlot_StyleVar_PlotPadding.cint,
-      ImVec2_c(x: max(pad.x, igGetFontSize() * 2), y: pad.y))
+  if p.roomRight: pad.x = max(pad.x, igGetFontSize() * 2)
+  # Neighbouring plots in the stack are already separated by the legend and item spacing.
+  if p.legendAbove: pad.y = 0
+  if p.roomRight or p.legendAbove:
+    ImPlot_PushStyleVar_Vec2(ImPlot_StyleVar_PlotPadding.cint, pad)
     inc styleVars
   if not ImPlot_BeginPlot(("##" & id).cstring, size, flags): return
   let turned = p.along == saY
@@ -166,13 +168,16 @@ proc drawCurvePlot*(ui: var CurvePlotUi; id: string; p: CurvePlot; t: Theme; siz
   # The label that runs up the left (rotated) is cut to the pane's height, so that stacked
   # panes' labels do not run into each other; the whole label is the axis's tooltip.
   let upLabel = if turned: p.xLabel else: p.yLabel
+  let bare = p.bareX and not turned
+  let footer = if bare: 0'f32 else: xLabelsHeight()
+  let rowHeight = igGetTextLineHeight()
+  let plotHeight = floor(size.y) - 2 * pad.y - 2 * gap.y - rowHeight - footer
+  let labelRoom = if p.legendAbove: plotHeight else: size.y - igGetFontSize() * 4.5
   # (on a short plot the unit's bracket goes before the word is cut: "Phase", not "Phase (...")
   var upFit = upLabel
-  if size.y > 0 and textWidth(upLabel) > size.y - igGetFontSize() * 4.5 and " (" in upLabel:
+  if size.y > 0 and textWidth(upLabel) > labelRoom and " (" in upLabel:
     upFit = upLabel[0 ..< upLabel.find(" (")]
-  let upShown = if size.y > 0: shortenEnd(upFit, size.y - igGetFontSize() * 4.5)
-                else: upLabel
-  let bare = p.bareX and not turned
+  let upShown = if size.y > 0: shortenEnd(upFit, labelRoom) else: upLabel
   ImPlot_SetupAxis(ImAxis_X1.cint, (if turned: p.yLabel else: p.xLabel).cstring,
     axisFlags or (if bare: ImPlot_AxisFlags_NoLabel.cint or ImPlot_AxisFlags_NoTickLabels.cint
     else: 0))
@@ -181,22 +186,21 @@ proc drawCurvePlot*(ui: var CurvePlotUi; id: string; p: CurvePlot; t: Theme; siz
     axisFlags or (if turned: ImPlot_AxisFlags_Invert.cint else: 0))
   if p.logX: ImPlot_SetupAxisScale_PlotScale(xAxis, ImPlot_Scale_Log10.cint)
   let xl = p.xLimits
-  var yl = p.yLimits
+  var dataHigh: float64
+  var yl = p.yLimits(dataHigh)
   if p.legendAbove:
-    let (inner, gap) = topLegendPadding()
     ImPlot_PushStyleVar_Vec2(ImPlot_StyleVar_LegendInnerPadding.cint, inner)
     ImPlot_PushStyleVar_Vec2(ImPlot_StyleVar_LegendPadding.cint, gap)
     styleVars += 2
-    let line = igGetTextLineHeight()
-    let legendHeight = line + 2 * inner.y
-    let footer = if bare: 0'f32 else: xLabelsHeight()
-    # Convert the reserved pixels to units using the height left for the original span.
-    # A few pixels at the floor also keep a flat phase line at zero clear of the edge.
-    let floorSpace = line / 4
-    let dataHeight = floor(size.y) - 2 * pad.y - gap.y - 2 * legendHeight - footer - floorSpace
-    let unitsPerPixel = (yl.hi - yl.lo) / float64(dataHeight)
-    yl.lo -= unitsPerPixel * float64(floorSpace)
-    yl.hi += unitsPerPixel * float64(legendHeight)
+    # Use any room the fit already leaves above the highest sample. Keep a few pixels
+    # below the fitted span for a flat phase line, and one for rounding at the top.
+    let height = float64(plotHeight)
+    let floorSpace = float64(rowHeight) / 4
+    let usable = height - floorSpace - 1
+    let unitsPerPixel = max((yl.hi - yl.lo) / usable,
+      (dataHigh - yl.lo) / (usable - float64(rowHeight)))
+    yl.lo -= unitsPerPixel * floorSpace
+    yl.hi = yl.lo + unitsPerPixel * height
   ImPlot_SetupAxisLimitsConstraints(xAxis, xl.lo, xl.hi)
   ImPlot_SetupAxisLimitsConstraints(yAxis, yl.lo, yl.hi)
   # The guard: an axis the last frame ended unreadable (limits not numbers, no span, or
