@@ -46,14 +46,19 @@ type
     ## Worker-owned accumulator for all gathers of one file. Its temporary deduplication
     ## data is released when the reducer goes out of scope.
     grid: Binning
+    scratchDir: string ## where the spill database's file goes
     seen: Table[TraceIdentity, Placement]
     spill: Database
     readPlacement, writePlacement: Statement
+      ## after `spill`: fields are destroyed last first, so the statements are finalised
+      ## before the connection closes and its file can be removed
     counts: JobFoldCounts
 
-func initJobFoldReducer*(grid: Binning): JobFoldReducer =
-  ## Start an empty reduction on the active survey grid.
-  JobFoldReducer(grid: grid)
+func initJobFoldReducer*(grid: Binning; scratchDir: string): JobFoldReducer =
+  ## Start an empty reduction on the active survey grid. Past the in-memory workspace the
+  ## identities spill to a scratch database file in `scratchDir`: the open project's cache
+  ## folder, the program's cache folder when no project is open; never a data folder.
+  JobFoldReducer(grid: grid, scratchDir: scratchDir)
 
 func foldCounts*(r: JobFoldReducer): lent JobFoldCounts {.inline.} =
   ## Borrow the current file's counts. Further observations can revise the diagnostics.
@@ -76,7 +81,7 @@ proc savePlacement(s: Statement; id: TraceIdentity; placement: Placement) =
   discard s.step()
 
 proc startSpill(r: var JobFoldReducer) =
-  var spill = openTemporary()
+  var spill = openScratch(r.scratchDir, "jobfold")
   # The database lives for one reduction, so its pages can spill without a rollback journal.
   spill.exec "PRAGMA cache_size = -1024; PRAGMA journal_mode = OFF; " &
     "CREATE TABLE seen(shot INTEGER, line REAL, point REAL, component INTEGER, " &

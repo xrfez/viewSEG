@@ -3,7 +3,8 @@
 ## by station alone: both sensors of a G1/H1 station in one bin), with station-key lookups,
 ## with an unplaced copy claiming the identity, with the copy added first deciding between two
 ## in-grid records (instead of the record listed first), and with either the effective trace-kill check
-## or the workspace limit removed.
+## or the workspace limit removed, and with the spill in an unnamed SQLite temporary (no file
+## in the scratch folder; also with ":memory:").
 
 import std/[assertions, importutils, os, tables, times]
 import parseSEG
@@ -54,6 +55,12 @@ proc main*() =
   let grid = gridBinning(20, 20, 90, crosslineSpacing = 10, inlineSpacing = 10,
     inlines = 8, crosslines = 12, clockwise = false)
   let expected = {0: 1'i64}.toTable
+  let fixtures = newFixtures()
+  defer: fixtures.remove()
+  let scratch = fixtures.dir / "cache"
+  createDir(scratch)
+  proc spillFiles(): seq[string] =
+    for path in walkFiles(scratch / "jobfold.*"): result.add path
   block codedReceiver:
     let coded = surveyGeometry(coded = true)
     var geophone = header(1)
@@ -64,7 +71,7 @@ proc main*() =
     let joinedHydrophone = surveyPositions(hydrophone, coded)
     doAssert joinedGeophone.rcvX == 30 and joinedHydrophone.rcvX == 70,
       "the layer's geometry must keep each sensor's coded record, as the SPS join does"
-    var reduced = initJobFoldReducer(grid)
+    var reduced = initJobFoldReducer(grid, scratch)
     reduced.add(observation(joinedGeophone))
     var pressure = observation(joinedHydrophone)
     pressure.component = 2
@@ -90,7 +97,7 @@ proc main*() =
       let calls = survey.jobShotCalls(rowsOf([raw], [0]), JobContext())
       doAssert calls.why == "" and calls.receivers.lists(joined.rcvLine, joined.rcvPoint),
         "indexless observation must be called"
-      var reduced = initJobFoldReducer(grid)
+      var reduced = initJobFoldReducer(grid, scratch)
       reduced.add(observation(joined))
       doAssert reduced.foldCounts.bins == expected, "an indexless recording must use its joined bin"
 
@@ -99,14 +106,14 @@ proc main*() =
     var unplaced = placed
     unplaced.receiverPosition.x = NaN
     for copies in [[unplaced, placed], [placed, unplaced]]:
-      var reduced = initJobFoldReducer(grid)
+      var reduced = initJobFoldReducer(grid, scratch)
       for trace in copies: reduced.add(trace)
       doAssert reduced.foldCounts.bins == expected and reduced.foldCounts.noCoordinates == 0,
         "a placeable duplicate must count once in either order"
 
     var outside = placed
     outside.receiverPosition.x = 1000
-    var reduced = initJobFoldReducer(grid)
+    var reduced = initJobFoldReducer(grid, scratch)
     reduced.add(unplaced)
     reduced.add(unplaced)
     doAssert reduced.foldCounts.noCoordinates == 1, "unplaced duplicates get one diagnostic"
@@ -132,14 +139,14 @@ proc main*() =
     for (rows, bin) in [((0, 1), 0), ((1, 0), secondBin)]:
       (first.receiverRow, second.receiverRow) = rows
       for copies in [[first, second], [second, first]]:
-        var reduced = initJobFoldReducer(grid)
+        var reduced = initJobFoldReducer(grid, scratch)
         for trace in copies: reduced.add(trace)
         doAssert reduced.foldCounts.bins == {bin: 1'i64}.toTable,
           "the receiver record listed first supplies the bin, whatever the order"
 
   block eligibility:
     let trace = observation(surveyPositions(header(1), survey))
-    var reduced = initJobFoldReducer(grid)
+    var reduced = initJobFoldReducer(grid, scratch)
     var absent = trace
     absent.called = false
     reduced.add(absent)
@@ -161,7 +168,7 @@ proc main*() =
     doAssert reduced.foldCounts.bins == expected, "a header-dead seismic trace can add fold"
 
   block gatherOrientations:
-    var shot = initJobFoldReducer(grid)
+    var shot = initJobFoldReducer(grid, scratch)
     let headers = [header(1), header(1, 10), header(6), header(2), header(4), header(5)]
     for k in headers:
       doAssert grid.binOf(k) > 0
@@ -177,7 +184,7 @@ proc main*() =
     doAssert shot.foldCounts.outside == 1, "survey midpoint outside the grid needs a diagnostic"
     doAssert shot.foldCounts.bins == expected, "shot must count one called component once"
 
-    var receiver = initJobFoldReducer(grid)
+    var receiver = initJobFoldReducer(grid, scratch)
     var o = SurveyGeometry()
     o.addSps(SpsFile(relations: survey.receiverRelations()))
     for k in [header(1, 20), header(1, 30)]:
@@ -186,7 +193,7 @@ proc main*() =
     doAssert receiver.foldCounts.bins == expected, "split receiver must match the shot bin"
 
   block missingSource:
-    var reduced = initJobFoldReducer(grid)
+    var reduced = initJobFoldReducer(grid, scratch)
     var trace = observation(surveyPositions(header(1), survey))
     trace.sourcePosition.x = NaN
     reduced.add(trace)
@@ -194,7 +201,7 @@ proc main*() =
       "a receiver position alone cannot place the midpoint"
 
   block traceIdentity:
-    var reduced = initJobFoldReducer(grid)
+    var reduced = initJobFoldReducer(grid, scratch)
     var trace = observation(surveyPositions(header(1), survey))
     reduced.add(trace)
     trace.component = 2
@@ -209,7 +216,7 @@ proc main*() =
   block spill:
     privateAccess(JobFoldReducer)
     const Limit = 16_384
-    var reduced = initJobFoldReducer(grid)
+    var reduced = initJobFoldReducer(grid, scratch)
     var placed = observation(surveyPositions(header(1), survey))
     var unplaced = placed
     unplaced.receiverPosition.x = NaN
@@ -229,17 +236,34 @@ proc main*() =
     reduced.add(placed)
     doAssert reduced.spill.isOpen and reduced.seen.len == 0,
       "a new identity beyond the limit must spill and release the in-memory workspace"
-    # Exercise SQLite's file-backed pager with a small cache.
+    # Exercise SQLite's file-backed pager with a small cache: fresh identities must reach a
+    # file in the scratch folder, not memory or a folder SQLite picks itself.
     reduced.spill.exec "PRAGMA cache_size = 4"
+    var fresh = placed
+    for shot in Limit + 1 .. Limit + 2_000:
+      fresh.shot = shot
+      reduced.add(fresh)
+    let files = spillFiles()
+    doAssert files.len == 1 and getFileSize(files[0]) > 64 * 1024,
+      "the spill must write its pages to a file in the scratch folder: " & $files
     reduced.add(placed)
     placed.shot = 1
     reduced.add(placed)
     placed.shot = 0
     reduced.add(placed)
     reduced.add(unplaced)
-    doAssert reduced.foldCounts.bins == {0: int64(Limit + 1)}.toTable and
+    doAssert reduced.foldCounts.bins == {0: int64(Limit + 2_001)}.toTable and
         reduced.foldCounts.outside == 0,
       "spill must retain earlier identities and allow a position to be repaired"
+  doAssert spillFiles().len == 0, "the spill file must go with the reducer"
+
+  block spillFolderMissing:
+    var reduced = initJobFoldReducer(grid, scratch / "missing")
+    var trace = observation(surveyPositions(header(1), survey))
+    for shot in 0 .. 16_384:
+      trace.shot = shot
+      if shot < 16_384: reduced.add(trace)
+      else: doAssertRaises(StoreError): reduced.add(trace)
 
 when isMainModule:
   main()

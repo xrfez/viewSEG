@@ -636,9 +636,11 @@ a recording, each timed shot, receiver line and point, and component supplies on
 an in-grid copy; when its copies land in different bins, the copy whose receiver record is listed
 first in the survey files decides, whatever order the copies arrive in. When no copy lands in the grid, the identity contributes one diagnostic
 for an outside midpoint or for missing positions when every copy lacks a survey endpoint.
-The worker keeps up to 16,384 identities in memory before moving them into a private temporary
-SQLite database with a 1 MiB page-cache target. It releases that workspace when the reducer
-goes out of scope. The per-file result contains sparse 64-bit bin counts and diagnostics.
+The worker keeps up to 16,384 identities in memory before moving them into a private scratch
+SQLite database with a 1 MiB page-cache target, in a file of the folder the caller names (the
+open project's cache folder, else the program's; never a data folder, and never one SQLite picks
+from `TMPDIR`). It releases that workspace, and removes the file, when the reducer goes out of
+scope. The per-file result contains sparse 64-bit bin counts and diagnostics.
 
 **A shot log's shots** (`core/shotmap`) are a survey layer of their own (`loShotLog`, sources only,
 one point a row with a position, each row found again from its point: `shotRows`). The layer is

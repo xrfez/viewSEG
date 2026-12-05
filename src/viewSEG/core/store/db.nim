@@ -55,6 +55,7 @@ type
     h: Sqlite3
     id: FileIdentity ## of its main file, in the list of `isStoreFile` when `listed`
     listed: bool
+    scratch: string  ## `openScratch`: its file, removed when the connection closes
 
   Statement* = object
     ## A prepared statement of one `Database`, finalised when it goes out of scope.
@@ -204,10 +205,13 @@ proc release(h: Sqlite3; id: FileIdentity; listed: bool) =
 proc `=destroy`*(x: Database) =
   if x.h != nil:
     release(x.h, x.id, x.listed) # a zombie until its statements are finalised
+    if x.scratch.len > 0: discard fs.tryRemoveFile(x.scratch)
+  `=destroy`(x.scratch)
 
 proc `=wasMoved`*(x: var Database) =
   x.h = nil
   x.listed = false
+  wasMoved(x.scratch)
 
 proc `=copy`*(dest: var Database; src: Database) {.error.}
 
@@ -236,8 +240,10 @@ proc close*(db: var Database) =
   ## Closes the connection at once. Using it afterwards raises `StoreError`.
   if db.h != nil:
     release(db.h, db.id, db.listed)
+    if db.scratch.len > 0: discard fs.tryRemoveFile(db.scratch)
     db.h = nil
     db.listed = false
+    db.scratch = ""
 
 proc exec*(db: Database; sql: string) =
   ## Runs the statements of `sql` (no parameters, no rows wanted).
@@ -727,16 +733,31 @@ proc busyCint*(ms: int): cint =
   ## A busy wait in milliseconds as SQLite takes it: never negative, never wrapped.
   cint(clamp(ms, 0, int(int32.high)))
 
-proc openTemporary*(): Database =
-  ## Open a private, disposable database on the current thread. SQLite keeps its
-  ## pages in cache and uses an unnamed temporary file when pages spill. Closing
-  ## the connection deletes the file. Open and use it on a worker thread.
-  let flags = SQLITE_OPEN_READWRITE or SQLITE_OPEN_CREATE or SQLITE_OPEN_FULLMUTEX
+var scratchCount {.threadvar.}: int # this thread's scratch files so far, for their names
+
+proc openScratch*(dir: string; stem: string): Database =
+  ## Opens a private, disposable database in a new file in folder `dir`, on the current
+  ## thread: `<dir>/<stem>.<thread>.<n>.<process id>.tmp`. Its pages stay in SQLite's cache
+  ## and spill to that file only, never to a folder SQLite picks itself (`TMPDIR`,
+  ## `SQLITE_TMPDIR`), so the caller chooses the disk: the project's cache folder, else the
+  ## program's. The file is removed when the connection closes (a crash leaves it). A
+  ## folder that cannot take the file raises `StoreError`.
+  inc scratchCount
+  var f: File
+  var path = ""
+  try:
+    path = fs.createTemporary(f, dir / stem & "." & $getThreadId() & "." & $scratchCount)
+    fs.closeChecked(f, path)
+  except IOError as e:
+    if path.len > 0: discard fs.tryRemoveFile(path)
+    raise storeError(0, "open a scratch database: " & e.msg)
+  let flags = SQLITE_OPEN_READWRITE or SQLITE_OPEN_FULLMUTEX
   var h: Sqlite3 = nil
-  let rc = sqlite3_open_v2("", addr h, flags, nil)
-  result = Database(h: h)
+  let rc = sqlite3_open_v2(path.cstring, addr h, flags, nil)
+  result = Database(h: h, scratch: path) # removed by the destructor if anything below raises
   if rc != SQLITE_OK:
-    fail(h, rc, "open temporary database")
+    if h == nil: discard fs.tryRemoveFile(path)
+    fail(h, rc, "open the scratch database " & path)
 
 proc open*(path: string; appId: int32; migrations: openArray[string];
     mode = dmReadWrite; busyMs = 30_000): Database =
