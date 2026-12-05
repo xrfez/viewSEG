@@ -841,7 +841,7 @@ func kindsOfSpectrum*(): seq[PlotKind] =
 
 func seismicFacts*(st: AppState; k: int): ExplainFacts =
   ## The settings of the Seismic (or Aux) window shown by panel `k`.
-  let p = st.panels[k]
+  let p {.cursor.} = st.panels[k]
   result = ExplainFacts(live: true, units: st.settings.units, panel: p.contentName)
   if p.layers.len == 0: return
   let l = p.layers[0]
@@ -862,7 +862,7 @@ func underlayWords*(r: UnderlayRow): string =
   ## One sentence of the map's "Computed from" for a drawn underlay: its file, how it was
   ## placed and, when it was transformed, by which operation (the words of the Layers row).
   let f = if r.info.name.len > 0: r.info.name else: extractFilename(r.entry.path)
-  let rep = r.placement.report
+  let rep {.cursor.} = r.placement.report
   result = f & ", placed " & (
     if r.entry.crs.isSome: "in " & rep.sourceText(f) & ", a system chosen for it"
     elif rep.assumed: "taking it to be in the map's system (the file states none)"
@@ -880,7 +880,9 @@ func mapFacts*(st: AppState; coordinates, lengths: string): ExplainFacts =
     if f in st.settings.map.filters: result.marks.add $f
   for g in MapGroup:
     if g in st.settings.map.hiddenGroups: result.hiddenGroups.add $g
-  for r in st.underlays:
+  let rows {.cursor.} = st.underlays
+  for i in 0 ..< rows.len:
+    let r {.cursor.} = rows[i]
     if r.isDrawn:
       result.underlays.add r.underlayWords
       if r.placement.report.assumed and r.entry.crs.isNone: result.underlayAssumed = true

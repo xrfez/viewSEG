@@ -930,7 +930,9 @@ proc mapJson(state: AppState; fe: Frontend; limit: int): JsonNode =
           "shown": m.shown(key), "drawn": m.drawn(hiddenGroups, l, role)}
   result["layers"] = layers
   var underlays = newJArray()
-  for r in state.underlays:
+  let underlayRows {.cursor.} = state.underlays
+  for i in 0 ..< underlayRows.len:
+    let r {.cursor.} = underlayRows[i]
     underlays.add %*{"path": r.entry.key, "name": if r.entry.name.len > 0: r.entry.name
       else: r.entry.key.extractFilename, "shown": r.entry.shown, "opacity": r.entry.opacity,
       "status": $r.status, "sentence": r.sentence, "sessionOnly": r.sessionOnly,
