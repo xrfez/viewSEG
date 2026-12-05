@@ -28,9 +28,12 @@
 ## rewritten (ignoredKeepWritesNothing); with the shot layout write unguarded,
 ## the same layout again rewrote it (sameShotLayoutWritesNothing).
 ## With projectDrop in the command variant, browse accepted it and requested a restart.
+## With the wait for survey work removed, a keep-level clear was refused while the
+## imported survey was still being stored, leaving the survey in place.
 
 import std/[json, os, strutils, times]
-import viewSEG/core/[agentlevels, nif, project, projectnif, references, state]
+import viewSEG/core/[agentlevels, nif, project, projectnif, references]
+import viewSEG/core/state {.all.}
 import viewSEG/remote/[schema, tools]
 import utils/[fixtures, waiting]
 
@@ -186,9 +189,11 @@ proc main*() =
       st.agentLevel = alChange
       st.refused(fe, %*{"kind": "clear survey"}, ["\"clear survey\"", "needs keep"])
       doAssert st.project.doc.hasSurvey, "a refused clear dropped the survey"
+      doAssert st.settle(not st.surveyBusy), "survey work did not finish"
       st.agentLevel = alKeep
-      st.admitted(fe, %*{"kind": "clear survey"})
-      doAssert not st.project.doc.hasSurvey, "a keep-level clear left the survey"
+      let (applied, answer) = st.give(fe, %*{"kind": "clear survey"})
+      doAssert applied, answer
+      doAssert not st.project.doc.hasSurvey, "a keep-level clear left the survey: " & answer
       st.shutdown()
 
   block ignoredKeepWritesNothing:
