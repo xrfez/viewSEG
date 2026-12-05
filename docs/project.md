@@ -621,14 +621,12 @@ shows the limits in effect in three groups, each saying whose it is, **this proj
 **the program's**: the amplitude limits (clip run, clip tolerance, spike factor, spike
 half-window, DC ratio, outlier z-score), the noisy-trace area (automatic, a fixed time, a
 radius or a number of stations, with its two checkboxes) and the header position tolerance.
-Typing a number and pressing Enter keeps the group in the project, with the other values of
-the group as they were shown; from then on every count and report made with the project
-open uses them, and the Settings window says, under the noisy-trace area, that the open
-project uses its own (**Project > Project...**, **QC limits** changes it; Settings still
-sets the program's value). A value outside its range is refused, and the section says why
-under the boxes; nothing is stored. A group the project does not keep uses the program's
-value, as it is now. A project that cannot be written is not opened, so the section is not
-shown for it.
+Typing a number and pressing Enter keeps it in the project. An amplitude edit keeps the
+whole amplitude group. For the noisy-trace area, the project keeps each field you edit, and
+the other fields continue to follow the program's settings. Counts and reports made with
+the project open use the effective values. The Settings window indicates when the project
+keeps noise overrides. A value outside its range is refused, and the section says why under
+the boxes. A project that cannot be written is not opened, so the section is not shown for it.
 **Use the program's**, beside a group this project keeps, gives that group back: its fields
 leave the project, as if they had never been set, and every count and report made from now
 on uses the program's value, including a later change of it. A group that is already the

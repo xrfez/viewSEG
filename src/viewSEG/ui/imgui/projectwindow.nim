@@ -431,7 +431,7 @@ proc qcSend(ui: var ProjectUi; res: var ProjectOutput; cmd: Command) =
   ## Sends a QC limits command; a value it would refuse is also said under the section,
   ## in the command's own words.
   ui.qcRefusal = limitsProblem(cmd.qcSetAmplitude, cmd.qcSetNoise, cmd.qcSetTolerance,
-    cmd.qcAmplitude, cmd.qcNoise, cmd.qcPositionTolerance)
+    cmd.qcAmplitude, cmd.qcNoise, cmd.qcPositionTolerance, cmd.qcNoiseFields)
   res.commands.add cmd
 
 func originWords(own: bool): string =
@@ -517,12 +517,12 @@ proc drawQcLimits(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
       Command(kind: ckQcLimits, qcClearNoise: true))
   let n = st.noiseInEffect
   var nn = n
-  done = false
+  var noiseFields: set[NoiseKept]
   igIndent(12)
   for c in NoiseChoice:
     if igRadioButton_Bool(($c).cstring, n.choice == c) and n.choice != c:
       nn.choice = c
-      done = true
+      noiseFields.incl NoiseKept.Area
     marks.mark("project.qc.noise choice " & NoiseChoiceNames[c])
   igUnindent(12)
   case n.choice
@@ -531,39 +531,40 @@ proc drawQcLimits(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
         "The count of stations used when neither a first-break model nor offsets are known: " &
         "0 to " & $MaxStations & ".", float64(n.steps), marks, typed, 12):
       nn.steps = int(clamp(round(typed), -1e9, 1e9))
-      done = true
+      noiseFields.incl NoiseKept.Steps
   of ncTime:
     if ui.qcNumber(21, "Time on the model, ms", "project.qc.noiseTime", "%.1f",
         "The traces arriving before this time on the first-break model are left out: " &
         NoiseTimeRange.words & ".", n.edgeMs, marks, typed, 12):
       nn.edgeMs = typed
-      done = true
+      noiseFields.incl NoiseKept.Time
   of ncRadius:
     if ui.qcNumber(22, "Radius from the source", "project.qc.noiseRadius", "%.1f",
         "The traces nearer the source than this are left out, in the offsets' unit: " &
         NoiseRadiusRange.words & ".", n.radius, marks, typed, 12):
       nn.radius = typed
-      done = true
+      noiseFields.incl NoiseKept.Radius
   of ncSteps:
     if ui.qcNumber(24, "Stations either side", "project.qc.noiseSteps", "%.0f",
         "The traces within this many stations of the source, along each receiver line, are " &
         "left out: 0 to " & $MaxStations & ".", float64(n.steps), marks, typed, 12):
       nn.steps = int(clamp(round(typed), -1e9, 1e9))
-      done = true
+      noiseFields.incl NoiseKept.Steps
   igIndent(12)
   var b = n.allLines
   if igCheckbox("Count on every line, not only the lines the shot reaches", addr b):
     nn.allLines = b
-    done = true
+    noiseFields.incl NoiseKept.AllLines
   marks.mark("project.qc.noise all lines")
   b = n.templateOnly
   if igCheckbox("Only inside the template, when a relation file gives one", addr b):
     nn.templateOnly = b
-    done = true
+    noiseFields.incl NoiseKept.TemplateOnly
   marks.mark("project.qc.noise template only")
   igUnindent(12)
-  if done:
-    ui.qcSend(res, Command(kind: ckQcLimits, qcSetNoise: true, qcNoise: nn))
+  if noiseFields != {}:
+    ui.qcSend(res, Command(kind: ckQcLimits, qcSetNoise: true, qcNoise: nn,
+      qcNoiseFields: noiseFields))
 
   igTextUnformatted(("Header position tolerance: " &
     originWords(own.hasPositionTolerance)).cstring, nil)

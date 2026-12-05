@@ -7,7 +7,8 @@ from processSEG/qc/amplitude import AmplitudeParams
 import agentlevels, analysis, compare, components, crsdef, cutgather, displaypresets, edits,
   inspector, jobs,
   join, mapstate, mapview, noisearea, openchoice, outputbinary, outputnames, outputtext, panels,
-  plotcursor, processing, project, receivergather, references, selection, session, settings,
+  plotcursor, processing, project, qclimits, receivergather, references, selection, session,
+      settings,
   shotlayout, shotlog, shotlogsps, spectra, survey, tracerules, tracetable, underlays, vibprofile,
   viewport, windowbook
 
@@ -753,9 +754,11 @@ type
       qcSetAmplitude*: bool ## ckQcLimits: store `qcAmplitude` (its window is not kept)
       qcAmplitude*: AmplitudeParams
         ## ckQcLimits: the amplitude limits to keep as the project's, when `qcSetAmplitude`
-      qcSetNoise*: bool ## ckQcLimits: store `qcNoise` in place of the settings' noise
+      qcSetNoise*: bool ## ckQcLimits: store the fields named in `qcNoiseFields`
       qcNoise*: NoiseSettings
         ## ckQcLimits: the noise settings to keep as the project's, when `qcSetNoise`
+      qcNoiseFields*: set[NoiseKept] = {NoiseKept.low .. NoiseKept.high}
+        ## ckQcLimits: the noise fields to store. Defaults to the whole group.
       qcSetTolerance*: bool ## ckQcLimits: store `qcPositionTolerance` (0: the built-in default)
       qcPositionTolerance*: float64
         ## ckQcLimits: the position tolerance to keep as the project's, in the length unit

@@ -116,9 +116,11 @@ func limitProblem(name: string; v: float64; r: SettingRange): string =
   else: badNumber(name, r.words, v)
 
 func limitsProblem*(setAmplitude, setNoise, setTolerance: bool; amplitude: AmplitudeParams;
-    noise: NoiseSettings; tolerance: float64): string =
+    noise: NoiseSettings; tolerance: float64;
+    noiseFields: set[NoiseKept] = {NoiseKept.low .. NoiseKept.high}): string =
   ## Why these values cannot be stored, the first one; "" when they can. A part
-  ## whose flag is clear is not judged. A bad value refuses the whole command.
+  ## whose flag is clear is not judged. Only the named noise fields are judged.
+  ## A bad value refuses the whole command.
   if setAmplitude:
     if amplitude.clipRun < ClipRunLo or amplitude.clipRun > ClipRunHi:
       return "clip run must be a whole number from " & $ClipRunLo & " to " &
@@ -134,12 +136,14 @@ func limitsProblem*(setAmplitude, setNoise, setTolerance: bool; amplitude: Ampli
     result = limitProblem("outlier z-score", amplitude.outlierZ, PositiveLimitRange)
     if result.len > 0: return
   if setNoise:
-    result = limitProblem("noise time", noise.edgeMs, NoiseTimeRange)
+    let selected = noiseOf(true, JobLimits(hasNoise: true, noise: noise, noiseSet: noiseFields),
+      NoiseSettings())
+    result = limitProblem("noise time", selected.edgeMs, NoiseTimeRange)
     if result.len > 0: return
-    result = limitProblem("noise radius", noise.radius, NoiseRadiusRange)
+    result = limitProblem("noise radius", selected.radius, NoiseRadiusRange)
     if result.len > 0: return
-    if noise.steps < 0 or noise.steps > MaxStations:
+    if selected.steps < 0 or selected.steps > MaxStations:
       return "noise steps must be a whole number from 0 to " & $MaxStations &
-        ", not " & $noise.steps
+        ", not " & $selected.steps
   if setTolerance and not positionOk(tolerance):
     result = badNumber("position tolerance", ToleranceWords, tolerance)

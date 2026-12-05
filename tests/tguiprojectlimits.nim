@@ -19,6 +19,7 @@
 ## With the 85% cap removed, the Project window exceeded 85% of the work area.
 ## With no button beside a project's group, "the button is only
 ## beside a project's group" did not happen.
+## Sending all effective noise fields failed "station count edit submitted the inherited time".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -194,6 +195,34 @@ proc main*() =
       not f.core.project.doc.qcLimits.hasAmplitude and
         f.markOf("project.qc.amplitude program").size.x > 0 and
         f.markOf("project.qc.useprogram.amplitude").size.x == 0)
+
+    proc keepShortTime(f: FrameInfo) =
+      f.apply Command(kind: ckNoiseOptions, origin: coAgent,
+        noiseOptions: NoiseOptions(choice: nocAuto, edgeMs: 0.0001))
+    step("keep a short global noise time", keepShortTime, proc (f: FrameInfo): bool =
+      f.core.noiseInEffect.choice == ncAuto and f.core.noiseInEffect.edgeMs == 0.0001)
+    clickIn("project", "project.qc.noise choice steps", proc (f: FrameInfo): bool =
+      doAssert f.markOf("project.qc.refused").size.x == 0,
+        "station count edit submitted the inherited time"
+      let limits = f.core.project.doc.qcLimits
+      if limits.hasNoise:
+        doAssert limits.noiseSet == {NoiseKept.Area}, "station count edit kept unedited fields"
+        doAssert f.core.noiseInEffect.choice == ncSteps and f.core.noiseInEffect.edgeMs == 0.0001
+      limits.hasNoise)
+    step("close the project after the station count edit", closeJob,
+      proc (f: FrameInfo): bool = f.core.project.dir == f.core.defaultProjectDir)
+    step("reopen the project with just its noise choice", openJob, proc (f: FrameInfo): bool =
+      result = f.core.project.dir == job and f.core.inProject and not f.core.project.readOnly
+      if result:
+        doAssert f.core.project.doc.qcLimits.noiseSet == {NoiseKept.Area}
+        doAssert f.core.noiseInEffect.choice == ncSteps and f.core.noiseInEffect.edgeMs == 0.0001)
+    clickIn("project", "project.qc.useprogram.noise", proc (f: FrameInfo): bool =
+      not f.core.project.doc.qcLimits.hasNoise)
+    proc restoreGlobalTime(f: FrameInfo) =
+      f.apply Command(kind: ckNoiseOptions, origin: coAgent,
+        noiseOptions: NoiseOptions(edgeMs: NoiseSettings().edgeMs))
+    step("restore the global noise time", restoreGlobalTime, proc (f: FrameInfo): bool =
+      f.core.noiseInEffect.edgeMs == NoiseSettings().edgeMs)
 
     # Settings: the line is there once the project stores its own noise area.
     step("Tools", proc (f: FrameInfo) = f.click(f.markOf("menu.Tools").centre),

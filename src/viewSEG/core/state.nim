@@ -10523,7 +10523,7 @@ proc storeQcLimits(state: var AppState; cmd: Command) =
     state.ignore(cmd, "a group cannot be stored and given back in the same command")
     return
   let why = limitsProblem(cmd.qcSetAmplitude, cmd.qcSetNoise, cmd.qcSetTolerance,
-    cmd.qcAmplitude, cmd.qcNoise, cmd.qcPositionTolerance)
+    cmd.qcAmplitude, cmd.qcNoise, cmd.qcPositionTolerance, cmd.qcNoiseFields)
   if why.len > 0:
     state.ignore(cmd, why)
     return
@@ -10533,9 +10533,10 @@ proc storeQcLimits(state: var AppState; cmd: Command) =
     next.amplitude = cmd.qcAmplitude.keptAmplitude
     next.amplitudeSet = {AmpKept.low .. AmpKept.high}
   if cmd.qcSetNoise:
-    next.hasNoise = true
-    next.noise = cmd.qcNoise
-    next.noiseSet = {NoiseKept.low .. NoiseKept.high}
+    next.noise = noiseOf(true, JobLimits(hasNoise: true, noise: cmd.qcNoise,
+      noiseSet: cmd.qcNoiseFields), next.noise)
+    next.noiseSet.incl cmd.qcNoiseFields
+    next.hasNoise = next.noiseSet != {}
   if cmd.qcSetTolerance:
     next.hasPositionTolerance = true
     next.positionTolerance = cmd.qcPositionTolerance

@@ -42,6 +42,8 @@ underlays in the coordinate system you choose. See [the map](docs/plot-window.md
 **Judge a whole folder.** Missing traces, trace quality (dead, clipped, spiky, noisy, weak)
 and vibrator performance are measured over every file in a folder, with a table you can
 sort, a summary you can read at a glance, and a CSV for the daily report.
+The Project window keeps individual noisy-trace area overrides. Unedited fields follow
+the program's settings.
 
 Background work appears in the Jobs window. The Waiting bin cancels a queued project open or
 grid count and takes it off the list. **Clear the list** removes finished entries.
