@@ -1,13 +1,15 @@
-## A shot log's job rows follow it at open, remove and clear.
+## A shot log's job rows follow its import, remove and clear, never an open.
 ##
-## Opening a project whose document names a shot log and whose database has no
-## job rows stores that log once; a second open leaves the same rows. Removing
-## one stored log deletes its key and leaves another. Clear shot log deletes
-## every stored name it removes.
+## The import stores the log's rows. Opening the project again leaves them as
+## they are; opening it with its database gone loads the log for the map and
+## leaves the job table empty (the rows come from an import, not an open).
+## Removing one stored log deletes its key and leaves another. Clear shot log
+## deletes every stored name it removes.
 ##
-## Seen to fail: with the submit left out of `tookShotLoad`, `open_fills_once`
-## rejected "open did not store the log's rows". With the delete left out of
-## `removeShotLogCmd`, `remove_one` rejected "a removed log kept its rows".
+## Seen to fail: with `tookShotLoad` storing the loaded log again,
+## `open_never_refills` rejected "an open refilled the log's rows". With the
+## delete left out of `removeShotLogCmd`, `remove_one` rejected "a removed log
+## kept its rows".
 ## With the delete left out of `clearShotLogCmd`, `clear_both` rejected
 ## "Clear left the first log's rows".
 
@@ -71,7 +73,7 @@ proc main*() =
   writeFile(csvA, CsvA)
   writeFile(csvB, CsvB)
 
-  block open_fills_once:
+  block open_never_refills:
     let config = root / "config-open"
     let job = root / "JobOpen"
     var st = start(config)
@@ -84,26 +86,27 @@ proc main*() =
     let key = st.shotLogStored(0)
     doAssert rows > 0 and key.len > 0
     doAssert keyCount(db, key) == rows, "the save did not store the log"
+    doAssert jobCount(db) == rows, "the save stored a different count"
     st.apply Command(kind: ckCloseProject)
     doAssert st.settle(not st.inProject and st.recordsReady and st.jobs.active.len == 0),
       "the project did not close"
+    st.apply Command(kind: ckOpenProject, projectPath: job)
+    doAssert st.settle(st.inProject and st.shotLogCount == 1 and st.recordsReady and
+      st.jobs.active.len == 0), "the open did not load the log"
+    doAssert keyCount(db, key) == rows, "an open doubled or dropped the rows"
+    doAssert jobCount(db) == rows, "an open changed the count"
+    st.apply Command(kind: ckCloseProject)
+    doAssert st.settle(not st.inProject and st.recordsReady and st.jobs.active.len == 0),
+      "the project did not close again"
     forgetDb(db)
-    doAssert not fileExists(db), "the empty database was not dropped"
+    doAssert not fileExists(db), "the database was not dropped"
     st.apply Command(kind: ckOpenProject, projectPath: job)
     doAssert st.settle(st.inProject and st.shotLogCount == 1 and st.recordsReady and
       st.jobs.active.len == 0), "the log was not loaded"
     doAssert st.shotLogStored(0) == key
     doAssert int64(st.shotView(0).rows.len) == rows
-    doAssert keyCount(db, key) == rows, "open did not store the log's rows"
-    doAssert jobCount(db) == rows, "open stored a different count"
-    st.apply Command(kind: ckCloseProject)
-    doAssert st.settle(not st.inProject and st.jobs.active.len == 0),
-      "the project did not close again"
-    st.apply Command(kind: ckOpenProject, projectPath: job)
-    doAssert st.settle(st.inProject and st.shotLogCount == 1 and st.recordsReady and
-      st.jobs.active.len == 0), "the second open did not load the log"
-    doAssert keyCount(db, key) == rows, "a second open doubled or dropped the rows"
-    doAssert jobCount(db) == rows, "a second open changed the count"
+    doAssert keyCount(db, key) == 0, "an open refilled the log's rows"
+    doAssert jobCount(db) == 0, "an open stored job rows"
     discard st.shutdown()
 
   block remove_one:
