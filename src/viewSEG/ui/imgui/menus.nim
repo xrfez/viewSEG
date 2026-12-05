@@ -620,8 +620,8 @@ proc drawToolsMenu(input: MenuInput; res: var MenuResult) =
   if marked != nil: marked[].mark("menu.Agent control")
   tip("On: an AI agent (an MCP client) can operate viewSEG while you watch, through " &
     (if input.agentSocket.len > 0: input.agentSocket else: "a socket next to the " &
-    "program (viewSEG --paths says where)") & ". Every call it makes is written in " &
-    "Messages. For this run only.")
+    "program (viewSEG --paths says where)") &
+    ". For this run only. See the Agent control guide (docs/agent-control.md).")
 
 proc drawReportsMenu(input: MenuInput; res: var MenuResult) =
   ## Reports: the missing-trace scan, the trace-quality scan, then vibrator

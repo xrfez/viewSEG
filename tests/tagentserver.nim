@@ -51,7 +51,7 @@
 ## "turning Agent control off left a timed-out Open in the project job slot" fail.
 ## Cancelling a different project job on stop makes "turning Agent control off cancelled
 ## a newer Open from the window" fail. Unpacking an absent Open on stop raises UnpackDefect.
-## With the claim that every call is logged separately, the handshake wording check failed.
+## With the claim that every call is logged, the startup message check failed.
 
 import std/[atomics, json, monotimes, options, os, posix, strutils, times]
 import viewSEG/core/[agentlevels, filesystem, jobs, project, projectnif, state]
@@ -226,6 +226,9 @@ proc main*() =
       doAssert probe.fd < 0
       doAssert ctl.start(st, path, "test")
       doAssert ctl.running and ctl.path == path and st.logHas("Agent control is on")
+      doAssert not st.logHas("Every call") and st.logHas("Agent control is on at " & path &
+        ". See the Agent control guide (docs/agent-control.md)."),
+        "the startup message should give the socket and point to the guide"
       var s: Stat
       doAssert lstat(path.cstring, s) == 0 and S_ISSOCK(s.st_mode)
       doAssert (s.st_mode.int and 0o777) == 0o600, "mode " & toOct(s.st_mode.int and 0o777, 3)
@@ -235,10 +238,8 @@ proc main*() =
       doAssert c.fd >= 0
       let init = c.initialize()
       doAssert init != nil and init["result"]["serverInfo"]["name"].getStr == "viewSEG", $init
-      const logging = "Commands and failures are logged in Messages. Repeated read-only calls " &
-        "are counted and summarized."
-      doAssert logging in init["result"]["instructions"].getStr,
-        "the handshake should describe how calls are logged"
+      doAssert "See the Agent control guide (docs/agent-control.md)." in
+        init["result"]["instructions"].getStr, "the socket handshake should point to the guide"
       let list = c.request("tools/list", nil)
       doAssert list["result"]["tools"].len == 5
       doAssert c.request("ping", nil)["result"].len == 0

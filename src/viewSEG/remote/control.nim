@@ -122,9 +122,8 @@ proc started(c: var AgentControl; state: var AppState; wait: Duration): bool =
     false
   else:
     c.server = move s
-    state.report(sevInfo, LogSource, "Agent control is on: an MCP client connects through " &
-      path & " (it starts `viewSEG --mcp-stdio=" & path & "`). Every call it makes is " &
-      "written here.")
+    state.report(sevInfo, LogSource, "Agent control is on at " & path &
+      ". See the Agent control guide (docs/agent-control.md).")
     true
 
 proc start*(c: var AgentControl; state: var AppState; path, version: string;

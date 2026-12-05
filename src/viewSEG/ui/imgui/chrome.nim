@@ -661,7 +661,8 @@ proc agentField(a: AgentSign; t: Theme; marks: var Marks; res: var StatusOutput)
       nil)
     if a.names.len > 0:
       igTextUnformatted(("Connected: " & a.names.join(", ")).cstring, nil)
-    igTextDisabled("Every call an agent makes is in Messages. Tools > Agent control turns it off.")
+    igTextDisabled("Tools > Agent control turns it off. " &
+      "See the Agent control guide (docs/agent-control.md).")
     igEndTooltip()
   igSameLine(0, 8)
   igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))

@@ -76,6 +76,7 @@
 
 ## With the old initialize instructions, the handshake lacks the write approval sentence.
 ## With the immediate-reply claim restored, the handshake lacks the project Open instructions.
+## With the logging claim restored, the handshake wording check failed.
 
 import std/[base64, json, math, monotimes, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
@@ -190,6 +191,11 @@ proc main*() =
       let instructions = reply["instructions"].getStr
       doAssert writeSentence in instructions, revision & ": missing write approval sentence"
       doAssert openInstructions in instructions, revision & ": missing project Open instructions"
+      doAssert "Commands and failures are logged" notin instructions and
+        "Repeated read-only calls" notin instructions,
+        revision & ": the handshake still makes a logging claim"
+      doAssert "See the Agent control guide (docs/agent-control.md)." in instructions,
+        revision & ": missing Agent control guide"
       doAssert "return at once" notin instructions, revision & ": obsolete immediate-reply claim"
       doAssert "No export or other new file is offered" notin instructions,
         revision & ": obsolete file write clause"

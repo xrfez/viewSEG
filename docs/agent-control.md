@@ -4,8 +4,7 @@ An AI agent can operate viewSEG while you watch it: open a folder, show a record
 the gain, sort, select and kill traces, look at the result. It talks to the program through
 the [Model Context Protocol](https://modelcontextprotocol.io) (MCP), which Claude Code,
 Claude Desktop and most AI editors speak. What the agent does happens in the window in
-front of you, through the same commands the window's own controls give. Commands and
-failures are logged in Messages. Repeated read-only calls are counted and summarized.
+front of you, through the same commands the window's own controls give.
 
 It is **off by default**, and nothing in viewSEG reaches the network: the agent is a
 program you run, on your own computer, that connects to a socket file.
@@ -38,12 +37,12 @@ what the agent asked last, in the warning colour: **agent: state**, **agent: scr
 **agent: command show file** (**agent connected** before its first call); after its last
 call it stays for 5 seconds, halfway to dim, so that an agent calling from a shell
 (`--mcp-call` connects, calls and disconnects within milliseconds) is seen too. Hover over
-it for the socket's path and the agents' names. Messages says when it was turned on, which agent connected, each command it gave
-with its arguments and what the program said, and what was refused. So that an agent that
-asks over and over does not bury your own messages, a call that changes nothing (`state`,
-`headers`, `screenshot`, `wait`), a connection or a disconnection like one written in the
-last 10 seconds is counted instead, and the count is written ("12 more "state" calls in the
-last 10 s").
+it for the socket's path and the agents' names. Messages shows when agent control was turned on,
+which agents connected, and the commands viewSEG handled, including their arguments and replies.
+The stdio bridge handles some requests itself, so those replies can appear only in the client.
+Messages summarizes repeated read-only calls (`state`, `headers`, `screenshot`, `wait`) and
+similar connections and disconnections within 10 seconds, for example
+`12 more "state" calls in the last 10 s`.
 
 The socket is, unless you name one:
 

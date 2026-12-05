@@ -33,12 +33,12 @@ const
     "Call `wait` before `screenshot` or `state` to see the result. At keep or write, " &
     "`open project` waits for the folder check before replying. If the reply includes " &
     "`restarting`, reconnect on the same socket before calling `wait`. " &
-    "Commands and failures are logged in Messages. Repeated read-only calls are counted and " &
-    "summarized. At keep or write you " &
+    "At keep or write you " &
     "can save project data and supported settings, and at write you can request supported " &
     "file writes outside the project with the user's approval in Messages. Options carry " &
-    "their own explanation under `options` in `state`."
-    ## Guidance on state, project Open, Messages and write approval for MCP clients.
+    "their own explanation under `options` in `state`. " &
+    "See the Agent control guide (docs/agent-control.md)."
+    ## Guidance on state, project Open and write approval for MCP clients.
 
 type
   LineStatus* = enum
