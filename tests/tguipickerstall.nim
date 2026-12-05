@@ -24,6 +24,7 @@ proc click(f: FrameInfo; r: Rect) =
   f.pressMouse(at, false)
 
 proc main*() =
+  ## Checks that pickers probe independently and open within the wait limit.
   withFixtures fx:
     let config = fx.dir / "config"
     let folder = config / "remembered"
