@@ -77,6 +77,8 @@
 ## With the old initialize instructions, the handshake lacks the write approval sentence.
 ## With the immediate-reply claim restored, the handshake lacks the project Open instructions.
 ## With the logging claim restored, the handshake wording check failed.
+## With the unqualified reconnect instruction restored, the handshake wording check failed.
+## With the old asking-step sentence, resetSettingsPermanentlyRefused failed at Write.
 
 import std/[base64, json, math, monotimes, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
@@ -178,9 +180,7 @@ proc main*() =
     const writeSentence = "At keep or write you can save project data and supported settings, " &
       "and at write you can request supported file writes outside the project with the user's " &
       "approval in Messages."
-    const openInstructions = "At keep or write, `open project` waits for the folder check " &
-      "before replying. If the reply includes `restarting`, reconnect on the same socket " &
-      "before calling `wait`."
+    const reconnect = "Direct socket clients reconnect after a project restart."
     for revision in @ProtocolVersions & @["1999-01-01"]:
       let request = %*{"jsonrpc": "2.0", "id": 1, "method": "initialize",
         "params": {"protocolVersion": revision}}
@@ -190,7 +190,8 @@ proc main*() =
       doAssert reply["protocolVersion"].getStr == expected
       let instructions = reply["instructions"].getStr
       doAssert writeSentence in instructions, revision & ": missing write approval sentence"
-      doAssert openInstructions in instructions, revision & ": missing project Open instructions"
+      doAssert reconnect in instructions and "reconnect on the same socket" notin instructions,
+        revision & ": the handshake should scope reconnection to direct socket clients"
       doAssert "Commands and failures are logged" notin instructions and
         "Repeated read-only calls" notin instructions,
         revision & ": the handshake still makes a logging claim"
@@ -208,9 +209,12 @@ proc main*() =
     doAssert ask("""{"jsonrpc":"2.0","id":3,"method":"tools/list"}""") == maAnswered
     let tools = parseJson(answer)["result"]["tools"]
     let commandDescription = tools[0]["description"].getStr
-    doAssert "For `open project`, the reply follows the folder check. If it reports " &
-      "`restarting`, reconnect before calling `wait`." in commandDescription,
+    doAssert "An admitted `open project` that switches projects replies after the folder check." in
+        commandDescription and "the reply follows the folder check" notin commandDescription,
       "the command description should explain project Open replies"
+    doAssert "reconnect before calling" notin commandDescription and
+      "See the Agent control guide (docs/agent-control.md)." in commandDescription,
+      "the command description should refer readers to the guide for reconnection"
     var names: seq[string]
     for t in tools:
       names.add t["name"].getStr
@@ -444,6 +448,18 @@ proc main*() =
         st.apply Command(kind: ckClearSurvey)
         doAssert st.settle(not st.surveyInEffect)
         checkGrids(newJArray())
+
+  block resetSettingsPermanentlyRefused:
+    var st = initAppState()
+    defer: st.shutdown()
+    for level in [alWrite, alLook, alChange, alKeep]:
+      st.useLiveAgentLevel(level)
+      var applied = false
+      let reply = parseJson(st.runCommand(Frontend(), """{"kind":"reset settings"}""", applied))
+      let message = reply["content"][0]["text"].getStr
+      doAssert not applied and reply["isError"].getBool and
+        message == "refused: \"reset settings\": The user does this in the window.",
+        $level & ": " & message
 
   block mapFilters:
     withFixtures fx:

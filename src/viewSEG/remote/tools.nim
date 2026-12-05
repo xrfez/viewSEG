@@ -189,8 +189,8 @@ proc toolList*(): string =
        "run on another machine than you, with other paths. Trace ids are survey-wide: " &
        "`state` gives each file's firstTrace and each panel's positions (the trace " &
        "index in its file at each position, in the order shown). Use `wait` before reading " &
-       "results of background work. For `open project`, the reply follows the folder check. " &
-       "If it reports `restarting`, reconnect before calling `wait`. " &
+       "results of background work. An admitted `open project` that switches projects replies after the folder check. " &
+       "See the Agent control guide (docs/agent-control.md). " &
        refusalSentence(),
      "inputSchema": commandSchema()},
     {"name": "state",
@@ -459,7 +459,7 @@ type CommandCall* = object
   reply: JsonNode
 
 func restartingAnswer(dir: string): string =
-  startsAgainWords(dir) & ": this connection ends; connect again once it answers."
+  startsAgainWords(dir) & ": the socket connection ends."
 
 proc applyCommand(state: var AppState; fe: Frontend; arguments: string;
     applied: var bool; call: var CommandCall): string =
