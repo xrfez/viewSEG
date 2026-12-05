@@ -218,9 +218,11 @@ proc toolList*(): string =
        "command \"list file memory\" reads it again), and the named display presets " &
        "(displayPresets: each one's name and display; each panel's displayPreset names the " &
         "one it shows, \"\" for none). The compare window (compare: slot A, slot B, " &
-        "the correlation table, and why a difference is not shown). Generate's previews " &
+        "the correlation table, why a difference is not shown, and each pane's Explain text " &
+        "while open). Generate's previews " &
         "(generate), and open reference windows (references), give each preview's Explain text " &
-        "when it is available. `picks` and `geometry` are " &
+        "when it is available, as do the panels, map and Headers graph. " &
+        "`picks` and `geometry` are " &
         "tables of numbers for the record a panel shows, a row per trace (columns, then rows; " &
         "`total`, `offset`, `rows` page them; `only` picks the rows): the first-break picks " &
         "with the model's time, the residual and the flags, and the stations, positions and " &
@@ -1479,10 +1481,10 @@ proc slotJson(slot: CompareSlot): JsonNode =
     "filter": slot.filterWords, "shift": slot.shiftWords}
 
 proc compareJson(state: AppState): JsonNode =
-  ## Both slots and the correlation table.
+  ## Both slots, the correlation table, and what the open window’s panes tell you.
   let p = state.comparePicture
   let t = p.table
-  %*{"open": state.compareOpen, "slotA": slotJson(state.compareA),
+  result = %*{"open": state.compareOpen, "slotA": slotJson(state.compareA),
     "slotB": slotJson(state.compareB), "chipA": state.compareChip(cwA),
     "chipB": state.compareChip(cwB),
     "table": {"available": t.available, "peak": toJson(t.peak), "shiftMs": toJson(t.shiftMs),
@@ -1491,6 +1493,10 @@ proc compareJson(state: AppState): JsonNode =
       "words": t.matchWords},
     "refusal": p.refusal, "align": p.alignNote, "sameGrid": p.sameGrid,
     "options": toJson(state.compareOptions)}
+  if state.compareOpen:
+    for (key, kind) in [("signal", pkCompareSignal), ("spectrum", pkCompareSpectrum),
+        ("phase", pkComparePhase), ("correlation", pkCompareCorrelation)]:
+      result[key] = %*{"explain": state.explainCompare(kind)}
 
 proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## The `state` tool, with pages for picks and geometry and up to 2,000 flagged survey rows.

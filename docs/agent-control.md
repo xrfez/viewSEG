@@ -148,6 +148,8 @@ The Headers window includes `headers.table.explain` while its Trace table has a 
 Generate has `generate.signal.explain` and `generate.spectrum.explain` for the previews
 currently drawn. Each open reference window appears by `id` and `name` in `references`, with
 `signal.explain` and `spectrum.explain` once its plots are available.
+While Compare is open, `compare` has an `explain` field in each of `signal`, `spectrum`,
+`phase` and `correlation`.
 The text comes from each plot’s Explain menu.
 
 ### Commands

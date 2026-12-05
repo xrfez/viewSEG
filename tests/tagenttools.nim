@@ -79,6 +79,8 @@
 ## With the unqualified reconnect instruction restored, the handshake wording check failed.
 ## With the old asking-step sentence, resetSettingsPermanentlyRefused failed at Write.
 
+## With Compare's pane text omitted, "missing or incorrect Compare explanation: signal".
+## Removing its window check gives "closed Compare has an explanation: signal".
 ## With Generate's pane text omitted, "missing or incorrect Generate explanation".
 ## Without checking for a frontend hook, the Generate case without a frontend faults.
 ## With the empty preview check removed, "Generate describes a spectrum before it is shown".
@@ -1132,6 +1134,22 @@ proc main*() =
         doAssert waitArgs(bad, seconds).len > 0, bad
 
     doAssert (readFile(path), getLastModificationTime(path)) == before, "the file changed"
+
+  block compareExplain:
+    var st = initAppState()
+    let fe = Frontend()
+    let parts = """{"parts":["compare"]}"""
+    let panes = [("signal", pkCompareSignal), ("spectrum", pkCompareSpectrum),
+      ("phase", pkComparePhase), ("correlation", pkCompareCorrelation)]
+    let closed = st.stateReport(fe, parts).body["compare"]
+    for (name, _) in panes:
+      doAssert not closed.hasKey(name), "closed Compare has an explanation: " & name
+    var applied = false
+    doAssert not st.runCommand(fe, """{"kind":"compare window"}""", applied).isError
+    let opened = st.stateReport(fe, parts).body["compare"]
+    for (name, kind) in panes:
+      doAssert opened.getOrDefault(name) == %*{"explain": st.explainCompare(kind)},
+        "missing or incorrect Compare explanation: " & name
 
   block generateExplain:
     let st = initAppState()
