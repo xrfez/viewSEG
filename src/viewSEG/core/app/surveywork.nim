@@ -2,6 +2,7 @@
 
 import std/options
 import ../[command, filesystem, inbox, join, project]
+from surveygrids import SurveyGrids
 
 type
   SurveyImport* = object
@@ -16,6 +17,7 @@ type
     resume*: seq[ImportFile]          ## the originals of an interrupted copy
     before*: seq[SurveyCopy]          ## copies before pruning unused entries
     importData*: Option[SurveyImport] ## present for an explicit import
+    grids*: Option[SurveyGrids]       ## reports to publish once the copy succeeds
     madePath*: string                 ## the generated O to keep
     sources*: seq[string]             ## the X paths that supplied the generated O
     mapOnly*: bool                    ## restore the map without collecting database rows

@@ -82,8 +82,9 @@ The chooser shows why a folder could not be read completely or created, includin
 permission errors while resolving links. It also shows why a job stopped.
 When the project's kept survey files need datum grids, the Project window's **Datum grids...**
 button shows each missing grid once with its download address when available. Re-importing
-with a seismic file open refreshes the list after you install a grid. The grid view stays
-open until you click **Close**, even if the survey is cleared.
+with a seismic file open refreshes the list after you install a grid. The project publishes
+the new list once the survey copy succeeds. The grid view stays open until you click
+**Close**, even if the survey is cleared.
 If the chooser has closed, the file manager still opens the requested grid folder,
 or **Messages** gives the refusal reason, provided the same project is still open.
 With a seismic file open, the **Import survey** report lists every station

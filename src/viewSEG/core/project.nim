@@ -335,7 +335,7 @@ type
       preplot*: ref SurveyPreplot        ## Placed stations from an import or update, nil for a map restore.
       xIdentity*: string                 ## Identity of the retained X files.
       layers*: int                       ## the layers posted before it
-      surveyGrids*: Option[SurveyGrids]   ## missing grids when the map layers were rebuilt
+      surveyGrids*: Option[SurveyGrids]  ## missing grids when the map layers were rebuilt
       unused*: seq[string]
         ## the copies of the files it left out (another of their kind is later in the store)
       restoreMs*: float64                ## how long the restore took
@@ -345,6 +345,7 @@ type
       copies*: seq[SurveyCopy]
       stationCopies*: seq[string]        ## the copies supplied or changed, empty for a full fill
       store*: StoreInfo
+      keptGrids*: Option[SurveyGrids]    ## the import's grid list, published on success
       keptFailure*: string
       updated*: bool                     ## the copies were updated from their originals
       refused*: seq[string]              ## copies no longer in the document that were not removed, and why

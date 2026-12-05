@@ -30,7 +30,7 @@
 ##
 ## What they find is posted as `mkProject` (`ProjectNews`).
 
-import std/[locks, math, monotimes, options, os, strutils, sysrand, times]
+import std/[locks, math, monotimes, options, os, sequtils, strutils, sysrand, times]
 when not defined(windows):
   from std/posix import ENOENT, ENOTDIR
 from numbertext import toFloatGuarded
@@ -942,7 +942,7 @@ proc acceptedKinds(ctx: JobContext; copy: SurveyCopy; path: string): set[SurveyC
 proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy];
     to: Poster; resume: seq[ImportFile] = @[]; dataFolders: seq[string] = @[];
     relationsOnly = false; mergeKinds = false; pendingO: seq[string] = @[];
-    mapOnly = false): JobWork =
+    mapOnly = false; grids = none(SurveyGrids)): JobWork =
   ## The work of a job that copies survey files `files` into the project in
   ## `dir` (a file already a copy of it is kept as it is), writes
   ## `survey.bin` from the copies and posts both (`pnKept`); the copies come
@@ -961,8 +961,10 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy
   ## `pendingO` names generated files waiting to be copied by later work.
   ## `mapOnly` marks a copy whose result restores the map without updating the database.
   ## A copy error is posted in `pnKept` and fails the job.
+  ## `grids` follows the copy result so a successful copy can publish the import's grid list.
   result = proc (ctx: JobContext) {.gcsafe.} =
-    var news = ProjectNews(dir: dir, kind: pnKept, relationsOnly: relationsOnly, mapOnly: mapOnly)
+    var news = ProjectNews(dir: dir, kind: pnKept, relationsOnly: relationsOnly,
+      mapOnly: mapOnly, keptGrids: grids)
     var tmps: seq[(string, string)] = @[]
     {.cast(gcsafe).}:
       try:
@@ -1212,7 +1214,7 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
         var b: SurveyFileBuilder
         var building = false
         var fillStations = false
-        let preplot = if collectRows: new SurveyPreplot else: nil
+        var preplot = if collectRows: new SurveyPreplot else: nil
         var fileRows = SurveyPreplot()
         var ordinal = 0
         var hasSpsRecords = false
@@ -1405,7 +1407,7 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
           onP1: onP1, onHead: onHead, onCsv: onCsv, onEnd: onEnd))
         news.survey = surveyOf(g[], names)
         news.survey.coords = move reports
-        news.preplot = preplot
+        news.preplot = move preplot
         news.survey.notes = doc.notes
         (news.survey.csvRows, news.survey.csvSkipped) = (rows, skipped)
         news.geometry = move g
@@ -1424,12 +1426,15 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
         built.setLen 0
     ctx.checkCancelled()
     news.layers = built.len
-    if layers: news.surveyGrids = some(collectSurveyGrids(built))
+    if layers:
+      news.surveyGrids = some(collectSurveyGrids(built,
+        doc.survey.mapIt((it.original.absolute, dir.partOf(it.copy)))))
     for l in built.mitems:
       to.post Msg(job: ctx.id, kind: mkSurvey, layer: move l)
     news.restoreMs = float64((getMonoTime() - began).inMicroseconds) / 1000
     clearCycleRoots()
-    to.postResult(ctx, news, failures.join("\n"))
+    # `news` is captured by the restore callbacks. Transfer it out of their environment.
+    to.postResult(ctx, move news, failures.join("\n"))
 
 proc planWork*(file: ptr SeismicFile; session: SessionId; g: ptr SurveyGeometry;
     names, notes: seq[string]; opts: JoinOptions; to: Poster): JobWork =

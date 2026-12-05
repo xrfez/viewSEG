@@ -2644,6 +2644,7 @@ func project*(state: AppState): lent ProjectState {.inline.} =
 
 func surveyMissingGrids*(state: AppState): lent seq[MissingGrid] {.inline.} =
   ## The grids reported missing when the project's kept survey files were placed or joined.
+  ## An import's list takes effect when the project copy succeeds.
   state.project.surveyGrids.missing
 
 func projectSurvey*(state: AppState): ptr SurveyGeometry =
@@ -9150,7 +9151,8 @@ proc startListing(state: var AppState; paths: seq[string]; title, folder: string
     by: CommandOrigin)
 
 proc keepSurvey(state: var AppState; files: seq[JoinFile]; resume: seq[ImportFile] = @[];
-  before: seq[SurveyCopy] = @[]; importData = none(SurveyImport); mapOnly = false)
+  before: seq[SurveyCopy] = @[]; importData = none(SurveyImport); mapOnly = false;
+  grids = none(SurveyGrids))
 
 proc projectChanged(state: var AppState) =
   ## The project's document changed: written `SaveDelay` later. A survey file the project
@@ -10134,13 +10136,14 @@ proc startSurveyCopy(state: var AppState; request: SurveyKeep) =
       keepSurveyWork(p.dir, files, (if request.before.len > 0: request.before else: p.doc.survey),
         state.inbox.poster, request.resume, found, relationsOnly = made,
         mergeKinds = request.importData.isSome or request.resume.len > 0, pendingO = pendingO,
-        mapOnly = request.mapOnly))
+        mapOnly = request.mapOnly, grids = request.grids))
   inc p.revision
 
 proc keepSurvey(state: var AppState; files: seq[JoinFile]; resume: seq[ImportFile] = @[];
-    before: seq[SurveyCopy] = @[]; importData = none(SurveyImport); mapOnly = false) =
+    before: seq[SurveyCopy] = @[]; importData = none(SurveyImport); mapOnly = false;
+    grids = none(SurveyGrids)) =
   state.startSurveyCopy SurveyKeep(files: files, resume: resume, before: before,
-    importData: importData, mapOnly: mapOnly)
+    importData: importData, mapOnly: mapOnly, grids: grids)
 
 proc markImporting(state: var AppState; files: seq[JoinFile]) =
   ## Writes the import to the project document at once (its files, as
@@ -10298,12 +10301,13 @@ proc keepImport(state: var AppState) =
           "its kind of record." else: "."))
   if kept.len == 0: return
   j.files = kept
+  var grids = SurveyGrids()
   if j.outcome == joMapOnly:
-    p.surveyGrids.replaceFrom(state.survey, j.files.mapIt(it.path))
+    grids.replaceFrom(state.survey, j.files.mapIt(it.path))
   else:
-    p.surveyGrids.replaceFrom(j.survey, j.files.mapIt(it.path))
+    grids.replaceFrom(j.survey, j.files.mapIt(it.path))
   state.keepSurvey(j.files, importData = some(SurveyImport(options: j.options,
-    units: j.units, notes: j.survey.notes)))
+    units: j.units, notes: j.survey.notes)), grids = some(move grids))
   state.log.add(sevInfo, "project", "The survey (" & fileNames(j.files) & ") is being copied " &
     "into the project " & p.doc.name & ".")
 
@@ -10799,10 +10803,11 @@ proc takeOpened(state: var AppState; m: sink Msg) =
         state.log.add(sevWarning, "project", "The survey is not kept in the project " &
           p.doc.name & ": it is open read-only (" & p.whyReadOnly & ").")
       else:
-        p.surveyGrids.replaceFrom(state.survey, files.mapIt(it.path))
+        var grids = SurveyGrids()
+        grids.replaceFrom(state.survey, files.mapIt(it.path))
         state.markImporting(files)
         state.projectChanged()
-        state.keepSurvey(files, mapOnly = true)
+        state.keepSurvey(files, mapOnly = true, grids = some(move grids))
   if news.created:
     for s in state.sessions:
       if state.surveyMatchable and not s.gathered and state.joinedOf(s.id) < 0:
@@ -10840,6 +10845,8 @@ proc takeKept(state: var AppState; m: sink Msg) =
       p.doc.name & ": " & news.keptFailure & ".")
     if p.survey == srFailed: state.drainProjectMoves()
     return
+  p.surveyGrids.keepReports(news.keptGrids,
+    news.copies.mapIt((it.original.absolute, p.dir.partOf(it.copy))))
   var gone: seq[string] = @[]
   if not news.updated:
     for c in p.doc.survey:
