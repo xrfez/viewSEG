@@ -1622,14 +1622,17 @@ The list also shows, under **From the files' headers**, the system each survey f
 name, with a **Use** button.
 
 The system is locked while a survey is imported. **Change...** and **Clear** say "remove the
-survey files to change it" (Project > Clear survey does that). A read-only project is not
-changed either. When the survey's transformation reports missing datum grids, use
-**Datum grids...** to see their names and download addresses. After installing a grid,
-re-import the survey with the seismic file open to refresh the list. The grid view stays
-open until you click **Close**, even if the survey is cleared. With no project open
-the choice holds for this run only. When a seismic
-file's headers state a coordinate system and none of those is the project's, Messages
-warns about it once for that file: its coordinates are used as they are, not transformed.
+survey files to change it" (Project > Clear survey does that). When the survey's transformation
+reports missing datum grids, use **Datum grids...** to see their names and download addresses.
+After installing a grid, re-import the survey with the seismic file open to refresh the list.
+The grid view stays open until you click **Close**, even if the survey is cleared.
+
+**Project > Close project** reopens the default project. To open another project, viewSEG
+must be able to write to its folder and take its lock. If either check fails, the current
+project stays open and viewSEG shows the reason.
+
+When a seismic file's headers state a coordinate system and none of those is the project's,
+Messages warns about it once for that file: its coordinates are used as they are, not transformed.
 More: [Projects](../project.md#the-projects-coordinate-system).
 
 ### The plot and the map, linked
