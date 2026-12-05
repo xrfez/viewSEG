@@ -80,6 +80,7 @@
 ## With the old asking-step sentence, resetSettingsPermanentlyRefused failed at Write.
 ## Without the prompt handlers and capability, "initialize prompt capabilities" fails.
 ## Routing list requests to get fails "prompts/list" with an invalid-params error.
+## With the old offline prompt link, the README check fails.
 ## Bypassing each validation check in turn admits array params, a supplied cursor,
 ## array arguments or extra keys, or raises UnpackDefect for a missing name.
 
@@ -330,6 +331,14 @@ proc main*() =
         doAssert dispatch(%*{"jsonrpc": "2.0", "method": meth, "params": []}) == "",
           "prompt notification answered: " & meth
       doAssert dispatch(%*{"jsonrpc": "2.0", "id": 17, "result": {}}) == ""
+
+  block readmePromptPlatforms:
+    const readme = staticRead("../README.md")
+    const promptLink = "[MCP prompts](docs/agent-control.md#shipped-prompts) offer a " &
+      "first-break QC guide that clients can read through the bridge on Linux and macOS " &
+      "before the desktop program starts."
+    doAssert promptLink in readme.splitWhitespace.join(" "),
+      "the README should name the platforms where the offline prompt bridge is available"
 
   block schemaFromCommand:
     let s = commandSchema()
