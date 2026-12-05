@@ -5,6 +5,8 @@
 ## Seen to fail: with the socket's first rule (next to the program) left
 ## out, a build's socket went to "/run/user/1000/viewSEG/viewSEG.sock".
 ## Without deduplicating the grid paths, the settings folder appeared twice.
+## Walking above a Windows share root included another share. Stopping below the root
+## lost the parent grid folder, and ignoring the extended UNC prefix added another share.
 
 import std/[os, strutils, tables]
 import viewSEG/platform/paths
@@ -143,6 +145,28 @@ proc main*() =
     doAssert d.gridDirs == @["/repo/grids"], $d.gridDirs
     let w = context(ofWindows, r"E:\v", {"USERPROFILE": r"C:\u"}, dirs = [r"E:\v\grids"])
     doAssert w.gridDirs == @[r"E:\v\grids"], $w.gridDirs
+
+  block gridShareRoot:
+    let settings = r"C:\u\grids"
+    let share = r"\\field\qc"
+    let shareGrids = share & r"\grids"
+    let otherShare = r"\\field\grids"
+    let c = context(ofWindows, share, [], dirs = [shareGrids, otherShare])
+    doAssert c.gridSearchPaths(settings) == @[settings, shareGrids],
+      "the grid search must stop at the share root: " & $c.gridSearchPaths(settings)
+    doAssert c.gridCandidates == @[(r"\\field\qc\config\grids", false), (shareGrids, true)],
+      "grid candidates must stay on the share: " & $c.gridCandidates
+    doAssert c.gridDirs == @[shareGrids], "existing grids must stay on the share: " & $c.gridDirs
+    let nested = PathContext(os: ofWindows, appDir: share & r"\bin")
+    doAssert nested.gridSearchPaths(settings) ==
+      @[settings, share & r"\bin\grids", shareGrids], "the parent can be the share root"
+    let trailing = PathContext(os: ofWindows, appDir: share & "\\")
+    doAssert trailing.gridSearchPaths(settings) == @[settings, shareGrids]
+    let forward = PathContext(os: ofWindows, appDir: "//field/qc")
+    doAssert forward.gridSearchPaths(settings) == @[settings, r"//field/qc\grids"]
+    let extended = PathContext(os: ofWindows, appDir: r"\\?\unc\field\qc")
+    doAssert extended.gridSearchPaths(settings) == @[settings, r"\\?\unc\field\qc\grids"],
+      "the extended UNC path must also stop at the share root"
 
   block agentSocket:
     # next to the program when its folder is writable (a build, a portable folder)

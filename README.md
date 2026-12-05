@@ -66,6 +66,7 @@ those paths, counts grid files and creates the project grids folder in backgroun
 The vendor-map loader also checks its search folders in the background, independently of
 opening the startup project.
 Survey import, project reopen and underlay placement use the same paths to find datum grids.
+The program's grid search stops at the root of a Windows network share.
 Each row shows its count when available, and program rows show their full paths.
 The chooser shows why a folder could not be read completely or created, including
 permission errors while resolving links. It also shows why a job stopped.

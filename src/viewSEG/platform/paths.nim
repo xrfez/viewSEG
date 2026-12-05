@@ -206,17 +206,25 @@ proc vendorMapDirs*(c: PathContext): seq[string] =
 const GridFolderName* = "grids"
   ## the folder of coordinate transformation grid files, beside the program and in every project
 
+func gridParent(os: OsFamily; path: string): string =
+  result = parentOf(os, path)
+  if os == ofWindows and (result.startsWith(r"\\") or result.startsWith("//")):
+    let server = if result.toUpperAscii.startsWith(r"\\?\UNC\"): 8 else: 2
+    if result.find({'/', '\\'}, server) < 0:
+      result = path
+
 func gridSearchPaths*(c: PathContext; settingsGrids: string): seq[string] =
   ## The settings grid path, then the paths beside the executable and one directory
-  ## above it. Each path appears once, regardless of whether it exists.
+  ## above it, stopping at a Windows share root. Each path appears once, regardless
+  ## of whether it exists.
   deduplicate([settingsGrids, join(c.os, c.appDir, GridFolderName),
-    join(c.os, parentOf(c.os, c.appDir), GridFolderName)])
+    join(c.os, gridParent(c.os, c.appDir), GridFolderName)])
 
 proc gridCandidates*(c: PathContext): seq[(string, bool)] =
   ## The directories to search for coordinate transformation grid files, in
   ## order of preference, each with whether it exists: the user's own
   ## (`<configDir>/grids`), then the ones beside the program (`<appDir>/grids`,
-  ## then `<appDir>/../grids`: development, as in `assetDirs`). Each once.
+  ## then `<appDir>/../grids`). Each once, stopping at a Windows share root.
   for d in c.gridSearchPaths(join(c.os, c.configDir, GridFolderName)):
     result.add (d, c.isDir(d))
 

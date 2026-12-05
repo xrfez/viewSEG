@@ -574,6 +574,8 @@ drawn as the files give them.
 Startup lists the settings grid path first among the program-wide paths, followed by
 `grids` beside the executable and one directory above it. The open project's `grids`
 takes precedence over them. The list includes paths that may not exist yet.
+When the executable is at the root of a Windows network share, the program searches
+the share's own `grids` folder and stops there.
 Survey imports, including those started through agent control, project reopen and underlay
 placement search that same list for datum grids in their background jobs. A datum grid
 added to one of those folders is available to the next transform.
