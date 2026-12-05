@@ -15,6 +15,9 @@
 ## Seen to fail: with no style given for the filters' sets (so they are not
 ## drawn), "ringed" found no ring of the dead filter's colour at (1, 2).
 ##
+## A step that does not happen says the filters ticked then, and where the last
+## tick was clicked and where that tick is now.
+##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves map-filters-*.png there.
 ## Seen to fail: with the empty map skipping the renderer, the Layers popover showed plain
@@ -76,8 +79,13 @@ proc runMain() =
       let (x, y) = mapRcv(d.line, d.k)
       let p = f.screen(x, y)
       vec2(round(p.x), round(p.y))
+    var clicked = "" # the last tick clicked and where, said when a step does not happen
+    var clickedOn = mfDead
     proc filterTick(f: MapFilter): proc (f: FrameInfo) =
-      result = proc (fr: FrameInfo) = fr.click(fr.markOf("map.filter " & $f).tick)
+      result = proc (fr: FrameInfo) =
+        let p = fr.markOf("map.filter " & $f).tick
+        (clicked, clickedOn) = ("clicked " & $f & " at " & $p, f)
+        fr.click(p)
     proc ticked(f: MapFilter): proc (f: FrameInfo): bool =
       # (a proc of its own: a closure made in a loop would see the loop's last value)
       result = proc (fr: FrameInfo): bool = f in fr.core.settings.map.filters
@@ -150,7 +158,12 @@ proc runMain() =
           inc at
           started = false
         elif overdue(wait, 600, since):
-          failed = steps[at].name & " did not happen"
+          failed = steps[at].name & " did not happen (filters now " &
+            $f.core.settings.map.filters
+          if clicked.len > 0:
+            failed.add "; " & clicked & ", its tick now at " &
+              $f.markOf("map.filter " & $clickedOn).tick
+          failed.add ")"
           f.stop()
     let code = run(RunOptions(openPaths: @[sps.s, sps.r, fx.mapXps, shotPath],
       windowSize: (1400, 1100), theme: forceDark, userThemeDir: some(fx.dir / "no-user-themes"),
