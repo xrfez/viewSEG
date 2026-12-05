@@ -17,14 +17,16 @@
 ## clipper a taller row height: "a multiline failure increased the finished row height".
 ## Drawing the disabled bin showed a trash button on a required queued job.
 ## Offering it for any cancellable job also showed a trash button on QC 1.
+## Removing queuedOnly from the Waiting bin's command erased its queued-only flag.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves jobs-window.png there.
 
 import std/[math, monotimes, options, os]
+import imguin/cimgui
 import viewSEG/core/[geometry, state]
 import viewSEG/view/theme
-import viewSEG/ui/imgui/app
+import viewSEG/ui/imgui/[app, jobswindow, marks]
 import utils/waiting
 
 var gates: array[2, Gate]
@@ -43,6 +45,49 @@ proc refusedOpen(ctx: JobContext) {.gcsafe.} =
 
 func centre(r: Rect): Vec2 =
   vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y + r.size.y / 2))
+
+proc checkWaitingCommand() =
+  var st = initAppState()
+  defer: discard st.shutdown()
+  gates[0].close()
+  defer: gates[0].open()
+  let blocker = st.jobs.submit(JobSpec(title: "Hold", lane: jlBackground), held)
+  let id = st.jobs.submit(JobSpec(title: "Count grids", lane: jlBackground,
+    showWaitingRemove: true), held)
+  let ctx = igCreateContext(nil)
+  defer: igDestroyContext(ctx)
+  let io = igGetIO_Nil()
+  io.IniFilename = nil
+  io.DisplaySize = ImVec2_c(x: 800, y: 600)
+  io.DeltaTime = 1.0 / 60
+  io.BackendFlags = ImGui_BackendFlags_RendererHasTextures.cint
+  var marks: Marks
+  proc frame(): JobsOutput =
+    marks.setLen 0
+    igNewFrame()
+    igSetNextWindowPos(ImVec2_c(x: 30, y: 30), ImGui_Cond_Always.cint, ImVec2_c())
+    igSetNextWindowSize(ImVec2_c(x: 600, y: 450), ImGui_Cond_Always.cint)
+    result = drawJobs("Jobs", st, EverforestDark, marks)
+    igRender()
+  doAssert waitUntil(st.jobs.info(blocker).get.state == jsRunning), "the lane was not held"
+  doAssert st.jobs.info(id).get.state == jsQueued, "the grid count was not waiting"
+  discard frame()
+  discard frame()
+  var at: Vec2
+  for (name, rect) in marks:
+    if name == "jobs.remove Count grids": at = rect.centre
+  doAssert at.x > 0, "the Waiting trash button was not drawn"
+  ImGuiIO_AddMousePosEvent(io, at.x, at.y)
+  discard frame()
+  ImGuiIO_AddMouseButtonEvent(io, 0, true)
+  discard frame()
+  ImGuiIO_AddMouseButtonEvent(io, 0, false)
+  let output = frame()
+  doAssert output.commands.len == 1 and output.commands[0].kind == ckRemoveJob and
+    output.commands[0].job == id, "the Waiting trash button did not send a remove command"
+  doAssert output.commands[0].queuedOnly,
+    "the Waiting trash button did not send a queued-only remove command"
+
 var
   stage = 0
   wait = 0             # frames since the stage began, at `since`
@@ -149,6 +194,8 @@ proc onFrame(f: FrameInfo) =
 
 proc main*() =
 
+  checkWaitingCommand()
+  gates[0].close()
   let tmp = getTempDir() / ("viewseg-tguijobs-" & $getCurrentProcessId())
 
   let code = run(RunOptions(windowSize: (1600, 1000), theme: forceDark,
