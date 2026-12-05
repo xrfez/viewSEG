@@ -45,6 +45,7 @@ sort, a summary you can read at a glance, and a CSV for the daily report.
 
 Background work appears in the Jobs window. The Waiting bin cancels a queued project open or
 grid count and takes it off the list. **Clear the list** removes finished entries.
+In agent control, `remove job` accepts `queuedOnly` to keep a row if the job has already finished.
 
 **Vibrator QC.** Phase, force, frequency and distortion for every sweep, judged against
 the sweep the project planned and not only against the reference the vibrator recorded. A

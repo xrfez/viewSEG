@@ -330,7 +330,7 @@ type
       ## the open file's id
     of ckCancelJob, ckRemoveJob:
       job*: JobId ## the job's id
-      queuedOnly*: bool ## keep a finished job when removing from Waiting
+      queuedOnly*: bool ## ckRemoveJob: keep a finished job when removing from Waiting
     of ckReorderJob:
       reordered*: JobId ## the job's id
       position*: int ## 0 runs next

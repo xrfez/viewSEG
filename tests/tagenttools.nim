@@ -61,6 +61,7 @@
 ## With a header-only file open, the reply and map must both say that enabled record filters are
 ## not checked because no record is shown. A signature record still says noise does not apply.
 ## With the old schema, the state tool still advertised a revision and paging for flagged stations.
+## Without the remove-job annotation, cancel job advertised and decoded queuedOnly.
 
 import std/[base64, json, math, monotimes, os, sequtils, sets, strutils, tables, times]
 import viewSEG/core/[components, geometry, receivergather, session, settingsnif, state]
@@ -271,6 +272,7 @@ proc main*() =
     doAssert kindOf(parseJson("""{"kind":"Show File"}"""), k) == "" and k == ckShowFile
     doAssert kindOf(parseJson("""{"kind":"export messages"}"""), k) == "",
       "export messages was refused before the door"
+
     doAssert "preferences" in kindOf(parseJson("""{"kind":"settings"}"""), k)
     doAssert "no command" in kindOf(parseJson("""{"kind":"rm -rf"}"""), k)
     doAssert kindOf(parseJson("[]"), k).len > 0 and kindOf(parseJson("{}"), k).len > 0
@@ -280,6 +282,21 @@ proc main*() =
     problems.setLen 0
     decode(parseJson("""{"fixedClip":null,"gainDb":-6}"""), d, "display", problems)
     doAssert problems.len == 0 and d.fixedClip != d.fixedClip and d.gainDb == -6
+
+  block queuedOnlyForRemoval:
+    let args = %*{"kind": "cancel job", "job": 7, "queuedOnly": true}
+    var cancel = newCommand(ckCancelJob)
+    var remove = newCommand(ckRemoveJob)
+    var problems: seq[string]
+    decodeFields(args, cancel, problems)
+    doAssert takes(ckCancelJob) == @["job"] and
+      problems == @["\"cancel job\" takes no field \"queuedOnly\""],
+      "cancel job takes " & $takes(ckCancelJob) & " and returned " & $problems
+    problems.setLen 0
+    args["kind"] = %"remove job"
+    decodeFields(args, remove, problems)
+    doAssert takes(ckRemoveJob) == @["job", "queuedOnly"] and
+      problems.len == 0 and remove.queuedOnly and remove.job == JobId(7), $problems
 
   block mapFilters:
     withFixtures fx:
