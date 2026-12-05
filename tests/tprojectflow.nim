@@ -40,6 +40,8 @@
 ## drop gave no read refusal" fail.
 ## Routing cancelled classifications makes "a cancelled drop asked to restart" fail.
 ## Accepting an old drop's result makes "a replaced drop asked to restart" fail.
+## Waiting for idle workers makes the data-file and usable-drop checks fail when
+## classification and its follow-up listing or inspection finish just after inbox drains.
 ## Skipping restart after a usable drop makes "a usable drop did not ask to restart" fail.
 ## Waiting for idle workers instead of a fresh refusal fails with "unreadable: "
 ## when the drop classification and its inspection each finish just after an inbox drain.
@@ -226,8 +228,8 @@ proc checkOpenBeforeRestart(fx: Fixtures) =
   let dataInProject = held / "data.sgd"
   copyFile(record, dataInProject)
   st.apply Command(kind: ckBrowse, paths: @[dataInProject], projectDrop: true)
-  doAssert st.settle(st.jobs.active.len == 0)
-  doAssert st.fileList.folder == held and st.fileList.entries.anyIt(it.path == dataInProject),
+  doAssert st.settle(st.fileList.folder == held and
+    st.fileList.entries.anyIt(it.path == dataInProject)),
     "a data file drop was treated as its parent project"
 
   let goodDoc = good / ProjectFileName
@@ -236,8 +238,8 @@ proc checkOpenBeforeRestart(fx: Fixtures) =
     defer: release(goodDoc)
     st.apply Command(kind: ckBrowse, paths: @[good], projectDrop: true)
     doAssert st.settle(hung() > 0)
-    let active = st.jobs.active
-    doAssert active.len == 1 and st.jobs.cancel(active[0].id)
+    let checks = st.jobs.active.filterIt(it.spec.title == "Check " & good.extractFilename)
+    doAssert checks.len == 1 and st.jobs.cancel(checks[0].id)
   doAssert st.settle(st.jobs.active.len == 0)
   doAssert not st.relaunchWanted, "a cancelled drop asked to restart"
 
@@ -270,8 +272,7 @@ proc checkOpenBeforeRestart(fx: Fixtures) =
   doAssert not st.relaunchWanted, "replaced Open asked to restart"
 
   st.apply Command(kind: ckBrowse, paths: @[good], projectDrop: true)
-  doAssert st.settle(st.jobs.active.len == 0)
-  doAssert st.relaunchWanted,
+  doAssert st.settle(st.relaunchWanted),
     "a usable drop did not ask to restart: " & st.openRefusal
   doAssert st.relaunchProject == canonical(good)
   doAssert not fileExists(good / OwnerName), "the inspection wrote an owner file"
