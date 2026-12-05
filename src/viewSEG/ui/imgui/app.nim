@@ -946,8 +946,9 @@ proc followSettings(ui: var Ui) =
 proc ask(ui: Ui; kind: DialogKind; location = ""; explicit = false) =
   ## Shows the file dialog `kind`; its answer comes as a shell event (from
   ## `RunOptions.dialogs` when a test gives one). It starts at `location` when
-  ## `explicit` (a folder or file the user is editing) and it exists, else where
-  ## this picker was last used (`pickerplaces.startAt`), else at `location`.
+  ## `explicit` (a folder or file the user is editing) and its folder exists, else where
+  ## this picker was last used, else at `location`. If the check times out,
+  ## the dialog opens at the explicit location or the system default.
   let at = ui.core.settings.pickerPlaces.startAt(kind.pickerName, location, explicit,
     kind.isSaveDialog)
   if ui.dialogs == nil:

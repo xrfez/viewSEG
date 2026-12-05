@@ -15,7 +15,8 @@ it where the survey says it is, and did the vibrator do what it should have done
   licence server, no database server, no installer. Unzip it on a laptop and open a file.
 - **It is fast.** Records open as you step through them, including from a folder that is
   still being written or a slow network drive. Large files are read in the background and
-  the window never waits for them.
+  the window never waits for them. File and folder pickers wait up to one second to check
+  their starting folder.
 - **It checks, and says why.** Every verdict comes with its reason in plain words and the
   limits it was judged against. Nothing is corrected silently: a reversed polarity or a
   moved station is reported as a finding, never hidden.

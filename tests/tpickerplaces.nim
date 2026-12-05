@@ -9,9 +9,13 @@
 ## found the first picker's folder gone; with `nearestFolder` returning the folder
 ## whether or not it exists, `goneFolder` started in a folder that is not there;
 ## with the table left out of the settings writer, `roundTrip` read it back empty.
+## Without the explicit timeout fallback, `timedOut` lost the explicit location.
+## With timed-out replies left registered, `timedOut` could not probe again.
+## Reading an expired reply made the next picker use the previous location.
 
-import std/[os, strutils]
+import std/[monotimes, os, strutils, times]
 import viewSEG/core/[pickerplaces, settings, settingsnif]
+import utils/faultyfs
 
 proc main*() =
   let tmp = getTempDir() / ("viewseg_tpickerplaces_" & $getCurrentProcessId())
@@ -89,6 +93,26 @@ proc main*() =
     let back = readSettings(text, "settings.nif", Settings(), problems)
     doAssert problems.len == 2, $problems
     doAssert back.pickerPlaces.len == 1
+
+  block timedOut:
+    let folder = tmp / "a"
+    var t: seq[PickerPlace]
+    t.remember("openFolder", folder)
+    install()
+    defer:
+      setFsHook(nil)
+      setIoHook(nil)
+    fault(folder, fkDelay, {foStat}, initDuration(milliseconds = 1500))
+    let clicked = getMonoTime()
+    doAssert t.startAt("openFolder", folder, true, false) == folder,
+      "the timeout lost the explicit location"
+    doAssert getMonoTime() - clicked < initDuration(milliseconds = 1200),
+      "the explicit location check exceeded 1.2 s"
+    doAssert t.startAt("openFolder", "", false, false) == "",
+      "a late reply started a later picker"
+    fault(folder, fkNone, {foStat})
+    doAssert t.startAt("openFolder", "", false, false) == folder & DirSep,
+      "the picker could not probe again after a timed-out reply arrived"
 
   removeDir(tmp)
   echo "tpickerplaces: ok"

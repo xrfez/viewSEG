@@ -273,9 +273,12 @@ once in Messages and keeps its list.
 
 ### Files on a network drive
 
-viewSEG never waits for a drive in its window: listing a folder, opening a file, reading
-its traces and saving the settings all happen on threads of their own, so the window keeps
-drawing, and every button works, however slow the drive is.
+Listing a folder, opening a file, reading its traces and saving the settings all happen
+in the background, so the window stays responsive however slow the drive is.
+
+- **File and folder pickers.** The window pauses for up to one second while viewSEG
+  checks where to start. If the drive takes longer, the picker opens at the location
+  you explicitly chose or at the system default.
 
 - **A drive that stops answering.** After 3 seconds without an answer viewSEG says so where
   you wait: in the Seismic window ("Reading shot12.sgd: not answering for 12 s"; the plot

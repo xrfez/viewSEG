@@ -396,7 +396,9 @@ for, let the user go on, and quit.
   the folder listed last is listed again at start by the listing (a folder gone is said
   quietly); the layouts are listed on the disk thread; a settings reset's backup gets its
   free name there; the folder's watch makes no call under the lock the UI thread takes;
-  native dialogs run outside this thread (SDL). The locks the UI thread takes (the inbox,
+  native dialogs run outside this thread (SDL). Before showing a picker, the UI waits
+  up to one second for its start-folder probe on a worker. The picker falls back to its
+  explicit location or the system default. The locks the UI thread takes (the inbox,
   the jobs, each reader's, the watch's, the disk thread's) are never held over a call.
 - **Nothing waits for a stuck thread without a bound.** A running job beats as it
   reports (`progress`, `setPhase`); one silent for `StallAfter` (3 s) does not answer
