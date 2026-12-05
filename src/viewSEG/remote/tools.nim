@@ -95,6 +95,8 @@ type
     drawnView*: proc (panel: PanelId; view: var Viewport): bool {.closure.}
       ## the view `panel`'s picture was last drawn for; false when the
       ## frontend draws no picture of that panel
+    plotDrawn*: proc (mark: string): bool {.closure.}
+      ## Whether a plot's drawing area was marked in the last frame.
     generateExplain*: proc (): GenerateExplain {.closure.}
       ## The explanations of Generate's previews, as drawn in the last frame.
     plotAxes*: proc (id: string): PlotAxes {.closure.}
@@ -1265,7 +1267,10 @@ proc vendorJson(v: VendorShown): JsonNode =
         "flags": f.flags}
     result.add %*{"map": b.map, "mapFile": b.mapFile, "block": b.name, "fields": fields}
 
-proc headersJson(state: AppState; limit: int): JsonNode =
+proc plotWasDrawn(fe: Frontend; mark: string): bool =
+  fe.plotDrawn != nil and fe.plotDrawn(mark)
+
+proc headersJson(state: AppState; fe: Frontend; limit: int): JsonNode =
   ## The Headers window: its tab and toggles, what it has on screen (what its
   ## reader reads), the traces its Trace tab is about and what was read of
   ## them, and the facts its Summary gives of the file the plot shows (read
@@ -1304,7 +1309,7 @@ proc headersJson(state: AppState; limit: int): JsonNode =
     let wanted = if ins.table.scope == tsFile: 0 ..< s.len
                  elif g in 0 ..< s.gathers.len: s.gathers[g].traces
                  else: 0 .. -1
-    if ipTable in ins.parts and tab.hasGraphFor(ins.table) and
+    if fe.plotWasDrawn("table.explain") and ipTable in ins.parts and tab.hasGraphFor(ins.table) and
         tab.isAnswerOf(s.path, int(s.id), wanted, ins.table):
       result["table"]["explain"] = %explainHeaderGraph(ins.table, tab.catalogue)
     template facts: untyped = s.facts
@@ -1611,7 +1616,7 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
           "sources": toJson(l.counts[prSource]), "receivers": toJson(l.counts[prReceiver])}}
     r["survey"] = layers
     r["surveyMissingGrids"] = state.missingGridsJson
-  if "headers" in wanted: r["headers"] = state.headersJson(limit)
+  if "headers" in wanted: r["headers"] = state.headersJson(fe, limit)
   if "properties" in wanted: r["properties"] = state.propertiesJson()
   if "displayPresets" in wanted:
     var list = newJArray()

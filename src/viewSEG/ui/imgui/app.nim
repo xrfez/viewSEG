@@ -2246,6 +2246,7 @@ proc frontendOf(ui: ptr Ui; minimized: bool): Frontend =
         region: var PixelRect): Shot =
       Shot(error: "the window is minimized")
   else:
+    result.plotDrawn = proc (mark: string): bool = FrameInfo(ui: ui).markOf(mark).size.x > 0
     result.generateExplain = proc (): GenerateExplain = ui.refs.generateExplain
     result.shoot = proc (target: string): Shot = ui[].shoot(target)
     result.shootStrip = proc (panel: PanelId; ask: StripAsk; breaks: FirstBreaks;

@@ -17,13 +17,16 @@
 ## survey did not happen"; with the tooltip's text another plot's, the hover's
 ## "plot.explain says ..." mismatch; with the icon an InvisibleButton, "reaches
 ## the trace under it did not happen" (the icon took the click).
+## With the frontend reporting every plot mark as drawn, "Headers explains a graph it did not draw".
 ##
 ## Needs a display: run under the tester (it gives each test its own).
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves explain-seismic.png and explain-spectrum.png there.
 
-import std/[math, monotimes, options, os, strutils]
+import std/[json, math, monotimes, options, os, strutils]
 import viewSEG/core/[explain, geometry, join, state]
+import viewSEG/remote/tools
 import viewSEG/ui/imgui/[app, plotwindows]
+from viewSEG/ui/imgui/windows import askClose, awHeaders
 import viewSEG/view/maplayers
 import utils/[fixtures, waiting]
 
@@ -36,6 +39,9 @@ type
     done: proc (f: FrameInfo): bool
 
 func centre(r: Rect): Vec2 = vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y + r.size.y / 2))
+
+proc report(f: FrameInfo; parts: string): JsonNode =
+  parseJson(parseJson(f.core.stateReport(f.frontend, parts))["content"][0]["text"].getStr)
 
 template panel(f: FrameInfo): untyped = f.core.panels[f.core.findPanel(MainPanel)]
 
@@ -364,6 +370,24 @@ proc main*() =
     click("table.graph keys.offset")
     step("the graph", noop, proc (f: FrameInfo): bool = f.markOf("table.explain").size.x > 0)
     hoverHas("table.explain", ["the column \"", "the record shown", "Reading it: "])
+    const headersPart = """{"parts":["headers"]}"""
+    var graph: TableView
+    step("the drawn graph in state", noop, proc (f: FrameInfo): bool =
+      graph = f.core.inspection.table
+      let text = f.report(headersPart)["headers"]["table"]["explain"].getStr
+      doAssert text == explain(pkHeaderGraph, graphFacts("Offset", "the record shown")), text
+      true)
+    click("headers.tab summary")
+    proc unseenGraph(f: FrameInfo): bool =
+      if f.markOf("table.explain").size.x > 0: return false
+      f.apply(Command(kind: ckInspect, inspect: {ipTable}, table: graph))
+      if not f.core.inspection.answer.table.hasGraphFor(graph): return false
+      doAssert not f.report(headersPart)["headers"]["table"].hasKey("explain"),
+        "Headers explains a graph it did not draw"
+      true
+    step("Summary with a graph requested", noop, unseenGraph)
+    step("closed Headers with a graph requested", proc (f: FrameInfo) = askClose(awHeaders),
+      proc (f: FrameInfo): bool = f.markOf("headers").size.x == 0 and f.unseenGraph)
 
     var at = 0
     var started = false

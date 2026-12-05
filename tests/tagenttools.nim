@@ -89,6 +89,8 @@
 ## With Headers graph explain omitted, "missing or incorrect Headers graph explanation: record".
 ## Removing the graph availability check gives "a Headers table without a graph has an explanation".
 ## Removing the answered graph field check gives "Headers explains an unanswered graph".
+## Removing the frontend graph check gives "Headers explains a graph it did not draw".
+## Without checking for a frontend plot hook, a Headers report without a frontend faults.
 ## With map explain omitted, "missing or incorrect map explanation". With its plot
 ## availability check removed, "an empty map has an explanation".
 ## With panel explain omitted, "missing or incorrect plot explanation: seismic".
@@ -1030,26 +1032,35 @@ proc main*() =
 
     block headersGraphExplain:
       let parts = """{"parts":["headers"]}"""
+      var graphDrawn = true
+      let headersFe = Frontend(plotDrawn: proc (mark: string): bool =
+        graphDrawn and mark == "table.explain")
       for (scope, words) in [(tsRecord, "the record shown"), (tsFile, "the whole file")]:
         let view = TableView(fields: @["keys.offset"], scope: scope, graph: "keys.offset",
           rows: 0..10)
         st.apply Command(kind: ckInspect, inspect: {ipTable}, table: view)
         doAssert st.settle(st.inspection.answer.table.view.scope == scope and
           st.inspection.answer.table.graphMin.len > 0)
-        let table = st.stateReport(fe, parts).body["headers"]["table"]
+        let table = st.stateReport(headersFe, parts).body["headers"]["table"]
         doAssert table.getOrDefault("explain").getStr ==
           explain(pkHeaderGraph, graphFacts("Offset", words)),
           "missing or incorrect Headers graph explanation: " & $scope
+      graphDrawn = false
+      doAssert not st.stateReport(headersFe, parts).body["headers"]["table"].hasKey("explain"),
+        "Headers explains a graph it did not draw"
+      doAssert not st.stateReport(Frontend(), parts).body["headers"]["table"].hasKey("explain"),
+        "Headers explains a graph with no frontend"
+      graphDrawn = true
       var next = st.inspection.table
       next.graph = "keys.rcvPoint"
       st.apply Command(kind: ckInspect, inspect: {ipTable}, table: next)
       doAssert st.inspection.answer.table.view.graph == "keys.offset",
         "the previous Headers graph was cleared before the new answer"
-      doAssert not st.stateReport(fe, parts).body["headers"]["table"].hasKey("explain"),
+      doAssert not st.stateReport(headersFe, parts).body["headers"]["table"].hasKey("explain"),
         "Headers explains an unanswered graph"
       st.apply Command(kind: ckInspect, inspect: {ipTable},
         table: TableView(fields: @["keys.offset"], rows: 0..10))
-      doAssert not st.stateReport(fe, parts).body["headers"]["table"].hasKey("explain"),
+      doAssert not st.stateReport(headersFe, parts).body["headers"]["table"].hasKey("explain"),
         "a Headers table without a graph has an explanation"
       st.apply Command(kind: ckInspect)
 
