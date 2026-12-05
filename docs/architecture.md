@@ -86,8 +86,8 @@ receiver's line and point, including ranges at different indices. Shot identity 
 from the timed log match, so reshoots can contribute separately. A sliced trace must
 name the matched shot’s source station inside the receiver’s O calls. A called shot/receiver pair
 establishes presence once even when a trace is killed or its samples fail to decode.
-Quality counts one observation per pair and physical component, preferring a usable copy
-and breaking ties in recording order. SEG-D group indices remain distinct within the same
+Quality counts one observation per pair and physical component. It prefers usable copies
+with finite RMS and breaks ties in recording order. SEG-D group indices remain distinct within the same
 reporting family. Equivalent SEG-Y axis codes share a key. A key with any non-killed copy also contributes to the
 non-killed count. Receiver rows apply log validity. Source rows keep the measurements of all
 timed shots. The reducer keeps calls, unlisted pairs and observations in a

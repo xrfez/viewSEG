@@ -4,6 +4,7 @@
 ## Seen to fail when the SEG-D group index was replaced by its reporting family.
 ## Seen to fail when a sliced trace could use a timed match with different or missing keys.
 ## Seen to fail without file-backed TEMP storage or its configured cache size.
+## Seen to fail when an all-NaN first copy kept its place over a finite RMS copy.
 ## Repeating an unlisted receiver with another component initially diagnosed it twice.
 
 import std/[assertions, options, sets, tables]
@@ -122,6 +123,9 @@ proc main*() =
     var a = trace(1)
     a.shot = shot
     a.rms = some(2.0)
+    var nanCopy = a
+    nanCopy.rms = none(float64)
+    nanCopy.flags = {afNonFinite}
     var again = a
     again.shot = query(Again, 1)
     var voided = trace(1, 4)
@@ -144,7 +148,7 @@ proc main*() =
     var aux = a
     aux.keys.status = tsAuxiliary
     var b = initJobCountBuild("receiver.sgy")
-    b.addReceiverGather(plan, o, at(1, 1), [a, a, aux, voided, extra, untimed, unplaced])
+    b.addReceiverGather(plan, o, at(1, 1), [nanCopy, a, aux, voided, extra, untimed, unplaced])
     b.addReceiverGather(plan, o, at(1, 2), [a, again, unknown, other])
     b.addReceiverGather(plan, o, at(4), [extra])
     b.addReceiverGather(plan, o, at(Inf), [extra])
@@ -158,6 +162,8 @@ proc main*() =
     doAssert r.sources[2].expected == 1 and r.sources[2].loaded == 1, "void shots keep S presence"
     doAssert r.sources[2].all.faults[qfHeaderDead] == 1 and r.sources[2].all.unusable == 1
     doAssert r.sources[2].all.rmsCount == 0, "header-dead decode failure has no RMS weight"
+    doAssert r.sources[0].all.rmsCount == 1 and r.sources[0].all.rmsSum == 2.0,
+      "a sliced copy with finite samples supplies RMS after an all-NaN copy"
     doAssert r.issues(jciDuplicate) == 2, "receiver parts deduplicate and auxiliaries are excluded"
     doAssert r.issues(jciUnmatched) == 2 and r.issues(jciUnlisted) == 1,
       "missing O, untimed traces and sources outside O are diagnosed"
@@ -277,6 +283,34 @@ proc main*() =
     doAssert source.all.weakTested == 0, "failed decodes cannot be tested for weak"
     doAssert source.all.noisy == 0 and source.all.weak == 0, "judgments need tested denominators"
     doAssert source.all.faults[qfNonFinite] == 1
+
+  block finiteDuplicate:
+    var b = initJobCountBuild("finite-copy.sgy")
+    var nonFinite = trace(1)
+    nonFinite.flags = {afNonFinite}
+    nonFinite.rms = some(NaN)
+    var finite = trace(1)
+    finite.flags = {afNonFinite, afClipped}
+    finite.rms = some(5.0)
+    b.addShotGather(plan, shot, calls, [nonFinite])
+    b.addShotGather(plan, shot, calls, [finite, nonFinite])
+    let r = b.finishJobCountRows(plan)
+    let source = r.sources[0].all
+    doAssert source.traces == 1 and r.issues(jciDuplicate) == 2
+    doAssert source.rmsCount == 1 and source.rmsSum == 5.0,
+      "a copy with finite samples supplies RMS even when the first copy is all NaN"
+    doAssert source.faults[qfNonFinite] == 1 and source.faults[qfClipped] == 1
+
+  block unmeasuredUsableDuplicate:
+    var b = initJobCountBuild("live-copy.sgy")
+    var killed = trace(1)
+    killed.killed = true
+    var live = trace(1)
+    live.flags = {afConstant}
+    b.addShotGather(plan, shot, calls, [killed, live])
+    let source = b.finishJobCountRows(plan).sources[0].all
+    doAssert source.faults[qfConstant] == 1,
+      "a usable copy keeps its findings even without an RMS measurement"
 
   block missingNamedComponent:
     var b = initJobCountBuild("components.sgy")

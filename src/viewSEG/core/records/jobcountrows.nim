@@ -184,7 +184,9 @@ func measurement(t: JobTraceObservation): Measurement =
       result.weak = t.weak
 
 func copyRank(m: Measurement): int64 =
-  int64(not (m.killed or m.unusable))
+  if m.killed or m.unusable: 0'i64
+  elif m.rms.isSome: 2'i64
+  else: 1'i64
 
 func faultMask(faults: set[Finding]): int64 =
   for finding in faults:
