@@ -9966,7 +9966,8 @@ proc reopenIfImportClosed(state: var AppState; store: StoreId) =
   state.adoptRecords(force = true)
 
 proc leaveProject(state: var AppState; restoreUser: bool; switchRecords = true) =
-  ## Saves and closes the project. At a switch, the next project adopts its store and layout.
+  ## Saves and closes the project, dropping any pending profile change note.
+  ## At a switch, the next project adopts its store and layout.
   template p: untyped = state.project
   if p.dir.len == 0: return
   state.cancelShotStores()
@@ -9976,6 +9977,8 @@ proc leaveProject(state: var AppState; restoreUser: bool; switchRecords = true) 
   state.clearSession()
   state.forgetFileMemory()
   state.resetDerived()
+  state.profileNoteAt = MonoTime()
+  state.profileNoteBase = VibQcProfile()
   for job in [p.surveyJob, p.lookJob, p.originalsJob]:
     if job != NoJob: discard state.jobs.cancel(job, force = true)
   state.releaseLock()

@@ -35,15 +35,17 @@
 ## when typed (`setSwitch`); the file's hold-down taking the place of a typed force not applied
 ## (`setSwitch`); the sets of weights listed only for two vibrators, and no sensitivity sets
 ## (`fleetCases`).
+## With the profile note reset left out of project cleanup, the pending note and its
+## comparison baseline survived the close or switch.
 ## Not mutated: that an agent's polarity is never saved (it is the existing `keeps` rule); the
 ## words of the three kinds of polarity beyond "opposite", "in phase" and "unclear".
 
-import std/[json, math, os, sequtils, strutils, times]
+import std/[importutils, json, math, monotimes, os, sequtils, strutils, times]
 import parseSEG
 import parseSSDAT
 import parseSSVIB
 import viewSEG/core/[analysis, sigjudge, persist, plotoptions, settings, signatures, state, units,
-  vendormaps]
+  vendormaps, vibprofile]
 import viewSEG/remote/tools
 import utils/[fixtures, sigfiles, waiting]
 
@@ -281,6 +283,36 @@ proc main*() =
         discard agent.shutdown()
         doAssert loadSettings(dir2 / "settings.nif").settings.vibRoles.len == 0,
           "an agent's polarity was kept"
+
+  block project_profile_note:
+    privateAccess(AppState)
+    for close in [true, false]:
+      withFixtures fx:
+        var st = started(fx.dir)
+        defer: discard st.shutdown()
+        let first = fx.dir / "first"
+        let second = fx.dir / "second"
+        # Create the switch target before queuing a note in the first project.
+        st.apply Command(kind: ckNewProject, projectPath: second, projectName: "Second")
+        doAssert st.settle(st.project.dir == second)
+        st.apply Command(kind: ckNewProject, projectPath: first, projectName: "First")
+        doAssert st.settle(st.project.dir == first)
+        let w = st.window(datFile(fx.dir, "a.dat", datOf(-1)))
+        var p = st.plots[w].params
+        p.targetPct = 70
+        st.change(w, p)
+        st.persist(getMonoTime() + initDuration(seconds = 10))
+        p = st.plots[w].params
+        p.targetPct = 80
+        st.change(w, p)
+        doAssert st.profileNoteAt != MonoTime(), "the profile edit did not queue a note"
+        doAssert st.profileNoteBase.targetPct == 70, "the profile note has no baseline"
+        let transition = if close: "closing" else: "switching"
+        if close: st.apply Command(kind: ckCloseProject)
+        else: st.apply Command(kind: ckOpenProject, projectPath: second)
+        doAssert st.settle(st.project.dir == (if close: "" else: second))
+        doAssert st.profileNoteAt == MonoTime(), transition & " left a profile note pending"
+        doAssert st.profileNoteBase == VibQcProfile(), transition & " kept the profile baseline"
 
   block automatic:
     block:

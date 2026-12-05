@@ -144,6 +144,7 @@ after a project change, the message box and log show the system's reason.
 New project locks the destination and checks that it is empty before writing the project.
 If creation fails, viewSEG removes what it just created while keeping any lock it acquired.
 The error names any files or folders that could not be removed.
+Vibrator QC profile change messages belong to the project where the edits were made.
 
 **Spectra and analysis.** Amplitude spectra of any window of traces, live as you move,
 plus correlation of uncorrelated vibroseis records, slicing of continuous recordings by
