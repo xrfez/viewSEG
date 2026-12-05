@@ -15865,7 +15865,7 @@ proc takeReferences(state: var AppState; m: sink Msg) =
     if n.act == raFailed and n.failure.len > 0:
       state.log.add(sevWarning, "references", n.failure & ".")
     return
-  let loaded = n.act != raFailed
+  let loaded = not n.unread
   if n.home.len > 0 and n.home == state.mainRefsHome:
     state.mainRefs = n.index
     state.mainRefsLoaded = loaded

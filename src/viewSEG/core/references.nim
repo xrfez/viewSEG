@@ -201,6 +201,7 @@ type
     index*: ReferenceIndex
     act*: RefAct
     failure*: string
+    unread*: bool                 ## the archive's index could not be read
     id*: string
     name*: string
     window*: int                  ## raViewed: the window it is for
