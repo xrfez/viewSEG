@@ -79,10 +79,13 @@
 ## With the unqualified reconnect instruction restored, the handshake wording check failed.
 ## With the old asking-step sentence, resetSettingsPermanentlyRefused failed at Write.
 
+## With panel explain omitted, "missing or incorrect plot explanation: seismic".
+## With its plot availability check removed, "an empty Seismic window has an explanation".
+
 import std/[base64, json, math, monotimes, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
-import viewSEG/core/[agentlevel, components, coords, crsdef, geometry, noisearea, outputbatch,
-  outputjobs, qualityjobs, receivergather, session, settingsnif, state]
+import viewSEG/core/[agentlevel, components, coords, crsdef, explain, geometry, noisearea,
+  outputbatch, outputjobs, qualityjobs, receivergather, session, settingsnif, state]
 import viewSEG/remote/[protocol, schema, tools]
 import utils/[fixtures, noisefiles, sigfiles, waiting]
 
@@ -759,6 +762,28 @@ proc main*() =
     doAssert answer["content"][1]["text"].getStr == "plot: 80 x 20 pixels"
     doAssert pictureAnswer(picture, huge).isError and pictureAnswer(picture, broken).isError
     doAssert pictureAnswer(picture, nil).isError
+
+  block seismicExplain:
+    withFixtures fx:
+      var st = initAppState()
+      let fe = Frontend()
+      let parts = """{"parts":["panels"]}"""
+      var applied = false
+      doAssert not st.stateReport(fe, parts).body["panels"][0].hasKey("explain"),
+        "an empty Seismic window has an explanation"
+      let path = fx.spectrumAuxSegy()
+      doAssert not st.runCommand(fe, $(%*{"kind": "show file", "path": path}), applied).isError
+      doAssert not st.runCommand(fe, """{"kind":"aux window","onScreen":true}""", applied).isError
+      doAssert st.settle(st.panel(MainPanel).laidOut and st.auxIndex >= 0 and
+        st.panels[st.auxIndex].laidOut and st.panels[st.auxIndex].layout.traces > 0)
+      let panels = st.stateReport(fe, parts).body["panels"]
+      doAssert panels.len == 2
+      for k in [st.findPanel(MainPanel), st.auxIndex]:
+        let panel = panels[k]
+        doAssert panel.getOrDefault("explain").getStr == st.explainSeismic(k),
+          "missing or incorrect plot explanation: " & panel["role"].getStr
+      doAssert not st.runCommand(fe, """{"kind":"aux window","onScreen":false}""", applied).isError
+      doAssert st.stateReport(fe, parts).body["panels"].len == 1
 
   withFixtures fx:
     let path = fx.surveySegy()

@@ -715,6 +715,8 @@ proc panelJson(state: AppState; k: int; fe: Frontend; limit: int): JsonNode =
     "view": toJson(p.view), "canGoBack": p.back.len > 0, "header": toJson(p.header),
     "correlate": state.correlateOn, "correlating": state.correlating,
     "level": toJson(p.level), "levelOver": p.levelSampling}
+  if p.laidOut and p.layout.traces > 0 and p.layout.samples > 0:
+    result["explain"] = %state.explainSeismic(k)
   let i = state.shownFile(k)
   if i >= 0:
     let s = state.sessions[i]

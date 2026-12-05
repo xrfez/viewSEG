@@ -140,6 +140,11 @@ Each entry has the grid file's `name` and download `url`, as shown by **Datum gr
 the Project window. The URL is `""` when none is available, and the list is empty when the
 survey has no missing grids.
 
+### Plot explanations in state
+
+The Seismic and Aux entries in `panels` each include `explain` when they have a plot.
+The text comes from the plot’s Explain menu.
+
 ### Commands
 
 The `command` tool's arguments are a command, as the window's controls make them. Its
