@@ -22,6 +22,8 @@
 ## not"); the "Field records against the XPS" row's status set to `not
 ## applicable` ("`recordCompleteness` is named in src/, but its rows say not
 ## applicable").
+## Naming the stdlib epsilon in the settings reader failed "coverage counts the settings
+## reader as using the AGC epsilon".
 
 import std/[assertions, os, sequtils, sets, strutils, tables]
 import ../tools/coverage
@@ -160,6 +162,8 @@ x.`[]=`(1)
   block the_page_is_complete_and_true:
     let r = run(root)
     doAssert r.libs.len == 2, "both libraries read"
+    doAssert r.coverage.nameStatus[1]["epsilon"] == stNotApplicable,
+      "coverage counts the settings reader as using the AGC epsilon"
     for l in r.libs:
       echo "tcoverage: ", l.name, " ", l.version, " (", l.source, "): ", l.names.len,
         " exported names, ", l.enumValueOwners.len, " enum values"

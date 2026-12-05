@@ -26,11 +26,13 @@
 ## the import parsed on the UI thread (`readSettings(m.content, ...)` in
 ## `takeIn`), `importHoldsNoFrame` found a frame held 51 ms; with the threads for the folder
 ## reports not given to the jobs, `itemThreadsApplied` found the old number.
+## Allowing zero failed "unusable noise value: 0.0". Removing the upper bound failed
+## "unusable noise value: inf".
 ##
 ## Runs alone: it bounds the time taking in an import holds a frame (25 ms).
 
 import std/[math, monotimes, os, random, sequtils, strutils, times]
-import viewSEG/core/[foldsplit, geometry, itempool, outputrevision, state]
+import viewSEG/core/[foldsplit, geometry, itempool, nif, outputrevision, state]
 import utils/[fixtures, owntime, waiting]
 
 func has(log: MessageLog; part: string; severity = sevInfo): bool =
@@ -372,6 +374,21 @@ proc main*() =
     top.quality.untold = ukReceiver
     doAssert roundTrip(top)[0].quality.untold == ukReceiver, "the choice for files not told"
     doAssert old.quality.untold == ukNotChecked
+
+  block positiveFiniteNoiseValues:
+    let path = "settings.nif"
+    let base = Settings()
+    var doc = parseNif("(settings (version 1) (noise (timeMs 1.0) (radius 1.0)))", path)
+    for value in [0.0, -1.0, Inf, NaN, 1e-310]:
+      for field in doc[0].kids[1].kids.mitems:
+        field.kids[0].floatVal = value
+      var problems: seq[string]
+      let read = readSettings(doc, path, base, problems)
+      if value == 1e-310:
+        doAssert read.noise.edgeMs == value and read.noise.radius == value and
+          problems.len == 0, "a positive subnormal noise value was refused"
+      else:
+        doAssert read.noise == base.noise and problems.len == 2, "unusable noise value: " & $value
 
   block outputRevisionRemembered:
     ## Seen to fail: with the SEG-D choice not written, a remembered Rev 3.1

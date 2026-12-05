@@ -87,7 +87,7 @@
 ## making old files unreadable.
 
 import std/[math, strutils]
-from std/fenv import epsilon, maximumPositiveValue, minimumPositiveValue
+from std/fenv import maximumPositiveValue
 import agentlevels, analysis, breakmodel, foldsplit, geometry, itempool, join, log, nif,
     noisearea, outputrevision, panels,
   plotoptions, readout, scales, settings, tracetable, units
@@ -614,16 +614,17 @@ proc single(r: var Reading; n: NifNode; needs: string): bool =
     r.problem(n, "(" & n.tag & ") needs " & needs & ", not " & $n.kids.len &
       " values; that setting keeps its value.")
 
-proc number(r: var Reading; n: NifNode; lo, hi: float64; x: var float64) =
-  ## `(tag v)`: `x` = v when it is a number in `lo .. hi`.
-  let needs = "a number from " & $lo & " to " & $hi
+proc number(r: var Reading; n: NifNode; lo, hi: float64; x: var float64; loOpen = false) =
+  ## `(tag v)`: stores a number between the bounds, excluding `lo` when `loOpen`.
+  let needs = if loOpen: "a number above " & $lo & " and at most " & $hi
+    else: "a number from " & $lo & " to " & $hi
   if r.single(n, needs):
     let v = n.kids[0]
     let f = case v.kind
       of nkFloat: v.floatVal
       of nkInt: float64(v.intVal)
       else: NaN
-    if f >= lo and f <= hi: x = f
+    if (if loOpen: f > lo else: f >= lo) and f <= hi: x = f
     else: r.unusable(v, n.tag, needs)
 
 proc integer(r: var Reading; n: NifNode; lo, hi: int; x: var int) =
@@ -1293,12 +1294,11 @@ proc readSettings*(doc: openArray[NifNode]; name: string; base: Settings;
               else: r.unknown(v, "template")
           else: r.unknown(k, "map")
       of "noise":
-        let smallest = minimumPositiveValue(float64) * epsilon(float64) # include subnormals
         let largest = maximumPositiveValue(float64)
         for k in c.kids:
           if k.isTree("area"): r.choice(k, NoiseChoiceNames, result.noise.choice)
-          elif k.isTree("timeMs"): r.number(k, smallest, largest, result.noise.edgeMs)
-          elif k.isTree("radius"): r.number(k, smallest, largest, result.noise.radius)
+          elif k.isTree("timeMs"): r.number(k, 0, largest, result.noise.edgeMs, loOpen = true)
+          elif k.isTree("radius"): r.number(k, 0, largest, result.noise.radius, loOpen = true)
           elif k.isTree("steps"): r.integer(k, 0, MaxStations, result.noise.steps)
           elif k.isTree("allLines"): r.flag(k, result.noise.allLines)
           elif k.isTree("templateOnly"): r.flag(k, result.noise.templateOnly)
