@@ -5,7 +5,8 @@ import state
 
 func surveyUnit*(st: AppState): SurveyUnit =
   ## The unit of the survey's coordinates, as the data say it, never guessed:
-  ## the one the user confirmed when joining a file with its survey files,
+  ## the axis unit of the map's coordinate system when known, else the one the
+  ## user confirmed when joining a file with its survey files,
   ## else the first survey file's that says (SPS H20 and H201: `feet` with
   ## 0.3048006096 m a unit is US survey feet), else the first open seismic
   ## file's headers' (SEG-Y's measurement system, a CRS); not given when

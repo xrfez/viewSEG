@@ -6,7 +6,7 @@
 ##   unit), US survey feet ("ftUS": H20 `feet` with H201 0.3048006096, as
 ##   a land survey says them), and nothing said, or words without a
 ##   factor that name no unit known: not given (the scale bar says "units");
-## - the units confirmed with a join come first;
+## - the units confirmed with a join take precedence over units read from survey files;
 ## - a seismic file's own coordinate units when no survey file says;
 ## - lengths in another unit, converted exactly (1 ft = 0.3048 m, 1 ftUS =
 ##   1200/3937 m), and a scale bar's length and pixels in it; nothing

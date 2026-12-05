@@ -705,8 +705,9 @@ A joined file keeps what it was joined with (`AppState.joins`: the files, option
 the plan, the geometry and the relation records when they are apart): its positions are read again from its keys (the map), its records
 are checked against the joined relation records (`checkWork` with the join's
 `TraceMatch`, every relation file of the join merged, as a loaded layer
-cannot), the units the user confirmed label the map and the status bar first
-(`surveyUnit`: then a survey file's SPS H20 and H201, then a seismic file's headers; named
+cannot), the map and status bar label coordinates with the axis unit of the map's coordinate
+system when known (`surveyUnit`: then the units confirmed on import, then a survey file's
+SPS H20 and H201, then a seismic file's headers; named
 exactly, `m`, `ft`, `ftUS`, and never guessed; `shownLengths` converts the scale bar's and
 the ruler's lengths when the map's settings ask for another unit), and
 **Select unmatched traces** (`ckSelectUnmatched`) selects the traces the survey lacks a
