@@ -396,7 +396,7 @@ proc requiresAgree(c: Ctx): bool =
         echo who, " requires ", r.text, " but the lock has no ", targetOf(r.text),
           (if owner.len > 0: " (fix: deps add <git-url> --ref:<tag>, or if this project never " &
              "builds it, a line `" & owner & " " & targetOf(r.text) & "  # why` in " & unusedName & ")"
-           else: " (fix: deps add <git-url> --ref:<tag>)")
+            else: " (fix: deps add <git-url> --ref:<tag>)")
         ok = false
         continue
       let pin = pinOf(r.text)

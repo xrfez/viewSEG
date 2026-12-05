@@ -118,9 +118,12 @@ proc main*() =
       unused = "# backends\nwinim glfw   # SDL only\nwinim https://github.com/x/vulkan.git\n")
     doAssert c == 0 and "2 requirement(s)" in o, "deps.unused excuses a locked package's requirements:\n" & o
     (o, c) = check("requires \"winim\"\n", @[("winim", winim, gui), child], unused = "winim glfw\n")
-    doAssert c == 1 and "vulkan" in o and "deps.unused" in o, "only the listed requirement is excused:\n" & o
-    (o, c) = check("requires \"winim\", \"glfw\"\n", @[("winim", winim, "")], unused = "proj glfw\n")
-    doAssert c == 1 and "proj.nimble requires" in o, "the project's own requirement is never excused:\n" & o
+    doAssert c == 1 and "vulkan" in o and "deps.unused" in o,
+        "only the listed requirement is excused:\n" & o
+    (o, c) = check("requires \"winim\", \"glfw\"\n", @[("winim", winim, "")],
+        unused = "proj glfw\n")
+    doAssert c == 1 and "proj.nimble requires" in o,
+        "the project's own requirement is never excused:\n" & o
     (o, c) = check("requires \"winim\"\n", @[("winim", winim, "")], unused = "winim glfw\n")
     doAssert c == 1 and "line 1" in o, "a stale deps.unused line:\n" & o
     (o, c) = check("requires \"winim\"\n", @[("winim", winim, "requires \"child\"\n"), child],
