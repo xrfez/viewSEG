@@ -29,13 +29,15 @@ const
   Instructions* = "viewSEG is a seismic viewer the user is watching while you operate " &
     "it. Read `state` first: the panels (the Seismic window is panel 1), the files, the " &
     "selection. Change what is shown with `command` (the same commands the windows " &
-    "issue). Commands that read data (opening, showing another record, sorting, a new " &
-    "gain) return at once: call `wait` before `screenshot` or `state` to see their " &
-    "result. Every call is written in the program's Messages window. At keep or write you " &
+    "issue). Commands that start background work may reply before the work finishes. " &
+    "Call `wait` before `screenshot` or `state` to see the result. At keep or write, " &
+    "`open project` waits for the folder check before replying. If the reply includes " &
+    "`restarting`, reconnect on the same socket before calling `wait`. " &
+    "Every call is written in the program's Messages window. At keep or write you " &
     "can save project data and supported settings, and at write you can request supported " &
     "file writes outside the project with the user's approval in Messages. Options carry " &
     "their own explanation under `options` in `state`."
-    ## Guidance on state, commands, and write approval sent to MCP clients.
+    ## Guidance on state, background work, project Open and write approval for MCP clients.
 
 type
   LineStatus* = enum

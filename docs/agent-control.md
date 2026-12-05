@@ -22,7 +22,8 @@ project chosen (docs/project.md): when agent control is on then, the new start h
 the same socket and the same level. The agents' connections end with the old program; they
 connect again to the new one on the same socket. An Open or Close that changes projects answers with
 `restarting` before disconnecting. It names the project the new copy will open.
-Open answers once the running program has checked the project folder on a background job.
+At keep or write, Open replies after viewSEG checks the project folder on a background job.
+When the reply includes `restarting`, reconnect on the same socket before calling `wait`.
 If the check fails, the reply gives the reason and the connection and current project stay open.
 If the call times out or you turn off agent control while the check is running,
 viewSEG cancels the check and keeps the current project open. Another Open can proceed.

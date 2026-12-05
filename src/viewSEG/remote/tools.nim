@@ -186,8 +186,9 @@ proc toolList*(): string =
        "read against the program's folder (`state`'s program.folder): the program may " &
        "run on another machine than you, with other paths. Trace ids are survey-wide: " &
        "`state` gives each file's firstTrace and each panel's positions (the trace " &
-       "index in its file at each position, in the order shown). Returns at once with " &
-       "what the program said; what reads data finishes later: call `wait`. " &
+       "index in its file at each position, in the order shown). Use `wait` before reading " &
+       "results of background work. For `open project`, the reply follows the folder check. " &
+       "If it reports `restarting`, reconnect before calling `wait`. " &
        refusalSentence(),
      "inputSchema": commandSchema()},
     {"name": "state",

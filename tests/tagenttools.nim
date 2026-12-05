@@ -75,6 +75,7 @@
 ## Without the noise options in the state report, "map state did not show the global noise options".
 
 ## With the old initialize instructions, the handshake lacks the write approval sentence.
+## With the immediate-reply claim restored, the handshake lacks the project Open instructions.
 
 import std/[base64, json, math, monotimes, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
@@ -176,6 +177,9 @@ proc main*() =
     const writeSentence = "At keep or write you can save project data and supported settings, " &
       "and at write you can request supported file writes outside the project with the user's " &
       "approval in Messages."
+    const openInstructions = "At keep or write, `open project` waits for the folder check " &
+      "before replying. If the reply includes `restarting`, reconnect on the same socket " &
+      "before calling `wait`."
     for revision in @ProtocolVersions & @["1999-01-01"]:
       let request = %*{"jsonrpc": "2.0", "id": 1, "method": "initialize",
         "params": {"protocolVersion": revision}}
@@ -185,6 +189,8 @@ proc main*() =
       doAssert reply["protocolVersion"].getStr == expected
       let instructions = reply["instructions"].getStr
       doAssert writeSentence in instructions, revision & ": missing write approval sentence"
+      doAssert openInstructions in instructions, revision & ": missing project Open instructions"
+      doAssert "return at once" notin instructions, revision & ": obsolete immediate-reply claim"
       doAssert "No export or other new file is offered" notin instructions,
         revision & ": obsolete file write clause"
     doAssert ask("""{"jsonrpc":"2.0","id":"p","method":"ping"}""") == maAnswered and
@@ -195,6 +201,10 @@ proc main*() =
       parseJson(answer)["error"]["code"].getInt == MethodNotFound
     doAssert ask("""{"jsonrpc":"2.0","id":3,"method":"tools/list"}""") == maAnswered
     let tools = parseJson(answer)["result"]["tools"]
+    let commandDescription = tools[0]["description"].getStr
+    doAssert "For `open project`, the reply follows the folder check. If it reports " &
+      "`restarting`, reconnect before calling `wait`." in commandDescription,
+      "the command description should explain project Open replies"
     var names: seq[string]
     for t in tools:
       names.add t["name"].getStr
