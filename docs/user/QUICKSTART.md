@@ -1342,8 +1342,10 @@ The plot, the spectra and the exports are not converted: they keep the recorded 
 **QC limits.** With a project open, **Project > Project...** has a collapsed **QC limits**
 section with the amplitude, noisy-trace and position limits in effect. It names the noise fields
 the project overrides. Other noise fields follow the program's settings.
-Type a number and press Enter to keep it in the project;
-changing a limit does not redo reports already run.
+Type a number and press Enter to keep it in the project.
+When a limit in effect changes while Trace quality is open, the **File** tab rescans the file
+shown and the **Folder** tab clears its result. Press **Run** to scan the folder again.
+Previously exported reports keep their original results.
 
 ## The map
 

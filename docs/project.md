@@ -634,8 +634,9 @@ on uses the program's value, including a later change of it. A group that is alr
 program's shows no such button. In a read-only project the button is there for a group the
 project keeps, dimmed, and does nothing.
 
-Changing a limit does not redo reports already run: counts and reports made earlier keep the
-limits they were made with.
+When a limit in effect changes while Trace quality is open, the File tab rescans the file shown.
+The Folder tab clears its result. Press **Run** to scan the folder again. Previously exported
+reports keep their original results.
 
 ## What stays per user
 
