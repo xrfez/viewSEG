@@ -1,0 +1,44 @@
+# Check first-break picks against the model on the displayed record
+
+1. Read the panels and control level. Find the record the user wants to check and read that
+   panel's `display.firstBreaks`. The examples use panel 1 (Seismic). Use the selected panel's
+   ID for the display command and the picks table.
+
+   ```json
+   {"name":"state","arguments":{"parts":["panels","agent"]}}
+   ```
+
+2. If the first-break overlay is off, turn it on at `change`, `keep`, or `write`. At `look`,
+   tell the user to turn on the first-break overlay and stop. If the overlay is already on,
+   read the picks at the current level.
+
+   ```json
+   {"name":"command","arguments":{"kind":"display","panel":1,"display":{"firstBreaks":true}}}
+   ```
+
+   After turning on the overlay, call `wait`. Continue when it returns `idle: true`.
+   If it times out, report the outstanding work or request shown by the program.
+
+   ```json
+   {"name":"wait","arguments":{}}
+   ```
+
+3. Read the flagged rows. If the table is unavailable, quote its `why`. Otherwise report
+   `summary.flaggedTraces` and the model limit `summary.limitMs` when available. Match each
+   row to `columns` and report `residualMs` in milliseconds of file time where available.
+   Use a row's `why` to explain missing values. Follow `next` as the next `offset` only as
+   far as needed. Restart at offset 0 if `revision` changes between pages.
+
+   ```json
+   {"name":"state","arguments":{"parts":["picks"],"panel":1,"only":"flagged","rows":20}}
+   ```
+
+4. For a visual check of picks in the Seismic panel, request a strip with 100 ms on either
+   side of the range of drawn pick times. To focus on a group, set `strip.traces` to two
+   survey-wide IDs from the table's `trace` column, in increasing order. The IDs bound the
+   requested range. Describe the strip in plot time, using `drawnPickMs` when relating the
+   image to the table. Leave any edits to a separate user request.
+
+   ```json
+   {"name":"screenshot","arguments":{"strip":{"panel":1,"windowMs":100}}}
+   ```

@@ -27,11 +27,12 @@
 ## "the join's offsets are in the survey's unit"; with a reason shown for a trace that has a
 ## pick, "a trace that has a pick is not skipped"; with the picking job not recording its
 ## reasons, "killed" missing from the killed trace's flags; with the panel's places left out
-## of `revision`, "the revision did not change with the positions".
+## of `revision`, "the revision did not change with the positions"; with the guide's display
+## example setting firstBreaks to false, "the guide did not turn on the overlay".
 
-import std/[atomics, json, math, os, sequtils, strutils]
+import std/[atomics, json, math, monotimes, os, sequtils, strutils]
 import parseSEG
-import viewSEG/core/[edits, firstbreaks, geometry, jobs, join, mapkinds, orientation,
+import viewSEG/core/[agentlevel, edits, firstbreaks, geometry, jobs, join, mapkinds, orientation,
   pickstrip, state,
   viewport]
 import viewSEG/remote/[protocol, agenttables, strips, tools]
@@ -358,14 +359,69 @@ proc main*() =
         st.jobs.active.len == 0)
       a = st.stateReport(Frontend(), """{"parts":["picks"]}""").body
       doAssert "overlay is off" in a["picks"]["why"].getStr, $a["picks"]
-      var d = st.panel(MainPanel).layers[0].display
-      d.firstBreaks = true
-      st.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
-      doAssert st.settle(st.jobs.active.len == 0)
+      const guide = staticRead("../docs/user/prompts/check-first-breaks.md")
+      let examples = guide.split("```json")
+      doAssert examples.len == 6
+      let calls = examples[1..^1].mapIt(parseJson(it.split("```", 1)[0]))
+      doAssert calls.mapIt(it["name"].getStr) == @["state", "command", "wait", "state", "screenshot"]
+      let fe = Frontend()
+      st.useLiveAgentLevel(alLook)
+      let initial = st.stateReport(fe, $calls[0]["arguments"]).body
+      doAssert initial["agent"]["level"].getStr == "look"
+      let panel = initial["panels"][0]
+      doAssert panel["id"].getInt == int(MainPanel) and panel["file"]["path"].getStr == path
+      doAssert not panel["display"]["firstBreaks"].getBool
+      var applied = false
+      let display = $calls[1]["arguments"]
+      let refused = st.runCommand(fe, display, applied)
+      doAssert refused.isError and not applied and "needs change" in refused, refused
+      st.useLiveAgentLevel(alChange)
+      let since = getMonoTime()
+      let enabled = st.runCommand(fe, display, applied)
+      doAssert applied and not enabled.isError, enabled
+      doAssert st.panel(MainPanel).layers[0].display.firstBreaks,
+        "the guide did not turn on the overlay"
+      var seconds = 0.0
+      doAssert waitArgs($calls[2]["arguments"], seconds) == ""
+      let idle = st.settle(busy(st, fe).len == 0)
+      let waitedReply = waited(idle, since, getMonoTime(), busy(st, fe)).body
+      doAssert waitedReply["idle"].getBool, $waitedReply
       let k = st.findPanel(MainPanel)
       var b = st.shownBreaks(k)
       doAssert b.state == bkDone and b.hasModel
       let base = st.sessions[0].base
+      st.useLiveAgentLevel(alLook)
+      let flagged = st.stateReport(fe, $calls[3]["arguments"]).body["picks"]
+      doAssert flagged["available"].getBool
+      doAssert flagged["summary"]["flaggedTraces"].getInt == b.rule.nFlagged
+      doAssert flagged["summary"]["limitMs"].getFloat == b.rule.limitMs
+      doAssert flagged["total"].getInt == b.rule.nFlagged
+      doAssert flagged["returned"].getInt == min(b.rule.nFlagged, 20)
+      let traceCol = flagged.col("trace")
+      let plantedId = base + PlantedTrace
+      let planted = flagged.rowsOf.filterIt(it[traceCol].getInt == plantedId)
+      doAssert planted.len == 1, "the guide's flagged rows missed the planted trace"
+      doAssert planted[0][flagged.col("residualMs")].getFloat == b.differenceMs(PlantedTrace)
+      var strip: StripAsk
+      let guideFrontend = Frontend(shootStrip: proc (panel: PanelId; ask: StripAsk;
+          breaks: FirstBreaks; region: var PixelRect): Shot =
+        doAssert panel == MainPanel
+        strip = ask
+        region = PixelRect(w: 1, h: 1)
+        Shot(pixels: newSeq[Rgba](1), width: 1, height: 1))
+      let shotArgs = calls[4]["arguments"]
+      var guidePicture: Picture
+      let shotResult = st.stripShot(guideFrontend, $shotArgs, guidePicture)
+      doAssert shotResult == "", shotResult
+      doAssert "plot time" in guidePicture.target
+      let drawn = planted[0][flagged.col("drawnPickMs")].getFloat
+      doAssert strip.loMs <= drawn - 100.0 and strip.hiMs >= drawn + 100.0
+      shotArgs["strip"]["traces"] = %*[plantedId, plantedId]
+      let focused = st.stripShot(guideFrontend, $shotArgs, guidePicture)
+      doAssert focused == "", focused
+      doAssert strip.firstPos == strip.lastPos
+      doAssert abs(strip.loMs - (drawn - 100.0)) < 1e-9
+      doAssert abs(strip.hiMs - (drawn + 100.0)) < 1e-9
       a = st.stateReport(Frontend(), """{"parts":["picks"],"rows":1000}""").body
       let p = a["picks"]
       doAssert p["available"].getBool and p["total"].getInt == Traces and
