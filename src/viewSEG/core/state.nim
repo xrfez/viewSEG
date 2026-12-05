@@ -1161,7 +1161,7 @@ type
     themeNames: seq[string] ## the theme files the frontend found (`offerThemes`)
     defaults: Settings ## what a reset goes back to
     settingsRev: int ## bumped on every change of `settings`
-    kept: Settings ## window changes and keep-level map filters/report options saved for next run
+    kept: Settings ## window changes and keep-level map filters, report options and noise options
     keptRev: int ## bumped on every change of `kept`
     savedRev: int ## the revision of `kept` saved last
     changedAt: MonoTime ## when `kept` last changed
@@ -3432,8 +3432,7 @@ proc takeNotKept*(state: var AppState): bool =
   state.notKept = false
 
 func keptSettings*(state: AppState): lent Settings {.inline.} =
-  ## The settings saved from the user's window changes and the agent's
-  ## keep-level map filters and report options: what the next run starts with.
+  ## Saved window edits and keep-level map filters, report options and noise options.
   state.kept
 
 func defaultSettings*(state: AppState): lent Settings {.inline.} =
