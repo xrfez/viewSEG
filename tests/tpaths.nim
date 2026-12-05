@@ -5,6 +5,7 @@
 ## Seen to fail: with the socket's first rule (next to the program) left
 ## out, a build's socket went to "/run/user/1000/viewSEG/viewSEG.sock".
 ## Without deduplicating the grid paths, the settings folder appeared twice.
+## Leaving the parent path out of the packaged instructions hid a grid search location.
 ## Treating a top-level POSIX program folder as its own parent left out /grids.
 ## Walking above a Windows share root included another share. Stopping below the root
 ## lost the parent grid folder, and ignoring the extended UNC prefix added another share.
@@ -183,6 +184,11 @@ proc main*() =
     let root = PathContext(os: ofLinux, appDir: "/")
     doAssert root.gridSearchPaths(settings) == @[settings, "/grids"],
       "the root itself contributes only one grid folder"
+
+  block packagedGridSearchOrder:
+    const gridReadme = staticRead("../grids/README.md")
+    doAssert "4. `grids/` one directory above the program." in gridReadme.splitLines,
+      "the packaged grid instructions must name the fourth location"
 
   block agentSocket:
     # next to the program when its folder is writable (a build, a portable folder)

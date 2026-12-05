@@ -20,6 +20,7 @@ has the file is the one that is used, so the project's folder wins:
 2. `grids` inside your viewSEG settings folder (`viewSEG --paths` prints where that is;
    make the folder if it is not there);
 3. this folder, `grids/`, next to the program (every project).
+4. `grids/` one directory above the program.
 
 A file you add is used by the next import or the next time a project opens. Import the
 survey again after you add one. Many files published for use with the coordinate
