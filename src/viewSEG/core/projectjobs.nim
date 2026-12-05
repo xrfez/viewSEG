@@ -669,7 +669,7 @@ proc startProjectWork*(request: StartRequest; paths: seq[string]; gap: ProjectGa
     np: NewProject; keepRefusal: string; to: Poster): JobWork =
   ## Classifies startup paths and opens the chosen project on the same job.
   ## On refusal, opens the default and returns the first reason with the result.
-  ## If no project could be opened, the final refusal fails the job.
+  ## The refusal fails the job even when the default opens.
   result = proc (ctx: JobContext) {.gcsafe.} =
     var classified: seq[StartPath] = @[]
     for path in paths:
@@ -704,9 +704,9 @@ proc startProjectWork*(request: StartRequest; paths: seq[string]; gap: ProjectGa
     if news.failure.len > 0 and refusal.len > 0:
       news.failure = refusal & "\n\n" & news.failure
       refusal = ""
+    let failure = news.failure & refusal
     news.startup = some(StartProjectNews(files: move choice.files, quiet: choice.quiet,
       useOrigin: choice.by != coWindow, refusal: move refusal))
-    let failure = news.failure
     to.postResult(ctx, news, failure)
 
 proc lookWork*(dir: string; doc: ProjectDoc; to: Poster): JobWork =

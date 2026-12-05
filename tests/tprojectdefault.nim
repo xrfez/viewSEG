@@ -5,6 +5,7 @@
 ##   never "recent" and never the project reopened at the next start;
 ## - a project that is refused (another program has it open) or missing ends in the default
 ##   project, and the sentence that says why the other was not opened stays shown;
+##   the startup Open job fails with that refusal even when default opens;
 ## - Close leaves a project for the default; Close in the default changes nothing and says
 ##   that it stays open;
 ## - if startup cannot make or open the default project, it keeps the reason and discards
@@ -34,6 +35,8 @@
 ## the queued browse listed files without a project.
 ## Running adoption during inspection writes files other than the lock file.
 ## Leaving the probe handle open prevents a later open from taking the lock.
+## Taking the job error only from the fallback result leaves startup Open done with an
+## empty error when default opens.
 ##
 ## Quick; headless.
 
@@ -227,6 +230,23 @@ proc main*() =
       doAssert st.project.dir == home
       doAssert st.sessions.anyIt(it.path == segy), "the file opened in the gap was closed"
       st.finish()
+    block startupOpenFallsBack:
+      let asked = canonical(fx.dir / "Missing startup project")
+      let segy = canonical(fx.oneTraceSegy())
+      var st = start(config)
+      defer: st.finish()
+      st.openStartupProject(some(asked), coWindow, @[segy])
+      doAssert st.settled(st.inProject and st.jobs.active.len == 0)
+      doAssert st.project.dir == home
+      doAssert st.sessions.anyIt(it.path == segy), "the startup file did not open in default"
+      doAssert asked in st.openRefusal and "there is no project.nif" in st.openRefusal,
+        st.openRefusal
+      let opened = st.jobs.list.filterIt(it.spec.title == "Open the startup project")
+      doAssert opened.len == 1
+      let startup = opened[0]
+      doAssert startup.state == jsFailed and startup.error == st.openRefusal,
+        "startup Open ended " & $startup.state & " with error '" & startup.error & "'"
+      doAssert st.said("there is no project.nif") == 1, st.openRefusal
     block cancelledOpenEndsInDefault:
       # The start's project open is cancelled while its drive does not answer, and left
       # after `CancelGrace`: the default project is opened, and the file waits for it.
@@ -293,6 +313,10 @@ proc main*() =
       doAssert asked in st.openRefusal and "there is no project.nif" in st.openRefusal and
         home in st.openRefusal and "Cannot make the default project" in st.openRefusal,
         "both startup failures must be kept: " & st.openRefusal
+      let opened = st.jobs.list.filterIt(it.spec.title == "Open the startup project")
+      doAssert opened.len == 1
+      doAssert opened[0].state == jsFailed and opened[0].error == st.openRefusal,
+        "Jobs must keep both startup failures: " & opened[0].error
     echo "tprojectdefault: ok"
 
 when isMainModule: main()
