@@ -313,13 +313,13 @@ type
     folders*: seq[PlaceLook]             ## pnOpened, pnLooked: each data folder
     originals*: seq[OriginalLook]        ## pnOpened, pnLooked: each survey file's original
     relationsOnly*: bool                 ## pnKept, pnSurvey: the copy added a generated O file.
+    problems*: seq[string]               ## pnOpened, pnKept: recoverable problems to log
     case kind*: NewsKind
     of pnOpened:
       startup*: Option[StartProjectNews] ## startup data and any refusal kept after fallback
       doc*: ProjectDoc
       failure*: string                   ## why it could not be opened or made; "" when it was
       refusal*: string                   ## why a project whose document was read cannot be used
-      problems*: seq[string]             ## what in its document could not be used
       lock*: FileLock                    ## taken: this program writes the project
       owner*: Owner                      ## who holds the lock, when it was not taken
       layout*: string                    ## the project's window arrangement; "" for none

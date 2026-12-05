@@ -476,8 +476,14 @@ tries once more and then reports a refusal. A refusal or cancellation during tem
 preparation leaves the accepted copies, project document and store in place.
 During publication, the program writes `survey.bin`, moves each old copy aside and moves the
 new copy into place. A crash, refused move or failed rollback can leave a mix of old and new
-copies, and the store can already contain the new survey. Updating X drops its previous generated
-O and the counts from that O. New counts arrive after the replacement O is accepted.
+copies, and the store can already contain the new survey.
+After taking the project lock at open, and before keeping or updating a survey, viewSEG
+removes abandoned files with its job-number names. In `survey/files` these are
+`<copy>.<job>.old` and `<copy>.<job>.tmp`. In `survey` the name is `survey.bin.<job>.tmp`.
+The cleanup keeps recorded copies and known survey inputs, skips links, and leaves the
+published survey as it stands. Failed removals are reported in Messages and work continues.
+Updating X drops its previous generated O and the counts from that O. New counts arrive after
+the replacement O is accepted.
 Update is available once the current copy has finished. An original that
 is gone is no problem: the copy stands for it, and the Project window says the original
 was not found.

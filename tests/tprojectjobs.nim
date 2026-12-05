@@ -5,9 +5,15 @@
 ## Announcing the already-reported job failure again produces two Messages entries.
 ## With a survey-file load left cancellable, a queued survey import step was removed.
 ## A second survey request during an import gives the survey-busy refusal.
+## Project open sweeps abandoned survey writes. With the open sweep absent,
+## "abandoned survey file remains" fails.
+## Removing the name, recorded-path, regular-file or directory checks removes protected files.
+## Dropping a failed removal's warning leaves the refused backup unreported.
 import std/[atomics, json, monotimes, options, os, sequtils, strutils, times]
+when not defined(windows):
+  from std/posix import mkfifo
 import parseSEG
-import viewSEG/core/[filesystem, state]
+import viewSEG/core/[filesystem, project, projectnif, state]
 import viewSEG/remote/tools
 import viewSEG/view/joblist
 import utils/[faultyfs, fixtures, waiting]
@@ -38,8 +44,103 @@ proc checkJobLists(st: AppState; job: JobInfo) =
   doAssert jobs.elems.anyIt(it["id"].getInt == int(job.id) and
     it["state"].getStr == "failed" and it["error"].getStr == job.error), $jobs
 
+proc checkSurveySweep(root: string) =
+  let job = root / "Sweep"
+  let config = root / "sweep-config"
+  let copies = job.partOf(SurveyCopies)
+  let store = job.partOf(SurveyStoreName)
+  createDir(copies)
+  let recorded = SurveyCopies & "/recorded.7.old"
+  let original = SurveyStoreName & ".29.tmp"
+  writeFile(job.documentOf, projectDocument(ProjectDoc(name: "Sweep", survey: @[
+    SurveyCopy(copy: recorded, kind: jkSps, original: ProjectPath(path: original))])))
+  let blocked = copies / "blocked.18.old"
+  let abandoned = [copies / "missing.s.17.old", copies / "survey.r.0.tmp", store & ".19.tmp"]
+  let preserved = [job.partOf(recorded), job / "outside.17.old", job.partOf(original),
+    store, copies / "notes.old", copies / "17.old", copies / "..17.old", copies / "...17.old",
+    copies / "notes.x.old", copies / ".17.old", copies / "notes.017.old", copies / "notes.-1.old",
+    copies / "notes.17.txt", copies / "notes.17.old.txt", copies /
+        "notes.9999999999999999999999.old",
+    store & ".x.tmp", store & ".19.old", store.parentDir / "other.19.tmp",
+    store.parentDir / "survey.bin.extra.19.tmp"]
+  for path in abandoned: writeFile(path, "abandoned")
+  for path in preserved: writeFile(path, "keep")
+  writeFile(blocked, "blocked")
+  let nested = copies / "folder.17.old"
+  createDir(nested)
+  let nestedFile = nested / "file.17.old"
+  writeFile(nestedFile, "keep")
+  when not defined(windows):
+    let colon = copies / "drive:name.17.old"
+    writeFile(colon, "keep")
+    let linkedFile = copies / "link.17.old"
+    let pipe = copies / "pipe.17.old"
+    createSymlink(preserved[1], linkedFile)
+    doAssert mkfifo(pipe.cstring, 0o600) == 0
+
+  install()
+  defer:
+    setFsHook(nil)
+    setIoHook(nil)
+  fault(blocked, fkFail, {foWrite})
+  block explicitOpen:
+    var st = initAppState()
+    defer: discard st.shutdown()
+    st.rememberFilesIn(config)
+    st.apply Command(kind: ckOpenProject, projectPath: job)
+    doAssert st.settle(st.inProject), "a refused survey cleanup blocked project open"
+    for path in abandoned:
+      doAssert not fileExists(path), "abandoned survey file remains: " & path.extractFilename
+    for path in preserved:
+      doAssert fileExists(path) and readFile(path) == "keep",
+        "survey cleanup removed a user file: " & path.extractFilename
+    doAssert not fileExists(copies / "missing.s"), "the abandoned backup was restored"
+    doAssert fileExists(nestedFile), "survey cleanup entered a subfolder"
+    when not defined(windows):
+      doAssert fileExists(colon), "survey cleanup removed a name with a colon"
+      doAssert symlinkExists(linkedFile), "survey cleanup removed a link"
+      let pipeThere = try: getFileInfo(pipe, followSymlink = false).isSpecial
+                      except OSError: false
+      doAssert pipeThere, "survey cleanup removed a pipe"
+    doAssert fileExists(blocked), "the refused cleanup did not leave the backup"
+    doAssert st.log.anyIt(it.severity == sevWarning and "blocked.18.old" in it.text),
+      "the refused survey cleanup was not logged"
+
+  fault(blocked, fkNone)
+  block startupOpen:
+    writeFile(store & ".23.tmp", "abandoned")
+    var st = initAppState()
+    defer: discard st.shutdown()
+    st.rememberFilesIn(config)
+    st.openStartupProject(some(job), coWindow, @[])
+    doAssert st.settle(st.inProject), "the startup project did not open"
+    doAssert not (fileExists(blocked) or fileExists(store & ".23.tmp")),
+      "startup did not sweep abandoned survey files"
+
+  when not defined(windows):
+    let outsideSurvey = root / "Outside survey"
+    createDir(outsideSurvey / "files")
+    let outsideStore = outsideSurvey / "survey.bin.17.tmp"
+    let outsideCopy = outsideSurvey / "files" / "file.s.17.old"
+    writeFile(outsideStore, "keep")
+    writeFile(outsideCopy, "keep")
+    for part in [SurveyFolder, SurveyCopies]:
+      let linkedJob = root / ("Linked " & part.extractFilename)
+      let link = linkedJob.partOf(part)
+      createDir(link.parentDir)
+      writeFile(linkedJob.documentOf, projectDocument(ProjectDoc(name: "Linked sweep")))
+      createSymlink((if part == SurveyFolder: outsideSurvey else: outsideSurvey / "files"), link)
+      var st = initAppState()
+      defer: discard st.shutdown()
+      st.rememberFilesIn(config)
+      st.apply Command(kind: ckOpenProject, projectPath: linkedJob)
+      doAssert st.settle(st.inProject)
+      doAssert fileExists(outsideStore) and fileExists(outsideCopy),
+        "survey cleanup followed a directory link: " & part
+
 proc main*() =
-  ## Checks that a failed final flush is reported and leaves the old survey copy intact.
+  withFixtures sweep:
+    checkSurveySweep(sweep.dir)
   withFixtures fx:
     let survey = fx.surveySps()
     let job = fx.dir / "Job"
@@ -90,9 +191,16 @@ proc main*() =
     releaseAll()
     setFsHook(nil)
     setIoHook(nil)
+    let store = job.partOf(SurveyStoreName)
+    let keepBackup = job.partOf(SurveyCopies) / "keep.s.101.old"
+    let keepTemp = store & ".101.tmp"
+    writeFile(keepBackup, "abandoned")
+    writeFile(keepTemp, "abandoned")
     st.apply importSurvey
     doAssert st.settle(st.project.survey == srLoaded and st.project.doc.hasStore and
       not st.project.doc.hasImport and st.jobs.active.len == 0)
+    doAssert not (fileExists(keepBackup) or fileExists(keepTemp)),
+      "keeping a survey did not sweep abandoned files"
     doAssert st.latestJob("Keep the survey in the project").state == jsDone
     let before = readFile(copyPath)
 
@@ -132,12 +240,18 @@ proc main*() =
     again.apply Command(kind: ckOpenProject, projectPath: job)
     doAssert again.settle(again.inProject and again.project.survey == srLoaded and
       again.project.offer)
+    let updateBackup = job.partOf(SurveyCopies) / "update.s.102.old"
+    let updateTemp = store & ".102.tmp"
+    writeFile(updateBackup, "abandoned")
+    writeFile(updateTemp, "abandoned")
     copyWrites.store(0)
     setFsHook(failFinalCopyFlush)
     again.apply Command(kind: ckUpdateSurvey)
     let ended = again.settle(again.jobs.active.len == 0)
     setFsHook(nil)
     doAssert ended, "the update job did not end"
+    doAssert not (fileExists(updateBackup) or fileExists(updateTemp)),
+      "updating a survey did not sweep abandoned files"
     var copyErrorReports = 0
     var projectReported = false
     for entry in again.log:

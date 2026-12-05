@@ -24,7 +24,7 @@
 ## match, or that ends early, is never used: `readStore` raises before it
 ## hands anything over.
 ##
-## **Writing** goes to `survey.bin.<process id>.tmp` beside it, flushed, then
+## **Writing** goes to `survey.bin.<job number>.tmp` beside it, flushed, then
 ## renamed over it, so a crash leaves the old file or the new one. Everything
 ## here runs on a job; every file call goes through `fs`.
 

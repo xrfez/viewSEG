@@ -5,7 +5,7 @@
 ##   It leaves the new copy to open the project and keep its lock.
 ## - `openProjectWork` (interactive lane) reads the project document, takes
 ##   the lock between programs, reads the project's window arrangement,
-##   removes leftover shot-log temporaries, and looks at its data folders
+##   removes leftover shot-log and survey write files, and looks at its data folders
 ##   and at its survey files' originals; with a
 ##   `NewProject`, it makes the folder and its document first, and copies in
 ##   what the program remembers about the files of its data folders.
@@ -552,6 +552,9 @@ proc projectDocumentExists(path: string): bool =
     if not missing:
       raise newException(IOError, ProjectFileName & " cannot be read (" & e.msg.splitLines()[0] & ")")
 
+proc sweepTemporaries(dir: string; recorded: openArray[SurveyCopy]; problems: var seq[string];
+    inputs: seq[string])
+
 proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
     np: NewProject; probe = false): ProjectNews =
   result = ProjectNews(dir: dir, kind: pnOpened, created: make)
@@ -603,6 +606,9 @@ proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
       except CatchableError:
         discard # a note only
       sweepShotLogTemps(dir, result.doc.shotLogs)
+      var inputs: seq[string] = @[]
+      for f in result.doc.importing: inputs.add f.original.candidates(dir)
+      sweepTemporaries(dir, result.doc.survey, result.problems, inputs)
       let layout = dir / ProjectLayoutName
       if fs.fileExists(layout):
         let l = loadLayoutFile(layout)
@@ -635,6 +641,7 @@ proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
   ## the project first. With `orMake` it makes it only if it has no project document.
   ## With `writes`, it waits for earlier writes, including a fast reopen's project save.
   ## An open that is refused posts the reason and fails the job.
+  ## After taking the lock, it removes abandoned survey backups and temporaries.
   result = proc (ctx: JobContext) {.gcsafe.} =
     if not make and writes != nil: writes.flush()
     var news = readOrMakeProject(ctx, dir, make, orMake, np)
@@ -670,6 +677,7 @@ proc startProjectWork*(request: StartRequest; paths: seq[string]; gap: ProjectGa
   ## Classifies startup paths and opens the chosen project on the same job.
   ## On refusal, opens the default and returns the first reason with the result.
   ## The refusal fails the job even when the default opens.
+  ## The opened project's abandoned survey backups and temporaries are removed.
   result = proc (ctx: JobContext) {.gcsafe.} =
     var classified: seq[StartPath] = @[]
     for path in paths:
@@ -811,28 +819,51 @@ proc dropCopies(tmps: seq[(string, string)]) =
   ## Removes the temporary files of copies that were not put in place.
   for (tmp, _) in tmps: discard fs.tryRemoveFile(tmp)
 
-func isJobTemporary(name: string): bool =
-  ## Whether `name` ends as a copy's temporary file does (`copyIn`):
-  ## `.<digits of a job>.tmp`.
-  if not name.endsWith(".tmp"): return false
-  let stem = name[0 ..< name.len - 4]
-  var n = 0
-  while n < stem.len and stem[stem.len - 1 - n] in {'0' .. '9'}: inc n
-  n > 0 and n < stem.len and stem[stem.len - 1 - n] == '.'
-
-proc sweepTemporaries(dir: string; recorded: openArray[SurveyCopy]) =
-  ## Removes the temporary copies an earlier run left (it was cut short): no
-  ## job of this program has any, the survey folder being exclusive. Only a
-  ## name made as a job makes it (`isJobTemporary`) and never one that is a
-  ## recorded copy: a survey file may be named `day1.tmp`.
-  let copies = dir.partOf(SurveyCopies)
-  var names: seq[string] = @[]
-  for c in recorded: names.add c.copy.extractFilename
+func jobFileBase(stem: string): string =
+  ## The name before the final dot and decimal job number. An empty result
+  ## means the stem does not have the form written by a survey job.
+  let dot = stem.rfind('.')
+  let number = stem.substr(dot + 1)
   try:
-    if fs.dirExists(copies):
-      for kind, path in fs.walkDir(copies):
-        if kind == pcFile and path.extractFilename.isJobTemporary and
-            path.extractFilename notin names: discard fs.tryRemoveFile(path)
+    let id = parseInt(number)
+    if id >= 0 and $id == number: result = stem.substr(0, dot - 1)
+  except ValueError:
+    discard
+
+proc sweepSurveyFolder(folder, storeName: string; protected: openArray[string];
+    problems: var seq[string]) =
+  try:
+    for _, path in fs.walkDir(folder):
+      let (_, stem, ext) = path.splitFile
+      let base = jobFileBase(stem)
+      let plainCopy = base notin ["", ".", ".."] and base.find({'\\', ':'}) < 0
+      let matches = if storeName.len > 0: ext == ".tmp" and base == storeName
+                    else: ext in [".tmp", ".old"] and plainCopy
+      if matches and protected.allIt(cmpPaths(path, it) != 0):
+        try:
+          let info = fs.getFileInfo(path, followSymlink = false)
+          if info.kind == pcFile and not info.isSpecial and not fs.tryRemoveFile(path):
+            problems.add "The leftover survey file " & path & " was not removed."
+        except OSError:
+          discard
+  except OSError:
+    discard
+
+proc sweepTemporaries(dir: string; recorded: openArray[SurveyCopy]; problems: var seq[string];
+    inputs: seq[string]) =
+  ## Called after taking the project lock at open, or while holding the survey
+  ## job's exclusive folder. The published survey is left as it stands.
+  let survey = dir.partOf(SurveyFolder)
+  let copies = dir.partOf(SurveyCopies)
+  var protected = inputs
+  for c in recorded:
+    protected.add normalizedPath(dir.partOf(c.copy))
+    protected.add c.original.candidates(dir)
+  try:
+    if fs.getFileInfo(survey, followSymlink = false).kind == pcDir:
+      sweepSurveyFolder(survey, SurveyStoreName.extractFilename, protected, problems)
+      if fs.getFileInfo(copies, followSymlink = false).kind == pcDir:
+        sweepSurveyFolder(copies, "", protected, problems)
   except OSError:
     discard
 
@@ -952,6 +983,7 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy
   ## several kinds. Copies still supplying a kind keep their original bytes and
   ## contribute only the kinds that remain accepted. Importing X also replaces
   ## its O. Old copies are removed after the new ones are in place.
+  ## Abandoned survey backups and temporaries are swept before copying.
   ## It first posts the identity of each original (`pnImporting`), which the
   ## project document keeps. With `resume` (one per file: an import that a
   ## previous run left incomplete, taken up again at the next open), each
@@ -968,7 +1000,10 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy
     var tmps: seq[(string, string)] = @[]
     {.cast(gcsafe).}:
       try:
-        sweepTemporaries(dir, existing)
+        var inputs: seq[string] = @[]
+        for f in files: inputs.add normalizedPath(f.path)
+        for f in resume: inputs.add f.original.candidates(dir)
+        sweepTemporaries(dir, existing, news.problems, inputs)
         var taken: seq[string] = @[]
         let copies = dir.partOf(SurveyCopies)
         var paths: seq[string] = @[]
@@ -1089,12 +1124,15 @@ proc updateSurveyWork*(dir: string; copies: seq[SurveyCopy]; originals: seq[Orig
   ## names generated files waiting to be copied by later work. The result
   ## identifies the replaced copies whose station tables Update can write.
   ## A copy error is posted in `pnKept` and fails the job.
+  ## Abandoned survey backups and temporaries are swept before copying.
   result = proc (ctx: JobContext) {.gcsafe.} =
     var news = ProjectNews(dir: dir, kind: pnKept, updated: true, copies: copies)
     var tmps: seq[(string, string)] = @[]
     {.cast(gcsafe).}:
       try:
-        sweepTemporaries(dir, copies)
+        var inputs: seq[string] = @[]
+        for original in originals: inputs.add original.path
+        sweepTemporaries(dir, copies, news.problems, inputs)
         var sources = newSeq[string](copies.len)
         var revisedX = false
         for i, c in copies:

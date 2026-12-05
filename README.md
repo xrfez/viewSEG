@@ -119,6 +119,8 @@ full reason. Messages shows the project's error once. A restore with a placement
 keeps the survey layers that could be placed.
 Clear survey empties the receiver results and preplot tables and keeps the shot-log rows. If an
 import is running, ask for Clear survey again after it finishes.
+Opening a project clears leftover survey copy backups and temporary files from interrupted
+writes. Messages reports any removal that fails.
 A project is optional. See [projects](docs/project.md).
 
 Start viewSEG with a project folder or its `project.nif` to work directly

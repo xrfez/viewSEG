@@ -10834,6 +10834,7 @@ proc takeKept(state: var AppState; m: sink Msg) =
   inc p.revision
   let layers = p.layersAfterKeep or news.copies.anyIt(it.onlyKinds != {})
   p.layersAfterKeep = false
+  state.logProblems("project", news.problems)
   for why in news.refused: state.log.add(sevWarning, "project", "The survey copy " & why & ".")
   if news.keptFailure.len > 0:
     p.rebuilding = false
