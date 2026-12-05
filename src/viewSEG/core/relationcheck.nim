@@ -172,18 +172,10 @@ proc fixedIndices(g: SurveyGeometry; records: openArray[int64]; domain: Relation
       if i notin result: result.add i
       break
 
-proc shotCheck*[C: JobContext | ItemContext](g: SurveyGeometry; rows: TraceRows; ctx: C;
-    traceMatch = tmAuto): tuple[c: RecordCompleteness; why: string] =
-  ## The shot `rows` checked against its X record, found by its source station
-  ## alone (`recordCompleteness`; one record's result when the station has
-  ## one, `bestOfSeveral` when it has several), a station being its line and point
-  ## (`byPoint`) when traces are matched by station. `why` is not empty when the
-  ## shot is unmatched: the reason in words, and `c` is not a basis for a check.
-  ## A match the library made by the FFID (a source with no X record, or no
-  ## source in the headers) is refused by `unmatchedWhy`. The source is its line and
-  ## point too: its index tells X records apart only where the survey has the point at
-  ## several source indices.
+proc shotCheckInGeometry[C: JobContext | ItemContext](g: SurveyGeometry; rows: TraceRows;
+    ctx: C; traceMatch: TraceMatch): tuple[c: RecordCompleteness; why: string] =
   if g.relationCount(rdSource) == 0:
+    result.c.xpsRecord = -1
     result.why = NoXRecords
     return
   var view = rows
@@ -219,7 +211,7 @@ type
   JobCallStations* = HashSet[(float64, float64)] ## Called line and point pairs.
   JobShotCalls* = object        ## The selected X record or the reason it cannot supply job calls.
     record*: int64 = -1         ## X record number, or -1 when no job calls are established.
-    receivers*: JobCallStations ## Distinct receiver line and point pairs of that record.
+    receivers*: JobCallStations ## Distinct receiver line and point pairs called by the source.
     why*: string                ## Empty on success.
     channelOnly*: bool          ## The X record was matched by channel.
 
@@ -228,12 +220,82 @@ func lists*(calls: JobCallStations; line, point: float64): bool =
   let st = stationKey(line, point, 0)
   (st.line, st.point) in calls
 
+proc sharesXRecord(g: SurveyGeometry; records: openArray[int64]): bool =
+  for record in records:
+    var fixed: StationKey
+    var haveFixed = false
+    for run in g.relationRuns(record):
+      if haveFixed and run.fixed != fixed: return true
+      (fixed, haveFixed) = (run.fixed, true)
+
+proc sourceGeometry(g: SurveyGeometry; records: openArray[int64]):
+    tuple[geometry: SurveyGeometry; originalNumbers: seq[int64]] =
+  # Give each source's X record its own number for the existing completeness check.
+  # A shared channel is then owned by the earlier run of that source.
+  var numbers: Table[(int64, StationKey), int64]
+  var relations: seq[SpsRelation] = @[]
+  for record in records:
+    if record >= 0:
+      for run in g.relationRuns(record):
+        let number = numbers.mgetOrPut((record, run.fixed), int64(result.originalNumbers.len))
+        if number == int64(result.originalNumbers.len): result.originalNumbers.add record
+        relations.add SpsRelation(fieldRecord: number, recordIncrement: 1,
+          srcLine: run.fixed.line, srcPoint: run.fixed.point, srcIndex: int(run.fixed.index),
+          fromChannel: run.fromChannel, toChannel: run.toChannel - int64(run.components - 1),
+          channelIncrement: int(run.channelStep), rcvLine: run.line,
+          fromReceiver: run.firstPoint, toReceiver: run.lastPoint, rcvIndex: int(run.index))
+  result.geometry.multiComponent = g.multiComponent
+  result.geometry.addSps(SpsFile(relations: move(relations)))
+
+proc checkShot[C: JobContext | ItemContext](g: SurveyGeometry; rows: TraceRows; ctx: C;
+    traceMatch: TraceMatch; calls: var JobCallStations; collectCalls: static bool):
+    tuple[c: RecordCompleteness; why: string] =
+  template check(geometry: SurveyGeometry) =
+    result = geometry.shotCheckInGeometry(rows, ctx, traceMatch)
+    when collectCalls:
+      if result.why.len == 0 and result.c.traceMatch == tmStation:
+        for (_, rel) in geometry.channelRelations(result.c.xpsRecord):
+          calls.incl (rel.receiver.line, rel.receiver.point)
+  for i in 0 ..< rows.len:
+    let k = rows.keysAt(i)
+    if k.isSeismic and hasStation(k.srcLine, k.srcPoint):
+      let source = stationKey(k.srcLine, k.srcPoint, k.srcIndex)
+      var records = g.recordsAt(source)
+      if records.len == 0: records = g.recordsAt(stationKey(source.line, source.point, 0))
+      if g.sharesXRecord(records):
+        let scoped = g.sourceGeometry(records)
+        check(scoped.geometry)
+        for record in result.c.candidates.mitems:
+          record = scoped.originalNumbers[int(record)]
+        if result.c.xpsRecord >= 0:
+          result.c.xpsRecord = scoped.originalNumbers[int(result.c.xpsRecord)]
+          result.c.recordMismatch = not result.c.fieldRecord.isNaN and
+            result.c.fieldRecord != float64(result.c.xpsRecord)
+        return
+      break
+  check(g)
+
+proc shotCheck*[C: JobContext | ItemContext](g: SurveyGeometry; rows: TraceRows; ctx: C;
+    traceMatch = tmAuto): tuple[c: RecordCompleteness; why: string] =
+  ## The shot `rows` checked against its X record, found by its source station
+  ## alone (`recordCompleteness`; one record's result when the station has
+  ## one, `bestOfSeveral` when it has several), a station being its line and point
+  ## (`byPoint`) when traces are matched by station. `why` is not empty when the
+  ## shot is unmatched: the reason in words, and `c` is not a basis for a check.
+  ## A match the library made by the FFID (a source with no X record, or no
+  ## source in the headers) is refused by `unmatchedWhy`. The source is its line and
+  ## point too: its index tells X records apart only where the survey has the point at
+  ## several source indices.
+  ## If an X number is reused, only runs at the selected source supply calls.
+  var unused: JobCallStations
+  result = g.checkShot(rows, ctx, traceMatch, unused, false)
+
 proc jobShotCalls*[C: JobContext | ItemContext](g: SurveyGeometry; rows: TraceRows;
     ctx: C; traceMatch = tmAuto): JobShotCalls =
   ## Resolve a shot's call set using Missing's X selection and station matching.
   ## The failure reason is available even when the survey check matched by channel.
   result = JobShotCalls(record: -1)
-  let checked = g.shotCheck(rows, ctx, traceMatch)
+  let checked = g.checkShot(rows, ctx, traceMatch, result.receivers, true)
   if checked.why.len > 0:
     result.why = checked.why
   elif checked.c.traceMatch != tmStation:
@@ -241,8 +303,6 @@ proc jobShotCalls*[C: JobContext | ItemContext](g: SurveyGeometry; rows: TraceRo
     result.channelOnly = true
   else:
     result.record = checked.c.xpsRecord
-    for (_, rel) in g.channelRelations(result.record):
-      result.receivers.incl (rel.receiver.line, rel.receiver.point)
 
 iterator jobReceiverRuns*(g: SurveyGeometry; receiver: StationKey): RelationRun =
   ## All O ranges for this receiver's line and point, across records and indices.

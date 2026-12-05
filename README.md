@@ -114,6 +114,7 @@ A header-only receiver CSV clears the receiver results.
 A receiver's project template counts the distinct source points called by all its O ranges
 across receiver indices. Replacing O records sets the count to zero for any receiver they omit.
 A new survey without O records clears the old template source counts.
+Shot templates match X records by source station, including when sources share a record number.
 SPS and CSV imports keep copies of omitted SPS kinds and CSV roles, including when one SPS file
 supplies several kinds. Importing, updating, clearing or opening survey files takes one operation
 at a time. One Open can name several survey files. Close project, quitting and switching projects

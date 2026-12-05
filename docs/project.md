@@ -117,8 +117,10 @@ station row numbers of conflicting positions. CSV receiver stations supply recei
 results. A receiver CSV containing only its header clears the receiver results.
 A session-only join leaves the project tables as they were.
 The same refresh runs with no seismic file open.
-X and O relation geometry stays in memory. Importing a shot log into a writable
-project with an id writes `job_source` and `job_source_text` through one store-thread
+X and O relation geometry stays in memory. When sources share an X record number,
+a shot's template is resolved at its own source line, point and applicable index.
+When a recording omits the index, templates compete on present and missing station counts.
+Importing a shot log into a writable project with an id writes `job_source` and `job_source_text` through one store-thread
 request. Removing a stored shot log or clearing all shot logs deletes their rows.
 Import survey and Update survey write `job_receiver` and set `template_receivers` and
 `template_sources` from the retained geometry in one request. `template_receivers` is the receivers of a source station in the X records:
