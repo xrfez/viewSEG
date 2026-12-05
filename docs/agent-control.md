@@ -130,6 +130,12 @@ object are refused at once), 2 when no viewSEG of yours listens.
 The `jobs` part reports `state: "failed"` and the `error` for a project job that fails.
 The `messages` part includes the project's own error message once.
 
+The `project` part includes `project.survey.missingGrids` for the open project. The `survey`
+part returns the map layers under `survey` and the same grid list under `surveyMissingGrids`.
+Each entry has the grid file's `name` and download `url`, as shown by **Datum grids...** in
+the Project window. The URL is `""` when none is available, and the list is empty when the
+survey has no missing grids.
+
 ### Commands
 
 The `command` tool's arguments are a command, as the window's controls make them. Its

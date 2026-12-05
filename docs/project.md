@@ -767,7 +767,8 @@ each opened file queued to be matched (`followProject`).
   its data folders (each `found`, `missing`, `looking` or `notAnswering`, and where it was
   found), its survey (the copies with their originals' state: `asCopied`, `changed`,
   `notFound`; the state: `none`, `loading`, `loaded`, `keeping`, `failed`; the options and
-  units; sources, receivers, relations (X records) and receiverRelations (O records), `survey.bin`'s size; `restoreMs`, `updateOffered`),
+  units; sources, receivers, relations (X records) and receiverRelations (O records), `survey.bin`'s
+  size; `restoreMs`, `updateOffered`, and `missingGrids` with each grid's `name` and download `url`),
   and whether it holds its own presets and filters.
 - **Commands:** `new project` (`projectPath`: the folder to make; `projectName`,
   `dataFolders`, `useSurvey` (accepted for compatibility; the survey starts empty after the

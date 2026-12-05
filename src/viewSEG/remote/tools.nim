@@ -204,7 +204,8 @@ proc toolList*(): string =
        "record and stations, read or generated, the folder's shots: its files read and the " &
        "survey's sources that have one, the filters shown on the record shown with what " &
        "each found, the points selected and hovered), the jobs, " &
-       "the newest messages, the survey, and the Headers window (headers: the tab shown, " &
+       "the newest messages, the survey (with surveyMissingGrids), the project " &
+       "(with survey.missingGrids), and the Headers window (headers: the tab shown, " &
        "what it has on screen, the traces its Trace tab is about and what its reader read " &
        "of them, and the facts its Summary gives of the file the plot shows), and what " &
        "is remembered about files (memory: as the File memory window last listed it; the " &
@@ -1297,6 +1298,11 @@ proc headersJson(state: AppState; limit: int): JsonNode =
         "changed": joined.plan.changes}
     result["file"] = f
 
+proc missingGridsJson(state: AppState): JsonNode =
+  result = newJArray()
+  for grid in state.surveyMissingGrids:
+    result.add %*{"name": grid.name, "url": grid.url}
+
 proc projectJson(state: AppState; limit: int): JsonNode =
   ## The `project` part: the project open (`open` false for none), its data
   ## folders, its survey and where it stands.
@@ -1334,7 +1340,7 @@ proc projectJson(state: AppState; limit: int): JsonNode =
       "relations": p.doc.store.relations, "receiverRelations": p.doc.store.receiverRelations,
       "relationsSplit": p.doc.store.splitKnown,
       "storeBytes": p.doc.store.bytes,
-      "restoreMs": p.restoreMs},
+      "restoreMs": p.restoreMs, "missingGrids": state.missingGridsJson},
     "displayPresets": (if p.doc.hasPresets: p.doc.displayPresets.len else: -1),
     "filters": p.doc.hasProcessing, "opening": state.projectOpening,
     "earlierOutputs": earlier, "traceRules": kept, "gridFolders": state.gridFolders}
@@ -1444,6 +1450,7 @@ proc compareJson(state: AppState): JsonNode =
 
 proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## The `state` tool, with pages for picks and geometry and up to 2,000 flagged survey rows.
+  ## Its survey and project parts include missing grid names and URLs.
   var n: JsonNode
   let why = args(arguments, n)
   if why.len > 0: return refused([why])
@@ -1553,6 +1560,7 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
         "receivers": l.points[prReceiver].len, "counts": {
           "sources": toJson(l.counts[prSource]), "receivers": toJson(l.counts[prReceiver])}}
     r["survey"] = layers
+    r["surveyMissingGrids"] = state.missingGridsJson
   if "headers" in wanted: r["headers"] = state.headersJson(limit)
   if "properties" in wanted: r["properties"] = state.propertiesJson()
   if "displayPresets" in wanted:

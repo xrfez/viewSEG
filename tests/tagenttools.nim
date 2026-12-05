@@ -64,10 +64,13 @@
 ## Without the remove-job annotation, cancel job advertised and decoded queuedOnly.
 ## Without the waiting removal check, remove job at Change removed shot-log saves and
 ## output writes with either queuedOnly value.
+## Without the missing grids in the state reply, both the project and survey requests
+## omit their names and download addresses.
 
-import std/[base64, json, math, monotimes, os, sequtils, sets, strutils, tables, times]
-import viewSEG/core/[components, geometry, outputbatch, outputjobs, receivergather, session,
-  settingsnif, state]
+import std/[base64, json, math, monotimes, options, os, sequtils, sets, strutils, tables, times]
+import parseSEG
+import viewSEG/core/[components, coords, crsdef, geometry, outputbatch, outputjobs, receivergather,
+  session, settingsnif, state]
 import viewSEG/remote/[protocol, schema, tools]
 import utils/[fixtures, sigfiles, waiting]
 
@@ -361,6 +364,46 @@ proc main*() =
       doAssert written.state == jsDone and sink.result.written == 1 and
         fileExists(dest / source.extractFilename),
         "the output file was not written: " & written.error & " " & sink.result.reason
+
+  when HaveCoords:
+    block missingSurveyGrids:
+      withFixtures fx:
+        let path = fx.dir / "texas.s"
+        let header = SpsHeader(code: "00", description: "SPS format version num.", data: "SPS 2.1;")
+        let point = SpsPoint(kind: pkSource, line: 1, point: 1, index: 1, code: "G1",
+          easting: 2_100_000, northing: 500_000)
+        doAssert writeSps(SpsFile(headers: @[header], points: @[point]), path).len == 0
+        let project = fx.dir / "job"
+        var st = initAppState()
+        defer: st.shutdown()
+        st.apply Command(kind: ckNewProject, projectPath: project)
+        doAssert st.settle(st.project.dir == project)
+        st.apply Command(kind: ckProjectCrs, crsCode: "EPSG:2277")
+        st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: path,
+          code: "EPSG:32039", byHand: true))
+        var chosen = CrsDef()
+        doAssert st.settle(st.mapCrs.isSome and st.crsChoices.chosenFor(path, chosen)),
+          "the project and source file should have a coordinate system"
+        st.apply Command(kind: ckJoin, joinFiles: @[JoinFile(path: path, kind: jkSps)])
+        doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
+        doAssert st.surveyMissingGrids.len == 2, "the survey should need both grids"
+        let expected = %*[
+          {"name": "us_noaa_nadcon5_nad27_nad83_1986_conus.tif",
+            "url": "https://cdn.proj.org/us_noaa_nadcon5_nad27_nad83_1986_conus.tif"},
+          {"name": "us_noaa_conus.tif", "url": "https://cdn.proj.org/us_noaa_conus.tif"}]
+        let fe = Frontend()
+        template checkGrids(expectedGrids: JsonNode) =
+          let p = st.stateReport(fe, """{"parts":["project"],"limit":1}""").body
+          let s = st.stateReport(fe, """{"parts":["survey"],"limit":1}""").body
+          let projectGrids = p["project"]["survey"].getOrDefault("missingGrids")
+          let surveyGrids = s.getOrDefault("surveyMissingGrids")
+          doAssert (projectGrids, surveyGrids) == (expectedGrids, expectedGrids),
+            "project and survey should give the same missing grid names and URLs: " & $p & " " & $s
+          doAssert s["survey"].kind == JArray, "the survey part should still list map layers"
+        checkGrids(expected)
+        st.apply Command(kind: ckClearSurvey)
+        doAssert st.settle(not st.surveyInEffect)
+        checkGrids(newJArray())
 
   block mapFilters:
     withFixtures fx:
