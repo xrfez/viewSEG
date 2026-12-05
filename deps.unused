@@ -1,0 +1,8 @@
+# Requirements of locked packages that viewSEG never builds; `nim depsCheck` does not ask the
+# lock for them (tools/deps.nim). One per line: <package> <requirement>  # why
+imguin nimgl                                     # viewSEG draws with SDL3 only (sdl3_nim)
+imguin sdl2_nim                                  # SDL3, not SDL2
+imguin glfw                                      # no GLFW backend (cimgui.nim only asks `nimble path glfw` for headers on Windows)
+imguin https://github.com/Anuken/staticglfw      # no GLFW backend
+imguin https://github.com/DanielBelmes/VulkanNim # no Vulkan backend
+imguin tinydialogs                               # imguin's own demos only; viewSEG has its own dialogs
