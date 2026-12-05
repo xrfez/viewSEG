@@ -7,7 +7,8 @@
 ## label. Steps of that kind keep labels on round positions, and since they
 ## are multiples of the stride, a zoomed-out tile has a value for each.
 
-import std/math
+import std/[math, tables]
+import ../core/state
 from ../core/readout import numberText
 from shotlogwords import utcMicrosText
 from ../core/panels import HeaderField, HeaderRef, hfChannelSet, hfStartTime, hfTraceId
@@ -52,3 +53,38 @@ proc headerLabel*(f: HeaderRef; v: float64; channelSet: string): string =
       else: traceIdText(int(v)))
   of hfStartTime: (if v.isNaN or abs(v) > 1e17: "" else: utcMicrosText(int64(v)))
   else: headerText(v)
+
+type
+  AuxPlotMark* = enum
+    ## The source of a trace's effective correlation mark.
+    apmNone, apmFile, apmProject
+
+  InForce* = object
+    ## What decides whether an auxiliary position is correlated.
+    marked*: bool
+    ms*: float64
+    byFile*: bool ## the file's entry decides (marked or not)
+
+func inForce*(file, project: openArray[AuxMarkEntry]; position: int): InForce =
+  ## The entry in force for `position`: the file's, else the project's, else none.
+  for e in file:
+    if e.position == position: return InForce(marked: e.marked, ms: e.ms, byFile: true)
+  for e in project:
+    if e.position == position and e.marked: return InForce(marked: true, ms: e.ms)
+
+func auxPlotMarks*(st: AppState; source: int; tiles: openArray[Tile]): Table[int, AuxPlotMark] =
+  ## Effective correlation marks keyed by the tile rows' file trace indices.
+  ## A source of -1 means no file. Trace positions count in record order even if the
+  ## plot is sorted or filtered. A derived view uses its source file's marks.
+  if source < 0: return
+  let session = st.sessions[source]
+  let fileMarks = st.editsAt(session.diskPath).auxMarks
+  let projectMarks = st.projectAuxMarks
+  if fileMarks.len == 0 and projectMarks.len == 0: return
+  for tile in tiles:
+    for trace in tile.traces:
+      let position = st.auxPositionOf(session.base + trace)
+      if position > 0:
+        let mark = inForce(fileMarks, projectMarks, position)
+        if mark.marked:
+          result[trace] = if mark.byFile: apmFile else: apmProject

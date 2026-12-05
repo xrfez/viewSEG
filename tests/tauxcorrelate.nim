@@ -27,13 +27,15 @@
 ## closed); with the marks that arrive after the view was asked for left out of
 ## `editsChanged`, a file reopened with Correlate on showed the raw trace 3 and an imported
 ## mark changed nothing.
+## With plot mark lookup returning an empty table, the displayed correlation marks were missing.
 
-import std/[math, options, os, sequtils, strutils, times]
+import std/[math, options, os, sequtils, strutils, tables, times]
 import parseSEG
 import processSEG
 import viewSEG/core/[correlatejobs, correlateread, edits, filememory, jobs, nif, outputjobs,
   processing, project, projectnif, references, session]
 import viewSEG/core/state {.all.}
+import viewSEG/view/displayheader
 import utils/[fixtures, waiting]
 
 const
@@ -520,6 +522,23 @@ proc main*() =
     doAssert st.project.doc.auxMarks == @[mark(1, 500.0), mark(2, 40.0)]
     doAssert st.project.revision > opened, "the project was not marked changed"
     doAssert st.projectAuxMarks == st.project.doc.auxMarks
+    block plotMarks:
+      let src = field / "marks.sgy"
+      writeRecords(src, one)
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: src)
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and
+        not st.editsChecking(src)), "the marked record was not opened"
+      let source = st.findSession(st.panel(MainPanel).layers[0].source.file)
+      # Plot order differs from file order, with a seismic trace between two auxiliaries.
+      let tiles = [Tile(traces: @[4, 0, 3])]
+      doAssert st.auxPlotMarks(-1, tiles).len == 0, "a plot without a file has marks"
+      st.apply Command(kind: ckFileAuxMark, auxFile: src, auxPosition: 2, auxMarked: amMarked)
+      doAssert st.auxPlotMarks(source, tiles) == {3: apmProject, 4: apmFile}.toTable,
+        "the file and project correlation marks were not assigned to their traces"
+      st.apply Command(kind: ckFileAuxMark, auxFile: src, auxPosition: 1, auxMarked: amNotMarked)
+      doAssert st.auxPlotMarks(source, tiles) == {4: apmFile}.toTable,
+        "the explicit file opt-out did not hide the project correlation mark"
+
     let was = st.project.revision
     st.apply Command(kind: ckProjectAuxMark, auxPosition: 1, auxMarked: amMarked,
       auxShiftMs: 500.0)

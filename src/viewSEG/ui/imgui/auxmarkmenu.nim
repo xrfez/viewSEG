@@ -7,7 +7,7 @@ import std/[math, sequtils, strutils]
 from ../../core/numbertext import parseFloatGuarded
 import imguin/cimgui
 import ../../core/[edits, state]
-import ../../view/editwait
+import ../../view/[displayheader, editwait]
 import marks
 
 const
@@ -29,12 +29,6 @@ type
     text: array[32, char]
     pos: ImVec2_c
 
-  InForce* = object
-    ## What decides whether an auxiliary position is correlated.
-    marked*: bool
-    ms*: float64
-    byFile*: bool ## the file's entry decides (marked or not)
-
 func anyMarked*(file, project: openArray[AuxMarkEntry]): bool =
   ## Whether any position is correlated by the file's marks or, where the file has no entry,
   ## the project's.
@@ -42,13 +36,6 @@ func anyMarked*(file, project: openArray[AuxMarkEntry]): bool =
     if e.marked: return true
   for e in project:
     if e.marked and not file.anyIt(it.position == e.position): return true
-
-func inForce*(file, project: openArray[AuxMarkEntry]; position: int): InForce =
-  ## The entry in force for `position`: the file's, else the project's, else none.
-  for e in file:
-    if e.position == position: return InForce(marked: e.marked, ms: e.ms, byFile: true)
-  for e in project:
-    if e.position == position and e.marked: return InForce(marked: true, ms: e.ms)
 
 func projectEntry(project: openArray[AuxMarkEntry]; position: int): InForce =
   for e in project:
