@@ -1,4 +1,4 @@
-## In-memory R/S contributions from one recording. The scan supplies the
+## Keyed R/S contributions from one recording. The scan supplies the
 ## effective gather kind, joined trace keys and measurements in file order.
 ## Rows are keyed within a pinned shot log and receiver roster. Presence uses
 ## shot/receiver pairs; trace quality also distinguishes the component.
@@ -7,6 +7,7 @@ import std/[math, options, sets, tables]
 import parseSEG
 import processSEG/qc/amplitude
 import ../[components, jobrows, qualityreport, relationcheck, shotfollow, shotlog]
+import ../store/db
 
 type
   JobTraceObservation* = object ## One trace with reliable keys from an open recording.
@@ -52,7 +53,6 @@ type
     station: StationKey
 
   StationPair = tuple[shot: int, receiver: StationKey]
-  TraceIdentity = tuple[pair: StationPair, component: int]
 
   Measurement = object
     kind: ComponentKind
@@ -61,11 +61,10 @@ type
     rms: Option[float64]
     noisyTested, noisy, weakTested, weak: bool
 
-  JobCountBuild* = object            ## One file's temporary calls and deduplicated observations.
+  JobCountBuild* = object ## One file's temporary calls and deduplicated observations.
     rows: JobCountRows
-    called: Table[StationPair, bool] # Whether a called pair was seen.
-    unlisted: HashSet[StationPair]
-    traces: OrderedTable[TraceIdentity, Measurement]
+    workspace: Database
+    call, called, seen, unlisted, trace: Statement
 
 func placed(station: StationKey): bool =
   hasStation(station.line, station.point)
@@ -83,15 +82,70 @@ proc initJobCountPlan*(log: ShotView; receivers: openArray[StationKey];
     let key = stationKey(receiver.line, receiver.point, 0)
     if key.placed: result.receivers.incl key
 
-func initJobCountBuild*(path: string): JobCountBuild =
-  ## Start a reduction for the named recording.
-  JobCountBuild(rows: JobCountRows(path: path))
+proc initJobCountBuild*(path: string): JobCountBuild =
+  ## Start a worker-local reduction with an exact, spillable workspace.
+  ## A StoreError invalidates the build. Discard it to release the temporary data.
+  result = JobCountBuild(rows: JobCountRows(path: path), workspace: openTemporary())
+  result.workspace.exec("""
+    BEGIN;
+    CREATE TEMP TABLE calls (
+      shot INTEGER, line REAL, point REAL, seen INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (shot, line, point)
+    ) WITHOUT ROWID;
+    CREATE TEMP TABLE unlisted (
+      shot INTEGER, line REAL, point REAL, PRIMARY KEY (shot, line, point)
+    ) WITHOUT ROWID;
+    CREATE TEMP TABLE observations (
+      shot INTEGER, line REAL, point REAL, component INTEGER,
+      kind INTEGER, rank INTEGER, non_killed INTEGER, unusable INTEGER,
+      faults INTEGER, rms REAL, noisy_tested INTEGER, noisy INTEGER,
+      weak_tested INTEGER, weak INTEGER, duplicates INTEGER NOT NULL DEFAULT 0,
+      UNIQUE (shot, line, point, component)
+    );
+    """)
+  result.call = result.workspace.prepare(
+    "INSERT OR IGNORE INTO calls(shot, line, point) VALUES (?, ?, ?)")
+  result.called = result.workspace.prepare(
+    "SELECT 1 FROM calls WHERE shot=? AND line=? AND point=?")
+  result.seen = result.workspace.prepare(
+    "UPDATE calls SET seen=1 WHERE shot=? AND line=? AND point=? AND seen=0")
+  result.unlisted = result.workspace.prepare(
+    "INSERT OR IGNORE INTO unlisted VALUES (?, ?, ?)")
+  result.trace = result.workspace.prepare("""
+    INSERT INTO observations(
+      shot, line, point, component, kind, rank, non_killed, unusable,
+      faults, rms, noisy_tested, noisy, weak_tested, weak
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(shot, line, point, component) DO UPDATE SET
+      rank = max(rank, excluded.rank),
+      non_killed = max(non_killed, excluded.non_killed),
+      kind = CASE WHEN excluded.rank > rank THEN excluded.kind ELSE kind END,
+      unusable = CASE WHEN excluded.rank > rank THEN excluded.unusable ELSE unusable END,
+      faults = CASE WHEN excluded.rank > rank THEN excluded.faults ELSE faults END,
+      rms = CASE WHEN excluded.rank > rank THEN excluded.rms ELSE rms END,
+      noisy_tested = CASE WHEN excluded.rank > rank THEN excluded.noisy_tested ELSE noisy_tested END,
+      noisy = CASE WHEN excluded.rank > rank THEN excluded.noisy ELSE noisy END,
+      weak_tested = CASE WHEN excluded.rank > rank THEN excluded.weak_tested ELSE weak_tested END,
+      weak = CASE WHEN excluded.rank > rank THEN excluded.weak ELSE weak END,
+      duplicates = duplicates + 1
+    """)
+
+proc bindPair(stmt: Statement; pair: StationPair) =
+  stmt.bindInt(1, pair.shot.int64)
+  stmt.bindFloat(2, pair.receiver.line)
+  stmt.bindFloat(3, pair.receiver.point)
+
+proc runPair(stmt: Statement; pair: StationPair): bool =
+  stmt.bindPair(pair)
+  result = stmt.step()
+  stmt.reset()
 
 proc issue(b: var JobCountBuild; kind: JobCountIssue; reason: string) =
   inc b.rows.issues.mgetOrPut((kind, reason), 0'i64)
 
 proc noteUnlisted(b: var JobCountBuild; pair: StationPair; reason: string) =
-  if not b.unlisted.containsOrIncl(pair):
+  discard b.unlisted.runPair(pair)
+  if b.workspace.changes == 1:
     b.issue(jciUnlisted, reason)
 
 func timedRow(plan: JobCountPlan; query: ShotQuery): int =
@@ -129,21 +183,31 @@ func measurement(t: JobTraceObservation): Measurement =
       result.weakTested = t.weakTested
       result.weak = t.weak
 
+func copyRank(m: Measurement): int64 =
+  int64(not (m.killed or m.unusable))
+
+func faultMask(faults: set[Finding]): int64 =
+  for finding in faults:
+    result = result or (1'i64 shl ord(finding))
+
 proc observe(b: var JobCountBuild; pair: StationPair; t: JobTraceObservation) =
-  b.called[pair] = true
-  let key = (pair, physicalComponent(t.keys))
-  let measured = measurement(t)
-  if b.traces.hasKey(key):
-    let previous = b.traces[key]
-    var selected = previous
-    b.issue(jciDuplicate, "repeated shot, receiver and component")
-    if (previous.killed or previous.unusable) and
-        not (measured.killed or measured.unusable):
-      selected = measured
-    selected.nonKilled = previous.nonKilled or measured.nonKilled
-    b.traces[key] = selected
-  else:
-    b.traces[key] = measured
+  discard b.seen.runPair(pair)
+  let m = measurement(t)
+  b.trace.bindPair(pair)
+  b.trace.bindInt(4, physicalComponent(t.keys).int64)
+  b.trace.bindInt(5, ord(m.kind).int64)
+  b.trace.bindInt(6, m.copyRank)
+  b.trace.bindInt(7, int64(m.nonKilled))
+  b.trace.bindInt(8, int64(m.unusable))
+  b.trace.bindInt(9, faultMask(m.faults))
+  if m.rms.isSome: b.trace.bindFloat(10, m.rms.get)
+  else: b.trace.bindNull(10)
+  b.trace.bindInt(11, int64(m.noisyTested))
+  b.trace.bindInt(12, int64(m.noisy))
+  b.trace.bindInt(13, int64(m.weakTested))
+  b.trace.bindInt(14, int64(m.weak))
+  discard b.trace.step()
+  b.trace.reset()
 
 proc addShotGather*(b: var JobCountBuild; plan: JobCountPlan; shot: ShotQuery;
     calls: JobShotCalls; traces: openArray[JobTraceObservation]) =
@@ -157,7 +221,7 @@ proc addShotGather*(b: var JobCountBuild; plan: JobCountPlan; shot: ShotQuery;
   else:
     b.rows.ownedSources.incl row
     for (line, point) in calls.receivers:
-      discard b.called.mgetOrPut((row, stationKey(line, point, 0)), false)
+      discard b.call.runPair((row, stationKey(line, point, 0)))
     for trace in traces:
       if trace.keys.isSeismic:
         let receiver = stationKey(trace.keys.rcvLine, trace.keys.rcvPoint, 0)
@@ -187,7 +251,7 @@ proc addReceiverGather*(b: var JobCountBuild; plan: JobCountPlan; geometry: Surv
       for i in 0 ..< run.stations:
         let source = run.station(i)
         for row in plan.index.rowsAtStation(source.line, source.point):
-          if plan.shots[row].timed: discard b.called.mgetOrPut((row, receiver), false)
+          if plan.shots[row].timed: discard b.call.runPair((row, receiver))
     if not found:
       b.issue(jciUnmatched, NoORecord)
       return
@@ -205,7 +269,7 @@ proc addReceiverGather*(b: var JobCountBuild; plan: JobCountPlan; geometry: Surv
         b.issue(jciUnplaced, "trace has no source station")
       elif source != plan.shots[row].station:
         b.issue(jciUnmatched, "trace source station differs from the timed log shot")
-      elif pair notin b.called:
+      elif not b.called.runPair(pair):
         b.noteUnlisted(pair, "shot is outside the receiver calls")
       else:
         b.observe(pair, trace)
@@ -252,22 +316,54 @@ proc countPair(row: var JobCountRow; present: int64) =
   inc row.expected
   inc row.loaded, present
 
+proc columnPair(stmt: Statement): StationPair =
+  (int(stmt.columnInt(0)), StationKey(line: stmt.columnFloat(1), point: stmt.columnFloat(2)))
+
+proc columnMeasurement(stmt: Statement): Measurement =
+  result.kind = ComponentKind(stmt.columnInt(4))
+  result.nonKilled = stmt.columnInt(5) != 0
+  result.unusable = stmt.columnInt(6) != 0
+  let faults = stmt.columnInt(7)
+  for finding in Finding:
+    if (faults and (1'i64 shl ord(finding))) != 0:
+      result.faults.incl finding
+  if not stmt.columnIsNull(8): result.rms = some(stmt.columnFloat(8))
+  result.noisyTested = stmt.columnInt(9) != 0
+  result.noisy = stmt.columnInt(10) != 0
+  result.weakTested = stmt.columnInt(11) != 0
+  result.weak = stmt.columnInt(12) != 0
+
 proc finishJobCountRows*(b: sink JobCountBuild; plan: JobCountPlan): JobCountRows =
   ## Consume the file's workspace and return keyed row contributions. Only
-  ## R applies validity. Raises ValueError if a finite RMS sum overflows.
+  ## R applies validity. Raises ValueError if a finite RMS sum overflows and
+  ## StoreError if the temporary workspace cannot be read.
   result = move(b.rows)
   for shot in result.ownedSources:
     discard result.sources.mgetOrPut(shot, JobCountRow())
   for receiver in result.ownedReceivers:
     discard result.receivers.mgetOrPut(receiver, JobCountRow())
-  for pair, seen in b.called:
-    let present = int64(seen)
+  let calls = b.workspace.prepare("SELECT shot, line, point, seen FROM calls")
+  while calls.step():
+    let pair = calls.columnPair()
+    let present = calls.columnInt(3)
     result.sources.mgetOrPut(pair.shot, JobCountRow()).countPair(present)
     if plan.shots[pair.shot].valid and pair.receiver in plan.receivers:
       result.receivers.mgetOrPut(pair.receiver, JobCountRow()).countPair(present)
-  for key, m in b.traces:
-    result.sources[key.pair.shot].tally(m.kind, m)
-    if plan.shots[key.pair.shot].valid:
-      result.receivers[key.pair.receiver].tally(m.kind, m)
+  # Rowid keeps the first occurrence order, including keys whose copy was replaced.
+  let observations = b.workspace.prepare("""
+    SELECT shot, line, point, component, kind, non_killed, unusable, faults, rms,
+      noisy_tested, noisy, weak_tested, weak, duplicates
+    FROM observations ORDER BY rowid
+    """)
+  var duplicates = 0'i64
+  while observations.step():
+    let pair = observations.columnPair()
+    let m = observations.columnMeasurement()
+    result.sources[pair.shot].tally(m.kind, m)
+    if plan.shots[pair.shot].valid:
+      result.receivers[pair.receiver].tally(m.kind, m)
+    inc duplicates, observations.columnInt(13)
+  if duplicates > 0:
+    result.issues[(jciDuplicate, "repeated shot, receiver and component")] = duplicates
   result.sources.countMissingComponents()
   result.receivers.countMissingComponents()

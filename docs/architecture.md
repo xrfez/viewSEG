@@ -80,7 +80,7 @@ tests stay as they are.
 
 ## Job row reduction
 
-`core/records/jobcountrows` reduces an open recording's observations in memory. Shot
+`core/records/jobcountrows` reduces an open recording's observations on a worker. Shot
 gathers use the selected X record. Sliced receiver gathers use every O range at the
 receiver's line and point, including ranges at different indices. Shot identity comes
 from the timed log match, so reshoots can contribute separately. A sliced trace must
@@ -90,8 +90,10 @@ Quality counts one observation per pair and physical component, preferring a usa
 and breaking ties in recording order. SEG-D group indices remain distinct within the same
 reporting family. Equivalent SEG-Y axis codes share a key. A key with any non-killed copy also contributes to the
 non-killed count. Receiver rows apply log validity. Source rows keep the measurements of all
-timed shots. The result holds measured opportunities and keyed diagnostics for the file
-alongside the row totals.
+timed shots. The reducer keeps calls, unlisted pairs and observations in a
+private SQLite workspace. Its TEMP page cache targets 2 MiB, with excess pages spilling to
+temporary storage. Finishing or discarding the build releases the workspace. The result holds
+the row totals, measured opportunities and keyed diagnostics for the file.
 
 ## Trace panels and their roles
 

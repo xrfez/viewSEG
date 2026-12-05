@@ -3,6 +3,7 @@
 ## the validity, call membership, presence and measurement gates were bypassed.
 ## Seen to fail when the SEG-D group index was replaced by its reporting family.
 ## Seen to fail when a sliced trace could use a timed match with different or missing keys.
+## Seen to fail without file-backed TEMP storage or its configured cache size.
 ## Repeating an unlisted receiver with another component initially diagnosed it twice.
 
 import std/[assertions, options, sets, tables]
@@ -13,6 +14,7 @@ import processSEG/qc/amplitude
 import viewSEG/core/[components, jobs, qualityreport, relationcheck, shotfollow, shotfollowtarget,
   shotlog]
 import viewSEG/core/records/jobcountrows
+from viewSEG/core/store/db import openTemporary, exec, prepare, step, columnInt
 
 const
   First = 1_000_000'i64
@@ -37,6 +39,22 @@ proc issues(rows: JobCountRows; kind: JobCountIssue): int64 =
     if key[0] == kind: inc result, count
 
 proc main*() =
+  block temporaryWorkspace:
+    let workspace = openTemporary()
+    let mode = workspace.prepare("PRAGMA temp_store")
+    doAssert mode.step() and mode.columnInt(0) == 1, "workspace must use file-backed TEMP storage"
+    let cache = workspace.prepare("PRAGMA temp.cache_size")
+    doAssert cache.step() and cache.columnInt(0) == -2048, "workspace TEMP cache must target 2 MiB"
+    workspace.exec("""
+      BEGIN;
+      CREATE TEMP TABLE payload (id INTEGER PRIMARY KEY, data BLOB);
+      WITH RECURSIVE keys(id) AS (VALUES(1) UNION ALL SELECT id+1 FROM keys WHERE id<600)
+      INSERT INTO payload SELECT id, zeroblob(4096) FROM keys;
+      """)
+    let payload = workspace.prepare("SELECT count(*), sum(length(data)) FROM payload")
+    doAssert payload.step() and payload.columnInt(0) == 600 and payload.columnInt(1) == 2_457_600,
+      "workspace preserves data past the TEMP cache target"
+
   let log = ShotView(rows: @[
     Shot(timeUtcUs: some(First), sourceLine: 5, shotPoint: 1, fileNumber: some(1'i64)),
     Shot(timeUtcUs: some(Again), sourceLine: 5, shotPoint: 1, fileNumber: some(1'i64)),

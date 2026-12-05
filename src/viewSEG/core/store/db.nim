@@ -250,6 +250,18 @@ proc exec*(db: Database; sql: string) =
       sqlite3_free(err)
     raise storeError(rc, inWords(h, rc, words))
 
+proc openTemporary*(): Database =
+  ## Opens a private connection for worker-owned TEMP tables. Its TEMP page cache
+  ## targets 2 MiB and spills excess pages to SQLite's delete-on-close storage.
+  ## Create workspace tables with CREATE TEMP TABLE. Raises StoreError on failure.
+  var h: Sqlite3 = nil
+  let rc = sqlite3_open_v2(":memory:", addr h,
+    SQLITE_OPEN_READWRITE or SQLITE_OPEN_CREATE or SQLITE_OPEN_FULLMUTEX, nil)
+  result = Database(h: h)
+  if rc != SQLITE_OK:
+    fail(h, rc, "open temporary workspace")
+  result.exec("PRAGMA temp_store=FILE; PRAGMA temp.cache_size=-2048")
+
 proc changes*(db: Database): int64 =
   ## Rows the last insert, update or delete changed.
   sqlite3_changes64(db.handle)
