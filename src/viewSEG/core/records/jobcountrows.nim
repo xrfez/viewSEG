@@ -48,7 +48,8 @@ type
     receivers: HashSet[StationKey]
 
   ShotState = object
-    valid, timed, placed: bool
+    valid, timed: bool
+    station: StationKey
 
   StationPair = tuple[shot: int, receiver: StationKey]
   TraceIdentity = tuple[pair: StationPair, component: int]
@@ -77,7 +78,7 @@ proc initJobCountPlan*(log: ShotView; receivers: openArray[StationKey];
   for shot in log.rows:
     let station = stationKey(shot.sourceLine, shot.shotPoint, 0)
     result.shots.add ShotState(valid: shotValid(shot.status, hasStatusColumn),
-      timed: shot.timeUtcUs.isSome, placed: station.placed)
+      timed: shot.timeUtcUs.isSome, station: station)
   for receiver in receivers:
     let key = stationKey(receiver.line, receiver.point, 0)
     if key.placed: result.receivers.incl key
@@ -173,6 +174,7 @@ proc addReceiverGather*(b: var JobCountBuild; plan: JobCountPlan; geometry: Surv
     station: StationKey; traces: openArray[JobTraceObservation]) =
   ## Reduce a part of a sliced receiver gather. O can be loaded or derived.
   ## Every timed reshoot at a called source contributes its own opportunity.
+  ## Trace presence requires joined source keys at the matched log station.
   ## Use the same O snapshot for all the parts of a file.
   let receiver = stationKey(station.line, station.point, 0)
   if receiver notin plan.receivers:
@@ -194,10 +196,15 @@ proc addReceiverGather*(b: var JobCountBuild; plan: JobCountPlan; geometry: Surv
     if trace.keys.isSeismic:
       let row = plan.timedRow(trace.shot)
       let pair = (row, receiver)
+      let source = stationKey(trace.keys.srcLine, trace.keys.srcPoint, 0)
       if row < 0:
         b.issue(jciUnmatched, "trace has no unique timed log row")
-      elif not plan.shots[row].placed:
+      elif not plan.shots[row].station.placed:
         b.issue(jciUnplaced, "timed log shot has no source station")
+      elif not source.placed:
+        b.issue(jciUnplaced, "trace has no source station")
+      elif source != plan.shots[row].station:
+        b.issue(jciUnmatched, "trace source station differs from the timed log shot")
       elif pair notin b.called:
         b.noteUnlisted(pair, "shot is outside the receiver calls")
       else:

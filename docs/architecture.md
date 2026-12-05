@@ -83,7 +83,8 @@ tests stay as they are.
 `core/records/jobcountrows` reduces an open recording's observations in memory. Shot
 gathers use the selected X record. Sliced receiver gathers use every O range at the
 receiver's line and point, including ranges at different indices. Shot identity comes
-from the timed log match, so reshoots can contribute separately. A called shot/receiver pair
+from the timed log match, so reshoots can contribute separately. A sliced trace must
+name the matched shot’s source station inside the receiver’s O calls. A called shot/receiver pair
 establishes presence once even when a trace is killed or its samples fail to decode.
 Quality counts one observation per pair and physical component, preferring a usable copy
 and breaking ties in recording order. SEG-D group indices remain distinct within the same

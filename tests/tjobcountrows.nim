@@ -2,6 +2,7 @@
 ## Seen to fail when a duplicate stopped replacing an unusable observation, and when
 ## the validity, call membership, presence and measurement gates were bypassed.
 ## Seen to fail when the SEG-D group index was replaced by its reporting family.
+## Seen to fail when a sliced trace could use a timed match with different or missing keys.
 ## Repeating an unlisted receiver with another component initially diagnosed it twice.
 
 import std/[assertions, options, sets, tables]
@@ -27,7 +28,8 @@ func at(point: float64; index = 0'i16): StationKey =
   stationKey(20, point, index)
 
 func trace(receiver: float64; sensor = 2'u8; code = 0'u8): JobTraceObservation =
-  JobTraceObservation(keys: TraceKeys(rcvLine: 20, rcvPoint: receiver, status: tsLive,
+  JobTraceObservation(keys: TraceKeys(srcLine: 5, srcPoint: 1, rcvLine: 20, rcvPoint: receiver,
+    status: tsLive,
     sensorType: sensor, component: (if code == 0: sensor else: code)))
 
 proc issues(rows: JobCountRows; kind: JobCountIssue): int64 =
@@ -105,11 +107,13 @@ proc main*() =
     var again = a
     again.shot = query(Again, 1)
     var voided = trace(1, 4)
+    voided.keys.srcPoint = 2
     voided.shot = query(Void, 2)
     voided.keys.status = tsDead
     voided.decodeFailed = true
     voided.rms = some(80.0)
     var extra = a
+    extra.keys.srcPoint = 9
     extra.shot = query(Extra, 9)
     var unplaced = a
     unplaced.shot = query(Unplaced, 4)
@@ -140,6 +144,26 @@ proc main*() =
     doAssert r.issues(jciUnmatched) == 2 and r.issues(jciUnlisted) == 1,
       "missing O, untimed traces and sources outside O are diagnosed"
     doAssert r.issues(jciUnplaced) == 2, "unplaced source and receiver are diagnosed"
+
+    block inconsistentSlice:
+      var wrong = a
+      wrong.keys.srcPoint = 2
+      var outside = a
+      outside.keys.srcPoint = 9
+      b = initJobCountBuild("different-shot.sgy")
+      b.addReceiverGather(plan, o, at(1), [wrong, outside])
+      let mismatched = b.finishJobCountRows(plan)
+      doAssert mismatched.receivers[at(1)].loaded == 0,
+        "a sliced trace must name the source station of its timed shot"
+      doAssert mismatched.issues(jciUnmatched) == 2
+      var missingKeys = a
+      missingKeys.keys.srcLine = NaN
+      missingKeys.keys.srcPoint = NaN
+      b = initJobCountBuild("missing-source.sgy")
+      b.addReceiverGather(plan, o, at(1), [missingKeys])
+      let unkeyed = b.finishJobCountRows(plan)
+      doAssert unkeyed.receivers[at(1)].loaded == 0
+      doAssert unkeyed.issues(jciUnplaced) == 1, "a sliced trace needs a placed source station"
 
   block segDGroupIdentity:
     var b = initJobCountBuild("groups.sgd")
