@@ -65,12 +65,15 @@
 ## Without ordered map readers, Jobs cancelled a step of a projectless import.
 ## With a deadline, Quit left a held table clear pending.
 ## Keeping the old generated O across Update left its counts after regeneration stopped.
+## An idle Jobs list let the test read preplot before a timed-out write committed.
 ## Without filtering Update to changed copies, an S update refilled the empty R table.
 
-import std/[json, options, os, sequtils, strutils, times]
+import std/[atomics, json, options, os, sequtils, strutils, times]
 import parseSEG
 import viewSEG/core/[inbox, jobsurvey]
-import viewSEG/core/records/[jobqueries, schema]
+import viewSEG/core/records/[jobqueries, schema, storeprotocol]
+from viewSEG/core/records/storethread import ask, jobAskMs, pauseGate, pauseHits,
+  pauseRelease, send
 import viewSEG/core/state {.all.}
 import viewSEG/core/store/db
 from viewSEG/remote/tools import Frontend, runCommand
@@ -792,8 +795,21 @@ proc main*() =
 
   block requestsDuringPublication:
     let job = root / "JobBusyPublication"
+    let savedDeadline = jobAskMs
+    pauseHits.store(0)
+    pauseRelease.store(0)
+    pauseGate = true
+    defer:
+      pauseRelease.store(1)
+      pauseGate = false
+      jobAskMs = savedDeadline
     var st = start(root / "config-busy-publication")
     st.openNew(job)
+    # Keep the write queued past the fill job's answer deadline.
+    jobAskMs = 150
+    let access = st.recordsAccess
+    doAssert access.link.send(bulkWriteRequest(access.store, @[@[pauseOp(1)]])) != NoRequest
+    doAssert waitUntil(pauseHits.load == 1), "the store did not reach the pause"
     faultyfs.install()
     let store = job / "survey" / "survey.bin"
     faultyfs.fault(store, fkHang, {foWrite})
@@ -829,6 +845,12 @@ proc main*() =
       setIoHook(nil)
     doAssert st.settle(st.project.survey == srLoaded and not st.importing and st.jobs.active.len == 0)
     doAssert not st.survey.layers.anyIt(it.points[prSource].len == 6)
+    proc releaseAndWaitForStore() =
+      # The store keeps a queued write even when its job has given up waiting.
+      pauseRelease.store(1)
+      let stored = access.link.ask(fenceRequest(access.store), int(Patience.inMilliseconds))
+      doAssert stored.kind == akOk, stored.why
+    releaseAndWaitForStore()
     doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_receiver") == 96
     doAssert cell(st.recordsFile, "SELECT count(*) FROM preplot_source") == 0
     discard st.shutdown()
