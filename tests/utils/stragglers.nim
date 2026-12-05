@@ -7,8 +7,8 @@
 ## freed is a heap-use-after-free report, and the process fails.
 ##
 ## - `joinStep`: the quit comes while a join's step changes the file's keys
-##   (`joinApplyWork`, past its cancel check); the step then reads the
-##   survey it applies.
+##   (`joinApplyWork`). Quit must wait for the match and apply its result.
+##   Seen to fail with the survey wait in `shutdown` bypassed.
 ## - `leftReader`: a panel's reader is stuck in a read of the map (the
 ##   drive), the user stops waiting for it (it is left, none of the panels'
 ##   readers any more), then quits; the reader then reads the file.
@@ -33,8 +33,8 @@ proc opened(st: var AppState; path: string) =
   st.apply Command(kind: ckView, panel: MainPanel, view: fitAll(p.layout, 800, 600))
   doAssert st.settle(st.tiles(st.findPanel(MainPanel)).len > 0)
 
-proc quitInJoinStep(fx: Fixtures): JobId =
-  ## Quits while a join's step runs; returns the step's job, left running.
+proc quitInJoinStep(fx: Fixtures) =
+  # Quit must take the result even when the step outlasts the other workers' deadline.
   let path = fx.stationsSegd()
   let survey = fx.surveySps()
   var st = initAppState()
@@ -44,10 +44,19 @@ proc quitInJoinStep(fx: Fixtures): JobId =
     JoinFile(path: survey.s, kind: jkSps), JoinFile(path: survey.r, kind: jkSps),
     JoinFile(path: survey.x, kind: jkSps)], joinUnits: JoinUnits(survey: suMetres))
   doAssert st.settle(inStep("matching").len == 1), "the join's step runs"
-  result = inStep("matching")[0]
+  let job = inStep("matching")[0]
   doAssert st.joinUnderWay.step == jpJoining
-  doAssert not st.shutdown(), "the quit leaves the step running"
-  # `st` is destroyed here, with whatever the quit did not keep.
+  var ticks = 0
+  try:
+    discard st.shutdown(wait = initDuration(milliseconds = 1), tick = proc () {.raises: [].} =
+      inc ticks
+      if ticks == 1: sleep 10
+      elif ticks == 2: releaseStep("matching"))
+  finally:
+    releaseStep("matching")
+  doAssert ticks >= 2 and st.joinReport.outcome == joJoined,
+    "Quit returned before applying the held survey match"
+  doAssert waitUntil(cameBack(job)), "the held survey match did not finish"
 
 proc look(st: var AppState; first, last: float64) =
   var v = fitAll(st.panel(MainPanel).layout, 800, 600)
@@ -118,9 +127,7 @@ let scenario = if paramCount() >= 1: paramStr(1) else: ""
 case scenario
 of "joinStep":
   withFixtures fx:
-    let job = quitInJoinStep(fx)
-    releaseStep("matching")
-    doAssert waitUntil(cameBack(job)), "the step came back"
+    quitInJoinStep(fx)
 of "leftReader":
   withFixtures fx:
     let far = fx.dir / "far"

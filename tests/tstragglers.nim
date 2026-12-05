@@ -1,13 +1,10 @@
-## What a thread left running at the quit reads is still there when it goes
-## on: `utils/stragglers.nim`, built under AddressSanitizer, quits while a
-## thread is held where a drive that does not answer, or a long step, holds
-## it, destroys the state, lets the thread go on and waits for it. A read of
-## freed memory is ASan's report and a failed run (scenarios: the probe's
-## module documentation).
+## Quit waits for the join's match to finish and applies it before returning.
+## The other scenarios hold a reader or a check through Quit, destroy the
+## state, then let the held worker continue. The probe in utils/stragglers.nim
+## runs under AddressSanitizer to catch reads of freed memory.
 ##
-## Seen to fail: `joinStep`, with `keepForStragglers` not keeping the survey
-## a join's step applies (`joining.geometry`): "heap-use-after-free" in
-## parseSEG's `applySurvey`, under `joinApplyWork`. `leftReader`, with the
+## Seen to fail: `joinStep`, with the survey wait in `shutdown` bypassed,
+## returned before applying the held survey match. `leftReader`, with the
 ## quit not counting the holds left (a reader left earlier is none of the
 ## panels' readers): the quit said every thread had ended, and the file was
 ## closed under the reader ("heap-use-after-free" in parseSEG's
