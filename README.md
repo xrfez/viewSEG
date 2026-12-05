@@ -30,6 +30,7 @@ it where the survey says it is, and did the vibrator do what it should have done
 sorting on any header, auxiliary traces in their own window, trace and binary headers
 decoded with the vendor's own field names, and two traces compared sample by sample.
 The Seismic plot labels auxiliary traces marked for correlation in the file or project.
+The labels follow the raw record's auxiliary positions in the correlated view.
 
 **Put them on the map.** Load the survey (SPS or SEG P1) and the plot and the map are
 linked: click a trace to see its station, click a station to see its traces. The map

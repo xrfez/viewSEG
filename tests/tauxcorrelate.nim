@@ -28,6 +28,7 @@
 ## `editsChanged`, a file reopened with Correlate on showed the raw trace 3 and an imported
 ## mark changed nothing.
 ## With plot mark lookup returning an empty table, the displayed correlation marks were missing.
+## With plot positions taken from a correlated copy, CF was missing at raw auxiliary position 5.
 
 import std/[math, options, os, sequtils, strutils, tables, times]
 import parseSEG
@@ -36,7 +37,7 @@ import viewSEG/core/[correlatejobs, correlateread, edits, filememory, jobs, nif,
   processing, project, projectnif, references, session]
 import viewSEG/core/state {.all.}
 import viewSEG/view/displayheader
-import utils/[fixtures, waiting]
+import utils/[fixtures, sigfiles, waiting]
 
 const
   DtMs = 2.0
@@ -550,6 +551,31 @@ proc main*() =
     var problems: seq[string] = @[]
     doAssert readProject(projectDocument(st.project.doc), "p", problems).auxMarks ==
       @[mark(1, 500.0)]
+    discard st.shutdown()
+
+  withFixtures signature:
+    let path = vibFile(signature.dir, "signature.vib")
+    var st = initAppState(indexCache = signature.dir / "cache")
+    st.rememberFilesIn(signature.dir / "config")
+    st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+    doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and
+      not st.editsChecking(path)), "the signature was not opened"
+    let trace = 4
+    doAssert st.auxPositionOf(st.sessions[0].base + trace) == 5
+    let tiles = [Tile(traces: @[trace])]
+    st.apply Command(kind: ckFileAuxMark, auxFile: path, auxPosition: 5, auxMarked: amMarked)
+    doAssert st.auxPlotMarks(0, tiles) == {trace: apmFile}.toTable
+    st.apply Command(kind: ckStoreReference, refStore: StoredReference(name: "signature sweep",
+      trace: st.sessions[0].base, fromMs: 400, toMs: 500))
+    doAssert st.settle(st.references.entries.len == 1), "the signature sweep was not stored"
+    st.apply Command(kind: ckSelectReference, refId: st.references.entries[0].id)
+    st.apply Command(kind: ckCorrelate, panel: MainPanel, correlate: true)
+    template shown: int = st.shownFile(st.findPanel(MainPanel))
+    doAssert st.settle(not st.correlating and ((shown >= 0 and st.sessions[shown].derived) or
+      st.correlateNote.len > 0)), "the signature correlation did not finish"
+    doAssert st.sessions[shown].derived, st.correlateNote
+    doAssert st.auxPlotMarks(shown, tiles) == {trace: apmFile}.toTable,
+      "CF was missing at raw auxiliary position 5"
     discard st.shutdown()
 
   withFixtures fz:

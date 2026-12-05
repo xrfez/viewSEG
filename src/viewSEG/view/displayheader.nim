@@ -72,18 +72,26 @@ func inForce*(file, project: openArray[AuxMarkEntry]; position: int): InForce =
   for e in project:
     if e.position == position and e.marked: return InForce(marked: true, ms: e.ms)
 
+func rawPlotSource(st: AppState; source: int): Session =
+  if source >= 0:
+    let shown = st.sessions[source]
+    if not shown.derived: return shown
+    for raw in st.sessions:
+      if raw.path == shown.origin: return raw
+
 func auxPlotMarks*(st: AppState; source: int; tiles: openArray[Tile]): Table[int, AuxPlotMark] =
   ## Effective correlation marks keyed by the tile rows' file trace indices.
   ## A source of -1 means no file. Trace positions count in record order even if the
-  ## plot is sorted or filtered. A derived view uses its source file's marks.
-  if source < 0: return
-  let session = st.sessions[source]
-  let fileMarks = st.editsAt(session.diskPath).auxMarks
+  ## plot is sorted, filtered or correlated. The raw file supplies the auxiliary
+  ## classification and file marks.
+  let raw = st.rawPlotSource(source)
+  if raw.isNil: return
+  let fileMarks = st.editsAt(raw.path).auxMarks
   let projectMarks = st.projectAuxMarks
   if fileMarks.len == 0 and projectMarks.len == 0: return
   for tile in tiles:
     for trace in tile.traces:
-      let position = st.auxPositionOf(session.base + trace)
+      let position = st.auxPositionOf(raw.base + trace)
       if position > 0:
         let mark = inForce(fileMarks, projectMarks, position)
         if mark.marked:

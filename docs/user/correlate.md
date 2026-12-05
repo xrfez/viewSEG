@@ -65,6 +65,7 @@ What is written:
   *not marked*, which wins over the project's mark. With no entry of the file, the project's
   decides; with neither, the trace is not correlated.
   The Seismic plot shows the effective mark in the display header's edits row.
+  The raw record determines the auxiliary positions even when the plot shows a correlation.
   **CF** means marked for correlation in this file, and **CP** means marked for
   correlation in the project. Hover over the mark for its meaning.
   To mark, right-click an auxiliary trace in the Seismic or the Aux window and open
