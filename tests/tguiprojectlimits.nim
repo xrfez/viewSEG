@@ -15,6 +15,8 @@
 ## Screenshots go to the folder named by VIEWSEG_SCREENSHOTS when it is set.
 ##
 ## Seen to fail: with the section not drawn, "the section is there, collapsed" did not happen.
+## With the old 28-font-height default, the Project window did not reach 85% of the work area.
+## With the 85% cap removed, the Project window exceeded 85% of the work area.
 ## With no button beside a project's group, "the button is only
 ## beside a project's group" did not happen.
 ##
@@ -132,6 +134,13 @@ proc main*() =
     # the start's project (the default) is being opened: a project made meanwhile is refused
     step("the default project is open", noop, proc (f: FrameInfo): bool = f.core.inProject)
     openProjectWindow()
+    step("the first Project window uses the work-area cap", noop, proc (f: FrameInfo): bool =
+      let height = f.markOf("project").size.y
+      let capped = f.workArea().size.y * 0.85
+      doAssert abs(height - capped) <= 2,
+        "first Project window height: " & $height & " px, expected 85% of the work area (" &
+          $capped & " px)"
+      true)
     proc makeJob(f: FrameInfo) =
       f.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[fx.dir / "field"])
     step("a project is made", makeJob, proc (f: FrameInfo): bool =

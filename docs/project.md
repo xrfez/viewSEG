@@ -41,6 +41,10 @@ for each failed operation.
 The Project window shows one quiet line, `Database backup:` and the date and time of that
 copy (its last change) or `none`; it follows a Backup and an Import without reopening.
 
+On first use, the Project window aims to show the section headers through **QC limits**.
+It uses at most 85% of the main window's work area height. Scroll to reach any sections
+below the window's bottom edge. The window keeps the size you give it.
+
 The choices made with the user are listed under [Decisions](#decisions) at the end.
 
 ## What a project is on disk

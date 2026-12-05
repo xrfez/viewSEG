@@ -6,6 +6,8 @@
 ## the underlays it keeps, its QC limits, and Close project). Both float, as "File memory"
 ## does; the Project window comes forward by itself when an original changed,
 ## since the change is never taken unasked.
+## Its first-use height aims to show the headers through QC limits and is
+## capped at 85% of the main viewport's work height.
 
 import std/[algorithm, math, os, options, strutils, times]
 import imguin/cimgui
@@ -95,7 +97,7 @@ proc place(ui: var ProjectUi; title: string; w, h: float32) =
   igSetNextWindowPos(ImVec2_c(x: vp.WorkPos.x + vp.WorkSize.x / 2, y: vp.WorkPos.y +
     vp.WorkSize.y / 2), cond, ImVec2_c(x: 0.5, y: 0.5))
   igSetNextWindowSize(ImVec2_c(x: min(igGetFontSize() * w, vp.WorkSize.x - 40),
-    y: min(igGetFontSize() * h, vp.WorkSize.y - 40)), cond)
+    y: min(igGetFontSize() * h, vp.WorkSize.y * 0.85)), cond)
 
 proc dim(t: Theme; text: string) =
   igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
@@ -578,7 +580,7 @@ proc drawQcLimits(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
 proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks: var Marks;
     res: var ProjectOutput) =
   let p = st.project
-  ui.place(title, 44, 28)
+  ui.place(title, 44, 56)
   var open = true
   if igBegin(title.cstring, addr open, ImGui_WindowFlags_NoDocking.cint):
     ui.focusProject.watch()

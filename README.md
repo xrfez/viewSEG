@@ -61,6 +61,8 @@ filters, output and slice choices), so the whole job can be copied or handed ove
 keeps the underlays and the project's coordinate system. That system is locked while a survey
 is imported, and a seismic file whose headers state systems and none of them is the project's is warned
 about once.
+The Project window opens taller on first use to show more sections through **QC limits**.
+On smaller displays, scroll down to reach the remaining sections.
 Startup records the coordinate grid search paths. The coordinate-system chooser checks
 those paths, counts grid files and creates the project grids folder in background jobs.
 The vendor-map loader also checks its search folders in the background, independently of
