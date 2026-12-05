@@ -9,6 +9,7 @@
 ##
 ## Seen to fail first: before the look went through `diskIo`, a project opened with no
 ## disk thread running stayed at `Database backup: checking` for ever.
+## A deliberate `fs.fileExists` after `markUiThread` passed without `install` and failed with it.
 
 import std/[os, strutils]
 import viewSEG/core/state {.all.}
@@ -36,6 +37,7 @@ proc main*() =
     createDir(field)
     let config = fx.dir / "config"
     let job = fx.dir / "Job"
+    install()
     markUiThread()
 
     block noProject:
