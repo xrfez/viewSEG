@@ -23,12 +23,21 @@ proc replaceFrom*(grids: var SurveyGrids; layers: Survey; paths: openArray[strin
     if i >= 0:
       grids.addMissing(layers.layers[i].placed, seen)
 
-proc replaceFrom*(grids: var SurveyGrids; joined: JoinSurvey) =
-  ## Collects the completed join's missing grids, once per grid file.
+proc replaceFrom*(grids: var SurveyGrids; joined: JoinSurvey; paths: openArray[string]) =
+  ## Collects missing grids from the kept files' join reports, once per grid file.
   grids.missing.setLen 0
+  let kept = paths.toHashSet
   var seen: HashSet[string]
   for entry in joined.coords:
-    grids.addMissing(entry.report, seen)
+    if entry.path in kept:
+      grids.addMissing(entry.report, seen)
+
+proc collectSurveyGrids*(layers: openArray[SurveyLayer]): SurveyGrids =
+  ## Collects missing grids from the survey layers built by a restore.
+  result = SurveyGrids()
+  var seen: HashSet[string]
+  for layer in layers:
+    result.addMissing(layer.placed, seen)
 
 func missing*(grids: SurveyGrids): lent seq[MissingGrid] {.inline.} =
   ## The missing grids in their first report's order.

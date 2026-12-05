@@ -595,9 +595,11 @@ system's reason when a folder cannot be read completely or created. A permission
 error while resolving a link appears on the folder's row. If creation is refused
 after the chooser closes, the reason appears in **Messages** for the current project.
 If a job stops, the chooser shows why and leaves out counts that have yet to arrive.
-The chooser lists the missing grids reported by the project's survey files. Re-importing
-with a seismic file open refreshes the list from that join, including when it can use a
-grid you just installed. Each grid appears once, with its download address when available.
+The chooser lists the missing grids reported by the project's kept survey files. Importing,
+updating from the originals or reopening the project refreshes the list. Re-importing with a
+seismic file open uses that join's reports for the files the project keeps, including when the
+join can use a grid you just installed. Each grid appears once, with its download address
+when available.
 **Datum grids...** opens this part of the chooser while the project's coordinate system
 is locked. Clearing the survey clears its grid list. The chooser stays on the grid view
 until you click **Close**.

@@ -40,7 +40,7 @@ from coordreport import discardFlaggedInput
 import coords, diskio, displaypresets, filejobs, filekinds, filesystem, identity, inbox, jobs, join,
   layouts, log, ofile, persist, processing, project, projectnif, session, shotlogjobs, survey,
   surveycrs, surveyjobs, surveystore, threads, vendormaps
-import app/[defaultproject, relaunch]
+import app/[defaultproject, relaunch, surveygrids]
 import records/[jobqueries, storeprotocol, storethread, travelnames, travelstore]
 from writeest import sizeWords
 
@@ -1173,7 +1173,7 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
     collectRows = false): JobWork =
   ## The work of a job that makes the survey of the project in `dir` from
   ## its `survey.bin`: with `layers`, the map's layer of each SPS and P1
-  ## file (`mkSurvey`, as a survey file loaded is), then the joins' geometry
+  ## file (`mkSurvey`, as a survey file loaded is) and their missing grids, then the joins' geometry
   ## with the project's options (`pnSurvey`). Each file is placed into the
   ## project's system through `places` (one `FilePlace` a file, matched by
   ## name; a missing one is drawn as stored), from the header text the store
@@ -1424,6 +1424,7 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
         built.setLen 0
     ctx.checkCancelled()
     news.layers = built.len
+    if layers: news.surveyGrids = some(collectSurveyGrids(built))
     for l in built.mitems:
       to.post Msg(job: ctx.id, kind: mkSurvey, layer: move l)
     news.restoreMs = float64((getMonoTime() - began).inMicroseconds) / 1000

@@ -154,8 +154,8 @@ type
     heads*: seq[SurveyHead]
       ## what each file's headers say of its unit, as the join read them
     coords*: seq[tuple[name, path: string; report: CoordReport]]
-      ## One report per point file placed, in import order, with its name and imported path.
-      ## Relation files and CSV tables have no coordinate report.
+      ## One report per point file placed, in the order the point files were read, with its
+      ## name and imported full path. Relation files and CSV tables have no coordinate report.
 
   JoinPlan* = object
     ## What a join does to a file's traces, worked out on copies of their keys.

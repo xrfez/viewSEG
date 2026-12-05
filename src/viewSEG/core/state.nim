@@ -2643,7 +2643,7 @@ func project*(state: AppState): lent ProjectState {.inline.} =
   state.project
 
 func surveyMissingGrids*(state: AppState): lent seq[MissingGrid] {.inline.} =
-  ## The grids reported missing when the project's survey files were placed or joined.
+  ## The grids reported missing when the project's kept survey files were placed or joined.
   state.project.surveyGrids.missing
 
 func projectSurvey*(state: AppState): ptr SurveyGeometry =
@@ -8880,8 +8880,9 @@ proc finishImport(state: var AppState) =
   # Placing lines, once a file, after the summary so it does not say them twice.
   if j.outcome in {joJoined, joNothing} and not j.carried:
     for c in j.survey.coords:
-      for (severity, text) in coordWords(c.report, c.name):
-        state.log.add(severity, c.name, text)
+      let name = c.path.extractFilename
+      for (severity, text) in coordWords(c.report, name):
+        state.log.add(severity, name, text)
         words.add text
     for c in j.survey.coords.mitems:
       let first = words.len
@@ -10300,7 +10301,7 @@ proc keepImport(state: var AppState) =
   if j.outcome == joMapOnly:
     p.surveyGrids.replaceFrom(state.survey, j.files.mapIt(it.path))
   else:
-    p.surveyGrids.replaceFrom(j.survey)
+    p.surveyGrids.replaceFrom(j.survey, j.files.mapIt(it.path))
   state.keepSurvey(j.files, importData = some(SurveyImport(options: j.options,
     units: j.units, notes: j.survey.notes)))
   state.log.add(sevInfo, "project", "The survey (" & fileNames(j.files) & ") is being copied " &
@@ -10933,8 +10934,7 @@ proc takeRestored(state: var AppState; m: sink Msg) =
   let updated = not p.geometry.isNil and not news.relationsOnly
   p.geometry = move news.geometry
   p.joinSurvey = move news.survey
-  p.surveyGrids.replaceFrom(state.survey,
-    p.doc.survey.mapIt(p.dir.partOf(it.copy)) & p.doc.survey.mapIt(it.original.absolute))
+  p.surveyGrids = news.surveyGrids.get(p.surveyGrids)
   p.survey = srLoaded
   p.restoreMs = news.restoreMs
   p.unused = news.unused # a project saved when several files of a kind were allowed

@@ -11,6 +11,9 @@
 ## after the join reported no missing grids.
 ## Reading the lock anew each frame turned the open grid view into the CRS editor
 ## as soon as the survey was cleared.
+## Refreshing the grid list on a geometry-only restore brought back the installed grid.
+## Publishing or applying an empty geometry-only grid list hid the map import's warning.
+## Taking every report from the join listed grids for a source file that was dropped.
 ##
 ## Needs a display: the tester provides Xvfb on Linux.
 ## Not on Windows: nimProjStatic is built for Windows only with zig.
@@ -19,7 +22,7 @@ import std/[math, monotimes, options, os, strutils, times]
 import parseSEG
 import viewSEG/core/[coords, crsdef, geometry, state, survey]
 import viewSEG/ui/imgui/[app, projectwindow]
-import utils/fixtures
+import utils/[fixtures, waiting]
 
 const
   GridName = "us_noaa_conus.tif"
@@ -52,6 +55,12 @@ proc clickProject(f: FrameInfo; mark: string) =
     of 1: f.scrollWheel(at, if y >= window.pos.y: -2 else: 2)
     else: discard
 
+proc writeTexasPoint(path: string; kind: SpsPointKind) =
+  let point = SpsPoint(kind: kind, line: 1, point: 1, index: 1, code: "G1",
+    easting: 2_100_000, northing: 500_000)
+  let header = SpsHeader(code: "00", description: "SPS format version num.", data: "SPS 2.1;")
+  doAssert writeSps(SpsFile(headers: @[header], points: @[point]), path).len == 0
+
 proc checkImport(withSeismic: bool) =
   withFixtures fx:
     let field = fx.dir / "field"
@@ -60,11 +69,7 @@ proc checkImport(withSeismic: bool) =
     var files: seq[JoinFile]
     for (name, kind) in [("texas.s", pkSource), ("texas.r", pkReceiver)]:
       let path = field / name
-      let point = SpsPoint(kind: kind, line: 1, point: 1, index: 1, code: "G1",
-        easting: 2_100_000, northing: 500_000)
-      let header = SpsHeader(code: "00", description: "SPS format version num.",
-        data: "SPS 2.1;")
-      doAssert writeSps(SpsFile(headers: @[header], points: @[point]), path).len == 0
+      writeTexasPoint(path, kind)
       files.add JoinFile(path: path, kind: jkSps)
 
     let seismic = if withSeismic: fx.surveySegy() else: ""
@@ -114,7 +119,7 @@ proc checkImport(withSeismic: bool) =
         else: f.clickProject("project.crs.change")
       of 5:
         let outcomes = if withSeismic: {joJoined, joNothing} else: {joMapOnly}
-        if f.core.joinReport.outcome in outcomes and not f.core.importing:
+        if f.core.joinReport.outcome in outcomes and f.core.project.survey == srLoaded:
           var reports = 0
           for e in f.core.log:
             if e.text.startsWith("Grid not found: " & GridName) and GridUrl in e.text:
@@ -160,6 +165,10 @@ proc checkImport(withSeismic: bool) =
       of 11:
         if not f.core.inProject and f.core.jobs.active.len == 0:
           doAssert f.core.surveyMissingGrids.len == 0, "closing a project should forget its grids"
+          if not withSeismic:
+            var src = readSps(files[0].path)
+            src.points[0].easting += 10
+            doAssert writeSps(src, files[0].path).len == 0
           f.apply Command(kind: ckOpenProject, projectPath: project)
           inc step
       of 12:
@@ -172,8 +181,15 @@ proc checkImport(withSeismic: bool) =
         if f.markOf("crs.chooser").size.x > 0:
           doAssert f.markOf(Warning).size.x > 0,
             "the reopened project's chooser did not show the missing grids"
-          f.apply Command(kind: ckClearSurvey, origin: if withSeismic: coAgent else: coWindow)
-          inc step
+          if withSeismic:
+            f.apply Command(kind: ckClearSurvey, origin: coAgent)
+            inc step
+          elif f.core.project.offer:
+            let grids = project / "grids"
+            createDir(grids)
+            copyFile("tests/data/grids" / GridName, grids / GridName)
+            f.apply Command(kind: ckUpdateSurvey)
+            step = 19
         else:
           f.clickProject("project.crs.grids")
       of 14:
@@ -214,19 +230,102 @@ proc checkImport(withSeismic: bool) =
         if f.markOf("crs.chooser").size.x > 0:
           doAssert f.markOf("crs.query").size.x > 0 and f.markOf("crs.cancel").size.x > 0,
             "opening Change after Close should show the CRS editor"
-          inc step
+          step = 20
           f.stop()
         else: f.clickProject("project.crs.change")
+      of 19:
+        if f.core.project.survey == srLoaded:
+          doAssert f.core.surveyMissingGrids.len == 0 and
+            f.markNames("crs.grids.missing").len == 0,
+            "Update survey should refresh the list using the installed grid"
+          f.apply Command(kind: ckClearSurvey)
+          step = 14
       else: discard
     doAssert run(opts) == 0
-    doAssert step == 19
+    doAssert step == 20
+
+proc checkGeometryRestore() =
+  withFixtures fx:
+    let project = fx.dir / "job"
+    let sources = fx.dir / "texas.s"
+    let receivers = fx.dir / "texas.r"
+    writeTexasPoint(sources, pkSource)
+    writeTexasPoint(receivers, pkReceiver)
+    var st = initAppState()
+    defer: st.shutdown()
+    st.apply Command(kind: ckNewProject, projectPath: project)
+    doAssert st.settle(st.project.dir == project)
+    st.apply Command(kind: ckProjectCrs, crsCode: "EPSG:2277")
+    for path in [sources, receivers]:
+      st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: path,
+        code: "EPSG:32039", byHand: true))
+    var chosen = CrsDef()
+    doAssert st.settle(st.mapCrs.isSome and st.crsChoices.chosenFor(sources, chosen) and
+      st.crsChoices.chosenFor(receivers, chosen)),
+      "the project and both survey files should have a coordinate system"
+    st.apply Command(kind: ckLoadSurvey, paths: @[sources, receivers])
+    doAssert st.settle(st.survey.findFile(sources) >= 0 and st.survey.findFile(receivers) >= 0)
+    doAssert st.survey.layers[st.survey.findFile(sources)].placed.better.len > 0,
+      "the existing source layer should report missing grids"
+    doAssert st.project.survey == srNone, "loading map layers should leave project geometry empty"
+    let grids = project / "grids"
+    createDir(grids)
+    copyFile("tests/data/grids" / GridName, grids / GridName)
+    st.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.surveySegy())
+    doAssert st.settle(st.sessions.len == 1)
+    var files: seq[JoinFile]
+    for path in [sources, receivers, fx.surveySps().x]:
+      files.add JoinFile(path: path, kind: jkSps)
+    st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id, joinFiles: files)
+    doAssert st.settle(st.joinReport.serial > 0 and st.project.survey == srLoaded)
+    doAssert st.joinReport.outcome in {joJoined, joNothing}
+    doAssert st.project.restoreMs > 0, "keeping the join should restore the geometry from disk"
+    doAssert GridName notin st.joinReport.words.join(" "), "the join should use the installed grid"
+    doAssert st.surveyMissingGrids.len == 0,
+      "the geometry restore brought back missing grids after the seismic import"
+
+proc checkKeptFiles() =
+  withFixtures fx:
+    let project = fx.dir / "job"
+    let discarded = fx.dir / "first" / "survey.s"
+    let kept = fx.dir / "second" / "survey.s"
+    for path in [discarded, kept]:
+      createDir(path.parentDir)
+      writeTexasPoint(path, pkSource)
+    var st = initAppState()
+    defer: st.shutdown()
+    st.apply Command(kind: ckNewProject, projectPath: project)
+    doAssert st.settle(st.project.dir == project)
+    st.apply Command(kind: ckProjectCrs, crsCode: "EPSG:2277")
+    st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: discarded,
+      code: "EPSG:32039", byHand: true))
+    st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: kept,
+      code: "EPSG:2277", byHand: true))
+    st.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.surveySegy())
+    var chosen = CrsDef()
+    doAssert st.settle(st.sessions.len == 1 and st.mapCrs.isSome and
+      st.crsChoices.chosenFor(discarded, chosen) and st.crsChoices.chosenFor(kept, chosen)),
+      "the project and both survey files should have a coordinate system"
+    st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id,
+      joinFiles: @[JoinFile(path: discarded, kind: jkSps), JoinFile(path: kept, kind: jkSps)])
+    doAssert st.settle(st.joinReport.serial > 0 and st.project.survey == srLoaded)
+    doAssert st.joinReport.outcome in {joJoined, joNothing}
+    var gridReported = false
+    for entry in st.log:
+      if entry.text.startsWith("Grid not found: " & GridName): gridReported = true
+    doAssert gridReported, "the first source file should need a grid"
+    doAssert st.project.doc.survey.len == 1 and st.project.doc.survey[0].original.absolute == kept,
+      "the project should keep the second source file"
+    doAssert st.surveyMissingGrids.len == 0, "a discarded source file added missing grids"
 
 proc main*() =
-  ## Runs the project datum grid chooser regressions through imports, grid installation,
+  ## Checks the project datum grid list through imports, grid installation, survey updates,
   ## reopening the project and clearing the survey.
   when HaveCoords:
     checkImport(false)
     checkImport(true)
+    checkGeometryRestore()
+    checkKeptFiles()
   else:
     echo "tguimissinggrid: coordinate library unavailable"
 

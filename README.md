@@ -80,8 +80,8 @@ When paths coincide, the chooser lists the folder once in the first position and
 the first label.
 The chooser shows why a folder could not be read completely or created, including
 permission errors while resolving links. It also shows why a job stopped.
-When a survey import reports missing datum grids, the Project window's **Datum grids...**
-button shows each grid once with its download address when available. Re-importing
+When the project's kept survey files need datum grids, the Project window's **Datum grids...**
+button shows each missing grid once with its download address when available. Re-importing
 with a seismic file open refreshes the list after you install a grid. The grid view stays
 open until you click **Close**, even if the survey is cleared.
 If the chooser has closed, the file manager still opens the requested grid folder,

@@ -26,6 +26,7 @@ import breakmodel, crsdef, displaypresets, edits, filesystem, join, nif, outputb
     outputtext, processing, shotlayout, shotlog,
   qclimits, sensors, stationmoves, survey, tracerules, underlays, vendormaps, vibprofile, windowbook
 from records/jobqueries import SurveyPreplot
+from app/surveygrids import SurveyGrids
 
 const
   ProjectFileName* = "project.nif"       ## the project document, in the project folder
@@ -334,6 +335,7 @@ type
       preplot*: ref SurveyPreplot        ## Placed stations from an import or update, nil for a map restore.
       xIdentity*: string                 ## Identity of the retained X files.
       layers*: int                       ## the layers posted before it
+      surveyGrids*: Option[SurveyGrids]   ## missing grids when the map layers were rebuilt
       unused*: seq[string]
         ## the copies of the files it left out (another of their kind is later in the store)
       restoreMs*: float64                ## how long the restore took
