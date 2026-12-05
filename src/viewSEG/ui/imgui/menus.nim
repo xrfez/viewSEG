@@ -621,7 +621,7 @@ proc drawToolsMenu(input: MenuInput; res: var MenuResult) =
   tip("On: an AI agent (an MCP client) can operate viewSEG while you watch, through " &
     (if input.agentSocket.len > 0: input.agentSocket else: "a socket next to the " &
     "program (viewSEG --paths says where)") & ". Every call it makes is written in " &
-    "Messages; it cannot write files. For this run only.")
+    "Messages. For this run only.")
 
 proc drawReportsMenu(input: MenuInput; res: var MenuResult) =
   ## Reports: the missing-trace scan, the trace-quality scan, then vibrator

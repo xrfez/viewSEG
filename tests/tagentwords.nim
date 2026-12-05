@@ -5,12 +5,20 @@
 ## Seen to fail: with `startedAtLine` returning its sentence even for equal
 ## levels, `same_level_says_nothing` failed.
 ## With the old Write label, the approval and run-grant wording check failed.
+## With the old file-write claim in Tools > Agent control, the menu wording check failed.
 
 import std/strutils
 import viewSEG/core/agentlevels
 import viewSEG/view/agentwords
 
 proc main*() =
+  block menuTooltip:
+    const menus = staticRead("../src/viewSEG/ui/imgui/menus.nim")
+    let start = menus.find("tip(\"On: an AI agent")
+    let tooltip = menus[start..<menus.find("\n\n", start)]
+    doAssert "program (viewSEG --paths says where)" in tooltip, "menu tooltip should find the socket"
+    doAssert "cannot write files" notin tooltip, "menu tooltip still claims writes are impossible"
+
   block each_level:
     for level in AgentLevel:
       doAssert levelLabel(level).len > 0 and levelLine(level).endsWith(".") or
