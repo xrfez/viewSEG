@@ -51,6 +51,16 @@
 ## when the drop classification and its inspection each finish just after an inbox drain.
 ## Returning after a failed open or restore leaves the corresponding job marked done.
 ## Waiting for idle alone can read a blank refusal before the inspection's mail is drained.
+## Without rollback after a refused New, "New left the folder it made" fails.
+## Leaving the lock off the rollback list leaves entries after the writability check fails.
+## Recursive removal after a refused New removes the user's file from the new folder.
+## Dropping the cleanup clause hides the folder that could not be removed.
+## Listing a lock that New did not create removes a lock file it found there.
+## Forgetting the temporary write probe hides its leftover file from the refusal.
+## Rolling back a refused Open adds a cleanup clause for a project it did not create.
+## Listing an existing folder as newly made removes a folder that appeared during New.
+## Trying to make an existing ancestor refuses New before it reaches the lock.
+## Treating an absent folder as a removal failure reports it as a leftover.
 import std/[algorithm, atomics, options, os, sequtils, strutils, times]
 when not defined(windows):
   from std/posix import mkfifo
@@ -154,6 +164,7 @@ proc checkOpenBeforeRestart(fx: Fixtures) =
   let cases = [("empty", "there is no project.nif"), ("held", "has it open"),
     ("newer", "a newer viewSEG made it"), ("unreadable", "project.nif cannot be read"),
     ("read-only", "the project folder cannot be written"),
+    ("probe-cleanup", "the project folder cannot be written"),
     ("lock-error", "the project's lock file cannot be opened"),
     ("missing", "there is no project.nif")]
   for (name, reason) in cases:
@@ -172,6 +183,7 @@ proc checkOpenBeforeRestart(fx: Fixtures) =
     of "read-only":
       writeFile(dir / LockName, "")
       fault(dir, fkFail, {foWrite})
+    of "probe-cleanup": fault(dir / ProjectLayoutName, fkFail, {foWrite})
     of "lock-error": fault(dir / LockName, fkFail, {foOpen})
     else: discard
     defer: fault(dir, fkNone)
@@ -181,6 +193,7 @@ proc checkOpenBeforeRestart(fx: Fixtures) =
       doAssert st.settleRefusal(before, afterDrain), name & ": no reason logged"
       doAssert not st.relaunchWanted, name & ": Open asked to restart"
       doAssert reason in st.openRefusal, name & ": " & st.openRefusal
+      doAssert "could not remove" notin st.openRefusal, name & ": Open tried New's cleanup"
       doAssert st.project.dir == current and st.recordsFile == records
     refusedOpen Command(kind: ckOpenProject, projectPath: dir)
     refusedOpen Command(kind: ckOpenProject, projectPath: dir, origin: coAgent)
@@ -291,9 +304,124 @@ proc checkOpenBeforeRestart(fx: Fixtures) =
   doAssert not fileExists(good / OwnerName), "the inspection wrote an owner file"
   doAssert uiCalls().len == 0, $uiCalls()
 
+proc checkRefusedNew(root: string) =
+  let config = root / "new-config"
+  var st = start(config)
+  defer: discard st.shutdown()
+  st.keepDefaultProjectIn(config)
+  st.openDefaultProject()
+  doAssert st.settle(st.inProject and st.jobs.active.len == 0)
+  let current = st.project.dir
+  st.relaunchOnProjectChange(true)
+  st.useLiveAgentLevel(alWrite)
+  install()
+  defer:
+    setFsHook(nil)
+    setIoHook(nil)
+
+  let parent = root / "existing-parent"
+  createDir(parent)
+  let newParent = parent / "new-parent"
+  fault(parent, fkFail, {foWrite})
+  defer: release(parent)
+  fault(newParent, fkNone, {foWrite})
+  defer: release(newParent)
+  for (origin, dir) in [(coWindow, newParent / "New"),
+      (coAgent, root / "Empty")]:
+    if origin == coAgent: createDir(dir)
+    let cmd = Command(kind: ckNewProject, projectPath: dir, origin: origin)
+    let lock = dir / LockName
+    fault(lock, fkFail, {foOpen})
+    defer: release(lock)
+    st.apply cmd
+    doAssert st.settle(st.jobs.active.len == 0 and st.projectOpening.len == 0)
+    doAssert not st.relaunchWanted and st.project.dir == current
+    doAssert "the project's lock file cannot be opened" in st.openRefusal, st.openRefusal
+    doAssert "could not remove" notin st.openRefusal, "New reported leftovers after cleanup"
+    if origin == coWindow:
+      doAssert not dirExists(dir), "New left the folder it made"
+      doAssert not dirExists(dir.parentDir), "New left a parent folder it made"
+    else:
+      doAssert dirExists(dir), "New removed a folder that was already there"
+      doAssert toSeq(walkDir(dir)).len == 0, "New left entries in the existing empty folder"
+    release(lock)
+
+    # Run each retry in its own instance so a requested restart cannot affect the next case.
+    var retry = start(root / (dir.extractFilename & "-retry-config"))
+    defer: discard retry.shutdown()
+    retry.useLiveAgentLevel(alWrite)
+    retry.apply cmd
+    doAssert retry.settle(retry.inProject and retry.projectOpening.len == 0),
+      "a second New could not make the project"
+    doAssert retry.project.dir == dir and fileExists(dir / ProjectFileName)
+
+  block folderAppeared:
+    let dir = root / "Folder already there"
+    fault(dir, fkHang, {foWrite})
+    defer: release(dir)
+    st.apply Command(kind: ckNewProject, projectPath: dir)
+    doAssert st.settle(hung() == 1), "New did not reach folder creation"
+    createDir(dir)
+    fault(dir / LockName, fkFail, {foOpen})
+    release(dir)
+    doAssert st.settle(st.jobs.active.len == 0 and st.projectOpening.len == 0)
+    doAssert dirExists(dir) and toSeq(walkDir(dir)).len == 0, "New removed a folder it found"
+
+  block folderWriteRefused:
+    let dir = root / "Unwritable"
+    let userFile = dir / "desktop.ini"
+    createDir(dir)
+    writeFile(userFile, "my notes")
+    let layout = dir / ProjectLayoutName
+    fault(layout, fkFail, {foOpen})
+    defer: release(layout)
+    st.apply Command(kind: ckNewProject, projectPath: dir)
+    doAssert st.settle(st.jobs.active.len == 0 and st.projectOpening.len == 0)
+    doAssert "the project folder cannot be written" in st.openRefusal, st.openRefusal
+    doAssert not fileExists(dir / LockName), "New left the lock it made"
+    doAssert toSeq(walkDir(dir)) == @[(pcFile, userFile)] and readFile(userFile) == "my notes",
+      "New left entries after the writability check or changed the user's file"
+
+  block stillInUse:
+    let dir = root / "New with notes"
+    let lock = dir / LockName
+    let folder = dir / CacheFolder
+    let userFile = folder / "notes.txt"
+    let layout = dir / ProjectLayoutName
+    fault(lock, fkHang, {foOpen})
+    defer: release(lock)
+    fault(layout, fkFail, {foOpen})
+    defer: release(layout)
+    st.apply Command(kind: ckNewProject, projectPath: dir)
+    doAssert st.settle(hung() == 1), "New did not reach the lock"
+    writeFile(userFile, "my notes")
+    writeFile(lock, "existing lock")
+    removeDir(dir / SurveyFolder)
+    release(lock)
+    doAssert st.settle(st.jobs.active.len == 0 and st.projectOpening.len == 0)
+    doAssert fileExists(userFile) and readFile(userFile) == "my notes",
+      "New removed the user's file"
+    doAssert not fileExists(dir / ProjectFileName), "New left the project document"
+    doAssert fileExists(lock) and readFile(lock) == "existing lock", "New removed an existing lock"
+    doAssert "could not remove " & folder in st.openRefusal, st.openRefusal
+    doAssert dir / SurveyFolder notin st.openRefusal, "New reported a folder that was gone"
+
+  block probeRemovalRefused:
+    let dir = root / "Probe left"
+    let layout = dir / ProjectLayoutName
+    let probe = layout & "." & $getCurrentProcessId() & ".tmp"
+    fault(layout, fkFail, {foWrite})
+    defer: release(layout)
+    st.apply Command(kind: ckNewProject, projectPath: dir)
+    doAssert st.settle(st.jobs.active.len == 0 and st.projectOpening.len == 0)
+    doAssert toSeq(walkDir(dir)) == @[(pcFile, probe)], "New left entries besides the write probe"
+    doAssert "could not remove " & probe in st.openRefusal, "the refusal omitted the write probe"
+  doAssert uiCalls().len == 0, $uiCalls()
+
 proc main*() =
 
   withFixtures fx:
+    checkRefusedNew(canonical(fx.dir))
     checkOpenBeforeRestart(fx)
     let field = fx.dir / "field"
     createDir(field)

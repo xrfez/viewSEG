@@ -40,6 +40,7 @@
 ## With removing a queued project open not ending that project work, the browse and Open
 ## after removal stayed queued behind a project that would never open.
 ## With the old removal handler, the open ended before the jobs inbox was drained.
+## Without rollback after lock refusal, starting in a new default leaves its folder behind.
 ##
 ## Quick; headless.
 
@@ -94,28 +95,51 @@ proc inspectFolder(root: string) =
   let box = initInbox()
   let jobs = initJobs()
   defer: discard jobs.stop()
-  proc inspect() =
+  proc inspect(dir: string): string =
     var mail: seq[Msg] = @[]
     let job = jobs.submit(JobSpec(title: "Inspect the project", lane: jlInteractive),
       inspectProjectWork(dir, box.poster))
     doAssert waitUntil((box.drainInto(mail); mail.len > 0))
     doAssert mail[0].kind == mkProject and mail[0].job == job and
-      mail[0].news.kind == pnInspected and mail[0].news.openProblem.len == 0
+      mail[0].news.kind == pnInspected
+    result = mail[0].news.openProblem
 
-  inspect()
+  let missing = root / "Missing inspection"
+  doAssert "there is no project.nif" in inspect(missing) and not dirExists(missing),
+    "inspection made a project"
+  doAssert inspect(dir).len == 0
   let path = dir / LockName
   doAssert readFile(path) == "", "the inspection wrote to the lock file"
   doAssert files(dir) == @[ProjectFileName] and not fileExists(dir / OwnerName),
     "the inspection wrote project files"
-  inspect()
+  doAssert inspect(dir).len == 0
   var lock = fs.lockFile(path, initDuration())
   defer: fs.unlock(lock)
   doAssert lock.locked, "the inspection retained the lock"
+
+proc refusedNewDefault(root: string) =
+  for configName in ["config-startup", "config-default"]:
+    let config = root / configName
+    let home = config / DefaultProjectName
+    let lock = home / LockName
+    var st = start(config)
+    defer: st.finish()
+    fault(lock, fkFail, {foOpen})
+    defer: release(lock)
+    if configName == "config-startup":
+      st.openStartupProject(none(string), coWindow, @[])
+    else:
+      st.openDefaultProject()
+    doAssert st.settled(st.jobs.active.len == 0 and st.openRefusal.len > 0)
+    doAssert not st.inProject and "the project's lock file cannot be opened" in st.openRefusal,
+      st.openRefusal
+    doAssert not dirExists(home), "the refused new default left its folder behind"
 
 proc main*() =
   install()
   withFixtures fx:
     inspectFolder(fx.dir)
+    refusedNewDefault(canonical(fx.dir))
     let config = fx.dir / "config"
     let home = canonical(config / DefaultProjectName)
     var recordsBefore: seq[string]

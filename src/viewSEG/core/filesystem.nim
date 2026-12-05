@@ -432,6 +432,11 @@ proc createDir*(_: FileSystem; dir: string) {.raises: [OSError, IOError].} =
   enter(foWrite, dir)
   os.createDir(dir)
 
+proc existsOrCreateDir*(_: FileSystem; dir: string): bool {.raises: [OSError, IOError].} =
+  ## Creates `dir` under an existing parent. True when `dir` already existed.
+  enter(foWrite, dir)
+  os.existsOrCreateDir(dir)
+
 proc moveRaw(source, dest: string) {.raises: [OSError, IOError, Exception].} =
   ## `os.moveFile`, tried again on Windows (see `moveFile`); no refusal, no hook.
   when defined(windows):
@@ -473,14 +478,29 @@ proc removeFile*(_: FileSystem; path: string) {.raises: [OSError, IOError].} =
   os.removeFile(path)
 
 proc tryRemoveDir*(_: FileSystem; dir: string): bool {.raises: [].} =
-  ## `os.removeDir` of an empty folder: false when it stays (not empty, or
-  ## the drive failing too).
+  ## `os.removeDir`, including its contents. False when the removal fails.
   try:
     enter(foWrite, dir)
     os.removeDir(dir)
     true
   except OSError:
     false
+
+when defined(windows):
+  proc removeDirectory(path: WideCString): int32 {.
+    stdcall, importc: "RemoveDirectoryW", header: "<windows.h>".}
+
+proc tryRemoveEmptyDir*(_: FileSystem; dir: string): bool {.raises: [].} =
+  ## Removes only an empty folder. True also when it is already absent.
+  try:
+    enter(foWrite, dir)
+  except OSError:
+    return false
+  when defined(windows):
+    result = removeDirectory(newWideCString(dir)) != 0 or
+      osLastError().int32 in [2'i32, 3] # ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND
+  else:
+    result = posix.rmdir(dir.cstring) == 0 or posix.errno == posix.ENOENT
 
 proc tryRemoveFile*(_: FileSystem; path: string): bool {.raises: [].} =
   ## `os.tryRemoveFile`: false when the file stays (the drive failing too, or a
@@ -894,13 +914,14 @@ type
       fd: cint
     locked*: bool
     failure*: string ## why it was not taken, other than another program holding it; "" otherwise
+    created*: bool ## this call created the file, when creation was tracked
 
   LockProbe* = object
     ## The availability of a lock, observed without keeping a handle.
     available*: bool ## the lock was taken and released
     failure*: string ## an error opening or checking it, distinct from a held lock
 
-proc tryFileLock(path: string; wait: Duration): FileLock {.raises: [].} =
+proc tryFileLock(path: string; wait: Duration; trackCreation: bool): FileLock {.raises: [].} =
   try:
     enter(foOpen, path)
   except OSError as e:
@@ -912,7 +933,9 @@ proc tryFileLock(path: string; wait: Duration): FileLock {.raises: [].} =
     while true:
       let h = winlean.createFileW(name, winlean.GENERIC_READ or winlean.GENERIC_WRITE,
         0, nil, winlean.OPEN_ALWAYS, winlean.FILE_ATTRIBUTE_NORMAL, 0)
-      if h != winlean.INVALID_HANDLE_VALUE: return FileLock(handle: h, locked: true)
+      if h != winlean.INVALID_HANDLE_VALUE:
+        return FileLock(handle: h, locked: true,
+          created: trackCreation and osLastError().int32 != 183) # ERROR_ALREADY_EXISTS
       let err = osLastError()
       # a sharing or lock violation is another program holding it; any other
       # failure is the file itself
@@ -920,14 +943,25 @@ proc tryFileLock(path: string; wait: Duration): FileLock {.raises: [].} =
       if getMonoTime() >= deadline: return
       sleep 5
   else:
-    let flags = posix.O_RDWR or posix.O_CLOEXEC or posix.O_CREAT
-    let fd = posix.open(path.cstring, flags, 0o666)
+    let flags = posix.O_RDWR or posix.O_CLOEXEC
+    var fd: cint
+    if trackCreation:
+      fd = posix.open(path.cstring, flags or posix.O_CREAT or posix.O_EXCL, 0o666)
+      result.created = fd >= 0
+      if fd < 0 and posix.errno == posix.EEXIST:
+        fd = posix.open(path.cstring, flags)
+    else:
+      fd = posix.open(path.cstring, flags or posix.O_CREAT, 0o666)
     if fd < 0:
       let err = osLastError()
-      return FileLock(failure: osErrorMsg(err))
+      result.failure = osErrorMsg(err)
+      return
     while true:
       # per open file: two locks of one program on the same file exclude each other too
-      if c_flock(fd, LockEx or LockNb) == 0: return FileLock(fd: fd, locked: true)
+      if c_flock(fd, LockEx or LockNb) == 0:
+        result.fd = fd
+        result.locked = true
+        return
       let err = osLastError()
       # EAGAIN / EWOULDBLOCK: another program holds it. EINTR is retried for
       # the wait, then said. Any other failure is the lock itself (ENOLCK,
@@ -936,14 +970,17 @@ proc tryFileLock(path: string; wait: Duration): FileLock {.raises: [].} =
         err.int32 == int32(posix.EWOULDBLOCK)
       if not held and err.int32 != int32(posix.EINTR):
         discard posix.close(fd)
-        return FileLock(failure: osErrorMsg(err))
+        result.failure = osErrorMsg(err)
+        return
       if getMonoTime() >= deadline:
         discard posix.close(fd)
         if held: return
-        return FileLock(failure: osErrorMsg(err))
+        result.failure = osErrorMsg(err)
+        return
       sleep 5
 
-proc lockFile*(_: FileSystem; path: string; wait: Duration): FileLock {.raises: [].} =
+proc lockFile*(_: FileSystem; path: string; wait: Duration;
+    trackCreation = false): FileLock {.raises: [].} =
   ## Takes the lock of `path` (made when there is none) that other programs
   ## (and other `FileLock`s of this one) taking it wait for, waiting up to
   ## `wait` for one that holds it. Not `locked`, with `failure` empty, when
@@ -952,7 +989,9 @@ proc lockFile*(_: FileSystem; path: string; wait: Duration): FileLock {.raises: 
   ## fails for another reason (a drive without locks, no lock records left).
   ## The system lets it go when the program ends, however it ends. Let it go
   ## with `unlock`. A database file is never locked here (`failure` says so).
-  result = tryFileLock(path, wait)
+  ## With `trackCreation`, `created` reports whether this call made the file,
+  ## even when taking the lock then fails.
+  result = tryFileLock(path, wait, trackCreation)
 
 proc unlock*(_: FileSystem; l: var FileLock) {.raises: [].} =
   ## Lets the lock `lockFile` took go.

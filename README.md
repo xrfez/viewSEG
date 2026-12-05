@@ -138,6 +138,8 @@ line's message for the full path.
 If the default also fails, viewSEG shows both
 reasons in a dialog, saves the full paths in the startup log and quits. If viewSEG cannot restart
 after a project change, the message box and log show the system's reason.
+When a new project fails its lock or folder writability check, viewSEG removes what it
+just created and names any files or folders it could not remove.
 
 **Spectra and analysis.** Amplitude spectra of any window of traces, live as you move,
 plus correlation of uncorrelated vibroseis records, slicing of continuous recordings by

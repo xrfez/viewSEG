@@ -133,7 +133,25 @@ proc newProjectId*(): string =
   result = newStringOfCap(32)
   for b in urandom(16): result.add toHex(int(b), 2).toLowerAscii
 
-proc makeProject(dir: string; np: NewProject): ProjectDoc =
+type ProjectCreation = object
+  dirs, files: seq[string]
+
+proc takeBack(made: ProjectCreation): seq[string] =
+  for i in countdown(made.files.high, 0):
+    if not fs.tryRemoveFile(made.files[i]): result.add made.files[i]
+  for i in countdown(made.dirs.high, 0):
+    if not fs.tryRemoveEmptyDir(made.dirs[i]): result.add made.dirs[i]
+
+proc makeProjectDir(dir: string; made: var ProjectCreation) =
+  var missing = @[dir]
+  for parent in parentDirs(dir, inclusive = false):
+    if fs.dirExists(parent): break
+    missing.add parent
+  for i in countdown(missing.high, 0):
+    let folder = missing[i]
+    if not fs.existsOrCreateDir(folder): made.dirs.add folder
+
+proc makeProject(dir: string; np: NewProject; made: var ProjectCreation): ProjectDoc =
   if fs.fileExists(documentOf(dir)):
     raise newException(IOError, "there is a project in " & dir & " already")
   if fs.dirExists(dir) and not isEmptyFolder(dir):
@@ -143,32 +161,25 @@ proc makeProject(dir: string; np: NewProject): ProjectDoc =
     if realPath(dir).isInside(realPath(d)):
       raise newException(IOError, "it would be inside its data folder " & d &
         ", and data folders are never written to")
-  # What it makes is listed as it is made, so a failure part-way takes back
-  # what it made, and nothing it did not make (a folder already there stays).
-  var madeDirs, madeFiles: seq[string] = @[]
   try:
     if not fs.dirExists(dir):
-      fs.createDir(dir)
-      madeDirs.add dir
-    for part in [SurveyFolder, SurveyCopies, CacheFolder,
-        VendorFolderName]:
-      let folder = dir.partOf(part)
-      if not fs.dirExists(folder):
-        fs.createDir(folder)
-        madeDirs.add folder
+      makeProjectDir(dir, made)
+    for part in [SurveyFolder, SurveyCopies, CacheFolder, VendorFolderName]:
+      makeProjectDir(dir.partOf(part), made)
     result = ProjectDoc(id: newProjectId(), name: np.name, created: getTime())
     for d in np.data:
       if result.data.len < MaxProjectData: result.data.add placeOf(dir, d)
     if np.takePresets: (result.displayPresets, result.hasPresets) = (np.presets, true)
     if np.takeProcessing: (result.processing, result.hasProcessing) = (np.processing, true)
-    madeFiles.add documentOf(dir)
-    writeWhole(documentOf(dir), projectDocument(result))
+    let doc = documentOf(dir)
+    writeWhole(doc, projectDocument(result))
+    made.files.add doc
     for (name, text) in VendorNotes:
-      madeFiles.add dir.partOf(VendorFolderName) / name
-      writeWhole(dir.partOf(VendorFolderName) / name, text)
+      let note = dir.partOf(VendorFolderName) / name
+      writeWhole(note, text)
+      made.files.add note
   except CatchableError:
-    for i in countdown(madeFiles.high, 0): discard fs.tryRemoveFile(madeFiles[i])
-    for i in countdown(madeDirs.high, 0): discard fs.tryRemoveDir(madeDirs[i])
+    discard made.takeBack()
     raise
 
 proc prepareVendorFolder(dir: string) =
@@ -526,16 +537,18 @@ proc refusedOpen*(name, dir: string; lock: FileLock; version: int; owner: Owner)
   let reason = projectOpenProblem(lock.locked, lock.failure, version, owner)
   if reason.len > 0: result = projectRefusal(name, dir, reason)
 
-proc folderWriteProblem(dir: string): string =
+proc folderWriteProblem(dir: string; made: var ProjectCreation): string =
   # An old lock file can be writable while the directory denies new files.
   # Use the same exclusive temporary creation as a project layout save.
   var f: File
   try:
     let probe = fs.createTemporary(f, dir / ProjectLayoutName)
+    made.files.add probe
     try:
       fs.closeChecked(f, probe)
     finally:
       fs.removeFile(probe)
+      discard made.files.pop()
   except IOError, OSError:
     result = getCurrentExceptionMsg().splitLines()[0]
 
@@ -558,6 +571,7 @@ proc sweepTemporaries(dir: string; recorded: openArray[SurveyCopy]; problems: va
 proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
     np: NewProject; probe = false): ProjectNews =
   result = ProjectNews(dir: dir, kind: pnOpened, created: make)
+  var made = ProjectCreation()
   {.cast(gcsafe).}:
     try:
       let doc = documentOf(dir)
@@ -568,7 +582,7 @@ proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
           raise newException(IOError, "there is no " & ProjectFileName)
       ctx.setPhase(if result.created: "making the project" else: "reading the project")
       if result.created:
-        result.doc = makeProject(dir, np)
+        result.doc = makeProject(dir, np, made)
       else:
         var text = ""
         let why = readDocument(doc, text)
@@ -582,7 +596,8 @@ proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
         check = fs.probeLockFile(lockPath)
       else:
         letGo(0, dir) # (a close of this project not yet carried out: see `stageRelease`)
-        result.lock = fs.lockFile(lockPath, initDuration())
+        result.lock = fs.lockFile(lockPath, initDuration(), trackCreation = result.created)
+        if result.lock.created: made.files.add lockPath
         check = LockProbe(available: result.lock.locked, failure: result.lock.failure)
       if not check.available:
         try: result.owner = readOwner(fs.readFile(dir / OwnerName))
@@ -590,11 +605,14 @@ proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
       result.refusal = projectOpenProblem(check.available, check.failure, result.doc.version,
         result.owner)
       if result.refusal.len == 0:
-        let why = folderWriteProblem(dir)
+        let why = folderWriteProblem(dir, made)
         if why.len > 0:
           result.refusal = "the project folder cannot be written (" & why & ")"
       if result.refusal.len > 0:
         if result.lock.locked: fs.unlock(result.lock)
+        if result.created:
+          let left = made.takeBack()
+          if left.len > 0: result.refusal.add "; could not remove " & left.join(", ")
         ctx.setPhase(result.refusal)
         return
       if probe: return
@@ -639,6 +657,8 @@ proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
     writes: ptr DiskIo = nil; orMake = false): JobWork =
   ## Opens a project on a job and posts its document and lock. With `make` it makes
   ## the project first. With `orMake` it makes it only if it has no project document.
+  ## If locking or writing is refused after creation, removes the new files and
+  ## empty folders it made, and names any it could not remove in the refusal.
   ## With `writes`, it waits for earlier writes, including a fast reopen's project save.
   ## An open that is refused posts the reason and fails the job.
   ## After taking the lock, it removes abandoned survey backups and temporaries.
@@ -678,6 +698,7 @@ proc startProjectWork*(request: StartRequest; paths: seq[string]; gap: ProjectGa
   ## On refusal, opens the default and returns the first reason with the result.
   ## The refusal fails the job even when the default opens.
   ## The opened project's abandoned survey backups and temporaries are removed.
+  ## If a new default fails the lock or write check, takes back what it just made.
   result = proc (ctx: JobContext) {.gcsafe.} =
     var classified: seq[StartPath] = @[]
     for path in paths:

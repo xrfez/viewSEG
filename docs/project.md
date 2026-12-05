@@ -663,8 +663,10 @@ display presets* (copied into the project). The plot's filters are copied into t
 too. A project is open at every moment (the default project at least, below), so the project
 is made, on a job, and then viewSEG starts again in it, as for Open project below: the files
 open and the survey loaded now are not taken along (import the survey again in the new
-project). A project that cannot be made is not: one
-sentence says why, and the project open stays open.
+project). If New is refused, one sentence says why and the current project stays open.
+If the new project's lock or folder writability check fails, viewSEG removes the files and
+empty folders it just made. A folder that was already there and its contents are preserved.
+The refusal names any new files or folders that viewSEG could not remove.
 
 **A project change is a new start of the program.** **Project > Open project...** (a folder
 dialog), **Project > Recent projects**, a drop of a project folder, **Project > New project**
@@ -705,7 +707,8 @@ in a portable copy, else the user's own: on Linux `~/.config/viewSEG/default`, o
 | Reopen last project enabled, with a saved project | The last project. |
 | Otherwise | The default project. |
 
-viewSEG creates the default if it is missing, including when it is named explicitly. If the
+viewSEG creates the default if it is missing, including when it is named explicitly. The same
+cleanup applies if the newly created default fails the lock or folder writability check. If the
 first project cannot open, viewSEG opens the default and keeps the reason above the status
 readouts. Jobs shows the startup Open as failed with that reason. The status tooltip and
 Messages give the full project path. An unreadable

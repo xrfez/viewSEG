@@ -22,6 +22,8 @@
 ## `failure` empty, `aLockTheKernelCannotTakeIsSaid` waited out the wait and
 ## reported an empty failure ("empty failure").
 ## Assuming an absent lock file is available makes the ENOLCK probe report it can open.
+## Tracking creation on ordinary locking reports a new file on the untracked call.
+## Reopening an exclusively created lock file leaves the original descriptor open.
 ## Giving the Windows probe a shared handle makes "the probe accepted a shared reader" fail.
 ## The pre-install recorder check protects the Windows lock initialization at module load.
 
@@ -308,6 +310,7 @@ proc main*() =
       # open succeeds, flock returns ENOLCK: not held, so the OS error is said
       # and the wait is not used up. The descriptor is closed.
       let path = dir / "nolock.txt"
+      let trackedPath = dir / "nolock-tracked.txt"
       let probePath = dir / "nolock-probe.txt"
       let note = dir / "nolock.note"
       let pid = fork()
@@ -323,6 +326,7 @@ proc main*() =
           let probe = fs.probeLockFile(probePath)
           let t0 = getMonoTime()
           let lock = fs.lockFile(path, initDuration(milliseconds = 1500))
+          let tracked = fs.lockFile(trackedPath, initDuration(), trackCreation = true)
           let ms = (getMonoTime() - t0).inMilliseconds
           let after = fds()
           writeFile(note, lock.failure & "\n" & $ms)
@@ -330,6 +334,8 @@ proc main*() =
           elif lock.locked: code = 1
           elif lock.failure.len == 0: code = 2
           elif lock.failure != osErrorMsg(OSErrorCode(ENOLCK)): code = 3
+          elif lock.created or tracked.locked or not tracked.created or
+              tracked.failure != lock.failure: code = 7
           elif ms >= 400: code = 4
           elif after != before: code = 5
           else: code = 0
@@ -343,7 +349,8 @@ proc main*() =
       let detail = if fileExists(note): readFile(note) else: ""
       doAssert WIFEXITED(status) and WEXITSTATUS(status) == 0,
         "a flock the kernel cannot take was not said (1 locked, 2 empty failure, " &
-        "3 other text, 4 waited, 5 fd left open, 6 probe missed ENOLCK, 9 raised): " &
+        "3 other text, 4 waited, 5 fd left open, 6 probe missed ENOLCK, " &
+        "7 lock creation was not tracked correctly, 9 raised): " &
         $WEXITSTATUS(status) &
         " " & detail
       doAssert fileExists(path), "the open did not make the file"
