@@ -23,6 +23,55 @@ import utils/faultyfs
 when defined(windows):
   import std/winlean
 
+  type
+    SystemHandleEntry = object
+      objectPtr: pointer
+      processId: uint
+      handleValue: uint
+      grantedAccess: uint32
+      creatorBackTraceIndex: uint16
+      objectTypeIndex: uint16
+      handleAttributes: uint32
+      reserved: uint32
+
+    SystemHandleTable = object
+      count: uint
+      reserved: uint
+      entries: UncheckedArray[SystemHandleEntry]
+
+  proc ntQuerySystemInformation(infoClass: uint32; info: pointer; length: uint32;
+      returnLength: ptr uint32): int32 {.importc: "NtQuerySystemInformation",
+      dynlib: "ntdll", stdcall.}
+
+  proc getCurrentThreadId(): DWORD {.importc: "GetCurrentThreadId", dynlib: "kernel32",
+      stdcall.}
+
+  proc getThreadId(thread: Handle): DWORD {.importc: "GetThreadId", dynlib: "kernel32",
+      stdcall.}
+
+  var timedOutThreadId: DWORD
+
+  proc delayedProbe(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+    {.cast(gcsafe).}:
+      timedOutThreadId = getCurrentThreadId()
+      sleep 1500
+
+  proc timedOutThreadHandle(): Handle =
+    var buffer = newSeq[byte](1024 * 1024)
+    var needed: uint32
+    var status = ntQuerySystemInformation(64, addr buffer[0], uint32(buffer.len), addr needed)
+    while status == -1073741820'i32:
+      buffer.setLen(max(buffer.len * 2, int(needed)))
+      status = ntQuerySystemInformation(64, addr buffer[0], uint32(buffer.len), addr needed)
+    doAssert status >= 0, "could not read the Windows process handle table"
+    let table = cast[ptr SystemHandleTable](addr buffer[0])
+    for i in 0 ..< int(table.count):
+      let entry = table.entries[i]
+      if entry.processId == uint(getCurrentProcessId()):
+        let handle = cast[Handle](entry.handleValue)
+        if getThreadId(handle) == timedOutThreadId: return handle
+    doAssert false, "could not capture the timed-out worker's thread handle"
+
   proc getProcessHandleCount(process: Handle; count: var DWORD): WINBOOL {.
     importc: "GetProcessHandleCount", dynlib: "kernel32", stdcall.}
 
@@ -117,24 +166,41 @@ proc main*() =
       doAssert leaked == 0, "picker start checks leaked " & $leaked & " Windows handles"
 
   block timedOut:
-    let folder = tmp / "a"
+    let folder = tmp / "slow"
+    createDir(folder)
     var t: seq[PickerPlace]
     t.remember("openFolder", folder)
     install()
     defer:
       setFsHook(nil)
       setIoHook(nil)
-    fault(folder, fkDelay, {foStat}, initDuration(milliseconds = 1500))
+    when defined(windows):
+      timedOutThreadId = 0
+      setFsHook(delayedProbe)
+    else:
+      fault(folder, fkDelay, {foStat}, initDuration(milliseconds = 1500))
     let clicked = getMonoTime()
     doAssert t.startAt("openFolder", folder, true, false) == folder,
       "the timeout lost the explicit location"
     doAssert getMonoTime() - clicked < initDuration(milliseconds = 1200),
       "the explicit location check exceeded 1.2 s"
-    doAssert t.startAt("openFolder", "", false, false) == "",
-      "a late reply started a later picker"
-    fault(folder, fkNone, {foStat})
-    doAssert t.startAt("openFolder", "", false, false) == folder & DirSep,
-      "the picker could not probe again after a timed-out reply arrived"
+    when defined(windows):
+      let workerHandle = timedOutThreadHandle()
+      doAssert waitForSingleObject(workerHandle, 2000) == WAIT_OBJECT_0,
+        "the timed-out worker did not finish"
+    when defined(windows):
+      setFsHook(nil)
+      removeDir(folder)
+      doAssert t.startAt("openFolder", "", false, false) == tmp & DirSep,
+        "the late reply started a later picker instead of checking the folder again"
+      doAssert getThreadId(workerHandle) == 0,
+        "opening another picker did not close the timed-out worker's handle"
+    else:
+      doAssert t.startAt("openFolder", "", false, false) == "",
+        "a late reply started a later picker"
+      fault(folder, fkNone, {foStat})
+      doAssert t.startAt("openFolder", "", false, false) == folder & DirSep,
+        "the picker could not probe again after a timed-out reply arrived"
 
   removeDir(tmp)
   echo "tpickerplaces: ok"
