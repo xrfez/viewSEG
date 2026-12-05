@@ -61,7 +61,8 @@ later or earlier than Delay ≤ (default 0, which accepts none) fails, and the v
 leads with it. Each plot has a clickable legend in one row across the top. The
 fitted axes leave room above the curves and use the remaining height to draw them.
 The plots share a sweep-time axis and fit beneath the limits table at the default
-window size.
+window size. A pending profile-change message belongs to the project where the
+edits were made and is dropped when that project is closed or another is opened.
 Open **Reference archive...** again to retry a failed archive load.
 
 ![Vibrator QC of one sweep](docs/images/vibrator.png)
@@ -145,7 +146,6 @@ after a project change, the message box and log show the system's reason.
 New project locks the destination and checks that it is empty before writing the project.
 If creation fails, viewSEG removes what it just created while keeping any lock it acquired.
 The error names any files or folders that could not be removed.
-Vibrator QC profile change messages belong to the project where the edits were made.
 
 **Spectra and analysis.** Amplitude spectra of any window of traces, live as you move,
 plus correlation of uncorrelated vibroseis records, slicing of continuous recordings by
