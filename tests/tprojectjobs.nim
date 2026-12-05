@@ -44,13 +44,43 @@ proc main*() =
     let survey = fx.surveySps()
     let job = fx.dir / "Job"
     let config = fx.dir / "config"
+    let importSurvey = Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[
+      JoinFile(path: survey.s, kind: jkSps), JoinFile(path: survey.r, kind: jkSps),
+      JoinFile(path: survey.x, kind: jkSps)])
+    block queued_import_step:
+      # A first import in a project of its own: its read waits queued behind held work.
+      var held = initAppState()
+      held.rememberFilesIn(fx.dir / "held-config")
+      held.apply Command(kind: ckNewProject, projectPath: fx.dir / "Held")
+      doAssert held.settle(held.inProject and held.projectOpening.len == 0)
+      var gate: Gate
+      defer: gate.open()
+      discard held.jobs.submit(JobSpec(title: "Hold survey work"),
+        proc (ctx: JobContext) {.gcsafe.} =
+        {.cast(gcsafe).}: gate.waitAt(ctx))
+      held.apply importSurvey
+      let queued = held.jobs.active[^1]
+      doAssert queued.state == jsQueued and queued.spec.title.startsWith("Load ")
+      let rows = jobRows(held.jobs.list, held.jobs.queues, fs.now())
+      doAssert rows.queued.len > 0
+      for row in rows.queued:
+        doAssert not row.canRemove, "waiting survey import had a trash button: " & row.title
+      held.apply Command(kind: ckLoadSurvey, paths: @[fx.dir / "another.x"])
+      let refusal = held.log[held.log.len - 1].text
+      doAssert refusal == "Survey work is running: try again when it ends",
+        "unexpected survey-file refusal: " & refusal
+      held.apply Command(kind: ckRemoveJob, job: queued.id, origin: coAgent)
+      doAssert held.jobs.info(queued.id).isSome and
+        "cannot be removed" in held.log[held.log.len - 1].text,
+        "a queued survey import step was removed"
+      gate.open()
+      doAssert held.settle(held.project.survey == srLoaded and held.project.doc.hasStore and
+        not held.project.doc.hasImport and held.jobs.active.len == 0)
+      held.shutdown()
     var st = initAppState()
     st.rememberFilesIn(config)
     st.apply Command(kind: ckNewProject, projectPath: job)
     doAssert st.settle(st.inProject and st.projectOpening.len == 0)
-    let importSurvey = Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[
-      JoinFile(path: survey.s, kind: jkSps), JoinFile(path: survey.r, kind: jkSps),
-      JoinFile(path: survey.x, kind: jkSps)])
     let copyPath = job / "survey" / "files" / "survey.s"
     install()
     fault(copyPath & ".", fkFail, {foWrite})
@@ -60,26 +90,7 @@ proc main*() =
     releaseAll()
     setFsHook(nil)
     setIoHook(nil)
-    var gate: Gate
-    defer: gate.open()
-    discard st.jobs.submit(JobSpec(title: "Hold survey work"),
-      proc (ctx: JobContext) {.gcsafe.} =
-      {.cast(gcsafe).}: gate.waitAt(ctx))
     st.apply importSurvey
-    let queued = st.jobs.active[^1]
-    doAssert queued.state == jsQueued and queued.spec.title.startsWith("Load ")
-    let rows = jobRows(st.jobs.list, st.jobs.queues, fs.now())
-    doAssert rows.queued.len > 0
-    for row in rows.queued:
-      doAssert not row.canRemove, "waiting survey import had a trash button: " & row.title
-    st.apply Command(kind: ckLoadSurvey, paths: @[fx.dir / "another.x"])
-    let refusal = st.log[st.log.len - 1].text
-    doAssert refusal == "Survey work is running: try again when it ends",
-      "unexpected survey-file refusal: " & refusal
-    st.apply Command(kind: ckRemoveJob, job: queued.id, origin: coAgent)
-    doAssert st.jobs.info(queued.id).isSome and "cannot be removed" in st.log[st.log.len - 1].text,
-      "a queued survey import step was removed"
-    gate.open()
     doAssert st.settle(st.project.survey == srLoaded and st.project.doc.hasStore and
       not st.project.doc.hasImport and st.jobs.active.len == 0)
     doAssert st.latestJob("Keep the survey in the project").state == jsDone
