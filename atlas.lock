@@ -3,13 +3,13 @@
     "parseSEG": {
       "dir": "$deps/parseSEG",
       "url": "https://github.com/xrfez/parseSEG",
-      "commit": "477b434eae57fdaa3b655dcbcf099842208664dd",
+      "commit": "a4a3dd868338af6ecc9d01f023f86f9228a33627",
       "version": ""
     },
     "processSEG": {
       "dir": "$deps/processSEG",
       "url": "https://github.com/xrfez/processSEG",
-      "commit": "9695240742485625daf4099d7e8fdfbf18e83d22",
+      "commit": "7bcf5c1c379d3d6d19a0ed92af6af99bb51ec80f",
       "version": ""
     },
     "Arraymancer": {
