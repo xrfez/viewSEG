@@ -26,7 +26,7 @@
 import std/[algorithm, base64, json, math, monotimes, os, sets, strutils, tables, times]
 import parseSEG
 import ../core/[agentask, agentlevel, explain, firstbreaks, gainlabel, geometry, join, log,
-  optiondocs,
+  mapunits, optiondocs,
   pickstrip, properties, reportdocs, rulewords, shortcuts, state, traceorder, tracerules,
   treatas, units, versions]
 from ../core/app/agentoptions import noiseOptionsOf
@@ -928,6 +928,9 @@ proc mapJson(state: AppState; limit: int): JsonNode =
       "placement": (if r.status == usShown: $r.placement.kind else: ""),
       "width": r.info.width, "height": r.info.height, "levels": r.info.levels.len}
   result["underlays"] = underlays
+  let facts = state.mapFacts(state.unitsOf, state.shownLengths.unit.abbreviation)
+  if layers.len > 0 or (mgUnderlays notin hiddenGroups and facts.underlays.len > 0):
+    result["explain"] = %explain(pkMap, facts)
   var options = newJArray()
   for o in state.filterDocs: options.add optionJson(o)
   for o in state.settings.noise.noiseDocs: options.add optionJson(o)

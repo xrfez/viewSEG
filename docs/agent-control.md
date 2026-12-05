@@ -143,7 +143,8 @@ survey has no missing grids.
 ### Plot explanations in state
 
 The Seismic and Aux entries in `panels` each include `explain` when they have a plot.
-The text comes from the plot’s Explain menu.
+The Map part has `map.explain` when the map has survey points or a visible underlay.
+The text comes from each plot’s Explain menu.
 
 ### Commands
 

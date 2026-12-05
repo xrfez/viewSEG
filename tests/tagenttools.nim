@@ -79,6 +79,8 @@
 ## With the unqualified reconnect instruction restored, the handshake wording check failed.
 ## With the old asking-step sentence, resetSettingsPermanentlyRefused failed at Write.
 
+## With map explain omitted, "missing or incorrect map explanation". With its plot
+## availability check removed, "an empty map has an explanation".
 ## With panel explain omitted, "missing or incorrect plot explanation: seismic".
 ## With its plot availability check removed, "an empty Seismic window has an explanation".
 
@@ -86,7 +88,9 @@ import std/[base64, json, math, monotimes, options, os, sequtils, sets, strutils
 import parseSEG
 import viewSEG/core/[agentlevel, components, coords, crsdef, explain, geometry, noisearea,
   outputbatch, outputjobs, qualityjobs, receivergather, session, settingsnif, state]
+import viewSEG/core/units
 import viewSEG/remote/[protocol, schema, tools]
+import viewSEG/view/maplayers
 import utils/[fixtures, noisefiles, sigfiles, waiting]
 
 proc body(answer: string): JsonNode =
@@ -475,6 +479,7 @@ proc main*() =
       let answer = st.runCommand(fe, command, applied)
       doAssert applied and not answer.isError, "map filters failed at keep: " & answer
       let map = st.stateReport(fe, """{"parts":["map"]}""").body["map"]
+      doAssert not map.hasKey("explain"), "an empty map has an explanation"
       let filters = map["filters"]
       doAssert filters.len == 2 and filters.hasKey("noisy") and filters.hasKey("DC offset")
       doAssert answer.body["filters"] == filters
@@ -1017,6 +1022,9 @@ proc main*() =
       let s = st.stateReport(fe, """{"parts":["program","map","quality","missing"]}""").body
       doAssert s["program"]["folder"].getStr == getAppDir() and
         s["program"]["workingFolder"].getStr == getCurrentDir(), $s["program"]
+      let mapWords = explain(pkMap, st.mapFacts(st.unitsOf, st.shownLengths.unit.abbreviation))
+      doAssert s["map"].getOrDefault("explain").getStr == mapWords,
+        "missing or incorrect map explanation"
       let layers = s["map"]["layers"]
       doAssert layers.len == 2, $layers # the file's sources and receivers
       let options = s["map"]["options"]

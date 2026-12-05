@@ -589,8 +589,8 @@ and of the plot's hovered trace, `Selection.hoverAt`), what a click on a point d
 (`pointsAt`: the nearest within a radius and the others on its spot) and in a box
 (`pointsIn`), what the map says of a point (`pointInfo`: station, coordinates and units,
 file, the open files' traces at it and their records, a source's field records from the
-relation files, `recordsAt`), and the words of coordinates and lengths. **Selecting
-points** (`ckSelectPoints`) keeps them in `Selection.points` beside the traces and selects
+relation files, `recordsAt`), and the words of coordinates and lengths. The map and its
+state report both get these units from `core/mapunits`. **Selecting points** (`ckSelectPoints`) keeps them in `Selection.points` beside the traces and selects
 the traces recorded there (`Survey.tracesAt`), or, as a range, the stations along a line
 from the point clicked last (`lineRange`, `Selection.pointAnchor`); a trace selection made
 anew takes the points away, `ckClearSelection` takes both.
