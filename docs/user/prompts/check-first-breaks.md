@@ -37,11 +37,13 @@
    {"name":"state","arguments":{"parts":["picks"],"panel":1,"only":"flagged","rows":20}}
    ```
 
-4. For a visual check of picks in the Seismic panel, request a strip with 100 ms on either
-   side of the range of drawn pick times. To focus on a group, set `strip.traces` to two
-   survey-wide IDs from the table's `trace` column, in increasing order. The IDs bound the
-   requested range. Describe the strip in plot time, using `drawnPickMs` when relating the
-   image to the table. Leave any edits to a separate user request.
+4. For a visual check, read the Seismic panel's current display with the `state` call from
+   step 1. If `display.breakShowPicks` is false, report the table's results and stop.
+   When the pick marks are visible, request a strip with 100 ms on either side of the range
+   of drawn pick times. To focus on a group, set `strip.traces` to two survey-wide IDs from
+   the table's `trace` column, in increasing order. The IDs bound the requested range.
+   Describe the strip in plot time, using `drawnPickMs` when relating the image to the
+   table. Leave any edits to a separate user request.
 
    ```json
    {"name":"screenshot","arguments":{"strip":{"panel":1,"windowMs":100}}}

@@ -32,6 +32,8 @@
 ## With the guide following the selected Aux panel, "the guide did not turn on the overlay".
 ## With the guide leaving a missing pick in the flagged query, "the guide's skipped query
 ## missed the excluded traces" or "the guide's unpicked query missed the missing pick".
+## With the guide asking for a strip without checking display.breakShowPicks, "the guide
+## requested a strip with pick marks hidden".
 
 import std/[atomics, json, math, monotimes, os, sequtils, strutils]
 import parseSEG
@@ -437,6 +439,24 @@ proc main*() =
       doAssert strip.firstPos == strip.lastPos
       doAssert abs(strip.loMs - (drawn - 100.0)) < 1e-9
       doAssert abs(strip.hiMs - (drawn + 100.0)) < 1e-9
+      block hiddenPickMarks:
+        let shownDisplay = st.panel(MainPanel).layers[0].display
+        var hiddenDisplay = shownDisplay
+        hiddenDisplay.breakShowPicks = false
+        st.apply Command(kind: ckDisplay, panel: MainPanel, display: hiddenDisplay)
+        let latest = st.stateReport(fe, $calls[0]["arguments"]).body
+        let displayNow = latest["panels"].elems.filterIt(it["id"] == panel["id"])[0]["display"]
+        doAssert displayNow["firstBreaks"].getBool and
+          not displayNow["breakShowPicks"].getBool
+        let instructions = examples[^2].split("```", 1)[1]
+        if "`display.breakShowPicks` is false" notin instructions or
+            displayNow["breakShowPicks"].getBool:
+          let hiddenShot = st.stripShot(guideFrontend, $shotArgs, guidePicture)
+          doAssert hiddenShot == "", "the guide requested a strip with pick marks hidden: " &
+            hiddenShot
+        let hiddenTable = st.stateReport(fe, $calls[3]["arguments"]).body["picks"]
+        doAssert hiddenTable == flagged, "hidden pick marks changed the picks table"
+        st.apply Command(kind: ckDisplay, panel: MainPanel, display: shownDisplay)
       a = st.stateReport(Frontend(), """{"parts":["picks"],"rows":1000}""").body
       let p = a["picks"]
       doAssert p["available"].getBool and p["total"].getInt == Traces and
