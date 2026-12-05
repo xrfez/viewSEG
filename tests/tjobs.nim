@@ -30,6 +30,7 @@
 ## 0 .. 1", IndexDefect).
 ## With queued removal omitting its ending, it did not post the cancelled ending.
 ## With the waiting-row check removed, waiting removal erased the finished job.
+## With the ordered check removed, a survey step opted in for removal was dropped.
 ## With `askStop` skipping a job that called `commit`, `askStopAfterCommit`
 ## found that the committed job had not been asked to stop.
 ## With forced cancellation ignoring `commit`, the owner cancelled a committed job.
@@ -59,8 +60,9 @@ proc fake(slot: int; gate = -1): JobWork =
     order[orderLen.fetchAdd(1)].store(slot)
 
 proc spec(title: string; lane = jlInteractive; reads: seq[string] = @[];
-    exclusive: seq[string] = @[]): JobSpec =
-  JobSpec(title: title, lane: lane, reads: reads, exclusive: exclusive)
+    exclusive: seq[string] = @[]; showWaitingRemove = false): JobSpec =
+  JobSpec(title: title, lane: lane, reads: reads, exclusive: exclusive,
+    showWaitingRemove: showWaitingRemove)
 
 proc state(jobs: Jobs; id: JobId): JobState =
   jobs.info(id).get.state
@@ -96,7 +98,7 @@ proc main*() =
     let blocker = jobs.submit(spec("Blocker"), fake(0, gate = 1))
     doAssert waitUntil(jobs.state(blocker) == jsRunning)
     let a = jobs.submit(spec("A"), fake(1))
-    let b = jobs.submit(spec("B"), fake(2))
+    let b = jobs.submit(spec("B", showWaitingRemove = true), fake(2))
     let c = jobs.submit(spec("C"), fake(3))
     doAssert jobs.queued(jlInteractive) == @[a, b, c]
     doAssert jobs.reorder(c, 0)
@@ -244,7 +246,7 @@ proc main*() =
       let reader = jobs.submit(spec("QC pass", jlBackground, reads = @["x.sgy"]),
         fake(0, gate = 0))
       doAssert waitUntil(jobs.state(reader) == jsRunning)
-      let a = jobs.submit(spec("Join", exclusive = @["x.sgy"]), fake(1))
+      let a = jobs.submit(spec("Join", exclusive = @["x.sgy"], showWaitingRemove = true), fake(1))
       let b = jobs.submit(spec("Read", reads = @["x.sgy"]), fake(2))
       sleep 5 # let the runner look, find nothing to start, and wait
       doAssert jobs.state(a) == jsQueued and jobs.state(b) == jsQueued
@@ -349,12 +351,16 @@ proc main*() =
     var jobs = initJobs()
     let blocker = jobs.submit(spec("Blocker"), fake(0, gate = 2))
     doAssert waitUntil(jobs.state(blocker) == jsRunning)
-    var barrier = spec("Close x.sgy", exclusive = @["x.sgy"])
+    var barrier = spec("Close x.sgy", exclusive = @["x.sgy"], showWaitingRemove = true)
     barrier.cancellable = false
     let close = jobs.submit(barrier, fake(1, gate = 3))
     doAssert not jobs.cancel(close), "a job that must run was cancelled while queued"
     doAssert jobs.remove(close) == jrRequired, "a job that must run was removed while queued"
     doAssert jobs.state(close) == jsQueued and not jobs.info(close).get.cancelRequested
+    var survey = spec("Ordered survey step", showWaitingRemove = true)
+    survey.ordered = true
+    let ordered = jobs.submit(survey, fake(5))
+    doAssert jobs.remove(ordered) == jrRequired, "an ordered survey step was removed"
     doAssert jobs.reorder(close, 0)
     gates[2].open()
     doAssert waitUntil(jobs.state(close) == jsRunning)

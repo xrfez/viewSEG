@@ -29,7 +29,6 @@
 ## With the remove command ending New Project directly, its owner did not wait for the inbox.
 ## With the waiting-row check removed, waiting removal erased the finished New Project.
 ## With New Project offered removal in the window, its waiting row showed a trash button.
-## With queued removal omitting the ending, the project's match did not end cancelled.
 ## With the kill sent while the shown file is still being checked, it is ignored once ("its edits
 ## wait") and "the kill is not back".
 ## With Open requesting a restart before inspecting the folder, "empty: Open asked to restart".
@@ -484,7 +483,7 @@ proc main*() =
       st.shutdown()
     doAssert listing(field) == before, "the data folder changed"
 
-    block removedMatch:
+    block cancelledMatch:
       var st = start(config)
       st.apply Command(kind: ckOpenProject, projectPath: job)
       doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
@@ -498,10 +497,10 @@ proc main*() =
       let matching = st.jobs.info(st.joinUnderWay.job).get
       doAssert matching.state == jsQueued and matching.spec.title.startsWith("Match "),
         "the project's match did not wait"
-      st.apply Command(kind: ckRemoveJob, job: matching.id, origin: coAgent)
+      st.apply Command(kind: ckCancelJob, job: matching.id, origin: coAgent)
       discard st.drainInbox()
       doAssert not st.importing and st.joinReport.outcome == joCancelled,
-        "the project's removed match did not end cancelled"
+        "the project's stopped match did not end cancelled"
       gate.open()
       st.apply Command(kind: ckClose, file: st.sessions[0].id)
       doAssert st.settle(st.sessions.len == 0 and st.jobs.active.len == 0)

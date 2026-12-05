@@ -45,7 +45,8 @@ sort, a summary you can read at a glance, and a CSV for the daily report.
 
 Background work appears in the Jobs window. The Waiting bin cancels a queued project open or
 grid count and takes it off the list. **Clear the list** removes finished entries.
-In agent control, `remove job` accepts `queuedOnly` to keep a row if the job has already finished.
+In agent control, `remove job` follows the same limit for queued work. Use `queuedOnly` to keep
+the row if the job has already finished.
 
 **Vibrator QC.** Phase, force, frequency and distortion for every sweep, judged against
 the sweep the project planned and not only against the reference the vibrator recorded. A
@@ -102,7 +103,7 @@ A new survey without O records clears the old template source counts.
 SPS and CSV imports keep copies of omitted SPS kinds and CSV roles, including when one SPS file
 supplies several kinds. Importing, updating, clearing or opening survey files takes one operation
 at a time. One Open can name several survey files. Close project, quitting and switching projects
-wait for the operation to finish. Removing a waiting survey match from Jobs ends it as cancelled.
+wait for the operation to finish.
 Jobs shows the reason when survey Import, Update, restore, project Open, or database Backup
 or Import fails. The row shows the first line, and hovering over the job title shows the
 full reason. Messages shows the project's error once. A restore with a placement error

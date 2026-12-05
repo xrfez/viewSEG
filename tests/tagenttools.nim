@@ -62,9 +62,12 @@
 ## not checked because no record is shown. A signature record still says noise does not apply.
 ## With the old schema, the state tool still advertised a revision and paging for flagged stations.
 ## Without the remove-job annotation, cancel job advertised and decoded queuedOnly.
+## Without the waiting removal check, remove job at Change removed shot-log saves and
+## output writes with either queuedOnly value.
 
 import std/[base64, json, math, monotimes, os, sequtils, sets, strutils, tables, times]
-import viewSEG/core/[components, geometry, receivergather, session, settingsnif, state]
+import viewSEG/core/[components, geometry, outputbatch, outputjobs, receivergather, session,
+  settingsnif, state]
 import viewSEG/remote/[protocol, schema, tools]
 import utils/[fixtures, sigfiles, waiting]
 
@@ -73,6 +76,10 @@ proc body(answer: string): JsonNode =
   parseJson(parseJson(answer)["content"][0]["text"].getStr)
 
 proc isError(answer: string): bool = parseJson(answer)["isError"].getBool
+
+var writeGate: Gate
+
+proc holdWrites(ctx: JobContext) {.gcsafe.} = writeGate.waitAt(ctx)
 
 proc headers(st: var AppState; arguments: string): string =
   ## The `headers` tool's answer: at once when refused, else once its job
@@ -297,6 +304,63 @@ proc main*() =
     decodeFields(args, remove, problems)
     doAssert takes(ckRemoveJob) == @["job", "queuedOnly"] and
       problems.len == 0 and remove.queuedOnly and remove.job == JobId(7), $problems
+
+  block waitingWritesCannotBeRemoved:
+    withFixtures fx:
+      let project = fx.dir / "Job"
+      let csv = fx.dir / "shots.csv"
+      writeFile(csv, "file number,shot point\n1,100\n")
+      let sample = fx.surveySegy()
+      let input = fx.dir / "input"
+      let dest = fx.dir / "output"
+      createDir(input)
+      createDir(dest)
+      let source = input / sample.extractFilename
+      moveFile(sample, source)
+      var st = initAppState()
+      defer: discard st.shutdown()
+      st.rememberFilesIn(fx.dir / "config")
+      st.apply Command(kind: ckNewProject, projectPath: project)
+      doAssert st.settle(st.inProject and st.jobs.active.len == 0), "project did not open"
+      st.apply Command(kind: ckImportShotLog, logPath: csv)
+      doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0), "log did not import"
+      doAssert st.shotCell(0, 0, 0) == "1" and st.shotLogStored(0).len > 0
+      writeGate.close()
+      defer: writeGate.open()
+      discard st.jobs.submit(JobSpec(title: "Hold writes", lane: jlBackground), holdWrites)
+      st.apply Command(kind: ckEditShotCell, logIndex: 0, logRow: 0, logCol: 0, logCell: "777")
+      let save = st.jobs.active[^1]
+      doAssert save.state == jsQueued and save.spec.title.startsWith("Save ") and
+        st.shotCell(0, 0, 0) == "777", "shot-log save was not waiting"
+      let ask = BatchAsk(root: input, destRoot: dest,
+        items: @[BatchItem(source: source, relative: source.extractFilename)],
+        options: OutputOptions(format: ofSegy))
+      let sink = BatchSink()
+      let output = st.jobs.submit(outputBatchSpec(ask),
+        outputBatchWork(ask, st.recordsAccess, @[], sink))
+      doAssert st.jobs.info(output).get.state == jsQueued, "output write was not waiting"
+      st.useLiveAgentLevel(alChange)
+      let fe = Frontend()
+      var failures: seq[string] = @[]
+      for (id, name) in [(save.id, "shot-log save"), (output, "output write")]:
+        for queuedOnly in [false, true]:
+          var applied = false
+          let command = %*{"kind": "remove job", "job": int(id), "queuedOnly": queuedOnly}
+          let answer = st.runCommand(fe, $command, applied)
+          let info = st.jobs.info(id)
+          if not (applied and answer.isError and
+              "cannot be removed before it has finished" in answer and
+              info.isSome and info.get.state == jsQueued):
+            failures.add name & " with queuedOnly=" & $queuedOnly
+      doAssert failures.len == 0, "waiting writes were not preserved: " & failures.join(", ")
+      writeGate.open()
+      doAssert st.settle(st.jobs.active.len == 0), "the queued writes did not finish"
+      doAssert st.jobs.info(save.id).get.state == jsDone and
+        "777" in readFile(project / "shotlogs" / st.shotLogStored(0)), "shot-log edit was lost"
+      let written = st.jobs.info(output).get
+      doAssert written.state == jsDone and sink.result.written == 1 and
+        fileExists(dest / source.extractFilename),
+        "the output file was not written: " & written.error & " " & sink.result.reason
 
   block mapFilters:
     withFixtures fx:

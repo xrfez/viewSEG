@@ -1,7 +1,8 @@
-## Removing a queued match releases the survey operation for Clear and Quit.
-## Without a cancellation on removal, both matches left the import busy.
+## Jobs refuses removal of a queued survey match and accepts its Cancel.
+## Before limiting waiting removal, Jobs removed the queued match.
+## Without a cancellation ending, both matches left the import busy.
 
-import std/[options, os, sequtils, strutils]
+import std/[options, os, strutils]
 import viewSEG/core/state {.all.}
 import utils/[fixtures, waiting]
 
@@ -35,12 +36,11 @@ proc main*() =
         let other = st.jobs.submit(JobSpec(title: "Queued work", lane: jlInteractive,
           exclusive: @[seismic]), proc (ctx: JobContext) {.gcsafe.} = discard)
         st.apply Command(kind: ckRemoveJob, job: other)
-        let ended = st.jobs.takeFinished()
-        doAssert not ended.anyIt(it.id == match), "removing unrelated work cancelled the match"
-        doAssert ended.anyIt(it.id == other and it.state == jsCancelled),
-          "the unrelated job did not report its own cancellation"
+        doAssert st.jobs.info(other).get.state == jsQueued, "Jobs removed unrelated work"
         st.apply Command(kind: ckRemoveJob, job: match)
-        doAssert st.jobs.info(match).isNone, "the queued match was not removed"
+        doAssert st.jobs.info(match).isSome, "Jobs removed the queued match"
+        doAssert st.jobs.info(match).get.state == jsQueued
+        st.apply Command(kind: ckCancelJob, job: match)
         discard st.drainInbox()
         let cancelled = st.joinReport.outcome == joCancelled
         st.apply Command(kind: ckClearSurvey)
@@ -50,8 +50,8 @@ proc main*() =
         if st.importing: st.endJoin(joCancelled)
       finally:
         discard st.jobs.release(seismic)
-      doAssert st.shutdown(), "Quit did not finish after removing the match"
-  doAssert stuck.len == 0, "Clear stayed busy after removing " & stuck.join(" and ")
+      doAssert st.shutdown(), "Quit did not finish after cancelling the match"
+  doAssert stuck.len == 0, "Clear stayed busy after cancelling " & stuck.join(" and ")
 
 when isMainModule:
   main()

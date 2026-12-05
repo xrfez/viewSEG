@@ -217,9 +217,10 @@ proc main*() =
       gate.close()
       defer: gate.open()
       var st = start(config)
-      discard st.jobs.submit(JobSpec(title: "Hold the lane", lane: jlInteractive,
+      let blocker = st.jobs.submit(JobSpec(title: "Hold the lane", lane: jlInteractive,
         cancellable: false), proc (ctx: JobContext) {.gcsafe.} =
         {.cast(gcsafe).}: gate.waitAt(ctx))
+      doAssert waitUntil(st.jobs.info(blocker).get.state == jsRunning), "the lane was not held"
       st.apply Command(kind: ckOpenProject, projectPath: job)
       let queued = st.jobs.active[^1].id
       doAssert queued != NoJob and st.jobs.info(queued).get.state == jsQueued,

@@ -765,7 +765,6 @@ on working. The status bar shows the job running, how far it is and the time lef
   *Clear the list* empties it (Messages keeps the record).
 
 The Jobs window shows ordered survey steps without individual move or cancel controls.
-Removing a waiting survey match from Jobs ends that match as cancelled.
 A second import, update, clear, or survey file open is refused while
 survey work runs. Closing, quitting, and switching projects wait for the running work to
 finish.

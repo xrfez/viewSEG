@@ -11,8 +11,9 @@
 ##   run one at a time, in queue order.
 ## - **States.** A job is queued, then running, then done, failed or
 ##   cancelled. A queued job can be moved in its queue (`reorder`) or
-##   cancelled (`cancel` keeps its row and `remove` drops it). A running job
-##   can be asked to stop (`cancel`). A finished job stays listed until it is
+##   cancelled with `cancel`, which keeps its row. `remove` cancels a waiting
+##   project open or grid count and drops its row. A running job can be asked
+##   to stop (`cancel`). A finished job stays listed until it is
 ##   removed or the history is full (`initJobs(historyLimit)`), so the Jobs window can show
 ##   it. A job submitted with `cancellable = false` (closing a file, which
 ##   waits until no job reads it) can only be reordered until it has run;
@@ -122,7 +123,7 @@ type
     ## The outcome of a removal, decided while the queue is locked.
     jrMissing  ## the job is no longer listed
     jrRunning  ## the job is running and can be asked to stop
-    jrRequired ## the job has work it must finish
+    jrRequired ## the job cannot be removed while active
     jrFinished ## removal was for a waiting job and the job has finished
     jrRemoved  ## its row was removed
 
@@ -142,7 +143,7 @@ type
       ## A step of ordered work. The Jobs window leaves its queue position and cancellation
       ## to the operation that submitted it.
     showWaitingRemove*: bool
-      ## Offer removal in the Jobs window while this job waits and can be cancelled.
+      ## Allow removal while this job waits and can be cancelled.
 
   JobProgress* = object
     ## How far a job is: `done` of `total` units (bytes, traces), and the
@@ -571,9 +572,10 @@ proc reorder*(jobs: Jobs; id: JobId; position: int): bool =
     result = true
 
 proc remove*(jobs: Jobs; id: JobId; queuedOnly = false): JobRemoval =
-  ## Cancels and drops a waiting job, delivering its ending through `takeFinished`.
+  ## Cancels and drops a waiting job with `showWaitingRemove` and `cancellable` set
+  ## unless it is ordered. Delivers its ending through `takeFinished`.
   ## A finished job can be dropped from history unless `queuedOnly` is set.
-  ## Running and required work stay listed. A finished result stays available.
+  ## Running jobs and other waiting jobs stay listed.
   let q = jobs.obj
   var doomed: JobWork
   withLock q.lock:
@@ -584,6 +586,7 @@ proc remove*(jobs: Jobs; id: JobId; queuedOnly = false): JobRemoval =
     of jsRunning, jsQueued:
       if info.spec.ordered or not info.spec.cancellable: return jrRequired
       if info.state == jsRunning: return jrRunning
+      if not info.spec.showWaitingRemove: return jrRequired
       doomed = q.cancelQueued(i, keepHistory = false)
     of jsDone, jsFailed, jsCancelled:
       if queuedOnly: return jrFinished

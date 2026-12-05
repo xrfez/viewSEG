@@ -4,7 +4,7 @@
 ## select; commands that do not fit the state warn and change nothing; a
 ## failed, refused or cancelled open is reported and nothing raises; a slow
 ## background job does not delay an open; a close waits for the jobs that
-## read the file and cannot be cancelled or removed; a removed open does not
+## read the file and cannot be cancelled or removed; a cancelled open does not
 ## block the file; one file named in several ways opens once; the log keeps
 ## its bound; and the files are never changed.
 ##
@@ -14,8 +14,8 @@
 ## trace under the cursor; with the close job cancellable, as it was,
 ## `closeWaitsForItsReaders` found it cancelled while a reader ran (under
 ## `nim asan`, a reader holding `filePtr` then read the freed session:
-## heap-use-after-free); with `ckRemoveJob` not forgetting the open it
-## removed, `removedOpenCanBeOpenedAgain` was told the file "is already being
+## heap-use-after-free); with the cancelled ending not forgetting the open,
+## `cancelledOpenCanBeOpenedAgain` was told the file "is already being
 ## opened"; with paths compared as given, `oneFileManySpellings` made 3 opens.
 ## With `select` not counting a trace a toggle takes out, `selectionCounts`
 ## found the count one too high at its first toggle. With an agent's
@@ -283,7 +283,7 @@ proc main*() =
       gates[2].open()
       doAssert st.settle(st.log.has("Closed " & name & "."))
 
-  block removedOpenCanBeOpenedAgain:
+  block cancelledOpenCanBeOpenedAgain:
     withFixtures fx:
       let path = fx.surveySegy()
       let name = path.extractFilename
@@ -292,7 +292,7 @@ proc main*() =
         exclusive: @[path]), gated(3))
       doAssert waitUntil(st.jobs.info(holder).get.state == jsRunning)
       st.apply openCmd(path)
-      st.apply Command(kind: ckRemoveJob, job: st.jobTitled("Open " & name).id)
+      st.apply Command(kind: ckCancelJob, job: st.jobTitled("Open " & name).id)
       discard st.drainInbox()
       doAssert st.log.has("Opening " & name & " was cancelled.")
       st.apply openCmd(path)

@@ -441,10 +441,10 @@ refuses it and no ask is opened. So are the preferences and the windows' arrange
 settings, importing settings, loading a layout, the level itself): those stay refused at
 every level. A project's data folder, coordinate system and vibrator profile, and the other
 kinds of class keep, follow the level.
-The `remove job` command cancels waiting work and clears finished history. Its optional
-`queuedOnly: true` keeps the row if a job shown as waiting has already finished. The
-`cancel job` command takes the job ID. Project survey import, update, clear and survey-file
-open steps, file closes, and startup jobs can be cleared after they finish.
+The `remove job` command cancels and removes waiting project opens and grid counts.
+All other jobs can be removed once they finish. This limit applies with either value of
+`queuedOnly`. Use `queuedOnly: true` to keep the row if a job shown as waiting has already
+finished. The `cancel job` command takes the job ID.
 
 The table says, for each kind, its class and whether it is offered today.
 

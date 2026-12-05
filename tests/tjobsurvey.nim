@@ -1250,9 +1250,9 @@ proc main*() =
       "a queued fill wrote the user database"
     discard st.shutdown()
 
-  block removedRestore:
-    let config = root / "config-remove-restore"
-    let job = root / "JobRemoveRestore"
+  block cancelledRestore:
+    let config = root / "config-cancel-restore"
+    let job = root / "JobCancelRestore"
     block make:
       var st = start(config)
       st.openNew(job)
@@ -1273,6 +1273,9 @@ proc main*() =
     st.apply Command(kind: ckRemoveJob, job: restore[0].id)
     doAssert st.jobs.info(restore[0].id).get.state == jsQueued,
       "Jobs removed an ordered survey restore"
+    st.apply Command(kind: ckCancelJob, job: restore[0].id)
+    doAssert st.jobs.info(restore[0].id).get.state == jsQueued,
+      "Jobs cancelled an ordered survey restore"
     doAssert st.jobs.cancel(restore[0].id, force = true), "the owner could not retire the restore"
     discard st.drainInbox()
     doAssert st.project.survey == srNone, "the project still says its survey is loading"
@@ -1281,7 +1284,7 @@ proc main*() =
     doAssert st.settle(not st.fileList.scanning and st.fileList.entries.len > 0)
     st.apply Command(kind: ckReceiverGather, gatherLine: 1, gatherPoint: 1, gatherComponent: -1)
     doAssert st.jobs.list.anyIt(it.spec.title.startsWith("Receiver gather")),
-      "Receiver Gather was still blocked by the removed restore"
+      "Receiver Gather was still blocked by the cancelled restore"
     gate.open()
     doAssert st.settle(st.jobs.active.len == 0), "Receiver Gather did not finish"
     doAssert st.jobs.list.anyIt(it.spec.title.startsWith("Receiver gather") and it.state == jsDone),

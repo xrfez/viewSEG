@@ -279,25 +279,23 @@ proc main*() =
     discard s.shutdown()
 
   block cancelled_open_is_refused:
-    # the lane is held, so the open waits queued; a cancelled or removed job leaves no row
-    # opening with a dead job
+    # The lane is held, so the open waits queued. Cancelling leaves no row opening with a
+    # dead job.
     var s = initAppState()
     s.rememberFilesIn(dir / "config-cancel")
     var release: Atomic[bool]
     let holder = s.jobs.submit(JobSpec(title: "Holds the lane", lane: jlInteractive),
       proc (ctx: JobContext) {.gcsafe.} =
       while not release.load: sleep 5)
-    for remove in [false, true]:
-      let f = save(dir, "w" & $remove & ".tif")
-      s.add f
-      doAssert s.row(f).status == usOpening
-      let job = s.row(f).job
-      doAssert job != NoJob
-      s.apply(if remove: Command(kind: ckRemoveJob, job: job)
-              else: Command(kind: ckCancelJob, job: job))
-      doAssert s.settle(s.row(f).job == NoJob), "the row keeps a dead job, removed: " & $remove
-      doAssert s.row(f).status == usRefused and s.row(f).sentence == "the open was cancelled",
-        $s.row(f).status & ": " & s.row(f).sentence
+    let f = save(dir, "waiting.tif")
+    s.add f
+    doAssert s.row(f).status == usOpening
+    let job = s.row(f).job
+    doAssert job != NoJob
+    s.apply Command(kind: ckCancelJob, job: job)
+    doAssert s.settle(s.row(f).job == NoJob), "the row keeps a dead job"
+    doAssert s.row(f).status == usRefused and s.row(f).sentence == "the open was cancelled",
+      $s.row(f).status & ": " & s.row(f).sentence
     release.store true
     s.apply Command(kind: ckCancelJob, job: holder)
     doAssert s.settle(s.jobs.active.len == 0)

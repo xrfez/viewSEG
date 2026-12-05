@@ -56,7 +56,7 @@ type
     ckClose = "close"                    ## close an open file
     ckCancelJob = "cancel job"           ## stop a running job, or one that waits
     ckReorderJob = "reorder job"         ## move a waiting job in its lane's queue
-    ckRemoveJob = "remove job"           ## cancel waiting work or clear finished history
+    ckRemoveJob = "remove job"           ## cancel a waiting project open or grid count, or clear history
     ckGather = "go to gather"            ## show another gather of the file a panel shows
     ckView = "view"                      ## what a panel's plot shows (zoom, pan, size)
     ckDisplay = "display"                ## how a panel's layer 0 is drawn

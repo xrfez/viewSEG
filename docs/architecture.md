@@ -261,11 +261,13 @@ so the wait the user notices is never behind a long job.
 - **A job** (`JobSpec`, `JobInfo`) has a title in plain words, a lane, a state (queued,
   running, done, failed, cancelled), progress (done of total, a phase label), and the
   files it reads or needs to itself. Queued jobs can be reordered. Cancelling a queued
-  job keeps its row, and removing it drops its row. Both deliver a cancelled ending.
-  The queue determines the removal outcome under its lock. A running job can be asked
+  job keeps its row. Removing a waiting project open or grid count drops its row.
+  Both deliver a cancelled ending. The queue checks removal eligibility and decides
+  the outcome under its lock. A running job can be asked
   to stop, and finished jobs stay listed up to a history limit. A job submitted with
-  `cancellable = false` (such as closing a file) can be reordered while queued. Before
-  a job calls `commit`, its owner can still cancel it during teardown or replacement.
+  `cancellable = false` (such as closing a file) can be reordered while queued if it
+  is unordered. Before a job calls `commit`, its owner can still cancel it during
+  teardown or replacement.
 - **Files.** A job does not start while a running job, or a job queued ahead of it in its
   lane, uses one of its files in a conflicting way: reading is shared, exclusive use is
   not. A job that must wait does not hold up the jobs behind it that need not.
@@ -292,10 +294,9 @@ so the wait the user notices is never behind a long job.
   (`view/jobstatus`); the Jobs window (`view/joblist`) lists the running, queued (in each
   lane's order, with up and down) and finished ones. Ordered survey steps appear
   without individual controls. `ckRemoveJob` cancels removable
-  waiting work and delivers its ending through `takeFinished`. The Waiting bin is offered
-  for project opens and grid counts. It passes `queuedOnly` to preserve a job that has
-  finished meanwhile. Survey import, update, clear and survey-file open steps, file closes,
-  and startup jobs stay listed while active.
+  project opens and grid counts that are waiting, and delivers their endings through
+  `takeFinished`. The Waiting bin passes `queuedOnly` to preserve a job that has finished
+  meanwhile. Other waiting jobs stay listed for both the window and agent commands.
   A background job that ends (done or failed) usually leaves a `Notice` (`AppState.notices`,
   the newest 20) that the frontend
   shows for a few seconds; a listing of the file list does not, the list shows it, and
