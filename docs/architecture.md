@@ -85,8 +85,9 @@ gathers use the selected X record. Sliced receiver gathers use every O range at 
 receiver's line and point, including ranges at different indices. Shot identity comes
 from the timed log match, so reshoots can contribute separately. A called shot/receiver pair
 establishes presence once even when a trace is killed or its samples fail to decode.
-Quality counts one observation per pair and component, preferring a usable copy and
-breaking ties in recording order. A key with any non-killed copy also contributes to the
+Quality counts one observation per pair and physical component, preferring a usable copy
+and breaking ties in recording order. SEG-D group indices remain distinct within the same
+reporting family. Equivalent SEG-Y axis codes share a key. A key with any non-killed copy also contributes to the
 non-killed count. Receiver rows apply log validity. Source rows keep the measurements of all
 timed shots. The result holds measured opportunities and keyed diagnostics for the file
 alongside the row totals.

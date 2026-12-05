@@ -51,9 +51,10 @@ type
     valid, timed, placed: bool
 
   StationPair = tuple[shot: int, receiver: StationKey]
-  TraceIdentity = tuple[pair: StationPair, kind: ComponentKind, code: uint8]
+  TraceIdentity = tuple[pair: StationPair, component: int]
 
   Measurement = object
+    kind: ComponentKind
     killed, nonKilled, unusable: bool
     faults: set[Finding]
     rms: Option[float64]
@@ -96,7 +97,21 @@ func timedRow(plan: JobCountPlan; query: ShotQuery): int =
   let matched = plan.index.match(query)
   if matched.rule == mrNumbers: -1 else: matched.row
 
+func reportingKind(keys: TraceKeys): ComponentKind =
+  if keys.traceCode == 0: kindOf(keys.sensorType)
+  else: kindOf(componentOf(keys))
+
+func physicalComponent(keys: TraceKeys): int =
+  let code = componentOf(keys)
+  # Group indices identify SEG-D components even when their sensor families agree.
+  # SEG-Y codes for the same axis share a key outside the raw code range.
+  if keys.traceCode != 0:
+    let kind = kindOf(code)
+    if kind != ckOther: return 256 + ord(kind)
+  result = int(code)
+
 func measurement(t: JobTraceObservation): Measurement =
+  result.kind = reportingKind(t.keys)
   result.killed = t.killed
   result.nonKilled = not t.killed
   if not t.killed:
@@ -115,9 +130,7 @@ func measurement(t: JobTraceObservation): Measurement =
 
 proc observe(b: var JobCountBuild; pair: StationPair; t: JobTraceObservation) =
   b.called[pair] = true
-  let code = componentOf(t.keys)
-  let kind = if t.keys.traceCode == 0: kindOf(t.keys.sensorType) else: kindOf(code)
-  let key = (pair, kind, if kind == ckOther: code else: 0'u8)
+  let key = (pair, physicalComponent(t.keys))
   let measured = measurement(t)
   if b.traces.hasKey(key):
     let previous = b.traces[key]
@@ -246,8 +259,8 @@ proc finishJobCountRows*(b: sink JobCountBuild; plan: JobCountPlan): JobCountRow
     if plan.shots[pair.shot].valid and pair.receiver in plan.receivers:
       result.receivers.mgetOrPut(pair.receiver, JobCountRow()).countPair(present)
   for key, m in b.traces:
-    result.sources[key.pair.shot].tally(key.kind, m)
+    result.sources[key.pair.shot].tally(m.kind, m)
     if plan.shots[key.pair.shot].valid:
-      result.receivers[key.pair.receiver].tally(key.kind, m)
+      result.receivers[key.pair.receiver].tally(m.kind, m)
   result.sources.countMissingComponents()
   result.receivers.countMissingComponents()

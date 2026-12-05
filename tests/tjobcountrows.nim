@@ -1,6 +1,7 @@
 ## Reduce shot and sliced receiver observations against timed log rows and survey calls.
 ## Seen to fail when a duplicate stopped replacing an unusable observation, and when
 ## the validity, call membership, presence and measurement gates were bypassed.
+## Seen to fail when the SEG-D group index was replaced by its reporting family.
 ## Repeating an unlisted receiver with another component initially diagnosed it twice.
 
 import std/[assertions, options, sets, tables]
@@ -25,9 +26,9 @@ func query(time: int64; point: float64): ShotQuery =
 func at(point: float64; index = 0'i16): StationKey =
   stationKey(20, point, index)
 
-func trace(receiver: float64; sensor = 2'u8; code = 1'u8): JobTraceObservation =
+func trace(receiver: float64; sensor = 2'u8; code = 0'u8): JobTraceObservation =
   JobTraceObservation(keys: TraceKeys(rcvLine: 20, rcvPoint: receiver, status: tsLive,
-    sensorType: sensor, component: code))
+    sensorType: sensor, component: (if code == 0: sensor else: code)))
 
 proc issues(rows: JobCountRows; kind: JobCountIssue): int64 =
   for key, count in rows.issues:
@@ -52,16 +53,13 @@ proc main*() =
     failed.decodeFailed = true
     failed.flags = {afDead}
     failed.rms = some(50.0)
-    var useful = trace(1, 6, 2)
+    var useful = trace(1)
     useful.rms = some(3.0)
     useful.flags = {afClipped, afSpiky}
     useful.weak = true
     useful.weakTested = true
     var later = useful
     later.rms = some(9.0)
-    later.keys.traceCode = 15
-    later.keys.component = 15
-    later.keys.sensorType = 0
     var killed = trace(2)
     killed.killed = true
     killed.flags = {afConstant}
@@ -70,7 +68,7 @@ proc main*() =
     aux.keys.status = tsAuxiliary
     b.addShotGather(plan, shot, calls, [failed, failed, killed, aux, trace(9), trace(NaN), trace(5)])
     b.addShotGather(plan, shot, calls, [useful, later, failed])
-    var zero = trace(1, 3)
+    var zero = trace(1, 3, 3)
     zero.flags = {afDead, afConstant}
     zero.noisyTested = true
     zero.noisy = true
@@ -142,6 +140,29 @@ proc main*() =
     doAssert r.issues(jciUnmatched) == 2 and r.issues(jciUnlisted) == 1,
       "missing O, untimed traces and sources outside O are diagnosed"
     doAssert r.issues(jciUnplaced) == 2, "unplaced source and receiver are diagnosed"
+
+  block segDGroupIdentity:
+    var b = initJobCountBuild("groups.sgd")
+    let firstGroup = trace(1, 2, 1)
+    let secondGroup = trace(1, 2, 2)
+    let thirdGroup = trace(1, 2, 3)
+    b.addShotGather(plan, shot, calls, [firstGroup, secondGroup])
+    b.addShotGather(plan, shot, calls, [secondGroup, thirdGroup])
+    let r = b.finishJobCountRows(plan)
+    doAssert r.sources[0].all.traces == 3, "SEG-D groups with the same sensor family are distinct"
+    doAssert r.receivers[at(1)].components[ComponentKind.ckVertical].traces == 3
+    doAssert r.sources[0].loaded == 1 and r.issues(jciDuplicate) == 1
+
+  block segYComponentAliases:
+    var b = initJobCountBuild("aliases.sgy")
+    var firstCode = trace(1, 0, 12)
+    firstCode.keys.traceCode = 12
+    var secondCode = trace(1, 0, 15)
+    secondCode.keys.traceCode = 15
+    b.addShotGather(plan, shot, calls, [firstCode, secondCode])
+    let r = b.finishJobCountRows(plan)
+    doAssert r.sources[0].components[ComponentKind.ckVertical].traces == 1
+    doAssert r.issues(jciDuplicate) == 1
 
   block traceClockAndXSelection:
     var key = trace(1).keys
