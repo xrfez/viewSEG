@@ -64,6 +64,7 @@ type
     pilotLengthFilled: bool   ## the whole trace was put in Length once; a later edit stands
     pilotGen: int             ## the preview's picture this dialog copied last
     fixed: StoreDialog        ## Store this pilot as a fixed reference, from a pilot's window
+    previewExplain: GenerateExplain
     previewSamples: seq[float32]
     previewHz, previewDb: seq[float64]
     previewDt, askedDt: float64
@@ -397,7 +398,8 @@ proc drawPlots(ui: var ReferencesUi; t: Theme; plotH: float32; facts: ExplainFac
       count: ui.previewSamples.len, x0: 0.0, dx: ui.previewDt))
     let o = curves.drawCurvePlot(ui.signalPlot, "generate.preview", time, t,
       ImVec2_c(x: -1, y: plotH), fit, marks)
-    explainMenu("generate.explain", o.plotPos, t, marks, explain(pkGenerateSignal, facts))
+    ui.previewExplain.signal = explain(pkGenerateSignal, facts)
+    explainMenu("generate.explain", o.plotPos, t, marks, ui.previewExplain.signal)
   if ui.previewDb.len > 1 and ui.previewHz.len > 1:
     let dx = ui.previewHz[1] - ui.previewHz[0]
     let nyquist = if ui.previewDt > 0: 500.0 / ui.previewDt else: ui.previewHz[^1]
@@ -419,8 +421,8 @@ proc drawPlots(ui: var ReferencesUi; t: Theme; plotH: float32; facts: ExplainFac
     let o = curves.drawCurvePlot(ui.spectrumPlot, "generate.spectrum", spec, t,
       ImVec2_c(x: -1, y: plotH), spectrumFitKey(ui.shownGen, ui.previewF1,
       ui.previewF2, nyquist), marks)
-    explainMenu("generate.explain 2", o.plotPos, t, marks,
-      explain(pkGenerateSpectrum, facts))
+    ui.previewExplain.spectrum = explain(pkGenerateSpectrum, facts)
+    explainMenu("generate.explain 2", o.plotPos, t, marks, ui.previewExplain.spectrum)
 
 proc followPreview(ui: var ReferencesUi; g: GeneratedReference; key, problem: string) =
   let ready = takeGeneratePreview()
@@ -488,6 +490,7 @@ const WideDialog = 70 ## the width in font heights from which the Generate dialo
 
 proc drawGenerate(ui: var ReferencesUi; st: AppState; t: Theme; marks: var Marks):
     ReferencesOutput =
+  ui.previewExplain = GenerateExplain()
   const id = "Generate a reference###generate-reference"
   let font = igGetFontSize()
   let vp = igGetMainViewport()
@@ -1332,6 +1335,10 @@ proc drawRefViews*(ui: var ReferencesUi; st: AppState; t: Theme; scale: float32;
   for id in ui.viewPlots.keys:
     if id notin ids: gone.add id
   for id in gone: ui.viewPlots.del id
+
+func generateExplain*(ui: ReferencesUi): GenerateExplain {.inline.} =
+  ## The Generate dialog's preview explanations from the last frame.
+  ui.previewExplain
 
 proc drawReferences*(ui: var ReferencesUi; title: string; st: AppState; t: Theme;
     marks: var Marks): ReferencesOutput =

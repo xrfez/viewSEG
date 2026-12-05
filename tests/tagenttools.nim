@@ -79,6 +79,11 @@
 ## With the unqualified reconnect instruction restored, the handshake wording check failed.
 ## With the old asking-step sentence, resetSettingsPermanentlyRefused failed at Write.
 
+## With Generate's pane text omitted, "missing or incorrect Generate explanation".
+## Without checking for a frontend hook, the Generate case without a frontend faults.
+## With the empty preview check removed, "Generate describes a spectrum before it is shown".
+## Without the reference pane text, "missing or incorrect Reference explanation: signal".
+## Removing the reference preview check gives "a reference still reading has an explanation".
 ## With Headers graph explain omitted, "missing or incorrect Headers graph explanation: record".
 ## Removing the graph availability check gives "a Headers table without a graph has an explanation".
 ## With map explain omitted, "missing or incorrect map explanation". With its plot
@@ -1128,6 +1133,27 @@ proc main*() =
 
     doAssert (readFile(path), getLastModificationTime(path)) == before, "the file changed"
 
+  block generateExplain:
+    let st = initAppState()
+    let parts = """{"parts":["generate"]}"""
+    let sweep = GeneratedReference(f1Hz: 8, f2Hz: 80, durationMs: 1000, dtMs: 2)
+    let signal = explain(pkGenerateSignal, generateFacts(sweep))
+    let spectrum = explain(pkGenerateSpectrum, generateFacts(sweep))
+    doAssert st.stateReport(Frontend(), parts).body.getOrDefault("generate") == newJObject(),
+      "Generate without a frontend has no empty state part"
+    var shown = GenerateExplain(signal: signal, spectrum: spectrum)
+    let frontend = Frontend(generateExplain: proc (): GenerateExplain = shown)
+    let both = st.stateReport(frontend, parts).body["generate"]
+    doAssert both == %*{"signal": {"explain": signal}, "spectrum": {"explain": spectrum}},
+      "missing or incorrect Generate explanation"
+    shown.spectrum = ""
+    let one = st.stateReport(frontend, parts).body["generate"]
+    doAssert one["signal"]["explain"].getStr == signal and not one.hasKey("spectrum"),
+      "Generate describes a spectrum before it is shown"
+    shown = GenerateExplain()
+    doAssert st.stateReport(frontend, parts).body["generate"].len == 0,
+      "closed Generate dialog has an explanation"
+
   block correlatedRepliesNameTheFile:
     withFixtures fx:
       let raw = fx.oneTraceSegy()
@@ -1146,6 +1172,23 @@ proc main*() =
       var id = ""
       for e in st.references.entries:
         if e.name == "agent": id = e.id
+      block referenceExplain:
+        let parts = """{"parts":["references"]}"""
+        doAssert st.stateReport(fe, parts).body["references"].len == 0
+        st.apply Command(kind: ckViewReference, refId: id)
+        let reading = st.stateReport(fe, parts).body["references"]
+        doAssert reading.len == 1 and st.refViews[0].waiting
+        doAssert not reading[0].hasKey("signal") and not reading[0].hasKey("spectrum"),
+          "a reference still reading has an explanation"
+        doAssert st.settle(not st.refViews[0].waiting and st.refViews[0].ys.len > 0)
+        let w = st.refViews[0]
+        let shown = st.stateReport(fe, parts).body["references"][0]
+        doAssert shown["id"].getInt == w.id
+        for (key, kind) in [("signal", pkReferenceSignal), ("spectrum", pkReferenceSpectrum)]:
+          doAssert shown.getOrDefault(key) == %*{"explain": explain(kind, refViewFacts(w))},
+            "missing or incorrect Reference explanation: " & key
+        st.apply Command(kind: ckCloseRefView, refWindow: w.id)
+        doAssert st.stateReport(fe, parts).body["references"].len == 0
       st.apply Command(kind: ckSelectReference, refId: id)
       let toggled = st.runCommand(fe, $(%*{"kind": "correlate", "correlate": true}), applied)
       doAssert not toggled.isError, toggled

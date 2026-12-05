@@ -38,7 +38,7 @@ const
   StateParts* = ["program", "fileList", "files", "panels", "selection", "map", "jobs",
     "messages", "survey", "headers", "memory", "spectra", "displayPresets", "plots", "project",
     "properties", "compare", "vendorMaps", "quality", "missing", "picks", "geometry",
-    "flaggedStations", "agent"]    ## the parts readers can request from `state`
+    "flaggedStations", "agent", "generate", "references"]    ## the parts readers can request from `state`
   ShotTargets* = ["window", "plot", "seismic", "aux", "aux plot", "map", "files", "records",
     "headers", "messages",
     "jobs", "toolbar", "statusbar", "spectrum", "fft", "compare"]
@@ -95,6 +95,8 @@ type
     drawnView*: proc (panel: PanelId; view: var Viewport): bool {.closure.}
       ## the view `panel`'s picture was last drawn for; false when the
       ## frontend draws no picture of that panel
+    generateExplain*: proc (): GenerateExplain {.closure.}
+      ## The explanations of Generate's previews, as drawn in the last frame.
     plotAxes*: proc (id: string): PlotAxes {.closure.}
       ## the axes of plot `id` ("new plot 2.plot 3": the window's mark, the plot's index)
     showView*: proc (panel: PanelId; view: Viewport): bool {.closure.}
@@ -216,7 +218,9 @@ proc toolList*(): string =
        "command \"list file memory\" reads it again), and the named display presets " &
        "(displayPresets: each one's name and display; each panel's displayPreset names the " &
         "one it shows, \"\" for none). The compare window (compare: slot A, slot B, " &
-        "the correlation table, and why a difference is not shown). `picks` and `geometry` are " &
+        "the correlation table, and why a difference is not shown). Generate's previews " &
+        "(generate), and open reference windows (references), give each preview's Explain text " &
+        "when it is available. `picks` and `geometry` are " &
         "tables of numbers for the record a panel shows, a row per trace (columns, then rows; " &
         "`total`, `offset`, `rows` page them; `only` picks the rows): the first-break picks " &
         "with the model's time, the residual and the flags, and the stations, positions and " &
@@ -1444,6 +1448,26 @@ proc propertiesJson(state: AppState): JsonNode =
     "openChoice": toJson(state.openChoiceOf(s.diskPath)), "opened": toJson(s.facts.opened)}
   result.noteSession(s)
 
+proc generateJson(fe: Frontend): JsonNode =
+  ## The drawn Generate previews.
+  result = newJObject()
+  if fe.generateExplain == nil: return
+  let preview = fe.generateExplain()
+  for (key, text) in [("signal", preview.signal), ("spectrum", preview.spectrum)]:
+    if text.len > 0: result[key] = %*{"explain": text}
+
+proc referencesJson(state: AppState): JsonNode =
+  ## The open reference windows and their plots, when available.
+  result = newJArray()
+  for i in 0..<state.refViews.len:
+    template w: untyped = state.refViews[i]
+    var view = %*{"id": w.id, "name": w.name}
+    if not w.gone and not w.waiting and (w.ys.len > 0 or w.note.len == 0):
+      let facts = refViewFacts(w)
+      view["signal"] = %*{"explain": explain(pkReferenceSignal, facts)}
+      view["spectrum"] = %*{"explain": explain(pkReferenceSpectrum, facts)}
+    result.add view
+
 proc slotJson(slot: CompareSlot): JsonNode =
   ## One compare slot: what it holds, not every sample.
   %*{"filled": slot.filled, "waiting": slot.waiting, "problem": slot.problem,
@@ -1597,6 +1621,8 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
     for w in state.plots: list.add plotJson(w, fe, state.settings.units, limit)
     r["plots"] = list
   if "project" in wanted: r["project"] = state.projectJson(limit)
+  if "generate" in wanted: r["generate"] = fe.generateJson
+  if "references" in wanted: r["references"] = state.referencesJson
   if "compare" in wanted: r["compare"] = state.compareJson
   if "vendorMaps" in wanted: r["vendorMaps"] = state.vendorMapsJson
   if parts == nil: table.page.limit = 0 # all parts: the summaries; the rows when named

@@ -61,6 +61,10 @@ type
     pkComparePhase = "Compare: phase of B minus A"
     pkCompareCorrelation = "Compare: correlation"
 
+  GenerateExplain* = object
+    ## The Explain text of the Generate previews in the last frame.
+    signal*, spectrum*: string ## Empty for a preview that was not drawn.
+
   ExplainFacts* = object
     ## The plot's current settings, as far as its text names them. Every field
     ## has a neutral default: the text then says it in general.
