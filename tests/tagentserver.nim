@@ -53,10 +53,12 @@
 ## a newer Open from the window" fail. Unpacking an absent Open on stop raises UnpackDefect.
 ## With the claim that every call is logged, the startup message check failed.
 ## With the old reconnect instruction, the restarting reply wording check failed.
+## With the claim that every call is logged separately, the handshake wording check failed.
+## Without prompt dispatch, "bridge prompts/list" and "socket prompts/list" fail.
 
 import std/[atomics, json, monotimes, options, os, posix, strutils, times]
 import viewSEG/core/[agentlevels, filesystem, jobs, project, projectnif, state]
-import viewSEG/remote/[client, control, protocol, server]
+import viewSEG/remote/[client, control, prompts, protocol, server]
 from viewSEG/remote/tools import Picture
 from viewSEG/core/geometry import Rgba
 import utils/[agentclient, faultyfs, fixtures, waiting]
@@ -104,6 +106,10 @@ proc runBridge(a: (string, cint, File)) {.thread.} =
   ## `viewSEG --mcp-stdio=<a[0]>` on the pipes given, its exit code to `bridgeExit`.
   bridgeExit.store bridge(a[0], "test", a[1], a[2])
 
+proc assertPromptReply(reply: JsonNode; guide: Prompt) =
+  doAssert reply{"result"} == %*{"description": guide.description, "messages": [
+    {"role": "user", "content": {"type": "text", "text": guide.body}}]}, "prompts/get: " & $reply
+
 proc hammer(path: string) {.thread.} =
   ## A client that pings and asks for the jobs, over and over.
   var c = connectAgent(path)
@@ -117,6 +123,64 @@ proc hammer(path: string) {.thread.} =
   c.close()
 
 proc main*() =
+
+  var descriptors = newJArray()
+  for guide in promptItems():
+    descriptors.add %*{"name": guide.name, "description": guide.description}
+
+  block bridgePromptsWithoutServer:
+    withFixtures fx:
+      let path = socketPath(fx, "absent.sock")
+      var socketInfo: Stat
+      doAssert lstat(path.cstring, socketInfo) != 0
+      var toBridge, fromBridge: array[2, cint]
+      doAssert pipe(toBridge) == 0 and pipe(fromBridge) == 0
+      var output: File
+      doAssert open(output, FileHandle(fromBridge[1]), fmWrite)
+      defer:
+        close(output)
+        discard posix.close(fromBridge[0])
+        discard posix.close(toBridge[0])
+      var asked = """{"jsonrpc":"2.0","id":2,"method":"initialize"}""" & "\n" &
+        """{"jsonrpc":"2.0","method":"notifications/initialized"}""" & "\n" &
+        """{"jsonrpc":"2.0","id":1,"method":"prompts/list"}""" & "\n"
+      for guide in promptItems():
+        asked.add $(%*{"jsonrpc": "2.0", "id": guide.name, "method": "prompts/get",
+          "params": {"name": guide.name}}) & "\n"
+      doAssert write(toBridge[1], asked.cstring, asked.len) == asked.len
+      discard posix.close(toBridge[1])
+      bridgeExit.store -1
+      var thread: Thread[(string, cint, File)]
+      createThread(thread, runBridge, (path, toBridge[0], output))
+      var messages = initLineBuffer()
+      proc readReply(): JsonNode =
+        var line: string
+        doAssert waitUntil((block:
+          if messages.next(line) == lsLine:
+            true
+          else:
+            var fds = [TPollfd(fd: fromBridge[0], events: POLLIN)]
+            if poll(addr fds[0], 1, 2) > 0:
+              var bytes: array[4096, char]
+              let n = posix.read(fromBridge[0], addr bytes[0], bytes.len)
+              doAssert n > 0
+              messages.feed(bytes.toOpenArray(0, n - 1))
+            false)), "bridge prompt reply timed out"
+        result = parseJson(line)
+        doAssert result{"jsonrpc"} == %"2.0"
+      let init = readReply()
+      let list = readReply()
+      doAssert list{"id"} == %1 and list{"result"} == %*{"prompts": descriptors},
+        "bridge prompts/list: " & $list
+      doAssert init{"id"} == %2 and init{"result", "capabilities", "prompts"} ==
+        %*{"listChanged": false}, "bridge initialize prompt capabilities: " & $init
+      for guide in promptItems():
+        let reply = readReply()
+        doAssert reply{"id"} == %guide.name, $reply
+        assertPromptReply(reply, guide)
+      doAssert waitUntil(bridgeExit.load != -1), "bridge did not end"
+      joinThread(thread)
+      doAssert bridgeExit.load == 0
 
   for stopAfterTimeout in [false, true]:
     withFixtures fx:
@@ -246,6 +310,17 @@ proc main*() =
         init["result"]["instructions"].getStr, "the socket handshake should point to the guide"
       let list = c.request("tools/list", nil)
       doAssert list["result"]["tools"].len == 5
+      let initialLevel = st.agentLevel
+      for level in AgentLevel:
+        st.useLiveAgentLevel(level)
+        let promptList = c.request("prompts/list", newJObject())
+        doAssert promptList{"result"} == %*{"prompts": descriptors},
+          "socket prompts/list: " & $promptList
+        for guide in promptItems():
+          assertPromptReply(c.request("prompts/get", %*{"name": guide.name, "arguments": {}}),
+            guide)
+      st.useLiveAgentLevel(initialLevel)
+      doAssert init{"result", "capabilities", "prompts"} == %*{"listChanged": false}
       doAssert c.request("ping", nil)["result"].len == 0
       discard ctl.pump(st, fe, proc (): bool = st.logHas("connected: test client 1"))
       doAssert st.logHas("Agent 1 connected") and ctl.clients == 1

@@ -1,7 +1,7 @@
 ## The agent server: a thread of its own that listens on a Unix-domain
 ## socket, takes MCP clients, frames and parses what they send, answers the
-## handshake and the tool list itself, and queues tool calls for the UI
-## thread, which answers them at a frame boundary (`remote/control`). It
+## handshake, tool list and prompt requests itself, and queues tool calls
+## for the UI thread, which answers them at a frame boundary (`remote/control`). It
 ## never reads or changes the application state.
 ##
 ## The UI thread and this one share a `Hub`: a lock over the calls going to

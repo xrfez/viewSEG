@@ -202,7 +202,7 @@ How rule 3 maps onto parseSEG (0.11) and processSEG (0.4). The contracts come fr
 | Records store | `core/records/storethread`: started by `rememberFilesIn`, stopped by `shutdown` (what it was handed is committed first) | Owns every connection to a records database (`core/records/schema`): opens them (it may wait on a busy file), runs lookups and writes in request order with interactive requests before bulk chunks, commits the writes of one turn as one transaction (a savepoint for each request, edit writes in order with their own expected revision) and a job-table write as its own, answers through the inbox (`mkRecords*`) or to a job thread that `ask`ed with a deadline, and about once a second reads `data_version` to report what another connection changed. No `Database` or statement leaves it |
 | Folder watch | `core/watch`, started by `AppState` when a listing or an open file needs it | Looks at the folder listed and at the open files about once a second (names, then `stat`; the first 4 KiB of a file not known to be seismic when it appears or changes), and posts what changed (`mkWatched`); never opens what is not a regular file |
 | Panel reader | `core/reader`, one per trace panel, started when the panel first shows a file | Owns that panel's `Prefetcher` and the samples it last read; applies the trace filter, sorts the traces in the layer's order (`core/sorting`), applies the file's edits, runs the layer's filters and the display pipeline on each chunk on its own `ProcessPool`, cuts the tile and posts it; once no view waits, works out the record's level asked for (`askLevel`) from the samples of the record's first request, which it keeps apart |
-| Agent server | `remote/server`, started only when agent control is turned on | Accepts MCP clients on the socket, reads and frames their messages, answers the handshake and the tool list itself, queues tool calls for the UI thread and writes the answers it is given; never reads or changes `AppState` |
+| Agent server | `remote/server`, started only when agent control is turned on | Accepts MCP clients on the socket, reads and frames their messages, answers the handshake and tool and prompt discovery itself, serves prompt text, queues tool calls for the UI thread and writes the answers it is given; never reads or changes `AppState` |
 | Headers reader | `core/inspector`, started by `AppState` when the Headers window first has something on screen to read | Reads what the Headers window shows of the files' bytes: a SEG-D record's headers (`recordHeaders`, `copyBytes`), the chosen traces' header fields (`traceHeaders`) and samples (`readTraces`, then the edits, the plot's filters and the display pipeline when shown as displayed, its own `Workspace`), and posts them (`mkInspected`); newest request wins; a `stat` of each file first, and every read marked (`fs.mappedRead`): one stuck in a drive is left for a new one (Network drives, below) |
 | Spectrum reader | `core/spectrumreader`, started by `AppState` when a spectrum is first asked for | Reads the traces the spectrum windows (the FFT windows, the live Spectrum panel) are of, through a prefetcher of its own, keeps their samples as decoded (up to 128 MiB, of the file read last; let go when no spectrum window needs them), and computes their spectra raw (each trace with its own filter) and through the plot's filters (processSEG's `SpectrumPlan`, a filter plan on whole traces); one request per window, the newest wins, one given up between blocks of traces when a newer comes (unless it has been served 60 ms: then it is finished, so a window asked faster than it is answered still shows answers) or its window closes (one computed whole is posted all the same); posts `mkSpectrum`. A `stat` of the file first, each read marked (`fs.mappedRead`): one stuck in a drive is left for a new one, as the Headers reader is |
 | Prefetch workers | parseSEG: `newPrefetcher(workers = n)`, called on the panel thread | Decoding only; joined by the prefetcher's `close` |
@@ -1831,7 +1831,8 @@ above it; `tests/tlayers.nim` checks that, and that nothing below imports it.
 
 | Module | Holds |
 |---|---|
-| `remote/protocol` | JSON-RPC 2.0 framing (one message per line), bounded reading and parsing, the MCP handshake, the tool list |
+| `remote/protocol` | JSON-RPC 2.0 framing (one message per line), bounded reading and parsing, the MCP handshake, tool discovery and prompt discovery and retrieval |
+| `remote/prompts` | The static catalogue of shipped guides, with Markdown embedded at compile time |
 | `remote/schema` | JSON for core's types, the command tool's schema and decoder, made from `Command` |
 | `remote/tools` | The five tools, answered from `AppState` on the UI thread |
 | `remote/server` | The server thread: the socket, its clients, the queue of calls between the threads |
@@ -1849,8 +1850,9 @@ or the map as the user's pan or zoom would (each window owns its view: a view se
 
 1. **Server thread** (`remote/server`). One thread `poll`s the listening socket, its
    clients and a wake pipe. It reads, cuts the bytes into lines, and parses each with
-   the bounds below. It answers `initialize`, `ping`, `tools/list` and notifications
-   itself: they need no state. A `tools/call` becomes a `Call` (the client, a serial,
+   the bounds below. It answers `initialize`, `ping`, `tools/list`, `prompts/list` and
+   `prompts/get` on the server thread. Notifications are silent.
+   A `tools/call` becomes a `Call` (the client, a serial,
    the request's id as JSON text, the tool, its arguments as JSON text), queued under
    the queue's lock. It never touches `AppState`.
 2. **Frame boundary** (`remote/control`, UI thread). `serve` takes what was queued (a
@@ -1902,7 +1904,7 @@ over a **Unix-domain socket**.
   the cache folder. `--paths` prints it.
 - **The bridge.** MCP clients start a server as a subprocess and talk to it on stdio:
   `viewSEG --mcp-stdio[=<path>]`, the same binary, is that subprocess. It answers the
-  handshake and the tool list itself, from its own copy; on the first tool call it
+  handshake, tool discovery and both prompt methods itself. On the first tool call it
   connects (and again after the program restarts), sends the client's own `initialize`
   on, then copies calls and answers. While no program listens, a call is answered with
   an error saying how to start one, so a client started first works once the user

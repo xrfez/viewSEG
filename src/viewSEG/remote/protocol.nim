@@ -1,21 +1,22 @@
 ## The part of the Model Context Protocol (MCP) agent control speaks:
 ## JSON-RPC 2.0 messages, one per line (MCP's stdio framing, used on the
-## socket too), the handshake (`initialize`, `ping`) and the tool list.
+## socket too), the handshake (`initialize`, `ping`), tool discovery and the
+## shipped guides (`prompts/list`, `prompts/get`).
 ##
 ## Everything here reads input that comes from outside the program, so it
 ## is bounded: a line holds `MaxMessageBytes` at most (`LineBuffer`), JSON is
 ## nested `MaxDepth` deep at most (checked before `parseJson` sees it), and
 ## every problem becomes a JSON-RPC error, never an exception to the caller. Nothing here touches the application state.
 
-import std/[json, strutils]
+import std/[json, options, strutils]
+import ./prompts
 
 const
   MaxMessageBytes* = 1 shl 20
     ## the longest message a client may send (its line, without the line end)
   MaxDepth* = 64        ## arrays and objects nested deeper than this are refused
   ProtocolVersions* = ["2025-06-18", "2025-03-26", "2024-11-05"]
-    ## the MCP revisions understood, newest first: the tools need nothing
-    ## that differs between them
+    ## The MCP revisions understood, newest first.
   ServerName* = "viewSEG"
   MaxWaitSeconds* = 300 ## the longest a `wait` call may wait
 
@@ -24,7 +25,7 @@ const
   MethodNotFound* = -32601
   InvalidParams* = -32602
   InternalError* = -32603
-  ServerBusy* = -32000 ## too many calls at once, a call not answered in time, closing
+  ServerBusy* = -32000  ## too many calls at once, a call not answered in time, closing
 
   Instructions* = "viewSEG is a seismic viewer the user is watching while you operate " &
     "it. Read `state` first: the panels (the Seismic window is panel 1), the files, the " &
@@ -205,13 +206,14 @@ func negotiated*(asked: string): string =
     if v == asked: result = v
 
 proc initializeResult*(params: JsonNode; version: string): string =
-  ## The answer to `initialize`: the revision, what the server offers, who it is.
+  ## The answer to `initialize`, with the revision, tool and prompt capabilities,
+  ## server identity and instructions.
   var asked = ""
   if params != nil and params.kind == JObject:
     let v = params.getOrDefault("protocolVersion")
     if v != nil and v.kind == JString: asked = v.str
   $(%*{"protocolVersion": negotiated(asked),
-    "capabilities": {"tools": {"listChanged": false}},
+    "capabilities": {"tools": {"listChanged": false}, "prompts": {"listChanged": false}},
     "serverInfo": {"name": ServerName, "version": version},
     "instructions": Instructions})
 
@@ -233,11 +235,33 @@ type
     maToolCall   ## a `tools/call`: `tool` and `arguments` name it
     maInitialize ## answered (`answer`), and it says who the client is
 
+proc answerPrompt(req: Request): string =
+  let params = req.params
+  if params != nil and params.kind != JObject:
+    return errorResponse(req.id, InvalidParams, "prompt params must be an object")
+  if req.meth == "prompts/list":
+    if params{"cursor"} != nil:
+      return errorResponse(req.id, InvalidParams, "prompts/list returns one page without a cursor")
+    var descriptors = newJArray()
+    for guide in promptItems():
+      descriptors.add %*{"name": guide.name, "description": guide.description}
+    return response(req.id, $(%*{"prompts": descriptors}))
+
+  let found = findPrompt(params{"name"}.getStr)
+  if found.isNone:
+    return errorResponse(req.id, InvalidParams, "prompts/get needs a shipped prompt's \"name\"")
+  let arguments = params{"arguments"}
+  if arguments != nil and (arguments.kind != JObject or arguments.len != 0):
+    return errorResponse(req.id, InvalidParams, "this prompt accepts only an empty arguments object")
+  let guide = found.get
+  response(req.id, $(%*{"description": guide.description, "messages": [
+    {"role": "user", "content": {"type": "text", "text": guide.body}}]}))
+
 proc answerMeta*(req: Request; toolList, version: string; toolNames: openArray[string];
     answer, tool, arguments: var string): MetaAnswer =
-  ## Answers what needs no state: the handshake, `ping`, `tools/list`, unknown
-  ## methods, notifications. A `tools/call` of a known tool is handed back as
-  ## `maToolCall` with its arguments as JSON text.
+  ## Answers stateless methods, including `tools/list`, `prompts/list` and
+  ## `prompts/get`, and errors for unknown methods. Notifications and responses
+  ## are silent. A known `tools/call` returns `maToolCall` with JSON arguments.
   answer = ""
   result = maAnswered
   if req.meth.len == 0 or req.id.len == 0: # a response, or a notification: no answer
@@ -250,6 +274,8 @@ proc answerMeta*(req: Request; toolList, version: string; toolNames: openArray[s
     answer = response(req.id, "{}")
   of "tools/list":
     answer = response(req.id, toolList)
+  of "prompts/list", "prompts/get":
+    answer = answerPrompt(req)
   of "tools/call":
     let p = req.params
     let name = if p != nil and p.kind == JObject: p.getOrDefault("name") else: nil
@@ -267,5 +293,5 @@ proc answerMeta*(req: Request; toolList, version: string; toolNames: openArray[s
         arguments = if args == nil or args.kind == JNull: "{}" else: $args
         result = maToolCall
   else:
-    answer = errorResponse(req.id, MethodNotFound, "viewSEG offers tools only; no method \"" &
-      req.meth.substr(0, 79) & "\"")
+    answer = errorResponse(req.id, MethodNotFound, "Unknown method " &
+      escapeJson(req.meth.substr(0, 79)))

@@ -78,6 +78,10 @@
 ## With the logging claim restored, the handshake wording check failed.
 ## With the unqualified reconnect instruction restored, the handshake wording check failed.
 ## With the old asking-step sentence, resetSettingsPermanentlyRefused failed at Write.
+## Without the prompt handlers and capability, "initialize prompt capabilities" fails.
+## Routing list requests to get fails "prompts/list" with an invalid-params error.
+## Bypassing each validation check in turn admits array params, a supplied cursor,
+## array arguments or extra keys, or raises UnpackDefect for a missing name.
 
 ## With Compare's pane text omitted, "missing or incorrect Compare explanation: signal".
 ## Removing its window check gives "closed Compare has an explanation: signal".
@@ -105,7 +109,7 @@ import parseSEG
 import viewSEG/core/[agentlevel, components, coords, crsdef, explain, geometry, noisearea,
   outputbatch, outputjobs, qualityjobs, receivergather, session, settingsnif, state]
 import viewSEG/core/units
-import viewSEG/remote/[protocol, schema, tools]
+import viewSEG/remote/[prompts, protocol, schema, tools]
 import viewSEG/view/maplayers
 import utils/[fixtures, noisefiles, sigfiles, waiting]
 
@@ -260,6 +264,72 @@ proc main*() =
         """{"name":"state","arguments":[1]}""", """{"name":3}"""]:
       doAssert ask("{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":" & bad &
         "}") == maAnswered and parseJson(answer)["error"]["code"].getInt == InvalidParams, bad
+
+  block promptMeta:
+    let list = toolList()
+    var descriptors = newJArray()
+    for guide in promptItems():
+      descriptors.add %*{"name": guide.name, "description": guide.description}
+    doAssert descriptors.len > 0
+    proc dispatch(msg: JsonNode; expected = maAnswered): string =
+      var req: Request
+      doAssert parseRequest($msg, req).code == 0, $msg
+      var tool, arguments: string
+      doAssert answerMeta(req, list, "9.9", ToolNames, result, tool, arguments) == expected, $msg
+      doAssert tool.len == 0 and arguments.len == 0, $msg
+
+    proc request(meth: string; params: JsonNode = nil; expected = maAnswered): JsonNode =
+      let id = if meth == "prompts/get": %("get \"guide\"") else: %17
+      var msg = %*{"jsonrpc": "2.0", "id": id, "method": meth}
+      if params != nil: msg["params"] = params
+      result = parseJson(dispatch(msg, expected))
+      doAssert result{"jsonrpc"} == %"2.0" and result{"id"} == id, $result
+
+    let metadata = %*{"_meta": {"example.test/context": "field QC"}}
+    for (asked, revision) in [("2024-11-05", "2024-11-05"), ("2025-03-26", "2025-03-26"),
+        ("2025-06-18", "2025-06-18"), ("1999-01-01", "2025-06-18")]:
+      let init = request("initialize", %*{"protocolVersion": asked}, maInitialize)["result"]
+      doAssert init["protocolVersion"] == %revision
+      doAssert init["serverInfo"] == %*{"name": "viewSEG", "version": "9.9"}
+      doAssert init["instructions"] == %Instructions
+      doAssert init["capabilities"] == %*{"tools": {"listChanged": false},
+        "prompts": {"listChanged": false}}, "initialize prompt capabilities for " & asked
+      doAssert request("tools/list")["result"] == parseJson(list)
+
+      for params in [nil, newJObject(), metadata]:
+        let reply = request("prompts/list", params)
+        doAssert reply{"result"} == %*{"prompts": descriptors}, "prompts/list: " & $reply
+      for guide in promptItems():
+        let retrieved = %*{"description": guide.description, "messages": [
+          {"role": "user", "content": {"type": "text", "text": guide.body}}]}
+        for params in [%*{"name": guide.name}, %*{"name": guide.name, "arguments": {}},
+            %*{"name": guide.name, "_meta": metadata["_meta"]}]:
+          let reply = request("prompts/get", params)
+          doAssert reply{"result"} == retrieved, "prompts/get: " & $reply
+
+      let name = descriptors[0]["name"].getStr
+      for (meth, params) in [("prompts/list", newJArray()), ("prompts/get", newJArray()),
+          ("prompts/list", %*{"cursor": "next"}), ("prompts/list", %*{"cursor": nil}),
+          ("prompts/get", nil), ("prompts/get", %*{}), ("prompts/get", %*{"name": 7}),
+          ("prompts/get", %*{"name": "unknown-guide"}), ("prompts/get", %*{"name": name & " "}),
+          ("prompts/get", %*{"name": name, "arguments": []}),
+          ("prompts/get", %*{"name": name, "arguments": nil}),
+          ("prompts/get", %*{"name": name, "arguments": "text"}),
+          ("prompts/get", %*{"name": name, "arguments": {"extra": "x"}})]:
+        let reply = request(meth, params)
+        doAssert reply{"error", "code"}.getInt == InvalidParams and
+          reply{"error", "message"}.getStr.len > 0 and not reply.hasKey("result"),
+          "invalid params for " & meth & " " & $params & ": " & $reply
+
+      for meth in ["resources/list", "resources/templates/list", "resources/read",
+          "resources/subscribe", "resources/unsubscribe", "prompts/unknown"]:
+        let reply = request(meth)
+        doAssert reply{"error", "code"}.getInt == MethodNotFound and
+          reply{"error", "message"}.getStr == "Unknown method \"" & meth & "\"", $reply
+      for meth in ["prompts/list", "prompts/get"]:
+        doAssert dispatch(%*{"jsonrpc": "2.0", "method": meth, "params": []}) == "",
+          "prompt notification answered: " & meth
+      doAssert dispatch(%*{"jsonrpc": "2.0", "id": 17, "result": {}}) == ""
 
   block schemaFromCommand:
     let s = commandSchema()

@@ -125,6 +125,20 @@ bin/viewSEG --mcp-call screenshot '{"window": "plot"}' --png=plot.png
 0 when the call succeeded, 1 when it was refused or failed (arguments that are not a JSON
 object are refused at once), 2 when no viewSEG of yours listens.
 
+## Shipped prompts
+
+MCP clients can offer [Check first breaks](user/prompts/check-first-breaks.md), a guide
+to checking picks against the model on the displayed record. The client fetches the
+guide as text for you to review before asking it to perform any steps. Tool calls
+made while following the guide use your current control level.
+
+The socket and stdio bridge both advertise `prompts` at initialization.
+`prompts/list` returns the catalogue's names and descriptions in one page. Call
+`prompts/get` with an exact `name` to read the guide as a text message. The guides
+take no arguments. Omit `arguments` or send an empty object. A supplied list cursor
+is invalid. These methods work at every control level, and the stdio bridge can
+answer them before the desktop program starts.
+
 ## The tools
 
 | Tool | Arguments | Answers with |

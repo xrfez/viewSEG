@@ -188,6 +188,8 @@ viewSEG is released often. Next in line:
 ## More
 
 - [Quick start and user guide](docs/user/QUICKSTART.md)
+- [MCP prompts](docs/agent-control.md#shipped-prompts) offer a first-break QC guide
+  that clients can read before the desktop program starts.
 - [Agent control](docs/agent-control.md): let an AI assistant operate the running program
   while you watch. Off by default and local only. Choose the control level in **Settings > Agent**.
   When no record is shown, the map and agent reply say the enabled record filters are "not checked".

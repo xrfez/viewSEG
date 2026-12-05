@@ -1,8 +1,8 @@
 ## The other end of agent control's socket:
 ##
 ## - `bridge` (`viewSEG --mcp-stdio`): the process an MCP client starts. It
-##   speaks MCP on stdin and stdout, answers the handshake and the tool list
-##   itself (from this build's own list), and relays tool calls to the
+##   speaks MCP on stdin and stdout, answers the handshake, tool list and
+##   prompt requests itself, and relays tool calls to the
 ##   program listening on the socket, connecting at the first call and again
 ##   after the program restarts; with no program listening, a call is
 ##   answered with an error that says how to start one.
