@@ -16,15 +16,17 @@
 ## not 1); with the station counts of the second file not added to the first's, "Run with
 ## subfolders" saw a row of 1 trace; with the menu item disabled without a folder,
 ## "Reports > Trace quality" found a disabled mark; with the mix measured as one side, "a folder of shot and receiver gathers is not measured" found figures.
+## Omitting the noise inputs from the Folder key left "Folder still shows the old noise report".
+## Omitting them from the File key left "File still shows the old noisy-trace count".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
 import std/[math, monotimes, options, os, strutils]
 import parseSEG
-import viewSEG/core/[geometry, jobs, settings, state]
+import viewSEG/core/[geometry, jobs, noisearea, settings, state]
 import viewSEG/ui/imgui/app
 import viewSEG/view/[qualitywords, theme]
-import utils/[fixtures, waiting]
+import utils/[fixtures, noisefiles, waiting]
 
 type
   Step = object
@@ -123,6 +125,9 @@ proc main*() =
         writeTraceAt(w, 2, shot, 10, 7, 1, tsLive, zeros(32), srcPoint = float64(shot))
       doAssert w.close().len == 0, "receiver gather was not written"
     let outCsv = fx.dir / "out" / "trace-quality.csv"
+    let noiseFolder = fx.dir / "noise"
+    createDir(noiseFolder)
+    let noisy = fx.noisyShot("noise/shot.sgy")
     createDir(fx.dir / "out")
     createDir(fx.dir / "cache")
     createDir(fx.dir / "config")
@@ -457,6 +462,58 @@ proc main*() =
       if result:
         doAssert f.has("quality.counts 1 file, 3 traces"), $f.markNames("quality.counts ")
     step("the other side shows the receiver gather's sources", chooseSources, sourcesShown)
+
+    proc showNoisyShot(f: FrameInfo) =
+      var settings = f.core.settings
+      settings.noise = NoiseSettings(choice: ncRadius, radius: 300)
+      settings.quality.folder = noiseFolder
+      f.apply Command(kind: ckSettings, settings: settings)
+      f.apply Command(kind: ckShowFile, panel: MainPanel, path: noisy, listFolder: false)
+    step("the noise survey is ready to scan", showNoisyShot, proc (f: FrameInfo): bool =
+      let shown = f.core.shownFile(f.core.findPanel(MainPanel))
+      shown >= 0 and f.core.sessions[shown].diskPath == noisy and
+        f.core.checkingWords(noisy).len == 0 and f.has("quality.folderpath " & noiseFolder) and
+        f.has("quality.message folder"))
+    proc treatAsShot(f: FrameInfo) =
+      # The fixture has no line and point, so name its recording kind for the reports.
+      f.apply Command(kind: ckTreatAs, treatPath: noisy, treatKind: "shot")
+    step("the file is treated as a shot gather", treatAsShot, proc (f: FrameInfo): bool =
+      f.core.treatOf(noisy).kind.isSome)
+    proc selectFileTab(f: FrameInfo) = f.click(f.markOf("quality.tab File").centre)
+    proc noisyCountShown(f: FrameInfo): bool =
+      f.has("quality.ready") and f.markNames("quality.stat Noisy: ").len == 1
+    step("File shows a noisy-trace count", selectFileTab, proc (f: FrameInfo): bool =
+      if f.has("quality.folderbutton"):
+        if wait mod 8 == 4: selectFileTab(f)
+      elif f.has("quality.ready"):
+        doAssert f.has("quality.counts 64 traces") and noisyCountShown(f),
+          $f.markNames("quality.counts ") & " " & $f.markNames("quality.stat ") &
+          " " & $f.markNames("quality.message ")
+        return true
+      false)
+    step("switch to Folder to measure the same shot", folderTab, proc (f: FrameInfo): bool =
+      if not f.has("quality.folderbutton") and wait mod 8 == 4: folderTab(f)
+      f.has("quality.message folder") and f.has("quality.folderpath " & noiseFolder))
+    step("Folder shows its noisy-trace count", run, proc (f: FrameInfo): bool =
+      f.has("quality.counts 1 file, 64 traces") and noisyCountShown(f))
+
+    proc widenNoiseArea(f: FrameInfo) =
+      f.apply Command(kind: ckNoiseOptions, origin: coAgent,
+        noiseOptions: NoiseOptions(choice: nocRadius, radius: 2000))
+    step("apply a noise radius that excludes the whole shot", widenNoiseArea,
+      proc (f: FrameInfo): bool =
+      doAssert f.core.noiseInEffect.radius == 2000
+      doAssert not f.has("quality.ready") and not f.has("quality.scanning"),
+        "Folder still shows the old noise report"
+      f.has("quality.message folder") and f.has("quality.run"))
+    step("File rescans with the wider noise exclusion", selectFileTab, proc (f: FrameInfo): bool =
+      let folderOn = f.has("quality.folderbutton")
+      if folderOn and wait mod 8 == 4: selectFileTab(f)
+      result = not folderOn and f.has("quality.ready") and f.has("quality.counts 64 traces")
+      if result:
+        doAssert f.markNames("quality.stat Noisy: ").len == 0,
+          "File still shows the old noisy-trace count")
+
     var at = 0
     var started = false
     var failed = ""

@@ -512,7 +512,6 @@ proc main*() =
       st.apply Command(kind: ckSettings, settings: settings)
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.noisyShot("shot.sgy"))
       doAssert st.settle(st.recordQc.noise.ready and st.filterHits[mfNoisy].state == fsDone)
-      let oldKey = st.qualityInputsKey
       let fe = Frontend()
       var applied = false
       let command = """{"kind":"noise options","noiseOptions":{"choice":"radius","radius":50}}"""
@@ -528,7 +527,6 @@ proc main*() =
       doAssert st.filterHits[mfNoisy].state == fsComputing, "noise options did not restart map QC"
       doAssert st.settle(st.recordQc.noise.ready and st.recordQc.noise.asked == expected and
         st.filterHits[mfNoisy].state == fsDone), "map QC did not use the new noise options"
-      doAssert st.qualityInputsKey != oldKey, "noise options did not invalidate Trace quality"
       st.flushFiles()
       doAssert loadSettings(settingsPath).settings.noise == expected
       for (field, bad) in [("radius", "-1"), ("radius", "null"), ("edgeMs", "0")]:
