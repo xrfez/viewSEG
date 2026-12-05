@@ -137,10 +137,22 @@ proc withSource(f: SeismicFile; traces: Slice[int]; st: StationKey): seq[TraceKe
     if result[i].status != tsAuxiliary:
       (result[i].srcLine, result[i].srcPoint, result[i].srcIndex) = (st.line, st.point, st.index)
 
+proc outsideCalls(keys: openArray[TraceKeys]; traces: Slice[int];
+    plan: Plan | JobCallStations; domain: RelationDomain; liveOnly: bool): seq[bool] =
+  result = newSeq[bool](traces.len)
+  for i in 0 ..< traces.len:
+    let k = keys[traces.a + i]
+    if k.isSeismic and (not liveOnly or k.status != tsDead):
+      let (line, point) = if domain == rdSource: (k.rcvLine, k.rcvPoint)
+                          else: (k.srcLine, k.srcPoint)
+      if hasStation(line, point):
+        let st = stationKey(line, point, 0)
+        result[i] = not plan.lists(st.line, st.point)
+
 proc completeness(hits: var array[MapFilter, FilterHits]; f: SeismicFile; base: int;
     traces: Slice[int]; g: SurveyGeometry; against: string; domain: RelationDomain;
     traceMatch: TraceMatch; placed: Placed; ctx: JobContext;
-    byPlace, onStations: var bool): seq[int64] =
+    templateOnly: bool; byPlace, onStations: var bool; outside: var seq[bool]): seq[int64] =
   ## The stations planned that the record lacks, its traces at stations not
   ## planned, and its stations recorded twice; the relation records they are
   ## of (none: empty). A shot has one X record, found by its source station
@@ -148,7 +160,8 @@ proc completeness(hits: var array[MapFilter, FilterHits]; f: SeismicFile; base: 
   ## station, their union its template. The record's number is never used to
   ## find either. `byPlace`: found with the station `placed`. `onStations`:
   ## the traces are matched to the record's stations (not by channel), so
-  ## which are in the template is known.
+  ## which are in the template is known. With `templateOnly`, use the same listed
+  ## stations to mark live traces outside the template for noise judgment.
   result = @[]
   onStations = false
   for m in [mfMissing, mfUnlisted, mfDuplicate]: hits[m].state = fsDone
@@ -157,6 +170,7 @@ proc completeness(hits: var array[MapFilter, FilterHits]; f: SeismicFile; base: 
       (hits[m].state, hits[m].note) = (fsNotChecked, why)
   var byStation = true
   byPlace = false
+  var shotCalls: JobCallStations
   if domain == rdSource:
     var checked: tuple[c: RecordCompleteness; why: string]
     if placed.found and not f.namesSource(traces):
@@ -164,10 +178,10 @@ proc completeness(hits: var array[MapFilter, FilterHits]; f: SeismicFile; base: 
       # place, given to the check as a join would fill it.
       let keys = f.withSource(traces, placed.station)
       let counts = newSeq[int](keys.len)
-      checked = g.shotCheck(rowsOf(keys, counts), ctx, traceMatch)
+      checked = g.shotCheck(rowsOf(keys, counts), ctx, shotCalls, traceMatch)
       byPlace = true
     else:
-      checked = g.shotCheck(f.rowsOf(traces), ctx, traceMatch)
+      checked = g.shotCheck(f.rowsOf(traces), ctx, shotCalls, traceMatch)
     let c = checked.c
     if checked.why.len > 0:
       notChecked("this record is unmatched in " & against & ": " & checked.why)
@@ -207,19 +221,15 @@ proc completeness(hits: var array[MapFilter, FilterHits]; f: SeismicFile; base: 
       hits[m].note.add " (matched by channel: not placed)"
     return
   onStations = true
-  hits.placeTraces(f.index.keys, base, traces, g, result, domain)
-
-proc outsideCalls(keys: openArray[TraceKeys]; traces: Slice[int];
-    plan: Plan | JobCallStations; domain: RelationDomain; liveOnly: bool): seq[bool] =
-  result = newSeq[bool](traces.len)
-  for i in 0 ..< traces.len:
-    let k = keys[traces.a + i]
-    if k.isSeismic and (not liveOnly or k.status != tsDead):
-      let (line, point) = if domain == rdSource: (k.rcvLine, k.rcvPoint)
-                          else: (k.srcLine, k.srcPoint)
-      if hasStation(line, point):
-        let st = stationKey(line, point, 0)
-        result[i] = not plan.lists(st.line, st.point)
+  template mark(calls: untyped) =
+    hits.placeTraces(f.index.keys, base, traces, g, result, domain, calls)
+    if templateOnly:
+      outside = outsideCalls(f.index.keys, traces, calls, domain, liveOnly = true)
+  if domain == rdSource:
+    mark(shotCalls)
+  else:
+    let plan = g.plannedOf(result, domain)
+    mark(plan)
 
 proc outsideTemplate*(keys: openArray[TraceKeys]; traces: Slice[int]; g: SurveyGeometry;
     records: openArray[int64]; domain: RelationDomain; liveOnly = true): seq[bool] =
@@ -432,7 +442,8 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
   ## filter; `reversed` the traces multiplied by -1 first, both before the
   ## amplitude flags. With `noise.on` it also runs the noisy-trace test
   ## (`noise.settings`), on the first breaks `noise.shared` holds or, when it
-  ## holds none, on those it finds itself and posts with the result. Submitted
+  ## holds none, on those it finds itself and posts with the result. A shot's
+  ## template-only noise check uses the same winning X channel relations as Quality. Submitted
   ## with the file in `reads`; `relations` is read in place, never copied.
   ## When `view` is set, the samples are that view's listen time, not the raw
   ## record, and `path` (the virtual path) is not mapped. `geometry` says what the geometry
@@ -564,12 +575,10 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
           ctx.setPhase "checking the record against the template"
           try:
             records = hits.completeness(f, base, traces, relations[], against, domain,
-              traceMatch, placed, ctx, byPlace, onStations)
+              traceMatch, placed, ctx, noise.settings.templateOnly, byPlace, onStations, outside)
           except ValueError as e:
             for m in [mfMissing, mfUnlisted, mfDuplicate]:
               (hits[m].state, hits[m].note) = (fsNotChecked, e.msg)
-        if records.len > 0 and onStations and noise.settings.templateOnly:
-          outside = outsideTemplate(f.index.keys, traces, relations[], records, domain)
         if wantNoise:
           ctx.setPhase "judging the noisy traces"
           try:

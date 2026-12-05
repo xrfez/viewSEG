@@ -44,12 +44,13 @@
 ## would place the source.
 ## Reading every run of a shot's X record, including overlapping channels superseded
 ## by earlier runs, admitted a dead trace outside the selected template.
+## Using all X runs in the record noise mask included the receiver of a shadowed channel.
 
-import std/[atomics, math, os, strutils, tables]
+import std/[atomics, math, os, sequtils, strutils, tables]
 import parseSEG
 from processSEG/qc/record import tmAuto, tmChannel
-import viewSEG/core/[edits, filesystem, foldjobs, jobs, state, noisearea, qualityjobs,
-  qualityreport, recordingkind, reportside, survey]
+import viewSEG/core/[breakmodel, edits, filejobs, filesystem, firstbreaks, foldjobs, inbox, jobs,
+  state, noisearea, qualityjobs, qualityreport, recordqc, recordingkind, reportside, session, survey]
 import viewSEG/view/qualitywords
 import utils/[fixtures, qualityfolders, waiting]
 
@@ -239,6 +240,41 @@ proc main*() =
         traceMatch = tmChannel).receivers.totals
       doAssert byChannel.traces == 8 and byChannel.unknown[tuByChannel] == 1,
         "channel-only matches must leave Quality's whole-record fallback: " & $byChannel
+
+  block a_shadowed_channel_is_outside_both_shot_checks:
+    withFixtures fx:
+      let path = fx.dir / "overlap.sgd"
+      shotFile(path)
+      let x = surveyOf(xRec(7, "1.00", "99.00", 1, 6, 10, 1, 6) & "\n" &
+        xRec(7, "1.00", "99.00", 1, 2, 10, 7, 8))
+      let r = scanOne(path, rkShotGather, x, nil).receivers.totals
+      doAssert r.traces == 6 and r.outside == 2 and r.counts[qfHeaderDead] == 1
+
+      let store = initJobs()
+      let opened = openSession(path)
+      for templateOnly in [true, false]:
+        let box = initInbox()
+        let sid = SessionId(1)
+        let noise = NoiseWork(on: true, settings: NoiseSettings(templateOnly: templateOnly),
+          key: (sid, 0, opened.keysRevision, newSeq[int](), newSeq[uint8](),
+            BreakModel(), pbSmoothed))
+        let id = store.submit(JobSpec(title: "noise", lane: jlBackground, reads: @[path]),
+          recordQcWork(opened.filePtr, path, sid, 0, 0, 0 ..< opened.len, rdSource, x.addrOf,
+            "X", tmAuto, default(Placed), true, @[], @[], @[], noise, box.poster))
+        doAssert waitUntil(store.info(id).get.state in {jsDone, jsFailed, jsCancelled})
+        var messages: seq[Msg] = @[]
+        box.drainInto(messages)
+        let checked = messages.filterIt(it.kind == mkRecordQc and not it.qcGeometryOnly)
+        doAssert checked.len == 1, "record noise result did not arrive"
+        let summary = checked[0].qcNoise
+        doAssert summary.ready
+        if templateOnly:
+          doAssert summary.outsideCount == r.outside and summary.outsideAt(6) and
+            summary.outsideAt(7), "record noise must exclude the same shadowed receivers as Quality"
+        else:
+          doAssert summary.outsideCount == 0, "template-only off must leave the noise mask empty"
+        doAssert checked[0].qcHits[mfUnlisted].traces == @[6, 7],
+          "the shadowed receivers must also be marked as unlisted"
 
   block a_folder_of_six_shots_is_the_same_on_one_thread_and_on_four:
     withFixtures fx:

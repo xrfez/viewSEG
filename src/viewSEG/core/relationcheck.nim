@@ -290,12 +290,19 @@ proc shotCheck*[C: JobContext | ItemContext](g: SurveyGeometry; rows: TraceRows;
   var unused: JobCallStations
   result = g.checkShot(rows, ctx, traceMatch, unused, false)
 
+proc shotCheck*[C: JobContext | ItemContext](g: SurveyGeometry; rows: TraceRows; ctx: C;
+    calls: var JobCallStations; traceMatch = tmAuto): tuple[c: RecordCompleteness; why: string] =
+  ## Check the shot and replace `calls` with the winning X channel relations' receiver
+  ## stations. An unmatched or channel-only check leaves the call set empty.
+  calls.clear()
+  result = g.checkShot(rows, ctx, traceMatch, calls, true)
+
 proc jobShotCalls*[C: JobContext | ItemContext](g: SurveyGeometry; rows: TraceRows;
     ctx: C; traceMatch = tmAuto): JobShotCalls =
   ## Resolve a shot's call set using Missing's X selection and station matching.
   ## The failure reason is available even when the survey check matched by channel.
   result = JobShotCalls(record: -1)
-  let checked = g.checkShot(rows, ctx, traceMatch, result.receivers, true)
+  let checked = g.shotCheck(rows, ctx, result.receivers, traceMatch)
   if checked.why.len > 0:
     result.why = checked.why
   elif checked.c.traceMatch != tmStation:
@@ -415,7 +422,7 @@ func recordsWords(records: openArray[int64]): string =
 
 proc placeTraces*(hits: var array[MapFilter, FilterHits]; keys: openArray[TraceKeys];
     base: int; traces: Slice[int]; g: SurveyGeometry; records: openArray[int64];
-    domain: RelationDomain) =
+    domain: RelationDomain; plan: Plan | JobCallStations) =
   ## The record's (`traces` of `keys`; trace 0 survey-wide `base`) traces at
   ## stations the relation `records` of `domain` (one X record; the O records of
   ## one receiver, their union) do not plan
@@ -425,8 +432,7 @@ proc placeTraces*(hits: var array[MapFilter, FilterHits]; keys: openArray[TraceK
   ## parseSEG keys stations (to 1/100: a SEG-D station decoded from a binary
   ## fraction is the survey file's). For a receiver gather also the counts,
   ## and the stations planned it lacks (`mfMissing`); a shot's are
-  ## `shotCheck`'s, set before.
-  let plan = g.plannedOf(records, domain)
+  ## `shotCheck`'s, set before. Pass the resolved membership as `plan`.
   var seen: Table[((float64, float64), uint8), int] # station and component: first trace
   var have: HashSet[(float64, float64)] # the sources heard, by line and point
   var dupStations: HashSet[(float64, float64)]
@@ -466,6 +472,12 @@ proc placeTraces*(hits: var array[MapFilter, FilterHits]; keys: openArray[TraceK
     hits[mfUnlisted].note = "sources of its traces that " & which & " does not list"
     hits[mfDuplicate].count = dupStations.len
     hits[mfDuplicate].note = "sources with two traces of one component"
+
+proc placeTraces*(hits: var array[MapFilter, FilterHits]; keys: openArray[TraceKeys];
+    base: int; traces: Slice[int]; g: SurveyGeometry; records: openArray[int64];
+    domain: RelationDomain) =
+  ## Place findings against the stations of the given relation records.
+  hits.placeTraces(keys, base, traces, g, records, domain, g.plannedOf(records, domain))
 
 proc placeTraces*(hits: var array[MapFilter, FilterHits]; keys: openArray[TraceKeys];
     base: int; traces: Slice[int]; g: SurveyGeometry; record: int64; domain: RelationDomain) =
