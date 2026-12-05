@@ -79,6 +79,8 @@
 ## With the unqualified reconnect instruction restored, the handshake wording check failed.
 ## With the old asking-step sentence, resetSettingsPermanentlyRefused failed at Write.
 
+## With Headers graph explain omitted, "missing or incorrect Headers graph explanation: record".
+## Removing the graph availability check gives "a Headers table without a graph has an explanation".
 ## With map explain omitted, "missing or incorrect map explanation". With its plot
 ## availability check removed, "an empty map has an explanation".
 ## With panel explain omitted, "missing or incorrect plot explanation: seismic".
@@ -1017,6 +1019,24 @@ proc main*() =
       doAssert not st.run(%*{"kind": "headers shown", "inspect": []}).isError
       doAssert not st.run(%*{"kind": "clear selection"}).isError
       doAssert st.settle(busy(st, fe).len == 0), $busy(st, fe)
+
+    block headersGraphExplain:
+      let parts = """{"parts":["headers"]}"""
+      for (scope, words) in [(tsRecord, "the record shown"), (tsFile, "the whole file")]:
+        let view = TableView(fields: @["keys.offset"], scope: scope, graph: "keys.offset",
+          rows: 0..10)
+        st.apply Command(kind: ckInspect, inspect: {ipTable}, table: view)
+        doAssert st.settle(st.inspection.answer.table.view.scope == scope and
+          st.inspection.answer.table.graphMin.len > 0)
+        let table = st.stateReport(fe, parts).body["headers"]["table"]
+        doAssert table.getOrDefault("explain").getStr ==
+          explain(pkHeaderGraph, graphFacts("Offset", words)),
+          "missing or incorrect Headers graph explanation: " & $scope
+      st.apply Command(kind: ckInspect, inspect: {ipTable},
+        table: TableView(fields: @["keys.offset"], rows: 0..10))
+      doAssert not st.stateReport(fe, parts).body["headers"]["table"].hasKey("explain"),
+        "a Headers table without a graph has an explanation"
+      st.apply Command(kind: ckInspect)
 
     block theProgramAndTheMap:
       let s = st.stateReport(fe, """{"parts":["program","map","quality","missing"]}""").body

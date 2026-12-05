@@ -885,6 +885,11 @@ func graphFacts*(column, scope: string): ExplainFacts =
   ## The header graph's settings: the column graphed and the rows' scope.
   ExplainFacts(live: true, column: column, scope: scope)
 
+func explainHeaderGraph*(view: TableView; catalogue: openArray[CatalogueField]): string =
+  ## What the Headers graph of `view` tells you, in the table's own column and scope words.
+  let scope = if view.scope == tsRecord: "the record shown" else: "the whole file"
+  explain(pkHeaderGraph, graphFacts(columnLabel(view.graph, catalogue), scope))
+
 func sweepWords*(g: GeneratedReference): string =
   ## A sweep in words: "a linear sweep from 8 to 80 Hz over 10000 ms, sampled every 2 ms".
   result = "a " & $g.law & " sweep from " & num(g.f1Hz) & " to " & num(g.f2Hz) & " Hz over " &

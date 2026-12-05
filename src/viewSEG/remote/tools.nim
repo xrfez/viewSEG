@@ -1294,6 +1294,13 @@ proc headersJson(state: AppState; limit: int): JsonNode =
     result["file"] = newJNull()
   else:
     let s = state.sessions[i]
+    let g = state.panels[k].layers[0].source.gather
+    let wanted = if ins.table.scope == tsFile: 0 ..< s.len
+                 elif g in 0 ..< s.gathers.len: s.gathers[g].traces
+                 else: 0 .. -1
+    if ipTable in ins.parts and ins.table.graph.len > 0 and tab.graphMin.len > 0 and
+        tab.count > 0 and tab.isAnswerOf(s.path, int(s.id), wanted, ins.table):
+      result["table"]["explain"] = %explainHeaderGraph(ins.table, tab.catalogue)
     template facts: untyped = s.facts
     var f = %*{"id": int(s.id), "summary": toJson(facts.summary),
       "coordinateUnits": $unitOf(s.crs.units), "crs": s.crs.text.substr(0, 4095),

@@ -144,6 +144,7 @@ survey has no missing grids.
 
 The Seismic and Aux entries in `panels` each include `explain` when they have a plot.
 The Map part has `map.explain` when the map has survey points or a visible underlay.
+The Headers window includes `headers.table.explain` while its Trace table has a graph.
 The text comes from each plot’s Explain menu.
 
 ### Commands

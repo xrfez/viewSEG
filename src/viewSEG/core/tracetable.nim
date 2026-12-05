@@ -105,6 +105,15 @@ func keyLabel*(name: string): string =
   for (n, label) in KeyColumns:
     if n == name: return label
 
+func columnLabel*(name: string; catalogue: openArray[CatalogueField]): string =
+  ## A column's header: a key's label, else the field's description (its
+  ## name when it has none, or the file has no such field).
+  result = keyLabel(name)
+  if result.len == 0:
+    for c in catalogue:
+      if c.name == name and c.description.len > 0: return c.description
+    result = name
+
 func keyValue*(k: TraceKeys; name: string; channelSet = 0; lengths = true;
     angles = false): float64 =
   ## Key column `name` of a trace's keys and channel set number `channelSet` (0

@@ -45,15 +45,6 @@ const RowMargin = 200 ## rows read on each side of those on screen
 func cellText(x: float64): string =
   if x.isNaN: "" else: exactText(x)
 
-func columnLabel(name: string; catalogue: openArray[CatalogueField]): string =
-  ## A column's header: a key's label, else the field's description (its
-  ## name when it has none, or the file has no such field).
-  result = keyLabel(name)
-  if result.len == 0:
-    for c in catalogue:
-      if c.name == name and c.description.len > 0: return c.description
-    result = name
-
 proc tip(text: string) =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
     igPushTextWrapPos(igGetFontSize() * 30)
@@ -119,12 +110,13 @@ proc drawChooser(ui: var TableUi; st: AppState; answer: TableAnswer; standard: S
     if changed: st.setFields(fields, commands)
     igEndPopup()
 
-proc drawGraph(answer: TableAnswer; label, scope: string; first, last: int; t: Theme;
+proc drawGraph(answer: TableAnswer; view: TableView; first, last: int; t: Theme;
     marks: var Marks) =
   ## The graphed field along the rows: each bucket's least and most, the
   ## rows on screen shaded.
   let n = answer.graphMin.len
   if n == 0 or answer.count == 0: return
+  let label = columnLabel(view.graph, answer.catalogue)
   # at most a third of the room left, so that rows stay in view
   let h = max(igGetFontSize() * 3, min(igGetFontSize() * 6, igGetContentRegionAvail().y / 3))
   const flags = ImPlot_Flags_NoTitle.cint or ImPlot_Flags_NoMenus.cint or
@@ -155,7 +147,7 @@ proc drawGraph(answer: TableAnswer; label, scope: string; first, last: int; t: T
     ImDrawList_AddRectFilled(dl, ImVec2_c(x: a.x, y: pos.y), ImVec2_c(x: max(b.x, a.x + 2),
       y: pos.y + size.y), u32(withAlpha(t.roles[rlHighlight], 50)), 0, 0)
     ImPlot_EndPlot()
-    explainMenu("table.explain", pos, t, marks, explain(pkHeaderGraph, graphFacts(label, scope)))
+    explainMenu("table.explain", pos, t, marks, explainHeaderGraph(view, answer.catalogue))
   marks.mark("table.graph")
 
 proc drawTraceTable*(ui: var TableUi; st: AppState; fonts: Fonts; t: Theme; marks: var Marks;
@@ -271,9 +263,7 @@ proc drawTraceTable*(ui: var TableUi; st: AppState; fonts: Fonts; t: Theme; mark
     ImGui_TableFlags_BordersInnerV.cint or ImGui_TableFlags_SizingFixedFit.cint or
     ImGui_TableFlags_Sortable.cint
   if current and ui.view.graph.len > 0:
-    drawGraph(answer, columnLabel(ui.view.graph, answer.catalogue),
-      (if settings.tableScope == tsRecord: "the record shown" else: "the whole file"),
-      ui.onScreen[0], ui.onScreen[1], t, marks)
+    drawGraph(answer, ui.view, ui.onScreen[0], ui.onScreen[1], t, marks)
   # (one ID whatever the columns: the sort stays when a column is added)
   if not igBeginTable("##tracetable", cint(n), flags, ImVec2_c(x: 0, y: 0), 0):
     return
