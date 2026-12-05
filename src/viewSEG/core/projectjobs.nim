@@ -1365,7 +1365,7 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
             try:
               var report = placing.finish()
               report.discardFlaggedInput()
-              reports.add (f.name, report)
+              reports.add (f.name, dir.partOf(f.copy), report)
             except CoordError as e:
               # Without a layer to make, the file stays in the survey with no report.
               if building:

@@ -478,7 +478,10 @@ proc main*() =
               doAssert fileExists(st.keptCopy(file.path)), "Missing kept copy of " & file.path
             let reports = st.project.joinSurvey.coords
             doAssert reports.len == files.len, "Missing kept coordinate reports"
-            doAssert reports.mapIt(it.name) == files.mapIt(it.path.extractFilename)
+            doAssert reports.mapIt(it.path) == files.mapIt(st.keptCopy(it.path)),
+              "The kept reports are not the kept copies': " & $reports.mapIt(it.path)
+            doAssert reports.mapIt(it.name) == reports.mapIt(it.path.extractFilename),
+              $reports.mapIt(it.name)
             for c in reports:
               doAssert (c.report.ballpark, c.report.failed) == (13, 13), c.name
               doAssert c.report.ballparkInput.len == 0 and c.report.failedInput.len == 0,
