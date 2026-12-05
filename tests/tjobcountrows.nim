@@ -1,0 +1,294 @@
+## Reduce shot and sliced receiver observations against timed log rows and survey calls.
+## Seen to fail when a duplicate stopped replacing an unusable observation, and when
+## the validity, call membership, presence and measurement gates were bypassed.
+## Repeating an unlisted receiver with another component initially diagnosed it twice.
+
+import std/[assertions, options, sets, tables]
+import parseSEG
+from parseSEG/model/traceindex import mindex
+import processSEG/qc/record
+import processSEG/qc/amplitude
+import viewSEG/core/[components, jobs, qualityreport, relationcheck, shotfollow, shotfollowtarget,
+  shotlog]
+import viewSEG/core/records/jobcountrows
+
+const
+  First = 1_000_000'i64
+  Again = 2_000_000'i64
+  Void = 3_000_000'i64
+  Extra = 4_000_000'i64
+  Unplaced = 5_000_000'i64
+
+func query(time: int64; point: float64): ShotQuery =
+  queryOfKeys(some(time), true, point, 5, point, 1)
+
+func at(point: float64; index = 0'i16): StationKey =
+  stationKey(20, point, index)
+
+func trace(receiver: float64; sensor = 2'u8; code = 1'u8): JobTraceObservation =
+  JobTraceObservation(keys: TraceKeys(rcvLine: 20, rcvPoint: receiver, status: tsLive,
+    sensorType: sensor, component: code))
+
+proc issues(rows: JobCountRows; kind: JobCountIssue): int64 =
+  for key, count in rows.issues:
+    if key[0] == kind: inc result, count
+
+proc main*() =
+  let log = ShotView(rows: @[
+    Shot(timeUtcUs: some(First), sourceLine: 5, shotPoint: 1, fileNumber: some(1'i64)),
+    Shot(timeUtcUs: some(Again), sourceLine: 5, shotPoint: 1, fileNumber: some(1'i64)),
+    Shot(timeUtcUs: some(Void), sourceLine: 5, shotPoint: 2, status: "void"),
+    Shot(timeUtcUs: some(Extra), sourceLine: 5, shotPoint: 9),
+    Shot(timeUtcUs: some(Unplaced), sourceLine: NaN, shotPoint: NaN),
+    Shot(sourceLine: 5, shotPoint: 3, fileNumber: some(3'i64))])
+  let plan = initJobCountPlan(log, [at(1, 1), at(1, 2), at(2), at(3), at(4), at(9), at(Inf)], true)
+  let shot = query(First, 1)
+  let calls = JobShotCalls(record: 7,
+    receivers: [(20.0, 1.0), (20.0, 2.0), (20.0, 3.0), (20.0, 5.0)].toHashSet)
+
+  block shotGathers:
+    var b = initJobCountBuild("shots.sgy")
+    var failed = trace(1)
+    failed.decodeFailed = true
+    failed.flags = {afDead}
+    failed.rms = some(50.0)
+    var useful = trace(1, 6, 2)
+    useful.rms = some(3.0)
+    useful.flags = {afClipped, afSpiky}
+    useful.weak = true
+    useful.weakTested = true
+    var later = useful
+    later.rms = some(9.0)
+    later.keys.traceCode = 15
+    later.keys.component = 15
+    later.keys.sensorType = 0
+    var killed = trace(2)
+    killed.killed = true
+    killed.flags = {afConstant}
+    killed.rms = some(12.0)
+    var aux = trace(3)
+    aux.keys.status = tsAuxiliary
+    b.addShotGather(plan, shot, calls, [failed, failed, killed, aux, trace(9), trace(NaN), trace(5)])
+    b.addShotGather(plan, shot, calls, [useful, later, failed])
+    var zero = trace(1, 3)
+    zero.flags = {afDead, afConstant}
+    zero.noisyTested = true
+    zero.noisy = true
+    b.addShotGather(plan, shot, calls, [zero])
+    let r = b.finishJobCountRows(plan)
+    doAssert r.path == "shots.sgy" and r.ownedSources == [0].toHashSet
+    let s = r.sources[0]
+    doAssert s.expected == 4 and s.loaded == 2, "shot presence includes kills and excludes extras"
+    doAssert r.issues(jciUnlisted) == 1, "extra receivers are diagnosed"
+    doAssert r.issues(jciUnplaced) == 2, "missing receiver keys and roster rows are diagnosed"
+    doAssert r.issues(jciDuplicate) == 4, "all repeated physical keys are diagnosed"
+    doAssert r.receivers[at(3)].loaded == 0, "auxiliary trace cannot fill the called receiver"
+    doAssert at(5) notin r.receivers, "receiver outside the roster has no R row"
+    doAssert s.all.traces == 3 and s.all.nonKilled == 2, "kills and copies have distinct trace rules"
+    doAssert s.all.unusable == 1 and s.all.faults[qfAllZero] == 1
+    doAssert s.all.faults[qfConstant] == 1, "killed flags are excluded from faults"
+    doAssert s.all.faults[qfClipped] == 1 and s.all.faults[qfSpiky] == 1
+    doAssert s.all.rmsCount == 2 and s.all.rmsSum == 3.0, "usable copy wins and ties keep file order"
+    doAssert s.components[ComponentKind.ckVertical].rmsSum == 3.0
+    doAssert s.components[ckInline].rmsCount == 1 and s.components[ckInline].rmsSum == 0.0
+    doAssert s.all.noisyTested == 1 and s.all.noisy == 1
+    doAssert s.all.weakTested == 1 and s.all.weak == 1
+
+  block receiverParts:
+    var o = SurveyGeometry()
+    for (record, index, first, last) in [(7, 1, 1.0, 2.0), (8, 2, 1.0, 3.0)]:
+      o.addSps(SpsFile(relations: @[SpsRelation(recordType: 'O', fieldRecord: record,
+        recordIncrement: 1, srcLine: 20, srcPoint: 1, srcIndex: index, fromChannel: 1,
+        toChannel: int(last - first) + 1, channelIncrement: 1, rcvLine: 5,
+        fromReceiver: first, toReceiver: last, rcvIndex: index)]))
+    var a = trace(1)
+    a.shot = shot
+    a.rms = some(2.0)
+    var again = a
+    again.shot = query(Again, 1)
+    var voided = trace(1, 4)
+    voided.shot = query(Void, 2)
+    voided.keys.status = tsDead
+    voided.decodeFailed = true
+    voided.rms = some(80.0)
+    var extra = a
+    extra.shot = query(Extra, 9)
+    var unplaced = a
+    unplaced.shot = query(Unplaced, 4)
+    var untimed = a
+    untimed.shot = queryOfKeys(none(int64), false, 3, NaN, NaN, 0)
+    var unknown = trace(1, 0, 30)
+    unknown.shot = again.shot
+    var other = unknown
+    other.keys.component = 31
+    var aux = a
+    aux.keys.status = tsAuxiliary
+    var b = initJobCountBuild("receiver.sgy")
+    b.addReceiverGather(plan, o, at(1, 1), [a, a, aux, voided, extra, untimed, unplaced])
+    b.addReceiverGather(plan, o, at(1, 2), [a, again, unknown, other])
+    b.addReceiverGather(plan, o, at(4), [extra])
+    b.addReceiverGather(plan, o, at(Inf), [extra])
+    let r = b.finishJobCountRows(plan)
+    doAssert r.ownedReceivers == [at(1)].toHashSet, "only placed receivers with O are owners"
+    doAssert r.receivers[at(1)].expected == 2 and r.receivers[at(1)].loaded == 2,
+      "overlapping O covers both timed valid reshoots once"
+    doAssert r.receivers[at(1)].all.traces == 4, "unknown codes stay distinct and void traces stay off R"
+    doAssert r.sources.len == 3 and r.sources[0].loaded == 1 and r.sources[1].loaded == 1,
+      "only timed called shots are reached"
+    doAssert r.sources[2].expected == 1 and r.sources[2].loaded == 1, "void shots keep S presence"
+    doAssert r.sources[2].all.faults[qfHeaderDead] == 1 and r.sources[2].all.unusable == 1
+    doAssert r.sources[2].all.rmsCount == 0, "header-dead decode failure has no RMS weight"
+    doAssert r.issues(jciDuplicate) == 2, "receiver parts deduplicate and auxiliaries are excluded"
+    doAssert r.issues(jciUnmatched) == 2 and r.issues(jciUnlisted) == 1,
+      "missing O, untimed traces and sources outside O are diagnosed"
+    doAssert r.issues(jciUnplaced) == 2, "unplaced source and receiver are diagnosed"
+
+  block traceClockAndXSelection:
+    var key = trace(1).keys
+    key.record = 7
+    key.channel = 1
+    key.srcLine = 5
+    key.srcPoint = 1
+    key.srcIndex = 1
+    key.rcvIndex = 1
+    key.time = 2.25
+    key.t0Ms = 250.0
+    key.noteRecordedTime(toFirstSample, 2_250_000)
+    var recording = SeismicFile()
+    recording.mindex.detected = true
+    recording.mindex.kind = skSegd
+    recording.mindex.entries = @[TraceEntry()]
+    recording.mindex.keys = @[key]
+    var x = SurveyGeometry()
+    x.addSps(SpsFile(relations: @[SpsRelation(recordType: 'X', fieldRecord: 7,
+      recordIncrement: 1, srcLine: 5, srcPoint: 1, srcIndex: 1, fromChannel: 1,
+      toChannel: 1, channelIncrement: 1, rcvLine: 20, fromReceiver: 1,
+      toReceiver: 1, rcvIndex: 1)]))
+    let selected = x.jobShotCalls(rowsOf([key], [0]), JobContext())
+    var b = initJobCountBuild("timed.sgd")
+    b.addShotGather(plan, queryOfTrace(recording, 0, key), selected,
+      [JobTraceObservation(keys: key)])
+    let r = b.finishJobCountRows(plan)
+    doAssert r.ownedSources == [1].toHashSet and r.receivers[at(1)].loaded == 1,
+      "trace time zero selects the reshoot and X supplies its station calls"
+
+  block unmatchedAndMeasuredZero:
+    var b = initJobCountBuild("unmatched.sgy")
+    b.addShotGather(plan, queryOfKeys(none(int64), false, 3, NaN, NaN, 0), calls, [trace(1)])
+    b.addShotGather(plan, shot, JobShotCalls(why: "matched by channel", channelOnly: true),
+      [trace(1)])
+    let empty = b.finishJobCountRows(plan)
+    doAssert empty.sources.len == 0 and empty.receivers.len == 0 and
+      empty.issues(jciUnmatched) == 2, "untimed or unmatched X cannot supply job rows"
+    b = initJobCountBuild("empty.sgy")
+    b.addShotGather(plan, shot, calls, [trace(9)])
+    let zero = b.finishJobCountRows(plan)
+    doAssert 0 in zero.ownedSources and zero.sources[0].loaded == 0
+    doAssert zero.receivers[at(2)].expected == 1 and zero.receivers[at(2)].loaded == 0
+
+  block voidShotGather:
+    var b = initJobCountBuild("void.sgy")
+    b.addShotGather(plan, query(Void, 2), calls, [trace(1)])
+    let r = b.finishJobCountRows(plan)
+    doAssert r.ownedSources == [2].toHashSet and r.sources[2].all.nonKilled == 1
+    doAssert r.receivers.len == 0, "void X contributes to the shot and neither R field"
+
+  block amplitudesWithoutWeight:
+    var b = initJobCountBuild("decode.sgy")
+    var failed = trace(1)
+    failed.decodeFailed = true
+    failed.rms = some(4.0)
+    failed.weakTested = true
+    var nonFinite = trace(2)
+    nonFinite.rms = some(Inf)
+    nonFinite.flags = {afNonFinite}
+    nonFinite.noisy = true
+    nonFinite.weak = true
+    var dead = trace(3)
+    dead.keys.status = tsDead
+    dead.rms = some(8.0)
+    b.addShotGather(plan, shot, calls, [failed, nonFinite, dead])
+    let source = b.finishJobCountRows(plan).sources[0]
+    doAssert source.loaded == 3 and source.all.unusable == 2
+    doAssert source.all.rmsCount == 0, "failed decodes and non-finite measurements carry no weight"
+    doAssert source.all.weakTested == 0, "failed decodes cannot be tested for weak"
+    doAssert source.all.noisy == 0 and source.all.weak == 0, "judgments need tested denominators"
+    doAssert source.all.faults[qfNonFinite] == 1
+
+  block missingNamedComponent:
+    var b = initJobCountBuild("components.sgy")
+    b.addShotGather(plan, shot, calls, [trace(1), trace(1, 3), trace(2), trace(3)])
+    let r = b.finishJobCountRows(plan)
+    doAssert r.receivers[at(2)].all.missingComponents == 0, "one station cannot set a component plan"
+    b = initJobCountBuild("components.sgy")
+    b.addShotGather(plan, shot, calls, [trace(1), trace(1, 3), trace(2), trace(2, 3), trace(3)])
+    let missing = b.finishJobCountRows(plan)
+    doAssert missing.receivers[at(3)].components[ckInline].missingComponents == 1
+    doAssert missing.receivers[at(1)].all.missingComponents == 0
+    doAssert missing.receivers[at(3)].all.missingComponents == 1
+    doAssert missing.sources[0].all.missingComponents == 0
+    let wider = JobShotCalls(record: 8, receivers: [(20.0, 1.0), (20.0, 2.0), (20.0, 3.0),
+      (20.0, 4.0), (20.0, 9.0)].toHashSet)
+    b = initJobCountBuild("components.sgy")
+    b.addShotGather(plan, shot, wider, [trace(1), trace(1, 3), trace(2), trace(2, 3), trace(3)])
+    let gap = b.finishJobCountRows(plan)
+    let absent = gap.receivers[at(4)]
+    doAssert gap.receivers[at(3)].all.missingComponents == 1,
+      "absent stations do not dilute the component population"
+    doAssert absent.loaded == 0 and absent.all.missingComponents == 0,
+      "an absent station is missing in presence rather than in component quality"
+    b = initJobCountBuild("components.sgy")
+    b.addShotGather(plan, shot, wider, [trace(1), trace(1, 3), trace(2), trace(2, 3),
+      trace(3), trace(4), trace(9)])
+    doAssert b.finishJobCountRows(plan).receivers[at(3)].all.missingComponents == 0,
+      "a component must occur at half of the seen stations"
+
+  block unusableTies:
+    var b = initJobCountBuild("unusable.sgy")
+    var zero = trace(1)
+    zero.flags = {afDead}
+    var failed = trace(1)
+    failed.decodeFailed = true
+    b.addShotGather(plan, shot, calls, [zero, failed])
+    let tied = b.finishJobCountRows(plan).sources[0]
+    doAssert tied.all.unusable == 1 and tied.all.rmsCount == 1,
+      "two unusable copies keep the first copy's zero RMS"
+
+  block duplicateUnlistedStation:
+    var b = initJobCountBuild("unlisted.sgy")
+    b.addShotGather(plan, shot, calls, [trace(9)])
+    b.addShotGather(plan, shot, calls, [trace(9, 3)])
+    let r = b.finishJobCountRows(plan)
+    doAssert r.issues(jciUnlisted) == 1, "multiple components are one unlisted station"
+
+  block componentMinimum:
+    var b = initJobCountBuild("single-inline.sgy")
+    b.addShotGather(plan, shot, calls, [trace(1), trace(1, 3), trace(2)])
+    let r = b.finishJobCountRows(plan)
+    doAssert r.receivers[at(2)].all.missingComponents == 0,
+      "one of two stations cannot establish the inline component"
+
+  block nonKilledCopy:
+    var b = initJobCountBuild("dead-copy.sgy")
+    var killed = trace(1)
+    killed.killed = true
+    var dead = trace(1)
+    dead.keys.status = tsDead
+    b.addShotGather(plan, shot, calls, [killed, dead])
+    let r = b.finishJobCountRows(plan).sources[0]
+    doAssert r.all.traces == 1 and r.all.nonKilled == 1,
+      "a non-killed observation establishes the fold numerator even in an unusable tie"
+    doAssert r.all.faults[qfHeaderDead] == 0, "quality keeps the first equally unusable copy"
+
+  block overflowingRms:
+    var b = initJobCountBuild("rms.sgy")
+    var a = trace(1)
+    a.rms = some(1.0e308)
+    var second = a
+    second.keys.rcvPoint = 2
+    b.addShotGather(plan, shot, calls, [a, second])
+    doAssertRaises ValueError:
+      discard b.finishJobCountRows(plan)
+
+when isMainModule:
+  main()

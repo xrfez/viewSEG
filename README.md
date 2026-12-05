@@ -121,7 +121,8 @@ viewSEG is released often. Next in line:
   macOS before the desktop program starts.
 - [Agent control](docs/agent-control.md): let an AI assistant operate the running program
   while you watch. Off by default and local only.
-- [Architecture](docs/architecture.md) and [building](docs/building.md)
+- [Architecture](docs/architecture.md), including [job row reduction](docs/architecture.md#job-row-reduction),
+  and [building](docs/building.md)
 - File reading uses [parseSEG](https://github.com/xrfez/parseSEG). Filters, gains,
   spectra and trace amplitude measurements use [processSEG](https://github.com/xrfez/processSEG).
 
