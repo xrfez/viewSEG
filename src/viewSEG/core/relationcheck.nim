@@ -247,6 +247,19 @@ proc sourceGeometry(g: SurveyGeometry; records: openArray[int64]):
   result.geometry.multiComponent = g.multiComponent
   result.geometry.addSps(SpsFile(relations: move(relations)))
 
+proc receiverRelationsBySource*(g: SurveyGeometry; firstGather = 1'i64; recordType = 'O'):
+    seq[SpsRelation] =
+  ## parseSEG's `receiverRelations` of `g`, an X record number that several sources share
+  ## read as one record for each source: a shot's receivers are its source's, never its
+  ## record number's (D446), so a channel both sources list is each one's. Where no number
+  ## is shared, the library's own result.
+  var records: seq[int64] = @[]
+  for rec in g.records(rdSource): records.add rec
+  if g.sharesXRecord(records):
+    result = g.sourceGeometry(records).geometry.receiverRelations(firstGather, recordType)
+  else:
+    result = g.receiverRelations(firstGather, recordType)
+
 proc checkShot[C: JobContext | ItemContext](g: SurveyGeometry; rows: TraceRows; ctx: C;
     traceMatch: TraceMatch; entries: var seq[StationKey]):
     tuple[c: RecordCompleteness; why: string] =

@@ -706,7 +706,7 @@ proc derivedReceiverRecords*(relations: SurveyGeometry): SurveyGeometry =
   ## geometry of their own: what `deriveReceiversWork` posts, and what a scan that is given
   ## no O records derives for itself.
   result = initSurveyGeometry()
-  result.addSps(SpsFile(relations: relations.receiverRelations()), rdReceiver)
+  result.addSps(SpsFile(relations: relations.receiverRelationsBySource()), rdReceiver)
 
 proc deriveReceiversWork*(relations: ptr SurveyGeometry; to: Poster): JobWork =
   ## The work of a job that derives the O records (a receiver's shots) from the X

@@ -150,7 +150,7 @@ proc receiverRelationsOf(g: SurveyGeometry; first: int64): seq[SpsRelation] =
           (run.line, run.firstPoint, run.lastPoint, int(run.index))
         result.add r
   else:
-    result = g.receiverRelations(first, 'X')
+    result = g.receiverRelationsBySource(first, 'X')
 
 proc beat[C: JobContext | ItemContext](ctx: C; n: int) =
   ## A cancel check every `TraceChunk` traces of a gather, so a long file

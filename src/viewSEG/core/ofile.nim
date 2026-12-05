@@ -4,7 +4,9 @@
 ##
 ## X records say, per shot record, which receiver stations recorded it. O
 ## records say the same per receiver: which source points it recorded.
-## `deriveOFile` takes them from parseSEG's `receiverRelations` and writes
+## `deriveOFile` takes them from parseSEG's `receiverRelations` (an X record
+## number two sources share read as one record for each source: a shot's
+## receivers are its source's, `receiverRelationsBySource`) and writes
 ## them in the revision, line ending and H records of the X file they come
 ## from. Several X files give what one file of all their X records gives: each
 ## file's field records are numbered on after the ones before, so a shot point
@@ -24,7 +26,7 @@
 
 import std/[os, sets, strutils]
 import parseSEG
-import filesystem, jobs, shotlogsps
+import filesystem, jobs, relationcheck, shotlogsps
 
 const
   OFileExt* = ".ops"
@@ -180,7 +182,7 @@ proc oFileOf(g: SurveyGeometry; head: SpsFile; stations, channels: int):
   let rev = if head.revision == spsAuto: sps21 else: head.revision
   var file = SpsFile(name: head.name, revision: rev,
     revisionDeclared: head.revisionDeclared, crlf: head.crlf, headers: head.headers,
-    relations: g.receiverRelations(1, 'O'), finalNewline: true)
+    relations: g.receiverRelationsBySource(1, 'O'), finalNewline: true)
   var s = OFileSummary(records: file.relations.len, revision: rev,
     headers: head.headers.len, components: channels - stations)
   var gathers = initHashSet[int64]()

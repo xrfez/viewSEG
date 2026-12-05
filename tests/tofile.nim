@@ -23,12 +23,13 @@
 ## receiver's traces were cut into gathers"; with a set of every pair kept for that, "two
 ## files take 43376 KiB at their peak, one 3016 KiB".
 
-import std/[os, osproc, sequtils, sets, strutils, tables]
+import std/[algorithm, os, osproc, sequtils, sets, strutils, tables]
 when defined(linux):
   import std/posix
   const RlimitFsize = 1.cint # RLIMIT_FSIZE on Linux
 import parseSEG
 import viewSEG/core/[jobs, missingjobs, missingreport, ofile, shotlogsps, state]
+from viewSEG/core/surveyjobs import derivedReceiverRecords
 import utils/waiting
 
 const
@@ -236,6 +237,28 @@ proc main*() =
         for l in t.text.splitLines:
           if l.len > 0 and l[0] != 'H':
             doAssert l[0] == 'O' and l.len == 80, "not an O record of 80 columns: " & l
+
+  block shared_x_number_keeps_every_source:
+    # Seen to fail: both O derivations gave X7's channels 1-2 to source 11 alone,
+    # so receivers 201-202 (source 22's) had no O record (D446).
+    var g = initSurveyGeometry()
+    let second = xRec(7, 22, 1, 2, 201, 202)
+    g.addSps(parseSps("H00 SPS format version number   SPS 2.1;\n" & xRec(7, 11, 1, 2, 101,
+      102) & "\n" & second))
+    let made = deriveOFile(g, SpsFile())
+    var heard: seq[(float64, float64)] = @[]
+    for r in made.file.relations:
+      for p in int(r.fromReceiver) .. int(r.toReceiver):
+        heard.add (r.srcPoint, float64(p))
+    doAssert heard.sorted == @[(101.0, 11.0), (102.0, 11.0), (201.0, 22.0), (202.0, 22.0)],
+      $heard
+    let derived = derivedReceiverRecords(g)
+    for (rcv, src) in [(201.0, 22.0), (101.0, 11.0)]:
+      var sources: seq[float64] = @[]
+      for rec in derived.recordsAt(stationKey(10, rcv, 0), rdReceiver):
+        for run in derived.relationRuns(rec, rdReceiver):
+          for i in 0 ..< run.stations: sources.add run.station(i).point
+      doAssert sources == @[src], $rcv & ": " & $sources
 
   block several_channels_per_station:
     let g = geometryOf(root / "samples" / "obn" / "obn.x", true)
