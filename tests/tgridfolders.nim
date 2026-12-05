@@ -9,8 +9,13 @@
 ## Seen to fail: with the project's folder left out of `gridFolders`, "the project's grids
 ## folder is first" failed; with it kept after a close, "closing the project removes its
 ## grids folder" failed.
-import std/[os, times]
+## Appending all frontend paths directly repeated a folder shared with the project.
+## Labelling by position called the first program folder the settings folder when both
+## project and settings used the same path. Indexing empty frontend paths failed before setup.
+import std/[json, os, times]
 import viewSEG/core/[project, projectnif, state]
+import viewSEG/remote/tools
+import viewSEG/view/gridwords
 import utils/[fixtures, waiting]
 
 template settle(st: var AppState; cond: untyped): bool =
@@ -24,6 +29,7 @@ proc main*() =
     writeFile(job / ProjectFileName,
       projectDocument(ProjectDoc(name: "Job", created: getTime())))
     var st = initAppState()
+    doAssert st.settingsGridFolder.len == 0, "there is no settings grid path before setup"
     st.rememberFilesIn(fx.dir / "config")
     st.setGridFolders(@["/u/grids", "/p/grids"])
     doAssert st.gridFolders == @["/u/grids", "/p/grids"], "the frontend's folders, in order"
@@ -32,6 +38,19 @@ proc main*() =
     doAssert st.gridFolders == @[st.project.dir.partOf(GridsFolder), "/u/grids", "/p/grids"],
       "the project's grids folder is first: " & $st.gridFolders
     doAssert not dirExists(job / GridsFolder), "opening the project made the grids folder"
+    let projectGrids = st.project.dir.partOf(GridsFolder)
+    let expected = @[projectGrids, "/u/grids", "/p/grids"]
+    st.setGridFolders(@["/u/grids", "/p/grids", projectGrids, projectGrids & DirSep & "."])
+    doAssert st.gridFolders == expected, "the shared project and program grids must appear once"
+    let reply = st.stateReport(Frontend(), """{"parts":["project"]}""")
+    let report = parseJson(parseJson(reply)["content"][0]["text"].getStr)
+    doAssert report["project"]["gridFolders"] == %expected,
+      "agent control uses the same deduplicated grid paths"
+    st.setGridFolders(@[projectGrids, "/p/grids"])
+    let rows = gridRowsFor(st.gridFolders, st.inProject, st.settingsGridFolder)
+    doAssert rows.len == 2 and rows[0].label == "<project>/grids" and rows[1].label == "/p/grids",
+      "the project keeps its label and the program folder keeps its full path"
+    st.setGridFolders(@["/u/grids", "/p/grids"])
     st.apply Command(kind: ckCloseProject)
     doAssert st.settle(not st.inProject and st.jobs.active.len == 0)
     doAssert st.gridFolders == @["/u/grids", "/p/grids"],

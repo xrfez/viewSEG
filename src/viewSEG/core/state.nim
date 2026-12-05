@@ -7613,11 +7613,18 @@ proc surveyLoaded(state: AppState; path: string): bool =
 
 proc gridFolders*(state: AppState): seq[string] =
   ## The grid search paths, in order of preference: the open project's `grids`,
-  ## then the settings and program paths the frontend gave. Paths are listed
-  ## regardless of whether the folders exist.
+  ## then the settings and program paths. Each path appears once, in its first
+  ## position, regardless of whether the folder exists.
   if state.project.dir.len > 0:
     result.add state.project.dir.partOf(GridsFolder)
-  result.add state.gridDirs
+  for dir in state.gridDirs:
+    let folder = canonicalFolder(dir)
+    if result.allIt(canonicalFolder(it) != folder):
+      result.add dir
+
+func settingsGridFolder*(state: AppState): string {.inline.} =
+  ## The settings grid path supplied by the frontend, or "" before it is supplied.
+  if state.gridDirs.len > 0: state.gridDirs[0] else: ""
 
 proc placeOfSurvey(state: AppState; path: string): FilePlace =
   ## Uses the source chosen for the copy or original, or the system kept on the copy.

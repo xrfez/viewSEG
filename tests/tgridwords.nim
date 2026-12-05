@@ -27,24 +27,25 @@ proc main*() =
       "/app/grids (counting...).", "pending grid counts say counting..."
     doAssert gridLineWords([GridFolderRow(label: "<project>/grids", problem: "drive refused")]) ==
       "Grid folders: <project>/grids (drive refused).", "the grid line gives the read failure"
-    let mixed = gridRowsFor(["/p/grids", "/cfg/grids"], true,
+    let mixed = gridRowsFor(["/p/grids", "/cfg/grids"], true, "/cfg/grids",
       [GridFileCount(), GridFileCount(problem: "drive refused")])
     doAssert mixed[1].files.isNone, "a failed read provides no count"
     doAssert gridLineWords(mixed) ==
       "Grid folders: <project>/grids (none), <settings>/grids (drive refused), <program>/grids."
 
   block noProject:
-    let rows = gridRowsFor(["/cfg/grids", "/app/grids"], false)
+    let rows = gridRowsFor(["/cfg/grids", "/app/grids"], false, "/cfg/grids")
     doAssert rows.len == 2 and rows[0].label == "<settings>/grids" and
       rows[1].label == "/app/grids"
     doAssert "<project>" notin gridLineWords(rows)
-    let withProject = gridRowsFor(["/p/grids", "/cfg/grids"], true)
+    let withProject = gridRowsFor(["/p/grids", "/cfg/grids"], true, "/cfg/grids")
     doAssert withProject.len == 3 and withProject[0].path == "/p/grids"
     doAssert withProject[2].label == "<program>/grids" and withProject[2].path == "",
       "the program's folder is named even when none exists"
 
   block programPaths:
     let rows = gridRowsFor(["/p/grids", "/cfg/grids", "/app/bin/grids", "/app/grids"], true,
+        "/cfg/grids",
       [GridFileCount(), GridFileCount(), GridFileCount(), GridFileCount(files: 1)])
     let words = gridLineWords(rows)
     doAssert "/app/bin/grids (none), /app/grids (1 file)" in words,

@@ -115,7 +115,8 @@ proc main*() =
     doAssert s.take(jobs)
     doAssert calls(foStat, bundled) == laterStats, "cancelled counting skips later folders"
     doAssert s.problem == "The grid folder job was stopped." and s.counts.len == 0
-    let rows = gridRowsFor([settings, bundled], inProject = false, counts = s.counts)
+    let rows = gridRowsFor([settings, bundled], inProject = false, settingsFolder = settings,
+      counts = s.counts)
     let stopped = rows.gridLineWords(s.counting)
     doAssert stopped == "Grid folders: <settings>/grids, " & bundled & ".",
       "stopped grid rows show their names without counts: " & stopped

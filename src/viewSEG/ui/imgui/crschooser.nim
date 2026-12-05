@@ -159,7 +159,7 @@ proc drawGrids(c: var CrsChooser; st: AppState; t: Theme; marks: var Marks) =
     marks.mark("crs.grids.open")
     height -= igGetFrameHeightWithSpacing()
   if igBeginChild_Str("##gridFolders", ImVec2_c(x: 0, y: height), 0, 0):
-    let rows = gridRowsFor(folders, st.inProject, c.grids.counts)
+    let rows = gridRowsFor(folders, st.inProject, st.settingsGridFolder, c.grids.counts)
     igTextWrapped("%s", rows.gridLineWords(c.grids.counting).cstring)
     marks.mark("crs.grids")
     if c.grids.counting: marks.mark("crs.grids.counting")

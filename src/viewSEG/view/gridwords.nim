@@ -23,17 +23,17 @@ func filesText(n: int): string =
   of 1: "1 file"
   else: $n & " files"
 
-func gridRowsFor*(folders: openArray[string]; inProject: bool;
+func gridRowsFor*(folders: openArray[string]; inProject: bool; settingsFolder: string;
     counts: openArray[GridFileCount] = []): seq[GridFolderRow] =
-  ## The rows of `AppState.gridFolders` (the project's folder when `inProject`, then the
-  ## user's settings folder, then the program paths). Each program folder is labelled
-  ## with its own path. With no program paths, the placeholder row has no path.
+  ## Rows for the ordered grid search paths. The project's folder has the first
+  ## label when `inProject`, even when it is also `settingsFolder`. Program
+  ## folders show their full paths. With no program paths, the placeholder has no path.
   ## Results in `counts` correspond to the folders in order.
   var at = 0
   if inProject and folders.len > 0:
     result.add GridFolderRow(label: "<project>/grids", path: folders[0])
     at = 1
-  if at < folders.len:
+  if at < folders.len and folders[at] == settingsFolder:
     result.add GridFolderRow(label: "<settings>/grids", path: folders[at])
     inc at
   if at < folders.len:
