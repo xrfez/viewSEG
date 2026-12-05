@@ -1256,8 +1256,10 @@ right of that line's first row. A change works it out again.
     *peak* limit are drawn over the curve in the error colour; no limit lines, no window
     means. Each plot has a legend in one row above it. Click an entry to hide or show its
     curve. The plots share the same left and right edges. The fitted y axis leaves at least
-    one legend height above its highest curve. The fit updates when another record or file
-    is shown or a setting changes the curve, unless that axis was zoomed by hand.
+    one legend height above its highest curve. A one-pixel inset below the fitted data span
+    leaves the rest of the pane available to draw the curves. Scroll the plots when the
+    stack is taller than the window. The fit updates when another record or file is shown
+    or a setting changes the curve, unless that axis was zoomed by hand.
   - **In-band distortion.** The **Top frequency (Hz)** box is the sweep's top: THD sums
     the harmonics, from the 2nd, whose frequency stays within it, as the controller's
     distortion does, and is 0 where none is in band (the reference above half the top).

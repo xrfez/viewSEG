@@ -1723,7 +1723,7 @@ proc drawBody(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; t: Theme;
         discard igBeginChild_Str(("##plots" & name).cstring, ImVec2_c(x: 0, y: max(room, 60)),
           0, 0)
         wide = igGetContentRegionAvail().x
-        marks.mark(name & ".plots scroll")
+        marks.markWindow(name & ".plots scroll")
     # The cursor: held by the keys in one plot (and at the same x in the
     # plots that share its x axis), else under the pointer.
     let on = clamp(w.cursorOn, 0, max(plots.len - 1, 0))

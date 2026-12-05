@@ -132,9 +132,10 @@ proc xLabelsHeight*(): float32 =
   2 * (igGetTextLineHeight() + ImPlot_GetStyle().LabelPadding.y)
 
 proc topLegendMinHeight*(): float32 =
-  ## Minimum frame height without bottom labels. Leave two text lines for the data.
+  ## Minimum frame height without bottom labels. Allow for the legend, its gap, one
+  ## line of axis clearance and two lines for the data.
   let (_, gap) = topLegendPadding()
-  4 * igGetTextLineHeight() + 2 * gap.y
+  4 * igGetTextLineHeight() + gap.y
 
 proc drawCurvePlot*(ui: var CurvePlotUi; id: string; p: CurvePlot; t: Theme; size: ImVec2_c;
     fitKey: string; marks: var Marks; held = PlotCursor(); follow = true): CurveOutput =
@@ -145,6 +146,7 @@ proc drawCurvePlot*(ui: var CurvePlotUi; id: string; p: CurvePlot; t: Theme; siz
   ## same options, an axis whose data's limits changed unless the user
   ## zoomed it. `follow` false: only `fitKey` fits, as for a panel whose
   ## view stays where the user left it.
+  ## A top legend leaves one row of clearance above the data in the fitted range.
   result.reading = Reading(index: -1, x: NaN)
   let flags = ImPlot_Flags_NoTitle.cint or ImPlot_Flags_NoMenus.cint or
     ImPlot_Flags_NoMouseText.cint or (if p.legend: 0 else: ImPlot_Flags_NoLegend.cint)
@@ -171,7 +173,7 @@ proc drawCurvePlot*(ui: var CurvePlotUi; id: string; p: CurvePlot; t: Theme; siz
   let bare = p.bareX and not turned
   let footer = if bare: 0'f32 else: xLabelsHeight()
   let rowHeight = igGetTextLineHeight()
-  let plotHeight = floor(size.y) - 2 * pad.y - 2 * gap.y - rowHeight - footer
+  let plotHeight = floor(size.y) - 2 * pad.y - gap.y - rowHeight - footer
   let labelRoom = if p.legendAbove: plotHeight else: size.y - igGetFontSize() * 4.5
   # (on a short plot the unit's bracket goes before the word is cut: "Phase", not "Phase (...")
   var upFit = upLabel
@@ -192,10 +194,10 @@ proc drawCurvePlot*(ui: var CurvePlotUi; id: string; p: CurvePlot; t: Theme; siz
     ImPlot_PushStyleVar_Vec2(ImPlot_StyleVar_LegendInnerPadding.cint, inner)
     ImPlot_PushStyleVar_Vec2(ImPlot_StyleVar_LegendPadding.cint, gap)
     styleVars += 2
-    # Use any room the fit already leaves above the highest sample. Keep a few pixels
-    # below the fitted span for a flat phase line, and one for rounding at the top.
+    # Keep one pixel below the fitted span and use its existing room above the
+    # highest sample before adding clearance for the legend.
     let height = float64(plotHeight)
-    let floorSpace = float64(rowHeight) / 4
+    let floorSpace = 1.0
     let usable = height - floorSpace - 1
     let unitsPerPixel = max((yl.hi - yl.lo) / usable,
       (dataHigh - yl.lo) / (usable - float64(rowHeight)))
