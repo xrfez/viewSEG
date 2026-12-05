@@ -12,10 +12,21 @@
 ## Without the explicit timeout fallback, `timedOut` lost the explicit location.
 ## With timed-out replies left registered, `timedOut` could not probe again.
 ## Reading an expired reply made the next picker use the previous location.
+## Seen under Wine with CloseHandle omitted: a timed-out worker's handle stayed open after reaping.
 
 import std/[monotimes, os, strutils, times]
 import viewSEG/core/[pickerplaces, settings, settingsnif]
 import utils/faultyfs
+
+when defined(windows):
+  import std/winlean
+
+  proc getProcessHandleCount(process: Handle; count: var DWORD): WINBOOL {.
+    importc: "GetProcessHandleCount", dynlib: "kernel32", stdcall.}
+
+  proc processHandleCount(): DWORD =
+    doAssert getProcessHandleCount(getCurrentProcess(), result) != 0,
+      "could not count the open Windows handles"
 
 proc main*() =
   let tmp = getTempDir() / ("viewseg_tpickerplaces_" & $getCurrentProcessId())
@@ -93,6 +104,15 @@ proc main*() =
     let back = readSettings(text, "settings.nif", Settings(), problems)
     doAssert problems.len == 2, $problems
     doAssert back.pickerPlaces.len == 1
+
+  when defined(windows):
+    block windowsHandles:
+      let places = [PickerPlace(name: "openFolder", folder: tmp / "a")]
+      let before = processHandleCount()
+      for _ in 1..3:
+        doAssert places.startAt("openFolder", "", false, false) == tmp / "a" & DirSep
+      let leaked = processHandleCount() - before
+      doAssert leaked == 0, "picker start checks leaked " & $leaked & " Windows handles"
 
   block timedOut:
     let folder = tmp / "a"

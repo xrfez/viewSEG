@@ -5,6 +5,9 @@
 import std/[monotimes, os, times]
 import filesystem
 
+when defined(windows):
+  from std/winlean import closeHandle
+
 const MaxPickerPlaces* = 64 ## the table keeps at most this many pickers
 
 type
@@ -64,6 +67,9 @@ proc checkStart(request: StartRequest) {.thread.} =
 proc retireProbe(probe: StartProbe) =
   # Called after receiving the sole reply, so the worker has finished all drive access.
   joinThread(probe.worker)
+  when defined(windows):
+    # Nim 2.4.2's joinThread waits without closing the Windows handle.
+    discard closeHandle(probe.worker.handle)
   probe.reply.close()
 
 proc startAt*(places: openArray[PickerPlace]; name, location: string;
