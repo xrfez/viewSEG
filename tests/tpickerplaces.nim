@@ -13,6 +13,8 @@
 ## With timed-out replies left registered, `timedOut` could not probe again.
 ## Reading an expired reply made the next picker use the previous location.
 ## Seen under Wine with CloseHandle omitted: a timed-out worker's handle stayed open after reaping.
+##
+## Runs alone: it bounds the time of the explicit location check (1.2 s).
 
 import std/[monotimes, os, strutils, times]
 import viewSEG/core/[pickerplaces, settings, settingsnif]

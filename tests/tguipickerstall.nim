@@ -9,6 +9,8 @@
 ## "Export layout lost its remembered folder or proposed file name". Without waiting for a reply,
 ## "the quick check lost the remembered folder". Treating the ordinary proposal
 ## as explicit also loses the remembered folder.
+##
+## Runs alone: it bounds the time from the click to the dialog request (1.2 s).
 
 import std/[monotimes, options, os, times]
 import viewSEG/core/[geometry, persist, state]
