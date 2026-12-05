@@ -26,6 +26,8 @@
 ##
 ## With the correlation badges omitted from the edits row, the file badge and tooltip
 ## did not appear.
+## With badge-only traces left out of right-click picking, clicking the correlation bar
+## opened the adjacent trace's edit menu.
 ##
 ## Needs a display: run under the tester, which gives each file its own.
 
@@ -46,12 +48,12 @@ const
 func centre(r: Rect): Vec2 =
   vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y + r.size.y / 2))
 
-proc writeAux(path: string; sweep: openArray[float32]) =
+proc writeAux(path: string; sweep: openArray[float32]; traces = 3) =
   var w = openSeismicWriter(path, SegyOutputOptions(traceSorting: 1,
     measurementSystem: 1, text: @["C01 auxiliary menu test"]))
-  for i in 0 .. 2:
+  for i in 0 ..< traces:
     var buf = newSeq[float32](Record)
-    for j in 0 ..< sweep.len: buf[j + 10 * i] = sweep[j]
+    for j in 0 ..< sweep.len: buf[j + 10 * (i mod 3)] = sweep[j]
     var k = initTraceKeys()
     k.traceCode = if i == 0: 5'i16 else: 6'i16
     k.status = tsAuxiliary
@@ -63,6 +65,52 @@ proc writeAux(path: string; sweep: openArray[float32]) =
     k.time = 1_700_000_000.0
     w.writeTrace(k, buf)
   doAssert w.close().len == 0, "the file did not close"
+
+proc adjacentMarks() =
+  withFixtures fx:
+    let path = fx.dir / "dense.sgy"
+    writeAux(path, [1'f32], 320)
+    var stage = 0
+    var clicked = 0
+    var finished = false
+    proc onFrame(f: FrameInfo) =
+      let plot = f.markOf("plot.data")
+      let k = f.core.findPanel(MainPanel)
+      if stage == 0 and plot.size.x > 0 and k >= 0 and f.core.sessions.len > 0 and
+          not f.core.editsChecking(path):
+        var v = f.core.panels[k].view
+        v.traces = Span(lo: 0, hi: plot.size.x / 2.7)
+        f.showView(v)
+        f.apply Command(kind: ckEdit, panel: MainPanel, edited: @[f.core.sessions[0].base + 5],
+          edit: teKilled, on: true)
+        f.apply Command(kind: ckFileAuxMark, auxFile: path, auxPosition: 7, auxMarked: amMarked)
+        stage = 1
+      elif stage == 1:
+        let correlation = f.markOf("plot.header.aux 7 CF")
+        let kill = f.markOf("plot.header.edit 6")
+        if correlation.size.x > 0 and correlation.size.x < 3 and kill.size.x > 0:
+          let point = correlation.centre
+          if f.markNames("plot.header.edit tip ") ==
+              @["plot.header.edit tip Marked for correlation in this file"]:
+            doAssert abs(point.x - (kill.pos.x + kill.size.x / 2)) <= 4,
+              "the marks are too far apart to test the nearby kill"
+            f.pressMouse(point, true, 3)
+            f.pressMouse(point, false, 3)
+            clicked = f.index
+            stage = 2
+          else:
+            f.moveMouse(point)
+      elif stage == 2 and f.index > clicked + 2:
+        doAssert f.markOf("plot.editmenu").size.x == 0,
+          "clicking the correlation bar opened the adjacent trace's edit menu"
+        if f.markOf("plot.header menu").size.x > 0:
+          finished = true
+          f.stop()
+      if f.index > 500: f.stop()
+    let code = run(RunOptions(openPaths: @[path], windowSize: (730, 720), theme: forceDark,
+      configDir: some(fx.dir / "config"), userThemeDir: some(fx.dir / "no-user-themes"),
+      indexCacheDir: some(fx.dir / "cache"), onFrame: onFrame))
+    doAssert code == 0 and finished, "the adjacent badges did not open the header menu"
 
 proc main*() =
   withFixtures fx:
@@ -308,7 +356,8 @@ proc main*() =
     doAssert withAuxHint("the file has no seismic traces and no auxiliary trace is marked " &
       "for correlation.").endsWith(Hint), "the status line gives no hint"
     doAssert withAuxHint("another note") == "another note"
-    echo "tguiauxmenu: ok"
+  adjacentMarks()
+  echo "tguiauxmenu: ok"
 
 when isMainModule:
   main()

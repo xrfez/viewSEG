@@ -2235,7 +2235,6 @@ proc drawEditRow(tp: var TracePanelUi; e: FileEdits; tiles: openArray[Tile]; vie
   let vis = visiblePositions(layout, view)
   # Gather the marks first, so a hover can light the ones a click would take
   # before they are drawn.
-  var spans: seq[EditMark]
   var badges: seq[string]
   var drawn: seq[tuple[text: string; colour: ImU32; lo, hi: ImVec2_c; bar, outlineBar,
     session, hidden, filter, shift: bool; aux: AuxPlotMark]]
@@ -2313,13 +2312,12 @@ proc drawEditRow(tp: var TracePanelUi; e: FileEdits; tiles: openArray[Tile]; vie
                       elif keptMs != 0.0: shiftWords(keptMs) else: ""
         # A pixel of pad so the edge of a letter still counts as the mark.
         let pad = if asBar: 0'f32 else: 1'f32
-        spans.add EditMark(trace: trace, centre: c,
+        tp.editMarks.add EditMark(trace: trace, centre: c,
           lo: lo.along(ta) - pad, hi: hi.along(ta) + pad,
           cross0: if asBar: bs else: lo.along(bands.axis) - pad,
           cross1: if asBar: bs + bz else: hi.along(bands.axis) + pad,
           edits: has + ruleSet, hasFilter: shownF, outline: asBar, filterNote: note,
           shiftNote: shifted, ruleNote: ruleNote, auxNote: AuxNotes[aux])
-        if hasEdit: tp.editMarks.add spans[^1]
         drawn.add (text, colour, lo, hi, asBar, hasEdit and (has == {} or session == has),
           session != {} or (shownF and not keptF) or starred, hidden != {} or hiddenShift,
           shownF or keptF, shownShift != 0.0 or keptMs != 0.0, aux)
@@ -2332,10 +2330,10 @@ proc drawEditRow(tp: var TracePanelUi; e: FileEdits; tiles: openArray[Tile]; vie
   let rowHovered = igIsMouseHoveringRect(rowLo, rowHi, true)
   var hit = MarkHit()
   if rowHovered:
-    hit = marksAt(spans, mouse.along(ta), mouse.along(bands.axis), bs, bs + bz)
+    hit = marksAt(tp.editMarks, mouse.along(ta), mouse.along(bands.axis), bs, bs + bz)
   ImDrawList_PushClipRect(dl, rowLo, rowHi, true)
   var marked = 0
-  for n, span in spans:
+  for n, span in tp.editMarks:
     let d = drawn[n]
     let lit = span.trace in hit.traces
     if lit:
@@ -2361,7 +2359,7 @@ proc drawEditRow(tp: var TracePanelUi; e: FileEdits; tiles: openArray[Tile]; vie
       if lit: marks.markRect("plot.header.edit hover", d.lo, d.hi)
       inc marked
   if hit.traces.len > 0:
-    let tip = markTip(hit, spans)
+    let tip = markTip(hit, tp.editMarks)
     if tip.len > 0:
       igSetTooltip("%s", tip.cstring)
       marks.mark("plot.header.edit tip " & tip.replace("\n", " | "))

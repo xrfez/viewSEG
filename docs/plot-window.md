@@ -1951,7 +1951,8 @@ Reverse polarity reverses them all, or puts them all back when that trace is rev
 Compare does not: each slot holds the one trace under the pointer. While that file and
 that trace are on show, the edits row marks it A or B beside K, R and the filter mark.
 The same row shows **CF** or **CP** on each marked auxiliary trace, for a file or project
-correlation mark. Hover over the mark to see which applies.
+correlation mark. Hover over the mark to see which applies. A right-click on a
+correlation-only badge opens the display header's menu.
 Later: show headers (`H`) and, perhaps, a filter on one trace (as a layer of its own,
 with the overlays).
 
