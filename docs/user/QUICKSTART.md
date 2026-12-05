@@ -768,12 +768,14 @@ A second import, update, clear, or survey file open is refused while
 survey work runs. Closing, quitting, and switching projects wait for the running work to
 finish.
 
-When a background job you started ends, a short notice appears in the bottom-right corner
-for a few seconds; click it for the Jobs window. A failed database **Backup** reports its
-reason only in Jobs and Messages. Work the program starts by itself (the check
-of a file's records against the survey as the file opens, the preparation of the next file)
-gives no notice and no "is done" line when it went well; a failure still does. A file whose
-traces are all auxiliary is not matched to the survey or checked against it, and its headers'
+When a background job you started ends, a short notice usually appears in the bottom-right
+corner for a few seconds. Click it for the Jobs window. When a project job reports its own
+error, Jobs and Messages show the reason without a pop-up. This includes database **Backup**
+failures, database **Import** read failures and survey **Update** copy failures.
+Other work the program starts by itself (the check of a file's records against the survey
+as the file opens, the preparation of the next file) gives no notice and no "is done" line
+when it goes well. Failures still appear in a notice and in Messages. A file whose traces
+are all auxiliary is not matched to the survey or checked against it, and its headers'
 units do not count in the units judgement.
 
 ## Look at a record
