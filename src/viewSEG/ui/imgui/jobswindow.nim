@@ -3,10 +3,11 @@
 ## the time left and Cancel; a queued job can be moved up or down its lane
 ## (the foreground lane, for what the user waits on, or the background one)
 ## or removed; a finished job says how it ended and how long it took, and
-## can be cleared from the list. The status bar's job field, the toolbar
-## and View > Jobs bring the window forward.
+## can be cleared from the list. The row shows the first line of its detail,
+## and the job title's tooltip shows the full detail. The status bar's job
+## field, the toolbar and View > Jobs bring the window forward.
 
-import std/monotimes
+import std/[monotimes, strutils]
 import imguin/cimgui
 import ../../core/[geometry, state]
 import ../../view/[joblist, theme]
@@ -121,7 +122,9 @@ proc drawJobs*(title: string; st: AppState; t: Theme; marks: var Marks): JobsOut
         marks.mark("jobs.finished " & r.title)
         tip(r.detail)
         igSameLine(0, -1)
-        igTextDisabled("%s", r.detail.cstring)
+        let lineEnd = r.detail.find(Newlines)
+        let detail = if lineEnd >= 0: r.detail.substr(0, lineEnd - 1) else: r.detail
+        igTextDisabled("%s", detail.cstring)
         igPopID()
     ImGuiListClipper_End(clipper)
     ImGuiListClipper_destroy(clipper)

@@ -759,6 +759,7 @@ on working. The status bar shows the job running, how far it is and the time lef
   waiting on (opening a file) and *background* for long work, so a long job never holds up
   an open. The arrows move a job up or down its lane; the bin takes it off the list.
 - **Finished:** how each ended (done, failed and why, cancelled) and how long it took;
+  the row shows the first line of the reason. Hover over the job title for the full reason.
   *Clear the list* empties it (Messages keeps the record).
 
 The Jobs window shows ordered survey steps without individual move or cancel controls.

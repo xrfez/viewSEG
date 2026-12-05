@@ -13,6 +13,8 @@
 ## by focus alone showed it for one frame (`bringForward` now selects the
 ## tab): "Cancel did not stop Open". Drawing the controls for an ordered
 ## survey step exposed its cancel button or queue controls.
+## Drawing the full two-line failure in the first finished row gave the
+## clipper a taller row height: "a multiline failure increased the finished row height".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves jobs-window.png there.
@@ -32,6 +34,11 @@ proc opening(ctx: JobContext) {.gcsafe.} =
   discard ctx.progress(50, 100)
   gates[1].waitAt(ctx)
 
+proc finished(ctx: JobContext) {.gcsafe.} = discard
+
+proc refusedOpen(ctx: JobContext) {.gcsafe.} =
+  raise newException(IOError, "Cannot open the project\nThe project folder is missing")
+
 func centre(r: Rect): Vec2 =
   vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y + r.size.y / 2))
 var
@@ -44,6 +51,8 @@ var
   hiddenFirst, shownAfterClick, moved, removed, cancelled, noticed, cleared = false
   saved = true
   surveyControlsHidden = false
+  refused: JobId
+  firstRowHeight, nextRowHeight: float32
 
 proc onFrame(f: FrameInfo) =
   inc wait
@@ -111,6 +120,19 @@ proc onFrame(f: FrameInfo) =
         if j.state in {jsDone, jsFailed, jsCancelled}: inc left
       cleared = left == 0
       next "clear"
+  of 7:
+    if wait == 1:
+      for i in 1..48:
+        discard f.core.jobs.submit(JobSpec(title: "Earlier " & $i, lane: jlBackground), finished)
+      refused = f.core.jobs.submit(JobSpec(title: "Refused Open", lane: jlBackground), refusedOpen)
+    if f.core.jobs.info(refused).get.state == jsFailed:
+      let first = f.markOf("jobs.finished Refused Open")
+      let second = f.markOf("jobs.finished Earlier 48")
+      let third = f.markOf("jobs.finished Earlier 47")
+      if first.size.y > 0 and second.size.y > 0 and third.size.y > 0:
+        firstRowHeight = second.pos.y - first.pos.y
+        nextRowHeight = third.pos.y - second.pos.y
+        next "finished row height"
   else: f.stop()
   if overdue(f.index, 2000, since): f.stop()
 
@@ -131,7 +153,10 @@ proc main*() =
   doAssert cancelled, "Cancel did not stop Open"
   doAssert noticed, "no notice"
   doAssert cleared, "Clear the list left finished jobs"
-  doAssert reached.len == 7, "stopped after " & $reached
+  doAssert reached.len == 8, "stopped after " & $reached
+  doAssert abs(firstRowHeight - nextRowHeight) < 1,
+    "a multiline failure increased the finished row height: " & $firstRowHeight &
+    " instead of " & $nextRowHeight
   doAssert saved
   echo "tguijobs: ", reached
 
