@@ -41,6 +41,8 @@
 ## Routing cancelled classifications makes "a cancelled drop asked to restart" fail.
 ## Accepting an old drop's result makes "a replaced drop asked to restart" fail.
 ## Skipping restart after a usable drop makes "a usable drop did not ask to restart" fail.
+## Waiting for idle workers instead of a fresh refusal fails with "unreadable: "
+## when the drop classification and its inspection each finish just after an inbox drain.
 import std/[algorithm, atomics, options, os, sequtils, strutils, times]
 when not defined(windows):
   from std/posix import mkfifo
@@ -61,6 +63,13 @@ proc countOpens(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
 template settle(st: var AppState; cond: untyped): bool =
   waitUntil((discard st.drainInbox(); st.persist(); cond) and
     (discard st.drainInbox(); st.persist(); cond))
+
+template settleRefusal(st: var AppState; before: int; afterDrain: untyped = (discard)): bool =
+  # An inspection can finish while its result is still in the inbox. A drop can also
+  # still show the previous refusal while its classification is in flight.
+  st.settle((block:
+    afterDrain
+    st.log.since(before).toSeq.anyIt(it.text == st.openRefusal)))
 
 proc start(config: string): AppState =
   result = initAppState()
@@ -127,12 +136,8 @@ proc checkOpenBeforeRestart(fx: Fixtures) =
   template heldDrop(target: string) =
     let before = st.log.nextSerial
     st.apply Command(kind: ckBrowse, paths: @[target], projectDrop: true, showFirst: true)
-    doAssert st.settle(st.jobs.active.len == 0 and not st.fileList.scanning)
-    var refused = false
-    for entry in st.log.since(before):
-      if "has it open" in entry.text:
-        refused = true
-    doAssert not st.relaunchWanted and "has it open" in st.openRefusal and refused,
+    doAssert st.settleRefusal(before), "the drop gave no lock refusal"
+    doAssert not st.relaunchWanted and "has it open" in st.openRefusal,
       "the drop gave no lock refusal"
     doAssert st.fileList.gen == listGen and st.fileList.folder == listed and
       st.fileList.entries.len == 1 and st.fileList.entries[0].path == record and
@@ -161,16 +166,12 @@ proc checkOpenBeforeRestart(fx: Fixtures) =
     of "lock-error": fault(dir / LockName, fkFail, {foOpen})
     else: discard
     defer: fault(dir, fkNone)
-    template refusedOpen(cmd: Command) =
+    template refusedOpen(cmd: Command; afterDrain: untyped = (discard)) =
       let before = st.log.nextSerial
       st.apply cmd
-      doAssert st.settle(st.jobs.active.len == 0 and not st.fileList.scanning)
+      doAssert st.settleRefusal(before, afterDrain), name & ": no reason logged"
       doAssert not st.relaunchWanted, name & ": Open asked to restart"
       doAssert reason in st.openRefusal, name & ": " & st.openRefusal
-      var logged = false
-      for e in st.log.since(before):
-        if e.text == st.openRefusal: logged = true
-      doAssert logged, name & ": no reason logged"
       doAssert st.project.dir == current and st.recordsFile == records
     refusedOpen Command(kind: ckOpenProject, projectPath: dir)
     refusedOpen Command(kind: ckOpenProject, projectPath: dir, origin: coAgent)
@@ -179,7 +180,22 @@ proc checkOpenBeforeRestart(fx: Fixtures) =
         heldDrop(dir)
         heldDrop(doc)
       else:
-        refusedOpen Command(kind: ckBrowse, paths: @[dir], projectDrop: true)
+        if name == "unreadable":
+          fault(doc, fkHang, {foStat})
+          defer: fault(doc, fkNone, {foStat})
+          var drains = 0
+          refusedOpen(Command(kind: ckBrowse, paths: @[dir], projectDrop: true)):
+            inc drains
+            if drains == 1:
+              doAssert waitUntil(hung() > 0), "the classification did not pause"
+              fault(doc, fkNone, {foStat})
+              doAssert waitUntil(st.jobs.active.len == 0), "the classification did not end"
+            elif drains == 2:
+              doAssert waitUntil(st.jobs.active.len == 0), "the inspection did not end"
+              doAssert st.projectOpening == dir and st.openRefusal.len == 0,
+                "the inspection's refusal should still be in the inbox"
+        else:
+          refusedOpen Command(kind: ckBrowse, paths: @[dir], projectDrop: true)
         refusedOpen Command(kind: ckBrowse, paths: @[doc], projectDrop: true)
 
   block refusedDocumentDrop:
