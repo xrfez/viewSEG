@@ -1,8 +1,9 @@
 # Check first-break picks against the model on the displayed record
 
-1. Read the panels and control level. Find the record the user wants to check and read that
-   panel's `display.firstBreaks`. The examples use panel 1 (Seismic). Use the selected panel's
-   ID for the display command and the picks table.
+1. Read the panels and control level. For the record the user wants to check, use the panel
+   whose `role` is `seismic`, even if the user selected Aux. Read that Seismic panel's
+   `display.firstBreaks`. Use its ID in the display command, picks queries, and pick strip.
+   The examples use panel 1.
 
    ```json
    {"name":"state","arguments":{"parts":["panels","agent"]}}

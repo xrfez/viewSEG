@@ -29,6 +29,7 @@
 ## reasons, "killed" missing from the killed trace's flags; with the panel's places left out
 ## of `revision`, "the revision did not change with the positions"; with the guide's display
 ## example setting firstBreaks to false, "the guide did not turn on the overlay".
+## With the guide following the selected Aux panel, "the guide did not turn on the overlay".
 
 import std/[atomics, json, math, monotimes, os, sequtils, strutils]
 import parseSEG
@@ -353,7 +354,9 @@ proc main*() =
       for part in ["picks", "geometry"]:
         doAssert not a[part]["available"].getBool and "no record is shown" in
           a[part]["why"].getStr, $a[part]
-      let path = fx.shotSegy("shot.sgy", gHeaderOffset)
+      let path = fx.customShot("shot.sgy", Traces, proc (i: int; k: var TraceKeys): float64 =
+        if i == 7: k.status = tsAuxiliary
+        arrivalMs(offsetOf(i)) + (if i == PlantedTrace: PlantedMs else: 0.0))
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
       doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and
         st.jobs.active.len == 0)
@@ -365,12 +368,20 @@ proc main*() =
       let calls = examples[1..^1].mapIt(parseJson(it.split("```", 1)[0]))
       doAssert calls.mapIt(it["name"].getStr) == @["state", "command", "wait", "state", "screenshot"]
       let fe = Frontend()
+      st.apply Command(kind: ckAuxWindow, onScreen: true)
       st.useLiveAgentLevel(alLook)
       let initial = st.stateReport(fe, $calls[0]["arguments"]).body
       doAssert initial["agent"]["level"].getStr == "look"
-      let panel = initial["panels"][0]
-      doAssert panel["id"].getInt == int(MainPanel) and panel["file"]["path"].getStr == path
+      let selected = initial["panels"].elems.filterIt(it["role"].getStr == "aux")[0]
+      doAssert selected["file"]["path"].getStr == path
+      var panel = selected
+      if "whose `role` is `seismic`" in examples[0]:
+        panel = initial["panels"].elems.filterIt(it["role"].getStr == "seismic" and
+          it["file"]["id"] == selected["file"]["id"] and it["gather"] == selected["gather"])[0]
       doAssert not panel["display"]["firstBreaks"].getBool
+      calls[1]["arguments"]["panel"] = panel["id"]
+      calls[3]["arguments"]["panel"] = panel["id"]
+      calls[4]["arguments"]["strip"]["panel"] = panel["id"]
       var applied = false
       let display = $calls[1]["arguments"]
       let refused = st.runCommand(fe, display, applied)
@@ -381,6 +392,7 @@ proc main*() =
       doAssert applied and not enabled.isError, enabled
       doAssert st.panel(MainPanel).layers[0].display.firstBreaks,
         "the guide did not turn on the overlay"
+      doAssert not st.panels[st.auxIndex].layers[0].display.firstBreaks
       var seconds = 0.0
       doAssert waitArgs($calls[2]["arguments"], seconds) == ""
       let idle = st.settle(busy(st, fe).len == 0)
