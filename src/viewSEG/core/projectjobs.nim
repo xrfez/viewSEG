@@ -844,10 +844,12 @@ proc sweepSurveyFolder(folder, storeName: string; protected: openArray[string];
           let info = fs.getFileInfo(path, followSymlink = false)
           if info.kind == pcFile and not info.isSpecial and not fs.tryRemoveFile(path):
             problems.add "The leftover survey file " & path & " was not removed."
-        except OSError:
-          discard
-  except OSError:
-    discard
+        except OSError as e:
+          problems.add "The leftover survey file " & path & " could not be checked (" &
+            e.msg.splitLines()[0] & ")."
+  except OSError as e:
+    problems.add "The leftover survey files in " & folder & " could not be listed (" &
+      e.msg.splitLines()[0] & ")."
 
 proc sweepTemporaries(dir: string; recorded: openArray[SurveyCopy]; problems: var seq[string];
     inputs: seq[string]) =
@@ -862,10 +864,15 @@ proc sweepTemporaries(dir: string; recorded: openArray[SurveyCopy]; problems: va
   try:
     if fs.getFileInfo(survey, followSymlink = false).kind == pcDir:
       sweepSurveyFolder(survey, SurveyStoreName.extractFilename, protected, problems)
-      if fs.getFileInfo(copies, followSymlink = false).kind == pcDir:
-        sweepSurveyFolder(copies, "", protected, problems)
-  except OSError:
-    discard
+      try:
+        if fs.getFileInfo(copies, followSymlink = false).kind == pcDir:
+          sweepSurveyFolder(copies, "", protected, problems)
+      except OSError as e:
+        problems.add "The leftover survey files folder " & copies &
+          " could not be checked (" & e.msg.splitLines()[0] & ")."
+  except OSError as e:
+    problems.add "The leftover survey folder " & survey & " could not be checked (" &
+      e.msg.splitLines()[0] & ")."
 
 proc clearSurveyWork*(dir: string): JobWork =
   ## The work of a job that removes the survey folder of the project in `dir`

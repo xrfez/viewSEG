@@ -9,6 +9,7 @@
 ## "abandoned survey file remains" fails.
 ## Removing the name, recorded-path, regular-file or directory checks removes protected files.
 ## Dropping a failed removal's warning leaves the refused backup unreported.
+## Dropping reports for failed metadata checks or directory listings leaves the sweep failure unreported.
 import std/[atomics, json, monotimes, options, os, sequtils, strutils, times]
 when not defined(windows):
   from std/posix import mkfifo
@@ -117,6 +118,54 @@ proc checkSurveySweep(root: string) =
     doAssert not (fileExists(blocked) or fileExists(store & ".23.tmp")),
       "startup did not sweep abandoned survey files"
 
+  let unreadable = copies / "unreadable.24.old"
+  writeFile(unreadable, "abandoned")
+  fault(unreadable, fkFail, {foStat})
+  block metadataFailure:
+    var st = initAppState()
+    defer: discard st.shutdown()
+    st.rememberFilesIn(config)
+    st.apply Command(kind: ckOpenProject, projectPath: job)
+    doAssert st.settle(st.inProject)
+    doAssert st.log.anyIt(it.severity == sevWarning and "unreadable.24.old" in it.text),
+      "the failed survey metadata check was not reported in Messages"
+
+  fault(unreadable, fkNone)
+  let unlisted = copies / "unlisted.25.old"
+  writeFile(unlisted, "abandoned")
+  fault(copies, fkFail, {foList})
+  block listingFailure:
+    var st = initAppState()
+    defer: discard st.shutdown()
+    st.rememberFilesIn(config)
+    st.apply Command(kind: ckOpenProject, projectPath: job)
+    doAssert st.settle(st.inProject)
+    doAssert st.log.anyIt(it.severity == sevWarning and "survey files in " & copies in it.text),
+      "the failed survey directory listing was not reported in Messages"
+  fault(copies, fkNone)
+
+  fault(job.partOf(SurveyFolder), fkFail, {foStat})
+  block surveyFolderMetadataFailure:
+    var st = initAppState()
+    defer: discard st.shutdown()
+    st.rememberFilesIn(config)
+    st.apply Command(kind: ckOpenProject, projectPath: job)
+    doAssert st.settle(st.inProject)
+    doAssert st.log.anyIt(it.severity == sevWarning and "survey folder " &
+      job.partOf(SurveyFolder) in it.text), "the survey folder metadata failure was not reported"
+  fault(job.partOf(SurveyFolder), fkNone)
+
+  fault(copies, fkFail, {foStat})
+  block copiesFolderMetadataFailure:
+    var st = initAppState()
+    defer: discard st.shutdown()
+    st.rememberFilesIn(config)
+    st.apply Command(kind: ckOpenProject, projectPath: job)
+    doAssert st.settle(st.inProject)
+    doAssert st.log.anyIt(it.severity == sevWarning and "survey files folder " &
+      copies in it.text), "the survey copies folder metadata failure was not reported"
+  fault(copies, fkNone)
+
   when not defined(windows):
     let outsideSurvey = root / "Outside survey"
     createDir(outsideSurvey / "files")
@@ -138,6 +187,7 @@ proc checkSurveySweep(root: string) =
       doAssert fileExists(outsideStore) and fileExists(outsideCopy),
         "survey cleanup followed a directory link: " & part
 
+## Checks project open's abandoned survey-file sweep and failed copy-flush reporting.
 proc main*() =
   withFixtures sweep:
     checkSurveySweep(sweep.dir)
