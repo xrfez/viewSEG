@@ -95,3 +95,6 @@ windows as at a first start and the main window on the primary screen, for when 
 arranged so that the menus cannot be reached (Window > Reset the windows, Ctrl+Shift+R, in
 a running viewSEG).
 
+When the executable is in a top-level POSIX directory such as `/opt`, the parent grid
+path is `/grids`.
+

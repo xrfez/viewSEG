@@ -208,6 +208,9 @@ const GridFolderName* = "grids"
 
 func gridParent(os: OsFamily; path: string): string =
   result = parentOf(os, path)
+  if os != ofWindows and result == path and
+      path.strip(leading = false, chars = {'/'}).rfind('/') == 0:
+    return "/"
   if os == ofWindows and (result.startsWith(r"\\") or result.startsWith("//")):
     let server = if result.toUpperAscii.startsWith(r"\\?\UNC\"): 8 else: 2
     if result.find({'/', '\\'}, server) < 0:
@@ -216,7 +219,7 @@ func gridParent(os: OsFamily; path: string): string =
 func gridSearchPaths*(c: PathContext; settingsGrids: string): seq[string] =
   ## The settings grid path, then the paths beside the executable and one directory
   ## above it, stopping at a Windows share root. Each path appears once, regardless
-  ## of whether it exists.
+  ## of whether it exists. On POSIX, the parent of a top-level folder is `/`.
   deduplicate([settingsGrids, join(c.os, c.appDir, GridFolderName),
     join(c.os, gridParent(c.os, c.appDir), GridFolderName)])
 

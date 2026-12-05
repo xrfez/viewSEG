@@ -13,6 +13,7 @@
 ## `project` saw "unknown argument --project-by-agent". A positional project.nif used to
 ## stay among the files to browse after opening the default project.
 ## Passing absent grid directories to the coordinate check made `coordsCheck` fail.
+## Treating /opt as its own parent hid /grids from the coordinate check.
 
 import std/[options, os, strutils, tempfiles]
 import viewSEG
@@ -48,6 +49,16 @@ proc main*() =
       doAssert "grids: " & (ctx.appDir / GridFolderName) & " (not there)" in text, text
     else:
       doAssert not ok and "no coordinate library" in text, text
+
+  block coordsCheckAtRoot:
+    when HaveCoords:
+      let ctx = PathContext(os: ofLinux, appDir: "/opt",
+        env: proc (name: string): string = "",
+        isDir: proc (path: string): bool = false,
+        isWritableDir: proc (path: string): bool = false)
+      let (text, ok) = coordsCheckReport(ctx)
+      doAssert ok and "\ngrids: /grids (not there)\n" in text,
+        "the coordinate check must report /grids: " & text
 
   block dashDash:
     let c = parseCommandLine(["a.sgy", "--", "-odd.sgy", "--version"])

@@ -67,6 +67,7 @@ The vendor-map loader also checks its search folders in the background, independ
 opening the startup project.
 Survey import, project reopen and underlay placement use the same paths to find datum grids.
 The program's grid search stops at the root of a Windows network share.
+On POSIX, a top-level program folder such as `/opt` also searches `/grids`.
 Each row shows its count when available, and program rows show their full paths.
 When paths coincide, the chooser lists the folder once in the first position and uses
 the first label.

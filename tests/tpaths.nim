@@ -5,6 +5,7 @@
 ## Seen to fail: with the socket's first rule (next to the program) left
 ## out, a build's socket went to "/run/user/1000/viewSEG/viewSEG.sock".
 ## Without deduplicating the grid paths, the settings folder appeared twice.
+## Treating a top-level POSIX program folder as its own parent left out /grids.
 ## Walking above a Windows share root included another share. Stopping below the root
 ## lost the parent grid folder, and ignoring the extended UNC prefix added another share.
 
@@ -167,6 +168,21 @@ proc main*() =
     let extended = PathContext(os: ofWindows, appDir: r"\\?\unc\field\qc")
     doAssert extended.gridSearchPaths(settings) == @[settings, r"\\?\unc\field\qc\grids"],
       "the extended UNC path must also stop at the share root"
+
+  block gridFilesystemRoot:
+    let settings = "/h/.config/viewSEG/grids"
+    let c = context(ofLinux, "/opt", {"HOME": "/h"}, dirs = ["/opt/grids", "/grids"])
+    doAssert c.gridSearchPaths(settings) == @[settings, "/opt/grids", "/grids"],
+      "the parent of /opt must contribute /grids: " & $c.gridSearchPaths(settings)
+    doAssert c.gridCandidates == @[(settings, false), ("/opt/grids", true), ("/grids", true)],
+      "grid candidates must include the filesystem root: " & $c.gridCandidates
+    doAssert c.gridDirs == @["/opt/grids", "/grids"], "existing grids include /grids"
+    let trailing = PathContext(os: ofLinux, appDir: "/opt/")
+    doAssert trailing.gridSearchPaths(settings) == @[settings, "/opt/grids", "/grids"],
+      "a trailing slash still leaves a top-level program folder"
+    let root = PathContext(os: ofLinux, appDir: "/")
+    doAssert root.gridSearchPaths(settings) == @[settings, "/grids"],
+      "the root itself contributes only one grid folder"
 
   block agentSocket:
     # next to the program when its folder is writable (a build, a portable folder)
