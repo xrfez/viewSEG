@@ -142,14 +142,14 @@ survey has no missing grids.
 
 ### Plot explanations in state
 
-The Seismic and Aux entries in `panels` each include `explain` when they have a plot.
-The Map part has `map.explain` when the map has survey points or a visible underlay.
+The Seismic and Aux entries in `panels` each include `explain` when their plot was drawn.
+The Map part has `map.explain` when its plot was drawn.
 The Headers window includes `headers.table.explain` when its Table tab drew the requested graph.
 Generate has `generate.signal.explain` and `generate.spectrum.explain` for the previews
 currently drawn. Each open reference window appears by `id` and `name` in `references`, with
-`signal.explain` and `spectrum.explain` once its plots are available.
-While Compare is open, `compare` has an `explain` field in each of `signal`, `spectrum`,
-`phase` and `correlation`.
+`signal.explain` and `spectrum.explain` for the plots it drew.
+The `compare` part has an `explain` field for each pane it drew (`signal`, `spectrum`,
+`phase` or `correlation`).
 The text comes from each plot’s Explain menu.
 
 ### Commands

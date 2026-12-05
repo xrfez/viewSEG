@@ -95,6 +95,10 @@
 ## availability check removed, "an empty map has an explanation".
 ## With panel explain omitted, "missing or incorrect plot explanation: seismic".
 ## With its plot availability check removed, "an empty Seismic window has an explanation".
+## Without checking the drawn panels, "a collapsed panel has an explanation: seismic".
+## Without checking the drawn map, "a closed Map has an explanation".
+## Without checking the drawn reference panes, "a collapsed Reference has an explanation".
+## Without checking the drawn Compare panes, "a collapsed Compare has an explanation".
 
 import std/[base64, json, math, monotimes, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
@@ -783,7 +787,10 @@ proc main*() =
   block seismicExplain:
     withFixtures fx:
       var st = initAppState()
-      let fe = Frontend()
+      var panelsDrawn = true
+      var hiddenMark = ""
+      let fe = Frontend(plotDrawn: proc (mark: string): bool =
+        panelsDrawn and mark != hiddenMark and mark in ["plot.explain", "aux.explain"])
       let parts = """{"parts":["panels"]}"""
       var applied = false
       doAssert not st.stateReport(fe, parts).body["panels"][0].hasKey("explain"),
@@ -799,6 +806,15 @@ proc main*() =
         let panel = panels[k]
         doAssert panel.getOrDefault("explain").getStr == st.explainSeismic(k),
           "missing or incorrect plot explanation: " & panel["role"].getStr
+      panelsDrawn = false
+      for panel in st.stateReport(fe, parts).body["panels"]:
+        doAssert not panel.hasKey("explain"), "a collapsed panel has an explanation: " &
+          panel["role"].getStr
+      panelsDrawn = true
+      hiddenMark = "aux.explain"
+      let withoutAux = st.stateReport(fe, parts).body["panels"]
+      doAssert withoutAux[0].hasKey("explain") and not withoutAux[1].hasKey("explain"),
+        "the Aux window shares Seismic's plot visibility"
       doAssert not st.runCommand(fe, """{"kind":"aux window","onScreen":false}""", applied).isError
       doAssert st.stateReport(fe, parts).body["panels"].len == 1
 
@@ -1065,12 +1081,18 @@ proc main*() =
       st.apply Command(kind: ckInspect)
 
     block theProgramAndTheMap:
-      let s = st.stateReport(fe, """{"parts":["program","map","quality","missing"]}""").body
+      var mapDrawn = true
+      let mapFe = Frontend(plotDrawn: proc (mark: string): bool =
+        mapDrawn and mark == "map.explain")
+      let s = st.stateReport(mapFe, """{"parts":["program","map","quality","missing"]}""").body
       doAssert s["program"]["folder"].getStr == getAppDir() and
         s["program"]["workingFolder"].getStr == getCurrentDir(), $s["program"]
       let mapWords = explain(pkMap, st.mapFacts(st.unitsOf, st.shownLengths.unit.abbreviation))
       doAssert s["map"].getOrDefault("explain").getStr == mapWords,
         "missing or incorrect map explanation"
+      mapDrawn = false
+      doAssert not st.stateReport(mapFe, """{"parts":["map"]}""").body["map"].hasKey(
+        "explain"), "a closed Map has an explanation"
       let layers = s["map"]["layers"]
       doAssert layers.len == 2, $layers # the file's sources and receivers
       let options = s["map"]["options"]
@@ -1156,7 +1178,12 @@ proc main*() =
 
   block compareExplain:
     var st = initAppState()
-    let fe = Frontend()
+    var compareDrawn = true
+    var hiddenMark = ""
+    let fe = Frontend(plotDrawn: proc (mark: string): bool =
+      compareDrawn and mark != hiddenMark and mark in ["compare.signal.data",
+        "compare.spectrum.data",
+        "compare.phase.data", "compare.correlation.data"])
     let parts = """{"parts":["compare"]}"""
     let panes = [("signal", pkCompareSignal), ("spectrum", pkCompareSpectrum),
       ("phase", pkComparePhase), ("correlation", pkCompareCorrelation)]
@@ -1169,6 +1196,16 @@ proc main*() =
     for (name, kind) in panes:
       doAssert opened.getOrDefault(name) == %*{"explain": st.explainCompare(kind)},
         "missing or incorrect Compare explanation: " & name
+    compareDrawn = false
+    let collapsed = st.stateReport(fe, parts).body["compare"]
+    doAssert collapsed["open"].getBool
+    for (name, _) in panes:
+      doAssert not collapsed.hasKey(name), "a collapsed Compare has an explanation"
+    compareDrawn = true
+    hiddenMark = "compare.phase.data"
+    let withoutPhase = st.stateReport(fe, parts).body["compare"]
+    doAssert withoutPhase.hasKey("signal") and not withoutPhase.hasKey("phase"),
+      "Compare explains a pane it did not draw"
 
   block generateExplain:
     let st = initAppState()
@@ -1219,11 +1256,27 @@ proc main*() =
           "a reference still reading has an explanation"
         doAssert st.settle(not st.refViews[0].waiting and st.refViews[0].ys.len > 0)
         let w = st.refViews[0]
-        let shown = st.stateReport(fe, parts).body["references"][0]
+        var referenceDrawn = true
+        var spectrumDrawn = true
+        let mark = "reference.view " & $w.id & "."
+        let refFe = Frontend(plotDrawn: proc (name: string): bool =
+          referenceDrawn and (name == mark & "signal" or
+            (spectrumDrawn and name == mark & "spectrum")))
+        let shown = st.stateReport(refFe, parts).body["references"][0]
         doAssert shown["id"].getInt == w.id
         for (key, kind) in [("signal", pkReferenceSignal), ("spectrum", pkReferenceSpectrum)]:
           doAssert shown.getOrDefault(key) == %*{"explain": explain(kind, refViewFacts(w))},
             "missing or incorrect Reference explanation: " & key
+        referenceDrawn = false
+        let collapsed = st.stateReport(refFe, parts).body["references"][0]
+        doAssert collapsed["id"].getInt == w.id
+        doAssert not collapsed.hasKey("signal") and not collapsed.hasKey("spectrum"),
+          "a collapsed Reference has an explanation"
+        referenceDrawn = true
+        spectrumDrawn = false
+        let withoutSpectrum = st.stateReport(refFe, parts).body["references"][0]
+        doAssert withoutSpectrum.hasKey("signal") and not withoutSpectrum.hasKey("spectrum"),
+          "Reference explains a pane it did not draw"
         st.apply Command(kind: ckCloseRefView, refWindow: w.id)
         doAssert st.stateReport(fe, parts).body["references"].len == 0
       st.apply Command(kind: ckSelectReference, refId: id)

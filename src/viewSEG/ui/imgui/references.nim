@@ -1317,6 +1317,9 @@ proc drawRefViews*(ui: var ReferencesUi; st: AppState; t: Theme; scale: float32;
             count: uis.ys.len, x0: w.fromMs, dx: dt)
         let ot = curves.drawCurvePlot(uis.time, "reference.view.time", time, t,
           ImVec2_c(x: -1, y: igGetFontSize() * 12), $w.revision, marks)
+        let mark = "reference.view " & $w.id & "."
+        marks.markRect(mark & "signal", ot.plotPos,
+          ImVec2_c(x: ot.plotPos.x + ot.plotSize.x, y: ot.plotPos.y + ot.plotSize.y))
         explainMenu("reference.view.explain", ot.plotPos, t, marks,
           explain(pkReferenceSignal, refViewFacts(w)))
         let (hx, hy) = thinPair(w.hz, w.amps)
@@ -1326,6 +1329,8 @@ proc drawRefViews*(ui: var ReferencesUi; st: AppState; t: Theme; scale: float32;
         if hy.len == 0: spec.note = "No spectrum."
         let os = curves.drawCurvePlot(uis.spec, "reference.view.spectrum", spec, t,
           ImVec2_c(x: -1, y: igGetFontSize() * 12), "s" & $w.revision, marks)
+        marks.markRect(mark & "spectrum", os.plotPos,
+          ImVec2_c(x: os.plotPos.x + os.plotSize.x, y: os.plotPos.y + os.plotSize.y))
         explainMenu("reference.view.explain 2", os.plotPos, t, marks,
           explain(pkReferenceSpectrum, refViewFacts(w)))
         ui.viewPlots[w.id] = uis

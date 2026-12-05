@@ -190,8 +190,8 @@ viewSEG is released often. Next in line:
   When no record is shown, the map and agent reply say the enabled record filters are "not checked".
   The map state shows the global noise values, and the `project` and `survey` state responses
   list missing survey datum grids and their download addresses when available.
-  The state tool includes Explain text for the Seismic and Aux plots, the map, the Headers graph
-  once it is drawn, the Generate and reference previews, and the Compare panes.
+  The state tool includes Explain text for the plots drawn in Seismic, Aux, Map, Headers,
+  Generate, Reference and Compare.
 - [Architecture](docs/architecture.md) and [building](docs/building.md)
 - File reading uses [parseSEG](https://github.com/xrfez/parseSEG). Filters, gains,
   spectra and trace amplitude measurements use [processSEG](https://github.com/xrfez/processSEG).

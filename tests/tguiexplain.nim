@@ -18,6 +18,7 @@
 ## "plot.explain says ..." mismatch; with the icon an InvisibleButton, "reaches
 ## the trace under it did not happen" (the icon took the click).
 ## With the frontend reporting every plot mark as drawn, "Headers explains a graph it did not draw".
+## Removing the Map plot check gives "a closed Map has an explanation".
 ##
 ## Needs a display: run under the tester (it gives each test its own).
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves explain-seismic.png and explain-spectrum.png there.
@@ -26,7 +27,7 @@ import std/[json, math, monotimes, options, os, strutils]
 import viewSEG/core/[explain, geometry, join, state]
 import viewSEG/remote/tools
 import viewSEG/ui/imgui/[app, plotwindows]
-from viewSEG/ui/imgui/windows import askClose, awHeaders
+from viewSEG/ui/imgui/windows import askClose, awHeaders, awMap
 import viewSEG/view/maplayers
 import utils/[fixtures, waiting]
 
@@ -186,6 +187,13 @@ proc main*() =
     # --- the Seismic plot, and the map beside it
     step("the record and the survey", noop, proc (f: FrameInfo): bool =
       f.answered and f.markOf("map.data").size.x > 0 and f.markOf("plot.explain").size.x > 0)
+    const viewParts = """{"parts":["panels","map"]}"""
+    step("the Seismic plot and map in state", noop, proc (f: FrameInfo): bool =
+      let state = f.report(viewParts)
+      doAssert state["panels"][0]["explain"].getStr ==
+        f.core.explainSeismic(f.core.findPanel(MainPanel))
+      doAssert state["map"]["explain"].getStr.len > 0
+      true)
     hover("plot.explain", proc (f: FrameInfo): string = f.core.explainSeismic(
       f.core.findPanel(MainPanel)), "explain-seismic.png")
     step("the pointer on a trace", proc (f: FrameInfo) =
@@ -335,6 +343,12 @@ proc main*() =
           f.markOf("compare.explain 4").size.x > 0)
     proc comparePlot(mark: string; kind: PlotKind) =
       hover(mark, proc (f: FrameInfo): string = f.core.explainCompare(kind))
+    step("Compare panes in state", noop, proc (f: FrameInfo): bool =
+      let state = f.report("""{"parts":["compare"]}""")["compare"]
+      for (key, kind) in [("signal", pkCompareSignal), ("spectrum", pkCompareSpectrum),
+          ("phase", pkComparePhase), ("correlation", pkCompareCorrelation)]:
+        doAssert state[key]["explain"].getStr == f.core.explainCompare(kind)
+      true)
     comparePlot("compare.explain", pkCompareSignal)
     comparePlot("compare.explain 2", pkCompareSpectrum)
     comparePlot("compare.explain 3", pkComparePhase)
@@ -350,6 +364,13 @@ proc main*() =
       explain(pkReferenceSignal, refViewFacts(f.core.refViews[0])))
     hover("reference.view.explain 2", proc (f: FrameInfo): string =
       explain(pkReferenceSpectrum, refViewFacts(f.core.refViews[0])))
+    step("reference panes in state", noop, proc (f: FrameInfo): bool =
+      let w = f.core.refViews[0]
+      let state = f.report("""{"parts":["references"]}""")["references"][0]
+      doAssert state["id"].getInt == w.id
+      doAssert state["signal"]["explain"].getStr == explain(pkReferenceSignal, refViewFacts(w))
+      doAssert state["spectrum"]["explain"].getStr == explain(pkReferenceSpectrum, refViewFacts(w))
+      true)
     step("the reference's window closes", proc (f: FrameInfo) =
       f.apply(Command(kind: ckCloseRefView, refWindow: f.core.refViews[0].id)),
       proc (f: FrameInfo): bool = f.core.refViews.len == 0)
@@ -388,6 +409,13 @@ proc main*() =
     step("Summary with a graph requested", noop, unseenGraph)
     step("closed Headers with a graph requested", proc (f: FrameInfo) = askClose(awHeaders),
       proc (f: FrameInfo): bool = f.markOf("headers").size.x == 0 and f.unseenGraph)
+    step("closed Map in state", proc (f: FrameInfo) = askClose(awMap),
+      proc (f: FrameInfo): bool =
+      if f.markOf("map").size.x > 0: return false
+      let map = f.report(viewParts)["map"]
+      doAssert map["layers"].len > 0 and not map.hasKey("explain"),
+        "a closed Map has an explanation"
+      true)
 
     var at = 0
     var started = false

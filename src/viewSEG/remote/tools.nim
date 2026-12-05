@@ -715,6 +715,9 @@ proc noteSession(node: JsonNode; s: Session) =
     node["derived"] = %true
     node["origin"] = %s.origin
 
+proc plotWasDrawn(fe: Frontend; mark: string): bool =
+  fe.plotDrawn != nil and fe.plotDrawn(mark)
+
 proc panelJson(state: AppState; k: int; fe: Frontend; limit: int): JsonNode =
   template p: untyped = state.panels[k]
   result = %*{"id": int(p.id), "title": state.windowTitle(p.id), "role": $p.role,
@@ -723,7 +726,8 @@ proc panelJson(state: AppState; k: int; fe: Frontend; limit: int): JsonNode =
     "view": toJson(p.view), "canGoBack": p.back.len > 0, "header": toJson(p.header),
     "correlate": state.correlateOn, "correlating": state.correlating,
     "level": toJson(p.level), "levelOver": p.levelSampling}
-  if p.laidOut and p.layout.traces > 0 and p.layout.samples > 0:
+  let mark = if p.id == MainPanel: "plot.explain" else: "aux.explain"
+  if p.laidOut and p.layout.traces > 0 and p.layout.samples > 0 and fe.plotWasDrawn(mark):
     result["explain"] = %state.explainSeismic(k)
   let i = state.shownFile(k)
   if i >= 0:
@@ -906,7 +910,7 @@ proc optionsJson(docs: openArray[OptionDoc]): JsonNode =
   for o in docs: options.add optionJson(o)
   result["options"] = options
 
-proc mapJson(state: AppState; limit: int): JsonNode =
+proc mapJson(state: AppState; fe: Frontend; limit: int): JsonNode =
   ## The map: its view, its layers (each role of each survey layer, shown or
   ## hidden, with its points), the points selected and hovered.
   let m = state.map
@@ -936,8 +940,8 @@ proc mapJson(state: AppState; limit: int): JsonNode =
       "placement": (if r.status == usShown: $r.placement.kind else: ""),
       "width": r.info.width, "height": r.info.height, "levels": r.info.levels.len}
   result["underlays"] = underlays
-  let facts = state.mapFacts(state.unitsOf, state.shownLengths.unit.abbreviation)
-  if layers.len > 0 or (mgUnderlays notin hiddenGroups and facts.underlays.len > 0):
+  if fe.plotWasDrawn("map.explain"):
+    let facts = state.mapFacts(state.unitsOf, state.shownLengths.unit.abbreviation)
     result["explain"] = %explain(pkMap, facts)
   var options = newJArray()
   for o in state.filterDocs: options.add optionJson(o)
@@ -1267,9 +1271,6 @@ proc vendorJson(v: VendorShown): JsonNode =
         "flags": f.flags}
     result.add %*{"map": b.map, "mapFile": b.mapFile, "block": b.name, "fields": fields}
 
-proc plotWasDrawn(fe: Frontend; mark: string): bool =
-  fe.plotDrawn != nil and fe.plotDrawn(mark)
-
 proc headersJson(state: AppState; fe: Frontend; limit: int): JsonNode =
   ## The Headers window: its tab and toggles, what it has on screen (what its
   ## reader reads), the traces its Trace tab is about and what was read of
@@ -1463,16 +1464,18 @@ proc generateJson(fe: Frontend): JsonNode =
   for (key, text) in [("signal", preview.signal), ("spectrum", preview.spectrum)]:
     if text.len > 0: result[key] = %*{"explain": text}
 
-proc referencesJson(state: AppState): JsonNode =
-  ## The open reference windows and their plots, when available.
+proc referencesJson(state: AppState; fe: Frontend): JsonNode =
+  ## The open reference windows and the plots each drew.
   result = newJArray()
   for i in 0..<state.refViews.len:
     template w: untyped = state.refViews[i]
     var view = %*{"id": w.id, "name": w.name}
     if not w.gone and not w.waiting and (w.ys.len > 0 or w.note.len == 0):
       let facts = refViewFacts(w)
-      view["signal"] = %*{"explain": explain(pkReferenceSignal, facts)}
-      view["spectrum"] = %*{"explain": explain(pkReferenceSpectrum, facts)}
+      let mark = "reference.view " & $w.id & "."
+      for (key, kind) in [("signal", pkReferenceSignal), ("spectrum", pkReferenceSpectrum)]:
+        if fe.plotWasDrawn(mark & key):
+          view[key] = %*{"explain": explain(kind, facts)}
     result.add view
 
 proc slotJson(slot: CompareSlot): JsonNode =
@@ -1485,8 +1488,8 @@ proc slotJson(slot: CompareSlot): JsonNode =
     "filtered": slot.filtered,
     "filter": slot.filterWords, "shift": slot.shiftWords}
 
-proc compareJson(state: AppState): JsonNode =
-  ## Both slots, the correlation table, and what the open window’s panes tell you.
+proc compareJson(state: AppState; fe: Frontend): JsonNode =
+  ## Both slots, the correlation table, and what the drawn panes tell you.
   let p = state.comparePicture
   let t = p.table
   result = %*{"open": state.compareOpen, "slotA": slotJson(state.compareA),
@@ -1501,7 +1504,8 @@ proc compareJson(state: AppState): JsonNode =
   if state.compareOpen:
     for (key, kind) in [("signal", pkCompareSignal), ("spectrum", pkCompareSpectrum),
         ("phase", pkComparePhase), ("correlation", pkCompareCorrelation)]:
-      result[key] = %*{"explain": state.explainCompare(kind)}
+      if fe.plotWasDrawn("compare." & key & ".data"):
+        result[key] = %*{"explain": state.explainCompare(kind)}
 
 proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## The `state` tool, with pages for picks and geometry and up to 2,000 flagged survey rows.
@@ -1604,7 +1608,7 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
       "author": ProgramAuthor, "email": AuthorEmail, "copyright": CopyrightLine,
       "shortcuts": shortcuts}
   if "agent" in wanted: r["agent"] = state.agentJson()
-  if "map" in wanted: r["map"] = state.mapJson(limit)
+  if "map" in wanted: r["map"] = state.mapJson(fe, limit)
   if "quality" in wanted: r["quality"] = optionsJson(state.qualityDocs)
   if "missing" in wanted: r["missing"] = optionsJson(state.missingDocs)
   if "survey" in wanted:
@@ -1633,8 +1637,8 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
     r["plots"] = list
   if "project" in wanted: r["project"] = state.projectJson(limit)
   if "generate" in wanted: r["generate"] = fe.generateJson
-  if "references" in wanted: r["references"] = state.referencesJson
-  if "compare" in wanted: r["compare"] = state.compareJson
+  if "references" in wanted: r["references"] = state.referencesJson(fe)
+  if "compare" in wanted: r["compare"] = state.compareJson(fe)
   if "vendorMaps" in wanted: r["vendorMaps"] = state.vendorMapsJson
   if parts == nil: table.page.limit = 0 # all parts: the summaries; the rows when named
   if "picks" in wanted: r["picks"] = state.picksPart(table)
