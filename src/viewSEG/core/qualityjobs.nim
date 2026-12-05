@@ -5,7 +5,7 @@
 ## The caller lists the paths and the per-file edits. A killed trace is
 ## counted as killed, not as bad, and is not measured. An auxiliary trace
 ## is not a note. Header-dead is that finding only. Samples are read in
-## chunks of 512 traces, through the file-system layer, and each run of
+## blocks of up to 512 traces from the open recording (`qualitysamples`). Each run of
 ## one sample interval is measured at that interval. Header-dead, killed
 ## and auxiliary traces are not sample-read for their statistics, even when the chunk also
 ## holds a live trace (the first-break pass of a record that is judged reads that
@@ -54,13 +54,13 @@
 ##
 ## `folderScan` lists a folder (its subfolders only when asked) and scans its files.
 
-import std/[algorithm, atomics, math, options, os, sets, sequtils, tables]
+import std/[atomics, options, os, sets, sequtils, tables]
 import parseSEG
-import processSEG/core/[pool, rows, types, workspace]
+import processSEG/core/pool
 import processSEG/qc/amplitude
 import components, edits, filejobs, filesystem, firstbreakjobs, firstbreaks, foldactual,
-  foldjobs, itempool, jobs, join, noisearea, qualityreport, recordingkind, recordqc, relationside,
-  reportside, session, settings, state, stationmoves, surveyjobs, threads, tracerules
+  foldjobs, itempool, jobs, join, noisearea, qualityreport, qualitysamples, recordingkind, recordqc,
+  relationside, reportside, session, settings, state, stationmoves, surveyjobs, threads, tracerules
 from missingreport import StationSide
 from relationcheck import gatherReceiver
 export StationSide
@@ -233,19 +233,6 @@ proc killedSet(edits: Table[string, FileEdits]; path: string): HashSet[int] =
     for t in edits[path].shown.lists[teKilled]:
       result.incl t
 
-func wantsSamples(k: TraceKeys; killed: bool): bool =
-  k.isSeismic and k.status != tsDead and not killed
-
-proc liveSpans(f: ptr SeismicFile; part: Slice[int]; killed: HashSet[int]): seq[Slice[int]] =
-  var start = -1
-  for t in part.a .. part.b:
-    let on = wantsSamples(f[].index.keys[t], t in killed)
-    if on and start < 0: start = t
-    elif not on and start >= 0:
-      result.add start .. (t - 1)
-      start = -1
-  if start >= 0: result.add start .. part.b
-
 proc noteTrace(b: var array[StationSide, QualityBuild]; path: string; k: TraceKeys;
     sides: set[StationSide]; killed: bool; flags: set[AmplitudeFlag];
     noisyTested, weakTested: bool) =
@@ -261,26 +248,9 @@ proc noteTrace(b: var array[StationSide, QualityBuild]; path: string; k: TraceKe
       noisyTested: noisyTested, weakTested: weakTested,
       noisy: noisyTested and afNoisy in flags, weak: weakTested and afWeak in flags))
 
-func msOfUs(us: float64): float64 =
-  if us > 0 and us < Inf: us / 1000.0 else: 1.0
-
-proc failedRows(log: DiagLog; part: Slice[int]): seq[int] =
-  for d in log:
-    if d.severity >= sevError and d.loc.trace in part:
-      let row = d.loc.trace - part.a
-      if row notin result: result.add row
-  result.sort(system.cmp[int])
-
 proc readWhy(trace: int; msg: string): string =
   result = "trace " & $(trace + 1) & " could not be read"
   if msg.len > 0: result.add ": " & msg
-
-proc unreadFailed(log: DiagLog; part: Slice[int]; path: string;
-    unread: var seq[tuple[path, why: string]]): HashSet[int] =
-  for d in log:
-    if d.severity >= sevError and d.loc.trace in part and d.loc.trace notin result:
-      result.incl d.loc.trace
-      unread.add (path: path, why: readWhy(d.loc.trace, d.msg))
 
 func cutShortWhy(f: SeismicFile): string =
   for d in f.log:
@@ -374,37 +344,11 @@ proc measure(f: ptr SeismicFile; path: string; sides: set[StationSide]; killed: 
     it.checkCancelled()
     let last = min(n - 1, first + QcChunk - 1)
     let part = first .. last
-    var amps: seq[TraceAmplitude] = @[]
-    amps.setLen(part.b - part.a + 1)
-    var missed = initHashSet[int]()
-    for span in liveSpans(f, part, killed):
-      if not f[].inMemory: fs.mappedRead(path)
-      let cols = f[].maxSamples(span)
-      if cols <= 0: continue
-      var log: DiagLog
-      var failed: seq[int] = @[]
-      {.cast(gcsafe).}:
-        let samples = f[].readTraces(span, 0 ..< cols, log)
-        failed = failedRows(log, span)
-        var ws = initWorkspace()
-        ws.reserve(traceAmplitudeWorkspace(cols))
-        let read = rowBlock(samples)
-        var runAmps: seq[TraceAmplitude] = @[]
-        for run in f[].uniformRuns(span):
-          let rows = (run.a - span.a) .. (run.b - span.a)
-          var runFailed: seq[int] = @[]
-          for row in failed:
-            if row >= rows.a and row <= rows.b: runFailed.add row - rows.a
-          let meta = initChunkMeta(f[].rowsOf(run),
-            msOfUs(f[].index.keys[run.a].intervalUs), 0, runFailed)
-          let piece = read.sub(rows)
-          runAmps.setLen piece.len
-          traceAmplitudeInto(piece, meta, amplitude, runAmps, ws)
-          let at = run.a - part.a
-          for row, a in runAmps: amps[at + row] = a
-      for t in unreadFailed(log, span, path, unread): missed.incl t
-    for t in missed: missedAll.incl t
-    held.add amps
+    let measured = measureSampleBlock(f[], path, part, killed, amplitude)
+    for failure in measured.failures:
+      missedAll.incl failure.trace
+      unread.add (path: path, why: readWhy(failure.trace, failure.message))
+    held.add measured.amplitudes
     # (half of a file's share is for the reads, half for the tests)
     it.fileProgress((last + 1 + noted) div 2, n)
     while nextGather < gathers.len and gathers[nextGather].traces.b <= last:

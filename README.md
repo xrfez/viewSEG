@@ -157,8 +157,8 @@ viewSEG is released often. Next in line:
   shown, the map and agent reply say the enabled record filters are "not checked". You approve
   new file writes.
 - [Architecture](docs/architecture.md) and [building](docs/building.md)
-- File reading is [parseSEG](https://github.com/xrfez/parseSEG); filters, gains and
-  spectra are [processSEG](https://github.com/xrfez/processSEG).
+- File reading uses [parseSEG](https://github.com/xrfez/parseSEG). Filters, gains,
+  spectra and trace amplitude measurements use [processSEG](https://github.com/xrfez/processSEG).
 
 ## License
 

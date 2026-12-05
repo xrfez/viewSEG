@@ -23,6 +23,9 @@
 ## four live runs. With the bar's text the job's own units,
 ## `the_progress_reads_*` saw "1450 / 3000". With a measuring phase for each chunk after the
 ## first, `one_measuring_phase_for_the_files_in_hand` saw 3 for two files.
+##
+## Seen to fail with the amplitude flags cleared after the first block.
+## `amplitude_findings_match_across_sample_blocks` rejected the findings at trace 513.
 
 import std/[os, strutils, tables]
 import parseSEG
@@ -268,6 +271,26 @@ proc main*() =
     doAssert report.totals.traces == 7 and report.totals.killed == 1, $report.totals
     doAssert report.totals.bad == 6 and report.totals.counts[qfHeaderDead] == 1
     doAssert got.sink.result.sources.totals.traces == 0, "a source side with no file"
+
+  block amplitude_findings_match_across_sample_blocks:
+    let path = dir / "wide-amplitude.sgd"
+    let samples = [zeros(32), clippedSamples(), nanSamples()]
+    var traces: seq[tuple[line, point: float64; component: uint8; status: TraceStatus;
+      samples: seq[float32]]] = @[]
+    for i in 0..<515:
+      traces.add (70.0, float64(i + 1), 1'u8, tsLive, samples[(i + 1) mod samples.len])
+    seismicFile(path, 1, traces)
+    let got = run(@[path], none)
+    doAssert got.st == jsDone, got.error
+    doAssert got.sink.result.ok and got.sink.result.unread.len == 0, $got.sink.result.unread
+    let report = got.sink.result.receivers
+    doAssert report.totals.traces == traces.len, $report.totals
+    # Traces 510–512 end the first block. Traces 513–515 begin the next.
+    for i, finding in [qfAllZero, qfClipped, qfNonFinite]:
+      let first = stationAt(report.stations, 70, float64(510 + i))
+      let second = stationAt(report.stations, 70, float64(513 + i))
+      doAssert first.counts[finding] == 1, "missing finding at trace " & $(510 + i)
+      doAssert second.counts == first.counts, "different findings at trace " & $(513 + i)
 
   block unread_does_not_stop_the_scan:
     let one = dir / "one.sgd"

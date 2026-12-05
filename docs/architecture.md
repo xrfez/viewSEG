@@ -253,6 +253,9 @@ so the wait the user notices is never behind a long job.
   Missing traces scan (`core/missingjobs`) is the second: one item per file (open for its
   keys, tell its side, check its gathers), `MissingFile` out, added to the scan in file order
   in `take`; `tests/tmissingpool.nim` holds its report and CSV equal on 1 to 8 threads.
+  Trace quality (`core/qualityjobs`) also takes one item per file. It passes the open recording
+  to `core/qualitysamples.measureSampleBlock` for amplitude measurements and trace read errors.
+  The job assembles the measurements across block boundaries for each gather's weak and noisy tests.
 - **A job** (`JobSpec`, `JobInfo`) has a title in plain words, a lane, a state (queued,
   running, done, failed, cancelled), progress (done of total, a phase label), and the
   files it reads or needs to itself. Queued jobs can be reordered, removed or cancelled;
