@@ -59,6 +59,10 @@ An MCP client starts its server as a program and talks to it on its standard inp
 output. That program is viewSEG itself, started with `--mcp-stdio`: it opens no window,
 and passes the agent's calls to the viewSEG you are running.
 
+The MCP handshake tells the client that it can save project data and supported settings at
+`keep` or `write`. At `write` it can request supported file writes outside the project for
+you to approve in **Messages**.
+
 **Claude Code** (a `.mcp.json` in the project, or `claude mcp add`):
 
 ```json
@@ -401,7 +405,7 @@ You set the level in **Settings > Agent**, four choices:
 - **Look**: Read what is shown; change nothing.
 - **Change**: Change what is shown, for this session; nothing is kept.
 - **Keep**: Also change what the project and the settings keep. (the default)
-- **Write**: Also write files; each write asks you first.
+- **Write**: Also request supported file writes outside the project.
 
 The status line shows **Agent: <level>** while agent control is on; click it to open the
 setting. `--mcp-level=look|change|keep|write` starts one run at that level without saving it

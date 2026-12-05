@@ -187,11 +187,12 @@ viewSEG is released often. Next in line:
 - [Quick start and user guide](docs/user/QUICKSTART.md)
 - [Agent control](docs/agent-control.md): let an AI assistant operate the running program
   while you watch. Off by default and local only. You choose its level (look, change, keep
-  or write). At keep or write it can save map filters, report options and global noise options.
-  The map state shows the global noise values.
+  or write). At keep or write it can save project data and supported settings, including map
+  filters, report options and global noise options. The map state shows the global noise values.
   When no record is shown, the map and agent reply say the enabled record filters are
-  "not checked". You approve new file writes. The `project` and `survey` state responses list missing survey
-  datum grids and their download addresses when available.
+  "not checked". At write it can request supported file writes outside the
+  project for you to approve in **Messages**. The `project` and `survey` state responses list
+  missing survey datum grids and their download addresses when available.
 - [Architecture](docs/architecture.md) and [building](docs/building.md)
 - File reading uses [parseSEG](https://github.com/xrfez/parseSEG). Filters, gains,
   spectra and trace amplitude measurements use [processSEG](https://github.com/xrfez/processSEG).

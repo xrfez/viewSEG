@@ -74,9 +74,11 @@
 ## Reading the noise payload for a report command fails because that field is inaccessible.
 ## Without the noise options in the state report, "map state did not show the global noise options".
 
+## With the old initialize instructions, the handshake lacks the write approval sentence.
+
 import std/[base64, json, math, monotimes, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
-import viewSEG/core/[components, coords, crsdef, geometry, noisearea, outputbatch, outputjobs,
+import viewSEG/core/[agentlevel, components, coords, crsdef, geometry, noisearea, outputbatch, outputjobs,
   qualityjobs, receivergather, session, settingsnif, state]
 import viewSEG/remote/[protocol, schema, tools]
 import utils/[fixtures, noisefiles, sigfiles, waiting]
@@ -171,9 +173,20 @@ proc main*() =
     doAssert init["serverInfo"]["name"].getStr == "viewSEG" and
       init["serverInfo"]["version"].getStr == "9.9"
     doAssert init["capabilities"].hasKey("tools") and init["instructions"].getStr.len > 100
-    discard ask("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":
-    "1999-01-01"}}""")
-    doAssert parseJson(answer)["result"]["protocolVersion"].getStr == ProtocolVersions[0]
+    const writeSentence = "At keep or write you can save project data and supported settings, " &
+      "and at write you can request supported file writes outside the project with the user's " &
+      "approval in Messages."
+    for revision in @ProtocolVersions & @["1999-01-01"]:
+      let request = %*{"jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": revision}}
+      doAssert ask($request) == maInitialize
+      let reply = parseJson(answer)["result"]
+      let expected = if revision in ProtocolVersions: revision else: ProtocolVersions[0]
+      doAssert reply["protocolVersion"].getStr == expected
+      let instructions = reply["instructions"].getStr
+      doAssert writeSentence in instructions, revision & ": missing write approval sentence"
+      doAssert "No export or other new file is offered" notin instructions,
+        revision & ": obsolete file write clause"
     doAssert ask("""{"jsonrpc":"2.0","id":"p","method":"ping"}""") == maAnswered and
       parseJson(answer)["id"].getStr == "p" and parseJson(answer)["result"].len == 0
     doAssert ask("""{"jsonrpc":"2.0","method":"notifications/initialized"}""") == maAnswered and
@@ -212,6 +225,10 @@ proc main*() =
     doAssert s["additionalProperties"].getBool == false
     var kinds: HashSet[string]
     for k in s["properties"]["kind"]["enum"]: kinds.incl k.getStr
+    doAssert "backup database" in kinds and needOf(newCommand(ckBackupDatabase)) == nKeep and
+      ckBackupDatabase notin RaisedWithoutProject, "a project database backup is offered at keep"
+    doAssert "store reference" in kinds and needOf(newCommand(ckStoreReference)) == nKeep and
+      ckStoreReference in RaisedWithoutProject, "archive storage outside a project needs write"
     for k in CommandKind:
       doAssert (k in Offered) == ($k in kinds), $k
       # each kind decided on: offered, or refused as writing a file or as a

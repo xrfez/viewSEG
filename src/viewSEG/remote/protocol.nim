@@ -31,10 +31,11 @@ const
     "selection. Change what is shown with `command` (the same commands the windows " &
     "issue). Commands that read data (opening, showing another record, sorting, a new " &
     "gain) return at once: call `wait` before `screenshot` or `state` to see their " &
-    "result. Every call is written in the program's Messages window. No export or " &
-    "other new file is offered; a station move, a sensor and the project's patterns are " &
-    "kept in the open project. Options carry their own explanation under `options` " &
-    "in `state`."
+    "result. Every call is written in the program's Messages window. At keep or write you " &
+    "can save project data and supported settings, and at write you can request supported " &
+    "file writes outside the project with the user's approval in Messages. Options carry " &
+    "their own explanation under `options` in `state`."
+    ## Guidance on state, commands, and write approval sent to MCP clients.
 
 type
   LineStatus* = enum
