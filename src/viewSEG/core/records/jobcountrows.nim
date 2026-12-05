@@ -54,6 +54,13 @@ type
 
   StationPair = tuple[shot: int, receiver: StationKey]
 
+  ComponentId = range[0..260]
+  ComponentSet = set[ComponentId]
+
+  ComponentPopulation[K] = object
+    present: Table[K, ComponentSet]
+    kinds: array[ComponentId, set[ComponentKind]]
+
   Measurement = object
     kind: ComponentKind
     killed, nonKilled, unusable: bool
@@ -156,14 +163,14 @@ func reportingKind(keys: TraceKeys): ComponentKind =
   if keys.traceCode == 0: kindOf(keys.sensorType)
   else: kindOf(componentOf(keys))
 
-func physicalComponent(keys: TraceKeys): int =
+func physicalComponent(keys: TraceKeys): ComponentId =
   let code = componentOf(keys)
   # Group indices identify SEG-D components even when their sensor families agree.
   # SEG-Y codes for the same axis share a key outside the raw code range.
   if keys.traceCode != 0:
     let kind = kindOf(code)
     if kind != ckOther: return 256 + ord(kind)
-  result = int(code)
+  result = ComponentId(code)
 
 func measurement(t: JobTraceObservation): Measurement =
   result.kind = reportingKind(t.keys)
@@ -298,21 +305,29 @@ proc tally(row: var JobCountRow; kind: ComponentKind; m: Measurement) =
   row.all.tally(m)
   if kind != ckOther: row.components[kind].tally(m)
 
-proc countMissingComponents[K](rows: var Table[K, JobCountRow]) =
-  # Use the report's file-wide rule for the named component groups.
-  var stations = 0
-  var seenAt: array[ckHydrophone .. ckCrossline, int]
-  for row in rows.values:
-    if row.loaded > 0:
-      inc stations
+proc noteComponent[K](population: var ComponentPopulation[K]; key: K;
+    component: ComponentId; kind: ComponentKind) =
+  population.present.mgetOrPut(key, {}).incl component
+  population.kinds[component].incl kind
+
+proc countMissingComponents[K](rows: var Table[K, JobCountRow];
+    population: ComponentPopulation[K]) =
+  # The file's component plan requires at least two seen stations and at least half.
+  var seenAt: array[ComponentId, int]
+  for seen in population.present.values:
+    for component in seen:
+      inc seenAt[component]
+  var expected: ComponentSet
+  for component, n in seenAt:
+    if n >= 2 and n >= population.present.len - n:
+      expected.incl component
+  for key, seen in population.present:
+    for component in expected - seen:
+      inc rows[key].all.missingComponents
+      let kinds = population.kinds[component]
       for kind in ckHydrophone .. ckCrossline:
-        inc seenAt[kind], int(row.components[kind].traces > 0)
-  for kind in ckHydrophone .. ckCrossline:
-    if seenAt[kind] >= 2 and seenAt[kind] >= stations - seenAt[kind]:
-      for row in rows.mvalues:
-        if row.loaded > 0 and row.components[kind].traces == 0:
-          inc row.all.missingComponents
-          inc row.components[kind].missingComponents
+        if kinds == {kind}:
+          inc rows[key].components[kind].missingComponents
 
 proc countPair(row: var JobCountRow; present: int64) =
   inc row.expected
@@ -357,15 +372,20 @@ proc finishJobCountRows*(b: sink JobCountBuild; plan: JobCountPlan): JobCountRow
       noisy_tested, noisy, weak_tested, weak, duplicates
     FROM observations ORDER BY rowid
     """)
+  var sources: ComponentPopulation[int]
+  var receivers: ComponentPopulation[StationKey]
   var duplicates = 0'i64
   while observations.step():
     let pair = observations.columnPair()
     let m = observations.columnMeasurement()
+    let component = ComponentId(observations.columnInt(3))
     result.sources[pair.shot].tally(m.kind, m)
+    sources.noteComponent(pair.shot, component, m.kind)
     if plan.shots[pair.shot].valid:
       result.receivers[pair.receiver].tally(m.kind, m)
+      receivers.noteComponent(pair.receiver, component, m.kind)
     inc duplicates, observations.columnInt(13)
   if duplicates > 0:
     result.issues[(jciDuplicate, "repeated shot, receiver and component")] = duplicates
-  result.sources.countMissingComponents()
-  result.receivers.countMissingComponents()
+  result.sources.countMissingComponents(sources)
+  result.receivers.countMissingComponents(receivers)

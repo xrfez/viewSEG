@@ -5,6 +5,7 @@
 ## Seen to fail when a sliced trace could use a timed match with different or missing keys.
 ## Seen to fail without file-backed TEMP storage or its configured cache size.
 ## Seen to fail when an all-NaN first copy kept its place over a finite RMS copy.
+## Seen to fail when the component plan omitted codes outside the named groups.
 ## Repeating an unlisted receiver with another component initially diagnosed it twice.
 
 import std/[assertions, options, sets, tables]
@@ -339,6 +340,29 @@ proc main*() =
       trace(3), trace(4), trace(9)])
     doAssert b.finishJobCountRows(plan).receivers[at(3)].all.missingComponents == 0,
       "a component must occur at half of the seen stations"
+
+  block missingOtherComponent:
+    var b = initJobCountBuild("other-components.sgy")
+    var vertical = trace(1, 0, 12)
+    vertical.keys.traceCode = 12
+    var electric = trace(1, 0, 30)
+    electric.keys.traceCode = 30
+    var magnetic = trace(1, 0, 31)
+    magnetic.keys.traceCode = 31
+    b.addShotGather(plan, shot, calls, [vertical, electric, magnetic])
+    vertical.keys.rcvPoint = 2
+    electric.keys.rcvPoint = 2
+    b.addShotGather(plan, shot, calls, [vertical, electric])
+    vertical.keys.rcvPoint = 3
+    b.addShotGather(plan, shot, calls, [vertical])
+    let r = b.finishJobCountRows(plan)
+    doAssert r.receivers[at(1)].all.traces == 3, "unclassified SEG-Y codes stay distinct"
+    doAssert r.receivers[at(2)].all.missingComponents == 0,
+      "one station cannot establish an unclassified component"
+    doAssert r.receivers[at(3)].all.missingComponents == 1,
+      "an established SEG-Y code outside the named groups counts as missing"
+    for group in ckHydrophone .. ckCrossline:
+      doAssert r.receivers[at(3)].components[group].missingComponents == 0
 
   block unusableTies:
     var b = initJobCountBuild("unusable.sgy")

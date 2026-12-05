@@ -88,7 +88,9 @@ name the matched shot’s source station inside the receiver’s O calls. A call
 establishes presence once even when a trace is killed or its samples fail to decode.
 Quality counts one observation per pair and physical component. It prefers usable copies
 with finite RMS and breaks ties in recording order. SEG-D group indices remain distinct within the same
-reporting family. Equivalent SEG-Y axis codes share a key. A key with any non-killed copy also contributes to the
+reporting family. Equivalent SEG-Y axis codes share a key. Missing-component counts include every
+component that occurs at two or more stations and at least half the seen stations.
+Unclassified codes contribute to aggregate totals. A key with any non-killed copy also contributes to the
 non-killed count. Receiver rows apply log validity. Source rows keep the measurements of all
 timed shots. The reducer keeps calls, unlisted pairs and observations in a
 private SQLite workspace. Its TEMP page cache targets 2 MiB, with excess pages spilling to
