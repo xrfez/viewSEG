@@ -632,8 +632,9 @@ anew takes the points away, `ckClearSelection` takes both.
 **Job fold reduction** (`core/records/jobcountfold`). The reducer takes the source and receiver
 positions selected by the survey join, together with the call match, shot validity, component
 identity and effective kill. It uses the active grid's lookup at the survey midpoint. Within
-a recording, the first in-grid copy of each timed shot, receiver line and point, and component
-supplies one increment. When no copy lands in the grid, the identity contributes one diagnostic
+a recording, each timed shot, receiver line and point, and component supplies one increment from
+an in-grid copy; when its copies land in different bins, the copy whose receiver record is listed
+first in the survey files decides, whatever order the copies arrive in. When no copy lands in the grid, the identity contributes one diagnostic
 for an outside midpoint or for missing positions when every copy lacks a survey endpoint.
 The worker keeps up to 16,384 identities in memory before moving them into a private temporary
 SQLite database with a 1 MiB page-cache target. It releases that workspace when the reducer

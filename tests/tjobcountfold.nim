@@ -1,7 +1,8 @@
 ## Job fold uses the same survey midpoint for a shot gather and a sliced receiver gather.
 ## Seen to fail with the survey layer's receivers joined without their point codes (`geometryOf`
 ## by station alone: both sensors of a G1/H1 station in one bin), with station-key lookups,
-## with an unplaced copy claiming the identity, and with either the effective trace-kill check
+## with an unplaced copy claiming the identity, with the copy added first deciding between two
+## in-grid records (instead of the record listed first), and with either the effective trace-kill check
 ## or the workspace limit removed.
 
 import std/[assertions, importutils, os, tables, times]
@@ -119,7 +120,22 @@ proc main*() =
     var otherBin = placed
     otherBin.receiverPosition.x = 70
     reduced.add(otherBin)
-    doAssert reduced.foldCounts.bins == expected, "the first in-grid copy supplies the bin"
+    doAssert reduced.foldCounts.bins == expected, "of equal records the first copy supplies the bin"
+
+  block firstListedRecord:
+    # Receiver indices 1 (X=30) and 2 (X=70) of one line and point: one identity, two bins.
+    var first = observation(surveyPositions(header(1), survey))
+    var second = first
+    second.receiver.index = 2
+    second.receiverPosition.x = 70
+    let secondBin = grid.binAt(40, 20)
+    for (rows, bin) in [((0, 1), 0), ((1, 0), secondBin)]:
+      (first.receiverRow, second.receiverRow) = rows
+      for copies in [[first, second], [second, first]]:
+        var reduced = initJobFoldReducer(grid)
+        for trace in copies: reduced.add(trace)
+        doAssert reduced.foldCounts.bins == {bin: 1'i64}.toTable,
+          "the receiver record listed first supplies the bin, whatever the order"
 
   block eligibility:
     let trace = observation(surveyPositions(header(1), survey))
