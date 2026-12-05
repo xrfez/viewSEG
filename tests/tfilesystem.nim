@@ -23,6 +23,7 @@
 ## reported an empty failure ("empty failure").
 ## Assuming an absent lock file is available makes the ENOLCK probe report it can open.
 ## Giving the Windows probe a shared handle makes "the probe accepted a shared reader" fail.
+## The pre-install recorder check protects the Windows lock initialization at module load.
 
 import std/[monotimes, os, sequtils, strutils, times]
 import viewSEG/core/[filejobs, filekinds, threads]
@@ -166,6 +167,7 @@ proc stdOpens(text: string): seq[tuple[line: int; name: string]] =
 
 proc main*() =
 
+  doAssert uiCalls().len == 0, "the recorder is empty before install"
   install()
   let dir = getTempDir() / "viewSEG-tfilesystem-" & $getCurrentProcessId()
   createDir(dir)
