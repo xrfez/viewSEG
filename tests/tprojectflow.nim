@@ -63,6 +63,8 @@
 ## Treating an absent folder as a removal failure reports it as a leftover.
 ## Writing the document before taking the lock lets a refused New remove the winner's document.
 ## Skipping the empty-folder check under the lock lets New publish beside another writer's file.
+## Unlocking before rollback lets another New take the lock while project files still exist.
+## Removing the lock before the subfolders leaves them in place when the lock removal starts.
 import std/[algorithm, atomics, options, os, sequtils, strutils, times]
 when not defined(windows):
   from std/posix import mkfifo
@@ -409,6 +411,7 @@ proc checkRefusedNew(root: string) =
   block folderWriteRefused:
     let dir = root / "Unwritable"
     let userFile = dir / "desktop.ini"
+    let lock = dir / LockName
     createDir(dir)
     writeFile(userFile, "my notes")
     let layout = dir / ProjectLayoutName
@@ -417,9 +420,52 @@ proc checkRefusedNew(root: string) =
     st.apply Command(kind: ckNewProject, projectPath: dir)
     doAssert st.settle(st.jobs.active.len == 0 and st.projectOpening.len == 0)
     doAssert "the project folder cannot be written" in st.openRefusal, st.openRefusal
-    doAssert not fileExists(dir / LockName), "New left the lock it made"
-    doAssert toSeq(walkDir(dir)) == @[(pcFile, userFile)] and readFile(userFile) == "my notes",
+    when defined(windows):
+      doAssert fileExists(lock) and "could not remove " & lock in st.openRefusal,
+        "New did not report the lock it could not safely remove"
+    else:
+      doAssert not fileExists(lock), "New left the lock it made"
+    doAssert toSeq(walkDir(dir)).filterIt(it.path != lock) == @[(pcFile, userFile)] and
+      readFile(userFile) == "my notes",
       "New left entries after the writability check or changed the user's file"
+
+  block rollbackKeepsLock:
+    let dir = root / "Rollback while locked"
+    let doc = dir / ProjectFileName
+    let layout = dir / ProjectLayoutName
+    let lock = dir / LockName
+    let cache = dir / CacheFolder
+    let userFile = cache / "notes.txt"
+    var other = start(root / "rollback-other-config")
+    defer: discard other.shutdown()
+    fault(layout, fkHang, {foOpen})
+    defer: release(layout)
+    st.apply Command(kind: ckNewProject, projectPath: dir)
+    doAssert st.settle(hung() == 1), "New did not reach its writability check"
+    writeFile(userFile, "my notes")
+    removeDir(dir / SurveyFolder)
+    let docWrites = calls(foWrite, doc)
+    fault(doc, fkHang, {foWrite})
+    defer: release(doc)
+    when not defined(windows):
+      fault(lock, fkHang, {foWrite})
+      defer: release(lock)
+    fault(layout, fkFail, {foOpen})
+    doAssert st.settle(calls(foWrite, doc) > docWrites or hung() == 1 and
+      calls(foWrite, lock) > 0), "New did not start rollback"
+    other.apply Command(kind: ckNewProject, projectPath: dir)
+    doAssert other.settle(other.projectOpening.len == 0)
+    doAssert "has it open" in other.openRefusal, "another New took the lock during rollback"
+    release(doc)
+    when not defined(windows):
+      doAssert st.settle(calls(foWrite, lock) > 0), "New did not reach lock removal"
+      doAssert not dirExists(dir / "vendormaps"), "New removed its lock before its subfolders"
+      release(lock)
+    doAssert st.settle(st.jobs.active.len == 0 and st.projectOpening.len == 0)
+    doAssert not fileExists(doc), "New left the project document"
+    doAssert readFile(userFile) == "my notes", "New removed the user's file during rollback"
+    doAssert cache in st.openRefusal, "the refusal omitted the folder that contained the user's file"
+    doAssert dir / SurveyFolder notin st.openRefusal, "New reported a folder that was gone"
 
   block stillInUse:
     let dir = root / "New with notes"
@@ -451,7 +497,12 @@ proc checkRefusedNew(root: string) =
     defer: release(layout)
     st.apply Command(kind: ckNewProject, projectPath: dir)
     doAssert st.settle(st.jobs.active.len == 0 and st.projectOpening.len == 0)
-    doAssert toSeq(walkDir(dir)) == @[(pcFile, probe)], "New left entries besides the write probe"
+    let entries = toSeq(walkDir(dir))
+    when defined(windows):
+      doAssert entries.filterIt(it.path != dir / LockName) == @[(pcFile, probe)],
+        "New left entries besides the lock and the write probe"
+    else:
+      doAssert entries == @[(pcFile, probe)], "New left entries besides the write probe"
     doAssert "could not remove " & probe in st.openRefusal, "the refusal omitted the write probe"
   doAssert uiCalls().len == 0, $uiCalls()
 

@@ -921,6 +921,13 @@ type
     available*: bool ## the lock was taken and released
     failure*: string ## an error opening or checking it, distinct from a held lock
 
+when not defined(windows):
+  proc namesLockedFile(path: string; fd: cint): bool {.raises: [OSError].} =
+    enter(foStat, path)
+    var held, named: posix.Stat
+    result = posix.fstat(fd, held) == 0 and posix.stat(path.cstring, named) == 0 and
+      idOf(held) == idOf(named)
+
 proc tryFileLock(path: string; wait: Duration; trackCreation: bool): FileLock {.raises: [].} =
   try:
     enter(foOpen, path)
@@ -959,8 +966,16 @@ proc tryFileLock(path: string; wait: Duration; trackCreation: bool): FileLock {.
     while true:
       # per open file: two locks of one program on the same file exclude each other too
       if c_flock(fd, LockEx or LockNb) == 0:
-        result.fd = fd
-        result.locked = true
+        # A rollback can unlink the old file while this opener still has it open.
+        try:
+          if namesLockedFile(path, fd):
+            result.fd = fd
+            result.locked = true
+            return
+          result.failure = "the lock file changed or could not be checked"
+        except OSError as e:
+          result.failure = e.msg
+        discard posix.close(fd)
         return
       let err = osLastError()
       # EAGAIN / EWOULDBLOCK: another program holds it. EINTR is retried for
@@ -989,6 +1004,7 @@ proc lockFile*(_: FileSystem; path: string; wait: Duration;
   ## fails for another reason (a drive without locks, no lock records left).
   ## The system lets it go when the program ends, however it ends. Let it go
   ## with `unlock`. A database file is never locked here (`failure` says so).
+  ## On POSIX, an open lock file that no longer matches `path` is refused.
   ## With `trackCreation`, `created` reports whether this call made the file,
   ## even when taking the lock then fails.
   result = tryFileLock(path, wait, trackCreation)
@@ -999,6 +1015,17 @@ proc unlock*(_: FileSystem; l: var FileLock) {.raises: [].} =
     when defined(windows): discard winlean.closeHandle(l.handle)
     else: discard posix.close(l.fd)
     l.locked = false
+
+proc tryRemoveCreatedLock*(_: FileSystem; path: string; l: FileLock): bool {.raises: [].} =
+  ## Takes back the file created by `lockFile` at `path`, keeping its lock held.
+  ## True if this call has no file to take back or the created file is gone.
+  ## On Windows the exclusive handle prevents removal, so the file is kept.
+  if not l.created: return true
+  when defined(windows):
+    result = false
+  else:
+    var held: posix.Stat
+    result = l.locked and posix.fstat(l.fd, held) == 0 and removeOurs(path, idOf(held))
 
 proc probeLockFile*(_: FileSystem; path: string): LockProbe {.raises: [].} =
   ## Tries the lock once, creates the lock file if needed, then releases any lock taken.

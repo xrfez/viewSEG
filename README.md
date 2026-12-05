@@ -139,8 +139,8 @@ If the default also fails, viewSEG shows both
 reasons in a dialog, saves the full paths in the startup log and quits. If viewSEG cannot restart
 after a project change, the message box and log show the system's reason.
 New project locks the destination and checks that it is empty before writing the project.
-When its lock or folder writability check fails, viewSEG removes what it just created and
-names any files or folders it could not remove.
+When its lock or folder writability check fails, viewSEG removes what it just created while
+keeping any lock it acquired. The refusal names anything it could not safely remove.
 
 **Spectra and analysis.** Amplitude spectra of any window of traces, live as you move,
 plus correlation of uncorrelated vibroseis records, slicing of continuous recordings by

@@ -26,6 +26,8 @@
 ## Reopening an exclusively created lock file leaves the original descriptor open.
 ## Giving the Windows probe a shared handle makes "the probe accepted a shared reader" fail.
 ## The pre-install recorder check protects the Windows lock initialization at module load.
+## Skipping the POSIX pathname check accepts a lock on a file whose name was replaced.
+## Allowing removal after unlock lets the old lock remove the file while another caller holds it.
 
 import std/[monotimes, os, sequtils, strutils, times]
 import viewSEG/core/[filejobs, filekinds, threads]
@@ -357,6 +359,39 @@ proc main*() =
       var ours = fs.lockFile(path, initDuration())
       doAssert ours.locked, "the failed lock left the file held: " & ours.failure
       fs.unlock(ours)
+
+  when not defined(windows):
+    block aLockOnAReplacedNameIsRefused:
+      let path = dir / "changed.lock"
+      fault(path, fkHang, {foStat})
+      defer: release(path)
+      proc take(path: string) {.thread.} =
+        markWorkerThread()
+        var attempt = fs.lockFile(path, initDuration())
+        defer: fs.unlock(attempt)
+        doAssert not attempt.locked and attempt.failure.len > 0,
+          "accepted a lock on a file whose name was replaced"
+      var t: Thread[string]
+      createThread(t, take, path)
+      doAssert waitUntil(hung() == 1), "the lock did not check its pathname"
+      moveFile(path, path & ".old")
+      writeFile(path, "replacement")
+      release(path)
+      joinThread(t)
+      var current = fs.lockFile(path, initDuration())
+      defer: fs.unlock(current)
+      doAssert current.locked and readFile(path) == "replacement"
+
+    block anUnlockedFileCannotBeRemoved:
+      let path = dir / "unlocked.lock"
+      var old = fs.lockFile(path, initDuration(), trackCreation = true)
+      doAssert old.locked and old.created
+      fs.unlock(old)
+      var current = fs.lockFile(path, initDuration())
+      defer: fs.unlock(current)
+      doAssert current.locked
+      doAssert not fs.tryRemoveCreatedLock(path, old) and fileExists(path),
+        "an old lock removed the file while another caller held it"
 
   when defined(windows):
     block aSharedReaderPreventsAnExclusiveLock:

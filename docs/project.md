@@ -668,7 +668,9 @@ New takes the destination lock before checking the folder and writing the projec
 and vendor notes. The folder must be empty apart from the lock and file manager files.
 If the new project's lock or folder writability check fails, viewSEG removes the files and
 empty folders it just made. A folder that was already there and its contents are preserved.
-The refusal names any new files or folders that viewSEG could not remove.
+It holds the lock through cleanup. On Windows the exclusive handle prevents safe removal of
+the lock file during cleanup, so the file stays and can be reused on retry. The refusal names
+any new files or folders that viewSEG could not remove.
 
 **A project change is a new start of the program.** **Project > Open project...** (a folder
 dialog), **Project > Recent projects**, a drop of a project folder, **Project > New project**

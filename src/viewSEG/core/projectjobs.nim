@@ -137,11 +137,17 @@ proc newProjectId*(): string =
 
 type ProjectCreation = object
   dirs, files: seq[string]
+  rootDirs: int ## the prefix of dirs ending at the destination, before its subfolders
 
-proc takeBack(made: ProjectCreation): seq[string] =
+proc takeBack(made: ProjectCreation; lockPath: string; lock: var FileLock): seq[string] =
+  defer: fs.unlock(lock)
   for i in countdown(made.files.high, 0):
     if not fs.tryRemoveFile(made.files[i]): result.add made.files[i]
-  for i in countdown(made.dirs.high, 0):
+  for i in countdown(made.dirs.high, made.rootDirs):
+    if not fs.tryRemoveEmptyDir(made.dirs[i]): result.add made.dirs[i]
+  if not fs.tryRemoveCreatedLock(lockPath, lock): result.add lockPath
+  # The lock's containing folder can only be empty after its entry is gone.
+  for i in countdown(made.rootDirs - 1, 0):
     if not fs.tryRemoveEmptyDir(made.dirs[i]): result.add made.dirs[i]
 
 proc makeProjectDir(dir: string; made: var ProjectCreation) =
@@ -564,6 +570,7 @@ proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
     np: NewProject; probe = false): ProjectNews =
   result = ProjectNews(dir: dir, kind: pnOpened, created: make)
   var made = ProjectCreation()
+  let lockPath = dir / LockName
   {.cast(gcsafe).}:
     try:
       let doc = documentOf(dir)
@@ -580,20 +587,19 @@ proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
             raise newException(IOError, "it would be inside its data folder " & d &
               ", and data folders are never written to")
         if not fs.dirExists(dir): makeProjectDir(dir, made)
+        made.rootDirs = made.dirs.len
       else:
         var text = ""
         let why = readDocument(doc, text)
         if why.len > 0: raise newException(IOError, ProjectFileName & " cannot be read (" &
           why & ")")
         result.doc = readProject(text, ProjectFileName, result.problems)
-      let lockPath = dir / LockName
       var check: LockProbe
       if probe:
         check = fs.probeLockFile(lockPath)
       else:
         letGo(0, dir) # (a close of this project not yet carried out: see `stageRelease`)
         result.lock = fs.lockFile(lockPath, initDuration(), trackCreation = result.created)
-        if result.lock.created and result.lock.locked: made.files.add lockPath
         check = LockProbe(available: result.lock.locked, failure: result.lock.failure)
       if not check.available:
         try: result.owner = readOwner(fs.readFile(dir / OwnerName))
@@ -607,10 +613,11 @@ proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
           result.refusal = "the project folder cannot be written (" & why & ")"
       if result.doc.name.len == 0: result.doc.name = untitled(dir)
       if result.refusal.len > 0:
-        if result.lock.locked: fs.unlock(result.lock)
         if result.created:
-          let left = made.takeBack()
+          let left = made.takeBack(lockPath, result.lock)
           if left.len > 0: result.refusal.add "; could not remove " & left.join(", ")
+        else:
+          fs.unlock(result.lock)
         ctx.setPhase(result.refusal)
         return
       if probe: return
@@ -642,8 +649,8 @@ proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
       if result.lock.locked: fs.unlock(result.lock)
       raise
     except CatchableError as e:
-      if result.lock.locked: fs.unlock(result.lock)
-      if result.created: discard made.takeBack()
+      if result.created: discard made.takeBack(lockPath, result.lock)
+      else: fs.unlock(result.lock)
       result.failure = e.msg.splitLines()[0]
 
 proc postResult(to: Poster; ctx: JobContext; news: sink ProjectNews; failure: string) =
@@ -658,7 +665,8 @@ proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
   ## destination and makes the project if the folder is empty. With `orMake` it makes
   ## the project only if there is no project document.
   ## If locking or writing is refused after creation, removes the new files and
-  ## empty folders it made, and names any it could not remove in the refusal.
+  ## empty folders it made and names any it could not remove in the refusal. It
+  ## holds any lock it took through cleanup and only removes a lock file it made.
   ## With `writes`, it waits for earlier writes, including a fast reopen's project save.
   ## An open that is refused posts the reason and fails the job.
   ## After taking the lock, it removes abandoned survey backups and temporaries.
