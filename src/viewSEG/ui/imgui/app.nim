@@ -292,6 +292,8 @@ type
       ## where vendor header maps are loaded from (besides the project's), in
       ## order of preference; default: `<configDir>/vendormaps`, the program's
       ## and `PARSESEG_VENDOR_PATH`'s folders. Only with `persist`.
+    prepareVendorFolder*: string
+      ## program folder to prepare on the vendor worker, if given
     version*: string
       ## the program's version, logged first ("" for none)
     windowSize*: (int, int)
@@ -2418,14 +2420,13 @@ proc followLayouts(ui: var Ui) =
     ui.arrangeNext = none(string)
 
 proc defaultVendorFolders(ctx: PathContext; configDir: string): seq[VendorFolder] =
-  ## The user's folder (`<configDir>/vendormaps`, there or not), then the
-  ## program's and the environment's that exist.
-  result = @[VendorFolder(dir: configDir / VendorFolderName, origin: voUser)]
-  for (dir, source) in ctx.vendorMapSources:
-    case source
-    of vsUser: discard
-    of vsProgram: result.add VendorFolder(dir: dir, origin: voProgram)
-    of vsEnvironment: result.add VendorFolder(dir: dir, origin: voEnvironment)
+  ## The paths the vendor loader will check, in search order.
+  for (dir, source) in ctx.vendorMapPaths(configDir):
+    let origin = case source
+      of vsUser: voUser
+      of vsProgram: voProgram
+      of vsEnvironment: voEnvironment
+    result.add VendorFolder(dir: dir, origin: origin)
 
 proc initUi(window: ptr SDL_Window; opts: RunOptions; loaded: LoadedSettings;
     configDir: string): Ui =
@@ -2463,8 +2464,9 @@ proc initUi(window: ptr SDL_Window; opts: RunOptions; loaded: LoadedSettings;
     result.core.rememberFilesIn(configDir)
     result.core.keepLayoutsIn(configDir, assets)
     result.core.keepDefaultProjectIn(configDir)
-    result.core.setVendorFolders(if opts.vendorFolders.isSome: opts.vendorFolders.get
-                                 else: defaultVendorFolders(ctx, configDir))
+    let folders = if opts.vendorFolders.isSome: opts.vendorFolders.get
+                  else: defaultVendorFolders(ctx, configDir)
+    result.core.setVendorFolders(folders, prepare = opts.prepareVendorFolder)
     result.core.setGridFolders(ctx.gridSearchPaths(configDir / GridFolderName))
     result.keepsLayouts = true
   if opts.agentLevel.isSome: result.core.useLiveAgentLevel(opts.agentLevel.get)

@@ -171,14 +171,14 @@ type VendorSource* = enum
 const VendorFolderName = "vendormaps"
   ## the folder of vendor header maps, beside the program and in every project
 
-proc vendorMapCandidates*(c: PathContext): seq[(string, VendorSource, bool)] =
-  ## The directories to search for parseSEG vendor header maps (`*.nif`), in
-  ## order of preference, each with where it comes from and whether it exists:
-  ## the user's own (`<configDir>/vendormaps`), the ones beside the program
+proc vendorMapPaths*(c: PathContext; settingsDir: string): seq[(string, VendorSource)] =
+  ## The search paths for parseSEG vendor header maps (`*.nif`), in order of
+  ## preference and with their sources: the user's own (`<settingsDir>/vendormaps`),
+  ## the ones beside the program
   ## (`<appDir>/vendormaps`, then `<appDir>/../vendormaps`: development, as in
   ## `assetDirs`), then each directory in `PARSESEG_VENDOR_PATH`. Each once.
   var candidates: seq[(string, VendorSource)] = @[
-    (join(c.os, c.configDir, VendorFolderName), vsUser),
+    (join(c.os, settingsDir, VendorFolderName), vsUser),
     (join(c.os, c.appDir, VendorFolderName), vsProgram),
     (join(c.os, parentOf(c.os, c.appDir), VendorFolderName), vsProgram)]
   for d in c.env(VendorPathVar).split(if c.os == ofWindows: ';' else: ':'):
@@ -187,7 +187,12 @@ proc vendorMapCandidates*(c: PathContext): seq[(string, VendorSource, bool)] =
   for (d, source) in candidates:
     if d.len > 0 and d notin seen:
       seen.add d
-      result.add (d, source, c.isDir(d))
+      result.add (d, source)
+
+proc vendorMapCandidates*(c: PathContext): seq[(string, VendorSource, bool)] =
+  ## The vendor map search paths with their sources and whether they exist.
+  for (d, source) in c.vendorMapPaths(c.configDir):
+    result.add (d, source, c.isDir(d))
 
 proc vendorMapSources*(c: PathContext): seq[(string, VendorSource)] =
   ## `vendorMapCandidates` that exist.
@@ -293,21 +298,6 @@ proc gridDirs*(): seq[string] =
 proc vendorMapSources*(): seq[(string, VendorSource)] =
   ## The vendor header map search list of this process, with each folder's source.
   currentContext().vendorMapSources
-
-proc prepareVendorDir*(dir: string; notes: openArray[(string, string)]): bool =
-  ## Makes the vendor map folder `dir` if it is not there, and each of `notes`
-  ## (file name, text) in it that is not there; never replaces a file. Never
-  ## fails: false when the folder is not there at the end (a folder that cannot
-  ## be written to is left alone, and the program says nothing of it).
-  try:
-    createDir(dir)
-    for (name, text) in notes:
-      # one note, not two: a README.md already there is the note
-      if name == "README.txt" and fileExists(dir / "README.md"): continue
-      if not fileExists(dir / name): writeFile(dir / name, text)
-  except IOError, OSError:
-    discard
-  result = dirExists(dir)
 
 proc agentSocket*(): string =
   ## Agent control's default socket for this process (`agentSocket(c)`);

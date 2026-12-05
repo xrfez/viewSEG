@@ -62,7 +62,7 @@ const
     ("ui/imgui/app.nim", "fileExists createDir writeFile",
       "the theme chosen; the start-up failure's log, before any window"),
     ("ui/imgui/fonts.nim", "fileExists readFile", "the bundled fonts, at start"),
-    ("platform/paths.nim", "dirExists fileExists writeFile removeFile createDir",
+    ("platform/paths.nim", "dirExists writeFile removeFile createDir",
       "the program's own folders, probed at start"),
     ("platform/diskspace.nim", "dirExists",
       "free space of the drive a folder is on; a missing folder is walked to its parent"),

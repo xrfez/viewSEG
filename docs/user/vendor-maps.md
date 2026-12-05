@@ -16,13 +16,14 @@ viewSEG loads every `*.nif` file of these `vendormaps` folders, in this order of
    alone). Use it for maps that belong to one job: they travel with the project.
 2. **Yours**: `vendormaps` in your viewSEG settings folder (`viewSEG --paths` prints where
    that is). Make the folder if it is not there.
-3. **Beside the program**: `vendormaps` next to the viewSEG executable. A release comes with
-   one; viewSEG makes it at start when the program's folder can be written to, and says
-   nothing when it cannot.
+3. **Beside the program**: `vendormaps` next to the viewSEG executable, then `vendormaps` one
+   directory above it. A release comes with the adjacent folder. The background loader makes
+   that folder when the program's folder can be written to.
 4. **The environment's**: each folder named in `PARSESEG_VENDOR_PATH`.
 
-`viewSEG --paths` lists the folders that exist, and `State`'s `vendorMaps` (agent control)
-says what each gave.
+`viewSEG --paths` checks the folders. The desktop builds the same list at startup and lets
+its background loader check which folders exist. `State`'s `vendorMaps` (agent control)
+reports the folders and what each gave after loading.
 
 Each folder viewSEG makes holds `README.txt` and `WRITING-A-MAP.md`, the guide to the format of
 a map. A file already there is never replaced.

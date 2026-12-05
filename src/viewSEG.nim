@@ -292,9 +292,8 @@ proc runProgram*(params: seq[string]) =
       cmd.tool, cmd.arguments, cmd.png)
   of caRun:
     echo versionLine()
-    # beside the program, when its folder can be written to (else left alone, quietly)
-    discard prepareVendorDir(appDir() / "vendormaps", VendorNotes)
     quit run(RunOptions(openPaths: cmd.files, persist: true,
+      prepareVendorFolder: appDir() / VendorFolderName,
       version: ViewSEGVersion & " (parseSEG " & ParseSEGVersion & ", processSEG " &
         ProcessSEGVersion & ")",
       agent: cmd.agent, agentSocket: if cmd.socket.len > 0: absolutePath(cmd.socket) else: "",

@@ -229,6 +229,19 @@ func appliesTo*(m: VendorMap): string =
     if t.name notin names: names.add t.name
   if names.len > 0: result.add "; decodes " & names.join(", ")
 
+proc prepareVendorDir*(dir: string; notes: openArray[(string, string)]): bool =
+  ## Makes the vendor map folder and its missing notes. A README.md counts as the
+  ## readme. A folder that cannot be written to is left alone. Returns whether
+  ## the folder exists afterward. Call from a worker.
+  try:
+    fs.createDir(dir)
+    for (name, text) in notes:
+      if name == VendorReadmeName and fs.fileExists(dir / "README.md"): continue
+      if not fs.fileExists(dir / name): fs.writeTextAtomic(dir / name, text)
+  except CatchableError:
+    discard
+  result = fs.dirExists(dir)
+
 proc mapFiles(dir: string; problems: var seq[VendorProblem]): seq[string] =
   ## The `*.nif` files of `dir`, by name.
   try:

@@ -885,7 +885,10 @@ are read on the open job too (`StanzaFact`, `UserDataFact`).
 **Vendor header maps** (`core/vendormaps`, `core/vendorjobs`, docs/user/vendor-maps.md). The
 frontend gives `core` the folders (`setVendorFolders`: the settings folder's, beside the
 program's, the environment's; `platform/paths` knows where they are); `core` puts the project's
-first. A load (`loadVendorFolders`, a job: it reads the disk through the seam) goes through
+first. The frontend builds the search paths without checking whether the folders exist.
+The vendor job runs on the peeks lane, independently of startup project opening. It prepares
+the program's adjacent folder at launch, then checks the folders through the filesystem seam.
+A load (`loadVendorFolders`) goes through
 parseSEG's `loadVendorMap`, `checkVendorMap` and `addMap` into one `VendorRegistry`, published
 for the threads that decode (`currentVendors`); it is made again when a project opens or
 closes and by `ckReloadVendors`. The Headers window's reader decodes the file shown

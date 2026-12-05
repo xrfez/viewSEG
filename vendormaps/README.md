@@ -59,14 +59,14 @@ two equally specific maps of different names, the one of the folder first in thi
 
 1. the `vendormaps` folder of the project open;
 2. your own folder, `vendormaps/` in the settings folder;
-3. this folder, `vendormaps/`, next to the program;
+3. this folder, `vendormaps/`, next to the program, then `vendormaps/` one directory above it;
 4. every folder listed in the environment variable `PARSESEG_VENDOR_PATH` (separated by `:`
    on Linux and macOS, `;` on Windows).
 
 Run `viewSEG --paths` to see the folders in use on your machine (the `vendormaps:` lines).
 
 Messages says how many maps were loaded from where, and why a map that could not be read was
-left out.
+left out. The desktop checks and reads the folders in the background.
 
 Leave the files of this folder as they are when it came with a release: a new release replaces
 them. Keep your own maps in your settings folder or in the project.

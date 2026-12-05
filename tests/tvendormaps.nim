@@ -33,7 +33,6 @@
 import std/[os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[filesystem, state, vendormaps]
-import viewSEG/platform/paths
 import utils/[fixtures, waiting]
 
 const
@@ -339,7 +338,8 @@ proc main*() =
       doAssert readFile(beside / "vendormaps" / VendorGuideName) == VendorGuide
       writeFile(beside / "vendormaps" / VendorReadmeName, "kept")
       doAssert prepareVendorDir(beside / "vendormaps", VendorNotes)
-      doAssert readFile(beside / "vendormaps" / VendorReadmeName) == "kept"
+      doAssert readFile(beside / "vendormaps" / VendorReadmeName) == "kept",
+        "preparing the folder overwrote its existing readme"
       let locked = fx.dir / "locked"
       createDir(locked)
       setFilePermissions(locked, {fpUserRead, fpUserExec})

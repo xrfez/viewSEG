@@ -63,6 +63,8 @@ is imported, and a seismic file whose headers state systems and none of them is 
 about once.
 Startup records the coordinate grid search paths. The coordinate-system chooser checks
 those paths, counts grid files and creates the project grids folder in background jobs.
+The vendor-map loader also checks its search folders in the background, independently of
+opening the startup project.
 Survey import, project reopen and underlay placement use the same paths to find datum grids.
 Each row shows its count when available, and program rows show their full paths.
 The chooser shows why a folder could not be read completely or created, including

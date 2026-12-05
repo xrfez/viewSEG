@@ -10339,22 +10339,19 @@ proc vendorFolders(state: AppState): seq[VendorFolder] =
     result.add VendorFolder(dir: state.project.dir.partOf(VendorFolderName), origin: voProject)
   result.add state.vendor.folders
 
-proc reloadVendorMaps(state: var AppState; loud = false) =
-  ## Reads the vendor header maps again, on a job; `takeVendor` takes them in.
-  ## A load that says what the one before did (a project opened without maps of
-  ## its own) is quiet unless it was asked for (`loud`).
+proc reloadVendorMaps(state: var AppState; loud = false; prepare = "") =
+  ## Reads vendor maps on the peeks lane so a stalled folder cannot hold up project opening.
+  ## Repeated results are quiet unless requested (`loud`).
   state.vendor.loud = loud
   inc state.vendor.asked
   state.vendor.job = state.jobs.submit(JobSpec(title: "Read the vendor header maps",
-    lane: jlInteractive), vendorWork(state.vendorFolders, state.vendor.asked,
-    state.inbox.poster))
+    lane: jlPeeks), vendorWork(state.vendorFolders, state.vendor.asked, state.inbox.poster, prepare))
 
-proc setVendorFolders*(state: var AppState; folders: sink seq[VendorFolder]) =
-  ## The folders to load vendor header maps from besides the project's (the
-  ## user's settings folder, beside the program, the environment's), in order
-  ## of preference; loads them.
+proc setVendorFolders*(state: var AppState; folders: sink seq[VendorFolder]; prepare = "") =
+  ## Loads the folders besides the project's in preference order on a worker.
+  ## If named, `prepare` is the program's folder to prepare before loading.
   state.vendor.folders = folders
-  state.reloadVendorMaps()
+  state.reloadVendorMaps(prepare = prepare)
 
 proc setGridFolders*(state: var AppState; dirs: sink seq[string]) =
   ## Stores the settings and program grid paths, in order of preference.
