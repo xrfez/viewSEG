@@ -26,9 +26,9 @@
 ## "the file was not matched to the project's survey"; with the survey made
 ## again from the copies instead of `survey.bin` at open, "the survey is not
 ## on the map: 0" (the copies' new store, not their layers).
-## With the remove command ending New Project directly, its owner did not wait for the inbox.
 ## With the waiting-row check removed, waiting removal erased the finished New Project.
 ## With New Project offered removal in the window, its waiting row showed a trash button.
+## Without the queue's waiting removal check, New Project did not stay queued.
 ## With the kill sent while the shown file is still being checked, it is ignored once ("its edits
 ## wait") and "the kill is not back".
 ## With Open requesting a restart before inspecting the folder, "empty: Open asked to restart".
@@ -304,7 +304,7 @@ proc main*() =
     let config = fx.dir / "config"
     let before = listing(field)
     var joined: TraceKeys
-    block removedNew:
+    block refusedNewRemoval:
       let settings = fx.dir / "config-remove-new"
       var st = start(settings)
       st.keepDefaultProjectIn(settings)
@@ -313,33 +313,32 @@ proc main*() =
       st.relaunchOnProjectChange(true)
       var gate: Gate
       defer: gate.open()
-      discard st.jobs.submit(JobSpec(title: "Hold project work"),
+      let blocker = st.jobs.submit(JobSpec(title: "Hold project work"),
         proc (ctx: JobContext) {.gcsafe.} =
         {.cast(gcsafe).}: gate.waitAt(ctx))
-      let abandoned = fx.dir / "removed-project"
-      st.apply Command(kind: ckNewProject, projectPath: abandoned)
+      doAssert waitUntil(st.jobs.info(blocker).get.state == jsRunning), "the lane was not held"
+      let kept = fx.dir / "kept-project"
+      st.apply Command(kind: ckNewProject, projectPath: kept)
       let waiting = st.jobs.active[^1]
       doAssert waiting.state == jsQueued and waiting.spec.title.startsWith("Make the project")
       let rows = jobRows(st.jobs.list, st.jobs.queues, fs.now())
       doAssert rows.queued.len == 1 and rows.queued[0].id == waiting.id and
         not rows.queued[0].canRemove, "waiting New Project had a trash button"
       st.apply Command(kind: ckRemoveJob, job: waiting.id)
-      doAssert st.projectOpening.len > 0,
-        "the remove command ended New Project before the jobs inbox was drained"
       discard st.drainInbox()
-      doAssert st.projectOpening.len == 0 and not st.relaunchWanted and
-        not fileExists(abandoned / "project.nif"), "New Project did not end cancelled"
-      let kept = fx.dir / "finished-project"
-      st.apply Command(kind: ckNewProject, projectPath: kept)
-      let next = st.jobs.active[^1]
-      doAssert next.state == jsQueued and next.spec.title.startsWith("Make the project")
+      let stillWaiting = st.jobs.info(waiting.id)
+      doAssert stillWaiting.isSome and stillWaiting.get.state == jsQueued and
+        st.projectOpening.len > 0 and not st.relaunchWanted and
+        not fileExists(kept / "project.nif") and
+        "cannot be removed" in st.log[st.log.len - 1].text, "New Project did not stay queued"
       gate.open()
-      doAssert waitUntil(st.jobs.info(next.id).get.state == jsDone),
-        "the next New Project did not finish"
-      st.apply Command(kind: ckRemoveJob, job: next.id, queuedOnly: true)
-      doAssert st.jobs.info(next.id).isSome, "waiting removal erased the finished New Project"
+      doAssert waitUntil(st.jobs.info(waiting.id).get.state == jsDone),
+        "the queued New Project did not finish"
+      st.apply Command(kind: ckRemoveJob, job: waiting.id, queuedOnly: true)
+      doAssert st.jobs.info(waiting.id).isSome, "waiting removal erased the finished New Project"
       doAssert st.settle(st.relaunchWanted and st.relaunchProject == kept),
         "the finished New Project did not request a restart"
+      doAssert fileExists(kept / "project.nif"), "the queued project was not created"
       discard st.shutdown()
     block made:
       var st = start(config)
