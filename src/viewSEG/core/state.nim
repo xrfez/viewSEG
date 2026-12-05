@@ -13299,6 +13299,7 @@ proc onFinished(state: var AppState; job: JobInfo) =
     return
   case job.state
   of jsFailed:
+    if job.errorReported: return
     if not carriedEnd: state.log.add(sevError, "jobs", job.spec.title & " failed: " & job.error)
     if job.spec.lane == jlBackground:
       state.notify(sevError, job.spec.title & " failed: " & job.error)

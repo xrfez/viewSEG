@@ -1069,9 +1069,10 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy
         raise
       except CatchableError as e:
         dropCopies(tmps)
-        news.keptFailure = e.msg.splitLines()[0]
+        let failure = e.msg.splitLines()[0]
+        news.keptFailure = failure
         to.post(ctx.id, news)
-        raise
+        raise newException(ReportedJobError, failure)
     to.post(ctx.id, news)
 
 proc updateSurveyWork*(dir: string; copies: seq[SurveyCopy]; originals: seq[OriginalLook];
@@ -1149,9 +1150,10 @@ proc updateSurveyWork*(dir: string; copies: seq[SurveyCopy]; originals: seq[Orig
         raise
       except CatchableError as e:
         dropCopies(tmps)
-        news.keptFailure = e.msg.splitLines()[0]
+        let failure = e.msg.splitLines()[0]
+        news.keptFailure = failure
         to.post(ctx.id, news)
-        raise
+        raise newException(ReportedJobError, failure)
     to.post(ctx.id, news)
 
 func roleOf(k: SpsPointKind): PointRole {.inline.} =

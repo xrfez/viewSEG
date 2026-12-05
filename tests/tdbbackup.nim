@@ -165,6 +165,8 @@ proc main*() =
         let ended = st.jobs.list.filterIt(it.spec.title == "Backup the records database")[^1]
         doAssert ended.state == jsFailed and "cannot place" in ended.error,
           "Backup ended " & $ended.state & " with error '" & ended.error & "'"
+        doAssert st.saidText(serial).count(ended.error) == 1, st.saidText(serial)
+        doAssert not st.notices.anyIt(ended.error in it.text), "Notice repeated the backup error"
         doAssert not st.said("Backed up", serial), st.saidText(serial)
         doAssert readFile(copy) == before, "the copy was replaced"
       finally:

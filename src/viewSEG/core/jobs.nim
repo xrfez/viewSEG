@@ -40,7 +40,8 @@
 ## - **Outcome.** Work that returns is done. Work that raises a
 ##   `CatchableError` failed, with the exception's message, unless a cancel
 ##   was asked for first or it raised `JobCancelledError`: then it is
-##   cancelled. A `Defect` is a bug and ends the program.
+##   cancelled. A `ReportedJobError` also tells the UI the error was posted.
+##   A `Defect` is a bug and ends the program.
 ## - **Work that does not answer** (a network drive that stopped answering
 ##   holds its thread in the kernel, where no cancel reaches it). A running
 ##   job *beats* each time it reports (`progress`, `setPhase`); one that has
@@ -147,6 +148,7 @@ type
     state*: JobState
     progress*: JobProgress
     error*: string                               ## why it failed; "" otherwise
+    errorReported*: bool                         ## the worker posted its own error
     cancelRequested*: bool                       ## a cancel was asked for while it ran
     queuedAt*, startedAt*, finishedAt*: MonoTime ## zero until they happen
     cancelAt*: MonoTime                          ## when the cancel was asked for (`fs.now`); zero for none
@@ -345,6 +347,7 @@ proc runner(arg: RunnerArg) {.thread.} =
     release q.lock
 
     var error = ""
+    var errorReported = false
     var gaveUp = false
     if jobDelay > 0: sleep jobDelay
     try:
@@ -353,6 +356,7 @@ proc runner(arg: RunnerArg) {.thread.} =
       gaveUp = true
     except CatchableError as e:
       error = if e.msg.len > 0: e.msg else: $e.name
+      errorReported = e of ReportedJobError
     work = nil # what the work holds is released here, outside the lock
     clearCycleRoots() # e.g. a caught exception; nothing this thread listed outlives the job
     callHook(id, "", back = true)
@@ -375,6 +379,7 @@ proc runner(arg: RunnerArg) {.thread.} =
         if gaveUp or (error.len > 0 and q.recs[j].info.cancelRequested): jsCancelled
         elif error.len > 0: jsFailed
         else: jsDone
+      q.recs[j].info.errorReported = errorReported
       q.finish(j, state, if state == jsFailed: error else: "")
     broadcast(q.changed) # its files are free: a job in the other lane may start
   release q.lock

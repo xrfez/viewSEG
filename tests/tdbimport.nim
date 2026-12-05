@@ -260,6 +260,8 @@ proc main*() =
         for e in st.log.since(serial):
           if e.source == "project" and "could not be read" in e.text: inc reports
         doAssert reports == 1, "the import posted " & $reports & " copy errors"
+        doAssert st.saidText(serial).count(ended.error) == 1, st.saidText(serial)
+        doAssert not st.notices.anyIt(ended.error in it.text), "Notice repeated the import error"
         doAssert not st.said("Imported the records database", serial), st.saidText(serial)
         doAssert readFile(st.recordsFile) == before
       finally:

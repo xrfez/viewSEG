@@ -127,6 +127,9 @@ object are refused at once), 2 when no viewSEG of yours listens.
 | `screenshot` | `strip` (instead of `window`: the picks' strip, below), `window`: `window` (the whole window, default), `plot` (the Seismic window's picture of the traces alone, as drawn: turned when time runs across), `seismic`, `aux` (the Aux window), `aux plot` (its picture of the traces alone), `map` (the Map window), `files`, `records`, `headers` (the Headers window), `messages`, `jobs`, `toolbar`, `statusbar`, `spectrum` (the live Spectrum panel), `fft` (the FFT window opened last), `fft 2` (FFT window 2), `new plot 3` (analysis window 3), `compare` (the compare window); `maxSize`, the longest side in pixels (1600; larger pictures are scaled down) | A PNG. `plot` is refused, with what the window says instead, while the Seismic window shows no picture of traces (every trace hidden by the trace filter, a record being read, the window behind another tab) |
 | `wait` | `timeout` in seconds (30; at most 300) | Whether everything is done: no job running or waiting, every panel's picture read, sorted and drawn (a panel whose trace filter hides every trace has `nothing to draw`, which counts as done), what the Headers window has on screen read, every spectrum window's spectrum computed, and no write waiting for an answer (an open ask is named); else what is still going. Call it after a command that reads data, before `state` or `screenshot` |
 
+The `jobs` part reports `state: "failed"` and the `error` for a project job that fails.
+The `messages` part includes the project's own error message once.
+
 ### Commands
 
 The `command` tool's arguments are a command, as the window's controls make them. Its

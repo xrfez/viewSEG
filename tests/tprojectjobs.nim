@@ -2,6 +2,7 @@
 ## Seen to fail: with `flushFile` unchecked, the test misses the error report; the published
 ## copy still matches all 365 source bytes.
 ## Returning after posting an Import or Update failure leaves its job marked done.
+## Announcing the already-reported job failure again produces two Messages entries.
 import std/[atomics, json, monotimes, os, sequtils, strutils, times]
 import parseSEG
 import viewSEG/core/[filesystem, state]
@@ -106,12 +107,16 @@ proc main*() =
     setFsHook(nil)
     doAssert ended, "the update job did not end"
     var copyErrorReports = 0
+    var projectReported = false
     for entry in again.log:
-      if entry.severity == sevError and entry.source == "project" and
-          "drive gone (simulated)" in entry.text:
+      if entry.severity == sevError and "drive gone (simulated)" in entry.text:
         inc copyErrorReports
+        if entry.source == "project": projectReported = true
     doAssert copyErrorReports == 1,
-      "the project did not report the copy error exactly once: " & $again.log
+      "the copy error was reported " & $copyErrorReports & " times"
+    doAssert projectReported, "Messages lost the project's copy error"
+    doAssert not again.notices.anyIt("drive gone (simulated)" in it.text),
+      "a duplicate copy error was shown as a notice"
     doAssert readFile(copyPath) == before, "the short copy replaced the old one"
     for f in walkFiles(job / "survey" / "files" / "*.tmp"):
       doAssert false, "a temporary file is left: " & f

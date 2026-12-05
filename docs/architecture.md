@@ -288,10 +288,12 @@ so the wait the user notices is never behind a long job.
   (`view/jobstatus`); the Jobs window (`view/joblist`) lists the running, queued (in each
   lane's order) and finished ones, and turns its buttons into `ckCancelJob`,
   `ckReorderJob` and `ckRemoveJob`. Ordered survey steps appear without individual controls.
-  A background job that ends (done or failed) also leaves a `Notice` (`AppState.notices`, the newest 20) that the frontend
+  A background job that ends (done or failed) usually leaves a `Notice` (`AppState.notices`, the newest 20) that the frontend
   shows for a few seconds; a listing of the file list does not, the list shows it, and
   neither does a job the program started itself (`JobSpec.auto`: the records' check, the
-  prepared next file) that went well: its failure is still said. A file whose traces are
+  prepared next file) that went well: its failure is still said. Jobs that raise
+  `ReportedJobError` have already posted their error through the inbox. The job keeps its
+  failure reason, and the frontend uses the message the operation posted. A file whose traces are
   all auxiliary (`Session.noSeismic`) is neither matched to the project's survey nor
   checked against a survey, and takes no part in `unitsDisagree`.
 

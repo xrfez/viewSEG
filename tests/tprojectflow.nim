@@ -47,6 +47,7 @@
 ## Waiting for idle workers instead of a fresh refusal fails with "unreadable: "
 ## when the drop classification and its inspection each finish just after an inbox drain.
 ## Returning after a failed open or restore leaves the corresponding job marked done.
+## Waiting for idle alone can read a blank refusal before the inspection's mail is drained.
 import std/[algorithm, atomics, options, os, sequtils, strutils, times]
 when not defined(windows):
   from std/posix import mkfifo
@@ -280,7 +281,7 @@ proc checkOpenBeforeRestart(fx: Fixtures) =
   doAssert not st.relaunchWanted, "replaced Open asked to restart"
 
   st.apply Command(kind: ckBrowse, paths: @[good], projectDrop: true)
-  doAssert st.settle(st.relaunchWanted),
+  doAssert st.settle(st.jobs.active.len == 0 and st.relaunchWanted),
     "a usable drop did not ask to restart: " & st.openRefusal
   doAssert st.relaunchProject == canonical(good)
   doAssert not fileExists(good / OwnerName), "the inspection wrote an owner file"
@@ -394,6 +395,11 @@ proc main*() =
           wrong.add label & " ended " & $info.state & " with error '" & info.error & "'"
       doAssert wrong.len == 0, wrong.join("\n")
       doAssert restored[1].state == jsDone
+      for info in [direct, startup, inspected, restored[0]]:
+        let repeated = info.spec.title & " failed: " & info.error
+        for entry in st.log:
+          doAssert entry.text != repeated, "Messages repeated " & info.spec.title
+        doAssert not st.notices.anyIt(it.text == repeated), "Notice repeated " & info.spec.title
 
     block reopened:
       watched = "survey.s;survey.r;survey.x"
