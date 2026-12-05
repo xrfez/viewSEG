@@ -34,10 +34,13 @@
 ## and the map-load warning showed slashes in place of line and point numbers.
 ## With the map-load pointer to Messages restored, the warning still promised
 ## the remaining stations even though it listed only ten per kind.
-## With the worker's raw inputs retained, the kept join survey and the map
-## layer still held coordinates for every flagged station. Without publishing
-## the restore's short reports, the kept survey had no coordinate reports.
-## Finishing placement for relation files gave them a coordinate report.
+## After the project rebuilt the kept survey from survey.bin, checking for
+## transient import reports in that geometry failed even though both files
+## were kept. With the worker's raw inputs retained, the matched join
+## and the map layer still held coordinates for every flagged station.
+## An import sent during a map load was refused, so its report never arrived.
+## Without publishing the restore's short reports, the kept survey had no
+## coordinate reports. Finishing placement for relation files gave them a coordinate report.
 ## Without the flaggedStations state part, a read of the report's rows is refused.
 ## Without the part selection check, a request for survey also returned flaggedStations.
 ## With base names in the station rows, two same-name inputs lost their paths.
@@ -249,7 +252,8 @@ proc main*() =
         st.importFor(@[JoinFile(path: p1, kind: jkP1), JoinFile(path: rcv, kind: jkSps)])
         doAssert st.joinReport.outcome in {joJoined, joNothing}, st.story
         doAssert st.settle(st.kept(2)), "the files were not kept: " & st.story
-        doAssert st.project.joinSurvey.coords[0].path == p1, "The imported P1 lost its path"
+        doAssert fileExists(st.keptCopy(p1)), "The project lost the imported P1 copy or its path"
+        doAssert fileExists(st.keptCopy(rcv)), "The project lost the imported SPS copy or its path"
         let at = st.layerNamed("land.p1")
         doAssert at >= 0, "land.p1 is not a layer: " & st.story
         var worst = 0.0
@@ -363,6 +367,7 @@ proc main*() =
         st.shutdown()
 
       block flagged_stations:
+        let record = fx.stationsSegd()
         let paths = [fx.dir / "sources" / "A.sps", fx.dir / "receivers" / "A.sps"]
         for file in paths: createDir(file.parentDir)
         let path = paths[0]
@@ -375,6 +380,10 @@ proc main*() =
             var point = initSpsPoint()
             (point.kind, point.line, point.point, point.index) =
               (kind, 2050.0, float(i), 1)
+            if i == 1:
+              # The first flagged station of each kind matches the record's headers.
+              (point.line, point.point) = if k == 0: (SrcLine, FirstSrcPoint)
+                else: (RcvLine, FirstRcvPoint)
             point.easting = (if ballpark: 10.0 else: -96.0) + float(i) / 8.0
             point.northing = if ballpark: 50.0 else: 100.0 + float(i)
             survey.points.add point
@@ -433,30 +442,40 @@ proc main*() =
             const reading = "reading the survey file"
             installSteps()
             if mode != "loaded": holdStep(reading)
+            let serial = st.joinReport.serial
             try:
               st.apply load
               doAssert st.surveyLoading(path), st.story
               if mode != "loaded":
                 doAssert st.settle(inStep(reading).len == 1), st.story
-                let serial = st.joinReport.serial
                 st.apply Command(kind: ckJoin, joinFiles: files)
                 doAssert st.said("Survey work is running: try again when it ends"), st.story
                 doAssert st.joinReport.serial == serial and not st.importing, st.story
             finally:
               releaseStep(reading)
-            doAssert st.settle(st.layerNamed(path.extractFilename) >= 0 and st.jobs.active.len == 0), st.story
+            doAssert st.settle(st.layerNamed(path.extractFilename) >= 0 and
+              not st.surveyLoading(path) and st.jobs.active.len == 0), st.story
+            doAssert st.joinReport.serial == serial and not st.importing,
+              mode & ": an import ran before it was requested on the loaded map"
             st.apply Command(kind: ckJoin, joinFiles: files)
-            doAssert st.settle(st.joinReport.outcome == joMapOnly and not st.importing and
-              st.layerNamed(path.extractFilename) >= 0), st.story
+            doAssert st.joinReport.outcome == joMapOnly and not st.importing, st.story
             let placed = st.survey.layers[st.layerNamed(path.extractFilename)].placed
             doAssert (placed.ballpark, placed.failed) == (13, 13), st.story
           else:
-            st.openSeismic(sgy)
+            st.openSeismic(record)
             st.importFor(files)
-            doAssert st.joinReport.outcome in {joJoined, joNothing}, st.story
+            doAssert st.joinReport.outcome == joJoined and st.joins.len == 1, st.story
+            let reports = st.joins[0].survey.coords
+            doAssert reports.mapIt(it.path) == files.mapIt(it.path),
+              "The matched file lost its coordinate reports"
+            for c in reports:
+              doAssert c.report.ballparkInput.len == 0 and c.report.failedInput.len == 0,
+                "The matched file contains raw flag inputs for " & c.name
           let summary = st.joinReport.words.join("\n")
           if mode == "join":
             doAssert st.settle(st.kept(files.len)), st.story
+            for file in files:
+              doAssert fileExists(st.keptCopy(file.path)), "Missing kept copy of " & file.path
             let reports = st.project.joinSurvey.coords
             doAssert reports.len == files.len, "Missing kept coordinate reports"
             doAssert reports.mapIt(it.name) == files.mapIt(it.path.extractFilename)
@@ -511,9 +530,8 @@ proc main*() =
               "needs change" in denied["content"][0]["text"].getStr,
               "Look level did not refuse a survey import"
             if mode == "join":
-              let second = field / "second.sgy"
-              copyFile(sgy, second)
-              doAssert st.settle(st.kept(files.len)), st.story
+              let second = field / "second.sgd"
+              copyFile(record, second)
               let serial = st.joinReport.serial
               st.apply Command(kind: ckShowFile, panel: MainPanel, path: second)
               doAssert st.settle(st.joinReport.serial > serial and
@@ -538,12 +556,11 @@ proc main*() =
               for point in ["10.0", "23.0"]:
                 doAssert "2050.0/" & point & " and 3 more." in messages,
                   "Map-load warning missing numeric station 2050.0/" & point
-            if mode in ["agent", "loaded", "restored", "loading", "opening"]:
-              doAssert summary.count("and 3 more") == 2, summary
-              let names = summary.replace(".00", ".0")
-              doAssert "2050.0/10.0 and 3 more" in names, mode & ": " & summary
-              doAssert "2050.0/23.0 and 3 more" in names, mode & ": " & summary
-              doAssert "2050.0/11.0" notin names and "2050.0/24.0" notin names, summary
+            doAssert summary.count("and 3 more") == 2, summary
+            let names = summary.replace(".00", ".0")
+            doAssert "2050.0/10.0 and 3 more" in names, mode & ": " & summary
+            doAssert "2050.0/23.0 and 3 more" in names, mode & ": " & summary
+            doAssert "2050.0/11.0" notin names and "2050.0/24.0" notin names, summary
           st.shutdown()
 
       block identical_s:
