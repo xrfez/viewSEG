@@ -88,6 +88,7 @@
 ## Removing the reference preview check gives "a reference still reading has an explanation".
 ## With Headers graph explain omitted, "missing or incorrect Headers graph explanation: record".
 ## Removing the graph availability check gives "a Headers table without a graph has an explanation".
+## Removing the answered graph field check gives "Headers explains an unanswered graph".
 ## With map explain omitted, "missing or incorrect map explanation". With its plot
 ## availability check removed, "an empty map has an explanation".
 ## With panel explain omitted, "missing or incorrect plot explanation: seismic".
@@ -1039,6 +1040,13 @@ proc main*() =
         doAssert table.getOrDefault("explain").getStr ==
           explain(pkHeaderGraph, graphFacts("Offset", words)),
           "missing or incorrect Headers graph explanation: " & $scope
+      var next = st.inspection.table
+      next.graph = "keys.rcvPoint"
+      st.apply Command(kind: ckInspect, inspect: {ipTable}, table: next)
+      doAssert st.inspection.answer.table.view.graph == "keys.offset",
+        "the previous Headers graph was cleared before the new answer"
+      doAssert not st.stateReport(fe, parts).body["headers"]["table"].hasKey("explain"),
+        "Headers explains an unanswered graph"
       st.apply Command(kind: ckInspect, inspect: {ipTable},
         table: TableView(fields: @["keys.offset"], rows: 0..10))
       doAssert not st.stateReport(fe, parts).body["headers"]["table"].hasKey("explain"),

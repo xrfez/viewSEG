@@ -144,7 +144,7 @@ survey has no missing grids.
 
 The Seismic and Aux entries in `panels` each include `explain` when they have a plot.
 The Map part has `map.explain` when the map has survey points or a visible underlay.
-The Headers window includes `headers.table.explain` while its Trace table has a graph.
+The Headers window includes `headers.table.explain` once the requested graph's data has arrived.
 Generate has `generate.signal.explain` and `generate.spectrum.explain` for the previews
 currently drawn. Each open reference window appears by `id` and `name` in `references`, with
 `signal.explain` and `spectrum.explain` once its plots are available.

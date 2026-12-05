@@ -115,7 +115,6 @@ proc drawGraph(answer: TableAnswer; view: TableView; first, last: int; t: Theme;
   ## The graphed field along the rows: each bucket's least and most, the
   ## rows on screen shaded.
   let n = answer.graphMin.len
-  if n == 0 or answer.count == 0: return
   let label = columnLabel(view.graph, answer.catalogue)
   # at most a third of the room left, so that rows stay in view
   let h = max(igGetFontSize() * 3, min(igGetFontSize() * 6, igGetContentRegionAvail().y / 3))
@@ -262,7 +261,7 @@ proc drawTraceTable*(ui: var TableUi; st: AppState; fonts: Fonts; t: Theme; mark
     ImGui_TableFlags_ScrollX.cint or ImGui_TableFlags_Resizable.cint or
     ImGui_TableFlags_BordersInnerV.cint or ImGui_TableFlags_SizingFixedFit.cint or
     ImGui_TableFlags_Sortable.cint
-  if current and ui.view.graph.len > 0:
+  if current and answer.hasGraphFor(ui.view):
     drawGraph(answer, ui.view, ui.onScreen[0], ui.onScreen[1], t, marks)
   # (one ID whatever the columns: the sort stays when a column is added)
   if not igBeginTable("##tracetable", cint(n), flags, ImVec2_c(x: 0, y: 0), 0):

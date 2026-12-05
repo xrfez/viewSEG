@@ -265,6 +265,11 @@ func isAnswerOf*(answer: TableAnswer; path: string; session: int; traces: Slice[
     answer.view.descending == view.descending and answer.view.findField == view.findField and
     answer.view.findValue == view.findValue
 
+func hasGraphFor*(answer: TableAnswer; view: TableView): bool =
+  ## Whether the current table answer has buckets for the graph being requested.
+  view.graph.len > 0 and answer.view.graph == view.graph and
+    answer.graphMin.len > 0 and answer.count > 0
+
 func wholeColumns*(v: TableView): seq[string] =
   ## The columns the view needs for every row of the scope: the sort's,
   ## Find's and the graph's, each once.
