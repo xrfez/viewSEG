@@ -9,9 +9,12 @@
 ## each lane's queue, `rowsOfEachKind` found "QC 2" before "QC 3"; with an
 ## interactive job's end noticed too, `noticesOfBackgroundJobs` found "Quick
 ## is done." among the notices.
+## With removal offered for every cancellable waiting job, the shot-log save and
+## output write had trash buttons.
+## Ignoring whether an eligible job could be cancelled gave a protected open a trash button.
 
 import std/[monotimes, strutils, times]
-import viewSEG/core/state
+import viewSEG/core/[outputbatch, shotlogjobs, state]
 import viewSEG/view/joblist
 import utils/waiting
 
@@ -74,6 +77,18 @@ proc main*() =
     for r in rows.finished: doAssert r.canRemove and not r.canCancel
     doAssert laneName(jlInteractive) == "foreground" and laneName(jlBackground) == "background" and
       laneName(jlHashes) == "background" and laneName(jlPeeks) == "foreground"
+
+  block waitingRemoval:
+    let list = [JobInfo(id: JobId(1), state: jsQueued, spec: saveSpec("shots.csv")),
+      JobInfo(id: JobId(2), state: jsQueued, spec: outputBatchSpec(BatchAsk())),
+      JobInfo(id: JobId(3), state: jsQueued, spec: JobSpec(title: "Protected project open",
+        lane: jlInteractive, cancellable: false, showWaitingRemove: true))]
+    let rows = jobRows(list, [@[JobId(3)], @[JobId(1), JobId(2)], @[], @[], @[]], t0)
+    var removable: seq[string]
+    for row in rows.queued:
+      if row.canRemove: removable.add row.title
+    doAssert rows.queued.len == 3 and removable.len == 0, "waiting trash buttons: " & $removable
+    doAssert not rows.queued[0].canCancel and rows.queued[1].canCancel and rows.queued[2].canCancel
 
   block queuedInTheirOrder:
     # The rows follow the lane's queue, so a move shows at once.

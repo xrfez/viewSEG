@@ -141,6 +141,8 @@ type
     ordered*: bool
       ## A step of ordered work. The Jobs window leaves its queue position and cancellation
       ## to the operation that submitted it.
+    showWaitingRemove*: bool
+      ## Offer removal in the Jobs window while this job waits and can be cancelled.
 
   JobProgress* = object
     ## How far a job is: `done` of `total` units (bytes, traces), and the

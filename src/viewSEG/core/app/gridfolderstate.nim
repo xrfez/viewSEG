@@ -38,7 +38,8 @@ proc requestGrids*(s: var GridFolderState; jobs: Jobs; folders: seq[string]; cre
   s.resetGrids(jobs)
   s = GridFolderState(inbox: initInbox(), creating: create.len > 0)
   s.job = some(jobs.submit(JobSpec(title: (if s.creating: "Make the project grids folder"
-    else: "Count the grid files"), lane: jlPeeks, reads: folders, auto: true),
+    else: "Count the grid files"), lane: jlPeeks, reads: folders, auto: true,
+    showWaitingRemove: not s.creating),
     gridFoldersWork(folders, create, s.inbox.poster)))
 
 proc pollGrids*(s: var GridFolderState; jobs: Jobs): tuple[opened, refusal: string] =

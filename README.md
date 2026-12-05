@@ -43,9 +43,8 @@ underlays in the coordinate system you choose. See [the map](docs/plot-window.md
 and vibrator performance are measured over every file in a folder, with a table you can
 sort, a summary you can read at a glance, and a CSV for the daily report.
 
-Background work appears in the Jobs window. Removing queued work cancels it. Project survey import,
-update, clear and survey-file open steps, file closes, and startup jobs must finish before
-their history can be cleared.
+Background work appears in the Jobs window. The Waiting bin cancels a queued project open or
+grid count and takes it off the list. **Clear the list** removes finished entries.
 
 **Vibrator QC.** Phase, force, frequency and distortion for every sweep, judged against
 the sweep the project planned and not only against the reference the vibrator recorded. A

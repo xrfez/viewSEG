@@ -292,9 +292,10 @@ so the wait the user notices is never behind a long job.
   (`view/jobstatus`); the Jobs window (`view/joblist`) lists the running, queued (in each
   lane's order, with up and down) and finished ones. Ordered survey steps appear
   without individual controls. `ckRemoveJob` cancels removable
-  waiting work and delivers its ending through `takeFinished`. The Waiting bin passes
-  `queuedOnly` to preserve a job that has finished meanwhile. Survey import, update, clear
-  and survey-file open steps, file closes, and startup jobs stay listed while active.
+  waiting work and delivers its ending through `takeFinished`. The Waiting bin is offered
+  for project opens and grid counts. It passes `queuedOnly` to preserve a job that has
+  finished meanwhile. Survey import, update, clear and survey-file open steps, file closes,
+  and startup jobs stay listed while active.
   A background job that ends (done or failed) usually leaves a `Notice` (`AppState.notices`,
   the newest 20) that the frontend
   shows for a few seconds; a listing of the file list does not, the list shows it, and

@@ -68,6 +68,10 @@ proc main*() =
     st.apply importSurvey
     let queued = st.jobs.active[^1]
     doAssert queued.state == jsQueued and queued.spec.title.startsWith("Load ")
+    let rows = jobRows(st.jobs.list, st.jobs.queues, fs.now())
+    doAssert rows.queued.len > 0
+    for row in rows.queued:
+      doAssert not row.canRemove, "waiting survey import had a trash button: " & row.title
     st.apply Command(kind: ckLoadSurvey, paths: @[fx.dir / "another.x"])
     let refusal = st.log[st.log.len - 1].text
     doAssert refusal == "Survey work is running: try again when it ends",

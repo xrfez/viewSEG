@@ -1,8 +1,9 @@
 ## What the Jobs window shows: the running jobs with their progress, the
 ## queued ones of both lanes in the order they will run, and the finished
 ## ones, newest first; each as text, with what can be done to it (cancel a
-## running job; move a queued one up or down its lane, or remove it; clear
-## a finished one). Toolkit-neutral: a frontend draws the rows and turns
+## running job; move a queued one up or down its lane; remove a waiting
+## project open or grid count; clear a finished one).
+## Toolkit-neutral: a frontend draws the rows and turns
 ## the buttons into `Command`s.
 
 import std/[monotimes, strutils, times]
@@ -23,7 +24,7 @@ type
     canCancel*: bool   ## running or queued, and cancellable, and not being cancelled
     canRaise*: bool    ## queued, and not first in its lane
     canLower*: bool    ## queued, and not last in its lane
-    canRemove*: bool   ## finished, or queued and cancellable
+    canRemove*: bool   ## finished, or a cancellable project open or grid count waiting to run
 
   JobRows* = object
     running*, queued*, finished*: seq[JobRow]
@@ -54,7 +55,8 @@ func jobRows*(list: openArray[JobInfo]; queues: array[JobLane, seq[JobId]];
           result.queued.add JobRow(id: id, title: j.spec.title, lane: lane, state: jsQueued,
             fraction: -1, position: pos, detail: place, ordered: j.spec.ordered,
             canCancel: cancellable, canRaise: movable and pos > 0,
-            canLower: movable and pos < queues[lane].high, canRemove: cancellable)
+            canLower: movable and pos < queues[lane].high, canRemove: cancellable and
+                j.spec.showWaitingRemove)
   for i in countdown(list.high, 0):
     let j = list[i]
     case j.state

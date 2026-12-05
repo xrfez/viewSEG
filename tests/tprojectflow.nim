@@ -28,6 +28,7 @@
 ## on the map: 0" (the copies' new store, not their layers).
 ## With the remove command ending New Project directly, its owner did not wait for the inbox.
 ## With the waiting-row check removed, waiting removal erased the finished New Project.
+## With New Project offered removal in the window, its waiting row showed a trash button.
 ## With queued removal omitting the ending, the project's match did not end cancelled.
 ## With the kill sent while the shown file is still being checked, it is ignored once ("its edits
 ## wait") and "the kill is not back".
@@ -56,6 +57,7 @@ when not defined(windows):
   from std/posix import mkfifo
 import parseSEG
 import viewSEG/core/[agentlevels, filesystem, jobs, project, projectnif, state]
+import viewSEG/view/joblist
 import utils/[faultyfs, fixtures, waiting]
 
 var surveyOpens, originalOpens: Atomic[int]
@@ -319,6 +321,9 @@ proc main*() =
       st.apply Command(kind: ckNewProject, projectPath: abandoned)
       let waiting = st.jobs.active[^1]
       doAssert waiting.state == jsQueued and waiting.spec.title.startsWith("Make the project")
+      let rows = jobRows(st.jobs.list, st.jobs.queues, fs.now())
+      doAssert rows.queued.len == 1 and rows.queued[0].id == waiting.id and
+        not rows.queued[0].canRemove, "waiting New Project had a trash button"
       st.apply Command(kind: ckRemoveJob, job: waiting.id)
       doAssert st.projectOpening.len > 0,
         "the remove command ended New Project before the jobs inbox was drained"

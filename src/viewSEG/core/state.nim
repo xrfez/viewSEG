@@ -10048,7 +10048,7 @@ proc openProject(state: var AppState; dir: string; by: CommandOrigin; make = fal
     else:
       openProjectWork(dir, state.inbox.poster, make, np, addr state.disk, orMake)
   p.job = state.jobs.submit(JobSpec(title: (if make: "Make the project " else:
-    "Open the project ") & dir.untitled, lane: jlInteractive), work)
+    "Open the project ") & dir.untitled, lane: jlInteractive, showWaitingRemove: not make), work)
   (p.jobDir, p.jobBy, p.useSurvey) = (dir, by, useSurvey)
   if relaunch and make: state.relaunch.makeFor(p.job, state.log)
 

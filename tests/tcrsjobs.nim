@@ -5,11 +5,12 @@
 ## With queued removal omitting the ending, the source lookup did not end cancelled.
 ## With the lookup identity check removed, the older lookup erased the newer one.
 ## Rendering unreported counts as zero after a stop showed "none" on both rows.
+## Without distinguishing creation from counting, a waiting mkdir had a trash button.
 
 import std/[importutils, options, os, strutils]
 import viewSEG/core/[coords, crsdef, crsjobs, gridfolders, inbox, jobs, state, threads]
 import viewSEG/core/app/gridfolderstate
-import viewSEG/view/gridwords
+import viewSEG/view/[gridwords, joblist]
 import utils/[faultyfs, fixtures, waiting]
 
 template take(s: var GridFolderState; jobs: Jobs): bool =
@@ -122,6 +123,26 @@ proc main*() =
     let stopped = rows.gridLineWords(s.counting)
     doAssert stopped == "Grid folders: <settings>/grids, " & bundled & ".",
       "stopped grid rows show their names without counts: " & stopped
+
+    block waitingCounts:
+      let hold = fx.dir / "hold-grid-lane"
+      fault(hold, fkHang, {foStat})
+      defer: release(hold)
+      discard jobs.submit(JobSpec(title: "Hold grid work", lane: jlPeeks),
+        proc (ctx: JobContext) =
+        discard fs.dirExists(hold))
+      doAssert waitUntil(hung() == 1), "the grid lane was not held"
+      s.requestGrids(jobs, @[settings])
+      let counts = jobRows(jobs.list, jobs.queues, fs.now()).queued
+      doAssert counts.len == 1 and counts[0].canRemove, "waiting grid count had no trash button"
+      doAssert jobs.remove(counts[0].id, queuedOnly = true) == jrRemoved
+      discard s.pollGrids(jobs)
+      doAssert not s.counting and s.problem == "The grid folder job was stopped.",
+        "removing a queued grid count left the chooser pending"
+      s.requestGrids(jobs, @[project], create = project)
+      let create = jobRows(jobs.list, jobs.queues, fs.now()).queued
+      doAssert create.len == 1 and not create[0].canRemove, "waiting grid mkdir had a trash button"
+      s.resetGrids(jobs)
 
     let beforeWork = fx.dir / "before-work"
     fault(beforeWork, fkHang, {foStat})

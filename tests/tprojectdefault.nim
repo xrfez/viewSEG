@@ -46,6 +46,7 @@
 import std/[algorithm, options, os, sequtils, strutils, times]
 import viewSEG/core/[filesystem, inbox, jobs, project, projectjobs, projectnif, shotlog, state]
 import viewSEG/core/app/defaultproject
+import viewSEG/view/joblist
 import utils/[faultyfs, fixtures, waiting]
 
 template settled(st: var AppState; cond: untyped): bool =
@@ -214,6 +215,7 @@ proc main*() =
       createDir(listed)
       var gate: Gate
       gate.close()
+      defer: gate.open()
       var st = start(config)
       discard st.jobs.submit(JobSpec(title: "Hold the lane", lane: jlInteractive,
         cancellable: false), proc (ctx: JobContext) {.gcsafe.} =
@@ -222,8 +224,11 @@ proc main*() =
       let queued = st.jobs.active[^1].id
       doAssert queued != NoJob and st.jobs.info(queued).get.state == jsQueued,
         "the project open was not queued"
+      let rows = jobRows(st.jobs.list, st.jobs.queues, fs.now())
+      doAssert rows.queued.len == 1 and rows.queued[0].id == queued and rows.queued[0].canRemove,
+        "waiting project open had no trash button"
       let refusals = st.said("the open was cancelled")
-      st.apply Command(kind: ckRemoveJob, job: queued, origin: coAgent)
+      st.apply Command(kind: ckRemoveJob, job: queued, queuedOnly: true, origin: coAgent)
       doAssert st.said("the open was cancelled") == refusals,
         "the remove command ended the project open before the jobs inbox was drained"
       discard st.drainInbox()
