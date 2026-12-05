@@ -9,7 +9,8 @@
 ## system"; with the once-per-file set not filled, "the same file was warned about twice";
 ## with the codes not compared (always warning), "a file in the project's own system was
 ## warned about".
-## A deliberate `fs.fileExists` after project startup failed the UI-thread call assertion.
+## Seen to fail: a deliberate `fs.fileExists` in the last CRS scenario failed the
+## UI-thread call assertion after shutdown.
 ##
 ## Quick; headless; needs the coordinate library.
 
@@ -111,7 +112,6 @@ proc main*() =
       st.open(twoRev)
       doAssert st.warnings("two.sgy") == 1, "a file not stating the project's system"
       doAssert st.warnings("tworev.sgy") == 1
-      doAssert uiCalls().len == 0, "the window's thread called the file system: " & $uiCalls()
       discard st.shutdown()
 
       block any_stated_system_is_the_projects:
@@ -129,6 +129,7 @@ proc main*() =
         st.open(b)
         doAssert st.warnings("b.sgy") == 1
         discard st.shutdown()
+      doAssert uiCalls().len == 0, "the window's thread called the file system: " & $uiCalls()
   echo "tcrswarn: ok"
 
 when isMainModule: main()
