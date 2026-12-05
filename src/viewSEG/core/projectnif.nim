@@ -26,6 +26,9 @@
 ##  (outputPattern "Line"))
 ## ```
 ##
+## A partly replaced SPS copy has an `(onlyKinds "RX")` field naming its accepted kinds.
+## Without that field, all records in the copy are accepted.
+##
 ## The project's coordinate reference system is `(crs (code "EPSG:2278") (name "NAD83 /
 ## Texas South Central (ftUS)") (unit usFeet) (epsg "v13.102") (wkt "PROJCRS[...]"))`, beside
 ## `survey`; one with no code is `(crs (wkt "...") (name "...") (custom true))`. Strings may
@@ -169,7 +172,8 @@ import std/[algorithm, math, options, sequtils, strutils, times, unicode]
 import parseSEG
 import analysis, breakmodel, crsdef, edits, identity, join, nif, outputbinary, outputnames,
     outputtext, processing, project, settings,
-  qclimits, sensors, settingsnif, shotlog, stationindex, stationmoves, tracerules, underlays,
+  qclimits, sensors, settingsnif, shotlog, stationindex, stationmoves, survey, tracerules,
+      underlays,
   vendormaps, vibprofile
 
 const
@@ -643,6 +647,9 @@ proc writeProject(d: ProjectDoc; moves: StationMoves; rules: TraceRules): NifWri
       w.open "file"
       w.choice("kind", KindNames[f.kind])
       if f.kind == jkCsv: w.choice("role", RoleNames[f.role])
+      var kinds = ""
+      for kind in f.onlyKinds: kinds.add $kind
+      if kinds.len > 0: w.value("onlyKinds", kinds)
       w.value("copy", f.copy)
       w.place f.original
       w.value("size", f.size)
@@ -975,6 +982,11 @@ proc surveyFile(r: var Reading; n: NifNode; d: var ProjectDoc) =
       case k.tag
       of "kind": r.choice(k, KindNames, f.kind)
       of "role": r.choice(k, RoleNames, f.role)
+      of "onlyKinds":
+        var kinds = ""
+        r.text(k, kinds)
+        for kind in SurveyContent:
+          if ($kind)[0] in kinds: f.onlyKinds.incl kind
       of "copy": r.text(k, f.copy)
       of "size": r.integer(k, f.size)
       of "modified":

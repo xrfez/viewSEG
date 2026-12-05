@@ -73,8 +73,10 @@ Short summaries identify stations by line and point, including numeric SPS stati
 The records of each file (kills, reversals) live in a database file on your computer, and
 **Project > Database** writes a backup copy into the project folder or brings it back on
 another machine. Import survey and Update survey write planned receiver and source
-positions independently from the R and S files they accept. Reopening restores the map and
-preserves the database rows. A new database starts with empty project tables.
+positions independently from the R and S records they accept. An SPS import keeps previously
+accepted kinds it does not supply, even when they share a file with a replaced kind.
+Reopening restores the map and preserves the database rows. A new database starts with empty
+project tables.
 A header-only R or S file clears its planned positions. SEG P1 leaves the planned positions in place.
 A header-only receiver CSV clears the receiver results.
 Replacing O records sets the template source count to zero for any receiver they omit.

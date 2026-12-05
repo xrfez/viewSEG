@@ -8,7 +8,8 @@
 ## names and trailing digits can change without a new read. Per file:
 ##
 ## - SPS: its header records (H), its point records (R, S), its relation
-##   records (X, O), in parts of at most `PartRecords` records;
+##   records (X, O), in parts of at most `PartRecords` records. A copy kept
+##   for only some of its kinds contributes those records and its headers;
 ## - SEG P1: the first `HeadBytes` of its text, and its logical files'
 ##   shotpoint records, each with the longitude and latitude the file gave
 ##   (so a later open can place them without reading the file). A store
@@ -27,11 +28,11 @@
 ## renamed over it, so a crash leaves the old file or the new one. Everything
 ## here runs on a job; every file call goes through `fs`.
 
-import std/[atomics, os, strutils, times]
+import std/[atomics, os, sequtils, strutils, times]
 when defined(posix):
   from std/posix import fsync
 import parseSEG
-import filejobs, filekinds, filesystem, identity, jobs, join, project
+import filejobs, filekinds, filesystem, identity, jobs, join, project, survey
 
 const
   StoreMagic* = "viewSEG survey\0\0"
@@ -277,11 +278,37 @@ proc syncFile(f: File; name: string) =
   elif defined(windows):
     if c_commit(c_fileno(f)) != 0: raise newException(IOError, "the disk did not keep " & name)
 
+func spsContent*(kind: SpsPointKind): SurveyContent {.inline.} =
+  ## The survey kind supplied by an SPS point.
+  if kind == pkReceiver: scReceivers else: scSources
+
+func spsContent*(recordType: char; domain: RelationDomain): SurveyContent {.inline.} =
+  ## The survey kind supplied by an SPS relation, including X cards used for O.
+  if recordType == 'O' or domain == rdReceiver: scORecords else: scXRecords
+
+proc writeSpsRecords(w: var Writer; points: openArray[SpsPoint];
+    relations: openArray[SpsRelation]; domain: RelationDomain; counts: var StoreInfo) =
+  var i = 0
+  while i < points.len:
+    let j = min(i + PartRecords, points.len)
+    w.pointsBlock(points.toOpenArray(i, j - 1))
+    i = j
+  i = 0
+  while i < relations.len:
+    let j = min(i + PartRecords, relations.len)
+    w.relationsBlock(relations.toOpenArray(i, j - 1))
+    i = j
+  for p in points:
+    if p.kind == pkSource: inc counts.sources else: inc counts.receivers
+  for x in relations:
+    if spsContent(x.recordType, domain) == scORecords: inc counts.receiverRelations
+    else: inc counts.relations
+
 proc writeStore*(dir: string; files: openArray[SurveyCopy]; ctx: JobContext;
     sources: seq[string] = @[]; commitJob = false): StoreInfo =
   ## Reads the copies `files` of the project in `dir` and writes what they
-  ## hold to its `survey.bin` (the module's documentation); the counts of
-  ## stations and relations it holds, its size and hash. Raises `IOError`
+  ## hold for their accepted kinds to its `survey.bin`. Returns the station
+  ## and relation counts, size and hash. Raises `IOError`
   ## when a copy cannot be read or the store not written,
   ## `JobCancelledError` at a cancel. Worker-only. A copy is read from
   ## `sources[i]` when that names one (a copy not yet in place), else from
@@ -321,28 +348,18 @@ proc writeStore*(dir: string; files: openArray[SurveyCopy]; ctx: JobContext;
         var pw = addr w
         let domain = relationDomainOf(fin)
         var res = addr result
+        let selected = c.onlyKinds
         eachSpsChunk(src, ctx, done, total, proc (part: SpsFile) =
           if not started:
             started = true
             pw[].fileBlock(sf, domain, part.revision)
             pw[].headersBlock(part.headers)
-          var i = 0
-          while i < part.points.len:
-            let j = min(i + PartRecords, part.points.len)
-            pw[].pointsBlock(part.points.toOpenArray(i, j - 1))
-            i = j
-          i = 0
-          while i < part.relations.len:
-            let j = min(i + PartRecords, part.relations.len)
-            pw[].relationsBlock(part.relations.toOpenArray(i, j - 1))
-            i = j
-          for p in part.points:
-            if p.kind == pkSource: inc res.sources else: inc res.receivers
-          for x in part.relations:
-            if (if x.recordType == 'O': rdReceiver else: domain) == rdReceiver:
-              inc res.receiverRelations
-            else:
-              inc res.relations)
+          if selected == {}:
+            pw[].writeSpsRecords(part.points, part.relations, domain, res[])
+          else:
+            let points = part.points.filterIt(it.kind.spsContent in selected)
+            let relations = part.relations.filterIt(spsContent(it.recordType, domain) in selected)
+            pw[].writeSpsRecords(points, relations, domain, res[]))
         if not started:
           w.fileBlock(sf, domain, sps21)
       of jkP1:

@@ -1056,7 +1056,8 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   The tables `preplot_receiver` and `preplot_source` each hold one placed position
   per line and point. After Import survey and Update survey accept copies, the restore
   worker reads `survey.bin` and captures placed SPS points in file order, skipping
-  superseded files. Each point keeps its input station ordinal for conflict messages.
+  superseded files. The store includes only the accepted kinds from each partly replaced
+  SPS copy. Each point keeps its input station ordinal for conflict messages.
   Opening a project uses the restore worker for the map and keeps the database rows
   as saved. A new database starts with empty project tables.
   One survey operation is active at a time. Import survey, Update survey, Clear survey and

@@ -10819,7 +10819,7 @@ proc takeKept(state: var AppState; m: sink Msg) =
   if m.job != p.surveyJob or news.dir != p.dir: return
   p.surveyJob = NoJob
   inc p.revision
-  let layers = p.layersAfterKeep
+  let layers = p.layersAfterKeep or news.copies.anyIt(it.onlyKinds != {})
   p.layersAfterKeep = false
   for why in news.refused: state.log.add(sevWarning, "project", "The survey copy " & why & ".")
   if news.keptFailure.len > 0:

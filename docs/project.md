@@ -100,6 +100,9 @@ they are, including when empty. Each supplied R or S file replaces its preplot i
 An empty station file clears its table and an omitted kind keeps its positions. SEG P1 leaves both preplots in place.
 An SPS or CSV import keeps the accepted copies of omitted SPS kinds and CSV roles.
 For example, importing one SPS file containing S and X keeps the project's separate R copy.
+Importing S later replaces only the S records. The project keeps the earlier mixed file for
+its X records and records the accepted kinds in `project.nif`. Update refreshes those kinds
+from the original, and rebuilding `survey.bin` uses the same selection.
 Import survey, Update survey, Clear survey and opening a survey file on the map share
 one active operation. A second
 request is refused with “Survey work is running: try again when it ends”. Close project,

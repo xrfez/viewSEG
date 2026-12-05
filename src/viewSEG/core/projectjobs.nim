@@ -968,25 +968,22 @@ proc sweepMade(dir: string; copies: openArray[SurveyCopy]; pending: seq[string])
 func generatedO(c: SurveyCopy): bool =
   c.original.path.startsWith(SurveyFolder & "/made/")
 
-proc surveyKinds(file: JoinFile; path: string): set[SurveyContent] =
-  if file.kind != jkSps: return {}
-  let kind = sniff(path)
-  contentsOf(if kind == fkUnknown: spsByName(path) else: kind, relationDomainOf(path))
-
-proc surveyCopyKinds(ctx: JobContext; file: JoinFile; path: string): set[SurveyContent] =
+proc surveyCopyKinds(ctx: JobContext; kind: JoinFileKind; path: string): set[SurveyContent] =
   # A head can hide a kind that occurs later. Use the same records the store keeps.
-  if file.kind != jkSps: return {}
+  if kind != jkSps: return {}
   let domain = relationDomainOf(path)
   var kinds: set[SurveyContent]
   if fs.fileExists(path):
     var done = 0'i64
     eachSpsChunk(path, ctx, done, fs.getFileSize(path), proc (part: SpsFile) =
       for point in part.points:
-        kinds.incl(if point.kind == pkReceiver: scReceivers else: scSources)
+        kinds.incl point.kind.spsContent
       for relation in part.relations:
-        kinds.incl(if relation.recordType == 'O' or domain == rdReceiver:
-          scORecords else: scXRecords))
+        kinds.incl spsContent(relation.recordType, domain))
   result = if kinds == {}: contentsOf(spsByName(path), domain) else: kinds
+
+proc acceptedKinds(ctx: JobContext; copy: SurveyCopy; path: string): set[SurveyContent] =
+  if copy.onlyKinds == {}: ctx.surveyCopyKinds(copy.kind, path) else: copy.onlyKinds
 
 proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy];
     to: Poster; resume: seq[ImportFile] = @[]; dataFolders: seq[string] = @[];
@@ -998,8 +995,9 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy
   ## in place after `survey.bin` is written. Cancellation before publication
   ## leaves the previous copies and store in place. With `mergeKinds`, an SPS
   ## or CSV import keeps the omitted kinds, including when one file holds
-  ## several kinds. Importing X also replaces its O. Old copies are removed
-  ## after the new ones are in place.
+  ## several kinds. Copies still supplying a kind keep their original bytes and
+  ## contribute only the kinds that remain accepted. Importing X also replaces
+  ## its O. Old copies are removed after the new ones are in place.
   ## It first posts the identity of each original (`pnImporting`), which the
   ## project document keeps. With `resume` (one per file: an import that a
   ## previous run left incomplete, taken up again at the next open), each
@@ -1038,20 +1036,23 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy
             if jf.kind == jkCsv:
               csvRoles.incl jf.role
             else:
-              let kinds = ctx.surveyCopyKinds(jf, paths[i])
+              let kinds = ctx.surveyCopyKinds(jf.kind, paths[i])
               if kinds == {}:
                 partial = false
                 break
               supplied = supplied + kinds
         var sources: seq[string] = @[]
         if partial:
+          let replaced = supplied + (if scXRecords in supplied: {scORecords} else: {})
           for c in existing:
             let path = dir.partOf(c.copy)
-            let kinds = ctx.surveyCopyKinds(JoinFile(kind: c.kind), path)
-            let replacedO = scXRecords in supplied and (scORecords in kinds or c.generatedO)
+            let kinds = ctx.acceptedKinds(c, path)
+            let remaining = kinds - replaced
             let replacedCsv = c.kind == jkCsv and c.role in csvRoles
-            if kinds * supplied == {} and not replacedO and not replacedCsv:
-              news.copies.add c
+            if (kinds == {} or remaining != {}) and not replacedCsv and path notin paths:
+              var kept = c
+              if remaining != kinds: kept.onlyKinds = remaining
+              news.copies.add kept
               sources.add ""
               taken.add c.copy.extractFilename
         for path in paths:
@@ -1075,7 +1076,9 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy
             var kept = false
             for c in existing:
               if dir.partOf(c.copy) == path:
-                news.copies.add c
+                var copy = c
+                if partial: copy.onlyKinds = {}
+                news.copies.add copy
                 sources.add ""
                 taken.add c.copy.extractFilename
                 kept = true
@@ -1121,7 +1124,8 @@ proc updateSurveyWork*(dir: string; copies: seq[SurveyCopy]; originals: seq[Orig
   ## `survey.bin` again from them and only then puts them over the copies,
   ## and posts it (`pnKept`, `updated`). An update refused (an original written
   ## while it is copied) or cancelled before publication leaves the copies
-  ## and store in place. A revised X drops its previous generated O. `pendingO`
+  ## and store in place. A partially accepted copy is updated for its accepted
+  ## kinds. A revised X drops its previous generated O. `pendingO`
   ## names generated files waiting to be copied by later work. The result
   ## identifies the replaced copies whose station tables Update can write.
   result = proc (ctx: JobContext) {.gcsafe.} =
@@ -1166,8 +1170,7 @@ proc updateSurveyWork*(dir: string; copies: seq[SurveyCopy]; originals: seq[Orig
             news.copies[i].forgetStatedCrs
             sources[i] = tmps[^1][0]
             news.stationCopies.add c.copy
-            revisedX = revisedX or scXRecords in JoinFile(kind: c.kind).surveyKinds(
-              dir.partOf(c.copy))
+            revisedX = revisedX or scXRecords in ctx.acceptedKinds(c, dir.partOf(c.copy))
         var oldO: seq[SurveyCopy] = @[]
         if revisedX:
           for i in countdown(copies.high, 0):
@@ -1216,7 +1219,8 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
   ## and refused in the map load's words; the others are made, and the project
   ## still opens. `collectRows` includes a database payload for an import or update.
   ## `relationsOnly` limits that payload to template counts. A nonempty `stationCopies`
-  ## limits its stations to the listed copies.
+  ## limits its stations to the listed copies. The store's SPS records are
+  ## already limited to each copy's accepted kinds.
   result = proc (ctx: JobContext) {.gcsafe.} =
     let began = getMonoTime()
     var news = ProjectNews(dir: dir, kind: pnSurvey, relationsOnly: relationsOnly)
@@ -1251,12 +1255,16 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
         var fileFp = FilePlace()
         # one file of each kind: of two the store holds the later is used, the earlier is
         # neither on the map nor in the geometry (a project saved when more were allowed)
-        # (the kinds come from the store's file headers: its record blocks are passed over,
-        # so the store is read once, below)
+        # Its record blocks are passed over here so the store is read once, below.
+        proc onlyKinds(copy: string): set[SurveyContent] =
+          for c in doc.survey:
+            if c.copy == copy: return c.onlyKinds
         var stored: seq[tuple[copy: string; kinds: set[SurveyContent]]] = @[]
         try:
           for f in storeFiles(dir.partOf(SurveyStoreName)):
-            stored.add (f.copy, contentsOf(f.fileKind, f.domain))
+            let selected = onlyKinds(f.copy)
+            let kinds = if selected == {}: contentsOf(f.fileKind, f.domain) else: selected
+            stored.add (f.copy, kinds)
         except IOError:
           discard # the read below says why the store cannot be used
         var skip = newSeq[bool](stored.len)
@@ -1408,7 +1416,11 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
             let kind = if not hasSpsRecords and f.fileKind in {fkUnknown, fkSps}:
                          spsByName(f.name)
                        else: f.fileKind
-            fileRows.supplyStations(kind)
+            let selected = onlyKinds(f.copy)
+            if selected == {}: fileRows.supplyStations(kind)
+            else:
+              if scReceivers in selected: fileRows.supplied.incl ppReceiver
+              if scSources in selected: fileRows.supplied.incl ppSource
             for kind in fileRows.supplied:
               if kind in preplot.supplied: preplot.stations[kind].add fileRows.stations[kind]
               else: preplot.stations[kind] = move fileRows.stations[kind]

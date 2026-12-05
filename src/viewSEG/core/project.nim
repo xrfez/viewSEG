@@ -24,7 +24,7 @@ import std/[options, os, strutils, times]
 import parseSEG
 import breakmodel, crsdef, displaypresets, edits, filesystem, join, nif, outputbinary, outputnames,
     outputtext, processing, shotlayout, shotlog,
-  qclimits, sensors, stationmoves, tracerules, underlays, vendormaps, vibprofile, windowbook
+  qclimits, sensors, stationmoves, survey, tracerules, underlays, vendormaps, vibprofile, windowbook
 from records/jobqueries import SurveyPreplot
 
 const
@@ -61,6 +61,8 @@ type
     ## as it was when copied.
     kind*: JoinFileKind
     role*: CsvRole ## CSV: which stations its rows are
+    onlyKinds*: set[SurveyContent]
+      ## SPS kinds still accepted after a partial replacement. Empty means the whole copy.
     copy*: string ## the copy, relative to the project folder ("survey/files/a.sps")
     original*: ProjectPath
     size*: int64 ## the original's size, when copied
