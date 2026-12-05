@@ -1513,6 +1513,7 @@ proc compareJson(state: AppState; fe: Frontend): JsonNode =
 proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## The `state` tool, with pages for picks and geometry and up to 2,000 flagged survey rows.
   ## Its survey and project parts include missing grid names and URLs.
+  ## It includes the Explain text of the plots drawn in the windows.
   var n: JsonNode
   let why = args(arguments, n)
   if why.len > 0: return refused([why])
