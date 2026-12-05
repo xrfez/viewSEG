@@ -30,6 +30,8 @@
 ## of `revision`, "the revision did not change with the positions"; with the guide's display
 ## example setting firstBreaks to false, "the guide did not turn on the overlay".
 ## With the guide following the selected Aux panel, "the guide did not turn on the overlay".
+## With the guide leaving a missing pick in the flagged query, "the guide's skipped query
+## missed the excluded traces" or "the guide's unpicked query missed the missing pick".
 
 import std/[atomics, json, math, monotimes, os, sequtils, strutils]
 import parseSEG
@@ -38,6 +40,8 @@ import viewSEG/core/[agentlevel, edits, firstbreaks, geometry, jobs, join, mapki
   viewport]
 import viewSEG/remote/[protocol, agenttables, strips, tools]
 import utils/[breakfiles, fixtures, waiting]
+
+const FirstBreakGuide = staticRead("../docs/user/prompts/check-first-breaks.md")
 
 proc isError(answer: string): bool = parseJson(answer)["isError"].getBool
 
@@ -362,8 +366,7 @@ proc main*() =
         st.jobs.active.len == 0)
       a = st.stateReport(Frontend(), """{"parts":["picks"]}""").body
       doAssert "overlay is off" in a["picks"]["why"].getStr, $a["picks"]
-      const guide = staticRead("../docs/user/prompts/check-first-breaks.md")
-      let examples = guide.split("```json")
+      let examples = FirstBreakGuide.split("```json")
       doAssert examples.len == 6
       let calls = examples[1..^1].mapIt(parseJson(it.split("```", 1)[0]))
       doAssert calls.mapIt(it["name"].getStr) == @["state", "command", "wait", "state", "screenshot"]
@@ -538,7 +541,7 @@ proc main*() =
       let path = fx.customShot("aux.sgy", Traces, proc (i: int; k: var TraceKeys): float64 =
         if i == 7: k.status = tsAuxiliary
         if i == 9: k.intervalUs = 4000.0
-        arrivalMs(offsetOf(i)))
+        if i == 11: NaN else: arrivalMs(offsetOf(i)))
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
       doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and
         st.jobs.active.len == 0)
@@ -563,6 +566,24 @@ proc main*() =
       doAssert s["skipped"]["killed"].getInt == 1 and s["skipped"]["otherInterval"].getInt == 1
       doAssert s["picked"].getInt + s["unpicked"].getInt + s["skippedTotal"].getInt ==
         s["traces"].getInt, "picked, unpicked and skipped do not add up: " & $s
+      let examples = FirstBreakGuide.split("```json")
+      let instructions = examples[3].split("```", 1)[1]
+      let args = parseJson(examples[4].split("```", 1)[0])["arguments"]
+      for (filter, reasons, message) in [
+          ("skipped", @[(base + 5, "killed"), (base + 9, "sample interval")],
+            "the guide's skipped query missed the excluded traces"),
+          ("unpicked", @[(base + 11, "picker found no break")],
+            "the guide's unpicked query missed the missing pick")]:
+        if ("`only: \"" & filter & "\"`") in instructions:
+          args["only"] = %filter
+        else:
+          args["only"] = %"flagged"
+        let explained = st.stateReport(Frontend(), $args).body["picks"]
+        doAssert explained["available"].getBool, $explained
+        let (trace, why) = (explained.col("trace"), explained.col("why"))
+        for (id, reason) in reasons:
+          doAssert explained.rowsOf.anyIt(it[trace].getInt == id and
+            reason in it[why].getStr), message
       st.shutdown()
 
   block geometryOffsetUnitAfterAJoinThatReplaced:

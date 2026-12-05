@@ -27,8 +27,11 @@
 3. Read the flagged rows. If the table is unavailable, quote its `why`. Otherwise report
    `summary.flaggedTraces` and the model limit `summary.limitMs` when available. Match each
    row to `columns` and report `residualMs` in milliseconds of file time where available.
-   Use a row's `why` to explain missing values. Follow `next` as the next `offset` only as
-   far as needed. Restart at offset 0 if `revision` changes between pages.
+   To explain a missing pick, repeat the picks query with `only: "skipped"` for traces the
+   picker left out, such as killed traces or traces with a different sample interval, or
+   `only: "unpicked"` for traces the picker searched without finding a break. Use the
+   matching row's `why`. Follow `next` as the next `offset` only as far as needed. Restart
+   at offset 0 if `revision` changes between pages.
 
    ```json
    {"name":"state","arguments":{"parts":["picks"],"panel":1,"only":"flagged","rows":20}}
