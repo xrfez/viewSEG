@@ -664,6 +664,8 @@ too. A project is open at every moment (the default project at least, below), so
 is made, on a job, and then viewSEG starts again in it, as for Open project below: the files
 open and the survey loaded now are not taken along (import the survey again in the new
 project). If New is refused, one sentence says why and the current project stays open.
+New takes the destination lock before checking the folder and writing the project document
+and vendor notes. The folder must be empty apart from the lock and file manager files.
 If the new project's lock or folder writability check fails, viewSEG removes the files and
 empty folders it just made. A folder that was already there and its contents are preserved.
 The refusal names any new files or folders that viewSEG could not remove.

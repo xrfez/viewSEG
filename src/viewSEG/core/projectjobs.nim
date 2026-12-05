@@ -7,7 +7,7 @@
 ##   the lock between programs, reads the project's window arrangement,
 ##   removes leftover shot-log and survey write files, and looks at its data folders
 ##   and at its survey files' originals; with a
-##   `NewProject`, it makes the folder and its document first, and copies in
+##   `NewProject`, it makes the folder, takes its lock before writing the document, and copies in
 ##   what the program remembers about the files of its data folders.
 ## - `keepSurveyWork` (background lane) copies the survey files imported
 ##   into the project and writes `survey.bin` from the copies;
@@ -123,9 +123,11 @@ const IgnoredFolderFiles = [".ds_store", "desktop.ini", "thumbs.db"]
   ## is empty (lower case)
 
 proc isEmptyFolder(dir: string): bool =
-  ## Nothing in `dir` but the files a file manager leaves there.
-  for k, p in fs.walkDir(dir):
-    if k != pcFile or p.extractFilename.toLowerAscii notin IgnoredFolderFiles: return false
+  # The lock is already held. Only it and the file manager's files may be present.
+  for kind, path in fs.walkDirChecked(dir):
+    let name = path.extractFilename
+    if kind != pcFile or (cmpPaths(name, LockName) != 0 and
+        name.toLowerAscii notin IgnoredFolderFiles): return false
   true
 
 proc newProjectId*(): string =
@@ -154,33 +156,23 @@ proc makeProjectDir(dir: string; made: var ProjectCreation) =
 proc makeProject(dir: string; np: NewProject; made: var ProjectCreation): ProjectDoc =
   if fs.fileExists(documentOf(dir)):
     raise newException(IOError, "there is a project in " & dir & " already")
-  if fs.dirExists(dir) and not isEmptyFolder(dir):
+  if not isEmptyFolder(dir):
     raise newException(IOError, "the folder " & dir & " is not empty: a project is made in " &
       "an empty folder, or in a new one")
+  for part in [SurveyFolder, SurveyCopies, CacheFolder, VendorFolderName]:
+    makeProjectDir(dir.partOf(part), made)
+  result = ProjectDoc(id: newProjectId(), name: np.name, created: getTime())
   for d in np.data:
-    if realPath(dir).isInside(realPath(d)):
-      raise newException(IOError, "it would be inside its data folder " & d &
-        ", and data folders are never written to")
-  try:
-    if not fs.dirExists(dir):
-      makeProjectDir(dir, made)
-    for part in [SurveyFolder, SurveyCopies, CacheFolder, VendorFolderName]:
-      makeProjectDir(dir.partOf(part), made)
-    result = ProjectDoc(id: newProjectId(), name: np.name, created: getTime())
-    for d in np.data:
-      if result.data.len < MaxProjectData: result.data.add placeOf(dir, d)
-    if np.takePresets: (result.displayPresets, result.hasPresets) = (np.presets, true)
-    if np.takeProcessing: (result.processing, result.hasProcessing) = (np.processing, true)
-    let doc = documentOf(dir)
-    writeWhole(doc, projectDocument(result))
-    made.files.add doc
-    for (name, text) in VendorNotes:
-      let note = dir.partOf(VendorFolderName) / name
-      writeWhole(note, text)
-      made.files.add note
-  except CatchableError:
-    discard made.takeBack()
-    raise
+    if result.data.len < MaxProjectData: result.data.add placeOf(dir, d)
+  if np.takePresets: (result.displayPresets, result.hasPresets) = (np.presets, true)
+  if np.takeProcessing: (result.processing, result.hasProcessing) = (np.processing, true)
+  let doc = documentOf(dir)
+  writeWhole(doc, projectDocument(result))
+  made.files.add doc
+  for (name, text) in VendorNotes:
+    let note = dir.partOf(VendorFolderName) / name
+    writeWhole(note, text)
+    made.files.add note
 
 proc prepareVendorFolder(dir: string) =
   ## The project's `vendormaps` folder and its notes, made when they are not
@@ -582,14 +574,18 @@ proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
           raise newException(IOError, "there is no " & ProjectFileName)
       ctx.setPhase(if result.created: "making the project" else: "reading the project")
       if result.created:
-        result.doc = makeProject(dir, np, made)
+        result.doc.name = np.name
+        for d in np.data:
+          if realPath(dir).isInside(realPath(d)):
+            raise newException(IOError, "it would be inside its data folder " & d &
+              ", and data folders are never written to")
+        if not fs.dirExists(dir): makeProjectDir(dir, made)
       else:
         var text = ""
         let why = readDocument(doc, text)
         if why.len > 0: raise newException(IOError, ProjectFileName & " cannot be read (" &
           why & ")")
         result.doc = readProject(text, ProjectFileName, result.problems)
-      if result.doc.name.len == 0: result.doc.name = untitled(dir)
       let lockPath = dir / LockName
       var check: LockProbe
       if probe:
@@ -597,7 +593,7 @@ proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
       else:
         letGo(0, dir) # (a close of this project not yet carried out: see `stageRelease`)
         result.lock = fs.lockFile(lockPath, initDuration(), trackCreation = result.created)
-        if result.lock.created: made.files.add lockPath
+        if result.lock.created and result.lock.locked: made.files.add lockPath
         check = LockProbe(available: result.lock.locked, failure: result.lock.failure)
       if not check.available:
         try: result.owner = readOwner(fs.readFile(dir / OwnerName))
@@ -605,9 +601,11 @@ proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
       result.refusal = projectOpenProblem(check.available, check.failure, result.doc.version,
         result.owner)
       if result.refusal.len == 0:
+        if result.created: result.doc = makeProject(dir, np, made)
         let why = folderWriteProblem(dir, made)
         if why.len > 0:
           result.refusal = "the project folder cannot be written (" & why & ")"
+      if result.doc.name.len == 0: result.doc.name = untitled(dir)
       if result.refusal.len > 0:
         if result.lock.locked: fs.unlock(result.lock)
         if result.created:
@@ -645,6 +643,7 @@ proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
       raise
     except CatchableError as e:
       if result.lock.locked: fs.unlock(result.lock)
+      if result.created: discard made.takeBack()
       result.failure = e.msg.splitLines()[0]
 
 proc postResult(to: Poster; ctx: JobContext; news: sink ProjectNews; failure: string) =
@@ -655,8 +654,9 @@ proc postResult(to: Poster; ctx: JobContext; news: sink ProjectNews; failure: st
 
 proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
     writes: ptr DiskIo = nil; orMake = false): JobWork =
-  ## Opens a project on a job and posts its document and lock. With `make` it makes
-  ## the project first. With `orMake` it makes it only if it has no project document.
+  ## Opens a project on a job and posts its document and lock. With `make` it locks the
+  ## destination and makes the project if the folder is empty. With `orMake` it makes
+  ## the project only if there is no project document.
   ## If locking or writing is refused after creation, removes the new files and
   ## empty folders it made, and names any it could not remove in the refusal.
   ## With `writes`, it waits for earlier writes, including a fast reopen's project save.

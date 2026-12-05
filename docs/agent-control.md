@@ -29,6 +29,7 @@ viewSEG cancels the check and keeps the current project open. Another Open can p
 At level `write`, New returns `status=asked` and an ask ID when it needs the user's
 approval. If the user already allowed New in that parent folder for this run, the command
 returns the ordinary result. Once creation succeeds, the program restarts in the new project.
+New project locks the destination and checks that it is empty before writing the project.
 If a new project fails its lock or folder writability check, viewSEG removes the files and
 empty folders it just made and reports any it could not remove in Messages.
 The restart opens a project requested by an agent as the agent's (using `--project-by-agent`).

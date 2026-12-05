@@ -61,6 +61,8 @@
 ## Listing an existing folder as newly made removes a folder that appeared during New.
 ## Trying to make an existing ancestor refuses New before it reaches the lock.
 ## Treating an absent folder as a removal failure reports it as a leftover.
+## Writing the document before taking the lock lets a refused New remove the winner's document.
+## Skipping the empty-folder check under the lock lets New publish beside another writer's file.
 import std/[algorithm, atomics, options, os, sequtils, strutils, times]
 when not defined(windows):
   from std/posix import mkfifo
@@ -304,6 +306,43 @@ proc checkOpenBeforeRestart(fx: Fixtures) =
   doAssert not fileExists(good / OwnerName), "the inspection wrote an owner file"
   doAssert uiCalls().len == 0, $uiCalls()
 
+proc checkConcurrentNew(root: string) =
+  let dir = root / "Shared New"
+  createDir(dir)
+  let doc = dir / ProjectFileName
+  let survey = dir / SurveyFolder
+  var first = start(root / "first-config")
+  defer: discard first.shutdown()
+  var second = start(root / "second-config")
+  defer: discard second.shutdown()
+  install()
+  defer:
+    setFsHook(nil)
+    setIoHook(nil)
+  fault(survey, fkPermits, {foWrite})
+  defer:
+    grant(2)
+    release(survey)
+  fault(dir / SurveyCopies, fkNone, {foWrite})
+
+  template bothSettled(cond: untyped): bool =
+    waitUntil((discard first.drainInbox(); discard second.drainInbox(); cond))
+
+  first.apply Command(kind: ckNewProject, projectPath: dir, projectName: "First")
+  doAssert bothSettled(hung() == 1), "the first New did not reach its first subfolder"
+  second.apply Command(kind: ckNewProject, projectPath: dir, projectName: "Second")
+  doAssert bothSettled(hung() == 2 or second.openRefusal.len > 0),
+    "the second New neither reached the subfolder nor refused the lock"
+  grant()
+  doAssert bothSettled(first.inProject or second.inProject), "neither New made the project"
+  let winner = readFile(doc)
+  grant()
+  doAssert bothSettled(first.projectOpening.len == 0 and second.projectOpening.len == 0),
+    "the two New commands did not finish"
+  doAssert first.inProject xor second.inProject, "two New commands opened the same project"
+  doAssert fileExists(doc) and readFile(doc) == winner, "the refused New changed the winner's document"
+  doAssert uiCalls().len == 0, $uiCalls()
+
 proc checkRefusedNew(root: string) =
   let config = root / "new-config"
   var st = start(config)
@@ -387,24 +426,22 @@ proc checkRefusedNew(root: string) =
     let lock = dir / LockName
     let folder = dir / CacheFolder
     let userFile = folder / "notes.txt"
-    let layout = dir / ProjectLayoutName
     fault(lock, fkHang, {foOpen})
     defer: release(lock)
-    fault(layout, fkFail, {foOpen})
-    defer: release(layout)
+    let before = st.log.nextSerial
     st.apply Command(kind: ckNewProject, projectPath: dir)
     doAssert st.settle(hung() == 1), "New did not reach the lock"
+    createDir(folder)
     writeFile(userFile, "my notes")
     writeFile(lock, "existing lock")
-    removeDir(dir / SurveyFolder)
     release(lock)
     doAssert st.settle(st.jobs.active.len == 0 and st.projectOpening.len == 0)
+    doAssert st.log.since(before).toSeq.anyIt("is not empty" in it.text),
+      "New accepted a folder filled before locking"
     doAssert fileExists(userFile) and readFile(userFile) == "my notes",
       "New removed the user's file"
-    doAssert not fileExists(dir / ProjectFileName), "New left the project document"
+    doAssert not fileExists(dir / ProjectFileName), "New wrote into a folder filled before locking"
     doAssert fileExists(lock) and readFile(lock) == "existing lock", "New removed an existing lock"
-    doAssert "could not remove " & folder in st.openRefusal, st.openRefusal
-    doAssert dir / SurveyFolder notin st.openRefusal, "New reported a folder that was gone"
 
   block probeRemovalRefused:
     let dir = root / "Probe left"
@@ -421,6 +458,7 @@ proc checkRefusedNew(root: string) =
 proc main*() =
 
   withFixtures fx:
+    checkConcurrentNew(canonical(fx.dir))
     checkRefusedNew(canonical(fx.dir))
     checkOpenBeforeRestart(fx)
     let field = fx.dir / "field"
