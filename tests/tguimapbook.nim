@@ -12,6 +12,7 @@
 ## never happened; with the tick not posted, "the tick reaches the book" never happened.
 ## With the layout file looked up on the window's thread, the UI thread called the file
 ## system (`stat` of `layout.nif`) after the drag, the tick, the reopen and the quit.
+## A deliberate UI-thread `fs.fileExists` failed the call assertion in the aggregate runner.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -46,6 +47,7 @@ proc withoutArrangement(text: string): string =
 proc has(f: FrameInfo; name: string): bool = f.markOf(name).size.x > 0
 
 proc main*() =
+  install()
   var wait = 0
   var since = getMonoTime()
   withFixtures fx:
@@ -176,7 +178,8 @@ proc main*() =
     var started = false
     var failed = ""
     proc onFrame(f: FrameInfo) =
-      if f.index == 0: f.moveMouse(vec2(4, 4))
+      if f.index == 0:
+        f.moveMouse(vec2(4, 4))
       if at >= steps.len or failed.len > 0:
         f.stop()
         return
@@ -209,5 +212,4 @@ proc main*() =
     echo "tguimapbook: ", steps.len, " steps"
 
 when isMainModule:
-  install()
   main()

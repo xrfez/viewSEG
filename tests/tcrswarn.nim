@@ -9,6 +9,7 @@
 ## system"; with the once-per-file set not filled, "the same file was warned about twice";
 ## with the codes not compared (always warning), "a file in the project's own system was
 ## warned about".
+## A deliberate `fs.fileExists` after project startup failed the UI-thread call assertion.
 ##
 ## Quick; headless; needs the coordinate library.
 
@@ -60,6 +61,7 @@ proc writeFile(path, crs: string) =
   doAssert log.len == 0, $log
 
 proc main*() =
+  install()
   when HaveCoords:
     withFixtures fx:
       let config = fx.dir / "config"
