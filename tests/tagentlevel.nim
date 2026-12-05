@@ -32,7 +32,8 @@ const
     ckGather, ckView, ckDisplay, ckHeader, ckSort, ckFilter, ckProcessing, ckReverseAll, ckBack,
     ckEdit, ckOwnFilter, ckTimeShift, ckUndoEdit, ckRedoEdit, ckClearEdits, ckFileMemory,
     ckHover, ckSelect, ckClearSelection, ckLoadSurvey, ckUnloadSurvey, ckMapView, ckMapBack,
-    ckMapFilters, ckMapLayer, ckSelectPoints, ckHoverPoints, ckSelectShotRows, ckShowPoints, ckJoin,
+    ckMapFilters, ckNoiseOptions, ckMapLayer, ckSelectPoints, ckHoverPoints, ckSelectShotRows,
+    ckShowPoints, ckJoin,
     ckClearSurvey, ckSelectUnmatched, ckSurveyUnits, ckChooseUnit, ckChooseCrs, ckRetry,
     ckStopReading, ckPrepare, ckOpenPair, ckInspect, ckSpectrum, ckSpectrumDisplay,
     ckCloseSpectrum, ckSpectrumPanel, ckAuxWindow, ckSpectrumCursor, ckStepTrace,
@@ -110,7 +111,8 @@ proc main*() =
     const
       Looks = {ckInspect, ckSurveyUnits, ckFileMemory, ckListReferences, ckOwnPosition, ckHover,
         ckHoverPoints, ckSpectrumCursor, ckPlotCursor}
-      Keeps = {ckMapFilters, ckReportOptions, ckNamePattern, ckOutputText, ckOutputBinary,
+      Keeps = {ckMapFilters, ckNoiseOptions, ckReportOptions, ckNamePattern, ckOutputText,
+        ckOutputBinary,
         ckProjectAuxMark,
         ckStationMove,
         ckTraceRule, ckSensor, ckOpenProject, ckCloseProject, ckBackupDatabase,
@@ -136,7 +138,7 @@ proc main*() =
       doAssert NeedOf[k] == want, $k & " is " & $NeedOf[k]
       inc counts[NeedOf[k]]
     doAssert Looks * Keeps == {} and Looks * Writes == {} and Keeps * Writes == {}
-    doAssert counts[nLook] == 9 and counts[nKeep] == 34 and counts[nWrite] == 7 and
+    doAssert counts[nLook] == 9 and counts[nKeep] == 35 and counts[nWrite] == 7 and
       counts[nNever] == 15 and counts[nChange] == 71, $counts
     doAssert ckUnderlay notin Nevers and NeedOf[ckUnderlay] == nChange, "D246"
 

@@ -54,7 +54,7 @@
 ## changes (`relink`).
 ##
 ## **Settings.** The settings (`core/settings`) change only through
-## commands such as `ckSettings`, `ckMapFilters` and `ckReportOptions`. A new
+## commands such as `ckSettings`, `ckMapFilters`, `ckReportOptions` and `ckNoiseOptions`. A new
 ## plot starts with the current plot defaults. Opening a file adds it to the
 ## recent files. Given a folder (`keepSettingsIn`), settings are saved there by
 ## the disk thread a moment after they last changed (`SaveDelay`, `persist`)
@@ -65,7 +65,7 @@
 ## **What is saved, and who changed it.** Every command says where it came
 ## from (`Command.origin`): a window, or agent control. A change from
 ## either changes what the program shows and uses. The user's changes and
-## admitted map filter and report options commands are saved for the next
+## admitted map filter, report and noise options commands are saved for the next
 ## run. The state holds the settings in effect (`settings`) and those kept
 ## (`keptSettings`, what is saved), and every change of the settings goes
 ## through one template (`change`) that makes it on the second only when
@@ -139,6 +139,7 @@ import records/[jobqueries, schema, storeprotocol, storethread, travelnames]
 import records/queries except JoinOutcome
 from writeest import sizeWords
 import command
+import app/agentoptions
 import app/browsedrop
 import app/comparestate
 import app/defaultproject
@@ -4076,7 +4077,7 @@ func keeps*(origin: CommandOrigin): bool {.inline.} =
   ## Whether a command from `origin` normally changes what is saved for the
   ## next run (settings, recent files and folders, window arrangement): a
   ## window's changes do; an agent's are for the session. Keep-level map
-  ## filters and report options are applied as window changes and are saved.
+  ## filters, report and noise options are applied as window changes and are saved.
   ## The one place that decides.
   origin == coWindow
 
@@ -16983,17 +16984,11 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckView: state.applyCmdView(cmd)
   of ckBack: state.applyCmdBack(cmd)
   of ckSettings: state.applyCmdSettings(cmd)
-  of ckReportOptions:
+  of ckReportOptions, ckNoiseOptions:
     if not state.refuseBelowKeep(cmd):
-      let options = cmd.reportOptions
-      state.change(coWindow, s):
-        case cmd.reportWindow
-        of rwQuality:
-          s.quality = QualityView(folder: options.folder, subfolders: options.subfolders,
-            untold: options.untold)
-        of rwMissing:
-          s.missing = MissingView(folder: options.folder, subfolders: options.subfolders,
-            untold: options.untold)
+      let problem = cmd.optionProblem
+      if problem.len > 0: state.ignore(cmd, problem)
+      else: state.change(coWindow, s): s.applyOptions(cmd)
   of ckExportSettings:
     if not state.refusedExport(cmd):
       state.diskIo.replace(cmd.docPath, settingsDocument(state.kept),

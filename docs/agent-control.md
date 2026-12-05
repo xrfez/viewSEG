@@ -163,6 +163,7 @@ schema (in the tool list) gives every field and value; the most used:
 | `list file memory` | | Reads again what is remembered about files, as Edit > File memory... does; `state`'s `memory` part gives it |
 | `map view` | `mapView` (`centre`: `x`, `y`; `perPixel`: survey units a pixel) | Pans and zooms the map, as you would |
 | `map filters` | `mapFilters` (array of filter names from the command schema, or `[]` to turn them all off) | Replaces the entire enabled set and returns `filters` with the same entries as `state`’s `map.filters`. Omitting the array keeps the current set. Requires keep and saves the selection in `settings.nif` |
+| `noise options` | `noiseOptions` (`choice`: `auto`, `time`, `radius` or `steps`; `edgeMs`: fixed time in milliseconds; `radius`: in the offsets' unit) | Updates the global noise exclusion in Tools > Settings. Omitted fields keep their values. Time and radius must be positive finite numbers. Requires keep and saves in `settings.nif`. A project's noise overrides continue to take precedence |
 | `map layer` | `mapLayer` (as `state` names it), `shown` | Shows or hides a layer of the map (`shown` defaults to true) |
 | `select points` | `points` (`layer`, `role`, `point`), `pointMode`, `jump`, `zoomMap` | Selects points on the map, and their traces; with `jump`, the main panel also shows the record of the first (as a click on a source does); with `zoomMap`, the map centres on the points and zooms to a few station spacings round them (never farther out than it was). A point of a shot log's layer chooses every row of that shot (a shot taken twice has two) and the traces of the file shown that belong to them |
 | `select shot log rows` | `shotLogId`, `shotRows`, `shotTraces` | Chooses rows of a loaded shot log: their points on the map are selected; with `shotTraces`, the traces of the file shown that belong to those shots too, and the first is shown. No row clears the choice |
@@ -504,6 +505,7 @@ The table says, for each kind, its class and whether it is offered today.
 | `map view` | change | yes |
 | `map back` | change | yes |
 | `map filters` | keep | yes |
+| `noise options` | keep | yes |
 | `map layer` | change | yes |
 | `select points` | change | yes |
 | `hover points` | look | yes |

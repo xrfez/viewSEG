@@ -87,6 +87,7 @@
 ## making old files unreadable.
 
 import std/[math, strutils]
+from std/fenv import epsilon, maximumPositiveValue, minimumPositiveValue
 import agentlevels, analysis, breakmodel, foldsplit, geometry, itempool, join, log, nif,
     noisearea, outputrevision, panels,
   plotoptions, readout, scales, settings, tracetable, units
@@ -1292,10 +1293,12 @@ proc readSettings*(doc: openArray[NifNode]; name: string; base: Settings;
               else: r.unknown(v, "template")
           else: r.unknown(k, "map")
       of "noise":
+        let smallest = minimumPositiveValue(float64) * epsilon(float64) # include subnormals
+        let largest = maximumPositiveValue(float64)
         for k in c.kids:
           if k.isTree("area"): r.choice(k, NoiseChoiceNames, result.noise.choice)
-          elif k.isTree("timeMs"): r.number(k, 1e-3, 1e9, result.noise.edgeMs)
-          elif k.isTree("radius"): r.number(k, 1e-6, 1e12, result.noise.radius)
+          elif k.isTree("timeMs"): r.number(k, smallest, largest, result.noise.edgeMs)
+          elif k.isTree("radius"): r.number(k, smallest, largest, result.noise.radius)
           elif k.isTree("steps"): r.integer(k, 0, MaxStations, result.noise.steps)
           elif k.isTree("allLines"): r.flag(k, result.noise.allLines)
           elif k.isTree("templateOnly"): r.flag(k, result.noise.templateOnly)

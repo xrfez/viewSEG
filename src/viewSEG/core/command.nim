@@ -21,6 +21,17 @@ type
     subfolders*: bool     ## include folders inside the chosen folder
     untold*: UntoldKind   ## how to treat files whose kind cannot be told
 
+  NoiseOptionChoice* = enum ## The command and settings-file names of the noise area choices.
+    nocAuto = NoiseChoiceNames[ncAuto]
+    nocTime = NoiseChoiceNames[ncTime]
+    nocRadius = NoiseChoiceNames[ncRadius]
+    nocSteps = NoiseChoiceNames[ncSteps]
+
+  NoiseOptions* = object       ## The global noise exclusion options set by the command.
+    choice*: NoiseOptionChoice ## how the area is set
+    edgeMs*: float64 = 100.0   ## the fixed time on the first-break model, in milliseconds
+    radius*: float64 = 500.0   ## distance from the source in the offsets' unit
+
   NamePatternAction* = enum
     ## What a name-pattern command does.
     npaSave = "save"
@@ -95,6 +106,7 @@ type
     ckMapView = "map view"               ## what the map shows (zoom, pan, size)
     ckMapBack = "map back"               ## the map's view before the last gesture
     ckMapFilters = "map filters"         ## set and keep which filters the Map window shows
+    ckNoiseOptions = "noise options"     ## set and keep the program's noise exclusion options
     ckMapLayer = "map layer"             ## show or hide a layer of the map
     ckSelectPoints = "select points"     ## change the points selected on the map, and their traces
     ckHoverPoints = "hover points"       ## the points under the map's pointer, and their traces
@@ -431,6 +443,8 @@ type
     of ckMapBack: discard
     of ckMapFilters:
       mapFilters*: set[MapFilter] ## the whole enabled set, by name, or [] to clear it
+    of ckNoiseOptions:
+      noiseOptions*: NoiseOptions ## choice, edgeMs and radius (omitted fields stay)
     of ckMapLayer:
       mapLayer*: MapLayerKey ## the layer: its kind, file and role
       shown*: bool ## drawn, or hidden

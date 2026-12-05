@@ -66,13 +66,19 @@
 ## output writes with either queuedOnly value.
 ## Without the missing grids in the state reply, both the project and survey requests
 ## omit their names and download addresses.
+## Without the noise options command, "noise options failed at keep" names the missing kind.
+## Lowering the tool's level fails "noise options door"; removing the core level check
+## fails "noise options core gate". Applying despite a validation problem or dropping the
+## positive bound accepts a negative radius; dropping the finite bound accepts infinity.
+## Restoring the old settings file range drops a valid time; allowing zero accepts it.
+## Reading the noise payload for a report command fails because that field is inaccessible.
 
 import std/[base64, json, math, monotimes, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
-import viewSEG/core/[components, coords, crsdef, geometry, outputbatch, outputjobs, receivergather,
-  session, settingsnif, state]
+import viewSEG/core/[components, coords, crsdef, geometry, noisearea, outputbatch, outputjobs,
+  qualityjobs, receivergather, session, settingsnif, state]
 import viewSEG/remote/[protocol, schema, tools]
-import utils/[fixtures, sigfiles, waiting]
+import utils/[fixtures, noisefiles, sigfiles, waiting]
 
 proc body(answer: string): JsonNode =
   ## The JSON a tool's text holds.
@@ -492,6 +498,91 @@ proc main*() =
       doAssert signatureFilters["noisy"]["state"] == %"done" and
         signatureFilters["noisy"]["note"] == %"does not apply to a signature file",
         "signature noise filter: " & $signatureFilters["noisy"]
+
+  block noiseOptions:
+    withFixtures fx:
+      let settingsPath = fx.dir / SettingsFileName
+      var st = initAppState()
+      defer: st.shutdown()
+      st.keepSettingsIn(fx.dir, loadSettings(settingsPath))
+      var settings = st.settings
+      settings.noise = NoiseSettings(steps: 4, allLines: true, templateOnly: false)
+      settings.map.filters = {mfNoisy}
+      st.apply Command(kind: ckSettings, settings: settings)
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.noisyShot("shot.sgy"))
+      doAssert st.settle(st.recordQc.noise.ready and st.filterHits[mfNoisy].state == fsDone)
+      let oldKey = st.qualityInputsKey
+      let fe = Frontend()
+      var applied = false
+      let command = """{"kind":"noise options","noiseOptions":{"choice":"radius","radius":50}}"""
+      let answer = st.runCommand(fe, command, applied)
+      doAssert applied and not answer.isError, "noise options failed at keep: " & answer
+      let fields = commandSchema()["properties"]["noiseOptions"]["properties"]
+      doAssert fields.len == 3 and fields["choice"]["enum"] == %*["auto", "time", "radius", "steps"]
+      for field in ["edgeMs", "radius"]:
+        doAssert fields[field]["type"] == %"number" and fields[field]["exclusiveMinimum"] == %0
+      let expected = NoiseSettings(choice: ncRadius, radius: 50, steps: 4, allLines: true,
+        templateOnly: false)
+      doAssert st.settings.noise == expected, "noise options changed an omitted field"
+      doAssert st.filterHits[mfNoisy].state == fsComputing, "noise options did not restart map QC"
+      doAssert st.settle(st.recordQc.noise.ready and st.recordQc.noise.asked == expected and
+        st.filterHits[mfNoisy].state == fsDone), "map QC did not use the new noise options"
+      doAssert st.qualityInputsKey != oldKey, "noise options did not invalidate Trace quality"
+      st.flushFiles()
+      doAssert loadSettings(settingsPath).settings.noise == expected
+      for (field, bad) in [("radius", "-1"), ("radius", "null"), ("edgeMs", "0")]:
+        let invalid = """{"kind":"noise options","noiseOptions":{"choice":"steps","""" &
+          field & "\":" & bad & "}}"
+        let refused = st.runCommand(fe, invalid, applied)
+        doAssert refused.isError and "noiseOptions." & field in refused,
+          "noise options accepted " & field & "=" & bad
+        doAssert st.settings.noise == expected and st.keptSettings.noise == expected
+      st.apply Command(kind: ckNoiseOptions, origin: coAgent,
+        noiseOptions: NoiseOptions(choice: nocSteps, radius: Inf))
+      doAssert st.settings.noise == expected and st.keptSettings.noise == expected,
+        "noise options accepted an infinite radius"
+      for level in [alChange, alLook]:
+        st.useLiveAgentLevel(level)
+        applied = false
+        let refused = st.runCommand(fe, command, applied)
+        doAssert not applied and refused.isError and "needs keep" in refused and
+          "this run is at " & agentLevelWord(level) in refused, "noise options door: " & refused
+        st.apply Command(kind: ckNoiseOptions, origin: coAgent,
+          noiseOptions: NoiseOptions(choice: nocSteps, radius: 20))
+        doAssert st.settings.noise == expected and st.keptSettings.noise == expected,
+          "noise options core gate"
+      st.useLiveAgentLevel(alKeep)
+      let partial = """{"kind":"noise options","noiseOptions":{"edgeMs":0.0001}}"""
+      doAssert not st.runCommand(fe, partial, applied).isError
+      let updated = NoiseSettings(choice: ncRadius, edgeMs: 0.0001, radius: 50, steps: 4,
+        allLines: true, templateOnly: false)
+      doAssert st.settings.noise == updated, "noise edge-only edit changed the radius or choice"
+      st.flushFiles()
+      doAssert loadSettings(settingsPath).settings.noise == updated,
+        "a positive finite noise time did not survive reloading settings"
+
+      var invalid = st.settings
+      invalid.noise.edgeMs = 0
+      invalid.noise.radius = -1
+      var problems: seq[string]
+      let restored = readSettings(settingsDocument(invalid), settingsPath, st.settings, problems)
+      doAssert restored.noise == updated and problems.len == 2,
+        "settings file accepted nonpositive noise values"
+
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project")
+      doAssert st.settle(st.inProject and st.projectOpening.len == 0 and not st.project.readOnly)
+      let projectNoise = NoiseSettings(choice: ncTime, edgeMs: 125)
+      st.apply Command(kind: ckQcLimits, qcSetNoise: true, qcNoise: projectNoise)
+      let projectLimits = st.project.doc.qcLimits
+      let projectKey = st.qualityInputsKey
+      let global = """{"kind":"noise options","noiseOptions":{"choice":"steps","radius":1e13}}"""
+      doAssert not st.runCommand(fe, global, applied).isError
+      doAssert st.settings.noise.choice == ncSteps and st.settings.noise.radius == 1e13
+      doAssert st.project.doc.qcLimits == projectLimits and st.noiseInEffect == projectNoise and
+        st.qualityInputsKey == projectKey, "global noise options changed the project override"
+      st.flushFiles()
+      doAssert loadSettings(settingsPath).settings.noise.radius == 1e13,
+        "a positive finite noise radius did not survive reloading settings"
 
   block reportOptions:
     withFixtures fx:

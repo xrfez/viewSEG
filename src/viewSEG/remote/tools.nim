@@ -29,6 +29,7 @@ import ../core/[agentask, agentlevel, explain, firstbreaks, gainlabel, geometry,
   optiondocs,
   pickstrip, properties, reportdocs, rulewords, shortcuts, state, traceorder, tracerules,
   treatas, units, versions]
+from ../core/app/agentoptions import noiseOptionsOf
 from ../core/app/relaunch import startsAgainWords
 import protocol, schema, agenttables
 
@@ -370,6 +371,7 @@ proc prefill(state: AppState; given: Command; c: var Command) =
   of ckEdit, ckOwnFilter, ckTimeShift: c.on = true
   of ckMapView: c.mapView = state.map.view
   of ckMapFilters: c.mapFilters = state.settings.map.filters
+  of ckNoiseOptions: c.noiseOptions = state.settings.noise.noiseOptionsOf
   of ckMapLayer: c.shown = true
   of ckSpectrum:
     c.spectrumOf = if given.spectrumOf == NoPanel: MainPanel else: given.spectrumOf

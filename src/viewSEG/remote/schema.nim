@@ -623,5 +623,7 @@ proc commandSchema*(): JsonNode =
     bound("dbPerS", -MaxDbPerS, MaxDbPerS)
     bound("power", -MaxPower, MaxPower)
     bound("clipPercentile", MinClipPercentile, 100.0)
+  for field in ["edgeMs", "radius"]:
+    props["noiseOptions"]["properties"][field]["exclusiveMinimum"] = newJInt(0)
   %*{"type": "object", "properties": props, "required": ["kind"],
     "additionalProperties": false}

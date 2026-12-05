@@ -1,6 +1,6 @@
 ## What an agent changes without a window: commands go through the `command`
 ## tool (`runCommand`), as agent control gives them. Most changes last for the
-## session; the seven values in `KeepReached` are saved at the keep level.
+## session; the values in `KeepReached` are saved at the keep level.
 ##
 ## - every setting decided: the settings the settings file holds (every
 ##   field of `Settings`, a new plot's display field by field) are those
@@ -9,7 +9,7 @@
 ##   someone decides;
 ## - every kind of command an agent may give (`Offered`, all of them) given
 ##   in turn, with values that change all they can: each setting listed
-##   with a command changes; only the seven values in `KeepReached` are
+##   with a command changes; only the values in `KeepReached` are
 ##   saved. The settings file and restart contain those values and keep all
 ##   other agent changes out. Settings listed with none are not changed even
 ##   for the session; the
@@ -47,7 +47,7 @@
 
 import std/[json, math, options, os, sequtils, strutils, tables]
 import parseSEG
-import viewSEG/core/[analysis, breakmodel, colourmaps, coords, crsdef, edits, geometry, nif,
+import viewSEG/core/[analysis, breakmodel, colourmaps, coords, crsdef, edits, geometry, nif, noisearea,
   stationmoves,
   outputtext,
   phasepicture,
@@ -73,9 +73,9 @@ const Reached = {
   "missing.subfolders": "report options", "missing.untold": "report options",
   "quality.folder": "report options", "quality.subfolders": "report options",
   "quality.untold": "report options",
-  "noise.choice": "",
-  "noise.edgeMs": "",
-  "noise.radius": "",
+  "noise.choice": "noise options",
+  "noise.edgeMs": "noise options",
+  "noise.radius": "noise options",
   "noise.steps": "", "noise.allLines": "", "noise.templateOnly": "", "window.x": "", "window.y": "",
   "window.width": "",
   "window.height": "",
@@ -155,8 +155,9 @@ const Reached = {
   # reached by "plot display" (`reachedBy`), and all saved when a window sets them
 
 const KeepReached = ["map.filters", "missing.folder", "missing.subfolders", "missing.untold",
-  "quality.folder", "quality.subfolders", "quality.untold"]
-  ## settings changed and saved by the two keep-level option commands
+  "quality.folder", "quality.subfolders", "quality.untold", "noise.choice", "noise.edgeMs",
+  "noise.radius"]
+  ## settings changed and saved by the keep-level option commands
 
 func reachedBy(path: string): string =
   ## The command an agent gives that changes `path` for the session, "" for none.
@@ -715,6 +716,8 @@ proc main*() =
       st.agent(%*{"kind": "qc limits", "qcSetTolerance": true, "qcPositionTolerance": 12.5})
       st.useLiveAgentLevel(alKeep)
       st.agent(%*{"kind": "map filters", "mapFilters": ["noisy", "killed"]})
+      st.agent(%*{"kind": "noise options", "noiseOptions": {"choice": "radius", "edgeMs": 85,
+        "radius": 50}})
       st.agent(%*{"kind": "report options", "reportWindow": "missing",
         "reportOptions": {"folder": agentDir, "subfolders": true, "untold": "receiver"}})
       st.agent(%*{"kind": "report options", "reportWindow": "quality",
@@ -761,6 +764,11 @@ proc main*() =
     block throughAWindowTheyAreSaved:
       var st = appIn(dir)
       let before = flat(st.keptSettings)
+      var windowSettings = st.settings
+      windowSettings.noise.choice = ncTime
+      windowSettings.noise.edgeMs = 120
+      windowSettings.noise.radius = 100
+      st.apply Command(kind: ckSettings, settings: windowSettings)
       st.apply Command(kind: ckBrowse, paths: @[agentDir], showFirst: true)
       doAssert st.settle(st.sessions.len == 1 and busy(st, fe).len == 0)
       st.apply Command(kind: ckView, panel: MainPanel, view: Plot)
