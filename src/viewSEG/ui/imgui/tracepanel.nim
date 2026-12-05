@@ -81,7 +81,9 @@
 ## act on the trace under the pointer, or on the whole selection when that
 ## trace is in it (`ckEdit`); Ctrl + Z undoes the file's last edit. The
 ## edited traces are marked in a row of the display header that is there
-## only while the gather has an edit: "K" killed, "R" reversed, "E" excluded from the plot's filters. A right
+## only while the gather has an edit or an auxiliary trace marked for
+## correlation (in the file or the project: the badge-only case, "CF" for
+## the file's mark, "CP" for the project's): "K" killed, "R" reversed, "E" excluded from the plot's filters. A right
 ## click on a mark opens a menu for that trace's edits (and, zoomed out,
 ## for the traces that share its pixel); a right click elsewhere is the
 ## plot's menu or the header's, as before. Killed
@@ -2343,7 +2345,10 @@ proc drawEditRow(tp: var TracePanelUi; e: FileEdits; tiles: openArray[Tile]; vie
     if d.bar:
       if d.outlineBar: ImDrawList_AddRect(dl, d.lo, d.hi, d.colour, 0, 1, 0)
       else: ImDrawList_AddRectFilled(dl, d.lo, d.hi, d.colour, 0, 0)
-    else: ImDrawList_AddText_Vec2(dl, d.lo, d.colour, d.text.cstring, nil)
+    else:
+      ImDrawList_AddText_Vec2(dl, d.lo, d.colour, d.text.cstring, nil)
+      if d.aux != apmNone and marked < 200: # for tests: the letters that were drawn
+        marks.mark("plot.header.auxtext " & $(span.trace + 1) & " " & d.text)
     if marked < 200: # for tests
       marks.markRect("plot.header.edit " & $(span.trace + 1), d.lo, d.hi)
       if d.session: marks.markRect("plot.header.edit " & $(span.trace + 1) & " session", d.lo, d.hi)

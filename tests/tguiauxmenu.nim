@@ -150,6 +150,10 @@ proc main*() =
       if area.size.x > 0:
         doAssert f.markNames("plot.header.aux ") == @[mark],
           "the plot marked the wrong auxiliary traces"
+        if area.size.x >= 8: # letters, not a bar
+          let drawn = f.markNames("plot.header.auxtext " & $pos & " ")
+          doAssert drawn.len == 1 and label in drawn[0],
+            "the badge letters " & label & " were not drawn: " & $drawn
         f.moveMouse(area.centre)
         return f.markNames("plot.header.edit tip ") ==
           @["plot.header.edit tip Marked for correlation in " & source]

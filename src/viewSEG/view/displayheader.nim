@@ -62,8 +62,8 @@ type
 
   InForce* = object
     ## What decides whether an auxiliary position is correlated.
-    marked*: bool
-    ms*: float64
+    marked*: bool ## whether the position is marked for correlation
+    ms*: float64  ## the mark's shift in milliseconds
     byFile*: bool ## the file's entry decides (marked or not)
 
 func inForce*(file, project: openArray[AuxMarkEntry]; position: int): InForce =
