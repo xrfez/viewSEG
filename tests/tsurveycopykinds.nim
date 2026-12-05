@@ -5,6 +5,7 @@
 ## Rescanning a kept copy without its selection brought back superseded X records.
 ## Trusting only the file head skipped a copy still supplying records after replacement.
 ## Without saving the accepted kinds, rebuilding the store restored superseded records.
+## Ignoring the receiver domain of X cards in an O file removed the accepted X copy.
 
 import std/[os, sequtils, strutils, times]
 import parseSEG
@@ -207,7 +208,7 @@ proc main*() =
       doAssert fileExists(st.surveyCopy("land.r")), "the missing copy prevented reimporting R"
       discard st.shutdown()
 
-  block:
+  for receiverDomain in [false, true]:
     withFixtures fx:
       var st = initAppState()
       st.rememberFilesIn(fx.dir / "config")
@@ -215,11 +216,13 @@ proc main*() =
       doAssert st.settle(st.inProject and st.recordsReady and st.jobs.active.len == 0)
       st.importSurvey(Land & ".x")
       let earlierX = st.surveyCopy("land.x")
-      let directO = fx.dir / "relations.o"
-      writeFile(directO, readFile(Land & ".x").replace("\nX", "\nO"))
+      let ext = if receiverDomain: ".ops" else: ".o"
+      let directO = fx.dir / ("relations" & ext)
+      let cards = readFile(Land & ".x")
+      writeFile(directO, if receiverDomain: cards else: cards.replace("\nX", "\nO"))
       st.importSurvey(directO)
       discard st.surveyCopy(directO.extractFilename)
-      doAssert fileExists(earlierX), "an O file replaced the X copy"
+      doAssert fileExists(earlierX), "an O file with extension " & ext & " replaced the X copy"
       discard st.shutdown()
 
 when isMainModule:
