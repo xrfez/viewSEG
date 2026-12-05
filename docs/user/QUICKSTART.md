@@ -2664,8 +2664,9 @@ An AI assistant can operate the running program while you watch: **Tools > Agent
 turns it on (it is off at a start unless you start with `--mcp`). **Tools > Settings...** has an **Agent** section where
 you set how far it may go: **Look** (read only), **Change** (change what is shown, for the
 session), **Keep** (the default: also change what the project and the settings keep) or
-**Write** (also write files; each write asks you first, in the Messages window). The status
-line shows the level while agent control is on. See [Agent control](../agent-control.md).
+**Write** (also request supported file writes outside the project). Approve these writes in
+**Messages**. **Allow for this run** covers the same kind of write into the same folder until the
+project changes or the program closes. The status line shows the level while agent control is on. See [Agent control](../agent-control.md).
 
 ## The folders next to the program
 

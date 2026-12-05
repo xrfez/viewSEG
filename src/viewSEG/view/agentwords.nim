@@ -8,11 +8,12 @@ const
     ## the Settings section's heading
   AgentIntro* = "What an agent may do through agent control. Each level includes the ones " &
     "above it."
-  StillRefused* = "Writing a file outside the project is asked at write and not done until " &
-    "allowed. A shot log, the survey and the stored references are kept by an open project " &
+  StillRefused* = "Approve these writes in Messages. Allow for this run covers the same " &
+    "kind of write into the same folder until the project changes or the program closes. " &
+    "A shot log, the survey and the stored references are kept by an open project " &
     "and follow the level; with no project they are writes, asked at write. Changing what " &
     "the project already keeps follows the level."
-    ## said in Settings > Agent
+    ## Explains approval and run grants in Settings > Agent.
   ChipTip* = "The level agent control runs at. Click to change it in Settings."
 
 func levelLabel*(level: AgentLevel): string =
@@ -29,7 +30,7 @@ func levelLine*(level: AgentLevel): string =
   of alLook: "Read what is shown; change nothing."
   of alChange: "Change what is shown, for this session; nothing is kept."
   of alKeep: "Also change what the project and the settings keep. (the default)"
-  of alWrite: "Also write files; each write asks you first."
+  of alWrite: "Also request supported file writes outside the project."
 
 func startedAtLine*(live, saved: AgentLevel): string =
   ## Said when this run's level (from the start flag) is not the saved one;

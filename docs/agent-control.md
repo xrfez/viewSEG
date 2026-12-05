@@ -423,10 +423,11 @@ shot-log copy, its stored references and a backup of its records database includ
 (importing a shot log, updating the survey, clearing either, storing, generating,
 renaming, deleting or copying a reference, storing a reference from a record, and backing up the
 records database into the project folder);
-writing a file outside the project is asked at write and not done until allowed. With no
-project open, importing a shot log, updating the survey and those reference commands are
-writes and are asked too. The command is answered
-at once with `{"status":"asked","ask":"<id>","words":...}` and is not applied.
+supported writes outside the project require write and your approval. With no project open,
+importing a shot log, updating the survey and those reference commands also require write
+and approval. A run grant supplies approval for the same kind of write into the same folder.
+When approval is needed, the command replies with
+`{"status":"asked","ask":"<id>","words":...}` and waits for your answer.
 
 You answer in the **Messages** window, which comes forward when an ask arrives (it does not
 take the keyboard from a text box you are typing in). One banner over the list says what the
@@ -652,9 +653,9 @@ Turn agent control on for agents you would let do what you can do in the windows
 
 ## What an agent cannot do
 
-- **Write a file of yours without an answer.** Exporting the messages or a file's trace
-  edits and making a project write outside the project: at write each is asked first and
-  not done until allowed; below write the level sentence refuses it. The project's own
+- **Write a file outside the project without approval.** Exporting messages or trace edits
+  and creating a project need write and your approval. A run grant supplies approval for the
+  same kind of write into the same folder. The project's own
   survey, shot-log copy and references are keep, not asked. With no project, storing,
   generating, renaming, deleting or copying a reference, and storing a reference from a record, are
   asked the same way (a copy is then ignored: it never writes the program's own archive).

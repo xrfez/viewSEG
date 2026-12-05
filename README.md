@@ -191,8 +191,10 @@ viewSEG is released often. Next in line:
   filters, report options and global noise options. The map state shows the global noise values.
   When no record is shown, the map and agent reply say the enabled record filters are
   "not checked". At write it can request supported file writes outside the
-  project for you to approve in **Messages**. The `project` and `survey` state responses list
-  missing survey datum grids and their download addresses when available.
+  project for you to approve in **Messages**. **Allow for this run** covers the same kind
+  of write into the same folder until the project changes or the program closes. The `project`
+  and `survey` state responses list missing survey datum grids and their download addresses
+  when available.
 - [Architecture](docs/architecture.md) and [building](docs/building.md)
 - File reading uses [parseSEG](https://github.com/xrfez/parseSEG). Filters, gains,
   spectra and trace amplitude measurements use [processSEG](https://github.com/xrfez/processSEG).
