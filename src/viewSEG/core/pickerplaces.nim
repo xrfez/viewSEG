@@ -43,7 +43,6 @@ type
     reply: ptr Channel[string]
 
   StartProbe = ref object
-    folders: array[2, string]
     reply: Channel[string]
     worker: Thread[StartRequest]
 
@@ -72,8 +71,8 @@ proc startAt*(places: openArray[PickerPlace]; name, location: string;
   ## On the main thread, finds where the picker starts. An explicit location with
   ## an existing folder wins, then the nearest existing folder to the remembered one,
   ## then the proposed location. A save picker keeps the proposed file name.
-  ## The drive check runs on a worker. After one second, or when two checks for
-  ## the same folder are already out, returns the explicit location or "".
+  ## Each call starts its own drive check on a worker. After one second,
+  ## returns the explicit location or "" and discards any late reply.
   result = if explicit: location else: ""
   let deadline = getMonoTime() + initDuration(seconds = 1)
   for i in countdown(startProbes.high, 0):
@@ -83,21 +82,9 @@ proc startAt*(places: openArray[PickerPlace]; name, location: string;
       GC_unref(old)
       startProbes.del(i)
 
-  let remembered = places.folderOf(name)
-  let proposedFolder = if save: location.parentDir elif explicit: location else: ""
-  let folders = [normalizedPath(remembered), normalizedPath(proposedFolder)]
-  # Count a probe against either folder it may check, once per folder.
-  for folder in folders:
-    var active = 0
-    for probe in startProbes:
-      if cmpPaths(folder, probe.folders[0]) == 0 or cmpPaths(folder, probe.folders[1]) == 0:
-        inc active
-    if folder.len > 0 and active >= 2:
-      return
-
-  let probe = StartProbe(folders: folders)
+  let probe = StartProbe()
   probe.reply.open(1)
-  let request = StartRequest(remembered: remembered, location: location,
+  let request = StartRequest(remembered: places.folderOf(name), location: location,
     explicit: explicit, save: save, reply: addr probe.reply)
   try:
     createThread(probe.worker, checkStart, request)

@@ -1,13 +1,12 @@
-## Project > Open checks the remembered folder off the UI thread. A folder
-## that answers in 50 ms is used. With a 30 s stall, two clicks send their own
-## checks, then another opens at the system default without starting a third
-## check. Another folder can still be checked.
+## Pickers check their remembered folders off the UI thread. Project > Open uses
+## a folder that answers in 50 ms. Each stalled Export settings check opens at
+## the system default within the wait limit. With two checks still stalled,
+## Export layout opens in its remembered folder with the proposed file name.
 ##
 ## Seen to fail with the synchronous check or with no wait limit:
-## "Project > Open exceeded 1.2 s". With late probes joined before they reply,
-## the second stalled click exceeds 1.2 s. Without the per-folder limit,
-## "wrong number of calls to the stalled folder". Without matching by folder,
-## "another folder could not be checked". Without waiting for a reply,
+## "picker start check exceeded 1.2 s". With late probes joined before they reply,
+## the second stalled click exceeds 1.2 s. With the per-folder veto restored,
+## "Export layout lost its remembered folder or proposed file name". Without waiting for a reply,
 ## "the quick check lost the remembered folder". Treating the ordinary proposal
 ## as explicit also loses the remembered folder.
 
@@ -24,59 +23,62 @@ proc click(f: FrameInfo; r: Rect) =
 
 proc main*() =
   withFixtures fx:
-    let folder = fx.dir / "remembered"
-    let other = fx.dir / "other"
     let config = fx.dir / "config"
+    let folder = config / "remembered"
+    let other = config / "layouts"
     createDir(folder)
     createDir(other)
-    createDir(config)
-    writeFile(config / SettingsFileName, settingsDocument(
-      Settings(recentProjects: @[fx.dir / "last-project"])))
+    var settings = Settings(recentProjects: @[fx.dir / "last-project"])
+    settings.pickerPlaces = @[PickerPlace(name: "openProject", folder: folder),
+      PickerPlace(name: "exportSettings", folder: folder),
+      PickerPlace(name: "exportLayout", folder: other)]
+    writeFile(config / SettingsFileName, settingsDocument(settings))
     install()
     fault(folder, fkDelay, {foStat}, initDuration(milliseconds = 50))
     defer:
       setFsHook(nil)
       setIoHook(nil)
 
+    let kinds = [dkOpenProject, dkExportSettings, dkExportSettings, dkExportLayout,
+      dkExportSettings]
+    let menus = ["Project", "Tools", "Tools", "Window", "Tools"]
+    let items = ["Open project...", "Export settings...", "Export settings...",
+      "Export layout...", "Export settings..."]
     var asked = 0
     var menuFor = -1
     var itemFor = -1
     var clickedAt: MonoTime
     proc dialogs(kind: DialogKind; location: string): seq[string] =
-      doAssert kind == dkOpenProject, $kind
+      doAssert kind == kinds[asked], $kind
       let elapsed = getMonoTime() - clickedAt
       doAssert elapsed < initDuration(milliseconds = 1200),
-        "Project > Open exceeded 1.2 s: " & $elapsed
+        "picker start check exceeded 1.2 s: " & $elapsed
       case asked
       of 0:
         doAssert location == folder & DirSep, "the quick check lost the remembered folder"
-      of 1..3:
-        doAssert location == "", "Project > Open did not use the system default"
-        doAssert caller(foStat, folder) != getThreadId(), "picker checked the folder on the UI thread"
-        doAssert calls(foStat, folder) == 1 + min(asked, 2),
-          "wrong number of calls to the stalled folder"
+      of 3:
+        doAssert location == other / "viewSEG-layout.nif",
+          "Export layout lost its remembered folder or proposed file name"
       else:
-        doAssert location == other & DirSep, "another folder could not be checked"
+        doAssert location == "", "Export settings did not use the system default"
+        doAssert caller(foStat, folder) != getThreadId(), "picker checked the folder on the UI thread"
+        let expectedCalls = if asked == 4: 4 else: 1 + asked
+        doAssert calls(foStat, folder) == expectedCalls,
+          "wrong number of calls to the stalled folder"
       inc asked
 
     proc onFrame(f: FrameInfo) =
-      if asked == 5:
+      if asked == kinds.len:
         f.stop()
       elif menuFor != asked:
-        let menu = f.markOf("menu.Project")
+        let menu = f.markOf("menu." & menus[asked])
         if menu.size.x > 0:
-          case asked
-          of 0:
-            f.apply Command(kind: ckRememberPlace, placeName: "openProject", placePath: folder)
-          of 1:
+          if asked == 1:
             fault(folder, fkDelay, {foStat}, initDuration(seconds = 30))
-          of 4:
-            f.apply Command(kind: ckRememberPlace, placeName: "openProject", placePath: other)
-          else: discard
           f.click(menu)
           menuFor = asked
       elif itemFor != asked:
-        let item = f.markOf("menu.Open project...")
+        let item = f.markOf("menu." & items[asked])
         if item.size.x > 0:
           clickedAt = getMonoTime()
           f.click(item)
@@ -88,7 +90,7 @@ proc main*() =
       userThemeDir: some(fx.dir / "themes"), dialogs: dialogs, onFrame: onFrame,
       assetDirs: some(@[currentSourcePath().parentDir.parentDir / "assets"])))
     doAssert code == 0, "run() exit code " & $code
-    doAssert asked == 5, "Project > Open did not open all five dialogs"
+    doAssert asked == kinds.len, "the clicks did not open all five dialogs"
     echo "tguipickerstall: ok"
 
 when isMainModule:

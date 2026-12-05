@@ -278,7 +278,7 @@ in the background, so the window stays responsive however slow the drive is.
 
 - **File and folder pickers.** The window pauses for up to one second while viewSEG
   checks where to start. If the drive takes longer, the picker opens at the location
-  you explicitly chose or at the system default.
+  you explicitly chose or at the system default. Each click starts a fresh check.
 
 - **A drive that stops answering.** After 3 seconds without an answer viewSEG says so where
   you wait: in the Seismic window ("Reading shot12.sgd: not answering for 12 s"; the plot
