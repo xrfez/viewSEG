@@ -5,7 +5,9 @@
 ##
 ## `foldInputs` takes what the job needs from the survey on the UI thread:
 ## every survey file's stations with coordinates (a copy of two arrays a
-## role, a few milliseconds for a million points), and the first survey
+## role, a few milliseconds for a million points; a receiver's point code
+## id beside it, and a record for each code of a station given with
+## several), and the first survey
 ## file's relation records (`SurveyLayer.relations`, read where they are:
 ## the caller keeps the `ref` alive until the job ends, as `checkWork` is
 ## kept). All the survey files' stations are used together, so the S, R
@@ -164,6 +166,10 @@ type
   FoldStations* = object
     stations*: seq[Station]
     xs*, ys*: seq[float64]
+    codes*: seq[uint16]
+      ## receivers: each record's point code id (`codeNames`), 0 for none; a station given
+      ## with several codes has a record for each
+    codeNames*: seq[string] ## receivers: code id k names `codeNames[k - 1]`
 
   FoldInputs* = object
     key*: string                   ## names the survey files and the bin sizes
@@ -303,13 +309,31 @@ proc surveyStations*(s: Survey):
     template l: untyped = s.layers[i]
     if l.isSurveyFile:
       if result.relations.isNil and l.xRuns > 0: result.relations = l.relations
-      for r in PointRole:
-        template p: untyped = l.points[r]
-        for k in 0 ..< p.len:
-          if p.station[k].known:
-            result.stations[r].stations.add p.station[k]
-            result.stations[r].xs.add p.index.x(k)
-            result.stations[r].ys.add p.index.y(k)
+      template sources: untyped = l.points[prSource]
+      for k in 0 ..< sources.len:
+        if sources.station[k].known:
+          result.stations[prSource].stations.add sources.station[k]
+          result.stations[prSource].xs.add sources.index.x(k)
+          result.stations[prSource].ys.add sources.index.y(k)
+      template receivers: untyped = result.stations[prReceiver]
+      var ids = newSeq[uint16](l.pointCodes.len + 1) # the layer's code ids → these
+      for i, code in l.pointCodes:
+        let at = receivers.codeNames.find(code)
+        if at < 0: receivers.codeNames.add code
+        ids[i + 1] = uint16(if at < 0: receivers.codeNames.len else: at + 1)
+      template p: untyped = l.points[prReceiver]
+      for k in 0 ..< p.len:
+        let code = if l.receiverCode.len > 0: l.receiverCode[k] else: 0'u16
+        if p.station[k].known and code != SeveralCodes:
+          receivers.stations.add p.station[k]
+          receivers.xs.add p.index.x(k)
+          receivers.ys.add p.index.y(k)
+          receivers.codes.add ids[code]
+      for row in l.codedRows:
+        receivers.stations.add row.station
+        receivers.xs.add row.x
+        receivers.ys.add row.y
+        receivers.codes.add ids[row.code]
 
 proc foldInputs*(s: Survey; along, across: float64; kind = fkPreplot;
     actual: ref ActualInputs = nil; split = FoldSplit(); maxCells = 0): FoldInputs =
@@ -439,17 +463,26 @@ func bytes*(r: FoldResult): int =
   result = (r.counts.len + r.planned.len + r.totals.len + r.plannedTotals.len) * 4
   for l in r.levels: result += l.colours.len * 4
 
-func geometryOf*(rel: ptr SurveyGeometry; stations: array[PointRole, FoldStations]):
+proc geometryOf*(rel: ptr SurveyGeometry; stations: array[PointRole, FoldStations]):
     SurveyGeometry =
   ## The relations and the stations as one geometry: the survey a recorded count, or a trace
-  ## quality scan, joins to the files' keys.
+  ## quality scan, joins to the files' keys. The receivers go in as SPS records with their
+  ## point codes, so the join picks each sensor's record as it does from the files (D89).
   result = rel[]
-  for r in PointRole:
-    for k, st in stations[r].stations:
-      if r == prSource:
-        result.addSource(st.line, st.point, st.index, stations[r].xs[k], stations[r].ys[k])
-      else:
-        result.addReceiver(st.line, st.point, st.index, stations[r].xs[k], stations[r].ys[k])
+  for k, st in stations[prSource].stations:
+    result.addSource(st.line, st.point, st.index, stations[prSource].xs[k],
+      stations[prSource].ys[k])
+  template receivers: untyped = stations[prReceiver]
+  const Chunk = 4096 # records a call: the join's work, without a copy of them all
+  var part = SpsFile(points: newSeqOfCap[SpsPoint](min(receivers.stations.len, Chunk)))
+  for k, st in receivers.stations:
+    let code = if k < receivers.codes.len: receivers.codes[k] else: 0'u16
+    part.points.add SpsPoint(kind: pkReceiver, line: st.line, point: st.point,
+      index: st.index.int, code: (if code == 0: "" else: receivers.codeNames[code - 1]),
+      easting: receivers.xs[k], northing: receivers.ys[k], elevation: NaN)
+    if part.points.len == Chunk or k == receivers.stations.high:
+      result.addSps(part)
+      part.points.setLen 0
 
 proc describe(res: var FoldResult; grid: Binning; along, across: float64) =
   ## Fills the grid's origin, azimuth and bin sizes and its counts' shape in `res`.

@@ -464,7 +464,7 @@ proc readSpsLayer(path: string; kind: FileKind; ctx: JobContext; p: var Problems
           b.reserveRelations(relationsIn(info.size), relationDomainOf(path))
       for q in part.points:
         b.addPoint(roleOf(q.kind), b.lineOf(q.lineName, q.line), q.point,
-          pointIndex(q.index), q.easting, q.northing, q.elevation)
+          pointIndex(q.index), q.easting, q.northing, q.elevation, q.code)
       b.addRelations(part))
   finally:
     close(f)
@@ -979,7 +979,7 @@ proc joinReadWork*(file: ptr SeismicFile; session: SessionId; files: seq[JoinFil
                 if wantLayer:
                   for q in part.points:
                     b.addPoint(roleOf(q.kind), b.lineOf(q.lineName, q.line), q.point,
-                      pointIndex(q.index), q.easting, q.northing, q.elevation)
+                      pointIndex(q.index), q.easting, q.northing, q.elevation, q.code)
                 if not share:
                   if wantLayer: b.addRelations(part)
                   g[].addSps(part, domain)

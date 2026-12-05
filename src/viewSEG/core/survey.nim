@@ -80,6 +80,14 @@ type
     line*, point*: float64
     index*: int16
 
+  CodedRow* = object
+    ## A receiver record of a station given with more than one point code
+    ## (`SurveyLayer.codedRows`): its point code's id (`SurveyLayer.pointCodes`)
+    ## and coordinates.
+    station*: Station
+    code*: uint16
+    x*, y*: float64
+
   Positions* = object
     ## What became of the positions of one role of a layer.
     given*: int     ## traces (seismic ones) or records looked at
@@ -125,6 +133,16 @@ type
     auxLocated*: int      ## traces: of those, with a source or receiver coordinate in the headers
     points*: array[PointRole, PointSet]
     counts*: array[PointRole, Positions]
+    pointCodes*: seq[string]
+      ## survey files: the distinct receiver point codes; code id k names `pointCodes[k - 1]`,
+      ## 0 is a record without one
+    receiverCode*: seq[uint16]
+      ## survey files: each receiver point's code id, in the order of `points[prReceiver]`
+      ## (`SeveralCodes`: its records are in `codedRows`); empty when no record has a code
+    codedRows*: seq[CodedRow]
+      ## survey files: the records of the receiver stations given with more than one point
+      ## code, a station's together and in the file's order (its records before the second
+      ## code as their last one): what parseSEG's join keeps beside each other (D89)
     relations*: ref SurveyGeometry
       ## survey files: the SPS relation records (X, O) as parseSEG's join reads
       ## them, empty for none; nil for a traces layer. On the heap, and never
@@ -412,18 +430,24 @@ proc finish*(b: var TraceLayerBuilder): SurveyLayer =
 
 # -------------------------------------------------------- survey files --
 
+const SeveralCodes* = high(uint16)
+  ## `SurveyLayer.receiverCode` of a station whose records are in `codedRows`
+
 type
   FilePending = object
     ## One role's points while a survey file's layer is made.
     xs, ys, zs: seq[float64]
     stations: seq[Station]
     ids: IdTable
+    codes: seq[uint16]               ## receivers: each point's code id (`SeveralCodes`: `coded`)
+    coded: Table[int, seq[CodedRow]] ## receivers: the records of stations with several codes
 
   SurveyFileBuilder* = object
     ## Makes a survey file's layer from its records (`addPoint`,
     ## `addRelations`), then `finish`.
     layer: SurveyLayer
     pending: array[PointRole, FilePending]
+    codeIds: Table[string, uint16] ## `layer.pointCodes` → id
 
 proc initSurveyFileBuilder*(path: string; kind: FileKind; size: int64;
     modified: Time; lineNames: openArray[(string, float64)] = [];
@@ -459,11 +483,23 @@ func sameLineNames*(l: SurveyLayer; lineNames: openArray[(string, float64)];
       if g.lineNames.getOrDefault(name.strip, NaN) != line: return false
   g.trailingDigits == trailingDigits and g.lineNames.len == n
 
+proc codeIdOf(b: var SurveyFileBuilder; code: string): uint16 =
+  ## The id of receiver point code `code` in the layer, added when new; 0 for none, and for
+  ## a code past the most ids (a point code is two characters: there are fewer).
+  if code.len == 0: return 0
+  result = b.codeIds.getOrDefault(code)
+  if result == 0 and b.layer.pointCodes.len < int(SeveralCodes) - 1:
+    b.layer.pointCodes.add code
+    result = uint16(b.layer.pointCodes.len)
+    b.codeIds[code] = result
+
 proc addPoint*(b: var SurveyFileBuilder; r: PointRole; line, point: float64; index: int16;
-    x, y, z: float64) =
+    x, y, z: float64; code = "") =
   ## A point record: station (`line`, `point`, `index`; NaN line or point
-  ## for none) at (`x`, `y`) with elevation `z` (NaN when not known). A
-  ## station given before moves to these coordinates.
+  ## for none) at (`x`, `y`) with elevation `z` (NaN when not known), and a
+  ## receiver's point `code` ("" for none). A station given before moves to these
+  ## coordinates on the map. A receiver station given with another code keeps its
+  ## records apart (`codedRows`), as parseSEG's join keeps them.
   template p: untyped = b.pending[r]
   template c: untyped = b.layer.counts[r]
   inc c.given
@@ -473,6 +509,7 @@ proc addPoint*(b: var SurveyFileBuilder; r: PointRole; line, point: float64; ind
   elif x == 0 and y == 0: inc c.zero
   else:
     inc c.placed
+    let codeId = if r == prReceiver: b.codeIdOf(code) else: 0'u16
     var fresh = true
     if known:
       let key = stationKey(line, point, index)
@@ -482,11 +519,19 @@ proc addPoint*(b: var SurveyFileBuilder; r: PointRole; line, point: float64; ind
       if found:
         inc c.replaced
         if p.xs[at] != x or p.ys[at] != y: inc c.moved
+        if r == prReceiver and p.codes[at] != codeId:
+          if p.codes[at] != SeveralCodes:
+            # A second code at the station: its records so far count as one, the last.
+            p.coded[at] = @[CodedRow(station: p.stations[at], code: p.codes[at],
+              x: p.xs[at], y: p.ys[at])]
+            p.codes[at] = SeveralCodes
+          p.coded[at].add CodedRow(station: p.stations[at], code: codeId, x: x, y: y)
         (p.xs[at], p.ys[at], p.zs[at]) = (x, y, z)
     if fresh and not known:
       # A point of its own: a hash that never matches a station's key.
       discard p.ids.findOrAdd(mix(uint64(p.xs.len) + 0x9E3779B97F4A7C15'u64), false,
         (p.xs.add x; p.ys.add y; p.zs.add z; p.stations.add noStation()))
+    if r == prReceiver and p.codes.len < p.xs.len: p.codes.add codeId
 
 proc addRelations*(b: var SurveyFileBuilder; f: var SpsFile;
     xDomain = relationDomainOf(f.name)) =
@@ -517,7 +562,14 @@ proc finish*(b: var SurveyFileBuilder): SurveyLayer =
   result = move b.layer
   for r in PointRole:
     template p: untyped = b.pending[r]
-    var (points, _) = indexed(p.xs, p.ys, p.zs, p.stations)
+    var (points, rank) = indexed(p.xs, p.ys, p.zs, p.stations)
+    if r == prReceiver and result.pointCodes.len > 0:
+      result.receiverCode = newSeq[uint16](rank.len)
+      for i, at in rank: result.receiverCode[at] = p.codes[i]
+      var several = newSeqOfCap[int](p.coded.len)
+      for at in p.coded.keys: several.add at
+      several.sort # (the file's order of their stations, whatever the table's)
+      for at in several: result.codedRows.add move p.coded[at]
     var hashes = newSeq[uint64](points.len)
     for i, s in points.station:
       hashes[i] = if s.known: stationHash(stationKey(s.line, s.point, s.index))

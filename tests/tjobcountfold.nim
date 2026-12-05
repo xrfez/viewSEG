@@ -1,6 +1,8 @@
 ## Job fold uses the same survey midpoint for a shot gather and a sliced receiver gather.
-## Seen to fail with station-key lookups, with an unplaced copy claiming the identity,
-## and with either the effective trace-kill check or the workspace limit removed.
+## Seen to fail with the survey layer's receivers joined without their point codes (`geometryOf`
+## by station alone: both sensors of a G1/H1 station in one bin), with station-key lookups,
+## with an unplaced copy claiming the identity, and with either the effective trace-kill check
+## or the workspace limit removed.
 
 import std/[assertions, importutils, os, tables, times]
 import parseSEG
@@ -10,11 +12,15 @@ import viewSEG/core/records/jobcountfold
 import viewSEG/core/store/db
 import utils/fixtures
 
-proc surveyGeometry(): SurveyGeometry =
+proc surveyGeometry(coded = false): SurveyGeometry =
+  ## The survey as the map's layer holds it, joined as a count joins it. `coded`: station 2/1
+  ## is given twice, a geophone (G1) record at X=30 and a hydrophone (H1) one at X=70.
   var builder = initSurveyFileBuilder("fold.sps", fkSps, 0, Time())
   builder.addPoint(prSource, 1, 1, 1, 10, 10, NaN)
+  let code = if coded: "G1" else: ""
   for (point, x) in [(1.0, 30.0), (2.0, 50.0), (3.0, 70.0), (5.0, 1000.0), (6.0, 90.0)]:
-    builder.addPoint(prReceiver, 2, point, 1, x, 30, NaN)
+    builder.addPoint(prReceiver, 2, point, 1, x, 30, NaN, code)
+    if coded and point == 1: builder.addPoint(prReceiver, 2, 1, 1, 70, 30, NaN, "H1")
   var sps = SpsFile(relations: @[SpsRelation(recordType: 'X', fieldRecord: 7,
     recordIncrement: 1, srcLine: 1, srcPoint: 1, srcIndex: 1, fromChannel: 1,
     toChannel: 5, channelIncrement: 1, rcvLine: 2, fromReceiver: 1, toReceiver: 5,
@@ -48,14 +54,7 @@ proc main*() =
     inlines = 8, crosslines = 12, clockwise = false)
   let expected = {0: 1'i64}.toTable
   block codedReceiver:
-    var coded = survey
-    var points: seq[SpsPoint] = @[]
-    for (code, x) in [("G1", 30.0), ("H1", 70.0)]:
-      points.add SpsPoint(kind: pkReceiver, line: 2, point: 1, index: 1,
-        code: code, easting: x, northing: 30)
-    # Replace the fixture's uncoded R row with the two coded survey rows.
-    coded.table.receivers.del(stationKey(2, 1, 1))
-    coded.addSps(SpsFile(points: points))
+    let coded = surveyGeometry(coded = true)
     var geophone = header(1)
     geophone.sensorType = 2
     var hydrophone = geophone
@@ -63,7 +62,7 @@ proc main*() =
     let joinedGeophone = surveyPositions(geophone, coded)
     let joinedHydrophone = surveyPositions(hydrophone, coded)
     doAssert joinedGeophone.rcvX == 30 and joinedHydrophone.rcvX == 70,
-      "survey fixture must select a different row for each sensor"
+      "the layer's geometry must keep each sensor's coded record, as the SPS join does"
     var reduced = initJobFoldReducer(grid)
     reduced.add(observation(joinedGeophone))
     var pressure = observation(joinedHydrophone)

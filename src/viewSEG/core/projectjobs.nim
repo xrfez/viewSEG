@@ -1406,7 +1406,7 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
           if building:
             for q in got.points:
               b.addPoint(roleOf(q.kind), b.lineOf(q.lineName, q.line), q.point,
-                pointIndex(q.index), q.easting, q.northing, q.elevation)
+                pointIndex(q.index), q.easting, q.northing, q.elevation, q.code)
             var rel = got
             b.addRelations(rel, f.domain)
           g[].addSps(got, f.domain)
