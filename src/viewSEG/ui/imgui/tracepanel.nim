@@ -2208,20 +2208,15 @@ func holds(t: Tile; position: int): bool {.inline.} =
 proc drawEditRow(tp: var TracePanelUi; e: FileEdits; tiles: openArray[Tile]; view: Viewport;
     layout: PanelLayout; m: Turn; bands: HeaderBands; plotPos, plotSize: ImVec2_c; t: Theme;
     marks: var Marks; filePath, slotAPath, slotBPath: string; slotATrace, slotBTrace: int;
-    slotAOn, slotBOn: bool; ruled: EffectiveEdits; ruleWords: proc (
+    slotAOn, slotBOn: bool; ruled: EffectiveEdits; auxMarks: Table[int, AuxPlotMark];
+    ruleWords: proc (
         t: float64): string {.nimcall.}) =
-  ## The display header's band of edits, its last (a row under its other
-  ## rows; a column next to the plot when time is across): over each edited
-  ## trace in view, as the file's edits `e` are now, "K" (killed, in the
-  ## theme's error colour), "R" (reversed, in its accent colour) or "E"
-  ## (excluded from the plot's filters), "KRE" for all, and the filter icon in the accent colour (the error colour when
-  ## the trace is also killed); a thin bar where traces are too close for
-  ## the letters. An edit shown but not remembered (an agent's, for the
-  ## session), or a filter that differs from the one remembered, has a "*"
-  ## after it, its bar an outline; one remembered but hidden for the session
-  ## (an agent's undo of the user's) is in brackets, "(K)", in the dim text
-  ## colour: it comes back at the next run. Hovering a mark highlights it;
-  ## the tooltip names the edit and ends with "Right-click to remove".
+  ## Draws the marks in the last header band. A star means an edit is shown only,
+  ## brackets mean it is hidden. Narrow trace spacing uses bars. Hover names the marks.
+  const
+    AuxLabels: array[AuxPlotMark, string] = ["", "CF", "CP"]
+    AuxNotes: array[AuxPlotMark, string] = ["", "Marked for correlation in this file",
+      "Marked for correlation in the project"]
   let dl = igGetWindowDrawList()
   let lineH = igGetTextLineHeight()
   let ta = m.along[axTraces]
@@ -2243,7 +2238,7 @@ proc drawEditRow(tp: var TracePanelUi; e: FileEdits; tiles: openArray[Tile]; vie
   var spans: seq[EditMark]
   var badges: seq[string]
   var drawn: seq[tuple[text: string; colour: ImU32; lo, hi: ImVec2_c; bar, outlineBar,
-    session, hidden, filter, shift: bool]]
+    session, hidden, filter, shift: bool; aux: AuxPlotMark]]
   for k in countdown(tiles.high, 0):
     for row in 0 ..< min(tiles[k].request.count, tiles[k].traces.len):
       let pos = tiles[k].request.position(row)
@@ -2255,7 +2250,9 @@ proc drawEditRow(tp: var TracePanelUi; e: FileEdits; tiles: openArray[Tile]; vie
       var ruleSet: set[TraceEdit] # edits a project rule holds (not the file's: never "session")
       var ruleNote = ""
       var ruleFilter = false # a project rule gives it a filter of its own
+      var aux = apmNone
       if pos in vis and not newer:
+        aux = auxMarks.getOrDefault(trace)
         let rm = ruled.markAt(trace)
         if rm.isSome:
           ruleFilter = rkFilter in rm.get.kinds
@@ -2274,9 +2271,9 @@ proc drawEditRow(tp: var TracePanelUi; e: FileEdits; tiles: openArray[Tile]; vie
       if pos in vis and not newer and filePath.len > 0:
         if slotAOn and filePath == slotAPath and trace + 1 == slotATrace: badge.add "A"
         if slotBOn and filePath == slotBPath and trace + 1 == slotBTrace: badge.add "B"
-      if has != {} or ruleSet != {} or ruleFilter or kept != {} or shownF or keptF or
-          shownShift != 0.0 or
-          keptMs != 0.0 or badge.len > 0:
+      let hasEdit = has != {} or ruleSet != {} or ruleFilter or kept != {} or shownF or keptF or
+        shownShift != 0.0 or keptMs != 0.0 or badge.len > 0
+      if hasEdit or aux != apmNone:
         func letters(s: set[TraceEdit]; filtered, shifted: bool): string =
           (if teKilled in s: "K" else: "") & (if teReversed in s: "R" else: "") &
             (if teExcluded in s: "E" else: "") &
@@ -2290,10 +2287,12 @@ proc drawEditRow(tp: var TracePanelUi; e: FileEdits; tiles: openArray[Tile]; vie
         if starred: text.add "*"
         if hidden != {} or (keptF and not shownF) or hiddenShift:
           text.add "(" & letters(hidden, keptF and not shownF, hiddenShift) & ")"
-        var colour = u32(t.roles[editColour(has + ruleSet, shownF, shownShift != 0.0)])
+        var colour = u32(if hasEdit: t.roles[editColour(has + ruleSet, shownF, shownShift != 0.0)]
+                         else: t.roles[rlAccent])
         if text.len == 0 and badge.len > 0:
           colour = u32(if 'A' in badge: t.roles[rlAccent] else: t.series[1])
-        if badge.len > 0: text.add badge
+        text.add badge
+        text.add AuxLabels[aux]
         badges.add badge
         let c = traceAt(view, m, plotPos, plotSize, float64(pos))
         let ts = igCalcTextSize(text.cstring, nil, false, -1)
@@ -2319,11 +2318,11 @@ proc drawEditRow(tp: var TracePanelUi; e: FileEdits; tiles: openArray[Tile]; vie
           cross0: if asBar: bs else: lo.along(bands.axis) - pad,
           cross1: if asBar: bs + bz else: hi.along(bands.axis) + pad,
           edits: has + ruleSet, hasFilter: shownF, outline: asBar, filterNote: note,
-          shiftNote: shifted, ruleNote: ruleNote)
-        drawn.add (text, colour, lo, hi, asBar, has == {} or session == has,
+          shiftNote: shifted, ruleNote: ruleNote, auxNote: AuxNotes[aux])
+        if hasEdit: tp.editMarks.add spans[^1]
+        drawn.add (text, colour, lo, hi, asBar, hasEdit and (has == {} or session == has),
           session != {} or (shownF and not keptF) or starred, hidden != {} or hiddenShift,
-          shownF or keptF, shownShift != 0.0 or keptMs != 0.0)
-  tp.editMarks = spans
+          shownF or keptF, shownShift != 0.0 or keptMs != 0.0, aux)
   tp.editBand0 = bs
   tp.editBand1 = bs + bz
   tp.editAxis = ta
@@ -2357,6 +2356,8 @@ proc drawEditRow(tp: var TracePanelUi; e: FileEdits; tiles: openArray[Tile]; vie
         marks.markRect("plot.header.compareA " & $(span.trace + 1), d.lo, d.hi)
       if n < badges.len and 'B' in badges[n]:
         marks.markRect("plot.header.compareB " & $(span.trace + 1), d.lo, d.hi)
+      if d.aux != apmNone:
+        marks.markRect("plot.header.aux " & $(span.trace + 1) & " " & AuxLabels[d.aux], d.lo, d.hi)
       if lit: marks.markRect("plot.header.edit hover", d.lo, d.hi)
       inc marked
   if hit.traces.len > 0:
@@ -2769,10 +2770,9 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
   let lineH = igGetTextLineHeight()
   tp.editMarks.setLen 0
   let headerTop = igGetCursorScreenPos()
-  # The display header: a row per field above the plot, or a column per
-  # field left of it when time is across (their names above them), and a
-  # band for the edits while the gather has one.
-  let edited = st.gatherEdited(k) or st.compareOnGather(k)
+  let auxMarks = if p.role == prSeismic: st.auxPlotMarks(source, tiles)
+                 else: default(Table[int, AuxPlotMark])
+  let edited = st.gatherEdited(k) or st.compareOnGather(k) or auxMarks.len > 0
   var bands = HeaderBands(axis: turn.along[axTime])
   var headerExtent = 0'f32 # what the header takes of the plot's length along time
   if bands.axis == saY:
@@ -2957,7 +2957,7 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
       let path = if source >= 0: st.sessions[source].path else: ""
       drawEditRow(tp, st.editsOf(k), tiles, view, p.layout, turn, bands, pos, size, t, marks,
         path, st.compareA.path, st.compareB.path, st.compareA.trace, st.compareB.trace,
-        st.compareA.filled, st.compareB.filled, st.cachedEffective(k), utcWords)
+        st.compareA.filled, st.compareB.filled, st.cachedEffective(k), auxMarks, utcWords)
     ImPlot_EndPlot()
     marks.markRect("plot.explain", pos, ImVec2_c(x: pos.x + size.x, y: pos.y + size.y))
     explainShow("plot.explain", marks, st.explainSeismic(k))

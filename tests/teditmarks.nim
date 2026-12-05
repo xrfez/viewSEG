@@ -5,6 +5,8 @@
 ## Seen to fail: with `marksAt` returning no trace, "a letter mark names its
 ## trace"; with the selection line left out, "the selection line"; with
 ## `dropEdits` making one step per kind, "one undo brings every edit back".
+## With correlation notes added without deduplication, "duplicate correlation tooltip".
+## With the removal hint offered for every mark, "correlation-only tooltip".
 
 import std/strutils
 import viewSEG/core/[editmarks, edits, processing]
@@ -65,6 +67,19 @@ proc main*() =
       "Edit the trace's filter...", "Remove all edits of this trace"], "one trace: " & $lines
     doAssert markTip(MarkHit(traces: @[4]), [letter(4, 0, 8, {teKilled})]).endsWith(
       "Right-click to remove")
+
+  block correlation_tooltips:
+    const note = "Marked for correlation in this file"
+    let marks = [
+      EditMark(trace: 1, auxNote: note),
+      EditMark(trace: 2, auxNote: note),
+      EditMark(trace: 3, edits: {teKilled})]
+    let correlation = MarkHit(traces: @[1, 2], shared: true)
+    doAssert markTip(correlation, marks) == "2 traces here\n" & note,
+      "duplicate correlation tooltip or removal hint on a correlation-only tooltip"
+    let mixed = MarkHit(traces: @[1, 2, 3], shared: true)
+    doAssert markTip(mixed, marks) == "3 traces here\nKilled\n" & note & "\nRight-click to remove",
+      "the tooltip must keep the edit and correlation explanations"
 
   block selection_lines:
     let hit = MarkHit(traces: @[4])

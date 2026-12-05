@@ -29,6 +29,7 @@ type
     outline*: bool
     filterNote*: string ## the filter in words, when `hasFilter`
     shiftNote*: string ## the shift in words, when the trace is shifted
+    auxNote*: string ## the source of the trace's correlation mark, in words
     ruleNote*: string ## what a project rule holds for it, in words
 
   MarkHit* = object
@@ -178,11 +179,11 @@ func shiftApplies*(ms, dtMs: float64): string =
   "applies " & shown & " ms: " & samples
 
 func markTip*(hit: MarkHit; marks: openArray[EditMark]): string =
-  ## The tooltip of the marks `hit` names: what they show, then
-  ## "Right-click to remove". "" for none.
+  ## The tooltip names the marks at `hit`, including the source of any correlation mark.
+  ## It includes the removal hint for edits. Empty when there is nothing to say.
   if hit.traces.len == 0: return ""
   var edits: set[TraceEdit]
-  var notes: seq[string]
+  var notes, auxNotes: seq[string]
   var filtered = false
   for t in hit.traces:
     for m in marks:
@@ -193,6 +194,7 @@ func markTip*(hit: MarkHit; marks: openArray[EditMark]): string =
           if m.filterNote.len > 0 and m.filterNote notin notes: notes.add m.filterNote
         if m.shiftNote.len > 0 and m.shiftNote notin notes: notes.add m.shiftNote
         if m.ruleNote.len > 0 and m.ruleNote notin notes: notes.add m.ruleNote
+        if m.auxNote.len > 0 and m.auxNote notin auxNotes: auxNotes.add m.auxNote
   var parts: seq[string]
   if hit.shared: parts.add $hit.traces.len & " traces here"
   if teKilled in edits: parts.add "Killed"
@@ -200,8 +202,9 @@ func markTip*(hit: MarkHit; marks: openArray[EditMark]): string =
   if teExcluded in edits: parts.add "Excluded from the plot's filters"
   if notes.len > 0: parts.add notes.join("\n")
   elif filtered: parts.add "Filtered"
-  if parts.len == 0: return ""
-  parts.add "Right-click to remove"
+  let removal = parts.len > ord(hit.shared) or (hit.shared and auxNotes.len == 0)
+  parts.add auxNotes
+  if removal: parts.add "Right-click to remove"
   parts.join("\n")
 
 func kindCount(edits: set[TraceEdit]; hasFilter, hasShift: bool): int =

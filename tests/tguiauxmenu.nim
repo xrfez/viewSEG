@@ -12,6 +12,8 @@
 ## position is marked again with the new project open.
 ## The new project has its own empty reference archive, so the sweep is stored and chosen
 ## there before that second pass.
+## The edits row shows the effective file or project mark on the middle trace and
+## names the source on hover. A file opt-out clears the badge until it is undone.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves auxmenu-open.png and auxmenu-correlated.png there.
 ##
 ## Seen to fail: with the group drawn for seismic traces only, "no group on the auxiliary
@@ -21,6 +23,9 @@
 ## project, "timed out in stage 13" (the mark is rightly gone, by the project's own records).
 ## With the plot left correlated after a new project dropped the mark, "the plot is still
 ## correlated after the new project: (true, false, true, 2)" (when the file stayed open).
+##
+## With the correlation badges omitted from the edits row, the file badge and tooltip
+## did not appear.
 ##
 ## Needs a display: run under the tester, which gives each file its own.
 
@@ -73,7 +78,7 @@ proc main*() =
     var since = getMonoTime()
     var failed = ""
     var pos = 0 # the auxiliary position the menu showed
-    var shotOpen, shotDone = false
+    var shotOpen, shotDone, fileBadgeSeen = false
     var again = false # the marking stages run a second time, with the project open
     let shots = getEnv("VIEWSEG_SCREENSHOTS")
     template mainPanel(f: FrameInfo): untyped = f.core.panels[f.core.findPanel(MainPanel)]
@@ -91,6 +96,16 @@ proc main*() =
       for e in f.core.log:
         if part in e.text: return true
     proc seen(f: FrameInfo; mark: string): bool = f.markOf(mark).size.x > 0
+    proc plotMark(f: FrameInfo; label, source: string): bool =
+      let mark = "plot.header.aux " & $pos & " " & label
+      let area = f.markOf(mark)
+      if area.size.x > 0:
+        doAssert f.markNames("plot.header.aux ") == @[mark],
+          "the plot marked the wrong auxiliary traces"
+        f.moveMouse(area.centre)
+        return f.markNames("plot.header.edit tip ") ==
+          @["plot.header.edit tip Marked for correlation in " & source]
+
     proc onFrame(f: FrameInfo) =
       inc wait
       template next() = (stage, wait, since) = (stage + 1, 0, getMonoTime())
@@ -140,7 +155,10 @@ proc main*() =
       of 6:
         if not (f.entry.entry.marked and f.entry.entry.ms == 0.0):
           failed = "the file's mark is " & $f.entry
-        elif wait == 2 and not f.core.correlateOn:
+        elif not fileBadgeSeen:
+          fileBadgeSeen = f.plotMark("CF", "this file")
+          if wait > 300: failed = "the file badge and tooltip did not appear"
+        elif not f.core.correlateOn:
           # the refusal turned the button off: press it again, as a user would
           f.apply Command(kind: ckCorrelate, panel: MainPanel, correlate: true)
         elif f.mainPanel.laidOut and f.core.sessions.len > 1 and f.core.correlateOn:
@@ -148,7 +166,9 @@ proc main*() =
           var derived = false
           for s in f.core.sessions:
             if s.derived: derived = true
-          if derived and not f.core.correlating: next()
+          if derived and not f.core.correlating and f.seen("plot.header.aux " & $pos & " CF"):
+            next()
+          elif wait > 600: failed = "the correlated view did not show the file badge"
         elif wait > 600: failed = "the marked file was not correlated"
       of 7: # the shift: open the popover, refuse a huge value, take 500
         if f.seen("plot.auxshift field"): next()
@@ -213,7 +233,9 @@ proc main*() =
         if f.has("plot.menu.aux "):
           if f.seen("plot.menu.aux.file"):
             let e = f.entry
-            if e.has and not e.entry.marked: next()
+            if e.has and not e.entry.marked:
+              if not f.has("plot.header.aux "): next()
+              elif wait > 300: failed = "the file opt-out left a correlation badge"
             else: menuClick("plot.menu.aux.file")
           elif wait mod 6 == 3: f.click(f.markOf("plot.menu.aux").centre)
         elif wait mod 10 == 2: f.click(plot.centre, 3)
@@ -229,7 +251,10 @@ proc main*() =
           next()
       of 17:
         if f.entry.has: failed = "undo did not take the first mark back: " & $f.entry
-        else: f.stop()
+        elif f.plotMark("CP", "the project"):
+          f.apply Command(kind: ckAuxWindow, onScreen: true)
+          (stage, wait, since) = (21, 0, getMonoTime())
+        elif wait > 300: failed = "the project badge and tooltip did not appear"
       of 18: # the change closed the file (D368); shown again, it shows what the project holds
         # for it: no mark, not correlated
         if wait == 1: f.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
@@ -263,6 +288,12 @@ proc main*() =
           f.apply Command(kind: ckSelectReference, refId: f.core.references.entries[0].id)
           (stage, wait, since) = (3, 0, getMonoTime())
         elif wait > 300: failed = "the sweep was not stored in the project"
+      of 21: # the separate Aux window keeps its existing header
+        let aux = f.core.auxIndex
+        if aux >= 0 and f.core.tiles(aux).len > 0 and f.seen("aux.data"):
+          doAssert not f.has("aux.header.aux "), "a Seismic badge appeared in the Aux window"
+          f.stop()
+        elif wait > 300: failed = "the Aux window did not draw"
       else:
         f.stop()
       if failed.len > 0 or overdue(f.index, 6000, since):
