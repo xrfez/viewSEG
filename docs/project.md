@@ -437,7 +437,8 @@ cut-short `survey.bin` in place.
 
 **While the survey is being copied in.** The import's files (their originals), options
 and units are written to `project.nif` at once, as `(importing ...)`, and Messages says
-the survey is being copied into the project. Close project, quitting and switching
+the survey is being copied into the project. If Import or Update hits a copy error,
+its Jobs entry ends as failed with the reason. Close project, quitting and switching
 projects wait for the copy to finish. The next open can take up an interrupted copy for
 the map.
 The entry records each original's

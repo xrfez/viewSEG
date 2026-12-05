@@ -1006,6 +1006,7 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy
   ## O copy so the database can refresh counts without replacing station rows.
   ## `pendingO` names generated files waiting to be copied by later work.
   ## `mapOnly` marks a copy whose result restores the map without updating the database.
+  ## A copy error is posted in `pnKept` and fails the job.
   result = proc (ctx: JobContext) {.gcsafe.} =
     var news = ProjectNews(dir: dir, kind: pnKept, relationsOnly: relationsOnly, mapOnly: mapOnly)
     var tmps: seq[(string, string)] = @[]
@@ -1115,6 +1116,8 @@ proc keepSurveyWork*(dir: string; files: seq[JoinFile]; existing: seq[SurveyCopy
       except CatchableError as e:
         dropCopies(tmps)
         news.keptFailure = e.msg.splitLines()[0]
+        to.post(ctx.id, news)
+        raise
     to.post(ctx.id, news)
 
 proc updateSurveyWork*(dir: string; copies: seq[SurveyCopy]; originals: seq[OriginalLook];
@@ -1128,6 +1131,7 @@ proc updateSurveyWork*(dir: string; copies: seq[SurveyCopy]; originals: seq[Orig
   ## kinds. A revised X drops its previous generated O. `pendingO`
   ## names generated files waiting to be copied by later work. The result
   ## identifies the replaced copies whose station tables Update can write.
+  ## A copy error is posted in `pnKept` and fails the job.
   result = proc (ctx: JobContext) {.gcsafe.} =
     var news = ProjectNews(dir: dir, kind: pnKept, updated: true, copies: copies)
     var tmps: seq[(string, string)] = @[]
@@ -1192,6 +1196,8 @@ proc updateSurveyWork*(dir: string; copies: seq[SurveyCopy]; originals: seq[Orig
       except CatchableError as e:
         dropCopies(tmps)
         news.keptFailure = e.msg.splitLines()[0]
+        to.post(ctx.id, news)
+        raise
     to.post(ctx.id, news)
 
 func roleOf(k: SpsPointKind): PointRole {.inline.} =
