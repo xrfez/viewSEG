@@ -251,7 +251,8 @@ proc leftOutOfTemplate*[C: JobContext | ItemContext](f: SeismicFile; traces: Sli
   ## is not known for the record, and `why` says why (no station in the headers, no record at
   ## it, traces matched by channel): `outside` and `unplaced` are empty then, and nothing is
   ## left out.
-  let keys = f.index.keys
+  # Pass the index storage straight to the openArray parameters.
+  template keys: untyped = f.index.keys
   if domain == rdSource:
     if not f.namesSource(traces): return (false, @[], @[], tuNoStation)
     let calls = g.jobShotCalls(f.rowsOf(traces), ctx, traceMatch)
