@@ -114,6 +114,9 @@ type
     jsFailed = "failed"
     jsCancelled = "cancelled"
 
+  ReportedJobError* = object of CatchableError
+    ## Fails a job after its worker has posted the operation's error.
+
   JobSpec* = object
     ## What a job is.
     title*: string          ## in plain words: "Open survey.sgy"

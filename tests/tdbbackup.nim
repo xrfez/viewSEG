@@ -24,8 +24,9 @@
 ## Seen to fail, then restored: `st.backedUp(serial)` The records database was not copied: the copy cannot be looked at: No such file or directory.
 ## Seen to fail, then restored: a cancel while placing still said "Backed up the records database" (the only cancel check was before the phase text).
 ## A deliberate temporary check while the quit write was still held failed before cleanup.
+## Returning after the placement error or stop leaves the backup job marked done.
 
-import std/[os, sequtils, strutils, times]
+import std/[options, os, sequtils, strutils, times]
 import viewSEG/core/state {.all.}
 import viewSEG/core/[agentlevel, jobs]
 import viewSEG/core/records/travelnames
@@ -129,6 +130,8 @@ proc main*() =
       let serial = st.log.nextSerial
       st.backup()
       doAssert st.backedUp(serial), st.saidText(serial)
+      doAssert st.jobs.list.filterIt(it.spec.title == "Backup the records database")[^1].state ==
+        jsDone
       doAssert 5 in editsIn(copy, a).lists[teKilled], dumpOf(copy)
       doAssert fileExists(copy)
       st.shutdown()
@@ -159,6 +162,9 @@ proc main*() =
         st.backup()
         doAssert st.settle(st.said("The records database was not copied: cannot place", serial) and
           not st.backupRunning), st.saidText(serial)
+        let ended = st.jobs.list.filterIt(it.spec.title == "Backup the records database")[^1]
+        doAssert ended.state == jsFailed and "cannot place" in ended.error,
+          "Backup ended " & $ended.state & " with error '" & ended.error & "'"
         doAssert not st.said("Backed up", serial), st.saidText(serial)
         doAssert readFile(copy) == before, "the copy was replaced"
       finally:
@@ -183,6 +189,8 @@ proc main*() =
         releaseAll()
         doAssert st.settle(st.said("The backup was stopped", serial) and not st.backupRunning),
           st.saidText(serial)
+        let stopped = st.jobs.info(id).get.state
+        doAssert stopped == jsCancelled, "stopped backup ended " & $stopped
         doAssert not st.said("Backed up", serial), st.saidText(serial)
         doAssert readFile(copy) == before, "the copy was replaced"
         doAssert recordsTemp(job).len == 0, "a temporary stayed: " & recordsTemp(job)

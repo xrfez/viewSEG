@@ -36,6 +36,7 @@ on open, close, quit or a timer. Import is off while that copy is still being ch
 while the folder does not answer; the check is not on the window's thread. A close that
 does not answer is given up, so the database stays open (or is opened again if the close
 finishes later). Import never writes the project folder.
+Failed Backup and Import jobs show the reason in Jobs.
 The Project window shows one quiet line, `Database backup:` and the date and time of that
 copy (its last change) or `none`; it follows a Backup and an Import without reopening.
 
@@ -431,7 +432,8 @@ in it is used.
 
 **A `survey.bin` that cannot be used** (damaged, cut short, of a newer format) is not the
 end of the survey while its copies are in the project: in a writable project it is made
-again from them, with a message. It is written to a temporary file that is flushed and
+again from them, with a message. Jobs shows the failed restore and its reason. The rebuilt
+store is written to a temporary file that is flushed and
 synced to the disk before it is renamed, so a full disk or a power loss never leaves a
 cut-short `survey.bin` in place.
 
@@ -652,7 +654,7 @@ check the destination on a background job before asking for a restart. The curre
 project stays open while viewSEG checks the document, version and folder writability.
 The check briefly takes and releases the destination lock, creating the lock file if
 needed. Dropping a single `project.nif` checks its project even if the document's file
-details cannot be read. If the check fails, the status line and Messages give the reason,
+details cannot be read. If the check fails, the status line, Messages and Jobs give the reason,
 and you stay in the current project. A refused project drop leaves the Files listing
 in place. If a newer Files listing starts before the drop is classified, the new
 listing takes precedence and the drop is ignored. Turning off agent control cancels a

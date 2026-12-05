@@ -325,79 +325,57 @@ proc backupDatabaseWork*(folder, local, projectId: string; access: RecordsAccess
   ## The snapshot is made in `local` and placed only into `folder`, the folder captured
   ## when the backup was asked. A second start is the caller's to refuse. A cancel
   ## asked for before the rename leaves the earlier copy and says the backup was
-  ## stopped; one that arrives after the rename is told as backed up.
+  ## stopped; one that arrives after the rename is told as backed up. A backup
+  ## that cannot place its copy posts the reason and fails the job.
   result = proc (ctx: JobContext) {.gcsafe.} =
     {.cast(gcsafe).}:
       var snap = ""
       var ownSnap = false
-      proc stopped() =
+      proc stopped() {.noreturn.} =
         noteProject(to, ctx.id, sevWarning, "The backup was stopped.")
-      proc notCopied(why: string) =
-        noteProject(to, ctx.id, sevWarning, "The records database was not copied: " & ended(why))
+        raise newException(JobCancelledError, "cancelled")
+      proc failed(words: string) {.noreturn.} =
+        noteProject(to, ctx.id, sevWarning, words)
+        raise newException(ReportedJobError, words)
+      proc notCopied(why: string) {.noreturn.} =
+        failed("The records database was not copied: " & ended(why))
       try:
-        if ctx.cancelled:
-          stopped()
-          return
+        if ctx.cancelled: stopped()
         ctx.setPhase("Removing a leftover temporary")
         var removed: seq[string] = @[]
         sweepRecordsTemps(folder, removed)
         sweepOutgoing(local)
-        if ctx.cancelled:
-          stopped()
-          return
+        if ctx.cancelled: stopped()
         ctx.setPhase("Writing the snapshot")
-        if ctx.cancelled:
-          stopped()
-          return
+        if ctx.cancelled: stopped()
         let fence = access.link.ask(fenceRequest(access.store), jobAskMs)
         if fence.kind == akUnavailable or closedWords(fence.why):
-          noteProject(to, ctx.id, sevWarning, "The project closed meanwhile.")
-          return
-        if fence.kind == akFailed:
-          notCopied(fence.why)
-          return
+          failed("The project closed meanwhile.")
+        if fence.kind == akFailed: notCopied(fence.why)
         try:
           fs.createDir(local)
         except CatchableError as e:
           notCopied(e.msg)
-          return
         snap = freeOutgoing(local)
-        if snap.len == 0:
-          notCopied("no free name for the snapshot")
-          return
+        if snap.len == 0: notCopied("no free name for the snapshot")
         let ans = access.link.ask(backupRequest(access.store, snap, projectId), BackupAskMs)
-        if ans.kind == akTimeout:
-          notCopied("no answer within 30 minutes")
-          return
+        if ans.kind == akTimeout: notCopied("no answer within 30 minutes")
         if ans.kind == akUnavailable or closedWords(ans.why):
-          noteProject(to, ctx.id, sevWarning, "The project closed meanwhile.")
-          return
-        if ans.kind != akOk:
-          notCopied(ans.why)
-          return
+          failed("The project closed meanwhile.")
+        if ans.kind != akOk: notCopied(ans.why)
         ownSnap = true
         let target = folder / FolderCopyName
         var expect = ""
         try:
           expect = copyStamp(target)
         except CatchableError as e:
-          dropSnap(snap)
-          ownSnap = false
           notCopied(e.msg)
-          return
-        if ctx.cancelled:
-          dropSnap(snap)
-          ownSnap = false
-          stopped()
-          return
+        if ctx.cancelled: stopped()
         ctx.setPhase("Placing the copy")
         let placed = disk.placeDbWait(snap, target, expect, documentOf(folder), ctx)
         if not placed.queued:
-          dropSnap(snap)
-          ownSnap = false
           if ctx.cancelled: stopped()
-          else: notCopied(if placed.error.len > 0: placed.error else: "the disk thread has stopped")
-          return
+          notCopied(if placed.error.len > 0: placed.error else: "the disk thread has stopped")
         ownSnap = false
         if placed.outcome == plWritten:
           var words = "Backed up the records database"
@@ -409,8 +387,7 @@ proc backupDatabaseWork*(folder, local, projectId: string; access: RecordsAccess
         elif ctx.cancelled:
           stopped()
         elif placed.outcome == plMoved:
-          noteProject(to, ctx.id, sevWarning,
-            "The project folder's file changed meanwhile, so it was not replaced.")
+          failed("The project folder's file changed meanwhile, so it was not replaced.")
         else:
           notCopied(placed.error)
       finally:
@@ -421,67 +398,57 @@ proc importDatabaseWork*(folder, recordsPath, projectId: string; access: Records
   ## Replaces the local records file `recordsPath` with the copy in `folder`. The copy
   ## is read into a local temporary, checked on the store thread, and placed only after
   ## that store is closed without a write-back. Nothing in `folder` is written or
-  ## deleted. A cancel before the rename leaves the local file as it was.
+  ## deleted. A cancel before the rename leaves the local file as it was. An import
+  ## that cannot replace it posts the reason and fails the job.
   result = proc (ctx: JobContext) {.gcsafe.} =
     {.cast(gcsafe).}:
       var snap = ""
       var ownSnap = false
-      var told = false
-      proc say(source: string; severity: Severity; text: string) =
-        noteControl(to, ctx.id, source, severity, text)
-        told = true
-      proc idle(text: string) = say(ImportIdle, sevWarning, text)
-      proc reopen(text: string) = say(ImportReopen, sevWarning, text)
+      var failureSource = ImportIdle
+      proc failed(source, text: string) {.noreturn.} =
+        noteControl(to, ctx.id, source, sevWarning, text)
+        raise newException(ReportedJobError, text)
+      proc notReplaced(why: string) {.noreturn.} =
+        failed(failureSource, "The records database was not replaced: " & ended(why))
+      proc unreadable(why: string) {.noreturn.} =
+        failed(failureSource, "The folder's copy could not be read, so it was not imported. " &
+          ended(why))
+      proc stopped() {.noreturn.} =
+        noteControl(to, ctx.id, failureSource, sevWarning, "The import was stopped.")
+        raise newException(JobCancelledError, "cancelled")
       try:
         ctx.setPhase("Checking the copy")
-        if ctx.cancelled:
-          idle("The import was stopped.")
-          return
+        if ctx.cancelled: stopped()
         let source = folder / FolderCopyName
         if not fs.fileExists(source):
-          idle("the project folder has no records copy")
-          return
+          failed(failureSource, "the project folder has no records copy")
         var before = ""
         try:
           before = copyStamp(source)
         except CatchableError as e:
-          idle("The folder's copy could not be read, so it was not imported. " & ended(e.msg))
-          return
+          unreadable(e.msg)
         if before.len == 0:
-          idle("the project folder has no records copy")
-          return
+          failed(failureSource, "the project folder has no records copy")
         let fence = access.link.ask(fenceRequest(access.store), jobAskMs)
         if fence.kind == akUnavailable or closedWords(fence.why):
-          idle("The project closed meanwhile.")
-          return
-        if fence.kind == akFailed:
-          idle("The records database was not replaced: " & ended(fence.why))
-          return
+          failed(failureSource, "The project closed meanwhile.")
+        if fence.kind == akFailed: notReplaced(fence.why)
         let localDir = recordsPath.parentDir
-        try:
-          fs.createDir(localDir)
-        except CatchableError as e:
-          idle("The records database was not replaced: " & ended(e.msg))
-          return
+        fs.createDir(localDir)
         snap = freeOutgoing(localDir)
-        if snap.len == 0:
-          idle("The records database was not replaced: no free name for the copy.")
-          return
+        if snap.len == 0: notReplaced("no free name for the copy")
         try:
           fs.copyClosedDb(source, snap)
         except CatchableError as e:
-          idle("The folder's copy could not be read, so it was not imported. " & ended(e.msg))
-          return
+          unreadable(e.msg)
         ownSnap = true
         var after = ""
         try:
           after = copyStamp(source)
         except CatchableError as e:
-          idle("The folder's copy could not be read, so it was not imported. " & ended(e.msg))
-          return
+          unreadable(e.msg)
         if after != before:
-          idle("The folder's copy changed while being read, so it was not imported.")
-          return
+          failed(failureSource, "The folder's copy changed while being read, so it was not imported.")
         var copiedAt = "not there"
         var copiedSize = ""
         try:
@@ -492,75 +459,54 @@ proc importDatabaseWork*(folder, recordsPath, projectId: string; access: Records
           discard
         let looked = access.link.ask(inspectRequest(access.store, snap, projectId),
           BackupAskMs)
-        if looked.kind == akTimeout:
-          idle("The records database was not replaced: no answer within 30 minutes.")
-          return
+        if looked.kind == akTimeout: notReplaced("no answer within 30 minutes")
         if looked.kind == akUnavailable or closedWords(looked.why):
-          idle("The project closed meanwhile.")
-          return
+          failed(failureSource, "The project closed meanwhile.")
         if looked.kind != akOk:
           if looked.inspectProblem != 0:
-            idle(importRefusal(CopyProblem(looked.inspectProblem)))
-          else:
-            idle("The records database was not replaced: " & ended(looked.why))
-          return
+            failed(failureSource, importRefusal(CopyProblem(looked.inspectProblem)))
+          notReplaced(looked.why)
         ctx.setPhase("Replacing the local database")
-        if ctx.cancelled:
-          idle("The import was stopped.")
-          return
+        if ctx.cancelled: stopped()
         let closed = access.link.ask(
           closeRequest(access.store, truncate = true), importCloseAskMs)
         if closed.kind == akTimeout:
           let dropped = access.link.ask(dropCloseRequest(access.store), jobAskMs)
           let words = "The records database was not replaced: the close did not answer " &
             "in time, so it was given up."
-          if dropped.kind == akOk:
-            idle(words)
-          elif dropped.kind == akTimeout or "closing" in dropped.why.toLowerAscii:
-            say(ImportCloseLater, sevWarning, words)
-          else:
-            say(ImportCloseLeft, sevWarning, words)
-          return
+          let source = if dropped.kind == akOk: ImportIdle
+                       elif dropped.kind == akTimeout or "closing" in dropped.why.toLowerAscii:
+                         ImportCloseLater
+                       else: ImportCloseLeft
+          failed(source, words)
         if closed.kind == akUnavailable or closedWords(closed.why):
-          idle("The project closed meanwhile.")
-          return
-        if closed.kind != akOk:
-          idle("The records database was not replaced: " & ended(closed.why))
-          return
-        if ctx.cancelled:
-          reopen("The import was stopped.")
-          return
-        var expect = ""
-        try:
-          expect = copyStamp(recordsPath)
-        except CatchableError as e:
-          reopen("The records database was not replaced: " & ended(e.msg))
-          return
+          failed(failureSource, "The project closed meanwhile.")
+        if closed.kind != akOk: notReplaced(closed.why)
+        failureSource = ImportReopen
+        if ctx.cancelled: stopped()
+        let expect = copyStamp(recordsPath)
         let placed = disk.placeDbWait(snap, recordsPath, expect, "", ctx)
         if not placed.queued:
-          if ctx.cancelled: reopen("The import was stopped.")
-          else: reopen("The records database was not replaced: " &
-            ended(if placed.error.len > 0: placed.error else: "the disk thread has stopped"))
-          return
+          if ctx.cancelled: stopped()
+          notReplaced(if placed.error.len > 0: placed.error else: "the disk thread has stopped")
         ownSnap = false
         if placed.outcome == plWritten:
           var words = "Imported the records database (copy from " & copiedAt
           if copiedSize.len > 0: words.add ", " & copiedSize
           words.add ")."
-          say(ImportSwapped, sevInfo, words)
+          noteControl(to, ctx.id, ImportSwapped, sevInfo, words)
         elif ctx.cancelled:
-          reopen("The import was stopped.")
+          stopped()
         elif placed.outcome == plMoved:
-          reopen("The records database changed meanwhile, so it was not replaced.")
+          failed(failureSource, "The records database changed meanwhile, so it was not replaced.")
         else:
-          reopen("The records database was not replaced: " & ended(placed.error))
+          notReplaced(placed.error)
+      except JobCancelledError, ReportedJobError:
+        raise
       except CatchableError as e:
-        if not told:
-          idle("The records database was not replaced: " & ended(e.msg))
+        notReplaced(e.msg)
       finally:
         if ownSnap: dropSnap(snap)
-        if not told:
-          idle("The records database was not replaced.")
 
 func projectRefusal(name, dir, why: string): string =
   let shown = if name.len > 0: name else: untitled(dir)
@@ -677,18 +623,25 @@ proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
       if result.lock.locked: fs.unlock(result.lock)
       result.failure = e.msg.splitLines()[0]
 
+proc postResult(to: Poster; ctx: JobContext; news: sink ProjectNews; failure: string) =
+  discard ctx.progress(1, 1)
+  to.post(ctx.id, news)
+  if failure.len > 0:
+    raise newException(ReportedJobError, failure)
+
 proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
     writes: ptr DiskIo = nil; orMake = false): JobWork =
   ## Opens a project on a job and posts its document and lock. With `make` it makes
   ## the project first. With `orMake` it makes it only if it has no project document.
   ## With `writes`, it waits for earlier writes, including a fast reopen's project save.
+  ## An open that is refused posts the reason and fails the job.
   result = proc (ctx: JobContext) {.gcsafe.} =
     if not make and writes != nil: writes.flush()
     var news = readOrMakeProject(ctx, dir, make, orMake, np)
     if news.refusal.len > 0:
       news.refusal = projectRefusal(news.doc.name, dir, news.refusal)
-    discard ctx.progress(1, 1)
-    to.post(ctx.id, news)
+    let failure = news.failure & news.refusal
+    to.postResult(ctx, news, failure)
 
 func requestedProjectFailure(dir, reason: string): string =
   reason & "\nCannot open the project " & dir & "."
@@ -696,14 +649,14 @@ func requestedProjectFailure(dir, reason: string): string =
 proc inspectProjectWork*(dir: string; to: Poster): JobWork =
   ## Checks whether `dir` can open, including a temporary write in its folder.
   ## Posts `pnInspected` with the same refusal as startup, or an empty problem.
+  ## A refusal also fails the job.
   ## A successful check leaves project ownership for the program that opens it.
   result = proc (ctx: JobContext) {.gcsafe.} =
     let inspected = readOrMakeProject(ctx, dir, false, false, NewProject(), probe = true)
     let reason = if inspected.failure.len > 0: inspected.failure else: inspected.refusal
     if not ctx.commit(): raise newException(JobCancelledError, "cancelled")
-    discard ctx.progress(1, 1)
-    to.post(ctx.id, ProjectNews(dir: dir, kind: pnInspected,
-      openProblem: (if reason.len > 0: requestedProjectFailure(dir, reason) else: "")))
+    let failure = if reason.len > 0: requestedProjectFailure(dir, reason) else: ""
+    to.postResult(ctx, ProjectNews(dir: dir, kind: pnInspected, openProblem: failure), failure)
 
 proc isStartupProject(path, dir, defaultDir: string): bool =
   if dir != path or dir == defaultDir: return true
@@ -716,6 +669,7 @@ proc startProjectWork*(request: StartRequest; paths: seq[string]; gap: ProjectGa
     np: NewProject; keepRefusal: string; to: Poster): JobWork =
   ## Classifies startup paths and opens the chosen project on the same job.
   ## On refusal, opens the default and returns the first reason with the result.
+  ## If no project could be opened, the final refusal fails the job.
   result = proc (ctx: JobContext) {.gcsafe.} =
     var classified: seq[StartPath] = @[]
     for path in paths:
@@ -752,8 +706,8 @@ proc startProjectWork*(request: StartRequest; paths: seq[string]; gap: ProjectGa
       refusal = ""
     news.startup = some(StartProjectNews(files: move choice.files, quiet: choice.quiet,
       useOrigin: choice.by != coWindow, refusal: move refusal))
-    discard ctx.progress(1, 1)
-    to.post(ctx.id, news)
+    let failure = news.failure
+    to.postResult(ctx, news, failure)
 
 proc lookWork*(dir: string; doc: ProjectDoc; to: Poster): JobWork =
   ## The work of a job that looks at the data folders of the project in
@@ -1228,6 +1182,8 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
   ## limits its stations to the listed copies. The store's SPS records are
   ## already limited to each copy's accepted kinds. The restored survey keeps a short
   ## placement report per point file, including when its map layers are already loaded.
+  ## already limited to each copy's accepted kinds. When the store cannot be read,
+  ## the job posts `pnSurvey` with the reason and fails.
   result = proc (ctx: JobContext) {.gcsafe.} =
     let began = getMonoTime()
     var news = ProjectNews(dir: dir, kind: pnSurvey, relationsOnly: relationsOnly)
@@ -1463,9 +1419,9 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
     for l in built.mitems:
       to.post Msg(job: ctx.id, kind: mkSurvey, layer: move l)
     news.restoreMs = float64((getMonoTime() - began).inMicroseconds) / 1000
-    discard ctx.progress(1, 1)
     clearCycleRoots()
-    to.post(ctx.id, news)
+    let failure = news.surveyFailure
+    to.postResult(ctx, news, failure)
 
 proc planWork*(file: ptr SeismicFile; session: SessionId; g: ptr SurveyGeometry;
     names, notes: seq[string]; opts: JoinOptions; to: Poster): JobWork =

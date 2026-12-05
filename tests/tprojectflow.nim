@@ -46,6 +46,7 @@
 ## Skipping restart after a usable drop makes "a usable drop did not ask to restart" fail.
 ## Waiting for idle workers instead of a fresh refusal fails with "unreadable: "
 ## when the drop classification and its inspection each finish just after an inbox drain.
+## Returning after a failed open or restore leaves the corresponding job marked done.
 import std/[algorithm, atomics, options, os, sequtils, strutils, times]
 when not defined(windows):
   from std/posix import mkfifo
@@ -339,6 +340,60 @@ proc main*() =
       st.shutdown()
     let text = readFile(job / "project.nif")
     doAssert "(f3 44.0)" in text and "\"Job look\"" in text and "survey.s" in text, text
+
+    block failedOpenAndRestore:
+      var st = start(config)
+      defer: discard st.shutdown()
+      install()
+      defer:
+        releaseAll()
+        setFsHook(nil)
+        setIoHook(nil)
+      let doc = job / ProjectFileName
+      let openTitle = "Open the project " & job.extractFilename
+      fault(doc, fkFail, {foRead})
+      st.apply Command(kind: ckOpenProject, projectPath: job)
+      doAssert st.settle(not st.inProject and st.jobs.active.len == 0)
+      let direct = st.jobs.list.filterIt(it.spec.title == openTitle)[^1]
+      st.openStartupProject(some(job), coWindow, @[])
+      doAssert st.settle(not st.inProject and st.jobs.active.len == 0)
+      let startup = st.jobs.list.filterIt(it.spec.title == "Open the startup project")[^1]
+      releaseAll()
+      let store = job / SurveyStoreName
+      fault(store, fkFail, {foOpen})
+      let before = st.log.nextSerial
+      st.apply Command(kind: ckOpenProject, projectPath: job)
+      proc rebuilding(st: AppState): bool =
+        for e in st.log.since(before):
+          if "could not be read" in e.text and "made again" in e.text: return true
+      doAssert waitUntil((discard st.drainInbox(); st.rebuilding()))
+      release(store)
+      doAssert st.settle(st.inProject and st.project.survey == srLoaded and st.jobs.active.len == 0),
+        "the survey was not rebuilt from its copies"
+      let restored = st.jobs.list.filterIt(it.spec.title == "Load the project's survey")
+      doAssert restored.len == 2, $restored
+      doAssert st.jobs.list.filterIt(it.spec.title == openTitle)[^1].state == jsDone,
+        "successful Open did not end done"
+
+      let candidate = fx.dir / "Other"
+      createDir(candidate)
+      let otherDoc = candidate / ProjectFileName
+      writeFile(otherDoc, projectDocument(ProjectDoc(name: "Other")))
+      fault(otherDoc, fkFail, {foRead})
+      st.relaunchOnProjectChange(true)
+      st.apply Command(kind: ckOpenProject, projectPath: candidate)
+      doAssert st.settle(not st.relaunchWanted and st.jobs.active.len == 0)
+      let inspected = st.jobs.list.filterIt(it.spec.title == "Open the project Other")[^1]
+
+      var wrong: seq[string] = @[]
+      for (label, info, reason) in [("Open", direct, "cannot be read"),
+          ("Startup Open", startup, "cannot be read"),
+          ("Open inspection", inspected, "cannot be read"),
+          ("Restore", restored[0], store.extractFilename)]:
+        if info.state != jsFailed or reason notin info.error:
+          wrong.add label & " ended " & $info.state & " with error '" & info.error & "'"
+      doAssert wrong.len == 0, wrong.join("\n")
+      doAssert restored[1].state == jsDone
 
     block reopened:
       watched = "survey.s;survey.r;survey.x"

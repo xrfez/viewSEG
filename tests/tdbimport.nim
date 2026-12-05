@@ -12,7 +12,8 @@
 ## With the held close finished right after `rqClose`, the withdrawal queued behind it
 ## found no database and the import opened the store again (`closeGivesUp`).
 
-import std/[atomics, json, os, sequtils, strutils, times]
+## Returning after a copy error or stop leaves the import job marked done.
+import std/[atomics, json, options, os, sequtils, strutils, times]
 import viewSEG/core/state {.all.}
 import viewSEG/core/[agentask, agentlevel, inbox, jobs]
 import viewSEG/core/records/[schema, storeprotocol, travelnames]
@@ -149,6 +150,8 @@ proc main*() =
       let serial = st.log.nextSerial
       st.doImport()
       doAssert st.imported(a, serial), st.saidText(serial)
+      doAssert st.jobs.list.filterIt(it.spec.title == "Import the records database")[^1].state ==
+        jsDone
       doAssert st.sessions[0].id == sid, "the open file was reopened"
       doAssert st.editsOf(0).has(teKilled, 5), "kill A is not shown"
       doAssert not st.editsOf(0).has(teKilled, 9), "kill B is still shown"
@@ -250,6 +253,13 @@ proc main*() =
         let serial = st.log.nextSerial
         st.doImport()
         doAssert st.settle(not st.importRunning and st.recordsReady), st.saidText(serial)
+        let ended = st.jobs.list.filterIt(it.spec.title == "Import the records database")[^1]
+        doAssert ended.state == jsFailed and "could not be read" in ended.error,
+          "Database Import ended " & $ended.state & " with error '" & ended.error & "'"
+        var reports = 0
+        for e in st.log.since(serial):
+          if e.source == "project" and "could not be read" in e.text: inc reports
+        doAssert reports == 1, "the import posted " & $reports & " copy errors"
         doAssert not st.said("Imported the records database", serial), st.saidText(serial)
         doAssert readFile(st.recordsFile) == before
       finally:
@@ -270,6 +280,9 @@ proc main*() =
         st.doImport()
         doAssert st.settle(not st.importRunning and st.recordsReady and st.decided(a)),
           st.saidText(serial)
+        let ended = st.jobs.list.filterIt(it.spec.title == "Import the records database")[^1]
+        doAssert ended.state == jsFailed and "was not replaced" in ended.error,
+          "Database Import placement ended " & $ended.state & " with error '" & ended.error & "'"
         doAssert not st.said("Imported the records database", serial), st.saidText(serial)
         doAssert 9 in editsIn(st.recordsFile, a).lists[teKilled]
         doAssert fileExists(st.recordsFile)
@@ -298,6 +311,8 @@ proc main*() =
         releaseAll()
         doAssert st.settle(st.said("The import was stopped", serial) and not st.importRunning and
           st.recordsReady), st.saidText(serial)
+        let stopped = st.jobs.info(id).get.state
+        doAssert stopped == jsCancelled, "stopped import ended " & $stopped
         doAssert not st.said("Imported the records database", serial), st.saidText(serial)
         doAssert 9 in editsIn(st.recordsFile, a).lists[teKilled]
       finally:
