@@ -12,8 +12,8 @@ file, the Headers window shows the fields by name, with their values.
 viewSEG loads every `*.nif` file of these `vendormaps` folders, in this order of preference:
 
 1. **The project's**: the `vendormaps` folder of the project open. New project makes it; a
-   project made earlier gets it when it is opened writable (a project open read-only is left
-   alone). Use it for maps that belong to one job: they travel with the project.
+   project made earlier gets it when opened. Use it for maps that belong to one job: they
+   travel with the project.
 2. **Yours**: `vendormaps` in your viewSEG settings folder (`viewSEG --paths` prints where
    that is). Make the folder if it is not there.
 3. **Beside the program**: `vendormaps` next to the viewSEG executable, then `vendormaps` one
@@ -103,7 +103,7 @@ cannot be told apart by the files. **Project > Vendor map** says which one the p
   nothing is decoded and the choice stays in the project, so it works again when the map is back.
 - **None**: no vendor decoding.
 
-The choice is saved in the project (a read-only project keeps it for the run only), and the
+The choice is saved in the project, and the
 Vendor tab and the Trace tab's Vendor group say which rule is in force when it is not
 Automatic. Outside a project the entry is disabled: every map loaded is offered.
 

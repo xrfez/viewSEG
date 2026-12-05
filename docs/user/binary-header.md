@@ -14,7 +14,7 @@ result lines of a write say "Binary header: set 'NAME' (N fields)." for each fil
 one.
 
 A set belongs to the project: sets are kept only while a writable project is open. With no
-project, or one open read-only, the row is dim and its tooltip says so.
+project, the row is dim and its tooltip says so.
 
 ## Edit a set
 

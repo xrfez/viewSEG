@@ -19,12 +19,10 @@ program's own database and are not shown in the project; they are shown with no 
 open. Edits made with no project are not brought into a new project. A database written by
 an older version, the project's or the user's, is renamed beside that file (under the
 configuration folder, not in the project folder) and a new empty one starts; a newer one is
-left unopened. A read-only project's own database is not renamed, and the user is told it
-is from an older version only when that file really is: a missing, current or newer file
-is not called older. A file this process already holds is not judged again. A header that
+left unopened. A project whose folder cannot be written is refused before it opens, so its
+database is not used. A file this process already holds is not judged again. A header that
 cannot be read is not called older; the open says why the file could not be used. A project
-with no id, and one open read-only, keep the user's database, and that file is set aside
-when it is older.
+with no id keeps the user's database, and that file is set aside when it is older.
 Opening, closing, quitting and jobs do
 not write a records file in the project folder. Project > Database > Backup, when the user
 asks, writes a copy there as `records.vsdb`. A cancel before that copy is in place leaves
@@ -134,21 +132,18 @@ stored counts for surviving receivers. A new survey with no O records clears the
 old counts even if it omits R.
 Clear survey deletes both preplots and those receiver rows in one transaction. Shot-log rows stay and their
 template totals become NULL. A shot log stored
-while a survey is loaded sets `template_receivers` again after its replace. A
-read-only project, one with no id, no project, and a close before that request is
-sent write nothing there. One written by an older version of the program is
-renamed beside it as `records-old-schema-<version>.vsdb` (a free name such as
+while a survey is loaded sets `template_receivers` again after its replace. When there is no
+project, the project has no id, or the project closes before that request is sent, nothing
+is written there. One written by an older version of the program is renamed beside it as
+`records-old-schema-<version>.vsdb` (a free name such as
 `records-old-schema-<version>-2.vsdb` when that exists; its `-wal`, `-shm` and `-journal`
 go with it) and a new empty database starts. The log says once that it was an older
 version, where the old file is, and that records are read again as files are opened. A
-database from a newer version is not renamed and not opened. A read-only project's own
-database is not renamed. The user is told it is from an older version, and is not used
-in that read-only session, only when the file really is older. A missing, current or
-newer file is not called older. A file this process already holds is not judged again.
-A header that cannot be read is not called older; the open says why the file could not
-be used. A rename that cannot be made leaves the old file and
-says why it is not used.
-With no project, or a project with no id, or one open read-only, it is the user's database
+database from a newer version is not renamed and not opened. A file this process already
+holds is not judged again. A header that cannot be read is not called older; the
+open says why the file could not be used. A rename that cannot be made leaves the old file
+and says why it is not used.
+With no project, or a project with no id, it is the user's database
 (`<config>/records/records.vsdb`), renamed aside beside itself the same way when it is older.
 A project made by an earlier version may have a `files/` folder, which is not read. Opening,
 closing, quitting and jobs do not write a records file in the project folder. Project >
@@ -178,8 +173,7 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   not remove the node. A document without the node has none. A role that is not one,
   more columns or header names than a stored map keeps, or a header name longer than
   a shot log's name, is said and the node is left out. A field inside it that this
-  version does not know is kept and written back. A project open read-only uses the
-  map and does not write it.
+  version does not know is kept and written back.
 - **`survey/survey.bin`** is what parseSEG read from the copies, in a compact binary form
   (below). Opening the project reads it instead of the survey files.
 - **`cache/`** holds only what the program can make again from the data.
@@ -215,7 +209,7 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   open unchanged, and a program that does not know it keeps it as it is.
 - **`vendormaps/`** holds vendor header maps for this job, preferred to the user's and the
   program's (docs/user/vendor-maps.md). It is made with the project, and added when a project
-  without it is opened writable; a read-only project is left alone.
+  without it is opened writable.
 - **Data folders are never written to**: not the project, not a cache, not a lock. A
   project is refused a place inside one of its own data folders.
 
@@ -560,7 +554,7 @@ survey is ready is matched once it is.
 **Clear survey** (Project > Clear survey, the Import survey window, this window's Survey part) removes the
 project's survey: its document entries, and on a background job its `survey/` folder (the
 copies and `survey.bin`). The originals the copies were made from are never touched. A
-project open read-only that keeps a survey is not cleared. Clear is available once the
+project must be writable to keep a survey. Clear is available once the
 current survey operation finishes. Closing the project after Clear waits for both the
 folder removal and the table clear.
 
@@ -615,7 +609,7 @@ until you click **Close**.
 
 While the project has a survey imported, the system is locked. **Change...** and **Clear** say
 "The project's coordinate system cannot be changed while the project has a survey: remove the
-survey files to change it." A read-only project is not changed either. A seismic file whose
+survey files to change it." A seismic file whose
 headers state systems and none of them is the project's is warned about once in Messages, and its
 coordinates are used as they are. The commands an agent gives for the same are under
 [Agent control](#agent-control).
@@ -633,12 +627,11 @@ area, the project keeps each field you edit, and the other fields continue to fo
 program's settings. Project, Settings and the map's noise tooltip name the noise fields the
 project keeps. Counts and reports made with the project open use the effective values.
 A value outside its range is refused, and the section says why under
-the boxes. A project that cannot be written is not opened, so the section is not shown for it.
+the boxes.
 **Use the program's**, beside a group this project keeps, gives that group back: its fields
 leave the project, as if they had never been set, and every count and report made from now
 on uses the program's value, including a later change of it. A group that is already the
-program's shows no such button. In a read-only project the button is there for a group the
-project keeps, dimmed, and does nothing.
+program's shows no such button.
 
 When a limit in effect changes while Trace quality is open, the File tab rescans the file shown.
 The Folder tab clears its result. Press **Run** to scan the folder again. Previously exported
@@ -726,13 +719,12 @@ Files supplied on the command line or dropped at startup wait for the project th
 The default project never joins Recent projects and reopening the last project skips it.
 **Close project** in the default project changes nothing and says in Messages that it stays open.
 
-**The window says which project is open:** the title (`viewSEG - Land 2026`, with
-`(read-only)` when it is), the right end of the toolbar (the project's icon and its name,
-the same `(read-only)` when it is, or "No project"; a long name is shortened in the
-middle; a click opens the Project menu's items; the tooltip is the folder and, in one
+**The window says which project is open:** the title (`viewSEG - Land 2026`), the right end
+of the toolbar (the project's icon and its name, or "No project"; a long name is shortened
+in the middle; a click opens the Project menu's items; the tooltip is the folder and, in one
 line, how many survey files and data folders the project holds) and the **Project window**
 (Project > Project...): its name and
-place, why it is read-only, its data folders (found, missing with Locate..., each with
+place, its data folders (found, missing with Locate..., each with
 List), Add a data folder..., the survey (its counts; on the map, loading, being copied;
 each file as copied in, changed, or its original not found; how long it took to make from
 the project), Update from the original when an original changed, and Close project.
@@ -772,8 +764,8 @@ each opened file queued to be matched (`followProject`).
 
 ## Agent control
 
-- **`state` part `project`:** `open`; the project's path and name, `readOnly` and why,
-  its data folders (each `found`, `missing`, `looking` or `notAnswering`, and where it was
+- **`state` part `project`:** `open`; the project's path and name, `readOnly` (always false
+  for an open project) and `whyReadOnly` (empty), its data folders (each `found`, `missing`, `looking` or `notAnswering`, and where it was
   found), its survey (the copies with their originals' state: `asCopied`, `changed`,
   `notFound`; the state: `none`, `loading`, `loaded`, `keeping`, `failed`; the options and
   units; sources, receivers, relations (X records) and receiverRelations (O records), `survey.bin`'s
@@ -791,9 +783,8 @@ each opened file queued to be matched (`followProject`).
   it away) is looked up by the library on a job and written into the project's document. It
   is a projected system or a two-dimensional latitude/longitude one, of the Earth: a vertical,
   geocentric, compound, three-dimensional or engineering system, or one of an authority other
-  than EPSG, ESRI and OGC, is refused with words. A read-only project is for viewing: it is
-  not changed ("The project is read-only: its coordinate system is not changed."). With no
-  project open the choice is for this run only and is dropped when a project opens. Only the
+  than EPSG, ESRI and OGC, is refused with words. With no project open the choice is for
+  this run only and is dropped when a project opens. Only the
   latest ask is taken in: an answer that comes after a clear, or after the project closed, is
   dropped. Setting the system the project has already changes nothing. While the project has a
   survey imported its system is locked, set or taken away alike, and the Project window shows

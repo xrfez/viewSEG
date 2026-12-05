@@ -74,8 +74,7 @@ traces (enabled whenever a file is shown: with no trace selected, a plot opens
 and says which trace to click), then the Reference archive; Jobs. Each has the menu item's name, and its
 shortcut, in its tooltip.
 
-The right end of the toolbar shows the open project's icon and name, with **(read-only)**
-when applicable. A long name is
+The right end of the toolbar shows the open project's icon and name. A long name is
 shortened in the middle, and at a narrow window the name gives way and the icon stays.
 Click it for the same items as the Project menu. Rest the pointer on it for the
 project's folder and, in one line, how many survey files and data folders it holds. The
@@ -1288,7 +1287,7 @@ from a time on.
   position holds again.
 
 A move is kept in the project. Changing or removing one does not replace the other moves a
-save writes. With no project open, or a read-only one, it holds for this
+save writes. With no project open, it holds for this
 run only, and the Messages say so; a project made next keeps the moves made before it. The open files take a move at once, and what follows it is
 the map, the template box, the missing-trace checks and the Output window's positions (unless
 "Keep the file's own positions" is ticked). A move wins over a survey's position. It never
@@ -1610,7 +1609,7 @@ a menu **...** with **Choose system...**, **As the file says**, **Find...** (for
 moved) and **Remove from the map**. A line under the name says what is wrong, for example
 that the file is not found or that its tags name no coordinate system.
 
-In a project that is not read-only the underlays are kept with the project, with their
+In a writable project the underlays are kept with the project, with their
 order, tick, opacity and chosen system, and the Project window lists them. Without a project
 they last the session. Which files work, how a picture is placed and what an agent may do
 with them: [the map](../plot-window.md#underlays).
@@ -1712,7 +1711,7 @@ changed**. The **Import survey** window goes in the order of the work:
   file from its original in the Project window. Choose an O file with the others and none is
   made. A project that has X records and no O file makes it when it opens. The file is named
   after the X file, with `.ops`, in the project's survey folder (`survey/made`); nothing is ever written beside the
-  X file or in a folder that is a link. Without a project, in a read-only project, and for an
+  X file or in a folder that is a link. Without a project and for an
   agent's import, no O file is made and Messages says so in one line: receiver gathers and the
   receiver-side reports take the receivers' shots from the X records. The O records have
   one gather per receiver station, its traces the source points that station recorded, in
@@ -1799,9 +1798,8 @@ Clear survey**, the **Clear survey** button of the Import survey window, and in 
 window beside the project's survey). The traces show their own file's coordinates again (the
 open files joined with the survey are read again: their selection and windows stay), the map
 loses the survey's points, and a project keeps no survey (its copies of the survey files and
-its survey record are removed, so it does not come back when the project is opened again; a
-read-only project cannot be cleared). While an import is running, Clear survey is refused
-with "Survey work is running: try again when it ends". Ask again after the import finishes.
+its survey record are removed, so it does not come back when the project is opened again).
+While an import is running, Clear survey is refused with "Survey work is running: try again when it ends". Ask again after the import finishes.
 Clear survey asks first, and says the survey files on disk are not touched; the
 seismic files are never changed. There is no undo: to have the survey again, import it again.
 The item is disabled, with the tooltip "No survey is imported", when there is nothing to clear.
@@ -1995,9 +1993,7 @@ not edited. A cell whose text is not the file's is marked, and the tooltip shows
 file's own text. A right-click on a marked cell can revert it to the file's value. Two
 buttons in the top line, and Ctrl+Z and Ctrl+Y while the window has the focus, undo and
 redo cell edits (up to 1000). Elsewhere, Ctrl+Z still undoes an edit of the file the
-Seismic window shows. A read-only project still shows an edit for this run, and the top
-line says the log is not saved. A cell cannot hold a line break: the text box stays open
-and the reason is shown under it. **Filter** keeps rows whose cells hold the text typed.
+Seismic window shows. An open project is writable, so edits are saved with the project. A cell cannot hold a line break: the text box stays open and the reason is shown under it. **Filter** keeps rows whose cells hold the text typed.
 **Problems only** keeps rows that have a problem. The **Problems** list names each
 problem; a click shows that row in the grid.
 
@@ -2658,7 +2654,7 @@ choose **Project > Database > Backup**: a copy is written into the project folde
 `records.vsdb`. On another computer, **Project > Database > Import** replaces that computer's
 records with the copy, after you confirm; nothing is imported on its own. The Project window
 shows **Database backup:** with the date of the copy, or `none`, `checking` or `not
-answering`. Both items are dimmed with a reason while a read-only project is open, a backup or
+answering`. Both items are dimmed with a reason while a backup or
 import is running, or no project is open. Import is also dimmed when there is no copy, while
 the copy is still being checked, and while the folder does not answer. Details: [Projects](../project.md).
 

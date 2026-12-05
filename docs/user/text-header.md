@@ -12,7 +12,7 @@ own for a new file)**, which is the choice when no template is in use. The resul
 write say "Text header: template 'NAME'." for each file written with one.
 
 A template belongs to the project: templates are kept only while a writable project is
-open. With no project, or one open read-only, the row is dim and its tooltip says so.
+open. With no project, the row is dim and its tooltip says so.
 
 ## Edit a template
 

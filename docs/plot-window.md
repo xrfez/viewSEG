@@ -1778,8 +1778,7 @@ ones. A file that is not found stays as a greyed row that says "ortho.tif is not
 <the project-relative place> and <where it was last found>)."; **Find...** opens the file dialog,
 and the file you choose relinks that underlay, and the project keeps the new path. A file that
 differs from the one added shows as it is now, and the row says "ortho.tif has changed since it
-was added to the project: shown as it is now." With no project, or a read-only one, the underlays
-you add last the session only. How the project writes them: [Projects](project.md).
+was added to the project: shown as it is now." With no project, the underlays you add last the session only. How the project writes them: [Projects](project.md).
 
 **A drive that does not answer.** A read that lasts three seconds makes the row say "the drive
 does not answer", and the row stays.

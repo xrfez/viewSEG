@@ -12,9 +12,8 @@ pattern is chosen, "named by" its name. The extension still follows **Format**, 
 sub folders** still decides the folder: a pattern replaces the last part of the path, the
 file name, and nothing else.
 
-A pattern belongs to the project, so patterns are kept only while a project is open
-("Open or make a project to keep name patterns."), and not when it is open read-only ("The
-project is open read-only."). You can still pick the pattern the project already holds.
+A pattern belongs to the project and is kept only while a project is open. You can still
+pick the pattern the project already holds.
 
 ## Edit a pattern
 

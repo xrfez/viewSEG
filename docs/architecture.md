@@ -1058,14 +1058,13 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   frontend calls with the settings' folder: tests that do not call it remember nothing). A
   writable project with an id uses its own,
   `<config>/records/projects/<id>-<folder hash>/records.vsdb`, created empty when it is not
-  there. A project with no id, and one open read-only, keep the user's database. Nothing is
+  there. A project with no id keeps the user's database. Nothing is
   written to or read from the project folder when a project opens or closes, when the program
   quits, or after a job. A project's records start empty. Records made with the project open
   in an earlier version are in the program's own database and are not shown in the project;
   they are shown with no project open. Edits made with no project are not brought into a new
   project. A records database written by an older version, the user's or a project's, is
-  renamed aside beside itself and a new empty one starts; it is not converted in place. A
-  read-only project's own database is not renamed, and is called older only when it is.
+  renamed aside beside itself and a new empty one starts; it is not converted in place. A project that cannot be written is refused before it opens.
   A file this process already holds is not judged again. A header that cannot be read is
   not called older.
   A content is a row (`content`: its size, the XXH64
@@ -1105,8 +1104,7 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   if it omits R. Clear survey uses the same exclusive database job resource. Its transaction
   empties both preplots and the receiver results.
   Shot-log rows stay and their template totals become NULL. A shot log stored while
-  a survey is loaded sets `template_receivers` again after its replace. A read-only project,
-  one with no id, and no project write nothing. The replace
+  a survey is loaded sets `template_receivers` again after its replace. A project with no id and no project write nothing. The replace
   and delete of those rows is
   `core/records/jobqueries` (one transaction each, on an open database). **Only the store thread
   touches it** (`core/records/storethread`, the threads table): the UI thread hands it
