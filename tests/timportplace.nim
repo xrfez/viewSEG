@@ -35,13 +35,15 @@
 ## With the map-load pointer to Messages restored, the warning still promised
 ## the remaining stations even though it listed only ten per kind.
 ## With the worker's raw inputs retained, the kept join survey and the map
-## layer still held coordinates for every flagged station.
+## layer still held coordinates for every flagged station. Without publishing
+## the restore's short reports, the kept survey had no coordinate reports.
+## Finishing placement for relation files gave them a coordinate report.
 
 import std/[importutils, json, math, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[coords, crsdef, state]
 import viewSEG/remote/tools
-import utils/[fixtures, waiting]
+import utils/[fixtures, steps, waiting]
 
 const root = currentSourcePath().parentDir.parentDir
 
@@ -299,17 +301,32 @@ proc main*() =
             st = openAgain(config, job)
             let layer = st.layerNamed("flagged.s")
             doAssert layer >= 0, st.story
+            let reports = st.project.joinSurvey.coords
+            doAssert reports.len == 1 and reports[0].name == "flagged.s",
+              "Missing coordinate report after reopen"
+            doAssert (reports[0].report.ballpark, reports[0].report.failed) == (13, 13)
             let restored = st.survey.layers[layer].path
             st.apply Command(kind: ckJoin, joinFiles: @[JoinFile(path: restored, kind: jkSps)])
             doAssert st.joinReport.outcome == joMapOnly and not st.importing, st.story
           of "loaded", "loading", "opening":
-            if mode == "opening": st.apply Command(kind: ckOpen, paths: @[path])
-            else: st.apply Command(kind: ckLoadSurvey, paths: @[path])
-            doAssert st.surveyLoading(path), st.story
-            if mode == "loaded":
-              doAssert st.settle(st.layerNamed("flagged.s") >= 0), st.story
+            let load = if mode == "opening": Command(kind: ckOpen, paths: @[path])
+                       else: Command(kind: ckLoadSurvey, paths: @[path])
+            const reading = "reading the survey file"
+            installSteps()
+            if mode != "loaded": holdStep(reading)
+            try:
+              st.apply load
+              doAssert st.surveyLoading(path), st.story
+              if mode != "loaded":
+                doAssert st.settle(inStep(reading).len == 1), st.story
+                let serial = st.joinReport.serial
+                st.apply Command(kind: ckJoin, joinFiles: files)
+                doAssert st.said("Survey work is running: try again when it ends"), st.story
+                doAssert st.joinReport.serial == serial and not st.importing, st.story
+            finally:
+              releaseStep(reading)
+            doAssert st.settle(st.layerNamed("flagged.s") >= 0 and st.jobs.active.len == 0), st.story
             st.apply Command(kind: ckJoin, joinFiles: files)
-            doAssert not st.importing, mode & ": the import waited for an existing load"
             doAssert st.settle(st.joinReport.outcome == joMapOnly and not st.importing and
               st.layerNamed("flagged.s") >= 0), st.story
             let placed = st.survey.layers[st.layerNamed("flagged.s")].placed
@@ -320,10 +337,14 @@ proc main*() =
             doAssert st.joinReport.outcome in {joJoined, joNothing}, st.story
           let summary = st.joinReport.words.join("\n")
           if mode == "join":
-            doAssert st.project.joinSurvey.coords.len == files.len, "Missing kept coordinate reports"
-            for c in st.project.joinSurvey.coords:
+            doAssert st.settle(st.kept(files.len)), st.story
+            let reports = st.project.joinSurvey.coords
+            doAssert reports.len == files.len, "Missing kept coordinate reports"
+            doAssert reports.mapIt(it.name) == files.mapIt(it.path.extractFilename)
+            for c in reports:
+              doAssert (c.report.ballpark, c.report.failed) == (13, 13), c.name
               doAssert c.report.ballparkInput.len == 0 and c.report.failedInput.len == 0,
-                "Kept survey contains raw flag inputs for " & c.name
+                "Kept survey contains raw flags for " & c.name
           if mode in ["join", "agent-join"]:
             doAssert summary.count("and 3 more (the Import survey report lists them all)") == 4,
               st.story
@@ -347,7 +368,7 @@ proc main*() =
               for point in ["10.0", "23.0"]:
                 doAssert "2050.0/" & point & " and 3 more." in messages,
                   "Map-load warning missing numeric station 2050.0/" & point
-            if mode in ["agent", "loaded", "restored"]:
+            if mode in ["agent", "loaded", "restored", "loading", "opening"]:
               doAssert summary.count("and 3 more") == 2, summary
               let names = summary.replace(".00", ".0")
               doAssert "2050.0/10.0 and 3 more" in names, mode & ": " & summary
@@ -473,6 +494,13 @@ proc main*() =
         doAssert again.len == mapOnly.len, $again.len
         for i, s in mapOnly:
           doAssert again[i].x == s.x and again[i].y == s.y, "no system disagreed with the map load"
+        doAssert st.settle(st.kept(1)), st.story
+        let x = root / "samples" / "land" / "land.x"
+        st.apply Command(kind: ckJoin, joinFiles: @[JoinFile(path: x, kind: jkSps)])
+        doAssert st.settle(st.project.survey == srLoaded and st.keptCopy(x).len > 0 and
+          st.jobs.active.len == 0), st.story
+        doAssert st.project.joinSurvey.coords.mapIt(it.name) == @["land.p1"],
+          "A relation file got a coordinate report or displaced the point file's report"
         st.shutdown()
 
       block kept_after_reopen:

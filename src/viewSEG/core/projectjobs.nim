@@ -1220,7 +1220,8 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
   ## still opens. `collectRows` includes a database payload for an import or update.
   ## `relationsOnly` limits that payload to template counts. A nonempty `stationCopies`
   ## limits its stations to the listed copies. The store's SPS records are
-  ## already limited to each copy's accepted kinds.
+  ## already limited to each copy's accepted kinds. The restored survey keeps a short
+  ## placement report per point file, including when its map layers are already loaded.
   result = proc (ctx: JobContext) {.gcsafe.} =
     let began = getMonoTime()
     var news = ProjectNews(dir: dir, kind: pnSurvey, relationsOnly: relationsOnly)
@@ -1238,6 +1239,7 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
         var naming: seq[(string, float64)] = @[]
         for ln in opts.lineNames: naming.add (ln.name, ln.line)
         var names: seq[string] = @[]
+        var reports: typeof(news.survey.coords) = @[]
         var b: SurveyFileBuilder
         var building = false
         var fillStations = false
@@ -1390,16 +1392,21 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
             building = false
             return
           names.add f.name
+          if havePlace:
+            try:
+              var report = placing.finish()
+              report.discardFlaggedInput()
+              reports.add (f.name, report)
+            except CoordError as e:
+              # Without a layer to make, the file stays in the survey with no report.
+              if building:
+                markRefused(f, e.msg)
+                return
           if building:
             var l = b.finish()
             if havePlace:
-              try:
-                l.placed = placing.finish()
-                l.placed.discardFlaggedInput()
-                l.keepHeadCrs(fileFp)
-              except CoordError as e:
-                markRefused(f, e.msg)
-                return
+              l.placed = reports[^1].report
+              l.keepHeadCrs(fileFp)
             else:
               l.keepHeadOf(spsHeaders)
             l.withLevels()
@@ -1428,6 +1435,7 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
         readStore(dir.partOf(SurveyStoreName), ctx, StoreReader(onFile: onFile, onSps: onSps,
           onP1: onP1, onHead: onHead, onCsv: onCsv, onEnd: onEnd))
         news.survey = surveyOf(g[], names)
+        news.survey.coords = move reports
         news.preplot = preplot
         news.survey.notes = doc.notes
         (news.survey.csvRows, news.survey.csvSkipped) = (rows, skipped)
