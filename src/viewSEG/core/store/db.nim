@@ -1,4 +1,4 @@
-## A small, safe layer over SQLite for the program's own database files.
+## A small, safe layer over SQLite for the program's own database files and scratch data.
 ##
 ## Threading rule: a `Database` is opened on ONE thread and never shared. The
 ## program runs ORC with non-atomic reference counts, so no `ref` may be reachable
@@ -726,6 +726,17 @@ proc claim(db: Database; appId: int32; newest: int) =
 proc busyCint*(ms: int): cint =
   ## A busy wait in milliseconds as SQLite takes it: never negative, never wrapped.
   cint(clamp(ms, 0, int(int32.high)))
+
+proc openTemporary*(): Database =
+  ## Open a private, disposable database on the current thread. SQLite keeps its
+  ## pages in cache and uses an unnamed temporary file when pages spill. Closing
+  ## the connection deletes the file. Open and use it on a worker thread.
+  let flags = SQLITE_OPEN_READWRITE or SQLITE_OPEN_CREATE or SQLITE_OPEN_FULLMUTEX
+  var h: Sqlite3 = nil
+  let rc = sqlite3_open_v2("", addr h, flags, nil)
+  result = Database(h: h)
+  if rc != SQLITE_OK:
+    fail(h, rc, "open temporary database")
 
 proc open*(path: string; appId: int32; migrations: openArray[string];
     mode = dmReadWrite; busyMs = 30_000): Database =

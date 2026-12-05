@@ -629,12 +629,15 @@ the traces recorded there (`Survey.tracesAt`), or, as a range, the stations alon
 from the point clicked last (`lineRange`, `Selection.pointAnchor`); a trace selection made
 anew takes the points away, `ckClearSelection` takes both.
 
-**Job fold reduction** (`core/records/jobcountfold`). The reducer takes the joined station
-keys and survey coordinates, together with the call match, shot validity, component identity
-and effective kill for each observation. It takes one file at a time and shares its set of
-seen components across gathers. It places each eligible component at the midpoint of the
-survey endpoints using the active grid's bin lookup. The result contains sparse 64-bit bin
-counts and separate diagnostic counts for missing positions and midpoints outside the grid.
+**Job fold reduction** (`core/records/jobcountfold`). The reducer takes the source and receiver
+positions selected by the survey join, together with the call match, shot validity, component
+identity and effective kill. It uses the active grid's lookup at the survey midpoint. Within
+a recording, the first in-grid copy of each timed shot, receiver line and point, and component
+supplies one increment. When no copy lands in the grid, the identity contributes one diagnostic
+for an outside midpoint or for missing positions when every copy lacks a survey endpoint.
+The worker keeps up to 16,384 identities in memory before moving them into a private temporary
+SQLite database with a 1 MiB page-cache target. It releases that workspace when the reducer
+goes out of scope. The per-file result contains sparse 64-bit bin counts and diagnostics.
 
 **A shot log's shots** (`core/shotmap`) are a survey layer of their own (`loShotLog`, sources only,
 one point a row with a position, each row found again from its point: `shotRows`). The layer is
