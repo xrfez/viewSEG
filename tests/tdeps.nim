@@ -9,7 +9,7 @@ import std/[json, os, osproc, strutils]
 
 type Dep = tuple[key, url, nimble: string] ## nimble: the package's own nimble text ("" = none)
 
-proc main() =
+proc main*() =
   let fx = getTempDir() / "viewSEG-tdeps-" & $getCurrentProcessId()
   removeDir(fx)
   createDir(fx)
@@ -144,4 +144,5 @@ proc main() =
   finally:
     removeDir(fx)
 
-main()
+when isMainModule:
+  main()
