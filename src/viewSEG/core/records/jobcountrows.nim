@@ -11,32 +11,41 @@ import ../store/db
 
 type
   JobTraceObservation* = object ## One trace with reliable keys from an open recording.
-    keys*: TraceKeys
+    keys*: TraceKeys            ## Joined station keys, trace status and component codes.
     shot*: ShotQuery            ## For a sliced receiver gather, use queryOfTrace on the joined keys.
-    flags*: set[AmplitudeFlag]
+    flags*: set[AmplitudeFlag]  ## Overlapping amplitude findings from the trace measurement.
     rms*: Option[float64]       ## Linear RMS in the measured units, absent without a measurement.
-    killed*, decodeFailed*: bool
-    noisyTested*, noisy*, weakTested*, weak*: bool
+    killed*: bool               ## Effective trace kill. The keys still establish presence.
+    decodeFailed*: bool         ## Sample decoding failed. Reliable keys still establish presence.
+    noisyTested*: bool          ## The trace passed the noisy test's eligibility and distance checks.
+    noisy*: bool                ## The trace exceeded the noisy limit if tested.
+    weakTested*: bool           ## The trace passed the weak test's eligibility and distance checks.
+    weak*: bool                 ## The trace fell below the weak limit if tested.
 
-  JobTraceCounts* = object ## Measured trace totals for all or one named component.
-    traces*, unusable*: int64
-    nonKilled*: int64      ## Physical keys with at least one copy after trace-specific kills.
-    faults*: array[Finding, int64]
-    rmsSum*: float64
-    rmsCount*: int64
-    noisyTested*, noisy*, weakTested*, weak*: int64
-    missingComponents*: int64
+  JobTraceCounts* = object         ## Measured trace totals for all or one named component.
+    traces*: int64                 ## Distinct eligible physical trace keys, including kills.
+    unusable*: int64               ## Selected copies with header-dead, all-zero or failed-decode data.
+    nonKilled*: int64              ## Physical keys with at least one copy after trace-specific kills.
+    faults*: array[Finding, int64] ## Individual findings on the selected copies. May overlap.
+    rmsSum*: float64               ## Sum of the finite per-trace linear RMS values in the measured units.
+    rmsCount*: int64               ## RMS weight. Includes measured zero and excludes failed decodes.
+    noisyTested*: int64            ## Denominator for the noisy count, after eligibility and distance checks.
+    noisy*: int64                  ## Number of tested traces that exceeded the noisy limit.
+    weakTested*: int64             ## Denominator for the weak count, after eligibility and distance checks.
+    weak*: int64                   ## Number of tested traces that fell below the weak limit.
+    missingComponents*: int64      ## Component gaps among present stations for this file.
 
   JobCountRow* = object ## Called and present stations, with their trace totals.
-    expected*, loaded*: int64
-    all*: JobTraceCounts
-    components*: array[ckHydrophone .. ckCrossline, JobTraceCounts]
+    expected*: int64 ## Distinct called shot/receiver pairs. On R, only valid shots count.
+    loaded*: int64 ## Called pairs with any eligible trace. On R, only valid shots count.
+    all*: JobTraceCounts ## Aggregate across all components, including unclassified codes.
+    components*: array[ckHydrophone .. ckCrossline, JobTraceCounts]         ## Totals by named group.
 
   JobCountIssue* = enum ## What was excluded, or why two trace copies competed.
     jciUnmatched, jciUnplaced, jciUnlisted, jciDuplicate
 
   JobCountRows* = object                           ## A file's measured rows and diagnostic counts.
-    path*: string
+    path*: string ## The recording path carried with row contributions and diagnostics.
     sources*: Table[int, JobCountRow]              ## Zero-based row in the pinned shot log.
     receivers*: Table[StationKey, JobCountRow]     ## Rounded line and point, index zero.
     ownedSources*: HashSet[int]                    ## Matched shot gathers, including measured zero.
