@@ -30,15 +30,13 @@ const
     "it. Read `state` first: the panels (the Seismic window is panel 1), the files, the " &
     "selection. Change what is shown with `command` (the same commands the windows " &
     "issue). Commands that start background work may reply before the work finishes. " &
-    "Call `wait` before `screenshot` or `state` to see the result. At keep or write, " &
-    "`open project` waits for the folder check before replying. If the reply includes " &
-    "`restarting`, reconnect on the same socket before calling `wait`. " &
-    "At keep or write you " &
-    "can save project data and supported settings, and at write you can request supported " &
-    "file writes outside the project with the user's approval in Messages. Options carry " &
-    "their own explanation under `options` in `state`. " &
+    "Call `wait` before `screenshot` or `state` to see the result. " &
+    "Direct socket clients reconnect after a project restart. " &
+    "At keep or write you can save project data and supported settings, and at write you can " &
+    "request supported file writes outside the project with the user's approval in Messages. " &
+    "Options carry their own explanation under `options` in `state`. " &
     "See the Agent control guide (docs/agent-control.md)."
-    ## Guidance on state, project Open and write approval for MCP clients.
+    ## Guidance on state, reconnection and write approval for MCP clients.
 
 type
   LineStatus* = enum

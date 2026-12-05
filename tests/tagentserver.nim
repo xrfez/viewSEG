@@ -52,6 +52,7 @@
 ## Cancelling a different project job on stop makes "turning Agent control off cancelled
 ## a newer Open from the window" fail. Unpacking an absent Open on stop raises UnpackDefect.
 ## With the claim that every call is logged, the startup message check failed.
+## With the old reconnect instruction, the restarting reply wording check failed.
 
 import std/[atomics, json, monotimes, options, os, posix, strutils, times]
 import viewSEG/core/[agentlevels, filesystem, jobs, project, projectnif, state]
@@ -207,6 +208,9 @@ proc main*() =
         defer: advanceFsClock(-StallAfter)
         let retry = ctl.ask(st, fe, c, "command", %*{"kind": "open project", "projectPath": dir})
         doAssert retry != nil and not retry.failed and retry.text.contains("restarting"), $retry
+        let restarting = parseJson(retry.text)["restarting"].getStr
+        doAssert restarting == "viewSEG starts again in the project " & dir &
+          ": the socket connection ends.", "the restarting reply should describe the socket"
         doAssert hung() == 1, "the stalled read ended before the retry finished"
         doAssert st.relaunchWanted and st.relaunchProject == dir
 
@@ -446,6 +450,9 @@ proc main*() =
       doAssert waitUntil(answered()), "the bridge ended without the call's answer: " & got
       joinThread(t)
       doAssert bridgeExit.load == 0 and "jobs" in got, got
+      let instructions = parseJson(got.splitLines()[0])["result"]["instructions"].getStr
+      doAssert "Direct socket clients reconnect after a project restart." in instructions,
+        "the stdio handshake should scope reconnection to direct socket clients"
       close(output)
       discard posix.close(fromBridge[0])
       discard posix.close(toBridge[0])
