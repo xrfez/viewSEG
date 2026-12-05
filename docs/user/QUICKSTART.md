@@ -121,7 +121,8 @@ While an import runs, a file of a kind it reads is not loaded (Messages says to 
 shows the newest ones); the file dialogs start in the folder of the last file opened. Every file and
 folder dialog (the Missing traces folder, the Output folders, the exports, the survey files and so
 on) opens where that same dialog was last used, also after a restart, and falls back to the
-nearest folder that still exists.
+nearest folder that still exists. If checking that folder takes longer than a second, the dialog
+opens at the system default.
 
 ## Step through a folder
 
