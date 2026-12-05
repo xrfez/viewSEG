@@ -13,6 +13,7 @@
 ## With the unaligned report's match number kept, the late sweeps' `alignment.match`
 ## is a number, not null. With a different sweep still reporting its alignment shift,
 ## `alignment.shiftMs` and `alignment.match` are numbers, not null.
+## With the old write-class sentence, the write approval wording check failed.
 
 import std/[json, os, strutils]
 import viewSEG/core/[agentlevel, agentlevels, state]
@@ -55,7 +56,10 @@ proc main*() =
       doAssert a["classes"]["look"].getStr.startsWith($offeredCount(nLook) & " kind"), $a
       doAssert "allowed" in a["classes"]["look"].getStr, $a
       doAssert (level >= alChange) == ("allowed" in a["classes"]["change"].getStr), $a
-      doAssert "asked first" in a["classes"]["write"].getStr, $a
+      let writeClass = $classCount(nWrite) & " kinds have the write class. They need write and " &
+        "the user's approval in Messages. A run grant covers the same kind of write into the " &
+        "same folder."
+      doAssert a["classes"]["write"].getStr == writeClass, "state should explain write approval"
 
   block theSavedLevelOnlyWhenItDiffers:
     var st = initAppState()

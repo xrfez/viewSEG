@@ -112,23 +112,25 @@ type
 
 # ---------------------------------------------------------- the list --
 
+const WriteApproval = "need write and the user's approval in Messages. A run grant covers " &
+  "the same kind of write into the same folder."
+
 func refusalSentence*(): string =
-  ## What the `command` tool says is refused today, counted from the two refused
-  ## sets of `core/agentlevel`. A write is asked at write; what a save keeps
-  ## follows the level. Every other kind is offered.
-  "Refused today: the " & $card(FileRefusal) & " kinds that write a file outside the project: " &
-    "at write each is asked first and not done until allowed, and below write the level sentence " &
-    "refuses it. The " & $card(PreferenceRefusal) & " that change the user's preferences or the " &
-    "windows' arrangement stay refused at every level. What the project stores (the survey, " &
-    "the shot-log copy, the references) follows the level. Every other kind is offered."
+  ## Describes write-class kinds omitted from the command schema and names
+  ## the kinds refused at every level, as classified by `NeedOf`.
+  var alwaysRefused: seq[string] = @[]
+  for kind in CommandKind:
+    if NeedOf[kind] == nNever: alwaysRefused.add $kind
+  "The " & $classCount(nWrite) & " write-class kinds omitted from this schema " &
+    WriteApproval & " What the project stores (the survey, the shot-log copy, the references) " &
+    "follows the level. The kinds refused at every level are " & alwaysRefused.join(", ") & "."
 
 func classSentence(level: AgentLevel; need: Need): string =
   ## One class of the `agent` part: how many kinds, and whether `level` allows them.
   let n = offeredCount(need)
   let kinds = $n & (if n == 1: " kind" else: " kinds")
   if need == nWrite:
-    $classCount(need) & " kinds write a file: at write each is asked first and not done " &
-      "until allowed; below write the level sentence refuses it."
+    $classCount(need) & " kinds have the write class. They " & WriteApproval
   elif ord(need) <= ord(level): kinds & ": allowed."
   else: kinds & ": need " & needWord(need) & "; this run is at " & agentLevelWord(level) & "."
 

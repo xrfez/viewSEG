@@ -450,9 +450,9 @@ says `The user refused: no answer in ten minutes: ...`. That refusal is not reme
 same write asks again.
 Call `wait` (it is not idle while an ask is open; its reason names the ask), then read the
 messages. `state` with `parts: ["agent"]` lists each open ask. Below write the level sentence
-refuses it and no ask is opened. So are the preferences and the windows' arrangement (the
-settings, importing settings, loading a layout, the level itself): those stay refused at
-every level. A project's data folder, coordinate system and vibrator profile, and the other
+refuses write-class commands and no ask is opened. The command list separately names
+kinds refused at every level, including resetting the settings and loading a layout.
+A project's data folder, coordinate system and vibrator profile, and the other
 kinds of class keep, follow the level.
 The `remove job` command cancels and removes waiting project opens and grid counts.
 All other jobs can be removed once they finish. This limit applies with either value of
