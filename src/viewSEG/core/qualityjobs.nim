@@ -36,8 +36,8 @@
 ## file: the kind of recording the file is treated as, the one the user set in the Files
 ## window or else the one told from the file): a shot gather's traces are by their
 ## receiver stations, a receiver gather's by their source stations, and a file's traces
-## all take the one side. A continuous receiver recording, and a file whose kind is not
-## told (one receiver and one source) and was not set, are not measured (`notChecked`).
+## all take the one side. Quality measures a continuous receiver recording at its receiver
+## stations. Files of untold kind that the scan cannot assign to a side go in `notChecked`.
 ## Shot gathers and receiver gathers together are not reported: the result says so
 ## (`mixed`). A scan keeps one report for each side (`receivers`, `sources`); a side no
 ## file took is empty. Nothing is computed from a trace's record number.
@@ -83,8 +83,7 @@ type
     receivers*, sources*: QualityReport ## by the side of the file each trace was in
     unread*: seq[tuple[path, why: string]]
     notChecked*: seq[tuple[path, why: string]]
-      ## files left out on purpose: a continuous receiver recording, or a file whose kind
-      ## is not told (one receiver and one source) and was not set
+      ## Files of untold kind that the scan could not assign to a side.
     sides*: SideCounts ## the files of the scan that were shot gathers, receiver gathers, or untold
     taken*: string
       ## not empty when files whose kind cannot be told were taken for a side, and which
