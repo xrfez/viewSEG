@@ -2,9 +2,9 @@
 ##
 ## Every command kind is classed in `NeedOf` (a kind added to `Command` without
 ## a class does not compile). The door refuses the two sets `FileRefusal` and
-## `PreferenceRefusal` at every level, and offers every other kind. A write
-## stays in `FileRefusal` until a write can ask. A keep that only changes the
-## project document or the settings through a save is offered.
+## `PreferenceRefusal` from the schema, and offers every other kind. A
+## write-class kind in the file set can still be requested by name. A kind
+## classed never is refused at every level.
 ##
 ## Moved out of the preference set into offered: project folder, project crs,
 ## vibrator profile, vibrator weights, shot log layout. Moved into the file
@@ -16,8 +16,8 @@
 ##
 ## Seen to fail: with `ckSort` classed `nNever` and named in `FileRefusal`,
 ## `(k in WasOffered) == (k in Offered)` failed for sort. With the write
-## sentence still saying "may not do" and not the asking step, `fileSentence`
-## failed for export messages. With `ckUpdateSurvey` classed `nWrite`,
+## permanent refusal still saying "the asking step is not built", `fileSentence`
+## failed for reset settings. With `ckUpdateSurvey` classed `nWrite`,
 ## `NeedOf[k] != nWrite or k in FileRefusal` failed for update survey. With the
 ## six reference kinds classed write and named in `FileRefusal`, they were not
 ## offered and `counts[nKeep] == 30` failed.
@@ -57,7 +57,7 @@ const
     ckAgentLevel}
 
 func fileSentence(k: CommandKind): string =
-  writeRefused(k)
+  "\"" & $k & "\": The user does this in the window."
 
 func prefSentence(k: CommandKind): string =
   "\"" & $k & "\" changes the user's preferences or the windows' arrangement, " &
@@ -169,10 +169,10 @@ proc main*() =
       else:
         doAssert why == "", $kind & ": " & why
       doAssert "Settings > Agent" notin why, why
-      doAssert "The user does this in the window." notin why, why
+      doAssert kind in WasWrites or "The user does this in the window." notin why, why
     doAssert kindOf(parseJson("""{"kind":"SORT"}"""), k) == "" and k == ckSort
     doAssert kindOf(parseJson("""{"kind":"export messages"}"""), k) == ""
-    doAssert "writes a file" in writeRefused(ckExportLog)
+    doAssert writeRefused(ckResetSettings) == fileSentence(ckResetSettings)
     doAssert "preferences" in kindOf(parseJson("""{"kind":"settings"}"""), k)
     doAssert "no command" in kindOf(parseJson("""{"kind":"rm -rf"}"""), k)
     doAssert kindOf(parseJson("[]"), k).len > 0 and kindOf(parseJson("{}"), k).len > 0

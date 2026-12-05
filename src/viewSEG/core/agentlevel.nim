@@ -248,8 +248,8 @@ func admit*(level: AgentLevel; need: Need): string =
       ". The user raises it in Settings > Agent."
 
 func writeRefused*(kind: CommandKind): string =
-  ## What an agent is told for a write the schema still refuses: a never.
-  "\"" & $kind & "\" " & AskingNotBuilt & "; the user can, from the windows"
+  ## What an agent is told for a write the schema refuses: the permanent refusal.
+  "\"" & $kind & "\": " & admit(alWrite, nNever)
 
 func doorWords*(kind: CommandKind; level: AgentLevel; need: Need): string =
   ## What the door tells an agent for `kind` at `level`. "" when `level`
