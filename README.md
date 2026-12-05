@@ -62,6 +62,7 @@ leads with it. Each plot has a clickable legend in one row across the top. The
 fitted axes leave room above the curves and use the remaining height to draw them.
 The plots share a sweep-time axis and fit beneath the limits table at the default
 window size.
+Open **Reference archive...** again to retry a failed archive load.
 
 ![Vibrator QC of one sweep](docs/images/vibrator.png)
 
