@@ -1340,8 +1340,9 @@ sensor: m/s for a geophone, m/s² for an accelerometer, Pa for a hydrophone.
 The plot, the spectra and the exports are not converted: they keep the recorded values.
 
 **QC limits.** With a project open, **Project > Project...** has a collapsed **QC limits**
-section with the amplitude, noisy-trace and position limits in effect, each marked "this
-project's" or "the program's". Type a number and press Enter to keep it in the project;
+section with the amplitude, noisy-trace and position limits in effect. It names the noise fields
+the project overrides. Other noise fields follow the program's settings.
+Type a number and press Enter to keep it in the project;
 changing a limit does not redo reports already run.
 
 ## The map

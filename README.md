@@ -65,7 +65,8 @@ window size.
 **Keep a job in a project.** A project is one folder that holds the survey, imported once,
 and the job's filters, display presets, window arrangement and window settings (sort orders,
 filters, output and slice choices), so the whole job can be copied or handed over. It also
-keeps the underlays and the project's coordinate system. That system is locked while a survey
+keeps the underlays, any noise fields you override in the project's QC limits, and the project's
+coordinate system. That system is locked while a survey
 is imported, and a seismic file whose headers state systems and none of them is the project's is warned
 about once.
 The Project window opens taller on first use to show more sections through **QC limits**.

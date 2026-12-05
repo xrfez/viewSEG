@@ -617,15 +617,16 @@ coordinates are used as they are. The commands an agent gives for the same are u
 ### The project's QC limits
 
 The **Project** window has a collapsed **QC limits** section (only with a project open). It
-shows the limits in effect in three groups, each saying whose it is, **this project's** or
-**the program's**: the amplitude limits (clip run, clip tolerance, spike factor, spike
-half-window, DC ratio, outlier z-score), the noisy-trace area (automatic, a fixed time, a
-radius or a number of stations, with its two checkboxes) and the header position tolerance.
-Typing a number and pressing Enter keeps it in the project. An amplitude edit keeps the
-whole amplitude group. For the noisy-trace area, the project keeps each field you edit, and
-the other fields continue to follow the program's settings. Counts and reports made with
-the project open use the effective values. The Settings window indicates when the project
-keeps noise overrides. A value outside its range is refused, and the section says why under
+shows the limits in effect in three groups: the amplitude limits (clip run, clip tolerance,
+spike factor, spike half-window, DC ratio, outlier z-score), the noisy-trace area (automatic,
+a fixed time, a radius or a number of stations, with its two checkboxes) and the header
+position tolerance.
+Typing a number and pressing Enter keeps it in the project. The amplitude and position groups
+each show their source. An amplitude edit keeps the whole amplitude group. For the noisy-trace
+area, the project keeps each field you edit, and the other fields continue to follow the
+program's settings. Project, Settings and the map's noise tooltip name the noise fields the
+project keeps. Counts and reports made with the project open use the effective values.
+A value outside its range is refused, and the section says why under
 the boxes. A project that cannot be written is not opened, so the section is not shown for it.
 **Use the program's**, beside a group this project keeps, gives that group back: its fields
 leave the project, as if they had never been set, and every count and report made from now

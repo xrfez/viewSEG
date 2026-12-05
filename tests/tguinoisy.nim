@@ -17,12 +17,14 @@
 ## radius did not act as it was typed: 500.0". Not mutated: the quiet grey of the band (seen in
 ## the screenshots only), the tick "every line" beyond its setting.
 ##
+## Using the group flag for the tooltip failed "Map claimed the noise area".
+## Always linking to Project failed "Map gave project guidance for program settings".
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves noisy-*.png there.
 
 import std/[math, monotimes, options, os, strutils]
 import processSEG/qc/exclusion
-import viewSEG/core/[geometry, noisearea, state]
+import viewSEG/core/[geometry, noisearea, qclimits, state]
 import viewSEG/ui/imgui/app
 import viewSEG/view/maplayers
 import utils/[fixtures, noisefiles, waiting]
@@ -119,7 +121,8 @@ proc main*() =
         false)
 
     step("the shot shown", noop, proc (f: FrameInfo): bool =
-      f.core.sessions.len == 1 and f.panel.laidOut and f.core.jobs.active.len == 0 and
+      f.core.inProject and f.core.sessions.len == 1 and
+        f.panel.laidOut and f.core.jobs.active.len == 0 and
         f.mapWindow.mapShown.isSet)
     step("no band, no work, while no noise filter is on", noop, proc (f: FrameInfo): bool =
       doAssert f.markNames("plot.noise area").len == 0, "a band without a filter"
@@ -137,7 +140,22 @@ proc main*() =
         let n = f.core.recordQc.noise
         doAssert n.areaWords.startsWith("Area set by the first-break model"), n.areaWords
         doAssert n.inArea > 0, "nothing inside the area"
+        let hints = f.markNames("map.noise tip ")
+        doAssert hints.len == 1 and "Noise settings come from the program." in hints[0] and
+          "Project > Project" notin hints[0], "Map gave project guidance for program settings"
         f.shot("noisy-map-popover.png"))
+    proc keepTemplateOnly(f: FrameInfo) =
+      f.apply Command(kind: ckQcLimits, qcSetNoise: true,
+        qcNoise: f.core.settings.noise, qcNoiseFields: {NoiseKept.TemplateOnly})
+    step("keep only the template checkbox in the project", keepTemplateOnly,
+      proc (f: FrameInfo): bool =
+      f.core.project.doc.qcLimits.noiseSet == {NoiseKept.TemplateOnly})
+    step("the map tooltip names only the stored checkbox", noop, proc (f: FrameInfo): bool =
+      if f.markOf("map.noise area").size.x == 0: return false
+      let lines = f.markNames("map.noise tip ")
+      doAssert lines.len == 1 and
+        "Project noise overrides: template restriction." in lines[0], "Map claimed the noise area"
+      true)
     step("tick not judged", proc (f: FrameInfo) =
       f.click(f.markOf("map.filter " & $mfNotJudged).tick), proc (f: FrameInfo): bool =
       mfNotJudged in f.core.settings.map.filters and f.core.recordQc.job == NoJob)

@@ -8,7 +8,7 @@
 ## followed. The amplitude window (`startMs`, `endMs`) is not stored: a stored
 ## copy keeps the library's.
 
-import std/math
+import std/[math, strutils]
 import processSEG/qc/amplitude
 import analysis, mapkinds, nif, noisearea
 
@@ -95,11 +95,21 @@ func noiseOf*(open: bool; stored: JobLimits; global: NoiseSettings): NoiseSettin
   if NoiseKept.AllLines in stored.noiseSet: result.allLines = n.allLines
   if NoiseKept.TemplateOnly in stored.noiseSet: result.templateOnly = n.templateOnly
 
-func noiseAreaTip*(fromProject: bool): string =
-  ## The map's tip for the noisy-trace exclusion in effect: where that value
-  ## comes from. It names no window.
+func noiseOverrideWords*(fields: set[NoiseKept]): string =
+  ## Names the noise fields the project keeps. All other fields follow program settings.
+  const names: array[NoiseKept, string] = [
+    "area method", "time", "radius", "station count", "count on every line",
+    "template restriction"]
+  var kept: seq[string]
+  for field in NoiseKept:
+    if field in fields: kept.add names[field]
+  if fields == {}: "Noise settings come from the program."
+  else: "Project noise overrides: " & kept.join(", ") & "."
+
+func noiseAreaTip*(fields: set[NoiseKept]): string =
+  ## The map's tip for the noisy-trace exclusion and its project overrides.
   "The noisy-trace test leaves the traces near the source out of the judgement. " &
-    "The area is " & (if fromProject: "this project's" else: "the program's setting") & "."
+    noiseOverrideWords(fields)
 
 func toleranceOf*(open: bool; stored: JobLimits; global: float64): float64 =
   ## The position-tolerance setting in effect: the project's when `open` and

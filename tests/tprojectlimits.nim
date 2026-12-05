@@ -935,11 +935,10 @@ proc main*() =
     doAssert not onlyUnknown.doc.qcLimits.hasAmplitude
     doAssert amplitudeOf(true, onlyUnknown.doc.qcLimits).clipRun == AmplitudeParams().clipRun
     doAssert kidsOf(onlyUnknown.written, "amplitude")[0].tag == "futureThing", onlyUnknown.written
-    doAssert noiseAreaTip(true) == "The noisy-trace test leaves the traces near the source " &
-      "out of the judgement. The area is this project's."
-    doAssert noiseAreaTip(false) == "The noisy-trace test leaves the traces near the source " &
-      "out of the judgement. The area is the program's setting."
-    doAssert "Tools" notin noiseAreaTip(true) and "Tools" notin noiseAreaTip(false)
+    const lead = "The noisy-trace test leaves the traces near the source out of the judgement. "
+    doAssert noiseAreaTip({NoiseKept.Radius, NoiseKept.TemplateOnly}) ==
+      lead & "Project noise overrides: radius, template restriction."
+    doAssert noiseAreaTip({}) == lead & "Noise settings come from the program."
     doAssert "robust z over 6" in filterTip(mfNoisy, FilterHits(), 6.0)
     doAssert "3.5" notin filterTip(mfNoisy, FilterHits(), 6.0)
     doAssert "robust z under -6" in filterTip(mfWeak, FilterHits(), 6.0)

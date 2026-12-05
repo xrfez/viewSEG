@@ -451,8 +451,8 @@ proc usePrograms(ui: var ProjectUi; res: var ProjectOutput; marks: var Marks;
 
 proc drawQcLimits(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     res: var ProjectOutput) =
-  ## The QC limits in effect (the project's own, else the program's), each group with whose
-  ## it is. Every change is a `ckQcLimits` command; a read-only project shows them dimmed.
+  ## The QC limits in effect, with the source of each group or individual noise field.
+  ## Every change is a `ckQcLimits` command; a read-only project shows them dimmed.
   ## A group this project keeps has "Use the program's", which gives that group back.
   let open = igCollapsingHeader_TreeNodeFlags("QC limits##qclimits", 0)
   marks.mark("project.qclimits")
@@ -464,8 +464,7 @@ proc drawQcLimits(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
       "limits are not changed.").cstring)
     marks.mark("project.qc.readonly")
   t.dim("A limit set here is this project's: every count and report made from now on uses " &
-    "it. A group not set here uses the program's value. Changing a limit does not redo " &
-    "reports already run.")
+    "it. Noise fields and other groups left unset use the program's values.")
   marks.mark("project.qc.note")
   igBeginDisabled(readOnly)
   var typed = 0.0
@@ -510,11 +509,13 @@ proc drawQcLimits(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
   if done:
     ui.qcSend(res, Command(kind: ckQcLimits, qcSetAmplitude: true, qcAmplitude: next))
 
-  igTextUnformatted(("Noisy-trace area: " & originWords(own.hasNoise)).cstring, nil)
-  marks.mark("project.qc.noise " & (if own.hasNoise: "project" else: "program"))
+  igTextUnformatted("Noisy-trace area", nil)
   if own.hasNoise:
     ui.usePrograms(res, marks, "noise", readOnly,
       Command(kind: ckQcLimits, qcClearNoise: true))
+  let source = noiseOverrideWords(own.noiseSet)
+  igTextWrapped(source.cstring)
+  marks.mark("project.qc.noise source " & source)
   let n = st.noiseInEffect
   var nn = n
   var noiseFields: set[NoiseKept]

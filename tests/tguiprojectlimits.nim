@@ -7,8 +7,8 @@
 ##   "this project's", and the project closed and opened again still has it;
 ## - a spike factor of -1 is refused: the section says why (`project.qc.refused`) and the
 ##   stored 25 stays;
-## - Settings (Tools > Settings...) shows the line "The open project uses its own noise area"
-##   only once the project stores its noise area;
+## - Settings and Project name the stored noise fields, and changing a program value
+##   still changes an inherited field;
 ## - "Use the program's" is beside a group this project keeps, absent for the program's, and a
 ##   click returns that group's label to "the program's".
 ##
@@ -20,10 +20,14 @@
 ## With no button beside a project's group, "the button is only
 ## beside a project's group" did not happen.
 ## Sending all effective noise fields failed "station count edit submitted the inherited time".
+## Using the group flag for Settings failed "Settings claimed the radius".
+## Using the group flag for Project failed "Project omitted the template override".
+## Listing every field failed "Settings claimed the radius". Dropping the empty-mask
+## fallback failed "Project omitted the program source".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
-import std/[math, monotimes, options, os]
+import std/[math, monotimes, options, os, strutils]
 import viewSEG/core/[geometry, noisearea, qclimits, state]
 import viewSEG/ui/imgui/[app, projectwindow]
 import viewSEG/view/theme
@@ -153,7 +157,9 @@ proc main*() =
       f.markOf("project.qc.amplitude program").size.x > 0)
     step("the program's values are shown and nothing is stored", noop,
       proc (f: FrameInfo): bool =
-      doAssert f.markOf("project.qc.noise program").size.x > 0
+      doAssert f.markNames("project.qc.noise source ") ==
+        @["project.qc.noise source Noise settings come from the program."],
+        "Project omitted the program source"
       doAssert f.markOf("project.qc.tolerance program").size.x > 0
       doAssert not f.core.project.doc.qcLimits.stored
       true)
@@ -232,6 +238,34 @@ proc main*() =
     step("no line before the project stores noise", noop, proc (f: FrameInfo): bool =
       doAssert f.markOf("settings.noise project").size.x == 0
       wait > 6)
+    proc keepTemplateOnly(f: FrameInfo) =
+      f.apply Command(kind: ckNoiseOptions, noiseOptions: NoiseOptions(choice: nocRadius))
+      f.apply Command(kind: ckQcLimits, qcSetNoise: true, qcNoiseFields: {NoiseKept.TemplateOnly})
+    step("keep only the template checkbox in the project", keepTemplateOnly,
+      proc (f: FrameInfo): bool =
+      f.core.project.doc.qcLimits.noiseSet == {NoiseKept.TemplateOnly} and
+        f.core.noiseInEffect.choice == ncRadius)
+    step("Settings names only the stored checkbox", noop, proc (f: FrameInfo): bool =
+      let lines = f.markNames("settings.noise source ")
+      doAssert lines.len == 1 and
+        "Project noise overrides: template restriction." in lines[0], "Settings claimed the radius"
+      true)
+    step("Project names only the stored checkbox", noop, proc (f: FrameInfo): bool =
+      let lines = f.markNames("project.qc.noise source ")
+      doAssert lines.len == 1 and
+        "Project noise overrides: template restriction." in lines[0],
+        "Project omitted the template override"
+      true)
+    proc changeRadius(f: FrameInfo) =
+      f.apply Command(kind: ckNoiseOptions, noiseOptions: NoiseOptions(radius: 650))
+    step("change the inherited radius", changeRadius,
+      proc (f: FrameInfo): bool =
+      f.core.noiseInEffect.radius == 650 and
+        f.core.project.doc.qcLimits.noiseSet == {NoiseKept.TemplateOnly})
+    proc restoreChoice(f: FrameInfo) =
+      f.apply Command(kind: ckNoiseOptions, noiseOptions: NoiseOptions(choice: nocAuto))
+    step("restore the program's choice", restoreChoice,
+      proc (f: FrameInfo): bool = f.core.noiseInEffect.choice == ncAuto)
     proc storeNoise(f: FrameInfo) =
       var n = f.core.settings.noise
       n.choice = ncRadius
