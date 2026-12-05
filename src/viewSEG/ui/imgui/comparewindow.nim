@@ -45,7 +45,7 @@ proc drawCompare*(ui: var CompareUi; st: AppState; t: Theme; scale: float32;
     if not open: result.add Command(kind: ckCompareWindow, compareOpen: false)
     return
   marks.markWindow("compare")
-  let pic = st.comparePicture
+  let pic {.cursor.} = st.comparePicture
   chip("A", st.compareChip(cwA), inkA(t), "compare.chip.A", marks)
   if st.compareA.recordText.len > 0 or st.compareA.channelText.len > 0 or
       st.compareA.stationText.len > 0:

@@ -1490,8 +1490,8 @@ proc slotJson(slot: CompareSlot): JsonNode =
 
 proc compareJson(state: AppState; fe: Frontend): JsonNode =
   ## Both slots, the correlation table, and what the drawn panes tell you.
-  let p = state.comparePicture
-  let t = p.table
+  let p {.cursor.} = state.comparePicture
+  let t {.cursor.} = p.table
   result = %*{"open": state.compareOpen, "slotA": slotJson(state.compareA),
     "slotB": slotJson(state.compareB), "chipA": state.compareChip(cwA),
     "chipB": state.compareChip(cwB),
@@ -1502,10 +1502,11 @@ proc compareJson(state: AppState; fe: Frontend): JsonNode =
     "refusal": p.refusal, "align": p.alignNote, "sameGrid": p.sameGrid,
     "options": toJson(state.compareOptions)}
   if state.compareOpen:
+    let facts = state.compareFacts
     for (key, kind) in [("signal", pkCompareSignal), ("spectrum", pkCompareSpectrum),
         ("phase", pkComparePhase), ("correlation", pkCompareCorrelation)]:
       if fe.plotWasDrawn("compare." & key & ".data"):
-        result[key] = %*{"explain": state.explainCompare(kind)}
+        result[key] = %*{"explain": explain(kind, facts)}
 
 proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## The `state` tool, with pages for picks and geometry and up to 2,000 flagged survey rows.

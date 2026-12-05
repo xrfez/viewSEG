@@ -933,7 +933,7 @@ func refViewFacts*(w: RefView): ExplainFacts =
 func compareFacts*(st: AppState): ExplainFacts =
   ## Compare's settings: the two traces, and what is aligned or left out.
   let opt = st.compareOptions
-  let pic = st.comparePicture
+  let pic {.cursor.} = st.comparePicture
   var o: seq[string] = @[]
   if pic.alignNote.len > 0: o.add "Alignment of B: " & pic.alignNote & "."
   else: o.add "B is not aligned: as recorded."
