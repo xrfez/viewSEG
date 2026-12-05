@@ -380,11 +380,12 @@ proc checkShot[C: JobContext | ItemContext](tally: var StationTally; g: SurveyGe
     bool =
   ## Checks one shot against its X record and adds it to `tally`, or lists it in
   ## `unmatched`; true when it was checked.
-  let (checked, why) = g.shotCheck(rows, ctx)
+  var entries: seq[StationKey] = @[]
+  let (checked, why) = g.shotCheck(rows, ctx, entries)
   if why.len > 0:
     unmatched.add (path: path, record: fieldId(checked), why: why)
   else:
-    tally.addGather(g.templateStations(checked.xpsRecord), checked)
+    tally.addGather(entries, checked)
   why.len == 0
 
 type

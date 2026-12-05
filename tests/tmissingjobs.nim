@@ -289,6 +289,20 @@ proc main*() =
     let again = run(dir, @[], empty)
     doAssert again.st == jsFailed and again.error == NoSurvey, again.error
 
+  block sharedXNumber:
+    # Seen to fail: Missing looked X7 up again by number and took source 11's
+    # receivers too, so source 22's missing 202 was hidden (D446).
+    let survey = surveyOf(xRec(7, "1.00", "11.00", 1, 2, 10, 101, 102),
+      xRec(7, "1.00", "22.00", 1, 2, 10, 201, 202))
+    let path = dir / "shared-x.sgd"
+    shotFile(path, [(record: 7, src: 22.0, receivers: 201 .. 201)])
+    let got = run(dir, @[path], survey, forced = forcing([path], rkShotGather))
+    doAssert got.st == jsDone, got.error
+    let report = got.sink.result.shot
+    doAssert report.stats.found == 1 and report.stats.missing == 1, "source 22 lacks 202"
+    doAssert report.rows.len == 1 and rowAt(report.rows, 10, 202).missing == 1
+    removeFile(path)
+
   block shot_gather_against_x:
     let survey = surveyOf(xRec(1, "1.00", "1.00", 1, 4, 10, 1, 4))
     let path = dir / "sub" / "one.sgd"

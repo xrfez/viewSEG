@@ -248,14 +248,11 @@ proc sourceGeometry(g: SurveyGeometry; records: openArray[int64]):
   result.geometry.addSps(SpsFile(relations: move(relations)))
 
 proc checkShot[C: JobContext | ItemContext](g: SurveyGeometry; rows: TraceRows; ctx: C;
-    traceMatch: TraceMatch; calls: var JobCallStations; collectCalls: static bool):
+    traceMatch: TraceMatch; entries: var seq[StationKey]):
     tuple[c: RecordCompleteness; why: string] =
   template check(geometry: SurveyGeometry) =
     result = geometry.shotCheckInGeometry(rows, ctx, traceMatch)
-    when collectCalls:
-      if result.why.len == 0 and result.c.traceMatch == tmStation:
-        for (_, rel) in geometry.channelRelations(result.c.xpsRecord):
-          calls.incl (rel.receiver.line, rel.receiver.point)
+    if result.why.len == 0: entries = geometry.templateStations(result.c.xpsRecord)
   for i in 0 ..< rows.len:
     let k = rows.keysAt(i)
     if k.isSeismic and hasStation(k.srcLine, k.srcPoint):
@@ -287,15 +284,28 @@ proc shotCheck*[C: JobContext | ItemContext](g: SurveyGeometry; rows: TraceRows;
   ## point too: its index tells X records apart only where the survey has the point at
   ## several source indices.
   ## If an X number is reused, only runs at the selected source supply calls.
-  var unused: JobCallStations
-  result = g.checkShot(rows, ctx, traceMatch, unused, false)
+  var unused: seq[StationKey] = @[]
+  result = g.checkShot(rows, ctx, traceMatch, unused)
+
+proc shotCheck*[C: JobContext | ItemContext](g: SurveyGeometry; rows: TraceRows; ctx: C;
+    entries: var seq[StationKey]; traceMatch = tmAuto):
+    tuple[c: RecordCompleteness; why: string] =
+  ## Check the shot and replace `entries` with what the winning X record calls for at the
+  ## shot's source, one entry for each channel relation (`templateStations`): the
+  ## receivers chosen for the shot, never looked up again by the record number, which
+  ## another source's X record may share (D446). Empty when the shot is unmatched.
+  entries.setLen 0
+  result = g.checkShot(rows, ctx, traceMatch, entries)
 
 proc shotCheck*[C: JobContext | ItemContext](g: SurveyGeometry; rows: TraceRows; ctx: C;
     calls: var JobCallStations; traceMatch = tmAuto): tuple[c: RecordCompleteness; why: string] =
   ## Check the shot and replace `calls` with the winning X channel relations' receiver
   ## stations. An unmatched or channel-only check leaves the call set empty.
   calls.clear()
-  result = g.checkShot(rows, ctx, traceMatch, calls, true)
+  var entries: seq[StationKey] = @[]
+  result = g.checkShot(rows, ctx, traceMatch, entries)
+  if result.why.len == 0 and result.c.traceMatch == tmStation:
+    for st in entries: calls.incl (st.line, st.point)
 
 proc jobShotCalls*[C: JobContext | ItemContext](g: SurveyGeometry; rows: TraceRows;
     ctx: C; traceMatch = tmAuto): JobShotCalls =
