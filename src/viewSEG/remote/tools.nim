@@ -38,7 +38,8 @@ const
   StateParts* = ["program", "fileList", "files", "panels", "selection", "map", "jobs",
     "messages", "survey", "headers", "memory", "spectra", "displayPresets", "plots", "project",
     "properties", "compare", "vendorMaps", "quality", "missing", "picks", "geometry",
-    "flaggedStations", "agent", "generate", "references"]    ## the parts readers can request from `state`
+    "flaggedStations", "agent", "generate", "references"]
+    ## The parts readers can request from `state`.
   ShotTargets* = ["window", "plot", "seismic", "aux", "aux plot", "map", "files", "records",
     "headers", "messages",
     "jobs", "toolbar", "statusbar", "spectrum", "fft", "compare"]
