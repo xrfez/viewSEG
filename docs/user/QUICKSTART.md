@@ -115,7 +115,8 @@ Loading the same file again replaces it as before. When that leaves a kind with 
 R and S file, then an S file), Messages warns that no R file is loaded now. An import that
 names two files of one kind uses the later and keeps only that one in the project; a project
 saved earlier with two of a kind opens with the last and says the other is no longer used.
-While an import runs, a file of a kind it reads is not loaded (Messages says to wait or cancel).
+While a project import runs, a file of a kind it reads is not loaded. Messages tells you to
+wait for the import to finish before loading the file.
 
 **File > Open recent** lists the files and the folders opened last (the start screen
 shows the newest ones); the file dialogs start in the folder of the last file opened. Every file and
@@ -1747,7 +1748,8 @@ survey files are read and matched to the traces while the plot goes on; only the
 the moment the keys change, the plot lets go of the file (it keeps its picture), and it
 shows the record again with the survey's values. A file already on the map is not loaded
 twice. A map that showed all it had shows the whole survey then; one you zoomed in stays
-where it is. **Cancel** beside the Import survey progress stops the import and leaves
+where it is. Wait for the protected steps of a project import to finish.
+When **Cancel** appears beside the Import survey progress, it stops the import and leaves
 the file and the map as they were. With no seismic file open, Import puts the survey on the map only
 (open a file and import again to match its traces). A CSV table's stations are matched,
 not drawn on the map yet. The window then says what the import did, in plain words, and
