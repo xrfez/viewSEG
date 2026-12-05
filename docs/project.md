@@ -600,8 +600,9 @@ updating from the originals or reopening the project refreshes the list. The pro
 the new list after the survey copy succeeds. If the copy fails, the list still describes the
 previously kept survey. An import that keeps an omitted file also keeps its grid report.
 Re-importing with a seismic file open uses that join's reports for the
-files the project keeps, including when the join can use a grid you just installed. Each grid
-appears once, with its download address when available.
+files the project keeps, including when the join can use a grid you just installed. A later
+map-only import of the same loaded files uses the newest report for each file. Each grid appears
+once, with its download address when available.
 **Datum grids...** opens this part of the chooser while the project's coordinate system
 is locked. Clearing the survey clears its grid list. The chooser stays on the grid view
 until you click **Close**.

@@ -16,6 +16,9 @@
 ## Taking every report from the join listed grids for a source file that was dropped.
 ## Publishing before the project copy finished let a failed replacement clear the grid list.
 ## Leaving out previous reports lost the warning for a source kept by a receiver-only import.
+## Requiring an import's grid list during Update survey raised an UnpackDefect.
+## Using the older placement report brought back both warnings after a map-only re-import.
+## Refreshing a discarded source file's report tried to index a missing map layer.
 ##
 ## Needs a display: the tester provides Xvfb on Linux.
 ## Not on Windows: nimProjStatic is built for Windows only with zig.
@@ -222,7 +225,7 @@ proc checkImport(withSeismic: bool) =
           inc step
       of 17:
         if f.core.joinReport.serial > importSerial and not f.core.importing and
-            f.core.project.survey == srLoaded:
+            f.core.project.survey == srLoaded and f.core.surveyIdle:
           doAssert f.core.joinReport.outcome in {joJoined, joNothing}
           doAssert GridName notin f.core.joinReport.words.join(" "),
             "the new join should use the installed grid"
@@ -232,6 +235,18 @@ proc checkImport(withSeismic: bool) =
           doAssert f.markOf("crs.chooser").size.x > 0, "the chooser should stay open during import"
           doAssert f.markNames("crs.grids.missing").len == 0,
             "the chooser still names the installed grid after the seismic import"
+          f.apply Command(kind: ckClose, file: f.core.sessions[0].id)
+          doAssert f.core.sessions.len == 0
+          importSerial = f.core.joinReport.serial
+          f.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: files)
+          step = 21
+      of 21:
+        if f.core.joinReport.serial > importSerial and not f.core.importing and
+            f.core.project.survey == srLoaded:
+          doAssert f.core.joinReport.outcome == joMapOnly
+          doAssert f.core.surveyMissingGrids.len == 0 and
+            f.markNames("crs.grids.missing").len == 0,
+            "the map-only re-import brought back the old grid warnings"
           removeFile(project / "grids" / GridName)
           step = 10
       of 18:

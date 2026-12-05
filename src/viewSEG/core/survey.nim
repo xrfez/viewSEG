@@ -141,6 +141,8 @@ type
       ## survey files: what placing the points into the map's system did (the systems, how
       ## the source was decided, points that could not be placed); empty for a layer that
       ## was not placed
+    # The grid report from a later read for a join.
+    joinGridWays: Option[seq[BetterWay]]
     headCrs*: HeadCrs
       ## survey files: what the file's headers say of their system (a proposal, set when the
       ## file was read; never applied)
@@ -157,7 +159,7 @@ type
     ## Every layer: the survey files loaded and the open files' traces.
     layers: seq[SurveyLayer]
     nextId: int
-    revision*: int ## bumped on every change
+    revision*: int ## bumped when layers are added, replaced or removed
 
   PointRef* = object
     ## A point of a layer.
@@ -665,6 +667,15 @@ iterator stationTraces*(l: SurveyLayer; r: PointRole; s: Station): int =
 func layers*(s: Survey): lent seq[SurveyLayer] {.inline.} = s.layers
   ## Every layer: survey files in the order they were loaded, and open
   ## files' traces.
+
+func latestGridWays*(layer: SurveyLayer): lent seq[BetterWay] =
+  ## The more accurate operations the newest read found to require missing grid files.
+  if layer.joinGridWays.isSome: return layer.joinGridWays.get
+  layer.placed.better
+
+proc setJoinGridWays*(s: var Survey; i: int; ways: seq[BetterWay]) =
+  ## Records the grid report from a join for layer `i` without changing its mapped points.
+  s.layers[i].joinGridWays = some(ways)
 
 func find*(s: Survey; id: SurveyLayerId): int =
   ## The index of layer `id` in `layers`; -1 for none.

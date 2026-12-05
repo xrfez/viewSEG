@@ -9045,6 +9045,7 @@ proc takeJoinPlan(state: var AppState; m: sink Msg) =
     if j.relations.isNil and j.reused.len == 1: j.relations = j.reused[0]
   j.plan = move m.plan
   j.survey = move m.joinSurvey
+  state.survey.rememberJoinGridWays(j.survey)
   # The units not chosen: what the headers say, as the import read them.
   j.units = j.units.resolved(j.survey.heads, headerUnitOf(state.sessions[i].crs))
   # Placed into a project system: the survey's unit is that system's, when it is a length.
