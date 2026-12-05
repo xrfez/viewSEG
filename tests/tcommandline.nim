@@ -14,6 +14,7 @@
 ## stay among the files to browse after opening the default project.
 ## Passing absent grid directories to the coordinate check made `coordsCheck` fail.
 ## Treating /opt as its own parent hid /grids from the coordinate check.
+## With the old bridge help, the offline prompt help check fails.
 
 import std/[options, os, strutils, tempfiles]
 import viewSEG
@@ -79,6 +80,8 @@ proc main*() =
     doAssert parseCommandLine(["--", "--mcp"]).files == @["--mcp"]
     let bridge = parseCommandLine(["--mcp-stdio"])
     doAssert bridge.action == caMcpStdio and bridge.socket == ""
+    doAssert "Prompts are available before the desktop starts. Tool calls use its socket." in
+      Help.splitWhitespace.join(" "), "the bridge help should describe offline prompts"
     doAssert parseCommandLine(["--mcp-stdio=/s.sock", "x"]).socket == "/s.sock"
     let call = parseCommandLine(["--mcp-call=/s.sock", "state", """{"parts":["jobs"]}""",
       "--png=shot.png"])

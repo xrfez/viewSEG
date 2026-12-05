@@ -1906,9 +1906,8 @@ over a **Unix-domain socket**.
   `viewSEG --mcp-stdio[=<path>]`, the same binary, is that subprocess. It answers the
   handshake, tool discovery and both prompt methods itself. On the first tool call it
   connects (and again after the program restarts), sends the client's own `initialize`
-  on, then copies calls and answers. While no program listens, a call is answered with
-  an error saying how to start one, so a client started first works once the user
-  starts the program.
+  on, then relays tool calls and answers. While no program listens, a tool call returns
+  an error saying how to start it. Prompt discovery and retrieval are available immediately.
 - **From a shell.** `viewSEG --mcp-call[=<path>] <tool> [<arguments>]` makes one call and
   prints its text; `--png=<file>` writes an image it returns to that file (for scripts and
   for checking a change in the running program).

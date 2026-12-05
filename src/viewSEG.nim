@@ -33,8 +33,8 @@
 ## - `--coords-check`: the coordinate library's versions, the grid folders and one
 ##   known transform; exit code 0 when the transform is right, else 1.
 ##
-## Options that talk to a running viewSEG's agent control, without a window:
-## - `--mcp-stdio[=<socket>]`: the MCP server an MCP client starts (stdio);
+## Options for agent control without opening a window:
+## - `--mcp-stdio[=<socket>]`: serve prompts on stdio and relay the client's tool calls;
 ## - `--mcp-call[=<socket>] <tool> [<arguments>] [--png=<file>]`: one tool
 ##   call, its answer printed (an image written to `--png`'s file).
 ##
@@ -84,8 +84,9 @@ Options:
                       one known transform. Exit code 0 when it is right, else 1.
   --help, -h          Print this.
   --                  End the options: what follows names files.
-  --mcp-stdio         Serve an MCP client on stdio, through a running viewSEG's
-                      socket.
+  --mcp-stdio         Serve an MCP client on stdio (Linux and macOS).
+                      Prompts are available before the desktop starts.
+                      Tool calls use its socket.
   --mcp-call          Make one call to a running viewSEG's agent control and
                       print its answer.
 
@@ -105,7 +106,7 @@ type
     caCoordsCheck = "coords-check" ## check the coordinate library, print, and exit
     caHelp = "help"                ## print the usage and exit
     caError = "error"              ## a bad argument: print `error` and the usage, exit 1
-    caMcpStdio = "mcp-stdio"       ## serve an MCP client on stdio, through the socket
+    caMcpStdio = "mcp-stdio"       ## serve prompts and relay tool calls on stdio
     caMcpCall = "mcp-call"         ## make one tool call through the socket
 
   CommandLine* = object

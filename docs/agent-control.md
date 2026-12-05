@@ -60,8 +60,8 @@ The socket is, unless you name one:
 ## Connecting a client
 
 An MCP client starts its server as a program and talks to it on its standard input and
-output. That program is viewSEG itself, started with `--mcp-stdio`: it opens no window,
-and passes the agent's calls to the viewSEG you are running.
+output. That program is viewSEG itself, started with `--mcp-stdio`. It opens no window
+and relays tool calls to the desktop.
 
 The MCP handshake tells the client that it can save project data and supported settings at
 `keep` or `write`. At `write` it can request supported file writes outside the project for
@@ -88,9 +88,9 @@ claude mcp add viewSEG -- /path/to/viewSEG/bin/viewSEG --mcp-stdio
 take the same command and arguments. Give `--mcp-stdio=<socket>` when the program was
 started with `--mcp=<socket>`.
 
-The client can be started before the program: it lists the tools at once, and a call made
-while no viewSEG listens says how to start one. The client connects at its next call, and
-again after the program is restarted.
+The client can list tools and use `prompts/list` and `prompts/get` before the desktop starts.
+A tool call made while no viewSEG listens returns instructions for starting the desktop.
+The client connects on the next tool call and reconnects after the program restarts.
 
 ### The program on the desktop, the agent in a container
 

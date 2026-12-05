@@ -2,10 +2,10 @@
 ##
 ## - `bridge` (`viewSEG --mcp-stdio`): the process an MCP client starts. It
 ##   speaks MCP on stdin and stdout, answers the handshake, tool list and
-##   prompt requests itself, and relays tool calls to the
-##   program listening on the socket, connecting at the first call and again
-##   after the program restarts; with no program listening, a call is
-##   answered with an error that says how to start one.
+##   prompt requests itself, and relays tool calls over the desktop's socket.
+##   It connects on the first tool call and reconnects after the desktop
+##   restarts. While no desktop listens, a tool call returns startup
+##   instructions.
 ## - `callOnce` (`viewSEG --mcp-call`): one tool call from a shell; its text
 ##   goes to stdout, an image to the file asked for.
 ##

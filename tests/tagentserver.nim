@@ -55,6 +55,7 @@
 ## With the old reconnect instruction, the restarting reply wording check failed.
 ## With the claim that every call is logged separately, the handshake wording check failed.
 ## Without prompt dispatch, "bridge prompts/list" and "socket prompts/list" fail.
+## With the old startup paragraph, the guide's offline bridge wording check fails.
 
 import std/[atomics, json, monotimes, options, os, posix, strutils, times]
 import viewSEG/core/[agentlevels, filesystem, jobs, project, projectnif, state]
@@ -129,6 +130,11 @@ proc main*() =
     descriptors.add %*{"name": guide.name, "description": guide.description}
 
   block bridgePromptsWithoutServer:
+    const guideDoc = staticRead("../docs/agent-control.md")
+    const startup = "A tool call made while no viewSEG listens returns instructions " &
+      "for starting the desktop."
+    doAssert startup in guideDoc.splitWhitespace.join(" "),
+      "the guide should scope startup instructions to tool calls"
     withFixtures fx:
       let path = socketPath(fx, "absent.sock")
       var socketInfo: Stat
@@ -147,6 +153,7 @@ proc main*() =
       for guide in promptItems():
         asked.add $(%*{"jsonrpc": "2.0", "id": guide.name, "method": "prompts/get",
           "params": {"name": guide.name}}) & "\n"
+      asked.add """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"state"}}""" & "\n"
       doAssert write(toBridge[1], asked.cstring, asked.len) == asked.len
       discard posix.close(toBridge[1])
       bridgeExit.store -1
@@ -178,6 +185,9 @@ proc main*() =
         let reply = readReply()
         doAssert reply{"id"} == %guide.name, $reply
         assertPromptReply(reply, guide)
+      let tool = readReply()
+      doAssert tool{"id"} == %3 and tool{"result", "isError"}.getBool, $tool
+      doAssert "Start it with `viewSEG --mcp`" in tool["result"]["content"][0]["text"].getStr, $tool
       doAssert waitUntil(bridgeExit.load != -1), "bridge did not end"
       joinThread(thread)
       doAssert bridgeExit.load == 0
