@@ -8,23 +8,11 @@
 
 import std/[math, options, sets, tables, times]
 import parseSEG
-import inbox, jobs, log
+import inbox, jobs, log, relationcheck
 import records/[jobqueries, storeprotocol, storethread]
 
 func finitePair(line, point: float64): bool {.inline.} =
   line == line and point == point and abs(line) != Inf and abs(point) != Inf
-
-proc countSources(g: ptr SurveyGeometry; records: openArray[int64]): int64 =
-  ## Distinct source line and point the O `records` call for, as `calledOf` counts
-  ## them. A non-finite station is not counted: a row is only a finite line and point.
-  var listed = initHashSet[(float64, float64)]()
-  for rec in records:
-    for run in g[].relationRuns(rec, rdReceiver):
-      for i in 0 ..< run.stations:
-        let st = run.station(i)
-        if finitePair(st.line, st.point):
-          listed.incl((st.line, st.point))
-  int64(listed.len)
 
 iterator receiverStations(g, sources: ptr SurveyGeometry;
     preplot: ptr SurveyPreplot): tuple[line, point: float64] =
@@ -43,8 +31,8 @@ iterator receiverStations(g, sources: ptr SurveyGeometry;
 proc receiverRows(g, sources: ptr SurveyGeometry; preplot: ptr SurveyPreplot;
     ctx: JobContext): tuple[rows: seq[JobReceiverRow]; stopped: bool] {.gcsafe.} =
   ## One row per finite receiver line and point of `g`, index dropped. No O
-  ## records in `g`: `templateSources` stays none. O loaded and this
-  ## station absent: 0.
+  ## records in `g`: `templateSources` stays none. With O loaded it counts
+  ## the union of the receiver's calls across indices, or 0 for an omitted receiver.
   var seen = initHashSet[(float64, float64)]()
   var n = 0
   for key in receiverStations(g, sources, preplot):
@@ -57,9 +45,8 @@ proc receiverRows(g, sources: ptr SurveyGeometry; preplot: ptr SurveyPreplot;
       if sources == nil:
         row.templateSources = none(int64)
       else:
-        let recs = sources[].recordsAt(stationKey(key.line, key.point, 0), rdReceiver)
-        if recs.len == 0: row.templateSources = some(0'i64)
-        else: row.templateSources = some(countSources(sources, recs))
+        let receiver = stationKey(key.line, key.point, 0)
+        row.templateSources = some(int64(sources[].jobReceiverSources(receiver).len))
       result.rows.add row
   if ctx.cancelled: return (newSeq[JobReceiverRow](), true)
 

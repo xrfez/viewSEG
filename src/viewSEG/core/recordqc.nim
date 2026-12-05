@@ -209,23 +209,24 @@ proc completeness(hits: var array[MapFilter, FilterHits]; f: SeismicFile; base: 
   onStations = true
   hits.placeTraces(f.index.keys, base, traces, g, result, domain)
 
-proc outsideTemplate*(keys: openArray[TraceKeys]; traces: Slice[int]; g: SurveyGeometry;
-    records: openArray[int64]; domain: RelationDomain; liveOnly = true): seq[bool] =
-  ## Per trace of `traces`: whether it is outside the template, a live seismic trace at
-  ## a station the relation `records` of `domain` do not plan (the traces of the
-  ## `mfUnlisted` filter). A trace whose headers name no station is not outside: where
-  ## it stands is not known. With `liveOnly` false a header-dead seismic trace at a
-  ## station not planned is outside too.
+proc outsideCalls(keys: openArray[TraceKeys]; traces: Slice[int];
+    plan: Plan | JobCallStations; domain: RelationDomain; liveOnly: bool): seq[bool] =
   result = newSeq[bool](traces.len)
-  let plan = g.plannedOf(records, domain)
   for i in 0 ..< traces.len:
     let k = keys[traces.a + i]
     if k.isSeismic and (not liveOnly or k.status != tsDead):
-      let (line, point, index) = if domain == rdSource: (k.rcvLine, k.rcvPoint, k.rcvIndex)
-                                 else: (k.srcLine, k.srcPoint, k.srcIndex)
+      let (line, point) = if domain == rdSource: (k.rcvLine, k.rcvPoint)
+                          else: (k.srcLine, k.srcPoint)
       if hasStation(line, point):
-        let st = stationKey(line, point, max(index, 0'i16))
+        let st = stationKey(line, point, 0)
         result[i] = not plan.lists(st.line, st.point)
+
+proc outsideTemplate*(keys: openArray[TraceKeys]; traces: Slice[int]; g: SurveyGeometry;
+    records: openArray[int64]; domain: RelationDomain; liveOnly = true): seq[bool] =
+  ## Marks individual seismic traces at stations outside the given relation records.
+  ## With `liveOnly` false, marks header-dead traces there as well. Traces with
+  ## unknown stations are handled separately by `atNoStation`.
+  outsideCalls(keys, traces, g.plannedOf(records, domain), domain, liveOnly)
 
 func atNoStation*(keys: openArray[TraceKeys]; traces: Slice[int];
     domain: RelationDomain): seq[bool] =
@@ -243,29 +244,29 @@ proc leftOutOfTemplate*[C: JobContext | ItemContext](f: SeismicFile; traces: Sli
     g: SurveyGeometry; domain: RelationDomain; traceMatch: TraceMatch; ctx: C):
     tuple[known: bool; outside, unplaced: seq[bool]; why: TemplateUnknown] =
   ## Per trace of the record `traces` (a gather of `f`), in `outside`: whether the record's
-  ## template does not list its station, found as the map's check finds it (a shot's X record
-  ## by its source station, a receiver gather's O records by its receiver station, a record
-  ## number never used); in `unplaced`: whether it is a seismic trace at no station
+  ## template does not list its station, including header-dead traces. A shot uses
+  ## the receiver calls of the X record chosen by Missing. A receiver gather uses the
+  ## live report's O records by receiver station. In `unplaced`: a seismic trace at no station
   ## (`atNoStation`), which the template cannot list either. `known` false when the template
   ## is not known for the record, and `why` says why (no station in the headers, no record at
   ## it, traces matched by channel): `outside` and `unplaced` are empty then, and nothing is
   ## left out.
-  result = (false, @[], @[], tuNoRecord)
-  var records: seq[int64] = @[]
+  let keys = f.index.keys
   if domain == rdSource:
     if not f.namesSource(traces): return (false, @[], @[], tuNoStation)
-    let checked = g.shotCheck(f.rowsOf(traces), ctx, traceMatch)
-    if checked.why.len > 0: return
-    if checked.c.traceMatch != tmStation: return (false, @[], @[], tuByChannel)
-    records = @[checked.c.xpsRecord]
+    let calls = g.jobShotCalls(f.rowsOf(traces), ctx, traceMatch)
+    if calls.why.len > 0:
+      return (false, @[], @[], if calls.channelOnly: tuByChannel else: tuNoRecord)
+    result = (true, outsideCalls(keys, traces, calls.receivers, domain, liveOnly = false),
+      atNoStation(keys, traces, domain), tuNoRecord)
   else:
-    let (found, rcv) = f.index.keys.gatherReceiver(traces)
+    let (found, rcv) = keys.gatherReceiver(traces)
     if not found: return (false, @[], @[], tuNoStation)
     if f.hasNoSources(traces): return (false, @[], @[], tuNoSources)
-    records = g.receiverRecords(rcv).records
-    if records.len == 0: return
-  result = (true, outsideTemplate(f.index.keys, traces, g, records, domain, liveOnly = false),
-    atNoStation(f.index.keys, traces, domain), tuNoRecord)
+    let records = g.receiverRecords(rcv).records
+    if records.len == 0: return (false, @[], @[], tuNoRecord)
+    result = (true, outsideTemplate(keys, traces, g, records, domain, liveOnly = false),
+      atNoStation(keys, traces, domain), tuNoRecord)
 
 proc negateQc(samples: var Tensor[float32]; part: Slice[int]; reversed: openArray[int]) =
   ## Multiplies each reversed trace of `part` by -1, before its own filter

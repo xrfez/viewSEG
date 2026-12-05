@@ -42,9 +42,12 @@
 ## receiver gather was expected; with `absorb` summing the gathers of every file, 3 where 2.
 ## With the reason worded as before ("with no source station"), the words did not say what
 ## would place the source.
+## Reading every run of a shot's X record, including overlapping channels superseded
+## by earlier runs, admitted a dead trace outside the selected template.
 
 import std/[atomics, math, os, strutils, tables]
 import parseSEG
+from processSEG/qc/record import tmAuto, tmChannel
 import viewSEG/core/[edits, filesystem, foldjobs, jobs, state, noisearea, qualityjobs,
   qualityreport, recordingkind, reportside, survey]
 import viewSEG/view/qualitywords
@@ -165,12 +168,13 @@ func addrOf(g: ref SurveyGeometry): ptr SurveyGeometry =
   if g.isNil: nil else: addr g[]
 
 proc scanOne(path: string; kind: RecordingKind; relations, receivers: ref SurveyGeometry;
-    templateOnly = true; threads = 0; join = QualityJoin()): QualityJobResult =
+    templateOnly = true; threads = 0; join = QualityJoin();
+    traceMatch = tmAuto): QualityJobResult =
   let sink = QualitySink()
   run(scanQuality(@[path], initTable[string, FileEdits](), sink, "",
     NoiseSettings(templateOnly: templateOnly), forcedKinds([path], kind),
-    relations = relations.addrOf, receivers = receivers.addrOf, join = join), @[path], sink,
-    threads)
+    relations = relations.addrOf, receivers = receivers.addrOf, join = join,
+    traceMatch = traceMatch), @[path], sink, threads)
   sink.result
 
 var gate: Gate
@@ -212,6 +216,29 @@ proc main*() =
         sink, 4)
       doAssert sink.result.receivers.totals == r.totals
       doAssert stationsCsv(sink.result.receivers.stations) == stationsCsv(r.stations)
+
+  block a_shot_uses_the_same_winning_calls_as_missing:
+    withFixtures fx:
+      let path = fx.dir / "competing.sgd"
+      shotFile(path)
+      let winner = xRec(1, "1.00", "99.00", 1, 5, 10, 1, 5) & "\n" &
+        xRec(1, "1.00", "99.00", 9, 9, 10, 9, 9) & "\n" &
+        xRec(1, "1.00", "99.00", 1, 1, 10, 6, 6)
+      let other = xRec(7, "1.00", "99.00", 1, 4, 10, 1, 4)
+      let x = surveyOf(winner & "\n" & other)
+      let r = scanOne(path, rkShotGather, x, nil).receivers.totals
+      doAssert r.traces == 5 and r.outside == 3 and r.counts[qfHeaderDead] == 0,
+        "only the five recorded stations in the winning X template count: " & $r
+      let tie = xRec(7, "1.00", "99.00", 1, 5, 10, 2, 6) & "\n" &
+        xRec(7, "1.00", "99.00", 9, 9, 10, 9, 9)
+      let ambiguous = scanOne(path, rkShotGather, surveyOf(winner & "\n" & tie),
+        nil).receivers.totals
+      doAssert ambiguous.traces == 8 and ambiguous.unknown[tuNoRecord] == 1,
+        "equally good different calls must leave Quality's whole-record fallback: " & $ambiguous
+      let byChannel = scanOne(path, rkShotGather, surveyOf(winner), nil,
+        traceMatch = tmChannel).receivers.totals
+      doAssert byChannel.traces == 8 and byChannel.unknown[tuByChannel] == 1,
+        "channel-only matches must leave Quality's whole-record fallback: " & $byChannel
 
   block a_folder_of_six_shots_is_the_same_on_one_thread_and_on_four:
     withFixtures fx:

@@ -123,9 +123,10 @@ request. Removing a stored shot log or clearing all shot logs deletes their rows
 Import survey and Update survey write `job_receiver` and set `template_receivers` and
 `template_sources` from the retained geometry in one request. `template_receivers` is the receivers of a source station in the X records:
 NULL when the survey has no X records, 0 when it has X records and the station is
-absent. `template_sources` is the sources that call a receiver station in the O
-records: NULL when there are no O records, 0 when O records are loaded and the
-station is absent. Replacing O sets the count to zero for any existing receiver it
+absent. `template_sources` counts the distinct source line and point pairs in
+the union of all O ranges for a receiver's line and point, across receiver indices.
+The count is NULL when there are no O records and 0 when O records are loaded
+and the station is absent. Replacing O sets the count to zero for any existing receiver it
 omits, even with the same X and no R file. A fill counts a generated O file only
 after the project accepts it. A later fill of the same survey with no O retains the
 stored counts for surviving receivers. A new survey with no O records clears the

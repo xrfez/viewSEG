@@ -17,6 +17,9 @@
 ## - A receiver with several O records: their union is the template
 ##   (`calledSources`), found by `receiverRecords`; where the survey has the
 ##   receiver's point at several indices the data's index must say which.
+## - A project's receiver plan uses every O range at the receiver's line and
+##   point, across all indices (`jobReceiverRuns`). Job shot calls use the
+##   same X record choice as Missing and require station matching.
 
 import std/[algorithm, math, sets, tables]
 import parseSEG
@@ -211,6 +214,53 @@ proc shotCheck*[C: JobContext | ItemContext](g: SurveyGeometry; rows: TraceRows;
   elif result.c.traceMatch == tmStation and unmatchedWhy(result.c).len == 0:
     g.byPoint(view, result.c) # (`bestOfSeveral` counted each record so)
   if result.why.len == 0: result.why = unmatchedWhy(result.c)
+
+type
+  JobCallStations* = HashSet[(float64, float64)] ## Called line and point pairs.
+  JobShotCalls* = object        ## The selected X record or the reason it cannot supply job calls.
+    record*: int64 = -1         ## X record number, or -1 when no job calls are established.
+    receivers*: JobCallStations ## Distinct receiver line and point pairs of that record.
+    why*: string                ## Empty on success.
+    channelOnly*: bool          ## The X record was matched by channel.
+
+func lists*(calls: JobCallStations; line, point: float64): bool =
+  ## Whether the calls include this station, using the survey's station precision.
+  let st = stationKey(line, point, 0)
+  (st.line, st.point) in calls
+
+proc jobShotCalls*[C: JobContext | ItemContext](g: SurveyGeometry; rows: TraceRows;
+    ctx: C; traceMatch = tmAuto): JobShotCalls =
+  ## Resolve a shot's call set using Missing's X selection and station matching.
+  ## The failure reason is available even when the survey check matched by channel.
+  result = JobShotCalls(record: -1)
+  let checked = g.shotCheck(rows, ctx, traceMatch)
+  if checked.why.len > 0:
+    result.why = checked.why
+  elif checked.c.traceMatch != tmStation:
+    result.why = "the traces are matched by channel and their receiver stations cannot be told"
+    result.channelOnly = true
+  else:
+    result.record = checked.c.xpsRecord
+    for (_, rel) in g.channelRelations(result.record):
+      result.receivers.incl (rel.receiver.line, rel.receiver.point)
+
+iterator jobReceiverRuns*(g: SurveyGeometry; receiver: StationKey): RelationRun =
+  ## All O ranges for this receiver's line and point, across records and indices.
+  ## Accepts loaded or derived O geometry. The ranges can be walked against a shot-log index.
+  let key = stationKey(receiver.line, receiver.point, 0)
+  for record in g.recordsAt(key, rdReceiver):
+    for run in g.relationRuns(record, rdReceiver):
+      if run.fixed.line == key.line and run.fixed.point == key.point:
+        yield run
+
+proc jobReceiverSources*(g: SurveyGeometry; receiver: StationKey): JobCallStations =
+  ## The receiver plan's distinct source line and point pairs. Overlapping ranges
+  ## and source indices at one point contribute one station.
+  for run in g.jobReceiverRuns(receiver):
+    for i in 0 ..< run.stations:
+      let st = run.station(i)
+      if abs(st.line) < Inf and abs(st.point) < Inf:
+        result.incl (st.line, st.point)
 
 type ORecord* = tuple[index: int16; sources: seq[StationKey]]
 

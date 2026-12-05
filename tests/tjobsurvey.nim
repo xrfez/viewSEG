@@ -67,6 +67,8 @@
 ## Keeping the old generated O across Update left its counts after regeneration stopped.
 ## An idle Jobs list let the test read preplot before a timed-out write committed.
 ## Without filtering Update to changed copies, an S update refilled the empty R table.
+## Without limiting O runs to their receiver, a shared gather number adds another
+## receiver's shots to the union of overlapping and disjoint ranges.
 
 ## Ignoring ordered work allowed Jobs to remove a queued survey restore.
 ## Omitting the ending on owner cancellation left the survey loading.
@@ -447,6 +449,32 @@ proc main*() =
       st.project.doc.survey.anyIt(it.copy.endsWith("second.ops"))
     doAssert cell(st.recordsFile, "SELECT template_sources FROM job_receiver " &
       "WHERE line=1001 AND point=101") == 1, "discarded O counted its shot"
+    discard st.shutdown()
+
+  block receiverPlanUnitesAllIndices:
+    var st = start(root / "config-o-union")
+    st.openNew(root / "JobOUnion")
+    st.show()
+    st.joinStations()
+    doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
+    let path = root / "union.ops"
+    var relations: seq[SpsRelation] = @[]
+    for (record, receiver, index, first, last) in
+        [(1, 101, 1, 1, 3), (2, 101, 2, 3, 5), (3, 101, 2, 8, 9), (3, 102, 1, 10, 11)]:
+      let channel = if receiver == 102: 3 else: 1
+      relations.add SpsRelation(recordType: 'O', fieldRecord: record, recordIncrement: 1,
+        instrumentCode: '1', srcLine: 1001, srcPoint: float64(receiver), srcIndex: index,
+        fromChannel: channel, toChannel: channel + last - first, channelIncrement: 1,
+        rcvLine: 2001, fromReceiver: float64(first), toReceiver: float64(last), rcvIndex: 1)
+    let file = SpsFile(headers: @[SpsHeader(code: "00",
+      description: "SPS format version num.", data: "SPS 2.1;")], relations: relations)
+    doAssert writeSps(file, path).len == 0
+    st.joinAt(Shots, sps(path), outcomes = {joJoined, joNothing})
+    doAssert st.settle(st.project.survey == srLoaded and st.jobs.active.len == 0)
+    doAssert cell(st.recordsFile, "SELECT template_sources FROM job_receiver " &
+      "WHERE line=1001 AND point=101") == 7, "receiver 101 needs the union of only its O ranges"
+    doAssert cell(st.recordsFile, "SELECT template_sources FROM job_receiver " &
+      "WHERE line=1001 AND point=102") == 2, "receiver 102 must only count its own O range"
     discard st.shutdown()
 
   block newFromMap:
