@@ -1179,7 +1179,8 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
   ## name; a missing one is drawn as stored), from the header text the store
   ## kept, with no survey file read. A file that cannot be placed is left out
   ## and refused in the map load's words; the others are made, and the project
-  ## still opens. `collectRows` includes a database payload for an import or update.
+  ## still opens. The restore job fails with the placement errors.
+  ## `collectRows` includes a database payload for an import or update.
   ## `relationsOnly` limits that payload to template counts. A nonempty `stationCopies`
   ## limits its stations to the listed copies. The store's SPS records are
   ## already limited to each copy's accepted kinds. The restored survey keeps a short
@@ -1190,6 +1191,10 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
     let began = getMonoTime()
     var news = ProjectNews(dir: dir, kind: pnSurvey, relationsOnly: relationsOnly)
     var built: seq[SurveyLayer] = @[]
+    var failures: seq[string] = @[]
+    proc refusePlacement(path, error: string) =
+      failures.add error
+      refuseLoad(to, ctx.id, path, error)
     {.cast(gcsafe).}:
       try:
         ctx.setPhase "making the survey kept in the project"
@@ -1252,7 +1257,7 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
           refused = true
           havePlace = false
           building = false
-          refuseLoad(to, ctx.id, dir.partOf(f.copy), error)
+          refusePlacement(dir.partOf(f.copy), error)
         proc beginPlace(f: StoredFile; kind: JoinFileKind; head: string; whole, angles: bool) =
           if havePlace or refused: return
           fileFp = placeFor(f.name)
@@ -1407,7 +1412,7 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
       except JobCancelledError:
         raise
       except CoordError as e:
-        refuseLoad(to, ctx.id, dir, e.msg)
+        refusePlacement(dir, e.msg)
         if news.geometry.isNil:
           var empty = new SurveyGeometry
           empty[] = initSurveyGeometry()
@@ -1415,6 +1420,7 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
           news.geometry = empty
       except CatchableError as e:
         news.surveyFailure = e.msg.splitLines()[0]
+        failures.add news.surveyFailure
         built.setLen 0
     ctx.checkCancelled()
     news.layers = built.len
@@ -1422,8 +1428,7 @@ proc restoreWork*(dir: string; doc: ProjectDoc; layers: bool; places: seq[FilePl
       to.post Msg(job: ctx.id, kind: mkSurvey, layer: move l)
     news.restoreMs = float64((getMonoTime() - began).inMicroseconds) / 1000
     clearCycleRoots()
-    let failure = news.surveyFailure
-    to.postResult(ctx, news, failure)
+    to.postResult(ctx, news, failures.join("\n"))
 
 proc planWork*(file: ptr SeismicFile; session: SessionId; g: ptr SurveyGeometry;
     names, notes: seq[string]; opts: JoinOptions; to: Poster): JobWork =

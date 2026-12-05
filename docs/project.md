@@ -410,9 +410,10 @@ system of <file> cannot be changed while the survey is loaded: clear the survey 
 Clear survey), choose the system, then load the survey files again." When it cannot, that
 sentence names the reason clear would give. File > Open of a survey
 file the project keeps is placed the same way.
-A file that cannot be placed is refused in those words
-and left out, and the project still opens. With no project system, a latitude/longitude file
-is drawn at its degree values, as a map-only load of that file is.
+The project still opens with the survey files that could be placed. Jobs shows the survey
+restore as failed and gives the placement errors for the files left out. With no project
+system, a latitude/longitude file is drawn at its degree values, as a map-only load of
+that file is.
 
 - the map's survey layers (one per SPS or P1 file, made on a worker as when a survey file
   is loaded);

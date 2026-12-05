@@ -8,7 +8,8 @@
 ##   generated source-receiver offset is within 1 ft of the same stations in the
 ##   files, matched by line and point.
 ## - A kept P1 file of latitude and longitude whose headers name no datum is refused
-##   in the map load's words. The project still opens, and that file is not a layer.
+##   in the map load's words and fails the restore job. The project still opens with
+##   its usable layers.
 ## - A datum-less copy of land.p1, after the user chooses EPSG:4326, is kept with that
 ##   choice: a spread in the same session and the layer after close and reopen land
 ##   within 1 US survey foot, and project.nif holds the choice. land.p1, whose headers
@@ -40,11 +41,12 @@
 ## the copy using only the session choice, the copy was refused (headers name no datum).
 ## With the refusal naming a remove that does not exist, the way out did not find
 ## "clear the survey (Project > Clear survey)". With the refusal taken from the last log
-## line, a later note can replace it.
+## line, a later note can replace it. Without carrying the placement refusal to the
+## job ending, the restore job ended done with an empty error.
 
 import std/[math, options, os, sequtils, strutils]
 import parseSEG
-import viewSEG/core/[coords, crsdef, state]
+import viewSEG/core/[coords, crsdef, jobs, state]
 import utils/[fixtures, waiting]
 
 const root = currentSourcePath().parentDir.parentDir
@@ -243,32 +245,40 @@ proc main*() =
         (r.longitude, r.latitude) = (-97.5, 28.0)
         lf.records.add r
         doAssert writeP1(P1File(files: @[lf]), bare).len == 0
-        let job = fx.dir / "refused"
-        var st = start(config)
-        st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
-        doAssert st.settle(st.inProject and st.projectOpening.len == 0), st.story
-        st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: @[
-          JoinFile(path: bare, kind: jkP1)])
-        doAssert st.settle(st.kept(1)), "the unplaceable file was not kept: " & st.story
-        st.shutdown()
-        # A command to set the system is refused once a survey is kept. The code is
-        # written into the document as a save writes it, and the reopen is the check.
-        let nif = job / "project.nif"
-        var text = readFile(nif)
-        let at = text.rfind(')')
-        doAssert at > 0, "the project document has no end"
-        text = text[0 ..< at] & "(crs (code \"EPSG:2278\"))\n" & text[at .. ^1]
-        writeFile(nif, text)
-        st = start(config)
-        st.apply Command(kind: ckOpenProject, projectPath: job / "project.nif")
-        doAssert st.settle(st.inProject and st.project.survey == srLoaded and
-          st.jobs.active.len == 0), "the project did not open: " & st.story
-        doAssert st.project.surveyNote.len == 0, st.story
-        doAssert st.said("headers name no datum"), st.story
-        doAssert st.said("before loading it"), st.story
-        doAssert st.layerNamed("bare.p1") < 0, "a refused file became a layer"
-        doAssert not st.said("could not be read"), st.story
-        st.shutdown()
+        for withReceivers in [false, true]:
+          let job = fx.dir / ("refused-" & $withReceivers)
+          var st = start(config)
+          st.apply Command(kind: ckNewProject, projectPath: job, dataFolders: @[field])
+          doAssert st.settle(st.inProject and st.projectOpening.len == 0), st.story
+          var files = @[JoinFile(path: bare, kind: jkP1)]
+          if withReceivers: files.add JoinFile(path: rcv, kind: jkSps)
+          st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: files)
+          doAssert st.settle(st.kept(files.len)), "the unplaceable file was not kept: " & st.story
+          st.shutdown()
+          # A command to set the system is refused once a survey is kept. The code is
+          # written into the document as a save writes it, and the reopen is the check.
+          let nif = job / "project.nif"
+          var text = readFile(nif)
+          let at = text.rfind(')')
+          doAssert at > 0, "the project document has no end"
+          text = text[0 ..< at] & "(crs (code \"EPSG:2278\"))\n" & text[at .. ^1]
+          writeFile(nif, text)
+          st = openAgain(config, job)
+          doAssert st.project.surveyNote.len == 0, st.story
+          doAssert st.said("headers name no datum"), st.story
+          doAssert st.said("before loading it"), st.story
+          doAssert st.layerNamed("bare.p1") < 0, "a refused file became a layer"
+          if withReceivers:
+            doAssert st.layerNamed("land.r") >= 0, "the usable receiver layer was lost"
+          doAssert not st.said("could not be read"), st.story
+          let restored = st.jobs.list.filterIt(it.spec.title == "Load the project's survey")
+          doAssert restored.len == 1
+          let restore = restored[0]
+          doAssert restore.state == jsFailed and "headers name no datum" in restore.error,
+            "the restore job ended " & $restore.state & " with error '" & restore.error & "'"
+          doAssert st.log.countIt(restore.error in it.text) == 1, st.story
+          doAssert not st.notices.anyIt(restore.error in it.text)
+          st.shutdown()
 
       block chosen:
         let bare = fx.dir / "nodatum.p1"
