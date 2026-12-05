@@ -1993,7 +1993,7 @@ not edited. A cell whose text is not the file's is marked, and the tooltip shows
 file's own text. A right-click on a marked cell can revert it to the file's value. Two
 buttons in the top line, and Ctrl+Z and Ctrl+Y while the window has the focus, undo and
 redo cell edits (up to 1000). Elsewhere, Ctrl+Z still undoes an edit of the file the
-Seismic window shows. An open project is writable, so edits are saved with the project. A cell cannot hold a line break: the text box stays open and the reason is shown under it. **Filter** keeps rows whose cells hold the text typed.
+Seismic window shows. Edits to a shot log the project keeps are saved with the project. A cell cannot hold a line break: the text box stays open and the reason is shown under it. **Filter** keeps rows whose cells hold the text typed.
 **Problems only** keeps rows that have a problem. The **Problems** list names each
 problem; a click shows that row in the grid.
 
