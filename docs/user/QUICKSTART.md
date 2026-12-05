@@ -768,7 +768,8 @@ survey work runs. Closing, quitting, and switching projects wait for the running
 finish.
 
 When a background job you started ends, a short notice appears in the bottom-right corner
-for a few seconds; click it for the Jobs window. Work the program starts by itself (the check
+for a few seconds; click it for the Jobs window. A failed database **Backup** reports its
+reason only in Jobs and Messages. Work the program starts by itself (the check
 of a file's records against the survey as the file opens, the preparation of the next file)
 gives no notice and no "is done" line when it went well; a failure still does. A file whose
 traces are all auxiliary is not matched to the survey or checked against it, and its headers'
