@@ -29,6 +29,8 @@
 ## mark changed nothing.
 ## With plot mark lookup returning an empty table, the displayed correlation marks were missing.
 ## With plot positions taken from a correlated copy, CF was missing at raw auxiliary position 5.
+## With plot marks rebuilt each frame, steady lookups allocated for an unmarked record and
+## for a marked record.
 
 import std/[math, options, os, sequtils, strutils, tables, times]
 import parseSEG
@@ -174,6 +176,17 @@ proc closesOpen(st: AppState): int =
 template settle(st: var AppState; cond: untyped): bool =
   waitUntil((discard st.drainInbox(); st.persist(); cond) and
     (discard st.drainInbox(); st.persist(); cond))
+
+proc checkSteadyLookup(st: AppState; cache: var AuxPlotCache; source, count: int;
+    message: string) =
+  cache.refreshAuxPlotMarks(st, source, 0)
+  doAssert cache.auxPlotMarks.len == count
+  let before = getAllocStats()
+  for i in 0 ..< 10:
+    cache.refreshAuxPlotMarks(st, source, 0)
+    doAssert cache.auxPlotMarks.len == count
+  let after = getAllocStats()
+  doAssert repr(after - before) == repr(default(AllocStats)), message & ": " & repr(after - before)
 
 proc main*() =
   let base = getTempDir() / ("tauxcorrelate-" & $getCurrentProcessId())
@@ -525,20 +538,38 @@ proc main*() =
     doAssert st.projectAuxMarks == st.project.doc.auxMarks
     block plotMarks:
       let src = field / "marks.sgy"
-      writeRecords(src, one)
+      writeRecords(src, [one[0], one[0]])
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: src)
       doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and
         not st.editsChecking(src)), "the marked record was not opened"
       let source = st.findSession(st.panel(MainPanel).layers[0].source.file)
-      # Plot order differs from file order, with a seismic trace between two auxiliaries.
-      let tiles = [Tile(traces: @[4, 0, 3])]
-      doAssert st.auxPlotMarks(-1, tiles).len == 0, "a plot without a file has marks"
+      # Plot order differs from file order. A tile with only a seismic trace has no badge.
+      var cache: AuxPlotCache
+      cache.refreshAuxPlotMarks(st, -1, 0)
+      doAssert cache.auxPlotMarks.len == 0, "a plot without a file has marks"
       st.apply Command(kind: ckFileAuxMark, auxFile: src, auxPosition: 2, auxMarked: amMarked)
-      doAssert st.auxPlotMarks(source, tiles) == {3: apmProject, 4: apmFile}.toTable,
+      cache.refreshAuxPlotMarks(st, source, 0)
+      doAssert cache.auxPlotMarks == {3: apmProject, 4: apmFile}.toTable,
         "the file and project correlation marks were not assigned to their traces"
+      doAssert cache.hasAuxPlotMarks([Tile(traces: @[4, 0, 3])])
+      doAssert not cache.hasAuxPlotMarks([Tile(traces: @[0])])
+      checkSteadyLookup(st, cache, source, 2, "steady marked plot lookups allocated")
+      cache.refreshAuxPlotMarks(st, source, 1)
+      doAssert cache.auxPlotMarks == {8: apmProject, 9: apmFile}.toTable,
+        "the second record used the first record's badges"
       st.apply Command(kind: ckFileAuxMark, auxFile: src, auxPosition: 1, auxMarked: amNotMarked)
-      doAssert st.auxPlotMarks(source, tiles) == {4: apmFile}.toTable,
+      cache.refreshAuxPlotMarks(st, source, 1)
+      doAssert cache.auxPlotMarks == {9: apmFile}.toTable,
         "the explicit file opt-out did not hide the project correlation mark"
+      st.apply Command(kind: ckUndoEdit, panel: MainPanel)
+      st.apply Command(kind: ckProjectAuxMark, auxPosition: 1, auxMarked: amForget)
+      cache.refreshAuxPlotMarks(st, source, 1)
+      doAssert cache.auxPlotMarks == {9: apmFile}.toTable,
+        "forgetting the project mark left a stale badge"
+      st.apply Command(kind: ckProjectAuxMark, auxPosition: 1, auxMarked: amMarked,
+        auxShiftMs: 500.0)
+      cache.refreshAuxPlotMarks(st, source, -1)
+      doAssert cache.auxPlotMarks.len == 0, "a plot without a gather kept its badges"
 
     let was = st.project.revision
     st.apply Command(kind: ckProjectAuxMark, auxPosition: 1, auxMarked: amMarked,
@@ -560,21 +591,26 @@ proc main*() =
     st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
     doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and
       not st.editsChecking(path)), "the signature was not opened"
+    template shown: int = st.shownFile(st.findPanel(MainPanel))
+    let source = shown
+    doAssert st.sessions[source].path == path
+    var cache: AuxPlotCache
+    checkSteadyLookup(st, cache, source, 0, "steady unmarked plot lookups allocated")
     let trace = 4
-    doAssert st.auxPositionOf(st.sessions[0].base + trace) == 5
-    let tiles = [Tile(traces: @[trace])]
+    doAssert st.auxPositionOf(st.sessions[source].base + trace) == 5
     st.apply Command(kind: ckFileAuxMark, auxFile: path, auxPosition: 5, auxMarked: amMarked)
-    doAssert st.auxPlotMarks(0, tiles) == {trace: apmFile}.toTable
+    cache.refreshAuxPlotMarks(st, source, 0)
+    doAssert cache.auxPlotMarks == {trace: apmFile}.toTable
     st.apply Command(kind: ckStoreReference, refStore: StoredReference(name: "signature sweep",
-      trace: st.sessions[0].base, fromMs: 400, toMs: 500))
+      trace: st.sessions[source].base, fromMs: 400, toMs: 500))
     doAssert st.settle(st.references.entries.len == 1), "the signature sweep was not stored"
     st.apply Command(kind: ckSelectReference, refId: st.references.entries[0].id)
     st.apply Command(kind: ckCorrelate, panel: MainPanel, correlate: true)
-    template shown: int = st.shownFile(st.findPanel(MainPanel))
     doAssert st.settle(not st.correlating and ((shown >= 0 and st.sessions[shown].derived) or
       st.correlateNote.len > 0)), "the signature correlation did not finish"
     doAssert st.sessions[shown].derived, st.correlateNote
-    doAssert st.auxPlotMarks(shown, tiles) == {trace: apmFile}.toTable,
+    cache.refreshAuxPlotMarks(st, shown, 0)
+    doAssert cache.auxPlotMarks == {trace: apmFile}.toTable,
       "CF was missing at raw auxiliary position 5"
     discard st.shutdown()
 

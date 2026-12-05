@@ -539,9 +539,9 @@ func keptShift*(e: FileEdits; trace: int): float64 {.inline.} =
   ## The shift trace `trace` carries as kept, in milliseconds; 0 for none.
   e.kept.shiftOf(trace)
 
-func auxMarks*(e: FileEdits): seq[AuxMarkEntry] {.inline.} =
+func auxMarks*(e: FileEdits): lent seq[AuxMarkEntry] {.inline.} =
   ## The file's entries for auxiliary positions marked for correlation (as
-  ## shown), ascending by position.
+  ## shown), borrowed in ascending order by position.
   e.shown.auxMarks
 
 func keptAuxMarks*(e: FileEdits): seq[AuxMarkEntry] {.inline.} =

@@ -8076,12 +8076,12 @@ type
     marked: seq[AuxMark]
     notes: seq[string]
 
-func projectAuxMarks*(state: AppState): seq[AuxMarkEntry] =
-  ## The auxiliary positions marked for correlation, in effect; none when no
-  ## project is open.
-  if state.auxOverlay.on: state.auxOverlay.value
-  elif state.inProject: state.project.doc.auxMarks
-  else: @[]
+func projectAuxMarks*(state: AppState): lent seq[AuxMarkEntry] =
+  ## Borrows the project's effective correlation mark entries. Empty when
+  ## no project is open.
+  if state.auxOverlay.on: return state.auxOverlay.value
+  if state.inProject: return state.project.doc.auxMarks
+  state.noEdits.auxMarks
 
 func marksKey(marked: openArray[AuxMark]): string =
   ## The marks a correlation was made with, as text: a change of a mark is a change of the key.

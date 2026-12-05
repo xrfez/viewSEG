@@ -225,6 +225,7 @@ type
     shiftText: array[32, char] ## the milliseconds being typed
     shiftMixed: bool ## the selection holds different shifts: the field starts empty
     shiftPos: ImVec2_c ## where the popover opens
+    auxMarks: AuxPlotCache
     editMarks: seq[EditMark] ## the edits row as drawn this frame
     editBand0, editBand1: float32 ## the row across the traces, this frame
     editAxis: ScreenAxis ## the traces' axis, this frame
@@ -2208,8 +2209,7 @@ func holds(t: Tile; position: int): bool {.inline.} =
 proc drawEditRow(tp: var TracePanelUi; e: FileEdits; tiles: openArray[Tile]; view: Viewport;
     layout: PanelLayout; m: Turn; bands: HeaderBands; plotPos, plotSize: ImVec2_c; t: Theme;
     marks: var Marks; filePath, slotAPath, slotBPath: string; slotATrace, slotBTrace: int;
-    slotAOn, slotBOn: bool; ruled: EffectiveEdits; auxMarks: Table[int, AuxPlotMark];
-    ruleWords: proc (
+    slotAOn, slotBOn: bool; ruled: EffectiveEdits; ruleWords: proc (
         t: float64): string {.nimcall.}) =
   ## Draws the marks in the last header band. A star means an edit is shown only,
   ## brackets mean it is hidden. Narrow trace spacing uses bars. Hover names the marks.
@@ -2251,7 +2251,7 @@ proc drawEditRow(tp: var TracePanelUi; e: FileEdits; tiles: openArray[Tile]; vie
       var ruleFilter = false # a project rule gives it a filter of its own
       var aux = apmNone
       if pos in vis and not newer:
-        aux = auxMarks.getOrDefault(trace)
+        aux = tp.auxMarks.auxPlotMarks.getOrDefault(trace)
         let rm = ruled.markAt(trace)
         if rm.isSome:
           ruleFilter = rkFilter in rm.get.kinds
@@ -2768,9 +2768,9 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
   let lineH = igGetTextLineHeight()
   tp.editMarks.setLen 0
   let headerTop = igGetCursorScreenPos()
-  let auxMarks = if p.role == prSeismic: st.auxPlotMarks(source, tiles)
-                 else: default(Table[int, AuxPlotMark])
-  let edited = st.gatherEdited(k) or st.compareOnGather(k) or auxMarks.len > 0
+  tp.auxMarks.refreshAuxPlotMarks(st, (if p.role == prSeismic: source else: -1),
+      layer.source.gather)
+  let edited = st.gatherEdited(k) or st.compareOnGather(k) or tp.auxMarks.hasAuxPlotMarks(tiles)
   var bands = HeaderBands(axis: turn.along[axTime])
   var headerExtent = 0'f32 # what the header takes of the plot's length along time
   if bands.axis == saY:
@@ -2955,7 +2955,7 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
       let path = if source >= 0: st.sessions[source].path else: ""
       drawEditRow(tp, st.editsOf(k), tiles, view, p.layout, turn, bands, pos, size, t, marks,
         path, st.compareA.path, st.compareB.path, st.compareA.trace, st.compareB.trace,
-        st.compareA.filled, st.compareB.filled, st.cachedEffective(k), auxMarks, utcWords)
+        st.compareA.filled, st.compareB.filled, st.cachedEffective(k), utcWords)
     ImPlot_EndPlot()
     marks.markRect("plot.explain", pos, ImVec2_c(x: pos.x + size.x, y: pos.y + size.y))
     explainShow("plot.explain", marks, st.explainSeismic(k))

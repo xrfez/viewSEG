@@ -8,6 +8,7 @@
 ## are multiples of the stride, a zoomed-out tile has a value for each.
 
 import std/[math, tables]
+from parseSEG import index, isSeismic
 import ../core/state
 from ../core/readout import numberText
 from shotlogwords import utcMicrosText
@@ -79,20 +80,62 @@ func rawPlotSource(st: AppState; source: int): Session =
     for raw in st.sessions:
       if raw.path == shown.origin: return raw
 
-func auxPlotMarks*(st: AppState; source: int; tiles: openArray[Tile]): Table[int, AuxPlotMark] =
-  ## Effective correlation marks keyed by the tile rows' file trace indices.
-  ## A source of -1 means no file. Trace positions count in record order even if the
-  ## plot is sorted, filtered or correlated. The raw file supplies the auxiliary
-  ## classification and file marks.
+type AuxPlotCache* = object
+  ## Effective correlation badges for the raw record shown by a Seismic panel.
+  source: SessionId
+  traces: Slice[int]
+  keysRevision, editsRevision: int
+  file, project: seq[AuxMarkEntry]
+  marks: Table[int, AuxPlotMark]
+
+func recordMarks(raw: Session; traces: Slice[int]; file, project: openArray[AuxMarkEntry]):
+    Table[int, AuxPlotMark] =
+  var wanted: Table[int, AuxPlotMark]
+  for e in project: wanted[e.position] = apmProject
+  for e in file:
+    if e.marked: wanted[e.position] = apmFile
+    else: wanted.del(e.position)
+  if wanted.len == 0: return
+  var position = 0
+  for trace in traces:
+    if not isSeismic(raw.file.index, trace):
+      inc position
+      let mark = wanted.getOrDefault(position)
+      if mark != apmNone: result[trace] = mark
+
+proc refreshAuxPlotMarks*(cache: var AuxPlotCache; st: AppState; source, gather: int) =
+  ## Refreshes the badges for the displayed gather. The raw file supplies the
+  ## auxiliary classification even when a sorted, filtered or correlated plot is shown.
+  ## Source -1 represents an empty plot. Stable frames borrow the cached badges.
   let raw = st.rawPlotSource(source)
-  if raw.isNil: return
-  let fileMarks = st.editsAt(raw.path).auxMarks
-  let projectMarks = st.projectAuxMarks
-  if fileMarks.len == 0 and projectMarks.len == 0: return
-  for tile in tiles:
-    for trace in tile.traces:
-      let position = st.auxPositionOf(raw.base + trace)
-      if position > 0:
-        let mark = inForce(fileMarks, projectMarks, position)
-        if mark.marked:
-          result[trace] = if mark.byFile: apmFile else: apmProject
+  if raw.isNil or gather notin 0 ..< raw.gathers.len:
+    cache = AuxPlotCache()
+    return
+  let sourceChanged = cache.source != raw.id
+  let revision = st.editsRevision
+  var fileChanged = false
+  if sourceChanged or cache.editsRevision != revision:
+    let file = st.editsAt(raw.path).auxMarks
+    fileChanged = cache.file != file
+    cache.file = file
+    cache.editsRevision = revision
+  let traces = raw.gathers[gather].traces
+  template project: untyped = st.projectAuxMarks
+  if sourceChanged or cache.traces != traces or cache.keysRevision != raw.keysRevision or
+      fileChanged or cache.project != project:
+    cache.source = raw.id
+    cache.traces = traces
+    cache.keysRevision = raw.keysRevision
+    cache.project = project
+    cache.marks = recordMarks(raw, traces, cache.file, cache.project)
+
+func auxPlotMarks*(cache: AuxPlotCache): lent Table[int, AuxPlotMark] {.inline.} =
+  ## The current record's effective correlation marks keyed by file trace index.
+  cache.marks
+
+func hasAuxPlotMarks*(cache: AuxPlotCache; tiles: openArray[Tile]): bool =
+  ## Whether the tiles display any of the cached badges.
+  if cache.marks.len > 0:
+    for tile in tiles:
+      for trace in tile.traces:
+        if trace in cache.marks: return true
