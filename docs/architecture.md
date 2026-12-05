@@ -1878,9 +1878,9 @@ or the map as the user's pan or zoom would (each window owns its view: a view se
    requesting the restart. At the deadline, the UI cancels a pending Open inspection
    and frees the project job slot so another Open can proceed. The server takes the
    deadline sample as it drains replies, so a reply queued in time takes precedence over a timeout.
-5. **What the user sees.** What agents do is written to Messages (source `agent`) by the
-   UI thread: every command, with what the program said, and every failure; a call that
-   changes nothing (`state`, `headers`, `screenshot`, `wait`), a connection, a
+5. **What the user sees.** For tool calls handled by the desktop, the UI thread writes
+   commands and failures to Messages (source `agent`). A read-only call
+   (`state`, `headers`, `screenshot`, `wait`), a connection, a
    disconnection or a refused message like one written less than `QuietFor` (10 s) before,
    by the same agent's name, is counted, and the count written when that time has passed,
    so an agent that polls does not bury the user's messages. The status bar shows a sign,
