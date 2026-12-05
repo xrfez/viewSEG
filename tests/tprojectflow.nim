@@ -38,7 +38,8 @@
 ## Replacing Files before classifying a project drop makes "a held project drop changed Files" fail.
 ## Requiring successful stat for a named project.nif drop makes "the refused document
 ## drop gave no read refusal" fail.
-## Routing cancelled classifications makes "a cancelled drop asked to restart" fail.
+## Letting the paused classification finish without cancelling it makes the drain start
+## inspection and "a cancelled drop asked to restart" fail.
 ## Accepting an old drop's result makes "a replaced drop asked to restart" fail.
 ## Waiting for idle workers makes the data-file and usable-drop checks fail when
 ## classification and its follow-up listing or inspection finish just after inbox drains.
@@ -234,14 +235,20 @@ proc checkOpenBeforeRestart(fx: Fixtures) =
 
   let goodDoc = good / ProjectFileName
   fault(goodDoc, fkHang, {foStat})
-  block:
+  let check = block:
     defer: release(goodDoc)
     st.apply Command(kind: ckBrowse, paths: @[good], projectDrop: true)
     doAssert st.settle(hung() > 0)
     let checks = st.jobs.active.filterIt(it.spec.title == "Check " & good.extractFilename)
-    doAssert checks.len == 1 and st.jobs.cancel(checks[0].id)
-  doAssert st.settle(st.jobs.active.len == 0)
-  doAssert not st.relaunchWanted, "a cancelled drop asked to restart"
+    doAssert checks.len == 1
+    let id = checks[0].id
+    doAssert st.jobs.cancel(id)
+    id
+  # The drop's completion is consumed on the first drain after its worker stops.
+  doAssert waitUntil(not st.jobs.workingOn(check)), "the cancelled drop did not end"
+  discard st.drainInbox()
+  doAssert st.projectOpening.len == 0 and not st.relaunchWanted,
+    "a cancelled drop asked to restart"
 
   # A newer browse wins even when the classification has already posted.
   st.apply Command(kind: ckBrowse, paths: @[good], projectDrop: true)
