@@ -30,9 +30,9 @@ At level `write`, New returns `status=asked` and an ask ID when it needs the use
 approval. If the user already allowed New in that parent folder for this run, the command
 returns the ordinary result. Once creation succeeds, the program restarts in the new project.
 New project locks the destination and checks that it is empty before writing the project.
-If a new project fails its lock or folder writability check, viewSEG removes the files and
-empty folders it just made while keeping any lock it acquired. Messages names anything it
-could not safely remove.
+If creation fails, viewSEG removes the files and empty folders it just made while keeping
+any lock it acquired. The error in Messages names any files or folders that could not be
+removed.
 The restart opens a project requested by an agent as the agent's (using `--project-by-agent`).
 That choice lasts for the session, so it is not
 the project reopened at the next start nor in the recent projects. While it is on, the status

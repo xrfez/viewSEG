@@ -65,12 +65,16 @@
 ## Skipping the empty-folder check under the lock lets New publish beside another writer's file.
 ## Unlocking before rollback lets another New take the lock while project files still exist.
 ## Removing the lock before the subfolders leaves them in place when the lock removal starts.
+## Dropping rollback's leftover paths from a creation error hides the project document it left.
+## Omitting a failed lock removal hides a lock file that remains after rollback.
+## Adding an empty cleanup clause misreports a refused creation that cleaned up completely.
 import std/[algorithm, atomics, options, os, sequtils, strutils, times]
 when not defined(windows):
   from std/posix import mkfifo
 import parseSEG
 import viewSEG/core/[agentlevels, filesystem, jobs, project, projectnif, state]
 import viewSEG/view/joblist
+from viewSEG/core/vendormaps import VendorFolderName, VendorReadmeName
 import utils/[faultyfs, fixtures, waiting]
 
 var surveyOpens, originalOpens: Atomic[int]
@@ -331,7 +335,8 @@ proc checkConcurrentNew(root: string) =
     waitUntil((discard first.drainInbox(); discard second.drainInbox(); cond))
 
   first.apply Command(kind: ckNewProject, projectPath: dir, projectName: "First")
-  doAssert bothSettled(hung() == 1), "the first New did not reach its first subfolder"
+  doAssert bothSettled(hung() == 1 or first.projectOpening.len == 0) and hung() == 1,
+    "the first New did not reach its first subfolder"
   second.apply Command(kind: ckNewProject, projectPath: dir, projectName: "Second")
   doAssert bothSettled(hung() == 2 or second.openRefusal.len > 0),
     "the second New neither reached the subfolder nor refused the lock"
@@ -379,6 +384,7 @@ proc checkRefusedNew(root: string) =
     doAssert not st.relaunchWanted and st.project.dir == current
     doAssert "the project's lock file cannot be opened" in st.openRefusal, st.openRefusal
     doAssert "could not remove" notin st.openRefusal, "New reported leftovers after cleanup"
+    doAssert calls(foWrite, dir / ProjectFileName) == 0, "New tried writing before taking its lock"
     if origin == coWindow:
       doAssert not dirExists(dir), "New left the folder it made"
       doAssert not dirExists(dir.parentDir), "New left a parent folder it made"
@@ -459,7 +465,7 @@ proc checkRefusedNew(root: string) =
     release(doc)
     when not defined(windows):
       doAssert st.settle(calls(foWrite, lock) > 0), "New did not reach lock removal"
-      doAssert not dirExists(dir / "vendormaps"), "New removed its lock before its subfolders"
+      doAssert not dirExists(dir / VendorFolderName), "New removed its lock before its subfolders"
       release(lock)
     doAssert st.settle(st.jobs.active.len == 0 and st.projectOpening.len == 0)
     doAssert not fileExists(doc), "New left the project document"
@@ -504,6 +510,41 @@ proc checkRefusedNew(root: string) =
     else:
       doAssert entries == @[(pcFile, probe)], "New left entries besides the write probe"
     doAssert "could not remove " & probe in st.openRefusal, "the refusal omitted the write probe"
+
+  block failedVendorNote:
+    for (origin, keepDocument, name) in [(coWindow, true, "Window document left"),
+        (coAgent, true, "Agent document left"), (coWindow, false, "Cleaned creation")]:
+      let dir = root / name
+      createDir(dir)
+      let doc = dir / ProjectFileName
+      let note = dir / VendorFolderName / VendorReadmeName
+      let lock = dir / LockName
+      fault(note, fkHang, {foOpen})
+      defer: release(note)
+      let before = st.log.nextSerial
+      st.apply Command(kind: ckNewProject, projectPath: dir, origin: origin)
+      doAssert st.settle(hung() == 1), "New did not reach its vendor note"
+      doAssert fileExists(doc), "New did not write the document before the vendor note"
+      if keepDocument: fault(doc, fkFail, {foWrite})
+      defer: release(doc)
+      if origin == coAgent: fault(lock, fkFail, {foWrite})
+      defer: release(lock)
+      fault(note, fkFail, {foOpen})
+      doAssert st.settle(st.jobs.active.len == 0 and st.projectOpening.len == 0)
+      let errors = st.log.since(before).toSeq.filterIt("Cannot make the project" in it.text)
+      doAssert errors.len == 1 and note in errors[0].text, "New did not report the vendor note error"
+      doAssert fileExists(doc) == keepDocument, "unexpected document after rolling back New"
+      if keepDocument:
+        doAssert "could not remove " & doc in errors[0].text,
+          "the creation error omitted the project document it could not remove"
+        if origin == coAgent:
+          doAssert fileExists(lock) and ", " & lock in errors[0].text,
+            "the creation error omitted the lock it could not remove"
+          doAssert errors[0].text.count("could not remove") == 1,
+            "New reported its leftover files in more than one clause"
+      else:
+        when not defined(windows):
+          doAssert "could not remove" notin errors[0].text, "New reported leftovers after cleanup"
   doAssert uiCalls().len == 0, $uiCalls()
 
 proc main*() =

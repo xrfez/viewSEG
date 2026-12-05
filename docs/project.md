@@ -666,10 +666,10 @@ open and the survey loaded now are not taken along (import the survey again in t
 project). If New is refused, one sentence says why and the current project stays open.
 New takes the destination lock before checking the folder and writing the project document
 and vendor notes. The folder must be empty apart from the lock and file manager files.
-If the new project's lock or folder writability check fails, viewSEG removes the files and
-empty folders it just made. A folder that was already there and its contents are preserved.
+If creation fails, viewSEG removes the files and empty folders it just made. A folder that
+was already there and its contents are preserved.
 It holds the lock through cleanup. On Windows the exclusive handle prevents safe removal of
-the lock file during cleanup, so the file stays and can be reused on retry. The refusal names
+the lock file during cleanup, so the file stays and can be reused on retry. The error names
 any new files or folders that viewSEG could not remove.
 
 **A project change is a new start of the program.** **Project > Open project...** (a folder
@@ -712,10 +712,10 @@ in a portable copy, else the user's own: on Linux `~/.config/viewSEG/default`, o
 | Otherwise | The default project. |
 
 viewSEG creates the default if it is missing, including when it is named explicitly. The same
-cleanup applies if the newly created default fails the lock or folder writability check. If the
-first project cannot open, viewSEG opens the default and keeps the reason above the status
-readouts. Jobs shows the startup Open as failed with that reason. The status tooltip and
-Messages give the full project path. An unreadable
+cleanup and reporting apply if creating the default fails. If the first project cannot open,
+viewSEG opens the default and keeps the reason above the status readouts. Jobs shows the
+startup Open as failed with that reason. The status tooltip and Messages give the full project
+path. An unreadable
 `project.nif` or a permission error reaching a folder passed at startup triggers that
 fallback even when Reopen last project is enabled. The project folder itself must allow new
 files even when its lock file is writable. If the default also fails, a message box wraps the

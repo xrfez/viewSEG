@@ -649,9 +649,12 @@ proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
       if result.lock.locked: fs.unlock(result.lock)
       raise
     except CatchableError as e:
-      if result.created: discard made.takeBack(lockPath, result.lock)
-      else: fs.unlock(result.lock)
       result.failure = e.msg.splitLines()[0]
+      if result.created:
+        let left = made.takeBack(lockPath, result.lock)
+        if left.len > 0: result.failure.add "; could not remove " & left.join(", ")
+      else:
+        fs.unlock(result.lock)
 
 proc postResult(to: Poster; ctx: JobContext; news: sink ProjectNews; failure: string) =
   discard ctx.progress(1, 1)
@@ -664,9 +667,9 @@ proc openProjectWork*(dir: string; to: Poster; make = false; np = NewProject();
   ## Opens a project on a job and posts its document and lock. With `make` it locks the
   ## destination and makes the project if the folder is empty. With `orMake` it makes
   ## the project only if there is no project document.
-  ## If locking or writing is refused after creation, removes the new files and
-  ## empty folders it made and names any it could not remove in the refusal. It
-  ## holds any lock it took through cleanup and only removes a lock file it made.
+  ## On a creation failure, removes the new files and empty folders it made and names
+  ## any it could not remove in the error. It holds any lock it took through cleanup
+  ## and only removes a lock file it made.
   ## With `writes`, it waits for earlier writes, including a fast reopen's project save.
   ## An open that is refused posts the reason and fails the job.
   ## After taking the lock, it removes abandoned survey backups and temporaries.
@@ -706,7 +709,7 @@ proc startProjectWork*(request: StartRequest; paths: seq[string]; gap: ProjectGa
   ## On refusal, opens the default and returns the first reason with the result.
   ## The refusal fails the job even when the default opens.
   ## The opened project's abandoned survey backups and temporaries are removed.
-  ## If a new default fails the lock or write check, takes back what it just made.
+  ## If creation of a new default fails, takes back what it just made and reports any leftovers.
   result = proc (ctx: JobContext) {.gcsafe.} =
     var classified: seq[StartPath] = @[]
     for path in paths:

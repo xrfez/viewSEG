@@ -41,6 +41,7 @@
 ## after removal stayed queued behind a project that would never open.
 ## With the old removal handler, the open ended before the jobs inbox was drained.
 ## Without rollback after lock refusal, starting in a new default leaves its folder behind.
+## Dropping rollback's leftover paths from the creation error hides the default's document.
 ##
 ## Quick; headless.
 
@@ -48,6 +49,7 @@ import std/[algorithm, options, os, sequtils, strutils, times]
 import viewSEG/core/[filesystem, inbox, jobs, project, projectjobs, projectnif, shotlog, state]
 import viewSEG/core/app/defaultproject
 import viewSEG/view/joblist
+from viewSEG/core/vendormaps import VendorFolderName, VendorReadmeName
 import utils/[faultyfs, fixtures, waiting]
 
 template settled(st: var AppState; cond: untyped): bool =
@@ -134,12 +136,36 @@ proc refusedNewDefault(root: string) =
     doAssert not st.inProject and "the project's lock file cannot be opened" in st.openRefusal,
       st.openRefusal
     doAssert not dirExists(home), "the refused new default left its folder behind"
+    doAssert calls(foWrite, home / ProjectFileName) == 0,
+      "the refused new default tried writing before taking its lock"
+
+proc failedDefaultNote(root: string) =
+  for atStartup in [true, false]:
+    let config = root / (if atStartup: "startup-note" else: "default-note")
+    let home = config / DefaultProjectName
+    let doc = home / ProjectFileName
+    let note = home / VendorFolderName / VendorReadmeName
+    var st = start(config)
+    defer: st.finish()
+    fault(note, fkHang, {foOpen})
+    defer: release(note)
+    if atStartup: st.openStartupProject(none(string), coWindow, @[])
+    else: st.openDefaultProject()
+    doAssert st.settled(hung() == 1), "the default did not reach its vendor note"
+    fault(doc, fkFail, {foWrite})
+    defer: release(doc)
+    fault(note, fkFail, {foOpen})
+    doAssert st.settled(st.jobs.active.len == 0 and st.openRefusal.len > 0)
+    doAssert not st.inProject and fileExists(doc) and note in st.openRefusal, st.openRefusal
+    doAssert "could not remove " & doc in st.openRefusal,
+      "the default's creation error omitted its leftover document"
 
 proc main*() =
   install()
   withFixtures fx:
     inspectFolder(fx.dir)
     refusedNewDefault(canonical(fx.dir))
+    failedDefaultNote(canonical(fx.dir))
     let config = fx.dir / "config"
     let home = canonical(config / DefaultProjectName)
     var recordsBefore: seq[string]
