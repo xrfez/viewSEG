@@ -159,12 +159,16 @@ proc makeProjectDir(dir: string; made: var ProjectCreation) =
     let folder = missing[i]
     if not fs.existsOrCreateDir(folder): made.dirs.add folder
 
-proc makeProject(dir: string; np: NewProject; made: var ProjectCreation): ProjectDoc =
+proc checkFolderFree(dir: string) =
+  ## Raises when a project is already in `dir` or `dir` is not empty.
   if fs.fileExists(documentOf(dir)):
     raise newException(IOError, "there is a project in " & dir & " already")
   if not isEmptyFolder(dir):
     raise newException(IOError, "the folder " & dir & " is not empty: a project is made in " &
       "an empty folder, or in a new one")
+
+proc makeProject(dir: string; np: NewProject; made: var ProjectCreation): ProjectDoc =
+  checkFolderFree(dir) # again under the lock: the folder may have been filled meanwhile
   for part in [SurveyFolder, SurveyCopies, CacheFolder, VendorFolderName]:
     makeProjectDir(dir.partOf(part), made)
   result = ProjectDoc(id: newProjectId(), name: np.name, created: getTime())
@@ -586,7 +590,8 @@ proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
           if realPath(dir).isInside(realPath(d)):
             raise newException(IOError, "it would be inside its data folder " & d &
               ", and data folders are never written to")
-        if not fs.dirExists(dir): makeProjectDir(dir, made)
+        if fs.dirExists(dir): checkFolderFree(dir) # before the lock: a refusal leaves no lock
+        else: makeProjectDir(dir, made)
         made.rootDirs = made.dirs.len
       else:
         var text = ""

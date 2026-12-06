@@ -459,9 +459,13 @@ proc checkRefusedNew(root: string) =
     fault(layout, fkFail, {foOpen})
     doAssert st.settle(calls(foWrite, doc) > docWrites or hung() == 1 and
       calls(foWrite, lock) > 0), "New did not start rollback"
+    let otherBefore = other.log.nextSerial
     other.apply Command(kind: ckNewProject, projectPath: dir)
     doAssert other.settle(other.projectOpening.len == 0)
-    doAssert "has it open" in other.openRefusal, "another New took the lock during rollback"
+    # the folder holds files, so the pre-lock check refuses first
+    doAssert "has it open" in other.openRefusal or
+      other.log.since(otherBefore).toSeq.anyIt("is not empty" in it.text or "already" in it.text),
+      "another New took the lock during rollback"
     release(doc)
     when not defined(windows):
       doAssert st.settle(calls(foWrite, lock) > 0), "New did not reach lock removal"
@@ -494,6 +498,20 @@ proc checkRefusedNew(root: string) =
       "New removed the user's file"
     doAssert not fileExists(dir / ProjectFileName), "New wrote into a folder filled before locking"
     doAssert fileExists(lock) and readFile(lock) == "existing lock", "New removed an existing lock"
+
+  block nonEmptyLeavesNoLock:
+    let dir = root / "Full folder"
+    createDir(dir)
+    writeFile(dir / "mine.txt", "mine")
+    fault(dir / LockName, fkFail, {foOpen}) # any try to take the lock now fails
+    defer: release(dir / LockName)
+    let before = st.log.nextSerial
+    st.apply Command(kind: ckNewProject, projectPath: dir)
+    doAssert st.settle(st.jobs.active.len == 0 and st.projectOpening.len == 0)
+    doAssert st.log.since(before).toSeq.anyIt("is not empty" in it.text),
+      "New did not refuse the non-empty folder before taking the lock"
+    doAssert not fileExists(dir / LockName), "New left viewSEG.lock in a non-empty folder"
+    doAssert readFile(dir / "mine.txt") == "mine"
 
   block probeRemovalRefused:
     let dir = root / "Probe left"
