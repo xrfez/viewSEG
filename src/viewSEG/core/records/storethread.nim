@@ -595,11 +595,15 @@ proc applyOp(db: Database; ch: ChangeSeq; op: WriteOp): WriteResult =
     db.removeApart(ch, op.apart)
     result.done = true
 
-proc applyJob(db: Database; job: sink JobPayload) =
-  ## One job-table operation, its own transaction. Not called from inside one.
+proc applyJob(db: Database; job: sink JobPayload; ans: var Answer) =
+  ## One job-table operation, its own transaction. Not called from inside one. A
+  ## plan or a merge puts what it read or did in `ans`.
   case job.op
   of joReplaceLog: db.replaceShotLog(job.logKey, job.sources)
   of joDeleteLog: db.deleteShotLog(job.logKey)
+  of joPlanShots: ans.shotPlan = db.planShotMerge(job.shots)
+  of joMergeShots: ans.shotMerge = db.mergeShotLog(job.shots, job.answer)
+  of joClearShots: db.clearShotTable()
   of joReplaceReceivers: db.replaceReceivers(job.receivers)
   of joTemplateReceivers: db.setTemplateReceivers(job.totals, job.hasTemplate)
   of joReplaceSurvey:
@@ -618,8 +622,9 @@ proc jobTurn(w: var Worker; q: var Queued) =
     w.d.reply(q, q.answerFor(akUnavailable, UserJobWrite))
   else:
     try:
-      applyJob(w.slots[i].db, move q.req.job)
-      w.d.reply(q, q.answerFor())
+      var ans = q.answerFor()
+      applyJob(w.slots[i].db, move q.req.job, ans)
+      w.d.reply(q, ans)
     except CatchableError as e:
       w.d.reply(q, q.answerFor(akFailed, e.msg))
 

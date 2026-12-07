@@ -3,8 +3,9 @@
 ## of `queries` and `jobqueries`; an answer holds the same. Nothing here is a `ref`,
 ## a `Database` or a `Statement`, so a request is moved to the thread and an answer
 ## is moved to the inbox (or to the job thread that asked) with nothing shared.
-## A job-table write is `rqJob`: the operation and its rows, for the store named
-## when the request was made.
+## A job-table operation is `rqJob`: the operation and its rows, for the store named
+## when the request was made. A shot-log merge is two of them: `joPlanShots` reads
+## the plan and writes nothing, `joMergeShots` commits the input with the answer.
 ##
 ## This module sits below `inbox`, which carries the answers as messages, and below
 ## `storethread`, which makes them.
@@ -109,6 +110,9 @@ type
   JobOp* = enum
     joReplaceLog        ## `replaceShotLog` of `sources` under `logKey`
     joDeleteLog         ## `deleteShotLog` of `logKey`
+    joPlanShots         ## `planShotMerge` of `shots`; the answer's `shotPlan`
+    joMergeShots        ## `mergeShotLog` of `shots` with `answer`; the answer's `shotMerge`
+    joClearShots        ## `clearShotTable`
     joReplaceReceivers  ## `replaceReceivers` of `receivers`
     joTemplateReceivers ## `setTemplateReceivers` of `totals` when `hasTemplate`
     joReplaceSurvey     ## `replaceSurvey` of `receivers` and `totals`, one transaction
@@ -120,6 +124,8 @@ type
     op*: JobOp
     logKey*: string ## `joReplaceLog`, `joDeleteLog`
     sources*: seq[JobSourceRow] ## `joReplaceLog`
+    shots*: ShotInput ## `joPlanShots`, `joMergeShots`
+    answer*: ShotAnswer ## `joMergeShots`
     receivers*: seq[JobReceiverRow] ## `joReplaceReceivers`, `joReplaceSurvey`
     totals*: seq[TemplateReceivers] ## `joTemplateReceivers`, `joReplaceSurvey`
     preplot*: Option[SurveyPreplot] ## Ordered station files supplied with a survey fill.
@@ -187,6 +193,8 @@ type
       ## has `final` set and `chunk` the number of chunks done
     final*: bool ## `rqBulkWrite`: the request is over (done, or dropped)
     inspectProblem*: int8 ## `rqInspect`: `CopyProblem` ordinal; 0 is a good copy
+    shotPlan*: ShotMergePlan ## `rqJob` of `joPlanShots`
+    shotMerge*: ShotMerge ## `rqJob` of `joMergeShots`
 
 const
   NoStore* = StoreId(0)
@@ -310,6 +318,19 @@ func deleteLogPayload*(logKey: string): JobPayload =
   ## `deleteShotLog` of `logKey`. A key that is not there is not a failure.
   JobPayload(op: joDeleteLog, logKey: logKey)
 
+func planShotsPayload*(input: sink ShotInput): JobPayload =
+  ## `planShotMerge` of `input`: what a merge would do, nothing written.
+  JobPayload(op: joPlanShots, shots: input)
+
+func mergeShotsPayload*(input: sink ShotInput; answer: sink ShotAnswer): JobPayload =
+  ## `mergeShotLog` of `input` with `answer`, which a plan of the same input gave
+  ## (`answerShotPlan`).
+  JobPayload(op: joMergeShots, shots: input, answer: answer)
+
+func clearShotsPayload*(): JobPayload =
+  ## `clearShotTable`: every shot, its cells and results, and the column catalogue.
+  JobPayload(op: joClearShots)
+
 func replaceReceiversPayload*(rows: sink seq[JobReceiverRow]): JobPayload =
   ## `replaceReceivers` of `rows`. An empty `rows` deletes every station.
   JobPayload(op: joReplaceReceivers, receivers: rows)
@@ -380,6 +401,8 @@ func whyJob(job: JobPayload): string =
       if row.rowN in seen:
         return "a shot-log replace repeats a row"
       seen.incl row.rowN
+  of joPlanShots, joMergeShots:
+    return shotInputProblem(job.shots)
   of joReplaceReceivers:
     for row in job.receivers:
       if notFinite(row.line) or notFinite(row.point):
@@ -397,7 +420,7 @@ func whyJob(job: JobPayload): string =
       for total in job.totals:
         if notFinite(total.line) or notFinite(total.point):
           return "a template station is not finite"
-  of joDeleteLog, joClearSurvey:
+  of joDeleteLog, joClearShots, joClearSurvey:
     discard
 
 func whyInvalid*(req: Request): string =
