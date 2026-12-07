@@ -25,6 +25,7 @@ const
   Fixtures = ["", "samples/land/shots.sgy", "samples/land/shots.sgd"]
   StartTimeout = 60 ## seconds for the agent interface to answer
   QuitTimeout = 20  ## seconds for the program to leave
+  XvfbTimeout = 10  ## seconds for the X server to leave
   Displays* = 400 .. 499
     ## the display numbers of the private X server: apart from a desktop's,
     ## from xvfb-run's (99 up) and from the test runner's (500 up)
@@ -105,6 +106,13 @@ proc startXvfb*(xvfb = "Xvfb"; tmp = "/tmp";
       p.close()
   raise newException(OSError, "Xvfb did not start:\n" & output)
 
+proc stopXvfb*(p: Process) =
+  ## Asks the X server `p` to leave and waits for it, so that it removes its
+  ## socket and lock file; it is killed after `XvfbTimeout` seconds. Closes `p`.
+  p.terminate()
+  discard p.waitForExit(XvfbTimeout * 1000) # kills when the time passes
+  p.close()
+
 proc notBlank(png: string): bool =
   ## Whether the picture has several colours (a window of one colour is blank).
   var (x, y, channels) = (0, 0, 0)
@@ -123,10 +131,7 @@ proc call(exe, socket: string; env: StringTableRef; tool: string; args = "{}";
 proc smokeRun(exe, root, name, file: string; pairs: seq[(string, string)]) =
   echo "start-up ", name
   let (xvfb, display) = startXvfb()
-  defer:
-    xvfb.terminate()
-    discard xvfb.waitForExit(5)
-    xvfb.close()
+  defer: stopXvfb(xvfb)
   let env = envTable(pairs, display)
   let socket = root / "run" / "agent.sock"
   let log = root / ("run-" & name & ".log")

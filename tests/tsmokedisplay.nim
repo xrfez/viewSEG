@@ -13,6 +13,7 @@
 ## the answer, `startsOnTheNumberItNames` fails. With the runner's `taken`
 ## asking `fileExists` and `symlinkExists`, `theRunnerSeesEveryEntry` fails on
 ## the socket; with its lock file or its socket folder left out, on that one.
+## With `stopXvfb` waiting 5 ms, `aStoppedServerTidiesUp` fails.
 ##
 ## Not on Windows: there is no X server, and `tools/smoke` is POSIX code.
 
@@ -32,6 +33,18 @@ echo "$n"
 exec sleep 30
 """
     ## records its arguments, and answers as Xvfb does on `-displayfd 1`
+
+const SlowXvfb = """#!/bin/sh
+here=$(dirname "$0")
+n=${1#:}
+touch "$here/left$n"
+trap 'sleep 0.5; rm "$here/left$n"; exit 0' TERM
+echo "$n"
+i=0
+while [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done
+"""
+  ## as Xvfb, but slow to leave: it removes its file half a second after
+  ## being asked to, as a server removes its socket and lock file
 
 const Root = currentSourcePath().parentDir.parentDir
 
@@ -77,9 +90,7 @@ proc fakeIn(dir: string): string =
 proc started(dir: string; first = 0): string =
   ## The display `startXvfb` gives with the stand-in of `dir`, stopped again.
   let (p, display) = startXvfb(dir / "Xvfb", dir, first)
-  p.terminate()
-  discard p.waitForExit(5)
-  p.close()
+  stopXvfb(p)
   display
 
 proc startsOnTheNumberItNames(dir: string) =
@@ -98,6 +109,12 @@ proc takenDisplaysAreSkipped(dir: string) =
   let display = started(dir)
   doAssert display == ":403", "a taken display was used: " & display
   doAssert readFile(dir / "calls").startsWith(":403 "), "a server started on a taken display"
+
+proc aStoppedServerTidiesUp(dir: string) =
+  writeFile(dir / "Xvfb", SlowXvfb)
+  setFilePermissions(dir / "Xvfb", {fpUserRead, fpUserWrite, fpUserExec})
+  discard started(dir)
+  doAssert not fileExists(dir / "left400"), "the server was killed before it had tidied up"
 
 proc theRunnerSeesEveryEntry(dir: string) =
   createDir(dir / ".X11-unix")
@@ -128,7 +145,7 @@ proc main*() =
   theScanSeesAnUnnumberedStart()
   everyStartNamesItsDisplay()
   for run in [startsOnTheNumberItNames, takenDisplaysAreSkipped,
-      aServerThatDoesNotStartIsPassedOver, theRunnerSeesEveryEntry]:
+      aServerThatDoesNotStartIsPassedOver, theRunnerSeesEveryEntry, aStoppedServerTidiesUp]:
     let dir = createTempDir("vsd", "")
     try:
       run(dir)
