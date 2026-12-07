@@ -543,6 +543,8 @@ The table says, for each kind, its class and whether it is offered today.
 | `map back` | change | yes |
 | `map filters` | keep | yes |
 | `noise options` | keep | yes |
+| `headers options` | keep | yes |
+| `shot log options` | keep | yes |
 | `map layer` | change | yes |
 | `select points` | change | yes |
 | `hover points` | look | yes |
@@ -558,8 +560,6 @@ The table says, for each kind, its class and whether it is offered today.
 | `prepare` | change | yes |
 | `open pair` | change | yes |
 | `headers shown` | look | yes |
-| `headers options` | keep | yes |
-| `shot log options` | keep | yes |
 | `open spectrum` | change | yes |
 | `spectrum display` | change | yes |
 | `close spectrum` | change | yes |
