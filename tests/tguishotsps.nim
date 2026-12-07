@@ -4,6 +4,8 @@
 ## file exists (and says why); with a new name Export writes the file the core
 ## writes for the log, and the outcome line says how many rows were written and
 ## left out; a log with no shot point leaves the button dim, with its reason.
+## A later log that lacks the shots the table holds asks Remove, Keep or Cancel in
+## its dialog; the steps answer Keep with its button.
 ##
 ## Seen to fail: with the options left out of the command, "the file is not what the
 ## core writes for the panel's options". With a file kept when the log changes, "the first
@@ -60,8 +62,10 @@ proc main*() =
       "10,1002,,2002.5,2024-03-01 00:00:20.000000\n" &
       ",1003,503.5,2003.5,2024-03-01 00:00:30.000000\n")
     let second = fx.dir / "second.csv"
-    writeFile(second, "source line,shot point,X,Y\n11,2000,600.5,3000.5\n")
-    writeFile(blank, "shot point,X,Y\n,1,2\n,3,4\n")
+    writeFile(second, "source line,shot point,X,Y,date-time text\n" &
+      "11,2000,600.5,3000.5,2024-03-01 00:01:00.000000\n")
+    writeFile(blank, "shot point,X,Y,date-time text\n,1,2,2024-03-01 00:02:00.000000\n" &
+      ",3,4,2024-03-01 00:02:10.000000\n")
     let taken = fx.dir / "taken.sps"
     writeFile(taken, "keep me\n")
     let fresh = fx.dir / "fresh.sps"
@@ -187,6 +191,8 @@ proc main*() =
       proc (f: FrameInfo): bool =
         if f.markOf("menu.Import shot log...").size.x > 0 and f.core.shotLogCount == 1:
           f.click(f.markOf("menu.Import shot log...").centre)
+        if f.hasMark("shotlog.question.keep"):
+          f.click(f.markOf("shotlog.question.keep").centre)
         if f.core.shotLogCount == 2:
           doAssert not f.hasMark("shotlog.sps.file " & fresh) and
             not f.hasMark("shotlog.sps.outcome"),
@@ -199,6 +205,8 @@ proc main*() =
       proc (f: FrameInfo): bool =
         if f.markOf("menu.Import shot log...").size.x > 0 and f.core.shotLogCount == 2:
           f.click(f.markOf("menu.Import shot log...").centre)
+        if f.hasMark("shotlog.question.keep"):
+          f.click(f.markOf("shotlog.question.keep").centre)
         f.core.shotLogCount == 3 and f.hasMark("shotlog.exportsps.dim"), 2000)
 
     var at = 0

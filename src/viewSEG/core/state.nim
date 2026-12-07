@@ -152,6 +152,7 @@ import app/jobcountpoll
 import app/[joinreports, surveycount, surveygrids, surveywork]
 import app/refindexask
 import app/relaunch
+import app/shotimport
 
 export agentlevels, analysis, compare, edits, filelist, filememory, firstbreaks, identity, inbox,
     jobs, join,
@@ -170,6 +171,7 @@ export command
 export JoinOutcome, JoinReport
 export comparestate
 export jobcountsstate
+export ShotQuestion
 export crsstate except placeOf
 
 const
@@ -1025,6 +1027,9 @@ type
       ## merges of a shot log into the shot table and clears of it still listed
       ## (`submitShotStore`, `submitShotTableClear`); cancelled in `leaveProject`
       ## before the project is forgotten
+    shotImport: ShotImport
+      ## shot-log imports between their read and their merge into the shot table, with the
+      ## question Remove or Keep (`core/app/shotimport`)
     surveyLeave: SurveyLeave
     surveyDbJobs: seq[JobId]
       ## Accepted survey reads and database writes still listed. Clear survey and
@@ -2810,6 +2815,10 @@ func projectDir*(state: AppState): string {.inline.} =
 func shotLogCount*(state: AppState): int {.inline.} =
   ## How many shot logs are loaded.
   state.shotLogs.len
+
+func shotImportQuestion*(state: AppState): ShotQuestion {.inline.} =
+  ## The open question of a shot-log import (Remove, Keep or Cancel); `asked` 0 for none.
+  state.shotImport.question
 
 func shotLogsHeld*(state: AppState): int =
   ## How many shot logs Clear shot log would take away: those loaded, or, in a project,
@@ -9339,6 +9348,7 @@ proc dropShotLogs(state: var AppState) =
   ## project opening, starts from none. A delete already asked for is left
   ## running: the document no longer names the copy, and cancelling it would
   ## leave the file.
+  state.shotImport.drop(state.jobs)
   var kept: seq[ShotLogWork] = @[]
   for w in state.shotWork:
     if w.kind == sjDelete: kept.add w
@@ -9505,6 +9515,7 @@ proc clearShotLogCmd(state: var AppState; cmd: Command) =
   var reading = false
   for w in state.shotWork:
     if w.kind in {sjImport, sjLoad, sjRemap, sjRebuild}: reading = true
+  if state.shotImport.busy: reading = true
   var copies: seq[string] = @[] # the project's copies, and those a save under way is writing
   if state.inProject:
     for s in state.project.doc.shotLogs: copies.add s.file
@@ -9697,9 +9708,12 @@ proc settleShotMap(state: var AppState; log: ShotLog; map: ShotLogMap) =
     headers: headerNamesOf(log, map), mapLater: kept.mapLater, later: kept.later))
   state.projectChanged()
 
-proc tookShotImport(state: var AppState; w: ShotLogWork) =
-  let r = w.sink.result
-  let loaded = LoadedShotLog(id: state.nextShotId, name: w.name, source: w.source,
+proc shotTableAccess(state: AppState): RecordsAccess
+
+proc keepImported(state: var AppState; name, source: string; r: ShotLogJobResult) =
+  ## Loads an imported log and saves the project's copy. The save merges it into the
+  ## shot table again in Keep mode and asks the template totals (`submitShotStore`).
+  let loaded = LoadedShotLog(id: state.nextShotId, name: name, source: source,
     map: r.map, log: r.log, view: r.view, revision: 1)
   var names: seq[string] = @[]
   for c in 0 ..< r.log.width: names.add columnKey(r.log.columnName(c), c)
@@ -9712,6 +9726,27 @@ proc tookShotImport(state: var AppState; w: ShotLogWork) =
   inc state.shotLogsRev
   state.settleShotMap(r.log, r.map)
   if r.usedLast: state.log.add(sevInfo, "shot log", ColumnsAsLast)
+
+proc tookShotImport(state: var AppState; w: ShotLogWork) =
+  ## A read import goes to the shot table's merge and its question when the project's
+  ## table can take it (`core/app/shotimport`); otherwise it is loaded as before.
+  let access = state.shotTableAccess
+  if access.isNone or w.sink.result.staged == nil:
+    state.keepImported(w.name, w.source, w.sink.result)
+  else:
+    state.shotImport.stage(w.sink.result, w.name, w.source, access, state.recordsPath,
+      state.jobs, state.log)
+
+proc tookShotMerge(state: var AppState; job: JobInfo): bool =
+  ## An import's ask of the shot table ended; true when `job` was one. A committed
+  ## merge loads its log.
+  var done: seq[ShotImported] = @[]
+  result = state.shotImport.ended(job, state.jobs, state.log, done)
+  for d in done: state.keepImported(d.name, d.source, d.read)
+
+proc answerShotImportCmd(state: var AppState; cmd: Command) =
+  let why = state.shotImport.answer(cmd.shotAsked, cmd.shotAnswer, state.jobs, state.log)
+  if why.len > 0: state.ignore(cmd, why)
 
 proc submitShotStore(state: var AppState; loaded: LoadedShotLog)
 
@@ -9748,12 +9783,10 @@ proc cancelShotStores(state: var AppState) =
   for id in state.shotStoreJobs: discard state.jobs.cancel(id)
   state.shotStoreJobs.setLen(0)
 
-proc submitShotStore(state: var AppState; loaded: LoadedShotLog) =
-  ## One background merge of `loaded` into the project's shot table, from the view
-  ## in memory, in Keep mode (`storeShotLogWork`): a time another log brought stays.
-  ## Nothing is submitted when that database is not the one open, or when the
-  ## project is not a writable one with an id.
-  if loaded.stored.len == 0: return
+proc shotTableAccess(state: AppState): RecordsAccess =
+  ## The way to the project's shot table: none when that database is not the one open,
+  ## or when the project is not a writable one with an id.
+  result = RecordsAccess()
   if not state.inProject or state.readOnlyProject: return
   if not isProjectId(state.project.doc.id): return
   let wanted = recordsWanted(state)
@@ -9761,7 +9794,16 @@ proc submitShotStore(state: var AppState; loaded: LoadedShotLog) =
   if not state.recordsOn or state.recordsStore == NoStore: return
   if state.recordsPath != wanted: return
   let access = state.recordsAccess
-  if access.isNone or access.store != state.recordsStore: return
+  if not access.isNone and access.store == state.recordsStore: result = access
+
+proc submitShotStore(state: var AppState; loaded: LoadedShotLog) =
+  ## One background merge of `loaded` into the project's shot table, from the view
+  ## in memory, in Keep mode (`storeShotLogWork`): a time another log brought stays.
+  ## Nothing is submitted when that database is not the one open, or when the
+  ## project is not a writable one with an id.
+  if loaded.stored.len == 0: return
+  let access = state.shotTableAccess
+  if access.isNone: return
   let width = if loaded.log == nil: 0 else: loaded.log.width
   let headers = columnNames(loaded.log, loaded.map, width)
   let geo = if state.project.geometry.isNil: nil else: addr state.project.geometry[]
@@ -9775,14 +9817,8 @@ proc submitShotTableClear(state: var AppState) =
   ## One background clear of the project's shot table. Nothing is submitted when
   ## the project database is not the one open, or when the project is not a
   ## writable one with an id.
-  if not state.inProject or state.readOnlyProject: return
-  if not isProjectId(state.project.doc.id): return
-  let wanted = recordsWanted(state)
-  if wanted.len == 0 or wanted == state.userRecordsPath: return
-  if not state.recordsOn or state.recordsStore == NoStore: return
-  if state.recordsPath != wanted: return
-  let access = state.recordsAccess
-  if access.isNone or access.store != state.recordsStore: return
+  let access = state.shotTableAccess
+  if access.isNone: return
   state.dropEndedStores()
   let id = state.jobs.submit(clearShotTableSpec(state.recordsPath),
     clearShotTableWork(access, state.inbox.poster))
@@ -13308,6 +13344,7 @@ proc onFinished(state: var AppState; job: JobInfo) =
     state.finishMoves(job)
     return
   if state.takeShotLog(job): return
+  if state.tookShotMerge(job): return
   if state.takeCorrelate(job): return
   state.compare.ended(job, state.jobs, state.inbox, state.log)
   state.jobCounts.ended(job)
@@ -16464,6 +16501,7 @@ proc importDatabase(state: var AppState; cmd: Command) =
     state.importHold = true
     state.importFolder = state.project.dir
     state.importPath = state.recordsPath
+    state.shotImport.drop(state.jobs)
     discard state.diskIo
     state.importJob = state.jobs.submit(
       JobSpec(title: "Import the records database", lane: jlBackground, userWrite: true),
@@ -17321,6 +17359,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckVibWeights: state.storeVibWeights(cmd.origin, cmd.vibWeights)
   of ckQcLimits: state.storeQcLimits(cmd)
   of ckImportShotLog: state.importShotLogCmd(cmd)
+  of ckAnswerShotImport: state.answerShotImportCmd(cmd)
   of ckRemoveShotLog: state.removeShotLogCmd(cmd)
   of ckClearShotLog: state.clearShotLogCmd(cmd)
   of ckRemapShotLog: state.remapShotLogCmd(cmd)

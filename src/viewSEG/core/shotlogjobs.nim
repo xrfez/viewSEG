@@ -4,8 +4,8 @@
 ## larger than 256 MiB without reading it, and parses. A map given is used;
 ## otherwise a remembered map is used when `remember` is set and it fits the
 ## file, and a guess otherwise. A header name longer than a shot log's name,
-## after trimming, does not fit. `loadShotLog` reads a project copy with the
-## map stored for it.
+## after trimming, does not fit. The import stages the rows as the shot
+## table's merge input (`staged`), on the worker. `loadShotLog` reads a project copy with the map stored for it.
 ## `saveShotLog` writes `toText` to the copy, to a temporary file that is then
 ## renamed onto it. The file the log was imported from is never named here.
 ##
@@ -13,7 +13,8 @@
 ## it after the job is no longer running. A failed read is one sentence.
 
 import std/[os, strutils]
-import diskio, filesystem, jobs, project, shotfollow, shotlog, shotmap, survey
+import diskio, filesystem, jobs, project, shotfollow, shotlog, shotlogstore, shotmap, survey
+import records/jobqueries
 
 const
   ShotLogCap* = 256'i64 * 1024 * 1024 ## a larger file is refused, and not read
@@ -35,6 +36,8 @@ type
     layer*: ref SurveyLayer
       ## the shots as a map layer (`core/shotmap`), its log's id not set yet; nil when the
       ## log has no positions
+    staged*: ref ShotInput
+      ## an import's rows as the shot table's merge input (`shotInput`); nil for the other jobs
 
   ShotLogSink* = ref object
     ## Filled when the job ends, except when it is cancelled. Read it after
@@ -229,7 +232,12 @@ proc importShotLog*(path: string; map: ShotLogMap; given: bool; sink: ShotLogSin
     ctx.checkCancelled()
     let view = shots(log, used)
     ctx.checkCancelled()
+    var staged: ref ShotInput = nil
+    new staged
+    staged[] = shotInput(view, used, columnNames(log, used, log.width))
+    ctx.checkCancelled()
     fill(sink, log, view, used, text, usedLast = usedLast)
+    if sink != nil: sink.result.staged = staged
 
 proc importShotLog*(path: string; map: ShotLogMap; given: bool; sink: ShotLogSink): JobWork =
   ## `importShotLog` that guesses a map when `given` is false.

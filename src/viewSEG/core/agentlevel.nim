@@ -157,6 +157,7 @@ const NeedOf*: array[CommandKind, Need] = [
     ckOwnPosition: nLook,
     ckReceiverGather: nChange,
     ckImportShotLog: nKeep,
+    ckAnswerShotImport: nNever,
     ckRemoveShotLog: nKeep,
     ckClearShotLog: nKeep,
     ckRemapShotLog: nKeep,
@@ -195,9 +196,12 @@ const NeedOf*: array[CommandKind, Need] = [
 const
   FileRefusal* = {ckExportSettings, ckResetSettings, ckSaveLayout, ckExportLayout, ckImportLayout,
       ckExportLog, ckExportEdits, ckImportEdits, ckForgetFiles, ckNewProject,
-      ckAddLeap, ckRemoveLeap, ckReloadLeaps, ckResetLeaps, ckCutGather, ckExportShotSps}
+      ckAddLeap, ckRemoveLeap, ckReloadLeaps, ckResetLeaps, ckCutGather, ckExportShotSps,
+      ckAnswerShotImport}
     ## The kinds the schema does not offer. A write is asked at write, and the
-    ## level sentence refuses it below write. A never stays refused. What the
+    ## level sentence refuses it below write. A never stays refused: the answer to
+    ## a shot-log import's question (`ckAnswerShotImport`) is the user's, in the
+    ## window, whoever started the import. What the
     ## project stores (the survey, the shot-log copy, the references, and
     ## removing, clearing, remapping or editing that copy) is a keep and is
     ## not named here. With no project the door raises the survey, the shot

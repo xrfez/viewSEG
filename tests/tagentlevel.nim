@@ -54,7 +54,7 @@ const
   WasWrites = {ckExportSettings, ckExportLayout, ckExportLog, ckSaveLayout, ckImportLayout,
     ckResetSettings, ckExportEdits, ckImportEdits, ckForgetFiles, ckNewProject,
     ckAddLeap, ckRemoveLeap,
-    ckReloadLeaps, ckResetLeaps, ckCutGather, ckExportShotSps}
+    ckReloadLeaps, ckResetLeaps, ckCutGather, ckExportShotSps, ckAnswerShotImport}
   WasPreferences = {ckSettings, ckRememberPlace, ckImportSettings, ckLayout, ckLoadLayout,
     ckAgentLevel}
 
@@ -130,7 +130,7 @@ proc main*() =
         ckExportLayout, ckExportLog, ckExportEdits, ckExportShotSps, ckCutGather}
       Nevers = {ckSettings, ckImportSettings, ckResetSettings, ckRememberPlace, ckLayout,
         ckLoadLayout, ckSaveLayout, ckImportLayout, ckImportEdits, ckForgetFiles, ckAddLeap,
-        ckRemoveLeap, ckReloadLeaps, ckResetLeaps, ckAgentLevel}
+        ckRemoveLeap, ckReloadLeaps, ckResetLeaps, ckAgentLevel, ckAnswerShotImport}
     var counts: array[Need, int]
     for k in CommandKind:
       let want =
@@ -143,7 +143,7 @@ proc main*() =
       inc counts[NeedOf[k]]
     doAssert Looks * Keeps == {} and Looks * Writes == {} and Keeps * Writes == {}
     doAssert counts[nLook] == 9 and counts[nKeep] == 38 and counts[nWrite] == 7 and
-      counts[nNever] == 15 and counts[nChange] == 71, $counts
+      counts[nNever] == 16 and counts[nChange] == 71, $counts
     doAssert ckUnderlay notin Nevers and NeedOf[ckUnderlay] == nChange, "D246"
 
   block varyingKinds:

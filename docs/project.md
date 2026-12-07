@@ -138,13 +138,25 @@ is written and the question is asked again. A time already in the table keeps it
 its stored counts; the columns the file supplies are written (an empty cell clears) and the
 columns it omits keep their values. A new time is added with no counts. Of two rows with one
 time the first is kept and the other reported; a row whose time cannot be read is skipped
-and counted. One Messages line for the save names how many rows were left out, the first
-repeat (its time and both rows) and how many rows have no readable time. The merge says how
-many shots are new, removed and in the table, and which times became valid, void, new or
-removed. A shot log without a time column stores no rows.
-While a project holds several shot logs, importing, editing or re-mapping one merges it in
-Keep mode and removing one leaves the table as it is. Removing the last log, or clearing all
-shot logs, empties the table.
+and counted. The merge says how many shots are new, removed and in the table, and which
+times became valid, void, new or removed.
+Project > Import shot log and the agent's `import shot log` take the same path
+(`core/app/shotimport.nim`): the file is read and mapped on a job (the map given, the
+project's last map when it fits, or a guess), and a log mapped with neither GPSTB nor
+Time (UTC) is refused with one sentence and nothing is written. Its plan is then asked on a
+job. When the table holds times the file lacks, the window asks "N shots of the shot table
+are not in <log>: remove them with their results, or keep them?" with Remove, Keep and
+Cancel, and Messages says the import waits; the database is not held while it waits. An
+import an agent started is answered there too: the answer (`answer shot import`) is never
+an agent's. Cancel writes nothing. A file that only adds times is merged at once. Messages
+then gives the new, total and removed shots, the rows skipped for an unreadable time, and
+the first time the file holds twice with its kept and left-out rows. One import is in hand
+at a time; a later one waits for it. Closing or switching the project, Clear shot log and
+Database > Import drop an import still waiting. With no writable project with an id the log
+is loaded for the session as before and not refused.
+While a project can still hold several shot logs, the log an import committed is then
+loaded and saved, and that save, an edit or a re-map merges it in Keep mode; removing one
+leaves the table as it is, and clearing all shot logs empties the table.
 Import survey and Update survey write `job_receiver` and set `template_receivers` and
 `template_sources` from the retained geometry in one request. `template_receivers` is the receivers of a source station in the X records:
 NULL when the survey has no X records, 0 when it has X records and the station is

@@ -238,8 +238,8 @@ proc main*() =
       "write into the same folder."
     const refused = "The kinds refused at every level are settings, import settings, reset settings, " &
       "remember place, window layout, save layout, load layout, import layout, import edits, " &
-      "forget files, add leap second, remove leap second, reload leap seconds, reset leap " &
-      "seconds, agent level."
+      "forget files, answer shot import, add leap second, remove leap second, reload leap " &
+      "seconds, reset leap seconds, agent level."
     doAssert writes in description, "the command description should explain write approval"
     doAssert description.endsWith(refused), "the command description should list only never kinds"
     doAssert "nothing that writes a file" notin description

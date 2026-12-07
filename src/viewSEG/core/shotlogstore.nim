@@ -1,8 +1,9 @@
 ## The jobs that merge a shot log into the project's shot table, and that empty
 ## that table when the shot log is cleared.
 ##
-## Until the shot-log import itself merges by time, a save stores the view already
-## in memory: the file is not read again. Its rows are merged by time in Keep mode
+## An import is merged by time with the question Remove or Keep
+## (`core/app/shotimport`, from `shotInput` of its read). A save stores the view
+## already in memory: the file is not read again. Its rows are merged by time in Keep mode
 ## (a time the table holds and this log lacks stays, so another log's shots stay),
 ## as a plan and then a commit, asked of the store captured when the job was
 ## submitted. The typed fields of the mapped system columns and the cells of the
@@ -41,7 +42,7 @@ const RoleFields: array[ColumnRole, set[ShotField]] = [
   crUphole: {sfUphole}, crText: {}]
   ## the typed field a mapped system column supplies; the time is the key
 
-proc shotInput(view: ShotView; map: ShotLogMap; headers: seq[string]): ShotInput =
+proc shotInput*(view: ShotView; map: ShotLogMap; headers: seq[string]): ShotInput =
   ## The view as a merge input: the typed fields of the mapped system columns, and
   ## a column of cells per user defined column, named as the grid names it. Validity
   ## is `shotValid`. A missing or non-finite real is none. `inputRow` is one-based.

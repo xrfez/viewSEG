@@ -22,15 +22,33 @@
 ## for a file without one ("a file without a status changed validity"). With the
 ## removals left out of the changes, `transitions` missed the removed times of a
 ## Remove.
+##
+## An import goes to the table through its plan: a file that only grows the table is
+## merged at once; one that lacks stored times asks Remove, Keep or Cancel, writes
+## nothing before the answer, and a Cancel leaves the revision as it was. A stale answer
+## is ignored, a table changed while the question was open asks again, Clear shot log
+## drops a waiting import, a log mapped without a time is refused, and the message
+## counts new, total, removed and skipped rows and names the first repeated time.
+## Seen to fail, each guard removed alone: the refusal ("a log without a time was not
+## refused"), the merge at once when nothing is missing (`import_edit_remap`: "the log
+## was not stored"), the question's number ("a stale answer was taken"), the committed
+## check ("a changed table was not asked again"), the drop in `dropShotLogs` ("Clear shot
+## log left the question open").
 
 import std/[options, os, strutils]
 import std/importutils
-import viewSEG/core/[shotlog, shotlogstore, state]
+import viewSEG/core/[command, jobs, shotlog, shotlogstore, state]
+import viewSEG/core/app/shotimport
 import viewSEG/core/records/[jobqueries, schema, storeprotocol]
 import viewSEG/core/store/db
 import utils/[records, waiting]
 
 privateAccess(AppState)
+
+const
+  Head = "gpstb,note\n" ## a log keyed by GPSTB microseconds, with one user defined column
+  ShotRevision = "SELECT shot_revision FROM job_meta WHERE id = 1"
+  NoteSql = "SELECT count(*) FROM job_source_text WHERE value = "
 
 const Csv = "sequence,file number,source line,shot point,index,status,note,gpstb\n" &
   "1,101,10,1000,1,1,alpha,1300000001000000\n" &
@@ -51,6 +69,9 @@ func nth(k: int): string =
 proc said(st: AppState; words: string): bool =
   for e in st.log:
     if words in e.text: return true
+
+proc lastSaid(st: AppState): string =
+  for e in st.log: result = e.text
 
 proc timesSaid(st: AppState; words: string): int =
   for e in st.log:
@@ -275,6 +296,149 @@ proc main*() =
       "earlier row. The first repeat, at time " & $second & " us, has row 2 kept and " &
       "row 3 left out. 1 row has no readable time and is left out."),
       "the report did not name the repeat and the unreadable time"
+  block grown_log_merges_without_a_question:
+    let config = root / "config-grow"
+    var st = start(config)
+    st.openNew(root / "JobGrow")
+    let db = st.recordsFile
+    let two = root / "grow-two.csv"
+    let three = root / "grow-three.csv"
+    writeFile(two, Head & "1300000010000000,a\n1300000020000000,b\n")
+    writeFile(three, Head & "1300000010000000,a\n1300000020000000,b\n1300000030000000,c\n")
+    st.apply Command(kind: ckImportShotLog, logPath: two)
+    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
+    st.apply Command(kind: ckImportShotLog, logPath: three)
+    doAssert st.settle(st.shotLogCount == 2 and st.jobs.active.len == 0),
+      "a grown log was not merged at once"
+    doAssert not st.said("The import waits"), "a grown log asked"
+    doAssert st.said("grow-three imported into the shot table: 1 new, 3 total."),
+      st.lastSaid
+    doAssert jobCount(db) == 3
+    st.apply Command(kind: ckImportShotLog, logPath: three)
+    doAssert st.settle(st.shotLogCount == 3 and st.jobs.active.len == 0)
+    doAssert st.said("grow-three imported into the shot table: 0 new, 3 total.")
+    discard st.shutdown()
+
+  block missing_times_ask_keep_remove_cancel:
+    for answer in ShotImportAnswer:
+      let config = root / ("config-ask-" & $answer)
+      var st = start(config)
+      st.openNew(root / ("JobAsk-" & $answer))
+      let db = st.recordsFile
+      let first = root / "ask-first.csv"
+      let later = root / "ask-later.csv"
+      writeFile(first, Head & "1300000010000000,a\n1300000020000000,b\n")
+      writeFile(later, Head & "1300000020000000,B\n1300000030000000,c\n")
+      st.apply Command(kind: ckImportShotLog, logPath: first)
+      doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
+      st.apply Command(kind: ckImportShotLog, logPath: later)
+      doAssert st.settle(st.shotImportQuestion.asked > 0 and st.jobs.active.len == 0),
+        "a log lacking a stored time did not ask"
+      let q = st.shotImportQuestion
+      doAssert q.missing == 1 and q.name == "ask-later", $q
+      doAssert st.said(importQuestion("ask-later", 1))
+      doAssert jobCount(db) == 2 and st.shotLogCount == 1, "the import wrote before the answer"
+      doAssert cellInt(db, NoteSql & "'c'") == 0
+      st.apply Command(kind: ckAnswerShotImport, shotAsked: q.asked + 1, shotAnswer: answer)
+      doAssert st.said("that shot-log question is not open"), "a stale answer was taken"
+      doAssert st.shotImportQuestion.asked == q.asked
+      let revision = cellInt(db, ShotRevision)
+      st.apply Command(kind: ckAnswerShotImport, shotAsked: q.asked, shotAnswer: answer)
+      doAssert st.settle(st.shotImportQuestion.asked == 0 and st.jobs.active.len == 0)
+      case answer
+      of siaKeep:
+        doAssert st.said("ask-later imported into the shot table: 1 new, 3 total.")
+        doAssert jobCount(db) == 3 and st.shotLogCount == 2
+        doAssert cellInt(db, NoteSql & "'a'") == 1 and cellInt(db, NoteSql & "'B'") == 1
+      of siaRemove:
+        doAssert st.said("ask-later imported into the shot table: 1 new, 2 total, 1 removed.")
+        doAssert jobCount(db) == 2 and st.shotLogCount == 2
+        doAssert cellInt(db, NoteSql & "'a'") == 0, "the removed shot kept its cell"
+      of siaCancel:
+        doAssert st.said("The import of ask-later was cancelled")
+        doAssert jobCount(db) == 2 and st.shotLogCount == 1
+        doAssert cellInt(db, ShotRevision) == revision, "a cancel moved the revision"
+        doAssert cellInt(db, NoteSql & "'c'") == 0
+      discard st.shutdown()
+
+  block table_changed_asks_again:
+    let config = root / "config-changed"
+    var st = start(config)
+    st.openNew(root / "JobChanged")
+    let db = st.recordsFile
+    let first = root / "changed-first.csv"
+    let later = root / "changed-later.csv"
+    writeFile(first, Head & "1300000010000000,a\n1300000020000000,b\n")
+    writeFile(later, Head & "1300000020000000,b\n1300000030000000,c\n")
+    st.apply Command(kind: ckImportShotLog, logPath: first)
+    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
+    st.apply Command(kind: ckImportShotLog, logPath: later)
+    doAssert st.settle(st.shotImportQuestion.asked > 0 and st.jobs.active.len == 0)
+    let q = st.shotImportQuestion
+    # another merge in Keep mode adds time 40 while the question is open
+    var other = Head & "1300000040000000,d\n"
+    let m = guessMap(other)
+    let view = shots(parseShotLog(other, m), m)
+    let id = st.jobs.submit(storeShotLogSpec("other", st.recordsPath), storeShotLogWork(view,
+      m, columnNames(parseShotLog(other, m), m, 2), st.recordsAccess, st.inbox.poster))
+    doAssert st.settle(st.jobs.info(id).get.state == jsDone and st.jobs.active.len == 0)
+    doAssert jobCount(db) == 3
+    st.apply Command(kind: ckAnswerShotImport, shotAsked: q.asked, shotAnswer: siaRemove)
+    doAssert st.settle(st.shotImportQuestion.asked > q.asked and st.jobs.active.len == 0),
+      "a changed table was not asked again"
+    doAssert st.shotImportQuestion.missing == 2
+    doAssert st.said("The shot table changed while changed-later was being merged")
+    doAssert jobCount(db) == 3, "a stale answer wrote"
+    st.apply Command(kind: ckAnswerShotImport, shotAsked: st.shotImportQuestion.asked,
+      shotAnswer: siaRemove)
+    doAssert st.settle(st.shotLogCount == 2 and st.jobs.active.len == 0)
+    doAssert st.said("changed-later imported into the shot table: 1 new, 2 total, 2 removed.")
+    discard st.shutdown()
+
+  block clear_drops_a_waiting_import:
+    var st = start(root / "config-dropped")
+    st.openNew(root / "JobDropped")
+    let db = st.recordsFile
+    let first = root / "dropped-first.csv"
+    let later = root / "dropped-later.csv"
+    writeFile(first, Head & "1300000010000000,a\n1300000020000000,b\n")
+    writeFile(later, Head & "1300000030000000,c\n")
+    st.apply Command(kind: ckImportShotLog, logPath: first)
+    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
+    st.apply Command(kind: ckImportShotLog, logPath: later)
+    doAssert st.settle(st.shotImportQuestion.asked > 0 and st.jobs.active.len == 0)
+    let q = st.shotImportQuestion
+    st.apply Command(kind: ckClearShotLog)
+    doAssert st.settle(st.shotLogCount == 0 and st.jobs.active.len == 0)
+    doAssert st.shotImportQuestion.asked == 0, "Clear shot log left the question open"
+    st.apply Command(kind: ckAnswerShotImport, shotAsked: q.asked, shotAnswer: siaKeep)
+    doAssert st.settle(st.jobs.active.len == 0)
+    doAssert jobCount(db) == 0 and st.shotLogCount == 0, "a dropped import was merged"
+    discard st.shutdown()
+
+  block no_time_is_refused:
+    var st = start(root / "config-notime")
+    st.openNew(root / "JobNoTime")
+    let flat = root / "flat.csv"
+    writeFile(flat, "file number,shot point\n1,100\n")
+    st.apply Command(kind: ckImportShotLog, logPath: flat)
+    doAssert st.settle(st.said("flat was not imported") and st.jobs.active.len == 0),
+      "a log without a time was not refused"
+    doAssert st.said(noTime("flat"))
+    doAssert st.shotLogCount == 0 and jobCount(st.recordsFile) == 0
+    discard st.shutdown()
+
+  block message_counts_skipped_and_duplicates:
+    var st = start(root / "config-diag")
+    st.openNew(root / "JobDiag")
+    let diag = root / "diag.csv"
+    writeFile(diag, Head & "1300000010000000,a\n,b\n1300000020000000,c\n1300000010000000,d\n1300000020000000,e\n")
+    st.apply Command(kind: ckImportShotLog, logPath: diag)
+    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0)
+    doAssert st.said("diag imported into the shot table: 2 new, 2 total. 1 row was " &
+      "skipped: the time could not be read. Time 2021-03-17 "), st.lastSaid
+    doAssert st.said(".000000 UTC is in the file more than once: row 1 was kept and row 4 " &
+      "left out (2 rows left out in all)."), st.lastSaid
     discard st.shutdown()
 
   block transitions:

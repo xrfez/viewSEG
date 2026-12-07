@@ -755,6 +755,7 @@ The table says, for each kind, its class and whether it is offered today.
 | `own position` | look | yes |
 | `receiver gather` | change | yes |
 | `import shot log` | keep | yes |
+| `answer shot import` | never | no |
 | `remove shot log` | keep | yes |
 | `clear shot log` | keep | yes |
 | `remap shot log` | keep | yes |
@@ -837,6 +838,10 @@ Turn agent control on for agents you would let do what you can do in the windows
   You answer in the Messages window; an unanswered ask is refused after
   ten minutes. Saving or importing a layout, resetting the settings (which keeps a backup),
   importing trace edits and removing entries of File memory stay refused at every level.
+  So does answering a shot-log import's question: when the file of an agent's `import shot
+  log` lacks shots the project's shot table holds, the import waits for your Remove, Keep or
+  Cancel in the program; Messages says how many shots it asks about and, once answered, how
+  many shots are new, in the table and removed (`wait` does not wait for the answer).
   Killing and reversing traces never changes the file: the edits are kept beside it,
   as when you make them. A loaded file is never changed. A change of what a save keeps
   follows the level this run is at.

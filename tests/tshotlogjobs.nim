@@ -474,7 +474,7 @@ proc main*() =
     st.apply Command(kind: ckNewProject, projectPath: job)
     doAssert st.settle(st.inProject and st.jobs.active.len == 0), "the project did not open"
     let named = root / "notes.3.tmp"
-    writeFile(named, "n,v\n1,2\n")
+    writeFile(named, "n,v,gpstb\n1,2,1300000001000000\n")
     st.apply Command(kind: ckImportShotLog, logPath: named)
     doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
       "the log was not stored"
@@ -579,10 +579,10 @@ proc main*() =
     discard st.shutdown()
 
   const
-    Table = "# day\nfile;shot;note\n3;12;c\n"
-    TableCase = "# day\n FILE ;Shot; note \n4;13;d\n"
-    TableWide = "# day\nfile;shot;note;extra\n5;14;e;x\n"
-    TableRenamed = "# day\nreel;shot;note\n5;14;e\n"
+    Table = "# day\nfile;shot;note;gpstb\n3;12;c;1300000001000000\n"
+    TableCase = "# day\n FILE ;Shot; note ;gpstb\n4;13;d;1300000001000000\n"
+    TableWide = "# day\nfile;shot;note;gpstb;extra\n5;14;e;1300000001000000;x\n"
+    TableRenamed = "# day\nreel;shot;note;gpstb\n5;14;e;1300000001000000\n"
 
   block remembered_map_on_the_job:
     let path = root / "job-remember.csv"
@@ -591,8 +591,8 @@ proc main*() =
     remembered.delimiter = dlSemicolon
     remembered.skipLines = 1
     remembered.hasHeader = true
-    remembered.roles = @[crText, crSequence, crText]
-    let headers = @["file", "shot", "note"]
+    remembered.roles = @[crText, crSequence, crText, crGpsMicros]
+    let headers = @["file", "shot", "note", "gpstb"]
     let got = runImport(path, remember = true, remembered = remembered, headers = headers)
     doAssert got.st == jsDone, got.error
     doAssert got.sink.result.usedLast, "the remembered map was not used"
@@ -619,12 +619,12 @@ proc main*() =
     doAssert not gotRenamed.sink.result.usedLast, "a renamed header used the remembered map"
     doAssert gotRenamed.sink.result.map.roles[1] == crShotPoint
     var given = remembered
-    given.roles = @[crText, crText, crText]
+    given.roles = @[crText, crText, crText, crGpsMicros]
     let gotGiven = runImport(path, given, given = true, remembered = remembered,
       remember = true, headers = headers)
     doAssert gotGiven.st == jsDone, gotGiven.error
     doAssert not gotGiven.sink.result.usedLast, "a given map was treated as remembered"
-    doAssert gotGiven.sink.result.map.roles == @[crText, crText, crText]
+    doAssert gotGiven.sink.result.map.roles == @[crText, crText, crText, crGpsMicros]
 
   block long_header_does_not_match:
     # A header longer than a shot log's name, after trimming, does not match a
@@ -697,7 +697,7 @@ proc main*() =
     st.apply Command(kind: ckImportShotLog, logPath: table)
     doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
       "the second import did not finish"
-    doAssert st.shotLogMap(0).roles == @[crText, crSequence, crText],
+    doAssert st.shotLogMap(0).roles == @[crText, crSequence, crText, crGpsMicros],
       "the remembered roles were not used"
     doAssert st.said(ColumnsAsLast), "the completion sentence was not said"
     let saidOnce = st.timesSaid(ColumnsAsLast)
@@ -712,7 +712,7 @@ proc main*() =
     # Import a semicolon log whose numbers use a comma, write the project
     # document and read it back, then import the same text with no map: the
     # remembered map is used and the depths are numbers.
-    const Table = "shot;depth\n1;1,5\n2;2,25\n"
+    const Table = "shot;depth;gpstb\n1;1,5;1300000001000000\n2;2,25;1300000002000000\n"
     let job = root / "JobDecimal"
     let table = root / "decimal.csv"
     writeFile(table, Table)
@@ -776,7 +776,7 @@ proc main*() =
     st.apply Command(kind: ckImportShotLog, logPath: table)
     doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
       "the import after reopen did not finish"
-    doAssert st.shotLogMap(0).roles == @[crText, crSequence, crText],
+    doAssert st.shotLogMap(0).roles == @[crText, crSequence, crText, crGpsMicros],
       "the map was not remembered after reopen"
     doAssert st.said(ColumnsAsLast)
     discard st.shutdown()
@@ -787,9 +787,9 @@ proc main*() =
     let exact = root / "state-exact-header.csv"
     let longer = root / "state-long-header.csv"
     let other = root / "state-other-header.csv"
-    writeFile(exact, prefix & ";shot\n1;2\n")
-    writeFile(longer, prefix & "X;shot\n3;4\n")
-    writeFile(other, prefix & "Y;shot\n5;6\n")
+    writeFile(exact, prefix & ";shot;gpstb\n1;2;1300000001000000\n")
+    writeFile(longer, prefix & "X;shot;gpstb\n3;4;1300000001000000\n")
+    writeFile(other, prefix & "Y;shot;gpstb\n5;6;1300000001000000\n")
     var st = start(root / "config-long-header")
     st.apply Command(kind: ckNewProject, projectPath: job)
     doAssert st.settle(st.inProject and st.jobs.active.len == 0)
@@ -842,7 +842,7 @@ proc main*() =
     st.apply Command(kind: ckImportShotLog, logPath: wide)
     doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
       "the wide import did not finish"
-    doAssert st.shotLogWidth(0) == 4, "the extra column was not read"
+    doAssert st.shotLogWidth(0) == 5, "the extra column was not read"
     doAssert st.shotLogMap(0).roles[1] == crShotPoint, "an extra column used the remembered map"
     doAssert not st.said(ColumnsAsLast), "a guess said the remembered sentence"
     discard st.shutdown()
@@ -888,16 +888,16 @@ proc main*() =
     st.apply Command(kind: ckRemapShotLog, logIndex: 0, logMap: changed)
     doAssert st.settle(st.jobs.active.len == 0 and st.shotLogMap(0).roles[1] == crSequence)
     var given = changed
-    given.roles = @[crText, crText, crText]
+    given.roles = @[crText, crText, crText, crGpsMicros]
     st.apply Command(kind: ckImportShotLog, logPath: table, logMap: given, logMapped: true)
     doAssert st.settle(st.shotLogCount == 2 and st.jobs.active.len == 0),
       "the given import did not finish"
-    doAssert st.shotLogMap(1).roles == @[crText, crText, crText], "the given map was not used"
+    doAssert st.shotLogMap(1).roles == @[crText, crText, crText, crGpsMicros], "the given map was not used"
     doAssert not st.said(ColumnsAsLast), "a given map said the remembered sentence"
     st.apply Command(kind: ckImportShotLog, logPath: table)
     doAssert st.settle(st.shotLogCount == 3 and st.jobs.active.len == 0),
       "the import after a given map did not finish"
-    doAssert st.shotLogMap(2).roles == @[crText, crText, crText],
+    doAssert st.shotLogMap(2).roles == @[crText, crText, crText, crGpsMicros],
       "the given map was not remembered"
     doAssert st.said(ColumnsAsLast)
     discard st.shutdown()

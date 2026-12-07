@@ -65,10 +65,16 @@ proc openNew(st: var AppState; job: string) =
   doAssert st.settle(st.inProject and st.recordsReady and st.jobs.active.len == 0),
     "the project did not open"
 
+proc keepAsked(st: var AppState) =
+  ## Answers Keep when an import asks about shots the other log brought.
+  let q = st.shotImportQuestion
+  if q.asked > 0:
+    st.apply Command(kind: ckAnswerShotImport, shotAsked: q.asked, shotAnswer: siaKeep)
+
 proc importBoth(st: var AppState; a, b: string) =
   st.apply Command(kind: ckImportShotLog, logPath: a)
   st.apply Command(kind: ckImportShotLog, logPath: b)
-  doAssert st.settle(st.shotLogCount == 2 and st.jobs.active.len == 0),
+  doAssert st.settle((st.keepAsked(); st.shotLogCount == 2 and st.jobs.active.len == 0)),
     "the logs were not stored"
 
 proc main*() =

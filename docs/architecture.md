@@ -1845,6 +1845,8 @@ type
     refIndexAsk: RefIndexAsk # core/app/refindexask: a window's reference stores and
                              # generates in flight, the last one whose archive index
                              # could not be read (the window's "Overwrite index")
+    shotImport: ShotImport   # core/app/shotimport: shot-log imports between their read and
+                             # their merge into the shot table, with the Remove/Keep question
     inbox: Inbox             # Poster handles for workers; freed with the last handle
     disk: DiskIo             # core/diskio: the session log, settings and layouts, off this thread
     watch: FolderWatch       # core/watch: the folder listed and the open files, looked at

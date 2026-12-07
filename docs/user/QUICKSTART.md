@@ -1847,6 +1847,16 @@ button; View brings it back). It works with no project open: the window then say
 is for this run only. With a project
 open, the window names the project.
 
+In a project the log goes into the project's shot table, matched by each shot's time: a
+time already there takes the file's values, a new time is added. A log needs a **GPSTB** or a
+**Time (UTC)** column; without one it is not imported and Messages says why. When the table
+holds shots the file does not have, the program asks first: **Remove** takes them out with
+their results, **Keep** leaves them, **Cancel** imports nothing. A running log that only grows
+goes in without a question. Messages then says how many shots are new, how many the table
+holds, how many were removed, how many rows were skipped because their time could not be
+read, and the first time the file holds twice (the first row is kept; change the time in the
+file and import it again).
+
 The top line gives the file name, how many rows and columns, and how many problems the
 reader found. **Columns...** shows how the table was read: the delimiter, lines to skip,
 whether the first row is a header, whether a time written as a calendar date is UTC or GPS,

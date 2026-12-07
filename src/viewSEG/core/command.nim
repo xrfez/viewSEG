@@ -64,6 +64,12 @@ type
     obaChoose = "choose"
       ## use the set named; an empty name sets no binary header value
 
+  ShotImportAnswer* = enum
+    ## The user's answer when an imported shot log lacks shots the table holds.
+    siaRemove = "remove" ## delete those shots with their results
+    siaKeep = "keep"     ## leave them in the table
+    siaCancel = "cancel" ## import nothing
+
   CommandKind* = enum
     ckOpen = "open"                      ## open files (one interactive job each) and keep them open
     ckBrowse = "browse"                  ## list files and folders in the file list
@@ -282,7 +288,11 @@ type
       ## collect one receiver station's trace from every listed seismic file into one record
       ## held in memory, for looking at; read-only, nothing is written, on a job
     ckImportShotLog = "import shot log"
-      ## read a shot log and keep it; stored in the project when one is open and writable
+      ## read a shot log and keep it; merged by time into the shot table when the project is
+      ## open and writable: shots of the table the file lacks wait for the user's Remove or Keep
+    ckAnswerShotImport = "answer shot import"
+      ## the user's answer to an import's question: remove the table's shots the file lacks,
+      ## keep them, or cancel the import; the user's alone, never an agent's
     ckRemoveShotLog = "remove shot log"
       ## drop a loaded shot log; a writable project also drops its copy
     ckClearShotLog = "clear shot log"
@@ -804,6 +814,9 @@ type
       logRow*: int ## ckEditShotCell: the data row
       logCol*: int ## ckEditShotCell: the column
       logCell*: string ## ckEditShotCell: the new cell text
+    of ckAnswerShotImport:
+      shotAsked*: int ## the question answered (`shotImportAsked`); another one is ignored
+      shotAnswer*: ShotImportAnswer
     of ckAddLeap, ckRemoveLeap, ckReloadLeaps, ckResetLeaps:
       leapYear*: int ## ckAddLeap: the year
       leapMonth*: int ## ckAddLeap: the month

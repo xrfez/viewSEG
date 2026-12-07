@@ -690,7 +690,7 @@ proc main*() =
     withFixtures fx:
       let project = fx.dir / "Job"
       let csv = fx.dir / "shots.csv"
-      writeFile(csv, "file number,shot point\n1,100\n")
+      writeFile(csv, "file number,shot point,gpstb\n1,100,1300000001000000\n")
       let sample = fx.surveySegy()
       let input = fx.dir / "input"
       let dest = fx.dir / "output"
