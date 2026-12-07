@@ -188,7 +188,9 @@ index** keeps the old file beside it as `index.nif.damaged` (over an older one) 
 a new index holding the reference being stored or generated alone. The references the old
 index listed leave the archive; their SEG-Y files stay in the folder (the archive says how
 many are not in the index) and the new reference never takes one's file name. If the old
-file cannot be moved aside, the message says so and the folder is left as it was. If the
+file cannot be moved aside, the new reference's SEG-Y is removed, the message says the
+index could not be moved, and the folder is left as it was. If that SEG-Y cannot be
+removed either, the message names it and where it was left. If the
 old file was moved aside but the new index cannot be written, the new reference's SEG-Y
 is removed and the old index is put back, so the folder is left as it was. If either of
 those cannot be done, the message names exactly what is left and where. Only

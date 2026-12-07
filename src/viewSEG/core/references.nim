@@ -1440,14 +1440,18 @@ proc undoFreshStore(folder, written: string): string =
 proc setAside(folder, written: string) =
   ## Moves the index file aside as `index.nif.damaged` (over an older one).
   ## When that fails, the reference file `written` is removed again and
-  ## `IOError` says why: the folder is as it was.
+  ## `IOError` says why: the folder is as it was. When that removal fails
+  ## too, the message names the SEG-Y left behind and where.
   let path = indexPath(folder)
   try:
     fs.moveFile(path, path & ".damaged")
   except CatchableError as e:
-    discard fs.tryRemoveFile(folder / written)
-    raise newException(IOError, path & " could not be set aside as " &
-      ReferenceIndexName & ".damaged: " & e.msg)
+    var msg = path & " could not be set aside as " &
+      ReferenceIndexName & ".damaged: " & e.msg
+    let sgy = folder / written
+    if not fs.tryRemoveFile(sgy):
+      msg.add "; " & sgy & " was left"
+    raise newException(IOError, msg)
 
 proc storeSamples*(folder, name: string; intervalUs: float64; samples: openArray[float32];
     origin: ReferenceOrigin; repair = irNone): string {.gcsafe.} =

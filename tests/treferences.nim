@@ -18,7 +18,9 @@
 ## "the window keeps the sample at 4 ms"; with a damaged index read as
 ## empty and silent, "a damaged index is said". With a failed write of a fresh
 ## index left as `index.nif.damaged` and the new SEG-Y, "a failed index write was not
-## undone"; with that undo's failure not named, "what is left was not named".
+## undone"; with that undo's failure not named, "what is left was not named". With a
+## failed set-aside whose SEG-Y removal also failed, and the message not naming that
+## file, "the SEG-Y left behind was not named".
 
 import std/[algorithm, math, os, strutils]
 import parseSEG
@@ -515,6 +517,53 @@ proc main*() =
     doAssert (indexPath(folder) & ".damaged") in why, "what is left was not named: " & why
     doAssert not fileExists(indexPath(folder))
     doAssert readFile(indexPath(folder) & ".damaged") == oldIndex
+    removeTemp(dir)
+
+  block a_failed_set_aside_names_a_segy_left_behind:
+    # The index cannot be moved aside, and the SEG-Y just written cannot be
+    # removed either. The message names that SEG-Y and where it was left.
+    # Seen to fail: with setAside discarding tryRemoveFile's false, "the SEG-Y
+    # left behind was not named" (the message only said the index could not be moved).
+    let dir = tempDir()
+    let origin = ReferenceOrigin(generated: false, fileName: "a.sgy", trace: 1, fromMs: 0,
+      toMs: 2)
+    let generated = ReferenceOrigin(generated: true, law: rlLinear, f1Hz: 8, f2Hz: 40,
+      durationMs: 20, dtMs: 2, amplitude: 1)
+    for damaged in [true, false]:
+      let folder = referencesFolder(dir / (if damaged: "damaged" else: "unreadable"))
+      let kind = if damaged: "a damaged" else: "an unreadable"
+      discard storeSamples(folder, "keep one", 2000, @[1'f32, 2], origin)
+      let oldFile = folder / loadIndex(folder).entries[0].file
+      if damaged: writeFile(indexPath(folder), "this is not nif")
+      let oldIndex = readFile(indexPath(folder))
+      if damaged:
+        install()
+        fault(indexPath(folder) & ".damaged", fkFail, {foWrite})
+        fault(folder / "r", fkFail, {foWrite})
+      else:
+        setFsHook(proc (op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+          if op in {foOpen, foRead} and path.endsWith("index.nif"):
+            raise newException(OSError, "permission denied")
+          if op == foWrite and (path.endsWith("index.nif.damaged") or path.endsWith(".sgy")):
+            raise newException(OSError, "read-only file"))
+      var why = ""
+      let samples = if damaged: @[5'f32, 6] else: @[7'f32, 8, 9]
+      let stored = if damaged: origin else: generated
+      try:
+        discard storeSamples(folder, "second", 2000, samples, stored, irOverwrite)
+      except CatchableError as e:
+        why = e.msg
+      releaseAll()
+      setFsHook(nil)
+      var leftSgy = ""
+      for kind, p in walkDir(folder):
+        if kind == pcFile and p.extractFilename.endsWith(".sgy") and p != oldFile:
+          leftSgy = p
+      doAssert leftSgy.len > 0, kind & " index: the new SEG-Y was not left: " & why
+      doAssert leftSgy in why, kind & " index: the SEG-Y left behind was not named: " & why
+      doAssert "could not be set aside as index.nif.damaged" in why, why
+      doAssert readFile(indexPath(folder)) == oldIndex, kind & " index was changed"
+      doAssert not fileExists(indexPath(folder) & ".damaged"), kind & " index was moved aside"
     removeTemp(dir)
 
   echo "treferences: ok"
