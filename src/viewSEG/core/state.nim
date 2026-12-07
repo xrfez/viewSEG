@@ -10077,6 +10077,14 @@ func leaveAsking*(state: AppState): bool {.inline.} =
   ## Whether a project change waits for the user's answer.
   state.leaveAsk.asking
 
+proc leaveRefusal*(state: AppState; cmd: Command): string =
+  ## Why the project change `cmd` (Close, Open or New, an agent's) is refused
+  ## while ordered writing work runs, before the user is asked to approve it;
+  ## "" when it is not refused or not a project change.
+  if cmd.kind in {ckNewProject, ckOpenProject, ckCloseProject} and state.project.dir.len > 0:
+    let work = state.writingWork
+    if state.leaveAsk.refused(cmd, work): result = refusalWords(work)
+
 proc holdsLeave(state: var AppState; cmd: Command): bool =
   ## Whether the project change `cmd` must not go on now; an agent's is refused
   ## here, in words.

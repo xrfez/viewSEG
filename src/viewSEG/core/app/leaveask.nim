@@ -41,18 +41,24 @@ proc turn*(ask: var LeaveAsk; on: bool) =
   ask.on = on
   if not on: ask.held = none(Command)
 
+func ruleFor(ask: LeaveAsk; cmd: Command; work: openArray[string]): LeaveRule =
+  ## What to do with the project change `cmd` while `work` runs.
+  if cmd.stopsWork or work.len == 0: lrGo
+  elif cmd.origin == coAgent: lrRefuse
+  elif not ask.on: lrGo
+  else: lrAsk
+
+func refused*(ask: LeaveAsk; cmd: Command; work: openArray[string]): bool =
+  ## Whether the project change `cmd` is refused while `work` runs, decided
+  ## without holding it: an agent's is refused before anything else is asked
+  ## of the user, such as approving a write.
+  ask.ruleFor(cmd, work) == lrRefuse
+
 proc consider*(ask: var LeaveAsk; cmd: Command; work: openArray[string]): LeaveRule =
   ## Decides on the project change `cmd` while `work` runs. A newer change takes
   ## the place of one still waiting for an answer.
-  if cmd.stopsWork or work.len == 0:
-    result = lrGo
-  elif cmd.origin == coAgent:
-    result = lrRefuse
-  elif not ask.on:
-    result = lrGo
-  else:
-    result = lrAsk
-    ask.held = some(cmd)
+  result = ask.ruleFor(cmd, work)
+  if result == lrAsk: ask.held = some(cmd)
 
 func asking*(ask: LeaveAsk): bool {.inline.} =
   ## Whether a project change waits for the user's answer.

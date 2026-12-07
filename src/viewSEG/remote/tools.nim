@@ -540,6 +540,9 @@ proc applyCommand(state: var AppState; fe: Frontend; arguments: string;
       inc state.askPass
       passed = true
   elif need == nWrite:
+    # a project change that would stop running work is refused before the user is asked
+    let leave = state.leaveRefusal(c)
+    if leave.len > 0: return refused([leave])
     let door = state.considerWrite(c)
     case door.door
     of wdRefuse: return refused([door.why])
