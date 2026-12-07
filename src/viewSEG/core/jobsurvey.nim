@@ -142,7 +142,7 @@ proc surveyClearSpec*(held: string): JobSpec =
   ## records database) to itself, so a hold on that file keeps it queued.
   ## Survey writes for that database run in submission order.
   JobSpec(title: "Clear survey tables", lane: jlBackground, exclusive: @[held],
-    auto: true, ordered: true, cancellable: false)
+    auto: true, ordered: true, cancellable: false, userWrite: true)
 
 proc surveyClearWork*(access: RecordsAccess; to: Poster): JobWork =
   ## Asks one `clearSurveyRows` of `access.store`. Sends nothing when cancelled

@@ -97,7 +97,7 @@ proc saveSpec*(path: string): JobSpec =
   ## The job that writes a shot log's copy at `path`.
   let name = path.fileName
   JobSpec(title: if name.len == 0: "Save shot log" else: "Save " & name,
-    lane: jlBackground, exclusive: @[path])
+    lane: jlBackground, exclusive: @[path], userWrite: true)
 
 proc removeSpec*(path: string): JobSpec =
   ## The job that removes a project copy at `path`. It needs the path to

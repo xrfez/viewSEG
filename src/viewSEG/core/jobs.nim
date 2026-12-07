@@ -142,6 +142,9 @@ type
     ordered*: bool
       ## A step of ordered work. The Jobs window leaves its queue position and cancellation
       ## to the operation that submitted it.
+    userWrite*: bool
+      ## Work the user ordered that writes: a project change or a quit asks before
+      ## stopping it (`app/leaveask`).
     showWaitingRemove*: bool
       ## Allow removal while this job waits and can be cancelled.
 

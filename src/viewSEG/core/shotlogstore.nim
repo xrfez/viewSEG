@@ -97,7 +97,7 @@ proc storeShotLogSpec*(name, held: string): JobSpec =
   ## The job that merges shot log `name` into the shot table. It needs `held`
   ## (the records database) to itself, so a hold on that file keeps it queued.
   let title = if name.len == 0: "Store shot log" else: "Store " & name
-  JobSpec(title: title, lane: jlBackground, exclusive: @[held], auto: true)
+  JobSpec(title: title, lane: jlBackground, exclusive: @[held], auto: true, userWrite: true)
 
 proc storeShotLogWork*(view: ShotView; map: ShotLogMap; headers: seq[string];
     access: RecordsAccess; to: Poster; geo: ptr SurveyGeometry = nil): JobWork =

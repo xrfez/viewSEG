@@ -13,7 +13,8 @@ type
 
 proc spsExportSpec*(dest: string): JobSpec =
   ## The job that writes `dest`: background, needing `dest` to itself.
-  JobSpec(title: "Export SPS " & dest.extractFilename, lane: jlBackground, exclusive: @[dest])
+  JobSpec(title: "Export SPS " & dest.extractFilename, lane: jlBackground, exclusive: @[dest],
+    userWrite: true)
 
 proc spsExportWork*(view: ShotView; opts: ShotSpsOptions; dest: string;
     sink: SpsSink): JobWork =

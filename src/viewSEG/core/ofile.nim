@@ -293,9 +293,11 @@ proc sameBytes(path, text: string): bool =
   except CatchableError:
     false
 
-proc autoOSpec*(name: string; exclusive: seq[string]): JobSpec =
+proc autoOSpec*(name: string; exclusive: seq[string]; userWrite = true): JobSpec =
   ## The job `autoOWork` runs as: background, needing the places it may write to itself.
-  JobSpec(title: "Make the O file for " & name, lane: jlBackground, exclusive: exclusive, ordered: true)
+  JobSpec(title: "Make the O file for " & name, lane: jlBackground, exclusive: exclusive,
+    ordered: true,
+    userWrite: userWrite)
 
 proc folderProblem*(folders: openArray[string]): string =
   ## Why no file may be written in or removed from the last of `folders`, each in the one before

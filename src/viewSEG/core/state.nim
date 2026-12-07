@@ -6765,7 +6765,8 @@ proc exportEdits(state: var AppState; cmd: Command) =
     r.identity = state.remembered[at].identity
   else: r.identity.size = s.size
   state.exports.add state.jobs.submit(JobSpec(title: "Export the edits of " & s.name,
-    lane: jlInteractive, reads: @[disk]), exportEditsWork(s.filePtr, r, cmd.listPath,
+    lane: jlInteractive, userWrite: true, reads: @[disk]), exportEditsWork(s.filePtr, r,
+    cmd.listPath,
     state.inbox.poster))
 
 proc takeEditsList(state: var AppState; m: sink Msg) =
@@ -6811,7 +6812,8 @@ proc importEdits(state: var AppState; cmd: Command) =
         state.applyOffer(cmd, path, c)
         return
     let job = state.jobs.submit(JobSpec(title: "Import the edits in " &
-      cmd.listPath.extractFilename, lane: jlInteractive), importEditsWork(cmd.listPath,
+      cmd.listPath.extractFilename, lane: jlInteractive, userWrite: true), importEditsWork(
+      cmd.listPath,
       state.sessions[state.shownFile(k)].len, state.inbox.poster))
     state.editImports.add (job, path, cmd.origin, cmd.replaceEdits, "")
 
@@ -7735,7 +7737,7 @@ func layerUnit(l: SurveyLayer): SurveyUnit =
   else: suNotGiven
 
 proc loadSurvey(state: var AppState; path: string; quiet = false;
-    lines = state.settings.join; ordered = false) =
+    lines = state.settings.join; ordered = false; userWrite = false) =
   ## Loads survey file `path` (canonical) on a job, its text line names made
   ## numbers as the import's options `lines` say, unless it is being loaded
   ## already, or is loaded as the file list says it is now with those
@@ -7756,8 +7758,8 @@ proc loadSurvey(state: var AppState; path: string; quiet = false;
     if not quiet: state.log.add(sevInfo, name, name & " is loaded already, as it is now.")
   else:
     let job = state.jobs.submit(JobSpec(title: "Load " & name, lane: jlInteractive,
-      reads: @[path], ordered: ordered, cancellable: not state.inProject),
-      surveyWork(path, state.inbox.poster, lines, state.placeOfSurvey(path)))
+      reads: @[path], ordered: ordered, cancellable: not state.inProject,
+      userWrite: userWrite), surveyWork(path, state.inbox.poster, lines, state.placeOfSurvey(path)))
     inc state.loadSerial
     state.loading.add Loading(job: job, path: path, order: state.loadSerial)
 
@@ -8703,7 +8705,8 @@ proc startJoin(state: var AppState; i: int; cmd: Command; carried = false) =
         inc state.loadSerial
         orders.add (f.path, state.loadSerial)
       else:
-        state.loadSurvey(f.path, quiet = true, lines = cmd.joinOptions, ordered = true)
+        state.loadSurvey(f.path, quiet = true, lines = cmd.joinOptions, ordered = true,
+          userWrite = not carried)
         if state.loading.len > 0 and state.loading[^1].path == f.path:
           loads.add state.loading[^1].job
     elif SharedRelations and f.kind == jkSps and l >= 0 and not cmd.joinOptions.multiComponent:
@@ -8739,7 +8742,7 @@ proc startJoin(state: var AppState; i: int; cmd: Command; carried = false) =
     let s = state.sessions[i]
     let job = state.jobs.submit(JobSpec(title: "Import the survey for " & s.name,
       lane: jlInteractive, reads: reads, ordered: not carried,
-      cancellable: carried or not state.inProject),
+      cancellable: carried or not state.inProject, userWrite: not carried),
       joinReadWork(s.filePtr, s.id, files, cmd.joinOptions, state.inbox.poster, layers, reuse,
         places, reportFlags = not carried))
     state.joining = Joining(job: job, step: jpReading, session: s.id, path: s.path,
@@ -9105,7 +9108,8 @@ proc takeJoinPlan(state: var AppState; m: sink Msg) =
     let relations = if j.relations.isNil: nil else: addr j.relations[]
     j.job = state.jobs.submit(JobSpec(title: "Import the survey for " & s.name,
       lane: jlInteractive, exclusive: @[s.path], ordered: state.inProject and not (j.auto or
-          j.carried), cancellable: j.auto or j.carried or not state.inProject),
+          j.carried), cancellable: j.auto or j.carried or not state.inProject,
+          userWrite: not (j.auto or j.carried)),
       joinApplyWork(s.filePtr, s.path, s.id, addr j.geometry[], j.plan.replace, tableOnly,
         state.jobs.holdRelease, state.inbox.poster, relations, moves, bases))
     j.step = jpJoining
@@ -10157,12 +10161,14 @@ proc startSurveyCopy(state: var AppState; request: SurveyKeep) =
   if request.update:
     p.offer = false
     p.surveyJob = state.jobs.submit(JobSpec(title: "Update the project's survey",
-      lane: jlBackground, exclusive: resource, ordered: true, cancellable: false),
+      lane: jlBackground, exclusive: resource, ordered: true, cancellable: false,
+      userWrite: true),
       updateSurveyWork(p.dir, p.doc.survey, p.originals, state.inbox.poster, pendingO))
   else:
     let found = p.folders.filterIt(it.state == psFound).mapIt(it.path)
     p.surveyJob = state.jobs.submit(JobSpec(title: "Keep the survey in the project",
-      lane: jlBackground, exclusive: resource, ordered: true, cancellable: false),
+      lane: jlBackground, exclusive: resource, ordered: true, cancellable: false,
+      userWrite: not request.mapOnly),
       keepSurveyWork(p.dir, files, (if request.before.len > 0: request.before else: p.doc.survey),
         state.inbox.poster, request.resume, found, relationsOnly = made,
         mergeKinds = request.importData.isSome or request.resume.len > 0, pendingO = pendingO,
@@ -10300,7 +10306,8 @@ proc makeO(state: var AppState; plan: AutoOPlan) =
   var addresses: seq[ptr SurveyGeometry]
   for g in plan.geometries: addresses.add addr g[]
   state.autoJob = state.jobs.submit(autoOSpec(plan.names[0],
-    @[plan.projectDir.partOf(SurveyFolder)]), autoOWork(addresses, addr state.autoSink[]))
+    @[plan.projectDir.partOf(SurveyFolder)], userWrite = not plan.mapOnly), autoOWork(addresses,
+        addr state.autoSink[]))
   for g in plan.geometries: state.holdGeometry(state.autoJob, g)
   state.holdRef(state.autoJob, state.autoSink)
 
@@ -13061,7 +13068,8 @@ proc finishAutoO(state: var AppState; job: JobInfo) =
         state.autoAwaits = sink.path
         state.autoFor = plan.sources
         state.autoMapOnly = plan.mapOnly
-        state.loadSurvey(sink.path, quiet = true, lines = plan.options, ordered = true)
+        state.loadSurvey(sink.path, quiet = true, lines = plan.options, ordered = true,
+          userWrite = not plan.mapOnly)
         if state.loading.len == 0 or state.loading[^1].path != sink.path:
           state.autoAwaits = "" # refused, or loaded already: nothing to wait for
           state.autoFor.setLen 0
@@ -13857,7 +13865,7 @@ proc clearSurvey(state: var AppState; cmd: Command) =
         state.projectChanged()
         let removal = state.jobs.submit(JobSpec(title: "Remove the survey from the project",
           lane: jlBackground, exclusive: @[p.dir.partOf(SurveyFolder)],
-          cancellable: false, ordered: true), clearSurveyWork(p.dir))
+          cancellable: false, ordered: true, userWrite: true), clearSurveyWork(p.dir))
         state.surveyDbJobs.add removal
         state.submitSurveyClear()
       inc p.revision
@@ -15551,7 +15559,8 @@ proc storeReference(state: var AppState; cmd: Command) =
   let span = indexedSpan(s.filePtr, local)
   let repair = repairOf(cmd)
   let job = state.jobs.submit(JobSpec(title: "Store a reference", lane: jlInteractive,
-    reads: @[s.path]), storeWork(s.filePtr, s.path, s.size, local, cmd.refStore.fromMs,
+    reads: @[s.path], userWrite: true), storeWork(s.filePtr, s.path, s.size, local,
+    cmd.refStore.fromMs,
     cmd.refStore.toMs, span.intervalUs, record, s.name, name, state.refsHome, local + 1,
     state.reversedOwnOrRule(s, local), edits.shiftOf(local), cmd.refStore.phaseDeg, repair,
     state.inbox.poster))
@@ -15578,7 +15587,8 @@ proc generateReference(state: var AppState; cmd: Command) =
       state.ignore(cmd, problem)
       return
   let repair = repairOf(cmd)
-  let job = state.jobs.submit(JobSpec(title: "Generate a reference", lane: jlInteractive),
+  let job = state.jobs.submit(JobSpec(title: "Generate a reference", lane: jlInteractive,
+    userWrite: true),
     generateWork(g, state.refsHome, repair, state.inbox.poster))
   if repair == irAsk: state.refIndexAsk.sent(job, Command(kind: ckGenerateReference,
     refGenerate: g))
@@ -15658,7 +15668,8 @@ proc pilotReference(state: var AppState; cmd: Command) =
     if problem.len > 0:
       state.ignore(cmd, problem)
       return
-  discard state.jobs.submit(JobSpec(title: "Store a trace of each record", lane: jlInteractive),
+  discard state.jobs.submit(JobSpec(title: "Store a trace of each record", lane: jlInteractive,
+    userWrite: true),
     pilotRuleWork(rule, state.refsHome, state.inbox.poster))
 
 proc selectReference(state: var AppState; cmd: Command) =
@@ -15828,7 +15839,7 @@ proc copyReference(state: var AppState; cmd: Command) =
     state.ignore(cmd, "no reference was named")
     return
   discard state.jobs.submit(JobSpec(title: "Copy a reference into the project",
-    lane: jlInteractive), copyWork(state.mainRefsHome, state.refsHome, cmd.refId,
+    lane: jlInteractive, userWrite: true), copyWork(state.mainRefsHome, state.refsHome, cmd.refId,
     state.inbox.poster))
 
 proc clearGoneChoice(state: var AppState; name: string; by: CommandOrigin) =
@@ -16379,7 +16390,7 @@ proc importDatabase(state: var AppState; cmd: Command) =
     state.importPath = state.recordsPath
     discard state.diskIo
     state.importJob = state.jobs.submit(
-      JobSpec(title: "Import the records database", lane: jlBackground),
+      JobSpec(title: "Import the records database", lane: jlBackground, userWrite: true),
       importDatabaseWork(state.importFolder, state.importPath, state.project.doc.id,
         state.recordsAccess, addr state.disk, state.inbox.poster))
 
@@ -16402,7 +16413,7 @@ proc backupDatabase(state: var AppState; cmd: Command) =
     let local = state.recordsPath.parentDir
     discard state.diskIo
     state.backupJob = state.jobs.submit(
-      JobSpec(title: "Backup the records database", lane: jlBackground),
+      JobSpec(title: "Backup the records database", lane: jlBackground, userWrite: true),
       backupDatabaseWork(folder, local, state.project.doc.id, state.recordsAccess,
         addr state.disk, state.inbox.poster))
 

@@ -168,7 +168,7 @@ proc cutGatherSpec*(source, dest: string): JobSpec =
   ## The job that cuts `source` into `dest`: background, reading `source`,
   ## needing `dest` to itself. The file must stay open until the job ends.
   JobSpec(title: "Slice " & extractFilename(source), lane: jlBackground, reads: @[source],
-    exclusive: @[dest])
+    exclusive: @[dest], userWrite: true)
 
 proc claimPart(dest: string): string =
   ## An empty file next to `dest`, `<dest>.part-<random>`, created exclusively

@@ -130,7 +130,7 @@ func cutFolderSpec*(folder: string; write: bool): JobSpec =
   ## The job that works on `folder`: background, reading it.
   let name = folder.extractFilename
   JobSpec(title: (if write: "Slice " else: "Check ") & (if name.len == 0: folder else: name),
-    lane: jlBackground, reads: @[folder], auto: not write)
+    lane: jlBackground, reads: @[folder], auto: not write, userWrite: write)
 
 func sliceable*(f: FolderFile): bool {.inline.} =
   ## Whether the file will be written: it can be sliced and takes a shot.

@@ -314,7 +314,7 @@ proc outputBatchSpec*(ask: BatchAsk): JobSpec =
           exclusive.add plans[i].dest
   let name = ask.destRoot.extractFilename
   JobSpec(title: if name.len == 0: "Write files" else: "Write files to " & name,
-    lane: jlBackground, reads: reads, exclusive: exclusive)
+    lane: jlBackground, reads: reads, exclusive: exclusive, userWrite: true)
 
 proc resolvedRoot(path: string): string =
   ## Absolute path, with this path's own links resolved: the whole path when

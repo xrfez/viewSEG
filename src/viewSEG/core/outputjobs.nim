@@ -257,7 +257,7 @@ proc outputSpec*(source, dest: string): JobSpec =
   ## needing `dest` to itself. The file must stay open until the job ends
   ## (`reads` keeps a close from taking it).
   JobSpec(title: "Write " & extractFilename(dest), lane: jlBackground, reads: @[source],
-    exclusive: @[dest])
+    exclusive: @[dest], userWrite: true)
 
 const StepsBackRefusal* =
   "The folder cannot be checked: the path steps back through a folder that does not exist yet."
