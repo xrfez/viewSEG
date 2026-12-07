@@ -7,7 +7,9 @@
 ## - `state`: the file list, the open files, the panels (view, display, gain,
 ##   order, the traces at each position, the edits), the selection, the jobs,
 ##   the newest messages, the survey, the Headers window (its tab, the traces
-##   it is about and what its reader read of them, the file's facts);
+##   it is about and what its reader read of them, the file's facts), and a page of
+##   the project's stored job counts (`jobCounts`: read by the store thread, pending
+##   until it has answered; `agenttables`);
 ## - `headers`: one trace's keys and header fields, read on a job (the
 ##   file's map may be on a drive that does not answer): `askTraceHeaders`,
 ##   then `headersAnswer` in later frames (`remote/control` keeps the call);
@@ -32,6 +34,7 @@ import ../core/[agentask, agentlevel, explain, firstbreaks, gainlabel, geometry,
   treatas, units, versions]
 from ../core/app/agentoptions import componentColourOptionsOf, headersOptionsOf, noiseOptionsOf
 from ../core/app/relaunch import startsAgainWords
+from ../core/records/jobcountread import MaxCountPage
 import protocol, schema, agenttables
 
 type
@@ -104,7 +107,9 @@ const
     StatePart(name: "shotLog",
       about: "The Shot log window's saved option."),
     StatePart(name: "componentColours",
-      about: "The component colours.")]
+      about: "The component colours."),
+    StatePart(name: "jobCounts",
+      about: "A page of the project's stored job counts, read from the database when named.")]
     ## Every part of `state`, in the order the tool names them.
   StateParts* = StatePartList.mapIt(it.name)
     ## The parts readers can request from `state`.
@@ -309,7 +314,12 @@ proc toolList*(): string =
         "`rows` and `offset` are refused when none of them is named, and a non-zero `offset` " &
         "when more than one is. `agent` is the " &
         "level this run is at (and the saved one when it differs), what each class of " &
-         "command may do at it, and `asks` (each a write waiting for an answer: its id, kind, folder and words).",
+         "command may do at it, and `asks` (each a write waiting for an answer: its id, kind, folder and words). " &
+        "`jobCounts` is a page of the project's stored job counts (receivers or shots, the " &
+        "Missing and Quality figures with their errors), read from the database only when named: " &
+        "the first call says `pending`, a later one with the same `jobCounts` gives the page " &
+        "(`columns`, `table`, `summary` on the first page, `next`), bound to its `revision`; " &
+        "`empty` before any count, `stale` when the counts changed since the `after` page.",
      "inputSchema": {"type": "object", "properties": {
        "parts": {"type": "array", "items": {"type": "string", "enum": parts},
          "description": "the parts to give; all when not given"},
@@ -332,7 +342,24 @@ proc toolList*(): string =
            $DefaultRows & ", at most " & $MaxRows & "); `total` says how many there are"},
        "only": {"type": "string", "enum": allFilters,
          "description": "for `picks`: all, picked, unpicked, offModel, offNeighbours, " &
-           "flagged; for `geometry`: all, disagree, noPosition, notJudged (default all)"}},
+           "flagged; for `geometry`: all, disagree, noPosition, notJudged (default all)"},
+       "jobCounts": {"type": "object", "additionalProperties": false,
+         "description": "for `jobCounts`: which page of the stored counts",
+         "properties": {
+           "side": {"type": "string", "enum": ["receivers", "sources"],
+             "description": "receiver stations or shots (default receivers)"},
+           "rows": {"type": "string", "enum": ["missing", "all"],
+             "description": "a positive missing count only, or every row (default missing)"},
+           "sort": {"type": "string", "enum": ["station", "missing", "faults", "unusable"],
+             "description": "by station (shots by time), or the most first; ties by row id " &
+               "(default station)"},
+           "component": {"type": "string", "enum": CountComponents,
+             "description": "the quality figures of all traces or of one component group " &
+               "(default all)"},
+           "limit": {"type": "integer", "minimum": 1, "maximum": MaxCountPage,
+             "description": "the rows in a page (default " & $DefaultRows & ")"},
+           "after": {"type": "string",
+             "description": "the `next` of the page before; leave out for the first page"}}}},
        "additionalProperties": false}},
     {"name": "headers",
      "description": "One trace's keys (geometry, stations, offset, status) and every " &
@@ -1598,13 +1625,9 @@ proc compareJson(state: AppState; fe: Frontend): JsonNode =
       if fe.plotWasDrawn("compare." & key & ".data"):
         result[key] = %*{"explain": explain(kind, facts)}
 
-proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
-  ## The `state` tool. Its table parts (picks, geometry, flaggedStations) give rows, paged,
-  ## only when named; the shortcuts list is given only when `program` is named.
-  ## `rows` and `offset` are refused when no table part is named, a non-zero `offset` when
-  ## more than one is.
-  ## Its survey and project parts include missing grid names and URLs.
-  ## It includes the Explain text of the plots drawn in the windows.
+proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode): string =
+  ## The `state` tool's answer, with `counts` the `jobCounts` part when it was read
+  ## (nil: it was not).
   var n: JsonNode
   let why = args(arguments, n)
   if why.len > 0: return refused([why])
@@ -1650,8 +1673,13 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   if tables > 1 and table.page.offset > 0:
     problems.add "offset: name one table part in `parts`: one table's `next` is not " &
       "another's offset"
+  let countArg = n.getOrDefault("jobCounts")
+  discard countAskOf(countArg, problems)
+  if countArg != nil and (parts == nil or "jobCounts" notin wanted):
+    problems.add "jobCounts: name the part it is for in `parts`"
   for key, _ in n.pairs:
-    if key notin ["parts", "messages", "since", "limit", "panel", "offset", "rows", "only"]:
+    if key notin ["parts", "messages", "since", "limit", "panel", "offset", "rows", "only",
+        "jobCounts"]:
       problems.add "no argument " & escapeJson(key.substr(0, 79))
   if problems.len > 0: return refused(problems)
   var r = newJObject()
@@ -1768,6 +1796,11 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   if "geometry" in wanted: r["geometry"] = state.geometryPart(table)
   if "flaggedStations" in wanted:
     r["flaggedStations"] = flaggedStationsPart(state.surveyImportReport, table.page)
+  if "jobCounts" in wanted:
+    r["jobCounts"] =
+      if counts != nil: counts
+      else: %*{"state": "notAsked", "why": "name jobCounts in `parts` to read a " &
+        "page of the project's stored job counts"}
   if "memory" in wanted:
     let m = state.memoryList
     var files = newJArray()
@@ -1782,6 +1815,30 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
       "listed": m.listed, "listing": m.listing, "count": m.records.len,
       "files": files, "problems": m.problems}
   textResult($r)
+
+proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
+  ## The `state` tool. Its table parts (picks, geometry, flaggedStations) give rows, paged,
+  ## only when named; the shortcuts list is given only when `program` is named.
+  ## `rows` and `offset` are refused when no table part is named, a non-zero `offset` when
+  ## more than one is.
+  ## Its survey and project parts include missing grid names and URLs.
+  ## It includes the Explain text of the plots drawn in the windows. A state that cannot
+  ## change sends no read: its `jobCounts` part says it was not asked.
+  reportOf(state, fe, arguments, nil)
+
+proc stateReport*(state: var AppState; fe: Frontend; arguments: string): string =
+  ## The `state` tool as the agent's calls are answered: a well-formed `jobCounts`
+  ## named in `parts` sends its read to the store thread (`jobCountsPart`) and never
+  ## waits for it; the rest is the same as for a state that cannot change.
+  var n: JsonNode
+  var counts: JsonNode = nil
+  if args(arguments, n).len == 0:
+    let parts = n.getOrDefault("parts")
+    if parts != nil and parts.kind == JArray and %"jobCounts" in parts.elems:
+      var problems: seq[string]
+      let ask = countAskOf(n.getOrDefault("jobCounts"), problems)
+      if problems.len == 0: counts = state.jobCountsPart(ask)
+  reportOf(state, fe, arguments, counts)
 
 # ------------------------------------------------------------- headers --
 

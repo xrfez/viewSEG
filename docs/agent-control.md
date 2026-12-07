@@ -199,6 +199,7 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 | `references` | no | The open reference windows and the Explain texts of their plots. |  |
 | `shotLog` | no | The Shot log window's saved option. |  |
 | `componentColours` | no | The component colours. |  |
+| `jobCounts` | no | A page of the project's stored job counts, read from the database when named. |  |
 
 <!-- state-parts:end -->
 
@@ -518,6 +519,36 @@ new report: compare it between pages to know they are of one table.
 
 With no import yet or no flagged station rows, `total` is 0, `rows` is empty and `notes` says
 so. A state request for all parts gives `total`, `files` and `revision` with no rows.
+
+## Stored job counts
+
+At **look** level, the `jobCounts` part reads a page of the project's stored job counts from
+its records database: the receiver stations or the shots with the figures the Missing traces
+and Trace quality reports read (planned, expected, loaded and missing; traces, unusable, the
+seven fault counts and RMS as a sum and a count with its mean; each with its error), as
+columns and rows in the order of the reports' CSV. The page is read by the database's own
+thread, never while the program waits: the first call says `pending`; ask again with the same
+`jobCounts` and the page comes, once. The part is read only when named in `parts` (a state
+request for all parts says `notAsked`). It never opens a seismic file.
+
+```json
+{"name": "state", "arguments": {"parts": ["jobCounts"],
+  "jobCounts": {"side": "sources", "rows": "all", "sort": "missing", "limit": 100}}}
+```
+
+`jobCounts` takes `side` (`receivers`, the default, or `sources`), `rows` (`missing`, the
+default: a positive missing count only; or `all`), `sort` (`station`, the default: receivers
+by line and point, shots by time; or `missing`, `faults`, `unusable`: the most first; ties go
+by row id), `component` (`all`, or `hydrophone`, `vertical`, `inline`, `crossline` for that
+group's quality figures), `limit` (200, at most 2000) and `after` (the `next` of the page
+before). The answer's `state` is `pending`, `page`, `empty` ("No job counts yet": nothing was
+added, or the counts were cleared), `stale` (the counts changed since the `after` page: read
+again from the first page), `unavailable` (no project is open: job counts belong to a
+project) or `failed`, with `why`. A `page` has its `revision`, `columns`, `table`, `returned`,
+`next` (null on the last page) and, on the first page, `summary`: the rows, the expected,
+loaded and missing counts of valid shots with both measured, `missingPercent` of those
+(null with none), the traces, unusable and fault totals, and the RMS sum, count and mean
+(null at a zero count). A missing value is `null`: unmeasured, never 0.
 
 ## Command kinds and levels
 

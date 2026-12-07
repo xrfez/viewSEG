@@ -137,7 +137,7 @@ import agentlevels, analysis, analysisreader, breaknorm, closer, compare, compar
       vendorfieldjobs,
   traceorder, treatas, underlays, underlaystate, underlaywork, vendorfieldlist, vendorjobs,
   vendormaps, vibjudge, vibprofile, watch, windowbook, zoom
-import records/[jobqueries, schema, storeprotocol, storethread, travelnames]
+import records/[jobcountread, jobqueries, schema, storeprotocol, storethread, travelnames]
 import records/queries except JoinOutcome
 from writeest import sizeWords
 import command
@@ -148,6 +148,7 @@ import app/leaveask
 import app/jobcountsstate
 import app/defaultproject
 import app/crsstate
+import app/jobcountpoll
 import app/[joinreports, surveycount, surveygrids, surveywork]
 import app/refindexask
 import app/relaunch
@@ -1018,6 +1019,7 @@ type
     recordsHome: string ## the configuration folder `rememberFilesIn` was given
     userRecordsPath: string ## the user's own database (`records/records.vsdb`)
     recordsSaid: bool ## that what is remembered cannot be kept was said
+    jobCountPoll: JobCountPoll ## the agent's read of the stored job counts
     writeSaid: bool ## that a write failed was said (until a write is made)
     shotStoreJobs: seq[JobId]
       ## merges of a shot log into the shot table and clears of it still listed
@@ -1971,6 +1973,14 @@ proc recordsAccess*(state: AppState): RecordsAccess =
   ## The way to the records database for a job; none when nothing is remembered in this run.
   if state.recordsOn: RecordsAccess(link: state.records.link, store: state.recordsStore)
   else: RecordsAccess()
+
+proc pollJobCounts*(state: var AppState; ask: CountAsk): CountPollAnswer =
+  ## A page of the stored job counts of the records database open now, for the agent
+  ## (`core/app/jobcountpoll`): pending until the store has answered, then the answer once.
+  if not state.recordsOn:
+    CountPollAnswer(state: cqUnavailable, why: "nothing is remembered in this run")
+  else:
+    state.jobCountPoll.poll(state.records, state.recordsStore, ask)
 
 func remembering*(state: AppState; path: string): tuple[state: RecordState;
     content: int64; identity: FileIdentity; looking: bool] =
@@ -7286,6 +7296,7 @@ proc takeRecords(state: var AppState; m: sink Msg) =
         else: state.lostRecords(i, ans.why)
         return
   of mkRecordsWritten, mkRecordsPage, mkRecordsDone:
+    if m.kind == mkRecordsPage and state.jobCountPoll.take(m.recAnswer): return
     var w: RecWrite
     if not state.recRequests.pop(uint64(m.recAnswer.request), w): return
     var failed = ""

@@ -30,9 +30,12 @@
 ## Import survey report flags, in report order, with the same paging fields and the number
 ## of rows of each survey file.
 
-import std/[algorithm, hashes, json, math, strutils]
+import std/[algorithm, hashes, json, math, options, strutils]
 import parseSEG
 import ../core/[edits, firstbreaks, geometryqc, mapkinds, recordqc, session, state]
+import ../core/app/jobcountpoll
+from ../core/numbertext import toFloatGuarded
+import ../core/records/jobcountread
 
 const
   DefaultRows* = 200   ## the rows a page has unless asked
@@ -593,3 +596,139 @@ proc geometryPart*(state: AppState; ask: TableAsk): JsonNode =
       "else their headers)"
     elif state.joinedOf(state.sessions[i].id) >= 0: "the survey (the file is joined with it)"
     else: "the file's headers")
+
+# ------------------------------------------------------------ job counts ---
+
+const
+  CountComponents* = ["all", "hydrophone", "vertical", "inline", "crossline"]
+    ## `jobCounts`' `component`: all traces, or one component group
+  CountAskKeys = ["side", "rows", "sort", "component", "limit", "after"]
+  NoCountsWords* = "No job counts yet: nothing has been added to the job, or its counts " &
+    "were cleared"
+  StaleWords* = "the counts changed since that page: read again from the first page " &
+    "(leave out `after`)"
+
+func cursorToken*(c: CountCursor): string =
+  ## The `next` of a `jobCounts` page, given back as `after`.
+  [$c.revision.counts, $c.revision.shots, $c.value, $c.line, $c.point, $c.time,
+    $c.id].join(":")
+
+proc cursorOf(token: string; c: var CountCursor): bool =
+  let p = token.split(':')
+  if p.len != 7: return false
+  try:
+    c = CountCursor(started: true, revision: CountRevision(counts: parseBiggestInt(p[0]),
+      shots: parseBiggestInt(p[1])), value: parseBiggestInt(p[2]), line: toFloatGuarded(p[3]),
+      point: toFloatGuarded(p[4]), time: parseBiggestInt(p[5]), id: parseBiggestInt(p[6]))
+    result = true
+  except ValueError:
+    result = false
+
+proc wordOf[T: enum](n: JsonNode; key: string; default: T; problems: var seq[string]): T =
+  result = default
+  let v = n.getOrDefault(key)
+  if v != nil:
+    var names: seq[string]
+    for e in T: names.add $e
+    if v.kind != JString or v.str notin names:
+      problems.add "jobCounts." & key & ": one of " & names.join(", ")
+    else:
+      result = parseEnum[T](v.str)
+
+proc countAskOf*(n: JsonNode; problems: var seq[string]): CountAsk =
+  ## The page `state`'s argument `jobCounts` asks for (an object; nil: the defaults:
+  ## receivers with a positive missing count, by station, all traces, `DefaultRows` rows).
+  result = CountAsk(side: cnReceivers, rows: crMissing, sort: byStation, component: -1,
+    limit: DefaultRows)
+  if n == nil: return
+  if n.kind != JObject:
+    problems.add "jobCounts: an object with " & CountAskKeys.join(", ")
+    return
+  for key, _ in n.pairs:
+    if key notin CountAskKeys:
+      problems.add "jobCounts: no argument " & escapeJson(key.substr(0, 79))
+  result.side = wordOf(n, "side", cnReceivers, problems)
+  result.rows = wordOf(n, "rows", crMissing, problems)
+  result.sort = wordOf(n, "sort", byStation, problems)
+  let c = n.getOrDefault("component")
+  if c != nil:
+    if c.kind != JString or c.str notin CountComponents:
+      problems.add "jobCounts.component: one of " & CountComponents.join(", ")
+    else:
+      result.component = CountComponents.find(c.str) - 1
+  let l = n.getOrDefault("limit")
+  if l != nil:
+    if l.kind != JInt or l.num notin 1..MaxCountPage:
+      problems.add "jobCounts.limit: a whole number from 1 to " & $MaxCountPage
+    else:
+      result.limit = int(l.num)
+  let a = n.getOrDefault("after")
+  if a != nil and (a.kind != JString or not cursorOf(a.str, result.after)):
+    problems.add "jobCounts.after: the `next` of an earlier page"
+
+func cellJson(x: Option[int64]): JsonNode =
+  if x.isSome: %x.get else: newJNull()
+
+func cellJson(x: Option[float64]): JsonNode =
+  if x.isSome: num(x.get) else: newJNull()
+
+func countRowJson(side: CountSide; r: CountRow): JsonNode =
+  ## One row in the order of `csvHeader`: the same values as the CSV line.
+  result = newJArray()
+  if side == cnSources:
+    result.add %r.time
+    result.add %r.valid
+    result.add %r.status
+  for x in [num(r.line), num(r.point), cellJson(r.planned), cellJson(r.expected),
+      cellJson(r.loaded), cellJson(r.missing), cellJson(r.errorPlanned),
+      cellJson(r.errorExpected), cellJson(r.errorLoaded), cellJson(r.traces),
+      cellJson(r.unusable)]:
+    result.add x
+  for f in CountFault: result.add cellJson(r.faults[f])
+  for x in [cellJson(r.rmsSum), cellJson(r.rmsCount), num(rmsMean(r)),
+      cellJson(r.errorTraces), cellJson(r.errorUnusable)]:
+    result.add x
+  for f in CountFault: result.add cellJson(r.errorFaults[f])
+  result.add cellJson(r.errorRmsSum)
+  result.add cellJson(r.errorRmsCount)
+
+func summaryJson(s: CountSummary): JsonNode =
+  var faults = newJObject()
+  for f in CountFault: faults[$f] = %s.faults[f]
+  %*{"rows": s.rows, "expected": s.expected, "loaded": s.loaded, "missing": s.missing,
+    "missingPercent": num(s.missingPercent), "traces": s.traces, "unusable": s.unusable,
+    "faults": faults, "rmsSum": num(s.rmsSum), "rmsCount": s.rmsCount,
+    "rmsMean": num(rmsMean(s.rmsSum, s.rmsCount))}
+
+func jobCountsPart*(answer: CountPollAnswer; ask: CountAsk): JsonNode =
+  ## The `jobCounts` part: the asked page of the stored counts as columns and rows
+  ## (the CSV's columns and values), its revision, its summary (first page) and the
+  ## `next` token; or the state of the read in words.
+  result = %*{"state": $answer.state, "side": $ask.side, "rows": $ask.rows,
+    "sort": $ask.sort, "component": CountComponents[ask.component + 1], "limit": ask.limit,
+    "hardCap": MaxCountPage}
+  case answer.state
+  of cqPending:
+    result["why"] = %"the page is being read from the project's database: ask again"
+  of cqUnavailable, cqFailed:
+    result["why"] = %answer.why
+  of cqAnswered:
+    let page = answer.page
+    result["state"] = %($page.state)
+    result["revision"] = %*{"counts": page.revision.counts, "shots": page.revision.shots}
+    case page.state
+    of cpEmpty: result["why"] = %NoCountsWords
+    of cpStale: result["why"] = %StaleWords
+    of cpPage:
+      result["columns"] = %csvHeader(ask.side).split(',')
+      var rows = newJArray()
+      for r in page.rows: rows.add countRowJson(ask.side, r)
+      result["table"] = rows
+      result["returned"] = %page.rows.len
+      if page.summary.isSome: result["summary"] = summaryJson(page.summary.get)
+      result["next"] = if page.next.isSome: %cursorToken(page.next.get) else: newJNull()
+
+proc jobCountsPart*(state: var AppState; ask: CountAsk): JsonNode =
+  ## The `jobCounts` part of the records database open now: sends the read when it is
+  ## not under way (`pollJobCounts`); never waits for it.
+  jobCountsPart(state.pollJobCounts(ask), ask)

@@ -126,6 +126,14 @@
 ## keep"; without the opaque alpha, "component colours kept an alpha"; without leaving an
 ## unchanged colour alone, "component colours changed an omitted field"; without the strip,
 ## "component colours did not take".
+## The stored job counts (`jobCounts`): with the user's own database the read is pending,
+## then unavailable; in a new project empty; with counts, a page equal to the reports' page
+## and CSV (figures and errors, 64-bit), its `next` page, then stale once the revision moved;
+## a limit past the cap, an unknown side, a broken `after`, or `jobCounts` without its part
+## are refused; a state call for all parts sends no read; no job or seismic file is opened.
+## Without the mail arm in `takeRecords`, "the job-count read was never answered"; without
+## the part check in `reportOf`, `{"parts":["map"],"jobCounts":{}}` was answered; with the
+## read sent for every call, "a read was sent unasked".
 
 import std/[base64, importutils, json, math, monotimes, options, os, sequtils, sets, strutils,
   tables, times]
@@ -137,6 +145,8 @@ import viewSEG/core/app/joinreports
 from viewSEG/core/coordreport import FlaggedStationRange
 import viewSEG/remote/[prompts, protocol, schema, tools]
 import viewSEG/view/maplayers
+import viewSEG/core/store/db
+import viewSEG/core/records/[jobcountread, schema]
 import utils/[fixtures, noisefiles, sigfiles, waiting]
 from utils/breakfiles import arrivalMs, customShot
 
@@ -162,6 +172,71 @@ proc headers(st: var AppState; arguments: string): string =
   doAssert waitUntil((discard st.drainInbox(); st.headersAnswer(ask))), "no answer to " &
     arguments
   ask.answer
+
+proc jobCounts(st: var AppState; arguments: JsonNode): JsonNode =
+  ## The `jobCounts` part once the store has answered; the calls meanwhile say pending and
+  ## the frames drain the inbox.
+  var got: JsonNode = nil
+  doAssert waitUntil((discard st.drainInbox();
+    got = st.stateReport(Frontend(), $arguments).body["jobCounts"];
+    got["state"].getStr != "pending")), "the job-count read was never answered"
+  got
+
+proc jobCountsPart() =
+  ## The agent's page of the stored job counts, read by the store thread.
+  withFixtures fx:
+    var st = initAppState()
+    defer: discard st.shutdown()
+    st.rememberFilesIn(fx.dir / "config")
+    let ask = %*{"parts": ["jobCounts"], "jobCounts": {"rows": "all", "limit": 2}}
+    let first = st.stateReport(Frontend(), $ask).body["jobCounts"]
+    doAssert first["state"].getStr == "pending", $first
+    let mine = st.jobCounts(ask)
+    doAssert mine["state"].getStr == "unavailable" and
+      "belong to a project" in mine["why"].getStr, $mine
+    st.apply Command(kind: ckNewProject, projectPath: fx.dir / "project")
+    doAssert st.settle(st.inProject and st.jobs.active.len == 0), "project did not open"
+    let jobsBefore = st.jobs.list.len
+    let empty = st.jobCounts(ask)
+    doAssert empty["state"].getStr == "empty" and "No job counts yet" in empty["why"].getStr,
+      $empty
+    var d = open(st.recordsFile, RecordsAppId, Migrations)
+    d.exec "INSERT INTO job_receiver(id, line, point, expected_sources, loaded_sources, " &
+      "traces, error_loaded) VALUES(1, 10, 1, 10, 7, 5000000000, 0.25), " &
+      "(2, 10, 2, 10, 10, 3, NULL), (3, 10, 3, 4, 1, NULL, NULL)"
+    d.exec "UPDATE job_meta SET counts_started = 1, count_revision = 2"
+    let page = st.jobCounts(ask)
+    doAssert page["state"].getStr == "page" and page["returned"].getInt == 2, $page
+    doAssert page["revision"]["counts"].getInt == 2 and page["summary"]["rows"].getInt == 3
+    # the same figures and errors as the reports' page and CSV
+    let shown = d.readJobCounts(CountAsk(side: cnReceivers, rows: crAll, limit: 2))
+    doAssert page["columns"].to(seq[string]) == csvHeader(cnReceivers).split(',')
+    for i, row in page["table"].elems:
+      var cells: seq[string]
+      for c in row.elems:
+        cells.add(if c.kind == JNull: "" elif c.kind == JFloat: $c.getFloat else: $c)
+      doAssert cells.join(",") == csvLine(cnReceivers, shown.rows[i]),
+        cells.join(",") & " | " & csvLine(cnReceivers, shown.rows[i])
+    doAssert page["table"][0][3].getInt == 10 and page["table"][0][8].getFloat == 0.25 and
+      page["table"][0][9].getInt == 5_000_000_000, $page["table"][0]
+    var next = ask
+    next["jobCounts"]["after"] = page["next"]
+    let second = st.jobCounts(next)
+    doAssert second["state"].getStr == "page" and second["returned"].getInt == 1 and
+      second["next"].kind == JNull and not second.hasKey("summary"), $second
+    d.exec "UPDATE job_meta SET count_revision = 3"
+    let stale = st.jobCounts(next)
+    doAssert stale["state"].getStr == "stale" and stale["revision"]["counts"].getInt == 3, $stale
+    d.close()
+    for bad in [%*{"parts": ["jobCounts"], "jobCounts": {"limit": MaxCountPage + 1}},
+        %*{"parts": ["jobCounts"], "jobCounts": {"side": "shots"}},
+        %*{"parts": ["jobCounts"], "jobCounts": {"after": "1:2"}},
+        %*{"parts": ["map"], "jobCounts": {}}]:
+      doAssert st.stateReport(Frontend(), $bad).isError, $bad
+    let all = st.stateReport(Frontend(), "{}").body["jobCounts"]
+    doAssert all["state"].getStr == "notAsked", "a read was sent unasked"
+    doAssert st.sessions.len == 0 and st.jobs.list.len == jobsBefore,
+      "a job or a seismic file was opened"
 
 proc main*() =
 
@@ -1743,7 +1818,8 @@ proc main*() =
     doAssert p["killed"].len == 0 and p["ruleEdits"].len == 0, "the first record has no rule"
     st.shutdown()
 
-    echo "tagenttools: ok"
+  jobCountsPart()
+  echo "tagenttools: ok"
 
 when isMainModule:
   main()

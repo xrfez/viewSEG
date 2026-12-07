@@ -43,8 +43,19 @@
 ## filter drops station moves), "the check is reported done with the filter off".
 ## With the flagged stations given every row from the offset whatever the page's limit, the
 ## overview check; with any of their three `notes` left out, the check of that reply.
+##
+## The stored job counts (`jobCounts`): pending, unavailable and failed say so in words;
+## an empty table says no counts yet, a stale cursor says to start again; a page gives the
+## CSV's columns and values, its revision, the summary and a `next` that `after` takes back.
+## A limit past the hard cap, an unknown side, component or argument, and a broken `after`
+## are refused. With the page cap not checked in `countAskOf`, "a limit past the cap was
+## taken"; with `after` not checked, "a broken after was taken". One read is under way at
+## a time: the same question does not send it again, an answer is taken only for the read
+## under way and given once, and only for its own question and store. With the request id
+## not compared in `take`, "another request's answer was taken"; with the question not
+## compared in `poll`, "an answer held for one question was given for another".
 
-import std/[atomics, json, math, monotimes, os, sequtils, strutils]
+import std/[atomics, json, math, monotimes, options, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[agentlevel, edits, firstbreaks, geometry, inspector, jobs, join, mapkinds,
   orientation,
@@ -52,6 +63,9 @@ import viewSEG/core/[agentlevel, edits, firstbreaks, geometry, inspector, jobs, 
   viewport]
 import viewSEG/core/app/joinreports
 from viewSEG/core/coordreport import FlaggedStationRange
+import viewSEG/core/app/jobcountpoll
+import viewSEG/core/inbox
+import viewSEG/core/records/[jobcountread, storeprotocol, storethread]
 import viewSEG/remote/[protocol, agenttables, strips, tools]
 import utils/[breakfiles, fixtures, waiting]
 
@@ -107,6 +121,80 @@ proc context(base = 1000): PickContext =
 proc table(b: FirstBreaks; only = ""; page = Page(offset: 0, limit: 100); base = 1000;
     edits = FileEdits(); ctx = context()): JsonNode =
   picksTable(b, keysOf(10), edits, ctx, only, page)
+
+proc jobCountTables() =
+  let ask = CountAsk(side: cnSources, rows: crAll, limit: 1)
+  for (state, why) in [(cqPending, "ask again"), (cqUnavailable, "no store"),
+      (cqFailed, "disk")]:
+    let part = jobCountsPart(CountPollAnswer(state: state, why: why), ask)
+    doAssert part["state"].getStr == $state and why in part["why"].getStr, $part
+    doAssert not part.hasKey("table") and part["side"].getStr == "sources"
+  let empty = jobCountsPart(CountPollAnswer(state: cqAnswered,
+    page: CountPage(state: cpEmpty, revision: CountRevision(counts: 0, shots: 4))), ask)
+  doAssert empty["state"].getStr == "empty" and empty["why"].getStr == NoCountsWords
+  let stale = jobCountsPart(CountPollAnswer(state: cqAnswered,
+    page: CountPage(state: cpStale, revision: CountRevision(counts: 5, shots: 4))), ask)
+  doAssert stale["state"].getStr == "stale" and stale["revision"]["counts"].getInt == 5
+  let row = CountRow(id: 9, line: 5.0, point: 2.5, time: 1_700_000_000_000_001, valid: false,
+    status: "void, late", expected: some(20'i64), loaded: some(0'i64),
+    rmsSum: some(3.0), rmsCount: some(2'i64), errorLoaded: some(0.125))
+  let next = CountCursor(started: true, revision: CountRevision(counts: 5, shots: 4),
+    value: -3, line: 1.5, point: 2.25, time: 7, id: 9)
+  let page = jobCountsPart(CountPollAnswer(state: cqAnswered, page: CountPage(state: cpPage,
+    revision: next.revision, rows: @[row], next: some(next),
+    summary: some(CountSummary(rows: 1, rmsSum: 3.0, rmsCount: 2)))), ask)
+  doAssert page["columns"].to(seq[string]) == csvHeader(cnSources).split(',')
+  var cells: seq[string]
+  for c in page["table"][0].elems:
+    cells.add(case c.kind
+      of JNull: ""
+      of JFloat: $c.getFloat
+      of JBool: (if c.getBool: "1" else: "0")
+      of JString: (if ',' in c.getStr: "\"" & c.getStr & "\"" else: c.getStr)
+      else: $c)
+  doAssert cells.join(",") == csvLine(cnSources, row), cells.join(",")
+  doAssert page["summary"]["rmsMean"].getFloat == 1.5 and
+    page["summary"]["missingPercent"].kind == JNull, $page["summary"]
+  var problems: seq[string]
+  let back = countAskOf(%*{"after": page["next"].getStr, "side": "sources",
+    "component": "inline", "sort": "unusable"}, problems)
+  doAssert problems.len == 0 and back.after == next and back.component == 2 and
+    back.sort == byUnusable, $problems
+  let plain = countAskOf(nil, problems)
+  doAssert plain.side == cnReceivers and plain.rows == crMissing and plain.component == -1 and
+    plain.limit == DefaultRows and not plain.after.started
+  for (bad, words) in [(%*{"limit": MaxCountPage + 1}, "a limit past the cap was taken"),
+      (%*{"after": "5:4:x:1:2:7:9"}, "a broken after was taken"),
+      (%*{"side": "shots"}, "an unknown side was taken"),
+      (%*{"component": 2}, "a number component was taken"),
+      (%*{"page": 2}, "an unknown argument was taken")]:
+    var found: seq[string]
+    discard countAskOf(bad, found)
+    doAssert found.len == 1, words
+  # one read at a time: an answer is held for its own question and store only
+  var box = initInbox()
+  let th = newStoreThread(box.poster())
+  var poll: JobCountPoll
+  let other = CountAsk(side: cnSources, rows: crAll, limit: 2)
+  doAssert poll.poll(th, StoreId(1), ask).state == cqPending
+  doAssert poll.poll(th, StoreId(1), ask).state == cqPending, "the same read was not kept"
+  var answers: seq[Msg]
+  doAssert waitUntil((box.drainInto(answers); answers.anyIt(it.kind == mkRecordsPage)))
+  let sent = answers.filterIt(it.kind == mkRecordsPage)[0].recAnswer
+  doAssert not poll.take(Answer(request: RequestId(uint64(sent.request) + 7))),
+    "another request's answer was taken"
+  doAssert poll.take(sent)
+  doAssert poll.poll(th, StoreId(1), other).state == cqPending,
+    "an answer held for one question was given for another"
+  doAssert poll.poll(th, StoreId(2), other).state == cqPending
+  doAssert not poll.take(sent), "an older read's answer was taken"
+  answers.setLen 0
+  doAssert waitUntil((box.drainInto(answers); answers.countIt(it.kind == mkRecordsPage) == 2))
+  doAssert poll.take(answers.filterIt(it.kind == mkRecordsPage)[1].recAnswer)
+  let got = poll.poll(th, StoreId(2), other)
+  doAssert got.state == cqUnavailable and got.why.len > 0, $got.state
+  doAssert poll.poll(th, StoreId(2), other).state == cqPending, "an answer was given twice"
+  doAssert th.stop()
 
 proc main*() =
   let page = Page(offset: 0, limit: 100)
@@ -886,4 +974,5 @@ proc main*() =
 
 when isMainModule:
   main()
+  jobCountTables()
   echo "tagenttables: ok"
