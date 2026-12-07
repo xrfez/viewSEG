@@ -21,7 +21,7 @@
 ## `replaceSurvey` does that replace and sets `template_receivers` in the same
 ## transaction.
 
-import std/[hashes, options, sets, tables]
+import std/[algorithm, hashes, options, sets, tables]
 import ../store/db
 
 type
@@ -90,6 +90,17 @@ type
     revision*: int64
     missing*: seq[int64] ## the missing times the question named
 
+  ShotValidity* = enum
+    ## A shot time's state on either side of a merge.
+    svAbsent = "absent" ## not in the table
+    svVoid = "void"     ## in the table, not valid
+    svValid = "valid"   ## in the table, valid
+
+  ValidityChange* = object
+    ## One time whose validity a merge changed: a status change, an insert or a removal.
+    timeUtcUs*: int64
+    before*, after*: ShotValidity
+
   ShotMerge* = object
     ## What `mergeShotLog` did. When `committed` is false nothing was written: the
     ## answer no longer fits the input or the table, and `plan` is the question to
@@ -98,6 +109,7 @@ type
     plan*: ShotMergePlan
     added*, removed*, total*: int ## new shots, shots removed, shots in the table after
     revision*: int64 ## the shot table's revision after the commit
+    changes*: seq[ValidityChange] ## ascending by time
     duplicates*: seq[ShotDuplicate]
     unreadable*: int
 
@@ -302,6 +314,31 @@ func answerShotPlan*(plan: ShotMergePlan; remove: bool): ShotAnswer =
   ShotAnswer(remove: remove, digest: plan.digest, revision: plan.revision,
     missing: plan.missing)
 
+func validity(valid: bool): ShotValidity {.inline.} =
+  if valid: svValid else: svVoid
+
+proc changesOf(input: ShotInput; s: Staging; stored: seq[StoredShot];
+    remove: bool): seq[ValidityChange] =
+  ## Each time whose validity the merge changes. A time the file does not supply a
+  ## status for keeps its validity; a new one without a status is valid.
+  let status = sfStatus in input.fields
+  var held = initHashSet[int64]()
+  for shot in stored:
+    held.incl shot.time
+    let i = s.at.getOrDefault(shot.time, -1)
+    if i < 0:
+      if remove:
+        result.add ValidityChange(timeUtcUs: shot.time, before: validity(shot.valid),
+          after: svAbsent)
+    elif status and (input.rows[i].valid == 1) != shot.valid:
+      result.add ValidityChange(timeUtcUs: shot.time, before: validity(shot.valid),
+        after: validity(input.rows[i].valid == 1))
+  for t, i in s.at:
+    if t notin held:
+      result.add ValidityChange(timeUtcUs: t, before: svAbsent,
+        after: validity(not status or input.rows[i].valid == 1))
+  result.sort(proc (a, b: ValidityChange): int = cmp(a.timeUtcUs, b.timeUtcUs))
+
 proc bindShot(st: Statement; row: ShotRow; fields: set[ShotField]) =
   ## A field the input does not supply gets what a new row starts with.
   template putReal(f: ShotField; i: int; v: Option[float64]) =
@@ -386,7 +423,9 @@ proc mergeShotLog*(db: Database; input: ShotInput; answer: ShotAnswer): ShotMerg
   ## written (a supplied blank clears), the others keep their values. A new time is
   ## inserted with its results NULL; one without a supplied status is valid. With
   ## `answer.remove`, the stored times the file lacks are deleted with their cells
-  ## and results; otherwise they stay.
+  ## and results; otherwise they stay. `changes` lists, from the same transaction,
+  ## each time whose validity the commit changed: a supplied status that differs, an
+  ## insert, a removal. A new shot never takes a removed one's results: it is a new row.
   ##
   ## The answer must be for this input (`digestOf`), and the table must still lack
   ## the times the answer named: when the revision moved, the missing times are read
@@ -406,6 +445,7 @@ proc mergeShotLog*(db: Database; input: ShotInput; answer: ShotAnswer): ShotMerg
       let removing = answer.remove and plan.missing.len > 0
       result = ShotMerge(committed: true, plan: plan, added: plan.added,
         removed: if removing: plan.missing.len else: 0,
+        changes: changesOf(input, s, stored, removing),
         duplicates: s.duplicates, unreadable: s.unreadable)
       db.writeShots(input, s, removing)
       result.total = plan.stored - result.removed + plan.added

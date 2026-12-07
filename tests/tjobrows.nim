@@ -22,7 +22,7 @@
 ## digest not compared, `otherInput` committed ("an answer for another input
 ## committed"). With the missing times not read again when the revision moved,
 ## `staleMissing` committed and removed a time the question never named. With
-## the remove left out, `remove` kept 3 shots.
+## the remove left out, `remove` still held 4 shots instead of 2.
 ## An unconditional zero before a partial survey fill overwrote a stored receiver count.
 ## Skipping a partial fill with no O rows left the previous survey's counts behind.
 ## Keeping counts during a revised O fill left 6 on a receiver it no longer called.

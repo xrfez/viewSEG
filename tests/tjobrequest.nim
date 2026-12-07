@@ -127,6 +127,7 @@ proc main*() =
         answerShotPlan(plan.shotPlan, remove = false))), 30_000)
       doAssert ans.kind == akOk, ans.why
       doAssert ans.shotMerge.committed and ans.shotMerge.total == 2, $ans.shotMerge
+      doAssert ans.shotMerge.changes.len == 2
       doAssert countOf(path, "job_source") == 2, "the merge was not stored"
       doAssert r.th.stop()
 

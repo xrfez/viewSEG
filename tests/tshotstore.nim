@@ -7,13 +7,24 @@
 ## job is still queued writes nothing, and does not log a refusal. A refused ask is
 ## logged once, with the store's words, and not asked again.
 ##
+## The merge returns each time whose validity it changed, in the same transaction:
+## an insert, a status change, a removal. Reordered rows, an unchanged repeat (0
+## new), a file without a status and a Keep change nothing; a Remove lists the
+## removed times. A duplicate time is reported and its first row kept. Cells of a
+## kept time and of an omitted column stay. A time removed and brought back is a
+## new shot without the old one's results.
+##
 ## Seen to fail: with the submit left out of `tookShotSave`, `import_edit_remap`
-## rejected "a saved log did not store three rows".
+## rejected "a saved log did not store three rows". With every row's validity
+## compared whether or not the file supplies a status, `transitions` listed a change
+## for a file without one ("a file without a status changed validity"). With the
+## removals left out of the changes, `transitions` missed the removed times of a
+## Remove.
 
-import std/[os, strutils]
+import std/[options, os, strutils]
 import std/importutils
 import viewSEG/core/[shotlog, shotlogstore, state]
-import viewSEG/core/records/storeprotocol
+import viewSEG/core/records/[jobqueries, schema, storeprotocol]
 import viewSEG/core/store/db
 import utils/[records, waiting]
 
@@ -232,6 +243,71 @@ proc main*() =
       "a refused ask was not logged once"
     doAssert jobCount(st.recordsFile) == 0
     discard st.shutdown()
+
+  block transitions:
+    var d = open(root / "transitions.vsdb", RecordsAppId, Migrations)
+    proc row(t: int64; valid: range[0..1]; note: string; n = 0): ShotRow =
+      ShotRow(inputRow: n, timeUtcUs: some(t), valid: valid, statusText: $valid,
+        cells: @[note])
+    proc input(rows: seq[ShotRow]; fields = {sfStatus}): ShotInput =
+      ShotInput(fields: fields, columns: @[ShotColumn(name: "Note")], rows: rows)
+    proc merge(inp: ShotInput; remove = false): ShotMerge =
+      result = d.mergeShotLog(inp, answerShotPlan(d.planShotMerge(inp), remove))
+      doAssert result.committed
+    proc ch(t: int64; a, b: ShotValidity): ValidityChange =
+      ValidityChange(timeUtcUs: t, before: a, after: b)
+    proc scalar(sql: string): int64 =
+      let st = d.prepare(sql)
+      doAssert st.step(), sql
+      doAssert not st.columnIsNull(0), sql
+      st.columnInt(0)
+    proc isNull(sql: string): bool =
+      let st = d.prepare(sql)
+      doAssert st.step(), sql
+      st.columnIsNull(0)
+    proc note(t: int64): string =
+      let st = d.prepare("SELECT value FROM job_source_text x JOIN job_source s " &
+        "ON s.id = x.source_id WHERE s.time_utc_us = " & $t)
+      if st.step(): st.columnText(0) else: "<none>"
+    try:
+      var r = merge(input(@[row(10, 1, "a"), row(20, 0, "b"), row(30, 1, "c")]))
+      doAssert r.changes == @[ch(10, svAbsent, svValid), ch(20, svAbsent, svVoid),
+        ch(30, svAbsent, svValid)], $r.changes
+      let ten = scalar("SELECT id FROM job_source WHERE time_utc_us = 10")
+      d.exec "UPDATE job_source SET loaded_receivers = 17, fault_spiky = 2 WHERE id = " & $ten
+      r = merge(input(@[row(30, 1, "c"), row(10, 1, "a"), row(20, 0, "b")]))
+      doAssert r.added == 0 and r.total == 3 and r.changes.len == 0, "reordered: " & $r
+      doAssert scalar("SELECT id FROM job_source WHERE time_utc_us = 10") == ten
+      r = merge(input(@[row(30, 1, "c"), row(10, 1, "a"), row(20, 0, "b")]))
+      doAssert r.added == 0 and r.total == 3 and r.changes.len == 0, "repeat: " & $r
+      r = merge(input(@[row(10, 0, ""), row(20, 0, "b"), row(30, 0, "c")], fields = {}))
+      doAssert r.changes.len == 0, "a file without a status changed validity: " & $r.changes
+      r = merge(input(@[row(10, 0, "a"), row(20, 1, "b"), row(30, 1, "c")]))
+      doAssert r.changes == @[ch(10, svValid, svVoid), ch(20, svVoid, svValid)], $r.changes
+      doAssert scalar("SELECT loaded_receivers FROM job_source WHERE id = " & $ten) == 17,
+        "a status change lost the shot's results"
+      r = merge(input(@[row(10, 0, "a"), row(20, 1, "b")]))
+      doAssert r.changes.len == 0 and r.total == 3, "Keep: " & $r
+      doAssert note(30) == "c", "a kept time lost its cell"
+      r = merge(input(@[row(20, 1, "b", 1), row(40, 1, "d", 2), row(40, 0, "x", 3)]),
+        remove = true)
+      doAssert r.changes == @[ch(10, svVoid, svAbsent), ch(30, svValid, svAbsent),
+        ch(40, svAbsent, svValid)], $r.changes
+      doAssert r.added == 1 and r.removed == 2 and r.total == 2, $r
+      doAssert r.duplicates == @[ShotDuplicate(timeUtcUs: 40, firstRow: 2, row: 3)]
+      doAssert note(40) == "d"
+      doAssert scalar("SELECT count(*) FROM job_source_text") == 2, "a removed shot's cells stayed"
+      r = merge(input(@[row(10, 1, "again"), row(20, 1, "b"), row(40, 1, "d")]))
+      doAssert r.changes == @[ch(10, svAbsent, svValid)], $r.changes
+      let back = scalar("SELECT id FROM job_source WHERE time_utc_us = 10")
+      doAssert back != ten, "a removed time came back under its old id"
+      doAssert isNull("SELECT loaded_receivers FROM job_source WHERE id = " & $back),
+        "a new shot took its removed predecessor's results"
+      doAssert isNull("SELECT fault_spiky FROM job_source WHERE id = " & $back)
+      r = merge(input(@[row(50, 0, "e")], fields = {}))
+      doAssert r.changes == @[ch(50, svAbsent, svValid)], "no status: " & $r.changes
+    finally:
+      d.close()
 
   removeDir(root)
   echo "tshotstore: ok"
