@@ -1058,6 +1058,7 @@ type
     profileNoteAt: MonoTime ## when the stored profile last changed, once not yet said
     profileNoteFile: string ## the file of the window that changed it
     openRefusal: string ## the status line when a project was not opened; "" otherwise
+    openRefusals: int ## how often `openRefusal` was said, a repeat of the same words too
     correlateSaid: string ## the sentence logged last, so the same one is not said again
     picksSaid: bool ## the picks sentence was said this run
     correlateLimit: int64
@@ -1794,6 +1795,11 @@ func profileNoted*(state: AppState): bool {.inline.} =
 func openRefusal*(state: AppState): lent string {.inline.} =
   ## The status line's sentence when a project was not opened; "" otherwise.
   state.openRefusal
+
+func openRefusals*(state: AppState): int {.inline.} =
+  ## How many times `openRefusal` was set: a window that closed the line shows it
+  ## again when this grows, whether or not the words changed.
+  state.openRefusals
 
 func correlating*(state: AppState): bool {.inline.} =
   ## Whether a correlation is running.
@@ -10030,7 +10036,9 @@ proc openDefault(state: var AppState; by: CommandOrigin)
 proc openFailed(state: var AppState; sentence: string; tryDefault: bool; refused = false) =
   state.log.add(sevError, "project", sentence)
   let starting = not state.inProject and state.projectGap.dir.len > 0
-  if starting or refused: state.openRefusal = sentence
+  if starting or refused:
+    state.openRefusal = sentence
+    inc state.openRefusals
   if starting and tryDefault: state.openDefault(coWindow)
 
 proc openProject(state: var AppState; dir: string; by: CommandOrigin; make = false;

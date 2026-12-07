@@ -51,6 +51,7 @@ type
     fields*: seq[ReadoutField] ## ... to these, in this order
     choseAmplitude*: bool      ## the user chose what the raw amplitude is read in
     amplitude*: AmplitudeIn    ## ... this
+    closeRefusal*: bool        ## the warning line's close button was clicked
 
 const readoutMenu = "##readoutfields"
 
@@ -686,14 +687,17 @@ proc drawStatusBar*(fonts: Fonts; t: Theme; info: ChromeInfo; job: JobStatus;
   ## or, with the pointer over the map, its coordinates (`mapCursor`); why
   ## the hover lights nothing up in the other view (`linkNote`); a sentence
   ## when the vibrator QC profile was stored (`profileNote`); why a project
-  ## was not opened (`refusal`); the theme and the scale on the right. A
-  ## right click on it opens the menu that chooses the fields.
+  ## was not opened (`refusal`), ending with a button that asks to close
+  ## that line; the theme and the scale on the right. A right click on it
+  ## opens the menu that chooses the fields.
   result = StatusOutput(cancel: NoJob)
   let style = igGetStyle()
   let height = round(igGetFontSize() + 2 * style.FramePadding.y + 2)
   let firstLine = refusal.find('\n')
   let cause = if firstLine < 0: refusal else: refusal.substr(0, firstLine - 1)
-  let wrapWidth = max(1'f32, igGetMainViewport().Size.x - 2 * style.WindowPadding.x)
+  let closeWidth = igCalcTextSize(IconClose.cstring, nil, false, -1).x + 2 * style.FramePadding.x
+  let wrapWidth = max(1'f32, igGetMainViewport().Size.x - 2 * style.WindowPadding.x -
+    style.ItemSpacing.x - closeWidth)
   let warningHeight = if cause.len > 0:
       igCalcTextSize(cause.cstring, nil, false, wrapWidth).y + style.ItemSpacing.y
     else: 0'f32
@@ -703,7 +707,7 @@ proc drawStatusBar*(fonts: Fonts; t: Theme; info: ChromeInfo; job: JobStatus;
     if cause.len > 0:
       igSetCursorPosY(top)
       igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlWarning]))
-      igPushTextWrapPos(0)
+      igPushTextWrapPos(igGetCursorPosX() + wrapWidth)
       igTextUnformatted(cause.cstring, nil)
       igPopTextWrapPos()
       igPopStyleColor(1)
@@ -714,6 +718,14 @@ proc drawStatusBar*(fonts: Fonts; t: Theme; info: ChromeInfo; job: JobStatus;
         igTextUnformatted(refusal.cstring, nil)
         marks.mark("status.refusal.tip:" & refusal)
         igPopTextWrapPos()
+        igEndTooltip()
+      # at the end of the sentence's last line; a small button is one line high
+      igSameLine(0, -1)
+      igSetCursorPosY(top + warningHeight - style.ItemSpacing.y - igGetFontSize())
+      if igSmallButton((IconClose & "##refusal").cstring): result.closeRefusal = true
+      marks.mark("status.refusal.close")
+      if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
+        igTextUnformatted("Close this line (Messages keeps the sentence)", nil)
         igEndTooltip()
     igSetCursorPosY(top + warningHeight)
     igDummy(ImVec2_c(x: 0, y: 0))

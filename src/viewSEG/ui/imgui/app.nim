@@ -189,6 +189,7 @@ type
     running: bool
     agent: AgentControl ## agent control: off until turned on
     statusJob: JobId = NoJob ## the job the status bar showed last frame (it keeps showing it)
+    refusalClosed: int ## `openRefusals` when the user closed the warning line
     agentSocket: string ## where it listens; "" until first needed
     version: string ## the program's version, for agents
     dialogs: DialogHook ## `RunOptions.dialogs`
@@ -1731,7 +1732,8 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     elif fromFile.len > 0: fromFile
     else: withAuxHint(ui.core.correlateNote),
     if ui.core.profileNoted: ProfileStored else: "", ui.core.settings.amplitudeIn,
-    ui.core.openRefusal)
+    if ui.core.openRefusals != ui.refusalClosed: ui.core.openRefusal else: "")
+  if status.closeRefusal: ui.refusalClosed = ui.core.openRefusals
   if status.choseAmplitude:
     ui.core.apply Command(kind: ckSettings,
       settings: ui.core.settings.withAmplitudeIn(status.amplitude))

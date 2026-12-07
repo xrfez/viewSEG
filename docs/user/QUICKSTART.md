@@ -53,6 +53,8 @@ empty project, **Open project...** and **Recent projects** open an existing one,
 default project and leaves it open if it is already active.
 Open and Recent projects check the destination before restarting. If the check fails,
 the reason appears in the status line and the current project stays open.
+Click the x at the end of that warning to close it; it returns if a project is refused again,
+and Messages keeps the sentence.
 New project locks the destination and checks that it is empty before writing the project.
 If creation fails, viewSEG removes the files and empty folders it just made while keeping
 any lock it acquired. The error names any files or folders that could not be removed.

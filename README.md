@@ -138,7 +138,7 @@ it is checking, viewSEG cancels the check, keeps the current project open and al
 another Open. If viewSEG cannot open the requested project at startup or cannot inspect a
 folder passed on the command line due to permissions, it opens the default project. The
 status line and the failed startup Open in Jobs give the reason. Hover over the status
-line's message for the full path.
+line's message for the full path, or click the x at its end to close it.
 If the default also fails, viewSEG shows both
 reasons in a dialog, saves the full paths in the startup log and quits. If viewSEG cannot restart
 after a project change, the message box and log show the system's reason.

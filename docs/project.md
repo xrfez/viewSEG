@@ -720,7 +720,9 @@ viewSEG creates the default if it is missing, including when it is named explici
 cleanup and reporting apply if creating the default fails. If the first project cannot open,
 viewSEG opens the default and keeps the reason above the status readouts. Jobs shows the
 startup Open as failed with that reason. The status tooltip and Messages give the full project
-path. An unreadable
+path. The x at the
+end of that line closes it until a project is refused again; Messages keeps the reason.
+An unreadable
 `project.nif` or a permission error reaching a folder passed at startup triggers that
 fallback even when Reopen last project is enabled. The project folder itself must allow new
 files even when its lock file is writable. If the default also fails, a message box wraps the
