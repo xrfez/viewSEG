@@ -172,6 +172,15 @@ func pairOf*(f: SignatureFacts): SignaturePair =
   SignaturePair(path: f.pair, triggerNs: f.pairTriggerNs, controller: f.info.controller,
     vibrator: f.info.vibrator, fileNumber: f.pairFileNumber, qc: f.pairQc)
 
+func signaturePairOf*(path: string; info: SweepInfo): SignaturePair =
+  ## The `.dat` at `path` as an open of its `.vib` is given it. Empty when `info` is not a
+  ## readable `.dat` whose serial is known. The folder number is not a serial.
+  if path.len == 0 or info.kind != sgDat or info.problem.len > 0 or
+      info.serialFrom == sfNone:
+    return
+  SignaturePair(path: path, triggerNs: info.triggerNs, controller: info.controller,
+    vibrator: info.vibrator, fileNumber: info.fileNumber, qc: info.qc)
+
 func defaultIntervalUs*(k: SignatureKind): float64 =
   ## What a kind's interval is taken to be when nothing else is said.
   if k == sgVib: VibIntervalUs else: DatIntervalUs

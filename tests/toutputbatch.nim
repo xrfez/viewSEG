@@ -35,17 +35,21 @@
 ## A "Sensor serial" part: with the pattern's kinds not passed on, the file
 ## failed `Sensor serial is not in this file.`.
 ##
+## A paired `.vib` is named from its `.dat`'s serial, not the folder number, whether or not it is
+## the open session. Seen to fail: with `openSignature` given no pair, both writes failed
+## `Controller is not in this file.`.
+##
 ## Runs on copies of samples/land/shots.sgy, samples/land/shots.sgd and
 ## samples/vib/vib_uncorrelated.sgd.
 
-import std/[atomics, options, os, sequtils, strutils, times]
+import std/[atomics, options, os, sequtils, strutils, tables, times]
 when defined(windows):
   from std/winlean import nil
 import parseSEG
 import parseSEG/model/traceindex
 import processSEG/core/basic
 import viewSEG/core/[edits, filesystem, identity, jobs, outputbatch, outputjobs, outputnames,
-  panels, sigtypes, state, vendormaps]
+  panels, signatures, sigtypes, state, threads, vendormaps]
 import viewSEG/core/records/storethread
 import utils/[faultyfs, records, sensorfiles, sigfiles, vendorfile, waiting]
 
@@ -1050,6 +1054,106 @@ proc main*() =
     var back = openSeismic(dest / "rec.sgy", keys = true)
     doAssert back.traceEntry(0).numSamples == 48
     back.close()
+
+  block pairedVibNotOpen:
+    ## A ticked `.vib` that is not open. The folder two levels up is 9999; the serial is the
+    ## `.dat`'s. Seen to fail: with `openSignature` given no pair, `Controller is not in this file.`.
+    let src = dir / "pair-closed"
+    let day = src / "9999" / "20010203"
+    createDir(day)
+    discard datFile(day, "sweep.dat", SynthDat(samples: 600, serial: 4321))
+    let vib = vibFile(day, "sweep.vib")
+    let dest = dir / "pair-closed-out"
+    let rel = "9999" / "20010203" / "sweep.vib"
+    let ask = BatchAsk(root: src, destRoot: dest, options: OutputOptions(format: ofSegy),
+      items: @[BatchItem(source: vib, relative: rel)],
+      pattern: OutputPattern(name: "Ctl", separator: nsDot,
+        parts: @[NamePart(kind: npController)]))
+    let got = runBatch(ask, RecordsAccess(), @[])
+    doAssert got.st == jsDone, got.error & " / " & got.wrote.reason
+    let it = itemOf(got.wrote, rel)
+    doAssert it.outcome == boWritten, it.why
+    doAssert it.destination.extractFilename == "4321.sgy", it.destination
+
+  block pairedVibOpenEmpty:
+    ## Opened before the `.dat` was listed: the session has no controller. The `.dat` is on disk
+    ## now. Seen to fail: with that empty signature used as it stood, `Controller is not in this
+    ## file.`.
+    let src = dir / "pair-open"
+    let day = src / "9999" / "20010203"
+    createDir(day)
+    discard datFile(day, "sweep.dat", SynthDat(samples: 600, serial: 4321))
+    let vib = vibFile(day, "sweep.vib")
+    markWorkerThread() # openSignature reads the file: the test thread is the UI thread
+    let opened = openSignature(vib)
+    markUiThread()
+    doAssert opened.signature.info.serialFrom == sfNone, "the open had a controller"
+    let dest = dir / "pair-open-out"
+    let rel = "9999" / "20010203" / "sweep.vib"
+    let ask = BatchAsk(root: src, destRoot: dest, options: OutputOptions(format: ofSegy),
+      items: @[BatchItem(source: vib, relative: rel)],
+      pattern: OutputPattern(name: "Ctl", separator: nsDot,
+        parts: @[NamePart(kind: npController)]))
+    let got = runBatch(ask, RecordsAccess(), @[(path: vib, file: opened.filePtr,
+      edits: FileEdits(), signature: opened.signature)])
+    doAssert got.st == jsDone, got.error & " / " & got.wrote.reason
+    let it = itemOf(got.wrote, rel)
+    doAssert it.outcome == boWritten, it.why
+    doAssert it.destination.extractFilename == "4321.sgy", it.destination
+
+  block listedPairWins:
+    ## The Files list's pair is the one used, not a `.dat` in the output folder. Seen to fail:
+    ## with the caller's pair not returned, `Controller is not in this file.`.
+    let src = dir / "pair-wins"
+    createDir(src)
+    discard datFile(src, "local.dat", SynthDat(samples: 600, serial: 1111))
+    let vib = vibFile(src, "sweep.vib")
+    let elsewhere = dir / "pair-wins-dat"
+    let dat = datFile(elsewhere, "listed.dat", SynthDat(samples: 600, serial: 5555))
+    let dest = dir / "pair-wins-out"
+    let pair = SignaturePair(path: dat, controller: 5555, vibrator: 12, fileNumber: 7001,
+      triggerNs: 1)
+    let ask = BatchAsk(root: src, destRoot: dest, options: OutputOptions(format: ofSegy),
+      items: @[BatchItem(source: vib, relative: "sweep.vib", pair: pair)],
+      pattern: OutputPattern(name: "Ctl", separator: nsDot,
+        parts: @[NamePart(kind: npController)]))
+    let got = runBatch(ask, RecordsAccess(), @[])
+    doAssert got.st == jsDone, got.error & " / " & got.wrote.reason
+    let it = itemOf(got.wrote, "sweep.vib")
+    doAssert it.outcome == boWritten, it.why
+    doAssert it.destination.extractFilename == "5555.sgy", it.destination
+
+  block filesCellPair:
+    ## The pair the Output window passes is the listed `.dat`, not a folder number.
+    var list = FileList()
+    let dat = "/tmp/listed.dat"
+    let vib = "/tmp/listed.vib"
+    list.entries = @[FileEntry(path: dat, name: "listed.dat", kind: fkDat,
+      sweep: SweepInfo(kind: sgDat, controller: 5555, serialFrom: sfFile, fileNumber: 7001))]
+    list.pairs[vib] = dat
+    list.pairs[dat] = vib
+    let pair = list.controllerPairOf(vib)
+    doAssert pair.path == dat and pair.controller == 5555, $pair.controller
+    doAssert list.controllerPairOf(dat).path.len == 0
+    doAssert list.controllerPairOf("/tmp/other.vib").path.len == 0
+
+  block loneVibStillRefused:
+    ## A `.vib` with no `.dat`, in a folder numbered like a serial, still has no controller.
+    let src = dir / "pair-lone"
+    let day = src / "4321" / "20010203"
+    createDir(day)
+    let vib = vibFile(day, "alone.vib")
+    let dest = dir / "pair-lone-out"
+    let rel = "4321" / "20010203" / "alone.vib"
+    let ask = BatchAsk(root: src, destRoot: dest, options: OutputOptions(format: ofSegy),
+      items: @[BatchItem(source: vib, relative: rel)],
+      pattern: OutputPattern(name: "Ctl", separator: nsDot,
+        parts: @[NamePart(kind: npController)]))
+    let got = runBatch(ask, RecordsAccess(), @[])
+    doAssert got.st == jsDone, got.error & " / " & got.wrote.reason
+    let it = itemOf(got.wrote, rel)
+    doAssert it.outcome == boFailed, "a lone .vib was named from its folder"
+    doAssert it.why == "Controller is not in this file.", it.why
 
   doAssert readFile(segy) == sampleSegy and readFile(segd) == sampleSegd
   doAssert readFile(plain) == plainBytes and readFile(edited) == editedBytes and

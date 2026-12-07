@@ -3,8 +3,12 @@
 ## application opens it by kind, or taken from the caller when that file is
 ## already open, and written by the same writer as one file (`writeOutput`).
 ## A vibrator signature file that is not already open is decoded in memory
-## (`openSignature`) and dropped after the write. The source is never
-## modified. A file that cannot be written, or a signature file that cannot
+## (`openSignature`) and dropped after the write. A `.vib` is given the `.dat`
+## of its sweep: the pair the caller passed (`BatchItem.pair`, the Files list's),
+## else the pair a listing of the source folder would make. An open `.vib` whose
+## controller is not known yet takes that pair for its name and a SEG-D write;
+## its samples are not decoded again. A `.vib` with no `.dat` has no controller.
+## The source is never modified. A file that cannot be written, or a signature file that cannot
 ## be decoded, is recorded and the batch goes on. A destination folder that
 ## is the source folder, inside it, or holding it, is refused before anything
 ## is written. A file already open is written as the session holds it: its
@@ -40,7 +44,7 @@ import parseSEG
 import parseSEG/model/traceindex
 import correlatejobs, edits, filejobs, filekinds, filememory, filesystem, identity, jobs,
   join, outputjobs, outputnames, outputnamevalues, references, session, signatures,
-  sigtypes, stationmoves, surveyjobs, threads, tracerules, vendormaps
+  sigtypes, stationmoves, surveyjobs, sweepinfo, sweeppairs, threads, tracerules, vendormaps
 import records/[queries, storeprotocol, storethread]
 
 const
@@ -69,6 +73,9 @@ type
       ## absolute path
     relative*: string
       ## path relative to the source root, sub folders kept
+    pair*: SignaturePair
+      ## The `.dat` of this `.vib`, as the Files list knows it. Empty: the batch pairs the
+      ## source folder itself, by the same rule. A `.dat` and any other file ignore it.
 
   BatchOutcome* = enum
     ## What happened to one file. `$` is the word.
@@ -616,6 +623,99 @@ proc joinForRules(ctx: JobContext; copy: ptr SeismicFile; source: string; ask: B
   {.cast(gcsafe).}:
     discard joinOwnFile(copy, pr.survey, pr.options, pr.moves, pr.tableOnly, progress)
 
+func withController(facts: SignatureFacts; pair: SignaturePair): SignatureFacts =
+  ## `facts` with `pair` recorded the way a decode given that pair records it, when this is a
+  ## `.vib` whose controller is not known yet. An open session's samples stay as they are.
+  if pair.path.len == 0 or facts.kind != sgVib or facts.info.serialFrom != sfNone:
+    return facts
+  result = facts
+  result.pair = pair.path
+  result.pairTriggerNs = pair.triggerNs
+  result.pairFileNumber = pair.fileNumber
+  result.pairQc = pair.qc
+  result.info.controller = pair.controller
+  result.info.serialFrom = sfPair
+  result.info.vibrator = pair.vibrator
+
+proc needsController(kinds: openArray[FileKind]; i: int; item: BatchItem;
+    openFiles: seq[OpenFile]): bool =
+  ## Whether item `i` is a `.vib` whose controller the batch must still find.
+  if item.pair.path.len > 0: return false
+  if not isSignature(kinds, i) or kinds[i] != fkVib: return false
+  let at = passed(openFiles, item.source)
+  if at < 0: return true
+  let sig = openFiles[at].signature
+  sig.kind == sgVib and sig.info.serialFrom == sfNone
+
+proc sweepPairsIn(root: string; stop: proc (): bool {.gcsafe, raises: [].}):
+    Table[string, SignaturePair] =
+  ## The `.dat` of each paired `.vib` under `root`, by the listing's rule (`pairSweeps`).
+  ## Keys are normalised paths. A folder that cannot be read gives none.
+  if root.len == 0 or not fs.dirExists(root): return
+  var capped = false
+  var paths: seq[string] = @[]
+  try:
+    paths = listedNames(@[root], true, capped,
+      proc (found: int): bool {.gcsafe, raises: [].} = not stop())
+  except OSError:
+    return
+  if stop(): return
+  var keys: seq[PairKey] = @[]
+  var dats = initTable[string, SweepInfo]()
+  for path in paths:
+    if stop(): return
+    let kind = sniff(path).sweepKindOf
+    if kind == sgNone: continue
+    var size: int64 = 0
+    try: size = fs.getFileSize(path)
+    except OSError: continue
+    let info = readSweepInfo(path, kind, size)
+    if info.problem.len > 0: continue
+    keys.add pairKeyOf(path, info)
+    if kind == sgDat: dats[normalizedPath(path)] = info
+  let paired = pairSweeps(keys)
+  for vib, dat in paired.pairs:
+    let datKey = normalizedPath(dat)
+    if datKey notin dats: continue
+    let pair = signaturePairOf(dat, dats[datKey])
+    if pair.path.len > 0: result[normalizedPath(vib)] = pair
+
+proc pairRoots(ask: BatchAsk; kinds: openArray[FileKind];
+    openFiles: seq[OpenFile]): seq[string] =
+  ## The folders a `.vib` that still needs a controller is paired in: the source folder, and
+  ## a file's own folder when it is not under that.
+  if ask.root.len > 0 and fs.dirExists(ask.root):
+    result.add normalizedPath(ask.root)
+  for i, item in ask.items:
+    if not needsController(kinds, i, item, openFiles): continue
+    let folder = item.source.parentDir
+    if folder.len == 0 or not fs.dirExists(folder): continue
+    let norm = normalizedPath(folder)
+    var covered = false
+    for r in result:
+      if pathInside(norm, r) or pathInside(item.source, r):
+        covered = true
+        break
+    if not covered: result.add norm
+
+proc scannedPairs(ctx: JobContext; ask: BatchAsk; kinds: openArray[FileKind];
+    openFiles: seq[OpenFile]): Table[string, SignaturePair] =
+  ## Pairs the `.vib` files this batch still has no controller for. The caller's pair wins
+  ## and is not looked up here.
+  let stop = proc (): bool {.gcsafe, raises: [].} = ctx.cancelled
+  for root in pairRoots(ask, kinds, openFiles):
+    if ctx.cancelled: return
+    for vib, pair in sweepPairsIn(root, stop):
+      if vib notin result: result[vib] = pair
+
+func controllerOf(item: BatchItem; scanned: Table[string, SignaturePair]): SignaturePair =
+  ## The `.dat` of `item`: the one the caller passed, else the one a listing of the source
+  ## folder made. Empty when neither knows one.
+  if item.pair.path.len > 0: return item.pair
+  let key = normalizedPath(item.source)
+  if key in scanned: return scanned[key]
+  scanned.getOrDefault(item.source)
+
 proc runBatch(ctx: JobContext; ask: BatchAsk; access: RecordsAccess; openFiles: seq[OpenFile];
     sink: BatchSink) =
   if sink != nil: sink.result = BatchResult(items: @[])
@@ -655,6 +755,12 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; access: RecordsAccess; openFiles: 
     except CatchableError as e:
       let why = if e.msg.len > 0: e.msg else: "the reference could not be read."
       failBatch(sink, why)
+  var scanned = initTable[string, SignaturePair]()
+  var wantScan = false
+  for i, item in writing.items:
+    if needsController(kinds, i, item, openFiles): wantScan = true
+  if wantScan: scanned = scannedPairs(ctx, writing, kinds, openFiles)
+  if ctx.cancelled: stopBatch(sink, writing, plans, 0)
   for i, item in writing.items:
     ctx.setPhase(filePhase(i, count, item.relative))
     if ctx.cancelled: stopBatch(sink, writing, plans, i)
@@ -680,18 +786,19 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; access: RecordsAccess; openFiles: 
       var file: ptr SeismicFile = nil
       var edits: FileEdits
       var signature = SignatureFacts()
+      let pair = controllerOf(item, scanned)
       let at = passed(openFiles, item.source)
       if at >= 0:
         file = openFiles[at].file
         edits = openFiles[at].edits
-        signature = openFiles[at].signature
+        signature = withController(openFiles[at].signature, pair)
       else:
         let progress = proc (done, total: int64): bool {.gcsafe, raises: [].} =
           ctx.progress(int64(doneFiles) * BatchScale + shareOf(done, total),
             int64(count) * BatchScale)
         let kind = kinds[i]
         if kind in SignatureFileKinds:
-          s = openSignature(item.source)
+          s = openSignature(item.source, pair = pair)
         elif kind == fkUnknown:
           let why = refusalOf(item.source)
           if why.len > 0: raise newException(SignatureError, why)
@@ -791,7 +898,7 @@ proc outputBatchWork*(ask: BatchAsk; access: RecordsAccess; openFiles: seq[OpenF
   ## A file in `openFiles` whose path is that item's source is written as it
   ## stands, edits included, and is not closed here; every other file is
   ## opened and closed here (a signature file through `openSignature`, with
-  ## the default choice), and its saved edits are those a session would
+  ## the default choice and the `.dat` of a `.vib`'s sweep), and its saved edits are those a session would
   ## bring back (`savedEdits`: the content its stamp or its hash of every byte
   ## is, in the records database). One file is open at a time. One file failing, including a
   ## signature file that cannot be decoded, does

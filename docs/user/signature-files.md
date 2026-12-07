@@ -414,7 +414,10 @@ share one value (same unit, same curve).
 
 **File > Output...** lists signature files with the other seismic files. A file that is
 not already open is decoded and written as SEG-Y or SEG-D, one file at a time, and then
-dropped. The source is not changed. A file that cannot be decoded is a failed row with
+dropped. A paired `.vib` is named from its `.dat`'s controller, the number Files shows
+for it, including one already open before that `.dat` was listed. The folder it is in is
+not that number. A `.vib` with no `.dat` has no controller, and a name that asks for one
+is refused. The source is not changed. A file that cannot be decoded is a failed row with
 the opener's sentence; the rest of the folder is still written. The output name replaces
 `.dat` or `.vib` with the output extension. When `a.vib` and `a.dat` would otherwise be
 written as one file, each keeps its own extension in the name (`a.vib.sgy`, `a.dat.sgy`),

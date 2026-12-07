@@ -275,6 +275,16 @@ func find*(list: FileList; path: string): int =
   let at = list.place(name, path)
   if at < list.entries.len and list.entries[at].path == path: at else: -1
 
+func controllerPairOf*(list: FileList; path: string): SignaturePair =
+  ## The `.dat` of `.vib` `path` as the Files list shows it: the listed partner's serial.
+  ## Empty when the list has no pair, or the partner is not a listed `.dat`. The folder
+  ## number is not a serial.
+  let partner = list.pairs.getOrDefault(path)
+  if partner.len == 0: return
+  let d = list.find(partner)
+  if d < 0 or list.entries[d].kind != fkDat: return
+  signaturePairOf(partner, list.entries[d].sweep)
+
 const MaxCachedKinds* = 4096
   ## the kinds a `KindCache` keeps at least before it drops those of files no longer listed
 

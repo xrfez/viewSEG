@@ -7,7 +7,8 @@
 ## live edits.
 ##
 ## Ticks are not saved. All and None cover every listed file, including ones
-## the name filter hides. A folder tick counts every file under it.
+## the name filter hides. A folder tick counts every file under it. A `.vib`
+## is named from the Files list's `.dat` when that list has one.
 
 import std/[algorithm, options, os, strutils, tables, times]
 from std/unicode import cmpRunesIgnoreCase
@@ -665,7 +666,8 @@ proc submitRun(ui: var OutputUi; st: AppState) =
   var items: seq[BatchItem] = @[]
   for f in ui.listed:
     if ui.ticks.getOrDefault(f.relative, false):
-      items.add BatchItem(source: f.source, relative: nativeRel(f.relative))
+      items.add BatchItem(source: f.source, relative: nativeRel(f.relative),
+        pair: st.fileList.controllerPairOf(f.source))
   if items.len == 0: return
   var opts = OutputOptions(format: ui.format, revision: ui.revisionFor(
       revisionChoices(ui.format, ui.sourceKinds)), applyReversals: ui.book.reversals,
