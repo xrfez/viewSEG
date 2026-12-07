@@ -4,14 +4,16 @@
 ##
 ## X records say, per shot record, which receiver stations recorded it. O
 ## records say the same per receiver: which source points it recorded.
-## `deriveOFile` takes them from parseSEG's `receiverRelations` (an X record
+## `deriveOFile` takes them from `receiverRelationsBySource` (parseSEG's
+## `receiverRelations` of each source's first-listed spread; an X record
 ## number two sources share read as one record for each source: a shot's
-## receivers are its source's, `receiverRelationsBySource`) and writes
-## them in the revision, line ending and H records of the X file they come
-## from. Several X files give what one file of all their X records gives: each
-## file's field records are numbered on after the ones before, so a shot point
-## shot again in another file is one more trace, as in one file. O records hold
-## one trace per source and receiver station: the channels of a station's
+## receivers are its source's) and writes them in the revision, line ending
+## and H records of the X file they come from. Several X files give what one
+## file of all their X records gives: each file's field records are numbered
+## on after the ones before. A source listed again is not a further trace:
+## with no recorded data to compare, the first-listed spread is the one
+## written (D446). O records hold one trace per source and receiver station:
+## the channels of a station's
 ## further components are not in them, and `OFileSummary` counts what that
 ## leaves out. A receiver gather is never cut in two: one with more traces than
 ## the channel columns hold is an error. The file is written through a
@@ -24,7 +26,7 @@
 ## largest receiver line, and the file's text. Several files add one copy of
 ## their X records, merged; nothing is held per source and receiver pair.
 
-import std/[os, sets, strutils]
+import std/[os, sets, strutils, tables]
 import parseSEG
 import filesystem, jobs, relationcheck, shotlogsps
 
@@ -115,10 +117,14 @@ proc countSources(rels: openArray[SpsRelation]): int =
   seen.len
 
 proc xCounts(g: SurveyGeometry): tuple[stations, channels: int] =
-  ## The stations of `g`'s X records, and their channels (several per station in
-  ## X records that cover a station's components).
+  ## The stations of `g`'s first-listed spreads, and their channels (several
+  ## per station in X records that cover a station's components). A later
+  ## spread of the same source is not counted: it is not written.
+  let listed = g.firstListedSpreads()
   for rec in g.records(rdSource):
     for run in g.relationRuns(rec, rdSource):
+      let src = (run.fixed.line, run.fixed.point)
+      if src in listed and listed[src] != rec: continue
       result.stations += run.stations
       result.channels += run.stations * run.components
 
@@ -201,18 +207,33 @@ proc deriveOFile*(g: SurveyGeometry; head: SpsFile):
   let c = xCounts(g)
   oFileOf(g, head, c.stations, c.channels)
 
+proc keptCounts[T: ref SurveyGeometry | ptr SurveyGeometry](gs: openArray[T]):
+    tuple[stations, channels: int] =
+  ## Stations and channels of each source's first-listed spread, the earlier
+  ## file's when several files list it. A later listing is not written, so it
+  ## is not an overlap and its components are not left out of the O file.
+  var seen = initHashSet[(float64, float64)]()
+  for g in gs:
+    let listed = g[].firstListedSpreads()
+    var here = initHashSet[(float64, float64)]()
+    for rec in g[].records(rdSource):
+      for run in g[].relationRuns(rec, rdSource):
+        let src = (run.fixed.line, run.fixed.point)
+        if src in listed and listed[src] != rec: continue
+        if src in seen: continue
+        result.stations += run.stations
+        result.channels += run.stations * run.components
+        here.incl src
+    for src in here: seen.incl src
+
 proc deriveOFile*[T: ref SurveyGeometry | ptr SurveyGeometry](gs: openArray[T];
     head: SpsFile):
     tuple[file: SpsFile; summary: OFileSummary] =
   ## `deriveOFile` of the X relations of every geometry of `gs`, as of one file
   ## that holds all their X records, one geometry's after the other's.
-  var stations, channels = 0
-  for g in gs:
-    let c = xCounts(g[])
-    stations += c.stations
-    channels += c.channels
-  if gs.len == 1: oFileOf(gs[0][], head, stations, channels)
-  else: oFileOf(mergedX(gs), head, stations, channels)
+  let c = keptCounts(gs)
+  if gs.len == 1: oFileOf(gs[0][], head, c.stations, c.channels)
+  else: oFileOf(mergedX(gs), head, c.stations, c.channels)
 
 const
   MaxChannel = [sps10: 9999'i64, sps21: 99999'i64] ## traces of a gather the columns hold

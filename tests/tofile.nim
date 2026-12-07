@@ -9,16 +9,22 @@
 ## gather is checked by Missing traces the same against the O file as
 ## against the X records it was made from, and the O file loaded with its X
 ## file gives every receiver the X records' sources. Several X files give what
-## one file of their records gives (a shot point shot again in the second is
-## one more trace), the components of every file are counted, a receiver with
-## more traces than SPS 2.1 numbers is an error that names it (nothing is
-## written), and the peak memory of two files is about one file's.
+## one file of their records gives (a source listed again is not a further
+## trace: the first-listed spread is written, D446), the components of every
+## file are counted, a receiver with more traces than SPS 2.1 numbers is an
+## error that names it (nothing is written), and the peak memory of two files
+## is about one file's.
 ##
 ## Seen to fail: with the last O record left out of the file, "not the library's"
-## (land, by the record count); with the H records left out, "H records differ"; with a cancel not
-## checked before the write, "a cancelled job wrote the file". With the pairs of an earlier file left out of a later
-## one, "a pair two files give is not two traces: 9" and "the reshoot on day 2 is lost: 9
-## pairs"; with the components counted by the first file's setting, "components: 0 with the
+## (land, by the record count); with the H records left out, "H records differ";
+## with a cancel not checked before the write, "a cancelled job wrote the file".
+## With the pairs of an earlier file left out of a later one, "a later spread of
+## source 2 was written: 12"; with the reshoot kept as
+## extra traces, "a later spread was written: 12 pairs"; with a later spread of one source
+## written, "deriveOFile wrote a later spread of source 11"; with that spread still counted,
+## overlapped 2; with a later listing in one file counted, "a later listing was counted: one 3
+## two 0"; with a source listed in an earlier file counted again, overlapped 3. With the
+## components counted by the first file's setting, "components: 0 with the
 ## one-component file first"; with a receiver's traces cut into further gathers, "a
 ## receiver's traces were cut into gathers"; with a set of every pair kept for that, "two
 ## files take 43376 KiB at their peak, one 3016 KiB".
@@ -260,6 +266,29 @@ proc main*() =
           for i in 0 ..< run.stations: sources.add run.station(i).point
       doAssert sources == @[src], $rcv & ": " & $sources
 
+  block first_listed_spread_only:
+    # Source 11 record 1 calls 101-102, record 2 calls 201-202. With no shot
+    # to compare, the O file takes the first-listed spread only (D446).
+    var g = initSurveyGeometry()
+    g.addSps(parseSps("H00 SPS format version number   SPS 2.1;\n" &
+      xRec(1, 11, 1, 2, 101, 102) & "\n" & xRec(2, 11, 1, 2, 201, 202)))
+    let made = deriveOFile(g, SpsFile())
+    var heard: seq[(float64, float64)] = @[]
+    for r in made.file.relations:
+      for p in int(r.fromReceiver) .. int(r.toReceiver):
+        heard.add (r.srcPoint, float64(p))
+    doAssert heard.sorted == @[(101.0, 11.0), (102.0, 11.0)],
+      "deriveOFile wrote a later spread of source 11: " & $heard
+    doAssert made.summary.pairs == 2 and made.summary.overlapped == 0, $made.summary
+    let derived = derivedReceiverRecords(g)
+    var sources: seq[float64] = @[]
+    for rec in derived.recordsAt(stationKey(10, 101, 0), rdReceiver):
+      for run in derived.relationRuns(rec, rdReceiver):
+        for i in 0 ..< run.stations: sources.add run.station(i).point
+    doAssert sources == @[11.0], "derived O kept a later spread: " & $sources
+    doAssert derived.recordsAt(stationKey(10, 201, 0), rdReceiver).len == 0,
+      "receiver 201 was derived from a later spread"
+
   block several_channels_per_station:
     let g = geometryOf(root / "samples" / "obn" / "obn.x", true)
     let made = deriveOFile(g, SpsFile())
@@ -375,12 +404,13 @@ proc main*() =
     var back = initSurveyGeometry()
     back.addSps(parseSps(spsText(made.file).text, "both.ops"))
     doAssert back.oPairs == union, "pairs differ: " & $back.oPairs.len & " against " & $union.len
-    doAssert made.summary.pairs == 12, "a pair two files give is not two traces: " &
+    doAssert made.summary.pairs == 9, "a later spread of source 2 was written: " &
       $made.summary.pairs
 
   block several_x_files_are_one_file:
-    # Shot point 5 is shot on day 1 and again on day 2, each day's records numbered from 1:
-    # the two files give what one file of the four shots gives, record for record.
+    # Shot point 5 is listed on day 1 and again on day 2, each day's records numbered from 1.
+    # The later listing is not a second spread (D446): the two files give what one file of
+    # the four shots gives, the first listing of point 5 only.
     const H00 = "H00 SPS format version number   SPS 2.1;"
     let day1 = dir / "day1.x"
     let day2 = dir / "day2.x"
@@ -399,8 +429,11 @@ proc main*() =
     let head = readHead(day1)
     let two = deriveOFile(days, head)
     let one = deriveOFile([whole], head)
-    doAssert two.summary.pairs == 12 and one.summary.pairs == 12,
-      "the reshoot on day 2 is lost: " & $two.summary.pairs & " pairs"
+    doAssert two.summary.pairs == 9 and one.summary.pairs == 9,
+      "a later spread was written: " & $two.summary.pairs & " pairs"
+    doAssert two.summary.overlapped == 0 and one.summary.overlapped == 0,
+      "a later listing was counted: one " & $one.summary.overlapped &
+      " two " & $two.summary.overlapped
     doAssert sameRecords(two.file.relations, one.file.relations),
       "two files give other O records than one: " & $two.file.relations.len & " against " &
       $one.file.relations.len
@@ -409,7 +442,9 @@ proc main*() =
     # one's station is written, and the other is counted.
     let overlap = geometryOf(@[relation(1, 1, 1, 3, 10, 1, 3), relation(1, 1, 3, 5, 10, 3, 5)],
       false)
-    let o = deriveOFile([overlap, overlap], SpsFile())
+    let other = geometryOf(@[relation(1, 2, 1, 3, 10, 1, 3), relation(1, 2, 3, 5, 10, 3, 5)],
+      false)
+    let o = deriveOFile([overlap, other], SpsFile())
     doAssert o.summary.overlapped == 2 and o.summary.pairs == 10, $o.summary
     doAssert "left out" in oFileSentences(o.summary, "o.ops", ["a.x", "b.x"])
 

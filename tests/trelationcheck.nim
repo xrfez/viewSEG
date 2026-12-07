@@ -1,10 +1,15 @@
 ## Missing and job call resolution agree on the distinct receivers in a shot's X record.
 ## Skipping the station-mode byPoint recount in shotCheckInGeometry counted the same
 ## receiver twice when the X record listed it at two indices.
+##
+## Seen to fail: with every spread of a source kept, "a later spread of source 11 was
+## written: @[(101.0, 11.0), (102.0, 11.0), (201.0, 11.0), (202.0, 11.0)]" and "a shared
+## X7 kept a later spread" listing 201 and 202.
 
+import std/algorithm
 import parseSEG
 import processSEG/qc/record
-import viewSEG/core/[jobs, relationcheck]
+import viewSEG/core/relationcheck
 
 proc main*() =
   var g = SurveyGeometry()
@@ -29,6 +34,29 @@ proc main*() =
   doAssert missing.c.missing == 1
   doAssert calls.record == missing.c.xpsRecord and calls.receivers.lists(10, 1) and
     calls.receivers.lists(10, 2) and not calls.receivers.lists(10, 3)
+
+  block firstListedSpread:
+    # Source 11 record 1 calls 101-102, record 2 calls 201-202. No shot to
+    # compare: only the first-listed spread (D446). A shared X7 does not keep
+    # source 11's later spread, and still keeps source 22's own receivers.
+    proc xRel(rec: int; src, first: float64): SpsRelation =
+      SpsRelation(recordType: 'X', fieldRecord: rec, recordIncrement: 1, srcLine: 1,
+        srcPoint: src, srcIndex: 1, fromChannel: 1, toChannel: 2, channelIncrement: 1,
+        rcvLine: 10, fromReceiver: first, toReceiver: first + 1, rcvIndex: 1)
+    proc heard(rels: seq[SpsRelation]): seq[(float64, float64)] =
+      for r in rels:
+        for p in int(r.fromReceiver) .. int(r.toReceiver):
+          result.add (r.srcPoint, float64(p))
+    var g = SurveyGeometry()
+    g.addSps(SpsFile(relations: @[xRel(1, 11, 101), xRel(2, 11, 201)]))
+    doAssert heard(g.receiverRelationsBySource()).sorted ==
+      @[(101.0, 11.0), (102.0, 11.0)],
+      "a later spread of source 11 was written: " & $heard(g.receiverRelationsBySource())
+    var shared = SurveyGeometry()
+    shared.addSps(SpsFile(relations: @[xRel(7, 11, 101), xRel(7, 22, 111), xRel(8, 11, 201)]))
+    doAssert heard(shared.receiverRelationsBySource()).sorted ==
+      @[(101.0, 11.0), (102.0, 11.0), (111.0, 22.0), (112.0, 22.0)],
+      "a shared X7 kept a later spread: " & $heard(shared.receiverRelationsBySource())
 
 when isMainModule:
   main()

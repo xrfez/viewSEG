@@ -703,8 +703,9 @@ proc checkWork*(file: ptr SeismicFile; session: SessionId; gathers: seq[Slice[in
 
 proc derivedReceiverRecords*(relations: SurveyGeometry): SurveyGeometry =
   ## The O records (a receiver's shots) derived from the X records of `relations`, as a
-  ## geometry of their own: what `deriveReceiversWork` posts, and what a scan that is given
-  ## no O records derives for itself.
+  ## geometry of their own: each source's first-listed spread (`receiverRelationsBySource`).
+  ## What `deriveReceiversWork` posts, and what a scan that is given no O records derives
+  ## for itself.
   result = initSurveyGeometry()
   result.addSps(SpsFile(relations: relations.receiverRelationsBySource()), rdReceiver)
 
