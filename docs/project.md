@@ -722,7 +722,9 @@ Opening the project open already, and Close in the default project, change nothi
 While work the user ordered that writes is running or waiting, each of these changes, and
 every quit, first asks once, naming the work: stop it and go on, or stay. Staying changes
 nothing; for New, no folder is made. A job says that it is such work (`JobSpec.userWrite`,
-read by `core/app/leaveask`); the program's own reading and scanning does not.
+read by `core/app/leaveask`); the program's own reading and scanning does not. An agent's
+`open project`, `new project` and `close project` are not asked about: they are refused,
+naming the work, until it has ended or been stopped.
 A quit wins over a change: if you close the window or quit just as viewSEG is ready to
 start again (for New, as the project is finished), it quits and stays closed. A project
 already made stays on disk.

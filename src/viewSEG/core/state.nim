@@ -10078,10 +10078,15 @@ func leaveAsking*(state: AppState): bool {.inline.} =
   state.leaveAsk.asking
 
 proc holdsLeave(state: var AppState; cmd: Command): bool =
-  ## Whether the project change `cmd` must not go on now.
-  case state.leaveAsk.consider(cmd, state.writingWork)
-  of lrGo, lrRefuse: false
+  ## Whether the project change `cmd` must not go on now; an agent's is refused
+  ## here, in words.
+  let work = state.writingWork
+  case state.leaveAsk.consider(cmd, work)
+  of lrGo: false
   of lrAsk: true
+  of lrRefuse:
+    state.ignore(cmd, refusalWords(work))
+    true
 
 proc openProject(state: var AppState; dir: string; by: CommandOrigin; make = false;
     np = NewProject(); useSurvey = false; orMake = false; leaving = none(Command)) =
