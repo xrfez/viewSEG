@@ -1,6 +1,7 @@
 ## What the plot window's modules share, below all of them: what the window
 ## asks its caller for (`PanelOutput`, filled by whichever part of the window
-## the user acts in) and the tooltips of its controls.
+## the user acts in), the change of view its controls ask the plot for
+## (`ViewAsk`) and the tooltips of those controls.
 
 import std/strutils
 import imguin/cimgui
@@ -18,6 +19,14 @@ type
       ## Page Down (1) or Page Up (-1) at the last or first record of a signature file: the
       ## Files window's next or previous file is wanted (its order and filters), as its arrow
       ## keys would show it
+
+  ViewAskKind* = enum
+    vaNone, vaFit, vaZoomIn, vaZoomOut, vaTraceScale, vaTimeScale
+
+  ViewAsk* = object
+    ## A change of view asked for by the controls.
+    kind*: ViewAskKind
+    value*: float64 ## the scale typed
 
 proc tip*(text: string; dim = Rgba()) =
   ## The last item's tooltip. A line that starts "Shortcut: " is drawn in

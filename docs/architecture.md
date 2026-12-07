@@ -99,7 +99,10 @@ Seismic window the first time it is opened); `ckAuxWindow` carries its open stat
 core, so that agent control can open it.
 
 The window's modules share `ui/imgui/paneloutput`, below all of them: what the window asks
-its caller for (`PanelOutput`) and the tooltips of its controls.
+its caller for (`PanelOutput`), the change of view its controls ask the plot for (`ViewAsk`)
+and the tooltips of those controls. The gear popover (its Look, Traces and Scales tabs, and the
+display header's fields, which the header's menu draws too) is `ui/imgui/plotgear`, with a
+state of its own (`PlotGearUi`); `tracepanel` opens and places it.
 
 ## Signature files
 
