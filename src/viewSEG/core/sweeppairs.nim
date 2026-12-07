@@ -3,8 +3,8 @@
 ##
 ## **The rule** (`pairSweeps`, pure): the candidates of a `.vib` are the `.dat` files whose
 ## trigger lies in its window (the second its recording began plus 0.2 to 1.5 s, from the
-## header alone). One candidate is the pair. Several: those whose serial is the serial of the
-## `.vib`'s folder; exactly one is the pair. Otherwise there is none, and the `.vib` is told the
+## header alone). One candidate is the pair. Several: those whose serial is the number of the
+## folder two levels above the `.vib` (`SweepInfo.folderNumber`); exactly one is the pair. Otherwise there is none, and the `.vib` is told the
 ## candidates. File names are never used. One `.dat` pairs with at most one `.vib`: a `.dat`
 ## that two `.vib`s claim pairs with neither, and both are told.
 ##
@@ -27,7 +27,7 @@ type
     path*: string
     kind*: SignatureKind
     ns*: int64      ## a `.dat`'s trigger; a `.vib`'s start second (UTC ns since 1970)
-    serial*: int64  ## a `.dat`'s controller serial; a `.vib`'s folder serial; -1 for none
+    serial*: int64  ## a `.dat`'s controller serial; a `.vib`'s folder number; -1 for none
     lo*, hi*: int64 ## a `.vib`'s window for the trigger (`windowOf`)
 
   PairAnswer* = object
@@ -52,7 +52,8 @@ func windowOf*(startNs: int64): tuple[lo, hi: int64] =
 func pairKeyOf*(path: string; i: SweepInfo): PairKey =
   ## The key of the signature file at `path` whose list facts are `i`.
   result = PairKey(path: path, kind: i.kind, ns: i.triggerNs,
-    serial: (if i.serialFrom == sfNone: -1'i64 else: i.controller))
+    serial: (if i.kind == sgVib: i.folderNumber
+    elif i.serialFrom == sfNone: -1'i64 else: i.controller))
   if i.kind == sgVib: (result.lo, result.hi) = windowOf(i.triggerNs)
 
 func lowerBound(dats: openArray[PairKey]; ns: int64): int =

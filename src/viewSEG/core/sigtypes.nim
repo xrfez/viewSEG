@@ -37,10 +37,9 @@ type
     limits*: set[QcLimit]
 
   SerialFrom* = enum
-    sfNone   ## no serial known
-    sfFile   ## the .dat's record header
-    sfFolder ## a .vib's folder name (a hint, not in the file)
-    sfPair   ## the .dat of the same sweep
+    sfNone ## no serial known
+    sfFile ## the .dat's record header
+    sfPair ## the .dat of the same sweep
 
   VibWeights* = object
     ## A `.vib` header's weights and accelerometer sensitivities, as the file states them:
@@ -56,16 +55,19 @@ type
     problem*: string                                        ## why it could not be read; "" when it could
     controller*: int64 ## the controller's serial; meaningful with `serialFrom` not sfNone
     serialFrom*: SerialFrom
-    vibrator*: int                                          ## the QC record's vibrator ID; 0: none
+    folderNumber*: int64 = -1
+      ## .vib: the four-digit name of the folder two levels above it (-1: none). Not a serial:
+      ## only the pairing tie-break reads it
+    vibrator*: int ## the QC record's vibrator ID; 0: none
     fileNumber*: int64 ## .dat: the file number; .vib: the file counter (-1 when unnumbered)
     triggerNs*: int64 ## UTC ns since 1970: a .dat's trigger, a .vib's start second
-    timeIsStart*: bool                                      ## .vib: `triggerNs` is the second the recording began
+    timeIsStart*: bool ## .vib: `triggerNs` is the second the recording began
     samples*, declared*: int32 ## per channel present, announced (.vib: frames, frames)
-    blocks*, blocksDeclared*: int32                         ## .dat only
+    blocks*, blocksDeclared*: int32 ## .dat only
     intervalUs*: float64
     complete*: bool
-    weights*: VibWeights                                    ## .vib: the header's weights
-    sweepNumber*: int16                                     ## .dat: 16 is a pulse record
+    weights*: VibWeights ## .vib: the header's weights
+    sweepNumber*: int16 ## .dat: 16 is a pulse record
     line*, station*, shotId*, sweepId*, sourceIndex*: int64 ## .dat: 0 is not given
     qc*: SweepQc
 

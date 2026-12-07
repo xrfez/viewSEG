@@ -15,10 +15,13 @@
   ## cell left empty, `shotLogMatch` finds no "7001"; with a row taken when none
   ## fits, `shotOf` indexes past the log.
 
-import std/[math, options, strutils]
-import viewSEG/core/[shotfollow, shotlog, sigtypes, sweepinfo, units, vibfolderqc,
-  vibjudge, vibprofile]
+import std/[math, options, os, strutils]
+import parseSSDAT
+import parseSSVIB
+import viewSEG/core/[jobs, project, settings, shotfollow, shotlog, signatures, sigtypes, sweepinfo, units,
+  sigjudge, vibanalysis, vibfolderconf, vibfolderjobs, vibfolderqc, vibjudge, vibprofile]
 import viewSEG/view/vibfolderwords
+import utils/[fixtures, sigfiles, waiting]
 
 const TriggerNs = 981_173_106_789_000_000'i64 ## 2001-02-03 04:05:06.789 UTC
 
@@ -26,6 +29,12 @@ func row(path: string; outcome: FolderOutcome; verdict: QcVerdict; kind = sgDat;
     pair = ""; sentence = ""; polarity = ""; problem = ""): FolderRow =
   FolderRow(path: path, kind: kind, pair: pair, outcome: outcome, verdict: verdict,
     sentence: sentence, polarity: polarity, problem: problem)
+
+proc listed(path: string): FolderListed =
+  var head: seq[byte] = @[]
+  let size = readHead(path, head)
+  let kind = if size >= 0: signatureKindOf(head) else: sgNone
+  FolderListed(path: path, info: readSweepInfo(path, kind, size))
 
 proc main*() =
   block totals:
@@ -253,22 +262,37 @@ proc main*() =
     doAssert "7001" in resultsCsv(FolderTable(rows: @[shown]))
 
   block identityFromTheDat:
-    ## A `.vib`'s electronics number is its folder's hint; the paired `.dat`'s real
-    ## serial wins, and the row says when they differ.
-    ## Seen to fail when the hint was kept over the `.dat`'s serial (row shows 1111).
-    let vibInfo = SweepInfo(kind: sgVib, controller: 1111, serialFrom: sfFolder,
-      triggerNs: 1_000_000_000, timeIsStart: true)
-    let datInfo = SweepInfo(kind: sgDat, controller: 2222, serialFrom: sfFile, vibrator: 9,
-      triggerNs: 1_500_000_000, fileNumber: 5)
-    let same = stamped(FolderRow(path: "/x/1111/a.vib", kind: sgVib), vibInfo, datInfo,
-      "/y/b.dat")
-    doAssert same.controller == 2222 and same.vibrator == 9, $(same.controller, same.vibrator)
-    doAssert "The folder's number 1111 is not the .dat's serial 2222: the serial is shown" in
-      same.warnings, $same.warnings
-    let agree = stamped(FolderRow(path: "/x/2222/a.vib", kind: sgVib),
-      SweepInfo(kind: sgVib, controller: 2222, serialFrom: sfFolder, triggerNs: 1_000_000_000),
-      datInfo, "/y/b.dat")
-    doAssert agree.controller == 2222 and agree.warnings.len == 0, $agree.warnings
+    ## A `.vib`'s controller is its paired `.dat`'s serial; the number of a folder above it
+    ## (a year, a day) is none and nothing is said of it. Through the real folder job.
+    ## Seen to fail with the folder's number taken as the `.vib`'s controller: a warning
+    ## named "The folder's number 2026", and the lone `.vib`'s row showed 2026.
+    withFixtures fx:
+      let jobs = initJobs()
+      for i, under in ["2026/1207", "2026/1207/4321", "2026/4321"]:
+        let dir = fx.dir / $i / under
+        let dat = datFile(dir, "a.dat", SynthDat(samples: 600, serial: 4321,
+          trigger: DatTime(year: 2001, month: 2, day: 3, hour: 4, minute: 5, second: 6,
+          nanosecond: 500_000_000)))
+        let vib = vibFile(dir, "0001.VIB")
+        let lone = vibFile(dir, "0002.VIB", SynthVib(start: VibTime(year: 2001, month: 2, day: 3,
+          hour: 4, minute: 9, second: 0)))
+        let files = @[listed(dat), listed(vib), listed(lone)]
+        let sink = FolderQcSink()
+        let id = jobs.submit(folderQcSpec(files), folderQcWork(applied(profileOf(QcLimits(),
+          500.0, 5, asB, ForceScale(), NaN, NaN, "", NaN), []), VibJobWeights(), files, sink))
+        doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
+        doAssert jobs.info(id).get.state == jsDone, jobs.info(id).get.error
+        var seen = 0
+        for r in sink.result.rows:
+          for w in r.warnings:
+            doAssert "folder's number" notin w, under & ": " & w
+          if r.path == vib:
+            inc seen
+            doAssert r.pair == dat and r.controller == 4321, under & ": " & $r.controller
+          elif r.path == lone:
+            inc seen
+            doAssert r.controller == 0, under & ": " & $r.controller
+        doAssert seen == 2, under & ": " & $sink.result.rows.len
 
   block same_sweep_limit_is_named:
     ## Seen to fail: the same-sweep suffix removed from profileLines, so only the six limits.

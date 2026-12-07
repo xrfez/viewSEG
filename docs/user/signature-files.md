@@ -52,7 +52,7 @@ The Files window lists signature files with the SEG-Y and SEG-D ones, and reads 
 | Column | Says |
 |---|---|
 | Trigger (UTC) | a `.dat`'s trigger, `2001-02-03 04:05:06.789` (the nanoseconds are in the tooltip); a `.vib` with its `.dat` found, the `.dat`'s; a `.vib` alone, `began 04:05:06` in the muted colour (a `.vib` states only the second its recording began) |
-| Controller | the serial, four digits: from the file (a `.dat`), the `.dat` of the sweep, or the number of the folder two levels above a `.vib` (a hint, said in the tooltip) |
+| Controller | the serial, four digits: from the file (a `.dat`), or from the `.dat` of the sweep (a `.vib` file does not hold it: empty for a `.vib` with no `.dat` found) |
 | Vibrator | the vibrator ID of the QC record (from the `.dat`) |
 | Line, Station, Shot, Sweep id | a `.dat`'s, empty where the file gives 0 |
 | Length | the samples at the interval in force |
@@ -86,7 +86,9 @@ flagged, once a newer `.dat` of the same controller is listed, or after it has s
 
 A `.dat` and the `.vib` of the same sweep are paired by time: the `.dat`'s trigger lies 0.2 to 1.5 s
 after the second the `.vib` began; when several `.dat` files fit, the one of the controller whose
-serial is the `.vib`'s folder's. File names are never used. One `.dat` pairs with at most one
+serial is the number of the folder two levels above the `.vib` (`<serial>/<date>/`). That number
+is used for this choice only: it is never shown as the `.vib`'s controller. File names are never
+used. One `.dat` pairs with at most one
 `.vib`. A listing pairs what it holds (Include subfolders from the controller's folder lists both
 kinds of `<serial>/<date>/`). The Seismic window's menu, File and the Summary's Pair line offer
 **Open the .vib of this sweep** (on a `.dat`) and **Open the .dat of this sweep** (on a `.vib`),
@@ -95,7 +97,9 @@ not listed, a background search looks in the file's folder and the controller's 
 subfolders (at most 5000 files); when it finds none, Messages says where it looked.
 
 A `.vib` opened with its `.dat` known takes the `.dat`'s trigger time as its clock time (when a
-trigger is found in its reference), and its controller and vibrator ID; Properties says so.
+trigger is found in its reference), and its controller and vibrator ID; Properties says so. A
+`.vib` with no `.dat` has no controller: Properties says "not in the file", and an output name
+that asks for the controller is refused.
 
 ## Reopen with options
 

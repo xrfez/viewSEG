@@ -166,7 +166,7 @@ proc main*() =
           "set B (traces 2-4): the set the .dat file records",
           "set A (traces 5-7): the set the controller's QC report follows (probable)",
           "pound-counts", "not in a .vib file: it is in the .dat of this sweep",
-          "0042 (from the folder name, not in the file)", "File counter\t7",
+          "Controller (serial)\tnot in the file", "File counter\t7",
           "5 reaction-mass acceleration, set A (258)", "assumed"]:
         doAssert part in text, part & " is missing from:\n" & text
       for bad in ["real", "true", "measured", "simulated"]:
@@ -175,7 +175,8 @@ proc main*() =
       let sig = st.stateReport(Frontend(), """{"parts":["files"]}""").body["files"][0]["signature"]
       doAssert sig["kind"].getStr == "vib" and sig["primarySet"].getStr == "B"
       doAssert sig["trigger"]["source"].getStr == "estimated" and sig["timeZero"].getStr == "trigger"
-      doAssert sig["controllerFrom"].getStr == "folder" and sig["fileCounter"].getInt == 7
+      doAssert sig["controller"].kind == JNull and sig["controllerFrom"].getStr == "" and
+        sig["fileCounter"].getInt == 7, $sig
       doAssert sig["traces"][4]["name"].getStr == "reaction-mass acceleration, set A"
       st.shutdown()
 

@@ -838,7 +838,6 @@ proc sweepJson(state: AppState; e: FileEntry): JsonNode =
     "controller": (if controllerFrom == sfNone: newJNull() else: %info.controller),
     "controllerFrom": (case controllerFrom
     of sfFile: "file"
-    of sfFolder: "folder"
     of sfPair: "pair"
     else: ""),
     "vibrator": (if info.vibrator > 0: %info.vibrator else: newJNull()),
@@ -1429,7 +1428,6 @@ proc signatureJson(f: SignatureFacts): JsonNode =
   else:
     result["controller"] = (if i.serialFrom == sfNone: newJNull() else: %i.controller)
     result["controllerFrom"] = %(case i.serialFrom
-      of sfFolder: "folder"
       of sfPair: "pair"
       else: "")
     result["fileCounter"] = %i.fileNumber

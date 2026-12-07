@@ -20,12 +20,15 @@
 ## used`, made by looking for that name).
 ##
 ## Runs on samples/vib/vib_uncorrelated.sgd and samples/land/shots.sgy.
+## With a folder's number taken as a lone `.vib`'s controller, `loneVibFromANumberedFolder`
+## finds controller 2026.
 
 import std/[atomics, math, os, strutils]
 import parseSEG
 import parseSEG/model/traceindex
-import viewSEG/core/[edits, outputnames, outputnamevalues, sigtypes, vendormaps]
-import utils/[fixtures, sensorfiles, vendorfile]
+import viewSEG/core/[edits, outputnames, outputnamevalues, properties, session, signatures,
+  sigtypes, vendormaps]
+import utils/[fixtures, sensorfiles, sigfiles, vendorfile]
 
 const root = currentSourcePath().parentDir.parentDir
 
@@ -179,7 +182,7 @@ proc main*() =
     doAssert missing[npFileNumber].state == nvMissing, "file number -1 was written"
     let paired = SignatureFacts(kind: sgVib, pair: "a.dat", pairTriggerNs: 2_500_000_000,
       info: SweepInfo(kind: sgVib, timeIsStart: true, triggerNs: 9_000_000_000,
-        serialFrom: sfFolder, controller: 7))
+        serialFrom: sfPair, controller: 7))
     let pair = nameValuesOf(closed, "a.vib", paired, FileEdits(), false, nil)
     doAssert pair[npController].intValue == 7
     doAssert pair[npTime].timeUs == 2_500_000 and not pair[npTime].wholeSeconds,
@@ -190,6 +193,20 @@ proc main*() =
     doAssert start[npTime].timeUs == 3_000_000 and start[npTime].wholeSeconds,
       "a lone start second kept a fraction"
     doAssert start[npController].state == nvMissing
+
+  block loneVibFromANumberedFolder:
+    withFixtures fx:
+      let path = vibFile(fx.dir / "2026" / "1207", "0001.VIB")
+      let s = openSignature(path)
+      var closed: SeismicFile
+      let v = nameValuesOf(closed, path, s.signature, FileEdits(), false, nil)
+      doAssert v[npController].state == nvMissing, "controller " & $v[npController].intValue
+      let named = render(OutputPattern(parts: @[part(npController, 4)]), v, ".sgy")
+      doAssert named.name.len == 0 and "is not in this file" in named.problem, $named
+      doAssert identityOf(s.signature).controller == 0
+      let text = summaryText(summaryLines(s, 0))
+      doAssert "Controller (serial)\tnot in the file" in text, text
+
 
   block sensorSerial:
     let dir = getTempDir() / "viewseg_tnamevalues_sensor"

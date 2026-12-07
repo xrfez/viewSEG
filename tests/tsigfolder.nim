@@ -8,7 +8,7 @@
 ##
 ## - **The listing** holds every file with its `SweepInfo` (header only), counts the foreign
 ##   `.dat`, the kind-6 `.vib` and the empty file under "other files", and opens no session.
-## - **Pairs** (`pairSweeps`, on its own): one candidate; two broken by the folder serial; two not
+## - **Pairs** (`pairSweeps`, on its own): one candidate; two broken by the folder number; two not
 ##   broken (no pair, told); a year folder mistaken for a serial still pairs on time alone; two
 ##   `.vib` files claiming one `.dat` pair with neither.
 ## - **The table:** by Trigger each `.vib` lies just before its `.dat`; the Controller and
@@ -37,6 +37,10 @@
 ## found 74 rows); the switch reading the prepared file (`preparedSwitch` found an open of it:
 ## one read of the prepared file in `showPath`); a failed header read left as it was
 ## (`failedReadRetried` kept "it cannot be read" and no pair).
+## With a folder's number taken as a lone `.vib`'s controller, `loneVibHasNoController` names
+## 2026; with `pairKeyOf` not reading `folderNumber`, `folderNumberBreaksATie` finds no pair;
+## with the Controller sort on a `.vib`'s own facts, or the rows not made again when the pairs
+## change, `controllerSortTakesThePairs` finds the `.vib` rows apart from their `.dat`.
 ## Not mutated: the 5000-file stop and the 10 ms drive (they bound a loop and a thread, and
 ## fail only on a hang or a UI-thread call); "moved on" in `movedOn` (it asserts only that a
 ## stopped sweep and its successor are followed); the swap, first-frame and refusal lines of
@@ -143,6 +147,14 @@ proc listed(root: string; fx: Fixtures; recursive = true): AppState =
     result.apply Command(kind: ckSubfolders, subfolders: true)
     doAssert result.settle(not result.fileList.scanning and result.fileList.entries.len > 20)
 
+proc listedAll(root: string; fx: Fixtures; files: int): AppState =
+  ## `root` listed with its subfolders, holding `files` files.
+  result = initAppState(indexCache = fx.dir / "cache", watchEvery = initDuration(hours = 1))
+  result.apply Command(kind: ckBrowse, paths: @[root])
+  doAssert result.settle(not result.fileList.scanning)
+  result.apply Command(kind: ckSubfolders, subfolders: true)
+  doAssert result.settle(not result.fileList.scanning and result.fileList.entries.len == files)
+
 proc entry(st: AppState; path: string): FileEntry =
   let i = st.fileList.find(path)
   doAssert i >= 0, path & " is not listed"
@@ -187,7 +199,7 @@ proc main*() =
       doAssert d.triggerNs == trigNs(30) and d.samples == 600 and d.intervalUs == 1000
       let v = st.entry(vib).sweep
       doAssert v.kind == sgVib and v.timeIsStart and v.triggerNs == trigNs(30) - 500_000_000
-      doAssert v.controller == 4321 and v.serialFrom == sfFolder and v.fileNumber == 4
+      doAssert v.controller == 0 and v.serialFrom == sfNone and v.fileNumber == 4
       let s = st.entry(f.stoppedDat).sweep
       doAssert not s.complete and s.samples < s.declared and s.blocks < s.blocksDeclared and
         not s.qc.valid and s.vibrator == 0, $s
@@ -212,12 +224,77 @@ proc main*() =
           doAssert "sweep" notin row
       st.shutdown()
 
+  block loneVibHasNoController:
+    withFixtures fx:
+      let root = fx.dir / "lone"
+      let vibs = [vibAt(root / "2026" / "1207", "0001.VIB", 10),
+        vibAt(root / "4321" / Date, "0002.VIB", 20)]
+      var st = listedAll(root, fx, vibs.len)
+      for path in vibs:
+        let e = st.entry(path)
+        doAssert e.sweep.serialFrom == sfNone, path & ": " & $e.sweep.controller
+        doAssert sweepCell(st.fileList, e, fcController).text.len == 0, path
+        # the Controller drop-down offers the numbers of the rows with a source only
+        doAssert sweepFacts(st.fileList, e).controllerFrom == sfNone, path
+      for n in [2026, 4321]:
+        doAssert st.rowsOf(SweepFilter(controller: n)).len == 0, $n
+      let seen = st.stateReport(Frontend(), """{"parts":["fileList"]}""").body["fileList"]
+      var rows = 0
+      for row in seen["entries"]:
+        if row["path"].getStr in vibs:
+          inc rows
+          let w = row["sweep"]
+          doAssert w["controller"].kind == JNull and w["controllerFrom"].getStr == "", $w
+      doAssert rows == vibs.len
+      st.shutdown()
+
+  block folderNumberBreaksATie:
+    withFixtures fx:
+      # two .dat fit the .vib's window; the folder two levels above it names one's serial
+      for serial in [4321, 4322]:
+        let root = fx.dir / ("tie" & $serial)
+        let one = datAt(root / "a", "one.dat", 4321, 10)
+        let two = datAt(root / "b", "two.dat", 4322, 10)
+        let vib = vibAt(root / $serial / Date, "0001.VIB", 10)
+        var st = listedAll(root, fx, 3)
+        let want = if serial == 4321: one else: two
+        doAssert st.fileList.pairs.getOrDefault(vib) == want, $st.fileList.pairs
+        doAssert sweepCell(st.fileList, st.entry(vib), fcController).text == $serial
+        st.shutdown()
+
+  block controllerSortTakesThePairs:
+    withFixtures fx:
+      let root = fx.dir / "sorted"
+      let day = root / "2026" / "1207"
+      for (serial, t) in [(4323, 10), (4321, 20), (4322, 30)]:
+        discard datAt(day, $serial & ".dat", serial, t)
+        discard vibAt(day, intToStr(t, 4) & ".VIB", t)
+      var st = listedAll(root, fx, 6)
+      doAssert st.fileList.pairs.len == 6, $st.fileList.pairs
+      let order = FileOrder(column: fcController)
+      proc shown(t: FileTable): seq[string] =
+        for r in t.rows:
+          result.add sweepCell(st.fileList, st.fileList.entries[r], fcController).text
+      let want = @["4321", "4321", "4322", "4322", "4323", "4323"]
+      var t = FileTable()
+      t.update(st.fileList, "", order)
+      doAssert t.shown == want, $t.shown
+      # pairs that arrive after the rows were made sort them again
+      var unpaired = st.fileList
+      unpaired.pairs.clear()
+      dec unpaired.pairsRev
+      var late = FileTable()
+      late.update(unpaired, "", order)
+      late.update(st.fileList, "", order)
+      doAssert late.shown == want, $late.shown
+      st.shutdown()
+
   block pairRules:
     # one candidate
     var r = pairSweeps([key("a.dat", sgDat, 5_500_000_000, 1), key("a.vib", sgVib, 5_000_000_000,
       1)])
     doAssert r.pairs["a.dat"] == "a.vib" and r.pairs["a.vib"] == "a.dat"
-    # two candidates, broken by the folder serial
+    # two candidates, broken by the folder number
     r = pairSweeps([key("x1.dat", sgDat, 5_500_000_000, 1), key("x2.dat", sgDat, 5_800_000_000, 2),
       key("x.vib", sgVib, 5_000_000_000, 2)])
     doAssert r.pairs["x.vib"] == "x2.dat" and "x1.dat" notin r.pairs
@@ -272,7 +349,7 @@ proc main*() =
       let v11 = st.rowsOf(SweepFilter(vibrator: 11))
       doAssert v11.len == 18, $v11.len
       doAssert st.rowsOf(SweepFilter(controller: 4322, vibrator: 11)).len == 6
-      doAssert st.rowsOf(SweepFilter(controller: 4321)).len == 33
+      doAssert st.rowsOf(SweepFilter(controller: 4321)).len == 27 # (not the 6 lone .vib files)
       # the name filter combines with them
       var t = FileTable()
       t.update(list, ".dat", FileOrder(column: fcTrigger), SweepFilter(controller: 4322))
@@ -416,7 +493,7 @@ proc main*() =
       alone.apply Command(kind: ckShowFile, panel: MainPanel, path: vib)
       doAssert alone.settle(alone.shownPath == vib and alone.laidOut)
       let a = alone.session(vib)
-      doAssert a.signature.pair.len == 0 and a.signature.info.serialFrom == sfFolder
+      doAssert a.signature.pair.len == 0 and a.signature.info.serialFrom == sfNone
       let startKey = a.filePtr[].traceKeys(0).time
       var aSamples: seq[float32] = @[]
       block:

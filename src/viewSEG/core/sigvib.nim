@@ -79,9 +79,7 @@ func weightsOf(h: VibHeader): VibWeights =
     sensitivity2: float64(h.sensitivity2))
 
 func infoOf(s: VibInfo; path: string): SweepInfo =
-  let serial = serialFromPath(path)
-  SweepInfo(kind: sgVib, controller: max(serial, 0),
-    serialFrom: (if serial >= 0: sfFolder else: sfNone), fileNumber: nameNumberOf(path),
+  SweepInfo(kind: sgVib, folderNumber: serialFromPath(path), fileNumber: nameNumberOf(path),
     triggerNs: startNs(s.start), timeIsStart: true, samples: int32(s.frames),
     declared: int32(s.frames), intervalUs: s.sampleIntervalUs, complete: s.complete,
     weights: weightsOf(s.header))

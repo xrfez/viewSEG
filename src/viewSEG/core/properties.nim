@@ -270,9 +270,7 @@ func signatureLines*(f: SignatureFacts; pairText = ""): seq[SummaryLine] =
     result.add "Recording", (if not i.complete: "cut short: its whole frames are shown"
       elif f.endsInSweep: "ends inside the sweep: a stopped recording (shown as recorded)"
       else: "complete")
-    result.add "Controller (serial)", (if i.serialFrom == sfFolder:
-      intToStr(int(i.controller), 4) & " (from the folder name, not in the file)"
-      elif i.serialFrom == sfPair: intToStr(int(i.controller), 4) & " (from the .dat of this sweep)"
+    result.add "Controller (serial)", (if i.serialFrom == sfPair: intToStr(int(i.controller), 4) & " (from the .dat of this sweep)"
       else: "not in the file")
     if i.fileNumber >= 0:
       result.add "File counter", $i.fileNumber &

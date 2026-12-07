@@ -111,7 +111,15 @@ func orderRankOf(e: FileEntry): int =
   elif not o.get.isKnown: 1
   else: 2 + 3 * ord(o.get.grouping) + ord(o.get.subSort)
 
-func cmpEntries(a, b: FileEntry; column: FileColumn): int =
+func controllerKey(list: FileList; e: FileEntry): int64 =
+  ## The controller a row is sorted by, as `sweepFacts` shows it: a paired `.vib`'s is its
+  ## `.dat`'s.
+  result = e.sweep.controller
+  if e.kind == fkVib:
+    let at = list.find(list.pairs.getOrDefault(e.path))
+    if at >= 0: result = list.entries[at].sweep.controller
+
+func cmpEntries(list: FileList; a, b: FileEntry; column: FileColumn): int =
   ## By `column` alone: 0 when equal there.
   case column
   of fcName: 0
@@ -122,7 +130,7 @@ func cmpEntries(a, b: FileEntry; column: FileColumn): int =
   of fcModified: cmp(a.modified, b.modified)
   of fcFolder: naturalCmp(a.folder, b.folder)
   of fcTrigger: cmp(sweepKey(a), sweepKey(b))
-  of fcController: cmp(a.sweep.controller, b.sweep.controller)
+  of fcController: cmp(controllerKey(list, a), controllerKey(list, b))
   of fcVibrator: cmp(a.sweep.vibrator, b.sweep.vibrator)
   of fcLine: cmp(a.sweep.line, b.sweep.line)
   of fcStation: cmp(a.sweep.station, b.sweep.station)
@@ -166,7 +174,7 @@ func passes(list: FileList; e: FileEntry; f: SweepFilter): bool =
 func cmpRows(list: FileList; order: FileOrder; a, b: int): int {.inline.} =
   ## The order of entries `a` and `b` in the table. The entries are in
   ## natural order of their names, so an entry's index breaks a tie by name.
-  result = cmpEntries(list.entries[a], list.entries[b], order.column)
+  result = cmpEntries(list, list.entries[a], list.entries[b], order.column)
   if result == 0: result = cmp(a, b)
   if order.descending: result = -result
 
@@ -251,7 +259,9 @@ proc update*(t: var FileTable; list: FileList; filter: string; order: FileOrder;
   ## can run every frame. Making the rows allocates nothing per file, and a
   ## scan's batch or a file that appears costs a pass over the rows, not a
   ## sort of them.
-  let wholly = t.sweep != sweep or (sweep.controller >= 0 and t.pairsRev != list.pairsRev)
+  # the pairs give a `.vib` the controller it is filtered and sorted by
+  let wholly = t.sweep != sweep or
+    ((sweep.controller >= 0 or order.column == fcController) and t.pairsRev != list.pairsRev)
   if t.made and t.gen == list.gen and t.filter == filter and t.order == order and not wholly:
     if t.entriesRev == list.entriesRev: return
     let missed = list.entriesRev - t.entriesRev
@@ -354,7 +364,6 @@ func sweepCell*(list: FileList; e: FileEntry; column: FileColumn; timeOnly = fal
       result.text = intToStr(int(i.controller), 4)
       result.tip = case w.controllerFrom
         of sfFile: "from the file"
-        of sfFolder: "from the folder name, not in the file"
         of sfPair: "from the .dat of this sweep"
         of sfNone: ""
   of fcVibrator:
