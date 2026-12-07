@@ -104,12 +104,12 @@ import ../../view/[areabands, breakbars, displayheader, editwait, maplayers, plo
   theme, timeaxis, vendorfieldmenu]
 from windows import awAux, beginClosable
 import auxmarkmenu, stationmovemenu, breakdraw, chrome, dpi, explainmenu, fittext, focus, fonts,
-    icons, menus, rulemenu, plotbars, plotfilters, plotgain, plotsort,
+    icons, menus, paneloutput, rulemenu, plotbars, plotfilters, plotgain, plotsort,
   shortcutkeys,
   plotviews, references, style,
   symbols
 
-export PaperBackground, PaperInk
+export PaperBackground, PaperInk, PanelOutput
 
 const
   modeSymbols: array[DisplayMode, Symbol] = [syDensity, syWiggle, syWiggleDensity]
@@ -268,17 +268,6 @@ type
       ## the Display presets section's name box: UTF-8, up to 4 bytes a character
     presetPicked: string ## the preset clicked last there: Rename and Delete act on it
     moreSize: ImVec2_c ## the gear popover's size, as drawn last
-
-  PanelOutput* = object
-    ## What the plot window asks for.
-    commands*: seq[Command]
-    actions*: set[MenuAction]
-    pick*: Pick         ## what lies under the mouse; `noPick()` when it is not over the plot
-    notes*: seq[string] ## warnings for the log (a scale that is not a number)
-    stepFile*: int
-      ## Page Down (1) or Page Up (-1) at the last or first record of a signature file: the
-      ## Files window's next or previous file is wanted (its order and filters), as its arrow
-      ## keys would show it
 
 func setOf(t: Tile; row: int): string {.inline.} =
   ## The channel set in words of row `row` of tile `t`; "" for none.
@@ -615,28 +604,6 @@ func auxHint(st: AppState; k: int): string =
       not anyMarked(st.editsAt(st.sessions[i].diskPath).auxMarks, st.projectAuxMarks):
     AuxMarkHint
   else: ""
-
-proc tip(text: string; dim = Rgba()) =
-  ## The last item's tooltip. A line that starts "Shortcut: " is drawn in
-  ## `dim` when that colour is set.
-  if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
-    var rest = text
-    while rest.len > 0:
-      let nl = rest.find('\n')
-      let row = if nl >= 0: rest[0 ..< nl] else: rest
-      rest = if nl >= 0: rest[nl + 1 .. ^1] else: ""
-      let shade = dim.a > 0 and row.startsWith("Shortcut: ")
-      if shade: igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(dim))
-      igTextUnformatted(row.cstring, nil)
-      if shade: igPopStyleColor(1)
-    igEndTooltip()
-
-proc tipAlways(text: string) =
-  ## A tooltip that shows on a disabled item too.
-  if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
-      ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
-    igTextUnformatted(text.cstring, nil)
-    igEndTooltip()
 
 var vendorFilter: array[64, char] # the filter box of the vendor fields submenu
 

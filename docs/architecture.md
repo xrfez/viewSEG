@@ -98,6 +98,9 @@ nothing. The window is `awAux` in `ui/imgui/windows` (closed at start, docked be
 Seismic window the first time it is opened); `ckAuxWindow` carries its open state to the
 core, so that agent control can open it.
 
+The window's modules share `ui/imgui/paneloutput`, below all of them: what the window asks
+its caller for (`PanelOutput`) and the tooltips of its controls.
+
 ## Signature files
 
 A vibrator controller's `.dat` and `.vib` signature files open like any file (File > Open, the
