@@ -1,10 +1,12 @@
 ## The question a store or generate from a window asks when the reference
 ## archive's index cannot be read or is damaged: the window's commands are
 ## kept until their jobs answer, and the last one refused so is asked about
-## ("Overwrite index" or Cancel). Session only, not saved.
+## ("Overwrite index" or Cancel). `repairOf` is that choice for one command.
+## Session only, not saved.
 
 import std/tables
 import ../command, ../jobs
+from ../references import IndexRepair
 
 type
   RefIndexAsk* = object
@@ -39,3 +41,10 @@ func asked*(a: RefIndexAsk): lent Command {.inline.} =
 func reason*(a: RefIndexAsk): string {.inline.} =
   ## Why that index cannot be read.
   a.reason
+
+func repairOf*(cmd: Command): IndexRepair =
+  ## A broken archive index: an agent's store is refused as before; a window's asks,
+  ## and overwrites when the user chose "Overwrite index".
+  if cmd.origin != coWindow: irNone
+  elif cmd.overwriteIndex: irOverwrite
+  else: irAsk

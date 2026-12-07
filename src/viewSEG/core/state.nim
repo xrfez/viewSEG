@@ -15508,13 +15508,6 @@ func shownIntervalMs*(state: AppState): float64 {.inline.} =
   ## `shownDtMs`, for the Generate dialog's default.
   state.shownDtMs
 
-func repairOf(cmd: Command): IndexRepair =
-  ## A broken archive index: an agent's store is refused as before; a window's asks,
-  ## and overwrites when the user chose "Overwrite index".
-  if cmd.origin != coWindow: irNone
-  elif cmd.overwriteIndex: irOverwrite
-  else: irAsk
-
 proc storeReference(state: var AppState; cmd: Command) =
   let why = state.refsWritable
   if why.len > 0:
