@@ -525,10 +525,10 @@ func geometryTable*(keys: openArray[TraceKeys]; traces: Slice[int]; ctx: Geometr
   for k, v in paging(kept.len, page, rows.len).pairs: result[k] = v
 
 proc geometryPart*(state: AppState; ask: TableAsk): JsonNode =
-  ## `state`'s `geometry`: the geometry of the record panel `ask.panel` shows. `positionCheck.done`
-  ## is true only while the map filter "header position disagrees with the survey" is on: what it
-  ## shows is what that filter computed, including today's station moves. A rerun for another
-  ## filter drops those moves, so it is not reported as the check.
+  ## `state`'s `geometry`: the geometry of the record panel `ask.panel` shows. The position
+  ## check's results are given only while the map filter "header position disagrees with the
+  ## survey" is on and the check the program holds is of this record: else `positionCheck.done`
+  ## is false, `positionCheck.why` says why and no row has a `positionError`.
   let k = state.findPanel(PanelId(ask.panel))
   if k < 0:
     return unavailable("there is no panel " & $ask.panel)

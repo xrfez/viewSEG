@@ -54,6 +54,7 @@ import utils/[breakfiles, fixtures, waiting]
 const
   FirstBreakGuide = staticRead("../docs/user/prompts/check-first-breaks.md")
   ReceiverGuide = staticRead("../docs/user/prompts/check-receiver-positions.md")
+  AgentControlDoc = staticRead("../docs/agent-control.md")
 
 proc isError(answer: string): bool = parseJson(answer)["isError"].getBool
 
@@ -760,7 +761,8 @@ proc main*() =
     # read that summary), also with no filter and only the template box on. Back on, the
     # result has the move, from the headers kept: the file is gone by then.
     # Seen to fail with the record job handing the check the kept headers with the filter off
-    # (positionOff 1), and, for the last part, with it dropping them with the filter on.
+    # (positionOff 1), for the last part with it dropping them with the filter on, and with
+    # `map.geometry` giving its counts when the check did not judge.
     withFixtures fx:
       var st = initAppState(indexCache = fx.dir / "cache")
       defer: st.shutdown()
@@ -801,6 +803,14 @@ proc main*() =
           st.inspection.answer.table.view == view)
         for row in st.inspection.answer.table.values: result.add row[0]
       doAssert abs(column()[11]) < 1e-6, "the Headers column with the filter on: " & $column()
+      const Counts = ["positionDisagrees", "receiversOff", "sourcesOff", "notInSurvey",
+        "movedToAgree", "sharedShiftStations", "furtherOff"]
+      let judged = st.stateReport(Frontend(), $(%*{"parts": ["map"]})).body["map"]["geometry"]
+      for name in Counts:
+        doAssert judged.hasKey(name), "no " & name & " with the filter on: " & $judged
+        doAssert "`" & name & "`" in AgentControlDoc, name & " is not documented"
+      doAssert judged["movedToAgree"].getInt == 1 and judged["positionDisagrees"].getInt == 0,
+        $judged
       proc show(filters: set[MapFilter]; templateBox = false) =
         var cfg = st.settings
         (cfg.map.filters, cfg.map.templateBox) = (filters, templateBox)
@@ -817,6 +827,8 @@ proc main*() =
       noResult("noisy only")
       let map = st.stateReport(Frontend(), $(%*{"parts": ["map"]})).body["map"]["geometry"]
       doAssert "runs while the map shows its filter" in map["positionNotJudged"].getStr, $map
+      for name in Counts:
+        doAssert not map.hasKey(name), "a count of a check that did not judge: " & $map
       g = geometry("")
       doAssert g["available"].getBool and not g["positionCheck"]["done"].getBool,
         "the check is reported done with the filter off: " & $g["positionCheck"] &

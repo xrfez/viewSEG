@@ -998,10 +998,13 @@ proc mapJson(state: AppState; fe: Frontend; limit: int): JsonNode =
     let g = state.recordQc.geometry
     if g.ready:
       result["geometry"] = %*{"words": g.geometryLines, "positionNotJudged": g.positionWhy,
-        "positionDisagrees": g.positionOff, "receiversOff": g.receiversOff,
-        "sourcesOff": g.sourcesOff, "positionTolerance": g.tolerance,
-        "notInSurvey": g.notInSurvey, "movedToAgree": g.movedAgree,
-        "sharedShiftStations": g.shift.stations, "furtherOff": g.furtherOff}
+        "positionTolerance": g.tolerance}
+      if g.positionWhy.len == 0: # a count of a check that did not judge would read as clean
+        for name, count in {"positionDisagrees": g.positionOff, "receiversOff": g.receiversOff,
+            "sourcesOff": g.sourcesOff, "notInSurvey": g.notInSurvey,
+            "movedToAgree": g.movedAgree, "sharedShiftStations": g.shift.stations,
+            "furtherOff": g.furtherOff}.items:
+          result["geometry"][name] = %count
     if state.settings.map.filters * BreakFilters != {}:
       result["firstBreaks"] = %*{"notJudged": state.breakFilterWords}
   var selected = newJArray()
