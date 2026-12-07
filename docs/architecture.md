@@ -117,6 +117,17 @@ only where the totals determine it, and only while it carries no error. A relati
 moves no value, only errors. An RMS sum and its weight move together or not at all.
 Nothing calls it yet.
 
+## Job count switches
+
+`core/records/jobcountswitches` says what one file does to the stored rows, from the two
+append or overwrite switches and the confirmed content id, and gives the changes as signed
+values. A shot gather owns its source row, a sliced receiver gather its receiver row. Bytes
+already counted are skipped, except that an overwrite of the other side reads them again to
+repair it. Such an overwrite resets a row at its first reach in a selection and leaves rows
+it never reaches. When other bytes replace an owner, the old file's share comes off the
+appended rows and fold bins: exactly where the totals determine it, otherwise as whole units
+spread over its calls, with the rate added to the errors. Nothing calls it yet.
+
 ## Trace panels and their roles
 
 `AppState.panels` is a list of trace panels (`core/panels`); the Seismic window is panel 1
