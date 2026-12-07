@@ -6,7 +6,9 @@
 ## rows), with the mix guard removed (rows of a mixed selection), with one reduction per
 ## file summed instead of one for the selection (the split receiver expected twice), and
 ## with the missing count taken after the survey join (a file whose headers name one
-## wrong receiver, and none on the other traces, counted as holding the survey's).
+## wrong receiver, and none on the other traces, counted as holding the survey's), and
+## with the fold's receiver row left at 0 (the copy seen first decides a receiver listed
+## twice).
 
 import std/[atomics, math, options, os, strutils, tables]
 import parseSEG
@@ -258,6 +260,52 @@ proc main*() =
       let counted = scan(@[gone], rkShotGather, x, nil, inputs)
       doAssert counted.missingCounted and counted.missing.skipped.len == 1
       sameMissing(counted.missing, missingScan(@[gone], rkShotGather, x))
+
+    block the_first_listed_receiver_decides_the_bin:
+      # 10/1 listed twice: index 1 at x=25, then index 2 at x=200. The file holds the later
+      # listing first. Seen to fail with receiverRow left at 0 (the copy seen first wins).
+      var stations: array[PointRole, FoldStations]
+      stations[prSource] = FoldStations(stations: @[Station(line: 1, point: 99, index: 1)],
+        xs: @[500.0], ys: @[0.0])
+      stations[prReceiver].stations.add Station(line: 10, point: 1, index: 1)
+      stations[prReceiver].xs.add 25.0
+      stations[prReceiver].ys.add 100.0
+      stations[prReceiver].stations.add Station(line: 10, point: 1, index: 2)
+      stations[prReceiver].xs.add 200.0
+      stations[prReceiver].ys.add 100.0
+      let listed = newJoinedSurvey(x, stations)
+      let twice = fx.dir / "twice.sgd"
+      var w = openSeismicWriter(twice, SegdOutputOptions(sampleIntervalUs: 2000,
+        numSamples: 40, time: 1_700_000_300.0))
+      for (ch, index) in [(1, 2'i16), (2, 1'i16)]:
+        var k = initTraceKeys()
+        k.record = 7
+        k.channel = float64(ch)
+        k.srcLine = 1
+        k.srcPoint = 99
+        k.srcIndex = 1
+        k.rcvLine = 10
+        k.rcvPoint = 1
+        k.rcvIndex = index
+        k.intervalUs = 2000
+        k.component = 1
+        k.sensorType = 1
+        k.status = tsLive
+        w.writeTrace(k, samples(false))
+      doAssert w.close().len == 0, "file was not written: " & twice
+      let firstBin = grid.binAt((500.0 + 25.0) * 0.5, 50.0)
+      let laterBin = grid.binAt((500.0 + 200.0) * 0.5, 50.0)
+      doAssert firstBin > 0 and laterBin > 0 and firstBin != laterBin
+      let shots = ShotView(rows: @[Shot(timeUtcUs: some(shotTime(twice)),
+        sourceLine: 1, shotPoint: 99)])
+      let inputs = newJobCountInputs(shots, false, @[stationKey(10, 1, 0)], x, nil,
+        some(grid), scratch)
+      let r = scan(@[twice], rkShotGather, x, nil, inputs,
+        QualityJoin(survey: addr listed[]))
+      doAssert r.jobCountsWhy.len == 0, r.jobCountsWhy
+      doAssert r.jobCounts.fold.bins.getOrDefault(firstBin) == 1 and
+        laterBin notin r.jobCounts.fold.bins,
+        "the receiver record listed first decides the bin: " & $r.jobCounts.fold.bins
 
     block a_mix_gives_no_rows:
       let a = fx.dir / "ra.sgd"

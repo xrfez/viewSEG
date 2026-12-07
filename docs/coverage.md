@@ -42,8 +42,8 @@ Capabilities are the rows below, each counted by the first part of its status ("
 | Status | parseSEG 0.22.1: capabilities | names | processSEG 0.14.2: capabilities | names |
 |---|---:|---:|---:|---:|
 | `built` | 68 (27 in part) | 239 | 53 (33 in part) | 300 |
-| `internal` | 22 | 70 | 10 | 92 |
-| `planned` | 32 | 208 | 33 | 309 |
+| `internal` | 23 | 71 | 10 | 92 |
+| `planned` | 31 | 207 | 33 | 309 |
 | `to plan` | 2 | 9 | 1 | 5 |
 | `not applicable` | 22 | 343 | 7 | 71 |
 | all | 146 | 869 | 104 | 777 |
@@ -168,7 +168,7 @@ Capabilities are the rows below, each counted by the first part of its status ("
 | Station tables | `table`, `sourceCount`, `receiverCount`, `relationCount`, `records` | The survey's own layers (stations found by key as `lookup` finds them); `relationCount` and `records` give a relation file's counts; the map's layers, a point's station in what the map says of it | built; not applicable (`sourceCount`, `receiverCount`: the survey counts its own layers) |
 | Room for a large file's relation runs | `reserveRelations` | internal: the survey import's builder makes room for a large X file's relation runs before its join (`SurveyFileBuilder.reserveRelations`, core/survey); nothing calls that wrapper yet, so the lists grow by copies | internal |
 | Join by station, with statistics | `applySurvey(f, g, stats, overwrite)`, `joinStations`, `JoinStats`, `JoinMatch`, `stationKey` | Project → Import survey: worked out on copies of the keys first (`joinStations` and `applySurvey` per trace), then joined with the readers stopped; matched and unmatched traces, how they matched, why none did, the headers' coordinates kept or replaced, in plain words and in Messages; linked highlighting fills the stations a hovered trace's headers lack from the loaded relation file | built |
-| Receiver point codes and the sensor a trace is | `SensorClass` (`scUnknown`, `scHydrophone`, `scGeophone`, `scOther`), `sensorClass`, `receiverPointCode` | Project → Import survey: a station with a hydrophone row and a geophone row gives each trace its own row; the stations whose codes leave a choice are listed | planned |
+| Receiver point codes and the sensor a trace is | `SensorClass` (`scUnknown`, `scHydrophone`, `scGeophone`, `scOther`), `sensorClass`, `receiverPointCode` | Job count fold: `receiverPointCode` picks the receiver listing the join applied, so the record listed first decides the bin. Project → Import survey: a station with a hydrophone row and a geophone row gives each trace its own row; the stations whose codes leave a choice are listed | internal (`receiverPointCode`); planned (the rest) |
 | A survey's receiver stations listed under several point codes, said once per join | `pointCodeWarnings` | Project → Import survey and the join: Messages names each such station and the row each sensor class takes (`core/surveyjobs`) | built |
 | GPS time turned into UTC | `GpsEpochUnix`, `gpsMinusUtc` | internal: a shot log's time break given in microseconds since the GPS epoch becomes the UTC instant of its row | internal |
 | The leap-second table | `LeapTable`, `LeapSecond`, `LeapDate`, `LeapStartOffset`, `currentLeapTable`, `defaultLeapTable`, `leapKnownAt`, `leapTableNif`, `parseLeapTable`, `useLeapTable`, `withLeap`, `gpsUsToUtcUs`, `utcUsToGpsUs`, `utcMinusGps` | Tools > Leap seconds: see the table and add a leap second | built in part (Tools > Leap seconds...: the Leap seconds window shows the table, adds or removes a leap second, reloads or resets it, and open files read their times again); planned: `LeapSecond`, `LeapStartOffset`, `leapKnownAt`, `gpsUsToUtcUs`, `utcUsToGpsUs`, `utcMinusGps` |
