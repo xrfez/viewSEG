@@ -8,11 +8,20 @@
 ## file. After each change the saved last project and recent projects remain the user's.
 ## With Close clearing the user's saved last project, the last-project comparison failed.
 ##
+## A quit asked in the frame a project change is ready quits: no new start. For that the
+## frontend runs in this process; Project > New (or Open) is asked, and the main window is
+## closed (or SDL asked to quit) so that the frame that takes in the job's answer is the one
+## that takes in the close. `FrameInfo.stop`, which stands for the other quits (the menu's,
+## the tray's, Ctrl+C), is given in the frame that found the new start asked for. The session
+## log shows that it was asked for; without a quit the same change does start again. A new
+## start here only ends with a code of its own, and the test waits for its children.
+##
 ## Each change is timed, from the call to the new copy's first answer, and printed.
 ## `VIEWSEG_RELAUNCH_RUNS=<n>` makes n rounds of open and close (one by default).
 ##
 ## Separate binary: it runs itself again as the program (`runProgram`), and the program starts
 ## itself again.
+## Needs a display: it runs the frontend.
 ## Not on Windows: agent control's socket and the reading of other processes are POSIX.
 ##
 ## Seen to fail: with the instance lock held to the end of the process, "no new copy
@@ -22,17 +31,24 @@
 ## the `restarting` check; with the new copy opening `--project` as the
 ## window's, "an agent's open project was saved". The answer sent before the server stops is
 ## tests/tagentserver.nim's.
+## With every wanted new start made after the frame loop, quit or not, "closing the window as
+## New finished started the program again".
 ## Replying before the folder inspection says "The project open was stopped" for a missing folder.
 
 import std/[json, monotimes, options, os, osproc, posix, strtabs, strutils, times]
 import viewSEG
 import viewSEG/core/[agentlevels, persist, settingsnif, state]
 import viewSEG/core/app/[defaultproject, relaunch]
+import viewSEG/ui/imgui/app
+import sdl3_nim
 import utils/[agentclient, waiting]
 
 const
-  AsProgram = "VIEWSEG_TEST_AS_PROGRAM" ## set: this binary is the program
-  AnswerWithin = 60                     ## seconds for a copy of the program to answer
+  AsProgram = "VIEWSEG_TEST_AS_PROGRAM"  ## set: this binary is the program
+  AnswerWithin = 60                      ## seconds for a copy of the program to answer
+  AsNewCopy = "VIEWSEG_TEST_AS_NEW_COPY" ## set: this binary is a new start, and only ends
+  NewCopyCode = 7
+  JobTime = 500                          ## ms for a job to hand its answer over once its work is seen done
 
 proc programEnv(root: string): StringTableRef =
   ## The program's environment: this one's, but for its folders, Wayland and the marker.
@@ -98,7 +114,66 @@ proc change(socket: string; command: JsonNode; was: int; wanted, asked: string):
   doAssert p{"path"}.getStr == wanted, p{"path"}.getStr & " is open, not " & wanted
   doAssert waitUntil(not alive(was), initDuration(seconds = 10)), "the old copy did not end"
 
+type Quit = enum
+  quitNone, quitCloseWindow, quitSdl, quitStop
+
+proc newCopies(): int =
+  ## Waits for every child of this process: how many of them were new starts.
+  result = 0
+  var status: cint = 0
+  while waitpid(Pid(-1), status, 0) > 0:
+    if WIFEXITED(status) and WEXITSTATUS(status) == NewCopyCode: inc result
+
+proc pushQuit(quit: Quit) =
+  var ev: SDL_Event
+  if quit == quitSdl:
+    ev.type_field = SDL_EVENT_QUIT.uint32
+  else:
+    var count: cint = 0
+    let windows = SDL_GetWindows(addr count)
+    doAssert count == 1, "windows: " & $count
+    ev.window = struct_SDL_WindowEvent(type_field: SDL_EVENT_WINDOW_CLOSE_REQUESTED,
+      windowID: SDL_GetWindowID(cast[ptr UncheckedArray[ptr SDL_Window]](windows)[0]))
+    SDL_free(windows)
+  doAssert SDL_PushEvent(addr ev)
+
+proc quitAsReady(dir, home, target: string; kind: CommandKind; quit: Quit): int =
+  ## Runs the program in the project `home`, asks for `kind` on `target` and quits as
+  ## `quit` says; how many new starts followed.
+  let logs = dir / "logs"
+  createDir(logs)
+  var asked = false
+  var since: MonoTime
+  proc onFrame(f: FrameInfo) =
+    if not asked:
+      if f.core.project.dir.len > 0 and f.core.jobs.active.len == 0:
+        asked = true
+        since = getMonoTime()
+        if kind == ckNewProject: f.apply Command(kind: ckNewProject, projectPath: target)
+        else: f.apply Command(kind: ckOpenProject, projectPath: target)
+        if quit in {quitCloseWindow, quitSdl}:
+          # the next frame takes in the close, then the answer waiting by then
+          if kind == ckNewProject:
+            doAssert waitUntil(fileExists(target / "project.nif")), "the project was not made"
+          sleep JobTime
+          pushQuit(quit)
+    elif f.core.relaunchWanted and quit == quitStop:
+      f.stop()
+    elif overdue(f.index, 600, since):
+      f.stop()
+  let code = run(RunOptions(persist: true, relaunch: true, project: some(home),
+    configDir: some(dir / "config"), logDir: some(logs), indexCacheDir: some(dir / "index"),
+    userThemeDir: some(dir / "themes"), windowSize: (1280, 800),
+    assetDirs: some(@[currentSourcePath().parentDir.parentDir / "assets"]), onFrame: onFrame))
+  doAssert code == 0, "run() exit code " & $code
+  result = newCopies()
+  var log = ""
+  for file in walkDirRec(logs): log.add readFile(file)
+  doAssert startsAgainWords(target) in log,
+    $kind & " with " & $quit & ": the new start was never asked for:\n" & log
+
 proc main*() =
+  if getEnv(AsNewCopy) == "1": quit NewCopyCode
   if getEnv(AsProgram) == "1":
     runProgram(commandLineParams())
   block commandLine:
@@ -140,6 +215,27 @@ proc main*() =
       doAssert waitUntil((discard holder.drainInbox(); holder.inProject and
         holder.jobs.active.len == 0))
       discard holder.shutdown()
+    block quitWins: # before the program is started: its children are only new starts
+      putEnv(AsNewCopy, "1")
+      defer: delEnv(AsNewCopy)
+      var n = 0
+      proc round(kind: CommandKind; quit: Quit): int =
+        inc n
+        let dir = canonical(root) / ("quit" & $n)
+        let target = if kind == ckNewProject: dir / "Fresh" else: dir / "Other"
+        createDir(dir)
+        if kind == ckOpenProject: copyDir(user, target)
+        quitAsReady(dir, user, target, kind, quit)
+
+      doAssert round(ckNewProject, quitNone) == 1, "New alone did not start the program again"
+      doAssert round(ckNewProject, quitCloseWindow) == 0,
+        "closing the window as New finished started the program again"
+      doAssert round(ckNewProject, quitSdl) == 0,
+        "an SDL quit as New finished started the program again"
+      doAssert round(ckNewProject, quitStop) == 0,
+        "a quit in the frame New finished started the program again"
+      doAssert round(ckOpenProject, quitCloseWindow) == 0,
+        "closing the window as Open finished started the program again"
     createDir(config)
     writeFile(settings, settingsDocument(kept))
     let first = startProcess("/bin/sh", args = @["-c", "exec \"$0\" \"$@\" > " &

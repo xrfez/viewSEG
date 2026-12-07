@@ -327,7 +327,8 @@ type
     relaunch*: bool
       ## Project > Open, New and Close, with a project open, quit and start the program
       ## again in the chosen project (`core/app/relaunch`); the program sets it, tests
-      ## choose (without it the project changes inside the window)
+      ## choose (without it the project changes inside the window). A quit asked by the
+      ## frame in which the new start is asked for wins: the program does not start again
     simulate: set[StartupStep] ## tests: these steps fail without being tried
 
 proc readPixel*(frame: FrameInfo; x, y: int): Rgba =
@@ -2643,8 +2644,9 @@ proc run*(opts = RunOptions()): int =
   var
     frame = 0
     event: SDL_Event
-  # A test slows each frame (a starved machine) without loading the CPU.
-  # Unset, or not a number: no wait.
+    startsAgain = false # the loop ended for a project change alone
+                        # A test slows each frame (a starved machine) without loading the CPU.
+                        # Unset, or not a number: no wait.
   let frameSleep = block:
     var n = 0
     let v = getEnv("VIEWSEG_FRAME_SLEEP_MS")
@@ -2800,7 +2802,10 @@ proc run*(opts = RunOptions()): int =
         ui.core.report(sevWarning, "frame", report.get)
     ui.echoNewLog()
     ui.core.persist()
-    if ui.core.relaunchWanted: ui.running = false # a project change: quit, then start again
+    # A project change quits, then starts again. A quit asked by now wins.
+    if ui.running and ui.core.relaunchWanted:
+      startsAgain = true
+      ui.running = false
   stopGeneratePreview()
   hideTray() # the icon goes first: the rest of the quit can take a moment
   # What the new copy of a project change is given: agent control as it is now.
@@ -2832,7 +2837,7 @@ proc run*(opts = RunOptions()): int =
   when RoutedChecks:
     if opts.onFrame != nil and not opts.allowToolkitErrors and checkCount() > 0:
       raise newException(AssertionDefect, "Dear ImGui's checks failed:\n" & checkReport())
-  if ui.core.relaunchWanted:
+  if startsAgain:
     SDL_HideWindow(window)
     return ui.startAgain(carried)
   0

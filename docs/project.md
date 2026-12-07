@@ -684,6 +684,9 @@ behind: the program is a new one. What the program was started with for that run
 agent control, when it is on at the change, is on again at the same socket and level
 (docs/agent-control.md); the files named on the command line and `--reset-windows` do not.
 Opening the project open already, and Close in the default project, change nothing.
+A quit wins over a change: if you close the window or quit just as viewSEG is ready to
+start again (for New, as the project is finished), it quits and stays closed. A project
+already made stays on disk.
 Open, Recent projects, a dropped project folder or `project.nif`, and an agent's Open
 check the destination on a background job before asking for a restart. The current
 project stays open while viewSEG checks the document, version and folder writability.

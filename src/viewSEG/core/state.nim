@@ -14257,7 +14257,7 @@ proc cancelOpenCheck*(state: var AppState) =
 
 func relaunchWanted*(state: AppState): bool {.inline.} =
   ## Whether a new start of the program is asked for: the frontend quits and starts it
-  ## again in `relaunchProject`.
+  ## again in `relaunchProject`, unless the user asked it to quit by then.
   state.relaunch.wanted
 
 func relaunchProject*(state: AppState): string {.inline.} =
