@@ -53,16 +53,29 @@
 ## again copies nothing of the survey.
 ##
 ## `folderScan` lists a folder (its subfolders only when asked) and scans its files.
+##
+## Given job count inputs (`JobCountScan`), the same pass also reduces the files to the job's
+## keyed source and receiver rows and fold (`jobcountrows`, `jobcountfold`): each file's
+## gathers are turned into observations on the thread that opened and measured it, from the
+## same open file and the same sample blocks, and the job's thread feeds them to one
+## reduction for the whole selection in file order, so a receiver split over several files
+## is one receiver. The report is the same with and without them. A file measured whole
+## still gives its observations; a file that fails part-way gives none, and a scan of shot
+## and receiver gathers together gives no rows (`jobCountsWhy`). Nothing is written to the
+## project's database.
 
-import std/[atomics, options, os, sets, sequtils, tables]
+import std/[atomics, math, options, os, sets, sequtils, tables]
 import parseSEG
 import processSEG/core/pool
 import processSEG/qc/amplitude
+import processSEG/stack/binning
+import records/jobcountrows
 import components, edits, filejobs, filesystem, firstbreakjobs, firstbreaks, foldactual,
   foldjobs, itempool, jobs, join, noisearea, qualityreport, qualitysamples, recordingkind, recordqc,
-  relationside, reportside, session, settings, state, stationmoves, surveyjobs, threads, tracerules
+  relationside, reportside, session, settings, shotfollow, shotfollowtarget, shotlog, state,
+  stationmoves, surveyjobs, threads, tracerules
 from missingreport import StationSide
-from relationcheck import gatherReceiver
+from relationcheck import gatherReceiver, jobShotCalls, JobShotCalls
 export StationSide
 
 const
@@ -93,6 +106,10 @@ type
       ## and this says so (`reportside.mixedNote`)
     paths*: seq[string] ## the files the scan was given, normalised (what an export must not replace)
     reason*: string
+    jobCounted*: bool ## the scan was given job count inputs and reduced the files to `jobCounts`
+    jobCounts*: JobCountRows
+      ## the selection's keyed rows and fold (`JobCountScan`): empty for a mix or a failure
+    jobCountsWhy*: string ## why the selection gave no rows, in words ("" for none)
 
   QualityNoteObj* = object of RootObj
     ## Set by `folderScan`: the list stopped at the file limit.
@@ -140,6 +157,35 @@ type
     result*: QualityJobResult
   QualitySink* = ref QualitySinkObj
 
+  JobCountInputsObj* = object of RootObj
+    ## What a scan reduces job counts against, captured on the UI thread and read in place by
+    ## the job (`JobCountScan`): the shot log's rows, whether it has a status column, the
+    ## survey's receiver stations, the relation records that call a shot's receivers (X) and
+    ## a receiver's shots (O, loaded or derived), and the fold grid with the folder its spill
+    ## file goes in. The job builds the shot index from them on its own thread.
+    log: ShotView
+    hasStatusColumn: bool
+    roster: seq[StationKey]
+    shots, receivers: ref SurveyGeometry ## kept for `shotsAt`, `receiversAt`; nil for none
+    shotsAt, receiversAt: ptr SurveyGeometry
+    fold: bool
+    grid: Binning
+    scratchDir: string
+  JobCountInputs* = ref JobCountInputsObj
+
+  JobCountScan* = object
+    ## The job count inputs a scan reads in place (nil: the scan reduces nothing). The caller
+    ## keeps them alive and unchanged until the work is back (the app's `holdRef`).
+    inputs*: ptr JobCountInputsObj
+
+  JobGatherFeed = object
+    ## One gather's observations, made on the item's thread, fed on the job's thread.
+    shot: bool          ## a shot gather (else a sliced receiver gather)
+    query: ShotQuery    ## the shot's, from its first seismic trace
+    calls: JobShotCalls ## the shot's X calls
+    station: StationKey ## the receiver gather's receiver
+    traces: seq[JobTraceObservation]
+
 var scanBuilds*: array[2, Atomic[int]]
   ## How many times scans made a joined survey's geometry (0) and derived O records (1):
   ## read only by tests.
@@ -152,6 +198,18 @@ proc newJoinedSurvey*(relations: ref SurveyGeometry; stations: sink array[PointR
   JoinedSurvey(key: key, relations: relations,
     rel: (if relations.isNil: nil else: addr relations[]), stations: stations,
     options: options, moves: moves)
+
+proc newJobCountInputs*(log: sink ShotView; hasStatusColumn: bool;
+    roster: sink seq[StationKey]; shots, receivers: ref SurveyGeometry;
+    grid = none(Binning); scratchDir = ""): JobCountInputs =
+  ## Job count inputs (`JobCountInputsObj`): `shots` holds the X records, `receivers` the O
+  ## records, loaded or derived (nil: none, and every gather of that kind is unmatched). With
+  ## a `grid`, fold is counted too, its spill file in `scratchDir` (the project's cache
+  ## folder, never a data folder).
+  JobCountInputs(log: log, hasStatusColumn: hasStatusColumn, roster: roster, shots: shots,
+    receivers: receivers, shotsAt: (if shots.isNil: nil else: addr shots[]),
+    receiversAt: (if receivers.isNil: nil else: addr receivers[]), fold: grid.isSome,
+    grid: grid.get(Binning()), scratchDir: scratchDir)
 
 proc builtOnce[C: JobContext | ItemContext](o: ptr OnceGeometry; ctx: C;
     build: proc (g: var SurveyGeometry) {.gcsafe.}): ptr SurveyGeometry =
@@ -291,19 +349,65 @@ func anySeismic(f: ptr SeismicFile; traces: Slice[int]): bool =
   for t in traces:
     if f[].index.keys[t].isSeismic: return true
 
+func linearRms(db: float64): Option[float64] =
+  if abs(db) < Inf: some(pow(10.0, db / 20)) else: none(float64)
+
+proc jobFeed(f: ptr SeismicFile; g: Slice[int]; held: openArray[TraceAmplitude];
+    missed, killed, noisyAt, weakAt: HashSet[int]; job: ptr JobCountInputsObj; shot: bool;
+    survey: ptr SurveyGeometry; traceMatch: TraceMatch; it: ItemContext): JobGatherFeed =
+  ## Gather `g`'s seismic traces as job observations, from the statistics in `held` (the
+  ## gather's, first trace first) and the tests' judgements; a trace whose samples could not
+  ## be read (`missed`) keeps its keys. The positions are the survey's alone: a header
+  ## coordinate is never one.
+  result = JobGatherFeed(shot: shot)
+  for t in g:
+    let k = f[].index.keys[t]
+    if k.isSeismic:
+      let sampled = t notin missed and wantsSamples(k, t in killed)
+      var o = JobTraceObservation(keys: k, shot: queryOfTrace(f[], t, k),
+        killed: t in killed, decodeFailed: t in missed)
+      if sampled:
+        let a = held[t - g.a]
+        o.flags = a.flags
+        o.rms = linearRms(a.rmsDb)
+        o.noisyTested = t in noisyAt
+        o.noisy = afNoisy in a.flags
+        o.weakTested = t in weakAt
+        o.weak = afWeak in a.flags
+      if job.fold and survey != nil:
+        var joined = k
+        (joined.srcX, joined.srcY, joined.rcvX, joined.rcvY) = (NaN, NaN, NaN, NaN)
+        {.cast(gcsafe).}:
+          discard joined.applySurvey(survey[])
+        o.source = Coordinates(x: joined.srcX, y: joined.srcY)
+        o.receiver = Coordinates(x: joined.rcvX, y: joined.rcvY)
+      result.traces.add o
+  if shot:
+    if result.traces.len > 0: result.query = result.traces[0].shot
+    if job.shotsAt != nil:
+      {.cast(gcsafe).}:
+        result.calls = jobShotCalls(job.shotsAt[], f[].rowsOf(g), it, traceMatch)
+    else:
+      result.calls = JobShotCalls(why: "no X records")
+  else:
+    let (named, station) = f[].index.keys.gatherReceiver(g)
+    result.station = if named: station else: StationKey(line: NaN, point: NaN)
+
 proc measure(f: ptr SeismicFile; path: string; sides: set[StationSide]; killed: HashSet[int];
     b: var array[StationSide, QualityBuild];
     unread: var seq[tuple[path, why: string]]; gathers: seq[Gather];
     noise: NoiseSettings; it: ItemContext; workers: ptr ProcessPool;
     relation: ptr SurveyGeometry; domain: RelationDomain; traceMatch: TraceMatch;
-    templates: bool; amplitude: AmplitudeParams) =
+    templates: bool; amplitude: AmplitudeParams; job: ptr JobCountInputsObj;
+    survey: ptr SurveyGeometry; feeds: var seq[JobGatherFeed]) =
   ## Measures the file into `b`. With a `relation` (the relation records of `domain`) and
   ## `noise.templateOnly`, only the traces the record's template lists are measured: the
   ## others are counted as left out (`leaveOut`), as the map's check marks them, and apart
   ## from them the traces at no station, which the template cannot list. A record
   ## with a seismic trace whose template is not known is measured whole and counted as such
   ## (`measuredWhole`; a receiver gather once, `gatherWhole`), with `relation` nil too when
-  ## `templates` (the scan has relation records of the other side).
+  ## `templates` (the scan has relation records of the other side). With `job`, each gather
+  ## is also added to `feeds` (`jobFeed`; `survey` gives its positions).
   let n = f[].len
   var first = 0
   var held: seq[TraceAmplitude] = @[] # statistics of the traces from `heldFrom` on
@@ -389,6 +493,9 @@ proc measure(f: ptr SeismicFile; path: string; sides: set[StationSide]; killed: 
       if judgeRecord(f, path, g, rec, skip, killed, noise, outside, noisyAt, weakAt, workers,
           tick, amplitude):
         for i in 0 ..< rec.len: held[g.a - heldFrom + i] = rec[i]
+      if job != nil:
+        feeds.add jobFeed(f, g, held.toOpenArray(g.a - heldFrom, g.b - heldFrom), missedAll,
+          killed, noisyAt, weakAt, job, domain == rdSource, survey, traceMatch, it)
       note(g.b)
       it.fileProgress((last + 1 + noted) div 2, n)
     first = last + 1
@@ -437,6 +544,7 @@ type
     mixed: Atomic[bool] ## `take` saw shot and receiver gathers together: nothing is measured now
     round: int ## 0: the files; 1: those whose kind cannot be told, taken as `takenAs`
     takenAs: ReportSide
+    job: ptr JobCountInputsObj ## job count inputs (nil: none)
 
   QualityOne = object
     ## What one file came to, for `apply` to put with the others in file order: the file's own
@@ -453,16 +561,21 @@ type
     shortWhy: string ## its walk stopped short
     unread: seq[tuple[path, why: string]] ## the traces whose samples could not be read
     build: QualityBuild ## the file's stations, at its side
+    feeds: seq[JobGatherFeed] ## the file's gathers as job observations (with job inputs)
 
   ScanState = object
     ## What the scan has taken of the files so far, in file order.
     builds: array[StationSide, QualityBuild]
     unread, notChecked, deferred: seq[tuple[path, why: string]]
     deferredAt: seq[int]
-    read: seq[string] ## the files the scan read as seismic: only these are taken by the CSV refusal
+    read: seq[string]          ## the files the scan read as seismic: only these are taken by the CSV refusal
     counts: SideCounts
     taken: int
     takenAs: ReportSide
+    job: ptr JobCountInputsObj ## job count inputs (nil: none)
+    plan: JobCountPlan         ## built from `job` on the job's thread
+    rows: JobCountBuild        ## the selection's one reduction, fed in file order
+    jobWhy: string             ## the reduction failed: why, and nothing more is fed
 
 static:
   doAssert plainData(QualityOne) # (`QualityItems` holds two `ptr` to the relations, no `ref`)
@@ -542,9 +655,12 @@ proc qualityItem(it: ItemContext; a: ptr QualityItems; i: int): QualityOne
           var killed = a.files[i].killed
           if a.rules.anyKill: # one pass over this file's keys, only with a rule that kills
             for t in a.rules.ruleTraces(s.filePtr[], 0 ..< s.file.len, rkKilled): killed.incl t
+          let job = if fileSide.side in {rsShot, rsReceiver}: a.job else: nil
+          var feeds: seq[JobGatherFeed] = @[]
           measure(s.filePtr, path, {side}, killed, part, partUnread, s.gathers,
             a.noise, it, addr workers, relation, (if shot: rdSource else: rdReceiver),
-            a.traceMatch, a.templates, a.amplitude)
+            a.traceMatch, a.templates, a.amplitude, job, a.survey, feeds)
+          result.feeds = move feeds
           result.measured = true
           result.build = part[side]
           result.unread = partUnread
@@ -565,6 +681,20 @@ proc qualityItem(it: ItemContext; a: ptr QualityItems; i: int): QualityOne
   finally:
     s = nil
     clearCycleRoots()
+
+proc feed(st: var ScanState; feeds: openArray[JobGatherFeed]) =
+  ## Adds a file's gathers to the selection's job reduction. A failure of its workspace
+  ## stops the reduction (`jobWhy`); the report goes on.
+  try:
+    for g in feeds:
+      if g.shot:
+        st.rows.addShotGather(st.plan, g.query, g.calls, g.traces)
+      elif st.job.receiversAt != nil:
+        st.rows.addReceiverGather(st.plan, st.job.receiversAt[], g.station, g.traces)
+      else:
+        st.rows.addReceiverGather(st.plan, SurveyGeometry(), g.station, g.traces)
+  except CatchableError as e:
+    st.jobWhy = if e.msg.len > 0: e.msg else: $e.name
 
 proc apply(st: var ScanState; path: string; at: int; one: sink QualityOne; round: int;
     untold: UntoldKind) =
@@ -592,6 +722,7 @@ proc apply(st: var ScanState; path: string; at: int; one: sink QualityOne; round
           let side = if one.side == rsReceiver: ssSources else: ssReceivers
           st.builds[side].absorb one.build
           st.unread.add one.unread
+          if st.job != nil and st.jobWhy.len == 0: st.feed(one.feeds)
           shortWhy = one.shortWhy
   if why.len > 0: st.unread.add (path: path, why: why)
   if shortWhy.len > 0: st.unread.add (path: path, why: shortWhy)
@@ -638,11 +769,21 @@ proc scanInto(ctx: JobContext; paths: seq[string]; edits: Table[string, FileEdit
     into: ptr QualitySinkObj; cacheDir: string; noise: NoiseSettings;
     forced: Table[string, RecordingKind]; untold: UntoldKind; folderRun: bool;
     relations, receivers: ptr SurveyGeometry; traceMatch: TraceMatch; join: QualityJoin;
-    amplitude: AmplitudeParams) =
+    amplitude: AmplitudeParams; jobCounts: JobCountScan) =
   ## The scan of `scanQuality`, on the job's thread, filling `into` (nil: nothing).
   ctx.checkCancelled()
-  var st = ScanState(builds: [initQualityBuild(), initQualityBuild()])
+  var st = ScanState(builds: [initQualityBuild(), initQualityBuild()], job: jobCounts.inputs)
   try:
+    if st.job != nil:
+      ctx.setPhase "indexing the shot log"
+      let j = st.job
+      st.plan = initJobCountPlan(j.log, j.roster, j.hasStatusColumn)
+      let name = if paths.len == 1: paths[0] else: "the selection"
+      try:
+        st.rows = if j.fold: initJobCountBuild(name, j.grid, j.scratchDir)
+          else: initJobCountBuild(name, j.scratchDir)
+      except CatchableError as e:
+        st.jobWhy = if e.msg.len > 0: e.msg else: $e.name
     # the survey joined, read by every item: made once for every scan of the same survey
     let survey = if join.survey != nil: joinedGeometry(join.survey, ctx) else: nil
     ctx.checkCancelled()
@@ -660,7 +801,7 @@ proc scanInto(ctx: JobContext; paths: seq[string]; edits: Table[string, FileEdit
       shotTemplate: relations, receiverTemplate: oRecords, deriveFrom: deriveFrom,
       derived: addr derived,
       templates: noise.templateOnly and (relations != nil or oRecords != nil),
-      join: join.survey, survey: survey, rules: join.rules)
+      join: join.survey, survey: survey, rules: join.rules, job: st.job)
     var seen = initHashSet[string]()
     var at: seq[int] = @[]
     for path in paths:
@@ -682,7 +823,7 @@ proc scanInto(ctx: JobContext; paths: seq[string]; edits: Table[string, FileEdit
           untold: untold, folderRun: folderRun, round: 1, takenAs: one, traceMatch: traceMatch,
           shotTemplate: args.shotTemplate, receiverTemplate: args.receiverTemplate,
           deriveFrom: args.deriveFrom, derived: args.derived, templates: args.templates,
-          join: args.join, survey: args.survey, rules: args.rules)
+          join: args.join, survey: args.survey, rules: args.rules, job: args.job)
         for k in st.deferredAt: again.files.add args.files[k]
         st.deferred.setLen 0
         st.deferredAt.setLen 0
@@ -698,6 +839,15 @@ proc scanInto(ctx: JobContext; paths: seq[string]; edits: Table[string, FileEdit
       else:
         into.result.receivers = qualityReport(st.builds[ssReceivers])
         into.result.sources = qualityReport(st.builds[ssSources])
+      if st.job != nil:
+        into.result.jobCounted = true
+        if st.counts.isMixed: into.result.jobCountsWhy = into.result.mixed
+        elif st.jobWhy.len > 0: into.result.jobCountsWhy = st.jobWhy
+        else:
+          try:
+            into.result.jobCounts = finishJobCountRows(move st.rows, st.plan)
+          except CatchableError as e:
+            into.result.jobCountsWhy = if e.msg.len > 0: e.msg else: $e.name
   except JobCancelledError:
     raise
   except SegCancelledError:
@@ -710,7 +860,7 @@ proc scanQuality*(paths: seq[string]; edits: Table[string, FileEdits]; sink: Qua
     forced = initTable[string, RecordingKind](); untold = ukNotChecked;
     folderRun = false; relations: ptr SurveyGeometry = nil;
     receivers: ptr SurveyGeometry = nil; traceMatch = tmAuto; join = QualityJoin();
-    amplitude = AmplitudeParams()): JobWork =
+    amplitude = AmplitudeParams(); jobCounts = JobCountScan()): JobWork =
   ## The work of a job that scans `paths` and fills `sink` (`qualitySpec`
   ## is the spec to submit it with). Worker-only. `edits` is keyed by the
   ## path strings in `paths`. A cancel raises `JobCancelledError` and leaves
@@ -741,11 +891,12 @@ proc scanQuality*(paths: seq[string]; edits: Table[string, FileEdits]; sink: Qua
   ## holds their addresses, never a `ref`, and the caller keeps them alive and unchanged until
   ## the work is back (`Jobs.workingOn`; the app's `holdGeometry`). So are `join.survey` and
   ## `sink`: the work fills the sink through its address and touches no `ref` (the app's
-  ## `holdRef`).
+  ## `holdRef`). With `jobCounts.inputs`, the same pass reduces the files to the job's rows
+  ## (`QualityJobResult.jobCounts`), read in place as `sink` is.
   let into = sink.addrOf
   result = proc (ctx: JobContext) {.gcsafe.} =
     scanInto(ctx, paths, edits, into, cacheDir, noise, forced, untold, folderRun, relations,
-      receivers, traceMatch, join, amplitude)
+      receivers, traceMatch, join, amplitude, jobCounts)
 
 proc editsFor(paths: openArray[string]; snap: EditsSnapshot): Table[string, FileEdits] =
   ## `snap` keyed by each listed path, so a killed trace is found under the
@@ -767,21 +918,23 @@ proc editsFor(paths: openArray[string]; snap: EditsSnapshot): Table[string, File
 proc fileScan*(path, cacheDir: string; snap: EditsSnapshot; sink: QualitySink;
     noise: NoiseSettings; forced = initTable[string, RecordingKind](); untold = ukNotChecked;
     relations: ptr SurveyGeometry = nil; receivers: ptr SurveyGeometry = nil;
-    traceMatch = tmAuto; join = QualityJoin(); amplitude = AmplitudeParams()): JobWork =
+    traceMatch = tmAuto; join = QualityJoin(); amplitude = AmplitudeParams();
+    jobCounts = JobCountScan()): JobWork =
   ## The work of a job that scans the one file `path`, with the edits `snap` holds for it.
-  ## `sink`, `relations`, `receivers` and `join` as `scanQuality` reads them.
+  ## `sink`, `relations`, `receivers`, `join` and `jobCounts` as `scanQuality` reads them.
   scanQuality(@[path], editsFor([path], snap), sink, cacheDir, noise, forced, untold,
     relations = relations, receivers = receivers, traceMatch = traceMatch, join = join,
-    amplitude = amplitude)
+    amplitude = amplitude, jobCounts = jobCounts)
 
 proc folderScan*(folder: string; subfolders: bool; cacheDir: string; snap: EditsSnapshot;
     sink: QualitySink; note: QualityNote; noise: NoiseSettings;
     forced = initTable[string, RecordingKind](); untold = ukNotChecked;
     relations: ptr SurveyGeometry = nil; receivers: ptr SurveyGeometry = nil;
-    traceMatch = tmAuto; join = QualityJoin(); amplitude = AmplitudeParams()): JobWork =
+    traceMatch = tmAuto; join = QualityJoin(); amplitude = AmplitudeParams();
+    jobCounts = JobCountScan()): JobWork =
   ## The work of a job that lists the seismic files of `folder`, its subfolders only
-  ## when `subfolders`, and scans them as `scanQuality` does (`sink`, `relations`, `receivers`
-  ## and `join` reached in place as it reaches them). `note.capped` says the list
+  ## when `subfolders`, and scans them as `scanQuality` does (`sink`, `relations`, `receivers`,
+  ## `join` and `jobCounts` reached in place as it reaches them). `note.capped` says the list
   ## stopped at the file limit: it is set through its address too, and the caller keeps it
   ## alive until the work is back.
   let into = sink.addrOf
@@ -799,7 +952,7 @@ proc folderScan*(folder: string; subfolders: bool; cacheDir: string; snap: Edits
     if noted != nil: noted.capped = capped
     ctx.checkCancelled()
     scanInto(ctx, paths, editsFor(paths, snap), into, cacheDir, noise, forced, untold, true,
-      relations, receivers, traceMatch, join, amplitude)
+      relations, receivers, traceMatch, join, amplitude, jobCounts)
 
 proc qualityJoinKey*(st: AppState): string =
   ## Names what `qualityJoin` gives, cheaply enough for every frame: the survey files loaded

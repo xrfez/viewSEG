@@ -2,11 +2,14 @@
 ## effective gather kind, joined trace keys and measurements in file order.
 ## A shot is keyed by its time (UTC microseconds), never by a log index or a
 ## row number (D386). Presence uses shot/receiver pairs; trace quality also
-## distinguishes the component.
+## distinguishes the component. A build given a grid also reduces the called traces
+## to fold at their joined survey positions (`jobcountfold`, D440).
 
 import std/[math, options, sets, tables]
 import parseSEG
 import processSEG/qc/amplitude
+import processSEG/stack/binning
+import ./jobcountfold
 import ../[components, jobrows, qualityreport, relationcheck, shotfollow, shotlog]
 import ../store/db
 
@@ -22,6 +25,10 @@ type
     noisy*: bool                ## The trace exceeded the noisy limit if tested.
     weakTested*: bool           ## The trace passed the weak test's eligibility and distance checks.
     weak*: bool                 ## The trace fell below the weak limit if tested.
+    source*, receiver*: Coordinates = Coordinates(x: NaN, y: NaN)
+      ## The survey positions the join chose for its source and receiver, in the grid's
+      ## basis; NaN when the survey has none. Only a build with a grid reads them.
+    receiverRow*: int ## Where that receiver record is listed in the survey files (fold ties).
 
   JobTraceCounts* = object         ## Measured trace totals for all or one named component.
     traces*: int64                 ## Distinct eligible physical trace keys, including kills.
@@ -52,6 +59,7 @@ type
     ownedSources*: HashSet[int64]                  ## Matched shot times, including measured zero.
     ownedReceivers*: HashSet[StationKey]           ## Matched sliced receiver gathers.
     issues*: Table[(JobCountIssue, string), int64] ## Counts by category and reason.
+    fold*: JobFoldCounts ## Fold of the called traces of valid shots; empty without a grid.
 
   JobCountPlan* = object        ## Timed shots of one log, found by time, and the receiver roster.
     index: ShotIndex
@@ -86,6 +94,8 @@ type
     call, called, seen, unlisted, trace: Statement
       ## after `workspace`: fields are destroyed last first, so the statements are
       ## finalised before the connection closes and its file can be removed
+    fold: JobFoldReducer
+    folding: bool         ## a grid was given: `fold` reduces the observed traces
 
 const RepeatedTime = "shot time is repeated in the log"
 
@@ -166,6 +176,14 @@ proc initJobCountBuild*(path: string; scratchDir: string): JobCountBuild =
       duplicates = duplicates + 1
     """)
 
+proc initJobCountBuild*(path: string; grid: Binning; scratchDir: string): JobCountBuild =
+  ## Start a reduction that also counts fold on `grid` (`initJobFoldReducer`): each
+  ## observed trace of a valid shot adds at its joined survey positions. Spilled fold
+  ## identities go to a scratch file in `scratchDir`, removed with the build.
+  result = initJobCountBuild(path, scratchDir)
+  result.fold = initJobFoldReducer(grid, scratchDir)
+  result.folding = true
+
 proc bindPair(stmt: Statement; pair: StationPair) =
   stmt.bindInt(1, pair.shot.int64)
   stmt.bindFloat(2, pair.receiver.line)
@@ -242,8 +260,13 @@ func faultMask(faults: set[Finding]): int64 =
   for finding in faults:
     result = result or (1'i64 shl ord(finding))
 
-proc observe(b: var JobCountBuild; pair: StationPair; t: JobTraceObservation) =
+proc observe(b: var JobCountBuild; pair: StationPair; t: JobTraceObservation; valid: bool) =
   discard b.seen.runPair(pair)
+  if b.folding:
+    b.fold.add JobFoldObservation(shot: pair.shot, receiver: pair.receiver,
+      sourcePosition: t.source, receiverPosition: t.receiver, receiverRow: t.receiverRow,
+      component: uint16(physicalComponent(t.keys)), status: t.keys.status, called: true,
+      valid: valid, killed: t.killed)
   let m = measurement(t)
   b.trace.bindPair(pair)
   b.trace.bindInt(4, physicalComponent(t.keys).int64)
@@ -286,7 +309,7 @@ proc addShotGather*(b: var JobCountBuild; plan: JobCountPlan; shot: ShotQuery;
         elif receiver notin plan.receivers:
           b.issue(jciUnplaced, "called receiver is absent from the survey roster")
         else:
-          b.observe((time, receiver), trace)
+          b.observe((time, receiver), trace, plan.stateOf(time).valid)
 
 proc addReceiverGather*(b: var JobCountBuild; plan: JobCountPlan; geometry: SurveyGeometry;
     station: StationKey; traces: openArray[JobTraceObservation]) =
@@ -335,7 +358,7 @@ proc addReceiverGather*(b: var JobCountBuild; plan: JobCountPlan; geometry: Surv
         elif not b.called.runPair(pair):
           b.noteUnlisted(pair, "shot is outside the receiver calls")
         else:
-          b.observe(pair, trace)
+          b.observe(pair, trace, logged.valid)
 
 proc tally(counts: var JobTraceCounts; m: Measurement) =
   inc counts.traces
@@ -419,6 +442,7 @@ proc finishJobCountRows*(b: sink JobCountBuild; plan: JobCountPlan): JobCountRow
   ## R applies validity. Raises ValueError if a finite RMS sum overflows and
   ## StoreError if the scratch workspace cannot be read.
   result = move(b.rows)
+  if b.folding: result.fold = b.fold.foldCounts
   for shot in result.ownedSources:
     discard result.sources.mgetOrPut(shot, JobCountRow())
   for receiver in result.ownedReceivers:

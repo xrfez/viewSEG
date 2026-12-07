@@ -338,6 +338,11 @@ so the wait the user notices is never behind a long job.
   Trace quality (`core/qualityjobs`) also takes one item per file. It passes the open recording
   to `core/qualitysamples.measureSampleBlock` for amplitude measurements and trace read errors.
   The job assembles the measurements across block boundaries for each gather's weak and noisy tests.
+  Given job count inputs (`JobCountScan`), each item also turns its gathers into job observations
+  from the same open recording and sample blocks (the shot's X calls found on the item's thread),
+  and the job's thread feeds them, in file order, to one `jobcountrows` build for the whole
+  selection, fold included when a grid is given. A receiver split over several files is then one
+  receiver. The report is the same with or without them; a mixed selection gives no rows.
 - **A job** (`JobSpec`, `JobInfo`) has a title in plain words, a lane, a state (queued,
   running, done, failed, cancelled), progress (done of total, a phase label), and the
   files it reads or needs to itself. Queued jobs can be reordered. Cancelling a queued
