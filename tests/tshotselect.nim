@@ -15,8 +15,14 @@
 ## point grouped by row, `no_line_point_groups_by_place` held one row; with the source
 ## layer's click not asking for a jump, `source_click_jumps_in_receiver_gather` stayed on
 ## the first receiver gather.
+##
+## A choice is carried to a newer revision of the shot table by time: shot 20 chosen
+## stays chosen when an earlier shot is inserted (its row moves), and is dropped when
+## it is removed. Seen to fail: with `carryRows` keeping row numbers, the choice
+## followed row 1 to time 15; with the gone time kept, the choice held a row after
+## 20 was removed.
 
-import std/[algorithm, os, strutils]
+import std/[algorithm, options, os, strutils]
 import parseSEG
 import viewSEG/core/[shotlog, shotselect, state, survey]
 import viewSEG/view/maplayers
@@ -117,6 +123,22 @@ proc main*() =
   writeSliced(sliced)
   writeLog(log, true)
   writeLog(plain, false)
+
+  block choice_follows_time_across_revisions:
+    proc viewAt(times: openArray[int64]): ShotView =
+      for t in times: result.rows.add Shot(timeUtcUs: some(t), shotPoint: float64(t))
+    let first = viewAt([10'i64, 20, 30])
+    let chosen = ShotRows(log: 0, rows: @[1], revision: 4)
+    let inserted = viewAt([10'i64, 15, 20, 30])
+    let moved = carryRows(chosen, first, inserted)
+    doAssert moved.rows == @[2], "the choice followed row 1 to time " &
+      $inserted.rows[moved.rows[0]].timeUtcUs.get
+    doAssert moved.revision == 5
+    let same = carryRows(moved, inserted, inserted)
+    doAssert same.rows == @[2] and same.revision == 5, "an unchanged choice moved its revision"
+    let removed = carryRows(moved, inserted, viewAt([10'i64, 15, 30]))
+    doAssert removed.rows.len == 0, "the choice held " & $removed.rows & " after 20 was removed"
+    doAssert removed.revision == 6
 
   block taken_twice_selects_both_rows:
     var st = initAppState()

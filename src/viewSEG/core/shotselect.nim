@@ -12,8 +12,11 @@
 ## (`queryOfTrace`, `matched`, then `ShotIndex.match`), so the answer is the
 ## row that trace is followed to. `ShotTraceMap` then gives the traces of
 ## chosen rows by look-up, whatever the file's size.
+##
+## The rows of the shot table move when a newer revision of it is read (a shot
+## inserted before them, one removed): `carryRows` keeps a choice by time.
 
-import std/[algorithm, options, sets]
+import std/[algorithm, options, sets, tables]
 import parseSEG
 import ./[shotfollow, shotfollowtarget, shotlog, spatial, survey]
 
@@ -108,6 +111,22 @@ proc buildTraceMap*(f: ptr SeismicFile; index: ref ShotIndex; rows: int;
     if r >= 0:
       result.list[fill[r]] = int32(t)
       inc fill[r]
+
+func carryRows*(rows: ShotRows; before, after: ShotView): ShotRows =
+  ## The choice `rows` made in `before`, in `after`, a newer revision of the same
+  ## shot table: each chosen row whose time `after` still holds is chosen at its new
+  ## row; a row whose time is gone, or that has no time, is dropped. The revision goes
+  ## up when the rows change.
+  result = ShotRows(log: rows.log, revision: rows.revision)
+  var at = initTable[int64, int]()
+  for i, shot in after.rows:
+    if shot.timeUtcUs.isSome: at[shot.timeUtcUs.get] = i
+  for r in rows.rows:
+    if r in 0 ..< before.rows.len and before.rows[r].timeUtcUs.isSome:
+      let i = at.getOrDefault(before.rows[r].timeUtcUs.get, -1)
+      if i >= 0: result.rows.add i
+  result.rows.sort()
+  if result.rows != rows.rows: inc result.revision
 
 func tracesOfRows*(m: ShotTraceMap; rows: openArray[int]): seq[int] =
   ## The traces (indices in the file) of `rows`, ascending, each once.
