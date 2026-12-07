@@ -625,6 +625,9 @@ proc commandSchema*(): JsonNode =
     bound("clipPercentile", MinClipPercentile, 100.0)
   for field in ["edgeMs", "radius"]:
     props["noiseOptions"]["properties"][field]["exclusiveMinimum"] = newJInt(0)
+  for field in ["hydrophone", "vertical", "inline", "crossline"]:
+    props["componentColours"]["properties"][field]["pattern"] =
+      newJString(r"^\s*#?([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?)\s*$")
   let tableFields = props["headersOptions"]["properties"]["tableFields"]
   tableFields["maxItems"] = newJInt(MaxTableColumns)
   tableFields["uniqueItems"] = newJBool(true)

@@ -47,7 +47,8 @@
 
 import std/[json, math, options, os, sequtils, strutils, tables]
 import parseSEG
-import viewSEG/core/[analysis, breakmodel, colourmaps, coords, crsdef, edits, geometry, nif, noisearea,
+import viewSEG/core/[analysis, breakmodel, colourmaps, components, coords, crsdef, edits, geometry,
+  nif, noisearea,
   stationmoves,
   outputtext,
   phasepicture,
@@ -137,8 +138,7 @@ const Reached = {
   "missing.subfolders": "", "missing.untold": "", "quality.folder": "",
   "quality.subfolders": "", "quality.untold": "", "hideKilled": "",
   "tray.icon": "", "tray.minimize": "", "itemThreads": "",
-  # the Seismic gear's Look tab only: no command sets the four component colours
-  "componentColours": "",
+  "componentColours": "component colours",
   "spectrum.window.scale": "open spectrum", "spectrum.window.logFrequency": "open spectrum",
   "spectrum.window.time": "open spectrum", "spectrum.window.raw": "open spectrum",
   "spectrum.window.processed": "open spectrum", "spectrum.window.phase": "open spectrum",
@@ -160,7 +160,7 @@ const KeepReached = ["map.filters", "missing.folder", "missing.subfolders", "mis
   "quality.folder", "quality.subfolders", "quality.untold", "noise.choice", "noise.edgeMs",
   "noise.radius", "headers.tab", "headers.traceTab", "headers.followPointer",
   "headers.asDisplayed", "headers.columns", "headers.tableFields", "headers.tableScope",
-  "shotLog.followPlot"]
+  "shotLog.followPlot", "componentColours"]
   ## settings changed and saved by the keep-level option commands
 
 func reachedBy(path: string): string =
@@ -727,6 +727,7 @@ proc main*() =
         "columns": ["Description", "Offset"], "tableFields": ["keys.channel"],
         "tableScope": "file"}})
       st.agent(%*{"kind": "shot log options", "shotLogOptions": {"followPlot": true}})
+      st.agent(%*{"kind": "component colours", "componentColours": {"vertical": "#ff0000"}})
       st.agent(%*{"kind": "report options", "reportWindow": "missing",
         "reportOptions": {"folder": agentDir, "subfolders": true, "untold": "receiver"}})
       st.agent(%*{"kind": "report options", "reportWindow": "quality",
@@ -780,6 +781,7 @@ proc main*() =
       windowSettings.headers = HeadersView(tab: htTrace, followPointer: true,
         columns: {hcDescription, hcName}, tableFields: @["keys.record"])
       windowSettings.shotLog.followPlot = false
+      windowSettings.componentColours = DefaultComponentColours
       st.apply Command(kind: ckSettings, settings: windowSettings)
       st.apply Command(kind: ckBrowse, paths: @[agentDir], showFirst: true)
       doAssert st.settle(st.sessions.len == 1 and busy(st, fe).len == 0)

@@ -8,10 +8,12 @@
 ## and `layerDocs` give the same sentences, with the state, to the agent.
 ## `noiseDocs` describes the global noise exclusion controls in the map state, and
 ## `headersDocs` the Headers window's saved options in the headers state, and
-## `shotLogDocs` the Shot log window's in the shot log state.
+## `shotLogDocs` the Shot log window's in the shot log state, and
+## `componentColourDocs` the component colours in their state part.
 
 import std/[math, strutils]
-import firstbreaks, mapkinds, mapstate, noisearea, state, survey
+import firstbreaks, geometry, mapkinds, mapstate, noisearea, state, survey
+from settingsnif import colourText
 
 type
   OptionDoc* = object
@@ -93,6 +95,8 @@ const
     " Requires keep."
   ShotLogChange = "command \"" & $ckShotLogOptions & "\": shotLogOptions (followPlot)." &
     " Requires keep."
+  ComponentColoursChange = "command \"" & $ckComponentColours & "\": componentColours" &
+    " (hydrophone, vertical, inline, crossline; omitted fields stay). Requires keep."
   LayerChange = "command \"" & $ckMapLayer & "\": mapLayer (the layer's \"mapLayer\" in" &
     " state's map layers; the highlight's is {\"kind\": \"highlight\"}), shown (true or false," &
     " true when left out), mapScale (the size of the layer's items" &
@@ -204,6 +208,16 @@ func shotLogDocs*(view: ShotLogView): array[1, OptionDoc] =
     value: (if view.followPlot: "on" else: "off"), available: true, change: ShotLogChange,
     explain: "The grid shows the row of the trace under the pointer, of a selected" &
       " signature, or of the selected file.")]
+
+func componentColourDocs*(colours: array[4, Rgba]): array[4, OptionDoc] =
+  ## The four component colours, each as `#rrggbb`, and the command that keeps them.
+  template doc(i: int; key, name: string): OptionDoc =
+    OptionDoc(id: "component-colours." & key, label: name,
+      value: colourText(Rgba(r: colours[i].r, g: colours[i].g, b: colours[i].b, a: 255)),
+      available: true, change: ComponentColoursChange,
+      explain: "The colour of that component's traces and its button.")
+  [doc(0, "hydrophone", "Hydrophone"), doc(1, "vertical", "Vertical"),
+    doc(2, "inline", "Inline"), doc(3, "crossline", "Crossline")]
 
 func roleName*(r: PointRole; many: bool): string =
   ## "Sources", "Receiver": a point's role as the map says it.

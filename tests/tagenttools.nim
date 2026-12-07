@@ -112,6 +112,12 @@
 ## Without the shot log options command, `ckShotLogOptions` is undeclared; without its level or
 ## core refusal, "shot log options door" or "shot log options core gate"; without the prefill,
 ## "shot log options changed an omitted field".
+## Without the component colours command, `ckComponentColours` is undeclared. Without its value
+## check, "component colours accepted"; without its level or core refusal, "component colours
+## door" or "component colours core gate"; without the prefill, "component colours failed at
+## keep"; without the opaque alpha, "component colours kept an alpha"; without leaving an
+## unchanged colour alone, "component colours changed an omitted field"; without the strip,
+## "component colours did not take".
 
 import std/[base64, json, math, monotimes, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
@@ -867,6 +873,73 @@ proc main*() =
       st.flushFiles()
       doAssert not st.settings.shotLog.followPlot and
         not loadSettings(settingsPath).settings.shotLog.followPlot
+
+  block componentColours:
+    withFixtures fx:
+      let settingsPath = fx.dir / SettingsFileName
+      var initial = loadSettings(settingsPath)
+      # Only a settings file gives a colour that is not opaque.
+      initial.settings.componentColours[0] = Rgba(r: 1, g: 2, b: 3, a: 128)
+      var st = initAppState()
+      defer: st.shutdown()
+      st.keepSettingsIn(fx.dir, initial)
+      let fe = Frontend()
+      var applied = false
+      var expected = initial.settings.componentColours
+      let command = """{"kind":"component colours","componentColours":{"vertical":"#ff0000"}}"""
+      let answer = st.runCommand(fe, command, applied)
+      doAssert applied and not answer.isError, "component colours failed at keep: " & answer
+      expected[1] = Rgba(r: 255, g: 0, b: 0, a: 255)
+      doAssert st.settings.componentColours == expected and
+        st.keptSettings.componentColours == expected,
+        "component colours changed an omitted field: " & $st.settings.componentColours
+      st.flushFiles()
+      doAssert loadSettings(settingsPath).settings.componentColours == expected,
+        "component colours were not saved"
+      # The window's hex rule: without "#", three digits, spaces round it, alpha made opaque.
+      let others = %*{"kind": "component colours", "componentColours": {
+        "hydrophone": "0A0b0C", "inline": "#f80", "crossline": " #11223344 "}}
+      let took = st.runCommand(fe, $others, applied)
+      doAssert not took.isError, "component colours did not take: " & took
+      expected[0] = Rgba(r: 10, g: 11, b: 12, a: 255)
+      expected[2] = Rgba(r: 255, g: 136, b: 0, a: 255)
+      doAssert st.settings.componentColours[3] == Rgba(r: 0x11, g: 0x22, b: 0x33, a: 255),
+        "component colours kept an alpha"
+      expected[3] = Rgba(r: 0x11, g: 0x22, b: 0x33, a: 255)
+      doAssert st.settings.componentColours == expected, $st.settings.componentColours
+      let report = st.stateReport(fe, """{"parts":["componentColours"]}""").body{
+        "componentColours"}
+      doAssert report{"hydrophone"} == %"#0a0b0c" and report{"vertical"} == %"#ff0000" and
+        report{"inline"} == %"#ff8800" and report{"crossline"} == %"#112233",
+        "component colours state: " & $report
+      doAssert report["options"].len == 4
+      let option = report["options"][1]
+      doAssert option["id"] == %"component-colours.vertical" and option["value"] == %"#ff0000" and
+        "component colours" in option["change"].getStr and
+        "Requires keep" in option["change"].getStr, "component colour option: " & $option
+      let fields = commandSchema()["properties"]["componentColours"]["properties"]
+      for name in ["hydrophone", "vertical", "inline", "crossline"]:
+        doAssert fields[name]{"pattern"}.getStr.len > 0, "component colour schema: " & name
+      for bad in ["#12345", "red", ""]:
+        let refused = st.runCommand(fe, $(%*{"kind": "component colours",
+          "componentColours": {"hydrophone": "#000000", "crossline": bad}}), applied)
+        doAssert refused.isError and "componentColours.crossline" in refused,
+          "component colours accepted \"" & bad & "\": " & refused
+        doAssert st.settings.componentColours == expected and
+          st.keptSettings.componentColours == expected, "a refused command changed a colour"
+      let black = """{"kind":"component colours","componentColours":{"vertical":"#000000"}}"""
+      for level in [alChange, alLook]:
+        st.useLiveAgentLevel(level)
+        applied = false
+        let refused = st.runCommand(fe, black, applied)
+        doAssert not applied and refused.isError and "needs keep" in refused and
+          "this run is at " & agentLevelWord(level) in refused,
+          "component colours door: " & refused
+        st.apply Command(kind: ckComponentColours, origin: coAgent,
+          componentColours: ComponentColourOptions(hydrophone: "#000", vertical: "#000",
+            inline: "#000", crossline: "#000"))
+        doAssert st.settings.componentColours == expected and
+          st.keptSettings.componentColours == expected, "component colours core gate"
 
   block reportOptions:
     withFixtures fx:

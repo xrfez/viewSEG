@@ -1967,7 +1967,7 @@ over a **Unix-domain socket**.
   session. Opening a file updates the session's recent files. The `map filters` command
   updates the Map window. The `report options` command updates a report window’s folder scan
   choices, `noise options` the noise exclusion area, `headers options` the Headers
-  window's saved options and `shot log options` the Shot log window's follow tick. At keep or write these commands save in `settings.nif`. An agent's Files window sort, filter,
+  window's saved options, `shot log options` the Shot log window's follow tick and `component colours` the four component colours. At keep or write these commands save in `settings.nif`. An agent's Files window sort, filter,
    controller or vibrator, a Records or Trace rules window sort, an Output window write choice or a Slice dialog choice (those two with a project open), reaches `layout.nif` when agent control is at keep or
    write; at
    look or change it is for the session only. The windows' arrangement never reaches `layout.nif` from an agent.

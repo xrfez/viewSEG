@@ -29,7 +29,7 @@ import ../core/[agentask, agentlevel, explain, firstbreaks, gainlabel, geometry,
   mapunits, optiondocs,
   pickstrip, properties, reportdocs, rulewords, shortcuts, state, traceorder, tracerules,
   treatas, units, versions]
-from ../core/app/agentoptions import headersOptionsOf, noiseOptionsOf
+from ../core/app/agentoptions import componentColourOptionsOf, headersOptionsOf, noiseOptionsOf
 from ../core/app/relaunch import startsAgainWords
 import protocol, schema, agenttables
 
@@ -38,7 +38,8 @@ const
   StateParts* = ["program", "fileList", "files", "panels", "selection", "map", "jobs",
     "messages", "survey", "headers", "memory", "spectra", "displayPresets", "plots", "project",
     "properties", "compare", "vendorMaps", "quality", "missing", "picks", "geometry",
-    "flaggedStations", "agent", "generate", "references", "shotLog"]
+    "flaggedStations", "agent", "generate", "references", "shotLog",
+    "componentColours"]
     ## The parts readers can request from `state`.
   ShotTargets* = ["window", "plot", "seismic", "aux", "aux plot", "map", "files", "records",
     "headers", "messages",
@@ -386,6 +387,8 @@ proc prefill(state: AppState; given: Command; c: var Command) =
   of ckNoiseOptions: c.noiseOptions = state.settings.noise.noiseOptionsOf
   of ckHeadersOptions: c.headersOptions = state.settings.headers.headersOptionsOf
   of ckShotLogOptions: c.shotLogOptions = state.settings.shotLog
+  of ckComponentColours:
+    c.componentColours = state.settings.componentColours.componentColourOptionsOf
   of ckMapLayer: c.shown = true
   of ckSpectrum:
     c.spectrumOf = if given.spectrumOf == NoPanel: MainPanel else: given.spectrumOf
@@ -1638,6 +1641,15 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
     var options = newJArray()
     for o in view.shotLogDocs: options.add optionJson(o)
     r["shotLog"] = %*{"followPlot": view.followPlot, "options": options}
+  if "componentColours" in wanted:
+    var colours = newJObject()
+    var options = newJArray()
+    const names = ["hydrophone", "vertical", "inline", "crossline"]
+    for i, o in state.settings.componentColours.componentColourDocs:
+      colours[names[i]] = %o.value
+      options.add optionJson(o)
+    colours["options"] = options
+    r["componentColours"] = colours
   if "properties" in wanted: r["properties"] = state.propertiesJson()
   if "displayPresets" in wanted:
     var list = newJArray()

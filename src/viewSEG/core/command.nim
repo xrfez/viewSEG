@@ -33,6 +33,10 @@ type
     edgeMs*: float64 = 100.0   ## the fixed time on the first-break model, in milliseconds
     radius*: float64 = 500.0   ## distance from the source in the offsets' unit
 
+  ComponentColourOptions* = object
+    ## The four component colours as hex text (`geometry.parseColor`).
+    hydrophone*, vertical*, inline*, crossline*: string
+
   NamePatternAction* = enum
     ## What a name-pattern command does.
     npaSave = "save"
@@ -111,6 +115,8 @@ type
     ckHeadersOptions = "headers options" ## set and keep the Headers window's saved options
     ckShotLogOptions = "shot log options"
       ## set and keep how the Shot log window follows the plot
+    ckComponentColours = "component colours"
+      ## set and keep the four component colours
     ckMapLayer = "map layer"             ## show or hide a layer of the map
     ckSelectPoints = "select points"     ## change the points selected on the map, and their traces
     ckHoverPoints = "hover points"       ## the points under the map's pointer, and their traces
@@ -456,6 +462,9 @@ type
         ## among the columns; tableFields are field names as the trace table's, none twice
     of ckShotLogOptions:
       shotLogOptions*: ShotLogView ## followPlot, the Shot log window's tick (left out, it stays)
+    of ckComponentColours:
+      componentColours*: ComponentColourOptions
+        ## hydrophone, vertical, inline and crossline (omitted fields stay). Saved opaque
     of ckMapLayer:
       mapLayer*: MapLayerKey ## the layer: its kind, file and role
       shown*: bool ## drawn, or hidden
@@ -850,11 +859,11 @@ type
   CommandOrigin* = enum
     ## Where a command came from: what normally decides whether its changes
     ## are saved (`keeps`). Keep-level `ckMapFilters`, `ckReportOptions`,
-    ## `ckNoiseOptions`, `ckHeadersOptions` and `ckShotLogOptions` are saved
-    ## like window changes.
+    ## `ckNoiseOptions`, `ckHeadersOptions`, `ckShotLogOptions` and
+    ## `ckComponentColours` are saved like window changes.
     coWindow = "a window"
       ## the user, in a window: saved as before
     coAgent = "agent control"
       ## an agent (`remote/tools`): usually for the session only. Keep-level `ckMapFilters`,
-      ## `ckReportOptions`, `ckNoiseOptions`, `ckHeadersOptions` and
-      ## `ckShotLogOptions` are saved like window changes.
+      ## `ckReportOptions`, `ckNoiseOptions`, `ckHeadersOptions`,
+      ## `ckShotLogOptions` and `ckComponentColours` are saved like window changes.

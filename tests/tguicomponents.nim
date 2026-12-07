@@ -12,7 +12,9 @@
 ##
 ## Seen to fail: with the buttons never drawn, "four component buttons"; with
 ## the filter ignored, "turning hydrophone off did not drop a quarter"; with
-## the last button still sending a filter, "the last component turned off".
+## the last button still sending a filter, "the last component turned off"; with
+## the `component colours` command applying nothing, the step "an agent's colour
+## is drawn" never ends.
 ##
 ## Needs a display: the tester gives it one. Screenshots go to .scratch/.
 
@@ -197,6 +199,16 @@ proc main*() =
         for i, n in counts:
           doAssert n > 20, "component colour " & $i & " has " & $n & " pixels"
         f.save("obn-wiggle.png"))
+    step("an agent's colour is drawn", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckComponentColours, origin: coAgent,
+        componentColours: ComponentColourOptions(hydrophone: "#2e6bb0", vertical: "#ff0000",
+          inline: "#b0860b", crossline: "#0e8a86"))), proc (f: FrameInfo): bool =
+        let (img, _, _) = f.tracePanel.plotImage
+        var red = 0
+        for px in img:
+          if near(px, Rgba(r: 255, g: 0, b: 0, a: 255)): inc red
+        # A few blended edge pixels still come near the old green.
+        red > 1000 and f.colourCounts[1] < red div 20)
     click("plot.Greyscale density")
     step("density band", noop, proc (f: FrameInfo): bool =
       result = f.answered and f.panel.layers[0].display.mode == dmDensity
