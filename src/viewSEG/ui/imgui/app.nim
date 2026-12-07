@@ -59,7 +59,8 @@ import aboutbox, agentshot, auxmarkmenu, chrome, clearshotlog, clearsurvey, dpi,
     frames,
     genpreview,
   headerswindow, icons, settingswindow, shortcutswindow,
-  jobswindow, joindialog, leapdialog, cutgatherdialog, mapwindow, mapunderlays, memorywindow,
+  jobswindow, joindialog, leapdialog, leavedialog, cutgatherdialog, mapwindow, mapunderlays,
+      memorywindow,
   menus, messages,
   missingwindow,
   outputwindow,
@@ -136,6 +137,7 @@ type
     shotLog: ShotLogUi                         ## the "Shot log" window
     rules: RulesUi                             ## the "Trace rules" window
     clearSurvey: ClearSurveyUi                 ## Clear survey's confirmation
+    quitAsking: bool                           ## a quit waits for the answer: work is still writing
     clearShotLog: ClearShotLogUi               ## Clear shot log's confirmation
     importDb: ImportDbUi                       ## Import's confirmation
     memory: MemoryUi                           ## the "File memory" window
@@ -246,7 +248,7 @@ type
     skEquals, skMinus, skKeypadPlus, skKeypadMinus, skLeft, skRight, skUp, skDown,
     skBackspace, skZero, skEscape, skEnter, skCtrl, skShift, skAlt, skTab, skHome, skEnd,
     skPageUp, skPageDown, skW, skG, skR, skK, skZ, skLeftBracket, skRightBracket, skM, skY, skP, skF,
-    skF1, skE
+    skF1, skE, skQ
 
   SimMod* = enum
     smCtrl, smShift, smAlt
@@ -520,8 +522,16 @@ proc moveMainWindow*(frame: FrameInfo; x, y: int) =
   discard SDL_SetWindowPosition(frame.ui.window, cint(x), cint(y))
 
 proc stop*(frame: FrameInfo) =
-  ## Ends the run after this frame, as closing the window does.
+  ## Ends the run after this frame, without the question a quit by the user asks.
   frame.ui.running = false
+
+proc sayClosed*(frame: FrameInfo) =
+  ## Tells the frame loop the user closed the main window, as the desktop does.
+  ## For tests.
+  var ev: SDL_Event
+  ev.window = struct_SDL_WindowEvent(type_field: SDL_EVENT_WINDOW_CLOSE_REQUESTED,
+    windowID: SDL_GetWindowID(frame.ui.window))
+  discard SDL_PushEvent(addr ev)
 
 proc sayMinimized*(frame: FrameInfo) =
   ## Tells the frame loop the main window was minimized, as the desktop does
@@ -662,7 +672,7 @@ proc pressKey*(frame: FrameInfo; key: SimKey; down: bool; mods: set[SimMod] = {}
     SDL_SCANCODE_PAGEUP, SDL_SCANCODE_PAGEDOWN, SDL_SCANCODE_W, SDL_SCANCODE_G, SDL_SCANCODE_R,
     SDL_SCANCODE_K, SDL_SCANCODE_Z, SDL_SCANCODE_LEFTBRACKET, SDL_SCANCODE_RIGHTBRACKET,
     SDL_SCANCODE_M, SDL_SCANCODE_Y, SDL_SCANCODE_P, SDL_SCANCODE_F, SDL_SCANCODE_F1,
-    SDL_SCANCODE_E]
+    SDL_SCANCODE_E, SDL_SCANCODE_Q]
   var m = 0'u16
   if smCtrl in mods: m = m or uint16(SDL_KMOD_LCTRL)
   if smShift in mods: m = m or uint16(SDL_KMOD_LSHIFT)
@@ -991,6 +1001,29 @@ proc hideInTray(ui: var Ui) =
     ui.inTray = true
     if (SDL_GetWindowFlags(ui.window) and SDL_WINDOW_HIDDEN) != 0: inc ui.trayHides
 
+proc requestQuit(ui: var Ui) =
+  ## A quit the user asked for: at once, unless work they ordered is still
+  ## writing; then the window comes forward and asks first.
+  if ui.core.writingWork.len == 0:
+    ui.running = false
+  else:
+    ui.quitAsking = true
+    ui.showMain()
+
+proc drawQuestion(ui: var Ui) =
+  ## The question of a quit or a project change held for writing work.
+  let asking = ui.quitAsking or ui.core.leaveAsking
+  case drawLeaveAsk(asking, (if asking: ui.core.writingWork else: @[]), ui.marks)
+  of lcNone: discard
+  of lcGoOn:
+    if ui.quitAsking: ui.running = false
+    else: ui.core.answerLeave(true)
+    ui.quitAsking = false
+  of lcStay:
+    stopAsked.store(false) # a later Ctrl+C asks again
+    ui.quitAsking = false
+    ui.core.answerLeave(false)
+
 proc followTray(ui: var Ui) =
   ## The tray icon shown or taken away as the settings say. First the
   ## session bus is asked whether anything shows tray icons here (off this
@@ -1125,7 +1158,7 @@ proc onShellEvent(ui: var Ui; ev: ShellEvent) =
       ui.showMain()
       ui.askOpenFile()
     of taQuit:
-      ui.running = false
+      ui.requestQuit()
 
 func everyWindow(core: AppState): seq[string] =
   ## The ImGui IDs of the windows that can be outside the main window: the
@@ -1331,7 +1364,7 @@ proc onActions(ui: var Ui; actions: set[MenuAction]) =
       let i = ui.core.shownFile(ui.core.findPanel(MainPanel))
       if i < 0: ui.say("Import trace edits: no file is shown.", mlWarning)
       else: ui.ask(dkImportEdits, ui.core.sessions[i].path.parentDir & DirSep)
-    of maQuit: ui.running = false
+    of maQuit: ui.requestQuit()
     of maToggleTheme: ui.toggleTheme()
     of maExportSettings:
       let dir = ui.core.settingsFile.parentDir
@@ -1923,6 +1956,7 @@ proc drawUi(ui: var Ui): set[MenuAction] =
     ui.core.apply c
   for c in ui.clearSurvey.drawClearSurvey(ui.marks):
     ui.core.apply c
+  ui.drawQuestion()
   if join.addFiles:
     let i = ui.core.shownFile(ui.core.findPanel(MainPanel))
     let folder = if i >= 0: ui.core.sessions[i].path.parentDir & DirSep else: ""
@@ -2637,6 +2671,7 @@ proc run*(opts = RunOptions()): int =
     ui.say("The map cannot be drawn: " & mapError, mlError)
   if opts.agent: ui.toggleAgent()
   ui.core.relaunchOnProjectChange(opts.relaunch)
+  ui.core.askBeforeLeaving(true)
   let (awake, asleep) = (frontendOf(addr ui, false), frontendOf(addr ui, true))
   var awaitingStart = opts.persist or opts.project.isSome or opts.openPaths.len > 0
   var openingStart = opts.persist
@@ -2670,7 +2705,7 @@ proc run*(opts = RunOptions()): int =
       let mainWindowEvent = event.window.windowID == SDL_GetWindowID(window)
       if event.type_field == SDL_EVENT_QUIT.uint32 or
           (event.type_field == SDL_EVENT_WINDOW_CLOSE_REQUESTED.uint32 and mainWindowEvent):
-        ui.running = false
+        ui.requestQuit()
       elif event.type_field in [SDL_EVENT_WINDOW_FOCUS_GAINED.uint32,
           SDL_EVENT_WINDOW_FOCUS_LOST.uint32]:
         followFocus(event.window.windowID.uint32,
@@ -2716,7 +2751,7 @@ proc run*(opts = RunOptions()): int =
       awaitingStart = false
     for ev in pollShellEvents():
       ui.onShellEvent(ev)
-    if stopAsked.load: ui.running = false
+    if stopAsked.load and not ui.quitAsking: ui.requestQuit()
     if frame > 0: ui.followTray() # after the first picture: GTK's start takes a moment on Linux
     ui.mark "inbox"
     discard ui.core.drainInbox()
@@ -2805,7 +2840,7 @@ proc run*(opts = RunOptions()): int =
     ui.echoNewLog()
     ui.core.persist()
     # A project change quits, then starts again. A quit asked by now wins.
-    if ui.running and ui.core.relaunchWanted:
+    if ui.running and ui.core.relaunchWanted and not ui.quitAsking:
       startsAgain = true
       ui.running = false
   stopGeneratePreview()

@@ -144,6 +144,7 @@ import command
 import app/agentoptions
 import app/browsedrop
 import app/comparestate
+import app/leaveask
 import app/defaultproject
 import app/crsstate
 import app/[joinreports, surveycount, surveygrids, surveywork]
@@ -792,6 +793,7 @@ type
     leapRevision: int
     leapChanged: bool
     leapDone: bool ## the job posted what it did (`mkLeap`)
+    leaveAsk: LeaveAsk # the project change the user is asked about
     cutJob: JobId = NoJob
       ## the slice by shot log under way; `NoJob` for none
     gatherJob: JobId = NoJob
@@ -10061,11 +10063,32 @@ proc openFailed(state: var AppState; sentence: string; tryDefault: bool; refused
     inc state.openRefusals
   if starting and tryDefault: state.openDefault(coWindow)
 
+proc writingWork*(state: AppState): seq[string] =
+  ## The ordered writing work that waits or runs, by its job's title. A project
+  ## change or a quit asks before stopping it.
+  writingWork(state.jobs.list)
+
+proc askBeforeLeaving*(state: var AppState; on: bool) =
+  ## With `on`, a window's Close, Open or New asked while `writingWork` names
+  ## something is held (`leaveAsking`) until `answerLeave`.
+  state.leaveAsk.turn(on)
+
+func leaveAsking*(state: AppState): bool {.inline.} =
+  ## Whether a project change waits for the user's answer.
+  state.leaveAsk.asking
+
+proc holdsLeave(state: var AppState; cmd: Command): bool =
+  ## Whether the project change `cmd` must not go on now.
+  case state.leaveAsk.consider(cmd, state.writingWork)
+  of lrGo, lrRefuse: false
+  of lrAsk: true
+
 proc openProject(state: var AppState; dir: string; by: CommandOrigin; make = false;
-    np = NewProject(); useSurvey = false; orMake = false) =
+    np = NewProject(); useSurvey = false; orMake = false; leaving = none(Command)) =
   ## Schedules Open or New for `dir`. When Open would restart the program, the
   ## job checks the folder first. Otherwise it opens the project and also makes
-  ## it with `make`, or with `orMake` if the document is missing.
+  ## it with `make`, or with `orMake` if the document is missing. `leaving` is the
+  ## command that leaves the open project: it may be held or refused first.
   template p: untyped = state.project
   if p.job != NoJob:
     state.log.add(sevWarning, "project", "The project " & p.jobDir.untitled & " is being " &
@@ -10082,6 +10105,7 @@ proc openProject(state: var AppState; dir: string; by: CommandOrigin; make = fal
       state.openFailed("Cannot open the project " & dir & ": " & reason & ".", true)
     else: state.ignore(Command(kind: ckOpenProject, origin: by), reason)
     return
+  if leaving.isSome and p.dir.len > 0 and state.holdsLeave(leaving.get): return
   # with a project open, a new start of the program opens it (D368)
   let relaunch = state.relaunch.on and p.dir.len > 0
   let work = if relaunch and not make:
@@ -11284,7 +11308,8 @@ proc newProject(state: var AppState; cmd: Command) =
   let np = NewProject(name: name, data: data,
     presets: state.kept.displayPresets, takePresets: cmd.takePresets,
     processing: state.settings.plot.processing, takeProcessing: true)
-  state.openProject(dir, cmd.origin, make = true, np = np, useSurvey = cmd.useSurvey)
+  state.openProject(dir, cmd.origin, make = true, np = np, useSurvey = cmd.useSurvey,
+    leaving = some(cmd))
 
 proc projectFolder(state: var AppState; cmd: Command) =
   ## `ckProjectFolder`: a data folder added, removed or re-pointed.
@@ -14260,6 +14285,13 @@ func defaultProjectDir*(state: AppState): string {.inline.} =
   ## The default project's folder; "" when this run has none.
   state.projectGap.dir
 
+proc answerLeave*(state: var AppState; goOn: bool) =
+  ## Answers the question of `leaveAsking`: with `goOn` the project change is
+  ## carried out, which stops the writing work (survey work is waited for);
+  ## without it nothing changes.
+  let held = state.leaveAsk.answer(goOn)
+  if held.isSome: state.apply(held.get)
+
 proc relaunchOnProjectChange*(state: var AppState; on: bool) =
   ## With `on`, Project > Open, New and Close, asked with a project open, ask for a new
   ## start of the program in the chosen project (`relaunchWanted`) instead of changing it
@@ -17088,7 +17120,9 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckNewProject: state.newProject(cmd)
   of ckOpenProject:
     if cmd.projectPath.len == 0: state.ignore(cmd, "no project was named")
-    else: state.openProject(projectDirOf(canonical(cmd.projectPath)), cmd.origin)
+    else:
+      state.openProject(projectDirOf(canonical(cmd.projectPath)), cmd.origin,
+        leaving = some(cmd))
   of ckListReferences:
     state.loadReferences(state.refsHome, main = false)
     if state.inProject and state.mainRefsHome.len > 0:
@@ -17110,6 +17144,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
     elif state.projectGap.isDefault(state.project.dir):
       state.log.add(sevInfo, "project", "The default project stays open: it is the one " &
         "open when no other is.")
+    elif state.holdsLeave(cmd): discard
     elif state.surveyBusy:
       state.surveyLeave.deferClose(cmd)
     elif state.relaunch.on: # a new start opens the default project (D344, D368)
@@ -17404,7 +17439,10 @@ proc drainInbox*(state: var AppState): bool =
     of mkDropped:
       let browse = state.browseDrop.take(m.job)
       if browse.isSome:
-        if m.droppedProject.len > 0: state.openProject(m.droppedProject, browse.get.origin)
+        if m.droppedProject.len > 0:
+          let by = browse.get.origin
+          state.openProject(m.droppedProject, by, leaving = some(Command(kind: ckOpenProject,
+            projectPath: m.droppedProject, origin: by)))
         else: state.apply(browse.get)
     of mkWatched: state.takeWatched(move m)
     of mkKinds: state.takeKinds(move m)

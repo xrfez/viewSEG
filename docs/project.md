@@ -719,6 +719,10 @@ behind: the program is a new one. What the program was started with for that run
 agent control, when it is on at the change, is on again at the same socket and level
 (docs/agent-control.md); the files named on the command line and `--reset-windows` do not.
 Opening the project open already, and Close in the default project, change nothing.
+While work the user ordered that writes is running or waiting, each of these changes, and
+every quit, first asks once, naming the work: stop it and go on, or stay. Staying changes
+nothing; for New, no folder is made. A job says that it is such work (`JobSpec.userWrite`,
+read by `core/app/leaveask`); the program's own reading and scanning does not.
 A quit wins over a change: if you close the window or quit just as viewSEG is ready to
 start again (for New, as the project is finished), it quits and stays closed. A project
 already made stays on disk.

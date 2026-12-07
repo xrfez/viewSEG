@@ -780,6 +780,18 @@ A second import, update, clear, or survey file open is refused while
 survey work runs. Closing, quitting, and switching projects wait for the running work to
 finish.
 
+**Closing, switching or quitting while viewSEG is still writing for you** asks once, naming
+the work: **Stop it and go on**, or **Stay**. This covers **Project > Close project**,
+**Open project...**, a recent or dropped project and **New project**, and every way to quit
+(**Quit**, Ctrl+Q, closing the window, the tray's **Quit**, Ctrl+C in the console). The work
+asked about is what you ordered that writes, running or waiting: Output of a file or a
+batch, slices of a file or a folder, exports of SPS and trace edits, the O file, saving a
+shot log, database **Backup** and **Import**, an import of trace edits, storing, generating
+or copying a reference, and survey import, **Update** and **Clear**. **Stay** (or Escape)
+changes nothing. **Stop it and go on** stops the work, except that a survey step being
+written is finished first. viewSEG's own reading and checking never asks. A second Ctrl+C
+quits at once.
+
 When a background job you started ends, a short notice usually appears in the bottom-right
 corner for a few seconds. Click it for the Jobs window. When a project job reports its own
 error, Jobs and Messages show the reason without a pop-up. This includes database **Backup**
