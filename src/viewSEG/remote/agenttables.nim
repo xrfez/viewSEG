@@ -1,7 +1,8 @@
-## The first-break picks and the geometry of the record shown, as tables of
-## numbers for an agent (`state`'s parts `picks` and `geometry`): a row per
-## trace, as the program holds the values, with a `summary`, and paged so that
-## an answer stays small. Nothing here changes the state or reads a file.
+## `state`'s table parts for an agent, paged so that an answer stays small: the
+## first-break picks and the geometry of the record shown, as tables of numbers
+## (`picks` and `geometry`: a row per trace, as the program holds the values,
+## with a `summary`), and the flagged survey stations. Nothing here changes the
+## state or reads a file.
 ##
 ## The row builders (`picksTable`, `geometryTable`) take plain data; the two
 ## `...Part` procs take the values from the `AppState`, or say in a sentence why
@@ -24,7 +25,10 @@
 ##   `sourceTrace`) and the shot's time (`shotTime`: UTC seconds, from the headers).
 ## - `revision` changes when any value of the table does, so pages read at different times can
 ##   be told apart.
-## `flaggedStations` returns up to 2,000 formatted Import survey station rows in one call.
+##
+## The part `flaggedStations` (`flaggedStationsPart`) pages the station lines the latest
+## Import survey report flags, in report order, with the same paging fields and the number
+## of rows of each survey file.
 
 import std/[algorithm, hashes, json, math, strutils]
 import parseSEG
@@ -33,7 +37,6 @@ import ../core/[edits, firstbreaks, geometryqc, mapkinds, recordqc, session, sta
 const
   DefaultRows* = 200   ## the rows a page has unless asked
   MaxRows* = 2000      ## the most rows a page may have
-  MaxFlaggedStations = 2000
   PickColumns* = ["trace", "position", "srcLine", "srcPoint", "rcvLine", "rcvPoint",
     "sourceFile", "sourceTrace", "shotTime", "offset", "pickMs", "modelMs", "residualMs", "alignMs",
     "editShiftMs", "drawnPickMs", "drawnModelMs",
@@ -128,20 +131,31 @@ func paging(total: int; page: Page; returned: int): JsonNode =
     "next": (if returned > 0 and page.offset + returned < total: %(page.offset + returned)
     else: newJNull())}
 
-proc flaggedStationsPart*(report: JoinReport): JsonNode =
-  ## Returns the first 2,000 flagged station rows in report order, each with its imported path.
-  ## The total counts every station row, and a notice gives the number omitted at the cap.
+func flaggedStationsPart*(report: JoinReport; page: Page): JsonNode =
+  ## The station lines `report` flags, in report order, `page` of them: each row has the survey
+  ## file's imported `path` and the line as `words`. `total` counts every flagged row, `files`
+  ## gives each file's `path` and its number of `rows`, and `revision` is the report's serial.
+  ## A page limit of 0 gives no rows. `notes` says why a reply has none.
   var total = 0
-  var rows = newJArray()
+  var files = newJArray()
   for file in report.flaggedStationRanges:
     total += file.rows.len
-    let listed = min(file.rows.len, MaxFlaggedStations - rows.len)
-    for i in file.rows.a ..< file.rows.a + listed:
-      rows.add %*{"path": file.path, "words": report.words[i]}
-  result = %*{"total": total, "rows": rows}
-  let omitted = total - rows.len
-  if omitted > 0:
-    result["notice"] = %($omitted & " more not listed")
+    files.add %*{"path": file.path, "rows": file.rows.len}
+  let wanted = pageOf(total, page)
+  var rows = newJArray()
+  var first = 0 # the table row the file's first flagged line is
+  for file in report.flaggedStationRanges:
+    for r in max(wanted.a, first) .. min(wanted.b, first + file.rows.len - 1):
+      rows.add %*{"path": file.path, "words": report.words[file.rows.a + r - first]}
+    first += file.rows.len
+  var notes: seq[string] = @[]
+  if total == 0: notes.add "no station is flagged: no survey has been imported, or its " &
+    "report flags none"
+  elif page.limit == 0: notes.add "no rows are given unless the part is named in `parts`"
+  elif rows.len == 0: notes.add "offset " & $page.offset & " is past the last row (" &
+    $total & " rows)"
+  result = %*{"files": files, "rows": rows, "revision": report.serial, "notes": notes}
+  for k, v in paging(total, page, rows.len).pairs: result[k] = v
 
 # ---------------------------------------------------------------- picks --
 

@@ -40,6 +40,8 @@ const
     "properties", "compare", "vendorMaps", "quality", "missing", "picks", "geometry",
     "flaggedStations", "agent", "generate", "references", "shotLog",
     "componentColours"]
+  TableParts = ["picks", "geometry", "flaggedStations"]
+    ## the parts of a row per survey item: rows only when named, paged by `rows` and `offset`
     ## The parts readers can request from `state`.
   ShotTargets* = ["window", "plot", "seismic", "aux", "aux plot", "map", "files", "records",
     "headers", "messages",
@@ -201,7 +203,8 @@ proc toolList*(): string =
      "inputSchema": commandSchema()},
     {"name": "state",
      "description": "What viewSEG holds now: its own folder and working folder " &
-        "(program, including shortcuts: each gesture's group, keys and what it does), " &
+        "(program, with shortcuts when named in `parts`: each gesture's group, keys and what it " &
+        "does; else shortcutCount), " &
         "the file list (fileList), the open files (files), the panels " &
        "(panels: the file, record, layout, view, display and gain, filters, display header, " &
        "order, trace filter, polarity, the traces at each position, the edits, whether " &
@@ -232,10 +235,12 @@ proc toolList*(): string =
         "with the model's time, the residual and the flags, and the stations, positions and " &
         "offsets with the header position's distance from the survey's; each with a " &
         "`summary`, and a sentence in place of rows when there are none to give. " &
-        "`flaggedStations` returns up to 2,000 rows from the last Import survey report in one call. " &
-        "Each row gives the file's imported `path` and the station line as `words`. " &
-        "If more rows exist, `notice` says how many are omitted. All parts unless some are named. " &
-        "`picks` and `geometry` give their rows only when named. `agent` is the " &
+        "`flaggedStations` is a table of the stations the last Import survey report flags, " &
+        "paged the same way: each row gives the survey file's imported `path` and the station " &
+        "line as `words`, and `files` each file's number of rows. All parts unless some are " &
+        "named. `picks`, `geometry` and `flaggedStations` give their rows only when named; " &
+        "`rows` and `offset` are refused when none of them is named, and a non-zero `offset` " &
+        "when more than one is. `agent` is the " &
         "level this run is at (and the saved one when it differs), what each class of " &
          "command may do at it, and `asks` (each a write waiting for an answer: its id, kind, folder and words).",
      "inputSchema": {"type": "object", "properties": {
@@ -252,9 +257,11 @@ proc toolList*(): string =
          "description": "for `picks` and `geometry`: the panel whose record they are of " &
            "(default 1)"},
        "offset": {"type": "integer", "minimum": 0,
-         "description": "for `picks` and `geometry`: the first row of the page (default 0)"},
+         "description": "for `picks`, `geometry` and `flaggedStations`: the first row of " &
+           "the page (default 0)"},
        "rows": {"type": "integer", "minimum": 1, "maximum": MaxRows,
-         "description": "for `picks` and `geometry`: the rows in a page (default " &
+         "description": "for `picks`, `geometry` and `flaggedStations`: the rows in a page " &
+           "(default " &
            $DefaultRows & ", at most " & $MaxRows & "); `total` says how many there are"},
        "only": {"type": "string", "enum": allFilters,
          "description": "for `picks`: all, picked, unpicked, offModel, offNeighbours, " &
@@ -1525,7 +1532,8 @@ proc compareJson(state: AppState; fe: Frontend): JsonNode =
         result[key] = %*{"explain": explain(kind, facts)}
 
 proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
-  ## The `state` tool, with pages for picks and geometry and up to 2,000 flagged survey rows.
+  ## The `state` tool. Its table parts (picks, geometry, flaggedStations) give rows, paged,
+  ## only when named; the shortcuts list is given only when `program` is named.
   ## Its survey and project parts include missing grid names and URLs.
   ## It includes the Explain text of the plots drawn in the windows.
   var n: JsonNode
@@ -1563,6 +1571,16 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
     if parts != nil and "geometry" in wanted and table.only notin GeometryRows:
       problems.add "only \"" & table.only & "\" is not for geometry: " &
         GeometryRows.join(", ")
+  var tables = 0 # the table parts named
+  if parts != nil:
+    for p in TableParts:
+      if p in wanted: inc tables
+  if tables == 0 and (n.hasKey("rows") or n.hasKey("offset")):
+    problems.add "rows, offset: name the table part they page in `parts` (" &
+      TableParts.join(", ") & ")"
+  if tables > 1 and table.page.offset > 0:
+    problems.add "offset: name one table part in `parts`: one table's `next` is not " &
+      "another's offset"
   for key, _ in n.pairs:
     if key notin ["parts", "messages", "since", "limit", "panel", "offset", "rows", "only"]:
       problems.add "no argument " & escapeJson(key.substr(0, 79))
@@ -1615,16 +1633,20 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
       discard
     var versions = newJObject()
     for l in aboutLines(): versions[l.name] = %l.version
-    var shortcuts = newJArray()
-    for row in shortcutRows():
-      shortcuts.add %*{"group": $row.group, "keys": row.keys, "what": row.what,
-        "mouse": row.gesture == gsMouse}
     r["program"] = %*{"folder": getAppDir(), "workingFolder": working,
       "theme": state.settings.theme,
       "agentLevel": agentLevelWord(state.agentLevel),
       "themes": state.themeNames, "versions": versions,
-      "author": ProgramAuthor, "email": AuthorEmail, "copyright": CopyrightLine,
-      "shortcuts": shortcuts}
+      "author": ProgramAuthor, "email": AuthorEmail, "copyright": CopyrightLine}
+    if parts == nil:
+      r["program"]["shortcutCount"] = %shortcutRows().len
+      r["program"]["notes"] = %*["shortcuts are not listed unless `program` is named in `parts`"]
+    else:
+      var shortcuts = newJArray()
+      for row in shortcutRows():
+        shortcuts.add %*{"group": $row.group, "keys": row.keys, "what": row.what,
+          "mouse": row.gesture == gsMouse}
+      r["program"]["shortcuts"] = shortcuts
   if "agent" in wanted: r["agent"] = state.agentJson()
   if "map" in wanted: r["map"] = state.mapJson(fe, limit)
   if "quality" in wanted: r["quality"] = optionsJson(state.qualityDocs)
@@ -1676,7 +1698,7 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   if "picks" in wanted: r["picks"] = state.picksPart(table)
   if "geometry" in wanted: r["geometry"] = state.geometryPart(table)
   if "flaggedStations" in wanted:
-    r["flaggedStations"] = flaggedStationsPart(state.surveyImportReport)
+    r["flaggedStations"] = flaggedStationsPart(state.surveyImportReport, table.page)
   if "memory" in wanted:
     let m = state.memoryList
     var files = newJArray()

@@ -41,6 +41,8 @@
 ## the disagreement alone".
 ## With the position check reported done after its filter is turned off (a rerun for another
 ## filter drops station moves), "the check is reported done with the filter off".
+## With the flagged stations given every row from the offset whatever the page's limit, the
+## overview check; with any of their three `notes` left out, the check of that reply.
 
 import std/[atomics, json, math, monotimes, os, sequtils, strutils]
 import parseSEG
@@ -48,6 +50,8 @@ import viewSEG/core/[agentlevel, edits, firstbreaks, geometry, inspector, jobs, 
   orientation,
   pickstrip, state,
   viewport]
+import viewSEG/core/app/joinreports
+from viewSEG/core/coordreport import FlaggedStationRange
 import viewSEG/remote/[protocol, agenttables, strips, tools]
 import utils/[breakfiles, fixtures, waiting]
 
@@ -241,6 +245,38 @@ proc main*() =
     doAssert far.table("offModel")["total"].getInt == 2,
       "the off-model filter missed the far-off trace"
     doAssert far.table()["summary"]["offModelRows"].getInt == 2
+
+  block flaggedStationsPaging:
+    # 2,500 flagged lines in three files (the last has none), among the report's other words
+    var report = JoinReport(serial: 7, words: @["a summary line"])
+    for (path, n) in [("/a/one.s", 1200), ("/b/two.r", 1300), ("/c/none.s", 0)]:
+      report.words.add "heading of " & path
+      let first = report.words.len
+      for i in 0 ..< n: report.words.add path & " " & $i
+      report.flaggedStationRanges.add FlaggedStationRange(path: path,
+        rows: first ..< report.words.len)
+    proc ask(offset, limit: int): JsonNode =
+      flaggedStationsPart(report, Page(offset: offset, limit: limit))
+    proc row(path: string; i: int): JsonNode = %*{"path": path, "words": path & " " & $i}
+    let overview = ask(0, 0)
+    doAssert overview["rows"].len == 0 and overview["total"] == %2500 and
+      overview["revision"] == %7 and overview["next"].kind == JNull, $overview
+    doAssert overview["files"] == %*[{"path": "/a/one.s", "rows": 1200},
+      {"path": "/b/two.r", "rows": 1300}, {"path": "/c/none.s", "rows": 0}], $overview["files"]
+    doAssert "named in `parts`" in overview["notes"][0].getStr, $overview["notes"]
+    let usual = ask(0, DefaultRows)
+    doAssert usual["rows"].len == 200 and usual["next"] == %200 and usual["notes"].len == 0 and
+      usual["rows"][199] == row("/a/one.s", 199), $usual["next"]
+    let across = ask(1199, 3)
+    doAssert across["rows"] == %*[row("/a/one.s", 1199), row("/b/two.r", 0),
+      row("/b/two.r", 1)] and across["next"] == %1202, $across["rows"]
+    let last = ask(2400, DefaultRows)
+    doAssert last["rows"].len == 100 and last["next"].kind == JNull and
+      last["rows"][99] == row("/b/two.r", 1299), $last["next"]
+    let past = ask(int.high, DefaultRows)
+    doAssert past["rows"].len == 0 and "past the last row" in past["notes"][0].getStr, $past
+    let none = flaggedStationsPart(JoinReport(), Page(offset: 0, limit: DefaultRows))
+    doAssert none["total"] == %0 and "no station is flagged" in none["notes"][0].getStr, $none
 
   block picksSentences:
     var b = handMade()
@@ -498,9 +534,10 @@ proc main*() =
       doAssert g.rowsOf[3][g.col("offset")].getFloat == keys[3].offset
       doAssert g.rowsOf[3][g.col("trace")].getInt == base + 3
       # refused
-      for bad in ["""{"parts":["picks"],"only":"disagree"}""", """{"rows":0}""",
-          """{"rows":5000}""", """{"only":"x"}""", """{"offset":-1}""", """{"panel":0}""",
-          """{"only":"offModel"}"""]:
+      for bad in ["""{"parts":["picks"],"only":"disagree"}""", """{"parts":["picks"],"rows":0}""",
+          """{"parts":["picks"],"rows":5000}""", """{"only":"x"}""",
+          """{"parts":["picks"],"offset":-1}""", """{"panel":0}""", """{"only":"offModel"}""",
+          """{"parts":["flaggedStations"],"rows":2001}"""]:
         doAssert st.stateReport(Frontend(), bad).isError, bad
       # a time shift edit on trace 10 moves the drawn pick, not the file time; a kill on
       # trace 5 is no picker failure

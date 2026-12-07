@@ -44,8 +44,8 @@
 ## Without the flaggedStations state part, a read of the report's rows is refused.
 ## Without the part selection check, a request for survey also returned flaggedStations.
 ## With base names in the station rows, two same-name inputs lost their paths.
-## With the old row limit, a report over 2,000 rows returned the wrong row count.
-## With the notice guard removed, an empty reply had an omitted-row notice.
+## With every row from the offset given whatever `rows` asked, the default page of a report
+## over 2,000 rows had the wrong count.
 ## When automatic matching replaced the import's station table, opening a second seismic file
 ## lost all 52 rows from the flaggedStations reply.
 
@@ -148,8 +148,8 @@ proc flaggedTable(st: AppState): JsonNode =
 
 proc checkNoFlaggedRows(st: AppState) =
   let table = st.flaggedTable()
-  doAssert table["total"] == %0 and table["rows"] == newJArray(), $table
-  doAssert not table.hasKey("notice"), "Empty reports have no omitted rows"
+  doAssert table["total"] == %0 and table["rows"] == newJArray() and
+    table["next"].kind == JNull and "no station is flagged" in table["notes"][0].getStr, $table
 
 proc openAgain(config, job: string; grids: seq[string] = @[]): AppState =
   result = start(config)
@@ -357,15 +357,22 @@ proc main*() =
           doAssert st.settle(st.crsChoices.chosenFor(path, picked)), st.story
           files.add JoinFile(path: path, kind: jkSps)
         st.importFor(files)
-        let reply = st.flaggedTable()
-        doAssert reply["total"] == %2004, "The cap changed the total flagged station count"
-        doAssert reply["rows"].len == 2000, "A large report did not return exactly 2,000 rows"
-        doAssert reply.getOrDefault("notice").getStr == "4 more not listed",
-          "The cap did not report the number of omitted rows"
+        let usual = st.flaggedTable()
+        doAssert usual["total"] == %2004, "The page changed the total flagged station count"
+        doAssert usual["rows"].len == 200 and usual["next"] == %200,
+          "A large report's default page is not 200 rows"
+        let reply = st.readState(%*{"parts": ["flaggedStations"],
+          "rows": 2000})["flaggedStations"]
+        doAssert reply["rows"].len == 2000 and reply["next"] == %2000,
+          "A large report did not return exactly 2,000 rows"
+        let rest = st.readState(%*{"parts": ["flaggedStations"], "rows": 2000,
+          "offset": 2000})["flaggedStations"]
+        doAssert rest["rows"].len == 4 and rest["next"].kind == JNull and
+          rest["rows"][0]["path"] == %files[1].path, "The last page is wrong: " & $rest
         doAssert reply["rows"][1001]["path"] == %files[0].path and
           reply["rows"][1002]["path"] == %files[1].path and
           reply["rows"][1999]["words"].getStr.startsWith("2050.0/998.0 |"),
-          "The cap did not keep the first 2,000 rows in report order"
+          "The first page did not keep the report order"
         st.shutdown()
 
       block flagged_stations:
@@ -519,13 +526,21 @@ proc main*() =
                 stationRows.add %*{"path": paths[i], "words": words}
             doAssert reply["rows"] == stationRows,
               "The rows differ from the Import survey station lines and their paths"
-            doAssert reply == %*{"total": 52, "rows": stationRows}, "Unexpected table fields"
-            doAssert st.readState(newJObject())["flaggedStations"] == reply,
-              "A request for all parts lost the station rows"
-            let mixed = st.readState(%*{"parts": ["picks", "flaggedStations"], "offset": 1,
-              "rows": 1})
-            doAssert mixed["flaggedStations"] == reply,
-              "Paging the picks table changed the flagged station rows"
+            let counts = %*[{"path": paths[0], "rows": 26}, {"path": paths[1], "rows": 26}]
+            let revision = st.surveyImportReport.serial
+            doAssert reply == %*{"files": counts, "rows": stationRows, "revision": revision,
+              "notes": [], "total": 52, "offset": 0, "limit": 200, "returned": 52,
+              "hardCap": 2000, "next": nil}, "Unexpected table fields: " & $reply
+            let summary = %*{"files": counts, "rows": [], "revision": revision,
+              "notes": ["no rows are given unless the part is named in `parts`"],
+              "total": 52, "offset": 0, "limit": 0, "returned": 0, "hardCap": 2000, "next": nil}
+            let overview = st.readState(newJObject())["flaggedStations"]
+            doAssert overview == summary, "A request for all parts is not the summary: " &
+              $overview
+            let mixed = st.readState(%*{"parts": ["picks", "flaggedStations"], "rows": 1})
+            doAssert mixed["flaggedStations"]["rows"] == %*[stationRows[0]] and
+              mixed["flaggedStations"]["next"] == %1,
+              "A request naming two table parts did not page the flagged stations"
             doAssert not st.readState(%*{"parts": ["survey"]}).hasKey("flaggedStations"),
               "A request for survey also returned flaggedStations"
             var applied = false
@@ -546,7 +561,7 @@ proc main*() =
               let all = st.readState(newJObject())["flaggedStations"]
               doAssert explicit == reply,
                 "Automatic matching changed the explicit flagged-stations reply: " & $explicit
-              doAssert all == reply,
+              doAssert all == summary,
                 "Automatic matching changed the all-parts flagged-stations reply: " & $all
               st.apply Command(kind: ckClearSurvey)
               st.checkNoFlaggedRows()

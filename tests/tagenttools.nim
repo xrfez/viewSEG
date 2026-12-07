@@ -62,7 +62,13 @@
 ## keep the other filter".
 ## With a header-only file open, the reply and map must both say that enabled record filters are
 ## not checked because no record is shown. A signature record still says noise does not apply.
-## With the old schema, the state tool still advertised a revision and paging for flagged stations.
+## With the old schema, the state tool still advertised a revision argument, and its `offset` and
+## `rows` did not name the flagged stations.
+## Table parts: without the refusal of `rows` and `offset` when no table part is named,
+## "accepted {\"rows\":5}"; counting the parts of a call that names none, the same; without the
+## refusal of an offset over two tables, "accepted" that call. With the shortcuts list left in
+## every reply, "the overview lists the shortcuts". With the flagged stations given a page in the
+## overview, or the picks and geometry, the overview passes its byte bound.
 ## Without the remove-job annotation, cancel job advertised and decoded queuedOnly.
 ## Without the waiting removal check, remove job at Change removed shot-log saves and
 ## output writes with either queuedOnly value.
@@ -121,14 +127,21 @@
 ## unchanged colour alone, "component colours changed an omitted field"; without the strip,
 ## "component colours did not take".
 
-import std/[base64, json, math, monotimes, options, os, sequtils, sets, strutils, tables, times]
+import std/[base64, importutils, json, math, monotimes, options, os, sequtils, sets, strutils,
+  tables, times]
 import parseSEG
 import viewSEG/core/[agentlevel, components, coords, crsdef, explain, geometry, noisearea,
   outputbatch, outputjobs, qualityjobs, receivergather, session, settingsnif, state]
 import viewSEG/core/units
+import viewSEG/core/app/joinreports
+from viewSEG/core/coordreport import FlaggedStationRange
 import viewSEG/remote/[prompts, protocol, schema, tools]
 import viewSEG/view/maplayers
 import utils/[fixtures, noisefiles, sigfiles, waiting]
+from utils/breakfiles import arrivalMs, customShot
+
+const OverviewBytes = 55_000
+  ## What a `state` call for all parts may be, however many traces and stations there are.
 
 proc body(answer: string): JsonNode =
   ## The JSON a tool's text holds.
@@ -268,11 +281,11 @@ proc main*() =
         let props = t["inputSchema"]["properties"]
         doAssert not props.hasKey("revision"), "State still advertises a report revision"
         for key in ["offset", "rows"]:
-          doAssert "flaggedStations" notin props[key]["description"].getStr,
-            "State still advertises paging arguments for flagged stations"
+          doAssert "`flaggedStations`" in props[key]["description"].getStr,
+            "State does not say that " & key & " pages the flagged stations"
         let description = t["description"].getStr
-        doAssert "2,000 rows" in description and "one call" in description and
-          "`path`" in description, "State does not describe the flagged station reply"
+        doAssert "paged the same way" in description and "`path`" in description and
+          "shortcutCount" in description, "State does not describe the flagged station reply"
     doAssert names == @ToolNames, $names
     doAssert ask("""{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"state",
     "arguments":{"parts":["jobs"]}}}""") == maToolCall
@@ -1126,6 +1139,55 @@ proc main*() =
     doAssert answer["content"][1]["text"].getStr == "plot: 80 x 20 pixels"
     doAssert pictureAnswer(picture, huge).isError and pictureAnswer(picture, broken).isError
     doAssert pictureAnswer(picture, nil).isError
+
+  block tableArgumentsAndShortcuts:
+    var st = initAppState()
+    let fe = Frontend()
+    for bad in ["""{"rows":5}""", """{"offset":0}""", """{"parts":["survey"],"rows":5}""",
+        """{"parts":["survey"],"offset":1}""",
+        """{"parts":["picks","flaggedStations"],"offset":1}""",
+        """{"parts":["geometry","picks"],"offset":1}"""]:
+      doAssert st.stateReport(fe, bad).isError, "accepted " & bad
+    for good in ["""{"parts":["flaggedStations"],"offset":1,"rows":5}""",
+        """{"parts":["survey","geometry"],"offset":1}""",
+        """{"parts":["picks","flaggedStations"],"offset":0,"rows":5}"""]:
+      doAssert not st.stateReport(fe, good).isError, "refused " & good
+    let overview = st.stateReport(fe, "{}").body["program"]
+    doAssert not overview.hasKey("shortcuts"), "the overview lists the shortcuts"
+    let named = st.stateReport(fe, """{"parts":["program"]}""").body["program"]
+    doAssert named["shortcuts"].len > 20 and
+      overview["shortcutCount"].getInt == named["shortcuts"].len, $overview
+    st.shutdown()
+
+  block overviewStaysSmall:
+    # a record of 10,000 traces with its first breaks made, and 2,500 flagged survey stations
+    privateAccess(AppState)
+    withFixtures fx:
+      var st = initAppState()
+      let path = fx.customShot("big.sgy", 10_000, proc (i: int; k: var TraceKeys): float64 =
+        arrivalMs(k.offset), dtMs = 8.0)
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and
+        st.jobs.active.len == 0), "the record was not shown"
+      var display = st.panel(MainPanel).layers[0].display
+      display.firstBreaks = true
+      st.apply Command(kind: ckDisplay, panel: MainPanel, display: display)
+      let fe = Frontend()
+      proc picks(st: AppState): JsonNode =
+        st.stateReport(fe, """{"parts":["picks"]}""").body["picks"]
+      doAssert st.settle(st.picks["available"].getBool and st.jobs.active.len == 0),
+        $st.picks
+      var report = JoinReport(outcome: joMapOnly)
+      for i in 0 ..< 2500: report.words.add "2050.0/" & $i & ".0 | ballpark | -96.0 | 120.0"
+      report.flaggedStationRanges.add FlaggedStationRange(path: fx.dir / "many.s",
+        rows: 0 ..< 2500)
+      st.joinReports.publish(report, replacesImport = true)
+      let answer = st.stateReport(fe, "{}")
+      let all = answer.body
+      doAssert all["flaggedStations"]["total"] == %2500 and all["picks"]["total"] == %10_000 and
+        all["geometry"]["total"] == %10_000, "the overview is not of the large data"
+      doAssert answer.len < OverviewBytes, "the overview is " & $answer.len & " bytes"
+      st.shutdown()
 
   block seismicExplain:
     withFixtures fx:
