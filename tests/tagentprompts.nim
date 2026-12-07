@@ -14,7 +14,7 @@ proc main*() =
     let found = findPrompt(entry.name)
     doAssert found.isSome, "listed prompt is missing: " & entry.name
     doAssert found.get == entry
-  doAssert names == ["check-first-breaks"].toHashSet
+  doAssert names == ["check-first-breaks", "check-receiver-positions"].toHashSet
   let firstBreaks = findPrompt("check-first-breaks").get
   doAssert firstBreaks.description ==
     "Check first-break picks against the model on the displayed record."

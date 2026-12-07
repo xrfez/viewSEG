@@ -10,7 +10,10 @@
 ##   `geometry` give what `shownBreaks` and the file's keys hold, are offered in the tool list,
 ##   and are well-formed JSON; a bad argument is refused;
 ## - the strip's pixels (`core/pickstrip`): the plot's pixels the picks' positions and times
-##   cover, for a plot turned either way and reversed or not, kept within the plot.
+##   cover, for a plot turned either way and reversed or not, kept within the plot;
+## - the receiver-position guide's calls on a shot of a survey: the check not run with its
+##   reason, turned on at keep beside another filter, the disagreeing trace with its unit and
+##   headers, and a check that cannot run without a survey.
 ##
 ## Also: the time base (`alignMs`, `editShiftMs`, `drawnPickMs`: an 8 ms edit shift moves the
 ## drawn pick, not the file time), a killed trace named as such and left out of `unpicked`,
@@ -34,6 +37,8 @@
 ## missed the excluded traces" or "the guide's unpicked query missed the missing pick".
 ## With the guide asking for a strip without checking display.breakShowPicks, "the guide
 ## requested a strip with pick marks hidden".
+## With the receiver guide's last query asking for all rows, "the guide's query did not give
+## the disagreement alone".
 
 import std/[atomics, json, math, monotimes, os, sequtils, strutils]
 import parseSEG
@@ -43,7 +48,9 @@ import viewSEG/core/[agentlevel, edits, firstbreaks, geometry, jobs, join, mapki
 import viewSEG/remote/[protocol, agenttables, strips, tools]
 import utils/[breakfiles, fixtures, waiting]
 
-const FirstBreakGuide = staticRead("../docs/user/prompts/check-first-breaks.md")
+const
+  FirstBreakGuide = staticRead("../docs/user/prompts/check-first-breaks.md")
+  ReceiverGuide = staticRead("../docs/user/prompts/check-receiver-positions.md")
 
 proc isError(answer: string): bool = parseJson(answer)["isError"].getBool
 
@@ -634,6 +641,111 @@ proc main*() =
         "geometry"]["positionCheck"]["why"].getStr
       doAssert "runs while the map shows its filter" in why and "not asked" notin why, why
       st.shutdown()
+
+  block theReceiverPositionGuide:
+    # a shot of the survey whose channel 12 has its header receiver 30 m east of its station,
+    # read by the guide's own calls
+    let examples = ReceiverGuide.split("```json")
+    let calls = examples[1..^1].mapIt(parseJson(it.split("```", 1)[0]))
+    doAssert calls.mapIt(it["name"].getStr) ==
+      @["state", "state", "state", "command", "wait", "state", "headers"]
+    let (panels, one, map, turnOn, wait, disagree, headers) =
+      (calls[0], calls[1], calls[2], calls[3], calls[4], calls[5], calls[6])
+    withFixtures fx:
+      var st = initAppState(indexCache = fx.dir / "cache")
+      defer: st.shutdown()
+      let fe = Frontend()
+      st.apply Command(kind: ckShowFile, panel: MainPanel,
+        path: fx.surveyShotSegy("shot.sgy", movedReceiver = 11))
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+      proc ask(st: var AppState; call: JsonNode): JsonNode =
+        st.stateReport(Frontend(), $call["arguments"]).body
+      proc settleFilter(st: var AppState) =
+        var seconds = 0.0
+        doAssert waitArgs($wait["arguments"], seconds) == ""
+        doAssert st.settle(busy(st, Frontend()).len == 0), $busy(st, Frontend())
+      # joined, another filter on and this one off, at look: no result, the reason, and
+      # the command is refused
+      var cfg = st.settings
+      cfg.map.filters = {mfNoisy}
+      st.apply Command(kind: ckSettings, settings: cfg)
+      let sps = fx.surveySps()
+      let before = st.joinReport.serial
+      st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id,
+        joinFiles: @[JoinFile(path: sps.s, kind: jkSps), JoinFile(path: sps.r, kind: jkSps),
+        JoinFile(path: sps.x, kind: jkSps)], joinUnits: JoinUnits(survey: suMetres),
+        joinOptions: JoinOptions(coordinates: hcReplace))
+      doAssert st.settle(st.joinReport.serial > before and st.jobs.active.len == 0)
+      st.settleFilter()
+      st.useLiveAgentLevel(alLook)
+      let first = st.ask(panels)
+      doAssert first["agent"]["level"].getStr == "look"
+      doAssert first["panels"].elems.anyIt(it["role"].getStr == "seismic" and
+        it["id"] == one["arguments"]["panel"])
+      var g = st.ask(one)["geometry"]
+      doAssert g["available"].getBool and not g["positionCheck"]["done"].getBool
+      doAssert $mfPositionOff in g["positionCheck"]["why"].getStr, $g["positionCheck"]
+      doAssert not st.ask(map)["map"]["filters"].hasKey($mfPositionOff)
+      var applied = false
+      let refused = st.runCommand(fe, $turnOn["arguments"], applied)
+      doAssert not applied and refused.isError and "needs keep" in refused, refused
+      # at keep, turned on as the guide says: the other filter stays on
+      st.useLiveAgentLevel(alKeep)
+      var enabled = %toSeq(st.ask(map)["map"]["filters"].keys)
+      for name in turnOn["arguments"]["mapFilters"]: enabled.add name
+      var update = turnOn["arguments"].copy
+      update["mapFilters"] = enabled
+      doAssert not st.runCommand(fe, $update, applied).isError and applied
+      doAssert st.settings.map.filters == {mfNoisy, mfPositionOff}
+      st.settleFilter()
+      st.useLiveAgentLevel(alLook) # reading needs no more
+      g = st.ask(one)["geometry"]
+      doAssert g["positionCheck"]["done"].getBool, $g["positionCheck"]
+      let off = st.ask(disagree)["geometry"]
+      for name in ["positionCheck.done", "positionCheck.why", "positionCheck.tolerance",
+          "summary.positionsJudged", "summary.positionDisagrees", "unit.positionError"]:
+        let path = name.split('.')
+        doAssert "`" & name & "`" in ReceiverGuide and off{path[0], path[1]} != nil, name
+      doAssert off["summary"]["positionsJudged"].getInt > 1 and
+        off["summary"]["positionDisagrees"].getInt == 1 and off["total"].getInt == 1,
+        "the guide's query did not give the disagreement alone: " & $off["summary"]
+      doAssert off["unit"]["positionError"].getStr == $suMetres, $off["unit"]
+      doAssert off["positionCheck"]["tolerance"].getFloat == 5.0
+      let row = off.rowsOf[0]
+      doAssert abs(row[off.col("positionError")].getFloat - 30.0) < 1e-6
+      for name in ["rcvLine", "rcvPoint", "rcvIndex"]:
+        doAssert row[off.col(name)].kind != JNull, name & ": " & $row
+      let id = row[off.col("trace")].getInt
+      doAssert id == st.sessions[0].base + 11
+      headers["arguments"]["trace"] = %id
+      var call = st.askTraceHeaders($headers["arguments"])
+      doAssert st.settle(st.headersAnswer(call))
+      let read = call.answer.body
+      # the file's own receiver X, 30 m east of the survey's in `keys`
+      doAssert read["trace"].getInt == id
+      proc stored(name: string): float =
+        parseFloat(read["headers"].elems.filterIt(it["field"].getStr == name)[0]["value"].getStr)
+      for name in ["groupX", "groupY", "coordinateScalar"]:
+        doAssert "`" & name & "`" in ReceiverGuide, name
+      doAssert abs(stored("groupX") / -stored("coordinateScalar") -
+        read["keys"]["rcvX"].getFloat - 30.0) < 1e-6, "the header is not 30 m east of the survey"
+
+    block withoutASurvey:
+      withFixtures fx:
+        # no survey: with the filter on the check still cannot run, and says why in place of rows
+        var st = initAppState()
+        defer: st.shutdown()
+        st.apply Command(kind: ckShowFile, panel: MainPanel,
+          path: fx.surveyShotSegy("alone.sgy"))
+        doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+        var applied = false
+        doAssert not st.runCommand(Frontend(), $turnOn["arguments"], applied).isError and applied
+        doAssert st.settle(busy(st, Frontend()).len == 0)
+        let g = st.stateReport(Frontend(), $one["arguments"]).body["geometry"]
+        doAssert not g["positionCheck"]["done"].getBool and
+          "no survey is imported" in g["positionCheck"]["why"].getStr, $g["positionCheck"]
+        let none = st.stateReport(Frontend(), $disagree["arguments"]).body["geometry"]
+        doAssert not none["available"].getBool and none["why"] == g["positionCheck"]["why"], $none
 
 when isMainModule:
   main()

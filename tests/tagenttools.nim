@@ -348,9 +348,9 @@ proc main*() =
 
   block readmePromptPlatforms:
     const readme = staticRead("../README.md")
-    const promptLink = "[MCP prompts](docs/agent-control.md#shipped-prompts) offer a " &
-      "first-break QC guide that clients can read through the bridge on Linux and macOS " &
-      "before the desktop program starts."
+    const promptLink = "[MCP prompts](docs/agent-control.md#shipped-prompts) offer " &
+      "guides to first-break and receiver-position QC that clients can read through the " &
+      "bridge on Linux and macOS before the desktop program starts."
     doAssert promptLink in readme.splitWhitespace.join(" "),
       "the README should name the platforms where the offline prompt bridge is available"
 

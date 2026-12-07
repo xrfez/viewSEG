@@ -11,7 +11,10 @@ type
 const Catalogue = [
   Prompt(name: "check-first-breaks",
     description: "Check first-break picks against the model on the displayed record.",
-    body: staticRead("../../../docs/user/prompts/check-first-breaks.md"))]
+    body: staticRead("../../../docs/user/prompts/check-first-breaks.md")),
+  Prompt(name: "check-receiver-positions",
+    description: "Find receivers whose header position disagrees with the survey.",
+    body: staticRead("../../../docs/user/prompts/check-receiver-positions.md"))]
 
 iterator promptItems*(): Prompt =
   ## Yields the shipped guides in discovery order.

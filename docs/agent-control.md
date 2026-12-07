@@ -136,6 +136,7 @@ guide use your current control level.
 | Guide | What it does |
 |---|---|
 | [`check-first-breaks`](user/prompts/check-first-breaks.md) | Check first-break picks against the model on the displayed record. |
+| [`check-receiver-positions`](user/prompts/check-receiver-positions.md) | Find receivers whose header position disagrees with the survey. |
 
 <!-- guide-index:end -->
 

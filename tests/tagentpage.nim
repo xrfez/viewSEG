@@ -47,6 +47,9 @@ func schemaProblems(v, s: JsonNode; at: string): seq[string] =
       if v.kind == JArray and v.len < rule.getInt: result.add at & " has too few items"
     of "maxItems":
       if v.kind == JArray and v.len > rule.getInt: result.add at & " has too many items"
+    of "uniqueItems":
+      if rule.getBool and v.kind == JArray and v.elems.mapIt($it).toHashSet.len < v.len:
+        result.add at & " has an item twice"
     of "items":
       if v.kind == JArray:
         for item in v: result.add schemaProblems(item, rule, at & "[]")
@@ -167,6 +170,8 @@ proc main*() =
         ("""{"name":"screenshot","arguments":{"strip":{"traces":[1]}}}""", "too few"),
         ("""{"name":"screenshot","arguments":{"strip":{"traces":[1,2,3]}}}""", "too many"),
         ("""{"name":"screenshot","arguments":{"window":"plots"}}""", "none of the forms"),
+        ("""{"name":"command","arguments":{"kind":"map filters","mapFilters":["noisy","noisy"]}}""",
+          "an item twice"),
         ("""{"name":"command","arguments":{}}""", "lacks \"kind\""),
         ("""{"name":"command","arguments":{"kind":"map filter"}}""", "none of the names"),
         ("""{"name":"command","arguments":{"kind":"display","display":{"firstBreak":true}}}""",
