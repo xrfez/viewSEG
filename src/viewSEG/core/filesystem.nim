@@ -84,8 +84,8 @@ type
     ## `std/os` of the same names, through the hook.
 
   FsHook* = proc (op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].}
-    ## Called before each call, on the thread that makes it; it may sleep,
-    ## block, or raise `OSError` to fail the call.
+    ## Called before each call (after it for a close: `foClose`), on the thread
+    ## that makes it; it may sleep, block, or raise `OSError` to fail the call.
 
   StoreCheck* = proc (path: string): bool {.nimcall, gcsafe, raises: [].}
     ## Whether `path` is a file of a database this program has open (the store's
@@ -101,7 +101,7 @@ var
   storeCheck: Atomic[pointer] # a `StoreCheck`; nil until the store opens a database
 
 proc setFsHook*(h: FsHook) =
-  ## Calls `h` before every call from now on; nil for none (tests).
+  ## Calls `h` before every call from now on (after a close); nil for none (tests).
   hook.store(cast[pointer](h))
 
 proc setIoHook*(h: proc (path: string) {.nimcall, gcsafe, raises: [IOError].}) =
@@ -1452,7 +1452,8 @@ proc closeChecked*(_: FileSystem; f: File; path: string) {.raises: [IOError].} =
   ##
   ## The hook sees `foClose` after that close, so a test can fail it as a close
   ## that reports an error would, without closing `f` twice or leaving it open.
-  ## The raised `IOError` uses the same words as a close the system refused.
+  ## The raised `IOError` uses the same words as a close the system refused;
+  ## a close the system refused wins over a failure from the hook.
   let failed = c_fclose(f) != 0
   let err = if failed: osLastError() else: OSErrorCode(0)
   try:
