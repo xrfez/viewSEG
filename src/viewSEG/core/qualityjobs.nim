@@ -64,7 +64,7 @@
 ## and receiver gathers together gives no rows (`jobCountsWhy`). Nothing is written to the
 ## project's database.
 
-import std/[atomics, math, options, os, sets, sequtils, tables]
+import std/[atomics, math, options, os, sets, sequtils, strutils, tables]
 import parseSEG
 import processSEG/core/pool
 import processSEG/qc/amplitude
@@ -1000,3 +1000,46 @@ proc qualityInputsKey*(st: AppState): string =
   $st.noiseInEffect & "|" & $st.amplitudeInEffect & "|" & $st.settings.join.traceMatch &
     "|x " & st.relationsKey(rdSource) & "|o " & st.relationsKey(rdReceiver) & "|" &
     st.qualityJoinKey & killRulesId(st.traceRules) # (a rule that kills leaves traces out)
+
+proc requestJobCountPreview*(st: var AppState; consumer: JobCountConsumer; inputs: JobCountInputs;
+    inputsKey: string; paths: seq[string] = @[]; folder = ""; subfolders = false): QualitySink =
+  ## A report's entry to the job counts' shared preview (`requestJobCounts`): the files `paths`,
+  ## or the seismic files of `folder` (its subfolders only when `subfolders`), scanned once with
+  ## the report's inputs as the Trace quality tabs scan them, and reduced against `inputs`
+  ## (named by `inputsKey`, which changes with them). The Missing traces report asks with
+  ## `jcMissing` and reads the rows; the Trace quality report with `jcQuality`. A selection and
+  ## inputs already previewed are joined, not scanned again; others replace the preview. The
+  ## sink of the preview in force, filled when its scan is done; nil for an empty selection.
+  if paths.len == 0 and folder.len == 0:
+    st.closeJobCounts(consumer)
+    return nil
+  let selection = if folder.len > 0: folder & "|" & $subfolders & "|" & $st.settings.quality.untold
+    else: paths.mapIt(it.normalizedPath).join(";")
+  let key = selection & "|" & st.qualityInputsKey & "|" & inputsKey
+  let (x, o) = (st.qcRelations(rdSource)[0], st.qcRelations(rdReceiver)[0])
+  let joined = st.qualityJoin
+  let sink = QualitySink()
+  let note = QualityNote()
+  let join = QualityJoin(survey: addr joined[], rules: st.traceRules)
+  let jobCounts = JobCountScan(inputs: addr inputs[])
+  let (xAt, oAt) = ((if x.isNil: nil else: addr x[]), (if o.isNil: nil else: addr o[]))
+  let work = if folder.len > 0:
+      folderScan(folder, subfolders, st.indexCache, st.editsSnapshot, sink, note,
+        st.noiseInEffect, st.forcedKinds, st.settings.quality.untold, relations = xAt,
+        receivers = oAt, traceMatch = st.settings.join.traceMatch, join = join,
+        amplitude = st.amplitudeInEffect, jobCounts = jobCounts)
+    else:
+      scanQuality(paths, editsFor(paths, st.editsSnapshot), sink, st.indexCache,
+        st.noiseInEffect, st.forcedKinds, st.settings.quality.untold, relations = xAt,
+        receivers = oAt, traceMatch = st.settings.join.traceMatch, join = join,
+        amplitude = st.amplitudeInEffect, jobCounts = jobCounts)
+  var spec = qualitySpec(if folder.len > 0: @[folder] else: paths)
+  spec.title = "Job counts preview"
+  let id = st.requestJobCounts(consumer, JobCountRequest(key: key, spec: spec, work: work,
+    sink: sink))
+  if id != NoJob:
+    # the job reads them, and fills the sink, in place: the state keeps them until its work is
+    # back
+    for g in [x, o]: st.holdGeometry(id, g)
+    for pin in [RootRef(sink), note, joined, inputs]: st.holdRef(id, pin)
+  result = QualitySink(st.jobCounts.previewSink)

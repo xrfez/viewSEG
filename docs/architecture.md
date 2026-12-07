@@ -1827,6 +1827,10 @@ type
                              # layers hidden; follows the survey
     compare: CompareState    # core/app/comparestate: the compare window's two slots,
                              # how B is aligned, the picture of both
+    jobCounts: JobCountsState # core/app/jobcountsstate: the job counts' shared preview,
+                             # one scan Missing and Quality both read; retired when
+                             # replaced, cancelled, closed by its last reader or the
+                             # project is left
     surveyCount: SurveyCount # core/app/surveycount: which made O file a receiver
                              # count may come from
     crs: CrsState            # core/app/crsstate: survey header units, the library's

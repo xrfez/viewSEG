@@ -145,6 +145,7 @@ import app/agentoptions
 import app/browsedrop
 import app/comparestate
 import app/leaveask
+import app/jobcountsstate
 import app/defaultproject
 import app/crsstate
 import app/[joinreports, surveycount, surveygrids, surveywork]
@@ -167,6 +168,7 @@ export StoreState, ContentId, RecordsAccess
 export command
 export JoinOutcome, JoinReport
 export comparestate
+export jobcountsstate
 export crsstate except placeOf
 
 const
@@ -1076,6 +1078,7 @@ type
     refIndexAsk: RefIndexAsk
       ## a window's stores and generates in flight, and the last refused for its index
     compare: CompareState
+    jobCounts: JobCountsState ## the job counts' shared preview (D326)
     projectGap: ProjectGap ## the default project, and what waits while no project is open
     relaunch: Relaunch ## a project change as a new start of the program, once asked for
     browseDrop: BrowseDrop ## a dropped path being classified before it replaces Files
@@ -2492,6 +2495,20 @@ func log*(state: AppState): lent MessageLog {.inline.} =
 func selection*(state: AppState): lent Selection {.inline.} =
   ## The trace under the cursor, the selected traces, the gather on show.
   state.selection
+
+func jobCounts*(state: AppState): lent JobCountsState {.inline.} =
+  ## The job counts' shared preview and its readers.
+  state.jobCounts
+
+proc requestJobCounts*(state: var AppState; consumer: JobCountConsumer;
+    request: sink JobCountRequest): JobId =
+  ## `consumer` reads the preview of `request` (`requestPreview`): the id of the scan submitted,
+  ## `NoJob` when it joined the preview in force.
+  state.jobCounts.requestPreview(state.jobs, consumer, request)
+
+proc closeJobCounts*(state: var AppState; consumer: JobCountConsumer) =
+  ## `consumer` no longer reads the preview (`closePreview`).
+  state.jobCounts.closePreview(state.jobs, consumer)
 
 func compareA*(state: AppState): lent CompareSlot {.inline.} =
   ## Compare slot A. Its copy does not follow the plot or the file.
@@ -10003,6 +10020,7 @@ proc leaveProject(state: var AppState; restoreUser: bool; switchRecords = true) 
   state.saveProject()
   if state.layoutSaved != state.layoutRev: state.saveArrangement()
   state.crs.voidCrsAsks()
+  state.jobCounts.leavePreview(state.jobs)
   state.clearSession()
   state.forgetFileMemory()
   state.resetDerived()
@@ -10742,6 +10760,7 @@ proc takeOpened(state: var AppState; m: sink Msg) =
     lookJob: NoJob, originalsJob: NoJob, job: NoJob, revision: p.revision + 1)
   state.dropHeld()
   state.crs.voidCrsAsks()
+  state.jobCounts.leavePreview(state.jobs)
   state.forgetSaves()
   inc state.rulesRevision # (the project's rules are another list now)
   p.readOnly = not p.lock.locked or p.doc.version > ProjectVersion
@@ -13280,6 +13299,7 @@ proc onFinished(state: var AppState; job: JobInfo) =
   if state.takeShotLog(job): return
   if state.takeCorrelate(job): return
   state.compare.ended(job, state.jobs, state.inbox, state.log)
+  state.jobCounts.ended(job)
   if state.endProjectWork(job): return
   if state.endMapWork(job): return
   if state.endBreaksWork(job): return

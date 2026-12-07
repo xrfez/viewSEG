@@ -1,0 +1,126 @@
+## The job counts' shared preview: Missing and Quality asking for one selection share one scan,
+## another kind of gather replaces it, a retired scan's late result is never published, and the
+## preview goes with its last reader and with the project. Nothing outside the preview's own
+## scratch folder is written, and that is empty once the scan is back.
+## Seen to fail with the join of a request of the same key removed (a second scan), with the
+## generation check of a finished job removed (a late result published), with the retire at the
+## last reader's close removed, with the retire at a project's leave removed, and with a
+## cancelled scan left in force.
+
+import std/[math, options, os, strutils, tables]
+import parseSEG
+import processSEG/stack/binning
+import viewSEG/core/[filejobs, jobs, qualityjobs, shotfollowtarget, shotlog, state]
+import viewSEG/core/app/jobcountsstate
+import utils/[fixtures, waiting]
+
+proc writeShot(path: string; time: float64; srcPoint = 99.0; receiverGather = false) =
+  var w = openSeismicWriter(path, SegdOutputOptions(sampleIntervalUs: 2000,
+    numSamples: 40, time: time))
+  for p in 1 .. 4:
+    var k = initTraceKeys()
+    k.record = float64(if receiverGather: p else: 7)
+    k.channel = float64(p)
+    (k.srcLine, k.srcPoint, k.srcIndex) = (1.0, (if receiverGather: float64(p) else: srcPoint),
+      1'i16)
+    (k.rcvLine, k.rcvPoint, k.rcvIndex) = (10.0, (if receiverGather: 1.0 else: float64(p)),
+      1'i16)
+    k.intervalUs = 2000
+    k.component = 1
+    k.sensorType = 1
+    var data = newSeq[float32](40)
+    for i in 0 ..< 40: data[i] = float32(sin(float64(i + p) * 0.7))
+    w.writeTrace(k, data)
+  doAssert w.close().len == 0, "file was not written: " & path
+
+proc shotTime(path: string): int64 =
+  let s = openSession(path)
+  queryOfTrace(s.file, 0, s.file.index.keys[0]).timeUs.get
+
+template settle(st: var AppState; cond: untyped): bool =
+  waitUntil((discard st.drainInbox(); st.persist(); cond) and
+    (discard st.drainInbox(); st.persist(); cond))
+
+proc files(dir: string): seq[string] =
+  for f in walkDirRec(dir): result.add f.relativePath(dir)
+
+proc idle(): JobWork =
+  result = proc (ctx: JobContext) {.gcsafe.} = discard
+
+proc main*() =
+  withFixtures fx:
+    let shot = fx.dir / "shot.sgd"
+    let receiver = fx.dir / "receiver.sgd"
+    writeShot(shot, 1_700_000_000.0)
+    writeShot(receiver, 1_700_000_500.0, receiverGather = true)
+    let scratch = fx.dir / "scratch"
+    createDir(scratch)
+    let written = files(fx.dir)
+    let log = ShotView(rows: @[Shot(timeUtcUs: some(shotTime(shot)), sourceLine: 1,
+      shotPoint: 99)])
+    var roster: seq[StationKey] = @[]
+    for p in 1 .. 4: roster.add stationKey(10, float64(p), 0)
+    let grid = gridBinning(0, 0, 90, crosslineSpacing = 50, inlineSpacing = 50,
+      inlines = 4, crosslines = 4, clockwise = false)
+    let inputs = newJobCountInputs(log, false, roster, nil, nil, some(grid), scratch)
+    var st = initAppState()
+
+    block both_reports_share_one_scan:
+      let quality = st.requestJobCountPreview(jcQuality, inputs, "inputs 1", @[shot])
+      let gen = st.jobCounts.previewGen
+      doAssert quality != nil and st.jobCounts.previewStatus == psRunning
+      let missing = st.requestJobCountPreview(jcMissing, inputs, "inputs 1", @[shot])
+      doAssert missing == quality and st.jobCounts.previewGen == gen,
+        "the same selection and inputs must join the scan in force, not start another"
+      doAssert st.jobCounts.previewConsumers == {jcMissing, jcQuality}
+      doAssert settle(st, st.jobCounts.previewStatus == psReady), "the preview did not finish"
+      doAssert quality.result.ok and quality.result.jobCounted, quality.result.reason
+      doAssert quality.result.jobCountsWhy.len == 0, quality.result.jobCountsWhy
+      doAssert quality.result.jobCounts.issues.len == 1,
+        "the shot, with no X records given, is one unmatched gather: " &
+          $quality.result.jobCounts.issues
+      doAssert files(fx.dir) == written,
+        "the preview writes nothing but its scratch data, gone with the scan: " & $files(fx.dir)
+
+    block the_other_kind_replaces_it:
+      let before = st.jobCounts.previewGen
+      let other = st.requestJobCountPreview(jcQuality, inputs, "inputs 1", @[receiver])
+      doAssert st.jobCounts.previewGen > before and other != nil
+      doAssert st.jobCounts.previewConsumers == {jcQuality},
+        "a new selection is the asking report's alone"
+      doAssert settle(st, st.jobCounts.previewStatus == psReady)
+      doAssert other.result.ok and other.result.jobCounted, other.result.reason
+      doAssert files(fx.dir) == written
+
+    block the_last_reader_and_the_project_retire_it:
+      st.closeJobCounts(jcMissing)
+      doAssert st.jobCounts.previewStatus == psReady, "another report still reads it"
+      st.closeJobCounts(jcQuality)
+      doAssert st.jobCounts.previewStatus == psNone and st.jobCounts.previewSink == nil,
+        "the last reader's close must retire the preview"
+
+  block a_late_result_is_not_published:
+    let jobs = initJobs()
+    var j = JobCountsState()
+    let first = j.requestPreview(jobs, jcQuality, JobCountRequest(key: "a",
+      spec: JobSpec(title: "a"), work: idle(), sink: RootRef()))
+    let second = j.requestPreview(jobs, jcMissing, JobCountRequest(key: "b",
+      spec: JobSpec(title: "b"), work: idle(), sink: RootRef()))
+    doAssert first != NoJob and second != NoJob and first != second
+    j.ended(JobInfo(id: first, state: jsDone))
+    doAssert j.previewStatus == psRunning and j.previewKey == "b",
+      "a replaced scan's result must not be published"
+    j.ended(JobInfo(id: second, state: jsCancelled))
+    doAssert j.previewStatus == psNone and j.previewKey == "",
+      "a cancelled scan must retire its preview"
+    let third = j.requestPreview(jobs, jcQuality, JobCountRequest(key: "c",
+      spec: JobSpec(title: "c"), work: idle(), sink: RootRef()))
+    j.ended(JobInfo(id: third, state: jsDone))
+    doAssert j.previewStatus == psReady
+    j.leavePreview(jobs)
+    doAssert j.previewStatus == psNone and j.previewConsumers == {},
+      "leaving the project must retire the preview"
+  echo "tjobcountpreview: ok"
+
+when isMainModule:
+  main()
