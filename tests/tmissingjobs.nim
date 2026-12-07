@@ -33,6 +33,8 @@
 ## and another geometry took their place: it found 9 stations missing where 1 was. With the
 ## sink and the note captured by the works as `ref`s (as before), `the_work_holds_no_ref_*`
 ## saw them shared; with `holdRef` left out, the state did not hold them for the job.
+## With the derived O records made of the spread of each source's lowest record number
+## alone, `receiver_keeps_a_source_listed_twice` rejected inTemplate 1, found 1.
 
 import std/[atomics, os, strutils, tables, times]
 when defined(release):
@@ -379,6 +381,22 @@ proc main*() =
     doAssert t.inTemplate == 3 and t.found == 2 and t.missing == 1, $t
     doAssert got.sink.result.shot.stats.records == 0
     doAssert rowAt(got.sink.result.receiver.rows, 1, 3).missing == 1
+
+  block receiver_keeps_a_source_listed_twice:
+    ## Source 1 is listed as record 1 into receiver 1 and again as record 2 into receiver 2;
+    ## source 2 calls both. Receiver 2's gather holds sources 1 and 2: its template is every
+    ## source that lists it, the second listing of source 1 among them.
+    let survey = surveyOf(
+      xRec(1, "1.00", "1.00", 1, 1, 10, 1, 1),
+      xRec(2, "1.00", "1.00", 1, 1, 10, 2, 2),
+      xRec(3, "1.00", "2.00", 1, 2, 10, 1, 2))
+    let path = dir / "node-listed-twice.sgd"
+    receiverFile(path, 1, 2.0, [1.0, 2.0])
+    let got = run(dir, @[path], survey)
+    doAssert got.st == jsDone, got.error & " / " & got.sink.result.reason
+    let t = got.sink.result.receiver.stats
+    doAssert t.derived and t.records == 1 and t.inTemplate == 2 and t.found == 2 and
+      t.missing == 0, "a source listed twice: " & $t
 
   block loaded_o_records:
     ## The same gather, with the O record loaded rather than derived.

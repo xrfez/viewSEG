@@ -247,63 +247,19 @@ proc sourceGeometry(g: SurveyGeometry; records: openArray[int64]):
   result.geometry.multiComponent = g.multiComponent
   result.geometry.addSps(SpsFile(relations: move(relations)))
 
-proc firstListedSpreads*(g: SurveyGeometry): Table[(float64, float64), int64] =
-  ## The lowest field-record number at each source line and point of `g`.
-  ## `records` lists a station's records ascending and does not expose file
-  ## order, so this is the first listed when the file is in record order (a
-  ## merged file is: each file's records numbered on after the ones before).
-  for record in g.records(rdSource):
-    for run in g.relationRuns(record):
-      let src = (run.fixed.line, run.fixed.point)
-      if src notin result: result[src] = record
-
-proc hasSeveralSpreads(g: SurveyGeometry): bool =
-  var seen = initTable[(float64, float64), int64]()
-  for record in g.records(rdSource):
-    for run in g.relationRuns(record):
-      let src = (run.fixed.line, run.fixed.point)
-      if src in seen and seen[src] != record: return true
-      if src notin seen: seen[src] = record
-
-proc listedSourceGeometry(g: SurveyGeometry): SurveyGeometry =
-  ## X relations reduced to each source's first-listed spread. A number several
-  ## sources share is one record for each, so a channel both list stays each one's.
-  let first = g.firstListedSpreads()
-  var numbers: Table[(int64, StationKey), int64]
-  var relations: seq[SpsRelation] = @[]
-  var next = 0'i64
-  for record in g.records(rdSource):
-    if record >= 0:
-      for run in g.relationRuns(record):
-        let src = (run.fixed.line, run.fixed.point)
-        if src in first and first[src] != record: continue
-        let number = numbers.mgetOrPut((record, run.fixed), next)
-        if number == next: inc next
-        relations.add SpsRelation(fieldRecord: number, recordIncrement: 1,
-          srcLine: run.fixed.line, srcPoint: run.fixed.point, srcIndex: int(run.fixed.index),
-          fromChannel: run.fromChannel, toChannel: run.toChannel - int64(run.components - 1),
-          channelIncrement: int(run.channelStep), rcvLine: run.line,
-          fromReceiver: run.firstPoint, toReceiver: run.lastPoint, rcvIndex: int(run.index))
-  result.multiComponent = g.multiComponent
-  result.addSps(SpsFile(relations: move(relations)))
-
 proc receiverRelationsBySource*(g: SurveyGeometry; firstGather = 1'i64; recordType = 'O'):
     seq[SpsRelation] =
-  ## parseSEG's `receiverRelations` of `g`. A source listed with several spreads
-  ## contributes only its first-listed one (the lowest field-record number at
-  ## its line and point): there is no recorded data here to choose a better fit
-  ## (D446). An X record number that several sources share is read as one record
-  ## for each source, so a channel both list is each one's. Where every source
-  ## has one spread and no number is shared, the library's own result.
-  if g.hasSeveralSpreads():
-    result = g.listedSourceGeometry().receiverRelations(firstGather, recordType)
+  ## parseSEG's `receiverRelations` of `g`, an X record number that several sources share
+  ## read as one record for each source: a shot's receivers are its source's, never its
+  ## record number's (D446), so a channel both sources list is each one's. A source listed
+  ## with several spreads keeps every receiver listed for it: there is no recorded data
+  ## here to choose one by. Where no number is shared, the library's own result.
+  var records: seq[int64] = @[]
+  for rec in g.records(rdSource): records.add rec
+  if g.sharesXRecord(records):
+    result = g.sourceGeometry(records).geometry.receiverRelations(firstGather, recordType)
   else:
-    var records: seq[int64] = @[]
-    for rec in g.records(rdSource): records.add rec
-    if g.sharesXRecord(records):
-      result = g.sourceGeometry(records).geometry.receiverRelations(firstGather, recordType)
-    else:
-      result = g.receiverRelations(firstGather, recordType)
+    result = g.receiverRelations(firstGather, recordType)
 
 proc checkShot[C: JobContext | ItemContext](g: SurveyGeometry; rows: TraceRows; ctx: C;
     traceMatch: TraceMatch; entries: var seq[StationKey]):

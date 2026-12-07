@@ -2,10 +2,15 @@
 ## Skipping the station-mode byPoint recount in shotCheckInGeometry counted the same
 ## receiver twice when the X record listed it at two indices.
 ##
-## Seen to fail: with every spread of a source kept, "a later spread of source 11 was
-## written: @[(101.0, 11.0), (102.0, 11.0), (201.0, 11.0), (202.0, 11.0)]" and "a shared
-## X7 kept a later spread" listing 201 and 202. With the stored count taken from the
-## source's lowest record number alone, "source 11.0 stored 2 receivers, not 4".
+## A source point listed with several spreads keeps every receiver listed for it where
+## there is no recorded data to compare (the O records derived from the X records, the
+## stored template count), and a record number two sources share lends neither the other's.
+##
+## Seen to fail: with only the spread of a source's lowest record number kept, "a listed
+## spread of source 11 is lost: @[(101.0, 11.0), (102.0, 11.0)]" and "source 11.0 stored 2
+## receivers, not 4". With a shared number read as the library alone reads it
+## (`receiverRelations`, not one record for each source), "a shared X7" without source
+## 22's 111 and 112.
 
 import std/algorithm
 import parseSEG
@@ -43,24 +48,26 @@ proc main*() =
   doAssert calls.record == missing.c.xpsRecord and calls.receivers.lists(10, 1) and
     calls.receivers.lists(10, 2) and not calls.receivers.lists(10, 3)
 
-  block firstListedSpread:
-    # Source 11 record 1 calls 101-102, record 2 calls 201-202. No shot to
-    # compare: only the first-listed spread (D446). A shared X7 does not keep
-    # source 11's later spread, and still keeps source 22's own receivers.
+  block everyListedSpread:
+    # Source 11 record 1 calls 101-102, record 2 calls 201-202. No shot to compare: the
+    # source keeps every receiver listed for it. A shared X7 gives source 22 its own
+    # receivers only, and source 11 keeps the spread of its other record too.
     proc heard(rels: seq[SpsRelation]): seq[(float64, float64)] =
+      ## Each receiver point of the O records `rels` with a source point it lists.
       for r in rels:
         for p in int(r.fromReceiver) .. int(r.toReceiver):
           result.add (r.srcPoint, float64(p))
+      result.sort()
     var g = SurveyGeometry()
     g.addSps(SpsFile(relations: @[xRel(1, 11, 101), xRel(2, 11, 201)]))
-    doAssert heard(g.receiverRelationsBySource()).sorted ==
-      @[(101.0, 11.0), (102.0, 11.0)],
-      "a later spread of source 11 was written: " & $heard(g.receiverRelationsBySource())
+    doAssert heard(g.receiverRelationsBySource()) ==
+      @[(101.0, 11.0), (102.0, 11.0), (201.0, 11.0), (202.0, 11.0)],
+      "a listed spread of source 11 is lost: " & $heard(g.receiverRelationsBySource())
     var shared = SurveyGeometry()
     shared.addSps(SpsFile(relations: @[xRel(7, 11, 101), xRel(7, 22, 111), xRel(8, 11, 201)]))
-    doAssert heard(shared.receiverRelationsBySource()).sorted ==
-      @[(101.0, 11.0), (102.0, 11.0), (111.0, 22.0), (112.0, 22.0)],
-      "a shared X7 kept a later spread: " & $heard(shared.receiverRelationsBySource())
+    doAssert heard(shared.receiverRelationsBySource()) == @[(101.0, 11.0), (102.0, 11.0),
+      (111.0, 22.0), (112.0, 22.0), (201.0, 11.0), (202.0, 11.0)],
+      "a shared X7: " & $heard(shared.receiverRelationsBySource())
 
   block storedTemplateKeepsEverySpread:
     # Source 11 is listed twice (records 7 and 8: receivers 101-102, then 201-202) and

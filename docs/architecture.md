@@ -628,8 +628,8 @@ generated from the user's template (`generateRelations`) and O records from them
 files or the template change (`followMapWork`, after every command and drained inbox), and
 the records made before stay drawn until the new ones come. With X records but no O
 records, a receiver gather's O records are not that job's: they are the one derivation of
-the X file's (`receiverRelationsBySource`: each source's first-listed spread, a shared X
-number read as one record per source; on a job once: `AppState.derived`, `derivedReceivers`)
+the X file's (`receiverRelationsBySource`: an X number two sources share read as one record
+of each; on a job once: `AppState.derived`, `derivedReceivers`)
 that the Records window's check reads too, so the Records window, the record shown and the
 box count the same shots; it is dropped when the X file goes or an O file is loaded.
 
@@ -814,9 +814,8 @@ records is now what a read waits for (about 800 instructions a record, in order,
 thread). The plan's end (`surveyOf`, the record numbers sorted) goes 0.4 s without
 progress at full scale. The map's planned spreads (`spreadWork`: a template with no relation
 file) read the survey files once more (`readGeometry`); receiver gathers with an X file
-only have O records made of each source's first-listed spread
-(`receiverRelationsBySource`, from the X file loaded, not read again): seconds and
-gigabytes at full scale, not measured here.
+only have O records made of every X record once (`receiverRelationsBySource`, from the X
+file loaded, not read again): seconds and gigabytes at full scale, not measured here.
 
 **The import's units** (`core/join`, "the import's units"). A survey file chosen in the
 window (added, dropped, or loaded with no unit known) has its headers read at once, from
