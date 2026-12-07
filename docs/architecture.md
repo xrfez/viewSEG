@@ -108,6 +108,15 @@ cache folder, else the program's; never a data folder, and never one SQLite pick
 file. The result holds row totals,
 measured opportunities and diagnostic counts for the file.
 
+## Job count errors
+
+`core/records/jobcounterrors` holds the arithmetic for the error kept beside each stored job
+figure, in that figure's units. A field with C occurrences in E opportunities is charged
+k × C/E for k changed ones, or k itself when E is zero. A shot-status change moves a count
+only where the totals determine it, and only while it carries no error. A relation change
+moves no value, only errors. An RMS sum and its weight move together or not at all.
+Nothing calls it yet.
+
 ## Trace panels and their roles
 
 `AppState.panels` is a list of trace panels (`core/panels`); the Seismic window is panel 1
