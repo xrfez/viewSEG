@@ -12,7 +12,9 @@
 ## new), a file without a status and a Keep change nothing; a Remove lists the
 ## removed times. A duplicate time is reported and its first row kept. Cells of a
 ## kept time and of an omitted column stay. A time removed and brought back is a
-## new shot without the old one's results.
+## new shot without the old one's results. A save that leaves rows out (a repeated
+## time, a time that cannot be read) says so in one info line with the counts and
+## the repeat; a clean save says nothing of it.
 ##
 ## Seen to fail: with the submit left out of `tookShotSave`, `import_edit_remap`
 ## rejected "a saved log did not store three rows". With every row's validity
@@ -34,6 +36,13 @@ const Csv = "sequence,file number,source line,shot point,index,status,note,gpstb
   "1,101,10,1000,1,1,alpha,1300000001000000\n" &
   "2,102,11,1001,2,0,beta,1300000002000000\n" &
   "3,103,12,1002,3,void,gamma,1300000003000000\n"
+
+const CsvSkip = "sequence,file number,source line,shot point,index,status,note,gpstb\n" &
+  "1,101,10,1000,1,1,alpha,1300000001000000\n" &
+  "2,102,11,1001,2,1,beta,1300000002000000\n" &
+  "3,103,12,1002,3,1,gamma,1300000002000000\n" &
+  "4,104,13,1003,4,1,delta,\n"
+  ## row 3 repeats row 2's time; row 4 has no time
 
 func nth(k: int): string =
   ## The id of the shot `k` in time order (from 0), as SQL.
@@ -132,6 +141,8 @@ proc main*() =
       "the log was not stored"
     doAssert st.shotLogStored(0).len > 0
     doAssert jobCount(db) == 3, "a saved log did not store three rows"
+    doAssert not st.said("left out of the shot table"), "a clean save reported rows left out"
+    doAssert not st.said("no readable time"), "a clean save reported a time"
     doAssert cellInt(db, "SELECT count(DISTINCT time_utc_us) FROM job_source") == 3
     doAssert cellInt(db, "SELECT valid FROM job_source WHERE id = " & nth(0)) == 1
     doAssert cellInt(db, "SELECT valid FROM job_source WHERE id = " & nth(1)) == 0
@@ -242,6 +253,28 @@ proc main*() =
       st.timesSaid("there is no such database") == before + 1),
       "a refused ask was not logged once"
     doAssert jobCount(st.recordsFile) == 0
+    discard st.shutdown()
+
+  block skipped_reported:
+    let config = root / "config-skipped"
+    let job = root / "JobSkipped"
+    let skip = root / "skipped.csv"
+    writeFile(skip, CsvSkip)
+    var st = start(config)
+    st.openNew(job)
+    let db = st.recordsFile
+    st.apply Command(kind: ckImportShotLog, logPath: skip)
+    doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
+      "the log was not stored"
+    doAssert jobCount(db) == 2, "the table does not hold the first two rows only"
+    let second = cellInt(db, "SELECT time_utc_us FROM job_source ORDER BY time_utc_us " &
+      "LIMIT 1 OFFSET 1")
+    doAssert st.timesSaid("left out of the shot table") == 1,
+      "the save did not report its rows left out once"
+    doAssert st.said("1 shot row was left out of the shot table: the time repeats an " &
+      "earlier row. The first repeat, at time " & $second & " us, has row 2 kept and " &
+      "row 3 left out. 1 row has no readable time and is left out."),
+      "the report did not name the repeat and the unreadable time"
     discard st.shutdown()
 
   block transitions:

@@ -10,7 +10,8 @@
 ## survey geometry was loaded at submit, the template totals are asked again after
 ## that merge, from the geometry, on the same request path. A cancel before an ask
 ## sends nothing. A refused ask is logged once, with the store's words, and not
-## asked again.
+## asked again. A merge that leaves rows out of the table (a repeated time, a time
+## that cannot be read) says so in one info line, with the counts and the repeat.
 
 import std/[math, options, times]
 import parseSEG
@@ -70,10 +71,27 @@ proc shotInput(view: ShotView; map: ShotLogMap; headers: seq[string]): ShotInput
       row.cells[t] = shot.texts[t]
     result.rows.add row
 
-proc noteStore(to: Poster; job: JobId; text: string) =
+proc noteStore(to: Poster; job: JobId; text: string; severity = sevError) =
   if text.len == 0: return
   to.post Msg(job: job, kind: mkLog, entry: LogEntry(time: getTime(),
-    severity: sevError, source: "shot log", text: text))
+    severity: severity, source: "shot log", text: text))
+
+proc skippedText(merged: ShotMerge): string =
+  ## What a merge left out of the shot table, for Messages: the rows whose time repeats
+  ## an earlier row (the first repeat, with both its rows and its time in microseconds),
+  ## and the rows with no readable time. Empty when it left none.
+  if merged.duplicates.len > 0:
+    let d = merged.duplicates[0]
+    let n = merged.duplicates.len
+    result = $n & (if n == 1: " shot row was" else: " shot rows were") &
+      " left out of the shot table: the time repeats an earlier row. The first repeat," &
+      " at time " & $d.timeUtcUs & " us, has row " & $d.firstRow & " kept and row " &
+      $d.row & " left out."
+  if merged.unreadable > 0:
+    let n = merged.unreadable
+    if result.len > 0: result.add " "
+    result.add $n & (if n == 1: " row has" else: " rows have") &
+      " no readable time and " & (if n == 1: "is" else: "are") & " left out."
 
 proc storeShotLogSpec*(name, held: string): JobSpec =
   ## The job that merges shot log `name` into the shot table. It needs `held`
@@ -107,6 +125,7 @@ proc storeShotLogWork*(view: ShotView; map: ShotLogMap; headers: seq[string];
       noteStore(to, ctx.id, "The shot log was not stored: the shot table changed " &
         "while it was being stored.")
       return
+    noteStore(to, ctx.id, skippedText(merged.shotMerge), sevInfo)
     if geo == nil: return
     let totals = templateOf(geo, ctx)
     if totals.stopped or ctx.cancelled: return

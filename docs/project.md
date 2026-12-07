@@ -134,8 +134,10 @@ is written and the question is asked again. A time already in the table keeps it
 its stored counts; the columns the file supplies are written (an empty cell clears) and the
 columns it omits keep their values. A new time is added with no counts. Of two rows with one
 time the first is kept and the other reported; a row whose time cannot be read is skipped
-and counted. The merge says how many shots are new, removed and in the table, and which
-times became valid, void, new or removed. A shot log without a time column stores no rows.
+and counted. One Messages line for the save names how many rows were left out, the first
+repeat (its time and both rows) and how many rows have no readable time. The merge says how
+many shots are new, removed and in the table, and which times became valid, void, new or
+removed. A shot log without a time column stores no rows.
 While a project holds several shot logs, importing, editing or re-mapping one merges it in
 Keep mode and removing one leaves the table as it is. Removing the last log, or clearing all
 shot logs, empties the table.
