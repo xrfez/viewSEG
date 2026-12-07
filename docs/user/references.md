@@ -153,7 +153,8 @@ one waveform, so it cannot be compared as A or B.
 ## Reference archive
 
 **Reference archive...** lists the references you can use. The window's title says which
-archive it shows. If a load fails, open the window again to retry the read.
+archive it shows. The archive is read again each time its window is opened (so a
+failed read is retried by opening it again).
 
 - With no project open, the list is the main archive: yours, kept beside what viewSEG
   remembers about files, and there again next time you start.

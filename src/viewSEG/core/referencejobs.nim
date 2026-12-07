@@ -15,7 +15,7 @@ proc failed(to: Poster; job: JobId; home, msg: string; main = false) =
   try:
     news.index = loadIndex(home)
   except CatchableError:
-    news.unread = true
+    discard
   post(to, job, news)
 
 proc listWork*(folder: string; main: bool; to: Poster): JobWork =
@@ -29,7 +29,6 @@ proc listWork*(folder: string; main: bool; to: Poster): JobWork =
         news.failure = news.index.problems.join("; ")
     except CatchableError as e:
       news.act = raFailed
-      news.unread = true
       news.failure = e.msg
     post(to, ctx.id, news)
 

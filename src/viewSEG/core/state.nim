@@ -1803,7 +1803,7 @@ func referencesHome*(state: AppState): string {.inline.} =
   state.refsHome
 
 func referencesLoaded*(state: AppState): bool {.inline.} =
-  ## Whether the archive in force has been read successfully.
+  ## Whether the archive in force has been read this run.
   state.refsLoaded
 
 func pilotPreview*(state: AppState): lent PilotPreview {.inline.} =
@@ -15865,13 +15865,12 @@ proc takeReferences(state: var AppState; m: sink Msg) =
     if n.act == raFailed and n.failure.len > 0:
       state.log.add(sevWarning, "references", n.failure & ".")
     return
-  let loaded = not n.unread
   if n.home.len > 0 and n.home == state.mainRefsHome:
     state.mainRefs = n.index
-    state.mainRefsLoaded = loaded
+    state.mainRefsLoaded = true
   if n.home.len > 0 and n.home == state.refsHome:
     state.refs = n.index
-    state.refsLoaded = loaded
+    state.refsLoaded = true
     inc state.refsRev
   var clearedChoice = false
   if n.act == raRenamed:
