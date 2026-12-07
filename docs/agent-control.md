@@ -680,7 +680,9 @@ Turn agent control on for agents you would let do what you can do in the windows
   `component colours` the four component colours.
   These changes are saved in `settings.nif`.
 - **The map reports the global noise options.** `state` lists their values in `map.noiseOptions`
-  and explains the controls in `map.options`, even with no record shown. A project's noise
+  and explains the controls in `map.options`, even with no record shown. When no record is
+  shown, the map and the agent's reply say the enabled record filters are "not checked".
+  A project's noise
   overrides continue to take precedence field by field. When the effective noise options change,
   the map refreshes its record QC and Trace quality refreshes its File results and clears stale
   Folder results. Use Run in the Folder tab to scan again.

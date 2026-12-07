@@ -34,8 +34,9 @@ on open, close, quit or a timer. Import is off while that copy is still being ch
 while the folder does not answer; the check is not on the window's thread. A close that
 does not answer is given up, so the database stays open (or is opened again if the close
 finishes later). Import never writes the project folder.
-Failed Backup and Import jobs show the reason in Jobs. Messages keeps the project's explanation
-for each failed operation.
+Jobs shows the reason when survey Import, Update, restore, project Open, or database Backup
+or Import fails. The row shows the first line, and hovering over the job title shows the
+full reason. Messages shows the project's error once.
 The Project window shows one quiet line, `Database backup:` and the date and time of that
 copy (its last change) or `none`; it follows a Backup and an Import without reopening.
 
@@ -69,7 +70,8 @@ Land 2026/                  the project folder: this is what is opened
   Project > Recent projects, the command line (`viewSEG <project folder>`,
   `viewSEG <project folder>/project.nif`, or `--project=<folder>`), or a drop on the window.
   Files lists the contents of project folders too, including folders listed at startup or
-  chosen from Recent folders. (Double-clicking a project in the
+  chosen from Recent folders. To switch projects from a folder listed in Files, open the
+  project explicitly. (Double-clicking a project in the
   desktop's file manager needs a file association, which needs an extension of its own,
   such as `.viewseg`, and there is none.)
 - **`project.nif`** says what the project is: its name, its data folders, its survey files
@@ -112,7 +114,8 @@ Importing S later replaces only the S records. The project keeps the earlier mix
 its X records and records the accepted kinds in `project.nif`. Update refreshes those kinds
 from the original, and rebuilding `survey.bin` uses the same selection.
 Import survey, Update survey, Clear survey and opening a survey file on the map share
-one active operation. A second
+one active operation. One Open can name
+several survey files. A second
 request is refused with “Survey work is running: try again when it ends”. Close project,
 quitting and switching projects wait for the running operation to finish, including its
 copies and database writes.
@@ -124,6 +127,7 @@ The same refresh runs with no seismic file open.
 X and O relation geometry stays in memory. When sources share an X record number,
 a shot's template is resolved at its own source line, point and applicable index.
 When a recording omits the index, templates compete on present and missing station counts.
+Trace Quality and the record's template-only noise check use the winning X channel assignments.
 Importing a shot log into a writable
 project with an id merges the log into the shot table by time through the store thread.
 The merge first reads what it would change and which stored times the file lacks, and writes
@@ -431,6 +435,11 @@ system of <file> cannot be changed while the survey is loaded: clear the survey 
 Clear survey), choose the system, then load the survey files again." When it cannot, that
 sentence names the reason clear would give. File > Open of a survey
 file the project keeps is placed the same way.
+With a seismic file open, the **Import survey** report lists every station flagged during
+coordinate transformation, with its coordinates as read from the survey file, including the
+original angular units of SEG P1. A map-only import uses a short coordinate summary. Short
+summaries identify stations by line and point, including numeric SPS stations. An agent reads
+the report's station rows as [flagged stations](agent-control.md#flagged-stations-from-import-survey).
 The project still opens with the survey files that could be placed. Jobs shows the survey
 restore as failed and gives the placement errors for the files left out. With no project
 system, a latitude/longitude file is drawn at its degree values, as a map-only load of
@@ -605,14 +614,18 @@ Each path appears once. When a folder serves more than one role, the first role
 determines its place and label.
 When the executable is at the root of a Windows network share, the program searches
 the share's own `grids` folder and stops there.
+On POSIX, a top-level program folder such as `/opt` also searches `/grids`.
+The vendor-map loader also checks its search folders in the background, independently of
+opening the startup project.
 Survey imports, including those started through agent control, project reopen and underlay
 placement search that same list for datum grids in their background jobs. A datum grid
 added to one of those folders is available to the next transform.
 Each time the chooser opens, it shows **counting...** while a background job checks
 which folders exist and counts their grid files. A missing folder shows zero files.
+Each row shows its count when available.
 Each program folder is shown by its full path so you can see where its count comes from.
-**Open project grids folder** creates the folder if needed, opens it in the file
-manager and refreshes the counts. The folder opens even if you close the chooser while
+**Open project grids folder** creates the folder if needed in a background job, opens it
+in the file manager and refreshes the counts. The folder opens even if you close the chooser while
 it is being created, as long as you stay in the same project. The chooser shows the
 system's reason when a folder cannot be read completely or created. A permission
 error while resolving a link appears on the folder's row. If creation is refused
@@ -717,8 +730,9 @@ needed. Dropping a single `project.nif` checks its project even if the document'
 details cannot be read. If the check fails, the status line, Messages and Jobs give the reason,
 and you stay in the current project. A refused project drop leaves the Files listing
 in place. If a newer Files listing starts before the drop is classified, the new
-listing takes precedence and the drop is ignored. Turning off agent control cancels a
-pending check started by an agent's Open. After a successful check, the new copy checks
+listing takes precedence and the drop is ignored. If an agent's Open request times out or
+you turn off agent control while it is checking, viewSEG cancels the check, keeps the current
+project open and allows another Open. After a successful check, the new copy checks
 the destination again and takes its lock.
 If the new copy cannot start, the message box and the session log name the program and show
 the first line of the system's reason. Start viewSEG again after resolving the error.
