@@ -1226,7 +1226,12 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   (`rqJob`, interactive, one transaction), naming the project store captured when it was
   made. It is refused, not sent to another database, when that store is no longer open,
   the slot is read-only, or it is the user's own database. A stop commits a request
-  already handed; one not yet handed is not sent. **At open** (`identify`) the file's stamp
+  already handed; one not yet handed is not sent. The stored counts are read back the same
+  way (`rqJobCountRead`, interactive, `core/records/jobcountread`): one bounded page of the
+  receiver or shot rows, filtered, sorted (ties by row id) and summed in one read snapshot,
+  bound to the tables' revision (`job_meta.count_revision`, `shot_revision`). The next page
+  follows a cursor; a cursor of an older revision reads nothing and says stale. Refused for
+  the user's own database. **At open** (`identify`) the file's stamp
   (size, quick hash, modification time) is read by a job on the interactive lane and looked
   up (`identifyWork`: never on the UI thread; a drive
   that does not answer holds the job, the plot opens as always). Where the file stands is

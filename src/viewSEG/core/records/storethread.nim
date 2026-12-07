@@ -101,7 +101,7 @@ import std/[atomics, locks, monotimes, options, os, times]
 import ../[inbox, log, threads, timedwait]
 import ../filesystem
 import ../store/db
-import ./[jobqueries, queries, schema, storeprotocol, travelnames, travelstore]
+import ./[jobcountread, jobqueries, queries, schema, storeprotocol, travelnames, travelstore]
 
 const
   StoreStopWait* = initDuration(seconds = 5)
@@ -134,6 +134,7 @@ var pauseRelease*: Atomic[int]
 const
   ClosingWrite = "the database is closing, so this write is not kept"
   UserJobWrite = "the user's own database does not hold job rows"
+  UserCountRead = "the user's own database holds no job counts: they belong to a project"
 
 type
   Waiter = object
@@ -296,7 +297,8 @@ proc message(k: RequestKind; final: bool; ans: sink Answer): Msg =
   of rqBulkWrite:
     if final: Msg(kind: mkRecordsDone, recAnswer: ans)
     else: Msg(kind: mkRecordsWritten, recAnswer: ans)
-  of rqContents, rqSightings, rqPage: Msg(kind: mkRecordsPage, recAnswer: ans)
+  of rqContents, rqSightings, rqPage, rqJobCountRead:
+    Msg(kind: mkRecordsPage, recAnswer: ans)
   of rqPlan: Msg(kind: mkRecordsPlan, recAnswer: ans)
   of rqFence, rqOpen, rqClose, rqBackup, rqInspect:
     Msg(kind: mkRecordsDone, recAnswer: ans)
@@ -539,6 +541,23 @@ proc readFor(w: Worker; q: var Queued) =
         ans.rows = w.slots[i].db.listContents(max(q.req.limit, 0), max(q.req.offset, 0))
       of rqPlan: ans.rows = w.slots[i].db.compactionPlan(q.req.seenBefore, q.req.ids)
       else: discard
+    except CatchableError as e:
+      ans = q.answerFor(akFailed, e.msg)
+    w.d.reply(q, ans)
+
+proc countReadTurn(w: Worker; q: var Queued) =
+  ## A page of the stored job counts of the store the request names. Refused, and
+  ## nothing read, when that store is gone or is the user's own database.
+  let i = w.find(q.req.store)
+  let why = w.whyNot(q.req.store, i, false)
+  if why.len > 0:
+    w.d.reply(q, q.answerFor(akUnavailable, why))
+  elif w.slots[i].kind == skUser:
+    w.d.reply(q, q.answerFor(akUnavailable, UserCountRead))
+  else:
+    var ans = q.answerFor()
+    try:
+      ans.countPage = w.slots[i].db.readJobCounts(q.req.countAsk)
     except CatchableError as e:
       ans = q.answerFor(akFailed, e.msg)
     w.d.reply(q, ans)
@@ -808,6 +827,9 @@ proc interactiveTurn(w: var Worker; batch: var seq[Queued]) =
       inc i
     of rqInspect:
       w.inspectTurn(batch[i])
+      inc i
+    of rqJobCountRead:
+      w.countReadTurn(batch[i])
       inc i
     else:
       w.readFor(batch[i])

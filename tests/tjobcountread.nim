@@ -1,0 +1,208 @@
+## Pages of the stored job counts (`core/records/jobcountread`), read directly and
+## through the store thread (`rqJobCountRead`).
+##
+## Before counts start the page is empty and says so. Receivers sorted by missing
+## come with tied values in row-id order, and pages of one row read through the
+## cursor give the same rows as one large page, none twice. The shot summary adds
+## only valid shots with both counts measured, gives the missing percentage of the
+## summed opportunities and the RMS mean of the summed RMS over the summed count; an
+## invalid shot has no missing count. With no valid opportunity and no RMS count the
+## percentage and the mean are NaN. A component group reads its own quality figures
+## (an unmeasured group is none) and the row's missing figures. A cursor of an older
+## revision reads nothing and says stale. The CSV of pages equals the CSV of one
+## page. Counts past 32 bits are exact; a sum past 64 bits fails the read. A travel
+## copy reads back the same page. Through the store thread the page is the same; the
+## user's own database, a store that is not open and a bad component are refused.
+##
+## Seen to fail: with the tie-break by row id left out of the order and the cursor
+## (`orderSql`), `tiedSort` skipped the tied row (read 1, 2, 4). With the cursor's
+## revision not compared, `stale` read a page ("a stale cursor was followed"). With
+## `counts_started` not read, `empty` gave rows. With the shot's validity left out of
+## the missing count, `summary` added the invalid shot (40 expected became 60). With
+## the user's database not refused in `countReadTurn`, `storePath` read its (empty)
+## counts. With the component not checked in `whyInvalid`, `storePath`'s bad component
+## reached the thread and was answered with the thread's words, not refused at once.
+## With the component not checked in `readJobCounts`, `component` raised nothing.
+
+import std/[math, options, os, strutils]
+import viewSEG/core/inbox
+import viewSEG/core/store/db
+import viewSEG/core/records/[jobcountread, schema, storeprotocol, storethread]
+
+const
+  T1 = 1_700_000_000_000_001'i64
+  T2 = 1_700_000_000_000_002'i64
+  T3 = 1_700_000_000_000_003'i64
+  T4 = 1_700_000_000_000_004'i64
+
+proc tempFolder(): string =
+  result = getTempDir() / ("tjobcountread-" & $getCurrentProcessId())
+  removeDir(result)
+  createDir(result)
+
+proc seed(d: Database) =
+  ## Four receivers (missing 3, 0, 3 and unmeasured) and four shots (valid missing 5,
+  ## invalid, valid missing 0, valid unmeasured), with RMS on two shots and component
+  ## figures on the first receiver.
+  d.exec "INSERT INTO job_receiver(id, line, point, expected_sources, loaded_sources, " &
+    "traces, fault_spiky, error_loaded) VALUES" &
+    "(1, 10, 1, 10, 7, 5000000000, 1, 0.5), (2, 10, 2, 10, 10, 6000000000, 0, NULL), " &
+    "(3, 10, 3, 10, 7, 0, 0, NULL), (4, 10, 4, NULL, NULL, NULL, NULL, NULL)"
+  d.exec "INSERT INTO job_receiver_part(receiver_id, component, traces, fault_spiky, " &
+    "rms_sum, rms_count) VALUES(1, 1, 4, 2, 8.0, 4)"
+  d.exec "INSERT INTO job_source(id, time_utc_us, source_line, shot_point, valid, " &
+    "status_text, status_known, source_type, source_id, expected_receivers, " &
+    "loaded_receivers, rms_sum, rms_count) VALUES" &
+    "(1, " & $T1 & ", 5, 1, 1, 'ok', 1, '', '', 20, 15, 10.0, 1), " &
+    "(2, " & $T2 & ", 5, 2, 0, 'void, \"bad\"', 1, '', '', 20, 0, NULL, NULL), " &
+    "(3, " & $T3 & ", 5, 3, 1, 'ok', 1, '', '', 20, 20, 2.0, 4), " &
+    "(4, " & $T4 & ", NULL, NULL, 1, '', 0, '', '', NULL, NULL, NULL, NULL)"
+  d.exec "UPDATE job_meta SET counts_started = 1, count_revision = 7, shot_revision = 3"
+
+proc allPages(d: Database; ask: CountAsk): seq[CountRow] =
+  ## Every row, read a page at a time through the cursor.
+  var a = ask
+  while true:
+    let page = d.readJobCounts(a)
+    doAssert page.state == cpPage, $page.state
+    result.add page.rows
+    if page.next.isNone: break
+    a.after = page.next.get
+
+proc csvOf(side: CountSide; rows: openArray[CountRow]): string =
+  result = csvHeader(side) & "\n"
+  for r in rows: result.add csvLine(side, r) & "\n"
+
+proc ids(rows: openArray[CountRow]): seq[int64] =
+  for r in rows: result.add r.id
+
+proc main*() =
+  let dir = tempFolder()
+  try:
+    var d = open(dir / "j.vsdb", RecordsAppId, Migrations)
+
+    block empty:
+      d.exec "INSERT INTO job_receiver(line, point, expected_sources, loaded_sources) " &
+        "VALUES(1, 1, 5, 1)"
+      let page = d.readJobCounts(CountAsk(side: cnReceivers, rows: crAll))
+      doAssert page.state == cpEmpty and page.rows.len == 0, "no counts yet gave rows"
+      d.exec "DELETE FROM job_receiver"
+
+    d.seed()
+
+    block tiedSort:
+      let ask = CountAsk(side: cnReceivers, rows: crAll, sort: byMissing, limit: 1)
+      let rows = d.allPages(ask)
+      doAssert rows.ids == @[1'i64, 3, 2, 4], $rows.ids
+      var big = ask
+      big.limit = 100
+      doAssert d.readJobCounts(big).rows.ids == rows.ids, "a row came twice"
+      let missing = d.allPages(CountAsk(side: cnReceivers, rows: crMissing, limit: 1))
+      doAssert missing.ids == @[1'i64, 3], "positive missing only, by station: " & $missing.ids
+      doAssert missing[0].missing == some(3'i64) and missing[0].errorLoaded == some(0.5)
+      doAssert rows[3].missing.isNone and rows[3].expected.isNone, "unmeasured became a number"
+      let byTime = d.allPages(CountAsk(side: cnSources, rows: crAll, limit: 3))
+      doAssert byTime.ids == @[1'i64, 2, 3, 4], $byTime.ids
+
+    block summary:
+      let page = d.readJobCounts(CountAsk(side: cnSources, rows: crAll))
+      let s = page.summary.get
+      doAssert s.rows == 4 and s.expected == 40 and s.loaded == 35 and s.missing == 5, $s
+      doAssert abs(s.missingPercent - 12.5) < 1e-12, $s.missingPercent
+      doAssert abs(rmsMean(s.rmsSum, s.rmsCount) - 2.4) < 1e-12, "a mean of means"
+      doAssert page.rows[1].missing.isNone and not page.rows[1].valid, "an invalid shot missed"
+      doAssert page.rows[3].line.isNaN and page.rows[3].missing.isNone
+      doAssert page.revision == CountRevision(counts: 7, shots: 3), $page.revision
+      var later = CountAsk(side: cnSources, rows: crAll, limit: 1)
+      later.after = d.readJobCounts(later).next.get
+      doAssert d.readJobCounts(later).summary.isNone, "a later page carried a summary"
+
+    block zeroDenominator:
+      d.exec "UPDATE job_source SET valid = 0"
+      let s = d.readJobCounts(CountAsk(side: cnSources, rows: crAll)).summary.get
+      doAssert s.expected == 0 and s.missingPercent.isNaN, $s
+      let none = d.readJobCounts(CountAsk(side: cnReceivers, rows: crAll, component: 3))
+      doAssert rmsMean(none.summary.get.rmsSum, none.summary.get.rmsCount).isNaN
+      doAssert none.rows[0].rmsMean.isNaN
+      d.exec "UPDATE job_source SET valid = 1 WHERE id <> 2"
+
+    block component:
+      let one = d.readJobCounts(CountAsk(side: cnReceivers, rows: crAll, component: 1))
+      doAssert one.rows[0].traces == some(4'i64) and one.rows[0].faults[cfSpiky] == some(2'i64)
+      doAssert one.rows[0].rmsMean == 2.0 and one.rows[0].missing == some(3'i64)
+      doAssert one.rows[1].traces.isNone, "an unmeasured group read as a number"
+      let zero = d.readJobCounts(CountAsk(side: cnReceivers, rows: crAll, component: 0))
+      doAssert zero.rows[0].traces.isNone and zero.rows[0].expected == some(10'i64)
+      doAssertRaises ValueError:
+        discard d.readJobCounts(CountAsk(component: 4))
+
+    block stale:
+      let first = d.readJobCounts(CountAsk(side: cnReceivers, rows: crAll, limit: 2))
+      d.exec "UPDATE job_meta SET count_revision = count_revision + 1"
+      var next = CountAsk(side: cnReceivers, rows: crAll, limit: 2)
+      next.after = first.next.get
+      let page = d.readJobCounts(next)
+      doAssert page.state == cpStale and page.rows.len == 0, "a stale cursor was followed"
+      doAssert page.revision.counts == 8
+      doAssert d.readJobCounts(CountAsk(side: cnReceivers, rows: crAll)).rows.len == 4
+
+    block csvParity:
+      for side in CountSide:
+        let ask = CountAsk(side: side, rows: crAll, sort: byFaults, limit: 1)
+        var big = ask
+        big.limit = MaxCountPage
+        let paged = csvOf(side, d.allPages(ask))
+        doAssert paged == csvOf(side, d.readJobCounts(big).rows), paged
+        let lines = paged.strip.splitLines
+        doAssert lines.len == 5
+      let shots = csvOf(cnSources, d.allPages(CountAsk(side: cnSources, rows: crAll)))
+      doAssert "\"void, \"\"bad\"\"\"" in shots, shots
+
+    block wide:
+      let page = d.readJobCounts(CountAsk(side: cnReceivers, rows: crAll))
+      doAssert page.rows[0].traces == some(5_000_000_000'i64)
+      doAssert page.summary.get.traces == 11_000_000_000'i64, $page.summary.get.traces
+      d.exec "UPDATE job_receiver SET traces = 9223372036854775000 WHERE id IN (1, 2)"
+      doAssertRaises StoreError:
+        discard d.readJobCounts(CountAsk(side: cnReceivers, rows: crAll))
+      d.exec "UPDATE job_receiver SET traces = 5000000000 WHERE id = 1"
+      d.exec "UPDATE job_receiver SET traces = 6000000000 WHERE id = 2"
+
+    block travelCopy:
+      let copy = dir / "copy.vsdb"
+      d.backupTo(copy)
+      var c = open(copy, RecordsAppId, Migrations, dmReadOnly)
+      for side in CountSide:
+        let ask = CountAsk(side: side, rows: crAll, limit: 2)
+        let here = d.readJobCounts(ask)
+        let there = c.readJobCounts(ask)
+        doAssert there.revision == here.revision and
+          csvOf(side, there.rows) == csvOf(side, here.rows), "the copy reads another page"
+      c.close()
+    d.close()
+
+    block storePath:
+      var box = initInbox()
+      let th = newStoreThread(box.poster())
+      let project = th.openStore(dir / "j.vsdb", skProject)
+      let user = th.openStore(dir / "user.vsdb", skUser)
+      let ask = CountAsk(side: cnSources, rows: crMissing)
+      let got = th.ask(jobCountReadRequest(project, ask), 10_000)
+      doAssert got.kind == akOk, got.why
+      doAssert got.countPage.rows.ids == @[1'i64] and got.countPage.summary.get.missing == 5
+      let mine = th.ask(jobCountReadRequest(user, ask), 10_000)
+      doAssert mine.kind == akUnavailable and "belong to a project" in mine.why, mine.why
+      let gone = th.ask(jobCountReadRequest(StoreId(99), ask), 10_000)
+      doAssert gone.kind == akUnavailable, $gone.kind
+      var bad = ask
+      bad.component = 7
+      let refused = th.ask(jobCountReadRequest(project, bad), 10_000)
+      doAssert refused.kind == akFailed and refused.why.startsWith("refused: "), refused.why
+      doAssert th.stop()
+
+    echo "tjobcountread: ok"
+  finally:
+    removeDir(dir)
+
+when isMainModule:
+  main()
