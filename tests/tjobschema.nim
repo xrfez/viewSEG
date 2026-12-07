@@ -1,39 +1,62 @@
 ## The job tables of the records database (`core/records/schema`): a new file
-## holds `job_source`, `job_source_text` and `job_receiver`, and `user_version`
-## is 3. A valid row can be inserted in each. The check on `valid` refuses 2.
-## The unique keys refuse a duplicate. Deleting a `job_source` row removes its
-## `job_source_text` rows.
+## holds the shot table keyed by time (`job_source`, `shot_column`,
+## `job_source_text`), `job_receiver`, the per-component parts, the fold grid and
+## its bins, `job_meta` and the preplots, and `user_version` is 4. The checks on
+## `valid`, a component and `job_meta` refuse what is outside them. The unique keys
+## refuse a duplicate time, role, name or station. Deleting a shot removes its
+## cells and parts; deleting a catalogued column removes its cells; deleting a grid
+## removes its bins. Four components, fractional errors, a count above 32 bits, a
+## negative time and NULL against zero read back as written.
 ##
 ## Seen to fail: with no second migration step, a new database has no
 ## `job_source` (`SELECT count(*) FROM sqlite_schema WHERE name = 'job_source'`
 ## is 0) and `user_version` is 1. Without the third step the preplot tables are absent.
 ## Removing each finite-coordinate check allowed that coordinate's NaN to commit.
+## Without the fourth step `job_source_part` is absent ("job_source_part is absent or
+## not strict"). With `time_utc_us` nullable (`NOT NULL` dropped) "a shot with no time
+## was accepted".
 
 import std/[options, os, strutils]
 import viewSEG/core/store/db
 import viewSEG/core/records/[jobqueries, schema]
 
 const
-  SourceCols = [
-    "id", "log_key", "row_n", "source_line", "shot_point", "point_index",
-    "time_utc_us", "valid", "status_text", "status_known", "sequence",
+  Faults = ["fault_header_dead", "fault_all_zero", "fault_constant", "fault_clipped",
+    "fault_spiky", "fault_dc_offset", "fault_non_finite"]
+  FaultErrors = ["error_header_dead", "error_all_zero", "error_constant",
+    "error_clipped", "error_spiky", "error_dc_offset", "error_non_finite"]
+  SourceCols = @[
+    "id", "time_utc_us", "source_line", "shot_point", "point_index",
+    "valid", "status_text", "status_known", "sequence",
     "file_number", "sail_line", "source_depth", "water_depth", "x", "y", "z",
-    "uphole", "source_type", "source_id", "template_receivers", "loaded_receivers",
-    "content_id", "fault_header_dead", "fault_all_zero", "fault_constant",
-    "fault_clipped", "fault_spiky", "fault_dc_offset", "fault_non_finite",
-    "error_template", "error_loaded", "error_header_dead", "error_all_zero",
-    "error_constant", "error_clipped", "error_spiky", "error_dc_offset",
-    "error_non_finite"]
-  TextCols = ["source_id", "n", "name", "value"]
-  ReceiverCols = [
+    "uphole", "source_type", "source_id", "template_receivers", "expected_receivers",
+    "loaded_receivers", "traces", "unusable", "comp_hydrophone", "comp_vertical",
+    "comp_inline", "comp_crossline"] & @Faults & @["rms_sum", "rms_count",
+    "content_id", "owned", "mixed_append", "contribution_rev", "reset_rev",
+    "error_template", "error_expected", "error_loaded", "error_traces", "error_unusable",
+    "error_hydrophone", "error_vertical", "error_inline", "error_crossline"] &
+    @FaultErrors & @["error_rms_sum", "error_rms_count"]
+  TextCols = ["source_id", "column_id", "value"]
+  ColumnCols = ["id", "role", "name"]
+  ReceiverCols = @[
     "id", "line", "point", "template_sources", "loaded_sources",
-    "comp_hydrophone", "comp_vertical", "comp_inline", "comp_crossline",
-    "fault_header_dead", "fault_all_zero", "fault_constant", "fault_clipped",
-    "fault_spiky", "fault_dc_offset", "fault_non_finite", "error_template",
-    "error_loaded", "error_header_dead", "error_all_zero", "error_constant",
-    "error_clipped", "error_spiky", "error_dc_offset", "error_non_finite",
+    "comp_hydrophone", "comp_vertical", "comp_inline", "comp_crossline"] & @Faults &
+    @["error_template",
+    "error_loaded"] & @FaultErrors & @[
     "error_hydrophone", "error_vertical", "error_inline", "error_crossline",
-    "content_id"]
+    "content_id", "expected_sources", "traces", "unusable", "rms_sum", "rms_count",
+    "owned", "mixed_append", "contribution_rev", "reset_rev", "error_expected",
+    "error_traces", "error_unusable", "error_rms_sum", "error_rms_count"]
+  PartCols = @["traces", "unusable"] & @Faults & @["rms_sum", "rms_count",
+    "error_traces", "error_unusable"] & @FaultErrors & @["error_rms_sum",
+    "error_rms_count"]
+  GridCols = ["id", "projection", "x0", "y0", "azimuth_deg", "bin_along", "bin_across",
+    "first_inline", "first_crossline", "inlines", "crosslines", "made_at"]
+  BinCols = ["grid_id", "inline", "crossline", "fold", "error_fold", "balance"]
+  MetaCols = ["id", "gather_kind", "counts_started", "count_revision", "shot_revision",
+    "x_identity", "o_identity", "selection_token", "selection_file", "grid_id",
+    "shown_grid_id"]
+  Big = 5_000_000_123'i64 ## above 32 bits
 
 proc tempFolder(): string =
   result = getTempDir() / ("tjobschema-" & $getCurrentProcessId())
@@ -56,34 +79,52 @@ proc refused(d: Database; sql: string): bool =
   except StoreError as e:
     result = e.code == StoreConstraint
 
+proc floatAt(d: Database; sql: string): float64 =
+  let st = d.prepare(sql)
+  doAssert st.step(), sql
+  st.columnFloat(0)
+
+proc isNull(d: Database; sql: string): bool =
+  let st = d.prepare(sql)
+  doAssert st.step(), sql
+  st.columnIsNull(0)
+
+proc shot(d: Database; time: int64): int64 =
+  d.exec "INSERT INTO job_source(time_utc_us, valid, status_text, status_known, " &
+    "source_type, source_id) VALUES(" & $time & ", 1, '', 0, '', '')"
+  d.lastInsertRowId
+
 proc main*() =
   let dir = tempFolder()
   try:
     let d = open(dir / "new.vsdb", RecordsAppId, Migrations)
     block present:
-      doAssert d.scalar(
-        "SELECT count(*) FROM sqlite_schema WHERE name = 'job_source'") == 1,
-        "job_source is absent"
-      doAssert d.scalar(
-        "SELECT count(*) FROM sqlite_schema WHERE name = 'job_source_text'") == 1,
-        "job_source_text is absent"
-      doAssert d.scalar(
-        "SELECT count(*) FROM sqlite_schema WHERE name = 'job_receiver'") == 1,
-        "job_receiver is absent"
+      for table in ["job_source", "job_source_text", "shot_column", "job_receiver",
+          "job_source_part", "job_receiver_part", "job_grid", "job_bin", "job_meta"]:
+        doAssert d.scalar("SELECT count(*) FROM pragma_table_list WHERE name = '" &
+          table & "' AND strict = 1") == 1, table & " is absent or not strict"
       for table in ["preplot_receiver", "preplot_source"]:
         doAssert d.scalar("SELECT count(*) FROM pragma_table_list WHERE name = '" &
           table & "' AND wr = 1 AND strict = 1") == 1, table
         doAssert d.columns(table) == @["line", "point", "easting", "northing", "elevation"]
         d.exec "INSERT INTO " & table & "(line,point) VALUES(1.5,2.5)"
         doAssert d.refused("INSERT INTO " & table & "(line,point) VALUES(1.5,2.5)")
-      doAssert d.scalar("PRAGMA user_version") == 3
-      doAssert d.columns("job_source") == @SourceCols, $d.columns("job_source")
+      doAssert d.scalar("PRAGMA user_version") == 4
+      doAssert d.columns("job_source") == SourceCols, $d.columns("job_source")
       doAssert d.columns("job_source_text") == @TextCols
-      doAssert d.columns("job_receiver") == @ReceiverCols, $d.columns("job_receiver")
+      doAssert d.columns("shot_column") == @ColumnCols
+      doAssert d.columns("job_receiver") == ReceiverCols, $d.columns("job_receiver")
+      doAssert d.columns("job_source_part") == @["source_id", "component"] & PartCols
+      doAssert d.columns("job_receiver_part") == @["receiver_id", "component"] & PartCols
+      doAssert d.columns("job_grid") == @GridCols
+      doAssert d.columns("job_bin") == @BinCols
+      doAssert d.columns("job_meta") == @MetaCols
       doAssert d.scalar("SELECT count(*) FROM sqlite_schema WHERE name = " &
         "'job_source_station'") == 1, "the station index is absent"
-      doAssert d.scalar("SELECT count(*) FROM sqlite_schema WHERE name IN " &
-        "('job_segment', 'job_fold')") == 0
+      doAssert d.scalar("SELECT count(*) FROM job_meta") == 1
+      doAssert d.scalar("SELECT shot_revision + count_revision + counts_started " &
+        "FROM job_meta") == 0
+      doAssert d.isNull("SELECT gather_kind FROM job_meta")
 
     block preplot:
       var data = SurveyPreplot(supplied: {ppReceiver, ppSource})
@@ -115,50 +156,136 @@ proc main*() =
       d.clearSurveyRows()
       doAssert d.scalar("SELECT count(*) FROM preplot_receiver") == 0
 
-    block rows:
-      d.exec "INSERT INTO job_source(log_key, row_n, valid, status_text, " &
-        "status_known, source_type, source_id) VALUES('log-a', 1, 1, '1', 1, '', '')"
-      let source = d.lastInsertRowId
-      doAssert source > 0
-      d.exec "INSERT INTO job_source_text(source_id, n, name, value) VALUES(" &
-        $source & ", 0, 'Column 1', 'kept')"
-      d.exec "INSERT INTO job_receiver(line, point) VALUES(10.0, 20.0)"
-      doAssert d.scalar("SELECT count(*) FROM job_source") == 1
-      doAssert d.scalar("SELECT count(*) FROM job_source_text") == 1
-      doAssert d.scalar("SELECT count(*) FROM job_receiver") == 1
-
-    block checks:
-      doAssert d.refused("INSERT INTO job_source(log_key, row_n, valid, status_text, " &
-        "status_known, source_type, source_id) VALUES('log-a', 2, 2, '', 1, '', '')"),
+    block shots:
+      doAssert d.refused("INSERT INTO job_source(valid, status_text, status_known, " &
+        "source_type, source_id) VALUES(1, '', 0, '', '')"), "a shot with no time was accepted"
+      let a = d.shot(-1_000_000)
+      doAssert a > 0
+      doAssert d.scalar("SELECT time_utc_us FROM job_source WHERE id = " & $a) == -1_000_000,
+        "a negative time did not read back"
+      doAssert d.refused("INSERT INTO job_source(time_utc_us, valid, status_text, " &
+        "status_known, source_type, source_id) VALUES(-1000000, 1, '', 0, '', '')"),
+        "unique: a duplicate time was accepted"
+      doAssert d.refused("INSERT INTO job_source(time_utc_us, valid, status_text, " &
+        "status_known, source_type, source_id) VALUES(7, 2, '', 1, '', '')"),
         "valid: 2 was accepted"
-      doAssert d.scalar("SELECT count(*) FROM job_source") == 1, "valid: the refused row stayed"
+      discard d.shot(1)
+      doAssert d.scalar("SELECT count(*) FROM job_source") == 2
 
-    block unique:
-      doAssert d.refused("INSERT INTO job_source(log_key, row_n, valid, status_text, " &
-        "status_known, source_type, source_id) VALUES('log-a', 1, 0, '0', 1, '', '')"),
-        "unique: a duplicate shot-log row was accepted"
-      let source = d.scalar("SELECT id FROM job_source")
-      doAssert d.refused("INSERT INTO job_source_text(source_id, n, name, value) VALUES(" &
-        $source & ", 0, 'Column 1', 'other')"),
-        "unique: a duplicate text column was accepted"
+    block catalogue:
+      d.exec "INSERT INTO shot_column(role) VALUES('status')"
+      d.exec "INSERT INTO shot_column(name) VALUES('Note')"
+      doAssert d.refused("INSERT INTO shot_column(role) VALUES('status')"),
+        "unique: a role was catalogued twice"
+      doAssert d.refused("INSERT INTO shot_column(name) VALUES('Note')"),
+        "unique: a name was catalogued twice"
+      doAssert d.refused("INSERT INTO shot_column(role, name) VALUES('x', 'X')"),
+        "a column with a role and a name was accepted"
+      doAssert d.refused("INSERT INTO shot_column(role, name) VALUES(NULL, NULL)"),
+        "a column with neither was accepted"
+      d.exec "INSERT INTO shot_column(role) VALUES('Note')" # a role and a name do not clash
+      let source = d.scalar("SELECT id FROM job_source WHERE time_utc_us = 1")
+      let note = d.scalar("SELECT id FROM shot_column WHERE name = 'Note'")
+      d.exec "INSERT INTO job_source_text(source_id, column_id, value) VALUES(" &
+        $source & ", " & $note & ", 'kept')"
+      doAssert d.refused("INSERT INTO job_source_text(source_id, column_id, value) VALUES(" &
+        $source & ", " & $note & ", 'other')"), "unique: a cell was stored twice"
+
+    block roundTrip:
+      let source = d.scalar("SELECT id FROM job_source WHERE time_utc_us = 1")
+      d.exec "UPDATE job_source SET loaded_receivers = " & $Big & ", traces = 0, " &
+        "rms_sum = 1234.5, rms_count = 3, error_loaded = 0.125, error_rms_sum = 2.5e-3, " &
+        "error_rms_count = 0.75, owned = 1 WHERE id = " & $source
+      doAssert d.scalar("SELECT loaded_receivers FROM job_source WHERE id = " & $source) == Big
+      doAssert d.floatAt("SELECT error_loaded FROM job_source WHERE id = " & $source) == 0.125
+      doAssert d.floatAt("SELECT error_rms_sum FROM job_source WHERE id = " & $source) ==
+        2.5e-3
+      doAssert d.floatAt("SELECT error_rms_count FROM job_source WHERE id = " & $source) ==
+        0.75
+      doAssert d.scalar("SELECT traces FROM job_source WHERE id = " & $source) == 0
+      doAssert not d.isNull("SELECT traces FROM job_source WHERE id = " & $source),
+        "a measured zero read back NULL"
+      doAssert d.isNull("SELECT unusable FROM job_source WHERE id = " & $source),
+        "an unmeasured count read back as a value"
+      doAssert d.scalar("SELECT owned FROM job_source WHERE id = " & $source) == 1
+      doAssert d.scalar("SELECT owned FROM job_source WHERE time_utc_us = -1000000") == 0
+      doAssert d.refused("UPDATE job_source SET owned = 2 WHERE id = " & $source)
+      d.exec "INSERT INTO job_receiver(line, point) VALUES(10.0, 20.0)"
+      let receiver = d.lastInsertRowId
+      for c in 0 .. 3:
+        for (table, owner, id) in [("job_source_part", "source_id", source),
+            ("job_receiver_part", "receiver_id", receiver)]:
+          d.exec "INSERT INTO " & table & "(" & owner & ", component, traces, fault_spiky, " &
+            "rms_sum, rms_count, error_spiky, error_rms_sum) VALUES(" & $id & ", " & $c &
+            ", " & $(Big + c) & ", " & $(if c == 2: "NULL" else: $c) & ", " & $(c.float + 0.5) &
+            ", " & $(c + 1) & ", " & $(c.float / 8) & ", 0.0625)"
+      for c in 0 .. 3:
+        for (table, owner, id) in [("job_source_part", "source_id", source),
+            ("job_receiver_part", "receiver_id", receiver)]:
+          let at = " FROM " & table & " WHERE " & owner & " = " & $id & " AND component = " &
+            $c
+          doAssert d.scalar("SELECT traces" & at) == Big + c, table & " traces " & $c
+          doAssert d.floatAt("SELECT rms_sum" & at) == c.float + 0.5
+          doAssert d.scalar("SELECT rms_count" & at) == c + 1
+          doAssert d.floatAt("SELECT error_spiky" & at) == c.float / 8
+          doAssert d.floatAt("SELECT error_rms_sum" & at) == 0.0625
+          if c == 2: doAssert d.isNull("SELECT fault_spiky" & at), "NULL read back as zero"
+          else: doAssert d.scalar("SELECT fault_spiky" & at) == c
+        doAssert d.refused("INSERT INTO job_source_part(source_id, component) VALUES(" &
+          $source & ", 4)"), "a fifth component was accepted"
+      doAssert d.refused("INSERT INTO job_source_part(source_id, component) VALUES(" &
+        $source & ", 0)"), "unique: a component was stored twice"
+      d.exec "UPDATE job_receiver SET expected_sources = " & $Big & ", error_expected = 0.5 " &
+        "WHERE id = " & $receiver
+      doAssert d.scalar("SELECT expected_sources FROM job_receiver") == Big
+      doAssert d.floatAt("SELECT error_expected FROM job_receiver") == 0.5
       doAssert d.refused("INSERT INTO job_receiver(line, point) VALUES(10.0, 20.0)"),
         "unique: a duplicate receiver station was accepted"
-      d.exec "INSERT INTO job_source(log_key, row_n, valid, status_text, " &
-        "status_known, source_type, source_id) VALUES('log-b', 1, 1, '', 0, '', '')"
-      d.exec "INSERT INTO job_receiver(line, point) VALUES(10.0, 21.0)"
-      doAssert d.scalar("SELECT count(*) FROM job_source") == 2
-      doAssert d.scalar("SELECT count(*) FROM job_receiver") == 2
+
+    block fold:
+      d.exec "INSERT INTO job_grid(projection, x0, y0, azimuth_deg, bin_along, bin_across, " &
+        "first_inline, first_crossline, inlines, crosslines, made_at) VALUES('EPSG:32631', " &
+        "500000.5, 6000000.25, 32.5, 12.5, 25, 1000, 2000, 400, 300, 1)"
+      let grid = d.lastInsertRowId
+      doAssert d.refused("INSERT INTO job_grid(projection, x0, y0, azimuth_deg, bin_along, " &
+        "bin_across, first_inline, first_crossline, inlines, crosslines, made_at) VALUES(" &
+        "'', 0, 0, 0, 0, 25, 0, 0, 1, 1, 1)"), "a zero bin width was accepted"
+      d.exec "INSERT INTO job_bin(grid_id, inline, crossline, fold, error_fold, balance) " &
+        "VALUES(" & $grid & ", 3, 4, " & $Big & ", 0.5, -0.25)"
+      d.exec "INSERT INTO job_bin(grid_id, inline, crossline) VALUES(" & $grid & ", 3, 5)"
+      doAssert d.scalar("SELECT fold FROM job_bin WHERE crossline = 4") == Big
+      doAssert d.floatAt("SELECT balance FROM job_bin WHERE crossline = 4") == -0.25
+      doAssert d.scalar("SELECT fold FROM job_bin WHERE crossline = 5") == 0
+      d.exec "UPDATE job_meta SET grid_id = " & $grid & ", shown_grid_id = " & $grid &
+        ", gather_kind = 'shot', counts_started = 1, count_revision = " & $Big
+      doAssert d.scalar("SELECT count_revision FROM job_meta") == Big
+      doAssert d.refused("UPDATE job_meta SET gather_kind = 'folder'")
+      doAssert d.refused("INSERT INTO job_meta(id) VALUES(2)"), "a second meta row was accepted"
+      d.exec "DELETE FROM job_grid WHERE id = " & $grid
+      doAssert d.scalar("SELECT count(*) FROM job_bin") == 0, "a grid's bins stayed"
+      doAssert d.isNull("SELECT grid_id FROM job_meta")
 
     block cascade:
-      let source = d.scalar("SELECT id FROM job_source WHERE log_key = 'log-a'")
-      let other = d.scalar("SELECT id FROM job_source WHERE log_key = 'log-b'")
-      d.exec "INSERT INTO job_source_text(source_id, n, name, value) VALUES(" &
-        $other & ", 0, 'Column 1', 'stays')"
+      let source = d.scalar("SELECT id FROM job_source WHERE time_utc_us = 1")
+      let other = d.scalar("SELECT id FROM job_source WHERE time_utc_us = -1000000")
+      let note = d.scalar("SELECT id FROM shot_column WHERE name = 'Note'")
+      let status = d.scalar("SELECT id FROM shot_column WHERE role = 'status'")
+      d.exec "INSERT INTO job_source_text(source_id, column_id, value) VALUES(" &
+        $other & ", " & $note & ", 'stays')"
+      d.exec "INSERT INTO job_source_text(source_id, column_id, value) VALUES(" &
+        $other & ", " & $status & ", 'ok')"
       d.exec "DELETE FROM job_source WHERE id = " & $source
       doAssert d.scalar("SELECT count(*) FROM job_source_text WHERE source_id = " &
-        $source) == 0, "cascade: the deleted row's texts stayed"
+        $source) == 0, "cascade: the deleted shot's cells stayed"
+      doAssert d.scalar("SELECT count(*) FROM job_source_part WHERE source_id = " &
+        $source) == 0, "cascade: the deleted shot's parts stayed"
       doAssert d.scalar("SELECT count(*) FROM job_source_text WHERE source_id = " &
-        $other) == 1, "cascade: another row's texts were removed"
+        $other) == 2, "cascade: another shot's cells were removed"
+      d.exec "DELETE FROM shot_column WHERE id = " & $note
+      doAssert d.scalar("SELECT count(*) FROM job_source_text") == 1,
+        "cascade: a removed column's cells stayed"
+      d.exec "DELETE FROM job_receiver"
+      doAssert d.scalar("SELECT count(*) FROM job_receiver_part") == 0
   finally:
     removeDir(dir)
   echo "tjobschema: ok"

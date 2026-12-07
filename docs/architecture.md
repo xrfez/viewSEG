@@ -1083,8 +1083,12 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   taken), with where it was seen (`sighting`: the path, the name and the modification time to
   the nanosecond), its edits (`edits`: the lists as NIF, `editPartsText`, the counts, and a
   revision) and its treat parts (`treat`, a column and a time each). The same file
-  also holds the job tables (`job_source`, one row per shot-log row; `job_source_text`,
-  the log's other columns; `job_receiver`, one row per receiver station).
+  also holds the job tables (`job_source`, the project's one shot table, one row per shot
+  keyed by its time in UTC microseconds; `shot_column`, the columns a shot-log file brought,
+  a system one by role and a user defined one by name; `job_source_text`, a shot's cells by
+  column; `job_receiver`, one row per receiver station; `job_source_part` and
+  `job_receiver_part`, the counts per component group; `job_grid` and `job_bin`, a fold
+  grid and its occupied bins; `job_meta`, one row of the job's kind, revisions and grid).
   The tables `preplot_receiver` and `preplot_source` each hold one placed position
   per line and point. After Import survey and Update survey accept copies, the restore
   worker reads `survey.bin` and captures placed SPS points in file order, skipping

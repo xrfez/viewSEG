@@ -2,14 +2,16 @@
 ## file (under the configuration folder, not in the project folder) and a new empty one
 ## starts. The log says so once. A newer database is not renamed.
 ## The user's own database is set aside the same way when no project is open. A failed
-## rename leaves the old file.
+## rename leaves the old file. A real database of the step before the shot table was
+## keyed by time is set aside once over two opens, and the new one starts empty.
 ##
 ## Seen to fail: with the open still migrating an older file in place, the reopen said
 ## "table meta already exists" and did not set the file aside. With `retireOlder`
 ## skipping the user's database, opening that file one version older (no project) said "table meta already exists" and did
 ## not set it aside. With a header that could not be read taken as an older database,
 ## a second read-write open of a file this process already holds was refused
-## ("may be from an older version") and nothing was read back.
+## ("may be from an older version") and nothing was read back. Without schema step 4 the
+## step-3 file was opened as current ("The old file is now at" said 0 times).
 
 import std/[algorithm, os, sequtils, strutils]
 import viewSEG/core/inbox
@@ -380,6 +382,38 @@ proc main*() =
       doAssert asideNames(proj.parentDir) == @[oldSchemaName(Migrations.len - 1, 1)],
         $asideNames(proj.parentDir)
       held.shutdown()
+
+    block stepThreeOpenedTwice:
+      # a real database of step 3, whose shot rows are keyed by log and row number
+      let dir = fx.dir / "stepthree"
+      createDir(dir)
+      let db = dir / RecordsFile
+      block:
+        var old = open(db, RecordsAppId, Migrations[0 ..< 3])
+        old.exec "INSERT INTO job_source(log_key, row_n, valid, status_text, status_known, " &
+          "source_type, source_id) VALUES('log-a', 1, 1, '', 0, '', '')"
+        old.close()
+      doAssert userVersion(db) == 3
+      let oldBytes = readFile(db)
+      let first = secondOpen(db)
+      doAssert first.state == ssReady, first.why
+      doAssert first.said.count("The old file is now at") == 1, first.said
+      doAssert asideNames(dir) == @[oldSchemaName(3, 1)], $asideNames(dir)
+      doAssert readFile(dir / oldSchemaName(3, 1)) == oldBytes, "the set-aside file changed"
+      doAssert userVersion(db) == Migrations.len
+      let second = secondOpen(db)
+      doAssert second.state == ssReady, second.why
+      doAssert "older" notin second.said, second.said
+      doAssert asideNames(dir) == @[oldSchemaName(3, 1)], "set aside twice: " & $asideNames(dir)
+      var fresh = open(db, RecordsAppId, Migrations)
+      try:
+        let st = fresh.prepare("SELECT (SELECT count(*) FROM job_source), " &
+          "(SELECT count(*) FROM pragma_table_info('job_source') WHERE name = 'time_utc_us')")
+        doAssert st.step()
+        doAssert st.columnInt(0) == 0, "the old shot rows came across"
+        doAssert st.columnInt(1) == 1, "the new database has no time key"
+      finally:
+        fresh.close()
 
     when defined(posix):
       block headerUnread:

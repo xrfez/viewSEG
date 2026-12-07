@@ -1,14 +1,17 @@
 ## The schema of the records database (`records/records.vsdb`): what viewSEG
 ## remembers about files, by their content rather than by where they sit, and the
-## job tables, written again from the shot log and the survey. One schema serves
+## job tables: the project's one shot table keyed by shot time, the receiver
+## stations, the preplots and the stored job counts. One schema serves
 ## a project's database and the program's own (no project); the `meta` table says
 ## which kind a file is.
 ##
-## All tables are STRICT. Times are INTEGER Unix nanoseconds; the hashes are uint64
+## All tables are STRICT. Times are INTEGER Unix nanoseconds (a shot's `time_utc_us` is
+## microseconds); the hashes are uint64
 ## stored by their bit pattern in an INTEGER (`cast[int64]`). A content's and an edit set's
 ## id is never given again (AUTOINCREMENT): a program still bound to a content another one
 ## removed finds it gone, never another file's. A shipped step is never
-## edited: a later step adds to it, and new columns are nullable.
+## edited: a later step adds to it (new columns are nullable), or makes a table again
+## when an older database is set aside rather than migrated.
 
 const
   RecordsAppId* = 0x56534547'i32 ## "VSEG", the application id of the database files
@@ -146,6 +149,145 @@ CREATE TABLE preplot_source(
   easting REAL, northing REAL, elevation REAL,
   PRIMARY KEY(line, point)
 ) STRICT, WITHOUT ROWID;
+""",
+  """
+DROP TABLE job_source_text;
+DROP TABLE job_source;
+
+CREATE TABLE job_source(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  time_utc_us INTEGER NOT NULL UNIQUE,
+  source_line REAL, shot_point REAL,
+  point_index INTEGER,
+  valid INTEGER NOT NULL CHECK(valid IN (0, 1)),
+  status_text TEXT NOT NULL,
+  status_known INTEGER NOT NULL CHECK(status_known IN (0, 1)),
+  sequence INTEGER, file_number INTEGER,
+  sail_line REAL, source_depth REAL, water_depth REAL,
+  x REAL, y REAL, z REAL, uphole REAL,
+  source_type TEXT NOT NULL, source_id TEXT NOT NULL,
+  template_receivers INTEGER,
+  expected_receivers INTEGER,
+  loaded_receivers INTEGER,
+  traces INTEGER, unusable INTEGER,
+  comp_hydrophone INTEGER, comp_vertical INTEGER, comp_inline INTEGER,
+  comp_crossline INTEGER,
+  fault_header_dead INTEGER, fault_all_zero INTEGER, fault_constant INTEGER,
+  fault_clipped INTEGER, fault_spiky INTEGER, fault_dc_offset INTEGER,
+  fault_non_finite INTEGER,
+  rms_sum REAL, rms_count INTEGER,
+  content_id INTEGER REFERENCES content(id) ON DELETE SET NULL,
+  owned INTEGER NOT NULL DEFAULT 0 CHECK(owned IN (0, 1)),
+  mixed_append INTEGER NOT NULL DEFAULT 0 CHECK(mixed_append IN (0, 1)),
+  contribution_rev INTEGER, reset_rev INTEGER,
+  error_template REAL, error_expected REAL, error_loaded REAL,
+  error_traces REAL, error_unusable REAL,
+  error_hydrophone REAL, error_vertical REAL, error_inline REAL, error_crossline REAL,
+  error_header_dead REAL, error_all_zero REAL, error_constant REAL,
+  error_clipped REAL, error_spiky REAL, error_dc_offset REAL,
+  error_non_finite REAL,
+  error_rms_sum REAL, error_rms_count REAL
+) STRICT;
+CREATE INDEX job_source_station ON job_source(source_line, shot_point);
+
+CREATE TABLE shot_column(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  role TEXT, name TEXT,
+  CHECK((role IS NULL) <> (name IS NULL))
+) STRICT;
+CREATE UNIQUE INDEX shot_column_role ON shot_column(role) WHERE role IS NOT NULL;
+CREATE UNIQUE INDEX shot_column_name ON shot_column(name) WHERE name IS NOT NULL;
+
+CREATE TABLE job_source_text(
+  source_id INTEGER NOT NULL REFERENCES job_source(id) ON DELETE CASCADE,
+  column_id INTEGER NOT NULL REFERENCES shot_column(id) ON DELETE CASCADE,
+  value TEXT NOT NULL,
+  PRIMARY KEY(source_id, column_id)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX job_source_text_column ON job_source_text(column_id);
+
+ALTER TABLE job_receiver ADD COLUMN expected_sources INTEGER;
+ALTER TABLE job_receiver ADD COLUMN traces INTEGER;
+ALTER TABLE job_receiver ADD COLUMN unusable INTEGER;
+ALTER TABLE job_receiver ADD COLUMN rms_sum REAL;
+ALTER TABLE job_receiver ADD COLUMN rms_count INTEGER;
+ALTER TABLE job_receiver ADD COLUMN owned INTEGER NOT NULL DEFAULT 0 CHECK(owned IN (0, 1));
+ALTER TABLE job_receiver ADD COLUMN mixed_append INTEGER NOT NULL DEFAULT 0
+  CHECK(mixed_append IN (0, 1));
+ALTER TABLE job_receiver ADD COLUMN contribution_rev INTEGER;
+ALTER TABLE job_receiver ADD COLUMN reset_rev INTEGER;
+ALTER TABLE job_receiver ADD COLUMN error_expected REAL;
+ALTER TABLE job_receiver ADD COLUMN error_traces REAL;
+ALTER TABLE job_receiver ADD COLUMN error_unusable REAL;
+ALTER TABLE job_receiver ADD COLUMN error_rms_sum REAL;
+ALTER TABLE job_receiver ADD COLUMN error_rms_count REAL;
+
+CREATE TABLE job_source_part(
+  source_id INTEGER NOT NULL REFERENCES job_source(id) ON DELETE CASCADE,
+  component INTEGER NOT NULL CHECK(component BETWEEN 0 AND 3),
+  traces INTEGER, unusable INTEGER,
+  fault_header_dead INTEGER, fault_all_zero INTEGER, fault_constant INTEGER,
+  fault_clipped INTEGER, fault_spiky INTEGER, fault_dc_offset INTEGER,
+  fault_non_finite INTEGER,
+  rms_sum REAL, rms_count INTEGER,
+  error_traces REAL, error_unusable REAL,
+  error_header_dead REAL, error_all_zero REAL, error_constant REAL,
+  error_clipped REAL, error_spiky REAL, error_dc_offset REAL,
+  error_non_finite REAL,
+  error_rms_sum REAL, error_rms_count REAL,
+  PRIMARY KEY(source_id, component)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE job_receiver_part(
+  receiver_id INTEGER NOT NULL REFERENCES job_receiver(id) ON DELETE CASCADE,
+  component INTEGER NOT NULL CHECK(component BETWEEN 0 AND 3),
+  traces INTEGER, unusable INTEGER,
+  fault_header_dead INTEGER, fault_all_zero INTEGER, fault_constant INTEGER,
+  fault_clipped INTEGER, fault_spiky INTEGER, fault_dc_offset INTEGER,
+  fault_non_finite INTEGER,
+  rms_sum REAL, rms_count INTEGER,
+  error_traces REAL, error_unusable REAL,
+  error_header_dead REAL, error_all_zero REAL, error_constant REAL,
+  error_clipped REAL, error_spiky REAL, error_dc_offset REAL,
+  error_non_finite REAL,
+  error_rms_sum REAL, error_rms_count REAL,
+  PRIMARY KEY(receiver_id, component)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE job_grid(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  projection TEXT NOT NULL,
+  x0 REAL NOT NULL, y0 REAL NOT NULL,
+  azimuth_deg REAL NOT NULL,
+  bin_along REAL NOT NULL CHECK(bin_along > 0),
+  bin_across REAL NOT NULL CHECK(bin_across > 0),
+  first_inline REAL NOT NULL, first_crossline REAL NOT NULL,
+  inlines INTEGER NOT NULL CHECK(inlines >= 0),
+  crosslines INTEGER NOT NULL CHECK(crosslines >= 0),
+  made_at INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE job_bin(
+  grid_id INTEGER NOT NULL REFERENCES job_grid(id) ON DELETE CASCADE,
+  inline INTEGER NOT NULL, crossline INTEGER NOT NULL,
+  fold INTEGER NOT NULL DEFAULT 0,
+  error_fold REAL NOT NULL DEFAULT 0,
+  balance REAL NOT NULL DEFAULT 0,
+  PRIMARY KEY(grid_id, inline, crossline)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE job_meta(
+  id INTEGER PRIMARY KEY CHECK(id = 1),
+  gather_kind TEXT CHECK(gather_kind IN ('shot', 'receiver')),
+  counts_started INTEGER NOT NULL DEFAULT 0 CHECK(counts_started IN (0, 1)),
+  count_revision INTEGER NOT NULL DEFAULT 0,
+  shot_revision INTEGER NOT NULL DEFAULT 0,
+  x_identity TEXT, o_identity TEXT,
+  selection_token INTEGER, selection_file INTEGER,
+  grid_id INTEGER REFERENCES job_grid(id) ON DELETE SET NULL,
+  shown_grid_id INTEGER REFERENCES job_grid(id) ON DELETE SET NULL
+) STRICT;
+INSERT INTO job_meta(id) VALUES(1);
 """]
   ## The steps in order. Step 1 is what is remembered about files: `content` (one
   ## row per distinct file content, with `(size, quick)` and a unique `full` once
@@ -158,3 +300,26 @@ CREATE TABLE preplot_source(
   ## log's other columns) and `job_receiver` (one row per receiver station). They
   ## are written again from the shot log and the survey. Step 3 adds the placed
   ## R and S station tables, keyed by line and point.
+  ##
+  ## Step 4 makes the project's one shot table and every column of the stored job
+  ## counts. `job_source` is made again keyed by `time_utc_us`, the shot's time in
+  ## signed UTC microseconds since 1970 (`id` stays the key child rows point at).
+  ## `shot_column` names each column a shot-log file brought: a system column by
+  ## its mapped `role`, a user defined one by its resolved unique `name`.
+  ## `job_source_text` holds a shot's cells by `(source_id, column_id)` and goes
+  ## with the shot. The result columns of `job_source` and `job_receiver` (the
+  ## latter keeps step 2's and gains the rest): planned (`template_*`), counted
+  ## expectation (`expected_*`), loaded, traces, unusable, seen non-killed traces
+  ## per component group (`comp_*`), the seven fault counts, RMS as `rms_sum` and
+  ## `rms_count`, each with its `error_*` in its own units; the owned content
+  ## (`content_id`, and `owned`, which does not depend on a count being zero),
+  ## `mixed_append`, and the revisions `contribution_rev` and `reset_rev`.
+  ## `job_source_part` and `job_receiver_part` hold the same figures per component
+  ## group (0 hydrophone, 1 vertical, 2 inline, 3 crossline). A NULL count is
+  ## unmeasured, a 0 is measured. `job_grid` is a fold grid's definition and
+  ## `job_bin` its totals per occupied bin, with the error and the signed balance
+  ## an inverse change carries. `job_meta` is one row: the gather kind, whether
+  ## counts have started, the count and shot-table revisions, the accepted X and
+  ## O identities, the last committed selection token and file ordinal, the grid
+  ## counted on and the grid shown. A database from before step 4 is set aside
+  ## whole on its first writable open (`storethread`), never migrated.

@@ -92,7 +92,11 @@ Land 2026/                  the project folder: this is what is opened
 - What is remembered about the data files of a writable project with an id is that
   project's database under the configuration folder
   (`<config>/records/projects/<id>-<folder hash>/records.vsdb`), created empty if it is
-not there, not in the project folder. This file also holds the job tables. The two preplot tables,
+not there, not in the project folder. This file also holds the job tables. A project has one
+shot table, `job_source`, one row per shot keyed by the shot's time (UTC microseconds since
+1970), with the shot's cells by column (`job_source_text`, the columns named in
+`shot_column`) and its stored job counts. A database written before the shot table was keyed
+by time is set aside once, as for any older version (below), and a new one starts. The two preplot tables,
 `preplot_receiver` and `preplot_source`, hold easting, northing and elevation keyed
 by line and point. Import survey and Update survey fill these tables from the copies they
 accept. Creating a project from the current map keeps its survey files for the map.
