@@ -53,15 +53,13 @@ proc receiverRows(g, sources: ptr SurveyGeometry; preplot: ptr SurveyPreplot;
 proc templateOf*(g: ptr SurveyGeometry; ctx: JobContext): tuple[
     totals: seq[TemplateReceivers]; hasTemplate: bool; stopped: bool] {.gcsafe.} =
   ## X-record totals of `g`. No X record: `hasTemplate` false (the column stays
-  ## NULL). Several X records of one source are the first-listed spread's
-  ## receiver line and point (the lowest field-record number; no shot to
-  ## compare, D446), index dropped. `stopped` when a cancel was asked before
-  ## the walk finished: the totals are then empty and must not be written.
+  ## NULL). Several X records of one source are the union of their receiver line
+  ## and point, index dropped. `stopped` when a cancel was asked before the walk
+  ## finished: the totals are then empty and must not be written.
   if g == nil or ctx.cancelled:
     return (newSeq[TemplateReceivers](), false, true)
   if g[].relationCount(rdSource) == 0: return
   result.hasTemplate = true
-  let first = g[].firstListedSpreads()
   var bySource = initTable[(float64, float64), HashSet[(float64, float64)]]()
   for rec in g[].records(rdSource):
     if ctx.cancelled:
@@ -69,7 +67,6 @@ proc templateOf*(g: ptr SurveyGeometry; ctx: JobContext): tuple[
     for run in g[].relationRuns(rec, rdSource):
       if finitePair(run.fixed.line, run.fixed.point):
         let src = (run.fixed.line, run.fixed.point)
-        if src in first and first[src] != rec: continue
         if src notin bySource:
           bySource[src] = initHashSet[(float64, float64)]()
         for i in 0 ..< run.stations:

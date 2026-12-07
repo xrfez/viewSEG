@@ -4,14 +4,20 @@
 ##
 ## Seen to fail: with every spread of a source kept, "a later spread of source 11 was
 ## written: @[(101.0, 11.0), (102.0, 11.0), (201.0, 11.0), (202.0, 11.0)]" and "a shared
-## X7 kept a later spread" listing 201 and 202; with the stored count unioning both
-## spreads, "two spreads of 2 stored 4".
+## X7 kept a later spread" listing 201 and 202. With the stored count taken from the
+## source's lowest record number alone, "source 11.0 stored 2 receivers, not 4".
 
 import std/algorithm
 import parseSEG
 import processSEG/qc/record
 import viewSEG/core/[jobs, jobsurvey, relationcheck]
 import utils/waiting
+
+proc xRel(rec: int; src, first: float64): SpsRelation =
+  ## X record `rec`: source 1/`src` calls receivers 10/`first` and the next, channels 1-2.
+  SpsRelation(recordType: 'X', fieldRecord: rec, recordIncrement: 1, srcLine: 1,
+    srcPoint: src, srcIndex: 1, fromChannel: 1, toChannel: 2, channelIncrement: 1,
+    rcvLine: 10, fromReceiver: first, toReceiver: first + 1, rcvIndex: 1)
 
 proc main*() =
   var g = SurveyGeometry()
@@ -41,10 +47,6 @@ proc main*() =
     # Source 11 record 1 calls 101-102, record 2 calls 201-202. No shot to
     # compare: only the first-listed spread (D446). A shared X7 does not keep
     # source 11's later spread, and still keeps source 22's own receivers.
-    proc xRel(rec: int; src, first: float64): SpsRelation =
-      SpsRelation(recordType: 'X', fieldRecord: rec, recordIncrement: 1, srcLine: 1,
-        srcPoint: src, srcIndex: 1, fromChannel: 1, toChannel: 2, channelIncrement: 1,
-        rcvLine: 10, fromReceiver: first, toReceiver: first + 1, rcvIndex: 1)
     proc heard(rels: seq[SpsRelation]): seq[(float64, float64)] =
       for r in rels:
         for p in int(r.fromReceiver) .. int(r.toReceiver):
@@ -60,20 +62,19 @@ proc main*() =
       @[(101.0, 11.0), (102.0, 11.0), (111.0, 22.0), (112.0, 22.0)],
       "a shared X7 kept a later spread: " & $heard(shared.receiverRelationsBySource())
 
-  block storedTemplateIsFirstSpread:
+  block storedTemplateKeepsEverySpread:
+    # Source 11 is listed twice (records 7 and 8: receivers 101-102, then 201-202) and
+    # shares number 7 with source 22 (111-112). With no shot to compare, the stored count
+    # is every receiver listed for the source (4), and never the other source's (2).
     proc check(ctx: JobContext) {.gcsafe.} =
       var g = SurveyGeometry()
-      g.addSps(SpsFile(relations: @[
-        SpsRelation(recordType: 'X', fieldRecord: 1, recordIncrement: 1, srcLine: 1,
-          srcPoint: 11, srcIndex: 1, fromChannel: 1, toChannel: 2, channelIncrement: 1,
-          rcvLine: 10, fromReceiver: 101, toReceiver: 102, rcvIndex: 1),
-        SpsRelation(recordType: 'X', fieldRecord: 2, recordIncrement: 1, srcLine: 1,
-          srcPoint: 11, srcIndex: 1, fromChannel: 1, toChannel: 2, channelIncrement: 1,
-          rcvLine: 10, fromReceiver: 201, toReceiver: 202, rcvIndex: 1)]))
-      let got = jobsurvey.templateOf(addr g, ctx)
-      doAssert got.hasTemplate and not got.stopped and got.totals.len == 1
-      doAssert got.totals[0].receivers == 2,
-        "two spreads of 2 stored " & $got.totals[0].receivers
+      g.addSps(SpsFile(relations: @[xRel(7, 11, 101), xRel(7, 22, 111), xRel(8, 11, 201)]))
+      let got = templateOf(addr g, ctx)
+      doAssert got.hasTemplate and not got.stopped and got.totals.len == 2, $got
+      for t in got.totals:
+        let want = if t.point == 11: 4 else: 2
+        doAssert t.receivers == want,
+          "source " & $t.point & " stored " & $t.receivers & " receivers, not " & $want
     let jobs = initJobs()
     let id = jobs.submit(JobSpec(title: "template", lane: jlBackground), check)
     doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
