@@ -16,12 +16,15 @@
 ## is clamped". With the stored window taken as samples past `toMs` as well
 ## (`cutSamples` keeping `i1` exclusive of the sample at `toMs` dropped),
 ## "the window keeps the sample at 4 ms"; with a damaged index read as
-## empty and silent, "a damaged index is said".
+## empty and silent, "a damaged index is said". With a failed write of a fresh
+## index left as `index.nif.damaged` and the new SEG-Y, "a failed index write was not
+## undone"; with that undo's failure not named, "what is left was not named".
 
 import std/[algorithm, math, os, strutils]
 import parseSEG
 import processSEG/vibroseis/[sweep, taper]
 import viewSEG/core/[filesystem, references]
+import utils/faultyfs
 
 proc tempDir(): string =
   result = getTempDir() / "viewSEG-treferences-" & $getCurrentProcessId()
@@ -47,6 +50,23 @@ proc folderBytes(folder: string): seq[string] =
   for kind, p in walkDir(folder):
     if kind == pcFile: result.add p.extractFilename & "=" & readFile(p)
   result.sort()
+
+proc fileNames(folder: string): seq[string] =
+  result = @[]
+  for kind, p in walkDir(folder):
+    if kind == pcFile and not p.extractFilename.endsWith(".tmp"): result.add p.extractFilename
+  result.sort()
+
+var indexRenames = 0
+
+proc failFirstIndexRename(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+  ## The index cannot be read, and the first write of `index.nif` itself fails
+  ## (the rename of a new index onto it). A later write of that path is allowed.
+  if op in {foOpen, foRead} and path.endsWith("index.nif"):
+    raise newException(OSError, "permission denied")
+  if op == foWrite and path.endsWith("index.nif"):
+    inc indexRenames
+    if indexRenames == 1: raise newException(OSError, "no space left on device")
 
 proc main*() =
 
@@ -400,6 +420,101 @@ proc main*() =
       doAssert readFile(indexPath(folder) & ".damaged") == oldIndex, "the old index was not kept"
       doAssert second != id and readFile(oldFile) == oldBytes,
         "the old reference's file was overwritten"
+    removeTemp(dir)
+
+  block a_failed_index_rename_puts_the_old_one_back:
+    # Overwrite moved the index aside; the rename of the new index.nif fails (a full
+    # disk). The new SEG-Y is removed and index.nif.damaged is put back: the folder
+    # is as it was. Seen to fail: with storeSamples not undoing that write, "a failed
+    # index write was not undone" (index.nif.damaged, the new SEG-Y, no index.nif).
+    let dir = tempDir()
+    let folder = referencesFolder(dir / "unreadable")
+    let origin = ReferenceOrigin(generated: false, fileName: "a.sgy", trace: 1, fromMs: 0,
+      toMs: 2)
+    discard storeSamples(folder, "keep one", 2000, @[1'f32, 2], origin)
+    let before = folderBytes(folder)
+    let beforeNames = fileNames(folder)
+    indexRenames = 0
+    setFsHook(failFirstIndexRename)
+    var why = ""
+    try:
+      discard storeSamples(folder, "second", 2000, @[5'f32, 6], origin, irOverwrite)
+    except CatchableError as e:
+      why = e.msg
+    setFsHook(nil)
+    doAssert why.len > 0, "the fresh index write was not refused"
+    doAssert fileNames(folder) == beforeNames, "a failed index write was not undone: " &
+      $fileNames(folder)
+    doAssert folderBytes(folder) == before, "a failed index write changed a file"
+    doAssert "no space left on device" in why, why
+    removeTemp(dir)
+
+  block a_failed_index_write_puts_the_old_one_back:
+    # The new index's temporary file cannot be written (`writeBuffer`). Seen to fail:
+    # the same undo missing, "a failed index write was not undone". The fault also
+    # blocks removal of that temporary file, so a `.tmp` may remain; the index and
+    # the SEG-Y files are what the store promised to put back.
+    let dir = tempDir()
+    let folder = referencesFolder(dir / "damaged")
+    let origin = ReferenceOrigin(generated: false, fileName: "a.sgy", trace: 1, fromMs: 0,
+      toMs: 2)
+    discard storeSamples(folder, "keep one", 2000, @[1'f32, 2], origin)
+    let oldFile = folder / loadIndex(folder).entries[0].file
+    writeFile(indexPath(folder), "this is not nif")
+    let oldIndex = readFile(indexPath(folder))
+    install()
+    fault(indexPath(folder) & "." & $getCurrentProcessId(), fkFail, {foWrite})
+    var why = ""
+    try:
+      discard storeSamples(folder, "second", 2000, @[5'f32, 6], origin, irOverwrite)
+    except CatchableError as e:
+      why = e.msg
+    releaseAll()
+    setFsHook(nil)
+    doAssert why.startsWith("cannot write " & indexPath(folder)), why
+    doAssert fileExists(indexPath(folder)),
+      "a failed index write was not undone: index.nif is missing"
+    doAssert not fileExists(indexPath(folder) & ".damaged"), "index.nif.damaged was left"
+    doAssert readFile(indexPath(folder)) == oldIndex, "the old index was not put back"
+    var extras: seq[string] = @[]
+    for kind, p in walkDir(folder):
+      if kind == pcFile and p.extractFilename.endsWith(".sgy") and p != oldFile:
+        extras.add p.extractFilename
+    doAssert extras.len == 0, "the new SEG-Y was left: " & $extras
+    removeTemp(dir)
+
+  block a_failed_restore_names_what_is_left:
+    # The new index cannot be written, and putting the folder back also fails.
+    # The message names the SEG-Y and index.nif.damaged left, and where.
+    # Seen to fail: with the write's error not naming them, "what is left was not named".
+    let dir = tempDir()
+    let folder = referencesFolder(dir / "damaged")
+    let origin = ReferenceOrigin(generated: false, fileName: "a.sgy", trace: 1, fromMs: 0,
+      toMs: 2)
+    discard storeSamples(folder, "keep one", 2000, @[1'f32, 2], origin)
+    let oldFile = folder / loadIndex(folder).entries[0].file
+    writeFile(indexPath(folder), "this is not nif")
+    let oldIndex = readFile(indexPath(folder))
+    install()
+    fault(indexPath(folder), fkFail, {foWrite})
+    fault(indexPath(folder) & ".damaged", fkNone, {foWrite})
+    fault(folder / "r", fkFail, {foWrite})
+    var why = ""
+    try:
+      discard storeSamples(folder, "second", 2000, @[5'f32, 6], origin, irOverwrite)
+    except CatchableError as e:
+      why = e.msg
+    releaseAll()
+    setFsHook(nil)
+    var leftSgy = ""
+    for kind, p in walkDir(folder):
+      if kind == pcFile and p.extractFilename.endsWith(".sgy") and p != oldFile:
+        leftSgy = p
+    doAssert leftSgy.len > 0, "the new SEG-Y was not left to name: " & why
+    doAssert leftSgy in why, "what is left was not named: " & why
+    doAssert (indexPath(folder) & ".damaged") in why, "what is left was not named: " & why
+    doAssert not fileExists(indexPath(folder))
+    doAssert readFile(indexPath(folder) & ".damaged") == oldIndex
     removeTemp(dir)
 
   echo "treferences: ok"

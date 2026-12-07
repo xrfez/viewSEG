@@ -1408,6 +1408,35 @@ proc readForStore(folder: string; repair: IndexRepair; fresh: var bool): Referen
     fresh = true
     result = ReferenceIndex(version: ReferenceVersion)
 
+proc putAsideBack(folder: string): string =
+  ## Moves `index.nif.damaged` back to `index.nif`. "" when the index is back.
+  ## Otherwise names what is left and where.
+  let path = indexPath(folder)
+  let aside = path & ".damaged"
+  if not fs.fileExists(aside):
+    if fs.fileExists(path): return ""
+    return aside & " is not there and " & path & " is missing"
+  if fs.fileExists(path):
+    return aside & " was left beside " & path
+  try:
+    fs.moveFile(aside, path)
+    ""
+  except CatchableError as e:
+    aside & " was left (" & path & " was not put back: " & e.msg & ")"
+
+proc undoFreshStore(folder, written: string): string =
+  ## After a fresh index could not be written: remove the new SEG-Y and put the
+  ## old index back. "" when the folder is as it was; otherwise what is left
+  ## and where.
+  result = ""
+  let sgy = folder / written
+  if not fs.tryRemoveFile(sgy):
+    result = sgy & " was left"
+  let back = putAsideBack(folder)
+  if back.len > 0:
+    if result.len > 0: result.add "; "
+    result.add back
+
 proc setAside(folder, written: string) =
   ## Moves the index file aside as `index.nif.damaged` (over an older one).
   ## When that fails, the reference file `written` is removed again and
@@ -1429,7 +1458,10 @@ proc storeSamples*(folder, name: string; intervalUs: float64; samples: openArray
   ## this archive is not dropped. An index file that cannot be read, or is
   ## damaged, is handled as `repair` says (`IndexRepair`): refused, writing
   ## nothing, or, with `irOverwrite`, moved aside and replaced by a new index
-  ## holding this reference alone (the files of the old one are left).
+  ## holding this reference alone (the files of the old one are left). When
+  ## that move aside succeeds but the new index cannot be written, the new
+  ## SEG-Y is removed and the old index is put back; if either of those fails
+  ## too, the `IOError` names what is left and where.
   assertWorkerThread()
   var lock = holdArchive(folder)
   defer: fs.unlock(lock)
@@ -1444,7 +1476,14 @@ proc storeSamples*(folder, name: string; intervalUs: float64; samples: openArray
   writeReferenceFile(folder / e.file, e.name, intervalUs, samples, origin)
   index.entries.add e
   if fresh: setAside(folder, e.file)
-  writeIndex(folder, index)
+  try:
+    writeIndex(folder, index)
+  except CatchableError as err:
+    if fresh:
+      let left = undoFreshStore(folder, e.file)
+      if left.len > 0:
+        raise newException(IOError, err.msg & "; " & left)
+    raise
   e.id
 
 proc storePilotRule*(folder: string; r: PilotRule): string {.gcsafe.} =
