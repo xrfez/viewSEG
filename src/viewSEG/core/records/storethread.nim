@@ -599,8 +599,6 @@ proc applyJob(db: Database; job: sink JobPayload; ans: var Answer) =
   ## One job-table operation, its own transaction. Not called from inside one. A
   ## plan or a merge puts what it read or did in `ans`.
   case job.op
-  of joReplaceLog: db.replaceShotLog(job.logKey, job.sources)
-  of joDeleteLog: db.deleteShotLog(job.logKey)
   of joPlanShots: ans.shotPlan = db.planShotMerge(job.shots)
   of joMergeShots: ans.shotMerge = db.mergeShotLog(job.shots, job.answer)
   of joClearShots: db.clearShotTable()

@@ -1,10 +1,11 @@
-## A saved shot log of a writable project is stored in the job tables.
+## A saved shot log of a writable project is merged into the shot table by time.
 ##
-## Import, a cell edit and a re-map each save, and that save submits one
-## replace of the view in memory. A project with no id
-## and no project write no job row. A close while the store job is still
-## queued writes nothing, and does not log a refusal. A refused ask is logged
-## once, with the store's words, and not asked again.
+## Import, a cell edit and a re-map each save, and that save submits one merge of
+## the view in memory in Keep mode. A re-map that turns the status into a user
+## defined column leaves the stored status as it was and stores the text as a cell.
+## A project with no id and no project write no job row. A close while the store
+## job is still queued writes nothing, and does not log a refusal. A refused ask is
+## logged once, with the store's words, and not asked again.
 ##
 ## Seen to fail: with the submit left out of `tookShotSave`, `import_edit_remap`
 ## rejected "a saved log did not store three rows".
@@ -18,10 +19,14 @@ import utils/[records, waiting]
 
 privateAccess(AppState)
 
-const Csv = "sequence,file number,source line,shot point,index,status,note\n" &
-  "1,101,10,1000,1,1,alpha\n" &
-  "2,102,11,1001,2,0,beta\n" &
-  "3,103,12,1002,3,void,gamma\n"
+const Csv = "sequence,file number,source line,shot point,index,status,note,gpstb\n" &
+  "1,101,10,1000,1,1,alpha,1300000001000000\n" &
+  "2,102,11,1001,2,0,beta,1300000002000000\n" &
+  "3,103,12,1002,3,void,gamma,1300000003000000\n"
+
+func nth(k: int): string =
+  ## The id of the shot `k` in time order (from 0), as SQL.
+  "(SELECT id FROM job_source ORDER BY time_utc_us LIMIT 1 OFFSET " & $k & ")"
 
 proc said(st: AppState; words: string): bool =
   for e in st.log:
@@ -70,7 +75,7 @@ proc textCount(path, value: string; row: int): int64 =
   var n: int64 = 0
   let sql = "SELECT count(*) FROM job_source_text t " &
     "JOIN job_source s ON s.id = t.source_id " &
-    "WHERE s.row_n = " & $row & " AND t.value = '" & value & "'"
+    "WHERE s.id = " & nth(row) & " AND t.value = '" & value & "'"
   readDb(path, proc (db: Database) =
     let q = db.prepare(sql)
     doAssert q.step(), sql
@@ -116,18 +121,17 @@ proc main*() =
       "the log was not stored"
     doAssert st.shotLogStored(0).len > 0
     doAssert jobCount(db) == 3, "a saved log did not store three rows"
-    doAssert cellText(db, "SELECT log_key FROM job_source WHERE row_n = 0") ==
-      st.shotLogStored(0)
-    doAssert cellInt(db, "SELECT valid FROM job_source WHERE row_n = 0") == 1
-    doAssert cellInt(db, "SELECT valid FROM job_source WHERE row_n = 1") == 0
-    doAssert cellInt(db, "SELECT valid FROM job_source WHERE row_n = 2") == 0
-    doAssert cellInt(db, "SELECT status_known FROM job_source WHERE row_n = 0") == 1
-    doAssert cellText(db, "SELECT status_text FROM job_source WHERE row_n = 2") == "void"
-    doAssert cellInt(db, "SELECT file_number FROM job_source WHERE row_n = 0") == 101
-    doAssert cellInt(db, "SELECT sequence FROM job_source WHERE row_n = 1") == 2
-    doAssert cellInt(db, "SELECT point_index FROM job_source WHERE row_n = 2") == 3
-    doAssert cellInt(db, "SELECT source_line FROM job_source WHERE row_n = 1") == 11
-    doAssert cellInt(db, "SELECT shot_point FROM job_source WHERE row_n = 0") == 1000
+    doAssert cellInt(db, "SELECT count(DISTINCT time_utc_us) FROM job_source") == 3
+    doAssert cellInt(db, "SELECT valid FROM job_source WHERE id = " & nth(0)) == 1
+    doAssert cellInt(db, "SELECT valid FROM job_source WHERE id = " & nth(1)) == 0
+    doAssert cellInt(db, "SELECT valid FROM job_source WHERE id = " & nth(2)) == 0
+    doAssert cellInt(db, "SELECT status_known FROM job_source WHERE id = " & nth(0)) == 1
+    doAssert cellText(db, "SELECT status_text FROM job_source WHERE id = " & nth(2)) == "void"
+    doAssert cellInt(db, "SELECT file_number FROM job_source WHERE id = " & nth(0)) == 101
+    doAssert cellInt(db, "SELECT sequence FROM job_source WHERE id = " & nth(1)) == 2
+    doAssert cellInt(db, "SELECT point_index FROM job_source WHERE id = " & nth(2)) == 3
+    doAssert cellInt(db, "SELECT source_line FROM job_source WHERE id = " & nth(1)) == 11
+    doAssert cellInt(db, "SELECT shot_point FROM job_source WHERE id = " & nth(0)) == 1000
     doAssert textCount(db, "alpha", 0) == 1
     doAssert textCount(db, "beta", 1) == 1
     doAssert cellInt(db,
@@ -149,9 +153,10 @@ proc main*() =
     doAssert st.settle(st.jobs.active.len == 0 and st.roleCol(crStatus) < 0),
       "the re-map did not finish"
     doAssert jobCount(db) == 3, "a re-map changed the row count"
-    doAssert cellInt(db, "SELECT status_known FROM job_source WHERE row_n = 0") == 0
-    doAssert cellInt(db, "SELECT valid FROM job_source WHERE row_n = 2") == 1
-    doAssert textCount(db, "void", 2) == 1, "the old status text was not stored"
+    doAssert cellInt(db, "SELECT status_known FROM job_source WHERE id = " & nth(0)) == 1,
+      "a status the re-mapped log no longer supplies was cleared"
+    doAssert cellInt(db, "SELECT valid FROM job_source WHERE id = " & nth(2)) == 0
+    doAssert textCount(db, "void", 2) == 1, "the old status text was not stored as a cell"
     doAssert textCount(db, "EDITED", 0) == 1
     discard st.shutdown()
 
@@ -221,7 +226,7 @@ proc main*() =
     var access = st.recordsAccess
     access.store = StoreId(999)
     let id = st.jobs.submit(storeShotLogSpec("x.csv", st.recordsFile),
-      storeShotLogWork("x.csv", ShotView(), ShotLogMap(), @[], access, st.inbox.poster))
+      storeShotLogWork(ShotView(), ShotLogMap(), @[], access, st.inbox.poster))
     doAssert st.settle(st.jobs.info(id).get.state == jsDone and
       st.timesSaid("there is no such database") == before + 1),
       "a refused ask was not logged once"

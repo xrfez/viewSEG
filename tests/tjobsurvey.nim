@@ -91,9 +91,9 @@ const
   ObnSgd = "samples/obn/obn.sgd"
   ObnReceivers = 24
   Busy = "Survey work is running: try again when it ends"
-  Csv = "sequence,file number,source line,shot point,index,status,note\n" &
-    "1,201,2001,101,1,1,in\n" &
-    "2,202,9,9,1,0,out\n"
+  Csv = "sequence,file number,source line,shot point,index,status,note,gpstb\n" &
+    "1,201,2001,101,1,1,in,1300000001000000\n" &
+    "2,202,9,9,1,0,out,1300000002000000\n"
 
 proc sps(paths: varargs[string]): seq[JoinFile] =
   for p in paths: result.add JoinFile(path: p, kind: jkSps)

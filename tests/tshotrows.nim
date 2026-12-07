@@ -1,30 +1,33 @@
-## A shot log's job rows follow its import, remove and clear, never an open.
+## A shot log's rows follow its import and the clear, never an open.
 ##
-## The import stores the log's rows. Opening the project again leaves them as
-## they are; opening it with its database gone loads the log for the map and
-## leaves the job table empty (the rows come from an import, not an open).
-## Removing one stored log deletes its key and leaves another. Clear shot log
-## deletes every stored name it removes.
+## The import merges the log's rows into the project's shot table by time. Opening
+## the project again leaves them as they are; opening it with its database gone
+## loads the log for the map and leaves the shot table empty (the rows come from an
+## import, not an open). Until the project holds one shot log, a second log merges
+## in Keep mode beside the first, removing one log leaves the table as it is, and
+## Clear shot log empties it.
 ##
 ## Seen to fail: with `tookShotLoad` storing the loaded log again,
-## `open_never_refills` rejected "an open refilled the log's rows". With the
-## delete left out of `removeShotLogCmd`, `remove_one` rejected "a removed log
-## kept its rows".
-## With the delete left out of `clearShotLogCmd`, `clear_both` rejected
-## "Clear left the first log's rows".
+## `open_never_refills` rejected "an open refilled the log's rows". With the store
+## job's answer Remove instead of Keep, `remove_one` rejected "the second log removed
+## the first one's shots". With the clear left out of `clearShotLogCmd`,
+## `clear_both` rejected "Clear left job rows".
 
 import std/os
 import viewSEG/core/state
 import viewSEG/core/store/db
 import utils/[records, waiting]
 
-const CsvA = "sequence,file number,source line,shot point,index,status,note\n" &
-  "1,101,10,1000,1,1,alpha\n" &
-  "2,102,11,1001,2,0,beta\n" &
-  "3,103,12,1002,3,void,gamma\n"
-const CsvB = "sequence,file number,source line,shot point,index,status\n" &
-  "4,201,20,2000,1,1\n" &
-  "5,202,21,2001,2,1\n"
+const CsvA = "sequence,file number,source line,shot point,index,status,note,gpstb\n" &
+  "1,101,10,1000,1,1,alpha,1300000001000000\n" &
+  "2,102,11,1001,2,0,beta,1300000002000000\n" &
+  "3,103,12,1002,3,void,gamma,1300000003000000\n"
+const CsvB = "sequence,file number,source line,shot point,index,status,gpstb\n" &
+  "4,201,20,2000,1,1,1400000004000000\n" &
+  "5,202,21,2001,2,1,1400000005000000\n"
+const Between = 1_650_000_000_000_000'i64
+  ## after log A's times, before log B's (GPSTB counts from 1980: as UTC since 1970 the
+  ## logs' times are about 315964800 s later)
 
 proc start(config: string): AppState =
   result = initAppState()
@@ -38,11 +41,13 @@ proc jobCount(path: string): int64 =
     n = q.columnInt(0))
   n
 
-proc keyCount(path, key: string): int64 =
+proc countOf(path: string; fromB: bool): int64 =
+  ## The shots of log A, or of log B, by their times.
   var n: int64 = -1
   readDb(path, proc (db: Database) =
-    let q = db.prepare("SELECT count(*) FROM job_source WHERE log_key = ?1")
-    q.bindText(1, key)
+    let q = db.prepare("SELECT count(*) FROM job_source WHERE (time_utc_us > ?1) = ?2")
+    q.bindInt(1, Between)
+    q.bindInt(2, if fromB: 1 else: 0)
     doAssert q.step()
     n = q.columnInt(0))
   doAssert n >= 0, path
@@ -85,7 +90,7 @@ proc main*() =
     let rows = int64(st.shotView(0).rows.len)
     let key = st.shotLogStored(0)
     doAssert rows > 0 and key.len > 0
-    doAssert keyCount(db, key) == rows, "the save did not store the log"
+    doAssert countOf(db, false) == rows, "the save did not store the log"
     doAssert jobCount(db) == rows, "the save stored a different count"
     st.apply Command(kind: ckCloseProject)
     doAssert st.settle(not st.inProject and st.recordsReady and st.jobs.active.len == 0),
@@ -93,7 +98,7 @@ proc main*() =
     st.apply Command(kind: ckOpenProject, projectPath: job)
     doAssert st.settle(st.inProject and st.shotLogCount == 1 and st.recordsReady and
       st.jobs.active.len == 0), "the open did not load the log"
-    doAssert keyCount(db, key) == rows, "an open doubled or dropped the rows"
+    doAssert countOf(db, false) == rows, "an open doubled or dropped the rows"
     doAssert jobCount(db) == rows, "an open changed the count"
     st.apply Command(kind: ckCloseProject)
     doAssert st.settle(not st.inProject and st.recordsReady and st.jobs.active.len == 0),
@@ -105,7 +110,7 @@ proc main*() =
       st.jobs.active.len == 0), "the log was not loaded"
     doAssert st.shotLogStored(0) == key
     doAssert int64(st.shotView(0).rows.len) == rows
-    doAssert keyCount(db, key) == 0, "an open refilled the log's rows"
+    doAssert countOf(db, false) == 0, "an open refilled the log's rows"
     doAssert jobCount(db) == 0, "an open stored job rows"
     discard st.shutdown()
 
@@ -116,15 +121,15 @@ proc main*() =
     st.openNew(job)
     let db = st.recordsFile
     st.importBoth(csvA, csvB)
-    let keyA = st.shotLogStored(0)
-    let keyB = st.shotLogStored(1)
+    let rowsA = int64(st.shotView(0).rows.len)
     let rowsB = int64(st.shotView(1).rows.len)
-    doAssert keyA != keyB and keyCount(db, keyA) > 0 and keyCount(db, keyB) == rowsB
+    doAssert countOf(db, true) == rowsB, "the second log was not stored"
+    doAssert countOf(db, false) == rowsA, "the second log removed the first one's shots"
     st.apply Command(kind: ckRemoveShotLog, logIndex: 0)
     doAssert st.settle(st.shotLogCount == 1 and st.jobs.active.len == 0),
       "the log was not removed"
-    doAssert keyCount(db, keyA) == 0, "a removed log kept its rows"
-    doAssert keyCount(db, keyB) == rowsB, "another log's rows were deleted"
+    doAssert countOf(db, false) == rowsA, "removing one log changed the shot table"
+    doAssert countOf(db, true) == rowsB, "another log's rows were deleted"
     discard st.shutdown()
 
   block clear_both:
@@ -134,14 +139,10 @@ proc main*() =
     st.openNew(job)
     let db = st.recordsFile
     st.importBoth(csvA, csvB)
-    let keyA = st.shotLogStored(0)
-    let keyB = st.shotLogStored(1)
-    doAssert keyCount(db, keyA) > 0 and keyCount(db, keyB) > 0
+    doAssert countOf(db, false) > 0 and countOf(db, true) > 0
     st.apply Command(kind: ckClearShotLog)
     doAssert st.settle(st.shotLogCount == 0 and st.jobs.active.len == 0),
       "the logs were not cleared"
-    doAssert keyCount(db, keyA) == 0, "Clear left the first log's rows"
-    doAssert keyCount(db, keyB) == 0, "Clear left the second log's rows"
     doAssert jobCount(db) == 0, "Clear left job rows"
     discard st.shutdown()
 

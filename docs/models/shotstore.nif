@@ -1,8 +1,9 @@
 (stmts#Hypothesis: the shot-log store asks the store that is open when it sends, so a
  close that switched to the user's database writes job rows there, or a cancel that
  was already set at the check still sends.
- Source: src/viewSEG/core/shotlogstore.nim storeShotLogWork (the cancel check, then
- one ask of the store id captured at submit) and src/viewSEG/core/state.nim
+ Source: src/viewSEG/core/shotlogstore.nim storeShotLogWork (a cancel check before
+ each ask of the store id captured at submit, the plan and then the merge; one ask is
+ modelled) and src/viewSEG/core/state.nim
  submitShotStore (captures RecordsAccess) and leaveProject (cancelShotStores before
  the project is forgotten).
  Variables: cx 0 not cancelled, 1 cancelled; live 0 the project store is open, 1

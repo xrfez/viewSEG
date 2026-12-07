@@ -1016,9 +1016,9 @@ type
     recordsSaid: bool ## that what is remembered cannot be kept was said
     writeSaid: bool ## that a write failed was said (until a write is made)
     shotStoreJobs: seq[JobId]
-      ## stores and drops of a shot log's job rows still listed (`submitShotStore`,
-      ## `submitShotStoreDelete`); cancelled in `leaveProject` before the project
-      ## is forgotten
+      ## merges of a shot log into the shot table and clears of it still listed
+      ## (`submitShotStore`, `submitShotTableClear`); cancelled in `leaveProject`
+      ## before the project is forgotten
     surveyLeave: SurveyLeave
     surveyDbJobs: seq[JobId]
       ## Accepted survey reads and database writes still listed. Clear survey and
@@ -9427,7 +9427,7 @@ func storedRemovedLine(files: seq[string]): string =
     " first imported from " & (if files.len == 1: "was" else: "were") &
     " not opened or changed."
 
-proc submitShotStoreDelete(state: var AppState; key: string)
+proc submitShotTableClear(state: var AppState)
 
 proc removeShotLogCmd(state: var AppState; cmd: Command) =
   if cmd.logIndex < 0 or cmd.logIndex >= state.shotLogs.len:
@@ -9457,7 +9457,6 @@ proc removeShotLogCmd(state: var AppState; cmd: Command) =
   state.project.doc.shotLogs = left
   state.projectChanged()
   state.submitShotDelete(stored)
-  state.submitShotStoreDelete(stored)
   state.log.add(sevInfo, "shot log", storedRemovedLine(@[stored]))
 
 proc clearShotLogCmd(state: var AppState; cmd: Command) =
@@ -9465,7 +9464,8 @@ proc clearShotLogCmd(state: var AppState; cmd: Command) =
   ## (rows, map layer, follow and shot-trace selection), a read or a save under way (cancelled,
   ## nothing of it applied later), and a writable project's copies (the document and, on a job,
   ## the files). A log's stored copy in the project is deleted with it, and Messages names
-  ## each; the files the logs were first imported from are never opened or changed.
+  ## each; the project's shot table is emptied. The files the logs were first imported
+  ## from are never opened or changed.
   let held = state.shotLogs.len
   var reading = false
   for w in state.shotWork:
@@ -9490,7 +9490,7 @@ proc clearShotLogCmd(state: var AppState; cmd: Command) =
       state.saveProject(first = true) # now, not `SaveDelay` later: the copies go next
       for file in stored:
         state.submitShotDelete(file, afterDocument = true)
-        state.submitShotStoreDelete(file)
+      state.submitShotTableClear()
     state.log.add(sevInfo, "shot log", "The shot log" & (if held == 1: " was" else: "s were") &
       " cleared" & (if held > 1: " (" & $held & " logs)" else: "") &
       (if stored.len > 0: "; the project " & state.project.doc.name & " keeps none now" else: "") &
@@ -9714,9 +9714,10 @@ proc cancelShotStores(state: var AppState) =
   state.shotStoreJobs.setLen(0)
 
 proc submitShotStore(state: var AppState; loaded: LoadedShotLog) =
-  ## One background replace of `loaded` into the project records database, from
-  ## the view in memory. Nothing is submitted when that database is not the one
-  ## open, or when the project is not a writable one with an id.
+  ## One background merge of `loaded` into the project's shot table, from the view
+  ## in memory, in Keep mode (`storeShotLogWork`): a time another log brought stays.
+  ## Nothing is submitted when that database is not the one open, or when the
+  ## project is not a writable one with an id.
   if loaded.stored.len == 0: return
   if not state.inProject or state.readOnlyProject: return
   if not isProjectId(state.project.doc.id): return
@@ -9731,16 +9732,14 @@ proc submitShotStore(state: var AppState; loaded: LoadedShotLog) =
   let geo = if state.project.geometry.isNil: nil else: addr state.project.geometry[]
   state.dropEndedStores()
   let id = state.jobs.submit(storeShotLogSpec(loaded.name, state.recordsPath),
-    storeShotLogWork(loaded.stored, loaded.view, loaded.map, headers, access,
-      state.inbox.poster, geo))
+    storeShotLogWork(loaded.view, loaded.map, headers, access, state.inbox.poster, geo))
   if geo != nil: state.holdGeometry(id, state.project.geometry)
   state.shotStoreJobs.add id
 
-proc submitShotStoreDelete(state: var AppState; key: string) =
-  ## One background delete of the job rows stored under `key`. Nothing is
-  ## submitted when `key` was never stored, or when the project database is
-  ## not the one open, or when the project is not a writable one with an id.
-  if key.len == 0: return
+proc submitShotTableClear(state: var AppState) =
+  ## One background clear of the project's shot table. Nothing is submitted when
+  ## the project database is not the one open, or when the project is not a
+  ## writable one with an id.
   if not state.inProject or state.readOnlyProject: return
   if not isProjectId(state.project.doc.id): return
   let wanted = recordsWanted(state)
@@ -9750,8 +9749,8 @@ proc submitShotStoreDelete(state: var AppState; key: string) =
   let access = state.recordsAccess
   if access.isNone or access.store != state.recordsStore: return
   state.dropEndedStores()
-  let id = state.jobs.submit(deleteShotLogSpec(key, state.recordsPath),
-    deleteShotLogWork(key, access, state.inbox.poster))
+  let id = state.jobs.submit(clearShotTableSpec(state.recordsPath),
+    clearShotTableWork(access, state.inbox.poster))
   state.shotStoreJobs.add id
 
 proc submitSurveyFill(state: var AppState; geo: ref SurveyGeometry;

@@ -124,8 +124,20 @@ The same refresh runs with no seismic file open.
 X and O relation geometry stays in memory. When sources share an X record number,
 a shot's template is resolved at its own source line, point and applicable index.
 When a recording omits the index, templates compete on present and missing station counts.
-Importing a shot log into a writable project with an id writes `job_source` and `job_source_text` through one store-thread
-request. Removing a stored shot log or clearing all shot logs deletes their rows.
+Importing a shot log into a writable
+project with an id merges the log into the shot table by time through the store thread.
+The merge first reads what it would change and which stored times the file lacks, and writes
+nothing; it then commits, in one transaction, with the answer Keep (those times stay) or
+Remove (they go with their cells and stored counts). The answer holds only for that file and
+for the table as it was read: when the table has lost or gained missing times since, nothing
+is written and the question is asked again. A time already in the table keeps its shot and
+its stored counts; the columns the file supplies are written (an empty cell clears) and the
+columns it omits keep their values. A new time is added with no counts. Of two rows with one
+time the first is kept and the other reported; a row whose time cannot be read is skipped
+and counted. The merge says how many shots are new, removed and in the table. A shot log without a time column stores no rows.
+While a project can still hold several shot logs, importing, editing or re-mapping one merges
+it in Keep mode, removing one leaves the table as it is, and clearing all shot logs empties
+the table.
 Import survey and Update survey write `job_receiver` and set `template_receivers` and
 `template_sources` from the retained geometry in one request. `template_receivers` is the receivers of a source station in the X records:
 NULL when the survey has no X records, 0 when it has X records and the station is
@@ -139,7 +151,7 @@ stored counts for surviving receivers. A new survey with no O records clears the
 old counts even if it omits R.
 Clear survey deletes both preplots and those receiver rows in one transaction. Shot-log rows stay and their
 template totals become NULL. A shot log stored
-while a survey is loaded sets `template_receivers` again after its replace. When there is no
+while a survey is loaded sets `template_receivers` again after its merge. When there is no
 project, the project has no id, or the project closes before that request is sent, nothing
 is written there. One written by an older version of the program is renamed beside it as
 `records-old-schema-<version>.vsdb` (a free name such as

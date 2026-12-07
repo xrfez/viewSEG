@@ -10,7 +10,7 @@
 ## This module sits below `inbox`, which carries the answers as messages, and below
 ## `storethread`, which makes them.
 
-import std/[options, sets]
+import std/options
 import ../store/db
 import ../[edits, treatas]
 import ./[jobqueries, queries]
@@ -108,8 +108,6 @@ type
     why*: string ## `wkJoin`: what could not be read, when it was not done
 
   JobOp* = enum
-    joReplaceLog        ## `replaceShotLog` of `sources` under `logKey`
-    joDeleteLog         ## `deleteShotLog` of `logKey`
     joPlanShots         ## `planShotMerge` of `shots`; the answer's `shotPlan`
     joMergeShots        ## `mergeShotLog` of `shots` with `answer`; the answer's `shotMerge`
     joClearShots        ## `clearShotTable`
@@ -122,8 +120,6 @@ type
     ## One job-table operation and the rows it writes. The fields an operation does
     ## not use stay at their defaults.
     op*: JobOp
-    logKey*: string ## `joReplaceLog`, `joDeleteLog`
-    sources*: seq[JobSourceRow] ## `joReplaceLog`
     shots*: ShotInput ## `joPlanShots`, `joMergeShots`
     answer*: ShotAnswer ## `joMergeShots`
     receivers*: seq[JobReceiverRow] ## `joReplaceReceivers`, `joReplaceSurvey`
@@ -310,14 +306,6 @@ func sightingsRequest*(store: StoreId; ids: seq[ContentId]): Request =
 func writeRequest*(store: StoreId; ops: seq[WriteOp]): Request =
   Request(store: store, kind: rqWrite, ops: ops)
 
-func replaceLogPayload*(logKey: string; rows: sink seq[JobSourceRow]): JobPayload =
-  ## `replaceShotLog` of `rows` under `logKey`.
-  JobPayload(op: joReplaceLog, logKey: logKey, sources: rows)
-
-func deleteLogPayload*(logKey: string): JobPayload =
-  ## `deleteShotLog` of `logKey`. A key that is not there is not a failure.
-  JobPayload(op: joDeleteLog, logKey: logKey)
-
 func planShotsPayload*(input: sink ShotInput): JobPayload =
   ## `planShotMerge` of `input`: what a merge would do, nothing written.
   JobPayload(op: joPlanShots, shots: input)
@@ -395,12 +383,6 @@ func notFinite(x: float64): bool {.inline.} =
 func whyJob(job: JobPayload): string =
   ## Why a job-table payload is not whole; "" when it is.
   case job.op
-  of joReplaceLog:
-    var seen = initHashSet[int64]()
-    for row in job.sources:
-      if row.rowN in seen:
-        return "a shot-log replace repeats a row"
-      seen.incl row.rowN
   of joPlanShots, joMergeShots:
     return shotInputProblem(job.shots)
   of joReplaceReceivers:
@@ -420,7 +402,7 @@ func whyJob(job: JobPayload): string =
       for total in job.totals:
         if notFinite(total.line) or notFinite(total.point):
           return "a template station is not finite"
-  of joDeleteLog, joClearShots, joClearSurvey:
+  of joClearShots, joClearSurvey:
     discard
 
 func whyInvalid*(req: Request): string =

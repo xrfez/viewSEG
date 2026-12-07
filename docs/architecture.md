@@ -1106,9 +1106,13 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   place. A receiver CSV supplies receiver results even when it has only a header. Survey writes
   use the database's exclusive job resource. A partial fill preserves previously stored
   kinds it omits.
-  Importing a shot log into a writable project with an id writes `job_source` and
-  `job_source_text` through one store-thread request. Removing a stored shot log or clearing
-  the logs deletes their rows. Import survey and Update survey write
+  Importing a shot log into a writable project with an id merges it into `job_source` by
+  time through two store-thread requests: a plan that writes nothing (new times, the
+  stored times the file lacks, duplicates, unreadable times, the table's revision), then the
+  merge with the answer Keep or Remove, bound to that input and revision and checked again
+  in its transaction; the merge returns the counts. Until a
+  project holds one shot log the save merges in Keep mode, removing one log leaves the table
+  as it is, and clearing the logs empties it. Import survey and Update survey write
   `job_receiver` (one row per finite receiver line and point) and sets `template_receivers`
   (receivers of a source in the X records; NULL when there are none) and `template_sources`
   (sources that call a receiver in the O records) from the retained geometry in one
@@ -1119,8 +1123,8 @@ Written by the disk thread (`core/diskio`), so the UI thread only hands text ove
   if it omits R. Clear survey uses the same exclusive database job resource. Its transaction
   empties both preplots and the receiver results.
   Shot-log rows stay and their template totals become NULL. A shot log stored while
-  a survey is loaded sets `template_receivers` again after its replace. A project with no id and no project write nothing. The replace
-  and delete of those rows is
+  a survey is loaded sets `template_receivers` again after its merge. A project with no id and no project write nothing. The merge
+  and clear of those rows is
   `core/records/jobqueries` (one transaction each, on an open database). **Only the store thread
   touches it** (`core/records/storethread`, the threads table): the UI thread hands it
   requests and takes the answers from the inbox (`mkRecords*`, `takeRecords`); a job asks it
